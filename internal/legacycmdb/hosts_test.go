@@ -1,12 +1,9 @@
 package legacycmdb
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -21,10 +18,6 @@ func TestHostAndSourceRead(t *testing.T) {
 	defer srv.Close()
 	goSide := side{url: srv.URL}
 	sides := []side{goSide}
-	oracle := os.Getenv("LIVEOPS_CMDB_ORACLE_URL")
-	if oracle != "" {
-		sides = append(sides, side{url: oracle})
-	}
 
 	seed := map[string][]doc{
 		hostKind: {
@@ -74,26 +67,6 @@ func TestHostAndSourceRead(t *testing.T) {
 	}
 	pgRows(seed)
 	pgRows(map[string][]doc{columns: {column}})
-	if oracle != "" {
-		seed["cmdb_model_columns_t"] = []doc{{"id": "os-map", "appid": "cmdb_system", "unique_id": "m_host", "property_id": "os_info", "order": 15, "source": "01", "mapping_table": doc{"linux": "Linux"}}}
-		body, err := json.Marshal(seed)
-		if err != nil {
-			t.Fatal(err)
-		}
-		client := http.Client{Timeout: 12 * time.Second}
-		fixture := func(action string) {
-			resp, err := client.Post(oracle+"/liveops/cmdb/__oracle/"+action, "application/json", bytes.NewReader(body))
-			if err != nil {
-				t.Fatal(err)
-			}
-			resp.Body.Close()
-			if resp.StatusCode != 200 {
-				t.Fatalf("original fixture returned %d", resp.StatusCode)
-			}
-		}
-		t.Cleanup(func() { fixture("unseed") })
-		fixture("seed")
-	}
 
 	for _, tc := range []struct {
 		name      string

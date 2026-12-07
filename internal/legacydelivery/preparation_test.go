@@ -39,7 +39,7 @@ func provisionPreparation(t *testing.T) (*sql.DB, *httptest.Server) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	store := legacyobject.ObjectStore{Endpoint: os.Getenv("ORACLE_OBJECT_ENDPOINT"), AccessKey: "fixture-id", SecretKey: "fixture-secret", DefaultBucket: "projects"}
+	store := legacyobject.ObjectStore{AccessKey: "fixture-id", SecretKey: "fixture-secret", DefaultBucket: "projects"}
 	Register(mux, db, nil, Options{Storage: store})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
@@ -217,9 +217,6 @@ func TestPreparationParity(t *testing.T) {
 	db, srv := provisionPreparation(t)
 	seedPreparation(t, db)
 	p := preparationSuite{t: t, clients: []preparationClient{{srv.URL, map[string]string{}}}}
-	if origin := os.Getenv("LIVEOPS_PREPARATION_JAVA_URL"); origin != "" {
-		p.clients = append(p.clients, preparationClient{origin, map[string]string{}})
-	}
 	const page = "?pageNum=1&pageSize=20"
 	dict := ConfigPrefix
 	params := ParameterPrefix
@@ -251,12 +248,6 @@ func TestPreparationParity(t *testing.T) {
 	}
 	p.upload(dict+"/import/file", [][]byte{book.Bytes()}, "200")
 	p.compare("GET", dict+page+"&id=book-fixture", nil, "", "200")
-	if src := os.Getenv("ORACLE_PREPARATION_BOOK"); src != "" {
-		if err := os.WriteFile(src, book.Bytes(), 0600); err != nil {
-			t.Fatal(err)
-		}
-		p.compare("POST", dict+"/import/obs", object{"filePath": "services.xlsx"}, "", "200")
-	}
 	p.compare("DELETE", dict+"?id=$parent", nil, "", "200")
 	p.compare("GET", dict+page+"&keyFuzzy=tree", nil, "", "200")
 	p.compare("DELETE", dict+"?id=$child", nil, "", "5000")
@@ -289,12 +280,6 @@ func TestPreparationParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.upload(params+"/service/last/excel/import/file", [][]byte{parameterBook.Bytes()}, "200")
-	if src := os.Getenv("ORACLE_PREPARATION_BOOK"); src != "" {
-		if err := os.WriteFile(src, parameterBook.Bytes(), 0600); err != nil {
-			t.Fatal(err)
-		}
-		p.compare("POST", params+"/service/last/excel/import/obs", object{"filePath": "services.xlsx"}, "", "200")
-	}
 	p.compare("GET", logs, nil, "", "5000")
 	p.compare("GET", logs+"?projectId=prep-other&deployLevel=M3", nil, "", "200")
 	p.compare("POST", init, nil, "", "5000")

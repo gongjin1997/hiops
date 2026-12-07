@@ -90,11 +90,6 @@ func TestCMDBGaiaUsesExactEnvironmentAndPreservesLocalHierarchy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	history := func(server *httptest.Server, label string) EngineeringHistoryConfig {
-		return EngineeringHistoryConfig{Endpoint: server.URL + "/old-job", AppID: label + "-history-fixture",
-			UserID: label + "-user-fixture", ModelKey: label + "-model-fixture", GroupKey: label + "-group-fixture"}
-	}
-	opts.EngineeringHistory = map[string]EngineeringHistoryConfig{"main": history(installedServer, "installed"), bound: history(boundServer, "isolated")}
 	opts.Dialing = gaiaprovider.Reports{DetailURL: installedServer.URL + "/report/{reportId}"}
 	root, err = New(t.Context(), db, opts)
 	if err != nil {
@@ -176,44 +171,16 @@ func TestCMDBGaiaUsesExactEnvironmentAndPreservesLocalHierarchy(t *testing.T) {
 			t.Fatalf("host registration failed for %s: %v", label, err)
 		}
 	}
-	checkHistory := func(id, want string) {
-		t.Helper()
-		var out portalInput
-		identityRequest(t, h, http.MethodPost, engineeringServiceAPI+"/goon?id="+id, nil, admin, 200, &out)
-		if out["code"] != "200" {
-			t.Fatalf("unexpected historical response: %v", out)
-		}
-		if id == "history-start" {
-			if portalText(mapField(mapField(out, "data"), "result"), "jobId") != "stored" {
-				t.Fatalf("stored report receipt changed: %v", out)
-			}
-			return
-		}
-		if status := portalText(mapField(out, "data"), "status"); status != want {
-			t.Fatalf("historical status %q, want %q: %v", status, want, out)
-		}
-	}
 	runHosts("installed", db, admin)
-	checkHistory("history-job", "success")
 	viewer := grantProjectionUser(t, h, admin, "main", "gaia-read-only", "viewer")
 	viewerSession := loginProjectionUser(t, h, viewer.Username)
 	identityRequest(t, h, http.MethodPost, legacycmdb.Prefix+"/migrationhost/regionSync", []string{"installed-manual"}, viewerSession, 403, nil)
 	selected(bound)
 	runHosts("isolated", boundDB, admin)
-	checkHistory("history-job", "success")
-	checkHistory("history-start", "run")
 	selected(unbound)
 	runHosts("local", unboundDB, admin)
-	checkHistory("history-job", "run")
-	checkHistory("history-start", "run")
-	var startState string
-	for _, database := range []*sql.DB{boundDB, unboundDB} {
-		if err := database.QueryRow("SELECT status FROM legacy_deploy_service_log WHERE id='history-start'").Scan(&startState); err != nil || startState != "run" {
-			t.Fatalf("unexpected stored historical startup state: %q (%v)", startState, err)
-		}
-	}
 	if installedCalls.host.Load() != 3 || boundCalls.host.Load() != 3 ||
-		installedCalls.history.Load() != 1 || boundCalls.history.Load() != 1 ||
+		installedCalls.history.Load() != 0 || boundCalls.history.Load() != 0 ||
 		installedCalls.dialing.Load() != 0 || boundCalls.dialing.Load() != 0 {
 		t.Fatalf("unexpected provider counts: installed %d/%d/%d, bound %d/%d/%d",
 			installedCalls.host.Load(), installedCalls.history.Load(), installedCalls.dialing.Load(),

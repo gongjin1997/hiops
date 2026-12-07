@@ -224,10 +224,6 @@ func (s *Server) environmentOptions(id string) Options {
 		opts.CMDB.HostIntelligence = provider.Lookup
 	}
 	opts.CMDBGaiaProviders = nil
-	opts.EngineeringHistory = nil
-	if history, configured := s.options.EngineeringHistory[id]; configured {
-		opts.EngineeringHistory = map[string]EngineeringHistoryConfig{id: history}
-	}
 	// Environment-local queue and app identity. Cross-environment integration credentials
 	// must be configured explicitly before they are used in another environment.
 	opts.ConfigCenter = legacyconfigcenter.Options{DefaultAppID: id, WorkKey: s.environmentConfigWorkKey(id)}

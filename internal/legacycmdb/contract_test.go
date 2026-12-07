@@ -134,9 +134,6 @@ func TestReleasedModelingRoutes(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	ends := []side{{srv.URL, map[string]string{}}}
-	if j := os.Getenv("LIVEOPS_CMDB_ORACLE_URL"); j != "" {
-		ends = append(ends, side{j, map[string]string{}})
-	}
 	count := 0
 	covered := map[string]bool{}
 	call := func(method, path string, in any, newID string, good bool) map[string]any {

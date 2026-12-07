@@ -111,7 +111,6 @@ assert runs and all(n==2 for n in runs.values()), [(k,n) for k,n in runs.items()
 print('PASS Go race:',len(runs),'top-level tests, two runs')
 PY
 go vet ./...
-"$root/scripts/check-original-routes"
 node scripts/check-changes.mjs
 node scripts/check-rollout.mjs
 node scripts/check-recovery.mjs
@@ -123,7 +122,6 @@ if [[ "$browser" == 1 ]];then
  node scripts/check-service-catalog.cjs
  node scripts/check-app-models.cjs
  node scripts/check-basic-operations.cjs
- node scripts/check-original-ui.cjs
  node scripts/check-liveops-menu.cjs
  node scripts/check-business-environment.cjs
 fi

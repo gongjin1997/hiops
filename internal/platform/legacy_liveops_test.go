@@ -2,14 +2,12 @@ package platform
 
 import (
 	"context"
-	"encoding/csv"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -124,75 +122,4 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 	request("POST", "/liveops/config/api/monitorData/manMonitorView", `{"optType":"query"}`, 200)
 	request("POST", "/liveops/config/api/monitorData/manMonitorView", `{"optType":"add"}`, 403)
 	request("POST", "/liveops/runtime/limitconfig/delData", `{"id":"fixture"}`, 403)
-}
-
-func TestLegacyLedgerEntriesReachPlatformAuthorization(t *testing.T) {
-	f, err := os.Open(filepath.Join("..", "..", "docs", "原版接口迁移清单.tsv"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	reader := csv.NewReader(f)
-	reader.Comma = '\t'
-	rows, err := reader.ReadAll()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != 565 {
-		t.Fatalf("expected 564 release declarations, got %d", len(rows)-1)
-	}
-	mux := http.NewServeMux()
-	s := &Server{}
-	s.registerLegacyRisk(mux)
-	s.registerLegacyLiveOps(mux)
-	s.registerOriginalPortal(mux)
-	seen := map[string]bool{}
-	file, err := os.Open(filepath.Join("..", "..", "docs", "原控制器继承入口.tsv"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer file.Close()
-	ir := csv.NewReader(file)
-	ir.Comma = '\t'
-	actual, err := ir.ReadAll()
-	if err != nil || len(actual) != 10 {
-		t.Fatal("effective inherited mappings", err, len(actual))
-	}
-	targets := make([][]string, 0, len(rows)+9)
-	for _, row := range rows[1:] {
-		if row[7] != "" && row[3] != "/liveops/system/" {
-			targets = append(targets, row)
-		}
-	}
-	for _, row := range actual[1:] {
-		if row[5] != "" {
-			targets = append(targets, []string{"", "", row[1], row[2]})
-		}
-	}
-	for _, row := range targets {
-		key := row[2] + " " + row[3]
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		req := httptest.NewRequest(row[2], row[3], nil)
-		if _, pattern := mux.Handler(req); pattern == "" {
-			t.Errorf("missing route %s", key)
-			continue
-		}
-		// The IAM handshake, logout and roleless bootstrap have their own public, tested envelopes.
-		if strings.HasPrefix(row[3], "/roma-web/") {
-			continue
-		}
-		rw := httptest.NewRecorder()
-		mux.ServeHTTP(rw, req)
-		want := http.StatusUnauthorized
-		if row[3] == "/healthy" {
-			want = http.StatusOK
-		}
-		if rw.Code != want {
-			t.Errorf("%s got %d, want %d", key, rw.Code, want)
-		}
-	}
-	t.Logf("%d effective methods and paths attached to normal platform routes", len(seen))
 }

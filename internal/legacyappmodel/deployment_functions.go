@@ -1,10 +1,12 @@
 package legacyappmodel
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"io"
 	"math/big"
 	"regexp"
 	"strings"
@@ -67,11 +69,71 @@ func resolveDeploymentFunctions(ctx context.Context, body document, scope Deploy
 	if err != nil {
 		return nil, err
 	}
-	resolved, err := decodeESImportObject([]byte(rendered))
+	resolved, err := decodeJSONDocument([]byte(rendered))
 	if err != nil {
 		return nil, errDeploymentFunctionBody
 	}
 	return resolved, nil
+}
+
+func decodeJSONDocument(raw []byte) (document, error) {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	v, err := readStrictJSONValue(d, 0)
+	obj, ok := v.(map[string]any)
+	if err != nil || !ok {
+		return nil, errors.New("对象结构无效")
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return nil, errors.New("对象后仍有内容")
+	}
+	return obj, nil
+}
+
+func readStrictJSONValue(d *json.Decoder, depth int) (any, error) {
+	if depth > 32 {
+		return nil, errors.New("JSON 层级过深")
+	}
+	t, err := d.Token()
+	if err != nil {
+		return nil, err
+	}
+	switch t {
+	case json.Delim('{'):
+		obj := make(map[string]any)
+		for d.More() {
+			key, err := d.Token()
+			if err != nil {
+				return nil, err
+			}
+			name, ok := key.(string)
+			if _, seen := obj[name]; !ok || seen || strings.ContainsRune(name, 0) {
+				return nil, errors.New("JSON 对象键重复或无效")
+			}
+			obj[name], err = readStrictJSONValue(d, depth+1)
+			if err != nil {
+				return nil, err
+			}
+		}
+		_, err = d.Token()
+		return obj, err
+	case json.Delim('['):
+		elements := make([]any, 0)
+		for d.More() {
+			value, err := readStrictJSONValue(d, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			elements = append(elements, value)
+		}
+		_, err = d.Token()
+		return elements, err
+	default:
+		if raw, ok := t.(string); ok && strings.ContainsRune(raw, 0) {
+			return nil, errors.New("JSON 文本含空字符")
+		}
+		return t, nil
+	}
 }
 
 // resolveDeploymentFunctionText expands only the original matches in text.

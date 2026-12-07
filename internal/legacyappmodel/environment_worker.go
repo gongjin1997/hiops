@@ -70,7 +70,6 @@ func (s service) claimEnvironmentBatch(ctx context.Context, app, project string)
   coalesce(d.payload->>'executor','') AS executor,coalesce(d.payload->>'stackId','') AS stack
  FROM liveops_deployment_doc d
  WHERE coalesce(nullif(d.payload->>'appId',''),d.payload->>'appid')=$1
- AND coalesce(d.payload->>'esImportState','') <> 'pending-review'
  AND (d.payload->>'workerCheckedAt' IS NULL OR d.payload->>'workerCheckedAt'<$6)
  AND (($7::boolean AND d.family=$4 AND d.payload->>'executor'='salt-stack-script' AND d.payload->>'status'='running')
   OR (d.family=$2 AND lower(d.payload->>'status') IN ('create','running')

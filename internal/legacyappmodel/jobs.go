@@ -159,9 +159,6 @@ func (s service) modifyJobStatus(r *http.Request, in document) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if job.string("esImportState") == esImportPending {
-		return reply{}, modelError("归档模型作业等待核对")
-	}
 	if next == "running" {
 		var resumeErr error
 		now := time.Now().Format(timeFormat)

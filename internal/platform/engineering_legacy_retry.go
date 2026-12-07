@@ -17,5 +17,5 @@ func resetEngineeringDeployChecks(ctx context.Context, tx *sql.Tx, id string, sn
 		id, marshalEngineering(snapshot["start"]), marshalEngineering(snapshot["test"])); err != nil {
 		return err
 	}
-	return clearHistoricalFollowup(ctx, tx, id)
+	return nil
 }

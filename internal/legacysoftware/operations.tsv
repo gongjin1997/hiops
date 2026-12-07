@@ -1,8 +1,0 @@
-method	path	file	function	proof
-POST	/liveops/foundation/api/applicationInfo/query	internal/legacysoftware/architecture.go	applicationLevels	原 Mapper 与授权、层级/排名本地数据、服务目录签发令牌并向独立协议端发起真实 HTTP
-POST	/liveops/foundation/api/applicationInfo/getAppTreePath	internal/legacysoftware/architecture.go	applicationPath	原 Mapper 与授权、层级/排名本地数据、服务目录签发令牌并向独立协议端发起真实 HTTP
-GET	/liveops/foundation/api/applicationInfo/getMenuTree	internal/legacysoftware/architecture.go	applicationMenu	原 Mapper 与授权、层级/排名本地数据、服务目录签发令牌并向独立协议端发起真实 HTTP
-POST	/liveops/foundation/api/applicationInfo/queryMicroServices	internal/legacysoftware/architecture.go	microservices	原 Mapper 与授权、层级/排名本地数据、服务目录签发令牌并向独立协议端发起真实 HTTP
-GET	/liveops/foundation/api/softwareVersionView/top	internal/legacysoftware/architecture.go	releaseRank	原 Mapper 与授权、层级/排名本地数据、服务目录签发令牌并向独立协议端发起真实 HTTP
-GET	/liveops/foundation/api/software-repository/packages	internal/legacysoftware/repository.go	readPackagePage	原文件目录与部分删除响应，Go 真实 PostgreSQL 作用域、引用保护与仓库删除回执联测
-DELETE	/liveops/foundation/api/software-repository/delete	internal/legacysoftware/repository.go	deleteCatalogFile	原文件目录与部分删除响应，Go 真实 PostgreSQL 作用域、引用保护与仓库删除回执联测

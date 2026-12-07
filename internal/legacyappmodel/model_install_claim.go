@@ -112,7 +112,7 @@ func modelStepGraphClaimAllowed(ctx context.Context, tx *sql.Tx, project, app, a
 	for {
 		id := job.string("jobId")
 		if id == "" || seen[id] || len(seen) > 30 || job.string("createBy") != actor || job.string("groupId") != group ||
-			job["runtimeGlobalWork"] != true || (kind == "sendFile" && !controlPlugin(deploymentDriver(job)) || kind != "sendFile" && !supportsModelMinion(deploymentDriver(job))) || job.string("esImportState") == esImportPending {
+			job["runtimeGlobalWork"] != true || (kind == "sendFile" && !controlPlugin(deploymentDriver(job)) || kind != "sendFile" && !supportsModelMinion(deploymentDriver(job))) {
 			return false, false, nil
 		}
 		seen[id] = true

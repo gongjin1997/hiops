@@ -16,28 +16,8 @@ internal/legacyappmodel/cloud_runtime.go * # Salt 堆栈命令过渡运行时，
 internal/platform/clouddragon_files.go * # 外部制品库，P3-08 删除
 internal/platform/clouddragon_storage.go * # 外部制品库存储，P3-08 删除
 internal/platform/engineering_dialing.go * # 外部拨测，P3-02/P3-08 删除
-internal/platform/engineering_legacy_dialing.go * # 外部拨测兼容，P3-02/P3-08 删除
 internal/gaiaprovider/** * # 外部主机感知与拨测客户端，P3-08 删除
 internal/iacprovider/** * # 外部 IaC 平台客户端，P3-08 删除
 
 # 原版页面清单（P6-16 删除）
 internal/businesspage/** * # 原版页面清单，P6-16 删除
-
-# 3.6 对照测试、原系统导入、台账与旧文档（P1-05 / P8-04 删除）
-**/testdata/run-java-parity* * # 原实现对照测试脚本，P1-05 删除
-**/testdata/*parity* * # 原实现对照测试夹具，P1-05 删除
-**/*_oracle_test.go * # 原实现对照测试，P1-05 删除
-cmd/liveops/import.go * # 原系统导入入口，P1-05 删除
-scripts/export-delivery * # 原系统导出脚本，P1-05 删除
-internal/legacyappmodel/es_import* * # 原系统历史导入，P1-05 删除
-internal/legacycmdb/audit_log_import.go * # 原系统资产日志导入，P1-05 删除
-internal/platform/engineering_historical* * # 原系统工程历史导入，P1-05 删除
-internal/platform/historical_receipt_access.go * # 原系统历史回执核对，P1-05 删除
-**/operations.tsv * # 原接口台账，P1-05 删除
-**/partial-operations.tsv * # 原接口台账，P1-05 删除
-**/browser-operations.tsv * # 原页面台账，P1-05 删除
-scripts/legacy-coverage * # 原接口覆盖校验脚本，P1-05 删除
-scripts/check-original-* * # 原接口边界校验脚本，P1-05 删除
-docs/*.tsv * # 原接口台账，P1-05 删除
-docs/异步追溯/** * # 原系统追溯台账，P1-05 删除
-docs/环境存储归属/** * # 原系统旧文档，P1-05 删除

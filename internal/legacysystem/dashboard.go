@@ -276,18 +276,6 @@ func (s Service) expandJob(r *http.Request, app string, job jsonMap, ancestors m
 			}
 		}
 	}
-	// Previous history import deliberately dropped the original task list.
-	// Independently reconciled resource steps have their own safe projection.
-	if len(tasks) == 0 && stringVal(job["esImportState"]) == "pending-review" &&
-		stringVal(job["esImportDigest"]) != "" && stringVal(job["esImportSourceApp"]) != "" {
-		recovered, err := s.archivedResourceJobTasks(r, app, id, stringVal(job["esImportSourceApp"]))
-		if err != nil {
-			return err
-		}
-		if len(recovered) > 0 {
-			job["taskList"] = recovered
-		}
-	}
 	hosts, err := s.related(r, app, "dp_appmodel_joblog_t", "jobId", id)
 	if err != nil {
 		return err
@@ -298,31 +286,4 @@ func (s Service) expandJob(r *http.Request, app string, job jsonMap, ancestors m
 	}
 	job["hostAll"] = view
 	return nil
-}
-
-func (s Service) archivedResourceJobTasks(r *http.Request, app, job, source string) ([]jsonMap, error) {
-	rows, err := s.db.QueryContext(r.Context(), `SELECT jsonb_build_object(
-  'taskId',t.id,'taskType',t.payload->'taskType','taskName',t.payload->'taskName',
-  'status',t.payload->'status','endDate',t.payload->'endDate','execBody','{}',
-  'hostInfos',coalesce((SELECT jsonb_agg(jsonb_build_object(
-      'logId',l.id,'taskId',t.id,'taskType',t.payload->'taskType','status',l.payload->'status',
-      'endDate',l.payload->'endDate','execResult',l.payload->'execResult') ORDER BY l.seq)
-     FROM liveops_deployment_doc l WHERE l.family='dp_appmodel_tasklog_t'
-      AND l.payload->>'appId'=$1 AND l.payload->>'taskId'=t.id
-      AND ((t.payload->>'taskType'='createCloudDns' AND l.payload->'originalDNSReceipt'='true'::jsonb)
-       OR (t.payload->>'taskType'='gaussOp' AND l.payload->>'taskType'='gaussOp'
-        AND l.payload->>'esImportSourceApp'=$3 AND l.payload->>'esImportState'='pending-review'
-        AND l.payload->>'esImportDigest' IS NOT NULL AND l.payload ? 'originalGaussAcceptedId'
-        AND l.payload->>'status'=t.payload->>'status'))),'[]'::jsonb))
- FROM liveops_deployment_doc t WHERE t.family='dp_appmodel_task_t'
-  AND t.payload->>'appId'=$1 AND t.payload->>'jobId'=$2 AND t.payload->>'esImportSourceApp'=$3
-  AND t.payload->>'esImportState'='pending-review'
-  AND t.payload->>'esImportDigest' IS NOT NULL AND t.payload->>'status' IN ('success','fail')
-  AND ((t.payload->>'taskType'='createCloudDns' AND t.payload->>'originalDNSReceipt'=t.payload->>'status')
-   OR (t.payload->>'taskType'='gaussOp' AND t.payload->>'originalGaussReceipt'=t.payload->>'status'))
- ORDER BY t.seq`, app, job, source)
-	if err != nil {
-		return nil, err
-	}
-	return decodeRows(rows)
 }

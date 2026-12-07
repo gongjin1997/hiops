@@ -15,13 +15,12 @@ func TestControlWaitRetainsGroupDecisionAfterRestart(t *testing.T) {
 	}
 	exec(`INSERT INTO liveops_deployment_doc(family,id,payload) VALUES
  ('dp_appmodel_t','consumer-model','{"appId":"owner","assAmIds":["source"]}'),
- ('dp_appmodelgroupjob_t','run','{"appId":"owner","jobName":"old-run-name","status":"running","groupMembers":[{"jobId":"consumer"},{"jobId":"producer"},{"jobId":"pending"}]}'),
+ ('dp_appmodelgroupjob_t','run','{"appId":"owner","jobName":"old-run-name","status":"running","groupMembers":[{"jobId":"consumer"},{"jobId":"producer"}]}'),
  ('dp_appmodel_job_t','consumer','{"appId":"owner","amId":"consumer-model","groupId":"run","createBy":"operator","status":"running","inputParams":[{"key":"source.flag","type":"string","value":"true"}],"taskList":[{"taskType":"sleepStep","taskId":"wait"}]}'),
  ('dp_appmodel_task_t','wait','{"appId":"owner","jobId":"consumer","taskName":"wait","taskType":"sleepStep","status":"create","execBody":{"skip":"${source.flag}","startAmId":"source","startName":"ready"}}'),
  ('dp_appmodel_job_t','producer','{"appId":"owner","amId":"source","groupId":"old-run-name","status":"running","inputParams":[{"key":"flag","type":"string","value":"private-false-value"}],"taskList":[{"taskType":"startStep","taskId":"signal"}]}'),
  ('dp_appmodel_task_t','signal','{"appId":"owner","jobId":"producer","taskName":"ready","taskType":"startStep","status":"create"}'),
  ('dp_appmodel_job_t','unlisted','{"appId":"owner","amId":"source","groupId":"run","inputParams":[{"key":"flag","value":"true"}]}'),
- ('dp_appmodel_job_t','pending','{"appId":"owner","amId":"source","groupId":"old-run-name","esImportState":"pending-review","inputParams":[{"key":"flag","value":"true"}]}'),
  ('dp_appmodel_job_t','outside','{"appId":"foreign","amId":"source","groupId":"run","inputParams":[{"key":"flag","value":"true"}]}'),
  ('dp_appmodel_job_t','other-run','{"appId":"owner","amId":"source","groupId":"elsewhere","inputParams":[{"key":"flag","value":"true"}]}')`)
 	tick := func(wantState string) {

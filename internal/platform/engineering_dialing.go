@@ -15,16 +15,7 @@ func (s *Server) advanceEngineeringCheck(ctx context.Context, tx *sql.Tx, i engi
 		return s.runEngineeringScriptCheck(ctx, tx, i, i.receipt)
 	}
 	max := engineeringStageSeconds(i.config, i.stage, "maxtime")
-	if oldMax := engineeringInt(i.receipt["historicalTestMax"]); oldMax > 0 {
-		max = oldMax
-	}
 	attempt := engineeringInt(i.receipt["attempt"])
-	if max > 0 && engineeringInt(i.receipt["historicalTestMax"]) == max && attempt > 0 {
-		if _, err := tx.ExecContext(ctx, `UPDATE legacy_deploy_service_log SET dialing_test=
- (dialing_test::jsonb || jsonb_build_object('retryTime',$2::int))::text WHERE id=$1`, i.service, attempt); err != nil {
-			return err
-		}
-	}
 	if state != "fail" || attempt < 1 || attempt >= max || max > 604800/engineeringPollSeconds(i) {
 		return s.completeEngineering(ctx, tx, i, state, message, i.receipt)
 	}

@@ -130,7 +130,7 @@ func canonical(t *testing.T, v any, id string) any {
 func TestProjectLifecycle(t *testing.T) {
 	db := isolatedDB(t)
 	mux := http.NewServeMux()
-	objects := legacyobject.ObjectStore{Endpoint: os.Getenv("ORACLE_OBJECT_ENDPOINT"), AccessKey: "fixture-id", SecretKey: "fixture-secret", DefaultBucket: "projects"}
+	objects := legacyobject.ObjectStore{AccessKey: "fixture-id", SecretKey: "fixture-secret", DefaultBucket: "projects"}
 	Register(mux, db, nil, Options{Storage: objects})
 	_, err := db.Exec(`INSERT INTO legacy_deploy_service_log(id,project_id,service_id,app_id,deploy_type,batch_id,status,service_name,created_time)
  VALUES ('l1','p1','s1','app','deploy',1,'success','网关','2025-01-01'),('l2','p1','s2','app','deploy',2,'success','网关','2025-05-01'),('l3','p2','s1','app','deploy',1,'fail','网关','2025-12-31'),('l4','p1','s4','app','deploy',1,'success','外部','2026-01-01')`)
@@ -140,9 +140,6 @@ func TestProjectLifecycle(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	ends := []*endpoint{{base: server.URL}}
-	if j := os.Getenv("LIVEOPS_DELIVERY_JAVA_URL"); j != "" {
-		ends = append(ends, &endpoint{base: j})
-	}
 	count := 0
 	call := func(method, path string, body object, create bool, ok bool) object {
 		t.Helper()

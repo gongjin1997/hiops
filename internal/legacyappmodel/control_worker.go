@@ -25,7 +25,6 @@ func (s service) reconcileLocalControls(ctx context.Context, app string, authori
  AND (lower(d.payload->>'status') IN ('create','running') OR
    (d.payload->>'status'='stop' AND d.payload->>'runtimeGlobalWork'='true' AND (d.payload->>'modelFileCheckAt'<=$3 OR d.payload->>'modelScriptCheckAt'<=$3)) OR
    (d.payload->>'status'='stop' AND d.payload->>'runtimeGlobalWork'='true' AND d.payload->>'runtimeAwaitingReceipt'='true'))
- AND coalesce(d.payload->>'esImportState','') <> 'pending-review'
  AND coalesce(d.payload->>'executor','')='' AND coalesce(d.payload->>'providerJobId','')=''
  AND coalesce(d.payload->>'pluginType','') IN ('','local','saltstack','local-environment','local-work-v2','local-model-minion','local-model-catalog','local-model-file','local-model-script','local-model-sendapi','local-model-resource','local-model-update-config')
  AND coalesce(d.payload->>'createBy','')<>''
@@ -95,7 +94,7 @@ func (s service) advanceLocalControl(ctx context.Context, app, id, actor string,
 	pausedScript := job.string("status") == "stop" && job["runtimeGlobalWork"] == true && job.string("modelScriptPending") != ""
 	observingStop := pausedFile || pausedScript || (job.string("status") == "stop" || supportsModelMinion(deploymentDriver(job)) && job.string("status") == "fail") &&
 		job["runtimeGlobalWork"] == true && job["runtimeAwaitingReceipt"] == true
-	if job.string("esImportState") == esImportPending || terminalJob(job.string("status")) && !observingStop || job.string("createBy") != actor || externallyDispatchedJob(job) ||
+	if terminalJob(job.string("status")) && !observingStop || job.string("createBy") != actor || externallyDispatchedJob(job) ||
 		job.string("executor") != "" || !controlPlugin(deploymentDriver(job)) ||
 		job.string("controlCheckedAt") >= workerTimestamp(now.Add(-controlPollDelay)) {
 		return nil
@@ -590,7 +589,6 @@ func (s service) ownedControlJobs(ctx context.Context, tx *sql.Tx, app string, r
 	}
 	const query = `SELECT id,payload FROM liveops_deployment_doc
  WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'groupId'=ANY($3) AND payload->>'amId'=ANY($4)
- AND coalesce(payload->>'esImportState','') <> 'pending-review'
  ORDER BY payload->>'createDate' DESC NULLS LAST,seq LIMIT 1001`
 	rows, err := tx.QueryContext(ctx, query, modelJobFamily, app, pq.Array(groupIDs), pq.Array(models))
 	if err != nil {

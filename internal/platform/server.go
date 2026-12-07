@@ -36,7 +36,6 @@ type Options struct {
 	Dialing                   gaiaprovider.Reports
 	IaCProvider               *iacprovider.Client
 	IaCProviders              map[string]*iacprovider.Client
-	EngineeringHistory        map[string]EngineeringHistoryConfig
 	EnvironmentDSN            string
 	CMDB                      legacycmdb.Options
 	CMDBGaiaProviders         map[string]gaiaprovider.HostReader

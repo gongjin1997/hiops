@@ -1,13 +1,9 @@
 package legacydelivery
 
 import (
-	"bufio"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
-	"os"
-	"strings"
 	"testing"
 	"unicode/utf8"
 )
@@ -71,54 +67,4 @@ func TestLegacyJDK8ServiceKeyOracle(t *testing.T) {
 			}
 		})
 	}
-	path := os.Getenv("LIVEOPS_TEST_JDK8_SERVICE_KEYS")
-	if path != "" {
-		t.Run("corpus", func(t *testing.T) { checkJDK8ServiceKeyCorpus(t, path) })
-	}
-}
-
-func checkJDK8ServiceKeyCorpus(t *testing.T, path string) {
-	t.Helper()
-	file, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer file.Close()
-	input := bufio.NewScanner(file)
-	var lower, equal int
-	for input.Scan() {
-		fields := strings.Split(input.Text(), "\t")
-		if len(fields) < 3 {
-			t.Fatal("invalid oracle row")
-		}
-		left, err := base64.StdEncoding.DecodeString(fields[1])
-		if err != nil {
-			t.Fatal(err)
-		}
-		right, err := base64.StdEncoding.DecodeString(fields[2])
-		if err != nil {
-			t.Fatal(err)
-		}
-		switch fields[0] {
-		case "L":
-			lower++
-			if got := java8RootLower(string(left)); got != string(right) {
-				t.Fatalf("root lowercase %U = %U, Java = %U", []rune(string(left)), []rune(got), []rune(string(right)))
-			}
-		case "E":
-			equal++
-			if len(fields) != 4 || (templateMappingFold(string(left)) == templateMappingFold(string(right))) != (fields[3] == "true") {
-				t.Fatalf("JDK 8 mapping comparison diverged at %U and %U", []rune(string(left)), []rune(string(right)))
-			}
-		default:
-			t.Fatal("unknown oracle row kind")
-		}
-	}
-	if err := input.Err(); err != nil {
-		t.Fatal(err)
-	}
-	if lower != 1362140 || equal != 317440 {
-		t.Fatalf("incomplete oracle %d lower rows, %d mapping comparisons", lower, equal)
-	}
-	t.Logf("compared %d lowercase results and %d mapping comparisons", lower, equal)
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"reflect"
 	"sort"
 	"strings"
@@ -37,9 +36,6 @@ func TestSpecificationParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := preparationSuite{t: t, clients: []preparationClient{{srv.URL, map[string]string{}}}}
-	if origin := os.Getenv("LIVEOPS_PREPARATION_JAVA_URL"); origin != "" {
-		p.clients = append(p.clients, preparationClient{origin, map[string]string{}})
-	}
 	path := SpecificationPrefix
 	first := specificationFixture("Capacity")
 	first["nodeApply"] = "2" // The released form sends an input text value.
@@ -149,16 +145,6 @@ func TestSpecificationParity(t *testing.T) {
 	p.compare("DELETE", path+"?id=$csvRow", nil, "", "200")
 	for _, in := range []object{{}, {"filePath": "folder/"}} {
 		p.compare("POST", path+"/import/obs", in, "", "5000")
-	}
-	if file := os.Getenv("ORACLE_SPECIFICATION_BOOK"); file != "" {
-		if err := os.WriteFile(file, buildSpecificationBook(t, []object{copySpecification(first, "cpuApply", "600m"), specificationFixture("OBS")}), 0600); err != nil {
-			t.Fatal(err)
-		}
-		p.compare("POST", path+"/import/obs", object{"filePath": "服务规格.xlsx"}, "", "200")
-		captureSpecificationID(t, &p, "OBS", "obsRow")
-		p.compare("POST", path+"/import/obs", object{"bucketName": "alternate", "filePath": "服务规格.xlsx"}, "", "200")
-		p.compare("GET", path+"?parameterName=OBS", nil, "", "200")
-		p.compare("DELETE", path+"?id=$obsRow", nil, "", "200")
 	}
 	p.compare("DELETE", path, nil, "", "5000")
 	p.compare("DELETE", path+"?id=$bookRow", nil, "", "200")

@@ -1,4 +1,0 @@
-method	path	file	function	proof
-ANY	/liveops/runtime/api/**	internal/legacyruntime/dispatch.go	rule	原路由/试调协议、本地登记上游、真实 HTTP 转发、映射、窗口限额与 PostgreSQL 监控
-ANY	/liveops/runtime/api/checkOut	internal/legacyruntime/dispatch.go	prepare	原路由/试调协议、本地登记上游、真实 HTTP 转发、映射、窗口限额与 PostgreSQL 监控
-ANY	/liveops/runtime/api/routerCheckOut	internal/legacyruntime/dispatch.go	serve	原路由/试调协议、本地登记上游、真实 HTTP 转发、映射、窗口限额与 PostgreSQL 监控

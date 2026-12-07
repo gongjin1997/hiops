@@ -44,12 +44,6 @@ func run() error {
 	db.SetMaxOpenConns(24)
 	db.SetMaxIdleConns(6)
 	db.SetConnMaxLifetime(30 * time.Minute)
-	if len(os.Args) > 1 {
-		switch os.Args[1] {
-		case "import-delivery", "import-cmdb-log", "import-appdeploy-history":
-			return runImport(ctx, db, os.Args[1], os.Args[2:], os.Stdout)
-		}
-	}
 	addr := os.Getenv("LIVEOPS_LISTEN")
 	if addr == "" {
 		addr = "127.0.0.1:17880"

@@ -211,7 +211,7 @@ func (s *Server) refreshEngineeringService(ctx context.Context, id, actor string
 	return s.refreshEngineeringServiceMode(ctx, id, actor, false, false)
 }
 
-func (s *Server) refreshEngineeringServiceMode(ctx context.Context, id, actor string, manual, activateSingle bool) (any, error) {
+func (s *Server) refreshEngineeringServiceMode(ctx context.Context, id, actor string, manual, _ bool) (any, error) {
 	if id == "" {
 		return nil, policyError("服务编号不能为空")
 	}
@@ -220,27 +220,17 @@ func (s *Server) refreshEngineeringServiceMode(ctx context.Context, id, actor st
 		return nil, err
 	}
 	defer tx.Rollback()
-	var history engineeringHistory
-	var active bool
-	err = tx.QueryRowContext(ctx, `SELECT project_id,app_id,deploy_type,coalesce(stage,'deploy'),coalesce(status,''),
- coalesce(callback_parameter,''),coalesce(nullif(CASE stage WHEN 'test' THEN dialing_test WHEN 'start' THEN start_result ELSE deploy_result END,''),'{}'),
- coalesce(begin_time>=clock_timestamp()-interval '5 seconds',false),
- EXISTS(SELECT 1 FROM liveops_engineering_runs r JOIN liveops_engineering_items i ON i.run_id=r.id
-  WHERE r.project=l.project_id AND i.service=l.id AND r.ended IS NULL)
- FROM legacy_deploy_service_log l WHERE id=$1`, id).Scan(&history.project, &history.app, &history.kind, &history.stage, &history.state, &history.callback, &history.result, &history.recentDeployment, &active)
+	var project, app, stage, document string
+	err = tx.QueryRowContext(ctx, `SELECT project_id,app_id,coalesce(stage,'deploy'),
+ coalesce(nullif(CASE stage WHEN 'test' THEN dialing_test WHEN 'start' THEN start_result ELSE deploy_result END,''),'{}')
+ FROM legacy_deploy_service_log WHERE id=$1`, id).Scan(&project, &app, &stage, &document)
 	if err != nil {
 		return nil, err
 	}
-	project, document := history.project, history.result
-	// Do not hold membership or project locks while the old report is read.
-	// The historical write path checks the latest permission under lock.
-	deferredAuth := !active && history.stage == "start" && (history.state == "run" || history.state == "running")
-	if !deferredAuth {
-		if err = authorizeChange(ctx, tx, s.legacyProject(), actor, "operator"); err != nil {
-			return nil, err
-		}
+	if err = authorizeChange(ctx, tx, s.legacyProject(), actor, "operator"); err != nil {
+		return nil, err
 	}
-	if err = allowDeploy(ctx, tx, s.legacyProject(), history.app, actor); err != nil {
+	if err = allowDeploy(ctx, tx, s.legacyProject(), app, actor); err != nil {
 		return nil, err
 	}
 	var item engineeringItem
@@ -248,33 +238,19 @@ func (s *Server) refreshEngineeringServiceMode(ctx context.Context, id, actor st
 	err = tx.QueryRowContext(ctx, `SELECT r.id,r.project,r.stage,r.level,r.actor,r.state,i.service,i.state,i.stop_after,i.receipt,i.inputs
  FROM liveops_engineering_runs r JOIN liveops_engineering_items i ON r.id=i.run_id WHERE r.project=$2 AND i.service=$1 AND i.state='watch' ORDER BY r.started DESC LIMIT 1 FOR UPDATE OF r,i`, id, project).Scan(&item.run, &item.project, &item.stage, &item.level, &item.actor, &item.runState, &item.service, &item.state, &item.stop, &raw, &inputs)
 	if err == nil {
-		if deferredAuth {
-			// A protected queue entry appeared after the history snapshot.
-			return nil, policyError("服务已由当前执行队列接管")
-		}
 		if err = json.Unmarshal(raw, &item.receipt); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal(inputs, &item.config); err != nil {
 			return nil, err
 		}
-		if mapField(item.receipt, "oldStartup") != nil {
-			status, e := s.readQueuedHistoricalStart(ctx, item)
-			if e != nil {
-				return nil, e
-			}
-			if err = s.queuedHistoricalStart(ctx, tx, item, status); err != nil {
+		state, msg, e := s.engineeringReceipt(ctx, tx, item.receipt)
+		if e != nil {
+			return nil, e
+		}
+		if state != "run" {
+			if err = s.advanceEngineeringCheck(ctx, tx, item, state, msg); err != nil {
 				return nil, err
-			}
-		} else {
-			state, msg, e := s.engineeringReceipt(ctx, tx, item.receipt)
-			if e != nil {
-				return nil, e
-			}
-			if state != "run" {
-				if err = s.advanceEngineeringCheck(ctx, tx, item, state, msg); err != nil {
-					return nil, err
-				}
 			}
 		}
 		if document, err = readEngineeringServiceStage(ctx, tx, id, item.stage); err != nil {
@@ -282,35 +258,23 @@ func (s *Server) refreshEngineeringServiceMode(ctx context.Context, id, actor st
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
-	} else if manual && history.state == "create" {
-		document, err = s.resumeImportedEngineeringStage(ctx, tx, history, id, actor)
-		if err != nil {
-			return nil, err
-		}
-	} else if document, err = checkHistoricalEngineering(ctx, tx, history, id, actor, s, manual); err != nil {
-		return nil, err
 	}
 	var out portalInput
 	if err = json.Unmarshal([]byte(document), &out); err != nil {
 		return nil, err
 	}
-	if manual && history.stage == "deploy" {
+	if manual && stage == "deploy" {
 		if result := mapField(out, "result"); portalText(result, "status") != "" && result["data"] != nil {
 			out = result
 		}
 	}
-	if activateSingle {
-		if deferredAuth {
-			if err = authorizeChange(ctx, tx, s.legacyProject(), actor, "operator"); err != nil {
-				return nil, err
-			}
-			if err = allowDeploy(ctx, tx, s.legacyProject(), history.app, actor); err != nil {
-				return nil, err
-			}
-		}
-		if err = registerEngineeringSingleSchedule(ctx, tx, project, id, actor); err != nil {
-			return nil, err
-		}
-	}
 	return out, tx.Commit()
+}
+
+func readEngineeringServiceStage(ctx context.Context, tx *sql.Tx, id, stage string) (string, error) {
+	var raw string
+	err := tx.QueryRowContext(ctx, `SELECT coalesce(nullif(CASE $2 WHEN 'test' THEN dialing_test
+ WHEN 'start' THEN start_result ELSE deploy_result END,''),'{}')
+ FROM legacy_deploy_service_log WHERE id=$1`, id, stage).Scan(&raw)
+	return raw, err
 }

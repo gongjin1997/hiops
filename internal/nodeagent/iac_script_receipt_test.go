@@ -20,9 +20,9 @@ import (
 
 func runIACScriptReceiptAgent(t *testing.T, root string) {
 	t.Helper()
-	opts := Options{Root: root, ServerURL: os.Getenv("LIVEOPS_IAC_FIXTURE_AGENT_SERVER"),
-		NodeID: os.Getenv("LIVEOPS_IAC_FIXTURE_AGENT_NODE"), Token: os.Getenv("LIVEOPS_IAC_FIXTURE_AGENT_TOKEN"),
-		IACOperationsFile: os.Getenv("LIVEOPS_IAC_FIXTURE_AGENT_MANIFEST"), PollInterval: 50 * time.Millisecond}
+	opts := Options{Root: root, ServerURL: os.Getenv("IAC_RECEIPT_TEST_SERVER"),
+		NodeID: os.Getenv("IAC_RECEIPT_TEST_NODE"), Token: os.Getenv("IAC_RECEIPT_TEST_TOKEN"),
+		IACOperationsFile: os.Getenv("IAC_RECEIPT_TEST_MANIFEST"), PollInterval: 50 * time.Millisecond}
 	if err := Run(t.Context(), opts); err != nil {
 		t.Fatal(err)
 	}
@@ -31,9 +31,9 @@ func runIACScriptReceiptAgent(t *testing.T, root string) {
 func launchIACReceiptAgent(t *testing.T, opts Options) *exec.Cmd {
 	t.Helper()
 	command := exec.Command(os.Args[0], "-test.run=^TestIACScriptReceiptRestartsOneRealExecution$")
-	command.Env = append(os.Environ(), "LIVEOPS_IAC_FIXTURE_AGENT_ROOT="+opts.Root,
-		"LIVEOPS_IAC_FIXTURE_AGENT_SERVER="+opts.ServerURL, "LIVEOPS_IAC_FIXTURE_AGENT_NODE="+opts.NodeID,
-		"LIVEOPS_IAC_FIXTURE_AGENT_TOKEN="+opts.Token, "LIVEOPS_IAC_FIXTURE_AGENT_MANIFEST="+opts.IACOperationsFile)
+	command.Env = append(os.Environ(), "IAC_RECEIPT_TEST_ROOT="+opts.Root,
+		"IAC_RECEIPT_TEST_SERVER="+opts.ServerURL, "IAC_RECEIPT_TEST_NODE="+opts.NodeID,
+		"IAC_RECEIPT_TEST_TOKEN="+opts.Token, "IAC_RECEIPT_TEST_MANIFEST="+opts.IACOperationsFile)
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func waitIACReceipt(t *testing.T, condition func() bool) {
 }
 
 func TestIACScriptReceiptRestartsOneRealExecution(t *testing.T) {
-	if root := os.Getenv("LIVEOPS_IAC_FIXTURE_AGENT_ROOT"); root != "" {
+	if root := os.Getenv("IAC_RECEIPT_TEST_ROOT"); root != "" {
 		runIACScriptReceiptAgent(t, root)
 		return
 	}

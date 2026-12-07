@@ -19,6 +19,8 @@ import (
 //go:embed schema.sql
 var Schema string
 
+const LogSchema = "ALTER TABLE legacy_deploy_service_log ADD COLUMN deploy_level varchar(64);"
+
 const Prefix = "/liveops/model/api/deploy/project"
 
 type object = map[string]any

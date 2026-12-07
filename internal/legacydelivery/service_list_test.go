@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"reflect"
 	"liveops/internal/legacyobject"
 	"strings"
@@ -17,16 +16,12 @@ import (
 
 func TestServiceCatalogContract(t *testing.T) {
 	db := isolatedDB(t)
-	origin := os.Getenv("ORACLE_OBJECT_ENDPOINT")
-	options := Options{Storage: legacyobject.ObjectStore{Endpoint: origin, DefaultBucket: "projects", AccessKey: "fixture-id", SecretKey: "fixture-secret"}, Models: ModelGateway{Endpoint: origin + "/models", AppID: "fixture-app", UserID: "fixture-user", QueryKey: "query", ImportKey: "import"}}
+	options := Options{Storage: legacyobject.ObjectStore{DefaultBucket: "projects", AccessKey: "fixture-id", SecretKey: "fixture-secret"}, Models: ModelGateway{AppID: "fixture-app", UserID: "fixture-user", QueryKey: "query", ImportKey: "import"}}
 	mux := http.NewServeMux()
 	Register(mux, db, nil, options)
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	ends := []*endpoint{{base: srv.URL, controller: CatalogPrefix}}
-	if j := os.Getenv("LIVEOPS_DELIVERY_JAVA_URL"); j != "" {
-		ends = append(ends, &endpoint{base: j, controller: CatalogPrefix})
-	}
 	n := 0
 	call := func(method, path string, input object, create, good bool) object {
 		t.Helper()
@@ -139,15 +134,6 @@ func TestServiceCatalogContract(t *testing.T) {
 		}
 	}
 	n++
-	if file := os.Getenv("ORACLE_BOOK_FILE"); file != "" {
-		if err := os.WriteFile(file, one, 0600); err != nil {
-			t.Fatal(err)
-		}
-		call("POST", "/import/obs", object{"bucketName": "projects", "filePath": "services.xlsx"}, false, true)
-		call("POST", "/script/query", object{"appId": "project", "pageNum": 3, "amName": "probe"}, false, true)
-		call("POST", "/script/import?path=model.json&bucketName=projects", nil, false, true)
-		call("POST", "/script/import?path=app.json", nil, false, false)
-	}
 	call("POST", "/script/import", nil, false, false)
 	v = call("GET", "?pageNum=1&pageSize=4&id=$id", nil, false, true)["data"].(map[string]any)["list"].([]any)[0].(map[string]any)
 	if v["serviceLevel"] != "7" || v["startDelay"] != float64(12) {

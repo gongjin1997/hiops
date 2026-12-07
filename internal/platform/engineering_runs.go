@@ -27,9 +27,6 @@ type engineeringRunInput struct {
 	request                     *http.Request
 	scheduled                   bool
 	retryDeploy                 bool
-	imported                    *engineeringHistory
-	receipt                     portalInput
-	retryAfter                  int64
 	services, stops             []string
 }
 
@@ -210,11 +207,7 @@ func (s *Server) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in engineer
 		if level != in.level {
 			return "", policyError("服务不属于所选部署层级")
 		}
-		if in.imported != nil {
-			if status != "create" || currentStage != in.stage || app != in.imported.app {
-				return "", policyError("旧服务待执行状态已经变化")
-			}
-		} else if status == "run" || status == "running" || status == "create" || status == "inplan" && !in.scheduled {
+		if status == "run" || status == "running" || status == "create" || status == "inplan" && !in.scheduled {
 			if in.retryDeploy {
 				return "", policyError("部署任务处于执行中状态，不能重试")
 			}
@@ -231,9 +224,6 @@ func (s *Server) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in engineer
 			return "", err
 		}
 		stripEngineeringFileApproval(snapshot)
-		if in.retryDeploy || in.imported != nil {
-			snapshot["legacyFollowup"] = true
-		}
 		if in.retryDeploy {
 			if err = resetEngineeringDeployChecks(ctx, tx, id, snapshot); err != nil {
 				return "", err
@@ -256,22 +246,11 @@ func (s *Server) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in engineer
 		if delay < 0 || delay > 604800 {
 			return "", policyError("检测延迟无效")
 		}
-		if in.receipt["resumeScript"] == true {
-			delay = 0
-		}
-		if in.retryAfter > 0 {
-			delay = in.retryAfter
-		}
 		if _, err = tx.ExecContext(ctx, `INSERT INTO liveops_engineering_items(run_id,service,position,stop_after,inputs,due,receipt)
- VALUES($1,$2,$3,$4,$5,clock_timestamp()+make_interval(secs=>$6::double precision),coalesce(nullif($7::jsonb,'null'::jsonb),'{}'))`, run, id, idx, stop[id], inputs, delay, marshalEngineering(in.receipt)); err != nil {
+ VALUES($1,$2,$3,$4,$5,clock_timestamp()+make_interval(secs=>$6::double precision),'{}')`, run, id, idx, stop[id], inputs, delay); err != nil {
 			return "", err
 		}
 		if err = writeEngineeringLog(ctx, tx, id, in.stage, "create", "待执行", actor, nil); err != nil {
-			return "", err
-		}
-	}
-	if in.retryDeploy {
-		if err = registerEngineeringSingleSchedule(ctx, tx, in.project, in.services[0], actor); err != nil {
 			return "", err
 		}
 	}
@@ -332,9 +311,6 @@ func (s *Server) manageEngineeringRun(w http.ResponseWriter, r *http.Request) {
 		}
 		if err == nil && status != "success" && status != "cancel" {
 			err = writeEngineeringLog(r.Context(), tx, id, stage, "cancel", "已取消", r.Header.Get("userid"), nil)
-			if err == nil && stage != "deploy" {
-				err = clearHistoricalFollowup(r.Context(), tx, id)
-			}
 		}
 	} else if err == nil && skip {
 		res, e := tx.ExecContext(r.Context(), `UPDATE liveops_engineering_items SET stop_after=false,state=CASE WHEN state='held' THEN 'success' ELSE state END
@@ -422,4 +398,13 @@ func engineeringInt(v any) int64 {
 	}
 	n, _ := strconv.ParseInt(strings.TrimSpace(portalText(portalInput{"value": v}, "value")), 10, 64)
 	return n
+}
+
+func historicalText(row portalInput, keys ...string) string {
+	for _, key := range keys {
+		if value := portalText(row, key); value != "" {
+			return value
+		}
+	}
+	return ""
 }

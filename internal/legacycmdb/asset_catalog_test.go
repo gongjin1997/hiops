@@ -349,26 +349,18 @@ func TestAssetCatalogPostgres(t *testing.T) {
 		t.Fatalf("workbook template header: %v", header)
 	}
 	workbook := bytes.NewBuffer(nil)
-	if f := os.Getenv("LIVEOPS_CMDB_POI_IMPORT"); f != "" {
-		original, err := os.ReadFile(f)
-		if err != nil {
+	source := xlsgo.NewWorkbook()
+	for _, row := range [][]any{
+		{"host_name", "host_innerip", "description"},
+		{"from-workbook", "192.0.2.55", "北京服务"},
+		{"from-workbook", "192.0.2.55", "北京服务"},
+	} {
+		if err := source.Sheet(0).AppendRow(row...); err != nil {
 			t.Fatal(err)
 		}
-		workbook.Write(original)
-	} else {
-		source := xlsgo.NewWorkbook()
-		for _, row := range [][]any{
-			{"host_name", "host_innerip", "description"},
-			{"from-workbook", "192.0.2.55", "北京服务"},
-			{"from-workbook", "192.0.2.55", "北京服务"},
-		} {
-			if err := source.Sheet(0).AppendRow(row...); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if _, err := source.WriteTo(workbook); err != nil {
-			t.Fatal(err)
-		}
+	}
+	if _, err := source.WriteTo(workbook); err != nil {
+		t.Fatal(err)
 	}
 	var formBody bytes.Buffer
 	form := multipart.NewWriter(&formBody)
@@ -399,12 +391,7 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	if err := db.QueryRow("SELECT payload->>'description' FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'host_name'='from-workbook'", hostKind).Scan(&importedDescription); err != nil || importedDescription != "北京服务" {
 		t.Fatalf("imported text %q: %v", importedDescription, err)
 	}
-	exported := bookRequest("GET", "/host/download?appid=app&columnNames=host_name-host_innerip-description", "")
-	if name := os.Getenv("LIVEOPS_CMDB_POI_EXPORT"); name != "" {
-		if err := os.WriteFile(name, exported, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	_ = bookRequest("GET", "/host/download?appid=app&columnNames=host_name-host_innerip-description", "")
 	bookRequest("POST", "/host/downloadDetail", `{"detail":[{"host_name":"from-workbook","host_innerip":"192.0.2.55"}]}`)
 	emptyRequest := httptest.NewRequest("GET", Prefix+"/host/download?appid=empty&columnNames=host_name-host_innerip", nil)
 	emptyRequest.Header.Set("ops-appid", "empty")

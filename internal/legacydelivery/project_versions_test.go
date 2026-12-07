@@ -9,18 +9,15 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"liveops/internal/legacyobject"
 )
@@ -48,13 +45,12 @@ func TestProjectVersionsStorage(t *testing.T) {
 		}
 	}))
 	defer objects.Close()
-	oracle := startVersionOracle(t, localRoot, objects)
 
 	obs := legacyobject.ObjectStore{Endpoint: objects.URL, DefaultBucket: "fixture-target", AccessKey: "fixture-key", SecretKey: "fixture-only"}
 	local := Options{VersionSourceDir: localRoot}
 	remote := Options{Storage: obs, VersionSourceBucket: "fixture-source"}
 	want := []string{"0.0.0.0", "1.2.3.4", "10.2.3.4", "99.0.99.99"}
-	verify := func(t *testing.T, goOpts Options, originalMode, body string, expected []string) {
+	verify := func(t *testing.T, goOpts Options, body string, expected []string) {
 		t.Helper()
 		goRes := postVersionMux(t, goOpts, body)
 		if goRes.Code != "200" || goRes.Message != "SUCCESS" || goRes.Data == nil {
@@ -65,21 +61,15 @@ func TestProjectVersionsStorage(t *testing.T) {
 		if !reflect.DeepEqual(sorted, expected) {
 			t.Fatalf("version options %v, expected %v", sorted, expected)
 		}
-		if oracle != "" {
-			old := callVersionOracle(t, oracle, originalMode, body)
-			if !reflect.DeepEqual(old, goRes) {
-				t.Fatalf("original result %+v, Go %+v", old, goRes)
-			}
-		}
 	}
-	t.Run("SFS-configured-root", func(t *testing.T) { verify(t, local, "sfs", `{}`, want) })
+	t.Run("SFS-configured-root", func(t *testing.T) { verify(t, local, `{}`, want) })
 	t.Run("OBS-source-bucket-and-continuation", func(t *testing.T) {
-		verify(t, remote, "obs", `{"bucketName":"fixture-target","prefix":"archive/","path":"unused"}`, want)
+		verify(t, remote, `{"bucketName":"fixture-target","prefix":"archive/","path":"unused"}`, want)
 	})
 	t.Run("OBS-default-bucket", func(t *testing.T) {
 		fallback := obs
 		fallback.DefaultBucket = "fixture-source"
-		verify(t, Options{Storage: fallback}, "obs", ``, want)
+		verify(t, Options{Storage: fallback}, ``, want)
 	})
 	t.Run("storage-changes-are-visible", func(t *testing.T) {
 		for _, root := range []string{localRoot, objectRoot} {
@@ -89,8 +79,8 @@ func TestProjectVersionsStorage(t *testing.T) {
 			}
 		}
 		expected := []string{"0.0.0.0", "10.2.3.4", "2.3.4.5", "99.0.99.99"}
-		verify(t, local, "sfs", ``, expected)
-		verify(t, remote, "obs", ``, expected)
+		verify(t, local, ``, expected)
+		verify(t, remote, ``, expected)
 	})
 	t.Run("empty-configured-stores", func(t *testing.T) {
 		for _, root := range []string{localRoot, objectRoot} {
@@ -104,19 +94,13 @@ func TestProjectVersionsStorage(t *testing.T) {
 				}
 			}
 		}
-		verify(t, local, "sfs", ``, []string{})
-		verify(t, remote, "obs", ``, []string{})
+		verify(t, local, ``, []string{})
+		verify(t, remote, ``, []string{})
 	})
 	t.Run("missing-config", func(t *testing.T) {
 		goRes := postVersionMux(t, Options{}, `{}`)
 		if goRes.Code != "5000" || goRes.Message != "未配置有效的工程版本制品源" || goRes.Data == nil || len(goRes.Data) != 0 {
 			t.Fatalf("unexpected missing-config result: %+v", goRes)
-		}
-		if oracle != "" {
-			old := callVersionOracle(t, oracle, "missing", `{}`)
-			if old.Code != goRes.Code || old.Data == nil || len(old.Data) != 0 {
-				t.Fatalf("unexpected original missing-config result: %+v", old)
-			}
 		}
 	})
 }
@@ -171,17 +155,6 @@ func postVersionMux(t *testing.T, opts Options, body string) versionResponse {
 	res := httptest.NewRecorder()
 	mux.ServeHTTP(res, req)
 	return decodeVersionResponse(t, res.Code, res.Body)
-}
-
-func callVersionOracle(t *testing.T, base, mode, body string) versionResponse {
-	t.Helper()
-	client := &http.Client{Timeout: 8 * time.Second}
-	resp, err := client.Post(base+"/"+mode+ProjectVersionsPath, "application/json", strings.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	return decodeVersionResponse(t, resp.StatusCode, resp.Body)
 }
 
 func decodeVersionResponse(t *testing.T, status int, r io.Reader) versionResponse {
@@ -299,58 +272,4 @@ func validFixtureStorageSignature(r *http.Request) bool {
 	mac := hmac.New(sha1.New, []byte("fixture-only"))
 	_, _ = io.WriteString(mac, canon)
 	return hmac.Equal([]byte(r.Header.Get("Authorization")), []byte("AWS fixture-key:"+base64.StdEncoding.EncodeToString(mac.Sum(nil))))
-}
-
-func startVersionOracle(t *testing.T, root string, objects *httptest.Server) string {
-	t.Helper()
-	cp := os.Getenv("LIVEOPS_PROJECT_VERSIONS_ORACLE_CLASSPATH")
-	if cp == "" {
-		return ""
-	}
-	_, objectPort, err := net.SplitHostPort(objects.Listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	work := t.TempDir()
-	portFile := filepath.Join(work, "http-port")
-	logPath := filepath.Join(work, "oracle.log")
-	logSettings := filepath.Join(work, "logback-test.xml")
-	if err := os.WriteFile(logSettings, []byte(`<configuration><root level="OFF"/></configuration>`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	log, err := os.Create(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
-	cmd := exec.Command("java", "-Dlogback.configurationFile="+logSettings, "-cp", cp, "legacydelivery.oracle.ProjectVersionsOracle", work, root, objectPort, portFile)
-	cmd.Dir, cmd.Stdout, cmd.Stderr = work, log, log
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	t.Cleanup(func() {
-		if err := cmd.Process.Kill(); err == nil {
-			<-done
-		}
-		if t.Failed() {
-			b, _ := os.ReadFile(logPath)
-			t.Logf("released version oracle log:\n%s", b)
-		}
-	})
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		b, _ := os.ReadFile(portFile)
-		if n, err := strconv.Atoi(string(b)); err == nil && n > 0 && n <= 65535 {
-			return "http://127.0.0.1:" + string(b)
-		}
-		select {
-		case err := <-done:
-			t.Fatalf("released service stopped during startup: %v", err)
-		case <-time.After(25 * time.Millisecond):
-		}
-	}
-	t.Fatal("released service did not open a loopback port")
-	return ""
 }

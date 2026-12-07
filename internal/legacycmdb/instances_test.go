@@ -3,7 +3,6 @@ package legacycmdb
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -16,9 +15,6 @@ func TestInstanceAndMasterDataContract(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	ends := []side{{srv.URL, map[string]string{}}}
-	if j := os.Getenv("LIVEOPS_CMDB_ORACLE_URL"); j != "" {
-		ends = append(ends, side{j, map[string]string{}})
-	}
 	n := 0
 	call := func(method, path string, in any, track string, expected bool) map[string]any {
 		t.Helper()

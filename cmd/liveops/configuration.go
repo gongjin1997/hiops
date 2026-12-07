@@ -74,10 +74,6 @@ func configuredPlatform(db *sql.DB, dsn string) (platform.Options, *legacyconfig
 	if err != nil {
 		return platform.Options{}, nil, err
 	}
-	engineeringHistory, err := platform.DecodeEngineeringHistory(os.Getenv("LIVEOPS_ENGINEERING_HISTORY"))
-	if err != nil {
-		return platform.Options{}, nil, err
-	}
 	infra = infra.WithScope(os.Getenv("LIVEOPS_IAC_APP_ID"), os.Getenv("LIVEOPS_IAC_TENANT"))
 	gaiaHosts := gaiaprovider.HostReader{
 		URL: os.Getenv("LIVEOPS_CMDB_GAIA_HOSTS_URL"), AppKey: os.Getenv("LIVEOPS_CMDB_GAIA_APP_KEY"),
@@ -132,7 +128,6 @@ func configuredPlatform(db *sql.DB, dsn string) (platform.Options, *legacyconfig
 		Upgrade:               upgradeartifact.Source{Directory: os.Getenv("LIVEOPS_PLATFORM_UPGRADE_DIR"), TrustedDigest: os.Getenv("LIVEOPS_PLATFORM_UPGRADE_DIGEST")},
 		Dialing:               gaiaprovider.Reports{CreateURL: os.Getenv("LIVEOPS_CONFIG_DIALING_REPORT_URL"), DetailURL: os.Getenv("LIVEOPS_CONFIG_DIALING_REPORT_DETAIL_URL")},
 		IaCProvider:           infra, IaCProviders: infraByEnv,
-		EngineeringHistory: engineeringHistory,
 		AppDeploy:          appDeploy,
 		EnvironmentDSN:     dsn,
 		CMDB:               legacycmdb.Options{DisableInstancePermissions: strings.EqualFold(os.Getenv("LIVEOPS_CMDB_INSTANCE_PERMISSIONS"), "false")},

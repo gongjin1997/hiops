@@ -66,19 +66,7 @@ func (s *Server) processEngineering(ctx context.Context) (bool, error) {
 		if e := tx.Rollback(); e != nil {
 			return false, e
 		}
-		resumed, e := s.scheduleHistoricalFollowup(ctx)
-		if e != nil || resumed {
-			return resumed, e
-		}
-		advanced, e := s.refreshScheduledEngineeringHistory(ctx)
-		if e != nil {
-			return false, e
-		}
-		scheduled, e := s.scheduleNextEngineering(ctx)
-		if e != nil || advanced || scheduled {
-			return advanced || scheduled, e
-		}
-		return s.refreshEngineeringSingleHistory(ctx)
+		return s.scheduleNextEngineering(ctx)
 	}
 	if err != nil {
 		return false, err
@@ -317,11 +305,6 @@ func (s *Server) completeEngineering(ctx context.Context, tx *sql.Tx, i engineer
 	if e := finishEngineeringRun(ctx, tx, i.run); e != nil {
 		return e
 	}
-	if out == "success" && i.runState != "cancelling" && i.stage != "test" &&
-		i.config["legacyFollowup"] == true && mapField(receipt, "oldStartup") == nil {
-		h := engineeringHistory{stage: i.stage, project: i.project, app: portalText(i.config, "app")}
-		return s.planHistoricalEngineeringNext(ctx, tx, h, i.service, i.actor, false, i.run)
-	}
 	return nil
 }
 func (s *Server) dispatchEngineeringIaC(ctx context.Context, i engineeringItem, receipt portalInput) error {
@@ -416,27 +399,15 @@ func (s *Server) watchEngineering(ctx context.Context, tx *sql.Tx, i engineering
 	// A test's poll can be due at its deadline, including on the first
 	// observation of a single-attempt test. Give the accepted receipt one
 	// final read before treating it as unknown.
-	oldStartup := mapField(i.receipt, "oldStartup") != nil
-	if i.expired && !oldStartup && !hasAcceptedEngineeringTestReceipt(i) {
+	if i.expired && !hasAcceptedEngineeringTestReceipt(i) {
 		return s.expireEngineeringWatch(ctx, tx, i)
 	}
-	if oldStartup {
-		status, err := s.readQueuedHistoricalStart(ctx, i)
-		if err == nil {
-			if err = s.queuedHistoricalStart(ctx, tx, i, status); err != nil {
-				return false, err
-			}
-			return status.state != "run", tx.Commit()
-		}
-		e = err
-	} else {
-		state, message, e = s.engineeringReceipt(ctx, tx, i.receipt)
-	}
+	state, message, e = s.engineeringReceipt(ctx, tx, i.receipt)
 	if e != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
-		if i.expired && !oldStartup {
+		if i.expired {
 			return s.expireEngineeringWatch(ctx, tx, i)
 		}
 		_, e = tx.ExecContext(ctx, "UPDATE liveops_engineering_items SET due=clock_timestamp()+interval '10 seconds',detail=$3 WHERE run_id=$1 AND service=$2", i.run, i.service, "等待提供方回执")
@@ -587,23 +558,8 @@ func (s *Server) engineeringReceipt(ctx context.Context, tx *sql.Tx, receipt por
 	}
 }
 func (s *Server) checkEngineering(ctx context.Context, tx *sql.Tx, i engineeringItem) (bool, error) {
-	if i.stage == "test" && i.receipt["resumeScript"] == true {
-		delete(i.receipt, "resumeScript")
-		if err := s.runEngineeringScriptCheck(ctx, tx, i, i.receipt); err != nil {
-			return false, err
-		}
-		return true, tx.Commit()
-	}
 	options := mapField(mapField(i.config, i.stage), "config")
 	receipt := portalInput{"provider": "checks", "checks": []any{}, "attempt": engineeringInt(i.receipt["attempt"]) + 1}
-	if maximum := engineeringInt(i.receipt["historicalTestMax"]); i.stage == "test" && maximum > 0 {
-		receipt["historicalTestMax"] = maximum
-		receipt["historicalTestInterval"] = i.receipt["historicalTestInterval"]
-	}
-	legacyStart := mapField(i.receipt, "oldStartup")
-	if legacyStart != nil {
-		receipt["oldStartup"] = legacyStart
-	}
 	var gaia portalInput
 	if i.stage == "start" && strings.EqualFold(portalText(options, "testType"), "GAIA") {
 		gaia = options
@@ -621,9 +577,6 @@ func (s *Server) checkEngineering(ctx context.Context, tx *sql.Tx, i engineering
 				return false, err
 			}
 			return true, tx.Commit()
-		}
-		if i.stage == "test" && i.config["legacyFollowup"] == true {
-			return s.failEngineering(ctx, tx, i, "拨测阶段没有配置感知或者脚本任意一种")
 		}
 		receipt["skipped"] = true
 		if err := s.completeEngineering(ctx, tx, i, "success", "当前阶段没有配置检查项", receipt); err != nil {
@@ -675,13 +628,7 @@ func (s *Server) checkEngineering(ctx context.Context, tx *sql.Tx, i engineering
 		e = s.completeEngineering(ctx, finish, i, "fail", "拨测未返回受理编号，需核对提供方", receipt)
 	} else {
 		receipt["checks"] = []any{portalInput{"provider": "gaia", "reportId": report}}
-		if legacyStart != nil {
-			armHistoricalStartDocument(legacyStart, report)
-		}
 		e = s.scheduleEngineeringWatch(ctx, finish, i, receipt, "等待拨测报告")
-		if e == nil && legacyStart != nil {
-			e = writeHistoricalStartDocument(ctx, finish, i.service, legacyEngineeringStatus{startup: legacyStart})
-		}
 	}
 	if e != nil {
 		return false, e
@@ -696,9 +643,6 @@ func acceptedEngineeringResponse(doc portalInput) bool {
 
 func engineeringPollSeconds(i engineeringItem) int64 {
 	seconds := engineeringStageSeconds(i.config, i.stage, "interval")
-	if interval := engineeringInt(i.receipt["historicalTestInterval"]); i.stage == "test" && interval > 0 {
-		seconds = interval
-	}
 	if seconds < 1 || seconds > 604800 {
 		return 2
 	}
