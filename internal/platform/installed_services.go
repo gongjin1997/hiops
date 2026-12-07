@@ -80,7 +80,7 @@ func (s *Server) registerInstalledServices(mux *http.ServeMux) {
 	registerEnvironmentAlias(mux, "GET", "/host-services", s.listInstalledServices)
 	registerEnvironmentAlias(mux, "GET", "/host-services/{node}/operations", s.listInstalledServiceOperations)
 	registerEnvironmentAlias(mux, "POST", "/host-services/{node}/operations", s.submitInstalledServiceOperation)
-	mux.HandleFunc("POST "+nodelifecycle.InstalledClaimPath, s.claimInstalledServiceOperation)
+	handleAgentRoute(mux, "POST", nodelifecycle.InstalledClaimPath, s.claimInstalledServiceOperation)
 }
 
 // A release becomes a service target only after its successful node task

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { api } from "./shared";
-import { authLink } from "./entry-path";
+import { activatePath, authLink, loginPath } from "./entry-path";
 import "./login-skin.css";
 
 // Outline icons used by the released account and password fields.
@@ -21,20 +21,20 @@ function AuthField({ label, name, placeholder, password, autoComplete, minLength
 
 function AuthFrame({ activation, children }) {
   return (
-    <main className="published-auth" aria-label="LiveOps 账号">
+    <main className="published-auth" aria-label="运维平台账号">
       <div className="auth-layout">
         <div className="auth-art" aria-hidden="true">
-          <img src="/liveops/ui/login-illustration.png" width="547" height="495" alt="" />
+          <img src="/assets/login-illustration.png" width="547" height="495" alt="" />
         </div>
         <section aria-label={activation ? "激活账号或重设密码" : "登录"}
           className={activation ? "auth-card is-activation" : "auth-card"}>
           <nav aria-label="账号服务" className="auth-tabs">
-            <a href={authLink("/liveops/login")} aria-current={!activation ? "page" : undefined}>账号登录</a>
-            <a href={authLink("/liveops/activate")} aria-current={activation ? "page" : undefined}>账号激活</a>
+            <a href={authLink(loginPath)} aria-current={!activation ? "page" : undefined}>账号登录</a>
+            <a href={authLink(activatePath)} aria-current={activation ? "page" : undefined}>账号激活</a>
           </nav>
           {children}
           <div className="auth-secondary">
-            <a href={authLink(activation ? "/liveops/login" : "/liveops/activate")}>{activation ? "返回登录" : "重设密码"}</a>
+            <a href={authLink(activation ? loginPath : activatePath)}>{activation ? "返回登录" : "重设密码"}</a>
           </div>
         </section>
       </div>
@@ -90,7 +90,7 @@ export function Activate() {
     setError("");
     try {
       await api("/account/activate", { method: "POST", body: { code: code.trim(), password } });
-      const next = new URL(authLink("/liveops/login"), location.origin);
+      const next = new URL(authLink(loginPath), location.origin);
       next.searchParams.set("activated", "1");
       location.replace(next.pathname + next.search);
     } catch (err) {

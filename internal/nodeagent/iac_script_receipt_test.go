@@ -89,7 +89,7 @@ func TestIACScriptReceiptRestartsOneRealExecution(t *testing.T) {
 					return
 				}
 				switch req.URL.Path {
-				case "/liveops/api/v1/agent/claim":
+				case "/agent/v1/claim":
 					_, _ = resp.Write([]byte(`{"operations":true,"work":null}`))
 				case nodeoperation.Prefix + "claim":
 					var work *nodeoperation.Work

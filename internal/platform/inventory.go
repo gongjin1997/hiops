@@ -132,11 +132,11 @@ func inventoryValues(fields []invField, v map[string]any) error {
 	return nil
 }
 func (s *Server) registerInventory(m *http.ServeMux) {
-	const p = "/liveops/api/v1/environments/{project}/inventory"
-	m.HandleFunc("GET "+p, s.inventoryRead)
-	m.HandleFunc("POST "+p+"/commands", s.inventoryCommand)
-	m.HandleFunc("GET "+p+"/{object}/history", s.inventoryHistory)
-	m.HandleFunc("GET /liveops/api/v1/environments/{project}/operations", s.operationsRead)
+	const p = "/environments/{project}/inventory"
+	handleAPI(m, "GET", p, s.inventoryRead)
+	handleAPI(m, "POST", p+"/commands", s.inventoryCommand)
+	handleAPI(m, "GET", p+"/{object}/history", s.inventoryHistory)
+	handleAPI(m, "GET", "/environments/{project}/operations", s.operationsRead)
 }
 
 // Each result is a named projection of a repeatable database snapshot. No credentials or payload bytes are selected.

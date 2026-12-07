@@ -74,7 +74,7 @@ export function DeliveryFiles({ environment, close }) {
     setBusy(true);
     setFeedback({ error: "", status: "" });
     try {
-      const response = await fetch("/liveops/api/v1" + contentPath(base, key), {
+      const response = await fetch("/api/v1" + contentPath(base, key), {
         credentials: "same-origin",
         method: deleting ? "DELETE" : "PUT",
         headers: deleting ? headers : { ...headers, "Content-Type": "application/octet-stream", "X-File-Size": String(file.size) },
@@ -180,7 +180,7 @@ export function DeliveryFiles({ environment, close }) {
               <div><span>{fileName(entry.key)}</span><small>{displaySize(entry.size)} · {new Date(entry.modified).toLocaleString("zh-CN")}</small></div>
             </div>
             <div className="delivery-library-buttons" role="group" aria-label={fileName(entry.key) + " 操作"}>
-              <a className="sys-admin-button" href={"/liveops/api/v1" + contentPath(base, entry.key)} download={fileName(entry.key)}>
+              <a className="sys-admin-button" href={"/api/v1" + contentPath(base, entry.key)} download={fileName(entry.key)}>
                 <Download size={15} aria-hidden="true" />下载
               </a>
               {canWrite ? <>

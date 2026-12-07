@@ -3,7 +3,7 @@ package nodeprovision
 
 import "regexp"
 
-const BasePath = "/liveops/api/v1/agent/provision/"
+const BasePath = "/agent/v1/provision/"
 const CandidatePath = BasePath + "candidate"
 const ClaimPath = BasePath + "claim"
 

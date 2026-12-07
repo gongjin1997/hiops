@@ -2,7 +2,10 @@ import routes from "../../internal/businesspage/routes.json";
 
 const businessPaths = new Set(routes.documents);
 export const portalHome = "/liveops/#/platform";
-export const accountHome = "/liveops/account";
+export const consolePrefix = "/console";
+export const accountHome = "/account";
+export const loginPath = "/login";
+export const activatePath = "/activate";
 export const systemHome = "/liveops/systemcfg/";
 export const environmentSettingsHash = "#/systemcfg/environments";
 export const environmentHome = systemHome + environmentSettingsHash;
@@ -100,6 +103,9 @@ export function loginTarget() {
     const target = new URL(value, location.origin);
     if (target.origin !== location.origin || target.username || target.password) return "";
     const folder = target.pathname.replace(/\/index\.html$/, "/").replace(/\/?$/, "/");
+    if (folder === consolePrefix + "/" || folder.startsWith(consolePrefix + "/")) {
+      return target.pathname + target.search + target.hash;
+    }
     if (businessPaths.has(folder) || folder === accountHome + "/" || folder === "/") {
       return (folder === accountHome + "/" ? accountHome : folder) + target.search + target.hash;
     }

@@ -563,7 +563,7 @@ export function SystemAdmin({ route, navigate }) {
       .then(({ user }) => {
         if (!user) {
           const destination = location.pathname + location.search + location.hash;
-          location.replace("/liveops/login?returnTo=" + encodeURIComponent(destination));
+          location.replace("/login?returnTo=" + encodeURIComponent(destination));
           return;
         }
         setSession({ actor: user, error: "" });

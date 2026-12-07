@@ -30,16 +30,16 @@ async function main() {
     await admin.getByRole("button",{name:"开通账号"}).click();
     const code=await admin.locator("aside code").innerText();
     assert.equal(code.length,64);
-    await user.goto(base+"/liveops/activate");
+    await user.goto(base+"/activate");
     await user.getByLabel("一次性码").fill(code);
     await user.getByLabel("新密码",{exact:true}).fill(password);
     await user.getByLabel("确认密码").fill(password);
     await user.getByRole("button",{name:"保存密码"}).click();
     await user.getByRole("status",{name:""}).filter({hasText:"密码已设置"}).waitFor();
     // Established local accounts start with no environment grants.
-    await user.goto(base+"/liveops/login?returnTo="+encodeURIComponent("https://outside.invalid/fake"));
+    await user.goto(base+"/login?returnTo="+encodeURIComponent("https://outside.invalid/fake"));
     await submit(user,username,password);
-    const isAccount = url => url.pathname === "/liveops/account";
+    const isAccount = url => url.pathname === "/account";
     await user.waitForURL(isAccount);
     await user.getByRole("heading",{name:"账号中心",exact:true}).waitFor();
     await user.getByRole("heading",{name:"尚未获得环境授权"}).waitFor();
@@ -54,7 +54,7 @@ async function main() {
     const adminURL = base+"/liveops/api/v1/accounts/"+encodeURIComponent(actor.id);
     assert.ok((await owner.request.patch(adminURL,{data:{isAdmin:true}})).ok());
     await member.request.post(base+"/liveops/api/v1/logout");
-    await user.goto(base+"/liveops/login");
+    await user.goto(base+"/login");
     await submit(user,username,password);
     await user.getByRole("heading",{name:"环境设置",exact:true}).waitFor();
     assert.equal(new URL(user.url()).pathname,"/liveops/systemcfg/");
@@ -67,7 +67,7 @@ async function main() {
     assert.equal((await member.request.get(base+"/liveops/foundation/api/basicom/statis/summary")).status(),403);
     assert.ok((await owner.request.patch(adminURL,{data:{isAdmin:false}})).ok());
     await member.request.post(base+"/liveops/api/v1/logout");
-    await user.goto(base+"/liveops/login");
+    await user.goto(base+"/login");
     await submit(user,username,password);
     await user.waitForURL(isAccount);
     const row=admin.getByRole("row").filter({hasText:username});
@@ -75,7 +75,7 @@ async function main() {
     await admin.getByRole("dialog").getByRole("button",{name:"确认操作"}).click();
     await row.getByRole("cell", {name:"已停用", exact:true}).waitFor();
     res=await member.request.get(base+"/liveops/api/v1/session");assert.equal(res.status(),401);
-    await user.reload();await user.getByLabel("密码",{exact:true}).waitFor();assert.equal(new URL(user.url()).pathname,"/liveops/login");
+    await user.reload();await user.getByLabel("密码",{exact:true}).waitFor();assert.equal(new URL(user.url()).pathname,"/login");
     await admin.getByRole("link",{name:"个人账号",exact:true}).click();
     await admin.getByRole("heading",{name:"账号中心",exact:true}).waitFor();
     assert.equal(await admin.getByRole("button",{name:"开通账号",exact:true}).count(),0);

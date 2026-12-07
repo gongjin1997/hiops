@@ -40,11 +40,11 @@ type deliveryFileEntry struct {
 }
 
 func (s *Server) registerDeliveryFiles(mux *http.ServeMux) {
-	const endpoint = "/liveops/api/v1/system/environments/{env}/delivery-files"
-	mux.HandleFunc("GET "+endpoint, s.listDeliveryFiles)
-	mux.HandleFunc("GET "+endpoint+"/content", s.downloadDeliveryFile)
-	mux.HandleFunc("PUT "+endpoint+"/content", s.writeDeliveryFile)
-	mux.HandleFunc("DELETE "+endpoint+"/content", s.writeDeliveryFile)
+	const endpoint = "/system/environments/{env}/delivery-files"
+	handleAPI(mux, "GET", endpoint, s.listDeliveryFiles)
+	handleAPI(mux, "GET", endpoint+"/content", s.downloadDeliveryFile)
+	handleAPI(mux, "PUT", endpoint+"/content", s.writeDeliveryFile)
+	handleAPI(mux, "DELETE", endpoint+"/content", s.writeDeliveryFile)
 }
 
 func deliveryMemberRole(ctx context.Context, db interface {
@@ -78,7 +78,7 @@ func (s *Server) deliveryFileLocation(w http.ResponseWriter, r *http.Request, ac
 	target := s
 	if env != s.legacyProject() {
 		if s.options.EnvironmentDSN == "" {
-			return scope, checkBusinessPolicy(w, ctx, s.DB, env, role, actor.ID, []businessRoute{{r.Method, r.URL.Path}}, true)
+			return scope, checkBusinessPolicy(w, ctx, s.DB, env, role, actor.ID, deliveryPathAliases(env, r.Method, strings.HasSuffix(r.URL.Path, "/content")), true)
 		}
 		environment, err := s.legacyEnvironment(ctx, env)
 		if err != nil {
@@ -89,7 +89,7 @@ func (s *Server) deliveryFileLocation(w http.ResponseWriter, r *http.Request, ac
 	}
 	options := target.options.Delivery
 	scope.db, scope.app, scope.store = target.DB, target.legacyAppID(), options.Storage
-	routes := []businessRoute{{r.Method, r.URL.Path}}
+	routes := deliveryPathAliases(env, r.Method, strings.HasSuffix(r.URL.Path, "/content"))
 	if scope.store.IsNative() {
 		routes = deliveryLibraryRoutes(env, r.Method, strings.HasSuffix(r.URL.Path, "/content"))
 	}

@@ -134,7 +134,7 @@ func (s *Server) gateOriginalDocument(w http.ResponseWriter, r *http.Request) bo
 				unavailableBusinessPage(w, r)
 				return false
 			}
-			target := "/liveops/account#"
+			target := "/account#"
 			if actor.IsAdmin {
 				target = "/liveops/systemcfg/#/systemcfg/environments"
 			}
@@ -152,7 +152,7 @@ func (s *Server) gateOriginalDocument(w http.ResponseWriter, r *http.Request) bo
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, no-store")
 	if r.Method != http.MethodHead {
-		_, _ = io.WriteString(w, `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>LiveOps</title><script src="/login-required.js" defer></script><noscript><a href="/liveops/login">登录</a></noscript></html>`)
+		_, _ = io.WriteString(w, `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Hand Infra OPS</title><script src="/login-required.js" defer></script><noscript><a href="/login">登录</a></noscript></html>`)
 	}
 	return false
 }

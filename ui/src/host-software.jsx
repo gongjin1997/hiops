@@ -34,7 +34,7 @@ function uploadArtifact(base, file, name, version, signal) {
 }
 
 async function uploadArchive(base, file, sha512, signal) {
-  const response = await fetch("/liveops/api/v1" + base + "/software-packages/" + sha512, {
+  const response = await fetch("/api/v1" + base + "/software-packages/" + sha512, {
     credentials: "same-origin", method: "PUT", headers: { "Content-Type": "application/gzip" }, body: file, signal,
   });
   const result = await response.json().catch(() => ({}));
@@ -46,7 +46,7 @@ async function readElasticManifest(base, artifact, signal) {
   if (!artifact?.filename.endsWith(".json") || artifact.size > 16384) {
     throw new Error("请选择已上传的 Elasticsearch 小清单。");
   }
-  const response = await fetch("/liveops/api/v1" + base + "/artifacts/" + pathFor(artifact.id) + "/download", {
+  const response = await fetch("/api/v1" + base + "/artifacts/" + pathFor(artifact.id) + "/download", {
     credentials: "same-origin", signal,
   });
   if (!response.ok) throw new Error("无法读取所选 Elasticsearch 清单。");

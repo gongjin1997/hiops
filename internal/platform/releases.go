@@ -215,22 +215,22 @@ func respondReleaseError(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) registerReleases(mux *http.ServeMux) {
-	mux.HandleFunc("PUT /liveops/api/v1/environments/{project}/software-packages/{sha512}", s.uploadHostSoftwareArchive)
-	mux.HandleFunc("GET /liveops/api/v1/agent/tasks/{task}/software-package", s.downloadHostSoftwareArchive)
+	handleAPI(mux, "PUT", "/environments/{project}/software-packages/{sha512}", s.uploadHostSoftwareArchive)
+	handleAgentRoute(mux, "GET", "/agent/v1/tasks/{task}/software-package", s.downloadHostSoftwareArchive)
 	s.registerBasicAgent(mux)
 	s.registerNodeLifecycle(mux)
 	s.registerPeerProbeAPI(mux)
 	s.registerNodeProvision(mux)
-	mux.HandleFunc("GET /liveops/api/v1/environments/{project}/releases", s.listReleases)
-	mux.HandleFunc("POST /liveops/api/v1/environments/{project}/releases", s.createRelease)
-	mux.HandleFunc("GET /liveops/api/v1/environments/{project}/releases/{release}", s.getRelease)
-	mux.HandleFunc("POST /liveops/api/v1/environments/{project}/releases/{release}/cancel", s.cancelRelease)
-	mux.HandleFunc("POST /liveops/api/v1/environments/{project}/releases/{release}/retry", s.retryRelease)
-	mux.HandleFunc("POST /liveops/api/v1/environments/{project}/releases/{release}/rollback", s.rollbackRelease)
-	mux.HandleFunc("POST /liveops/api/v1/agent/claim", s.claimReleaseTask)
-	mux.HandleFunc("POST /liveops/api/v1/agent/inventory", s.recordReleaseAgentInventory)
-	mux.HandleFunc("GET /liveops/api/v1/agent/tasks/{task}/artifact", s.downloadReleaseArtifact)
-	mux.HandleFunc("POST /liveops/api/v1/agent/tasks/{task}/report", s.reportReleaseTask)
+	handleAPI(mux, "GET", "/environments/{project}/releases", s.listReleases)
+	handleAPI(mux, "POST", "/environments/{project}/releases", s.createRelease)
+	handleAPI(mux, "GET", "/environments/{project}/releases/{release}", s.getRelease)
+	handleAPI(mux, "POST", "/environments/{project}/releases/{release}/cancel", s.cancelRelease)
+	handleAPI(mux, "POST", "/environments/{project}/releases/{release}/retry", s.retryRelease)
+	handleAPI(mux, "POST", "/environments/{project}/releases/{release}/rollback", s.rollbackRelease)
+	handleAgentRoute(mux, "POST", "/agent/v1/claim", s.claimReleaseTask)
+	handleAgentRoute(mux, "POST", "/agent/v1/inventory", s.recordReleaseAgentInventory)
+	handleAgentRoute(mux, "GET", "/agent/v1/tasks/{task}/artifact", s.downloadReleaseArtifact)
+	handleAgentRoute(mux, "POST", "/agent/v1/tasks/{task}/report", s.reportReleaseTask)
 }
 
 const releaseColumns = `id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,

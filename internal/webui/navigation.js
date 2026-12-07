@@ -1,6 +1,6 @@
 // Shared header used by the published LiveOps business modules.
 (() => {
-  const api = "/liveops/api/v1";
+  const api = "/api/v1";
   const home = "/liveops/#/platform";
   const settings = "/liveops/systemcfg/";
   const appDeploy = "/liveops/appdeploy/";
@@ -120,7 +120,7 @@
   header.append(message);
   async function request(url, method = "GET", data) {
     const response = await fetch(url,{method,credentials:"same-origin",headers:data?{"Content-Type":"application/json"}:undefined,body:data?JSON.stringify(data):undefined});
-    if (response.status === 401) { location.replace("/liveops/login?returnTo="+encodeURIComponent(location.pathname+location.search+location.hash));throw Error("请重新登录"); }
+    if (response.status === 401) { location.replace("/login?returnTo="+encodeURIComponent(location.pathname+location.search+location.hash));throw Error("请重新登录"); }
     const body = await response.json();
     if (!response.ok) throw Error(body.error || "操作失败");
     return body;
@@ -133,9 +133,9 @@
     else location.reload();
   }
   language.panel.append(button("简体中文",()=>chooseLanguage("zh-CN")),button("English",()=>chooseLanguage("en-US")));
-  user.panel.append(link("个人账号","/liveops/account"));
+  user.panel.append(link("个人账号","/account"));
   const logout = button("退出登录",async()=>{
-    try { await request(api+"/logout","POST"); location.replace("/liveops/login"); } catch(e) { report(e); }
+    try { await request(api+"/logout","POST"); location.replace("/login"); } catch(e) { report(e); }
   });
   logout.id = "a_logout";
   user.panel.append(logout);

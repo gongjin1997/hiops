@@ -87,14 +87,14 @@ type scheduleOccurrence struct {
 }
 
 func (s *Server) registerSchedules(m *http.ServeMux) {
-	path := "/liveops/api/v1/environments/{project}/schedules"
-	m.HandleFunc("GET "+path, s.listSchedules)
-	m.HandleFunc("POST "+path, s.createSchedule)
-	m.HandleFunc("GET "+path+"/{schedule}", s.getSchedule)
-	m.HandleFunc("POST "+path+"/{schedule}/pause", s.pauseSchedule)
-	m.HandleFunc("POST "+path+"/{schedule}/resume", s.resumeSchedule)
-	m.HandleFunc("POST "+path+"/{schedule}/runs", s.manuallyRunSchedule)
-	m.HandleFunc("POST "+path+"/{schedule}/runs/{occurrence}/replay", s.replaySchedule)
+	path := "/environments/{project}/schedules"
+	handleAPI(m, "GET", path, s.listSchedules)
+	handleAPI(m, "POST", path, s.createSchedule)
+	handleAPI(m, "GET", path+"/{schedule}", s.getSchedule)
+	handleAPI(m, "POST", path+"/{schedule}/pause", s.pauseSchedule)
+	handleAPI(m, "POST", path+"/{schedule}/resume", s.resumeSchedule)
+	handleAPI(m, "POST", path+"/{schedule}/runs", s.manuallyRunSchedule)
+	handleAPI(m, "POST", path+"/{schedule}/runs/{occurrence}/replay", s.replaySchedule)
 }
 
 const scheduleFields = `s.id,s.project_id,s.owner_id,s.name,s.template_id,t.name,s.revision,s.kind,s.timezone,s.local_start,s.missed_policy,

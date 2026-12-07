@@ -115,12 +115,12 @@ func (f *flowSpec) normalize() error {
 	return nil
 }
 func (s *Server) registerFlows(m *http.ServeMux) {
-	p := "/liveops/api/v1/environments/{project}/workflows"
-	m.HandleFunc("GET "+p, s.listFlows)
-	m.HandleFunc("POST "+p+"/templates", s.saveFlow)
-	m.HandleFunc("POST "+p+"/runs", s.startFlow)
-	m.HandleFunc("GET "+p+"/runs/{run}", s.readFlow)
-	m.HandleFunc("POST "+p+"/runs/{run}/actions", s.flowAction)
+	p := "/environments/{project}/workflows"
+	handleAPI(m, "GET", p, s.listFlows)
+	handleAPI(m, "POST", p+"/templates", s.saveFlow)
+	handleAPI(m, "POST", p+"/runs", s.startFlow)
+	handleAPI(m, "GET", p+"/runs/{run}", s.readFlow)
+	handleAPI(m, "POST", p+"/runs/{run}/actions", s.flowAction)
 }
 func (s *Server) listFlows(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.project(w, r, "viewer"); !ok {

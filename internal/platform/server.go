@@ -202,6 +202,27 @@ func (s *Server) bindDeliveryLibrary() {
 	o.VersionSourceBucket = o.Storage.DefaultBucket
 }
 
+const (
+	apiV1Prefix       = "/api/v1"
+	legacyAPIV1Prefix = "/liveops/api/v1"
+	agentAPIPrefix    = "/agent/v1"
+	legacyAgentPrefix = "/liveops/api/v1/agent"
+)
+
+func handleAPI(m *http.ServeMux, method, suffix string, h http.HandlerFunc) {
+	m.HandleFunc(method+" "+apiV1Prefix+suffix, h)
+	m.HandleFunc(method+" "+legacyAPIV1Prefix+suffix, h)
+}
+
+// handleAgentRoute registers canonical /agent/v1/... endpoints alongside
+// temporary /liveops/api/v1/agent/... aliases for older agents (removed in P8-01).
+func handleAgentRoute(m *http.ServeMux, method, agentPath string, h http.HandlerFunc) {
+	m.HandleFunc(method+" "+agentPath, h)
+	if suffix, ok := strings.CutPrefix(agentPath, agentAPIPrefix); ok {
+		m.HandleFunc(method+" "+legacyAgentPrefix+suffix, h)
+	}
+}
+
 func (s *Server) Handler(site http.Handler) http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]bool{"ok": true}) })
@@ -214,30 +235,33 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 		}
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
-	m.HandleFunc("GET /liveops/api/v1/environments/{project}/overview", s.projectOverview)
+	handleAPI(m, "GET", "/environments/{project}/overview", s.projectOverview)
 	s.registerIdentity(m)
 	s.registerLegacyRisk(m)
 	s.registerNativeAccounts(m)
 	s.registerSystemEnvironments(m)
 	s.registerAccessPolicies(m, true)
-	m.HandleFunc("GET /liveops/api/v1/ui/header/user", s.legacyPortalCurrentUser)
-	m.HandleFunc("GET /liveops/api/v1/ui/header/apps", s.legacyPortalApps)
+	handleAPI(m, "GET", "/ui/header/user", s.legacyPortalCurrentUser)
+	handleAPI(m, "GET", "/ui/header/apps", s.legacyPortalApps)
 	legacyRoutes := s.newLegacyRoutes()
-	m.HandleFunc("GET /liveops/api/v1/environments/{project}/audit/page", s.projectAudit)
+	handleAPI(m, "GET", "/environments/{project}/audit/page", s.projectAudit)
 	s.registerCatalog(m)
 	s.registerNodeEnrollment(m)
 	s.registerReleases(m)
-	m.HandleFunc("GET /liveops/api/v1/environments/{project}/releases/{release}/events", s.releaseEvents)
+	handleAPI(m, "GET", "/environments/{project}/releases/{release}/events", s.releaseEvents)
 	s.registerChanges(m)
 	s.registerInventory(m)
 	s.registerEnvironment(m)
-	m.HandleFunc("GET /liveops/api/v1/system/environments/{project}/apps/{app}/access", s.appPolicy)
-	m.HandleFunc("PUT /liveops/api/v1/system/environments/{project}/apps/{app}/access", s.appPolicy)
+	handleAPI(m, "GET", "/system/environments/{project}/apps/{app}/access", s.appPolicy)
+	handleAPI(m, "PUT", "/system/environments/{project}/apps/{app}/access", s.appPolicy)
 	s.registerFlows(m)
 	s.registerSchedules(m)
 	s.registerTelemetry(m)
 	s.registerGateway(m)
-	m.HandleFunc("/liveops/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "接口不存在") })
+	notFoundAPI := func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "接口不存在") }
+	m.HandleFunc("/api/", notFoundAPI)
+	m.HandleFunc("/agent/", notFoundAPI)
+	m.HandleFunc("/liveops/api/", notFoundAPI)
 	{
 		m.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if _, pattern := legacyRoutes.Handler(r); pattern != "" {
@@ -264,7 +288,7 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
-		if strings.HasPrefix(r.URL.Path, "/liveops/api/") {
+		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/agent/") || strings.HasPrefix(r.URL.Path, "/liveops/api/") {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		if r.Method != "GET" && r.Method != "HEAD" {

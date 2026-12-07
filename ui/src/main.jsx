@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { settingsRoute, systemHome } from "./entry-path";
+import { consolePrefix, settingsRoute, systemHome } from "./entry-path";
 import Identity from "./identity";
 import { SystemAdmin } from "./system-admin";
 import "./style.css";
@@ -26,5 +26,6 @@ function SettingsPage() {
   return <SystemAdmin route={route} navigate={navigate} />;
 }
 
-const app = location.pathname === systemHome ? <SettingsPage /> : <Identity />;
+const isConsole = location.pathname === consolePrefix || location.pathname.startsWith(consolePrefix + "/");
+const app = location.pathname === systemHome || isConsole ? <SettingsPage /> : <Identity />;
 createRoot(document.getElementById("root")).render(app);

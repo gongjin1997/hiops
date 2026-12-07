@@ -9,7 +9,7 @@ import (
 )
 
 func (s *Server) registerSystemIntegrations(m *http.ServeMux) {
-	m.HandleFunc("GET /liveops/api/v1/system/integrations/status", s.readSystemIntegrationsStatus)
+	handleAPI(m, "GET", "/system/integrations/status", s.readSystemIntegrationsStatus)
 }
 
 type obsRepoSummary struct {

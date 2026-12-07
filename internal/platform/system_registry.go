@@ -104,9 +104,9 @@ func (s *Server) installedRegistry(env string) registrySettingsView {
 }
 
 func (s *Server) registerRegistrySettings(m *http.ServeMux) {
-	const endpoint = "/liveops/api/v1/system/environments/{env}/registry"
-	m.HandleFunc("GET "+endpoint, s.readRegistrySettings)
-	m.HandleFunc("PUT "+endpoint, s.writeRegistrySettings)
+	const endpoint = "/system/environments/{env}/registry"
+	handleAPI(m, "GET", endpoint, s.readRegistrySettings)
+	handleAPI(m, "PUT", endpoint, s.writeRegistrySettings)
 }
 
 func (s *Server) readRegistrySettings(w http.ResponseWriter, r *http.Request) {

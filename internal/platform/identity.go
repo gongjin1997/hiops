@@ -28,7 +28,7 @@ func validPassword(v string) bool { return len(v) >= 12 && len(v) <= 72 }
 func validLabel(v string) bool    { return strings.TrimSpace(v) != "" && len(v) <= 150 }
 
 func (s *Server) registerIdentity(m *http.ServeMux) {
-	m.HandleFunc("GET /liveops/api/v1/bootstrap", func(w http.ResponseWriter, r *http.Request) {
+	handleAPI(m, "GET", "/bootstrap", func(w http.ResponseWriter, r *http.Request) {
 		var current *Actor
 		a, err := s.sessionActor(r)
 		if err == nil {
@@ -39,18 +39,18 @@ func (s *Server) registerIdentity(m *http.ServeMux) {
 		}
 		writeJSON(w, 200, map[string]any{"user": current})
 	})
-	m.HandleFunc("POST /liveops/api/v1/login", s.login)
-	m.HandleFunc("POST /liveops/api/v1/logout", s.logout)
-	m.HandleFunc("POST /liveops/api/v1/account/password", s.changePassword)
-	m.HandleFunc("POST /liveops/api/v1/account/revoke", s.revokeSessions)
-	m.HandleFunc("GET /liveops/api/v1/session", func(w http.ResponseWriter, r *http.Request) {
+	handleAPI(m, "POST", "/login", s.login)
+	handleAPI(m, "POST", "/logout", s.logout)
+	handleAPI(m, "POST", "/account/password", s.changePassword)
+	handleAPI(m, "POST", "/account/revoke", s.revokeSessions)
+	handleAPI(m, "GET", "/session", func(w http.ResponseWriter, r *http.Request) {
 		a, ok := s.actor(w, r)
 		if ok {
 			writeJSON(w, 200, a)
 		}
 	})
-	m.HandleFunc("GET /liveops/api/v1/environments/{project}/audit", s.listAudit)
-	m.HandleFunc("GET /liveops/api/v1/environments/{project}/members", s.listMembers)
+	handleAPI(m, "GET", "/environments/{project}/audit", s.listAudit)
+	handleAPI(m, "GET", "/environments/{project}/members", s.listMembers)
 }
 
 func (s *Server) sessionActor(r *http.Request) (Actor, error) {

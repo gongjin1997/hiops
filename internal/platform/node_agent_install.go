@@ -14,10 +14,10 @@ const nodeProvisionPath = "/nodes/{node}/provision"
 func (s *Server) registerNodeProvision(m *http.ServeMux) {
 	registerEnvironmentAlias(m, "POST", nodeProvisionPath, s.submitNodeProvision)
 	registerEnvironmentAlias(m, "GET", nodeProvisionPath+"/{id}", s.readNodeProvision)
-	m.HandleFunc("POST "+nodeprovision.CandidatePath, s.receiveNodeAgentCandidate)
-	m.HandleFunc("POST "+nodeprovision.ClaimPath, s.claimNodeProvision)
-	m.HandleFunc("POST "+nodeprovision.ObservePath, s.observeNodeAgentBoot)
-	m.HandleFunc("POST "+nodeprovision.ResultPath+"{id}", s.finishNodeProvision)
+	handleAgentRoute(m, "POST", nodeprovision.CandidatePath, s.receiveNodeAgentCandidate)
+	handleAgentRoute(m, "POST", nodeprovision.ClaimPath, s.claimNodeProvision)
+	handleAgentRoute(m, "POST", nodeprovision.ObservePath, s.observeNodeAgentBoot)
+	handleAgentRoute(m, "POST", nodeprovision.ResultPath+"{id}", s.finishNodeProvision)
 }
 
 func (s *Server) submitNodeProvision(w http.ResponseWriter, r *http.Request) {

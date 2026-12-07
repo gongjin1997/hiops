@@ -3,8 +3,8 @@ package nodepeerprobe
 
 import "regexp"
 
-const ClaimPath = "/liveops/api/v1/agent/peer-probes/claim"
-const ResultPath = "/liveops/api/v1/agent/peer-probes/result/"
+const ClaimPath = "/agent/v1/peer-probes/claim"
+const ResultPath = "/agent/v1/peer-probes/result/"
 
 type Work struct {
 	ID         string `json:"id"`

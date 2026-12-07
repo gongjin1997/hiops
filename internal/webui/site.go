@@ -1,4 +1,4 @@
-// Package webui serves LiveOps business applications, account pages and system settings.
+// Package webui serves Hand Infra OPS business applications, account pages and system settings.
 package webui
 
 import (
@@ -23,6 +23,12 @@ import (
 //go:embed all:dist releases/*.zip entry.js login-required.js navigation.js navigation.css settings-entry.js page-environment.js
 var files embed.FS
 
+const (
+	legacyWebPrefix   = "/liveops"
+	legacyUIAssetBase = legacyWebPrefix + "/ui"
+	legacyIAMPrefix   = "/roma-web-iam"
+)
+
 var navigationAssets = func() map[string][]byte {
 	data := make(map[string][]byte)
 	for _, name := range []string{"navigation.js", "navigation.css", "settings-entry.js", "page-environment.js"} {
@@ -33,16 +39,17 @@ var navigationAssets = func() map[string][]byte {
 		if name == "settings-entry.js" || name == "page-environment.js" {
 			src = bytes.Replace(src, []byte("/* businesspage/routes.json */ null"), []byte(businesspage.Manifest()), 1)
 		}
-		data["/liveops/"+name] = src
+		data[legacyWebPrefix+"/"+name] = src
 	}
 	return data
 }()
 
 type publishedSite struct {
-	assets    map[string]*zip.File
-	prepared  map[string]*preparedAsset
-	pages     map[string]string
-	appAssets http.Handler
+	assets          map[string]*zip.File
+	prepared        map[string]*preparedAsset
+	pages           map[string]string
+	appAssets       http.Handler
+	legacyAppAssets http.Handler
 }
 
 var inlineScripts = regexp.MustCompile(`(?is)<script\s*>(.*?)</script>`)
@@ -55,7 +62,14 @@ func Handler() http.Handler {
 	if err != nil {
 		panic(err)
 	}
-	site := &publishedSite{assets: map[string]*zip.File{}, prepared: map[string]*preparedAsset{}, pages: map[string]string{}, appAssets: http.StripPrefix("/liveops/ui", http.FileServer(http.FS(sub)))}
+	appFiles := http.FileServer(http.FS(sub))
+	site := &publishedSite{
+		assets:          map[string]*zip.File{},
+		prepared:        map[string]*preparedAsset{},
+		pages:           map[string]string{},
+		appAssets:       appFiles,
+		legacyAppAssets: http.StripPrefix(legacyUIAssetBase, appFiles),
+	}
 	for _, bundle := range []string{"releases/liveops-ui-1.9.13.296.zip", "releases/liveops-shared-header.zip"} {
 		raw, err := files.ReadFile(bundle)
 		if err != nil {
@@ -114,7 +128,7 @@ func (s *publishedSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The fragment is only available to the browser. Preserve links issued by the earlier console.
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		http.ServeContent(w, r, "index.html", time.Time{}, strings.NewReader(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>LiveOps</title><script src="/entry.js" defer></script></head><body><noscript><a href="/liveops/#/platform">LiveOps</a></noscript></body></html>`))
+		http.ServeContent(w, r, "index.html", time.Time{}, strings.NewReader(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Hand Infra OPS</title><script src="/entry.js" defer></script></head><body><noscript><a href="/console">Hand Infra OPS</a></noscript></body></html>`))
 		return
 	case navigationAssets[urlPath] != nil:
 		name := path.Base(urlPath)
@@ -128,7 +142,8 @@ func (s *publishedSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeContent(w, r, path.Base(urlPath), time.Time{}, bytes.NewReader(b))
 		return
-	case urlPath == "/liveops/login" || urlPath == "/liveops/activate" || urlPath == "/liveops/account":
+	case urlPath == "/login" || urlPath == "/activate" || urlPath == "/account" ||
+		urlPath == "/console" || strings.HasPrefix(urlPath, "/console/"):
 		page, err := files.ReadFile("dist/index.html")
 		if err != nil {
 			http.Error(w, "页面未安装", 500)
@@ -138,15 +153,17 @@ func (s *publishedSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(page))
 		return
-	case urlPath == "/liveops/account/" || urlPath == "/liveops/login/" || urlPath == "/liveops/activate/" ||
-		urlPath == "/login" || urlPath == "/activate" || urlPath == "/account" || urlPath == "/account/" ||
-		urlPath == "/roma-web-iam" || urlPath == "/roma-web-iam/" || urlPath == "/roma-web-iam/index.html":
+	case urlPath == "/login/" || urlPath == "/activate/" || urlPath == "/account/" ||
+		urlPath == legacyWebPrefix+"/login" || urlPath == legacyWebPrefix+"/login/" ||
+		urlPath == legacyWebPrefix+"/activate" || urlPath == legacyWebPrefix+"/activate/" ||
+		urlPath == legacyWebPrefix+"/account" || urlPath == legacyWebPrefix+"/account/" ||
+		urlPath == legacyIAMPrefix || urlPath == legacyIAMPrefix+"/" || urlPath == legacyIAMPrefix+"/index.html":
 		target := strings.TrimSuffix(urlPath, "/")
 		switch target {
-		case "/login", "/account", "/activate":
-			target = "/liveops" + target
-		case "/roma-web-iam", "/roma-web-iam/index.html":
-			target = "/liveops/login"
+		case legacyWebPrefix + "/login", legacyWebPrefix + "/activate", legacyWebPrefix + "/account":
+			target = strings.TrimPrefix(target, legacyWebPrefix)
+		case legacyIAMPrefix, legacyIAMPrefix + "/index.html":
+			target = "/login"
 		}
 		if r.URL.RawQuery != "" {
 			target += "?" + r.URL.RawQuery
@@ -154,8 +171,16 @@ func (s *publishedSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		http.Redirect(w, r, target, http.StatusSeeOther)
 		return
-	case strings.HasPrefix(urlPath, "/liveops/ui/assets/") || urlPath == "/liveops/ui/login-illustration.png":
+	case strings.HasPrefix(urlPath, "/assets/"):
 		s.appAssets.ServeHTTP(w, r)
+		return
+	case strings.HasPrefix(urlPath, legacyUIAssetBase+"/assets/"):
+		s.legacyAppAssets.ServeHTTP(w, r)
+		return
+	case urlPath == legacyUIAssetBase+"/login-illustration.png":
+		clone := r.Clone(r.Context())
+		clone.URL.Path = "/assets/login-illustration.png"
+		s.appAssets.ServeHTTP(w, clone)
 		return
 	case urlPath == "/favicon.ico":
 		urlPath = "/roma-web-common/header/images/hic-logo.v.0828.2001.ico"

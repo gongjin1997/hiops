@@ -20,10 +20,10 @@ import (
 )
 
 func (s *Server) registerBasicAgent(m *http.ServeMux) {
-	m.HandleFunc("POST "+nodeoperation.Prefix+"claim", s.claimBasicOperation)
-	m.HandleFunc("GET "+nodeoperation.Prefix+"{target}/file", s.basicOperationFile)
-	m.HandleFunc("PUT "+nodeoperation.Prefix+"{target}/file", s.basicOperationFile)
-	m.HandleFunc("POST "+nodeoperation.Prefix+"{target}/result", s.reportBasicOperation)
+	handleAgentRoute(m, "POST", nodeoperation.Prefix+"claim", s.claimBasicOperation)
+	handleAgentRoute(m, "GET", nodeoperation.Prefix+"{target}/file", s.basicOperationFile)
+	handleAgentRoute(m, "PUT", nodeoperation.Prefix+"{target}/file", s.basicOperationFile)
+	handleAgentRoute(m, "POST", nodeoperation.Prefix+"{target}/result", s.reportBasicOperation)
 }
 
 type basicNodeIdentity struct{ id, project, app, env, name, address, hash string }

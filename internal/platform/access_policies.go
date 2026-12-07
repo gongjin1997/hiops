@@ -46,11 +46,7 @@ func policyRoutes() []policyOperation {
 // the session selection. The published business URL uses the selected environment.
 func (s *Server) registerAccessPolicies(m *http.ServeMux, native bool) {
 	for _, op := range policyRoutes() {
-		prefix := originalSystem + "/"
-		if native {
-			prefix = "/liveops/api/v1/system/environments/{env}/policies/"
-		}
-		m.HandleFunc(op.method+" "+prefix+op.route, func(w http.ResponseWriter, r *http.Request) {
+		handler := func(w http.ResponseWriter, r *http.Request) {
 			a, ok := s.actor(w, r)
 			if !ok {
 				return
@@ -104,7 +100,12 @@ func (s *Server) registerAccessPolicies(m *http.ServeMux, native bool) {
 				err = tx.Commit()
 			}
 			portalBusinessResponse(w, out, policyBusinessError(err))
-		})
+		}
+		if native {
+			handleAPI(m, op.method, "/system/environments/{env}/policies/"+op.route, handler)
+		} else {
+			m.HandleFunc(op.method+" "+originalSystem+"/"+op.route, handler)
+		}
 	}
 }
 func policyBusinessError(err error) error {

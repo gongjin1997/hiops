@@ -1,9 +1,9 @@
 // Package nodelifecycle describes the fixed actions an enrolled agent can claim.
 package nodelifecycle
 
-const ClaimPath = "/liveops/api/v1/agent/lifecycle/claim"
-const InstalledClaimPath = "/liveops/api/v1/agent/installed-services/claim"
-const ResultPath = "/liveops/api/v1/agent/lifecycle/result/"
+const ClaimPath = "/agent/v1/lifecycle/claim"
+const InstalledClaimPath = "/agent/v1/installed-services/claim"
+const ResultPath = "/agent/v1/lifecycle/result/"
 
 const (
 	HealthHealthy    = "healthy"

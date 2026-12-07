@@ -4,7 +4,7 @@ import { ArrowRight, Home, Plus, ShieldCheck, UserRound } from "lucide-react";
 import { api, Field, Modal } from "./shared";
 import Account from "./account";
 import { Activate, SignIn } from "./login-skin";
-import { accountHome, environmentHome, landingPage, loginTarget, portalHome, systemHome } from "./entry-path";
+import { accountHome, activatePath, environmentHome, landingPage, loginPath, loginTarget, portalHome, systemHome } from "./entry-path";
 
 const states = { active: "已启用", pending: "待设密码", disabled: "已停用" };
 async function resume(user, options) {
@@ -170,10 +170,10 @@ export default function Identity() {
   const [state, setState] = useState({ loading: true });
   const [environments, setEnvironments] = useState(null);
   const [accountAction, setAccountAction] = useState("");
-  const activation = location.pathname === "/liveops/activate";
+  const activation = location.pathname === activatePath;
   const account = [accountHome, accountHome + "/"].includes(location.pathname);
   useEffect(() => {
-    document.title = (activation ? "账号激活" : account ? "账号中心" : "账号登录") + " · LiveOps";
+    document.title = (activation ? "账号激活" : account ? "账号中心" : "账号登录") + " · 运维平台";
     if (activation) return;
     const request = new AbortController();
     const options = { signal: request.signal };
@@ -183,7 +183,7 @@ export default function Identity() {
         return;
       }
       if (!user && account) {
-        location.replace("/liveops/login?returnTo=" + encodeURIComponent(accountHome));
+        location.replace(loginPath + "?returnTo=" + encodeURIComponent(accountHome));
         return;
       }
       setState({ user });
@@ -199,7 +199,7 @@ export default function Identity() {
   async function logout() {
     try {
       await api("/logout", { method: "POST" });
-      location.replace("/liveops/login");
+      location.replace(loginPath);
     } catch (error) {
       setState(current => ({ ...current, error: error.message }));
     }
@@ -250,7 +250,7 @@ export default function Identity() {
           </section>
         </main>
       </div>
-      {accountAction ? <Account mode={accountAction} close={() => setAccountAction("")} onSessionEnded={() => location.replace("/liveops/login")} /> : null}
+      {accountAction ? <Account mode={accountAction} close={() => setAccountAction("")} onSessionEnded={() => location.replace(loginPath)} /> : null}
     </div>
   );
 }

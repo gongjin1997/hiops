@@ -33,7 +33,7 @@ func (a *agent) prepareSoftwareCache(ctx context.Context, w *work, cache, payloa
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
 
-	res, err := a.request(ctx, http.MethodGet, "/liveops/api/v1/agent/tasks/"+url.PathEscape(w.TaskID)+"/software-package", w.LeaseToken, nil)
+	res, err := a.request(ctx, http.MethodGet, "/agent/v1/tasks/"+url.PathEscape(w.TaskID)+"/software-package", w.LeaseToken, nil)
 	if err != nil {
 		return errSoftwareCache
 	}

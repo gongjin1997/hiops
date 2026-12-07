@@ -50,10 +50,10 @@ func bindApplication(ctx context.Context, tx *sql.Tx, p, app string) error {
 	return e
 }
 func (s *Server) registerEnvironment(m *http.ServeMux) {
-	p := "/liveops/api/v1/environments/{project}/settings"
-	m.HandleFunc("GET "+p, s.settingsRead)
-	m.HandleFunc("POST "+p+"/commands", s.settingsCommand)
-	m.HandleFunc("GET "+p+"/parameters/{environment}/{tag}", s.settingsHistory)
+	p := "/environments/{project}/settings"
+	handleAPI(m, "GET", p, s.settingsRead)
+	handleAPI(m, "POST", p+"/commands", s.settingsCommand)
+	handleAPI(m, "GET", p+"/parameters/{environment}/{tag}", s.settingsHistory)
 }
 func (s *Server) settingsRead(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.project(w, r, "viewer"); !ok {

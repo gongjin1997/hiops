@@ -6,11 +6,11 @@ import (
 
 func nativeBusinessEntry(data []byte) []byte {
 	// CMDB and application deployment include a cache-busting timestamp.
-	data = bytes.ReplaceAll(data, []byte(`"/roma-web/foundation/user/logout?t=".concat((new Date).getTime())`), []byte(`"/liveops/api/v1/logout",{method:"POST"}`))
-	data = bytes.ReplaceAll(data, []byte(`"/roma-web/foundation/user?t="`), []byte(`"/liveops/api/v1/ui/header/user?t="`))
-	data = bytes.ReplaceAll(data, []byte(`"/roma-web/foundation/user/logout")`), []byte(`"/liveops/api/v1/logout",{method:"POST"})`))
-	data = bytes.ReplaceAll(data, []byte(`"/roma-web/foundation/user"`), []byte(`"/liveops/api/v1/ui/header/user"`))
-	return bytes.ReplaceAll(data, []byte(`"/roma-web-iam/#/login"`), []byte(`"/liveops/login"`))
+	data = bytes.ReplaceAll(data, []byte(`"/roma-web/foundation/user/logout?t=".concat((new Date).getTime())`), []byte(`"/api/v1/logout",{method:"POST"}`))
+	data = bytes.ReplaceAll(data, []byte(`"/roma-web/foundation/user?t="`), []byte(`"/api/v1/ui/header/user?t="`))
+	data = bytes.ReplaceAll(data, []byte(`"/roma-web/foundation/user/logout")`), []byte(`"/api/v1/logout",{method:"POST"})`))
+	data = bytes.ReplaceAll(data, []byte(`"/roma-web/foundation/user"`), []byte(`"/api/v1/ui/header/user"`))
+	return bytes.ReplaceAll(data, []byte(`"/roma-web-iam/#/login"`), []byte(`"/login"`))
 }
 
 // A freshly created environment has no business root. The release assumes the

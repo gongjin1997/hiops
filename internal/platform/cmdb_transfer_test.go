@@ -161,11 +161,11 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload)
 	t.Setenv("HIOPS_AGENT_REPORT_INVENTORY", "1")
 	agentMux := http.NewServeMux()
 	receipt := make(chan struct{}, 1)
-	agentMux.HandleFunc("POST /liveops/api/v1/agent/inventory", func(w http.ResponseWriter, r *http.Request) {
+	agentMux.HandleFunc("POST /agent/v1/inventory", func(w http.ResponseWriter, r *http.Request) {
 		root.recordReleaseAgentInventory(w, r)
 		receipt <- struct{}{}
 	})
-	agentMux.HandleFunc("POST /liveops/api/v1/agent/claim", func(w http.ResponseWriter, _ *http.Request) {
+	agentMux.HandleFunc("POST /agent/v1/claim", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"work": nil})
 	})
 	server := httptest.NewServer(agentMux)

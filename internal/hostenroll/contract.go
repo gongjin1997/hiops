@@ -5,8 +5,8 @@ package hostenroll
 import "time"
 
 const (
-	ClaimPath   = "/liveops/api/v1/agent/enrollment/claim"
-	ObservePath = "/liveops/api/v1/agent/enrollment/observe"
+	ClaimPath   = "/agent/v1/enrollment/claim"
+	ObservePath = "/agent/v1/enrollment/observe"
 )
 
 type Record struct {

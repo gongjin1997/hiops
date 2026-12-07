@@ -242,7 +242,7 @@ func (a *agent) requestHeaders(ctx context.Context, method, path, lease string, 
 			r.Header.Set(key, v)
 		}
 	}
-	if path == "/liveops/api/v1/agent/claim" {
+	if path == "/agent/v1/claim" {
 		r.Header.Set("X-LiveOps-Software-Install", "1")
 	}
 	res, err := a.http.Do(r)
@@ -259,7 +259,7 @@ func (a *agent) requestHeaders(ctx context.Context, method, path, lease string, 
 func (a *agent) claim(ctx context.Context) (*work, error) {
 	call, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	res, err := a.request(call, http.MethodPost, "/liveops/api/v1/agent/claim", "", nil)
+	res, err := a.request(call, http.MethodPost, "/agent/v1/claim", "", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -295,7 +295,7 @@ func (a *agent) report(ctx context.Context, w *work, status string, progress int
 	}
 	call, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()
-	res, err := a.request(call, http.MethodPost, "/liveops/api/v1/agent/tasks/"+url.PathEscape(w.TaskID)+"/report", "", bytes.NewReader(raw))
+	res, err := a.request(call, http.MethodPost, "/agent/v1/tasks/"+url.PathEscape(w.TaskID)+"/report", "", bytes.NewReader(raw))
 	if err != nil {
 		return answer, err
 	}

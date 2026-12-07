@@ -11,7 +11,7 @@ export async function api(path, options = {}) {
     init.body = JSON.stringify(options.body);
     init.headers["Content-Type"] = "application/json";
   }
-  const r = await fetch("/liveops/api/v1" + path, init);
+  const r = await fetch("/api/v1" + path, init);
   const data = await r.json().catch(() => ({}));
   if (!r.ok) {
     const e = new Error(data.error || data.message || "请求失败 " + r.status);

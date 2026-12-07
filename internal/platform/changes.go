@@ -126,11 +126,11 @@ func (c changeSpec) input(nodes []string) releaseInput {
 	return releaseInput{PackageFormat: c.PackageFormat, Name: c.Name, Application: c.Application, Environment: c.Environment, ArtifactID: c.ArtifactID, ConfigVersionID: c.ConfigVersionID, NodeIDs: append([]string(nil), nodes...)}
 }
 func (s *Server) registerChanges(m *http.ServeMux) {
-	p := "/liveops/api/v1/environments/{project}/changes"
-	m.HandleFunc("GET "+p, s.changesList)
-	m.HandleFunc("POST "+p, s.changesCreate)
-	m.HandleFunc("GET "+p+"/{change}", s.changesDetail)
-	m.HandleFunc("POST "+p+"/{change}/actions", s.changesAct)
+	p := "/environments/{project}/changes"
+	handleAPI(m, "GET", p, s.changesList)
+	handleAPI(m, "POST", p, s.changesCreate)
+	handleAPI(m, "GET", p+"/{change}", s.changesDetail)
+	handleAPI(m, "POST", p+"/{change}/actions", s.changesAct)
 }
 func (s *Server) changesList(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.project(w, r, "viewer"); !ok {

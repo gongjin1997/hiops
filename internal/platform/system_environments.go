@@ -102,25 +102,25 @@ const grantableLocalAccount = `(` + activeLocalAccount + ` OR
 // Older native clients named their environment scope "projects". Bind both
 // spellings directly to the same handler and its environment authorization.
 func registerEnvironmentAlias(mux *http.ServeMux, method, suffix string, handler http.HandlerFunc) {
-	mux.HandleFunc(method+" /liveops/api/v1/environments/{project}"+suffix, handler)
-	mux.HandleFunc(method+" /liveops/api/v1/projects/{project}"+suffix, handler)
+	handleAPI(mux, method, "/environments/{project}"+suffix, handler)
+	handleAPI(mux, method, "/projects/{project}"+suffix, handler)
 }
 
 func (s *Server) registerSystemEnvironments(mux *http.ServeMux) {
-	const system = "/liveops/api/v1/system/environments"
+	const system = "/system/environments"
 	s.registerRegistrySettings(mux)
 	s.registerDeliveryFiles(mux)
 	s.registerSystemIntegrations(mux)
-	mux.HandleFunc("GET /liveops/api/v1/environments", s.listEnvironments)
-	mux.HandleFunc("POST /liveops/api/v1/session/environment", s.selectEnvironment)
-	mux.HandleFunc("GET "+system, s.readSystemEnvironments)
-	mux.HandleFunc("POST "+system, s.createSystemEnvironment)
-	mux.HandleFunc("GET "+system+"/{env}", s.readSystemEnvironments)
-	mux.HandleFunc("PATCH "+system+"/{env}", s.updateSystemEnvironment)
-	mux.HandleFunc("GET "+system+"/{env}/members", s.readSystemEnvironmentMembers)
-	mux.HandleFunc("GET "+system+"/{env}/members/lookup", s.lookupSystemEnvironmentMember)
-	mux.HandleFunc("PUT "+system+"/{env}/members/{user}", s.writeSystemEnvironmentMember)
-	mux.HandleFunc("DELETE "+system+"/{env}/members/{user}", s.writeSystemEnvironmentMember)
+	handleAPI(mux, "GET", "/environments", s.listEnvironments)
+	handleAPI(mux, "POST", "/session/environment", s.selectEnvironment)
+	handleAPI(mux, "GET", system, s.readSystemEnvironments)
+	handleAPI(mux, "POST", system, s.createSystemEnvironment)
+	handleAPI(mux, "GET", system+"/{env}", s.readSystemEnvironments)
+	handleAPI(mux, "PATCH", system+"/{env}", s.updateSystemEnvironment)
+	handleAPI(mux, "GET", system+"/{env}/members", s.readSystemEnvironmentMembers)
+	handleAPI(mux, "GET", system+"/{env}/members/lookup", s.lookupSystemEnvironmentMember)
+	handleAPI(mux, "PUT", system+"/{env}/members/{user}", s.writeSystemEnvironmentMember)
+	handleAPI(mux, "DELETE", system+"/{env}/members/{user}", s.writeSystemEnvironmentMember)
 }
 
 func environmentSessionKey(r *http.Request) string {

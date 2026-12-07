@@ -17,8 +17,8 @@ func (s *Server) registerPeerProbeAPI(m *http.ServeMux) {
 	registerEnvironmentAlias(m, "PUT", peerProbePermitPath, s.changePeerProbePermit)
 	registerEnvironmentAlias(m, "DELETE", peerProbePermitPath, s.changePeerProbePermit)
 	registerEnvironmentAlias(m, "GET", peerProbeStatusPath, s.readPeerProbe)
-	m.HandleFunc("POST "+nodepeerprobe.ClaimPath, s.claimPeerProbe)
-	m.HandleFunc("POST "+nodepeerprobe.ResultPath+"{id}", s.reportPeerProbe)
+	handleAgentRoute(m, "POST", nodepeerprobe.ClaimPath, s.claimPeerProbe)
+	handleAgentRoute(m, "POST", nodepeerprobe.ResultPath+"{id}", s.reportPeerProbe)
 }
 
 func (s *Server) changePeerProbePermit(w http.ResponseWriter, r *http.Request) {

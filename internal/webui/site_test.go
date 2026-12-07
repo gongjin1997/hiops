@@ -135,7 +135,7 @@ func TestPublishedBrowserAssets(t *testing.T) {
 
 			default:
 				if strings.Contains(path, "/umi.") && strings.HasSuffix(path, ".js") && bytes.Contains(original, []byte("/roma-web/foundation/user")) {
-					if !bytes.Equal(response.Body.Bytes(), nativeBusinessEntry(original)) || bytes.Contains(response.Body.Bytes(), []byte("/roma-web/foundation/user")) || !bytes.Contains(response.Body.Bytes(), []byte(`"/liveops/api/v1/logout",{method:"POST"}`)) {
+					if !bytes.Equal(response.Body.Bytes(), nativeBusinessEntry(original)) || bytes.Contains(response.Body.Bytes(), []byte("/roma-web/foundation/user")) || !bytes.Contains(response.Body.Bytes(), []byte(`"/api/v1/logout",{method:"POST"}`)) {
 						t.Fatal(path, "native session integration")
 					}
 					adapted++
@@ -163,10 +163,49 @@ func TestPublishedBrowserAssets(t *testing.T) {
 
 func TestPublishedLoginIllustration(t *testing.T) {
 	const original = "76faf32482753fa2440828a24aa81f216f9b158b05e1e6c7a9dae25da93e8f1c"
-	w := httptest.NewRecorder()
-	Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/liveops/ui/login-illustration.png", nil))
-	digest := sha256.Sum256(w.Body.Bytes())
-	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/png" || hex.EncodeToString(digest[:]) != original {
-		t.Fatal("Go must serve the released login illustration without alteration")
+	site := Handler()
+	for _, assetPath := range []string{"/assets/login-illustration.png", legacyUIAssetBase + "/login-illustration.png"} {
+		w := httptest.NewRecorder()
+		site.ServeHTTP(w, httptest.NewRequest(http.MethodGet, assetPath, nil))
+		digest := sha256.Sum256(w.Body.Bytes())
+		if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/png" || hex.EncodeToString(digest[:]) != original {
+			t.Fatalf("%s: status=%d ct=%q digest=%s", assetPath, w.Code, w.Header().Get("Content-Type"), hex.EncodeToString(digest[:]))
+		}
+	}
+}
+
+func TestCanonicalPageAndAssetPrefixes(t *testing.T) {
+	site := Handler()
+	for _, p := range []string{"/login", "/activate", "/account", "/console", "/console/overview", "/console/system/environments"} {
+		w := httptest.NewRecorder()
+		site.ServeHTTP(w, httptest.NewRequest(http.MethodGet, p, nil))
+		if w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Content-Type"), "text/html") {
+			t.Fatalf("GET %s: status=%d ct=%q", p, w.Code, w.Header().Get("Content-Type"))
+		}
+		if !strings.Contains(w.Body.String(), "/assets/") {
+			t.Fatalf("GET %s: expected /assets/ references in built HTML", p)
+		}
+	}
+	redirects := map[string]string{
+		"/login/":                      "/login",
+		"/activate/":                   "/activate",
+		"/account/":                    "/account",
+		legacyWebPrefix + "/login":     "/login",
+		legacyWebPrefix + "/login/":    "/login",
+		legacyWebPrefix + "/activate":  "/activate",
+		legacyWebPrefix + "/activate/": "/activate",
+		legacyWebPrefix + "/account":   "/account",
+		legacyWebPrefix + "/account/":  "/account",
+		legacyWebPrefix + "/login?a=1": "/login?a=1",
+		legacyIAMPrefix:                "/login",
+		legacyIAMPrefix + "/":          "/login",
+		legacyIAMPrefix + "/index.html": "/login",
+	}
+	for from, want := range redirects {
+		w := httptest.NewRecorder()
+		site.ServeHTTP(w, httptest.NewRequest(http.MethodGet, from, nil))
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != want {
+			t.Fatalf("GET %s: status=%d location=%q want=%q", from, w.Code, w.Header().Get("Location"), want)
+		}
 	}
 }

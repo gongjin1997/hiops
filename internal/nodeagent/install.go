@@ -164,7 +164,7 @@ func (a *agent) stage(ctx context.Context, w *work) (string, error) {
 			os.RemoveAll(stage)
 		}
 	}()
-	res, err := a.request(ctx, http.MethodGet, "/liveops/api/v1/agent/tasks/"+url.PathEscape(w.TaskID)+"/artifact", w.LeaseToken, nil)
+	res, err := a.request(ctx, http.MethodGet, "/agent/v1/tasks/"+url.PathEscape(w.TaskID)+"/artifact", w.LeaseToken, nil)
 	if err != nil {
 		return "", err
 	}

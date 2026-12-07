@@ -456,7 +456,7 @@ func TestInstalledServiceEnrollmentPolling(t *testing.T) {
 			genericCount.Add(1)
 		case nodelifecycle.InstalledClaimPath:
 			typedCount.Add(1)
-		case "/liveops/api/v1/agent/claim":
+		case "/agent/v1/claim":
 		default:
 			t.Errorf("unexpected endpoint %s", r.URL.Path)
 		}

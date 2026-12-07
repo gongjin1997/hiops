@@ -31,9 +31,9 @@ func TestInstallAndReplay(t *testing.T) {
 			t.Error("missing bound authentication")
 		}
 		switch r.URL.Path {
-		case "/liveops/api/v1/agent/tasks/t1/artifact":
+		case "/agent/v1/tasks/t1/artifact":
 			fmt.Fprint(w, "first")
-		case "/liveops/api/v1/agent/tasks/t2/artifact":
+		case "/agent/v1/tasks/t2/artifact":
 			fmt.Fprint(w, "second")
 		default:
 			http.NotFound(w, r)

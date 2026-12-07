@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-const Prefix = "/liveops/api/v1/agent/operations/"
+const Prefix = "/agent/v1/operations/"
 
 // FileReceiptHeader advertises support for verifying the selected owner,
 // its primary group and the persisted mode on the new file descriptor.

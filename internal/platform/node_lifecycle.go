@@ -371,9 +371,9 @@ func (s *Server) readNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) registerNodeLifecycle(mux *http.ServeMux) {
-	mux.HandleFunc("POST "+nodelifecycle.ClaimPath, s.claimNodeLifecycle)
+	handleAgentRoute(mux, "POST", nodelifecycle.ClaimPath, s.claimNodeLifecycle)
 	s.registerInstalledServices(mux)
-	mux.HandleFunc("POST "+nodelifecycle.ResultPath+"{id}", s.reportNodeLifecycle)
+	handleAgentRoute(mux, "POST", nodelifecycle.ResultPath+"{id}", s.reportNodeLifecycle)
 	registerEnvironmentAlias(mux, "POST", "/node-lifecycle", s.submitNodeLifecycle)
 	registerEnvironmentAlias(mux, "GET", "/node-lifecycle/{id}", s.readNodeLifecycle)
 	registerEnvironmentAlias(mux, "GET", "/nodes/{node}/managed-files", s.readManagedNodeFiles)

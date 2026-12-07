@@ -119,7 +119,7 @@ func TestEnrollmentLostClaimAndConfirmedFirstBoot(t *testing.T) {
 			observations++
 			record.Status = "online"
 			_ = json.NewEncoder(w).Encode(record)
-		case "/liveops/api/v1/agent/claim":
+		case "/agent/v1/claim":
 			if observations < 1 || enrollmentDigestText(bearer) != secretHash {
 				t.Error("released work before verified boot")
 			}

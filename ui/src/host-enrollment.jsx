@@ -220,7 +220,7 @@ export function HostEnrollment({ path, target, cmdbAsset, environmentID, onOnlin
         <button type="submit" className="sys-admin-button is-primary">{cmdbAsset ? "接入选中资产" : "签发一次性凭证"}</button>
       </fieldset>
     </form>
-    {ticket ? <Ticket ticket={ticket} agentPath={"/liveops/api/v1" + path + "/agent"} dismiss={() => setTicket(null)} /> : null}
+    {ticket ? <Ticket ticket={ticket} agentPath={"/api/v1" + path + "/agent"} dismiss={() => setTicket(null)} /> : null}
     <h3>接入记录</h3>
     {rows ? <div className="host-software-scroll">
       <table className="sys-admin-table host-enrollment-table">

@@ -68,11 +68,11 @@ func readAccount(row interface{ Scan(...any) error }) (v nativeAccount, err erro
 	return
 }
 func (s *Server) registerNativeAccounts(m *http.ServeMux) {
-	m.HandleFunc("GET /liveops/api/v1/accounts", s.listNativeAccounts)
-	m.HandleFunc("POST /liveops/api/v1/accounts", s.createNativeAccount)
-	m.HandleFunc("PATCH /liveops/api/v1/accounts/{account}", s.patchNativeAccount)
-	m.HandleFunc("POST /liveops/api/v1/accounts/{account}/credential", s.resetNativeAccount)
-	m.HandleFunc("POST /liveops/api/v1/account/activate", s.activateNativeAccount)
+	handleAPI(m, "GET", "/accounts", s.listNativeAccounts)
+	handleAPI(m, "POST", "/accounts", s.createNativeAccount)
+	handleAPI(m, "PATCH", "/accounts/{account}", s.patchNativeAccount)
+	handleAPI(m, "POST", "/accounts/{account}/credential", s.resetNativeAccount)
+	handleAPI(m, "POST", "/account/activate", s.activateNativeAccount)
 }
 func (s *Server) accountAdmin(w http.ResponseWriter, r *http.Request) (Actor, bool) {
 	a, ok := s.actor(w, r)

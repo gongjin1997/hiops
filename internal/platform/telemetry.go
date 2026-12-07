@@ -87,11 +87,11 @@ func (s *Server) instrument(m *http.ServeMux) http.Handler {
 	})
 }
 func (s *Server) registerTelemetry(m *http.ServeMux) {
-	p := "/liveops/api/v1/environments/{project}"
-	m.HandleFunc("GET "+p+"/telemetry", s.readTelemetry)
-	m.HandleFunc("GET "+p+"/incidents", s.readIncidents)
-	m.HandleFunc("GET "+p+"/incidents/{incident}", s.incidentDetail)
-	m.HandleFunc("POST "+p+"/incidents/{incident}/actions", s.handleIncident)
+	p := "/environments/{project}"
+	handleAPI(m, "GET", p+"/telemetry", s.readTelemetry)
+	handleAPI(m, "GET", p+"/incidents", s.readIncidents)
+	handleAPI(m, "GET", p+"/incidents/{incident}", s.incidentDetail)
+	handleAPI(m, "POST", p+"/incidents/{incident}/actions", s.handleIncident)
 }
 func (s *Server) readTelemetry(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.project(w, r, "viewer"); !ok {

@@ -114,18 +114,18 @@ type catalogScanner interface {
 }
 
 func (s *Server) registerCatalog(mux *http.ServeMux) {
-	const base = "/liveops/api/v1/environments/{project}"
-	mux.HandleFunc("GET "+base+"/nodes", s.catalogListNodes)
-	mux.HandleFunc("POST "+base+"/nodes", s.catalogCreateNode)
-	mux.HandleFunc("POST "+base+"/nodes/{node}/offline", s.catalogOfflineNode)
-	mux.HandleFunc("POST "+base+"/nodes/{node}/rotate", s.catalogRotateNode)
-	mux.HandleFunc("GET "+base+"/configs", s.catalogListConfigs)
-	mux.HandleFunc("POST "+base+"/configs", s.catalogCreateConfig)
-	mux.HandleFunc("PUT "+base+"/configs/{config}", s.catalogUpdateConfig)
-	mux.HandleFunc("GET "+base+"/configs/{config}/versions", s.catalogConfigHistory)
-	mux.HandleFunc("GET "+base+"/artifacts", s.catalogListArtifacts)
-	mux.HandleFunc("POST "+base+"/artifacts", s.catalogUploadArtifact)
-	mux.HandleFunc("GET "+base+"/artifacts/{artifact}/download", s.catalogDownloadArtifact)
+	const base = "/environments/{project}"
+	handleAPI(mux, "GET", base+"/nodes", s.catalogListNodes)
+	handleAPI(mux, "POST", base+"/nodes", s.catalogCreateNode)
+	handleAPI(mux, "POST", base+"/nodes/{node}/offline", s.catalogOfflineNode)
+	handleAPI(mux, "POST", base+"/nodes/{node}/rotate", s.catalogRotateNode)
+	handleAPI(mux, "GET", base+"/configs", s.catalogListConfigs)
+	handleAPI(mux, "POST", base+"/configs", s.catalogCreateConfig)
+	handleAPI(mux, "PUT", base+"/configs/{config}", s.catalogUpdateConfig)
+	handleAPI(mux, "GET", base+"/configs/{config}/versions", s.catalogConfigHistory)
+	handleAPI(mux, "GET", base+"/artifacts", s.catalogListArtifacts)
+	handleAPI(mux, "POST", base+"/artifacts", s.catalogUploadArtifact)
+	handleAPI(mux, "GET", base+"/artifacts/{artifact}/download", s.catalogDownloadArtifact)
 }
 
 const catalogNodeColumns = "id, project_id, name, environment, address, last_seen, disabled_at"

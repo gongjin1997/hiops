@@ -11,12 +11,19 @@ import (
 	"hiops/internal/legacytransfer"
 )
 
-func deliveryLibraryRoutes(env, method string, content bool) []businessRoute {
-	path := "/liveops/api/v1/system/environments/" + env + "/delivery-files"
+func deliveryPathAliases(env, method string, content bool) []businessRoute {
+	suffix := "/system/environments/" + env + "/delivery-files"
 	if content {
-		path += "/content"
+		suffix += "/content"
 	}
-	routes := []businessRoute{{method, path}}
+	return []businessRoute{
+		{method, apiV1Prefix + suffix},
+		{method, legacyAPIV1Prefix + suffix},
+	}
+}
+
+func deliveryLibraryRoutes(env, method string, content bool) []businessRoute {
+	routes := deliveryPathAliases(env, method, content)
 	switch {
 	case (method == http.MethodGet || method == http.MethodHead) && !content:
 		routes = append(routes, businessRoute{"GET", legacydelivery.TemplateFileListPath})

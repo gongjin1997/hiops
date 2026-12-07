@@ -1,1 +1,1 @@
-location.replace("/liveops/login?returnTo=" + encodeURIComponent(location.pathname + location.search + location.hash));
+location.replace("/login?returnTo=" + encodeURIComponent(location.pathname + location.search + location.hash));

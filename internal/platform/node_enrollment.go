@@ -15,7 +15,7 @@ import (
 	"hiops/internal/nodeprovision"
 )
 
-const enrollmentPath = "/liveops/api/v1/environments/{project}/node-enrollments"
+const enrollmentPath = "/environments/{project}/node-enrollments"
 
 var enrollmentHostName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,252}$`)
 
@@ -39,13 +39,13 @@ type enrollmentBinding struct {
 }
 
 func (s *Server) registerNodeEnrollment(m *http.ServeMux) {
-	m.HandleFunc("POST "+enrollmentPath, s.createNodeEnrollment)
-	m.HandleFunc("GET "+enrollmentPath, s.listNodeEnrollments)
-	m.HandleFunc("GET "+enrollmentPath+"/{id}", s.getNodeEnrollment)
-	m.HandleFunc("POST "+enrollmentPath+"/{id}/revoke", s.revokeNodeEnrollment)
-	m.HandleFunc("GET "+enrollmentPath+"/agent", s.downloadEnrollmentAgent)
-	m.HandleFunc("POST "+hostenroll.ClaimPath, s.claimNodeEnrollment)
-	m.HandleFunc("POST "+hostenroll.ObservePath, s.observeNodeEnrollment)
+	handleAPI(m, "POST", enrollmentPath, s.createNodeEnrollment)
+	handleAPI(m, "GET", enrollmentPath, s.listNodeEnrollments)
+	handleAPI(m, "GET", enrollmentPath+"/{id}", s.getNodeEnrollment)
+	handleAPI(m, "POST", enrollmentPath+"/{id}/revoke", s.revokeNodeEnrollment)
+	handleAPI(m, "GET", enrollmentPath+"/agent", s.downloadEnrollmentAgent)
+	handleAgentRoute(m, "POST", hostenroll.ClaimPath, s.claimNodeEnrollment)
+	handleAgentRoute(m, "POST", hostenroll.ObservePath, s.observeNodeEnrollment)
 }
 
 func (s *Server) createNodeEnrollment(w http.ResponseWriter, r *http.Request) {

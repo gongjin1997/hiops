@@ -82,11 +82,11 @@ func validFixedPath(v string) bool {
 	return true
 }
 func (s *Server) registerGateway(m *http.ServeMux) {
-	p := "/liveops/api/v1/environments/{project}/gateway"
-	m.HandleFunc("GET "+p, s.gatewayRead)
-	m.HandleFunc("POST "+p+"/rules", s.gatewaySave)
-	m.HandleFunc("GET "+p+"/invoke/{rule}", s.gatewayInvoke)
-	m.HandleFunc("POST "+p+"/invoke/{rule}", s.gatewayInvoke)
+	p := "/environments/{project}/gateway"
+	handleAPI(m, "GET", p, s.gatewayRead)
+	handleAPI(m, "POST", p+"/rules", s.gatewaySave)
+	handleAPI(m, "GET", p+"/invoke/{rule}", s.gatewayInvoke)
+	handleAPI(m, "POST", p+"/invoke/{rule}", s.gatewayInvoke)
 }
 func (s *Server) gatewayRead(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.project(w, r, "viewer"); !ok {
