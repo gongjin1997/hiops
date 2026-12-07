@@ -56,19 +56,19 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 	if !ok || health["code"] != "200" || health["message"] != "SUCCESS" || data["pid"] != strconv.Itoa(os.Getpid()) {
 		t.Fatalf("invalid healthy envelope: %v", health)
 	}
-	const cfg = "/liveops/model/api/cfg"
+	const proj = "/liveops/model/api/deploy/project"
 	const mon = "/liveops/runtime/limitconfig/queryMonitor"
-	request("GET", cfg, "", 401)
+	request("GET", proj+"?pageNum=1&pageSize=5", "", 401)
 	request("POST", mon, `{"apiId":"fixture"}`, 401)
 	request("POST", "/liveops/api/v1/login", `{"username":"admin","password":"test-legacy-password"}`, 200)
-	created := request("POST", cfg, `{"name":"fixture","code":"fixture","type":"JSON","config":"[]","all":false}`, 200)
+	created := request("POST", proj, `{"name":"fixture","version":"1.0","type":"deploy"}`, 200)
 	if created["code"] != "200" {
 		t.Fatalf("create %v", created)
 	}
-	var app, owner, version string
-	e := db.QueryRow("SELECT appid,created_by,version FROM config_cfg WHERE code='fixture'").Scan(&app, &owner, &version)
-	if e != nil || app != "trusted-app" || owner != "initial-admin" || version != "0.0.0.0" {
-		t.Fatalf("unexpected config metadata %q %q %q %v", app, owner, version, e)
+	var owner, version string
+	e := db.QueryRow("SELECT created_by,version FROM legacy_deploy_project WHERE name='fixture'").Scan(&owner, &version)
+	if e != nil || owner != "initial-admin" || version != "1.0" {
+		t.Fatalf("unexpected project metadata %q %q %v", owner, version, e)
 	}
 	const meta = "/liveops/config/api/metasource/"
 	var parentID, rootID string
@@ -107,8 +107,6 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 	}
 	provisionEnvironmentMember(t, request, "main", "old-viewer", "只读", "legacy-viewer-password", "viewer")
 	request("POST", "/liveops/api/v1/login", `{"username":"old-viewer","password":"legacy-viewer-password"}`, 200)
-	request("GET", cfg, "", 200)
-	request("POST", cfg, `{}`, 403)
 	request("POST", mon, `{"apiId":"fixture"}`, 200)
 	request("GET", "/liveops/model/api/deploy/project?pageNum=1&pageSize=5", "", 200)
 	request("POST", "/liveops/model/api/deploy/project", `{}`, 403)
@@ -140,8 +138,8 @@ func TestLegacyLedgerEntriesReachPlatformAuthorization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 668 {
-		t.Fatalf("expected 667 release declarations, got %d", len(rows)-1)
+	if len(rows) != 633 {
+		t.Fatalf("expected 632 release declarations, got %d", len(rows)-1)
 	}
 	mux := http.NewServeMux()
 	s := &Server{}

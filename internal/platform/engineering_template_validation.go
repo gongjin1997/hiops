@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"regexp"
 	"sort"
@@ -63,27 +62,21 @@ func (s *Server) validateEngineeringTemplate(ctx context.Context, project engine
 	if id == "" || version == "" || len(id) > 512 || len(version) > 512 {
 		return nil, basicInvalid("IaC 模板编号或版本无效")
 	}
-	document, e := readNativeIaCTemplate(ctx, tx, app, id, version)
-	native := e == nil
-	if e != nil && !errors.Is(e, sql.ErrNoRows) {
-		return nil, e
-	}
 	if e = tx.Commit(); e != nil {
 		return nil, e
 	}
-	if !native {
-		if s.options.IaCProvider == nil {
-			return nil, basicInvalid("当前环境没有所选 IaC 模板版本")
-		}
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, iacReadPrefix+"/template/detail", nil)
-		if err != nil {
-			return nil, err
-		}
-		document, e = s.readProviderIaCTemplate(request, id, version)
-		if e != nil {
-			return nil, e
-		}
+	if s.options.IaCProvider == nil {
+		return nil, basicInvalid("当前环境未配置外部 IaC 提供方")
 	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "/rest/v2/template/detail", nil)
+	if err != nil {
+		return nil, err
+	}
+	document, e := s.readProviderIaCTemplate(request, id, version)
+	if e != nil {
+		return nil, e
+	}
+	const native = false
 	overrides := legacyValues.Service
 	if captured != nil {
 		values, err := legacydelivery.ResolveTemplateServiceParameters(captured, s.options.Delivery.CredentialKey)

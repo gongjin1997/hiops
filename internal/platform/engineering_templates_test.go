@@ -65,24 +65,12 @@ func TestEngineeringTemplatesSelectAndImportVersionedFiles(t *testing.T) {
 	imported := call("/import/obs?projectId=project-tpl", items, "200")["data"].([]any)
 	app := imported[0].(map[string]any)
 	iac := imported[1].(map[string]any)
-	if app["status"] != "success" || app["name"] != "Cache" || iac["version"] != "v1.0.0" || iac["status"] != "success" {
+	if app["status"] != "success" || app["name"] != "Cache" || iac["status"] != "fail" {
 		t.Fatal(imported)
 	}
 	var n int
 	if e = db.QueryRow("SELECT count(*) FROM liveops_deployment_doc WHERE id='cache' AND payload->>'appId'='main'").Scan(&n); e != nil || n != 1 {
 		t.Fatal("model was not imported", n, e)
-	}
-	put("templates/iac/service/api.yaml", "metadata:\n  name: API\ninputs:\n  count:\n    value: 6\n")
-	updated := call("/import/obs?projectId=project-tpl", []any{selected}, "200")["data"].([]any)[0].(map[string]any)
-	if updated["sourceVersion"] != "v1.0.0" || updated["version"] != "v1.0.1" || updated["id"] != iac["id"] {
-		t.Fatal(updated)
-	}
-	var detail, previous string
-	if e = db.QueryRow("SELECT detail FROM config_model_detail WHERE id=$1", iac["id"]).Scan(&detail); e != nil || !strings.Contains(detail, `"value":6`) {
-		t.Fatal(detail, e)
-	}
-	if e = db.QueryRow("SELECT detail FROM config_model_history WHERE model_id=$1 AND version='v1.0.0'", iac["id"]).Scan(&previous); e != nil || !strings.Contains(previous, `"value":3`) {
-		t.Fatal(previous, e)
 	}
 	bad := call("/import/obs?projectId=project-tpl", []portalInput{{"deployType": "iac", "filePath": "../other.json"}, {"deployType": "appDeploy", "appid": "other", "id": "private", "templateType": "model"}}, "200")["data"].([]any)
 	for _, row := range bad {
@@ -183,15 +171,15 @@ func TestEngineeringTemplateSelectionFromSignedTargetBucket(t *testing.T) {
 
 func TestEngineeringTemplateQueueAndStageValidation(t *testing.T) {
 	root := t.TempDir()
-	base := filepath.Join(root, "1.0", "templates", "iac", "web")
+	base := filepath.Join(root, "1.0", "templates", "appdeploy")
 	if e := os.MkdirAll(base, 0700); e != nil {
 		t.Fatal(e)
 	}
-	if e := os.WriteFile(filepath.Join(base, "site.json"), []byte(`{"metadata":{"name":"Site"},"spec":{"data":{"configured":{"value":"confirmed"},"blank":{"value":""},"hidden":{"value":"actual-secret","sensitive":true}},"message":"${configured} ${blank} ${absent} ${hidden} ${resource::id}"}}`), 0600); e != nil {
+	if e := os.WriteFile(filepath.Join(base, "site.json"), []byte(`{"appId":"main","amId":"site-tpl","amName":"Site","amVersion":"1.0","amType":"app","steps":[{"stepType":"startStep","stepName":"开始","a":"${configured}","b":"${blank}","c":"${absent}"}],"stepParams":[{"name":"configured","type":"string"},{"name":"blank","type":"string"},{"name":"absent","type":"string"}]}`), 0600); e != nil {
 		t.Fatal(e)
 	}
 	db := environmentTestDB(t)
-	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: legacydelivery.Options{TemplateTargetDir: root}})
+	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: legacydelivery.Options{TemplateTargetDir: root, VersionSourceDir: t.TempDir()}})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -203,6 +191,9 @@ func TestEngineeringTemplateQueueAndStageValidation(t *testing.T) {
 	}
 	exec("INSERT INTO legacy_deploy_project(id,name,version,type) VALUES('batch','工程','1.0','deploy')")
 	exec(`INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('batch','{"6":{"keep":true}}')`)
+	exec(`INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,parameter_type,version_tag,appid,version_time) VALUES
+ ('c1','configured','confirmed','global','last','main',1),
+ ('b1','blank','','global','last','main',1)`)
 	h := s.Handler(nil)
 	session := loginProjectionUser(t, h, "admin")
 	call := func(op string, body any, ok bool) portalInput {
@@ -253,7 +244,7 @@ func TestEngineeringTemplateQueueAndStageValidation(t *testing.T) {
 	work(true)
 	work(false)
 	item := progress()["templateList"].([]any)[0].(map[string]any)
-	if item["status"] != "success" || item["version"] != "v1.0.0" {
+	if item["status"] != "success" || item["id"] != "site-tpl" {
 		t.Fatal(item)
 	}
 	id := item["id"].(string)
@@ -273,8 +264,8 @@ func TestEngineeringTemplateQueueAndStageValidation(t *testing.T) {
 		return mapField(mapField(progress(), "templateValidate"), id)
 	}
 	out := validate()
-	values := mapField(mapField(out, "result"), "parameterCheckResult")
-	if out["status"] != "fail" || values["missingList"].([]any)[0] != "absent" || mapField(values, "normalMap")["hidden"] != "******" || mapField(values, "normalMap")["configured"] != "confirmed" {
+	values := mapField(out, "result")
+	if out["status"] != "fail" || values["missingList"].([]any)[0] != "absent" || mapField(values, "normalMap")["configured"] != "confirmed" {
 		t.Fatal(out)
 	}
 	if _, ok := mapField(values, "warnMap")["blank"]; !ok {
@@ -284,7 +275,7 @@ func TestEngineeringTemplateQueueAndStageValidation(t *testing.T) {
 	if out = validate(); out["status"] != "warn" {
 		t.Fatal(out)
 	}
-	exec(`INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,parameter_type,version_tag,appid,version_time,mapping) VALUES('y','blank','done','service','last','main',1,'WEB')`)
+	exec(`UPDATE legacy_deploy_parameter_version SET key_value='done' WHERE id='b1'`)
 	if out = validate(); out["status"] != "success" {
 		t.Fatal(out)
 	}
@@ -294,12 +285,6 @@ func TestEngineeringTemplateQueueAndStageValidation(t *testing.T) {
 	work(true)
 	if !strings.Contains(portalText(progress()["templateList"].([]any)[0].(map[string]any), "message"), "回执中断") {
 		t.Fatal(progress())
-	}
-	call("import/obs/async", []portalInput{fresh}, true)
-	work(false)
-	var versions int
-	if e = db.QueryRow("SELECT count(*) FROM config_model_history WHERE model_id=$1", id).Scan(&versions); e != nil || versions != 1 {
-		t.Fatal("replayed uncertain mutation", versions, e)
 	}
 }
 

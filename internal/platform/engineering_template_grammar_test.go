@@ -61,67 +61,31 @@ func TestEngineeringTemplateNativeValidationLifecycle(t *testing.T) {
 		}
 		exec(db, "INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('grammar',$1)", string(raw))
 	}
-	iac := func(id, vers string) portalInput {
-		return portalInput{"id": id, "name": id, "version": vers, "deployType": "iac", "mapping": "selected", "status": "success"}
-	}
 	app := func(id, kind string) portalInput {
 		return portalInput{"id": id, "appid": "main", "deployType": "appDeploy", "templateType": kind, "mapping": "selected", "status": "success"}
 	}
+	otherApp := func(id, kind string) portalInput {
+		return portalInput{"id": id, "appid": other.ID, "deployType": "appDeploy", "templateType": kind, "mapping": "selected", "status": "success"}
+	}
 	rows := []portalInput{
-		iac("scoped", "v1"), iac("bad-shape", "v1"), iac("bad-type", "v1"), iac("native-yaml", "v1"),
-		iac("malformed", "v1"), app("model", "model"), app("group", "GroupMODEL"),
+		app("model", "model"), app("group", "GroupMODEL"),
 		app("absent", "model"), app("warn", "model"), app("valid-group", "groupModel"),
 	}
 	seedProject(db, rows)
-	seedProject(otherScope.db, []portalInput{iac("scoped", "v1")})
-	exec(db, `INSERT INTO config_model(id,app_id,name,version,source) VALUES
-	 ('scoped','main','scoped','v2','iac'), ('bad-shape','main','bad-shape','v1','iac'),
-	 ('bad-type','main','bad-type','v1','iac'),('native-yaml','main','native-yaml','v1','iac'),
-	 ('malformed','main','malformed','v1','iac')`)
-	exec(db, `INSERT INTO config_model_detail(id,detail) VALUES
-	 ('scoped','{"metadata":{"name":"current"},"spec":{"data":{"wrong":{"value":"current-only"}},"use":"${missingFromHistorical}"}}'),
-	 ('bad-shape','{"metadata":{"name":"bad-shape"},"spec":{"data":{"bad":7}}}'),
-	 ('bad-type','{"metadata":{"name":"bad-type"},"spec":{"data":{"bad":{"type":"integer","value":"NaN"}},"use":"${bad}"}}'),
-	 ('native-yaml',$1), ('malformed',$2)`, `metadata:
-  name: NativeYaml
-inputs:
-  endpoint:
-    type: string
-    value: omitted-by-mapping
-    noEcho: true
-  count:
-    type: integer
-    value: 2
-  enabled:
-    type: boolean
-    value: true
-  names:
-    type: list
-    value: [a, b]
-  options:
-    type: object
-    value: {ready: true}
-  large:
-    type: integer
-    value: 9007199254740993
-message: ${endpoint} ${count} ${enabled} ${names} ${options} ${large} ${task::result}`, "metadata: [")
-	exec(db, `INSERT INTO config_model_history(id,model_id,name,version,source,app_id,detail) VALUES
-	 ('historical','scoped','scoped','v1','iac','main',
-	  '{"metadata":{"name":"historical"},"spec":{"data":{"count":{"type":"integer","value":"updated-by-mapping"},"nil":{"value":null},"literal":{"value":"null"}},"use":"${count} ${nil} ${literal}"}}')`)
+	seedProject(otherScope.db, []portalInput{otherApp("scoped", "model")})
 	exec(db, `INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,parameter_type,version_tag,appid,version_time,mapping) VALUES
-	 ('mapped-count','count','3','service','last','main',1,'selected'),
-	 ('mapped-endpoint','endpoint','private-value-to-redact','service','last','main',1,'selected'),
 	 ('app-global','some.arg','global','global','last','main',1,NULL),
 	 ('app-empty','empty',' null ','global','last','main',1,NULL)`)
-	exec(db, `INSERT INTO liveops_deployment_doc(family,id,payload) VALUES
+	const docTable = "liveops_deployment_doc"
+	exec(db, `INSERT INTO `+docTable+`(family,id,payload) VALUES
 	 ('dp_appmodel_t','model','{"appId":"main","stepParams":[{"name":"some_arg"}]}'),
 	 ('dp_appmodelgroup_t','group','{"appId":"main","amMembers":[{"amId":"group-member"}],"stepParams":[]}'),
 	 ('dp_appmodelgroup_t','valid-group','{"appId":"main","amMembers":[{"amId":"model"}]}'),
 	 ('dp_appmodel_t','group-member','{"appId":"main","stepParams":[{"name":"missing"}]}'),
 	 ('dp_appmodel_t','warn','{"appId":"main","stepParams":[{"name":"empty"}]}'),
 	 ('dp_appmodel_t','absent','{"appId":"foreign","stepParams":[]}')`)
-	exec(otherScope.db, "INSERT INTO config_model(id,app_id,name,version,source) VALUES('scoped',$1,'scoped','v1','iac')", other.ID)
-	exec(otherScope.db, `INSERT INTO config_model_detail(id,detail) VALUES('scoped','{"metadata":{"name":"foreign"},"spec":{"use":"${foreignMissing}"}}')`)
+	exec(otherScope.db, `INSERT INTO `+docTable+`(family,id,payload) VALUES
+	 ('dp_appmodel_t','scoped',jsonb_build_object('appId',$1::text,'stepParams',jsonb_build_array(jsonb_build_object('name','foreignMissing'))))`, other.ID)
 
 	call := func(h http.Handler, ids []string, want string) {
 		t.Helper()
@@ -138,13 +102,13 @@ message: ${endpoint} ${count} ${enabled} ${names} ${options} ${large} ${task::re
 			t.Fatal(err)
 		}
 		var outer portalInput
-		if err := json.Unmarshal(raw, &outer); err != nil || mapField(outer, "6")["keep"] != true || strings.Contains(string(raw), "private-value-to-redact") {
-			t.Fatalf("progress changed unrelated data or retained a sensitive value: %v", err)
+		if err := json.Unmarshal(raw, &outer); err != nil || mapField(outer, "6")["keep"] != true {
+			t.Fatalf("progress changed unrelated data: %v", err)
 		}
 		return mapField(mapField(outer, "8"), "templateValidate")
 	}
-	ids := []string{"absent", "bad-shape", "bad-type", "group", "malformed", "model", "native-yaml", "scoped", "valid-group", "warn"}
-	call(h, append(append([]string{}, ids...), "not-listed", "scoped"), "异步校验10个")
+	ids := []string{"absent", "group", "model", "valid-group", "warn"}
+	call(h, append(append([]string{}, ids...), "not-listed", "model"), "异步校验5个")
 	call(h, ids, "异步校验0个")
 	for _, id := range ids {
 		if out := mapField(progress(db), id); out["status"] != "run" {
@@ -152,7 +116,7 @@ message: ${endpoint} ${count} ${enabled} ${names} ${options} ${large} ${task::re
 		}
 	}
 	exec(db, `UPDATE liveops_engineering_template_work SET state='snapshot_running',lease='interrupted',expires=now()-interval '1 minute'
-	 WHERE project='grammar' AND entry_key='scoped'`)
+	 WHERE project='grammar' AND entry_key='model'`)
 	restarted := newServer()
 	h = restarted.Handler(nil)
 	work := func(s *Server, expect bool) {
@@ -166,8 +130,7 @@ message: ${endpoint} ${count} ${enabled} ${names} ${options} ${large} ${task::re
 	}
 	work(restarted, false)
 	stage := progress(db)
-	statuses := map[string]string{"absent": "error", "bad-shape": "fail", "bad-type": "fail", "group": "fail",
-		"malformed": "error", "model": "success", "native-yaml": "success", "scoped": "warn", "valid-group": "success", "warn": "warn"}
+	statuses := map[string]string{"absent": "error", "group": "fail", "model": "success", "valid-group": "success", "warn": "warn"}
 	for id, want := range statuses {
 		if result := mapField(stage, id); result["status"] != want {
 			t.Errorf("%s = %v; want %s", id, result, want)
@@ -178,19 +141,6 @@ message: ${endpoint} ${count} ${enabled} ${names} ${options} ${large} ${task::re
 		if err != nil || !persisted {
 			t.Errorf("%s receipt = %v, %v", id, persisted, err)
 		}
-	}
-	result := mapField(mapField(stage, "native-yaml"), "result")
-	grammar := mapField(result, "grammarCheckResult")
-	values := mapField(mapField(result, "parameterCheckResult"), "normalMap")
-	if grammar["source"] != "native" || grammar["providerGrammarChecked"] != false || values["endpoint"] != "******" ||
-		values["count"] != "3" || values["enabled"] != "true" || values["names"] != `["a","b"]` ||
-		values["options"] != `{"ready":true}` || values["large"] != "9007199254740993" {
-		t.Fatal("unexpected scoped declaration receipt", result)
-	}
-	historical := mapField(mapField(mapField(stage, "scoped"), "result"), "parameterCheckResult")
-	if mapField(historical, "normalMap")["literal"] != "null" || mapField(historical, "normalMap")["count"] != "3" ||
-		mapField(historical, "warnMap")["nil"] != "" {
-		t.Fatal("historical version or original null semantics lost", historical)
 	}
 
 	identityRequest(t, h, http.MethodPost, testNativeAPI+"/session/environment",
@@ -204,7 +154,7 @@ message: ${endpoint} ${count} ${enabled} ${names} ${options} ${large} ${task::re
 	work(restarted, false)
 	work(restartedScope.server, true)
 	work(restartedScope.server, false)
-	if mapField(progress(otherScope.db), "scoped")["status"] != "fail" || mapField(progress(db), "scoped")["status"] != "warn" {
+	if mapField(progress(otherScope.db), "scoped")["status"] != "fail" || mapField(progress(db), "model")["status"] != "success" {
 		t.Fatal("same project/template ID crossed environments")
 	}
 	call(h, []string{}, "校验清理完成")

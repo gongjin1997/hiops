@@ -14,7 +14,6 @@ import (
 	"liveops/internal/legacyappmodel"
 	"liveops/internal/legacyappreport"
 	"liveops/internal/legacycmdb"
-	"liveops/internal/legacyconfig"
 	"liveops/internal/legacyconfigcenter"
 	"liveops/internal/legacydelivery"
 	"liveops/internal/legacyruntime"
@@ -67,7 +66,7 @@ func (s *Server) legacyAccess(next http.Handler) http.Handler {
 			fail(w, 403, "需要环境管理员权限")
 			return
 		}
-		if (legacycmdb.RequiresAdmin(r) || legacyconfig.SensitiveEnvironmentFile(r)) && a.Role != "admin" {
+		if legacycmdb.RequiresAdmin(r) && a.Role != "admin" {
 			fail(w, 403, "当前角色无此操作权限")
 			return
 		}
@@ -127,7 +126,6 @@ func (s *Server) registerLegacyLiveOps(mux *http.ServeMux) {
 	s.registerOriginalAgentAPI(mux)
 	s.registerEngineeringTemplates(mux)
 	s.registerBasicJobs(mux)
-	s.registerIaCQueries(mux)
 	s.registerEngineeringRuns(mux)
 	mux.HandleFunc("GET /healthy", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, struct {
@@ -174,11 +172,6 @@ func (s *Server) registerLegacyLiveOps(mux *http.ServeMux) {
 	}
 	legacycmdb.Register(mux, s.DB, s.legacyAccess, cmdbOptions)
 	legacysoftware.Register(mux, s.DB, s.legacyAccess, s.options.Software)
-	if provider := s.options.IaCProvider; provider != nil {
-		legacyconfig.RegisterWithIaC(mux, s.DB, s.legacyAccess, s.options.Delivery, provider)
-	} else {
-		legacyconfig.Register(mux, s.DB, s.legacyAccess, s.options.Delivery)
-	}
 	delivery := s.registryDeliveryOptions()
 	delivery.ParameterImport = s.parameterImportScope()
 	delivery.OpenLibraryRead = s.openLegacyLibraryRead

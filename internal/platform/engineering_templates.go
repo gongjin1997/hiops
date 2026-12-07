@@ -13,7 +13,6 @@ import (
 
 	"liveops/internal/iacprovider"
 	"liveops/internal/legacyappmodel"
-	"liveops/internal/legacyconfig"
 	"liveops/internal/legacymodel"
 )
 
@@ -160,26 +159,10 @@ func (s *Server) importEngineeringTemplate(ctx context.Context, project engineer
 		}
 		var id, version, prior string
 		description := project.description
-		if s.options.IaCProvider != nil {
-			id, version, prior, e = s.importExternalTemplate(ctx, description, name, content)
-		} else {
-			tx, err := s.DB.BeginTx(ctx, nil)
-			if err != nil {
-				return row, err
-			}
-			defer tx.Rollback()
-			data, err := json.Marshal(content)
-			if err != nil {
-				return row, err
-			}
-			id, version, prior, e = legacyconfig.ImportDeliveryTemplate(ctx, tx, app, actor, name, description, string(data))
-			if e == nil {
-				_, e = tx.ExecContext(ctx, "INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,'delivery.template.import',$3)", s.legacyProject(), actor, id)
-			}
-			if e == nil {
-				e = tx.Commit()
-			}
+		if s.options.IaCProvider == nil {
+			return row, basicInvalid("当前环境未配置外部 IaC 提供方")
 		}
+		id, version, prior, e = s.importExternalTemplate(ctx, description, name, content)
 		if e != nil {
 			return row, e
 		}

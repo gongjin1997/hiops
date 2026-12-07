@@ -17,9 +17,6 @@ import (
 //go:embed menu.sql
 var MenuSchema string
 
-//go:embed service_model_navigation.sql
-var ServiceModelNavigationSchema string
-
 const MenuPrefix = "/liveops/system/api/menu"
 
 type Viewer struct {

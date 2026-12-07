@@ -1,7 +1,7 @@
 const pages = {
   delivery: "/liveops/deployDelivers/#/delivers",
   inventory: "/liveops/cmdb/", nodes: "/liveops/nodemanage/",
-  configs: "/liveops/config/", settings: "/liveops/liveopsIac/",
+  configs: "/liveops/config/",
   members: "/liveops/systemcfg/", releases: "/liveops/appdeploy/"
 };
 const previous = location.hash.slice(1);

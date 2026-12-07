@@ -23,11 +23,6 @@ internal/platform/engineering_legacy_dialing.go * # 外部拨测兼容，P3-02/P
 internal/gaiaprovider/** * # 外部主机感知与拨测客户端，P3-08 删除
 internal/iacprovider/** * # 外部 IaC 平台客户端，P3-08 删除
 
-# 3.2 服务模型待删除路径（P1-02 删除）
-internal/legacysystem/service_model_navigation.sql * # 服务模型导航，P1-02 删除
-internal/legacyconfig/model_* * # 服务模型，P1-02 删除
-internal/legacyconfig/metadata_catalog.go * # 服务模型元模型，P1-02 删除
-
 # 3.3 原节点平台待删除路径（P1-03 删除）
 internal/legacyagent/** * # 原节点平台包，P1-03 删除
 internal/noderoleevidence/** * # 原节点角色证据包，P1-03 删除

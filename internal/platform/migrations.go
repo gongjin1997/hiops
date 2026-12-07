@@ -8,7 +8,6 @@ import (
 	"liveops/internal/legacyagent"
 	"liveops/internal/legacyappmodel"
 	"liveops/internal/legacycmdb"
-	"liveops/internal/legacyconfig"
 	"liveops/internal/legacyconfigcenter"
 	"liveops/internal/legacydelivery"
 	"liveops/internal/legacyruntime"
@@ -104,7 +103,6 @@ func schemaMigrations() []schemaMigration {
 		{11, "计划调度", scheduleSchema, false},
 		{12, "应用发布授权", appAccessSchema, false},
 		{13, "接口规则与调用记录", gatewaySchema, false},
-		{14, "LiveOps 配置与环境的历史协议", legacyconfig.Schema, true},
 		{15, "LiveOps 运行时规则与调用记录", legacyruntime.Schema, true},
 		{16, "LiveOps 交付工程与进度", legacydelivery.Schema, true},
 		{17, "LiveOps CMDB 建模", legacycmdb.Schema, true},
@@ -136,11 +134,9 @@ func schemaMigrations() []schemaMigration {
 		{43, "制品仓库与分类", legacydelivery.RepositorySchema, true},
 		{44, "基础作业步骤、主机及执行日志", legacysystem.BasicLogSchema, true},
 		{45, "产品与应用层级", legacysoftware.ArchitectureSchema, true},
-		{46, "配置元数据来源与字段", legacyconfig.MetadataSchema, true},
 		{47, "应用配置版本与读取凭证", legacysystem.ConfigSchema, true},
 		{48, "本地账号旧协议目录编号", accountDirectorySchema, false},
 		{49, "证书参数及有效期", legacydelivery.CertificateSchema, true},
-		{50, "配置模型及历史版本", legacyconfig.ModelCatalogSchema, true},
 		{51, "运行时路由限流窗口", legacyruntime.DispatchSchema, true},
 		{52, "环境文件收发与分片回执", legacytransfer.Schema, true},
 		{53, "环境业务权限集、接口规则与成员绑定", accessPoliciesSchema, false},
@@ -149,7 +145,6 @@ func schemaMigrations() []schemaMigration {
 		{56, "交付工程服务参数文件导入", legacydelivery.ParameterImportSchema, true},
 		{57, "环境执行主节点连接登记", legacysystem.MasterConfigSchema, true},
 		{58, "Go 平台发行与就绪记录", installationSchema, false},
-		{59, "配置模型部署及执行历史", legacyconfig.ModelDeploySchema, true},
 		{60, "工程服务执行队列和人工暂停点", engineeringRunSchema, true},
 		{61, "登记节点的托管服务动作与回执", nodeLifecycleSchema, false},
 		{62, "软件制品上传分片与完成回执", legacydelivery.ManualUploadSchema, true},
@@ -175,7 +170,7 @@ func schemaMigrations() []schemaMigration {
  WHERE operate_type='refresh' AND operate_log='heartbeat-discovery' AND operate_result='dispatched'`, true},
 		{80, "节点新增后 CMDB 上报回执", legacyagent.CMDBReportSchema, true},
 		{81, "工程第六阶段服务参数导入租约", legacydelivery.ParameterImportWorkSchema, true},
-		{82, "原业务栏目入口修复", legacysystem.NodeNavigationSchema + "\n" + legacysystem.ServiceModelNavigationSchema, false},
+		{82, "原业务栏目入口修复", legacysystem.NodeNavigationSchema, false},
 		{85, "已有主机的软件安装格式", `ALTER TABLE relay_releases ADD COLUMN package_format text NOT NULL DEFAULT '' CHECK (package_format IN ('','executable','elasticsearch-tar'))`, false},
 		{86, "已有主机首次接入凭据与回执", nodeEnrollmentSchema, false},
 		{87, "已安装主机软件的服务生命周期和回执", installedServicesSchema, false},

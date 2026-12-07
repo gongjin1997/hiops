@@ -1,7 +1,7 @@
 {
   "documents": [
     "/liveops/", "/liveops/appdeploy/", "/liveops/cmdb/", "/liveops/config/",
-    "/liveops/deployDelivers/", "/liveops/liveopsIac/", "/liveops/nodemanage/", "/liveops/systemcfg/"
+    "/liveops/deployDelivers/", "/liveops/nodemanage/", "/liveops/systemcfg/"
   ],
   "managedSettings": [
     "/", "/admin/user", "/admin/role", "/admin/perm", "/admin/appPerm", "/admin/timedtask",
