@@ -29,11 +29,11 @@ func monitorView(s *request) document {
 			return fail("mvIds不能为空!")
 		}
 		for _, value := range ids {
-			if text(value) == "" {
+			target := text(value)
+			if target == "" {
 				return fail("mvIds不能为空!")
 			}
-			// The original DAO sends the legacy property id, rather than mvId.
-			if err := remove(s.ctx, s.db, views, document{"id": text(value)}); err != nil {
+			if _, err := s.db.ExecContext(s.ctx, `DELETE FROM legacy_config_center_docs WHERE kind=$1 AND (id=$2 OR payload->>'mvId'=$2 OR payload->>'id'=$2)`, views.index, target); err != nil {
 				return daoFailure("业务", "删除")
 			}
 		}

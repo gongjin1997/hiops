@@ -257,8 +257,8 @@ func (s service) processFind(w http.ResponseWriter, r *http.Request) {
 		if !hasText(in.str("process_id")) {
 			return result{}, invalid("进程id不能为空")
 		}
-		// The released findById service returns an empty array.
-		return success([]doc{}), nil
+		p := assetPredicate(processAssets, requestApp(r), doc{"process_id": in.str("process_id")})
+		return assetList(r.Context(), s.db, p, "seq", nil)
 	})
 }
 
@@ -334,7 +334,14 @@ func (s service) processHosts(w http.ResponseWriter, r *http.Request) {
 			return result{}, err
 		}
 		for _, host := range out.Data.([]doc) {
-			host["processList"] = []doc{}
+			hp := where(hostProcessCatalog)
+			hp.match("appid", app)
+			hp.match("host_name", host.str("host_name"))
+			procs, err := many(r.Context(), s.db, hp, "seq", searchLimit, 0)
+			if err != nil {
+				return result{}, err
+			}
+			host["processList"] = procs
 		}
 		return out, nil
 	})

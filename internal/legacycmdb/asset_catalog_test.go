@@ -171,8 +171,8 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	if len(p) != 1 || p[0].(map[string]any)["group_id"] != "module" {
 		t.Fatalf("process result %v", p)
 	}
-	if len(rows(req("POST", "/process/find", `{"process_id":"`+processOID+`"}`))) != 0 {
-		t.Fatal("original process find response")
+	if found := rows(req("POST", "/process/find", `{"process_id":"`+processOID+`"}`)); len(found) != 1 || found[0].(map[string]any)["id"] != pid {
+		t.Fatalf("process find should return matching process, got %v", found)
 	}
 	req("POST", "/process/unbind", `{"id":"`+pid+`"}`)
 	request("PUT", "/process", `{"id":"`+pid+`","port":"9999"}`, "other", "admin", -1)
@@ -181,8 +181,9 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	if len(rows(req("GET", "/processhost/list?process_id="+processOID, ""))) != 1 {
 		t.Fatal("process host missing")
 	}
-	if host := rows(req("GET", "/processhost/findHostProcess?host_name=host-a", "")); len(host) != 1 || len(host[0].(map[string]any)["processList"].([]any)) != 0 {
-		t.Fatalf("host process: %v", host)
+	if host := rows(req("GET", "/processhost/findHostProcess?host_name=host-a", "")); len(host) != 1 || len(host[0].(map[string]any)["processList"].([]any)) != 1 ||
+		host[0].(map[string]any)["processList"].([]any)[0].(map[string]any)["process_id"] != processOID {
+		t.Fatalf("host process should include bound process: %v", host)
 	}
 	req("DELETE", "/process?id="+pid, "")
 	if len(rows(req("GET", "/processhost/list?process_id="+processOID, ""))) != 0 {

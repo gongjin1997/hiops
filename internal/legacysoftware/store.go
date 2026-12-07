@@ -217,7 +217,7 @@ func scanVersion(row *sql.Rows) (values, error) {
 	return result, nil
 }
 
-func writeVersion(ctx context.Context, db dbRunner, row values, create bool) error {
+func writeVersion(ctx context.Context, db dbRunner, row values, create bool) (int64, error) {
 	var fields, argsNames []string
 	var args []any
 	for _, field := range versionFields {
@@ -234,18 +234,26 @@ func writeVersion(ctx context.Context, db dbRunner, row values, create bool) err
 		argsNames = append(argsNames, placeholder)
 	}
 	if create {
-		_, err := db.ExecContext(ctx, "INSERT INTO ops_soft_version_manager_t("+strings.Join(fields, ",")+
+		res, err := db.ExecContext(ctx, "INSERT INTO ops_soft_version_manager_t("+strings.Join(fields, ",")+
 			") VALUES("+strings.Join(argsNames, ",")+")", args...)
-		return err
+		if err != nil {
+			return 0, err
+		}
+		n, _ := res.RowsAffected()
+		return n, nil
 	}
 	set := make([]string, 0, len(fields))
 	for i, column := range fields {
 		set = append(set, column+"="+argsNames[i])
 	}
 	args = append(args, row["id"])
-	_, err := db.ExecContext(ctx, "UPDATE ops_soft_version_manager_t SET "+strings.Join(set, ",")+
+	res, err := db.ExecContext(ctx, "UPDATE ops_soft_version_manager_t SET "+strings.Join(set, ",")+
 		fmt.Sprintf(" WHERE id=$%d", len(args)), args...)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
 }
 
 func fileByURL(ctx context.Context, db dbRunner, url string) (string, error) {

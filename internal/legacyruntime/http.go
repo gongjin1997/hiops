@@ -239,25 +239,28 @@ func (s handlers) queryMonitor(w http.ResponseWriter, r *http.Request) {
 
 var configStrings = []string{"id", "appKey", "appid", "url", "method", "desc", "routerId", "routerUrl", "createDate", "createBy", "lastUpdateBy", "lastUpdateDate"}
 
-func listFilters(w http.ResponseWriter, q url.Values) (map[string]string, bool, bool) {
+func listFilters(w http.ResponseWriter, q url.Values) (map[string]string, map[string]bool, bool) {
 	filters := make(map[string]string)
 	for _, field := range configStrings {
 		if val := strings.Join(q[field], ","); val != "" {
 			filters[field] = val
 		}
 	}
+	boolFilters := make(map[string]bool)
 	for _, field := range []string{"isLimit", "needAuthorize"} {
 		if val := strings.TrimSpace(q.Get(field)); val != "" {
 			switch strings.ToLower(val) {
-			case "true", "false", "on", "off", "yes", "no", "1", "0":
-				return filters, true, true
+			case "true", "on", "yes", "1":
+				boolFilters[field] = true
+			case "false", "off", "no", "0":
+				boolFilters[field] = false
 			default:
-				auxiliaryError(w, fmt.Sprintf("Failed to convert property value of type 'java.lang.String' to required type 'java.lang.Boolean' for property '%s'; nested exception is java.lang.IllegalArgumentException: Invalid boolean value [%s]", field, val))
-				return nil, false, false
+				auxiliaryError(w, fmt.Sprintf("参数 %s 不是有效的布尔值: %s", field, val))
+				return nil, nil, false
 			}
 		}
 	}
-	return filters, false, true
+	return filters, boolFilters, true
 }
 
 func runtimePage(w http.ResponseWriter, q url.Values) *pagination {
@@ -288,7 +291,7 @@ func runtimePage(w http.ResponseWriter, q url.Values) *pagination {
 
 func (s handlers) list(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	filters, bad, valid := listFilters(w, q)
+	filters, boolFilters, valid := listFilters(w, q)
 	if !valid {
 		return
 	}
@@ -296,11 +299,7 @@ func (s handlers) list(w http.ResponseWriter, r *http.Request) {
 	if page == nil {
 		return
 	}
-	if bad {
-		write(w, failed(-1, "查找失败"))
-		return
-	}
-	rows, err := s.store.configurations(r.Context(), filters, page)
+	rows, err := s.store.configurations(r.Context(), filters, boolFilters, page)
 	if err != nil {
 		write(w, failed(-1, "查找失败"))
 		return
@@ -309,17 +308,13 @@ func (s handlers) list(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s handlers) download(w http.ResponseWriter, r *http.Request) {
-	filters, bad, valid := listFilters(w, r.URL.Query())
+	filters, boolFilters, valid := listFilters(w, r.URL.Query())
 	if !valid {
 		return
 	}
-	if bad {
-		auxiliaryError(w, "elasticSearch operation exception")
-		return
-	}
-	rows, err := s.store.configurations(r.Context(), filters, nil)
+	rows, err := s.store.configurations(r.Context(), filters, boolFilters, nil)
 	if err != nil {
-		auxiliaryError(w, "elasticSearch operation exception")
+		auxiliaryError(w, "导出接口规则失败")
 		return
 	}
 	payload := make([]map[string]any, 0, len(rows))

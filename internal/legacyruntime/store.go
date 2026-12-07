@@ -210,12 +210,16 @@ func (s *Store) config(ctx context.Context, id string) (LimitConfig, bool, error
 	return row, true, nil
 }
 
-func (s *Store) configurations(ctx context.Context, filters map[string]string, page *pagination) ([]LimitConfig, error) {
+func (s *Store) configurations(ctx context.Context, filters map[string]string, boolFilters map[string]bool, page *pagination) ([]LimitConfig, error) {
 	var predicates []string
 	var args []any
 	for field, value := range filters {
 		args = append(args, field, esWildcard(value))
 		predicates = append(predicates, fmt.Sprintf("(payload->>$%d) COLLATE \"C\" ~ $%d", len(args)-1, len(args)))
+	}
+	for field, value := range boolFilters {
+		args = append(args, field, fmt.Sprintf("%t", value))
+		predicates = append(predicates, fmt.Sprintf("(payload->>$%d) = $%d", len(args)-1, len(args)))
 	}
 	query := ` FROM legacy_limit_config WHERE true`
 	if len(predicates) > 0 {

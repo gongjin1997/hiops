@@ -168,12 +168,6 @@ func specificationTotals(rows []specificationRow) ([]object, bool) {
 		row := object{"serviceName": key.service, "appId": key.application.String, "templateMatch": key.template.String}
 		for i, label := range []string{"cpuApplyTotal", "cpuLimitTotal", "memoryApplyTotal", "memoryLimitTotal", "nodeApplyTotal"} {
 			formatted := groups[key][i].FloatString(2)
-			// The released formatter groups thousands before converting back to a decimal.
-			// Grouped totals fail that conversion and produce the legacy system error.
-			whole, _, _ := strings.Cut(strings.TrimPrefix(formatted, "-"), ".")
-			if len(whole) > 3 {
-				return nil, false
-			}
 			row[label] = json.Number(strings.TrimSuffix(strings.TrimRight(formatted, "0"), "."))
 		}
 		out = append(out, row)

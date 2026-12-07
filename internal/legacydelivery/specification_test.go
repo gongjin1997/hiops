@@ -113,7 +113,12 @@ func TestSpecificationParity(t *testing.T) {
 	big := specificationFixture("Thousands")
 	big["nodeApply"] = 1000
 	p.compare("POST", path, big, "largest", "200")
-	p.compare("GET", path+"?parameterName=Thousands", nil, "", "201")
+	bigSum := p.compare("GET", path+"?parameterName=Thousands", nil, "", "200")["data"].(object)["sum"].([]any)[0].(object)
+	for k, want := range map[string]float64{"cpuApplyTotal": 125, "cpuLimitTotal": 750, "memoryApplyTotal": 250, "memoryLimitTotal": 1000, "nodeApplyTotal": 1000} {
+		if bigSum[k] != want {
+			t.Fatalf("thousands total %s got %v want %v", k, bigSum[k], want)
+		}
+	}
 	p.compare("DELETE", path+"?id=$largest", nil, "", "200")
 
 	books := verifySpecificationExport(t, &p)

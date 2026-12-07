@@ -38,8 +38,11 @@ func TestRuntimeContract(t *testing.T) {
 		{"partial-filter", "GET", "/list?appid=on", "", 200},
 		{"case-sensitive", "GET", "/list?appid=ONE", "", 200},
 		{"wildcard", "GET", "/list?url=" + url.QueryEscape("/sample/?"), "", 200},
-		{"nonstring-wildcard", "GET", "/list?needAuthorize=false", "", -1},
+		{"bool-filter-false", "GET", "/list?needAuthorize=false", "", 200},
+		{"bool-filter-true", "GET", "/list?needAuthorize=true", "", 200},
+		{"bool-filter-invalid", "GET", "/list?isLimit=invalid", "", 0},
 		{"download", "GET", "/download", "", 0},
+		{"download-bool", "GET", "/download?needAuthorize=false", "", 0},
 		{"download-empty", "GET", "/download?appid=no-match", "", 0},
 		{"rule-lookup", "POST", "/queryOne", `{"id":"rule-a"}`, 200},
 		{"rule-bound", "POST", "/queryOne", `{"id":"rule-b"}`, 200},
@@ -66,7 +69,21 @@ func TestRuntimeContract(t *testing.T) {
 				t.Fatalf("expected status %d, got %v", c.status, got)
 			}
 			switch c.name {
-			case "download", "download-empty":
+			case "bool-filter-false":
+				rows := got.(map[string]any)["data"].([]any)
+				if len(rows) != 1 || rows[0].(map[string]any)["id"] != "rule-b" {
+					t.Fatalf("needAuthorize=false should return only rule-b, got %v", rows)
+				}
+			case "bool-filter-true":
+				rows := got.(map[string]any)["data"].([]any)
+				if len(rows) != 0 {
+					t.Fatalf("needAuthorize=true should return empty list, got %v", rows)
+				}
+			case "bool-filter-invalid":
+				if got.(map[string]any)["code"] != "201" {
+					t.Fatalf("invalid boolean filter should fail validation, got %v", got)
+				}
+			case "download", "download-bool", "download-empty":
 				if ctype != "application/octet-stream" || !exportDisposition.MatchString(disposition) {
 					t.Fatalf("invalid download headers %q %q", ctype, disposition)
 				}
@@ -87,7 +104,7 @@ func TestRuntimeContract(t *testing.T) {
 			}
 		})
 	}
-	if !reflect.DeepEqual(auditExports, []int{2, 0}) {
+	if !reflect.DeepEqual(auditExports, []int{2, 1, 0}) {
 		t.Errorf("unexpected audit export counts %v", auditExports)
 	}
 	var requestRows, monitorRows int

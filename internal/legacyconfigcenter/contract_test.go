@@ -80,10 +80,8 @@ func TestConfigCenterContract(t *testing.T) {
 		payload["security"].([]document)[0]["belong"] != "region#secure" {
 		t.Fatalf("unexpected delivered payload %v", payload)
 	}
-	// The monitor delete matches an imported id field. The record generated with
-	// only mvId survives, mirroring the published DAO.
 	var configsRemaining, groupsRemaining, viewsRemaining int
-	if err := db.QueryRow("SELECT count(*) FILTER (WHERE kind='ops_configparams_t'),count(*) FILTER (WHERE kind='ops_configgrouplabel_t'),count(*) FILTER (WHERE kind='ops_monitor_view_t') FROM legacy_config_center_docs").Scan(&configsRemaining, &groupsRemaining, &viewsRemaining); err != nil || configsRemaining != 2 || groupsRemaining != 0 || viewsRemaining != 1 {
+	if err := db.QueryRow("SELECT count(*) FILTER (WHERE kind='ops_configparams_t'),count(*) FILTER (WHERE kind='ops_configgrouplabel_t'),count(*) FILTER (WHERE kind='ops_monitor_view_t') FROM legacy_config_center_docs").Scan(&configsRemaining, &groupsRemaining, &viewsRemaining); err != nil || configsRemaining != 2 || groupsRemaining != 0 || viewsRemaining != 0 {
 		t.Fatalf("unexpected persisted row totals: %d / %d / %d, %v", configsRemaining, groupsRemaining, viewsRemaining, err)
 	}
 }
@@ -240,11 +238,17 @@ func fixedRun(t *testing.T, root string, importFixture func(string, document), i
 		t.Fatalf("monitor app default %v", view)
 	}
 	post("monitor-update", monitor, document{"optType": "update", "mvId": mvID, "mvName": "changed", "mvBody": document{"panels": []string{"new"}}}, "200")
-	post("monitor-delete-original-field", monitor, document{"optType": "delete", "mvIds": []string{mvID}}, "200")
-	post("monitor-query-after-delete", monitor, document{"optType": "query", "mvId": mvID}, "200")
+	post("monitor-delete-by-mvid", monitor, document{"optType": "delete", "mvIds": []string{mvID}}, "200")
+	afterDelete := post("monitor-query-after-delete", monitor, document{"optType": "query", "mvId": mvID}, "200")
+	if len(array(afterDelete["data"])) != 0 {
+		t.Fatalf("monitor view should be deleted by mvId, got %v", afterDelete)
+	}
 	importFixture(views.index, document{"mvId": "imported-view", "id": "imported-view", "mvName": "old", "appId": "shared", "mvBody": document{}, "createdDate": "2024-01-01 00:00:00"})
 	post("monitor-delete-imported-id", monitor, document{"optType": "delete", "mvIds": []string{"imported-view"}}, "200")
-	post("monitor-imported-deleted", monitor, document{"optType": "query", "mvId": "imported-view"}, "200")
+	afterImportedDelete := post("monitor-imported-deleted", monitor, document{"optType": "query", "mvId": "imported-view"}, "200")
+	if len(array(afterImportedDelete["data"])) != 0 {
+		t.Fatalf("imported monitor view should be deleted, got %v", afterImportedDelete)
+	}
 
 	metaRootInput := document{"sourceName": "root", "sourceType": "enterprise", "sourceObj": document{"data": "manual", "visible": true}, "parentId": "default", "parentCode": "default", "isUsed": "yes"}
 	sourceID := track(text(post("save-metadata", meta+"/save", metaRootInput, "200")["data"]), "<meta-root>")

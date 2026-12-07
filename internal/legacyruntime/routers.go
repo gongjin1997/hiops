@@ -152,19 +152,23 @@ func (m manager) updateRouter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	outcome := m.transact(r.Context(), "更新失败", func(s *Store) result {
+		if !availableRouterName(r.Context(), s, row) {
+			return failed(-1, "更新失败")
+		}
+		var exists int
+		if err := s.db.QueryRowContext(r.Context(), `SELECT 1 FROM legacy_runtime_router WHERE id=$1`, *row.ID).Scan(&exists); err != nil {
+			return failed(-1, "更新失败")
+		}
 		if *row.IsDefault {
 			prior, err := defaultRouter(r.Context(), s)
 			if err != nil {
 				return failed(-1, "更新失败")
 			}
-			if prior != nil {
+			if prior != nil && *prior != *row.ID {
 				if _, err := s.db.ExecContext(r.Context(), `UPDATE legacy_runtime_router SET is_default=false WHERE id=$1`, *prior); err != nil {
 					return failed(-1, "更新失败")
 				}
 			}
-		}
-		if !availableRouterName(r.Context(), s, row) {
-			return failed(-1, "更新失败")
 		}
 		update, err := s.db.ExecContext(r.Context(), `UPDATE legacy_runtime_router
   SET name=$2,domain_name=$3,url_type=$4,is_default=$5 WHERE id=$1`, *row.ID, row.Name, row.DomainName, row.URLType, row.IsDefault)

@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/lib/pq"
 )
 
 const RouterPrefix = "/liveops/runtime/routerManage"
@@ -81,9 +83,10 @@ func (m manager) transact(ctx context.Context, onError string, operation func(*S
 		return failed(-1, onError)
 	}
 	outcome := operation(WithTx(tx))
-	// A router default demotion precedes the name and target checks in Java.
-	// Those domain errors can still commit that demotion.
-	if err := tx.Commit(); err != nil && outcome.Status == 200 {
+	if outcome.Status != 200 {
+		return outcome
+	}
+	if err := tx.Commit(); err != nil {
 		return failed(-1, onError)
 	}
 	return outcome
@@ -488,11 +491,13 @@ func (m manager) batchAuth(w http.ResponseWriter, r *http.Request) {
 		auxiliaryError(w, "api请求数据解析失败")
 		return
 	}
-	if _, valid := coerceText(raw["userid"]); !valid {
+	actor, valid := coerceText(raw["userid"])
+	if !valid {
 		auxiliaryError(w, "api请求数据解析失败")
 		return
 	}
-	if _, valid := coerceText(raw["isDelete"]); !valid {
+	deleteText, valid := coerceText(raw["isDelete"])
+	if !valid {
 		auxiliaryError(w, "api请求数据解析失败")
 		return
 	}
@@ -502,6 +507,8 @@ func (m manager) batchAuth(w http.ResponseWriter, r *http.Request) {
 		auxiliaryError(w, "api请求数据解析失败")
 		return
 	}
+	targetIDs := nonEmptyTerms(ids)
+	targetKeys := nonEmptyTerms(keys)
 	var outcome result
 	switch {
 	case len(ids) == 0 && len(keys) == 0:
@@ -509,11 +516,116 @@ func (m manager) batchAuth(w http.ResponseWriter, r *http.Request) {
 	case !presentText(app):
 		outcome = failed(400, "required parameter appid is blank.")
 	default:
-		// The released term parser converts the array value to the closing
-		// bracket token, so normal IDs and application keys select no rules.
-		outcome = ok(nil, 0, nil)
+		remove := deleteText != nil && strings.EqualFold(strings.TrimSpace(*deleteText), "true")
+		if !presentText(actor) {
+			actor = requestActor(r)
+		}
+		outcome = m.applyBatchAuth(r.Context(), *app, targetIDs, targetKeys, remove, actor)
 	}
 	m.audit(w, r, "batchauth runtime api", outcome)
+}
+
+func nonEmptyTerms(items []*string) []string {
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if presentText(item) {
+			out = append(out, *item)
+		}
+	}
+	return out
+}
+
+func (m manager) applyBatchAuth(ctx context.Context, app string, ids, appKeys []string, remove bool, actor *string) result {
+	if len(ids) == 0 && len(appKeys) == 0 {
+		return ok(nil, 0, nil)
+	}
+	return m.transact(ctx, "更新失败", func(s *Store) result {
+		var predicates []string
+		var args []any
+		if len(ids) > 0 {
+			args = append(args, pq.Array(ids))
+			predicates = append(predicates, fmt.Sprintf("id = ANY($%d)", len(args)))
+		}
+		if len(appKeys) > 0 {
+			args = append(args, pq.Array(appKeys))
+			predicates = append(predicates, fmt.Sprintf("(payload->>'appKey') = ANY($%d)", len(args)))
+		}
+		rows, err := s.db.QueryContext(ctx, `SELECT id, payload FROM legacy_limit_config WHERE `+strings.Join(predicates, " OR ")+` ORDER BY id`, args...)
+		if err != nil {
+			return failed(-1, "查找失败")
+		}
+		type matchedRow struct {
+			id      string
+			payload []byte
+		}
+		var matched []matchedRow
+		for rows.Next() {
+			var entry matchedRow
+			if err := rows.Scan(&entry.id, &entry.payload); err != nil {
+				rows.Close()
+				return failed(-1, "查找失败")
+			}
+			matched = append(matched, entry)
+		}
+		rows.Close()
+		if rows.Err() != nil {
+			return failed(-1, "查找失败")
+		}
+		now := m.nowString()
+		updated := 0
+		for _, entry := range matched {
+			var doc map[string]any
+			dec := json.NewDecoder(bytes.NewReader(entry.payload))
+			dec.UseNumber()
+			if err := dec.Decode(&doc); err != nil {
+				return failed(-1, "更新失败")
+			}
+			auths, changed := updateAuthAppIDs(doc["authAppids"], app, now, remove)
+			if !changed {
+				continue
+			}
+			doc["authAppids"] = auths
+			doc["lastUpdateDate"] = now
+			if actor != nil {
+				doc["lastUpdateBy"] = *actor
+			}
+			encoded, err := json.Marshal(doc)
+			if err != nil {
+				return failed(-1, "更新失败")
+			}
+			if _, err := s.db.ExecContext(ctx, `UPDATE legacy_limit_config SET payload=$2::jsonb,
+   last_update_date=$2::jsonb->>'lastUpdateDate' WHERE id=$1`, entry.id, encoded); err != nil {
+				return failed(-1, "更新失败")
+			}
+			updated++
+		}
+		return ok(nil, updated, nil)
+	})
+}
+
+func updateAuthAppIDs(raw any, app, now string, remove bool) ([]any, bool) {
+	existing, _ := raw.([]any)
+	if remove {
+		kept := make([]any, 0, len(existing))
+		changed := false
+		for _, item := range existing {
+			entry, ok := item.(map[string]any)
+			if ok && fmt.Sprint(entry["appid"]) == app {
+				changed = true
+				continue
+			}
+			kept = append(kept, item)
+		}
+		return kept, changed
+	}
+	for _, item := range existing {
+		if entry, ok := item.(map[string]any); ok && fmt.Sprint(entry["appid"]) == app {
+			return existing, false
+		}
+	}
+	next := append(make([]any, 0, len(existing)+1), existing...)
+	next = append(next, map[string]any{"appid": app, "createdTime": now})
+	return next, true
 }
 
 func ruleTerms(raw json.RawMessage) ([]*string, bool) {

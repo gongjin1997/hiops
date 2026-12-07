@@ -43,25 +43,25 @@ func TestSoftwareVersionContract(t *testing.T) {
 	}
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	goLog := softwareFlow(t, srv.URL, func(id string) {
+	goLog := softwareFlow(t, srv.URL, func(id, wantFileID string) {
 		var linked string
 		err := db.QueryRow("SELECT file_id FROM ops_softversion_package_relations_t WHERE external_id=$1", id).Scan(&linked)
-		if err != nil || linked != "file-a" {
-			t.Fatalf("unexpected version relation %q: %v", linked, err)
+		if err != nil || linked != wantFileID {
+			t.Fatalf("unexpected version relation %q, want %q: %v", linked, wantFileID, err)
 		}
 	})
 	var versionCount, refCount int
-	var kept string
+	var kept sql.NullString
 	err := db.QueryRow(`SELECT (SELECT count(*) FROM ops_soft_version_manager_t), (SELECT count(*) FROM ops_softversion_package_relations_t),
  (SELECT string_agg(id,',' ORDER BY id) FROM ops_file_t)`).Scan(&versionCount, &refCount, &kept)
-	if err != nil || versionCount != 0 || refCount != 0 || kept != "file-b" {
-		t.Fatalf("unexpected end state versions=%d references=%d files=%s: %v", versionCount, refCount, kept, err)
+	if err != nil || versionCount != 0 || refCount != 0 || kept.Valid {
+		t.Fatalf("unexpected end state versions=%d references=%d files=%v: %v", versionCount, refCount, kept, err)
 	}
 	lock.Lock()
 	deletes := append([]string{}, fileDeletes...)
 	lock.Unlock()
 	_ = goLog
-	if !reflect.DeepEqual(deletes, []string{"tenant:tenant/archive/v1/pkg.zip"}) {
+	if !reflect.DeepEqual(deletes, []string{"tenant:tenant/archive/v2/pkg.zip", "tenant:tenant/archive/v1/pkg.zip"}) {
 		t.Fatalf("repository was called with %v", deletes)
 	}
 }
@@ -135,7 +135,7 @@ func (flow flowResult) normalized(node any) any {
 var timestamp = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$`)
 var validUUID = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$`)
 
-func softwareFlow(t *testing.T, root string, verifyRelation func(string)) flowResult {
+func softwareFlow(t *testing.T, root string, verifyRelation func(id, wantFileID string)) flowResult {
 	t.Helper()
 	run := flowResult{ids: map[string]string{}}
 	call := func(name, method, path string, request any, code string) values {
@@ -175,7 +175,7 @@ func softwareFlow(t *testing.T, root string, verifyRelation func(string)) flowRe
 	a["releaseTime"] = "2024-01-03 10:30:00"
 	aID := save("publish-one", a)
 	if verifyRelation != nil {
-		verifyRelation(aID)
+		verifyRelation(aID, "file-a")
 	}
 	call("detail-with-release-time", "GET", "/detail?id="+aID, nil, "200")
 	time.Sleep(1100 * time.Millisecond)
@@ -196,7 +196,7 @@ func softwareFlow(t *testing.T, root string, verifyRelation func(string)) flowRe
 	changed["id"] = aID
 	call("modify-with-other-file", "PUT", "", changed, "200")
 	if verifyRelation != nil {
-		verifyRelation(aID)
+		verifyRelation(aID, "file-b")
 	}
 	call("detail-after-update", "GET", "/detail?id="+aID, nil, "200")
 	call("edit-needs-id", "PUT", "", body("1.0", "tenant/archive/v1/pkg.zip"), "201")

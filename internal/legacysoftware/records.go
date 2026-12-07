@@ -154,11 +154,6 @@ func (s service) saveRecordOperation(r *http.Request, create bool) values {
 	}
 	now := time.Now().Truncate(time.Millisecond)
 	row["statusUpdateTime"] = now
-	// The published mapper binds appName at the root instead of under obj.
-	// An update supplying a nonempty name fails before changing the row.
-	if !create && stringValue(row["appName"]) != "" {
-		return fail("修改软件版本发布操作记录失败!")
-	}
 	if err := persistRecord(r.Context(), s.db, row, create); err != nil {
 		if create {
 			return fail("添加软件版本发布操作记录失败!")
@@ -209,7 +204,7 @@ func persistRecord(ctx context.Context, db dbRunner, row values, create bool) er
 	var args []any
 	for _, field := range recordFields {
 		value := row[field.property]
-		if !create && (value == nil || value == "" || (field.property == "releaseStatus" && value == int32(0))) {
+		if !create && (value == nil || value == "") {
 			continue
 		}
 		columns = append(columns, field.column)
@@ -386,26 +381,39 @@ func recordWhere(filter values) (string, []any, values) {
 			continue
 		}
 		switch field.property {
-		case "appName", "appid", "nameCn", "prodNameCn", "subProdNameCn":
-			terms, ok := input.([]string)
-			if !ok {
-				return "", nil, recordFailure(fmt.Sprintf("nested exception is org.apache.ibatis.builder.BuilderException: Error evaluating expression 'obj.%s'.  Return value (%s) was not iterable.", field.property, stringValue(input)))
+		case "appName", "appid", "nameCn", "prodNameCn", "subProdNameCn", "microService":
+			var terms []string
+			switch v := input.(type) {
+			case []string:
+				for _, item := range v {
+					if item != "" {
+						terms = append(terms, item)
+					}
+				}
+			default:
+				if value := stringValue(v); value != "" {
+					terms = []string{value}
+				}
 			}
 			if len(terms) == 0 {
-				return "", nil, recordFailure("invalid empty IN list")
+				continue
 			}
 			args = append(args, pq.Array(terms))
 			fmt.Fprintf(&sql, " AND %s = ANY($%d)", field.column, len(args))
-		default:
-			if _, isList := input.([]string); isList {
-				return "", nil, recordFailure("obj.microService: Can't infer the SQL type to use for an instance of java.util.Arrays$ArrayList. Use setObject() with an explicit Types value to specify the type to use.")
+		case "releaseStatus":
+			converted, valid := recordStatus(input)
+			if !valid {
+				return "", nil, recordFailure("发布状态参数格式错误")
 			}
+			if converted == nil {
+				continue
+			}
+			args = append(args, *converted)
+			fmt.Fprintf(&sql, " AND %s = $%d", field.column, len(args))
+		default:
 			value := stringValue(input)
 			if value == "" {
 				continue
-			}
-			if field.property == "releaseStatus" {
-				return "", nil, recordFailure(`column "releaseStatus" does not exist`)
 			}
 			args = append(args, value)
 			fmt.Fprintf(&sql, " AND %s = $%d", field.column, len(args))

@@ -315,22 +315,29 @@ func (s service) saveRecord(ctx context.Context, row values, create bool, actor 
 		return err
 	}
 	defer tx.Rollback()
-	if err := writeVersion(ctx, tx, row, create); err != nil {
-		return err
-	}
-	fileID, err := fileByURL(ctx, tx, stringValue(row["fileUrl"]))
+	affected, err := writeVersion(ctx, tx, row, create)
 	if err != nil {
 		return err
 	}
-	if create && fileID != "" {
-		_, err := tx.ExecContext(ctx, `INSERT INTO ops_softversion_package_relations_t(id,file_id,external_id,type,created_by,created_date)
- VALUES($1,$2,$3,'foundation',$4,$5)`, uuid(false), fileID, row["id"], actor, now.Format(displayDate))
+	fileURL := stringValue(row["fileUrl"])
+	if create || (affected > 0 && fileURL != "") {
+		fileID, err := fileByURL(ctx, tx, fileURL)
 		if err != nil {
 			return err
 		}
+		if !create {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM ops_softversion_package_relations_t WHERE external_id=$1`, row["id"]); err != nil {
+				return err
+			}
+		}
+		if fileID != "" {
+			_, err := tx.ExecContext(ctx, `INSERT INTO ops_softversion_package_relations_t(id,file_id,external_id,type,created_by,created_date)
+ VALUES($1,$2,$3,'foundation',$4,$5)`, uuid(false), fileID, row["id"], actor, now.Format(displayDate))
+			if err != nil {
+				return err
+			}
+		}
 	}
-	// The released modify invokes UPDATE on the relation without setting its
-	// primary key. The original association survives a version URL change.
 	return tx.Commit()
 }
 

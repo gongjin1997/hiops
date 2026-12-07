@@ -131,11 +131,12 @@ func manageFlow(t *testing.T, root string) managementRun {
 	check("validate-batch-app", "PUT", Prefix+"/batchauth", map[string]any{"ids": []string{"managed-rule"}}, 400)
 	check("validate-batch-ids", "PUT", Prefix+"/batchauth", map[string]any{"appid": "managed"}, 400)
 	check("batch-id-array", "PUT", Prefix+"/batchauth", map[string]any{"appid": "batch-user", "ids": []string{"managed-rule"}}, 200)
-	check("batch-key-array", "PUT", Prefix+"/batchauth", map[string]any{"appid": "consumer-new", "appKeys": []string{"managed-key"}, "isDelete": "true"}, 200)
-	after := check("batch-does-not-change-normal-ids", "POST", Prefix+"/queryOne", map[string]any{"id": "managed-rule"}, 200)
+	check("batch-id-array-idempotent", "PUT", Prefix+"/batchauth", map[string]any{"appid": "batch-user", "ids": []string{"managed-rule"}}, 200)
+	check("batch-key-array-delete", "PUT", Prefix+"/batchauth", map[string]any{"appid": "consumer-new", "appKeys": []string{"managed-key"}, "isDelete": "true"}, 200)
+	after := check("batch-updates-targets", "POST", Prefix+"/queryOne", map[string]any{"id": "managed-rule"}, 200)
 	gotAuth := manageMap(t, after["data"])["authAppids"].([]any)
-	if len(gotAuth) != 1 || manageMap(t, gotAuth[0])["appid"] != "consumer-new" {
-		t.Fatalf("released term should leave ordinary targets unchanged: %v", gotAuth)
+	if len(gotAuth) != 1 || manageMap(t, gotAuth[0])["appid"] != "batch-user" || manageMap(t, gotAuth[0])["createdTime"] == "" {
+		t.Fatalf("batch auth should grant batch-user and revoke consumer-new: %v", gotAuth)
 	}
 
 	created := check("generate-identifiers", "POST", Prefix, map[string]any{"appid": "managed", "url": "/generated", "isLimit": false}, 200)
@@ -199,9 +200,12 @@ func manageFlow(t *testing.T, root string) managementRun {
 	collision := router("managed-secondary", true)
 	collision["id"] = routerID
 	check("router-duplicate-promotion", "POST", RouterPrefix+"/update", collision, -1)
-	data = check("router-demoted-before-failed-update", "POST", Prefix+"/queryOne", map[string]any{"id": "managed-rule"}, 200)
-	if manageMap(t, data["data"])["routerUrl"] != "" {
-		t.Fatalf("old default survived the released demotion: %v", data)
+	missing := router("managed-absent", true)
+	missing["id"] = "nonexistent-router"
+	check("router-missing-promotion", "POST", RouterPrefix+"/update", missing, -1)
+	data = check("router-default-preserved-after-failed-update", "POST", Prefix+"/queryOne", map[string]any{"id": "managed-rule"}, 200)
+	if manageMap(t, data["data"])["routerUrl"] != "https://internal.invalid/path" {
+		t.Fatalf("failed router update must preserve existing default router: %v", data)
 	}
 	check("rule-references-router", "PUT", Prefix, map[string]any{"id": "managed-rule", "routerId": routerID}, 200)
 	check("linked-router-delete-refused", "POST", RouterPrefix+"/delData", map[string]any{"id": routerID}, 400)
@@ -311,4 +315,72 @@ func managementRequest(t *testing.T, root, method, path string, input any, actor
 		t.Fatalf("%s %s HTTP %d %s: %s (%v)", method, path, res.StatusCode, res.Header.Get("Content-Type"), wire, err)
 	}
 	return result
+}
+
+func TestBatchAuthGrantsAndRevokesAcrossRules(t *testing.T) {
+	db := runtimeTestDB(t)
+	if _, err := db.Exec(ManageSchema); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	Register(mux, db, nil, Options{Now: func() time.Time { return time.Date(2025, 3, 2, 10, 0, 0, 0, time.UTC) }})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	for _, rule := range []map[string]any{
+		{"id": "batch-r1", "appid": "owner", "appKey": "key-r1", "url": "/r1", "method": "GET"},
+		{"id": "batch-r2", "appid": "owner", "appKey": "key-r2", "url": "/r2", "method": "POST"},
+		{"id": "batch-r3", "appid": "owner", "appKey": "key-r3", "url": "/r3", "method": "GET"},
+	} {
+		if res := managementRequest(t, srv.URL, "POST", Prefix, rule, true); res["status"] != float64(200) {
+			t.Fatalf("create rule failed: %v", res)
+		}
+	}
+
+	// Grant across one ID and one appKey in a single call.
+	res := managementRequest(t, srv.URL, "PUT", Prefix+"/batchauth", map[string]any{
+		"appid":   "client-alpha",
+		"ids":     []string{"batch-r1"},
+		"appKeys": []string{"key-r2"},
+	}, true)
+	if res["status"] != float64(200) || res["total"] != float64(2) {
+		t.Fatalf("expected 2 rules updated, got %v", res)
+	}
+
+	readAuths := func(id string) []string {
+		t.Helper()
+		out := managementRequest(t, srv.URL, "POST", Prefix+"/queryOne", map[string]any{"id": id}, true)
+		row := manageMap(t, out["data"])
+		raw, _ := row["authAppids"].([]any)
+		var apps []string
+		for _, item := range raw {
+			apps = append(apps, manageMap(t, item)["appid"].(string))
+		}
+		return apps
+	}
+	if got := readAuths("batch-r1"); len(got) != 1 || got[0] != "client-alpha" {
+		t.Fatalf("batch-r1 authAppids=%v", got)
+	}
+	if got := readAuths("batch-r2"); len(got) != 1 || got[0] != "client-alpha" {
+		t.Fatalf("batch-r2 authAppids=%v", got)
+	}
+	if got := readAuths("batch-r3"); len(got) != 0 {
+		t.Fatalf("untouched rule batch-r3 should stay empty, got %v", got)
+	}
+
+	// Revoke from batch-r1 and batch-r2 using bool isDelete=true.
+	res = managementRequest(t, srv.URL, "PUT", Prefix+"/batchauth", map[string]any{
+		"appid":    "client-alpha",
+		"ids":      []string{"batch-r1", "batch-r2"},
+		"isDelete": true,
+	}, true)
+	if res["status"] != float64(200) || res["total"] != float64(2) {
+		t.Fatalf("expected 2 rules revoked, got %v", res)
+	}
+	if got := readAuths("batch-r1"); len(got) != 0 {
+		t.Fatalf("batch-r1 should be empty after revoke, got %v", got)
+	}
+	if got := readAuths("batch-r2"); len(got) != 0 {
+		t.Fatalf("batch-r2 should be empty after revoke, got %v", got)
+	}
 }

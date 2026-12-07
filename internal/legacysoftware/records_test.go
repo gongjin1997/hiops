@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 	"time"
 )
@@ -24,34 +23,6 @@ func TestReleaseRecordContract(t *testing.T) {
 	if err := db.QueryRow("SELECT count(*) FROM ops_softversion_release_operarecord_t").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("unexpected release record SQL state: %d %v", count, err)
 	}
-}
-
-func normalizeRecord(flow flowResult, row values) values {
-	var visit func(any)
-	visit = func(node any) {
-		switch v := node.(type) {
-		case map[string]any:
-			if timestamp.MatchString(stringValue(v["statusUpdateTime"])) {
-				v["statusUpdateTime"] = "<time>"
-			}
-			switch msg := stringValue(v["msg"]); {
-			case strings.HasPrefix(msg, "业务执行失败F!") && strings.Contains(strings.ToLower(msg), `column "releasestatus" does not exist`):
-				v["msg"] = `业务执行失败F!column "releaseStatus" does not exist`
-			case strings.HasPrefix(msg, "业务执行失败F!") && strings.Contains(msg, "obj.microService") && strings.Contains(msg, "Can't infer the SQL type to use for an instance of java.util.Arrays$ArrayList"):
-				v["msg"] = "业务执行失败F!obj.microService: Can't infer the SQL type to use for an instance of java.util.Arrays$ArrayList"
-			}
-			for _, value := range v {
-				visit(value)
-			}
-		case []any:
-			for _, value := range v {
-				visit(value)
-			}
-		}
-	}
-	updated := flow.normalized(row).(map[string]any)
-	visit(updated)
-	return updated
 }
 
 func releaseRecordFlow(t *testing.T, root string) flowResult {
@@ -110,21 +81,43 @@ func releaseRecordFlow(t *testing.T, root string) flowResult {
 	request("comma-app-name", "GET", "?appName=app-A,app-C", nil, "200")
 	request("union-with-only-initial-page", "GET", "?appName=app-A&nameCn=product-B&pageNum=1&pageSize=1", nil, "200")
 	request("six-way-union", "GET", "?appid=input-app&appName=app-A&nameCn=product-B&prodNameCn=group&subProdNameCn=team&pageSize=1", nil, "200")
-	request("release-status-mapper-error", "GET", "?releaseStatus=2", nil, "201")
-	request("micro-service-mapper-error", "GET", "?microService=demo", nil, "201")
-	request("empty-app-name-mapper-error", "GET", "?appName=", nil, "201")
+	byStatus := request("release-status-filter", "GET", "?releaseStatus=2", nil, "200")
+	if list := byStatus["data"].([]any); len(list) != 1 || valueMap(t, list[0])["id"] != aID {
+		t.Fatalf("releaseStatus=2 should return only record A: %v", byStatus)
+	}
+	byZeroStatus := request("release-status-zero-filter", "GET", "?releaseStatus=0", nil, "200")
+	if list := byZeroStatus["data"].([]any); len(list) != 1 || valueMap(t, list[0])["id"] != bID {
+		t.Fatalf("releaseStatus=0 should return only record B: %v", byZeroStatus)
+	}
+	request("release-status-invalid-filter", "GET", "?releaseStatus=bad", nil, "201")
+	byMicro := request("micro-service-filter", "GET", "?microService=demo", nil, "200")
+	if list := byMicro["data"].([]any); len(list) != 3 {
+		t.Fatalf("microService=demo should return 3 records: %v", byMicro)
+	}
+	byMissingMicro := request("micro-service-absent", "GET", "?microService=absent", nil, "200")
+	if list := byMissingMicro["data"].([]any); len(list) != 0 {
+		t.Fatalf("microService=absent should return 0 records: %v", byMissingMicro)
+	}
+	byEmptyApp := request("empty-app-name-ignored", "GET", "?appName=", nil, "200")
+	if list := byEmptyApp["data"].([]any); len(list) != 3 {
+		t.Fatalf("empty appName filter should return all 3 records: %v", byEmptyApp)
+	}
 	request("malformed-pagination", "GET", "?pageNum=oops", nil, "201")
 	change := recordInput("release-a", "renamed", "product-A", a["releaseTime"].(string))
 	change["id"], change["changeContent"], change["releaseStatus"] = aID, "overwritten", 9
-	request("app-name-update-bind-failure", "PUT", "", change, "201")
-	request("binding-error-left-record-unchanged", "GET", "?id="+aID, nil, "200")
+	request("app-name-update-succeeds", "PUT", "", change, "200")
+	renamedRes := request("app-name-update-persisted", "GET", "?id="+aID, nil, "200")
+	renamedRow := valueMap(t, renamedRes["data"].([]any)[0])
+	if renamedRow["appName"] != "renamed" || renamedRow["changeContent"] != "overwritten" || renamedRow["releaseStatus"] != float64(9) {
+		t.Fatalf("appName update should persist: %v", renamedRow)
+	}
 	delete(change, "appName")
 	change["releaseStatus"] = 0
 	request("update-with-zero-status", "PUT", "", change, "200")
-	after := request("zero-status-preserves-previous", "GET", "?id="+aID, nil, "200")
+	after := request("zero-status-updates-to-zero", "GET", "?id="+aID, nil, "200")
 	updated := valueMap(t, after["data"].([]any)[0])
-	if updated["releaseStatus"] != float64(2) || updated["appName"] != "app-A" || updated["changeContent"] != "overwritten" {
-		t.Fatalf("unexpected persisted update %v", updated)
+	if updated["releaseStatus"] != float64(0) || updated["appName"] != "renamed" || updated["changeContent"] != "overwritten" {
+		t.Fatalf("zero releaseStatus update should persist: %v", updated)
 	}
 	delete(change, "id")
 	request("absent-id-update-is-a-no-op", "PUT", "", change, "200")
