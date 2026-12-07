@@ -38,12 +38,6 @@ func modelFileAction(action string) bool {
 	switch action {
 	case legacyappmodel.DeployPrefix + "/deployApp",
 		legacyappmodel.GroupPrefix + "/deploy",
-		legacyappmodel.IACJobPrefix + "/template/deploy",
-		legacyappmodel.ResourceStackPrefix + "/initToenv",
-		legacyappmodel.ResourceStackPrefix + "/modifyStatckStatus",
-		legacyappmodel.ResourceStackPrefix + "/modifyTaskStatusByInitToEnv",
-		legacyappmodel.ResourceStackPrefix + "/v2.0/createService",
-		legacyappmodel.OrderPath,
 		engineeringServiceAPI + "/retry",
 		engineeringServiceAPI + "/retry/batch",
 		engineeringServiceAPI + "/dialingstart",

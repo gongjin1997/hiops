@@ -30,11 +30,11 @@ func newCatalogFlow(t *testing.T) *catalogFlowFixture {
 		return actor == catalogFixtureActor && route != "" && route != f.denied, nil
 	}
 	sources := StorageSources{
-		ParameterEnvironment: "env-catalog", ParameterApp: "owner", AuthorizeCSBStack: grant,
+		ParameterEnvironment: "env-catalog", ParameterApp: "owner", AuthorizeStackDeploy: grant,
 		CredentialKey: strings.Repeat("72", 32),
 	}
 	f.s = service{db: db, credentialKey: sources.CredentialKey, parameterEnvironment: sources.ParameterEnvironment,
-		parameterApp: sources.ParameterApp, authorizeCSBStack: grant}
+		parameterApp: sources.ParameterApp, authorizeStackDeploy: grant}
 	mux := http.NewServeMux()
 	RegisterWithStorageSources(mux, db, func(h http.Handler) http.Handler { return h }, nil, nil, sources)
 	f.call = appDeployFixture(t, mux)
@@ -251,7 +251,7 @@ func TestModelCreateStackTemplateValidation(t *testing.T) {
 }
 
 func TestModelCreateStackOriginalEntryPointsPostgres(t *testing.T) {
-	for _, entry := range []string{"inline", "group", "common"} {
+	for _, entry := range []string{"group", "common"} {
 		t.Run(entry, func(t *testing.T) {
 			f := newCatalogFlow(t)
 			step := catalogModelStep("目录-" + entry)
@@ -259,13 +259,6 @@ func TestModelCreateStackOriginalEntryPointsPostgres(t *testing.T) {
 			steps := []document{step, {"stepType": "startStep", "stepName": "end"}}
 			var root, group string
 			switch entry {
-			case "inline":
-				data, err := json.Marshal(document{"amId": "fixture-inline", "amName": "内联登记", "amVersion": "1", "amType": "app", "share": "N", "steps": steps})
-				if err != nil {
-					t.Fatal(err)
-				}
-				out := f.post(IACJobPrefix+"/template/deploy", "owner", document{"kittingVersion": "fixture", "modelFormat": "json", "model": string(data), "inputParams": document{}}, "200")
-				root = objectField(out, "data").string("jobId")
 			case "group":
 				model := f.model("原运行组登记", steps)
 				f.post(GroupPrefix+"/save", "owner", document{"groupName": "原运维运行组", "groupVersion": "1", "serviceName": "fixture", "microService": "application", "amMembers": []document{{"amId": model, "aliaName": "catalog"}}}, "200")

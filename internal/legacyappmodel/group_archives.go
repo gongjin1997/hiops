@@ -67,7 +67,6 @@ func groupArchiveMembers(ctx context.Context, tx *sql.Tx, app, id string) (docum
 				}
 			}
 		}
-		projectECSCredentials(model, false)
 		members = append(members, model)
 		return nil
 	}

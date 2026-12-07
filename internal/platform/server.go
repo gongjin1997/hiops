@@ -52,34 +52,15 @@ type Options struct {
 	IACFileRules              legacyappmodel.IACFileRegistry
 	IACScriptRules            legacyappmodel.IACScriptRegistry
 	SendAPIRules              legacyappmodel.SendAPIRegistry
-	StackStatusRules          []StackStatusRegistration
-	AppDeploy                 *legacyappmodel.Provider
-	TenantResourceProviders   map[string]*legacyappmodel.Provider
-	CSBOrderReaders           map[string]*legacyappmodel.CSBOrderReader
-	HeartbeatProviders        map[string]*legacyagent.HeartbeatProvider
-	MasterReportProviders     map[string]*legacyappmodel.MasterReportProvider
-	HistoricalDNSReaders      map[string]*legacyappmodel.HistoricalDNSReader
-	HistoricalGaussReaders    map[string]*legacyappmodel.HistoricalGaussReader
-	CSBStackProviders         map[string]*legacyappmodel.CSBStackProvider
-	XACProviders              map[string]*legacyappmodel.XACProvider
-
-	ECSProviders                    map[string]*legacyappmodel.ECSProvider
-	EKSProviders                    map[string]*legacyappmodel.EKSProvider
-	ComponentProviders              map[string]*legacyappmodel.ComponentProvider
-	ECRProviders                    map[string]*legacyappmodel.ECRProvider
-	ELBCreateProviders              map[string]*legacyappmodel.ELBCreateProvider
-	ModelEC2Providers               map[string]*legacyappmodel.ModelEC2Provider
-	ACLProviders                    map[string]*legacyappmodel.ACLProvider
-	DNSBindProviders                map[string]*legacyappmodel.DNSBindProvider
-	GaussOpProviders                map[string]*legacyappmodel.GaussOpProvider
-	RuntimeGlobalParameterProviders map[string]*legacyappmodel.RuntimeGlobalParameterProvider
-	LegacyProject                   string
-	LegacyAppID                     string
-	Upstreams                       string
-	AdminPassword                   string
-	SeedSamples                     bool
-	SecureCookie                    bool
-	DisableCSB                      bool
+	StackStatusRules   []StackStatusRegistration
+	AppDeploy          *legacyappmodel.Provider
+	HeartbeatProviders map[string]*legacyagent.HeartbeatProvider
+	LegacyProject      string
+	LegacyAppID        string
+	Upstreams          string
+	AdminPassword      string
+	SeedSamples        bool
+	SecureCookie       bool
 }
 
 type Server struct {
@@ -157,22 +138,6 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 		installed = defaultInstalledEnvironment
 	}
 	options.Delivery.ParameterImportSourceID = legacydelivery.ParameterImportSourceID(options.Delivery.VersionSourceDir, options.Delivery.ParameterImportSourceID)
-	options.AppDeploy = options.AppDeploy.WithTenantResourceProvider(options.TenantResourceProviders[installed]).WithCSBOrderReader(options.CSBOrderReaders[installed])
-	options.AppDeploy = options.AppDeploy.WithRuntimeGlobalParameterProvider(options.RuntimeGlobalParameterProviders[installed]).WithMasterReportProvider(options.MasterReportProviders[installed])
-	options.AppDeploy = options.AppDeploy.WithCSBStackProvider(options.CSBStackProviders[installed]).WithELBCreateProvider(options.ELBCreateProviders[installed])
-	options.AppDeploy = options.AppDeploy.WithXACProvider(options.XACProviders[installed])
-	options.AppDeploy = options.AppDeploy.WithECSProvider(options.ECSProviders[installed])
-	options.AppDeploy = options.AppDeploy.WithEKSProvider(options.EKSProviders[installed])
-	options.AppDeploy = options.AppDeploy.WithComponentProvider(options.ComponentProviders[installed])
-	options.AppDeploy = options.AppDeploy.WithECRProvider(options.ECRProviders[installed])
-	installedModelApp := options.LegacyAppID
-	if installedModelApp == "" {
-		installedModelApp = installed
-	}
-	options.AppDeploy = options.AppDeploy.WithModelEC2Provider(installed, installedModelApp, options.ModelEC2Providers[installed], true)
-	options.AppDeploy = options.AppDeploy.WithACLProvider(options.ACLProviders[installed]).WithDNSBindProvider(options.DNSBindProviders[installed]).WithGaussOpProvider(options.GaussOpProviders[installed]).WithCSBDisabled(options.DisableCSB)
-	options.AppDeploy = options.AppDeploy.WithHistoricalDNSReader(options.HistoricalDNSReaders[installed])
-	options.AppDeploy = options.AppDeploy.WithHistoricalGaussReader(options.HistoricalGaussReaders[installed])
 	if provider := options.IaCProviders[installed]; provider != nil {
 		options.IaCProvider = provider
 	}
@@ -199,11 +164,6 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	}
 	if err = applySchema(ctx, tx); err != nil {
 		return nil, fmt.Errorf("initialize schema: %w", err)
-	}
-	if len(options.CSBOrderReaders) > 0 {
-		if err = s.reservePriorCSBOrders(ctx, tx, installed, options.CSBOrderReaders); err != nil {
-			return nil, fmt.Errorf("恢复已核对的 CSB 订单编号归属: %w", err)
-		}
 	}
 	var exists bool
 	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE is_admin)").Scan(&exists); err != nil {
@@ -277,12 +237,6 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	m.HandleFunc("GET /liveops/api/v1/ui/header/user", s.legacyPortalCurrentUser)
 	m.HandleFunc("GET /liveops/api/v1/ui/header/apps", s.legacyPortalApps)
 	legacyRoutes := s.newLegacyRoutes()
-	serveCSBOrders := func(w http.ResponseWriter, r *http.Request) {
-		s.serveLegacyEnvironment(w, r, legacyRoutes)
-	}
-	m.HandleFunc("GET "+legacyappmodel.CSBOrderPath, serveCSBOrders)
-	m.HandleFunc("POST "+legacyappmodel.CSBOrderPath, serveCSBOrders)
-	m.HandleFunc("POST "+legacyappmodel.CSBReportRetryPath, serveCSBOrders)
 	m.HandleFunc("GET /liveops/api/v1/environments/{project}/audit/page", s.projectAudit)
 	s.registerCatalog(m)
 	s.registerNodeEnrollment(m)

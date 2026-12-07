@@ -3,6 +3,7 @@ package legacyappmodel
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -273,4 +274,167 @@ func (s service) resolveDeploymentFields(ctx context.Context, tx *sql.Tx, app st
 		}
 	}
 	return nil
+}
+
+var (
+	elbHostToken     = regexp.MustCompile(`\$\{([\w]+(?:\.[\w]+)?)(?:\[([0-9](?:,[0-9])*)\])?\}`)
+	errCloudELBInput = modelError("主机列表参数格式无效")
+)
+
+func cloudELBObjects(raw any) ([]document, bool) {
+	switch rows := raw.(type) {
+	case []document:
+		return rows, true
+	case []any:
+		values := make([]document, 0, len(rows))
+		for _, item := range rows {
+			row, ok := cloudELBObject(item)
+			if !ok {
+				return nil, false
+			}
+			values = append(values, row)
+		}
+		return values, true
+	}
+	return nil, false
+}
+
+func cloudELBObject(value any) (document, bool) {
+	switch row := value.(type) {
+	case document:
+		return row, row != nil
+	case map[string]any:
+		return document(row), row != nil
+	}
+	return nil, false
+}
+
+func cloudELBInteger(raw any, max int) (int, bool) {
+	var text string
+	switch value := raw.(type) {
+	case string:
+		text = value
+	case json.Number:
+		text = value.String()
+	case int:
+		text = strconv.Itoa(value)
+	case float64:
+		text = strconv.FormatFloat(value, 'f', -1, 64)
+	default:
+		return 0, false
+	}
+	if text == "" || strings.IndexFunc(text, func(r rune) bool { return r < '0' || r > '9' }) >= 0 {
+		return 0, false
+	}
+	value, err := strconv.Atoi(text)
+	return value, err == nil && value >= 1 && value <= max
+}
+
+func (v deploymentFieldValues) resourceHosts(tokens [][]string) ([]document, error) {
+	seen := map[string]int{}
+	hosts := []document{}
+	for _, t := range tokens {
+		group, err := v.resourceHostGroup(t)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range group {
+			name := row.string("hostName")
+			if name == "" {
+				continue
+			}
+			host := document{"hostName": name, "ip": row.string("ip")}
+			if i, ok := seen[name]; ok {
+				hosts[i] = host
+				continue
+			}
+			if len(hosts) >= 1000 {
+				return nil, errCloudELBInput
+			}
+			seen[name] = len(hosts)
+			hosts = append(hosts, host)
+		}
+	}
+	return hosts, nil
+}
+
+func (v deploymentFieldValues) resourceHostGroup(t []string) ([]document, error) {
+	var group []document
+	var err error
+	prefix, key, qualified := strings.Cut(t[1], ".")
+	if qualified && slices.Contains(v.related, prefix) {
+		for _, peer := range v.peers[prefix] {
+			if peer.inputs[key] == nil {
+				continue
+			}
+			rows, err := controlHosts(peer.inputs[key])
+			if err != nil {
+				return nil, err
+			}
+			group = append(rows, group...)
+		}
+	}
+	if group == nil {
+		group, err = controlHosts(v.own[t[1]])
+		if err != nil {
+			return nil, errCloudELBInput
+		}
+	}
+	if t[2] != "" {
+		var selected []document
+		for _, idx := range strings.Split(t[2], ",") {
+			n, _ := strconv.Atoi(idx)
+			if n >= len(group) {
+				return nil, errCloudELBInput
+			}
+			selected = append(selected, group[n])
+		}
+		group = selected
+	}
+	return group, nil
+}
+
+func modelParameterMatches(_, decl, value document) bool {
+	if value["value"] == nil {
+		return false
+	}
+	return decl.string("type") == value.string("type")
+}
+
+func readResourceExecution(task document) (document, error) {
+	switch value := task["execBody"].(type) {
+	case map[string]any:
+		return document(value), nil
+	case string:
+		if value == "" || value == "-" {
+			return nil, nil
+		}
+		body, err := decodeDocument([]byte(value))
+		if err != nil {
+			return nil, modelError("任务执行记录无效")
+		}
+		return body, nil
+	case nil:
+		return nil, nil
+	default:
+		return nil, modelError("任务执行记录无效")
+	}
+}
+
+func (s service) canDeployStack(ctx context.Context, tx *sql.Tx, actor, action string, stable bool) (bool, error) {
+	if actor == "" || action == "" || s.authorizeStackDeploy == nil {
+		return false, nil
+	}
+	return s.authorizeStackDeploy(ctx, tx, actor, action, stable)
+}
+
+func parseRuntimeAttachment(raw string) (int64, string, string, string, bool) {
+	sizeText, rest, split := strings.Cut(raw, ":")
+	hash, location, withHash := strings.Cut(rest, ":")
+	provider, key, withKey := strings.Cut(location, ":")
+	size, countErr := strconv.ParseInt(sizeText, 10, 64)
+	_, digestErr := hex.DecodeString(hash)
+	valid := split && withHash && withKey && countErr == nil && size > 0 && size <= maxArchive &&
+		len(hash) == 32 && digestErr == nil && provider == "S3File"
+	return size, hash, provider, key, valid
 }

@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/legacyappmodel"
 	"liveops/internal/legacydelivery"
 	"liveops/internal/legacyobject"
 )
@@ -495,58 +494,5 @@ func TestOriginalSaltOpsAndHistoricalJIDPostgres(t *testing.T) {
 	histMap := lookupOut["return"].([]any)[0].(map[string]any)
 	if histMap["salt-api-host"] == nil || histMap["other-host"] != nil {
 		t.Fatalf("historical JID leaked unauthorized host or missed authorized host: %+v", histMap)
-	}
-}
-
-func TestIACSaltScriptWithOutputsPostgres(t *testing.T) {
-	if isolateSaltTestCA(t, t.Name()) {
-		return
-	}
-	const app = "iac-salt-app"
-	credKey := strings.Repeat("63", 32)
-	mock := newMockSaltServer(t)
-	scriptBody := "RESULT=salt-v96-ok\n"
-	sum := sha256.Sum256([]byte(scriptBody))
-	scriptDigest := hex.EncodeToString(sum[:])
-	rulesJSON, _ := json.Marshal([]legacyappmodel.IACScriptRule{{
-		Environment: "main", App: app, User: "appuser", Type: "sh", Digest: scriptDigest, Outputs: []string{"RESULT"},
-	}})
-	rules, err := legacyappmodel.ParseIACScriptRegistry(string(rulesJSON))
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, h := projectionServer(t, Options{
-		LegacyAppID:    app,
-		Delivery:       legacydelivery.Options{CredentialKey: credKey},
-		IACScriptRules: rules,
-	})
-	admin := loginProjectionUser(t, h, "admin")
-	seedSaltHostFixture(t, s, credKey, mock.server.URL, app, "iac-salt-asset", "iac-salt-host", "192.0.2.83", "iac-salt-minion")
-
-	var createOut portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/iac/job/create", portalInput{
-		"appid": app, "type": "script", "agent": "saltstack", "execUser": "appuser",
-		"script": scriptBody, "hosts": []string{"iac-salt-host"},
-		"outputs": map[string]string{"out_val": "iac-salt-host.RESULT"},
-	}, admin, 200, &createOut)
-	if createOut["code"] != "200" {
-		t.Fatalf("iac salt script create: %+v", createOut)
-	}
-	jobID := createOut["data"].(map[string]any)["jobId"].(string)
-	for range 4 {
-		if _, err := s.processFoundationSaltOp(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		_, _ = s.DB.Exec(`UPDATE liveops_basic_salt_ops SET next_attempt=clock_timestamp()-interval '1 second' WHERE phase<>'finished'`)
-	}
-	if err := s.ReconcileLegacyAppDeploy(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	var detail portalInput
-	identityRequest(t, h, "GET", "/liveops/opsAppDeploy/api/iac/job/logs/"+jobID, nil, admin, 200, &detail)
-	data := detail["data"].(map[string]any)
-	outputs := data["outputs"].(map[string]any)
-	if data["status"] != "success" || outputs["out_val"] != "salt-v96-ok" {
-		t.Fatalf("iac salt script outputs: %+v", detail)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,7 +16,210 @@ import (
 	"unicode/utf8"
 )
 
-const sqlToolStepType = "sqlTool"
+const (
+	sqlToolStepType     = "sqlTool"
+	modelResourcePlugin = "local-model-resource"
+	modelResourcePrefix = "model-resource:"
+)
+
+type modelResourceStep struct {
+	Kind     string   `json:"kind"`
+	ModelID  string   `json:"modelId"`
+	Disabled bool     `json:"disabled,omitempty"`
+	Spec     document `json:"spec,omitempty"`
+	Timeout  int      `json:"timeout,omitempty"`
+	Stage    string   `json:"stage,omitempty"`
+	Result   string   `json:"result,omitempty"`
+	Message  string   `json:"message,omitempty"`
+}
+
+type pendingModelResource struct {
+	Kind    string          `json:"kind"`
+	Action  string          `json:"action"`
+	SQLTool *sqlToolRequest `json:"sqlTool,omitempty"`
+}
+
+func isModelResourceStep(kind string) bool {
+	return kind == sqlToolStepType
+}
+
+func isModelResourceStepLower(kind string) bool {
+	return kind == "sqltool"
+}
+
+func modelResourceBinding(env, app string) string {
+	return modelResourcePrefix + resourceNetworkID(env, app)
+}
+
+func modelResourceGraphBinding(job document, steps []document) string {
+	return deploymentGraphBinding("model-resource-graph-v1", job, steps)
+}
+
+func validateModelResourceStep(kind string, point document) (modelResourceStep, error) {
+	step := modelResourceStep{
+		Kind:     kind,
+		Disabled: point["disable"] == true,
+		Spec:     maps.Clone(point),
+	}
+	if step.Disabled {
+		return step, nil
+	}
+	if kind != sqlToolStepType {
+		return step, modelError(retiredStepTypeLabel + ": " + kind)
+	}
+	if err := validateSQLToolStep(point); err != nil {
+		return step, err
+	}
+	return step, nil
+}
+
+func (s service) admitModelResourcePlans(ctx context.Context, tx *sql.Tx, app, actor, action string, plans []*deploymentJob) (string, error) {
+	if s.parameterApp != app || s.parameterEnvironment == "" {
+		return "", modelError("本环境尚未启用数据库脚本步骤")
+	}
+	allowed, err := s.canDeployStack(ctx, tx, actor, action, false)
+	if err != nil {
+		return "", err
+	}
+	if !allowed {
+		return "", modelError("当前账号缺少本环境数据库脚本步骤权限")
+	}
+	binding := modelResourceBinding(s.parameterEnvironment, app)
+	for _, p := range plans {
+		p.resourceBinding = binding
+	}
+	return binding, nil
+}
+
+func (s service) modelResourceBindingsAvailable(app string, work runtimeWork) bool {
+	if work.resourceBinding == "" {
+		return true
+	}
+	return work.resourceBinding == modelResourceBinding(s.parameterEnvironment, app)
+}
+
+func (s service) resolveStepFieldMap(ctx context.Context, tx *sql.Tx, work runtimeWork, job, run document, stepType string, fields map[string]string) (map[string]string, error) {
+	exprs := make([]string, 0, len(fields))
+	for _, v := range fields {
+		exprs = append(exprs, modelFileContextField(v, work.actor, work.appID))
+	}
+	values, err := s.loadDeploymentFields(ctx, tx, work.appID, job, run, work.inputs, exprs)
+	if err != nil {
+		return nil, err
+	}
+	fnDoc := document{}
+	for k, v := range fields {
+		resolved, err := values.text(modelFileContextField(v, work.actor, work.appID), 64<<10)
+		if err != nil {
+			return nil, err
+		}
+		fnDoc[k] = resolved
+	}
+	scope := DeploymentFunctionScope{Environment: s.parameterEnvironment, App: work.appID, Actor: work.actor, StepType: stepType}
+	fnOut, err := resolveDeploymentFunctions(ctx, fnDoc, scope, s.deploymentFunctionResolver(tx))
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(fields))
+	for k := range fields {
+		out[k] = fnOut.string(k)
+	}
+	return out, nil
+}
+
+func (s service) advanceModelResource(ctx context.Context, tx *sql.Tx, job, task, run document, now time.Time) (string, *deploymentStepCall, error) {
+	app, id := job.string("appId"), task.string("taskId")
+	work, found, err := s.readRuntimeWork(ctx, tx, job.string("jobId"), app)
+	if err != nil {
+		return "", nil, err
+	}
+	if !found || work.actor != job.string("createBy") || work.resourceBinding != modelResourceBinding(s.parameterEnvironment, app) ||
+		work.resourceGraph != modelResourceGraphBinding(job, job.objects("taskList")) {
+		return "", nil, nil
+	}
+	step, ok := work.resourceSteps[id]
+	if !ok {
+		return "", nil, nil
+	}
+	finish := func(state, message string) (string, *deploymentStepCall, error) {
+		step.Result, step.Message = state, message
+		work.resourceSteps[id] = step
+		if err := s.updateRuntimeWorkInputs(ctx, tx, work, work.inputs); err != nil {
+			return "", nil, err
+		}
+		st, err := finishControlStep(ctx, tx, app, id, task, state, message, step.Kind, now)
+		return st, nil, err
+	}
+	if step.Disabled {
+		return finish("success", "步骤已禁用，跳过")
+	}
+	if step.Result != "" {
+		return step.Result, nil, nil
+	}
+	if work.pendingTask.Valid {
+		if work.pendingTask.String != id {
+			return "running", nil, nil
+		}
+		if task.string("configPhase") == "sending" {
+			return finish("fail", "上次数据库脚本请求在发包中中断，结果待人工核对，不重复下发")
+		}
+		return "running", nil, nil
+	}
+	allowed, err := s.canDeployStack(ctx, tx, work.actor, work.action, true)
+	if err != nil {
+		return "", nil, err
+	}
+	if !allowed {
+		return finish("fail", "原账号的部署权限已撤销")
+	}
+	dispatch := func(req *pendingModelResource) (string, *deploymentStepCall, error) {
+		work.resourceSteps[id] = step
+		if err := s.updateRuntimeWorkInputs(ctx, tx, work, work.inputs); err != nil {
+			return "", nil, err
+		}
+		call := &deploymentStepCall{
+			app: app, job: work.jobID, task: id, actor: work.actor, binding: work.binding,
+			modelResource: req,
+		}
+		if err := s.prepareDeploymentAttempt(ctx, tx, work, call, req, task, now); err != nil {
+			return "", nil, err
+		}
+		task["status"] = "running"
+		if err := saveDocument(ctx, tx, taskFamily, id, task); err != nil {
+			return "", nil, err
+		}
+		return "running", call, nil
+	}
+	if step.Kind == sqlToolStepType {
+		return s.planSQLToolStep(ctx, tx, work, job, task, run, &step, finish, dispatch)
+	}
+	return finish("fail", retiredStepTypeLabel)
+}
+
+func (s service) sendModelResourceStep(ctx context.Context, call deploymentStepCall) error {
+	req := call.modelResource
+	if req == nil {
+		return nil
+	}
+	permitted, err := s.permitModelSendAPIWrite(ctx, call)
+	if err != nil || !permitted {
+		return err
+	}
+	netCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	outcomeState, outcomeMsg := "fail", retiredStepTypeLabel
+	if req.Kind == sqlToolStepType {
+		msg, err := executeSQLTool(netCtx, req.SQLTool)
+		if err != nil {
+			outcomeState, outcomeMsg = "fail", err.Error()
+		} else {
+			outcomeState, outcomeMsg = "success", msg
+		}
+	}
+	saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer stop()
+	return s.finishModelResourceCall(saveCtx, call, outcomeState, outcomeMsg)
+}
 
 type sqlToolRequest struct {
 	ConnectionURL string `json:"connectionUrl"`

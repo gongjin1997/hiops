@@ -148,17 +148,13 @@ func TestModelUpdateConfigDeploymentGraphPostgres(t *testing.T) {
 }
 
 func TestModelUpdateConfigInlineGroupAndNestedPostgres(t *testing.T) {
-	for _, kind := range []string{"inline", "group", "common", "app"} {
+	for _, kind := range []string{"group", "common", "app"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newUpdateConfigGraphFixture(t)
 			steps := modelUpdateGraphSteps("param-a")
 			origin := DeployPrefix + "/deployApp"
 			var root, group string
 			switch kind {
-			case "inline":
-				origin = IACJobPrefix + "/template/deploy"
-				data, _ := json.Marshal(document{"amId": "update-inline", "amName": "inline configuration", "amVersion": "1", "amType": "app", "share": "N", "steps": steps})
-				root = objectField(f.post(origin, "owner", document{"kittingVersion": "fixture", "modelFormat": "json", "model": string(data), "inputParams": document{"zone": "inline"}}, "200"), "data").string("jobId")
 			case "group":
 				origin = GroupPrefix + "/deploy"
 				model := f.model("group member", steps)

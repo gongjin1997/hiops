@@ -50,7 +50,7 @@ func TestSoftwarePackageExecutable(t *testing.T) {
 	if err := verifySoftwarePackage(stage, policy); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(program, 0755); err != nil {
+	if err := os.Remove(program); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(program, []byte("changed"), 0555); err != nil {

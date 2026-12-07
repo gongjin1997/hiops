@@ -29,10 +29,6 @@ func (s service) queryObjectAttachments(r *http.Request, in document) (reply, er
 		return reply{}, modelError("当前应用标识无效")
 	}
 	source := in.string("source")
-	if s.provider != nil && s.provider.cloudRuntime != nil && s.provider.cloudRuntime.catalog.AttachmentListKey != "" &&
-		(source == "" || source == "CloudDragon" || source == "S3File") {
-		return s.queryRuntimeAttachments(r, in, app, source, page, size)
-	}
 	if !s.store.Configured() || s.store.DefaultBucket == "" {
 		return reply{}, modelError("未配置应用部署对象存储")
 	}

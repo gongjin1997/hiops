@@ -24,11 +24,10 @@ func (s service) reconcileLocalControls(ctx context.Context, app string, authori
  FROM liveops_deployment_doc d WHERE d.family=$1 AND d.payload->>'appId'=$2
  AND (lower(d.payload->>'status') IN ('create','running') OR
    (d.payload->>'status'='stop' AND d.payload->>'runtimeGlobalWork'='true' AND (d.payload->>'modelFileCheckAt'<=$3 OR d.payload->>'modelScriptCheckAt'<=$3)) OR
-   ((d.payload->>'status'='stop' OR (d.payload->>'pluginType' IN ('local-csb-stack','local-iac-resource','local-elb-create','local-model-ec2','local-order-application','local-model-minion','local-model-basement','local-model-xac','local-model-ecr','local-model-component','local-model-eks','local-model-ecs') AND d.payload->>'status'='fail'))
-    AND d.payload->>'runtimeGlobalWork'='true' AND d.payload->>'runtimeAwaitingReceipt'='true'))
+   (d.payload->>'status'='stop' AND d.payload->>'runtimeGlobalWork'='true' AND d.payload->>'runtimeAwaitingReceipt'='true'))
  AND coalesce(d.payload->>'esImportState','') <> 'pending-review'
  AND coalesce(d.payload->>'executor','')='' AND coalesce(d.payload->>'providerJobId','')=''
- AND coalesce(d.payload->>'pluginType','') IN ('','local','saltstack','local-runtime','local-environment','local-work-v2','local-master-report','local-csb-stack','local-iac-resource','local-elb-create','local-model-ec2','local-order-application','local-model-minion','local-model-basement','local-model-xac','local-model-ecr','local-model-component','local-model-eks','local-model-ecs','local-model-catalog','local-model-file','local-model-script','local-model-sendapi','local-model-resource','local-model-update-config')
+ AND coalesce(d.payload->>'pluginType','') IN ('','local','saltstack','local-environment','local-work-v2','local-model-minion','local-model-catalog','local-model-file','local-model-script','local-model-sendapi','local-model-resource','local-model-update-config')
  AND coalesce(d.payload->>'createBy','')<>''
  AND coalesce(d.payload->>'controlCheckedAt','') < $3
  AND (d.payload->>'runtimeGlobalWork' IS DISTINCT FROM 'true' AND EXISTS (
@@ -94,7 +93,7 @@ func (s service) advanceLocalControl(ctx context.Context, app, id, actor string,
 	}
 	pausedFile := job.string("status") == "stop" && job["runtimeGlobalWork"] == true && job.string("modelFilePending") != ""
 	pausedScript := job.string("status") == "stop" && job["runtimeGlobalWork"] == true && job.string("modelScriptPending") != ""
-	observingStop := pausedFile || pausedScript || (job.string("status") == "stop" || stackPlugin(deploymentDriver(job)) && job.string("status") == "fail") &&
+	observingStop := pausedFile || pausedScript || (job.string("status") == "stop" || supportsModelMinion(deploymentDriver(job)) && job.string("status") == "fail") &&
 		job["runtimeGlobalWork"] == true && job["runtimeAwaitingReceipt"] == true
 	if job.string("esImportState") == esImportPending || terminalJob(job.string("status")) && !observingStop || job.string("createBy") != actor || externallyDispatchedJob(job) ||
 		job.string("executor") != "" || !controlPlugin(deploymentDriver(job)) ||
@@ -112,31 +111,6 @@ func (s service) advanceLocalControl(ctx context.Context, app, id, actor string,
 			}
 			if err := s.retireRevokedModelScripts(ctx, tx, app, job, now); err != nil {
 				return err
-			}
-		}
-		if supportsXAC(deploymentDriver(job)) && job["runtimeGlobalWork"] == true {
-			if _, err := s.revokeScopedStack(ctx, tx, app, xacStepType, job, now); err != nil {
-				return err
-			}
-			if deploymentDriver(job) == ecsPlugin {
-				if _, err := s.revokeScopedStack(ctx, tx, app, ecsStepType, job, now); err != nil {
-					return err
-				}
-			}
-			if deploymentDriver(job) == eksPlugin || deploymentDriver(job) == ecsPlugin {
-				if _, err := s.revokeScopedStack(ctx, tx, app, eksStepType, job, now); err != nil {
-					return err
-				}
-			}
-			if deploymentDriver(job) == componentPlugin || deploymentDriver(job) == eksPlugin || deploymentDriver(job) == ecsPlugin {
-				if _, err := s.revokeScopedStack(ctx, tx, app, componentStepType, job, now); err != nil {
-					return err
-				}
-			}
-			if supportsECR(deploymentDriver(job)) {
-				if _, err := s.revokeScopedStack(ctx, tx, app, ecrStepType, job, now); err != nil {
-					return err
-				}
 			}
 		}
 		if supportsModelMinion(deploymentDriver(job)) && job["runtimeGlobalWork"] == true {
@@ -165,15 +139,6 @@ func (s service) advanceLocalControl(ctx context.Context, app, id, actor string,
 			return err
 		}
 		if found && work.updateConfigBinding != "" && work.updateConfigGraph != modelUpdateConfigGraph(job, job.objects("taskList")) {
-			return nil
-		}
-		if found && (work.ecsBinding != "" && !validECSGraph(work, job) || work.eksBinding != "" && !validEKSGraph(work, job)) {
-			return nil
-		}
-		if found && work.componentBinding != "" && !validComponentGraph(work, job) {
-			return nil
-		}
-		if found && work.ecrBinding != "" && !validECRGraph(work, job) {
 			return nil
 		}
 		if found && work.fileBinding != "" && work.fileGraph != modelFileGraphBinding(job, job.objects("taskList")) {
@@ -220,23 +185,8 @@ func (s service) advanceLocalControl(ctx context.Context, app, id, actor string,
 		case err == nil:
 			var task document
 			task, err = readResourceJobTask(ctx, tx, app, job.string("jobId"), id)
-			if err == nil {
-				switch task.string("taskType") {
-				case "installBasement":
-					_, err = s.advanceModelBasement(ctx, tx, app, id, job, task, run, now)
-				case "installMinion":
-					_, err = s.advanceModelInstall(ctx, tx, app, id, job, task, run, now)
-				case "syncIacConfigs":
-					_, outgoing, err = s.claimRuntimeConfig(ctx, tx, app, id, job, task, now)
-				case "reportMaster":
-					_, outgoing, err = s.claimMasterReport(ctx, tx, app, id, job, task, run, now)
-				case ecsStepType, eksStepType, componentStepType, ecrStepType, xacStepType, "deployByCsb", cloudDNSStep, cloudELBStep:
-					_, outgoing, err = s.claimCSBStack(ctx, tx, app, id, job, task, run, now)
-				case "createHedsEC2", "newCreateHedsEC2":
-					_, outgoing, err = s.claimModelEC2(ctx, tx, app, id, job, task, run, now)
-				case elbCreateStepType:
-					_, outgoing, err = s.claimELBCreate(ctx, tx, app, id, job, task, run, now)
-				}
+			if err == nil && task.string("taskType") == "installMinion" {
+				_, err = s.advanceModelInstall(ctx, tx, app, id, job, task, run, now)
 			}
 		}
 	} else {
@@ -253,11 +203,6 @@ func (s service) advanceLocalControl(ctx context.Context, app, id, actor string,
 			if _, err = updateRunFromMember(ctx, tx, app, job, endStamp); err != nil {
 				return err
 			}
-			if job.string("parentId") == "" {
-				if err = syncTerminalLocalCallers(ctx, tx, app, job, state, endStamp); err != nil {
-					return err
-				}
-			}
 		} else if job.string("startDate") == "" || job.string("startDate") == "-" {
 			job["startDate"] = now.Format(timeFormat)
 		}
@@ -270,55 +215,6 @@ func (s service) advanceLocalControl(ctx context.Context, app, id, actor string,
 	}
 	if outgoing != nil {
 		return s.sendDeploymentStep(ctx, *outgoing)
-	}
-	return nil
-}
-
-func syncTerminalLocalCallers(ctx context.Context, tx *sql.Tx, app string, job document, state, endStamp string) error {
-	jobID := job.string("jobId")
-	if jobID == "" {
-		return nil
-	}
-	if subID := job.string("subSubscribeId"); subID != "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE liveops_deployment_doc
- SET payload=payload || jsonb_build_object('status',$4::text,'updateTime',$5::text)
- WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'subSubscriptionId'=$3
-  AND payload->>'jobId'=$6 AND payload->>'executor'='local-control' AND payload->>'status'='running'`,
-			subscriptionFamily, app, subID, state, endStamp, jobID); err != nil {
-			return err
-		}
-	}
-	if opsID := job.string("opsId"); opsID != "" {
-		res, err := tx.ExecContext(ctx, `UPDATE liveops_deployment_doc
- SET payload=payload || jsonb_build_object('status',$4::text,'endTime',$5::text,'lastUpdateTime',$5::text)
- WHERE family='op_service_task_t' AND payload->>'opsId'=$1 AND (payload->>'appId' IS NULL OR payload->>'appId'=$2)
-  AND payload->>'executor'='local-control' AND payload->>'taskType'='deployApp' AND payload->>'status'='running'
-  AND coalesce(payload->'execBody'->>'job_id',payload->'execBody'->>'jobId')=$3`,
-			opsID, app, jobID, state, endStamp)
-		if err != nil {
-			return err
-		}
-		if n, err := res.RowsAffected(); err == nil && n > 0 {
-			var pending, failed bool
-			if err := tx.QueryRowContext(ctx, `SELECT
- EXISTS(SELECT 1 FROM liveops_deployment_doc WHERE family='op_service_task_t' AND payload->>'opsId'=$1 AND (payload->>'appId' IS NULL OR payload->>'appId'=$2) AND lower(coalesce(payload->>'status','')) IN ('create','running')),
- EXISTS(SELECT 1 FROM liveops_deployment_doc WHERE family='op_service_task_t' AND payload->>'opsId'=$1 AND (payload->>'appId' IS NULL OR payload->>'appId'=$2) AND lower(coalesce(payload->>'status','')) IN ('fail','timeout','stop'))`,
-				opsID, app).Scan(&pending, &failed); err != nil {
-				return err
-			}
-			if !pending {
-				stackState := "success"
-				if failed {
-					stackState = state
-				}
-				if _, err := tx.ExecContext(ctx, `UPDATE liveops_deployment_doc
- SET payload=payload || jsonb_build_object('status',$3::text,'endTime',$4::text,'lastUpdateTime',$4::text)
- WHERE family='op_service_t' AND id=$1 AND payload->>'appId'=$2 AND payload->>'executor'='local-control' AND payload->>'status'='running'`,
-					opsID, app, stackState, endStamp); err != nil {
-					return err
-				}
-			}
-		}
 	}
 	return nil
 }
@@ -354,10 +250,6 @@ func (s service) controlRun(ctx context.Context, tx *sql.Tx, app string, job doc
 		}
 		job = parent
 	}
-	if job.string("pluginType") == csbAppPlugin {
-		owned, err := s.csbControlAllowed(ctx, tx, app, job, forExecution)
-		return nil, owned && text == "", err
-	}
 	if text == "" {
 		return nil, true, nil
 	}
@@ -366,15 +258,7 @@ func (s service) controlRun(ctx context.Context, tx *sql.Tx, app string, job doc
 }
 
 func linkedControlChild(parent, child document) bool {
-	if parent.string("jobId") != child.string("parentId") || parent.string("groupId") != child.string("groupId") || !hasControlChild(parent, child.string("jobId")) {
-		return false
-	}
-	if parent.string("pluginType") == csbAppPlugin || child.string("pluginType") == csbAppPlugin {
-		return parent.string("pluginType") == csbAppPlugin && child.string("pluginType") == csbAppPlugin &&
-			parent.string("opsId") != "" && child.string("opsId") == parent.string("opsId") &&
-			parent.string("csbDeployTaskId") != "" && child.string("csbDeployTaskId") == parent.string("csbDeployTaskId")
-	}
-	return true
+	return parent.string("jobId") == child.string("parentId") && parent.string("groupId") == child.string("groupId") && hasControlChild(parent, child.string("jobId"))
 }
 
 func hasControlChild(parent document, id string) bool {
@@ -424,12 +308,8 @@ func (s service) advanceControlSteps(ctx context.Context, tx *sql.Tx, app string
 		state := strings.ToLower(task.string("status"))
 		// Model installation advances only from the private plan. Its public
 		// status and execution body are also used by imports and operators.
-		if (kind == "installbasement" || kind == "installminion") && job["runtimeGlobalWork"] == true && supportsModelMinion(deploymentDriver(job)) {
-			if kind == "installbasement" {
-				state, err = s.advanceModelBasement(ctx, tx, app, id, job, task, run, now)
-			} else {
-				state, err = s.advanceModelInstall(ctx, tx, app, id, job, task, run, now)
-			}
+		if kind == "installminion" && job["runtimeGlobalWork"] == true && supportsModelMinion(deploymentDriver(job)) {
+			state, err = s.advanceModelInstall(ctx, tx, app, id, job, task, run, now)
 			if err != nil || state != "success" {
 				return controlJobOutcome(state), nil, err
 			}
@@ -486,13 +366,6 @@ func (s service) advanceControlSteps(ctx context.Context, tx *sql.Tx, app string
 			}
 			continue
 		}
-		if job["runtimeGlobalWork"] == true && (kind == "createecs" && deploymentDriver(job) == ecsPlugin || kind == "createeks" && (deploymentDriver(job) == eksPlugin || deploymentDriver(job) == ecsPlugin) || kind == "createcomponent" && (deploymentDriver(job) == componentPlugin || deploymentDriver(job) == eksPlugin || deploymentDriver(job) == ecsPlugin) || kind == "createecr" && supportsECR(deploymentDriver(job)) || kind == "xacdeploy" && supportsXAC(deploymentDriver(job))) {
-			state, call, err := s.claimCSBStack(ctx, tx, app, id, job, task, run, now)
-			if err != nil || call != nil || state != "success" {
-				return controlJobOutcome(state), call, err
-			}
-			continue
-		}
 		if state == "success" {
 			continue
 		}
@@ -516,29 +389,7 @@ func (s service) advanceControlSteps(ctx context.Context, tx *sql.Tx, app string
 			state, err = finishControlStep(ctx, tx, app, id, task, "success", "发送启动命令", "startStep", now)
 		case "sleepstep":
 			state, err = s.advanceControlWait(ctx, tx, app, id, task, job, run, now)
-		case "reportmaster", "synciacconfigs", "deploybycsb", "createclouddns", "createcloudelb", "elbcreate", "createhedsec2", "newcreatehedsec2":
-			if job["runtimeGlobalWork"] != true {
-				return "", nil, nil
-			}
-			var call *deploymentStepCall
-			switch kind {
-			case "reportmaster":
-				state, call, err = s.claimMasterReport(ctx, tx, app, id, job, task, run, now)
-			case "deploybycsb", "createclouddns", "createcloudelb":
-				state, call, err = s.claimCSBStack(ctx, tx, app, id, job, task, run, now)
-			case "createhedsec2", "newcreatehedsec2":
-				state, call, err = s.claimModelEC2(ctx, tx, app, id, job, task, run, now)
-			case "elbcreate":
-				state, call, err = s.claimELBCreate(ctx, tx, app, id, job, task, run, now)
-			default:
-				state, call, err = s.claimRuntimeConfig(ctx, tx, app, id, job, task, now)
-			}
-			if err != nil || call != nil || state != "success" {
-				return controlJobOutcome(state), call, err
-			}
-			continue
 		default:
-			// Do not dispatch a foreign provider or pass an unfinished step.
 			return "", nil, nil
 		}
 		if err != nil || state != "success" {
@@ -551,7 +402,11 @@ func (s service) advanceControlSteps(ctx context.Context, tx *sql.Tx, app string
 // saltstack is the original default label on jobs even when their current
 // step is a pure start/sleep control. The step type still gates execution.
 func controlPlugin(plugin string) bool {
-	return plugin == "" || plugin == "local" || plugin == "saltstack" || plugin == "local-runtime" || plugin == "local-environment" || plugin == "local-work-v2" || plugin == modelUpdateConfigPlugin || plugin == modelFilePlugin || plugin == modelScriptPlugin || plugin == modelSendAPIPlugin || plugin == modelResourcePlugin || plugin == catalogPlugin || plugin == masterReportPlugin || stackPlugin(plugin)
+	return plugin == "" || plugin == "local" || plugin == "saltstack" || plugin == "local-environment" || plugin == "local-work-v2" || plugin == modelUpdateConfigPlugin || plugin == modelFilePlugin || plugin == modelScriptPlugin || plugin == modelSendAPIPlugin || plugin == modelResourcePlugin || plugin == catalogPlugin || plugin == modelInstallPlugin
+}
+
+func supportsModelMinion(plugin string) bool {
+	return plugin == modelInstallPlugin
 }
 
 func controlJobOutcome(state string) string {
@@ -628,54 +483,6 @@ func (s service) mergeControlChildInputs(ctx context.Context, tx *sql.Tx, app st
 				work.publishModelInstallOutput(old, name, host)
 			}
 		}
-	}
-	if work != nil && source != nil && work.basementBinding != "" && work.basementBinding == source.basementBinding && work.actor == source.actor && work.action == source.action {
-		for name, hosts := range source.basementOutputs {
-			if basementOutputMatches(output[name], hosts) {
-				work.publishBasementHosts(old, name, hosts)
-			}
-		}
-	}
-	if work != nil && source != nil && work.ecsBinding != "" && work.ecsBinding == source.ecsBinding && work.actor == source.actor && work.action == source.action {
-		for name, digest := range source.ecsOutputs {
-			if ecsOutputMatches(*source, name, output[name]) {
-				work.removeHostOutputAliases(old, name)
-				if work.ecsOutputs == nil {
-					work.ecsOutputs = map[string]string{}
-				}
-				work.ecsOutputs[name] = digest
-				old[name] = output[name]
-			}
-		}
-	}
-	if work != nil && source != nil && work.eksBinding != "" && work.eksBinding == source.eksBinding && work.actor == source.actor && work.action == source.action {
-		if work.eksOutputs == nil {
-			work.eksOutputs = map[string]string{}
-		}
-		for name, digest := range source.eksOutputs {
-			v, ok := output[name]["value"].(string)
-			if ok && digest == xacOutputDigest(v) {
-				work.eksOutputs[name] = digest
-				old[name] = document{"key": name, "name": name, "type": "string", "value": v, "mapped": true}
-			}
-		}
-	}
-	if work != nil && source != nil && work.ecrBinding != "" && work.ecrBinding == source.ecrBinding && work.actor == source.actor && work.action == source.action {
-		for key, repo := range source.ecrOutputs {
-			if repo.matches(output[key]) {
-				work.publishECROutput(key, repo)
-			}
-		}
-	}
-	if work != nil && source != nil && work.xacBinding != "" && work.xacBinding == source.xacBinding && work.actor == source.actor && work.action == source.action {
-		verified := map[string]any{}
-		for name, digest := range source.xacOutputs {
-			value, present := output[name]["value"]
-			if present && digest != "" && output[name].string("type") == "string" && digest == xacOutputDigest(value) {
-				verified[name] = value
-			}
-		}
-		work.publishXACOutputs(old, verified)
 	}
 	return s.writeControlInputs(ctx, tx, parent, work, old)
 }

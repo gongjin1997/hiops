@@ -15,10 +15,6 @@ POST	/liveops/opsAppDeploy/api/file/upLoadAppModel	internal/legacyappmodel/archi
 POST	/liveops/opsAppDeploy/api/file/chunkUpLoadFile/{uuid}/{index}/{last}	internal/legacyappmodel/uploads.go	storeChunk	TestAppModelAttachments
 POST	/liveops/opsAppDeploy/api/file/clearModelFiles	internal/legacyappmodel/uploads.go	inspectFiles	TestAppModelAttachments
 POST	/liveops/opsAppDeploy/api/file/importAppModel/{uuid}/{index}/{last}	internal/legacyappmodel/uploads.go	storeChunk	TestAppModelArchiveRoundTrip
-DELETE	/liveops/opsAppDeploy/api/subscribe/config/delete/{id}	internal/legacyappmodel/subscriptions.go	deleteSubscriptionConfig	TestAppModelSubscriptions
-POST	/liveops/opsAppDeploy/api/subscribe/config/list	internal/legacyappmodel/subscriptions.go	subscriptionConfigList	TestAppModelSubscriptions
-POST	/liveops/opsAppDeploy/api/subscribe/config/save	internal/legacyappmodel/subscriptions.go	saveSubscriptionConfig	TestAppModelSubscriptions
-POST	/liveops/opsAppDeploy/api/subscribe/list	internal/legacyappmodel/subscriptions.go	subscriptionList	TestAppModelSubscriptions
 POST	/liveops/opsAppDeploy/api/stack/addGroup	internal/legacyappmodel/stacks.go	saveStackGroup	TestAppModelStacks
 POST	/liveops/opsAppDeploy/api/stack/addStack	internal/legacyappmodel/stacks.go	saveStack	TestAppModelStacks。TestStackConfigMutationRevocationAndAtomicityPostgres，编辑和删除配置成员会关闭原交付。
 POST	/liveops/opsAppDeploy/api/stack/delGroup	internal/legacyappmodel/stacks.go	deleteStackGroup	TestAppModelStacks
@@ -27,39 +23,15 @@ POST	/liveops/opsAppDeploy/api/stack/queryGroup	internal/legacyappmodel/stacks.g
 POST	/liveops/opsAppDeploy/api/stack/queryStack	internal/legacyappmodel/stacks.go	queryStacks	TestAppModelStacks
 POST	/liveops/opsAppDeploy/api/stack/queryStackLog	internal/legacyappmodel/stacks.go	queryStackLog	TestAppModelStacks。TestStackConfigSelectorVersionsAndNativeReceiptPostgres，原 jobId 关联节点回执、配置版本和摘要。
 POST	/liveops/opsAppDeploy/api/deploy/deleteJobs	internal/legacyappmodel/jobs.go	deleteJobs	TestAppModelJobMutations
-POST	/liveops/opsAppDeploy/api/template/delete	internal/legacyappmodel/ec2.go	deleteEC2	TestAppModelEC2Templates
-POST	/liveops/opsAppDeploy/api/template/query	internal/legacyappmodel/ec2.go	queryEC2	TestAppModelEC2Templates
-POST	/liveops/opsAppDeploy/api/template/save	internal/legacyappmodel/ec2.go	saveEC2	TestAppModelEC2Templates
-POST	/liveops/opsAppDeploy/api/template/update	internal/legacyappmodel/ec2.go	updateEC2	TestAppModelEC2Templates
-POST	/liveops/opsAppDeploy/api/ec2Task/query	internal/legacyappmodel/ec2.go	queryEC2Tasks	TestAppModelEC2Templates
 POST	/liveops/opsAppDeploy/api/appModelGroup/export	internal/legacyappmodel/group_archives.go	exportGroup	TestAppModelGroupArchiveRoundTrip
 GET	/liveops/opsAppDeploy/api/appModelGroup/dwnloadsFIleSlice/{groupId}/{begin}/{end}	internal/legacyappmodel/group_archives.go	groupArchiveRange	TestAppModelGroupArchiveRoundTrip
 POST	/liveops/opsAppDeploy/api/appModelGroup/importPackage/{uuid}/{index}/{last}	internal/legacyappmodel/group_archives.go	importGroupArchive	TestAppModelGroupArchiveRoundTrip
 POST	/liveops/opsAppDeploy/api/deploy/queryConfigs	internal/legacyappmodel/configs.go	queryDeploymentConfigs	TestAppModelConfigQueries
 POST	/liveops/opsAppDeploy/api/deploy/queryGroup	internal/legacyappmodel/configs.go	queryDeploymentConfigGroups	TestAppModelConfigQueries
 POST	/liveops/opsAppDeploy/api/stack/querAppConfig	internal/legacyappmodel/configs.go	queryStackConfigs	TestAppModelConfigQueries。TestStackConfigSelectorVersionsAndNativeReceiptPostgres，原选择器按所属应用和文件条件返回 data.list，配置正文按系统管理授予的权限读取。
-POST	/liveops/opsAppDeploy/api/tenantManagerData/delete	internal/legacyappmodel/tenant_manager.go	deleteTenantManager	TestAppModelTenantManagerLifecycle
-POST	/liveops/opsAppDeploy/api/tenantManagerData/modify	internal/legacyappmodel/tenant_manager.go	modifyTenantManager	TestAppModelTenantManagerLifecycle
-POST	/liveops/opsAppDeploy/api/tenantManagerData/query	internal/legacyappmodel/tenant_manager.go	queryTenantManager	TestAppModelTenantManagerLifecycle
-POST	/liveops/opsAppDeploy/api/tenantManagerData/save	internal/legacyappmodel/tenant_manager.go	saveTenantManager	TestAppModelTenantManagerLifecycle
-POST	/liveops/opsAppDeploy/api/iamAccount/query	internal/legacyappmodel/cloud_accounts.go	queryCloudAccounts	TestAppModelCloudAccountQuery
-POST	/liveops/opsAppDeploy/api/tenantData/queryTenatDatas	internal/legacyappmodel/tenants.go	queryTenantData	TestAppModelTenantDataLifecycle
-POST	/liveops/opsAppDeploy/api/tenantData/saveTenatDatas	internal/legacyappmodel/tenants.go	saveTenantData	TestAppModelTenantDataLifecycle
-POST	/liveops/opsAppDeploy/api/tenantData/modifyTenatDatas	internal/legacyappmodel/tenants.go	modifyTenantData	TestAppModelTenantDataLifecycle
 POST	/liveops/opsAppDeploy/api/metasource/queryMetaSrcByType	internal/legacyappmodel/browser_resource_queries.go	queryAppMetadata	TestAppModelMetadataAndOrderQueries
 POST	/liveops/opsAppDeploy/api/file/upLoadFileTo	internal/legacyappmodel/legacy_attachment_upload.go	storeLegacyAttachment	TestAppModelLegacyAttachmentUpload
-POST	/liveops/opsAppDeploy/api/resStack/queryService	internal/legacyappmodel/resource_query.go	queryResourceStack	TestAppModelResourceStackQuery, TestAppModelResourceStackDeploymentSteps, TestCSBHistoricalOrderHTTPReconcile
-GET	/liveops/opsAppDeploy/api/iac/job/template/job	internal/legacyappmodel/iac_template_job.go	queryIACTemplateJob	TestAppModelIACTemplateJob, TestAppModelIACTemplateLegacyJobRead
-POST	/liveops/opsAppDeploy/api/iac/job/exec/script	internal/legacyappmodel/iac_script.go	executeIACScript	TestAppModelIACManagedScript, TestLegacyAppDeployManagedTargetsPostgres, TestIACBuiltinSynchronousAgentPostgres, TestIACBuiltinMissingReceiptAndRevokedHandoffPostgres, TestIACBuiltinKeepsExactSaltRegistration
-POST	/liveops/opsAppDeploy/api/iac/job/execJob	internal/legacyappmodel/iac_package.go	executeLegacyIACPackage	原发布类回放、隔离 PostgreSQL 与 Go 单体独立进程。TestAppModelIACDirectPackageDeployment、TestAppModelIACPackageDeployment、TestIACDeploymentHostLeases、TestIACPackageDeadlineReleasesHostWithoutCloudOrCreator。两种来源、真实制品字节和固定脚本退出码、逐节点确认、临时主机登记与共享清理、重启及旧作业兼容。节点执行站点采用本地 Salt 协议工装。
-GET	/liveops/opsAppDeploy/api/iac/job/logs/{id}	internal/legacyappmodel/iac_job_logs.go	queryIACJobLogs	TestAppModelIACJobLogs, TestAppModelIACStoredScriptJob
-POST	/liveops/opsAppDeploy/api/subscribe/updateStatus/{id}/{status}	internal/legacyappmodel/subscriptions.go	updateSubscriptionStatus	TestAppModelOriginalSubscriptionReport, TestAppModelSubscriptionReport
-POST	/liveops/opsAppDeploy/api/iamAccount/queryRoleCommissions	internal/legacyappmodel/cloud_roles.go	queryCloudRoles	TestAppModelCloudRuntimeRoleList, TestAppModelCloudCommission, TestAppModelCloudUnsavedRolePreflight
 POST	/liveops/opsAppDeploy/api/stack/deployStack	internal/legacyappmodel/stack_deploy.go	deployStack	TestAppModelStackManagedScript, TestLegacyAppDeployManagedTargetsPostgres。TestStackConfigNativeTransportPostgres、TestStackConfigGeneratedMemberPublishesPostgres，手动或模型生成的成员通过保存的 config 操作交付已登记文件，可凭节点原租约查询历史。
-POST	/liveops/opsAppDeploy/api/iamAccount/update	internal/legacyappmodel/cloud_accounts.go	updateCloudAccount	TestAppModelManualCloudAccountLifecycle, TestAppModelCloudCommission
-POST	/liveops/opsAppDeploy/api/template/flavorTypes	internal/legacyappmodel/flavors.go	queryFlavorTypes	TestAppModelSavedFlavorCatalog, TestAppModelCloudRuntimeCatalog, TestAppModelCloudCommission
-POST	/liveops/opsAppDeploy/api/template/flavors	internal/legacyappmodel/flavors.go	queryFlavors	TestAppModelSavedFlavorCatalog, TestAppModelCloudRuntimeCatalog, TestAppModelCloudCommission
-POST	/liveops/opsAppDeploy/api/template/queryImages	internal/legacyappmodel/resource_images.go	queryResourceImages	TestAppModelResourceImageCatalog, TestAppModelCloudRuntimeCatalog, TestAppModelCloudCommission
 POST	/liveops/opsAppDeploy/api/file/downLoadOpsManFiles	internal/legacyappmodel/object_attachment.go	downloadObjectAttachment	TestAppModelObjectAttachmentDownload, TestAppModelRuntimeAttachmentRoundTrip
 POST	/liveops/opsAppDeploy/api/file/queryOpsManFiles	internal/legacyappmodel/object_attachment_list.go	queryObjectAttachments	TestAppModelObjectAttachmentListing, TestAppModelRuntimeAttachmentRoundTrip
 POST	/liveops/opsAppDeploy/api/appModelGroup/export/json	internal/legacyappmodel/group_archives.go	exportGroupJSON	TestAppModelGroupArchiveRoundTrip, TestAppModelJSONExportConfigs, TestAppModelJSONExportAttachments, TestAppModelReleaseDictionaryAndPortableGroup
@@ -72,7 +44,3 @@ POST	/liveops/opsAppDeploy/api/appModelSync/importFromS3	internal/legacyappmodel
 GET	/liveops/opsAppDeploy/api/appModelSync/kitting/{version}	internal/legacyappmodel/kitting.go	queryKitting	TestAppModelKittingCatalogAndImport, TestAppModelSFSKittingAttachment, TestAppModelOriginalKittingJSONScopesAndBytes
 PUT	/liveops/opsAppDeploy/api/appModelSync/importKitting	internal/legacyappmodel/kitting.go	importKitting	TestAppModelKittingCatalogAndImport, TestAppModelSFSKittingAttachment, TestAppModelOriginalKittingJSONScopesAndBytes
 POST	/liveops/opsAppDeploy/api/appModelGroup/stop/{id}	internal/legacyappmodel/group_execution.go	stopGroup	TestAppModelLocalGroupExecution, TestAppModelIACPackageDeployment
-POST	/liveops/opsAppDeploy/api/iamAccount/check	internal/legacyappmodel/cloud_runtime.go	checkCloudAccount	TestAppModelCloudAccountProviderCheck, TestAppModelCloudCommission
-POST	/liveops/opsAppDeploy/api/metasource/createSubService	internal/legacyappmodel/cloud_orders.go	createLegacyOrder	TestAppModelCloudServiceOrder
-POST	/liveops/opsAppDeploy/api/iamAccount/save	internal/legacyappmodel/cloud_accounts.go	saveCloudAccount	TestAppModelManualCloudAccountLifecycle, TestAppModelCloudCommission, TestAppModelOriginalCloudAccountAuthorization
-POST	/liveops/opsAppDeploy/api/iamAccount/delete	internal/legacyappmodel/cloud_accounts.go	deleteCloudAccount	TestAppModelManualCloudAccountLifecycle, TestAppModelCloudCommission, TestAppModelOriginalCloudAccountAuthorization

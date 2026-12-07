@@ -135,45 +135,18 @@ func (s service) retireRevokedModelInstall(ctx context.Context, tx *sql.Tx, app 
 	}
 	var state string
 	if !work.pendingTask.Valid {
-		if work.basementBinding == "" || terminalJob(job.string("status")) {
-			return nil
-		}
-		// Revocation can occur after model admission but before a supervisor
-		// target exists. Only close this private graph; never start a step.
-		state = "fail"
-		for _, ref := range job.objects("taskList") {
-			id := ref.string("taskId")
-			step, ok := work.basementSteps[id]
-			if !ok || step.Disabled || step.Result != "" || ref.string("taskType") != "installBasement" {
-				continue
-			}
-			task, e := readResourceJobTask(ctx, tx, app, work.jobID, id)
-			if e != nil {
-				return e
-			}
-			if _, e = finishControlStep(ctx, tx, app, id, task, "fail", "基础组件受理后原申请人的环境权限已撤销", "checkInput", now); e != nil {
-				return e
-			}
-			step.Result = "fail"
-			work.basementSteps[id] = step
-		}
-		err = s.updateRuntimeWorkInputs(ctx, tx, work, work.inputs)
-	} else {
-		id := work.pendingTask.String
-		if _, ok := work.basementSteps[id]; ok {
-			state, err = s.closeBasementPending(ctx, tx, work, id, job, now)
-		} else {
-			step, ok := work.minionSteps[id]
-			if !ok || !modelTaskMember(job, id, "installMinion") {
-				return nil
-			}
-			task, e := readResourceJobTask(ctx, tx, app, work.jobID, id)
-			if e != nil {
-				return e
-			}
-			state, err = s.observeModelInstall(ctx, tx, work, id, job, task, step, now, true)
-		}
+		return nil
 	}
+	id := work.pendingTask.String
+	step, ok := work.minionSteps[id]
+	if !ok || !modelTaskMember(job, id, "installMinion") {
+		return nil
+	}
+	task, e := readResourceJobTask(ctx, tx, app, work.jobID, id)
+	if e != nil {
+		return e
+	}
+	state, err = s.observeModelInstall(ctx, tx, work, id, job, task, step, now, true)
 	if err == nil && !terminalJob(job.string("status")) && terminalJob(state) {
 		job["status"], job["endDate"] = controlJobOutcome(state), now.Format(timeFormat)
 		_, err = updateRunFromMember(ctx, tx, app, job, now.Format(timeFormat))

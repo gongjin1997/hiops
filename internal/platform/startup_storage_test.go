@@ -73,7 +73,7 @@ DROP FUNCTION liveops_bridge_service_parameter_import();
 DROP TABLE liveops_basic_salt_targets, liveops_basic_salt_ops, liveops_salt_op_targets, liveops_salt_op_jobs;
 ALTER TABLE liveops_basic_targets DROP CONSTRAINT liveops_basic_target_transport_identity, DROP COLUMN transport,
  ALTER COLUMN node_id SET NOT NULL, ALTER COLUMN credential_hash SET NOT NULL;
-DROP TABLE liveops_salt_file_backups, liveops_salt_file_targets, liveops_salt_file_jobs, liveops_salt_file_rules, liveops_salt_minion_bindings, liveops_role_runtime, liveops_appmodel_csb_stack_receipt, liveops_service_parameter_import_work, liveops_agent_cmdb_report, liveops_appmodel_runtime_work, liveops_engineering_snapshot_key, legacy_runtime_request_info;
+DROP TABLE liveops_salt_file_backups, liveops_salt_file_targets, liveops_salt_file_jobs, liveops_salt_file_rules, liveops_salt_minion_bindings, liveops_role_runtime, liveops_service_parameter_import_work, liveops_agent_cmdb_report, liveops_appmodel_runtime_work, liveops_engineering_snapshot_key, legacy_runtime_request_info;
 DROP FUNCTION liveops_refresh_service_parameter_import_heads();
 DROP INDEX liveops_heartbeat_refresh_active, liveops_deployment_default_parameter, liveops_engineering_template_active_order, liveops_engineering_template_queued_order;
 ALTER TABLE liveops_engineering_template_work
@@ -84,7 +84,7 @@ ALTER TABLE liveops_engineering_template_work
 	}
 	// The root and environment schemas must both represent the same old release.
 	// At v72 the root-only node queue still used its original v61 layout.
-	_, err = s.DB.Exec(`DROP TABLE relay_legacy_agent_maintenance, relay_node_agent_topology, liveops_elb_resource_owner, relay_node_enrollments, relay_node_lifecycle;` + nodeLifecycleSchema + `
+	_, err = s.DB.Exec(`DROP TABLE relay_legacy_agent_maintenance, relay_node_agent_topology, relay_node_enrollments, relay_node_lifecycle;` + nodeLifecycleSchema + `
 ALTER TABLE relay_node_role_active DROP COLUMN stopped_at;
 DROP INDEX relay_node_role_lifecycle_request,relay_node_provision_installed,relay_node_provision_latest_boot;
 ALTER TABLE relay_node_agent_installs
@@ -146,7 +146,7 @@ DELETE FROM relay_schema_versions WHERE version>72`)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeProjectionScopes(restarted) })
-	for _, table := range []string{"liveops_elb_resource_owner", "relay_node_enrollments", "relay_node_agent_topology", "relay_legacy_agent_maintenance"} {
+	for _, table := range []string{"relay_node_enrollments", "relay_node_agent_topology", "relay_legacy_agent_maintenance"} {
 		var rootTable, localTable bool
 		if err := s.DB.QueryRow(`SELECT to_regclass($2::text) IS NOT NULL,
  to_regclass(format('%I.%I',$1::text,$2::text)) IS NOT NULL`, namespace, table).Scan(&rootTable, &localTable); err != nil || !rootTable || localTable {

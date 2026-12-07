@@ -102,16 +102,6 @@ func TestPublishedBrowserAssets(t *testing.T) {
 				if !bytes.Equal(response.Body.Bytes(), deliveryHomeChart(original)) || bytes.Equal(response.Body.Bytes(), original) {
 					t.Fatal(path, "late chart response")
 				}
-			case largePublishedAsset:
-				adapted++
-				if !bytes.Equal(response.Body.Bytes(), ecrScopeLabels(original)) || !bytes.Contains(response.Body.Bytes(), []byte(`key:"projectId",value:"云资源范围 ID"`)) || !bytes.Contains(response.Body.Bytes(), []byte(`key:"accountId",label:"云账号 ID 不能为空"`)) {
-					t.Fatal(path, "published ECR form must name the external cloud scope and account")
-				}
-			case "/liveops/appdeploy/p__roma__resourceInit.02ada26a.async.js":
-				adapted++
-				if !bytes.Equal(response.Body.Bytes(), resourceInitEntry(original)) || !bytes.Contains(response.Body.Bytes(), []byte("a&&a.childs?")) || bytes.Equal(response.Body.Bytes(), original) {
-					t.Fatal(path, "empty volume catalog")
-				}
 			case "/liveops/nodemanage/":
 				adapted++
 				want, err := roleControlPage(original)
@@ -183,7 +173,7 @@ func TestPublishedBrowserAssets(t *testing.T) {
 			}
 		}
 	}
-	if count != 455 || entries != 8 || adapted != 34 {
+	if count != 455 || entries != 8 || adapted != 32 {
 		t.Fatalf("%d browser resources %d entry documents %d deployment adaptations", count, entries, adapted)
 	}
 	t.Logf("%d released resources, %d entry documents, %d runtime adaptations", count, entries, adapted)

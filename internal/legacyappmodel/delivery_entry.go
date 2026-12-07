@@ -12,8 +12,7 @@ type DeliveryRuntimeScope struct {
 	IACInstallMinion              IACInstallMinionBackend
 	IACAgent                      IACAgentOperations
 	ModelFileApproval             string
-	AuthorizeMaster               func(context.Context, *sql.Tx, string, string) (bool, error)
-	AuthorizeCSBStack             func(context.Context, *sql.Tx, string, string, bool) (bool, error)
+	AuthorizeStackDeploy          func(context.Context, *sql.Tx, string, string, bool) (bool, error)
 	Provider                      *Provider
 	Action                        string
 	Environment, EnvironmentApp   string
@@ -42,8 +41,7 @@ func RunDeliveryModelWithRuntime(ctx context.Context, tx *sql.Tx, app, actor, mo
 	s := service{iacInstallMinion: scope.IACInstallMinion, provider: scope.Provider, credentialKey: scope.CredentialKey, authorizeRuntimeWrite: scope.Authorize, parameterEnvironment: scope.Environment, parameterApp: scope.EnvironmentApp, authorizeParameterDefaults: scope.AuthorizeDefaults}
 	s.authorizeProtectedParameterDefaults = scope.AuthorizeProtectedDefaults
 	s.authorizeDeploymentDictionary = scope.AuthorizeDeploymentDictionary
-	s.authorizeMasterReport = scope.AuthorizeMaster
-	s.authorizeCSBStack = scope.AuthorizeCSBStack
+	s.authorizeStackDeploy = scope.AuthorizeStackDeploy
 	s.iacAgent, s.modelFileApproval = scope.IACAgent, scope.ModelFileApproval
 	plan, err := s.submitDeploymentModel(ctx, tx, app, actor, scope.Action, model, setup, deliveryInputs(values))
 	if err != nil {
@@ -68,8 +66,7 @@ func RunDeliveryGroupWithRuntime(ctx context.Context, tx *sql.Tx, app, actor, gr
 	s := service{iacInstallMinion: scope.IACInstallMinion, provider: scope.Provider, credentialKey: scope.CredentialKey, authorizeRuntimeWrite: scope.Authorize, parameterEnvironment: scope.Environment, parameterApp: scope.EnvironmentApp, authorizeParameterDefaults: scope.AuthorizeDefaults}
 	s.authorizeProtectedParameterDefaults = scope.AuthorizeProtectedDefaults
 	s.authorizeDeploymentDictionary = scope.AuthorizeDeploymentDictionary
-	s.authorizeMasterReport = scope.AuthorizeMaster
-	s.authorizeCSBStack = scope.AuthorizeCSBStack
+	s.authorizeStackDeploy = scope.AuthorizeStackDeploy
 	s.iacAgent, s.modelFileApproval = scope.IACAgent, scope.ModelFileApproval
 	run, err := s.submitDeploymentGroup(ctx, tx, app, actor, scope.Action, group, name, 3600, deliveryInputs(values), nil)
 	if err != nil {

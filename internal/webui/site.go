@@ -8,7 +8,6 @@ import (
 	"embed"
 	"encoding/base64"
 	"fmt"
-	"html"
 	"io/fs"
 	"mime"
 	"net/http"
@@ -21,12 +20,12 @@ import (
 	"liveops/internal/businesspage"
 )
 
-//go:embed all:dist releases/*.zip entry.js login-required.js navigation.js navigation.css settings-entry.js page-environment.js resource-orders.html resource-orders.js resource-orders.css role-controls.js role-controls.css agent-maintenance.js
+//go:embed all:dist releases/*.zip entry.js login-required.js navigation.js navigation.css settings-entry.js page-environment.js role-controls.js role-controls.css agent-maintenance.js
 var files embed.FS
 
 var navigationAssets = func() map[string][]byte {
 	data := make(map[string][]byte)
-	for _, name := range []string{"navigation.js", "navigation.css", "settings-entry.js", "page-environment.js", "resource-orders.js", "resource-orders.css", "role-controls.js", "role-controls.css", "agent-maintenance.js"} {
+	for _, name := range []string{"navigation.js", "navigation.css", "settings-entry.js", "page-environment.js", "role-controls.js", "role-controls.css", "agent-maintenance.js"} {
 		src, err := files.ReadFile(name)
 		if err != nil {
 			panic(err)
@@ -132,28 +131,6 @@ func (s *publishedSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case urlPath == "/liveops/workspace" || urlPath == "/liveops/workspace/" || urlPath == "/liveops/workspace/index.html":
 		w.Header().Set("Cache-Control", "no-store")
 		http.Redirect(w, r, "/liveops/#/platform", http.StatusSeeOther)
-		return
-	case urlPath == "/liveops/resource-orders":
-		target := urlPath + "/"
-		if r.URL.RawQuery != "" {
-			target += "?" + r.URL.RawQuery
-		}
-		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
-		return
-	case urlPath == "/liveops/resource-orders/" || urlPath == "/liveops/resource-orders/index.html":
-		page, err := files.ReadFile("resource-orders.html")
-		if err != nil {
-			http.Error(w, "页面未安装", http.StatusInternalServerError)
-			return
-		}
-		if id := r.PathValue("viewEnvironment"); id != "" {
-			tag := `<head><script src="/liveops/page-environment.js" data-environment="` + html.EscapeString(id) + `"></script>`
-			page = bytes.Replace(page, []byte("<head>"), []byte(tag), 1)
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", pagePolicy(page))
-		http.ServeContent(w, r, "resource-orders.html", time.Time{}, bytes.NewReader(page))
 		return
 	case urlPath == "/liveops/login" || urlPath == "/liveops/activate" || urlPath == "/liveops/account":
 		page, err := files.ReadFile("dist/index.html")

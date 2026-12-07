@@ -12,7 +12,6 @@ import (
 	"github.com/lib/pq"
 	"liveops/internal/gaiaprovider"
 	"liveops/internal/legacyagent"
-	"liveops/internal/legacyappmodel"
 	"liveops/internal/legacycmdb"
 	"liveops/internal/legacyconfigcenter"
 	"liveops/internal/legacydelivery"
@@ -54,14 +53,6 @@ type environmentOpen struct {
 // has its own business tables, including tables in the release without an owner column.
 func (s *Server) serveLegacyEnvironment(w http.ResponseWriter, r *http.Request, installed *http.ServeMux) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	if len(r.Header.Values("Authorization")) != 0 {
-		_, pattern := installed.Handler(r)
-		if pattern == "POST "+legacyappmodel.OrderPath || pattern == "POST "+legacyappmodel.ResourceStackPrefix+"/v2.0/createService" ||
-			pattern == "POST "+legacyappmodel.CSBOrderPath {
-			s.serveSubscriptionCredential(w, r, installed)
-			return
-		}
-	}
 	if r.URL.Path == "/healthy" {
 		installed.ServeHTTP(w, r)
 		return
@@ -107,53 +98,6 @@ func (s *Server) serveLegacyEnvironment(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	scope, err := s.legacyEnvironment(r.Context(), env.ID)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	scope.ServeHTTP(w, r)
-}
-
-// Published subscription operations and native subscribed CSB orders accept a
-// service identity bound to their own operation.
-// The scoped business handler independently checks the operation and service.
-func (s *Server) serveSubscriptionCredential(w http.ResponseWriter, r *http.Request, installed *http.ServeMux) {
-	env, app, actor, ok := s.options.AppDeploy.SubscriptionPrincipal(r)
-	if !ok {
-		fail(w, 401, "订购服务凭据无效")
-		return
-	}
-	if id, explicit := requestedBusinessEnvironment(r); explicit && id != env {
-		fail(w, 403, "订购服务与页面所在环境不一致")
-		return
-	}
-	installedEnvironment := env == s.legacyProject()
-	expectedApp := env
-	if installedEnvironment {
-		expectedApp = s.legacyAppID()
-	}
-	if app != expectedApp {
-		fail(w, 403, "订购服务未绑定当前环境应用")
-		return
-	}
-	var exists bool
-	if err := s.DB.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM projects WHERE id=$1)", env).Scan(&exists); err != nil {
-		internalError(w, err)
-		return
-	}
-	if !exists {
-		fail(w, 403, "订购服务未绑定当前环境")
-		return
-	}
-	if !s.enforceBusinessPolicy(w, r, environmentView{ID: env, Role: "operator"}, actor) {
-		return
-	}
-	removePageSelector(r)
-	if installedEnvironment {
-		installed.ServeHTTP(w, r)
-		return
-	}
-	scope, err := s.legacyEnvironment(r.Context(), env)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -291,39 +235,8 @@ func (s *Server) environmentOptions(id string) Options {
 	opts.ConfigEnvironmentWorkKeys = nil
 	opts.Delivery = legacydelivery.Options{CredentialKey: s.options.Delivery.CredentialKey}
 	opts.Software = legacysoftware.Options{}
-	opts.AppDeploy = s.options.AppDeploy.SubscriptionIngressFor(id, opts.LegacyAppID)
-	opts.AppDeploy = opts.AppDeploy.WithIACPackageScope(s.options.AppDeploy, id, opts.LegacyAppID)
-	opts.AppDeploy = opts.AppDeploy.WithIACScriptScope(s.options.AppDeploy, id, opts.LegacyAppID)
-	opts.AppDeploy = opts.AppDeploy.WithTenantResourceProvider(opts.TenantResourceProviders[id]).WithCSBOrderReader(opts.CSBOrderReaders[id])
-	opts.AppDeploy = opts.AppDeploy.WithRuntimeGlobalParameterProvider(opts.RuntimeGlobalParameterProviders[id]).WithMasterReportProvider(opts.MasterReportProviders[id])
-	opts.AppDeploy = opts.AppDeploy.WithCSBStackProvider(opts.CSBStackProviders[id]).WithELBCreateProvider(opts.ELBCreateProviders[id])
-	opts.AppDeploy = opts.AppDeploy.WithXACProvider(opts.XACProviders[id])
-	opts.AppDeploy = opts.AppDeploy.WithECSProvider(opts.ECSProviders[id])
-	opts.AppDeploy = opts.AppDeploy.WithEKSProvider(opts.EKSProviders[id])
-	opts.AppDeploy = opts.AppDeploy.WithComponentProvider(opts.ComponentProviders[id])
-	opts.AppDeploy = opts.AppDeploy.WithECRProvider(opts.ECRProviders[id])
-	opts.AppDeploy = opts.AppDeploy.WithModelEC2Provider(id, opts.LegacyAppID, opts.ModelEC2Providers[id], false)
-	opts.AppDeploy = opts.AppDeploy.WithACLProvider(opts.ACLProviders[id]).WithDNSBindProvider(opts.DNSBindProviders[id]).WithGaussOpProvider(opts.GaussOpProviders[id]).WithCSBDisabled(opts.DisableCSB)
-	opts.MasterReportProviders = nil
-	opts.AppDeploy = opts.AppDeploy.WithHistoricalDNSReader(opts.HistoricalDNSReaders[id])
-	opts.AppDeploy = opts.AppDeploy.WithHistoricalGaussReader(opts.HistoricalGaussReaders[id])
-	opts.HistoricalDNSReaders = nil
-	opts.HistoricalGaussReaders = nil
-	opts.CSBStackProviders = nil
-	opts.XACProviders = nil
-	opts.ECSProviders = nil
-	opts.EKSProviders = nil
-	opts.ComponentProviders = nil
-	opts.ECRProviders = nil
-	opts.ELBCreateProviders = nil
-	opts.ModelEC2Providers = nil
-	opts.ACLProviders = nil
-	opts.DNSBindProviders = nil
-	opts.GaussOpProviders = nil
+	opts.AppDeploy = nil
 	opts.HeartbeatProviders = nil
-	opts.RuntimeGlobalParameterProviders = nil
-	opts.CSBOrderReaders = nil
-	opts.TenantResourceProviders = nil
 	return opts
 }
 

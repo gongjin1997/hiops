@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"strings"
 	"time"
 
@@ -20,25 +19,11 @@ func (s *Server) iacAgentBackend() legacyappmodel.IACAgentOperations {
 		Authorize: s.authorizeIACComponent, Files: s.options.IACFileRules, ModelFiles: s.modelFileTransport(),
 		ModelScripts: s.modelScriptTransport(), SendAPIRules: s.platformServer().options.SendAPIRules,
 		Scripts: s.options.IACScriptRules, Nodes: s.nativeIACNodes, SaltNodes: s.saltIACNodes,
-		QueueFile: s.queueIACFile, QueueSaltFile: s.queueIACSaltFile,
-		QueueScript: s.queueIACScript, QueueSaltScript: s.queueIACSaltScript, Observe: s.observeIACBuiltin,
 	}
 }
 
 func (s *Server) nativeIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string) (map[string]legacyappmodel.IACNode, error) {
 	return s.registeredIACNodes(ctx, tx, env, app, actor, names, true)
-}
-
-func (s *Server) bindIACScriptNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string) (map[string]string, error) {
-	nodes, err := s.registeredIACNodes(ctx, tx, env, app, actor, names, false)
-	if err != nil || len(nodes) != len(names) {
-		return nil, err
-	}
-	out := make(map[string]string, len(nodes))
-	for name, node := range nodes {
-		out[name] = node.Binding
-	}
-	return out, nil
 }
 
 func (s *Server) registeredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string, native bool) (map[string]legacyappmodel.IACNode, error) {
@@ -78,26 +63,6 @@ func readRegisteredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor str
 		return nil, nil
 	}
 	return matched, nil
-}
-
-func (s *Server) queueIACFile(r *http.Request, tx *sql.Tx, plan legacyappmodel.IACFileHandoff) (map[string]string, error) {
-	ctx := r.Context()
-	if err := checkOperationRisk(r, tx, plan.Actor, plan.Environment, riskSendFile, plan.App); err != nil {
-		var denied *releaseError
-		if errors.As(err, &denied) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	work := iacFileWork(plan)
-	targets, err := queueIACBasicJob(ctx, tx, plan.IACAgentBatch, work, "sendfile", "IaC 文件分发", "IaC 文件已核验并登记", plan.SHA256)
-	if err != nil {
-		return nil, err
-	}
-	if err := storeStagedIACFile(ctx, tx, plan.ID, plan.SHA256); err != nil {
-		return nil, err
-	}
-	return targets, nil
 }
 
 func iacFileWork(plan legacyappmodel.IACFileHandoff) nodeoperation.Work {
@@ -170,24 +135,8 @@ func readIACBasicTargets(ctx context.Context, tx *sql.Tx, job string, count int)
 	return targets, rows.Err()
 }
 
-// The native queue can outlive an account grant or an installed file rule.
-// The agent must have both when it claims work and when it fetches the bytes.
-func (s *Server) allowIACFileTransfer(ctx context.Context, tx *sql.Tx, a basicNodeIdentity, job string) (bool, error) {
-	var owner, registration, binding string
-	err := tx.QueryRowContext(ctx, `SELECT payload->>'createdBy',payload->>'fileRegistration',payload->>'fileBinding'
- FROM liveops_deployment_doc WHERE family='iac_job_t' AND id=$1 AND payload->>'project'=$2 AND payload->>'appid'=$3
- AND payload->>'executor'=$4 AND payload->>'status'='running'`, job, a.project, a.app, legacyappmodel.IACFileExecutor).Scan(&owner, &registration, &binding)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil || !s.options.IACFileRules.Admits(a.project, a.app, registration, binding) {
-		return false, err
-	}
-	return s.iacGrantAtHandoff(ctx, tx, a, owner)
-}
-
 func (s *Server) authorizeIACComponent(ctx context.Context, tx *sql.Tx, actor string) (bool, error) {
-	return s.authorizeIACRoute(ctx, tx, actor, legacyappmodel.IACJobPrefix+"/create")
+	return s.authorizeIACRoute(ctx, tx, actor, legacyappmodel.DeployPrefix+"/deployApp")
 }
 
 func (s *Server) authorizeIACRoute(ctx context.Context, tx *sql.Tx, actor, route string) (bool, error) {
@@ -197,4 +146,16 @@ func (s *Server) authorizeIACRoute(ctx context.Context, tx *sql.Tx, actor, route
 	}
 	err = tx.QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT 1 FROM liveops_environment_bindings WHERE env=$1 AND NOT enabled)", s.legacyProject()).Scan(&allowed)
 	return allowed, err
+}
+
+func loadModelScriptOutputs(ctx context.Context, tx *sql.Tx, job string) ([]string, error) {
+	var raw []byte
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(parameters->'modelScript'->'Outputs','[]'::jsonb) FROM liveops_basic_jobs WHERE job=$1`, job).Scan(&raw); err != nil {
+		return nil, err
+	}
+	var names []string
+	if err := json.Unmarshal(raw, &names); err != nil {
+		return nil, err
+	}
+	return names, nil
 }

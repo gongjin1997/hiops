@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,7 +18,6 @@ func TestModelInstallUsesExactOriginActionAndDedicatedTarget(t *testing.T) {
 	for _, action := range []string{
 		legacyappmodel.DeployPrefix + "/deployApp",
 		legacyappmodel.GroupPrefix + "/deploy",
-		legacyappmodel.IACJobPrefix + "/template/deploy",
 		engineeringAPI + "/start/deploy/single",
 		engineeringAPI + "/start/start/batch",
 		engineeringAPI + "/start/test/single",
@@ -33,7 +31,7 @@ func TestModelInstallUsesExactOriginActionAndDedicatedTarget(t *testing.T) {
 	for _, action := range []string{
 		"",
 		legacyappmodel.DeployPrefix + "/deployApp/",
-		legacyappmodel.IACJobPrefix + "/create",
+		"/retired/iac/job/create",
 		engineeringAPI + "/start/upgrade/batch",
 		engineeringAPI + "/start/deploy/other",
 		engineeringAPI + "/start/deploy/single/extra",
@@ -110,26 +108,7 @@ func TestModelInstallPlatformClaimDeniesUnboundJobPostgres(t *testing.T) {
 	authorize(environment, owner.ID, order.Action, true)
 	authorize(environment, operator.ID, order.Action, false)
 	authorize("foreign-app", owner.ID, order.Action, false)
-	authorize(environment, owner.ID, legacyappmodel.IACJobPrefix+"/create", false)
-
-	// The model callback works on a stored actor. The HTTP callback requires a
-	// real session even if its caller labels itself an administrator.
-	withoutSession, err := scope.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ordinary := legacyappmodel.IACInstallOrder{Project: environment, App: environment, Actor: owner.ID,
-		MasterIP: master, Deadline: order.Deadline}
-	request := httptest.NewRequest(http.MethodPost, legacyappmodel.IACJobPrefix+"/create", nil)
-	request.Header.Set("LiveOps-Role", "admin")
-	_, err = backend.Admit(request, withoutSession, ordinary, []legacyappmodel.IACInstallTarget{{
-		ID: legacyappmodel.IACInstallMinionIDPrefix + "no-session", Name: name, Address: address,
-	}})
-	_ = withoutSession.Rollback()
-	var rejected legacyappmodel.IACInstallRejection
-	if !errors.As(err, &rejected) {
-		t.Fatalf("ordinary admission without a session: %v", err)
-	}
+	authorize(environment, owner.ID, "/retired/iac/job/create", false)
 
 	for _, missing := range []string{"modelAction", "modelJob", "modelTask", "private-work", "expired"} {
 		t.Run(missing, func(t *testing.T) {

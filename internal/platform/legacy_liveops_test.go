@@ -140,8 +140,8 @@ func TestLegacyLedgerEntriesReachPlatformAuthorization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 710 {
-		t.Fatalf("expected 709 release declarations, got %d", len(rows)-1)
+	if len(rows) != 668 {
+		t.Fatalf("expected 667 release declarations, got %d", len(rows)-1)
 	}
 	mux := http.NewServeMux()
 	s := &Server{}

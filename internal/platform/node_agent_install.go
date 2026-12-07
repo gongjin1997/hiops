@@ -101,7 +101,7 @@ func (s *Server) queueNodeProvisionTx(ctx context.Context, tx *sql.Tx, project, 
 	err = tx.QueryRowContext(ctx, `SELECT id,role,action,coalesce(digest,'') FROM relay_node_agent_installs WHERE node_id=$1
  AND status IN('queued','leased')`, node).Scan(&previous, &existingRole, &existingAction, &existingDigest)
 	if err == nil {
-		if requestedID != "" || isIACInstallProvision(previous) || isBasementProvision(previous) || existingRole != "agent" || existingAction != action || existingDigest != spec.Digest {
+		if requestedID != "" || isIACInstallProvision(previous) || existingRole != "agent" || existingAction != action || existingDigest != spec.Digest {
 			return "", &releaseError{409, "节点已有待完成的安装维护"}
 		}
 		return previous, nil
@@ -318,38 +318,7 @@ func (s *Server) claimNodeProvision(w http.ResponseWriter, r *http.Request) {
 		respondReleaseError(w, err)
 		return
 	}
-	if isBasementProvision(work.ID) {
-		allowed, expired, err := s.authorizeBasementClaim(ctx, tx, agent, role, work.ID)
-		if errors.Is(err, errIACInstallClaimBusy) {
-			writeJSON(w, 200, portalInput{"work": nil})
-			return
-		}
-		if err != nil {
-			respondReleaseError(w, err)
-			return
-		}
-		if !allowed {
-			if !alreadyLeased {
-				state := "failed"
-				if expired {
-					state = "expired"
-				}
-				if role != "agent" {
-					if bind, e := decodeRoleBinding(config); e == nil {
-						err = s.recordRoleDirectoryResult(ctx, tx, agent.Project, agent.ID, work.ID, work.Action, state, work.Version, "", bind)
-					}
-				}
-				if err == nil {
-					_, err = tx.ExecContext(ctx, "UPDATE relay_node_agent_installs SET status=$2,finished_at=clock_timestamp() WHERE id=$1", work.ID, state)
-				}
-				if err != nil {
-					respondReleaseError(w, err)
-					return
-				}
-			}
-			work.ID = ""
-		}
-	} else if isIACInstallProvision(work.ID) {
+	if isIACInstallProvision(work.ID) {
 		allowed, expired, err := s.authorizeIACInstallClaim(ctx, tx, agent, work.ID)
 		if errors.Is(err, errIACInstallClaimBusy) {
 			writeJSON(w, 200, portalInput{"work": nil})

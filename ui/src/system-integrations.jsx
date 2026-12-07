@@ -68,12 +68,12 @@ function OBSRepositoryModal({ item, environment, close, saved }) {
       <Field label="协议签名版本">
         <select value={sigVer} onChange={e => setSigVer(e.target.value)}>
           <option value="v4">AWS SigV4（推荐：自建 MinIO / 现代 S3，支持局域网私有 IP HTTP）</option>
-          <option value="v2">OBS SigV2（兼容老华为云 OBS，要求 HTTPS）</option>
+          <option value="v2">兼容对象存储 SigV2（要求 HTTPS）</option>
           <option value="">跟随实例全局环境变量（LIVEOPS_OBS_SIGNATURE）</option>
         </select>
       </Field>
       <Field label="端点地址（Endpoint）">
-        <input name="host" defaultValue={item?.host || ""} placeholder={sigVer === "v4" ? "http://192.168.x.x:9000 或 https://minio.local" : "https://obs.cn-north-4.myhuaweicloud.com"} maxLength={512} required />
+        <input name="host" defaultValue={item?.host || ""} placeholder={sigVer === "v4" ? "http://192.168.x.x:9000 或 https://minio.local" : "https://object-store.example.internal"} maxLength={512} required />
       </Field>
       <Field label="区域（Region，可选）">
         <input name="region" defaultValue={item?.region || (sigVer === "v4" ? "us-east-1" : "")} placeholder="例如 us-east-1 或 cn-north-4" maxLength={64} />
@@ -190,7 +190,6 @@ export function SystemIntegrationsWorkbench() {
         <strong>运行模式与 C 类安全基线（Schema v{info.schemaVersion}）</strong>
       </div>
       <div>
-        CSB 开关：<strong>{info.csb?.disabled ? "已禁用（去 CSB 模式）" : "按需开启"}</strong> ·
         出站 SSRF 防护：<strong>{info.outboundSecurity?.strictMode ? "严格白名单模式" : "默认局域网兼容 + 阻断云元数据"}</strong>（已接入 {Array.isArray(info.outboundSecurity?.guardWired) ? info.outboundSecurity.guardWired.join(" / ") : ""}）·
         操作日志加密：<strong>{info.securityPosture?.operationLogAESGCMEnabled ? "脱敏 + AES-GCM 静态加密" : "已开启脱敏"}</strong> ·
         Salt 跨主控复制上限：<strong>{Math.round((info.securityPosture?.saltRemoteCopyMaxBytes || 0) / (1024 * 1024))} MiB</strong>
@@ -228,7 +227,7 @@ export function SystemIntegrationsWorkbench() {
       </table>
     </div>
 
-    <h2 style={{ fontSize: 16, margin: "12px 0 8px" }}>自建平替与可选第三方集成状态（Gaia / HWC / XAC / IaC / CSB 均按需可选）</h2>
+    <h2 style={{ fontSize: 16, margin: "12px 0 8px" }}>自建平替与过渡集成状态</h2>
     <div className="sys-admin-table-wrap">
       <table className="sys-admin-table">
         <thead>

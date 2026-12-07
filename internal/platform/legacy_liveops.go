@@ -142,20 +142,17 @@ func (s *Server) registerLegacyLiveOps(mux *http.ServeMux) {
 	}
 	modelSources := legacyappmodel.StorageSources{
 		StackStatus: s.stackStatusBackend(), AuthorizeStackConfigText: s.canReadStackConfigText,
-		BindIACScriptNodes: s.bindIACScriptNodes, IACAgent: s.iacAgentBackend(),
-		ConfigWorkKey: s.options.ConfigCenter.WorkKey, BindPackageNodes: s.bindIACPackageNodes,
-		Objects: s.options.Delivery.Storage, CredentialKey: s.options.Delivery.CredentialKey,
+		IACAgent:      s.iacAgentBackend(),
+		ConfigWorkKey: s.options.ConfigCenter.WorkKey,
+		Objects:       s.options.Delivery.Storage, CredentialKey: s.options.Delivery.CredentialKey,
 		KittingSFSRoot: s.options.Delivery.VersionSourceDir, KittingBucket: s.options.Delivery.VersionSourceBucket,
-		IACInstallMinion:    s.iacInstallMinionBackend(),
-		CheckManagedTargets: s.checkLegacyAppDeployTargets,
-		IngressProject:      s.legacyProject(), IngressAppID: s.legacyAppID(),
-		ResourceAgent: s.resourceAgentOperation(), AuthorizeWork: s.legacyAppDeployActorAllowed, AuthorizeRuntimeWrite: s.authorizeRuntimeGlobalWrite,
-		ParameterEnvironment: s.legacyProject(), ParameterApp: s.legacyAppID(), AuthorizeParameterDefaults: s.authorizeParameterDefaults,
+		IACInstallMinion:                    s.iacInstallMinionBackend(),
+		CheckManagedTargets:                 s.checkLegacyAppDeployTargets,
+		AuthorizeWork:                       s.legacyAppDeployActorAllowed, AuthorizeRuntimeWrite: s.authorizeRuntimeGlobalWrite,
+		ParameterEnvironment:                s.legacyProject(), ParameterApp: s.legacyAppID(), AuthorizeParameterDefaults: s.authorizeParameterDefaults,
 		AuthorizeDeploymentDictionary:       s.authorizeDeploymentDictionary,
-		AuthorizeProtectedParameterDefaults: s.authorizeProtectedParameterDefaults, AuthorizeMasterReport: s.authorizeDeploymentMasterReport, AuthorizeCSBStack: s.authorizeDeploymentAction,
-		AuthorizeHistoricalDNS:   s.authorizeHistoricalReceipt,
-		AuthorizeHistoricalGauss: s.authorizeHistoricalReceipt,
-		AuthorizeLibraryModel:    s.authorizeLibraryModel, AuthorizeLibraryRead: s.authorizeLibraryObjectRead,
+		AuthorizeProtectedParameterDefaults: s.authorizeProtectedParameterDefaults, AuthorizeStackDeploy: s.authorizeDeploymentAction,
+		AuthorizeLibraryModel: s.authorizeLibraryModel, AuthorizeLibraryRead: s.authorizeLibraryObjectRead,
 	}
 	legacyappmodel.RegisterWithStorageSources(mux, s.DB, s.legacyAccess, modelAudit, s.options.AppDeploy, modelSources)
 	legacyagent.RegisterManagedRoles(mux, s.DB, s.legacyAccess, s.queueLegacyAgentProvision, s.platformServer().options.HeartbeatProviders[s.legacyProject()], s.queueLegacyRoleProvision, s.handleLegacyRoleLifecycle, lockReleaseProject, s.queueDirectoryAgentMaintenance)

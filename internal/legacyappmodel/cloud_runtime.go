@@ -3,137 +3,78 @@ package legacyappmodel
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
-
-	"liveops/internal/legacyobject"
 )
 
-// CloudRuntime is the configured cloud IAM token gateway. Its destination
-// and operation key are deployment settings, independent of browser inputs.
-type CloudRuntime struct {
-	accountAuthorization *cloudAccountAuthorization
-	endpoint             string
-	tokenKey             string
-	catalog              CloudCatalogSettings
-	commissionProjects   map[string]struct{}
-	saltCommands         map[saltCommandKey]saltCommandRegistration
-	subscriptionReport   *url.URL
-	rolePreflight        []cloudRolePreflight
-	client               *http.Client
+const maxScriptOutputNames = 32
+
+var (
+	saltVariable      = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]*$")
+	errPackageNotSent = errors.New("部署操作未交付")
+)
+
+// CloudCatalogSettings retains only the Salt stack command runtime settings
+// needed until P3-06 moves stack commands onto the unified execution channel.
+type CloudCatalogSettings struct {
+	SaltAPIKey      string
+	SaltLoginKey    string
+	SaltMasterAppID string
+	SaltScriptRoot  string
+	SaltFileRoot    string
+	SaltCommands    string
 }
 
-func WithCloudRuntime(provider *Provider, endpoint, tokenKey string, catalog ...CloudCatalogSettings) (*Provider, error) {
+// CloudRuntime executes registered Salt stack commands against the configured
+// runtime endpoint until P3-06 replaces it.
+type CloudRuntime struct {
+	endpoint     string
+	catalog      CloudCatalogSettings
+	saltCommands map[saltCommandKey]saltCommandRegistration
+	client       *http.Client
+}
+
+func WithCloudRuntime(provider *Provider, endpoint, _ string, catalog ...CloudCatalogSettings) (*Provider, error) {
 	var settings CloudCatalogSettings
 	if len(catalog) > 0 {
 		settings = catalog[0]
 	}
-	if endpoint == "" && tokenKey == "" && settings == (CloudCatalogSettings{}) {
+	if endpoint == "" && settings == (CloudCatalogSettings{}) {
 		return provider, nil
 	}
-	for _, setting := range []string{settings.AttachmentListKey, settings.AttachmentDownloadKey, settings.AttachmentBucket, settings.AttachmentRoot, settings.SaltAPIKey, settings.SaltLoginKey, settings.SaltMasterAppID, settings.SaltScriptRoot, settings.SaltFileRoot, settings.ImageKey, settings.FlavorTypesKey, settings.FlavorsKey, settings.RoleListKey, settings.CommissionSwitchKey, settings.CommissionIssuerID, settings.HWCVPCKey, settings.HWCSubnetKey, settings.HWCECSKey, settings.HWCJobKey, settings.HWCProject, settings.HWCRegion, settings.HWCReportKey, settings.EC2CreateKey, settings.EC2JobKey, settings.EC2DetailKey, settings.OrderCreateKey, settings.OrderAccountID, settings.DefaultCloud, settings.Environment, settings.HICRegion} {
+	for _, setting := range []string{settings.SaltAPIKey, settings.SaltLoginKey, settings.SaltMasterAppID, settings.SaltScriptRoot, settings.SaltFileRoot} {
 		if len(setting) > 255 || strings.ContainsAny(setting, "\r\n\x00") {
-			return nil, errors.New("云资源提供方设置无效")
+			return nil, errors.New("Salt 执行网关配置无效")
 		}
-	}
-	if settings.AttachmentDownloadKey != "" && !filepath.IsAbs(settings.AttachmentRoot) {
-		return nil, errors.New("原制品下载需要已配置的绝对共享目录")
-	}
-	if len(settings.HWCAdminPassword) > 255 || strings.ContainsRune(settings.HWCAdminPassword, 0) {
-		return nil, errors.New("云主机初始凭据设置无效")
-	}
-	if settings.HWCECSKey != "" || settings.HWCJobKey != "" || settings.HWCAdminPassword != "" {
-		if settings.HWCECSKey == "" || settings.HWCJobKey == "" || settings.HWCAdminPassword == "" {
-			return nil, errors.New("开通服务 ECS 需要已配置的申请、查询动作和初始凭据")
-		}
-	}
-	if settings.HWCReportKey != "" && !validCloudComputeID(settings.OrderAccountID) {
-		return nil, errors.New("开通服务订购回传需要已登记的操作账号")
-	}
-	if settings.MasterSaveKey != "" || settings.MasterAPIPattern != "" {
-		if err := validateResourceMasterSettings(settings); err != nil {
-			return nil, err
-		}
-	}
-	if key := settings.MasterQueryKey; key != "" && (strings.TrimSpace(key) == "" || len(key) > 255 || strings.ContainsAny(key, "\r\n\x00")) {
-		return nil, errors.New("Master 查询操作设置无效")
-	}
-	if key := settings.TenantCMDBReportKey; key != "" && (strings.TrimSpace(key) == "" || len(key) > 255 || strings.ContainsAny(key, "\r\n\x00")) {
-		return nil, errors.New("租户资源 CMDB 上报操作设置无效")
-	}
-	if settings.EC2ReportKey != "" || settings.EC2ReportAppID != "" || settings.EC2ReportEnterprise != "" {
-		if !validCloudComputeID(settings.EC2ReportAppID) || !validCloudComputeID(settings.EC2ReportEnterprise) ||
-			strings.TrimSpace(settings.EC2ReportKey) == "" || len(settings.EC2ReportKey) > 255 || strings.ContainsAny(settings.EC2ReportKey, "\r\n\x00") {
-			return nil, errors.New("独立云主机回传需要原操作、服务应用和企业设置")
-		}
-	}
-	if settings.EC2MasterQueryKey != "" || settings.EC2MasterAppID != "" {
-		if !validCloudComputeID(settings.EC2MasterAppID) || strings.TrimSpace(settings.EC2MasterQueryKey) == "" ||
-			len(settings.EC2MasterQueryKey) > 255 || strings.ContainsAny(settings.EC2MasterQueryKey, "\r\n\x00") {
-			return nil, errors.New("独立云主机 Master 查询需要原操作键和服务应用")
-		}
-	}
-	accountAuthorization, err := readCloudAccountAuthorization(settings)
-	if err != nil {
-		return nil, err
-	}
-	var subscriptionReport *url.URL
-	if raw := settings.SubscriptionReportURL; raw != "" {
-		endpoint, err := url.Parse(raw)
-		if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil ||
-			endpoint.RawQuery != "" || endpoint.Fragment != "" || endpoint.Opaque != "" {
-			return nil, errors.New("原订购回传需要部署配置的 HTTPS 端点")
-		}
-		subscriptionReport = endpoint
-	}
-	preflight, err := parseCloudRolePreflight(settings.RolePreflight)
-	if err != nil {
-		return nil, err
 	}
 	commands, err := parseSaltCommandRegistry(settings.SaltCommands)
 	if err != nil {
 		return nil, err
 	}
-	commissionProjects := map[string]struct{}{}
-	if settings.CommissionSwitchKey != "" || settings.CommissionIssuerID != "" || settings.CommissionProjects != "" {
-		if settings.CommissionSwitchKey == "" || settings.CommissionIssuerID == "" || len(settings.CommissionProjects) > 8192 {
-			return nil, errors.New("云委托需要同时配置签发账号、操作键和允许的项目")
-		}
-		for _, project := range strings.Split(settings.CommissionProjects, ",") {
-			project = strings.TrimSpace(project)
-			if len(project) > 255 || !groupKey.MatchString(project) {
-				return nil, errors.New("云委托项目列表无效")
-			}
-			commissionProjects[project] = struct{}{}
-		}
-	}
 	target, err := url.Parse(endpoint)
 	if err != nil || target.Scheme != "https" || target.Hostname() == "" || target.User != nil ||
 		target.Opaque != "" || target.Fragment != "" || target.RawQuery != "" {
-		return nil, errors.New("云 IAM 提供方需要已配置的 HTTPS 地址")
-	}
-	withoutCloudIdentity := settings
-	withoutCloudIdentity.SaltAPIKey, withoutCloudIdentity.SaltLoginKey, withoutCloudIdentity.SaltMasterAppID = "", "", ""
-	withoutCloudIdentity.SaltScriptRoot, withoutCloudIdentity.SaltFileRoot, withoutCloudIdentity.SaltCommands = "", "", ""
-	withoutCloudIdentity.AttachmentListKey, withoutCloudIdentity.AttachmentDownloadKey = "", ""
-	withoutCloudIdentity.AttachmentBucket, withoutCloudIdentity.AttachmentRoot = "", ""
-	requiresToken := settings == (CloudCatalogSettings{}) || withoutCloudIdentity != (CloudCatalogSettings{})
-	if requiresToken && strings.TrimSpace(tokenKey) == "" || strings.ContainsAny(tokenKey, "\r\n") {
-		return nil, errors.New("云 IAM 提供方操作键无效")
+		return nil, errors.New("Salt 执行网关需要已配置的 HTTPS 地址")
 	}
 	out := Provider{}
 	if provider != nil {
 		out = *provider
 	}
 	out.cloudRuntime = &CloudRuntime{
-		accountAuthorization: accountAuthorization, endpoint: target.String(), tokenKey: tokenKey, catalog: settings, commissionProjects: commissionProjects, saltCommands: commands, subscriptionReport: subscriptionReport, rolePreflight: preflight,
+		endpoint:     target.String(),
+		catalog:      settings,
+		saltCommands: commands,
 		client: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},
@@ -141,107 +82,176 @@ func WithCloudRuntime(provider *Provider, endpoint, tokenKey string, catalog ...
 	return &out, nil
 }
 
-func (s service) checkCloudAccount(r *http.Request, in document) (reply, error) {
-	id, app := in.string("id"), appID(r)
-	enterprise := fieldAlias(in, "enterprise", "enterpriseId")
-	if enterprise == "" {
-		enterprise = r.Header.Get("enterprise")
-	}
-	project := fieldAlias(in, "project", "projectId")
-	if project == "" {
-		project = r.Header.Get("project")
-	}
-	if app == "" || id == "" && (enterprise == "" || project == "") || len(id) > 255 || len(enterprise) > 255 || len(project) > 255 {
-		return reply{}, modelError("请指定云连接账号或企业和项目")
-	}
-	ctx := r.Context()
-	rows, err := s.db.QueryContext(ctx, `
-SELECT id,payload FROM liveops_deployment_doc WHERE family=$1 AND payload->>'appId'=$2
- AND ($3='' OR id=$3) AND ($4='' OR payload->>'enterprise'=$4)
- AND ($5='' OR payload->>'project'=$5) LIMIT 2`, cloudAccountFamily, app, id, enterprise, project)
-	if err != nil {
-		return reply{}, err
-	}
-	accounts, err := readDocuments(rows, "id")
-	if err != nil {
-		return reply{}, err
-	}
-	switch len(accounts) {
-	case 0:
-		return reply{}, modelError("当前的企业和项目下没有可访问的云连接账号")
-	case 1:
-	default:
-		return reply{}, modelError("存在多个云连接账号，请指定账号标识")
-	}
-	row := accounts[0]
-	if s.provider == nil || s.provider.cloudRuntime == nil {
-		return reply{}, modelError("未配置云 IAM 令牌提供方")
-	}
-	if _, err := s.cloudTokenForAccount(ctx, app, row); err != nil {
-		return reply{}, err
-	}
-	s.record(r, "cloud.account.check", row.string("id"))
-	return reply{Code: "200", Message: "Token获取正常"}, nil
+func (c *CloudRuntime) saltRequest(ctx context.Context, app, actor string, body document, timeout time.Duration) (document, error) {
+	return c.saltOperation(ctx, app, actor, c.catalog.SaltAPIKey, body, timeout)
 }
 
-func (s service) openManualCloudCredential(app string, row document) (string, error) {
-	if row.string("credentialMode") != "manual" || row.string("useCommission") != "false" {
-		return "", modelError("历史或委托账号需要原云授权提供方处理")
-	}
-	encoded, err := base64.StdEncoding.DecodeString(row.string("sealedSecret"))
-	if err != nil || len(encoded) == 0 {
-		return "", modelError("云连接账号密钥记录无效")
-	}
-	credential, err := legacyobject.OpenCredential(s.credentialKey, cloudCredentialOwner(app, row.string("id")), encoded)
-	if err != nil {
-		return "", modelError("无法解密已登记的云连接账号密钥")
-	}
-	return credential, nil
-}
+type runtimeOperationRejected string
 
-func (c *CloudRuntime) requestToken(ctx context.Context, account document, credential string) (string, error) {
-	project := account.string("project")
-	body, err := json.Marshal(document{"data": document{
-		"type": "JWT-Token",
-		"attributes": document{"method": "CREATE", "enterprise": account.string("enterprise"),
-			"project": project, "account": account.string("account"), "secret": credential},
-	}})
+func (e runtimeOperationRejected) Error() string { return string(e) }
+
+func (c *CloudRuntime) saltOperation(ctx context.Context, app, actor, operation string, body any, timeout time.Duration) (document, error) {
+	payload, err := json.Marshal(body)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return "", modelError("云 IAM 令牌请求无效")
+		return nil, modelError("执行网关请求格式无效")
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("appid", project)
-	req.Header.Set("appKey", c.tokenKey)
-	req.Header.Set("userid", "createService")
-	res, err := c.client.Do(req)
+	req.Header.Set("appid", app)
+	if actor != "" {
+		req.Header.Set("userid", actor)
+	}
+	req.Header.Set("appkey", operation)
+	client := *c.client
+	client.Timeout = timeout
+	res, err := client.Do(req)
 	if err != nil {
-		return "", modelError("云 IAM 令牌提供方不可用")
+		return nil, modelError("执行网关未确认请求，请查询实际执行状态")
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return "", modelError("云 IAM 提供方未接受当前账号凭据")
-	}
-	payload, err := io.ReadAll(io.LimitReader(res.Body, (128<<10)+1))
-	if err != nil || len(payload) > 128<<10 {
-		return "", modelError("云 IAM 令牌响应格式无效")
-	}
-	answer, err := decodeDocument(payload)
-	if err != nil || answer == nil {
-		return "", modelError("云 IAM 令牌响应格式无效")
-	}
-	if code := answer.string("code"); code != "" {
-		if code != "200" {
-			return "", modelError("云 IAM 提供方未接受当前账号凭据")
+		switch res.StatusCode {
+		case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusUnprocessableEntity:
+			return nil, runtimeOperationRejected("执行网关拒绝请求")
+		default:
+			return nil, modelError("执行网关拒绝请求")
 		}
-		answer = objectField(answer, "data")
 	}
-	token := strings.TrimSpace(answer.string("access_token"))
-	if token == "" || len(token) > 32<<10 || strings.ContainsAny(token, "\r\n\x00") {
-		return "", modelError("云 IAM 提供方未返回有效令牌")
+	raw, err := io.ReadAll(io.LimitReader(res.Body, (2<<20)+1))
+	if err != nil || len(raw) > 2<<20 {
+		return nil, modelError("执行网关响应无效")
 	}
-	return token, nil
+	out, err := decodeDocument(raw)
+	if err != nil || out == nil {
+		return nil, modelError("执行网关响应无效")
+	}
+	if code := out.string("code"); code != "" {
+		if code != "200" {
+			switch code {
+			case "201", "400", "401", "403", "422":
+				return nil, runtimeOperationRejected("执行网关未接受请求")
+			default:
+				return nil, modelError("执行网关未接受请求")
+			}
+		}
+		out = objectField(out, "data")
+	}
+	if out == nil {
+		return nil, modelError("执行网关未返回执行数据")
+	}
+	return out, nil
+}
+
+func (c *CloudRuntime) submitSaltPackage(ctx context.Context, hostname, filename, target string) (string, error) {
+	data, err := c.saltMasterOperation(ctx, "saltstack", document{"client": "local_async", "fun": "cp.get_file", "type": "saltstack",
+		"tgt": []string{hostname}, "arg": []string{"salt://file/" + filename, target}})
+	if err != nil {
+		return "", err
+	}
+	return saltAcceptedJob(data, hostname)
+}
+
+func saltConfirmedPackageResult(value any, target, filename string) bool {
+	text, ok := value.(string)
+	return ok && (text == target || text == path.Join(target, filepath.Base(filename)))
+}
+
+func validCloudComputeID(id string) bool {
+	return len(id) <= 255 && groupKey.MatchString(id)
+}
+
+func resourceNetworkID(parts ...string) string {
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(sum[:])
+}
+
+func objectField(in document, key string) document {
+	v, _ := in[key].(map[string]any)
+	return v
+}
+
+func fieldAlias(doc document, first, second string) string {
+	if value := doc.string(first); value != "" {
+		return value
+	}
+	return doc.string(second)
+}
+
+func removeInstallLoginFields(data document, removed map[string]bool, keys ...string) bool {
+	changed := false
+	for _, key := range keys {
+		value, exists := data[key]
+		if !exists {
+			continue
+		}
+		if expression, ok := value.(string); ok && removed != nil {
+			for _, match := range parameter.FindAllStringSubmatch(expression, -1) {
+				removed[match[1]] = true
+			}
+		}
+		delete(data, key)
+		changed = true
+	}
+	return changed
+}
+
+func readIACHosts(raw any) ([]string, error) {
+	hosts, ok := raw.([]any)
+	if !ok || len(hosts) == 0 || len(hosts) > 100 {
+		return nil, modelError("执行主机须为有效列表")
+	}
+	seen := make(map[string]bool, len(hosts))
+	out := make([]string, 0, len(hosts))
+	for _, item := range hosts {
+		host, ok := item.(string)
+		if !ok || !validCloudComputeID(host) || seen[host] {
+			return nil, modelError("主机名称无效或重复")
+		}
+		seen[host] = true
+		out = append(out, host)
+	}
+	return out, nil
+}
+
+func validIACDirectSource(raw string) bool {
+	if len(raw) == 0 || len(raw) > 4096 || strings.TrimSpace(raw) != raw || strings.ContainsAny(raw, "\r\n\\#") {
+		return false
+	}
+	u, err := url.ParseRequestURI(raw)
+	if err != nil || u.User != nil || u.Opaque != "" || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return false
+	}
+	return u.Path != "" && u.Path != "/"
+}
+
+func validIACScriptOutputNames(names []string) bool {
+	if len(names) > maxScriptOutputNames {
+		return false
+	}
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		if len(name) > 128 || !saltVariable.MatchString(name) || seen[name] {
+			return false
+		}
+		seen[name] = true
+	}
+	return true
+}
+
+func iacScriptDigest(content string) string {
+	v := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(v[:])
+}
+
+func iacScriptRegistrationOutputs(names []string) string {
+	ordered := slices.Clone(names)
+	slices.Sort(ordered)
+	return resourceNetworkID(ordered...)
+}
+
+func deploymentDriver(job document) string {
+	return job.string("pluginType")
 }

@@ -77,9 +77,6 @@ func (s service) importTemplateJSON(r *http.Request, raw []byte, version, storag
 	if expectedType != "" && modelType != expectedType {
 		return reply{}, modelError("JSON 文件不是所请求的模板类型")
 	}
-	if err := s.checkModelXACTemplates(r.Context(), app, r.Header.Get("userid"), model); err != nil {
-		return reply{}, err
-	}
 	configs := map[string]document{}
 	if err := collectJSONBundleConfig(model, configs); err != nil {
 		return reply{}, err
@@ -212,35 +209,23 @@ func collectJSONBundleConfig(item document, configs map[string]document) error {
 
 // StorageSources contains deployment object storage and its optional read-only
 // directory of release versions.
-// PackageNodeBinder resolves the exact enrolled node identities and current
-// deployment grant in the environment transaction. The opaque node binding
-// changes if a node is re-enrolled under the same name or address.
-type PackageNodeBinder func(context.Context, *sql.Tx, string, string, map[string]string) (map[string]string, error)
-
 type StorageSources struct {
 	IACAgent                            IACAgentOperations
 	AuthorizeStackConfigText            func(*http.Request, *sql.Tx) (bool, error)
 	StackStatus                         StackStatusBackend
 	IACInstallMinion                    IACInstallMinionBackend
-	BindPackageNodes                    PackageNodeBinder
-	BindIACScriptNodes                  IACScriptNodeBinder
 	ConfigWorkKey                       string
 	Objects                             legacyobject.ObjectStore
 	CredentialKey                       string
 	KittingSFSRoot                      string
 	KittingBucket                       string
 	CheckManagedTargets                 func(*http.Request, []string) (bool, error)
-	IngressProject, IngressAppID        string
-	ResourceAgent                       ResourceAgentOperation
 	AuthorizeWork                       func(context.Context, string) (bool, error)
 	ParameterEnvironment, ParameterApp  string
 	AuthorizeParameterDefaults          func(context.Context, *sql.Tx, string) (bool, error)
 	AuthorizeDeploymentDictionary       func(context.Context, *sql.Tx, string) (bool, error)
 	AuthorizeProtectedParameterDefaults func(context.Context, *sql.Tx, string) (bool, error)
-	AuthorizeMasterReport               func(context.Context, *sql.Tx, string, string) (bool, error)
-	AuthorizeHistoricalDNS              func(*http.Request, *sql.Tx) (bool, error)
-	AuthorizeHistoricalGauss            func(*http.Request, *sql.Tx) (bool, error)
-	AuthorizeCSBStack                   func(context.Context, *sql.Tx, string, string, bool) (bool, error)
+	AuthorizeStackDeploy                func(context.Context, *sql.Tx, string, string, bool) (bool, error)
 	AuthorizeRuntimeWrite               func(context.Context, *sql.Tx, string, string) (bool, error)
 	AuthorizeLibraryModel               func(*http.Request, *sql.Tx, bool) (bool, error)
 	AuthorizeLibraryRead                func(*http.Request, *sql.Tx) (bool, error)
@@ -255,18 +240,14 @@ func RegisterWithStorage(m *http.ServeMux, db *sql.DB, access func(http.Handler)
 }
 
 func RegisterWithStorageSources(m *http.ServeMux, db *sql.DB, access func(http.Handler) http.Handler, audit func(*http.Request, string, string), provider *Provider, sources StorageSources) {
-	s := service{db: db, audit: audit, provider: provider, store: sources.Objects, credentialKey: sources.CredentialKey, configWorkKey: sources.ConfigWorkKey, kittingSFSRoot: sources.KittingSFSRoot, kittingBucket: sources.KittingBucket, checkManagedTargets: sources.CheckManagedTargets, bindPackageNodes: sources.BindPackageNodes, ingressProject: sources.IngressProject, ingressAppID: sources.IngressAppID, resourceAgent: sources.ResourceAgent, authorizeWork: sources.AuthorizeWork, authorizeRuntimeWrite: sources.AuthorizeRuntimeWrite, parameterEnvironment: sources.ParameterEnvironment, parameterApp: sources.ParameterApp, authorizeParameterDefaults: sources.AuthorizeParameterDefaults, authorizeLibraryModel: sources.AuthorizeLibraryModel, authorizeLibraryRead: sources.AuthorizeLibraryRead}
+	s := service{db: db, audit: audit, provider: provider, store: sources.Objects, credentialKey: sources.CredentialKey, configWorkKey: sources.ConfigWorkKey, kittingSFSRoot: sources.KittingSFSRoot, kittingBucket: sources.KittingBucket, checkManagedTargets: sources.CheckManagedTargets, authorizeWork: sources.AuthorizeWork, authorizeRuntimeWrite: sources.AuthorizeRuntimeWrite, parameterEnvironment: sources.ParameterEnvironment, parameterApp: sources.ParameterApp, authorizeParameterDefaults: sources.AuthorizeParameterDefaults, authorizeLibraryModel: sources.AuthorizeLibraryModel, authorizeLibraryRead: sources.AuthorizeLibraryRead}
 	s.iacInstallMinion = sources.IACInstallMinion
 	s.authorizeProtectedParameterDefaults = sources.AuthorizeProtectedParameterDefaults
 	s.authorizeDeploymentDictionary = sources.AuthorizeDeploymentDictionary
-	s.authorizeMasterReport = sources.AuthorizeMasterReport
-	s.authorizeCSBStack = sources.AuthorizeCSBStack
+	s.authorizeStackDeploy = sources.AuthorizeStackDeploy
 	s.iacAgent = sources.IACAgent
 	s.stackStatus = sources.StackStatus
 	s.authorizeStackConfigText = sources.AuthorizeStackConfigText
-	s.bindIACScriptNodes = sources.BindIACScriptNodes
-	s.authorizeHistoricalDNS = sources.AuthorizeHistoricalDNS
-	s.authorizeHistoricalGauss = sources.AuthorizeHistoricalGauss
 	s.register(m, access)
 }
 

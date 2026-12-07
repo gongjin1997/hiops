@@ -2,11 +2,8 @@ package platform
 
 import (
 	"net/http"
-	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"liveops/internal/legacyappmodel"
 	"liveops/internal/legacydelivery"
@@ -15,6 +12,11 @@ import (
 func TestProtectedDeploymentDefaultsByEnvironmentAndWorker(t *testing.T) {
 	const private = "synthetic-protected-default-fixture-value"
 	s, h := projectionServer(t, Options{Delivery: legacydelivery.Options{CredentialKey: strings.Repeat("5d", 32)}})
+	if _, err := s.DB.Exec(`INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES
+ ('ops_configlabel_t','lbl-default','{"confId":"lbl-default","labelName":"lbl-default","appId":"main","attribute":"fixture"}'::jsonb),
+ ('ops_configparams_t','param-default','{"paramsId":"param-default","confId":"lbl-default","key":"derived","name":"Derived","type":"string","value":"old","createdBy":"fixture","lastUpdatedBy":"fixture","version":1}'::jsonb)`); err != nil {
+		t.Fatal(err)
+	}
 	admin := loginProjectionUser(t, h, "admin")
 	actor := grantProjectionUser(t, h, admin, "main", "protected-default-operator", "operator")
 	operator := loginProjectionUser(t, h, actor.Username)
@@ -31,14 +33,14 @@ func TestProtectedDeploymentDefaultsByEnvironmentAndWorker(t *testing.T) {
 		row["appid"] = "main"
 		reply(admin, "PUT", legacydelivery.GlobalParameterPath, row, "200")
 	}
-	model := func(name, input, output string) any {
+	model := func(name, input string) any {
 		return reply(admin, "POST", legacyappmodel.Prefix+"/save", portalInput{"amName": name, "amVersion": "1", "amType": "app", "share": "N", "defaultFlageId": "global", "steps": []portalInput{
-			{"stepName": "配置", "stepType": "syncIacConfigs", "configs": []portalInput{{"key": output, "inputParam": input, "encrypt": true}}},
+			{"stepName": "配置", "stepType": "updateConfig", "configs": []portalInput{{"pid": "param-default", "name": "Derived", "key": "derived", "type": "string", "value": "${" + input + "}"}}},
 			{"stepName": "结束", "stepType": "startStep", "fixture": "${" + input + "}"},
 		}}, "200")["data"]
 	}
-	protected := model("protected default", "secret_default", "derived.secret")
-	plain := model("public default", "public_default", "derived.public")
+	protected := model("protected default", "secret_default")
+	plain := model("public default", "public_default")
 	deploy := func(model any, name, code string, explicit bool) any {
 		body := portalInput{"amId": model, "jobName": name, "regions": "default", "timeOut": "300", "protectedDefaults": true}
 		if explicit {
@@ -89,70 +91,5 @@ func TestProtectedDeploymentDefaultsByEnvironmentAndWorker(t *testing.T) {
 	if err := s.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM liveops_deployment_doc WHERE strpos(payload::text,$1)>0)
  OR EXISTS(SELECT 1 FROM liveops_appmodel_runtime_work WHERE strpos(encode(sealed_inputs,'escape'),$1)>0)`, private).Scan(&leaked); err != nil || leaked {
 		t.Fatal("protected default escaped its encrypted snapshot", err)
-	}
-}
-
-func TestProtectedRuntimeDefaultRechecksAdmissionAfterTLS(t *testing.T) {
-	const private = "synthetic-runtime-protected-default-value"
-	var reads atomic.Int32
-	entered, release := make(chan struct{}), make(chan struct{})
-	manager := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("appKey") != "read-defaults" || r.Header.Get("appid") != "target" {
-			t.Error("unexpected Runtime operation")
-			w.WriteHeader(http.StatusForbidden)
-			return
-		}
-		if reads.Add(1) == 1 {
-			close(entered)
-			<-release
-		}
-		_, _ = w.Write([]byte(`{"data":[{"appid":"target","key":"secret.default","value":"` + private + `","encrypt":true},
- {"appid":"target","key":"public.default","value":"fixture-public","encrypt":false}]}`))
-	}))
-	defer manager.Close()
-	provider, err := legacyappmodel.NewRuntimeGlobalParameterProvider("main", legacyappmodel.RuntimeGlobalParameterConfig{
-		Endpoint: manager.URL, LocalApp: "main", TargetApp: "target", ProviderApp: "caller", SetKey: "write-defaults", QueryKey: "read-defaults",
-	}, manager.Client().Transport)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, h := projectionServer(t, Options{RuntimeGlobalParameterProviders: map[string]*legacyappmodel.RuntimeGlobalParameterProvider{"main": provider},
-		Delivery: legacydelivery.Options{CredentialKey: strings.Repeat("3d", 32)}})
-	admin := loginProjectionUser(t, h, "admin")
-	actor := grantProjectionUser(t, h, admin, "main", "protected-runtime-owner", "admin")
-	operator := loginProjectionUser(t, h, actor.Username)
-	model := func(name, key string) any {
-		out := startupStorageJSON(t, h, "POST", legacyappmodel.Prefix+"/save", portalInput{"amName": name, "amVersion": "1", "amType": "app", "share": "N", "defaultFlageId": "global", "steps": []portalInput{
-			{"stepName": "开始", "stepType": "startStep", "fixture": "${" + key + "}"},
-		}}, admin)
-		if out["code"] != "200" {
-			t.Fatal("could not configure the fixture template")
-		}
-		return out["data"]
-	}
-	protected := model("runtime protected", "secret_default")
-	plain := model("runtime plain", "public_default")
-	submit := func(model any, name string) map[string]any {
-		return startupStorageJSON(t, h, "POST", legacyappmodel.DeployPrefix+"/deployApp", portalInput{"amId": model, "jobName": name, "regions": "default", "timeOut": "300"}, operator)
-	}
-	result := make(chan map[string]any, 1)
-	go func() { result <- submit(protected, "demote while reading TLS") }()
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		close(release)
-		t.Fatal("Runtime default request was not attempted")
-	}
-	identityRequest(t, h, "PUT", testNativeAPI+"/system/environments/main/members/"+actor.ID, portalInput{"role": "operator"}, admin, 200, nil)
-	close(release)
-	if out := <-result; out["code"] != "201" || out["jobId"] != nil || strings.Contains(portalText(out, "message"), private) || strings.Contains(portalText(out, "msg"), private) {
-		t.Fatalf("Runtime TLS response bypassed the latest administrator authorization (code %v, has job %t)", out["code"], out["jobId"] != nil)
-	}
-	if out := submit(plain, "unrelated protected Runtime row"); out["code"] != "200" || reads.Load() != 2 {
-		t.Fatal("unrelated protected Runtime row prevented an ordinary deployment")
-	}
-	var leaked bool
-	if err := s.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM liveops_deployment_doc WHERE strpos(payload::text,$1)>0)", private).Scan(&leaked); err != nil || leaked {
-		t.Fatal("Runtime default reached the public document", err)
 	}
 }

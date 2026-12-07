@@ -322,7 +322,6 @@ END $$;
 
 	s, h := projectionServer(t, Options{
 		LegacyAppID: app,
-		DisableCSB:  true,
 		Delivery: legacydelivery.Options{
 			Storage: legacyobject.ObjectStore{
 				Endpoint:         minioSrv.URL,
@@ -480,31 +479,19 @@ END $$;
 		t.Fatalf("expected risky JDBC connectionUrl to fail, got status=%q", stRisk)
 	}
 
-	// 6. When LIVEOPS_DISABLE_CSB is enabled, CSB-dependent steps are rejected immediately at admission while sqlTool works.
-	var saveCSB portalInput
+	// 6. Retired step types are rejected immediately on save while sqlTool remains active.
+	var saveRetired portalInput
 	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/appModelVersion/save", portalInput{
-		"amName":    "csb-retired",
+		"amName":    "retired-step-check",
 		"amVersion": "1.0.0",
 		"amType":    "app",
 		"steps": []portalInput{{
-			"stepName":    "old-csb-gauss",
-			"stepType":    "gaussOp",
-			"resourceTag": "db-1",
-			"dbUser":      "root",
-			"dbPass":      "secret",
-			"sqlFile":     "init.sql",
+			"stepName": "old-step",
+			"stepType": "retiredCloudAction",
 		}},
-	}, admin, 200, &saveCSB)
-	if saveCSB["code"] != "200" {
-		t.Fatalf("save csb-retired model failed: %+v", saveCSB)
-	}
-	csbModelID, _ := saveCSB["data"].(map[string]any)["amId"].(string)
-	var csbDep portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/deploy/deployApp", portalInput{
-		"jobName": "csb-run-disabled", "amId": csbModelID, "regions": "global", "timeOut": "120", "inputParams": []portalInput{},
-	}, admin, 200, &csbDep)
-	if csbDep["code"] != "201" || !strings.Contains(fmt.Sprint(csbDep["msg"]), "CSB") {
-		t.Fatalf("expected immediate CSB disabled rejection (code=201), got: %+v", csbDep)
+	}, admin, 200, &saveRetired)
+	if saveRetired["code"] != "201" || !strings.Contains(fmt.Sprint(saveRetired["msg"]), "已停用的步骤类型") {
+		t.Fatalf("expected retired step rejection (code=201), got: %+v", saveRetired)
 	}
 
 	mu.Lock()

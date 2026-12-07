@@ -1,11 +1,9 @@
 package legacyappmodel
 
 import (
-	"encoding/json"
+	"context"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -19,43 +17,6 @@ func appDeployFixture(t *testing.T, mux http.Handler) func(string, string, strin
 			t.Fatalf("%s: got %v, %v, want %s", path, out, err, code)
 		}
 		return out
-	}
-}
-
-func TestAppModelSubscriptions(t *testing.T) {
-	db := modelDB(t)
-	m := http.NewServeMux()
-	Register(m, db, func(h http.Handler) http.Handler { return h }, nil)
-	call := appDeployFixture(t, m)
-	const path = SubscribePrefix + "/config"
-	input := `{"service":"stack","serviceName":"组件","projectId":"test","subscribeType":1,"params":[{"key":"host","alia":"address","require":true}],"appId":"spoofed"}`
-	call("POST", path+"/save", "owner", input, "200")
-	call("POST", path+"/save", "owner", input, "201")
-	call("POST", path+"/save", "owner", strings.Replace(input, `"subscribeType":1`, `"subscribeType":7`, 1), "201")
-	result := call("POST", path+"/list", "owner", `{"service":"stack","pageNum":1,"pageSize":1}`, "200")
-	config := result.objects("data")[0]
-	if result["total"] != float64(1) || config.string("createBy") != "trusted-account" {
-		t.Fatal(result)
-	}
-	id := config.string("id")
-	update := strings.Replace(input, `{"service":`, fmt.Sprintf(`{"id":%q,"service":`, id), 1)
-	update = strings.Replace(update, "组件", "新组件", 1)
-	call("POST", path+"/save", "foreign", update, "201")
-	call("POST", path+"/save", "owner", update, "200")
-	call("DELETE", path+"/delete/"+id, "foreign", "", "201")
-	call("DELETE", path+"/delete/"+id, "owner", "", "200")
-	result = call("POST", path+"/list", "owner", "{}", "200")
-	if result["total"] != float64(0) {
-		t.Fatal(result)
-	}
-	if _, err := db.Exec(`INSERT INTO liveops_deployment_doc(family,id,payload) VALUES
-('dp_subcribe_data','mine','{"appId":"owner","service":"stack","status":"running","attributes":{"security_code":"masked","private_attrs":{"key":"masked"},"details":"message"}}'),
-('dp_subcribe_data','theirs','{"appId":"foreign","service":"stack","status":"running"}')`); err != nil {
-		t.Fatal(err)
-	}
-	result = call("POST", SubscribePrefix+"/list", "owner", `{"status":"running"}`, "200")
-	if result["total"] != float64(1) || fmt.Sprint(result["data"]) != "[map[attributes:map[details:message] id:mine service:stack status:running]]" {
-		t.Fatal(result)
 	}
 }
 
@@ -128,153 +89,6 @@ func TestAppModelJobMutations(t *testing.T) {
 	}
 	if err := db.QueryRow(`SELECT count(*) FROM liveops_deployment_doc`).Scan(&count); err != nil || count != 2 {
 		t.Fatal(count, err)
-	}
-}
-
-func TestAppModelSubscriptionReport(t *testing.T) {
-	db := modelDB(t)
-	var calls atomic.Int32
-	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/sub/orders/order-a/result" ||
-			r.Header.Get("Authorization") != "Bearer fixture-secret" ||
-			r.Header.Get("Idempotency-Key") != "subscription-result-mine-1" ||
-			r.Header.Get("appid") != "owner" {
-			t.Errorf("incorrect callback metadata")
-			w.WriteHeader(400)
-			return
-		}
-		var payload document
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-			t.Error(err)
-		}
-		attrs := payload.objects("data")[0]["attributes"].(map[string]any)
-		if attrs["status"] != float64(1) || attrs["security_code"] != nil || attrs["private_attrs"] != nil {
-			t.Error(attrs)
-		}
-		if calls.Add(1) == 1 {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	defer remote.Close()
-	p, err := NewProvider(remote.URL+"/sub/orders", "", "fixture-secret", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := http.NewServeMux()
-	RegisterWithProvider(m, db, func(h http.Handler) http.Handler { return h }, nil, p)
-	call := appDeployFixture(t, m)
-	if _, err := db.Exec(`INSERT INTO liveops_deployment_doc(family,id,payload) VALUES
-('dp_subcribe_data','mine','{"appId":"owner","type":"subscription","status":"running","attributes":{"subscription_id":"order-a","security_code":"input-secret","private_attrs":{"key":"private"}}}')`); err != nil {
-		t.Fatal(err)
-	}
-	const action = SubscribePrefix + "/updateStatus/mine/"
-	call("POST", action+"7", "owner", "", "201")
-	call("POST", action+"1", "foreign", "", "201")
-	call("POST", action+"1", "owner", "", "201")
-	call("POST", action+"2", "owner", "", "201")
-	call("POST", action+"1", "owner", "", "200")
-	call("POST", action+"1", "owner", "", "200")
-	if calls.Load() != 2 {
-		t.Fatal(calls.Load())
-	}
-	result := call("POST", SubscribePrefix+"/list", "owner", `{"status":"success"}`, "200")
-	if result["total"] != float64(1) {
-		t.Fatal(result)
-	}
-}
-
-func TestAppModelSubscriptionIntake(t *testing.T) {
-	db := modelDB(t)
-	var calls atomic.Int32
-	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var payload document
-		if r.URL.Path != "/execution" || r.Header.Get("appid") != "owner" || r.Header.Get("Authorization") != "Bearer fixture-secret" ||
-			!strings.HasPrefix(r.Header.Get("Idempotency-Key"), "subscription-") {
-			t.Error("incorrect dispatch request metadata")
-		}
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-			t.Error(err)
-		}
-		if payload.string("action") != "subscribe" || payload.string("subSubscribeId") != "sub-a" ||
-			payload.objects("inputParams")[0].string("value") != "given" {
-			t.Error(payload)
-		}
-		if calls.Add(1) == 1 {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
-		_, _ = w.Write([]byte(`{"code":"200","data":{"jobId":"upstream-job"}}`))
-	}))
-	defer remote.Close()
-	p, err := NewProvider("", remote.URL+"/execution", "fixture-secret", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := http.NewServeMux()
-	RegisterWithProvider(m, db, func(h http.Handler) http.Handler { return h }, nil, p)
-	call := appDeployFixture(t, m)
-	const subscribePath = "/liveops/opsAppDeploy/public-service/subcribe"
-	template := call("POST", Prefix+"/save", "owner", `{"amName":"订购基础","amVersion":"1","amType":"app","share":"N","steps":[{"stepType":"startStep","stepName":"启动"}]}`, "200").string("data")
-	call("POST", SubscribePrefix+"/config/save", "owner", fmt.Sprintf(`{"service":"public-service","serviceName":"示例订购","projectId":"provisioning","amId":%q,"params":[{"key":"host","alia":"address","require":true}]}`, template), "200")
-
-	request := `{"data":[{"type":"subscribe","attributes":{"subscription_id":"order-a","sub_subscription_id":"sub-a","service_project_id":"owner","project_id":"consumer","enterprise_id":"valid","private_attrs":{"address":"given","credentials":"omit"}}}]}`
-	call("POST", subscribePath, "other", request, "201")
-	call("POST", subscribePath, "owner", strings.Replace(request, `"address":"given",`, "", 1), "201")
-	call("POST", subscribePath, "owner", request, "201")
-	pending := call("POST", SubscribePrefix+"/list", "owner", `{"status":"dispatching"}`, "200")
-	if pending["total"] != float64(1) {
-		t.Fatal(pending)
-	}
-	call("POST", subscribePath, "owner", request, "200")
-	call("POST", subscribePath, "owner", request, "200")
-	call("POST", subscribePath, "owner", strings.Replace(request, "sub-a", "sub-b", 1), "201")
-	call("POST", subscribePath, "owner", strings.Replace(request, "given", "different", 1), "201")
-	if calls.Load() != 2 {
-		t.Fatal(calls.Load())
-	}
-	status := call("POST", SubscribePrefix+"/list", "owner", `{"status":"running"}`, "200")
-	if status["total"] != float64(1) || status.objects("data")[0].string("jobId") != "upstream-job" ||
-		strings.Contains(fmt.Sprint(status), "given") || strings.Contains(fmt.Sprint(status), "omit") {
-		t.Fatal(status)
-	}
-}
-
-func TestAppModelEC2Templates(t *testing.T) {
-	db := modelDB(t)
-	m := http.NewServeMux()
-	Register(m, db, func(h http.Handler) http.Handler { return h }, nil)
-	call := appDeployFixture(t, m)
-	input := `{"templateName":"测试资源","enterprise":"enterprise","appid":"cloud-app","projectId":"project","account":"connector","extendParam":{"period_type":"month","period_num":3},"createdAppid":"spoofed","createdBy":"spoofed"}`
-	call("POST", EC2Prefix+"/save", "owner", strings.Replace(input, `"period_num":3`, `"period_num":10`, 1), "201")
-	out := call("POST", EC2Prefix+"/save", "owner", input, "200")
-	entry := document(out["data"].(map[string]any))
-	if entry.string("createdAppid") != "owner" || entry.string("createdBy") != "trusted-account" {
-		t.Fatal(entry)
-	}
-	id := entry.string("id")
-	out = call("POST", EC2Prefix+"/query", "owner", `{"templateName":"资源","appid":"cloud-app","pageNum":1,"pageSize":15}`, "200")
-	if out["total"] != float64(1) {
-		t.Fatal(out)
-	}
-	edit := strings.Replace(input, `{"templateName":"测试资源"`, fmt.Sprintf(`{"id":%q,"templateName":"变更模板"`, id), 1)
-	call("POST", EC2Prefix+"/update", "foreign", edit, "201")
-	call("POST", EC2Prefix+"/update", "owner", edit, "200")
-	deleteBody := fmt.Sprintf(`{"id":%q}`, id)
-	call("POST", EC2Prefix+"/delete", "foreign", deleteBody, "201")
-	out = call("POST", EC2Prefix+"/delete", "owner", deleteBody, "200")
-	if document(out["data"].(map[string]any)).string("templateName") != "变更模板" {
-		t.Fatal(out)
-	}
-	if _, err := db.Exec(`INSERT INTO liveops_deployment_doc(family,id,payload) VALUES
-('dp_ec2task','mine','{"appid":"owner","taskName":"操作","status":"start","ec2List":[{"host_name":"sample","ip_address":"192.0.2.22"}]}'),
-('dp_ec2task','foreign','{"appid":"foreign","taskName":"操作","status":"start","ec2List":[{"host_name":"sample","ip_address":"192.0.2.22"}]}')`); err != nil {
-		t.Fatal(err)
-	}
-	out = call("POST", EC2TaskPrefix+"/query", "owner", `{"status":"start","taskName":"操作","keyword":"192.0.2.22,missing","pageNum":1,"pageSize":1}`, "200")
-	if out["total"] != float64(1) || out.objects("data")[0].string("id") != "mine" {
-		t.Fatal(out)
 	}
 }
 
@@ -359,4 +173,37 @@ WHERE family=$1 AND id='new-group'`, modelGroupJobFamily).Scan(&state, &member);
 			t.Fatal("wrong group outcome or application scope", id, state, err)
 		}
 	}
+}
+
+type runtimeStepFixture struct {
+	t       *testing.T
+	s       service
+	call    func(string, string, string, string, string) document
+	allowed atomic.Bool
+}
+
+func (f *runtimeStepFixture) tick() error {
+	ctx := f.t.Context()
+	if _, err := f.s.db.ExecContext(ctx, `UPDATE liveops_deployment_doc SET payload=payload-'controlCheckedAt' WHERE payload ? 'controlCheckedAt'`); err != nil {
+		return err
+	}
+	return f.s.reconcileLocalControls(ctx, "owner", func(context.Context, string) (bool, error) { return true, nil })
+}
+
+func (f *runtimeStepFixture) state(id string) string {
+	f.t.Helper()
+	var v string
+	if err := f.s.db.QueryRow("SELECT payload->>'status' FROM liveops_deployment_doc WHERE id=$1", id).Scan(&v); err != nil {
+		f.t.Fatal(err)
+	}
+	return v
+}
+
+func (f *runtimeStepFixture) task(job, name string) string {
+	f.t.Helper()
+	var id string
+	if err := f.s.db.QueryRow("SELECT id FROM liveops_deployment_doc WHERE family=$1 AND payload->>'jobId'=$2 AND payload->>'taskName'=$3", taskFamily, job, name).Scan(&id); err != nil {
+		f.t.Fatal(err)
+	}
+	return id
 }

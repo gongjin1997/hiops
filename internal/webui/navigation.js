@@ -5,7 +5,6 @@
   const settings = "/liveops/systemcfg/";
   const appDeploy = "/liveops/appdeploy/";
   const deliverPage = "/liveops/deployDelivers/";
-  const orderPage = "/liveops/resource-orders/";
   const header = document.getElementById("hic_Header");
   if (!header || header.dataset.liveopsNav === "ready") return;
   header.dataset.liveopsNav = "ready";
@@ -218,7 +217,6 @@
       const modulePath = module.pathname.replace(/\/index\.html$/, "/").replace(/\/?$/, "/");
       if (active && modulePath === appDeploy) {
         const scope = new URLSearchParams({viewEnvironment: active.id});
-        entries.push({name:"CSB 资源订购", path:orderPage + "?" + scope, parents:[]});
         entries.push({name:"组件与模型版本", path:settings + "?" + scope + "#/systemcfg/componentTemplates", parents:[]});
       }
       if (active && modulePath === deliverPage) {
@@ -321,10 +319,8 @@
       showDirectory({groups,status:""});
       for (const group of groups) services.panel.append(link(group.name,group.path));
       const currentModulePath = location.pathname.replace(/\/index\.html$/, "/");
-      if ([appDeploy, orderPage].includes(currentModulePath)) {
+      if (currentModulePath === appDeploy) {
         const allEntries = groups.flatMap(group => group.entries);
-        const orderLink = allEntries.find(item => item.path.startsWith(orderPage + "?"));
-        if (orderLink) services.panel.append(link(orderLink.name, orderLink.path));
         const compLink = allEntries.find(item => item.path.includes("#/systemcfg/componentTemplates"));
         if (compLink) services.panel.append(link(compLink.name, compLink.path));
       }

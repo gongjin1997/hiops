@@ -1,24 +1,22 @@
 package legacyappmodel
 
 import (
-	"context"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
-	"net/http"
 	"slices"
+	"strconv"
 	"strings"
-	"time"
+	"unicode/utf8"
 
 	"liveops/internal/nodeoperation"
 )
 
-const NativeIACScriptExecutor = "native-iac-script"
+const scriptOutputMarker = "@liveops-output:"
 
-// IACScriptRule authorizes the digest of a locally installed operation.
-// The node must independently register the same file, identity and outputs.
+// IACScriptRule authorizes the digest of a registered script operation.
+// The node independently registers the same file, identity and outputs.
 type IACScriptRule struct {
 	Environment string   `json:"environment"`
 	App         string   `json:"appId"`
@@ -56,7 +54,7 @@ func ParseIACScriptRegistry(raw string) (IACScriptRegistry, error) {
 	if raw == "" {
 		return rules, nil
 	}
-	bad := errors.New("IaC 脚本登记的环境、应用、账号、类型、摘要或输出变量无效")
+	bad := errors.New("脚本登记的环境、应用、账号、类型、摘要或输出变量无效")
 	if len(raw) > 1<<20 {
 		return nil, bad
 	}
@@ -81,171 +79,65 @@ func ParseIACScriptRegistry(raw string) (IACScriptRegistry, error) {
 	return rules, nil
 }
 
-type IACScriptHandoff struct {
-	IACAgentBatch
-	Rule IACScriptRule
-	// Content is used for this environment's script-risk policy. It is never put in an agent payload or job record.
-	Content string
-}
-
 type IACScriptRejection string
 
 func (e IACScriptRejection) Error() string { return string(e) }
 
-// Explicit Go requests always use the native queue. A legacy Salt request
-// keeps its exact installed Salt binding, even when that site later fails.
-func (s service) useNativeIACScript(r *http.Request, in document) bool {
-	if in.string("agent") == "go" {
-		return true
+// CompileIACScriptOutputs appends the deterministic output capture epilogue to
+// a shell script when output variable names are requested.
+func CompileIACScriptOutputs(approved, subID string, names []string) string {
+	if len(names) == 0 {
+		return approved
 	}
-	if in.string("agent") != "saltstack" || len(s.iacAgent.Scripts) == 0 {
-		return false
+	ordered := slices.Clone(names)
+	slices.Sort(ordered)
+	ordered = slices.Compact(ordered)
+	var script strings.Builder
+	script.WriteString(approved)
+	script.WriteString("\n\ncase $? in 0) ;; *) exit ;; esac\n(\nset --")
+	for _, name := range ordered {
+		script.WriteString(` "${` + name + `?output is unset}"`)
 	}
-	env, app, user := r.PathValue("project"), appID(r), in.string("execUser")
-	content, ok := in["script"].(string)
-	if !ok {
-		return false
+	marker := scriptOutputMarker + subID
+	script.WriteString("\nexport LC_ALL=C\ncommand printf '\\n%s\\n' '" + marker + " begin' || exit $?\n")
+	for _, name := range ordered {
+		script.WriteString("command printf '%s %s\\n%s\\n' '" + name + "' \"${#1}\" \"$1\" || exit $?\nshift\n")
 	}
-	if _, ok := s.iacAgent.Scripts[nativeIACScriptKey(env, app, user, iacScriptDigest(content))]; !ok {
-		return false
-	}
-	if cloud := s.provider.iacScriptCloud(env, app); cloud != nil {
-		if _, err := cloud.registeredSaltCommand(r, user, content); err == nil {
-			return false
-		}
-	}
-	return true
+	script.WriteString("command printf '%s\\n' '" + marker + " end'\n)\n")
+	return script.String()
 }
 
-func (s service) createNativeIACScript(r *http.Request, in document, key iacScriptRetry) (reply, error) {
-	ctx := r.Context()
-	env, app, actor := r.PathValue("project"), appID(r), r.Header.Get("userid")
-	user := in.string("execUser")
-	content, ok := in["script"].(string)
-	if !ok || len(content) > 128<<10 || strings.TrimSpace(content) == "" || strings.ContainsRune(content, 0) {
-		return reply{}, modelError("IaC 脚本内容无效")
+// ParseIACScriptOutputs extracts framed output variables from script stdout.
+func ParseIACScriptOutputs(stdout, subID string, names []string) (string, map[string]string) {
+	marker := scriptOutputMarker + subID
+	begin := marker + " begin\n"
+	log, frame, found := strings.Cut(stdout, "\n"+begin)
+	if strings.HasPrefix(stdout, begin) {
+		log, frame, found = "", stdout[len(begin):], true
 	}
-	hosts, err := readIACHosts(in["hosts"])
-	if err != nil {
-		return reply{}, err
+	if !found {
+		return stdout, nil
 	}
-	timeout, err := readIACComponentTimeout(in)
-	if err != nil {
-		return reply{}, err
-	}
-	digest := iacScriptDigest(content)
-	rule, ok := s.iacAgent.Scripts[nativeIACScriptKey(env, app, user, digest)]
-	if !ok || s.iacAgent.Nodes == nil || s.iacAgent.QueueScript == nil {
-		return reply{}, modelError("当前环境未登记该原生脚本摘要或执行账号")
-	}
-	bindings, err := bindIACScriptOutputs(in["outputs"], hosts, rule.Outputs)
-	if err != nil {
-		return reply{}, err
-	}
-	tx, err := s.lockWrites(ctx)
-	if err != nil {
-		return reply{}, err
-	}
-	defer tx.Rollback()
-	if result, found, err := s.replayNativeScript(ctx, tx, r, key); found || err != nil {
-		return result, err
-	}
-	useSalt := false
-	nodes, err := s.iacAgent.Nodes(ctx, tx, env, app, actor, hosts)
-	if err == nil && len(nodes) != len(hosts) && in.string("agent") == "saltstack" && s.iacAgent.SaltNodes != nil && s.iacAgent.QueueSaltScript != nil {
-		nodes, err = s.iacAgent.SaltNodes(ctx, tx, env, app, actor, hosts)
-		if err == nil && len(nodes) == len(hosts) {
-			useSalt = true
+	ordered := slices.Clone(names)
+	slices.Sort(ordered)
+	ordered = slices.Compact(ordered)
+	values := make(map[string]string, len(ordered))
+	for _, name := range ordered {
+		header, rest, terminated := strings.Cut(frame, "\n")
+		lengthText, matched := strings.CutPrefix(header, name+" ")
+		length, err := strconv.Atoi(lengthText)
+		if !terminated || !matched || err != nil || length < 0 || length >= len(rest) ||
+			strconv.Itoa(length) != lengthText || rest[length] != '\n' {
+			return log, nil
 		}
-	}
-	if err != nil {
-		return reply{}, err
-	}
-	if len(nodes) != len(hosts) {
-		return reply{}, modelError("节点、最近心跳或环境部署授权无效")
-	}
-	id := key.id
-	if id == "" {
-		id = uuid()
-	}
-	plan := IACAgentBatch{ID: id, Environment: env, App: app, Actor: actor, Hosts: hosts, Nodes: nodes, Timeout: timeout}
-	queueFn := s.iacAgent.QueueScript
-	if useSalt {
-		queueFn = s.iacAgent.QueueSaltScript
-	}
-	targets, err := queueFn(r, tx, IACScriptHandoff{IACAgentBatch: plan, Rule: rule, Content: content})
-	var refusal IACScriptRejection
-	if errors.As(err, &refusal) {
-		return reply{}, modelError(refusal)
-	}
-	if err != nil {
-		return reply{}, err
-	}
-	if len(targets) != len(hosts) {
-		return reply{}, modelError("脚本队列未登记全部节点")
-	}
-	now := time.Now().Format(timeFormat)
-	job := document{"id": id, "appid": app, "project": env, "createdBy": actor, "type": "script", "agent": in.string("agent"), "executor": NativeIACScriptExecutor,
-		"execUser": user, "scriptType": rule.Type, "scriptSHA256": digest, "scriptBinding": rule.fingerprint(), "status": "running", "timeout": timeout, "createdDate": now, "lastUpdatedDate": now, "outputs": document{},
-		"jobStatus": document{"totalNum": len(hosts), "initNum": len(hosts), "runningNum": 0, "successNum": 0, "failNum": 0}}
-	if key.id != "" {
-		job["scriptRequestScope"], job["scriptRequestHash"] = key.scope, key.fingerprint
-	}
-	if err = saveDocument(ctx, tx, iacJobFamily, id, job); err != nil {
-		return reply{}, err
-	}
-	for _, host := range hosts {
-		target := targets[host]
-		if target == "" {
-			return reply{}, modelError("节点脚本队列未建立")
+		value := rest[:length]
+		if !utf8.ValidString(value) || strings.ContainsRune(value, 0) {
+			return log, nil
 		}
-		sub := document{"id": target, "appid": app, "project": env, "parentJobId": id, "type": "script", "host": host, "jid": target, "scriptJid": target, "status": "queued", "phase": "script", "createdDate": now}
-		if len(bindings[host]) > 0 {
-			sub[iacScriptOutputBindings] = bindings[host]
-		}
-		setIACLog(sub, "queued", "固定脚本已登记，等待本机校验并领取")
-		if err = saveDocument(ctx, tx, iacSubJobFamily, target, sub); err != nil {
-			return reply{}, err
-		}
+		values[name], frame = value, rest[length+1:]
 	}
-	if err = tx.Commit(); err != nil {
-		return reply{}, err
+	if strings.TrimSuffix(frame, "\n") != marker+" end" {
+		return log, nil
 	}
-	s.record(r, "iac.job.create", id)
-	return reply{Code: "200", Data: document{"jobId": id}}, nil
-}
-
-// IACScriptOutputNames exposes the exact variables (never the consumer's
-// aliases) for one native assignment. Callers already locked its basic job.
-func IACScriptOutputNames(ctx context.Context, tx *sql.Tx, env, app, job, target, host string) ([]string, error) {
-	var raw []byte
-	err := tx.QueryRowContext(ctx, "SELECT coalesce(payload->'scriptOutputBindings','{}'::jsonb) FROM liveops_deployment_doc WHERE family=$1 AND id=$2 AND payload->>'parentJobId'=$3 AND payload->>'project'=$4 AND payload->>'appid'=$5 AND payload->>'host'=$6 AND payload->>'jid'=$2", iacSubJobFamily, target, job, env, app, host).Scan(&raw)
-	if err != nil {
-		return nil, err
-	}
-	values, err := decodeDocument(raw)
-	if err != nil {
-		return nil, err
-	}
-	return nativeIACScriptNames(values)
-}
-
-func nativeIACScriptNames(aliases document) ([]string, error) {
-	seen := map[string]bool{}
-	var names []string
-	for _, item := range aliases {
-		name, ok := item.(string)
-		if !ok {
-			return nil, modelError("节点脚本输出登记无效")
-		}
-		if !seen[name] {
-			names = append(names, name)
-			seen[name] = true
-		}
-	}
-	slices.Sort(names)
-	if !nodeoperation.ValidIACScriptNames(names) {
-		return nil, modelError("节点脚本输出登记无效")
-	}
-	return names, nil
+	return log, values
 }

@@ -151,6 +151,11 @@ func (s service) queryVersionedModels(r *http.Request, in document) (reply, erro
 	if end > total {
 		end = total
 	}
+	for _, d := range filtered[start:end] {
+		for _, v := range d.objects("versions") {
+			annotateRetiredSteps(v.objects("steps"))
+		}
+	}
 	return reply{Code: "200", Total: &total, Data: filtered[start:end]}, nil
 }
 
@@ -432,6 +437,9 @@ func (s service) queryAppModelVersion(r *http.Request, in document) (reply, erro
 		return reply{}, err
 	}
 	versions := parent.objects("versions")
+	for _, v := range versions {
+		annotateRetiredSteps(v.objects("steps"))
+	}
 	if amVersion != "" {
 		for _, v := range versions {
 			if v.string("amVersion") == amVersion {
@@ -498,6 +506,11 @@ func (s service) queryVersionedGroups(r *http.Request, in document) (reply, erro
 	end := start + pageSize
 	if end > total {
 		end = total
+	}
+	for _, d := range filtered[start:end] {
+		for _, v := range d.objects("versions") {
+			annotateRetiredSteps(v.objects("steps"))
+		}
 	}
 	return reply{Code: "200", Total: &total, Data: filtered[start:end]}, nil
 }

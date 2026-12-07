@@ -3,11 +3,8 @@ package legacyappmodel
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"net/http"
 	"net/netip"
 	"regexp"
-	"strings"
 	"time"
 )
 
@@ -15,6 +12,8 @@ const (
 	IACInstallMinionExecutor = "native-install-minion"
 	IACInstallMinionIDPrefix = "iac-minion-"
 	iacInstallMinionExecutor = IACInstallMinionExecutor
+	iacJobFamily             = "iac_job_t"
+	iacSubJobFamily          = "iac_sub_job_t"
 )
 
 var installMinionHostName = regexp.MustCompile(`^[A-Za-z0-9_.\-\x{4e00}-\x{9fa5}]+$`)
@@ -35,11 +34,9 @@ type IACInstallBinding struct {
 }
 
 type IACInstallMinionBackend struct {
-	Basement       ModelBasementBackend
 	ExpireModel    func(context.Context, *sql.Tx, IACInstallOrder, IACInstallTarget) error
 	AuthorizeModel func(context.Context, *sql.Tx, string, string, string, string) (bool, error)
 	AdmitModel     func(context.Context, *sql.Tx, IACInstallOrder, []IACInstallTarget) (IACInstallBinding, error)
-	Admit          func(*http.Request, *sql.Tx, IACInstallOrder, []IACInstallTarget) (IACInstallBinding, error)
 	Observe        func(context.Context, *sql.Tx, IACInstallOrder, IACInstallTarget) (string, error)
 }
 
@@ -47,50 +44,6 @@ type IACInstallMinionBackend struct {
 type IACInstallRejection string
 
 func (e IACInstallRejection) Error() string { return string(e) }
-
-func (s service) createIACInstallMinion(r *http.Request, in document, app, actor string) (reply, error) {
-	project := r.PathValue("project")
-	if project == "" || project != s.ingressProject || app != s.ingressAppID {
-		return reply{}, modelError("当前环境应用无权创建节点安装")
-	}
-	if s.iacInstallMinion.Admit == nil || s.iacInstallMinion.Observe == nil {
-		return reply{}, modelError("当前环境未配置受管节点安装")
-	}
-	order, targets, timeout, err := readIACInstallMinion(in)
-	if err != nil {
-		return reply{}, err
-	}
-	order.Project, order.App, order.Actor = project, app, actor
-
-	ctx := r.Context()
-	tx, err := s.lockWrites(ctx)
-	if err != nil {
-		return reply{}, err
-	}
-	defer tx.Rollback()
-	var created time.Time
-	if err := tx.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&created); err != nil {
-		return reply{}, err
-	}
-	order.Deadline = created.Add(time.Duration(timeout) * time.Second)
-	binding, err := s.iacInstallMinion.Admit(r, tx, order, targets)
-	var rejected IACInstallRejection
-	if errors.As(err, &rejected) {
-		return reply{}, modelError(rejected)
-	}
-	if err != nil {
-		return reply{}, err
-	}
-	id, now := uuid(), created.Local().Format(timeFormat)
-	if err := saveIACInstallJobs(ctx, tx, id, now, timeout, order, targets, binding); err != nil {
-		return reply{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return reply{}, err
-	}
-	s.record(r, "iac.job.create", id)
-	return reply{Code: "200", Data: document{"jobId": id}}, nil
-}
 
 func saveIACInstallJobs(ctx context.Context, tx *sql.Tx, id, now string, timeout int, order IACInstallOrder, targets []IACInstallTarget, binding IACInstallBinding) error {
 	app, project, actor := order.App, order.Project, order.Actor
@@ -116,115 +69,19 @@ func saveIACInstallJobs(ctx context.Context, tx *sql.Tx, id, now string, timeout
 	return nil
 }
 
-func readIACInstallMinion(in document) (IACInstallOrder, []IACInstallTarget, int, error) {
-	agent, user := in.string("agent"), in.string("execUser")
-	if agent != "saltstack" && agent != "go" || !saltVariable.MatchString(user) || len(user) > 64 {
-		return IACInstallOrder{}, nil, 0, modelError("节点安装组件的 Agent 或执行用户无效")
-	}
-	master := in.string("masterIp")
-	if !validInstallMinionIP(master) {
-		return IACInstallOrder{}, nil, 0, modelError("masterIp 格式无效")
-	}
-	timeout, err := readIACComponentTimeout(in)
-	if err != nil {
-		return IACInstallOrder{}, nil, 0, err
-	}
-	items, ok := in["hosts"].([]any)
-	if !ok || len(items) == 0 || len(items) > 100 {
-		return IACInstallOrder{}, nil, 0, modelError("节点安装需要有效目标主机列表")
-	}
-	targets := make([]IACInstallTarget, 0, len(items))
-	names, addresses := make(map[string]bool, len(items)), make(map[string]bool, len(items))
-	for _, item := range items {
-		host, ok := item.(map[string]any)
-		name, nameOK := host["name"].(string)
-		address, addressOK := host["ip"].(string)
-		if !ok || !nameOK || !addressOK || len(name) > 253 || !installMinionHostName.MatchString(name) ||
-			!validInstallMinionIP(address) || names[name] || addresses[address] {
-			return IACInstallOrder{}, nil, 0, modelError("目标主机名称或地址无效或重复")
-		}
-		// The legacy pwd field is deliberately excluded from the native task.
-		targets = append(targets, IACInstallTarget{ID: IACInstallMinionIDPrefix + uuid(), Name: name, Address: address})
-		names[name], addresses[address] = true, true
-	}
-	return IACInstallOrder{Agent: agent, MasterIP: master}, targets, timeout, nil
-}
-
 func validInstallMinionIP(value string) bool {
 	ip, err := netip.ParseAddr(value)
 	return err == nil && ip.Is4() && ip.As4()[0] != 0 && !ip.IsMulticast() && value != "255.255.255.255"
 }
 
-func (s service) refreshIACInstallMinion(ctx context.Context, project, app, id string) error {
-	if project == "" || app == "" || s.iacInstallMinion.Observe == nil || strings.HasPrefix(id, modelInstallJobPrefix) {
-		return nil
+func setIACLog(sub document, kind, text string) {
+	now := time.Now().Format(timeFormat)
+	logs, ok := sub["logs"].([]document)
+	if !ok {
+		logs = sub.objects("logs")
 	}
-	var active bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_deployment_doc p
- WHERE p.family=$1 AND p.id=$2 AND p.payload->>'project'=$3 AND p.payload->>'appid'=$4 AND p.payload->>'executor'=$5
- AND EXISTS(SELECT 1 FROM liveops_deployment_doc c WHERE c.family=$6 AND c.payload->>'parentJobId'=p.id
- AND c.payload->>'project'=$3 AND c.payload->>'appid'=$4 AND c.payload->>'status'='running'))`,
-		iacJobFamily, id, project, app, iacInstallMinionExecutor, iacSubJobFamily).Scan(&active)
-	if err != nil || !active {
-		return err
-	}
-	tx, err := s.lockWrites(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var raw []byte
-	err = tx.QueryRowContext(ctx, `SELECT payload FROM liveops_deployment_doc WHERE family=$1 AND id=$2
- AND payload->>'project'=$3 AND payload->>'appid'=$4 AND payload->>'executor'=$5`,
-		iacJobFamily, id, project, app, iacInstallMinionExecutor).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	job, err := decodeDocument(raw)
-	if err != nil {
-		return err
-	}
-	deadline, err := time.Parse(time.RFC3339Nano, job.string("deadline"))
-	if err != nil {
-		return modelError("节点安装任务截止时间记录无效")
-	}
-	order := IACInstallOrder{Project: project, App: app, Actor: job.string("createdBy"), MasterIP: job.string("masterIp"),
-		MasterBinding: job.string("masterBinding"), Deadline: deadline}
-	rows, err := tx.QueryContext(ctx, `SELECT id,payload FROM liveops_deployment_doc WHERE family=$1
- AND payload->>'parentJobId'=$2 AND payload->>'project'=$3 AND payload->>'appid'=$4
- AND payload->>'status'='running' ORDER BY seq`, iacSubJobFamily, id, project, app)
-	if err != nil {
-		return err
-	}
-	subs, err := readDocuments(rows, "id")
-	if err != nil {
-		return err
-	}
-	changed := false
-	for _, sub := range subs {
-		target := IACInstallTarget{ID: sub.string("id"), Name: sub.string("host"), Address: sub.string("hostIp"), AssetID: sub.string("assetId")}
-		step, err := s.iacInstallMinion.Observe(ctx, tx, order, target)
-		if err != nil {
-			return err
-		}
-		if step == sub.string("step") {
-			continue
-		}
-		if err := recordIACInstallObservation(sub, step); err != nil {
-			return err
-		}
-		if err := saveDocument(ctx, tx, iacSubJobFamily, target.ID, sub); err != nil {
-			return err
-		}
-		changed = true
-	}
-	if changed {
-		return aggregateIACJob(ctx, tx, app, id)
-	}
-	return nil
+	sub["logs"] = append(logs, document{"logType": kind, "logText": text, "createDate": now})
+	sub["lastUpdatedDate"] = now
 }
 
 func recordIACInstallObservation(sub document, step string) error {
@@ -233,7 +90,7 @@ func recordIACInstallObservation(sub document, step string) error {
 	case "check_minion":
 		setIACLog(sub, "calling", "节点监督器已领取固定安装任务")
 	case "minion_ok":
-		setIACLog(sub, "pingE4x", "已收到安装与启动回执，等待新进程心跳")
+		setIACLog(sub, "minionReady", "已收到安装与启动回执，等待新进程心跳")
 	case "minion_reported":
 		sub["status"] = "success"
 		setIACLog(sub, "saveMinionOk", "已验证安装、启动和心跳，本应用主机状态已上报")
@@ -250,4 +107,65 @@ func recordIACInstallObservation(sub document, step string) error {
 		return modelError("无法识别节点安装确认状态")
 	}
 	return nil
+}
+
+func updateIACJobAggregate(ctx context.Context, tx *sql.Tx, app, id string) error {
+	var raw []byte
+	err := tx.QueryRowContext(ctx, "SELECT payload FROM liveops_deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appid'=$3",
+		iacJobFamily, id, app).Scan(&raw)
+	if err != nil {
+		return err
+	}
+	job, err := decodeDocument(raw)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx,
+		"SELECT id,payload FROM liveops_deployment_doc WHERE family=$1 AND payload->>'parentJobId'=$2 AND payload->>'appid'=$3 ORDER BY seq",
+		iacSubJobFamily, id, app)
+	if err != nil {
+		return err
+	}
+	members, err := readDocuments(rows, "id")
+	if err != nil {
+		return err
+	}
+	state, counts, outputs := "running", map[string]int{}, document{}
+	for _, sub := range members {
+		status := sub.string("status")
+		counts[status]++
+		if output := objectField(sub, "outputs"); status == "success" && output != nil {
+			for name, value := range output {
+				outputs[name] = value
+			}
+		}
+	}
+	switch {
+	case counts["fail"] > 0:
+		state = "fail"
+	case counts["timeout"] > 0:
+		state = "timeout"
+	case counts["unconfirmed"] > 0:
+		state = "unconfirmed"
+	case len(members) > 0 && counts["success"] == len(members):
+		state = "success"
+	case counts["stop"] > 0 && counts["stop"]+counts["success"] == len(members):
+		state = "stop"
+	}
+	if job.string("executor") == iacInstallMinionExecutor {
+		if counts["queued"]+counts["running"] > 0 {
+			state = "running"
+		} else if counts["unconfirmed"] > 0 {
+			state = "unconfirmed"
+		}
+	}
+	job["status"], job["outputs"], job["lastUpdatedDate"] = state, outputs, time.Now().Format(timeFormat)
+	job["jobStatus"] = document{
+		"totalNum":   len(members),
+		"initNum":    counts["queued"],
+		"runningNum": counts["running"],
+		"successNum": counts["success"],
+		"failNum":    counts["fail"],
+	}
+	return saveDocument(ctx, tx, iacJobFamily, id, job)
 }

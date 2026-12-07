@@ -18,9 +18,6 @@ type esImportFields struct {
 }
 
 var esImportSchemas = map[string]esImportFields{
-	resourceOrderFamily:  {"id", "account accountName projectId projectName serviceName stackName template version macNum macAliasName hwcloud hwProjectId hwVpcId hwSubNetId region availabilityZone imageRef volumeSize flavorRef deployAppId deployConfId cidrVpc cidrSubNet gatewayIp hwProjectIdByOp regionByOp netWorkIdByOp execLogs macList", "description auth execShell subScription tasks"},
-	resourceTaskFamily:   {"taskId", "opsId taskName taskType orderBy timeOut execBody macList execResult", "tableHeader"},
-	ec2TaskFamily:        {"id", "templateId ec2List taskName report modeType masterId masterIp taskId opsId pip subscribeId subSubscribeId enterprise appid userId projectId account bizType region availabilityZone securityArea flavor imageId number alias flavorType securityAreaName imageName regionName azName accountName projectName enterpriseName createdAppid createdBy lastUpdatedBy createdDate lastUpdatedDate templateName", "logText log description extendParam imageVolumes volumes"},
 	modelJobFamily:       {"jobId", "jobName groupId opsId parentId regions envName version amId amName amType amVersion timeOut environmentId subscribeId subSubscribeId pluginType", "hostAll inputParams taskList logText"},
 	"dp_appmodel_task_t": {"taskId", "jobId opsId taskName taskType execBody timeOut autoGoNext apigSign", "execUser hostInfos"},
 	taskLogFamily:        {"logId", "taskId taskType", "jid hostName hostIp filePath execResult"},
@@ -63,39 +60,6 @@ func projectESImportDocument(key esImportKey, src document) (document, error) {
 		}
 	}
 	dst[rules.id] = key.id
-	if key.family == resourceTaskFamily && src.string("taskType") == "createEC2" {
-		if id := csbAcceptedOrder(src["execResult"]); id != "" {
-			dst["csbOrderReceipt"] = id
-		}
-	}
-	if key.family == resourceTaskFamily && src.string("taskType") == csbReportKind && dst.string("status") == "success" {
-		// Legacy V1 marked a step successful before separately persisting
-		// the sealed request and HTTP wrapper. A successful step alone can
-		// also be the legitimate no-subscription branch.
-		body, receipt := csbObject(src["execBody"]), csbObject(src["execResult"])
-		wrapped, ok := receipt["data"].(string)
-		if len(body) == 1 && body.string("pasStr") != "" && len(receipt) == 1 && ok {
-			if httpReply := csbObject(wrapped); httpReply.string("code") == "200" {
-				dst[historicalReportHTTPStatus] = "200"
-			}
-		}
-	}
-	if key.family == taskFamily && dst.string("taskType") == historicalDNSTaskType && dst.string("status") == "running" {
-		// CreateIacDnsService stores the accepted provider ID in this field.
-		// The rest of the original task body remains discarded.
-		body, _ := decodeESImportObject([]byte(src.string("execBody")))
-		if id := body.string("deployId"); validHistoricalEC2ID(id) {
-			dst[historicalDNSDeployID] = id
-		}
-	}
-	if key.family == taskFamily && dst.string("taskType") == historicalGaussTaskType {
-		if tag := gaussImportedTag(src.string("execBody")); tag != "" {
-			dst[historicalGaussTag] = tag
-		}
-	}
-	if key.family == taskLogFamily {
-		return dst, projectGaussImportLog(dst, src)
-	}
 	return dst, nil
 }
 

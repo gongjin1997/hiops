@@ -86,7 +86,6 @@ func (s service) modelDownload(r *http.Request, id string, archive bool) ([]byte
 	if err != nil {
 		return nil, "", err
 	}
-	projectECSCredentials(model, false)
 	filename := archiveFilename(model.string("amName") + "_" + model.string("amVersion"))
 	if !archive {
 		if err := exportBundleConfig(ctx, tx, app, model); err != nil {
@@ -280,9 +279,6 @@ func (s service) importModelArchive(r *http.Request, raw []byte) (reply, error) 
 		return reply{}, err
 	}
 	ctx := r.Context()
-	if err := s.checkModelXACTemplates(ctx, appID(r), r.Header.Get("userid"), file.doc); err != nil {
-		return reply{}, err
-	}
 	tx, err := s.lockWrites(ctx)
 	if err != nil {
 		return reply{}, err
@@ -376,9 +372,6 @@ WHERE family='dp_appmodel_t' AND payload->>'appId'=$1 AND payload->>'amName'=$2 
 		refs[location] = ref
 	}
 	if err = prepareSteps(ctx, tx, app, id, model, steps); err != nil {
-		return "", err
-	}
-	if err = persistECSCredentials(ctx, tx, installationKey, app, id, model, previous.objects("steps"), steps); err != nil {
 		return "", err
 	}
 	if previous != nil {

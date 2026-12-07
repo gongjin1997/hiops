@@ -198,7 +198,6 @@ func prepareModelPush(ctx context.Context, tx *sql.Tx, prefix, app string, model
 	if len(objects) != 0 {
 		plan.current = "includeFile"
 	}
-	projectECSCredentials(model, false)
 	raw, err := json.Marshal(model)
 	if err != nil {
 		return plan, err

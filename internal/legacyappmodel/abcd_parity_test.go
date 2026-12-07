@@ -84,13 +84,6 @@ func TestABCDAllTenBuiltinStepsAndRemoteSendAPICompileAndSecurityGuards(t *testi
 		t.Fatal("expected non-http remote sendAPI URL to be rejected")
 	}
 
-	// A-15: createVPCHWC and createSubNetHWC registered in steps_rules.go.
-	for _, k := range []string{"createVPCHWC", "createSubNetHWC"} {
-		if err := validateStep(document{"stepName": k, "stepType": k}); err != nil {
-			t.Fatalf("expected %s to pass validateStep, got %v", k, err)
-		}
-	}
-
 	// A-03: decryptDeploymentSecret unwraps ENC(...) and decrypts AESGCM values.
 	workKey := "0123456789abcdef"
 	enc, err := legacyobject.EncryptValue("pg-secret-pass", []byte(workKey))

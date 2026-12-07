@@ -158,55 +158,19 @@ func validateStep(step document) error {
 		}
 	}
 	kind := step.string("stepType")
-	if kind == "createHedsEC2" && step["nonEc2TempId"] == true {
-		kind = "newCreateHedsEC2"
-	}
 	rule, known := stepRules[kind]
 	if !known {
-		return modelError("step类型[" + step.string("stepType") + "]不存在")
-	}
-	if kind == "installBasement" && step["disable"] != true {
-		_, err := basementStepSpec(step)
-		return err
-	}
-	if kind == componentStepType {
-		_, err := readComponentStep(step)
-		return err
-	}
-	if kind == ecsStepType {
-		_, err := readECSStep(step)
-		return err
-	}
-	if kind == eksStepType {
-		return validateEKSOutput(step)
-	}
-	if kind == ecrStepType {
-		_, err := readECRStep(step)
-		return err
-	}
-	if kind == "xacDeploy" {
-		_, err := readXACStep(step)
-		return err
+		if strings.TrimSpace(kind) == "" {
+			return modelError("step类型不能为空")
+		}
+		return modelError(retiredStepTypeLabel + ": " + kind)
 	}
 	if kind == "installMinion" {
 		_, err := deploymentInstallSpec(step)
 		return err
 	}
-	if modelEC2Kind(kind) {
-		return validateModelEC2Step(step)
-	}
-	if kind == elbCreateStepType {
-		return validateELBCreateStep(step)
-	}
 	if kind == catalogStepType {
 		return validateCatalogStep(step)
-	}
-	if kind == "reportMaster" {
-		return validateMasterReportStep(step)
-	}
-	if kind == "deployByCsb" {
-		_, err := deploymentStackSpec(step)
-		return err
 	}
 	for _, key := range rule.blank {
 		if strings.TrimSpace(step.string(key)) == "" {
@@ -251,45 +215,13 @@ func deriveParameters(steps []document) ([]document, []string) {
 	references := make([]string, 0)
 	seen, produced := make(map[string]bool), make(map[string]bool)
 	for _, step := range steps {
-		step = modelEC2ParameterFields(step)
-		step = eksTemplateParameterFields(step)
-		if step.string("stepType") == ecsStepType && step["userData"] != nil {
-			cloned := document{}
-			for k, v := range step {
-				cloned[k] = v
-			}
-			cloned["user_data"] = step["userData"]
-			step = cloned
-		}
 		keys := make([]string, 0, len(step))
 		for key := range step {
 			keys = append(keys, key)
 		}
 		sort.Strings(keys)
 		for _, key := range keys {
-			// Body slots belong to the step's inputs[] mapping. Only the
-			// input values themselves refer to job parameters.
-			if step.string("stepType") == "xacDeploy" && (key == "templateBody" || key == "outPuts") {
-				// Template-language references are consumed by the registered
-				// stack, separate from the deployment model's input namespace.
-				continue
-			}
-			if step.string("stepType") == "deployByCsb" && key == "deployBody" {
-				continue
-			}
-			if key == "configs" && step.string("stepType") == "syncIacConfigs" {
-				continue
-			}
 			if step.string("stepType") == "updateConfig" && key != "configs" && key != "hostInfos" {
-				continue
-			}
-			if step.string("stepType") == componentStepType && key != "clusterId" && key != "imageName" && key != "hostInfos" {
-				continue
-			}
-			if step.string("stepType") == ecsStepType && key != "hostInfos" && !slices.Contains(ecsInputNames, key) {
-				continue
-			}
-			if step.string("stepType") == ecrStepType && key != "hostInfos" && !slices.Contains(ecrParameterFields[:], key) {
 				continue
 			}
 			value := step[key]
@@ -314,11 +246,11 @@ func deriveParameters(steps []document) ([]document, []string) {
 				if prefix, _, found := strings.Cut(name, "."); found && !slices.Contains(references, prefix) {
 					references = append(references, prefix)
 				}
-				if step["disable"] == true || key == "script" && step.string("stepType") != "reportMaster" || key == "outParam" || key == "outPuts" || key == "stepParams" || produced[name] || seen[name] {
+				if step["disable"] == true || key == "script" || key == "outParam" || key == "outPuts" || key == "stepParams" || produced[name] || seen[name] {
 					continue
 				}
 				paramType := "string"
-				if key == "hostInfos" || key == "relatedEc2" && (step.string("stepType") == cloudELBStep || step.string("stepType") == elbCreateStepType) || len(match[2]) > 0 {
+				if key == "hostInfos" || len(match[2]) > 0 {
 					paramType = "hosts"
 				}
 				params = append(params, document{"name": name, "type": paramType, "desc": "[" + step.string("stepName") + "]步骤使用参数."})
@@ -337,20 +269,9 @@ func deriveParameters(steps []document) ([]document, []string) {
 				}
 			}
 		}
-		if step.string("stepType") == componentStepType {
-			continue
-		}
-		if step.string("stepType") == eksStepType {
-			produced[eksHeaderOutput] = true
-		}
 		for _, key := range []string{"outParam", "output", "outPut"} {
 			if name := step.string(key); name != "" {
 				produced[name] = true
-			}
-		}
-		if modelEC2Kind(step.string("stepType")) && step.string("outParam") != "" {
-			for _, suffix := range []string{"_hostName", "_ip", "_hostStr"} {
-				produced[step.string("outParam")+suffix] = true
 			}
 		}
 		for _, output := range step.objects("outPuts") {

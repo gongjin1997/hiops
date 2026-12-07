@@ -52,7 +52,7 @@ func (s *Server) runtimeDeliveryScope(item engineeringItem) legacyappmodel.Deliv
 		Provider:         s.options.AppDeploy, Action: action, CredentialKey: s.options.Delivery.CredentialKey,
 		Authorize: s.authorizeRuntimeGlobalWrite, Environment: s.legacyProject(), EnvironmentApp: s.legacyAppID(), AuthorizeDefaults: s.authorizeParameterDefaults,
 		AuthorizeDeploymentDictionary: s.authorizeDeploymentDictionary,
-		AuthorizeProtectedDefaults:    s.authorizeProtectedParameterDefaults, AuthorizeMaster: s.authorizeDeploymentMasterReport, AuthorizeCSBStack: s.authorizeDeploymentAction,
+		AuthorizeProtectedDefaults:    s.authorizeProtectedParameterDefaults, AuthorizeStackDeploy: s.authorizeDeploymentAction,
 	}
 }
 func (s *Server) processEngineering(ctx context.Context) (bool, error) {

@@ -8,12 +8,9 @@ import (
 )
 
 const MetaSourcePrefix = ServicePrefix + "/metasource"
-const legacyOrderFamily = "op_subscription_t"
 
 func (s service) registerResourceQueries(m *http.ServeMux, access func(http.Handler) http.Handler) {
 	m.Handle("POST "+MetaSourcePrefix+"/queryMetaSrcByType", access(s.handle(s.queryAppMetadata)))
-	m.Handle("POST "+MetaSourcePrefix+"/queryOpSubs", access(s.handle(s.queryLegacyOrders)))
-	m.Handle("POST "+MetaSourcePrefix+"/createSubService", access(s.handle(s.createLegacyOrder)))
 }
 
 func (s service) queryAppMetadata(r *http.Request, in document) (reply, error) {
@@ -85,36 +82,4 @@ func scopedMetadataTree(ctx context.Context, tx *sql.Tx, app string, rows []docu
 		tree[id] = row
 	}
 	return tree, nil
-}
-
-func (s service) queryLegacyOrders(r *http.Request, in document) (reply, error) {
-	page, size, err := listDefaults(in)
-	if err != nil {
-		return reply{}, err
-	}
-	ctx := r.Context()
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return reply{}, err
-	}
-	defer tx.Rollback()
-	const where = ` FROM liveops_deployment_doc
-WHERE family=$1 AND coalesce(nullif(payload->>'appId',''), payload->>'serviceProjectId')=$2
-  AND ($3='' OR payload->>'subId'=$3)
-  AND ($4='' OR payload->>'orderId'=$4)`
-	args := []any{legacyOrderFamily, appID(r), in.string("subId"), in.string("orderId")}
-	var total int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*)"+where, args...).Scan(&total); err != nil {
-		return reply{}, err
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT id, payload - ARRAY['secret','securityCode','security_code','privateAttrs','private_attrs','token']::text[]`+
-		where+" ORDER BY payload->>'createTime' DESC NULLS LAST, seq DESC LIMIT $5 OFFSET $6", append(args, size, (page-1)*size)...)
-	if err != nil {
-		return reply{}, err
-	}
-	orders, err := readDocuments(rows, "dataId")
-	if err != nil {
-		return reply{}, err
-	}
-	return reply{Code: "200", Data: orders, Total: &total}, tx.Commit()
 }

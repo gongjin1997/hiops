@@ -131,7 +131,7 @@ func (s *Server) queueLegacyRoleProvision(r *http.Request, role, action, version
  FROM relay_node_agent_installs WHERE node_id=$1 AND status IN('queued','leased')`, node).
 		Scan(&pending, &pendingRole, &pendingAction, &pendingDigest, &pendingDirectory)
 	if err == nil {
-		if !isBasementProvision(pending) && pendingRole == role && pendingAction == action && pendingDigest == digest && pendingDirectory == id {
+		if pendingRole == role && pendingAction == action && pendingDigest == digest && pendingDirectory == id {
 			return pending, true, tx.Commit()
 		}
 		return "", true, policyError("节点已有未结束的维护任务")

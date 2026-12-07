@@ -104,10 +104,6 @@ func publishedAdapter(name string) func([]byte) ([]byte, error) {
 		return adaptAsset(deliveryPicker)
 	case "/liveops/deployDelivers/p__deployDelivers__homePage.6577751d.async.js":
 		return adaptAsset(deliveryHomeChart)
-	case "/liveops/appdeploy/vendors.c36e6c8a.async.js":
-		return adaptAsset(ecrScopeLabels)
-	case "/liveops/appdeploy/p__roma__resourceInit.02ada26a.async.js":
-		return adaptAsset(resourceInitEntry)
 	case "/liveops/cmdb/vendors.b8d001bc.async.js":
 		return cmdbEnrollmentEntry
 	case "/liveops/cmdb/p__cmonitor__dynamicGroup__index.95b7b6a0.async.js":

@@ -22,11 +22,6 @@ const (
 func (s service) registerJobs(mux *http.ServeMux, access func(http.Handler) http.Handler) {
 	mux.Handle("POST "+DeployPrefix+"/deployApp", access(s.handle(s.deployApp)))
 	mux.Handle("POST "+DeployPrefix+"/deleteJobs", access(s.handle(s.deleteJobs)))
-	mux.Handle("POST "+ReconcileComponentReceiptPath, access(s.handle(s.reconcileComponentReceipt)))
-	mux.Handle("POST "+ReconcileECRReceiptPath, access(s.handle(s.reconcileECRReceipt)))
-	mux.Handle("POST "+ReconcileXACReceiptPath, access(s.handle(s.reconcileXACReceipt)))
-	mux.Handle("POST "+HistoricalDNSReceiptPath, access(s.handle(s.reconcileImportedDNS)))
-	mux.Handle("POST "+HistoricalGaussReceiptPath, access(s.handle(s.reconcileImportedGauss)))
 	mux.Handle("POST "+DeployPrefix+"/modifyJobStatus", access(s.handle(s.modifyJobStatus)))
 }
 
@@ -167,32 +162,14 @@ func (s service) modifyJobStatus(r *http.Request, in document) (reply, error) {
 	if job.string("esImportState") == esImportPending {
 		return reply{}, modelError("归档模型作业等待核对")
 	}
-	if job.string("pluginType") == csbAppPlugin {
-		if job.string("parentId") != "" {
-			return reply{}, modelError("请通过订单或根作业控制应用部署")
-		}
-		allowed, err := s.csbControlAllowed(ctx, tx, app, job, true)
-		if err != nil {
-			return reply{}, err
-		}
-		if !allowed {
-			return reply{}, modelError("订单未处于可控制的应用部署阶段")
-		}
-	}
 	if next == "running" {
 		var resumeErr error
-		var run document
 		now := time.Now().Format(timeFormat)
 		switch {
 		case job["runtimeGlobalWork"] == true:
-			run, resumeErr = s.resumeRuntimeDeployment(ctx, tx, app, job, now)
-		case isIACPackageExecutor(job.string("executor")) && r.PathValue("project") != "":
-			resumeErr = resumeTrackedPackageJob(r, tx, app, job)
-			if resumeErr == nil && job.string("groupId") != "" {
-				run, resumeErr = resumeTrackedGroupMember(ctx, tx, app, job)
-			}
+			_, resumeErr = s.resumeRuntimeDeployment(ctx, tx, app, job, now)
 		case job.string("groupId") != "":
-			run, resumeErr = resumeLocalGroup(ctx, tx, app, job, now)
+			_, resumeErr = resumeLocalGroup(ctx, tx, app, job, now)
 		default:
 			resumeErr = resumeLocalModelJob(ctx, tx, app, job, now, map[string]bool{})
 		}
@@ -203,9 +180,6 @@ func (s service) modifyJobStatus(r *http.Request, in document) (reply, error) {
 			return reply{}, err
 		}
 		s.record(r, "job.resume", id)
-		if run != nil && terminalJob(run.string("status")) {
-			s.reportTerminalDeployment(r, run)
-		}
 		return reply{Code: "200"}, nil
 	}
 	if (externallyDispatchedJob(job) || job["runtimeGlobalWork"] == true) && next != "stop" {
@@ -218,19 +192,13 @@ func (s service) modifyJobStatus(r *http.Request, in document) (reply, error) {
 	if err = terminateJobGraph(ctx, tx, app, job, next, now, make(map[string]bool)); err != nil {
 		return reply{}, err
 	}
-	run, err := updateRunFromMember(ctx, tx, app, job, now)
-	if err != nil {
+	if _, err = updateRunFromMember(ctx, tx, app, job, now); err != nil {
 		return reply{}, err
 	}
 	if err = tx.Commit(); err != nil {
 		return reply{}, err
 	}
 	s.record(r, "job.status", id+" "+next)
-	if run != nil {
-		s.reportTerminalDeployment(r, run)
-	} else if job.string("groupId") == "" && job.string("parentId") == "" {
-		s.reportTerminalDeployment(r, job)
-	}
 	return reply{Code: "200"}, nil
 }
 
@@ -308,7 +276,7 @@ WHERE family=$1 AND id=$2 AND payload->>'jobId'=$3 AND (payload->>'appId' IS NUL
 }
 
 func externallyDispatchedJob(job document) bool {
-	return isIACPackageExecutor(job.string("executor")) || job.string("providerJobId") != ""
+	return job.string("executor") == "salt-application" || job.string("providerJobId") != ""
 }
 
 // StopLocalDeployment cancels an in-flight local application deployment job or

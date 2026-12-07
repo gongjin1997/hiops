@@ -136,7 +136,15 @@ func (s *Server) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		}
 		work = iacFileWork(order.IACFileHandoff)
 		work.ModelFile = &nodeoperation.ModelFileWork{Deadline: deadline.UTC()}
-	} else if work.OwnerPrimaryGroup || work.IACScript != nil || isIACBuiltinFingerprint(fingerprint) || stackStatus {
+	} else if work.IACScript != nil && strings.HasPrefix(job, legacyappmodel.ModelScriptTransportPrefix) {
+		names, err := loadModelScriptOutputs(ctx, tx, job)
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		work.IACScript.Outputs = names
+		work.IACScript.Deadline = deadline.UTC()
+	} else if stackStatus {
 		// Node and transport rows are already locked. A membership change
 		// can own this environment while waiting on a node row.
 		var ready bool
@@ -151,33 +159,21 @@ func (s *Server) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 
 		var permitted bool
 		var err error
-		message := "当前环境的文件分发授权或登记已变更"
-		if stackStatus {
-			message = "当前环境的堆栈状态检查授权或登记已变更"
-			var locked bool
-			locked, err = tryStackStatusWriteLock(ctx, tx)
-			if err != nil {
-				internalError(w, err)
-				return
-			}
-			if !locked {
-				writeJSON(w, 200, map[string]any{"work": nil})
-				return
-			}
-			permitted, err = s.allowStackStatus(ctx, tx, a, job, fingerprint, work.StackStatus)
-			if work.StackStatus != nil {
-				work.StackStatus.Deadline = deadline.UTC()
-				work = nodeoperation.Work{Timeout: work.Timeout, StackStatus: work.StackStatus}
-			}
-		} else if work.IACScript != nil {
-			message = "当前环境的脚本授权、风险规则或登记已变更"
-			permitted, err = s.prepareIACScriptLease(r, tx, a, job, id, fingerprint, &work)
-			work.IACScript.Deadline = deadline.UTC()
-		} else if isIACBuiltinFingerprint(fingerprint) {
-			message = "当前环境的节点检查授权、风险规则或登记已变更"
-			permitted, err = s.allowIACBuiltinClaim(r, tx, a, job, fingerprint, kind, work)
-		} else {
-			permitted, err = s.allowIACFileTransfer(ctx, tx, a, job)
+		message := "当前环境的堆栈状态检查授权或登记已变更"
+		var locked bool
+		locked, err = tryStackStatusWriteLock(ctx, tx)
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		if !locked {
+			writeJSON(w, 200, map[string]any{"work": nil})
+			return
+		}
+		permitted, err = s.allowStackStatus(ctx, tx, a, job, fingerprint, work.StackStatus)
+		if work.StackStatus != nil {
+			work.StackStatus.Deadline = deadline.UTC()
+			work = nodeoperation.Work{Timeout: work.Timeout, StackStatus: work.StackStatus}
 		}
 		if err != nil {
 			internalError(w, err)
@@ -298,15 +294,8 @@ func (s *Server) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if c.requiresOwner {
-			permitted, err := s.allowIACFileTransfer(ctx, tx, a, c.job)
-			if err != nil {
-				internalError(w, err)
-				return
-			}
-			if !permitted {
-				fail(w, 403, "文件分发授权或登记已变更")
-				return
-			}
+			fail(w, 403, "文件分发授权或登记已变更")
+			return
 		}
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Length", strconv.FormatInt(c.size, 10))
@@ -483,7 +472,7 @@ func (s *Server) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 		completedFile = order
 	}
 	if c.nativeScript {
-		names, err := legacyappmodel.IACScriptOutputNames(r.Context(), tx, a.project, a.app, c.job, c.id, a.name)
+		names, err := loadModelScriptOutputs(r.Context(), tx, c.job)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				fail(w, 409, "节点脚本任务与环境不符")

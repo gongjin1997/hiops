@@ -45,7 +45,7 @@ func newModelInstallFlowFixture(t *testing.T) *modelInstallFlowFixture {
 	backend := IACInstallMinionBackend{}
 	backend.AuthorizeModel = func(_ context.Context, _ *sql.Tx, env, app, actor, action string) (bool, error) {
 		return f.allowed && env == installFlowEnvironment && app == installFlowApp && actor == installFlowActor &&
-			(action == DeployPrefix+"/deployApp" || action == GroupPrefix+"/deploy" || action == IACJobPrefix+"/template/deploy"), nil
+			(action == DeployPrefix+"/deployApp" || action == GroupPrefix+"/deploy"), nil
 	}
 	backend.AdmitModel = func(_ context.Context, _ *sql.Tx, order IACInstallOrder, targets []IACInstallTarget) (IACInstallBinding, error) {
 		if order.Project != installFlowEnvironment || order.App != installFlowApp || order.Actor != installFlowActor ||
@@ -194,7 +194,7 @@ func (f *modelInstallFlowFixture) checkClaim(job, task string, allowed, busy boo
 }
 
 func TestModelInstallFlowEntryPointsPostgres(t *testing.T) {
-	for _, kind := range []string{"model", "inline", "group", "common"} {
+	for _, kind := range []string{"model", "group", "common"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newModelInstallFlowFixture(t)
 			steps := modelInstallFixtureSteps()
@@ -202,11 +202,6 @@ func TestModelInstallFlowEntryPointsPostgres(t *testing.T) {
 			switch kind {
 			case "model":
 				root = f.deploy(kind, steps, nil)
-			case "inline":
-				origin = IACJobPrefix + "/template/deploy"
-				model := f.wire(document{"amId": "fixture-inline", "amName": "inline install", "amVersion": "1",
-					"amType": "app", "share": "N", "steps": steps})
-				root = objectField(f.post(origin, document{"kittingVersion": "fixture", "modelFormat": "json", "model": model, "inputParams": document{}}), "data").string("jobId")
 			case "group":
 				origin = GroupPrefix + "/deploy"
 				model := f.save("group install member", steps)

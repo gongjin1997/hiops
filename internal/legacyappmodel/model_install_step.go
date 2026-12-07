@@ -99,17 +99,6 @@ func cleanInstallFields(step document, depth int, removed map[string]bool) (bool
 	switch step.string("stepType") {
 	case "installMinion":
 		return removeInstallLoginFields(step, removed, "pwd", "user", "portal"), nil
-	case "installBasement":
-		changed := removeInstallLoginFields(step, removed, "pwd", "user", "sshPort")
-		hostsChanged, err := cleanBasementAgentHosts(step, removed)
-		// Older templates may contain incomplete, unparseable host text.
-		// Drop it from the read view so another model can still be listed.
-		// Explicit edits continue to report an invalid host list.
-		if err != nil && removed != nil {
-			removeInstallLoginFields(step, removed, "agentHosts")
-			return true, nil
-		}
-		return changed || hostsChanged, err
 	case "common":
 	default:
 		return false, nil
@@ -124,11 +113,7 @@ func cleanInstallFields(step document, depth int, removed map[string]bool) (bool
 	dec := yaml.NewDecoder(strings.NewReader(raw))
 	var body map[string]any
 	if dec.Decode(&body) != nil || dec.Decode(new(any)) != io.EOF {
-		if strings.Contains(raw, "installBasement") && removed != nil {
-			removeInstallLoginFields(step, removed, "yamlString")
-			return true, nil
-		}
-		if strings.Contains(raw, "installMinion") || strings.Contains(raw, "installBasement") {
+		if strings.Contains(raw, "installMinion") {
 			return false, modelError("包含节点安装的组合步骤须为单个有效 YAML 对象")
 		}
 		return false, nil
@@ -222,7 +207,12 @@ func (host verifiedInstallHost) matches(input document) bool {
 }
 
 func (work *runtimeWork) publishModelInstallOutput(inputs map[string]document, name string, host verifiedInstallHost) {
-	work.removeHostOutputAliases(inputs, name)
+	for key, item := range inputs {
+		if key == name || item.string("key") == name || item.string("name") == name {
+			delete(inputs, key)
+			delete(work.minionOutputs, key)
+		}
+	}
 	if work.minionOutputs == nil {
 		work.minionOutputs = make(map[string]verifiedInstallHost)
 	}
@@ -236,20 +226,6 @@ func modelInstallOutputMetadata(work runtimeWork, inputs map[string]document) []
 	items := runtimeWorkInputMetadata(inputs, nil)
 	for _, item := range items {
 		key := item.string("key")
-		if ecsOutputMatches(work, key, inputs[key]) {
-			item["name"], item["value"] = key, inputs[key]["value"]
-		}
-		if digest := work.eksOutputs[key]; digest != "" && inputs[key].string("type") == "string" {
-			if value, ok := inputs[key]["value"].(string); ok && digest == xacOutputDigest(value) {
-				item["name"], item["value"] = key, value
-			}
-		}
-		if repo, ok := work.ecrOutputs[key]; ok && repo.matches(inputs[key]) {
-			item["name"], item["value"] = key, repo
-		}
-		if hosts, ok := work.basementOutputs[key]; ok && basementOutputMatches(inputs[key], hosts) {
-			item["name"], item["value"] = key, publicBasementHosts(hosts)
-		}
 		if host, ok := work.minionOutputs[key]; ok && host.matches(inputs[key]) {
 			item["value"] = host.value()
 		}

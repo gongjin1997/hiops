@@ -199,44 +199,6 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 		t.Fatalf("resumed job should execute sendAPI once: %v", apiHits)
 	}
 	apiMu.Unlock()
-
-	// 4. Subscription ingress ({service}/subcribe) runs async runtime sendAPI model and syncs status!
-	saveModel("model-sub-api", []portalInput{
-		{
-			"stepName": "sub-notify", "stepType": "sendAPI", "apiType": "POST",
-			"apiUrl": apiSrv.URL + "/v1/subscribe", "body": `{"sub":"ok"}`,
-			"successCode": "200", "successTexts": []string{"deployed-ok"},
-		},
-	})
-	var cfgOut portalInput
-	identityRequest(t, h, "POST", legacyappmodel.SubscribePrefix+"/config/save", portalInput{
-		"service": "ordersvc", "serviceName": "订购验收", "projectId": "provisioning", "amId": "model-sub-api",
-	}, admin, 200, &cfgOut)
-	if cfgOut["code"] != "200" {
-		t.Fatalf("subcribe config save failed: %+v", cfgOut)
-	}
-	var subOut portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/ordersvc/subcribe", portalInput{
-		"data": []portalInput{{
-			"type": "subscribe",
-			"attributes": portalInput{
-				"subscription_id":     "sub-top-1",
-				"sub_subscription_id": "sub-leaf-1",
-				"service_project_id":  app,
-				"project_id":          "consumer",
-				"enterprise_id":       "valid",
-				"private_attrs":       portalInput{},
-			},
-		}},
-	}, admin, 200, &subOut)
-	if subOut["code"] != "200" {
-		t.Fatalf("subscription ingress failed: %+v", subOut)
-	}
-	driveAll(4)
-	var subStatus string
-	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM liveops_deployment_doc WHERE family='dp_subcribe_data' AND payload->>'subSubscriptionId'='sub-leaf-1'`).Scan(&subStatus); err != nil || subStatus != "success" {
-		t.Fatalf("async subscription status=%q want success err=%v", subStatus, err)
-	}
 }
 
 func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T) {

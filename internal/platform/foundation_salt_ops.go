@@ -537,7 +537,7 @@ func saltScriptOutputNames(ctx context.Context, tx *sql.Tx, w foundationSaltOpWo
 		}
 		return names, nil
 	}
-	return legacyappmodel.IACScriptOutputNames(ctx, tx, w.requested.IACScript.EnvironmentID, w.app, w.job, w.id, w.name)
+	return nil, sql.ErrNoRows
 }
 
 func (s *Server) runFoundationSaltPush(ctx context.Context, w foundationSaltOpWork) error {

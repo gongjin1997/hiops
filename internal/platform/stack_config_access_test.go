@@ -19,7 +19,7 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	const dir, name = "/liveops/files/access-fixture", "settings.yml"
 	const selector = legacyappmodel.StackPrefix + "/querAppConfig"
 	const deploy = legacyappmodel.StackStatusDeployPath
-	const iac = legacyappmodel.IACJobPrefix + "/create"
+	const iac = legacyappmodel.DeployPrefix + "/deployApp"
 	const source = legacysystem.ConfigPrefix + "queryAppConfig"
 	const writeSource = legacysystem.ConfigPrefix + "manAppConfig"
 	const original = "fixture: owned-synthetic-content\n"

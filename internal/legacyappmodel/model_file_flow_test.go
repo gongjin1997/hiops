@@ -100,9 +100,9 @@ func newModelFileFlow(t *testing.T) *modelFileFlow {
 	ops := IACAgentOperations{Authorize: func(context.Context, *sql.Tx, string) (bool, error) { return f.allow, nil }, Files: rules, ModelFiles: callbacks}
 	key := strings.Repeat("71", 32)
 	dictionary := func(context.Context, *sql.Tx, string) (bool, error) { return f.allow, nil }
-	f.s = service{db: db, parameterEnvironment: "training", parameterApp: "owner", credentialKey: key, authorizeCSBStack: grant, iacAgent: ops, authorizeDeploymentDictionary: dictionary}
+	f.s = service{db: db, parameterEnvironment: "training", parameterApp: "owner", credentialKey: key, authorizeStackDeploy: grant, iacAgent: ops, authorizeDeploymentDictionary: dictionary}
 	mux := http.NewServeMux()
-	RegisterWithStorageSources(mux, db, func(h http.Handler) http.Handler { return h }, nil, nil, StorageSources{ParameterEnvironment: "training", ParameterApp: "owner", CredentialKey: key, AuthorizeCSBStack: grant, IACAgent: ops, AuthorizeDeploymentDictionary: dictionary})
+	RegisterWithStorageSources(mux, db, func(h http.Handler) http.Handler { return h }, nil, nil, StorageSources{ParameterEnvironment: "training", ParameterApp: "owner", CredentialKey: key, AuthorizeStackDeploy: grant, IACAgent: ops, AuthorizeDeploymentDictionary: dictionary})
 	f.call = appDeployFixture(t, mux)
 	return f
 }
@@ -135,7 +135,7 @@ func (f *modelFileFlow) until(match func() bool) {
 	}
 }
 func TestModelFileOriginalGraphEntriesPostgres(t *testing.T) {
-	for _, kind := range []string{"model", "inline", "group", "common", "app"} {
+	for _, kind := range []string{"model", "group", "common", "app"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newModelFileFlow(t)
 			steps, hosts := fileFlowSteps(), fileFlowHosts()
@@ -144,11 +144,6 @@ func TestModelFileOriginalGraphEntriesPostgres(t *testing.T) {
 			switch kind {
 			case "model":
 				root = f.submit(f.model("file", steps), "file", hosts, "200")
-			case "inline":
-				origin = IACJobPrefix + "/template/deploy"
-				data, _ := json.Marshal(document{"amId": "inline-file", "amName": "inline file", "amVersion": "1", "amType": "app", "share": "N", "steps": steps})
-				h, _ := json.Marshal(hosts)
-				root = objectField(f.post(origin, "owner", document{"kittingVersion": "fixture", "modelFormat": "json", "model": string(data), "inputParams": document{"nodes": string(h)}}, "200"), "data").string("jobId")
 			case "group":
 				origin = GroupPrefix + "/deploy"
 				model := f.model("group member", steps)

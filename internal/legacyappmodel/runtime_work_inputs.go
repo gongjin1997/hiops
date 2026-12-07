@@ -40,32 +40,11 @@ type runtimeWork struct {
 	resourceSteps                          map[string]modelResourceStep
 	catalogBinding                         string
 	catalogSteps                           map[string]catalogStep
-	ecsBinding, ecsGraph                   string
-	ecsTargets, ecsOutputs                 map[string]string
-	eksBinding, eksGraph                   string
-	eksTargets, eksOutputs                 map[string]string
-	componentBinding, componentGraph       string
-	componentTargets                       map[string]string
-	ecrBinding, ecrGraph                   string
-	ecrOutputs                             map[string]ecrOutput
-	xacBinding                             string
-	xacOutputs                             map[string]string
-	basementBinding                        string
-	basementSteps                          map[string]admittedBasementStep
-	basementOutputs                        map[string][]document
 	minionBinding                          string
 	minionSteps                            map[string]admittedInstallStep
 	minionOutputs                          map[string]verifiedInstallHost
-	modelEC2Binding                        string
-	modelEC2Steps                          map[string]runtimeModelEC2Step
 	jobID, appID, actor, binding, action   string
 	inputs                                 map[string]document
-	masterBinding                          string
-	masterSteps                            map[string]admittedMasterStep
-	stackBinding                           string
-	stackSteps                             map[string]admittedStackStep
-	elbCreateBinding                       string
-	elbCreateSteps                         map[string]runtimeELBCreateStep
 	protectedDefaults                      bool
 	pendingTask, pendingAttempt            sql.NullString
 	pendingItem                            sql.NullInt64
@@ -135,7 +114,7 @@ func (s service) readRuntimeWork(ctx context.Context, tx *sql.Tx, jobID, appID s
 		decoder = json.NewDecoder(strings.NewReader(raw))
 		decoder.UseNumber()
 		var envelope protectedRuntimeInputs
-		if err := decoder.Decode(&envelope); err != nil || !envelope.ProtectedDefaults && envelope.MasterBinding == "" && envelope.StackBinding == "" && envelope.ELBCreateBinding == "" && envelope.ModelEC2Binding == "" && envelope.UpdateConfigBinding == "" && len(envelope.UpdateConfigSteps) == 0 && envelope.FileBinding == "" && len(envelope.FileSteps) == 0 && envelope.ScriptBinding == "" && len(envelope.ScriptSteps) == 0 && envelope.APIBinding == "" && len(envelope.APISteps) == 0 && envelope.ResourceBinding == "" && len(envelope.ResourceSteps) == 0 && envelope.MinionBinding == "" && envelope.BasementBinding == "" && envelope.XACBinding == "" && envelope.ECSBinding == "" && envelope.EKSBinding == "" && envelope.ComponentBinding == "" && envelope.ECRBinding == "" && envelope.CatalogBinding == "" && len(envelope.CatalogSteps) == 0 {
+		if err := decoder.Decode(&envelope); err != nil || !envelope.ProtectedDefaults && envelope.UpdateConfigBinding == "" && len(envelope.UpdateConfigSteps) == 0 && envelope.FileBinding == "" && len(envelope.FileSteps) == 0 && envelope.ScriptBinding == "" && len(envelope.ScriptSteps) == 0 && envelope.APIBinding == "" && len(envelope.APISteps) == 0 && envelope.ResourceBinding == "" && len(envelope.ResourceSteps) == 0 && envelope.MinionBinding == "" && envelope.CatalogBinding == "" && len(envelope.CatalogSteps) == 0 {
 			return runtimeWork{}, true, modelError("运行作业输入格式无效")
 		}
 		work.updateConfigBinding, work.updateConfigGraph, work.updateConfigSteps = envelope.UpdateConfigBinding, envelope.UpdateConfigGraph, envelope.UpdateConfigSteps
@@ -146,17 +125,7 @@ func (s service) readRuntimeWork(ctx context.Context, tx *sql.Tx, jobID, appID s
 		work.resourceGraph, work.resourceBinding, work.resourceSteps = envelope.ResourceGraph, envelope.ResourceBinding, envelope.ResourceSteps
 		work.catalogBinding, work.catalogSteps = envelope.CatalogBinding, envelope.CatalogSteps
 		work.inputs, work.protectedDefaults = envelope.Inputs, envelope.ProtectedDefaults
-		work.masterBinding, work.masterSteps = envelope.MasterBinding, envelope.MasterSteps
-		work.ecsBinding, work.ecsGraph, work.ecsTargets, work.ecsOutputs = envelope.ECSBinding, envelope.ECSGraph, envelope.ECSTargets, envelope.ECSOutputs
-		work.eksBinding, work.eksGraph, work.eksTargets, work.eksOutputs = envelope.EKSBinding, envelope.EKSGraph, envelope.EKSTargets, envelope.EKSOutputs
-		work.componentBinding, work.componentGraph, work.componentTargets = envelope.ComponentBinding, envelope.ComponentGraph, envelope.ComponentTargets
-		work.ecrBinding, work.ecrGraph, work.ecrOutputs = envelope.ECRBinding, envelope.ECRGraph, envelope.ECROutputs
-		work.xacBinding, work.xacOutputs = envelope.XACBinding, envelope.XACOutputs
-		work.stackBinding, work.stackSteps = envelope.StackBinding, envelope.StackSteps
-		work.elbCreateBinding, work.elbCreateSteps = envelope.ELBCreateBinding, envelope.ELBCreateSteps
-		work.modelEC2Binding, work.modelEC2Steps = envelope.ModelEC2Binding, envelope.ModelEC2Steps
 		work.minionBinding, work.minionSteps, work.minionOutputs = envelope.MinionBinding, envelope.MinionSteps, envelope.MinionOutputs
-		work.basementBinding, work.basementSteps, work.basementOutputs = envelope.BasementBinding, envelope.BasementSteps, envelope.BasementOutputs
 	}
 	if work.inputs == nil {
 		return runtimeWork{}, true, modelError("运行作业输入格式无效")
@@ -167,17 +136,6 @@ func (s service) readRuntimeWork(ctx context.Context, tx *sql.Tx, jobID, appID s
 // Stored only inside the authenticated private input blob, never taken from
 // a user's supplied parameter fields. The v79 map decoder fails closed on it.
 type protectedRuntimeInputs struct {
-	ECSBinding          string                               `json:"ecsBinding,omitempty"`
-	ECSGraph            string                               `json:"ecsGraph,omitempty"`
-	ECSTargets          map[string]string                    `json:"ecsTargets,omitempty"`
-	ECSOutputs          map[string]string                    `json:"ecsOutputs,omitempty"`
-	EKSBinding          string                               `json:"eksBinding,omitempty"`
-	EKSGraph            string                               `json:"eksGraph,omitempty"`
-	EKSTargets          map[string]string                    `json:"eksTargets,omitempty"`
-	EKSOutputs          map[string]string                    `json:"eksOutputs,omitempty"`
-	ComponentBinding    string                               `json:"componentBinding,omitempty"`
-	ComponentGraph      string                               `json:"componentGraph,omitempty"`
-	ComponentTargets    map[string]string                    `json:"componentTargets,omitempty"`
 	UpdateConfigBinding string                               `json:"updateConfigBinding,omitempty"`
 	UpdateConfigGraph   string                               `json:"updateConfigGraph,omitempty"`
 	UpdateConfigSteps   map[string]admittedModelUpdateConfig `json:"updateConfigSteps,omitempty"`
@@ -198,25 +156,9 @@ type protectedRuntimeInputs struct {
 	ResourceSteps       map[string]modelResourceStep         `json:"resourceSteps,omitempty"`
 	CatalogBinding      string                               `json:"catalogBinding,omitempty"`
 	CatalogSteps        map[string]catalogStep               `json:"catalogSteps,omitempty"`
-	ECRBinding          string                               `json:"ecrBinding,omitempty"`
-	ECRGraph            string                               `json:"ecrGraph,omitempty"`
-	ECROutputs          map[string]ecrOutput                 `json:"ecrOutputs,omitempty"`
-	XACBinding          string                               `json:"xacBinding,omitempty"`
-	XACOutputs          map[string]string                    `json:"xacOutputs,omitempty"`
-	BasementBinding     string                               `json:"basementBinding,omitempty"`
-	BasementSteps       map[string]admittedBasementStep      `json:"basementSteps,omitempty"`
-	BasementOutputs     map[string][]document                `json:"basementOutputs,omitempty"`
 	MinionOutputs       map[string]verifiedInstallHost       `json:"minionOutputs,omitempty"`
 	MinionBinding       string                               `json:"minionBinding,omitempty"`
 	MinionSteps         map[string]admittedInstallStep       `json:"minionSteps,omitempty"`
-	ModelEC2Binding     string                               `json:"modelEC2Binding,omitempty"`
-	ModelEC2Steps       map[string]runtimeModelEC2Step       `json:"modelEC2Steps,omitempty"`
-	ELBCreateBinding    string                               `json:"elbCreateBinding,omitempty"`
-	ELBCreateSteps      map[string]runtimeELBCreateStep      `json:"elbCreateSteps,omitempty"`
-	MasterBinding       string                               `json:"masterBinding,omitempty"`
-	MasterSteps         map[string]admittedMasterStep        `json:"masterSteps,omitempty"`
-	StackBinding        string                               `json:"stackBinding,omitempty"`
-	StackSteps          map[string]admittedStackStep         `json:"stackSteps,omitempty"`
 	ProtectedDefaults   bool                                 `json:"protectedDefaults"`
 	Inputs              map[string]document                  `json:"inputs"`
 }
@@ -238,17 +180,17 @@ func (s service) sealRuntimeWorkInputs(ctx context.Context, tx *sql.Tx, work run
 		inputs = map[string]document{}
 	}
 	var payload any = inputs
-	if work.updateConfigBinding != "" || len(work.updateConfigSteps) != 0 || work.fileBinding != "" || len(work.fileSteps) != 0 || work.scriptBinding != "" || len(work.scriptSteps) != 0 || work.apiBinding != "" || len(work.apiSteps) != 0 || work.resourceBinding != "" || len(work.resourceSteps) != 0 || work.catalogBinding != "" || len(work.catalogSteps) != 0 || work.protectedDefaults || work.masterBinding != "" || work.stackBinding != "" || work.elbCreateBinding != "" || work.modelEC2Binding != "" || work.minionBinding != "" || work.basementBinding != "" || work.xacBinding != "" || work.ecrBinding != "" || work.componentBinding != "" || work.eksBinding != "" || work.ecsBinding != "" {
-		payload = protectedRuntimeInputs{UpdateConfigBinding: work.updateConfigBinding, UpdateConfigGraph: work.updateConfigGraph, UpdateConfigSteps: work.updateConfigSteps, FileGraph: work.fileGraph, FileBinding: work.fileBinding, FileApproval: work.fileApproval, FileRules: work.fileRules, FileSteps: work.fileSteps, ScriptGraph: work.scriptGraph, ScriptBinding: work.scriptBinding, ScriptApproval: work.scriptApproval, ScriptSteps: work.scriptSteps, APIGraph: work.apiGraph, APIBinding: work.apiBinding, APISteps: work.apiSteps, ResourceGraph: work.resourceGraph, ResourceBinding: work.resourceBinding, ResourceSteps: work.resourceSteps, ProtectedDefaults: work.protectedDefaults, Inputs: inputs,
+	if work.updateConfigBinding != "" || len(work.updateConfigSteps) != 0 || work.fileBinding != "" || len(work.fileSteps) != 0 || work.scriptBinding != "" || len(work.scriptSteps) != 0 || work.apiBinding != "" || len(work.apiSteps) != 0 || work.resourceBinding != "" || len(work.resourceSteps) != 0 || work.catalogBinding != "" || len(work.catalogSteps) != 0 || work.protectedDefaults || work.minionBinding != "" {
+		payload = protectedRuntimeInputs{
+			UpdateConfigBinding: work.updateConfigBinding, UpdateConfigGraph: work.updateConfigGraph, UpdateConfigSteps: work.updateConfigSteps,
+			FileGraph: work.fileGraph, FileBinding: work.fileBinding, FileApproval: work.fileApproval, FileRules: work.fileRules, FileSteps: work.fileSteps,
+			ScriptGraph: work.scriptGraph, ScriptBinding: work.scriptBinding, ScriptApproval: work.scriptApproval, ScriptSteps: work.scriptSteps,
+			APIGraph: work.apiGraph, APIBinding: work.apiBinding, APISteps: work.apiSteps,
+			ResourceGraph: work.resourceGraph, ResourceBinding: work.resourceBinding, ResourceSteps: work.resourceSteps,
+			ProtectedDefaults: work.protectedDefaults, Inputs: inputs,
 			CatalogBinding: work.catalogBinding, CatalogSteps: work.catalogSteps,
-			ECSBinding: work.ecsBinding, ECSGraph: work.ecsGraph, ECSTargets: work.ecsTargets, ECSOutputs: work.ecsOutputs,
-			EKSBinding: work.eksBinding, EKSGraph: work.eksGraph, EKSTargets: work.eksTargets, EKSOutputs: work.eksOutputs,
-			ComponentBinding: work.componentBinding, ComponentGraph: work.componentGraph, ComponentTargets: work.componentTargets,
-			ECRBinding: work.ecrBinding, ECRGraph: work.ecrGraph, ECROutputs: work.ecrOutputs,
-			BasementBinding: work.basementBinding, BasementSteps: work.basementSteps, BasementOutputs: work.basementOutputs,
-			MasterBinding: work.masterBinding, MasterSteps: work.masterSteps, StackBinding: work.stackBinding, StackSteps: work.stackSteps, XACBinding: work.xacBinding, XACOutputs: work.xacOutputs,
-			ELBCreateBinding: work.elbCreateBinding, ELBCreateSteps: work.elbCreateSteps,
-			ModelEC2Binding: work.modelEC2Binding, ModelEC2Steps: work.modelEC2Steps, MinionBinding: work.minionBinding, MinionSteps: work.minionSteps, MinionOutputs: work.minionOutputs}
+			MinionBinding: work.minionBinding, MinionSteps: work.minionSteps, MinionOutputs: work.minionOutputs,
+		}
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {

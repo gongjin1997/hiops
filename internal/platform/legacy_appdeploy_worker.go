@@ -17,11 +17,11 @@ func (s *Server) ReconcileLegacyAppDeploy(ctx context.Context) error {
 	app, project := s.legacyAppID(), s.legacyProject()
 	return legacyappmodel.ReconcileEnvironment(ctx, s.DB, project, app, s.options.AppDeploy, legacyappmodel.StorageSources{
 		Objects: s.options.Delivery.Storage, KittingSFSRoot: s.options.Delivery.VersionSourceDir, KittingBucket: s.options.Delivery.VersionSourceBucket,
-		BindIACScriptNodes: s.bindIACScriptNodes, IACAgent: s.iacAgentBackend(), IACInstallMinion: s.iacInstallMinionBackend(),
-		ConfigWorkKey: s.options.ConfigCenter.WorkKey, BindPackageNodes: s.bindIACPackageNodes,
-		CredentialKey: s.options.Delivery.CredentialKey, CheckManagedTargets: s.checkLegacyAppDeployTargets, ResourceAgent: s.resourceAgentOperation(), AuthorizeRuntimeWrite: s.authorizeRuntimeGlobalWrite, ParameterEnvironment: project, ParameterApp: app, AuthorizeParameterDefaults: s.authorizeParameterDefaults,
+		IACAgent: s.iacAgentBackend(), IACInstallMinion: s.iacInstallMinionBackend(),
+		ConfigWorkKey: s.options.ConfigCenter.WorkKey,
+		CredentialKey: s.options.Delivery.CredentialKey, CheckManagedTargets: s.checkLegacyAppDeployTargets, AuthorizeRuntimeWrite: s.authorizeRuntimeGlobalWrite, ParameterEnvironment: project, ParameterApp: app, AuthorizeParameterDefaults: s.authorizeParameterDefaults,
 		AuthorizeDeploymentDictionary:       s.authorizeDeploymentDictionary,
-		AuthorizeProtectedParameterDefaults: s.authorizeProtectedParameterDefaults, AuthorizeMasterReport: s.authorizeDeploymentMasterReport, AuthorizeCSBStack: s.authorizeDeploymentAction,
+		AuthorizeProtectedParameterDefaults: s.authorizeProtectedParameterDefaults, AuthorizeStackDeploy: s.authorizeDeploymentAction,
 	}, s.legacyAppDeployActorAllowed, func(r *http.Request, operation, target string) {
 		s.recordLegacyAudit(r, "legacy.appmodel."+operation, target)
 	})

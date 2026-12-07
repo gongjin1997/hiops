@@ -15,9 +15,8 @@ import (
 
 func (s *Server) iacInstallMinionBackend() legacyappmodel.IACInstallMinionBackend {
 	return legacyappmodel.IACInstallMinionBackend{
-		Admit: s.admitIACInstallMinion, Observe: s.observeIACInstallMinion,
-		AuthorizeModel: s.authorizeModelIACInstall, AdmitModel: s.admitModelIACInstall, ExpireModel: expireQueuedIACInstall,
-		Basement: s.modelBasementBackend(),
+		Observe: s.observeIACInstallMinion, AuthorizeModel: s.authorizeModelIACInstall,
+		AdmitModel: s.admitModelIACInstall, ExpireModel: expireQueuedIACInstall,
 	}
 }
 
@@ -30,7 +29,7 @@ func (s *Server) iacInstallApp(project string) string {
 
 func validModelIACInstallAction(action string) bool {
 	switch action {
-	case legacyappmodel.DeployPrefix + "/deployApp", legacyappmodel.GroupPrefix + "/deploy", legacyappmodel.IACJobPrefix + "/template/deploy":
+	case legacyappmodel.DeployPrefix + "/deployApp", legacyappmodel.GroupPrefix + "/deploy":
 		return true
 	}
 	destination, ok := strings.CutPrefix(action, engineeringAPI+"/start/")
@@ -55,12 +54,14 @@ func (s *Server) authorizeIACInstallActor(ctx context.Context, tx *sql.Tx, order
 	if order.Project == "" || order.App != s.iacInstallApp(order.Project) || order.Actor == "" {
 		return false, nil
 	}
-	routes := []businessRoute{{http.MethodPost, legacyappmodel.IACJobPrefix + "/create"}}
+	routes := []businessRoute{}
 	if order.Action != "" {
 		if !validModelIACInstallAction(order.Action) {
 			return false, nil
 		}
 		routes = append(routes, businessRoute{http.MethodPost, order.Action})
+	} else {
+		routes = append(routes, businessRoute{http.MethodPost, legacyappmodel.DeployPrefix + "/deployApp"})
 	}
 	query := `SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
  WHERE m.project_id=$1 AND m.user_id=$2 AND m.role='admin' AND ` + activeLocalAccount + `

@@ -8,7 +8,6 @@ import (
 	"sort"
 
 	"github.com/lib/pq"
-	"liveops/internal/legacyappmodel"
 )
 
 const appAccessSchema = `
@@ -151,10 +150,5 @@ func (s *Server) authorizeDeploymentAction(ctx context.Context, tx *sql.Tx, acto
 		return false, err
 	}
 	routes := []businessRoute{{http.MethodPost, action}}
-	if action == legacyappmodel.CSBOrderPath {
-		// Operators use the environment's resource-opening permission for
-		// the native order as well as its explicitly configured route rule.
-		routes = append(routes, businessRoute{http.MethodPost, legacyappmodel.ResourceStackPrefix + "/v2.0/createService"})
-	}
 	return evaluateBusinessPolicy(ctx, tx, environment, role, actor, routes, true)
 }

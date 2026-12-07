@@ -176,8 +176,6 @@ func schemaMigrations() []schemaMigration {
 		{80, "节点新增后 CMDB 上报回执", legacyagent.CMDBReportSchema, true},
 		{81, "工程第六阶段服务参数导入租约", legacydelivery.ParameterImportWorkSchema, true},
 		{82, "原业务栏目入口修复", legacysystem.NodeNavigationSchema + "\n" + legacysystem.ServiceModelNavigationSchema, false},
-		{83, "模板资源栈部署回执", legacyappmodel.CSBStackReceiptSchema, true},
-		{84, "分步负载均衡资源编号归属", legacyappmodel.ELBCreateReceiptSchema, false},
 		{85, "已有主机的软件安装格式", `ALTER TABLE relay_releases ADD COLUMN package_format text NOT NULL DEFAULT '' CHECK (package_format IN ('','executable','elasticsearch-tar'))`, false},
 		{86, "已有主机首次接入凭据与回执", nodeEnrollmentSchema, false},
 		{87, "已安装主机软件的服务生命周期和回执", installedServicesSchema, false},

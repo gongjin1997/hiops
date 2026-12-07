@@ -94,9 +94,9 @@ func newStackConfigFixture(t *testing.T, pin string) *stackConfigFixture {
 		},
 	}}
 	canRead := func(*http.Request, *sql.Tx) (bool, error) { return f.viewContent, nil }
-	f.s = service{db: db, credentialKey: key, parameterEnvironment: stackConfigEnv, parameterApp: stackConfigApp, iacAgent: ops, authorizeCSBStack: grant, authorizeStackConfigText: canRead}
+	f.s = service{db: db, credentialKey: key, parameterEnvironment: stackConfigEnv, parameterApp: stackConfigApp, iacAgent: ops, authorizeStackDeploy: grant, authorizeStackConfigText: canRead}
 	mux := http.NewServeMux()
-	RegisterWithStorageSources(mux, db, func(h http.Handler) http.Handler { return h }, nil, nil, StorageSources{CredentialKey: key, ParameterEnvironment: stackConfigEnv, ParameterApp: stackConfigApp, IACAgent: ops, AuthorizeCSBStack: grant, AuthorizeStackConfigText: canRead})
+	RegisterWithStorageSources(mux, db, func(h http.Handler) http.Handler { return h }, nil, nil, StorageSources{CredentialKey: key, ParameterEnvironment: stackConfigEnv, ParameterApp: stackConfigApp, IACAgent: ops, AuthorizeStackDeploy: grant, AuthorizeStackConfigText: canRead})
 	f.call = appDeployFixture(t, mux)
 	if _, err = db.Exec("INSERT INTO liveops_config_file(id,appid,group_name,file_name,current_version) VALUES($1,$2,'Delivery','feature.yaml',0)", rule.Reference, stackConfigApp); err != nil {
 		t.Fatal(err)

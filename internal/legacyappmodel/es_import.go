@@ -132,9 +132,6 @@ func ImportAppDeployESTx(ctx context.Context, tx *sql.Tx, scope AppDeployESImpor
 			return AppDeployESImportResult{}, esImportDatabaseError(err)
 		}
 		if count == 1 {
-			if err := saveCSBDeploymentImportReference(ctx, tx, scope.App, h); err != nil {
-				return AppDeployESImportResult{}, err
-			}
 			result.Imported++
 			continue
 		}
@@ -142,40 +139,8 @@ func ImportAppDeployESTx(ctx context.Context, tx *sql.Tx, scope AppDeployESImpor
 		if err := tx.QueryRowContext(ctx, "SELECT coalesce(payload->>'appId'=$3 AND payload->>'esImportDigest'=$4,false) FROM liveops_deployment_doc WHERE family=$1 AND id=$2", h.key.family, h.key.id, scope.App, h.doc.string("esImportDigest")).Scan(&same); err != nil {
 			return AppDeployESImportResult{}, esImportDatabaseError(err)
 		}
-		receiptField := "csbOrderReceipt"
-		if h.doc.string(historicalDNSDeployID) != "" {
-			receiptField = historicalDNSDeployID
-		} else if h.doc.string(historicalGaussTag) != "" {
-			receiptField = historicalGaussTag
-		} else if h.doc.string(historicalReportHTTPStatus) != "" {
-			receiptField = historicalReportHTTPStatus
-		}
-		if !same && h.doc.string(receiptField) != "" {
-			// Earlier importers discarded these provider identifiers. Enrich
-			// only the exact same still-pending projection in this transaction.
-			enriched, err := enrichESImportReceipt(ctx, tx, scope.App, h, receiptField)
-			if err != nil {
-				return AppDeployESImportResult{}, esImportDatabaseError(err)
-			}
-			if enriched {
-				switch receiptField {
-				case historicalDNSDeployID:
-					result.DNSReceiptsEnriched++
-				case historicalGaussTag:
-					result.GaussTasksEnriched++
-				case historicalReportHTTPStatus:
-					result.ReportReceiptsEnriched++
-				default:
-					result.Enriched++
-				}
-				continue
-			}
-		}
 		if !same {
 			return AppDeployESImportResult{}, esImportError(h, "与现有文档冲突")
-		}
-		if err := saveCSBDeploymentImportReference(ctx, tx, scope.App, h); err != nil {
-			return AppDeployESImportResult{}, err
 		}
 		result.Existing++
 	}
@@ -250,18 +215,12 @@ func parseESImportHit(line int, raw []byte) (*esImportHit, error) {
 	}
 	h := &esImportHit{key: esImportKey{data.string("_index"), data.string("_id")}, line: line}
 	source := objectField(data, "_source")
-	if source == nil || !validHistoricalEC2ID(h.key.id) {
+	if source == nil || !validCloudComputeID(h.key.id) {
 		return nil, esImportError(h, "缺少有效 _id 或 _source")
 	}
 	h.doc, err = projectESImportDocument(h.key, source)
 	if err != nil {
 		return nil, esImportError(h, err.Error())
-	}
-	if h.key.family == resourceTaskFamily && h.doc.string("taskType") == "deployApp" {
-		h.csbDeployJob, err = wrappedCSBDeploymentJobID(source["execResult"])
-		if err != nil {
-			return nil, esImportError(h, err.Error())
-		}
 	}
 	return h, nil
 }

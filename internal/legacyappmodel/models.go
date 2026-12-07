@@ -52,19 +52,12 @@ type service struct {
 	iacAgent                            IACAgentOperations
 	authorizeStackConfigText            func(*http.Request, *sql.Tx) (bool, error)
 	stackStatus                         StackStatusBackend
-	bindPackageNodes                    PackageNodeBinder
-	bindIACScriptNodes                  IACScriptNodeBinder
-	ingressProject, ingressAppID        string
-	resourceAgent                       ResourceAgentOperation
 	authorizeWork                       func(context.Context, string) (bool, error)
 	parameterEnvironment, parameterApp  string
 	authorizeParameterDefaults          func(context.Context, *sql.Tx, string) (bool, error)
 	authorizeDeploymentDictionary       func(context.Context, *sql.Tx, string) (bool, error)
 	authorizeProtectedParameterDefaults func(context.Context, *sql.Tx, string) (bool, error)
-	authorizeMasterReport               func(context.Context, *sql.Tx, string, string) (bool, error)
-	authorizeHistoricalDNS              func(*http.Request, *sql.Tx) (bool, error)
-	authorizeHistoricalGauss            func(*http.Request, *sql.Tx) (bool, error)
-	authorizeCSBStack                   func(context.Context, *sql.Tx, string, string, bool) (bool, error)
+	authorizeStackDeploy                func(context.Context, *sql.Tx, string, string, bool) (bool, error)
 	authorizeRuntimeWrite               func(context.Context, *sql.Tx, string, string) (bool, error)
 	authorizeLibraryModel               func(*http.Request, *sql.Tx, bool) (bool, error)
 	authorizeLibraryRead                func(*http.Request, *sql.Tx) (bool, error)
@@ -100,34 +93,14 @@ func (s service) register(m *http.ServeMux, access func(http.Handler) http.Handl
 	s.registerGroupExecution(m, access)
 	s.registerArchives(m, access)
 	s.registerUploads(m, access)
-	s.registerSubscriptions(m, access)
 	s.registerStacks(m, access)
 	s.registerJobs(m, access)
-	s.registerEC2(m, access)
 	s.registerGroupArchives(m, access)
 	s.registerObjectImports(m, access)
 	s.registerKitting(m, access)
 	s.registerObjectPush(m, access)
 	s.registerConfigQueries(m, access)
-	s.registerTenantManager(m, access)
-	s.registerTenants(m, access)
 	s.registerResourceQueries(m, access)
-	s.registerOpenServiceQueries(m, access)
-	m.Handle("POST "+CSBOrderPath, s.subscriptionAccess(csbSubscriptionScope, access, s.handle(s.createCSBOrder)))
-	m.Handle("POST "+CSBReportRetryPath, access(s.handle(s.retryCSBReport)))
-	m.Handle("GET "+CSBOrderPath, access(http.HandlerFunc(s.listCSBOrders)))
-	m.Handle("POST "+ResourceStackPrefix+"/queryService", access(s.handle(s.queryResourceStack)))
-	m.Handle("POST "+ResourceStackPrefix+"/modifyStatckStatus", access(s.handle(s.modifyResourceStackStatus)))
-	m.Handle("POST "+ResourceStackPrefix+"/modifyTaskStatusByInitToEnv", access(s.handle(s.modifyInitTaskStatus)))
-	m.Handle("POST "+ResourceStackPrefix+"/initToenv", access(s.handle(s.initializeEnvironmentResources)))
-	m.Handle("POST "+ResourceStackPrefix+"/v2.0/createService", s.subscriptionAccess("resource-open", access, s.handle(s.openResourceStackV2)))
-	s.registerCloudAccounts(m, access)
-	m.Handle("GET "+IACTemplatePrefix+"/job", access(s.handle(s.queryIACTemplateJob)))
-	m.Handle("GET "+IACJobPrefix+"/logs/{id}", access(s.handle(s.queryIACJobLogs)))
-	m.Handle("POST "+IACExecScriptPath, access(s.handle(s.executeIACScript)))
-	m.Handle("POST "+IACJobPrefix+"/create", access(s.handleIACJobCreate()))
-	m.Handle("POST "+IACJobPrefix+"/execJob", access(s.handle(s.executeLegacyIACPackage)))
-	m.Handle("POST "+IACTemplatePrefix+"/deploy", access(s.handle(s.deployIACTemplate)))
 }
 
 func (s service) registerModels(m *http.ServeMux, access func(http.Handler) http.Handler) {
@@ -147,12 +120,10 @@ func IsRead(r *http.Request) bool {
 	}
 	switch r.URL.Path {
 	case Prefix + "/query", GroupPrefix + "/query", GroupPrefix + "/jobStack",
-		FilePrefix + "/clearModelFiles", FilePrefix + "/queryOpsManFiles", SubscribePrefix + "/config/list", SubscribePrefix + "/list",
+		FilePrefix + "/clearModelFiles", FilePrefix + "/queryOpsManFiles",
 		StackPrefix + "/queryGroup", StackPrefix + "/queryStack", StackPrefix + "/queryStackLog",
-		EC2Prefix + "/query", EC2Prefix + "/queryImages", EC2Prefix + "/flavorTypes", EC2Prefix + "/flavors", EC2TaskPrefix + "/query", DeployPrefix + "/queryConfigs",
-		DeployPrefix + "/queryGroup", StackPrefix + "/querAppConfig", TenantManagerPrefix + "/query", ResourceStackPrefix + "/queryService", CloudAccountPrefix + "/query",
-		TenantPrefix + "/queryTenatDatas", MetaSourcePrefix + "/queryMetaSrcByType", MetaSourcePrefix + "/queryOpSubs",
-		OpenServicePrefix + "/queryOpenServer", OpenServicePrefix + "/queryServerName",
+		DeployPrefix + "/queryConfigs", DeployPrefix + "/queryGroup", StackPrefix + "/querAppConfig",
+		MetaSourcePrefix + "/queryMetaSrcByType",
 		ComponentTemplatePrefix + "/query", VersionedModelPrefix + "/query", AppModelVersionPrefix + "/queryVersion",
 		VersionedGroupPrefix + "/query", AppModelGroupVersionPref + "/queryVersion":
 		return true
@@ -215,8 +186,12 @@ func (d document) objects(key string) []document {
 	values, _ := d[key].([]any)
 	result := make([]document, len(values))
 	for i, value := range values {
-		obj, _ := value.(map[string]any)
-		result[i] = obj
+		switch obj := value.(type) {
+		case map[string]any:
+			result[i] = obj
+		case document:
+			result[i] = obj
+		}
 	}
 	return result
 }
@@ -273,7 +248,6 @@ WHERE family='dp_appmodel_t' AND (payload->>'appId'=$1 OR upper(payload->>'share
 
 	related := map[string]document{}
 	for _, model := range models {
-		projectECSCredentials(model, model.string("appId") == app)
 		steps := make([]document, 0)
 		for _, step := range model.objects("steps") {
 			if step == nil || startOnly && step.string("stepType") != "startStep" {
@@ -288,9 +262,6 @@ WHERE family='dp_appmodel_t' AND (payload->>'appId'=$1 OR upper(payload->>'share
 					if err != nil && !errors.Is(err, sql.ErrNoRows) {
 						return reply{}, err
 					}
-					if child != nil {
-						projectECSCredentials(child, child.string("appId") == app)
-					}
 					related[id] = child
 				}
 				if child == nil {
@@ -302,6 +273,7 @@ WHERE family='dp_appmodel_t' AND (payload->>'appId'=$1 OR upper(payload->>'share
 			}
 			steps = append(steps, step)
 		}
+		annotateRetiredSteps(steps)
 		model["steps"] = steps
 	}
 	result.Data = models
@@ -363,7 +335,6 @@ func readDocuments(rows *sql.Rows, idKey string) ([]document, error) {
 			if err := normalizeInstallDeclarations(doc, doc.objects("steps")); err != nil {
 				return nil, err
 			}
-			normalizeStackDeclarations(doc)
 		}
 		result = append(result, doc)
 	}
@@ -391,7 +362,6 @@ SELECT payload FROM liveops_deployment_doc WHERE family=$1 AND id=$2
 			if err := normalizeInstallDeclarations(doc, doc.objects("steps")); err != nil {
 				return nil, err
 			}
-			normalizeStackDeclarations(doc)
 		}
 	}
 	return doc, err
@@ -415,9 +385,6 @@ func (s service) saveModel(r *http.Request, in document, update bool) (reply, er
 	}
 	app := appID(r)
 	ctx := r.Context()
-	if err := s.checkModelXACTemplates(ctx, app, r.Header.Get("userid"), in); err != nil {
-		return reply{}, err
-	}
 	tx, err := s.lockWrites(ctx)
 	if err != nil {
 		return reply{}, err
@@ -472,9 +439,6 @@ func persistModelFields(ctx context.Context, tx *sql.Tx, app, actor, id string, 
 	model["lasteUpadteDate"], model["lasteUpdateBy"] = now, actor
 	steps := in.objects("steps")
 	if err = prepareSteps(ctx, tx, app, id, model, steps); err != nil {
-		return err
-	}
-	if err = persistECSCredentials(ctx, tx, installationKey, app, id, model, previousSteps, steps); err != nil {
 		return err
 	}
 
@@ -612,9 +576,6 @@ func (s service) delete(r *http.Request, in document) (reply, error) {
 		return reply{}, err
 	}
 	for _, model := range removed {
-		if err = deleteECSCredentials(ctx, tx, app, model.string("amId")); err != nil {
-			return reply{}, err
-		}
 		if err = pruneFiles(ctx, tx, app, model.objects("steps")); err != nil {
 			return reply{}, err
 		}

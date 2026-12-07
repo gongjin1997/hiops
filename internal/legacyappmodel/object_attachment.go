@@ -16,7 +16,7 @@ func (s service) downloadObjectAttachment(r *http.Request, in document) (reply, 
 	if source == "" {
 		return reply{}, modelError("源文件路径参数不能为空!")
 	}
-	size, digest, provider, key, valid := parseRuntimeAttachment(source)
+	size, digest, _, key, valid := parseRuntimeAttachment(source)
 	if !valid {
 		return reply{}, modelError("源文件路径、文件大小或 MD5 格式无效")
 	}
@@ -26,16 +26,10 @@ func (s service) downloadObjectAttachment(r *http.Request, in document) (reply, 
 	}
 	var content []byte
 	var err error
-	if s.provider != nil && s.provider.cloudRuntime != nil && s.provider.cloudRuntime.catalog.AttachmentDownloadKey != "" {
-		content, err = s.downloadRuntimeAttachment(r, app, key, size)
-	} else if provider == "CloudDragon" {
-		return reply{}, modelError("未配置 CloudDragon 制品提供方")
-	} else {
-		if !s.store.Configured() || s.store.DefaultBucket == "" {
-			return reply{}, modelError("未配置应用部署对象存储")
-		}
-		content, err = s.store.GetLimited(r.Context(), "", key, size)
+	if !s.store.Configured() || s.store.DefaultBucket == "" {
+		return reply{}, modelError("未配置应用部署对象存储")
 	}
+	content, err = s.store.GetLimited(r.Context(), "", key, size)
 	if err != nil {
 		return reply{}, modelError("制品读取失败或超过声明大小")
 	}

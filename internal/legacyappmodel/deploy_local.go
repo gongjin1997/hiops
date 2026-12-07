@@ -29,42 +29,16 @@ type deploymentJob struct {
 	apiBinding                string
 	runsResources             bool
 	resourceBinding           string
-	usesCSB                   bool
 	job                       document
 	model                     document
 	steps                     []deploymentStep
 	inputs                    map[string]document
 	mapped                    map[string]bool
 	recovery                  bool
-	basementRoles             map[string]bool
-	basementBinding           string
 	installsMinion            bool
 	minionBinding             string
-	reportMasters             bool
-	masterBinding             string
 	recordsStacks             bool
 	catalogBinding            string
-	createsECS                bool
-	ecsBinding                string
-	ecsTargets                map[string]string
-	createsEKS                bool
-	eksBinding                string
-	eksTargets                map[string]string
-	createsComponent          bool
-	componentBinding          string
-	componentTargets          map[string]string
-	createsECR                bool
-	ecrBinding                string
-	deploysXAC                bool
-	xacBinding                string
-	deploysStacks             bool
-	resourceGraph             bool
-	createsELB                bool
-	createsEC2                bool
-	modelEC2Binding           string
-	elbCreateBinding          string
-	stackBinding              string
-	runtimeWrites             bool
 	protectedDefaults         bool
 }
 
@@ -301,88 +275,12 @@ func planLocalSteps(ctx context.Context, tx *sql.Tx, app, actor string, in docum
 					_, err = modelSendAPISpec(step)
 					plan.sendsAPIs = true
 				}
-			case "aclRuleCreate", "aclCreate", "aclRuleDel", "gaussOp", "dnsBind", "initMaster", "createVPCHWC", "createSubNetHWC", sqlToolStepType:
+			case sqlToolStepType:
 				if !runtimeAllowed {
-					return modelError("当前入口未绑定模型资源步骤 " + kind)
+					return modelError("当前入口未绑定数据库脚本步骤 " + kind)
 				}
 				_, err = validateModelResourceStep(kind, step)
 				plan.runsResources = true
-				if kind == "gaussOp" {
-					plan.usesCSB = true
-				}
-			case ecsStepType:
-				if !runtimeAllowed {
-					return modelError("当前入口未绑定云主机创建动作")
-				}
-				if _, err = readECSStep(step); err == nil {
-					plan.createsECS = true
-					plan.usesCSB = true
-				}
-			case eksStepType:
-				if !runtimeAllowed {
-					return modelError("当前入口未绑定建群动作")
-				}
-				if err = validateEKSOutput(step); err == nil {
-					plan.createsEKS = true
-				}
-			case componentStepType:
-				if !runtimeAllowed {
-					return modelError("当前入口未绑定容器组件部署动作")
-				}
-				if _, err = readComponentStep(step); err == nil {
-					plan.createsComponent = true
-				}
-			case ecrStepType:
-				if !runtimeAllowed {
-					return modelError("当前入口未绑定镜像仓库部署动作")
-				}
-				if _, err = readECRStep(step); err == nil {
-					plan.createsECR = true
-				}
-			case xacStepType:
-				if !runtimeAllowed {
-					return modelError("当前入口未绑定 XAC 部署动作")
-				}
-				if _, err = readXACStep(step); err != nil {
-					return err
-				}
-				plan.deploysXAC = true
-			case "deployByCsb", cloudDNSStep, cloudELBStep:
-				if !runtimeAllowed {
-					return modelError("当前入口未绑定资源栈部署动作")
-				}
-				if _, err = deploymentStackSpec(step); err != nil {
-					return err
-				}
-				plan.deploysStacks = true
-				plan.usesCSB = true
-				plan.resourceGraph = plan.resourceGraph || resourceStep(kind)
-			case "createHedsEC2", "newCreateHedsEC2":
-				if !runtimeAllowed {
-					return modelError("当前入口未绑定云主机部署动作")
-				}
-				if err = validateModelEC2Step(step); err == nil {
-					plan.createsEC2 = true
-				}
-			case elbCreateStepType:
-				if !runtimeAllowed {
-					return modelError("当前入口未绑定负载均衡部署动作")
-				}
-				if err = validateELBCreateStep(step); err == nil {
-					plan.createsELB = true
-				}
-			case "installBasement":
-				if !runtimeAllowed {
-					return modelError("当前入口未绑定基础组件安装")
-				}
-				spec, e := basementStepSpec(step)
-				if e != nil {
-					return e
-				}
-				if plan.basementRoles == nil {
-					plan.basementRoles = make(map[string]bool)
-				}
-				plan.basementRoles[spec.Role] = true
 			case "installMinion":
 				if !runtimeAllowed {
 					return modelError("当前入口未绑定模型节点安装")
@@ -396,24 +294,10 @@ func planLocalSteps(ctx context.Context, tx *sql.Tx, app, actor string, in docum
 				}
 				err = validateCatalogStep(step)
 				plan.recordsStacks = true
-			case "reportMaster":
-				if !runtimeAllowed {
-					return modelError("当前入口不支持受授权的 Master 登记")
-				}
-				if _, err = deploymentMasterSpec(step); err != nil {
-					return err
-				}
-				plan.reportMasters = true
-			case "syncIacConfigs":
-				var configs []document
-				configs, err = parseDeploymentSyncConfigs(step)
-				if err == nil && len(configs) > 0 && !runtimeAllowed {
-					return modelError("步骤 syncIacConfigs 需要支持原 Runtime 回执的受理入口")
-				}
-				point.point = maps.Clone(step)
-				point.point["configs"] = configs
-				plan.runtimeWrites = plan.runtimeWrites || len(configs) > 0
 			default:
+				if !isActiveStepType(kind) {
+					return modelError(retiredStepTypeLabel + ": " + kind)
+				}
 				return modelError("步骤 " + kind + " 需要已配置且授权的执行器")
 			}
 			if err != nil {
@@ -426,25 +310,8 @@ func planLocalSteps(ctx context.Context, tx *sql.Tx, app, actor string, in docum
 			plan.runsScripts = plan.runsScripts || point.child.runsScripts
 			plan.sendsAPIs = plan.sendsAPIs || point.child.sendsAPIs
 			plan.runsResources = plan.runsResources || point.child.runsResources
-			plan.runtimeWrites = plan.runtimeWrites || point.child.runtimeWrites
-			if len(point.child.basementRoles) != 0 {
-				if plan.basementRoles == nil {
-					plan.basementRoles = make(map[string]bool)
-				}
-				maps.Copy(plan.basementRoles, point.child.basementRoles)
-			}
 			plan.installsMinion = plan.installsMinion || point.child.installsMinion
 			plan.recordsStacks = plan.recordsStacks || point.child.recordsStacks
-			plan.reportMasters = plan.reportMasters || point.child.reportMasters
-			plan.createsECS = plan.createsECS || point.child.createsECS
-			plan.createsEKS = plan.createsEKS || point.child.createsEKS
-			plan.createsComponent = plan.createsComponent || point.child.createsComponent
-			plan.createsECR = plan.createsECR || point.child.createsECR
-			plan.deploysXAC = plan.deploysXAC || point.child.deploysXAC
-			plan.deploysStacks = plan.deploysStacks || point.child.deploysStacks
-			plan.resourceGraph = plan.resourceGraph || point.child.resourceGraph
-			plan.createsELB = plan.createsELB || point.child.createsELB
-			plan.createsEC2 = plan.createsEC2 || point.child.createsEC2
 		}
 		plan.steps = append(plan.steps, point)
 	}
@@ -512,7 +379,7 @@ func (s service) saveDeploymentPlan(ctx context.Context, tx *sql.Tx, app string,
 	status := "success"
 	if binding != "" {
 		status = "create"
-		plan.job["runtimeGlobalWork"], plan.job["status"], plan.job["pluginType"] = true, status, runtimeConfigPlugin(binding)
+		plan.job["runtimeGlobalWork"], plan.job["status"], plan.job["pluginType"] = true, status, "local-environment"
 		// v79 can still run its own admitted tasks. Its reconciler must skip
 		// the new private envelope without repeatedly claiming an unreadable job.
 		if plan.protectedDefaults {
@@ -536,44 +403,8 @@ func (s service) saveDeploymentPlan(ctx context.Context, tx *sql.Tx, app string,
 		if plan.catalogBinding != "" {
 			plan.job["pluginType"] = catalogPlugin
 		}
-		if plan.masterBinding != "" {
-			plan.job["pluginType"] = masterReportPlugin
-		}
-		if plan.stackBinding != "" {
-			plan.job["pluginType"] = csbStackPlugin
-			if plan.resourceGraph {
-				plan.job["pluginType"] = resourceStackPlugin
-			}
-		}
-		if plan.elbCreateBinding != "" {
-			plan.job["pluginType"] = elbCreatePlugin
-		}
-		if plan.modelEC2Binding != "" {
-			plan.job["pluginType"] = modelEC2Plugin
-		}
 		if plan.minionBinding != "" {
 			plan.job["pluginType"] = modelInstallPlugin
-		}
-		if plan.basementBinding != "" {
-			plan.job["pluginType"] = modelBasementPlugin
-		}
-		if plan.xacBinding != "" {
-			plan.job["pluginType"] = xacPlugin
-		}
-		if plan.ecrBinding != "" {
-			plan.job["pluginType"] = ecrPlugin
-		}
-		if plan.componentBinding != "" {
-			plan.job["pluginType"] = componentPlugin
-		}
-		if plan.eksBinding != "" {
-			plan.job["pluginType"] = eksPlugin
-		}
-		if plan.ecsBinding != "" {
-			plan.job["pluginType"] = ecsPlugin
-		}
-		if plan.job.string("csbDeployTaskId") != "" {
-			plan.job["csbAppDriver"], plan.job["pluginType"] = plan.job["pluginType"], csbAppPlugin
 		}
 		plan.job["inputParams"] = runtimeWorkInputMetadata(plan.inputs, plan.mapped)
 		delete(plan.job, "startDate")
@@ -585,12 +416,7 @@ func (s service) saveDeploymentPlan(ctx context.Context, tx *sql.Tx, app string,
 	var apiSteps map[string]modelSendAPIStep
 	var resourceSteps map[string]modelResourceStep
 	var catalogSteps map[string]catalogStep
-	var basementSteps map[string]admittedBasementStep
 	var minionSteps map[string]admittedInstallStep
-	var masterSteps map[string]admittedMasterStep
-	var stackSteps map[string]admittedStackStep
-	var elbSteps map[string]runtimeELBCreateStep
-	var computeSteps map[string]runtimeModelEC2Step
 	tasks := make([]document, 0, len(plan.steps))
 	for _, step := range plan.steps {
 		point := step.point
@@ -599,9 +425,6 @@ func (s service) saveDeploymentPlan(ctx context.Context, tx *sql.Tx, app string,
 			continue
 		}
 		if step.child != nil {
-			if id := plan.job.string("csbDeployTaskId"); id != "" {
-				step.child.job["csbDeployTaskId"] = id
-			}
 			step.child.protectedDefaults = plan.protectedDefaults
 			step.child.updateConfigBinding = plan.updateConfigBinding
 			step.child.fileBinding, step.child.fileRules, step.child.fileApproval = plan.fileBinding, plan.fileRules, plan.fileApproval
@@ -609,18 +432,7 @@ func (s service) saveDeploymentPlan(ctx context.Context, tx *sql.Tx, app string,
 			step.child.apiBinding = plan.apiBinding
 			step.child.resourceBinding = plan.resourceBinding
 			step.child.minionBinding = plan.minionBinding
-			step.child.basementBinding = plan.basementBinding
 			step.child.catalogBinding = plan.catalogBinding
-			step.child.masterBinding = plan.masterBinding
-			step.child.stackBinding = plan.stackBinding
-			step.child.ecsBinding, step.child.ecsTargets = plan.ecsBinding, plan.ecsTargets
-			step.child.eksBinding, step.child.eksTargets = plan.eksBinding, plan.eksTargets
-			step.child.componentBinding, step.child.componentTargets = plan.componentBinding, plan.componentTargets
-			step.child.ecrBinding = plan.ecrBinding
-			step.child.xacBinding = plan.xacBinding
-			step.child.resourceGraph = plan.resourceGraph
-			step.child.elbCreateBinding = plan.elbCreateBinding
-			step.child.modelEC2Binding = plan.modelEC2Binding
 			if err := s.saveDeploymentPlan(ctx, tx, app, step.child, binding, action); err != nil {
 				return err
 			}
@@ -730,23 +542,6 @@ func (s service) saveDeploymentPlan(ctx context.Context, tx *sql.Tx, app string,
 			}
 			catalogSteps[taskID] = admitted
 		}
-		if kind == "installBasement" && plan.basementBinding != "" {
-			admitted := admittedBasementStep{Disabled: point["disable"] == true}
-			if !admitted.Disabled {
-				spec, err := basementStepSpec(point)
-				if err != nil {
-					return err
-				}
-				// Resolve the inherited timeout once when the original model is
-				// admitted, before any public job progress can be edited.
-				spec.Timeout = int(modelInstallDuration(modelInstallSpec{Timeout: spec.Timeout}, plan.job) / time.Second)
-				admitted.Spec = spec
-			}
-			if basementSteps == nil {
-				basementSteps = make(map[string]admittedBasementStep)
-			}
-			basementSteps[taskID] = admitted
-		}
 		if kind == "installMinion" && plan.minionBinding != "" {
 			admitted := admittedInstallStep{Disabled: point["disable"] == true}
 			if !admitted.Disabled {
@@ -760,134 +555,6 @@ func (s service) saveDeploymentPlan(ctx context.Context, tx *sql.Tx, app string,
 				minionSteps = make(map[string]admittedInstallStep)
 			}
 			minionSteps[taskID] = admitted
-		}
-		if kind == "reportMaster" && point["disable"] != true {
-			spec, err := deploymentMasterSpec(point)
-			if err != nil {
-				return err
-			}
-			if masterSteps == nil {
-				masterSteps = make(map[string]admittedMasterStep)
-			}
-			masterSteps[taskID] = admittedMasterStep{MasterReportInput: spec}
-		}
-		if kind == ecsStepType && binding != "" {
-			admitted := admittedStackStep{Disabled: point["disable"] == true, Input: CSBStackInput{ECS: &ecsModelStep{}}}
-			if !admitted.Disabled {
-				spec, err := readECSStep(point)
-				if err != nil {
-					return err
-				}
-				spec.Plan.AdminPass, err = s.ecsPlanPassword(ctx, tx, app, plan.model.string("amId"), spec.Plan.AdminPass)
-				if err != nil {
-					return err
-				}
-				admitted.Input.ECS = spec
-				admitted.Timeout = eksStepTimeout(point, plan.job)
-			}
-			if stackSteps == nil {
-				stackSteps = map[string]admittedStackStep{}
-			}
-			stackSteps[taskID] = admitted
-		}
-		if kind == eksStepType && binding != "" {
-			admitted := admittedStackStep{Disabled: point["disable"] == true, Input: CSBStackInput{EKS: &eksModelStep{}}}
-			if !admitted.Disabled {
-				if err := validateEKSOutput(point); err != nil {
-					return err
-				}
-
-				admitted.Input.EKS = &eksModelStep{Plan: eksTemplatePlan(), Output: point.string("outParam")}
-				admitted.Timeout = eksStepTimeout(point, plan.job)
-			}
-			if stackSteps == nil {
-				stackSteps = map[string]admittedStackStep{}
-			}
-			stackSteps[taskID] = admitted
-		}
-		if kind == componentStepType && binding != "" {
-			admitted := admittedStackStep{Disabled: point["disable"] == true, Input: CSBStackInput{Component: &modelComponentStep{}}}
-			if !admitted.Disabled {
-				spec, err := readComponentStep(point)
-				if err != nil {
-					return err
-				}
-				admitted.Input.Component = spec
-				admitted.Timeout = int(modelInstallDuration(modelInstallSpec{Timeout: spec.Timeout}, plan.job) / time.Second)
-			}
-			if stackSteps == nil {
-				stackSteps = map[string]admittedStackStep{}
-			}
-			stackSteps[taskID] = admitted
-		}
-		if kind == ecrStepType && binding != "" {
-			admitted := admittedStackStep{Disabled: point["disable"] == true, Input: CSBStackInput{ECR: &ecrModelStep{}}}
-			if !admitted.Disabled {
-				spec, err := readECRStep(point)
-				if err != nil {
-					return err
-				}
-				admitted.Input.ECR = spec
-				admitted.Timeout = int(modelInstallDuration(modelInstallSpec{Timeout: spec.Timeout}, plan.job) / time.Second)
-			}
-			if stackSteps == nil {
-				stackSteps = map[string]admittedStackStep{}
-			}
-			stackSteps[taskID] = admitted
-		}
-		if kind == xacStepType && (plan.xacBinding != "" || plan.ecrBinding != "" || plan.componentBinding != "" || plan.eksBinding != "" || plan.ecsBinding != "") {
-			step := admittedStackStep{Disabled: point["disable"] == true}
-			if !step.Disabled {
-				spec, err := readXACStep(point)
-				if err != nil {
-					return err
-				}
-				step.Input.XAC = &spec
-				step.Timeout = int(modelInstallDuration(modelInstallSpec{Timeout: spec.Timeout}, plan.job) / time.Second)
-			}
-			if stackSteps == nil {
-				stackSteps = make(map[string]admittedStackStep)
-			}
-			stackSteps[taskID] = step
-		}
-		if (kind == "deployByCsb" || resourceStep(kind)) && point["disable"] != true {
-			spec, err := deploymentStackSpec(point)
-			if err != nil {
-				return err
-			}
-			if stackSteps == nil {
-				stackSteps = make(map[string]admittedStackStep)
-			}
-			// The task title is the original template label. The execution
-			// snapshot records the label in the admitted job's context.
-			exec["stepName"], err = s.provider.csbStack.taskField(plan.job.string("createBy"), point.string("stepName"))
-			if err != nil {
-				return err
-			}
-			if spec.Resource != nil {
-				spec.Resource, err = s.provider.csbStack.bindResourceContext(plan.job.string("createBy"), spec.Resource)
-				if err != nil {
-					return err
-				}
-			}
-			stackSteps[taskID] = admittedStackStep{Input: spec}
-		}
-		if modelEC2Kind(kind) && point["disable"] != true {
-			if computeSteps == nil {
-				computeSteps = make(map[string]runtimeModelEC2Step)
-			}
-			computeSteps[taskID] = runtimeModelEC2Step{Spec: modelEC2Original(point)}
-		}
-		if kind == elbCreateStepType && point["disable"] != true {
-			if elbSteps == nil {
-				elbSteps = make(map[string]runtimeELBCreateStep)
-			}
-			elbSteps[taskID] = runtimeELBCreateStep{Spec: document{
-				"stepType": kind, "relatedEc2": point["relatedEc2"], "listeners": point["listeners"], "outParam": point["outParam"],
-			}}
-		}
-		if kind == "syncIacConfigs" && point["disable"] != true {
-			exec["configs"] = point["configs"]
 		}
 		if kind == "sleepStep" {
 			for _, key := range []string{"startAmId", "startName", "amName", "dependList", "skip"} {
@@ -906,7 +573,7 @@ func (s service) saveDeploymentPlan(ctx context.Context, tx *sql.Tx, app string,
 			task["startDate"], task["endDate"] = now, now
 		} else {
 			task["timeOut"] = plan.job["timeOut"]
-			if (kind == "sleepStep" || kind == "reportMaster" || kind == "installMinion" || kind == "installBasement" || scopedStackKind(kind)) && point["timeOut"] != nil {
+			if (kind == "sleepStep" || kind == "installMinion") && point["timeOut"] != nil {
 				task["timeOut"] = point["timeOut"]
 			}
 		}
@@ -945,35 +612,16 @@ func (s service) saveDeploymentPlan(ctx context.Context, tx *sql.Tx, app string,
 		if plan.updateConfigBinding != "" {
 			configGraph = modelUpdateConfigGraph(plan.job, tasks)
 		}
-		ecsGraph := ""
-		if plan.ecsBinding != "" {
-			ecsGraph = ecsGraphBinding(plan.job, tasks)
-		}
-		eksGraph := ""
-		if plan.eksBinding != "" {
-			eksGraph = eksGraphBinding(plan.job, tasks)
-		}
-		componentGraph := ""
-		if plan.componentBinding != "" {
-			componentGraph = componentGraphBinding(plan.job, tasks)
-		}
-		ecrGraph := ""
-		if plan.ecrBinding != "" {
-			ecrGraph = ecrGraphBinding(plan.job, tasks)
-		}
-		if err := s.createRuntimeWork(ctx, tx, runtimeWork{ecsBinding: plan.ecsBinding, ecsGraph: ecsGraph, ecsTargets: plan.ecsTargets, eksBinding: plan.eksBinding, eksTargets: plan.eksTargets, eksGraph: eksGraph, componentBinding: plan.componentBinding, componentTargets: plan.componentTargets, componentGraph: componentGraph, ecrBinding: plan.ecrBinding, ecrGraph: ecrGraph, updateConfigBinding: plan.updateConfigBinding, updateConfigGraph: configGraph, updateConfigSteps: configSteps,
+		if err := s.createRuntimeWork(ctx, tx, runtimeWork{
+			updateConfigBinding: plan.updateConfigBinding, updateConfigGraph: configGraph, updateConfigSteps: configSteps,
 			jobID: id, appID: app, actor: plan.job.string("createBy"), binding: binding, action: action, inputs: plan.inputs,
 			fileGraph: graph, fileBinding: plan.fileBinding, fileRules: plan.fileRules, fileApproval: plan.fileApproval, fileSteps: fileSteps,
 			scriptGraph: scriptGraph, scriptBinding: plan.scriptBinding, scriptApproval: plan.scriptApproval, scriptSteps: scriptSteps,
 			apiGraph: apiGraph, apiBinding: plan.apiBinding, apiSteps: apiSteps,
 			resourceGraph: resourceGraph, resourceBinding: plan.resourceBinding, resourceSteps: resourceSteps,
 			catalogBinding: plan.catalogBinding, catalogSteps: catalogSteps,
-			protectedDefaults: plan.protectedDefaults, masterBinding: plan.masterBinding, masterSteps: masterSteps,
-			stackBinding: plan.stackBinding, stackSteps: stackSteps, xacBinding: plan.xacBinding,
-			elbCreateBinding: plan.elbCreateBinding, elbCreateSteps: elbSteps,
-			modelEC2Binding: plan.modelEC2Binding, modelEC2Steps: computeSteps,
-			minionBinding: plan.minionBinding, minionSteps: minionSteps,
-			basementBinding: plan.basementBinding, basementSteps: basementSteps,
+			protectedDefaults: plan.protectedDefaults,
+			minionBinding:     plan.minionBinding, minionSteps: minionSteps,
 		}); err != nil {
 			return err
 		}

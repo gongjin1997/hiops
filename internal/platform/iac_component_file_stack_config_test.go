@@ -164,9 +164,6 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 		return nodeoperation.Result{Success: true, Message: work.Path, SHA256: work.SHA256, FileUser: work.User, FileMode: mode, OwnerPrimaryGroup: true}
 	}
 
-	// A stack-config registration does not authorize direct IaC file creation.
-	post(legacyappmodel.IACJobPrefix+"/create", portalInput{"type": "file", "agent": "go", "sourceType": "stack-config",
-		"filePath": configID, "targetPath": path, "execUser": user, "hosts": []string{host}}, actor, "201")
 	id := start()
 	log(id, "running")
 	var fingerprint, params, exposed, digest string

@@ -60,12 +60,7 @@ func (s service) admitWithDeploymentDefaults(ctx context.Context, app, actor str
 		return result, tx.Commit()
 	}
 	result, err := attempt()
-	if !errors.Is(err, errReadDeploymentDefaults) {
-		return result, err
-	}
-	defaults.queried = true
-	defaults.remote, defaults.queryError = s.provider.runtimeGlobalParameterQuery(app).listDefaults(ctx)
-	return attempt()
+	return result, err
 }
 
 func mergeDeploymentInputs(defaults, explicit map[string]document) map[string]document {
@@ -168,7 +163,7 @@ func (d *deploymentDefaultInputs) readGlobalRows(ctx context.Context, tx *sql.Tx
 		}
 		d.binding, d.selected = binding, true
 	}
-	if d.binding == "" && (d.localOnly || d.service.provider.runtimeGlobalParameterQuery(d.app) == nil) {
+	if d.binding == "" {
 		return nil, nil
 	}
 	if d.actor == "" || d.service.authorizeParameterDefaults == nil {

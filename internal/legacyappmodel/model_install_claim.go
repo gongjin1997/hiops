@@ -112,7 +112,7 @@ func modelStepGraphClaimAllowed(ctx context.Context, tx *sql.Tx, project, app, a
 	for {
 		id := job.string("jobId")
 		if id == "" || seen[id] || len(seen) > 30 || job.string("createBy") != actor || job.string("groupId") != group ||
-			job["runtimeGlobalWork"] != true || (kind == "sendFile" && !controlPlugin(deploymentDriver(job)) || kind != "sendFile" && !supportsModelMinion(deploymentDriver(job))) || kind == "installBasement" && !supportsBasement(deploymentDriver(job)) || job.string("esImportState") == esImportPending {
+			job["runtimeGlobalWork"] != true || (kind == "sendFile" && !controlPlugin(deploymentDriver(job)) || kind != "sendFile" && !supportsModelMinion(deploymentDriver(job))) || job.string("esImportState") == esImportPending {
 			return false, false, nil
 		}
 		seen[id] = true
@@ -152,32 +152,6 @@ func modelStepGraphClaimAllowed(ctx context.Context, tx *sql.Tx, project, app, a
 			paused = true
 		case "create", "running":
 		default:
-			return false, false, nil
-		}
-	}
-	if job.string("pluginType") == csbAppPlugin {
-		orderDoc, err := findDocument(ctx, tx, resourceOrderFamily, job.string("opsId"), "id", app, false)
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, false, nil
-		}
-		if err != nil {
-			return false, false, err
-		}
-		step, err := csbDeploymentTask(ctx, tx, app, orderDoc)
-		if err != nil {
-			return false, false, err
-		}
-		if step == nil || !csbRootMatches(orderDoc, step, job) {
-			return false, false, nil
-		}
-		if orderDoc.string("ingressScope") != "" {
-			if len(providers) != 1 || !providers[0].allowsQueuedIngress(project, app, environmentWork{family: resourceOrderFamily, executor: csbAppExecutor, actor: actor, ingressActor: orderDoc.string("ingressActor"), ingressScope: orderDoc.string("ingressScope"), ingressService: orderDoc.string("ingressService")}) {
-				return false, false, nil
-			}
-		}
-		if orderDoc.string("status") == "stop" {
-			paused = true
-		} else if orderDoc.string("status") != "running" || orderDoc.string("providerPhase") != csbDeployRunning || step.string("status") != "running" {
 			return false, false, nil
 		}
 	}

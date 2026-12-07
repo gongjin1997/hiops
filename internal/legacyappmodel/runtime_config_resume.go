@@ -6,8 +6,7 @@ import (
 	"strings"
 )
 
-// Resume from the recorded cursor. A write already in flight remains a
-// readback candidate, including when the operator stopped the entire group.
+// Resume from the recorded cursor.
 func (s service) resumeRuntimeDeployment(ctx context.Context, tx *sql.Tx, app string, target document, now string) (document, error) {
 	if target.string("parentId") != "" || target.string("status") != "stop" {
 		return nil, modelError("请选择已停止的根部署作业")
@@ -65,15 +64,6 @@ func (s service) resumeRuntimeJob(ctx context.Context, tx *sql.Tx, app string, j
 	}
 	if !found || work.actor != job.string("createBy") || !s.deploymentBindingAvailable(app, work) {
 		return modelError("部署作业与受理时的目标不匹配")
-	}
-	if work.ecsBinding != "" && !validECSGraph(work, job) || work.eksBinding != "" && !validEKSGraph(work, job) {
-		return modelError("集群步骤与受理的部署图不一致")
-	}
-	if work.componentBinding != "" && !validComponentGraph(work, job) {
-		return modelError("容器组件步骤与受理时的部署图不一致")
-	}
-	if work.ecrBinding != "" && !validECRGraph(work, job) {
-		return modelError("镜像仓库步骤与受理时的部署图不一致")
 	}
 	if work.updateConfigBinding != "" {
 		if work.updateConfigGraph != modelUpdateConfigGraph(job, job.objects("taskList")) {
@@ -139,14 +129,14 @@ func (s service) resumeRuntimeJob(ctx context.Context, tx *sql.Tx, app string, j
 	}
 	if work.resourceBinding != "" {
 		if work.resourceGraph != modelResourceGraphBinding(job, job.objects("taskList")) {
-			return modelError("资源部署步骤与受理时不符")
+			return modelError("数据库脚本步骤与受理时不符")
 		}
 		allowed, err := s.canDeployStack(ctx, tx, work.actor, work.action, false)
 		if err != nil {
 			return err
 		}
 		if !allowed {
-			return modelError("原账号无权恢复资源部署步骤")
+			return modelError("原账号无权恢复数据库脚本步骤")
 		}
 	}
 	for _, step := range work.catalogSteps {
@@ -162,19 +152,6 @@ func (s service) resumeRuntimeJob(ctx context.Context, tx *sql.Tx, app string, j
 		}
 		break
 	}
-	for _, step := range work.basementSteps {
-		if step.Disabled {
-			continue
-		}
-		o := ModelBasementOrder{Project: s.parameterEnvironment, App: app, Actor: work.actor, Action: work.action, Role: step.Spec.Role}
-		allowed, err := s.canInstallBasement(ctx, tx, o, false)
-		if err != nil {
-			return err
-		}
-		if !allowed {
-			return modelError("原操作账号无权恢复本环境的基础组件安装")
-		}
-	}
 	if work.minionBinding != "" {
 		ok, err := s.canInstallModelNode(ctx, tx, app, work.actor, work.action)
 		if err != nil {
@@ -184,25 +161,7 @@ func (s service) resumeRuntimeJob(ctx context.Context, tx *sql.Tx, app string, j
 			return modelError("原操作账号无权恢复模型节点安装")
 		}
 	}
-	if work.masterBinding != "" {
-		ok, err := s.canReportMaster(ctx, tx, work.actor, work.action)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return modelError("原账号无权恢复主节点登记")
-		}
-	}
-	if work.ecsBinding != "" || work.eksBinding != "" || work.componentBinding != "" || work.ecrBinding != "" || work.xacBinding != "" || work.stackBinding != "" || work.elbCreateBinding != "" || work.modelEC2Binding != "" {
-		ok, err := s.canDeployStack(ctx, tx, work.actor, work.action, false)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return modelError("原账号无权恢复本环境的资源栈部署")
-		}
-	}
-	if !strings.HasPrefix(work.binding, modelUpdateConfigPrefix) && !strings.HasPrefix(work.binding, modelFilePrefix) && !strings.HasPrefix(work.binding, catalogBindingPrefix) && !strings.HasPrefix(work.binding, ecsOnlyPrefix) && !strings.HasPrefix(work.binding, eksOnlyPrefix) && !strings.HasPrefix(work.binding, componentOnlyPrefix) && !strings.HasPrefix(work.binding, ecrOnlyBindingPrefix) && !strings.HasPrefix(work.binding, xacOnlyBindingPrefix) && !strings.HasPrefix(work.binding, modelBasementPrefix) && !strings.HasPrefix(work.binding, modelInstallPrefix) && !strings.HasPrefix(work.binding, csbLocalAppPrefix) && !isMasterOnlyBinding(work.binding) && !strings.HasPrefix(work.binding, csbOnlyBindingPrefix) && !strings.HasPrefix(work.binding, elbOnlyBindingPrefix) && !strings.HasPrefix(work.binding, modelEC2OnlyPrefix) && s.authorizeRuntimeWrite != nil {
+	if !strings.HasPrefix(work.binding, modelUpdateConfigPrefix) && !strings.HasPrefix(work.binding, modelFilePrefix) && !strings.HasPrefix(work.binding, modelScriptPrefix) && !strings.HasPrefix(work.binding, modelSendAPIPrefix) && !strings.HasPrefix(work.binding, modelResourcePrefix) && !strings.HasPrefix(work.binding, catalogBindingPrefix) && !strings.HasPrefix(work.binding, modelInstallPrefix) && s.authorizeRuntimeWrite != nil {
 		allowed, err := s.authorizeRuntimeWrite(ctx, tx, work.actor, work.action)
 		if err != nil {
 			return err
@@ -242,9 +201,6 @@ func (s service) resumeRuntimeJob(ctx context.Context, tx *sql.Tx, app string, j
 			if !strings.EqualFold(task.string("taskType"), ref.string("taskType")) {
 				return modelError("部署步骤的类型与作业不一致")
 			}
-			if step, ok := work.stackSteps[childID]; ok && step.Input.ECR != nil && (step.Result == "fail" || step.Result == "timeout") {
-				return modelError("已终止的镜像仓库步骤需要新的部署作业")
-			}
 			if step, ok := work.updateConfigSteps[childID]; ok && (step.Result == "fail" || step.Result == "timeout") {
 				return modelError("已结束的配置更新需要新的部署作业")
 			}
@@ -257,14 +213,11 @@ func (s service) resumeRuntimeJob(ctx context.Context, tx *sql.Tx, app string, j
 			if step, ok := work.apiSteps[childID]; ok && (step.Result == "fail" || step.Result == "timeout") {
 				return modelError("已结束的接口调用步骤需要新的部署作业")
 			}
+			if step, ok := work.resourceSteps[childID]; ok && (step.Result == "fail" || step.Result == "timeout") {
+				return modelError("已结束的数据库脚本步骤需要新的部署作业")
+			}
 			if step, ok := work.catalogSteps[childID]; ok && (step.Result == "fail" || step.Result == "timeout") {
 				return modelError("已终止的运维堆栈登记需要新的部署作业")
-			}
-			if step, ok := work.basementSteps[childID]; ok && (step.Result == "fail" || step.Result == "timeout") {
-				return modelError("已终止的基础组件步骤需要新的部署作业")
-			}
-			if step, ok := work.stackSteps[childID]; ok && step.Input.XAC != nil && (step.Result == "fail" || step.Result == "timeout") {
-				return modelError("已结束的 XAC 步骤需要新的部署作业")
 			}
 			if task.string("status") == "success" {
 				continue
@@ -272,10 +225,7 @@ func (s service) resumeRuntimeJob(ctx context.Context, tx *sql.Tx, app string, j
 			if step, ok := work.minionSteps[childID]; ok && (step.Result == "fail" || step.Result == "timeout") {
 				return modelError("已经结束的节点安装需要新的部署作业")
 			}
-			if step, ok := work.stackSteps[childID]; ok && (step.Result == "fail" || step.Result == "timeout") {
-				return modelError("已结束的资源栈步骤需要新的部署作业")
-			}
-			if task.string("status") != "stop" && task.string("status") != "create" || task.string("configPhase") == "rejected" || task.string("configPhase") == "expired" || task.string("configPhase") == elbCreateUnconfirmedPhase || task.string("configPhase") == modelEC2Unconfirmed {
+			if task.string("status") != "stop" && task.string("status") != "create" || task.string("configPhase") == "rejected" || task.string("configPhase") == "expired" {
 				return modelError("已失败的步骤需要新的部署作业")
 			}
 			task["status"] = "create"

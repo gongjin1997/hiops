@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
-	"liveops/internal/legacyappmodel"
 	"liveops/internal/legacysystem"
 )
 
@@ -18,11 +17,10 @@ var policyURI = regexp.MustCompile(`^/?[a-zA-Z0-9_*/.%&?=-]+$`)
 var policyVerbs = map[string]bool{"GET": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true, "OPTIONS": true}
 
 var nativeLibraryRule = regexp.MustCompile(`^/liveops/api/v1/system/environments/[a-zA-Z0-9._*-]+/delivery-files(?:/content)?$`)
-var nativeCSBRetryRule = regexp.MustCompile(`^/liveops/api/v1/resource-orders/csb/(?:\*|[a-f0-9]{64})/report/retry$`)
 
 func validPolicyURI(uri string) bool {
 	return len(uri) >= 3 && len(uri) <= 256 && policyURI.MatchString(uri) && !strings.Contains(uri, "..") && !strings.Contains(uri, "//") &&
-		(!strings.HasPrefix(uri, "/liveops/api/") || nativeLibraryRule.MatchString(uri) || uri == legacyappmodel.CSBOrderPath || nativeCSBRetryRule.MatchString(uri))
+		(!strings.HasPrefix(uri, "/liveops/api/") || nativeLibraryRule.MatchString(uri))
 }
 func canonicalBusinessPath(uri string) string {
 	if tail, ok := strings.CutPrefix(uri, "/liveops/agent-platform/api/"); ok {
@@ -92,11 +90,6 @@ func checkBusinessPolicy(w http.ResponseWriter, ctx context.Context, db business
 
 func (s *Server) enforceBusinessPolicy(w http.ResponseWriter, r *http.Request, env environmentView, user string) bool {
 	raw := r.URL.Path
-	if raw == legacyappmodel.CSBOrderPath && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
-		return checkBusinessPolicy(w, r.Context(), s.DB, env.ID, env.Role, user, []businessRoute{
-			{http.MethodGet, raw}, {http.MethodPost, legacyappmodel.ResourceStackPrefix + "/queryService"},
-		}, true)
-	}
 	path := canonicalBusinessPath(raw)
 	routes := []businessRoute{{r.Method, raw}, {r.Method, path}}
 	if tail, ok := strings.CutPrefix(path, "/liveops/foundation/api/"); ok {

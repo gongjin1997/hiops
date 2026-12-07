@@ -302,7 +302,6 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 	const workKey = "0123456789abcdef"
 	s, h := projectionServer(t, Options{
 		LegacyAppID:  app,
-		DisableCSB:   true,
 		ConfigCenter: legacyconfigcenter.Options{WorkKey: workKey},
 		Delivery: legacydelivery.Options{
 			CredentialKey: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
@@ -404,17 +403,13 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 	if ver, _ := intOut["schemaVersion"].(float64); int(ver) < 99 {
 		t.Fatalf("expected schemaVersion >= 99, got: %v", intOut["schemaVersion"])
 	}
-	csb, _ := intOut["csb"].(map[string]any)
-	if csb["disabled"] != true {
-		t.Fatalf("expected csb.disabled=true, got: %+v", csb)
-	}
 	posture, _ := intOut["securityPosture"].(map[string]any)
 	if posture["sshPasswordExecDisabled"] != true || posture["basementChannelRetired"] != true || posture["operationLogAESGCMEnabled"] != true {
 		t.Fatalf("unexpected C-class securityPosture: %+v", posture)
 	}
 	providers, _ := intOut["externalProviders"].([]any)
-	if len(providers) < 8 {
-		t.Fatalf("expected all 8 externalProviders diagnostics, got %d", len(providers))
+	if len(providers) < 4 {
+		t.Fatalf("expected all 4 externalProviders diagnostics, got %d", len(providers))
 	}
 
 	// 5. C-class negative checks: opsFile execCommand rejects SSH password payload (HTTP 422 code 201), opsSalt rejects basement.
