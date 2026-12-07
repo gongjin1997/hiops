@@ -1,0 +1,93 @@
+# 禁用词豁免清单（格式：路径通配 规则序号或* # 原因与删除阶段）
+# 规则文件、豁免清单与基线文件自身不检查；每阶段结束时同步收缩，P8-04 清空。
+
+# 过渡文档与一次性升级包（P8-04 删除）
+docs/refactor/** * # 过渡期迁移对照、基线与阶段报告，P8-04 删除
+系统分析现状.md * # 过渡期现状分析文档，P8-04 删除
+internal/migrate/previous/** * # 一次性升级包与脱敏迁移样本，P8-04 删除
+
+# 原版前端包与页面适配（P6-16 删除）
+internal/webui/releases/** * # 原版前端压缩包，P6-16 删除
+internal/webui/resource-orders.* * # 云资源订购前端适配，P1-01 删除
+internal/webui/role_controls.go * # 原节点平台角色前端适配，P1-03 删除
+internal/webui/role-controls.* * # 原节点平台角色前端适配，P1-03 删除
+internal/webui/role_observation.go * # 原节点平台角色观测前端适配，P1-03 删除
+
+# 3.1 云资源待删除路径（P1-01 / P3-08 删除）
+internal/legacyappmodel/cloud_* * # 云资源实现，P1-01/P3-08 删除
+internal/legacyappmodel/csb_* * # 资源栈实现，P1-01 删除
+internal/legacyappmodel/ec2.go * # 云主机实现，P1-01 删除
+internal/legacyappmodel/ecs_* * # 云主机实现，P1-01 删除
+internal/legacyappmodel/ecr_* * # 镜像仓库申请实现，P1-01 删除
+internal/legacyappmodel/eks_* * # 容器集群实现，P1-01 删除
+internal/legacyappmodel/elb_create_* * # 负载均衡实现，P1-01 删除
+internal/legacyappmodel/e4x_config_history.go * # 云区域配置历史，P1-01 删除
+internal/legacyappmodel/flavors.go * # 云主机规格，P1-01 删除
+internal/legacyappmodel/historical_dns_* * # 历史云 DNS，P1-01 删除
+internal/legacyappmodel/historical_gauss_* * # 历史云数据库，P1-01 删除
+internal/legacyappmodel/historical_runtime_reader.go * # 历史运行时核对，P1-01 删除
+internal/legacyappmodel/model_ec2_* * # 云主机步骤，P1-01 删除
+internal/legacyappmodel/model_resource_providers.go * # 云资源步骤提供方，P1-01 删除
+internal/legacyappmodel/model_resource_steps.go * # 云资源步骤，P1-01 删除
+internal/legacyappmodel/open_service* * # 开通服务，P1-01 删除
+internal/legacyappmodel/resource_* * # 云资源相关，P1-01 删除
+internal/legacyappmodel/runtime_attachments.go * # 云运行时附件，P1-01 删除
+internal/legacyappmodel/runtime_global_parameters.go * # 云运行时全局参数，P1-01 删除
+internal/legacyappmodel/subscription* * # 订购实现，P1-01 删除
+internal/legacyappmodel/tenant* * # 租户实现，P1-01 删除
+internal/legacyappmodel/xac_* * # 外部模板引擎步骤，P1-01/P3-08 删除
+internal/legacyappmodel/component_kube* * # 容器组件，P1-01 删除
+internal/legacyappmodel/component_provider.go * # 容器组件提供方，P1-01 删除
+internal/legacyappmodel/component_runtime.go * # 容器组件运行时，P1-01 删除
+internal/legacyappmodel/component_worker.go * # 容器组件后台任务，P1-01 删除
+internal/legacyappmodel/master_report_* * # 登记主节点步骤，P1-01/P3-08 删除
+internal/legacyappmodel/environment_resource_* * # 环境云资源，P1-01 删除
+internal/platform/csb_prior_orders.go * # 历史资源栈订单，P1-01 删除
+internal/platform/clouddragon_files.go * # 外部制品库，P1-01/P3-08 删除
+internal/platform/clouddragon_storage.go * # 外部制品库存储，P1-01/P3-08 删除
+internal/platform/legacy_resource_agent.go * # 云资源节点代理，P1-01 删除
+internal/platform/engineering_dialing.go * # 外部拨测，P3-02/P3-08 删除
+internal/platform/engineering_legacy_dialing.go * # 外部拨测兼容，P3-02/P3-08 删除
+internal/gaiaprovider/** * # 外部主机感知与拨测客户端，P3-08 删除
+internal/iacprovider/** * # 外部 IaC 平台客户端，P3-08 删除
+
+# 3.2 服务模型待删除路径（P1-02 删除）
+internal/legacysystem/service_model_navigation.sql * # 服务模型导航，P1-02 删除
+internal/legacyconfig/model_* * # 服务模型，P1-02 删除
+internal/legacyconfig/metadata_catalog.go * # 服务模型元模型，P1-02 删除
+
+# 3.3 原节点平台待删除路径（P1-03 删除）
+internal/legacyagent/** * # 原节点平台包，P1-03 删除
+internal/noderoleevidence/** * # 原节点角色证据包，P1-03 删除
+internal/platform/node_role_* * # 原节点角色管理，P1-03 删除
+internal/platform/legacy_agent_* * # 原节点平台维护，P1-03 删除
+internal/platform/direct_basement* * # 原基础组件直连，P1-03 删除
+internal/platform/model_basement_* * # 安装基础组件步骤，P1-03 删除
+internal/platform/node_agent_install_legacy.go * # 原节点安装兼容，P1-03 删除
+internal/legacyappmodel/model_basement_* * # 安装基础组件步骤，P1-03 删除
+internal/legacysystem/node_navigation.sql * # 原节点平台导航，P1-03 删除
+
+# 3.4 停用、空壳、演示页待删除路径（P1-04 删除）
+internal/legacyappreport/** * # 应用部署首页，P1-04 删除
+internal/platform/demo.go * # 演示环境种子，P1-04 删除
+internal/platform/demo_assets.go * # 演示环境样例资产，P1-04 删除
+internal/businesspage/** * # 原版页面清单，P6-16 删除
+
+# 3.6 对照测试、原系统导入、台账与旧文档（P1-05 / P8-04 删除）
+**/testdata/run-java-parity* * # 原实现对照测试脚本，P1-05 删除
+**/testdata/*parity* * # 原实现对照测试夹具，P1-05 删除
+**/*_oracle_test.go * # 原实现对照测试，P1-05 删除
+cmd/liveops/import.go * # 原系统导入入口，P1-05 删除
+scripts/export-delivery * # 原系统导出脚本，P1-05 删除
+internal/legacyappmodel/es_import* * # 原系统历史导入，P1-05 删除
+internal/legacycmdb/audit_log_import.go * # 原系统资产日志导入，P1-05 删除
+internal/platform/engineering_historical* * # 原系统工程历史导入，P1-05 删除
+internal/platform/historical_receipt_access.go * # 原系统历史回执核对，P1-05 删除
+**/operations.tsv * # 原接口台账，P1-05 删除
+**/partial-operations.tsv * # 原接口台账，P1-05 删除
+**/browser-operations.tsv * # 原页面台账，P1-05 删除
+scripts/legacy-coverage * # 原接口覆盖校验脚本，P1-05 删除
+scripts/check-original-* * # 原接口边界校验脚本，P1-05 删除
+docs/*.tsv * # 原接口台账，P1-05 删除
+docs/异步追溯/** * # 原系统追溯台账，P1-05 删除
+docs/环境存储归属/** * # 原系统旧文档，P1-05 删除
