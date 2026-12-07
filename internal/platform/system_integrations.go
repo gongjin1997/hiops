@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 func (s *Server) registerSystemIntegrations(m *http.ServeMux) {

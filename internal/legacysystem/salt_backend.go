@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 var ErrSaltUpstream = errors.New("已登记 Salt 主控的认证或探测未确认")

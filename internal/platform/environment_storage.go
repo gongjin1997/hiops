@@ -10,12 +10,12 @@ import (
 	"sync"
 
 	"github.com/lib/pq"
-	"liveops/internal/gaiaprovider"
-	"liveops/internal/legacycmdb"
-	"liveops/internal/legacyconfigcenter"
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacysoftware"
-	"liveops/internal/legacysystem"
+	"hiops/internal/gaiaprovider"
+	"hiops/internal/legacycmdb"
+	"hiops/internal/legacyconfigcenter"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacysoftware"
+	"hiops/internal/legacysystem"
 )
 
 const environmentStorageSchema = `CREATE TABLE liveops_environment_storage (

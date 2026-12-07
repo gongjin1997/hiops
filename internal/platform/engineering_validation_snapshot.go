@@ -10,8 +10,8 @@ import (
 
 	"github.com/lib/pq"
 
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacyobject"
 )
 
 // Older workers claim only queued/running. The constraint also prevents an

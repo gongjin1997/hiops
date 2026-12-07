@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacysystem"
 )
 
 func TestRegisteredMasterSearchCredentialsAndStatus(t *testing.T) {

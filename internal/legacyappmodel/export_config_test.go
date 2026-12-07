@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacyconfigcenter"
+	"hiops/internal/legacyconfigcenter"
 )
 
 func TestAppModelJSONExportConfigs(t *testing.T) {

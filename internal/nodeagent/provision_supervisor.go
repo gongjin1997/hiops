@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	"liveops/internal/nodeprovision"
+	"hiops/internal/nodeprovision"
 )
 
 type SupervisorOptions struct {

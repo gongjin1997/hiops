@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"liveops/internal/webui"
+	"hiops/internal/webui"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"

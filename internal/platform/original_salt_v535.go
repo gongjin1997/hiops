@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"liveops/internal/legacysystem"
-	nodesalt "liveops/internal/node/salt"
+	"hiops/internal/legacysystem"
+	nodesalt "hiops/internal/node/salt"
 )
 
 const saltRemoteCopyDocFamily = "salt_remote_copy_t"

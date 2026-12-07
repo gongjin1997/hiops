@@ -6,13 +6,13 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
-	"liveops/internal/legacymodel"
+	"hiops/internal/legacymodel"
 )
 
 const parameterTable = "legacy_deploy_parameter_version"

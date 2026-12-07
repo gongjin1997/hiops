@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/nodelifecycle"
+	"hiops/internal/nodelifecycle"
 )
 
 func TestNodeLifecycleLeasesPostgres(t *testing.T) {

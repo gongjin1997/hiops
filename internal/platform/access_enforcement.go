@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacysystem"
 )
 
 var sourceCode = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)

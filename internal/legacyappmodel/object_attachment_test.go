@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 func TestAppModelObjectAttachmentDownload(t *testing.T) {

@@ -8,8 +8,8 @@ import (
 	"io"
 	"net/http"
 
-	"liveops/internal/legacycmdb"
-	"liveops/internal/nodeinventory"
+	"hiops/internal/legacycmdb"
+	"hiops/internal/nodeinventory"
 )
 
 func (s *Server) recordReleaseAgentInventory(w http.ResponseWriter, r *http.Request) {

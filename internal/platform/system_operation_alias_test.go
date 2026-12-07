@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacysystem"
 )
 
 func TestOriginalSystemOperationLogProjectsAnnotatedAdds(t *testing.T) {

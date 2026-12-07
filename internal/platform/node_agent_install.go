@@ -6,7 +6,7 @@ import (
 	"errors"
 	"net/http"
 
-	"liveops/internal/nodeprovision"
+	"hiops/internal/nodeprovision"
 )
 
 const nodeProvisionPath = "/nodes/{node}/provision"

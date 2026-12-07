@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"strings"
 
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/legacyobject"
 )
 
 const engineeringFileApprovalField = "sealedModelFileApproval"

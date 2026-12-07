@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"liveops/internal/nodeoperation"
+	"hiops/internal/nodeoperation"
 )
 
 type modelFileRequestKey struct{}

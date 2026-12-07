@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"time"
 
-	"liveops/internal/nodelifecycle"
+	"hiops/internal/nodelifecycle"
 )
 
 func (a *agent) serveLifecycleOnce(ctx context.Context) error {

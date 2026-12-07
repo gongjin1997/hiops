@@ -20,9 +20,9 @@ import (
 	"strings"
 	"time"
 
-	"liveops/internal/downloadstage"
-	"liveops/internal/legacyobject"
-	"liveops/internal/legacytransfer"
+	"hiops/internal/downloadstage"
+	"hiops/internal/legacyobject"
+	"hiops/internal/legacytransfer"
 )
 
 const foundationCloudDragonPath = "/liveops/foundation/api/file/downLoadFileByCloudDragon"

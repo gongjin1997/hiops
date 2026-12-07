@@ -10,8 +10,8 @@ import (
 
 	"github.com/lib/pq"
 
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/nodeoperation"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/nodeoperation"
 )
 
 func (s *Server) iacAgentBackend() legacyappmodel.IACAgentOperations {

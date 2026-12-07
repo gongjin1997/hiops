@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacysystem"
 )
 
 func (s service) registerConfigQueries(mux *http.ServeMux, access func(http.Handler) http.Handler) {

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"liveops/internal/legacymodel"
+	"hiops/internal/legacymodel"
 )
 
 var kittingID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)

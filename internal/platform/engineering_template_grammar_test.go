@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"liveops/internal/iacprovider"
+	"hiops/internal/iacprovider"
 )
 
 func TestEngineeringTemplateNativeValidationLifecycle(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"liveops/internal/nodeinventory"
+	"hiops/internal/nodeinventory"
 )
 
 // managedFileStatus describes files in the active installation for a locally

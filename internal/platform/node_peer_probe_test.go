@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/nodeagent"
+	"hiops/internal/nodeagent"
 )
 
 func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {

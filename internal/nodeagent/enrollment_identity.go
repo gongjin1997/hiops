@@ -17,7 +17,7 @@ import (
 	"strings"
 	"syscall"
 
-	"liveops/internal/hostenroll"
+	"hiops/internal/hostenroll"
 )
 
 const enrollmentProfileFile = "enrollment.json"

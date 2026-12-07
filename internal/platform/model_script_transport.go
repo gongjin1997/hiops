@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/nodeoperation"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/nodeoperation"
 )
 
 const modelScriptFingerprintPrefix = "model-script-v1/"

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"liveops/internal/businesspage"
+	"hiops/internal/businesspage"
 )
 
 const businessEnvironmentKey = "viewEnvironment"

@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"

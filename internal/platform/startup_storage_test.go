@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/legacyconfigcenter"
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacyobject"
-	"liveops/internal/legacyruntime"
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacyconfigcenter"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacyobject"
+	"hiops/internal/legacyruntime"
+	"hiops/internal/legacysystem"
 )
 
 func TestOriginalDAOStorageAtStartup(t *testing.T) {

@@ -14,10 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/legacysystem"
-	"liveops/internal/legacytransfer"
-	"liveops/internal/nodeoperation"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/legacysystem"
+	"hiops/internal/legacytransfer"
+	"hiops/internal/nodeoperation"
 )
 
 const (

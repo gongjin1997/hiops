@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"os"
 
-	"liveops/internal/legacymodel"
-	"liveops/internal/upgradeartifact"
+	"hiops/internal/legacymodel"
+	"hiops/internal/upgradeartifact"
 )
 
 const upgradeLock = 785821901673

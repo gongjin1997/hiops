@@ -16,10 +16,10 @@ import (
 	"time"
 
 	_ "github.com/lib/pq"
-	"liveops/internal/downloadstage"
-	"liveops/internal/legacyconfigcenter"
-	"liveops/internal/platform"
-	"liveops/internal/webui"
+	"hiops/internal/downloadstage"
+	"hiops/internal/legacyconfigcenter"
+	"hiops/internal/platform"
+	"hiops/internal/webui"
 )
 
 func main() {

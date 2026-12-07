@@ -7,7 +7,7 @@ import (
 	"errors"
 	"net/http"
 
-	"liveops/internal/nodeinventory"
+	"hiops/internal/nodeinventory"
 )
 
 func (s *Server) readManagedNodeFiles(w http.ResponseWriter, r *http.Request) {

@@ -7,7 +7,7 @@ import (
 	"errors"
 	"time"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 // The graph worker owns both local queues. No outbound call or system session

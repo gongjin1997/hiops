@@ -5,8 +5,8 @@ import (
 	"errors"
 	"strings"
 
-	"liveops/internal/legacycmdb"
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacycmdb"
+	"hiops/internal/legacysystem"
 )
 
 const maxCMDBSaltScanTargets = 64

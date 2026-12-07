@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"testing"
 
-	"liveops/internal/legacyconfigcenter"
+	"hiops/internal/legacyconfigcenter"
 )
 
 func TestAppModelMetadataAndOrderQueries(t *testing.T) {

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/legacydelivery"
-	"liveops/internal/nodeoperation"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/nodeoperation"
 )
 
 func TestStackStatusReceiptProjectionPostgres(t *testing.T) {

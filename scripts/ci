@@ -138,7 +138,7 @@ done
 curl --noproxy '*' -fsS --max-time 2 "http://$reg_addr/v2/" >/dev/null
 
 # 构建供集成测试使用的节点二进制（放在临时目录，不写入仓库）
-go build -o "$ci_dir/agent-bin" ./cmd/liveops-agent
+go build -o "$ci_dir/agent-bin" ./cmd/hiops-agent
 end_step "start isolated temp PostgreSQL & OCI registry"
 
 # 5. 运行全部 Go 单元与集成测试（临时 PostgreSQL + 回环 Registry）

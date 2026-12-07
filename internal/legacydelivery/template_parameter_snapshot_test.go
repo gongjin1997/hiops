@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 func templateParameterCiphertext(t *testing.T, credential, scope, value string) string {

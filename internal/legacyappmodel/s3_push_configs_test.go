@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"liveops/internal/legacyconfigcenter"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyconfigcenter"
+	"hiops/internal/legacyobject"
 )
 
 func TestAppModelS3PushConfigDependencies(t *testing.T) {

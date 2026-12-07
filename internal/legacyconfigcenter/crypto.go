@@ -1,6 +1,6 @@
 package legacyconfigcenter
 
-import "liveops/internal/legacyobject"
+import "hiops/internal/legacyobject"
 
 const encryptedPrefix = legacyobject.AESValuePrefix
 

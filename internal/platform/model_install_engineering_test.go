@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/legacydelivery"
-	"liveops/internal/nodeprovision"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/nodeprovision"
 )
 
 func TestModelInstallEngineeringOriginPostgres(t *testing.T) {

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacyconfigcenter"
-	"liveops/internal/legacydelivery"
+	"hiops/internal/legacyconfigcenter"
+	"hiops/internal/legacydelivery"
 )
 
 func TestAppModelLocalDeploymentDefaultsAcrossEntrypoints(t *testing.T) {

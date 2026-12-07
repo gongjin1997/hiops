@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	"github.com/lib/pq"
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacysystem"
 )
 
 func modelDB(t *testing.T) *sql.DB {

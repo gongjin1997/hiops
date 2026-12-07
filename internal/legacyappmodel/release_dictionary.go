@@ -7,7 +7,7 @@ import (
 	"errors"
 	"strings"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 // releaseSetting reuses the original system dictionary and environment-local

@@ -19,7 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lib/pq"
-	"liveops/internal/legacymodel"
+	"hiops/internal/legacymodel"
 )
 
 //go:embed path_rules_data.sql

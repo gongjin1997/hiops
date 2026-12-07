@@ -7,17 +7,17 @@ import (
 	"strconv"
 	"strings"
 
-	"liveops/internal/gaiaprovider"
-	"liveops/internal/iacprovider"
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/legacycmdb"
-	"liveops/internal/legacyconfigcenter"
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacyobject"
-	"liveops/internal/legacysoftware"
-	"liveops/internal/legacysystem"
-	"liveops/internal/platform"
-	"liveops/internal/upgradeartifact"
+	"hiops/internal/gaiaprovider"
+	"hiops/internal/iacprovider"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/legacycmdb"
+	"hiops/internal/legacyconfigcenter"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacyobject"
+	"hiops/internal/legacysoftware"
+	"hiops/internal/legacysystem"
+	"hiops/internal/platform"
+	"hiops/internal/upgradeartifact"
 )
 
 func configuredAppDeploy() (*legacyappmodel.Provider, error) {

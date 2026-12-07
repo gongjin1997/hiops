@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 func TestKittingPushRetryWritesRealObjects(t *testing.T) {

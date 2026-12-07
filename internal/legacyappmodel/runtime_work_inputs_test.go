@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 func TestRuntimeWorkInputsSealedAndScoped(t *testing.T) {

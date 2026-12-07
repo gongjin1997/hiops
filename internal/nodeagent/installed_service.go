@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"time"
 
-	"liveops/internal/nodelifecycle"
+	"hiops/internal/nodelifecycle"
 )
 
 var errInstalledServiceBinding = errors.New("无法确认固定服务使用当前安装")

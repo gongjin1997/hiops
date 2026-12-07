@@ -16,8 +16,8 @@ import (
 	"testing"
 
 	"github.com/jamesdrando/xlsgo"
-	"liveops/internal/gaiaprovider"
-	"liveops/internal/nodeinventory"
+	"hiops/internal/gaiaprovider"
+	"hiops/internal/nodeinventory"
 )
 
 func TestAssetCatalogPostgres(t *testing.T) {

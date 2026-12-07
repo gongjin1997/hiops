@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/nodelifecycle"
+	"hiops/internal/nodelifecycle"
 )
 
 type installedServiceFixture struct {

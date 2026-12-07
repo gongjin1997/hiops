@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacyobject"
 )
 
 func newMockSaltV535Master(t *testing.T, pingResults map[string]bool, wheelKeys map[string][]string) (*httptest.Server, *sync.Mutex, map[string][]byte) {

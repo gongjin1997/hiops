@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/hostenroll"
+	"hiops/internal/hostenroll"
 )
 
 func ticketForHost(t *testing.T, origin string) hostenroll.Ticket {

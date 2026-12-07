@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
-	"liveops/internal/legacymodel"
+	"hiops/internal/legacymodel"
 	"net/http"
 	"net/url"
 	"path"

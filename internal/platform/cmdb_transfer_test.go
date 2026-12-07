@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/lib/pq"
-	"liveops/internal/gaiaprovider"
-	"liveops/internal/legacycmdb"
-	"liveops/internal/nodeagent"
+	"hiops/internal/gaiaprovider"
+	"hiops/internal/legacycmdb"
+	"hiops/internal/nodeagent"
 )
 
 func TestCMDBTransferTargetsAuthorizedEnvironmentPostgres(t *testing.T) {

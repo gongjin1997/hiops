@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/legacydelivery"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/legacydelivery"
 )
 
 func TestProtectedDeploymentDefaultsByEnvironmentAndWorker(t *testing.T) {

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/xuri/excelize/v2"
-	"liveops/internal/legacymodel"
+	"hiops/internal/legacymodel"
 )
 
 const preparationBookLimit = 16 << 20

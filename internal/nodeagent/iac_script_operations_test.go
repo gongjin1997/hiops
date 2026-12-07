@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/nodeoperation"
+	"hiops/internal/nodeoperation"
 )
 
 func iacScriptFixture(t *testing.T, source string, names ...string) (*agent, *nodeoperation.Work, iacRegisteredOperation) {

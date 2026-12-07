@@ -15,7 +15,7 @@ import (
 	"sort"
 	"strings"
 
-	"liveops/internal/legacymodel"
+	"hiops/internal/legacymodel"
 )
 
 const serviceParameterSelect = "/liveops/model/api/deploy/service/param/select/obs"

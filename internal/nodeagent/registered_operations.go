@@ -17,7 +17,7 @@ import (
 	"syscall"
 	"time"
 
-	"liveops/internal/nodeoperation"
+	"hiops/internal/nodeoperation"
 )
 
 type registeredOperation struct {

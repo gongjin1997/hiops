@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 func TestParameterImportLeaseProjectOrderAndReplacement(t *testing.T) {

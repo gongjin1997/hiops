@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"time"
 
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacysystem"
 )
 
 func (a originalAgentAPI) fileCommand(w http.ResponseWriter, r *http.Request) {

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	"liveops/internal/legacymodel"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacymodel"
+	"hiops/internal/legacyobject"
 )
 
 const EncryptPath = "/liveops/model/api/common/encrypt"

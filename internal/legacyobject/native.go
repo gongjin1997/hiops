@@ -12,7 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"liveops/internal/legacytransfer"
+	"hiops/internal/legacytransfer"
 )
 
 const NativeBucket = "delivery"

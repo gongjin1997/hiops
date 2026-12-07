@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"strings"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 const appParametersPath = "/liveops/model/api/deploy/parameter/appid/last"

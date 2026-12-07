@@ -23,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 func TestKittingVerifiedTargetAfterDisconnectAndParallelClaims(t *testing.T) {

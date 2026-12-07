@@ -11,8 +11,8 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
-	"liveops/internal/legacymodel"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacymodel"
+	"hiops/internal/legacyobject"
 )
 
 const BucketListPath = "/liveops/model/api/deploy/bucket/list"

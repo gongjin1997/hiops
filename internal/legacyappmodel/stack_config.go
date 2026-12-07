@@ -9,7 +9,7 @@ import (
 	"path"
 	"strings"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 type saltStackConfigRegistration struct {

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"unicode"
 
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/nodeoperation"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/nodeoperation"
 )
 
 const stackStatusFingerprint = "stack-status-v1/"

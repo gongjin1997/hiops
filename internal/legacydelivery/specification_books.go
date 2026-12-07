@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"liveops/internal/legacymodel"
+	"hiops/internal/legacymodel"
 )
 
 const specificationSheet = "serviceSpecification"

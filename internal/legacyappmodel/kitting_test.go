@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacyconfigcenter"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyconfigcenter"
+	"hiops/internal/legacyobject"
 )
 
 func TestAppModelKittingCatalogAndImport(t *testing.T) {

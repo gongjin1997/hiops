@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/nodelifecycle"
+	"hiops/internal/nodelifecycle"
 )
 
 func TestLifecycleTransportReportsLocalServiceResult(t *testing.T) {

@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 const ServicePrefix = "/liveops/opsAppDeploy/api"

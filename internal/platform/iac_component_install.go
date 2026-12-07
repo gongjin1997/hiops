@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/legacycmdb"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/legacycmdb"
 )
 
 func (s *Server) iacInstallMinionBackend() legacyappmodel.IACInstallMinionBackend {

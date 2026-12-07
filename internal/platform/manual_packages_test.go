@@ -13,9 +13,9 @@ import (
 	"sync"
 	"testing"
 
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacyobject"
-	"liveops/internal/legacytransfer"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacyobject"
+	"hiops/internal/legacytransfer"
 )
 
 func TestManualRepositoryRoundTripAndRetry(t *testing.T) {

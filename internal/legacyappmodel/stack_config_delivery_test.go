@@ -12,9 +12,9 @@ import (
 	"sync"
 	"testing"
 
-	"liveops/internal/legacyobject"
-	"liveops/internal/legacysystem"
-	"liveops/internal/nodeoperation"
+	"hiops/internal/legacyobject"
+	"hiops/internal/legacysystem"
+	"hiops/internal/nodeoperation"
 )
 
 const stackConfigApp = "owner"

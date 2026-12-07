@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"strconv"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 // ProbeRegisteredMaster reads the selected environment's stored master.

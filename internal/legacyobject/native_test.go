@@ -22,7 +22,7 @@ import (
 	"time"
 
 	_ "github.com/lib/pq"
-	"liveops/internal/legacytransfer"
+	"hiops/internal/legacytransfer"
 )
 
 func nativeTestDB(t *testing.T) *sql.DB {

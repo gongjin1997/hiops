@@ -8,8 +8,8 @@ import (
 	"slices"
 	"time"
 
-	"liveops/internal/legacysystem"
-	"liveops/internal/nodeoperation"
+	"hiops/internal/legacysystem"
+	"hiops/internal/nodeoperation"
 )
 
 const foundationSaltJobSchemaVersion = 94

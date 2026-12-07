@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"liveops/internal/upgradeartifact"
+	"hiops/internal/upgradeartifact"
 )
 
 type PlatformUpgradeInstaller func(context.Context, upgradeartifact.Release) error

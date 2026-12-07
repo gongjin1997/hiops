@@ -4,8 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"io"
-	"liveops/internal/businesspage"
-	"liveops/internal/legacysystem"
+	"hiops/internal/businesspage"
+	"hiops/internal/legacysystem"
 	"net/http"
 	"strings"
 )

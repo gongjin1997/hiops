@@ -20,7 +20,7 @@ import (
 	"syscall"
 	"time"
 
-	"liveops/internal/nodeoperation"
+	"hiops/internal/nodeoperation"
 )
 
 func (a *agent) serveBasicOperation(ctx context.Context) error {

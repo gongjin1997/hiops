@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/legacyappmodel"
+	"hiops/internal/legacyappmodel"
 )
 
 func TestLegacyLocalControlWorkerRestartAndIsolation(t *testing.T) {

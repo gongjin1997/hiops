@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacyobject"
 )
 
 func TestParameterImportUsesTheAcceptedEnvironment(t *testing.T) {

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacydelivery"
+	"hiops/internal/legacydelivery"
 )
 
 func TestEnvironmentRegistrySettingsPostgres(t *testing.T) {

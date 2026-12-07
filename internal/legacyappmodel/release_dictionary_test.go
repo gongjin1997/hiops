@@ -10,10 +10,10 @@ import (
 	"sync"
 	"testing"
 
-	"liveops/internal/legacyconfigcenter"
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacyobject"
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacyconfigcenter"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacyobject"
+	"hiops/internal/legacysystem"
 )
 
 func TestAppModelReleaseDictionaryAndPortableGroup(t *testing.T) {

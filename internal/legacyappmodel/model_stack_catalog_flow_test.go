@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacysystem"
 )
 
 const catalogFixtureActor = "trusted-account"

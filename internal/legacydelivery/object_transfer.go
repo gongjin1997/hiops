@@ -6,7 +6,7 @@ import (
 	"path"
 	"strings"
 
-	"liveops/internal/legacytransfer"
+	"hiops/internal/legacytransfer"
 )
 
 const downloadS3Local = foundationAPI + "file/downLoadS3FileToLocal"

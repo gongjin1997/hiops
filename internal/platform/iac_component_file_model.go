@@ -16,10 +16,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/legacyobject"
-	"liveops/internal/legacysystem"
-	"liveops/internal/nodeoperation"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/legacyobject"
+	"hiops/internal/legacysystem"
+	"hiops/internal/nodeoperation"
 )
 
 const modelFileFingerprintPrefix = "model-send-file-v1/"

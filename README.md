@@ -54,8 +54,9 @@
 ## 部署组件
 
 ~~~sh
-go build -o bin/liveops ./cmd/liveops
-go build -o bin/liveops-agent ./cmd/liveops-agent
+go build -o bin/hiops ./cmd/hiops
+go build -o bin/hiops-agent ./cmd/hiops-agent
+go build -o bin/hiops-upgrader ./cmd/hiops-upgrader
 ~~~
 
 `DATABASE_URL` 指向 PostgreSQL 数据库。数据库用户需能创建和管理 LiveOps 所需的表及环境 schema。首次启动设置 `LIVEOPS_ADMIN_PASSWORD`（12 到 72 字节）。`LIVEOPS_LISTEN` 默认 `127.0.0.1:17880`。HTTPS 反向代理后设置 `LIVEOPS_SECURE_COOKIE=1` 并保留请求 Host。启动 `bin/liveops serve` 运行 API 和调度，或分别运行 `bin/liveops api` 与 `bin/liveops worker` 并连接同一数据库。探针为 `/healthz` 和 `/readyz`。

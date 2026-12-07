@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"liveops/internal/nodepeerprobe"
+	"hiops/internal/nodepeerprobe"
 )
 
 const peerProbePermitPath = "/nodes/{source}/peer-permits"

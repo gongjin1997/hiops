@@ -16,7 +16,7 @@ import (
 	"sync"
 	"testing"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 func buildMinimalDockerArchive(t *testing.T, payload []byte) []byte {

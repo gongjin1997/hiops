@@ -12,7 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 const RepositorySchema = `CREATE TABLE ops_obsconfig_t(

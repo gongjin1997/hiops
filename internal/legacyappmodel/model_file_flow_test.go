@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacysystem"
 )
 
 // The real source reader, staging transaction and sealed graph run against

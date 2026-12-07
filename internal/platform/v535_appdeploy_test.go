@@ -12,8 +12,8 @@ import (
 	"sync"
 	"testing"
 
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacyobject"
 )
 
 func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {

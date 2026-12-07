@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacyconfigcenter"
+	"hiops/internal/legacyconfigcenter"
 )
 
 func TestAppModelGroupOwnedConfigurationDefaults(t *testing.T) {

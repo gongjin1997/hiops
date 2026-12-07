@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 // AuditSigner reproduces legacy ops-common HMAC.setHmacKey (HmacSHA256) and

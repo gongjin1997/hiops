@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 func TestAppModelStackManagedScript(t *testing.T) {

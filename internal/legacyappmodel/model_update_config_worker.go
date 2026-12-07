@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"liveops/internal/legacyconfigcenter"
+	"hiops/internal/legacyconfigcenter"
 )
 
 const modelUpdateConfigPlugin = "local-model-update-config"

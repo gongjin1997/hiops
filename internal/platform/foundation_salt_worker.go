@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"time"
 
-	"liveops/internal/legacysystem"
-	"liveops/internal/nodeoperation"
+	"hiops/internal/legacysystem"
+	"hiops/internal/nodeoperation"
 )
 
 const foundationSendFileRoute = "/liveops/foundation/api/basicom/sendfile/start"

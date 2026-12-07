@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 func TestKittingSlimRecoveryAttachmentsMoveWithoutFalseImageReceipt(t *testing.T) {

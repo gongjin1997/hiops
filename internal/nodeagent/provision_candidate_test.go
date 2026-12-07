@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"liveops/internal/nodeprovision"
+	"hiops/internal/nodeprovision"
 )
 
 func TestStageSelectedPreviouslyReportedLocalCandidate(t *testing.T) {

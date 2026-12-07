@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"liveops/internal/nodeoperation"
+	"hiops/internal/nodeoperation"
 )
 
 const scriptOutputMarker = "@liveops-output:"

@@ -5,14 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/legacycmdb"
-	"liveops/internal/legacyconfigcenter"
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacyruntime"
-	"liveops/internal/legacysoftware"
-	"liveops/internal/legacysystem"
-	"liveops/internal/legacytransfer"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/legacycmdb"
+	"hiops/internal/legacyconfigcenter"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacyruntime"
+	"hiops/internal/legacysoftware"
+	"hiops/internal/legacysystem"
+	"hiops/internal/legacytransfer"
 )
 
 type schemaMigration struct {

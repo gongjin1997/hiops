@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 func TestDurablePackageChecksAndBoundRepositoryCopy(t *testing.T) {

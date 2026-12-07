@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
-	"liveops/internal/nodeinventory"
+	"hiops/internal/nodeinventory"
 )
 
 type assetScanTarget struct {

@@ -16,9 +16,9 @@ import (
 	"time"
 	"unicode"
 
-	"liveops/internal/legacyobject"
-	"liveops/internal/legacysystem"
-	"liveops/internal/nodeoperation"
+	"hiops/internal/legacyobject"
+	"hiops/internal/legacysystem"
+	"hiops/internal/nodeoperation"
 )
 
 const stackConfigSource = "stack-config"

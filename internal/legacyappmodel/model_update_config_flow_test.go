@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/legacyconfigcenter"
+	"hiops/internal/legacyconfigcenter"
 )
 
 func newUpdateConfigGraphFixture(t *testing.T) *catalogFlowFixture {

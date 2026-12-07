@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"time"
 
-	"liveops/internal/nodelifecycle"
+	"hiops/internal/nodelifecycle"
 )
 
 const installedServicesSchema = `

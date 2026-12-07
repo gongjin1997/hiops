@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"liveops/internal/hostenroll"
+	"hiops/internal/hostenroll"
 )
 
 type EnrollmentOptions struct {

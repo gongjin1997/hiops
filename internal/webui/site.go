@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"liveops/internal/businesspage"
+	"hiops/internal/businesspage"
 )
 
 //go:embed all:dist releases/*.zip entry.js login-required.js navigation.js navigation.css settings-entry.js page-environment.js

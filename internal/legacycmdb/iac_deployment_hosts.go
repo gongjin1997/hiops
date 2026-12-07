@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"liveops/internal/nodeinventory"
+	"hiops/internal/nodeinventory"
 )
 
 // DeploymentHost identifies the enrolled node selected at job admission.

@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
-	"liveops/internal/legacycmdb"
+	"hiops/internal/legacycmdb"
 )
 
 func (s *Server) withEnrollmentAsset(ctx context.Context, tx *sql.Tx, binding *enrollmentBinding, name, address string, observe bool) error {

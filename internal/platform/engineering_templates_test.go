@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/iacprovider"
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacyobject"
+	"hiops/internal/iacprovider"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacyobject"
 )
 
 func TestEngineeringTemplatesSelectAndImportVersionedFiles(t *testing.T) {

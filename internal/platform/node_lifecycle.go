@@ -9,7 +9,7 @@ import (
 	"io"
 	"net/http"
 
-	"liveops/internal/nodelifecycle"
+	"hiops/internal/nodelifecycle"
 )
 
 // The queue lives in the same schema as the node identity. A queued request

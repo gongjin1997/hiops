@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"liveops/internal/legacysystem"
-	"liveops/internal/nodeoperation"
+	"hiops/internal/legacysystem"
+	"hiops/internal/nodeoperation"
 )
 
 func (s *Server) currentFoundationFile(ctx context.Context, w foundationSaltWork) (registeredSaltFile, error) {

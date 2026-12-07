@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 type sameOBSCopy struct {

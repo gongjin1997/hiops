@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"liveops/internal/legacymodel"
+	"hiops/internal/legacymodel"
 )
 
 const (

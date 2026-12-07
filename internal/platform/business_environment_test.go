@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacydelivery"
-	"liveops/internal/webui"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/webui"
 )
 
 func TestPublishedPageEnvironmentRemainsAuthorized(t *testing.T) {

@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"liveops/internal/nodeprovision"
+	"hiops/internal/nodeprovision"
 )
 
 const provisionBootNonce = "LIVEOPS_AGENT_PROVISION_BOOT_NONCE"

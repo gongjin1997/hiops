@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 const DictionaryPath = "/liveops/system/api/dictionary"

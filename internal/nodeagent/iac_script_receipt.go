@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"liveops/internal/nodeoperation"
+	"hiops/internal/nodeoperation"
 )
 
 const (

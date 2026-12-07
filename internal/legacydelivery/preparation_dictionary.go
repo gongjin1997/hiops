@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strings"
 
-	"liveops/internal/legacymodel"
+	"hiops/internal/legacymodel"
 )
 
 const dictionaryTable = "legacy_deploy_config"

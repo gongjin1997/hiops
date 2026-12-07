@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacyconfigcenter"
-	"liveops/internal/legacyobject"
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacyconfigcenter"
+	"hiops/internal/legacyobject"
+	"hiops/internal/legacysystem"
 )
 
 func TestAppModelOriginalKittingJSONScopesAndBytes(t *testing.T) {

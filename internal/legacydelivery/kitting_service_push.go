@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"liveops/internal/legacymodel"
+	"hiops/internal/legacymodel"
 )
 
 func (s service) registerKittingServicePush(m *http.ServeMux, wrap func(http.Handler) http.Handler, opts Options) {

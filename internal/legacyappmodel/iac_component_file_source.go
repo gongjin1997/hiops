@@ -21,7 +21,7 @@ import (
 	"syscall"
 	"time"
 
-	"liveops/internal/nodeoperation"
+	"hiops/internal/nodeoperation"
 )
 
 // A registration is the exact mapping from an original request to a managed

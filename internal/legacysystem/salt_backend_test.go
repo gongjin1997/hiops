@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 func TestScopedSaltTokenConcurrencyExpiryAndRefresh(t *testing.T) {

@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
-	"liveops/internal/legacymodel"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacymodel"
+	"hiops/internal/legacyobject"
 )
 
 const GlobalParameterPath = "/liveops/model/api/csb/global/param"

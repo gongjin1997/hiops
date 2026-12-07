@@ -12,9 +12,9 @@ import (
 	"sync"
 	"testing"
 
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacysystem"
-	"liveops/internal/nodeoperation"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacysystem"
+	"hiops/internal/nodeoperation"
 )
 
 func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {

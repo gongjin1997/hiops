@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 type preparationClient struct {

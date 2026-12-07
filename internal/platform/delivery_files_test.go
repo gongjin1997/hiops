@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacyobject"
 )
 
 func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {

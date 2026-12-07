@@ -10,9 +10,9 @@ import (
 	"testing"
 
 	"github.com/xuri/excelize/v2"
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacyobject"
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacyobject"
+	"hiops/internal/legacysystem"
 )
 
 func TestCertificateValidityWorkbookAndParameterSync(t *testing.T) {

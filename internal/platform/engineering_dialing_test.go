@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"liveops/internal/gaiaprovider"
+	"hiops/internal/gaiaprovider"
 )
 
 func TestEngineeringDialingRetriesBeforeStartingScript(t *testing.T) {

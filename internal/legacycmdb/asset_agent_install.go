@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"liveops/internal/hostenroll"
+	"hiops/internal/hostenroll"
 )
 
 // HostAgentProvision submits a trusted installation for an already registered

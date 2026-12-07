@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	"liveops/internal/nodeoperation"
+	"hiops/internal/nodeoperation"
 )
 
 const StackStatusDeployPath = StackPrefix + "/deployStack"

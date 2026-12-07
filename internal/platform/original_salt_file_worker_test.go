@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacysystem"
 )
 
 func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {

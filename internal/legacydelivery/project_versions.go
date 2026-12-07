@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strings"
 
-	"liveops/internal/legacymodel"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacymodel"
+	"hiops/internal/legacyobject"
 )
 
 const ProjectVersionsPath = "/liveops/model/api/project/manage/getversion"

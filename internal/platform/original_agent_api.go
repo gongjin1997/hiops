@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacysystem"
 )
 
 const originalSaltAPI = "/liveops/opsSalt/api/salt"

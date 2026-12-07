@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"liveops/internal/gaiaprovider"
+	"hiops/internal/gaiaprovider"
 )
 
 func TestEngineeringDialingReadsAcceptedReceiptAtDeadline(t *testing.T) {

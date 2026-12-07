@@ -16,7 +16,7 @@ import (
 	"sync"
 	"testing"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 func TestFoundationAutoMoveMiddleImageReceipt(t *testing.T) {

@@ -12,7 +12,7 @@ import (
 	"os"
 	"strconv"
 
-	"liveops/internal/legacymodel"
+	"hiops/internal/legacymodel"
 )
 
 const installationAPI = "/liveops/model/api/platform"

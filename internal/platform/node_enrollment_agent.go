@@ -6,8 +6,8 @@ import (
 	"errors"
 	"net/http"
 
-	"liveops/internal/hostenroll"
-	"liveops/internal/nodeprovision"
+	"hiops/internal/hostenroll"
+	"hiops/internal/nodeprovision"
 )
 
 const enrollmentRecordColumns = `id,node_id,node_name,node_address,node_environment,

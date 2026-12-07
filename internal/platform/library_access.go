@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"strings"
 
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacytransfer"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacytransfer"
 )
 
 func deliveryLibraryRoutes(env, method string, content bool) []businessRoute {

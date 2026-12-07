@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/legacyappmodel"
+	"hiops/internal/legacyappmodel"
 )
 
 func TestModelFileAtomicTransportAndCancelPostgres(t *testing.T) {

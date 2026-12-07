@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"liveops/internal/iacprovider"
-	"liveops/internal/legacydelivery"
+	"hiops/internal/iacprovider"
+	"hiops/internal/legacydelivery"
 )
 
 func TestEngineeringValidationApplicationOverlayAndLease(t *testing.T) {

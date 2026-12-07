@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/legacyconfigcenter"
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/legacyconfigcenter"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacyobject"
 )
 
 func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {

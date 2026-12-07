@@ -17,7 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lib/pq"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 const MaxAppConfigBytes = 4 << 20

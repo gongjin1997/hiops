@@ -21,7 +21,7 @@ cp -a cmd internal docs licenses scripts README.md go.mod go.sum .gitignore "$wo
 cp -a ui/src ui/public ui/index.html ui/package.json ui/package-lock.json ui/eslint.config.js "$work/liveops/ui/"
 go mod vendor -o "$work/liveops/vendor"
 for program in liveops liveops-agent liveops-upgrader;do
- (cd "$work/liveops" && GOPROXY=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=vendor -buildvcs=false -trimpath -ldflags '-s -w' -o "bin/$program" "./cmd/$program")
+ (cd "$work/liveops" && GOPROXY=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=vendor -buildvcs=false -trimpath -ldflags '-s -w' -o "bin/$program" "./cmd/${program/liveops/hiops}")
 done
 (cd "$work/liveops" && find . -type f ! -name MANIFEST.sha256 -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > MANIFEST.sha256 && sha256sum -c --quiet MANIFEST.sha256)
 tmpout="$(mktemp "$(dirname "$target")/.liveops-package.XXXXXXXX")"

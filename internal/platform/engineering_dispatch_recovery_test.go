@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"liveops/internal/iacprovider"
+	"hiops/internal/iacprovider"
 )
 
 func TestEngineeringIaCRecoversOnlyCorrelatedDispatch(t *testing.T) {

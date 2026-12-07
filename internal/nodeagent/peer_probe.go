@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"time"
 
-	"liveops/internal/nodepeerprobe"
+	"hiops/internal/nodepeerprobe"
 )
 
 type peerEndpoint struct {

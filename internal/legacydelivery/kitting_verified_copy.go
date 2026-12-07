@@ -13,8 +13,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"liveops/internal/downloadstage"
-	"liveops/internal/legacyobject"
+	"hiops/internal/downloadstage"
+	"hiops/internal/legacyobject"
 )
 
 const maxVerifiedArtifactBytes int64 = 512 << 20

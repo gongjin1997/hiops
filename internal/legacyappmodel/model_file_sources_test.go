@@ -17,7 +17,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 func modelSourceTestRegistry(t *testing.T, rule IACFileRule) IACFileRegistry {

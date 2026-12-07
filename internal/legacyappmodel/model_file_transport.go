@@ -14,8 +14,8 @@ import (
 
 	"github.com/lib/pq"
 
-	"liveops/internal/legacytransfer"
-	"liveops/internal/nodeoperation"
+	"hiops/internal/legacytransfer"
+	"hiops/internal/nodeoperation"
 )
 
 const ModelFileTransportPrefix = "model-file-"

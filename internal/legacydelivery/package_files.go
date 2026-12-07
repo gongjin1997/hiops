@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	"liveops/internal/legacymodel"
+	"hiops/internal/legacymodel"
 )
 
 const packageDefinitionPath = ruleModel + "manage/getjson"

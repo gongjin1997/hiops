@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacyobject"
 )
 
 func isolateSaltTestCA(t *testing.T, name string) bool {

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/legacydelivery"
+	"hiops/internal/legacydelivery"
 )
 
 func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {

@@ -3,8 +3,8 @@ package platform
 import (
 	"context"
 	"encoding/json"
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacysoftware"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacysoftware"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacysystem"
 )
 
 func TestSystemDataDictionaryAndOperationHistory(t *testing.T) {

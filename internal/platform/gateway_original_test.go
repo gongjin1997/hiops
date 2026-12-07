@@ -3,7 +3,7 @@ package platform
 import (
 	"bytes"
 	"encoding/json"
-	"liveops/internal/legacytransfer"
+	"hiops/internal/legacytransfer"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"liveops/internal/legacyruntime"
+	"hiops/internal/legacyruntime"
 )
 
 func TestReleasedRouterCallsAndMonitor(t *testing.T) {

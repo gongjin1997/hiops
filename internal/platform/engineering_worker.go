@@ -9,7 +9,7 @@ import (
 	"net/url"
 	"strings"
 
-	"liveops/internal/legacyappmodel"
+	"hiops/internal/legacyappmodel"
 )
 
 type engineeringItem struct {

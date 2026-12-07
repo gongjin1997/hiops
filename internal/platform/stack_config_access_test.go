@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacyobject"
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacyobject"
+	"hiops/internal/legacysystem"
 )
 
 func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {

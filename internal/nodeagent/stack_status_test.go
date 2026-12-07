@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"testing"
 
-	"liveops/internal/nodeoperation"
+	"hiops/internal/nodeoperation"
 )
 
 func TestStackStatusLocalListenerOwnership(t *testing.T) {

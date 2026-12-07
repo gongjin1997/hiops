@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 func TestAppModelObjectAttachmentListing(t *testing.T) {

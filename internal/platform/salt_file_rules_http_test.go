@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacysystem"
 )
 
 func TestSaltFileRulesHTTPVersionAndScopePostgres(t *testing.T) {

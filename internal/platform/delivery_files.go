@@ -18,8 +18,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/lib/pq"
-	"liveops/internal/downloadstage"
-	"liveops/internal/legacyobject"
+	"hiops/internal/downloadstage"
+	"hiops/internal/legacyobject"
 )
 
 const deliveryFileRoot = "/" + legacyobject.NativeBucket + "/"

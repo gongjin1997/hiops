@@ -8,7 +8,7 @@ import (
 	"path"
 	"strings"
 
-	"liveops/internal/legacymodel"
+	"hiops/internal/legacymodel"
 )
 
 const (

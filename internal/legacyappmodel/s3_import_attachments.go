@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 const maxJSONBundleAttachments = 64 << 20

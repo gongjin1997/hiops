@@ -6,8 +6,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"liveops/internal/legacycmdb"
-	"liveops/internal/legacydelivery"
+	"hiops/internal/legacycmdb"
+	"hiops/internal/legacydelivery"
 )
 
 func (s *Server) enqueueNativeCMDB(ctx context.Context, app, actor string, body map[string]any) error {

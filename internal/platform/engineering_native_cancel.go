@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"liveops/internal/legacyappmodel"
+	"hiops/internal/legacyappmodel"
 )
 
 func (s *Server) cancelEngineeringNativeReleases(ctx context.Context, tx *sql.Tx, run, actor string) error {

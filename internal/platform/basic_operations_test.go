@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/legacytransfer"
-	"liveops/internal/nodeagent"
-	"liveops/internal/nodeoperation"
+	"hiops/internal/legacytransfer"
+	"hiops/internal/nodeagent"
+	"hiops/internal/nodeoperation"
 )
 
 func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {

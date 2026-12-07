@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/legacyconfigcenter"
-	"liveops/internal/legacydelivery"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/legacyconfigcenter"
+	"hiops/internal/legacydelivery"
 )
 
 func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {

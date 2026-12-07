@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/nodeprovision"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/nodeprovision"
 )
 
 func TestModelInstallUsesExactOriginActionAndDedicatedTarget(t *testing.T) {

@@ -6,9 +6,9 @@ import (
 	"errors"
 	"net/http"
 
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacysystem"
 )
 
 // ReconcileLegacyAppDeploy advances the durable application deployment work

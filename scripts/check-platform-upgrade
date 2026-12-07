@@ -41,7 +41,7 @@ tar -xOzf "$archive" liveops/scripts/check-platform-upgrade > "$work/check-platf
 cmp scripts/check-platform-upgrade "$work/check-platform-upgrade"
 chmod 700 "$work/upgrader"
 export CANDIDATE_DIGEST="$(sha256sum "$work/candidate" | cut -d' ' -f1)"
-CGO_ENABLED=0 go build -buildvcs=false -o "$work/state/liveops" ./cmd/liveops
+CGO_ENABLED=0 go build -buildvcs=false -o "$work/state/liveops" ./cmd/hiops
 export INITIAL_DIGEST="$(sha256sum "$work/state/liveops" | cut -d' ' -f1)"
 [[ "$INITIAL_DIGEST" != "$CANDIDATE_DIGEST" ]]
 "$work/upgrader" > "$work/supervisor.log" 2>&1 &

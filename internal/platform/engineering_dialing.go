@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 
-	"liveops/internal/legacyappmodel"
+	"hiops/internal/legacyappmodel"
 )
 
 func (s *Server) advanceEngineeringCheck(ctx context.Context, tx *sql.Tx, i engineeringItem, state, message string) error {

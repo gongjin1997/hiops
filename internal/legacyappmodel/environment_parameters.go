@@ -6,7 +6,7 @@ import (
 	"errors"
 	"strings"
 
-	"liveops/internal/legacydelivery"
+	"hiops/internal/legacydelivery"
 )
 
 const environmentParameterPrefix = "environment:"

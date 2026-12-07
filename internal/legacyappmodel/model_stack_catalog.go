@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacysystem"
 )
 
 const catalogStepType = "createStack"

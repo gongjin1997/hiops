@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 func TestAppModelJSONBundleImportAttachments(t *testing.T) {

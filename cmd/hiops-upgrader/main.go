@@ -20,8 +20,8 @@ import (
 
 	_ "github.com/lib/pq"
 
-	"liveops/internal/platform"
-	"liveops/internal/upgradeartifact"
+	"hiops/internal/platform"
+	"hiops/internal/upgradeartifact"
 )
 
 type supervisor struct {

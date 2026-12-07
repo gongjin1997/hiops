@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"liveops/internal/downloadstage"
-	"liveops/internal/legacyobject"
+	"hiops/internal/downloadstage"
+	"hiops/internal/legacyobject"
 )
 
 const maxKittingZIPBytes int64 = 256 << 20

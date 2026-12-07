@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"strings"
 
-	"liveops/internal/downloadstage"
+	"hiops/internal/downloadstage"
 )
 
 func (s service) registerImagePublication(m *http.ServeMux, wrap func(http.Handler) http.Handler, opts Options) {

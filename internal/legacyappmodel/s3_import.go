@@ -8,7 +8,7 @@ import (
 	"path"
 	"strings"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 const SyncPrefix = ServicePrefix + "/appModelSync"

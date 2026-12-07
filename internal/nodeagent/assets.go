@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"liveops/internal/nodeinventory"
+	"hiops/internal/nodeinventory"
 )
 
 func (a *agent) reportLocalAssets(ctx context.Context) error {

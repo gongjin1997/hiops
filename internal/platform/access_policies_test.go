@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacysystem"
 )
 
 func TestEnvironmentBusinessAccessPolicies(t *testing.T) {

@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"liveops/internal/legacymodel"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacymodel"
+	"hiops/internal/legacyobject"
 )
 
 const TemplateFileListPath = "/liveops/model/api/deploy/file/list/obs"

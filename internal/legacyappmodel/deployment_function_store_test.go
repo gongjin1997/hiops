@@ -6,8 +6,8 @@ import (
 	"errors"
 	"testing"
 
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacysystem"
 )
 
 func TestDeploymentFunctionEnvironmentReadsPostgres(t *testing.T) {

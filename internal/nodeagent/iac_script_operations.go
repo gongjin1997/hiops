@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"liveops/internal/nodeoperation"
+	"hiops/internal/nodeoperation"
 )
 
 const (

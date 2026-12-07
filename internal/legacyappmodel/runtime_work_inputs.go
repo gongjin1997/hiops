@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 const RuntimeWorkSchema = `CREATE TABLE liveops_appmodel_runtime_work (

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacydelivery"
+	"hiops/internal/legacydelivery"
 )
 
 func TestKittingMigratesProtectedParametersThroughLocalSession(t *testing.T) {

@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"syscall"
 
-	"liveops/internal/nodeagent"
+	"hiops/internal/nodeagent"
 )
 
 func main() {

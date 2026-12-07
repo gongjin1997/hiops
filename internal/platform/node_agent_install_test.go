@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/nodeagent"
-	"liveops/internal/nodeprovision"
+	"hiops/internal/nodeagent"
+	"hiops/internal/nodeprovision"
 )
 
 func TestNodeSupervisorInstallsUpgradesRollsBackPostgres(t *testing.T) {
@@ -52,7 +52,7 @@ VALUES ('cmdb_host_t','provision-asset','{"id":"provision-asset","appid":"main",
 		return hex.EncodeToString(sum[:])
 	}
 	for _, build := range []struct{ version, flags, target string }{
-		{"1.0.0", "", "./cmd/liveops-agent"}, {"2.0.0", "-s -w", "./cmd/liveops-agent"},
+		{"1.0.0", "", "./cmd/hiops-agent"}, {"2.0.0", "-s -w", "./cmd/hiops-agent"},
 		{"3.0.0", "-s -w", "fixture-failing-go-binary"},
 	} {
 		dir := filepath.Join(releases, build.version)

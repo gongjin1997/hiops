@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacysystem"
 )
 
 func TestSaltMinionBindingSeparateControlSchemaPostgres(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"net"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 // ValidateOutboundURL implements 1.9.13.535 UrlSecurityUtil SSRF protection.

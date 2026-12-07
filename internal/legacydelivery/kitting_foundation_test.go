@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 func TestKittingFoundationStructureStagesAndMovesZIP(t *testing.T) {

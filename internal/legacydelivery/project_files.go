@@ -16,8 +16,8 @@ import (
 	"syscall"
 	"time"
 
-	"liveops/internal/legacymodel"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacymodel"
+	"hiops/internal/legacyobject"
 )
 
 const projectImportSelection = Prefix + "/import/select"

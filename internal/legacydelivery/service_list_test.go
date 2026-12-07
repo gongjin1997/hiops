@@ -9,7 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 	"strings"
 	"testing"
 )

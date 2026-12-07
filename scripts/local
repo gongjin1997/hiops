@@ -110,7 +110,7 @@ launch(){ local bin="$1" name="$2";shift 2;if running "$name";then
  if [[ "$bin" == liveops-agent ]];then sync_packaged_agent;fi
  return
 fi
- if [[ -x "$root/bin/$bin" ]];then install -m700 "$root/bin/$bin" "$state/bin/$bin.new";else CGO_ENABLED=0 go build -trimpath -o "$state/bin/$bin.new" "./cmd/$bin";fi;mv "$state/bin/$bin.new" "$state/bin/$bin"
+ if [[ -x "$root/bin/$bin" ]];then install -m700 "$root/bin/$bin" "$state/bin/$bin.new";else local src="./cmd/${bin/liveops/hiops}"; CGO_ENABLED=0 go build -trimpath -o "$state/bin/$bin.new" "$src";fi;mv "$state/bin/$bin.new" "$state/bin/$bin"
  if exists "$name";then docker rm "$name" >/dev/null;fi
  docker run -d --name "$name" --restart unless-stopped --label "liveops.instance=$stamp" --network host --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:nosuid,nodev,size=12m --tmpfs /var/lib/postgresql/data:nosuid,nodev,size=1m --mount "type=bind,src=$state/bin/$bin,dst=/$bin,readonly" --entrypoint "/$bin" "$@" "$image" >/dev/null
 }
@@ -124,7 +124,7 @@ export LIVEOPS_SOFTWARE_PACKAGE_ROOT=/host-software
 enrollment_binary="${LIVEOPS_ENROLLMENT_AGENT_BINARY:-$root/bin/liveops-agent}"
 if [[ ! -f "$enrollment_binary" && -z "${LIVEOPS_ENROLLMENT_AGENT_BINARY:-}" ]];then
  enrollment_binary="$state/bin/liveops-enrollment-agent"
- CGO_ENABLED=0 go build -trimpath -o "$enrollment_binary.new" ./cmd/liveops-agent
+ CGO_ENABLED=0 go build -trimpath -o "$enrollment_binary.new" ./cmd/hiops-agent
  mv -f "$enrollment_binary.new" "$enrollment_binary"
 fi
 enrollment_binary="$(realpath "$enrollment_binary")"

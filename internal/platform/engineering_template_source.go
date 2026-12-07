@@ -15,9 +15,9 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/legacymodel"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/legacymodel"
+	"hiops/internal/legacyobject"
 )
 
 type engineeringTemplateSource struct {

@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"liveops/internal/legacyappmodel"
+	"hiops/internal/legacyappmodel"
 
-	"liveops/internal/legacytransfer"
-	"liveops/internal/nodeoperation"
+	"hiops/internal/legacytransfer"
+	"hiops/internal/nodeoperation"
 )
 
 func (s *Server) registerBasicAgent(m *http.ServeMux) {

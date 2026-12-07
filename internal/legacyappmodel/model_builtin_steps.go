@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 var (

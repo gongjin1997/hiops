@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
-	"liveops/internal/legacymodel"
+	"hiops/internal/legacymodel"
 )
 
 //go:embed engineering_runs.sql

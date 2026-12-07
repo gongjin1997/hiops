@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"liveops/internal/nodeinventory"
+	"hiops/internal/nodeinventory"
 )
 
 const nodeAssetInventory = "liveops_node_asset_inventory"

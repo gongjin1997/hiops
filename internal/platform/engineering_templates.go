@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"liveops/internal/iacprovider"
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/legacymodel"
+	"hiops/internal/iacprovider"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/legacymodel"
 )
 
 const engineeringTemplatePrefix = "/liveops/model/api/deploy/template"

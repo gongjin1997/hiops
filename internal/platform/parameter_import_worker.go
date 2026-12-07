@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 
-	"liveops/internal/legacydelivery"
+	"hiops/internal/legacydelivery"
 )
 
 func (s *Server) processParameterImports(ctx context.Context) (bool, error) {

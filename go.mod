@@ -1,4 +1,4 @@
-module liveops
+module hiops
 
 go 1.26.0
 

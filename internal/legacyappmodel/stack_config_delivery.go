@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"liveops/internal/nodeoperation"
+	"hiops/internal/nodeoperation"
 )
 
 func (s service) stackConfigRule(app string, stack, command document) (string, IACFileRule, error) {

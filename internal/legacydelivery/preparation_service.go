@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"liveops/internal/legacymodel"
+	"hiops/internal/legacymodel"
 )
 
 const serviceLogTable = "legacy_deploy_service_log"

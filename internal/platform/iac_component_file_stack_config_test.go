@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacyobject"
-	"liveops/internal/legacysystem"
-	"liveops/internal/nodeoperation"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacyobject"
+	"hiops/internal/legacysystem"
+	"hiops/internal/nodeoperation"
 )
 
 func TestStackConfigNativeTransportPostgres(t *testing.T) {

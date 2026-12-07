@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"liveops/internal/legacymodel"
+	"hiops/internal/legacymodel"
 )
 
 //go:embed specification_index.sql

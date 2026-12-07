@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/legacydelivery"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/legacydelivery"
 )
 
 func TestModelStackCatalogEngineeringPermissionPostgres(t *testing.T) {

@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"strings"
 
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacyobject"
 )
 
 const environmentRegistrySchema = `

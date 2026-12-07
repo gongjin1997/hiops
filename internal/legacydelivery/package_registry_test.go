@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 func TestPackageCatalogVersionItemsAndStatistics(t *testing.T) {

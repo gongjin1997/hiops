@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"liveops/internal/legacyobject"
+	"hiops/internal/legacyobject"
 )
 
 const runtimeWriteTimeout = 30 * time.Second

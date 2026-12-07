@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"liveops/internal/legacycmdb"
+	"hiops/internal/legacycmdb"
 )
 
 func TestCMDBOperationLogPostgres(t *testing.T) {

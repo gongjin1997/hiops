@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/legacysystem"
 )
 
 func (s *Server) saltIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string) (map[string]legacyappmodel.IACNode, error) {

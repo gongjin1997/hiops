@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/nodeoperation"
+	"hiops/internal/nodeoperation"
 )
 
 func TestModelFilePauseAndRestartReplaysReceiptWithoutAnotherDelivery(t *testing.T) {

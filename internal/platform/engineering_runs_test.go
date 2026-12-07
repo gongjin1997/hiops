@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
-	"liveops/internal/nodeagent"
+	"hiops/internal/nodeagent"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"liveops/internal/gaiaprovider"
-	"liveops/internal/iacprovider"
-	"liveops/internal/legacyappmodel"
+	"hiops/internal/gaiaprovider"
+	"hiops/internal/iacprovider"
+	"hiops/internal/legacyappmodel"
 )
 
 func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {

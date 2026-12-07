@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"liveops/internal/hostenroll"
+	"hiops/internal/hostenroll"
 )
 
 const enrollmentTestPath = testNativeAPI + "/environments/main/node-enrollments"

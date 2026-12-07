@@ -8,13 +8,13 @@ import (
 	"strconv"
 	"strings"
 
-	"liveops/internal/legacyappmodel"
-	"liveops/internal/legacycmdb"
-	"liveops/internal/legacyconfigcenter"
-	"liveops/internal/legacydelivery"
-	"liveops/internal/legacyruntime"
-	"liveops/internal/legacysoftware"
-	"liveops/internal/legacytransfer"
+	"hiops/internal/legacyappmodel"
+	"hiops/internal/legacycmdb"
+	"hiops/internal/legacyconfigcenter"
+	"hiops/internal/legacydelivery"
+	"hiops/internal/legacyruntime"
+	"hiops/internal/legacysoftware"
+	"hiops/internal/legacytransfer"
 )
 
 const defaultInstalledEnvironment = "main"

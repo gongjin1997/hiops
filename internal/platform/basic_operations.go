@@ -15,10 +15,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"liveops/internal/legacymodel"
-	"liveops/internal/legacysystem"
-	"liveops/internal/legacytransfer"
-	"liveops/internal/nodeoperation"
+	"hiops/internal/legacymodel"
+	"hiops/internal/legacysystem"
+	"hiops/internal/legacytransfer"
+	"hiops/internal/nodeoperation"
 )
 
 //go:embed basic_operations.sql

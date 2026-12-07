@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
-	"liveops/internal/legacysystem"
+	"hiops/internal/legacysystem"
 )
 
 func originalSaltType(kind string) bool {

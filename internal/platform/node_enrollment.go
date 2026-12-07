@@ -10,9 +10,9 @@ import (
 	"regexp"
 	"strings"
 
-	"liveops/internal/hostenroll"
-	"liveops/internal/legacycmdb"
-	"liveops/internal/nodeprovision"
+	"hiops/internal/hostenroll"
+	"hiops/internal/legacycmdb"
+	"hiops/internal/nodeprovision"
 )
 
 const enrollmentPath = "/liveops/api/v1/environments/{project}/node-enrollments"
