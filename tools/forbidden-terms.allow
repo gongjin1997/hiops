@@ -20,10 +20,7 @@ internal/platform/engineering_legacy_dialing.go * # 外部拨测兼容，P3-02/P
 internal/gaiaprovider/** * # 外部主机感知与拨测客户端，P3-08 删除
 internal/iacprovider/** * # 外部 IaC 平台客户端，P3-08 删除
 
-# 3.4 停用、空壳、演示页待删除路径（P1-04 删除）
-internal/legacyappreport/** * # 应用部署首页，P1-04 删除
-internal/platform/demo.go * # 演示环境种子，P1-04 删除
-internal/platform/demo_assets.go * # 演示环境样例资产，P1-04 删除
+# 原版页面清单（P6-16 删除）
 internal/businesspage/** * # 原版页面清单，P6-16 删除
 
 # 3.6 对照测试、原系统导入、台账与旧文档（P1-05 / P8-04 删除）

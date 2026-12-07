@@ -59,9 +59,8 @@ if sys.argv[4]=='1':sys.exit(0)
 for p in ports:
  with socket.socket() as s:s.bind(('127.0.0.1',p))
 v=dict(line.split('=',1) for line in keys.read_text().splitlines() if '=' in line)
-for key in ('LIVEOPS_ADMIN_PASSWORD','LIVEOPS_DEMO_TOKEN'):
- if not re.fullmatch(r'[0-9a-f]{32,128}',v.get(key,'')):raise SystemExit('需要原本地启动器生成的凭据文件')
-env={'LIVEOPS_ADMIN_PASSWORD':v['LIVEOPS_ADMIN_PASSWORD'],'LIVEOPS_DEMO_TOKEN':v['LIVEOPS_DEMO_TOKEN'],'LIVEOPS_DB_PASSWORD':secrets.token_hex(24),'LIVEOPS_PORT':str(ports[0]),'LIVEOPS_DB_PORT':str(ports[1])}
+if not re.fullmatch(r'[0-9a-f]{32,128}',v.get('LIVEOPS_ADMIN_PASSWORD','')):raise SystemExit('需要原本地启动器生成的凭据文件')
+env={'LIVEOPS_ADMIN_PASSWORD':v['LIVEOPS_ADMIN_PASSWORD'],'LIVEOPS_DB_PASSWORD':secrets.token_hex(24),'LIVEOPS_PORT':str(ports[0]),'LIVEOPS_DB_PORT':str(ports[1])}
 if 'LIVEOPS_CREDENTIAL_KEY' in v:
  if not re.fullmatch(r'[a-fA-F0-9]{64}',v['LIVEOPS_CREDENTIAL_KEY']):raise SystemExit('原凭据文件中的对象存储密钥无效')
  env['LIVEOPS_CREDENTIAL_KEY']=v['LIVEOPS_CREDENTIAL_KEY']

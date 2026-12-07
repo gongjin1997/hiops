@@ -104,17 +104,9 @@ func TestReleasedPortalReadsAndWrites(t *testing.T) {
  INSERT INTO ops_file_t(id,file_url,appid) VALUES('f1','main/file','main');`); e != nil {
 		t.Fatal(e)
 	}
-	in := call("GET", "/liveops/foundation/api/basicom/statis/summary", "", 200)["data"].(map[string]any)
-	if in["scriptcount"] != float64(2) || in["filecount"] != float64(1) {
-		t.Fatal(in)
-	}
-	in = call("GET", "/liveops/foundation/api/basicom/job?pageNum=1&pageSize=8", "", 200)["data"].(map[string]any)
+	in := call("GET", "/liveops/foundation/api/basicom/job?pageNum=1&pageSize=8", "", 200)["data"].(map[string]any)
 	if in["total"] != float64(1) || in["list"].([]any)[0].(map[string]any)["jobOid"] != "j1" {
 		t.Fatal(in)
-	}
-	monthly := call("GET", "/liveops/foundation/api/basicom/statis/log?month=2", "", 200)["data"].([]any)
-	if len(monthly) != 2 || monthly[1].(map[string]any)["count"] != float64(1) {
-		t.Fatal(monthly)
 	}
 	now := time.Now().Format("2006-01-02 15:04:05")
 	for _, row := range []struct {
@@ -127,10 +119,6 @@ func TestReleasedPortalReadsAndWrites(t *testing.T) {
 		if _, e = db.Exec("INSERT INTO liveops_deployment_doc(family,id,payload) VALUES($1,$2,$3)", row.family, row.id, data); e != nil {
 			t.Fatal(e)
 		}
-	}
-	monthly = call("POST", "/liveops/opsAppDeploy/api/deploy/queryStaticLogs", `{"month":2}`, 200)["data"].([]any)
-	if monthly[1].(map[string]any)["count"] != float64(1) {
-		t.Fatal(monthly)
 	}
 	logs := call("POST", "/liveops/opsAppDeploy/api/deploy/queryLogs", `{"jobId":"job","pageNum":1,"pageSize":5}`, 200)
 	if logs["total"] != float64(1) {

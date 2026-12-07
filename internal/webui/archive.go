@@ -94,8 +94,6 @@ func publishedAdapter(name string) func([]byte) ([]byte, error) {
 		return saltMinionEntry
 	case "/liveops/deployDelivers/p__deployDelivers__systemcfg__serviceConfig.41015de4.async.js":
 		return adaptAsset(deliveryPicker)
-	case "/liveops/deployDelivers/p__deployDelivers__homePage.6577751d.async.js":
-		return adaptAsset(deliveryHomeChart)
 	case "/liveops/cmdb/vendors.b8d001bc.async.js":
 		return cmdbEnrollmentEntry
 	case "/liveops/cmdb/p__cmonitor__dynamicGroup__index.95b7b6a0.async.js":

@@ -123,7 +123,6 @@ func schemaMigrations() []schemaMigration {
 		{34, "系统环境与环境授权", systemEnvironmentSchema, false},
 		{35, "业务环境存储登记", environmentStorageSchema, false},
 		{36, "系统设置与部署导航", systemNavigationSchema, false},
-		{37, "移除独立部署工作空间入口", retireWorkspaceMenuSchema, false},
 		{38, "应用模板索引", legacyappmodel.Schema, true},
 		{39, "系统业务字典", legacysystem.DictionarySchema, true},
 		{40, "系统操作日志", legacysystem.OperationLogSchema, false},
@@ -306,33 +305,7 @@ CREATE TABLE IF NOT EXISTS foundation_notify_message (
 // Add native settings pages without overwriting administrator-defined menu entries.
 const systemNavigationSchema = `
 INSERT INTO liveops_menu_item(name,url,url_type,parent_id,permission,enabled,show_order,created_by)
- SELECT 'IaC 部署','workspace/','home',NULL,'common.default.search',1,16,'installation'
- WHERE NOT EXISTS (SELECT 1 FROM liveops_menu_item WHERE parent_id IS NULL AND url='workspace/');
-INSERT INTO liveops_menu_item(name,url,url_type,parent_id,permission,enabled,show_order,created_by)
  SELECT '环境设置','/systemcfg/environments','block',3,'common.admin.operate',1,0,'installation'
  WHERE EXISTS(SELECT 1 FROM liveops_menu_item WHERE menu_item_id=3)
  AND NOT EXISTS (SELECT 1 FROM liveops_menu_item WHERE parent_id=3 AND url='/systemcfg/environments');
-`
-
-// Keep custom children under the nearest surviving parent. A removed parent's
-// restrictions still apply to those children.
-const retireWorkspaceMenuSchema = `
-WITH RECURSIVE retired AS (
- SELECT menu_item_id,parent_id,enabled,permission FROM liveops_menu_item
- WHERE rtrim(split_part(split_part(btrim(url),'?',1),'#',1),'/') IN
-    ('workspace','./workspace','/liveops/workspace','workspace/index.html','./workspace/index.html','/liveops/workspace/index.html')
-), inherited(id, surviving_parent, enabled, members_visible) AS (
- SELECT r.menu_item_id, r.parent_id, r.enabled=1, r.permission='common.default.search'
- FROM retired r WHERE NOT EXISTS (SELECT 1 FROM retired p WHERE p.menu_item_id=r.parent_id)
- UNION ALL
- SELECT r.menu_item_id, p.surviving_parent, p.enabled AND r.enabled=1, p.members_visible AND r.permission='common.default.search'
- FROM retired r JOIN inherited p ON p.id=r.parent_id
-), kept_children AS (
- UPDATE liveops_menu_item child SET parent_id=p.surviving_parent,
-   enabled=CASE WHEN p.enabled THEN child.enabled ELSE 0 END,
-   permission=CASE WHEN p.members_visible IS NOT TRUE AND child.permission='common.default.search' THEN 'common.admin.operate' ELSE child.permission END
- FROM retired r LEFT JOIN inherited p ON p.id=r.menu_item_id
- WHERE child.parent_id=r.menu_item_id AND child.menu_item_id NOT IN (SELECT menu_item_id FROM retired)
-)
-DELETE FROM liveops_menu_item WHERE menu_item_id IN (SELECT menu_item_id FROM retired);
 `

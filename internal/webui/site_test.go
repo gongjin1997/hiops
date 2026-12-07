@@ -97,11 +97,6 @@ func TestPublishedBrowserAssets(t *testing.T) {
 				if !bytes.Equal(response.Body.Bytes(), columnVisibility(original)) || !bytes.Contains(response.Body.Bytes(), []byte("/menu/visibility-options")) {
 					t.Fatal(path, "column editor missing its local visibility options")
 				}
-			case "/liveops/deployDelivers/p__deployDelivers__homePage.6577751d.async.js":
-				adapted++
-				if !bytes.Equal(response.Body.Bytes(), deliveryHomeChart(original)) || bytes.Equal(response.Body.Bytes(), original) {
-					t.Fatal(path, "late chart response")
-				}
 			case "/liveops/cmdb/vendors.b8d001bc.async.js":
 				adapted++
 				want, err := cmdbEnrollmentEntry(original)
@@ -155,7 +150,7 @@ func TestPublishedBrowserAssets(t *testing.T) {
 			}
 		}
 	}
-	if count != 455 || entries != 8 || adapted != 28 {
+	if count != 455 || entries != 8 || adapted != 27 {
 		t.Fatalf("%d browser resources %d entry documents %d deployment adaptations", count, entries, adapted)
 	}
 	t.Logf("%d released resources, %d entry documents, %d runtime adaptations", count, entries, adapted)

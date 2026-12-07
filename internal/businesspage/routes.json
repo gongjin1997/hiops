@@ -8,6 +8,6 @@
     "/systemcfg/environments", "/systemcfg/authManager", "/systemcfg/hostSoftware", "/systemcfg/saltMinions",
     "/systemcfg/componentTemplates", "/systemcfg/specHistory", "/systemcfg/integrations",
     "/templateConfig/component", "/systemcfg/specConfig/history", "/envConfig/specConfig/history",
-    "/apiConfig/apiManage", "/apiConfig/apiManage/apiRouter", "/apiConfig/apiManage/mapping", "/apiConfig/apiManage/useRule"
+    "/apiConfig/apiManage", "/apiConfig/apiManage/apiRouter", "/apiConfig/apiManage/mapping"
   ]
 }

@@ -164,7 +164,7 @@ func configuredPlatform(db *sql.DB, dsn string) (platform.Options, *legacyconfig
 		EncryptUseSM4: encryptUseSM4,
 		AuditSigner:   auditSigner,
 		LegacyProject: os.Getenv("LIVEOPS_INSTALLED_ENVIRONMENT"), LegacyAppID: os.Getenv("LIVEOPS_LEGACY_APP_ID"), Upstreams: os.Getenv("LIVEOPS_UPSTREAMS"),
-		AdminPassword: os.Getenv("LIVEOPS_ADMIN_PASSWORD"), SeedSamples: os.Getenv("LIVEOPS_DEMO") == "1", SecureCookie: os.Getenv("LIVEOPS_SECURE_COOKIE") == "1",
+		AdminPassword: os.Getenv("LIVEOPS_ADMIN_PASSWORD"), SecureCookie: os.Getenv("LIVEOPS_SECURE_COOKIE") == "1",
 	}
 	if err := options.Delivery.Storage.ValidateOptional("LIVEOPS_OBS"); err != nil {
 		return platform.Options{}, nil, err

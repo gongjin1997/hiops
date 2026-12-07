@@ -128,10 +128,6 @@ func (s *publishedSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeContent(w, r, path.Base(urlPath), time.Time{}, bytes.NewReader(b))
 		return
-	case urlPath == "/liveops/workspace" || urlPath == "/liveops/workspace/" || urlPath == "/liveops/workspace/index.html":
-		w.Header().Set("Cache-Control", "no-store")
-		http.Redirect(w, r, "/liveops/#/platform", http.StatusSeeOther)
-		return
 	case urlPath == "/liveops/login" || urlPath == "/liveops/activate" || urlPath == "/liveops/account":
 		page, err := files.ReadFile("dist/index.html")
 		if err != nil {

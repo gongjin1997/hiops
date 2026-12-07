@@ -7,7 +7,7 @@ cmd/liveops-upgrader/main.go	31	13
 cmd/liveops/configuration.go	14	16
 cmd/liveops/configuration.go	17	18
 cmd/liveops/configuration.go	20	1
-cmd/liveops/configuration.go	31	115
+cmd/liveops/configuration.go	31	114
 cmd/liveops/lan.go	31	2
 cmd/liveops/main.go	31	10
 cmd/liveops/main_test.go	31	10
@@ -606,7 +606,7 @@ internal/legacysystem/basic_operations.go	31	1
 internal/legacysystem/config_files.go	31	31
 internal/legacysystem/dashboard.go	24	1
 internal/legacysystem/dashboard.go	27	5
-internal/legacysystem/dashboard.go	31	7
+internal/legacysystem/dashboard.go	31	6
 internal/legacysystem/dashboard.sql	31	8
 internal/legacysystem/dictionary.sql	3	16
 internal/legacysystem/dictionary.sql	10	1
@@ -616,7 +616,7 @@ internal/legacysystem/master_config.go	31	14
 internal/legacysystem/master_probe_registered.go	31	3
 internal/legacysystem/menu.go	3	1
 internal/legacysystem/menu.go	31	8
-internal/legacysystem/menu.sql	31	75
+internal/legacysystem/menu.sql	31	71
 internal/legacysystem/salt_backend.go	31	1
 internal/legacysystem/salt_backend_test.go	31	1
 internal/legacysystem/salt_bindings.go	31	17
@@ -828,7 +828,7 @@ internal/platform/legacy_gateway_projection_test.go	31	4
 internal/platform/legacy_liveops.go	15	1
 internal/platform/legacy_liveops.go	17	2
 internal/platform/legacy_liveops.go	20	1
-internal/platform/legacy_liveops.go	31	20
+internal/platform/legacy_liveops.go	31	19
 internal/platform/legacy_liveops_test.go	3	1
 internal/platform/legacy_liveops_test.go	31	26
 internal/platform/legacy_maintenance.go	31	4
@@ -839,7 +839,7 @@ internal/platform/legacy_portal_identity.go	3	1
 internal/platform/legacy_portal_identity.go	31	3
 internal/platform/legacy_portal_identity_test.go	3	3
 internal/platform/legacy_portal_identity_test.go	31	16
-internal/platform/legacy_portal_pages_test.go	31	22
+internal/platform/legacy_portal_pages_test.go	31	19
 internal/platform/library_access.go	17	1
 internal/platform/library_access.go	31	5
 internal/platform/library_access_test.go	17	1
@@ -847,8 +847,8 @@ internal/platform/library_access_test.go	31	8
 internal/platform/manual_packages_test.go	31	6
 internal/platform/master_config_test.go	31	4
 internal/platform/migrations.go	17	1
-internal/platform/migrations.go	31	37
-internal/platform/migrations_test.go	31	11
+internal/platform/migrations.go	31	30
+internal/platform/migrations_test.go	31	3
 internal/platform/model_install_engineering_test.go	31	11
 internal/platform/model_script_transport.go	17	8
 internal/platform/model_script_transport.go	31	6
@@ -967,7 +967,7 @@ internal/platform/v535_model_system_test.go	31	28
 internal/upgradeartifact/release.go	31	3
 internal/webui/archive.go	3	3
 internal/webui/archive.go	4	2
-internal/webui/archive.go	31	13
+internal/webui/archive.go	31	12
 internal/webui/archive_test.go	31	1
 internal/webui/cmdb_enrollment.go	31	1
 internal/webui/delivery_picker.go	17	2
@@ -1001,11 +1001,11 @@ internal/webui/salt_minion_entry.go	31	1
 internal/webui/settings-entry.js	31	2
 internal/webui/site.go	3	14
 internal/webui/site.go	22	5
-internal/webui/site.go	31	30
+internal/webui/site.go	31	26
 internal/webui/site_test.go	3	5
 internal/webui/site_test.go	4	2
 internal/webui/site_test.go	5	1
-internal/webui/site_test.go	31	25
+internal/webui/site_test.go	31	24
 internal/webui/system_entry.go	31	3
 licenses/openjdk8-service-keys/NOTICE.md	31	1
 licenses/openjdk8-service-keys/UBUNTU-COPYRIGHT.txt	1	1
@@ -1039,9 +1039,9 @@ scripts/local	15	1
 scripts/local	17	10
 scripts/local	20	5
 scripts/local	27	1
-scripts/local	31	229
+scripts/local	31	221
 scripts/package	31	15
-scripts/restore	31	56
+scripts/restore	31	53
 scripts/restore-foundation-salt.sql	31	26
 scripts/restore-role-work.sql	31	5
 scripts/verify	20	2

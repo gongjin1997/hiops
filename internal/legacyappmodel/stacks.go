@@ -283,6 +283,7 @@ func setStackRecordFields(stack, in document, actor, now string) {
 	for _, key := range []string{"hostIp", "port", "groupId", "hostName", "processRule", "workPath", "runUser", "logPath"} {
 		stack[key] = in.string(key)
 	}
+	delete(stack, "pluginType")
 	stack["command"], stack["lastUpdateBy"], stack["lastUpdateTime"] = in["command"], actor, now
 }
 

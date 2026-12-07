@@ -56,7 +56,6 @@ type Options struct {
 	LegacyAppID        string
 	Upstreams          string
 	AdminPassword      string
-	SeedSamples        bool
 	SecureCookie       bool
 }
 
@@ -106,7 +105,6 @@ CREATE TABLE IF NOT EXISTS audit_events(
  action text NOT NULL, target text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS audit_events_project_time ON audit_events(project_id,id DESC);
-CREATE TABLE IF NOT EXISTS bootstrap_keys (key text PRIMARY KEY);
 `
 
 func uid() string {
@@ -185,14 +183,6 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 		}
 		if err = audit(ctx, tx, "main", "initial-admin", "environment.create", "默认环境"); err != nil {
 			return nil, err
-		}
-	}
-	if options.SeedSamples {
-		if err = seedDemo(ctx, tx); err == nil {
-			err = seedDemoCatalog(ctx, tx, s.upstreams["platform"] != nil)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("initialize demo: %w", err)
 		}
 	}
 	if err = tx.Commit(); err != nil {

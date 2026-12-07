@@ -16,7 +16,6 @@ if [[ "$action" == lan && $# != 2 ]];then echo '用法：scripts/local lan <本�
 if [[ ! -s "$envfile" ]];then
  if [[ "$action" != start && "$action" != database && "$action" != lan ]];then echo '本地实例尚未创建';exit 0;fi
  { printf 'LIVEOPS_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 20)"
-   printf 'LIVEOPS_DEMO_TOKEN=%s\n' "$(openssl rand -hex 32)"
    printf 'LIVEOPS_DB_PASSWORD=%s\n' "$(openssl rand -hex 24)"
    printf 'LIVEOPS_PORT=%s\n' "${LIVEOPS_PORT:-17880}"
    printf 'LIVEOPS_DB_PORT=%s\n' "${LIVEOPS_DB_PORT:-15452}"
@@ -79,8 +78,8 @@ mkdir -p "$state/bin" "$state/node" "$state/download-stage"
 if [[ -L "$state/download-stage" || ! -O "$state/download-stage" || "$(stat -c %a "$state/download-stage")" != 700 ]];then
  echo '下载暂存目录须由当前账号所有且权限为 0700' >&2;exit 1
 fi
-export DATABASE_URL="postgres://liveops:$LIVEOPS_DB_PASSWORD@127.0.0.1:$LIVEOPS_DB_PORT/liveops?sslmode=disable" LIVEOPS_LISTEN="127.0.0.1:$LIVEOPS_PORT" LIVEOPS_DEMO=1 LIVEOPS_ADMIN_PASSWORD LIVEOPS_DEMO_TOKEN
-export LIVEOPS_AGENT_SERVER="$url" LIVEOPS_AGENT_NODE_ID=demo-local LIVEOPS_AGENT_TOKEN="$LIVEOPS_DEMO_TOKEN" LIVEOPS_AGENT_ROOT=/node
+export DATABASE_URL="postgres://liveops:$LIVEOPS_DB_PASSWORD@127.0.0.1:$LIVEOPS_DB_PORT/liveops?sslmode=disable" LIVEOPS_LISTEN="127.0.0.1:$LIVEOPS_PORT" LIVEOPS_ADMIN_PASSWORD
+export LIVEOPS_AGENT_SERVER="$url" LIVEOPS_AGENT_ROOT=/node
 sync_packaged_agent(){
  local candidate="$root/bin/liveops-agent" current="$state/bin/liveops-agent" previous expected before fresh waiting
  [[ -x "$candidate" && -x "$root/bin/liveops" ]] || return 0
@@ -177,9 +176,9 @@ api_settings=(
   LIVEOPS_KITTING_MODEL_REGISTRY LIVEOPS_KITTING_MODEL_NAMESPACE LIVEOPS_KITTING_REGISTRIES
   LIVEOPS_KITTING_REGISTRY_CA_CERT LIVEOPS_KITTING_REGISTRY_ALLOW_INSECURE_HTTP
   LIVEOPS_DISABLE_CSB LIVEOPS_OUTBOUND_ALLOWLIST LIVEOPS_OUTBOUND_STRICT
-  LIVEOPS_DELIVERY_SOURCE_BUCKET LIVEOPS_DEMO
+  LIVEOPS_DELIVERY_SOURCE_BUCKET
   LIVEOPS_DELIVERY_PARAMETER_SOURCE_ID
-  LIVEOPS_DEMO_TOKEN LIVEOPS_IAC_APP_ID
+  LIVEOPS_IAC_APP_ID
   LIVEOPS_IAC_ENDPOINT LIVEOPS_IAC_PROVIDERS LIVEOPS_ENGINEERING_HISTORY
   LIVEOPS_IAC_TENANT LIVEOPS_IAC_TOKEN LIVEOPS_IAC_FILE_REGISTRATIONS LIVEOPS_IAC_SCRIPT_REGISTRATIONS
   LIVEOPS_APPDEPLOY_SEND_API_ALLOWLIST LIVEOPS_SALT_HISTORICAL_JID_DIR
@@ -223,16 +222,12 @@ launch liveops "$api" --mount "type=bind,src=$enrollment_binary,dst=/enrollment/
 ready=0
 for _ in {1..80};do if running "$api" && curl -fsS --max-time 1 "$url/readyz" >/dev/null 2>&1;then ready=1;break;fi;sleep .35;done
 if [[ "$ready" != 1 ]];then docker logs --tail 8 "$api" >&2;exit 1;fi
-node_env=()
-container_settings node_env LIVEOPS_AGENT_SERVER LIVEOPS_AGENT_NODE_ID LIVEOPS_AGENT_TOKEN LIVEOPS_AGENT_ROOT \
- LIVEOPS_AGENT_REPORT_INVENTORY LIVEOPS_AGENT_NATIVE_LIFECYCLE LIVEOPS_AGENT_EXCHANGE_ROOT LIVEOPS_AGENT_EXCHANGE_PREFIX LIVEOPS_AGENT_OPERATIONS_FILE LIVEOPS_AGENT_IAC_OPERATIONS_FILE LIVEOPS_AGENT_STACK_STATUS_FILE
-launch liveops-agent "$agent" --mount "type=bind,src=$state/node,dst=/node" "${node_env[@]}"
-node_ready=0
-for _ in {1..50};do
- if running "$agent" && [[ "$(docker exec "$db" psql -X -U liveops -d liveops -Atqc "SELECT count(*) FROM nodes WHERE id='demo-local' AND disabled_at IS NULL AND last_seen>clock_timestamp()-interval '30 seconds'" 2>/dev/null || :)" == 1 ]];then node_ready=1;break;fi
- sleep .4
-done
-if [[ "$node_ready" != 1 ]];then echo "API 已启动，演示节点尚未产生有效心跳。请核对该节点凭据或停用状态。" >&2;docker logs --tail 6 "$agent" >&2;exit 1;fi
+if [[ -n "${LIVEOPS_AGENT_NODE_ID:-}" && -n "${LIVEOPS_AGENT_TOKEN:-}" ]];then
+ node_env=()
+ container_settings node_env LIVEOPS_AGENT_SERVER LIVEOPS_AGENT_NODE_ID LIVEOPS_AGENT_TOKEN LIVEOPS_AGENT_ROOT \
+  LIVEOPS_AGENT_REPORT_INVENTORY LIVEOPS_AGENT_NATIVE_LIFECYCLE LIVEOPS_AGENT_EXCHANGE_ROOT LIVEOPS_AGENT_EXCHANGE_PREFIX LIVEOPS_AGENT_OPERATIONS_FILE LIVEOPS_AGENT_IAC_OPERATIONS_FILE LIVEOPS_AGENT_STACK_STATUS_FILE
+ launch liveops-agent "$agent" --mount "type=bind,src=$state/node,dst=/node" "${node_env[@]}"
+fi
 if [[ -n "$LIVEOPS_LAN_IP" ]] && ! lan_ready;then echo "本机入口已启动。局域网入口未就绪，请检查网卡地址 $LIVEOPS_LAN_IP 和端口 $LIVEOPS_PORT。" >&2;exit 1;fi
 show_urls
 echo "管理员 admin 的密码保存在 $envfile 的 LIVEOPS_ADMIN_PASSWORD。"

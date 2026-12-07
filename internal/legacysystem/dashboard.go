@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 )
 
 const BasicPrefix = "/liveops/foundation/api/basicom"
@@ -23,8 +22,8 @@ func (s Service) registerDashboard(mux *http.ServeMux) {
 		method, path string
 		fn           func(*http.Request, Viewer) (jsonMap, error)
 	}{
-		{"GET", BasicPrefix + "/statis/summary", s.summary}, {"GET", BasicPrefix + "/statis/log", s.monthlyJobs}, {"GET", BasicPrefix + "/job", s.jobs},
-		{"POST", DeployPrefix + "/queryStaticLogs", s.deploymentMonths}, {"POST", DeployPrefix + "/queryLogs", s.deploymentLogs},
+		{"GET", BasicPrefix + "/job", s.jobs},
+		{"POST", DeployPrefix + "/queryLogs", s.deploymentLogs},
 	} {
 		mux.HandleFunc(op.method+" "+op.path, func(w http.ResponseWriter, r *http.Request) {
 			v, ok := s.authorize(w, r, false)
@@ -47,47 +46,6 @@ func (s Service) registerDashboard(mux *http.ServeMux) {
 func succeeded(data any) jsonMap { return jsonMap{"code": "200", "message": "SUCCESS", "data": data} }
 func failed(message string) jsonMap {
 	return jsonMap{"code": "201", "message": message, "data": []any{}}
-}
-func (s Service) summary(r *http.Request, v Viewer) (jsonMap, error) {
-	var files, scripts int64
-	err := s.db.QueryRowContext(r.Context(), "SELECT (SELECT count(*) FROM ops_file_t WHERE appid=$1),(SELECT count(*) FROM ops_script_t WHERE appid=$1 OR authority=0)", v.App).Scan(&files, &scripts)
-	return succeeded(jsonMap{"hostcount": 0, "assigncount": 0, "filecount": files, "scriptcount": scripts}), err
-}
-func month0(now time.Time) time.Time {
-	return time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
-}
-func (s Service) monthlyJobs(r *http.Request, v Viewer) (jsonMap, error) {
-	months, err := strconv.Atoi(r.URL.Query().Get("month"))
-	if err != nil {
-		return failed("基础运维统计查询失败"), nil
-	}
-	if months < 1 || months > 12 {
-		return failed("月份请输入1到12之间"), nil
-	}
-	// Job dates are database-local timestamps. The release counts distinct dates
-	// and includes both interval endpoints.
-	rows, err := s.db.QueryContext(r.Context(), `
-WITH bounds AS (SELECT date_trunc('month', localtimestamp) AS current_month)
-SELECT to_char(t, 'YYYY-MM'), count(DISTINCT j.created_date)
-FROM bounds CROSS JOIN LATERAL generate_series(
-	current_month - ($2::int - 1) * interval '1 month', current_month, interval '1 month'
-) AS months(t)
-LEFT JOIN ops_job_t j ON j.appid = $1 AND j.created_date BETWEEN t AND t + interval '1 month'
-GROUP BY t ORDER BY t`, v.App, months)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []jsonMap{}
-	for rows.Next() {
-		var month string
-		var n int
-		if e := rows.Scan(&month, &n); e != nil {
-			return nil, e
-		}
-		out = append(out, jsonMap{"createdDate": month, "count": n})
-	}
-	return succeeded(out), rows.Err()
 }
 
 var jobNamePattern = regexp.MustCompile("^[一-龥a-zA-Z0-9._-]*$")
@@ -148,37 +106,6 @@ func requestDoc(r *http.Request) (jsonMap, error) {
 	d.UseNumber()
 	err := d.Decode(&doc)
 	return doc, err
-}
-func (s Service) deploymentMonths(r *http.Request, v Viewer) (jsonMap, error) {
-	body, err := requestDoc(r)
-	if err != nil || body["month"] == nil {
-		return jsonMap{"code": "201", "msg": "业务执行失败!"}, nil
-	}
-	months := iValue(body["month"])
-	if months < 1 || months > 12 {
-		months = 6
-	}
-	first := month0(time.Now()).AddDate(0, 1-months, 0)
-	rows, err := s.db.QueryContext(r.Context(), `SELECT left(payload->>'createDate',7),count(*) FROM liveops_deployment_doc WHERE family='dp_appmodel_job_t' AND payload->>'appId'=$1 AND payload->>'createDate'>$2 GROUP BY 1`, v.App, first.Format("2006-01-02 15:04:05"))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	counts := map[string]int{}
-	for rows.Next() {
-		var n int
-		var key string
-		if err = rows.Scan(&key, &n); err != nil {
-			return nil, err
-		}
-		counts[key] = n
-	}
-	out := []jsonMap{}
-	for i := 0; i < months; i++ {
-		month := first.AddDate(0, i, 0).Format("2006-01")
-		out = append(out, jsonMap{"createDate": month, "count": counts[month]})
-	}
-	return jsonMap{"code": "200", "data": out}, rows.Err()
 }
 func decodeRows(rows *sql.Rows) ([]jsonMap, error) {
 	defer rows.Close()

@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"liveops/internal/legacyappmodel"
-	"liveops/internal/legacyappreport"
 	"liveops/internal/legacycmdb"
 	"liveops/internal/legacyconfigcenter"
 	"liveops/internal/legacydelivery"
@@ -107,7 +106,7 @@ func legacyRead(r *http.Request) bool {
 	switch strings.TrimSuffix(r.URL.Path, "/") {
 	case engineeringTemplatePrefix + "/select/obs":
 		return true
-	case "/liveops/model/api/deploy/service/param/select/obs", "/liveops/model/api/project/manage/getjson", "/liveops/foundation/api/project/package-version", "/liveops/foundation/api/project/package-json", "/liveops/foundation/api/project/items-query", legacytransfer.Prefix + "downLoadFile", "/liveops/foundation/api/obsconfig/query", legacydelivery.ProjectParamsPath, legacydelivery.SpecificationPrefix + "/view", legacydelivery.ProjectVersionsPath, legacyappreport.DeployPath, legacyappreport.ResourcePath, legacycmdb.Prefix + "/host/list", legacyruntime.RouterPrefix + "/list", legacydelivery.CatalogPrefix + "/script/query", legacyruntime.Prefix + "/listData", legacyruntime.Prefix + "/queryOne", legacyruntime.Prefix + "/queryData", legacyruntime.Prefix + "/queryMonitor":
+	case "/liveops/model/api/deploy/service/param/select/obs", "/liveops/model/api/project/manage/getjson", "/liveops/foundation/api/project/package-version", "/liveops/foundation/api/project/package-json", "/liveops/foundation/api/project/items-query", legacytransfer.Prefix + "downLoadFile", "/liveops/foundation/api/obsconfig/query", legacydelivery.ProjectParamsPath, legacydelivery.SpecificationPrefix + "/view", legacydelivery.ProjectVersionsPath, legacycmdb.Prefix + "/host/list", legacyruntime.RouterPrefix + "/list", legacydelivery.CatalogPrefix + "/script/query", legacyruntime.Prefix + "/listData", legacyruntime.Prefix + "/queryOne", legacyruntime.Prefix + "/queryData", legacyruntime.Prefix + "/queryMonitor":
 		return true
 	}
 	return false
@@ -131,7 +130,6 @@ func (s *Server) registerLegacyLiveOps(mux *http.ServeMux) {
 			Message string            `json:"message"`
 		}{Code: "200", Data: map[string]string{"pid": strconv.Itoa(os.Getpid())}, Message: "SUCCESS"})
 	})
-	legacyappreport.Register(mux, s.DB, s.legacyAccess)
 	modelAudit := func(r *http.Request, operation, target string) {
 		s.recordLegacyAudit(r, "legacy.appmodel."+operation, target)
 	}

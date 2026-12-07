@@ -41,7 +41,7 @@ func (s service) deployStack(r *http.Request, in document) (reply, error) {
 	}
 	if command.string("type") == "config" {
 		switch in.string("pluginType") {
-		case "", "go", "saltstack", "basement":
+		case "", "go", "saltstack":
 			native := s.hasStackConfigRule(app, command)
 			if native || in.string("pluginType") == "go" || s.provider == nil || s.provider.cloudRuntime == nil || !s.provider.cloudRuntime.saltDirectoryReady() {
 				return s.deployStackConfig(r, app, actor, stackID, commandName)

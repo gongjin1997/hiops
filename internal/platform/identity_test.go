@@ -24,10 +24,9 @@ func TestSampleProjectRequiresLocalAccount(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set LIVEOPS_TEST_DATABASE_URL to run PostgreSQL integration")
 	}
-	t.Setenv("LIVEOPS_DEMO_TOKEN", "isolated-sample-node-fixture-token")
 	db := freshIntegrationDB(t, dsn)
 	const password = "liveops-fixture-admin-password"
-	s, err := New(context.Background(), db, Options{AdminPassword: password, SeedSamples: true})
+	s, err := New(context.Background(), db, Options{AdminPassword: password})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,15 +48,16 @@ func TestSampleProjectRequiresLocalAccount(t *testing.T) {
 			t.Fatalf("retired endpoint issued a cookie: %s", retired.path)
 		}
 	}
-	identityRequest(t, h, "GET", "/liveops/api/v1/environments/demo/nodes", nil, nil, 401, nil)
+	identityRequest(t, h, "GET", "/liveops/api/v1/environments/main/nodes", nil, nil, 401, nil)
 	identityRequest(t, h, "POST", "/liveops/api/v1/login", map[string]string{"username": "demo", "password": password}, nil, 401, nil)
 	login := identityRequest(t, h, "POST", "/liveops/api/v1/login", map[string]string{"username": "admin", "password": password}, nil, 200, nil)
-	identityRequest(t, h, "GET", "/liveops/api/v1/environments/demo/nodes", nil, login.Result().Cookies()[0], 200, nil)
-	var actorCount, nodeCount int
-	err = db.QueryRow("SELECT (SELECT count(*) FROM users WHERE id='demo-user'), (SELECT count(*) FROM nodes WHERE id='demo-local')").
-		Scan(&actorCount, &nodeCount)
-	if err != nil || actorCount != 0 || nodeCount != 1 {
-		t.Fatalf("sample users=%d nodes=%d: %v", actorCount, nodeCount, err)
+	identityRequest(t, h, "GET", "/liveops/api/v1/environments/main/nodes", nil, login.Result().Cookies()[0], 200, nil)
+	identityRequest(t, h, "GET", "/liveops/api/v1/environments/demo/nodes", nil, login.Result().Cookies()[0], 404, nil)
+	var actorCount, demoCount, nodeCount int
+	err = db.QueryRow("SELECT (SELECT count(*) FROM users WHERE id='demo-user'), (SELECT count(*) FROM projects WHERE id='demo' OR name='演示环境'), (SELECT count(*) FROM nodes WHERE id='demo-local')").
+		Scan(&actorCount, &demoCount, &nodeCount)
+	if err != nil || actorCount != 0 || demoCount != 0 || nodeCount != 0 {
+		t.Fatalf("unexpected demo artifacts users=%d projects=%d nodes=%d: %v", actorCount, demoCount, nodeCount, err)
 	}
 }
 
