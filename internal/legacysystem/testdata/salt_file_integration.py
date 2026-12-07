@@ -270,7 +270,7 @@ def run(args):
         print(f"offline archive sha256={ARCHIVE_SHA256}; Go test sha256={digest(installed_binary)}", flush=True)
         print("isolated programs: " + ", ".join(versions), flush=True)
         print("root filesystem read-only; network isolated; test paths on private tmpfs", flush=True)
-        test = subprocess.run([*DOCKER, "exec", "-e", "LIVEOPS_TEST_SALT_FILE_CONFIG=/fixture/private.json",
+        test = subprocess.run([*DOCKER, "exec", "-e", "HIOPS_TEST_SALT_FILE_CONFIG=/fixture/private.json",
                                "-e", "SSL_CERT_FILE=/fixture/server.crt", container, "/go-file-test",
                                "-test.run=^TestRegisteredSaltFileReal30086$", "-test.v"], capture_output=True, timeout=70)
         output = (test.stdout + test.stderr).replace(password.encode(), b"[redacted]")

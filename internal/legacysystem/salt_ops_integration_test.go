@@ -23,23 +23,23 @@ var saltOpsIntegrationRunner []byte
 
 const (
 	opsScriptSource = "salt://script/ops-proof/hello.sh"
-	opsScriptBody   = "#!/bin/sh\necho \"SALT_SCRIPT:$1:$LIVEOPS_PARAM\"\n"
+	opsScriptBody   = "#!/bin/sh\necho \"SALT_SCRIPT:$1:$HIOPS_PARAM\"\n"
 	opsCollectPath  = "/liveops/files/salt-ops/collected.bin"
 	opsCollectBody  = "salt-push-payload\x00\x01\x02\n"
 )
 
 func runSaltOpsIntegration(t *testing.T) {
 	t.Helper()
-	archive := os.Getenv("LIVEOPS_TEST_SALT_3008_6_ARCHIVE")
+	archive := os.Getenv("HIOPS_TEST_SALT_3008_6_ARCHIVE")
 	if archive == "" {
-		t.Fatal("saltintegration requires LIVEOPS_TEST_SALT_3008_6_ARCHIVE")
+		t.Fatal("saltintegration requires HIOPS_TEST_SALT_3008_6_ARCHIVE")
 	}
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	args := []string{"-", "--archive", archive, "--test-binary", executable}
-	if image := os.Getenv("LIVEOPS_TEST_SALT_3008_6_IMAGE"); image != "" {
+	if image := os.Getenv("HIOPS_TEST_SALT_3008_6_IMAGE"); image != "" {
 		args = append(args, "--image", image)
 	}
 	child := exec.CommandContext(t.Context(), "python3", args...)
@@ -54,7 +54,7 @@ func runSaltOpsIntegration(t *testing.T) {
 }
 
 func TestSaltOpsReal30086(t *testing.T) {
-	filename := os.Getenv("LIVEOPS_TEST_SALT_OPS_CONFIG")
+	filename := os.Getenv("HIOPS_TEST_SALT_OPS_CONFIG")
 	if filename == "" {
 		runSaltOpsIntegration(t)
 		return
@@ -138,7 +138,7 @@ func TestSaltOpsReal30086(t *testing.T) {
 		t.Fatalf("tampered digest not rejected: %v", err)
 	}
 	job, err = backend.SubmitRegisteredScript(ctx, target, SaltScriptRequest{
-		Source: opsScriptSource, Digest: cfg.ScriptDigest, Args: "argA", Env: map[string]string{"LIVEOPS_PARAM": "async96"}, Timeout: 30,
+		Source: opsScriptSource, Digest: cfg.ScriptDigest, Args: "argA", Env: map[string]string{"HIOPS_PARAM": "async96"}, Timeout: 30,
 	})
 	if err != nil {
 		t.Fatalf("cmd.script async submit: %v", err)
@@ -148,7 +148,7 @@ func TestSaltOpsReal30086(t *testing.T) {
 		t.Fatalf("cmd.script async result: %+v", res)
 	}
 	syncRes, err := backend.RunRegisteredScriptSync(ctx, target, SaltScriptRequest{
-		Source: opsScriptSource, Digest: cfg.ScriptDigest, Args: "argB", Env: map[string]string{"LIVEOPS_PARAM": "sync96"}, Timeout: 30,
+		Source: opsScriptSource, Digest: cfg.ScriptDigest, Args: "argB", Env: map[string]string{"HIOPS_PARAM": "sync96"}, Timeout: 30,
 	})
 	if err != nil || syncRes.State != SaltFileSucceeded || strings.TrimSpace(syncRes.Stdout) != "SALT_SCRIPT:argB:sync96" {
 		t.Fatalf("cmd.script sync result: %+v %v", syncRes, err)

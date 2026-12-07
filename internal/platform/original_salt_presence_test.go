@@ -23,9 +23,9 @@ import (
 func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 	// The production TLS client uses the system roots. Supply the fixed
 	// httptest CA in a child so parallel packages never inherit fixture trust.
-	const child = "LIVEOPS_TEST_SALT_PRESENCE_CHILD"
+	const child = "HIOPS_TEST_SALT_PRESENCE_CHILD"
 	if os.Getenv(child) != "1" {
-		if os.Getenv("LIVEOPS_TEST_DATABASE_URL") == "" {
+		if os.Getenv("HIOPS_TEST_DATABASE_URL") == "" {
 			t.Skip("requires the PostgreSQL integration database")
 		}
 		tls := httptest.NewTLSServer(nil)

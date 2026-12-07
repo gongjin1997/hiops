@@ -281,9 +281,9 @@ func TestV535VersionedAppModelAndGroupPostgres(t *testing.T) {
 }
 
 func TestV535SQLToolEndToEndMinIOSigV4AndCSBDisabledPostgres(t *testing.T) {
-	baseDSN := strings.TrimSpace(os.Getenv("LIVEOPS_TEST_DATABASE_URL"))
+	baseDSN := strings.TrimSpace(os.Getenv("HIOPS_TEST_DATABASE_URL"))
 	if baseDSN == "" {
-		t.Skip("LIVEOPS_TEST_DATABASE_URL is not set")
+		t.Skip("HIOPS_TEST_DATABASE_URL is not set")
 	}
 
 	const app = "v535-sqltool-app"

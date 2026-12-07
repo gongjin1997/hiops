@@ -14,7 +14,7 @@ import (
 
 func TestEnvironmentBusinessAccessPolicies(t *testing.T) {
 	db := environmentTestDB(t)
-	s, err := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("LIVEOPS_TEST_DATABASE_URL")})
+	s, err := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")})
 	if err != nil {
 		t.Fatal(err)
 	}

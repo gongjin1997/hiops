@@ -11,9 +11,9 @@ import (
 
 func deploymentHostTestDB(t *testing.T) *sql.DB {
 	t.Helper()
-	dsn := os.Getenv("LIVEOPS_TEST_DATABASE_URL")
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("LIVEOPS_TEST_DATABASE_URL is required")
+		t.Skip("HIOPS_TEST_DATABASE_URL is required")
 	}
 	main, err := sql.Open("postgres", dsn)
 	if err != nil {

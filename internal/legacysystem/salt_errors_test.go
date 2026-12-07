@@ -36,7 +36,7 @@ func TestSaltErrorKeywordsAndFastFail(t *testing.T) {
 
 	ConfigureSaltErrorKeywords("custom fatal marker,  transient-fail  ")
 	if !HasSaltErrorKeyword("CUSTOM FATAL MARKER occurred") || HasSaltErrorKeyword("permission denied") {
-		t.Fatal("custom LIVEOPS_SALT_ERROR_KEYWORDS override did not apply cleanly")
+		t.Fatal("custom HIOPS_EXEC_SALT_ERROR_KEYWORDS override did not apply cleanly")
 	}
 	ConfigureSaltErrorKeywords("")
 	if !HasSaltErrorKeyword("permission denied") {

@@ -113,8 +113,7 @@ func Run(ctx context.Context, opts Options) error {
 	defer cleanup.Stop()
 	failures := 0
 	var receiptPending bool
-	reportInventory := os.Getenv("LIVEOPS_AGENT_REPORT_INVENTORY") == "1"
-	localLifecycle := os.Getenv("LIVEOPS_AGENT_NATIVE_LIFECYCLE") == "1"
+	reportInventory := os.Getenv("HIOPS_AGENT_REPORT_INVENTORY") == "1" || strings.EqualFold(os.Getenv("HIOPS_AGENT_REPORT_INVENTORY"), "true")
 	installedLifecycle := a.hasInstalledServicePolicies()
 	var nextInventoryReport time.Time
 	for {
@@ -148,11 +147,6 @@ func Run(ctx context.Context, opts Options) error {
 			if w == nil && installedLifecycle {
 				if err := a.serveInstalledServiceOnce(ctx); err != nil && ctx.Err() == nil {
 					log.Printf("liveops-agent: 已安装服务控制: %v", err)
-				}
-			}
-			if w == nil && localLifecycle && len(a.services) > 0 {
-				if err := a.serveLifecycleOnce(ctx); err != nil && ctx.Err() == nil {
-					log.Printf("liveops-agent: 本地服务控制: %v", err)
 				}
 			}
 			if w == nil && len(a.peerEndpoints) > 0 {

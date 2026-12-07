@@ -14,7 +14,7 @@ import (
 func TestRoleChildSurvivesLaunchCallerExit(t *testing.T) {
 	s := agentSupervisor{opts: SupervisorOptions{StateDir: t.TempDir()}}
 	t.Cleanup(s.stop)
-	payload := "#!/bin/sh\nprintf %s " + strings.Repeat("a", 64) + " > \"$LIVEOPS_AGENT_PROVISION_BOOT_DIR/boot-$LIVEOPS_AGENT_PROVISION_BOOT_NONCE\"\nexec /bin/sleep 30\n"
+	payload := "#!/bin/sh\nprintf %s " + strings.Repeat("a", 64) + " > \"$HIOPS_AGENT_PROVISION_BOOT_DIR/boot-$HIOPS_AGENT_PROVISION_BOOT_NONCE\"\nexec /bin/sleep 30\n"
 	if err := os.WriteFile(s.active(), []byte(payload), 0700); err != nil {
 		t.Fatal(err)
 	}

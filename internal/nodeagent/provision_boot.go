@@ -16,9 +16,9 @@ import (
 	"hiops/internal/nodeprovision"
 )
 
-const provisionBootNonce = "LIVEOPS_AGENT_PROVISION_BOOT_NONCE"
-const provisionExecFD = "LIVEOPS_AGENT_PROVISION_EXEC_FD"
-const provisionBootDirectory = "LIVEOPS_AGENT_PROVISION_BOOT_DIR"
+const provisionBootNonce = "HIOPS_AGENT_PROVISION_BOOT_NONCE"
+const provisionExecFD = "HIOPS_AGENT_PROVISION_EXEC_FD"
+const provisionBootDirectory = "HIOPS_AGENT_PROVISION_BOOT_DIR"
 const maxProvisionBinarySize int64 = 128 << 20
 
 func (a *agent) reportProvisionBoot(ctx context.Context) error {

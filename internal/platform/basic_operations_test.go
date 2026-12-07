@@ -19,7 +19,7 @@ import (
 
 func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	db := environmentTestDB(t)
-	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("LIVEOPS_TEST_DATABASE_URL")})
+	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")})
 	if e != nil {
 		t.Fatal(e)
 	}

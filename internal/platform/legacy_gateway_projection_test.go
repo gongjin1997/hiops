@@ -22,7 +22,7 @@ func projectionServer(t *testing.T, options Options) (*Server, http.Handler) {
 	t.Helper()
 	db := environmentTestDB(t)
 	options.AdminPassword = testEnvironmentPassword
-	options.EnvironmentDSN = os.Getenv("LIVEOPS_TEST_DATABASE_URL")
+	options.EnvironmentDSN = os.Getenv("HIOPS_TEST_DATABASE_URL")
 	s, err := New(t.Context(), db, options)
 	if err != nil {
 		t.Fatal(err)

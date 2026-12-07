@@ -26,7 +26,7 @@ type AuditSigner struct {
 func ParseAuditSigner(hmacKey string, gmEnabled bool, gmKey string) (*AuditSigner, error) {
 	if gmEnabled {
 		if strings.TrimSpace(gmKey) == "" {
-			return nil, errors.New("启用 LIVEOPS_AUDIT_GM_HMAC_ENABLED 时必须配置 LIVEOPS_AUDIT_GM_HMAC_KEY")
+			return nil, errors.New("启用 HIOPS_AUDIT_GM_HMAC_ENABLED 时必须配置 HIOPS_AUDIT_GM_HMAC_KEY_FILE")
 		}
 		return &AuditSigner{algorithm: "HmacSM3", key: []byte(gmKey)}, nil
 	}

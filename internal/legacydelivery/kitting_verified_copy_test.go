@@ -248,9 +248,9 @@ func TestKittingSFSReplacesKnownVersionAndRechecksConcurrentChange(t *testing.T)
 }
 
 func TestKittingRegistryReconcilesLostReceipt(t *testing.T) {
-	address := os.Getenv("LIVEOPS_TEST_OCI_REGISTRY")
+	address := os.Getenv("HIOPS_TEST_OCI_REGISTRY")
 	if address == "" {
-		t.Skip("set LIVEOPS_TEST_OCI_REGISTRY")
+		t.Skip("set HIOPS_TEST_OCI_REGISTRY")
 	}
 	target, err := url.Parse(address)
 	if err != nil {

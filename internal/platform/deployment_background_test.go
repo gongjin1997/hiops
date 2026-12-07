@@ -14,7 +14,7 @@ import (
 )
 
 func TestDeploymentBackgroundResumesAfterProcessRestart(t *testing.T) {
-	if schema := os.Getenv("LIVEOPS_TEST_BACKGROUND_SCHEMA"); schema != "" {
+	if schema := os.Getenv("HIOPS_TEST_BACKGROUND_SCHEMA"); schema != "" {
 		runDeploymentSchedulerProcess(t, schema)
 		return
 	}
@@ -128,7 +128,7 @@ func TestDeploymentBackgroundResumesAfterProcessRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		command := exec.CommandContext(worker, binary, "-test.run", "^TestDeploymentBackgroundResumesAfterProcessRestart$")
-		command.Env = append(os.Environ(), "LIVEOPS_TEST_BACKGROUND_SCHEMA="+schema)
+		command.Env = append(os.Environ(), "HIOPS_TEST_BACKGROUND_SCHEMA="+schema)
 		if err = command.Start(); err != nil {
 			stop()
 			t.Fatal(err)
@@ -168,7 +168,7 @@ func runDeploymentSchedulerProcess(t *testing.T, schema string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	dsn := os.Getenv("LIVEOPS_TEST_DATABASE_URL")
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	u, err := url.Parse(dsn)
 	if err != nil || u.Scheme != "postgres" && u.Scheme != "postgresql" {
 		t.Fatal("expected isolated PostgreSQL URL")

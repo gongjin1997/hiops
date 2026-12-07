@@ -35,9 +35,9 @@ func TestValidationAndTerminalGuard(t *testing.T) {
 
 func isolatedDB(t *testing.T) *sql.DB {
 	t.Helper()
-	dsn := os.Getenv("LIVEOPS_TEST_DATABASE_URL")
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("set LIVEOPS_TEST_DATABASE_URL for PostgreSQL integration")
+		t.Skip("set HIOPS_TEST_DATABASE_URL for PostgreSQL integration")
 	}
 	admin, err := sql.Open("postgres", dsn)
 	if err != nil {

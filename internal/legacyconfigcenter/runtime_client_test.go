@@ -81,7 +81,7 @@ func TestRuntimeHTTPContractAndDurablePush(t *testing.T) {
 	if v, err := c.BaseData(ctx, "scope", "tenant"); err != nil || v["child_node"] == nil {
 		t.Fatal(v, err)
 	}
-	dsn := os.Getenv("LIVEOPS_TEST_DATABASE_URL")
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
 		return
 	}

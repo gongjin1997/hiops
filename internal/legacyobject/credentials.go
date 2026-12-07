@@ -9,7 +9,7 @@ import (
 
 var ErrCredentialKey = errors.New("对象存储凭据密钥未配置或不能读取该记录")
 
-// ValidateCredentialKey validates an optional startup LIVEOPS_CREDENTIAL_KEY
+// ValidateCredentialKey validates an optional startup credential key
 // without echoing key material in errors.
 func ValidateCredentialKey(key string) error {
 	if key == "" {
@@ -17,7 +17,7 @@ func ValidateCredentialKey(key string) error {
 	}
 	decoded, err := hex.DecodeString(key)
 	if err != nil || len(decoded) != 32 {
-		return errors.New("LIVEOPS_CREDENTIAL_KEY 必须为空或 64 位十六进制（32 字节）密钥")
+		return errors.New("HIOPS_SECURITY_CREDENTIAL_KEY_FILE 必须为空或 64 位十六进制（32 字节）密钥")
 	}
 	return nil
 }

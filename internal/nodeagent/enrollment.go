@@ -324,8 +324,8 @@ After=network-online.target
 
 [Service]
 Type=exec
-Environment=LIVEOPS_AGENT_SYSTEMD_SCOPE=%s
-Environment=LIVEOPS_AGENT_REPORT_INVENTORY=1
+Environment=HIOPS_AGENT_SYSTEMD_SCOPE=%s
+Environment=HIOPS_AGENT_REPORT_INVENTORY=1
 EnvironmentFile=-%s
 ExecStart=%s --enrollment-state %s
 Restart=on-failure

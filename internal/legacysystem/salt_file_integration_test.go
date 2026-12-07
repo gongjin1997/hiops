@@ -28,16 +28,16 @@ const fileTestBody = "[service]\nname=liveops-salt-jid-fixture\ninterval=30\n"
 
 func runSaltFileIntegration(t *testing.T) {
 	t.Helper()
-	archive := os.Getenv("LIVEOPS_TEST_SALT_3008_6_ARCHIVE")
+	archive := os.Getenv("HIOPS_TEST_SALT_3008_6_ARCHIVE")
 	if archive == "" {
-		t.Fatal("saltintegration requires LIVEOPS_TEST_SALT_3008_6_ARCHIVE pointing to the official Salt 3008.6 Linux x86-64 onedir archive")
+		t.Fatal("saltintegration requires HIOPS_TEST_SALT_3008_6_ARCHIVE pointing to the official Salt 3008.6 Linux x86-64 onedir archive")
 	}
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	args := []string{"-", "--archive", archive, "--test-binary", executable}
-	if image := os.Getenv("LIVEOPS_TEST_SALT_3008_6_IMAGE"); image != "" {
+	if image := os.Getenv("HIOPS_TEST_SALT_3008_6_IMAGE"); image != "" {
 		args = append(args, "--image", image)
 	}
 	child := exec.CommandContext(t.Context(), "python3", args...)
@@ -95,7 +95,7 @@ func requireSaltFileTestContainer(t *testing.T, filename string) {
 }
 
 func TestRegisteredSaltFileReal30086(t *testing.T) {
-	filename := os.Getenv("LIVEOPS_TEST_SALT_FILE_CONFIG")
+	filename := os.Getenv("HIOPS_TEST_SALT_FILE_CONFIG")
 	if filename == "" {
 		runSaltFileIntegration(t)
 		return

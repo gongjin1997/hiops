@@ -165,7 +165,7 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	}
 	if !exists {
 		if !validPassword(options.AdminPassword) {
-			return nil, errors.New("首次启动请设置 LIVEOPS_ADMIN_PASSWORD（12 至 72 字节）")
+			return nil, errors.New("首次启动请通过 HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE 配置管理员口令（12 至 72 字节）")
 		}
 		hash, err := hashAccountPassword(options.AdminPassword)
 		if err != nil {

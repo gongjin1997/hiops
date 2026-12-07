@@ -65,9 +65,9 @@ func TestCatalogRouteRegistration(t *testing.T) {
 }
 
 func TestCatalogPostgresConstraints(t *testing.T) {
-	dsn := os.Getenv("LIVEOPS_CATALOG_TEST_DSN")
+	dsn := os.Getenv("HIOPS_TEST_CATALOG_DSN")
 	if dsn == "" {
-		t.Skip("LIVEOPS_CATALOG_TEST_DSN is not set")
+		t.Skip("HIOPS_TEST_CATALOG_DSN is not set")
 	}
 	db := freshIntegrationDB(t, dsn)
 	ctx := context.Background()

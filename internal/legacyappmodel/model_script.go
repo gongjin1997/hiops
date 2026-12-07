@@ -256,7 +256,7 @@ func (s service) resolveModelScriptOrder(ctx context.Context, tx *sql.Tx, work r
 		if perr != nil {
 			return nil, perr
 		}
-		if k == "LIVEOPS_BUILTIN_SECRET_PASS" && v != "" {
+		if k == "HIOPS_BUILTIN_SECRET_PASS" && v != "" {
 			plain, decErr := decryptDeploymentSecret(v, s.configWorkKey)
 			if decErr != nil {
 				return nil, decErr

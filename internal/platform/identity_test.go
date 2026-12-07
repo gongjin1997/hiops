@@ -20,9 +20,9 @@ import (
 )
 
 func TestSampleProjectRequiresLocalAccount(t *testing.T) {
-	dsn := os.Getenv("LIVEOPS_TEST_DATABASE_URL")
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("set LIVEOPS_TEST_DATABASE_URL to run PostgreSQL integration")
+		t.Skip("set HIOPS_TEST_DATABASE_URL to run PostgreSQL integration")
 	}
 	db := freshIntegrationDB(t, dsn)
 	const password = "liveops-fixture-admin-password"
@@ -85,9 +85,9 @@ func identityRequest(t *testing.T, h http.Handler, method, path string, body any
 }
 
 func TestLiveOpsIdentityMigration(t *testing.T) {
-	dsn := os.Getenv("LIVEOPS_TEST_DATABASE_URL")
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("set LIVEOPS_TEST_DATABASE_URL to run PostgreSQL integration")
+		t.Skip("set HIOPS_TEST_DATABASE_URL to run PostgreSQL integration")
 	}
 	db := freshIntegrationDB(t, dsn)
 	ctx := context.Background()
@@ -182,9 +182,9 @@ func TestLiveOpsIdentityMigration(t *testing.T) {
 }
 
 func TestProjectMembershipAndSessions(t *testing.T) {
-	dsn := os.Getenv("LIVEOPS_TEST_DATABASE_URL")
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("set LIVEOPS_TEST_DATABASE_URL to run PostgreSQL integration")
+		t.Skip("set HIOPS_TEST_DATABASE_URL to run PostgreSQL integration")
 	}
 	root, err := sql.Open("postgres", dsn)
 	if err != nil {

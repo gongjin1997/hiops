@@ -184,9 +184,9 @@ func seedRuntime(t *testing.T, store *Store, today time.Time) {
 
 func runtimeTestDB(t *testing.T) *sql.DB {
 	t.Helper()
-	dsn := os.Getenv("LIVEOPS_TEST_DATABASE_URL")
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("set LIVEOPS_TEST_DATABASE_URL to run PostgreSQL integration")
+		t.Skip("set HIOPS_TEST_DATABASE_URL to run PostgreSQL integration")
 	}
 	admin, err := sql.Open("postgres", dsn)
 	if err != nil {

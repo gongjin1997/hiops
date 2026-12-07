@@ -19,7 +19,7 @@ import (
 
 func TestNodeSupervisorInstallsUpgradesRollsBackPostgres(t *testing.T) {
 	db := environmentTestDB(t)
-	t.Setenv("LIVEOPS_AGENT_REPORT_INVENTORY", "1")
+	t.Setenv("HIOPS_AGENT_REPORT_INVENTORY", "1")
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	s, err := New(ctx, db, Options{AdminPassword: testEnvironmentPassword})

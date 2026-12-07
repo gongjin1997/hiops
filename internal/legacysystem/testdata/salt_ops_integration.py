@@ -19,7 +19,7 @@ import time
 DOCKER = ("docker", "--host", "unix:///var/run/docker.sock")
 ARCHIVE_SHA256 = "358fafbd598eee4854848068bd56dc718a1a955f8d6f56b983831bcaa3b82eda"
 MINION = "liveops-salt-proof-minion"
-SCRIPT_BODY = b'#!/bin/sh\necho "SALT_SCRIPT:$1:$LIVEOPS_PARAM"\n'
+SCRIPT_BODY = b'#!/bin/sh\necho "SALT_SCRIPT:$1:$HIOPS_PARAM"\n'
 COLLECT_BODY = b"salt-push-payload\x00\x01\x02\n"
 
 BOOT = r'''
@@ -229,7 +229,7 @@ def run(args):
             time.sleep(.35)
         else:
             raise RuntimeError("Salt 3008.6 ops fixture did not become ready")
-        test = subprocess.run([*DOCKER, "exec", "-e", "LIVEOPS_TEST_SALT_OPS_CONFIG=/fixture/private.json",
+        test = subprocess.run([*DOCKER, "exec", "-e", "HIOPS_TEST_SALT_OPS_CONFIG=/fixture/private.json",
                                "-e", "SSL_CERT_FILE=/fixture/server.crt", container, "/go-ops-test",
                                "-test.run=^TestSaltOpsReal30086$", "-test.v"], capture_output=True, timeout=70)
         output = (test.stdout + test.stderr).replace(password.encode(), b"[redacted]")

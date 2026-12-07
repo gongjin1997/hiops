@@ -1,0 +1,162 @@
+package conf
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func writeSecret(t *testing.T, name, value string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestLoadYAMLAndEnvOverrides(t *testing.T) {
+	dir := t.TempDir()
+	credFile := writeSecret(t, "cred.key", strings.Repeat("a1", 32)+"\n")
+	sm4File := writeSecret(t, "sm4.key", strings.Repeat("b2", 16)+"\n")
+	gmKeyFile := writeSecret(t, "gm.key", "super-secret-gm-key\n")
+	workKeyFile := writeSecret(t, "work.key", "0123456789abcdef\n")
+	adminFile := writeSecret(t, "admin.pass", "InitAdminPass!23\n")
+	dbURLFile := writeSecret(t, "db.url", "postgres://hiops:SecretDBPass99@127.0.0.1:5432/hiops?sslmode=disable\n")
+
+	yamlPath := filepath.Join(dir, "hiops.yaml")
+	yamlBody := `
+server:
+  listen: "127.0.0.1:18080"
+  external_url: "https://ops.example.internal"
+  secure_cookie: true
+database:
+  url_file: "` + dbURLFile + `"
+  max_open_conns: 32
+  max_idle_conns: 8
+security:
+  initial_admin_password_file: "` + adminFile + `"
+  credential_key_file: "` + credFile + `"
+  config_work_key_file: "` + workKeyFile + `"
+  sm4_work_key_file: "` + sm4File + `"
+  encrypt_algorithm: "sm4"
+  outbound_strict: true
+delivery:
+  kit_root: "/srv/kits"
+  parameter_archive_months: 6
+software:
+  package_root: "/srv/software"
+  stage_dir: "/srv/stage"
+  manual_upload: true
+exec:
+  salt_error_keywords: "fatal,panic"
+audit:
+  gm_hmac_enabled: true
+  gm_hmac_key_file: "` + gmKeyFile + `"
+  operation_log_days: 90
+maintenance:
+  timezone: "Asia/Shanghai"
+`
+	if err := os.WriteFile(yamlPath, []byte(yamlBody), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, sec, err := Load(yamlPath, []string{
+		"HIOPS_SERVER_LISTEN=127.0.0.1:19090",
+		"HIOPS_AUDIT_OPERATION_LOG_DAYS=180",
+	})
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if cfg.Server.Listen != "127.0.0.1:19090" {
+		t.Fatalf("env override failed: listen=%q", cfg.Server.Listen)
+	}
+	if cfg.Audit.OperationLogDays != 180 || cfg.Delivery.ParameterArchiveMonths != 6 {
+		t.Fatalf("unexpected retention config: audit=%d archive=%d", cfg.Audit.OperationLogDays, cfg.Delivery.ParameterArchiveMonths)
+	}
+	if sec.CredentialKey != strings.Repeat("a1", 32) || sec.SM4WorkKey != strings.Repeat("b2", 16) ||
+		sec.AuditGMHMACKey != "super-secret-gm-key" || sec.ConfigWorkKey != "0123456789abcdef" ||
+		sec.InitialAdminPassword != "InitAdminPass!23" {
+		t.Fatal("secret files were not loaded cleanly")
+	}
+
+	summary := cfg.Summary(sec)
+	for _, secret := range []string{"SecretDBPass99", "super-secret-gm-key", "0123456789abcdef", "InitAdminPass!23", strings.Repeat("a1", 32), strings.Repeat("b2", 16)} {
+		if strings.Contains(summary, secret) {
+			t.Fatalf("config summary leaked secret %q:\n%s", secret, summary)
+		}
+	}
+	if !strings.Contains(summary, "127.0.0.1:19090") || !strings.Contains(summary, "postgres://hiops:xxxxx@127.0.0.1:5432/hiops") {
+		t.Fatalf("unexpected summary output:\n%s", summary)
+	}
+}
+
+func TestLoadRejectsUnknownEnvAndDirectSecrets(t *testing.T) {
+	if _, _, err := Load("", []string{"HIOPS_NOT_A_REAL_OPTION=1"}); err == nil || !strings.Contains(err.Error(), "HIOPS_NOT_A_REAL_OPTION") {
+		t.Fatalf("expected unknown HIOPS_ env error, got: %v", err)
+	}
+	if _, _, err := Load("", []string{"HIOPS_SERVER_PORT=8080"}); err == nil || !strings.Contains(err.Error(), "HIOPS_SERVER_PORT") {
+		t.Fatalf("expected typo HIOPS_SERVER_PORT error, got: %v", err)
+	}
+	for envKey, wantHint := range secretDirectHints {
+		_, _, err := Load("", []string{envKey + "=plaintext-secret-value"})
+		if err == nil || !strings.Contains(err.Error(), wantHint) || strings.Contains(err.Error(), "plaintext-secret-value") {
+			t.Fatalf("direct secret %s should be rejected with hint %s and no leak, got: %v", envKey, wantHint, err)
+		}
+	}
+}
+
+func TestLoadRejectsUnknownYAMLKeyAndBadValues(t *testing.T) {
+	badYAML := filepath.Join(t.TempDir(), "bad.yaml")
+	if err := os.WriteFile(badYAML, []byte("server:\n  unknown_key: 1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Load(badYAML, nil); err == nil {
+		t.Fatal("expected unknown YAML key to fail")
+	}
+
+	if _, _, err := Load(filepath.Join(t.TempDir(), "missing.yaml"), nil); err == nil {
+		t.Fatal("expected missing explicit config file to fail")
+	}
+
+	badCred := writeSecret(t, "bad-cred", "short-secret-value")
+	badWork := writeSecret(t, "bad-work", "short-work")
+	badSM4 := writeSecret(t, "bad-sm4", "bad-sm4-key")
+	badEnvKeys := writeSecret(t, "bad-env-keys", `{"env1":"too-short"}`)
+
+	cases := []struct {
+		name   string
+		env    []string
+		secret string
+	}{
+		{"bad listen", []string{"HIOPS_SERVER_LISTEN=not-a-host-port"}, ""},
+		{"bad external url", []string{"HIOPS_SERVER_EXTERNAL_URL=ftp://example.test"}, ""},
+		{"bad credential key", []string{"HIOPS_SECURITY_CREDENTIAL_KEY_FILE=" + badCred}, "short-secret-value"},
+		{"bad config work key", []string{"HIOPS_SECURITY_CONFIG_WORK_KEY_FILE=" + badWork}, "short-work"},
+		{"bad env work keys", []string{"HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE=" + badEnvKeys}, "too-short"},
+		{"bad sm4 key", []string{"HIOPS_SECURITY_SM4_WORK_KEY_FILE=" + badSM4}, "bad-sm4-key"},
+		{"sm4 without key", []string{"HIOPS_SECURITY_ENCRYPT_ALGORITHM=sm4"}, ""},
+		{"unknown encrypt alg", []string{"HIOPS_SECURITY_ENCRYPT_ALGORITHM=des"}, ""},
+		{"gm hmac without key", []string{"HIOPS_AUDIT_GM_HMAC_ENABLED=true"}, ""},
+		{"bad bool", []string{"HIOPS_SERVER_SECURE_COOKIE=maybe"}, ""},
+		{"negative log days", []string{"HIOPS_AUDIT_OPERATION_LOG_DAYS=-5"}, ""},
+		{"negative archive months", []string{"HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS=-1"}, ""},
+		{"bad timezone", []string{"HIOPS_MAINTENANCE_TIMEZONE=Mars/Olympus"}, ""},
+		{"bad systemd scope", []string{"HIOPS_AGENT_SYSTEMD_SCOPE=global"}, ""},
+		{"bad upgrade digest", []string{"HIOPS_UPGRADE_DIGEST=not-hex"}, ""},
+		{"relative upgrade state dir", []string{"HIOPS_UPGRADE_STATE_DIR=relative/state"}, ""},
+		{"missing secret file", []string{"HIOPS_AUDIT_HMAC_KEY_FILE=/nonexistent/hiops/secret"}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := Load("", tc.env)
+			if err == nil {
+				t.Fatalf("expected validation error for %s", tc.name)
+			}
+			if tc.secret != "" && strings.Contains(err.Error(), tc.secret) {
+				t.Fatalf("validation error leaked secret %q: %v", tc.secret, err)
+			}
+		})
+	}
+}

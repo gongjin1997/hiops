@@ -297,7 +297,7 @@ func TestMinIOSigV4FullCRUDCopyListAndSigV2Rejected(t *testing.T) {
 		Region:           "cn-north-1",
 		SignatureVersion: SignatureV4,
 	}
-	if err := v4Store.ValidateOptional("LIVEOPS_OBS"); err != nil {
+	if err := v4Store.ValidateOptional("object_storage"); err != nil {
 		t.Fatalf("valid SigV4 store rejected: %v", err)
 	}
 	if err := v4Store.Put(ctx, "liveops", "releases/v1/应用包.tar.gz", "application/gzip", []byte("payload-v1")); err != nil {
@@ -343,12 +343,12 @@ func TestMinIOSigV4FullCRUDCopyListAndSigV2Rejected(t *testing.T) {
 	// 3. Invalid SignatureVersion or Region must fail closed in ValidateOptional.
 	badSig := v4Store
 	badSig.SignatureVersion = "v3"
-	if err := badSig.ValidateOptional("LIVEOPS_OBS"); err == nil {
+	if err := badSig.ValidateOptional("object_storage"); err == nil {
 		t.Fatal("expected invalid SignatureVersion to fail")
 	}
 	badRegion := v4Store
 	badRegion.Region = "bad region!"
-	if err := badRegion.ValidateOptional("LIVEOPS_OBS"); err == nil {
+	if err := badRegion.ValidateOptional("object_storage"); err == nil {
 		t.Fatal("expected invalid Region to fail")
 	}
 }

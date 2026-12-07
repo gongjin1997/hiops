@@ -137,7 +137,7 @@ func ParseSM4WorkKey(raw string) ([]byte, error) {
 	if len(raw) == 16 {
 		return []byte(raw), nil
 	}
-	return nil, errors.New("LIVEOPS_SM4_WORK_KEY 必须为空、32 位十六进制字符串或 16 字节密钥")
+	return nil, errors.New("HIOPS_SECURITY_SM4_WORK_KEY_FILE 必须为空、32 位十六进制字符串或 16 字节密钥")
 }
 
 func sm4GCMCipher(key []byte) (cipher.AEAD, error) {

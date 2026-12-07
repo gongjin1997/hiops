@@ -1,4 +1,4 @@
-// liveops-upgrader supervises one local, loopback LiveOps installation.
+// hiops-upgrader supervises one local, loopback Hand Infra OPS installation.
 package main
 
 import (
@@ -20,6 +20,7 @@ import (
 
 	_ "github.com/lib/pq"
 
+	"hiops/internal/conf"
 	"hiops/internal/platform"
 	"hiops/internal/upgradeartifact"
 )
@@ -40,13 +41,17 @@ func main() {
 }
 
 func run() error {
-	state, address := os.Getenv("LIVEOPS_PLATFORM_STATE"), os.Getenv("LIVEOPS_LISTEN")
-	connection := os.Getenv("DATABASE_URL")
-	source := upgradeartifact.Source{Directory: os.Getenv("LIVEOPS_PLATFORM_UPGRADE_DIR"), TrustedDigest: os.Getenv("LIVEOPS_PLATFORM_UPGRADE_DIGEST")}
+	cfg, sec, err := conf.LoadDefault("")
+	if err != nil {
+		return err
+	}
+	state, address := cfg.Upgrade.StateDir, cfg.Server.Listen
+	connection := sec.DatabaseURL
+	source := upgradeartifact.Source{Directory: cfg.Upgrade.Dir, TrustedDigest: cfg.Upgrade.Digest}
 	host, port, err := net.SplitHostPort(address)
 	ip := net.ParseIP(host)
 	if err != nil || ip == nil || !ip.IsLoopback() || port == "" || port == "0" {
-		return errors.New("升级执行器要求 LIVEOPS_LISTEN 明确绑定到本机回环地址和非零端口")
+		return errors.New("升级执行器要求 HIOPS_SERVER_LISTEN 明确绑定到本机回环地址和非零端口")
 	}
 	if state == "" || !filepath.IsAbs(state) || connection == "" || source.Directory == "" {
 		return errors.New("须配置绝对本地状态目录、业务数据库和可信升级目录")

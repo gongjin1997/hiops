@@ -447,8 +447,7 @@ func TestInstalledServiceTransportSeparatesClaims(t *testing.T) {
 }
 
 func TestInstalledServiceEnrollmentPolling(t *testing.T) {
-	t.Setenv("LIVEOPS_AGENT_NATIVE_LIFECYCLE", "")
-	t.Setenv("LIVEOPS_AGENT_SYSTEMD_SCOPE", "")
+	t.Setenv("HIOPS_AGENT_SYSTEMD_SCOPE", "")
 	credential := strings.Repeat("c", 64)
 	var genericCount, typedCount atomic.Int64
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

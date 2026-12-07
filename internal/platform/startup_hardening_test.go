@@ -44,7 +44,7 @@ func TestAuditHMACSignerStandardAndGuomi(t *testing.T) {
 
 	// Guomi enabled without key MUST fail fast (matching GMHMACAutoConfiguration.java)
 	if _, err := ParseAuditSigner("", true, ""); err == nil {
-		t.Fatal("expected fail-fast error when LIVEOPS_AUDIT_GM_HMAC_ENABLED=true without key")
+		t.Fatal("expected fail-fast error when HIOPS_AUDIT_GM_HMAC_ENABLED=true without key")
 	}
 
 	// Standard HmacSHA256

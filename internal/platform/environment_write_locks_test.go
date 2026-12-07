@@ -29,7 +29,7 @@ func TestLegacyEnvironmentWriteLockIsolation(t *testing.T) {
 		}
 	}
 	alphaSchema, betaSchema := projectionSchema(t, s, alpha), projectionSchema(t, s, beta)
-	global := os.Getenv("LIVEOPS_TEST_EXPECT_GLOBAL_WRITE_LOCK") == "1"
+	global := os.Getenv("HIOPS_TEST_EXPECT_GLOBAL_WRITE_LOCK") == "1"
 	for _, domain := range []struct {
 		name, table, path, filter string
 		oldKey                    int64

@@ -21,9 +21,9 @@ import (
 )
 
 func TestCMDBTransferTargetsAuthorizedEnvironmentPostgres(t *testing.T) {
-	dsn := os.Getenv("LIVEOPS_TEST_DATABASE_URL")
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("LIVEOPS_TEST_DATABASE_URL is unset")
+		t.Skip("HIOPS_TEST_DATABASE_URL is unset")
 	}
 	source := freshIntegrationDB(t, dsn)
 	var sourceSchema string
@@ -158,7 +158,7 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload)
 	if arch != "" || group != "kept" {
 		t.Fatal(arch, group)
 	}
-	t.Setenv("LIVEOPS_AGENT_REPORT_INVENTORY", "1")
+	t.Setenv("HIOPS_AGENT_REPORT_INVENTORY", "1")
 	agentMux := http.NewServeMux()
 	receipt := make(chan struct{}, 1)
 	agentMux.HandleFunc("POST /liveops/api/v1/agent/inventory", func(w http.ResponseWriter, r *http.Request) {

@@ -342,7 +342,7 @@ func parameterImportLostCommitDB(t *testing.T, db *sql.DB) *sql.DB {
 	if err := db.QueryRow(`SELECT current_schema()`).Scan(&schema); err != nil {
 		t.Fatal(err)
 	}
-	dsn, err := url.Parse(os.Getenv("LIVEOPS_TEST_DATABASE_URL"))
+	dsn, err := url.Parse(os.Getenv("HIOPS_TEST_DATABASE_URL"))
 	if err != nil {
 		t.Fatal("invalid fixture database URL")
 	}

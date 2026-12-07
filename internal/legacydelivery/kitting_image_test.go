@@ -20,9 +20,9 @@ import (
 )
 
 func TestKittingImageUploadReceivesRegistryDigest(t *testing.T) {
-	registry := os.Getenv("LIVEOPS_TEST_OCI_REGISTRY")
+	registry := os.Getenv("HIOPS_TEST_OCI_REGISTRY")
 	if registry == "" {
-		t.Skip("LIVEOPS_TEST_OCI_REGISTRY is unset")
+		t.Skip("HIOPS_TEST_OCI_REGISTRY is unset")
 	}
 	db := isolatedDB(t)
 	if _, err := db.Exec(RulesSchema + RepositorySchema + PackageSchema + PackageWorkSchema + KittingWorkSchema); err != nil {

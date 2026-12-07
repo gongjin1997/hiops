@@ -14,9 +14,9 @@ import (
 )
 
 func TestGatewayRulesAndQuota(t *testing.T) {
-	dsn := os.Getenv("LIVEOPS_TEST_DATABASE_URL")
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("set LIVEOPS_TEST_DATABASE_URL")
+		t.Skip("set HIOPS_TEST_DATABASE_URL")
 	}
 	var hits atomic.Int64
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

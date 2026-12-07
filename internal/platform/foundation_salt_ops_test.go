@@ -25,12 +25,12 @@ import (
 
 func isolateSaltTestCA(t *testing.T, name string) bool {
 	t.Helper()
-	const child = "LIVEOPS_TEST_SALT_OPS_CHILD"
+	const child = "HIOPS_TEST_SALT_OPS_CHILD"
 	if os.Getenv(child) == "1" {
 		return false
 	}
-	if os.Getenv("LIVEOPS_TEST_DATABASE_URL") == "" {
-		t.Skip("set LIVEOPS_TEST_DATABASE_URL")
+	if os.Getenv("HIOPS_TEST_DATABASE_URL") == "" {
+		t.Skip("set HIOPS_TEST_DATABASE_URL")
 	}
 	srv := httptest.NewTLSServer(nil)
 	cert := srv.Certificate().Raw
@@ -479,20 +479,4 @@ func TestOriginalSaltOpsAndHistoricalJIDPostgres(t *testing.T) {
 		"type": "salt", "client": "local", "fun": "file.set_mode", "tgt": []string{"salt-api-host"},
 		"arg": []string{"/etc/passwd", "0640"}, "token": token,
 	}, admin, 403, nil)
-
-	// 5. Historical 20-digit disk JID lookup filters strictly to authorized scope hosts
-	histDir := t.TempDir()
-	const histJID = "20250101010203000001"
-	if err := os.WriteFile(filepath.Join(histDir, histJID+".jid"),
-		[]byte(`{"salt-api-host":{"retcode":0,"stdout":"hist-ok"},"other-host":{"retcode":0,"stdout":"secret"}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("LIVEOPS_SALT_HISTORICAL_JID_DIR", histDir)
-	identityRequest(t, h, "POST", originalSaltAPI, portalInput{
-		"type": "salt", "client": "runner", "fun": "jobs.lookup_jid", "jid": histJID, "token": token,
-	}, admin, 200, &lookupOut)
-	histMap := lookupOut["return"].([]any)[0].(map[string]any)
-	if histMap["salt-api-host"] == nil || histMap["other-host"] != nil {
-		t.Fatalf("historical JID leaked unauthorized host or missed authorized host: %+v", histMap)
-	}
 }

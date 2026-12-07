@@ -21,9 +21,9 @@ import (
 )
 
 func TestAssetCatalogPostgres(t *testing.T) {
-	dsn := os.Getenv("LIVEOPS_TEST_DATABASE_URL")
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("LIVEOPS_TEST_DATABASE_URL is unset")
+		t.Skip("HIOPS_TEST_DATABASE_URL is unset")
 	}
 	admin, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -50,7 +50,6 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	if _, err := db.Exec(Schema); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("LIVEOPS_CMDB_INSTANCE_PERMISSIONS", "true")
 	if _, err := db.Exec(`CREATE TABLE nodes (
  id text PRIMARY KEY, project_id text NOT NULL, name text NOT NULL, address text, disabled_at timestamptz,last_seen timestamptz,
  token_hash text NOT NULL DEFAULT 'fixture');`); err != nil {

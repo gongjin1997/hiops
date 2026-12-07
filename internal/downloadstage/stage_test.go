@@ -10,7 +10,7 @@ import (
 )
 
 func TestDownloadStageRetainsActiveAndUnownedFiles(t *testing.T) {
-	if base := os.Getenv("LIVEOPS_TEST_ORPHAN_DOWNLOAD_STAGE"); base != "" {
+	if base := os.Getenv("HIOPS_TEST_ORPHAN_DOWNLOAD_STAGE"); base != "" {
 		dir, _, err := newStage(base)
 		if err != nil {
 			panic(err)
@@ -33,7 +33,7 @@ func TestDownloadStageRetainsActiveAndUnownedFiles(t *testing.T) {
 	}
 	defer clearFresh()
 	child := exec.Command(os.Args[0], "-test.run=^TestDownloadStageRetainsActiveAndUnownedFiles$")
-	child.Env = append(os.Environ(), "LIVEOPS_TEST_ORPHAN_DOWNLOAD_STAGE="+base)
+	child.Env = append(os.Environ(), "HIOPS_TEST_ORPHAN_DOWNLOAD_STAGE="+base)
 	if output, err := child.CombinedOutput(); err != nil {
 		t.Fatalf("orphan fixture: %v (%s)", err, output)
 	}

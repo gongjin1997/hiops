@@ -21,7 +21,7 @@ import (
 
 func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 	db := environmentTestDB(t)
-	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("LIVEOPS_TEST_DATABASE_URL")})
+	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")})
 	if err != nil {
 		t.Fatal(err)
 	}

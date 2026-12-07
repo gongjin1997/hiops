@@ -21,7 +21,7 @@ import (
 
 func TestFoundationAutoMoveMiddleImageReceipt(t *testing.T) {
 	const credentialKey = "1313131313131313131313131313131313131313131313131313131313131313"
-	const resumeDSN = "LIVEOPS_TEST_MIDDLE_IMAGE_RESUME_DSN"
+	const resumeDSN = "HIOPS_TEST_MIDDLE_IMAGE_RESUME_DSN"
 	if dsn := os.Getenv(resumeDSN); dsn != "" {
 		db, err := sql.Open("postgres", dsn)
 		if err != nil {
@@ -129,7 +129,7 @@ func TestFoundationAutoMoveMiddleImageReceipt(t *testing.T) {
 	}))
 	defer target.Close()
 
-	registry := os.Getenv("LIVEOPS_TEST_OCI_REGISTRY")
+	registry := os.Getenv("HIOPS_TEST_OCI_REGISTRY")
 	registryRef := "invalid-registry-reference"
 	if registry != "" {
 		parsed, err := url.Parse(registry)
@@ -279,7 +279,7 @@ func TestFoundationAutoMoveMiddleImageReceipt(t *testing.T) {
 	if err := db.QueryRow("SELECT current_schema()").Scan(&schema); err != nil {
 		t.Fatal(err)
 	}
-	isolated, err := url.Parse(os.Getenv("LIVEOPS_TEST_DATABASE_URL"))
+	isolated, err := url.Parse(os.Getenv("HIOPS_TEST_DATABASE_URL"))
 	if err != nil || isolated.Scheme != "postgres" && isolated.Scheme != "postgresql" {
 		t.Fatal("fixture requires a PostgreSQL test URL")
 	}

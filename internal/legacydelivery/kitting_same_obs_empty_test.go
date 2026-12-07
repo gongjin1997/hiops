@@ -18,7 +18,7 @@ import (
 
 func TestSameOBSCopyEmptyListing(t *testing.T) {
 	const credentialKey = "1313131313131313131313131313131313131313131313131313131313131313"
-	const resumeDSN = "LIVEOPS_TEST_EMPTY_OBS_RESUME_DSN"
+	const resumeDSN = "HIOPS_TEST_EMPTY_STORAGE_RESUME_DSN"
 	opts := Options{CredentialKey: credentialKey}
 	ctx := t.Context()
 	if dsn := os.Getenv(resumeDSN); dsn != "" {
@@ -146,7 +146,7 @@ func TestSameOBSCopyEmptyListing(t *testing.T) {
 	if err := db.QueryRow("SELECT current_schema()").Scan(&schema); err != nil {
 		t.Fatal(err)
 	}
-	dsn, err := url.Parse(os.Getenv("LIVEOPS_TEST_DATABASE_URL"))
+	dsn, err := url.Parse(os.Getenv("HIOPS_TEST_DATABASE_URL"))
 	if err != nil || dsn.Scheme != "postgres" && dsn.Scheme != "postgresql" {
 		t.Fatal("fixture requires a PostgreSQL test URL")
 	}

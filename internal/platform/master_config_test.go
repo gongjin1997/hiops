@@ -17,7 +17,7 @@ import (
 
 func TestRegisteredMasterSearchCredentialsAndStatus(t *testing.T) {
 	db := environmentTestDB(t)
-	srv, e := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("LIVEOPS_TEST_DATABASE_URL"), Delivery: legacydelivery.Options{CredentialKey: strings.Repeat("24", 32)}})
+	srv, e := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), Delivery: legacydelivery.Options{CredentialKey: strings.Repeat("24", 32)}})
 	if e != nil {
 		t.Fatal(e)
 	}

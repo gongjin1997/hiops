@@ -59,7 +59,10 @@ func (s *Server) registerFoundationCloudDragon(mux *http.ServeMux) {
 }
 
 func foundationCloudDragonFromEnv() *foundationCloudDragon {
-	get := func(key string) string { return os.Getenv("LIVEOPS_FOUNDATION_CLOUDDRAGON_" + key) }
+	return nil
+}
+
+func foundationCloudDragonFromGetter(get func(string) string) *foundationCloudDragon {
 	catalog, token := cloudDragonEndpoint(get("CATALOG_URL")), cloudDragonEndpoint(get("TOKEN_URL"))
 	if catalog == nil || token == nil || get("ACCOUNT") == "" || get("CREDENTIAL") == "" {
 		return nil

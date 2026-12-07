@@ -11,9 +11,9 @@ import (
 
 // Each run uses an isolated schema in the test database.
 func TestReleaseTransactionsPostgres(t *testing.T) {
-	dsn := os.Getenv("LIVEOPS_RELEASE_TEST_DSN")
+	dsn := os.Getenv("HIOPS_TEST_RELEASE_DSN")
 	if dsn == "" {
-		t.Skip("LIVEOPS_RELEASE_TEST_DSN not set")
+		t.Skip("HIOPS_TEST_RELEASE_DSN not set")
 	}
 	db := freshIntegrationDB(t, dsn)
 	ctx := context.Background()

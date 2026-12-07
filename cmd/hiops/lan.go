@@ -28,7 +28,7 @@ func (l subnetListener) Accept() (net.Conn, error) {
 func listenLAN(host, port string) (net.Listener, error) {
 	ip := net.ParseIP(host).To4()
 	if ip == nil || !ip.IsGlobalUnicast() || ip.IsLoopback() {
-		return nil, fmt.Errorf("LIVEOPS_LAN_IP 需要本机局域网接口的 IPv4 地址")
+		return nil, fmt.Errorf("HIOPS_SERVER_LAN_IP 需要本机局域网接口的 IPv4 地址")
 	}
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
@@ -44,5 +44,5 @@ func listenLAN(host, port string) (net.Listener, error) {
 			return subnetListener{Listener: l, subnet: subnet}, nil
 		}
 	}
-	return nil, fmt.Errorf("LIVEOPS_LAN_IP %s 未分配给本机接口", host)
+	return nil, fmt.Errorf("HIOPS_SERVER_LAN_IP %s 未分配给本机接口", host)
 }

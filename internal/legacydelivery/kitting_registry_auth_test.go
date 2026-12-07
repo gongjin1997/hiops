@@ -17,9 +17,9 @@ import (
 )
 
 func TestKittingSWRLoginAndScopedTokenRefresh(t *testing.T) {
-	upstream := os.Getenv("LIVEOPS_TEST_OCI_REGISTRY")
+	upstream := os.Getenv("HIOPS_TEST_OCI_REGISTRY")
 	if upstream == "" {
-		t.Skip("LIVEOPS_TEST_OCI_REGISTRY is unset")
+		t.Skip("HIOPS_TEST_OCI_REGISTRY is unset")
 	}
 	repository := "fixture/authenticated-" + strings.ToLower(rand.Text())
 	const user = "region-one@exampleAccess42"

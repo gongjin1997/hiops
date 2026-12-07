@@ -13,9 +13,9 @@ import (
 )
 
 func TestNativeAccountLifecycle(t *testing.T) {
-	dsn := os.Getenv("LIVEOPS_TEST_DATABASE_URL")
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("set LIVEOPS_TEST_DATABASE_URL")
+		t.Skip("set HIOPS_TEST_DATABASE_URL")
 	}
 	db := freshIntegrationDB(t, dsn)
 	const adminPass = "fixture-local-admin-password"

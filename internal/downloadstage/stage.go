@@ -26,7 +26,7 @@ const (
 )
 
 func stagingDirectory() string {
-	if directory := os.Getenv("LIVEOPS_DOWNLOAD_STAGE"); directory != "" {
+	if directory := os.Getenv("HIOPS_SOFTWARE_STAGE_DIR"); directory != "" {
 		return directory
 	}
 	return filepath.Join(os.TempDir(), "liveops-downloads-"+strconv.Itoa(os.Geteuid()))

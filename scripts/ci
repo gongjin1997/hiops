@@ -144,11 +144,11 @@ end_step "start isolated temp PostgreSQL & OCI registry"
 # 5. 运行全部 Go 单元与集成测试（临时 PostgreSQL + 回环 Registry）
 begin_step "go unit & integration tests (isolated PostgreSQL)"
 test_dsn="postgres://hiops_ci:${db_pass}@${pg_addr}/hiops_ci?sslmode=disable"
-export LIVEOPS_TEST_DATABASE_URL="$test_dsn"
-export LIVEOPS_CATALOG_TEST_DSN="$test_dsn"
-export LIVEOPS_RELEASE_TEST_DSN="$test_dsn"
-export LIVEOPS_TEST_OCI_REGISTRY="http://$reg_addr"
-export LIVEOPS_AGENT_BIN="$ci_dir/agent-bin"
+export HIOPS_TEST_DATABASE_URL="$test_dsn"
+export HIOPS_TEST_CATALOG_DSN="$test_dsn"
+export HIOPS_TEST_RELEASE_DSN="$test_dsn"
+export HIOPS_TEST_OCI_REGISTRY="http://$reg_addr"
+export HIOPS_TEST_AGENT_BIN="$ci_dir/agent-bin"
 
 go test -count=1 -timeout=20m ./...
 end_step "go unit & integration tests (isolated PostgreSQL)"

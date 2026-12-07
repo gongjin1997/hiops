@@ -132,7 +132,7 @@ func (u *isolatedUnit) run(ctx context.Context, args ...string) ([]byte, error) 
 			return nil, err
 		}
 		u.child = exec.Command(os.Args[0], "-test.run=^TestIsolatedNodeServiceProcess$")
-		u.child.Env = append(os.Environ(), "LIVEOPS_TEST_UNIT_CONFIG="+u.config)
+		u.child.Env = append(os.Environ(), "HIOPS_TEST_UNIT_CONFIG="+u.config)
 		reader, notify, err := os.Pipe()
 		if err != nil {
 			return nil, err
@@ -165,7 +165,7 @@ func (u *isolatedUnit) run(ctx context.Context, args ...string) ([]byte, error) 
 
 // This separate process stands in for the service controlled by the system manager.
 func TestIsolatedNodeServiceProcess(t *testing.T) {
-	path := os.Getenv("LIVEOPS_TEST_UNIT_CONFIG")
+	path := os.Getenv("HIOPS_TEST_UNIT_CONFIG")
 	if path == "" {
 		return
 	}

@@ -410,18 +410,20 @@ func (s *agentSupervisor) launch(ctx context.Context) (string, string, error) {
 	child.Stdout, child.Stderr = os.Stdout, os.Stderr
 	for _, v := range os.Environ() {
 		key, _, _ := strings.Cut(v, "=")
-		if key != "LIVEOPS_AGENT_TOKEN" && key != "LIVEOPS_AGENT_IAC_OPERATIONS_FILE" && key != "LIVEOPS_AGENT_STACK_STATUS_FILE" && key != provisionBootNonce && key != provisionBootDirectory && key != provisionExecFD && !strings.HasPrefix(key, "LIVEOPS_AGENT_SUPERVISOR_") {
+		if key != "HIOPS_AGENT_TOKEN_FILE" && key != "HIOPS_AGENT_STACK_STATUS_FILE" && key != provisionBootNonce && key != provisionBootDirectory && key != provisionExecFD && !strings.HasPrefix(key, "HIOPS_AGENT_SUPERVISOR_") {
 			child.Env = append(child.Env, v)
 		}
 	}
-	child.Env = append(child.Env, "LIVEOPS_AGENT_TOKEN="+opts.Token, provisionBootNonce+"="+nonce, provisionBootDirectory+"="+s.opts.StateDir)
-	if opts.IACOperationsFile != "" {
-		// Older child binaries ignore the environment setting. An extra flag
-		// would prevent booting a previous Agent during rollback.
-		child.Env = append(child.Env, "LIVEOPS_AGENT_IAC_OPERATIONS_FILE="+opts.IACOperationsFile)
+	if opts.Token != "" {
+		tokenFile := filepath.Join(s.opts.StateDir, "agent.token")
+		if err := os.WriteFile(tokenFile, []byte(opts.Token), 0600); err != nil {
+			return "", "", err
+		}
+		child.Env = append(child.Env, "HIOPS_AGENT_TOKEN_FILE="+tokenFile)
 	}
+	child.Env = append(child.Env, provisionBootNonce+"="+nonce, provisionBootDirectory+"="+s.opts.StateDir)
 	if opts.StackStatusFile != "" {
-		child.Env = append(child.Env, "LIVEOPS_AGENT_STACK_STATUS_FILE="+opts.StackStatusFile)
+		child.Env = append(child.Env, "HIOPS_AGENT_STACK_STATUS_FILE="+opts.StackStatusFile)
 	}
 	started := make(chan error, 1)
 	done := make(chan struct{})

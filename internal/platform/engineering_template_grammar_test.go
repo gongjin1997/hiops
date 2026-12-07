@@ -25,7 +25,7 @@ func TestEngineeringTemplateNativeValidationLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	options := Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("LIVEOPS_TEST_DATABASE_URL"), IaCProvider: provider}
+	options := Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), IaCProvider: provider}
 	newServer := func() *Server {
 		t.Helper()
 		server, err := New(t.Context(), db, options)

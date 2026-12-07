@@ -154,7 +154,7 @@ func localSystemd() (systemdController, error) {
 }
 
 func systemdLaunchEnvironment(getenv func(string) string) (string, []string, error) {
-	scope := getenv("LIVEOPS_AGENT_SYSTEMD_SCOPE")
+	scope := getenv("HIOPS_AGENT_SYSTEMD_SCOPE")
 	env := []string{"LANG=C", "SYSTEMD_PAGER=", "SYSTEMD_COLORS=0"}
 	switch scope {
 	case "", "system":
@@ -176,7 +176,7 @@ func systemdLaunchEnvironment(getenv func(string) string) (string, []string, err
 		}
 		return "--user", env, nil
 	default:
-		return "", nil, errors.New("LIVEOPS_AGENT_SYSTEMD_SCOPE 仅接受 system 或 user")
+		return "", nil, errors.New("HIOPS_AGENT_SYSTEMD_SCOPE 仅接受 system 或 user")
 	}
 }
 

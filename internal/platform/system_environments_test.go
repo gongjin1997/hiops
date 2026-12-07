@@ -16,9 +16,9 @@ const testEnvironmentPassword = "isolated-environment-test-password"
 
 func environmentTestDB(t *testing.T) *sql.DB {
 	t.Helper()
-	dsn := os.Getenv("LIVEOPS_TEST_DATABASE_URL")
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("set LIVEOPS_TEST_DATABASE_URL")
+		t.Skip("set HIOPS_TEST_DATABASE_URL")
 	}
 	return freshIntegrationDB(t, dsn)
 }
@@ -72,7 +72,7 @@ func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 	db := environmentTestDB(t)
 	s, err := New(context.Background(), db, Options{
 		AdminPassword:  testEnvironmentPassword,
-		EnvironmentDSN: os.Getenv("LIVEOPS_TEST_DATABASE_URL"),
+		EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"),
 	})
 	if err != nil {
 		t.Fatal(err)

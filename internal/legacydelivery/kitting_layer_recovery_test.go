@@ -37,9 +37,9 @@ func testImageParts(t *testing.T, raw []byte) map[string][]byte {
 }
 
 func TestKittingRestoresOnlyDeclaredLayersAndPublishesOriginalManifest(t *testing.T) {
-	registry := os.Getenv("LIVEOPS_TEST_OCI_REGISTRY")
+	registry := os.Getenv("HIOPS_TEST_OCI_REGISTRY")
 	if registry == "" {
-		t.Skip("LIVEOPS_TEST_OCI_REGISTRY is unset")
+		t.Skip("HIOPS_TEST_OCI_REGISTRY is unset")
 	}
 	db := isolatedDB(t)
 	if _, e := db.Exec(RulesSchema + RepositorySchema + PackageSchema + PackageWorkSchema + KittingWorkSchema); e != nil {

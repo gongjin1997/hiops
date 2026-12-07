@@ -13,9 +13,9 @@ import (
 )
 
 func TestRegisteredNodeInventoryAndCMDBRescanPostgres(t *testing.T) {
-	dsn := os.Getenv("LIVEOPS_TEST_DATABASE_URL")
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("LIVEOPS_TEST_DATABASE_URL is unset")
+		t.Skip("HIOPS_TEST_DATABASE_URL is unset")
 	}
 	db := freshIntegrationDB(t, dsn)
 	if _, err := db.Exec(legacycmdb.Schema + `

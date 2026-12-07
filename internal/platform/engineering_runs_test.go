@@ -65,7 +65,7 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	}))
 	defer provider.Close()
 	infra, _ := iacprovider.New(provider.URL, "fixture")
-	opts := Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("LIVEOPS_TEST_DATABASE_URL"), IaCProvider: infra, Dialing: gaiaprovider.Reports{CreateURL: provider.URL + "/reports", DetailURL: provider.URL + "/reports/{reportId}"}}
+	opts := Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), IaCProvider: infra, Dialing: gaiaprovider.Reports{CreateURL: provider.URL + "/reports", DetailURL: provider.URL + "/reports/{reportId}"}}
 	s, e := New(ctx, db, opts)
 	if e != nil {
 		t.Fatal(e)
@@ -223,7 +223,7 @@ func recSuccess(r portalInput) bool { return r["code"] == "200" }
 func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 	db := environmentTestDB(t)
 	ctx := context.Background()
-	opts := Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("LIVEOPS_TEST_DATABASE_URL")}
+	opts := Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")}
 	s, e := New(ctx, db, opts)
 	if e != nil {
 		t.Fatal(e)

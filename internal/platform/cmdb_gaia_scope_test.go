@@ -16,7 +16,7 @@ import (
 
 func TestCMDBGaiaUsesExactEnvironmentAndPreservesLocalHierarchy(t *testing.T) {
 	db := environmentTestDB(t)
-	opts := Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("LIVEOPS_TEST_DATABASE_URL")}
+	opts := Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")}
 	root, err := New(t.Context(), db, opts)
 	if err != nil {
 		t.Fatal(err)

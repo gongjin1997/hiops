@@ -16,9 +16,9 @@ var cloudMetadataIPs = []net.IP{
 	net.ParseIP("fd00:ec2::254"),
 }
 
-// OutboundAllowlistFromEnv reads comma-separated IPs/CIDRs from LIVEOPS_OUTBOUND_ALLOWLIST.
+// OutboundAllowlistFromEnv reads comma-separated IPs/CIDRs from HIOPS_SECURITY_OUTBOUND_ALLOWLIST.
 func OutboundAllowlistFromEnv() []string {
-	raw := strings.TrimSpace(os.Getenv("LIVEOPS_OUTBOUND_ALLOWLIST"))
+	raw := strings.TrimSpace(os.Getenv("HIOPS_SECURITY_OUTBOUND_ALLOWLIST"))
 	if raw == "" {
 		return nil
 	}
@@ -33,21 +33,20 @@ func OutboundAllowlistFromEnv() []string {
 }
 
 // OutboundStrictFromEnv reports whether strict SSRF mode (blocking all non-whitelisted
-// private/loopback/link-local targets) is active via LIVEOPS_OUTBOUND_STRICT=true
-// or an explicit LIVEOPS_OUTBOUND_ALLOWLIST.
+// private/loopback/link-local targets) is active via HIOPS_SECURITY_OUTBOUND_STRICT=true
+// or an explicit HIOPS_SECURITY_OUTBOUND_ALLOWLIST.
 func OutboundStrictFromEnv() bool {
 	if len(OutboundAllowlistFromEnv()) > 0 {
 		return true
 	}
-	v := strings.ToLower(strings.TrimSpace(os.Getenv("LIVEOPS_OUTBOUND_STRICT")))
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("HIOPS_SECURITY_OUTBOUND_STRICT")))
 	return v == "1" || v == "true" || v == "yes" || v == "on"
 }
 
-// CheckOutboundURLPolicy enforces LiveOps 1.9.13.535 SSRF protection across
-// outbound HTTP clients (sendAPI, ObjectStore, CloudDragon, Registry).
+// CheckOutboundURLPolicy enforces SSRF protection across outbound HTTP clients.
 //   - Always enforces http/https scheme, non-empty host, and blocks cloud metadata IPs
 //     (169.254.169.254 / 169.254.170.2 / fd00:ec2::254) plus unspecified 0.0.0.0/::.
-//   - When LIVEOPS_OUTBOUND_ALLOWLIST or LIVEOPS_OUTBOUND_STRICT=true is set,
+//   - When HIOPS_SECURITY_OUTBOUND_ALLOWLIST or HIOPS_SECURITY_OUTBOUND_STRICT=true is set,
 //     enforces full ValidatePublicOutboundURL against the allowlist (blocking any
 //     non-whitelisted loopback/private/link-local address).
 func CheckOutboundURLPolicy(ctx context.Context, rawURL string) error {

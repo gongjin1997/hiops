@@ -12,7 +12,7 @@ import (
 
 func TestSlowEnvironmentDoesNotHoldOtherArtifactQueues(t *testing.T) {
 	db := environmentTestDB(t)
-	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("LIVEOPS_TEST_DATABASE_URL")})
+	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestColdEnvironmentDoesNotExhaustOtherScopeConnections(t *testing.T) {
 	if _, err := block.Exec("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", key); err != nil {
 		t.Fatal(err)
 	}
-	observe, err := sql.Open("postgres", os.Getenv("LIVEOPS_TEST_DATABASE_URL"))
+	observe, err := sql.Open("postgres", os.Getenv("HIOPS_TEST_DATABASE_URL"))
 	if err != nil {
 		t.Fatal(err)
 	}

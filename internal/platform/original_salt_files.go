@@ -269,11 +269,6 @@ func (a originalAgentAPI) lookupSaltFile(r *http.Request, scope saltScope, in sa
 	if id == "" && len(in.Args) == 1 {
 		id = in.Args[0]
 	}
-	if historicalSaltJIDPattern.MatchString(id) {
-		if out, handled, err := a.lookupSaltOpOrHistory(r, scope, id); handled {
-			return out, err
-		}
-	}
 	raw, decodeErr := hex.DecodeString(id)
 	if decodeErr != nil || len(raw) != 16 || strings.ToLower(id) != id {
 		return nil, &releaseError{422, "作业编号须为平台签发的 32 位十六进制值"}

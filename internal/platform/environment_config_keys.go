@@ -9,7 +9,7 @@ import (
 	"unicode/utf8"
 )
 
-var errConfigEnvironmentWorkKeys = errors.New("LIVEOPS_CONFIG_ENV_WORK_KEYS 必须为环境 ID 到 16、24 或 32 字节 AES 工作密钥的 JSON 对象")
+var errConfigEnvironmentWorkKeys = errors.New("HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE 必须为环境 ID 到 16、24 或 32 字节 AES 工作密钥的 JSON 对象")
 
 // ConfigureConfigEnvironmentWorkKeys decodes deployment-only settings. The
 // selected environment gets only its own key and no default key fallback.
@@ -65,7 +65,7 @@ func (options *Options) bindInstalledConfigWorkKey() error {
 	}
 	if selected := options.ConfigEnvironmentWorkKeys[installed]; selected != "" {
 		if previous := options.ConfigCenter.WorkKey; previous != "" && previous != selected {
-			return errors.New("安装环境的 LIVEOPS_CONFIG_WORK_KEY 与 LIVEOPS_CONFIG_ENV_WORK_KEYS 登记冲突")
+			return errors.New("安装环境的 HIOPS_SECURITY_CONFIG_WORK_KEY_FILE 与 HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE 登记冲突")
 		}
 		options.ConfigCenter.WorkKey = selected
 	}

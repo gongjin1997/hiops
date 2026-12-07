@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -16,46 +18,54 @@ import (
 	"time"
 
 	_ "github.com/lib/pq"
+	"hiops/internal/conf"
 	"hiops/internal/downloadstage"
-	"hiops/internal/legacyconfigcenter"
 	"hiops/internal/platform"
 	"hiops/internal/webui"
 )
 
 func main() {
-	log.SetOutput(platform.NewSensitiveLogWriter(os.Stderr, platform.ParseSensitiveLogWords(os.Getenv("LIVEOPS_SENSITIVE_WORDS"))))
-	if err := run(); err != nil {
+	log.SetOutput(platform.NewSensitiveLogWriter(os.Stderr, platform.ParseSensitiveLogWords(os.Getenv("HIOPS_SECURITY_SENSITIVE_WORDS"))))
+	if err := run(os.Args[1:], os.Stdout); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run() error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		return errors.New("请设置 DATABASE_URL")
+func run(args []string, stdout io.Writer) error {
+	mode := "serve"
+	rest := args
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		mode = args[0]
+		rest = args[1:]
 	}
-	db, err := sql.Open("postgres", dsn)
+	if mode == "admin" {
+		return runAdmin(rest, stdout)
+	}
+	if mode != "serve" && mode != "api" && mode != "worker" && mode != "migrate" {
+		return errors.New("用法: hiops [serve|api|worker|migrate|admin] [--config <配置文件>]")
+	}
+
+	fs := flag.NewFlagSet("hiops "+mode, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var configPath string
+	fs.StringVar(&configPath, "config", "", "hiops.yaml 配置文件路径")
+	if err := fs.Parse(rest); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("用法: hiops [serve|api|worker|migrate|admin] [--config <配置文件>]")
+	}
+
+	cfg, sec, err := conf.LoadDefault(configPath)
 	if err != nil {
 		return err
 	}
-	defer db.Close()
-	db.SetMaxOpenConns(24)
-	db.SetMaxIdleConns(6)
-	db.SetConnMaxLifetime(30 * time.Minute)
-	addr := os.Getenv("LIVEOPS_LISTEN")
-	if addr == "" {
-		addr = "127.0.0.1:17880"
-	}
-	mode := "serve"
-	if len(os.Args) > 1 {
-		mode = os.Args[1]
-	}
-	if mode != "serve" && mode != "api" && mode != "worker" {
-		return errors.New("用法 liveops [serve|api|worker]")
-	}
-	if os.Getenv("LIVEOPS_DOWNLOAD_STAGE") != "" && os.Getenv("TMPDIR") == "" {
+	log.SetOutput(platform.NewSensitiveLogWriter(os.Stderr, platform.ParseSensitiveLogWords(cfg.Security.SensitiveWords)))
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if cfg.Software.StageDir != "" && os.Getenv("TMPDIR") == "" {
 		// Multipart forms and workbook decoders use os.TempDir internally.
 		// Keep their working files on this instance's disk, under a process
 		// lock so a restart can reclaim the abandoned directory.
@@ -69,23 +79,46 @@ func run() error {
 		}
 		defer os.Unsetenv("TMPDIR")
 	}
-	startCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	options, runtimeClient, err := configuredPlatform(db, dsn)
+
+	if sec.DatabaseURL == "" {
+		return errors.New("请配置 database.url / HIOPS_DATABASE_URL 或 HIOPS_DATABASE_URL_FILE")
+	}
+	options, err := configuredPlatform(cfg, sec)
 	if err != nil {
 		return err
 	}
+
+	db, err := sql.Open("postgres", sec.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(cfg.Database.MaxOpenConns)
+	db.SetMaxIdleConns(cfg.Database.MaxIdleConns)
+	db.SetConnMaxLifetime(30 * time.Minute)
+
+	log.Print(cfg.Summary(sec))
+
+	startCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	app, err := platform.New(startCtx, db, options)
 	if err != nil {
 		return err
 	}
 	defer app.Close()
+
+	if mode == "migrate" {
+		_, _ = fmt.Fprintln(stdout, "数据库迁移已完成")
+		return nil
+	}
 	if mode == "worker" {
-		stopWorkers := startServiceWorkers(ctx, mode, app, runtimeClient)
+		stopWorkers := startServiceWorkers(ctx, mode, app)
 		defer stopWorkers()
 		<-ctx.Done()
 		return nil
 	}
+
+	addr := cfg.Server.Listen
 	server := &http.Server{Addr: addr, Handler: app.Handler(webui.Handler()), ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 2 * time.Minute, WriteTimeout: 2 * time.Minute, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 32 << 10}
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -96,7 +129,7 @@ func run() error {
 		return fmt.Errorf("登记发行信息: %w", err)
 	}
 	listeners := []net.Listener{listener}
-	if ip := os.Getenv("LIVEOPS_LAN_IP"); ip != "" {
+	if ip := strings.TrimSpace(cfg.Server.LANIP); ip != "" {
 		_, port, err := net.SplitHostPort(listener.Addr().String())
 		if err != nil {
 			return err
@@ -110,11 +143,11 @@ func run() error {
 		}
 	}
 	// Claim work only after the API can bind and record the running installation.
-	stopWorkers := startServiceWorkers(ctx, mode, app, runtimeClient)
+	stopWorkers := startServiceWorkers(ctx, mode, app)
 	defer stopWorkers()
 	stopped := make(chan error, len(listeners))
 	for _, l := range listeners {
-		log.Printf("LiveOps %s listening on %s", strings.ToUpper(mode), l.Addr())
+		log.Printf("hiops %s listening on %s", strings.ToUpper(mode), l.Addr())
 		go func() { stopped <- server.Serve(l) }()
 	}
 	select {
@@ -134,16 +167,38 @@ func run() error {
 	return nil
 }
 
+func runAdmin(args []string, stdout io.Writer) error {
+	if len(args) >= 2 && args[0] == "config" && args[1] == "check" {
+		fs := flag.NewFlagSet("hiops admin config check", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		var configPath string
+		fs.StringVar(&configPath, "config", "", "hiops.yaml 配置文件路径")
+		if err := fs.Parse(args[2:]); err != nil {
+			return err
+		}
+		if fs.NArg() != 0 {
+			return errors.New("用法: hiops admin config check [--config <配置文件>]")
+		}
+		cfg, sec, err := conf.LoadDefault(configPath)
+		if err != nil {
+			return err
+		}
+		if _, err := configuredPlatform(cfg, sec); err != nil {
+			return err
+		}
+		_, err = io.WriteString(stdout, cfg.Summary(sec))
+		return err
+	}
+	return errors.New("用法: hiops admin config check [--config <配置文件>]")
+}
+
 // Stop every loop before releasing its database and temporary files.
-func startServiceWorkers(parent context.Context, mode string, app *platform.Server, client *legacyconfigcenter.RuntimeClient) func() {
+func startServiceWorkers(parent context.Context, mode string, app *platform.Server) func() {
 	ctx, cancel := context.WithCancel(parent)
 	var workers sync.WaitGroup
 	workers.Go(func() { downloadstage.Run(ctx) })
 	if mode != "api" {
 		workers.Go(func() { app.RunSchedulers(ctx) })
-		if client != nil {
-			workers.Go(func() { client.Run(ctx) })
-		}
 	}
 	return func() { cancel(); workers.Wait() }
 }

@@ -157,7 +157,7 @@ func TestSoftwareSystemdScope(t *testing.T) {
 		t.Fatal("system-wide default changed", err)
 	}
 	settings := map[string]string{
-		"LIVEOPS_AGENT_SYSTEMD_SCOPE": "user", "XDG_RUNTIME_DIR": "/run/user/1234",
+		"HIOPS_AGENT_SYSTEMD_SCOPE": "user", "XDG_RUNTIME_DIR": "/run/user/1234",
 		"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1234/bus", "LD_PRELOAD": "fixture",
 	}
 	getenv := func(key string) string { return settings[key] }

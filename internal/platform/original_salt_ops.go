@@ -7,16 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"hiops/internal/legacysystem"
 )
-
-var historicalSaltJIDPattern = regexp.MustCompile(`^[0-9]{20}$`)
 
 func (a originalAgentAPI) canUseSaltOps(r *http.Request, scope saltScope) bool {
 	if len(scope.External) == 0 {
@@ -434,9 +430,6 @@ func enqueueSaltOp(ctx context.Context, tx *sql.Tx, app, actor, fn, source, dige
 // lookupSaltOpOrHistory handles jobs.lookup_jid for liveops_salt_op_jobs
 // (32-hex platform JID) and optional read-only historical disk JIDs (20-digit).
 func (a originalAgentAPI) lookupSaltOpOrHistory(r *http.Request, scope saltScope, id string) (portalInput, bool, error) {
-	if historicalSaltJIDPattern.MatchString(id) {
-		return a.lookupHistoricalSaltJID(r, scope, id)
-	}
 	raw, decodeErr := hex.DecodeString(id)
 	if decodeErr != nil || len(raw) != 16 || strings.ToLower(id) != id {
 		return nil, false, nil
@@ -535,57 +528,6 @@ func (a originalAgentAPI) lookupSaltOpOrHistory(r *http.Request, scope saltScope
 		return nil, true, err
 	}
 	return portalInput{"return": []portalInput{values}, "jobs": states}, true, nil
-}
-
-func (a originalAgentAPI) lookupHistoricalSaltJID(r *http.Request, scope saltScope, jid string) (portalInput, bool, error) {
-	dir := strings.TrimSpace(os.Getenv("LIVEOPS_SALT_HISTORICAL_JID_DIR"))
-	if dir == "" {
-		return nil, false, nil
-	}
-	tx, err := a.saltFileTx(r)
-	if err != nil {
-		return nil, true, err
-	}
-	defer tx.Rollback()
-	ctx, app := r.Context(), a.server.legacyAppID()
-	allowedHosts := map[string]bool{}
-	err = a.server.withSaltFileTables(ctx, tx, func(control string) error {
-		all, e := legacysystem.SaltTargets(ctx, tx, control, a.server.legacyProject(), app, "")
-		if e != nil {
-			return e
-		}
-		for _, t := range all {
-			if rev, ok := scope.External[t.Grant]; ok && rev == t.Master.Revision {
-				allowedHosts[t.Name] = true
-				allowedHosts[t.Minion] = true
-			}
-		}
-		return nil
-	})
-	_ = tx.Rollback()
-	if err != nil {
-		return nil, true, err
-	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return portalInput{"return": []portalInput{{}}}, true, nil
-	}
-	defer root.Close()
-	raw, err := root.ReadFile(jid + ".jid")
-	if err != nil || len(raw) > 1<<20 {
-		return portalInput{"return": []portalInput{{}}}, true, nil
-	}
-	var parsed map[string]any
-	if json.Unmarshal(raw, &parsed) != nil {
-		return portalInput{"return": []portalInput{{}}}, true, nil
-	}
-	filtered := portalInput{}
-	for host, val := range parsed {
-		if allowedHosts[host] {
-			filtered[host] = val
-		}
-	}
-	return portalInput{"return": []portalInput{filtered}}, true, nil
 }
 
 type saltOpWork struct {

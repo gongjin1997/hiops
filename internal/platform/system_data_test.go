@@ -17,7 +17,7 @@ import (
 
 func TestSystemDataDictionaryAndOperationHistory(t *testing.T) {
 	db := environmentTestDB(t)
-	srv, err := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("LIVEOPS_TEST_DATABASE_URL")})
+	srv, err := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestSystemDataDictionaryAndOperationHistory(t *testing.T) {
 
 func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 	db := environmentTestDB(t)
-	srv, err := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("LIVEOPS_TEST_DATABASE_URL"), Delivery: legacydelivery.Options{CredentialKey: strings.Repeat("12", 32)}})
+	srv, err := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), Delivery: legacydelivery.Options{CredentialKey: strings.Repeat("12", 32)}})
 	if err != nil {
 		t.Fatal(err)
 	}

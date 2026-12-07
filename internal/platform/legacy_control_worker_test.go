@@ -16,7 +16,7 @@ import (
 )
 
 func TestLegacyLocalControlWorkerRestartAndIsolation(t *testing.T) {
-	if schema := os.Getenv("LIVEOPS_TEST_CONTROL_SCHEMA"); schema != "" {
+	if schema := os.Getenv("HIOPS_TEST_CONTROL_SCHEMA"); schema != "" {
 		runControlWorkerProcess(t, schema)
 		return
 	}
@@ -110,7 +110,7 @@ func TestLegacyLocalControlWorkerRestartAndIsolation(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, executable, "-test.run", "^TestLegacyLocalControlWorkerRestartAndIsolation$")
-		cmd.Env = append(os.Environ(), "LIVEOPS_TEST_CONTROL_SCHEMA="+schema, "LIVEOPS_TEST_CONTROL_ROUNDS="+rounds)
+		cmd.Env = append(os.Environ(), "HIOPS_TEST_CONTROL_SCHEMA="+schema, "HIOPS_TEST_CONTROL_ROUNDS="+rounds)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("isolated worker process: %v %s", err, out)
 		}
@@ -129,7 +129,7 @@ func TestLegacyLocalControlWorkerRestartAndIsolation(t *testing.T) {
 
 	// Reconstruct the running platform and its environment worker from PG.
 	opts := s.options
-	opts.EnvironmentDSN = os.Getenv("LIVEOPS_TEST_DATABASE_URL")
+	opts.EnvironmentDSN = os.Getenv("HIOPS_TEST_DATABASE_URL")
 	restarted, err := New(t.Context(), s.DB, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -218,7 +218,7 @@ func TestOriginalCommonYAMLUsesOwnedChildJobs(t *testing.T) {
 }
 
 func runControlWorkerProcess(t *testing.T, schema string) {
-	dsn := os.Getenv("LIVEOPS_TEST_DATABASE_URL")
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	u, err := url.Parse(dsn)
 	if err != nil || u.Scheme != "postgres" && u.Scheme != "postgresql" {
 		t.Fatalf("subprocess requires its isolated PostgreSQL test URL: %v", err)
@@ -238,7 +238,7 @@ func runControlWorkerProcess(t *testing.T, schema string) {
 		t.Fatal(err)
 	}
 	rounds := 1
-	if os.Getenv("LIVEOPS_TEST_CONTROL_ROUNDS") == "7" {
+	if os.Getenv("HIOPS_TEST_CONTROL_ROUNDS") == "7" {
 		rounds = 7
 	}
 	for range rounds {

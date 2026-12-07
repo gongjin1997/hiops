@@ -3,7 +3,6 @@ package platform
 import (
 	"context"
 	"net/http"
-	"os"
 	"strings"
 
 	"hiops/internal/legacyobject"
@@ -53,17 +52,11 @@ func (s *Server) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Req
 
 	defaultSig := strings.TrimSpace(s.options.Delivery.Storage.SignatureVersion)
 	if defaultSig == "" {
-		defaultSig = strings.TrimSpace(os.Getenv("LIVEOPS_OBS_SIGNATURE"))
-	}
-	if defaultSig == "" {
 		defaultSig = "v2"
 	}
 	defaultRegion := strings.TrimSpace(s.options.Delivery.Storage.Region)
-	if defaultRegion == "" {
-		defaultRegion = strings.TrimSpace(os.Getenv("LIVEOPS_OBS_REGION"))
-	}
 
-	hasGaia := len(s.options.CMDBGaiaProviders) > 0 || strings.TrimSpace(os.Getenv("LIVEOPS_GAIA_BASE_URL")) != "" || strings.TrimSpace(os.Getenv("LIVEOPS_CMDB_GAIA_URL")) != ""
+	hasGaia := len(s.options.CMDBGaiaProviders) > 0 || s.options.CMDB.HostIntelligence != nil
 	hasCloudDragon := foundationCloudDragonFromEnv() != nil
 	workKeyLen := len(s.options.ConfigCenter.WorkKey)
 

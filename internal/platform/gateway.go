@@ -48,7 +48,7 @@ func parseUpstreams(raw string) (map[string]*url.URL, error) {
 	}
 	var entries map[string]string
 	if e := json.Unmarshal([]byte(raw), &entries); e != nil {
-		return nil, errors.New("LIVEOPS_UPSTREAMS 应为别名和固定地址组成的 JSON 对象")
+		return nil, errors.New("上游服务配置应为别名和固定地址组成的 JSON 对象")
 	}
 	for k, v := range entries {
 		u, e := url.Parse(v)

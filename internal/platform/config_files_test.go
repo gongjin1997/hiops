@@ -18,7 +18,7 @@ import (
 
 func TestLocalConfigRevisionsAndOneTimeFetch(t *testing.T) {
 	db := environmentTestDB(t)
-	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("LIVEOPS_TEST_DATABASE_URL"), Delivery: legacydelivery.Options{CredentialKey: strings.Repeat("39", 32)}})
+	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), Delivery: legacydelivery.Options{CredentialKey: strings.Repeat("39", 32)}})
 	if err != nil {
 		t.Fatal(err)
 	}

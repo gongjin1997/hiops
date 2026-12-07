@@ -205,7 +205,7 @@ func compileBuiltinStepToScript(point document) (document, []modelScriptExport, 
 				return nil, nil, err
 			}
 		}
-		scriptParams = append(scriptParams, map[string]any{"key": "LIVEOPS_BUILTIN_SECRET_PASS", "value": password})
+		scriptParams = append(scriptParams, map[string]any{"key": "HIOPS_BUILTIN_SECRET_PASS", "value": password})
 		if custom := strings.TrimSpace(point.string("script")); custom != "" {
 			lines = append(lines, custom)
 		} else {
@@ -218,7 +218,7 @@ func compileBuiltinStepToScript(point document) (document, []modelScriptExport, 
 			}
 			args = append(args, shellSingleQuote(userName))
 			lines = append(lines, fmt.Sprintf("id -u %s >/dev/null 2>&1 || %s", shellSingleQuote(userName), strings.Join(args, " ")))
-			lines = append(lines, fmt.Sprintf("printf '%%s:%%s\\n' %s \"${LIVEOPS_BUILTIN_SECRET_PASS}\" | chpasswd", shellSingleQuote(userName)))
+			lines = append(lines, fmt.Sprintf("printf '%%s:%%s\\n' %s \"${HIOPS_BUILTIN_SECRET_PASS}\" | chpasswd", shellSingleQuote(userName)))
 		}
 
 	case "delUser":
@@ -247,7 +247,7 @@ func compileBuiltinStepToScript(point document) (document, []modelScriptExport, 
 		}
 		password := point.string("password")
 		if strings.TrimSpace(password) != "" {
-			scriptParams = append(scriptParams, map[string]any{"key": "LIVEOPS_BUILTIN_SECRET_PASS", "value": password})
+			scriptParams = append(scriptParams, map[string]any{"key": "HIOPS_BUILTIN_SECRET_PASS", "value": password})
 		}
 		if custom := strings.TrimSpace(point.string("script")); custom != "" {
 			lines = append(lines, custom)
@@ -256,7 +256,7 @@ func compileBuiltinStepToScript(point document) (document, []modelScriptExport, 
 				lines = append(lines, fmt.Sprintf("usermod -g %s %s", shellSingleQuote(groupName), shellSingleQuote(userName)))
 			}
 			if strings.TrimSpace(password) != "" {
-				lines = append(lines, fmt.Sprintf("printf '%%s:%%s\\n' %s \"${LIVEOPS_BUILTIN_SECRET_PASS}\" | chpasswd", shellSingleQuote(userName)))
+				lines = append(lines, fmt.Sprintf("printf '%%s:%%s\\n' %s \"${HIOPS_BUILTIN_SECRET_PASS}\" | chpasswd", shellSingleQuote(userName)))
 			}
 			if groupName == "" && strings.TrimSpace(password) == "" {
 				lines = append(lines, fmt.Sprintf("id %s", shellSingleQuote(userName)))
