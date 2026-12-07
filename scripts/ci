@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# Hand Infra OPS 统一 CI 门禁脚本（本地与将来 CI 服务器共用）。
+# 用法：
+#   ./scripts/ci           执行完整提交门禁（禁用词、前端检查与构建、Go 编译/vet/静态检查、单元与临时 PG 集成测试）
+#   ./scripts/ci --quick   跳过临时 PostgreSQL 集成测试（仅用于快速本地预检，提交前须跑完整 ./scripts/ci）
+#   ./scripts/ci --e2e     转调 ./scripts/ci-e2e 执行端到端与迁移样本验证
+set -euo pipefail
+umask 077
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+export HOME="${HOME:-/home/gongjin}"
+
+quick=0
+run_e2e=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --quick) quick=1; shift ;;
+    --e2e) run_e2e=1; shift ;;
+    -h|--help)
+      sed -n '2,6p' "$0"
+      exit 0
+      ;;
+    *)
+      echo "未知参数：$1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ "$run_e2e" == 1 ]]; then
+  exec "$root/scripts/ci-e2e"
+fi
+
+step_start=0
+begin_step() {
+  step_start="$(date +%s.%N)"
+  echo "==> [CI] $1"
+}
+end_step() {
+  local end elapsed
+  end="$(date +%s.%N)"
+  elapsed="$(python3 -c "print(f'{float($end)-float($step_start):.2f}s')")"
+  echo "<== [CI] PASS $1 ($elapsed)"
+}
+
+# 1. 禁用词检查
+begin_step "forbidden-terms check"
+go run ./tools/forbiddenterms
+end_step "forbidden-terms check"
+
+# 2. 前端 lint / test / build
+begin_step "frontend lint & build"
+npm run lint --prefix ui
+if node -e 'const p = require("./ui/package.json"); process.exit(p.scripts && p.scripts.test ? 0 : 1)'; then
+  npm test --prefix ui
+fi
+npm run build --prefix ui
+end_step "frontend lint & build"
+
+# 3. Go 编译、vet 与静态检查
+begin_step "go build & vet & static checks"
+go build ./...
+go vet ./...
+unformatted="$(gofmt -l ./tools)"
+if [[ -n "$unformatted" ]]; then
+  echo "以下文件未通过 gofmt 检查：" >&2
+  echo "$unformatted" >&2
+  exit 1
+fi
+if command -v staticcheck >/dev/null 2>&1; then
+  staticcheck ./tools/...
+fi
+end_step "go build & vet & static checks"
+
+if [[ "$quick" == 1 ]]; then
+  begin_step "go unit tests (quick mode, no temp PostgreSQL)"
+  go test -count=1 ./...
+  end_step "go unit tests (quick mode, no temp PostgreSQL)"
+  echo "PASS scripts/ci --quick"
+  exit 0
+fi
+
+# 4. 启动隔离的临时 PostgreSQL 16、回环 OCI Registry 与临时构建产物（绝不触碰正式实例 .local/ 或 15452/17880）
+ci_dir="$(mktemp -d -t hiops-ci.XXXXXXXX)"
+pg_name="hiops-ci-pg-$(basename "$ci_dir" | cut -d'.' -f2)"
+reg_name="hiops-ci-reg-$(basename "$ci_dir" | cut -d'.' -f2)"
+
+cleanup() {
+  docker rm -f "$pg_name" >/dev/null 2>&1 || true
+  docker rm -f "$reg_name" >/dev/null 2>&1 || true
+  rm -rf "$ci_dir"
+}
+trap cleanup EXIT
+
+begin_step "start isolated temp PostgreSQL & OCI registry"
+db_pass="$(openssl rand -hex 16)"
+docker run -d --rm \
+  --name "$pg_name" \
+  --shm-size=256m \
+  --publish 127.0.0.1::5432 \
+  --tmpfs /var/lib/postgresql/data:rw,size=4g \
+  -e POSTGRES_DB=hiops_ci \
+  -e POSTGRES_USER=hiops_ci \
+  -e "POSTGRES_PASSWORD=$db_pass" \
+  postgres:16 \
+  -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=300 >/dev/null
+
+pg_addr=""
+for _ in $(seq 1 80); do
+  if docker exec "$pg_name" pg_isready -h 127.0.0.1 -U hiops_ci -d hiops_ci >/dev/null 2>&1 && \
+     docker exec "$pg_name" psql -X -U hiops_ci -d hiops_ci -Atqc 'SELECT 1' >/dev/null 2>&1; then
+    pg_addr="$(docker port "$pg_name" 5432/tcp | head -n 1)"
+    break
+  fi
+  sleep 0.25
+done
+if [[ -z "$pg_addr" ]]; then
+  echo "临时 PostgreSQL 启动超时" >&2
+  docker logs --tail 20 "$pg_name" >&2 || true
+  exit 1
+fi
+
+docker run -d --rm \
+  --name "$reg_name" \
+  --publish 127.0.0.1::5000 \
+  --tmpfs /var/lib/registry:rw,size=256m \
+  registry:2.8.3 >/dev/null
+
+reg_addr="$(docker port "$reg_name" 5000/tcp | head -n 1)"
+for _ in $(seq 1 40); do
+  if curl --noproxy '*' -fsS --max-time 1 "http://$reg_addr/v2/" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.2
+done
+curl --noproxy '*' -fsS --max-time 2 "http://$reg_addr/v2/" >/dev/null
+
+# 构建供集成测试使用的节点二进制（放在临时目录，不写入仓库）
+go build -o "$ci_dir/agent-bin" ./cmd/liveops-agent
+end_step "start isolated temp PostgreSQL & OCI registry"
+
+# 5. 运行全部 Go 单元与集成测试（临时 PostgreSQL + 回环 Registry）
+begin_step "go unit & integration tests (isolated PostgreSQL)"
+test_dsn="postgres://hiops_ci:${db_pass}@${pg_addr}/hiops_ci?sslmode=disable"
+export LIVEOPS_TEST_DATABASE_URL="$test_dsn"
+export LIVEOPS_CATALOG_TEST_DSN="$test_dsn"
+export LIVEOPS_RELEASE_TEST_DSN="$test_dsn"
+export LIVEOPS_TEST_OCI_REGISTRY="http://$reg_addr"
+export LIVEOPS_AGENT_BIN="$ci_dir/agent-bin"
+
+go test -count=1 -timeout=20m ./...
+end_step "go unit & integration tests (isolated PostgreSQL)"
+
+echo "PASS scripts/ci (all checks passed)"
