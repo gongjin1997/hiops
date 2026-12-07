@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Export the released delivery tables in one read-only SQL snapshot via gsql or psql.
+Usage: scripts/export-delivery OUTPUT -- gsql -d liveops
+The connection arguments and credential environment belong to the source client.
+"""
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+tables = ["deploy_project", "deploy_progress", "deploy_service_list", "deploy_service_log", "deploy_service_history"]
+if len(sys.argv) < 4 or sys.argv[2] != "--":
+    raise SystemExit("用法 scripts/export-delivery 新目录 -- gsql 或 psql 的连接命令")
+target = Path(sys.argv[1]).resolve()
+if target.exists():
+    raise SystemExit("导出目录已经存在")
+target.parent.mkdir(parents=True, exist_ok=True)
+client = sys.argv[3:] + ["-X", "-q", "-A", "-t", "-F", "|", "-P", "null=~", "-v", "ON_ERROR_STOP=1"]
+table_names = ",".join("'" + k + "'" for k in tables)
+catalog = "SELECT table_name,column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name IN (" + table_names + ") ORDER BY table_name,ordinal_position;"
+cols = {k: [] for k in tables}
+found = subprocess.run(client + ["-c", catalog], check=True, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+for row in found.stdout.splitlines():
+    table, col = row.split("|")
+    if table not in cols or not re.fullmatch(r"[a-z_][a-z0-9_]*", col):
+        raise SystemExit("源列名无法识别")
+    cols[table].append(col)
+if any("id" not in names for names in cols.values()):
+    raise SystemExit("所选源模式缺少交付表或 id 列")
+
+stage = Path(tempfile.mkdtemp(prefix=".delivery-export-", dir=target.parent))
+query = ["BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;"]
+for table, names in cols.items():
+    query.append("\\echo __delivery_" + table)
+    # Hex is lossless for text, JSON strings, embedded newlines and delimiters.
+    # ~ is outside the encoding alphabet and represents SQL NULL exclusively.
+    expr = [f"""encode(convert_to("{name}"::text,'UTF8'),'hex')""" for name in names]
+    query.append("SELECT " + ",".join(expr) + ' FROM "' + table + '" ORDER BY id;')
+query.append("COMMIT;")
+proc = None
+out = None
+try:
+    proc = subprocess.Popen(client, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+    proc.stdin.write("\n".join(query) + "\n")
+    proc.stdin.close()
+    current = ""
+    opened = set()
+    for raw in proc.stdout:
+        line = raw.rstrip("\r\n")
+        if line.startswith("__delivery_"):
+            current = line.removeprefix("__delivery_")
+            if current not in tables or current in opened:
+                raise ValueError("源快照表名异常")
+            opened.add(current)
+            if out is not None:
+                out.close()
+            out = (stage / (current + ".jsonl")).open("x", encoding="utf-8")
+            continue
+        if not current and not line:
+            continue
+        fields = line.split("|")
+        if len(fields) != len(cols[current]):
+            raise ValueError("源快照列数异常 " + current)
+        data = {k: None if v == "~" else bytes.fromhex(v).decode("utf-8") for k,v in zip(cols[current],fields)}
+        json.dump(data, out, ensure_ascii=False, separators=(",",":"))
+        out.write("\n")
+    if proc.wait() or opened != set(tables):
+        raise ValueError("源库事务未完成")
+    if out:
+        out.close()
+    stage.rename(target)
+    print("已导出五张交付表")
+finally:
+    if out:
+        out.close()
+    if proc and proc.poll() is None:
+        proc.kill()
+        proc.wait()
+    if stage.exists():
+        shutil.rmtree(stage)

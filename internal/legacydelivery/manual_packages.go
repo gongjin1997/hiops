@@ -1,0 +1,380 @@
+package legacydelivery
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+const ManualUploadSchema = `CREATE TABLE liveops_manual_upload (
+ app text NOT NULL,actor text NOT NULL,token text NOT NULL,version text NOT NULL,indexed boolean NOT NULL,origin text NOT NULL DEFAULT '',last_hash bytea,
+ record_id text,PRIMARY KEY(app,actor,token));
+CREATE TABLE liveops_manual_part (
+ seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,app text NOT NULL,actor text NOT NULL,token text NOT NULL,part_key text,part_index integer,sha bytea NOT NULL,contents bytea NOT NULL,
+ FOREIGN KEY(app,actor,token) REFERENCES liveops_manual_upload ON DELETE CASCADE,UNIQUE(app,actor,token,part_key));
+CREATE INDEX liveops_manual_part_order ON liveops_manual_part(app,actor,token,seq);
+CREATE FUNCTION liveops_clean_manual_upload() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF OLD.source='ManualUpload' THEN
+  DELETE FROM liveops_manual_upload WHERE record_id=OLD.id;
+  IF NOT EXISTS (SELECT 1 FROM ops_file_t WHERE appid=OLD.appid AND file_url=OLD.file_url) THEN
+   DELETE FROM liveops_transfer_file WHERE appid=OLD.appid AND pathname='/'||OLD.file_url;
+  END IF;
+ END IF;
+ RETURN OLD;
+END $$;
+CREATE TRIGGER liveops_removed_manual_object AFTER DELETE ON ops_file_t FOR EACH ROW EXECUTE FUNCTION liveops_clean_manual_upload();`
+const manualUploadPath = foundationAPI + "file/upLoadFileToS3"
+
+type manualPart struct {
+	token, version, name, temporary, partKey string
+	index                                    *int64
+	bytes, hash                              []byte
+}
+type manualReader struct {
+	rows    *sql.Rows
+	pending *bytes.Reader
+}
+
+func (r *manualReader) Read(target []byte) (int, error) {
+	for r.pending == nil || r.pending.Len() == 0 {
+		if !r.rows.Next() {
+			if e := r.rows.Err(); e != nil {
+				return 0, e
+			}
+			return 0, io.EOF
+		}
+		var content []byte
+		if e := r.rows.Scan(&content); e != nil {
+			return 0, e
+		}
+		r.pending = bytes.NewReader(content)
+	}
+	return r.pending.Read(target)
+}
+
+var manualVersion = regexp.MustCompile(`^[\p{L}0-9._-]{1,32}$`)
+
+func manualFilename(name string) bool {
+	return len(name) > 0 && len(name) <= 253 && path.Base(name) == name && validTemplatePath(name) && !strings.ContainsAny(name, "\r\n")
+}
+func readManualPart(w http.ResponseWriter, r *http.Request) (manualPart, error) {
+	var part manualPart
+	r.Body = http.MaxBytesReader(w, r.Body, 65<<20)
+	reader, e := r.MultipartReader()
+	if e != nil {
+		return part, ruleArgumentError("请上传 multipart 文件")
+	}
+	present := false
+	for {
+		form, e := reader.NextPart()
+		if errors.Is(e, io.EOF) {
+			break
+		}
+		if e != nil {
+			return part, ruleArgumentError("上传内容格式错误")
+		}
+		if form.FormName() != "file" {
+			form.Close()
+			continue
+		}
+		name := form.FileName()
+		if present || !manualFilename(name) || len(name) < 13 || strings.IndexFunc(name, func(ch rune) bool { return unicode.Is(unicode.Han, ch) }) >= 0 {
+			form.Close()
+			return part, ruleArgumentError("临时文件名或分片无效")
+		}
+		part.temporary = name
+		part.token = name[:13]
+		if !manualFilename(part.token) {
+			form.Close()
+			return part, ruleArgumentError("上传标识无效")
+		}
+		part.bytes, e = io.ReadAll(io.LimitReader(form, (64<<20)+1))
+		form.Close()
+		if e != nil || len(part.bytes) > 64<<20 {
+			return part, ruleArgumentError("文件分片读取失败或超限")
+		}
+		present = true
+	}
+	if !present {
+		return part, ruleArgumentError("未找到上传文件")
+	}
+	part.name = r.Header.Get("originname")
+	if part.name != "" && !manualFilename(part.name) {
+		return part, ruleArgumentError("原文件名无效")
+	}
+	part.version = r.Header.Get("version")
+	if part.version == "undefined" {
+		part.version = ""
+	}
+	if part.version != "" && !manualVersion.MatchString(part.version) {
+		return part, ruleArgumentError("文件版本无效")
+	}
+	part.partKey = r.Header.Get("Idempotency-Key")
+	if ix := r.Header.Get("chunkindex"); ix != "" {
+		n, e := strconv.ParseInt(ix, 10, 32)
+		if e != nil || n < 0 {
+			return part, ruleArgumentError("分片编号无效")
+		}
+		part.index = &n
+		part.partKey = "part/" + strconv.FormatInt(n, 10)
+	}
+	if len(part.partKey) > 256 {
+		return part, ruleArgumentError("分片标识过长")
+	}
+	h := sha256.Sum256(part.bytes)
+	part.hash = h[:]
+	return part, nil
+}
+func (s service) manualUpload(m *http.ServeMux, wrap func(http.Handler) http.Handler, opts Options) {
+	mountExact(m, wrap, "POST", manualUploadPath, func(w http.ResponseWriter, r *http.Request) {
+		part, e := readManualPart(w, r)
+		var out object
+		if e == nil {
+			out, e = s.acceptManualPart(r, opts, part)
+		}
+		if e != nil {
+			out = object{"code": "201", "msg": foundationMessage(e)}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(out)
+	})
+}
+func allowedManualFile(ctx context.Context, tx *sql.Tx, name string) (bool, error) {
+	var allowed string
+	e := tx.QueryRowContext(ctx, "SELECT coalesce(dic_ext_value1,'') FROM sys_data_dictionary_t WHERE dic_code='commonFileTypeWhiteList' AND dic_parent_code='FileTypeWhiteListGroup' ORDER BY dic_id LIMIT 1").Scan(&allowed)
+	if e != nil {
+		return false, e
+	}
+	name = strings.ToLower(name)
+	for _, ext := range strings.Split(allowed, ",") {
+		ext = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(ext)), ".")
+		if ext != "" && strings.HasSuffix(name, "."+ext) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+const manualDescriptor = `jsonb_build_object('id',id,'fileName',file_name,'fileUrl',file_url,'fileSize',file_size,'version',version,'appid',appid,
+ 'source',source,'type',type,'fileMd5',file_md5,'createdBy',created_by,'lastUpdatedBy',last_updated_by,'createdDate',created_date,'lastUpdatedDate',last_updated_date)`
+
+func (s service) acceptManualPart(r *http.Request, opts Options, p manualPart) (object, error) {
+	ctx := r.Context()
+	app, user := r.Header.Get("ops-appid"), actor(r)
+	if app == "" || user == "" {
+		return nil, ruleArgumentError("缺少所属环境或用户")
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return nil, e
+	}
+	defer tx.Rollback()
+	for _, name := range []string{p.temporary, p.name} {
+		if name == "" {
+			continue
+		}
+		ok, e := allowedManualFile(ctx, tx, name)
+		if e != nil {
+			return nil, e
+		}
+		if !ok {
+			return nil, ruleArgumentError("文件类型不在环境白名单中")
+		}
+	}
+
+	_, e = tx.ExecContext(ctx, `INSERT INTO liveops_manual_upload(app,actor,token,indexed,version) VALUES($1,$2,$3,$5,coalesce(nullif($4::text,''),to_char(clock_timestamp(),'YYYY-MM-DD_HH24MISSMS'))) ON CONFLICT DO NOTHING`, app, user, p.token, p.version, p.index != nil)
+	if e != nil {
+		return nil, e
+	}
+	var version, origin string
+	var indexed bool
+	var id sql.NullString
+	var finalHash []byte
+	e = tx.QueryRowContext(ctx, `SELECT version,origin,record_id,last_hash,indexed FROM liveops_manual_upload WHERE (app,actor,token)=($1,$2,$3) FOR UPDATE`, app, user, p.token).Scan(&version, &origin, &id, &finalHash, &indexed)
+	if e != nil {
+		return nil, e
+	}
+	if indexed != (p.index != nil) {
+		return nil, ruleArgumentError("同一上传的分片编号模式不一致")
+	}
+	if p.version != "" && p.version != version {
+		return nil, ruleArgumentError("同一上传的文件版本发生变化")
+	}
+	if origin != "" {
+		if p.name != origin || p.name == "" || !bytes.Equal(p.hash, finalHash) {
+			return nil, ruleArgumentError("已确认的最终分片与本次请求不一致")
+		}
+		if id.Valid {
+			return manualReceipt(ctx, tx, app, id.String)
+		}
+		if e = tx.Commit(); e != nil {
+			return nil, e
+		}
+		return s.publishManualPart(r, opts, p, app, user, version)
+	}
+	var key any
+	if p.partKey != "" {
+		key = p.partKey
+	}
+	res, e := tx.ExecContext(ctx, `INSERT INTO liveops_manual_part(app,actor,token,part_key,sha,contents,part_index) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(app,actor,token,part_key) DO NOTHING`, app, user, p.token, key, p.hash, p.bytes, p.index)
+	if e != nil {
+		return nil, e
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		var digest []byte
+		if e = tx.QueryRowContext(ctx, "SELECT sha FROM liveops_manual_part WHERE (app,actor,token,part_key)=($1,$2,$3,$4)", app, user, p.token, p.partKey).Scan(&digest); e != nil {
+			return nil, e
+		}
+		if !bytes.Equal(digest, p.hash) {
+			return nil, ruleArgumentError("重复分片内容不一致")
+		}
+	}
+	if p.name == "" {
+		return object{"code": "200"}, tx.Commit()
+	}
+	if indexed {
+		var contiguous bool
+		if e = tx.QueryRowContext(ctx, "SELECT min(part_index) IN (0,1) AND max(part_index)=$4 AND max(part_index)-min(part_index)+1=count(*) FROM liveops_manual_part WHERE (app,actor,token)=($1,$2,$3)", app, user, p.token, *p.index).Scan(&contiguous); e != nil {
+			return nil, e
+		}
+		if !contiguous {
+			return nil, ruleArgumentError("分片不连续")
+		}
+	}
+	objectKey := path.Join(app, "ManualUpload", version, p.name)
+	_, e = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "manual-package/"+objectKey)
+	if e != nil {
+		return nil, e
+	}
+	var size int64
+	var occupied bool
+	e = tx.QueryRowContext(ctx, `SELECT (SELECT sum(octet_length(contents)) FROM liveops_manual_part WHERE (app,actor,token)=($1,$2,$3)),
+ EXISTS(SELECT 1 FROM liveops_manual_upload WHERE app=$1 AND version=$4 AND origin=$5 AND record_id IS NULL AND (actor,token)<>($2,$3))`, app, user, p.token, version, p.name).Scan(&size, &occupied)
+	if e != nil {
+		return nil, e
+	}
+	if occupied {
+		return nil, ruleArgumentError("该文件版本正在写入")
+	}
+	if size > (1<<30)-1 {
+		return nil, ruleArgumentError("文件超过本地存储容量")
+	}
+	var matches bool
+	e = tx.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM ops_file_t WHERE appid=$1 AND file_url=$4 AND source='ManualUpload'
+ AND file_md5 IS DISTINCT FROM (SELECT md5(string_agg(contents,''::bytea ORDER BY part_index,seq)) FROM liveops_manual_part WHERE (app,actor,token)=($1,$2,$3)))`, app, user, p.token, objectKey).Scan(&matches)
+	if e != nil {
+		return nil, e
+	}
+	if !matches {
+		return nil, ruleArgumentError("该文件版本已用于其他内容")
+	}
+	// Freeze the complete byte sequence and generated version before contacting storage.
+	// A missing acknowledgement leaves the same signed object key available for retry.
+	if _, e = tx.ExecContext(ctx, "UPDATE liveops_manual_upload SET origin=$4,last_hash=$5 WHERE (app,actor,token)=($1,$2,$3)", app, user, p.token, p.name, p.hash); e != nil {
+		return nil, e
+	}
+	if e = tx.Commit(); e != nil {
+		return nil, e
+	}
+	return s.publishManualPart(r, opts, p, app, user, version)
+}
+
+func manualReceipt(ctx context.Context, tx *sql.Tx, app, id string) (object, error) {
+	var data json.RawMessage
+	err := tx.QueryRowContext(ctx, "SELECT "+manualDescriptor+" FROM ops_file_t WHERE id=$1 AND appid=$2", id, app).Scan(&data)
+	return object{"code": "200", "data": data}, err
+}
+
+func (s service) publishManualPart(r *http.Request, opts Options, p manualPart, app, user, version string) (object, error) {
+	ctx := r.Context()
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return nil, e
+	}
+	defer tx.Rollback()
+	var id sql.NullString
+	e = tx.QueryRowContext(ctx, `SELECT record_id FROM liveops_manual_upload WHERE (app,actor,token,version,origin,last_hash)=($1,$2,$3,$4,$5,$6) FOR UPDATE`, app, user, p.token, version, p.name, p.hash).Scan(&id)
+	if e != nil {
+		return nil, e
+	}
+	if id.Valid {
+		return manualReceipt(ctx, tx, app, id.String)
+	}
+	objectKey := path.Join(app, "ManualUpload", version, p.name)
+	logical := "/" + objectKey
+	// Serialize publication of the same object key across independent upload sessions.
+	_, e = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "manual-package/"+objectKey)
+	if e != nil {
+		return nil, e
+	}
+	var md5sum string
+	var size int64
+	e = tx.QueryRowContext(ctx, `INSERT INTO liveops_transfer_file(appid,pathname,contents,sha256,owner_id)
+ SELECT $1,$4,body,sha256(body),$2 FROM (SELECT string_agg(contents,''::bytea ORDER BY part_index,seq) body FROM liveops_manual_part WHERE (app,actor,token)=($1,$2,$3)) parts
+	 ON CONFLICT(appid,pathname) DO UPDATE SET contents=excluded.contents,sha256=excluded.sha256,owner_id=excluded.owner_id,updated_at=now() RETURNING md5(contents),octet_length(contents)`, app, user, p.token, logical).Scan(&md5sum, &size)
+	if e != nil {
+		return nil, e
+	}
+	var existingID, existingDigest string
+	e = tx.QueryRowContext(ctx, "SELECT id,coalesce(file_md5,'') FROM ops_file_t WHERE appid=$1 AND file_url=$2 AND source='ManualUpload' ORDER BY created_date DESC,id LIMIT 1", app, objectKey).Scan(&existingID, &existingDigest)
+	if e != nil && !errors.Is(e, sql.ErrNoRows) {
+		return nil, e
+	}
+	if existingID != "" && existingDigest != md5sum {
+		return nil, ruleArgumentError("该文件版本已用于其他内容")
+	}
+	if opts.Storage.Endpoint != "" {
+		rows, e := tx.QueryContext(ctx, "SELECT contents FROM liveops_manual_part WHERE (app,actor,token)=($1,$2,$3) ORDER BY part_index,seq", app, user, p.token)
+		if e != nil {
+			return nil, e
+		}
+		e = opts.Storage.PutStream(ctx, opts.Storage.DefaultBucket, objectKey, bufio.NewReader(&manualReader{rows: rows}), size)
+		rows.Close()
+		if e != nil {
+			return nil, ruleArgumentError("目标对象存储未确认写入")
+		}
+	}
+	newID := existingID
+	var data json.RawMessage
+	if newID != "" {
+		e = tx.QueryRowContext(ctx, "SELECT "+manualDescriptor+" FROM ops_file_t WHERE id=$1", newID).Scan(&data)
+		if e != nil {
+			return nil, e
+		}
+	} else {
+		newID, e = (artifactRules{family: "foundation"}).newID()
+		if e != nil {
+			return nil, e
+		}
+
+		e = tx.QueryRowContext(ctx, `INSERT INTO ops_file_t(id,file_name,file_url,file_size,version,appid,source,type,file_md5,created_by,last_updated_by,created_date,last_updated_date)
+ VALUES($1,$2,$3,$4,$5,$6,'ManualUpload',$7,$8,$9,$9,now(),now()) RETURNING `+manualDescriptor, newID, p.name, objectKey, strconv.FormatInt(size, 10), version, app, strings.TrimPrefix(path.Ext(p.name), "."), md5sum, user).Scan(&data)
+		if e != nil {
+			return nil, e
+		}
+	}
+	if _, e = tx.ExecContext(ctx, "UPDATE liveops_manual_upload SET record_id=$4 WHERE (app,actor,token)=($1,$2,$3)", app, user, p.token, newID); e != nil {
+		return nil, e
+	}
+	if _, e = tx.ExecContext(ctx, "DELETE FROM liveops_manual_part WHERE (app,actor,token)=($1,$2,$3)", app, user, p.token); e != nil {
+		return nil, e
+	}
+	if r.PathValue("project") != "" {
+		if _, e = tx.ExecContext(ctx, "INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,'foundation.file.manual-upload',$3)", r.PathValue("project"), user, newID); e != nil {
+			return nil, e
+		}
+	}
+	return object{"code": "200", "data": data}, tx.Commit()
+}

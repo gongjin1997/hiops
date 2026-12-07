@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>支付网关 3.2.0 部署 · 交付工程 · 运维平台</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="kit.css">
+<style>
+  .kv { grid-template-columns: 1.5fr 1fr 1fr 1.5fr; }
+  .svc-head { display: flex; align-items: center; gap: 16px; margin: 24px 0 4px; }
+  .svc-head h3 { font-size: 14px; line-height: 22px; font-weight: 600; }
+  .layer { display: flex; align-items: flex-start; gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--hi-color-border); }
+  .layer:last-child { border-bottom: 0; }
+  .layer .lv { flex: none; width: 140px; padding-top: 4px; }
+  .layer .lv .d { display: block; padding-left: 24px; font-size: 12px; line-height: 20px; color: var(--hi-color-text-tertiary); }
+</style>
+</head>
+<body data-nav="delivery/projects" data-crumb="交付管理 / 交付工程 / 支付网关 3.2.0 部署" data-env="staging" data-env-name="华东预发布">
+  <section class="card fill split" style="flex-direction:row">
+    <div class="pane" style="width:272px;flex:none">
+      <div class="obj-head">
+        <div class="name">支付网关 3.2.0 部署</div>
+        <div class="meta"><span class="tag">未开始</span><span class="tag">全量部署</span><span class="num">3.2.0.12</span></div>
+      </div>
+      <div class="scroll" style="padding:8px 0" role="tree" aria-label="工程步骤">
+        <div class="tl-row l1 on"><span class="node"></span>场景确认</div>
+        <div class="tl-row l1 todo"><span class="node"></span>部署前准备<span class="meta">0 / 4</span></div>
+        <div class="tl-row l2 todo"><span class="node"></span>齐套制品管理</div>
+        <div class="tl-row l3 todo"><span class="node"></span>制品加载</div>
+        <div class="tl-row l3 todo"><span class="node"></span>制品检查</div>
+        <div class="tl-row l3 todo"><span class="node"></span>制品推送</div>
+        <div class="tl-row l2 todo"><span class="node"></span>配置工程参数</div>
+        <div class="tl-row l3 todo"><span class="node"></span>环境参数确认</div>
+        <div class="tl-row l3 todo"><span class="node"></span>规格参数确认</div>
+        <div class="tl-row l3 todo"><span class="node"></span>服务参数加载</div>
+        <div class="tl-row l3 todo"><span class="node"></span>服务参数确认</div>
+        <div class="tl-row l2 todo"><span class="node"></span>配置部署模板</div>
+        <div class="tl-row l2 todo"><span class="node"></span>部署前检查</div>
+        <div class="tl-row l1 todo"><span class="node"></span>部署与调测<span class="meta">0 / 4</span></div>
+        <div class="tl-row l2 todo"><span class="node"></span>M1 服务部署</div>
+        <div class="tl-row l2 todo"><span class="node"></span>M2 服务部署</div>
+        <div class="tl-row l2 todo"><span class="node"></span>M3 服务部署</div>
+        <div class="tl-row l2 todo"><span class="node"></span>服务全量调测</div>
+        <div class="tl-row l1 todo"><span class="node"></span>提交</div>
+      </div>
+    </div>
+
+    <div class="pane fill">
+      <div class="step-head">
+        <h2 class="title">场景确认</h2>
+        <div class="extra"><button class="btn">导出工程</button><button class="btn">更多<i data-i="chev-down"></i></button></div>
+      </div>
+      <div class="scroll fill" style="padding:0 24px 24px">
+        <div class="alert"><i data-i="info"></i><div>勾选本次要交付的应用服务，服务按“服务目录”里的服务层级分成 M1、M2、M3。确认后按所选服务生成后面的步骤；之后再回来修改，已加载的制品和参数需要重新确认。</div></div>
+        <dl class="kv" style="margin-top:12px">
+          <div><dt>工程名称：</dt><dd>支付网关 3.2.0 部署</dd></div>
+          <div><dt>版本：</dt><dd class="num">3.2.0.12</dd></div>
+          <div><dt>创建人：</dt><dd>王敏</dd></div>
+          <div><dt>创建时间：</dt><dd class="num">2026-12-02 10:36:19</dd></div>
+        </dl>
+
+        <div class="svc-head">
+          <h3>应用服务</h3>
+          <span class="check is-mixed"><span class="box"></span>全选</span>
+          <span class="hint">已选 9 / 12 个</span>
+          <div class="input" style="width:220px;margin-left:auto"><i data-i="search"></i><input placeholder="搜索服务名称"></div>
+        </div>
+        <div class="layer">
+          <div class="lv"><span class="check is-on"><span class="box"><i data-i="check"></i></span><b>M1</b></span><span class="d">基础服务，最先部署</span></div>
+          <div class="chips">
+            <span class="chip is-on">config-center<i data-i="check" class="tick"></i></span><span class="chip is-on">registry<i data-i="check" class="tick"></i></span><span class="chip is-on">message-bus<i data-i="check" class="tick"></i></span><span class="chip is-on">auth-service<i data-i="check" class="tick"></i></span>
+          </div>
+        </div>
+        <div class="layer">
+          <div class="lv"><span class="check is-mixed"><span class="box"></span><b>M2</b></span><span class="d">核心业务服务</span></div>
+          <div class="chips">
+            <span class="chip is-on">order-service<i data-i="check" class="tick"></i></span><span class="chip is-on">inventory-service<i data-i="check" class="tick"></i></span><span class="chip is-on">payment-gateway<i data-i="check" class="tick"></i></span><span class="chip is-on">settlement-core<i data-i="check" class="tick"></i></span><span class="chip">risk-engine</span><span class="chip">ledger-sync</span>
+          </div>
+        </div>
+        <div class="layer">
+          <div class="lv"><span class="check is-mixed"><span class="box"></span><b>M3</b></span><span class="d">外围与报表服务</span></div>
+          <div class="chips">
+            <span class="chip is-on">notify-center<i data-i="check" class="tick"></i></span><span class="chip">report-service</span>
+          </div>
+        </div>
+      </div>
+      <div class="card-foot">
+        <button class="btn is-disabled">上一步</button><button class="btn primary">下一步</button>
+        <span class="hint" style="margin-left:8px">将为 9 个服务加载制品和参数</span>
+      </div>
+    </div>
+  </section>
+<script src="kit.js"></script>
+</body>
+</html>

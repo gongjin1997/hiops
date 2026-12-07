@@ -1,0 +1,651 @@
+package platform
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/lib/pq"
+)
+
+const systemEnvironmentSchema = `
+ALTER TABLE projects
+ ADD COLUMN environment_class text NOT NULL DEFAULT 'custom' CHECK (environment_class IN ('development','staging','production','custom')),
+ ADD COLUMN environment_description text NOT NULL DEFAULT '',
+ ADD COLUMN environment_settings jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(environment_settings)='object'),
+ ADD COLUMN environment_revision integer NOT NULL DEFAULT 1 CHECK (environment_revision>0),
+ ADD COLUMN environment_default_target text CHECK (environment_default_target IN ('development','staging','production','default'));
+
+UPDATE projects p SET name = labels.new_name
+FROM (VALUES ('main','默认项目','默认环境'), ('demo','演示项目','演示环境')) labels(id, old_name, new_name)
+WHERE p.id=labels.id AND p.name=labels.old_name
+ AND NOT EXISTS (SELECT 1 FROM projects existing WHERE existing.name=labels.new_name);
+
+ALTER TABLE sessions ADD COLUMN environment_id text;
+ALTER TABLE sessions ADD CONSTRAINT session_environment_membership
+ FOREIGN KEY(environment_id,user_id) REFERENCES memberships(project_id,user_id)
+ ON DELETE SET NULL (environment_id);
+CREATE INDEX sessions_by_environment_member ON sessions(environment_id,user_id) WHERE environment_id IS NOT NULL;
+
+CREATE OR REPLACE FUNCTION initialize_project_environments() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.environment_default_target IS NOT NULL THEN
+  INSERT INTO project_environments(project_id,slug,name,protected)
+  VALUES(NEW.id,NEW.environment_default_target,NEW.name,NEW.environment_class='production');
+ ELSE
+  INSERT INTO project_environments(project_id,slug,name,protected)
+  VALUES(NEW.id,'production','生产环境',true),(NEW.id,'staging','预发布',false),(NEW.id,'development','开发环境',false)
+  ON CONFLICT DO NOTHING;
+ END IF;
+ RETURN NEW;
+END $$;
+`
+
+type environmentView struct {
+	AppID          string `json:"appId"`
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Role           string `json:"role"`
+	Class          string `json:"class"`
+	DefaultTarget  string `json:"defaultTarget"`
+	LegacyDelivery bool   `json:"legacyDelivery"`
+	Selected       bool   `json:"selected"`
+}
+
+type systemEnvironmentView struct {
+	environmentView
+	LocalDeploymentParameters bool            `json:"localDeploymentParameters"`
+	Description               string          `json:"description"`
+	Settings                  json.RawMessage `json:"settings"`
+	Revision                  int             `json:"revision"`
+}
+
+type systemEnvironmentInput struct {
+	LocalDeploymentParameters *bool           `json:"localDeploymentParameters"`
+	Name                      *string         `json:"name"`
+	Class                     *string         `json:"class"`
+	Description               *string         `json:"description"`
+	Settings                  json.RawMessage `json:"settings"`
+	Revision                  *int            `json:"revision"`
+}
+
+type environmentMember struct {
+	ID       string `json:"id"`
+	Username string `json:"username"`
+	Name     string `json:"name"`
+	Role     string `json:"role,omitempty"`
+	Status   string `json:"status"`
+}
+
+// Keep historical deployment targets attached to their existing scopes. The
+// fallback gives a stable choice to environments that predate an explicit target.
+const environmentColumns = `p.id,p.name,p.environment_class,
+ COALESCE(p.environment_default_target,(SELECT e.slug FROM project_environments e WHERE e.project_id=p.id
+ ORDER BY CASE e.slug WHEN 'staging' THEN 0 WHEN 'development' THEN 1 WHEN 'production' THEN 3 ELSE 2 END,e.slug LIMIT 1),'')`
+
+const accessibleEnvironments = `SELECT ` + environmentColumns + `,m.role
+ FROM memberships m JOIN projects p ON p.id=m.project_id
+ JOIN users u ON u.id=m.user_id
+ LEFT JOIN sessions current_session ON current_session.token_hash=$2
+ AND current_session.user_id=m.user_id AND current_session.expires_at>clock_timestamp()
+ WHERE m.user_id=$1 AND ` + activeLocalAccount + `
+ ORDER BY (p.id=current_session.environment_id) DESC NULLS LAST, (p.id=$3) DESC, p.name,p.id`
+
+const systemEnvironmentColumns = environmentColumns + `,COALESCE(m.role,''),p.environment_description,p.environment_settings,p.environment_revision,p.local_deployment_parameters`
+
+const grantableLocalAccount = `(` + activeLocalAccount + ` OR
+ (u.account_status='pending' AND u.id<>'demo-user' AND u.password_hash IN ('pending-activation','pending-reset')))`
+
+// Older native clients named their environment scope "projects". Bind both
+// spellings directly to the same handler and its environment authorization.
+func registerEnvironmentAlias(mux *http.ServeMux, method, suffix string, handler http.HandlerFunc) {
+	mux.HandleFunc(method+" /liveops/api/v1/environments/{project}"+suffix, handler)
+	mux.HandleFunc(method+" /liveops/api/v1/projects/{project}"+suffix, handler)
+}
+
+func (s *Server) registerSystemEnvironments(mux *http.ServeMux) {
+	const system = "/liveops/api/v1/system/environments"
+	s.registerRegistrySettings(mux)
+	s.registerDeliveryFiles(mux)
+	s.registerSystemIntegrations(mux)
+	mux.HandleFunc("GET /liveops/api/v1/environments", s.listEnvironments)
+	mux.HandleFunc("POST /liveops/api/v1/session/environment", s.selectEnvironment)
+	mux.HandleFunc("GET "+system, s.readSystemEnvironments)
+	mux.HandleFunc("POST "+system, s.createSystemEnvironment)
+	mux.HandleFunc("GET "+system+"/{env}", s.readSystemEnvironments)
+	mux.HandleFunc("PATCH "+system+"/{env}", s.updateSystemEnvironment)
+	mux.HandleFunc("GET "+system+"/{env}/members", s.readSystemEnvironmentMembers)
+	mux.HandleFunc("GET "+system+"/{env}/members/lookup", s.lookupSystemEnvironmentMember)
+	mux.HandleFunc("PUT "+system+"/{env}/members/{user}", s.writeSystemEnvironmentMember)
+	mux.HandleFunc("DELETE "+system+"/{env}/members/{user}", s.writeSystemEnvironmentMember)
+}
+
+func environmentSessionKey(r *http.Request) string {
+	if c, err := r.Cookie(sessionCookieName); err == nil {
+		return tokenDigest(c.Value)
+	}
+	return ""
+}
+
+func (s *Server) publishedDeliveryAvailable(id string) bool {
+	return id != "" && (id == s.legacyProject() || s.options.EnvironmentDSN != "")
+}
+
+func (s *Server) scanEnvironment(row interface{ Scan(...any) error }) (environmentView, error) {
+	var v environmentView
+	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.DefaultTarget, &v.Role)
+	v.LegacyDelivery = s.publishedDeliveryAvailable(v.ID)
+	v.AppID = v.ID
+	if v.ID == s.legacyProject() {
+		v.AppID = s.legacyAppID()
+	}
+	return v, err
+}
+
+func (s *Server) scanSystemEnvironment(row interface{ Scan(...any) error }) (systemEnvironmentView, error) {
+	var v systemEnvironmentView
+	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.DefaultTarget, &v.Role, &v.Description, &v.Settings, &v.Revision, &v.LocalDeploymentParameters)
+	v.LegacyDelivery = s.publishedDeliveryAvailable(v.ID)
+	v.AppID = v.ID
+	if v.ID == s.legacyProject() {
+		v.AppID = s.legacyAppID()
+	}
+	return v, err
+}
+
+// activeEnvironment takes an already authenticated actor ID. Missing preference
+// and revoked membership both fall back to the caller's first authorized scope.
+func (s *Server) activeEnvironment(r *http.Request, actorID string) (environmentView, error) {
+	row := s.DB.QueryRowContext(r.Context(), accessibleEnvironments+` LIMIT 1`, actorID, environmentSessionKey(r), s.legacyProject())
+	v, err := s.scanEnvironment(row)
+	v.Selected = err == nil
+	return v, err
+}
+
+func (s *Server) listEnvironments(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.actor(w, r)
+	if !ok {
+		return
+	}
+	rows, err := s.DB.QueryContext(r.Context(), accessibleEnvironments, actor.ID, environmentSessionKey(r), s.legacyProject())
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	defer rows.Close()
+	out := []environmentView{}
+	for rows.Next() {
+		v, err := s.scanEnvironment(rows)
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		v.Selected = len(out) == 0
+		out = append(out, v)
+	}
+	if err = rows.Err(); err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) selectEnvironment(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.actor(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		EnvironmentID string `json:"environmentId"`
+	}
+	if !decodeLimit(w, r, &in, 4<<10) {
+		return
+	}
+	if !validReleaseText(in.EnvironmentID, 128) {
+		fail(w, 422, "请选择环境")
+		return
+	}
+	ctx := r.Context()
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if _, _, err = lockLocalSession(r, tx, actor.ID, false); err != nil {
+		changeHTTP(w, err)
+		return
+	}
+	row := tx.QueryRowContext(ctx, `SELECT `+environmentColumns+`,m.role FROM memberships m
+ JOIN projects p ON p.id=m.project_id WHERE m.project_id=$1 AND m.user_id=$2 FOR SHARE OF m`, in.EnvironmentID, actor.ID)
+	v, err := s.scanEnvironment(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 404, "环境不存在或尚未授权")
+		return
+	}
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	var selected string
+	err = tx.QueryRowContext(ctx, `UPDATE sessions SET environment_id=$1
+ WHERE token_hash=$2 AND user_id=$3 AND expires_at>clock_timestamp() RETURNING environment_id`,
+		v.ID, environmentSessionKey(r), actor.ID).Scan(&selected)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 401, "会话已结束，请重新登录")
+		return
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	v.Selected = true
+	writeJSON(w, 200, v)
+}
+
+func (s *Server) readSystemEnvironments(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.actor(w, r)
+	if !ok {
+		return
+	}
+	current, err := s.activeEnvironment(r, actor.ID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		internalError(w, err)
+		return
+	}
+	id := r.PathValue("env")
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+systemEnvironmentColumns+` FROM projects p
+ LEFT JOIN memberships m ON m.project_id=p.id AND m.user_id=$1
+ WHERE ($2 OR m.role='admin') AND ($3='' OR p.id=$3) ORDER BY p.name,p.id`, actor.ID, actor.IsAdmin, id)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	defer rows.Close()
+	out := []systemEnvironmentView{}
+	for rows.Next() {
+		v, err := s.scanSystemEnvironment(rows)
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		v.Selected = v.ID == current.ID
+		out = append(out, v)
+	}
+	if err = rows.Err(); err != nil {
+		internalError(w, err)
+		return
+	}
+	if id != "" {
+		if len(out) == 0 {
+			fail(w, 404, "环境不存在或尚未授权")
+			return
+		}
+		writeJSON(w, 200, out[0])
+		return
+	}
+	if !actor.IsAdmin && len(out) == 0 {
+		fail(w, 403, "需要环境管理员权限")
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func environmentTarget(class string) string {
+	switch class {
+	case "development", "staging", "production":
+		return class
+	case "custom":
+		return "default"
+	default:
+		return ""
+	}
+}
+
+func (in systemEnvironmentInput) apply(v *systemEnvironmentView) error {
+	if in.LocalDeploymentParameters != nil {
+		v.LocalDeploymentParameters = *in.LocalDeploymentParameters
+	}
+	if in.Name != nil {
+		v.Name = strings.TrimSpace(*in.Name)
+	}
+	if in.Class != nil {
+		v.Class = *in.Class
+	}
+	if in.Description != nil {
+		v.Description = strings.TrimSpace(*in.Description)
+	}
+	if len(in.Settings) > 0 {
+		v.Settings = bytes.TrimSpace(in.Settings)
+	}
+	if !validLabel(v.Name) || strings.ContainsRune(v.Name, 0) {
+		return &releaseError{422, "请填写有效的环境名称"}
+	}
+	if environmentTarget(v.Class) == "" {
+		return &releaseError{422, "环境类型无效"}
+	}
+	if len(v.Description) > 1500 || strings.ContainsRune(v.Description, 0) {
+		return &releaseError{422, "环境说明无效或过长"}
+	}
+	if len(v.Settings) == 0 || len(v.Settings) > 16<<10 || v.Settings[0] != '{' {
+		return &releaseError{422, "环境设置必须为 16 KiB 以内的 JSON 对象"}
+	}
+	return nil
+}
+
+func environmentWriteError(w http.ResponseWriter, err error) {
+	var dbErr *pq.Error
+	if errors.As(err, &dbErr) {
+		switch {
+		case dbErr.Code == "23505" && dbErr.Constraint == "projects_name_key":
+			fail(w, 409, "环境名称已存在")
+			return
+		case dbErr.Code == "22P05" || dbErr.Code == "22003":
+			fail(w, 422, "环境设置包含无法保存的字符或数值")
+			return
+		}
+	}
+	changeHTTP(w, err)
+}
+
+func (s *Server) createSystemEnvironment(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.accountAdmin(w, r)
+	if !ok {
+		return
+	}
+	var in systemEnvironmentInput
+	if !decodeLimit(w, r, &in, 20<<10) {
+		return
+	}
+	v := systemEnvironmentView{environmentView: environmentView{ID: uid(), Class: "custom", Role: "admin"}, Settings: json.RawMessage(`{}`), Revision: 1}
+	if err := in.apply(&v); err != nil {
+		changeHTTP(w, err)
+		return
+	}
+	v.DefaultTarget = environmentTarget(v.Class)
+	v.LegacyDelivery = s.publishedDeliveryAvailable(v.ID)
+	v.AppID = v.ID
+	if v.ID == s.legacyProject() {
+		v.AppID = s.legacyAppID()
+	}
+	ctx := r.Context()
+	tx, err := s.accountTransaction(r, actor)
+	if err != nil {
+		changeHTTP(w, err)
+		return
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, `INSERT INTO projects(id,name,environment_class,environment_description,environment_settings,environment_default_target,local_deployment_parameters)
+ VALUES($1,$2,$3,$4,$5,$6,$7)`, v.ID, v.Name, v.Class, v.Description, string(v.Settings), v.DefaultTarget, v.LocalDeploymentParameters)
+	if err == nil {
+		_, err = tx.ExecContext(ctx, `INSERT INTO memberships(project_id,user_id,role) VALUES($1,$2,'admin')`, v.ID, actor.ID)
+	}
+	if err == nil {
+		err = audit(ctx, tx, v.ID, actor.ID, "environment.create", v.Name)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		environmentWriteError(w, err)
+		return
+	}
+	writeJSON(w, 201, v)
+}
+
+func (s *Server) updateSystemEnvironment(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.accountAdmin(w, r)
+	if !ok {
+		return
+	}
+	var in systemEnvironmentInput
+	if !decodeLimit(w, r, &in, 20<<10) {
+		return
+	}
+	if in.Name == nil && in.Class == nil && in.Description == nil && len(in.Settings) == 0 && in.LocalDeploymentParameters == nil {
+		fail(w, 422, "缺少环境变更字段")
+		return
+	}
+	ctx, id := r.Context(), r.PathValue("env")
+	tx, err := s.accountTransaction(r, actor)
+	if err != nil {
+		changeHTTP(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if err = lockReleaseProject(ctx, tx, id); err != nil {
+		internalError(w, err)
+		return
+	}
+	row := tx.QueryRowContext(ctx, `SELECT `+systemEnvironmentColumns+` FROM projects p
+ LEFT JOIN memberships m ON m.project_id=p.id AND m.user_id=$1 WHERE p.id=$2 FOR NO KEY UPDATE OF p`, actor.ID, id)
+	v, err := s.scanSystemEnvironment(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 404, "环境不存在")
+		return
+	}
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	if in.Revision != nil && *in.Revision != v.Revision {
+		fail(w, 409, "环境已更新，请刷新后重试")
+		return
+	}
+	previousClass := v.Class
+	if err = in.apply(&v); err != nil {
+		changeHTTP(w, err)
+		return
+	}
+	err = tx.QueryRowContext(ctx, `UPDATE projects SET name=$2,environment_class=$3,environment_description=$4,
+ environment_settings=$5,local_deployment_parameters=$6,environment_revision=environment_revision+1 WHERE id=$1 RETURNING environment_revision`,
+		id, v.Name, v.Class, v.Description, string(v.Settings), v.LocalDeploymentParameters).Scan(&v.Revision)
+	if err == nil && v.Class == "production" && previousClass != v.Class {
+		_, err = tx.ExecContext(ctx, `UPDATE project_environments SET protected=true,revision=revision+1
+ WHERE project_id=$1 AND slug=$2 AND NOT protected`, id, v.DefaultTarget)
+	}
+	if err == nil {
+		err = audit(ctx, tx, id, actor.ID, "environment.update", v.Name)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		environmentWriteError(w, err)
+		return
+	}
+	writeJSON(w, 200, v)
+}
+
+const environmentAdministration = `SELECT EXISTS(SELECT 1 FROM projects p
+ LEFT JOIN memberships m ON m.project_id=p.id AND m.user_id=$2 WHERE p.id=$1 AND ($3 OR m.role='admin'))`
+
+func (s *Server) readEnvironmentAdministrator(w http.ResponseWriter, r *http.Request) bool {
+	actor, ok := s.actor(w, r)
+	if !ok {
+		return false
+	}
+	var allowed bool
+	err := s.DB.QueryRowContext(r.Context(), environmentAdministration, r.PathValue("env"), actor.ID, actor.IsAdmin).Scan(&allowed)
+	if err != nil {
+		internalError(w, err)
+		return false
+	}
+	if !allowed {
+		fail(w, 404, "环境不存在或尚未授权管理")
+	}
+	return allowed
+}
+
+func (s *Server) readSystemEnvironmentMembers(w http.ResponseWriter, r *http.Request) {
+	if !s.readEnvironmentAdministrator(w, r) {
+		return
+	}
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,m.role,u.account_status
+ FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.project_id=$1 ORDER BY u.username`, r.PathValue("env"))
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	defer rows.Close()
+	out := []environmentMember{}
+	for rows.Next() {
+		var member environmentMember
+		if err = rows.Scan(&member.ID, &member.Username, &member.Name, &member.Role, &member.Status); err != nil {
+			internalError(w, err)
+			return
+		}
+		out = append(out, member)
+	}
+	if err = rows.Err(); err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) lookupSystemEnvironmentMember(w http.ResponseWriter, r *http.Request) {
+	if !s.readEnvironmentAdministrator(w, r) {
+		return
+	}
+	username := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("username")))
+	if !usernamePattern.MatchString(username) {
+		fail(w, 422, "请输入完整登录名")
+		return
+	}
+	var member environmentMember
+	err := s.DB.QueryRowContext(r.Context(), `SELECT u.id,u.username,u.name,u.account_status
+ FROM users u WHERE u.username=$1 AND `+grantableLocalAccount, username).
+		Scan(&member.ID, &member.Username, &member.Name, &member.Status)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 404, "没有可授权的本地账号")
+		return
+	}
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, 200, member)
+}
+
+func (s *Server) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.actor(w, r)
+	if !ok {
+		return
+	}
+	var in struct{ Role string }
+	remove := r.Method == http.MethodDelete
+	if !remove {
+		if !decodeLimit(w, r, &in, 4<<10) {
+			return
+		}
+		if ranks[in.Role] == 0 {
+			fail(w, 422, "环境角色无效")
+			return
+		}
+	}
+	environment, target := r.PathValue("env"), r.PathValue("user")
+	ctx := r.Context()
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+
+	// Account lifecycle and other grants must not change the pool of usable
+	// administrators between the check and the write.
+	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(785821901650)"); err != nil {
+		internalError(w, err)
+		return
+	}
+	_, platformAdmin, err := lockLocalSession(r, tx, actor.ID, false)
+	if err != nil {
+		changeHTTP(w, err)
+		return
+	}
+	if err = lockReleaseProject(ctx, tx, environment); err != nil {
+		internalError(w, err)
+		return
+	}
+	var allowed bool
+	err = tx.QueryRowContext(ctx, environmentAdministration, environment, actor.ID, platformAdmin).Scan(&allowed)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	if !allowed {
+		fail(w, 404, "环境不存在或尚未授权管理")
+		return
+	}
+	if target == actor.ID {
+		fail(w, 409, "自己的环境权限需要由其他授权管理员调整")
+		return
+	}
+	var member environmentMember
+	var grantable bool
+	err = tx.QueryRowContext(ctx, `SELECT u.id,u.username,u.name,COALESCE(m.role,''),u.account_status,`+grantableLocalAccount+`
+ FROM users u LEFT JOIN memberships m ON m.user_id=u.id AND m.project_id=$1
+ WHERE u.id=$2 AND u.id<>'demo-user' FOR SHARE OF u`, environment, target).
+		Scan(&member.ID, &member.Username, &member.Name, &member.Role, &member.Status, &grantable)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 404, "本地账号不存在")
+		return
+	}
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	if remove && member.Role == "" {
+		fail(w, 404, "环境成员不存在")
+		return
+	}
+	if !remove && !grantable {
+		fail(w, 409, "此账号当前不可授权")
+		return
+	}
+	if member.Role == "admin" && in.Role != "admin" {
+		var another bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id
+ WHERE m.project_id=$1 AND m.role='admin' AND u.id<>$2 AND `+activeLocalAccount+`)`, environment, target).Scan(&another)
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		if !another {
+			fail(w, 409, "环境需保留一名已启用的本地管理员")
+			return
+		}
+	}
+	if remove {
+		_, err = tx.ExecContext(ctx, `DELETE FROM memberships WHERE project_id=$1 AND user_id=$2`, environment, target)
+		if err == nil {
+			err = audit(ctx, tx, environment, actor.ID, "environment.member.remove", member.Username)
+		}
+	} else if member.Role != in.Role {
+		_, err = tx.ExecContext(ctx, `INSERT INTO memberships(project_id,user_id,role) VALUES($1,$2,$3)
+ ON CONFLICT(project_id,user_id) DO UPDATE SET role=EXCLUDED.role`, environment, target, in.Role)
+		if err == nil {
+			err = audit(ctx, tx, environment, actor.ID, "environment.member.set", member.Username+" / "+in.Role)
+		}
+		member.Role = in.Role
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	if remove {
+		writeJSON(w, 200, map[string]bool{"ok": true})
+		return
+	}
+	writeJSON(w, 200, member)
+}

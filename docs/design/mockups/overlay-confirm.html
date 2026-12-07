@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>删除环境 · 运维平台</title><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="kit.css"></head>
+<body data-nav="admin/environments" data-crumb="系统管理 / 环境管理" data-env="production" data-env-name="华东生产">
+<script src="admin-bg.js"></script>
+<div class="mask"></div>
+<div class="modal" role="alertdialog" aria-label="删除环境">
+  <div class="modal-head"><i data-i="warn" style="color:var(--hi-color-error);width:20px;height:20px"></i>删除环境“研发联调”<button class="btn icon close" aria-label="关闭"><i data-i="close"></i></button></div>
+  <div class="modal-body">
+    <p>环境内的 <b>31 名成员授权</b>、<b>46 个工程</b>和全部配置将一并删除，<b>无法恢复</b>。已执行的部署不受影响。</p>
+    <div class="field" style="margin-top:16px"><label>输入环境名称 <b>研发联调</b> 以确认</label><div class="input is-focus"><input value="研发联"></div></div>
+  </div>
+  <div class="modal-foot"><button class="btn">取消</button><button class="btn danger is-disabled">删除环境</button></div>
+</div>
+<script src="kit.js"></script>
+</body></html>

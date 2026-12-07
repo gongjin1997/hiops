@@ -1,0 +1,488 @@
+package platform
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log"
+	"mime"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type releaseAgentIdentity struct{ ID, Project, Environment string }
+
+type releaseWork struct {
+	PackageFormat string `json:"packageFormat,omitempty"`
+	ReleaseID     string `json:"releaseId"`
+	TaskID        string `json:"taskId"`
+	Attempt       int    `json:"attempt"`
+	LeaseToken    string `json:"leaseToken"`
+	LeaseSeconds  int    `json:"leaseSeconds"`
+	Application   string `json:"application"`
+	Environment   string `json:"environment"`
+	ArtifactID    string `json:"artifactId"`
+	Filename      string `json:"filename"`
+	SHA256        string `json:"sha256"`
+	Size          int64  `json:"size"`
+	Config        string `json:"config"`
+	ConfigSHA256  string `json:"configSha256"`
+	InstallKey    string `json:"installKey"`
+	Cancel        bool   `json:"cancelRequested"`
+	Reconcile     bool   `json:"reconcileOnly"`
+}
+
+type releaseTaskReport struct {
+	LeaseToken string `json:"leaseToken"`
+	Status     string `json:"status"`
+	Progress   int    `json:"progress"`
+	Message    string `json:"message"`
+}
+
+type releaseAgentView struct {
+	Accepted        bool `json:"accepted"`
+	CancelRequested bool `json:"cancelRequested"`
+	LeaseSeconds    int  `json:"leaseSeconds"`
+}
+
+const releaseLeaseSeconds = 75
+
+func agentHeader(r *http.Request) (string, string) {
+	id := r.Header.Get("X-Node-ID")
+	auth := strings.Fields(r.Header.Get("Authorization"))
+	if !validReleaseText(id, 128) || len(auth) != 2 || !strings.EqualFold(auth[0], "Bearer") || len(auth[1]) > 1024 {
+		return "", ""
+	}
+	return id, releaseHash([]byte(auth[1]))
+}
+
+func (s *Server) releaseAgentTransaction(ctx context.Context, r *http.Request) (*sql.Tx, releaseAgentIdentity, error) {
+	id, hash := agentHeader(r)
+	denied := &releaseError{http.StatusUnauthorized, "节点身份无效"}
+	var a releaseAgentIdentity
+	if id == "" {
+		return nil, a, denied
+	}
+	a.ID = id
+	var expected string
+	err := s.DB.QueryRowContext(ctx, `SELECT project_id,token_hash FROM nodes WHERE id=$1 AND disabled_at IS NULL`, id).Scan(&a.Project, &expected)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && subtle.ConstantTimeCompare([]byte(expected), []byte(hash)) != 1 {
+		return nil, a, denied
+	}
+	if err != nil {
+		return nil, a, err
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, a, err
+	}
+	if err := lockReleaseProject(ctx, tx, a.Project); err != nil {
+		tx.Rollback()
+		return nil, a, err
+	}
+	err = tx.QueryRowContext(ctx, `SELECT environment,token_hash FROM nodes WHERE id=$1 AND project_id=$2 AND disabled_at IS NULL FOR NO KEY UPDATE`, id, a.Project).Scan(&a.Environment, &expected)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && subtle.ConstantTimeCompare([]byte(expected), []byte(hash)) != 1 {
+		tx.Rollback()
+		return nil, a, denied
+	}
+	if err != nil {
+		tx.Rollback()
+		return nil, a, err
+	}
+	return tx, a, nil
+}
+
+func touchReleaseAgent(ctx context.Context, tx *sql.Tx, a releaseAgentIdentity) error {
+	_, err := tx.ExecContext(ctx, `UPDATE nodes SET last_seen=clock_timestamp() WHERE id=$1 AND project_id=$2`, a.ID, a.Project)
+	return err
+}
+
+func randomReleaseLease() (string, error) {
+	value := make([]byte, 32)
+	if _, err := rand.Read(value); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(value), nil
+}
+
+func (s *Server) claimReleaseTask(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	tx, agent, err := s.releaseAgentTransaction(ctx, r)
+	if err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if err := touchReleaseAgent(ctx, tx, agent); err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	work, err := takeReleaseTask(ctx, tx, agent, r.Header.Get("X-LiveOps-Software-Install") == "1")
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, struct {
+		Work       *releaseWork `json:"work"`
+		Operations bool         `json:"operations,omitempty"`
+	}{work, work == nil})
+}
+
+func takeReleaseTask(ctx context.Context, tx *sql.Tx, agent releaseAgentIdentity, softwareInstall bool) (*releaseWork, error) {
+	if err := recoverReleaseTasks(ctx, tx, agent.Project, agent.ID); err != nil {
+		return nil, err
+	}
+	inFlight, err := nodeLifecycleInFlight(ctx, tx, agent.ID)
+	if err != nil || inFlight {
+		return nil, err
+	}
+	updating, err := nodeProvisionInFlight(ctx, tx, agent.ID)
+	if err != nil || updating {
+		return nil, err
+	}
+	var work releaseWork
+	var status, installedTask, expectedTask, previous string
+	var available, uncertain bool
+	err = tx.QueryRowContext(ctx, `
+SELECT r.id,t.id,t.attempt,r.application,r.environment,r.artifact_id,r.artifact_filename,r.artifact_sha256,r.artifact_size,r.config_content,r.config_sha256,
+r.cancel_requested,t.status,t.available_at<=clock_timestamp(),t.result_uncertain,
+COALESCE(i.task_id,''),COALESCE(t.expected_task_id,''),COALESCE(i.release_id,''),
+t.result_uncertain AND (r.cancel_requested OR t.expires_at<=clock_timestamp() OR t.attempt >= $4),r.package_format
+FROM relay_release_tasks t JOIN relay_releases r ON r.id=t.release_id
+LEFT JOIN relay_release_installations i ON i.node_id=t.node_id AND i.application=r.application AND i.environment=r.environment
+WHERE t.node_id=$1 AND r.project_id=$2 AND r.environment=$3 AND t.status IN ('queued','running')
+ORDER BY t.queue_seq LIMIT 1`, agent.ID, agent.Project, agent.Environment, maxReleaseAttempts).
+		Scan(&work.ReleaseID, &work.TaskID, &work.Attempt, &work.Application, &work.Environment, &work.ArtifactID, &work.Filename, &work.SHA256, &work.Size,
+			&work.Config, &work.ConfigSHA256, &work.Cancel, &status, &available, &uncertain, &installedTask, &expectedTask, &previous, &work.Reconcile, &work.PackageFormat)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (status != "queued" || !available || work.PackageFormat != "" && !softwareInstall) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !uncertain && (work.Cancel || expectedTask != "" && expectedTask != installedTask) {
+		status, message := "cancelled", "尚未安装，已取消"
+		if !work.Cancel {
+			status, message = "failed", "当前安装已改变，回滚已停止"
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE relay_release_tasks SET status=$2,message=$3,updated_at=clock_timestamp() WHERE id=$1`, work.TaskID, status, message); err != nil {
+			return nil, err
+		}
+		if err := addReleaseEvent(ctx, tx, work.ReleaseID, work.TaskID, agent.ID, "task."+status, status, 0, message); err != nil {
+			return nil, err
+		}
+		return nil, refreshRelease(ctx, tx, work.ReleaseID)
+	}
+	lease, err := randomReleaseLease()
+	if err != nil {
+		return nil, err
+	}
+	work.LeaseToken, work.LeaseSeconds, work.InstallKey = lease, releaseLeaseSeconds, work.TaskID
+	work.Attempt++
+	_, err = tx.ExecContext(ctx, `
+UPDATE relay_release_tasks SET status='running',attempt=$2,progress=0,message='节点已领取',
+lease_hash=$3,lease_until=clock_timestamp()+interval '75 seconds',attempt_deadline=clock_timestamp()+CASE WHEN $5 THEN interval '30 minutes' ELSE interval '8 minutes' END,
+previous_release_id=CASE WHEN attempt=0 THEN NULLIF($4,'') ELSE previous_release_id END,updated_at=clock_timestamp()
+WHERE id=$1`, work.TaskID, work.Attempt, releaseHash([]byte(lease)), previous, work.PackageFormat != "")
+	if err != nil {
+		return nil, err
+	}
+	if err := addReleaseEvent(ctx, tx, work.ReleaseID, work.TaskID, agent.ID, "task.claimed", "running", 0, "节点已领取任务"); err != nil {
+		return nil, err
+	}
+	return &work, refreshRelease(ctx, tx, work.ReleaseID)
+}
+
+func (s *Server) downloadReleaseArtifact(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	task := r.PathValue("task")
+	lease := r.Header.Get("X-Lease-Token")
+	if len(lease) != 64 {
+		respondReleaseError(w, releaseConflict("租约无效"))
+		return
+	}
+	tx, agent, err := s.releaseAgentTransaction(ctx, r)
+	if err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	var release, artifact, expected string
+	var size int64
+	err = tx.QueryRowContext(ctx, `
+SELECT r.id,r.artifact_id,r.artifact_sha256,r.artifact_size FROM relay_release_tasks t JOIN relay_releases r ON r.id=t.release_id
+WHERE t.id=$1 AND t.node_id=$2 AND r.project_id=$3 AND r.environment=$4 AND t.status='running'
+AND t.lease_hash=$5 AND t.lease_until>clock_timestamp() AND NOT r.cancel_requested`,
+		task, agent.ID, agent.Project, agent.Environment, releaseHash([]byte(lease))).Scan(&release, &artifact, &expected, &size)
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		respondReleaseError(w, releaseConflictIfMissing(err, "任务不可领取或租约已失效"))
+		return
+	}
+	var body []byte
+	err = s.DB.QueryRowContext(ctx, `SELECT body FROM artifacts WHERE id=$1 AND project_id=$2 AND octet_length(body)=$3`, artifact, agent.Project, size).Scan(&body)
+	if err != nil || releaseHash(body) != expected {
+		fail(w, http.StatusConflict, "制品内容与发布快照不一致")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "payload"}))
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+}
+
+func (s *Server) reportReleaseTask(w http.ResponseWriter, r *http.Request) {
+	var report releaseTaskReport
+	if !decode(w, r, &report) {
+		return
+	}
+	report.Message = conciseReleaseMessage(report.Message)
+	if len(report.LeaseToken) != 64 || !validReleaseText(report.Message, 400) || report.Progress < 0 || report.Progress > 100 ||
+		(report.Status != "running" && report.Status != "succeeded" && report.Status != "failed" && report.Status != "cancelled") {
+		fail(w, http.StatusBadRequest, "回报格式无效")
+		return
+	}
+	if _, err := hex.DecodeString(report.LeaseToken); err != nil {
+		fail(w, http.StatusBadRequest, "租约格式无效")
+		return
+	}
+	if report.Status == "succeeded" {
+		report.Progress = 100
+	}
+	ctx := r.Context()
+	tx, agent, err := s.releaseAgentTransaction(ctx, r)
+	if err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	answer, err := updateReleaseReport(ctx, tx, agent, r.PathValue("task"), report)
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, answer)
+}
+
+func updateReleaseReport(ctx context.Context, tx *sql.Tx, agent releaseAgentIdentity, task string, report releaseTaskReport) (releaseAgentView, error) {
+	var result releaseAgentView
+	var release, current, application, currentMessage string
+	var attempt, progress int
+	var queue int64
+	var active, uncertain bool
+	err := tx.QueryRowContext(ctx, `
+SELECT r.id,r.application,t.status,t.attempt,t.progress,t.message,t.queue_seq,
+COALESCE(t.lease_until>clock_timestamp(),false),r.cancel_requested,t.result_uncertain
+FROM relay_release_tasks t JOIN relay_releases r ON r.id=t.release_id
+WHERE t.id=$1 AND t.node_id=$2 AND r.project_id=$3 AND r.environment=$4 AND t.lease_hash=$5`,
+		task, agent.ID, agent.Project, agent.Environment, releaseHash([]byte(report.LeaseToken))).
+		Scan(&release, &application, &current, &attempt, &progress, &currentMessage, &queue, &active, &result.CancelRequested, &uncertain)
+	if err != nil {
+		return result, releaseConflictIfMissing(err, "任务不可用或租约已失效")
+	}
+	payload, err := json.Marshal(report)
+	if err != nil {
+		return result, err
+	}
+	fingerprint := releaseHash(payload)
+	var duplicate bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_release_receipts WHERE task_id=$1 AND attempt=$2 AND receipt_hash=$3)`, task, attempt, fingerprint).Scan(&duplicate); err != nil {
+		return result, err
+	}
+	if current != "running" {
+		if duplicate && report.Status != "running" {
+			result.Accepted = true
+			return result, nil
+		}
+		return result, releaseConflict("任务已结束")
+	}
+	if !active {
+		return result, releaseConflict("租约已过期")
+	}
+	if report.Progress < progress {
+		report.Progress = progress
+	}
+	if err := touchReleaseAgent(ctx, tx, agent); err != nil {
+		return result, err
+	}
+	next := report.Status
+	if next == "running" {
+		if result.CancelRequested {
+			report.Progress = progress
+		}
+		// An accepted activation check marks the outcome unknown until a terminal receipt.
+		uncertain = uncertain || !result.CancelRequested && report.Progress >= 90
+		err = tx.QueryRowContext(ctx, `UPDATE relay_release_tasks SET progress=$2,message=$3,result_uncertain=$4,
+lease_until=LEAST(attempt_deadline,clock_timestamp()+interval '75 seconds'),updated_at=clock_timestamp() WHERE id=$1
+RETURNING GREATEST(0,FLOOR(EXTRACT(EPOCH FROM lease_until-clock_timestamp())))::integer`, task, report.Progress, report.Message, uncertain).Scan(&result.LeaseSeconds)
+	} else {
+		_, err = tx.ExecContext(ctx, `UPDATE relay_release_tasks SET status=$2,progress=$3,message=$4,lease_until=NULL,
+result_uncertain=false,updated_at=clock_timestamp() WHERE id=$1`, task, next, report.Progress, report.Message)
+		if err == nil && next == "succeeded" {
+			_, err = tx.ExecContext(ctx, `
+INSERT INTO relay_release_installations(node_id,application,environment,release_id,task_id,queue_seq) VALUES($1,$2,$3,$4,$5,$6)
+ON CONFLICT (node_id,application,environment) DO UPDATE SET release_id=EXCLUDED.release_id,task_id=EXCLUDED.task_id,queue_seq=EXCLUDED.queue_seq
+WHERE relay_release_installations.queue_seq <= EXCLUDED.queue_seq`, agent.ID, application, agent.Environment, release, task, queue)
+		}
+	}
+	if err != nil {
+		return result, err
+	}
+	if next != "running" {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO relay_release_receipts(task_id,attempt,receipt_hash) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, task, attempt, fingerprint); err != nil {
+			return result, err
+		}
+	}
+	if next != "running" || report.Progress > progress || report.Message != currentMessage && progress == 0 {
+		if err := addReleaseEvent(ctx, tx, release, task, agent.ID, "task."+next, next, report.Progress, report.Message); err != nil {
+			return result, err
+		}
+	}
+	result.Accepted = true
+	return result, refreshRelease(ctx, tx, release)
+}
+
+func recoverReleaseTasks(ctx context.Context, tx *sql.Tx, project, node string) error {
+	rows, err := tx.QueryContext(ctx, `
+SELECT t.id,t.release_id,t.node_id,t.status,t.attempt,t.progress,r.cancel_requested,t.result_uncertain,
+	t.expires_at<=clock_timestamp(),n.environment<>r.environment
+FROM relay_release_tasks t JOIN relay_releases r ON r.id=t.release_id JOIN nodes n ON n.id=t.node_id
+WHERE r.project_id=$1 AND ($2='' OR t.node_id=$2) AND
+	((t.status='running' AND t.lease_until<=clock_timestamp()) OR
+	 (t.status='queued' AND ((NOT t.result_uncertain AND t.expires_at<=clock_timestamp()) OR n.environment<>r.environment)))
+ORDER BY t.queue_seq LIMIT 200`, project, node)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type expiredTask struct {
+		id, release, node, previous       string
+		attempt, progress                 int
+		cancel, uncertain, expired, moved bool
+	}
+	var expired []expiredTask
+	for rows.Next() {
+		var t expiredTask
+		if err := rows.Scan(&t.id, &t.release, &t.node, &t.previous, &t.attempt, &t.progress, &t.cancel, &t.uncertain, &t.expired, &t.moved); err != nil {
+			return err
+		}
+		expired = append(expired, t)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	affected := map[string]bool{}
+	for _, t := range expired {
+		state, message := "queued", "节点租约过期，等待重新领取"
+		switch {
+		case t.uncertain && !t.moved:
+			message = "待节点核对已安装版本"
+		case t.cancel && !t.uncertain:
+			state, message = "cancelled", "取消意图已生效"
+		case t.expired || t.attempt >= maxReleaseAttempts || t.moved:
+			state, message = "failed", "节点等待或执行已超时"
+			if t.uncertain {
+				message = "节点回报超时，安装结果尚待核对"
+			} else if t.moved {
+				message = "节点环境已变更"
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE relay_release_tasks SET status=$2,message=$3,lease_hash=NULL,lease_until=NULL,attempt_deadline=NULL,
+available_at=clock_timestamp()+interval '3 seconds',updated_at=clock_timestamp() WHERE id=$1`, t.id, state, message); err != nil {
+			return err
+		}
+		if err := addReleaseEvent(ctx, tx, t.release, t.id, t.node, "task."+state, state, t.progress, message); err != nil {
+			return err
+		}
+		affected[t.release] = true
+	}
+	for release := range affected {
+		if err := refreshRelease(ctx, tx, release); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Server) RunWorker(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		if err := s.sweepReleases(ctx); err != nil && ctx.Err() == nil {
+			log.Print("release worker: ", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *Server) sweepReleases(ctx context.Context) error {
+	rows, err := s.DB.QueryContext(ctx, `
+SELECT DISTINCT r.project_id FROM relay_release_tasks t JOIN relay_releases r ON r.id=t.release_id JOIN nodes n ON n.id=t.node_id
+WHERE (t.status='running' AND t.lease_until<=clock_timestamp()) OR
+	(t.status='queued' AND ((NOT t.result_uncertain AND t.expires_at<=clock_timestamp()) OR n.environment<>r.environment))
+ORDER BY r.project_id LIMIT 100`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var projects []string
+	for rows.Next() {
+		var project string
+		if err := rows.Scan(&project); err != nil {
+			return err
+		}
+		projects = append(projects, project)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	var failures []error
+	for _, project := range projects {
+		if err := s.sweepReleaseProject(ctx, project); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (s *Server) sweepReleaseProject(ctx context.Context, project string) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := lockReleaseProject(ctx, tx, project); err != nil {
+		return err
+	}
+	if err := recoverReleaseTasks(ctx, tx, project, ""); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

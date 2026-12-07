@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+: "${LIVEOPS_TEST_DATABASE_URL:?需要隔离的 PostgreSQL 验收连接}"
+dependencies="${LIVEOPS_JAVA_BASELINE:-$root/../liveops-reconstruction}/workspace/classpath/ops-cmdb.txt"
+classpath="$(paste -sd: "$dependencies")"
+work="$(mktemp -d)"
+prepare() {
+  python3 - "$work" <<'PY'
+import shutil
+import sys
+shutil.rmtree(sys.argv[1])
+PY
+}
+trap prepare EXIT
+javac -encoding UTF-8 -cp "$classpath" -d "$work" "$root/internal/legacycmdb/testdata/CMDBWorkbookOracle.java"
+java -cp "$work:$classpath" CMDBWorkbookOracle create "$work/original.xls"
+cd "$root"
+LIVEOPS_CMDB_POI_IMPORT="$work/original.xls" LIVEOPS_CMDB_POI_EXPORT="$work/go.xls"   go test -count=1 ./internal/legacycmdb -run '^TestAssetCatalogPostgres$'
+java -cp "$work:$classpath" CMDBWorkbookOracle read "$work/go.xls"

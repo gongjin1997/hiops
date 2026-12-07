@@ -1,0 +1,347 @@
+package platform
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/http"
+
+	"liveops/internal/hostenroll"
+	"liveops/internal/nodeprovision"
+)
+
+const enrollmentRecordColumns = `id,node_id,node_name,node_address,node_environment,
+ CASE WHEN status IN ('issued','claimed') AND expires_at<=clock_timestamp() THEN 'expired' ELSE status END,expires_at`
+
+type storedNodeEnrollment struct {
+	hostenroll.Record
+	binding     enrollmentBinding
+	tokenHash   string
+	agentSHA256 string
+	credential  string
+	expired     bool
+}
+
+func scanEnrollmentRecord(row catalogScanner) (hostenroll.Record, error) {
+	var r hostenroll.Record
+	err := row.Scan(&r.ID, &r.NodeID, &r.Name, &r.Address, &r.Environment, &r.Status, &r.ExpiresAt)
+	return r, err
+}
+
+func (s *Server) listNodeEnrollments(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.project(w, r, "admin"); !ok {
+		return
+	}
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+enrollmentRecordColumns+` FROM relay_node_enrollments
+ WHERE project_id=$1 ORDER BY created_at DESC,id LIMIT 200`, r.PathValue("project"))
+	if err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	defer rows.Close()
+	records := make([]hostenroll.Record, 0)
+	for rows.Next() {
+		record, err := scanEnrollmentRecord(rows)
+		if err != nil {
+			respondReleaseError(w, err)
+			return
+		}
+		records = append(records, record)
+	}
+	if err = rows.Err(); err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, catalogItems[hostenroll.Record]{Items: records})
+}
+
+func (s *Server) getNodeEnrollment(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.project(w, r, "admin"); !ok {
+		return
+	}
+	record, err := scanEnrollmentRecord(s.DB.QueryRowContext(r.Context(), `SELECT `+enrollmentRecordColumns+`
+ FROM relay_node_enrollments WHERE project_id=$1 AND id=$2`, r.PathValue("project"), r.PathValue("id")))
+	if errors.Is(err, sql.ErrNoRows) {
+		err = &releaseError{404, "当前环境不存在该首次接入票据"}
+	}
+	if err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, record)
+}
+
+func (s *Server) revokeNodeEnrollment(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.project(w, r, "admin")
+	if !ok {
+		return
+	}
+	record, err := s.revokeEnrollment(r, actor.ID)
+	if err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, record)
+}
+
+func (s *Server) revokeEnrollment(r *http.Request, actor string) (hostenroll.Record, error) {
+	ctx, project, id := r.Context(), r.PathValue("project"), r.PathValue("id")
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return hostenroll.Record{}, err
+	}
+	defer tx.Rollback()
+	if _, _, err = lockLocalSession(r, tx, actor, false); err != nil {
+		return hostenroll.Record{}, err
+	}
+	if err = authorizeChange(ctx, tx, project, actor, "admin"); err != nil {
+		return hostenroll.Record{}, err
+	}
+	record, err := scanEnrollmentRecord(tx.QueryRowContext(ctx, `SELECT `+enrollmentRecordColumns+`
+ FROM relay_node_enrollments WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return record, &releaseError{404, "当前环境不存在该首次接入票据"}
+	}
+	if err != nil {
+		return record, err
+	}
+	switch record.Status {
+	case "online":
+		return record, &releaseError{409, "节点已接入，请在节点管理中停用或轮换其节点凭据"}
+	case "revoked", "expired":
+		return record, nil
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE relay_node_enrollments
+ SET status='revoked',credential_hash=NULL,revoked_at=clock_timestamp() WHERE id=$1`, id)
+	if err == nil {
+		err = audit(ctx, tx, project, actor, "node.enrollment.revoke", id)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	record.Status = "revoked"
+	return record, err
+}
+
+func (s *Server) claimNodeEnrollment(w http.ResponseWriter, r *http.Request) {
+	var in hostenroll.Claim
+	if !decodeLimit(w, r, &in, 4<<10) {
+		return
+	}
+	if !nodeprovision.ValidDigest(in.CredentialHash) || in.CredentialHash == tokenDigest("") {
+		fail(w, 422, "节点凭据摘要无效")
+		return
+	}
+	s.processNodeEnrollment(w, r, in.ID, in.Name, in.Address, in.AgentSHA256, in.CredentialHash, false)
+}
+
+func (s *Server) observeNodeEnrollment(w http.ResponseWriter, r *http.Request) {
+	var in hostenroll.Observe
+	if !decodeLimit(w, r, &in, 4<<10) {
+		return
+	}
+	s.processNodeEnrollment(w, r, in.ID, in.Name, in.Address, in.AgentSHA256, "", true)
+}
+
+func (s *Server) processNodeEnrollment(w http.ResponseWriter, r *http.Request, id, name, address, agentSHA, credential string, observe bool) {
+	if !validReleaseText(id, 128) || !enrollmentHostName.MatchString(name) || !nodeprovision.ValidDigest(agentSHA) {
+		fail(w, 422, "首次接入的编号、主机名或发行摘要无效")
+		return
+	}
+	if _, ok := enrollmentIP(address); !ok {
+		fail(w, 422, "本机 IP 地址无效")
+		return
+	}
+	record, err := s.completeEnrollment(r, id, name, address, agentSHA, credential, observe)
+	if err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, record)
+}
+
+func (s *Server) completeEnrollment(r *http.Request, id, name, address, agentSHA, credential string, observe bool) (hostenroll.Record, error) {
+	token, presentedNode := "", ""
+	if observe {
+		presentedNode, token = agentHeader(r)
+	} else {
+		token = enrollmentBearer(r)
+	}
+	denied := &releaseError{401, "首次接入凭据无效"}
+	if token == "" {
+		return hostenroll.Record{}, denied
+	}
+	ctx := r.Context()
+	var project, actor, nodeID, expected string
+	err := s.DB.QueryRowContext(ctx, `SELECT project_id,actor,node_id,
+ CASE WHEN $2 THEN coalesce(credential_hash,'') ELSE token_hash END
+ FROM relay_node_enrollments WHERE id=$1`, id, observe).Scan(&project, &actor, &nodeID, &expected)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (!enrollmentHashEqual(expected, token) || observe && presentedNode != nodeID) {
+		return hostenroll.Record{}, denied
+	}
+	if err != nil {
+		return hostenroll.Record{}, err
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return hostenroll.Record{}, err
+	}
+	defer tx.Rollback()
+	// User first, then environment, as with local administrative writes.
+	var accountVersion string
+	err = tx.QueryRowContext(ctx, `SELECT u.xmin::text FROM users u WHERE u.id=$1 AND `+activeLocalAccount+` FOR SHARE`, actor).Scan(&accountVersion)
+	if errors.Is(err, sql.ErrNoRows) {
+		return hostenroll.Record{}, &releaseError{403, "签发账号已停用"}
+	}
+	if err != nil {
+		return hostenroll.Record{}, err
+	}
+	if err = lockReleaseProject(ctx, tx, project); err != nil {
+		return hostenroll.Record{}, err
+	}
+	record, err := loadLockedEnrollment(ctx, tx, project, id)
+	if err != nil {
+		return hostenroll.Record{}, err
+	}
+	if observe {
+		expected = record.credential
+	} else {
+		expected = record.tokenHash
+	}
+	if record.Status == "revoked" || record.Status == "expired" || record.expired && !(observe && record.Status == "online") {
+		return hostenroll.Record{}, &releaseError{410, "首次接入票据已撤销或到期"}
+	}
+	if !enrollmentHashEqual(expected, token) || observe && presentedNode != record.NodeID {
+		return hostenroll.Record{}, denied
+	}
+	if !enrollmentHashEqual(record.agentSHA256, agentSHA) || (!observe && credential == record.tokenHash) ||
+		record.Name != name || !sameEnrollmentIP(record.Address, address) {
+		return hostenroll.Record{}, &releaseError{409, "首次接入的主机身份或发行摘要与批准内容不符"}
+	}
+	if !observe && record.credential != "" && !enrollmentHashEqual(record.credential, credential) {
+		return hostenroll.Record{}, &releaseError{409, "此票据已由另一节点凭据认领"}
+	}
+	node, err := s.revalidateEnrollment(ctx, tx, record)
+	if err != nil {
+		return hostenroll.Record{}, err
+	}
+	if !observe || record.Status != "online" {
+		var expired bool
+		err = tx.QueryRowContext(ctx, "SELECT expires_at<=clock_timestamp() FROM relay_node_enrollments WHERE id=$1", id).Scan(&expired)
+		if err != nil {
+			return hostenroll.Record{}, err
+		}
+		if expired {
+			return hostenroll.Record{}, &releaseError{410, "首次接入票据已到期"}
+		}
+	}
+	switch {
+	case record.Status == "online", !observe && record.Status == "claimed":
+		return record.Record, nil
+	case observe:
+		err = s.activateEnrollment(ctx, tx, record, node)
+		record.Status = "online"
+	default:
+		err = advanceEnrollment(ctx, tx, `UPDATE relay_node_enrollments SET status='claimed',credential_hash=$2,claimed_at=clock_timestamp()
+ WHERE id=$1 AND status='issued' AND expires_at>clock_timestamp()`, id, credential)
+		record.Status = "claimed"
+	}
+	if err == nil {
+		err = audit(ctx, tx, project, actor, "node.enrollment."+record.Status, id)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	return record.Record, err
+}
+
+func loadLockedEnrollment(ctx context.Context, tx *sql.Tx, project, id string) (storedNodeEnrollment, error) {
+	var record storedNodeEnrollment
+	record.binding.project = project
+	err := tx.QueryRowContext(ctx, `SELECT id,node_id,node_name,node_address,node_environment,status,expires_at,
+ actor,actor_version,membership_version,project_revision,target_revision,node_version,cmdb_app,cmdb_asset,
+ token_hash,agent_sha256,coalesce(credential_hash,''),expires_at<=clock_timestamp()
+ FROM relay_node_enrollments WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id).
+		Scan(&record.ID, &record.NodeID, &record.Name, &record.Address, &record.Environment, &record.Status, &record.ExpiresAt,
+			&record.binding.actor, &record.binding.actorVersion, &record.binding.membershipVersion, &record.binding.projectRevision,
+			&record.binding.targetRevision, &record.binding.nodeVersion, &record.binding.app, &record.binding.asset, &record.tokenHash,
+			&record.agentSHA256, &record.credential, &record.expired)
+	return record, err
+}
+
+func (s *Server) revalidateEnrollment(ctx context.Context, tx *sql.Tx, record storedNodeEnrollment) (enrollmentNode, error) {
+	binding, current := record.binding, record.binding
+	if err := readEnrollmentAuthority(ctx, tx, &current); err != nil {
+		return enrollmentNode{}, err
+	}
+	// A completed boot may be read back after backup restoration. Identity and
+	// current authority still have to match; PostgreSQL xmin is not durable
+	// across pg_restore and cannot authenticate a new transition.
+	if record.Status != "online" && (current.actorVersion != binding.actorVersion || current.membershipVersion != binding.membershipVersion) {
+		return enrollmentNode{}, &releaseError{403, "签发账号或环境授权已经变更"}
+	}
+	_, projectRevision, targetRevision, err := resolveEnrollmentEnvironment(ctx, tx, binding.project, record.Environment)
+	if err != nil {
+		return enrollmentNode{}, err
+	}
+	if record.Status != "online" && (projectRevision != binding.projectRevision || targetRevision != binding.targetRevision) {
+		return enrollmentNode{}, &releaseError{409, "签发绑定的环境或部署目标已经变更"}
+	}
+	if binding.app != "" {
+		if err = s.withEnrollmentAsset(ctx, tx, &binding, record.Name, record.Address, false); err != nil {
+			return enrollmentNode{}, err
+		}
+	}
+	nodes, err := matchingEnrollmentNodes(ctx, tx, binding.project, record.Name, record.Address)
+	if err != nil {
+		return enrollmentNode{}, err
+	}
+	if len(nodes) != 1 {
+		return enrollmentNode{}, &releaseError{409, "签发绑定的节点身份不再唯一"}
+	}
+	node := nodes[0]
+	if node.id != record.NodeID || node.name != record.Name || node.address != record.Address ||
+		node.environment != record.Environment || node.disabled {
+		return enrollmentNode{}, &releaseError{409, "签发绑定的节点属性或状态已经变更"}
+	}
+	if record.Status == "online" {
+		if !enrollmentHashEqual(node.credential, record.credential) {
+			return enrollmentNode{}, &releaseError{409, "节点凭据已经轮换"}
+		}
+		return node, nil
+	}
+	if node.version != binding.nodeVersion || node.seen {
+		return enrollmentNode{}, &releaseError{409, "节点已经变更或建立其他有效连接"}
+	}
+	if node.credential != "" {
+		if err = ensureEnrollmentNodeIdle(ctx, tx, node); err != nil {
+			return enrollmentNode{}, err
+		}
+	}
+	return node, nil
+}
+
+func (s *Server) activateEnrollment(ctx context.Context, tx *sql.Tx, record storedNodeEnrollment, node enrollmentNode) error {
+	if record.binding.app != "" {
+		if err := s.withEnrollmentAsset(ctx, tx, &record.binding, node.name, node.address, true); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET token_hash=$2,last_seen=clock_timestamp() WHERE id=$1`, node.id, record.credential); err != nil {
+		return err
+	}
+	return advanceEnrollment(ctx, tx, `UPDATE relay_node_enrollments SET status='online',observed_at=clock_timestamp()
+ WHERE id=$1 AND status='claimed' AND expires_at>clock_timestamp()`, record.ID)
+}
+
+func advanceEnrollment(ctx context.Context, tx *sql.Tx, update string, args ...any) error {
+	result, err := tx.ExecContext(ctx, update, args...)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n != 1 {
+		return &releaseError{410, "首次接入票据已到期或状态已变化"}
+	}
+	return err
+}

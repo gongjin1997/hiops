@@ -1,0 +1,367 @@
+#!/usr/bin/env python3
+"""Seed and check private Foundation file work across a backup and restore."""
+
+import argparse
+from contextlib import contextmanager
+import hashlib
+import http.cookiejar
+import json
+from pathlib import Path
+import subprocess
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+PREFIX = "restore-foundation-"
+BODY = b"fixture configuration\n"
+SHA = hashlib.sha256(BODY).hexdigest()
+SOURCE = "salt://file/restore-fixture/config.json"
+DEST = "/liveops/files/restore-fixture/config.json"
+BACKUP_PATH = DEST + ".20260101020000"
+PENDING = "clock_timestamp()+interval '3 hours'"
+HISTORY = "'2026-01-01T02:00:00Z'"
+ACTOR = "initial-admin"
+JID = "20260101020000000001"
+# Transport, target status, durable Salt phase, child state, version state.
+NATIVE_QUEUED = ("agent", "queued", None, None, None)
+NATIVE_RUNNING = ("agent", "running", None, None, None)
+NATIVE_DONE = ("agent", "success", None, None, None)
+CASES = {
+    "queued": (("salt", "queued", "queued", None, None), NATIVE_QUEUED),
+    "serial": (NATIVE_DONE, ("salt", "running", "delivery", "accepted", None), NATIVE_QUEUED),
+    "parallel": (("salt", "running", "attributes", "succeeded", "succeeded"), NATIVE_RUNNING, NATIVE_DONE),
+    "ready": (("salt", "running", "delivery", "ready", None),),
+    "submitting": (("salt", "running", "delivery", "submitting", None),),
+    "checking": (("salt", "running", "delivery", "checking", None),),
+    "backup": (("salt", "running", "backup", None, "copying"),),
+    "done": (("salt", "success", "finished", "succeeded", "succeeded"), NATIVE_DONE),
+    "failed": (("salt", "fail", "finished", "unknown", "failed"),),
+    "native-only": (NATIVE_QUEUED,),
+}
+SERIAL = frozenset(("serial", "done"))
+TERMINAL = frozenset(("success", "fail", "canceled"))
+
+
+def require(condition, detail):
+    if not condition:
+        raise RuntimeError(detail)
+
+
+def literal(value):
+    if value is None:
+        return "NULL"
+    return "'" + value.replace("'", "''") + "'"
+
+
+def json_literal(value):
+    return literal(json.dumps(value, ensure_ascii=False))
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def fixture_token(target):
+    return digest("foundation-restore-fixture-node:" + target)
+
+
+def fixture_lease(target):
+    return digest("foundation-restore-fixture-lease:" + target)
+
+
+def sql(state, command):
+    stamp = digest(str(state.resolve()))[:12]
+    container = "liveops-db-" + stamp
+    label = subprocess.check_output(
+        ["docker", "inspect", "-f", '{{index .Config.Labels "liveops.instance"}}', container], text=True).strip()
+    require(label == stamp, "database does not belong to this private fixture")
+    return subprocess.run(["docker", "exec", "-i", container, "psql", "-XAtq", "-v", "ON_ERROR_STOP=1", "-U", "liveops", "-d", "liveops"],
+                          input=command, check=True, text=True, stdout=subprocess.PIPE).stdout.strip()
+
+
+def scopes(state):
+    row = sql(state, """SELECT json_build_array(p.id,s.namespace)
+ FROM public.projects p JOIN public.liveops_environment_storage s ON s.environment_id=p.id
+ WHERE p.name='备份验收环境'""")
+    require(row, "the secondary environment needs its own initialized storage")
+    project, schema = json.loads(row)
+    require(project != "main" and schema != "public", "secondary storage overlaps the installed environment")
+    return {"public": "main", schema: project}
+
+
+def child_row(schema, app, parent, asset, host, address, grant, rule, state, job=None):
+    job = job or parent + "-salt-child"
+    upstream = literal(JID) if state in ("accepted", "checking", "succeeded", "unknown") else "NULL"
+    claim = literal("retained-child-claim") if state in ("submitting", "checking") else "NULL"
+    proof = literal(digest("salt-fixture-proof")) if upstream != "NULL" else "NULL"
+    return f"""
+INSERT INTO {schema}.liveops_salt_file_jobs(id,app_id,actor,source,destination,fingerprint,deadline,make_dirs)
+ VALUES({literal(job)},{literal(app)},'{ACTOR}','{SOURCE}','{DEST}','{SHA}',{PENDING},true);
+INSERT INTO {schema}.liveops_salt_file_targets(job,ordinal,asset_id,host_name,host_ip,master_id,grant_id,master_revision,minion_id,sha256,
+ rule_version,state,next_attempt,upstream_jid,upstream_proof,claim_id,reason)
+ VALUES({literal(job)},0,{literal(asset)},{literal(host)},{literal(address)},1,{literal(grant)},1,{literal(host)},'{SHA}',{literal(rule)},
+ {literal(state)},{PENDING},{upstream},{proof},{claim},'previous child history');
+"""
+
+
+def backup_row(schema, app, asset, grant, rule, status):
+    return f"""INSERT INTO {schema}.liveops_salt_file_backups(app_id,asset_id,original_path,version_path,grant_id,master_revision,
+ rule_version,actor,source_sha256,claim_id,state,deadline)
+ VALUES({literal(app)},{literal(asset)},'{DEST}','{BACKUP_PATH}',{literal(grant)},1,{literal(rule)},'{ACTOR}',
+ '{digest("previous bytes")}',{literal(asset+"-version")},{literal(status)},{PENDING});
+"""
+
+
+def seed(state):
+    statements = ["BEGIN;"]
+    for schema, app in scopes(state).items():
+        namespace = '"' + schema.replace('"', '""') + '"'
+        project = literal(app)
+        deployment = sql(state, f"SELECT slug FROM public.project_environments WHERE project_id={project} ORDER BY protected,slug LIMIT 1")
+        require(deployment, "environment needs one deployment target")
+        for job_no, (name, members) in enumerate(CASES.items(), 1):
+            job = PREFIX + name
+            start, end = job+"-start", job+"-end"
+            done = all(status in TERMINAL for _, status, *_ in members)
+            status = "fail" if done and name=="failed" else "success" if done else "running"
+            initial_log = [{"taskType": "start", "message": "prior start"}]
+            if done:
+                initial_log.append({"taskType": "end", "message": "prior terminal receipt"})
+            statements.append(f"""
+INSERT INTO {namespace}.ops_job_t(job_oid,job_name,appid,job_group,status,timeout,apply_type,created_by)
+ VALUES('{job}','{job}',{project},'file','{status}',300,0,'{ACTOR}');
+INSERT INTO {namespace}.liveops_basic_jobs(job,kind,parameters,payload,digest,size_bytes,requester,fingerprint,deadline)
+ VALUES('{job}','sendfile',jsonb_build_object('path','{DEST}','mode',416),{("NULL" if done else f"decode('{BODY.hex()}','hex')")},'{SHA}',
+ {len(BODY)},'{ACTOR}','{SHA}',{PENDING});
+INSERT INTO {namespace}.ops_job_log_t(id,job_oid,running_log,created_date,created_by)
+ VALUES('{job}','{job}',{json_literal(initial_log)},{HISTORY},'{ACTOR}');
+INSERT INTO {namespace}.ops_task_t(id,job_oid,task_type,status,order_by_task)
+ VALUES('{start}','{job}','start','success',0);
+""")
+            task_ids = []
+            previous, ordinal = start, 0
+            for index, (transport, stage, phase, child, backup) in enumerate(members, 1):
+                target = job+"-"+str(index)
+                host = target
+                address = f"192.0.2.{5+job_no*4+index}"
+                task = job+"-task-"+str(index if name in SERIAL else 1)
+                if not task_ids or name in SERIAL:
+                    ordinal += index
+                    task_ids.append(task)
+                    task_state = stage
+                    if name not in SERIAL:
+                        parallel_states = [item[1] for item in members]
+                        task_state = "running" if "running" in parallel_states else (
+                            "queued" if "queued" in parallel_states else "success" if all(v=="success" for v in parallel_states) else "fail"
+                        )
+                    statements.append(f"""INSERT INTO {namespace}.ops_task_t(id,job_oid,task_type,status,order_by_task,parent_oid)
+ VALUES('{task}','{job}','file',{literal("new" if task_state=="queued" else task_state)},{ordinal},'{previous}');""")
+                    previous = task
+                statements.append(f"""INSERT INTO {namespace}.ops_task_host_t(task_oid,host_name) VALUES('{task}','{host}');""")
+                node, credential, env = "NULL", "NULL", project
+                if transport == "agent":
+                    node, credential, env = literal(app+"-"+target), literal(digest(fixture_token(target))), literal(deployment)
+                    statements.append(f"""INSERT INTO public.nodes(id,project_id,name,address,environment,token_hash)
+ VALUES({node},{project},'{host}','{address}',{env},{credential});""")
+                lease = literal(digest(fixture_lease(target))) if transport == "agent" and stage == "running" else "NULL"
+                receipt = json_literal({"message": "prior host receipt", "success": stage=="success", "sha256": SHA}) if stage in TERMINAL else None
+                statements.append(f"""INSERT INTO {namespace}.liveops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,
+ ordinal,status,transport,lease_hash,finished_at,receipt) VALUES('{target}','{job}','{task}',{node},'{host}','{address}',{env},
+ {credential},{ordinal},'{stage}','{transport}',{lease},{HISTORY if stage in TERMINAL else "NULL"},{receipt or "NULL"});""")
+                if stage in TERMINAL or stage == "running":
+                    statements.append(f"""INSERT INTO {namespace}.ops_task_log_t(task_oid,type,source,status,server_name,executed_result)
+ VALUES('{task}','fixture','previous', '{stage}', '{host}', '[{{"message":"prior evidence"}}]');""")
+                if transport == "salt":
+                    asset, claim = target+"-asset", literal("old-foundation-claim") if stage=="running" else "NULL"
+                    grant = f"00000000-0000-4000-8000-{job_no:012}"
+                    rule = f"00000000-0000-4000-9000-{job_no:012}"
+                    child_job = target+"-salt-child" if child else None
+                    if child:
+                        statements.append(child_row(namespace, app, target, asset, host, address, grant, rule, child))
+                    if backup:
+                        statements.append(backup_row(namespace, app, asset, grant, rule, backup))
+                    statements.append(f"""
+INSERT INTO {namespace}.liveops_basic_salt_targets(target,app_id,asset_id,grant_id,master_id,master_revision,minion_id,rule_version,
+ source,destination,sha256,backup_path,salt_job,phase,attributes_started,effective_owner,effective_group,claim_id,claim_until,next_attempt)
+ VALUES('{target}',{project},'{asset}','{grant}',1,1,'{host}','{rule}','{SOURCE}','{DEST}','{SHA}',{literal(BACKUP_PATH if backup else None)},
+ {literal(child_job)},'{phase}',{str(phase=="attributes").lower()},{literal("nobody" if phase=="attributes" else None)},
+ {literal("nogroup" if phase=="attributes" else None)},{claim},{PENDING if stage=="running" else "NULL"},{PENDING});""")
+            statements.append(f"""INSERT INTO {namespace}.ops_task_t(id,job_oid,task_type,status,order_by_task,parent_oid)
+ VALUES('{end}','{job}','end',{literal(status if done else "new")},{ordinal+1},'{previous}');""")
+        # Independent v92/v93 callers share the same tables. Their work and
+        # timestamped backup must be byte-for-byte equal after the v94 scrub.
+        direct = PREFIX+"direct"
+        grant, rule = "00000000-0000-4000-8000-000000000099", "00000000-0000-4000-9000-000000000099"
+        for suffix, child_state, owner in (("ready", "ready", app), ("checking", "checking", "separate-app")):
+            name = direct+"-"+suffix
+            statements.append(child_row(namespace, owner, name, name, name, "192.0.2.200", grant, rule, child_state, job=name))
+        statements.append(backup_row(namespace, app, direct+"-ready", grant, rule, "copying"))
+    sql(state, "\n".join(statements+["COMMIT;"]))
+
+
+def snapshot(state, schema):
+    namespace = '"' + schema.replace('"', '""') + '"'
+    return json.loads(sql(state, f"""
+SELECT json_build_object(
+ 'job',(SELECT jsonb_object_agg(o.job_oid,to_jsonb(o)||jsonb_build_object('work',to_jsonb(j),'end',e.status,'log',l.running_log::jsonb))
+    FROM {namespace}.ops_job_t o JOIN {namespace}.liveops_basic_jobs j ON j.job=o.job_oid
+    JOIN {namespace}.ops_job_log_t l ON l.id=o.job_oid JOIN {namespace}.ops_task_t e ON e.job_oid=o.job_oid AND e.task_type='end'
+    WHERE o.job_oid LIKE '{PREFIX}%'),
+ 'target',(SELECT jsonb_object_agg(t.id,to_jsonb(t)||jsonb_build_object('salt',to_jsonb(p),'taskStatus',k.status))
+    FROM {namespace}.liveops_basic_targets t JOIN {namespace}.ops_task_t k ON k.id=t.task
+    LEFT JOIN {namespace}.liveops_basic_salt_targets p ON p.target=t.id WHERE t.job LIKE '{PREFIX}%'),
+ 'taskLog',(SELECT jsonb_agg(to_jsonb(l) ORDER BY l.id) FROM {namespace}.ops_task_log_t l WHERE l.task_oid LIKE '{PREFIX}%'),
+ 'child',(SELECT jsonb_object_agg(t.job,to_jsonb(t)||jsonb_build_object('work',to_jsonb(j)))
+    FROM {namespace}.liveops_salt_file_targets t JOIN {namespace}.liveops_salt_file_jobs j ON j.id=t.job WHERE t.job LIKE '{PREFIX}%'),
+ 'backup',(SELECT jsonb_object_agg(asset_id,to_jsonb(b)) FROM {namespace}.liveops_salt_file_backups b WHERE b.asset_id LIKE '{PREFIX}%')
+);"""))
+
+
+def scrubbed(before, after, scope):
+    for name, members in CASES.items():
+        job = PREFIX+name
+        prior, saved = before["job"][job], after["job"][job]
+        complete = all(status in TERMINAL for _,status,*_ in members)
+        if complete or name=="native-only":
+            require(prior == saved, f"{scope} {job}: unrelated or terminal job changed")
+        else:
+            require(saved["status"] == saved["end"] == "fail" and saved["work"]["payload"] is None and
+                    saved["log"][:-1] == prior["log"] and saved["log"][-1]["taskType"] == "end",
+                    f"{scope} {job}: original job did not finish consistently")
+            work = dict(saved["work"], payload=prior["work"]["payload"])
+            require(prior == dict(saved, status=prior["status"], end=prior["end"], work=work,
+                                  log=prior["log"], last_updated_date=prior["last_updated_date"]),
+                    f"{scope} {job}: original job history changed")
+        for index, (_,status,phase,child,backup) in enumerate(members,1):
+            key = job+"-"+str(index)
+            previous, target = before["target"][key], after["target"][key]
+            if status in TERMINAL or name=="native-only":
+                # The aggregate status of a parallel task also reflects its
+                # failed siblings. Its completed target receipt stays intact.
+                require(previous == dict(target, taskStatus=previous["taskStatus"]), f"{scope} {key}: terminal receipt changed")
+            else:
+                expected = "canceled" if status=="queued" else "fail"
+                outcome = "canceled" if status=="queued" else "unknown"
+                require(target["status"] == expected and target["lease_hash"] is None and target["finished_at"] and
+                        target["receipt"]["state"] == outcome and target["receipt"]["success"] is False and target["taskStatus"] == "fail",
+                        f"{scope} {key}: wrong restored target result")
+                entries = [item for item in after["taskLog"] if item["type"]=="restore" and item["server_name"]==key]
+                require(len(entries)==1 and entries[0]["status"]=="fail" and
+                        json.loads(entries[0]["executed_result"])[0]["state"]==outcome and
+                        entries[0]["salt_job_oid"]==(previous["salt"]["salt_job"] if phase else None),
+                        f"{scope} {key}: missing original-format target restore log")
+                if phase:
+                    entry = target["salt"]
+                    require(entry["phase"]=="finished" and entry["claim_until"] is None and entry["claim_id"] is None and
+                            previous["salt"]==dict(entry,phase=phase,claim_until=previous["salt"]["claim_until"],claim_id=previous["salt"]["claim_id"]),
+                            f"{scope} {key}: unsafe or lost Salt snapshot")
+            if child:
+                old_child, new_child = before["child"][key+"-salt-child"], after["child"][key+"-salt-child"]
+                if child in ("ready","accepted","submitting","checking"):
+                    require(new_child["state"]==("failed" if child=="ready" else "unknown") and new_child["claim_id"] is None and
+                            old_child==dict(new_child,state=child,reason=old_child["reason"],updated_at=old_child["updated_at"],claim_id=old_child["claim_id"]),
+                            f"{scope} {key}: child was dispatchable or JID changed")
+                else:
+                    require(old_child==new_child, f"{scope} {key}: terminal child was changed")
+            if backup:
+                old_ver, new_ver = before["backup"][key+"-asset"], after["backup"][key+"-asset"]
+                if backup=="copying":
+                    require(new_ver["state"]=="unknown" and old_ver==dict(new_ver,state=backup,updated_at=old_ver["updated_at"]),
+                            f"{scope} {key}: unfinished backup no longer preserves its authority and old digest")
+                else:
+                    require(old_ver==new_ver, f"{scope} {key}: terminal backup changed")
+    require(before["taskLog"] == [log for log in after["taskLog"] if log["type"]!="restore"], f"{scope}: prior task history changed")
+    for name in ("ready","checking"):
+        key = PREFIX+"direct-"+name
+        require(before["child"][key]==after["child"][key], f"{scope}: direct child {name} changed")
+    key = PREFIX+"direct-ready"
+    require(before["backup"][key]==after["backup"][key], f"{scope}: direct version backup changed")
+
+
+@contextmanager
+def client_at(origin, state):
+    url = urllib.parse.urlsplit(origin)
+    require(url.scheme=="http" and url.hostname=="127.0.0.1" and url.port and url.path=="", "verification requires private loopback")
+    cookies = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(cookies))
+    def request(path, method="GET", body=None, headers=None, expected=200):
+        req=urllib.request.Request(origin+path, method=method, data=json.dumps(body).encode() if body is not None else None,
+                                   headers={"Content-Type":"application/json"} | (headers or {}))
+        try:
+            response=opener.open(req,timeout=10)
+        except urllib.error.HTTPError as error:
+            response=error
+        with response:
+            require(response.status==expected, f"{method} {path} returned HTTP {response.status}, expected {expected}")
+            return response.read(1<<20)
+    keys = dict(line.split("=",1) for line in (state/"local.env").read_text().splitlines() if "=" in line)
+    request("/liveops/api/v1/login","POST",{"username":"admin","password":keys["LIVEOPS_ADMIN_PASSWORD"]})
+    try:
+        yield request
+    finally:
+        request("/liveops/api/v1/logout","POST")
+
+
+def check_http(state, origin, app, restarted):
+    with client_at(origin,state) as request:
+        target = PREFIX+"parallel-2"
+        proof = {"X-Node-ID":app+"-"+target,"Authorization":"Bearer "+fixture_token(target),"X-Lease-Token":fixture_lease(target)}
+        agent = "/liveops/api/v1/agent/operations/"
+        actual = request(agent+target+"/file",headers=proof,expected=200 if restarted else 403)
+        if restarted:
+            require(actual==BODY, f"{app}: ordinary same-database restart lost the active Agent lease")
+        else:
+            queued = PREFIX+"serial-3"
+            queued_headers = {"X-Node-ID":app+"-"+queued,"Authorization":"Bearer "+fixture_token(queued)}
+            require(json.loads(request(agent+"claim","POST",headers=queued_headers))=={"work":None},
+                    f"{app}: native successor can still claim restored work")
+            request(agent+target+"/result","POST",{"success":True,"sha256":SHA,"message":DEST},headers=proof,expected=403)
+        job = PREFIX+"serial"
+        details = json.loads(request("/liveops/foundation/api/basicom/job/log?jobOid="+job,headers={"X-LiveOps-Environment":app}))
+        require(details["data"]["status"]==("running" if restarted else "fail"), f"{app}: old job/log disagrees with restored state")
+        receipts = [row for task in details["data"]["taskList"] for row in task["taskLogList"] if row["type"]=="restore"]
+        require(len(receipts)==(0 if restarted else 2), f"{app}: old job/log does not show the correct target results")
+
+
+def check(before, after, mode, origin, baseline=None):
+    schemas = scopes(after)
+    require(schemas == (baseline["scopes"] if baseline else scopes(before)), "restored environments differ")
+    for schema, app in schemas.items():
+        original = baseline["snapshots"][schema] if baseline else snapshot(before,schema)
+        actual = snapshot(after,schema)
+        if mode=="restore":
+            scrubbed(original,actual,app)
+        else:
+            require(original==actual, f"{app}: repeated recovery or same-database restart changed the fixtures")
+        if origin:
+            check_http(after,origin,app,mode=="restart")
+    print("PASS Foundation Salt " + mode + " across both private environments, original job/log and native lease guard")
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    actions=parser.add_subparsers(dest="operation",required=True)
+    seed_action=actions.add_parser("seed")
+    seed_action.add_argument("state",type=Path)
+    record_action=actions.add_parser("record")
+    record_action.add_argument("state",type=Path)
+    check_action=actions.add_parser("check")
+    check_action.add_argument("before",type=Path)
+    check_action.add_argument("after",type=Path)
+    check_action.add_argument("--mode",choices=["restore","repeated","restart"],default="restore")
+    check_action.add_argument("--origin")
+    check_action.add_argument("--baseline",type=Path)
+    args=parser.parse_args()
+    if args.operation=="seed":
+        seed(args.state)
+    elif args.operation=="record":
+        environments=scopes(args.state)
+        print(json.dumps({"scopes":environments,"snapshots":{schema:snapshot(args.state,schema) for schema in environments}}))
+    else:
+        baseline=json.loads(args.baseline.read_text()) if args.baseline else None
+        check(args.before,args.after,args.mode,args.origin,baseline)
+
+
+if __name__=="__main__":
+    main()

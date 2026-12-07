@@ -1,0 +1,59 @@
+method	path	file	function	proof
+POST	/liveops/foundation/api/agent/batchDelete	internal/legacyagent/relations.go	batchDeleteAgents	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/agent/delete	internal/legacyagent/relations.go	deleteAgent	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/agent/install	internal/legacyagent/lifecycle.go	lifecycle	TestNodeSupervisorInstallsUpgradesRollsBackPostgres、TestLegacyAgentMaintenanceDirectoryReceiptsPostgres、TestDirectoryAgentMaintenanceViewFencesPostgres 实测受管 Linux Go 监督器的候选摘要、首次安装、目录与原日志；TestSiteRoleMaintenanceHTTPSPostgres、TestNodeRoleMaintenanceSiteHTTPPostgres 验证固定 HTTPS 旧 Runtime 同步合同（含 agentLoginAddr/agentFilePort、401 刷新、脱敏、CMDB reportHost、幂等与管理员人工复核）。原 Java 8 方法已逐项比对。客户既有站点的网络及部署未替代为现场结论。
+POST	/liveops/foundation/api/agent/query/routerPath	internal/legacyagent/topology.go	agentPath	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/agent/queryAllByRouter	internal/legacyagent/topology.go	agentsByRouter	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/agent/refresh	internal/legacyagent/heartbeat_refresh_local.go	refreshManagedHeartbeat	scripts/check-node-observations 与原页实测两主节点换绑、解除、目录与 CMDB 主机同一标识。TestManagedAgentRefreshCMDBPostgres、TestManagedRefreshCoexistsWithRuntimePostgres 核验同环境接收、重试及混合来源。
+POST	/liveops/foundation/api/agent/scan	internal/legacyagent/scan.go	scanNodeStates	scripts/check-node-observations 的真实 Linux 监督器与原列表仅扫描所选目录。TestRoleScanRuntimeScopeAndStatusPostgres、TestRoleScanRejectsLateRuntimeObservationPostgres 核验回环 HTTPS、角色证据、在途与迟到结果。
+POST	/liveops/foundation/api/agent/start	internal/legacyagent/lifecycle.go	lifecycle	scripts/check-role-lifecycle 原 HTTP、独立 Linux 监督器和 PostgreSQL 实测 agent/start 的进程、目录、日志和拒绝分支。TestNodeRoleLifecycleReceiptFencesPostgres、TestSiteRoleRuntimeHTTPSPostgres、TestSiteRoleReviewPostgres 验证回执/固定 HTTPS 站点。原 Java 8 方法已比对成功、业务拒绝、HTTP 503 和 401 重试。客户既有站点的网络及部署未替代为现场结论。
+POST	/liveops/foundation/api/agent/stop	internal/legacyagent/lifecycle.go	lifecycle	scripts/check-role-lifecycle 原 HTTP、独立 Linux 监督器和 PostgreSQL 实测 agent/stop 的进程、目录、日志和拒绝分支。TestNodeRoleLifecycleReceiptFencesPostgres、TestSiteRoleRuntimeHTTPSPostgres、TestSiteRoleReviewPostgres 验证回执/固定 HTTPS 站点。原 Java 8 方法已比对成功、业务拒绝、HTTP 503 和 401 重试。客户既有站点的网络及部署未替代为现场结论。
+POST	/liveops/foundation/api/agent/uninstall	internal/legacyagent/lifecycle.go	lifecycle	TestNodeSupervisorInstallsUpgradesRollsBackPostgres、TestLegacyAgentMaintenanceDirectoryReceiptsPostgres 实测受管 Linux Go 监督器停止与移除、目录离线和原日志；TestSiteRoleMaintenanceHTTPSPostgres、TestNodeRoleMaintenanceSiteHTTPPostgres 验证固定 HTTPS 旧 Runtime 同步合同（agents 卸载载荷、401 刷新、幂等、并发隔离与管理员人工复核）。原 Java 8 方法已逐项比对。客户既有站点的网络及部署未替代为现场结论。
+POST	/liveops/foundation/api/agent/upgrade	internal/legacyagent/lifecycle.go	lifecycle	TestNodeSupervisorInstallsUpgradesRollsBackPostgres、TestLegacyAgentMaintenanceDirectoryReceiptsPostgres、TestDirectoryAgentMaintenanceViewFencesPostgres 实测受管 Linux Go 监督器换版与故障回滚；TestSiteRoleMaintenanceHTTPSPostgres、TestNodeRoleMaintenanceSiteHTTPPostgres 验证固定 HTTPS 旧 Runtime 同步合同（routerName+agents 载荷、保留目录状态、401 刷新、脱敏与管理员人工复核）。原 Java 8 方法已逐项比对。客户既有站点的网络及部署未替代为现场结论。
+POST	/liveops/foundation/api/agent/upload	internal/legacyagent/import.go	uploadAgents	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/business/addPlugin	internal/legacyagent/relations.go	changeRelation	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/business/delete	internal/legacyagent/directory.go	directoryDelete	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/business/deletePlugin	internal/legacyagent/relations.go	changeRelation	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/business/query	internal/legacyagent/relations.go	queryRelated	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/business/save	internal/legacyagent/relations.go	saveBusiness	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/business/update	internal/legacyagent/directory.go	directoryUpdate	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/hostgroup/addAgent	internal/legacyagent/relations.go	changeRelation	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/hostgroup/delete	internal/legacyagent/directory.go	directoryDelete	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/hostgroup/deleteAgent	internal/legacyagent/relations.go	changeRelation	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/hostgroup/query	internal/legacyagent/relations.go	queryRelated	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/hostgroup/query/routerPath	internal/legacyagent/topology.go	groupPath	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/hostgroup/save	internal/legacyagent/relations.go	saveHostGroup	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/hostgroup/update	internal/legacyagent/directory.go	directoryUpdate	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/master/delete	internal/legacyagent/topology.go	deleteHost	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/master/detail	internal/legacyagent/topology.go	masterDetail	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/master/install	internal/legacyagent/lifecycle.go	lifecycle	TestNodeRoleProvisionUsesRealSupervisorAndParentReceipts 实测受管 Linux Go Master 进程、摘要、端口就绪与父路由收件；TestSiteRoleMaintenanceHTTPSPostgres、TestNodeRoleMaintenanceSiteHTTPPostgres 验证固定 HTTPS 旧 Runtime 同步合同（masterPubPort/masterRepPort、嵌套 data 主机结果映射、进行中转 unknown 与管理员人工复核、端口与跨环境围栏）。原 Java 8 方法已逐项比对。客户既有站点的网络及部署未替代为现场结论。
+POST	/liveops/foundation/api/master/onlineSecArea	internal/legacyagent/topology.go	onlineAreas	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/master/query	internal/legacyagent/relations.go	queryDirectory	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/master/save	internal/legacyagent/topology.go	saveMaster	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/master/scan	internal/legacyagent/scan.go	scanNodeStates	scripts/check-node-observations 的真实 Linux 监督器与原列表仅扫描所选目录。TestRoleScanRuntimeScopeAndStatusPostgres、TestRoleScanRejectsLateRuntimeObservationPostgres 核验回环 HTTPS、角色证据、在途与迟到结果。
+POST	/liveops/foundation/api/master/start	internal/legacyagent/lifecycle.go	lifecycle	scripts/check-role-lifecycle 原 HTTP、独立 Linux 监督器和 PostgreSQL 实测 master/start 的进程、目录、日志和拒绝分支。TestNodeRoleLifecycleReceiptFencesPostgres、TestSiteRoleRuntimeHTTPSPostgres、TestSiteRoleReviewPostgres 验证回执/固定 HTTPS 站点。原 Java 8 方法已比对成功、业务拒绝、HTTP 503 和 401 重试。客户既有站点的网络及部署未替代为现场结论。
+POST	/liveops/foundation/api/master/stop	internal/legacyagent/lifecycle.go	lifecycle	scripts/check-role-lifecycle 原 HTTP、独立 Linux 监督器和 PostgreSQL 实测 master/stop 的进程、目录、日志和拒绝分支。TestNodeRoleLifecycleReceiptFencesPostgres、TestSiteRoleRuntimeHTTPSPostgres、TestSiteRoleReviewPostgres 验证回执/固定 HTTPS 站点。原 Java 8 方法已比对成功、业务拒绝、HTTP 503 和 401 重试。客户既有站点的网络及部署未替代为现场结论。
+POST	/liveops/foundation/api/master/uninstall	internal/legacyagent/lifecycle.go	lifecycle	TestNodeRoleProvisionUsesRealSupervisorAndParentReceipts 实测受管 Linux Go Master 进程卸载、端口关闭与父 Router 保持运行；TestSiteRoleMaintenanceHTTPSPostgres、TestNodeRoleMaintenanceSiteHTTPPostgres 验证固定 HTTPS 旧 Runtime 同步合同（子 Agent 占用拒绝、单主节点路由唯一性、目录离线与管理员人工复核）。原 Java 8 方法已逐项比对。客户既有站点的网络及部署未替代为现场结论。
+POST	/liveops/foundation/api/master/update	internal/legacyagent/topology.go	updateHost	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/master/upgrade	internal/legacyagent/lifecycle.go	lifecycle	TestNodeRoleProvisionUsesRealSupervisorAndParentReceipts 实测受管 Linux Go Master 升级与故障回滚；TestSiteRoleMaintenanceHTTPSPostgres、TestNodeRoleMaintenanceSiteHTTPPostgres 验证固定 HTTPS 旧 Runtime 同步合同（routerName 载荷、保留目录状态、单主节点唯一性与管理员人工复核）。原 Java 8 方法已逐项比对。客户既有站点的网络及部署未替代为现场结论。
+POST	/liveops/foundation/api/operateLog/delete	internal/legacyagent/directory.go	directoryDelete	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/operateLog/query	internal/legacyagent/relations.go	queryDirectory	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/operateLog/save	internal/legacyagent/directory.go	directorySave	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/operateLog/update	internal/legacyagent/directory.go	directoryUpdate	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/plugin/delete	internal/legacyagent/directory.go	directoryDelete	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/plugin/query	internal/legacyagent/relations.go	queryDirectory	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/plugin/save	internal/legacyagent/relations.go	writePlugin	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/plugin/update	internal/legacyagent/relations.go	writePlugin	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/router/delete	internal/legacyagent/topology.go	deleteHost	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/router/detail	internal/legacyagent/topology.go	routerDetail	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/router/install	internal/legacyagent/lifecycle.go	lifecycle	TestNodeRoleProvisionUsesRealSupervisorAndParentReceipts 实测受管 Linux Go Router 进程、摘要、端口就绪与父路由收件；TestSiteRoleMaintenanceHTTPSPostgres、TestNodeRoleMaintenanceSiteHTTPPostgres 验证固定 HTTPS 旧 Runtime 同步合同（routerMqPort、根路由拒绝、嵌套 data 主机结果映射与禁止覆写主机名、进行中转 unknown 与管理员人工复核）。原 Java 8 方法已逐项比对。客户既有站点的网络及部署未替代为现场结论。
+POST	/liveops/foundation/api/router/query	internal/legacyagent/relations.go	queryDirectory	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/router/queryAllPath	internal/legacyagent/topology.go	allRouterPaths	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/router/refresh	internal/legacyagent/heartbeat_refresh_local.go	refreshManagedHeartbeat	scripts/check-node-observations 使用实际父子 Router 进程重建版本与父关系；TestManagedRefreshCoexistsWithRuntimePostgres、TestHeartbeatDiscoveryRefreshPostgres 核验同一环境中受管角色与 HTTPS 目录发现。
+POST	/liveops/foundation/api/router/save	internal/legacyagent/topology.go	saveRouter	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/router/scan	internal/legacyagent/scan.go	scanNodeStates	scripts/check-node-observations 的真实 Linux 监督器与原列表仅扫描所选目录。TestRoleScanRuntimeScopeAndStatusPostgres、TestRoleScanRejectsLateRuntimeObservationPostgres 核验回环 HTTPS、角色证据、在途与迟到结果。
+POST	/liveops/foundation/api/router/start	internal/legacyagent/lifecycle.go	lifecycle	scripts/check-role-lifecycle 原 HTTP、独立 Linux 监督器和 PostgreSQL 实测 router/start 的进程、目录、日志和拒绝分支。TestNodeRoleLifecycleReceiptFencesPostgres、TestSiteRoleRuntimeHTTPSPostgres、TestSiteRoleReviewPostgres 验证回执/固定 HTTPS 站点。原 Java 8 方法已比对成功、业务拒绝、HTTP 503 和 401 重试。客户既有站点的网络及部署未替代为现场结论。
+POST	/liveops/foundation/api/router/stop	internal/legacyagent/lifecycle.go	lifecycle	scripts/check-role-lifecycle 原 HTTP、独立 Linux 监督器和 PostgreSQL 实测 router/stop 的进程、目录、日志和拒绝分支。TestNodeRoleLifecycleReceiptFencesPostgres、TestSiteRoleRuntimeHTTPSPostgres、TestSiteRoleReviewPostgres 验证回执/固定 HTTPS 站点。原 Java 8 方法已比对成功、业务拒绝、HTTP 503 和 401 重试。客户既有站点的网络及部署未替代为现场结论。
+POST	/liveops/foundation/api/router/uninstall	internal/legacyagent/lifecycle.go	lifecycle	TestNodeRoleProvisionUsesRealSupervisorAndParentReceipts 实测受管 Linux Go Router 进程卸载、下级占用拒绝与目录离线；TestSiteRoleMaintenanceHTTPSPostgres、TestNodeRoleMaintenanceSiteHTTPPostgres 验证固定 HTTPS 旧 Runtime 同步合同（异常状态拒绝、子路由与附属主节点占用拒绝、目录离线与管理员人工复核）。原 Java 8 方法已逐项比对。客户既有站点的网络及部署未替代为现场结论。
+POST	/liveops/foundation/api/router/update	internal/legacyagent/topology.go	updateHost	Go HTTP 与 PostgreSQL 16 隔离验收
+POST	/liveops/foundation/api/router/upgrade	internal/legacyagent/lifecycle.go	lifecycle	TestNodeRoleProvisionUsesRealSupervisorAndParentReceipts 实测受管 Linux Go Router 升级与故障回滚；TestSiteRoleMaintenanceHTTPSPostgres、TestNodeRoleMaintenanceSiteHTTPPostgres 验证固定 HTTPS 旧 Runtime 同步合同（routerName 载荷、脱敏失败日志、保留目录状态与管理员人工复核）。原 Java 8 方法已逐项比对。客户既有站点的网络及部署未替代为现场结论。

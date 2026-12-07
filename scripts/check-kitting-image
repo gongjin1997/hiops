@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Publish a historical Docker archive through the installed Go web and worker."""
+import gzip
+import hashlib
+import http.cookiejar
+import io
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.request
+from urllib.parse import urlsplit
+
+
+def digest(data):
+    return 'sha256:' + hashlib.sha256(data).hexdigest()
+
+
+def archive(parts):
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode='w') as writer:
+        for name, data in parts.items():
+            entry = tarfile.TarInfo(name)
+            entry.size = len(data)
+            writer.addfile(entry, io.BytesIO(data))
+    return output.getvalue()
+
+
+test_dir = Path(sys.argv[1]).resolve()
+state = test_dir / 'source'
+assert test_dir.parent == Path(tempfile.gettempdir()).resolve() and test_dir.name.startswith('liveops-verify.')
+assert state == Path(os.environ['LIVEOPS_STATE_DIR']).resolve()
+sfs = test_dir / 'delivery-source'
+api = os.environ['LIVEOPS_TEST_URL']
+registry = os.environ['LIVEOPS_TEST_OCI_REGISTRY'].rstrip('/')
+repo = 'fixture/packaged'
+host = urlsplit(registry).netloc
+client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+case = secrets.token_hex(9)
+layer = archive({'large-file': bytes(16 * 1024 * 1024)})
+config = json.dumps({'os': 'linux', 'architecture': 'amd64', 'rootfs': {'type': 'layers', 'diff_ids': [digest(layer)]}}).encode()
+bundle_manifest = [{'Config': 'config.json', 'Layers': ['part/layer.tar']}]
+(sfs / (case + '.tar')).write_bytes(archive({
+    'manifest.json': json.dumps(bundle_manifest).encode(), 'config.json': config, 'part/layer.tar': layer}))
+
+def request(path, data, method='POST'):
+    req = urllib.request.Request(api + path, data=json.dumps(data).encode(), method=method, headers={'Content-Type': 'application/json'})
+    with client.open(req, timeout=10) as res:
+        return json.load(res)
+
+
+request('/liveops/api/v1/login', {'username': 'admin', 'password': os.environ['LIVEOPS_ADMIN_PASSWORD']})
+request('/liveops/api/v1/session/environment', {'environmentId': 'main'})
+registered = request('/liveops/api/v1/system/environments/main/registry', {'revision': 0, 'url': registry,
+    'namespace': 'fixture', 'mode': 'anonymous'}, 'PUT')
+assert registered['revision'] == 1 and not registered['hasCredentials']
+created = request('/liveops/model/api/deploy/project', {'name': '归档恢复-' + case, 'type': 'deploy', 'version': '1.0'})
+assert created['code'] == '200', created.get('message')
+project = created['data']
+db = 'liveops-db-' + hashlib.sha256(str(state).encode()).hexdigest()[:12]
+def sql(statement):
+    return subprocess.check_output(['docker', 'exec', '-i', db, 'psql', '-XAtq', '-U', 'liveops', '-d', 'liveops',
+        '-v', 'ON_ERROR_STOP=1', '-v', 'project='+project, '-v', 'item='+case, '-v', 'target='+host+'/'+repo+':'+case],
+        input=statement, text=True).strip()
+
+
+# Existing installations may already contain resolved item rows. Replay that
+# supported input and exercise the real claim, storage, digest and HTTP receipt.
+sql("""BEGIN;
+INSERT INTO liveops_package_versions(id,metadata) VALUES(:'project',jsonb_build_object('projectId',:'project'));
+INSERT INTO liveops_package_items(id,version_id,metadata,sequence_no) VALUES(:'item',:'project',jsonb_build_object(
+ 'type','docker-image','origpath',:'item'||'.tar','currpath',:'target','packcate','K8S AMD Image'),1);
+COMMIT;""")
+sent = request('/liveops/foundation/api/project/uploadImage', {'versionId': project, 'data': [{'id': case}]})
+assert sent.get('code') == '200' and sent.get('count') == 1, sent.get('message')
+for _ in range(120):
+    status = sql("SELECT metadata->>'iscurrpackexist' FROM liveops_package_items WHERE id=:'item';")
+    if status in ('0', '1'):
+        break
+    time.sleep(.25)
+assert status == '1', 'container image job did not complete: '+status
+url = registry+'/v2/'+repo
+req = urllib.request.Request(url+'/manifests/'+case, headers={'Accept': 'application/vnd.oci.image.manifest.v1+json'})
+with urllib.request.urlopen(req, timeout=10) as result:
+    raw = result.read()
+    assert digest(raw) == result.headers['Docker-Content-Digest']
+manifest = json.loads(raw)
+assert manifest['config']['digest'] == digest(config) and len(manifest['layers']) == 1
+blob = manifest['layers'][0]
+with urllib.request.urlopen(url+'/blobs/'+blob['digest'], timeout=10) as result:
+    compressed = result.read()
+assert len(compressed) == blob['size'] and digest(compressed) == blob['digest']
+assert gzip.decompress(compressed) == layer
+print('PASS container SFS to registry, 16 MiB installed file contents, layer, configuration and manifest digests, durable success receipt')

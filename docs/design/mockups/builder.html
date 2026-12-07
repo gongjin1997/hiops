@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>order-service 部署 · 部署模板 · 运维平台</title><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="kit.css">
+<style>
+  .lib-row { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 12px; border-radius: var(--hi-radius-lg); }
+  .lib-row:hover, .lib-row.is-hover { background: var(--hi-color-fill-1); }
+  .lib-row .t { font-weight: 600; } .lib-row .d { font-size: 12px; line-height: 20px; color: var(--hi-color-text-tertiary); }
+  .lib-row .btn { margin-left: auto; visibility: hidden; }
+  .lib-row:hover .btn, .lib-row.is-hover .btn { visibility: visible; }
+</style></head>
+<body data-nav="apps/templates" data-crumb="应用部署 / 部署模板 / order-service 部署" data-env="staging" data-env-name="华东预发布">
+  <section class="card fill">
+    <div class="tabs"><a class="tab">基础信息</a><a class="tab">模板参数<span class="n">4</span></a><a class="tab is-on">部署步骤<span class="n">6</span></a><a class="tab">版本<span class="n">3</span></a>
+      <div class="extra"><div class="select sm" style="width:128px"><span class="value">版本 1.4.0</span><i data-i="chev-down" class="chev"></i></div><span class="hint" style="align-self:center;margin:0 4px">有未保存的修改</span><button class="btn">退出</button><span class="btn-split"><button class="btn primary">保存</button><button class="btn primary icon-split" aria-label="更多保存方式"><i data-i="chev-down"></i></button></span></div></div>
+    <div class="split fill">
+      <script src="builder-common.js"></script>
+      <div class="pane" style="width:480px;flex:none">
+        <div class="card-head" style="border-bottom:0;min-height:52px"><h2 class="card-title">添加步骤</h2><div class="extra"><div class="input" style="width:200px"><i data-i="search"></i><input placeholder="搜索步骤"></div></div></div>
+        <div class="tabs" style="gap:16px"><a class="tab is-on">常用</a><a class="tab">文件操作</a><a class="tab">用户与组</a><a class="tab">模板</a><a class="tab">控制</a><a class="tab">节点</a><a class="tab">全部</a></div>
+        <div class="scroll" style="padding:8px 12px">
+          <div class="lib-row"><span class="tile"><i data-i="upload"></i></span><div><div class="t">文件分发</div><div class="d">从软件仓库把文件分发到目标主机的指定位置</div></div><button class="btn sm">添加</button></div>
+          <div class="lib-row is-hover"><span class="tile"><i data-i="terminal"></i></span><div><div class="t">脚本执行</div><div class="d">在目标主机上执行脚本，保存时做高危脚本检查</div></div><button class="btn sm">添加</button></div>
+          <div class="lib-row"><span class="tile"><i data-i="link"></i></span><div><div class="t">API 调用</div><div class="d">从平台或目标主机发起请求，校验状态码，返回值可存成变量</div></div><button class="btn sm">添加</button></div>
+          <div class="lib-row"><span class="tile"><i data-i="sliders"></i></span><div><div class="t">更新配置</div><div class="d">把配置中心的配置项写入目标主机</div></div><button class="btn sm">添加</button></div>
+          <div class="lib-row"><span class="tile"><i data-i="database"></i></span><div><div class="t">数据库脚本</div><div class="d">在 PostgreSQL 及兼容数据库上执行 SQL，同一文件同一版本只执行一次</div></div><button class="btn sm">添加</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+<script src="kit.js"></script>
+</body></html>

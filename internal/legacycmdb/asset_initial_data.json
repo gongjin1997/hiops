@@ -1,0 +1,1165 @@
+{
+  "associationTypes": [
+    {
+      "asstId": "belong",
+      "asstName": "属于",
+      "destDes": "包含",
+      "direction": "src_to_dest",
+      "edit": true,
+      "srcDes": "属于"
+    },
+    {
+      "asstId": "group",
+      "asstName": "组成",
+      "destDes": "组成于",
+      "direction": "src_to_dest",
+      "edit": true,
+      "srcDes": "组成"
+    },
+    {
+      "asstId": "bk_mainline",
+      "asstName": "拓扑组成",
+      "destDes": "组成于",
+      "direction": "src_to_dest",
+      "edit": true,
+      "srcDes": "组成"
+    },
+    {
+      "asstId": "run",
+      "asstName": "运行",
+      "destDes": "运行",
+      "direction": "src_to_dest",
+      "edit": true,
+      "srcDes": "运行于"
+    },
+    {
+      "asstId": "connect",
+      "asstName": "上联",
+      "destDes": "下联",
+      "direction": "src_to_dest",
+      "edit": true,
+      "srcDes": "上联"
+    },
+    {
+      "asstId": "default",
+      "asstName": "默认关联",
+      "destDes": "关联",
+      "direction": "src_to_dest",
+      "edit": true,
+      "srcDes": "关联"
+    }
+  ],
+  "associations": [
+    {
+      "asstType": "bk_mainline",
+      "destModel": "m_module",
+      "edit": true,
+      "mapping": "1:1",
+      "srcModel": "m_process",
+      "uniqueId": "m_process_bk_mainline_m_module"
+    },
+    {
+      "asstType": "bk_mainline",
+      "destModel": "m_set",
+      "edit": true,
+      "mapping": "1:1",
+      "srcModel": "m_module",
+      "uniqueId": "m_module_bk_mainline_m_set"
+    },
+    {
+      "asstType": "bk_mainline",
+      "destModel": "m_biz",
+      "edit": true,
+      "mapping": "1:1",
+      "srcModel": "m_set",
+      "uniqueId": "m_set_bk_mainline_m_biz"
+    },
+    {
+      "asstType": "bk_mainline",
+      "destModel": "m_tenant",
+      "edit": true,
+      "mapping": "1:1",
+      "srcModel": "m_region",
+      "uniqueId": "m_region_bk_mainline_m_tenant"
+    },
+    {
+      "asstType": "bk_mainline",
+      "destModel": "m_region",
+      "edit": true,
+      "mapping": "1:1",
+      "srcModel": "m_security_area",
+      "uniqueId": "m_security_area_bk_mainline_m_region"
+    }
+  ],
+  "businessmodels": [
+    {
+      "icon": "icon-fuwu-active",
+      "nextObjId": "m_set",
+      "nextObjName": "集群",
+      "objId": "m_biz",
+      "objName": "业务",
+      "type": 1
+    },
+    {
+      "icon": "icon-jiqun-mianxing",
+      "nextObjId": "m_module",
+      "nextObjName": "模块",
+      "objId": "m_set",
+      "objName": "集群",
+      "preObjId": "m_biz",
+      "preObjName": "业务",
+      "type": 1
+    },
+    {
+      "icon": "icon-gonggongmokuai",
+      "nextObjId": "m_process",
+      "nextObjName": "主机",
+      "objId": "m_module",
+      "objName": "模块",
+      "preObjId": "m_set",
+      "preObjName": "集群",
+      "type": 1
+    },
+    {
+      "icon": "icon-yunzhuji",
+      "objId": "m_process",
+      "objName": "进程",
+      "preObjId": "m_module",
+      "preObjName": "模块",
+      "type": 1
+    }
+  ],
+  "fields": [
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "host_innerip",
+      "propertyName": "内网IP",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_host"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "host_outerip",
+      "propertyName": "外网IP",
+      "required": false,
+      "type": 1,
+      "uniqueId": "m_host"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "host_pip",
+      "propertyName": "公网IP",
+      "required": false,
+      "type": 1,
+      "uniqueId": "m_host"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "host_name",
+      "propertyName": "主机名称",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_host"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "group_id",
+      "propertyName": "安全域",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_host"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "region_id",
+      "propertyName": "区域",
+      "required": false,
+      "type": 1,
+      "uniqueId": "m_host"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "status",
+      "propertyName": "状态",
+      "required": false,
+      "type": 1,
+      "uniqueId": "m_host"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "os_username",
+      "propertyName": "用户",
+      "required": false,
+      "type": 1,
+      "uniqueId": "m_host"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "cpu",
+      "propertyName": "CPU",
+      "required": false,
+      "type": 1,
+      "uniqueId": "m_host"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "memory_size",
+      "propertyName": "内存",
+      "required": false,
+      "type": 1,
+      "uniqueId": "m_host"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "disk_size",
+      "propertyName": "磁盘",
+      "required": false,
+      "type": 1,
+      "uniqueId": "m_host"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "os_info",
+      "propertyName": "系统版本",
+      "required": false,
+      "type": 1,
+      "uniqueId": "m_host"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "uname",
+      "propertyName": "内核版本",
+      "required": false,
+      "type": 1,
+      "uniqueId": "m_host"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "set_name",
+      "propertyName": "集群名字",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_set"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "set_desc",
+      "propertyName": "集群描述",
+      "required": false,
+      "type": 1,
+      "uniqueId": "m_set"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "module_name",
+      "propertyName": "模块名",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_model"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "set_desc",
+      "propertyName": "模块描述",
+      "required": false,
+      "type": 1,
+      "uniqueId": "m_model"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "account_id",
+      "propertyName": "企业ID",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_tenant"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "obj_name",
+      "propertyName": "企业名称",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_tenant"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "source_type",
+      "propertyName": "类型",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_tenant"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "inst_id",
+      "propertyName": "实例id",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_tenant"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "inst_name",
+      "propertyName": "模型名",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_tenant"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "obj_id",
+      "propertyName": "模型id",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_tenant"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "association_type",
+      "propertyName": "关联类型",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_tenant"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "visible",
+      "propertyName": "可见性",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_tenant"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "account_id",
+      "propertyName": "区域ID",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_region"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "obj_name",
+      "propertyName": "区域名称",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_region"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "source_type",
+      "propertyName": "类型",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_region"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "inst_id",
+      "propertyName": "实例id",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_region"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "inst_name",
+      "propertyName": "模型名",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_region"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "obj_id",
+      "propertyName": "模型id",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_region"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "association_type",
+      "propertyName": "关联类型",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_region"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "belong",
+      "propertyName": "属于",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_region"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "visible",
+      "propertyName": "可见性",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_region"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "account_id",
+      "propertyName": "安全域ID",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_security_area"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "obj_name",
+      "propertyName": "安全域名称",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_security_area"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "source_type",
+      "propertyName": "类型",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_security_area"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "inst_id",
+      "propertyName": "实例id",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_security_area"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "inst_name",
+      "propertyName": "模型名",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_security_area"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "obj_id",
+      "propertyName": "模型id",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_security_area"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "association_type",
+      "propertyName": "关联类型",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_security_area"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "belong",
+      "propertyName": "属于",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_security_area"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "visible",
+      "propertyName": "可见性",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_security_area"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "account_id",
+      "propertyName": "业务ID",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_biz"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "obj_name",
+      "propertyName": "业务名称",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_biz"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "source_type",
+      "propertyName": "类型",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_biz"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "inst_id",
+      "propertyName": "实例id",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_biz"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "inst_name",
+      "propertyName": "模型名",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_biz"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "obj_id",
+      "propertyName": "模型id",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_biz"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "association_type",
+      "propertyName": "关联类型",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_biz"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "visible",
+      "propertyName": "可见性",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_biz"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "account_id",
+      "propertyName": "集群ID",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_set"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "obj_name",
+      "propertyName": "集群名称",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_set"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "source_type",
+      "propertyName": "类型",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_set"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "inst_id",
+      "propertyName": "实例id",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_set"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "inst_name",
+      "propertyName": "模型名",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_set"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "obj_id",
+      "propertyName": "模型id",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_set"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "association_type",
+      "propertyName": "关联类型",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_set"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "belong",
+      "propertyName": "属于",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_set"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "visible",
+      "propertyName": "可见性",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_set"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "account_id",
+      "propertyName": "模块ID",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_module"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "obj_name",
+      "propertyName": "模块名称",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_module"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "source_type",
+      "propertyName": "类型",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_module"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "inst_id",
+      "propertyName": "实例id",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_module"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "inst_name",
+      "propertyName": "模型名",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_module"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "obj_id",
+      "propertyName": "模型id",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_module"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "association_type",
+      "propertyName": "关联类型",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_module"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "belong",
+      "propertyName": "属于",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_module"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "visible",
+      "propertyName": "可见性",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_module"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "name",
+      "propertyName": "进程名",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_process"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "process_rule",
+      "propertyName": "进程规则",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_process"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "protocol",
+      "propertyName": "协议",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_process"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "port",
+      "propertyName": "绑定端口",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_process"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "work_path",
+      "propertyName": "工作目录",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_process"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "run_user",
+      "propertyName": "启动用户",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_process"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "running_status",
+      "propertyName": "运行状态",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_process"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "log_path",
+      "propertyName": "日志文件路径",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_process"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "group_id",
+      "propertyName": "分组id",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_process"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "group_name",
+      "propertyName": "分组名称",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_process"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "host_name",
+      "propertyName": "主机名称",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_process"
+    },
+    {
+      "display": true,
+      "propertyGroup": [
+        "t_default"
+      ],
+      "propertyId": "host_ip",
+      "propertyName": "主机ip",
+      "required": true,
+      "type": 1,
+      "uniqueId": "m_process"
+    }
+  ],
+  "modelgroups": [
+    {
+      "groupName": "主机管理",
+      "type": 1,
+      "uniqueId": "t_host"
+    },
+    {
+      "groupName": "业务拓扑",
+      "type": 1,
+      "uniqueId": "t_biz"
+    },
+    {
+      "groupName": "组织架构",
+      "type": 1,
+      "uniqueId": "t_org"
+    },
+    {
+      "groupName": "网络",
+      "type": 1,
+      "uniqueId": "t_net"
+    },
+    {
+      "groupName": "中间件",
+      "type": 1,
+      "uniqueId": "t_mid"
+    },
+    {
+      "groupName": "基础信息",
+      "type": 1,
+      "uniqueId": "t_default"
+    }
+  ],
+  "models": [
+    {
+      "icon": "icon-gonggongmokuai",
+      "modelGroup": "t_biz",
+      "modelName": "模块",
+      "positionX": "100",
+      "positionY": "300",
+      "type": 1,
+      "uniqueId": "m_module"
+    },
+    {
+      "icon": "icon-jiqun-mianxing",
+      "modelGroup": "t_biz",
+      "modelName": "集群",
+      "positionX": "100",
+      "positionY": "200",
+      "type": 1,
+      "uniqueId": "m_set"
+    },
+    {
+      "icon": "icon-fuwu-active",
+      "modelGroup": "t_org",
+      "modelName": "业务",
+      "positionX": "100",
+      "positionY": "100",
+      "type": 1,
+      "uniqueId": "m_biz"
+    },
+    {
+      "icon": "icon-fuwu-active",
+      "modelGroup": "t_biz",
+      "modelName": "进程",
+      "positionX": "100",
+      "positionY": "400",
+      "type": 1,
+      "uniqueId": "m_process"
+    },
+    {
+      "icon": "icon-fuwu-active",
+      "modelGroup": "t_org",
+      "modelName": "企业",
+      "type": 1,
+      "uniqueId": "m_tenant"
+    },
+    {
+      "icon": "icon-fuwu-active",
+      "modelGroup": "t_org",
+      "modelName": "区域",
+      "type": 1,
+      "uniqueId": "m_region"
+    },
+    {
+      "icon": "icon-fuwu-active",
+      "modelGroup": "t_org",
+      "modelName": "安全域",
+      "type": 1,
+      "uniqueId": "m_security_area"
+    },
+    {
+      "icon": "icon-yunzhuji",
+      "modelGroup": "t_host",
+      "modelName": "主机",
+      "type": 1,
+      "uniqueId": "m_host"
+    }
+  ],
+  "scanJobCatalog": [
+    {
+      "collector": "agent",
+      "name": "同步主机状态",
+      "status": "OPEN"
+    },
+    {
+      "collector": "cpu",
+      "name": "同步cpu容量",
+      "status": "OPEN"
+    },
+    {
+      "collector": "disk_size",
+      "name": "同步disk_size容量",
+      "status": "OPEN"
+    },
+    {
+      "collector": "mem",
+      "name": "同步mem容量",
+      "status": "OPEN"
+    },
+    {
+      "collector": "os_info",
+      "name": "同步os_info",
+      "status": "OPEN"
+    },
+    {
+      "collector": "uname",
+      "name": "同步系统版本",
+      "status": "OPEN"
+    },
+    {
+      "collector": "os_name",
+      "name": "同步osname",
+      "status": "OPEN"
+    },
+    {
+      "collector": "process",
+      "name": "进程扫描",
+      "status": "OPEN"
+    }
+  ]
+}

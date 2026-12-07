@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
+baseline=${1:-$repo/../baseline}
+bundle="$baseline/code/1.9.13.297/liveops-all/ops-config/ops-config-1.0.0.jar"
+expected=e3b316002e4a3aea01b6cecaedb151b7b9d01ad3f61f9309620ee1d3da960041
+actual=$(sha256sum "$bundle")
+if [[ ${actual%% *} != "$expected" ]]; then
+  printf 'Unexpected ops-config JAR checksum\n' >&2
+  exit 1
+fi
+
+work=$(mktemp -d -t liveops-configcenter.XXXXXXXX)
+pg="$(basename "$work")-pg"
+java_pid=
+deps_pid=
+cleanup() {
+  for process in "$java_pid" "$deps_pid"; do
+    if [[ -n $process ]]; then
+      kill "$process" 2>/dev/null || true
+      wait "$process" 2>/dev/null || true
+    fi
+  done
+  docker stop --time 3 "$pg" >/dev/null 2>&1 || true
+  find "$work" -depth -delete
+}
+trap cleanup EXIT
+
+unzip -q "$bundle" 'BOOT-INF/classes/*' 'BOOT-INF/lib/*' -d "$work"
+cp_base="$work:$work/BOOT-INF/classes:$work/BOOT-INF/lib/*"
+javac -proc:none -cp "$cp_base" -d "$work" "$repo/internal/legacyconfigcenter/testdata/ConfigCenterOracle.java"
+python3 "$repo/internal/legacyconfigcenter/testdata/oracle_dependencies.py" > "$work/deps.log" 2>&1 &
+deps_pid=$!
+docker run -d --rm --pull=never --name "$pg" -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1::5432 postgres:16 >/dev/null
+
+deadline=$((SECONDS+10))
+until [[ -s $work/deps.log ]]; do
+  if ! kill -0 "$deps_pid" || (( SECONDS>=deadline )); then
+    cat "$work/deps.log" >&2
+    exit 1
+  fi
+  sleep 0.1
+done
+read -r dep_port < "$work/deps.log"
+cd "$work"
+java -Duser.timezone=UTC "-Doracle.port=$dep_port" -cp "$cp_base" legacyconfigcenter.oracle.ConfigCenterOracle \
+  --server.address=127.0.0.1 --server.port=0 --server.servlet.context-path=/liveops/config \
+  --spring.jackson.default-property-inclusion=NON_NULL --spring.jackson.time-zone=GMT+8 \
+  "--roma.opsRuntimeUrl=http://127.0.0.1:$dep_port/runtime" --opsRuntime.api.type=POST \
+  --opsRuntime.api.default.appid=shared --opsRuntime.api.default.enterprise=tenant \
+  --opsRuntime.iamAccount=local --opsRuntime.iamPwd=synthetic \
+  --opsRuntime.liveops.api.getHostZone.appkey=zones --opsRuntime.liveops.api.getHosts.appkey=hosts \
+  --opsRuntime.iam.api.getIAMToken.appkey=token --opsRuntime.iam.api.queryBaseDatas.appkey=base \
+  --opsRuntime.iam.api.enterpriseList.appkey=enterprises --opsRuntime.iam.api.listProjects.appkey=projects \
+  --opsRuntime.liveops.api.Login.appkey=login --opsRuntime.checkAppKey=check \
+  --opsRuntime.liveops.api.pushBaseDatas.appkey=push --roma.env_zh=test --roma.env_en=test \
+  --aes.key=example --aes.encryptor.first=synthetic --aes.encryptor.second=synthetic \
+  --aes.encryptor.workSeckey=synthetic --aes.encryptor.salt=synthetic > "$work/java.log" 2>&1 &
+java_pid=$!
+deadline=$((SECONDS+30))
+until rg -q '^ORACLE_PORT=' "$work/java.log" && docker exec "$pg" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; do
+  if ! kill -0 "$java_pid" || (( SECONDS>=deadline )); then
+    tail -50 "$work/java.log" >&2
+    exit 1
+  fi
+  sleep 0.2
+done
+port=$(sed -n -E 's/^ORACLE_PORT=([0-9]+)$/\1/p' "$work/java.log")
+cipher=$(sed -n -E 's/^ORACLE_AES=(AESGCM:[0-9A-Fa-f:]+)$/\1/p' "$work/java.log")
+if [[ -z $cipher ]]; then
+  printf 'Missing Java AES-GCM fixture\n' >&2
+  exit 1
+fi
+pg_addr=$(docker port "$pg" 5432/tcp)
+cd "$repo"
+if ! TZ=UTC LIVEOPS_TEST_DATABASE_URL="postgres://postgres@$pg_addr/postgres?sslmode=disable" \
+  LIVEOPS_CONFIG_CENTER_ORACLE_URL="http://127.0.0.1:$port" \
+  LIVEOPS_CONFIG_CENTER_DEPS_URL="http://127.0.0.1:$dep_port" \
+  LIVEOPS_CONFIG_CENTER_AES_FIXTURE="$cipher" go test -count=1 -v ./internal/legacyconfigcenter; then
+  tail -25 "$work/java.log" >&2
+  tail -25 "$work/deps.log" >&2
+  exit 1
+fi

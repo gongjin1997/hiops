@@ -1,0 +1,3 @@
+method	path	file	function	proof
+POST	/liveops/opsFile/api/fileManager/upLoadFile	internal/legacytransfer/files.go	upload	原分片编号/大小与下载协议，Go HTTP、PostgreSQL 原子替换、乱序及幂等回执
+POST	/liveops/opsFile/api/fileManager/downLoadFile	internal/legacytransfer/files.go	download	原分片编号/大小与下载协议，Go HTTP、PostgreSQL 原子替换、乱序及幂等回执

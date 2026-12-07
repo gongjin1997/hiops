@@ -1,0 +1,21 @@
+method	path	releasedService	routeResponsibility	registeredGoEvidence	externalEvidenceNeeded
+POST	/liveops/foundation/api/agent/install	InstallAgentService	提交角色或节点安装，根据结果登记目录或状态	真实 Go 二进制启动与受理回执	原 Runtime 裸机安装或原 Salt Agent
+POST	/liveops/foundation/api/agent/scan	ScanStateForAgentService	读取运行状态并写原目录	scripts/check-node-observations 的真实 Linux 监督器与原列表仅扫描所选目录。TestRoleScanRuntimeScopeAndStatusPostgres、TestRoleScanRejectsLateRuntimeObservationPostgres 核验回环 HTTPS、角色证据、在途与迟到结果。	客户既有站点的独立部署结果以现场回执为准；协议在隔离 HTTPS 实测。
+POST	/liveops/foundation/api/agent/start	StartAgentService	受理旧 Runtime 服务请求，根据返回状态记目录和操作日志	原目录准入、真实受管角色子进程启停、状态0/1与原操作日志、父回执及重试。独立 HTTPS 验证登记旧站点的原请求与结果。	客户既有 Runtime 现场部署和网络；本地与协议验收见节点角色启停说明。
+POST	/liveops/foundation/api/agent/stop	StopAgentService	受理旧 Runtime 服务请求，根据返回状态记目录和操作日志	原目录准入、真实受管角色子进程启停、状态0/1与原操作日志、父回执及重试。独立 HTTPS 验证登记旧站点的原请求与结果。	客户既有 Runtime 现场部署和网络；本地与协议验收见节点角色启停说明。
+POST	/liveops/foundation/api/agent/uninstall	UninstallAgentService	提交卸载，根据结果更新状态及操作日志	实际停止与归档，已验证目录离线	原 Runtime 裸机安装或原 Salt Agent
+POST	/liveops/foundation/api/agent/upgrade	UpdateAgentSoftwareService	提交升级版本并记录回执	实际换版、错误候选回退并保留真实旧版本	原 Runtime 裸机安装或原 Salt Agent
+POST	/liveops/foundation/api/agent/refresh	RefreshAgentService	向 Runtime 收取节点版本与拓扑并同步目录	scripts/check-node-observations 与原页实测两主节点换绑、解除、目录与 CMDB 主机同一标识。TestManagedAgentRefreshCMDBPostgres、TestManagedRefreshCoexistsWithRuntimePostgres 核验同环境接收、重试及混合来源。	客户既有站点的独立部署结果以现场回执为准；协议在隔离 HTTPS 实测。
+POST	/liveops/foundation/api/master/install	InstallMasterService	提交角色或节点安装，根据结果登记目录或状态	真实 Go 二进制启动与受理回执，父路由事件和角色目录已验证	原 Runtime 安装、Salt 主控或专属 MQ
+POST	/liveops/foundation/api/master/scan	ScanStateForMasterService	读取运行状态并写原目录	scripts/check-node-observations 的真实 Linux 监督器与原列表仅扫描所选目录。TestRoleScanRuntimeScopeAndStatusPostgres、TestRoleScanRejectsLateRuntimeObservationPostgres 核验回环 HTTPS、角色证据、在途与迟到结果。	客户既有站点的独立部署结果以现场回执为准；协议在隔离 HTTPS 实测。
+POST	/liveops/foundation/api/master/start	StartMasterService	受理旧 Runtime 服务请求，根据返回状态记目录和操作日志	原目录准入、真实受管角色子进程启停、状态0/1与原操作日志、父回执及重试。独立 HTTPS 验证登记旧站点的原请求与结果。	客户既有 Runtime 现场部署和网络；本地与协议验收见节点角色启停说明。
+POST	/liveops/foundation/api/master/stop	StopMasterService	受理旧 Runtime 服务请求，根据返回状态记目录和操作日志	原目录准入、真实受管角色子进程启停、状态0/1与原操作日志、父回执及重试。独立 HTTPS 验证登记旧站点的原请求与结果。	客户既有 Runtime 现场部署和网络；本地与协议验收见节点角色启停说明。
+POST	/liveops/foundation/api/master/uninstall	UninstallMasterService	提交卸载，根据结果更新状态及操作日志	实际停止与归档，已验证目录离线，父路由事件和角色目录已验证	原 Runtime 安装、Salt 主控或专属 MQ
+POST	/liveops/foundation/api/master/upgrade	UpdateMasterSoftwareService	提交升级版本并记录回执	实际换版、错误候选回退并保留真实旧版本，父路由事件和角色目录已验证	原 Runtime 安装、Salt 主控或专属 MQ
+POST	/liveops/foundation/api/router/install	InstallRouterService	提交角色或节点安装，根据结果登记目录或状态	真实 Go 二进制启动与受理回执，父路由事件和角色目录已验证	原 Runtime 安装、Salt 主控或专属 MQ
+POST	/liveops/foundation/api/router/scan	ScanStateForRouterService	读取运行状态并写原目录	scripts/check-node-observations 的真实 Linux 监督器与原列表仅扫描所选目录。TestRoleScanRuntimeScopeAndStatusPostgres、TestRoleScanRejectsLateRuntimeObservationPostgres 核验回环 HTTPS、角色证据、在途与迟到结果。	客户既有站点的独立部署结果以现场回执为准；协议在隔离 HTTPS 实测。
+POST	/liveops/foundation/api/router/start	StartRouterService	受理旧 Runtime 服务请求，根据返回状态记目录和操作日志	原目录准入、真实受管角色子进程启停、状态0/1与原操作日志、父回执及重试。独立 HTTPS 验证登记旧站点的原请求与结果。	客户既有 Runtime 现场部署和网络；本地与协议验收见节点角色启停说明。
+POST	/liveops/foundation/api/router/stop	StopRouterService	受理旧 Runtime 服务请求，根据返回状态记目录和操作日志	原目录准入、真实受管角色子进程启停、状态0/1与原操作日志、父回执及重试。独立 HTTPS 验证登记旧站点的原请求与结果。	客户既有 Runtime 现场部署和网络；本地与协议验收见节点角色启停说明。
+POST	/liveops/foundation/api/router/uninstall	UninstallRouterService	提交卸载，根据结果更新状态及操作日志	实际停止与归档，已验证目录离线，父路由事件和角色目录已验证	原 Runtime 安装、Salt 主控或专属 MQ
+POST	/liveops/foundation/api/router/upgrade	UpdateRouterSoftwareService	提交升级版本并记录回执	实际换版、错误候选回退并保留真实旧版本，父路由事件和角色目录已验证	原 Runtime 安装、Salt 主控或专属 MQ
+POST	/liveops/foundation/api/router/refresh	RefreshRouterService	向 Runtime 收取节点版本与拓扑并同步目录	scripts/check-node-observations 使用实际父子 Router 进程重建版本与父关系；TestManagedRefreshCoexistsWithRuntimePostgres、TestHeartbeatDiscoveryRefreshPostgres 核验同一环境中受管角色与 HTTPS 目录发现。	客户既有站点的独立部署结果以现场回执为准；协议在隔离 HTTPS 实测。

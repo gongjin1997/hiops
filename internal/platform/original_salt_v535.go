@@ -1,0 +1,401 @@
+package platform
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"liveops/internal/legacysystem"
+)
+
+const saltRemoteCopyDocFamily = "salt_remote_copy_t"
+
+type saltRemoteCopyRecord struct {
+	JID         string            `json:"jid"`
+	AppID       string            `json:"appId"`
+	Actor       string            `json:"actor"`
+	Src         string            `json:"src"`
+	SrcFileName string            `json:"srcFileName"`
+	TgtFileName string            `json:"tgtFileName"`
+	Targets     []string          `json:"targets"`
+	TargetGrant map[string]string `json:"targetGrants"`
+	Statuses    map[string]string `json:"statuses"`
+	CreatedAt   string            `json:"createdAt"`
+	UpdatedAt   string            `json:"updatedAt"`
+}
+
+func randomSaltJIDHex() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+func (a originalAgentAPI) saltCheckAction(w http.ResponseWriter, r *http.Request, scope saltScope, in saltActionInput) {
+	if len(in.Args) != 0 || len(in.TargetIPs) != 0 {
+		originalAgentResult(w, 422, nil, "test.check 不接受额外参数")
+		return
+	}
+	names, err := originalSaltTargets(in.Targets)
+	if err != nil {
+		originalAgentFailure(w, err)
+		return
+	}
+	if len(names) == 0 {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, portalInput{"return": []portalInput{{}}})
+		return
+	}
+
+	tx, err := a.originalAgentTx(r)
+	if err != nil {
+		originalAgentFailure(w, err)
+		return
+	}
+	defer tx.Rollback()
+
+	ctx, env, app := r.Context(), a.server.legacyProject(), a.server.legacyAppID()
+	allowedLocal := scope.local()
+	var externalTargets []legacysystem.SaltTarget
+	externalByName := map[string]legacysystem.SaltTarget{}
+	if len(scope.External) > 0 {
+		err = a.server.withSaltFileTables(ctx, tx, func(control string) error {
+			for _, name := range names {
+				if !validSaltSelector(name) {
+					return &releaseError{422, "目标主机格式无效"}
+				}
+				found, e := legacysystem.SaltTargets(ctx, tx, control, env, app, name)
+				if e != nil {
+					return e
+				}
+				if len(found) == 1 {
+					if rev, ok := scope.External[found[0].Grant]; ok && rev == found[0].Master.Revision {
+						externalTargets = append(externalTargets, found[0])
+						externalByName[name] = found[0]
+					}
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			originalAgentFailure(w, err)
+			return
+		}
+	}
+
+	result := portalInput{}
+	for _, name := range names {
+		hostMap := portalInput{}
+		if _, isExt := externalByName[name]; isExt {
+			result[name] = hostMap
+			continue
+		}
+		node, lookupErr := lookupOriginalAgent(r, tx, env, name)
+		switch {
+		case errors.Is(lookupErr, sql.ErrNoRows):
+			hostMap["local"] = "unregistered"
+		case lookupErr != nil:
+			originalAgentFailure(w, lookupErr)
+			return
+		case !node.Enabled:
+			hostMap["local"] = "rejected"
+		case allowedLocal != nil && !allowedLocal[node.ID]:
+			hostMap["local"] = "denied"
+		case node.Online:
+			hostMap["local"] = "ok"
+		default:
+			hostMap["local"] = "timeout"
+		}
+		result[name] = hostMap
+	}
+	_ = tx.Rollback()
+
+	probeCtx, cancel := contextWithSaltDeadline(r)
+	defer cancel()
+	for _, target := range externalTargets {
+		masterKey := fmt.Sprintf("master-%d", target.Master.ID)
+		status, _ := a.salt.CheckMinionStatus(probeCtx, target)
+		if status == "" {
+			status = "unregistered"
+		}
+		for _, name := range names {
+			if matched, ok := externalByName[name]; ok && matched.AssetID == target.AssetID {
+				if hm, ok := result[name].(portalInput); ok {
+					hm[masterKey] = status
+				}
+			}
+		}
+	}
+
+	a.server.recordLegacyAudit(r, "legacy.salt.check", fmt.Sprintf("hosts=%d", len(names)))
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, portalInput{"return": result})
+}
+
+func (a originalAgentAPI) saltFileCheckHashAction(w http.ResponseWriter, r *http.Request, scope saltScope, in saltActionInput) {
+	if len(in.TargetIPs) != 0 || len(in.Args) != 2 {
+		originalAgentResult(w, 422, nil, "file.check_hash 需要精确两个参数：[路径, 摘要]")
+		return
+	}
+	filePath := strings.TrimSpace(in.Args[0])
+	expectedHash := strings.TrimSpace(in.Args[1])
+	if !legacysystem.ValidSaltManagedPath(filePath) || !legacysystem.ValidSaltHashArg(expectedHash) {
+		originalAgentResult(w, 422, nil, "file.check_hash 仅允许校验 /liveops/files/ 下文件的合法摘要")
+		return
+	}
+	names, err := originalSaltTargets(in.Targets)
+	if err != nil {
+		originalAgentFailure(w, err)
+		return
+	}
+	if len(names) == 0 {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, portalInput{"return": []portalInput{{}}})
+		return
+	}
+	tx, err := a.saltFileTx(r)
+	if err != nil {
+		originalAgentFailure(w, err)
+		return
+	}
+	defer tx.Rollback()
+
+	ctx, env, app := r.Context(), a.server.legacyProject(), a.server.legacyAppID()
+	targets := make([]legacysystem.SaltTarget, 0, len(names))
+	nameByAsset := map[string]string{}
+	err = a.server.withSaltFileTables(ctx, tx, func(control string) error {
+		seen := map[string]bool{}
+		for _, name := range names {
+			if !validSaltSelector(name) {
+				return &releaseError{422, "目标主机格式无效"}
+			}
+			found, e := legacysystem.SaltTargets(ctx, tx, control, env, app, name)
+			if e != nil {
+				return e
+			}
+			if len(found) != 1 {
+				return &releaseError{403, "主机没有当前应用的有效 Salt 归属"}
+			}
+			t := found[0]
+			if rev, ok := scope.External[t.Grant]; !ok || rev != t.Master.Revision {
+				return &releaseError{403, "主机不属于当前票据范围"}
+			}
+			if seen[t.AssetID] {
+				return &releaseError{422, "目标主机重复"}
+			}
+			seen[t.AssetID] = true
+			targets = append(targets, t)
+			nameByAsset[t.AssetID] = name
+		}
+		return nil
+	})
+	_ = tx.Rollback()
+	if err != nil {
+		originalAgentFailure(w, err)
+		return
+	}
+
+	probeCtx, cancel := contextWithSaltDeadline(r)
+	defer cancel()
+	out := portalInput{}
+	for _, target := range targets {
+		ok, checkErr := a.salt.CheckRegisteredFileHash(probeCtx, target, filePath, expectedHash)
+		out[nameByAsset[target.AssetID]] = checkErr == nil && ok
+	}
+
+	a.server.recordLegacyAudit(r, "legacy.salt.file_check_hash", filePath)
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, portalInput{"return": []portalInput{out}})
+}
+
+func (a originalAgentAPI) saltRemoteCopyAction(w http.ResponseWriter, r *http.Request, scope saltScope, in saltActionInput) {
+	srcName := strings.TrimSpace(in.Src)
+	srcPath := strings.TrimSpace(in.SrcFileName)
+	tgtPath := strings.TrimSpace(in.TgtFileName)
+	if srcName == "" || !validSaltSelector(srcName) {
+		originalAgentResult(w, 422, nil, "file.remote_copy 缺少合法源主机 src")
+		return
+	}
+	if !legacysystem.ValidSaltManagedPath(srcPath) || !legacysystem.ValidSaltManagedPath(tgtPath) {
+		originalAgentResult(w, 422, nil, "file.remote_copy 源路径和目标路径均须位于 /liveops/files/ 下")
+		return
+	}
+	targetNames, err := originalSaltTargets(in.Targets)
+	if err != nil {
+		originalAgentFailure(w, err)
+		return
+	}
+	if len(targetNames) == 0 {
+		originalAgentResult(w, 422, nil, "file.remote_copy 至少需要一个目标主机")
+		return
+	}
+
+	tx, err := a.saltFileTx(r)
+	if err != nil {
+		originalAgentFailure(w, err)
+		return
+	}
+	defer tx.Rollback()
+
+	ctx, env, app, actor := r.Context(), a.server.legacyProject(), a.server.legacyAppID(), r.Header.Get("userid")
+	var srcTarget legacysystem.SaltTarget
+	dstTargets := make([]legacysystem.SaltTarget, 0, len(targetNames))
+	dstByName := make(map[string]legacysystem.SaltTarget, len(targetNames))
+
+	err = a.server.withSaltFileTables(ctx, tx, func(control string) error {
+		srcFound, e := legacysystem.SaltTargets(ctx, tx, control, env, app, srcName)
+		if e != nil {
+			return e
+		}
+		if len(srcFound) != 1 {
+			return &releaseError{403, "源主机未被当前应用纳管"}
+		}
+		if rev, ok := scope.External[srcFound[0].Grant]; !ok || rev != srcFound[0].Master.Revision {
+			return &releaseError{403, "源主机不属于当前票据范围"}
+		}
+		srcTarget = srcFound[0]
+
+		seen := map[string]bool{}
+		for _, name := range targetNames {
+			if !validSaltSelector(name) {
+				return &releaseError{422, "目标主机格式无效"}
+			}
+			found, e := legacysystem.SaltTargets(ctx, tx, control, env, app, name)
+			if e != nil {
+				return e
+			}
+			if len(found) != 1 {
+				return &releaseError{403, "目标主机没有当前应用的有效 Salt 归属"}
+			}
+			t := found[0]
+			if rev, ok := scope.External[t.Grant]; !ok || rev != t.Master.Revision {
+				return &releaseError{403, "目标主机不属于当前票据范围"}
+			}
+			if seen[t.AssetID] {
+				return &releaseError{422, "目标主机重复"}
+			}
+			seen[t.AssetID] = true
+			dstTargets = append(dstTargets, t)
+			dstByName[name] = t
+		}
+		return nil
+	})
+	_ = tx.Rollback()
+	if err != nil {
+		originalAgentFailure(w, err)
+		return
+	}
+
+	jid := randomSaltJIDHex()
+	now := time.Now().UTC().Format(time.RFC3339)
+	rec := saltRemoteCopyRecord{
+		JID:         jid,
+		AppID:       app,
+		Actor:       actor,
+		Src:         srcName,
+		SrcFileName: srcPath,
+		TgtFileName: tgtPath,
+		Targets:     append([]string(nil), targetNames...),
+		TargetGrant: make(map[string]string, len(targetNames)),
+		Statuses:    make(map[string]string, len(targetNames)),
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	for _, name := range targetNames {
+		rec.TargetGrant[name] = dstByName[name].Grant
+		rec.Statuses[name] = "Running"
+	}
+	if err := saveSaltRemoteCopyRecord(ctx, a.server.DB, rec); err != nil {
+		originalAgentFailure(w, err)
+		return
+	}
+
+	// Execute real cross-master verified copy asynchronously and persist terminal status to PG.
+	backend := a.salt
+	db := a.server.DB
+	go func(record saltRemoteCopyRecord, src legacysystem.SaltTarget, dsts []legacysystem.SaltTarget, names []string) {
+		bgCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		setAllFail := func(msg string) {
+			for _, n := range names {
+				record.Statuses[n] = msg
+			}
+			record.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+			_ = saveSaltRemoteCopyRecord(bgCtx, db, record)
+		}
+		exists, existsErr := backend.RegisteredFileExists(bgCtx, src, record.SrcFileName)
+		if existsErr != nil {
+			setAllFail("Fail:检查源文件是否存在," + existsErr.Error())
+			return
+		}
+		if !exists {
+			setAllFail("Fail:file.file_exists is false")
+			return
+		}
+		payload, digest, collectErr := backend.CollectRegisteredFileForRemoteCopy(bgCtx, src, record.SrcFileName)
+		if collectErr != nil {
+			setAllFail("Fail:源主机文件读取失败," + collectErr.Error())
+			return
+		}
+		for i, dst := range dsts {
+			name := names[i]
+			if writeErr := backend.WriteRegisteredFileBytes(bgCtx, dst, record.TgtFileName, payload, digest); writeErr != nil {
+				record.Statuses[name] = "Fail:目标主机写入失败," + writeErr.Error()
+			} else {
+				record.Statuses[name] = "Success"
+			}
+		}
+		record.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		_ = saveSaltRemoteCopyRecord(bgCtx, db, record)
+	}(rec, srcTarget, dstTargets, append([]string(nil), targetNames...))
+
+	a.server.recordLegacyAudit(r, "legacy.salt.remote_copy", jid)
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, portalInput{"return": []portalInput{{"jid": jid, "minions": targetNames}}})
+}
+
+func saveSaltRemoteCopyRecord(ctx context.Context, db *sql.DB, rec saltRemoteCopyRecord) error {
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, `INSERT INTO liveops_deployment_doc(family,id,payload) VALUES($1,$2,$3::jsonb)
+ ON CONFLICT (family,id) DO UPDATE SET payload=excluded.payload`, saltRemoteCopyDocFamily, rec.JID, string(raw))
+	return err
+}
+
+func (a originalAgentAPI) lookupRemoteCopyJID(r *http.Request, scope saltScope, jid string) (portalInput, bool, error) {
+	var raw []byte
+	err := a.server.DB.QueryRowContext(r.Context(),
+		`SELECT payload FROM liveops_deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`,
+		saltRemoteCopyDocFamily, jid, a.server.legacyAppID()).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, true, err
+	}
+	var rec saltRemoteCopyRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		return nil, true, err
+	}
+	actor := r.Header.Get("userid")
+	if rec.Actor != actor && r.Header.Get("LiveOps-Role") != "admin" {
+		return nil, true, &releaseError{403, "无权查询此远程文件复制任务"}
+	}
+	out := portalInput{}
+	for _, name := range rec.Targets {
+		grant := rec.TargetGrant[name]
+		if _, ok := scope.External[grant]; !ok {
+			return nil, true, &releaseError{403, "当前票据未授权此作业的所有主机"}
+		}
+		out[name] = rec.Statuses[name]
+	}
+	return portalInput{"return": []portalInput{out}}, true, nil
+}

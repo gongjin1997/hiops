@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>运维总览 · 运维平台</title><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="kit.css">
+<style>
+  .todo { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 24px; border-bottom: 1px solid var(--hi-color-border); }
+  .todo:last-child { border-bottom: 0; }
+  .todo .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .todo .what b { font-weight: 600; }
+  .todo .when { color: var(--hi-color-text-tertiary); white-space: nowrap; }
+  .bars14 { display: flex; align-items: flex-end; gap: 6px; height: 88px; }
+  .bars14 i { flex: 1; min-height: 2px; border-radius: 2px 2px 0 0; background: var(--hi-color-primary-border); }
+  .bars14 i.on { background: var(--hi-color-primary); }
+  .health { display: grid; grid-template-columns: repeat(15, 1fr); gap: 4px; }
+  .health i { height: 14px; border-radius: 3px; background: var(--hi-color-success-icon); }
+  .health i.e { background: var(--hi-color-error); }
+  .quick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .quick a { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius); color: var(--hi-color-text); }
+  .quick a:hover { border-color: var(--hi-color-border-strong); background: var(--hi-color-fill-1); }
+  .quick a svg.i { color: var(--hi-color-text-secondary); }
+</style></head>
+<body data-nav="home" data-crumb="运维总览" data-env="production" data-env-name="华东生产">
+  <div class="stats">
+    <a class="card stat" href="#"><div class="k">进行中的工程</div><div class="v num">3</div><div class="s">1 个在暂停点等待继续</div></a>
+    <a class="card stat" href="#"><div class="k">待我审批</div><div class="v num">4</div><div class="s">高危操作 2、资源申请 1、待验收 1</div></a>
+    <a class="card stat" href="#"><div class="k">近 7 天失败作业</div><div class="v num" style="color:var(--hi-color-error)">5</div><div class="s">较上周多 2 个</div></a>
+    <a class="card stat" href="#"><div class="k">在线节点</div><div class="v num">42<small>/ 45</small></div><div class="s">3 个节点心跳超时</div></a>
+  </div>
+
+  <div class="row fill">
+    <div class="col" style="flex:1.7">
+      <section class="card stack">
+        <div class="card-head"><h2 class="card-title">待我处理</h2><div class="extra"><a href="#">进入审批中心</a></div></div>
+        <div class="todo"><span class="tag warning"><i data-i="warn"></i>待审批</span><div class="what">王敏申请在 <b>6 台主机</b> 上执行脚本 start-service.sh</div><span class="when">10 分钟前</span><button class="btn sm">去处理</button></div>
+        <div class="todo"><span class="tag warning"><i data-i="warn"></i>等待继续</span><div class="what"><b>核心交易平台 3.2.0 部署</b> 的 M3 批次停在暂停点</div><span class="when">32 分钟前</span><button class="btn sm">去处理</button></div>
+        <div class="todo"><span class="tag warning"><i data-i="warn"></i>待验收</span><div class="what">变更 <b>搜索集群扩容到 8.19.0</b> 三批已全部成功，等待验收</div><span class="when">昨天 21:05</span><button class="btn sm">去处理</button></div>
+      </section>
+      <section class="card fill">
+        <div class="card-head"><h2 class="card-title">最近的工程</h2><div class="extra"><a href="#">查看全部</a></div></div>
+        <div class="table-wrap">
+          <table class="table"><thead><tr><th>工程名称</th><th>场景</th><th>阶段</th><th>状态</th><th>更新时间</th></tr></thead><tbody>
+            <tr><td><a class="name" href="#">核心交易平台 3.2.0 部署</a></td><td><span class="tag">全量部署</span></td><td>部署与调测 · M2</td><td><span class="status processing">部署中</span></td><td class="num muted nowrap">2026-12-02 11:28:41</td></tr>
+            <tr><td><a class="name" href="#">支付网关扩容</a></td><td><span class="tag">规格扩容</span></td><td>执行与调测 · 服务调测</td><td><span class="status processing">调测中</span></td><td class="num muted nowrap">2026-12-02 11:04:17</td></tr>
+            <tr><td><a class="name" href="#">网关集群升级 3.2.0</a></td><td><span class="tag">补丁升级</span></td><td>升级前准备 · 制品推送</td><td><span class="status processing">准备中</span></td><td class="num muted nowrap">2026-12-02 10:51:09</td></tr>
+            <tr><td><a class="name" href="#">订单中心升级 3.2.0</a></td><td><span class="tag">补丁升级</span></td><td>已提交</td><td><span class="status success">成功</span></td><td class="num muted nowrap">2026-12-01 18:46:02</td></tr>
+            <tr><td><a class="name" href="#">消息平台 3.0.9 部署</a></td><td><span class="tag">全量部署</span></td><td>部署前准备 · 制品检查</td><td><span class="status error">失败</span></td><td class="num muted nowrap">2026-11-30 21:05:44</td></tr>
+            <tr><td><a class="name" href="#">用户中心升级 3.1.9</a></td><td><span class="tag">补丁升级</span></td><td>已提交</td><td><span class="status success">成功</span></td><td class="num muted nowrap">2026-11-30 17:12:36</td></tr>
+            <tr><td><a class="name" href="#">支付网关服务调测</a></td><td><span class="tag">服务调测</span></td><td>服务调测</td><td><span class="status">未开始</span></td><td class="num muted nowrap">2026-11-29 11:52:40</td></tr>
+            <tr><td><a class="name" href="#">报表服务 3.1.2 部署</a></td><td><span class="tag">全量部署</span></td><td>已提交</td><td><span class="status success">成功</span></td><td class="num muted nowrap">2026-11-28 19:20:15</td></tr>
+          </tbody></table>
+        </div>
+      </section>
+    </div>
+    <div class="col" style="flex:1">
+      <section class="card stack">
+        <div class="card-head"><h2 class="card-title">节点健康</h2><div class="extra"><a href="#">查看节点</a></div></div>
+        <div class="card-pad" style="padding-top:16px;padding-bottom:16px">
+          <div class="health" role="img" aria-label="45 个节点：在线 42，心跳超时 3">
+            <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+            <i></i><i></i><i></i><i></i><i></i><i></i><i class="e"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+            <i></i><i></i><i></i><i></i><i class="e"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="e"></i><i></i>
+          </div>
+          <div style="display:flex;gap:20px;margin-top:12px"><span class="status success">在线 42</span><span class="status error">心跳超时 3</span></div>
+        </div>
+      </section>
+      <section class="card stack">
+        <div class="card-head"><h2 class="card-title">近 14 天部署次数</h2><div class="extra"><span class="hint">共 37 次，成功 32 次</span></div></div>
+        <div class="card-pad" style="padding-top:16px;padding-bottom:12px">
+          <div class="bars14" role="img" aria-label="近 14 天每天的部署次数">
+            <i style="height:20%"></i><i style="height:35%"></i><i style="height:15%"></i><i style="height:0"></i><i style="height:5%"></i><i style="height:45%"></i><i style="height:60%"></i><i style="height:30%"></i><i style="height:50%"></i><i style="height:25%"></i><i style="height:0"></i><i style="height:10%"></i><i style="height:80%"></i><i class="on" style="height:55%"></i>
+          </div>
+          <div style="display:flex;justify-content:space-between;margin-top:4px" class="hint"><span>11-19</span><span>11-26</span><span>今天</span></div>
+        </div>
+      </section>
+      <section class="card fill">
+        <div class="card-head"><h2 class="card-title">常用入口</h2></div>
+        <div class="card-pad scroll" style="padding-top:16px;padding-bottom:16px">
+          <div class="quick">
+            <a href="#"><i data-i="box"></i>新建工程</a><a href="#"><i data-i="rocket"></i>新建发布</a>
+            <a href="#"><i data-i="upload"></i>文件分发</a><a href="#"><i data-i="terminal"></i>命令执行</a>
+            <a href="#"><i data-i="layers"></i>创建堆栈</a><a href="#"><i data-i="server"></i>主机资产</a>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+<script src="kit.js"></script>
+</body></html>

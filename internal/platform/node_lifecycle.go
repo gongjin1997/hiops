@@ -1,0 +1,380 @@
+package platform
+
+import (
+	"context"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+
+	"liveops/internal/nodelifecycle"
+)
+
+// The queue lives in the same schema as the node identity. A queued request
+// records the registered node address, environment, name and credential hash
+// so a reassignment or token rotation cannot authorize stale work.
+const nodeLifecycleSchema = `
+CREATE TABLE relay_node_lifecycle (
+ id text PRIMARY KEY, project_id text NOT NULL REFERENCES projects(id),
+ node_id text NOT NULL REFERENCES nodes(id), application text NOT NULL,
+ environment text NOT NULL, target_name text NOT NULL, target_address text NOT NULL,
+ target_token_hash text NOT NULL, actor text NOT NULL,
+ action text NOT NULL CHECK (action IN ('start','stop','reload','status')),
+ status text NOT NULL CHECK (status IN ('queued','leased','succeeded','failed','unknown','expired')),
+ lease_hash text, lease_until timestamptz, observed_state text,
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ finished_at timestamptz
+);
+CREATE UNIQUE INDEX relay_node_lifecycle_pending
+ ON relay_node_lifecycle(node_id) WHERE status IN ('queued','leased');
+CREATE INDEX relay_node_lifecycle_project ON relay_node_lifecycle(project_id,created_at DESC,id);
+`
+
+var errNodeLifecycleBusy = errors.New("节点已有待处理的服务动作")
+var errNodeLifecycleChanged = errors.New("原节点登记已变更，需要重新授权作业")
+var errNodeLifecycleAuthority = errors.New("本地服务控制需要当前环境管理员权限")
+
+func (s *Server) queueLegacyNodeAction(r *http.Request, action, hostname, address string) (string, bool, error) {
+	return s.queueNodeAction(r, action, hostname, address, "")
+}
+
+func (s *Server) queueNodeAction(r *http.Request, action, hostname, address, nodeID string) (string, bool, error) {
+	return s.queueCorrelatedNodeAction(r, action, hostname, address, nodeID, "")
+}
+
+func (s *Server) queueCorrelatedNodeAction(r *http.Request, action, hostname, address, nodeID, correlationID string) (string, bool, error) {
+	if !nodelifecycle.ValidAction(action) || nodeID == "" && hostname == "" && address == "" {
+		return "", false, nil
+	}
+	root := s.platformServer()
+	ctx := r.Context()
+	project, app := r.PathValue("project"), r.Header.Get("ops-appid")
+	actor := r.Header.Get("userid")
+	if project == "" || app == "" || actor == "" {
+		return "", false, nil
+	}
+	if !validReleaseText(app, 128) {
+		return "", true, errors.New("本地服务应用标识无效")
+	}
+	tx, err := root.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return "", false, err
+	}
+	defer tx.Rollback()
+	if err := lockReleaseProject(ctx, tx, project); err != nil {
+		return "", false, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id,environment,name,coalesce(address,''),token_hash,
+ disabled_at IS NULL FROM nodes
+ WHERE project_id=$1 AND (($4<>'' AND id=$4) OR
+ ($4='' AND (($2<>'' AND name=$2) OR ($3<>'' AND address=$3))))
+ ORDER BY id LIMIT 2 FOR NO KEY UPDATE`, project, hostname, address, nodeID)
+	if err != nil {
+		return "", false, err
+	}
+	type enrolledTarget struct {
+		id, environment, name, address, tokenHash string
+		enabled                                   bool
+	}
+	var targets []enrolledTarget
+	for rows.Next() {
+		var target enrolledTarget
+		if err := rows.Scan(&target.id, &target.environment, &target.name, &target.address, &target.tokenHash, &target.enabled); err != nil {
+			rows.Close()
+			return "", false, err
+		}
+		targets = append(targets, target)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return "", false, err
+	}
+	if err := rows.Close(); err != nil {
+		return "", false, err
+	}
+	if len(targets) == 0 {
+		return "", false, nil
+	}
+	if len(targets) != 1 || !targets[0].enabled {
+		return "", true, errors.New("已登记节点停用或主机绑定不唯一")
+	}
+	var role string
+	err = tx.QueryRowContext(ctx, `SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
+WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active' FOR SHARE OF m,u`, project, actor).Scan(&role)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && role != "admin" {
+		return "", true, errNodeLifecycleAuthority
+	}
+	if err != nil {
+		return "", true, err
+	}
+	target := targets[0]
+	if err := expireNodeLifecycle(ctx, tx, target.id); err != nil {
+		return "", true, err
+	}
+	if correlationID != "" {
+		var existing bool
+		err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM relay_node_lifecycle WHERE id=$1 AND project_id=$2"+
+			" AND installed_task_id IS NULL AND node_id=$3 AND application=$4 AND actor=$5 AND action=$6 AND environment=$7"+
+			" AND target_name=$8 AND target_address=$9 AND target_token_hash=$10)",
+			correlationID, project, target.id, app, actor, action, target.environment, target.name, target.address, target.tokenHash).Scan(&existing)
+		if err != nil {
+			return "", true, err
+		}
+		if existing {
+			return correlationID, true, tx.Commit()
+		}
+		var occupied bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM relay_node_lifecycle WHERE id=$1)", correlationID).Scan(&occupied); err != nil {
+			return "", true, err
+		}
+		if occupied {
+			return "", true, errNodeLifecycleChanged
+		}
+	}
+	var pending, priorAction, priorApp string
+	var installed bool
+	err = tx.QueryRowContext(ctx, `SELECT id,action,application,installed_task_id IS NOT NULL FROM relay_node_lifecycle
+ WHERE node_id=$1 AND status IN ('queued','leased')`, target.id).Scan(&pending, &priorAction, &priorApp, &installed)
+	if err == nil {
+		if installed || correlationID != "" || priorAction != action || priorApp != app {
+			return "", true, errNodeLifecycleBusy
+		}
+		return pending, true, tx.Commit()
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", true, err
+	}
+	id := correlationID
+	if id == "" {
+		id = uid()
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO relay_node_lifecycle
+ (id,project_id,node_id,application,environment,target_name,target_address,target_token_hash,actor,action,status)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'queued')`, id, project, target.id, app, target.environment, target.name, target.address, target.tokenHash, actor, action)
+	if err != nil {
+		return "", true, err
+	}
+	if err = tx.Commit(); err != nil {
+		return "", true, err
+	}
+	return id, true, nil
+}
+
+func nodeLifecycleInFlight(ctx context.Context, tx *sql.Tx, node string) (bool, error) {
+	if err := expireNodeLifecycle(ctx, tx, node); err != nil {
+		return false, err
+	}
+	var leased bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_node_lifecycle
+ WHERE node_id=$1 AND status='leased' AND lease_until>=clock_timestamp())`, node).Scan(&leased)
+	return leased, err
+}
+
+func expireNodeLifecycle(ctx context.Context, tx *sql.Tx, node string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE relay_node_lifecycle
+ SET status=CASE WHEN status='queued' THEN 'expired' ELSE 'unknown' END,
+     finished_at=CASE WHEN installed_task_id IS NULL THEN clock_timestamp()
+       WHEN status='queued' THEN created_at+interval '5 minutes' ELSE lease_until END,
+     observed_health=CASE WHEN installed_task_id IS NOT NULL AND status='leased' THEN 'unknown' ELSE observed_health END,
+     result_reason=CASE WHEN installed_task_id IS NOT NULL AND status='leased' THEN 'action-unconfirmed' ELSE result_reason END
+ WHERE node_id=$1 AND ((status='queued' AND created_at<clock_timestamp()-interval '5 minutes')
+    OR (status='leased' AND lease_until<clock_timestamp()))`, node)
+	return err
+}
+
+func (s *Server) claimNodeLifecycle(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	tx, agent, err := s.releaseAgentTransaction(ctx, r)
+	if err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if err = expireNodeLifecycle(ctx, tx, agent.ID); err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	lease, err := randomReleaseLease()
+	if err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	var request nodelifecycle.Work
+	err = tx.QueryRowContext(ctx, `UPDATE relay_node_lifecycle d
+ SET status='leased',lease_hash=$3,lease_until=clock_timestamp()+interval '45 seconds'
+ FROM nodes n,memberships m,users u
+ WHERE d.node_id=$1 AND d.project_id=$2 AND d.status='queued' AND d.installed_task_id IS NULL
+   AND n.id=d.node_id AND n.project_id=d.project_id AND n.disabled_at IS NULL
+   AND n.name=d.target_name AND coalesce(n.address,'')=d.target_address
+   AND n.environment=d.environment AND n.token_hash=d.target_token_hash
+   AND m.project_id=d.project_id AND m.user_id=d.actor AND m.role='admin'
+   AND u.id=m.user_id AND u.account_status='active'
+   AND NOT EXISTS(SELECT 1 FROM relay_release_tasks t WHERE t.node_id=n.id AND t.status='running')
+   AND NOT EXISTS(SELECT 1 FROM relay_node_agent_installs q WHERE q.node_id=n.id AND `+provisionInFlight+`)
+ RETURNING d.id,d.action,d.application,d.environment`, agent.ID, agent.Project, releaseHash([]byte(lease))).
+		Scan(&request.ID, &request.Action, &request.Application, &request.Environment)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		respondReleaseError(w, err)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	out := struct {
+		Work *nodelifecycle.Work `json:"work"`
+	}{}
+	if request.ID != "" {
+		request.Lease = lease
+		out.Work = &request
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) reportNodeLifecycle(w http.ResponseWriter, r *http.Request) {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+	decoder.DisallowUnknownFields()
+	var report nodelifecycle.Result
+	if decoder.Decode(&report) != nil || decoder.Decode(new(any)) != io.EOF ||
+		len(report.Lease) != 64 || len(report.State) > 32 || report.Success && report.Uncertain {
+		fail(w, http.StatusBadRequest, "本地服务回执无效")
+		return
+	}
+	ctx := r.Context()
+	tx, agent, err := s.releaseAgentTransaction(ctx, r)
+	if err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	id := r.PathValue("id")
+	var action, hash, status string
+	var leaseActive, installed bool
+	err = tx.QueryRowContext(ctx, `SELECT action,coalesce(lease_hash,''),status,coalesce(lease_until>=clock_timestamp(),false),
+ installed_task_id IS NOT NULL
+ FROM relay_node_lifecycle d WHERE d.id=$1 AND d.node_id=$2 AND d.project_id=$3
+ AND EXISTS(SELECT 1 FROM nodes n WHERE n.id=d.node_id AND n.project_id=d.project_id
+  AND n.name=d.target_name AND coalesce(n.address,'')=d.target_address
+  AND n.environment=d.environment AND n.token_hash=d.target_token_hash AND n.disabled_at IS NULL)
+ FOR UPDATE`, id, agent.ID, agent.Project).
+		Scan(&action, &hash, &status, &leaseActive, &installed)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (!installed && status != "leased" || !leaseActive ||
+		subtle.ConstantTimeCompare([]byte(hash), []byte(releaseHash([]byte(report.Lease)))) != 1) {
+		fail(w, http.StatusConflict, "本地服务动作已结束或租约无效")
+		return
+	}
+	if err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	if installed {
+		if err := finishInstalledService(ctx, tx, id, action, status, report); err != nil {
+			respondReleaseError(w, err)
+			return
+		}
+		if err := tx.Commit(); err != nil {
+			respondReleaseError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"accepted": true})
+		return
+	}
+	if report.Health != "" || report.Reason != "" {
+		fail(w, http.StatusBadRequest, "本地服务回执无效")
+		return
+	}
+	state := ""
+	end := "failed"
+	if report.Uncertain {
+		end = "unknown"
+	}
+	if report.Success {
+		if !nodelifecycle.ValidState(action, report.State) {
+			fail(w, http.StatusBadRequest, "本地服务回执状态无效")
+			return
+		}
+		state, end = report.State, "succeeded"
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE relay_node_lifecycle SET status=$2,observed_state=nullif($3,''),finished_at=clock_timestamp() WHERE id=$1`, id, end, state); err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"accepted": true})
+}
+
+func (s *Server) submitNodeLifecycle(w http.ResponseWriter, r *http.Request) {
+	member, ok := s.project(w, r, "admin")
+	if !ok {
+		return
+	}
+	var input struct {
+		NodeID string `json:"nodeId"`
+		Action string `json:"action"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF ||
+		!validReleaseText(input.NodeID, 128) || !nodelifecycle.ValidAction(input.Action) {
+		fail(w, http.StatusBadRequest, "本地服务动作无效")
+		return
+	}
+	project := r.PathValue("project")
+	application := project
+	if project == s.legacyProject() {
+		application = s.legacyAppID()
+	}
+	trusted := r.Clone(r.Context())
+	trusted.Header.Set("userid", member.ID)
+	trusted.Header.Set("ops-appid", application)
+	id, matched, err := s.queueNodeAction(trusted, input.Action, "", "", input.NodeID)
+	if err != nil {
+		fail(w, http.StatusConflict, "当前环境未能受理本地服务动作")
+		return
+	}
+	if !matched {
+		fail(w, http.StatusNotFound, "当前环境没有此登记节点")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusAccepted, map[string]string{"id": id})
+}
+
+func (s *Server) readNodeLifecycle(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.project(w, r, "admin"); !ok {
+		return
+	}
+	var action, status, node, app string
+	var state *string
+	err := s.DB.QueryRowContext(r.Context(), `SELECT action,
+ CASE WHEN status='leased' AND lease_until<clock_timestamp() THEN 'unknown'
+      WHEN status='queued' AND created_at<clock_timestamp()-interval '5 minutes' THEN 'expired'
+      ELSE status END,
+ node_id,application,observed_state FROM relay_node_lifecycle WHERE project_id=$1 AND id=$2 AND installed_task_id IS NULL`, r.PathValue("project"), r.PathValue("id")).
+		Scan(&action, &status, &node, &app, &state)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, http.StatusNotFound, "本地服务动作不存在")
+		return
+	}
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"id": r.PathValue("id"), "action": action, "status": status, "nodeId": node, "application": app, "state": state})
+}
+
+func (s *Server) registerNodeLifecycle(mux *http.ServeMux) {
+	mux.HandleFunc("POST "+nodelifecycle.ClaimPath, s.claimNodeLifecycle)
+	s.registerInstalledServices(mux)
+	mux.HandleFunc("POST "+nodelifecycle.ResultPath+"{id}", s.reportNodeLifecycle)
+	registerEnvironmentAlias(mux, "POST", "/node-lifecycle", s.submitNodeLifecycle)
+	registerEnvironmentAlias(mux, "GET", "/node-lifecycle/{id}", s.readNodeLifecycle)
+	registerEnvironmentAlias(mux, "GET", "/nodes/{node}/managed-files", s.readManagedNodeFiles)
+}

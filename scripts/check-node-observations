@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""Replay directory observations in an isolated Linux role installation."""
+import argparse
+import contextlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+# Use the same enrolled supervisor fixture as the original lifecycle contract.
+fixture = runpy.run_path(str(Path(__file__).with_name("check-role-lifecycle")))
+Sandbox, Role = fixture["Sandbox"], fixture["Role"]
+check, wait_for = fixture["check"], fixture["wait_for"]
+foundation, browser_prefix, env = fixture["FOUNDATION"], fixture["BROWSER"], fixture["ENV"]
+version = fixture["VERSION"]
+
+
+def topology(sandbox, node, method="GET", master=None):
+    url = sandbox.origin + env + "/nodes/" + node["id"] + "/agent-topology"
+    body = json.dumps({"masterId": master}).encode() if method == "PUT" else None
+    request = urllib.request.Request(url, data=body, method=method,
+                                     headers={"Content-Type":"application/json", "X-LiveOps-Environment":"main"})
+    with sandbox.client.open(request, timeout=20) as response:
+        check(response.status == 200, "Topology API rejected the existing environment member")
+        return json.load(response)
+
+
+def add_router(sandbox, key, binding, parent, receipt):
+    with contextlib.ExitStack() as ports:
+        values = fixture["reserve_ports"](ports, [(binding["address"], None)] * 2)
+        row = sandbox.original(foundation, "router/save", {
+            "name":key,"hostName":binding["name"],"hostIp":binding["address"],"parentId":parent.id if parent else -1,
+            "state":1,"tcpPort":values[0],"httpPort":values[1],
+        })["data"]
+    role = Role(key, "router", binding, row, values, parent)
+    fixture["boot_supervisor"](sandbox, role, receipt["binaries"]["liveops-agent"])
+    fixture["install"](sandbox, role, foundation, receipt)
+    return role
+
+
+def add_master(sandbox, key, parent, receipt):
+    with contextlib.ExitStack() as ports:
+        values = fixture["reserve_ports"](ports, [(parent.address,32767)] * 2)
+        row = sandbox.original(browser_prefix, "master/save", {
+            "name":key,"routerId":parent.id,"pubPort":values[0],"repPort":values[1],"state":1,
+        })["data"]
+    role = Role(key, "master", parent.binding, row, values, parent)
+    fixture["boot_supervisor"](sandbox, role, receipt["binaries"]["liveops-agent"])
+    fixture["install"](sandbox, role, browser_prefix, receipt)
+    return role
+
+
+def install_directoryless_agent(sandbox, binding, receipt):
+    # This is a real native installation. There is deliberately no Agent
+    # directory record from an old master at the point of first discovery.
+    role = Role("observed-agent", "agent", binding, {"hostName":binding["name"],"agentId":0}, [])
+    fixture["boot_supervisor"](sandbox, role, receipt["binaries"]["liveops-agent"])
+    candidate = env + "/nodes/" + binding["id"] + "/provision"
+    admitted = sandbox.request(candidate, {"action":"install","version":version}, expected_status=202)
+    check(bool(re.fullmatch("[0-9a-f]{32}",admitted["id"])), "Native Agent install had no job ID")
+
+    def ready():
+        result = sandbox.request(candidate+"/"+admitted["id"])
+        if result["status"] in {"failed","expired","rolled_back"}:
+            raise AssertionError("Native Agent install "+result["status"])
+        return result if result["status"]=="succeeded" else None
+    result=wait_for("directoryless Agent installation",ready,35)
+    check(result["observedSha256"]==receipt["binaries"]["liveops-agent"], "New Agent boot used the wrong executable")
+    identity=wait_for("new Agent child",lambda:fixture["child_identity"](role));role.inode=role.active.stat().st_ino
+    receipt["newAgentInstall"]={"nodeId":binding["id"],"jobId":admitted["id"],"pid":identity[0],"sha256":result["observedSha256"]}
+    return role
+
+
+def matching(rows, hostname):
+    if isinstance(rows,list):
+        for nested in rows:
+            yield from matching(nested,hostname)
+    elif isinstance(rows,dict):
+        if rows.get("hostName")==hostname and "agentId" in rows:
+            yield rows
+        else:
+            for value in rows.values(): yield from matching(value,hostname)
+
+
+def agent_row(sandbox, role):
+    result=sandbox.original(foundation,"agent/query",{"pageNum":1,"pageSize":100})
+    matches=list(matching(result,role.name))
+    check(len(matches)<=1,"Duplicate original directory registration")
+    return matches[0] if matches else None
+
+
+def selected(sandbox, role, gateway, desired, untouched=None):
+    table={"master":"ap_master_t","router":"ap_router_t","agent":"ap_agent_t"}[role.kind]
+    # An old persisted display serves as the fixture. Running processes,
+    # enrollment credentials and observation times are not altered.
+    sandbox.sql(f"UPDATE {table} SET state=7 WHERE app_id='main' AND id={role.id}")
+    if untouched:
+        sandbox.sql(f"UPDATE {table} SET state=7 WHERE app_id='main' AND id={untouched.id}")
+    response=sandbox.original(gateway,role.kind+"/scan",{role.kind+"Ids":[role.id,2147483600]})
+    actual=sandbox.original(gateway,role.kind+"/detail",{role.kind+"Id":role.id})["data"]
+    check(int(actual["state"])==desired,"Selected "+role.kind+" was not updated from its physical process")
+    if untouched:
+        other=sandbox.original(gateway,role.kind+"/detail",{role.kind+"Id":untouched.id})["data"]
+        check(int(other["state"])==7,"Scanning one "+role.kind+" rewrote an unselected row")
+    return {"role":role.kind,"directoryId":role.id,"state":desired,"message":response["message"],
+            "untouchedId":untouched.id if untouched else None}
+
+
+def asset(sandbox, name):
+    result=sandbox.request("/liveops/cmdb/api/host/list",{"pageNumber":1,"pageSize":100})
+    check(result["status"]==200,"Cannot read CMDB host list")
+    matches=[r for r in result["data"] if r["host_name"]==name]
+    check(len(matches)<=1,"CMDB contains duplicate observations")
+    return matches[0] if matches else None
+
+
+def run_browser(sandbox, options, node, agent, primary, second, root, child):
+    payload={"origin":sandbox.origin,"environment":"main","username":"admin","password":sandbox.admin_password,
+             "output":str(options.browser_output),"node":node["id"],"host":node["name"],
+             "agent":agent.id,"master":primary.id,"nextMaster":second.id,
+             "masterHost":primary.name,"nextMasterHost":second.name,"router":child.id,
+             "routerHost":child.name,"otherRouter":root.id,"otherRouterHost":root.name}
+    process=sandbox.launch("observation-browser",["node",options.browser_script],
+                           {key:os.environ[key] for key in ("HOME","CHROME_BIN","NODE_PATH","PLAYWRIGHT_MODULE","PLAYWRIGHT_BROWSERS_PATH") if key in os.environ},stdin=subprocess.PIPE)
+    process.communicate(json.dumps(payload).encode(),timeout=140)
+    if process.returncode:
+        raise RuntimeError("Original directory/browser flow failed: "+(sandbox.work/"observation-browser.log").read_text()[-1500:])
+
+
+def run(sandbox, options, receipt):
+    sandbox.start(mode="serve")
+    check(fixture["file_digest"](Path("/proc")/str(sandbox.api_process.pid)/"exe")==receipt["binaries"]["liveops"],
+          "Fixture server differs from the bundle")
+    receipt["schema"]=int(sandbox.sql("SELECT max(version) FROM relay_schema_versions"))
+    # Only the isolated API is contacted, even for hosts bearing fixture IPs.
+    sandbox.env["LIVEOPS_AGENT_REPORT_INVENTORY"]="1"
+    root=add_router(sandbox,"observation-root",sandbox.register("observation-root","127.0.0.61"),None,receipt)
+    child=add_router(sandbox,"observation-child",sandbox.register("observation-child","127.0.0.62"),root,receipt)
+    primary=add_master(sandbox,"observation-master-a",child,receipt)
+    second=add_master(sandbox,"observation-master-b",root,receipt)
+    node=sandbox.register("observation-agent","127.0.0.63")
+    agent=install_directoryless_agent(sandbox,node,receipt)
+    first=topology(sandbox,node)
+    check(first["status"]=="unbound" and {m["masterId"] for m in first["masters"]}=={primary.id,second.id},"Missing independent Master choices")
+    unbound=sandbox.request(foundation+"agent/refresh",{})
+    check(agent_row(sandbox,agent) is None and asset(sandbox,agent.name) is None,"A direct Agent acquired an invented parent or CMDB row")
+    receipt["unbound"]={"status":first["status"],"masterChoices":len(first["masters"]),"refreshCode":unbound.get("code")}
+
+    target=topology(sandbox,node,"PUT",primary.id)
+    check(target["masterId"]==primary.id and target["routerId"]==child.id,"Selected parent was not bound")
+    sandbox.original(foundation,"agent/refresh",{})
+    row=agent_row(sandbox,agent);check(row and row.get("version")==version and int(row["masterId"])==primary.id and int(row["routerId"])==child.id,"New Agent directory did not use installed version and selected parent")
+    agent.directory=row
+    received=wait_for("actual application CMDB host receipt",lambda:asset(sandbox,agent.name),35)
+    check(received["host_innerip"]==node["address"],"CMDB address did not match the observed node")
+    receipt["discovered"]={"directoryId":agent.id,"version":row["version"],"masterId":primary.id,"routerId":child.id,
+                            "cmdbId":received["id"],"cmdbAddress":received["host_innerip"]}
+    for role,other,prefix in [(root,child,browser_prefix),(primary,second,foundation),(agent,None,browser_prefix)]:
+        receipt["selected"].append(selected(sandbox,role,prefix,0,other))
+    sandbox.original(browser_prefix,"master/scan",{"masterIds":[]})
+    sandbox.original(foundation,"router/refresh",{})
+
+    # Recover the child Router's parent/version from its actual current
+    # boot and parent event after an older directory snapshot was restored.
+    sandbox.sql(f"UPDATE ap_router_t SET parent_id=-1,version='prior-snapshot',state=1 WHERE app_id='main' AND id={child.id}")
+    sandbox.original(browser_prefix,"router/refresh",{})
+    restored=sandbox.original(foundation,"router/detail",{"routerId":child.id})["data"]
+    check(int(restored["parentId"])==root.id and restored["version"]==version and int(restored["state"])==0,"Router parent and installed version were not recovered")
+    receipt["routerRecovered"]={"id":child.id,"parent":root.id,"version":version}
+
+    fixture["perform"](sandbox,agent,"stop",foundation,receipt["lifecycle"])
+    check(fixture["child_identity"](agent) is None,"Expected actual Agent stop")
+    receipt["selected"].append(selected(sandbox,agent,browser_prefix,1))
+    fixture["perform"](sandbox,agent,"start",browser_prefix,receipt["lifecycle"])
+    if options.browser_script:
+        run_browser(sandbox,options,node,agent,primary,second,root,child)
+    else:
+        topology(sandbox,node,"PUT",second.id)
+        sandbox.original(foundation,"agent/refresh",{})
+    moved=agent_row(sandbox,agent)
+    check(moved and int(moved["agentId"])==agent.id and int(moved["masterId"])==second.id and int(moved["routerId"])==root.id,
+          "Reparenting changed identity or retained obsolete topology")
+    for prefix in [foundation,browser_prefix]:
+        sandbox.original(prefix,"agent/refresh",{})
+        sandbox.original(prefix,"router/refresh",{})
+    check(asset(sandbox,agent.name)["id"]==received["id"],"Repeated refresh duplicated CMDB asset")
+    receipt["reparented"]={"masterId":second.id,"routerId":root.id,"directoryId":agent.id,"cmdbId":received["id"]}
+
+    cleared=topology(sandbox,node,"DELETE")
+    sandbox.request(browser_prefix+"agent/refresh",{})
+    direct=agent_row(sandbox,agent)
+    check(cleared["status"]=="unbound" and direct and direct["agentId"]==agent.id and not direct.get("masterId") and not direct.get("routerId"),
+          "Explicit unbind restored a stale relationship")
+    check(fixture["child_identity"](agent) and asset(sandbox,agent.name)["id"]==received["id"],"Unbinding disrupted the Go Agent or the CMDB host")
+    receipt["unboundAfterRefresh"]=True
+
+    # Rotate only this private test node's credential. It invalidates the
+    # previous parent's boot and its descendants' old acknowledgments.
+    check(fixture["child_identity"](root) and fixture["child_identity"](child),"Expected live parent and child before rotation")
+    token=sandbox.request(env+"/nodes/"+root.binding["id"]+"/rotate",{})
+    if "token" in token:sandbox.passwords.append(token["token"])
+    receipt["selected"].append(selected(sandbox,child,foundation,1))
+    receipt["selected"].append(selected(sandbox,second,browser_prefix,1))
+    check(fixture["child_identity"](child),"Expected surviving child isolated from the revoked parent")
+    receipt["revokedParentInvalidatedOldHealth"]=True
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bundle",type=Path,required=True)
+    parser.add_argument("--receipt",type=Path,required=True)
+    parser.add_argument("--browser-script",type=Path)
+    parser.add_argument("--browser-output",type=Path)
+    opt=parser.parse_args();opt.bundle=opt.bundle.resolve(strict=True)
+    if bool(opt.browser_script)!=bool(opt.browser_output):parser.error("supply both browser options")
+    if opt.browser_script:
+        opt.browser_script=opt.browser_script.resolve(strict=True);opt.browser_output=opt.browser_output.resolve()
+    os.umask(0o077)
+    receipt={"binaries":{s:fixture["file_digest"](opt.bundle/"bin"/s) for s in ("liveops","liveops-agent")},
+             "installs":[],"selected":[],"lifecycle":[],"scope":"private loopback Linux processes and PostgreSQL 16"}
+    try:
+        with tempfile.TemporaryDirectory(prefix="liveops-observation-") as d,contextlib.ExitStack() as stack:
+            sandbox=Sandbox(Path(d),opt.bundle,stack)
+            run(sandbox,opt,receipt)
+        receipt["result"]="passed"
+    except (Exception,KeyboardInterrupt) as exc:
+        receipt["result"]="failed"
+        receipt["error"]=sandbox.reveal_error(exc) if "sandbox" in locals() else str(exc)
+        print(receipt["error"],file=sys.stderr)
+    opt.receipt.parent.mkdir(parents=True,exist_ok=True)
+    fixture["write_json"](opt.receipt,receipt)
+    print("Evidence:",opt.receipt);return int(receipt["result"]!="passed")
+
+
+if __name__=="__main__":
+    signal.signal(signal.SIGTERM,lambda *_:sys.exit(1))
+    sys.exit(main())
+

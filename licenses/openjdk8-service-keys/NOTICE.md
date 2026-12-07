@@ -1,0 +1,9 @@
+# Unicode 6.2 and OpenJDK 8u514 service-parameter key data
+
+The Unicode 6.2 character data comes from `UnicodeData.txt` and `SpecialCasing.txt` in the Unicode Character Database. The archive credits Unicode, Inc. for 1991–2012. `UNICODE-6.2-README.txt` preserves the original archive notice. `THIRD_PARTY_README` and `UBUNTU-COPYRIGHT.txt` also include the Unicode 6.2 copyright and permission notice distributed with OpenJDK 8. [Unicode 6.2 UCD](https://www.unicode.org/Public/zipped/6.2.0/UCD.zip)
+
+The Go word-break table is a format conversion of `sun/text/resources/WordBreakIteratorData` from the `resources.jar` shipped by `openjdk-8-jre-headless` `8u514-b01~us1-0ubuntu1~24.04.1` for `amd64`. The Go iterator and final-sigma rule follow the Java 8 root-locale behavior. The tagged OpenJDK rule, resource mapping, generator and iterator source headers designate GNU General Public License version 2 only with the Classpath Exception and credit Oracle and its affiliates. `UPSTREAM-SOURCE-NOTICES.txt` retains these source headers and the IBM and Taligent notices verbatim. [Ubuntu package notice](https://ubuntu.com/security/notices/USN-9181-1) · [OpenJDK jdk8u514-b01 source](https://github.com/openjdk/jdk8u/tree/jdk8u514-b01)
+
+`OPENJDK-LICENSE.txt` is the `LICENSE` from that OpenJDK tag and contains the Classpath Exception. `UBUNTU-COPYRIGHT.txt`, `ASSEMBLY_EXCEPTION` and `THIRD_PARTY_README` are the accompanying files from the installed Ubuntu release. `GPL-2.0.txt` is the copy of GPLv2 referenced by the Ubuntu copyright file. [Tagged OpenJDK license](https://github.com/openjdk/jdk8u/blob/jdk8u514-b01/LICENSE)
+
+The matching root rule, generator, format and case-rule sources are linked from `liveops-reconstruction/reports/async-audit/parameter-unicode/jdk8-service-keys/复核说明.md`. That directory also contains the source digests, standalone table generator and behavioral verification materials for `internal/legacydelivery/service_parameter_jdk8*.go`.

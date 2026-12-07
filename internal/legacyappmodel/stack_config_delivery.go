@@ -1,0 +1,369 @@
+package legacyappmodel
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"liveops/internal/nodeoperation"
+)
+
+func (s service) stackConfigRule(app string, stack, command document) (string, IACFileRule, error) {
+	var selected string
+	var result IACFileRule
+	source, target, err := stackConfigSelection(command.string("script"), stack.string("workPath"))
+	if err != nil {
+		return "", result, err
+	}
+	user := stack.string("runUser")
+	for k, rule := range s.iacAgent.Files {
+		if rule.Source != stackConfigSource || rule.Environment != s.parameterEnvironment || rule.App != app || rule.Reference != source || rule.Destination != target || user != "" && rule.User != user {
+			continue
+		}
+		if selected != "" {
+			return "", result, modelError("配置目标存在多个登记账号，请指定堆栈运行用户")
+		}
+		selected, result = k, rule
+	}
+	if selected == "" {
+		return "", result, modelError("该配置、目标文件和执行账号未在本环境应用登记")
+	}
+	return selected, result, nil
+}
+
+func (s service) hasStackConfigRule(app string, command document) bool {
+	// A malformed or ambiguous native request must not silently fall over to
+	// another connector after naming an explicitly registered configuration.
+	fields := strings.Fields(command.string("script"))
+	if len(fields) == 0 {
+		return false
+	}
+	for _, r := range s.iacAgent.Files {
+		if r.Source == stackConfigSource && r.Environment == s.parameterEnvironment && r.App == app && r.Reference == fields[0] {
+			return true
+		}
+	}
+	return false
+}
+
+func stackOperationPending(ctx context.Context, tx *sql.Tx, app, id string) (bool, error) {
+	var busy bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_deployment_doc WHERE payload->>'appId'=$1 AND payload->>'stackId'=$2 AND
+ ((family=$3 AND payload->>'status' IN ('create','running','dispatching','unconfirmed')) OR (family=$4 AND payload->>'state'='running')))`, app, id, stackLogFamily, stackConfigWorkFamily).Scan(&busy)
+	return busy, err
+}
+
+// The original status probe has its own expiry path. Also fence it against a
+// configuration operation, whose private receipt may outlive its public row.
+func stackConfigPending(ctx context.Context, tx *sql.Tx, app, id string) (bool, error) {
+	var busy bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_deployment_doc WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'stackId'=$3 AND payload->>'state'='running')`, stackConfigWorkFamily, app, id).Scan(&busy)
+	return busy, err
+}
+
+func (s service) deployStackConfig(r *http.Request, app, actor, id, name string) (reply, error) {
+	ctx := r.Context()
+	env := s.parameterEnvironment
+	if env == "" || app != s.parameterApp || !s.modelFileTransportReady() {
+		return reply{}, modelError("当前环境尚未登记 Go 堆栈配置分发")
+	}
+	tx, err := s.lockWrites(ctx)
+	if err != nil {
+		return reply{}, err
+	}
+	defer tx.Rollback()
+	stack, err := findDocument(ctx, tx, stackDataFamily, id, "stackId", app, false)
+	if errors.Is(err, sql.ErrNoRows) {
+		return reply{}, modelError("当前应用中没有此堆栈")
+	}
+	if err != nil {
+		return reply{}, err
+	}
+	command, err := selectStackCommand(stack, name)
+	if err != nil || command.string("type") != "config" || command.string("builtin") != "" {
+		return reply{}, modelError("堆栈配置操作已更改")
+	}
+	registration, rule, err := s.stackConfigRule(app, stack, command)
+	if err != nil {
+		return reply{}, err
+	}
+	allowed, err := s.canDeployStack(ctx, tx, actor, StackStatusDeployPath, true)
+	if err != nil {
+		return reply{}, err
+	}
+	if !allowed {
+		return reply{}, modelError("当前账号无权在本环境发布堆栈配置")
+	}
+	if pending := stack.string("stackConfigPendingId"); pending != "" {
+		if err = s.reconcileStackConfigWork(ctx, tx, app, id, pending); err != nil {
+			return reply{}, err
+		}
+	}
+	busy, err := stackOperationPending(ctx, tx, app, id)
+	if err != nil {
+		return reply{}, err
+	}
+	if busy {
+		return reply{}, modelError("当前堆栈仍有待确认或运行的操作")
+	}
+	group := stack.string("groupId")
+	if _, err = findDocument(ctx, tx, stackGroupFamily, group, "groupId", app, false); errors.Is(err, sql.ErrNoRows) {
+		return reply{}, modelError("堆栈已不属于当前应用内的组")
+	} else if err != nil {
+		return reply{}, err
+	}
+	host, address := stack.string("hostName"), stack.string("hostIp")
+	if !validCloudComputeID(host) || address == "" {
+		return reply{}, modelError("堆栈未绑定本环境的有效节点")
+	}
+	nodes, err := s.iacAgent.ModelFiles.Bind(ctx, tx, env, app, actor, StackStatusDeployPath, []string{host})
+	if err != nil {
+		return reply{}, modelFileBusinessError(err)
+	}
+	node, ok := nodes[host]
+	if len(nodes) != 1 || !ok || node.Binding == "" || node.Address != address {
+		return reply{}, modelError("堆栈节点身份、地址或文件分发授权不符")
+	}
+	version, err := s.stackConfigVersion(ctx, tx, app, rule.Reference)
+	if err != nil {
+		return reply{}, err
+	}
+	if rule.SHA256 != "" && rule.SHA256 != version.digest {
+		return reply{}, modelError("配置当前修订与登记的 SHA-256 不符")
+	}
+	approval, err := s.iacAgent.ModelFiles.Approve(r, tx, env, app, actor)
+	if err != nil {
+		return reply{}, modelFileBusinessError(err)
+	}
+	mode, err := strconv.ParseUint(rule.Mode, 8, 16)
+	if err != nil {
+		return reply{}, modelError("登记文件模式无效")
+	}
+	logID := uuid()
+	now := time.Now()
+	const timeout = 1500
+	order := ModelFileOrder{IACFileHandoff: IACFileHandoff{IACAgentBatch: IACAgentBatch{ID: ModelFileTransportPrefix + uuid(), Environment: env, App: app, Actor: actor, Timeout: timeout, Hosts: []string{host}, Nodes: nodes},
+		Target: rule.Destination, User: rule.User, SHA256: version.digest, Mode: uint32(mode)}, Action: StackStatusDeployPath, Registration: registration, Binding: rule.fingerprint(), RiskApproval: approval, Deadline: now.Add(timeout * time.Second).UTC(),
+		StackConfig: &StackConfigOrigin{StackID: id, LogID: logID, Command: name, ConfigID: rule.Reference, GroupID: group, Host: host, Address: address, WorkPath: stack.string("workPath"), RunUser: stack.string("runUser"), Revision: version.version, Size: version.size}}
+	if !s.iacAgent.Files.AdmitsModelFile(order) {
+		return reply{}, modelError("配置文件登记已更改")
+	}
+	leases, err := s.iacAgent.ModelFiles.Queue(ctx, tx, order)
+	if err != nil {
+		return reply{}, modelFileBusinessError(err)
+	}
+	if !validModelFileLeases(order, leases) {
+		return reply{}, modelError("堆栈文件未获得属于本节点的租约")
+	}
+	work := stackConfigWork{Order: order, Lease: leases[host], FileName: version.name, ConfigGroup: version.group, Port: stack.string("port"), Started: now.Format(timeFormat), State: "running"}
+	if err = s.saveStackConfigWork(ctx, tx, work); err != nil {
+		return reply{}, err
+	}
+	if err = saveDocument(ctx, tx, stackLogFamily, logID, work.log()); err != nil {
+		return reply{}, err
+	}
+	stack["stackConfigPendingId"] = logID
+	if err = saveDocument(ctx, tx, stackDataFamily, id, stack); err != nil {
+		return reply{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return reply{}, err
+	}
+	s.record(r, "stack.deploy", logID)
+	return reply{Code: "200", Fields: document{"jobId": logID}}, nil
+}
+
+func (s service) finishStackConfig(ctx context.Context, tx *sql.Tx, work stackConfigWork, state, message string, receipt *ModelFileReceipt) error {
+	if work.State != "running" {
+		return nil
+	}
+	origin := work.Order.StackConfig
+	work.State, work.Message, work.Receipt, work.Finished = state, message, receipt, time.Now().Format(timeFormat)
+	if err := s.saveStackConfigWork(ctx, tx, work); err != nil {
+		return err
+	}
+	if err := restoreStackConfigLog(ctx, tx, work); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE liveops_deployment_doc SET payload=payload-'stackConfigPendingId'
+ WHERE family=$1 AND id=$2 AND payload->>'appId'=$3 AND payload->>'stackConfigPendingId'=$4`, stackDataFamily, origin.StackID, work.Order.App, origin.LogID)
+	return err
+}
+
+// Called in the native transport's result transaction. Its immutable success
+// survives a lost HTTP acknowledgement and later catalog or policy changes.
+func PublishStackConfigReceipt(ctx context.Context, tx *sql.Tx, order ModelFileOrder, host, target string, out nodeoperation.Result, credentialKey string) error {
+	if order.StackConfig == nil {
+		return modelError("缺少配置发布来源")
+	}
+	s := service{credentialKey: credentialKey}
+	w, err := s.readStackConfigWork(ctx, tx, order.Environment, order.App, order.StackConfig.LogID)
+	if err != nil {
+		return err
+	}
+	if !sameStackConfigOrder(w.Order, order) || w.Lease != target || host != order.StackConfig.Host {
+		return modelError("节点回执与原配置发布单不符")
+	}
+	if w.State != "running" {
+		return nil
+	}
+	if !out.Success {
+		return s.finishStackConfig(ctx, tx, w, "fail", "节点报告配置文件未完成", nil)
+	}
+	receipt := MatchIACFileReceipt(out, order.Target, order.User, order.SHA256, fmt.Sprintf("%04o", order.Mode))
+	if receipt == nil {
+		return modelError("节点未确认登记的文件属性与摘要")
+	}
+	return s.finishStackConfig(ctx, tx, w, "success", "节点已确认配置文件内容、属主、主组及模式", receipt)
+}
+
+func (s service) closeStackConfig(ctx context.Context, tx *sql.Tx, w stackConfigWork, state, reason string) error {
+	if w.State != "running" {
+		return nil
+	}
+	if s.iacAgent.ModelFiles.Cancel != nil {
+		if err := s.iacAgent.ModelFiles.Cancel(ctx, tx, w.Order); err != nil {
+			return modelFileBusinessError(err)
+		}
+	}
+	return s.finishStackConfig(ctx, tx, w, state, reason, nil)
+}
+
+func (s service) reconcileStackConfigWork(ctx context.Context, tx *sql.Tx, app, stack, id string) error {
+	w, err := s.readStackConfigWork(ctx, tx, s.parameterEnvironment, app, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if w.Order.StackConfig.StackID != stack {
+		return nil
+	}
+	if w.State != "running" {
+		return restoreStackConfigLog(ctx, tx, w)
+	}
+	current, err := stackConfigCurrent(ctx, tx, w.Order)
+	if err != nil {
+		return err
+	}
+	if !current || !s.iacAgent.Files.AdmitsModelFile(w.Order) || s.iacAgent.ModelFiles.Observe == nil {
+		return s.closeStackConfig(ctx, tx, w, "fail", "原配置、节点、堆栈操作或文件登记已变更")
+	}
+	host := w.Order.StackConfig.Host
+	results, err := s.iacAgent.ModelFiles.Observe(ctx, tx, w.Order, map[string]string{host: w.Lease})
+	var rejection modelError
+	if errors.As(modelFileBusinessError(err), &rejection) {
+		return s.closeStackConfig(ctx, tx, w, "fail", "原发布权限、配置登记或租约已失效")
+	}
+	if err != nil {
+		return err
+	}
+	switch modelFileOutcome(w.Order, results) {
+	case "success":
+		return s.finishStackConfig(ctx, tx, w, "success", "节点已确认配置文件内容、属主、主组及模式", results[host].Receipt)
+	case "timeout":
+		return s.closeStackConfig(ctx, tx, w, "timeout", "未在发布期限内收到节点落盘回执")
+	case "fail":
+		return s.closeStackConfig(ctx, tx, w, "fail", "未收到属于本文件的成功回执")
+	}
+	if !time.Now().Before(w.Order.Deadline) {
+		return s.closeStackConfig(ctx, tx, w, "timeout", "未在发布期限内收到节点落盘回执")
+	}
+	return restoreStackConfigLog(ctx, tx, w)
+}
+
+// Recover a missing or stale public projection only from the authenticated
+// work record. The catalog's service-health state is independent of delivery.
+func restoreStackConfigLog(ctx context.Context, tx *sql.Tx, w stackConfigWork) error {
+	data, err := json.Marshal(w.log())
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO liveops_deployment_doc(family,id,payload) VALUES($1,$2,$3::jsonb)
+ ON CONFLICT(family,id) DO UPDATE SET payload=EXCLUDED.payload
+ WHERE liveops_deployment_doc.payload->>'appId'=$4 AND liveops_deployment_doc.payload->>'stackId'=$5
+ AND liveops_deployment_doc.payload IS DISTINCT FROM EXCLUDED.payload`, stackLogFamily, w.Order.StackConfig.LogID, string(data), w.Order.App, w.Order.StackConfig.StackID)
+	return err
+}
+
+func (s service) refreshStackConfig(ctx context.Context, app, stack, log string) error {
+	if s.iacAgent.ModelFiles.Observe == nil {
+		return nil
+	}
+	tx, err := s.lockWrites(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if log == "" {
+		err = tx.QueryRowContext(ctx, `SELECT id FROM liveops_deployment_doc WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'stackId'=$3 AND payload->>'state'='running' ORDER BY seq LIMIT 1`,
+			stackConfigWorkFamily, app, stack).Scan(&log)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if err = s.reconcileStackConfigWork(ctx, tx, app, stack, log); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s service) reconcileStackConfigFiles(ctx context.Context, app string) error {
+	if s.iacAgent.ModelFiles.Observe == nil {
+		return nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id,payload->>'stackId' FROM liveops_deployment_doc WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'state'='running' AND coalesce(payload->>'checkedAt','')<$3
+ ORDER BY coalesce(payload->>'checkedAt',''),seq LIMIT 16`, stackConfigWorkFamily, app, workerTimestamp(time.Now().Add(-controlPollDelay)))
+	if err != nil {
+		return err
+	}
+	var pending [][2]string
+	for rows.Next() {
+		var p [2]string
+		if err := rows.Scan(&p[0], &p[1]); err != nil {
+			rows.Close()
+			return err
+		}
+		pending = append(pending, p)
+	}
+	rowErr := rows.Err()
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if rowErr != nil {
+		return rowErr
+	}
+	var joined error
+	for _, p := range pending {
+		err := s.checkQueuedStackConfig(ctx, app, p[0], p[1])
+		joined = errors.Join(joined, err)
+	}
+	return joined
+}
+
+func (s service) checkQueuedStackConfig(ctx context.Context, app, id, stack string) error {
+	tx, err := s.lockWrites(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = s.reconcileStackConfigWork(ctx, tx, app, stack, id); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE liveops_deployment_doc SET payload=jsonb_set(payload,'{checkedAt}',to_jsonb($4::text)) WHERE family=$1 AND id=$2 AND payload->>'appId'=$3 AND payload->>'state'='running'`,
+		stackConfigWorkFamily, id, app, workerTimestamp(time.Now()))
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}

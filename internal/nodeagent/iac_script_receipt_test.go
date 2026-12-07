@@ -1,0 +1,235 @@
+package nodeagent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"liveops/internal/nodeoperation"
+)
+
+func runIACScriptReceiptAgent(t *testing.T, root string) {
+	t.Helper()
+	opts := Options{Root: root, ServerURL: os.Getenv("LIVEOPS_IAC_FIXTURE_AGENT_SERVER"),
+		NodeID: os.Getenv("LIVEOPS_IAC_FIXTURE_AGENT_NODE"), Token: os.Getenv("LIVEOPS_IAC_FIXTURE_AGENT_TOKEN"),
+		IACOperationsFile: os.Getenv("LIVEOPS_IAC_FIXTURE_AGENT_MANIFEST"), PollInterval: 50 * time.Millisecond}
+	if err := Run(t.Context(), opts); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func launchIACReceiptAgent(t *testing.T, opts Options) *exec.Cmd {
+	t.Helper()
+	command := exec.Command(os.Args[0], "-test.run=^TestIACScriptReceiptRestartsOneRealExecution$")
+	command.Env = append(os.Environ(), "LIVEOPS_IAC_FIXTURE_AGENT_ROOT="+opts.Root,
+		"LIVEOPS_IAC_FIXTURE_AGENT_SERVER="+opts.ServerURL, "LIVEOPS_IAC_FIXTURE_AGENT_NODE="+opts.NodeID,
+		"LIVEOPS_IAC_FIXTURE_AGENT_TOKEN="+opts.Token, "LIVEOPS_IAC_FIXTURE_AGENT_MANIFEST="+opts.IACOperationsFile)
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if command.ProcessState == nil {
+			_ = command.Process.Kill()
+			_ = command.Wait()
+		}
+	})
+	return command
+}
+
+func stopIACReceiptAgent(t *testing.T, command *exec.Cmd) {
+	t.Helper()
+	if err := command.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if err := command.Wait(); err == nil {
+		t.Fatal("expected deliberately killed Agent process")
+	}
+}
+
+func waitIACReceipt(t *testing.T, condition func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(8 * time.Second)
+	for !condition() && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !condition() {
+		t.Fatal("receipt process did not reach the expected phase")
+	}
+}
+
+func TestIACScriptReceiptRestartsOneRealExecution(t *testing.T) {
+	if root := os.Getenv("LIVEOPS_IAC_FIXTURE_AGENT_ROOT"); root != "" {
+		runIACScriptReceiptAgent(t, root)
+		return
+	}
+	for _, mode := range []string{"offline-before-acceptance", "accepted-reply-lost"} {
+		t.Run(mode, func(t *testing.T) {
+			const script = "printf 'ran\n' >> execution-count; printf 'original log\n'; VALUE='recorded output\nnext line'"
+			a, w, _ := iacScriptFixture(t, script, "VALUE")
+			a.opts.NodeID, a.opts.Token = "receipt-node", "fixture-registration-token"
+			var resumed, assigned, ordinarySent, ordinaryReceived atomic.Bool
+			var requests, commits, confirmed atomic.Int32
+			var pendingBeforePost atomic.Bool
+			var committed atomic.Pointer[nodeoperation.Result]
+			journal := filepath.Join(a.opts.Root, iacScriptReceiptDir, iacScriptReceiptName)
+			server := httptest.NewServer(http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+				if req.Header.Get("X-Node-ID") != a.opts.NodeID || req.Header.Get("Authorization") != "Bearer "+a.opts.Token {
+					t.Error("unexpected registration identity")
+					http.Error(resp, "fixture", 401)
+					return
+				}
+				switch req.URL.Path {
+				case "/liveops/api/v1/agent/claim":
+					_, _ = resp.Write([]byte(`{"operations":true,"work":null}`))
+				case nodeoperation.Prefix + "claim":
+					var work *nodeoperation.Work
+					if req.Header.Get(nodeoperation.ScriptReceiptHeader) == nodeoperation.ScriptReceiptVersion && assigned.CompareAndSwap(false, true) {
+						work = w
+					} else if !resumed.Load() && req.Header.Get(nodeoperation.ScriptReceiptHeader) == "" && ordinarySent.CompareAndSwap(false, true) {
+						work = &nodeoperation.Work{ID: "ordinary-check", Lease: strings.Repeat("a", 64), Kind: "runscript", Check: "hostname", Timeout: 100}
+					}
+					_ = json.NewEncoder(resp).Encode(map[string]*nodeoperation.Work{"work": work})
+				case nodeoperation.Prefix + "ordinary-check/result":
+					var ordinary nodeoperation.Result
+					if json.NewDecoder(req.Body).Decode(&ordinary) != nil || !ordinary.Success || ordinary.IACScript != nil || ordinary.Message == "" {
+						t.Error("ordinary work did not remain available while the script receipt was pending")
+					}
+					ordinaryReceived.Store(true)
+				case nodeoperation.Prefix + w.ID + "/result":
+					var result nodeoperation.Result
+					if req.Header.Get("X-Lease-Token") != w.Lease || json.NewDecoder(req.Body).Decode(&result) != nil ||
+						!result.Success || result.Message != "original log" || result.IACScript == nil || result.IACScript.Outputs["VALUE"] != "recorded output\nnext line" {
+						t.Error("invalid persisted script receipt")
+						http.Error(resp, "fixture", 422)
+						return
+					}
+					if _, err := os.Stat(journal); err == nil {
+						pendingBeforePost.Store(true)
+					}
+					requests.Add(1)
+					if !resumed.Load() && mode == "offline-before-acceptance" {
+						resp.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
+					if committed.CompareAndSwap(nil, &result) {
+						commits.Add(1)
+					} else if !committed.Load().Equal(result) {
+						t.Error("Agent retried a different receipt")
+						resp.WriteHeader(http.StatusConflict)
+						return
+					}
+					if !resumed.Load() {
+						connection, _, err := resp.(http.Hijacker).Hijack()
+						if err != nil {
+							t.Error(err)
+							return
+						}
+						_ = connection.Close()
+						return
+					}
+					confirmed.Add(1)
+					_ = json.NewEncoder(resp).Encode(committed.Load())
+				default:
+					t.Error("unexpected request", req.URL.Path)
+					http.NotFound(resp, req)
+				}
+			}))
+			defer server.Close()
+			a.base, a.opts.ServerURL = server.URL, server.URL
+			first := launchIACReceiptAgent(t, a.opts)
+			waitIACReceipt(t, func() bool { return requests.Load() != 0 && ordinaryReceived.Load() })
+			if lock, err := lockRoot(a.opts.Root); err == nil {
+				lock.Close()
+				t.Fatal("another process could use the same installation while the Agent was active")
+			}
+			stopIACReceiptAgent(t, first)
+			raw, err := os.ReadFile(journal)
+			if err != nil || !pendingBeforePost.Load() || bytes.Contains(raw, []byte(a.opts.Token)) {
+				t.Fatal("receipt was not durably recorded without the bearer token", err)
+			}
+			for _, change := range []func(*agent){
+				func(other *agent) { other.base = "http://127.0.0.1:1" },
+				func(other *agent) { other.opts.NodeID = "another-node" },
+				func(other *agent) { other.opts.Token = "rotated-token" },
+			} {
+				other := *a
+				change(&other)
+				if err := other.replayIACScriptReceipt(t.Context()); !errors.Is(err, errIACScriptReceiptBinding) || other.iacScriptReceiptAvailable() {
+					t.Fatal("foreign configuration gained access to the pending receipt", err)
+				}
+			}
+			copyRoot := t.TempDir()
+			copyDir := filepath.Join(copyRoot, iacScriptReceiptDir)
+			if err := os.Mkdir(copyDir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(copyDir, iacScriptReceiptName), raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			other := *a
+			other.opts.Root = copyRoot
+			if err := other.replayIACScriptReceipt(t.Context()); !errors.Is(err, errIACScriptReceiptBinding) {
+				t.Fatal("copy to a different local installation was replayable", err)
+			}
+			if actual, err := os.ReadFile(journal); err != nil || !bytes.Equal(actual, raw) {
+				t.Fatal("foreign configuration modified the protected journal", err)
+			}
+			expectedCommits := int32(0)
+			if mode == "accepted-reply-lost" {
+				expectedCommits = 1
+			}
+			if commits.Load() != expectedCommits {
+				t.Fatal("fixture did not produce the intended network interruption", commits.Load())
+			}
+			resumed.Store(true)
+			second := launchIACReceiptAgent(t, a.opts)
+			if second.Process.Pid == first.Process.Pid {
+				t.Fatal("test did not start a distinct Agent process")
+			}
+			waitIACReceipt(t, func() bool {
+				_, err := os.Stat(journal)
+				return os.IsNotExist(err) && confirmed.Load() == 1
+			})
+			stopIACReceiptAgent(t, second)
+			count, err := os.ReadFile(filepath.Join(a.opts.Root, "execution-count"))
+			if err != nil || string(count) != "ran\n" || requests.Load() < 2 || commits.Load() != 1 {
+				t.Fatalf("script reran or receipt was duplicated: executions=%q attempts=%d commits=%d err=%v", count, requests.Load(), commits.Load(), err)
+			}
+		})
+	}
+}
+
+func TestIACScriptReceiptExpiresOrEndsOnConflict(t *testing.T) {
+	a, w, _ := iacScriptFixture(t, "VALUE=real", "VALUE")
+	out := a.runIACScriptOperation(t.Context(), w)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+		requests.Add(1)
+		resp.WriteHeader(http.StatusConflict)
+	}))
+	defer server.Close()
+	a.base, a.http = server.URL, server.Client()
+	if !a.iacScriptReceiptAvailable() || a.saveIACScriptReceipt(w, out) != nil {
+		t.Fatal("failed to save fixture receipt")
+	}
+	if err := a.replayIACScriptReceipt(context.Background()); err != nil || requests.Load() != 1 || !a.iacScriptReceiptAvailable() {
+		t.Fatal("definitive lease conflict did not clear the receipt", err)
+	}
+	w.IACScript.Deadline = time.Now().Add(-time.Minute)
+	if err := a.saveIACScriptReceipt(w, out); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.replayIACScriptReceipt(context.Background()); err != nil || requests.Load() != 1 || !a.iacScriptReceiptAvailable() {
+		t.Fatal("expired receipt was transmitted or retained", err)
+	}
+}

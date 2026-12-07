@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>外壳标注 · 运维平台</title><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="kit.css">
+<style>
+  .stage { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .stage .bars { display: inline-flex; gap: 3px; }
+  .stage .bars b { width: 14px; height: 4px; border-radius: 2px; background: var(--hi-color-border); }
+  .stage .bars b.done { background: var(--hi-color-primary); } .stage .bars b.ok { background: var(--hi-color-success-icon); }
+  /* 标注层：设计稿外框放在画布中间，四周留出写标注的边距 */
+  body.annotated { background: #ffffff; }
+  #frame { position: absolute; left: 200px; top: 96px; width: 1440px; height: 900px; overflow: hidden; transform: translateZ(0); background: var(--hi-color-bg-layout); outline: 1px solid var(--hi-color-border-strong); }
+  #ann { position: absolute; inset: 0; z-index: 3000; pointer-events: none; }
+  #ann svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  #ann .note { position: absolute; max-width: 172px; padding: 2px 8px; border-radius: 4px; background: #a21caf; color: #ffffff; font-size: 12px; line-height: 18px; }
+  #ann .cap { position: absolute; left: 200px; right: 200px; top: 1018px; text-align: center; color: var(--hi-color-text-secondary); font-size: 13px; }
+</style></head>
+<body data-nav="delivery/projects" data-crumb="交付管理 / 交付工程" data-env="production" data-env-name="华东生产">
+  <section class="card fill">
+    <div class="toolbar">
+      <div class="input" style="width:280px"><i data-i="search"></i><input placeholder="搜索工程名称或版本"></div>
+      <div class="select" style="width:140px"><span class="value placeholder">类型</span><i data-i="chev-down" class="chev"></i></div>
+      <div class="select" style="width:140px"><span class="value">状态：进行中</span><i data-i="chev-down" class="chev"></i></div>
+      <button class="btn link" style="margin-left:8px">重置</button>
+      <div class="right"><span class="hint">更新于 14:32:08</span><button class="btn icon" aria-label="刷新"><i data-i="refresh"></i></button><button class="btn icon" aria-label="表格设置"><i data-i="settings"></i></button><span class="vsep"></span><button class="btn"><i data-i="upload"></i>导入工程</button><button class="btn primary"><i data-i="plus"></i>新建工程</button></div>
+    </div>
+    <div class="table-wrap">
+      <table class="table"><thead><tr><th style="width:26%">工程名称</th><th>类型</th><th>版本</th><th>阶段</th><th>状态</th><th>创建人</th><th>创建时间</th><th style="width:150px">操作</th></tr></thead><tbody id="rows"></tbody></table>
+    </div>
+    <div class="table-foot"><span class="muted">共 128 条</span><div class="pager"><span class="pg is-disabled"><i data-i="chev-left"></i></span><span class="pg is-on">1</span><span class="pg">2</span><span class="pg">3</span><span class="pg">…</span><span class="pg">7</span><span class="pg"><i data-i="chev-right"></i></span><div class="select" style="width:104px;margin-left:8px"><span class="value">20 条/页</span><i data-i="chev-down" class="chev"></i></div></div></div>
+  </section>
+<script>
+const rows = [["核心交易平台 3.2.0 部署", "部署", "3.2.0.12", 2, "部署与调测 · M2", "processing", "进行中", "李工", "2026-12-02 09:14:27"], ["支付网关扩容", "扩容", "3.1.4.0", 2, "执行与调测", "warning", "待确认", "王敏", "2026-12-01 16:40:03"], ["订单中心升级 3.2.0", "升级", "3.2.0.8", 4, "已提交", "success", "成功", "李工", "2026-12-01 10:22:51"], ["用户中心升级 3.1.9", "升级", "3.1.9.2", 4, "已提交", "success", "成功", "王敏", "2026-11-30 15:31:09"], ["报表服务 3.1.2 部署", "部署", "3.1.2.5", 4, "已提交", "success", "成功", "李工", "2026-11-28 17:03:12"], ["网关集群升级 3.2.0", "升级", "3.2.0.6", 2, "升级部署", "processing", "进行中", "陈晨", "2026-11-28 09:27:55"], ["结算中心 3.1.8 部署", "部署", "3.1.8.1", 4, "已提交", "success", "成功", "王敏", "2026-11-27 14:12:40"], ["搜索服务扩容", "扩容", "3.1.4.0", 4, "已提交", "success", "成功", "陈晨", "2026-11-26 19:55:18"], ["通知中心升级 3.1.7", "升级", "3.1.7.3", 4, "已提交", "success", "成功", "赵磊", "2026-11-26 10:03:27"], ["文件服务升级 3.1.5", "升级", "3.1.5.4", 4, "已提交", "success", "成功", "王敏", "2026-11-25 09:20:11"], ["监控采集扩容", "扩容", "3.1.4.0", 4, "已提交", "success", "成功", "陈晨", "2026-11-24 15:37:49"], ["权限中心 3.1.4 部署", "部署", "3.1.4.0", 4, "已提交", "success", "成功", "赵磊", "2026-11-24 08:45:33"], ["数据同步平台 3.1.6 部署", "部署", "3.1.6.9", 3, "已提交 · 待验收", "warning", "待验收", "李工", "2026-11-25 16:48:02"], ["风控引擎扩容", "扩容", "3.1.4.0", 1, "扩容前准备", "", "已取消", "赵磊", "2026-11-29 11:48:36"], ["消息平台 3.0.9 部署", "部署", "3.0.9.3", 1, "部署前准备 · 制品检查", "error", "失败", "赵磊", "2026-11-30 21:05:44"]];
+document.getElementById("rows").innerHTML = rows.map(([n, t, v, done, stage, c, s, who, at]) => `<tr><td><a class="name" href="#">${n}</a></td><td><span class="tag">${t}</span></td><td class="num">${v}</td><td><span class="stage"><span class="bars">${[0, 1, 2, 3].map(k => `<b class="${k < done ? (done === 4 ? "ok" : "done") : ""}"></b>`).join("")}</span>${stage}</span></td><td><span class="status ${c}">${s}</span></td><td>${who}</td><td class="num muted nowrap">${at}</td><td><span class="actions"><button class="btn link">查看</button><button class="btn link">导出</button><button class="btn link">更多<i data-i="chev-down"></i></button></span></td></tr>`).join("");
+</script>
+<script src="kit.js"></script>
+<script>
+(() => {
+  // 把外壳装进 #frame：transform 让 fixed 定位的页头、侧栏、内容区以 #frame 为参照
+  const frame = document.createElement("div"); frame.id = "frame";
+  [...document.body.childNodes].forEach(n => frame.append(n));
+  document.body.append(frame); document.body.classList.add("annotated");
+  const ann = document.createElement("div"); ann.id = "ann"; document.body.append(ann);
+  const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg"); ann.append(svg);
+  const C = "#a21caf";
+  const R = sel => { const e = typeof sel === "string" ? document.querySelector(sel) : sel; return e.getBoundingClientRect(); };
+  const line = (x1, y1, x2, y2, w = 1) => { const l = document.createElementNS(NS, "line"); Object.entries({ x1, y1, x2, y2, stroke: C, "stroke-width": w }).forEach(([k, v]) => l.setAttribute(k, v)); svg.append(l); };
+  const dot = (x, y) => { const c = document.createElementNS(NS, "circle"); Object.entries({ cx: x, cy: y, r: 3, fill: C }).forEach(([k, v]) => c.setAttribute(k, v)); svg.append(c); };
+  const note = (x, y, text, align = "left") => { const d = document.createElement("div"); d.className = "note"; d.textContent = text; ann.append(d); const w = d.offsetWidth, h = d.offsetHeight; d.style.left = (align === "right" ? x - w : align === "center" ? x - w / 2 : x) + "px"; d.style.top = (y - h / 2) + "px"; return { w, h }; };
+  // 尺寸线：两端短横，中间写数值
+  const vdim = (x, y1, y2, text) => { line(x, y1, x, y2); line(x - 4, y1, x + 4, y1); line(x - 4, y2, x + 4, y2); note(x + 8, (y1 + y2) / 2, text); };
+  const hdim = (y, x1, x2, text, above = true) => { line(x1, y, x2, y); line(x1, y - 4, x1, y + 4); line(x2, y - 4, x2, y + 4); note((x1 + x2) / 2, y + (above ? -14 : 14), text, "center"); };
+  // 引线：从边距里的说明指到目标点
+  const callout = (tx, ty, nx, ny, text, align) => { line(nx, ny, tx, ty); dot(tx, ty); note(nx + (align === "right" ? -4 : align === "center" ? 0 : 4), ny + (align === "center" ? -12 : 0), text, align); };
+
+  const F = R("#frame"), H = R(".shell-header"), S = R(".shell-sidebar");
+  const card = R(".card.fill"), tb = R(".toolbar"), th = R("thead"), tr = R("tbody tr"), foot = R(".table-foot");
+  const cx = r => r.left + r.width / 2, cy = r => r.top + r.height / 2;
+
+  // 上边距：页头里的各部分
+  const menu = R(".shell-brand .btn"), logo = R(".shell-logo"), crumb = R(".shell-crumb .current"), search = R(".shell-search"), env = R(".env-switch"), acct = R(".account");
+  callout(cx(menu), cy(menu), cx(menu), 30, "菜单按钮", "center");
+  callout(cx(logo), cy(logo), cx(logo) + 110, 30, "标志：与菜单按钮合计 212", "center");
+  callout(crumb.left + 8, cy(crumb), crumb.left + 150, 30, "面包屑：末项是页面的 h1", "center");
+  callout(cx(search), cy(search), cx(search) - 40, 30, "搜索 240，Ctrl K", "center");
+  callout(cx(env), cy(env), cx(env) - 10, 58, "环境切换：在搜索右侧", "center");
+  callout(cx(acct), cy(acct), cx(acct) + 20, 30, "帮助、账号", "center");
+
+  // 右边距：纵向尺寸
+  const rx = F.right + 14;
+  vdim(rx, H.top, H.bottom, "页头 48；生产环境底边 2px 红线");
+  vdim(rx, tb.top, tb.bottom, "工具栏 64：筛选在左，页面级操作在右，主按钮在最右");
+  vdim(rx, th.top, th.bottom, "表头 40，吸顶");
+  vdim(rx, tr.top, tr.bottom, "行高 44");
+  callout(F.right - 60, (tr.bottom + foot.top) / 2 + 80, rx + 6, (tr.bottom + foot.top) / 2 + 80, "只有表体在卡片里滚动", "left");
+  vdim(rx, foot.top, foot.bottom, "卡片脚 56：分页贴着卡片底边");
+  vdim(rx, foot.bottom, F.bottom, "16");
+
+  // 左边距：侧栏
+  const active = R(".nav-item.is-active"), group = R(".nav-group.is-open > .nav-item"), divider = R(".nav-divider");
+  const lx = F.left - 12;
+  callout(active.left + 6, cy(active), lx, cy(active), "当前页：主色浅底", "right");
+  callout(group.left + 6, cy(group), lx, cy(group), "分组：一次展开一个", "right");
+  callout(S.left + 20, cy(divider), lx, cy(divider), "以下是平台级", "right");
+  hdim(F.bottom - 28, S.left, S.right, "侧栏 220");
+
+  // 内容区留白与主卡片
+  hdim(card.top + 300, S.right, card.left, "16", true);
+  vdim(card.left + 420, H.bottom, card.top, "16");
+
+  const cap = document.createElement("div"); cap.className = "cap";
+  cap.textContent = "没有页面标题区、页脚和悬浮按钮。主卡片撑满内容区，滚动只发生在卡片内部。";
+  ann.append(cap);
+})();
+</script>
+</body></html>

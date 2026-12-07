@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>核心交易平台 3.2.0 部署 · 交付工程 · 运维平台</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="kit.css">
+<style>
+  .kv { grid-template-columns: 1.4fr 1fr 1fr 1fr; }
+</style>
+</head>
+<body data-nav="delivery/projects" data-crumb="交付管理 / 交付工程 / 核心交易平台 3.2.0 部署" data-env="production" data-env-name="华东生产">
+  <section class="card fill split" style="flex-direction:row">
+    <!-- 左：三级步骤树，始终可见 -->
+    <div class="pane" style="width:272px;flex:none">
+      <div class="obj-head">
+        <div class="name">核心交易平台 3.2.0 部署</div>
+        <div class="meta"><span class="tag info"><i data-i="clock"></i>部署中</span><span class="tag">全量部署</span><span class="num">3.2.0.12</span></div>
+      </div>
+      <div class="scroll" style="padding:8px 0" role="tree" aria-label="工程步骤">
+        <div class="tl-row l1 done"><span class="node"></span>场景确认</div>
+        <div class="tl-row l1 done"><span class="node"></span>部署前准备<span class="meta">4 / 4</span></div>
+        <div class="tl-row l2 done"><span class="node"></span>齐套制品管理</div>
+        <div class="tl-row l3 done"><span class="node"></span>制品加载</div>
+        <div class="tl-row l3 done"><span class="node"></span>制品检查</div>
+        <div class="tl-row l3 done"><span class="node"></span>制品推送</div>
+        <div class="tl-row l2 done"><span class="node"></span>配置工程参数</div>
+        <div class="tl-row l3 done"><span class="node"></span>环境参数确认</div>
+        <div class="tl-row l3 done"><span class="node"></span>规格参数确认</div>
+        <div class="tl-row l3 done"><span class="node"></span>服务参数加载</div>
+        <div class="tl-row l3 done"><span class="node"></span>服务参数确认</div>
+        <div class="tl-row l2 done"><span class="node"></span>配置部署模板</div>
+        <div class="tl-row l2 done"><span class="node"></span>部署前检查</div>
+        <div class="tl-row l1 run"><span class="node"></span>部署与调测<span class="meta">1 / 4</span></div>
+        <div class="tl-row l2 done"><span class="node"></span>M1 服务部署</div>
+        <div class="tl-row l2 on"><span class="node"></span>M2 服务部署</div>
+        <div class="tl-row l2 todo"><span class="node"></span>M3 服务部署</div>
+        <div class="tl-row l2 todo"><span class="node"></span>服务全量调测</div>
+        <div class="tl-row l1 todo"><span class="node"></span>提交</div>
+      </div>
+    </div>
+
+    <!-- 右：当前步骤。说明 → 当前配置 → 操作与进度 → 结果表 → 上一步/下一步 -->
+    <div class="pane fill">
+      <div class="step-head">
+        <h2 class="title">M2 服务部署</h2><span class="status processing">进行中</span>
+        <div class="extra">
+          <span class="hint">更新于 11:28:41，每 5 秒刷新</span>
+          <button class="btn">重试失败项</button>
+          <button class="btn"><i data-i="pause"></i>暂停</button>
+        </div>
+      </div>
+      <div style="padding:0 24px;flex:none">
+        <div class="alert"><i data-i="info"></i><div>逐个部署 M2 层服务：一个服务失败，后面的服务会被取消；处理后可以单独重试失败的服务。M3 层并行部署，一个失败不影响其他。</div></div>
+        <dl class="kv" style="margin-top:12px">
+          <div style="white-space:nowrap"><dt>部署模板：</dt><dd>core-trade-m2 <span class="muted">v1.4.0</span></dd></div>
+          <div><dt>服务参数：</dt><dd>第 7 版</dd></div>
+          <div><dt>执行方式：</dt><dd>逐个执行，失败即停</dd></div>
+          <div><dt>单步超时：</dt><dd>1500 秒</dd></div>
+        </dl>
+        <div style="padding:16px 0 12px">
+          <div class="bar" role="img" aria-label="14 个服务：成功 8，执行中 3，失败 1，已取消 2"><i class="ok" style="width:57.1%"></i><i class="run" style="width:21.4%"></i><i class="err" style="width:7.1%"></i></div>
+          <div class="legend"><span class="status success">成功 8</span><span class="status processing">执行中 3</span><span class="status error">失败 1</span><span class="status">已取消 2</span></div>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>服务名称</th><th>批次</th><th>当前步骤</th><th>部署状态</th><th>调测状态</th><th class="r">执行次数</th><th style="width:140px">操作</th></tr></thead>
+          <tbody>
+            <tr><td><a class="name" href="#">order-service</a></td><td class="num">1</td><td>服务启动</td><td><span class="status success">成功</span></td><td><span class="status success">通过</span></td><td class="r num">1</td><td><span class="actions"><button class="btn link">日志</button></span></td></tr>
+            <tr><td><a class="name" href="#">inventory-service</a></td><td class="num">1</td><td>服务启动</td><td><span class="status success">成功</span></td><td><span class="status success">通过</span></td><td class="r num">1</td><td><span class="actions"><button class="btn link">日志</button></span></td></tr>
+            <tr><td><a class="name" href="#">payment-gateway</a></td><td class="num">2</td><td>模板部署</td><td><span class="status processing">执行中</span></td><td><span class="status">未调测</span></td><td class="r num">1</td><td><span class="actions"><button class="btn link">日志</button></span></td></tr>
+            <tr class="is-hover"><td><a class="name" href="#">settlement-core</a></td><td class="num">2</td><td>服务启动</td><td><span class="status error">失败</span></td><td><span class="status">未调测</span></td><td class="r num">2</td><td><span class="actions"><button class="btn link">日志</button><button class="btn link">重试</button></span></td></tr>
+            <tr><td><a class="name" href="#">risk-engine</a></td><td class="num">2</td><td>模板部署</td><td><span class="status processing">执行中</span></td><td><span class="status">未调测</span></td><td class="r num">1</td><td><span class="actions"><button class="btn link">日志</button></span></td></tr>
+            <tr><td><a class="name" href="#">ledger-sync</a></td><td class="num">3</td><td>—</td><td><span class="status">已取消</span></td><td><span class="status">未调测</span></td><td class="r num">0</td><td><span class="actions"><button class="btn link is-disabled">日志</button></span></td></tr>
+            <tr><td><a class="name" href="#">quota-center</a></td><td class="num">3</td><td>—</td><td><span class="status">已取消</span></td><td><span class="status">未调测</span></td><td class="r num">0</td><td><span class="actions"><button class="btn link is-disabled">日志</button></span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="card-foot">
+        <button class="btn">上一步</button><button class="btn primary is-disabled">下一步</button>
+        <span class="hint" style="margin-left:8px">本步骤全部成功后才能进入下一步</span>
+      </div>
+    </div>
+  </section>
+<script src="kit.js"></script>
+</body>
+</html>

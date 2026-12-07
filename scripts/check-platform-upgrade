@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+[[ $# == 1 ]] || { echo '用法：scripts/check-platform-upgrade <当前源码构建的离线发行包>' >&2; exit 2; }
+archive="$(realpath "$1")"
+cd "$(dirname "$0")/.."
+work="$(mktemp -d /tmp/liveops-upgrade-check.XXXXXX)"
+name="liveops-upgrade-check-$(openssl rand -hex 5)"
+supervisor=""
+cleanup() {
+ if [[ -n "$supervisor" ]]; then kill "$supervisor" >/dev/null 2>&1 || :; wait "$supervisor" >/dev/null 2>&1 || :; fi
+ docker stop "$name" >/dev/null 2>&1 || :
+ python3 -c 'import pathlib,shutil,sys; p=pathlib.Path(sys.argv[1]); assert p.parent==pathlib.Path("/tmp") and p.name.startswith("liveops-upgrade-check."); shutil.rmtree(p)' "$work"
+}
+trap cleanup EXIT
+mkdir -m700 "$work/state" "$work/drop"
+export POSTGRES_PASSWORD="$(openssl rand -hex 25)"
+export LIVEOPS_ADMIN_PASSWORD="$(openssl rand -hex 20)"
+docker run --rm -d --name "$name" -p 127.0.0.1::5432 -e POSTGRES_PASSWORD -e POSTGRES_USER=liveops -e POSTGRES_DB=liveops postgres:16 >/dev/null
+for _ in {1..60}; do
+ if docker exec "$name" pg_isready -h 127.0.0.1 -U liveops -d liveops >/dev/null 2>&1; then break; fi
+ sleep .25
+done
+addr="$(docker port "$name" 5432/tcp)"
+export DATABASE_URL="postgres://liveops:$POSTGRES_PASSWORD@$addr/liveops?sslmode=disable"
+export LIVEOPS_TEST_DATABASE_URL="$DATABASE_URL"
+export LIVEOPS_LISTEN="$(python3 - <<'PY'
+import socket
+with socket.socket() as sock:
+    sock.bind(("127.0.0.1", 0))
+    print("127.0.0.1:" + str(sock.getsockname()[1]))
+PY
+)"
+export LIVEOPS_PLATFORM_STATE="$work/state"
+export LIVEOPS_PLATFORM_UPGRADE_DIR="$work/drop"
+export LIVEOPS_PLATFORM_UPGRADE_DIGEST="$(sha256sum "$archive" | cut -d' ' -f1)"
+install -m600 "$archive" "$work/drop/liveops-linux-amd64.tar.gz"
+tar -xOzf "$archive" liveops/bin/liveops > "$work/candidate"
+tar -xOzf "$archive" liveops/bin/liveops-upgrader > "$work/upgrader"
+tar -xOzf "$archive" liveops/scripts/check-platform-upgrade > "$work/check-platform-upgrade"
+cmp scripts/check-platform-upgrade "$work/check-platform-upgrade"
+chmod 700 "$work/upgrader"
+export CANDIDATE_DIGEST="$(sha256sum "$work/candidate" | cut -d' ' -f1)"
+CGO_ENABLED=0 go build -buildvcs=false -o "$work/state/liveops" ./cmd/liveops
+export INITIAL_DIGEST="$(sha256sum "$work/state/liveops" | cut -d' ' -f1)"
+[[ "$INITIAL_DIGEST" != "$CANDIDATE_DIGEST" ]]
+"$work/upgrader" > "$work/supervisor.log" 2>&1 &
+supervisor=$!
+for _ in {1..120}; do
+ if curl --noproxy '*' -sf --max-time 1 "http://$LIVEOPS_LISTEN/readyz" > /dev/null; then break; fi
+ kill -0 "$supervisor" || { sed -n '1,10p' "$work/supervisor.log" >&2; exit 1; }
+ sleep .25
+done
+export SCHEMA_VERSION="$(docker exec "$name" psql -X -U liveops -d liveops -Atqc 'SELECT max(version) FROM relay_schema_versions')"
+python3 - <<'PY'
+import hashlib
+import http.cookiejar
+import json
+import os
+import pathlib
+import shutil
+import time
+import urllib.error
+import urllib.request
+
+base = "http://" + os.environ["LIVEOPS_LISTEN"]
+drop = pathlib.Path(os.environ["LIVEOPS_PLATFORM_UPGRADE_DIR"])
+archive = drop / "liveops-linux-amd64.tar.gz"
+release = {
+    "version": "9.9.9.1",
+    "schemaVersion": int(os.environ["SCHEMA_VERSION"]),
+    "sha256": os.environ["LIVEOPS_PLATFORM_UPGRADE_DIGEST"],
+    "binarySha256": os.environ["CANDIDATE_DIGEST"],
+}
+(drop / "release.json").write_text(json.dumps(release))
+client = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+def request(path, method="GET", payload=None):
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(base + path, data, {"Content-Type": "application/json"}, method=method)
+    with client.open(req, timeout=5) as response:
+        return json.load(response)
+
+assert request("/liveops/api/v1/login", "POST", {"username": "admin", "password": os.environ["LIVEOPS_ADMIN_PASSWORD"]})
+prefix = "/liveops/model/api/platform"
+
+def api(path, method="GET", payload=None, code="200"):
+    response = request(prefix + path, method, payload)
+    assert str(response["code"]) == code, (path, response)
+    return response.get("data")
+
+def wait(project, target):
+    for _ in range(100):
+        try:
+            detail = api("/projectLog/" + project)
+        except (ConnectionError, OSError):
+            time.sleep(.3)
+            continue
+        actual = detail["info"]["executionStatus"]
+        if actual == target:
+            return detail
+        assert actual not in ("success", "fail"), detail
+        time.sleep(.3)
+    raise AssertionError("升级未到达状态 " + target)
+
+def confirm(project, stage="liveopsStart", code="200", stage_status="success"):
+    return api("/manualConfirm", "POST", {"projectId": project, "stage": stage, "stageStatus": stage_status}, code)
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+candidate = api("/checkUpdate")
+assert candidate["binarySha256"] == release["binarySha256"]
+selection = candidate
+api("/start", "POST", dict(selection, jsonPath="other.json"), "5000")
+canceled = api("/start", "POST", selection)
+assert confirm(canceled["id"], "deployLiveopsCheck", stage_status="fail") == "success"
+assert wait(canceled["id"], "fail")["info"]["stage"] == "end"
+api("/clear/" + canceled["id"], "DELETE")
+first = api("/start", "POST", selection)
+assert first["executionStatus"] == "waiting" and first["stage"] == "deployLiveopsCheck"
+assert api("/start", "POST", selection)["id"] == first["id"]
+api("/retry/" + first["id"], "POST", {}, "5000")
+confirm(first["id"], "end", "5000")
+saved = drop / "retained-test-archive"
+shutil.copyfile(archive, saved)
+with archive.open("ab") as corrupt:
+    corrupt.write(b"tampered offline test data")
+assert confirm(first["id"]) == "success"
+assert len(wait(first["id"], "fail")["logs"]) == 4
+state = pathlib.Path(os.environ["LIVEOPS_PLATFORM_STATE"])
+assert digest(state / "liveops") == os.environ["INITIAL_DIGEST"]
+saved.replace(archive)
+
+second = api("/retry/" + first["id"], "POST", {})
+assert second["id"] != first["id"] and second["executionStatus"] == "waiting"
+assert confirm(second["id"]) == "success"
+result = wait(second["id"], "success")
+assert result["info"]["binarySha256"] == release["binarySha256"]
+assert len(result["logs"]) == 4 and result["logs"][-1]["status"] == "success"
+assert digest(state / "liveops") == release["binarySha256"]
+assert digest(state / "liveops.previous") == os.environ["INITIAL_DIGEST"]
+page = api("/updateLog?status=success")
+assert page["total"] == 2 and page["list"][0]["id"] == second["id"], page
+api("/checkUpdate", code="5000")
+api("/clear/" + first["id"], "DELETE")
+api("/projectLog/" + first["id"], code="5000")
+assert api("/updateLog?status=fail")["total"] == 0
+print("实际离线发行通过校验、启动、人工确认、失败重试和新进程就绪核验")
+PY
+[[ "$(docker exec "$name" psql -X -U liveops -d liveops -Atqc 'SELECT count(*) FROM liveops_platform_installs')" == 2 ]]
+go test -count=1 -v ./internal/platform -run '^(TestLegacyRiskApprovalProtectsInstallationHistory|TestInstalledBinaryHistoryAndPublishedPage)$'

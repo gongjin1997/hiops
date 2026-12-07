@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>order-service 部署 · 部署模板 · 运维平台</title><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="kit.css">
+<style>
+  .kvt { width: 100%; border-collapse: collapse; }
+  .kvt th { height: 32px; padding: 0 8px; background: var(--hi-color-fill-1); color: var(--hi-color-text-secondary); font-weight: 600; text-align: left; border-bottom: 1px solid var(--hi-color-border); }
+  .kvt td { height: 40px; padding: 0 8px; border-bottom: 1px solid var(--hi-color-border); }
+  .kvt-box { border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius); overflow: hidden; }
+  .field .row2 { display: flex; gap: 8px; }
+</style></head>
+<body data-nav="apps/templates" data-crumb="应用部署 / 部署模板 / order-service 部署" data-env="staging" data-env-name="华东预发布">
+  <section class="card fill">
+    <div class="tabs"><a class="tab">基础信息</a><a class="tab">模板参数<span class="n">4</span></a><a class="tab is-on">部署步骤<span class="n">6</span></a><a class="tab">版本<span class="n">3</span></a>
+      <div class="extra"><div class="select sm" style="width:128px"><span class="value">版本 1.4.0</span><i data-i="chev-down" class="chev"></i></div><span class="hint" style="align-self:center;margin:0 4px">有未保存的修改</span><button class="btn">退出</button><span class="btn-split"><button class="btn primary">保存</button><button class="btn primary icon-split" aria-label="更多保存方式"><i data-i="chev-down"></i></button></span></div></div>
+    <div class="split fill">
+      <script>window.BUILDER_SELECTED = 2;</script>
+      <script src="builder-common.js"></script>
+      <div class="pane" style="width:480px;flex:none">
+        <div class="card-head" style="gap:12px;min-height:72px"><span class="tile"><i data-i="database"></i></span><div><div class="card-title">数据库脚本</div><div class="hint">在 PostgreSQL 及兼容数据库上执行 SQL，同一文件同一版本只执行一次</div></div>
+          <div class="extra"><button class="btn icon" aria-label="复制步骤"><i data-i="copy"></i></button><button class="btn icon" aria-label="删除步骤"><i data-i="trash"></i></button></div></div>
+        <div class="scroll" style="padding:20px 24px">
+          <div class="field"><label><span class="req">*</span>步骤显示名</label><div class="input"><input value="初始化订单库表"></div></div>
+          <div class="field"><label><span class="req">*</span>连接串</label><div class="input is-focus"><input class="mono" value="jdbc:postgresql://10.18.6.11:5432/order"></div><div class="help">只支持 PostgreSQL 及兼容 PostgreSQL 协议的数据库；带 socketFactory 等危险参数的连接串会被拒绝</div></div>
+          <div class="field"><div class="row2">
+            <div style="flex:1"><label style="display:block;margin-bottom:8px"><span class="req">*</span>数据库账号</label><div class="input"><input value="order_admin"></div></div>
+            <div style="flex:1"><label style="display:block;margin-bottom:8px"><span class="req">*</span>数据库密码</label><div class="input is-readonly"><input value="已设置" readonly><button class="btn link" style="margin-left:auto">修改</button></div></div>
+          </div></div>
+          <div class="field"><div class="label"><span class="req">*</span>SQL 来源</div><div class="segmented"><span class="seg">直接编写</span><span class="seg">对象存储文件</span><span class="seg is-on">齐套文件</span></div></div>
+          <div class="field"><label><span class="req">*</span>齐套文件路径</label><div class="input"><input class="mono" value="sql/order/V3.2.0__init.sql"></div></div>
+          <div class="field"><label><span class="req">*</span>SQL 版本号</label><div class="input" style="width:160px"><input class="mono" value="3.2.0"></div><div class="help">同一文件、同一版本只执行一次，记录在目标库的 hiops_sql_versions 表</div></div>
+          <div class="field"><span class="check"><span class="box"></span>文件内容变化时强制重新执行</span></div>
+          <div class="field"><div class="label">占位符替换<span class="opt">（可选）</span></div>
+            <div class="kvt-box"><table class="kvt"><thead><tr><th style="width:40%">占位符</th><th>替换为</th><th style="width:40px"></th></tr></thead><tbody>
+              <tr><td class="mono">${SCHEMA}</td><td class="mono">order</td><td><button class="btn icon sm" aria-label="删除"><i data-i="trash"></i></button></td></tr>
+              <tr><td class="mono">${TABLESPACE}</td><td class="mono">ts_order</td><td><button class="btn icon sm" aria-label="删除"><i data-i="trash"></i></button></td></tr>
+            </tbody></table></div>
+            <button class="btn link" style="margin-top:8px"><i data-i="plus"></i>添加占位符</button>
+          </div>
+          <div class="field"><div class="label">失败时</div><div class="segmented"><span class="seg is-on">终止流程</span><span class="seg">继续下一步</span></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+<script src="kit.js"></script>
+</body></html>

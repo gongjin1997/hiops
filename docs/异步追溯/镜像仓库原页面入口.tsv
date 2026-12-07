@@ -1,0 +1,16 @@
+前端资产	格式化源码行	静态锚点	原页面行为	资产 SHA-256	Go 文件、实际符号与对应行为
+vendors.c36e6c8a.async.js	10264	createECR: {	原资源目录注册创建 ECR 模型	1aaae79f91ff32a35e4633eadc3c8fd37507f66d19182c78cc154a8e3d7097ec	internal/legacyappmodel/ecr_model.go#ecrStepType（保留原页面资源步骤类型）
+vendors.c36e6c8a.async.js	10274	"stepType: cn[""e""].CreateECR"	创建步骤类型 createECR	1aaae79f91ff32a35e4633eadc3c8fd37507f66d19182c78cc154a8e3d7097ec	internal/legacyappmodel/ecr_model.go#ecrStepType（保留原页面资源步骤类型）
+vendors.c36e6c8a.async.js	10286	"readonly: ""false"""	模板默认可写，表单初值为字符串 false	1aaae79f91ff32a35e4633eadc3c8fd37507f66d19182c78cc154a8e3d7097ec	internal/legacyappmodel/ecr_model.go#ecrReadOnly（兼容原页面字符串布尔值）
+vendors.c36e6c8a.async.js	10287	"repoType: ""private"""	仓库类型默认 private	1aaae79f91ff32a35e4633eadc3c8fd37507f66d19182c78cc154a8e3d7097ec	internal/legacyappmodel/ecr_model.go#readECRStep（保存步骤并保留原页面对应字段）
+vendors.c36e6c8a.async.js	115228	"key: ""stepName"""	面板要求步骤名称	1aaae79f91ff32a35e4633eadc3c8fd37507f66d19182c78cc154a8e3d7097ec	internal/legacyappmodel/ecr_model.go#readECRStep（保存原模型时检查仓库步骤契约）
+vendors.c36e6c8a.async.js	115246	"key: ""outParam"""	面板要求输出别名	1aaae79f91ff32a35e4633eadc3c8fd37507f66d19182c78cc154a8e3d7097ec	internal/legacyappmodel/ecr_model.go#readECRStep（保存步骤并保留原页面对应字段）
+vendors.c36e6c8a.async.js	115250	"key: ""accountId"""	必填根账户	1aaae79f91ff32a35e4633eadc3c8fd37507f66d19182c78cc154a8e3d7097ec	internal/legacyappmodel/ecr_model.go#readECRStep（保存步骤并保留原页面对应字段）
+vendors.c36e6c8a.async.js	115254	"key: ""projectId"""	必填项目 ID	1aaae79f91ff32a35e4633eadc3c8fd37507f66d19182c78cc154a8e3d7097ec	internal/legacyappmodel/ecr_model.go#readECRStep（保存步骤并保留原页面对应字段）
+vendors.c36e6c8a.async.js	115258	"key: ""repoName"""	必填仓库名称	1aaae79f91ff32a35e4633eadc3c8fd37507f66d19182c78cc154a8e3d7097ec	internal/legacyappmodel/ecr_model.go#readECRStep（保存步骤并保留原页面对应字段）
+vendors.c36e6c8a.async.js	115262	"key: ""hedsRegionCode"""	必填区域	1aaae79f91ff32a35e4633eadc3c8fd37507f66d19182c78cc154a8e3d7097ec	internal/legacyappmodel/ecr_model.go#readECRStep（保存步骤并保留原页面对应字段）
+vendors.c36e6c8a.async.js	115266	"key: ""hedsPartitionCode"""	必填网络分区，UI 称安全域	1aaae79f91ff32a35e4633eadc3c8fd37507f66d19182c78cc154a8e3d7097ec	internal/legacyappmodel/ecr_model.go#readECRStep（保存步骤并保留原页面对应字段）
+vendors.c36e6c8a.async.js	115271	"key: ""repoDesc"""	可选描述	1aaae79f91ff32a35e4633eadc3c8fd37507f66d19182c78cc154a8e3d7097ec	internal/legacyappmodel/ecr_model.go#readECRStep（保存步骤并保留原页面对应字段）
+vendors.c36e6c8a.async.js	115285	"name: ""readonly"""	只读下拉提交字符串 true/false	1aaae79f91ff32a35e4633eadc3c8fd37507f66d19182c78cc154a8e3d7097ec	internal/legacyappmodel/ecr_model.go#ecrReadOnly（兼容原页面字符串布尔值）
+vendors.c36e6c8a.async.js	115312	"name: ""repoType"""	仓库类型下拉提交 private/public	1aaae79f91ff32a35e4633eadc3c8fd37507f66d19182c78cc154a8e3d7097ec	internal/legacyappmodel/ecr_model.go#readECRStep（保存步骤并保留原页面对应字段）
+vendors.c36e6c8a.async.js	115330	validator: x	组件声明专用表单校验器	1aaae79f91ff32a35e4633eadc3c8fd37507f66d19182c78cc154a8e3d7097ec	internal/legacyappmodel/ecr_model.go#readECRStep（保存原模型时检查仓库步骤契约）

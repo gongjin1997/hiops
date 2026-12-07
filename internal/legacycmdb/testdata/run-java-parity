@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
+baseline=${1:-$repo/../baseline}
+bundle="$baseline/code/1.9.13.297/liveops-all/ops-cmdb/ops-cmdb-1.0.0.jar"
+expected=16d80bbc95d20c09987e311f3e165deb4989fb3dc0f73d69012232a7f38956d3
+actual=$(sha256sum "$bundle")
+if [[ ${actual%% *} != "$expected" ]]; then
+  printf 'Unexpected ops-cmdb JAR checksum\n' >&2
+  exit 1
+fi
+
+work=$(mktemp -d -t liveops-cmdb.XXXXXXXX)
+postgres="$(basename "$work")-pg"
+java_pid=
+cleanup() {
+  if [[ -n $java_pid ]]; then
+    kill "$java_pid" 2>/dev/null || true
+    wait "$java_pid" 2>/dev/null || true
+  fi
+  docker stop --time 3 "$postgres" >/dev/null 2>&1 || true
+  find "$work" -depth -delete
+}
+trap cleanup EXIT
+
+unzip -q "$bundle" 'BOOT-INF/classes/*.class' 'BOOT-INF/lib/*.jar' -d "$work"
+cp_base="$work:$work/BOOT-INF/classes:$work/BOOT-INF/lib/*"
+javac -proc:none -encoding UTF-8 -cp "$cp_base" -d "$work" "$repo/internal/legacycmdb/testdata/LegacyCMDBOracle.java"
+docker run -d --rm --pull=never --name "$postgres" -e POSTGRES_HOST_AUTH_METHOD=trust \
+  -p 127.0.0.1::5432 postgres:16 >/dev/null
+cd "$work"
+java -Duser.timezone=UTC -cp "$cp_base" legacycmdb.oracle.LegacyCMDBOracle \
+  --server.address=127.0.0.1 --server.port=0 --server.servlet.context-path=/liveops/cmdb \
+  --system.permissions=true --spring.config.name=cmdb-oracle --spring.cloud.bootstrap.enabled=false \
+  --spring.main.allow-circular-references=true \
+  --spring.dao.exceptiontranslation.enabled=false \
+  --spring.autoconfigure.exclude=org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration,com.alibaba.druid.spring.boot.autoconfigure.DruidDataSourceAutoConfigure \
+  > "$work/java.log" 2>&1 &
+java_pid=$!
+deadline=$((SECONDS+35))
+until rg -q '^ORACLE_READY$' "$work/java.log" && docker exec "$postgres" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; do
+  if ! kill -0 "$java_pid" || (( SECONDS>=deadline )); then
+    tail -45 "$work/java.log" >&2
+    exit 1
+  fi
+  sleep 0.3
+done
+http_port=$(sed -n -E 's/^ORACLE_PORT=([0-9]+)$/\1/p' "$work/java.log")
+pg_addr=$(docker port "$postgres" 5432/tcp)
+cd "$repo"
+TZ=UTC LIVEOPS_TEST_DATABASE_URL="postgres://postgres@$pg_addr/postgres?sslmode=disable" \
+  LIVEOPS_CMDB_ORACLE_URL="http://127.0.0.1:$http_port" go test -count=1 -v ./internal/legacycmdb

@@ -1,0 +1,347 @@
+#!/usr/bin/env bash
+# Full acceptance run in a fresh, private local deployment.
+set -euo pipefail
+umask 077
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+browser=0
+if [[ "${1:-}" == --browser ]];then browser=1;shift;fi
+if [[ $# != 0 ]];then echo '用法：scripts/verify [--browser]' >&2;exit 2;fi
+if [[ "$browser" == 1 ]];then node -e 'require(process.env.PLAYWRIGHT_MODULE || "playwright")';fi
+verify_dir="$(mktemp -d -t liveops-verify.XXXXXXXX)"
+test_registry=""
+cleanup(){
+ if [[ -n "$test_registry" ]];then docker rm -f "$test_registry" >/dev/null 2>&1 || true;fi
+ for state in "$verify_dir/restored-twice" "$verify_dir/restored" "$verify_dir/source";do
+  [[ -d "$state" ]] || continue
+  stamp="$(printf '%s' "$state" | sha256sum | cut -c1-12)"
+  for kind in node web db;do
+   n="liveops-$kind-$stamp"
+   if [[ "$(docker inspect --format '{{index .Config.Labels "liveops.instance"}}' "$n" 2>/dev/null || :)" == "$stamp" ]];then
+    docker stop --time 6 "$n" >/dev/null 2>&1 || :
+    docker rm "$n" >/dev/null 2>&1 || :
+   fi
+  done
+  docker volume rm "liveops-pg-$stamp" >/dev/null 2>&1 || :
+ done
+ python3 - "$verify_dir" <<'PY'
+from pathlib import Path
+import shutil,sys,tempfile
+p=Path(sys.argv[1]).resolve()
+if p.parent==Path(tempfile.gettempdir()).resolve() and p.name.startswith('liveops-verify.'):shutil.rmtree(p)
+PY
+}
+trap cleanup EXIT
+if [[ -z "${LIVEOPS_TEST_OCI_REGISTRY:-}" ]];then
+ test_registry="liveops-verify-registry-$(basename "$verify_dir" | cut -d'.' -f2)"
+ docker run -d --rm --name "$test_registry" --publish 127.0.0.1::5000 --tmpfs /var/lib/registry registry:2.8.3 >/dev/null
+ registry_address=$(docker port "$test_registry" 5000/tcp)
+ export LIVEOPS_TEST_OCI_REGISTRY="http://$registry_address"
+ for _ in {1..30};do
+  if curl --noproxy '*' -fsS --max-time 1 "$LIVEOPS_TEST_OCI_REGISTRY/v2/" >/dev/null 2>&1;then break;fi
+  sleep .2
+ done
+ curl --noproxy '*' -fsS --max-time 2 "$LIVEOPS_TEST_OCI_REGISTRY/v2/" >/dev/null
+fi
+read -r port dbport restored_port restored_dbport repeated_port repeated_dbport < <(python3 - <<'PY'
+import socket
+sockets=[socket.socket() for _ in range(6)]
+for s in sockets:s.bind(('127.0.0.1',0))
+print(*(s.getsockname()[1] for s in sockets))
+PY
+)
+export LIVEOPS_STATE_DIR="$verify_dir/source" LIVEOPS_PORT="$port" LIVEOPS_DB_PORT="$dbport"
+npm run lint --prefix ui
+if [[ "$browser" == 1 ]]; then
+ npm run build --prefix ui
+ export LIVEOPS_DELIVERY_SFS_ROOT="$verify_dir/delivery-source" LIVEOPS_UI_CATALOG_VERSION=2.4.6.8
+ mkdir -p "$LIVEOPS_DELIVERY_SFS_ROOT/$LIVEOPS_UI_CATALOG_VERSION"
+fi
+"$root/scripts/local" database
+launcher_registration='{"verify-launcher":{"endpoint":"https://127.0.0.1:1/fixture","localApp":"verify-launcher","targetApp":"verify-target","providerApp":"verify-caller","setKey":"verification"}}'
+printf "LIVEOPS_APPDEPLOY_RUNTIME_GLOBAL_PARAMETER_PROVIDERS='%s'\n" "$launcher_registration" >> "$LIVEOPS_STATE_DIR/local.env"
+printf '%s\n' 'LIVEOPS_INSTALLED_ENVIRONMENT=main' 'LIVEOPS_VERIFY_LOCAL_ONLY=local-file' >> "$LIVEOPS_STATE_DIR/local.env"
+mkdir -p "$LIVEOPS_STATE_DIR/node"
+printf '%s\n' '[]' > "$LIVEOPS_STATE_DIR/node/stack-status-fixture.json"
+printf '%s\n' "LIVEOPS_STACK_STATUS_REGISTRATIONS='[]'" 'LIVEOPS_AGENT_STACK_STATUS_FILE=/node/stack-status-fixture.json' >> "$LIVEOPS_STATE_DIR/local.env"
+# This synthetic secondary-environment key exercises service-only startup.
+printf '%s\n' "LIVEOPS_CONFIG_ENV_WORK_KEYS='{\"verify-key-scope\":\"0000000000000000\"}'" >> "$LIVEOPS_STATE_DIR/local.env"
+"$root/scripts/local" start
+source_instance=$(printf '%s' "$LIVEOPS_STATE_DIR" | sha256sum | cut -c1-12)
+docker exec -e "EXPECTED_REGISTRATION=$launcher_registration" "liveops-web-$source_instance" sh -ec 'test "$LIVEOPS_APPDEPLOY_RUNTIME_GLOBAL_PARAMETER_PROVIDERS" = "$EXPECTED_REGISTRATION"'
+docker exec "liveops-node-$source_instance" sh -ec 'test -z "${LIVEOPS_APPDEPLOY_RUNTIME_GLOBAL_PARAMETER_PROVIDERS:-}"'
+docker exec "liveops-web-$source_instance" sh -ec 'test "$LIVEOPS_INSTALLED_ENVIRONMENT" = main && test -z "${LIVEOPS_VERIFY_LOCAL_ONLY:-}"'
+docker exec "liveops-node-$source_instance" sh -ec 'test -z "${LIVEOPS_INSTALLED_ENVIRONMENT:-}" && test -z "${LIVEOPS_VERIFY_LOCAL_ONLY:-}"'
+echo 'PASS local launcher loaded the environment Runtime registration in the Go service only'
+docker exec "liveops-web-$source_instance" sh -ec 'test "$LIVEOPS_STACK_STATUS_REGISTRATIONS" = "[]" && test -z "${LIVEOPS_AGENT_STACK_STATUS_FILE:-}"'
+docker exec "liveops-node-$source_instance" sh -ec 'test "$LIVEOPS_AGENT_STACK_STATUS_FILE" = /node/stack-status-fixture.json && test -r "$LIVEOPS_AGENT_STACK_STATUS_FILE" && test -z "${LIVEOPS_STACK_STATUS_REGISTRATIONS:-}"'
+echo 'PASS launcher passed the catalog status policy to the API and the local policy file to the Go node'
+docker exec "liveops-web-$source_instance" sh -ec 'test -n "$LIVEOPS_CONFIG_ENV_WORK_KEYS"'
+docker exec "liveops-node-$source_instance" sh -ec 'test -z "$LIVEOPS_CONFIG_ENV_WORK_KEYS"'
+echo 'PASS environment configuration work keys belong to the Go service and its worker'
+set -a
+source "$LIVEOPS_STATE_DIR/local.env"
+set +a
+unset LIVEOPS_CONFIG_ENV_WORK_KEYS
+export LIVEOPS_TEST_URL="http://127.0.0.1:$port"
+export LIVEOPS_AGENT_BIN="$LIVEOPS_STATE_DIR/bin/liveops-agent"
+export LIVEOPS_TEST_DATABASE_URL="postgres://liveops:$LIVEOPS_DB_PASSWORD@127.0.0.1:$dbport/liveops?sslmode=disable"
+export LIVEOPS_CATALOG_TEST_DSN="$LIVEOPS_TEST_DATABASE_URL" LIVEOPS_RELEASE_TEST_DSN="$LIVEOPS_TEST_DATABASE_URL"
+# The platform package runs its PostgreSQL and real-process cases twice under race instrumentation.
+go test -race -count=2 -timeout=45m -json ./... > "$verify_dir/go.jsonl" || { python3 - "$verify_dir/go.jsonl" <<'PY'
+import json,sys
+records=[json.loads(line) for line in open(sys.argv[1])]
+failed={(entry.get('Package'),entry.get('Test')) for entry in records if entry.get('Action')=='fail'}
+started={(entry.get('Package'),entry['Test']) for entry in records if entry.get('Action')=='run' and 'Test' in entry}
+finished={(entry.get('Package'),entry['Test']) for entry in records if entry.get('Action') in ('pass','skip','fail') and 'Test' in entry}
+failed.update(started-finished)
+for entry in records:
+ key=(entry.get('Package'),entry.get('Test'))
+ if entry.get('Action')=='build-output' or (entry.get('Action')=='output' and key in failed):
+  print(entry.get('Output','').rstrip())
+PY
+ exit 1; }
+python3 - "$verify_dir/go.jsonl" <<'PY'
+import json,sys
+cases=[v for v in (json.loads(s) for s in open(sys.argv[1])) if v.get('Test') and '/' not in v['Test'] and v['Action'] in ['pass','fail','skip']]
+assert all(x['Action']=='pass' for x in cases), [(v['Package'],v['Test'],v['Action']) for v in cases if v['Action']!='pass']
+from collections import Counter
+runs=Counter((v['Package'],v['Test']) for v in cases)
+assert runs and all(n==2 for n in runs.values()), [(k,n) for k,n in runs.items() if n!=2]
+print('PASS Go race:',len(runs),'top-level tests, two runs')
+PY
+go vet ./...
+"$root/scripts/check-original-routes"
+node scripts/check-changes.mjs
+node scripts/check-rollout.mjs
+node scripts/check-recovery.mjs
+node scripts/check-release.cjs
+if [[ "$browser" == 1 ]];then
+ python3 scripts/check-kitting-image "$verify_dir"
+ node scripts/check-local-accounts.cjs
+ node scripts/check-system-admin.cjs
+ node scripts/check-service-catalog.cjs
+ node scripts/check-app-models.cjs
+ node scripts/check-basic-operations.cjs
+ node scripts/check-original-ui.cjs
+ node scripts/check-liveops-menu.cjs
+ node scripts/check-business-environment.cjs
+fi
+python3 - <<'PY'
+import http.cookiejar, json, os, urllib.parse, urllib.request
+client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+def request(path, body=None):
+    data=json.dumps(body).encode() if body is not None else None
+    req=urllib.request.Request(os.environ["LIVEOPS_TEST_URL"]+path,data=data,headers={"Content-Type":"application/json"})
+    with client.open(req,timeout=8) as result:
+        return json.load(result)
+def create_delivery():
+    created=request(delivery, {"name":"恢复测试","version":"1.0","type":"deploy"})
+    assert created["code"]=="200", created.get("message")
+    stage=request(delivery+"/progress/preparation", {"id":created["data"],"stage":"prepare","stageStatus":"ok","stageProperties":{"恢复":"验证"}})
+    assert stage["code"]=="200", stage.get("message")
+    return created["data"]
+def found(project_id):
+    query=urllib.parse.urlencode({"id":project_id,"pageNum":1,"pageSize":5})
+    response=request(delivery+"?"+query)
+    assert response["code"]=="200", response.get("message")
+    return response["data"]["total"]==1
+api="/liveops/api/v1"
+delivery="/liveops/model/api/deploy/project"
+request(api+"/login", {"username":"admin","password":os.environ["LIVEOPS_ADMIN_PASSWORD"]})
+original=next(environment for environment in request(api+"/environments") if environment["selected"])
+first=create_delivery()
+isolated=request(api+"/system/environments", {"name":"备份验收环境","class":"development","settings":{"fixture":True}})
+request(api+"/session/environment", {"environmentId":isolated["id"]})
+assert not found(first)
+second=create_delivery()
+assert found(second)
+request(api+"/session/environment", {"environmentId":original["id"]})
+assert found(first) and not found(second)
+enrollment=request(api+"/environments/"+original["id"]+"/node-enrollments", {"name":"restore-enrollment-fixture","address":"192.0.2.225","environment":"staging"})
+assert enrollment["status"]=="issued" and enrollment["token"] and enrollment["nodeId"]
+PY
+# Include persisted repository bytes in the independent restoration.
+python3 - "$verify_dir/source/software-packages" <<'PY'
+import gzip, hashlib, pathlib, sys
+root=pathlib.Path(sys.argv[1])
+scope=root/hashlib.sha256(b"main").hexdigest()
+scope.mkdir(mode=0o700,exist_ok=True)
+body=gzip.compress(b"isolated software package backup verification",mtime=0)
+f=scope/(hashlib.sha512(body).hexdigest()+".tar.gz")
+f.write_bytes(body)
+f.chmod(0o400)
+PY
+# Snapshot queued and already-claimed service operations on distinct fixture nodes.
+source_db="liveops-db-$(printf '%s' "$LIVEOPS_STATE_DIR" | sha256sum | cut -c1-12)"
+docker exec -i "$source_db" psql -Xq -v ON_ERROR_STOP=1 -U liveops -d liveops <<'SQL'
+WITH targets AS (
+ SELECT DISTINCT ON (n.id) n.*,i.release_id,i.task_id,i.application,r.config_sha256,r.artifact_sha256
+ FROM relay_release_installations i JOIN nodes n ON n.id=i.node_id JOIN relay_releases r ON r.id=i.release_id
+ ORDER BY n.id,i.queue_seq DESC LIMIT 2
+), fixture AS (
+ SELECT *,CASE row_number() OVER (ORDER BY id) WHEN 1 THEN 'queued' ELSE 'leased' END AS phase FROM targets
+)
+INSERT INTO relay_node_lifecycle(id,project_id,node_id,application,environment,target_name,target_address,target_token_hash,actor,action,status,
+ installed_task_id,installed_release_id,installed_artifact_sha256,installed_config_sha256,installed_package_format,installed_authority,request_key,lease_hash,lease_until)
+ SELECT 'restore-service-'||phase,project_id,id,application,environment,name,address,token_hash,'restore-test','restart',phase,
+ task_id,release_id,artifact_sha256,config_sha256,'executable','restore-test',phase,
+ CASE WHEN phase='leased' THEN repeat('0',64) END,CASE WHEN phase='leased' THEN clock_timestamp()+interval '1 hour' END FROM fixture;
+-- The two role commands have a separate supervisor queue and original-format log.
+WITH seed(id,phase,address) AS (VALUES ('restore-role-queued','queued','192.0.2.221'),('restore-role-leased','leased','192.0.2.222'))
+INSERT INTO nodes(id,project_id,name,environment,address,token_hash)
+ SELECT id,'main',id,'staging',address,repeat('1',64) FROM seed;
+WITH seed(id,phase) AS (VALUES ('restore-role-queued','queued'),('restore-role-leased','leased')),
+ logs AS (
+ INSERT INTO ap_operate_log_t(app_id,target_id,target_type,host_name,operate_type,operate_result,operate_log,created_by)
+ SELECT 'main',27,'agent',id,'stop',phase,id||' 待核对','initial-admin' FROM seed RETURNING id,host_name)
+INSERT INTO relay_node_agent_installs(id,node_id,project_id,actor,node_name,node_address,node_environment,node_token_hash,
+ action,version,digest,status,lifecycle_log_id,lifecycle_binding,lease_hash,lease_until)
+ SELECT n.id,n.id,'main','initial-admin',n.name,n.address,n.environment,n.token_hash,
+ 'stop','1.0',repeat('2',64),s.phase,l.id,'{"application":"main","directoryId":27}'::jsonb,
+ CASE WHEN s.phase='leased' THEN repeat('3',64) END,CASE WHEN s.phase='leased' THEN clock_timestamp()+interval '1 hour' END
+ FROM seed s JOIN nodes n ON n.id=s.id JOIN logs l ON l.host_name=s.id;
+-- Persist an explicit parent assignment alongside its last applied directory values.
+INSERT INTO relay_node_agent_topology(project_id,node_id,app_id,node_name,node_address,node_environment,node_token_hash,
+ master_id,router_id,master_node,router_node,applied_directory_id,applied_master_id,applied_router_id,actor)
+ SELECT n.project_id,n.id,'main',n.name,n.address,n.environment,n.token_hash,
+ 27,28,'restore-role-leased','restore-role-leased',26,27,28,'initial-admin'
+ FROM nodes n WHERE n.id='restore-role-queued';
+WITH recorded AS (
+ INSERT INTO ap_operate_log_t(app_id,target_type,target_id,operate_type,operate_result,created_by,operate_log)
+ VALUES('main','router',28,'stop','dispatched','initial-admin','restore-runtime') RETURNING id)
+INSERT INTO liveops_role_runtime(log_id,environment_id,app_id,actor,role,directory_id,action,request_id,request_key,binding_sha256,directory_sha256,directory_state,outcome,due)
+ SELECT id,'main','main','initial-admin','router',28,'stop',repeat('8',32),repeat('8',64),repeat('7',64),repeat('6',64),0,'dispatched',
+ clock_timestamp()+interval '1 hour' FROM recorded;
+WITH recorded_install AS (
+ INSERT INTO ap_operate_log_t(app_id,target_type,target_id,operate_type,operate_result,created_by,operate_log)
+ VALUES('main','master',27,'install','dispatched','initial-admin','restore-runtime-install') RETURNING id)
+INSERT INTO liveops_role_runtime(log_id,environment_id,app_id,actor,role,directory_id,action,request_id,request_key,binding_sha256,directory_sha256,directory_state,outcome,due)
+ SELECT id,'main','main','initial-admin','master',27,'install',repeat('9',32),repeat('9',64),repeat('7',64),repeat('6',64),1,'dispatched',
+ clock_timestamp()+interval '1 hour' FROM recorded_install;
+SQL
+"$root/scripts/verify-agent-maintenance-restore" seed "$verify_dir/source"
+"$root/scripts/verify-foundation-salt-restore" seed "$verify_dir/source"
+"$root/scripts/backup" "$verify_dir/backup"
+restore_instance(){
+ LIVEOPS_PORT="$restored_port" LIVEOPS_DB_PORT="$restored_dbport" "$root/scripts/restore" "$verify_dir/backup" "$LIVEOPS_STATE_DIR/local.env" "$verify_dir/restored"
+}
+restore_db="liveops-db-$(printf '%s' "$verify_dir/restored" | sha256sum | cut -c1-12)"
+restore_instance > "$verify_dir/interrupted-restore.log" 2>&1 & first_restore=$!
+terminated=""
+for _ in {1..240};do
+ if ! kill -0 "$first_restore" 2>/dev/null;then break;fi
+ objects=$(docker exec "$restore_db" psql -XAtq -U liveops -d liveops_restore_candidate -c "SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace" 2>/dev/null || true)
+ if [[ "${objects:-0}" -gt 5 ]];then
+  terminated=$(docker exec "$restore_db" psql -XAtq -U liveops -d postgres -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='liveops_restore_candidate' AND application_name='pg_restore'" 2>/dev/null || true)
+  if [[ "$terminated" == t ]];then break;fi
+ fi
+ sleep .25
+done
+if wait "$first_restore" || [[ "$terminated" != t ]];then echo '未复现独立实例恢复中断' >&2;exit 1;fi
+[[ -f "$verify_dir/restored/.restore-pending" ]]
+[[ "$(docker exec "$restore_db" psql -XAtq -U liveops -d liveops -c "SELECT to_regclass('public.users') IS NULL")" == t ]]
+if LIVEOPS_STATE_DIR="$verify_dir/restored" "$root/scripts/local" start >/dev/null 2>&1;then echo '未完成的恢复实例被意外启动' >&2;exit 1;fi
+# Make only the service startup step fail after SQL promotion. The retry must
+# keep the promoted database and all writes subsequent to the promotion.
+[[ ! -e "$verify_dir/restored/bin" ]]
+touch "$verify_dir/restored/bin"
+if restore_instance > "$verify_dir/startup-retry.log" 2>&1;then echo '未复现恢复后的服务启动失败' >&2;exit 1;fi
+[[ -f "$verify_dir/restored/.restore-ready" && ! -e "$verify_dir/restored/.restore-pending" ]]
+original_oid=$(docker exec "$restore_db" psql -XAtq -U liveops -d postgres -c "SELECT oid FROM pg_database WHERE datname='liveops'")
+docker exec "$restore_db" psql -Xq -v ON_ERROR_STOP=1 -U liveops -d liveops -c 'CREATE TABLE restore_verification_marker(id integer); INSERT INTO restore_verification_marker VALUES(1)'
+rm -- "$verify_dir/restored/bin"
+restore_instance
+[[ "$(docker exec "$restore_db" psql -XAtq -U liveops -d postgres -c "SELECT oid FROM pg_database WHERE datname='liveops'")" == "$original_oid" ]]
+[[ "$(docker exec "$restore_db" psql -XAtq -U liveops -d liveops -c 'SELECT id FROM restore_verification_marker')" == 1 ]]
+docker exec "$restore_db" psql -Xq -U liveops -d liveops -c 'DROP TABLE restore_verification_marker'
+echo 'PASS interrupted restore kept the service database empty; same backup retried and promoted atomically'
+"$root/scripts/verify-agent-maintenance-restore" check "$verify_dir/source" "$verify_dir/restored" --origin "http://127.0.0.1:$restored_port"
+"$root/scripts/verify-foundation-salt-restore" check "$verify_dir/source" "$verify_dir/restored" --origin "http://127.0.0.1:$restored_port"
+LIVEOPS_STATE_DIR="$verify_dir/restored" "$root/scripts/backup" "$verify_dir/repeated-backup"
+LIVEOPS_PORT="$repeated_port" LIVEOPS_DB_PORT="$repeated_dbport" "$root/scripts/restore" \
+ "$verify_dir/repeated-backup" "$verify_dir/restored/local.env" "$verify_dir/restored-twice"
+"$root/scripts/verify-agent-maintenance-restore" check "$verify_dir/restored" "$verify_dir/restored-twice" \
+ --repeated --origin "http://127.0.0.1:$repeated_port"
+"$root/scripts/verify-foundation-salt-restore" check "$verify_dir/restored" "$verify_dir/restored-twice" \
+ --mode repeated --origin "http://127.0.0.1:$repeated_port"
+echo 'PASS post-promotion startup retry preserved the database identity and subsequent writes'
+python3 - "$verify_dir" <<'PY'
+import hashlib,pathlib,sys
+base=pathlib.Path(sys.argv[1])
+src=base/'source/software-packages'
+items=list(src.glob('*/*.tar.gz'))
+assert items
+for p in items:
+ copy=base/'restored/software-packages'/p.relative_to(src)
+ with copy.open('rb') as f: assert hashlib.file_digest(f,'sha512').hexdigest()+'.tar.gz'==p.name
+ assert copy.stat().st_size==p.stat().st_size and not copy.samefile(p)
+print('PASS restored independent environment software package repository and digest identity')
+PY
+python3 - "$verify_dir" "$browser" <<'PY'
+import hashlib,pathlib,re,subprocess,sys
+base=pathlib.Path(sys.argv[1]);src=base/'source';dst=base/'restored'
+def read(d,sql):
+ n='liveops-db-'+hashlib.sha256(str(d).encode()).hexdigest()[:12]
+ return subprocess.check_output(['docker','exec',n,'psql','-X','-U','liveops','-d','liveops','-Atqc',sql],text=True).strip()
+for table in ['projects','project_environments','memberships','liveops_environment_storage','liveops_environment_registry','artifacts','config_versions','parameter_history','inventory_assets','inventory_requests','change_plans','change_batches','flow_runs','flow_steps','flow_events','relay_releases','relay_release_tasks','audit_events','relay_schema_versions']:
+ q='select count(*) from '+table
+ assert read(src,q)==read(dst,q), table
+enroll=" FROM relay_node_enrollments e JOIN nodes n ON (n.project_id,n.id)=(e.project_id,e.node_id) WHERE e.node_name='restore-enrollment-fixture' AND n.token_hash=''"
+assert read(src,"SELECT e.status"+enroll)=="issued"
+assert read(dst,"SELECT e.status"+enroll)=="revoked" and read(dst,"SELECT e.credential_hash IS NULL"+enroll)=="t"
+print("PASS restored instance invalidated unclaimed host enrollment and kept identity inactive")
+q="SELECT to_jsonb(t)::text FROM relay_node_agent_topology t WHERE project_id='main' AND node_id='restore-role-queued' AND app_id='main'"
+declared=read(src,q)
+assert declared and declared==read(dst,q), "restored declared parent and last applied directory"
+print("PASS restored the declared Agent parent, node identity and last applied directory values")
+ops="SELECT id,status,coalesce(result_reason,''),lease_hash IS NULL FROM relay_node_lifecycle WHERE id LIKE 'restore-service-%' ORDER BY id"
+assert read(src,ops).splitlines()==["restore-service-leased|leased||f","restore-service-queued|queued||t"]
+assert read(dst,ops).splitlines()==["restore-service-leased|unknown|action-unconfirmed|t","restore-service-queued|expired||t"]
+print("PASS restored installed service actions cannot run again and preserve unknown or unclaimed outcomes")
+roles="SELECT q.id,q.status,l.operate_result,q.lease_hash IS NULL FROM relay_node_agent_installs q JOIN ap_operate_log_t l ON q.lifecycle_log_id=l.id WHERE q.id LIKE 'restore-role-%' ORDER BY q.id"
+assert read(src,roles).splitlines()==["restore-role-leased|leased|leased|f","restore-role-queued|queued|queued|t"]
+assert read(dst,roles).splitlines()==["restore-role-leased|unknown|fail|t","restore-role-queued|expired|fail|t"]
+site="SELECT t.action,t.outcome,l.operate_result FROM liveops_role_runtime t JOIN ap_operate_log_t l ON t.log_id=l.id WHERE request_id IN (repeat('8',32),repeat('9',32)) ORDER BY t.action"
+assert read(src,site).splitlines()==["install|dispatched|dispatched","stop|dispatched|dispatched"]
+assert read(dst,site).splitlines()==["install|unknown|unknown","stop|unknown|unknown"]
+print("PASS restored role supervisor and site actions preserved history without redispatch")
+assert int(read(dst,"select count(*) from change_plans where state='accepted'"))>0
+assert int(read(dst,"select count(*) from flow_runs where state='succeeded'"))>0
+q="SELECT md5(string_agg(to_jsonb(p)::text,'|' ORDER BY id)) FROM projects p"
+assert read(src,q)==read(dst,q), "environment settings"
+q="SELECT md5(string_agg(to_jsonb(r)::text,'|' ORDER BY environment_id)) FROM liveops_environment_registry r"
+assert read(src,q)==read(dst,q), "registry settings and scoped ciphertext"
+query="SELECT namespace FROM liveops_environment_storage ORDER BY namespace"
+namespaces=read(src,query).splitlines()
+assert namespaces and namespaces==read(dst,query).splitlines(), "environment namespaces"
+assert all(re.fullmatch(r'liveops_env_[0-9a-f]{32}',name) for name in namespaces)
+for table in ("legacy_deploy_project","legacy_deploy_progress"):
+ q="SELECT md5(string_agg(to_jsonb(t)::text,'|' ORDER BY id)) FROM "
+ assert read(src,q+table+" t")==read(dst,q+table+" t") and read(src,"SELECT count(*) FROM "+table)!='0', table
+ for namespace in namespaces:
+  qualified=namespace+"."+table
+  assert read(src,q+qualified+" t")==read(dst,q+qualified+" t"), qualified
+ assert any(read(dst,"SELECT count(*) FROM "+name+"."+table)!='0' for name in namespaces), table
+if sys.argv[2]=="1":
+ found=False
+ for namespace in namespaces:
+  query=f"""SELECT string_agg(f.pathname||':'||encode(sha256(f.contents),'hex')||':'||m.id||':'||s.test_script_id,'|' ORDER BY f.pathname)
+  FROM {namespace}.liveops_transfer_file f
+  JOIN {namespace}.liveops_deployment_doc m ON m.family='dp_appmodel_t' AND f.pathname='/delivery/'||m.id||'.json' AND f.appid=m.payload->>'appId'
+  JOIN {namespace}.legacy_deploy_service_list s ON s.test_script_id=m.id
+  WHERE m.id LIKE 'monitor-%' AND sha256(f.contents)=f.sha256"""
+  before=read(src,query)
+  assert before==read(dst,query), "environment file bytes and imported service template"
+  found=found or bool(before)
+ assert found,"expected a restored upload, imported template and service reference"
+assert read(dst,"select count(*) from sessions")=='0'
+q="select string_agg(id||':'||sha256,',' order by id) from artifacts"
+assert read(src,q)==read(dst,q)
+pointers=list((src/'node').rglob('current'));assert pointers
+for a in pointers:
+ b=dst/'node'/a.relative_to(src/'node')
+ assert a.readlink()==b.readlink()
+ for name in ['payload','config','manifest.json']:assert (a/name).read_bytes()==(b/name).read_bytes(), name
+print('PASS restored independent instance: environment settings and isolation, delivery progress and business snapshots, artifact digests, revoked sessions, on-disk target, manifest and bytes')
+PY

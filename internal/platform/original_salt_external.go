@@ -1,0 +1,250 @@
+package platform
+
+import (
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"liveops/internal/legacysystem"
+)
+
+type saltScope struct {
+	Native   []string         `json:"nodes"`
+	External map[string]int64 `json:"salt"`
+}
+
+func (s saltScope) local() map[string]bool {
+	nodes := make(map[string]bool, len(s.Native))
+	for _, id := range s.Native {
+		nodes[id] = true
+	}
+	return nodes
+}
+
+func (s saltScope) encode() string {
+	var payload any = s.Native
+	if len(s.External) > 0 {
+		payload = s
+	}
+	raw, _ := json.Marshal(payload)
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+type saltObservation struct {
+	native   []agentTarget
+	external []legacysystem.SaltTarget
+}
+
+func validSaltSelector(value string) bool {
+	return validReleaseText(value, 253) && !strings.ContainsAny(value, "*?[],/\\")
+}
+
+func (a originalAgentAPI) readSaltObservation(r *http.Request, targets []string, allowed *saltScope) (saltObservation, error) {
+	var result saltObservation
+	tx, err := a.originalAgentTx(r)
+	if err != nil {
+		return result, err
+	}
+	defer tx.Rollback()
+	ctx, env, app := r.Context(), a.server.legacyProject(), a.server.legacyAppID()
+	// Resolve the control relation before the business search path is isolated.
+	var controlSchema string
+	if err := tx.QueryRowContext(ctx, `SELECT n.nspname FROM pg_catalog.pg_class c
+ JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE c.oid='nodes'::pg_catalog.regclass`).Scan(&controlSchema); err != nil {
+		return result, err
+	}
+	load := func(value string) ([]legacysystem.SaltTarget, error) {
+		var out []legacysystem.SaltTarget
+		err := a.server.roleEnvironmentSQL(ctx, tx, env, func() error {
+			var e error
+			out, e = legacysystem.SaltTargets(ctx, tx, controlSchema, env, app, value)
+			return e
+		})
+		return out, err
+	}
+	if len(targets) == 0 {
+		// An unscoped legacy login still permits current native nodes. The
+		// external half records this exact set of currently authorized grants.
+		result.external, err = load("")
+		if err != nil {
+			return result, err
+		}
+		if len(result.external) > legacysystem.MaxSaltTargets {
+			return result, &releaseError{422, "外部 Salt 主机超过 32 条，请指定确切的 hostList"}
+		}
+		return result, tx.Commit()
+	}
+	var native map[string]bool
+	if allowed != nil {
+		native = allowed.local()
+	}
+	seen := map[string]bool{}
+	for _, value := range targets {
+		if !validSaltSelector(value) {
+			return result, &releaseError{422, "节点必须是确切登记编号、主机名或地址"}
+		}
+		node, err := lookupOriginalAgent(r, tx, env, value)
+		switch {
+		case err == nil:
+			if !node.Enabled {
+				return result, &releaseError{404, "当前环境未登记此可用节点"}
+			}
+			if allowed != nil && len(native) > 0 && !native[node.ID] ||
+				allowed != nil && len(native) == 0 && len(allowed.External) > 0 && allowed.Native == nil {
+				return result, &releaseError{403, "节点不属于此令牌的登记范围"}
+			}
+			if seen[node.ID] {
+				return result, &releaseError{422, "节点绑定重复"}
+			}
+			seen[node.ID] = true
+			result.native = append(result.native, node)
+		case errors.Is(err, sql.ErrNoRows):
+			if allowed != nil && len(allowed.External) == 0 {
+				return result, &releaseError{404, "当前环境未登记此可用节点"}
+			}
+			external, err := load(value)
+			if errors.Is(err, legacysystem.ErrSaltTargetAmbiguous) {
+				return result, &releaseError{409, "主机的 Salt 绑定有歧义"}
+			}
+			if err != nil {
+				return result, err
+			}
+			if len(external) == 0 {
+				if allowed != nil {
+					return result, &releaseError{403, "外部节点未获授权或绑定已解除"}
+				}
+				return result, &releaseError{404, "当前应用未登记该主机的外部 Salt 绑定"}
+			}
+			target := external[0]
+			if allowed != nil {
+				rev, exists := allowed.External[target.Grant]
+				if !exists {
+					return result, &releaseError{403, "外部节点不属于此令牌的登记范围"}
+				}
+				if rev != target.Master.Revision {
+					return result, &releaseError{409, "Salt 主控配置已变更，请重新登录"}
+				}
+			}
+			if seen[target.Grant] {
+				return result, &releaseError{422, "节点绑定重复"}
+			}
+			seen[target.Grant] = true
+			result.external = append(result.external, target)
+		default:
+			return result, err
+		}
+	}
+	return result, tx.Commit()
+}
+
+// The caller has already authenticated and resolved these registrations. An
+// in-flight read can finish, but a changed scope cannot publish its result.
+func (a originalAgentAPI) confirmSaltGrants(r *http.Request, targets []legacysystem.SaltTarget) error {
+	if len(targets) == 0 {
+		return nil
+	}
+	snapshot := saltScope{External: make(map[string]int64, len(targets))}
+	names := make([]string, 0, len(targets))
+	for _, target := range targets {
+		snapshot.External[target.Grant] = target.Master.Revision
+		names = append(names, target.Name)
+	}
+	_, err := a.readSaltObservation(r, names, &snapshot)
+	return err
+}
+
+func (a originalAgentAPI) upstreamSaltScope(r *http.Request, obs saltObservation, explicit bool) (saltScope, error) {
+	var result saltScope
+	// nil represents an external-only explicit ticket, [] preserves the
+	// original all-native behavior for an empty host list.
+	if !explicit || len(obs.external) == 0 {
+		result.Native = []string{}
+	}
+	for _, native := range obs.native {
+		result.Native = append(result.Native, native.ID)
+	}
+	if len(obs.external) == 0 {
+		return result, nil
+	}
+	ctx, cancel := contextWithSaltDeadline(r)
+	defer cancel()
+	masters := map[int64]bool{}
+	result.External = make(map[string]int64, len(obs.external))
+	for _, target := range obs.external {
+		result.External[target.Grant] = target.Master.Revision
+		if masters[target.Master.ID] {
+			continue
+		}
+		if err := a.confirmSaltGrants(r, []legacysystem.SaltTarget{target}); err != nil {
+			return saltScope{}, err
+		}
+		if err := a.salt.Login(ctx, target.Master); err != nil {
+			return saltScope{}, &releaseError{502, "已登记 Salt 主控登录未确认"}
+		}
+		masters[target.Master.ID] = true
+	}
+	return result, a.confirmSaltGrants(r, obs.external)
+}
+
+func (a originalAgentAPI) scopedSaltPing(w http.ResponseWriter, r *http.Request, targets []string, scope saltScope, client string) {
+	observation, err := a.readSaltObservation(r, targets, &scope)
+	if err != nil {
+		originalAgentFailure(w, err)
+		return
+	}
+	if len(observation.external) > 0 && client == "local_async" {
+		originalAgentResult(w, 422, nil, "外部 Salt 仅支持同步心跳查询")
+		return
+	}
+	results := portalInput{}
+	masters := map[string]string{}
+	for _, node := range observation.native {
+		results[node.Name] = node.Online
+	}
+	ctx, cancel := contextWithSaltDeadline(r)
+	defer cancel()
+	failed := false
+	for _, target := range observation.external {
+		if err := a.confirmSaltGrants(r, []legacysystem.SaltTarget{target}); err != nil {
+			originalAgentFailure(w, err)
+			return
+		}
+		online, err := a.salt.Ping(ctx, target)
+		if err != nil {
+			failed = true
+			continue
+		}
+		results[target.Name] = online
+		if online {
+			masters[target.Name] = strconv.FormatInt(target.Master.ID, 10)
+		}
+	}
+	if err := a.confirmSaltGrants(r, observation.external); err != nil {
+		originalAgentFailure(w, err)
+		return
+	}
+	status, message := http.StatusOK, "success"
+	if failed {
+		status, message = http.StatusBadGateway, "部分已登记 Salt 节点的状态未确认"
+	}
+	data := []portalInput{results}
+	response := originalAgentEnvelope(status, data, message)
+	if len(observation.external) != 0 {
+		response["return"], response["masterIds"] = data, masters
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, status, response)
+	if !failed {
+		a.server.recordLegacyAudit(r, "legacy.salt.test.ping", strconv.Itoa(len(results)))
+	}
+}
+
+func contextWithSaltDeadline(r *http.Request) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(r.Context(), 20*time.Second)
+}

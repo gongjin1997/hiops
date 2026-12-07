@@ -1,0 +1,214 @@
+原类	原方法	JVM 描述符	原业务与目标处理	Go 落点	核对依据
+IacJobController	iacDeploy	(Lcom/alibaba/fastjson/JSONObject;Ljavax/servlet/http/HttpServletRequest;)Ljava/util/Map;	接收平铺组件对象，调用业务模板后按原信封返回 data.jobId。	createIACJob	原发布方法指令及 Go 对照
+IacJobController	iacLog	(Ljava/lang/String;Ljavax/servlet/http/HttpServletRequest;)Ljava/util/Map;	将路径 id 作为查询条件，返回当前应用的主机日志与输出。	queryIACJobLogs	原发布方法指令及 Go 对照
+IacJobDao	<init>	()V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	saveDocument	原发布方法指令及 Go 对照
+IacJobDao	save	(Lcom/huawei/it/roma/liveops/app/entity/iac/IacJob;)V	按标识写父单或子项，包含发布编译器生成的桥接方法时按各自签名列示。	saveDocument	原发布方法指令及 Go 对照
+IacJobDao	findById	(Ljava/lang/String;)Lcom/huawei/it/roma/liveops/app/entity/iac/IacJob;	依据所属应用、标识和业务类型读取记录。	findDocument	原发布方法指令及 Go 对照
+IacJobDao	save	(Ljava/lang/Object;)V	按标识写父单或子项，包含发布编译器生成的桥接方法时按各自签名列示。	saveDocument	原发布方法指令及 Go 对照
+IacJobDao	<clinit>	()V	原类级初始化，注册组件映射或记录器；Go 在所列业务入口完成初始化或记录。	saveDocument	原发布方法指令及 Go 对照
+IacSubJobDao	<init>	()V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	saveDocument	原发布方法指令及 Go 对照
+IacSubJobDao	save	(Lcom/huawei/it/roma/liveops/app/entity/iac/IacSubJob;)V	按标识写父单或子项，包含发布编译器生成的桥接方法时按各自签名列示。	saveDocument	原发布方法指令及 Go 对照
+IacSubJobDao	findById	(Ljava/lang/String;)Lcom/huawei/it/roma/liveops/app/entity/iac/IacSubJob;	依据所属应用、标识和业务类型读取记录。	findIACPackageSub	原发布方法指令及 Go 对照
+IacSubJobDao	findByParent	(Ljava/lang/String;)Ljava/util/List;	按父单及条件读取子作业、按节点组织结果。	queryIACJobLogs	原发布方法指令及 Go 对照
+IacSubJobDao	findByMap	(Ljava/util/Map;)Ljava/util/List;	按父单及条件读取子作业、按节点组织结果。	queryIACJobLogs	原发布方法指令及 Go 对照
+IacSubJobDao	save	(Ljava/lang/Object;)V	按标识写父单或子项，包含发布编译器生成的桥接方法时按各自签名列示。	saveDocument	原发布方法指令及 Go 对照
+IacSubJobDao	<clinit>	()V	原类级初始化，注册组件映射或记录器；Go 在所列业务入口完成初始化或记录。	saveDocument	原发布方法指令及 Go 对照
+ComponentEnums	values	()[Lcom/huawei/it/roma/liveops/app/entity/iac/ComponentEnums;	发布枚举包含三种组件；Go 在路由代码明确列出。	createIACJob	原发布方法指令及 Go 对照
+ComponentEnums	valueOf	(Ljava/lang/String;)Lcom/huawei/it/roma/liveops/app/entity/iac/ComponentEnums;	发布枚举解析名称；Go 匹配请求中的精确业务值。	createIACJob	原发布方法指令及 Go 对照
+ComponentEnums	<init>	(Ljava/lang/String;ILjava/lang/String;Ljava/lang/Class;Ljava/lang/Class;)V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	createIACJob	原发布方法指令及 Go 对照
+ComponentEnums	getCls	(Ljava/lang/String;)Ljava/lang/Class;	script、file、installMinion 对应三种请求结构。	createIACJob	原发布方法指令及 Go 对照
+ComponentEnums	getResolver	(Ljava/lang/String;)Lcom/huawei/it/roma/liveops/app/service/iac/ComponentService;	按持久执行类型找到同一业务的恢复或观察函数。	reconcileEnvironmentItem	原发布方法指令及 Go 对照
+ComponentEnums	<clinit>	()V	原类级初始化，注册组件映射或记录器；Go 在所列业务入口完成初始化或记录。	createIACJob	原发布方法指令及 Go 对照
+FileComponent	<init>	()V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	createIACFile	原发布方法指令及 Go 对照
+FileComponent	getHostNames	()Ljava/util/List;	直接取该组件请求的主机名称列表，保持调用中的逐主机归属。	createIACFile	原发布方法指令及 Go 对照
+FileComponent	getHosts	()Ljava/util/List;	读取原字段的调用中登记的目标列表。	createIACFile	原发布方法指令及 Go 对照
+FileComponent	getSourceType	()Ljava/lang/String;	读取原字段的本地、URL 或对象来源。	createIACFile	原发布方法指令及 Go 对照
+FileComponent	getFilePath	()Ljava/lang/String;	读取原字段的请求中的来源引用。	createIACFile	原发布方法指令及 Go 对照
+FileComponent	getTargetPath	()Ljava/lang/String;	读取原字段的目标节点的逻辑文件路径。	createIACFile	原发布方法指令及 Go 对照
+FileComponent	setHosts	(Ljava/util/List;)V	写入原字段的调用中登记的目标列表。	createIACFile	原发布方法指令及 Go 对照
+FileComponent	setSourceType	(Ljava/lang/String;)V	写入原字段的本地、URL 或对象来源。	createIACFile	原发布方法指令及 Go 对照
+FileComponent	setFilePath	(Ljava/lang/String;)V	写入原字段的请求中的来源引用。	createIACFile	原发布方法指令及 Go 对照
+FileComponent	setTargetPath	(Ljava/lang/String;)V	写入原字段的目标节点的逻辑文件路径。	createIACFile	原发布方法指令及 Go 对照
+Host	<init>	()V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	readIACInstallMinion	原发布方法指令及 Go 对照
+Host	getIp	()Ljava/lang/String;	读取原字段的节点地址。	readIACInstallMinion	原发布方法指令及 Go 对照
+Host	getName	()Ljava/lang/String;	读取原字段的节点名称。	readIACInstallMinion	原发布方法指令及 Go 对照
+Host	getPwd	()Ljava/lang/String;	读取原字段的旧入口的节点口令。原安装调用向外提供，Go 解析后丢弃，不入作业记录。	readIACInstallMinion	原发布方法指令及 Go 对照
+Host	setIp	(Ljava/lang/String;)V	写入原字段的节点地址。	readIACInstallMinion	原发布方法指令及 Go 对照
+Host	setName	(Ljava/lang/String;)V	写入原字段的节点名称。	readIACInstallMinion	原发布方法指令及 Go 对照
+Host	setPwd	(Ljava/lang/String;)V	写入原字段的旧入口的节点口令。原安装调用向外提供，Go 解析后丢弃，不入作业记录。	readIACInstallMinion	原发布方法指令及 Go 对照
+IacComponent	<init>	()V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	createIACJob	原发布方法指令及 Go 对照
+IacComponent	parse	(Lcom/alibaba/fastjson/JSONObject;)Lcom/huawei/it/roma/liveops/app/entity/iac/IacComponent;	从 type 选择具体组件并分支校验。	createIACJob	原发布方法指令及 Go 对照
+IacComponent	getHostNames	()Ljava/util/List;	基类默认返回空列表，各具体组件提供自己的目标节点。	createIACJob	原发布方法指令及 Go 对照
+IacComponent	getAppid	()Ljava/lang/String;	读取原字段的所属应用。	createIACJob	原发布方法指令及 Go 对照
+IacComponent	getType	()Ljava/lang/String;	读取原字段的组件类型。	createIACJob	原发布方法指令及 Go 对照
+IacComponent	getExecUser	()Ljava/lang/String;	读取原字段的登记执行账号。	createIACJob	原发布方法指令及 Go 对照
+IacComponent	getAgent	()Ljava/lang/String;	读取原字段的调用方选择的执行通道。	createIACJob	原发布方法指令及 Go 对照
+IacComponent	getTimeout	()Ljava/lang/Integer;	读取原字段的以秒计的上限。	createIACJob	原发布方法指令及 Go 对照
+IacComponent	setAppid	(Ljava/lang/String;)V	写入原字段的所属应用。	createIACJob	原发布方法指令及 Go 对照
+IacComponent	setType	(Ljava/lang/String;)V	写入原字段的组件类型。	createIACJob	原发布方法指令及 Go 对照
+IacComponent	setExecUser	(Ljava/lang/String;)V	写入原字段的登记执行账号。	createIACJob	原发布方法指令及 Go 对照
+IacComponent	setAgent	(Ljava/lang/String;)V	写入原字段的调用方选择的执行通道。	createIACJob	原发布方法指令及 Go 对照
+IacComponent	setTimeout	(Ljava/lang/Integer;)V	写入原字段的以秒计的上限。	createIACJob	原发布方法指令及 Go 对照
+IacJob	<init>	()V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	aggregateIACJob	原发布方法指令及 Go 对照
+IacJob	renewStatusBySubJob	(Ljava/lang/String;Ljava/lang/String;)V	原依据迁移前后状态更新父单；Go 同事务汇总所有子项，避免重复计数。	aggregateIACJob	原发布方法指令及 Go 对照
+IacJob	chgJobStatus	(Ljava/lang/String;Z)V	汇总未开始、运行、失败及成功数量。	aggregateIACJob	原发布方法指令及 Go 对照
+IacJob	getId	()Ljava/lang/String;	读取原字段的持久标识。	aggregateIACJob	原发布方法指令及 Go 对照
+IacJob	getType	()Ljava/lang/String;	读取原字段的组件类型。	aggregateIACJob	原发布方法指令及 Go 对照
+IacJob	getComponent	()Lcom/huawei/it/roma/liveops/app/entity/iac/IacComponent;	读取原字段的原请求组件。Go 仅持久化恢复必需的已授权字段。	aggregateIACJob	原发布方法指令及 Go 对照
+IacJob	getStatus	()Ljava/lang/String;	读取原字段的生命周期状态。	aggregateIACJob	原发布方法指令及 Go 对照
+IacJob	getJobStatus	()Lcom/huawei/it/roma/liveops/app/entity/iac/JobStatus;	读取原字段的父单计数。	aggregateIACJob	原发布方法指令及 Go 对照
+IacJob	getTimeout	()Ljava/lang/Integer;	读取原字段的以秒计的上限。	aggregateIACJob	原发布方法指令及 Go 对照
+IacJob	getCreatedDate	()Ljava/lang/String;	读取原字段的创建时间。	aggregateIACJob	原发布方法指令及 Go 对照
+IacJob	getLastUpdatedDate	()Ljava/lang/String;	读取原字段的最近更新时刻。	aggregateIACJob	原发布方法指令及 Go 对照
+IacJob	getAppid	()Ljava/lang/String;	读取原字段的所属应用。	aggregateIACJob	原发布方法指令及 Go 对照
+IacJob	getOutputs	()Ljava/util/Map;	读取原字段的命名输出。	aggregateIACJob	原发布方法指令及 Go 对照
+IacJob	setId	(Ljava/lang/String;)V	写入原字段的持久标识。	aggregateIACJob	原发布方法指令及 Go 对照
+IacJob	setType	(Ljava/lang/String;)V	写入原字段的组件类型。	aggregateIACJob	原发布方法指令及 Go 对照
+IacJob	setComponent	(Lcom/huawei/it/roma/liveops/app/entity/iac/IacComponent;)V	写入原字段的原请求组件。Go 仅持久化恢复必需的已授权字段。	aggregateIACJob	原发布方法指令及 Go 对照
+IacJob	setStatus	(Ljava/lang/String;)V	写入原字段的生命周期状态。	aggregateIACJob	原发布方法指令及 Go 对照
+IacJob	setJobStatus	(Lcom/huawei/it/roma/liveops/app/entity/iac/JobStatus;)V	写入原字段的父单计数。	aggregateIACJob	原发布方法指令及 Go 对照
+IacJob	setTimeout	(Ljava/lang/Integer;)V	写入原字段的以秒计的上限。	aggregateIACJob	原发布方法指令及 Go 对照
+IacJob	setCreatedDate	(Ljava/lang/String;)V	写入原字段的创建时间。	aggregateIACJob	原发布方法指令及 Go 对照
+IacJob	setLastUpdatedDate	(Ljava/lang/String;)V	写入原字段的最近更新时刻。	aggregateIACJob	原发布方法指令及 Go 对照
+IacJob	setAppid	(Ljava/lang/String;)V	写入原字段的所属应用。	aggregateIACJob	原发布方法指令及 Go 对照
+IacJob	setOutputs	(Ljava/util/Map;)V	写入原字段的命名输出。	aggregateIACJob	原发布方法指令及 Go 对照
+IacSubJob	<init>	()V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	renewStatus	(Lcom/huawei/it/roma/liveops/app/entity/iac/IacJob;Ljava/lang/String;)V	持久化状态迁移后汇总父单，已处理的重复回执受事务条件保护。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	<init>	(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	addLog	(Ljava/lang/String;Ljava/lang/String;)V	保存阶段、文本和发生时间。	setIACLog	原发布方法指令及 Go 对照
+IacSubJob	refreshLogs	(Ljava/util/List;)Ljava/util/List;	原日志列表在追加时整理，Go 按子单保存阶段顺序。	setIACLog	原发布方法指令及 Go 对照
+IacSubJob	getId	()Ljava/lang/String;	读取原字段的持久标识。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	getParentJobId	()Ljava/lang/String;	读取原字段的所属父单。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	getType	()Ljava/lang/String;	读取原字段的组件类型。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	getHost	()Ljava/lang/String;	读取原字段的单个目标节点。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	getJid	()Ljava/lang/String;	读取原字段的节点执行回执号。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	getComponent	()Lcom/huawei/it/roma/liveops/app/entity/iac/IacComponent;	读取原字段的原请求组件。Go 仅持久化恢复必需的已授权字段。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	getStatus	()Ljava/lang/String;	读取原字段的生命周期状态。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	getStep	()Ljava/lang/String;	读取原字段的当前阶段。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	getAppid	()Ljava/lang/String;	读取原字段的所属应用。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	getOutputs	()Ljava/util/Map;	读取原字段的命名输出。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	getLogs	()Ljava/util/List;	读取原字段的当前节点的日志列表。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	getCreatedDate	()Ljava/lang/String;	读取原字段的创建时间。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	getLastUpdatedDate	()Ljava/lang/String;	读取原字段的最近更新时刻。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	setId	(Ljava/lang/String;)V	写入原字段的持久标识。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	setParentJobId	(Ljava/lang/String;)V	写入原字段的所属父单。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	setType	(Ljava/lang/String;)V	写入原字段的组件类型。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	setHost	(Ljava/lang/String;)V	写入原字段的单个目标节点。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	setJid	(Ljava/lang/String;)V	写入原字段的节点执行回执号。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	setComponent	(Lcom/huawei/it/roma/liveops/app/entity/iac/IacComponent;)V	写入原字段的原请求组件。Go 仅持久化恢复必需的已授权字段。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	setStatus	(Ljava/lang/String;)V	写入原字段的生命周期状态。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	setStep	(Ljava/lang/String;)V	写入原字段的当前阶段。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	setAppid	(Ljava/lang/String;)V	写入原字段的所属应用。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	setOutputs	(Ljava/util/Map;)V	写入原字段的命名输出。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	setLogs	(Ljava/util/List;)V	写入原字段的当前节点的日志列表。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	setCreatedDate	(Ljava/lang/String;)V	写入原字段的创建时间。	persistIACSubJob	原发布方法指令及 Go 对照
+IacSubJob	setLastUpdatedDate	(Ljava/lang/String;)V	写入原字段的最近更新时刻。	persistIACSubJob	原发布方法指令及 Go 对照
+InstallMinionComponent	<init>	()V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	readIACInstallMinion	原发布方法指令及 Go 对照
+InstallMinionComponent	getHostNames	()Ljava/util/List;	从每个 hosts 对象提取 name；进入节点登记时同时校验 ip。	readIACInstallMinion	原发布类离线分支实测及方法指令
+InstallMinionComponent	getHosts	()Ljava/util/List;	读取原字段的调用中登记的目标列表。	readIACInstallMinion	原发布方法指令及 Go 对照
+InstallMinionComponent	getMasterIp	()Ljava/lang/String;	读取原字段的登记主控的 IPv4 地址。	readIACInstallMinion	原发布方法指令及 Go 对照
+InstallMinionComponent	setHosts	(Ljava/util/List;)V	写入原字段的调用中登记的目标列表。	readIACInstallMinion	原发布方法指令及 Go 对照
+InstallMinionComponent	setMasterIp	(Ljava/lang/String;)V	写入原字段的登记主控的 IPv4 地址。	readIACInstallMinion	原发布方法指令及 Go 对照
+InstallMinionComponent	lambda$getHostNames$0	(Ljava/util/List;Lcom/huawei/it/roma/liveops/app/entity/iac/Host;)V	从每个 hosts 对象提取 name；进入节点登记时同时校验 ip。	readIACInstallMinion	原发布方法指令及 Go 对照
+JobStatus	<init>	()V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	aggregateIACJob	原发布方法指令及 Go 对照
+JobStatus	<init>	(Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;)V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	aggregateIACJob	原发布方法指令及 Go 对照
+JobStatus	getInitNum	()Ljava/lang/Integer;	读取原字段的未开始子项数。	aggregateIACJob	原发布方法指令及 Go 对照
+JobStatus	getRunningNum	()Ljava/lang/Integer;	读取原字段的执行中子项数。	aggregateIACJob	原发布方法指令及 Go 对照
+JobStatus	getSuccessNum	()Ljava/lang/Integer;	读取原字段的已成功子项数。	aggregateIACJob	原发布方法指令及 Go 对照
+JobStatus	getFailNum	()Ljava/lang/Integer;	读取原字段的失败子项数。	aggregateIACJob	原发布方法指令及 Go 对照
+JobStatus	getTotalNum	()Ljava/lang/Integer;	读取原字段的目标子项总数。	aggregateIACJob	原发布方法指令及 Go 对照
+JobStatus	setInitNum	(Ljava/lang/Integer;)V	写入原字段的未开始子项数。	aggregateIACJob	原发布方法指令及 Go 对照
+JobStatus	setRunningNum	(Ljava/lang/Integer;)V	写入原字段的执行中子项数。	aggregateIACJob	原发布方法指令及 Go 对照
+JobStatus	setSuccessNum	(Ljava/lang/Integer;)V	写入原字段的已成功子项数。	aggregateIACJob	原发布方法指令及 Go 对照
+JobStatus	setFailNum	(Ljava/lang/Integer;)V	写入原字段的失败子项数。	aggregateIACJob	原发布方法指令及 Go 对照
+JobStatus	setTotalNum	(Ljava/lang/Integer;)V	写入原字段的目标子项总数。	aggregateIACJob	原发布方法指令及 Go 对照
+LogContent	<init>	()V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	setIACLog	原发布方法指令及 Go 对照
+LogContent	<init>	(Ljava/lang/String;Ljava/lang/String;)V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	setIACLog	原发布方法指令及 Go 对照
+LogContent	getLogType	()Ljava/lang/String;	读取原字段的日志阶段。	setIACLog	原发布方法指令及 Go 对照
+LogContent	getLogText	()Ljava/lang/String;	读取原字段的业务日志文本。	setIACLog	原发布方法指令及 Go 对照
+LogContent	getCreateDate	()Ljava/lang/String;	读取原字段的日志发生时间。	setIACLog	原发布方法指令及 Go 对照
+LogContent	setLogType	(Ljava/lang/String;)V	写入原字段的日志阶段。	setIACLog	原发布方法指令及 Go 对照
+LogContent	setLogText	(Ljava/lang/String;)V	写入原字段的业务日志文本。	setIACLog	原发布方法指令及 Go 对照
+LogContent	setCreateDate	(Ljava/lang/String;)V	写入原字段的日志发生时间。	setIACLog	原发布方法指令及 Go 对照
+ScriptComponent	<init>	()V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	createIACJob	原发布方法指令及 Go 对照
+ScriptComponent	getHostNames	()Ljava/util/List;	直接取该组件请求的主机名称列表，保持调用中的逐主机归属。	createIACJob	原发布方法指令及 Go 对照
+ScriptComponent	getHosts	()Ljava/util/List;	读取原字段的调用中登记的目标列表。	createIACJob	原发布方法指令及 Go 对照
+ScriptComponent	getScript	()Ljava/lang/String;	读取原字段的注册的完整脚本字节。	createIACJob	原发布方法指令及 Go 对照
+ScriptComponent	getOutputs	()Ljava/util/Map;	读取原字段的命名输出。	createIACJob	原发布方法指令及 Go 对照
+ScriptComponent	setHosts	(Ljava/util/List;)V	写入原字段的调用中登记的目标列表。	createIACJob	原发布方法指令及 Go 对照
+ScriptComponent	setScript	(Ljava/lang/String;)V	写入原字段的注册的完整脚本字节。	createIACJob	原发布方法指令及 Go 对照
+ScriptComponent	setOutputs	(Ljava/util/Map;)V	写入原字段的命名输出。	createIACJob	原发布方法指令及 Go 对照
+ComponentService	<init>	()V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	refreshIACScriptSub	原发布方法指令及 Go 对照
+ComponentService	exec	(Lcom/huawei/it/roma/liveops/app/entity/iac/IacSubJob;)V	原基类为空入口，具体组件覆盖。	reconcileEnvironmentItem	原发布方法指令及 Go 对照
+ComponentService	init	(Lcom/huawei/it/roma/liveops/app/entity/iac/IacSubJob;)Z	加载子项及父单，核对运行期限，初始化本阶段上下文。	refreshIACScriptSub	原发布方法指令及 Go 对照
+ComponentService	checkTimeout	(Lcom/huawei/it/roma/liveops/app/entity/iac/IacSubJob;)Z	原比较创建时间与秒数；新单保存截止时刻，旧单仍可从原时间和超时秒数推算。	iacScriptExpired	原发布方法指令及 Go 对照
+ComponentService	renewStatus	(Ljava/lang/String;)V	同步父子状态。Go 依据已持久的所有子项重算计数及 outputs。	aggregateIACJob	原发布方法指令及 Go 对照
+ComponentService	checkCallRes	(Lcom/alibaba/fastjson/JSONObject;)V	调用成功并取得指定主机的 JID 才进入回执轮询。	dispatchIACScript	原发布方法指令及 Go 对照
+ComponentService	lookUpJid	()V	按保存的 JID 读取原任务查询，为指定主机解包。	lookupSaltHost	原发布方法指令及 Go 对照
+ComponentService	analysisSaltRes	(Lcom/alibaba/fastjson/JSONObject;)V	区分尚无回执和已有执行结果，按当前主机结果推进。	refreshIACScriptSub	原发布方法指令及 Go 对照
+ComponentService	checkJidApiSuccess	(Lcom/alibaba/fastjson/JSONObject;)V	原先检查网关外层业务码；传输错误在 Go 端保留可核对状态和期限。	lookupSaltHost	原发布方法指令及 Go 对照
+ComponentService	checkJidResError	(Lcom/alibaba/fastjson/JSONObject;)V	原处理 nested 与执行账号错误。Go 核对指定主机的嵌套错误及明确错误文本，记录失败；未知或其他主机的回执继续等待。	refreshIACScriptSub	原发布方法指令及 Go 对照
+ComponentService	checkJidResRunning	(Lcom/alibaba/fastjson/JSONObject;)Z	仅在目标节点有结果时评估执行状态，未确认保持等待。	refreshIACScriptSub	原发布方法指令及 Go 对照
+FileComponentService	<init>	()V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	createIACFile	原发布方法指令及 Go 对照
+FileComponentService	exec	(Lcom/huawei/it/roma/liveops/app/entity/iac/IacSubJob;)V	按来源准备、交付、轮询和权限确认组织文件分发；Go 用单体文件队列及结果观察。	createIACFile	原发布方法指令及 Go 对照
+FileComponentService	downloadFile	(Lcom/huawei/it/roma/liveops/app/entity/iac/FileComponent;)V	原 local 直接传递，URL/S3 使用临时文件；Go 逐字节核对登记摘要并在事务私有暂存。	openIACFile	原发布类离线分支实测及方法指令
+FileComponentService	callSalt	(Lcom/huawei/it/roma/liveops/app/entity/iac/FileComponent;)V	原异步 cp.get_file 按主机发文件。Go 每台生成独立领取凭据并从同一快照下载。	queueIACFile	原发布方法指令及 Go 对照
+FileComponentService	checkJidResRunning	(Lcom/alibaba/fastjson/JSONObject;)Z	把原下载回执与后续权限阶段对应到同一节点的原生收件结果。	refreshIACFile	原发布方法指令及 Go 对照
+FileComponentService	setFileChown	(Lcom/huawei/it/roma/liveops/app/entity/iac/FileComponent;)V	原执行调整文件属主/权限的命令；Go 对真实文件描述符设置属主、主组和登记模式，核验后原子发布。	receiveBasicFile	原发布类离线分支实测及方法指令
+FileComponentService	<clinit>	()V	原类级初始化，注册组件映射或记录器；Go 在所列业务入口完成初始化或记录。	createIACFile	原发布方法指令及 Go 对照
+IacDeployService	<init>	()V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	createIACJob	原发布方法指令及 Go 对照
+IacDeployService	checkParament	()V	按 type 变换实体并校验必填项；Go 分派到三种明确的处理函数。	createIACJob	原发布方法指令及 Go 对照
+IacDeployService	beforBusiness	()V	对权限与主机健康预检，通过后建立父子记录。	createIACJob	原发布方法指令及 Go 对照
+IacDeployService	business	()V	构建一份父任务并返回其 id。	createIACJob	原发布方法指令及 Go 对照
+IacDeployService	createJob	()Ljava/lang/String;	UUID、应用、类型、创建时间、目标总数构成父单，单体事务同时受理子项。	createIACJob	原发布方法指令及 Go 对照
+IacDeployService	createSubJob	(Ljava/lang/String;)V	给每一台目标建立单独子项。原队列消息携带子任务标识；Go 持久队列按相同标识续作。	createIACJob	原发布方法指令及 Go 对照
+IacDeployService	checkHealth	()Z	原脚本和文件以节点 ping 为准；Go 脚本保留探活，文件使用节点心跳，安装有专用启动确认。	createIACJob	原发布方法指令及 Go 对照
+IacDeployService	checkHostPrivilege	(Lcom/huawei/it/roma/liveops/app/entity/iac/IacComponent;)Z	原按应用查询纳管主机名并逐台比对；Go 进一步核对本地环境成员、凭据身份及部署授权。安装按独立登记核对。	registeredIACNodes	原发布方法指令及 Go 对照
+IacDeployService	<clinit>	()V	原类级初始化，注册组件映射或记录器；Go 在所列业务入口完成初始化或记录。	createIACJob	原发布方法指令及 Go 对照
+IacJobService	<init>	()V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	reconcileEnvironmentItem	原发布方法指令及 Go 对照
+IacJobService	dispatch	(Ljava/lang/String;)V	识别子作业组件及已终结状态。后台与查询共享恢复逻辑。	reconcileEnvironmentItem	原发布方法指令及 Go 对照
+IacJobService	<clinit>	()V	原类级初始化，注册组件映射或记录器；Go 在所列业务入口完成初始化或记录。	reconcileEnvironmentItem	原发布方法指令及 Go 对照
+IacLogQueryService	<init>	()V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	queryIACJobLogs	原发布方法指令及 Go 对照
+IacLogQueryService	checkParament	()V	校验作业 ID 后按环境与应用查找。	queryIACJobLogs	原发布方法指令及 Go 对照
+IacLogQueryService	business	()V	按父任务取得子项；时间、终态、节点日志和命名输出投影到 data 中。	queryIACJobLogs	原发布方法指令及 Go 对照
+IacSubJobService	<init>	()V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	reconcileEnvironmentItem	原发布方法指令及 Go 对照
+IacSubJobService	exec	()V	原发布方法为空，原有效派发在 IacJobService.dispatch。	reconcileEnvironmentItem	原发布方法指令及 Go 对照
+InstallMinionComponentService	<init>	()V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	createIACInstallMinion	原发布方法指令及 Go 对照
+InstallMinionComponentService	exec	(Lcom/huawei/it/roma/liveops/app/entity/iac/IacSubJob;)V	固定安装、启动、心跳和资产登记按原子项依次推进。	refreshIACInstallMinion	原发布方法指令及 Go 对照
+InstallMinionComponentService	init	(Lcom/huawei/it/roma/liveops/app/entity/iac/IacSubJob;)Z	精确定位本次子项的主机名和地址，重复名称或地址在受理前拒绝。	readIACInstallMinion	原发布类离线分支实测及方法指令
+InstallMinionComponentService	installMinion	(Lcom/huawei/it/roma/liveops/app/entity/iac/InstallMinionComponent;)V	原以主机口令向外部提供方申请安装；新系统让已登记监督器领取固定发行并核验身份。	admitIACInstallMinion	原发布类离线分支实测及方法指令
+InstallMinionComponentService	checkMinion	(Lcom/huawei/it/roma/liveops/app/entity/iac/IacSubJob;Lcom/huawei/it/roma/liveops/app/entity/iac/InstallMinionComponent;)V	原检查 Minion 在线。Go 先核对本次安装租约和新进程启动证据，再等新心跳。	observeIACInstallMinion	原发布类离线分支实测及方法指令
+InstallMinionComponentService	reportMinionInfo	(Lcom/huawei/it/roma/liveops/app/entity/iac/IacSubJob;Lcom/huawei/it/roma/liveops/app/entity/iac/InstallMinionComponent;)V	以已登记节点名称、地址及主控写入本应用 CMDB；冲突或撤权阻止写入。	ReportIACInstallAsset	原发布类离线分支实测及方法指令
+InstallMinionComponentService	ping	(Ljava/lang/String;)Z	通过已认证新进程的心跳确认，持续等待或到期。	observeIACInstallMinion	原发布方法指令及 Go 对照
+ScriptComponentService	<init>	()V	按签名构造此类型并填入初始字段；Go 在所列处理器建立等价请求、作业或日志记录。	dispatchIACScript	原发布方法指令及 Go 对照
+ScriptComponentService	exec	(Lcom/huawei/it/roma/liveops/app/entity/iac/IacSubJob;)V	按当前子作业阶段派发或按 JID 核对，按成功结果收集输出。 原生作业由 createNativeIACScript 建立受管目标分配，refreshIACAgentJob 从租约结果恢复。	dispatchIACScript	原发布方法指令及 Go 对照
+ScriptComponentService	callSalt	(Lcom/huawei/it/roma/liveops/app/entity/iac/ScriptComponent;)V	向正确主机提交已登记脚本；在持久的发送标记后读取 JID。 选择 Go 通道时由 queueIACScript 在事务中创建队列，节点只收到摘要、账号及本节点的公开变量名。	dispatchIACScript	原发布方法指令及 Go 对照
+ScriptComponentService	checkJidResRunning	(Lcom/alibaba/fastjson/JSONObject;)Z	仅处理属于本主机的回执，等待、失败和成功分开记录。 原生通道依据已认证的单节点租约观察，明确的退出码和输出由 observeNativeIACScript 投影。	refreshIACScriptSub	原发布方法指令及 Go 对照
+ScriptComponentService	outputScriptReturnning	(Lcom/alibaba/fastjson/JSONObject;)V	原依据 retcode 和 cache_error 读日志；Go 核对退出码与本子作业的 stdout 输出边界。 原生路径在独立通道收集变量并保存真实退出码，成功还须满足已声明的完整键集。	completeIACScriptOutputs	原发布方法指令及 Go 对照
+ScriptComponentService	buildScriptFile	(Lcom/huawei/it/roma/liveops/app/entity/iac/ScriptComponent;)Ljava/lang/String;	原生成逐主机输出语句。Go 只为已批准的变量附加固定采集段，无输出时保留原字节。 Go Agent 核对本地安装字节后，appendIACScriptEpilogue 仅为已登记变量追加本地采集段。	compileIACScriptOutputs	原发布方法指令及 Go 对照
+ScriptComponentService	outputParam	(Lcom/huawei/it/roma/liveops/app/entity/iac/ScriptComponent;)V	原由主机前缀及文本标记提取变量，Go 精确对应 host.VAR，成功值由 completeIACScriptOutputs 写入。 原生脚本在本地按实际变量生成回执，平台用受理时的该主机别名在 observeNativeIACScript 中还原 outputs。	bindIACScriptOutputs	原发布类离线分支实测及方法指令
+ScriptComponentService	<clinit>	()V	原类级初始化，注册组件映射或记录器；Go 在所列业务入口完成初始化或记录。	dispatchIACScript	原发布方法指令及 Go 对照
+CreateServiceConsumer	iacJob	(Lorg/apache/kafka/clients/consumer/ConsumerRecord;Lorg/springframework/kafka/support/Acknowledgment;)V	原监听消费子任务编号。Go 在环境的持久记录中认领可推进或到期的工作。	ReconcileEnvironment	原发布方法指令及 Go 对照
+SaltApiAsyncHelp	buildSendFileBody	(Ljava/util/List;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)Lcom/alibaba/fastjson/JSONObject;	原构造单主机、来源和目标的异步传输指令；新文件作业有固定路径与账号、仅节点可用的租约。	queueIACFile	原发布方法指令及 Go 对照
+SaltApiAsyncHelp	sendFile	(Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcom/alibaba/fastjson/JSONObject;	原由主控执行文件分发，Go 在受管节点完成收取和权限确认。	receiveBasicFile	原发布方法指令及 Go 对照
+SaltApiAsyncHelp	execScriptFile	(Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcom/alibaba/fastjson/JSONObject;	保留原 cmd.script/runas 的既有脚本通道，接纳明确的单主机 JID。	dispatchIACScript	原发布方法指令及 Go 对照
+SaltApiAsyncHelp	lookUpSaltJid	(Ljava/util/List;Ljava/lang/String;Lcom/huawei/it/roma/liveops/app/entity/AppModelTaskLog;Ljava/lang/String;)Lcom/alibaba/fastjson/JSONObject;	按已收到的 JID 读取该主机的结果。	lookupSaltHost	原发布方法指令及 Go 对照
+SaltApiSyncHelp	cmdRun	(Ljava/util/List;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;)Lcom/alibaba/fastjson/JSONObject;	文件组件原用于调整权限；新节点代码按类型设置文件元数据。	receiveBasicFile	原发布方法指令及 Go 对照
+SaltApiSyncHelp	testPing	(Ljava/util/List;Ljava/lang/String;)Lcom/alibaba/fastjson/JSONObject;	原逐目标检查探活结果，脚本通道仍校验逐主机响应。	createIACJob	原发布方法指令及 Go 对照
+StringUtilsBy	getUuid	()Ljava/lang/String;	父子任务的独立标识。	uuid	原发布方法指令及 Go 对照
+StringUtilsBy	getFilePrifx	(Ljava/lang/String;)Ljava/lang/String;	原提取最后一段扩展名，用于辨别文件或目录式目标。	target	原发布方法指令及 Go 对照
+StringUtilsBy	getTargetFilePath	(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;	相同扩展名保留目标；不同扩展名追加源文件名。URL 文件名取路径部分。	target	原发布类离线分支实测及方法指令
+IacJobController	iacExecScript	(Lcom/alibaba/fastjson/JSONObject;Ljavax/servlet/http/HttpServletRequest;)Ljava/util/Map;	接收 hosts 与 command，按原业务信封返回逐主机文本。	executeIACScript	原发布控制器直接回放
+CommonService	init	(Lcom/alibaba/fastjson/JSONObject;Lcom/huawei/it/roma/liveops/app/common/CommonHelp;)V	保存请求参数与公共上下文。Go 通过已认证请求和环境范围进入服务函数。	executeIACScript	控制器回放与调用指令
+CommonService	setHttpServletRequest	(Ljavax/servlet/http/HttpServletRequest;)V	解析调用上下文；Go 从本地会话与环境绑定设置账号和应用身份。	legacyAccess	控制器回放与调用指令
+CommonService	doBusiness	()V	依次校验输入、检查目标、构建执行、读取结果或返回失败。	executeIACScript	原发布回放实际调用栈
+CommonService	getResult	()Ljava/util/Map;	按业务码返回 data 或错误详情，原同步响应不含作业号。	writeReply	控制器回放与调用指令
+IacExecScriptService	<init>	()V	原服务构造或类级日志初始化，由 Go 的请求处理器承载。	executeIACScript	原发布方法指令及 Go 对照
+IacExecScriptService	initParament	()V	原方法无自定义初始化；Go 在请求入口解析 hosts 和 command。	executeIACScript	原业务模板回放和生命周期指令
+IacExecScriptService	checkParament	()V	原拒绝空命令及空主机列表；Go 还要求名称唯一并精确绑定。	readIACHosts	原控制器失败输入回放
+IacExecScriptService	business	()V	先核对主机可用性，再将逐主机结果带回 data。Go 内置通道等待所有目标的真实回执。	observeIACBuiltin	原发布回放实际调用栈
+IacExecScriptService	getHostStatusBySendAPI	(Ljava/util/List;)Z	原向 Runtime 探活并保存 masterIds；兼容路径保留 checkSaltNodes，Go 路径检查环境、区域、登记及最近心跳。	readRegisteredIACNodes	原发布回放实际调用栈
+IacExecScriptService	buildCmdRunBody	(Ljava/util/List;Ljava/lang/String;)Lcom/alibaba/fastjson/JSONObject;	原生成 100 秒、root 账号的 cmd.run 参数。Go 只发节点内置检查号，保留 100 秒时限。	queueIACBuiltin	原方法生成的调用报文回放
+IacExecScriptService	execScriptBySendAPi	(Lcom/alibaba/fastjson/JSONObject;)Lcom/alibaba/fastjson/JSONObject;	原返回指定路由的主机结果；单体同步入口仅在所有指定主机有有效回执后返回固定检查文本。	awaitIACBuiltin	原发布回放实际调用栈
+IacExecScriptService	<clinit>	()V	原服务构造或类级日志初始化，由 Go 的请求处理器承载。	executeIACScript	原发布方法指令及 Go 对照
+SendHttpRequstUtil	sendRuntime	(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcom/alibaba/fastjson/JSONObject;Ljava/lang/Object;)Lcom/alibaba/fastjson/JSONObject;	兼容路径使用部署配置的执行端向指定主机发起探活和命令；Go 固定检查使用本地持久队列。	saltRequest	原发布方法签名与 Runtime 替身边界

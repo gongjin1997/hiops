@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>审批中心 · 运维平台</title><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="kit.css">
+<style>
+  .what b { font-weight: 600; }
+  .why { color: var(--hi-color-text-secondary); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+  .soon { color: var(--hi-color-warning); }
+  .self { font-size: 12px; line-height: 20px; color: var(--hi-color-text-tertiary); white-space: nowrap; }
+  .sum { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; padding: 12px 16px; border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius); background: var(--hi-color-fill-1); }
+  .sum dt { color: var(--hi-color-text-tertiary); white-space: nowrap; }
+</style></head>
+<body data-nav="approvals" data-crumb="审批中心" data-env="production" data-env-name="华东生产">
+  <section class="card fill">
+    <div class="tabs">
+      <a class="tab">待我处理<span class="n">4</span></a><a class="tab">我提交的<span class="n">2</span></a><a class="tab is-on">全部</a>
+    </div>
+    <div class="toolbar">
+      <div class="input" style="width:240px"><i data-i="search"></i><input placeholder="搜索事项或申请人"></div>
+      <div class="select" style="width:132px"><span class="value placeholder">类型</span><i data-i="chev-down" class="chev"></i></div>
+      <div class="right"><span class="hint">更新于 14:32:08</span><button class="btn icon" aria-label="刷新"><i data-i="refresh"></i></button></div>
+    </div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th style="width:96px">类型</th><th style="width:30%">事项</th><th>申请人</th><th>申请理由</th><th>提交时间</th><th>剩余有效期</th><th>状态</th><th style="width:150px">操作</th></tr></thead>
+        <tbody>
+          <tr class="is-hover"><td><span class="tag">高危操作</span></td><td class="what">在 <b>6 台主机</b> 上执行脚本 <span class="mono">start-service.sh</span></td><td>王敏</td><td><span class="why">订单服务 3.2.0 上线后的首次启动</span></td><td class="num muted nowrap">2026-12-06 14:22:41</td><td class="num nowrap">23 小时 50 分</td><td><span class="status warning">待审批</span></td><td><span class="actions"><button class="btn link">批准</button><button class="btn link danger-text">驳回</button></span></td></tr>
+          <tr><td><span class="tag">高危操作</span></td><td class="what">向 <b>12 台主机</b> 分发 <span class="mono">order-service-3.2.0.tar.gz</span></td><td>赵磊</td><td><span class="why">替换线上制品包，已在预发布验证</span></td><td class="num muted nowrap">2026-12-05 15:12:10</td><td class="num nowrap soon">40 分钟</td><td><span class="status warning">待审批</span></td><td><span class="actions"><button class="btn link">批准</button><button class="btn link danger-text">驳回</button></span></td></tr>
+          <tr><td><span class="tag">变更</span></td><td class="what"><b>搜索集群升级到 8.19.0</b> · 3 批全部成功</td><td>陈晨</td><td><span class="why">验收标准：集群健康为 green，写入延迟 &lt; 50ms</span></td><td class="num muted nowrap">2026-12-05 21:05:33</td><td class="num muted">—</td><td><span class="status warning">待验收</span></td><td><span class="actions"><button class="btn link">查看并验收</button></span></td></tr>
+          <tr><td><span class="tag">编排检查点</span></td><td class="what"><b>夜间发布流程</b> · 第 3 步“人工核对”</td><td>李工（我）</td><td><span class="why">核对灰度节点的错误率后再放行</span></td><td class="num muted nowrap">2026-12-05 02:11:08</td><td class="num muted">—</td><td><span class="status warning">待通过</span></td><td><span class="self">需由另一名环境管理员通过</span></td></tr>
+          <tr><td><span class="tag">资源申请</span></td><td class="what">申请 <b>hd-prod-app-07</b> 用于订单服务压测，期限 7 天</td><td>何静</td><td><span class="why">12 月 8 日起做大促前压测</span></td><td class="num muted nowrap">2026-12-06 10:05:52</td><td class="num muted">—</td><td><span class="status warning">待审批</span></td><td><span class="actions"><button class="btn link">批准</button><button class="btn link danger-text">驳回</button></span></td></tr>
+          <tr><td><span class="tag">高危操作</span></td><td class="what">在 <b>2 台主机</b> 上收集 <span class="mono">/var/log/order/*.log</span></td><td>李工（我）</td><td><span class="why">排查 12 月 4 日的超时问题</span></td><td class="num muted nowrap">2026-12-06 09:44:10</td><td class="num nowrap">19 小时 12 分</td><td><span class="status warning">待审批</span></td><td><span class="self">需由另一名环境管理员审批</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="table-foot"><span class="muted">共 6 条</span></div>
+  </section>
+
+  <div class="mask"></div>
+  <div class="modal" role="dialog" aria-label="批准申请">
+    <div class="modal-head">批准申请<button class="btn icon close" aria-label="关闭"><i data-i="close"></i></button></div>
+    <div class="modal-body">
+      <dl class="sum">
+        <dt>操作</dt><dd>脚本执行 · <span class="mono">start-service.sh</span></dd>
+        <dt>对象</dt><dd>order-service · 6 台主机</dd>
+        <dt>申请人</dt><dd>王敏（wangmin）</dd>
+        <dt>理由</dt><dd>订单服务 3.2.0 上线后的首次启动</dd>
+        <dt>有效期</dt><dd>至 2026-12-07 14:22，期间执行一次即失效</dd>
+      </dl>
+      <div class="field" style="margin-top:16px"><label><span class="req">*</span>审批意见</label><div class="textarea is-focus" style="min-height:64px">已核对变更窗口，同意执行。</div><div class="help" style="text-align:right">12 / 500</div></div>
+    </div>
+    <div class="modal-foot"><button class="btn">取消</button><button class="btn primary">批准</button></div>
+  </div>
+<script src="kit.js"></script>
+</body></html>

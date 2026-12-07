@@ -1,0 +1,16 @@
+对象	归属	调用边界	源码标识
+audit_events	中央审计	写入取可信环境 project 或经校验的项目参数，历史系统操作日志由平台管理员统一查询	internal/legacydelivery/foundation.go、internal/legacysystem/system_data.go、internal/platform/legacy_liveops.go
+account_events,users	中央账号与审计	原操作日志连接本地账号，查询先通过平台管理员门槛	internal/legacysystem/system_data.go、internal/platform/legacy_portal.go
+liveops_menu_item,liveops_menu_i18n	中央栏目目录	环境入口读取共享栏目结构，按当前环境权限投影。栏目写入要求平台管理员	internal/legacysystem/menu.go、internal/platform/legacy_portal.go
+liveops_access_permissions	中央业务权限目录	栏目可选权限按可信 Viewer.Environment 过滤	internal/legacysystem/menu.go
+sys_operationlog_t	中央原系统历史日志	平台管理员从根 mux 读，定时清理只从安装根进程执行。CMDB 独立日志位于环境表 legacy_cmdb_documents	internal/platform/environment_storage.go、internal/platform/legacy_maintenance.go、internal/legacycmdb/audit_log.go
+nodes,relay_node_agent_installs,relay_node_agent_boot_observations,relay_node_role_active,relay_node_role_events	中央登记节点证据	通过 project_id、节点编号、地址、凭据及回执归属连接环境目录或 CMDB 本地文档；ELB 名称输入的节点绑定在本环境读取并于发单前复查	internal/legacyagent/native_observations.go、internal/legacycmdb/asset_rescan.go、internal/legacycmdb/asset_transfer.go、internal/legacyappmodel/csb_resource_nodes.go
+gateway_rules	中央平台上游映射	运行时规则保存在本环境，原相对路径读取中央登记的受限上游，按当前项目和规则 ID 匹配	internal/legacyruntime/dispatch.go
+project_apps	中央成员/应用目录	读取当前项目已登记应用以校验服务目录查询	internal/legacysoftware/architecture.go
+relay_releases	中央发布任务	读取配置模型相应的可归属回执，按发布 ID 和当前项目过滤	internal/legacyconfig/model_deploy.go
+liveops_environment_storage,relay_schema_versions	中央迁移与环境索引	分别保存子环境实体和安装根迁移账本	internal/platform/environment_storage.go、internal/platform/migrations.go
+liveops_environment_registry	中央镜像登记	按环境 ID 读取与写入已登记的仓库和凭据	internal/platform/system_registry.go
+liveops_maintenance_windows	中央环境清理水位	环境和作业是联合主键。本地参数归档删除使用同一事务并解析到目标环境业务表	internal/platform/legacy_maintenance.go
+ops_system_user_t,ops_sys_user_host_t	可选旧来源	迁移不会创建。只有当前环境物理表存在才读取源，读时按 app_id 过滤	internal/legacycmdb/asset_init_accounts.go
+pg_temp.liveops_incoming_parts	临时分片表	写读显式 pg_temp，事务提交时清除	internal/legacytransfer/streams.go
+liveops_elb_resource_owner	中央云资源编号归属	负载均衡编号按站点和所属路径区分；模型计算的实例号及作业号按计算站点、云应用和账号区分。存资源与作业尝试摘要，防止跨本地环境复用编号。独立 CSB 订单使用规范化站点和云应用区分栈名与受理编号，与 HEDS/ELB 分别计算摘要。保存、执行回执及节点步骤留在环境订单中。订购方子单按固定回报站点、外部应用和子单号进行独立认领	internal/legacyappmodel/elb_create_ownership.go、internal/legacyappmodel/model_ec2_receipts.go、internal/legacyappmodel/csb_order_worker.go、internal/legacyappmodel/csb_subscription.go

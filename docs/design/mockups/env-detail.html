@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>成员 · 华东生产 · 环境管理 · 运维平台</title><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="kit.css"></head>
+<body data-nav="admin/environments" data-crumb="系统管理 / 环境管理 / 华东生产" data-env="production" data-env-name="华东生产">
+  <section class="card fill split" style="flex-direction:row">
+    <!-- 左：对象面板 + 分区导航。分区超过 6 个时用这种竖排导航，而不是一排页签 -->
+    <div class="pane" style="width:272px;flex:none">
+      <div class="obj-head">
+        <div class="name">华东生产</div>
+        <div class="meta"><span class="tag error">生产</span><span class="mono">main</span></div>
+        <dl><dt>说明</dt><dd>华东区生产集群</dd><dt>创建时间</dt><dd class="num">2025-08-14 09:30:12</dd></dl>
+      </div>
+      <nav class="subnav scroll" aria-label="环境设置">
+        <a>基本信息</a>
+        <div class="grp">成员与权限</div>
+        <a class="is-on" aria-current="page">成员<span class="cnt">11</span></a>
+        <a>收窄策略<span class="cnt">2</span></a>
+        <div class="grp">安全</div>
+        <a>高危操作策略<span class="cnt">3 项开启</span></a>
+        <div class="grp">发布</div>
+        <a>部署目标<span class="cnt">2</span></a>
+        <a>应用<span class="cnt">5</span></a>
+        <div class="grp">资源</div>
+        <a>镜像仓库</a>
+        <a>对象存储<span class="cnt">1</span></a>
+        <a>接口调用<span class="cnt">3</span></a>
+        <a>交付文件</a>
+      </nav>
+    </div>
+
+    <!-- 右：当前分区。这里是“成员”，所以是一个标准列表 -->
+    <div class="pane fill">
+      <div class="toolbar">
+        <div class="input" style="width:240px"><i data-i="search"></i><input placeholder="搜索姓名或登录名"></div>
+        <div class="select" style="width:132px"><span class="value placeholder">角色</span><i data-i="chev-down" class="chev"></i></div>
+        <div class="select" style="width:132px"><span class="value placeholder">来源</span><i data-i="chev-down" class="chev"></i></div>
+        <div class="right">
+          <button class="btn icon" aria-label="刷新"><i data-i="refresh"></i></button>
+          <span class="vsep"></span>
+          <button class="btn primary"><i data-i="plus"></i>添加成员</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th style="width:20%">成员</th><th>角色</th><th>作用域</th><th>来源</th><th>账号状态</th><th>最近登录</th><th style="width:120px">操作</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <div class="table-foot"><span class="muted">共 11 条</span><div class="pager"><span class="pg is-disabled"><i data-i="chev-left"></i></span><span class="pg is-on">1</span><span class="pg is-disabled"><i data-i="chev-right"></i></span><div class="select" style="width:104px;margin-left:8px"><span class="value">20 条/页</span><i data-i="chev-down" class="chev"></i></div></div></div>
+    </div>
+  </section>
+<script>
+const rows = [
+  ["李工", "ligong", "环境管理员", "整个环境", "直接绑定", ["success", "已启用"], "2026-12-02 09:12:44"],
+  ["王敏", "wangmin", "环境管理员", "整个环境", "直接绑定", ["success", "已启用"], "2026-12-02 08:57:03"],
+  ["赵磊", "zhaolei", "环境操作员", "应用：order-service、pay-gateway", "用户组：交付组", ["success", "已启用"], "2026-12-01 21:05:31"],
+  ["陈晨", "chenchen", "环境操作员", "整个环境", "用户组：运维组", ["success", "已启用"], "2026-12-01 18:40:16"],
+  ["周宁", "zhouning", "环境操作员", "整个环境", "用户组：运维组", ["warning", "待设密码"], "—"],
+  ["孙悦", "sunyue", "只读成员", "整个环境", "直接绑定", ["success", "已启用"], "2026-11-30 10:22:09"],
+  ["吴迪", "wudi", "环境审计员", "整个环境", "单点登录映射", ["success", "已启用"], "2026-11-28 15:03:47"],
+  ["郑凯", "zhengkai", "环境操作员", "资源分组：华东数据库", "直接绑定", ["", "已停用"], "2026-10-09 11:31:20"],
+  ["冯涛", "fengtao", "只读成员", "整个环境", "直接绑定", ["success", "已启用"], "2026-11-27 09:48:55"],
+  ["何静", "hejing", "环境操作员", "应用：order-service", "用户组：交付组", ["success", "已启用"], "2026-11-26 17:15:38"],
+  ["发布流水线", "svc-release-bot", "环境操作员", "应用：order-service", "服务账号", ["success", "已启用"], "2026-12-02 07:00:12"],
+];
+document.getElementById("rows").innerHTML = rows.map(([n, login, role, scope, via, [c, st], at], i) => `<tr class="${i === 2 ? "is-hover" : ""}"><td><span class="name">${n}</span><span class="hint mono" style="margin-left:8px">${login}</span></td><td class="nowrap">${role}</td><td>${scope}</td><td class="muted nowrap">${via}</td><td><span class="status ${c}">${st}</span></td><td class="num muted nowrap">${at}</td><td><span class="actions"><button class="btn link">调整</button><button class="btn link danger-text">移除</button></span></td></tr>`).join("");
+</script>
+<script src="kit.js"></script>
+</body></html>

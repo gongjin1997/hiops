@@ -1,0 +1,6 @@
+method	path	file	function	proof
+POST	/liveops/opsAppDeploy/api/metasource/queryOpSubs	internal/legacyappmodel/browser_resource_queries.go	queryLegacyOrders	TestAppModelMetadataAndOrderQueries
+POST	/liveops/opsAppDeploy/api/openservice/queryOpenServer	internal/legacyappmodel/open_service.go	queryOpenServiceModels	TestAppModelOpenServiceQueries
+POST	/liveops/opsAppDeploy/api/openservice/queryServerName	internal/legacyappmodel/open_service.go	queryOpenServiceNames	TestAppModelOpenServiceQueries
+POST	/liveops/opsAppDeploy/api/openservice/addOpenServer	internal/legacyappmodel/open_service_write.go	saveOpenService	TestAppModelOpenServiceLifecycle
+POST	/liveops/opsAppDeploy/api/openservice/delOpenServer	internal/legacyappmodel/open_service_write.go	deleteOpenService	TestAppModelOpenServiceLifecycle

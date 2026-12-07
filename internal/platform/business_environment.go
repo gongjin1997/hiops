@@ -1,0 +1,105 @@
+package platform
+
+import (
+	"database/sql"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"unicode/utf8"
+
+	"liveops/internal/businesspage"
+)
+
+const businessEnvironmentKey = "viewEnvironment"
+
+// A document keeps its environment across independent tabs. Browsers send the
+// explicit header for API calls. Native links and downloads carry the same
+// environment in their URL or in the same-origin referring document.
+func requestedBusinessEnvironment(r *http.Request) (string, bool) {
+	query, present := pageEnvironmentInQuery(r.URL.RawQuery)
+	if values := r.Header.Values("X-LiveOps-Environment"); len(values) > 0 {
+		if len(values) != 1 || !validPageEnvironment(values[0]) || present && values[0] != query {
+			return "", true
+		}
+		return values[0], true
+	}
+	if present {
+		return query, true
+	}
+	if r.Referer() == "" {
+		return "", false
+	}
+	ref, err := url.Parse(r.Referer())
+	if err != nil || ref.User != nil || !strings.EqualFold(ref.Host, r.Host) || ref.Scheme != "http" && ref.Scheme != "https" || r.TLS != nil && ref.Scheme != "https" || !businesspage.IsDocument(ref.Path) {
+		return "", false
+	}
+	return pageEnvironmentInQuery(ref.RawQuery)
+}
+
+func validPageEnvironment(id string) bool {
+	return id != "" && utf8.ValidString(id) && !strings.ContainsRune(id, 0)
+}
+
+// URL.Query silently discards malformed values. A broken bookmark still pins
+// a scope and must never be interpreted as a request for the session default.
+func pageEnvironmentInQuery(raw string) (string, bool) {
+	var id string
+	var found bool
+	for part := range strings.SplitSeq(raw, "&") {
+		key, value, _ := strings.Cut(part, "=")
+		key, _ = url.QueryUnescape(key)
+		if key != businessEnvironmentKey {
+			continue
+		}
+		var err error
+		id, err = url.QueryUnescape(value)
+		if found || err != nil || !validPageEnvironment(id) {
+			return "", true
+		}
+		found = true
+	}
+	return id, found
+}
+
+// Keep the page selection out of the original query contract. In particular,
+// preserve the encoding and ordering of all business parameters.
+func removePageSelector(r *http.Request) {
+	if _, present := pageEnvironmentInQuery(r.URL.RawQuery); !present {
+		return
+	}
+	parts := strings.Split(r.URL.RawQuery, "&")
+	kept := parts[:0]
+	for _, part := range parts {
+		key, _, _ := strings.Cut(part, "=")
+		decoded, _ := url.QueryUnescape(key)
+		if decoded != businessEnvironmentKey {
+			kept = append(kept, part)
+		}
+	}
+	r.URL.RawQuery = strings.Join(kept, "&")
+	r.RequestURI = r.URL.RequestURI()
+}
+
+func (s *Server) businessEnvironment(r *http.Request, actor string) (environmentView, error) {
+	id, explicit := requestedBusinessEnvironment(r)
+	if !explicit {
+		return s.activeEnvironment(r, actor)
+	}
+	if id == "" {
+		return environmentView{}, sql.ErrNoRows
+	}
+	row := s.DB.QueryRowContext(r.Context(), `SELECT `+environmentColumns+`,m.role
+ FROM memberships m JOIN projects p ON p.id=m.project_id JOIN users u ON u.id=m.user_id
+ WHERE m.user_id=$1 AND p.id=$2 AND `+activeLocalAccount, actor, id)
+	return s.scanEnvironment(row)
+}
+
+func unavailableBusinessPage(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusForbidden)
+	if r.Method != http.MethodHead {
+		_, _ = io.WriteString(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>环境不可访问 · LiveOps</title></head><body><main><h1>此环境已不可访问</h1><p>请选择仍有权限的环境。</p><a href="/liveops/#/platform" rel="noreferrer">返回运维门户</a></main></body></html>`)
+	}
+}

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
+baseline=${1:-$repo/../baseline}
+bundle="$baseline/code/1.9.13.297/liveops-all/ops-appdeploy/ops-appdeploy-1.0.0.jar"
+expected_sha=35f0b1c6fe8e7398e93f927c57222ef40f4f4cea0663180a53d09061831d2f33
+actual_sha=$(sha256sum "$bundle")
+if [[ ${actual_sha%% *} != "$expected_sha" ]]; then
+  printf 'Unexpected ops-appdeploy release checksum\n' >&2
+  exit 1
+fi
+
+work=$(mktemp -d -t liveops-appreport.XXXXXXXX)
+postgres="$(basename "$work")-pg"
+cleanup() {
+  docker stop --time 3 "$postgres" >/dev/null 2>&1 || true
+  find "$work" -depth -delete
+}
+trap cleanup EXIT
+
+unzip -q "$bundle" 'BOOT-INF/classes/*' 'BOOT-INF/lib/*' -d "$work"
+classpath="$work:$work/BOOT-INF/classes:$work/BOOT-INF/lib/*"
+javac -proc:none -cp "$classpath" -d "$work" "$repo/internal/legacyappreport/testdata/AppReportOracle.java"
+
+docker run -d --rm --pull=never --name "$postgres" -e POSTGRES_HOST_AUTH_METHOD=trust \
+  -p 127.0.0.1::5432 postgres:16 >/dev/null
+deadline=$((SECONDS + 30))
+until docker exec "$postgres" pg_isready -U postgres -h 127.0.0.1 >/dev/null; do
+  if (( SECONDS >= deadline )); then
+    printf 'Timed out waiting for isolated PostgreSQL\n' >&2
+    exit 1
+  fi
+  sleep 0.25
+done
+pg_addr=$(docker port "$postgres" 5432/tcp)
+
+cd "$repo"
+LIVEOPS_TEST_DATABASE_URL="postgres://postgres@$pg_addr/postgres?sslmode=disable" \
+  LIVEOPS_APPREPORT_ORACLE_CLASSPATH="$classpath" go test -race -count=1 -v ./internal/legacyappreport

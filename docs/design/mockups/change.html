@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>搜索集群升级到 8.19.0 · 变更管理 · 运维平台</title><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="kit.css">
+<style>
+  .kv { grid-template-columns: 1fr 1fr; }
+  .batch-plan { display: flex; gap: 8px; margin-top: 12px; }
+  .bp { flex: 1; padding: 8px 12px; border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius); }
+  .bp .t { font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .bp .d { margin-top: 2px; font-size: 12px; line-height: 20px; color: var(--hi-color-text-tertiary); }
+  .bp.on { border-color: var(--hi-color-primary); box-shadow: inset 0 0 0 1px var(--hi-color-primary); }
+</style></head>
+<body data-nav="release/changes" data-crumb="发布管理 / 变更管理 / 搜索集群升级到 8.19.0" data-env="production" data-env-name="华东生产">
+  <section class="card fill split" style="flex-direction:row">
+    <div class="pane" style="width:272px;flex:none">
+      <div class="obj-head">
+        <div class="name">搜索集群升级到 8.19.0</div>
+        <div class="meta"><span class="tag warning"><i data-i="warn"></i>等待下一批</span><span class="tag">search</span><span class="tag error">production</span></div>
+        <dl><dt>申请人</dt><dd>陈晨</dd><dt>审批人</dt><dd>李工</dd><dt>软件</dt><dd class="num">elasticsearch 8.19.0</dd><dt>配置</dt><dd class="num">es-prod · 第 7 版</dd></dl>
+      </div>
+      <div class="scroll" style="padding:8px 0" role="tree" aria-label="变更阶段">
+        <div class="tl-row l1 done"><span class="node"></span>提交<span class="meta">12-05 09:12</span></div>
+        <div class="tl-row l1 done"><span class="node"></span>审批<span class="meta">李工 批准</span></div>
+        <div class="tl-row l1 done"><span class="node"></span>批次 1<span class="meta">2 台 · 成功</span></div>
+        <div class="tl-row l1 on"><span class="node"></span>批次 2<span class="meta" style="color:inherit">3 台 · 待执行</span></div>
+        <div class="tl-row l1 todo"><span class="node"></span>批次 3<span class="meta">3 台</span></div>
+        <div class="tl-row l1 todo"><span class="node"></span>验收</div>
+      </div>
+    </div>
+    <div class="pane fill">
+      <div class="step-head">
+        <h2 class="title">批次 2</h2><span class="status warning">待执行</span>
+        <div class="extra"><span class="hint">更新于 14:32:08</span><button class="btn danger-outline">取消变更</button><button class="btn primary"><i data-i="play"></i>执行本批</button></div>
+      </div>
+      <div style="padding:0 24px;flex:none">
+        <div class="alert success"><i data-i="check-circle"></i><div>批次 1 的 2 台节点已全部成功，并已核对执行结果。可以放行批次 2。任一批失败，整个变更结束，已执行的记录全部保留。</div></div>
+        <dl class="kv" style="margin-top:12px">
+          <div><dt>变更理由：</dt><dd>修复 8.18 的查询内存泄漏</dd></div>
+          <div><dt>部署目标：</dt><dd>production（受保护）</dd></div>
+          <div><dt>批次：</dt><dd>3 批，共 8 台</dd></div>
+          <div><dt>验收标准：</dt><dd>集群健康 green，写入延迟 &lt; 50ms</dd></div>
+        </dl>
+        <div class="batch-plan">
+          <div class="bp"><div class="t"><span class="status success"></span>批次 1</div><div class="d">es-prod-01、es-prod-02 · 已核对</div></div>
+          <div class="bp on"><div class="t"><span class="status warning"></span>批次 2</div><div class="d">es-prod-03、es-prod-04、es-prod-05</div></div>
+          <div class="bp"><div class="t"><span class="status"></span>批次 3</div><div class="d">es-prod-06、es-prod-07、es-prod-08</div></div>
+        </div>
+      </div>
+      <div class="table-wrap" style="margin-top:16px">
+        <table class="table">
+          <thead><tr><th>节点</th><th>地址</th><th>当前版本</th><th>目标版本</th><th>节点状态</th><th>本批结果</th><th style="width:120px">操作</th></tr></thead>
+          <tbody>
+            <tr><td><span class="name mono">es-prod-03</span></td><td class="mono">10.18.7.13</td><td class="num">8.18.2</td><td class="num">8.19.0</td><td><span class="status success">在线</span></td><td><span class="status">未开始</span></td><td><span class="actions"><button class="btn link is-disabled">日志</button></span></td></tr>
+            <tr><td><span class="name mono">es-prod-04</span></td><td class="mono">10.18.7.14</td><td class="num">8.18.2</td><td class="num">8.19.0</td><td><span class="status success">在线</span></td><td><span class="status">未开始</span></td><td><span class="actions"><button class="btn link is-disabled">日志</button></span></td></tr>
+            <tr><td><span class="name mono">es-prod-05</span></td><td class="mono">10.18.7.15</td><td class="num">8.18.2</td><td class="num">8.19.0</td><td><span class="status success">在线</span></td><td><span class="status">未开始</span></td><td><span class="actions"><button class="btn link is-disabled">日志</button></span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="card-foot">
+        <span class="hint">本批执行结束后，点“核对执行结果”确认后才能放行下一批；全部批次成功后，由另一名环境管理员按验收标准签收</span>
+      </div>
+    </div>
+  </section>
+<script src="kit.js"></script>
+</body></html>

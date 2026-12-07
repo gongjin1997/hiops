@@ -1,0 +1,16 @@
+资产	格式化行	锚点	原页面行为	SHA-256	Go 文件、实际符号与对应行为
+umi.9dc2f589.js	30813	"CreateEKS: ""createEKS"""	原步骤类型常量	3d75e361b4b9fd410cda5ce1e0a750f88d8e79c9c0d709e1448845544107c88e	internal/legacyappmodel/eks_template.go#eksTemplateParameterFields
+vendors.c36e6c8a.async.js	10216	createEKS: {	原资源工具箱的创建 EKS 项	5b859ce3199330fa0f925c4eb73161a4557dece72a8a790007ac321d7a233978	internal/legacyappmodel/eks_template.go#eksTemplateParameterFields
+vendors.c36e6c8a.async.js	10226	"stepType: cn[""e""].CreateEKS"	提交的原步骤类型	5b859ce3199330fa0f925c4eb73161a4557dece72a8a790007ac321d7a233978	internal/legacyappmodel/eks_template.go#eksTemplateParameterFields
+vendors.c36e6c8a.async.js	10232	"outParam: """""	原工具箱默认输出参数为空，须编辑	5b859ce3199330fa0f925c4eb73161a4557dece72a8a790007ac321d7a233978	internal/legacyappmodel/eks_template.go#validateEKSOutput
+vendors.c36e6c8a.async.js	12634	"name: ""outParam"""	输入原输出参数名。页面自己的字符和长度校验见附近规则	5b859ce3199330fa0f925c4eb73161a4557dece72a8a790007ac321d7a233978	internal/legacyappmodel/eks_template.go#validateEKSOutput
+vendors.c36e6c8a.async.js	17219	n.outParam	原编辑器保存前校验必填输出	5b859ce3199330fa0f925c4eb73161a4557dece72a8a790007ac321d7a233978	internal/legacyappmodel/eks_template.go#validateEKSOutput
+vendors.c36e6c8a.async.js	183231	"CreateEKS, Y[""a""].Setting"	原模型编辑器选择创建 EKS 属性面板	5b859ce3199330fa0f925c4eb73161a4557dece72a8a790007ac321d7a233978	internal/legacyappmodel/eks_template.go#eksTemplateParameterFields
+vendors.c36e6c8a.async.js	194637	/appModel/save	保存原模板，两个版本实测 code 200	5b859ce3199330fa0f925c4eb73161a4557dece72a8a790007ac321d7a233978	internal/legacyappmodel/models.go#saveModel
+p__stack__CreateStack.7097cf28.async.js	238	e.key === t.name	原部署页用模板参数的名称及类型与标签匹配	2577ca4f749baa479901a1da7705f252ee865445ae34c89dbe7e163c7579c5ee	internal/legacyappmodel/eks_template.go#eksTemplateParameterFields
+p__stack__CreateStack.7097cf28.async.js	589	e.key === Te && (e.value = l)	原配置标签单行匹配变量 key	2577ca4f749baa479901a1da7705f252ee865445ae34c89dbe7e163c7579c5ee	internal/legacyappmodel/configs.go#queryDeploymentConfigs
+p__stack__CreateStack.7097cf28.async.js	596	void 0 : e.configs	原部署页总体配置标签提供模板参数库	2577ca4f749baa479901a1da7705f252ee865445ae34c89dbe7e163c7579c5ee	internal/legacyappmodel/configs.go#queryDeploymentConfigs
+p__stack__CreateStack.7097cf28.async.js	647	配置标签	原部署页逐行换标签。候选实测替换 cluster_name	2577ca4f749baa479901a1da7705f252ee865445ae34c89dbe7e163c7579c5ee	internal/legacyappmodel/configs.go#queryDeploymentConfigs
+vendors.c36e6c8a.async.js	53153	/deploy/queryConfigs	原部署页查询配置标签及参数	5b859ce3199330fa0f925c4eb73161a4557dece72a8a790007ac321d7a233978	internal/legacyappmodel/configs.go#queryDeploymentConfigs
+vendors.c36e6c8a.async.js	53135	/deploy/deployApp	原保存并执行。上版 201 无作业，候选 200 有作业	5b859ce3199330fa0f925c4eb73161a4557dece72a8a790007ac321d7a233978	internal/legacyappmodel/deploy_local.go#deployApp
+vendors.c36e6c8a.async.js	53098	/deploy/queryLogs	原执行历史通过作业 ID 读到终态	5b859ce3199330fa0f925c4eb73161a4557dece72a8a790007ac321d7a233978	internal/legacyappmodel/eks_graph.go#finishEKS

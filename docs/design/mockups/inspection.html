@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>巡检 · 执行节点 · 运维平台</title><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="kit.css">
+<style>
+  .stats4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding: 0 24px; flex: none; }
+  .st4 { padding: 10px 16px; border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius-lg); cursor: pointer; }
+  .st4 .k { font-size: 12px; line-height: 20px; color: var(--hi-color-text-secondary); display: flex; align-items: center; gap: 6px; }
+  .st4 .v { font-size: 20px; line-height: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .st4 .d { font-size: 12px; line-height: 20px; color: var(--hi-color-text-tertiary); }
+  .adv { color: var(--hi-color-text-secondary); }
+  .chan { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+</style></head>
+<body data-nav="assets/nodes" data-crumb="资产管理 / 执行节点 / 巡检" data-env="production" data-env-name="华东生产">
+  <section class="card fill">
+    <div class="tabs"><a class="tab">Go Agent<span class="n">41</span></a><a class="tab">Salt<span class="n">86</span></a><a class="tab is-on">巡检</a></div>
+    <div class="toolbar">
+      <span class="muted">范围：全部主机 128 台 · 检查：登记与应答，文件 <span class="mono">/opt/hiops/files/agent.conf</span>（只核对 Salt 主机）</span>
+      <div class="right">
+        <span class="hint">128 / 128 已完成 · 14:31:52</span>
+        <button class="btn"><i data-i="download"></i>导出</button>
+        <button class="btn primary"><i data-i="refresh"></i>重新巡检</button>
+      </div>
+    </div>
+    <div class="stats4">
+      <div class="st4"><div class="k"><span class="status success"></span>正常</div><div class="v">118</div></div>
+      <div class="st4"><div class="k"><span class="status error"></span>无应答</div><div class="v">3</div><div class="d">Go Agent 2 · Salt 1</div></div>
+      <div class="st4"><div class="k"><span class="status warning"></span>登记异常</div><div class="v">5</div><div class="d">未登记 3 · 重复登记 1 · 已停用 1</div></div>
+      <div class="st4"><div class="k"><span class="status error"></span>文件不一致</div><div class="v">2</div><div class="d">共核对 82 台 Salt 主机</div></div>
+    </div>
+    <div class="toolbar" style="padding-top:12px">
+      <div class="input" style="width:240px"><i data-i="search"></i><input placeholder="搜索主机名或 IP"></div>
+      <div class="select" style="width:160px"><span class="value placeholder">执行通道</span><i data-i="chev-down" class="chev"></i></div>
+      <span class="switch is-on"><span class="track"></span>只看异常</span>
+    </div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>主机名</th><th>IP 地址</th><th>执行通道</th><th>Minion ID</th><th>状态</th><th>文件</th><th>建议</th><th style="width:96px">操作</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="table-foot"><span class="muted">共 10 条异常</span></div>
+  </section>
+<script>
+const ST = { ok: ["success", "正常"], timeout: ["error", "无应答"], unregistered: ["warning", "未登记"], dup: ["warning", "重复登记"], disabled: ["", "已停用"] };
+const rows = [
+  ["hd-prod-app-07", "10.18.4.27", "salt-m1", "app-07", "timeout", "", "检查 Minion 进程和到主控的网络", "复查"],
+  ["hd-prod-db-02", "10.18.6.12", "agent", "", "timeout", "", "最近 2 分钟没有心跳，检查 Agent 进程和网络", "复查"],
+  ["hd-prod-mq-01", "10.18.8.11", "agent", "", "timeout", "", "最近 2 分钟没有心跳，检查 Agent 进程和网络", "复查"],
+  ["hd-prod-app-21", "10.18.4.41", "salt-m2", "app-21", "unregistered", "", "在主控上接受这台 Minion 的密钥，平台不代为接受", "复查"],
+  ["hd-prod-app-22", "10.18.4.42", "salt-m2", "app-22", "unregistered", "", "在主控上接受这台 Minion 的密钥，平台不代为接受", "复查"],
+  ["hd-prod-web-03", "10.18.5.13", "agent", "", "unregistered", "", "这台主机还没有接入", "接入主机"],
+  ["hd-prod-app-30", "10.18.4.50", "salt-m1", "app-30", "dup", "", "改用唯一的 Minion ID，再清理被拒绝的密钥", "复查"],
+  ["hd-prod-web-05", "10.18.5.15", "agent", "", "disabled", "", "节点已停用，确认后在 Go Agent 页签启用", "查看节点"],
+  ["hd-prod-app-02", "10.18.4.22", "salt-m1", "app-02", "ok", "bad", "重新分发这个文件，或核对文件规则里的摘要", "分发"],
+  ["hd-prod-app-05", "10.18.4.25", "salt-m2", "app-05", "ok", "bad", "重新分发这个文件，或核对文件规则里的摘要", "分发"],
+];
+const chan = c => c === "agent" ? '<span class="chan"><span class="tag">Go Agent</span></span>' : `<span class="chan"><span class="tag">Salt</span><span class="mono">${c}</span></span>`;
+const st = k => `<span class="status ${ST[k][0]}">${ST[k][1]}</span>`;
+const file = (c, s, f) => c === "agent" ? '<span class="muted">—</span>' : s !== "ok" ? '<span class="muted">未核对</span>' : f === "bad" ? '<span class="status error">不一致</span>' : '<span class="muted">一致</span>';
+document.getElementById("rows").innerHTML = rows.map(([h, ip, c, id, s, f, adv, op], i) => `<tr class="${i === 8 ? "is-hover" : ""}"><td><a class="name" href="#">${h}</a></td><td class="mono">${ip}</td><td>${chan(c)}</td><td class="mono">${id || '<span class="muted">—</span>'}</td><td>${st(s)}</td><td>${file(c, s, f)}</td><td class="adv">${adv}</td><td><span class="actions"><button class="btn link">${op}</button></span></td></tr>`).join("");
+</script>
+<script src="kit.js"></script>
+</body></html>

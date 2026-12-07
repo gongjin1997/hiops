@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+if [[ $# != 1 ]];then echo '用法：scripts/backup 输出目录' >&2;exit 2;fi
+root="$(cd "$(dirname "$0")/.." && pwd)"
+state="$(cd "${LIVEOPS_STATE_DIR:-$root/.local}" && pwd)"
+dest="$(realpath -m "$1")"
+if [[ -e "$dest" || "$dest/" == "$state/"* ]];then echo "请指定实例状态目录外的新目录" >&2;exit 2;fi
+mkdir -p "$(dirname "$dest")"
+staging="$(mktemp -d "$(dirname "$dest")/.relay-backup.XXXXXX")"
+stamp="$(printf '%s' "$state" | sha256sum | cut -c1-12)";db="liveops-db-$stamp";api="liveops-web-$stamp";agent="liveops-node-$stamp"
+exec 9>"$state/control.lock";flock -w 120 9
+is_running(){ [[ "$(docker inspect --format '{{.State.Running}}' "$1")" == true ]]; }
+for name in "$db" "$api" "$agent";do [[ "$(docker inspect --format '{{index .Config.Labels "liveops.instance"}}' "$name")" == "$stamp" ]] || exit 1;done
+is_running "$db" || { echo '数据库需要先启动' >&2;exit 1; }
+was_api=0;was_node=0;if is_running "$api";then was_api=1;fi;if is_running "$agent";then was_node=1;fi
+resume(){ if [[ "$was_api" == 1 ]];then docker start "$api" >/dev/null || return 1;fi;if [[ "$was_node" == 1 ]];then docker start "$agent" >/dev/null || return 1;fi; }
+trap 'resume' EXIT
+if [[ "$was_node" == 1 ]];then docker stop -t 12 "$agent" >/dev/null;fi
+if [[ "$was_api" == 1 ]];then docker stop -t 12 "$api" >/dev/null;fi
+docker exec "$db" pg_dump --format=custom --no-owner -U liveops -d liveops > "$staging/database.dump"
+tar -C "$state/node" -cf "$staging/node.tar" .
+backup_items=(database.dump node.tar)
+# The repository is immutable content, scoped by environment. Ignore uploads
+# that had not reached their durable rename when the service stopped.
+software_root="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/host-software"}}{{.Source}}{{end}}{{end}}' "$api")"
+if [[ -n "$software_root" ]];then
+ tar --exclude='.upload-*' -C "$software_root" -cf "$staging/software.tar" .
+ backup_items+=(software.tar)
+fi
+(cd "$staging" && sha256sum "${backup_items[@]}" > SHA256SUMS)
+mv -Tn "$staging" "$dest"
+if [[ -d "$staging" ]];then echo "目标目录被其他任务占用，备份留在 $staging" >&2;exit 1;fi
+resume
+trap - EXIT
+echo "已完成一致性备份：$dest"

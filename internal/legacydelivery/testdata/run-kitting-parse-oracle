@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+testdata=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+baseline=${1:-$testdata/../../../../baseline}
+work=$(mktemp -d -t liveops-kitting-oracle.XXXXXXXX)
+trap 'find "$work" -depth -delete' EXIT
+for family in foundation model; do
+  if [[ $family == foundation ]]; then
+    name=ops-foundation-1.0.0.jar
+    expected=ddad6e22a68acbeecca6172d0efe2c28aa88b02d8640184608a5233c211ccbff
+  else
+    name=ops-model-0.0.1-SNAPSHOT.jar
+    expected=2343f9d7ed59921df616b18dbe15049903eadc999f936d2792c804859d804e90
+  fi
+  bundle="$baseline/code/1.9.13.297/liveops-all/ops-$family/$name"
+  actual=$(sha256sum "$bundle")
+  [[ ${actual%% *} == "$expected" ]]
+  stage="$work/$family"
+  mkdir "$stage"
+  unzip -q "$bundle" 'BOOT-INF/classes/*' 'BOOT-INF/lib/*' -d "$stage"
+  cp="$stage:$stage/BOOT-INF/classes:$stage/BOOT-INF/lib/*"
+  sources=("$testdata/KittingParseOracle.java")
+  if [[ $family == model ]]; then
+    sources+=("$testdata/KittingOracleModelConfig.java")
+  else
+    sources+=("$testdata/KittingOracleFoundationResolver.java")
+  fi
+  javac -proc:none -cp "$cp" -d "$stage" "${sources[@]}"
+  (cd "$stage" && java -Duser.timezone=UTC -cp "$cp" KittingParseOracle "$family" "$stage/fixture") > "$stage/output"
+  if [[ ${KITTING_ORACLE_DEBUG:-} == 1 ]]; then rg 'Fail to load|Exception|HTTP|AWS' "$stage/output" >&2 || true; fi
+  rg '^ORACLE ' "$stage/output"
+done

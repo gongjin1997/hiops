@@ -1,0 +1,168 @@
+dialog.sys-admin-modal.delivery-library {
+  width: min(780px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+}
+
+.delivery-library .modal {
+  max-height: calc(100dvh - 34px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.delivery-library .modal > header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #fff;
+}
+
+.delivery-library-content {
+  padding: 8px var(--sys-dialog-padding) 16px;
+}
+
+.delivery-library .modal h2,
+.delivery-library-name,
+.delivery-library-crumbs {
+  overflow-wrap: anywhere;
+}
+
+.delivery-library-toolbar,
+.delivery-library-crumbs,
+.delivery-library-crumbs span,
+.delivery-library-buttons,
+.delivery-library-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.delivery-library-toolbar {
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+
+.delivery-library-crumbs {
+  flex-wrap: wrap;
+  min-height: 38px;
+}
+
+.delivery-library-crumbs span {
+  max-width: 100%;
+}
+
+.delivery-library-buttons {
+  flex-wrap: wrap;
+}
+
+.delivery-library-buttons .sys-admin-button {
+  min-height: 36px;
+  text-decoration: none;
+}
+
+.delivery-library-name {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  text-align: left;
+}
+
+.delivery-library-name svg,
+.delivery-library-crumbs svg {
+  flex-shrink: 0;
+}
+
+.delivery-library-name small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: #596579;
+}
+
+.delivery-library-list {
+  border-top: 1px solid #e0e6ef;
+  padding: 0;
+  margin: 12px 0;
+  list-style: none;
+}
+
+.delivery-library-row {
+  justify-content: space-between;
+  min-height: 52px;
+  padding: 9px 0;
+  border-bottom: 1px solid #e0e6ef;
+}
+
+.delivery-library-row .sys-admin-link {
+  min-height: 36px;
+}
+
+.delivery-library-row .delivery-library-buttons {
+  flex-shrink: 0;
+  justify-content: flex-end;
+}
+
+button.delivery-library-danger {
+  color: #a12025;
+}
+
+.delivery-library-form {
+  display: grid;
+  gap: 11px;
+  padding: 14px;
+  border: 1px solid #d6e0ee;
+  border-radius: 8px;
+  background: #f7faff;
+}
+
+.delivery-library-form h3,
+.delivery-library-version {
+  margin: 0;
+}
+
+.delivery-library-version {
+  overflow-wrap: anywhere;
+}
+
+.delivery-library-version span {
+  display: block;
+  margin-top: 4px;
+  color: #4d5970;
+  font-size: 12px;
+}
+
+.delivery-library-notice {
+  color: #515e73;
+  padding: 12px 0;
+}
+
+.delivery-library-page {
+  justify-content: flex-end;
+}
+
+@media (max-width: 580px) {
+  dialog.sys-admin-modal.delivery-library {
+    width: calc(100% - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+
+  .delivery-library .modal {
+    max-height: calc(100dvh - 18px);
+  }
+
+  .delivery-library-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .delivery-library-row .delivery-library-buttons {
+    justify-content: flex-start;
+  }
+
+  .delivery-library .sys-admin-button,
+  .delivery-library button.sys-admin-link {
+    min-height: 44px;
+  }
+}

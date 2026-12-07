@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Check the original Agent maintenance receipts across an independent restore."""
+
+import argparse
+import hashlib
+import json
+import pathlib
+import subprocess
+import urllib.error
+import urllib.request
+
+NAME = "restore-maintenance-"
+ACTOR = "initial-admin"
+ACTIONS = ("install", "upgrade", "uninstall")
+STATES = ("queued", "leased", "succeeded", "failed", "expired", "unknown")
+
+
+def literal(value):
+    return "'" + value.replace("'", "''") + "'"
+
+
+def identifier(value):
+    return '"' + value.replace('"', '""') + '"'
+
+
+def credential(job):
+    return "test-credential-for-" + job
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def sql(state, command):
+    stamp = digest(str(state.resolve()))[:12]
+    name = "liveops-db-" + stamp
+    label = subprocess.check_output(
+        ["docker", "inspect", "-f", '{{index .Config.Labels "liveops.instance"}}', name], text=True).strip()
+    assert label == stamp, "database does not belong to this local fixture"
+    return subprocess.run(
+        ["docker", "exec", "-i", name, "psql", "-XAtq", "-v", "ON_ERROR_STOP=1", "-U", "liveops", "-d", "liveops"],
+        input=command, check=True, text=True, stdout=subprocess.PIPE).stdout.strip()
+
+
+def scopes(state):
+    records = json.loads(sql(state, """
+SELECT json_agg(json_build_array(p.id,s.namespace))
+FROM public.projects p JOIN public.liveops_environment_storage s ON s.environment_id=p.id
+WHERE p.name='备份验收环境'"""))
+    assert len(records) == 1, "secondary environment fixture must have an initialized schema"
+    environment, schema = records[0]
+    assert environment != "main" and schema != "public"
+    return (("main", "main", "main", "public"), ("other", environment, environment, schema))
+
+
+def cases():
+    for action in ACTIONS:
+        for phase in STATES + (("rolled_back",) if action == "upgrade" else ()):
+            yield action, phase
+
+
+def seed(state):
+    commands = ["BEGIN;"]
+    for index, (label, project, app, namespace) in enumerate(scopes(state), 1):
+        schema, project, app = map_quoted(namespace, project, app)
+        deployment = literal(sql(state, f"SELECT slug FROM public.project_environments WHERE project_id={project} ORDER BY slug LIMIT 1"))
+        assert deployment != "''", "environment needs a registered deployment target"
+        commands.append(f"""
+INSERT INTO public.nodes (id,project_id,name,environment,address,token_hash,last_seen)
+VALUES ({literal(NAME+label+'-target')},{project},{literal(NAME+label+'-target')},{deployment},
+        '192.0.2.240',repeat('a',64),'2026-01-01T01:00:00Z');
+INSERT INTO {schema}.ap_agent_t(id,app_id,host_name,host_ip,state,version)
+VALUES (48000,{app},{literal(NAME+label+'-target')},'192.0.2.240',0,'observed-v1');
+INSERT INTO {schema}.legacy_cmdb_documents(kind,id,payload)
+VALUES ('cmdb_host_t',{literal(NAME+label+'-target')},
+        jsonb_build_object('id',{literal(NAME+label+'-target')},'appid',{app},'host_name',{literal(NAME+label+'-target')},'host_innerip','192.0.2.240','keep',true));
+""")
+        for offset, (action, phase) in enumerate(cases(), 1):
+            host = NAME + label + "-" + action + "-" + phase
+            job = literal(host)
+            address = f"'192.0.2.{50 + offset}'"
+            operate_result = {"succeeded": "success", "failed": "fail", "rolled_back": "fail"}.get(phase, phase)
+            version, release = ("NULL", "NULL") if action == "uninstall" else ("'1.0'", "repeat('b',64)")
+            receipt = "repeat('c',64)" if phase in ("succeeded", "failed", "rolled_back") else "NULL"
+            applied = "'1.0'" if action != "uninstall" and phase in ("succeeded", "rolled_back") else "NULL"
+            observed = "repeat('d',64)" if applied != "NULL" else "NULL"
+            finished = "NULL" if phase in ("queued", "leased") else "'2026-01-01T02:00:00Z'"
+            lease = literal(digest(digest("lease-for-" + host))) if phase in ("leased", "unknown") else "NULL"
+            due = "clock_timestamp()+interval '1 hour'" if phase in ("leased", "unknown") else "NULL"
+            claimed = "clock_timestamp()" if phase == "leased" else "NULL"
+            # The same numeric IDs occur in each environment. A second
+            # application in that schema also has an unrelated original log.
+            directory, log = 48000 + offset, 49000 + offset
+            commands.append(f"""
+INSERT INTO public.nodes(id,project_id,name,environment,address,token_hash,last_seen)
+VALUES({job},{project},{job},{deployment},{address},'{digest(credential(host))}','2026-01-01T01:00:00Z');
+INSERT INTO {schema}.ap_agent_t(id,app_id,host_name,host_ip,state,version,created_date)
+VALUES({directory},{app},{job},{address},{(offset+index)%2},'observed-v1','2026-01-01');
+INSERT INTO {schema}.legacy_cmdb_documents(kind,id,payload)
+VALUES('cmdb_host_t',{job},jsonb_build_object('id',{job},'appid',{app},'host_name',{job},'host_innerip',{address}));
+INSERT INTO {schema}.ap_operate_log_t(id,app_id,target_type,target_id,host_name,host_ip,created_by,operate_type,operate_result,operate_log)
+VALUES({log},{app},'agent',{directory},{job},{address},'{ACTOR}','{action}','{operate_result}','agent-maintenance:'||{job}),
+      ({log+100},'unrelated-app','agent',{directory},{job},{address},'{ACTOR}','{action}','sentinel','agent-maintenance:'||{job});
+INSERT INTO public.relay_node_agent_installs(id,node_id,project_id,actor,node_name,node_address,node_environment,node_token_hash,
+       role,action,version,digest,status,lease_hash,lease_until,claimed_at,finished_at,observed_digest)
+VALUES({job},{job},{project},'{ACTOR}',{job},{address},{deployment},'{digest(credential(host))}',
+       'agent','{action}',{version},{release},'{phase}',{lease},{due},{claimed},{finished},{observed});
+INSERT INTO public.relay_legacy_agent_maintenance(job_id,project_id,actor,app_id,directory_id,log_id,requested_version,directory_created,receipt_hash,applied_version)
+VALUES({job},{project},'{ACTOR}',{app},{directory},{log},COALESCE({version},''),'2026-01-01',{receipt},{applied});
+""")
+        if label == "main":
+            # A standalone provision shares the queue but has no v90 binding.
+            # Restoring this feature must leave that other workflow untouched.
+            job = NAME + "main-target"
+            commands.append(f"""
+INSERT INTO public.relay_node_agent_installs(id,node_id,project_id,actor,node_name,node_address,node_environment,node_token_hash,
+       role,action,version,digest,status)
+VALUES ('restore-unbound-maintenance',{literal(job)},'main','{ACTOR}',{literal(job)},'192.0.2.240',
+       {deployment},repeat('a',64),'agent','install','1.0',repeat('b',64),'queued');
+""")
+    sql(state, "\n".join(commands + ["COMMIT;"]))
+
+
+def map_quoted(namespace, project, app):
+    return identifier(namespace), literal(project), literal(app)
+
+
+def snapshot(state, scope):
+    _, project, app, namespace = scope
+    schema, project, app = map_quoted(namespace, project, app)
+    return json.loads(sql(state, f"""
+SELECT json_build_object(
+ 'work',(SELECT json_agg(json_build_object('work',q,'binding',b,'log',l) ORDER BY q.id)
+    FROM public.relay_legacy_agent_maintenance b JOIN public.relay_node_agent_installs q ON q.id=b.job_id
+    LEFT JOIN {schema}.ap_operate_log_t l ON l.id=b.log_id AND l.app_id=b.app_id
+    WHERE b.project_id={project} AND b.app_id={app} AND b.job_id LIKE '{NAME}%'),
+ 'directory',(SELECT json_agg(a ORDER BY id) FROM {schema}.ap_agent_t a WHERE a.host_name LIKE '{NAME}%'),
+ 'cmdb',(SELECT json_agg(c ORDER BY kind,id) FROM {schema}.legacy_cmdb_documents c WHERE c.id LIKE '{NAME}%'),
+ 'nodes',(SELECT json_agg(n ORDER BY id) FROM public.nodes n WHERE n.project_id={project} AND n.id LIKE '{NAME}%'),
+ 'foreign_logs',(SELECT json_agg(l ORDER BY id) FROM {schema}.ap_operate_log_t l WHERE l.app_id='unrelated-app' AND l.host_name LIKE '{NAME}%'),
+ 'unbound',(SELECT to_json(q) FROM public.relay_node_agent_installs q WHERE q.id='restore-unbound-maintenance' AND q.project_id={project})
+)"""))
+
+
+def check(source, restored, repeated, origin):
+    for scope in scopes(source):
+        before, after = snapshot(source, scope), snapshot(restored, scope)
+        for fact in ("directory", "cmdb", "nodes", "foreign_logs", "unbound"):
+            assert before[fact] == after[fact], (scope[0], fact)
+        assert len(before["work"]) == len(after["work"]) == len(list(cases())), scope
+        for old, new in zip(before["work"], after["work"], strict=True):
+            q, saved = old["work"], new["work"]
+            log, saved_log = old["log"], new["log"]
+            assert old["binding"] == new["binding"] and log and saved_log
+            phase = q["status"]
+            if repeated or phase not in ("queued", "leased"):
+                assert old == new, (q["id"], phase)
+                continue
+            expected = "expired" if phase == "queued" else "unknown"
+            assert saved["status"] == saved_log["operate_result"] == expected, q["id"]
+            assert saved["lease_hash"] is None and saved["lease_until"] is None and saved["finished_at"]
+            assert saved_log["last_updated_by"] == q["actor"] and saved_log["last_updated_date"]
+            for field in ("status", "lease_hash", "lease_until", "finished_at"):
+                saved[field] = q[field]
+            for field in ("operate_result", "last_updated_by", "last_updated_date"):
+                saved_log[field] = log[field]
+            assert old == new, q["id"]
+        if origin:
+            for item in after["work"]:
+                job = item["work"]["id"]
+                req = urllib.request.Request(origin + "/liveops/api/v1/agent/provision/claim?role=agent", method="POST",
+                    headers={"X-Node-ID": job, "Authorization": "Bearer " + credential(job)})
+                with urllib.request.urlopen(req, timeout=8) as response:
+                    assert json.load(response).get("work") is None, job
+                if job.endswith("-leased"):
+                    req = urllib.request.Request(origin + "/liveops/api/v1/agent/provision/result/" + job,
+                        data=json.dumps({"lease": digest("lease-for-" + job), "status": "failed"}).encode(),
+                        headers={"X-Node-ID": job, "Authorization": "Bearer " + credential(job),
+                                 "Content-Type": "application/json"})
+                    try:
+                        with urllib.request.urlopen(req, timeout=8):
+                            raise AssertionError(f"restored endpoint accepted the previous lease for {job}")
+                    except urllib.error.HTTPError as err:
+                        with err:
+                            assert err.code == 409, (job, err.code)
+    print("PASS Agent install/upgrade/uninstall restore across two environments, terminal outcomes and log/fact preservation"
+          + (", repeat restore unchanged" if repeated else ", queued expired and leased unknown")
+          + (", claims returned no work and old leases were refused" if origin else ""))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="operation", required=True)
+    fixture = sub.add_parser("seed")
+    fixture.add_argument("source", type=pathlib.Path)
+    inspect = sub.add_parser("check")
+    inspect.add_argument("source", type=pathlib.Path)
+    inspect.add_argument("restored", type=pathlib.Path)
+    inspect.add_argument("--repeated", action="store_true")
+    inspect.add_argument("--origin")
+    args = parser.parse_args()
+    if args.operation == "seed":
+        seed(args.source)
+    else:
+        check(args.source, args.restored, args.repeated, args.origin)
+
+
+if __name__ == "__main__":
+    main()

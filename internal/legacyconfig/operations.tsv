@@ -1,0 +1,22 @@
+method	path	file	function	proof
+GET	/liveops/model/api/config/metadata	internal/legacyconfig/metadata_catalog.go	listMetadata	Go HTTP 与隔离 PostgreSQL 16，原 config_metadata 表、来源与名称去重、筛选和排序
+POST	/liveops/model/api/config/metadata	internal/legacyconfig/metadata_catalog.go	createMetadata	Go HTTP 与隔离 PostgreSQL 16，原 config_metadata 表、来源与名称去重、筛选和排序
+PUT	/liveops/model/api/config/metadata	internal/legacyconfig/metadata_catalog.go	updateMetadata	Go HTTP 与隔离 PostgreSQL 16，原 config_metadata 表、来源与名称去重、筛选和排序
+DELETE	/liveops/model/api/config/metadata	internal/legacyconfig/metadata_catalog.go	deleteMetadata	Go HTTP 与隔离 PostgreSQL 16，原 config_metadata 表、来源与名称去重、筛选和排序
+GET	/liveops/model/api/config/metadata/all	internal/legacyconfig/metadata_catalog.go	allMetadata	Go HTTP 与隔离 PostgreSQL 16，原 config_metadata 表、来源与名称去重、筛选和排序
+GET	/liveops/model/api/config/model	internal/legacyconfig/model_catalog.go	listConfigModels	Go HTTP 与隔离 PostgreSQL 16，原模型、详情和更新后快照表，验证应用范围
+POST	/liveops/model/api/config/model	internal/legacyconfig/model_catalog.go	createConfigModel	Go HTTP 与隔离 PostgreSQL 16，原模型、详情和更新后快照表，验证应用范围
+PUT	/liveops/model/api/config/model	internal/legacyconfig/model_catalog.go	updateConfigModel	Go HTTP 与隔离 PostgreSQL 16，原模型、详情和更新后快照表，验证应用范围
+DELETE	/liveops/model/api/config/model	internal/legacyconfig/model_catalog.go	deleteConfigModel	Go HTTP 与隔离 PostgreSQL 16，原模型、详情和更新后快照表，验证应用范围
+GET	/liveops/model/api/config/model/detail	internal/legacyconfig/model_catalog.go	configModelDetail	Go HTTP 与隔离 PostgreSQL 16，原模型、详情和更新后快照表，验证应用范围
+GET	/liveops/model/api/config/model/history	internal/legacyconfig/model_catalog.go	configModelHistory	Go HTTP 与隔离 PostgreSQL 16，原模型、详情和更新后快照表，验证应用范围
+GET	/liveops/model/api/env/viewcheck/{id}	internal/legacyconfig/environment_file.go	viewEnvironmentFile	隔离 PostgreSQL 16 验证预览、同应用键冲突与授权记录
+GET	/liveops/model/api/env/export/{id}	internal/legacyconfig/environment_file.go	exportEnvironmentFile	隔离 PostgreSQL 16 验证 JSON 附件、中文、冲突阻断；旧密文按原解密失败回退
+POST	/liveops/model/api/env/import/body	internal/legacyconfig/environment_file.go	importEnvironmentBody	隔离 PostgreSQL 16 验证 JSON 恢复及跨域批次回滚
+POST	/liveops/model/api/env/import/file	internal/legacyconfig/environment_file.go	importEnvironmentUpload	隔离 PostgreSQL 16 验证 multipart JSON 恢复
+POST	/liveops/model/api/env/import/obs	internal/legacyconfig/environment_file.go	importEnvironmentOBS	本地签名 OBS 协议替身及 PostgreSQL 16 验证对象恢复、存储桶授权
+PUT	/liveops/model/api/env/put/{id}	internal/legacyconfig/environment_file.go	pushEnvironmentFile	隔离 PostgreSQL 16 验证当前应用和全局参数写入、冲突阻断
+GET	/liveops/model/api/config/model/deploy	internal/legacyconfig/model_deploy.go	listModelDeployments	Go HTTP 与隔离 PostgreSQL 16 验证原 config_model_deploy 记录、应用隔离、筛选和分页
+POST	/liveops/model/api/config/model/deploy/dialingTest	internal/legacyconfig/model_dialing.go	requestModelDialing	Go HTTP 真正发送原 Gaia 拨测请求，隔离 HTTP 协议服务及 PostgreSQL 16 验证成功、失败回执和应用隔离，生产 Gaia 待部署联调
+POST	/liveops/model/api/config/model/deploy/start	internal/legacyconfig/model_iac.go	startModelDeployment	原 IaC 模板查询、创建、版本递增和发起协议；独立 HTTP 协议服务与 PostgreSQL 16 验证参数、回执和不确定结果
+GET	/liveops/model/api/config/model/deploy/iac/log	internal/legacyconfig/model_deploy.go	modelDeploymentLog	原 IaC 堆栈刷新协议、历史时间戳、应用隔离和 Go 发行回执；独立 HTTP 协议服务与 PostgreSQL 16

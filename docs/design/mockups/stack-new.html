@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>创建堆栈 · 部署堆栈 · 运维平台</title><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="kit.css">
+<style>
+  .picked { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border: 1px solid var(--hi-color-border-strong); border-radius: var(--hi-radius); }
+  .picked .t { font-weight: 600; }
+  .picked .d { font-size: 12px; line-height: 20px; color: var(--hi-color-text-tertiary); }
+  .picked .btn { margin-left: 8px; }
+  .params { max-width: 960px; margin-top: 24px; }
+  .params-head { display: flex; align-items: center; gap: 16px; margin-bottom: 8px; }
+  .params-head .right { margin-left: auto; display: flex; align-items: center; gap: 16px; }
+  .params-box { border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius-lg); overflow: hidden; }
+  .params-box .table th { border-top: 0; }
+  .params-box .table tr:last-child td { border-bottom: 0; }
+  .src { font-size: 12px; line-height: 20px; color: var(--hi-color-text-tertiary); }
+</style></head>
+<body data-nav="apps/stacks" data-crumb="应用部署 / 部署堆栈 / 创建堆栈" data-env="staging" data-env-name="华东预发布">
+  <section class="card fill scroll" style="padding:24px">
+    <div class="form">
+      <div class="field">
+        <label><span class="req">*</span>堆栈名称</label>
+        <div class="input"><input value="job-20261202-143208" class="mono"><button class="btn icon sm" aria-label="重新生成"><i data-i="refresh"></i></button></div>
+        <div class="help">已自动生成，可以修改</div>
+      </div>
+      <div class="field">
+        <div class="label"><span class="req">*</span>模板与版本</div>
+        <div class="picked"><span class="tile"><i data-i="layers"></i></span><div><div class="t">order-service 部署</div><div class="d">基础模板 · 6 个步骤 · 李工更新于 2026-12-01 18:22:10</div></div><div class="select sm" style="width:116px;margin-left:auto"><span class="value">版本 1.4.0</span><i data-i="chev-down" class="chev"></i></div><button class="btn" style="margin-left:0">更换模板</button></div>
+      </div>
+            <div class="field">
+        <label>超时时间</label>
+        <div class="input" style="width:160px"><input value="6000"><span class="suffix">秒</span></div>
+        <div class="help">每个步骤最长运行时间，超过后该步骤记为超时</div>
+      </div>
+      <div class="field">
+        <label>配置标签<span class="opt">（可选）</span></label>
+        <div class="select" style="height:auto;min-height:32px;padding:4px 11px 4px 4px;flex-wrap:wrap;gap:4px"><span class="tag">order-service <i data-i="close"></i></span><span class="tag">预发布 <i data-i="close"></i></span><i data-i="chev-down" class="chev"></i></div>
+        <div class="help">按标签从“配置管理 › 配置中心”里取值，自动填入下面的模板参数</div>
+      </div>
+    </div>
+
+    <div class="params">
+      <div class="params-head">
+        <div class="form-section" style="margin:0">模板参数</div>
+        <span class="status warning">2 个参数未配置</span>
+        <div class="right"><span class="switch"><span class="track"></span>只看未配置</span><button class="btn link"><i data-i="refresh"></i>刷新参数</button></div>
+      </div>
+      <div class="params-box">
+        <table class="table inset">
+          <thead><tr><th style="width:200px">参数名</th><th style="width:88px">类型</th><th>参数值</th><th style="width:240px">来源</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">host</td><td>主机</td><td><div style="display:flex;gap:8px;align-items:center"><span class="tag">hd-pre-app-01</span><span class="tag">hd-pre-app-02</span><span class="tag">+4</span><button class="btn link">选择主机</button></div></td><td class="src">手工指定</td></tr>
+            <tr><td class="mono">package_version</td><td>文本</td><td><div class="input" style="width:320px"><input value="3.2.0.12" class="mono"></div></td><td class="src">配置项 · order-service / 预发布</td></tr>
+            <tr><td class="mono">app_port</td><td>数字</td><td><div class="input" style="width:160px"><input value="8080" class="mono"></div></td><td class="src">配置项 · order-service</td></tr>
+            <tr><td class="mono">db_url</td><td>文本</td><td><div class="input is-error" style="width:320px"><input placeholder="例如 jdbc:mysql://10.18.6.11:3306/order"></div></td><td><span class="status warning">未配置</span></td></tr>
+            <tr><td class="mono">redis_addr</td><td>文本</td><td><div class="input is-error" style="width:320px"><input placeholder="例如 10.18.6.21:6379"></div></td><td><span class="status warning">未配置</span></td></tr>
+            <tr><td class="mono">jvm_opts</td><td>文本</td><td><div class="input" style="width:320px"><input value="-Xms2g -Xmx2g" class="mono"></div></td><td class="src">模板默认值</td></tr>
+            <tr><td class="mono">health_path</td><td>文本</td><td><div class="input" style="width:320px"><input value="/actuator/health" class="mono"></div></td><td class="src">模板默认值</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="form-actions">
+        <button class="btn primary">保存并执行</button>
+        <button class="btn">取消</button>
+        <span class="hint" style="align-self:center;margin-left:8px">执行前会校验未配置的参数</span>
+      </div>
+    </div>
+  </section>
+<script src="kit.js"></script>
+</body></html>

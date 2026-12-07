@@ -1,0 +1,91 @@
+"""Restore an installation's local node and environment package data.
+
+Callers validate the backup manifest before invoking these functions.
+"""
+import hashlib
+import os
+from pathlib import PurePosixPath
+import re
+import shutil
+import tarfile
+
+
+def members(tar):
+    entries = {}
+    for member in tar:
+        path = PurePosixPath(member.name)
+        if path.is_absolute() or '..' in path.parts or path in entries or not (member.isdir() or member.isreg() or member.issym()):
+            raise ValueError("归档成员无效")
+        entries[path] = member
+    for path in entries:
+        if any(parent in entries and not entries[parent].isdir() for parent in path.parents):
+            raise ValueError("归档路径经过普通文件或符号链接")
+    return entries
+
+
+def software_root(path):
+    p = path.parts
+    if len(p) >= 5 and p[2] == "versions" and p[4] == "software" and re.fullmatch(r"[A-Za-z0-9_-]+", p[3]):
+        return PurePosixPath(*p[:5])
+
+
+def node_content(archive, root):
+    root.mkdir(mode=0o700)
+    directories, links = [], []
+    with tarfile.open(archive) as tar:
+        entries = members(tar)
+        for name, entry in entries.items():
+            path = root / name
+            if entry.isdir():
+                path.mkdir(mode=0o700, parents=True, exist_ok=True)
+                directories.append((path, (entry.mode & 0o055) | 0o700))
+            elif entry.isreg():
+                path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                with tar.extractfile(entry) as source, path.open('xb') as dest:
+                    shutil.copyfileobj(source, dest, 1024 * 1024)
+                if software_root(name):
+                    path.chmod((entry.mode & 0o555) | 0o400)
+            else:
+                tree = software_root(name)
+                if name.name == 'current' and re.fullmatch(r'versions/[A-Za-z0-9_-]+', entry.linkname):
+                    boundary = path.parent / "versions"
+                elif tree and name != tree and not PurePosixPath(entry.linkname).is_absolute():
+                    boundary = root / tree
+                else:
+                    raise ValueError("节点归档的链接位置无效")
+                links.append((path, entry.linkname, boundary))
+        # No archived link exists while writing regular content.
+        for path, target, boundary in links:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            os.symlink(target, path)
+        for path, target, boundary in links:
+            if not path.resolve().is_relative_to(boundary.resolve()) or not boundary.resolve().is_relative_to(root.resolve()):
+                raise ValueError("节点链接在安装树外")
+        for path, mode in reversed(directories):
+            path.chmod(mode)
+
+
+def package_content(archive, root):
+    root.mkdir(mode=0o700)
+    with tarfile.open(archive) as tar:
+        for name, entry in members(tar).items():
+            p = name.parts
+            if not p and entry.isdir():
+                continue
+            if not p or not re.fullmatch(r'[0-9a-f]{64}', p[0]):
+                raise ValueError('环境软件包目录无效')
+            dest = root / name
+            if len(p) == 1 and entry.isdir():
+                dest.mkdir(mode=0o700, exist_ok=True)
+                continue
+            if len(p) != 2 or not re.fullmatch(r'[0-9a-f]{128}\.tar\.gz', p[1]) or not entry.isreg() or not 0 < entry.size <= 1 << 30:
+                raise ValueError('软件包记录无效')
+            dest.parent.mkdir(mode=0o700, exist_ok=True)
+            digest = hashlib.sha512()
+            with tar.extractfile(entry) as source, dest.open('xb') as output:
+                while block := source.read(1024 * 1024):
+                    output.write(block)
+                    digest.update(block)
+            if digest.hexdigest() != p[1][:-7]:
+                raise ValueError('软件包 SHA-512 不一致')
+            dest.chmod(0o400)

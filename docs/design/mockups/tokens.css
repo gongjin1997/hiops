@@ -1,0 +1,95 @@
+/* 运维平台设计令牌。DESIGN.md 第 4 节的取值以本文件为准；实现时由 ui/src/design/tokens.ts 生成同名变量。 */
+:root {
+  /* 字体 */
+  --hi-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", Arial, sans-serif;
+  --hi-font-family-code: ui-monospace, SFMono-Regular, Menlo, Consolas, "Cascadia Mono", "Noto Sans Mono", "DejaVu Sans Mono", "Ubuntu Mono", "Liberation Mono", monospace;
+
+  /* 主色 */
+  --hi-color-primary: #1664d9;
+  --hi-color-primary-hover: #0f52ba;
+  --hi-color-primary-active: #0b419a;
+  --hi-color-primary-bg: #e8f3ff;
+  --hi-color-primary-border: #a3c8f7;
+
+  /* 文字 */
+  --hi-color-text: #1f2329;
+  --hi-color-text-secondary: #4e5969;
+  --hi-color-text-tertiary: #606b7a;
+  --hi-color-text-disabled: #b4b9c2;
+  --hi-color-text-inverse: #ffffff;
+
+  /* 背景与边线 */
+  --hi-color-bg-layout: #f5f6f8;
+  --hi-color-bg-container: #ffffff;
+  --hi-color-bg-spotlight: #2b3138;
+  --hi-color-fill-1: #f7f8fa;
+  --hi-color-fill-2: #f2f3f5;
+  --hi-color-border: #e5e6eb;
+  --hi-color-border-strong: #c9cdd4;
+  --hi-color-border-hover: #a9aeb8;
+  --hi-color-mask: rgb(15 23 42 / 45%);
+
+  /* 语义色：文字 / 图标 / 浅底 / 边框 */
+  --hi-color-success: #1a7f37;
+  --hi-color-success-icon: #2da44e;
+  --hi-color-success-bg: #e9f7ef;
+  --hi-color-success-border: #a6dbb9;
+  --hi-color-warning: #ad4e00;
+  --hi-color-warning-icon: #d97706;
+  --hi-color-warning-bg: #fff4e5;
+  --hi-color-warning-border: #ffd8a8;
+  --hi-color-error: #cf1322;
+  --hi-color-error-bg: #fdecec;
+  --hi-color-error-border: #f5b5b5;
+  --hi-color-info: #0f52ba;
+  --hi-color-info-bg: #e8f3ff;
+  --hi-color-info-border: #a3c8f7;
+  --hi-color-neutral-icon: #8f959e;
+
+  /* 间距：4px 网格，2 只用于微调 */
+  --hi-space-2: 2px;
+  --hi-space-4: 4px;
+  --hi-space-8: 8px;
+  --hi-space-12: 12px;
+  --hi-space-16: 16px;
+  --hi-space-20: 20px;
+  --hi-space-24: 24px;
+  --hi-space-32: 32px;
+  --hi-space-48: 48px;
+
+  /* 圆角 */
+  --hi-radius-sm: 4px;
+  --hi-radius: 6px;
+  --hi-radius-lg: 8px;
+
+  /* 阴影：只有浮起来的东西才有 */
+  --hi-shadow-raised: 0 1px 2px rgb(15 23 42 / 12%);
+  --hi-shadow-popup: 0 6px 16px rgb(15 23 42 / 10%), 0 1px 4px rgb(15 23 42 / 8%);
+  --hi-shadow-modal: 0 12px 32px rgb(15 23 42 / 18%);
+  --hi-shadow-focus: 0 0 0 2px rgb(22 100 217 / 20%);
+  --hi-shadow-focus-error: 0 0 0 2px rgb(207 19 34 / 16%);
+
+  /* 尺寸 */
+  --hi-size-header: 48px;
+  --hi-size-sidebar: 220px;
+  --hi-size-sidebar-collapsed: 56px;
+  --hi-size-control: 32px;
+  --hi-size-control-sm: 24px;
+  --hi-size-control-lg: 40px;
+  --hi-size-row: 44px;
+  --hi-size-row-compact: 36px;
+
+  /* 层级 */
+  --hi-z-sticky: 10;
+  --hi-z-sidebar: 90;
+  --hi-z-header: 100;
+  --hi-z-overlay: 1000;
+  --hi-z-popup: 1050;
+  --hi-z-message: 1100;
+  --hi-z-tooltip: 1200;
+
+  /* 动效 */
+  --hi-motion-fast: 100ms;
+  --hi-motion-base: 200ms;
+  --hi-motion-ease: cubic-bezier(0.2, 0, 0, 1);
+}

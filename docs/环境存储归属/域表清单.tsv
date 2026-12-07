@@ -1,0 +1,161 @@
+物理关系	迁移版本	域	每环境迁移	范围列	运行时解析归属
+account_credentials	32	本地账号生命周期与审计	否		安装根
+account_events	32	本地账号生命周期与审计	否		安装根
+ap_agent_t	30	LiveOps 节点与主节点目录	是	app_id	当前环境
+ap_business_plugin_t	41	节点路由、主机分组及业务目录	是	app_id	当前环境
+ap_business_t	41	节点路由、主机分组及业务目录	是	app_id	当前环境
+ap_host_group_t	41	节点路由、主机分组及业务目录	是	app_id	当前环境
+ap_hostgroup_agent_t	41	节点路由、主机分组及业务目录	是	app_id	当前环境
+ap_master_t	30	LiveOps 节点与主节点目录	是	app_id	当前环境
+ap_operate_log_t	41	节点路由、主机分组及业务目录	是	app_id	当前环境
+ap_plugin_t	41	节点路由、主机分组及业务目录	是	app_id	当前环境
+ap_router_t	41	节点路由、主机分组及业务目录	是	app_id	当前环境
+api_minute_stats	8	接口观测与告警	否	project_id	安装根
+app_deploy_grants	12	应用发布授权	否	project_id	安装根
+application_architecture_t	45	产品与应用层级	是	appid	当前环境
+artifacts	2	资源目录与软件库	否	project_id	安装根
+audit_events	1	项目与身份	否	project_id	安装根
+bootstrap_keys	1	项目与身份	否		安装根
+change_batches	5	生产变更	否		安装根
+change_command_keys	5	生产变更	否		安装根
+change_decisions	5	生产变更	否		安装根
+change_plans	5	生产变更	否	project_id	安装根
+config_cfg	14	LiveOps 配置与环境的历史协议	是	appid	当前环境
+config_cfg_history	14	LiveOps 配置与环境的历史协议	是	appid	当前环境
+config_env	14	LiveOps 配置与环境的历史协议	是	appid	当前环境
+config_env_history	14	LiveOps 配置与环境的历史协议	是	appid	当前环境
+config_metadata	46	配置元数据来源与字段	是		当前环境
+config_model	50	配置模型及历史版本	是	app_id	当前环境
+config_model_deploy	59	配置模型部署及执行历史	是	app_id	当前环境
+config_model_detail	50	配置模型及历史版本	是		当前环境
+config_model_history	50	配置模型及历史版本	是	app_id	当前环境
+config_origins	4	应用环境与参数	否	project_id	安装根
+config_sets	2	资源目录与软件库	否	environment,project_id	安装根
+config_versions	2	资源目录与软件库	否	environment,project_id	安装根
+deploy_cert_parameter	49	证书参数及有效期	是		当前环境
+external_identities	9	企业身份	否		安装根
+flow_events	7	工作流	否	project_id	安装根
+flow_runs	7	工作流	否	project_id	安装根
+flow_steps	7	工作流	否	project_id	安装根
+flow_templates	7	工作流	否	project_id	安装根
+flow_versions	7	工作流	否	project_id	安装根
+gateway_calls	13	接口规则与调用记录	否	project_id	安装根
+gateway_counts	13	接口规则与调用记录	否	project_id	安装根
+gateway_defaults	13	接口规则与调用记录	否	project_id	安装根
+gateway_rules	13	接口规则与调用记录	否	project_id	安装根
+incident_history	8	接口观测与告警	否		安装根
+inventory_assets	6	资产拓扑与分配	否	environment,project_id	安装根
+inventory_commands	6	资产拓扑与分配	否	project_id	安装根
+inventory_groups	6	资产拓扑与分配	否	project_id	安装根
+inventory_history	6	资产拓扑与分配	否	project_id	安装根
+inventory_models	6	资产拓扑与分配	否	project_id	安装根
+inventory_requests	6	资产拓扑与分配	否	project_id	安装根
+legacy_cmdb_documents	17	LiveOps CMDB 建模	是		当前环境
+legacy_cmdb_push	19	LiveOps 主数据异步投递	是	app_id	当前环境
+legacy_config_center_docs	18	LiveOps 配置中心与元数据	是		当前环境
+legacy_deploy_config	28	LiveOps 交付准备与服务执行记录	是		当前环境
+legacy_deploy_parameter_version	28	LiveOps 交付准备与服务执行记录	是	appid	当前环境
+legacy_deploy_progress	16	LiveOps 交付工程与进度	是		当前环境
+legacy_deploy_project	16	LiveOps 交付工程与进度	是		当前环境
+legacy_deploy_schedule	16	LiveOps 交付工程与进度	是	project_id	当前环境
+legacy_deploy_service_history	16	LiveOps 交付工程与进度	是	project_id	当前环境
+legacy_deploy_service_list	20	LiveOps 交付服务目录	是	app_id	当前环境
+legacy_deploy_service_log	16	LiveOps 交付工程与进度	是	app_id,project_id	当前环境
+legacy_deploy_service_specification	28	LiveOps 交付准备与服务执行记录	是	app_id	当前环境
+legacy_limit_config	15	LiveOps 运行时规则与调用记录	是		当前环境
+legacy_portal_identity_key	26	LiveOps IAM 登录与应用标识	否		安装根
+legacy_portal_project_apps	26	LiveOps IAM 登录与应用标识	否	project_id	安装根
+legacy_request_data	15	LiveOps 运行时规则与调用记录	是		当前环境
+legacy_request_monitor	15	LiveOps 运行时规则与调用记录	是		当前环境
+legacy_runtime_rate	51	运行时路由限流窗口	是	app_id	当前环境
+legacy_runtime_request_info	73	运行时原路由调用与限流日志	是	app_id	当前环境
+legacy_runtime_router	15	LiveOps 运行时规则与调用记录	是		当前环境
+liveops_access_members	53	环境业务权限集、接口规则与成员绑定	否		安装根
+liveops_access_permissions	53	环境业务权限集、接口规则与成员绑定	否		安装根
+liveops_access_role_permissions	53	环境业务权限集、接口规则与成员绑定	否		安装根
+liveops_access_roles	53	环境业务权限集、接口规则与成员绑定	否		安装根
+liveops_access_rules	53	环境业务权限集、接口规则与成员绑定	否		安装根
+liveops_account_directory	48	本地账号旧协议目录编号	否		安装根
+liveops_agent_cmdb_report	80	节点新增后 CMDB 上报回执	是	app_id,environment_id	当前环境
+liveops_appmodel_csb_stack_receipt	83	模板资源栈部署回执	是	app_id	当前环境
+liveops_appmodel_runtime_work	76	应用部署运行作业输入	是	app_id	当前环境
+liveops_basic_jobs	65	基础运维的文件快照及逐节点作业回执	是		当前环境
+liveops_basic_targets	65	基础运维的文件快照及逐节点作业回执	是	environment	当前环境
+liveops_config_client	47	应用配置版本与读取凭证	是		当前环境
+liveops_config_credit	47	应用配置版本与读取凭证	是	appid	当前环境
+liveops_config_file	47	应用配置版本与读取凭证	是	appid	当前环境
+liveops_config_revision	47	应用配置版本与读取凭证	是		当前环境
+liveops_deployment_doc	29	LiveOps 门户作业与统计数据	是		当前环境
+liveops_effective_permissions	53	环境业务权限集、接口规则与成员绑定	否		安装根
+liveops_elb_resource_owner	84	分步负载均衡资源编号归属	否		安装根
+liveops_engineering_items	60	工程服务执行队列和人工暂停点	是		当前环境
+liveops_engineering_runs	60	工程服务执行队列和人工暂停点	是		当前环境
+liveops_engineering_schedules	60	工程服务执行队列和人工暂停点	是		当前环境
+liveops_engineering_snapshot_key	74	工程模板校验受理时保存环境参数	是		当前环境
+liveops_engineering_template_work	67	工程第八阶段模板导入与校验队列	是		当前环境
+liveops_environment_bindings	53	环境业务权限集、接口规则与成员绑定	否		安装根
+liveops_environment_registry	72	环境镜像仓库及加密凭据	否	environment_id	安装根
+liveops_environment_storage	35	业务环境存储登记	否	environment_id	安装根
+liveops_maintenance_windows	70	原操作日志和工程参数归档清理水位	否	environment_id	安装根
+liveops_manual_part	62	软件制品上传分片与完成回执	是		当前环境
+liveops_manual_upload	62	软件制品上传分片与完成回执	是		当前环境
+liveops_master_configs	57	环境执行主节点连接登记	是		当前环境
+liveops_menu_i18n	27	LiveOps 门户角色与栏目	否		安装根
+liveops_menu_item	27	LiveOps 门户角色与栏目	否		安装根
+liveops_operation_risk_grants	63	环境高风险操作审批及一次性凭据	否		安装根
+liveops_operation_risk_orders	63	环境高风险操作审批及一次性凭据	否	project_id	安装根
+liveops_operation_risk_policies	63	环境高风险操作审批及一次性凭据	否	project_id	安装根
+liveops_package_items	54	工程版本和制品明细	是		当前环境
+liveops_package_versions	54	工程版本和制品明细	是		当前环境
+liveops_package_work	55	制品检查与传送回执队列	是		当前环境
+liveops_path_rule	42	制品路径规则及分组	是		当前环境
+liveops_path_ruleset	42	制品路径规则及分组	是		当前环境
+liveops_platform_installs	58	Go 平台发行与就绪记录	否		安装根
+liveops_platform_upgrade_events	64	平台发行候选、升级审批及安装回执	否		安装根
+liveops_platform_upgrades	64	平台发行候选、升级审批及安装回执	否		安装根
+liveops_service_parameter_import	56	交付工程服务参数文件导入	是		当前环境
+liveops_service_parameter_import_work	81	工程第六阶段服务参数导入租约	是	environment	当前环境
+liveops_transfer_batch	52	环境文件收发与分片回执	是	appid	当前环境
+liveops_transfer_chunk	52	环境文件收发与分片回执	是	appid	当前环境
+liveops_transfer_file	52	环境文件收发与分片回执	是	appid	当前环境
+memberships	1	项目与身份	否	project_id	安装根
+nodes	2	资源目录与软件库	否	environment,project_id	安装根
+oidc_pending	9	企业身份	否		安装根
+ops_file_t	21	LiveOps 软件版本及文件引用	是	appid	当前环境
+ops_incidents	8	接口观测与告警	否	project_id	安装根
+ops_job_log_t	44	基础作业步骤、主机及执行日志	是		当前环境
+ops_job_t	29	LiveOps 门户作业与统计数据	是	appid	当前环境
+ops_obsconfig_t	43	制品仓库与分类	是		当前环境
+ops_project_category_t	43	制品仓库与分类	是		当前环境
+ops_script_t	29	LiveOps 门户作业与统计数据	是	appid	当前环境
+ops_soft_version_manager_t	21	LiveOps 软件版本及文件引用	是	appid,project_id	当前环境
+ops_softversion_package_relations_t	21	LiveOps 软件版本及文件引用	是		当前环境
+ops_softversion_release_operarecord_t	23	LiveOps 软件发布操作记录	是	appid	当前环境
+ops_task_host_t	44	基础作业步骤、主机及执行日志	是		当前环境
+ops_task_log_t	44	基础作业步骤、主机及执行日志	是		当前环境
+ops_task_t	44	基础作业步骤、主机及执行日志	是		当前环境
+parameter_history	4	应用环境与参数	否	environment,project_id	安装根
+parameter_sets	4	应用环境与参数	否	environment,project_id	安装根
+project_apps	4	应用环境与参数	否	project_id	安装根
+project_environments	4	应用环境与参数	否	project_id	安装根
+project_schedules	11	计划调度	否	project_id	安装根
+projects	1	项目与身份	否		安装根
+relay_node_agent_boot_observations	69	节点程序候选、安装请求和启动回执	否	project_id	安装根
+relay_node_agent_candidates	69	节点程序候选、安装请求和启动回执	否	project_id	安装根
+relay_node_agent_installs	69	节点程序候选、安装请求和启动回执	否	project_id	安装根
+relay_node_lifecycle	61	登记节点的托管服务动作与回执	否	environment,project_id	安装根
+relay_node_peer_permits	68	登记节点间的连通性测试和回执	否	project_id	安装根
+relay_node_peer_probes	68	登记节点间的连通性测试和回执	否	project_id	安装根
+relay_node_role_active	71	主节点和路由节点角色候选、拓扑关联与回执	否	app_id,project_id	安装根
+relay_node_role_events	71	主节点和路由节点角色候选、拓扑关联与回执	否	project_id	安装根
+relay_release_events	3	发布任务与回执	否		安装根
+relay_release_installations	3	发布任务与回执	否	environment	安装根
+relay_release_receipts	3	发布任务与回执	否		安装根
+relay_release_tasks	3	发布任务与回执	否		安装根
+relay_releases	3	发布任务与回执	否	environment,project_id	安装根
+relay_schema_versions	0	applySchema	否		安装根
+schedule_occurrences	11	计划调度	否	project_id	安装根
+sessions	1	项目与身份	否	environment_id	安装根
+sys_data_dictionary_t	39	系统业务字典	是		当前环境
+sys_operationlog_t	40	系统操作日志	否		安装根
+users	1	项目与身份	否		安装根

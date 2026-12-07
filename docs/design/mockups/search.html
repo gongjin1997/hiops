@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>运维总览 · 运维平台</title><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="kit.css">
+<style>
+  .palette { position: fixed; z-index: calc(var(--hi-z-overlay) + 1); top: 96px; left: 50%; transform: translateX(-50%); width: 640px; border-radius: var(--hi-radius-lg); background: var(--hi-color-bg-container); box-shadow: var(--hi-shadow-modal); overflow: hidden; }
+  .palette .q { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 16px; border-bottom: 1px solid var(--hi-color-border); font-size: 16px; }
+  .palette .q svg.i { width: 20px; height: 20px; color: var(--hi-color-text-tertiary); }
+  .palette .q input { flex: 1; min-width: 0; border: 0; outline: 0; font-size: 16px; }
+  .palette .body { max-height: 420px; overflow: auto; padding: 4px 8px 8px; }
+  .palette .grp { padding: 12px 8px 4px; font-size: 12px; line-height: 20px; color: var(--hi-color-text-tertiary); }
+  .hit { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 8px; border-radius: var(--hi-radius); cursor: pointer; }
+  .hit + .hit { margin-top: 2px; }
+  .hit.is-on { background: var(--hi-color-fill-2); }
+  .hit > svg.i { color: var(--hi-color-text-secondary); }
+  .hit .path { flex: 1; min-width: 0; }
+  .hit .path .crumbs { color: var(--hi-color-text-tertiary); }
+  .hit mark { background: none; color: var(--hi-color-primary); font-weight: 600; }
+  .hit .alias { font-size: 12px; line-height: 20px; color: var(--hi-color-text-tertiary); }
+  .hit .go { visibility: hidden; color: var(--hi-color-text-tertiary); }
+  .hit.is-on .go { visibility: visible; }
+  .palette .foot { display: flex; align-items: center; gap: 16px; height: 40px; padding: 0 16px; border-top: 1px solid var(--hi-color-border); background: var(--hi-color-fill-1); font-size: 12px; line-height: 20px; color: var(--hi-color-text-tertiary); }
+  .palette .foot span { display: inline-flex; align-items: center; gap: 4px; }
+</style></head>
+<body data-nav="home" data-crumb="运维总览" data-env="staging" data-env-name="华东预发布">
+  <div class="stats">
+    <a class="card stat" href="#"><div class="k">进行中的工程</div><div class="v num">2</div><div class="s">都在部署与调测阶段</div></a>
+    <a class="card stat" href="#"><div class="k">待我处理</div><div class="v num">1</div><div class="s">1 个工程等待确认</div></a>
+    <a class="card stat" href="#"><div class="k">近 7 天失败任务</div><div class="v num">0</div><div class="s">与上周持平</div></a>
+    <a class="card stat" href="#"><div class="k">在线节点</div><div class="v num">16<small>/ 16</small></div><div class="s">全部在线</div></a>
+  </div>
+  <div class="row fill"><section class="card fill" style="flex:1.7"><div class="card-head"><h2 class="card-title">最近的工程</h2></div></section><section class="card fill" style="flex:1"><div class="card-head"><h2 class="card-title">常用入口</h2></div></section></div>
+
+  <div class="mask"></div>
+  <div class="palette popup" role="dialog" aria-label="搜索">
+    <div class="q"><i data-i="search"></i><input value="主机软件" aria-label="搜索页面"><kbd class="kbd">Esc</kbd></div>
+    <div class="body" role="listbox">
+      <div class="grp">页面</div>
+      <div class="hit is-on" role="option" aria-selected="true"><i data-i="rocket"></i><div class="path"><span class="crumbs">发布管理 › </span>发布记录<div class="alias">原名：系统管理 › <mark>主机软件</mark>（安装软件）</div></div><i data-i="enter" class="go"></i></div>
+      <div class="hit" role="option"><i data-i="server"></i><div class="path"><span class="crumbs">资产管理 › </span>主机资产 · 软件与服务<div class="alias">原名：系统管理 › <mark>主机软件</mark>（已安装服务）</div></div><i data-i="enter" class="go"></i></div>
+      <div class="hit" role="option"><i data-i="server"></i><div class="path"><span class="crumbs">资产管理 › </span>主机资产 · 接入主机<div class="alias">原名：系统管理 › <mark>主机软件</mark>（接入已有主机）</div></div><i data-i="enter" class="go"></i></div>
+      <div class="hit" role="option"><i data-i="rocket"></i><div class="path"><span class="crumbs">发布管理 › </span>变更管理<div class="alias">受保护部署目标上的软件安装</div></div><i data-i="enter" class="go"></i></div>
+      <div class="grp">最近访问</div>
+      <div class="hit" role="option"><i data-i="history"></i><div class="path"><span class="crumbs">交付工程 › </span>核心交易平台 3.2.0 部署</div><span class="hint">10 分钟前</span></div>
+      <div class="hit" role="option"><i data-i="history"></i><div class="path"><span class="crumbs">部署模板 › </span>order-service 部署</div><span class="hint">昨天</span></div>
+    </div>
+    <div class="foot"><span><kbd class="kbd">↑</kbd><kbd class="kbd">↓</kbd> 选择</span><span><kbd class="kbd">Enter</kbd> 打开</span><span><kbd class="kbd">Esc</kbd> 关闭</span><span style="margin-left:auto">也可以输入旧菜单名</span></div>
+  </div>
+<script src="kit.js"></script>
+</body></html>

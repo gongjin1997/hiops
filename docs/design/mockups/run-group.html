@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>order-suite · 部署堆栈 · 运维平台</title><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="kit.css">
+<style>
+  .canvas { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden; background: var(--hi-color-fill-1); }
+  .canvas svg.edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .gnode { position: absolute; width: 168px; height: 40px; display: flex; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid var(--hi-color-border-strong); border-radius: var(--hi-radius); background: var(--hi-color-bg-container); font-size: 13px; line-height: 20px; white-space: nowrap; }
+  .gnode .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .gnode svg.i { width: 14px; height: 14px; color: var(--hi-color-text-tertiary); }
+  .gnode .st { flex: none; width: 14px; height: 14px; display: grid; place-items: center; }
+  .gnode.ok .st svg.i { color: var(--hi-color-success-icon); }
+  .gnode.fail { border-color: var(--hi-color-error); }
+  .gnode.fail .st svg.i { color: var(--hi-color-error); }
+  .gnode.run { border-color: var(--hi-color-primary); }
+  .gnode.wait { color: var(--hi-color-text-tertiary); }
+  .gnode.sel { box-shadow: 0 0 0 2px var(--hi-color-primary); border-color: var(--hi-color-primary); }
+  .gnode.start { justify-content: center; background: var(--hi-color-primary-bg); border-color: var(--hi-color-primary-border); color: var(--hi-color-primary); font-weight: 600; }
+  .ring { width: 12px; height: 12px; border: 2px solid var(--hi-color-primary); border-right-color: transparent; border-radius: 50%; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--hi-color-neutral-icon); }
+  .colhead { position: absolute; width: 168px; text-align: center; font-size: 12px; line-height: 18px; color: var(--hi-color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .colhead b { display: block; color: var(--hi-color-text); font-weight: 600; font-size: 13px; line-height: 20px; }
+  .gtools { position: absolute; right: 12px; top: 12px; display: flex; gap: 4px; padding: 2px; border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius); background: var(--hi-color-bg-container); }
+  .legend2 { position: absolute; left: 16px; bottom: 12px; display: flex; gap: 16px; font-size: 12px; line-height: 20px; color: var(--hi-color-text-secondary); }
+  .legend2 .ln { display: inline-block; width: 24px; height: 0; border-top: 1px solid var(--hi-color-border-strong); vertical-align: middle; margin-right: 6px; }
+  .legend2 .ln.dash { border-top: 1px dashed var(--hi-color-primary); }
+  .dhead { display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 0 16px; border-bottom: 1px solid var(--hi-color-border); flex: none; }
+  .dhead .t { font-size: 16px; line-height: 24px; font-weight: 600; }
+</style></head>
+<body data-nav="apps/stacks" data-crumb="应用部署 / 部署堆栈 / order-suite · job-20261206-101522" data-env="staging" data-env-name="华东预发布">
+  <section class="card fill" style="overflow:hidden">
+    <div class="step-head line">
+      <h2 class="title">order-suite</h2><span class="tag">运行组 · r1.2.0</span><span class="status processing">执行中</span><span class="hint">10:15:22 开始</span>
+      <div class="extra">
+        <span class="hint">更新于 10:18:44</span>
+        <span class="switch"><span class="track"></span>只看失败</span>
+        <div class="segmented"><span class="seg is-on">编排图</span><span class="seg">列表</span></div>
+        <button class="btn danger-outline"><i data-i="stop"></i>终止</button>
+      </div>
+    </div>
+    <div class="split fill">
+      <div class="pane fill" style="position:relative">
+        <div class="canvas" id="canvas" role="img" aria-label="运行组 order-suite：3 个成员并行。订单服务的“启动”已触发，支付网关和清算核心都已收到；清算核心的“启动服务”失败，支付网关正在启动服务">
+          <svg class="edges" id="edges"></svg>
+          <div class="gtools"><button class="btn icon sm" aria-label="缩小"><i data-i="minus"></i></button><button class="btn icon sm" aria-label="放大"><i data-i="plus"></i></button><button class="btn icon sm" aria-label="适应窗口"><i data-i="expand"></i></button></div>
+          <div class="legend2"><span><span class="ln"></span>依次执行</span><span><span class="ln dash"></span>同步：启动 → 等待启动</span></div>
+        </div>
+      </div>
+      <div class="pane" style="width:480px;flex:none">
+        <div class="dhead"><span class="t">启动服务</span><span class="status error">失败</span><span class="hint">清算核心 · 脚本执行</span><button class="btn icon" style="margin-left:auto" aria-label="关闭"><i data-i="close"></i></button></div>
+        <div class="tabs" style="padding:0 16px"><a class="tab is-on">日志</a><a class="tab">执行内容</a><a class="tab">主机<span class="n">2</span></a></div>
+        <div class="code flush wrap fill" role="log" aria-label="清算核心 启动服务 在 hd-pre-app-05 上的日志">
+          <div class="ln"><span class="n">1</span><span class="c dim">10:16:02 [hd-pre-app-05] 开始执行 start-service.sh</span></div>
+          <div class="ln"><span class="n">2</span><span class="c">+ systemctl restart settlement-core</span></div>
+          <div class="ln"><span class="n">3</span><span class="c">+ curl -fsS http://127.0.0.1:8090/actuator/health</span></div>
+          <div class="ln"><span class="n">4</span><span class="c warn">curl: (7) Failed to connect to 127.0.0.1 port 8090</span></div>
+          <div class="ln"><span class="n">5</span><span class="c">Caused by: liquibase lock wait timeout on table ledger</span></div>
+          <div class="ln"><span class="n">6</span><span class="c err">10:18:31 步骤失败：健康检查超时，退出码 124</span></div>
+        </div>
+        <div class="card-foot" style="min-height:48px;padding:0 16px"><span class="hint"><span class="mono">hd-pre-app-05</span> · 退出码 124 · 不等清算核心的成员继续执行</span><button class="btn sm" style="margin-left:auto">重试此主机</button></div>
+      </div>
+    </div>
+  </section>
+<script>
+(() => {
+  const W = 168, X = [40, 256, 472], HEAD = 96, Y0 = 152, DY = 56;
+  const cols = [
+    { head: ["订单服务", "order-service · 1.4.0"], steps: [["upload", "分发制品包", "ok"], ["database", "初始化订单库表", "ok"], ["terminal", "启动服务", "ok"], ["play", "启动", "ok", "trigger"], ["link", "健康检查", "run"]] },
+    { head: ["支付网关", "payment-gateway · 1.2.1"], steps: [["upload", "分发制品包", "ok"], ["clock", "等待订单服务启动", "ok", "wait"], ["terminal", "启动服务", "run"], ["link", "健康检查", "wait"]] },
+    { head: ["清算核心", "settlement-core · 2.0.0"], steps: [["upload", "分发制品包", "ok"], ["terminal", "停止旧服务", "ok"], ["clock", "等待订单服务启动", "ok", "wait"], ["terminal", "启动服务", "fail", "", "sel"], ["link", "健康检查", "wait"]] },
+  ];
+  const c = document.getElementById("canvas");
+  const html = [];
+  const start = { x: X[1], y: 24 };
+  html.push(`<div class="gnode start" style="left:${start.x}px;top:${start.y}px">开始</div>`);
+  const pos = [];
+  cols.forEach((col, ci) => {
+    html.push(`<div class="colhead" style="left:${X[ci]}px;top:${HEAD}px"><b>${col.head[0]}</b>${col.head[1]}</div>`);
+    pos[ci] = [];
+    col.steps.forEach(([ic, name, st, role, sel], si) => {
+      const x = X[ci], y = Y0 + si * DY;
+      pos[ci][si] = { x, y, role };
+      const stIcon = st === "ok" ? '<i data-i="check"></i>' : st === "fail" ? '<i data-i="x-circle"></i>' : st === "run" ? '<span class="ring"></span>' : '<span class="dot"></span>';
+      html.push(`<div class="gnode ${st} ${sel || ""}" style="left:${x}px;top:${y}px"><i data-i="${ic}"></i><span class="nm">${name}</span><span class="st">${stIcon}</span></div>`);
+    });
+  });
+  c.insertAdjacentHTML("beforeend", html.join(""));
+  const svg = document.getElementById("edges");
+  const line = (d, dash, color) => `<path d="${d}" fill="none" stroke="${color || "var(--hi-color-border-strong)"}" stroke-width="1" ${dash ? 'stroke-dasharray="4 3"' : ""} marker-end="url(#${dash ? "arrowP" : "arrow"})"/>`;
+  const plain = d => `<path d="${d}" fill="none" stroke="var(--hi-color-border-strong)" stroke-width="1"/>`;
+  const parts = [`<defs><marker id="arrow" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L6 3L0 6z" fill="var(--hi-color-border-strong)"/></marker><marker id="arrowP" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L6 3L0 6z" fill="var(--hi-color-primary)"/></marker></defs>`];
+  const mid = W / 2;
+  // 开始 → 每个成员的列头：成员并行开始
+  cols.forEach((_, ci) => {
+    const a = { x: start.x + mid, y: start.y + 40 }, b = { x: X[ci] + mid, y: HEAD - 4 };
+    parts.push(line(`M${a.x} ${a.y} C ${a.x} ${a.y + 18}, ${b.x} ${b.y - 18}, ${b.x} ${b.y}`));
+  });
+  // 列头 → 第一步，列内依次执行
+  pos.forEach(col => {
+    parts.push(plain(`M${col[0].x + mid} ${HEAD + 40} L${col[0].x + mid} ${Y0}`));
+    col.forEach((p, si) => { if (si) parts.push(line(`M${p.x + mid} ${col[si - 1].y + 40} L${p.x + mid} ${p.y - 1}`)); });
+  });
+  // 同步线：订单服务“启动” → 其他两列的“等待订单服务启动”，折线只走列间和行间的空隙
+  const trig = pos[0].find(p => p.role === "trigger");
+  [1, 2].forEach(ci => {
+    const w = pos[ci].find(p => p.role === "wait");
+    const sx = trig.x + W, sy = trig.y + 20, ty = w.y + 20, gap1 = X[1] - 24, gap2 = X[2] - 24, row = Y0 + 2 * DY - 8;
+    const d = ci === 1
+      ? `M${sx} ${sy} L${gap1} ${sy} L${gap1} ${ty} L${X[1] - 1} ${ty}`
+      : `M${sx} ${sy} L${gap1} ${sy} L${gap1} ${row} L${gap2} ${row} L${gap2} ${ty} L${X[2] - 1} ${ty}`;
+    parts.push(line(d, true, "var(--hi-color-primary)"));
+  });
+  svg.innerHTML = parts.join("");
+})();
+</script>
+<script src="kit.js"></script>
+</body></html>

@@ -1,0 +1,623 @@
+#!/usr/bin/env python3
+"""Verify the original role HTTP routes against the Linux binaries in a bundle."""
+import argparse
+import contextlib
+import datetime
+import hashlib
+import http.cookiejar
+import json
+import os
+import pathlib
+import re
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+
+
+API = "/liveops/api/v1"
+ENV = API + "/environments/main"
+FOUNDATION = "/liveops/foundation/api/"
+BROWSER = "/liveops/agent-platform/api/"
+VERSION = "role-evidence-v1"
+
+
+def check(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def wait_for(label, observe, timeout=25):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if value := observe():
+            return value
+        time.sleep(0.15)
+    raise RuntimeError(f"Timed out waiting for {label}")
+
+
+def file_digest(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def write_json(path, value):
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as stream:
+        temporary = pathlib.Path(stream.name)
+        try:
+            json.dump(value, stream, ensure_ascii=False, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, file, code, message, headers, new_url):
+        return None
+
+
+class Sandbox:
+    def __init__(self, work, bundle, stack):
+        self.work = work
+        self.bundle = bundle
+        self.stack = stack
+        self.db_name = "liveops-role-check-" + secrets.token_hex(6)
+        self.env = {key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL") if key in os.environ}
+        self.env["TMPDIR"] = str(work)
+        self.admin_password = secrets.token_hex(24)
+        self.pg_password = secrets.token_hex(24)
+        self.passwords = [self.admin_password, self.pg_password]
+        self.client = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), NoRedirect(),
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+        )
+
+    def docker(self, *args, timeout=30, check_return=True, quiet=False):
+        command = ["docker", "--host", "unix:///var/run/docker.sock", *args]
+        return subprocess.run(
+            command, env=dict(self.env, POSTGRES_PASSWORD=self.pg_password),
+            text=True, stdout=subprocess.DEVNULL if quiet else subprocess.PIPE,
+            stderr=subprocess.DEVNULL if quiet else subprocess.PIPE,
+            timeout=timeout, check=check_return,
+        )
+
+    def start(self, mode="api"):
+        check(mode in {"api","serve"}, "Unsupported fixture launch mode")
+        self.stack.callback(self.docker, "rm", "-f", self.db_name, check_return=False, quiet=True)
+        self.docker("run", "--rm", "--detach", "--pull=never", "--name", self.db_name,
+                    "-p", "127.0.0.1::5432", "-e", "POSTGRES_PASSWORD",
+                    "-e", "POSTGRES_USER=liveops", "-e", "POSTGRES_DB=liveops", "postgres:16")
+        wait_for("private PostgreSQL 16", lambda: self.docker(
+            "exec", self.db_name, "pg_isready", "-h", "127.0.0.1", "-U", "liveops", "-d", "liveops",
+            check_return=False, quiet=True,
+        ).returncode == 0, timeout=35)
+        pg_addr = self.docker("port", self.db_name, "5432/tcp").stdout.strip()
+        check(re.fullmatch(r"127\.0\.0\.1:[0-9]+", pg_addr), "PostgreSQL must publish only on loopback")
+        listen = f"127.0.0.1:{self.port('127.0.0.1')}"
+        self.origin = "http://" + listen
+        self.api_process = self.launch("platform", [self.bundle / "bin/liveops", mode], {
+            "DATABASE_URL": f"postgres://liveops:{self.pg_password}@{pg_addr}/liveops?sslmode=disable",
+            "LIVEOPS_ADMIN_PASSWORD": self.admin_password,
+            "LIVEOPS_LISTEN": listen,
+        })
+
+        def ready():
+            try:
+                with self.client.open(self.origin + "/readyz", timeout=1) as response:
+                    return response.status == 200
+            except (urllib.error.URLError, TimeoutError):
+                return False
+
+        wait_for("LiveOps readiness", ready, timeout=32)
+        user = self.request(API + "/login", {"username": "admin", "password": self.admin_password})
+        self.actor = user["id"]
+
+    @staticmethod
+    def port(address, max_port=65535):
+        for _ in range(40):
+            with socket.socket() as listener:
+                port = 0 if max_port == 65535 else 1024 + secrets.randbelow(max_port - 1023)
+                try:
+                    listener.bind((address, port))
+                except OSError:
+                    continue
+                return listener.getsockname()[1]
+        raise RuntimeError("No available loopback fixture port")
+
+    def launch(self, name, args, extra_env, stdin=None):
+        with (self.work / (name + ".log")).open("wb") as output:
+            proc = subprocess.Popen(args, cwd=self.work, env=dict(self.env, **extra_env),
+                                    stdin=stdin or subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+                                    start_new_session=True)
+        self.stack.callback(self.stop_process, proc)
+        return proc
+
+    @staticmethod
+    def stop_process(proc):
+        if proc.poll() is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.terminate()
+            try:
+                proc.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait(timeout=4)
+        # A fixture child can outlive a browser or supervisor that has failed.
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGTERM)
+
+    def request(self, path, body=None, expected_status=200, headers=None):
+        req = urllib.request.Request(
+            self.origin + path, None if body is None else json.dumps(body).encode(),
+            {"Content-Type": "application/json", "X-LiveOps-Environment": "main", **(headers or {})},
+        )
+        try:
+            response = self.client.open(req, timeout=25)
+        except urllib.error.HTTPError as exc:
+            response = exc
+        with response:
+            payload = json.load(response)
+            check(response.status == expected_status,
+                  f"{path}: HTTP {response.status}, expected {expected_status}: {payload.get('message', '')}")
+            return payload
+
+    def original(self, prefix, path, body, code="200", headers=None):
+        result = self.request(prefix + path, body, headers=headers)
+        check(result.get("code") == code,
+              f"{prefix + path}: code {result.get('code')}, expected {code}: {result.get('message', '')}")
+        return result
+
+    def sql(self, query):
+        return self.docker("exec", self.db_name, "psql", "-X", "-U", "liveops", "-d", "liveops",
+                           "-v", "ON_ERROR_STOP=1", "-Atqc", query).stdout.strip()
+
+    def register(self, name, address):
+        created = self.request(ENV + "/nodes", {"name": name, "address": address, "environment": "staging"}, 201)
+        node = next((item for item in self.request(ENV + "/nodes")["items"] if item["id"] == created["id"]), None)
+        check(node and node["name"] == name and node["address"] == address and node["projectId"] == "main",
+              "Registered node identity did not round-trip")
+        check(re.fullmatch(r"[0-9a-f]{32}", created["id"]), "Unexpected node ID")
+        self.passwords.append(created["token"])
+        return created
+
+    def reveal_error(self, exc):
+        message = str(exc)
+        if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
+            message += ": " + exc.stderr.strip()
+        for secret in self.passwords:
+            message = message.replace(secret, "[fixture credential]")
+        return message
+
+
+@dataclass
+class Role:
+    key: str
+    kind: str
+    binding: dict
+    directory: dict
+    ports: list
+    parent: object = None
+    supervisor: object = None
+    active: pathlib.Path = None
+    config_path: pathlib.Path = None
+    config: dict = field(default_factory=dict)
+    inode: int = None
+    digest: str = ""
+    stopped_child: tuple = None
+
+    @property
+    def id(self):
+        return int(self.directory[self.kind + "Id"])
+
+    @property
+    def name(self):
+        return self.directory["hostName"]
+
+    @property
+    def address(self):
+        return self.binding["address"]
+
+    def evidence(self):
+        return {"role": self.kind, "directoryId": self.id, "name": self.name,
+                "address": self.address, "nodeId": self.binding["id"], "ports": self.ports}
+
+
+def live_identity(pid):
+    try:
+        fields = pathlib.Path(f"/proc/{pid}/stat").read_text().rpartition(") ")[2].split()
+    except FileNotFoundError:
+        return None
+    return None if fields[0] in ("Z", "X") else (pid, fields[19])
+
+
+def child_identity(role):
+    check(role.supervisor.poll() is None, f"{role.key} supervisor stopped prematurely")
+    children = set()
+    for task in pathlib.Path(f"/proc/{role.supervisor.pid}/task").iterdir():
+        try:
+            children.update(map(int, (task / "children").read_text().split()))
+        except FileNotFoundError:
+            continue
+    current = []
+    for child in children:
+        try:
+            if os.path.samefile(f"/proc/{child}/exe", role.active) and (identity := live_identity(child)):
+                current.append(identity)
+        except FileNotFoundError:
+            continue
+    check(len(current) <= 1, f"{role.key} has multiple active role children")
+    return next(iter(current), None)
+
+
+def listeners(role, online):
+    for port in role.ports:
+        try:
+            with socket.create_connection((role.address, port), timeout=0.5):
+                connected = True
+        except ConnectionRefusedError:
+            connected = False
+        check(connected == online, f"{role.key} loopback port {port} online={connected}, expected {online}")
+
+
+def boot_supervisor(sandbox, role, binary_sha):
+    work = sandbox.work / role.key
+    state, releases, root = (work / name for name in ("state", "releases", "root"))
+    for directory in (state, releases / VERSION, root):
+        directory.mkdir(parents=True, mode=0o700)
+    basename = "liveops-agent" if role.kind == "agent" else "liveops-agent-" + role.kind
+    artifact = releases / VERSION / basename
+    shutil.copyfile(sandbox.bundle / "bin/liveops-agent", artifact)
+    artifact.chmod(0o700)
+    role.active, role.digest = state / basename, binary_sha
+    write_json(releases / "release.json", {"role": role.kind, "version": VERSION, "sha256": binary_sha})
+    trust = work / "trust.json"
+    write_json(trust, {VERSION: binary_sha})
+    args = [sandbox.bundle / "bin/liveops-agent", "-server", sandbox.origin, "-node", role.binding["id"],
+            "-root", root, "-supervisor-state", state, "-supervisor-releases", releases,
+            "-supervisor-trust", trust, "-supervisor-role", role.kind]
+    if role.kind != "agent":
+        role.config = {"role": role.kind, "application": "main", "directoryId": role.id,
+                       "address": role.address, "ports": role.ports,
+                       "parentId": role.parent.id if role.parent else -1}
+        if role.parent:
+            role.config["parentAddress"] = f"{role.parent.address}:{role.parent.ports[0]}"
+        role.config_path = work / "topology.json"
+        write_json(role.config_path, role.config)
+        args += ["-supervisor-role-config", role.config_path]
+    role.supervisor = sandbox.launch(role.key, args, {"LIVEOPS_AGENT_TOKEN": role.binding["token"]})
+    wait_for(role.key + " registered release candidate", lambda: sandbox.sql(
+        "SELECT 1 FROM relay_node_agent_candidates "
+        f"WHERE node_id='{role.binding['id']}' AND role='{role.kind}' AND version='{VERSION}'"
+    ))
+
+
+def detail(sandbox, role, expected, prefix=FOUNDATION):
+    row = sandbox.original(prefix, role.kind + "/detail", {role.kind + "Id": role.id})["data"]
+    check(row[role.kind + "Id"] == role.id and row["hostName"] == role.name and row["hostIp"] == role.address,
+          f"{role.key} original directory identity changed")
+    check(row.get("state") == expected and row.get("version") == VERSION,
+          f"{role.key} directory state/version {row.get('state')}/{row.get('version')}, expected {expected}/{VERSION}")
+    return row
+
+
+def install(sandbox, role, prefix, receipt):
+    path = role.kind + "/install"
+    response = sandbox.original(prefix, path, {role.kind + "Id": role.id, "version": VERSION})
+    job = valid_job(response)
+    endpoint = f"{ENV}/nodes/{role.binding['id']}/provision/{job}"
+
+    def completed():
+        result = sandbox.request(endpoint)
+        state = result["status"]
+        check(state in ("queued", "leased", "succeeded"), f"{role.key} installation finished as {state}")
+        return result if state == "succeeded" else None
+
+    result = wait_for(role.key + " successful original installation", completed)
+    check(result["role"] == role.kind and result["version"] == VERSION and result["observedSha256"] == role.digest,
+          f"{role.key} installation receipt did not bind the installed executable")
+    live = wait_for(role.key + " installed child", lambda: child_identity(role))
+    role.inode = role.active.stat().st_ino
+    if role.kind == "agent":
+        sandbox.original(prefix, "agent/refresh", {})
+    detail(sandbox, role, 0, prefix)
+    listeners(role, True)
+    receipt["installs"].append({"path": prefix + path, "jobId": job, "pid": live[0], **role.evidence()})
+    print(f"Installed {role.key} through {prefix + path}", flush=True)
+
+
+def valid_job(response):
+    job = response.get("requestId")
+    check(job and re.fullmatch(r"[0-9a-f]{32}", job), "Original response did not contain a valid job ID")
+    return job
+
+
+def log_receipt(sandbox, role, action, job, expected, prefix):
+    rows = sandbox.original(prefix, "operateLog/query", {
+        "targetType": role.kind, "targetId": role.id, "operateType": action, "pageNum": 1, "pageSize": 100,
+    })["data"]
+    matched = [row for row in rows if row.get("operateLog", "").startswith(job + " ")]
+    check(len(matched) == 1, f"{role.key}/{action} expected exactly one log for {job}, got {len(matched)}")
+    row = matched[0]
+    expected_fields = {"appId": "main", "targetType": role.kind, "targetId": role.id, "hostName": role.name,
+                       "hostIp": role.address, "pluginName": "base_" + role.kind, "createdBy": sandbox.actor,
+                       "operateType": action, "operateResult": expected}
+    check(all(row.get(key) == value for key, value in expected_fields.items()),
+          f"{role.key}/{action} original log fields did not match the receipt")
+    return row["operateLogId"]
+
+
+def assert_installed(role):
+    check(role.active.stat().st_ino == role.inode and file_digest(role.active) == role.digest,
+          f"{role.key} role action changed its installed file or digest")
+    release = json.loads((role.active.parent / "installed-release.json").read_text())
+    check(release == {"role": role.kind, "version": VERSION, "sha256": role.digest},
+          f"{role.key} installed release changed")
+
+
+def perform(sandbox, role, action, prefix, observations, *, asynchronous=False, expected="succeeded"):
+    online_before = action == "stop"
+    detail(sandbox, role, int(not online_before), prefix)
+    before = child_identity(role)
+    check(bool(before) == online_before, f"{role.key}/{action} unexpected prior child")
+    listeners(role, online_before)
+    key = "fixture-" + secrets.token_hex(16)
+    headers = {"Idempotency-Key": key}
+    input_data = {role.kind + "Id": role.id}
+    operation = role.kind + "/" + action
+    if asynchronous:
+        pending = sandbox.original(prefix, operation, input_data, "202", dict(headers, Prefer="respond-async"))
+        job = valid_job(pending)
+        check(pending["status"] in ("queued", "leased"), "Async admission did not return a pending job")
+    else:
+        reply = sandbox.original(prefix, operation, input_data, "200" if expected == "succeeded" else "201", headers)
+        job = valid_job(reply)
+        check(reply.get("status") == expected, f"{role.key}/{action} synchronous status is {reply.get('status')}")
+    status_url = f"{ENV}/role-lifecycle/{job}"
+    check((pending if asynchronous else reply).get("statusUrl") == status_url, "Unexpected status URL")
+
+    def completed():
+        current = sandbox.request(status_url)
+        state = current.get("status")
+        check(current.get("id") == job and state in ("queued", "leased", expected),
+              f"{role.key}/{action} job state {state}: {current.get('message')}")
+        return current if state == expected else None
+
+    wait_for(f"{role.key}/{action} terminal receipt", completed)
+    other_prefix = BROWSER if prefix == FOUNDATION else FOUNDATION
+    repeated = sandbox.original(other_prefix, operation, input_data, "200" if expected == "succeeded" else "201", headers)
+    check(repeated.get("requestId") == job and repeated.get("status") == expected,
+          f"{role.key}/{action} repeated request generated a different result")
+    online = action == "start" if expected == "succeeded" else online_before
+    after = wait_for(role.key + " restarted child", lambda: child_identity(role)) if online else child_identity(role)
+    check(bool(after) == online, f"{role.key}/{action} unexpected final child")
+    if expected == "succeeded" and before:
+        check(live_identity(before[0]) != before, f"{role.key} original child still runs after stop")
+        role.stopped_child = before
+    if expected == "succeeded" and after:
+        check(after != role.stopped_child, f"{role.key} did not obtain a new child after start")
+    if expected == "failed":
+        check(after == before, f"{role.key} failed action changed the child")
+    listeners(role, online)
+    assert_installed(role)
+    detail(sandbox, role, int(not online), other_prefix)
+    log_id = log_receipt(sandbox, role, action, job, "success" if expected == "succeeded" else "fail", other_prefix)
+    parent = role.parent.binding["id"] if role.parent else ""
+    evidence = json.loads(sandbox.sql(f"""
+ SELECT jsonb_build_object(
+  'status',q.status,'observedSha256',q.observed_digest,'receiptBound',q.lifecycle_receipt_hash IS NOT NULL,
+  'freshBoot', EXISTS(SELECT 1 FROM relay_node_agent_boot_observations b
+    WHERE b.node_id=q.node_id AND b.project_id=q.project_id AND b.role=q.role
+    AND b.token_hash=q.node_token_hash AND b.digest=q.digest AND b.observed_at>=q.claimed_at),
+  'recordedStopNonce', q.lifecycle_stop_nonce IS NOT NULL,
+  'parentReceipt', EXISTS(SELECT 1 FROM relay_node_role_events e JOIN relay_node_agent_boot_observations b
+    ON b.node_id=e.child_node AND b.project_id=e.project_id AND b.role=e.child_role AND b.nonce_hash=e.child_nonce
+    WHERE e.child_node=q.node_id AND e.project_id=q.project_id AND e.child_role=q.role
+    AND e.received_at>=q.claimed_at AND b.observed_at>=q.claimed_at AND e.parent_node='{parent}'))
+ FROM relay_node_agent_installs q WHERE q.id='{job}' AND q.node_id='{role.binding["id"]}'
+ AND q.project_id='main' AND q.role='{role.kind}' AND q.action='{action}' AND q.version='{VERSION}'
+ """))
+    check(evidence["status"] == expected and evidence["receiptBound"], f"{role.key}/{action} has no bound result")
+    if expected == "succeeded":
+        check(evidence["observedSha256"] == role.digest, f"{role.key}/{action} result digest changed")
+        check(evidence["freshBoot"] if online else evidence["recordedStopNonce"], "Role process proof is missing")
+        if online and role.ports and role.parent:
+            check(evidence["parentReceipt"], f"{role.key} lacks the matching physical parent receipt")
+    observations.append({
+        **role.evidence(), "action": action, "path": prefix + operation, "replayPath": other_prefix + operation,
+        "jobId": job, "previousPid": before[0] if before else None, "finalPid": after[0] if after else None,
+        "directoryState": int(not online), "installedVersion": VERSION, "operateLogId": log_id, **evidence,
+    })
+    print(f"{role.key} {action}: {expected}", flush=True)
+
+
+def deny(sandbox, role, action, reason, receipt, prefix=FOUNDATION, missing=False):
+    directory = 2147483647 if missing else role.id
+    output = sandbox.original(prefix, role.kind + "/" + action, {role.kind + "Id": directory}, "201")
+    check(not output.get("requestId") and reason in output.get("message", ""), f"Wrong denial for {role.key}/{action}")
+    receipt["rejections"].append({"path": prefix + role.kind + "/" + action, "directoryId": directory,
+                                  "message": output["message"]})
+
+
+def confirm_online(sandbox, roles):
+    for role in roles:
+        detail(sandbox, role, 0)
+        check(child_identity(role), f"{role.key} has no active child")
+        listeners(role, True)
+        assert_installed(role)
+        if role.kind == "agent":
+            wait_for("running Agent control-plane heartbeat", lambda: any(
+                item["id"] == role.binding["id"] and item["status"] == "online" and item["lastSeen"]
+                for item in sandbox.request(ENV + "/nodes")["items"]
+            ))
+
+
+def reserve_ports(stack, bindings):
+    ports = []
+    for address, ceiling in bindings:
+        for _ in range(40):
+            listener = stack.enter_context(socket.socket())
+            port = 0 if ceiling is None else 1024 + secrets.randbelow(ceiling - 1023)
+            try:
+                listener.bind((address, port))
+            except OSError:
+                continue
+            ports.append(listener.getsockname()[1])
+            break
+        else:
+            raise RuntimeError("Could not reserve a fixture role port")
+    return ports
+
+
+def run_checks(sandbox, options, receipt):
+    sandbox.start()
+    receipt["schemaVersion"] = int(sandbox.sql("SELECT max(version) FROM relay_schema_versions"))
+    check(receipt["schemaVersion"] >= 88, "Role lifecycle migration was not applied")
+    root_binding = sandbox.register("role-root-router", "127.0.0.45")
+    child_binding = sandbox.register("role-child-router", "127.0.0.46")
+    agent_binding = sandbox.register("role-agent", "127.0.0.47")
+    release = receipt["binaries"]["liveops-agent"]
+
+    def router(key, binding, parent, prefix):
+        with contextlib.ExitStack() as ports:
+            values = reserve_ports(ports, [(binding["address"], None)] * 2)
+            row = sandbox.original(prefix, "router/save", {
+                "name": binding["name"], "hostName": binding["name"], "hostIp": binding["address"],
+                "state": 1, "parentId": parent.id if parent else -1, "tcpPort": values[0], "httpPort": values[1],
+            })["data"]
+        role = Role(key, "router", binding, row, values, parent)
+        boot_supervisor(sandbox, role, release)
+        install(sandbox, role, prefix, receipt)
+        return role
+
+    root = router("root-router", root_binding, None, FOUNDATION)
+    child = router("child-router", child_binding, root, BROWSER)
+    ops = receipt["operations"]
+    perform(sandbox, child, "stop", FOUNDATION, ops, asynchronous=True)
+    deny(sandbox, child, "stop", "运行状态", receipt, BROWSER)
+    perform(sandbox, child, "start", BROWSER, ops)
+    deny(sandbox, root, "stop", "直属子节点", receipt)
+    deny(sandbox, child, "start", "运行状态", receipt)
+
+    with contextlib.ExitStack() as ports:
+        values = reserve_ports(ports, [(child.address, 32767)] * 2)
+        row = sandbox.original(FOUNDATION, "master/save", {
+            "name": "role-co-located-master", "routerId": child.id, "pubPort": values[0],
+            "repPort": values[1], "state": 1,
+        })["data"]
+    check(row["hostIp"] == child.address and row["hostName"] == child.name and row["routerId"] == child.id,
+          "Original master/save did not inherit the Router's registered host")
+    master = Role("master", "master", child.binding, row, values, child)
+    boot_supervisor(sandbox, master, release)
+    install(sandbox, master, FOUNDATION, receipt)
+    router_child_before = child_identity(child)
+    # Stage a different local permission without altering the directory or child.
+    write_json(master.config_path, dict(master.config, ports=[values[1], values[0]]))
+    try:
+        perform(sandbox, master, "stop", BROWSER, receipt["failedOperations"], expected="failed")
+    finally:
+        write_json(master.config_path, master.config)
+    perform(sandbox, master, "stop", BROWSER, ops)
+    confirm_online(sandbox, [child])
+    perform(sandbox, master, "start", FOUNDATION, ops)
+    check(child_identity(child) == router_child_before, "Master lifecycle changed the co-located Router child")
+    deny(sandbox, child, "stop", "直属子节点", receipt, BROWSER)
+
+    row = sandbox.original(BROWSER, "agent/save", {
+        "name": agent_binding["name"], "hostName": agent_binding["name"], "hostIp": agent_binding["address"],
+        "masterId": master.id, "tcpPort": sandbox.port(agent_binding["address"], 32767),
+    })["data"]
+    check(int(row["masterId"]) == master.id and int(row["routerId"]) == child.id, "Original agent/save topology changed")
+    agent = Role("agent", "agent", agent_binding, row, [], master)
+    boot_supervisor(sandbox, agent, release)
+    install(sandbox, agent, BROWSER, receipt)
+    perform(sandbox, agent, "stop", FOUNDATION, ops)
+    perform(sandbox, agent, "start", BROWSER, ops)
+    deny(sandbox, master, "stop", "直属子节点", receipt)
+    deny(sandbox, agent, "stop", "未找到", receipt, BROWSER, missing=True)
+
+    roles = [agent, master, child]
+    confirm_online(sandbox, [root, *roles])
+    if options.browser_script:
+        browser = sandbox.launch("browser", ["node", options.browser_script], {
+            key: os.environ[key] for key in ("HOME", "NODE_PATH", "PLAYWRIGHT_BROWSERS_PATH", "PLAYWRIGHT_MODULE", "CHROME_BIN")
+            if key in os.environ
+        }, stdin=subprocess.PIPE)
+        browser.communicate(json.dumps({
+            "origin": sandbox.origin, "username": "admin", "password": sandbox.admin_password, "environment": "main",
+            "roles": {role.kind: {"name": role.name, "id": role.id} for role in roles},
+            "output": str(options.browser_output),
+        }).encode(), timeout=150)
+        check(browser.returncode == 0, "Browser role lifecycle check failed")
+        confirm_online(sandbox, [root, *roles])
+        receipt["browser"] = {"passed": True, "rolesStillOnline": True}
+
+    # Remove dependencies from the private catalog only after stopping the real children.
+    for role in roles:
+        perform(sandbox, role, "stop", FOUNDATION, receipt["teardown"])
+        sandbox.original(BROWSER, role.kind + "/delete", {role.kind + "Id": role.id})
+    perform(sandbox, root, "stop", FOUNDATION, receipt["teardown"])
+    deny(sandbox, root, "start", "根路由", receipt, BROWSER)
+    assert_installed(root)
+
+
+def parse_options():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bundle", type=pathlib.Path, required=True, help="directory containing bin/liveops and bin/liveops-agent")
+    parser.add_argument("--receipt", type=pathlib.Path, required=True, help="write JSON evidence here")
+    parser.add_argument("--browser-script", type=pathlib.Path, help="optional Node script that receives fixture details on stdin")
+    parser.add_argument("--browser-output", type=pathlib.Path, help="output path supplied to the Node script")
+    options = parser.parse_args()
+    if bool(options.browser_script) != bool(options.browser_output):
+        parser.error("--browser-script and --browser-output must be used together")
+    for key, value in vars(options).items():
+        if value is not None:
+            setattr(options, key, value.resolve())
+    for name in ("liveops", "liveops-agent"):
+        binary = options.bundle / "bin" / name
+        if not binary.is_file() or not os.access(binary, os.X_OK) or binary.resolve() == options.receipt:
+            parser.error(f"expected executable {binary} and a separate receipt path")
+    if options.browser_script and (not options.browser_script.is_file() or options.browser_script == options.receipt):
+        parser.error("expected a readable browser script separate from the receipt")
+    return options
+
+
+def main():
+    options = parse_options()
+    receipt = {"scope": "loopback API and temporary local PostgreSQL 16 Docker container",
+               "checkedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+               "binaries": {name: file_digest(options.bundle / "bin" / name) for name in ("liveops", "liveops-agent")},
+               "installs": [], "operations": [], "failedOperations": [], "rejections": [], "teardown": []}
+    try:
+        with tempfile.TemporaryDirectory(prefix="liveops-role-check-") as work, contextlib.ExitStack() as stack:
+            sandbox = Sandbox(pathlib.Path(work), options.bundle, stack)
+            run_checks(sandbox, options, receipt)
+        receipt["result"] = "passed"
+    except (Exception, KeyboardInterrupt) as exc:
+        receipt["result"] = "failed"
+        receipt["error"] = sandbox.reveal_error(exc) if "sandbox" in locals() else str(exc)
+        print(receipt["error"], file=sys.stderr)
+    options.receipt.parent.mkdir(parents=True, exist_ok=True)
+    write_json(options.receipt, receipt)
+    print(f"Evidence: {options.receipt}", flush=True)
+    return int(receipt["result"] != "passed")
+
+
+if __name__ == "__main__":
+    def interrupted(signum, frame):
+        raise KeyboardInterrupt(f"Interrupted by signal {signum}")
+
+    signal.signal(signal.SIGTERM, interrupted)
+    sys.exit(main())

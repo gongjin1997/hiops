@@ -1,0 +1,517 @@
+package platform
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+)
+
+const changeSchema = `
+CREATE TABLE IF NOT EXISTS change_plans (
+ id text PRIMARY KEY, project_id text NOT NULL REFERENCES projects(id), requester text NOT NULL REFERENCES users(id),
+ intent_key text NOT NULL, fingerprint text NOT NULL, spec jsonb NOT NULL,
+ state text NOT NULL CHECK (state IN ('submitted','approved','running','paused','review','accepted','rejected','cancelled','failed')),
+ revision integer NOT NULL DEFAULT 1 CHECK(revision>0), next_batch integer NOT NULL DEFAULT 0,
+ active_release text REFERENCES relay_releases(id), created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(project_id,requester,intent_key)
+);
+CREATE INDEX IF NOT EXISTS change_by_project ON change_plans(project_id,created_at DESC,id);
+CREATE TABLE IF NOT EXISTS change_batches (
+ plan_id text NOT NULL REFERENCES change_plans(id), batch integer NOT NULL, release_id text NOT NULL UNIQUE REFERENCES relay_releases(id),
+ PRIMARY KEY(plan_id,batch)
+);
+CREATE TABLE IF NOT EXISTS change_decisions (
+ id bigserial PRIMARY KEY, plan_id text NOT NULL REFERENCES change_plans(id), actor text NOT NULL,
+ action text NOT NULL, reason text NOT NULL, revision integer NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(plan_id,revision)
+);
+CREATE TABLE IF NOT EXISTS change_command_keys (
+ plan_id text NOT NULL REFERENCES change_plans(id), actor text NOT NULL, key text NOT NULL, fingerprint text NOT NULL,
+ PRIMARY KEY(plan_id,actor,key)
+);
+CREATE OR REPLACE FUNCTION relay_enforce_production_plan() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE p change_plans%ROWTYPE;
+BEGIN
+ IF lower(NEW.environment) <> 'production' AND NOT EXISTS(SELECT 1 FROM project_environments WHERE project_id=NEW.project_id AND slug=NEW.environment AND protected) THEN RETURN NEW; END IF;
+ SELECT * INTO p FROM change_plans WHERE id=nullif(current_setting('relay.change_plan',true),'') AND project_id=NEW.project_id FOR UPDATE;
+ IF NOT FOUND OR p.state NOT IN ('approved','paused') OR p.spec->>'application' <> NEW.application OR
+ p.spec->>'artifactId' <> NEW.artifact_id OR p.spec->>'configVersionId' <> NEW.config_version_id OR p.spec->>'environment' <> NEW.environment THEN
+ RAISE EXCEPTION '生产发布必须通过已批准的变更单' USING ERRCODE='23514',CONSTRAINT='relay_production_change';
+ END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS relay_production_change ON relay_releases;
+CREATE TRIGGER relay_production_change BEFORE INSERT ON relay_releases FOR EACH ROW EXECUTE FUNCTION relay_enforce_production_plan();
+`
+
+type changeSpec struct {
+	PackageFormat   string     `json:"packageFormat,omitempty"`
+	Name            string     `json:"name"`
+	Application     string     `json:"application"`
+	Environment     string     `json:"environment"`
+	ArtifactID      string     `json:"artifactId"`
+	ConfigVersionID string     `json:"configVersionId"`
+	Rationale       string     `json:"rationale"`
+	Acceptance      string     `json:"acceptance"`
+	Batches         [][]string `json:"batches"`
+}
+type changePlan struct {
+	ID            string     `json:"id"`
+	Requester     string     `json:"requester"`
+	RequesterName string     `json:"requesterName"`
+	State         string     `json:"state"`
+	Revision      int        `json:"revision"`
+	Next          int        `json:"nextBatch"`
+	Active        string     `json:"activeRelease,omitempty"`
+	ActiveStatus  string     `json:"activeStatus,omitempty"`
+	Spec          changeSpec `json:"spec"`
+	Created       time.Time  `json:"createdAt"`
+}
+type changeDecision struct {
+	Action   string    `json:"action"`
+	Actor    string    `json:"actor"`
+	Reason   string    `json:"reason"`
+	Revision int       `json:"revision"`
+	At       time.Time `json:"at"`
+}
+type changeBatch struct {
+	Index     int    `json:"index"`
+	ReleaseID string `json:"releaseId"`
+	State     string `json:"state"`
+}
+
+const changeQuery = `SELECT p.id,p.requester,u.name,p.state,p.revision,p.next_batch,COALESCE(p.active_release,''),COALESCE(r.status,''),p.spec,p.created_at FROM change_plans p JOIN users u ON u.id=p.requester LEFT JOIN relay_releases r ON r.id=p.active_release `
+
+func scanChange(row interface{ Scan(...any) error }) (changePlan, error) {
+	var p changePlan
+	var b []byte
+	err := row.Scan(&p.ID, &p.Requester, &p.RequesterName, &p.State, &p.Revision, &p.Next, &p.Active, &p.ActiveStatus, &b, &p.Created)
+	if err == nil {
+		err = json.Unmarshal(b, &p.Spec)
+	}
+	return p, err
+}
+func changeHTTP(w http.ResponseWriter, err error) {
+	if err == nil {
+		return
+	}
+	var re *releaseError
+	if errors.As(err, &re) {
+		respondReleaseError(w, err)
+		return
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 404, "记录不存在或超出环境范围")
+		return
+	}
+	internalError(w, err)
+}
+func changeBad(message string) error { return &releaseError{400, message} }
+func changeReason(s string) bool {
+	return len(strings.TrimSpace(s)) >= 3 && len(s) <= 2400 && strings.IndexByte(s, 0) < 0
+}
+func changeKey(r *http.Request) (string, error) {
+	k := r.Header.Get("Idempotency-Key")
+	if !validReleaseText(k, 128) {
+		return "", changeBad("请提供有效的 Idempotency-Key")
+	}
+	return k, nil
+}
+func (c changeSpec) input(nodes []string) releaseInput {
+	return releaseInput{PackageFormat: c.PackageFormat, Name: c.Name, Application: c.Application, Environment: c.Environment, ArtifactID: c.ArtifactID, ConfigVersionID: c.ConfigVersionID, NodeIDs: append([]string(nil), nodes...)}
+}
+func (s *Server) registerChanges(m *http.ServeMux) {
+	p := "/liveops/api/v1/environments/{project}/changes"
+	m.HandleFunc("GET "+p, s.changesList)
+	m.HandleFunc("POST "+p, s.changesCreate)
+	m.HandleFunc("GET "+p+"/{change}", s.changesDetail)
+	m.HandleFunc("POST "+p+"/{change}/actions", s.changesAct)
+}
+func (s *Server) changesList(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.project(w, r, "viewer"); !ok {
+		return
+	}
+	rows, e := s.DB.QueryContext(r.Context(), changeQuery+" WHERE p.project_id=$1 ORDER BY p.created_at DESC,p.id", r.PathValue("project"))
+	if e != nil {
+		changeHTTP(w, e)
+		return
+	}
+	defer rows.Close()
+	a := []changePlan{}
+	for rows.Next() {
+		p, e := scanChange(rows)
+		if e != nil {
+			changeHTTP(w, e)
+			return
+		}
+		a = append(a, p)
+	}
+	if e = rows.Err(); e != nil {
+		changeHTTP(w, e)
+		return
+	}
+	writeJSON(w, 200, a)
+}
+func (s *Server) changesDetail(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.project(w, r, "viewer"); !ok {
+		return
+	}
+	ctx := r.Context()
+	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if e != nil {
+		changeHTTP(w, e)
+		return
+	}
+	defer tx.Rollback()
+	p, e := scanChange(tx.QueryRowContext(ctx, changeQuery+" WHERE p.project_id=$1 AND p.id=$2", r.PathValue("project"), r.PathValue("change")))
+	if e != nil {
+		changeHTTP(w, e)
+		return
+	}
+	rows, e := tx.QueryContext(ctx, `SELECT d.action,COALESCE(u.name,d.actor),d.reason,d.revision,d.created_at FROM change_decisions d LEFT JOIN users u ON u.id=d.actor WHERE d.plan_id=$1 ORDER BY d.revision`, p.ID)
+	if e != nil {
+		changeHTTP(w, e)
+		return
+	}
+	history := []changeDecision{}
+	for rows.Next() {
+		var v changeDecision
+		if e = rows.Scan(&v.Action, &v.Actor, &v.Reason, &v.Revision, &v.At); e != nil {
+			break
+		}
+		history = append(history, v)
+	}
+	if e == nil {
+		e = rows.Err()
+	}
+	rows.Close()
+	if e != nil {
+		changeHTTP(w, e)
+		return
+	}
+	rows, e = tx.QueryContext(ctx, "SELECT b.batch,b.release_id,r.status FROM change_batches b JOIN relay_releases r ON r.id=b.release_id WHERE b.plan_id=$1 ORDER BY b.batch", p.ID)
+	if e != nil {
+		changeHTTP(w, e)
+		return
+	}
+	batches := []changeBatch{}
+	for rows.Next() {
+		var v changeBatch
+		if e = rows.Scan(&v.Index, &v.ReleaseID, &v.State); e != nil {
+			break
+		}
+		batches = append(batches, v)
+	}
+	if e == nil {
+		e = rows.Err()
+	}
+	rows.Close()
+	if e == nil {
+		e = tx.Commit()
+	}
+	if e != nil {
+		changeHTTP(w, e)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"plan": p, "history": history, "batches": batches})
+}
+func authorizeChange(ctx context.Context, tx *sql.Tx, project, id, requested string) error {
+	if err := lockReleaseProject(ctx, tx, project); err != nil {
+		return err
+	}
+	var scope string
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM projects WHERE id=$1 FOR KEY SHARE", project).Scan(&scope); err != nil {
+		return err
+	}
+	var role string
+	if err := tx.QueryRowContext(ctx, "SELECT role FROM memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE", project, id).Scan(&role); err != nil {
+		return err
+	}
+	if ranks[role] < ranks[requested] {
+		return &releaseError{403, "当前环境成员无权执行此操作"}
+	}
+	return nil
+}
+func recordDecision(ctx context.Context, tx *sql.Tx, p changePlan, project, actor, action, reason string) error {
+	_, e := tx.ExecContext(ctx, "INSERT INTO change_decisions(plan_id,actor,action,reason,revision) VALUES($1,$2,$3,$4,$5)", p.ID, actor, action, reason, p.Revision)
+	if e != nil {
+		return e
+	}
+	return audit(ctx, tx, project, actor, "change."+action, p.ID)
+}
+func (s *Server) changesCreate(w http.ResponseWriter, r *http.Request) {
+	a, ok := s.project(w, r, "operator")
+	if !ok {
+		return
+	}
+	var c changeSpec
+	if !decode(w, r, &c) {
+		return
+	}
+	k, e := changeKey(r)
+	if e != nil {
+		changeHTTP(w, e)
+		return
+	}
+	c.Name = strings.TrimSpace(c.Name)
+	c.Application = strings.TrimSpace(c.Application)
+	c.Environment = strings.TrimSpace(c.Environment)
+	if !changeReason(c.Rationale) || !changeReason(c.Acceptance) || len(c.Batches) < 1 || len(c.Batches) > 20 {
+		fail(w, 422, "填写变更理由和验收标准，并指定 1 至 20 个批次")
+		return
+	}
+	seen := map[string]bool{}
+	for i, b := range c.Batches {
+		in := c.input(b)
+		if e = normalizeReleaseInput(&in); e != nil {
+			changeHTTP(w, e)
+			return
+		}
+		for _, id := range in.NodeIDs {
+			if seen[id] {
+				fail(w, 422, "同一节点不能重复进入批次")
+				return
+			}
+			seen[id] = true
+		}
+		c.Batches[i] = in.NodeIDs
+	}
+	ctx := r.Context()
+	project := r.PathValue("project")
+	tx, e := s.DB.BeginTx(ctx, nil)
+	if e != nil {
+		changeHTTP(w, e)
+		return
+	}
+	defer tx.Rollback()
+	if e = lockReleaseProject(ctx, tx, project); e == nil {
+		e = authorizeChange(ctx, tx, project, a.ID, "operator")
+	}
+	if e != nil {
+		changeHTTP(w, e)
+		return
+	}
+	spec, _ := json.Marshal(c)
+	fp := releaseHash(spec)
+	var existing, prior string
+	e = tx.QueryRowContext(ctx, "SELECT id,fingerprint FROM change_plans WHERE project_id=$1 AND requester=$2 AND intent_key=$3", project, a.ID, k).Scan(&existing, &prior)
+	if e == nil {
+		if fp != prior {
+			fail(w, 409, "同一请求键已用于其他变更内容")
+			return
+		}
+		writeJSON(w, 200, map[string]string{"id": existing})
+		return
+	}
+	if !errors.Is(e, sql.ErrNoRows) {
+		changeHTTP(w, e)
+		return
+	}
+	if e = allowDeploy(ctx, tx, project, c.Application, a.ID); e != nil {
+		changeHTTP(w, e)
+		return
+	}
+	if e = bindApplication(ctx, tx, project, c.Application); e != nil {
+		changeHTTP(w, e)
+		return
+	}
+	in := c.input(c.Batches[0])
+	if _, e = readReleasePayload(ctx, tx, project, in); e != nil {
+		changeHTTP(w, e)
+		return
+	}
+	for _, b := range c.Batches {
+		if _, e = readReleaseTargets(ctx, tx, project, c.Environment, b); e != nil {
+			changeHTTP(w, e)
+			return
+		}
+	}
+	p := changePlan{ID: uid(), State: "submitted", Revision: 1}
+	_, e = tx.ExecContext(ctx, "INSERT INTO change_plans(id,project_id,requester,intent_key,fingerprint,spec,state) VALUES($1,$2,$3,$4,$5,$6,'submitted')", p.ID, project, a.ID, k, fp, string(spec))
+	if e == nil {
+		e = recordDecision(ctx, tx, p, project, a.ID, "submit", c.Rationale)
+	}
+	if e == nil {
+		e = tx.Commit()
+	}
+	if e != nil {
+		changeHTTP(w, e)
+		return
+	}
+	writeJSON(w, 201, map[string]string{"id": p.ID})
+}
+func (s *Server) changesAct(w http.ResponseWriter, r *http.Request) {
+	var cmd struct {
+		Action, Reason string
+		Revision       int
+	}
+	if !decode(w, r, &cmd) {
+		return
+	}
+	role := "operator"
+	if cmd.Action == "approve" || cmd.Action == "reject" || cmd.Action == "accept" {
+		role = "admin"
+	}
+	a, ok := s.project(w, r, role)
+	if !ok {
+		return
+	}
+	k, e := changeKey(r)
+	if e != nil {
+		changeHTTP(w, e)
+		return
+	}
+	if cmd.Revision < 1 || !changeReason(cmd.Reason) {
+		fail(w, 422, "请提交当前修订号及操作说明")
+		return
+	}
+	ctx, project, id := r.Context(), r.PathValue("project"), r.PathValue("change")
+	tx, e := s.DB.BeginTx(ctx, nil)
+	if e != nil {
+		changeHTTP(w, e)
+		return
+	}
+	defer tx.Rollback()
+	if e = lockReleaseProject(ctx, tx, project); e == nil {
+		e = authorizeChange(ctx, tx, project, a.ID, role)
+	}
+	if e != nil {
+		changeHTTP(w, e)
+		return
+	}
+	p, e := scanChange(tx.QueryRowContext(ctx, changeQuery+" WHERE p.project_id=$1 AND p.id=$2 FOR UPDATE OF p", project, id))
+	if e != nil {
+		changeHTTP(w, e)
+		return
+	}
+	raw, _ := json.Marshal(cmd)
+	fp := releaseHash(raw)
+	var old string
+	e = tx.QueryRowContext(ctx, "SELECT fingerprint FROM change_command_keys WHERE plan_id=$1 AND actor=$2 AND key=$3", id, a.ID, k).Scan(&old)
+	if e == nil {
+		if old != fp {
+			fail(w, 409, "重复的请求键包含不同指令")
+			return
+		}
+		writeJSON(w, 200, p)
+		return
+	}
+	if !errors.Is(e, sql.ErrNoRows) {
+		changeHTTP(w, e)
+		return
+	}
+	if cmd.Revision != p.Revision {
+		fail(w, 409, "变更已被其他操作者修改，请刷新")
+		return
+	}
+	conflict := func() { fail(w, 409, "当前状态不允许此操作") }
+	switch cmd.Action {
+	case "approve", "reject":
+		if p.State != "submitted" {
+			conflict()
+			return
+		}
+		if p.Requester == a.ID {
+			fail(w, 403, "该变更需要其他环境管理员独立审批")
+			return
+		}
+		p.State = "approved"
+		if cmd.Action == "reject" {
+			p.State = "rejected"
+		}
+	case "start":
+		if p.State != "approved" && p.State != "paused" {
+			conflict()
+			return
+		}
+		if p.Next >= len(p.Spec.Batches) {
+			conflict()
+			return
+		}
+		input := p.Spec.input(p.Spec.Batches[p.Next])
+		payload, e := readReleasePayload(ctx, tx, project, input)
+		if e != nil {
+			changeHTTP(w, e)
+			return
+		}
+		targets, e := readReleaseTargets(ctx, tx, project, input.Environment, input.NodeIDs)
+		if e != nil {
+			changeHTTP(w, e)
+			return
+		}
+		if _, e = tx.ExecContext(ctx, "SELECT set_config('relay.change_plan',$1,true)", id); e != nil {
+			changeHTTP(w, e)
+			return
+		}
+		release, e := insertRelease(ctx, tx, project, a.ID, "change-"+id+"-"+fmt.Sprint(p.Next), fp, "deploy", "", input, payload, targets)
+		if e != nil {
+			changeHTTP(w, e)
+			return
+		}
+		if _, e = tx.ExecContext(ctx, "INSERT INTO change_batches VALUES($1,$2,$3)", id, p.Next, release); e != nil {
+			changeHTTP(w, e)
+			return
+		}
+		p.Active = release
+		p.Next++
+		p.State = "running"
+	case "check":
+		if p.State != "running" {
+			conflict()
+			return
+		}
+		switch p.ActiveStatus {
+		case "succeeded":
+			if p.Next < len(p.Spec.Batches) {
+				p.State = "paused"
+			} else {
+				p.State = "review"
+			}
+		case "failed", "cancelled":
+			p.State = "failed"
+		default:
+			fail(w, 409, "节点作业尚未终结")
+			return
+		}
+	case "accept":
+		if p.State != "review" {
+			conflict()
+			return
+		}
+		if a.ID == p.Requester {
+			fail(w, 403, "需要独立验收人员")
+			return
+		}
+		p.State = "accepted"
+	case "cancel":
+		if p.State != "submitted" && p.State != "approved" && p.State != "paused" {
+			fail(w, 409, "在途批次须先在发布详情取消并核对结果")
+			return
+		}
+		p.State = "cancelled"
+	default:
+		fail(w, 422, "未知变更操作")
+		return
+	}
+	p.Revision++
+	_, e = tx.ExecContext(ctx, "UPDATE change_plans SET revision=$2,state=$3,next_batch=$4,active_release=NULLIF($5,''),updated_at=now() WHERE id=$1", id, p.Revision, p.State, p.Next, p.Active)
+	if e == nil {
+		_, e = tx.ExecContext(ctx, "INSERT INTO change_command_keys VALUES($1,$2,$3,$4)", id, a.ID, k, fp)
+	}
+	if e == nil {
+		e = recordDecision(ctx, tx, p, project, a.ID, cmd.Action, cmd.Reason)
+	}
+	if e == nil {
+		e = tx.Commit()
+	}
+	if e != nil {
+		changeHTTP(w, e)
+		return
+	}
+	writeJSON(w, 200, p)
+}

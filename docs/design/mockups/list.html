@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>交付工程 · 交付管理 · 运维平台</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="kit.css">
+<style>
+  .stage { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .stage .bars { display: inline-flex; gap: 3px; }
+  .stage .bars b { width: 14px; height: 4px; border-radius: 2px; background: var(--hi-color-border); }
+  .stage .bars b.done { background: var(--hi-color-primary); }
+  .stage .bars b.fail { background: var(--hi-color-error); }
+  .stage .bars b.ok { background: var(--hi-color-success-icon); }
+</style>
+</head>
+<body data-nav="delivery/projects" data-crumb="交付管理 / 交付工程" data-env="production" data-env-name="华东生产">
+  <section class="card fill">
+    <div class="toolbar">
+      <div class="input" style="width:280px"><i data-i="search"></i><input placeholder="搜索工程名称或版本"></div>
+      <div class="select" style="width:140px"><span class="value placeholder">场景</span><i data-i="chev-down" class="chev"></i></div>
+      <div class="select" style="width:140px"><span class="value">状态：部署中</span><i data-i="chev-down" class="chev"></i></div>
+      <button class="btn link" style="margin-left:8px">重置</button>
+      <div class="right">
+        <span class="hint">更新于 14:32:08</span>
+        <button class="btn icon" aria-label="刷新"><i data-i="refresh"></i></button>
+        <button class="btn icon" aria-label="表格设置"><i data-i="settings"></i></button>
+        <span class="vsep"></span>
+        <button class="btn"><i data-i="upload"></i>导入工程</button>
+        <button class="btn primary"><i data-i="plus"></i>新建工程</button>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th style="width:24%">工程名称</th><th>场景</th><th>版本</th><th>阶段</th><th>状态</th><th>创建人</th>
+            <th>创建时间 <span class="sort"><i data-i="sort"></i></span></th><th style="width:150px">操作</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="table-foot">
+      <span class="muted">共 128 条</span>
+      <div class="pager">
+        <span class="pg is-disabled"><i data-i="chev-left"></i></span>
+        <span class="pg is-on">1</span><span class="pg">2</span><span class="pg">3</span><span class="pg">4</span><span class="pg">…</span><span class="pg">7</span>
+        <span class="pg"><i data-i="chev-right"></i></span>
+        <div class="select" style="width:104px;margin-left:8px"><span class="value">20 条/页</span><i data-i="chev-down" class="chev"></i></div>
+      </div>
+    </div>
+  </section>
+
+<script>
+const rows = [
+  ["核心交易平台 3.2.0 部署", "全量部署", "3.2.0.12", [2, 4, "部署与调测 · M2"], ["processing", "部署中"], "李工", "2026-12-02 09:14:27"],
+  ["支付网关扩容", "规格扩容", "3.1.4.0", [2, 4, "执行与调测 · 服务调测"], ["processing", "调测中"], "王敏", "2026-12-01 16:40:03"],
+  ["订单中心升级 3.2.0", "补丁升级", "3.2.0.8", [4, 4, "已提交"], ["success", "成功"], "李工", "2026-12-01 10:22:51"],
+  ["消息平台 3.0.9 部署", "全量部署", "3.0.9.3", [1, 4, "部署前准备 · 制品检查", "fail"], ["error", "失败"], "赵磊", "2026-11-30 21:05:44"],
+  ["用户中心升级 3.1.9", "补丁升级", "3.1.9.2", [4, 4, "已提交"], ["success", "成功"], "王敏", "2026-11-30 15:31:09"],
+  ["支付网关服务调测", "服务调测", "3.1.4.0", [0, 3, "场景确认"], ["", "未开始"], "赵磊", "2026-11-29 11:48:36"],
+  ["报表服务 3.1.2 部署", "全量部署", "3.1.2.5", [4, 4, "已提交"], ["success", "成功"], "李工", "2026-11-28 17:03:12"],
+  ["网关集群升级 3.2.0", "补丁升级", "3.2.0.6", [1, 4, "升级前准备 · 制品推送"], ["processing", "准备中"], "陈晨", "2026-11-28 09:27:55"],
+  ["结算中心 3.1.8 部署", "全量部署", "3.1.8.1", [4, 4, "已提交"], ["success", "成功"], "王敏", "2026-11-27 14:12:40"],
+  ["搜索服务扩容", "规格扩容", "3.1.4.0", [4, 4, "已提交"], ["success", "成功"], "陈晨", "2026-11-26 19:55:18"],
+  ["通知中心升级 3.1.7", "补丁升级", "3.1.7.3", [4, 4, "已提交"], ["success", "成功"], "赵磊", "2026-11-26 10:03:27"],
+  ["数据同步平台 3.1.6 部署", "全量部署", "3.1.6.9", [3, 4, "提交"], ["processing", "调测中"], "李工", "2026-11-25 16:48:02"],
+  ["文件服务升级 3.1.5", "补丁升级", "3.1.5.4", [4, 4, "已提交"], ["success", "成功"], "王敏", "2026-11-25 09:20:11"],
+  ["监控采集服务调测", "服务调测", "3.1.4.0", [3, 3, "已提交"], ["success", "成功"], "陈晨", "2026-11-24 15:37:49"],
+  ["权限中心 3.1.4 部署", "全量部署", "3.1.4.0", [4, 4, "已提交"], ["error", "失败"], "赵磊", "2026-11-24 08:45:33"],
+];
+// 阶段条：完成的段主色；全部成功时成功色；最后一段失败或停在某段失败时该段错误色
+const seg = (n, done, total, st, fail) => {
+  if (done === total && st === "success") return "ok";
+  if (done === total && st === "error") return n === total - 1 ? "fail" : "done";
+  if (n < done) return "done";
+  return n === done && fail ? "fail" : "";
+};
+document.getElementById("rows").innerHTML = rows.map(([name, type, ver, [done, total, stage, fail], [st, label], who, at], i) => `
+  <tr class="${i === 1 ? "is-hover" : ""}">
+    <td><a class="name" href="#">${name}</a></td>
+    <td><span class="tag">${type}</span></td>
+    <td class="num">${ver}</td>
+    <td><span class="stage"><span class="bars">${Array.from({ length: total }, (_, n) => `<b class="${seg(n, done, total, st, fail)}"></b>`).join("")}</span>${stage}</span></td>
+    <td><span class="status ${st}">${label}</span></td>
+    <td>${who}</td>
+    <td class="num muted nowrap">${at}</td>
+    <td><span class="actions"><button class="btn link">查看</button><button class="btn link">导出</button><button class="btn link">更多 <i data-i="chev-down"></i></button></span></td>
+  </tr>`).join("");
+</script>
+<script src="kit.js"></script>
+</body>
+</html>

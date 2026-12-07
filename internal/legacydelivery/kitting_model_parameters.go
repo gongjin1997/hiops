@@ -1,0 +1,93 @@
+package legacydelivery
+
+import (
+	"context"
+	"database/sql"
+	"strings"
+
+	"github.com/lib/pq"
+)
+
+// resolveKittingRuleProject reads the noncredential rule parameters formerly
+// backed by CSB or the deployment dictionary. Transport settings remain
+// instance-owned and are never copied to the artifact catalog.
+func resolveKittingRuleProject(ctx context.Context, tx *sql.Tx, opts Options, registry EnvironmentRegistry, app, project, version, key string) (object, string, error) {
+	const sourceKey = "obs.config.from"
+	keys := []string{"envconfig_rulesetid", "envconfig_imagerepo", "envconfig_imageorga"}
+	ruleProject := registry.RuleValues()
+	ruleProject["projectId"], ruleProject["version"], ruleProject["jsonPath"] = project, version, key
+	ruleProject["sourceBucket"], ruleProject["targetBucket"] = opts.VersionSourceBucket, opts.Storage.DefaultBucket
+	ruleProject["storageType"] = "OBS"
+	if opts.VersionSourceDir != "" {
+		ruleProject["storageType"] = "SFS"
+	}
+
+	var available bool
+	if err := tx.QueryRowContext(ctx, "SELECT to_regclass('legacy_deploy_config') IS NOT NULL AND to_regclass('legacy_deploy_parameter_version') IS NOT NULL").Scan(&available); err != nil {
+		return nil, "", err
+	}
+	ruleset := defaultModelKittingRuleset
+	if !available || app == "" {
+		ruleProject["ruleSetId"] = ruleset
+		return ruleProject, ruleset, nil
+	}
+	var from string
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT value FROM legacy_deploy_config
+ WHERE key_name=$1 ORDER BY last_updated_time DESC NULLS LAST,id LIMIT 1),'')`, sourceKey).Scan(&from); err != nil {
+		return nil, "", err
+	}
+	var rows *sql.Rows
+	var err error
+	if from == "" || strings.EqualFold(from, "iac") {
+		rows, err = tx.QueryContext(ctx, `SELECT DISTINCT ON (lower(key_name)) lower(key_name),key_name,coalesce(key_value,''),coalesce(encrypt_tag,''),appid
+ FROM legacy_deploy_parameter_version WHERE parameter_type='global' AND version_tag='last' AND appid IN ($1,'ALL')
+ AND lower(key_name)=ANY($2::text[])
+ ORDER BY lower(key_name),(appid=$1) DESC,last_updated_time DESC NULLS LAST,version_time DESC,id`, app, pq.Array(keys))
+	} else {
+		rows, err = tx.QueryContext(ctx, `SELECT DISTINCT ON (lower(key_name)) lower(key_name),key_name,coalesce(value,''),'',''
+ FROM legacy_deploy_config WHERE lower(key_name)=ANY($1::text[]) ORDER BY lower(key_name),last_updated_time DESC NULLS LAST,id`, pq.Array(keys))
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+	values := map[string]string{}
+	for rows.Next() {
+		var normalized, key, value, tag, owner string
+		if err := rows.Scan(&normalized, &key, &value, &tag, &owner); err != nil {
+			return nil, "", err
+		}
+		clear, reason := visibleParameterValue(value, tag, owner+"/"+key, opts.CredentialKey, true)
+		if reason != "" {
+			return nil, "", ruleArgumentError("工程路径规则参数无法解密")
+		}
+		values[normalized] = clear
+	}
+	if err = rows.Err(); err != nil {
+		return nil, "", err
+	}
+	if value := values["envconfig_rulesetid"]; value != "" {
+		ruleset = value
+	} else if strings.EqualFold(from, "iac") {
+		return nil, "", ruleArgumentError("缺少全局配置参数：envConfig_ruleSetId")
+	}
+	if strings.EqualFold(from, "iac") {
+		for _, key := range []struct{ name, original string }{
+			{"envconfig_imagerepo", "envConfig_imageRepo"}, {"envconfig_imageorga", "envConfig_imageOrga"},
+		} {
+			if _, exists := values[key.name]; !exists {
+				return nil, "", ruleArgumentError("缺少全局配置参数：" + key.original)
+			}
+		}
+	}
+	for key, field := range map[string]string{"envconfig_imagerepo": "imageRepo", "envconfig_imageorga": "imageOrga"} {
+		if value := values[key]; value != "" {
+			ruleProject[field] = value
+		}
+	}
+	if from != "" {
+		ruleProject["from"] = from
+	}
+	ruleProject["ruleSetId"] = ruleset
+	return ruleProject, ruleset, nil
+}

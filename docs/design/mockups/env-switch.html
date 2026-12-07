@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>交付工程 · 交付管理 · 运维平台</title><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="kit.css">
+<style>
+  .env-panel { width: 340px; padding: 4px; }
+  .env-panel .search { margin: 4px 4px 8px; width: auto; }
+  .env-panel .list { max-height: 400px; overflow: auto; }
+  .env-row { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: var(--hi-radius-sm); cursor: pointer; }
+  .env-row:hover, .env-row.is-hover { background: var(--hi-color-fill-2); }
+  .env-row.is-on { background: var(--hi-color-primary-bg); }
+  .env-row.is-on .n { color: var(--hi-color-primary); font-weight: 600; }
+  .env-row .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .env-row .role { font-size: 12px; line-height: 20px; color: var(--hi-color-text-tertiary); }
+  .env-row .ok { width: 16px; color: var(--hi-color-primary); }
+  .env-foot { display: flex; align-items: center; gap: 8px; height: 40px; margin-top: 4px; padding: 0 12px; border-top: 1px solid var(--hi-color-border); }
+  .env-foot .hint { flex: 1; }
+</style></head>
+<body data-nav="delivery/projects" data-crumb="交付管理 / 交付工程" data-env="production" data-env-name="华东生产" data-env-open>
+  <section class="card fill">
+    <div class="toolbar">
+      <div class="input" style="width:280px"><i data-i="search"></i><input placeholder="搜索工程名称或版本"></div>
+      <div class="select" style="width:140px"><span class="value placeholder">类型</span><i data-i="chev-down" class="chev"></i></div>
+      <div class="select" style="width:140px"><span class="value placeholder">状态</span><i data-i="chev-down" class="chev"></i></div>
+      <div class="right"><span class="hint">更新于 14:32:08</span><button class="btn icon" aria-label="刷新"><i data-i="refresh"></i></button><span class="vsep"></span><button class="btn"><i data-i="upload"></i>导入工程</button><button class="btn primary"><i data-i="plus"></i>新建工程</button></div>
+    </div>
+    <div class="table-wrap">
+      <table class="table"><thead><tr><th style="width:30%">工程名称</th><th>类型</th><th>版本</th><th>状态</th><th>创建人</th><th>创建时间</th><th style="width:150px">操作</th></tr></thead><tbody id="rows"></tbody></table>
+    </div>
+    <div class="table-foot"><span class="muted">共 128 条</span></div>
+  </section>
+
+  <!-- 环境切换面板：右缘与切换器对齐，宽 340 -->
+  <div class="popup dropdown env-panel" role="dialog" aria-label="切换环境">
+    <div class="input sm search"><i data-i="search"></i><input placeholder="搜索环境"></div>
+    <div class="list" role="listbox">
+      <div class="env-row is-on" role="option" aria-selected="true"><span class="tag error">生产</span><span class="n">华东生产</span><span class="role">环境管理员</span><i data-i="check" class="ok"></i></div>
+      <div class="env-row" role="option"><span class="tag error">生产</span><span class="n">华南生产</span><span class="role">环境操作员</span><span class="ok"></span></div>
+      <div class="env-row" role="option"><span class="tag error">生产</span><span class="n">海外生产</span><span class="role">只读成员</span><span class="ok"></span></div>
+      <div class="env-row is-hover" role="option"><span class="tag warning">预发布</span><span class="n">华东预发布</span><span class="role">环境管理员</span><span class="ok"></span></div>
+      <div class="env-row" role="option"><span class="tag warning">预发布</span><span class="n">华南预发布</span><span class="role">只读成员</span><span class="ok"></span></div>
+      <div class="env-row" role="option"><span class="tag success">开发</span><span class="n">研发联调</span><span class="role">环境操作员</span><span class="ok"></span></div>
+      <div class="env-row" role="option"><span class="tag success">开发</span><span class="n">性能测试</span><span class="role">环境操作员</span><span class="ok"></span></div>
+      <div class="env-row" role="option"><span class="tag">自定义</span><span class="n">灾备演练</span><span class="role">环境管理员</span><span class="ok"></span></div>
+      <div class="env-row" role="option"><span class="tag">自定义</span><span class="n">演示环境</span><span class="role">只读成员</span><span class="ok"></span></div>
+    </div>
+    <div class="env-foot"><span class="hint">切换后停留在“交付管理 › 交付工程”</span><a href="#"><i data-i="settings" style="vertical-align:-3px"></i> 管理环境</a></div>
+  </div>
+<script>
+const rows = [["核心交易平台 3.2.0 部署", "部署", "3.2.0.12", ["processing", "进行中"], "李工", "2026-12-02 09:14:27"], ["支付网关扩容", "扩容", "3.1.4.0", ["warning", "待确认"], "王敏", "2026-12-01 16:40:03"], ["订单中心升级 3.2.0", "升级", "3.2.0.8", ["success", "成功"], "李工", "2026-12-01 10:22:51"], ["消息平台 3.0.9 部署", "部署", "3.0.9.3", ["error", "失败"], "赵磊", "2026-11-30 21:05:44"], ["用户中心升级 3.1.9", "升级", "3.1.9.2", ["success", "成功"], "王敏", "2026-11-30 15:31:09"], ["风控引擎扩容", "扩容", "3.1.4.0", ["", "已取消"], "赵磊", "2026-11-29 11:48:36"], ["报表服务 3.1.2 部署", "部署", "3.1.2.5", ["success", "成功"], "李工", "2026-11-28 17:03:12"], ["网关集群升级 3.2.0", "升级", "3.2.0.6", ["processing", "进行中"], "陈晨", "2026-11-28 09:27:55"], ["结算中心 3.1.8 部署", "部署", "3.1.8.1", ["success", "成功"], "王敏", "2026-11-27 14:12:40"], ["搜索服务扩容", "扩容", "3.1.4.0", ["success", "成功"], "陈晨", "2026-11-26 19:55:18"], ["通知中心升级 3.1.7", "升级", "3.1.7.3", ["success", "成功"], "赵磊", "2026-11-26 10:03:27"], ["文件服务升级 3.1.5", "升级", "3.1.5.4", ["success", "成功"], "王敏", "2026-11-25 09:20:11"]];
+document.getElementById("rows").innerHTML = rows.map(([n, t, v, [c, s], who, at]) => `<tr><td><a class="name" href="#">${n}</a></td><td><span class="tag">${t}</span></td><td class="num">${v}</td><td><span class="status ${c}">${s}</span></td><td>${who}</td><td class="num muted nowrap">${at}</td><td><span class="actions"><button class="btn link">查看</button><button class="btn link">导出</button><button class="btn link">更多<i data-i="chev-down"></i></button></span></td></tr>`).join("");
+</script>
+<script src="kit.js"></script>
+<script>
+  // 面板挂在切换器下方 4px，右缘对齐
+  const r = document.querySelector(".env-switch").getBoundingClientRect(), p = document.querySelector(".env-panel");
+  p.style.top = (r.bottom + 4) + "px"; p.style.left = (r.right - p.offsetWidth) + "px";
+</script>
+</body></html>

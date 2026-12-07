@@ -1,0 +1,511 @@
+package platform
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"liveops/internal/legacymodel"
+	"liveops/internal/legacysystem"
+	"liveops/internal/legacytransfer"
+	"liveops/internal/nodeoperation"
+)
+
+//go:embed basic_operations.sql
+var basicNodeOperationsSchema string
+
+type basicServer struct {
+	HostName string `json:"hostName"`
+	Address  string `json:"ip1"`
+}
+
+type basicParameters struct {
+	Mode        string                 `json:"mode,omitempty"`
+	Group       string                 `json:"group,omitempty"`
+	Name        string                 `json:"fileName,omitempty"`
+	Destination string                 `json:"destFile,omitempty"`
+	Replace     *bool                  `json:"replace,omitempty"`
+	Source      string                 `json:"source,omitempty"`
+	Package     string                 `json:"packageID,omitempty"`
+	Path        string                 `json:"fileUrl,omitempty"`
+	ScriptType  string                 `json:"scriptType,omitempty"`
+	Script      string                 `json:"script,omitempty"`
+	Parameters  []basicScriptParameter `json:"parameter,omitempty"`
+}
+
+type basicScriptParameter struct {
+	Key         string `json:"key"`
+	Value       string `json:"value"`
+	Description string `json:"desc,omitempty"`
+}
+
+type basicJobInput struct {
+	Name       string          `json:"jobName"`
+	Type       string          `json:"taskExeType"`
+	Mode       *int            `json:"jobType"`
+	Timeout    int             `json:"timeout"`
+	Servers    []basicServer   `json:"serverList"`
+	User       string          `json:"executeUser"`
+	ApplyType  int             `json:"applyType"`
+	Reference  string          `json:"fourName"`
+	AgentTag   int             `json:"agentTag"`
+	Parameters basicParameters `json:"jobParameters"`
+}
+
+// Original forms submit both JSON numbers and decimal strings (including applyType="0").
+func (in *basicJobInput) UnmarshalJSON(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for _, k := range []string{"jobType", "timeout", "applyType", "agentTag"} {
+		raw := fields[k]
+		if len(raw) > 0 && raw[0] == '"' {
+			var s string
+			if err := json.Unmarshal(raw, &s); err != nil {
+				return err
+			}
+			v, err := strconv.ParseInt(s, 10, 32)
+			if err != nil {
+				return err
+			}
+			fields[k] = json.RawMessage(strconv.FormatInt(v, 10))
+		}
+	}
+	normalized, err := json.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	type plain basicJobInput
+	return json.Unmarshal(normalized, (*plain)(in))
+}
+
+var basicName = regexp.MustCompile(`^[\p{Han}a-zA-Z0-9._-]+$`)
+var basicIdentity = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
+var basicDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+func basicInvalid(message string) error { return &releaseError{422, message} }
+
+func basicResponse(w http.ResponseWriter, r *http.Request, value any, err error) {
+	if err == nil {
+		legacymodel.Write(w, r, legacymodel.Response{Code: "200", Message: "SUCCESS", Data: value})
+		return
+	}
+	var problem *releaseError
+	if errors.As(err, &problem) && problem.status == 422 {
+		legacymodel.Write(w, r, legacymodel.Response{Code: "201", Message: problem.message})
+		return
+	}
+	changeHTTP(w, err)
+}
+
+func (s *Server) registerBasicJobs(m *http.ServeMux) {
+	m.Handle("GET /liveops/opsSalt/api/salt/downLoadMasterFile", s.legacyAccess(http.HandlerFunc(s.downloadBasicObservation)))
+	for _, kind := range []string{"sendfile", "pushfile", "runscript"} {
+		h := s.legacyAccess(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var input basicJobInput
+			if e := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&input); e != nil {
+				basicResponse(w, r, nil, basicInvalid("作业请求格式错误"))
+				return
+			}
+			job, e := s.startBasicJob(r, kind, input)
+			basicResponse(w, r, job, e)
+		}))
+		m.Handle("POST /liveops/foundation/api/basicom/"+kind+"/start", h)
+	}
+}
+
+func (s *Server) downloadBasicObservation(w http.ResponseWriter, r *http.Request) {
+	host, filename := r.URL.Query().Get("hostName"), r.URL.Query().Get("targetFile")
+	if !catalogString(host, 128) || !nodeoperation.ValidPath(filename) {
+		basicResponse(w, r, nil, basicInvalid("主机或收集路径无效"))
+		return
+	}
+	var location string
+	err := s.DB.QueryRowContext(r.Context(), `SELECT t.receipt->>'message' FROM liveops_basic_targets t JOIN liveops_basic_jobs j ON j.job=t.job
+ WHERE t.node_name=$2 AND j.kind='pushfile' AND j.parameters->>'path'=$3 AND t.status='success' AND (
+  (t.transport='agent' AND EXISTS(SELECT 1 FROM nodes n WHERE n.id=t.node_id AND n.project_id=$1
+   AND n.name=t.node_name AND n.address=t.address AND n.environment=t.environment AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL))
+  OR
+  (t.transport='salt' AND EXISTS(SELECT 1 FROM liveops_basic_salt_ops o
+   JOIN liveops_salt_minion_bindings b ON b.app_id=o.app_id AND b.asset_id=o.asset_id AND b.grant_id=o.grant_id AND b.master_id=o.master_id
+   JOIN liveops_master_configs m ON m.id=b.master_id AND m.revision=o.master_revision
+   WHERE o.target=t.id AND o.app_id=$4 AND o.kind='pushfile'))
+ )
+ ORDER BY t.finished_at DESC,t.id LIMIT 1`, s.legacyProject(), host, filename, s.legacyAppID()).Scan(&location)
+	if errors.Is(err, sql.ErrNoRows) {
+		basicResponse(w, r, nil, basicInvalid("当前环境没有该主机文件的已确认回执"))
+		return
+	}
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	legacytransfer.ServeFile(w, r, s.DB, location)
+}
+
+func validateBasicJob(in *basicJobInput) error {
+	if !basicName.MatchString(in.Name) || utf8.RuneCountInString(in.Name) > 32 || !basicIdentity.MatchString(in.Type) || len(in.Type) > 32 ||
+		in.Mode == nil || (*in.Mode != 0 && *in.Mode != 1) || len(in.Servers) == 0 || len(in.Servers) > 32 {
+		return basicInvalid("请核对作业名称、执行类型及目标机器列表")
+	}
+	if in.Timeout == 0 {
+		in.Timeout = 300
+	}
+	if in.Timeout < 100 || in.Timeout > 9999 || len(in.User) > 32 || in.User != "" && !basicIdentity.MatchString(in.User) ||
+		in.ApplyType < 0 || in.ApplyType > 3 || in.AgentTag < 0 || in.AgentTag > 1 || len(in.Reference) > 50 || in.Reference != "" && !basicIdentity.MatchString(in.Reference) {
+		return basicInvalid("作业超时时间、执行用户或申请信息无效")
+	}
+	names := make(map[string]bool)
+	for _, server := range in.Servers {
+		if !catalogString(server.HostName, 128) || !catalogString(server.Address, 512) || names[server.HostName] {
+			return basicInvalid("主机名称、地址无效或重复")
+		}
+		names[server.HostName] = true
+	}
+	return nil
+}
+
+func (s *Server) startBasicJob(r *http.Request, kind string, in basicJobInput) (string, error) {
+	if e := validateBasicJob(&in); e != nil {
+		return "", e
+	}
+	key := r.Header.Get("Idempotency-Key")
+	if len(key) > 256 {
+		return "", basicInvalid("幂等标识过长")
+	}
+	ctx := r.Context()
+	project, app, actor := s.legacyProject(), s.legacyAppID(), r.Header.Get("userid")
+	payload, e := json.Marshal(in)
+	if e != nil {
+		return "", e
+	}
+	sum := sha256.Sum256(append([]byte(kind+"\x00"), payload...))
+	fingerprint := hex.EncodeToString(sum[:])
+	tx, e := s.DB.BeginTx(ctx, nil)
+	if e != nil {
+		return "", e
+	}
+	defer tx.Rollback()
+	if e = lockReleaseProject(ctx, tx, project); e != nil {
+		return "", e
+	}
+	var role string
+	e = tx.QueryRowContext(ctx, "SELECT role FROM memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE", project, actor).Scan(&role)
+	if errors.Is(e, sql.ErrNoRows) || e == nil && ranks[role] < ranks["operator"] {
+		return "", &releaseError{403, "需要当前环境的操作权限"}
+	}
+	if e != nil {
+		return "", e
+	}
+	if key != "" {
+		var prior, priorFingerprint, priorApp string
+		e = tx.QueryRowContext(ctx, `SELECT j.job,j.fingerprint,coalesce(o.appid,'')
+ FROM liveops_basic_jobs j JOIN ops_job_t o ON o.job_oid=j.job WHERE j.requester=$1 AND j.request_key=$2`, actor, key).
+			Scan(&prior, &priorFingerprint, &priorApp)
+		if e == nil {
+			if priorFingerprint != fingerprint || kind == "sendfile" && priorApp != app {
+				return "", releaseConflict("相同幂等标识对应不同作业")
+			}
+			return prior, nil
+		}
+		if !errors.Is(e, sql.ErrNoRows) {
+			return "", e
+		}
+	}
+	operation := map[string]string{"sendfile": riskSendFile, "pushfile": riskPushFile, "runscript": riskRunScript}[kind]
+	if e = checkOperationRisk(r, tx, actor, project, operation, app); e != nil {
+		return "", e
+	}
+	id := uid()
+	if _, e = tx.ExecContext(ctx, `INSERT INTO ops_job_t(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
+ VALUES($1,$2,$3,$4,'running',$5,$6,$7,$8,$9,$9,clock_timestamp(),clock_timestamp(),clock_timestamp())`, id, in.Name, app, in.Type, string(payload), in.Timeout, in.ApplyType, in.Reference, actor); e != nil {
+		return "", e
+	}
+	var work nodeoperation.Work
+	work.User = in.User
+	work.Timeout = in.Timeout
+	blobPath, e := s.basicWorkParameters(ctx, tx, app, actor, kind, in.Parameters, &work)
+	if e != nil {
+		return "", e
+	}
+	params, e := json.Marshal(work)
+	if e != nil {
+		return "", e
+	}
+	if _, e = tx.ExecContext(ctx, `INSERT INTO liveops_basic_jobs(job,kind,parameters,requester,request_key,fingerprint,deadline)
+ VALUES($1,$2,$3,$4,nullif($5,''),$6,clock_timestamp()+make_interval(secs=>$7))`, id, kind, string(params), actor, key, fingerprint, in.Timeout); e != nil {
+		return "", e
+	}
+	if blobPath != "" {
+		result, e := tx.ExecContext(ctx, `UPDATE liveops_basic_jobs j SET payload=f.contents,size_bytes=octet_length(f.contents),digest=encode(f.sha256,'hex')
+ FROM liveops_transfer_file f JOIN ops_file_t catalog ON catalog.id=$4 AND catalog.appid=f.appid
+ WHERE j.job=$1 AND f.appid=$2 AND f.pathname=$3
+ AND (coalesce(catalog.file_md5,'')='' OR lower(catalog.file_md5)=md5(f.contents))
+ AND (coalesce(catalog.file_size,'') !~ '^[0-9]+$' OR catalog.file_size=octet_length(f.contents)::text)`, id, app, blobPath, in.Parameters.Package)
+		if e != nil {
+			return "", e
+		}
+		n, e := result.RowsAffected()
+		if e != nil {
+			return "", e
+		}
+		if n != 1 {
+			return "", basicInvalid("文件内容不可用")
+		}
+	}
+	targets, e := resolveBasicNativeTargets(ctx, tx, project, in.Servers, in.AgentTag == 0)
+	if e != nil {
+		return "", e
+	}
+	if kind == "sendfile" {
+		if e = s.resolveBasicSaltTargets(ctx, tx, actor, id, work, targets); e != nil {
+			return "", e
+		}
+	} else {
+		if e = s.resolveBasicSaltOps(ctx, tx, actor, kind, work, targets); e != nil {
+			return "", e
+		}
+	}
+	if e = insertResolvedBasicTargets(ctx, tx, id, kind, in, targets); e != nil {
+		return "", e
+	}
+	if _, e = tx.ExecContext(ctx, `INSERT INTO ops_job_log_t(id,job_oid,running_log,created_date,created_by)
+ VALUES($1,$1,jsonb_build_array(jsonb_build_object('taskType','start','message','作业已登记','time',to_char(clock_timestamp(),'YYYY-MM-DD HH24:MI:SS')))::text,clock_timestamp(),$2)`, id, actor); e != nil {
+		return "", e
+	}
+	if _, e = tx.ExecContext(ctx, "INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,$3,$4)", project, actor, operation, id); e != nil {
+		return "", e
+	}
+	return id, tx.Commit()
+}
+
+func (s *Server) basicWorkParameters(ctx context.Context, tx *sql.Tx, app, user, kind string, p basicParameters, work *nodeoperation.Work) (string, error) {
+	switch kind {
+	case "pushfile":
+		if !nodeoperation.ValidPath(p.Path) {
+			return "", basicInvalid("收集文件路径无效")
+		}
+		work.Path = p.Path
+	case "runscript":
+		if e := checkBasicScriptRules(ctx, tx, p.Script); e != nil {
+			return "", e
+		}
+		kind := strings.ToLower(p.ScriptType)
+		if len(p.Script) == 0 || len(p.Script) > 64<<10 || kind != "shell" && kind != "sh" && kind != "python" && kind != "python3" || len(p.Parameters) > 64 {
+			return "", basicInvalid("脚本类型、内容或参数无效")
+		}
+		if len(p.Parameters) == 0 && (kind == "shell" || kind == "sh") {
+			switch strings.TrimSpace(p.Script) {
+			case "hostname", "uptime", "uname -s", "uname -m":
+				work.Check = strings.TrimSpace(p.Script)
+				return "", nil
+			}
+		}
+		var registered bool
+		if e := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM ops_script_t WHERE appid=$1 AND lower(type)=$2 AND content=$3)", app, kind, p.Script).Scan(&registered); e != nil {
+			return "", e
+		}
+		if !registered {
+			return "", basicInvalid("当前环境的脚本库没有该内容")
+		}
+		work.ScriptType = kind
+		work.ScriptDigest = releaseHash([]byte(p.Script))
+		work.Parameters = make(map[string]string, len(p.Parameters))
+		for _, v := range p.Parameters {
+			if len(v.Key) > 64 || !basicIdentity.MatchString(v.Key) || len(v.Value) == 0 || len(v.Value) > 2048 || strings.ContainsRune(v.Value, '\x00') {
+				return "", basicInvalid("脚本参数无效")
+			}
+			if _, exists := work.Parameters[v.Key]; exists {
+				return "", basicInvalid("脚本参数重复")
+			}
+			work.Parameters[v.Key] = v.Value
+		}
+	case "sendfile":
+		mode, e := strconv.ParseUint(p.Mode, 8, 32)
+		if e != nil || mode > 0777 || p.Replace == nil || !basicName.MatchString(p.Name) || !basicIdentity.MatchString(p.Package) || len(p.Package) > 128 || p.Group != "" && !basicIdentity.MatchString(p.Group) {
+			return "", basicInvalid("分发文件、权限或来源参数无效")
+		}
+		var name, objectKey string
+		e = tx.QueryRowContext(ctx, "SELECT file_name,file_url FROM ops_file_t WHERE id=$1 AND appid=$2 AND lower(source)=lower($3)", p.Package, app, p.Source).Scan(&name, &objectKey)
+		if errors.Is(e, sql.ErrNoRows) {
+			return "", basicInvalid("当前环境没有登记该源文件")
+		}
+		if e != nil {
+			return "", e
+		}
+		if !basicName.MatchString(name) || name != p.Name {
+			return "", basicInvalid("文件名称与登记记录不符")
+		}
+		dest := p.Destination
+		if strings.HasSuffix(dest, "/") {
+			dest = strings.TrimSuffix(dest, "/")
+		}
+		if dest != "" && !nodeoperation.ValidPath(dest) {
+			return "", basicInvalid("目标目录无效")
+		}
+		if !strings.Contains(p.Destination, ".") {
+			dest = path.Join(dest, name)
+		}
+		if !nodeoperation.ValidPath(dest) {
+			return "", basicInvalid("目标文件路径无效")
+		}
+		work.Path, work.Backup, work.Mode, work.Group = dest, *p.Replace, uint32(mode), p.Group
+		logical := "/" + strings.TrimPrefix(objectKey, "/")
+		if !nodeoperation.ValidPath(logical) {
+			return "", basicInvalid("源存储路径无效")
+		}
+		var exists bool
+		if e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM liveops_transfer_file WHERE appid=$1 AND pathname=$2)", app, logical).Scan(&exists); e != nil {
+			return "", e
+		}
+		if exists {
+			return logical, nil
+		}
+		storage := s.options.Delivery.Storage.WithTx(tx)
+		if !storage.Configured() || storage.DefaultBucket == "" {
+			return "", basicInvalid("当前环境没有该文件内容或已登记的对象存储")
+		}
+		body, n, e := storage.OpenObject(ctx, storage.DefaultBucket, strings.TrimPrefix(logical, "/"))
+		if e != nil {
+			return "", basicInvalid("环境仓库读取文件失败")
+		}
+		defer body.Close()
+		if e = legacytransfer.SaveStream(ctx, tx, app, user, logical, body, n); e != nil {
+			return "", basicInvalid("源文件未完整读取")
+		}
+		return logical, nil
+	}
+	return "", nil
+}
+
+func checkBasicScriptRules(ctx context.Context, tx *sql.Tx, script string) error {
+	_, err := basicScriptRuleDigest(ctx, tx, &script)
+	return err
+}
+
+func basicScriptRuleDigest(ctx context.Context, tx *sql.Tx, script *string) (string, error) {
+	rules, err := legacysystem.ReadScriptRules(ctx, tx)
+	if err != nil {
+		return "", err
+	}
+	digest, err := rules.Check(script)
+	if err != nil {
+		return "", basicInvalid(err.Error())
+	}
+	return digest, nil
+}
+
+type basicTargetPlan struct {
+	server                              basicServer
+	nodeID, environment, credentialHash string
+	transport                           string
+	salt                                basicSaltTargetPlan
+	saltOp                              basicSaltOpPlan
+}
+
+func resolveBasicNativeTargets(ctx context.Context, tx *sql.Tx, project string, servers []basicServer, allowSalt bool) ([]basicTargetPlan, error) {
+	targets := make([]basicTargetPlan, len(servers))
+	for i, server := range servers {
+		resolved := &targets[i]
+		resolved.server = server
+		rows, err := tx.QueryContext(ctx, `SELECT id,environment,token_hash FROM nodes
+ WHERE project_id=$1 AND name=$2 AND address=$3 AND disabled_at IS NULL LIMIT 2 FOR SHARE`, project, server.HostName, server.Address)
+		if err != nil {
+			return nil, err
+		}
+		count := 0
+		for rows.Next() {
+			if err = rows.Scan(&resolved.nodeID, &resolved.environment, &resolved.credentialHash); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			count++
+		}
+		if err = rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if err = rows.Close(); err != nil {
+			return nil, err
+		}
+		switch {
+		case count == 1:
+			resolved.transport = "agent"
+		case count == 0 && allowSalt:
+			resolved.transport = "salt"
+			resolved.environment = project
+		default:
+			return nil, basicInvalid("目标主机未唯一登记在当前环境")
+		}
+	}
+	return targets, nil
+}
+
+func insertBasicTargets(ctx context.Context, tx *sql.Tx, project, job string, in basicJobInput) error {
+	targets, err := resolveBasicNativeTargets(ctx, tx, project, in.Servers, false)
+	if err != nil {
+		return err
+	}
+	return insertResolvedBasicTargets(ctx, tx, job, "", in, targets)
+}
+
+func insertResolvedBasicTargets(ctx context.Context, tx *sql.Tx, job, kind string, in basicJobInput, targets []basicTargetPlan) error {
+	parent := uid()
+	create := func(id, previous, kind, state string, order int) error {
+		_, e := tx.ExecContext(ctx, `INSERT INTO ops_task_t(id,job_oid,status,task_type,order_by_task,parent_oid,timeout_second,created_date)
+ VALUES($1,$2,$3,$4,$5,nullif($6,''),$7,clock_timestamp())`, id, job, state, kind, order, previous, in.Timeout)
+		return e
+	}
+	if e := create(parent, "", "start", "success", 0); e != nil {
+		return e
+	}
+	order := 0
+	for i, target := range targets {
+		if i == 0 || *in.Mode == 1 {
+			next := uid()
+			order += i + 1
+			if err := create(next, parent, in.Type, "new", order); err != nil {
+				return err
+			}
+			parent = next
+		}
+		server := target.server
+		if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_host_t(task_oid,host_name) VALUES($1,$2)", parent, server.HostName); err != nil {
+			return err
+		}
+		targetID := uid()
+		var node, credential any
+		if target.transport == "agent" {
+			node, credential = target.nodeID, target.credentialHash
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO liveops_basic_targets
+ (id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',$10)`,
+			targetID, job, parent, node, server.HostName, server.Address, target.environment, credential, order, target.transport); err != nil {
+			return err
+		}
+		if target.transport == "salt" {
+			if kind == "sendfile" {
+				if err := target.salt.insert(ctx, tx, targetID); err != nil {
+					return err
+				}
+			} else {
+				if err := target.saltOp.insert(ctx, tx, targetID); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return create(uid(), parent, "end", "new", order+1)
+}

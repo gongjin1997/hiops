@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>job-20261202-112604 · 部署堆栈 · 运维平台</title><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="kit.css">
+<style>
+  .pane-title { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px; flex: none; font-weight: 600; }
+  .pane-title .hint { font-weight: 400; margin-left: auto; }
+  .host { display: flex; align-items: center; gap: 8px; height: 36px; margin: 0 8px; padding: 0 8px; border-radius: var(--hi-radius); cursor: pointer; white-space: nowrap; }
+  .host + .host { margin-top: 2px; }
+  .host:hover { background: var(--hi-color-fill-2); }
+  .host.is-on { background: var(--hi-color-primary-bg); color: var(--hi-color-primary); font-weight: 600; }
+  .host .status { margin-left: auto; font-weight: 400; font-size: 12px; color: var(--hi-color-text-secondary); }
+  .host .ch { margin-left: 6px; }
+  .log-bar { display: flex; align-items: center; gap: 16px; height: 48px; padding: 0 16px; border-bottom: 1px solid var(--hi-color-border); flex: none; }
+  .log-bar .right { margin-left: auto; display: flex; align-items: center; gap: 16px; }
+</style></head>
+<body data-nav="apps/stacks" data-crumb="应用部署 / 部署堆栈 / job-20261202-112604" data-env="production" data-env-name="华东生产">
+  <section class="card fill split" style="flex-direction:row">
+    <!-- 左：执行摘要 + 步骤 -->
+    <div class="pane" style="width:272px;flex:none">
+      <div class="obj-head">
+        <div class="name">job-20261202-112604</div>
+        <div class="meta"><span class="tag info"><i data-i="clock"></i>执行中</span></div>
+        <dl>
+          <dt>模板</dt><dd><a href="#">order-service 部署</a> · 1.4.0</dd>
+          <dt>创建人</dt><dd>李工</dd>
+          <dt>开始时间</dt><dd class="num">2026-12-02 11:26:04</dd>
+          <dt>已用时</dt><dd class="num">2 分 37 秒</dd>
+        </dl>
+      </div>
+      <div class="scroll" style="padding:8px 0" role="tree" aria-label="部署步骤">
+        <div class="tl-row l1 done"><span class="node"></span>分发制品包<span class="meta">41 秒</span></div>
+        <div class="tl-row l1 done"><span class="node"></span>停止旧服务<span class="meta">6 秒</span></div>
+        <div class="tl-row l1 done"><span class="node"></span>更新运行配置<span class="meta">9 秒</span></div>
+        <div class="tl-row l1 on"><span class="node"></span>启动服务<span class="meta" style="color:inherit">1 分 41 秒</span></div>
+        <div class="tl-row l1 todo"><span class="node"></span>健康检查</div>
+      </div>
+    </div>
+
+    <!-- 右：当前步骤。主机列表 + 日志 -->
+    <div class="pane fill">
+      <div class="step-head line">
+        <h2 class="title">启动服务</h2><span class="status processing">执行中</span>
+        <div class="extra">
+          <span class="hint">更新于 11:28:41</span>
+          <button class="btn">执行参数</button><button class="btn">执行历史<i data-i="chev-down"></i></button><button class="btn danger-outline"><i data-i="stop"></i>终止</button>
+        </div>
+      </div>
+      <div class="split fill">
+        <div class="pane" style="width:248px;flex:none">
+          <div class="pane-title">目标主机<span class="hint">成功 3 · 执行中 2 · 失败 1</span></div>
+          <div class="scroll" style="padding-bottom:8px">
+            <div class="host"><span class="mono">hd-prod-app-01</span><span class="tag ch">Agent</span><span class="status success">成功</span></div>
+            <div class="host"><span class="mono">hd-prod-app-02</span><span class="tag ch">Agent</span><span class="status success">成功</span></div>
+            <div class="host"><span class="mono">hd-prod-app-03</span><span class="tag ch">Agent</span><span class="status success">成功</span></div>
+            <div class="host"><span class="mono">hd-prod-app-04</span><span class="tag ch">Salt</span><span class="status processing">执行中</span></div>
+            <div class="host"><span class="mono">hd-prod-app-05</span><span class="tag ch">Salt</span><span class="status processing">执行中</span></div>
+            <div class="host is-on"><span class="mono">hd-prod-app-07</span><span class="tag ch">Agent</span><span class="status error">失败</span></div>
+          </div>
+        </div>
+        <div class="pane fill">
+          <div class="log-bar">
+            <div class="input" style="width:220px"><i data-i="search"></i><input value="timeout"><span class="suffix num">1 / 2</span></div>
+            <div class="right"><span class="switch is-on"><span class="track"></span>自动换行</span><span class="switch"><span class="track"></span>跟随最新</span><button class="btn icon" aria-label="复制"><i data-i="copy"></i></button><button class="btn icon" aria-label="导出全部日志"><i data-i="download"></i></button><button class="btn icon" aria-label="全屏"><i data-i="expand"></i></button></div>
+          </div>
+          <div class="code flush wrap fill" role="log" aria-label="hd-prod-app-07 的日志">
+            <div class="ln"><span class="n">1</span><span class="c dim">11:27:00 开始执行 start-service.sh，超时 300 秒</span></div>
+            <div class="ln"><span class="n">2</span><span class="c">+ systemctl daemon-reload</span></div>
+            <div class="ln"><span class="n">3</span><span class="c">+ systemctl restart order-service</span></div>
+            <div class="ln"><span class="n">4</span><span class="c">+ for i in $(seq 1 30)</span></div>
+            <div class="ln"><span class="n">5</span><span class="c">+ curl -fsS --max-time 3 http://127.0.0.1:8080/actuator/health</span></div>
+            <div class="ln is-hit"><span class="n">6</span><span class="c warn">curl: (28) Operation timeout after 3001 milliseconds with 0 bytes received</span></div>
+            <div class="ln"><span class="n">7</span><span class="c">+ sleep 10</span></div>
+            <div class="ln"><span class="n">8</span><span class="c">+ curl -fsS --max-time 3 http://127.0.0.1:8080/actuator/health</span></div>
+            <div class="ln"><span class="n">9</span><span class="c warn">curl: (7) Failed to connect to 127.0.0.1 port 8080: Connection refused</span></div>
+            <div class="ln"><span class="n">10</span><span class="c">+ journalctl -u order-service -n 5 --no-pager</span></div>
+            <div class="ln"><span class="n">11</span><span class="c">12月 02 11:27:21 hd-prod-app-07 java[23817]: Caused by: java.net.ConnectException: Connection refused (10.18.6.11:3306)</span></div>
+            <div class="ln"><span class="n">12</span><span class="c">12月 02 11:27:21 hd-prod-app-07 java[23817]: HikariPool-1 - Exception during pool initialization.</span></div>
+            <div class="ln"><span class="n">13</span><span class="c">12月 02 11:27:22 hd-prod-app-07 systemd[1]: order-service.service: Main process exited, code=exited, status=1/FAILURE</span></div>
+            <div class="ln"><span class="n">14</span><span class="c">+ sleep 10</span></div>
+            <div class="ln"><span class="n">15</span><span class="c dim">…</span></div>
+            <div class="ln is-hit"><span class="n">16</span><span class="c err">11:28:41 步骤失败：健康检查 timeout，退出码 124</span></div>
+          </div>
+          <div class="card-foot" style="min-height:48px;padding:0 16px"><span class="status error">失败 · 退出码 124</span><span class="hint">start-service.sh · 执行账号 appuser</span><button class="btn sm" style="margin-left:auto">重试此主机</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+<script src="kit.js"></script>
+</body></html>

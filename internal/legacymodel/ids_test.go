@@ -1,0 +1,64 @@
+package legacymodel
+
+import (
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestNumberSequenceWithClockRollbackAndRollover(t *testing.T) {
+	const start = int64(1790000000000)
+	g := snowflake{lastMillis: -1, workerBits: 77 << 12}
+	last := int64(-1)
+	for i := 0; i < 10000; i++ {
+		wall := start
+		if i > 5 {
+			wall -= 30000
+		}
+		n, err := g.nextAt(wall)
+		id, e := strconv.ParseInt(n, 10, 64)
+		if err != nil || e != nil || id <= last || id>>12&1023 != 77 {
+			t.Fatal(i, n, err, e)
+		}
+		last = id
+	}
+	if g.lastMillis != start+2 {
+		t.Fatal(g.lastMillis)
+	}
+	const workers = 12
+	ids := make(chan string, workers*500)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 500 {
+				value, _ := g.nextAt(start + 1)
+				ids <- value
+			}
+		}()
+	}
+	wg.Wait()
+	close(ids)
+	seen := map[string]bool{}
+	for v := range ids {
+		if seen[v] {
+			t.Fatal("collision", v)
+		}
+		seen[v] = true
+	}
+}
+
+func TestModelTimestampsRemainOrderedAcrossClockCorrections(t *testing.T) {
+	c := modelClock{}
+	start := time.Unix(1790000000, 0)
+	for _, entry := range []struct{ elapsed, wall, want time.Duration }{
+		{0, 0, 0}, {time.Second, -time.Minute, time.Second}, {2 * time.Second, -59 * time.Second, 2 * time.Second}, {3 * time.Second, time.Hour, time.Hour}, {4 * time.Second, 0, time.Hour + time.Second},
+	} {
+		got := c.observe(start.Add(entry.elapsed), start.Add(entry.wall))
+		if !got.Equal(start.Add(entry.want)) {
+			t.Fatalf("%v: got %s", entry, got)
+		}
+	}
+}

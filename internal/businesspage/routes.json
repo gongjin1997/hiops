@@ -1,0 +1,13 @@
+{
+  "documents": [
+    "/liveops/", "/liveops/appdeploy/", "/liveops/cmdb/", "/liveops/config/",
+    "/liveops/deployDelivers/", "/liveops/liveopsIac/", "/liveops/nodemanage/", "/liveops/resource-orders/", "/liveops/systemcfg/"
+  ],
+  "managedSettings": [
+    "/", "/admin/user", "/admin/role", "/admin/perm", "/admin/appPerm", "/admin/timedtask",
+    "/systemcfg/environments", "/systemcfg/authManager", "/systemcfg/hostSoftware", "/systemcfg/saltMinions",
+    "/systemcfg/componentTemplates", "/systemcfg/specHistory", "/systemcfg/integrations",
+    "/templateConfig/component", "/systemcfg/specConfig/history", "/envConfig/specConfig/history",
+    "/apiConfig/apiManage", "/apiConfig/apiManage/apiRouter", "/apiConfig/apiManage/mapping", "/apiConfig/apiManage/useRule"
+  ]
+}

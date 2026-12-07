@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>部署模板 · 应用部署 · 运维平台</title><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="kit.css"></head>
+<body data-nav="apps/templates" data-crumb="应用部署 / 部署模板" data-env="staging" data-env-name="华东预发布">
+  <section class="card fill">
+    <div class="tabs">
+      <a class="tab is-on">基础模板<span class="n">24</span></a><a class="tab">组合模板<span class="n">6</span></a><a class="tab">运行组<span class="n">3</span></a>
+    </div>
+    <div class="toolbar">
+      <div class="input" style="width:280px"><i data-i="search"></i><input placeholder="搜索模板名称"></div>
+      <div class="select" style="width:140px"><span class="value placeholder">可见范围</span><i data-i="chev-down" class="chev"></i></div>
+      <div class="right">
+        <button class="btn icon" aria-label="刷新"><i data-i="refresh"></i></button>
+        <span class="vsep"></span>
+        <button class="btn"><i data-i="upload"></i>导入模板</button>
+        <button class="btn primary"><i data-i="plus"></i>新建模板</button>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th style="width:44px"><span class="check"><span class="box"></span></span></th><th style="width:24%">模板名称</th><th>当前版本</th><th>可见范围</th><th class="r">步骤数</th><th class="r">部署次数</th><th>创建人</th><th>最后更新时间 <span class="sort"><i data-i="sort"></i></span></th><th style="width:170px">操作</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="table-foot"><span class="muted">共 24 条</span><div class="pager"><span class="pg is-disabled"><i data-i="chev-left"></i></span><span class="pg is-on">1</span><span class="pg">2</span><span class="pg"><i data-i="chev-right"></i></span><div class="select" style="width:104px;margin-left:8px"><span class="value">20 条/页</span><i data-i="chev-down" class="chev"></i></div></div></div>
+  </section>
+<script>
+const rows = [["order-service 部署", "1.4.0", "公开", 6, 38, "李工", "2026-12-01 18:22:10"], ["payment-gateway 部署", "1.2.1", "公开", 8, 21, "王敏", "2026-12-01 11:05:47"], ["settlement-core 升级", "2.0.0", "私有", 5, 9, "李工", "2026-11-30 16:48:33"], ["risk-engine 部署", "1.1.0", "公开", 7, 14, "赵磊", "2026-11-29 09:12:05"], ["中间件初始化", "1.0.3", "公开", 4, 52, "陈晨", "2026-11-27 20:31:18"], ["日志采集 Agent 安装", "1.0.0", "公开", 3, 126, "陈晨", "2026-11-25 14:02:56"], ["report-service 部署", "0.9.2", "私有", 6, 2, "王敏", "2026-11-22 10:40:21"], ["配置下发", "1.3.0", "公开", 2, 77, "李工", "2026-11-20 17:15:09"], ["数据库变更执行", "1.0.1", "私有", 5, 11, "赵磊", "2026-11-18 08:55:42"], ["网关灰度切流", "0.8.0", "私有", 9, 4, "李工", "2026-11-15 13:27:30"]];
+document.getElementById("rows").innerHTML = rows.map(([n, v, vis, steps, runs, who, at]) => `<tr><td><span class="check"><span class="box"></span></span></td><td><a class="name" href="#">${n}</a></td><td class="num">${v}</td><td><span class="tag ${vis === "公开" ? "info" : ""}">${vis}</span></td><td class="r num">${steps}</td><td class="r num">${runs}</td><td>${who}</td><td class="num muted nowrap">${at}</td><td><span class="actions"><button class="btn link">部署</button><button class="btn link">编辑</button><button class="btn link">更多 <i data-i="chev-down"></i></button></span></td></tr>`).join("");
+</script>
+<script src="kit.js"></script>
+</body></html>

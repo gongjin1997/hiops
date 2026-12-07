@@ -1,0 +1,93 @@
+{
+  "scope": "隔离回环、受信 HTTPS、真实 Salt 进程与 PostgreSQL 16。数据来自本地验收环境。",
+  "upstreamRelease": "3008.6",
+  "distribution": {
+    "source": "https://github.com/saltstack/salt/releases/download/v3008.6/salt-3008.6-onedir-linux-x86_64.tar.xz",
+    "digestSource": "https://api.github.com/repos/saltstack/salt/releases/tags/v3008.6",
+    "sha256": "358fafbd598eee4854848068bd56dc718a1a955f8d6f56b983831bcaa3b82eda",
+    "publishedAt": "2026-12-01T22:36:21Z"
+  },
+  "executables": [
+    "salt-master 3008.6 (Argon)",
+    "salt-minion 3008.6 (Argon)",
+    "salt-api 3008.6 (Argon)",
+    "salt-key 3008.6 (Argon)"
+  ],
+  "upstreamAuthenticationAndMinion": {
+    "loginHTTP": 200,
+    "withoutTokenHTTP": 401,
+    "tlsVerified": true,
+    "minion": "liveops-salt-proof-minion",
+    "calls": {
+      "test.ping": {
+        "http": 200,
+        "return": [
+          {
+            "liveops-salt-proof-minion": true
+          }
+        ]
+      },
+      "test.version": {
+        "http": 200,
+        "return": [
+          {
+            "liveops-salt-proof-minion": "3008.6"
+          }
+        ]
+      }
+    }
+  },
+  "goSystemManagement": {
+    "liveOpsSHA256": "0e130d3558947837f86ce5d79aca45bfaf6a4f125c3dc707847a5ba69ccd2b4d",
+    "newRecord": "fail",
+    "scan": "ok",
+    "readWithoutScanKeptStoredStatus": true,
+    "disconnectAndReconnect": [
+      "ok",
+      "fail",
+      "ok"
+    ],
+    "connectionResultCodeBadThenGood": [
+      1,
+      0
+    ],
+    "sameNumericIdAcrossEnvironmentsIsolated": true,
+    "viewerHttpStatus": 403,
+    "oldLoginAfterRotation": 401,
+    "newLoginAfterRotation": 200,
+    "maskedEditKeptCredential": true,
+    "credentialCiphertextChanged": true,
+    "revisionBefore": 3,
+    "revisionAfter": 5,
+    "verifierFoundNoCredentialsOrTokensInCheckedOutputs": true,
+    "upstreamLoginRequests": [
+      {
+        "method": "POST",
+        "path": "/login",
+        "contentType": "application/json",
+        "accept": null,
+        "eauth": "pam",
+        "http": 200,
+        "responseContentType": "application/json",
+        "jsonObject": true,
+        "tokenPresent": true
+      },
+      {
+        "method": "POST",
+        "path": "/login",
+        "contentType": "application/json",
+        "accept": null,
+        "eauth": "pam",
+        "http": 200,
+        "responseContentType": "application/json",
+        "jsonObject": true,
+        "tokenPresent": true
+      }
+    ]
+  },
+  "evidenceSHA256": {
+    "salt": "979f419ff3a3d7cb5f9483b839f21ee12336234b9da6e992e8a1a6ef7c37d053",
+    "systemManagement": "3ed00179acdf4f822ff0ed6011d25f5615cf69e4b886bd93b36771180238f707",
+    "repeatedWithDaemonLogChecks": "fdfbad0d7098af17033ec1daf38f3ec688c80ab3497198a599ad7190e41d16c6"
+  }
+}
