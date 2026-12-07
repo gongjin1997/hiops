@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/legacydelivery"
+	"hiops/internal/delivery"
 )
 
 func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
@@ -61,7 +61,7 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 
 	s, h := projectionServer(t, Options{
 		LegacyAppID: app,
-		Delivery:    legacydelivery.Options{CredentialKey: credKey},
+		Delivery:    delivery.Options{CredentialKey: credKey},
 	})
 	admin := loginProjectionUser(t, h, "admin")
 	seedSaltHostFixture(t, s, credKey, saltSrv.URL, app, "cmdb-salt-asset-1", "cmdb-salt-1", "192.0.2.91", "salt-cmdb-minion-1")

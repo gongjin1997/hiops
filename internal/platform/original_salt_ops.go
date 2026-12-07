@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/legacysystem"
+	"hiops/internal/node"
 )
 
 func (a originalAgentAPI) canUseSaltOps(r *http.Request, scope saltScope) bool {
@@ -33,7 +33,7 @@ func (a originalAgentAPI) saltScriptAction(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	source := in.Args[0]
-	if !legacysystem.ValidSaltScriptSource(source) {
+	if !node.ValidSaltScriptSource(source) {
 		originalAgentResult(w, 422, nil, "仅允许执行 salt://script/ 下的已登记脚本")
 		return
 	}
@@ -57,14 +57,14 @@ func (a originalAgentAPI) saltScriptAction(w http.ResponseWriter, r *http.Reques
 	}
 	defer tx.Rollback()
 	ctx, app, actor := r.Context(), a.server.legacyAppID(), r.Header.Get("userid")
-	var targets []legacysystem.SaltTarget
+	var targets []node.SaltTarget
 	err = a.server.withSaltFileTables(ctx, tx, func(control string) error {
 		seen := map[string]bool{}
 		for _, name := range names {
 			if !validSaltSelector(name) {
 				return &releaseError{422, "Salt 目标主机无效"}
 			}
-			found, e := legacysystem.SaltTargets(ctx, tx, control, a.server.legacyProject(), app, name)
+			found, e := node.SaltTargets(ctx, tx, control, a.server.legacyProject(), app, name)
 			if e != nil {
 				return e
 			}
@@ -118,7 +118,7 @@ func (a originalAgentAPI) saltScriptAction(w http.ResponseWriter, r *http.Reques
 		callCtx, cancel := context.WithTimeout(ctx, 40*time.Second)
 		defer cancel()
 		for _, t := range targets {
-			res, e := a.salt.RunRegisteredScriptSync(callCtx, t, legacysystem.SaltScriptRequest{
+			res, e := a.salt.RunRegisteredScriptSync(callCtx, t, node.SaltScriptRequest{
 				Source: source, Digest: digest, Args: scriptArgs, Timeout: 30,
 			})
 			if e != nil {
@@ -165,7 +165,7 @@ func (a originalAgentAPI) saltPushAction(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	pathname := in.Args[0]
-	if !legacysystem.ValidSaltCollectPath(pathname) {
+	if !node.ValidSaltCollectPath(pathname) {
 		originalAgentResult(w, 422, nil, "收集文件路径无效")
 		return
 	}
@@ -188,13 +188,13 @@ func (a originalAgentAPI) saltPushAction(w http.ResponseWriter, r *http.Request,
 	ctx, app, actor := r.Context(), a.server.legacyAppID(), r.Header.Get("userid")
 	var accepted saltFileAdmission
 	err = a.server.withSaltFileTables(ctx, tx, func(control string) error {
-		var targets []legacysystem.SaltTarget
+		var targets []node.SaltTarget
 		seen := map[string]bool{}
 		for _, name := range names {
 			if !validSaltSelector(name) {
 				return &releaseError{422, "Salt 目标主机无效"}
 			}
-			found, e := legacysystem.SaltTargets(ctx, tx, control, a.server.legacyProject(), app, name)
+			found, e := node.SaltTargets(ctx, tx, control, a.server.legacyProject(), app, name)
 			if e != nil {
 				return e
 			}
@@ -236,7 +236,7 @@ func (a originalAgentAPI) saltAttrAction(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	var destination string
-	var attrs legacysystem.SaltFileAttributes
+	var attrs node.SaltFileAttributes
 	switch in.Function {
 	case "file.chown":
 		if len(in.Args) != 3 {
@@ -251,7 +251,7 @@ func (a originalAgentAPI) saltAttrAction(w http.ResponseWriter, r *http.Request,
 		}
 		destination, attrs.Mode = in.Args[0], in.Args[1]
 	}
-	if !legacysystem.ValidSaltFileAttributes(attrs) {
+	if !node.ValidSaltFileAttributes(attrs) {
 		originalAgentResult(w, 422, nil, "文件属主、属组或权限模式无效")
 		return
 	}
@@ -268,7 +268,7 @@ func (a originalAgentAPI) saltAttrAction(w http.ResponseWriter, r *http.Request,
 	defer tx.Rollback()
 	ctx, app := r.Context(), a.server.legacyAppID()
 	type pinnedTarget struct {
-		target legacysystem.SaltTarget
+		target node.SaltTarget
 		digest string
 	}
 	var pinned []pinnedTarget
@@ -278,7 +278,7 @@ func (a originalAgentAPI) saltAttrAction(w http.ResponseWriter, r *http.Request,
 			if !validSaltSelector(name) {
 				return &releaseError{422, "Salt 目标主机无效"}
 			}
-			found, e := legacysystem.SaltTargets(ctx, tx, control, a.server.legacyProject(), app, name)
+			found, e := node.SaltTargets(ctx, tx, control, a.server.legacyProject(), app, name)
 			if e != nil {
 				return e
 			}
@@ -332,7 +332,7 @@ func (a originalAgentAPI) saltAttrAction(w http.ResponseWriter, r *http.Request,
 				return &releaseError{403, "当前账号已失去 Salt 路由权限"}
 			}
 			return a.server.withSaltFileTables(c, checkTx, func(control string) error {
-				found, e := legacysystem.SaltTargets(c, checkTx, control, a.server.legacyProject(), app, p.target.Name)
+				found, e := node.SaltTargets(c, checkTx, control, a.server.legacyProject(), app, p.target.Name)
 				if e != nil {
 					return e
 				}
@@ -362,14 +362,14 @@ func (a originalAgentAPI) saltAttrAction(w http.ResponseWriter, r *http.Request,
 			originalAgentFailure(w, denied)
 			return
 		}
-		results[p.target.Name] = outcome == legacysystem.SaltFileSucceeded
+		results[p.target.Name] = outcome == node.SaltFileSucceeded
 	}
 	a.server.recordLegacyAudit(r, "legacy.salt."+in.Function, destination)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, portalInput{"return": []portalInput{results}})
 }
 
-func enqueueSaltOp(ctx context.Context, tx *sql.Tx, app, actor, fn, source, digest, args, requestKey string, targets []legacysystem.SaltTarget) (saltFileAdmission, error) {
+func enqueueSaltOp(ctx context.Context, tx *sql.Tx, app, actor, fn, source, digest, args, requestKey string, targets []node.SaltTarget) (saltFileAdmission, error) {
 	out := saltFileAdmission{job: uid()}
 	grants := make([]string, 0, len(targets))
 	for _, t := range targets {
@@ -482,7 +482,7 @@ func (a originalAgentAPI) lookupSaltOpOrHistory(r *http.Request, scope saltScope
 			if rev, ok := scope.External[d.grant]; !ok || rev != d.revision {
 				return &releaseError{403, "当前票据未授权此作业的所有主机"}
 			}
-			active, e := legacysystem.SaltTargets(ctx, tx, control, a.server.legacyProject(), app, d.name)
+			active, e := node.SaltTargets(ctx, tx, control, a.server.legacyProject(), app, d.name)
 			if e != nil {
 				return e
 			}
@@ -536,7 +536,7 @@ type saltOpWork struct {
 	asset, name, address, grant, minion       string
 	master, revision                          int64
 	previous, claim                           string
-	upstream                                  legacysystem.SaltFileJob
+	upstream                                  node.SaltFileJob
 	expired                                   bool
 }
 
@@ -567,7 +567,7 @@ func (s *Server) processOriginalSaltOp(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	settle := func(state, reason string, pid int, retcode *int, stdout, stderr string, upstream legacysystem.SaltFileJob) error {
+	settle := func(state, reason string, pid int, retcode *int, stdout, stderr string, upstream node.SaltFileJob) error {
 		save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
 		defer cancel()
 		_, err := s.DB.ExecContext(save, `UPDATE liveops_salt_op_targets
@@ -579,13 +579,13 @@ func (s *Server) processOriginalSaltOp(ctx context.Context) (bool, error) {
 		return err
 	}
 	if w.previous == "submitting" {
-		return true, settle("unknown", "提交中断，主控是否已受理未确认", 0, nil, "", "", legacysystem.SaltFileJob{})
+		return true, settle("unknown", "提交中断，主控是否已受理未确认", 0, nil, "", "", node.SaltFileJob{})
 	}
 	if w.expired {
 		if w.previous == "ready" {
-			return true, settle("failed", "作业在提交前已超时", 0, nil, "", "", legacysystem.SaltFileJob{})
+			return true, settle("failed", "作业在提交前已超时", 0, nil, "", "", node.SaltFileJob{})
 		}
-		return true, settle("unknown", "已过回执时限，作业结果未确认", 0, nil, "", "", legacysystem.SaltFileJob{})
+		return true, settle("unknown", "已过回执时限，作业结果未确认", 0, nil, "", "", node.SaltFileJob{})
 	}
 	tx, err := s.agentControlDB().BeginTx(ctx, nil)
 	if err != nil {
@@ -597,11 +597,11 @@ func (s *Server) processOriginalSaltOp(ctx context.Context) (bool, error) {
 		return true, err
 	}
 	if !allowed {
-		return true, settle("failed", "Salt 作业权限已失效", 0, nil, "", "", legacysystem.SaltFileJob{})
+		return true, settle("failed", "Salt 作业权限已失效", 0, nil, "", "", node.SaltFileJob{})
 	}
-	var target legacysystem.SaltTarget
+	var target node.SaltTarget
 	err = s.withSaltFileTables(ctx, tx, func(control string) error {
-		found, e := legacysystem.SaltTargets(ctx, tx, control, s.legacyProject(), w.app, w.name)
+		found, e := node.SaltTargets(ctx, tx, control, s.legacyProject(), w.app, w.name)
 		if e != nil {
 			return e
 		}
@@ -614,16 +614,16 @@ func (s *Server) processOriginalSaltOp(ctx context.Context) (bool, error) {
 	})
 	_ = tx.Rollback()
 	if err != nil {
-		return true, settle("failed", err.Error(), 0, nil, "", "", legacysystem.SaltFileJob{})
+		return true, settle("failed", err.Error(), 0, nil, "", "", node.SaltFileJob{})
 	}
 
 	callCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	backend := s.registeredSalt()
 	if w.previous == "ready" {
-		var job legacysystem.SaltFileJob
+		var job node.SaltFileJob
 		if w.fn == "cmd.script" {
-			job, err = backend.SubmitRegisteredScript(callCtx, target, legacysystem.SaltScriptRequest{
+			job, err = backend.SubmitRegisteredScript(callCtx, target, node.SaltScriptRequest{
 				Source: w.source, Digest: w.digest, Args: w.args, Timeout: 300,
 			})
 		} else {
@@ -631,32 +631,32 @@ func (s *Server) processOriginalSaltOp(ctx context.Context) (bool, error) {
 		}
 		if err != nil {
 			state, msg := "failed", "Salt 主控拒绝或无法提交作业"
-			if errors.Is(err, legacysystem.ErrSaltFileUnconfirmed) {
+			if errors.Is(err, node.ErrSaltFileUnconfirmed) {
 				state, msg = "unknown", "作业可能已下发，受理未确认"
 			}
-			return true, settle(state, msg, 0, nil, "", "", legacysystem.SaltFileJob{})
+			return true, settle(state, msg, 0, nil, "", "", node.SaltFileJob{})
 		}
 		return true, settle("accepted", "", 0, nil, "", "", job)
 	}
 	// previous == "accepted": poll runner jobs.lookup_jid
 	if w.fn == "cmd.script" {
 		res, err := backend.LookupRegisteredScript(callCtx, target, w.upstream, "source:"+w.source+":"+w.digest)
-		if err != nil || res.State == legacysystem.SaltFilePending {
+		if err != nil || res.State == node.SaltFilePending {
 			return true, settle("accepted", "", 0, nil, "", "", w.upstream)
 		}
 		rc := res.RetCode
 		state := "failed"
-		if res.State == legacysystem.SaltFileSucceeded {
+		if res.State == node.SaltFileSucceeded {
 			state = "succeeded"
 		}
 		return true, settle(state, "", res.PID, &rc, res.Stdout, res.Stderr, w.upstream)
 	}
 	res, err := backend.LookupRegisteredPush(callCtx, target, w.upstream, w.source)
-	if err != nil || res == legacysystem.SaltFilePending {
+	if err != nil || res == node.SaltFilePending {
 		return true, settle("accepted", "", 0, nil, "", "", w.upstream)
 	}
 	state := "failed"
-	if res == legacysystem.SaltFileSucceeded {
+	if res == node.SaltFileSucceeded {
 		state = "succeeded"
 	}
 	return true, settle(state, "", 0, nil, "", "", w.upstream)

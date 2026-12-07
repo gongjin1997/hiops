@@ -8,8 +8,8 @@ import (
 	"slices"
 	"time"
 
-	"hiops/internal/legacysystem"
-	"hiops/internal/nodeoperation"
+	"hiops/internal/agentproto"
+	"hiops/internal/node"
 )
 
 const foundationSaltJobSchemaVersion = 94
@@ -68,7 +68,7 @@ func (p basicSaltTargetPlan) insert(ctx context.Context, tx *sql.Tx, targetID st
 	return err
 }
 
-func (s *Server) resolveBasicSaltTargets(ctx context.Context, tx *sql.Tx, actor, job string, work nodeoperation.Work, targets []basicTargetPlan) error {
+func (s *Server) resolveBasicSaltTargets(ctx context.Context, tx *sql.Tx, actor, job string, work agentproto.OperationWork, targets []basicTargetPlan) error {
 	if !slices.ContainsFunc(targets, func(t basicTargetPlan) bool { return t.transport == "salt" }) {
 		return nil
 	}
@@ -79,7 +79,7 @@ func (s *Server) resolveBasicSaltTargets(ctx context.Context, tx *sql.Tx, actor,
 	if !allowed {
 		return &releaseError{403, "当前账号没有此环境应用的 Salt 文件分发权限"}
 	}
-	if !legacysystem.ValidSaltFileAttributes(legacysystem.SaltFileAttributes{
+	if !node.ValidSaltFileAttributes(node.SaltFileAttributes{
 		Owner: work.User, Group: work.Group, Mode: fmt.Sprintf("%04o", work.Mode),
 	}) {
 		return basicInvalid("Salt 配置文件的属主、组或读写权限无效")
@@ -125,12 +125,12 @@ func (s *Server) resolveBasicSaltTarget(ctx context.Context, tx *sql.Tx, control
 		if err != nil {
 			return plan, err
 		}
-		if err = legacysystem.LockSaltAsset(ctx, tx, plan.app, lockedAsset); err != nil {
+		if err = node.LockSaltAsset(ctx, tx, plan.app, lockedAsset); err != nil {
 			return plan, err
 		}
 	}
-	targets, err := legacysystem.SaltTargets(ctx, tx, control, s.legacyProject(), plan.app, server.HostName)
-	if errors.Is(err, legacysystem.ErrSaltTargetAmbiguous) {
+	targets, err := node.SaltTargets(ctx, tx, control, s.legacyProject(), plan.app, server.HostName)
+	if errors.Is(err, node.ErrSaltTargetAmbiguous) {
 		return plan, unregistered
 	}
 	if err != nil {
@@ -147,7 +147,7 @@ func (s *Server) resolveBasicSaltTarget(ctx context.Context, tx *sql.Tx, control
  WHERE app_id=$1 AND asset_id=$2 AND destination=$3 AND sha256=$4 AND grant_id=$5::uuid AND master_revision=$6
  ORDER BY source COLLATE "C" LIMIT 1 FOR SHARE`, plan.app, plan.asset, destination, digest, plan.grant, plan.revision).
 		Scan(&plan.source, &plan.rule)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !legacysystem.ValidSaltFileRule(plan.source, destination, digest) {
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !node.ValidSaltFileRule(plan.source, destination, digest) {
 		return plan, basicInvalid("目标主机未批准该 Salt 文件路径与上传摘要")
 	}
 	if err != nil || !backup {
@@ -169,7 +169,7 @@ func allocateBasicSaltBackupPath(ctx context.Context, tx *sql.Tx, app, asset, de
 	}
 	for stamp := now.UTC(); ; stamp = stamp.Add(time.Second) {
 		name := destination + "." + stamp.Format("20060102150405")
-		if !legacysystem.ValidSaltFileBackup(destination, name) {
+		if !node.ValidSaltFileBackup(destination, name) {
 			return "", basicInvalid("当前 Salt 文件目标不能生成有效的版本备份路径")
 		}
 		var occupied bool

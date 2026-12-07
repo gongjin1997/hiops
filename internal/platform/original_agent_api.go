@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/legacysystem"
+	"hiops/internal/node"
 )
 
 const originalSaltAPI = "/liveops/opsSalt/api/salt"
@@ -26,7 +26,7 @@ const originalConnection = "/liveops/foundation/api/test/connection"
 type originalAgentAPI struct {
 	server *Server
 	key    [32]byte
-	salt   *legacysystem.SaltBackend
+	salt   *node.SaltBackend
 }
 
 func (s *Server) registerOriginalAgentAPI(mux *http.ServeMux) {
@@ -156,7 +156,7 @@ func (a originalAgentAPI) saltTokenTargets(r *http.Request, token string) (saltS
 	default:
 		return scope, false
 	}
-	return scope, err == nil && len(scope.Native)+len(scope.External) <= legacysystem.MaxSaltTargets
+	return scope, err == nil && len(scope.Native)+len(scope.External) <= node.MaxSaltTargets
 }
 
 func (a originalAgentAPI) originalAgentTx(r *http.Request) (*sql.Tx, error) {

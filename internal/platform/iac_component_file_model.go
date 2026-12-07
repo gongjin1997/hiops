@@ -16,19 +16,20 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/legacyobject"
-	"hiops/internal/legacysystem"
-	"hiops/internal/nodeoperation"
+	"hiops/internal/deploy"
+	"hiops/internal/objectstore"
+	"hiops/internal/agentproto"
+	"hiops/internal/configcenter"
+	"hiops/internal/node"
 )
 
 const modelFileFingerprintPrefix = "model-send-file-v1/"
 const stackConfigFileFingerprintPrefix = "stack-config-file-v1/"
 
-const stackConfigFileAction = legacyappmodel.StackStatusDeployPath
+const stackConfigFileAction = deploy.StackStatusDeployPath
 
-func (s *Server) modelFileTransport() legacyappmodel.ModelFileTransport {
-	return legacyappmodel.ModelFileTransport{
+func (s *Server) modelFileTransport() deploy.ModelFileTransport {
+	return deploy.ModelFileTransport{
 		Bind: s.bindModelFileNodes, Queue: s.queueModelFile, Observe: s.observeModelFile,
 		Cancel: s.cancelModelFile, Approve: s.approveModelFile,
 	}
@@ -36,8 +37,8 @@ func (s *Server) modelFileTransport() legacyappmodel.ModelFileTransport {
 
 func modelFileAction(action string) bool {
 	switch action {
-	case legacyappmodel.DeployPrefix + "/deployApp",
-		legacyappmodel.GroupPrefix + "/deploy",
+	case deploy.DeployPrefix + "/deployApp",
+		deploy.GroupPrefix + "/deploy",
 		engineeringServiceAPI + "/retry",
 		engineeringServiceAPI + "/retry/batch",
 		engineeringServiceAPI + "/dialingstart",
@@ -74,7 +75,7 @@ func (s *Server) allowedModelFileAction(ctx context.Context, tx *sql.Tx, env, ap
 	return s.authorizeIACComponent(ctx, tx, actor)
 }
 
-func (s *Server) bindModelFileNodes(ctx context.Context, tx *sql.Tx, env, app, actor, action string, hosts []string) (map[string]legacyappmodel.IACNode, error) {
+func (s *Server) bindModelFileNodes(ctx context.Context, tx *sql.Tx, env, app, actor, action string, hosts []string) (map[string]deploy.IACNode, error) {
 	if action == stackConfigFileAction && len(hosts) != 1 {
 		return nil, nil
 	}
@@ -86,7 +87,7 @@ func (s *Server) bindModelFileNodes(ctx context.Context, tx *sql.Tx, env, app, a
 	return merged, err
 }
 
-func (s *Server) resolveModelFileNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, allowSalt bool, hosts []string) (native, salt, merged map[string]legacyappmodel.IACNode, err error) {
+func (s *Server) resolveModelFileNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, allowSalt bool, hosts []string) (native, salt, merged map[string]deploy.IACNode, err error) {
 	native, err = readRegisteredIACNodes(ctx, tx, env, app, actor, hosts, true)
 	if err != nil {
 		return nil, nil, nil, err
@@ -97,9 +98,9 @@ func (s *Server) resolveModelFileNodes(ctx context.Context, tx *sql.Tx, env, app
 	if !allowSalt {
 		return nil, nil, nil, nil
 	}
-	merged = make(map[string]legacyappmodel.IACNode, len(hosts))
-	native = make(map[string]legacyappmodel.IACNode, len(hosts))
-	salt = make(map[string]legacyappmodel.IACNode, len(hosts))
+	merged = make(map[string]deploy.IACNode, len(hosts))
+	native = make(map[string]deploy.IACNode, len(hosts))
+	salt = make(map[string]deploy.IACNode, len(hosts))
 	for _, host := range hosts {
 		one, e := readRegisteredIACNodes(ctx, tx, env, app, actor, []string{host}, true)
 		if e != nil {
@@ -125,27 +126,27 @@ func (s *Server) resolveModelFileNodes(ctx context.Context, tx *sql.Tx, env, app
 
 func (s *Server) approveModelFile(r *http.Request, tx *sql.Tx, env, app, actor string) (string, error) {
 	if env != s.legacyProject() || app != s.legacyAppID() || actor == "" {
-		return "", legacyappmodel.IACScriptRejection("原请求与模型文件审批范围不符")
+		return "", deploy.IACScriptRejection("原请求与模型文件审批范围不符")
 	}
 	if r == nil {
 		enabled, err := readRiskPolicy(context.Background(), tx, env, riskSendFile)
 		if err != nil || !enabled {
 			return "", err
 		}
-		return "", legacyappmodel.IACScriptRejection("模型文件分发需要原请求中的风控批准")
+		return "", deploy.IACScriptRejection("模型文件分发需要原请求中的风控批准")
 	}
 	if r.Header.Get("userid") != actor || r.PathValue("project") != env {
-		return "", legacyappmodel.IACScriptRejection("原请求与模型文件审批范围不符")
+		return "", deploy.IACScriptRejection("原请求与模型文件审批范围不符")
 	}
 	id, err := consumeOperationRisk(r, tx, actor, env, riskSendFile, app)
 	var denied *releaseError
 	if errors.As(err, &denied) {
-		return "", legacyappmodel.IACScriptRejection(denied.message)
+		return "", deploy.IACScriptRejection(denied.message)
 	}
 	return id, err
 }
 
-func modelFileRiskAllowed(ctx context.Context, tx *sql.Tx, order legacyappmodel.ModelFileOrder) (bool, error) {
+func modelFileRiskAllowed(ctx context.Context, tx *sql.Tx, order deploy.ModelFileOrder) (bool, error) {
 	enabled, err := readRiskPolicy(ctx, tx, order.Environment, riskSendFile)
 	if err != nil || !enabled {
 		return !enabled, err
@@ -160,8 +161,8 @@ func modelFileRiskAllowed(ctx context.Context, tx *sql.Tx, order legacyappmodel.
 	return matched, err
 }
 
-func validModelFileOrder(order legacyappmodel.ModelFileOrder) bool {
-	id, ok := strings.CutPrefix(order.ID, legacyappmodel.ModelFileTransportPrefix)
+func validModelFileOrder(order deploy.ModelFileOrder) bool {
+	id, ok := strings.CutPrefix(order.ID, deploy.ModelFileTransportPrefix)
 	raw, err := hex.DecodeString(id)
 	if !ok || err != nil || len(raw) != 16 || strings.ToLower(id) != id || order.Deadline.IsZero() ||
 		order.Timeout < 1 || order.Timeout > 604800 || len(order.Hosts) == 0 || len(order.Hosts) != len(order.Nodes) {
@@ -177,14 +178,14 @@ func validModelFileOrder(order legacyappmodel.ModelFileOrder) bool {
 		!order.Dictionary && !order.Global && !order.ProtectedDefaults && len(order.Hosts) == 1 && order.Hosts[0] == origin.Host &&
 		origin.Host != "" && origin.Address != "" && node.Address == origin.Address && node.Binding != "" &&
 		origin.StackID != "" && origin.GroupID != "" && origin.LogID != "" && origin.ConfigID != "" && origin.Command != "" &&
-		origin.Revision >= 0 && origin.Size >= 0 && origin.Size <= legacysystem.MaxAppConfigBytes &&
+		origin.Revision >= 0 && origin.Size >= 0 && origin.Size <= configcenter.MaxAppConfigBytes &&
 		(origin.RunUser == "" || origin.RunUser == order.User) && order.User != "" &&
 		!strings.HasPrefix(origin.WorkPath, "//") &&
-		(directory != "" && nodeoperation.ValidPath(directory) || directory == "" && strings.HasPrefix(origin.WorkPath, "/")) &&
-		nodeoperation.ValidPath(order.Target) && strings.HasPrefix(order.Target, directory+"/")
+		(directory != "" && agentproto.ValidOperationPath(directory) || directory == "" && strings.HasPrefix(origin.WorkPath, "/")) &&
+		agentproto.ValidOperationPath(order.Target) && strings.HasPrefix(order.Target, directory+"/")
 }
 
-func modelFileFingerprint(order legacyappmodel.ModelFileOrder) (string, []byte, error) {
+func modelFileFingerprint(order deploy.ModelFileOrder) (string, []byte, error) {
 	order.Deadline = order.Deadline.UTC()
 	raw, err := json.Marshal(order)
 	if err != nil {
@@ -198,7 +199,7 @@ func modelFileFingerprint(order legacyappmodel.ModelFileOrder) (string, []byte, 
 	return prefix + hex.EncodeToString(sum[:]), raw, nil
 }
 
-func (s *Server) verifyModelFile(ctx context.Context, tx *sql.Tx, order legacyappmodel.ModelFileOrder) (bool, error) {
+func (s *Server) verifyModelFile(ctx context.Context, tx *sql.Tx, order deploy.ModelFileOrder) (bool, error) {
 	if !s.platformServer().options.IACFileRules.AdmitsModelFile(order) {
 		return false, nil
 	}
@@ -224,8 +225,8 @@ func (s *Server) verifyModelFile(ctx context.Context, tx *sql.Tx, order legacyap
 	return modelFileRiskAllowed(ctx, tx, order)
 }
 
-func (s *Server) queueModelFile(ctx context.Context, tx *sql.Tx, order legacyappmodel.ModelFileOrder) (map[string]string, error) {
-	denied := legacyappmodel.IACScriptRejection("模型文件登记、审批、节点或部署授权已无效")
+func (s *Server) queueModelFile(ctx context.Context, tx *sql.Tx, order deploy.ModelFileOrder) (map[string]string, error) {
+	denied := deploy.IACScriptRejection("模型文件登记、审批、节点或部署授权已无效")
 	if !validModelFileOrder(order) || !time.Now().Before(order.Deadline) {
 		return nil, denied
 	}
@@ -273,7 +274,7 @@ func (s *Server) queueModelFile(ctx context.Context, tx *sql.Tx, order legacyapp
 	var targets map[string]string
 	if len(saltNodes) > 0 {
 		work := iacFileWork(order.IACFileHandoff)
-		if !legacysystem.ValidSaltFileAttributes(legacysystem.SaltFileAttributes{
+		if !node.ValidSaltFileAttributes(node.SaltFileAttributes{
 			Owner: work.User, Mode: fmt.Sprintf("%04o", work.Mode),
 		}) {
 			return nil, denied
@@ -353,7 +354,7 @@ func (s *Server) queueModelFile(ctx context.Context, tx *sql.Tx, order legacyapp
 	return targets, nil
 }
 
-func modelFileJob(ctx context.Context, tx *sql.Tx, order legacyappmodel.ModelFileOrder, fp string, lock bool) (bool, error) {
+func modelFileJob(ctx context.Context, tx *sql.Tx, order deploy.ModelFileOrder, fp string, lock bool) (bool, error) {
 	query := `SELECT true FROM liveops_basic_jobs j JOIN ops_job_t o ON o.job_oid=j.job
  WHERE j.job=$1 AND j.fingerprint=$2 AND j.requester=$3 AND o.appid=$4 AND j.kind='sendfile'
  AND j.parameters#>>'{modelFile,Environment}'=$5 AND j.parameters#>>'{modelFile,ModelJob}'=$6
@@ -369,8 +370,8 @@ func modelFileJob(ctx context.Context, tx *sql.Tx, order legacyappmodel.ModelFil
 	return owned, err
 }
 
-func (s *Server) observeModelFile(ctx context.Context, tx *sql.Tx, order legacyappmodel.ModelFileOrder, leases map[string]string) (map[string]legacyappmodel.ModelFileObservation, error) {
-	denied := legacyappmodel.IACScriptRejection("模型文件回执归属或租约不符")
+func (s *Server) observeModelFile(ctx context.Context, tx *sql.Tx, order deploy.ModelFileOrder, leases map[string]string) (map[string]deploy.ModelFileObservation, error) {
+	denied := deploy.IACScriptRejection("模型文件回执归属或租约不符")
 	if !validModelFileOrder(order) || order.Environment != s.legacyProject() || order.App != s.legacyAppID() || len(leases) != len(order.Hosts) {
 		return nil, denied
 	}
@@ -379,7 +380,7 @@ func (s *Server) observeModelFile(ctx context.Context, tx *sql.Tx, order legacya
 		return nil, err
 	}
 	if !allowed {
-		return nil, legacyappmodel.IACScriptRejection("模型文件登记、审批或部署授权已无效")
+		return nil, deploy.IACScriptRejection("模型文件登记、审批或部署授权已无效")
 	}
 	fp, _, err := modelFileFingerprint(order)
 	if err != nil {
@@ -421,7 +422,7 @@ func (s *Server) observeModelFile(ctx context.Context, tx *sql.Tx, order legacya
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
-	output := make(map[string]legacyappmodel.ModelFileObservation, len(leases))
+	output := make(map[string]deploy.ModelFileObservation, len(leases))
 	for _, r := range scanned {
 		id, host, status, transport, node, receipt, finished, current := r.id, r.host, r.status, r.transport, r.node, r.receipt, r.finished, r.current
 		node.project, node.app, node.name = order.Environment, order.App, host
@@ -440,7 +441,7 @@ func (s *Server) observeModelFile(ctx context.Context, tx *sql.Tx, order legacya
 				return nil, denied
 			}
 		}
-		observed := legacyappmodel.ModelFileObservation{State: status}
+		observed := deploy.ModelFileObservation{State: status}
 		switch {
 		case finished.Valid && !finished.Time.Before(order.Deadline),
 			(status == "queued" || status == "running") && !time.Now().Before(order.Deadline):
@@ -448,9 +449,9 @@ func (s *Server) observeModelFile(ctx context.Context, tx *sql.Tx, order legacya
 		case !current:
 			observed.State = "fail"
 		case status == "success":
-			var out nodeoperation.Result
+			var out agentproto.OperationResult
 			if json.Unmarshal(receipt, &out) == nil {
-				observed.Receipt = legacyappmodel.MatchIACFileReceipt(out, order.Target, order.User, order.SHA256, fmt.Sprintf("%04o", order.Mode))
+				observed.Receipt = deploy.MatchIACFileReceipt(out, order.Target, order.User, order.SHA256, fmt.Sprintf("%04o", order.Mode))
 			}
 			if observed.Receipt == nil || !finished.Valid {
 				observed.State = "fail"
@@ -465,9 +466,9 @@ func (s *Server) observeModelFile(ctx context.Context, tx *sql.Tx, order legacya
 	return output, nil
 }
 
-func (s *Server) cancelModelFile(ctx context.Context, tx *sql.Tx, order legacyappmodel.ModelFileOrder) error {
+func (s *Server) cancelModelFile(ctx context.Context, tx *sql.Tx, order deploy.ModelFileOrder) error {
 	if !validModelFileOrder(order) || order.Environment != s.legacyProject() || order.App != s.legacyAppID() {
-		return legacyappmodel.IACScriptRejection("模型文件取消范围无效")
+		return deploy.IACScriptRejection("模型文件取消范围无效")
 	}
 	fp, _, err := modelFileFingerprint(order)
 	if err != nil {
@@ -489,30 +490,30 @@ func (s *Server) cancelModelFile(ctx context.Context, tx *sql.Tx, order legacyap
 	return refreshBasicJob(ctx, tx, order.ID)
 }
 
-func modelFileNodeMatches(order legacyappmodel.ModelFileOrder, node basicNodeIdentity) bool {
+func modelFileNodeMatches(order deploy.ModelFileOrder, node basicNodeIdentity) bool {
 	expected, ok := order.Nodes[node.name]
 	return ok && expected.Address == node.address && expected.Binding == tokenDigest(strings.Join(
 		[]string{node.project, node.app, node.id, node.name, node.address, node.env, node.hash}, "\x00"))
 }
 
 func isModelFileTransport(job, fp string) bool {
-	return strings.HasPrefix(job, legacyappmodel.ModelFileTransportPrefix) || hasModelFileFingerprint(fp)
+	return strings.HasPrefix(job, deploy.ModelFileTransportPrefix) || hasModelFileFingerprint(fp)
 }
 
 func hasModelFileFingerprint(fp string) bool {
 	return strings.HasPrefix(fp, modelFileFingerprintPrefix) || strings.HasPrefix(fp, stackConfigFileFingerprintPrefix)
 }
 
-func publicStackConfigResult(fingerprint string, out nodeoperation.Result) nodeoperation.Result {
+func publicStackConfigResult(fingerprint string, out agentproto.OperationResult) agentproto.OperationResult {
 	if !out.Success && strings.HasPrefix(fingerprint, stackConfigFileFingerprintPrefix) {
-		return nodeoperation.Result{Message: "节点未确认堆栈配置文件落地"}
+		return agentproto.OperationResult{Message: "节点未确认堆栈配置文件落地"}
 	}
 	return out
 }
 
-func readModelFileOrder(ctx context.Context, tx *sql.Tx, node basicNodeIdentity, job, fp, kind string) (legacyappmodel.ModelFileOrder, bool, error) {
-	var order legacyappmodel.ModelFileOrder
-	if kind != "sendfile" || !strings.HasPrefix(job, legacyappmodel.ModelFileTransportPrefix) || !hasModelFileFingerprint(fp) {
+func readModelFileOrder(ctx context.Context, tx *sql.Tx, node basicNodeIdentity, job, fp, kind string) (deploy.ModelFileOrder, bool, error) {
+	var order deploy.ModelFileOrder
+	if kind != "sendfile" || !strings.HasPrefix(job, deploy.ModelFileTransportPrefix) || !hasModelFileFingerprint(fp) {
 		return order, false, nil
 	}
 	var raw []byte
@@ -532,7 +533,7 @@ func readModelFileOrder(ctx context.Context, tx *sql.Tx, node basicNodeIdentity,
 	return order, err == nil && actual == fp, err
 }
 
-func (s *Server) allowModelFileHandoff(ctx context.Context, tx *sql.Tx, node basicNodeIdentity, job, fp, kind, target string, observation bool) (legacyappmodel.ModelFileOrder, bool, bool, error) {
+func (s *Server) allowModelFileHandoff(ctx context.Context, tx *sql.Tx, node basicNodeIdentity, job, fp, kind, target string, observation bool) (deploy.ModelFileOrder, bool, bool, error) {
 	order, match, err := readModelFileOrder(ctx, tx, node, job, fp, kind)
 	if err != nil || !match {
 		return order, false, false, err
@@ -553,46 +554,46 @@ func (s *Server) allowModelFileHandoff(ctx context.Context, tx *sql.Tx, node bas
 		return order, false, false, err
 	}
 	if order.StackConfig != nil {
-		allowed, busy, err := legacyappmodel.StackConfigClaimAllowed(ctx, tx, order, node.name, target, scope.options.Delivery.CredentialKey)
+		allowed, busy, err := deploy.StackConfigClaimAllowed(ctx, tx, order, node.name, target, scope.options.Delivery.CredentialKey)
 		return order, allowed, busy, err
 	}
-	allowed, busy, err := legacyappmodel.ModelFileClaimAllowed(ctx, tx, order, node.name, target, scope.options.AppDeploy, scope.options.Delivery.CredentialKey, observation)
+	allowed, busy, err := deploy.ModelFileClaimAllowed(ctx, tx, order, node.name, target, scope.options.AppDeploy, scope.options.Delivery.CredentialKey, observation)
 	return order, allowed, busy, err
 }
 
 // The configuration center verifies the selected revision under a lock and
 // keeps its original ciphertext. The queue stores a fresh seal bound to this
 // particular transfer so another job cannot substitute the same source bytes.
-func sealStackConfigSnapshot(ctx context.Context, tx *sql.Tx, order legacyappmodel.ModelFileOrder, fingerprint, credentialKey string) ([]byte, error) {
+func sealStackConfigSnapshot(ctx context.Context, tx *sql.Tx, order deploy.ModelFileOrder, fingerprint, credentialKey string) ([]byte, error) {
 	origin := order.StackConfig
-	denied := legacyappmodel.IACScriptRejection("堆栈配置修订、长度或摘要与已受理配置不符")
+	denied := deploy.IACScriptRejection("堆栈配置修订、长度或摘要与已受理配置不符")
 	var ciphertext []byte
 	err := tx.QueryRowContext(ctx, `SELECT r.contents FROM liveops_config_revision r
  JOIN liveops_config_file f ON f.id=r.file_id AND f.current_version=r.revision
  WHERE f.id=$1 AND f.appid=$2 AND r.revision=$3 AND octet_length(r.contents)<=$4
- FOR SHARE OF f,r`, origin.ConfigID, order.App, origin.Revision, legacysystem.MaxAppConfigBytes+64).Scan(&ciphertext)
+ FOR SHARE OF f,r`, origin.ConfigID, order.App, origin.Revision, configcenter.MaxAppConfigBytes+64).Scan(&ciphertext)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, denied
 	}
 	if err != nil {
 		return nil, err
 	}
-	clear, err := legacyobject.OpenCredential(credentialKey, "config/"+origin.ConfigID, ciphertext)
+	clear, err := objectstore.OpenCredential(credentialKey, "config/"+origin.ConfigID, ciphertext)
 	if err != nil || !verifyStackConfigBytes(order, clear) {
 		return nil, denied
 	}
-	sealed, err := legacyobject.SealCredential(credentialKey, stackConfigSnapshotOwner(order, fingerprint), clear)
+	sealed, err := objectstore.SealCredential(credentialKey, stackConfigSnapshotOwner(order, fingerprint), clear)
 	if err != nil {
-		return nil, legacyappmodel.IACScriptRejection("无法保护已受理的堆栈配置修订")
+		return nil, deploy.IACScriptRejection("无法保护已受理的堆栈配置修订")
 	}
 	return sealed, nil
 }
 
-func stackConfigSnapshotOwner(order legacyappmodel.ModelFileOrder, fingerprint string) string {
+func stackConfigSnapshotOwner(order deploy.ModelFileOrder, fingerprint string) string {
 	return strings.Join([]string{"stack-config-snapshot-v1", order.Environment, order.App, order.ID, fingerprint}, "\x00")
 }
 
-func verifyStackConfigBytes(order legacyappmodel.ModelFileOrder, clear string) bool {
+func verifyStackConfigBytes(order deploy.ModelFileOrder, clear string) bool {
 	if int64(len(clear)) != order.StackConfig.Size {
 		return false
 	}
@@ -600,7 +601,7 @@ func verifyStackConfigBytes(order legacyappmodel.ModelFileOrder, clear string) b
 	return hex.EncodeToString(sum[:]) == order.SHA256
 }
 
-func openStackConfigSnapshot(ctx context.Context, tx *sql.Tx, order legacyappmodel.ModelFileOrder, fingerprint, credentialKey string) (string, error) {
+func openStackConfigSnapshot(ctx context.Context, tx *sql.Tx, order deploy.ModelFileOrder, fingerprint, credentialKey string) (string, error) {
 	var sealed []byte
 	// Protect the historical revision while checking the queue seal. A new
 	// current version does not replace the version frozen at acceptance.
@@ -608,14 +609,14 @@ func openStackConfigSnapshot(ctx context.Context, tx *sql.Tx, order legacyappmod
  JOIN liveops_config_file f ON f.id=$2 AND f.appid=$3
  JOIN liveops_config_revision r ON r.file_id=f.id AND r.revision=$4
  WHERE j.job=$1 AND j.deadline>clock_timestamp() AND j.payload IS NOT NULL AND octet_length(j.payload)<=$5
- FOR SHARE OF f,r`, order.ID, order.StackConfig.ConfigID, order.App, order.StackConfig.Revision, legacysystem.MaxAppConfigBytes+64).Scan(&sealed)
+ FOR SHARE OF f,r`, order.ID, order.StackConfig.ConfigID, order.App, order.StackConfig.Revision, configcenter.MaxAppConfigBytes+64).Scan(&sealed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", releaseConflict("堆栈配置快照已关闭")
 	}
 	if err != nil {
 		return "", err
 	}
-	clear, err := legacyobject.OpenCredential(credentialKey, stackConfigSnapshotOwner(order, fingerprint), sealed)
+	clear, err := objectstore.OpenCredential(credentialKey, stackConfigSnapshotOwner(order, fingerprint), sealed)
 	if err != nil || !verifyStackConfigBytes(order, clear) {
 		return "", releaseConflict("堆栈配置快照无法核验")
 	}
@@ -702,7 +703,7 @@ func (s *Server) sendModelFile(w http.ResponseWriter, r *http.Request, tx *sql.T
 
 const modelFileChunkSize = 8 << 20
 
-func modelFileClaimMatches(claim basicClaim, order legacyappmodel.ModelFileOrder) bool {
+func modelFileClaimMatches(claim basicClaim, order deploy.ModelFileOrder) bool {
 	if claim.digest != order.SHA256 || claim.pathname != order.Target || claim.fileUser != order.User || !claim.requiresOwner {
 		return false
 	}
@@ -750,7 +751,7 @@ func (s *Server) readModelFileChunk(r *http.Request, original basicClaim, offset
 	return chunk, err
 }
 
-func readModelFileReceipt(w http.ResponseWriter, r *http.Request, out *nodeoperation.Result) bool {
+func readModelFileReceipt(w http.ResponseWriter, r *http.Request, out *agentproto.OperationResult) bool {
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 512<<10))
 	if err == nil && utf8.Valid(raw) {
 		fields, fieldsErr := iacReceiptFields(raw, "success", "message", "sha256", "fileUser", "fileMode", "ownerPrimaryGroup")

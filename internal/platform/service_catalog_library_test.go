@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyobject"
-	"hiops/internal/legacytransfer"
+	"hiops/internal/delivery"
+	"hiops/internal/objectstore"
+	"hiops/internal/software"
 )
 
 func TestServiceConfigurationUsesEnvironmentLibrary(t *testing.T) {
@@ -55,7 +55,7 @@ func TestServiceConfigurationUsesEnvironmentLibrary(t *testing.T) {
 		if err = form.Close(); err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequest("POST", "https://liveops.invalid"+legacytransfer.Prefix+"upLoadFile", &body)
+		req := httptest.NewRequest("POST", "https://liveops.invalid"+software.TransferPrefix+"upLoadFile", &body)
 		req.Header.Set("Content-Type", form.FormDataContentType())
 		req.Header.Set("appid", "forged-other")
 		req.AddCookie(cookie)
@@ -66,21 +66,21 @@ func TestServiceConfigurationUsesEnvironmentLibrary(t *testing.T) {
 			t.Fatal(response.Code, response.Body.String(), err)
 		}
 	}
-	const script = legacydelivery.CatalogPrefix + "/script/"
+	const script = delivery.CatalogPrefix + "/script/"
 	const name = "native-monitor"
 	ref := url.Values{"path": {"service-config/monitor.json"}, "bucketName": {"delivery"}}
 	const raw = `{"amId":"native-monitor","amName":"环境拨测","amType":"app","amVersion":"1","steps":[{"stepType":"startStep","stepName":"启动"}]}`
-	info := call("POST", legacydelivery.ProjectParamsPath, map[string]any{}, "200")["data"].(map[string]any)
-	if info["storageType"] != "LOCAL" || info["sourceBucket"] != legacyobject.NativeBucket || info["targetBucket"] != legacyobject.NativeBucket || info["host"] != nil {
+	info := call("POST", delivery.ProjectParamsPath, map[string]any{}, "200")["data"].(map[string]any)
+	if info["storageType"] != "LOCAL" || info["sourceBucket"] != objectstore.NativeBucket || info["targetBucket"] != objectstore.NativeBucket || info["host"] != nil {
 		t.Fatal(info)
 	}
-	buckets := call("GET", legacydelivery.BucketListPath, nil, "200")["data"].([]any)
+	buckets := call("GET", delivery.BucketListPath, nil, "200")["data"].([]any)
 	if len(buckets) != 1 || buckets[0] != "delivery" {
 		t.Fatal(buckets)
 	}
 	upload("/delivery/service-config", "monitor.json", raw)
 	upload("/other-private", "hidden.json", raw)
-	files := call("GET", legacydelivery.TemplateFileListPath+"?bucketName=delivery&dirName=service-config/", nil, "200")["data"].([]any)
+	files := call("GET", delivery.TemplateFileListPath+"?bucketName=delivery&dirName=service-config/", nil, "200")["data"].([]any)
 	if len(files) != 1 || files[0].(map[string]any)["objectKey"] != "service-config/monitor.json" {
 		t.Fatal(files)
 	}
@@ -135,7 +135,7 @@ func TestServiceConfigurationUsesEnvironmentLibrary(t *testing.T) {
 	viewerCookie := loginProjectionUser(t, h, viewer.Username)
 	identityRequest(t, h, "POST", script+"query", map[string]any{}, viewerCookie, 200, nil)
 	identityRequest(t, h, "POST", script+"import?"+ref.Encode(), nil, viewerCookie, 403, nil)
-	bad := Server{DB: db, options: Options{Delivery: legacydelivery.Options{Storage: legacyobject.ObjectStore{DefaultBucket: "registered-external"}}}}
+	bad := Server{DB: db, options: Options{Delivery: delivery.Options{Storage: objectstore.ObjectStore{DefaultBucket: "registered-external"}}}}
 	bad.bindDeliveryLibrary()
 	if bad.options.Delivery.Storage.IsNative() {
 		t.Fatal("partially configured external source was replaced")

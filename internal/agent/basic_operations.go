@@ -1,0 +1,429 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"hiops/internal/agentproto"
+)
+
+func (a *agent) serveBasicOperation(ctx context.Context) error {
+	fileSlot, err := a.resumeModelFile(ctx)
+	if err != nil {
+		return err
+	}
+	claim, cancel := context.WithTimeout(ctx, 8*time.Second)
+	headers := http.Header{agentproto.FileReceiptHeader: {agentproto.FileReceiptVersion}}
+	if fileSlot {
+		headers.Set(agentproto.ModelFileHeader, agentproto.ModelFileVersion)
+	}
+	if filepath.IsAbs(a.opts.StackStatusFile) {
+		headers.Set(agentproto.StackStatusHeader, agentproto.StackStatusVersion)
+	}
+	var acceptScript bool
+	if filepath.IsAbs(a.opts.IACOperationsFile) {
+		acceptScript = a.iacScriptReceiptAvailable()
+	}
+	if acceptScript {
+		headers.Set(agentproto.ScriptReceiptHeader, agentproto.ScriptReceiptVersion)
+	}
+	resp, e := a.requestHeaders(claim, "POST", agentproto.OperationPrefix+"claim", "", nil, headers)
+	if e != nil {
+		cancel()
+		return e
+	}
+	w, e := decodeBasicOperationClaim(io.LimitReader(resp.Body, 32<<10))
+	resp.Body.Close()
+	cancel()
+	if e != nil || w == nil {
+		return e
+	}
+	longTimeout := w.Kind == "sendfile" && w.OwnerPrimaryGroup || w.Kind == "runscript" && w.IACScript != nil
+	if !safeComponent(w.ID, 128) || len(w.Lease) != 64 || w.Timeout < 1 || (w.Timeout > 9999 && !(longTimeout && w.Timeout <= 604800)) {
+		return errors.New("节点作业格式无效")
+	}
+	if w.IACScript != nil && (!acceptScript || !validIACScriptReceiptLease(w.Lease, w.IACScript.Deadline)) {
+		return errors.New("节点无法保存此 IaC 脚本回执")
+	}
+	if w.ModelFile != nil {
+		if !fileSlot || !validModelFileWork(w) {
+			return errors.New("节点无法保存此模型文件租约")
+		}
+		return a.acceptModelFile(ctx, w)
+	}
+	run, stop := context.WithTimeout(ctx, time.Duration(w.Timeout)*time.Second)
+	defer stop()
+	out, uploaded := a.applyBasicOperation(run, w)
+	if uploaded {
+		return nil
+	}
+	if w.IACScript != nil {
+		if err := a.saveIACScriptReceipt(w, out); err != nil {
+			return err
+		}
+		return a.replayIACScriptReceipt(ctx)
+	}
+	body, e := json.Marshal(out)
+	if e != nil {
+		return e
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		attemptCtx, done := context.WithTimeout(ctx, 8*time.Second)
+		resp, e = a.request(attemptCtx, "POST", agentproto.OperationPrefix+w.ID+"/result", w.Lease, bytes.NewReader(body))
+		if e == nil {
+			resp.Body.Close()
+			done()
+			return nil
+		}
+		done()
+		var response *responseError
+		if errors.As(e, &response) && !response.temporary() {
+			return e
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	return e
+}
+
+func (a *agent) applyBasicOperation(ctx context.Context, w *agentproto.OperationWork) (agentproto.OperationResult, bool) {
+	if w.StackStatus != nil {
+		return a.checkStackStatus(ctx, w), false
+	}
+	if w.IACScript != nil {
+		return a.runIACScriptOperation(ctx, w), false
+	}
+	var out agentproto.OperationResult
+	var err error
+	if w.Kind == "runscript" && w.ScriptDigest == "" {
+		err = checkBasicFileIdentity(w.User, w.Group)
+	}
+	if err == nil {
+		if w.Kind == "runscript" {
+			if w.ScriptDigest != "" {
+				out.Message, err = a.runRegisteredOperation(ctx, w)
+			} else {
+				out.Message, err = basicCheck(ctx, w.Check)
+			}
+		} else {
+			var root *os.Root
+			var file string
+			root, file, err = a.basicExchange(w)
+			if err == nil {
+				defer root.Close()
+				switch w.Kind {
+				case "sendfile":
+					err = a.receiveBasicFile(ctx, root, file, w)
+					if err == nil {
+						out.SHA256 = w.SHA256
+						out.Message = w.Path
+						if w.OwnerPrimaryGroup {
+							out.FileMode = fmt.Sprintf("%04o", w.Mode)
+							out.FileUser, out.OwnerPrimaryGroup = w.User, true
+						}
+					}
+				case "pushfile":
+					err = a.collectBasicFile(ctx, root, file, w)
+					if err == nil {
+						return out, true
+					}
+					// An unacknowledged PUT may already have committed the file.
+					// Only a definitive rejection can be followed by a failure receipt.
+					if errors.Is(err, errBasicReceiptUnknown) {
+						return out, true
+					}
+				default:
+					err = errors.New("节点作业类型无效")
+				}
+			}
+		}
+	}
+	if err != nil {
+		// File-system errors can contain the private local installation root.
+		out.Message = "节点未完成作业"
+		var rejected basicFileError
+		if errors.As(err, &rejected) {
+			out.Message = rejected.Error()
+		}
+	} else {
+		out.Success = true
+	}
+	return out, false
+}
+
+type basicFileError string
+
+func (e basicFileError) Error() string { return string(e) }
+
+var errBasicReceiptUnknown = errors.New("服务器的文件接收结果未知")
+
+func checkBasicFileIdentity(account, group string) error {
+	if account != "" {
+		current, e := user.Current()
+		if e != nil || account != current.Username && account != current.Uid {
+			return basicFileError("请求的执行用户与当前节点服务账号不符")
+		}
+	}
+	if group != "" {
+		current, e := user.LookupGroupId(strconv.Itoa(os.Getegid()))
+		if e != nil || group != current.Name && group != current.Gid {
+			return basicFileError("请求的用户组与当前节点服务用户组不符")
+		}
+	}
+	return nil
+}
+
+func (a *agent) basicExchange(w *agentproto.OperationWork) (*os.Root, string, error) {
+	if !safeComponent(w.Application, 128) || !safeComponent(w.Environment, 128) || !agentproto.ValidOperationPath(w.Path) {
+		return nil, "", basicFileError("环境或节点文件路径无效")
+	}
+	prefix := a.opts.ExchangePrefix
+	if prefix == "" {
+		prefix = "/liveops/files"
+	}
+	if !agentproto.ValidOperationPath(prefix) || !strings.HasPrefix(w.Path, prefix+"/") {
+		return nil, "", basicFileError("路径超出本节点的文件收发目录")
+	}
+	base := a.opts.ExchangeRoot
+	if base == "" {
+		base = filepath.Join(a.opts.Root, "exchange")
+	}
+	if !filepath.IsAbs(base) {
+		return nil, "", basicFileError("节点的文件收发目录必须为绝对路径")
+	}
+	if e := os.MkdirAll(base, 0700); e != nil {
+		return nil, "", e
+	}
+	store, e := os.OpenRoot(base)
+	if e != nil {
+		return nil, "", e
+	}
+	defer store.Close()
+	scope := filepath.Join(w.Application, w.Environment)
+	if e = store.MkdirAll(scope, 0700); e != nil {
+		return nil, "", e
+	}
+	sub, e := store.OpenRoot(scope)
+	return sub, filepath.FromSlash(strings.TrimPrefix(w.Path, prefix+"/")), e
+}
+
+func (a *agent) receiveBasicFile(ctx context.Context, root *os.Root, name string, w *agentproto.OperationWork, prepared ...func() error) error {
+	if len(w.SHA256) != 64 || w.Size < 0 || w.Size > (1<<30)-1 || w.Mode > 0777 {
+		return basicFileError("源文件元数据无效")
+	}
+	res, e := a.request(ctx, "GET", agentproto.OperationPrefix+w.ID+"/file", w.Lease, nil)
+	if e != nil {
+		if w.ModelFile != nil {
+			var status *responseError
+			if !errors.As(e, &status) || status.temporary() {
+				return errModelFileRetry
+			}
+		}
+		return basicFileError("无法获取已登记的源文件")
+	}
+	defer res.Body.Close()
+	if res.ContentLength != w.Size {
+		return basicFileError("源文件长度与快照不符")
+	}
+	dir := filepath.Dir(name)
+	if e = root.MkdirAll(dir, 0700); e != nil {
+		return e
+	}
+	tmp := filepath.Join(dir, ".liveops-"+rand.Text())
+	f, e := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if e != nil {
+		return e
+	}
+	defer root.Remove(tmp)
+	hash := sha256.New()
+	n, copyErr := io.Copy(io.MultiWriter(f, hash), io.LimitReader(res.Body, w.Size+1))
+	if copyErr != nil || n != w.Size || hex.EncodeToString(hash.Sum(nil)) != w.SHA256 {
+		f.Close()
+		if copyErr != nil && w.ModelFile != nil {
+			return errModelFileRetry
+		}
+		return basicFileError("下载内容与源快照不一致")
+	}
+	var uid, gid int
+	if w.User != "" || w.Group != "" || w.OwnerPrimaryGroup {
+		uid, gid, e = fileOwnership(w.User, w.Group)
+		if e == nil && w.OwnerPrimaryGroup {
+			if w.User == "" || w.Group != "" {
+				f.Close()
+				return basicFileError("文件属主登记无效")
+			}
+			var owner *user.User
+			owner, e = user.LookupId(strconv.Itoa(uid))
+			if e == nil {
+				gid, e = strconv.Atoi(owner.Gid)
+			}
+		}
+		if e == nil {
+			e = f.Chown(uid, gid)
+		}
+		if e != nil {
+			f.Close()
+			return basicFileError("无法按请求设置目标文件的本地账号或用户组")
+		}
+	}
+	if e = f.Chmod(os.FileMode(w.Mode)); e == nil && w.OwnerPrimaryGroup {
+		var info os.FileInfo
+		info, e = f.Stat()
+		if e == nil {
+			stat, ok := info.Sys().(*syscall.Stat_t)
+			if !ok || !info.Mode().IsRegular() || info.Mode().Perm() != os.FileMode(w.Mode) || int(stat.Uid) != uid || int(stat.Gid) != gid {
+				e = basicFileError("节点文件的属主、主组或权限不符")
+			}
+		}
+	}
+	if e == nil {
+		e = f.Sync()
+	}
+	closeErr := f.Close()
+	if e != nil {
+		return e
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if len(prepared) != 0 {
+		if err := prepared[0](); err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	info, e := root.Lstat(name)
+	if e != nil && !errors.Is(e, os.ErrNotExist) {
+		return e
+	}
+	if e == nil {
+		if !info.Mode().IsRegular() {
+			return basicFileError("目标路径已被非普通文件占用")
+		}
+		if w.Backup {
+			if e = root.Link(name, name+".backup-"+w.ID); e != nil {
+				return e
+			}
+		}
+	}
+	if e = root.Rename(tmp, name); e != nil {
+		return e
+	}
+	d, e := root.Open(dir)
+	if e != nil {
+		return e
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+func fileOwnership(account, group string) (int, int, error) {
+	uid, gid := -1, -1
+	var err error
+	if account != "" {
+		var owner *user.User
+		if _, e := strconv.ParseUint(account, 10, 32); e == nil {
+			owner, err = user.LookupId(account)
+		} else {
+			owner, err = user.Lookup(account)
+		}
+		if err != nil {
+			return uid, gid, err
+		}
+		uid, err = strconv.Atoi(owner.Uid)
+		if err != nil {
+			return -1, -1, err
+		}
+	}
+	if group != "" {
+		var entry *user.Group
+		if _, e := strconv.ParseUint(group, 10, 32); e == nil {
+			entry, err = user.LookupGroupId(group)
+		} else {
+			entry, err = user.LookupGroup(group)
+		}
+		if err != nil {
+			return uid, gid, err
+		}
+		gid, err = strconv.Atoi(entry.Gid)
+	}
+	return uid, gid, err
+}
+
+func (a *agent) collectBasicFile(ctx context.Context, root *os.Root, name string, w *agentproto.OperationWork) error {
+	info, e := root.Lstat(name)
+	if e != nil || !info.Mode().IsRegular() {
+		return basicFileError("指定的受管文件不存在或不是普通文件")
+	}
+	file, e := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if e != nil {
+		return e
+	}
+	defer file.Close()
+	info, e = file.Stat()
+	if e != nil || !info.Mode().IsRegular() || info.Size() > (1<<30)-1 {
+		return basicFileError("源文件类型或大小不支持")
+	}
+	hash := sha256.New()
+	n, e := io.Copy(hash, io.NewSectionReader(file, 0, info.Size()))
+	if e != nil || n != info.Size() {
+		return basicFileError("未完整读取待收集的文件")
+	}
+	headers := http.Header{"X-Content-Sha256": {hex.EncodeToString(hash.Sum(nil))}, "Content-Type": {"application/octet-stream"}}
+	for attempt := 0; attempt < 3; attempt++ {
+		response, e := a.requestHeaders(ctx, "PUT", agentproto.OperationPrefix+w.ID+"/file", w.Lease, io.NewSectionReader(file, 0, info.Size()), headers)
+		if e == nil {
+			response.Body.Close()
+			return nil
+		}
+		var remote *responseError
+		if errors.As(e, &remote) && !remote.temporary() {
+			return basicFileError("服务器拒绝文件或摘要未匹配")
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return errBasicReceiptUnknown
+}
+
+func basicCheck(ctx context.Context, name string) (string, error) {
+	var command *exec.Cmd
+	switch name {
+	case "hostname":
+		return os.Hostname()
+	case "uptime":
+		command = exec.CommandContext(ctx, "/usr/bin/uptime")
+	case "uname -m":
+		command = exec.CommandContext(ctx, "/usr/bin/uname", "-m")
+	case "uname -s":
+		command = exec.CommandContext(ctx, "/usr/bin/uname", "-s")
+	default:
+		return "", basicFileError("节点未登记该检查")
+	}
+	command.Env = []string{"LC_ALL=C", "PATH=/usr/bin:/bin"}
+	data, e := command.Output()
+	if e != nil {
+		return "", basicFileError("节点检查未成功退出")
+	}
+	return strings.TrimSpace(string(data)), nil
+}

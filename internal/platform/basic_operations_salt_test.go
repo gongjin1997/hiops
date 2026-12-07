@@ -12,16 +12,16 @@ import (
 	"sync"
 	"testing"
 
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacysystem"
-	"hiops/internal/nodeoperation"
+	"hiops/internal/delivery"
+	"hiops/internal/agentproto"
+	nodepkg "hiops/internal/node"
 )
 
 func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	const mainApp = "foundation-app"
 	server, handler := projectionServer(t, Options{
 		LegacyAppID: mainApp,
-		Delivery:    legacydelivery.Options{CredentialKey: strings.Repeat("38", 32)},
+		Delivery:    delivery.Options{CredentialKey: strings.Repeat("38", 32)},
 	})
 	db := server.DB
 	admin := loginProjectionUser(t, handler, "admin")
@@ -107,7 +107,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	}
 	registerMaster := func(environment string) int64 {
 		t.Helper()
-		out := decode(call(admin, "POST", legacysystem.MasterConfigPath+"/saveSaltMaster", environment,
+		out := decode(call(admin, "POST", nodepkg.MasterConfigPath+"/saveSaltMaster", environment,
 			portalInput{"masterApi": "https://127.0.0.1:1", "masterIp": "127.0.0.1", "username": "fixture", "password": "local-only-fixture"}, 200))
 		if out["status"] != "0000" {
 			t.Fatal(out)
@@ -123,7 +123,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 			t.Fatal(out)
 		}
 		asset := out["data"].([]any)[0].(map[string]any)["id"].(string)
-		reply := decode(call(admin, "PUT", legacysystem.SaltMinionBindingPath, environment,
+		reply := decode(call(admin, "PUT", nodepkg.SaltMinionBindingPath, environment,
 			portalInput{"assetId": asset, "masterId": master, "minionId": host.HostName + "-minion", "expectedVersion": ""}, 200))
 		if reply["status"] != "0000" {
 			t.Fatal(reply)
@@ -132,7 +132,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	}
 	rule := func(environment string, host registeredHost, source, destination, digest string) string {
 		t.Helper()
-		out := decode(call(admin, "PUT", legacysystem.SaltMinionFilesPath, environment, portalInput{
+		out := decode(call(admin, "PUT", nodepkg.SaltMinionFilesPath, environment, portalInput{
 			"assetId": host.asset, "bindingVersion": host.binding, "source": source, "destination": destination, "sha256": digest, "expectedVersion": "",
 		}, 200))
 		if out["status"] != "0000" {
@@ -336,7 +336,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 			&calculated, &backupPath, &phase, &started, &attributesStep, &ordinal, &environment, &noNativeIdentity)
 	if err != nil || app != mainApp || asset != salt.asset || binding != salt.binding || master != salt.master || revision != 1 ||
 		minion != salt.host.HostName+"-minion" || pinnedRule != selectedRule || source != selectedSource || targetPath != destination ||
-		calculated != actualSHA || !legacysystem.ValidSaltFileBackup(destination, backupPath) || phase != "queued" ||
+		calculated != actualSHA || !nodepkg.ValidSaltFileBackup(destination, backupPath) || phase != "queued" ||
 		started || attributesStep != "owner" || ordinal != 1 || environment != "main" || !noNativeIdentity {
 		t.Fatalf("queued snapshot differs: target=%s app=%s asset=%s grant=%s master=%d revision=%d minion=%s rule=%s source=%s targetPath=%s digest=%s backup=%s phase=%s attributesStarted=%t step=%s ordinal=%d environment=%s noNativeIdentity=%t: %v",
 			saltTargetID, app, asset, binding, master, revision, minion, pinnedRule, source, targetPath, calculated, backupPath, phase, started, attributesStep, ordinal, environment, noNativeIdentity, err)
@@ -350,7 +350,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	}
 	agentRequest := func(method, path string) *httptest.ResponseRecorder {
 		t.Helper()
-		req := httptest.NewRequest(method, nodeoperation.Prefix+path, nil)
+		req := httptest.NewRequest(method, agentproto.OperationPrefix+path, nil)
 		req.Header.Set("X-Node-ID", node.ID)
 		req.Header.Set("Authorization", "Bearer "+node.Token)
 		req.Header.Set("X-Lease-Token", strings.Repeat("f", 64))

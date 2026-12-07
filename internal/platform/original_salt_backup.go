@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	"hiops/internal/legacysystem"
+	"hiops/internal/node"
 )
 
 type saltBackupReceipt struct {
@@ -29,7 +29,7 @@ func (a originalAgentAPI) reserveSaltBackup(r *http.Request, scope saltScope, fi
 	ctx, s := r.Context(), a.server
 	app, actor := s.legacyAppID(), r.Header.Get("userid")
 	err = s.withSaltFileTables(ctx, tx, func(control string) error {
-		if err := legacysystem.LockSaltAsset(ctx, tx, app, file.AssetID); err != nil {
+		if err := node.LockSaltAsset(ctx, tx, app, file.AssetID); err != nil {
 			return err
 		}
 		pinned := saltPresenceTarget{file.Name, &file.Grant, &file.rule}
@@ -112,15 +112,15 @@ func (s *Server) finishSaltBackup(ctx context.Context, asset, version, claim, st
 
 // A repeated timestamp can only verify the saved version. It must never copy
 // the now-current file again, including after a dropped response or restart.
-func (a originalAgentAPI) backupSaltTarget(r *http.Request, scope saltScope, file registeredSaltFile, original, version string, verifyOnly bool) (legacysystem.SaltFileResult, error) {
+func (a originalAgentAPI) backupSaltTarget(r *http.Request, scope saltScope, file registeredSaltFile, original, version string, verifyOnly bool) (node.SaltFileResult, error) {
 	reserve := func(ctx context.Context, digest string) (saltBackupReceipt, error) {
 		return a.reserveSaltBackup(r.WithContext(ctx), scope, file, original, version, digest)
 	}
 	return a.server.runRegisteredBackup(r.Context(), a.salt, file, original, version, verifyOnly, reserve)
 }
 
-func (s *Server) runRegisteredBackup(ctx context.Context, backend *legacysystem.SaltBackend, file registeredSaltFile, original, version string, verifyOnly bool, reserve func(context.Context, string) (saltBackupReceipt, error)) (legacysystem.SaltFileResult, error) {
-	const pending, failed, success = legacysystem.SaltFilePending, legacysystem.SaltFileFailed, legacysystem.SaltFileSucceeded
+func (s *Server) runRegisteredBackup(ctx context.Context, backend *node.SaltBackend, file registeredSaltFile, original, version string, verifyOnly bool, reserve func(context.Context, string) (saltBackupReceipt, error)) (node.SaltFileResult, error) {
+	const pending, failed, success = node.SaltFilePending, node.SaltFileFailed, node.SaltFileSucceeded
 	row, err := reserve(ctx, "")
 	if err != nil {
 		return pending, err
@@ -130,7 +130,7 @@ func (s *Server) runRegisteredBackup(ctx context.Context, backend *legacysystem.
 			return pending, &releaseError{404, "没有找到此文件版本的备份受理记录"}
 		}
 		digest, err := backend.RegisteredFileBackupDigest(ctx, file.SaltTarget, original)
-		if errors.Is(err, legacysystem.ErrSaltFileInvalid) {
+		if errors.Is(err, node.ErrSaltFileInvalid) {
 			return failed, nil
 		}
 		if err != nil {
@@ -179,7 +179,7 @@ func (s *Server) runRegisteredBackup(ctx context.Context, backend *legacysystem.
 	switch {
 	case result == success && err == nil:
 		state = "succeeded"
-	case result == failed || result == legacysystem.SaltFileDigestMismatch:
+	case result == failed || result == node.SaltFileDigestMismatch:
 		state = "failed"
 		result = failed
 	}
@@ -200,7 +200,7 @@ func (a originalAgentAPI) saltFileBackup(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	original, version := in.Args[0], in.Args[1]
-	if !legacysystem.ValidSaltFileBackup(original, version) {
+	if !node.ValidSaltFileBackup(original, version) {
 		originalAgentResult(w, 422, nil, "备份路径须为已登记目标加上有效的年月日时分秒后缀")
 		return
 	}
@@ -224,8 +224,8 @@ func (a originalAgentAPI) saltFileBackup(w http.ResponseWriter, r *http.Request,
 			originalAgentFailure(w, err)
 			return
 		}
-		if err == nil && (result == legacysystem.SaltFileSucceeded || result == legacysystem.SaltFileFailed) {
-			values[file.Name] = strconv.FormatBool(result == legacysystem.SaltFileSucceeded)
+		if err == nil && (result == node.SaltFileSucceeded || result == node.SaltFileFailed) {
+			values[file.Name] = strconv.FormatBool(result == node.SaltFileSucceeded)
 		}
 	}
 	if _, err := a.readSaltFilePresence(r, scope, targets, original); err != nil {

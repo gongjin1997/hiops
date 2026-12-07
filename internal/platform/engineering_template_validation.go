@@ -9,14 +9,14 @@ import (
 	"sort"
 	"strings"
 
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/legacydelivery"
+	"hiops/internal/deploy"
+	"hiops/internal/delivery"
 )
 
 var engineeringExpression = regexp.MustCompile(`\$\{([^}]+)\}`)
 
 func (s *Server) validateQueuedEngineeringTemplate(ctx context.Context, project engineeringProjectTemplate, job engineeringTemplateWork) (portalInput, error) {
-	var captured legacydelivery.TemplateServiceSnapshot
+	var captured delivery.TemplateServiceSnapshot
 	if job.snapshot != nil {
 		var err error
 		captured, err = s.capturedValidationInputs(ctx, job)
@@ -29,7 +29,7 @@ func (s *Server) validateQueuedEngineeringTemplate(ctx context.Context, project 
 
 // A nil snapshot denotes an already accepted pre-migration task. Its original
 // submit-time values cannot be recovered, so keep its previous binding rules.
-func (s *Server) validateEngineeringTemplate(ctx context.Context, project engineeringProjectTemplate, row portalInput, captured legacydelivery.TemplateServiceSnapshot) (portalInput, error) {
+func (s *Server) validateEngineeringTemplate(ctx context.Context, project engineeringProjectTemplate, row portalInput, captured delivery.TemplateServiceSnapshot) (portalInput, error) {
 	app := s.legacyAppID()
 	kind := strings.ToLower(portalText(row, "deployType"))
 	if kind != "appdeploy" && kind != "iac" {
@@ -43,9 +43,9 @@ func (s *Server) validateEngineeringTemplate(ctx context.Context, project engine
 		return nil, e
 	}
 	defer tx.Rollback()
-	var legacyValues legacydelivery.TemplateValues
+	var legacyValues delivery.TemplateValues
 	if captured == nil {
-		legacyValues, e = legacydelivery.ReadTemplateValues(ctx, tx, app, portalText(row, "mapping"), s.options.Delivery.CredentialKey)
+		legacyValues, e = delivery.ReadTemplateValues(ctx, tx, app, portalText(row, "mapping"), s.options.Delivery.CredentialKey)
 		if e != nil {
 			return nil, e
 		}
@@ -79,11 +79,11 @@ func (s *Server) validateEngineeringTemplate(ctx context.Context, project engine
 	const native = false
 	overrides := legacyValues.Service
 	if captured != nil {
-		values, err := legacydelivery.ResolveTemplateServiceParameters(captured, s.options.Delivery.CredentialKey)
+		values, err := delivery.ResolveTemplateServiceParameters(captured, s.options.Delivery.CredentialKey)
 		if err != nil {
 			return nil, err
 		}
-		overrides = make(map[string]legacydelivery.TemplateValue, len(values))
+		overrides = make(map[string]delivery.TemplateValue, len(values))
 		for _, entry := range values {
 			overrides[entry.Name] = entry.TemplateValue
 		}
@@ -121,7 +121,7 @@ func (s *Server) validateEngineeringTemplate(ctx context.Context, project engine
 		if err != nil {
 			return nil, err
 		}
-		resolved, err = legacydelivery.ReadTemplateGlobalValues(ctx, current, app, s.options.Delivery.CredentialKey)
+		resolved, err = delivery.ReadTemplateGlobalValues(ctx, current, app, s.options.Delivery.CredentialKey)
 		_ = current.Rollback()
 		if err != nil {
 			return nil, err
@@ -137,7 +137,7 @@ func (s *Server) validateEngineeringTemplate(ctx context.Context, project engine
 			if declarationName := mapField(inputs, key); declarationName != nil {
 				sensitive = sensitive || declarationName["sensitive"] == true || declarationName["noEcho"] == true
 			}
-			resolved[key] = legacydelivery.TemplateValue{Value: engineeringTemplateValue(item["value"]), Sensitive: sensitive}
+			resolved[key] = delivery.TemplateValue{Value: engineeringTemplateValue(item["value"]), Sensitive: sensitive}
 		}
 	}
 	result := templateParameterResult(expected, resolved, true)
@@ -163,9 +163,9 @@ func (s *Server) validateEngineeringTemplate(ctx context.Context, project engine
 	return result, nil
 }
 
-func (s *Server) checkApplicationTemplate(ctx context.Context, tx *sql.Tx, app string, row portalInput, captured legacydelivery.TemplateServiceSnapshot, legacyValues legacydelivery.TemplateValues) (portalInput, error) {
+func (s *Server) checkApplicationTemplate(ctx context.Context, tx *sql.Tx, app string, row portalInput, captured delivery.TemplateServiceSnapshot, legacyValues delivery.TemplateValues) (portalInput, error) {
 	group := strings.EqualFold(portalText(row, "templateType"), "groupModel")
-	names, found, err := legacyappmodel.EngineeringStepParameters(ctx, tx, app, portalText(row, "id"), group)
+	names, found, err := deploy.EngineeringStepParameters(ctx, tx, app, portalText(row, "id"), group)
 	if err != nil {
 		return nil, err
 	}
@@ -173,14 +173,14 @@ func (s *Server) checkApplicationTemplate(ctx context.Context, tx *sql.Tx, app s
 		return nil, basicInvalid("当前环境没有所选模板或运行组成员")
 	}
 	normalize := strings.NewReplacer(".", "_", "-", "_")
-	result := map[string]legacydelivery.TemplateValue{}
+	result := map[string]delivery.TemplateValue{}
 	if captured == nil {
 		for _, entry := range append(orderedValidationValues(legacyValues.Service), orderedValidationValues(legacyValues.Global)...) {
 			result[normalize.Replace(entry.Name)] = entry.TemplateValue
 		}
 		return templateParameterResult(names, result, false), nil
 	}
-	current, err := legacydelivery.ReadTemplateApplicationValues(ctx, tx, app, s.options.Delivery.CredentialKey)
+	current, err := delivery.ReadTemplateApplicationValues(ctx, tx, app, s.options.Delivery.CredentialKey)
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +200,7 @@ func (s *Server) checkApplicationTemplate(ctx context.Context, tx *sql.Tx, app s
 		if !required[name] {
 			continue
 		}
-		value, err := legacydelivery.ResolveTemplateServiceParameters(captured[i:i+1], s.options.Delivery.CredentialKey)
+		value, err := delivery.ResolveTemplateServiceParameters(captured[i:i+1], s.options.Delivery.CredentialKey)
 		if err != nil {
 			return nil, err
 		}
@@ -210,7 +210,7 @@ func (s *Server) checkApplicationTemplate(ctx context.Context, tx *sql.Tx, app s
 	return templateParameterResult(names, result, false), nil
 }
 
-func applyTemplateOverrides(document portalInput, native bool, overrides map[string]legacydelivery.TemplateValue) (portalInput, portalInput, error) {
+func applyTemplateOverrides(document portalInput, native bool, overrides map[string]delivery.TemplateValue) (portalInput, portalInput, error) {
 	spec := mapField(document, "spec")
 	if spec == nil && (document["spec"] != nil || (!native && len(overrides) > 0)) {
 		return nil, nil, basicInvalid("模板 spec 须为对象，应用服务参数时不能为空")
@@ -261,15 +261,15 @@ func applyTemplateOverrides(document portalInput, native bool, overrides map[str
 	return inputs, data, nil
 }
 
-func orderedValidationValues(values map[string]legacydelivery.TemplateValue) []legacydelivery.NamedTemplateValue {
+func orderedValidationValues(values map[string]delivery.TemplateValue) []delivery.NamedTemplateValue {
 	keys := make([]string, 0, len(values))
 	for key := range values {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	out := make([]legacydelivery.NamedTemplateValue, 0, len(keys))
+	out := make([]delivery.NamedTemplateValue, 0, len(keys))
 	for _, key := range keys {
-		out = append(out, legacydelivery.NamedTemplateValue{Name: key, TemplateValue: values[key]})
+		out = append(out, delivery.NamedTemplateValue{Name: key, TemplateValue: values[key]})
 	}
 	return out
 }
@@ -285,7 +285,7 @@ func engineeringTemplateValue(raw any) string {
 	return string(data)
 }
 
-func templateParameterResult(expected []string, values map[string]legacydelivery.TemplateValue, iac bool) portalInput {
+func templateParameterResult(expected []string, values map[string]delivery.TemplateValue, iac bool) portalInput {
 	missing := []string{}
 	warn := map[string]string{}
 	normal := map[string]string{}

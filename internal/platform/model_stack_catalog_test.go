@@ -7,15 +7,15 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/legacydelivery"
+	"hiops/internal/deploy"
+	"hiops/internal/delivery"
 )
 
 func TestModelStackCatalogEngineeringPermissionPostgres(t *testing.T) {
 	const project, app = "main", "engineering-catalog-app"
 	const action = engineeringAPI + "/start/deploy/single"
 	const policy = testSystemEnvironments + "/" + project + "/policies/"
-	s, h := projectionServer(t, Options{LegacyAppID: app, Delivery: legacydelivery.Options{CredentialKey: strings.Repeat("71", 32)}})
+	s, h := projectionServer(t, Options{LegacyAppID: app, Delivery: delivery.Options{CredentialKey: strings.Repeat("71", 32)}})
 	admin := loginProjectionUser(t, h, "admin")
 	actor := grantProjectionUser(t, h, admin, project, "engineering-catalog-owner", "operator")
 	owner := loginProjectionUser(t, h, actor.Username)
@@ -39,7 +39,7 @@ func TestModelStackCatalogEngineeringPermissionPostgres(t *testing.T) {
 	permissions := make(map[string]any, 2)
 	for _, route := range []string{"addGroup", "addStack"} {
 		perm := adminPolicy("permmanager", portalInput{"permCode": "catalog.fixture." + route, "permName": "Fixture " + route})["id"]
-		adminPolicy("authManager/add", portalInput{"uriPattern": legacyappmodel.StackPrefix + "/" + route, "method": "POST", "permId": perm})
+		adminPolicy("authManager/add", portalInput{"uriPattern": deploy.StackPrefix + "/" + route, "method": "POST", "permId": perm})
 		permissions[route] = perm
 	}
 	setCatalogGrants := func(revoked string) {
@@ -68,7 +68,7 @@ func TestModelStackCatalogEngineeringPermissionPostgres(t *testing.T) {
 			suffix := fmt.Sprint(idx + 1)
 			serviceID, groupName := "catalog-entry-"+suffix, "catalog-group-"+suffix
 			host, address, port := "catalog-host-"+suffix, "192.0.2.8"+suffix, 8090+idx
-			model := post(legacyappmodel.Prefix+"/save", portalInput{
+			model := post(deploy.Prefix+"/save", portalInput{
 				"amName": "Engineering catalog " + suffix, "amVersion": "1", "amType": "app", "share": "N",
 				"steps": []portalInput{
 					{"stepType": "createStack", "stepName": "Catalog", "hostInfos": "$" + "{catalogHosts}",
@@ -122,10 +122,10 @@ WHERE (family='dp_stack_group_t' AND (payload->>'modelJobId'=$1 OR payload->>'gr
 			}
 			checkWrites(0)
 			setCatalogGrants(revoked)
-			post(legacyappmodel.StackPrefix+"/"+revoked, portalInput{}, owner, 403)
+			post(deploy.StackPrefix+"/"+revoked, portalInput{}, owner, 403)
 			for _, route := range []string{"addGroup", "addStack"} {
 				if route != revoked {
-					if got := post(legacyappmodel.StackPrefix+"/"+route, portalInput{}, owner, 200); got["code"] != "201" {
+					if got := post(deploy.StackPrefix+"/"+route, portalInput{}, owner, 200); got["code"] != "201" {
 						t.Fatalf("empty payload on the retained route should reach ordinary validation: %+v", got)
 					}
 				}
@@ -193,7 +193,7 @@ JOIN liveops_deployment_doc n ON n.family='dp_appmodel_task_t' AND n.payload->>'
 	identityRequest(t, h, http.MethodPost, testNativeAPI+"/session/environment", portalInput{"environmentId": other}, owner, 200, nil)
 	for _, groupID := range groupIDs {
 		for _, route := range []string{"queryGroup", "queryStack"} {
-			result := post(legacyappmodel.StackPrefix+"/"+route, portalInput{"groupId": groupID}, owner, 200)
+			result := post(deploy.StackPrefix+"/"+route, portalInput{"groupId": groupID}, owner, 200)
 			rows, ok := result["data"].([]any)
 			if !recSuccess(result) || !ok || len(rows) != 0 {
 				t.Fatalf("selected foreign environment could see %s for group %s", route, groupID)

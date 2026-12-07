@@ -12,12 +12,12 @@ import (
 	"testing"
 
 	"hiops/internal/iacprovider"
-	"hiops/internal/legacydelivery"
+	"hiops/internal/delivery"
 )
 
 func TestEngineeringValidationApplicationOverlayAndLease(t *testing.T) {
 	key := strings.Repeat("49", 32)
-	s, handler := projectionServer(t, Options{Delivery: legacydelivery.Options{CredentialKey: key}})
+	s, handler := projectionServer(t, Options{Delivery: delivery.Options{CredentialKey: key}})
 	admin := loginProjectionUser(t, handler, "admin")
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -37,7 +37,7 @@ INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,mapping,parame
  ('global','overlaid','lost-global',NULL,'global','main','last',1)`)
 	exec(`INSERT INTO legacy_deploy_config(id,type,key_name,value) VALUES('timing-encryption','data','parameter.version.encrypt.keyword','secret')`)
 	var created portalInput
-	identityRequest(t, handler, http.MethodPost, legacydelivery.ParameterPrefix+"/create/project/service",
+	identityRequest(t, handler, http.MethodPost, delivery.ParameterPrefix+"/create/project/service",
 		portalInput{"appid": "main", "mapping": "M", "keyName": "secret", "keyValue": "private-input-value"}, admin, 200, &created)
 	if created["code"] != "200" {
 		t.Fatal("failed to create service parameter", created["message"])

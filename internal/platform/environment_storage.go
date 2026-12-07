@@ -11,11 +11,13 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/gaiaprovider"
-	"hiops/internal/legacycmdb"
-	"hiops/internal/legacyconfigcenter"
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacysoftware"
-	"hiops/internal/legacysystem"
+	"hiops/internal/cmdb"
+	"hiops/internal/configcenter"
+	"hiops/internal/delivery"
+	"hiops/internal/software"
+	auditpkg "hiops/internal/audit"
+	"hiops/internal/httpx"
+	"hiops/internal/iam"
 )
 
 const environmentStorageSchema = `CREATE TABLE liveops_environment_storage (
@@ -60,7 +62,7 @@ func (s *Server) serveLegacyEnvironment(w http.ResponseWriter, r *http.Request, 
 	if !ok {
 		return
 	}
-	if a.IsAdmin && (r.URL.Path == legacysystem.OperationLogPath || r.URL.Path == accountDirectoryPath || strings.HasPrefix(r.URL.Path, installationAPI+"/")) {
+	if a.IsAdmin && (r.URL.Path == auditpkg.OperationLogPath || r.URL.Path == accountDirectoryPath || strings.HasPrefix(r.URL.Path, installationAPI+"/")) {
 		removePageSelector(r)
 		installed.ServeHTTP(w, r)
 		return
@@ -71,13 +73,13 @@ func (s *Server) serveLegacyEnvironment(w http.ResponseWriter, r *http.Request, 
 			fail(w, 403, "此页面的环境已不可访问，请重新选择环境")
 			return
 		}
-		if a.IsAdmin && strings.HasPrefix(r.URL.Path, legacysystem.MenuPrefix) {
+		if a.IsAdmin && strings.HasPrefix(r.URL.Path, iam.MenuPrefix) {
 			installed.ServeHTTP(w, r)
 			return
 		}
 		if a.IsAdmin && r.URL.Path == originalSystem+"/login" {
 			// The global column editor reads a session profile before opening the menu.
-			s.writePortalLogin(w, r, legacysystem.Viewer{ID: a.ID, Username: a.Username, Name: a.Name, Role: "admin"})
+			s.writePortalLogin(w, r, httpx.PortalViewer{ID: a.ID, Username: a.Username, Name: a.Name, Role: "admin"})
 			return
 		}
 		fail(w, 403, "账号尚未获得环境授权")
@@ -219,17 +221,17 @@ func (s *Server) environmentOptions(id string) Options {
 	opts.IaCProviders = nil
 	opts.Dialing = gaiaprovider.Reports{}
 	// Inherit policy, then bind external readers using the exact environment ID.
-	opts.CMDB = legacycmdb.Options{DisableInstancePermissions: s.options.CMDB.DisableInstancePermissions}
+	opts.CMDB = cmdb.Options{DisableInstancePermissions: s.options.CMDB.DisableInstancePermissions}
 	if provider := opts.CMDBGaiaProviders[id]; provider.Available() {
 		opts.CMDB.HostIntelligence = provider.Lookup
 	}
 	opts.CMDBGaiaProviders = nil
 	// Environment-local queue and app identity. Cross-environment integration credentials
 	// must be configured explicitly before they are used in another environment.
-	opts.ConfigCenter = legacyconfigcenter.Options{DefaultAppID: id, WorkKey: s.environmentConfigWorkKey(id)}
+	opts.ConfigCenter = configcenter.Options{DefaultAppID: id, WorkKey: s.environmentConfigWorkKey(id)}
 	opts.ConfigEnvironmentWorkKeys = nil
-	opts.Delivery = legacydelivery.Options{CredentialKey: s.options.Delivery.CredentialKey}
-	opts.Software = legacysoftware.Options{}
+	opts.Delivery = delivery.Options{CredentialKey: s.options.Delivery.CredentialKey}
+	opts.Software = software.Options{}
 	opts.AppDeploy = nil
 	return opts
 }

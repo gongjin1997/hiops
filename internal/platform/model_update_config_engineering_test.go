@@ -9,19 +9,19 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/legacyconfigcenter"
-	"hiops/internal/legacydelivery"
+	"hiops/internal/deploy"
+	"hiops/internal/configcenter"
+	"hiops/internal/delivery"
 )
 
 func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
-	const config = legacyconfigcenter.DeploymentConfigUpdatePath
-	for _, action := range []string{engineeringAPI + "/start/deploy/single", legacyappmodel.GroupPrefix + "/deploy"} {
+	const config = configcenter.DeploymentConfigUpdatePath
+	for _, action := range []string{engineeringAPI + "/start/deploy/single", deploy.GroupPrefix + "/deploy"} {
 		for _, target := range []string{"config", "origin"} {
 			t.Run(action[strings.LastIndexByte(action, '/')+1:]+"-"+target, func(t *testing.T) {
 				ctx := t.Context()
 				const app = "main"
-				s, h := projectionServer(t, Options{Delivery: legacydelivery.Options{CredentialKey: strings.Repeat("71", 32)}})
+				s, h := projectionServer(t, Options{Delivery: delivery.Options{CredentialKey: strings.Repeat("71", 32)}})
 				admin := loginProjectionUser(t, h, "admin")
 				actor := grantProjectionUser(t, h, admin, "main", "update-config-fixture-operator", "operator")
 				owner := loginProjectionUser(t, h, actor.Username)
@@ -78,7 +78,7 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 				grant("")
 				policy("userrolemanager", portalInput{"roleId": role, "userId": actor.ID})
 				const labelName = "FixtureUpdateLabel"
-				success(legacyconfigcenter.ManagerPrefix+"/addLabelConfig", portalInput{
+				success(configcenter.ManagerPrefix+"/addLabelConfig", portalInput{
 					"labelName": labelName, "attribute": "fixture", "configs": []portalInput{
 						{"name": "Current display name", "key": "fixtureKey", "type": "string", "value": "original-fixture"},
 					},
@@ -95,7 +95,7 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 						t.Fatalf("fixture config was not %q: got %q, %v", value, stored, err)
 					}
 				}
-				template := portalText(success(legacyappmodel.Prefix+"/save", portalInput{
+				template := portalText(success(deploy.Prefix+"/save", portalInput{
 					"amName": "Engineering configuration fixture", "amVersion": "1", "amType": "app", "share": "N",
 					"steps": []portalInput{
 						{"stepType": "updateConfig", "stepName": "Set configuration", "configs": []portalInput{
@@ -115,13 +115,13 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 				if isEngineering {
 					exec("INSERT INTO legacy_deploy_project(id,name,version) VALUES('update-config-fixture','Fixture','1')")
 				} else {
-					cfg := success(legacyappmodel.GroupPrefix+"/save", portalInput{
+					cfg := success(deploy.GroupPrefix+"/save", portalInput{
 						"groupName": "Fixture update group", "groupVersion": "1", "serviceName": "Fixture", "microService": "Fixture",
 						"amMembers": []portalInput{{"amId": template, "aliaName": "member"}},
 					}, owner)
 					group = portalText(cfg, "data")
 					if group == "" {
-						filter := success(legacyappmodel.GroupPrefix+"/query", portalInput{"groupName": "Fixture update group"}, owner)
+						filter := success(deploy.GroupPrefix+"/query", portalInput{"groupName": "Fixture update group"}, owner)
 						group = portalText(filter["data"].([]any)[0].(map[string]any), "id")
 					}
 				}

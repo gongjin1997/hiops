@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/legacyappmodel"
+	"hiops/internal/deploy"
 )
 
 func TestLegacyLocalControlWorkerRestartAndIsolation(t *testing.T) {
@@ -196,13 +196,13 @@ func TestOriginalCommonYAMLUsesOwnedChildJobs(t *testing.T) {
 	}
 	template := func(name, yaml string) string {
 		t.Helper()
-		out := call(legacyappmodel.Prefix+"/save", map[string]any{"amName": name, "amVersion": "1", "amType": "app", "share": "N",
+		out := call(deploy.Prefix+"/save", map[string]any{"amName": name, "amVersion": "1", "amType": "app", "share": "N",
 			"steps": []map[string]any{{"stepType": "common", "stepName": "组合", "yamlString": yaml}, {"stepType": "startStep", "stepName": "after"}}}, "200")
 		return out["data"].(string)
 	}
 	model := template("只含声明式控制", "steps:\n  - stepName: start\n    stepType: startStep\n  - stepName: nested\n    stepType: common\n    yamlString: |\n      steps:\n        - stepName: inner\n          stepType: startStep\n")
 	deploy := func(id, name, code string) map[string]any {
-		return call(legacyappmodel.DeployPrefix+"/deployApp", map[string]string{"jobName": name, "amId": id, "regions": "fixture", "timeOut": "8"}, code)
+		return call(deploy.DeployPrefix+"/deployApp", map[string]string{"jobName": name, "amId": id, "regions": "fixture", "timeOut": "8"}, code)
 	}
 	run := deploy(model, "共同作业", "200")["jobId"].(string)
 	var all, jobs, tasks, children int

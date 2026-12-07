@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/legacyconfigcenter"
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyobject"
+	"hiops/internal/deploy"
+	"hiops/internal/configcenter"
+	"hiops/internal/delivery"
+	"hiops/internal/objectstore"
 )
 
 func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
@@ -19,8 +19,8 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 	const mainValue, outValue = "synthetic-main-value", "synthetic-updated-value"
 	ctx := t.Context()
 	boot, h := projectionServer(t, Options{
-		ConfigCenter: legacyconfigcenter.Options{WorkKey: installedKey},
-		Delivery:     legacydelivery.Options{CredentialKey: strings.Repeat("71", 32)},
+		ConfigCenter: configcenter.Options{WorkKey: installedKey},
+		Delivery:     delivery.Options{CredentialKey: strings.Repeat("71", 32)},
 	})
 	admin := loginProjectionUser(t, h, "admin")
 	post := func(handler http.Handler, path string, body any, status int) portalInput {
@@ -42,7 +42,7 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 	}
 	makeLabel := func(handler http.Handler, label, value string, allowed bool) {
 		t.Helper()
-		out := post(handler, legacyconfigcenter.ManagerPrefix+"/addLabelConfig", portalInput{
+		out := post(handler, configcenter.ManagerPrefix+"/addLabelConfig", portalInput{
 			"labelName": label, "attribute": "fixture", "configs": []portalInput{
 				{"name": "Fixture Secret", "key": "fixtureSecret", "type": "pwd", "value": value},
 			},
@@ -53,7 +53,7 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 	}
 	readLabel := func(handler http.Handler, label, expected string, readable bool) {
 		t.Helper()
-		out := post(handler, legacyconfigcenter.ManagerPrefix+"/queryConfigs", portalInput{
+		out := post(handler, configcenter.ManagerPrefix+"/queryConfigs", portalInput{
 			"operationType": "all", "labelName": label, "filterByAppid": true,
 		}, 200)
 		if out["code"] != "200" {
@@ -79,7 +79,7 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 		err := s.DB.QueryRowContext(ctx, `SELECT p.id,p.payload->>'value'
  FROM legacy_config_center_docs p JOIN legacy_config_center_docs l ON l.id=p.payload->>'confId'
  WHERE p.kind='ops_configparams_t' AND l.kind='ops_configlabel_t' AND l.payload->>'labelName'=$1`, label).Scan(&id, &sealed)
-		if err != nil || !strings.HasPrefix(sealed, legacyobject.AESValuePrefix) {
+		if err != nil || !strings.HasPrefix(sealed, objectstore.AESValuePrefix) {
 			t.Fatalf("expected a persisted ciphertext: %v", err)
 		}
 		return id, sealed
@@ -90,7 +90,7 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 	makeLabel(h, "InstalledFixture", mainValue, true)
 	readLabel(h, "InstalledFixture", mainValue, true)
 	_, installedCipher := ciphertext(boot, "InstalledFixture")
-	if v, err := legacyobject.DecryptValue(installedCipher, []byte(installedKey)); err != nil || v != mainValue {
+	if v, err := objectstore.DecryptValue(installedCipher, []byte(installedKey)); err != nil || v != mainValue {
 		t.Fatal("legacy installation key could not read the original ciphertext")
 	}
 	alpha := createProjectionEnvironment(t, h, admin, "Alpha Key Fixture")
@@ -114,7 +114,7 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 	const label = "ScopedFixture"
 	seen := make([]string, 0, 2)
 	jobs := make(map[string]string, 2)
-	const logs = legacyappmodel.DeployPrefix + "/queryLogs"
+	const logs = deploy.DeployPrefix + "/queryLogs"
 	for _, tc := range []struct{ env, own, other string }{{alpha, keyA, keyB}, {beta, keyB, keyA}} {
 		selectEnv(h, tc.env)
 		makeLabel(h, label, "synthetic-initial-value", true)
@@ -127,7 +127,7 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 			t.Fatal("child inherited the installation's integration or the key map")
 		}
 		pid, _ := ciphertext(scope.server, label)
-		definition := post(h, legacyappmodel.Prefix+"/save", portalInput{"amName": "Configuration fixture", "amVersion": "1", "amType": "app", "share": "N",
+		definition := post(h, deploy.Prefix+"/save", portalInput{"amName": "Configuration fixture", "amVersion": "1", "amType": "app", "share": "N",
 			"steps": []portalInput{{"stepType": "updateConfig", "stepName": "Update fixture password", "configs": []portalInput{
 				{"pid": pid, "key": "fixtureSecret", "name": "Fixture Secret", "type": "string", "value": outValue},
 			}}}}, 200)
@@ -135,7 +135,7 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 		if definition["code"] != "200" || template == "" {
 			t.Fatalf("original model save returned %v", definition["code"])
 		}
-		run := post(h, legacyappmodel.DeployPrefix+"/deployApp", portalInput{"amId": template, "jobName": "Environment key fixture", "timeOut": 120, "regions": "default"}, 200)
+		run := post(h, deploy.DeployPrefix+"/deployApp", portalInput{"amId": template, "jobName": "Environment key fixture", "timeOut": 120, "regions": "default"}, 200)
 		job := portalText(run, "jobId")
 		if run["code"] != "200" || job == "" {
 			t.Fatalf("original model deploy returned %v", run["code"])
@@ -166,11 +166,11 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 			t.Fatal("authorized application did not get its own sanitized update receipt")
 		}
 		_, sealed := ciphertext(scope.server, label)
-		if v, err := legacyobject.DecryptValue(sealed, []byte(tc.own)); err != nil || v != outValue {
+		if v, err := objectstore.DecryptValue(sealed, []byte(tc.own)); err != nil || v != outValue {
 			t.Fatal("selected environment's key could not decrypt its own update")
 		}
 		for _, wrong := range []string{tc.other, installedKey} {
-			if _, err := legacyobject.DecryptValue(sealed, []byte(wrong)); err == nil {
+			if _, err := objectstore.DecryptValue(sealed, []byte(wrong)); err == nil {
 				t.Fatal("fixture ciphertext was readable with an unrelated environment key")
 			}
 		}

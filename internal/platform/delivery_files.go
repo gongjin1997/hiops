@@ -18,17 +18,17 @@ import (
 	"unicode/utf8"
 
 	"github.com/lib/pq"
-	"hiops/internal/downloadstage"
-	"hiops/internal/legacyobject"
+	"hiops/internal/software"
+	"hiops/internal/objectstore"
 )
 
-const deliveryFileRoot = "/" + legacyobject.NativeBucket + "/"
+const deliveryFileRoot = "/" + objectstore.NativeBucket + "/"
 const deliveryFilePageSize = 100
 
 type deliveryFileLocation struct {
 	env, app, mode, source string
 	db                     *sql.DB
-	store                  legacyobject.ObjectStore
+	store                  objectstore.ObjectStore
 }
 
 type deliveryFileEntry struct {
@@ -97,7 +97,7 @@ func (s *Server) deliveryFileLocation(w http.ResponseWriter, r *http.Request, ac
 		return scope, false
 	}
 	if scope.store.IsNative() {
-		scope.mode, scope.source = "native", legacyobject.NativeBucket
+		scope.mode, scope.source = "native", objectstore.NativeBucket
 		return scope, true
 	}
 	sources := []string{}
@@ -195,10 +195,10 @@ func (s *Server) listDeliveryFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, portalInput{"mode": "native", "source": library.source, "canWrite": deliveryFileCanWrite(role),
-		"prefix": prefix, "entries": result, "page": page, "hasMore": end < len(items), "maxBytes": legacyobject.NativeMaxSize})
+		"prefix": prefix, "entries": result, "page": page, "hasMore": end < len(items), "maxBytes": objectstore.NativeMaxSize})
 }
 
-func deliveryFileDetails(ctx context.Context, tx *sql.Tx, app string, items []legacyobject.DirectoryEntry) ([]deliveryFileEntry, error) {
+func deliveryFileDetails(ctx context.Context, tx *sql.Tx, app string, items []objectstore.DirectoryEntry) ([]deliveryFileEntry, error) {
 	out := make([]deliveryFileEntry, 0, len(items))
 	indices := map[string]int{}
 	keys := []string{}
@@ -268,7 +268,7 @@ func (s *Server) downloadDeliveryFile(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	if length > legacyobject.NativeMaxSize {
+	if length > objectstore.NativeMaxSize {
 		fail(w, http.StatusRequestEntityTooLarge, "文件超过内置交付文件的大小上限")
 		return
 	}
@@ -330,7 +330,7 @@ func (s *Server) writeDeliveryFile(w http.ResponseWriter, r *http.Request) {
 	var body *os.File
 	var size int64
 	if !remove {
-		dir, release, err := downloadstage.New()
+		dir, release, err := software.NewDownloadStage()
 		if err != nil {
 			internalError(w, err)
 			return
@@ -463,7 +463,7 @@ func stageDeliveryFile(w http.ResponseWriter, r *http.Request, dir string) (*os.
 		fail(w, http.StatusLengthRequired, "请提供完整文件的大小")
 		return nil, 0, false
 	}
-	if expected > legacyobject.NativeMaxSize {
+	if expected > objectstore.NativeMaxSize {
 		fail(w, http.StatusRequestEntityTooLarge, "文件超过当前环境文件库容量上限")
 		return nil, 0, false
 	}

@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"hiops/internal/legacysystem"
+	nodepkg "hiops/internal/node"
 )
 
 type saltScope struct {
@@ -37,7 +37,7 @@ func (s saltScope) encode() string {
 
 type saltObservation struct {
 	native   []agentTarget
-	external []legacysystem.SaltTarget
+	external []nodepkg.SaltTarget
 }
 
 func (a originalAgentAPI) readSaltObservation(r *http.Request, targets []string, allowed *saltScope) (saltObservation, error) {
@@ -54,11 +54,11 @@ func (a originalAgentAPI) readSaltObservation(r *http.Request, targets []string,
  JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE c.oid='nodes'::pg_catalog.regclass`).Scan(&controlSchema); err != nil {
 		return result, err
 	}
-	load := func(value string) ([]legacysystem.SaltTarget, error) {
-		var out []legacysystem.SaltTarget
+	load := func(value string) ([]nodepkg.SaltTarget, error) {
+		var out []nodepkg.SaltTarget
 		err := a.server.roleEnvironmentSQL(ctx, tx, env, func() error {
 			var e error
-			out, e = legacysystem.SaltTargets(ctx, tx, controlSchema, env, app, value)
+			out, e = nodepkg.SaltTargets(ctx, tx, controlSchema, env, app, value)
 			return e
 		})
 		return out, err
@@ -70,7 +70,7 @@ func (a originalAgentAPI) readSaltObservation(r *http.Request, targets []string,
 		if err != nil {
 			return result, err
 		}
-		if len(result.external) > legacysystem.MaxSaltTargets {
+		if len(result.external) > nodepkg.MaxSaltTargets {
 			return result, &releaseError{422, "外部 Salt 主机超过 32 条，请指定确切的 hostList"}
 		}
 		return result, tx.Commit()
@@ -104,7 +104,7 @@ func (a originalAgentAPI) readSaltObservation(r *http.Request, targets []string,
 				return result, &releaseError{404, "当前环境未登记此可用节点"}
 			}
 			external, err := load(value)
-			if errors.Is(err, legacysystem.ErrSaltTargetAmbiguous) {
+			if errors.Is(err, nodepkg.ErrSaltTargetAmbiguous) {
 				return result, &releaseError{409, "主机的 Salt 绑定有歧义"}
 			}
 			if err != nil {
@@ -140,7 +140,7 @@ func (a originalAgentAPI) readSaltObservation(r *http.Request, targets []string,
 
 // The caller has already authenticated and resolved these registrations. An
 // in-flight read can finish, but a changed scope cannot publish its result.
-func (a originalAgentAPI) confirmSaltGrants(r *http.Request, targets []legacysystem.SaltTarget) error {
+func (a originalAgentAPI) confirmSaltGrants(r *http.Request, targets []nodepkg.SaltTarget) error {
 	if len(targets) == 0 {
 		return nil
 	}
@@ -176,7 +176,7 @@ func (a originalAgentAPI) upstreamSaltScope(r *http.Request, obs saltObservation
 		if masters[target.Master.ID] {
 			continue
 		}
-		if err := a.confirmSaltGrants(r, []legacysystem.SaltTarget{target}); err != nil {
+		if err := a.confirmSaltGrants(r, []nodepkg.SaltTarget{target}); err != nil {
 			return saltScope{}, err
 		}
 		if err := a.salt.Login(ctx, target.Master); err != nil {
@@ -206,7 +206,7 @@ func (a originalAgentAPI) scopedSaltPing(w http.ResponseWriter, r *http.Request,
 	defer cancel()
 	failed := false
 	for _, target := range observation.external {
-		if err := a.confirmSaltGrants(r, []legacysystem.SaltTarget{target}); err != nil {
+		if err := a.confirmSaltGrants(r, []nodepkg.SaltTarget{target}); err != nil {
 			originalAgentFailure(w, err)
 			return
 		}

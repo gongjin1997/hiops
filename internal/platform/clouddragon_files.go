@@ -20,9 +20,8 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/downloadstage"
-	"hiops/internal/legacyobject"
-	"hiops/internal/legacytransfer"
+	"hiops/internal/software"
+	"hiops/internal/objectstore"
 )
 
 const foundationCloudDragonPath = "/liveops/foundation/api/file/downLoadFileByCloudDragon"
@@ -405,7 +404,7 @@ func (p *foundationCloudDragon) cloudDragonJSON(ctx context.Context, method stri
 }
 
 func (p *foundationCloudDragon) cloudDragonRequest(ctx context.Context, method string, target *url.URL, token string, body io.Reader) (*http.Response, error) {
-	if err := legacyobject.CheckOutboundURLPolicy(ctx, target.String()); err != nil {
+	if err := objectstore.CheckOutboundURLPolicy(ctx, target.String()); err != nil {
 		return nil, errors.New("CloudDragon 目标地址未通过安全策略校验: " + err.Error())
 	}
 	req, err := http.NewRequestWithContext(ctx, method, target.String(), body)
@@ -466,7 +465,7 @@ func (s *Server) importCloudDragonArtifact(ctx context.Context, p *foundationClo
 	}
 	target := p.catalog.JoinPath(id)
 	target.RawQuery = url.Values{"platForm": {cloudDragonPlatform(in)}, "userId": {actor}}.Encode()
-	staging, release, err := downloadstage.New()
+	staging, release, err := software.NewDownloadStage()
 	if err != nil {
 		return nil, errors.New("无法准备 CloudDragon 制品暂存")
 	}
@@ -509,7 +508,7 @@ func (s *Server) importCloudDragonArtifact(ctx context.Context, p *foundationClo
 		return nil, errors.New("CloudDragon 制品暂存文件不可用")
 	}
 	defer staged.Close()
-	if err := legacytransfer.SaveStream(ctx, tx, app, actor, location, staged, size); err != nil {
+	if err := software.SaveStream(ctx, tx, app, actor, location, staged, size); err != nil {
 		return nil, errors.New("无法保存 CloudDragon 制品文件")
 	}
 	var md5Hex string

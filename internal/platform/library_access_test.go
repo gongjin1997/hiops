@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacytransfer"
+	"hiops/internal/deploy"
+	"hiops/internal/delivery"
+	"hiops/internal/software"
 )
 
 func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
@@ -85,7 +85,7 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 		if err = form.Close(); err != nil {
 			t.Fatal(err)
 		}
-		out := request("POST", legacytransfer.Prefix+"upLoadFile", user, &data, map[string]string{"Content-Type": form.FormDataContentType()})
+		out := request("POST", software.TransferPrefix+"upLoadFile", user, &data, map[string]string{"Content-Type": form.FormDataContentType()})
 		if out.Code != want || want == 200 && legacyCode(out) != "200" {
 			t.Fatalf("legacy upload %d %s want %d", out.Code, out.Body, want)
 		}
@@ -99,14 +99,14 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 		}
 		return out
 	}
-	const oldList = legacydelivery.TemplateFileListPath + "?bucketName=delivery&dirName=main/"
-	const oldRead = legacytransfer.Prefix + "downLoadFile"
-	const oldPreview = legacydelivery.FilePreviewPath
+	const oldList = delivery.TemplateFileListPath + "?bucketName=delivery&dirName=main/"
+	const oldRead = software.TransferPrefix + "downLoadFile"
+	const oldPreview = delivery.FilePreviewPath
 	const oldDownload = "/liveops/model/api/deploy/file/download/obs?bucketName=delivery&path=" + name
-	const scriptQuery = legacydelivery.CatalogPrefix + "/script/query"
-	const scriptImport = legacydelivery.CatalogPrefix + "/script/import?bucketName=delivery&path=" + name
-	const oldModelQuery = legacyappmodel.Prefix + "/query"
-	const oldImport = legacyappmodel.FilePrefix + "/upLoadAppModel/json"
+	const scriptQuery = delivery.CatalogPrefix + "/script/query"
+	const scriptImport = delivery.CatalogPrefix + "/script/import?bucketName=delivery&path=" + name
+	const oldModelQuery = deploy.Prefix + "/query"
+	const oldImport = deploy.FilePrefix + "/upLoadAppModel/json"
 	const oldImportPayload = `{"bucket":"delivery","jsonPath":"main/old-check.json"}`
 	const oldFilePayload = `{"tagerFilePath":"/delivery/main/check.json"}`
 	const oldPreviewPayload = `{"bucketName":"delivery","path":"main/check.json"}`
@@ -121,7 +121,7 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	alternate := settings("POST", "permmanager", portalInput{"permCode": "library.alternate", "permName": "另一查询约束"})["id"]
 	settings("POST", "userrolemanager", portalInput{"roleId": role, "userId": operator.ID})
 	for _, entry := range []struct{ method, route string }{
-		{"GET", legacydelivery.TemplateFileListPath},
+		{"GET", delivery.TemplateFileListPath},
 		{"POST", oldRead}, {"PUT", "/liveops/api/v1/system/environments/*/delivery-files/content"},
 		{"DELETE", library + "/content"}, {"POST", oldModelQuery}, {"POST", oldImport},
 	} {
@@ -207,7 +207,7 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	if res.Code == 200 && legacyCode(res) == "200" {
 		t.Fatal("script import bypass", res.Body.String())
 	}
-	res = request("POST", legacyappmodel.SyncPrefix+"/importJson", user,
+	res = request("POST", deploy.SyncPrefix+"/importJson", user,
 		strings.NewReader(marshalEngineering(portalInput{"text": strings.ReplaceAll(document, "\"check\"", "\"unauthorized\"")})),
 		map[string]string{"Content-Type": "application/json"})
 	if res.Code == 200 && legacyCode(res) == "200" {

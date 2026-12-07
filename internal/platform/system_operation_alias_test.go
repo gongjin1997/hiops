@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/legacysystem"
+	auditpkg "hiops/internal/audit"
+	"hiops/internal/configcenter"
+	"hiops/internal/iam"
 )
 
 func TestOriginalSystemOperationLogProjectsAnnotatedAdds(t *testing.T) {
@@ -17,7 +19,7 @@ func TestOriginalSystemOperationLogProjectsAnnotatedAdds(t *testing.T) {
 	second := createProjectionEnvironment(t, handler, admin, "系统审计另一环境")
 	delegate := grantProjectionUser(t, handler, admin, second, "environment-log-admin", "admin")
 	member := loginProjectionUser(t, handler, delegate.Username)
-	logPath := legacysystem.OperationLogPath
+	logPath := auditpkg.OperationLogPath
 	identityRequest(t, handler, "GET", logPath+"?operation=add", nil, nil, 401, nil)
 	identityRequest(t, handler, "GET", logPath+"?operation=add", nil, member, 403, nil)
 
@@ -36,10 +38,10 @@ func TestOriginalSystemOperationLogProjectsAnnotatedAdds(t *testing.T) {
 	const secret = "do-not-copy-the-secret-field"
 	const root = originalSystem + "/"
 	dict := portalInput{"dicCode": "audit-shared", "dicName": "Audit-shared", "dicExtValue1": secret, "createdBy": "spoofed-user"}
-	created := call("POST", legacysystem.DictionaryPath, dict, true)["data"].(map[string]any)
-	call("POST", legacysystem.DictionaryPath, dict, false)
-	call("PUT", legacysystem.DictionaryPath, portalInput{"dicId": created["dicId"], "dicCode": "audit-shared", "dicName": "Edited-audit", "dicExtValue1": secret}, true)
-	call("DELETE", legacysystem.DictionaryPath, portalInput{"id": created["dicId"]}, true)
+	created := call("POST", configcenter.DictionaryPath, dict, true)["data"].(map[string]any)
+	call("POST", configcenter.DictionaryPath, dict, false)
+	call("PUT", configcenter.DictionaryPath, portalInput{"dicId": created["dicId"], "dicCode": "audit-shared", "dicName": "Edited-audit", "dicExtValue1": secret}, true)
+	call("DELETE", configcenter.DictionaryPath, portalInput{"id": created["dicId"]}, true)
 	role := call("POST", root+"rolesmanager", portalInput{"roleCode": "auditRole", "roleName": "Audit role", "description": secret}, true)["id"]
 	call("POST", root+"rolesmanager", portalInput{"roleCode": "auditRole", "roleName": "Duplicate"}, false)
 	permission := call("POST", root+"permmanager", portalInput{"permCode": "auditPermission", "permName": "Audit permission", "description": secret}, true)["id"]
@@ -55,12 +57,12 @@ func TestOriginalSystemOperationLogProjectsAnnotatedAdds(t *testing.T) {
 	saveID := link("/save", "directDaoSource")
 	call("DELETE", root+"projectAuth", portalInput{"id": linkID}, true)
 	call("DELETE", root+"projectAuth/"+fmt.Sprint(saveID), nil, true)
-	call("POST", legacysystem.MenuPrefix, portalInput{"menuItem": portalInput{"name": "Audit menu", "url": "/audit-menu", "urlType": "block", "enabled": 1, "description": secret}}, true)
+	call("POST", iam.MenuPrefix, portalInput{"menuItem": portalInput{"name": "Audit menu", "url": "/audit-menu", "urlType": "block", "enabled": 1, "description": secret}}, true)
 
 	// One administrator can see the global operation log, while every write
 	// must still belong to its selected or explicitly authorized environment.
 	identityRequest(t, handler, "POST", testNativeAPI+"/session/environment", portalInput{"environmentId": second}, admin, 200, nil)
-	call("POST", legacysystem.DictionaryPath, dict, true)
+	call("POST", configcenter.DictionaryPath, dict, true)
 	identityRequest(t, handler, "POST", testNativeAPI+"/session/environment", portalInput{"environmentId": "main"}, admin, 200, nil)
 	var distinct int
 	if err := server.DB.QueryRow("SELECT count(DISTINCT project_id) FROM audit_events WHERE action='system.dictionary.POST' AND target='audit-shared'").Scan(&distinct); err != nil || distinct != 2 {

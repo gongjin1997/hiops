@@ -10,9 +10,8 @@ import (
 	"regexp"
 	"strings"
 
-	"hiops/internal/hostenroll"
-	"hiops/internal/legacycmdb"
-	"hiops/internal/nodeprovision"
+	"hiops/internal/agentproto"
+	"hiops/internal/cmdb"
 )
 
 const enrollmentPath = "/environments/{project}/node-enrollments"
@@ -44,8 +43,8 @@ func (s *Server) registerNodeEnrollment(m *http.ServeMux) {
 	handleAPI(m, "GET", enrollmentPath+"/{id}", s.getNodeEnrollment)
 	handleAPI(m, "POST", enrollmentPath+"/{id}/revoke", s.revokeNodeEnrollment)
 	handleAPI(m, "GET", enrollmentPath+"/agent", s.downloadEnrollmentAgent)
-	handleAgentRoute(m, "POST", hostenroll.ClaimPath, s.claimNodeEnrollment)
-	handleAgentRoute(m, "POST", hostenroll.ObservePath, s.observeNodeEnrollment)
+	handleAgentRoute(m, "POST", agentproto.EnrollClaimPath, s.claimNodeEnrollment)
+	handleAgentRoute(m, "POST", agentproto.EnrollObservePath, s.observeNodeEnrollment)
 }
 
 func (s *Server) createNodeEnrollment(w http.ResponseWriter, r *http.Request) {
@@ -65,13 +64,13 @@ func (s *Server) createNodeEnrollment(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, record)
 }
 
-func (s *Server) issueLegacyNodeEnrollment(r *http.Request, name, address, environment string) (hostenroll.Record, error) {
+func (s *Server) issueLegacyNodeEnrollment(r *http.Request, name, address, environment string) (agentproto.EnrollRecord, error) {
 	out, err := s.platformServer().issueNodeEnrollment(r, r.Header.Get("userid"), nodeEnrollmentInput{
 		Name: name, Address: address, Environment: environment,
 	}, s.legacyAppID())
 	var problem *releaseError
 	if errors.As(err, &problem) {
-		return out, legacycmdb.RejectHostEnrollment(problem.message)
+		return out, cmdb.RejectHostEnrollment(problem.message)
 	}
 	return out, err
 }
@@ -90,76 +89,76 @@ func sameEnrollmentIP(first, second string) bool {
 	return okA && okB && a == b
 }
 
-func (s *Server) issueNodeEnrollment(r *http.Request, actor string, input nodeEnrollmentInput, cmdbApp string) (hostenroll.Record, error) {
+func (s *Server) issueNodeEnrollment(r *http.Request, actor string, input nodeEnrollmentInput, cmdbApp string) (agentproto.EnrollRecord, error) {
 	input.Name, input.Address, input.Environment = strings.TrimSpace(input.Name), strings.TrimSpace(input.Address), strings.TrimSpace(input.Environment)
 	ip, validIP := enrollmentIP(input.Address)
 	if !validIP || !enrollmentHostName.MatchString(input.Name) ||
 		(input.NodeID != "" && !validReleaseText(input.NodeID, 128)) ||
 		(input.Environment != "" && !validReleaseEnvironment(input.Environment)) ||
 		(input.ReplaceCredential && input.NodeID == "") {
-		return hostenroll.Record{}, &releaseError{422, "请提供确切的主机名、主机 IP 和有效的部署目标"}
+		return agentproto.EnrollRecord{}, &releaseError{422, "请提供确切的主机名、主机 IP 和有效的部署目标"}
 	}
 	if cmdbApp == "" {
 		input.Address = ip.String()
 	}
 	artifactDigest, err := s.enrollmentAgentDigest()
 	if err != nil {
-		return hostenroll.Record{}, &releaseError{503, "首次接入的可信 Go Agent 发行文件不可用"}
+		return agentproto.EnrollRecord{}, &releaseError{503, "首次接入的可信 Go Agent 发行文件不可用"}
 	}
 	token, err := randomReleaseLease()
 	if err != nil {
-		return hostenroll.Record{}, err
+		return agentproto.EnrollRecord{}, err
 	}
 	ctx := r.Context()
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return hostenroll.Record{}, err
+		return agentproto.EnrollRecord{}, err
 	}
 	defer tx.Rollback()
 	binding := enrollmentBinding{project: r.PathValue("project"), actor: actor, app: cmdbApp}
 	if _, _, err = lockLocalSession(r, tx, actor, false); err != nil {
-		return hostenroll.Record{}, err
+		return agentproto.EnrollRecord{}, err
 	}
 	if err = lockReleaseProject(ctx, tx, binding.project); err != nil {
-		return hostenroll.Record{}, err
+		return agentproto.EnrollRecord{}, err
 	}
 	if err = readEnrollmentAuthority(ctx, tx, &binding); err != nil {
-		return hostenroll.Record{}, err
+		return agentproto.EnrollRecord{}, err
 	}
 	if cmdbApp != "" {
 		if err = s.withEnrollmentAsset(ctx, tx, &binding, input.Name, input.Address, false); err != nil {
-			return hostenroll.Record{}, err
+			return agentproto.EnrollRecord{}, err
 		}
 	}
 	nodes, err := matchingEnrollmentNodes(ctx, tx, binding.project, input.Name, input.Address)
 	if err != nil {
-		return hostenroll.Record{}, err
+		return agentproto.EnrollRecord{}, err
 	}
 	if len(nodes) > 1 {
-		return hostenroll.Record{}, &releaseError{409, "当前环境内主机名或 IP 匹配多个节点"}
+		return agentproto.EnrollRecord{}, &releaseError{409, "当前环境内主机名或 IP 匹配多个节点"}
 	}
 	var node enrollmentNode
 	if len(nodes) == 1 {
 		node = nodes[0]
 		if node.name != input.Name || !sameEnrollmentIP(node.address, input.Address) ||
 			(input.NodeID != "" && node.id != input.NodeID) || node.disabled || node.seen {
-			return hostenroll.Record{}, &releaseError{409, "主机身份冲突，或节点已纳管、停用或存在历史心跳"}
+			return agentproto.EnrollRecord{}, &releaseError{409, "主机身份冲突，或节点已纳管、停用或存在历史心跳"}
 		}
 		if input.Environment != "" && input.Environment != node.environment {
-			return hostenroll.Record{}, &releaseError{409, "节点的部署目标已登记为其他值"}
+			return agentproto.EnrollRecord{}, &releaseError{409, "节点的部署目标已登记为其他值"}
 		}
 		input.Environment = node.environment
 		input.Address = node.address
 		if err = reissueEnrollmentNode(ctx, tx, binding, node, input); err != nil {
-			return hostenroll.Record{}, err
+			return agentproto.EnrollRecord{}, err
 		}
 	} else if input.NodeID != "" {
-		return hostenroll.Record{}, &releaseError{404, "当前环境中不存在匹配此主机的节点"}
+		return agentproto.EnrollRecord{}, &releaseError{404, "当前环境中不存在匹配此主机的节点"}
 	}
 	input.Environment, binding.projectRevision, binding.targetRevision, err =
 		resolveEnrollmentEnvironment(ctx, tx, binding.project, input.Environment)
 	if err != nil {
-		return hostenroll.Record{}, err
+		return agentproto.EnrollRecord{}, err
 	}
 	if node.id == "" {
 		node.id = uid()
@@ -168,14 +167,14 @@ func (s *Server) issueNodeEnrollment(r *http.Request, actor string, input nodeEn
 		err = tx.QueryRowContext(ctx, `INSERT INTO nodes(id,project_id,name,address,environment,token_hash)
  VALUES($1,$2,$3,$4,$5,'') RETURNING xmin::text`, node.id, binding.project, input.Name, input.Address, input.Environment).Scan(&node.version)
 		if catalogConflict(err) {
-			return hostenroll.Record{}, &releaseError{409, "当前部署目标已登记同名节点"}
+			return agentproto.EnrollRecord{}, &releaseError{409, "当前部署目标已登记同名节点"}
 		}
 		if err != nil {
-			return hostenroll.Record{}, err
+			return agentproto.EnrollRecord{}, err
 		}
 	}
 	binding.nodeVersion = node.version
-	record := hostenroll.Record{ID: uid(), NodeID: node.id, Name: input.Name, Address: input.Address,
+	record := agentproto.EnrollRecord{ID: uid(), NodeID: node.id, Name: input.Name, Address: input.Address,
 		Environment: input.Environment, Status: "issued", Token: token}
 	err = tx.QueryRowContext(ctx, `INSERT INTO relay_node_enrollments
  (id,project_id,node_id,actor,actor_version,membership_version,project_revision,target_revision,node_version,
@@ -191,7 +190,7 @@ func (s *Server) issueNodeEnrollment(r *http.Request, actor string, input nodeEn
 		err = tx.Commit()
 	}
 	if err != nil {
-		return hostenroll.Record{}, err
+		return agentproto.EnrollRecord{}, err
 	}
 	return record, nil
 }
@@ -320,7 +319,7 @@ func enrollmentHashEqual(expected, incoming string) bool {
 
 func enrollmentBearer(r *http.Request) string {
 	value := strings.Fields(r.Header.Get("Authorization"))
-	if len(value) != 2 || !strings.EqualFold(value[0], "Bearer") || !nodeprovision.ValidDigest(value[1]) {
+	if len(value) != 2 || !strings.EqualFold(value[0], "Bearer") || !agentproto.ValidProvisionDigest(value[1]) {
 		return ""
 	}
 	return tokenDigest(value[1])

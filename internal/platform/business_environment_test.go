@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/legacydelivery"
-	"hiops/internal/webui"
+	"hiops/internal/delivery"
+	"hiops/internal/web"
 )
 
 func TestPublishedPageEnvironmentRemainsAuthorized(t *testing.T) {
 	server, _ := projectionServer(t, Options{})
-	handler := server.Handler(webui.Handler())
+	handler := server.Handler(web.Handler())
 	admin := loginProjectionUser(t, handler, "admin")
 	alpha := createProjectionEnvironment(t, handler, admin, "原页甲")
 	beta := createProjectionEnvironment(t, handler, admin, "原页乙")
@@ -72,9 +72,9 @@ func TestPublishedPageEnvironmentRemainsAuthorized(t *testing.T) {
 	request(profile+"?viewEnvironment=%ff", session, "", "", 403)
 	// The other tab's operator role cannot authorize this tab's viewer.
 	input := portalInput{"name": "scoped-environment", "version": "1.0", "type": "deploy"}
-	identityRequest(t, handler, "POST", legacydelivery.Prefix+"?viewEnvironment="+alpha, input, session, 403, nil)
+	identityRequest(t, handler, "POST", delivery.Prefix+"?viewEnvironment="+alpha, input, session, 403, nil)
 	var saved struct{ Code string }
-	identityRequest(t, handler, "POST", legacydelivery.Prefix+"?viewEnvironment="+beta, input, session, 200, &saved)
+	identityRequest(t, handler, "POST", delivery.Prefix+"?viewEnvironment="+beta, input, session, 200, &saved)
 	if saved.Code != "200" {
 		t.Fatal("authorized environment could not create the project", saved.Code)
 	}

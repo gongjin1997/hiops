@@ -6,16 +6,17 @@ import (
 	"errors"
 	"net/http"
 
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacysystem"
+	"hiops/internal/deploy"
+	"hiops/internal/delivery"
+	"hiops/internal/configcenter"
+	"hiops/internal/node"
 )
 
 // ReconcileLegacyAppDeploy advances the durable application deployment work
 // for this server's legacy environment.
 func (s *Server) ReconcileLegacyAppDeploy(ctx context.Context) error {
 	app, project := s.legacyAppID(), s.legacyProject()
-	return legacyappmodel.ReconcileEnvironment(ctx, s.DB, project, app, s.options.AppDeploy, legacyappmodel.StorageSources{
+	return deploy.ReconcileEnvironment(ctx, s.DB, project, app, s.options.AppDeploy, deploy.StorageSources{
 		Objects: s.options.Delivery.Storage, KittingSFSRoot: s.options.Delivery.VersionSourceDir, KittingBucket: s.options.Delivery.VersionSourceBucket,
 		IACAgent: s.iacAgentBackend(), IACInstallMinion: s.iacInstallMinionBackend(),
 		ConfigWorkKey: s.options.ConfigCenter.WorkKey,
@@ -63,15 +64,15 @@ func (s *Server) authorizeRuntimeGlobalWrite(ctx context.Context, tx *sql.Tx, ac
 	if err != nil || role == "" {
 		return false, err
 	}
-	return evaluateBusinessPolicy(ctx, tx, s.legacyProject(), role, actor, []businessRoute{{http.MethodPost, action}, {http.MethodPut, legacydelivery.GlobalParameterPath}}, true)
+	return evaluateBusinessPolicy(ctx, tx, s.legacyProject(), role, actor, []businessRoute{{http.MethodPost, action}, {http.MethodPut, delivery.GlobalParameterPath}}, true)
 }
 
 func (s *Server) authorizeDeploymentDictionary(ctx context.Context, tx *sql.Tx, actor string) (bool, error) {
-	return s.authorizeDeploymentRead(ctx, tx, actor, legacysystem.DictionaryPath)
+	return s.authorizeDeploymentRead(ctx, tx, actor, configcenter.DictionaryPath)
 }
 
 func (s *Server) authorizeParameterDefaults(ctx context.Context, tx *sql.Tx, actor string) (bool, error) {
-	return s.authorizeDeploymentRead(ctx, tx, actor, legacydelivery.GlobalParameterPath)
+	return s.authorizeDeploymentRead(ctx, tx, actor, delivery.GlobalParameterPath)
 }
 
 func (s *Server) authorizeDeploymentRead(ctx context.Context, tx *sql.Tx, actor, path string) (bool, error) {
@@ -87,7 +88,7 @@ func (s *Server) authorizeProtectedParameterDefaults(ctx context.Context, tx *sq
 	if err != nil || role != "admin" {
 		return false, err
 	}
-	return evaluateBusinessPolicy(ctx, tx, s.legacyProject(), role, actor, []businessRoute{{http.MethodGet, legacydelivery.GlobalParameterPath}}, true)
+	return evaluateBusinessPolicy(ctx, tx, s.legacyProject(), role, actor, []businessRoute{{http.MethodGet, delivery.GlobalParameterPath}}, true)
 }
 
 // Saving and consulting the system Master directory both require the
@@ -98,6 +99,6 @@ func (s *Server) authorizeDeploymentMasterReport(ctx context.Context, tx *sql.Tx
 		return false, err
 	}
 	return evaluateBusinessPolicy(ctx, tx, s.legacyProject(), role, actor, []businessRoute{
-		{http.MethodPost, action}, {http.MethodPost, legacysystem.MasterConfigPath + "/saveSaltMaster"}, {http.MethodPost, legacysystem.MasterConfigPath + "/search"},
+		{http.MethodPost, action}, {http.MethodPost, node.MasterConfigPath + "/saveSaltMaster"}, {http.MethodPost, node.MasterConfigPath + "/search"},
 	}, true)
 }

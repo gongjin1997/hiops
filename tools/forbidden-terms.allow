@@ -8,10 +8,10 @@ internal/migrate/previous/** * # 一次性升级包与脱敏迁移样本，P8-04
 scripts/ci-e2e 31 # 过渡期调用现有验收脚本与变量，P2-09 改名后删除
 
 # 原版前端包与页面适配（P6-16 删除）
-internal/webui/releases/** * # 原版前端压缩包，P6-16 删除
+internal/web/releases/** * # 原版前端压缩包，P6-16 删除
 
 # 3.1 云资源过渡保留路径（P3-06 / P3-08 删除）
-internal/legacyappmodel/cloud_runtime.go * # Salt 堆栈命令过渡运行时，P3-06/P3-08 删除
+internal/deploy/cloud_runtime.go * # Salt 堆栈命令过渡运行时，P3-06/P3-08 删除
 internal/platform/clouddragon_files.go * # 外部制品库，P3-08 删除
 internal/platform/clouddragon_storage.go * # 外部制品库存储，P3-08 删除
 internal/platform/engineering_dialing.go * # 外部拨测，P3-02/P3-08 删除

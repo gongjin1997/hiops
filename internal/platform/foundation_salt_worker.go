@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"time"
 
-	"hiops/internal/legacysystem"
-	"hiops/internal/nodeoperation"
+	"hiops/internal/agentproto"
+	"hiops/internal/node"
 )
 
 const foundationSendFileRoute = "/liveops/foundation/api/basicom/sendfile/start"
@@ -22,7 +22,7 @@ type foundationSaltWork struct {
 	phase, child, step                         string
 	attributesStarted                          bool
 	effectiveOwner, effectiveGroup             string
-	requested                                  nodeoperation.Work
+	requested                                  agentproto.OperationWork
 	deadline                                   time.Time
 }
 
@@ -56,7 +56,7 @@ func (s *Server) claimFoundationSalt(ctx context.Context) (foundationSaltWork, e
 		return w, err
 	}
 	if w.phase == "queued" {
-		if err := legacysystem.LockSaltAsset(ctx, tx, w.app, w.asset); err != nil {
+		if err := node.LockSaltAsset(ctx, tx, w.app, w.asset); err != nil {
 			return w, err
 		}
 		var occupied bool
@@ -133,7 +133,7 @@ func (s *Server) withFoundationSalt(ctx context.Context, w foundationSaltWork, a
 		if err := lockFoundationSaltClaim(ctx, tx, w); err != nil {
 			return err
 		}
-		if err := legacysystem.LockSaltAsset(ctx, tx, w.app, w.asset); err != nil {
+		if err := node.LockSaltAsset(ctx, tx, w.app, w.asset); err != nil {
 			return err
 		}
 		active, err := s.registeredSaltFile(ctx, tx, control, w.name, w.source, w.destination)
@@ -189,7 +189,7 @@ func (s *Server) releaseFoundationSalt(ctx context.Context, w foundationSaltWork
 	return err
 }
 
-func finishFoundationSalt(ctx context.Context, tx *sql.Tx, w foundationSaltWork, out nodeoperation.Result) error {
+func finishFoundationSalt(ctx context.Context, tx *sql.Tx, w foundationSaltWork, out agentproto.OperationResult) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE liveops_basic_salt_targets SET phase='finished',claim_id=NULL,claim_until=NULL
  WHERE target=$1 AND claim_id=$2`, w.id, w.claim); err != nil {
 		return err
@@ -207,7 +207,7 @@ func (s *Server) failFoundationSalt(ctx context.Context, w foundationSaltWork, r
 	if err = lockFoundationSaltClaim(ctx, tx, w); err != nil {
 		return err
 	}
-	if err = finishFoundationSalt(ctx, tx, w, nodeoperation.Result{Message: reason}); err != nil {
+	if err = finishFoundationSalt(ctx, tx, w, agentproto.OperationResult{Message: reason}); err != nil {
 		return err
 	}
 	return tx.Commit()

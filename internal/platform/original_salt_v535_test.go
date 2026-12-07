@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyobject"
+	"hiops/internal/delivery"
+	"hiops/internal/objectstore"
 )
 
 func newMockSaltV535Master(t *testing.T, pingResults map[string]bool, wheelKeys map[string][]string) (*httptest.Server, *sync.Mutex, map[string][]byte) {
@@ -153,13 +153,13 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 
 	s, h := projectionServer(t, Options{
 		LegacyAppID: app,
-		Delivery:    legacydelivery.Options{CredentialKey: credKey},
+		Delivery:    delivery.Options{CredentialKey: credKey},
 	})
 	admin := loginProjectionUser(t, h, "admin")
 
 	seedMasterHost := func(masterID int, endpoint, asset, host, ip, minion string) {
 		t.Helper()
-		secret, err := legacyobject.SealCredential(credKey, "master/main/"+strings.TrimSpace(string(rune('0'+masterID/100))+string(rune('0'+(masterID/10)%10))+string(rune('0'+masterID%10))), "salt-pass")
+		secret, err := objectstore.SealCredential(credKey, "master/main/"+strings.TrimSpace(string(rune('0'+masterID/100))+string(rune('0'+(masterID/10)%10))+string(rune('0'+masterID%10))), "salt-pass")
 		if err != nil {
 			t.Fatal(err)
 		}

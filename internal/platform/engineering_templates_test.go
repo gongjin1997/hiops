@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"hiops/internal/iacprovider"
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyobject"
+	"hiops/internal/delivery"
+	"hiops/internal/objectstore"
 )
 
 func TestEngineeringTemplatesSelectAndImportVersionedFiles(t *testing.T) {
@@ -33,7 +33,7 @@ func TestEngineeringTemplatesSelectAndImportVersionedFiles(t *testing.T) {
 	put("templates/appdeploy/cache.json", `{"appId":"main","amId":"cache","amName":"Cache","amVersion":"2","amType":"app","steps":[{"stepType":"startStep","stepName":"开始"}]}`)
 	put("templates/appdeploy/other.json", `{"appId":"other","amId":"private","amName":"Other","amVersion":"3","amType":"app"}`)
 	db := environmentTestDB(t)
-	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: legacydelivery.Options{TemplateTargetDir: root, VersionSourceDir: t.TempDir()}})
+	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: delivery.Options{TemplateTargetDir: root, VersionSourceDir: t.TempDir()}})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -162,7 +162,7 @@ func TestEngineeringTemplateSelectionFromSignedTargetBucket(t *testing.T) {
 		}
 	}))
 	defer objects.Close()
-	s := &Server{options: Options{Delivery: legacydelivery.Options{VersionSourceDir: t.TempDir(), TemplateTargetBucket: "templates", Storage: legacyobject.ObjectStore{Endpoint: objects.URL, DefaultBucket: "other", AccessKey: "target", SecretKey: "fixture"}}}}
+	s := &Server{options: Options{Delivery: delivery.Options{VersionSourceDir: t.TempDir(), TemplateTargetBucket: "templates", Storage: objectstore.ObjectStore{Endpoint: objects.URL, DefaultBucket: "other", AccessKey: "target", SecretKey: "fixture"}}}}
 	entries, e := s.engineeringTemplateSource().selectIaC(t.Context(), "6.0")
 	if e != nil || len(entries) != 1 || entries[0]["name"] != "object-template" || entries[0]["filePath"] != "service/base.json" || requests != 3 {
 		t.Fatal(entries, e, requests)
@@ -179,7 +179,7 @@ func TestEngineeringTemplateQueueAndStageValidation(t *testing.T) {
 		t.Fatal(e)
 	}
 	db := environmentTestDB(t)
-	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: legacydelivery.Options{TemplateTargetDir: root, VersionSourceDir: t.TempDir()}})
+	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: delivery.Options{TemplateTargetDir: root, VersionSourceDir: t.TempDir()}})
 	if e != nil {
 		t.Fatal(e)
 	}

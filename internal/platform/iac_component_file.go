@@ -10,23 +10,23 @@ import (
 
 	"github.com/lib/pq"
 
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/nodeoperation"
+	"hiops/internal/deploy"
+	"hiops/internal/agentproto"
 )
 
-func (s *Server) iacAgentBackend() legacyappmodel.IACAgentOperations {
-	return legacyappmodel.IACAgentOperations{
+func (s *Server) iacAgentBackend() deploy.IACAgentOperations {
+	return deploy.IACAgentOperations{
 		Authorize: s.authorizeIACComponent, Files: s.options.IACFileRules, ModelFiles: s.modelFileTransport(),
 		ModelScripts: s.modelScriptTransport(), SendAPIRules: s.platformServer().options.SendAPIRules,
 		Scripts: s.options.IACScriptRules, Nodes: s.nativeIACNodes, SaltNodes: s.saltIACNodes,
 	}
 }
 
-func (s *Server) nativeIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string) (map[string]legacyappmodel.IACNode, error) {
+func (s *Server) nativeIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string) (map[string]deploy.IACNode, error) {
 	return s.registeredIACNodes(ctx, tx, env, app, actor, names, true)
 }
 
-func (s *Server) registeredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string, native bool) (map[string]legacyappmodel.IACNode, error) {
+func (s *Server) registeredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string, native bool) (map[string]deploy.IACNode, error) {
 	if env != s.legacyProject() || app != s.legacyAppID() {
 		return nil, nil
 	}
@@ -37,7 +37,7 @@ func (s *Server) registeredIACNodes(ctx context.Context, tx *sql.Tx, env, app, a
 	return readRegisteredIACNodes(ctx, tx, env, app, actor, names, native)
 }
 
-func readRegisteredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string, native bool) (map[string]legacyappmodel.IACNode, error) {
+func readRegisteredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string, native bool) (map[string]deploy.IACNode, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,''),environment,token_hash FROM nodes WHERE project_id=$1 AND name=ANY($2)
  AND disabled_at IS NULL AND token_hash<>'' AND ($3 OR EXISTS(SELECT 1 FROM memberships WHERE project_id=$1 AND user_id=$4 AND role='admin'))
  AND (NOT $3 OR last_seen>=clock_timestamp()-interval '2 minutes') ORDER BY id FOR SHARE`, env, pq.Array(names), native, actor)
@@ -45,7 +45,7 @@ func readRegisteredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor str
 		return nil, err
 	}
 	defer rows.Close()
-	matched := make(map[string]legacyappmodel.IACNode, len(names))
+	matched := make(map[string]deploy.IACNode, len(names))
 	for rows.Next() {
 		var id, name, address, zone, hash string
 		if err := rows.Scan(&id, &name, &address, &zone, &hash); err != nil {
@@ -54,7 +54,7 @@ func readRegisteredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor str
 		if _, duplicate := matched[name]; duplicate || (native && address == "") {
 			return nil, nil
 		}
-		matched[name] = legacyappmodel.IACNode{Address: address, Binding: tokenDigest(strings.Join([]string{env, app, id, name, address, zone, hash}, "\x00"))}
+		matched[name] = deploy.IACNode{Address: address, Binding: tokenDigest(strings.Join([]string{env, app, id, name, address, zone, hash}, "\x00"))}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -65,8 +65,8 @@ func readRegisteredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor str
 	return matched, nil
 }
 
-func iacFileWork(plan legacyappmodel.IACFileHandoff) nodeoperation.Work {
-	return nodeoperation.Work{Path: plan.Target, User: plan.User, Mode: plan.Mode, OwnerPrimaryGroup: true, Timeout: plan.Timeout}
+func iacFileWork(plan deploy.IACFileHandoff) agentproto.OperationWork {
+	return agentproto.OperationWork{Path: plan.Target, User: plan.User, Mode: plan.Mode, OwnerPrimaryGroup: true, Timeout: plan.Timeout}
 }
 
 func storeStagedIACFile(ctx context.Context, tx *sql.Tx, id, digest string) error {
@@ -86,7 +86,7 @@ func storeStagedIACFile(ctx context.Context, tx *sql.Tx, id, digest string) erro
 	return nil
 }
 
-func queueIACBasicJob(ctx context.Context, tx *sql.Tx, plan legacyappmodel.IACAgentBatch, work nodeoperation.Work, kind, name, message, fingerprint string, absoluteDeadline ...time.Time) (map[string]string, error) {
+func queueIACBasicJob(ctx context.Context, tx *sql.Tx, plan deploy.IACAgentBatch, work agentproto.OperationWork, kind, name, message, fingerprint string, absoluteDeadline ...time.Time) (map[string]string, error) {
 	wire, err := json.Marshal(work)
 	if err != nil {
 		return nil, err
@@ -136,7 +136,7 @@ func readIACBasicTargets(ctx context.Context, tx *sql.Tx, job string, count int)
 }
 
 func (s *Server) authorizeIACComponent(ctx context.Context, tx *sql.Tx, actor string) (bool, error) {
-	return s.authorizeIACRoute(ctx, tx, actor, legacyappmodel.DeployPrefix+"/deployApp")
+	return s.authorizeIACRoute(ctx, tx, actor, deploy.DeployPrefix+"/deployApp")
 }
 
 func (s *Server) authorizeIACRoute(ctx context.Context, tx *sql.Tx, actor, route string) (bool, error) {

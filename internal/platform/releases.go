@@ -8,7 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"hiops/internal/hostsoftware"
+	"hiops/internal/agentproto"
 	"net/http"
 	"regexp"
 	"sort"
@@ -480,7 +480,7 @@ func readReleasePayload(ctx context.Context, tx *sql.Tx, project string, input r
 			return x, err
 		}
 		if input.PackageFormat == "elasticsearch-tar" {
-			if _, err := hostsoftware.Parse(header); err != nil {
+			if _, err := agentproto.ParseSoftwareManifest(header); err != nil {
 				return x, &releaseError{http.StatusBadRequest, "请选择包含版本及 SHA-512 的 Elasticsearch 安装清单"}
 			}
 		} else if !bytes.HasPrefix(header, []byte("\x7fELF")) {

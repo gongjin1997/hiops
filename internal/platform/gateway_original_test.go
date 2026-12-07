@@ -3,7 +3,7 @@ package platform
 import (
 	"bytes"
 	"encoding/json"
-	"hiops/internal/legacytransfer"
+	"hiops/internal/software"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"hiops/internal/legacyruntime"
+	"hiops/internal/gateway"
 )
 
 func TestReleasedRouterCallsAndMonitor(t *testing.T) {
@@ -45,8 +45,8 @@ func TestReleasedRouterCallsAndMonitor(t *testing.T) {
 		app, key := "main", id+"-key"
 		name, value, typ, location := "X-Service-App", "prototype", "config", "header"
 		window := int32(1)
-		row := legacyruntime.LimitConfig{ID: id, AppID: &app, AppKey: &key, Method: &method, URL: &target, Parameters: &[]legacyruntime.Parameter{{Type: &typ, Target: &location, Name: &name, Value: &value}}, IsLimit: &limit, Limit: &map[string]*int32{"MINUTES": &window}, NeedAuthorize: new(true)}
-		if e := legacyruntime.NewStore(db).SaveLimitConfig(t.Context(), row); e != nil {
+		row := gateway.LimitConfig{ID: id, AppID: &app, AppKey: &key, Method: &method, URL: &target, Parameters: &[]gateway.Parameter{{Type: &typ, Target: &location, Name: &name, Value: &value}}, IsLimit: &limit, Limit: &map[string]*int32{"MINUTES": &window}, NeedAuthorize: new(true)}
+		if e := gateway.NewStore(db).SaveLimitConfig(t.Context(), row); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -59,7 +59,7 @@ func TestReleasedRouterCallsAndMonitor(t *testing.T) {
 		if in != nil {
 			body, _ = json.Marshal(in)
 		}
-		req := httptest.NewRequest(method, legacyruntime.DispatchPrefix+path, bytes.NewReader(body))
+		req := httptest.NewRequest(method, gateway.DispatchPrefix+path, bytes.NewReader(body))
 		req.AddCookie(cookie)
 		req.Header.Set("Authorization", "client-only")
 		req.Header.Set("userid", "spoof")
@@ -109,7 +109,7 @@ func TestReleasedRouterCallsAndMonitor(t *testing.T) {
 	call("GET", "custom", "read-key", nil, 200)
 	call("GET", "custom", "never-seen", nil, 400)
 	for _, m := range []string{"GET", "POST", "PUT", "DELETE", "HEAD"} {
-		req := httptest.NewRequest(m, legacyruntime.DispatchPrefix+"any/path", strings.NewReader("{}"))
+		req := httptest.NewRequest(m, gateway.DispatchPrefix+"any/path", strings.NewReader("{}"))
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
 		if w.Code != 401 {
@@ -137,7 +137,7 @@ func TestOriginalFileTransferReassemblesAndSurvivesRetry(t *testing.T) {
 		}
 		f.Write([]byte(value))
 		form.Close()
-		req := httptest.NewRequest("POST", legacytransfer.Prefix+"upLoadFile", &buf)
+		req := httptest.NewRequest("POST", software.TransferPrefix+"upLoadFile", &buf)
 		req.Header.Set("Content-Type", form.FormDataContentType())
 		req.AddCookie(cookie)
 		w := httptest.NewRecorder()
@@ -153,7 +153,7 @@ func TestOriginalFileTransferReassemblesAndSurvivesRetry(t *testing.T) {
 	}
 	get := func() *httptest.ResponseRecorder {
 		t.Helper()
-		req := httptest.NewRequest("POST", legacytransfer.Prefix+"downLoadFile", strings.NewReader(`{"tagerFilePath":"/srv/transfers/版本.txt"}`))
+		req := httptest.NewRequest("POST", software.TransferPrefix+"downLoadFile", strings.NewReader(`{"tagerFilePath":"/srv/transfers/版本.txt"}`))
 		req.AddCookie(cookie)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)

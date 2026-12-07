@@ -6,15 +6,15 @@ import (
 	"errors"
 	"time"
 
-	"hiops/internal/upgradeartifact"
+	"hiops/internal/upgrade"
 )
 
-type PlatformUpgradeInstaller func(context.Context, upgradeartifact.Release) error
+type PlatformUpgradeInstaller func(context.Context, upgrade.Release) error
 
 type queuedPlatformUpgrade struct {
 	ID      string
 	Token   string
-	Release upgradeartifact.Release
+	Release upgrade.Release
 	Started time.Time
 }
 

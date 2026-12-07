@@ -15,10 +15,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"hiops/internal/legacymodel"
-	"hiops/internal/legacysystem"
-	"hiops/internal/legacytransfer"
-	"hiops/internal/nodeoperation"
+	"hiops/internal/delivery/wire"
+	"hiops/internal/agentproto"
+	"hiops/internal/ops"
+	"hiops/internal/software"
 )
 
 //go:embed basic_operations.sql
@@ -98,12 +98,12 @@ func basicInvalid(message string) error { return &releaseError{422, message} }
 
 func basicResponse(w http.ResponseWriter, r *http.Request, value any, err error) {
 	if err == nil {
-		legacymodel.Write(w, r, legacymodel.Response{Code: "200", Message: "SUCCESS", Data: value})
+		wire.Write(w, r, wire.Response{Code: "200", Message: "SUCCESS", Data: value})
 		return
 	}
 	var problem *releaseError
 	if errors.As(err, &problem) && problem.status == 422 {
-		legacymodel.Write(w, r, legacymodel.Response{Code: "201", Message: problem.message})
+		wire.Write(w, r, wire.Response{Code: "201", Message: problem.message})
 		return
 	}
 	changeHTTP(w, err)
@@ -127,7 +127,7 @@ func (s *Server) registerBasicJobs(m *http.ServeMux) {
 
 func (s *Server) downloadBasicObservation(w http.ResponseWriter, r *http.Request) {
 	host, filename := r.URL.Query().Get("hostName"), r.URL.Query().Get("targetFile")
-	if !catalogString(host, 128) || !nodeoperation.ValidPath(filename) {
+	if !catalogString(host, 128) || !agentproto.ValidOperationPath(filename) {
 		basicResponse(w, r, nil, basicInvalid("主机或收集路径无效"))
 		return
 	}
@@ -151,7 +151,7 @@ func (s *Server) downloadBasicObservation(w http.ResponseWriter, r *http.Request
 		internalError(w, err)
 		return
 	}
-	legacytransfer.ServeFile(w, r, s.DB, location)
+	software.ServeFile(w, r, s.DB, location)
 }
 
 func validateBasicJob(in *basicJobInput) error {
@@ -232,7 +232,7 @@ func (s *Server) startBasicJob(r *http.Request, kind string, in basicJobInput) (
  VALUES($1,$2,$3,$4,'running',$5,$6,$7,$8,$9,$9,clock_timestamp(),clock_timestamp(),clock_timestamp())`, id, in.Name, app, in.Type, string(payload), in.Timeout, in.ApplyType, in.Reference, actor); e != nil {
 		return "", e
 	}
-	var work nodeoperation.Work
+	var work agentproto.OperationWork
 	work.User = in.User
 	work.Timeout = in.Timeout
 	blobPath, e := s.basicWorkParameters(ctx, tx, app, actor, kind, in.Parameters, &work)
@@ -290,10 +290,10 @@ func (s *Server) startBasicJob(r *http.Request, kind string, in basicJobInput) (
 	return id, tx.Commit()
 }
 
-func (s *Server) basicWorkParameters(ctx context.Context, tx *sql.Tx, app, user, kind string, p basicParameters, work *nodeoperation.Work) (string, error) {
+func (s *Server) basicWorkParameters(ctx context.Context, tx *sql.Tx, app, user, kind string, p basicParameters, work *agentproto.OperationWork) (string, error) {
 	switch kind {
 	case "pushfile":
-		if !nodeoperation.ValidPath(p.Path) {
+		if !agentproto.ValidOperationPath(p.Path) {
 			return "", basicInvalid("收集文件路径无效")
 		}
 		work.Path = p.Path
@@ -351,18 +351,18 @@ func (s *Server) basicWorkParameters(ctx context.Context, tx *sql.Tx, app, user,
 		if strings.HasSuffix(dest, "/") {
 			dest = strings.TrimSuffix(dest, "/")
 		}
-		if dest != "" && !nodeoperation.ValidPath(dest) {
+		if dest != "" && !agentproto.ValidOperationPath(dest) {
 			return "", basicInvalid("目标目录无效")
 		}
 		if !strings.Contains(p.Destination, ".") {
 			dest = path.Join(dest, name)
 		}
-		if !nodeoperation.ValidPath(dest) {
+		if !agentproto.ValidOperationPath(dest) {
 			return "", basicInvalid("目标文件路径无效")
 		}
 		work.Path, work.Backup, work.Mode, work.Group = dest, *p.Replace, uint32(mode), p.Group
 		logical := "/" + strings.TrimPrefix(objectKey, "/")
-		if !nodeoperation.ValidPath(logical) {
+		if !agentproto.ValidOperationPath(logical) {
 			return "", basicInvalid("源存储路径无效")
 		}
 		var exists bool
@@ -381,7 +381,7 @@ func (s *Server) basicWorkParameters(ctx context.Context, tx *sql.Tx, app, user,
 			return "", basicInvalid("环境仓库读取文件失败")
 		}
 		defer body.Close()
-		if e = legacytransfer.SaveStream(ctx, tx, app, user, logical, body, n); e != nil {
+		if e = software.SaveStream(ctx, tx, app, user, logical, body, n); e != nil {
 			return "", basicInvalid("源文件未完整读取")
 		}
 		return logical, nil
@@ -395,7 +395,7 @@ func checkBasicScriptRules(ctx context.Context, tx *sql.Tx, script string) error
 }
 
 func basicScriptRuleDigest(ctx context.Context, tx *sql.Tx, script *string) (string, error) {
-	rules, err := legacysystem.ReadScriptRules(ctx, tx)
+	rules, err := ops.ReadScriptRules(ctx, tx)
 	if err != nil {
 		return "", err
 	}

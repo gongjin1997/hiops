@@ -13,9 +13,9 @@ import (
 	"sync"
 	"testing"
 
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyobject"
-	"hiops/internal/legacytransfer"
+	"hiops/internal/delivery"
+	"hiops/internal/objectstore"
+	"hiops/internal/software"
 )
 
 func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
@@ -68,7 +68,7 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 					}
 				}))
 				defer server.Close()
-				opts.Delivery = legacydelivery.Options{Storage: legacyobject.ObjectStore{Endpoint: server.URL, DefaultBucket: "bucket", AccessKey: "file-reader", SecretKey: "fixture"}}
+				opts.Delivery = delivery.Options{Storage: objectstore.ObjectStore{Endpoint: server.URL, DefaultBucket: "bucket", AccessKey: "file-reader", SecretKey: "fixture"}}
 			}
 			s, e := New(context.Background(), db, opts)
 			if e != nil {
@@ -170,7 +170,7 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 				mu.Unlock()
 				fetch(false, false)
 			}
-			res := identityRequest(t, h, "POST", legacytransfer.Prefix+"downLoadFile", portalInput{"tagerFilePath": local}, admin, 200, nil)
+			res := identityRequest(t, h, "POST", software.TransferPrefix+"downLoadFile", portalInput{"tagerFilePath": local}, admin, 200, nil)
 			if res.Body.String() != "firstsecondthird" {
 				t.Fatal("old intact bytes lost", res.Body.Len())
 			}
@@ -185,7 +185,7 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 				t.Fatal("deleted package still published", total, e)
 			}
 			// A downloaded local copy is independent of the source catalog.
-			res = identityRequest(t, h, "POST", legacytransfer.Prefix+"downLoadFile", portalInput{"tagerFilePath": other}, admin, 200, nil)
+			res = identityRequest(t, h, "POST", software.TransferPrefix+"downLoadFile", portalInput{"tagerFilePath": other}, admin, 200, nil)
 			if res.Body.String() != "firstsecondthird" {
 				t.Fatal("local copy lost after repository deletion")
 			}

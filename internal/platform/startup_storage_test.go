@@ -14,11 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/legacyconfigcenter"
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyobject"
-	"hiops/internal/legacyruntime"
-	"hiops/internal/legacysystem"
+	"hiops/internal/configcenter"
+	"hiops/internal/delivery"
+	"hiops/internal/objectstore"
+	"hiops/internal/gateway"
 )
 
 func TestOriginalDAOStorageAtStartup(t *testing.T) {
@@ -50,7 +49,7 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 	if err := fresh.QueryRow("SELECT count(*) FROM users WHERE id='initial-admin'").Scan(&n); err != nil || n != 1 {
 		t.Fatalf("cold startup initialized administrator %d times: %v", n, err)
 	}
-	s, h := projectionServer(t, Options{Delivery: legacydelivery.Options{CredentialKey: key}})
+	s, h := projectionServer(t, Options{Delivery: delivery.Options{CredentialKey: key}})
 	admin := loginProjectionUser(t, h, "admin")
 	other := createProjectionEnvironment(t, h, admin, "DAO 仓库隔离验收")
 	sibling, err := s.legacyEnvironment(t.Context(), other)
@@ -106,18 +105,18 @@ DELETE FROM relay_schema_versions WHERE version>72`)
 			{"ops_monitor_view_t", map[string]any{"mvId": docID, "appId": id, "mvName": id, "mvBody": map[string]any{"owner": id}}},
 			{"dp_metaresource_t", map[string]any{"sourceId": docID, "appId": id, "sourceName": id, "sourceParentId": "default", "sourceType": "enterprise", "sourceObj": map[string]any{"data": id}}},
 		} {
-			if err := legacyconfigcenter.NewStore(db).Import(t.Context(), doc.family, doc.fields); err != nil {
+			if err := configcenter.NewStore(db).Import(t.Context(), doc.family, doc.fields); err != nil {
 				t.Fatal(err)
 			}
 		}
-		runtime := legacyruntime.NewStore(db)
-		if err := runtime.SaveLimitConfig(t.Context(), legacyruntime.LimitConfig{ID: docID, AppID: &id, Description: &id}); err != nil {
+		runtime := gateway.NewStore(db)
+		if err := runtime.SaveLimitConfig(t.Context(), gateway.LimitConfig{ID: docID, AppID: &id, Description: &id}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := runtime.Observe(t.Context(), docID, docID, "fail", &id, time.Now()); err != nil {
 			t.Fatal(err)
 		}
-		ciphertext, err := legacyobject.SealCredential(key, "config/"+docID, "environment: "+id)
+		ciphertext, err := objectstore.SealCredential(key, "config/"+docID, "environment: "+id)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -190,7 +189,7 @@ DELETE FROM relay_schema_versions WHERE version>72`)
 	}
 	for _, id := range []string{"main", other} {
 		identityRequest(t, h, "POST", testNativeAPI+"/session/environment", map[string]string{"environmentId": id}, admin, 200, nil)
-		manager := legacyconfigcenter.ManagerPrefix
+		manager := configcenter.ManagerPrefix
 		conf := call("POST", manager+"/queryConfigs", map[string]string{"operationType": "all", "confId": docID})
 		label := first(conf["data"])
 		if label["labelName"] != id || label["unknownHistoricalField"] != nil || first(label["configs"])["value"] != id {
@@ -199,28 +198,28 @@ DELETE FROM relay_schema_versions WHERE version>72`)
 		if group := call("POST", manager+"/queryGroup", map[string]string{"type": "config"}); first(group["group"])["groupName"] != id {
 			t.Fatal(group)
 		}
-		if view := call("POST", legacyconfigcenter.MonitorPath, map[string]string{"optType": "query", "mvId": docID}); first(view["data"])["mvName"] != id {
+		if view := call("POST", configcenter.MonitorPath, map[string]string{"optType": "query", "mvId": docID}); first(view["data"])["mvName"] != id {
 			t.Fatal(view)
 		}
-		meta := call("POST", legacyconfigcenter.MetadataPrefix+"/query2", map[string]string{"parentId": "default"})
+		meta := call("POST", configcenter.MetadataPrefix+"/query2", map[string]string{"parentId": "default"})
 		raw, _ := json.Marshal(meta)
 		if !strings.Contains(string(raw), "\"sourceName\":\""+id+"\"") {
 			t.Fatalf("metadata not scoped: %s", raw)
 		}
-		rule := call("POST", legacyruntime.Prefix+"/queryOne", map[string]string{"id": docID})
+		rule := call("POST", gateway.Prefix+"/queryOne", map[string]string{"id": docID})
 		if rule["data"].(map[string]any)["desc"] != id {
 			t.Fatal(rule)
 		}
-		monitor := call("POST", legacyruntime.Prefix+"/queryMonitor", map[string]string{"apiId": docID})
+		monitor := call("POST", gateway.Prefix+"/queryMonitor", map[string]string{"apiId": docID})
 		if monitor["historyCount"] != float64(1) || monitor["historySuccessCount"] != float64(0) {
 			t.Fatal(monitor)
 		}
-		files := call("GET", legacysystem.ConfigPrefix+"queryAppConfig?confId="+docID, nil)
+		files := call("GET", configcenter.ConfigPrefix+"queryAppConfig?confId="+docID, nil)
 		file := first(files["data"].(map[string]any)["list"])
 		if file["currFileText"] != "environment: "+id || file["currVersion"] != "V0" {
 			t.Fatal(file)
 		}
-		updated := call("POST", legacysystem.ConfigPrefix+"manAppConfig", map[string]string{
+		updated := call("POST", configcenter.ConfigPrefix+"manAppConfig", map[string]string{
 			"confId": docID, "currVersion": "V0", "groupName": "revisions", "fileName": "app.yml", "currFileText": "updated: " + id,
 		})
 		if updated["data"].(map[string]any)["currVersion"] != "V1" {
@@ -256,16 +255,16 @@ func TestOriginalRuntimePersistsRequestInfoPerEnvironment(t *testing.T) {
 	}
 	for id, db := range map[string]*sql.DB{"main": s.DB, other: sibling.db} {
 		for rule, path := range map[string]string{"same-rule": "/ok", "upstream-error": "/rejected"} {
-			record := legacyruntime.LimitConfig{ID: rule, AppID: &id, AppKey: new(rule + "-confidential-key"), URL: new("svc://fixture" + path), Method: new("GET"),
+			record := gateway.LimitConfig{ID: rule, AppID: &id, AppKey: new(rule + "-confidential-key"), URL: new("svc://fixture" + path), Method: new("GET"),
 				IsLimit: new(rule == "same-rule"), Limit: &map[string]*int32{"MINUTES": new(int32(1)), "HOURS": new(int32(1)), "DAYS": new(int32(1))}}
-			if err := legacyruntime.NewStore(db).SaveLimitConfig(t.Context(), record); err != nil {
+			if err := gateway.NewStore(db).SaveLimitConfig(t.Context(), record); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
 	call := func(handler http.Handler, cookie *http.Cookie, key string, code int) string {
 		t.Helper()
-		req := httptest.NewRequest("GET", legacyruntime.DispatchPrefix+"fixture/resource?token=private-query", nil)
+		req := httptest.NewRequest("GET", gateway.DispatchPrefix+"fixture/resource?token=private-query", nil)
 		req.Header.Set("appkey", key)
 		req.Header.Set("Authorization", "Bearer private-fixture")
 		req.Header.Set("appid", "spoof")
@@ -287,7 +286,7 @@ func TestOriginalRuntimePersistsRequestInfoPerEnvironment(t *testing.T) {
 	check := func(handler http.Handler, cookie *http.Cookie, receipt, app, rule, unit string, status, limit float64) {
 		t.Helper()
 		var out map[string]any
-		identityRequest(t, handler, "GET", legacyruntime.Prefix+"/request-info/"+receipt, nil, cookie, 200, &out)
+		identityRequest(t, handler, "GET", gateway.Prefix+"/request-info/"+receipt, nil, cookie, 200, &out)
 		if out["appid"] != app || out["apiId"] != rule || out["limitUnit"] != unit && !(unit == "" && out["limitUnit"] == nil) ||
 			out["httpStatus"] != status || out["state"] != "completed" || limit > 0 && (out["configuredLimit"] != limit || out["observedLimit"] != limit) {
 			t.Fatalf("request receipt: %+v", out)
@@ -296,9 +295,9 @@ func TestOriginalRuntimePersistsRequestInfoPerEnvironment(t *testing.T) {
 	check(h, user, first, other, "same-rule", "", 200, 0)
 	check(h, user, second, other, "same-rule", "MINUTES", 429, 1)
 	check(h, user, upFailure, other, "upstream-error", "", 502, 0)
-	identityRequest(t, h, "GET", legacyruntime.Prefix+"/request-info/"+first, nil, admin, 404, nil)
-	identityRequest(t, h, "GET", legacyruntime.Prefix+"/request-info/"+wrongKey, nil, user, 404, nil)
-	monitor := startupStorageJSON(t, h, "POST", legacyruntime.Prefix+"/queryMonitor", map[string]string{"apiId": "same-rule"}, user)
+	identityRequest(t, h, "GET", gateway.Prefix+"/request-info/"+first, nil, admin, 404, nil)
+	identityRequest(t, h, "GET", gateway.Prefix+"/request-info/"+wrongKey, nil, user, 404, nil)
+	monitor := startupStorageJSON(t, h, "POST", gateway.Prefix+"/queryMonitor", map[string]string{"apiId": "same-rule"}, user)
 	if monitor["historyCount"] != float64(2) || monitor["historySuccessCount"] != float64(1) {
 		t.Fatalf("request receipts and original monitor disagree: %v", monitor)
 	}
@@ -322,7 +321,7 @@ func TestOriginalRuntimePersistsRequestInfoPerEnvironment(t *testing.T) {
 	}
 	unknown := call(h, user, "upstream-error-confidential-key", 500)
 	var pending map[string]any
-	identityRequest(t, h, "GET", legacyruntime.Prefix+"/request-info/"+unknown, nil, user, 200, &pending)
+	identityRequest(t, h, "GET", gateway.Prefix+"/request-info/"+unknown, nil, user, 200, &pending)
 	if pending["state"] != "unconfirmed" || pending["httpStatus"] != nil || sent.Load() != 3 {
 		t.Fatalf("ambiguous result was fabricated or retried upstream: %v", pending)
 	}
@@ -359,7 +358,7 @@ func TestOriginalRuntimePersistsRequestInfoPerEnvironment(t *testing.T) {
 	t.Cleanup(func() { closeProjectionScopes(restarted) })
 	reopen := restarted.Handler(nil)
 	check(reopen, user, first, other, "same-rule", "", 200, 0)
-	identityRequest(t, reopen, "GET", legacyruntime.Prefix+"/request-info/"+unknown, nil, user, 200, &pending)
+	identityRequest(t, reopen, "GET", gateway.Prefix+"/request-info/"+unknown, nil, user, 200, &pending)
 	if pending["state"] != "unconfirmed" || sent.Load() != 5 {
 		t.Fatalf("restarting caused external replay or lost the receipt: %v", pending)
 	}

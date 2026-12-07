@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/legacysystem"
+	"hiops/internal/node"
 	nodesalt "hiops/internal/node/salt"
 )
 
@@ -68,15 +68,15 @@ func (a originalAgentAPI) saltCheckAction(w http.ResponseWriter, r *http.Request
 
 	ctx, env, app := r.Context(), a.server.legacyProject(), a.server.legacyAppID()
 	allowedLocal := scope.local()
-	var externalTargets []legacysystem.SaltTarget
-	externalByName := map[string]legacysystem.SaltTarget{}
+	var externalTargets []node.SaltTarget
+	externalByName := map[string]node.SaltTarget{}
 	if len(scope.External) > 0 {
 		err = a.server.withSaltFileTables(ctx, tx, func(control string) error {
 			for _, name := range names {
 				if !validSaltSelector(name) {
 					return &releaseError{422, "目标主机格式无效"}
 				}
-				found, e := legacysystem.SaltTargets(ctx, tx, control, env, app, name)
+				found, e := node.SaltTargets(ctx, tx, control, env, app, name)
 				if e != nil {
 					return e
 				}
@@ -149,7 +149,7 @@ func (a originalAgentAPI) saltFileCheckHashAction(w http.ResponseWriter, r *http
 	}
 	filePath := strings.TrimSpace(in.Args[0])
 	expectedHash := strings.TrimSpace(in.Args[1])
-	if !legacysystem.ValidSaltManagedPath(filePath) || !nodesalt.ValidHashDigest(expectedHash) {
+	if !node.ValidSaltManagedPath(filePath) || !nodesalt.ValidHashDigest(expectedHash) {
 		originalAgentResult(w, 422, nil, "file.check_hash 仅允许校验 /liveops/files/ 下文件的合法摘要")
 		return
 	}
@@ -171,7 +171,7 @@ func (a originalAgentAPI) saltFileCheckHashAction(w http.ResponseWriter, r *http
 	defer tx.Rollback()
 
 	ctx, env, app := r.Context(), a.server.legacyProject(), a.server.legacyAppID()
-	targets := make([]legacysystem.SaltTarget, 0, len(names))
+	targets := make([]node.SaltTarget, 0, len(names))
 	nameByAsset := map[string]string{}
 	err = a.server.withSaltFileTables(ctx, tx, func(control string) error {
 		seen := map[string]bool{}
@@ -179,7 +179,7 @@ func (a originalAgentAPI) saltFileCheckHashAction(w http.ResponseWriter, r *http
 			if !validSaltSelector(name) {
 				return &releaseError{422, "目标主机格式无效"}
 			}
-			found, e := legacysystem.SaltTargets(ctx, tx, control, env, app, name)
+			found, e := node.SaltTargets(ctx, tx, control, env, app, name)
 			if e != nil {
 				return e
 			}
@@ -226,7 +226,7 @@ func (a originalAgentAPI) saltRemoteCopyAction(w http.ResponseWriter, r *http.Re
 		originalAgentResult(w, 422, nil, "file.remote_copy 缺少合法源主机 src")
 		return
 	}
-	if !legacysystem.ValidSaltManagedPath(srcPath) || !legacysystem.ValidSaltManagedPath(tgtPath) {
+	if !node.ValidSaltManagedPath(srcPath) || !node.ValidSaltManagedPath(tgtPath) {
 		originalAgentResult(w, 422, nil, "file.remote_copy 源路径和目标路径均须位于 /liveops/files/ 下")
 		return
 	}
@@ -248,12 +248,12 @@ func (a originalAgentAPI) saltRemoteCopyAction(w http.ResponseWriter, r *http.Re
 	defer tx.Rollback()
 
 	ctx, env, app, actor := r.Context(), a.server.legacyProject(), a.server.legacyAppID(), r.Header.Get("userid")
-	var srcTarget legacysystem.SaltTarget
-	dstTargets := make([]legacysystem.SaltTarget, 0, len(targetNames))
-	dstByName := make(map[string]legacysystem.SaltTarget, len(targetNames))
+	var srcTarget node.SaltTarget
+	dstTargets := make([]node.SaltTarget, 0, len(targetNames))
+	dstByName := make(map[string]node.SaltTarget, len(targetNames))
 
 	err = a.server.withSaltFileTables(ctx, tx, func(control string) error {
-		srcFound, e := legacysystem.SaltTargets(ctx, tx, control, env, app, srcName)
+		srcFound, e := node.SaltTargets(ctx, tx, control, env, app, srcName)
 		if e != nil {
 			return e
 		}
@@ -270,7 +270,7 @@ func (a originalAgentAPI) saltRemoteCopyAction(w http.ResponseWriter, r *http.Re
 			if !validSaltSelector(name) {
 				return &releaseError{422, "目标主机格式无效"}
 			}
-			found, e := legacysystem.SaltTargets(ctx, tx, control, env, app, name)
+			found, e := node.SaltTargets(ctx, tx, control, env, app, name)
 			if e != nil {
 				return e
 			}
@@ -323,7 +323,7 @@ func (a originalAgentAPI) saltRemoteCopyAction(w http.ResponseWriter, r *http.Re
 	// Execute real cross-master verified copy asynchronously and persist terminal status to PG.
 	backend := a.salt
 	db := a.server.DB
-	go func(record saltRemoteCopyRecord, src legacysystem.SaltTarget, dsts []legacysystem.SaltTarget, names []string) {
+	go func(record saltRemoteCopyRecord, src node.SaltTarget, dsts []node.SaltTarget, names []string) {
 		bgCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		setAllFail := func(msg string) {

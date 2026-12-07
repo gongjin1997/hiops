@@ -13,14 +13,14 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/nodeoperation"
+	"hiops/internal/deploy"
+	"hiops/internal/agentproto"
 )
 
 const modelScriptFingerprintPrefix = "model-script-v1/"
 
-func (s *Server) modelScriptTransport() legacyappmodel.ModelScriptTransport {
-	return legacyappmodel.ModelScriptTransport{
+func (s *Server) modelScriptTransport() deploy.ModelScriptTransport {
+	return deploy.ModelScriptTransport{
 		Bind:    s.bindModelScriptNodes,
 		Approve: s.approveModelScript,
 		Queue:   s.queueModelScript,
@@ -29,7 +29,7 @@ func (s *Server) modelScriptTransport() legacyappmodel.ModelScriptTransport {
 	}
 }
 
-func (s *Server) bindModelScriptNodes(ctx context.Context, tx *sql.Tx, env, app, actor, action string, hosts []string) (map[string]legacyappmodel.IACNode, error) {
+func (s *Server) bindModelScriptNodes(ctx context.Context, tx *sql.Tx, env, app, actor, action string, hosts []string) (map[string]deploy.IACNode, error) {
 	allowed, err := s.allowedModelFileAction(ctx, tx, env, app, actor, action)
 	if err != nil || !allowed {
 		return nil, err
@@ -40,27 +40,27 @@ func (s *Server) bindModelScriptNodes(ctx context.Context, tx *sql.Tx, env, app,
 
 func (s *Server) approveModelScript(r *http.Request, tx *sql.Tx, env, app, actor string) (string, error) {
 	if env != s.legacyProject() || app != s.legacyAppID() || actor == "" {
-		return "", legacyappmodel.IACScriptRejection("原请求与模型脚本审批范围不符")
+		return "", deploy.IACScriptRejection("原请求与模型脚本审批范围不符")
 	}
 	if r == nil {
 		enabled, err := readRiskPolicy(context.Background(), tx, env, riskRunScript)
 		if err != nil || !enabled {
 			return "", err
 		}
-		return "", legacyappmodel.IACScriptRejection("模型脚本执行需要原请求中的风控批准")
+		return "", deploy.IACScriptRejection("模型脚本执行需要原请求中的风控批准")
 	}
 	if r.Header.Get("userid") != actor || r.PathValue("project") != env {
-		return "", legacyappmodel.IACScriptRejection("原请求与模型脚本审批范围不符")
+		return "", deploy.IACScriptRejection("原请求与模型脚本审批范围不符")
 	}
 	id, err := consumeOperationRisk(r, tx, actor, env, riskRunScript, app)
 	var denied *releaseError
 	if errors.As(err, &denied) {
-		return "", legacyappmodel.IACScriptRejection(denied.message)
+		return "", deploy.IACScriptRejection(denied.message)
 	}
 	return id, err
 }
 
-func modelScriptRiskAllowed(ctx context.Context, tx *sql.Tx, order legacyappmodel.ModelScriptOrder) (bool, error) {
+func modelScriptRiskAllowed(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder) (bool, error) {
 	enabled, err := readRiskPolicy(ctx, tx, order.Environment, riskRunScript)
 	if err != nil || !enabled {
 		return !enabled, err
@@ -75,8 +75,8 @@ func modelScriptRiskAllowed(ctx context.Context, tx *sql.Tx, order legacyappmode
 	return matched, err
 }
 
-func validModelScriptOrder(order legacyappmodel.ModelScriptOrder) bool {
-	id, ok := strings.CutPrefix(order.ID, legacyappmodel.ModelScriptTransportPrefix)
+func validModelScriptOrder(order deploy.ModelScriptOrder) bool {
+	id, ok := strings.CutPrefix(order.ID, deploy.ModelScriptTransportPrefix)
 	raw, err := hex.DecodeString(id)
 	if !ok || err != nil || len(raw) != 16 || strings.ToLower(id) != id || order.Deadline.IsZero() ||
 		order.Timeout < 1 || order.Timeout > 604800 || len(order.Hosts) == 0 || len(order.Hosts) != len(order.Nodes) ||
@@ -86,7 +86,7 @@ func validModelScriptOrder(order legacyappmodel.ModelScriptOrder) bool {
 	return true
 }
 
-func modelScriptFingerprint(order legacyappmodel.ModelScriptOrder) (string, []byte, error) {
+func modelScriptFingerprint(order deploy.ModelScriptOrder) (string, []byte, error) {
 	meta := struct {
 		ID, Environment, App, Actor, Action, ModelJob, ModelTask, User, ScriptType, Digest string
 		Parameters                                                                         map[string]string
@@ -107,7 +107,7 @@ func modelScriptFingerprint(order legacyappmodel.ModelScriptOrder) (string, []by
 	return modelScriptFingerprintPrefix + hex.EncodeToString(sum[:]), raw, nil
 }
 
-func modelScriptBuiltinCheck(order legacyappmodel.ModelScriptOrder) string {
+func modelScriptBuiltinCheck(order deploy.ModelScriptOrder) string {
 	if len(order.Outputs) != 0 || (order.ScriptType != "sh" && order.ScriptType != "shell") {
 		return ""
 	}
@@ -118,9 +118,9 @@ func modelScriptBuiltinCheck(order legacyappmodel.ModelScriptOrder) string {
 	return ""
 }
 
-func (s *Server) authorizeModelScriptContent(ctx context.Context, tx *sql.Tx, order legacyappmodel.ModelScriptOrder) (bool, error) {
+func (s *Server) authorizeModelScriptContent(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder) (bool, error) {
 	if err := checkBasicScriptRules(ctx, tx, order.Script); err != nil {
-		return false, legacyappmodel.IACScriptRejection(err.Error())
+		return false, deploy.IACScriptRejection(err.Error())
 	}
 	if modelScriptBuiltinCheck(order) != "" {
 		return true, nil
@@ -148,7 +148,7 @@ func (s *Server) authorizeModelScriptContent(ctx context.Context, tx *sql.Tx, or
 	return registered, err
 }
 
-func (s *Server) verifyModelScript(ctx context.Context, tx *sql.Tx, order legacyappmodel.ModelScriptOrder) (bool, error) {
+func (s *Server) verifyModelScript(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder) (bool, error) {
 	allowed, err := s.allowedModelFileAction(ctx, tx, order.Environment, order.App, order.Actor, order.Action)
 	if err != nil || !allowed {
 		return false, err
@@ -171,8 +171,8 @@ func (s *Server) verifyModelScript(ctx context.Context, tx *sql.Tx, order legacy
 	return modelScriptRiskAllowed(ctx, tx, order)
 }
 
-func (s *Server) queueModelScript(ctx context.Context, tx *sql.Tx, order legacyappmodel.ModelScriptOrder) (map[string]string, error) {
-	denied := legacyappmodel.IACScriptRejection("模型脚本登记、审批、节点或部署授权无效")
+func (s *Server) queueModelScript(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder) (map[string]string, error) {
+	denied := deploy.IACScriptRejection("模型脚本登记、审批、节点或部署授权无效")
 	if !validModelScriptOrder(order) || !time.Now().Before(order.Deadline) {
 		return nil, denied
 	}
@@ -188,7 +188,7 @@ func (s *Server) queueModelScript(ctx context.Context, tx *sql.Tx, order legacya
 		return nil, err
 	}
 	if !admitted {
-		return nil, legacyappmodel.IACScriptRejection("模型脚本未在本环境脚本库或 IaC 脚本规则中登记")
+		return nil, deploy.IACScriptRejection("模型脚本未在本环境脚本库或 IaC 脚本规则中登记")
 	}
 	_, saltNodes, current, err := s.resolveModelFileNodes(ctx, tx, order.Environment, order.App, order.Actor, true, order.Hosts)
 	if err != nil {
@@ -201,7 +201,7 @@ func (s *Server) queueModelScript(ctx context.Context, tx *sql.Tx, order legacya
 	if err != nil {
 		return nil, err
 	}
-	work := nodeoperation.Work{
+	work := agentproto.OperationWork{
 		User:         order.User,
 		ScriptType:   order.ScriptType,
 		ScriptDigest: order.Digest,
@@ -210,7 +210,7 @@ func (s *Server) queueModelScript(ctx context.Context, tx *sql.Tx, order legacya
 		Timeout:      order.Timeout,
 	}
 	if work.Check == "" {
-		work.IACScript = &nodeoperation.IACScriptWork{EnvironmentID: order.Environment}
+		work.IACScript = &agentproto.IACScriptWork{EnvironmentID: order.Environment}
 	}
 	wire, err := json.Marshal(work)
 	if err != nil {
@@ -239,7 +239,7 @@ func (s *Server) queueModelScript(ctx context.Context, tx *sql.Tx, order legacya
 		if err = s.resolveBasicSaltOps(ctx, tx, order.Actor, "runscript", work, resolved); err != nil {
 			var rejected *releaseError
 			if errors.As(err, &rejected) {
-				return nil, legacyappmodel.IACScriptRejection(rejected.message)
+				return nil, deploy.IACScriptRejection(rejected.message)
 			}
 			return nil, err
 		}
@@ -259,8 +259,8 @@ func (s *Server) queueModelScript(ctx context.Context, tx *sql.Tx, order legacya
 	return readIACBasicTargets(ctx, tx, order.ID, len(order.Hosts))
 }
 
-func (s *Server) observeModelScript(ctx context.Context, tx *sql.Tx, order legacyappmodel.ModelScriptOrder, leases map[string]string) (map[string]legacyappmodel.ModelScriptObservation, error) {
-	denied := legacyappmodel.IACScriptRejection("模型脚本回执归属或租约不符")
+func (s *Server) observeModelScript(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder, leases map[string]string) (map[string]deploy.ModelScriptObservation, error) {
+	denied := deploy.IACScriptRejection("模型脚本回执归属或租约不符")
 	if !validModelScriptOrder(order) || order.Environment != s.legacyProject() || order.App != s.legacyAppID() || len(leases) != len(order.Hosts) {
 		return nil, denied
 	}
@@ -269,7 +269,7 @@ func (s *Server) observeModelScript(ctx context.Context, tx *sql.Tx, order legac
 		return nil, err
 	}
 	if !allowed {
-		return nil, legacyappmodel.IACScriptRejection("模型脚本审批或部署授权已无效")
+		return nil, deploy.IACScriptRejection("模型脚本审批或部署授权已无效")
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.node_name,t.status,t.receipt,t.finished_at,t.transport,coalesce(t.node_id,''),t.address,t.environment,coalesce(t.credential_hash,''),
  EXISTS(SELECT 1 FROM nodes n WHERE n.id=t.node_id AND n.project_id=$2 AND n.name=t.node_name AND n.address=t.address
@@ -300,7 +300,7 @@ func (s *Server) observeModelScript(ctx context.Context, tx *sql.Tx, order legac
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
-	output := make(map[string]legacyappmodel.ModelScriptObservation, len(leases))
+	output := make(map[string]deploy.ModelScriptObservation, len(leases))
 	for _, r := range scanned {
 		id, host, status, transport, node, receipt, finished, current := r.id, r.host, r.status, r.transport, r.node, r.receipt, r.finished, r.current
 		node.project, node.app, node.name = order.Environment, order.App, host
@@ -320,7 +320,7 @@ func (s *Server) observeModelScript(ctx context.Context, tx *sql.Tx, order legac
 				return nil, denied
 			}
 		}
-		obs := legacyappmodel.ModelScriptObservation{State: status}
+		obs := deploy.ModelScriptObservation{State: status}
 		switch {
 		case finished.Valid && !finished.Time.Before(order.Deadline),
 			(status == "queued" || status == "running") && !time.Now().Before(order.Deadline):
@@ -328,7 +328,7 @@ func (s *Server) observeModelScript(ctx context.Context, tx *sql.Tx, order legac
 		case !current:
 			obs.State = "fail"
 		case status == "success" || status == "failed":
-			var res nodeoperation.Result
+			var res agentproto.OperationResult
 			if json.Unmarshal(receipt, &res) == nil {
 				obs.Message = res.Message
 				if res.IACScript != nil {
@@ -350,9 +350,9 @@ func (s *Server) observeModelScript(ctx context.Context, tx *sql.Tx, order legac
 	return output, nil
 }
 
-func (s *Server) cancelModelScript(ctx context.Context, tx *sql.Tx, order legacyappmodel.ModelScriptOrder) error {
+func (s *Server) cancelModelScript(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder) error {
 	if !validModelScriptOrder(order) || order.Environment != s.legacyProject() || order.App != s.legacyAppID() {
-		return legacyappmodel.IACScriptRejection("模型脚本取消范围无效")
+		return deploy.IACScriptRejection("模型脚本取消范围无效")
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE liveops_basic_targets SET status='canceled',finished_at=clock_timestamp()
  WHERE job=$1 AND status IN ('queued','running')`, order.ID)

@@ -1,0 +1,210 @@
+package agent
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha512"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+func softwareTestELF(t *testing.T) []byte {
+	t.Helper()
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
+		t.Skip("requires supported Linux architecture")
+	}
+	file, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestSoftwarePackageExecutable(t *testing.T) {
+	contents := softwareTestELF(t)
+	stage := t.TempDir()
+	payload := filepath.Join(stage, "payload")
+	if err := os.WriteFile(payload, contents, 0600); err != nil {
+		t.Fatal(err)
+	}
+	policy := &softwarePackagePolicy{Format: softwareExecutable}
+	if err := stageSoftwarePackage(t.Context(), stage, policy); err != nil {
+		t.Fatal(err)
+	}
+	program := filepath.Join(stage, "software", "program")
+	if output, err := exec.Command(program, "-test.run=^$").CombinedOutput(); err != nil {
+		t.Fatalf("installed executable did not start: %s: %v", output, err)
+	}
+	if err := verifySoftwarePackage(stage, policy); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(program); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(program, []byte("changed"), 0555); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifySoftwarePackage(stage, policy); !errors.Is(err, errSoftwareTree) {
+		t.Fatal("a changed executable passed recovery validation")
+	}
+}
+
+type softwareFixtureTarEntry struct {
+	path, target string
+	kind         byte
+	content      []byte
+}
+
+func softwareFixtureArchive(t *testing.T, entries []softwareFixtureTarEntry) []byte {
+	t.Helper()
+	var raw bytes.Buffer
+	z := gzip.NewWriter(&raw)
+	archive := tar.NewWriter(z)
+	for _, entry := range entries {
+		h := &tar.Header{Name: entry.path, Typeflag: entry.kind, Linkname: entry.target, Mode: 0755, Size: int64(len(entry.content))}
+		if err := archive.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := archive.Write(entry.content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return raw.Bytes()
+}
+
+func TestSoftwarePackageElasticTarSecureExtraction(t *testing.T) {
+	elastic := softwareTestELF(t)
+	const root = "elasticsearch-8.17.0/"
+	normal := []softwareFixtureTarEntry{
+		{path: root + "bin/elasticsearch", kind: tar.TypeReg, content: []byte("#!/bin/sh\nexit 0\n")},
+		{path: root + "jdk/bin/java", kind: tar.TypeReg, content: elastic},
+		{path: root + "jdk/lib/fixture", kind: tar.TypeReg, content: []byte("fixture")},
+		{path: root + "jdk/bin/linked", target: "../lib/fixture", kind: tar.TypeSymlink},
+	}
+	for _, test := range []struct {
+		name      string
+		extra     *softwareFixtureTarEntry
+		badDigest bool
+	}{
+		{"valid", nil, false},
+		{"wrong digest", nil, true},
+		{"escape", &softwareFixtureTarEntry{path: root + "../file", kind: tar.TypeReg}, false},
+		{"absolute link", &softwareFixtureTarEntry{path: root + "new", target: "/etc/passwd", kind: tar.TypeSymlink}, false},
+		{"recursive link", &softwareFixtureTarEntry{path: root + "new", target: "new", kind: tar.TypeSymlink}, false},
+		{"hard link", &softwareFixtureTarEntry{path: root + "new", target: root + "bin/elasticsearch", kind: tar.TypeLink}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			files := append([]softwareFixtureTarEntry(nil), normal...)
+			if test.extra != nil {
+				files = append(files, *test.extra)
+			}
+			data := softwareFixtureArchive(t, files)
+			digest := sha512.Sum512(data)
+			if test.badDigest {
+				digest[0] ^= 0xff
+			}
+			hexDigest := hex.EncodeToString(digest[:])
+			cache, stage := t.TempDir(), t.TempDir()
+			if err := os.WriteFile(filepath.Join(cache, hexDigest+".tar.gz"), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			manifest, _ := json.Marshal(elasticPackage{Kind: "elasticsearch", Version: "8.17.0", SHA512: hexDigest})
+			if err := os.WriteFile(filepath.Join(stage, "payload"), manifest, 0600); err != nil {
+				t.Fatal(err)
+			}
+			policy := &softwarePackagePolicy{Format: softwareElasticTar, CacheDir: cache}
+			err := stageSoftwarePackage(context.Background(), stage, policy)
+			if test.name != "valid" {
+				if err == nil {
+					t.Fatal("accepted an invalid offline archive")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := verifySoftwarePackage(stage, policy); err != nil {
+				t.Fatal(err)
+			}
+			if value, err := os.ReadFile(filepath.Join(stage, "software/jdk/bin/linked")); err != nil || string(value) != "fixture" {
+				t.Fatal("safe internal link was not preserved", err)
+			}
+		})
+	}
+}
+
+func TestSoftwareSystemdScope(t *testing.T) {
+	system, env, err := systemdLaunchEnvironment(func(string) string { return "" })
+	if err != nil || system != "--system" || len(env) != 3 {
+		t.Fatal("system-wide default changed", err)
+	}
+	settings := map[string]string{
+		"HIOPS_AGENT_SYSTEMD_SCOPE": "user", "XDG_RUNTIME_DIR": "/run/user/1234",
+		"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1234/bus", "LD_PRELOAD": "fixture",
+	}
+	getenv := func(key string) string { return settings[key] }
+	scope, env, err := systemdLaunchEnvironment(getenv)
+	if err != nil || scope != "--user" || len(env) != 5 || env[4] != "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1234/bus" {
+		t.Fatal("user-scoped systemctl did not receive the restricted environment", err)
+	}
+	called := false
+	unit := systemdController{scope: scope, run: func(_ context.Context, args ...string) ([]byte, error) {
+		called = true
+		if len(args) != 6 || args[0] != "--user" || args[3] != "restart" || args[5] != "fixture.service" {
+			t.Fatal("unexpected systemctl invocation")
+		}
+		return nil, nil
+	}}
+	if err := unit.restart(t.Context(), "fixture.service"); err != nil || !called {
+		t.Fatal("registered user unit was not invoked", err)
+	}
+	settings["DBUS_SESSION_BUS_ADDRESS"] = "tcp:host=fixture"
+	if _, _, err := systemdLaunchEnvironment(getenv); err == nil {
+		t.Fatal("accepted an external systemd bus")
+	}
+}
+
+func TestSoftwareTaskMatchesRegisteredPolicy(t *testing.T) {
+	app := serviceKey{"fixture", "test"}
+	registered := servicePolicy{Application: app.Application, Environment: app.Environment, Unit: "fixture.service",
+		Package: &softwarePackagePolicy{Format: softwareExecutable}}
+	node := &agent{services: map[serviceKey]servicePolicy{app: registered}}
+	old := &work{Application: app.Application, Environment: app.Environment}
+	if policy, err := node.softwarePolicyFor(old); policy != nil || err != nil {
+		t.Fatal("legacy release enabled software package processing", err)
+	}
+	for _, w := range []work{
+		{Application: app.Application, Environment: "other", PackageFormat: softwareExecutable},
+		{Application: app.Application, Environment: app.Environment, PackageFormat: softwareElasticTar},
+		{Application: app.Application, Environment: app.Environment, PackageFormat: "unregistered"},
+	} {
+		if _, err := node.stage(t.Context(), &w); !errors.Is(err, errSoftwarePolicy) {
+			t.Fatal("mismatched task passed the stage policy gate", err)
+		}
+		if err := node.install(t.Context(), &w, "otherwise-valid-stage"); !errors.Is(err, errSoftwarePolicy) {
+			t.Fatal("mismatched task passed the install policy gate", err)
+		}
+	}
+	current := &work{Application: app.Application, Environment: app.Environment, PackageFormat: softwareExecutable}
+	if policy, err := node.softwarePolicyFor(current); policy != registered.Package || err != nil {
+		t.Fatal("matching software policy was rejected", err)
+	}
+}

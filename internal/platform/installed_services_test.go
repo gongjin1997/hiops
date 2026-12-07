@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/nodelifecycle"
+	"hiops/internal/agentproto"
 )
 
 const testInstalledServices = testNativeAPI + "/environments/main/host-services"
@@ -116,20 +116,20 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 		}
 		return out.ID
 	}
-	claim := func(node, path string) *nodelifecycle.Work {
+	claim := func(node, path string) *agentproto.LifecycleWork {
 		t.Helper()
 		resp := enrollmentAgentCall(t, h, path, node, token, nil)
 		expectEnrollmentCode(t, resp, 200)
-		var out struct{ Work *nodelifecycle.Work }
+		var out struct{ Work *agentproto.LifecycleWork }
 		if err := json.Unmarshal(resp.Body.Bytes(), &out); err != nil {
 			t.Fatal(err)
 		}
 		return out.Work
 	}
-	report := func(node string, work *nodelifecycle.Work, receipt nodelifecycle.Result, want int) {
+	report := func(node string, work *agentproto.LifecycleWork, receipt agentproto.LifecycleResult, want int) {
 		t.Helper()
 		receipt.Lease = work.Lease
-		expectEnrollmentCode(t, enrollmentAgentCall(t, h, nodelifecycle.ResultPath+work.ID, node, token, receipt), want)
+		expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.LifecycleResultPath+work.ID, node, token, receipt), want)
 	}
 	assertLatest := func(id, status, state, health, reason string) {
 		t.Helper()
@@ -194,10 +194,10 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	identityRequest(t, h, "POST", testNativeAPI+"/environments/main/node-lifecycle",
 		map[string]string{"nodeId": host, "action": "status"}, admin, 409, nil)
 	identityRequest(t, h, "GET", testNativeAPI+"/environments/main/node-lifecycle/"+id, nil, admin, 404, nil)
-	if claim(host, nodelifecycle.ClaimPath) != nil || claim(spare, nodelifecycle.InstalledClaimPath) != nil {
+	if claim(host, agentproto.LifecycleClaimPath) != nil || claim(spare, agentproto.InstalledServicesClaimPath) != nil {
 		t.Fatal("old agent or another node claimed the installed service operation")
 	}
-	work := claim(host, nodelifecycle.InstalledClaimPath)
+	work := claim(host, agentproto.InstalledServicesClaimPath)
 	if work == nil || work.ID != id || work.Installed == nil || work.Installed.TaskID != input.TaskID ||
 		work.Installed.ReleaseID != input.ReleaseID || work.Installed.PackageFormat != "elasticsearch-tar" ||
 		work.Installed.ArtifactSHA256 != releaseHash(manifest) || work.Installed.ConfigSHA256 != releaseHash([]byte("node.name: managed")) {
@@ -208,31 +208,31 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	if err := s.DB.QueryRow(`SELECT lease_until>clock_timestamp()+interval '90 seconds' FROM relay_node_lifecycle WHERE id=$1`, id).Scan(&leaseRoom); err != nil || !leaseRoom {
 		t.Fatalf("service lease insufficient for two 30-second operations: %t (%v)", leaseRoom, err)
 	}
-	receipt := nodelifecycle.Result{Success: true, State: "active", Health: "unhealthy", Reason: "health-check-failed"}
+	receipt := agentproto.LifecycleResult{Success: true, State: "active", Health: "unhealthy", Reason: "health-check-failed"}
 	report(spare, work, receipt, 409)
-	report(host, work, nodelifecycle.Result{Success: true, State: "inactive", Health: "healthy"}, 400)
+	report(host, work, agentproto.LifecycleResult{Success: true, State: "inactive", Health: "healthy"}, 400)
 	report(host, work, receipt, 200)
 	report(host, work, receipt, 200)
-	report(host, work, nodelifecycle.Result{Success: true, State: "active", Health: "healthy"}, 409)
+	report(host, work, agentproto.LifecycleResult{Success: true, State: "active", Health: "healthy"}, 409)
 	assertLatest(id, "succeeded", "active", "unhealthy", "health-check-failed")
 
 	transition := operationID(request(servicePath, "transition", input, admin))
-	work = claim(host, nodelifecycle.InstalledClaimPath)
+	work = claim(host, agentproto.InstalledServicesClaimPath)
 	if work == nil || work.ID != transition {
 		t.Fatalf("transitional status action was not leased: %+v", work)
 	}
-	report(host, work, nodelifecycle.Result{Success: true, State: "activating", Health: "unknown"}, 200)
+	report(host, work, agentproto.LifecycleResult{Success: true, State: "activating", Health: "unknown"}, 200)
 	assertLatest(transition, "succeeded", "activating", "unknown", "")
 
 	input.Action = "restart"
 	stale := operationID(request(servicePath, "superseded", input, admin))
 	v2 := release(host, "search", "search-v2", "elasticsearch-tar")
 	install := installClaim(host)
-	if install == nil || claim(host, nodelifecycle.InstalledClaimPath) != nil {
+	if install == nil || claim(host, agentproto.InstalledServicesClaimPath) != nil {
 		t.Fatal("install and typed service action obtained concurrent leases")
 	}
 	installFinish(host, v2, install)
-	if claim(host, nodelifecycle.InstalledClaimPath) != nil {
+	if claim(host, agentproto.InstalledServicesClaimPath) != nil {
 		t.Fatal("typed operation claimed against a superseded installation")
 	}
 	assertLatest(stale, "failed", "", "unknown", "installation-changed")
@@ -243,7 +243,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 
 	input.ReleaseID, input.TaskID = v2.ID, v2.Nodes[0].ID
 	lost := operationID(request(servicePath, "lost-receipt", input, admin))
-	current := claim(host, nodelifecycle.InstalledClaimPath)
+	current := claim(host, agentproto.InstalledServicesClaimPath)
 	if current == nil || current.ID != lost {
 		t.Fatalf("current version was not claimed: %+v", current)
 	}
@@ -253,16 +253,16 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	}
 	exec("UPDATE relay_node_lifecycle SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", lost)
 	assertLatest(lost, "unknown", "", "unknown", "action-unconfirmed")
-	report(host, current, nodelifecycle.Result{Success: true, State: "active", Health: "healthy"}, 409)
+	report(host, current, agentproto.LifecycleResult{Success: true, State: "active", Health: "healthy"}, 409)
 	installFinish(host, v3, installClaim(host))
-	if claim(host, nodelifecycle.InstalledClaimPath) != nil {
+	if claim(host, agentproto.InstalledServicesClaimPath) != nil {
 		t.Fatal("lease expiry reoffered a potentially executed operation")
 	}
 	assertLatest(lost, "unknown", "", "unknown", "action-unconfirmed")
 
 	input.ReleaseID, input.TaskID, input.Action = v3.ID, v3.Nodes[0].ID, "start"
 	drift := operationID(request(servicePath, "drift-after-claim", input, admin))
-	current = claim(host, nodelifecycle.InstalledClaimPath)
+	current = claim(host, agentproto.InstalledServicesClaimPath)
 	if current == nil || current.ID != drift {
 		t.Fatalf("service action for the drift test was not leased: %+v", current)
 	}
@@ -273,7 +273,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
  FROM relay_release_tasks t WHERE i.node_id=$1 AND i.application='search' AND t.id=$2`, host, task)
 	}
 	setHead(v2.Nodes[0].ID)
-	report(host, current, nodelifecycle.Result{Success: true, State: "active", Health: "healthy"}, 409)
+	report(host, current, agentproto.LifecycleResult{Success: true, State: "active", Health: "healthy"}, 409)
 	assertLatest(drift, "leased", "", "", "")
 	exec("UPDATE relay_node_lifecycle SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", drift)
 	setHead(v3.Nodes[0].ID)
@@ -288,27 +288,27 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	revokedBeforeClaim := operationID(request(servicePath, "revoked-queued", input, delegate))
 	revoke("viewer")
 	revoke("admin")
-	if claim(host, nodelifecycle.InstalledClaimPath) != nil {
+	if claim(host, agentproto.InstalledServicesClaimPath) != nil {
 		t.Fatal("re-granted account revived a queued operation after revocation")
 	}
 	assertLatest(revokedBeforeClaim, "failed", "", "unknown", "")
 	revokedAfterClaim := operationID(request(servicePath, "revoked-leased", input, delegate))
-	current = claim(host, nodelifecycle.InstalledClaimPath)
+	current = claim(host, agentproto.InstalledServicesClaimPath)
 	if current == nil || current.ID != revokedAfterClaim {
 		t.Fatalf("authorized stop operation was not leased: %+v", current)
 	}
 	revoke("viewer")
-	report(host, current, nodelifecycle.Result{Success: true, State: "inactive", Health: "not-running"}, 409)
+	report(host, current, agentproto.LifecycleResult{Success: true, State: "inactive", Health: "not-running"}, 409)
 	expectEnrollmentCode(t, request(servicePath, "while-may-still-be-running", input, admin), 409)
 	exec("UPDATE relay_node_lifecycle SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", revokedAfterClaim)
 	assertLatest(revokedAfterClaim, "unknown", "", "unknown", "action-unconfirmed")
 
 	last := operationID(request(servicePath, "valid-stop", input, admin))
-	current = claim(host, nodelifecycle.InstalledClaimPath)
+	current = claim(host, agentproto.InstalledServicesClaimPath)
 	if current == nil || current.ID != last {
 		t.Fatalf("subsequent stop operation was not leased: %+v", current)
 	}
-	report(host, current, nodelifecycle.Result{Success: true, State: "inactive", Health: "not-running"}, 200)
+	report(host, current, agentproto.LifecycleResult{Success: true, State: "inactive", Health: "not-running"}, 200)
 	assertLatest(last, "succeeded", "inactive", "not-running", "")
 	items := history()
 	if len(items) != 8 || items[0].TaskID != v3.Nodes[0].ID || items[4].ReleaseID != v2.ID || items[7].ID != id {

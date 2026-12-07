@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/legacytransfer"
-	"hiops/internal/nodeagent"
-	"hiops/internal/nodeoperation"
+	"hiops/internal/agentproto"
+	"hiops/internal/software"
+	"hiops/internal/agent"
 )
 
 func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
@@ -61,7 +61,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	start := func(i int) {
 		running++
 		go func() {
-			done <- nodeagent.Run(agentCtx, nodeagent.Options{Root: roots[i], ServerURL: api.URL, NodeID: nodes[i], Token: tokens[i], OperationsFile: rules, PollInterval: 15 * time.Millisecond})
+			done <- agent.Run(agentCtx, agent.Options{Root: roots[i], ServerURL: api.URL, NodeID: nodes[i], Token: tokens[i], OperationsFile: rules, PollInterval: 15 * time.Millisecond})
 		}()
 	}
 	defer func() {
@@ -142,7 +142,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	}
 	probe := func(i int) portalInput {
 		t.Helper()
-		req := httptest.NewRequest("POST", nodeoperation.Prefix+"claim", nil)
+		req := httptest.NewRequest("POST", agentproto.OperationPrefix+"claim", nil)
 		req.Header.Set("X-Node-ID", nodes[i])
 		req.Header.Set("Authorization", "Bearer "+tokens[i])
 		w := httptest.NewRecorder()
@@ -203,7 +203,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	for _, entry := range entries {
 		row := entry.(map[string]any)
 		receipt := row["executedResult"].([]any)[0].(map[string]any)
-		w := identityRequest(t, h, "POST", legacytransfer.Prefix+"downLoadFile", portalInput{"tagerFilePath": receipt["message"]}, admin, 200, nil)
+		w := identityRequest(t, h, "POST", software.TransferPrefix+"downLoadFile", portalInput{"tagerFilePath": receipt["message"]}, admin, 200, nil)
 		expected := "node observation 0"
 		if row["serverName"] == "edge2" {
 			expected = "node observation 1"
@@ -280,7 +280,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	job = call("pushfile", "new-environment", in, "200")
 	foreignClaim := func(token string, want int) portalInput {
 		t.Helper()
-		req := httptest.NewRequest("POST", nodeoperation.Prefix+"claim", nil)
+		req := httptest.NewRequest("POST", agentproto.OperationPrefix+"claim", nil)
 		req.Header.Set("X-Node-ID", foreign.ID)
 		req.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()

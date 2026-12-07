@@ -4,15 +4,20 @@ import (
 	"database/sql"
 	"errors"
 	"io"
+	auditpkg "hiops/internal/audit"
 	"hiops/internal/businesspage"
-	"hiops/internal/legacysystem"
+	"hiops/internal/configcenter"
+	"hiops/internal/httpx"
+	"hiops/internal/iam"
+	"hiops/internal/node"
+	"hiops/internal/ops"
 	"net/http"
 	"strings"
 )
 
 const originalSystem = "/liveops/system/api"
 
-func (s *Server) portalAccess(w http.ResponseWriter, r *http.Request, admin bool) (legacysystem.Viewer, bool) {
+func (s *Server) portalAccess(w http.ResponseWriter, r *http.Request, admin bool) (httpx.PortalViewer, bool) {
 	r.SetPathValue("project", s.legacyProject())
 	var a Actor
 	var ok bool
@@ -26,7 +31,7 @@ func (s *Server) portalAccess(w http.ResponseWriter, r *http.Request, admin bool
 			err := s.DB.QueryRowContext(r.Context(), "SELECT role FROM memberships WHERE project_id=$1 AND user_id=$2", s.legacyProject(), a.ID).Scan(&role)
 			if err == nil {
 				a.Role = role
-			} else if errors.Is(err, sql.ErrNoRows) && a.IsAdmin && strings.HasPrefix(r.URL.Path, legacysystem.MenuPrefix) {
+			} else if errors.Is(err, sql.ErrNoRows) && a.IsAdmin && strings.HasPrefix(r.URL.Path, iam.MenuPrefix) {
 				a.Role = "admin"
 			} else if errors.Is(err, sql.ErrNoRows) {
 				fail(w, 403, "没有该环境的访问权限")
@@ -37,8 +42,8 @@ func (s *Server) portalAccess(w http.ResponseWriter, r *http.Request, admin bool
 			}
 		}
 	}
-	v := legacysystem.Viewer{ID: a.ID, Username: a.Username, Name: a.Name, Role: a.Role, App: s.legacyAppID(), Environment: s.legacyProject()}
-	if ok && !admin && (r.URL.Path == legacysystem.MenuPrefix+"/root" || r.URL.Path == originalSystem+"/login") {
+	v := httpx.PortalViewer{ID: a.ID, Username: a.Username, Name: a.Name, Role: a.Role, App: s.legacyAppID(), Environment: s.legacyProject()}
+	if ok && !admin && (r.URL.Path == iam.MenuPrefix+"/root" || r.URL.Path == originalSystem+"/login") {
 		codes, err := s.effectiveMenuPermissions(r, a.ID)
 		if err != nil {
 			internalError(w, err)
@@ -49,11 +54,16 @@ func (s *Server) portalAccess(w http.ResponseWriter, r *http.Request, admin bool
 	return v, ok
 }
 func (s *Server) registerOriginalPortal(mux *http.ServeMux) {
-	legacysystem.RegisterWithCipher(mux, s.DB, s.portalAccess, legacysystem.CipherOptions{
+	cipherOpts := httpx.CipherOptions{
 		ConfigKey: s.options.Delivery.CredentialKey,
 		SM4Key:    s.options.SM4WorkKey,
 		UseSM4:    s.options.EncryptUseSM4,
-	})
+	}
+	iam.RegisterMenus(mux, s.DB, s.portalAccess)
+	configcenter.RegisterSystemConfig(mux, s.DB, s.portalAccess, cipherOpts.ConfigKey)
+	auditpkg.RegisterOperationLogs(mux, s.DB, s.portalAccess, cipherOpts.ConfigKey)
+	ops.RegisterLegacyOps(mux, s.DB, s.portalAccess, cipherOpts)
+	node.RegisterSalt(mux, s.DB, s.portalAccess, cipherOpts.ConfigKey)
 	s.registerAccountDirectory(mux)
 	s.registerInstallHistory(mux)
 	s.registerAccessPolicies(mux, false)
@@ -69,7 +79,7 @@ func (s *Server) portalLogin(w http.ResponseWriter, r *http.Request) {
 	s.writePortalLogin(w, r, user)
 }
 
-func (s *Server) writePortalLogin(w http.ResponseWriter, r *http.Request, user legacysystem.Viewer) {
+func (s *Server) writePortalLogin(w http.ResponseWriter, r *http.Request, user httpx.PortalViewer) {
 	if r.Method == "DELETE" {
 		if err := s.endSession(w, r); err != nil {
 			internalError(w, err)

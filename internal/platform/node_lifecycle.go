@@ -9,7 +9,7 @@ import (
 	"io"
 	"net/http"
 
-	"hiops/internal/nodelifecycle"
+	"hiops/internal/agentproto"
 )
 
 // The queue lives in the same schema as the node identity. A queued request
@@ -45,7 +45,7 @@ func (s *Server) queueNodeAction(r *http.Request, action, hostname, address, nod
 }
 
 func (s *Server) queueCorrelatedNodeAction(r *http.Request, action, hostname, address, nodeID, correlationID string) (string, bool, error) {
-	if !nodelifecycle.ValidAction(action) || nodeID == "" && hostname == "" && address == "" {
+	if !agentproto.ValidLifecycleAction(action) || nodeID == "" && hostname == "" && address == "" {
 		return "", false, nil
 	}
 	root := s.platformServer()
@@ -201,7 +201,7 @@ func (s *Server) claimNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 		respondReleaseError(w, err)
 		return
 	}
-	var request nodelifecycle.Work
+	var request agentproto.LifecycleWork
 	err = tx.QueryRowContext(ctx, `UPDATE relay_node_lifecycle d
  SET status='leased',lease_hash=$3,lease_until=clock_timestamp()+interval '45 seconds'
  FROM nodes n,memberships m,users u
@@ -224,7 +224,7 @@ func (s *Server) claimNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := struct {
-		Work *nodelifecycle.Work `json:"work"`
+		Work *agentproto.LifecycleWork `json:"work"`
 	}{}
 	if request.ID != "" {
 		request.Lease = lease
@@ -237,7 +237,7 @@ func (s *Server) claimNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 func (s *Server) reportNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
 	decoder.DisallowUnknownFields()
-	var report nodelifecycle.Result
+	var report agentproto.LifecycleResult
 	if decoder.Decode(&report) != nil || decoder.Decode(new(any)) != io.EOF ||
 		len(report.Lease) != 64 || len(report.State) > 32 || report.Success && report.Uncertain {
 		fail(w, http.StatusBadRequest, "本地服务回执无效")
@@ -292,7 +292,7 @@ func (s *Server) reportNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 		end = "unknown"
 	}
 	if report.Success {
-		if !nodelifecycle.ValidState(action, report.State) {
+		if !agentproto.ValidLifecycleState(action, report.State) {
 			fail(w, http.StatusBadRequest, "本地服务回执状态无效")
 			return
 		}
@@ -321,7 +321,7 @@ func (s *Server) submitNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF ||
-		!validReleaseText(input.NodeID, 128) || !nodelifecycle.ValidAction(input.Action) {
+		!validReleaseText(input.NodeID, 128) || !agentproto.ValidLifecycleAction(input.Action) {
 		fail(w, http.StatusBadRequest, "本地服务动作无效")
 		return
 	}
@@ -371,9 +371,9 @@ func (s *Server) readNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) registerNodeLifecycle(mux *http.ServeMux) {
-	handleAgentRoute(mux, "POST", nodelifecycle.ClaimPath, s.claimNodeLifecycle)
+	handleAgentRoute(mux, "POST", agentproto.LifecycleClaimPath, s.claimNodeLifecycle)
 	s.registerInstalledServices(mux)
-	handleAgentRoute(mux, "POST", nodelifecycle.ResultPath+"{id}", s.reportNodeLifecycle)
+	handleAgentRoute(mux, "POST", agentproto.LifecycleResultPath+"{id}", s.reportNodeLifecycle)
 	registerEnvironmentAlias(mux, "POST", "/node-lifecycle", s.submitNodeLifecycle)
 	registerEnvironmentAlias(mux, "GET", "/node-lifecycle/{id}", s.readNodeLifecycle)
 	registerEnvironmentAlias(mux, "GET", "/nodes/{node}/managed-files", s.readManagedNodeFiles)

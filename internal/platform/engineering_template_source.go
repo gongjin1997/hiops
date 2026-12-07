@@ -15,15 +15,15 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/legacymodel"
-	"hiops/internal/legacyobject"
+	"hiops/internal/deploy"
+	"hiops/internal/delivery/wire"
+	"hiops/internal/objectstore"
 )
 
 type engineeringTemplateSource struct {
 	dir, bucket string
-	objects     legacyobject.ObjectStore
-	apps        legacyappmodel.DeliveryKitting
+	objects     objectstore.ObjectStore
+	apps        deploy.DeliveryKitting
 }
 
 func (s *Server) engineeringTemplateSource() engineeringTemplateSource {
@@ -38,8 +38,8 @@ func (s *Server) engineeringTemplateSource() engineeringTemplateSource {
 	if bucket == "" {
 		bucket = options.VersionSourceBucket
 	}
-	sources := legacyappmodel.StorageSources{Objects: options.Storage, CredentialKey: options.CredentialKey, KittingSFSRoot: dir, KittingBucket: bucket}
-	return engineeringTemplateSource{dir: dir, bucket: bucket, objects: options.Storage, apps: legacyappmodel.DeliveryKitting{DB: s.DB, Sources: sources}}
+	sources := deploy.StorageSources{Objects: options.Storage, CredentialKey: options.CredentialKey, KittingSFSRoot: dir, KittingBucket: bucket}
+	return engineeringTemplateSource{dir: dir, bucket: bucket, objects: options.Storage, apps: deploy.DeliveryKitting{DB: s.DB, Sources: sources}}
 }
 
 func (src engineeringTemplateSource) mode() string {
@@ -202,7 +202,7 @@ func (src engineeringTemplateSource) selectIaC(ctx context.Context, version stri
 		if e != nil {
 			continue
 		}
-		id, e := legacymodel.NewID()
+		id, e := wire.NewID()
 		if e != nil {
 			return nil, e
 		}

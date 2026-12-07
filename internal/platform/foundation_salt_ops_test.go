@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyobject"
+	"hiops/internal/delivery"
+	"hiops/internal/objectstore"
 )
 
 func isolateSaltTestCA(t *testing.T, name string) bool {
@@ -214,7 +214,7 @@ func newMockSaltServer(t *testing.T) *mockSaltServer {
 
 func seedSaltHostFixture(t *testing.T, s *Server, key, endpoint, app, asset, host, ip, minion string) string {
 	t.Helper()
-	secret, err := legacyobject.SealCredential(key, "master/main/701", "salt-pass")
+	secret, err := objectstore.SealCredential(key, "master/main/701", "salt-pass")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestFoundationSaltScriptAndPushEndToEndPostgres(t *testing.T) {
 	mock := newMockSaltServer(t)
 	s, h := projectionServer(t, Options{
 		LegacyAppID: app,
-		Delivery:    legacydelivery.Options{CredentialKey: credKey},
+		Delivery:    delivery.Options{CredentialKey: credKey},
 	})
 	admin := loginProjectionUser(t, h, "admin")
 	seedSaltHostFixture(t, s, credKey, mock.server.URL, app, "salt-asset-1", "salt-host-1", "192.0.2.81", "salt-minion-1")
@@ -368,7 +368,7 @@ func TestOriginalSaltOpsAndHistoricalJIDPostgres(t *testing.T) {
 	mock := newMockSaltServer(t)
 	s, h := projectionServer(t, Options{
 		LegacyAppID: app,
-		Delivery:    legacydelivery.Options{CredentialKey: credKey},
+		Delivery:    delivery.Options{CredentialKey: credKey},
 	})
 	admin := loginProjectionUser(t, h, "admin")
 	grant := seedSaltHostFixture(t, s, credKey, mock.server.URL, app, "salt-api-asset", "salt-api-host", "192.0.2.82", "salt-api-minion")

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"hiops/internal/legacysystem"
+	"hiops/internal/node"
 )
 
 type saltFileWork struct {
@@ -15,7 +15,7 @@ type saltFileWork struct {
 	asset, name, address, minion, grant, rule, digest string
 	master, revision                                  int64
 	previous, claim                                   string
-	upstream                                          legacysystem.SaltFileJob
+	upstream                                          node.SaltFileJob
 	expired                                           bool
 	makeDirs                                          bool
 	foundation                                        bool
@@ -78,7 +78,7 @@ func (s *Server) saltFileAuthority(ctx context.Context, tx *sql.Tx, w saltFileWo
 			return e
 		}
 		if w.previous == "ready" {
-			if e = legacysystem.LockSaltAsset(ctx, tx, w.app, w.asset); e != nil {
+			if e = node.LockSaltAsset(ctx, tx, w.app, w.asset); e != nil {
 				return e
 			}
 			var busy bool
@@ -135,7 +135,7 @@ func (s *Server) currentSaltFileAuthority(ctx context.Context, w saltFileWork) (
 
 type saltFileOutcome struct {
 	state, reason string
-	upstream      legacysystem.SaltFileJob
+	upstream      node.SaltFileJob
 }
 
 func (s *Server) runSaltFileWork(ctx context.Context, w saltFileWork) saltFileOutcome {
@@ -178,27 +178,27 @@ func (s *Server) runSaltFileWork(ctx context.Context, w saltFileWork) saltFileOu
 			return saltFileOutcome{state: "accepted", upstream: job}
 		case errors.Is(e, errSaltBackupActive):
 			return saltFileOutcome{state: "ready", reason: "等待已登记文件的版本备份"}
-		case errors.Is(e, legacysystem.ErrSaltFileSourceMismatch):
+		case errors.Is(e, node.ErrSaltFileSourceMismatch):
 			return saltFileOutcome{state: "failed", reason: "主控所报源文件摘要与登记不符"}
-		case errors.Is(e, legacysystem.ErrSaltFileNotSent), errors.Is(e, legacysystem.ErrSaltFileRejected), errors.Is(e, legacysystem.ErrSaltFileInvalid):
+		case errors.Is(e, node.ErrSaltFileNotSent), errors.Is(e, node.ErrSaltFileRejected), errors.Is(e, node.ErrSaltFileInvalid):
 			return saltFileOutcome{state: "failed", reason: "主控未受理已登记的文件分发"}
 		default:
 			return saltFileOutcome{state: "unknown", reason: "未取得可靠的主控受理回执"}
 		}
 	}
 	result, e := s.registeredSalt().LookupRegisteredFile(ctx, target.SaltTarget, w.upstream, w.destination, w.digest)
-	if errors.Is(e, legacysystem.ErrSaltFileInvalid) {
+	if errors.Is(e, node.ErrSaltFileInvalid) {
 		return saltFileOutcome{state: "unknown", reason: "已保存的回查凭据不再适用于此作业"}
 	}
-	if e != nil || result == legacysystem.SaltFilePending {
+	if e != nil || result == node.SaltFilePending {
 		return saltFileOutcome{state: "accepted", upstream: w.upstream}
 	}
 	switch result {
-	case legacysystem.SaltFileSucceeded:
+	case node.SaltFileSucceeded:
 		return saltFileOutcome{state: "succeeded"}
-	case legacysystem.SaltFileFailed:
+	case node.SaltFileFailed:
 		return saltFileOutcome{state: "failed", reason: "主控报告目标文件分发失败"}
-	case legacysystem.SaltFileDigestMismatch:
+	case node.SaltFileDigestMismatch:
 		return saltFileOutcome{state: "failed", reason: "目标文件或摘要与登记不符"}
 	default:
 		return saltFileOutcome{state: "unknown", reason: "目标文件未得到可核对的回执"}

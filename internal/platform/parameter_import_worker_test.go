@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyobject"
+	"hiops/internal/delivery"
+	"hiops/internal/objectstore"
 )
 
 func TestParameterImportUsesTheAcceptedEnvironment(t *testing.T) {
@@ -28,12 +28,12 @@ func TestParameterImportUsesTheAcceptedEnvironment(t *testing.T) {
 			t.Fatal(err)
 		}
 		body := fmt.Sprintf(`[{"mapping":"same-stack","name":"same-key","appid":%q,"value":%q}]`, target.legacyAppID(), target.legacyProject())
-		delivery := target.options.Delivery
-		if err := delivery.Storage.PutStream(t.Context(), delivery.VersionSourceBucket, "v1/service_config/same.json", strings.NewReader(body), int64(len(body))); err != nil {
+		deliveryOpts := target.options.Delivery
+		if err := deliveryOpts.Storage.PutStream(t.Context(), deliveryOpts.VersionSourceBucket, "v1/service_config/same.json", strings.NewReader(body), int64(len(body))); err != nil {
 			t.Fatal(err)
 		}
 		var accepted portalInput
-		path := legacydelivery.ServiceParameterImportPath + "?projectId=same-project&viewEnvironment=" + url.QueryEscape(target.legacyProject())
+		path := delivery.ServiceParameterImportPath + "?projectId=same-project&viewEnvironment=" + url.QueryEscape(target.legacyProject())
 		identityRequest(t, handler, "POST", path, []portalInput{{"filePath": "same.json"}}, admin, 200, &accepted)
 		if accepted["data"] != "成功导入1个文件" {
 			t.Fatal("import was not accepted in its requested environment")
@@ -72,8 +72,8 @@ func TestParameterImportRechecksApplicationGrantAndRoute(t *testing.T) {
 		io.WriteString(w, `[{"mapping":"fixture","name":"allowed","value":"fixture","appid":"bound-app"}]`)
 	}))
 	defer store.Close()
-	s, handler := projectionServer(t, Options{LegacyAppID: "bound-app", Delivery: legacydelivery.Options{
-		VersionSourceBucket: "versions", Storage: legacyobject.ObjectStore{Endpoint: store.URL, AccessKey: "fixture", SecretKey: "fixture"},
+	s, handler := projectionServer(t, Options{LegacyAppID: "bound-app", Delivery: delivery.Options{
+		VersionSourceBucket: "versions", Storage: objectstore.ObjectStore{Endpoint: store.URL, AccessKey: "fixture", SecretKey: "fixture"},
 	}})
 	admin := loginProjectionUser(t, handler, "admin")
 	operator := grantProjectionUser(t, handler, admin, "main", "import-operator", "operator")
@@ -83,7 +83,7 @@ func TestParameterImportRechecksApplicationGrantAndRoute(t *testing.T) {
  INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('permissions','{}')`); err != nil {
 		t.Fatal(err)
 	}
-	path := legacydelivery.ServiceParameterImportPath + "?projectId=permissions"
+	path := delivery.ServiceParameterImportPath + "?projectId=permissions"
 	file := []portalInput{{"filePath": "params.json"}}
 	var accepted portalInput
 	identityRequest(t, handler, "POST", path, file, user, 200, &accepted)

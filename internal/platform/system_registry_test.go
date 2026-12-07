@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/legacydelivery"
+	"hiops/internal/delivery"
 )
 
 func TestEnvironmentRegistrySettingsPostgres(t *testing.T) {
 	db := environmentTestDB(t)
 	const key = "1616161616161616161616161616161616161616161616161616161616161616"
-	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: legacydelivery.Options{CredentialKey: key, KittingRegistryURL: "https://installation.invalid", KittingRegistryNamespace: "legacy", KittingRegistryAuth: "{}"}})
+	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: delivery.Options{CredentialKey: key, KittingRegistryURL: "https://installation.invalid", KittingRegistryNamespace: "legacy", KittingRegistryAuth: "{}"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,9 +64,9 @@ func TestEnvironmentRegistrySettingsPostgres(t *testing.T) {
 		t.Fatal(view)
 	}
 	identityRequest(t, h, "GET", path(a), nil, nil, 401, nil)
-	runtime := func(env string, credentialKey string) legacydelivery.EnvironmentRegistry {
+	runtime := func(env string, credentialKey string) delivery.EnvironmentRegistry {
 		t.Helper()
-		child := &Server{legacyRoot: s, options: Options{LegacyProject: env, Delivery: legacydelivery.Options{CredentialKey: credentialKey}}}
+		child := &Server{legacyRoot: s, options: Options{LegacyProject: env, Delivery: delivery.Options{CredentialKey: credentialKey}}}
 		tx, err := db.BeginTx(t.Context(), nil)
 		if err != nil {
 			t.Fatal(err)
@@ -125,7 +125,7 @@ func TestEnvironmentRegistrySettingsPostgres(t *testing.T) {
 }
 
 func TestInstalledRegistryOmitsInvalidCredentialBearingURL(t *testing.T) {
-	server := &Server{options: Options{Delivery: legacydelivery.Options{
+	server := &Server{options: Options{Delivery: delivery.Options{
 		KittingRegistryURL:       "https://accidental-user:fixture-secret@invalid.example",
 		KittingRegistryNamespace: "legacy",
 	}}}

@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyobject"
+	"hiops/internal/delivery"
+	"hiops/internal/objectstore"
 )
 
 func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
@@ -211,14 +211,14 @@ func (r *pausedDeliveryReader) Read(p []byte) (int, error) {
 
 func TestEnvironmentDeliveryFilesDoNotUseNativeForOBS(t *testing.T) {
 	db := environmentTestDB(t)
-	config := Options{AdminPassword: testEnvironmentPassword, Delivery: legacydelivery.Options{
-		Storage: legacyobject.ObjectStore{Endpoint: "https://example.invalid/fixture", DefaultBucket: "external"},
+	config := Options{AdminPassword: testEnvironmentPassword, Delivery: delivery.Options{
+		Storage: objectstore.ObjectStore{Endpoint: "https://example.invalid/fixture", DefaultBucket: "external"},
 	}}
 	s, err := New(t.Context(), db, config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := legacyobject.Native(db, s.legacyAppID()).Put(t.Context(), "", "local.txt", "", []byte("local data")); err != nil {
+	if err := objectstore.Native(db, s.legacyAppID()).Put(t.Context(), "", "local.txt", "", []byte("local data")); err != nil {
 		t.Fatal(err)
 	}
 	router := s.Handler(nil)

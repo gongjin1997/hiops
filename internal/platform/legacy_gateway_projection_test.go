@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
-	"hiops/internal/legacyconfigcenter"
+	"hiops/internal/configcenter"
 )
 
 func closeProjectionScopes(s *Server) {
@@ -200,7 +200,7 @@ func TestNativeCMDBQueuePreservesEnvironmentAndMemberRights(t *testing.T) {
 		r.Header.Set("userid", "initial-admin")
 		h.ServeHTTP(w, r)
 	})
-	const metadata = legacyconfigcenter.MetadataPrefix
+	const metadata = configcenter.MetadataPrefix
 	type legacyResult struct {
 		Code    string
 		Data    string

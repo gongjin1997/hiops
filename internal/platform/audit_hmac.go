@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/legacyobject"
+	"hiops/internal/objectstore"
 )
 
 // AuditSigner reproduces legacy ops-common HMAC.setHmacKey (HmacSHA256) and
@@ -45,7 +45,7 @@ func (s *AuditSigner) Algorithm() string {
 
 func (s *AuditSigner) newHash() func() hash.Hash {
 	if s.algorithm == "HmacSM3" {
-		return legacyobject.NewSM3
+		return objectstore.NewSM3
 	}
 	return sha256.New
 }

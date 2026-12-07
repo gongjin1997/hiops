@@ -22,13 +22,13 @@ import (
 
 	"hiops/internal/conf"
 	"hiops/internal/platform"
-	"hiops/internal/upgradeartifact"
+	"hiops/internal/upgrade"
 )
 
 type supervisor struct {
 	state  string
 	ready  string
-	source upgradeartifact.Source
+	source upgrade.Source
 	db     *sql.DB
 	server *exec.Cmd
 	done   chan struct{}
@@ -47,7 +47,7 @@ func run() error {
 	}
 	state, address := cfg.Upgrade.StateDir, cfg.Server.Listen
 	connection := sec.DatabaseURL
-	source := upgradeartifact.Source{Directory: cfg.Upgrade.Dir, TrustedDigest: cfg.Upgrade.Digest}
+	source := upgrade.Source{Directory: cfg.Upgrade.Dir, TrustedDigest: cfg.Upgrade.Digest}
 	host, port, err := net.SplitHostPort(address)
 	ip := net.ParseIP(host)
 	if err != nil || ip == nil || !ip.IsLoopback() || port == "" || port == "0" {
@@ -180,7 +180,7 @@ func (s *supervisor) schema(ctx context.Context) (int, error) {
 	return version, err
 }
 
-func (s *supervisor) install(ctx context.Context, expected upgradeartifact.Release) error {
+func (s *supervisor) install(ctx context.Context, expected upgrade.Release) error {
 	found, err := s.source.Candidate()
 	if err != nil || found != expected {
 		return errors.New("人工确认的发行与本地可信包不匹配")

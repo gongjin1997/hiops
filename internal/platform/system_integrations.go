@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strings"
 
-	"hiops/internal/legacyobject"
+	"hiops/internal/objectstore"
 )
 
 func (s *Server) registerSystemIntegrations(m *http.ServeMux) {
@@ -47,8 +47,8 @@ func (s *Server) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Req
 	repos := s.listSanitizedOBSRepos(ctx)
 	envRegistries := s.listSanitizedEnvRegistries(ctx)
 
-	allowlist := legacyobject.OutboundAllowlistFromEnv()
-	strictSSRF := legacyobject.OutboundStrictFromEnv()
+	allowlist := objectstore.OutboundAllowlistFromEnv()
+	strictSSRF := objectstore.OutboundStrictFromEnv()
 
 	defaultSig := strings.TrimSpace(s.options.Delivery.Storage.SignatureVersion)
 	if defaultSig == "" {

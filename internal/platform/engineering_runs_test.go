@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
-	"hiops/internal/nodeagent"
+	"hiops/internal/agent"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,7 +18,7 @@ import (
 
 	"hiops/internal/gaiaprovider"
 	"hiops/internal/iacprovider"
-	"hiops/internal/legacyappmodel"
+	"hiops/internal/deploy"
 )
 
 func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
@@ -75,7 +75,7 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	user := grantProjectionUser(t, h, admin, "main", "delivery-reader", "viewer")
 	viewer := loginProjectionUser(t, h, user.Username)
 	var created portalInput
-	identityRequest(t, h, "POST", legacyappmodel.Prefix+"/save", portalInput{"amName": "基础控制", "amVersion": "1", "amType": "app", "share": "N", "steps": []any{portalInput{"stepType": "startStep", "stepName": "继续部署"}}}, admin, 200, &created)
+	identityRequest(t, h, "POST", deploy.Prefix+"/save", portalInput{"amName": "基础控制", "amVersion": "1", "amType": "app", "share": "N", "steps": []any{portalInput{"stepType": "startStep", "stepName": "继续部署"}}}, admin, 200, &created)
 	model, ok := created["data"].(string)
 	if !ok || model == "" {
 		t.Fatal(created)
@@ -295,7 +295,7 @@ func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 	agentCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() {
-		done <- nodeagent.Run(agentCtx, nodeagent.Options{Root: root, ServerURL: api.URL, NodeID: "engineering-node", Token: nodeToken, PollInterval: 30 * time.Millisecond})
+		done <- agent.Run(agentCtx, agent.Options{Root: root, ServerURL: api.URL, NodeID: "engineering-node", Token: nodeToken, PollInterval: 30 * time.Millisecond})
 	}()
 	defer func() {
 		stop()

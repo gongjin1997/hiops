@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/nodeagent"
+	"hiops/internal/agent"
 )
 
 func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
@@ -73,11 +73,11 @@ func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
 	}
 	agents, stopAgents := context.WithCancel(ctx)
 	done := make(chan error, 2)
-	for _, options := range []nodeagent.Options{
+	for _, options := range []agent.Options{
 		{ServerURL: api.URL, NodeID: "peer-source", Token: sourceToken, Root: rootSource, PeerChecksFile: policyFile, PollInterval: 30 * time.Millisecond},
 		{ServerURL: api.URL, NodeID: "peer-target", Token: targetToken, Root: rootTarget, PollInterval: 30 * time.Millisecond},
 	} {
-		go func() { done <- nodeagent.Run(agents, options) }()
+		go func() { done <- agent.Run(agents, options) }()
 	}
 	defer func() {
 		stopAgents()

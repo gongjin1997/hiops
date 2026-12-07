@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/nodelifecycle"
+	"hiops/internal/agentproto"
 )
 
 func TestNodeLifecycleLeasesPostgres(t *testing.T) {
@@ -83,16 +83,16 @@ INSERT INTO memberships(project_id,user_id,role) VALUES('managed','actor','admin
 	if err != nil || !matched || byID == "" {
 		t.Fatalf("stable id should select the registered node: %q %t (%v)", byID, matched, err)
 	}
-	responseByID := call("node-b", nodelifecycle.ClaimPath, "", http.StatusOK)
-	var itemByID struct{ Work *nodelifecycle.Work }
+	responseByID := call("node-b", agentproto.LifecycleClaimPath, "", http.StatusOK)
+	var itemByID struct{ Work *agentproto.LifecycleWork }
 	if err := json.Unmarshal(responseByID.Body.Bytes(), &itemByID); err != nil || itemByID.Work == nil || itemByID.Work.ID != byID || itemByID.Work.Action != "reload" {
 		t.Fatalf("stable ID reload: %s (%v)", responseByID.Body, err)
 	}
-	receiptByID, err := json.Marshal(nodelifecycle.Result{Lease: itemByID.Work.Lease, State: "active", Success: true})
+	receiptByID, err := json.Marshal(agentproto.LifecycleResult{Lease: itemByID.Work.Lease, State: "active", Success: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	call("node-b", nodelifecycle.ResultPath+byID, string(receiptByID), http.StatusOK)
+	call("node-b", agentproto.LifecycleResultPath+byID, string(receiptByID), http.StatusOK)
 
 	checkReleaseGuard := func(want bool) {
 		t.Helper()
@@ -114,20 +114,20 @@ INSERT INTO memberships(project_id,user_id,role) VALUES('managed','actor','admin
 	if err != nil || !matched || unknownID == "" {
 		t.Fatalf("queue operation for uncertainty: %q %t (%v)", unknownID, matched, err)
 	}
-	claimedUnknown := call("node-b", nodelifecycle.ClaimPath, "", http.StatusOK)
+	claimedUnknown := call("node-b", agentproto.LifecycleClaimPath, "", http.StatusOK)
 	if err := json.Unmarshal(claimedUnknown.Body.Bytes(), &itemByID); err != nil || itemByID.Work == nil || itemByID.Work.ID != unknownID {
 		t.Fatalf("claim operation for uncertainty: %s (%v)", claimedUnknown.Body, err)
 	}
-	invalidReceipt, err := json.Marshal(nodelifecycle.Result{Lease: itemByID.Work.Lease, Success: true, Uncertain: true, State: "active"})
+	invalidReceipt, err := json.Marshal(agentproto.LifecycleResult{Lease: itemByID.Work.Lease, Success: true, Uncertain: true, State: "active"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	call("node-b", nodelifecycle.ResultPath+unknownID, string(invalidReceipt), http.StatusBadRequest)
-	unknownReceipt, err := json.Marshal(nodelifecycle.Result{Lease: itemByID.Work.Lease, Uncertain: true})
+	call("node-b", agentproto.LifecycleResultPath+unknownID, string(invalidReceipt), http.StatusBadRequest)
+	unknownReceipt, err := json.Marshal(agentproto.LifecycleResult{Lease: itemByID.Work.Lease, Uncertain: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	call("node-b", nodelifecycle.ResultPath+unknownID, string(unknownReceipt), http.StatusOK)
+	call("node-b", agentproto.LifecycleResultPath+unknownID, string(unknownReceipt), http.StatusOK)
 	var unknownStatus string
 	if err := db.QueryRow("SELECT status FROM relay_node_lifecycle WHERE id=$1 AND observed_state IS NULL AND finished_at IS NOT NULL", unknownID).Scan(&unknownStatus); err != nil || unknownStatus != "unknown" {
 		t.Fatalf("reported uncertainty was not recorded: %q (%v)", unknownStatus, err)
@@ -144,22 +144,22 @@ INSERT INTO memberships(project_id,user_id,role) VALUES('managed','actor','admin
 	if _, _, err := queue("stop"); err == nil {
 		t.Fatal("conflicting action accepted")
 	}
-	if out := call("node-outside", nodelifecycle.ClaimPath, "", 200); !strings.Contains(out.Body.String(), `"work":null`) {
+	if out := call("node-outside", agentproto.LifecycleClaimPath, "", 200); !strings.Contains(out.Body.String(), `"work":null`) {
 		t.Fatalf("outside node claimed another environment's action: %s", out.Body)
 	}
-	out := call("node-a", nodelifecycle.ClaimPath, "", 200)
-	var task struct{ Work *nodelifecycle.Work }
+	out := call("node-a", agentproto.LifecycleClaimPath, "", 200)
+	var task struct{ Work *agentproto.LifecycleWork }
 	if err := json.Unmarshal(out.Body.Bytes(), &task); err != nil || task.Work == nil || task.Work.ID != id ||
 		task.Work.Application != "fixture-application" || task.Work.Action != "start" || task.Work.Environment != "staging" {
 		t.Fatalf("queued lifecycle work: %s (%v)", out.Body, err)
 	}
 	finish := func(node, state string, want int) {
 		t.Helper()
-		data, err := json.Marshal(nodelifecycle.Result{Lease: task.Work.Lease, State: state, Success: true})
+		data, err := json.Marshal(agentproto.LifecycleResult{Lease: task.Work.Lease, State: state, Success: true})
 		if err != nil {
 			t.Fatal(err)
 		}
-		call(node, nodelifecycle.ResultPath+id, string(data), want)
+		call(node, agentproto.LifecycleResultPath+id, string(data), want)
 	}
 	checkReleaseGuard(true)
 	if release := call("node-a", "/liveops/api/v1/agent/claim", "", http.StatusOK); !strings.Contains(release.Body.String(), `"work":null`) {
@@ -178,22 +178,22 @@ INSERT INTO memberships(project_id,user_id,role) VALUES('managed','actor','admin
 	if err != nil || !matched || pending == id {
 		t.Fatalf("later operation %q %t (%v)", pending, matched, err)
 	}
-	stopping := call("node-a", nodelifecycle.ClaimPath, "", http.StatusOK)
+	stopping := call("node-a", agentproto.LifecycleClaimPath, "", http.StatusOK)
 	if err := json.Unmarshal(stopping.Body.Bytes(), &task); err != nil || task.Work == nil || task.Work.ID != pending {
 		t.Fatalf("stop lease: %s (%v)", stopping.Body, err)
 	}
-	stopReceipt, err := json.Marshal(nodelifecycle.Result{Lease: task.Work.Lease, State: "inactive", Success: true})
+	stopReceipt, err := json.Marshal(agentproto.LifecycleResult{Lease: task.Work.Lease, State: "inactive", Success: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec("UPDATE nodes SET address='192.0.2.24' WHERE id='node-a'"); err != nil {
 		t.Fatal(err)
 	}
-	call("node-a", nodelifecycle.ResultPath+pending, string(stopReceipt), http.StatusConflict)
+	call("node-a", agentproto.LifecycleResultPath+pending, string(stopReceipt), http.StatusConflict)
 	if _, err := db.Exec("UPDATE relay_node_lifecycle SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", pending); err != nil {
 		t.Fatal(err)
 	}
-	call("node-a", nodelifecycle.ClaimPath, "", http.StatusOK)
+	call("node-a", agentproto.LifecycleClaimPath, "", http.StatusOK)
 	if err := db.QueryRow("SELECT status FROM relay_node_lifecycle WHERE id=$1", pending).Scan(&status); err != nil || status != "unknown" {
 		t.Fatalf("expired stale operation: %q (%v)", status, err)
 	}
@@ -205,7 +205,7 @@ INSERT INTO memberships(project_id,user_id,role) VALUES('managed','actor','admin
 	if _, err := db.Exec("UPDATE memberships SET role='viewer' WHERE user_id='actor' AND project_id='managed'"); err != nil {
 		t.Fatal(err)
 	}
-	if out := call("node-a", nodelifecycle.ClaimPath, "", 200); !strings.Contains(out.Body.String(), `"work":null`) {
+	if out := call("node-a", agentproto.LifecycleClaimPath, "", 200); !strings.Contains(out.Body.String(), `"work":null`) {
 		t.Fatalf("revoked actor's operation was claimed: %s", out.Body)
 	}
 }

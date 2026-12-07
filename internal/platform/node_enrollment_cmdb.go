@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
-	"hiops/internal/legacycmdb"
+	"hiops/internal/cmdb"
 )
 
 func (s *Server) withEnrollmentAsset(ctx context.Context, tx *sql.Tx, binding *enrollmentBinding, name, address string, observe bool) error {
@@ -17,8 +17,8 @@ func (s *Server) withEnrollmentAsset(ctx context.Context, tx *sql.Tx, binding *e
 		return &releaseError{409, "首次接入审批的环境应用已变更"}
 	}
 	check := func() error {
-		id, err := legacycmdb.BindHostEnrollmentAsset(ctx, tx, binding.app, name, address)
-		if errors.Is(err, legacycmdb.ErrHostEnrollmentAsset) || err == nil && binding.asset != "" && binding.asset != id {
+		id, err := cmdb.BindHostEnrollmentAsset(ctx, tx, binding.app, name, address)
+		if errors.Is(err, cmdb.ErrHostEnrollmentAsset) || err == nil && binding.asset != "" && binding.asset != id {
 			return &releaseError{409, "当前应用的主机资产不存在、身份不唯一或已经变更"}
 		}
 		if err != nil {
@@ -26,7 +26,7 @@ func (s *Server) withEnrollmentAsset(ctx context.Context, tx *sql.Tx, binding *e
 		}
 		binding.asset = id
 		if observe {
-			return legacycmdb.MarkHostEnrollmentObserved(ctx, tx, binding.app, id, binding.actor)
+			return cmdb.MarkHostEnrollmentObserved(ctx, tx, binding.app, id, binding.actor)
 		}
 		return nil
 	}

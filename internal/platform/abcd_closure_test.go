@@ -13,9 +13,9 @@ import (
 	"testing"
 
 	"github.com/xuri/excelize/v2"
-	"hiops/internal/legacyconfigcenter"
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyobject"
+	"hiops/internal/configcenter"
+	"hiops/internal/delivery"
+	"hiops/internal/objectstore"
 )
 
 func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPostgres(t *testing.T) {
@@ -160,7 +160,7 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 	iacHookCalled := false
 	s, h := projectionServer(t, Options{
 		LegacyAppID: app,
-		Delivery: legacydelivery.Options{
+		Delivery: delivery.Options{
 			QueryIACPrevSpecs: func(_ context.Context, mappings []string, _ string) (map[string]any, error) {
 				iacHookCalled = true
 				return map[string]any{
@@ -302,8 +302,8 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 	const workKey = "0123456789abcdef"
 	s, h := projectionServer(t, Options{
 		LegacyAppID:  app,
-		ConfigCenter: legacyconfigcenter.Options{WorkKey: workKey},
-		Delivery: legacydelivery.Options{
+		ConfigCenter: configcenter.Options{WorkKey: workKey},
+		Delivery: delivery.Options{
 			CredentialKey: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 		},
 	})
@@ -355,7 +355,7 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 	if err := s.DB.QueryRow(`SELECT params FROM sys_operationlog_t WHERE operation='abcd-secret-test' ORDER BY id DESC LIMIT 1`).Scan(&rawStoredParams); err != nil {
 		t.Fatalf("query raw sys_operationlog_t failed: %v", err)
 	}
-	if !strings.HasPrefix(rawStoredParams, legacyobject.AESValuePrefix) {
+	if !strings.HasPrefix(rawStoredParams, objectstore.AESValuePrefix) {
 		t.Fatalf("expected AESGCM encrypted params at rest, got: %q", rawStoredParams)
 	}
 	if strings.Contains(rawStoredParams, "super-secret-value") || strings.Contains(rawStoredParams, "tok-999") {
@@ -373,10 +373,10 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 	}
 
 	// 3. A-04 / C-class SSRF: Cloud metadata URL MUST be blocked by CheckOutboundURLPolicy & registry endpoint!
-	if err := legacyobject.CheckOutboundURLPolicy(context.Background(), "http://169.254.169.254/latest/meta-data"); err == nil {
+	if err := objectstore.CheckOutboundURLPolicy(context.Background(), "http://169.254.169.254/latest/meta-data"); err == nil {
 		t.Fatal("expected cloud metadata IP to be blocked by CheckOutboundURLPolicy")
 	}
-	if err := legacyobject.CheckOutboundURLPolicy(context.Background(), "file:///etc/passwd"); err == nil {
+	if err := objectstore.CheckOutboundURLPolicy(context.Background(), "file:///etc/passwd"); err == nil {
 		t.Fatal("expected file:// scheme to be blocked by CheckOutboundURLPolicy")
 	}
 	var regMetaErr portalInput

@@ -6,15 +6,14 @@ import (
 	"errors"
 	"net/http"
 
-	"hiops/internal/hostenroll"
-	"hiops/internal/nodeprovision"
+	"hiops/internal/agentproto"
 )
 
 const enrollmentRecordColumns = `id,node_id,node_name,node_address,node_environment,
  CASE WHEN status IN ('issued','claimed') AND expires_at<=clock_timestamp() THEN 'expired' ELSE status END,expires_at`
 
 type storedNodeEnrollment struct {
-	hostenroll.Record
+	agentproto.EnrollRecord
 	binding     enrollmentBinding
 	tokenHash   string
 	agentSHA256 string
@@ -22,8 +21,8 @@ type storedNodeEnrollment struct {
 	expired     bool
 }
 
-func scanEnrollmentRecord(row catalogScanner) (hostenroll.Record, error) {
-	var r hostenroll.Record
+func scanEnrollmentRecord(row catalogScanner) (agentproto.EnrollRecord, error) {
+	var r agentproto.EnrollRecord
 	err := row.Scan(&r.ID, &r.NodeID, &r.Name, &r.Address, &r.Environment, &r.Status, &r.ExpiresAt)
 	return r, err
 }
@@ -39,7 +38,7 @@ func (s *Server) listNodeEnrollments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
-	records := make([]hostenroll.Record, 0)
+	records := make([]agentproto.EnrollRecord, 0)
 	for rows.Next() {
 		record, err := scanEnrollmentRecord(rows)
 		if err != nil {
@@ -52,7 +51,7 @@ func (s *Server) listNodeEnrollments(w http.ResponseWriter, r *http.Request) {
 		respondReleaseError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, catalogItems[hostenroll.Record]{Items: records})
+	writeJSON(w, http.StatusOK, catalogItems[agentproto.EnrollRecord]{Items: records})
 }
 
 func (s *Server) getNodeEnrollment(w http.ResponseWriter, r *http.Request) {
@@ -84,18 +83,18 @@ func (s *Server) revokeNodeEnrollment(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, record)
 }
 
-func (s *Server) revokeEnrollment(r *http.Request, actor string) (hostenroll.Record, error) {
+func (s *Server) revokeEnrollment(r *http.Request, actor string) (agentproto.EnrollRecord, error) {
 	ctx, project, id := r.Context(), r.PathValue("project"), r.PathValue("id")
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return hostenroll.Record{}, err
+		return agentproto.EnrollRecord{}, err
 	}
 	defer tx.Rollback()
 	if _, _, err = lockLocalSession(r, tx, actor, false); err != nil {
-		return hostenroll.Record{}, err
+		return agentproto.EnrollRecord{}, err
 	}
 	if err = authorizeChange(ctx, tx, project, actor, "admin"); err != nil {
-		return hostenroll.Record{}, err
+		return agentproto.EnrollRecord{}, err
 	}
 	record, err := scanEnrollmentRecord(tx.QueryRowContext(ctx, `SELECT `+enrollmentRecordColumns+`
  FROM relay_node_enrollments WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id))
@@ -124,11 +123,11 @@ func (s *Server) revokeEnrollment(r *http.Request, actor string) (hostenroll.Rec
 }
 
 func (s *Server) claimNodeEnrollment(w http.ResponseWriter, r *http.Request) {
-	var in hostenroll.Claim
+	var in agentproto.EnrollClaim
 	if !decodeLimit(w, r, &in, 4<<10) {
 		return
 	}
-	if !nodeprovision.ValidDigest(in.CredentialHash) || in.CredentialHash == tokenDigest("") {
+	if !agentproto.ValidProvisionDigest(in.CredentialHash) || in.CredentialHash == tokenDigest("") {
 		fail(w, 422, "节点凭据摘要无效")
 		return
 	}
@@ -136,7 +135,7 @@ func (s *Server) claimNodeEnrollment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) observeNodeEnrollment(w http.ResponseWriter, r *http.Request) {
-	var in hostenroll.Observe
+	var in agentproto.EnrollObserve
 	if !decodeLimit(w, r, &in, 4<<10) {
 		return
 	}
@@ -144,7 +143,7 @@ func (s *Server) observeNodeEnrollment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) processNodeEnrollment(w http.ResponseWriter, r *http.Request, id, name, address, agentSHA, credential string, observe bool) {
-	if !validReleaseText(id, 128) || !enrollmentHostName.MatchString(name) || !nodeprovision.ValidDigest(agentSHA) {
+	if !validReleaseText(id, 128) || !enrollmentHostName.MatchString(name) || !agentproto.ValidProvisionDigest(agentSHA) {
 		fail(w, 422, "首次接入的编号、主机名或发行摘要无效")
 		return
 	}
@@ -160,7 +159,7 @@ func (s *Server) processNodeEnrollment(w http.ResponseWriter, r *http.Request, i
 	writeJSON(w, http.StatusOK, record)
 }
 
-func (s *Server) completeEnrollment(r *http.Request, id, name, address, agentSHA, credential string, observe bool) (hostenroll.Record, error) {
+func (s *Server) completeEnrollment(r *http.Request, id, name, address, agentSHA, credential string, observe bool) (agentproto.EnrollRecord, error) {
 	token, presentedNode := "", ""
 	if observe {
 		presentedNode, token = agentHeader(r)
@@ -169,7 +168,7 @@ func (s *Server) completeEnrollment(r *http.Request, id, name, address, agentSHA
 	}
 	denied := &releaseError{401, "首次接入凭据无效"}
 	if token == "" {
-		return hostenroll.Record{}, denied
+		return agentproto.EnrollRecord{}, denied
 	}
 	ctx := r.Context()
 	var project, actor, nodeID, expected string
@@ -177,31 +176,31 @@ func (s *Server) completeEnrollment(r *http.Request, id, name, address, agentSHA
  CASE WHEN $2 THEN coalesce(credential_hash,'') ELSE token_hash END
  FROM relay_node_enrollments WHERE id=$1`, id, observe).Scan(&project, &actor, &nodeID, &expected)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (!enrollmentHashEqual(expected, token) || observe && presentedNode != nodeID) {
-		return hostenroll.Record{}, denied
+		return agentproto.EnrollRecord{}, denied
 	}
 	if err != nil {
-		return hostenroll.Record{}, err
+		return agentproto.EnrollRecord{}, err
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return hostenroll.Record{}, err
+		return agentproto.EnrollRecord{}, err
 	}
 	defer tx.Rollback()
 	// User first, then environment, as with local administrative writes.
 	var accountVersion string
 	err = tx.QueryRowContext(ctx, `SELECT u.xmin::text FROM users u WHERE u.id=$1 AND `+activeLocalAccount+` FOR SHARE`, actor).Scan(&accountVersion)
 	if errors.Is(err, sql.ErrNoRows) {
-		return hostenroll.Record{}, &releaseError{403, "签发账号已停用"}
+		return agentproto.EnrollRecord{}, &releaseError{403, "签发账号已停用"}
 	}
 	if err != nil {
-		return hostenroll.Record{}, err
+		return agentproto.EnrollRecord{}, err
 	}
 	if err = lockReleaseProject(ctx, tx, project); err != nil {
-		return hostenroll.Record{}, err
+		return agentproto.EnrollRecord{}, err
 	}
 	record, err := loadLockedEnrollment(ctx, tx, project, id)
 	if err != nil {
-		return hostenroll.Record{}, err
+		return agentproto.EnrollRecord{}, err
 	}
 	if observe {
 		expected = record.credential
@@ -209,35 +208,35 @@ func (s *Server) completeEnrollment(r *http.Request, id, name, address, agentSHA
 		expected = record.tokenHash
 	}
 	if record.Status == "revoked" || record.Status == "expired" || record.expired && !(observe && record.Status == "online") {
-		return hostenroll.Record{}, &releaseError{410, "首次接入票据已撤销或到期"}
+		return agentproto.EnrollRecord{}, &releaseError{410, "首次接入票据已撤销或到期"}
 	}
 	if !enrollmentHashEqual(expected, token) || observe && presentedNode != record.NodeID {
-		return hostenroll.Record{}, denied
+		return agentproto.EnrollRecord{}, denied
 	}
 	if !enrollmentHashEqual(record.agentSHA256, agentSHA) || (!observe && credential == record.tokenHash) ||
 		record.Name != name || !sameEnrollmentIP(record.Address, address) {
-		return hostenroll.Record{}, &releaseError{409, "首次接入的主机身份或发行摘要与批准内容不符"}
+		return agentproto.EnrollRecord{}, &releaseError{409, "首次接入的主机身份或发行摘要与批准内容不符"}
 	}
 	if !observe && record.credential != "" && !enrollmentHashEqual(record.credential, credential) {
-		return hostenroll.Record{}, &releaseError{409, "此票据已由另一节点凭据认领"}
+		return agentproto.EnrollRecord{}, &releaseError{409, "此票据已由另一节点凭据认领"}
 	}
 	node, err := s.revalidateEnrollment(ctx, tx, record)
 	if err != nil {
-		return hostenroll.Record{}, err
+		return agentproto.EnrollRecord{}, err
 	}
 	if !observe || record.Status != "online" {
 		var expired bool
 		err = tx.QueryRowContext(ctx, "SELECT expires_at<=clock_timestamp() FROM relay_node_enrollments WHERE id=$1", id).Scan(&expired)
 		if err != nil {
-			return hostenroll.Record{}, err
+			return agentproto.EnrollRecord{}, err
 		}
 		if expired {
-			return hostenroll.Record{}, &releaseError{410, "首次接入票据已到期"}
+			return agentproto.EnrollRecord{}, &releaseError{410, "首次接入票据已到期"}
 		}
 	}
 	switch {
 	case record.Status == "online", !observe && record.Status == "claimed":
-		return record.Record, nil
+		return record.EnrollRecord, nil
 	case observe:
 		err = s.activateEnrollment(ctx, tx, record, node)
 		record.Status = "online"
@@ -252,7 +251,7 @@ func (s *Server) completeEnrollment(r *http.Request, id, name, address, agentSHA
 	if err == nil {
 		err = tx.Commit()
 	}
-	return record.Record, err
+	return record.EnrollRecord, err
 }
 
 func loadLockedEnrollment(ctx context.Context, tx *sql.Tx, project, id string) (storedNodeEnrollment, error) {

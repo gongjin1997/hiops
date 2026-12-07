@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"hiops/internal/hostenroll"
+	"hiops/internal/agentproto"
 )
 
 const enrollmentTestPath = testNativeAPI + "/environments/main/node-enrollments"
@@ -49,9 +49,9 @@ func expectEnrollmentCode(t *testing.T, w *httptest.ResponseRecorder, status int
 	}
 }
 
-func issueEnrollmentFixture(t *testing.T, h http.Handler, path string, admin *http.Cookie, in nodeEnrollmentInput) hostenroll.Record {
+func issueEnrollmentFixture(t *testing.T, h http.Handler, path string, admin *http.Cookie, in nodeEnrollmentInput) agentproto.EnrollRecord {
 	t.Helper()
-	var record hostenroll.Record
+	var record agentproto.EnrollRecord
 	w := identityRequest(t, h, "POST", path, in, admin, 201, &record)
 	if record.ID == "" || record.NodeID == "" || record.Status != "issued" || len(record.Token) != 64 ||
 		record.ExpiresAt.IsZero() || !strings.Contains(w.Header().Get("Cache-Control"), "no-store") {
@@ -60,12 +60,12 @@ func issueEnrollmentFixture(t *testing.T, h http.Handler, path string, admin *ht
 	return record
 }
 
-func enrollmentClaim(record hostenroll.Record, digest, secret string) hostenroll.Claim {
-	return hostenroll.Claim{ID: record.ID, Name: record.Name, Address: record.Address, AgentSHA256: digest, CredentialHash: tokenDigest(secret)}
+func enrollmentClaim(record agentproto.EnrollRecord, digest, secret string) agentproto.EnrollClaim {
+	return agentproto.EnrollClaim{ID: record.ID, Name: record.Name, Address: record.Address, AgentSHA256: digest, CredentialHash: tokenDigest(secret)}
 }
 
-func enrollmentObservation(record hostenroll.Record, digest string) hostenroll.Observe {
-	return hostenroll.Observe{ID: record.ID, Name: record.Name, Address: record.Address, AgentSHA256: digest}
+func enrollmentObservation(record agentproto.EnrollRecord, digest string) agentproto.EnrollObserve {
+	return agentproto.EnrollObserve{ID: record.ID, Name: record.Name, Address: record.Address, AgentSHA256: digest}
 }
 
 func assertEnrollmentNodeState(t *testing.T, db *sql.DB, node, digest string, online bool) {
@@ -96,7 +96,7 @@ func TestExistingHostNativeEnrollmentPostgres(t *testing.T) {
 	foreignPath := testNativeAPI + "/environments/" + other + "/node-enrollments"
 	identityRequest(t, h, "GET", foreignPath+"/"+record.ID, nil, admin, 404, nil)
 	identityRequest(t, h, "POST", foreignPath+"/"+record.ID+"/revoke", nil, admin, 404, nil)
-	var listed catalogItems[hostenroll.Record]
+	var listed catalogItems[agentproto.EnrollRecord]
 	list := identityRequest(t, h, "GET", enrollmentTestPath, nil, admin, 200, &listed)
 	if len(listed.Items) != 1 || listed.Items[0].ID != record.ID || listed.Items[0].Token != "" ||
 		strings.Contains(list.Body.String(), record.Token) {
@@ -105,49 +105,49 @@ func TestExistingHostNativeEnrollmentPostgres(t *testing.T) {
 	identityRequest(t, h, "GET", enrollmentTestPath+"/"+record.ID, nil, operator, 403, nil)
 	secret := "random-fixture-token-from-the-target-machine"
 	in := enrollmentClaim(record, digest, secret)
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, hostenroll.ClaimPath, "", "wrong-token", in), 401)
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, hostenroll.ObservePath, record.NodeID, secret, enrollmentObservation(record, digest)), 401)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", "wrong-token", in), 401)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, record.NodeID, secret, enrollmentObservation(record, digest)), 401)
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, testNativeAPI+"/agent/claim", record.NodeID, record.Token, nil), 401)
 	in.Address = "192.0.2.82"
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, hostenroll.ClaimPath, "", record.Token, in), 409)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", record.Token, in), 409)
 	in.Address, in.AgentSHA256 = record.Address, strings.Repeat("a", 64)
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, hostenroll.ClaimPath, "", record.Token, in), 409)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", record.Token, in), 409)
 	in.AgentSHA256 = digest
 	in.CredentialHash = tokenDigest(record.Token)
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, hostenroll.ClaimPath, "", record.Token, in), 409)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", record.Token, in), 409)
 	in.CredentialHash = tokenDigest(secret)
 	// Two requests with the same persisted secret model a retry after its first response was lost.
 	var claims [2]*httptest.ResponseRecorder
 	var wg sync.WaitGroup
 	for i := range claims {
-		wg.Go(func() { claims[i] = enrollmentAgentCall(t, h, hostenroll.ClaimPath, "", record.Token, in) })
+		wg.Go(func() { claims[i] = enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", record.Token, in) })
 	}
 	wg.Wait()
 	for _, result := range claims {
 		expectEnrollmentCode(t, result, 200)
-		var replay hostenroll.Record
+		var replay agentproto.EnrollRecord
 		if err := json.Unmarshal(result.Body.Bytes(), &replay); err != nil || replay.Status != "claimed" || replay.NodeID != record.NodeID || replay.Token != "" {
 			t.Fatalf("invalid claim replay: %v", err)
 		}
 	}
 	assertEnrollmentNodeState(t, s.DB, record.NodeID, "", false)
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, testNativeAPI+"/agent/claim", record.NodeID, secret, nil), 401)
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, hostenroll.ClaimPath, "", record.Token, enrollmentClaim(record, digest, "other-secret")), 409)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", record.Token, enrollmentClaim(record, digest, "other-secret")), 409)
 	obs := enrollmentObservation(record, digest)
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, hostenroll.ObservePath, "another-node", secret, obs), 401)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, "another-node", secret, obs), 401)
 	obs.AgentSHA256 = strings.Repeat("a", 64)
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, hostenroll.ObservePath, record.NodeID, secret, obs), 409)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, record.NodeID, secret, obs), 409)
 	obs.AgentSHA256 = digest
-	state := enrollmentAgentCall(t, h, hostenroll.ObservePath, record.NodeID, secret, obs)
+	state := enrollmentAgentCall(t, h, agentproto.EnrollObservePath, record.NodeID, secret, obs)
 	expectEnrollmentCode(t, state, 200)
 	assertEnrollmentNodeState(t, s.DB, record.NodeID, tokenDigest(secret), true)
 	if _, err := s.DB.Exec("UPDATE relay_node_enrollments SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", record.ID); err != nil {
 		t.Fatal(err)
 	}
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, hostenroll.ClaimPath, "", record.Token, in), 410)
-	state = enrollmentAgentCall(t, h, hostenroll.ObservePath, record.NodeID, secret, obs)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", record.Token, in), 410)
+	state = enrollmentAgentCall(t, h, agentproto.EnrollObservePath, record.NodeID, secret, obs)
 	expectEnrollmentCode(t, state, 200)
-	var recovered hostenroll.Record
+	var recovered agentproto.EnrollRecord
 	if err := json.Unmarshal(state.Body.Bytes(), &recovered); err != nil || recovered.Status != "online" || recovered.NodeID != record.NodeID || recovered.Token != "" {
 		t.Fatalf("invalid online recovery response: %+v %v", recovered, err)
 	}
@@ -166,17 +166,17 @@ func TestHostEnrollmentRejectsChangedAuthorityAndTargetPostgres(t *testing.T) {
 	s, h, admin, digest := enrollmentFixture(t)
 	requester := grantProjectionUser(t, h, admin, "main", "enrollment-issuer", "admin")
 	issuer := loginProjectionUser(t, h, requester.Username)
-	issue := func(name, address string, cookie *http.Cookie) hostenroll.Record {
+	issue := func(name, address string, cookie *http.Cookie) agentproto.EnrollRecord {
 		return issueEnrollmentFixture(t, h, enrollmentTestPath, cookie, nodeEnrollmentInput{Name: name, Address: address, Environment: "staging"})
 	}
 	const secret = "node-generated-recovery-secret-fixture"
-	claim := func(ticket hostenroll.Record, code int) {
+	claim := func(ticket agentproto.EnrollRecord, code int) {
 		t.Helper()
-		expectEnrollmentCode(t, enrollmentAgentCall(t, h, hostenroll.ClaimPath, "", ticket.Token, enrollmentClaim(ticket, digest, secret)), code)
+		expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", ticket.Token, enrollmentClaim(ticket, digest, secret)), code)
 	}
-	observe := func(ticket hostenroll.Record, code int) {
+	observe := func(ticket agentproto.EnrollRecord, code int) {
 		t.Helper()
-		expectEnrollmentCode(t, enrollmentAgentCall(t, h, hostenroll.ObservePath, ticket.NodeID, secret, enrollmentObservation(ticket, digest)), code)
+		expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, ticket.NodeID, secret, enrollmentObservation(ticket, digest)), code)
 	}
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -186,7 +186,7 @@ func TestHostEnrollmentRejectsChangedAuthorityAndTargetPostgres(t *testing.T) {
 	}
 	revoked := issue("revoked-node", "192.0.2.85", admin)
 	claim(revoked, 200)
-	var reply hostenroll.Record
+	var reply agentproto.EnrollRecord
 	identityRequest(t, h, "POST", enrollmentTestPath+"/"+revoked.ID+"/revoke", nil, admin, 200, &reply)
 	if reply.Status != "revoked" || reply.Token != "" {
 		t.Fatal("invalid revoke state")
@@ -237,7 +237,7 @@ func TestCMDBExistingHostEnrollmentPostgres(t *testing.T) {
 	const name, address = "cmdb-first-host", "192.0.2.101"
 	var related struct {
 		Code int               `json:"code"`
-		Data hostenroll.Record `json:"data"`
+		Data agentproto.EnrollRecord `json:"data"`
 	}
 	createAsset := func(db *sql.DB, app, id string) {
 		t.Helper()
@@ -297,27 +297,27 @@ func TestCMDBExistingHostEnrollmentPostgres(t *testing.T) {
 		t.Fatalf("isolated CMDB scope did not issue a separate staging reservation: code=%d state=%q env=%q", related.Code, isolated.Status, isolated.Environment)
 	}
 	const baseSecret = "base-host-credential-generated-locally"
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, hostenroll.ClaimPath, "", base.Token, enrollmentClaim(base, digest, baseSecret)), 200)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", base.Token, enrollmentClaim(base, digest, baseSecret)), 200)
 	assertAsset(s.DB, "base-asset", "false")
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, hostenroll.ObservePath, base.NodeID, baseSecret, enrollmentObservation(base, digest)), 200)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, base.NodeID, baseSecret, enrollmentObservation(base, digest)), 200)
 	assertAsset(s.DB, "base-asset", "true")
 	assertAsset(s.DB, "foreign-asset", "false")
 	assertAsset(other.db, "isolated-asset", "false")
 
 	const otherSecret = "other-host-credential-generated-locally"
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, hostenroll.ClaimPath, "", isolated.Token, enrollmentClaim(isolated, digest, otherSecret)), 200)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", isolated.Token, enrollmentClaim(isolated, digest, otherSecret)), 200)
 	if _, err := other.db.Exec("DELETE FROM legacy_cmdb_documents WHERE kind='cmdb_host_t' AND id='isolated-asset'"); err != nil {
 		t.Fatal(err)
 	}
 	createAsset(other.db, nextEnv, "replacement-asset")
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, hostenroll.ObservePath, isolated.NodeID, otherSecret, enrollmentObservation(isolated, digest)), 409)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, isolated.NodeID, otherSecret, enrollmentObservation(isolated, digest)), 409)
 	assertAsset(other.db, "replacement-asset", "false")
 	assertEnrollmentNodeState(t, s.DB, isolated.NodeID, "", false)
 
 	identityRequest(t, h, "POST", testNativeAPI+"/session/environment", map[string]string{"environmentId": "main"}, admin, 200, nil)
 	var status struct {
 		Code int               `json:"code"`
-		Data hostenroll.Record `json:"data"`
+		Data agentproto.EnrollRecord `json:"data"`
 	}
 	identityRequest(t, h, "POST", install, in, admin, 200, &status)
 	if status.Code != 200 || status.Data.Status != "online" || status.Data.NodeID != base.NodeID || status.Data.Token != "" {
@@ -350,9 +350,9 @@ func TestEnrollmentKeepsExistingNodeCredentialsAndCandidatePostgres(t *testing.T
 		t.Fatal("created a second node record for the same existing machine")
 	}
 	secret := "new-secret-from-preexisting-target"
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, hostenroll.ClaimPath, "", record.Token, enrollmentClaim(record, digest, secret)), 200)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", record.Token, enrollmentClaim(record, digest, secret)), 200)
 	assertEnrollmentNodeState(t, s.DB, oldNode, tokenDigest(oldSecret), false)
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, testNativeAPI+"/agent/claim", oldNode, oldSecret, nil), 200)
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, hostenroll.ObservePath, oldNode, secret, enrollmentObservation(record, digest)), 409)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, oldNode, secret, enrollmentObservation(record, digest)), 409)
 	assertEnrollmentNodeState(t, s.DB, oldNode, tokenDigest(oldSecret), true)
 }

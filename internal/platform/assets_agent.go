@@ -8,14 +8,14 @@ import (
 	"io"
 	"net/http"
 
-	"hiops/internal/legacycmdb"
-	"hiops/internal/nodeinventory"
+	"hiops/internal/cmdb"
+	"hiops/internal/agentproto"
 )
 
 func (s *Server) recordReleaseAgentInventory(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	decoder.DisallowUnknownFields()
-	var snapshot nodeinventory.Snapshot
+	var snapshot agentproto.InventorySnapshot
 	if decoder.Decode(&snapshot) != nil || decoder.Decode(new(any)) != io.EOF {
 		fail(w, http.StatusBadRequest, "节点资产数据无效")
 		return
@@ -37,9 +37,9 @@ func (s *Server) recordReleaseAgentInventory(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if agent.Project == s.legacyProject() {
-		err = legacycmdb.RecordNodeInventory(ctx, tx, s.legacyAppID(), agent.ID, name, address, snapshot)
+		err = cmdb.RecordNodeInventory(ctx, tx, s.legacyAppID(), agent.ID, name, address, snapshot)
 		if err == nil {
-			err = legacycmdb.ProjectNodeInventory(ctx, tx, agent.Project, s.legacyAppID(), agent.ID, name, address, snapshot)
+			err = cmdb.ProjectNodeInventory(ctx, tx, agent.Project, s.legacyAppID(), agent.ID, name, address, snapshot)
 		}
 	} else {
 		err = s.storeAdditionalEnvironmentInventory(ctx, agent, name, address, snapshot)
@@ -47,7 +47,7 @@ func (s *Server) recordReleaseAgentInventory(w http.ResponseWriter, r *http.Requ
 	if err == nil {
 		err = tx.Commit()
 	}
-	if errors.Is(err, legacycmdb.ErrInvalidInventory) {
+	if errors.Is(err, cmdb.ErrInvalidInventory) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -58,7 +58,7 @@ func (s *Server) recordReleaseAgentInventory(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, map[string]bool{"accepted": true})
 }
 
-func (s *Server) storeAdditionalEnvironmentInventory(ctx context.Context, agent releaseAgentIdentity, name, address string, snapshot nodeinventory.Snapshot) error {
+func (s *Server) storeAdditionalEnvironmentInventory(ctx context.Context, agent releaseAgentIdentity, name, address string, snapshot agentproto.InventorySnapshot) error {
 	scope, err := s.legacyEnvironment(ctx, agent.Project)
 	if err != nil {
 		return err
@@ -68,10 +68,10 @@ func (s *Server) storeAdditionalEnvironmentInventory(ctx context.Context, agent 
 		return err
 	}
 	defer tx.Rollback()
-	if err := legacycmdb.RecordNodeInventory(ctx, tx, agent.Project, agent.ID, name, address, snapshot); err != nil {
+	if err := cmdb.RecordNodeInventory(ctx, tx, agent.Project, agent.ID, name, address, snapshot); err != nil {
 		return err
 	}
-	if err := legacycmdb.ProjectNodeInventory(ctx, tx, agent.Project, agent.Project, agent.ID, name, address, snapshot); err != nil {
+	if err := cmdb.ProjectNodeInventory(ctx, tx, agent.Project, agent.Project, agent.ID, name, address, snapshot); err != nil {
 		return err
 	}
 	return tx.Commit()

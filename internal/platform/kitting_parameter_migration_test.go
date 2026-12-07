@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/legacydelivery"
+	"hiops/internal/delivery"
 )
 
 func TestKittingMigratesProtectedParametersThroughLocalSession(t *testing.T) {
@@ -25,7 +25,7 @@ func TestKittingMigratesProtectedParametersThroughLocalSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword,
-		Delivery: legacydelivery.Options{VersionSourceDir: root, CredentialKey: strings.Repeat("94", 32)}})
+		Delivery: delivery.Options{VersionSourceDir: root, CredentialKey: strings.Repeat("94", 32)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestKittingMigratesProtectedParametersThroughLocalSession(t *testing.T) {
 	put := func(key, value string, encrypted bool) {
 		t.Helper()
 		var out portalInput
-		identityRequest(t, h, "PUT", legacydelivery.GlobalParameterPath, portalInput{"appid": "main", "key": key, "value": value, "encrypt": encrypted}, admin, 200, &out)
+		identityRequest(t, h, "PUT", delivery.GlobalParameterPath, portalInput{"appid": "main", "key": key, "value": value, "encrypt": encrypted}, admin, 200, &out)
 		if portalText(out, "code") != "200" {
 			t.Fatal(out)
 		}
@@ -96,10 +96,10 @@ func TestKittingMigratesProtectedParametersThroughLocalSession(t *testing.T) {
 		t.Fatalf("protected parameter resolve returned %s (%v)", destination, err)
 	}
 	var masked portalInput
-	identityRequest(t, h, "GET", legacydelivery.GlobalParameterPath+"?extAppids=main&key=envConfig_ruleSetId", nil, readOnly, 200, &masked)
+	identityRequest(t, h, "GET", delivery.GlobalParameterPath+"?extAppids=main&key=envConfig_ruleSetId", nil, readOnly, 200, &masked)
 	raw, _ := json.Marshal(masked)
 	if !bytes.Contains(raw, []byte("********")) || bytes.Contains(raw, []byte("scoped-rules")) {
 		t.Fatal(masked)
 	}
-	identityRequest(t, h, "GET", legacydelivery.GlobalParameterPath+"?extAppids=main&key=envConfig_ruleSetId&decrypt=true", nil, readOnly, 403, nil)
+	identityRequest(t, h, "GET", delivery.GlobalParameterPath+"?extAppids=main&key=envConfig_ruleSetId&decrypt=true", nil, readOnly, 403, nil)
 }

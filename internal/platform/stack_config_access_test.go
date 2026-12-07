@@ -8,26 +8,26 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyobject"
-	"hiops/internal/legacysystem"
+	deploypkg "hiops/internal/deploy"
+	"hiops/internal/delivery"
+	"hiops/internal/objectstore"
+	"hiops/internal/configcenter"
 )
 
 func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	const env, app, host, address = "main", "main", "stack-access-fixture", "192.0.2.95"
 	const dir, name = "/liveops/files/access-fixture", "settings.yml"
-	const selector = legacyappmodel.StackPrefix + "/querAppConfig"
-	const deploy = legacyappmodel.StackStatusDeployPath
-	const iac = legacyappmodel.DeployPrefix + "/deployApp"
-	const source = legacysystem.ConfigPrefix + "queryAppConfig"
-	const writeSource = legacysystem.ConfigPrefix + "manAppConfig"
+	const selector = deploypkg.StackPrefix + "/querAppConfig"
+	const deploy = deploypkg.StackStatusDeployPath
+	const iac = deploypkg.DeployPrefix + "/deployApp"
+	const source = configcenter.ConfigPrefix + "queryAppConfig"
+	const writeSource = configcenter.ConfigPrefix + "manAppConfig"
 	const original = "fixture: owned-synthetic-content\n"
 
 	ctx := t.Context()
-	registered := legacyappmodel.IACFileRegistry{}
+	registered := deploypkg.IACFileRegistry{}
 	fixtureKey := strings.Repeat("71", 32)
-	s, handler := projectionServer(t, Options{IACFileRules: registered, Delivery: legacydelivery.Options{CredentialKey: fixtureKey}})
+	s, handler := projectionServer(t, Options{IACFileRules: registered, Delivery: delivery.Options{CredentialKey: fixtureKey}})
 	admin := loginProjectionUser(t, handler, "admin")
 	operator := grantProjectionUser(t, handler, admin, env, "config-publication-fixture", "operator")
 	owner := loginProjectionUser(t, handler, operator.Username)
@@ -99,14 +99,14 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	foreign := newConfig("fixture-foreign", "fixture: foreign\n")
 	selectEnv(env)
 	const sameSchemaForeign = "foreign-app-fixture-config"
-	foreignContents, err := legacyobject.SealCredential(fixtureKey, "config/"+sameSchemaForeign, "fixture: foreign-application\n")
+	foreignContents, err := objectstore.SealCredential(fixtureKey, "config/"+sameSchemaForeign, "fixture: foreign-application\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	exec("INSERT INTO liveops_config_file(id,appid,group_name,file_name,current_version) VALUES($1,'another-application','fixture', $2,0)", sameSchemaForeign, name)
 	exec("INSERT INTO liveops_config_revision(file_id,revision,contents) VALUES($1,0,$2)", sameSchemaForeign, foreignContents)
 
-	raw, err := json.Marshal([]legacyappmodel.IACFileRule{
+	raw, err := json.Marshal([]deploypkg.IACFileRule{
 		{Environment: env, App: app, User: "fixture", Source: "stack-config", Reference: conf, Destination: dir + "/" + name, Mode: "0640"},
 		{Environment: env, App: app, User: "fixture", Source: "stack-config", Reference: foreign, Destination: dir + "/" + name, Mode: "0640"},
 		{Environment: env, App: app, User: "fixture", Source: "stack-config", Reference: sameSchemaForeign, Destination: dir + "/" + name, Mode: "0640"},
@@ -114,7 +114,7 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := legacyappmodel.ParseIACFileRegistry(string(raw))
+	files, err := deploypkg.ParseIACFileRegistry(string(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,13 +196,13 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 
 	exec("INSERT INTO nodes(id,project_id,name,environment,address,token_hash,last_seen) VALUES($1,$2,$3,'staging',$4,$5,clock_timestamp())",
 		"test-config-node", env, host, address, releaseHash([]byte("private-local-fixture-node-token")))
-	model := ok(http.MethodPost, legacyappmodel.Prefix+"/save", portalInput{"amName": "Fixture config publication", "amVersion": "1",
+	model := ok(http.MethodPost, deploypkg.Prefix+"/save", portalInput{"amName": "Fixture config publication", "amVersion": "1",
 		"amType": "app", "share": "N", "steps": []portalInput{{"stepType": "startStep", "stepName": "Start"}}}, owners)["data"]
-	group := ok(http.MethodPost, legacyappmodel.StackPrefix+"/addGroup", portalInput{"groupName": "StackAccessFixture",
+	group := ok(http.MethodPost, deploypkg.StackPrefix+"/addGroup", portalInput{"groupName": "StackAccessFixture",
 		"appModelId": model, "appStackId": []any{}}, owners)["data"].(map[string]any)["groupId"]
 	member := func(conf string, port int) string {
 		t.Helper()
-		return portalText(ok(http.MethodPost, legacyappmodel.StackPrefix+"/addStack", portalInput{"hostName": host, "hostIp": address,
+		return portalText(ok(http.MethodPost, deploypkg.StackPrefix+"/addStack", portalInput{"hostName": host, "hostIp": address,
 			"port": port, "groupId": group, "processRule": "fixture", "runUser": "fixture", "workPath": dir, "logPath": dir,
 			"command": []portalInput{{"name": "Publish fixture", "type": "config", "script": conf + " " + name}},
 		}, owners), "data")

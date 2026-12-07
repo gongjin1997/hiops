@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"strings"
 
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyobject"
+	"hiops/internal/delivery"
+	"hiops/internal/objectstore"
 )
 
 const environmentRegistrySchema = `
@@ -91,7 +91,7 @@ func (s *Server) installedRegistry(env string) registrySettingsView {
 	if env != s.legacyProject() || s.options.Delivery.KittingRegistryURL == "" {
 		return view
 	}
-	target, err := legacydelivery.NormalizeRegistryTargetWithOptions(s.options.Delivery.KittingRegistryURL, s.options.Delivery.KittingRegistryNamespace, s.options.Delivery.KittingRegistryAllowInsecureHTTP)
+	target, err := delivery.NormalizeRegistryTargetWithOptions(s.options.Delivery.KittingRegistryURL, s.options.Delivery.KittingRegistryNamespace, s.options.Delivery.KittingRegistryAllowInsecureHTTP)
 	if err != nil {
 		return view
 	}
@@ -141,26 +141,26 @@ func (s *Server) writeRegistrySettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.CACertPEM = strings.TrimSpace(in.CACertPEM)
-	if err := legacydelivery.ValidateRegistryCACert(in.CACertPEM); err != nil {
+	if err := delivery.ValidateRegistryCACert(in.CACertPEM); err != nil {
 		fail(w, 422, err.Error())
 		return
 	}
-	target, err := legacydelivery.NormalizeRegistryTargetWithOptions(in.URL, in.Namespace, in.AllowInsecureHTTP)
+	target, err := delivery.NormalizeRegistryTargetWithOptions(in.URL, in.Namespace, in.AllowInsecureHTTP)
 	if err != nil {
 		fail(w, 422, err.Error())
 		return
 	}
-	realm, err := legacydelivery.NormalizeRegistryRealmWithOptions(in.TokenRealm, in.AllowInsecureHTTP)
+	realm, err := delivery.NormalizeRegistryRealmWithOptions(in.TokenRealm, in.AllowInsecureHTTP)
 	if err != nil {
 		fail(w, 422, err.Error())
 		return
 	}
-	if err := legacyobject.CheckOutboundURLPolicy(r.Context(), target.URL); err != nil {
+	if err := objectstore.CheckOutboundURLPolicy(r.Context(), target.URL); err != nil {
 		fail(w, 422, "镜像仓库地址未通过安全策略校验："+err.Error())
 		return
 	}
 	if realm != "" {
-		if err := legacyobject.CheckOutboundURLPolicy(r.Context(), realm); err != nil {
+		if err := objectstore.CheckOutboundURLPolicy(r.Context(), realm); err != nil {
 			fail(w, 422, "令牌地址未通过安全策略校验："+err.Error())
 			return
 		}
@@ -234,7 +234,7 @@ func (s *Server) writeRegistrySettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if in.Mode != "anonymous" {
-			sealed, err = legacyobject.SealCredential(s.options.Delivery.CredentialKey, registrySecretBinding(env, in.registryConfiguration), wire)
+			sealed, err = objectstore.SealCredential(s.options.Delivery.CredentialKey, registrySecretBinding(env, in.registryConfiguration), wire)
 			if err != nil {
 				fail(w, 422, "环境的加密密钥未配置")
 				return
@@ -297,7 +297,7 @@ func registryCredentialsWire(cfg registryConfiguration, secret registrySecret) (
 	if !valid {
 		return "", errors.New("请填写所选仓库认证方式所需的凭据")
 	}
-	target := legacydelivery.RegistryTarget{URL: cfg.URL, Namespace: cfg.Namespace}
+	target := delivery.RegistryTarget{URL: cfg.URL, Namespace: cfg.Namespace}
 	u, err := url.Parse(cfg.URL)
 	if err != nil {
 		return "", errors.New("镜像仓库地址无效")
@@ -306,43 +306,43 @@ func registryCredentialsWire(cfg registryConfiguration, secret registrySecret) (
 	if err != nil {
 		return "", err
 	}
-	return string(raw), legacydelivery.ValidRegistryCredential(target, string(raw))
+	return string(raw), delivery.ValidRegistryCredential(target, string(raw))
 }
 
-func (s *Server) registryDeliveryOptions() legacydelivery.Options {
+func (s *Server) registryDeliveryOptions() delivery.Options {
 	opts := s.options.Delivery
 	root := s.platformServer()
 	env := s.legacyProject()
-	opts.ResolveRegistry = func(ctx context.Context, tx *sql.Tx) (legacydelivery.EnvironmentRegistry, error) {
+	opts.ResolveRegistry = func(ctx context.Context, tx *sql.Tx) (delivery.EnvironmentRegistry, error) {
 		row, err := readRegisteredRegistry(tx.QueryRowContext(ctx, selectEnvironmentRegistry, env))
 		if errors.Is(err, sql.ErrNoRows) {
 			if root.legacyProject() != env {
-				return legacydelivery.EnvironmentRegistry{}, nil
+				return delivery.EnvironmentRegistry{}, nil
 			}
 			defaults := root.options.Delivery
-			return legacydelivery.EnvironmentRegistry{
-				Target:            legacydelivery.RegistryTarget{URL: defaults.KittingRegistryURL, Namespace: defaults.KittingRegistryNamespace},
+			return delivery.EnvironmentRegistry{
+				Target:            delivery.RegistryTarget{URL: defaults.KittingRegistryURL, Namespace: defaults.KittingRegistryNamespace},
 				CACertPEM:         defaults.KittingRegistryCACertPEM,
 				AllowInsecureHTTP: defaults.KittingRegistryAllowInsecureHTTP,
-				Credentials:       func(legacydelivery.RegistryTarget) (string, error) { return defaults.KittingRegistryAuth, nil },
+				Credentials:       func(delivery.RegistryTarget) (string, error) { return defaults.KittingRegistryAuth, nil },
 			}, nil
 		}
 		if err != nil {
-			return legacydelivery.EnvironmentRegistry{}, err
+			return delivery.EnvironmentRegistry{}, err
 		}
-		target := legacydelivery.RegistryTarget{URL: row.URL, Namespace: row.Namespace}
-		return legacydelivery.EnvironmentRegistry{
+		target := delivery.RegistryTarget{URL: row.URL, Namespace: row.Namespace}
+		return delivery.EnvironmentRegistry{
 			Target:            target,
 			CACertPEM:         row.CACertPEM,
 			AllowInsecureHTTP: row.AllowInsecureHTTP,
-			Credentials: func(actual legacydelivery.RegistryTarget) (string, error) {
+			Credentials: func(actual delivery.RegistryTarget) (string, error) {
 			if target != actual {
 				return "", nil
 			}
 			if row.Mode == "anonymous" {
 				return registryCredentialsWire(row.registryConfiguration, registrySecret{})
 			}
-			clear, err := legacyobject.OpenCredential(opts.CredentialKey, registrySecretBinding(env, row.registryConfiguration), row.sealed)
+			clear, err := objectstore.OpenCredential(opts.CredentialKey, registrySecretBinding(env, row.registryConfiguration), row.sealed)
 			if err != nil {
 				return "", errors.New("无法解密当前环境镜像仓库凭据")
 			}

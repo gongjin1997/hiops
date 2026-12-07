@@ -11,7 +11,7 @@ import (
 	"syscall"
 
 	"hiops/internal/conf"
-	"hiops/internal/nodeagent"
+	"hiops/internal/agent"
 )
 
 func main() {
@@ -37,7 +37,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	options := nodeagent.Options{
+	options := agent.Options{
 		Token:             sec.AgentToken,
 		AllowInsecureHTTP: cfg.Agent.AllowHTTP,
 	}
@@ -56,7 +56,7 @@ func main() {
 	flag.BoolVar(&options.AllowInsecureHTTP, "allow-http", cfg.Agent.AllowHTTP, "allow HTTP to a trusted non-loopback development server")
 	var tokenFile string
 	flag.StringVar(&tokenFile, "token-file", cfg.Agent.TokenFile, "file containing the node agent token")
-	var supervisor nodeagent.SupervisorOptions
+	var supervisor agent.SupervisorOptions
 	flag.StringVar(&supervisor.StateDir, "supervisor-state", cfg.Agent.SupervisorState, "private directory for locally approved node Agent releases")
 	flag.StringVar(&supervisor.ReleasesDir, "supervisor-releases", cfg.Agent.SupervisorReleases, "directory of local candidate releases")
 	flag.StringVar(&supervisor.TrustFile, "supervisor-trust", cfg.Agent.SupervisorTrust, "local version to SHA-256 approval file")
@@ -72,19 +72,19 @@ func main() {
 
 	if supervisor.StateDir != "" {
 		supervisor.Agent = options
-		if err := nodeagent.RunSupervisor(ctx, supervisor); err != nil {
+		if err := agent.RunSupervisor(ctx, supervisor); err != nil {
 			log.Fatal(err)
 		}
 		return
 	}
-	if err := nodeagent.Run(ctx, options); err != nil {
+	if err := agent.Run(ctx, options); err != nil {
 		log.Fatal(err)
 	}
 }
 
 func enroll(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("hiops-agent enroll", flag.ContinueOnError)
-	var opt nodeagent.EnrollmentOptions
+	var opt agent.EnrollmentOptions
 	flags.StringVar(&opt.StateDir, "state-dir", "", "private directory for this host identity, installed Agent and release state")
 	flags.StringVar(&opt.TicketFile, "ticket-file", "", "private enrollment JSON (0600); omit or use - for piped stdin")
 	flags.BoolVar(&opt.AllowHTTP, "allow-http", false, "allow HTTP on a trusted private network")
@@ -114,5 +114,5 @@ func enroll(ctx context.Context, args []string) error {
 			opt.StateDir = filepath.Join(data, "hiops-agent", "enrollment")
 		}
 	}
-	return nodeagent.Enroll(ctx, opt, os.Stdin, os.Stdout)
+	return agent.Enroll(ctx, opt, os.Stdin, os.Stdout)
 }

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/nodeagent"
-	"hiops/internal/nodeprovision"
+	"hiops/internal/agent"
+	"hiops/internal/agentproto"
 )
 
 func TestNodeSupervisorInstallsUpgradesRollsBackPostgres(t *testing.T) {
@@ -99,14 +99,14 @@ VALUES ('cmdb_host_t','provision-asset','{"id":"provision-asset","appid":"main",
 	policy := filepath.Join(releases, "trust.json")
 	writeJSONFile(policy, trust)
 	stage := func(version string) {
-		writeJSONFile(filepath.Join(releases, "release.json"), nodeprovision.Candidate{Version: version, Digest: trust[version]})
+		writeJSONFile(filepath.Join(releases, "release.json"), agentproto.ProvisionCandidate{Version: version, Digest: trust[version]})
 	}
 	stage("1.0.0")
 	agentCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() {
-		done <- nodeagent.RunSupervisor(agentCtx, nodeagent.SupervisorOptions{StateDir: state, ReleasesDir: releases, TrustFile: policy,
-			Agent: nodeagent.Options{ServerURL: server.URL, NodeID: "provision-fixture", Token: secret, Root: root, PollInterval: 100 * time.Millisecond}})
+		done <- agent.RunSupervisor(agentCtx, agent.SupervisorOptions{StateDir: state, ReleasesDir: releases, TrustFile: policy,
+			Agent: agent.Options{ServerURL: server.URL, NodeID: "provision-fixture", Token: secret, Root: root, PollInterval: 100 * time.Millisecond}})
 	}()
 	defer func() {
 		stop()

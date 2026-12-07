@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"time"
 
-	"hiops/internal/nodelifecycle"
+	"hiops/internal/agentproto"
 )
 
 const installedServicesSchema = `
@@ -80,7 +80,7 @@ func (s *Server) registerInstalledServices(mux *http.ServeMux) {
 	registerEnvironmentAlias(mux, "GET", "/host-services", s.listInstalledServices)
 	registerEnvironmentAlias(mux, "GET", "/host-services/{node}/operations", s.listInstalledServiceOperations)
 	registerEnvironmentAlias(mux, "POST", "/host-services/{node}/operations", s.submitInstalledServiceOperation)
-	handleAgentRoute(mux, "POST", nodelifecycle.InstalledClaimPath, s.claimInstalledServiceOperation)
+	handleAgentRoute(mux, "POST", agentproto.InstalledServicesClaimPath, s.claimInstalledServiceOperation)
 }
 
 // A release becomes a service target only after its successful node task
@@ -194,7 +194,7 @@ func (s *Server) submitInstalledServiceOperation(w http.ResponseWriter, r *http.
 	var input installedServiceInput
 	if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF || !validReleaseText(node, 128) ||
 		!applicationSlug.MatchString(input.Application) || !validReleaseText(input.ReleaseID, 128) ||
-		!validReleaseText(input.TaskID, 128) || !nodelifecycle.ValidInstalledAction(input.Action) {
+		!validReleaseText(input.TaskID, 128) || !agentproto.ValidInstalledServiceAction(input.Action) {
 		fail(w, http.StatusBadRequest, "已安装软件的服务动作无效")
 		return
 	}
@@ -319,14 +319,14 @@ func (s *Server) claimInstalledServiceOperation(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusOK, map[string]any{"work": work})
 }
 
-func takeInstalledServiceOperation(ctx context.Context, tx *sql.Tx, agent releaseAgentIdentity) (*nodelifecycle.Work, error) {
+func takeInstalledServiceOperation(ctx context.Context, tx *sql.Tx, agent releaseAgentIdentity) (*agentproto.LifecycleWork, error) {
 	if err := expireNodeLifecycle(ctx, tx, agent.ID); err != nil {
 		return nil, err
 	}
-	var item nodelifecycle.Work
+	var item agentproto.LifecycleWork
 	var actor, authority string
 	var current bool
-	item.Installed = &nodelifecycle.Installation{}
+	item.Installed = &agentproto.LifecycleInstallation{}
 	err := tx.QueryRowContext(ctx, `SELECT d.id,d.action,d.application,d.environment,d.actor,d.installed_authority,
  d.installed_task_id,d.installed_release_id,d.installed_artifact_sha256,d.installed_config_sha256,d.installed_package_format,
  EXISTS(SELECT 1`+currentInstalledServiceBinding+`)
@@ -342,7 +342,7 @@ func takeInstalledServiceOperation(ctx context.Context, tx *sql.Tx, agent releas
 		return nil, err
 	}
 	if !current {
-		return nil, rejectQueuedInstalledService(ctx, tx, item.ID, nodelifecycle.ReasonInstallationChanged)
+		return nil, rejectQueuedInstalledService(ctx, tx, item.ID, agentproto.ReasonInstallationChanged)
 	}
 	version, err := readInstalledServiceAuthority(ctx, tx, agent.Project, actor)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -385,7 +385,7 @@ func rejectQueuedInstalledService(ctx context.Context, tx *sql.Tx, id, reason st
 	return err
 }
 
-func finishInstalledService(ctx context.Context, tx *sql.Tx, id, action, status string, report nodelifecycle.Result) error {
+func finishInstalledService(ctx context.Context, tx *sql.Tx, id, action, status string, report agentproto.LifecycleResult) error {
 	var project, actor, authority, previousReceipt string
 	var current bool
 	err := tx.QueryRowContext(ctx, `SELECT d.project_id,d.actor,d.installed_authority,coalesce(d.receipt_hash,''),
@@ -435,57 +435,57 @@ func finishInstalledService(ctx context.Context, tx *sql.Tx, id, action, status 
 	return nil
 }
 
-func validateInstalledServiceResult(action string, report nodelifecycle.Result) (string, error) {
+func validateInstalledServiceResult(action string, report agentproto.LifecycleResult) (string, error) {
 	invalid := &releaseError{http.StatusBadRequest, "已安装软件的服务回执状态无效"}
-	if report.State != "" && !nodelifecycle.ValidState("status", report.State) {
+	if report.State != "" && !agentproto.ValidLifecycleState("status", report.State) {
 		return "", invalid
 	}
 	switch report.Health {
-	case nodelifecycle.HealthHealthy, nodelifecycle.HealthUnhealthy:
+	case agentproto.HealthHealthy, agentproto.HealthUnhealthy:
 		if report.State != "active" {
 			return "", invalid
 		}
-	case nodelifecycle.HealthNotRunning:
+	case agentproto.HealthNotRunning:
 		if report.State != "inactive" && report.State != "failed" {
 			return "", invalid
 		}
-	case nodelifecycle.HealthUnknown:
+	case agentproto.HealthUnknown:
 	default:
 		return "", invalid
 	}
 	switch report.Reason {
-	case "", nodelifecycle.ReasonInstallationChanged, nodelifecycle.ReasonPolicyUnavailable, nodelifecycle.ReasonServiceUnavailable,
-		nodelifecycle.ReasonHealthCheckFailed, nodelifecycle.ReasonActionUnconfirmed:
+	case "", agentproto.ReasonInstallationChanged, agentproto.ReasonPolicyUnavailable, agentproto.ReasonServiceUnavailable,
+		agentproto.ReasonHealthCheckFailed, agentproto.ReasonActionUnconfirmed:
 	default:
 		return "", invalid
 	}
-	if (report.Health == nodelifecycle.HealthUnhealthy) != (report.Reason == nodelifecycle.ReasonHealthCheckFailed) ||
-		report.Uncertain != (report.Reason == nodelifecycle.ReasonActionUnconfirmed) ||
-		report.Uncertain && report.Health != nodelifecycle.HealthUnknown {
+	if (report.Health == agentproto.HealthUnhealthy) != (report.Reason == agentproto.ReasonHealthCheckFailed) ||
+		report.Uncertain != (report.Reason == agentproto.ReasonActionUnconfirmed) ||
+		report.Uncertain && report.Health != agentproto.HealthUnknown {
 		return "", invalid
 	}
 	if report.Success {
 		switch action {
 		case "status":
-			if report.State == "" || report.Reason != "" && report.Reason != nodelifecycle.ReasonHealthCheckFailed {
+			if report.State == "" || report.Reason != "" && report.Reason != agentproto.ReasonHealthCheckFailed {
 				return "", invalid
 			}
 			switch report.State {
 			case "active":
-				if report.Health == nodelifecycle.HealthUnknown {
+				if report.Health == agentproto.HealthUnknown {
 					return "", invalid
 				}
 			case "inactive", "failed":
-				if report.Health != nodelifecycle.HealthNotRunning {
+				if report.Health != agentproto.HealthNotRunning {
 					return "", invalid
 				}
 			}
 		case "start", "restart":
-			if report.State != "active" || report.Health != nodelifecycle.HealthHealthy || report.Reason != "" {
+			if report.State != "active" || report.Health != agentproto.HealthHealthy || report.Reason != "" {
 				return "", invalid
 			}
 		case "stop":
-			if report.State != "inactive" || report.Health != nodelifecycle.HealthNotRunning || report.Reason != "" {
+			if report.State != "inactive" || report.Health != agentproto.HealthNotRunning || report.Reason != "" {
 				return "", invalid
 			}
 		}

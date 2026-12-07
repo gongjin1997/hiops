@@ -8,16 +8,16 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/legacydelivery"
-	"hiops/internal/nodeprovision"
+	"hiops/internal/deploy"
+	"hiops/internal/delivery"
+	"hiops/internal/agentproto"
 )
 
 func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 	for _, outcome := range []string{"authorized-lease", "revoked-before-node-admission", "revoked-after-node-admission"} {
 		t.Run(outcome, func(t *testing.T) {
 			const project, app = "main", "engineering-minion-app"
-			s, h := projectionServer(t, Options{LegacyAppID: app, Delivery: legacydelivery.Options{CredentialKey: strings.Repeat("49", 32)}})
+			s, h := projectionServer(t, Options{LegacyAppID: app, Delivery: delivery.Options{CredentialKey: strings.Repeat("49", 32)}})
 			admin := loginProjectionUser(t, h, "admin")
 			actor := grantProjectionUser(t, h, admin, project, "minion-engineering-owner", "admin")
 			owner := loginProjectionUser(t, h, actor.Username)
@@ -49,9 +49,9 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 				}
 				return response
 			}
-			postAgent(nodeprovision.CandidatePath, nodeprovision.Candidate{Version: "1.0.0", Digest: strings.Repeat("a", 64)})
+			postAgent(agentproto.ProvisionCandidatePath, agentproto.ProvisionCandidate{Version: "1.0.0", Digest: strings.Repeat("a", 64)})
 			var model portalInput
-			identityRequest(t, h, http.MethodPost, legacyappmodel.Prefix+"/save", portalInput{
+			identityRequest(t, h, http.MethodPost, deploy.Prefix+"/save", portalInput{
 				"amName": "工程节点安装", "amVersion": "1", "amType": "app", "share": "N",
 				"steps": []portalInput{{"stepType": "installMinion", "stepName": "安装", "masterIp": master,
 					"minionIp": address, "minionHostName": host, "outParam": "fixtureHosts", "timeOut": 90},
@@ -122,16 +122,16 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
  FROM liveops_deployment_doc p JOIN liveops_deployment_doc c ON c.family='iac_sub_job_t' AND c.payload->>'parentJobId'=p.id
  JOIN relay_node_agent_installs q ON q.id=c.id
  JOIN liveops_appmodel_runtime_work w ON w.job_id=p.payload->>'modelJob' AND w.pending_task=p.payload->>'modelTask' AND w.pending_request IS NOT NULL
- WHERE p.family='iac_job_t' AND p.payload->>'modelJob'=$1 AND p.payload->>'executor'=$2`, modelJob, legacyappmodel.IACInstallMinionExecutor).
+ WHERE p.family='iac_job_t' AND p.payload->>'modelJob'=$1 AND p.payload->>'executor'=$2`, modelJob, deploy.IACInstallMinionExecutor).
 				Scan(&target, &targetProject, &targetApp, &parentAction, &parentActor, &nativeJob, &modelTask, &queueState)
 			if err != nil || targetProject != project || targetApp != app || parentAction != origin || parentActor != ownerID || queueState != "queued" ||
-				!strings.HasPrefix(target, legacyappmodel.ModelInstallIDPrefix) || !strings.HasPrefix(nativeJob, "model-install-") || modelTask == "" || nativeCount() != 1 {
+				!strings.HasPrefix(target, deploy.ModelInstallIDPrefix) || !strings.HasPrefix(nativeJob, "model-install-") || modelTask == "" || nativeCount() != 1 {
 				t.Fatalf("native job did not retain engineering scope/action and pending task: %s %s %s %s %s %s %s: %v", target, targetProject, targetApp, parentAction, parentActor, modelTask, queueState, err)
 			}
 			if outcome == "revoked-after-node-admission" {
 				revokeInstall()
 			}
-			claimed := postAgent(nodeprovision.ClaimPath, nil)
+			claimed := postAgent(agentproto.ProvisionClaimPath, nil)
 			if outcome == "revoked-after-node-admission" {
 				if claimed["work"] != nil {
 					t.Fatal("supervisor received installation after original source authority was revoked")

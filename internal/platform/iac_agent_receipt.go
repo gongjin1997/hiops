@@ -9,12 +9,12 @@ import (
 	"slices"
 	"unicode/utf8"
 
-	"hiops/internal/nodeoperation"
+	"hiops/internal/agentproto"
 )
 
 // An IaC result is durable. Preserve the wire distinction between no exit
 // code and zero, and between a declared empty string and a missing value.
-func readIACScriptReceipt(w http.ResponseWriter, r *http.Request, out *nodeoperation.Result) bool {
+func readIACScriptReceipt(w http.ResponseWriter, r *http.Request, out *agentproto.OperationResult) bool {
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 512<<10))
 	if err != nil || !utf8.Valid(raw) || !validIACReceiptJSON(raw) || json.Unmarshal(raw, out) != nil {
 		fail(w, http.StatusBadRequest, "IaC 脚本回执字段重复、缺失或无效")
@@ -34,7 +34,7 @@ func validIACReceiptJSON(raw []byte) bool {
 	}
 	if outputs, ok := process["outputs"]; ok {
 		values, err := iacReceiptFields(outputs)
-		if err != nil || len(values) > nodeoperation.MaxIACScriptOutputNames {
+		if err != nil || len(values) > agentproto.MaxIACScriptOutputNames {
 			return false
 		}
 		for _, value := range values {

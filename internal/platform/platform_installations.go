@@ -12,7 +12,7 @@ import (
 	"os"
 	"strconv"
 
-	"hiops/internal/legacymodel"
+	"hiops/internal/delivery/wire"
 )
 
 const installationAPI = "/liveops/model/api/platform"
@@ -144,12 +144,12 @@ func (s *Server) registerInstallHistory(m *http.ServeMux) {
 				}
 			}
 			if errors.Is(err, sql.ErrNoRows) {
-				legacymodel.Write(w, r, legacymodel.Response{Code: "5000", Message: "升级记录不存在"})
+				wire.Write(w, r, wire.Response{Code: "5000", Message: "升级记录不存在"})
 				return
 			}
 			var bad *releaseError
 			if errors.As(err, &bad) {
-				legacymodel.Write(w, r, legacymodel.Response{Code: "5000", Message: bad.message})
+				wire.Write(w, r, wire.Response{Code: "5000", Message: bad.message})
 				return
 			}
 			if err == nil {
@@ -159,7 +159,7 @@ func (s *Server) registerInstallHistory(m *http.ServeMux) {
 				internalError(w, err)
 				return
 			}
-			legacymodel.Write(w, r, legacymodel.Response{Code: "200", Message: "SUCCESS", Data: data})
+			wire.Write(w, r, wire.Response{Code: "200", Message: "SUCCESS", Data: data})
 		})
 	}
 }

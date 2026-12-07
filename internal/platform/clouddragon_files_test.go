@@ -19,9 +19,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyobject"
-	"hiops/internal/legacytransfer"
+	"hiops/internal/delivery"
+	"hiops/internal/objectstore"
+	"hiops/internal/software"
 )
 
 func TestFoundationCloudDragonByteReplayPostgres(t *testing.T) {
@@ -180,7 +180,7 @@ func TestFoundationCloudDragonByteReplayPostgres(t *testing.T) {
 	}))
 	defer obs.Close()
 	s := &Server{DB: db, options: Options{LegacyProject: "env-a", LegacyAppID: "owner",
-		Delivery: legacydelivery.Options{Storage: legacyobject.ObjectStore{
+		Delivery: delivery.Options{Storage: objectstore.ObjectStore{
 			Endpoint: obs.URL, DefaultBucket: "env-bucket", AccessKey: "obs-test-id", SecretKey: "obs-test-secret",
 		}},
 	}}
@@ -265,7 +265,7 @@ func TestFoundationCloudDragonByteReplayPostgres(t *testing.T) {
 		req := httptest.NewRequest("GET", "/file", nil)
 		req.Header.Set("appid", app)
 		out := httptest.NewRecorder()
-		legacytransfer.ServeFile(out, req, db, location)
+		software.ServeFile(out, req, db, location)
 		if app == "owner" && (out.Code != 200 || !bytes.Equal(out.Body.Bytes(), []byte(content))) {
 			t.Fatal("environment file replay did not return verified bytes", out.Code)
 		}

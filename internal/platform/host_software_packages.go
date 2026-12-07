@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"time"
 
-	"hiops/internal/hostsoftware"
+	"hiops/internal/agentproto"
 )
 
 const archiveTransferTimeout = 30 * time.Minute
@@ -53,11 +53,11 @@ func (s *Server) uploadHostSoftwareArchive(w http.ResponseWriter, r *http.Reques
 	}
 	sha := r.PathValue("sha512")
 	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if !hostsoftware.Digest.MatchString(sha) || (mt != "application/gzip" && mt != "application/octet-stream") {
+	if !agentproto.SoftwareDigest.MatchString(sha) || (mt != "application/gzip" && mt != "application/octet-stream") {
 		fail(w, 400, "请提供软件包二进制内容及官方 SHA-512")
 		return
 	}
-	if r.ContentLength > hostsoftware.MaxArchive {
+	if r.ContentLength > agentproto.MaxSoftwareArchive {
 		fail(w, 413, "软件包超过 1 GiB")
 		return
 	}
@@ -75,7 +75,7 @@ func (s *Server) uploadHostSoftwareArchive(w http.ResponseWriter, r *http.Reques
 	controller := http.NewResponseController(w)
 	_ = controller.SetReadDeadline(time.Now().Add(archiveTransferTimeout))
 	_ = controller.SetWriteDeadline(time.Now().Add(archiveTransferTimeout))
-	reader := http.MaxBytesReader(w, r.Body, hostsoftware.MaxArchive)
+	reader := http.MaxBytesReader(w, r.Body, agentproto.MaxSoftwareArchive)
 	digest := sha512.New()
 	n, err := io.Copy(io.MultiWriter(temp, digest), reader)
 	if err != nil {
@@ -154,7 +154,7 @@ func (s *Server) downloadHostSoftwareArchive(w http.ResponseWriter, r *http.Requ
 		internalError(w, err)
 		return
 	}
-	manifest, err := hostsoftware.Parse(raw)
+	manifest, err := agentproto.ParseSoftwareManifest(raw)
 	if err != nil || releaseHash(raw) != expected {
 		fail(w, 409, "安装清单与作业快照不符")
 		return
@@ -178,7 +178,7 @@ func (s *Server) downloadHostSoftwareArchive(w http.ResponseWriter, r *http.Requ
 		fail(w, 404, "本环境尚未上传所需的软件包")
 		return
 	}
-	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > hostsoftware.MaxArchive {
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > agentproto.MaxSoftwareArchive {
 		fail(w, 409, "已存软件包无效")
 		return
 	}

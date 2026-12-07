@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyobject"
-	"hiops/internal/legacysystem"
+	"hiops/internal/delivery"
+	"hiops/internal/objectstore"
+	"hiops/internal/configcenter"
 )
 
 func TestLocalConfigRevisionsAndOneTimeFetch(t *testing.T) {
 	db := environmentTestDB(t)
-	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), Delivery: legacydelivery.Options{CredentialKey: strings.Repeat("39", 32)}})
+	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), Delivery: delivery.Options{CredentialKey: strings.Repeat("39", 32)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestLocalConfigRevisionsAndOneTimeFetch(t *testing.T) {
 		}
 		return v["data"]
 	}
-	const cfg = legacysystem.ConfigPrefix
+	const cfg = configcenter.ConfigPrefix
 	input := map[string]any{"groupName": "stock", "fileName": "application.yml", "currFileText": "spring:\n  profiles:\n    active: prod\nsite:\n  name: demo\n  layers: [one, two]\n"}
 	item := get(call("POST", cfg+"manAppConfig", input, 200)).(map[string]any)
 	id := item["confId"].(string)
@@ -69,21 +69,21 @@ func TestLocalConfigRevisionsAndOneTimeFetch(t *testing.T) {
 	if err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM liveops_config_revision WHERE position(convert_to('production','UTF8') in contents)>0)").Scan(&exposed); err != nil || exposed {
 		t.Fatal("stored plain text", err)
 	}
-	if call("POST", legacysystem.SecretPath, map[string]string{"userid": "other", "option": "reset"}, 200)["code"] == "200" {
+	if call("POST", configcenter.SecretPath, map[string]string{"userid": "other", "option": "reset"}, 200)["code"] == "200" {
 		t.Fatal("foreign secret rotation")
 	}
-	secret := get(call("POST", legacysystem.SecretPath, map[string]string{"userid": "admin", "option": "reset"}, 200)).(string)
+	secret := get(call("POST", configcenter.SecretPath, map[string]string{"userid": "admin", "option": "reset"}, 200)).(string)
 	challenge := func(offset time.Duration) string {
-		sealed, e := legacyobject.SealCredential(secret, "credit/main/stock", strconv.FormatInt(time.Now().Add(offset).UnixMilli(), 10))
+		sealed, e := objectstore.SealCredential(secret, "credit/main/stock", strconv.FormatInt(time.Now().Add(offset).UnixMilli(), 10))
 		if e != nil {
 			t.Fatal(e)
 		}
 		return base64.RawURLEncoding.EncodeToString(sealed)
 	}
-	if call("POST", legacysystem.CreditPath, map[string]string{"authkey": challenge(-2 * time.Minute), "groupName": "stock"}, 200)["code"] == "200" {
+	if call("POST", configcenter.CreditPath, map[string]string{"authkey": challenge(-2 * time.Minute), "groupName": "stock"}, 200)["code"] == "200" {
 		t.Fatal("stale challenge")
 	}
-	token := get(call("POST", legacysystem.CreditPath, map[string]string{"authkey": challenge(0), "groupName": "stock"}, 200)).(string)
+	token := get(call("POST", configcenter.CreditPath, map[string]string{"authkey": challenge(0), "groupName": "stock"}, 200)).(string)
 	fetch := func(group string) string {
 		t.Helper()
 		raw, _ := json.Marshal(map[string]string{"groupName": group})
@@ -101,7 +101,7 @@ func TestLocalConfigRevisionsAndOneTimeFetch(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	clear, e := legacyobject.OpenCredential(secret, "config/main/stock", raw)
+	clear, e := objectstore.OpenCredential(secret, "config/main/stock", raw)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -112,8 +112,8 @@ func TestLocalConfigRevisionsAndOneTimeFetch(t *testing.T) {
 	if !strings.Contains(fetch("stock"), "1001") {
 		t.Fatal("reused credit")
 	}
-	token = get(call("POST", legacysystem.CreditPath, map[string]string{"authkey": challenge(0), "groupName": "stock"}, 200)).(string)
-	get(call("POST", legacysystem.SecretPath, map[string]string{"userid": "admin", "option": "clear"}, 200))
+	token = get(call("POST", configcenter.CreditPath, map[string]string{"authkey": challenge(0), "groupName": "stock"}, 200)).(string)
+	get(call("POST", configcenter.SecretPath, map[string]string{"userid": "admin", "option": "clear"}, 200))
 	if !strings.Contains(fetch("stock"), "1001") {
 		t.Fatal("revoked grant")
 	}
@@ -128,7 +128,7 @@ func TestLocalConfigRevisionsAndOneTimeFetch(t *testing.T) {
 		t.Fatal(err)
 	}
 	call("GET", cfg+"queryAppConfig", nil, 403)
-	call("POST", legacysystem.CreditPath, input, 403)
+	call("POST", configcenter.CreditPath, input, 403)
 }
 
 func TestPublishedAccountDirectoryUsesLocalLifecycle(t *testing.T) {

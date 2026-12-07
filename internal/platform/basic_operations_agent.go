@@ -13,17 +13,17 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/legacyappmodel"
+	"hiops/internal/deploy"
 
-	"hiops/internal/legacytransfer"
-	"hiops/internal/nodeoperation"
+	"hiops/internal/agentproto"
+	"hiops/internal/software"
 )
 
 func (s *Server) registerBasicAgent(m *http.ServeMux) {
-	handleAgentRoute(m, "POST", nodeoperation.Prefix+"claim", s.claimBasicOperation)
-	handleAgentRoute(m, "GET", nodeoperation.Prefix+"{target}/file", s.basicOperationFile)
-	handleAgentRoute(m, "PUT", nodeoperation.Prefix+"{target}/file", s.basicOperationFile)
-	handleAgentRoute(m, "POST", nodeoperation.Prefix+"{target}/result", s.reportBasicOperation)
+	handleAgentRoute(m, "POST", agentproto.OperationPrefix+"claim", s.claimBasicOperation)
+	handleAgentRoute(m, "GET", agentproto.OperationPrefix+"{target}/file", s.basicOperationFile)
+	handleAgentRoute(m, "PUT", agentproto.OperationPrefix+"{target}/file", s.basicOperationFile)
+	handleAgentRoute(m, "POST", agentproto.OperationPrefix+"{target}/result", s.reportBasicOperation)
 }
 
 type basicNodeIdentity struct{ id, project, app, env, name, address, hash string }
@@ -89,9 +89,9 @@ func (s *Server) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
  AND (NOT starts_with(j.fingerprint,$8) OR $9)
  AND ((NOT starts_with(j.fingerprint,$10) AND NOT starts_with(j.job,$11) AND NOT starts_with(j.fingerprint,$13)) OR $12)
  AND NOT EXISTS(SELECT 1 FROM liveops_basic_targets prev WHERE prev.job=t.job AND prev.ordinal<t.ordinal AND prev.status<>'success')
- ORDER BY j.deadline,t.ordinal,t.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, a.id, a.env, a.name, a.address, a.hash, r.Header.Get(nodeoperation.FileReceiptHeader) == nodeoperation.FileReceiptVersion, r.Header.Get(nodeoperation.ScriptReceiptHeader) == nodeoperation.ScriptReceiptVersion,
-		stackStatusFingerprint, r.Header.Get(nodeoperation.StackStatusHeader) == nodeoperation.StackStatusVersion,
-		modelFileFingerprintPrefix, legacyappmodel.ModelFileTransportPrefix, r.Header.Get(nodeoperation.ModelFileHeader) == nodeoperation.ModelFileVersion, stackConfigFileFingerprintPrefix).
+ ORDER BY j.deadline,t.ordinal,t.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, a.id, a.env, a.name, a.address, a.hash, r.Header.Get(agentproto.FileReceiptHeader) == agentproto.FileReceiptVersion, r.Header.Get(agentproto.ScriptReceiptHeader) == agentproto.ScriptReceiptVersion,
+		stackStatusFingerprint, r.Header.Get(agentproto.StackStatusHeader) == agentproto.StackStatusVersion,
+		modelFileFingerprintPrefix, deploy.ModelFileTransportPrefix, r.Header.Get(agentproto.ModelFileHeader) == agentproto.ModelFileVersion, stackConfigFileFingerprintPrefix).
 		Scan(&id, &kind, &job, &task, &encoded, &digest, &size, &fingerprint, &deadline)
 	if errors.Is(e, sql.ErrNoRows) {
 		writeJSON(w, 200, map[string]any{"work": nil})
@@ -101,7 +101,7 @@ func (s *Server) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		respondReleaseError(w, e)
 		return
 	}
-	var work nodeoperation.Work
+	var work agentproto.OperationWork
 	if e = json.Unmarshal(encoded, &work); e != nil {
 		internalError(w, e)
 		return
@@ -123,7 +123,7 @@ func (s *Server) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		}
 		if !allowed {
 			if err = completeBasicTarget(ctx, tx, basicClaim{id: id, job: job, task: task, kind: kind}, a.name,
-				nodeoperation.Result{Message: "模型文件分发授权或登记已变更"}); err != nil {
+				agentproto.OperationResult{Message: "模型文件分发授权或登记已变更"}); err != nil {
 				internalError(w, err)
 				return
 			}
@@ -135,8 +135,8 @@ func (s *Server) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		work = iacFileWork(order.IACFileHandoff)
-		work.ModelFile = &nodeoperation.ModelFileWork{Deadline: deadline.UTC()}
-	} else if work.IACScript != nil && strings.HasPrefix(job, legacyappmodel.ModelScriptTransportPrefix) {
+		work.ModelFile = &agentproto.ModelFileWork{Deadline: deadline.UTC()}
+	} else if work.IACScript != nil && strings.HasPrefix(job, deploy.ModelScriptTransportPrefix) {
 		names, err := loadModelScriptOutputs(ctx, tx, job)
 		if err != nil {
 			internalError(w, err)
@@ -173,16 +173,16 @@ func (s *Server) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		permitted, err = s.allowStackStatus(ctx, tx, a, job, fingerprint, work.StackStatus)
 		if work.StackStatus != nil {
 			work.StackStatus.Deadline = deadline.UTC()
-			work = nodeoperation.Work{Timeout: work.Timeout, StackStatus: work.StackStatus}
+			work = agentproto.OperationWork{Timeout: work.Timeout, StackStatus: work.StackStatus}
 		}
 		if err != nil {
 			internalError(w, err)
 			return
 		}
 		if !permitted {
-			out := nodeoperation.Result{Message: message}
+			out := agentproto.OperationResult{Message: message}
 			if stackStatus {
-				if err = legacyappmodel.PublishStackStatus(ctx, tx, a.app, job, nodeoperation.StackUnknown, false, false); err != nil {
+				if err = deploy.PublishStackStatus(ctx, tx, a.app, job, agentproto.StackUnknown, false, false); err != nil {
 					internalError(w, err)
 					return
 				}
@@ -321,7 +321,7 @@ func (s *Server) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.status != "running" {
-		var prior nodeoperation.Result
+		var prior agentproto.OperationResult
 		if c.status == "success" && json.Unmarshal(c.receipt, &prior) == nil && prior.SHA256 == digest {
 			writeJSON(w, 200, prior)
 			return
@@ -331,7 +331,7 @@ func (s *Server) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 	}
 	location := path.Join("/liveops/files/jobs", c.job, c.id, path.Base(c.pathname))
 	r.Body = http.MaxBytesReader(w, r.Body, (1<<30)-1)
-	if e = legacytransfer.SaveStream(ctx, tx, a.app, c.owner, location, r.Body, r.ContentLength); e != nil {
+	if e = software.SaveStream(ctx, tx, a.app, c.owner, location, r.Body, r.ContentLength); e != nil {
 		fail(w, 422, "文件接收不完整")
 		return
 	}
@@ -345,7 +345,7 @@ func (s *Server) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 		fail(w, 422, "文件摘要不符")
 		return
 	}
-	out := nodeoperation.Result{Success: true, Message: location, SHA256: digest}
+	out := agentproto.OperationResult{Success: true, Message: location, SHA256: digest}
 	if e = completeBasicTarget(ctx, tx, c, a.name, out); e != nil {
 		internalError(w, e)
 		return
@@ -369,8 +369,8 @@ func (s *Server) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 		respondReleaseError(w, e)
 		return
 	}
-	var out nodeoperation.Result
-	var statusMeta nodeoperation.StackStatusWork
+	var out agentproto.OperationResult
+	var statusMeta agentproto.StackStatusWork
 	statusWork, e := readStackStatusWork(r.Context(), tx, c.job, &statusMeta)
 	if e != nil {
 		internalError(w, e)
@@ -429,9 +429,9 @@ func (s *Server) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if !permitted || expired {
-				out.Success, out.StackStatus.State = false, nodeoperation.StackUnknown
+				out.Success, out.StackStatus.State = false, agentproto.StackUnknown
 			}
-			if err := legacyappmodel.PublishStackStatus(r.Context(), tx, a.app, c.job, out.StackStatus.State, expired, permitted); err != nil {
+			if err := deploy.PublishStackStatus(r.Context(), tx, a.app, c.job, out.StackStatus.State, expired, permitted); err != nil {
 				internalError(w, err)
 				return
 			}
@@ -441,7 +441,7 @@ func (s *Server) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.status != "running" {
-		var prior nodeoperation.Result
+		var prior agentproto.OperationResult
 		if json.Unmarshal(c.receipt, &prior) != nil || !prior.Equal(publicStackConfigResult(c.fingerprint, out)) {
 			fail(w, 409, "节点已提交其他回执")
 			return
@@ -449,7 +449,7 @@ func (s *Server) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, out)
 		return
 	}
-	var completedFile legacyappmodel.ModelFileOrder
+	var completedFile deploy.ModelFileOrder
 	if isModelFileTransport(c.job, c.fingerprint) {
 		order, allowed, busy, err := s.allowModelFileHandoff(r.Context(), tx, a, c.job, c.fingerprint, c.kind, c.id, true)
 		if err != nil {
@@ -465,7 +465,7 @@ func (s *Server) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if out.Success && (!modelFileDownloadStarted(c.receipt) ||
-			legacyappmodel.MatchIACFileReceipt(out, order.Target, order.User, order.SHA256, fmt.Sprintf("%04o", order.Mode)) == nil) {
+			deploy.MatchIACFileReceipt(out, order.Target, order.User, order.SHA256, fmt.Sprintf("%04o", order.Mode)) == nil) {
 			fail(w, http.StatusUnprocessableEntity, "模型文件回执未确认登记内容或合法下载")
 			return
 		}
@@ -507,7 +507,7 @@ func (s *Server) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 	}
 	if completedFile.StackConfig != nil {
 		key := s.modelFileScope(a.project).options.Delivery.CredentialKey
-		if e := legacyappmodel.PublishStackConfigReceipt(r.Context(), tx, completedFile, a.name, c.id, published, key); e != nil {
+		if e := deploy.PublishStackConfigReceipt(r.Context(), tx, completedFile, a.name, c.id, published, key); e != nil {
 			internalError(w, e)
 			return
 		}
@@ -519,11 +519,11 @@ func (s *Server) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
-func completeBasicTarget(ctx context.Context, tx *sql.Tx, c basicClaim, host string, out nodeoperation.Result) error {
+func completeBasicTarget(ctx context.Context, tx *sql.Tx, c basicClaim, host string, out agentproto.OperationResult) error {
 	return completeBasicTargetFrom(ctx, tx, c, host, out, "Go Agent")
 }
 
-func completeBasicTargetFrom(ctx context.Context, tx *sql.Tx, c basicClaim, host string, out nodeoperation.Result, source string) error {
+func completeBasicTargetFrom(ctx context.Context, tx *sql.Tx, c basicClaim, host string, out agentproto.OperationResult, source string) error {
 	state := "fail"
 	if out.Success {
 		state = "success"
@@ -608,7 +608,7 @@ func (s *Server) expireBasicJob(ctx context.Context) (bool, error) {
 		if err != nil || !ok {
 			return false, err
 		}
-		if err := legacyappmodel.PublishStackStatus(ctx, tx, app, job, nodeoperation.StackUnknown, true, false); err != nil {
+		if err := deploy.PublishStackStatus(ctx, tx, app, job, agentproto.StackUnknown, true, false); err != nil {
 			return false, err
 		}
 	}

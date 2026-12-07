@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"strings"
 
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacytransfer"
+	"hiops/internal/deploy"
+	"hiops/internal/delivery"
+	"hiops/internal/software"
 )
 
 func deliveryPathAliases(env, method string, content bool) []businessRoute {
@@ -26,14 +26,14 @@ func deliveryLibraryRoutes(env, method string, content bool) []businessRoute {
 	routes := deliveryPathAliases(env, method, content)
 	switch {
 	case (method == http.MethodGet || method == http.MethodHead) && !content:
-		routes = append(routes, businessRoute{"GET", legacydelivery.TemplateFileListPath})
+		routes = append(routes, businessRoute{"GET", delivery.TemplateFileListPath})
 	case (method == http.MethodGet || method == http.MethodHead) && content:
 		routes = append(routes,
 			businessRoute{"GET", "/liveops/model/api/deploy/file/download/obs"},
-			businessRoute{"POST", legacydelivery.FilePreviewPath},
-			businessRoute{"POST", legacytransfer.Prefix + "downLoadFile"})
+			businessRoute{"POST", delivery.FilePreviewPath},
+			businessRoute{"POST", software.TransferPrefix + "downLoadFile"})
 	case method == http.MethodPut && content:
-		routes = append(routes, businessRoute{"POST", legacytransfer.Prefix + "upLoadFile"})
+		routes = append(routes, businessRoute{"POST", software.TransferPrefix + "upLoadFile"})
 	}
 	return routes
 }
@@ -78,19 +78,19 @@ func (s *Server) authorizeLegacyRoutes(r *http.Request, tx *sql.Tx, write bool, 
 func libraryModelRoutes(write bool) []businessRoute {
 	if write {
 		return []businessRoute{
-			{http.MethodPost, legacydelivery.CatalogPrefix + "/script/import"},
-			{http.MethodPost, legacyappmodel.FilePrefix + "/upLoadAppModel/json"},
-			{http.MethodPost, legacyappmodel.SyncPrefix + "/importJson"},
+			{http.MethodPost, delivery.CatalogPrefix + "/script/import"},
+			{http.MethodPost, deploy.FilePrefix + "/upLoadAppModel/json"},
+			{http.MethodPost, deploy.SyncPrefix + "/importJson"},
 		}
 	}
 	return []businessRoute{
-		{http.MethodPost, legacydelivery.CatalogPrefix + "/script/query"},
-		{http.MethodPost, legacyappmodel.Prefix + "/query"},
+		{http.MethodPost, delivery.CatalogPrefix + "/script/query"},
+		{http.MethodPost, deploy.Prefix + "/query"},
 	}
 }
 
 func (s *Server) authorizeLibraryModel(r *http.Request, tx *sql.Tx, write bool) (bool, error) {
-	if s.options.Delivery.Models != (legacydelivery.ModelGateway{}) {
+	if s.options.Delivery.Models != (delivery.ModelGateway{}) {
 		return true, nil
 	}
 	return s.authorizeLegacyRoutes(r, tx, write, libraryModelRoutes(write))

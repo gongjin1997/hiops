@@ -8,13 +8,12 @@ import (
 	"strconv"
 	"strings"
 
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/legacycmdb"
-	"hiops/internal/legacyconfigcenter"
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyruntime"
-	"hiops/internal/legacysoftware"
-	"hiops/internal/legacytransfer"
+	"hiops/internal/deploy"
+	"hiops/internal/cmdb"
+	"hiops/internal/configcenter"
+	"hiops/internal/delivery"
+	"hiops/internal/gateway"
+	"hiops/internal/software"
 )
 
 const defaultInstalledEnvironment = "main"
@@ -43,15 +42,15 @@ func (s *Server) legacyAccess(next http.Handler) http.Handler {
 		if !ok {
 			return
 		}
-		if r.URL.Path == legacysoftware.SoftwareRankPath && a.Role != "admin" {
+		if r.URL.Path == software.SoftwareRankPath && a.Role != "admin" {
 			fail(w, 403, "当前角色无此操作权限")
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, legacycmdb.RolePath) && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions && a.Role != "admin" {
+		if strings.HasPrefix(r.URL.Path, cmdb.RolePath) && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions && a.Role != "admin" {
 			fail(w, 403, "当前角色无此操作权限")
 			return
 		}
-		if r.URL.Path == legacydelivery.GlobalParameterPath && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		if r.URL.Path == delivery.GlobalParameterPath && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 			reveal, _ := strconv.ParseBool(r.URL.Query().Get("decrypt"))
 			if reveal && a.Role != "admin" {
 				fail(w, 403, "查看加密参数需要环境管理员权限")
@@ -62,7 +61,7 @@ func (s *Server) legacyAccess(next http.Handler) http.Handler {
 			fail(w, 403, "需要环境管理员权限")
 			return
 		}
-		if legacycmdb.RequiresAdmin(r) && a.Role != "admin" {
+		if cmdb.RequiresAdmin(r) && a.Role != "admin" {
 			fail(w, 403, "当前角色无此操作权限")
 			return
 		}
@@ -70,7 +69,7 @@ func (s *Server) legacyAccess(next http.Handler) http.Handler {
 			fail(w, 403, "当前角色无此操作权限")
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, legacydelivery.CertPrefix) && a.Role != "admin" && (r.Method != "GET" && r.Method != "HEAD" || strings.HasSuffix(r.URL.Path, "/export/all")) {
+		if strings.HasPrefix(r.URL.Path, delivery.CertPrefix) && a.Role != "admin" && (r.Method != "GET" && r.Method != "HEAD" || strings.HasSuffix(r.URL.Path, "/export/all")) {
 			fail(w, 403, "管理证书或导出内容需要环境管理员权限")
 			return
 		}
@@ -84,20 +83,20 @@ func (s *Server) legacyAccess(next http.Handler) http.Handler {
 	})
 }
 func legacyRead(r *http.Request) bool {
-	if r.Method == http.MethodPost && legacycmdb.IsRead(r) {
+	if r.Method == http.MethodPost && cmdb.IsRead(r) {
 		return true
 	}
 	switch r.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return true
 	}
-	if strings.HasPrefix(r.URL.Path, legacyconfigcenter.Prefix+"/") {
-		return legacyconfigcenter.IsRead(r)
+	if strings.HasPrefix(r.URL.Path, configcenter.Prefix+"/") {
+		return configcenter.IsRead(r)
 	}
-	if strings.HasPrefix(r.URL.Path, legacysoftware.ApplicationPrefix+"/") {
+	if strings.HasPrefix(r.URL.Path, software.ApplicationPrefix+"/") {
 		return true
 	}
-	if legacyappmodel.IsRead(r) || legacydelivery.IsRuleQuery(r) {
+	if deploy.IsRead(r) || delivery.IsRuleQuery(r) {
 		return true
 	}
 	if r.Method != http.MethodPost {
@@ -106,7 +105,7 @@ func legacyRead(r *http.Request) bool {
 	switch strings.TrimSuffix(r.URL.Path, "/") {
 	case engineeringTemplatePrefix + "/select/obs":
 		return true
-	case "/liveops/model/api/deploy/service/param/select/obs", "/liveops/model/api/project/manage/getjson", "/liveops/foundation/api/project/package-version", "/liveops/foundation/api/project/package-json", "/liveops/foundation/api/project/items-query", legacytransfer.Prefix + "downLoadFile", "/liveops/foundation/api/obsconfig/query", legacydelivery.ProjectParamsPath, legacydelivery.SpecificationPrefix + "/view", legacydelivery.ProjectVersionsPath, legacycmdb.Prefix + "/host/list", legacyruntime.RouterPrefix + "/list", legacydelivery.CatalogPrefix + "/script/query", legacyruntime.Prefix + "/listData", legacyruntime.Prefix + "/queryOne", legacyruntime.Prefix + "/queryData", legacyruntime.Prefix + "/queryMonitor":
+	case "/liveops/model/api/deploy/service/param/select/obs", "/liveops/model/api/project/manage/getjson", "/liveops/foundation/api/project/package-version", "/liveops/foundation/api/project/package-json", "/liveops/foundation/api/project/items-query", software.TransferPrefix + "downLoadFile", "/liveops/foundation/api/obsconfig/query", delivery.ProjectParamsPath, delivery.SpecificationPrefix + "/view", delivery.ProjectVersionsPath, cmdb.Prefix + "/host/list", gateway.RouterPrefix + "/list", delivery.CatalogPrefix + "/script/query", gateway.Prefix + "/listData", gateway.Prefix + "/queryOne", gateway.Prefix + "/queryData", gateway.Prefix + "/queryMonitor":
 		return true
 	}
 	return false
@@ -133,7 +132,7 @@ func (s *Server) registerLegacyLiveOps(mux *http.ServeMux) {
 	modelAudit := func(r *http.Request, operation, target string) {
 		s.recordLegacyAudit(r, "legacy.appmodel."+operation, target)
 	}
-	modelSources := legacyappmodel.StorageSources{
+	modelSources := deploy.StorageSources{
 		StackStatus: s.stackStatusBackend(), AuthorizeStackConfigText: s.canReadStackConfigText,
 		IACAgent:      s.iacAgentBackend(),
 		ConfigWorkKey: s.options.ConfigCenter.WorkKey,
@@ -147,8 +146,8 @@ func (s *Server) registerLegacyLiveOps(mux *http.ServeMux) {
 		AuthorizeProtectedParameterDefaults: s.authorizeProtectedParameterDefaults, AuthorizeStackDeploy: s.authorizeDeploymentAction,
 		AuthorizeLibraryModel: s.authorizeLibraryModel, AuthorizeLibraryRead: s.authorizeLibraryObjectRead,
 	}
-	legacyappmodel.RegisterWithStorageSources(mux, s.DB, s.legacyAccess, modelAudit, s.options.AppDeploy, modelSources)
-	legacytransfer.Register(mux, s.DB, s.legacyAccess, s.authorizeLibraryTransfer)
+	deploy.RegisterWithStorageSources(mux, s.DB, s.legacyAccess, modelAudit, s.options.AppDeploy, modelSources)
+	software.RegisterTransfer(mux, s.DB, s.legacyAccess, s.authorizeLibraryTransfer)
 	s.registerFoundationCloudDragon(mux)
 	cmdbOptions := s.options.CMDB
 	cmdbOptions.TransferTarget = s.cmdbTransferTarget
@@ -161,16 +160,16 @@ func (s *Server) registerLegacyLiveOps(mux *http.ServeMux) {
 	cmdbOptions.Audit = func(r *http.Request, status int, _ string) {
 		s.recordLegacyAudit(r, "legacy.cmdb."+r.Method, r.URL.Path+" "+strconv.Itoa(status))
 	}
-	legacycmdb.Register(mux, s.DB, s.legacyAccess, cmdbOptions)
-	legacysoftware.Register(mux, s.DB, s.legacyAccess, s.options.Software)
-	delivery := s.registryDeliveryOptions()
-	delivery.ParameterImport = s.parameterImportScope()
-	delivery.OpenLibraryRead = s.openLegacyLibraryRead
-	delivery.AuthorizeKittingPublish = func(r *http.Request, tx *sql.Tx) (bool, error) {
+	cmdb.Register(mux, s.DB, s.legacyAccess, cmdbOptions)
+	software.Register(mux, s.DB, s.legacyAccess, s.options.Software)
+	deliveryOpts := s.registryDeliveryOptions()
+	deliveryOpts.ParameterImport = s.parameterImportScope()
+	deliveryOpts.OpenLibraryRead = s.openLegacyLibraryRead
+	deliveryOpts.AuthorizeKittingPublish = func(r *http.Request, tx *sql.Tx) (bool, error) {
 		return s.authorizeLegacyRoutes(r, tx, true, []businessRoute{{r.Method, r.URL.Path}})
 	}
-	delivery.CatalogModels = legacyappmodel.DeliveryKitting{DB: s.DB, Sources: modelSources, Audit: modelAudit}
-	legacydelivery.Register(mux, s.DB, s.legacyAccess, delivery)
+	deliveryOpts.CatalogModels = deploy.DeliveryKitting{DB: s.DB, Sources: modelSources, Audit: modelAudit}
+	delivery.Register(mux, s.DB, s.legacyAccess, deliveryOpts)
 	opts := s.options.ConfigCenter
 	if opts.PushCMDB == nil && opts.External == nil {
 		opts.PushCMDB = s.enqueueNativeCMDB
@@ -178,9 +177,9 @@ func (s *Server) registerLegacyLiveOps(mux *http.ServeMux) {
 	opts.Audit = func(r *http.Request, operation, code string) {
 		s.recordLegacyAudit(r, "legacy.config."+operation, code)
 	}
-	legacyconfigcenter.Register(mux, s.DB, s.legacyAccess, opts)
-	legacyruntime.RegisterDispatch(mux, s.DB, s.upstreams, s.legacyAccess)
-	legacyruntime.Register(mux, s.DB, s.legacyAccess, legacyruntime.Options{AuditManage: func(r *http.Request, operation string, status int) {
+	configcenter.Register(mux, s.DB, s.legacyAccess, opts)
+	gateway.RegisterDispatch(mux, s.DB, s.upstreams, s.legacyAccess)
+	gateway.Register(mux, s.DB, s.legacyAccess, gateway.Options{AuditManage: func(r *http.Request, operation string, status int) {
 		s.recordLegacyAudit(r, "legacy.runtime."+operation, strconv.Itoa(status))
 	}, AuditExport: func(r *http.Request, n int) { s.recordLegacyAudit(r, "legacy.runtime.export", strconv.Itoa(n)) }})
 }

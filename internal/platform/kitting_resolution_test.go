@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyobject"
+	"hiops/internal/delivery"
+	"hiops/internal/objectstore"
 )
 
 func TestKittingPublishRequiresCurrentDirectoryAndAccess(t *testing.T) {
@@ -43,9 +43,9 @@ func TestKittingPublishRequiresCurrentDirectoryAndAccess(t *testing.T) {
 		fmt.Fprintf(w, `{"KittingID":"fixture","Artifacts":[{"Type":"file","path":"root/%s.txt","artifact_labels":"Metadata"}]}`, name)
 	}))
 	t.Cleanup(source.Close)
-	srv, handler := projectionServer(t, Options{Delivery: legacydelivery.Options{
+	srv, handler := projectionServer(t, Options{Delivery: delivery.Options{
 		VersionSourceBucket: "source",
-		Storage:             legacyobject.ObjectStore{Endpoint: source.URL, DefaultBucket: "target", AccessKey: "fixture", SecretKey: "fixture"},
+		Storage:             objectstore.ObjectStore{Endpoint: source.URL, DefaultBucket: "target", AccessKey: "fixture", SecretKey: "fixture"},
 	}})
 	srv.DB.SetMaxOpenConns(1)
 	admin := loginProjectionUser(t, handler, "admin")
@@ -55,7 +55,7 @@ func TestKittingPublishRequiresCurrentDirectoryAndAccess(t *testing.T) {
 	create := func(t *testing.T, name string) string {
 		t.Helper()
 		var out portalInput
-		identityRequest(t, handler, http.MethodPost, legacydelivery.Prefix, portalInput{"name": name, "version": "9.0", "type": "deploy"}, admin, 200, &out)
+		identityRequest(t, handler, http.MethodPost, delivery.Prefix, portalInput{"name": name, "version": "9.0", "type": "deploy"}, admin, 200, &out)
 		id := portalText(out, "data")
 		if portalText(out, "code") != "200" || id == "" {
 			t.Fatalf("create engineering project: %v", out)

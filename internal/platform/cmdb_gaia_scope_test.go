@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"hiops/internal/gaiaprovider"
-	"hiops/internal/legacycmdb"
+	"hiops/internal/cmdb"
 )
 
 func TestCMDBGaiaUsesExactEnvironmentAndPreservesLocalHierarchy(t *testing.T) {
@@ -81,7 +81,7 @@ func TestCMDBGaiaUsesExactEnvironmentAndPreservesLocalHierarchy(t *testing.T) {
 		return gaiaprovider.HostReader{URL: server.URL + "/read-host", AppKey: label + "-app-fixture", HWID: label + "-hw-fixture", HWKey: label + "-hw-key-fixture"}
 	}
 	installedReader := hostReader(installedServer, "installed")
-	opts.CMDB = legacycmdb.Options{HostIntelligence: installedReader.Lookup, DisableInstancePermissions: true}
+	opts.CMDB = cmdb.Options{HostIntelligence: installedReader.Lookup, DisableInstancePermissions: true}
 	registry, err := json.Marshal(map[string]gaiaprovider.HostReader{bound: hostReader(boundServer, "isolated")})
 	if err != nil {
 		t.Fatal(err)
@@ -150,7 +150,7 @@ func TestCMDBGaiaUsesExactEnvironmentAndPreservesLocalHierarchy(t *testing.T) {
 		t.Helper()
 		call := func(path string, body any) {
 			t.Helper()
-			req := identityRequest(t, h, http.MethodPost, legacycmdb.Prefix+path, body, cookie, 200, &example)
+			req := identityRequest(t, h, http.MethodPost, cmdb.Prefix+path, body, cookie, 200, &example)
 			if example.Status != 200 {
 				t.Fatalf("%s %s business response: %s", label, path, req.Body.String())
 			}
@@ -174,7 +174,7 @@ func TestCMDBGaiaUsesExactEnvironmentAndPreservesLocalHierarchy(t *testing.T) {
 	runHosts("installed", db, admin)
 	viewer := grantProjectionUser(t, h, admin, "main", "gaia-read-only", "viewer")
 	viewerSession := loginProjectionUser(t, h, viewer.Username)
-	identityRequest(t, h, http.MethodPost, legacycmdb.Prefix+"/migrationhost/regionSync", []string{"installed-manual"}, viewerSession, 403, nil)
+	identityRequest(t, h, http.MethodPost, cmdb.Prefix+"/migrationhost/regionSync", []string{"installed-manual"}, viewerSession, 403, nil)
 	selected(bound)
 	runHosts("isolated", boundDB, admin)
 	selected(unbound)
@@ -198,7 +198,7 @@ func TestCMDBGaiaUsesExactEnvironmentAndPreservesLocalHierarchy(t *testing.T) {
 	}
 	h = root.Handler(nil)
 	selected("main")
-	identityRequest(t, h, http.MethodPost, legacycmdb.Prefix+"/migrationhost/regionSync", []string{"installed-manual"}, admin, 200, &example)
+	identityRequest(t, h, http.MethodPost, cmdb.Prefix+"/migrationhost/regionSync", []string{"installed-manual"}, admin, 200, &example)
 	if example.Status != 200 || installedCalls.host.Load() != rootCalls+1 || boundCalls.host.Load() != preferredCalls {
 		t.Fatal("installed environment did not use its explicit binding")
 	}

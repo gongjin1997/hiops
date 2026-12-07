@@ -7,7 +7,7 @@ import (
 	"errors"
 	"net/http"
 
-	"hiops/internal/nodeinventory"
+	"hiops/internal/agentproto"
 )
 
 func (s *Server) readManagedNodeFiles(w http.ResponseWriter, r *http.Request) {
@@ -32,7 +32,7 @@ func (s *Server) readManagedNodeFiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"nodeId": node, "managedFiles": files})
 }
 
-func (s *Server) managedNodeFiles(ctx context.Context, project, node string) ([]nodeinventory.ManagedFiles, error) {
+func (s *Server) managedNodeFiles(ctx context.Context, project, node string) ([]agentproto.ManagedFiles, error) {
 	database, application := s.DB, s.legacyAppID()
 	if project != s.legacyProject() {
 		scope, err := s.legacyEnvironment(ctx, project)
@@ -52,7 +52,7 @@ func (s *Server) managedNodeFiles(ctx context.Context, project, node string) ([]
 	if err != nil {
 		return nil, err
 	}
-	var files []nodeinventory.ManagedFiles
+	var files []agentproto.ManagedFiles
 	err = json.Unmarshal(snapshot, &files)
 	return files, err
 }

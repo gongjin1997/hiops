@@ -8,8 +8,8 @@ import (
 	"sync"
 	"testing"
 
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyobject"
+	"hiops/internal/delivery"
+	"hiops/internal/objectstore"
 )
 
 func TestV535SpecificationsHistorySwitchExpansionAndOpLogPostgres(t *testing.T) {
@@ -243,8 +243,8 @@ func TestV535ThirdPartyKittingMinIOSigV4AndEnvRegistryPrivateTLSPostgres(t *test
 
 	s, h := projectionServer(t, Options{
 		LegacyAppID: app,
-		Delivery: legacydelivery.Options{
-			Storage: legacyobject.ObjectStore{
+		Delivery: delivery.Options{
+			Storage: objectstore.ObjectStore{
 				Endpoint:         minioSrv.URL,
 				DefaultBucket:    bucket,
 				AccessKey:        "minioadmin",

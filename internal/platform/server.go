@@ -12,14 +12,14 @@ import (
 	"io"
 	"hiops/internal/gaiaprovider"
 	"hiops/internal/iacprovider"
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/legacycmdb"
-	"hiops/internal/legacyconfigcenter"
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyobject"
-	"hiops/internal/legacysoftware"
-	"hiops/internal/legacysystem"
-	"hiops/internal/upgradeartifact"
+	"hiops/internal/deploy"
+	"hiops/internal/cmdb"
+	"hiops/internal/configcenter"
+	"hiops/internal/delivery"
+	"hiops/internal/objectstore"
+	"hiops/internal/software"
+	"hiops/internal/node"
+	"hiops/internal/upgrade"
 	"log"
 	"net/http"
 	"net/url"
@@ -32,25 +32,25 @@ type Options struct {
 	EnrollmentAgentBinary     string
 	SoftwarePackageRoot       string
 	Maintenance               MaintenanceOptions
-	Upgrade                   upgradeartifact.Source
+	Upgrade                   upgrade.Source
 	Dialing                   gaiaprovider.Reports
 	IaCProvider               *iacprovider.Client
 	IaCProviders              map[string]*iacprovider.Client
 	EnvironmentDSN            string
-	CMDB                      legacycmdb.Options
+	CMDB                      cmdb.Options
 	CMDBGaiaProviders         map[string]gaiaprovider.HostReader
-	Software                  legacysoftware.Options
-	Delivery                  legacydelivery.Options
-	ConfigCenter              legacyconfigcenter.Options
+	Software                  software.Options
+	Delivery                  delivery.Options
+	ConfigCenter              configcenter.Options
 	ConfigEnvironmentWorkKeys map[string]string
 	SM4WorkKey                []byte
 	EncryptUseSM4             bool
 	AuditSigner               *AuditSigner
-	IACFileRules              legacyappmodel.IACFileRegistry
-	IACScriptRules            legacyappmodel.IACScriptRegistry
-	SendAPIRules              legacyappmodel.SendAPIRegistry
+	IACFileRules              deploy.IACFileRegistry
+	IACScriptRules            deploy.IACScriptRegistry
+	SendAPIRules              deploy.SendAPIRegistry
 	StackStatusRules   []StackStatusRegistration
-	AppDeploy          *legacyappmodel.Provider
+	AppDeploy          *deploy.Provider
 	LegacyProject      string
 	LegacyAppID        string
 	Upstreams          string
@@ -60,7 +60,7 @@ type Options struct {
 
 type Server struct {
 	saltOnce               sync.Once
-	saltBackend            *legacysystem.SaltBackend
+	saltBackend            *node.SaltBackend
 	legacyRoot             *Server
 	scopeMu                sync.Mutex
 	scopesClosed           bool
@@ -131,7 +131,7 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	if installed == "" {
 		installed = defaultInstalledEnvironment
 	}
-	options.Delivery.ParameterImportSourceID = legacydelivery.ParameterImportSourceID(options.Delivery.VersionSourceDir, options.Delivery.ParameterImportSourceID)
+	options.Delivery.ParameterImportSourceID = delivery.ParameterImportSourceID(options.Delivery.VersionSourceDir, options.Delivery.ParameterImportSourceID)
 	if provider := options.IaCProviders[installed]; provider != nil {
 		options.IaCProvider = provider
 	}
@@ -198,7 +198,7 @@ func (s *Server) bindDeliveryLibrary() {
 		o.VersionSourceDir != "" || o.VersionSourceBucket != "" || o.TemplateTargetDir != "" || o.TemplateTargetBucket != "" {
 		return
 	}
-	o.Storage = legacyobject.Native(s.DB, s.legacyAppID())
+	o.Storage = objectstore.Native(s.DB, s.legacyAppID())
 	o.VersionSourceBucket = o.Storage.DefaultBucket
 }
 

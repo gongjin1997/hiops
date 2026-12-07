@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/legacycmdb"
+	"hiops/internal/cmdb"
 )
 
 func TestCMDBOperationLogPostgres(t *testing.T) {
@@ -56,7 +56,7 @@ func TestCMDBOperationLogPostgres(t *testing.T) {
 		"data": "private-imported-response", "ip_address": "192.0.2.109",
 	})
 	writeFixture("older-go", map[string]any{
-		"operation": legacycmdb.Prefix + "/process", "operationType": "PUT", "status": 400, "message": "operation rejected",
+		"operation": cmdb.Prefix + "/process", "operationType": "PUT", "status": 400, "message": "operation rejected",
 		"opsAppid": "legacy-source-app", "userAppid": "legacy-source-app", "w3Account": "previous-operator",
 		"timestamp": "2023-01-02 10:11:12",
 	})
@@ -148,7 +148,7 @@ func TestCMDBOperationLogPostgres(t *testing.T) {
 	if legacyRow["businessDesc"] != "迁入业务" || legacyRow["createdDate"] != "2024-01-02 10:11:12" || legacyRow["createdBy"] != "handoff_legacy" {
 		t.Fatal("migrated audit page fields missing")
 	}
-	compat := list(admin, url.Values{"operation": {legacycmdb.Prefix + "/process"}, "status": {"400"}}, 3)
+	compat := list(admin, url.Values{"operation": {cmdb.Prefix + "/process"}, "status": {"400"}}, 3)
 	if compat.Rows[2]["id"] != "older-go" || compat.Rows[2]["operation"] != "修改" || compat.Rows[2]["status"] != "fail" ||
 		compat.Rows[2]["createdBy"] != "previous-operator" || compat.Rows[2]["createdDate"] != "2023-01-02 10:11:12" {
 		t.Fatal("pre-existing Go audit translation missing")
@@ -204,7 +204,7 @@ func TestCMDBOperationLogPostgres(t *testing.T) {
 		t.Fatal("administrator could not remove imported log")
 	}
 	list(admin, url.Values{"id": {"imported-ok"}}, 0)
-	list(admin, url.Values{"operation": {"删除"}, "status": {"success"}, "methodName": {"delete"}, "resourcePath": {legacycmdb.Prefix + "/log"}}, 1)
+	list(admin, url.Values{"operation": {"删除"}, "status": {"success"}, "methodName": {"delete"}, "resourcePath": {cmdb.Prefix + "/log"}}, 1)
 	if r := original.call(admin, "DELETE", "/log?id=", "", 200); r.Status != -1 || r.Message != "required params id is blank" {
 		t.Fatal("blank log deletion must return the original message")
 	}
@@ -236,7 +236,7 @@ func (f *cmdbLogFixture) bind(cookie *http.Cookie) testJSONRequest {
 
 func (f *cmdbLogFixture) call(cookie *http.Cookie, method, path, body string, status int) cmdbLogHTTPResult {
 	f.t.Helper()
-	raw := f.send(cookie, method, legacycmdb.Prefix+path, body, status)
+	raw := f.send(cookie, method, cmdb.Prefix+path, body, status)
 	var result cmdbLogHTTPResult
 	if method != "HEAD" && status == 200 {
 		if err := json.Unmarshal(raw, &result); err != nil {

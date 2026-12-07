@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"strings"
 
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/legacyobject"
+	"hiops/internal/deploy"
+	"hiops/internal/objectstore"
 )
 
 const engineeringFileApprovalField = "sealedModelFileApproval"
@@ -44,7 +44,7 @@ func (s *Server) engineeringModelFileRevision(ctx context.Context, tx *sql.Tx, c
 	if model == "" {
 		model = portalText(config, "model")
 	}
-	return legacyappmodel.DeliveryModelFileRevision(ctx, tx, app, model,
+	return deploy.DeliveryModelFileRevision(ctx, tx, app, model,
 		strings.EqualFold(portalText(params, "templateType"), "groupModel"))
 }
 
@@ -64,14 +64,14 @@ func (s *Server) sealEngineeringFileApproval(ctx context.Context, tx *sql.Tx, re
 	}
 	approval, err := s.approveModelFile(req, tx, s.legacyProject(), s.legacyAppID(), actor)
 	if err != nil {
-		var denied legacyappmodel.IACScriptRejection
+		var denied deploy.IACScriptRejection
 		if errors.As(err, &denied) {
 			return "", policyError(denied.Error())
 		}
 		return "", err
 	}
 	owner := s.engineeringFileApprovalScope(run, id, actor, revision, config)
-	sealed, err := legacyobject.SealCredential(s.options.Delivery.CredentialKey, owner, approval)
+	sealed, err := objectstore.SealCredential(s.options.Delivery.CredentialKey, owner, approval)
 	if err != nil {
 		return "", policyError("工程模型文件审批无法绑定到当前任务")
 	}
@@ -107,12 +107,12 @@ func (s *Server) openEngineeringFileApproval(ctx context.Context, tx *sql.Tx, it
 		return "", policyError("工程模型文件审批归属无效")
 	}
 	owner := s.engineeringFileApprovalScope(item.run, item.service, item.actor, revision, item.config)
-	approval, err := legacyobject.OpenCredential(s.options.Delivery.CredentialKey, owner, raw)
+	approval, err := objectstore.OpenCredential(s.options.Delivery.CredentialKey, owner, raw)
 	if err != nil || approval == "" {
 		return "", policyError("工程模型文件审批归属无效")
 	}
-	allowed, err := modelFileRiskAllowed(ctx, tx, legacyappmodel.ModelFileOrder{
-		IACFileHandoff: legacyappmodel.IACFileHandoff{IACAgentBatch: legacyappmodel.IACAgentBatch{Environment: s.legacyProject(), App: s.legacyAppID(), Actor: item.actor}},
+	allowed, err := modelFileRiskAllowed(ctx, tx, deploy.ModelFileOrder{
+		IACFileHandoff: deploy.IACFileHandoff{IACAgentBatch: deploy.IACAgentBatch{Environment: s.legacyProject(), App: s.legacyAppID(), Actor: item.actor}},
 		RiskApproval:   approval,
 	})
 	if err != nil {

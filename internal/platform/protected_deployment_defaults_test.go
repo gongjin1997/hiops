@@ -5,13 +5,13 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/legacydelivery"
+	"hiops/internal/deploy"
+	"hiops/internal/delivery"
 )
 
 func TestProtectedDeploymentDefaultsByEnvironmentAndWorker(t *testing.T) {
 	const private = "synthetic-protected-default-fixture-value"
-	s, h := projectionServer(t, Options{Delivery: legacydelivery.Options{CredentialKey: strings.Repeat("5d", 32)}})
+	s, h := projectionServer(t, Options{Delivery: delivery.Options{CredentialKey: strings.Repeat("5d", 32)}})
 	if _, err := s.DB.Exec(`INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES
  ('ops_configlabel_t','lbl-default','{"confId":"lbl-default","labelName":"lbl-default","appId":"main","attribute":"fixture"}'::jsonb),
  ('ops_configparams_t','param-default','{"paramsId":"param-default","confId":"lbl-default","key":"derived","name":"Derived","type":"string","value":"old","createdBy":"fixture","lastUpdatedBy":"fixture","version":1}'::jsonb)`); err != nil {
@@ -31,10 +31,10 @@ func TestProtectedDeploymentDefaultsByEnvironmentAndWorker(t *testing.T) {
 	identityRequest(t, h, "PATCH", testNativeAPI+"/system/environments/main", portalInput{"localDeploymentParameters": true}, admin, 200, nil)
 	for _, row := range []portalInput{{"key": "secret.default", "value": private, "encrypt": true}, {"key": "public.default", "value": "fixture-public"}} {
 		row["appid"] = "main"
-		reply(admin, "PUT", legacydelivery.GlobalParameterPath, row, "200")
+		reply(admin, "PUT", delivery.GlobalParameterPath, row, "200")
 	}
 	model := func(name, input string) any {
-		return reply(admin, "POST", legacyappmodel.Prefix+"/save", portalInput{"amName": name, "amVersion": "1", "amType": "app", "share": "N", "defaultFlageId": "global", "steps": []portalInput{
+		return reply(admin, "POST", deploy.Prefix+"/save", portalInput{"amName": name, "amVersion": "1", "amType": "app", "share": "N", "defaultFlageId": "global", "steps": []portalInput{
 			{"stepName": "配置", "stepType": "updateConfig", "configs": []portalInput{{"pid": "param-default", "name": "Derived", "key": "derived", "type": "string", "value": "${" + input + "}"}}},
 			{"stepName": "结束", "stepType": "startStep", "fixture": "${" + input + "}"},
 		}}, "200")["data"]
@@ -46,7 +46,7 @@ func TestProtectedDeploymentDefaultsByEnvironmentAndWorker(t *testing.T) {
 		if explicit {
 			body["inputParams"] = []portalInput{{"key": "secret_default", "type": "string", "value": "fixture-explicit", "protectedDefaults": true}}
 		}
-		return reply(operator, "POST", legacyappmodel.DeployPrefix+"/deployApp", body, code)["jobId"]
+		return reply(operator, "POST", deploy.DeployPrefix+"/deployApp", body, code)["jobId"]
 	}
 	deploy(protected, "operator denied protected default", "201", false)
 	explicitJob := deploy(protected, "explicit operator input", "200", true)

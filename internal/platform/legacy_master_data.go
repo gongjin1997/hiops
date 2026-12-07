@@ -6,8 +6,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"hiops/internal/legacycmdb"
-	"hiops/internal/legacydelivery"
+	"hiops/internal/cmdb"
+	"hiops/internal/delivery"
 )
 
 func (s *Server) enqueueNativeCMDB(ctx context.Context, app, actor string, body map[string]any) error {
@@ -44,13 +44,13 @@ func (s *Server) deliverNativeCMDB(ctx context.Context) (bool, error) {
 	}
 	state := "delivered"
 	var reason any
-	if err = legacycmdb.ReceiveMainData(ctx, tx, payload); err != nil {
+	if err = cmdb.ReceiveMainData(ctx, tx, payload); err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
 		// Connection and transaction failures must be retried as a whole. Only
 		// a rejected business payload is final for this queue entry.
-		if !legacycmdb.IsBusinessError(err) {
+		if !cmdb.IsBusinessError(err) {
 			return false, err
 		}
 		if _, err = tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT native_cmdb"); err != nil {
@@ -69,7 +69,7 @@ func (s *Server) processPackageWork(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	packages, err := legacydelivery.ProcessPackageWork(ctx, s.DB, s.registryDeliveryOptions())
+	packages, err := delivery.ProcessPackageWork(ctx, s.DB, s.registryDeliveryOptions())
 	if err != nil {
 		return false, err
 	}

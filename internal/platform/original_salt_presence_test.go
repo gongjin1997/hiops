@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacysystem"
+	"hiops/internal/delivery"
+	"hiops/internal/node"
 )
 
 func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
@@ -48,7 +48,7 @@ func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 	}
 
 	const source, destination = "salt://file/service.conf", "/liveops/files/service.conf"
-	srv, h := projectionServer(t, Options{Delivery: legacydelivery.Options{CredentialKey: strings.Repeat("ab", 32)}})
+	srv, h := projectionServer(t, Options{Delivery: delivery.Options{CredentialKey: strings.Repeat("ab", 32)}})
 	cookie := loginProjectionUser(t, h, "admin")
 	var actions atomic.Int32
 	var changeRule atomic.Bool
@@ -127,7 +127,7 @@ func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 		}
 		return res
 	}
-	master := save("POST", legacysystem.MasterConfigPath+"/saveSaltMaster", portalInput{"masterApi": tls.URL, "masterIp": "127.0.0.1", "username": "presence-user", "password": "presence-fixture"})
+	master := save("POST", node.MasterConfigPath+"/saveSaltMaster", portalInput{"masterApi": tls.URL, "masterIp": "127.0.0.1", "username": "presence-user", "password": "presence-fixture"})
 	id := master["data"].(map[string]any)["id"]
 	names := []string{"present", "missing", "denied", "no-rule"}
 	versions := map[string]string{}
@@ -135,10 +135,10 @@ func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 	for i, name := range names {
 		host := save("POST", "/liveops/cmdb/api/host/report", portalInput{"host_name": name, "host_innerip": fmt.Sprintf("192.0.2.%d", i+210), "pip": fmt.Sprint(id)})
 		asset := host["data"].([]any)[0].(map[string]any)["id"]
-		bind := save("PUT", legacysystem.SaltMinionBindingPath, portalInput{"assetId": asset, "masterId": id, "minionId": "salt-" + name, "expectedVersion": ""})
+		bind := save("PUT", node.SaltMinionBindingPath, portalInput{"assetId": asset, "masterId": id, "minionId": "salt-" + name, "expectedVersion": ""})
 		grants[name] = bind["data"].(map[string]any)["bindingVersion"].(string)
 		if name != "no-rule" {
-			rule := save("PUT", legacysystem.SaltMinionFilesPath, portalInput{"assetId": asset, "source": source, "destination": destination, "sha256": strings.Repeat("a", 64), "bindingVersion": grants[name], "expectedVersion": ""})
+			rule := save("PUT", node.SaltMinionFilesPath, portalInput{"assetId": asset, "source": source, "destination": destination, "sha256": strings.Repeat("a", 64), "bindingVersion": grants[name], "expectedVersion": ""})
 			versions[name] = rule["data"].(map[string]any)["ruleVersion"].(string)
 		}
 	}

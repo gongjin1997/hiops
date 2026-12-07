@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 
-	"hiops/internal/legacyappmodel"
+	"hiops/internal/deploy"
 )
 
 func (s *Server) advanceEngineeringCheck(ctx context.Context, tx *sql.Tx, i engineeringItem, state, message string) error {
@@ -48,7 +48,7 @@ func (s *Server) runEngineeringScriptCheck(ctx context.Context, tx *sql.Tx, i en
 	if _, err := tx.ExecContext(ctx, "SAVEPOINT run_test_model"); err != nil {
 		return err
 	}
-	id, status, err := legacyappmodel.RunDeliveryModelWithRuntime(ctx, tx, app, i.actor, portalText(script, "testScriptId"),
+	id, status, err := deploy.RunDeliveryModelWithRuntime(ctx, tx, app, i.actor, portalText(script, "testScriptId"),
 		portalText(i.config, "name")+"测试", app, splitEngineeringInput(script["serviceConfig"]), s.runtimeDeliveryScope(i))
 	if err != nil {
 		if _, restore := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT run_test_model"); restore != nil {

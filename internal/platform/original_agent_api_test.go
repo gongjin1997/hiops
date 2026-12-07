@@ -12,8 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyobject"
+	"hiops/internal/delivery"
+	"hiops/internal/objectstore"
 )
 
 func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
@@ -41,7 +41,7 @@ func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: legacydelivery.Options{CredentialKey: key}})
+	s, err := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: delivery.Options{CredentialKey: key}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
 		releaseHash([]byte("local-test-agent-token"))); err != nil {
 		t.Fatal(err)
 	}
-	encrypted, err := legacyobject.SealCredential(key, "master/main/1", secret)
+	encrypted, err := objectstore.SealCredential(key, "master/main/1", secret)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,20 +10,20 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/legacyappmodel"
+	"hiops/internal/deploy"
 )
 
 func TestModelFileAtomicTransportAndCancelPostgres(t *testing.T) {
 	ctx := t.Context()
 	data := []byte("registered immutable model snapshot")
-	rule := legacyappmodel.IACFileRule{Environment: "main", App: "main", User: "1000", Source: "local",
+	rule := deploy.IACFileRule{Environment: "main", App: "main", User: "1000", Source: "local",
 		Reference: "/fixture/model.bin", LocalFile: "/fixture/registered-model.bin",
 		Destination: "/liveops/files/model.bin", Mode: "0640", SHA256: releaseHash(data)}
-	wire, err := json.Marshal([]legacyappmodel.IACFileRule{rule})
+	wire, err := json.Marshal([]deploy.IACFileRule{rule})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rules, err := legacyappmodel.ParseIACFileRegistry(string(wire))
+	rules, err := deploy.ParseIACFileRegistry(string(wire))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestModelFileAtomicTransportAndCancelPostgres(t *testing.T) {
 	admin := loginProjectionUser(t, h, "admin")
 	actor := grantProjectionUser(t, h, admin, "main", "model-file-fixture-actor", "operator")
 	const membershipPath = testSystemEnvironments + "/main/members/"
-	const action = legacyappmodel.DeployPrefix + "/deployApp"
+	const action = deploy.DeployPrefix + "/deployApp"
 	exec := func(query string, args ...any) {
 		t.Helper()
 		if _, err := s.DB.ExecContext(ctx, query, args...); err != nil {
@@ -65,19 +65,19 @@ func TestModelFileAtomicTransportAndCancelPostgres(t *testing.T) {
 	if err != nil || len(bindings) != len(hosts) {
 		t.Fatalf("cannot bind the two enrolled hosts: %v %v", bindings, err)
 	}
-	order := legacyappmodel.ModelFileOrder{IACFileHandoff: legacyappmodel.IACFileHandoff{
-		IACAgentBatch: legacyappmodel.IACAgentBatch{ID: legacyappmodel.ModelFileTransportPrefix + uid(), Environment: rule.Environment,
+	order := deploy.ModelFileOrder{IACFileHandoff: deploy.IACFileHandoff{
+		IACAgentBatch: deploy.IACAgentBatch{ID: deploy.ModelFileTransportPrefix + uid(), Environment: rule.Environment,
 			App: rule.App, Actor: actor.ID, Timeout: 90, Hosts: hosts, Nodes: bindings},
 		Target: rule.Destination, User: rule.User, SHA256: rule.SHA256, Mode: 0640},
 		Action: action, ModelJob: "fixture-model-job", ModelTask: "fixture-model-task",
 		Registration: registration, Binding: binding, Deadline: time.Now().UTC().Add(90 * time.Second)}
 	tx = start()
-	if err := legacyappmodel.StageVerifiedIACFile(ctx, tx, bytes.NewReader([]byte("wrong bytes")), 11, rule.SHA256); err == nil {
+	if err := deploy.StageVerifiedIACFile(ctx, tx, bytes.NewReader([]byte("wrong bytes")), 11, rule.SHA256); err == nil {
 		t.Fatal("digest mismatch passed staging")
 	}
 	_ = tx.Rollback()
 	tx = start()
-	if err := legacyappmodel.StageVerifiedIACFile(ctx, tx, bytes.NewReader(data), int64(len(data)), rule.SHA256); err != nil {
+	if err := deploy.StageVerifiedIACFile(ctx, tx, bytes.NewReader(data), int64(len(data)), rule.SHA256); err != nil {
 		t.Fatal(err)
 	}
 	leases, err := backend.Queue(ctx, tx, order)

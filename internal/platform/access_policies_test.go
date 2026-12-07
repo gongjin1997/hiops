@@ -9,7 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/legacysystem"
+	"hiops/internal/configcenter"
+	"hiops/internal/iam"
 )
 
 func TestEnvironmentBusinessAccessPolicies(t *testing.T) {
@@ -55,7 +56,7 @@ func TestEnvironmentBusinessAccessPolicies(t *testing.T) {
 	if page := act("GET", "permmanager?permCode=warehouse.review", nil, true); page["total"] != float64(1) {
 		t.Fatal(page)
 	}
-	uri := legacysystem.DictionaryPath
+	uri := configcenter.DictionaryPath
 	verb := "GET"
 	match := portalInput{"uriPattern": uri, "method": verb, "permId": perm}
 	rule := act("POST", "authManager/add", match, true)["id"]
@@ -103,7 +104,7 @@ func TestEnvironmentBusinessAccessPolicies(t *testing.T) {
 	}
 	hasMenu := func(want bool) {
 		t.Helper()
-		menu := call("POST", legacysystem.MenuPrefix+"/root", portalInput{}, viewer, 200)
+		menu := call("POST", iam.MenuPrefix+"/root", portalInput{}, viewer, 200)
 		raw, _ := json.Marshal(menu)
 		if strings.Contains(string(raw), "权限组专栏") != want {
 			t.Fatalf("menu grant expected %t", want)

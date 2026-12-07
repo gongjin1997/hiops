@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
-	"hiops/internal/legacymodel"
+	"hiops/internal/delivery/wire"
 )
 
 //go:embed engineering_runs.sql
@@ -62,10 +62,10 @@ func engineeringErrorMessage(err error) string {
 
 func engineeringResult(w http.ResponseWriter, r *http.Request, data any, err error) {
 	if err != nil {
-		legacymodel.Write(w, r, legacymodel.Response{Code: "5000", Message: engineeringErrorMessage(err)})
+		wire.Write(w, r, wire.Response{Code: "5000", Message: engineeringErrorMessage(err)})
 		return
 	}
-	legacymodel.Write(w, r, legacymodel.Response{Code: "200", Message: "SUCCESS", Data: data})
+	wire.Write(w, r, wire.Response{Code: "200", Message: "SUCCESS", Data: data})
 }
 func engineeringKey(kind, project, id string) string {
 	if kind == "batch" {

@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"hiops/internal/legacysystem"
-	"hiops/internal/nodeoperation"
+	"hiops/internal/agentproto"
+	"hiops/internal/node"
 )
 
 func (s *Server) currentFoundationFile(ctx context.Context, w foundationSaltWork) (registeredSaltFile, error) {
@@ -53,9 +53,9 @@ func (s *Server) foundationSaltBackup(ctx context.Context, w foundationSaltWork)
 			}
 		}
 		switch {
-		case out == legacysystem.SaltFileSucceeded && err == nil:
+		case out == node.SaltFileSucceeded && err == nil:
 			message = "已确认原文件的版本备份"
-		case out == legacysystem.SaltFileFailed:
+		case out == node.SaltFileFailed:
 			message, level = "原文件备份失败，继续分发", "fail"
 		default:
 			message, level = "原文件备份结果未确认，继续分发", "fail"
@@ -106,7 +106,7 @@ func (s *Server) foundationSaltDelivery(ctx context.Context, w foundationSaltWor
 			if err := foundationSaltLog(ctx, tx, w, "check_send", "fail", reason, map[string]string{"jid": w.child, "state": state}); err != nil {
 				return err
 			}
-			return finishFoundationSalt(ctx, tx, w, nodeoperation.Result{Message: reason})
+			return finishFoundationSalt(ctx, tx, w, agentproto.OperationResult{Message: reason})
 		}
 		return nil
 	})
@@ -118,12 +118,12 @@ func (s *Server) foundationSaltAttributes(ctx context.Context, w foundationSaltW
 		return err
 	}
 	backend := s.registeredSalt()
-	inspect := func() (legacysystem.SaltFileAttributes, error) {
+	inspect := func() (node.SaltFileAttributes, error) {
 		return backend.InspectRegisteredFileAttributes(ctx, file.SaltTarget, w.destination, w.digest)
 	}
 	actual, err := inspect()
 	if err != nil {
-		if errors.Is(err, legacysystem.ErrSaltFileSourceMismatch) || errors.Is(err, legacysystem.ErrSaltFileInvalid) {
+		if errors.Is(err, node.ErrSaltFileSourceMismatch) || errors.Is(err, node.ErrSaltFileInvalid) {
 			return s.failFoundationSalt(ctx, w, "主机上的文件内容或类型已变化，无法确认文件属性")
 		}
 		return err
@@ -141,7 +141,7 @@ func (s *Server) foundationSaltAttributes(ctx context.Context, w foundationSaltW
 			return err
 		})
 	}
-	want := legacysystem.SaltFileAttributes{Owner: w.effectiveOwner, Group: w.effectiveGroup, Mode: fmt.Sprintf("%04o", w.requested.Mode)}
+	want := node.SaltFileAttributes{Owner: w.effectiveOwner, Group: w.effectiveGroup, Mode: fmt.Sprintf("%04o", w.requested.Mode)}
 	ownersMatch := actual.Owner == want.Owner && actual.Group == want.Group
 	if w.step == "mode" && !ownersMatch {
 		return s.failFoundationSalt(ctx, w, "已确认的文件属主或组发生变化，权限设置未完成")
@@ -152,9 +152,9 @@ func (s *Server) foundationSaltAttributes(ctx context.Context, w foundationSaltW
 			// expired worker. Future attempts only observe it until the deadline.
 			return nil
 		}
-		request := legacysystem.SaltFileAttributes{Owner: want.Owner, Group: want.Group}
+		request := node.SaltFileAttributes{Owner: want.Owner, Group: want.Group}
 		if w.step == "mode" {
-			request = legacysystem.SaltFileAttributes{Mode: want.Mode}
+			request = node.SaltFileAttributes{Mode: want.Mode}
 		}
 		before := func(check context.Context) error {
 			return s.withFoundationSalt(check, w, func(tx *sql.Tx, _ registeredSaltFile) error {
@@ -168,9 +168,9 @@ func (s *Server) foundationSaltAttributes(ctx context.Context, w foundationSaltW
 			return err
 		}
 		switch result {
-		case legacysystem.SaltFileFailed, legacysystem.SaltFileDigestMismatch:
+		case node.SaltFileFailed, node.SaltFileDigestMismatch:
 			return s.failFoundationSalt(ctx, w, "未能确认主机上的文件属主、模式或批准的摘要")
-		case legacysystem.SaltFileSucceeded:
+		case node.SaltFileSucceeded:
 			// The adapter verifies each operation. Observe the final complete
 			// set, including any attributes this step was meant to preserve.
 			actual, err = inspect()
@@ -198,10 +198,10 @@ func (s *Server) foundationSaltAttributes(ctx context.Context, w foundationSaltW
 			return err
 		}
 		if w.requested.OwnerPrimaryGroup {
-			return finishFoundationSalt(ctx, tx, w, nodeoperation.Result{Success: true, FileMode: actual.Mode, FileUser: actual.Owner,
+			return finishFoundationSalt(ctx, tx, w, agentproto.OperationResult{Success: true, FileMode: actual.Mode, FileUser: actual.Owner,
 				OwnerPrimaryGroup: true, SHA256: w.digest, Message: w.destination})
 		}
-		return finishFoundationSalt(ctx, tx, w, nodeoperation.Result{Success: true, FileMode: actual.Mode, FileUser: actual.Owner,
+		return finishFoundationSalt(ctx, tx, w, agentproto.OperationResult{Success: true, FileMode: actual.Mode, FileUser: actual.Owner,
 			SHA256: w.digest, Message: "已验证目标文件、属主、组和权限"})
 	})
 }

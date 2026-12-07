@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"os"
 
-	"hiops/internal/legacymodel"
-	"hiops/internal/upgradeartifact"
+	"hiops/internal/delivery/wire"
+	"hiops/internal/upgrade"
 )
 
 const upgradeLock = 785821901673
@@ -37,12 +37,12 @@ func (s *Server) registerPlatformUpgrade(m *http.ServeMux) {
 
 func platformUpgradeResult(w http.ResponseWriter, r *http.Request, data any, err error) {
 	if err == nil {
-		legacymodel.Write(w, r, legacymodel.Response{Code: "200", Message: "SUCCESS", Data: data})
+		wire.Write(w, r, wire.Response{Code: "200", Message: "SUCCESS", Data: data})
 		return
 	}
 	var bad *releaseError
 	if errors.As(err, &bad) {
-		legacymodel.Write(w, r, legacymodel.Response{Code: "5000", Message: bad.message})
+		wire.Write(w, r, wire.Response{Code: "5000", Message: bad.message})
 		return
 	}
 	internalError(w, err)
@@ -57,7 +57,7 @@ func decodePlatformUpgrade(w http.ResponseWriter, r *http.Request, target any) b
 	return true
 }
 
-func (s *Server) readPlatformUpgrade() (upgradeartifact.Release, error) {
+func (s *Server) readPlatformUpgrade() (upgrade.Release, error) {
 	rel, err := s.options.Upgrade.Candidate()
 	if errors.Is(err, os.ErrNotExist) {
 		return rel, &releaseError{404, "未检查到升级版本"}
@@ -68,7 +68,7 @@ func (s *Server) readPlatformUpgrade() (upgradeartifact.Release, error) {
 	return rel, nil
 }
 
-func checkLatestPlatformUpgrade(r *http.Request, tx *sql.Tx, rel upgradeartifact.Release) error {
+func checkLatestPlatformUpgrade(r *http.Request, tx *sql.Tx, rel upgrade.Release) error {
 	var schema int
 	err := tx.QueryRowContext(r.Context(), `SELECT max(version) FROM relay_schema_versions`).Scan(&schema)
 	if err != nil {
@@ -90,7 +90,7 @@ func checkLatestPlatformUpgrade(r *http.Request, tx *sql.Tx, rel upgradeartifact
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if upgradeartifact.VersionValue(version) >= upgradeartifact.VersionValue(rel.Version) {
+	if upgrade.VersionValue(version) >= upgrade.VersionValue(rel.Version) {
 		return &releaseError{409, "升级版本不高于最后安装的发行"}
 	}
 	return nil
@@ -119,8 +119,8 @@ func (s *Server) platformUpgradeCheck(w http.ResponseWriter, r *http.Request) {
 		err = tx.Commit()
 	}
 	platformUpgradeResult(w, r, portalInput{
-		"version": rel.Version, "kittingVersion": rel.Version, "jsonPath": upgradeartifact.ManifestName,
-		"numericVersion": upgradeartifact.VersionValue(rel.Version), "updateLiveops": true, "updateCsb": false,
+		"version": rel.Version, "kittingVersion": rel.Version, "jsonPath": upgrade.ManifestName,
+		"numericVersion": upgrade.VersionValue(rel.Version), "updateLiveops": true, "updateCsb": false,
 		"description": "可安装的 Go 离线发行", "liveopsApps": "liveops", "schemaVersion": rel.SchemaVersion,
 		"sha256": rel.BundleDigest, "binarySha256": rel.BinaryDigest,
 	}, err)
@@ -137,7 +137,7 @@ func (s *Server) platformUpgradeStart(w http.ResponseWriter, r *http.Request) {
 	}
 	rel, err := s.readPlatformUpgrade()
 	if err == nil && (selection.Version != rel.Version || selection.KittingVersion != rel.Version ||
-		selection.JSONPath != upgradeartifact.ManifestName || !selection.UpdateLiveOps || selection.UpdateCSB) {
+		selection.JSONPath != upgrade.ManifestName || !selection.UpdateLiveOps || selection.UpdateCSB) {
 		err = &releaseError{422, "请求的版本与已校验的 Go 离线发行不一致"}
 	}
 	if err != nil {
@@ -173,7 +173,7 @@ func requireUpgradeAdmin(r *http.Request, tx *sql.Tx, actor string) error {
 	return nil
 }
 
-func (s *Server) startUpgradeAttempt(r *http.Request, actor, retry string, rel upgradeartifact.Release) (portalInput, error) {
+func (s *Server) startUpgradeAttempt(r *http.Request, actor, retry string, rel upgrade.Release) (portalInput, error) {
 	ctx := r.Context()
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {

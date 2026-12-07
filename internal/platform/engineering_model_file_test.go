@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/legacydelivery"
+	"hiops/internal/deploy"
+	"hiops/internal/delivery"
 )
 
 func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
@@ -20,17 +20,17 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 			const risk = "/liveops/api/v1/projects/main/operation-risk"
 			const forged = "fake-client-approval"
 			action := engineeringAPI + "/start/deploy/" + kind
-			rule := legacyappmodel.IACFileRule{Environment: "main", App: "main", User: "1000", Source: "local", Reference: file,
+			rule := deploy.IACFileRule{Environment: "main", App: "main", User: "1000", Source: "local", Reference: file,
 				LocalFile: "/fixture/registered.bin", Destination: target, Mode: "0640", SHA256: releaseHash([]byte("fixture"))}
-			raw, err := json.Marshal([]legacyappmodel.IACFileRule{rule})
+			raw, err := json.Marshal([]deploy.IACFileRule{rule})
 			if err != nil {
 				t.Fatal(err)
 			}
-			rules, err := legacyappmodel.ParseIACFileRegistry(string(raw))
+			rules, err := deploy.ParseIACFileRegistry(string(raw))
 			if err != nil {
 				t.Fatal(err)
 			}
-			s, h := projectionServer(t, Options{IACFileRules: rules, Delivery: legacydelivery.Options{CredentialKey: strings.Repeat("71", 32)}})
+			s, h := projectionServer(t, Options{IACFileRules: rules, Delivery: delivery.Options{CredentialKey: strings.Repeat("71", 32)}})
 			admin := loginProjectionUser(t, h, "admin")
 			actor := grantProjectionUser(t, h, admin, "main", "engineering-file-fixture", "operator")
 			owner := loginProjectionUser(t, h, actor.Username)
@@ -66,12 +66,12 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			template := portalText(post(legacyappmodel.Prefix+"/save", portalInput{"amName": "Fixture File", "amVersion": "1", "amType": "app", "share": "N",
+			template := portalText(post(deploy.Prefix+"/save", portalInput{"amName": "Fixture File", "amVersion": "1", "amType": "app", "share": "N",
 				"steps": []portalInput{{"stepType": "sendFile", "stepName": "Registered File", "hostInfos": "$" + "{targets}", "filePath": file, "targetPath": target, "execUser": "1000"}}}), "data")
 			if kind == "batch" {
-				post(legacyappmodel.GroupPrefix+"/save", portalInput{"groupName": "Fixture Group", "groupVersion": "1", "serviceName": "Fixture", "microService": "Fixture",
+				post(deploy.GroupPrefix+"/save", portalInput{"groupName": "Fixture Group", "groupVersion": "1", "serviceName": "Fixture", "microService": "Fixture",
 					"amMembers": []portalInput{{"amId": template, "aliaName": "member"}}})
-				rows := post(legacyappmodel.GroupPrefix+"/query", portalInput{"groupName": "Fixture Group"})["data"].([]any)
+				rows := post(deploy.GroupPrefix+"/query", portalInput{"groupName": "Fixture Group"})["data"].([]any)
 				template = portalText(rows[0].(map[string]any), "id")
 			}
 			if template == "" {

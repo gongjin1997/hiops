@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	"hiops/internal/legacyruntime"
+	"hiops/internal/gateway"
 )
 
 func (s *Server) projectLegacyRuntime(ctx context.Context, tx *sql.Tx, environment string, write func(appID string) error) error {
@@ -28,7 +28,7 @@ func (s *Server) projectLegacyRuntime(ctx context.Context, tx *sql.Tx, environme
 func (s *Server) mirrorRule(ctx context.Context, tx *sql.Tx, environment, actor string, in gatewayInput) error {
 	return s.projectLegacyRuntime(ctx, tx, environment, func(app string) error {
 		now := time.Now().Format("2006-01-02 15:04:05")
-		row := legacyruntime.LimitConfig{ID: in.ID, CreateDate: &now, CreateBy: &actor}
+		row := gateway.LimitConfig{ID: in.ID, CreateDate: &now, CreateBy: &actor}
 		var prior []byte
 		err := tx.QueryRowContext(ctx, "SELECT payload FROM legacy_limit_config WHERE id=$1", in.ID).Scan(&prior)
 		if err == nil {
@@ -44,7 +44,7 @@ func (s *Server) mirrorRule(ctx context.Context, tx *sql.Tx, environment, actor 
 		row.Description = &in.Name
 		row.LastUpdateBy = &actor
 		row.LastUpdateDate = &now
-		return legacyruntime.WithTx(tx).SaveLimitConfig(ctx, row)
+		return gateway.WithTx(tx).SaveLimitConfig(ctx, row)
 	})
 }
 
@@ -70,8 +70,8 @@ func (s *Server) finishGatewayCall(ctx context.Context, environment, rule, call,
 		at = at.Local()
 		created := at.Format("2006-01-02 15:04:05")
 		summary := "HTTP " + strconv.Itoa(code)
-		store := legacyruntime.WithTx(tx)
-		_, err := store.SaveRequestData(ctx, legacyruntime.RequestData{
+		store := gateway.WithTx(tx)
+		_, err := store.SaveRequestData(ctx, gateway.RequestData{
 			DataID: call, APIID: &rule, Status: &status, CreateDate: &created,
 			Method: &method, URL: &path, ResponseTime: &ms, Info: &summary,
 		})

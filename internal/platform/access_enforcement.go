@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
-	"hiops/internal/legacysystem"
+	"hiops/internal/configcenter"
 )
 
 var sourceCode = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
@@ -31,7 +31,7 @@ func canonicalBusinessPath(uri string) string {
 // Use a dedicated SQL escape character; literal % and _ must never turn into wildcards.
 type businessRoute struct{ method, path string }
 
-const stackConfigSourceRead = legacysystem.ConfigPrefix + "queryAppConfig"
+const stackConfigSourceRead = configcenter.ConfigPrefix + "queryAppConfig"
 
 func readsStackConfigSource(route businessRoute) bool {
 	return (route.method == http.MethodGet || route.method == http.MethodHead) && route.path == stackConfigSourceRead

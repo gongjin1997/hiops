@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"hiops/internal/webui"
+	"hiops/internal/web"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -24,7 +24,7 @@ func TestReleasedPortalReadsAndWrites(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	server := httptest.NewServer(s.Handler(webui.Handler()))
+	server := httptest.NewServer(s.Handler(web.Handler()))
 	defer server.Close()
 	jar, _ := cookiejar.New(nil)
 	c := http.Client{Jar: jar}

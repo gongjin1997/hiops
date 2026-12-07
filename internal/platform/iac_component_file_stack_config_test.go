@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyobject"
-	"hiops/internal/legacysystem"
-	"hiops/internal/nodeoperation"
+	"hiops/internal/deploy"
+	"hiops/internal/delivery"
+	"hiops/internal/objectstore"
+	"hiops/internal/agentproto"
+	"hiops/internal/configcenter"
 )
 
 func TestStackConfigNativeTransportPostgres(t *testing.T) {
@@ -27,8 +27,8 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	const user = "fixture"
 	ctx := t.Context()
 	key := strings.Repeat("71", 32)
-	rules := legacyappmodel.IACFileRegistry{}
-	s, h := projectionServer(t, Options{IACFileRules: rules, Delivery: legacydelivery.Options{CredentialKey: key}})
+	rules := deploy.IACFileRegistry{}
+	s, h := projectionServer(t, Options{IACFileRules: rules, Delivery: delivery.Options{CredentialKey: key}})
 	admin := loginProjectionUser(t, h, "admin")
 	account := grantProjectionUser(t, h, admin, env, "stack-file-operator", "operator")
 	actor := loginProjectionUser(t, h, account.Username)
@@ -57,37 +57,37 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 		}
 		return reply
 	}
-	sourceRoute := legacysystem.ConfigPrefix + "manAppConfig"
+	sourceRoute := configcenter.ConfigPrefix + "manAppConfig"
 	source := post(sourceRoute, portalInput{"groupName": "fixture", "fileName": "settings.yml", "currFileText": firstText}, admin, "200")["data"].(map[string]any)
 	configID := portalText(source, "confId")
-	raw, err := json.Marshal([]legacyappmodel.IACFileRule{
+	raw, err := json.Marshal([]deploy.IACFileRule{
 		{Environment: env, App: app, Source: "stack-config", Reference: configID, Destination: path, User: user, Mode: "0640"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed, err := legacyappmodel.ParseIACFileRegistry(string(raw))
+	parsed, err := deploy.ParseIACFileRegistry(string(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for id, rule := range parsed {
 		rules[id] = rule
 	}
-	model := post(legacyappmodel.Prefix+"/save", portalInput{
+	model := post(deploy.Prefix+"/save", portalInput{
 		"amName": "Stack file fixture", "amVersion": "1", "amType": "app", "share": "N",
 		"steps": []portalInput{{"stepType": "startStep", "stepName": "Start"}},
 	}, actor, "200")["data"]
-	group := post(legacyappmodel.StackPrefix+"/addGroup",
+	group := post(deploy.StackPrefix+"/addGroup",
 		portalInput{"groupName": groupName, "appModelId": model, "appStackId": []any{}}, actor, "200")["data"].(map[string]any)["groupId"]
 	directory := portalInput{"hostName": host, "hostIp": address, "port": 18884, "groupId": group, "processRule": "fixture",
 		"runUser": user, "workPath": workPath, "logPath": workPath, "command": []portalInput{
 			{"name": command, "type": "config", "script": configID + " " + filename},
 		}}
-	stack := post(legacyappmodel.StackPrefix+"/addStack", directory, actor, "200")["data"]
+	stack := post(deploy.StackPrefix+"/addStack", directory, actor, "200")["data"]
 	op := portalInput{"stackId": stack, "exceType": command, "pluginType": "go"}
 	start := func() string {
 		t.Helper()
-		id := portalText(post(legacyappmodel.StackStatusDeployPath, op, actor, "200"), "jobId")
+		id := portalText(post(deploy.StackStatusDeployPath, op, actor, "200"), "jobId")
 		if id == "" {
 			t.Fatal("original stack command returned no original job ID")
 		}
@@ -96,7 +96,7 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	var transport string
 	log := func(id, want string) map[string]any {
 		t.Helper()
-		reply := post(legacyappmodel.StackPrefix+"/queryStackLog", portalInput{"stackId": stack, "stackLogId": id}, admin, "200")
+		reply := post(deploy.StackPrefix+"/queryStackLog", portalInput{"stackId": stack, "stackLogId": id}, admin, "200")
 		rows := reply["data"].([]any)
 		if len(rows) != 1 {
 			t.Fatal("identified stack log not present")
@@ -116,12 +116,12 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 		}
 		deadline := time.Now().Add(10 * time.Second)
 		for {
-			req := httptest.NewRequest(method, nodeoperation.Prefix+suffix, bytes.NewReader(wire)).WithContext(ctx)
+			req := httptest.NewRequest(method, agentproto.OperationPrefix+suffix, bytes.NewReader(wire)).WithContext(ctx)
 			req.Header.Set("Authorization", "Bearer "+token)
 			req.Header.Set("X-Node-ID", nodeID)
 			req.Header.Set("X-Lease-Token", lease)
-			req.Header.Set(nodeoperation.ModelFileHeader, version)
-			req.Header.Set(nodeoperation.FileReceiptHeader, nodeoperation.FileReceiptVersion)
+			req.Header.Set(agentproto.ModelFileHeader, version)
+			req.Header.Set(agentproto.FileReceiptHeader, agentproto.FileReceiptVersion)
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, req)
 			if slices.Contains(want, w.Code) {
@@ -135,9 +135,9 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 			time.Sleep(25 * time.Millisecond)
 		}
 	}
-	claim := func(version string, present bool) *nodeoperation.Work {
+	claim := func(version string, present bool) *agentproto.OperationWork {
 		t.Helper()
-		var reply struct{ Work *nodeoperation.Work }
+		var reply struct{ Work *agentproto.OperationWork }
 		var r *httptest.ResponseRecorder
 		deadline := time.Now().Add(10 * time.Second)
 		for {
@@ -160,8 +160,8 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 		}
 		return reply.Work
 	}
-	stackResult := func(work *nodeoperation.Work, mode string) nodeoperation.Result {
-		return nodeoperation.Result{Success: true, Message: work.Path, SHA256: work.SHA256, FileUser: work.User, FileMode: mode, OwnerPrimaryGroup: true}
+	stackResult := func(work *agentproto.OperationWork, mode string) agentproto.OperationResult {
+		return agentproto.OperationResult{Success: true, Message: work.Path, SHA256: work.SHA256, FileUser: work.User, FileMode: mode, OwnerPrimaryGroup: true}
 	}
 
 	id := start()
@@ -177,7 +177,7 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 		strings.Contains(params, "fixture: ") || strings.Contains(exposed, "fixture: ") {
 		t.Fatalf("stack configuration queue stored an invalid snapshot: %v", err)
 	}
-	var metadata struct{ ModelFile legacyappmodel.ModelFileOrder }
+	var metadata struct{ ModelFile deploy.ModelFileOrder }
 	if err := json.Unmarshal([]byte(params), &metadata); err != nil || metadata.ModelFile.StackConfig == nil {
 		t.Fatal("missing typed sealed transport ownership")
 	}
@@ -188,17 +188,17 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	if validModelFileOrder(malformed) {
 		t.Fatal("the transport accepted a work path rejected by the stack command parser")
 	}
-	clear, err := legacyobject.OpenCredential(key, stackConfigSnapshotOwner(metadata.ModelFile, fingerprint), sealed)
+	clear, err := objectstore.OpenCredential(key, stackConfigSnapshotOwner(metadata.ModelFile, fingerprint), sealed)
 	if err != nil || clear != firstText {
 		t.Fatal("queue did not seal the actual original config bytes")
 	}
 	cross := metadata.ModelFile
 	cross.ID += "-copied"
-	if _, err := legacyobject.OpenCredential(key, stackConfigSnapshotOwner(cross, fingerprint), sealed); err == nil {
+	if _, err := objectstore.OpenCredential(key, stackConfigSnapshotOwner(cross, fingerprint), sealed); err == nil {
 		t.Fatal("a copied configuration ciphertext authenticated for a different transport")
 	}
 	claim("", false)
-	work := claim(nodeoperation.ModelFileVersion, true)
+	work := claim(agentproto.ModelFileVersion, true)
 	// Advance the source to another revision before downloading.
 	post(sourceRoute, portalInput{"confId": configID, "groupName": "fixture", "fileName": "settings.yml",
 		"currVersion": "V0", "currFileText": secondText}, admin, "200")
@@ -237,11 +237,11 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 		t.Fatalf("published the wrong source revision: %v", version)
 	}
 	agent(http.MethodPost, work.ID+"/result", "", work.Lease, stackResult(work, "0640"), 200)
-	claim(nodeoperation.ModelFileVersion, false)
+	claim(agentproto.ModelFileVersion, false)
 
 	deniedID := start()
 	log(deniedID, "running")
-	leased := claim(nodeoperation.ModelFileVersion, true)
+	leased := claim(agentproto.ModelFileVersion, true)
 	identityRequest(t, h, http.MethodPut, testSystemEnvironments+"/main/members/"+account.ID, portalInput{"role": "viewer"}, admin, 200, nil)
 	agent(http.MethodGet, leased.ID+"/file", "", leased.Lease, nil, 403)
 	agent(http.MethodPost, leased.ID+"/result", "", leased.Lease, stackResult(leased, "0640"), 403)
@@ -256,10 +256,10 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	identityRequest(t, h, http.MethodPut, testSystemEnvironments+"/main/members/"+account.ID, portalInput{"role": "operator"}, admin, 200, nil)
 	reboundID := start()
 	log(reboundID, "running")
-	rebound := claim(nodeoperation.ModelFileVersion, true)
+	rebound := claim(agentproto.ModelFileVersion, true)
 	directory["stackId"] = stack
 	directory["workPath"] = "/liveops/files/rebound"
-	post(legacyappmodel.StackPrefix+"/addStack", directory, actor, "200")
+	post(deploy.StackPrefix+"/addStack", directory, actor, "200")
 	// The configuration cannot be issued after an edit of the member binding.
 	got = agent(http.MethodGet, rebound.ID+"/file", "", rebound.Lease, nil, 403, 409)
 	if strings.Contains(got.Body.String(), secondText) {

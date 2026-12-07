@@ -5,8 +5,8 @@ import (
 	"errors"
 	"strings"
 
-	"hiops/internal/legacycmdb"
-	"hiops/internal/legacysystem"
+	"hiops/internal/cmdb"
+	"hiops/internal/node"
 )
 
 const maxCMDBSaltScanTargets = 64
@@ -14,7 +14,7 @@ const maxCMDBSaltScanTargets = 64
 // scanCMDBSaltHosts probes and collects read-only OS/CPU/Memory/Disk inventory
 // from registered Salt 3008.6 Minions bound to the specified environment and
 // application. All Salt HTTPS calls occur strictly outside any DB transaction.
-func (s *Server) scanCMDBSaltHosts(ctx context.Context, project, app, actor string, names []string) ([]legacycmdb.SaltHostObservation, error) {
+func (s *Server) scanCMDBSaltHosts(ctx context.Context, project, app, actor string, names []string) ([]cmdb.SaltHostObservation, error) {
 	if project == "" || app == "" || actor == "" || len(names) == 0 {
 		return nil, nil
 	}
@@ -42,7 +42,7 @@ func (s *Server) scanCMDBSaltHosts(ctx context.Context, project, app, actor stri
 	if err != nil {
 		return nil, err
 	}
-	var targets []legacysystem.SaltTarget
+	var targets []node.SaltTarget
 	seen := make(map[string]bool, len(names))
 	err = targetSrv.withSaltFileTables(ctx, tx, func(control string) error {
 		for _, raw := range names {
@@ -54,8 +54,8 @@ func (s *Server) scanCMDBSaltHosts(ctx context.Context, project, app, actor stri
 			if len(targets) >= maxCMDBSaltScanTargets {
 				break
 			}
-			found, e := legacysystem.SaltTargets(ctx, tx, control, project, app, name)
-			if errors.Is(e, legacysystem.ErrSaltTargetAmbiguous) {
+			found, e := node.SaltTargets(ctx, tx, control, project, app, name)
+			if errors.Is(e, node.ErrSaltTargetAmbiguous) {
 				continue
 			}
 			if e != nil {
@@ -73,7 +73,7 @@ func (s *Server) scanCMDBSaltHosts(ctx context.Context, project, app, actor stri
 	}
 
 	backend := targetSrv.registeredSalt()
-	observations := make([]legacycmdb.SaltHostObservation, 0, len(targets))
+	observations := make([]cmdb.SaltHostObservation, 0, len(targets))
 	for _, target := range targets {
 		if ctx.Err() != nil {
 			break
@@ -82,7 +82,7 @@ func (s *Server) scanCMDBSaltHosts(ctx context.Context, project, app, actor stri
 		if pingErr != nil || !online {
 			continue
 		}
-		obs := legacycmdb.SaltHostObservation{
+		obs := cmdb.SaltHostObservation{
 			AssetID:  target.AssetID,
 			HostName: target.Name,
 			HostIP:   target.IP,

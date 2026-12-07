@@ -9,7 +9,7 @@ import (
 	"net/url"
 	"strings"
 
-	"hiops/internal/legacyappmodel"
+	"hiops/internal/deploy"
 )
 
 type engineeringItem struct {
@@ -36,7 +36,7 @@ func readEngineeringItem(ctx context.Context, tx *sql.Tx) (engineeringItem, erro
 }
 func mapField(row portalInput, key string) portalInput { v, _ := row[key].(map[string]any); return v }
 
-func (s *Server) runtimeDeliveryScope(item engineeringItem) legacyappmodel.DeliveryRuntimeScope {
+func (s *Server) runtimeDeliveryScope(item engineeringItem) deploy.DeliveryRuntimeScope {
 	action := portalText(item.config, "runtimeWriteAction")
 	path := engineeringAPI + "/start/" + item.stage
 	validAction := action == path+"/single" || action == path+"/batch" ||
@@ -44,9 +44,9 @@ func (s *Server) runtimeDeliveryScope(item engineeringItem) legacyappmodel.Deliv
 		item.stage == "start" && action == engineeringServiceAPI+"/dialingstart" ||
 		item.stage == "test" && (action == engineeringServiceAPI+"/dialingtest" || action == engineeringServiceAPI+"/dialingtest/all")
 	if !validAction {
-		return legacyappmodel.DeliveryRuntimeScope{}
+		return deploy.DeliveryRuntimeScope{}
 	}
-	return legacyappmodel.DeliveryRuntimeScope{
+	return deploy.DeliveryRuntimeScope{
 		IACInstallMinion: s.iacInstallMinionBackend(),
 		IACAgent:         s.iacAgentBackend(),
 		Provider:         s.options.AppDeploy, Action: action, CredentialKey: s.options.Delivery.CredentialKey,
@@ -180,9 +180,9 @@ func (s *Server) processEngineering(ctx context.Context) (bool, error) {
 		}
 		if strings.EqualFold(portalText(params, "templateType"), "groupModel") {
 			provider, templateType = "appDeployGroup", "groupModel"
-			id, status, e = legacyappmodel.RunDeliveryGroupWithRuntime(ctx, tx, app, item.actor, model, name+"-"+item.run, values, runtime)
+			id, status, e = deploy.RunDeliveryGroupWithRuntime(ctx, tx, app, item.actor, model, name+"-"+item.run, values, runtime)
 		} else {
-			id, status, e = legacyappmodel.RunDeliveryModelWithRuntime(ctx, tx, app, item.actor, model, name, region, values, runtime)
+			id, status, e = deploy.RunDeliveryModelWithRuntime(ctx, tx, app, item.actor, model, name, region, values, runtime)
 		}
 		if e != nil {
 			if _, err = tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT invoke_model"); err != nil {

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"unicode"
 
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/nodeoperation"
+	"hiops/internal/deploy"
+	"hiops/internal/agentproto"
 )
 
 const stackStatusFingerprint = "stack-status-v1/"
@@ -53,9 +53,9 @@ func ParseStackStatusRegistrations(raw string) ([]StackStatusRegistration, error
 		l := locator{rule.Environment, rule.App, rule.Host, rule.Address, rule.selector()}
 		n := service{rule.Environment, rule.App, rule.Node, rule.ID}
 		if err != nil || addr.Zone() != "" || addr.String() != rule.Address || rule.Port < 1 || rule.Port > 65535 ||
-			!nodeoperation.ValidStackStatusID(rule.Environment) || !nodeoperation.ValidStackStatusID(rule.App) ||
-			!nodeoperation.ValidStackStatusID(rule.Host) || !nodeoperation.ValidStackStatusID(rule.Node) ||
-			!nodeoperation.ValidStackStatusID(rule.ID) || strings.TrimSpace(rule.Rule) == "" || len(rule.Rule) > 255 ||
+			!agentproto.ValidStackStatusID(rule.Environment) || !agentproto.ValidStackStatusID(rule.App) ||
+			!agentproto.ValidStackStatusID(rule.Host) || !agentproto.ValidStackStatusID(rule.Node) ||
+			!agentproto.ValidStackStatusID(rule.ID) || strings.TrimSpace(rule.Rule) == "" || len(rule.Rule) > 255 ||
 			strings.ContainsFunc(rule.Rule, unicode.IsControl) || seen[l] || services[n] {
 			return nil, bad
 		}
@@ -65,15 +65,15 @@ func ParseStackStatusRegistrations(raw string) ([]StackStatusRegistration, error
 }
 
 func (rule StackStatusRegistration) selector() string {
-	return nodeoperation.StackStatusSelector(strconv.Itoa(rule.Port), rule.Rule)
+	return agentproto.StackStatusSelector(strconv.Itoa(rule.Port), rule.Rule)
 }
 
-func (s *Server) stackStatusBackend() legacyappmodel.StackStatusBackend {
-	return legacyappmodel.StackStatusBackend{Queue: s.queueStackStatus, State: s.readStackStatus}
+func (s *Server) stackStatusBackend() deploy.StackStatusBackend {
+	return deploy.StackStatusBackend{Queue: s.queueStackStatus, State: s.readStackStatus}
 }
 
-func (s *Server) stackStatusRegistration(env string, req legacyappmodel.StackStatusRequest) (StackStatusRegistration, bool) {
-	selector := nodeoperation.StackStatusSelector(req.Port, req.Rule)
+func (s *Server) stackStatusRegistration(env string, req deploy.StackStatusRequest) (StackStatusRegistration, bool) {
+	selector := agentproto.StackStatusSelector(req.Port, req.Rule)
 	for _, rule := range s.platformServer().options.StackStatusRules {
 		if rule.Environment == env && rule.App == req.App && rule.Host == req.Host &&
 			rule.Address == req.Address && rule.selector() == selector {
@@ -83,24 +83,24 @@ func (s *Server) stackStatusRegistration(env string, req legacyappmodel.StackSta
 	return StackStatusRegistration{}, false
 }
 
-func (s *Server) queueStackStatus(ctx context.Context, tx *sql.Tx, req legacyappmodel.StackStatusRequest) error {
+func (s *Server) queueStackStatus(ctx context.Context, tx *sql.Tx, req deploy.StackStatusRequest) error {
 	env := s.legacyProject()
 	rule, ok := s.stackStatusRegistration(env, req)
 	if !ok || req.App != s.legacyAppID() {
-		return legacyappmodel.IACScriptRejection("本环境未登记此节点、端口与进程规则的状态检查")
+		return deploy.IACScriptRejection("本环境未登记此节点、端口与进程规则的状态检查")
 	}
-	allowed, err := s.authorizeIACRoute(ctx, tx, req.Actor, legacyappmodel.StackStatusDeployPath)
+	allowed, err := s.authorizeIACRoute(ctx, tx, req.Actor, deploy.StackStatusDeployPath)
 	if err != nil {
 		return err
 	}
 	if !allowed {
-		return legacyappmodel.IACScriptRejection("当前账号无权执行本环境的堆栈状态检查")
+		return deploy.IACScriptRejection("当前账号无权执行本环境的堆栈状态检查")
 	}
 	var node, zone string
 	err = tx.QueryRowContext(ctx, `SELECT id,environment FROM nodes WHERE project_id=$1 AND id=$2 AND name=$3
  AND address=$4 AND disabled_at IS NULL FOR SHARE`, env, rule.Node, rule.Host, rule.Address).Scan(&node, &zone)
 	if errors.Is(err, sql.ErrNoRows) {
-		return legacyappmodel.IACScriptRejection("堆栈状态检查节点未登记或已变更")
+		return deploy.IACScriptRejection("堆栈状态检查节点未登记或已变更")
 	}
 	if err != nil {
 		return err
@@ -113,17 +113,17 @@ func (s *Server) queueStackStatus(ctx context.Context, tx *sql.Tx, req legacyapp
 		return err
 	}
 	if busy {
-		return legacyappmodel.IACScriptRejection("当前堆栈状态仍在检查")
+		return deploy.IACScriptRejection("当前堆栈状态仍在检查")
 	}
-	plan := legacyappmodel.IACAgentBatch{ID: req.ID, Environment: env, App: req.App, Actor: req.Actor, Timeout: stackStatusTimeout,
-		Hosts: []string{req.Host}, Nodes: map[string]legacyappmodel.IACNode{req.Host: {Address: req.Address}}}
-	work := nodeoperation.Work{Timeout: plan.Timeout, StackStatus: &nodeoperation.StackStatusWork{
+	plan := deploy.IACAgentBatch{ID: req.ID, Environment: env, App: req.App, Actor: req.Actor, Timeout: stackStatusTimeout,
+		Hosts: []string{req.Host}, Nodes: map[string]deploy.IACNode{req.Host: {Address: req.Address}}}
+	work := agentproto.OperationWork{Timeout: plan.Timeout, StackStatus: &agentproto.StackStatusWork{
 		EnvironmentID: env, ServiceID: rule.ID, Selector: rule.selector(),
 	}}
 	_, err = queueIACBasicJob(ctx, tx, plan, work, "runscript", "堆栈状态检查", "固定只读堆栈状态检查已登记", fp)
 	var invalid *releaseError
 	if errors.As(err, &invalid) && invalid.status == http.StatusUnprocessableEntity {
-		return legacyappmodel.IACScriptRejection(invalid.message)
+		return deploy.IACScriptRejection(invalid.message)
 	}
 	if err != nil {
 		return err
@@ -132,18 +132,18 @@ func (s *Server) queueStackStatus(ctx context.Context, tx *sql.Tx, req legacyapp
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_basic_targets WHERE job=$1 AND node_id=$2 AND environment=$3)`,
 		req.ID, node, zone).Scan(&exact)
 	if err == nil && !exact {
-		return legacyappmodel.IACScriptRejection("堆栈状态检查节点身份已变更")
+		return deploy.IACScriptRejection("堆栈状态检查节点身份已变更")
 	}
 	return err
 }
 
-func (s *Server) allowStackStatus(ctx context.Context, tx *sql.Tx, a basicNodeIdentity, job, fp string, work *nodeoperation.StackStatusWork) (bool, error) {
+func (s *Server) allowStackStatus(ctx context.Context, tx *sql.Tx, a basicNodeIdentity, job, fp string, work *agentproto.StackStatusWork) (bool, error) {
 	stack, ok := strings.CutPrefix(fp, stackStatusFingerprint)
-	if !ok || !nodeoperation.ValidStackStatusID(stack) || work == nil || !work.Valid() || work.EnvironmentID != a.project {
+	if !ok || !agentproto.ValidStackStatusID(stack) || work == nil || !work.Valid() || work.EnvironmentID != a.project {
 		return false, nil
 	}
-	req, err := legacyappmodel.ReadStackStatusTarget(ctx, tx, a.app, stack)
-	if errors.Is(err, sql.ErrNoRows) || legacyappmodel.IsStackStatusRejection(err) {
+	req, err := deploy.ReadStackStatusTarget(ctx, tx, a.app, stack)
+	if errors.Is(err, sql.ErrNoRows) || deploy.IsStackStatusRejection(err) {
 		return false, nil
 	}
 	if err != nil {
@@ -167,21 +167,21 @@ func (s *Server) allowStackStatus(ctx context.Context, tx *sql.Tx, a basicNodeId
 	if a.project != s.legacyProject() {
 		scope = &Server{options: s.environmentOptions(a.project), legacyRoot: s.platformServer()}
 	}
-	return scope.authorizeIACRoute(ctx, tx, owner, legacyappmodel.StackStatusDeployPath)
+	return scope.authorizeIACRoute(ctx, tx, owner, deploy.StackStatusDeployPath)
 }
 
 func (s *Server) readStackStatus(ctx context.Context, tx *sql.Tx, id, app string) (string, error) {
 	var state string
 	var receipt []byte
 	var expired, timely bool
-	var service nodeoperation.StackStatusWork
+	var service agentproto.StackStatusWork
 	err := tx.QueryRowContext(ctx, `SELECT t.status,t.receipt,j.deadline<=clock_timestamp(),coalesce(t.finished_at<=j.deadline,false),
  j.parameters#>>'{stackStatus,environmentId}',j.parameters#>>'{stackStatus,serviceId}',j.parameters#>>'{stackStatus,selector}'
  FROM liveops_basic_targets t JOIN liveops_basic_jobs j ON j.job=t.job JOIN ops_job_t o ON o.job_oid=j.job
  WHERE j.job=$1 AND o.appid=$2 AND starts_with(j.fingerprint,$3)`, id, app, stackStatusFingerprint).
 		Scan(&state, &receipt, &expired, &timely, &service.EnvironmentID, &service.ServiceID, &service.Selector)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nodeoperation.StackUnknown, nil
+		return agentproto.StackUnknown, nil
 	}
 	if err != nil {
 		return "", err
@@ -192,15 +192,15 @@ func (s *Server) readStackStatus(ctx context.Context, tx *sql.Tx, id, app string
 		}
 		return "", nil
 	}
-	var result nodeoperation.Result
+	var result agentproto.OperationResult
 	if !timely || service.EnvironmentID != s.legacyProject() || !service.Valid() ||
 		json.Unmarshal(receipt, &result) != nil || !result.StackStatus.ValidFor(&service, result.Success) {
-		return nodeoperation.StackUnknown, nil
+		return agentproto.StackUnknown, nil
 	}
 	return result.StackStatus.State, nil
 }
 
-func readStackStatusWork(ctx context.Context, tx *sql.Tx, job string, meta *nodeoperation.StackStatusWork) (bool, error) {
+func readStackStatusWork(ctx context.Context, tx *sql.Tx, job string, meta *agentproto.StackStatusWork) (bool, error) {
 	var raw []byte
 	err := tx.QueryRowContext(ctx, `SELECT parameters->'stackStatus' FROM liveops_basic_jobs
  WHERE job=$1 AND starts_with(fingerprint,$2)`, job, stackStatusFingerprint).Scan(&raw)
@@ -221,7 +221,7 @@ func tryStackStatusWriteLock(ctx context.Context, tx *sql.Tx) (bool, error) {
 	return locked, err
 }
 
-func readStackStatusReceipt(w http.ResponseWriter, r *http.Request, out *nodeoperation.Result) bool {
+func readStackStatusReceipt(w http.ResponseWriter, r *http.Request, out *agentproto.OperationResult) bool {
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2048))
 	if err == nil {
 		var fields, status map[string]json.RawMessage

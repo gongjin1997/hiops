@@ -19,9 +19,9 @@ import (
 
 	_ "github.com/lib/pq"
 	"hiops/internal/conf"
-	"hiops/internal/downloadstage"
+	"hiops/internal/software"
 	"hiops/internal/platform"
-	"hiops/internal/webui"
+	"hiops/internal/web"
 )
 
 func main() {
@@ -69,7 +69,7 @@ func run(args []string, stdout io.Writer) error {
 		// Multipart forms and workbook decoders use os.TempDir internally.
 		// Keep their working files on this instance's disk, under a process
 		// lock so a restart can reclaim the abandoned directory.
-		dir, release, err := downloadstage.New()
+		dir, release, err := software.NewDownloadStage()
 		if err != nil {
 			return err
 		}
@@ -119,7 +119,7 @@ func run(args []string, stdout io.Writer) error {
 	}
 
 	addr := cfg.Server.Listen
-	server := &http.Server{Addr: addr, Handler: app.Handler(webui.Handler()), ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 2 * time.Minute, WriteTimeout: 2 * time.Minute, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 32 << 10}
+	server := &http.Server{Addr: addr, Handler: app.Handler(web.Handler()), ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 2 * time.Minute, WriteTimeout: 2 * time.Minute, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 32 << 10}
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
@@ -196,7 +196,7 @@ func runAdmin(args []string, stdout io.Writer) error {
 func startServiceWorkers(parent context.Context, mode string, app *platform.Server) func() {
 	ctx, cancel := context.WithCancel(parent)
 	var workers sync.WaitGroup
-	workers.Go(func() { downloadstage.Run(ctx) })
+	workers.Go(func() { software.RunDownloadStageReaper(ctx) })
 	if mode != "api" {
 		workers.Go(func() { app.RunSchedulers(ctx) })
 	}

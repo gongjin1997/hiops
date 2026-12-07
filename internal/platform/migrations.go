@@ -5,14 +5,16 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/legacycmdb"
-	"hiops/internal/legacyconfigcenter"
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyruntime"
-	"hiops/internal/legacysoftware"
-	"hiops/internal/legacysystem"
-	"hiops/internal/legacytransfer"
+	"hiops/internal/deploy"
+	"hiops/internal/cmdb"
+	"hiops/internal/configcenter"
+	"hiops/internal/delivery"
+	"hiops/internal/gateway"
+	"hiops/internal/software"
+	auditpkg "hiops/internal/audit"
+	"hiops/internal/iam"
+	"hiops/internal/node"
+	"hiops/internal/ops"
 )
 
 type schemaMigration struct {
@@ -102,69 +104,69 @@ func schemaMigrations() []schemaMigration {
 		{11, "计划调度", scheduleSchema, false},
 		{12, "应用发布授权", appAccessSchema, false},
 		{13, "接口规则与调用记录", gatewaySchema, false},
-		{15, "LiveOps 运行时规则与调用记录", legacyruntime.Schema, true},
-		{16, "LiveOps 交付工程与进度", legacydelivery.Schema, true},
-		{17, "LiveOps CMDB 建模", legacycmdb.Schema, true},
-		{18, "LiveOps 配置中心与元数据", legacyconfigcenter.Schema, true},
-		{19, "LiveOps 主数据异步投递", legacyconfigcenter.PushSchema, true},
-		{20, "LiveOps 交付服务目录", legacydelivery.CatalogSchema, true},
-		{21, "LiveOps 软件版本及文件引用", legacysoftware.Schema, true},
-		{22, "LiveOps 交付日志层级", legacydelivery.LogSchema, true},
-		{23, "LiveOps 软件发布操作记录", legacysoftware.RecordSchema, true},
-		{24, "LiveOps 运行时规则及路由登记", legacyruntime.ManageSchema, true},
-		{25, "LiveOps 主数据投递目的地", legacyconfigcenter.DestinationSchema, true},
+		{15, "LiveOps 运行时规则与调用记录", gateway.Schema, true},
+		{16, "LiveOps 交付工程与进度", delivery.Schema, true},
+		{17, "LiveOps CMDB 建模", cmdb.Schema, true},
+		{18, "LiveOps 配置中心与元数据", configcenter.Schema, true},
+		{19, "LiveOps 主数据异步投递", configcenter.PushSchema, true},
+		{20, "LiveOps 交付服务目录", delivery.CatalogSchema, true},
+		{21, "LiveOps 软件版本及文件引用", software.Schema, true},
+		{22, "LiveOps 交付日志层级", delivery.LogSchema, true},
+		{23, "LiveOps 软件发布操作记录", software.RecordSchema, true},
+		{24, "LiveOps 运行时规则及路由登记", gateway.ManageSchema, true},
+		{25, "LiveOps 主数据投递目的地", configcenter.DestinationSchema, true},
 		{26, "LiveOps IAM 登录与应用标识", legacyPortalIdentitySchema, false},
-		{27, "LiveOps 门户角色与栏目", legacysystem.MenuSchema + "\nALTER TABLE sessions ADD COLUMN portal_role text;", false},
-		{28, "LiveOps 交付准备与服务执行记录", legacydelivery.PreparationSchema, true},
-		{29, "LiveOps 门户作业与统计数据", legacysystem.DashboardSchema, true},
-		{31, "交付服务规格索引", legacydelivery.SpecificationSchema, true},
+		{27, "LiveOps 门户角色与栏目", iam.MenuSchema + "\nALTER TABLE sessions ADD COLUMN portal_role text;", false},
+		{28, "LiveOps 交付准备与服务执行记录", delivery.PreparationSchema, true},
+		{29, "LiveOps 门户作业与统计数据", ops.DashboardSchema, true},
+		{31, "交付服务规格索引", delivery.SpecificationSchema, true},
 		{32, "本地账号生命周期与审计", nativeAccountsSchema, false},
 		{33, "LiveOps 专属账号启用", liveOpsIdentitySchema, false},
 		{34, "系统环境与环境授权", systemEnvironmentSchema, false},
 		{35, "业务环境存储登记", environmentStorageSchema, false},
-		{38, "应用模板索引", legacyappmodel.Schema, true},
-		{39, "系统业务字典", legacysystem.DictionarySchema, true},
-		{40, "系统操作日志", legacysystem.OperationLogSchema, false},
-		{42, "制品路径规则及分组", legacydelivery.RulesSchema, true},
-		{43, "制品仓库与分类", legacydelivery.RepositorySchema, true},
-		{44, "基础作业步骤、主机及执行日志", legacysystem.BasicLogSchema, true},
-		{45, "产品与应用层级", legacysoftware.ArchitectureSchema, true},
-		{47, "应用配置版本与读取凭证", legacysystem.ConfigSchema, true},
+		{38, "应用模板索引", deploy.Schema, true},
+		{39, "系统业务字典", configcenter.DictionarySchema, true},
+		{40, "系统操作日志", auditpkg.OperationLogSchema, false},
+		{42, "制品路径规则及分组", delivery.RulesSchema, true},
+		{43, "制品仓库与分类", delivery.RepositorySchema, true},
+		{44, "基础作业步骤、主机及执行日志", ops.BasicLogSchema, true},
+		{45, "产品与应用层级", software.ArchitectureSchema, true},
+		{47, "应用配置版本与读取凭证", configcenter.ConfigSchema, true},
 		{48, "本地账号旧协议目录编号", accountDirectorySchema, false},
-		{49, "证书参数及有效期", legacydelivery.CertificateSchema, true},
-		{51, "运行时路由限流窗口", legacyruntime.DispatchSchema, true},
-		{52, "环境文件收发与分片回执", legacytransfer.Schema, true},
+		{49, "证书参数及有效期", delivery.CertificateSchema, true},
+		{51, "运行时路由限流窗口", gateway.DispatchSchema, true},
+		{52, "环境文件收发与分片回执", software.TransferSchema, true},
 		{53, "环境业务权限集、接口规则与成员绑定", accessPoliciesSchema, false},
-		{54, "工程版本和制品明细", legacydelivery.PackageSchema, true},
-		{55, "制品检查与传送回执队列", legacydelivery.PackageWorkSchema, true},
-		{56, "交付工程服务参数文件导入", legacydelivery.ParameterImportSchema, true},
-		{57, "环境执行主节点连接登记", legacysystem.MasterConfigSchema, true},
+		{54, "工程版本和制品明细", delivery.PackageSchema, true},
+		{55, "制品检查与传送回执队列", delivery.PackageWorkSchema, true},
+		{56, "交付工程服务参数文件导入", delivery.ParameterImportSchema, true},
+		{57, "环境执行主节点连接登记", node.MasterConfigSchema, true},
 		{58, "Go 平台发行与就绪记录", installationSchema, false},
 		{60, "工程服务执行队列和人工暂停点", engineeringRunSchema, true},
 		{61, "登记节点的托管服务动作与回执", nodeLifecycleSchema, false},
-		{62, "软件制品上传分片与完成回执", legacydelivery.ManualUploadSchema, true},
+		{62, "软件制品上传分片与完成回执", delivery.ManualUploadSchema, true},
 		{63, "环境高风险操作审批及一次性凭据", operationRiskSchema, false},
 		{64, "平台发行候选、升级审批及安装回执", platformUpgradeSchema, false},
 		{65, "基础运维的文件快照及逐节点作业回执", basicNodeOperationsSchema, true},
-		{66, "制品解包和镜像任务状态", legacydelivery.KittingWorkSchema, true},
+		{66, "制品解包和镜像任务状态", delivery.KittingWorkSchema, true},
 		{67, "工程第八阶段模板导入与校验队列", engineeringTemplateQueueSchema, true},
 		{68, "登记节点间的连通性测试和回执", NodePeerProbeSchema, false},
 		{69, "节点程序候选、安装请求和启动回执", NodeAgentInstallSchema, false},
 		{70, "原操作日志和工程参数归档清理水位", legacyMaintenanceSchema, false},
 		{72, "环境镜像仓库及加密凭据", environmentRegistrySchema, false},
-		{73, "运行时原路由调用与限流日志", legacyruntime.RequestInfoSchema, true},
+		{73, "运行时原路由调用与限流日志", gateway.RequestInfoSchema, true},
 		{74, "工程模板校验受理时保存环境参数", engineeringValidationSnapshotSchema, true},
 		{75, "工程模板队列有序领取索引", engineeringTemplateQueueIndexesSchema, true},
-		{76, "应用部署运行作业输入", legacyappmodel.RuntimeWorkSchema, true},
+		{76, "应用部署运行作业输入", deploy.RuntimeWorkSchema, true},
 		{77, "环境内的部署全局参数目标", `ALTER TABLE projects ADD COLUMN IF NOT EXISTS local_deployment_parameters boolean NOT NULL DEFAULT false`, false},
 		{78, "部署模板声明的环境参数索引", `CREATE INDEX IF NOT EXISTS liveops_deployment_default_parameter ON legacy_deploy_parameter_version
  (appid,(translate(key_name,'.-','__') COLLATE "C"),(key_name COLLATE "C"),last_updated_time DESC NULLS LAST,id)
  WHERE parameter_type='global' AND version_tag='last' AND key_value IS NOT NULL`, true},
-		{81, "工程第六阶段服务参数导入租约", legacydelivery.ParameterImportWorkSchema, true},
+		{81, "工程第六阶段服务参数导入租约", delivery.ParameterImportWorkSchema, true},
 		{85, "已有主机的软件安装格式", `ALTER TABLE relay_releases ADD COLUMN package_format text NOT NULL DEFAULT '' CHECK (package_format IN ('','executable','elasticsearch-tar'))`, false},
 		{86, "已有主机首次接入凭据与回执", nodeEnrollmentSchema, false},
 		{87, "已安装主机软件的服务生命周期和回执", installedServicesSchema, false},
-		{91, "已登记 Salt 主控和 Minion 的授权范围", legacysystem.SaltMinionBindingSchema, true},
+		{91, "已登记 Salt 主控和 Minion 的授权范围", node.SaltMinionBindingSchema, true},
 		{92, "环境 Salt 文件分发及逐主机作业回执", saltFileSchema, true},
 		{93, "环境 Salt 文件分发的目录创建和版本备份回执", saltFileCreateParentsSchema, true},
 		{foundationSaltJobSchemaVersion, "基础文件分发的已登记 Salt 目标与原作业关联", foundationSaltJobSchema, true},

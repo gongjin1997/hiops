@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"hiops/internal/legacyappmodel"
+	"hiops/internal/deploy"
 )
 
 func (s *Server) cancelEngineeringNativeReleases(ctx context.Context, tx *sql.Tx, run, actor string) error {
@@ -122,7 +122,7 @@ func (s *Server) cancelEngineeringLocalAppDeploy(ctx context.Context, tx *sql.Tx
 			family = "dp_appmodelgroupjob_t"
 			id = historicalText(target, "id", "jobId")
 		}
-		return legacyappmodel.StopLocalDeployment(ctx, tx, app, family, id)
+		return deploy.StopLocalDeployment(ctx, tx, app, family, id)
 	}
 	for _, w := range watched {
 		var receipt portalInput

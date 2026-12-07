@@ -9,14 +9,14 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacysystem"
+	"hiops/internal/delivery"
+	"hiops/internal/node"
 )
 
 func TestSaltMinionBindingSeparateControlSchemaPostgres(t *testing.T) {
 	server, handler := projectionServer(t, Options{
 		LegacyAppID: "installed-app",
-		Delivery:    legacydelivery.Options{CredentialKey: strings.Repeat("38", 32)},
+		Delivery:    delivery.Options{CredentialKey: strings.Repeat("38", 32)},
 	})
 	var controlSchema string
 	if err := server.DB.QueryRow("SELECT current_schema()").Scan(&controlSchema); err != nil || controlSchema == "public" {
@@ -48,15 +48,15 @@ func TestSaltMinionBindingSeparateControlSchemaPostgres(t *testing.T) {
 	selection := portalInput{"hostList": []string{"salt-record"}}
 	call("POST", login, child, selection, 404)
 	const hostIP = "192.0.2.82"
-	node := portalInput{"name": "salt-record", "environment": "staging", "address": hostIP}
-	identityRequest(t, handler, "POST", testNativeAPI+"/environments/main/nodes", node, admin, 201, nil)
-	saved := call("POST", legacysystem.MasterConfigPath+"/saveSaltMaster", child,
+	nodePayload := portalInput{"name": "salt-record", "environment": "staging", "address": hostIP}
+	identityRequest(t, handler, "POST", testNativeAPI+"/environments/main/nodes", nodePayload, admin, 201, nil)
+	saved := call("POST", node.MasterConfigPath+"/saveSaltMaster", child,
 		portalInput{"masterApi": fixture.URL, "masterIp": "127.0.0.1", "username": "fixture", "password": "sealed-fixture"}, 200)
 	id := int64(saved["data"].(map[string]any)["id"].(float64))
 	asset := call("POST", "/liveops/cmdb/api/host/report", child,
 		portalInput{"host_name": "salt-record", "host_innerip": hostIP, "pip": strconv.FormatInt(id, 10)}, 200)
 	assetID := asset["data"].([]any)[0].(map[string]any)["id"].(string)
-	bind := call("PUT", legacysystem.SaltMinionBindingPath, child,
+	bind := call("PUT", node.SaltMinionBindingPath, child,
 		portalInput{"assetId": assetID, "masterId": id, "minionId": "fixture-minion", "expectedVersion": ""}, 200)
 	if bind["status"] != "0000" {
 		t.Fatal(bind)
@@ -66,6 +66,6 @@ func TestSaltMinionBindingSeparateControlSchemaPostgres(t *testing.T) {
 	// node in the main environment. This private TLS endpoint denies login.
 	call("POST", login, child, selection, 502)
 	call("POST", login, "main", selection, 409)
-	identityRequest(t, handler, "POST", testNativeAPI+"/environments/"+child+"/nodes", node, admin, 201, nil)
+	identityRequest(t, handler, "POST", testNativeAPI+"/environments/"+child+"/nodes", nodePayload, admin, 201, nil)
 	call("POST", login, child, selection, 409)
 }

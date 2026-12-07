@@ -11,16 +11,16 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
-	"hiops/internal/legacysystem"
+	"hiops/internal/node"
 )
 
 func originalSaltType(kind string) bool {
 	return kind == "" || strings.EqualFold(kind, "salt") || strings.EqualFold(kind, "saltstack")
 }
 
-func (s *Server) registeredSalt() *legacysystem.SaltBackend {
+func (s *Server) registeredSalt() *node.SaltBackend {
 	s.saltOnce.Do(func() {
-		s.saltBackend = legacysystem.NewSaltBackend(s.legacyProject(), s.options.Delivery.CredentialKey)
+		s.saltBackend = node.NewSaltBackend(s.legacyProject(), s.options.Delivery.CredentialKey)
 	})
 	return s.saltBackend
 }
@@ -37,13 +37,13 @@ func (s *Server) withSaltFileTables(ctx context.Context, tx *sql.Tx, action func
 }
 
 type registeredSaltFile struct {
-	legacysystem.SaltTarget
+	node.SaltTarget
 	digest, rule string
 }
 
 func (s *Server) registeredSaltFile(ctx context.Context, tx *sql.Tx, control, selector, source, destination string) (registeredSaltFile, error) {
 	var out registeredSaltFile
-	items, err := legacysystem.SaltTargets(ctx, tx, control, s.legacyProject(), s.legacyAppID(), selector)
+	items, err := node.SaltTargets(ctx, tx, control, s.legacyProject(), s.legacyAppID(), selector)
 	if err != nil {
 		return out, err
 	}
@@ -54,7 +54,7 @@ func (s *Server) registeredSaltFile(ctx context.Context, tx *sql.Tx, control, se
 	err = tx.QueryRowContext(ctx, `SELECT rule_version::text,sha256 FROM liveops_salt_file_rules
  WHERE app_id=$1 AND asset_id=$2 AND source=$3 AND destination=$4 AND grant_id=$5 AND master_revision=$6 FOR SHARE`,
 		s.legacyAppID(), out.AssetID, source, destination, out.Grant, out.Master.Revision).Scan(&out.rule, &out.digest)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !legacysystem.ValidSaltFileRule(source, destination, out.digest) {
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !node.ValidSaltFileRule(source, destination, out.digest) {
 		return out, &releaseError{403, "当前主机未批准这组 Salt 文件、目标和摘要"}
 	}
 	return out, err
@@ -305,7 +305,7 @@ func (a originalAgentAPI) lookupSaltFile(r *http.Request, scope saltScope, in sa
 			if rev, ok := scope.External[t.grant]; !ok || rev != t.revision {
 				return &releaseError{403, "当前票据未授权此作业的所有主机"}
 			}
-			active, err := legacysystem.SaltTargets(ctx, tx, control, a.server.legacyProject(), a.server.legacyAppID(), t.name)
+			active, err := node.SaltTargets(ctx, tx, control, a.server.legacyProject(), a.server.legacyAppID(), t.name)
 			if err != nil {
 				return err
 			}

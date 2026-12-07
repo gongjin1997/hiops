@@ -16,8 +16,8 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/gaiaprovider"
-	"hiops/internal/legacycmdb"
-	"hiops/internal/nodeagent"
+	"hiops/internal/cmdb"
+	"hiops/internal/agent"
 )
 
 func TestCMDBTransferTargetsAuthorizedEnvironmentPostgres(t *testing.T) {
@@ -56,7 +56,7 @@ func TestCMDBTransferTargetsAuthorizedEnvironmentPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { target.Close() })
-	if _, err := source.Exec(legacycmdb.Schema + `
+	if _, err := source.Exec(cmdb.Schema + `
 CREATE TABLE memberships (project_id text NOT NULL,user_id text NOT NULL,role text NOT NULL,
  PRIMARY KEY(project_id,user_id));
 INSERT INTO memberships VALUES ('destination','transfer-admin','admin'),('destination','transfer-viewer','viewer'),
@@ -73,7 +73,7 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload)
  VALUES('target-node','destination','asset-a','192.0.2.28','staging',$1)`, releaseHash([]byte("fixture-target-secret"))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := target.Exec(legacycmdb.Schema); err != nil {
+	if _, err := target.Exec(cmdb.Schema); err != nil {
 		t.Fatal(err)
 	}
 
@@ -97,12 +97,12 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload)
 	defer provider.Close()
 	hostReader := gaiaprovider.HostReader{URL: provider.URL, AppKey: "fixture-key", HWID: "fixture-id", HWKey: "fixture-hw-key"}
 	mux := http.NewServeMux()
-	legacycmdb.Register(mux, source, func(next http.Handler) http.Handler {
+	cmdb.Register(mux, source, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			r.Header.Set("ops-appid", "source-app")
 			next.ServeHTTP(w, r)
 		})
-	}, legacycmdb.Options{TransferTarget: root.cmdbTransferTarget, HostIntelligence: hostReader.Lookup})
+	}, cmdb.Options{TransferTarget: root.cmdbTransferTarget, HostIntelligence: hostReader.Lookup})
 	call := func(user, environment string, want int) {
 		t.Helper()
 		body, err := json.Marshal(map[string]any{"appids": []string{environment},
@@ -110,7 +110,7 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload)
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequest(http.MethodPost, legacycmdb.Prefix+"/transferhost", strings.NewReader(string(body)))
+		req := httptest.NewRequest(http.MethodPost, cmdb.Prefix+"/transferhost", strings.NewReader(string(body)))
 		req.Header.Set("userid", user)
 		response := httptest.NewRecorder()
 		mux.ServeHTTP(response, req)
@@ -174,7 +174,7 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload)
 	done := make(chan error, 1)
 	agentState := t.TempDir()
 	go func() {
-		done <- nodeagent.Run(ctx, nodeagent.Options{ServerURL: server.URL, NodeID: "target-node",
+		done <- agent.Run(ctx, agent.Options{ServerURL: server.URL, NodeID: "target-node",
 			Token: "fixture-target-secret", Root: agentState, PollInterval: 100 * time.Millisecond})
 	}()
 	select {

@@ -10,8 +10,8 @@ import (
 
 	"github.com/lib/pq"
 
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyobject"
+	"hiops/internal/delivery"
+	"hiops/internal/objectstore"
 )
 
 // Older workers claim only queued/running. The constraint also prevents an
@@ -29,28 +29,28 @@ INSERT INTO liveops_engineering_snapshot_key(singleton,material) VALUES(true,
  sha256(uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid()))) ON CONFLICT(singleton) DO NOTHING;
 `
 
-const validationInstallationKey = legacyobject.WorkInputInstallationKey
+const validationInstallationKey = objectstore.WorkInputInstallationKey
 
 func (s *Server) validationBinding(project, template, acceptance, actor string) string {
 	return strings.Join([]string{"engineering-validation-v1", s.legacyProject(), s.legacyAppID(), project, template, acceptance, actor}, "\x00")
 }
 
-func (s *Server) capturedValidationInputs(ctx context.Context, job engineeringTemplateWork) (legacydelivery.TemplateServiceSnapshot, error) {
+func (s *Server) capturedValidationInputs(ctx context.Context, job engineeringTemplateWork) (delivery.TemplateServiceSnapshot, error) {
 	if len(job.snapshot) == 0 {
 		return nil, errors.New("模板校验快照为空")
 	}
-	raw, err := legacyobject.OpenWorkInput(ctx, s.DB, s.options.Delivery.CredentialKey,
+	raw, err := objectstore.OpenWorkInput(ctx, s.DB, s.options.Delivery.CredentialKey,
 		s.validationBinding(job.project, job.key, job.signature, job.actor), job.snapshot)
-	if errors.Is(err, legacyobject.ErrWorkInputEnvelope) {
+	if errors.Is(err, objectstore.ErrWorkInputEnvelope) {
 		return nil, errors.New("不支持的模板校验快照格式")
 	}
-	if errors.Is(err, legacyobject.ErrCredentialKey) {
+	if errors.Is(err, objectstore.ErrCredentialKey) {
 		return nil, basicInvalid("无法读取本次校验的参数快照")
 	}
 	if err != nil {
 		return nil, err
 	}
-	var inputs legacydelivery.TemplateServiceSnapshot
+	var inputs delivery.TemplateServiceSnapshot
 	if err := json.Unmarshal([]byte(raw), &inputs); err != nil || inputs == nil {
 		return nil, basicInvalid("本次校验的参数快照无效")
 	}
@@ -64,11 +64,11 @@ func (s *Server) captureValidationWork(ctx context.Context, tx *sql.Tx, project,
 	for _, row := range rows {
 		mappings = append(mappings, portalText(row, "mapping"))
 	}
-	inputs, err := legacydelivery.CaptureTemplateServiceParameters(ctx, tx, s.legacyAppID(), mappings)
+	inputs, err := delivery.CaptureTemplateServiceParameters(ctx, tx, s.legacyAppID(), mappings)
 	if err != nil {
 		return err
 	}
-	key, err := legacyobject.SelectWorkInputKey(ctx, tx, s.options.Delivery.CredentialKey)
+	key, err := objectstore.SelectWorkInputKey(ctx, tx, s.options.Delivery.CredentialKey)
 	if err != nil {
 		return err
 	}

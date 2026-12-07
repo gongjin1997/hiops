@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"hiops/internal/iacprovider"
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/legacymodel"
+	"hiops/internal/deploy"
+	"hiops/internal/delivery/wire"
 )
 
 const engineeringTemplatePrefix = "/liveops/model/api/deploy/template"
@@ -36,10 +36,10 @@ func templateReply(w http.ResponseWriter, r *http.Request, data any, msg string,
 			msg = p.message
 		}
 	}
-	legacymodel.Write(w, r, legacymodel.Response{Code: code, Data: data, Message: msg})
+	wire.Write(w, r, wire.Response{Code: code, Data: data, Message: msg})
 }
 
-func deliveryKitRow(app string, item legacyappmodel.DeliveryKitItem) portalInput {
+func deliveryKitRow(app string, item deploy.DeliveryKitItem) portalInput {
 	row := portalInput{"id": item.ID, "name": item.Name, "appid": app, "version": item.Version, "deployType": "appDeploy", "templateType": item.Type, "status": "noImport"}
 	if item.Updated != nil {
 		row["lastUpdatedTime"] = item.Updated

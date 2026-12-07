@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"hiops/internal/nodepeerprobe"
+	"hiops/internal/agentproto"
 )
 
 const peerProbePermitPath = "/nodes/{source}/peer-permits"
@@ -17,8 +17,8 @@ func (s *Server) registerPeerProbeAPI(m *http.ServeMux) {
 	registerEnvironmentAlias(m, "PUT", peerProbePermitPath, s.changePeerProbePermit)
 	registerEnvironmentAlias(m, "DELETE", peerProbePermitPath, s.changePeerProbePermit)
 	registerEnvironmentAlias(m, "GET", peerProbeStatusPath, s.readPeerProbe)
-	handleAgentRoute(m, "POST", nodepeerprobe.ClaimPath, s.claimPeerProbe)
-	handleAgentRoute(m, "POST", nodepeerprobe.ResultPath+"{id}", s.reportPeerProbe)
+	handleAgentRoute(m, "POST", agentproto.PeerProbeClaimPath, s.claimPeerProbe)
+	handleAgentRoute(m, "POST", agentproto.PeerProbeResultPath+"{id}", s.reportPeerProbe)
 }
 
 func (s *Server) changePeerProbePermit(w http.ResponseWriter, r *http.Request) {
@@ -34,7 +34,7 @@ func (s *Server) changePeerProbePermit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	source, project := r.PathValue("source"), r.PathValue("project")
-	if source == input.Target || !nodepeerprobe.ValidTarget(input.Target) || !nodepeerprobe.ValidTarget(source) || input.Port < 1 || input.Port > 65535 {
+	if source == input.Target || !agentproto.ValidPeerProbeTarget(input.Target) || !agentproto.ValidPeerProbeTarget(source) || input.Port < 1 || input.Port > 65535 {
 		fail(w, 422, "节点连接许可无效")
 		return
 	}
@@ -139,7 +139,7 @@ func (s *Server) claimPeerProbe(w http.ResponseWriter, r *http.Request) {
 		respondReleaseError(w, err)
 		return
 	}
-	var job nodepeerprobe.Work
+	var job agentproto.PeerProbeWork
 	err = tx.QueryRowContext(ctx, `WITH next AS (SELECT q.id FROM relay_node_peer_probes q
  WHERE q.source_node=$1 AND q.project_id=$2 AND q.status='queued' AND `+validPeerProbeTargets+`
  AND NOT EXISTS(SELECT 1 FROM relay_node_agent_installs u WHERE u.node_id=q.source_node AND u.status='leased' AND u.lease_until>=clock_timestamp())
@@ -166,11 +166,11 @@ func (s *Server) claimPeerProbe(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) reportPeerProbe(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-	var input nodepeerprobe.Result
+	var input agentproto.PeerProbeResult
 	if !decode(w, r, &input) {
 		return
 	}
-	if len(input.Lease) != 64 || !nodepeerprobe.ValidReceipt(input.Status) {
+	if len(input.Lease) != 64 || !agentproto.ValidPeerProbeReceipt(input.Status) {
 		fail(w, 422, "连通性回执无效")
 		return
 	}

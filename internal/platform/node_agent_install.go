@@ -6,7 +6,7 @@ import (
 	"errors"
 	"net/http"
 
-	"hiops/internal/nodeprovision"
+	"hiops/internal/agentproto"
 )
 
 const nodeProvisionPath = "/nodes/{node}/provision"
@@ -14,10 +14,10 @@ const nodeProvisionPath = "/nodes/{node}/provision"
 func (s *Server) registerNodeProvision(m *http.ServeMux) {
 	registerEnvironmentAlias(m, "POST", nodeProvisionPath, s.submitNodeProvision)
 	registerEnvironmentAlias(m, "GET", nodeProvisionPath+"/{id}", s.readNodeProvision)
-	handleAgentRoute(m, "POST", nodeprovision.CandidatePath, s.receiveNodeAgentCandidate)
-	handleAgentRoute(m, "POST", nodeprovision.ClaimPath, s.claimNodeProvision)
-	handleAgentRoute(m, "POST", nodeprovision.ObservePath, s.observeNodeAgentBoot)
-	handleAgentRoute(m, "POST", nodeprovision.ResultPath+"{id}", s.finishNodeProvision)
+	handleAgentRoute(m, "POST", agentproto.ProvisionCandidatePath, s.receiveNodeAgentCandidate)
+	handleAgentRoute(m, "POST", agentproto.ProvisionClaimPath, s.claimNodeProvision)
+	handleAgentRoute(m, "POST", agentproto.ProvisionObservePath, s.observeNodeAgentBoot)
+	handleAgentRoute(m, "POST", agentproto.ProvisionResultPath+"{id}", s.finishNodeProvision)
 }
 
 func (s *Server) submitNodeProvision(w http.ResponseWriter, r *http.Request) {
@@ -73,8 +73,8 @@ func (s *Server) queueAgentProvisionByHost(r *http.Request, action, version, hos
 }
 
 func (s *Server) queueNodeProvision(r *http.Request, project, actor, node, action, version string) (string, error) {
-	if !nodeprovision.ValidAction(action) || (action == "uninstall" && version != "") ||
-		(action != "uninstall" && version != "" && !nodeprovision.ValidVersion(version)) || !validReleaseText(node, 128) {
+	if !agentproto.ValidProvisionAction(action) || (action == "uninstall" && version != "") ||
+		(action != "uninstall" && version != "" && !agentproto.ValidProvisionVersion(version)) || !validReleaseText(node, 128) {
 		return "", &releaseError{422, "节点安装动作或版本无效"}
 	}
 	ctx := r.Context()
@@ -106,7 +106,7 @@ func (s *Server) queueNodeProvisionTx(ctx context.Context, tx *sql.Tx, project, 
 	if err != nil {
 		return "", err
 	}
-	var spec nodeprovision.Candidate
+	var spec agentproto.ProvisionCandidate
 	if action != "uninstall" {
 		err = tx.QueryRowContext(ctx, `SELECT version,digest FROM relay_node_agent_candidates WHERE node_id=$1 AND project_id=$2
  AND token_hash=$3 AND ($4='' OR version=$4) ORDER BY received_at DESC,version DESC LIMIT 1`, node, project, token, version).
@@ -174,11 +174,11 @@ func (s *Server) readNodeProvision(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) receiveNodeAgentCandidate(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-	var in nodeprovision.Candidate
+	var in agentproto.ProvisionCandidate
 	if !decode(w, r, &in) {
 		return
 	}
-	if !nodeprovision.ValidVersion(in.Version) || !nodeprovision.ValidDigest(in.Digest) {
+	if !agentproto.ValidProvisionVersion(in.Version) || !agentproto.ValidProvisionDigest(in.Digest) {
 		fail(w, 422, "节点发行候选无效")
 		return
 	}
@@ -253,7 +253,7 @@ func (s *Server) claimNodeProvision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	leaseHash := releaseHash([]byte(lease))
-	var work nodeprovision.Work
+	var work agentproto.ProvisionWork
 	err = tx.QueryRowContext(ctx, `UPDATE relay_node_agent_installs q SET status='leased',lease_hash=$3,
  claimed_at=clock_timestamp(),lease_until=clock_timestamp()+interval '75 seconds'
  WHERE q.node_id=$1 AND q.project_id=$2 AND q.status='queued'
@@ -302,11 +302,11 @@ func (s *Server) claimNodeProvision(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) observeNodeAgentBoot(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-	var in nodeprovision.Boot
+	var in agentproto.ProvisionBoot
 	if !decode(w, r, &in) {
 		return
 	}
-	if !nodeprovision.ValidDigest(in.Nonce) || !nodeprovision.ValidDigest(in.Digest) {
+	if !agentproto.ValidProvisionDigest(in.Nonce) || !agentproto.ValidProvisionDigest(in.Digest) {
 		fail(w, 422, "节点启动观察无效")
 		return
 	}
@@ -332,12 +332,12 @@ func (s *Server) observeNodeAgentBoot(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) finishNodeProvision(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
-	var in nodeprovision.Result
+	var in agentproto.ProvisionResult
 	if !decode(w, r, &in) {
 		return
 	}
 	if len(in.Lease) != 64 || (in.Status != "succeeded" && in.Status != "failed" && in.Status != "rolled_back") ||
-		(in.Digest != "" && !nodeprovision.ValidDigest(in.Digest)) || (in.Nonce != "" && !nodeprovision.ValidDigest(in.Nonce)) {
+		(in.Digest != "" && !agentproto.ValidProvisionDigest(in.Digest)) || (in.Nonce != "" && !agentproto.ValidProvisionDigest(in.Nonce)) {
 		fail(w, 422, "节点安装回执无效")
 		return
 	}

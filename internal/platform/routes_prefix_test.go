@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/webui"
+	"hiops/internal/web"
 )
 
 func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
@@ -22,7 +22,7 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := s.Handler(webui.Handler())
+	h := s.Handler(web.Handler())
 
 	// 1. Canonical page and static asset prefixes.
 	for _, p := range []string{"/login", "/activate", "/account", "/console", "/console/overview", "/assets/login-illustration.png"} {

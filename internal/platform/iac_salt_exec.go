@@ -7,11 +7,11 @@ import (
 	"strconv"
 	"strings"
 
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/legacysystem"
+	"hiops/internal/deploy"
+	"hiops/internal/node"
 )
 
-func (s *Server) saltIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string) (map[string]legacyappmodel.IACNode, error) {
+func (s *Server) saltIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string) (map[string]deploy.IACNode, error) {
 	if env != s.legacyProject() || app != s.legacyAppID() {
 		return nil, nil
 	}
@@ -28,13 +28,13 @@ func (s *Server) saltIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor s
  JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE c.oid='nodes'::pg_catalog.regclass`).Scan(&control); err != nil {
 		return nil, err
 	}
-	matched := make(map[string]legacyappmodel.IACNode, len(names))
+	matched := make(map[string]deploy.IACNode, len(names))
 	for _, name := range names {
 		if !validSaltSelector(name) {
 			return nil, nil
 		}
-		found, err := legacysystem.SaltTargets(ctx, tx, control, env, app, name)
-		if errors.Is(err, legacysystem.ErrSaltTargetAmbiguous) {
+		found, err := node.SaltTargets(ctx, tx, control, env, app, name)
+		if errors.Is(err, node.ErrSaltTargetAmbiguous) {
 			return nil, nil
 		}
 		if err != nil {
@@ -44,7 +44,7 @@ func (s *Server) saltIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor s
 			return nil, nil
 		}
 		t := found[0]
-		matched[name] = legacyappmodel.IACNode{
+		matched[name] = deploy.IACNode{
 			Address: t.IP,
 			Binding: tokenDigest(strings.Join([]string{"salt", env, app, t.AssetID, t.Name, t.IP, t.Grant, strconv.FormatInt(t.Master.ID, 10), strconv.FormatInt(t.Master.Revision, 10), t.Minion}, "\x00")),
 		}

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/legacycmdb"
+	"hiops/internal/cmdb"
 )
 
 func TestRegisteredNodeInventoryAndCMDBRescanPostgres(t *testing.T) {
@@ -18,7 +18,7 @@ func TestRegisteredNodeInventoryAndCMDBRescanPostgres(t *testing.T) {
 		t.Skip("HIOPS_TEST_DATABASE_URL is unset")
 	}
 	db := freshIntegrationDB(t, dsn)
-	if _, err := db.Exec(legacycmdb.Schema + `
+	if _, err := db.Exec(cmdb.Schema + `
 CREATE TABLE nodes (
  id text PRIMARY KEY,project_id text NOT NULL,name text NOT NULL,address text,environment text NOT NULL,
  token_hash text NOT NULL,disabled_at timestamptz,last_seen timestamptz);
@@ -42,7 +42,7 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload)
 	s := &Server{DB: db, options: Options{LegacyProject: "asset-env", LegacyAppID: "asset-app"}}
 	mux := http.NewServeMux()
 	s.registerReleases(mux)
-	legacycmdb.Register(mux, db, func(next http.Handler) http.Handler {
+	cmdb.Register(mux, db, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			r.Header.Set("ops-appid", "asset-app")
 			r.Header.Set("userid", "fixture-operator")
@@ -78,7 +78,7 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload)
 	report("registered-node", "fixture-node-secret", inventory, http.StatusOK)
 	callRescan := func(name string, want int) {
 		t.Helper()
-		request := httptest.NewRequest(http.MethodPost, legacycmdb.Prefix+"/host/rescan", strings.NewReader(`["`+name+`"]`))
+		request := httptest.NewRequest(http.MethodPost, cmdb.Prefix+"/host/rescan", strings.NewReader(`["`+name+`"]`))
 		response := httptest.NewRecorder()
 		mux.ServeHTTP(response, request)
 		var result struct {

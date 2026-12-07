@@ -1,0 +1,137 @@
+package deploy
+
+import (
+	"crypto/hmac"
+	"crypto/sha1"
+	"encoding/base64"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"hiops/internal/configcenter"
+	"hiops/internal/objectstore"
+)
+
+func TestAppModelJSONBundleRoundTrip(t *testing.T) {
+	db := modelDB(t)
+	const data = "round-trip attachment bytes"
+	if _, err := db.Exec(configcenter.Schema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES
+('ops_configlabel_t','deploy-settings','{"appId":"owner","labelName":"应用配置"}'),
+('ops_configparams_t','deploy-port','{"confId":"deploy-settings","key":"PORT","name":"端口","type":"string","value":"8080"}');`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+INSERT INTO liveops_deployment_doc(family,id,payload) VALUES
+('appdeploy_attachment','LiveOpsFile:rewrite',jsonb_build_object('appId','owner','name','report.txt','content',encode(convert_to($1,'UTF8'),'base64')));`, data); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var writes, reads int
+	objects := map[string][]byte{}
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		signature := hmac.New(sha1.New, []byte("fixture-secret"))
+		_, _ = io.WriteString(signature, req.Method+"\n\n"+req.Header.Get("Content-Type")+"\n"+req.Header.Get("Date")+"\n"+req.URL.EscapedPath())
+		if req.Header.Get("Authorization") != "AWS fixture:"+base64.StdEncoding.EncodeToString(signature.Sum(nil)) {
+			t.Error("incorrect object signature")
+			http.Error(w, "", http.StatusUnauthorized)
+			return
+		}
+		key := req.URL.Path
+		if strings.HasPrefix(key, "/template-store/hcsVmRelease/owner/templates/files/") {
+			mu.Lock()
+			switch req.Method {
+			case http.MethodPut:
+				raw, err := io.ReadAll(req.Body)
+				if err != nil {
+					t.Error(err)
+					http.Error(w, "", http.StatusBadRequest)
+					break
+				}
+				writes++
+				objects[key] = raw
+			case http.MethodGet:
+				reads++
+				raw, ok := objects[key]
+				if !ok {
+					http.NotFound(w, req)
+					break
+				}
+				_, _ = w.Write(raw)
+			default:
+				http.Error(w, "", http.StatusMethodNotAllowed)
+			}
+			mu.Unlock()
+			return
+		}
+		mu.Lock()
+		if raw, ok := objects[key]; ok && req.Method == http.MethodGet {
+			_, _ = w.Write(raw)
+		} else {
+			http.NotFound(w, req)
+		}
+		mu.Unlock()
+	}))
+	defer remote.Close()
+	mux := http.NewServeMux()
+	store := objectstore.ObjectStore{Endpoint: remote.URL, DefaultBucket: "template-store", AccessKey: "fixture", SecretKey: "fixture-secret"}
+	RegisterWithStorage(mux, db, func(h http.Handler) http.Handler { return h }, nil, nil, store)
+	call := appDeployFixture(t, mux)
+	id := call("POST", Prefix+"/save", "owner", `{"amName":"往返模板","amVersion":"1","amType":"app","share":"N",
+"defaultFlageId":"deploy-settings","steps":[{"stepType":"sendFile","stepName":"报告","filePath":"LiveOpsFile:rewrite"}]}`, "200").string("data")
+	target := fmt.Sprintf(`{"amId":%q}`, id)
+	download := func(endpoint string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, endpoint, strings.NewReader(target))
+		req.Header.Set("appid", "owner")
+		recorder := httptest.NewRecorder()
+		mux.ServeHTTP(recorder, req)
+		if recorder.Code != http.StatusOK {
+			t.Fatal(recorder.Code)
+		}
+		return recorder
+	}
+	exported := download(FilePrefix + "/downLoadAppModel/json")
+	doc, err := decodeDocument(exported.Body.Bytes())
+	if err != nil || doc.string("amId") != id || objectField(doc, "configData").string("confId") != "deploy-settings" {
+		t.Fatal("JSON export did not carry the template and label", err)
+	}
+	if !strings.Contains(doc.objects("steps")[0].string("filePath"), ":S3File:hcsVmRelease/owner/templates/files/") {
+		t.Fatal("expected a stored object reference")
+	}
+	mu.Lock()
+	objects["/template-store/owner/exported.json"] = exported.Body.Bytes()
+	mu.Unlock()
+	call("POST", Prefix+"/delete", "owner", fmt.Sprintf(`{"amIds":[%q]}`, id), "200")
+	if _, err := db.Exec(`DELETE FROM legacy_config_center_docs WHERE id IN ('deploy-settings','deploy-port')`); err != nil {
+		t.Fatal(err)
+	}
+	const importRequest = `{"jsonPath":"owner/exported.json"}`
+	call("POST", FilePrefix+"/upLoadAppModel/json", "foreign", importRequest, "201")
+	call("POST", FilePrefix+"/upLoadAppModel/json", "owner", importRequest, "200")
+	archive, err := readTemplateArchive(download(FilePrefix + "/downLoadAppModel").Body.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := archive.doc.objects("steps")[0].string("filePath")
+	if string(archive.files[entry]) != data {
+		t.Fatal("reimported archive lost its original attachment bytes")
+	}
+	label := call("POST", DeployPrefix+"/queryConfigs", "owner", `{"queryType":"configs","confId":"deploy-settings"}`, "200").objects("data")
+	if len(label) != 1 || label[0].objects("configs")[0].string("value") != "8080" {
+		t.Fatal("reimported configuration is missing")
+	}
+	mu.Lock()
+	actualWrites, actualReads := writes, reads
+	mu.Unlock()
+	if actualWrites != 1 || actualReads != 1 {
+		t.Fatal("unexpected number of attachment operations", actualWrites, actualReads)
+	}
+}

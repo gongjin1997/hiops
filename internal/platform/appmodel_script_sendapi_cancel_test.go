@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/legacydelivery"
+	"hiops/internal/deploy"
+	"hiops/internal/delivery"
 )
 
 func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
@@ -43,25 +43,25 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 	scriptBody := "RESULT=salt-v96-ok\n"
 	sum := sha256.Sum256([]byte(scriptBody))
 	scriptDigest := hex.EncodeToString(sum[:])
-	rulesRaw, _ := json.Marshal([]legacyappmodel.IACScriptRule{{
+	rulesRaw, _ := json.Marshal([]deploy.IACScriptRule{{
 		Environment: "main", App: app, User: "appuser", Type: "sh", Digest: scriptDigest, Outputs: []string{"RESULT"},
 	}})
-	scriptRules, err := legacyappmodel.ParseIACScriptRegistry(string(rulesRaw))
+	scriptRules, err := deploy.ParseIACScriptRegistry(string(rulesRaw))
 	if err != nil {
 		t.Fatal(err)
 	}
-	sendRulesRaw, _ := json.Marshal([]legacyappmodel.SendAPIRule{{
+	sendRulesRaw, _ := json.Marshal([]deploy.SendAPIRule{{
 		Environment: "main", App: app, Prefix: apiSrv.URL + "/v1/",
 		SignKey: "apig-prod", AccessKey: "ak-fixture", SecretKey: "sk-fixture",
 	}})
-	sendRules, err := legacyappmodel.ParseSendAPIRegistry(string(sendRulesRaw))
+	sendRules, err := deploy.ParseSendAPIRegistry(string(sendRulesRaw))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	s, h := projectionServer(t, Options{
 		LegacyAppID:    app,
-		Delivery:       legacydelivery.Options{CredentialKey: credKey},
+		Delivery:       delivery.Options{CredentialKey: credKey},
 		IACScriptRules: scriptRules,
 		SendAPIRules:   sendRules,
 	})
@@ -210,7 +210,7 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 	mockSalt := newMockSaltServer(t)
 	s, h := projectionServer(t, Options{
 		LegacyAppID: app,
-		Delivery:    legacydelivery.Options{CredentialKey: credKey},
+		Delivery:    delivery.Options{CredentialKey: credKey},
 	})
 	admin := loginProjectionUser(t, h, "admin")
 	seedSaltHostFixture(t, s, credKey, mockSalt.server.URL, app, "eng-asset-1", "eng-salt-1", "192.0.2.96", "eng-salt-minion-1")

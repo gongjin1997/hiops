@@ -10,9 +10,9 @@ import (
 	"testing"
 
 	"github.com/xuri/excelize/v2"
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacyobject"
-	"hiops/internal/legacysystem"
+	"hiops/internal/delivery"
+	"hiops/internal/objectstore"
+	"hiops/internal/ops"
 )
 
 func TestCertificateValidityWorkbookAndParameterSync(t *testing.T) {
@@ -27,7 +27,7 @@ func TestCertificateValidityWorkbookAndParameterSync(t *testing.T) {
 	}))
 	defer repository.Close()
 	key := strings.Repeat("a1", 32)
-	srv, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: legacydelivery.Options{CredentialKey: key, Storage: legacyobject.ObjectStore{Endpoint: repository.URL, DefaultBucket: "imports", AccessKey: "sample", SecretKey: "fixture-secret"}}})
+	srv, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: delivery.Options{CredentialKey: key, Storage: objectstore.ObjectStore{Endpoint: repository.URL, DefaultBucket: "imports", AccessKey: "sample", SecretKey: "fixture-secret"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestCertificateValidityWorkbookAndParameterSync(t *testing.T) {
 		}
 		return out["data"]
 	}
-	const cert = legacydelivery.CertPrefix
+	const cert = delivery.CertPrefix
 	record := map[string]any{"certName": "tls.ca", "certValue": "fixture-ca", "beginTime": "2020-01-01", "endTime": "2022-01-01", "description": "示例"}
 	id := ok(call("POST", cert, record, 200)).(string)
 	if call("POST", cert, record, 200)["code"] == "200" {
@@ -130,7 +130,7 @@ func TestTextChecksAndOpaqueConfigValue(t *testing.T) {
 	for i := range key {
 		key[i] = 0x21
 	}
-	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: legacydelivery.Options{CredentialKey: strings.Repeat("21", 32)}})
+	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: delivery.Options{CredentialKey: strings.Repeat("21", 32)}})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -142,15 +142,15 @@ func TestTextChecksAndOpaqueConfigValue(t *testing.T) {
 		identityRequest(t, h, "POST", path, body, cookie, 200, &out)
 		return out
 	}
-	cipher := call(legacysystem.EncryptPath, map[string]string{"message": "fixture-value"})["data"].(string)
-	clear, e := legacyobject.DecryptValue(cipher, key[:])
+	cipher := call(ops.EncryptPath, map[string]string{"message": "fixture-value"})["data"].(string)
+	clear, e := objectstore.DecryptValue(cipher, key[:])
 	if e != nil || clear != "fixture-value" {
 		t.Fatal("config cipher", e)
 	}
-	if call(legacysystem.EncryptPath, map[string]string{"message": cipher})["data"] != cipher {
+	if call(ops.EncryptPath, map[string]string{"message": cipher})["data"] != cipher {
 		t.Fatal("double encrypted")
 	}
-	checked := call(legacysystem.TextCheckPath, map[string]any{"content": []string{"😀Huawei!", "XHISY", "·HIS!"}})["data"].([]any)
+	checked := call(ops.TextCheckPath, map[string]any{"content": []string{"😀Huawei!", "XHISY", "·HIS!"}})["data"].([]any)
 	first := checked[0].(map[string]any)["fail"].([]any)[0].(map[string]any)
 	last := checked[2].(map[string]any)["fail"].([]any)[0].(map[string]any)
 	if first["start"] != float64(2) || first["end"] != float64(7) || len(checked[1].(map[string]any)["ok"].([]any)) != 0 || last["key"] != "HIS" || last["start"] != float64(1) {

@@ -10,27 +10,27 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/legacyappmodel"
-	"hiops/internal/nodeprovision"
+	"hiops/internal/deploy"
+	"hiops/internal/agentproto"
 )
 
 func TestModelInstallUsesExactOriginActionAndDedicatedTarget(t *testing.T) {
 	for _, action := range []string{
-		legacyappmodel.DeployPrefix + "/deployApp",
-		legacyappmodel.GroupPrefix + "/deploy",
+		deploy.DeployPrefix + "/deployApp",
+		deploy.GroupPrefix + "/deploy",
 		engineeringAPI + "/start/deploy/single",
 		engineeringAPI + "/start/start/batch",
 		engineeringAPI + "/start/test/single",
 	} {
-		order := legacyappmodel.IACInstallOrder{Action: action, ModelJob: "job", ModelTask: "task"}
-		if !validIACInstallOrigin(order, legacyappmodel.ModelInstallIDPrefix+"fixture") ||
-			validIACInstallOrigin(order, legacyappmodel.IACInstallMinionIDPrefix+"fixture") {
+		order := deploy.IACInstallOrder{Action: action, ModelJob: "job", ModelTask: "task"}
+		if !validIACInstallOrigin(order, deploy.ModelInstallIDPrefix+"fixture") ||
+			validIACInstallOrigin(order, deploy.IACInstallMinionIDPrefix+"fixture") {
 			t.Errorf("origin %q did not require its dedicated target", action)
 		}
 	}
 	for _, action := range []string{
 		"",
-		legacyappmodel.DeployPrefix + "/deployApp/",
+		deploy.DeployPrefix + "/deployApp/",
 		"/retired/iac/job/create",
 		engineeringAPI + "/start/upgrade/batch",
 		engineeringAPI + "/start/deploy/other",
@@ -40,10 +40,10 @@ func TestModelInstallUsesExactOriginActionAndDedicatedTarget(t *testing.T) {
 			t.Errorf("unexpected origin accepted: %q", action)
 		}
 	}
-	order := legacyappmodel.IACInstallOrder{Action: legacyappmodel.DeployPrefix + "/deployApp", ModelJob: "job"}
-	if validIACInstallOrigin(order, legacyappmodel.ModelInstallIDPrefix+"fixture") ||
-		validIACInstallOrigin(legacyappmodel.IACInstallOrder{}, legacyappmodel.ModelInstallIDPrefix+"fixture") ||
-		!isIACInstallProvision(legacyappmodel.ModelInstallIDPrefix+"fixture") {
+	order := deploy.IACInstallOrder{Action: deploy.DeployPrefix + "/deployApp", ModelJob: "job"}
+	if validIACInstallOrigin(order, deploy.ModelInstallIDPrefix+"fixture") ||
+		validIACInstallOrigin(deploy.IACInstallOrder{}, deploy.ModelInstallIDPrefix+"fixture") ||
+		!isIACInstallProvision(deploy.ModelInstallIDPrefix+"fixture") {
 		t.Fatal("incomplete model origin could fall back to ordinary IaC authorization")
 	}
 }
@@ -84,13 +84,13 @@ func TestModelInstallPlatformClaimDeniesUnboundJobPostgres(t *testing.T) {
 		}
 		return reply
 	}
-	postAgent(nodeprovision.CandidatePath, `{"version":"1.0.0","sha256":"`+digest+`"}`)
+	postAgent(agentproto.ProvisionCandidatePath, `{"version":"1.0.0","sha256":"`+digest+`"}`)
 	var databaseNow time.Time
 	if err := scope.db.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&databaseNow); err != nil {
 		t.Fatal(err)
 	}
-	order := legacyappmodel.IACInstallOrder{Project: environment, App: environment, Actor: owner.ID,
-		MasterIP: master, Deadline: databaseNow.Add(time.Minute), Action: legacyappmodel.DeployPrefix + "/deployApp",
+	order := deploy.IACInstallOrder{Project: environment, App: environment, Actor: owner.ID,
+		MasterIP: master, Deadline: databaseNow.Add(time.Minute), Action: deploy.DeployPrefix + "/deployApp",
 		ModelJob: "fixture-model-root", ModelTask: "fixture-model-child"}
 	backend := scope.server.iacInstallMinionBackend()
 	authorize := func(app, actor, action string, expected bool) {
@@ -112,18 +112,18 @@ func TestModelInstallPlatformClaimDeniesUnboundJobPostgres(t *testing.T) {
 
 	for _, missing := range []string{"modelAction", "modelJob", "modelTask", "private-work", "expired"} {
 		t.Run(missing, func(t *testing.T) {
-			targetID := legacyappmodel.ModelInstallIDPrefix + missing
+			targetID := deploy.ModelInstallIDPrefix + missing
 			parentID := "iac-model-parent-" + missing
-			target := legacyappmodel.IACInstallTarget{ID: targetID, Name: name, Address: address}
+			target := deploy.IACInstallTarget{ID: targetID, Name: name, Address: address}
 			enqueue := func(tx *sql.Tx) {
 				t.Helper()
-				bind, err := backend.AdmitModel(ctx, tx, order, []legacyappmodel.IACInstallTarget{target})
+				bind, err := backend.AdmitModel(ctx, tx, order, []deploy.IACInstallTarget{target})
 				if err != nil || bind.Master == "" || bind.Assets[targetID] != "" {
 					t.Fatalf("stored-model admission: %+v %v", bind, err)
 				}
 				parent := portalInput{"id": parentID, "appid": environment, "project": environment, "createdBy": owner.ID,
 					"masterIp": master, "masterBinding": bind.Master, "deadline": order.Deadline.UTC().Format(time.RFC3339Nano),
-					"executor": legacyappmodel.IACInstallMinionExecutor, "modelAction": order.Action,
+					"executor": deploy.IACInstallMinionExecutor, "modelAction": order.Action,
 					"modelJob": order.ModelJob, "modelTask": order.ModelTask}
 				delete(parent, missing)
 				if missing == "expired" {
@@ -162,7 +162,7 @@ func TestModelInstallPlatformClaimDeniesUnboundJobPostgres(t *testing.T) {
 				if _, err := writer.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':liveops-appmodel',0))"); err != nil {
 					t.Fatal(err)
 				}
-				if result := postAgent(nodeprovision.ClaimPath, ""); result["work"] != nil {
+				if result := postAgent(agentproto.ProvisionClaimPath, ""); result["work"] != nil {
 					t.Fatal("supervisor leased a model target while its graph was locked")
 				}
 				var queued bool
@@ -174,7 +174,7 @@ func TestModelInstallPlatformClaimDeniesUnboundJobPostgres(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if result := postAgent(nodeprovision.ClaimPath, ""); result["work"] != nil {
+			if result := postAgent(agentproto.ProvisionClaimPath, ""); result["work"] != nil {
 				t.Fatal("unbound model target obtained a native installation lease")
 			}
 			expected := "failed"

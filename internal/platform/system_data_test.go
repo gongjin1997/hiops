@@ -3,8 +3,8 @@ package platform
 import (
 	"context"
 	"encoding/json"
-	"hiops/internal/legacydelivery"
-	"hiops/internal/legacysoftware"
+	"hiops/internal/delivery"
+	"hiops/internal/software"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,7 +12,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"hiops/internal/legacysystem"
+	auditpkg "hiops/internal/audit"
+	"hiops/internal/configcenter"
+	"hiops/internal/ops"
 )
 
 func TestSystemDataDictionaryAndOperationHistory(t *testing.T) {
@@ -29,8 +31,8 @@ func TestSystemDataDictionaryAndOperationHistory(t *testing.T) {
 		identityRequest(t, handler, method, path, body, cookie, status, &result)
 		return result
 	}
-	const dict = legacysystem.DictionaryPath
-	const logs = legacysystem.OperationLogPath
+	const dict = configcenter.DictionaryPath
+	const logs = auditpkg.OperationLogPath
 	add := func(code, parent string) map[string]any {
 		t.Helper()
 		return call("POST", dict, map[string]any{"dicCode": code, "dicName": code, "dicParentCode": parent, "dicExtValue1": "v", "createdBy": "client"}, admin, 200)
@@ -102,7 +104,7 @@ func TestSystemDataDictionaryAndOperationHistory(t *testing.T) {
 
 func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 	db := environmentTestDB(t)
-	srv, err := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), Delivery: legacydelivery.Options{CredentialKey: strings.Repeat("12", 32)}})
+	srv, err := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), Delivery: delivery.Options{CredentialKey: strings.Repeat("12", 32)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +116,7 @@ func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 		identityRequest(t, h, verb, path, body, admin, status, &out)
 		return out
 	}
-	const param = legacydelivery.GlobalParameterPath
+	const param = delivery.GlobalParameterPath
 	if hit("GET", param, nil, 200)["code"] == "200" {
 		t.Fatal("missing application filter")
 	}
@@ -133,7 +135,7 @@ func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 	if hit("GET", param+"?extAppids=svc&key=env.token", nil, 200)["data"].([]any)[0].(map[string]any)["value"] != "********" {
 		t.Fatal("unmasked read")
 	}
-	create := hit("POST", legacydelivery.Prefix, map[string]string{"name": "参数验收", "type": "deploy", "version": "1.0"}, 200)
+	create := hit("POST", delivery.Prefix, map[string]string{"name": "参数验收", "type": "deploy", "version": "1.0"}, 200)
 	if create["code"] != "200" {
 		t.Fatal(create)
 	}
@@ -141,8 +143,8 @@ func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	step := map[string]any{"templateList": []map[string]string{{"id": "install", "name": "服务", "appid": "svc", "deployType": "iac", "serviceName": "服务", "mapping": "service"}}}
-	hit("POST", legacydelivery.Prefix+"/progress/preparation", map[string]any{"id": create["data"], "stage": "9", "stageStatus": "ok", "stageProperties": step}, 200)
-	if prepared := hit("POST", legacydelivery.ServicePrefix+"/init?projectId="+create["data"].(string), nil, 200); prepared["code"] != "200" {
+	hit("POST", delivery.Prefix+"/progress/preparation", map[string]any{"id": create["data"], "stage": "9", "stageStatus": "ok", "stageProperties": step}, 200)
+	if prepared := hit("POST", delivery.ServicePrefix+"/init?projectId="+create["data"].(string), nil, 200); prepared["code"] != "200" {
 		t.Fatal(prepared)
 	}
 	var count int
@@ -187,7 +189,7 @@ func TestBasicScriptLibraryAndJobLogs(t *testing.T) {
 		identityRequest(t, h, method, path, body, actor, 200, &out)
 		return out
 	}
-	const prefix = legacysystem.BasicPrefix
+	const prefix = ops.BasicPrefix
 	ok := func(v map[string]any) any {
 		t.Helper()
 		if v["code"] != "200" {
@@ -280,7 +282,7 @@ func TestSoftwareArchitectureAndExternalRegistry(t *testing.T) {
 		}
 	}))
 	defer provider.Close()
-	opts := Options{AdminPassword: testEnvironmentPassword, Software: legacysoftware.Options{Registry: legacysoftware.MicroserviceRegistry{URL: provider.URL + "/apps/{appid}/services", TokenURL: provider.URL + "/token", Account: "local", Secret: "test-secret"}}}
+	opts := Options{AdminPassword: testEnvironmentPassword, Software: software.Options{Registry: software.MicroserviceRegistry{URL: provider.URL + "/apps/{appid}/services", TokenURL: provider.URL + "/token", Account: "local", Secret: "test-secret"}}}
 	srv, err := New(t.Context(), db, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -298,7 +300,7 @@ func TestSoftwareArchitectureAndExternalRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const app = legacysoftware.ApplicationPrefix
+	const app = software.ApplicationPrefix
 	roots := req("POST", app+"/query", map[string]string{}, 200)["data"].([]any)
 	if len(roots) != 1 || roots[0].(map[string]any)["name_cn"] != "业务" {
 		t.Fatal(roots)
@@ -317,7 +319,7 @@ func TestSoftwareArchitectureAndExternalRegistry(t *testing.T) {
 	if len(tree["trees"].([]any)) != 2 {
 		t.Fatal(tree)
 	}
-	rank := req("GET", legacysoftware.SoftwareRankPath+"?top=1&nameCn=业务", nil, 200)["data"].([]any)
+	rank := req("GET", software.SoftwareRankPath+"?top=1&nameCn=业务", nil, 200)["data"].([]any)
 	if len(rank) != 1 || rank[0].(map[string]any)["versionCount"] != "2" {
 		t.Fatal(rank)
 	}
@@ -329,7 +331,7 @@ func TestSoftwareArchitectureAndExternalRegistry(t *testing.T) {
 		t.Fatal("unregistered external lookup")
 	}
 	// A local installation reads real microservice names already in the version catalog.
-	srv.options.Software.Registry = legacysoftware.MicroserviceRegistry{}
+	srv.options.Software.Registry = software.MicroserviceRegistry{}
 	h = srv.Handler(nil)
 	_, err = db.Exec("INSERT INTO ops_soft_version_manager_t(id,appid,micro_service) VALUES('v1','app-a','service-1'),('v2','app-a','service-1'),('v3','app-b','service-2')")
 	if err != nil {
@@ -342,14 +344,14 @@ func TestSoftwareArchitectureAndExternalRegistry(t *testing.T) {
 	if _, err = db.Exec("UPDATE memberships SET role='viewer' WHERE project_id='main' AND user_id='initial-admin'"); err != nil {
 		t.Fatal(err)
 	}
-	req("GET", legacysoftware.SoftwareRankPath, nil, 403)
+	req("GET", software.SoftwareRankPath, nil, 403)
 	req("POST", app+"/getAppTreePath", map[string]string{"appid": "app-b"}, 200)
 }
 
 func TestReleasedSoftwareFileRepository(t *testing.T) {
 	db := environmentTestDB(t)
 	var removals int
-	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Software: legacysoftware.Options{AllowManualUpload: true, DeleteObject: func(ctx context.Context, app, key string) error {
+	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Software: software.Options{AllowManualUpload: true, DeleteObject: func(ctx context.Context, app, key string) error {
 		if app != "main" || key != "main/ops/one.tgz" {
 			t.Errorf("unexpected delete: %s", key)
 		}
@@ -372,7 +374,7 @@ func TestReleasedSoftwareFileRepository(t *testing.T) {
  INSERT INTO ops_softversion_package_relations_t(id,file_id,external_id,type) VALUES('r','y','version','software')`); err != nil {
 		t.Fatal(err)
 	}
-	const base = legacysoftware.RepositoryPrefix
+	const base = software.RepositoryPrefix
 	res := hit("GET", base+"/packages?fileName=应用甲&pageNum=1&pageSize=2", nil, 200)
 	if res["code"] != "200" {
 		t.Fatal(res)
