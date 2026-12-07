@@ -88,14 +88,6 @@ func publishedAdapter(name string) func([]byte) ([]byte, error) {
 	switch name {
 	case "/roma-web-common/header/js/romaBasic.js", "/liveops/common/header/js/romaBasic.js":
 		return func([]byte) ([]byte, error) { return files.ReadFile("navigation.js") }
-	case "/liveops/nodemanage/index.html":
-		return roleControlPage
-	case "/liveops/nodemanage/p__nodemanage__agent.da7e5f28.async.js":
-		return roleControlColumn("agent")
-	case "/liveops/nodemanage/p__nodemanage__master.ca37de8d.async.js":
-		return roleControlColumn("master")
-	case "/liveops/nodemanage/p__nodemanage__router.0b486261.async.js":
-		return roleControlColumn("router")
 	case "/liveops/systemcfg/index.html":
 		return settingsEntry
 	case "/liveops/systemcfg/p__systemcfg__saltManage.f321f423.async.js":

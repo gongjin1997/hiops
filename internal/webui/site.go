@@ -20,12 +20,12 @@ import (
 	"liveops/internal/businesspage"
 )
 
-//go:embed all:dist releases/*.zip entry.js login-required.js navigation.js navigation.css settings-entry.js page-environment.js role-controls.js role-controls.css agent-maintenance.js
+//go:embed all:dist releases/*.zip entry.js login-required.js navigation.js navigation.css settings-entry.js page-environment.js
 var files embed.FS
 
 var navigationAssets = func() map[string][]byte {
 	data := make(map[string][]byte)
-	for _, name := range []string{"navigation.js", "navigation.css", "settings-entry.js", "page-environment.js", "role-controls.js", "role-controls.css", "agent-maintenance.js"} {
+	for _, name := range []string{"navigation.js", "navigation.css", "settings-entry.js", "page-environment.js"} {
 		src, err := files.ReadFile(name)
 		if err != nil {
 			panic(err)

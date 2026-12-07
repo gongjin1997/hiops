@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"liveops/internal/legacyagent"
 	"liveops/internal/legacyappmodel"
 	"liveops/internal/legacycmdb"
 	"liveops/internal/legacyconfigcenter"
@@ -118,7 +117,6 @@ func schemaMigrations() []schemaMigration {
 		{27, "LiveOps 门户角色与栏目", legacysystem.MenuSchema + "\nALTER TABLE sessions ADD COLUMN portal_role text;", false},
 		{28, "LiveOps 交付准备与服务执行记录", legacydelivery.PreparationSchema, true},
 		{29, "LiveOps 门户作业与统计数据", legacysystem.DashboardSchema, true},
-		{30, "LiveOps 节点与主节点目录", legacyagent.Schema, true},
 		{31, "交付服务规格索引", legacydelivery.SpecificationSchema, true},
 		{32, "本地账号生命周期与审计", nativeAccountsSchema, false},
 		{33, "LiveOps 专属账号启用", liveOpsIdentitySchema, false},
@@ -129,7 +127,6 @@ func schemaMigrations() []schemaMigration {
 		{38, "应用模板索引", legacyappmodel.Schema, true},
 		{39, "系统业务字典", legacysystem.DictionarySchema, true},
 		{40, "系统操作日志", legacysystem.OperationLogSchema, false},
-		{41, "节点路由、主机分组及业务目录", legacyagent.DirectorySchema, true},
 		{42, "制品路径规则及分组", legacydelivery.RulesSchema, true},
 		{43, "制品仓库与分类", legacydelivery.RepositorySchema, true},
 		{44, "基础作业步骤、主机及执行日志", legacysystem.BasicLogSchema, true},
@@ -156,7 +153,6 @@ func schemaMigrations() []schemaMigration {
 		{68, "登记节点间的连通性测试和回执", NodePeerProbeSchema, false},
 		{69, "节点程序候选、安装请求和启动回执", NodeAgentInstallSchema, false},
 		{70, "原操作日志和工程参数归档清理水位", legacyMaintenanceSchema, false},
-		{71, "主节点和路由节点角色候选、拓扑关联与回执", NodeRoleProvisionSchema, false},
 		{72, "环境镜像仓库及加密凭据", environmentRegistrySchema, false},
 		{73, "运行时原路由调用与限流日志", legacyruntime.RequestInfoSchema, true},
 		{74, "工程模板校验受理时保存环境参数", engineeringValidationSnapshotSchema, true},
@@ -166,22 +162,14 @@ func schemaMigrations() []schemaMigration {
 		{78, "部署模板声明的环境参数索引", `CREATE INDEX IF NOT EXISTS liveops_deployment_default_parameter ON legacy_deploy_parameter_version
  (appid,(translate(key_name,'.-','__') COLLATE "C"),(key_name COLLATE "C"),last_updated_time DESC NULLS LAST,id)
  WHERE parameter_type='global' AND version_tag='last' AND key_value IS NOT NULL`, true},
-		{79, "节点与路由心跳目录的活跃刷新", `CREATE INDEX IF NOT EXISTS liveops_heartbeat_refresh_active ON ap_operate_log_t(app_id,created_date)
- WHERE operate_type='refresh' AND operate_log='heartbeat-discovery' AND operate_result='dispatched'`, true},
-		{80, "节点新增后 CMDB 上报回执", legacyagent.CMDBReportSchema, true},
 		{81, "工程第六阶段服务参数导入租约", legacydelivery.ParameterImportWorkSchema, true},
-		{82, "原业务栏目入口修复", legacysystem.NodeNavigationSchema, false},
 		{85, "已有主机的软件安装格式", `ALTER TABLE relay_releases ADD COLUMN package_format text NOT NULL DEFAULT '' CHECK (package_format IN ('','executable','elasticsearch-tar'))`, false},
 		{86, "已有主机首次接入凭据与回执", nodeEnrollmentSchema, false},
 		{87, "已安装主机软件的服务生命周期和回执", installedServicesSchema, false},
-		{nodeRoleLifecycleSchemaVersion, "已安装节点角色启停、拓扑和目录回执", nodeRoleLifecycleSchema + "\n" + legacyagent.RoleRuntimeSchema, false},
-		{89, "受管 Agent 的节点目录归属", legacyagent.AgentTopologySchema, false},
-		{agentMaintenanceSchemaVersion, "受管 Agent 目录维护与操作回执", agentMaintenanceSchema, false},
 		{91, "已登记 Salt 主控和 Minion 的授权范围", legacysystem.SaltMinionBindingSchema, true},
 		{92, "环境 Salt 文件分发及逐主机作业回执", saltFileSchema, true},
 		{93, "环境 Salt 文件分发的目录创建和版本备份回执", saltFileCreateParentsSchema, true},
 		{foundationSaltJobSchemaVersion, "基础文件分发的已登记 Salt 目标与原作业关联", foundationSaltJobSchema, true},
-		{roleRuntimeMaintenanceSchemaVersion, "旧站点节点角色安装、升级与卸载回执", legacyagent.RoleRuntimeMaintenanceSchema, true},
 		{foundationSaltOpsSchemaVersion, "基础运维 Salt 脚本执行、反向收集与原 Salt 作业回执", foundationSaltOpsSchema, true},
 		{97, "私有镜像仓库自签证书与局域网 HTTP 开关", environmentRegistryPrivateTLSSchema, false},
 		{98, "1.9.13.535 部署规格历史、SQL 版本表与三方齐套配置表", v535BusinessTablesSchema, true},
@@ -314,8 +302,6 @@ CREATE TABLE IF NOT EXISTS foundation_notify_message (
  created_time timestamp NOT NULL DEFAULT now()
 );
 `
-
-const roleRuntimeMaintenanceSchemaVersion = 95
 
 // Add native settings pages without overwriting administrator-defined menu entries.
 const systemNavigationSchema = `

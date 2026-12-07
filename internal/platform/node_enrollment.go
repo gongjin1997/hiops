@@ -278,7 +278,6 @@ func ensureEnrollmentNodeIdle(ctx context.Context, tx *sql.Tx, node enrollmentNo
  OR EXISTS (SELECT 1 FROM relay_node_agent_installs WHERE node_id=$1 AND status IN ('queued','leased'))
  OR EXISTS (SELECT 1 FROM relay_node_agent_candidates WHERE node_id=$1 AND token_hash=$2)
  OR EXISTS (SELECT 1 FROM relay_node_agent_boot_observations WHERE node_id=$1)
- OR EXISTS (SELECT 1 FROM relay_node_role_active WHERE node_id=$1)
  OR EXISTS (SELECT 1 FROM liveops_basic_targets WHERE node_id=$1 AND status IN ('queued','running'))`, node.id, node.credential).Scan(&blocked)
 	if err == nil && blocked {
 		return &releaseError{409, "节点已有安装、任务、运行证据或停用资产"}

@@ -31,11 +31,6 @@ func TestNodeSupervisorInstallsUpgradesRollsBackPostgres(t *testing.T) {
  VALUES('provision-fixture','main','provision-node','staging','127.0.0.8',$1)`, releaseHash([]byte(secret))); err != nil {
 		t.Fatal(err)
 	}
-	var legacyID int
-	if err = db.QueryRow(`INSERT INTO ap_agent_t(app_id,host_name,host_ip,state)
- VALUES('main','provision-node','127.0.0.8',1) RETURNING id`).Scan(&legacyID); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := db.Exec(`INSERT INTO legacy_cmdb_documents(kind,id,payload)
 VALUES ('cmdb_host_t','provision-asset','{"id":"provision-asset","appid":"main","host_name":"provision-node","host_innerip":"127.0.0.8"}')`); err != nil {
 		t.Fatal(err)
@@ -148,24 +143,23 @@ VALUES ('cmdb_host_t','provision-asset','{"id":"provision-asset","appid":"main",
 	}
 	submit := func(action, version string) string {
 		t.Helper()
-		body := portalInput{"agentId": legacyID}
+		body := portalInput{"action": action}
 		if version != "" {
 			body["version"] = version
 		}
 		raw, _ := json.Marshal(body)
-		req := httptest.NewRequest("POST", "/liveops/foundation/api/agent/"+action, bytes.NewReader(raw))
+		req := httptest.NewRequest("POST", testNativeAPI+"/environments/main/nodes/provision-fixture/provision", bytes.NewReader(raw))
 		req.Header.Set("Content-Type", "application/json")
 		req.AddCookie(admin)
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 		var out portalInput
-		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil || out["code"] != "200" {
+		if w.Code != 202 || json.Unmarshal(w.Body.Bytes(), &out) != nil || out["status"] != "queued" {
 			t.Fatalf("%s: %d %s", action, w.Code, w.Body)
 		}
-		var id string
-		if err := db.QueryRowContext(ctx, `SELECT id FROM relay_node_agent_installs
- WHERE node_id='provision-fixture' AND action=$1 AND coalesce(version,'')=$2 ORDER BY created_at DESC LIMIT 1`, action, version).Scan(&id); err != nil {
-			t.Fatal("original operation did not create a scoped task", err)
+		id, _ := out["id"].(string)
+		if id == "" {
+			t.Fatalf("%s returned empty task id: %v", action, out)
 		}
 		return id
 	}
@@ -173,11 +167,10 @@ VALUES ('cmdb_host_t','provision-asset','{"id":"provision-asset","appid":"main",
 	awaitReceipt := func(id, want, version string) {
 		t.Helper()
 		wait(want+" "+version, func() bool {
-			var status, observed string
-			err := db.QueryRowContext(ctx, `SELECT status,coalesce(observed_digest,'') FROM relay_node_agent_installs WHERE id=$1`, id).Scan(&status, &observed)
-			if err != nil {
-				t.Fatal(err)
-			}
+			var out portalInput
+			identityRequest(t, router, "GET", testNativeAPI+"/environments/main/nodes/provision-fixture/provision/"+id, nil, admin, 200, &out)
+			status, _ := out["status"].(string)
+			observed, _ := out["observedSha256"].(string)
 			if status == "queued" || status == "leased" {
 				return false
 			}
@@ -226,21 +219,8 @@ FROM legacy_cmdb_documents WHERE kind='cmdb_host_t' AND id='provision-asset'`).S
 	}
 	stage("2.0.0")
 	awaitCandidate("2.0.0")
-	assertMaintenanceProjection := func(id, operation, result, version string, state int) {
-		t.Helper()
-		var known bool
-		err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM relay_legacy_agent_maintenance b
- JOIN ap_agent_t a ON a.app_id=b.app_id AND a.id=b.directory_id
- JOIN ap_operate_log_t l ON l.app_id=b.app_id AND l.id=b.log_id
- WHERE b.job_id=$1 AND a.id=$2 AND a.version=$3 AND a.state=$4 AND l.operate_type=$5 AND l.operate_result=$6)`,
-			id, legacyID, version, state, operation, result).Scan(&known)
-		if err != nil || !known {
-			t.Fatalf("completed real %s did not project directory and audit: %t (%v)", operation, known, err)
-		}
-	}
 	upgraded := submit("upgrade", "2.0.0")
 	awaitReceipt(upgraded, "succeeded", "2.0.0")
-	assertMaintenanceProjection(upgraded, "upgrade", "success", "2.0.0", 0)
 	if digest(active) != trust["2.0.0"] {
 		t.Fatal("second real executable absent")
 	}
@@ -248,41 +228,19 @@ FROM legacy_cmdb_documents WHERE kind='cmdb_host_t' AND id='provision-asset'`).S
 	awaitCandidate("3.0.0")
 	rolledBack := submit("upgrade", "3.0.0")
 	awaitReceipt(rolledBack, "rolled_back", "2.0.0")
-	assertMaintenanceProjection(rolledBack, "upgrade", "fail", "2.0.0", 0)
-	refreshAgent := func(wantVersion string, wantState int) {
-		t.Helper()
-		var out portalInput
-		identityRequest(t, router, "POST", "/liveops/foundation/api/agent/refresh", portalInput{}, admin, 200, &out)
-		if portalText(out, "code") != "200" {
-			t.Fatal(out)
-		}
-		var version string
-		var state int
-		err := db.QueryRowContext(ctx, "SELECT coalesce(version,''),state FROM ap_agent_t WHERE id=$1", legacyID).Scan(&version, &state)
-		if err != nil || version != wantVersion || state != wantState {
-			t.Fatal(version, state, err)
-		}
-	}
-	if _, err = db.ExecContext(ctx, "UPDATE ap_agent_t SET version='old-directory' WHERE id=$1", legacyID); err != nil {
-		t.Fatal(err)
-	}
-	refreshAgent("2.0.0", 0)
 	if digest(active) != trust["2.0.0"] {
 		t.Fatal("previous executable was not restored")
 	}
 	uninstalled := submit("uninstall", "")
 	awaitReceipt(uninstalled, "succeeded", "")
-	assertMaintenanceProjection(uninstalled, "uninstall", "success", "2.0.0", 1)
-	refreshAgent("2.0.0", 1)
 	if _, err = os.Stat(active); !os.IsNotExist(err) {
 		t.Fatal("uninstalled node still has an active executable", err)
 	}
 	stage("2.0.0")
 	reinstalled := submit("install", "2.0.0")
 	awaitReceipt(reinstalled, "succeeded", "2.0.0")
-	assertMaintenanceProjection(reinstalled, "install", "success", "2.0.0", 0)
 	if digest(active) != trust["2.0.0"] {
-		t.Fatal("real Agent was not reinstalled from the original directory")
+		t.Fatal("real Agent was not reinstalled")
 	}
 	var observations int
 	if err = db.QueryRowContext(ctx, `SELECT count(*) FROM relay_node_agent_boot_observations WHERE node_id='provision-fixture'`).Scan(&observations); err != nil || observations != 4 {

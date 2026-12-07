@@ -14,7 +14,6 @@ func (s *Server) RunSchedulers(ctx context.Context) {
 		s.runEnvironmentQueues(ctx,
 			environmentQueue{time.Minute, (*Server).processLegacyMaintenance},
 			environmentQueue{time.Second, (*Server).deliverNativeCMDB},
-			environmentQueue{time.Second, (*Server).deliverAgentCMDBReport},
 			environmentQueue{time.Second, (*Server).processEngineering},
 			environmentQueue{time.Second, (*Server).processEngineeringTemplates},
 			environmentQueue{time.Second, (*Server).processPackageWork},

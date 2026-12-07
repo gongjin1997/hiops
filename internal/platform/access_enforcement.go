@@ -23,9 +23,6 @@ func validPolicyURI(uri string) bool {
 		(!strings.HasPrefix(uri, "/liveops/api/") || nativeLibraryRule.MatchString(uri))
 }
 func canonicalBusinessPath(uri string) string {
-	if tail, ok := strings.CutPrefix(uri, "/liveops/agent-platform/api/"); ok {
-		return "/liveops/foundation/api/" + tail
-	}
 	return uri
 }
 
@@ -89,12 +86,7 @@ func checkBusinessPolicy(w http.ResponseWriter, ctx context.Context, db business
 }
 
 func (s *Server) enforceBusinessPolicy(w http.ResponseWriter, r *http.Request, env environmentView, user string) bool {
-	raw := r.URL.Path
-	path := canonicalBusinessPath(raw)
-	routes := []businessRoute{{r.Method, raw}, {r.Method, path}}
-	if tail, ok := strings.CutPrefix(path, "/liveops/foundation/api/"); ok {
-		routes = append(routes, businessRoute{r.Method, "/liveops/agent-platform/api/" + tail})
-	}
+	routes := []businessRoute{{r.Method, r.URL.Path}}
 	return checkBusinessPolicy(w, r.Context(), s.DB, env.ID, env.Role, user, routes, false)
 }
 func (s *Server) effectiveMenuPermissions(r *http.Request, user string) ([]string, error) {

@@ -24,7 +24,6 @@ type HostIntelligence func(context.Context, string, string, string) (map[string]
 type service struct {
 	db               *sql.DB
 	permissions      bool
-	refreshMasters   func(context.Context, string) error
 	transferTarget   HostTransferTarget
 	provisionAgent   HostAgentProvision
 	enrollAgent      HostAgentEnrollment
@@ -33,7 +32,6 @@ type service struct {
 }
 type Options struct {
 	DisableInstancePermissions bool
-	RefreshMasters             func(context.Context, string) error
 	TransferTarget             HostTransferTarget
 	ProvisionAgent             HostAgentProvision
 	EnrollAgent                HostAgentEnrollment
@@ -272,7 +270,7 @@ func IsRead(r *http.Request) bool {
 func RequiresAdmin(r *http.Request) bool {
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	switch path {
-	case Prefix + "/saltmaster/refresh", Prefix + "/init", Prefix + "/init/resetsyncstatus", Prefix + "/process/scan", Prefix + "/systemuserhost/scan":
+	case Prefix + "/init", Prefix + "/init/resetsyncstatus", Prefix + "/process/scan", Prefix + "/systemuserhost/scan":
 		return r.Method == http.MethodGet || r.Method == http.MethodHead
 	case Prefix + "/log":
 		return r.Method == http.MethodDelete
@@ -290,7 +288,6 @@ func RequiresAdmin(r *http.Request) bool {
 func Register(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) http.Handler, options ...Options) {
 	s := service{db: db, permissions: len(options) == 0 || !options[0].DisableInstancePermissions}
 	if len(options) > 0 {
-		s.refreshMasters = options[0].RefreshMasters
 		s.transferTarget = options[0].TransferTarget
 		s.provisionAgent = options[0].ProvisionAgent
 		s.enrollAgent = options[0].EnrollAgent
@@ -378,7 +375,6 @@ func Register(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) http.Handl
 	register("/migrationhost/push", "POST,OPTIONS", s.migrationPush)
 	register("/migrationhost/regionSync", "POST,OPTIONS", s.syncMigratedHostRegions)
 	register("/transferhost", "POST,OPTIONS", s.transferHosts)
-	register("/saltmaster/refresh", "GET,HEAD,OPTIONS", s.refreshMasterInventory)
 	register("/init/resetsyncstatus", "GET,HEAD,OPTIONS", s.resetAssetInitialization)
 	register("/init", "GET,HEAD,OPTIONS", s.initializeAssets)
 	register("/host/batchDelete", "POST,OPTIONS", s.batchManagedHosts)

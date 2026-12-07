@@ -8,7 +8,6 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"liveops/internal/legacysystem"
@@ -39,10 +38,6 @@ func (s saltScope) encode() string {
 type saltObservation struct {
 	native   []agentTarget
 	external []legacysystem.SaltTarget
-}
-
-func validSaltSelector(value string) bool {
-	return validReleaseText(value, 253) && !strings.ContainsAny(value, "*?[],/\\")
 }
 
 func (a originalAgentAPI) readSaltObservation(r *http.Request, targets []string, allowed *saltScope) (saltObservation, error) {

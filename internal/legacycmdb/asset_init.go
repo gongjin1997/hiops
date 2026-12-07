@@ -57,14 +57,6 @@ func (s service) initializeAssets(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, r, success(nil))
 		return
 	}
-	if s.refreshMasters != nil {
-		if environment := r.PathValue("project"); environment != "" {
-			if err := s.refreshMasters(ctx, environment); err != nil {
-				writeJSON(w, r, failure(err))
-				return
-			}
-		}
-	}
 	var fixture map[string][]doc
 	if err := json.Unmarshal(assetInitialData, &fixture); err != nil {
 		writeJSON(w, r, failure(err))

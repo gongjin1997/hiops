@@ -57,7 +57,6 @@ func TestAssetCatalogPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	masterRefreshes := 0
 	var perceptionCalls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in map[string]string
@@ -106,13 +105,6 @@ func TestAssetCatalogPostgres(t *testing.T) {
 				return err
 			}
 			return tx.Commit()
-		},
-		RefreshMasters: func(_ context.Context, environment string) error {
-			if environment != "fixture-environment" {
-				t.Fatalf("incorrect master refresh environment %q", environment)
-			}
-			masterRefreshes++
-			return nil
 		},
 	})
 	request := func(method, path, body, app, role string, status int) doc {
@@ -449,11 +441,6 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	if err := db.QueryRow("SELECT payload->>'description' FROM legacy_cmdb_documents WHERE kind=$1 AND id='area'", instanceKind("m_security_area")).Scan(&synced); err != nil || synced != "区域属性" {
 		t.Fatalf("migrated zone description %q, %v", synced, err)
 	}
-	request("GET", "/saltmaster/refresh", "", "app", "operator", 403)
-	req("GET", "/saltmaster/refresh", "")
-	if masterRefreshes != 1 {
-		t.Fatalf("master refresh count %d", masterRefreshes)
-	}
 	seed(assetMigrationFlag, "legacy-init-flag", `{"id":"legacy-init-flag","sync_status":1}`)
 	seed(assetMigrationFlag, "app-init-flag", `{"id":"app-init-flag","appid":"app","syncStatus":1}`)
 	seed(assetMigrationFlag, "foreign-init-flag", `{"id":"foreign-init-flag","appid":"other","sync_status":1}`)
@@ -480,9 +467,6 @@ func TestAssetCatalogPostgres(t *testing.T) {
 		t.Fatalf("reset removed unrelated host state: %d (%v)", flags, err)
 	}
 	request("GET", "/init", "", "", "admin", -1)
-	if masterRefreshes != 1 {
-		t.Fatalf("missing app binding contacted master provider: %d", masterRefreshes)
-	}
 	if _, err := db.Exec(`CREATE TABLE ops_system_user_t (
  ops_system_user_oid text,name text,disabled boolean,delay_execute boolean,account_type text,"group" text,
  home_dir text,uid integer,gid integer,app_id text,description text,created_date timestamp,created_by text,
@@ -536,9 +520,6 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	req("GET", "/init", "")
 	req("GET", "/init/resetsyncstatus", "")
 	req("GET", "/init", "")
-	if masterRefreshes != 3 {
-		t.Fatalf("master refresh should run on first initialization and after reset: %d", masterRefreshes)
-	}
 	if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents").Scan(&afterRows); err != nil || afterRows != beforeRows {
 		t.Fatalf("reinitialization changed document count: %d -> %d (%v)", beforeRows, afterRows, err)
 	}

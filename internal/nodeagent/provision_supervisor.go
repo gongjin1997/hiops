@@ -25,7 +25,6 @@ import (
 type SupervisorOptions struct {
 	Agent                            Options
 	StateDir, ReleasesDir, TrustFile string
-	Role, RoleConfigFile             string
 }
 
 type agentSupervisor struct {
@@ -35,9 +34,7 @@ type agentSupervisor struct {
 	done                    chan struct{}
 	receipt                 *provisionReceipt
 	claimLease              string
-	legacyAgentClaim        bool
 	childDigest, childNonce string
-	lifecycle               *roleLifecycle
 }
 
 type provisionReceipt struct {
@@ -46,17 +43,6 @@ type provisionReceipt struct {
 }
 
 func RunSupervisor(ctx context.Context, options SupervisorOptions) error {
-	options.Role = nodeprovision.NormalizeRole(options.Role)
-	if !nodeprovision.ValidRole(options.Role) {
-		return errors.New("节点维护角色无效")
-	}
-	if options.Role != "agent" {
-		cfg, err := readLocalProvisionJSON[nodeprovision.RoleConfig](options.RoleConfigFile)
-		if err != nil || !filepath.IsAbs(options.RoleConfigFile) || !nodeprovision.ValidRoleConfig(cfg) || cfg.Role != options.Role {
-			return errors.New("节点角色需要有效的本地拓扑许可文件")
-		}
-	}
-
 	if !filepath.IsAbs(options.StateDir) || !filepath.IsAbs(options.ReleasesDir) || !filepath.IsAbs(options.TrustFile) ||
 		filepath.Clean(options.StateDir) == filepath.Clean(options.Agent.Root) {
 		return errors.New("节点维护需要独立私有目录、本地发行目录和摘要政策文件")
@@ -76,15 +62,12 @@ func RunSupervisor(ctx context.Context, options SupervisorOptions) error {
 	}
 	s := agentSupervisor{opts: options, client: client}
 	defer s.stop()
-	if err := s.loadLifecycle(); err != nil {
-		return err
-	}
 	pending, err := readLocalProvisionJSON[provisionReceipt](s.statePath("pending-receipt.json"))
 	if err == nil && pending.ID != "" {
 		s.receipt = &pending
 	}
 	if _, err = os.Stat(s.active()); err == nil {
-		if options.Role == "agent" && !s.roleStopped() && s.receipt == nil && (s.lifecycle == nil || !s.lifecycle.Pending) {
+		if s.receipt == nil {
 			if _, _, err = s.launch(ctx); err != nil {
 				return err
 			}
@@ -108,10 +91,7 @@ func RunSupervisor(ctx context.Context, options SupervisorOptions) error {
 	}
 }
 
-func (s *agentSupervisor) restartRole(ctx context.Context) {
-	if s.roleStopped() {
-		return
-	}
+func (s *agentSupervisor) restartAgent(ctx context.Context) {
 	if s.done != nil {
 		select {
 		case <-s.done:
@@ -122,7 +102,7 @@ func (s *agentSupervisor) restartRole(ctx context.Context) {
 	}
 	if _, err := os.Lstat(s.active()); err == nil {
 		if _, _, err = s.launch(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("liveops-agent: %s 已安装角色未就绪，稍后重试", s.opts.Role)
+			log.Print("liveops-agent: 已安装节点程序未就绪，稍后重试")
 		}
 	}
 }
@@ -132,13 +112,7 @@ func (s *agentSupervisor) active() string               { return s.statePath(s.b
 func (s *agentSupervisor) previous() string {
 	return filepath.Join(s.opts.StateDir, s.binaryName()+".previous")
 }
-
-func (s *agentSupervisor) binaryName() string {
-	if s.opts.Role == "agent" {
-		return "liveops-agent"
-	}
-	return "liveops-agent-" + s.opts.Role
-}
+func (s *agentSupervisor) binaryName() string { return "liveops-agent" }
 
 func readLocalProvisionJSON[T any](path string) (T, error) {
 	var out T
@@ -171,7 +145,7 @@ func (s *agentSupervisor) candidate() (nodeprovision.Candidate, error) {
 	if err != nil {
 		return value, err
 	}
-	if nodeprovision.NormalizeRole(value.Role) != s.opts.Role || !nodeprovision.ValidVersion(value.Version) || !nodeprovision.ValidDigest(value.Digest) || trust[value.Version] != value.Digest {
+	if !nodeprovision.ValidVersion(value.Version) || !nodeprovision.ValidDigest(value.Digest) || trust[value.Version] != value.Digest {
 		return value, errors.New("节点发行不在本地可信摘要政策内")
 	}
 	f, err := s.openCandidate(value.Version)
@@ -221,15 +195,10 @@ func (s *agentSupervisor) call(ctx context.Context, path string, in, out any, he
 }
 
 func (s *agentSupervisor) poll(ctx context.Context) error {
-	if s.lifecycle != nil && s.lifecycle.Process != nil {
-		if err := s.finishRoleStop(); err != nil {
-			return err
-		}
-	}
 	if err := s.flushProvisionReceipt(ctx); err != nil {
 		return err
 	}
-	s.restartRole(ctx)
+	s.restartAgent(ctx)
 	if candidate, err := s.candidate(); err == nil {
 		if err = s.call(ctx, nodeprovision.CandidatePath, candidate, nil, nil); err != nil {
 			var response *responseError
@@ -241,47 +210,20 @@ func (s *agentSupervisor) poll(ctx context.Context) error {
 	var payload struct {
 		Work *nodeprovision.Work `json:"work"`
 	}
-	claim := nodeprovision.ClaimPath
-	if s.opts.Role != "agent" {
-		claim += "?role=" + s.opts.Role
-	}
 	headers := make(http.Header)
-	headers.Set(nodeprovision.LifecycleHeader, "1")
-	if !s.legacyAgentClaim {
-		if err := s.loadClaimLease(); err != nil {
-			return err
-		}
-		headers.Set(nodeprovision.ClaimLeaseHeader, s.claimLease)
+	if err := s.loadClaimLease(); err != nil {
+		return err
 	}
-	err := s.call(ctx, claim, nil, &payload, headers)
-	var rejection *responseError
-	if s.opts.Role == "agent" && !s.legacyAgentClaim && errors.As(err, &rejection) && rejection.code == http.StatusUnprocessableEntity {
-		// Previous control planes reject client-generated Agent leases.
-		headers.Del(nodeprovision.ClaimLeaseHeader)
-		err = s.call(ctx, claim, nil, &payload, headers)
-		if err == nil {
-			s.legacyAgentClaim = true
-		}
-	}
+	headers.Set(nodeprovision.ClaimLeaseHeader, s.claimLease)
+	err := s.call(ctx, nodeprovision.ClaimPath, nil, &payload, headers)
 	if err != nil || payload.Work == nil {
 		return err
 	}
 	work := *payload.Work
-	lifecycle := nodeprovision.IsRoleLifecycle(work.Action)
-	if !safeComponent(work.ID, 128) || !nodeprovision.ValidDigest(work.Lease) ||
-		(!nodeprovision.ValidAction(work.Action) && !lifecycle) || nodeprovision.NormalizeRole(work.Role) != s.opts.Role {
+	if !safeComponent(work.ID, 128) || !nodeprovision.ValidDigest(work.Lease) || !nodeprovision.ValidAction(work.Action) {
 		return errors.New("节点维护任务格式无效")
 	}
-	var result nodeprovision.Result
-	if lifecycle {
-		journaled, err := s.applyRoleLifecycle(ctx, work)
-		if err != nil || journaled {
-			return err
-		}
-		result = nodeprovision.Result{Role: s.opts.Role, Lease: work.Lease, Status: "failed"}
-	} else {
-		result = s.apply(ctx, work)
-	}
+	result := s.apply(ctx, work)
 	receipt := provisionReceipt{ID: work.ID, Result: result}
 	if err := writeActivationJSON(s.statePath("pending-receipt.json"), receipt); err != nil {
 		return err
@@ -314,16 +256,6 @@ func (s *agentSupervisor) loadClaimLease() error {
 
 func (s *agentSupervisor) flushProvisionReceipt(ctx context.Context) error {
 	receipt := s.receipt
-	fromLifecycle := receipt == nil && s.lifecycle != nil && s.lifecycle.Pending
-	if fromLifecycle {
-		receipt = &provisionReceipt{
-			ID: s.lifecycle.Work.ID,
-			Result: nodeprovision.Result{
-				Role: s.opts.Role, Lease: s.lifecycle.Work.Lease, Status: "succeeded",
-				Nonce: s.lifecycle.Nonce, Digest: s.lifecycle.Work.Digest,
-			},
-		}
-	}
 	if receipt == nil {
 		return nil
 	}
@@ -341,11 +273,6 @@ func (s *agentSupervisor) flushProvisionReceipt(ctx context.Context) error {
 		return err
 	}
 	s.claimLease = ""
-	if fromLifecycle {
-		state := *s.lifecycle
-		state.Pending = false
-		return s.storeLifecycle(state)
-	}
 	if err = s.removeProvisionFile("pending-receipt.json"); err != nil {
 		return err
 	}
@@ -362,8 +289,7 @@ func (s *agentSupervisor) removeProvisionFile(name string) error {
 
 func (s *agentSupervisor) stage(spec nodeprovision.Candidate) (string, error) {
 	trust, err := readLocalProvisionJSON[map[string]string](s.opts.TrustFile)
-	if err != nil || nodeprovision.NormalizeRole(spec.Role) != s.opts.Role ||
-		!nodeprovision.ValidVersion(spec.Version) || !nodeprovision.ValidDigest(spec.Digest) || trust[spec.Version] != spec.Digest {
+	if err != nil || !nodeprovision.ValidVersion(spec.Version) || !nodeprovision.ValidDigest(spec.Digest) || trust[spec.Version] != spec.Digest {
 		return "", errors.New("任务候选不在当前本地许可内")
 	}
 	in, err := s.openCandidate(spec.Version)
@@ -399,10 +325,7 @@ func (s *agentSupervisor) stage(spec nodeprovision.Candidate) (string, error) {
 }
 
 func (s *agentSupervisor) apply(ctx context.Context, work nodeprovision.Work) nodeprovision.Result {
-	out := nodeprovision.Result{Role: work.Role, Lease: work.Lease, Status: "failed"}
-	if !s.matchesRoleConfig(work.Config) {
-		return out
-	}
+	out := nodeprovision.Result{Lease: work.Lease, Status: "failed"}
 	hasActive := false
 	if _, err := os.Lstat(s.active()); err == nil {
 		hasActive = true
@@ -413,12 +336,9 @@ func (s *agentSupervisor) apply(ctx context.Context, work nodeprovision.Work) no
 		if hasActive {
 			s.stop()
 			if err := os.Rename(s.active(), filepath.Join(s.opts.StateDir, s.binaryName()+".retired")); err != nil {
-				s.restartRole(ctx)
+				s.restartAgent(ctx)
 				return out
 			}
-		}
-		if err := s.clearRoleInstallation(); err != nil {
-			return out
 		}
 		out.Status = "succeeded"
 		return out
@@ -431,11 +351,6 @@ func (s *agentSupervisor) apply(ctx context.Context, work nodeprovision.Work) no
 		return out
 	}
 	defer os.Remove(staged)
-	if !hasActive {
-		if err := s.clearRoleInstallation(); err != nil {
-			return out
-		}
-	}
 	if hasActive {
 		next := filepath.Join(s.opts.StateDir, "previous-next")
 		if err = os.Remove(next); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -449,17 +364,12 @@ func (s *agentSupervisor) apply(ctx context.Context, work nodeprovision.Work) no
 		}
 		s.stop()
 	}
-	wasStopped := s.roleStopped()
 	if err = os.Rename(staged, s.active()); err == nil {
 		var digest, nonce string
 		digest, nonce, err = s.launch(ctx)
 		if err == nil && digest == work.Digest {
-			installed := work.Candidate
-			installed.Role = s.opts.Role
-			if err = s.recordRoleInstallation(installed); err == nil {
-				out.Status, out.Digest, out.Nonce = "succeeded", digest, nonce
-				return out
-			}
+			out.Status, out.Digest, out.Nonce = "succeeded", digest, nonce
+			return out
 		}
 	}
 	s.stop()
@@ -467,7 +377,7 @@ func (s *agentSupervisor) apply(ctx context.Context, work nodeprovision.Work) no
 		_ = os.Remove(s.active())
 		return out
 	}
-	if err = os.Rename(s.previous(), s.active()); err != nil || wasStopped {
+	if err = os.Rename(s.previous(), s.active()); err != nil {
 		return out
 	}
 	recoverCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 12*time.Second)
@@ -483,10 +393,6 @@ func (s *agentSupervisor) launch(ctx context.Context) (string, string, error) {
 	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0100 == 0 || st.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
 		return "", "", errors.New("当前节点入口文件无效")
 	}
-	return s.launchRole(ctx, nil)
-}
-
-func (s *agentSupervisor) launchRole(ctx context.Context, executable *os.File) (string, string, error) {
 	var random [32]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return "", "", err
@@ -504,17 +410,11 @@ func (s *agentSupervisor) launchRole(ctx context.Context, executable *os.File) (
 	child.Stdout, child.Stderr = os.Stdout, os.Stderr
 	for _, v := range os.Environ() {
 		key, _, _ := strings.Cut(v, "=")
-		if key != "LIVEOPS_AGENT_TOKEN" && key != "LIVEOPS_AGENT_IAC_OPERATIONS_FILE" && key != "LIVEOPS_AGENT_STACK_STATUS_FILE" && key != provisionBootNonce && key != provisionBootDirectory && key != provisionRoleConfig && key != provisionExecFD && !strings.HasPrefix(key, "LIVEOPS_AGENT_SUPERVISOR_") {
+		if key != "LIVEOPS_AGENT_TOKEN" && key != "LIVEOPS_AGENT_IAC_OPERATIONS_FILE" && key != "LIVEOPS_AGENT_STACK_STATUS_FILE" && key != provisionBootNonce && key != provisionBootDirectory && key != provisionExecFD && !strings.HasPrefix(key, "LIVEOPS_AGENT_SUPERVISOR_") {
 			child.Env = append(child.Env, v)
 		}
 	}
 	child.Env = append(child.Env, "LIVEOPS_AGENT_TOKEN="+opts.Token, provisionBootNonce+"="+nonce, provisionBootDirectory+"="+s.opts.StateDir)
-	if executable != nil {
-		// Execute the same inode that was opened and hashed for this start.
-		child.Path = "/proc/self/fd/3"
-		child.ExtraFiles = []*os.File{executable}
-		child.Env = append(child.Env, provisionExecFD+"=3")
-	}
 	if opts.IACOperationsFile != "" {
 		// Older child binaries ignore the environment setting. An extra flag
 		// would prevent booting a previous Agent during rollback.
@@ -522,9 +422,6 @@ func (s *agentSupervisor) launchRole(ctx context.Context, executable *os.File) (
 	}
 	if opts.StackStatusFile != "" {
 		child.Env = append(child.Env, "LIVEOPS_AGENT_STACK_STATUS_FILE="+opts.StackStatusFile)
-	}
-	if s.opts.Role != "agent" {
-		child.Env = append(child.Env, provisionRoleConfig+"="+s.opts.RoleConfigFile)
 	}
 	started := make(chan error, 1)
 	done := make(chan struct{})

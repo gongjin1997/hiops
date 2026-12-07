@@ -336,7 +336,7 @@ func (s *Server) authorizeIACInstallClaim(ctx context.Context, tx *sql.Tx, agent
 	}
 	var expired, sameWork bool
 	err = tx.QueryRowContext(ctx, `SELECT clock_timestamp()>=$2,
- actor=$3 AND project_id=$4 AND node_id=$5 AND role='agent' AND action='install'
+ actor=$3 AND project_id=$4 AND node_id=$5 AND action='install'
  FROM relay_node_agent_installs WHERE id=$1`, id, order.Deadline, order.Actor, agent.Project, agent.ID).Scan(&expired, &sameWork)
 	if err != nil || expired || !sameWork {
 		return false, expired, err
@@ -396,10 +396,10 @@ func (s *Server) observeIACInstallMinion(ctx context.Context, tx *sql.Tx, order 
  AND q.digest=q.observed_digest AND q.finished_at<=$4 AND EXISTS(
  SELECT 1 FROM relay_node_agent_boot_observations b JOIN nodes n ON n.id=b.node_id
  WHERE b.node_id=q.node_id AND b.project_id=q.project_id AND b.token_hash=q.node_token_hash
- AND b.role=q.role AND b.digest=q.digest AND b.observed_at>=q.claimed_at
+ AND b.digest=q.digest AND b.observed_at>=q.claimed_at
  AND n.last_seen>=b.observed_at AND n.last_seen<=$4 AND n.last_seen>=clock_timestamp()-interval '2 minutes')
  FROM relay_node_agent_installs q WHERE q.id=$1 AND q.project_id=$2 AND q.actor=$3 AND q.node_id=$5
- AND q.role='agent' AND q.action='install'`, target.ID, order.Project, order.Actor, order.Deadline, node).
+ AND q.action='install'`, target.ID, order.Project, order.Actor, order.Deadline, node).
 		Scan(&state, &current, &expired, &healthy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "invalid_binding", expireQueuedIACInstall(ctx, tx, order, target)
@@ -437,7 +437,7 @@ func (s *Server) observeIACInstallMinion(ctx context.Context, tx *sql.Tx, order 
 
 func expireQueuedIACInstall(ctx context.Context, tx *sql.Tx, order legacyappmodel.IACInstallOrder, target legacyappmodel.IACInstallTarget) error {
 	_, err := tx.ExecContext(ctx, `UPDATE relay_node_agent_installs SET status='expired',finished_at=clock_timestamp()
- WHERE id=$1 AND project_id=$2 AND actor=$3 AND role='agent' AND action='install' AND status='queued'`,
+ WHERE id=$1 AND project_id=$2 AND actor=$3 AND action='install' AND status='queued'`,
 		target.ID, order.Project, order.Actor)
 	return err
 }

@@ -13,9 +13,15 @@ import (
 	"time"
 
 	"liveops/internal/legacysystem"
+	nodesalt "liveops/internal/node/salt"
 )
 
 const saltRemoteCopyDocFamily = "salt_remote_copy_t"
+const saltRemoteCopyDocTable = "liveops_deployment_doc"
+
+func validSaltSelector(value string) bool {
+	return nodesalt.ValidTargetSelector(value)
+}
 
 type saltRemoteCopyRecord struct {
 	JID         string            `json:"jid"`
@@ -121,9 +127,7 @@ func (a originalAgentAPI) saltCheckAction(w http.ResponseWriter, r *http.Request
 	for _, target := range externalTargets {
 		masterKey := fmt.Sprintf("master-%d", target.Master.ID)
 		status, _ := a.salt.CheckMinionStatus(probeCtx, target)
-		if status == "" {
-			status = "unregistered"
-		}
+		status = nodesalt.NormalizeCheckStatus(status)
 		for _, name := range names {
 			if matched, ok := externalByName[name]; ok && matched.AssetID == target.AssetID {
 				if hm, ok := result[name].(portalInput); ok {
@@ -145,7 +149,7 @@ func (a originalAgentAPI) saltFileCheckHashAction(w http.ResponseWriter, r *http
 	}
 	filePath := strings.TrimSpace(in.Args[0])
 	expectedHash := strings.TrimSpace(in.Args[1])
-	if !legacysystem.ValidSaltManagedPath(filePath) || !legacysystem.ValidSaltHashArg(expectedHash) {
+	if !legacysystem.ValidSaltManagedPath(filePath) || !nodesalt.ValidHashDigest(expectedHash) {
 		originalAgentResult(w, 422, nil, "file.check_hash 仅允许校验 /liveops/files/ 下文件的合法摘要")
 		return
 	}
@@ -365,7 +369,7 @@ func saveSaltRemoteCopyRecord(ctx context.Context, db *sql.DB, rec saltRemoteCop
 	if err != nil {
 		return err
 	}
-	_, err = db.ExecContext(ctx, `INSERT INTO liveops_deployment_doc(family,id,payload) VALUES($1,$2,$3::jsonb)
+	_, err = db.ExecContext(ctx, `INSERT INTO `+saltRemoteCopyDocTable+`(family,id,payload) VALUES($1,$2,$3::jsonb)
  ON CONFLICT (family,id) DO UPDATE SET payload=excluded.payload`, saltRemoteCopyDocFamily, rec.JID, string(raw))
 	return err
 }
@@ -373,7 +377,7 @@ func saveSaltRemoteCopyRecord(ctx context.Context, db *sql.DB, rec saltRemoteCop
 func (a originalAgentAPI) lookupRemoteCopyJID(r *http.Request, scope saltScope, jid string) (portalInput, bool, error) {
 	var raw []byte
 	err := a.server.DB.QueryRowContext(r.Context(),
-		`SELECT payload FROM liveops_deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`,
+		`SELECT payload FROM `+saltRemoteCopyDocTable+` WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`,
 		saltRemoteCopyDocFamily, jid, a.server.legacyAppID()).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, false, nil

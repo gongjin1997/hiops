@@ -10,9 +10,6 @@ scripts/ci-e2e 31 # 过渡期调用现有验收脚本与变量，P2-09 改名后
 
 # 原版前端包与页面适配（P6-16 删除）
 internal/webui/releases/** * # 原版前端压缩包，P6-16 删除
-internal/webui/role_controls.go * # 原节点平台角色前端适配，P1-03 删除
-internal/webui/role-controls.* * # 原节点平台角色前端适配，P1-03 删除
-internal/webui/role_observation.go * # 原节点平台角色观测前端适配，P1-03 删除
 
 # 3.1 云资源过渡保留路径（P3-06 / P3-08 删除）
 internal/legacyappmodel/cloud_runtime.go * # Salt 堆栈命令过渡运行时，P3-06/P3-08 删除
@@ -22,17 +19,6 @@ internal/platform/engineering_dialing.go * # 外部拨测，P3-02/P3-08 删除
 internal/platform/engineering_legacy_dialing.go * # 外部拨测兼容，P3-02/P3-08 删除
 internal/gaiaprovider/** * # 外部主机感知与拨测客户端，P3-08 删除
 internal/iacprovider/** * # 外部 IaC 平台客户端，P3-08 删除
-
-# 3.3 原节点平台待删除路径（P1-03 删除）
-internal/legacyagent/** * # 原节点平台包，P1-03 删除
-internal/noderoleevidence/** * # 原节点角色证据包，P1-03 删除
-internal/platform/node_role_* * # 原节点角色管理，P1-03 删除
-internal/platform/legacy_agent_* * # 原节点平台维护，P1-03 删除
-internal/platform/direct_basement* * # 原基础组件直连，P1-03 删除
-internal/platform/model_basement_* * # 安装基础组件步骤，P1-03 删除
-internal/platform/node_agent_install_legacy.go * # 原节点安装兼容，P1-03 删除
-internal/legacyappmodel/model_basement_* * # 安装基础组件步骤，P1-03 删除
-internal/legacysystem/node_navigation.sql * # 原节点平台导航，P1-03 删除
 
 # 3.4 停用、空壳、演示页待删除路径（P1-04 删除）
 internal/legacyappreport/** * # 应用部署首页，P1-04 删除

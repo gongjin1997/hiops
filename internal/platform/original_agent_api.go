@@ -182,12 +182,8 @@ func (a originalAgentAPI) saltLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	expected := input.ExpectedBindingVersion
 	const changed = "Salt 绑定已变更，请刷新后再试"
-	if expected != nil && (len(input.HostList) != 1 || strings.EqualFold(input.Type, "basement")) {
+	if expected != nil && len(input.HostList) != 1 {
 		originalAgentResult(w, 409, nil, changed)
-		return
-	}
-	if strings.EqualFold(input.Type, "basement") {
-		a.issueBasement(w, r, input.HostList)
 		return
 	}
 	if !originalSaltType(input.Type) || len(input.HostList) > 32 {
@@ -281,10 +277,6 @@ func (a originalAgentAPI) saltAction(w http.ResponseWriter, r *http.Request) {
 	if (input.VerifyOnly && !fileBackup) || (!scopedFile && input.ExpectedRule != nil) || (!scopedFile && !lookupJob && input.ExpectedBinding != nil) ||
 		(!lookupJob && input.JID != "") {
 		originalAgentResult(w, 422, nil, "本操作不接受这些作业参数")
-		return
-	}
-	if strings.EqualFold(input.Type, "basement") {
-		a.directBasementPing(w, r, input.Token, input.Client, input.Function, input.Targets, len(input.Args)+len(input.TargetIPs) != 0)
 		return
 	}
 	scope, valid := a.saltTokenTargets(r, input.Token)

@@ -89,9 +89,6 @@ func Run(ctx context.Context, opts Options) error {
 			return err
 		}
 	}
-	if path := os.Getenv(provisionRoleConfig); path != "" {
-		return runProvisionedRole(ctx, opts, path)
-	}
 	a, err := newAgent(opts)
 	if err != nil {
 		return err

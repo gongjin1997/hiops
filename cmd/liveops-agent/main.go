@@ -41,8 +41,6 @@ func main() {
 	flag.StringVar(&supervisor.StateDir, "supervisor-state", os.Getenv("LIVEOPS_AGENT_SUPERVISOR_STATE"), "private directory for locally approved node Agent releases")
 	flag.StringVar(&supervisor.ReleasesDir, "supervisor-releases", os.Getenv("LIVEOPS_AGENT_SUPERVISOR_RELEASES"), "directory of local candidate releases")
 	flag.StringVar(&supervisor.TrustFile, "supervisor-trust", os.Getenv("LIVEOPS_AGENT_SUPERVISOR_TRUST"), "local version to SHA-256 approval file")
-	flag.StringVar(&supervisor.Role, "supervisor-role", os.Getenv("LIVEOPS_AGENT_SUPERVISOR_ROLE"), "approved lifecycle role: agent, master, or router")
-	flag.StringVar(&supervisor.RoleConfigFile, "supervisor-role-config", os.Getenv("LIVEOPS_AGENT_SUPERVISOR_ROLE_CONFIG"), "local topology permission for a master or router role")
 	flag.Parse()
 	if supervisor.StateDir != "" {
 		supervisor.Agent = options

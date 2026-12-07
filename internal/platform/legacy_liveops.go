@@ -1,16 +1,13 @@
 package platform
 
 import (
-	"context"
 	"database/sql"
-	"liveops/internal/legacysystem"
 	"log"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
 
-	"liveops/internal/legacyagent"
 	"liveops/internal/legacyappmodel"
 	"liveops/internal/legacyappreport"
 	"liveops/internal/legacycmdb"
@@ -47,7 +44,7 @@ func (s *Server) legacyAccess(next http.Handler) http.Handler {
 		if !ok {
 			return
 		}
-		if (r.URL.Path == legacysoftware.SoftwareRankPath || r.URL.Path == legacyagent.Prefix+"/queryByAdmin" || r.URL.Path == legacyagent.BrowserPrefix+"/queryByAdmin") && a.Role != "admin" {
+		if r.URL.Path == legacysoftware.SoftwareRankPath && a.Role != "admin" {
 			fail(w, 403, "当前角色无此操作权限")
 			return
 		}
@@ -101,7 +98,7 @@ func legacyRead(r *http.Request) bool {
 	if strings.HasPrefix(r.URL.Path, legacysoftware.ApplicationPrefix+"/") {
 		return true
 	}
-	if legacyappmodel.IsRead(r) || legacyagent.IsRead(r) || legacydelivery.IsRuleQuery(r) {
+	if legacyappmodel.IsRead(r) || legacydelivery.IsRuleQuery(r) {
 		return true
 	}
 	if r.Method != http.MethodPost {
@@ -110,7 +107,7 @@ func legacyRead(r *http.Request) bool {
 	switch strings.TrimSuffix(r.URL.Path, "/") {
 	case engineeringTemplatePrefix + "/select/obs":
 		return true
-	case "/liveops/model/api/deploy/service/param/select/obs", "/liveops/model/api/project/manage/getjson", "/liveops/foundation/api/project/package-version", "/liveops/foundation/api/project/package-json", "/liveops/foundation/api/project/items-query", legacytransfer.Prefix + "downLoadFile", "/liveops/foundation/api/obsconfig/query", legacydelivery.ProjectParamsPath, legacydelivery.SpecificationPrefix + "/view", legacydelivery.ProjectVersionsPath, legacyappreport.DeployPath, legacyappreport.ResourcePath, legacyagent.Prefix + "/query", legacyagent.BrowserPrefix + "/query", legacyagent.Prefix + "/detail", legacyagent.BrowserPrefix + "/detail", legacycmdb.Prefix + "/host/list", legacyruntime.RouterPrefix + "/list", legacydelivery.CatalogPrefix + "/script/query", legacyruntime.Prefix + "/listData", legacyruntime.Prefix + "/queryOne", legacyruntime.Prefix + "/queryData", legacyruntime.Prefix + "/queryMonitor":
+	case "/liveops/model/api/deploy/service/param/select/obs", "/liveops/model/api/project/manage/getjson", "/liveops/foundation/api/project/package-version", "/liveops/foundation/api/project/package-json", "/liveops/foundation/api/project/items-query", legacytransfer.Prefix + "downLoadFile", "/liveops/foundation/api/obsconfig/query", legacydelivery.ProjectParamsPath, legacydelivery.SpecificationPrefix + "/view", legacydelivery.ProjectVersionsPath, legacyappreport.DeployPath, legacyappreport.ResourcePath, legacycmdb.Prefix + "/host/list", legacyruntime.RouterPrefix + "/list", legacydelivery.CatalogPrefix + "/script/query", legacyruntime.Prefix + "/listData", legacyruntime.Prefix + "/queryOne", legacyruntime.Prefix + "/queryData", legacyruntime.Prefix + "/queryMonitor":
 		return true
 	}
 	return false
@@ -153,7 +150,6 @@ func (s *Server) registerLegacyLiveOps(mux *http.ServeMux) {
 		AuthorizeLibraryModel: s.authorizeLibraryModel, AuthorizeLibraryRead: s.authorizeLibraryObjectRead,
 	}
 	legacyappmodel.RegisterWithStorageSources(mux, s.DB, s.legacyAccess, modelAudit, s.options.AppDeploy, modelSources)
-	legacyagent.RegisterManagedRoles(mux, s.DB, s.legacyAccess, s.queueLegacyAgentProvision, s.platformServer().options.HeartbeatProviders[s.legacyProject()], s.queueLegacyRoleProvision, s.handleLegacyRoleLifecycle, lockReleaseProject, s.queueDirectoryAgentMaintenance)
 	legacytransfer.Register(mux, s.DB, s.legacyAccess, s.authorizeLibraryTransfer)
 	s.registerFoundationCloudDragon(mux)
 	cmdbOptions := s.options.CMDB
@@ -161,10 +157,7 @@ func (s *Server) registerLegacyLiveOps(mux *http.ServeMux) {
 	cmdbOptions.SaltScanner = s.scanCMDBSaltHosts
 	cmdbOptions.EnrollAgent = s.issueLegacyNodeEnrollment
 	cmdbOptions.ProvisionAgent = func(r *http.Request, hostname, address string) (string, bool, error) {
-		return s.queueLegacyAgentProvision(r, "install", "", hostname, address)
-	}
-	cmdbOptions.RefreshMasters = func(ctx context.Context, environment string) error {
-		return legacysystem.RefreshMasterInventory(ctx, s.DB, environment, s.options.Delivery.CredentialKey)
+		return s.queueAgentProvisionByHost(r, "install", "", hostname, address)
 	}
 
 	cmdbOptions.Audit = func(r *http.Request, status int, _ string) {

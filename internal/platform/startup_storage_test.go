@@ -73,9 +73,9 @@ DROP FUNCTION liveops_bridge_service_parameter_import();
 DROP TABLE liveops_basic_salt_targets, liveops_basic_salt_ops, liveops_salt_op_targets, liveops_salt_op_jobs;
 ALTER TABLE liveops_basic_targets DROP CONSTRAINT liveops_basic_target_transport_identity, DROP COLUMN transport,
  ALTER COLUMN node_id SET NOT NULL, ALTER COLUMN credential_hash SET NOT NULL;
-DROP TABLE liveops_salt_file_backups, liveops_salt_file_targets, liveops_salt_file_jobs, liveops_salt_file_rules, liveops_salt_minion_bindings, liveops_role_runtime, liveops_service_parameter_import_work, liveops_agent_cmdb_report, liveops_appmodel_runtime_work, liveops_engineering_snapshot_key, legacy_runtime_request_info;
+DROP TABLE liveops_salt_file_backups, liveops_salt_file_targets, liveops_salt_file_jobs, liveops_salt_file_rules, liveops_salt_minion_bindings, liveops_service_parameter_import_work, liveops_appmodel_runtime_work, liveops_engineering_snapshot_key, legacy_runtime_request_info;
 DROP FUNCTION liveops_refresh_service_parameter_import_heads();
-DROP INDEX liveops_heartbeat_refresh_active, liveops_deployment_default_parameter, liveops_engineering_template_active_order, liveops_engineering_template_queued_order;
+DROP INDEX liveops_deployment_default_parameter, liveops_engineering_template_active_order, liveops_engineering_template_queued_order;
 ALTER TABLE liveops_engineering_template_work
  DROP CONSTRAINT liveops_engineering_work_input_state, DROP COLUMN validation_inputs,
  ADD CHECK (state IN ('queued','running','done','unknown'))`); err != nil {
@@ -84,17 +84,7 @@ ALTER TABLE liveops_engineering_template_work
 	}
 	// The root and environment schemas must both represent the same old release.
 	// At v72 the root-only node queue still used its original v61 layout.
-	_, err = s.DB.Exec(`DROP TABLE relay_legacy_agent_maintenance, relay_node_agent_topology, relay_node_enrollments, relay_node_lifecycle;` + nodeLifecycleSchema + `
-ALTER TABLE relay_node_role_active DROP COLUMN stopped_at;
-DROP INDEX relay_node_role_lifecycle_request,relay_node_provision_installed,relay_node_provision_latest_boot;
-ALTER TABLE relay_node_agent_installs
- DROP CONSTRAINT relay_node_role_lifecycle_binding,
- DROP CONSTRAINT relay_node_agent_installs_action_check,
- DROP CONSTRAINT relay_node_agent_installs_status_check,
- DROP COLUMN lifecycle_binding,DROP COLUMN lifecycle_request_key,DROP COLUMN lifecycle_log_id,
- DROP COLUMN lifecycle_stop_nonce,DROP COLUMN lifecycle_receipt_hash,DROP COLUMN lifecycle_message,
- ADD CHECK (action IN ('install','upgrade','uninstall')),
- ADD CHECK (status IN ('queued','leased','succeeded','failed','rolled_back','expired'));
+	_, err = s.DB.Exec(`DROP TABLE relay_node_enrollments, relay_node_lifecycle;` + nodeLifecycleSchema + `
 ALTER TABLE relay_releases DROP COLUMN package_format;
 ALTER TABLE projects DROP COLUMN local_deployment_parameters;
 DELETE FROM relay_schema_versions WHERE version>72`)
@@ -146,7 +136,7 @@ DELETE FROM relay_schema_versions WHERE version>72`)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeProjectionScopes(restarted) })
-	for _, table := range []string{"relay_node_enrollments", "relay_node_agent_topology", "relay_legacy_agent_maintenance"} {
+	for _, table := range []string{"relay_node_enrollments"} {
 		var rootTable, localTable bool
 		if err := s.DB.QueryRow(`SELECT to_regclass($2::text) IS NOT NULL,
  to_regclass(format('%I.%I',$1::text,$2::text)) IS NOT NULL`, namespace, table).Scan(&rootTable, &localTable); err != nil || !rootTable || localTable {
@@ -154,7 +144,7 @@ DELETE FROM relay_schema_versions WHERE version>72`)
 		}
 	}
 	var version int
-	if err := s.DB.QueryRow("SELECT max(version) FROM relay_schema_versions").Scan(&version); err != nil || version < roleRuntimeMaintenanceSchemaVersion {
+	if err := s.DB.QueryRow("SELECT max(version) FROM relay_schema_versions").Scan(&version); err != nil || version < foundationSaltOpsSchemaVersion {
 		t.Fatalf("managed file migration version: %d: %v", version, err)
 	}
 	if err := s.DB.QueryRow("SELECT schema_version FROM liveops_environment_storage WHERE environment_id=$1", other).Scan(&version); err != nil || version != 72 {
@@ -163,16 +153,15 @@ DELETE FROM relay_schema_versions WHERE version>72`)
 	if _, err := restarted.legacyEnvironment(t.Context(), other); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DB.QueryRow("SELECT schema_version FROM liveops_environment_storage WHERE environment_id=$1", other).Scan(&version); err != nil || version < roleRuntimeMaintenanceSchemaVersion {
+	if err := s.DB.QueryRow("SELECT schema_version FROM liveops_environment_storage WHERE environment_id=$1", other).Scan(&version); err != nil || version < foundationSaltOpsSchemaVersion {
 		t.Fatalf("lazy environment migration version: %d: %v", version, err)
 	}
 	for _, schema := range []string{"", namespace} {
 		var canCreateParents sql.NullBool
-		paths, foundation, runtime := "liveops_salt_file_jobs", "liveops_basic_salt_targets", "liveops_role_runtime"
+		paths, foundation := "liveops_salt_file_jobs", "liveops_basic_salt_targets"
 		if schema != "" {
 			paths = schema + "." + paths
 			foundation = schema + "." + foundation
-			runtime = schema + "." + runtime
 		}
 		if err := s.DB.QueryRow("SELECT make_dirs FROM " + paths + " LIMIT 1").Scan(&canCreateParents); err != sql.ErrNoRows {
 			t.Fatalf("upgraded directory intent column in %s: %v", paths, err)
@@ -180,11 +169,6 @@ DELETE FROM relay_schema_versions WHERE version>72`)
 		var started sql.NullBool
 		if err := s.DB.QueryRow("SELECT attributes_started FROM " + foundation + " LIMIT 1").Scan(&started); err != sql.ErrNoRows {
 			t.Fatalf("upgraded Foundation Salt target table in %s: %v", foundation, err)
-		}
-		var def string
-		if err := s.DB.QueryRow("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid=$1::regclass AND conname='liveops_role_runtime_action_check'", runtime).Scan(&def); err != nil ||
-			!strings.Contains(def, "'install'") || !strings.Contains(def, "'upgrade'") || !strings.Contains(def, "'uninstall'") {
-			t.Fatalf("upgraded role runtime action check in %s: %q (%v)", runtime, def, err)
 		}
 	}
 	h = restarted.Handler(nil)

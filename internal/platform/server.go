@@ -12,7 +12,6 @@ import (
 	"io"
 	"liveops/internal/gaiaprovider"
 	"liveops/internal/iacprovider"
-	"liveops/internal/legacyagent"
 	"liveops/internal/legacyappmodel"
 	"liveops/internal/legacycmdb"
 	"liveops/internal/legacyconfigcenter"
@@ -30,7 +29,6 @@ import (
 )
 
 type Options struct {
-	DirectBasement            map[string]*DirectBasement
 	EnrollmentAgentBinary     string
 	SoftwarePackageRoot       string
 	Maintenance               MaintenanceOptions
@@ -54,7 +52,6 @@ type Options struct {
 	SendAPIRules              legacyappmodel.SendAPIRegistry
 	StackStatusRules   []StackStatusRegistration
 	AppDeploy          *legacyappmodel.Provider
-	HeartbeatProviders map[string]*legacyagent.HeartbeatProvider
 	LegacyProject      string
 	LegacyAppID        string
 	Upstreams          string

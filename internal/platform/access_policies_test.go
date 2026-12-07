@@ -116,15 +116,13 @@ func TestEnvironmentBusinessAccessPolicies(t *testing.T) {
 	act("PUT", "rolesmanager", portalInput{"roleId": role, "enabled": true}, true)
 	call("POST", uri, portalInput{"dicCode": "bad", "dicName": "bad"}, viewer, 403)
 	// Replacing an enabled rule affects already-issued sessions immediately.
-	act("POST", "authManager/edit", portalInput{"id": rule, "permId": perm, "method": "POST", "uriPattern": "/liveops/foundation/api/agent/quer*"}, true)
+	act("POST", "authManager/edit", portalInput{"id": rule, "permId": perm, "method": "POST", "uriPattern": "/liveops/runtime/routerManage/lis*"}, true)
 	act("DELETE", "userrolemanager", portalInput{"id": group}, true)
 	readDict(200)
-	for _, prefix := range []string{"/liveops/foundation/api/", "/liveops/agent-platform/api/"} {
-		call("POST", prefix+"agent/query", portalInput{}, viewer, 403)
-	}
+	call("POST", "/liveops/runtime/routerManage/list", portalInput{}, viewer, 403)
 	act("DELETE", "permmanager", portalInput{"id": perm}, false)
 	act("DELETE", "authManager/delete", portalInput{"permId": perm, "ids": []any{rule}}, true)
-	call("POST", "/liveops/agent-platform/api/agent/query", portalInput{}, viewer, 200)
+	call("POST", "/liveops/runtime/routerManage/list", portalInput{}, viewer, 200)
 	rule = act("POST", "authManager/add", match, true)["id"]
 	act("DELETE", "authManager/deleteApi", match, true)
 	readDict(200)

@@ -183,7 +183,7 @@ func TestModelInstallPlatformClaimDeniesUnboundJobPostgres(t *testing.T) {
 			}
 			var state string
 			if err := s.DB.QueryRowContext(ctx, `SELECT status FROM relay_node_agent_installs WHERE id=$1
- AND project_id=$2 AND actor=$3 AND role='agent' AND action='install'`, targetID, environment, owner.ID).Scan(&state); err != nil ||
+ AND project_id=$2 AND actor=$3 AND action='install'`, targetID, environment, owner.ID).Scan(&state); err != nil ||
 				state != expected {
 				t.Fatalf("unbound model work did not settle as %q: %q %v", expected, state, err)
 			}

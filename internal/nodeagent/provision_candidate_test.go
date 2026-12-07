@@ -29,7 +29,7 @@ func TestStageSelectedPreviouslyReportedLocalCandidate(t *testing.T) {
 	}
 	trust := filepath.Join(state, "trust.json")
 	writeJSON(trust, map[string]string{version: digest})
-	writeJSON(filepath.Join(releases, "release.json"), nodeprovision.Candidate{Role: "agent", Version: "2.0.0", Digest: digest})
+	writeJSON(filepath.Join(releases, "release.json"), nodeprovision.Candidate{Version: "2.0.0", Digest: digest})
 	dir := filepath.Join(releases, version)
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -38,8 +38,8 @@ func TestStageSelectedPreviouslyReportedLocalCandidate(t *testing.T) {
 	if err := os.WriteFile(candidate, data, 0700); err != nil {
 		t.Fatal(err)
 	}
-	s := agentSupervisor{opts: SupervisorOptions{Role: "agent", TrustFile: trust, StateDir: state, ReleasesDir: releases}}
-	spec := nodeprovision.Candidate{Role: "agent", Version: version, Digest: digest}
+	s := agentSupervisor{opts: SupervisorOptions{TrustFile: trust, StateDir: state, ReleasesDir: releases}}
+	spec := nodeprovision.Candidate{Version: version, Digest: digest}
 	stage, err := s.stage(spec)
 	if err != nil {
 		t.Fatal(err)

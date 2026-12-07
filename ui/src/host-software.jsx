@@ -4,7 +4,6 @@ import { api, Field, Modal } from "./shared";
 import { hostSoftwareLink } from "./entry-path";
 import { InstalledHostServices } from "./host-service-controls";
 import { keyForRequest, useRead } from "./host-software-requests";
-import { AgentTopology } from "./agent-topology";
 import { HostEnrollment } from "./host-enrollment";
 import "./host-software.css";
 
@@ -325,7 +324,6 @@ function EnvironmentSoftware({ membership, user, switching, enrollment, cmdbAsse
   const [revision, refresh] = useState(0);
   const refreshSoftware = useCallback(() => refresh(value => value + 1), []);
   const [targetSlug, setTarget] = useState("");
-  const [topologyOpen, setTopologyOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [focus, setFocus] = useState(null);
   const [confirmation, setConfirmation] = useState("");
@@ -365,7 +363,6 @@ function EnvironmentSoftware({ membership, user, switching, enrollment, cmdbAsse
 
   function choose(slug) {
     setTarget(slug);
-    setTopologyOpen(false);
     setFocus(null);
     setNotice("");
     setConfirmation("");
@@ -418,11 +415,7 @@ function EnvironmentSoftware({ membership, user, switching, enrollment, cmdbAsse
       <button className="sys-admin-button" disabled={busy} onClick={refreshSoftware}><RefreshCw size={15} aria-hidden="true" />刷新</button>
       {canEnroll && !enrollment ? <button type="button" className="sys-admin-button"
         onClick={() => navigate(hostSoftwareLink(membership.id, true))}>接入已有主机</button> : null}
-      {canEnroll && target && nodes?.data ? <button type="button" className="sys-admin-button" disabled={busy}
-        onClick={() => setTopologyOpen(true)}>设置 Agent 归属</button> : null}
     </div>
-    {canEnroll && topologyOpen && target && nodes?.data ? <AgentTopology key={target.slug} base={base} environmentId={membership.id}
-      target={target} nodes={nodes.data.items} transfer={transfer} busy={busy} close={() => setTopologyOpen(false)} /> : null}
     {enrollment ? <section className="sys-admin-panel host-software-panel" aria-labelledby="host-enrollment-title">
       <div className="host-enrollment-heading">
         <h2 id="host-enrollment-title">接入已有主机</h2>

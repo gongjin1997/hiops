@@ -1,6 +1,6 @@
 const pages = {
   delivery: "/liveops/deployDelivers/#/delivers",
-  inventory: "/liveops/cmdb/", nodes: "/liveops/nodemanage/",
+  inventory: "/liveops/cmdb/",
   configs: "/liveops/config/",
   members: "/liveops/systemcfg/", releases: "/liveops/appdeploy/"
 };

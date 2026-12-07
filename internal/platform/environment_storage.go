@@ -11,7 +11,6 @@ import (
 
 	"github.com/lib/pq"
 	"liveops/internal/gaiaprovider"
-	"liveops/internal/legacyagent"
 	"liveops/internal/legacycmdb"
 	"liveops/internal/legacyconfigcenter"
 	"liveops/internal/legacydelivery"
@@ -236,7 +235,6 @@ func (s *Server) environmentOptions(id string) Options {
 	opts.Delivery = legacydelivery.Options{CredentialKey: s.options.Delivery.CredentialKey}
 	opts.Software = legacysoftware.Options{}
 	opts.AppDeploy = nil
-	opts.HeartbeatProviders = nil
 	return opts
 }
 
@@ -296,17 +294,10 @@ func ensureEnvironmentStorageTx(ctx context.Context, tx *sql.Tx, id, namespace s
 	}
 	return withEnvironmentTables(ctx, tx, namespace, func() error {
 		for _, m := range migrations {
-			if m.version <= prior {
+			if m.version <= prior || !m.perEnvironment {
 				continue
 			}
-			ddl := m.ddl
-			if m.version == nodeRoleLifecycleSchemaVersion {
-				// Only the original site receipt uses the environment's directory tables.
-				ddl = legacyagent.RoleRuntimeSchema
-			} else if !m.perEnvironment {
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, ddl); err != nil {
+			if _, err := tx.ExecContext(ctx, m.ddl); err != nil {
 				return fmt.Errorf("环境业务存储迁移 %d: %w", m.version, err)
 			}
 		}
@@ -330,6 +321,18 @@ func withEnvironmentTables(ctx context.Context, tx *sql.Tx, namespace string, ac
 		return err
 	}
 	return restoreErr
+}
+
+func (s *Server) roleEnvironmentSQL(ctx context.Context, tx *sql.Tx, project string, fn func() error) error {
+	root := s.platformServer()
+	if root.legacyProject() == project {
+		return fn()
+	}
+	var namespace string
+	if err := tx.QueryRowContext(ctx, "SELECT namespace FROM liveops_environment_storage WHERE environment_id=$1", project).Scan(&namespace); err != nil {
+		return err
+	}
+	return withEnvironmentTables(ctx, tx, namespace, fn)
 }
 
 func (s *Server) cmdbTransferTarget(ctx context.Context, r *http.Request, requested string, copyHosts func(*sql.Tx, string, string) error) error {

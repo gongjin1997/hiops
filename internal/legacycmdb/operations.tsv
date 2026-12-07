@@ -56,7 +56,6 @@ GET	/liveops/cmdb/api/host/downloadModel	internal/legacycmdb/host_workbook.go	ho
 POST	/liveops/cmdb/api/host/downloadDetail	internal/legacycmdb/host_workbook.go	hostWorkbook	Go HTTP、PostgreSQL 16 与原包 POI 双向 BIFF 合同，验证 Unicode 和重复行
 POST	/liveops/cmdb/api/host/upload	internal/legacycmdb/host_workbook.go	importHostWorkbook	Go HTTP、PostgreSQL 16 与原包 POI 双向 BIFF 合同，验证 Unicode 和重复行
 POST	/liveops/cmdb/api/migrationhost/receive	internal/legacycmdb/asset_migration_receive.go	migrationReceive	Go HTTP 与 PostgreSQL 16 验证主机和安全域属性写回、管理员和应用范围
-GET	/liveops/cmdb/api/saltmaster/refresh	internal/legacycmdb/asset_master_refresh.go	refreshMasterInventory	原源码核对 status=source 筛选及目录读取，隔离 HTTP/PG 验证只读刷新、跨环境凭据边界和脱敏；原系统管理主动登录检查另行回放
 GET	/liveops/cmdb/api/init/resetsyncstatus	internal/legacycmdb/asset_init.go	resetAssetInitialization	Go HTTP 与隔离 PostgreSQL 16 验证原同步标记置零、记录保留、管理员权限、重复重置和应用归属
 POST	/liveops/cmdb/api/host/rescan	internal/legacycmdb/asset_rescan.go	rescanHosts	已登记节点 Bearer 上报、真实 Salt 3008.6（grains.item + status.diskusage，TestSaltOpsReal30086、TestCMDBSaltScanAndInstallAgentShortCircuitPostgres）及 Go HTTP、隔离 PostgreSQL 16 验证近期快照写回、应用边界、停用节点和未授权令牌
 POST	/liveops/cmdb/api/transferhost	internal/legacycmdb/asset_transfer.go	transferHosts	TestCMDBTransferTargetsAuthorizedEnvironmentPostgres、TestSaltOpsReal30086、TestCMDBSaltScanAndInstallAgentShortCircuitPostgres。实际 Go Agent 迟到资产回执、真实 Salt 3008.6（grains.item + status.diskusage，写回 os_info/uname/cpu/memory_size/disk_size）、隔离 HTTP Gaia 目标身份、双环境归属、停用账号、异地址及重复拒绝。

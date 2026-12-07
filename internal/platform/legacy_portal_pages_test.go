@@ -140,28 +140,6 @@ func TestReleasedPortalReadsAndWrites(t *testing.T) {
 	if task["execBody"] != `{"pwd":"*****"}` {
 		t.Fatal("sensitive task input in response")
 	}
-	if _, e = db.Exec(`INSERT INTO ap_master_t(id,app_id,host_name,host_ip,router_id) VALUES(7,'main','control','192.0.2.1',1)`); e != nil {
-		t.Fatal(e)
-	}
-	const browser = "/liveops/agent-platform/api/agent"
-	node := call("POST", browser+"/save", `{"masterId":"7","tcpPort":4505,"hostName":"qa-node","hostIp":"192.0.2.9","name":"node"}`, 200)
-	if node["code"] != "200" {
-		t.Fatal(node)
-	}
-	nodeID := node["data"].(map[string]any)["agentId"]
-	info, _ := json.Marshal(map[string]any{"agentId": nodeID, "description": "已编辑"})
-	call("POST", browser+"/update", string(info), 200)
-	for _, url := range []string{browser, "/liveops/foundation/api/agent"} {
-		page := call("POST", url+"/query", `{"keyword":"qa","masterId":"7","appId":"untrusted"}`, 200)
-		agent := page["data"].([]any)[0].(map[string]any)
-		if agent["masterHostIp"] != "192.0.2.1" || agent["description"] != "已编辑" || page["pageInfo"].(map[string]any)["total"] != float64(1) {
-			t.Fatal(page)
-		}
-	}
-	detail := call("POST", browser+"/detail", string(info), 200)
-	if detail["data"].(map[string]any)["master"].(map[string]any)["hostName"] != "control" {
-		t.Fatal(detail)
-	}
 	provisionEnvironmentMember(t, call, "main", "viewtest", "Viewer", "fixture-reader-test", "viewer")
 	call("POST", "/liveops/api/v1/login", `{"username":"viewtest","password":"fixture-reader-test"}`, 200)
 	call("GET", menuOptions, "", 403)
@@ -171,8 +149,5 @@ func TestReleasedPortalReadsAndWrites(t *testing.T) {
 			t.Fatal("forged menu role escalated")
 		}
 	}
-	call("POST", browser+"/query", `{}`, 200)
-	call("POST", browser+"/queryByAdmin", `{}`, 403)
-	call("POST", browser+"/save", `{}`, 403)
-	t.Log("scoped menu, role, job statistics, deployment tasks, source/canonical node paths and write authorization verified")
+	t.Log("scoped menu, role, job statistics, deployment tasks and write authorization verified")
 }

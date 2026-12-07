@@ -9,7 +9,6 @@ import (
 
 	"liveops/internal/gaiaprovider"
 	"liveops/internal/iacprovider"
-	"liveops/internal/legacyagent"
 	"liveops/internal/legacyappmodel"
 	"liveops/internal/legacycmdb"
 	"liveops/internal/legacyconfigcenter"
@@ -33,10 +32,6 @@ func configuredAppDeploy() (*legacyappmodel.Provider, error) {
 }
 
 func configuredPlatform(db *sql.DB, dsn string) (platform.Options, *legacyconfigcenter.RuntimeClient, error) {
-	directBasement, err := platform.DecodeDirectBasement(os.Getenv("LIVEOPS_AGENT_DIRECT_BASEMENT"))
-	if err != nil {
-		return platform.Options{}, nil, err
-	}
 	workKey := os.Getenv("LIVEOPS_CONFIG_WORK_KEY")
 	switch len(workKey) {
 	case 0, 16, 24, 32:
@@ -68,10 +63,6 @@ func configuredPlatform(db *sql.DB, dsn string) (platform.Options, *legacyconfig
 	}
 	legacysystem.ConfigureSaltErrorKeywords(os.Getenv("LIVEOPS_SALT_ERROR_KEYWORDS"))
 	appDeploy, err := configuredAppDeploy()
-	if err != nil {
-		return platform.Options{}, nil, err
-	}
-	heartbeatProviders, err := legacyagent.DecodeHeartbeatProviders(os.Getenv("LIVEOPS_AGENT_HEARTBEAT_PROVIDERS"))
 	if err != nil {
 		return platform.Options{}, nil, err
 	}
@@ -143,8 +134,6 @@ func configuredPlatform(db *sql.DB, dsn string) (platform.Options, *legacyconfig
 		IaCProvider:           infra, IaCProviders: infraByEnv,
 		EngineeringHistory: engineeringHistory,
 		AppDeploy:          appDeploy,
-		HeartbeatProviders: heartbeatProviders,
-		DirectBasement:     directBasement,
 		EnvironmentDSN:     dsn,
 		CMDB:               legacycmdb.Options{DisableInstancePermissions: strings.EqualFold(os.Getenv("LIVEOPS_CMDB_INSTANCE_PERMISSIONS"), "false")},
 		CMDBGaiaProviders:  gaiaHostsByEnv,

@@ -12,15 +12,6 @@
   header.className = "liveops-navigation";
   header.setAttribute("aria-label", "LiveOps 主导航");
 
-  if (["/liveops/nodemanage/", "/liveops/nodemanage/index.html"].includes(location.pathname)) {
-    const followPluginBookmark = () => {
-      const alias = /^#\/nodemanage\/plug\/?(\?.*)?$/.exec(location.hash);
-      if (alias) location.replace("#/nodemanage/pluginModel" + (alias[1] || ""));
-    };
-    followPluginBookmark();
-    window.addEventListener("hashchange", followPluginBookmark);
-  }
-
   if (!document.querySelector('link[data-liveops-navigation]')) {
     const style = document.createElement("link");
     style.rel = "stylesheet";

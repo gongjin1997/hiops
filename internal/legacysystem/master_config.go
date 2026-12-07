@@ -280,28 +280,6 @@ func (s Service) saveMaster(r *http.Request, tx *sql.Tx, v Viewer, in jsonMap, i
 	return id, record, e
 }
 
-// CMDB refresh originally reloaded only source rows into its process cache.
-// Read the current environment's directory directly. Health probes and their
-// status writes belong to system management's search/scanMaster operations.
-func RefreshMasterInventory(ctx context.Context, db *sql.DB, environment, key string) error {
-	rows, err := db.QueryContext(ctx, "SELECT id,secret FROM liveops_master_configs WHERE state='source' ORDER BY id")
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id int64
-		var sealed []byte
-		if err := rows.Scan(&id, &sealed); err != nil {
-			return err
-		}
-		if _, err := legacyobject.OpenCredential(key, "master/"+environment+"/"+strconv.FormatInt(id, 10), sealed); err != nil {
-			return configError("当前环境的来源主节点凭据无法读取")
-		}
-	}
-	return rows.Err()
-}
-
 func (s Service) probeMasters(ctx context.Context, environment string, source string, args []any) error {
 	rows, e := s.db.QueryContext(ctx, "SELECT id,revision,endpoint,host(address),username,coalesce(properties->>'authmodule','pam'),secret"+source+" ORDER BY id", args...)
 	if e != nil {

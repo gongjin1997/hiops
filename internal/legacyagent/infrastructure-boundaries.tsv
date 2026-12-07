@@ -1,5 +1,0 @@
-method	path	originalFunction	goFunction	verifiedScope	pending
-POST	/liveops/opsSalt/api/salt/login	login	agentHeader / releaseAgentTransaction	登记节点使用本环境节点令牌，已验证停用、错误令牌和有效心跳	旧 Salt 外部认证及响应字段需要真实环境契约
-POST	/liveops/opsSalt/api/salt	saltBusi	submitNodeLifecycle / claimNodeLifecycle / reportNodeLifecycle	环境管理员只派发固定的服务动作，服务由节点本地策略选定，隔离库验证领取和回执	原通用作业还包含依赖原提供方的其它功能
-GET	/liveops/opsSalt/api/salt/downLoadMasterFile	downLoadFile	downloadReleaseArtifact	Go 发布节点按自身任务租约下载绑定制品	原文件映射与登记主节点的下载字段需要现场对接
-POST	/liveops/opsFile/api/fileManager/execCommand	execComman	readManagedNodeFiles	登记节点报告受管文件状态与大小，管理员原生入口按应用和目标环境读取	旧接口接收自定义远程命令，当前验收范围为受管文件状态

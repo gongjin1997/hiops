@@ -102,24 +102,6 @@ func TestPublishedBrowserAssets(t *testing.T) {
 				if !bytes.Equal(response.Body.Bytes(), deliveryHomeChart(original)) || bytes.Equal(response.Body.Bytes(), original) {
 					t.Fatal(path, "late chart response")
 				}
-			case "/liveops/nodemanage/":
-				adapted++
-				want, err := roleControlPage(original)
-				if err != nil || !bytes.Equal(response.Body.Bytes(), want) || !bytes.Contains(want, []byte("/liveops/role-controls.js")) {
-					t.Fatal(path, "missing node management controls")
-				}
-			case "/liveops/nodemanage/p__nodemanage__agent.da7e5f28.async.js", "/liveops/nodemanage/p__nodemanage__master.ca37de8d.async.js", "/liveops/nodemanage/p__nodemanage__router.0b486261.async.js":
-				adapted++
-				observers := 2
-				if strings.Contains(path, "__master.") {
-					observers = 1
-				}
-				if bytes.Count(response.Body.Bytes(), []byte("window.LiveOpsObserveDirectory")) != observers {
-					t.Fatal(path, "missing directory observation callback")
-				}
-				if bytes.Count(response.Body.Bytes(), []byte("window.LiveOpsRoleAction")) != 1 || bytes.Equal(original, response.Body.Bytes()) {
-					t.Fatal(path, "role action column missing")
-				}
 			case "/liveops/cmdb/vendors.b8d001bc.async.js":
 				adapted++
 				want, err := cmdbEnrollmentEntry(original)
@@ -173,7 +155,7 @@ func TestPublishedBrowserAssets(t *testing.T) {
 			}
 		}
 	}
-	if count != 455 || entries != 8 || adapted != 32 {
+	if count != 455 || entries != 8 || adapted != 28 {
 		t.Fatalf("%d browser resources %d entry documents %d deployment adaptations", count, entries, adapted)
 	}
 	t.Logf("%d released resources, %d entry documents, %d runtime adaptations", count, entries, adapted)
