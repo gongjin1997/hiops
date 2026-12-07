@@ -195,8 +195,8 @@ func TestBasicScriptLibraryAndJobLogs(t *testing.T) {
 		}
 		return v["data"]
 	}
-	if v := ok(call("POST", prefix+"/job/getProdConfig", nil)).([]any); len(v) != 42 {
-		t.Fatal(len(v))
+	if v := ok(call("POST", prefix+"/job/getProdConfig", nil)).([]any); len(v) != 0 {
+		t.Fatalf("retired product catalog should be empty, got %d rows", len(v))
 	}
 	if v := ok(call("POST", "/liveops/foundation/api/file/getFileTypes", nil)).([]any); len(v) != 1 {
 		t.Fatal(v)

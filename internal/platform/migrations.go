@@ -122,7 +122,6 @@ func schemaMigrations() []schemaMigration {
 		{33, "LiveOps 专属账号启用", liveOpsIdentitySchema, false},
 		{34, "系统环境与环境授权", systemEnvironmentSchema, false},
 		{35, "业务环境存储登记", environmentStorageSchema, false},
-		{36, "系统设置与部署导航", systemNavigationSchema, false},
 		{38, "应用模板索引", legacyappmodel.Schema, true},
 		{39, "系统业务字典", legacysystem.DictionarySchema, true},
 		{40, "系统操作日志", legacysystem.OperationLogSchema, false},
@@ -300,12 +299,4 @@ CREATE TABLE IF NOT EXISTS foundation_notify_message (
  created_by text NOT NULL DEFAULT '',
  created_time timestamp NOT NULL DEFAULT now()
 );
-`
-
-// Add native settings pages without overwriting administrator-defined menu entries.
-const systemNavigationSchema = `
-INSERT INTO liveops_menu_item(name,url,url_type,parent_id,permission,enabled,show_order,created_by)
- SELECT '环境设置','/systemcfg/environments','block',3,'common.admin.operate',1,0,'installation'
- WHERE EXISTS(SELECT 1 FROM liveops_menu_item WHERE menu_item_id=3)
- AND NOT EXISTS (SELECT 1 FROM liveops_menu_item WHERE parent_id=3 AND url='/systemcfg/environments');
 `

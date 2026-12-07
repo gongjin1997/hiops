@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"testing"
 )
@@ -58,5 +59,152 @@ func TestFreshInstallExcludesDemoAndRetiredMenus(t *testing.T) {
 	if demoProjects != 0 || demoNodes != 0 || retiredMenus != 0 || hasBootstrapKeys {
 		t.Fatalf("fresh install leaked retired artifacts: demoProjects=%d demoNodes=%d retiredMenus=%d bootstrapKeys=%t",
 			demoProjects, demoNodes, retiredMenus, hasBootstrapKeys)
+	}
+}
+
+func TestBuiltInSeedDataIntegrity(t *testing.T) {
+	db := environmentTestDB(t)
+	if _, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Built-in menu & i18n tables must start empty (menus come from navigation definitions).
+	var menuRows, menuI18nRows int
+	if err := db.QueryRow(`SELECT (SELECT count(*) FROM liveops_menu_item), (SELECT count(*) FROM liveops_menu_i18n)`).Scan(&menuRows, &menuI18nRows); err != nil {
+		t.Fatal(err)
+	}
+	if menuRows != 0 || menuI18nRows != 0 {
+		t.Fatalf("fresh install must not seed menu tables: items=%d i18n=%d", menuRows, menuI18nRows)
+	}
+
+	// 2. Built-in dictionary: exact row count, unique codes, referential integrity, neutral labels, no retired product catalog.
+	dictRows, err := db.Query(`SELECT dic_code, dic_name, dic_parent_code, coalesce(dic_desc,''), coalesce(dic_ext_value1,'') FROM sys_data_dictionary_t ORDER BY dic_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dictRows.Close()
+	type dictEntry struct {
+		code, name, parent, desc, ext1 string
+	}
+	entries := map[string]dictEntry{}
+	totalDict := 0
+	for dictRows.Next() {
+		var e dictEntry
+		if err := dictRows.Scan(&e.code, &e.name, &e.parent, &e.desc, &e.ext1); err != nil {
+			t.Fatal(err)
+		}
+		if _, dup := entries[e.code]; dup {
+			t.Fatalf("duplicate dictionary code %q", e.code)
+		}
+		entries[e.code] = e
+		totalDict++
+	}
+	if err := dictRows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	// 52 rows from dictionary.sql + 3 filePermission modes (0600, 0640, 0644) from basic Salt migration.
+	if totalDict != 55 {
+		t.Fatalf("expected 55 built-in dictionary rows, got %d", totalDict)
+	}
+	if _, hasRetiredGroup := entries["PROD_CONFIG"]; hasRetiredGroup {
+		t.Fatal("retired product catalog group must not be seeded")
+	}
+	wantRoots := map[string]bool{
+		"filePermission": true, "taskStatus": true, "task": true, "shellType": true,
+		"serviceType": true, "instructionType": true, "scriptType": true, "hostStatus": true,
+		"FileTypeWhiteListGroup": true,
+	}
+	for code, e := range entries {
+		if e.parent == "0" {
+			if !wantRoots[code] {
+				t.Fatalf("unexpected built-in dictionary root %q (%q)", code, e.name)
+			}
+			continue
+		}
+		if _, ok := entries[e.parent]; !ok {
+			t.Fatalf("dictionary code %q references missing parent %q", code, e.parent)
+		}
+	}
+	if e := entries["0102"]; e.name != "执行通道异常" || e.desc != "执行通道异常" || e.ext1 != "channelErrorJob" {
+		t.Fatalf("serviceType 0102 not neutralized: %+v", e)
+	}
+	if e := entries["0104"]; e.name != "执行超时" || e.desc != "执行通道超时" || e.ext1 != "timeOutJob" {
+		t.Fatalf("serviceType 0104 not neutralized: %+v", e)
+	}
+
+	// 3. Built-in artifact path rules: one neutral example ruleset "通用交付" with 6 valid rules.
+	setRows, err := db.Query(`SELECT family, id, name FROM liveops_path_ruleset ORDER BY family, id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer setRows.Close()
+	sets := map[string]string{}
+	for setRows.Next() {
+		var family, id, name string
+		if err := setRows.Scan(&family, &id, &name); err != nil {
+			t.Fatal(err)
+		}
+		key := family + ":" + id
+		if _, dup := sets[key]; dup {
+			t.Fatalf("duplicate path ruleset key %q", key)
+		}
+		sets[key] = name
+	}
+	if err := setRows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(sets) != 1 || sets["model:general-delivery-default"] != "通用交付" {
+		t.Fatalf("expected single neutral example ruleset, got %v", sets)
+	}
+
+	ruleRows, err := db.Query(`SELECT family, id, ruleset_id, name, coalesce(name_cn,''), coalesce(obs_rule,''), variables::text FROM liveops_path_rule ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ruleRows.Close()
+	ruleIDs := map[string]bool{}
+	ruleNames := map[string]bool{}
+	gotCN := map[string]bool{}
+	for ruleRows.Next() {
+		var family, id, rulesetID, name, nameCN, obsRule, varsRaw string
+		if err := ruleRows.Scan(&family, &id, &rulesetID, &name, &nameCN, &obsRule, &varsRaw); err != nil {
+			t.Fatal(err)
+		}
+		if ruleIDs[id] {
+			t.Fatalf("duplicate path rule id %q", id)
+		}
+		ruleIDs[id] = true
+		if ruleNames[name] {
+			t.Fatalf("duplicate path rule name %q", name)
+		}
+		ruleNames[name] = true
+		if _, ok := sets[family+":"+rulesetID]; !ok {
+			t.Fatalf("path rule %q references missing ruleset %s:%s", id, family, rulesetID)
+		}
+		if obsRule == "" {
+			t.Fatalf("path rule %q has empty obs_rule", id)
+		}
+		var vars []map[string]string
+		if err := json.Unmarshal([]byte(varsRaw), &vars); err != nil || len(vars) == 0 {
+			t.Fatalf("path rule %q has invalid variables %s: %v", id, varsRaw, err)
+		}
+		for _, v := range vars {
+			if v["varname"] == "" || v["scope"] == "" || v["mapfield"] == "" {
+				t.Fatalf("path rule %q variable incomplete: %v", id, v)
+			}
+		}
+		gotCN[nameCN] = true
+	}
+	if err := ruleRows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	wantCN := []string{"镜像", "基础镜像", "交付清单", "部署模板", "部署包", "环境参数"}
+	if len(ruleIDs) != len(wantCN) {
+		t.Fatalf("expected %d built-in path rules, got %d (%v)", len(wantCN), len(ruleIDs), gotCN)
+	}
+	for _, label := range wantCN {
+		if !gotCN[label] {
+			t.Fatalf("missing built-in path rule %q in %v", label, gotCN)
+		}
 	}
 }

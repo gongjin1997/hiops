@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const defaultModelKittingRuleset = "158615037806702592"
+const defaultModelKittingRuleset = "general-delivery-default"
 
 var kittingPlaceholder = regexp.MustCompile(`\{([^}]*)\}`)
 

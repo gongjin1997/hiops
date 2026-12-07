@@ -129,6 +129,7 @@ func TestReleasedPortalReadsAndWrites(t *testing.T) {
 		t.Fatal("sensitive task input in response")
 	}
 	provisionEnvironmentMember(t, call, "main", "viewtest", "Viewer", "fixture-reader-test", "viewer")
+	call("POST", "/liveops/system/api/menu", `{"menuItem":{"name":"管理员菜单","url":"/admin/only","permission":"common.admin.operate","enabled":1,"parentId":0,"showOrder":1}}`, 200)
 	call("POST", "/liveops/api/v1/login", `{"username":"viewtest","password":"fixture-reader-test"}`, 200)
 	call("GET", menuOptions, "", 403)
 	menu := call("POST", "/liveops/system/api/menu/root", `{"currentRole":"admin"}`, 200)
