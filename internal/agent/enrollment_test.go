@@ -186,7 +186,7 @@ func TestEnrollmentServiceFilesDoNotOverwriteOtherIdentities(t *testing.T) {
 	if _, err := enrollmentDirectory(dir); err != nil {
 		t.Fatal(err)
 	}
-	file := "liveops-agent-fixture.service"
+	file := "hiops-agent-fixture.service"
 	contents := []byte("[Unit]\nDescription=owned fixture\n")
 	if err := installEnrollmentUnit(dir, file, contents); err != nil {
 		t.Fatal(err)
@@ -201,7 +201,7 @@ func TestEnrollmentServiceFilesDoNotOverwriteOtherIdentities(t *testing.T) {
 	if string(before) != string(contents) {
 		t.Fatal("changed original service")
 	}
-	unit, err := enrollmentUnitContents("/home/label %n/user data", "/home/label %n/user data/liveops-agent", "user", "default.target")
+	unit, err := enrollmentUnitContents("/home/label %n/user data", "/home/label %n/user data/hiops-agent", "user", "default.target")
 	if err != nil || !strings.Contains(string(unit), "\nEnvironmentFile=-/home/label %%n/user data/agent.env\n") {
 		t.Fatal("user environment file would be ignored", err)
 	}
@@ -210,5 +210,54 @@ func TestEnrollmentServiceFilesDoNotOverwriteOtherIdentities(t *testing.T) {
 	}
 	if got := enrollmentUnitArg("/home/label %n/$HOME/agent file"); got != `"/home/label %%n/$$HOME/agent file"` {
 		t.Fatal("unsafe systemd interpolation", got)
+	}
+}
+
+func TestExistingEnrolledNodeUsesHostLocalPaths(t *testing.T) {
+	customState := filepath.Join(t.TempDir(), "existing-host-state")
+	if _, err := enrollmentDirectory(customState); err != nil {
+		t.Fatal(err)
+	}
+	profile := enrollmentProfile{
+		Version:     1,
+		Server:      "https://ops.example.invalid",
+		ID:          "enr-existing-01",
+		NodeID:      "node-existing-01",
+		Name:        "existing-host",
+		Address:     "192.0.2.91",
+		Environment: "staging",
+		Credential:  strings.Repeat("b", 64),
+		AgentSHA256: strings.Repeat("a", 64),
+		Phase:       "online",
+	}
+	if err := saveEnrollmentProfile(customState, profile); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := readEnrollmentProfile(customState)
+	if err != nil || loaded != profile {
+		t.Fatalf("read existing host profile: %+v err=%v", loaded, err)
+	}
+	unit, err := enrollmentUnitContents(customState, filepath.Join(customState, "hiops-agent"), "system", "multi-user.target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(unit), "Description=Hand Infra OPS enrolled Linux agent") ||
+		!strings.Contains(string(unit), "--enrollment-state "+enrollmentUnitArg(customState)) {
+		t.Fatalf("unexpected systemd unit contents:\n%s", string(unit))
+	}
+	if got := (&agentSupervisor{}).binaryName(); got != "hiops-agent" {
+		t.Fatalf("unexpected supervisor binary name: %q", got)
+	}
+	customRoot := filepath.Join(t.TempDir(), "existing-release-root")
+	if err := os.MkdirAll(customRoot, 0700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := lockRoot(customRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if _, err := os.Stat(filepath.Join(customRoot, ".hiops-agent.lock")); err != nil {
+		t.Fatalf("expected .hiops-agent.lock in custom root: %v", err)
 	}
 }

@@ -53,7 +53,7 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	cookieOf := func(w *httptest.ResponseRecorder) *http.Cookie {
 		t.Helper()
 		for _, c := range w.Result().Cookies() {
-			if c.Name == "liveops_session" {
+			if c.Name == sessionCookieName {
 				return c
 			}
 		}

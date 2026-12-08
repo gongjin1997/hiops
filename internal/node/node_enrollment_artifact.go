@@ -22,7 +22,7 @@ func (s *Service) openEnrollmentAgent() (*os.File, int64, error) {
 		if err != nil {
 			return nil, 0, err
 		}
-		name = filepath.Join(filepath.Dir(program), "liveops-agent")
+		name = filepath.Join(filepath.Dir(program), "hiops-agent")
 	}
 	if !filepath.IsAbs(name) || filepath.Clean(name) != name {
 		return nil, 0, errors.New("Agent 发行路径无效")
@@ -76,9 +76,9 @@ func (s *Service) downloadEnrollmentAgent(w http.ResponseWriter, r *http.Request
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Disposition", `attachment; filename="liveops-agent"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="hiops-agent"`)
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("X-LiveOps-Agent-SHA256", digest)
+	w.Header().Set("X-HiOPS-Agent-SHA256", digest)
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	_, _ = io.Copy(w, file)
 }

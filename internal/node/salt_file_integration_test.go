@@ -70,7 +70,7 @@ func requireSaltFileTestContainer(t *testing.T, filename string) {
 	if err != nil {
 		t.Fatal("cannot confirm private Salt fixture mounts")
 	}
-	expected := map[string]bool{"/fixture/fileserver": false, "/liveops/files": false}
+	expected := map[string]bool{"/fixture/fileserver": false, "/opt/hiops/files": false}
 	readOnlyRoot := false
 	for _, line := range strings.Split(string(mounts), "\n") {
 		fields := strings.Fields(line)
@@ -120,16 +120,16 @@ func TestRegisteredSaltFileReal30086(t *testing.T) {
 			t.Fatalf("unexpected registered presence for %s: %t, %v", destination, exists, err)
 		}
 	}
-	const newDestination = "/liveops/files/salt-jid/new/nested/fixture.conf"
-	const deniedDestination = "/liveops/files/salt-jid/denied/nested/fixture.conf"
-	const symlinkAncestor = "/liveops/files/salt-jid/linked/nested/fixture.conf"
-	const fifoAncestor = "/liveops/files/salt-jid/fifo/fixture.conf"
+	const newDestination = "/opt/hiops/files/salt-jid/new/nested/fixture.conf"
+	const deniedDestination = "/opt/hiops/files/salt-jid/denied/nested/fixture.conf"
+	const symlinkAncestor = "/opt/hiops/files/salt-jid/linked/nested/fixture.conf"
+	const fifoAncestor = "/opt/hiops/files/salt-jid/fifo/fixture.conf"
 	checkPresence(cfg.Destination, false, nil)
 	checkPresence(newDestination, false, nil)
 	checkPresence(deniedDestination, false, ErrSaltFileLookupUnavailable)
 	checkPresence(symlinkAncestor, false, ErrSaltFileLookupUnavailable)
 	checkPresence(fifoAncestor, false, ErrSaltFileLookupUnavailable)
-	checkPresence("/liveops/files/salt-jid/../outside.fixture.conf", false, ErrSaltFileInvalid)
+	checkPresence("/opt/hiops/files/salt-jid/../outside.fixture.conf", false, ErrSaltFileInvalid)
 	job, err := backend.SubmitRegisteredFile(ctx, target, cfg.Source, cfg.Destination, cfg.Digest, true)
 	if err != nil || !saltFileJID.MatchString(job.JID) || !saltFileDigest.MatchString(job.Proof) {
 		t.Fatalf("real Salt submission was not accepted: %v", err)
@@ -213,7 +213,7 @@ func TestRegisteredSaltFileReal30086(t *testing.T) {
 	if _, err = backend.SubmitRegisteredFile(ctx, target, cfg.Source, newDestination, cfg.Digest, false); !errors.Is(err, ErrSaltFileNotSent) {
 		t.Fatalf("copy without directory creation was accepted: %v", err)
 	}
-	if _, err := os.Stat("/liveops/files/salt-jid/new"); !os.IsNotExist(err) {
+	if _, err := os.Stat("/opt/hiops/files/salt-jid/new"); !os.IsNotExist(err) {
 		t.Fatal("copy without directory creation changed the Minion filesystem")
 	}
 	job, err = backend.SubmitRegisteredFile(ctx, target, cfg.Source, newDestination, cfg.Digest, true)
@@ -242,7 +242,7 @@ func TestRegisteredSaltFileReal30086(t *testing.T) {
 	if _, err := os.Stat("/run/salt-proof/linked-fixture/nested"); !os.IsNotExist(err) {
 		t.Fatal("directory creation followed an ancestor link")
 	}
-	if _, err := os.Stat("/liveops/files/salt-jid/denied/nested"); !os.IsNotExist(err) {
+	if _, err := os.Stat("/opt/hiops/files/salt-jid/denied/nested"); !os.IsNotExist(err) {
 		t.Fatal("directory creation used an unconfirmed parent")
 	}
 

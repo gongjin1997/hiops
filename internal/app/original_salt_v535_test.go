@@ -87,7 +87,7 @@ func newMockSaltV535Master(t *testing.T, pingResults map[string]bool, wheelKeys 
 						},
 					})
 				} else {
-					isDir := p == "/liveops/files"
+					isDir := p == "/opt/hiops/files"
 					if !isDir {
 						prefix := p + "/"
 						for fp := range files {
@@ -148,7 +148,7 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 	sumBytes := sha256.Sum256(payload)
 	payloadSHA := hex.EncodeToString(sumBytes[:])
 	muA.Lock()
-	filesA["/liveops/files/release/app.conf"] = payload
+	filesA["/opt/hiops/files/release/app.conf"] = payload
 	muA.Unlock()
 
 	s, h := projectionServer(t, Options{
@@ -216,13 +216,13 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 		t.Fatalf("unexpected test.check result: %+v", retMap)
 	}
 
-	// 2. file.check_hash: matches true on host-a, false on wrong hash, rejects traversal outside /liveops/files/.
+	// 2. file.check_hash: matches true on host-a, false on wrong hash, rejects traversal outside /opt/hiops/files/.
 	var hashOK portalInput
 	identityRequest(t, h, "POST", "/liveops/opsSalt/api/salt", portalInput{
 		"type":  "salt",
 		"fun":   "file.check_hash",
 		"tgt":   []string{"host-a", "host-b"},
-		"arg":   []string{"/liveops/files/release/app.conf", "sha256:" + payloadSHA},
+		"arg":   []string{"/opt/hiops/files/release/app.conf", "sha256:" + payloadSHA},
 		"token": token,
 	}, admin, 200, &hashOK)
 	hashRes := hashOK["return"].([]any)[0].(map[string]any)
@@ -230,7 +230,7 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 		t.Fatalf("expected host-a=true host-b=false before copy, got: %+v", hashRes)
 	}
 
-	// Reject disallowed path outside /liveops/files/
+	// Reject disallowed path outside /opt/hiops/files/
 	identityRequest(t, h, "POST", "/liveops/opsSalt/api/salt", portalInput{
 		"type":  "salt",
 		"fun":   "file.check_hash",
@@ -246,8 +246,8 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 		"fun":         "file.remote_copy",
 		"src":         "host-a",
 		"tgt":         []string{"host-b"},
-		"srcFileName": "/liveops/files/release/app.conf",
-		"tgtFileName": "/liveops/files/deployed/app.conf",
+		"srcFileName": "/opt/hiops/files/release/app.conf",
+		"tgtFileName": "/opt/hiops/files/deployed/app.conf",
 		"token":       token,
 	}, admin, 200, &copyOut)
 	copyRet := copyOut["return"].([]any)[0].(map[string]any)
@@ -281,7 +281,7 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 
 	// Verify exact bytes landed on Master B and file.check_hash now returns true on host-b!
 	muB.Lock()
-	gotBytes := append([]byte(nil), filesB["/liveops/files/deployed/app.conf"]...)
+	gotBytes := append([]byte(nil), filesB["/opt/hiops/files/deployed/app.conf"]...)
 	muB.Unlock()
 	if string(gotBytes) != string(payload) {
 		t.Fatalf("Master B bytes mismatch: got %q want %q", string(gotBytes), string(payload))
@@ -292,7 +292,7 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 		"type":  "salt",
 		"fun":   "file.check_hash",
 		"tgt":   []string{"host-b"},
-		"arg":   []string{"/liveops/files/deployed/app.conf", "sha256:" + payloadSHA},
+		"arg":   []string{"/opt/hiops/files/deployed/app.conf", "sha256:" + payloadSHA},
 		"token": token,
 	}, admin, 200, &hashAfter)
 	if hashAfter["return"].([]any)[0].(map[string]any)["host-b"] != true {

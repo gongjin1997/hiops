@@ -21,7 +21,7 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	const env, app, host, address, nodeID = "main", "main", "stack-file-fixture", "192.0.2.84", "stack-file-node"
 	const token = "stack-file-local-fixture-credential"
 	const command, groupName = "Deliver configuration", "stack-file-fixture-group"
-	const workPath, filename = "/liveops/files/fixture", "nested/settings.yml"
+	const workPath, filename = "/opt/hiops/files/fixture", "nested/settings.yml"
 	const firstText, secondText = "fixture: first-value\n", "fixture: second-value\n"
 	const path = workPath + "/" + filename
 	const user = "fixture"
@@ -258,7 +258,7 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	log(reboundID, "running")
 	rebound := claim(agentproto.ModelFileVersion, true)
 	directory["stackId"] = stack
-	directory["workPath"] = "/liveops/files/rebound"
+	directory["workPath"] = "/opt/hiops/files/rebound"
 	post(deploy.StackPrefix+"/addStack", directory, actor, "200")
 	// The configuration cannot be issued after an edit of the member binding.
 	got = agent(http.MethodGet, rebound.ID+"/file", "", rebound.Lease, nil, 403, 409)

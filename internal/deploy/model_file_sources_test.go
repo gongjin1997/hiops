@@ -120,14 +120,14 @@ func TestModelFileSourcesUploadedAndImportedAttachmentsPostgres(t *testing.T) {
 	for _, tc := range []struct{ name, id string }{{"upload", upload.string("data")}, {"import", fromImport}} {
 		t.Run(tc.name, func(t *testing.T) {
 			rule := IACFileRule{Environment: "test-env", App: "owner", User: "fixture", Source: "attachment", Reference: tc.id,
-				FileName: file, Destination: "/liveops/files/target.ini", Mode: "0640", SHA256: modelSourceTestDigest(content)}
+				FileName: file, Destination: "/opt/hiops/files/target.ini", Mode: "0640", SHA256: modelSourceTestDigest(content)}
 			registry := modelSourceTestRegistry(t, rule)
 			scope := s
 			scope.iacAgent.Files = registry
 			key := iacFileKey(rule.Environment, rule.App, rule.User, rule.Source, rule.Reference, rule.Destination)
 			bindings := map[string]string{key: rule.fingerprint()}
 			pickedKey, picked, err := scope.matchModelFile(bindings, tc.id, rule.Destination, rule.User)
-			if err != nil || pickedKey != key || picked.modelTarget() != "/liveops/files/target.ini/report.cfg" {
+			if err != nil || pickedKey != key || picked.modelTarget() != "/opt/hiops/files/target.ini/report.cfg" {
 				t.Fatalf("attachment registration mismatch: %s %v", pickedKey, err)
 			}
 			if err := checkModelSourceStage(t, scope, picked, content); err != nil {
@@ -189,7 +189,7 @@ func TestModelFileSourcesKittingObjectAndIACCompatibilityPostgres(t *testing.T) 
 	}))
 	defer server.Close()
 	rule := IACFileRule{Environment: "test-env", App: "owner", User: "fixture", Source: "s3", Reference: object, Bucket: bucket,
-		Destination: "/liveops/files/target.ini", Mode: "0640", SHA256: modelSourceTestDigest(content)}
+		Destination: "/opt/hiops/files/target.ini", Mode: "0640", SHA256: modelSourceTestDigest(content)}
 	registry := modelSourceTestRegistry(t, rule)
 	s := service{db: db, parameterEnvironment: rule.Environment, parameterApp: rule.App, kittingBucket: bucket,
 		store:    objectstore.ObjectStore{Endpoint: server.URL, DefaultBucket: "unused-default", AccessKey: "fixture", SecretKey: "fixture-secret"},
@@ -200,7 +200,7 @@ func TestModelFileSourcesKittingObjectAndIACCompatibilityPostgres(t *testing.T) 
 		return s.matchModelFile(allowed, reference, rule.Destination, rule.User)
 	}
 	original := fmt.Sprintf("%d:%x:S3File:%s", len(content), md5.Sum([]byte(content)), object)
-	if key, picked, err := pick(original); err != nil || key == "" || picked.Reference != object || picked.modelTarget() != "/liveops/files/target.ini/app.cfg" {
+	if key, picked, err := pick(original); err != nil || key == "" || picked.Reference != object || picked.modelTarget() != "/opt/hiops/files/target.ini/app.cfg" {
 		t.Fatalf("S3 last component or suffix changed: %v %v", picked, err)
 	} else if err := checkModelSourceStage(t, s, picked, content); err != nil {
 		t.Fatal(err)
@@ -237,15 +237,15 @@ func TestModelFileSourcesKittingObjectAndIACCompatibilityPostgres(t *testing.T) 
 		{"folder/file", "target", "target", "target"},
 		{object, "target.cfg.", "target.cfg.", "target.cfg./app.cfg"},
 	} {
-		legacy.Reference, legacy.Destination = tc.source, "/liveops/files/"+tc.dest
-		if got := legacy.modelTarget(); got != "/liveops/files/"+tc.modelTarget {
+		legacy.Reference, legacy.Destination = tc.source, "/opt/hiops/files/"+tc.dest
+		if got := legacy.modelTarget(); got != "/opt/hiops/files/"+tc.modelTarget {
 			t.Errorf("model suffix for %q: %q", tc.dest, got)
 		}
-		if got := legacy.target(); got != "/liveops/files/"+tc.directTarget {
+		if got := legacy.target(); got != "/opt/hiops/files/"+tc.directTarget {
 			t.Errorf("direct IaC target for %q: %q", tc.dest, got)
 		}
 	}
-	const oldFingerprint = "6a6aa7a875087d46c584173ff9fc8eefbf42eaa344135dd11bfcb7a413a0c2d1"
+	const oldFingerprint = "1752ef2a4fee6830dab35c88bd12544c6c4ebeb15d72f06ef414050ffcd1e715"
 	direct := modelSourceTestRegistry(t, legacy)
 	directKey := iacFileKey(legacy.Environment, legacy.App, legacy.User, legacy.Source, legacy.Reference, legacy.Destination)
 	if !direct.Admits(legacy.Environment, legacy.App, directKey, oldFingerprint) {

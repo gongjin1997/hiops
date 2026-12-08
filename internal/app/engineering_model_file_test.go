@@ -16,7 +16,7 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 	for _, kind := range []string{"single", "batch"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := t.Context()
-			const file, target = "/fixture/input.bin", "/liveops/files/engineering-fixture.bin"
+			const file, target = "/fixture/input.bin", "/opt/hiops/files/engineering-fixture.bin"
 			const risk = "/liveops/api/v1/projects/main/operation-risk"
 			const forged = "fake-client-approval"
 			action := engineeringAPI + "/start/deploy/" + kind

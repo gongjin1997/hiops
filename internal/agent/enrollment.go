@@ -259,7 +259,7 @@ func confirmEnrollment(ctx context.Context, dir string, p enrollmentProfile) err
 }
 
 func installEnrollmentExecutable(directory, want string) (string, error) {
-	name := filepath.Join(directory, "liveops-agent")
+	name := filepath.Join(directory, "hiops-agent")
 	if f, err := openManagedFile(name, maxProvisionBinarySize); err == nil {
 		got, e := provisionDigest(f)
 		info, statErr := f.Stat()
@@ -319,7 +319,7 @@ func enrollmentUnitContents(dir, program, scope, target string) ([]byte, error) 
 	// spaces. ExecStart uses systemd's command argument syntax instead.
 	envFile := strings.ReplaceAll(filepath.Join(dir, "agent.env"), "%", "%%")
 	content := fmt.Sprintf(`[Unit]
-Description=LiveOps enrolled Linux agent
+Description=Hand Infra OPS enrolled Linux agent
 After=network-online.target
 
 [Service]
@@ -344,7 +344,7 @@ func installEnrollmentService(ctx context.Context, dir string, p enrollmentProfi
 		return err
 	}
 	// Stable per (server,node), not influenced by form text or host-supplied shell.
-	unit := "liveops-agent-" + enrollmentDigestText(p.Server + "\x00" + p.NodeID)[:24] + ".service"
+	unit := "hiops-agent-" + enrollmentDigestText(p.Server + "\x00" + p.NodeID)[:24] + ".service"
 	scope, target, unitDir := "user", "default.target", ""
 	if system {
 		scope, target, unitDir = "system", "multi-user.target", "/etc/systemd/system"
@@ -384,7 +384,7 @@ func installEnrollmentService(ctx context.Context, dir string, p enrollmentProfi
 }
 func installEnrollmentUnit(dir, name string, contents []byte) error {
 	// Create then link so an interrupted write is never visible to systemd.
-	tmp, err := os.CreateTemp(dir, ".liveops-unit-*")
+	tmp, err := os.CreateTemp(dir, ".hiops-unit-*")
 	if err != nil {
 		return err
 	}

@@ -29,13 +29,13 @@ mkdir -p /opt/salt-proof /run/salt-proof/master /run/salt-proof/minion
 python3 -c 'import lzma,shutil,sys; shutil.copyfileobj(lzma.open("/vendor/salt.tar.xz","rb"),sys.stdout.buffer)' | tar -xf - -C /opt/salt-proof
 export PATH="/opt/salt-proof/salt:$PATH"
 for tool in salt-master salt-minion salt-api salt-key; do "$tool" --version; done > /run/salt-proof/versions.txt
-mkdir -p /fixture/fileserver/script/ops-proof /liveops/files/salt-ops
+mkdir -p /fixture/fileserver/script/ops-proof /opt/hiops/files/salt-ops
 cp /fixture/hello.sh /fixture/fileserver/script/ops-proof/hello.sh
 chmod 0644 /fixture/fileserver/script/ops-proof/hello.sh
-cp /fixture/collected.bin /liveops/files/salt-ops/collected.bin
-chmod 0644 /liveops/files/salt-ops/collected.bin
-ln -s /liveops/files/salt-ops/collected.bin /liveops/files/salt-ops/linked.bin
-mkfifo /liveops/files/salt-ops/pipe.bin
+cp /fixture/collected.bin /opt/hiops/files/salt-ops/collected.bin
+chmod 0644 /opt/hiops/files/salt-ops/collected.bin
+ln -s /opt/hiops/files/salt-ops/collected.bin /opt/hiops/files/salt-ops/linked.bin
+mkfifo /opt/hiops/files/salt-ops/pipe.bin
 cp /fixture/master /run/salt-proof/master/master
 cp /fixture/minion /run/salt-proof/minion/minion
 salt-master -c /run/salt-proof/master -l warning > /run/salt-proof/master.log 2>&1 &
@@ -114,7 +114,7 @@ def prepare_pam_account(folder, password, image):
 
 def readonly_mounts(folder):
     paths = (
-        "/liveops/files:rw,nosuid,nodev,mode=0755,size=16m", "/fixture/fileserver:rw,nosuid,nodev,mode=0700,size=16m",
+        "/opt/hiops/files:rw,nosuid,nodev,mode=0755,size=16m", "/fixture/fileserver:rw,nosuid,nodev,mode=0700,size=16m",
         "/run:rw,nosuid,nodev,mode=0755,size=64m", "/tmp:rw,exec,nosuid,nodev,mode=1777,size=32m",
         "/opt/salt-proof:rw,exec,nosuid,nodev,mode=0755,size=384m", "/root/.local:rw,nosuid,nodev,mode=0700,size=16m",
         "/var/cache/salt:rw,nosuid,nodev,mode=0755,size=64m", "/var/log/salt:rw,nosuid,nodev,mode=0755,size=16m",

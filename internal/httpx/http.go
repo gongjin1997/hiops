@@ -17,7 +17,9 @@ import (
 
 const (
 	APIV1Prefix    = "/api/v1"
-	AgentAPIPrefix = "/agent/v1"
+	AgentAPIPrefix    = "/agent/v1"
+	SessionCookieName = "hiops_session"
+	CSRFCookieName    = "hiops_csrf"
 )
 
 // Actor represents an authenticated platform user and optional environment role.

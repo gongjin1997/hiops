@@ -19,7 +19,7 @@ import (
 
 const stackConfigApp = "owner"
 const stackConfigEnv = "config-test"
-const stackConfigTarget = "/liveops/files/service/nested/feature.yaml"
+const stackConfigTarget = "/opt/hiops/files/service/nested/feature.yaml"
 
 type stackConfigFixture struct {
 	t                                 *testing.T
@@ -104,7 +104,7 @@ func newStackConfigFixture(t *testing.T, pin string) *stackConfigFixture {
 	f.version(0, "feature: zero\n")
 	f.model = f.post(Prefix+"/save", stackConfigApp, document{"amName": "template", "amVersion": "1", "amType": "app", "share": "N", "steps": []document{{"stepName": "start", "stepType": "startStep"}}}, "200").string("data")
 	f.group = objectField(f.post(StackPrefix+"/addGroup", stackConfigApp, document{"groupName": "catalog", "appModelId": f.model, "appStackId": []string{}}, "200"), "data").string("groupId")
-	f.member = document{"groupId": f.group, "hostIp": "192.0.2.17", "hostName": "managed", "port": "8181", "runUser": "fixture", "workPath": "/liveops/files/service", "processRule": "fixture", "command": []document{{"name": "publish fixture", "type": "config", "script": "file-id nested/feature.yaml"}}}
+	f.member = document{"groupId": f.group, "hostIp": "192.0.2.17", "hostName": "managed", "port": "8181", "runUser": "fixture", "workPath": "/opt/hiops/files/service", "processRule": "fixture", "command": []document{{"name": "publish fixture", "type": "config", "script": "file-id nested/feature.yaml"}}}
 	f.stack = f.post(StackPrefix+"/addStack", stackConfigApp, f.member, "200").string("data")
 	return f
 }
@@ -274,9 +274,9 @@ func TestStackConfigMutationRevocationAndAtomicityPostgres(t *testing.T) {
 			w := f.work(id)
 			switch kind {
 			case "edit and undo":
-				f.member["id"], f.member["workPath"] = f.stack, "/liveops/files/changed"
+				f.member["id"], f.member["workPath"] = f.stack, "/opt/hiops/files/changed"
 				f.post(StackPrefix+"/addStack", stackConfigApp, f.member, "200")
-				f.member["workPath"] = "/liveops/files/service"
+				f.member["workPath"] = "/opt/hiops/files/service"
 				f.post(StackPrefix+"/addStack", stackConfigApp, f.member, "200")
 			case "delete member":
 				f.post(StackPrefix+"/delStack", stackConfigApp, document{"ids": []string{f.stack}}, "200")
@@ -354,7 +354,7 @@ func TestStackConfigGeneratedMemberPublishesPostgres(t *testing.T) {
 	f := newStackConfigFixture(t, "")
 	catalog := catalogFlowFixture{runtimeStepFixture: &runtimeStepFixture{t: t, s: f.s, call: f.call}}
 	model := catalogModelStep("config-created")
-	model["workPath"], model["port"], model["runUser"] = "/liveops/files/service", "8282", "fixture"
+	model["workPath"], model["port"], model["runUser"] = "/opt/hiops/files/service", "8282", "fixture"
 	model["command"] = []document{{"type": "config", "name": "publish fixture", "script": "file-id nested/feature.yaml"}}
 	modelID := catalog.model("配置发布模型", []document{model, {"stepName": "完成登记", "stepType": "startStep"}})
 	job := catalog.submit(modelID, "配置发布模型运行", []document{{"hostName": "managed", "ip": "192.0.2.17"}}, "200")
@@ -406,7 +406,7 @@ func TestStackConfigGeneratedMemberPublishesPostgres(t *testing.T) {
 
 func TestStackConfigRegistrationAndTarget(t *testing.T) {
 	for _, tc := range []struct{ script, work, expected string }{
-		{"id app.conf", "/liveops/files/service/", "/liveops/files/service/app.conf"}, {"id 子目录/文件.yaml  ", "/x", "/x/子目录/文件.yaml"},
+		{"id app.conf", "/opt/hiops/files/service/", "/opt/hiops/files/service/app.conf"}, {"id 子目录/文件.yaml  ", "/x", "/x/子目录/文件.yaml"},
 		{"id .hidden", "/x", ""}, {"id ../up", "/x", ""}, {"id d/../out", "/x", ""}, {"id /outside", "/x", ""}, {"id d//out", "/x", ""}, {"id  two", "/x", ""}, {"id name", "relative", ""}, {"id name", "//", ""}, {"id name", "/", "/name"},
 	} {
 		_, target, err := stackConfigSelection(tc.script, tc.work)

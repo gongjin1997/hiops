@@ -319,7 +319,7 @@ func TestFoundationSaltScriptAndPushEndToEndPostgres(t *testing.T) {
 	}
 
 	// 3. Reverse file collection (pushfile/start) + GET downLoadMasterFile
-	const collectPath = "/liveops/files/app/config.yaml"
+	const collectPath = "/opt/hiops/files/app/config.yaml"
 	collectBytes := []byte("mode: salt-collected-v96\n")
 	mock.mu.Lock()
 	mock.files[collectPath] = collectBytes
@@ -381,7 +381,7 @@ func TestOriginalSaltOpsAndHistoricalJIDPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	const scriptSrc = "salt://script/ops/run.sh"
-	const fileDest = "/liveops/files/ops/app.conf"
+	const fileDest = "/opt/hiops/files/ops/app.conf"
 	fileBytes := []byte("key=value\n")
 	fileSum := sha256.Sum256(fileBytes)
 	fileDigest := hex.EncodeToString(fileSum[:])

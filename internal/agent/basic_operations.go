@@ -196,7 +196,7 @@ func (a *agent) basicExchange(w *agentproto.OperationWork) (*os.Root, string, er
 	}
 	prefix := a.opts.ExchangePrefix
 	if prefix == "" {
-		prefix = "/liveops/files"
+		prefix = "/opt/hiops/files"
 	}
 	if !agentproto.ValidOperationPath(prefix) || !strings.HasPrefix(w.Path, prefix+"/") {
 		return nil, "", basicFileError("路径超出本节点的文件收发目录")

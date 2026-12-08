@@ -16,7 +16,7 @@ func TestSaltFileRulesHTTPVersionAndScopePostgres(t *testing.T) {
 	f := newLifecycleDBFixture(t)
 	app := f.server.legacyAppID()
 	const asset, host, address, minion = "file-rules-asset", "file-rules-host", "192.0.2.213", "file-rules-minion"
-	const source, dest = "salt://file/settings.yaml", "/liveops/files/settings.yaml"
+	const source, dest = "salt://file/settings.yaml", "/opt/hiops/files/settings.yaml"
 	f.exec(`INSERT INTO liveops_master_configs(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
  VALUES(971,'https://127.0.0.1:443','192.0.2.214','fixture',decode('0011','hex'),'{}','fixture','fixture');
  INSERT INTO projects(id,name) VALUES('file-rules-foreign','File Rule Foreign Environment')`)

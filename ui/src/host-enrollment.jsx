@@ -45,7 +45,7 @@ function createTicket(row) {
 function Ticket({ ticket, agentPath, dismiss }) {
   const json = JSON.stringify(ticket, null, 2) + "\n";
   const httpFlag = location.protocol === "http:" ? " --allow-http" : "";
-  const command = "bin/liveops-agent enroll" + httpFlag;
+  const command = "/opt/hiops-agent/hiops-agent enroll" + httpFlag;
 
   function download() {
     const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
@@ -59,13 +59,13 @@ function Ticket({ ticket, agentPath, dismiss }) {
   return <div className="host-enrollment-ticket" aria-labelledby="host-enrollment-ticket-title">
     <h3 id="host-enrollment-ticket-title">一次性凭证</h3>
     <p>凭证仅在此处显示，{new Date(ticket.expiresAt).toLocaleString("zh-CN")} 到期。</p>
-    <p>登录目标 Linux 主机，进入发行包的解压目录。也可下载 Go Agent，在目标机执行 <code>install -D -m 0755 liveops-agent bin/liveops-agent</code>。</p>
+    <p>登录目标 Linux 主机，进入发行包的解压目录。也可下载 Go Agent，在目标机执行 <code>install -D -m 0755 hiops-agent /opt/hiops-agent/hiops-agent</code>。</p>
     <p>将凭证安全传送到目标机后，在该目录执行。</p>
     <pre><code>{"chmod 600 " + ticketFile + "\n" + command + " --ticket-file " + ticketFile}</code></pre>
     <p>也可使用 <code>{command + " < " + ticketFile}</code> 从私密文件重定向标准输入。请保护凭证文件，避免将凭证写入命令参数、网址或日志，使用后删除文件。{httpFlag ? "明文 HTTP 仅用于可信局域网。" : ""}</p>
     <Field label="凭证 JSON"><textarea value={json} rows={4} readOnly autoComplete="off" spellCheck={false} /></Field>
     <div className="host-enrollment-actions">
-      <a className="sys-admin-button" href={agentPath} download="liveops-agent">下载 Go Agent</a>
+      <a className="sys-admin-button" href={agentPath} download="hiops-agent">下载 Go Agent</a>
       <button className="sys-admin-button" type="button" onClick={download}>下载凭证 JSON</button>
       <button className="sys-admin-button" type="button" onClick={dismiss}>收起凭证</button>
     </div>

@@ -18,7 +18,7 @@ import (
 	"hiops/internal/store"
 )
 
-const riskSessionCookieName = "liveops_session"
+const riskSessionCookieName = httpx.SessionCookieName
 
 
 // Service owns high-risk operation policies, approval orders, and legacy verification endpoints.

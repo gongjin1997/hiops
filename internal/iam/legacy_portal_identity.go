@@ -78,7 +78,7 @@ func (s *Service) legacyPortalCurrentUser(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	cookie, _ := r.Cookie("liveops_session")
+	cookie, _ := r.Cookie(sessionCookieName)
 	user := legacyPortalUserView(actor, cookie.Value)
 	writeJSON(w, 200, user)
 }

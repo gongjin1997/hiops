@@ -10,20 +10,20 @@ func TestSaltErrorKeywordsAndFastFail(t *testing.T) {
 	t.Cleanup(func() { ConfigureSaltErrorKeywords("") })
 
 	for _, phrase := range DefaultSaltErrorKeywords {
-		if !HasSaltErrorKeyword("salt minion reported: " + phrase + " on /liveops/files/app.cfg") {
+		if !HasSaltErrorKeyword("salt minion reported: " + phrase + " on /opt/hiops/files/app.cfg") {
 			t.Fatalf("default Salt error keyword not matched: %q", phrase)
 		}
 	}
-	if HasSaltErrorKeyword("File /liveops/files/app.cfg updated successfully") {
+	if HasSaltErrorKeyword("File /opt/hiops/files/app.cfg updated successfully") {
 		t.Fatal("benign Salt reply falsely matched error keyword")
 	}
 
 	// Verify explicitSaltFileAttributeFailure fails fast on shipped keywords beyond "error:"
 	for _, msg := range []string{
-		"Permission denied: /liveops/files/app.cfg",
+		"Permission denied: /opt/hiops/files/app.cfg",
 		"No such file or directory",
 		"Not a directory",
-		"cannot access '/liveops/files/app.cfg'",
+		"cannot access '/opt/hiops/files/app.cfg'",
 		"command not found",
 		"false",
 	} {

@@ -85,7 +85,7 @@ func RunSupervisor(ctx context.Context, options SupervisorOptions) error {
 		case <-timer.C:
 		}
 		if err = s.poll(ctx); err != nil && ctx.Err() == nil {
-			log.Print("liveops-agent: 节点维护任务或回执暂不可用")
+			log.Print("hiops-agent: 节点维护任务或回执暂不可用")
 		}
 		timer.Reset(delay)
 	}
@@ -102,7 +102,7 @@ func (s *agentSupervisor) restartAgent(ctx context.Context) {
 	}
 	if _, err := os.Lstat(s.active()); err == nil {
 		if _, _, err = s.launch(ctx); err != nil && ctx.Err() == nil {
-			log.Print("liveops-agent: 已安装节点程序未就绪，稍后重试")
+			log.Print("hiops-agent: 已安装节点程序未就绪，稍后重试")
 		}
 	}
 }
@@ -112,7 +112,7 @@ func (s *agentSupervisor) active() string               { return s.statePath(s.b
 func (s *agentSupervisor) previous() string {
 	return filepath.Join(s.opts.StateDir, s.binaryName()+".previous")
 }
-func (s *agentSupervisor) binaryName() string { return "liveops-agent" }
+func (s *agentSupervisor) binaryName() string { return "hiops-agent" }
 
 func readLocalProvisionJSON[T any](path string) (T, error) {
 	var out T

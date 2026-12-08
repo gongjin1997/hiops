@@ -190,7 +190,7 @@ CREATE TABLE IF NOT EXISTS deploy_specification_history (
 CREATE INDEX IF NOT EXISTS deploy_specification_history_match_idx ON deploy_specification_history(template_match, created_time DESC, id);
 CREATE INDEX IF NOT EXISTS deploy_specification_history_project_idx ON deploy_specification_history(project_id, template_match);
 
-CREATE TABLE IF NOT EXISTS liveops_sql_versions (
+CREATE TABLE IF NOT EXISTS hiops_sql_versions (
  sql_version text PRIMARY KEY,
  file_name text NOT NULL DEFAULT '',
  shasum text NOT NULL DEFAULT '',

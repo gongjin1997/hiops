@@ -30,7 +30,7 @@ func TestModelFilePauseAndRestartReplaysReceiptWithoutAnotherDelivery(t *testing
 			digest := sha256.Sum256(wanted)
 			work := agentproto.OperationWork{
 				ID: "target-fixture", Lease: strings.Repeat("1", 64), Kind: "sendfile", Application: "fixture-app", Environment: "fixture-zone",
-				Path: "/liveops/files/model-fixture.txt", Size: int64(len(wanted)), SHA256: hex.EncodeToString(digest[:]), Mode: 0600,
+				Path: "/opt/hiops/files/model-fixture.txt", Size: int64(len(wanted)), SHA256: hex.EncodeToString(digest[:]), Mode: 0600,
 				OwnerPrimaryGroup: true, User: account.Uid, Timeout: 60,
 				ModelFile: &agentproto.ModelFileWork{Deadline: time.Now().Add(time.Minute).UTC()},
 			}

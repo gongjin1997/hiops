@@ -13,7 +13,10 @@ import (
 	"hiops/internal/httpx"
 )
 
-const sessionCookieName = "liveops_session"
+const (
+	sessionCookieName = httpx.SessionCookieName
+	csrfCookieName    = httpx.CSRFCookieName
+)
 
 const activeLocalAccount = `u.account_status='active' AND u.id<>'demo-user'
 AND u.password_hash NOT IN ('external-only','pending-activation','pending-reset','disabled')`

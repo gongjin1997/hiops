@@ -152,7 +152,7 @@ func errorReply(err error) reply {
 	if errors.As(err, &business) {
 		return reply{Code: "201", Message: business.Error()}
 	}
-	log.Printf("LiveOps application templates: %v", err)
+	log.Printf("hiops application templates: %v", err)
 	return reply{Code: "201", Message: "应用模板操作失败，请稍后重试"}
 }
 

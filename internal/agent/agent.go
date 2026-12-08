@@ -124,7 +124,7 @@ func Run(ctx context.Context, opts Options) error {
 		}
 		if err := a.replayIACScriptReceipt(ctx); err != nil && ctx.Err() == nil {
 			if !receiptPending {
-				log.Printf("liveops-agent: IaC 脚本回执待确认: %v", err)
+				log.Printf("hiops-agent: IaC 脚本回执待确认: %v", err)
 			}
 			receiptPending = true
 		} else {
@@ -133,30 +133,30 @@ func Run(ctx context.Context, opts Options) error {
 		if reportInventory && !time.Now().Before(nextInventoryReport) {
 			nextInventoryReport = time.Now().Add(time.Minute)
 			if err := a.reportLocalAssets(ctx); err != nil && ctx.Err() == nil {
-				log.Printf("liveops-agent: 资产上报失败: %v", err)
+				log.Printf("hiops-agent: 资产上报失败: %v", err)
 			}
 		}
 		w, err := a.claim(ctx)
 		if err != nil && ctx.Err() == nil {
 			failures++
 			if failures == 1 || failures%10 == 0 {
-				log.Printf("liveops-agent: 领取失败: %v", err)
+				log.Printf("hiops-agent: 领取失败: %v", err)
 			}
 		} else {
 			failures = 0
 			if w == nil && installedLifecycle {
 				if err := a.serveInstalledServiceOnce(ctx); err != nil && ctx.Err() == nil {
-					log.Printf("liveops-agent: 已安装服务控制: %v", err)
+					log.Printf("hiops-agent: 已安装服务控制: %v", err)
 				}
 			}
 			if w == nil && len(a.peerEndpoints) > 0 {
 				if err := a.servePeerProbe(ctx); err != nil && ctx.Err() == nil {
-					log.Printf("liveops-agent: 节点连接回执: %v", err)
+					log.Printf("hiops-agent: 节点连接回执: %v", err)
 				}
 			}
 			if w == nil && (a.operations || a.hasPendingModelFile()) {
 				if err := a.serveBasicOperation(ctx); err != nil && ctx.Err() == nil {
-					log.Printf("liveops-agent: 基础运维作业: %v", err)
+					log.Printf("hiops-agent: 基础运维作业: %v", err)
 				}
 			}
 			if w != nil {
@@ -467,7 +467,7 @@ staged:
 	if err := a.install(activate, w, stage.dir); err != nil {
 		// The directory or pointer may have been committed. Let the next attempt
 		// verify the manifest and current pointer before reaching a terminal state.
-		log.Print("liveops-agent: 本地切换需要核对")
+		log.Print("hiops-agent: 本地切换需要核对")
 		return
 	}
 	a.terminal(ctx, w, "succeeded", 100, "制品及配置安装成功")

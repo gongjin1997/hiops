@@ -486,7 +486,7 @@ func executeSQLTool(ctx context.Context, req *sqlToolRequest) (string, error) {
 		return "", errors.New("无法连接目标数据库")
 	}
 
-	const ensureVersionTable = `CREATE TABLE IF NOT EXISTS liveops_sql_versions (
+	const ensureVersionTable = `CREATE TABLE IF NOT EXISTS hiops_sql_versions (
  sql_version text PRIMARY KEY,
  file_name text NOT NULL DEFAULT '',
  shasum text NOT NULL DEFAULT '',
@@ -501,7 +501,7 @@ func executeSQLTool(ctx context.Context, req *sqlToolRequest) (string, error) {
 	existing := false
 	if version != "" {
 		var prevSHA string
-		err := db.QueryRowContext(ctx, `SELECT shasum FROM liveops_sql_versions WHERE sql_version=$1`, version).Scan(&prevSHA)
+		err := db.QueryRowContext(ctx, `SELECT shasum FROM hiops_sql_versions WHERE sql_version=$1`, version).Scan(&prevSHA)
 		if err == nil {
 			existing = true
 			if !req.ForceExecute {
@@ -543,7 +543,7 @@ func executeSQLTool(ctx context.Context, req *sqlToolRequest) (string, error) {
 		if req.ForceExecute && existing {
 			execType = "force"
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO liveops_sql_versions(sql_version,file_name,shasum,execute_type,execute_date)
+		_, err = tx.ExecContext(ctx, `INSERT INTO hiops_sql_versions(sql_version,file_name,shasum,execute_type,execute_date)
 VALUES($1,$2,$3,$4,$5)
 ON CONFLICT (sql_version) DO UPDATE SET file_name=excluded.file_name,shasum=excluded.shasum,execute_type=excluded.execute_type,execute_date=excluded.execute_date`,
 			version, req.SQLFile, shasum, execType, now)

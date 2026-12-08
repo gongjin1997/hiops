@@ -79,7 +79,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	}()
 	trueValue := true
 	serial := 1
-	in := basicJobInput{Name: "归档文件", Type: "sendfile", Mode: &serial, Servers: targets, Parameters: basicParameters{Replace: &trueValue, Mode: "0640", Source: "ManualUpload", Name: "service.cfg", Package: "input", Destination: "/liveops/files/config"}}
+	in := basicJobInput{Name: "归档文件", Type: "sendfile", Mode: &serial, Servers: targets, Parameters: basicParameters{Replace: &trueValue, Mode: "0640", Source: "ManualUpload", Name: "service.cfg", Package: "input", Destination: "/opt/hiops/files/config"}}
 	call := func(kind, key string, body basicJobInput, code string) string {
 		t.Helper()
 		data, _ := json.Marshal(body)
@@ -184,7 +184,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	parallel := 0
 	in.Mode = &parallel
 	in.Type = "pushfile"
-	in.Parameters = basicParameters{Path: "/liveops/files/config/service.cfg"}
+	in.Parameters = basicParameters{Path: "/opt/hiops/files/config/service.cfg"}
 	for i, root := range roots {
 		if e = os.WriteFile(filepath.Join(root, "exchange/main/staging/config/service.cfg"), []byte("node observation "+strconv.Itoa(i)), 0640); e != nil {
 			t.Fatal(e)
@@ -212,7 +212,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 			t.Fatal("collected file mismatch", receipt)
 		}
 		for _, suffix := range []string{"", "&type=basement"} {
-			w = identityRequest(t, h, "GET", "/liveops/opsSalt/api/salt/downLoadMasterFile?hostName="+row["serverName"].(string)+"&targetFile=/liveops/files/config/service.cfg"+suffix, nil, admin, 200, nil)
+			w = identityRequest(t, h, "GET", "/liveops/opsSalt/api/salt/downLoadMasterFile?hostName="+row["serverName"].(string)+"&targetFile=/opt/hiops/files/config/service.cfg"+suffix, nil, admin, 200, nil)
 			if w.Body.String() != expected {
 				t.Fatal("original host download mismatch", w.Body.Len())
 			}
@@ -255,7 +255,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	in.Type = "pushfile"
 	in.Parameters = basicParameters{Path: "/outside/exchange/file"}
 	wait(call("pushfile", "outside", in, "200"), "fail")
-	in.Parameters.Path = "/liveops/files/config/service.cfg"
+	in.Parameters.Path = "/opt/hiops/files/config/service.cfg"
 	// A target that never sends a receipt must acquire a terminal failure after timeout.
 	exec("INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES('offline','main','offline','staging','192.0.2.99','offline')")
 	in.Servers = []basicServer{{HostName: "offline", Address: "192.0.2.99"}}
@@ -269,7 +269,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	identityRequest(t, h, "POST", testSystemEnvironments, portalInput{"name": "其他文件环境", "class": "staging"}, admin, 201, &other)
 	identityRequest(t, h, "POST", testNativeAPI+"/session/environment", portalInput{"environmentId": other.ID}, admin, 200, nil)
 	var denied portalInput
-	identityRequest(t, h, "GET", "/liveops/opsSalt/api/salt/downLoadMasterFile?hostName=edge1&targetFile=/liveops/files/config/service.cfg", nil, admin, 200, &denied)
+	identityRequest(t, h, "GET", "/liveops/opsSalt/api/salt/downLoadMasterFile?hostName=edge1&targetFile=/opt/hiops/files/config/service.cfg", nil, admin, 200, &denied)
 	if denied["code"] != "201" {
 		t.Fatal("another environment read the file", denied)
 	}

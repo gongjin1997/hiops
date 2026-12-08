@@ -5,7 +5,7 @@ import "context"
 // RegisteredFileExists is the read-only observation of one authorized managed
 // data file. An inaccessible path cannot be reported as a confirmed absence.
 func (s *SaltBackend) RegisteredFileExists(ctx context.Context, target SaltTarget, destination string) (bool, error) {
-	if !validSaltFileTarget(target) || !validSaltFilePath(destination, "/liveops/files/") {
+	if !validSaltFileTarget(target) || !validSaltFilePath(destination, "/opt/hiops/files/") {
 		return false, ErrSaltFileInvalid
 	}
 	location, err := s.registeredFileLocation(ctx, target, destination)

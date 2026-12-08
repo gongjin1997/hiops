@@ -42,7 +42,7 @@ const (
 	SaltFileDigestMismatch SaltFileResult = "digest_mismatch"
 )
 
-const saltFileRoot = "/liveops/files"
+const saltFileRoot = "/opt/hiops/files"
 
 var (
 	saltFileComponent = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)

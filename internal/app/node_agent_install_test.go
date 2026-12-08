@@ -59,7 +59,7 @@ VALUES ('cmdb_host_t','provision-asset','{"id":"provision-asset","appid":"main",
 		if err = os.Mkdir(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
-		artifact := filepath.Join(dir, "liveops-agent")
+		artifact := filepath.Join(dir, "hiops-agent")
 		target := build.target
 		if target == "fixture-failing-go-binary" {
 			target = filepath.Join(t.TempDir(), "main.go")
@@ -213,7 +213,7 @@ FROM legacy_cmdb_documents WHERE kind='cmdb_host_t' AND id='provision-asset'`).S
 	if installed.Code != 200 || installed.Data.Status != "online" || installed.Data.RequestID != "" {
 		t.Fatalf("enrolled Go Agent was queued again: %+v", installed)
 	}
-	active := filepath.Join(state, "liveops-agent")
+	active := filepath.Join(state, "hiops-agent")
 	if digest(active) != trust["1.0.0"] {
 		t.Fatal("first real executable absent")
 	}

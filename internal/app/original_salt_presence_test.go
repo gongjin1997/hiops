@@ -47,7 +47,7 @@ func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 		return
 	}
 
-	const source, destination = "salt://file/service.conf", "/liveops/files/service.conf"
+	const source, destination = "salt://file/service.conf", "/opt/hiops/files/service.conf"
 	srv, h := projectionServer(t, Options{Delivery: delivery.Options{CredentialKey: strings.Repeat("ab", 32)}})
 	cookie := loginProjectionUser(t, h, "admin")
 	var actions atomic.Int32
@@ -73,7 +73,7 @@ func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 		minion, path := call.Tgt[0], call.Arg[0]
 		var value any
 		switch {
-		case call.Fun == "file.stats" && path == "/liveops/files":
+		case call.Fun == "file.stats" && path == "/opt/hiops/files":
 			value = portalInput{"type": "dir", "target": path, "mode": "0755"}
 		case call.Fun == "file.stats" && path == destination && minion == "salt-present":
 			value = portalInput{"type": "file", "target": path, "mode": "0644"}
@@ -84,9 +84,9 @@ func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 			}
 		case call.Fun == "file.stats" && path == destination:
 			value = "ERROR: Path not found: " + path
-		case call.Fun == "file.readdir" && path == "/liveops/files" && minion == "salt-missing":
+		case call.Fun == "file.readdir" && path == "/opt/hiops/files" && minion == "salt-missing":
 			value = []string{".", "..", "private-sibling.conf"}
-		case call.Fun == "file.readdir" && path == "/liveops/files" && minion == "salt-denied":
+		case call.Fun == "file.readdir" && path == "/opt/hiops/files" && minion == "salt-denied":
 			value = "permission denied"
 		default:
 			t.Error("unexpected Salt operation or path")
@@ -169,7 +169,7 @@ func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 	observe(broad, query("present", "no-rule"), 403)
 	observe(broad, query("present", "192.0.2.210"), 422)
 	otherPath := query("present")
-	otherPath["arg"] = []string{"/liveops/files/unregistered"}
+	otherPath["arg"] = []string{"/opt/hiops/files/unregistered"}
 	observe(broad, otherPath, 403)
 	request("POST", originalSaltAPI, "main", loginProjectionUser(t, h, "admin"), broad, query("present"), 401)
 	otherEnv := createProjectionEnvironment(t, h, cookie, "Salt file presence environment")

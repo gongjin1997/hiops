@@ -62,7 +62,7 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 	first, grant := create("worker-a", "192.0.2.76")
 	secondAsset, other := create("worker-b", "192.0.2.77")
 	const source = "salt://file/application/worker.conf"
-	const destination = "/liveops/files/application/worker.conf"
+	const destination = "/opt/hiops/files/application/worker.conf"
 	rule := portalInput{"assetId": first, "bindingVersion": grant, "source": source, "destination": destination, "sha256": strings.Repeat("a", 64), "expectedVersion": ""}
 	saved := configure("PUT", node.SaltMinionFilesPath, rule)
 	version := saved["data"].(map[string]any)["ruleVersion"].(string)

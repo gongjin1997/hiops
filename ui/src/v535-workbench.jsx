@@ -297,7 +297,7 @@ function VersionedModelModal({ parentModel, templates = [], environment, close, 
         <Field label="SQL 来源">
           <select value={sqlSource} onChange={event => setSqlSource(event.target.value)}>
             <option value="sqlContent">内联 SQL 文本（不记版本号）</option>
-            <option value="sqlFile">MinIO/S3 或 SFS SQL 文件（启用 liveops_sql_versions 幂等）</option>
+            <option value="sqlFile">对象存储或齐套目录 SQL 文件（启用 hiops_sql_versions 幂等）</option>
             <option value="kittingFile">齐套 SQL 文件路径 kittingFile（启用幂等）</option>
           </select>
         </Field>
@@ -356,7 +356,7 @@ function VersionedModelModal({ parentModel, templates = [], environment, close, 
           {builtinType !== "delUser" ? <Field label="用户口令（支持明文或 AESGCM 密文）"><input name="userPassword" type="password" autoComplete="new-password" required={builtinType === "addUser"} /></Field> : null}
           {builtinType !== "delUser" ? <Field label="所属组（可选）"><input name="groupName" placeholder="例如 appops" maxLength={32} /></Field> : null}
         </> : <>
-          <Field label="源/目标文件路径（绝对路径）"><input name="filePath" placeholder="/liveops/files/app.conf" maxLength={512} required /></Field>
+          <Field label="源/目标文件路径（绝对路径）"><input name="filePath" placeholder="/opt/hiops/files/app.conf" maxLength={512} required /></Field>
           {(builtinType === "copyFile" || builtinType === "uncompress") ? <Field label="目标路径 / 解压目录"><input name="destPath" placeholder="/opt/app/release/" maxLength={512} required /></Field> : null}
           {builtinType === "sedProfile" ? <>
             <Field label="待替换内容（oldStr）"><input name="oldStr" placeholder="DEBUG=true" required /></Field>

@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const attributesFixturePath = "/liveops/files/attributes-proof/worker.conf"
+const attributesFixturePath = "/opt/hiops/files/attributes-proof/worker.conf"
 
 func TestValidSaltFileAttributes(t *testing.T) {
 	for _, item := range []struct {

@@ -186,6 +186,6 @@ func (s *Server) registerLegacyLiveOps(mux *http.ServeMux) {
 func (s *Server) recordLegacyAudit(r *http.Request, operation, target string) {
 	_, err := s.DB.ExecContext(r.Context(), "INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,$3,$4)", s.legacyProject(), r.Header.Get("userid"), operation, target)
 	if err != nil {
-		log.Printf("LiveOps audit: %v", err)
+		log.Printf("hiops audit: %v", err)
 	}
 }

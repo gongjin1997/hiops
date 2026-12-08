@@ -89,7 +89,7 @@ func ensureRoot(raw string) (string, error) {
 }
 
 func lockRoot(root string) (*os.File, error) {
-	return lockNodeDirectory(root, ".liveops-agent.lock")
+	return lockNodeDirectory(root, ".hiops-agent.lock")
 }
 
 func lockNodeDirectory(root, name string) (*os.File, error) {

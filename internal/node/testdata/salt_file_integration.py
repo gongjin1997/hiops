@@ -26,11 +26,11 @@ import time
 DOCKER = ("docker", "--host", "unix:///var/run/docker.sock")
 ARCHIVE_SHA256 = "358fafbd598eee4854848068bd56dc718a1a955f8d6f56b983831bcaa3b82eda"
 SOURCE = "salt://file/salt-jid/fixture.conf"
-DESTINATION = "/liveops/files/salt-jid/fixture.conf"
-NEW_DESTINATION = "/liveops/files/salt-jid/new/nested/fixture.conf"
-DENIED_DESTINATION = "/liveops/files/salt-jid/denied/nested/fixture.conf"
-SYMLINK_DESTINATION = "/liveops/files/salt-jid/linked/nested/fixture.conf"
-FIFO_DESTINATION = "/liveops/files/salt-jid/fifo/fixture.conf"
+DESTINATION = "/opt/hiops/files/salt-jid/fixture.conf"
+NEW_DESTINATION = "/opt/hiops/files/salt-jid/new/nested/fixture.conf"
+DENIED_DESTINATION = "/opt/hiops/files/salt-jid/denied/nested/fixture.conf"
+SYMLINK_DESTINATION = "/opt/hiops/files/salt-jid/linked/nested/fixture.conf"
+FIFO_DESTINATION = "/opt/hiops/files/salt-jid/fifo/fixture.conf"
 MINION = "liveops-salt-proof-minion"
 DATA = b"[service]\nname=liveops-salt-jid-fixture\ninterval=30\n"
 
@@ -41,9 +41,9 @@ mkdir -p /opt/salt-proof /run/salt-proof/master /run/salt-proof/minion
 python3 -c 'import lzma,shutil,sys; shutil.copyfileobj(lzma.open("/vendor/salt.tar.xz","rb"),sys.stdout.buffer)' | tar -xf - -C /opt/salt-proof
 export PATH="/opt/salt-proof/salt:$PATH"
 for tool in salt-master salt-minion salt-api salt-key; do "$tool" --version; done > /run/salt-proof/versions.txt
-mkdir -p /fixture/fileserver/file/salt-jid /liveops/files/salt-jid/denied /run/salt-proof/linked-fixture
-ln -s /run/salt-proof/linked-fixture /liveops/files/salt-jid/linked
-mkfifo /liveops/files/salt-jid/fifo
+mkdir -p /fixture/fileserver/file/salt-jid /opt/hiops/files/salt-jid/denied /run/salt-proof/linked-fixture
+ln -s /run/salt-proof/linked-fixture /opt/hiops/files/salt-jid/linked
+mkfifo /opt/hiops/files/salt-jid/fifo
 cp /fixture/seed.conf /fixture/fileserver/file/salt-jid/fixture.conf
 cp /fixture/master /run/salt-proof/master/master
 cp /fixture/minion /run/salt-proof/minion/minion
@@ -128,7 +128,7 @@ def prepare_pam_account(folder, password, image):
 
 def readonly_mounts(folder):
     paths = (
-        "/liveops/files:rw,nosuid,nodev,mode=0755,size=16m", "/fixture/fileserver:rw,nosuid,nodev,mode=0700,size=16m",
+        "/opt/hiops/files:rw,nosuid,nodev,mode=0755,size=16m", "/fixture/fileserver:rw,nosuid,nodev,mode=0700,size=16m",
         "/run:rw,nosuid,nodev,mode=0755,size=64m", "/tmp:rw,nosuid,nodev,mode=1777,size=32m",
         "/opt/salt-proof:rw,exec,nosuid,nodev,mode=0755,size=384m", "/root/.local:rw,nosuid,nodev,mode=0700,size=16m",
         "/var/cache/salt:rw,nosuid,nodev,mode=0755,size=64m", "/var/log/salt:rw,nosuid,nodev,mode=0755,size=16m",
@@ -149,10 +149,10 @@ def prepare(folder, password, image):
     (folder / "boot").write_text(BOOT)
     prepare_pam_account(folder, password, image)
     destinations = (DESTINATION, NEW_DESTINATION, DENIED_DESTINATION, SYMLINK_DESTINATION, FIFO_DESTINATION)
-    parents = {str(parent) for target in destinations for parent in Path(target).parents if str(parent).startswith("/liveops/files")}
+    parents = {str(parent) for target in destinations for parent in Path(target).parents if str(parent).startswith("/opt/hiops/files")}
     metadata = "|".join(map(re.escape, sorted(parents | set(destinations))))
     approved_copies = "|".join(map(re.escape, (DESTINATION, NEW_DESTINATION)))
-    approved_parents = "|".join(map(re.escape, ("/liveops/files", "/liveops/files/salt-jid", "/liveops/files/salt-jid/new", "/liveops/files/salt-jid/new/nested")))
+    approved_parents = "|".join(map(re.escape, ("/opt/hiops/files", "/opt/hiops/files/salt-jid", "/opt/hiops/files/salt-jid/new", "/opt/hiops/files/salt-jid/new/nested")))
     (folder / "master").write_text(rf"""interface: 127.0.0.1
 pki_dir: /run/salt-proof/master/pki
 cachedir: /run/salt-proof/master/cache

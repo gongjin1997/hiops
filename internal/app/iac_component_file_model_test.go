@@ -18,7 +18,7 @@ func TestModelFileAtomicTransportAndCancelPostgres(t *testing.T) {
 	data := []byte("registered immutable model snapshot")
 	rule := deploy.IACFileRule{Environment: "main", App: "main", User: "1000", Source: "local",
 		Reference: "/fixture/model.bin", LocalFile: "/fixture/registered-model.bin",
-		Destination: "/liveops/files/model.bin", Mode: "0640", SHA256: releaseHash(data)}
+		Destination: "/opt/hiops/files/model.bin", Mode: "0640", SHA256: releaseHash(data)}
 	wire, err := json.Marshal([]deploy.IACFileRule{rule})
 	if err != nil {
 		t.Fatal(err)

@@ -75,7 +75,7 @@ func (s service) downloadObjectLocally(tx *sql.Tx, r *http.Request, in object, o
 }
 
 func localObjectDestination(app, key string, in object) (string, error) {
-	dir := "/liveops/files"
+	dir := "/opt/hiops/files"
 	if v := str(in["randomTarget"]); v == "true" || v == "1" {
 		id, err := (artifactRules{family: "foundation"}).newID()
 		if err != nil {

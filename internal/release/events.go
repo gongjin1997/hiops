@@ -70,7 +70,7 @@ func (s *Service) ReleaseEvents(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	token, e := r.Cookie("liveops_session")
+	token, e := r.Cookie(httpx.SessionCookieName)
 	if e != nil {
 		httpx.Fail(w, 401, "请先登录")
 		return

@@ -149,7 +149,7 @@ func (a originalAgentAPI) saltFileCheckHashAction(w http.ResponseWriter, r *http
 	filePath := strings.TrimSpace(in.Args[0])
 	expectedHash := strings.TrimSpace(in.Args[1])
 	if !ValidSaltManagedPath(filePath) || !nodesalt.ValidHashDigest(expectedHash) {
-		originalAgentResult(w, 422, nil, "file.check_hash 仅允许校验 /liveops/files/ 下文件的合法摘要")
+		originalAgentResult(w, 422, nil, "file.check_hash 仅允许校验 /opt/hiops/files/ 下文件的合法摘要")
 		return
 	}
 	names, err := originalSaltTargets(in.Targets)
@@ -226,7 +226,7 @@ func (a originalAgentAPI) saltRemoteCopyAction(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if !ValidSaltManagedPath(srcPath) || !ValidSaltManagedPath(tgtPath) {
-		originalAgentResult(w, 422, nil, "file.remote_copy 源路径和目标路径均须位于 /liveops/files/ 下")
+		originalAgentResult(w, 422, nil, "file.remote_copy 源路径和目标路径均须位于 /opt/hiops/files/ 下")
 		return
 	}
 	targetNames, err := originalSaltTargets(in.Targets)

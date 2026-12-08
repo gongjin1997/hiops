@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-const backupSource = "/liveops/files/salt-jid/fixture.conf"
+const backupSource = "/opt/hiops/files/salt-jid/fixture.conf"
 const backupVersion = backupSource + ".20261205132030"
 
 func TestValidSaltFileBackup(t *testing.T) {
@@ -30,9 +30,9 @@ func TestValidSaltFileBackup(t *testing.T) {
 		{backupSource, backupSource + ".20261205244000", false},
 		{backupSource, backupSource + ".00000101000000", false},
 		{backupSource, backupSource + ".2026120513203", false},
-		{backupSource, "/liveops/files/other.conf.20261205132030", false},
+		{backupSource, "/opt/hiops/files/other.conf.20261205132030", false},
 		{"/tmp/fixture", "/tmp/fixture.20261205132030", false},
-		{"/liveops/files/../fixture", "/liveops/files/../fixture.20261205132030", false},
+		{"/opt/hiops/files/../fixture", "/opt/hiops/files/../fixture.20261205132030", false},
 	} {
 		if got := ValidSaltFileBackup(row.source, row.version); got != row.want {
 			t.Errorf("ValidSaltFileBackup(%q, %q) = %t, want %t", row.source, row.version, got, row.want)

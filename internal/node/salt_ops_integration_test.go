@@ -24,7 +24,7 @@ var saltOpsIntegrationRunner []byte
 const (
 	opsScriptSource = "salt://script/ops-proof/hello.sh"
 	opsScriptBody   = "#!/bin/sh\necho \"SALT_SCRIPT:$1:$HIOPS_PARAM\"\n"
-	opsCollectPath  = "/liveops/files/salt-ops/collected.bin"
+	opsCollectPath  = "/opt/hiops/files/salt-ops/collected.bin"
 	opsCollectBody  = "salt-push-payload\x00\x01\x02\n"
 )
 
@@ -159,10 +159,10 @@ func TestSaltOpsReal30086(t *testing.T) {
 	if err != nil || string(collected) != opsCollectBody || collectSum != cfg.CollectDigest {
 		t.Fatalf("collect file: len=%d sum=%s err=%v", len(collected), collectSum, err)
 	}
-	if _, _, err := backend.CollectRegisteredFile(ctx, target, "/liveops/files/salt-ops/linked.bin"); !errors.Is(err, ErrSaltFileInvalid) {
+	if _, _, err := backend.CollectRegisteredFile(ctx, target, "/opt/hiops/files/salt-ops/linked.bin"); !errors.Is(err, ErrSaltFileInvalid) {
 		t.Fatalf("symlink collect not rejected: %v", err)
 	}
-	if _, _, err := backend.CollectRegisteredFile(ctx, target, "/liveops/files/salt-ops/pipe.bin"); !errors.Is(err, ErrSaltFileInvalid) {
+	if _, _, err := backend.CollectRegisteredFile(ctx, target, "/opt/hiops/files/salt-ops/pipe.bin"); !errors.Is(err, ErrSaltFileInvalid) {
 		t.Fatalf("fifo collect not rejected: %v", err)
 	}
 

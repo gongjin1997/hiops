@@ -34,7 +34,7 @@ func TestStageSelectedPreviouslyReportedLocalCandidate(t *testing.T) {
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	candidate := filepath.Join(dir, "liveops-agent")
+	candidate := filepath.Join(dir, "hiops-agent")
 	if err := os.WriteFile(candidate, data, 0700); err != nil {
 		t.Fatal(err)
 	}

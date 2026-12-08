@@ -234,7 +234,7 @@ export function SaltMinions({ route, navigate }) {
 const minionFilesPath = "/liveops/system/api/saltMasterConfig/minionFiles";
 const fileJobStates = {pending:"等待回执",succeeded:"分发成功",failed:"分发失败",unknown:"结果待核对"};
 const backupStates = {copying:"备份中",succeeded:"已确认",failed:"备份失败",unknown:"待核对"};
-const emptyFileRule = {source:"salt://file/",destination:"/liveops/files/",sha256:""};
+const emptyFileRule = {source:"salt://file/",destination:"/opt/hiops/files/",sha256:""};
 
 function newBackupVersion(path) {
   const now = new Date();

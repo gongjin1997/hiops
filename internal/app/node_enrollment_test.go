@@ -20,7 +20,7 @@ const enrollmentTestPath = testNativeAPI + "/environments/main/node-enrollments"
 func enrollmentFixture(t *testing.T) (*Server, http.Handler, *http.Cookie, string) {
 	t.Helper()
 	const binary = "trusted agent release fixture"
-	file := filepath.Join(t.TempDir(), "liveops-agent")
+	file := filepath.Join(t.TempDir(), "hiops-agent")
 	if err := os.WriteFile(file, []byte(binary), 0700); err != nil {
 		t.Fatal(err)
 	}

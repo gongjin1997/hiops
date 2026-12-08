@@ -20,7 +20,7 @@ import (
 
 const (
 	fileTestSource = "salt://file/salt-jid/fixture.conf"
-	fileTestDest   = "/liveops/files/salt-jid/fixture.conf"
+	fileTestDest   = "/opt/hiops/files/salt-jid/fixture.conf"
 	fileTestJID    = "20261205114900123456"
 	fileTestMinion = "liveops-salt-proof-minion"
 	fileTestDigest = "e562cb9d2b4af33f57a716a2d666145e9f8a94f907d3959f3d6aa6e214857c10"
@@ -48,10 +48,10 @@ func TestRegisteredSaltFileRuleBounds(t *testing.T) {
 		{"salt://file/fixture.conf?saltenv=other", fileTestDest, fileTestDigest},
 		{"salt://file/%2e%2e/fixture.conf", fileTestDest, fileTestDigest},
 		{fileTestSource, "/etc/fixture.conf", fileTestDigest},
-		{fileTestSource, "/liveops/files/link/*", fileTestDigest},
-		{fileTestSource, "/liveops/files/./fixture.conf", fileTestDigest},
-		{fileTestSource, "/liveops/files/relative/", fileTestDigest},
-		{fileTestSource, "/liveops/files//fixture.conf", fileTestDigest},
+		{fileTestSource, "/opt/hiops/files/link/*", fileTestDigest},
+		{fileTestSource, "/opt/hiops/files/./fixture.conf", fileTestDigest},
+		{fileTestSource, "/opt/hiops/files/relative/", fileTestDigest},
+		{fileTestSource, "/opt/hiops/files//fixture.conf", fileTestDigest},
 		{fileTestSource, fileTestDest, strings.ToUpper(fileTestDigest)},
 	} {
 		if ValidSaltFileRule(example[0], example[1], example[2]) {

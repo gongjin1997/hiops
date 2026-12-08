@@ -26,7 +26,7 @@ func (a scheduleTestHTTP) request(method, path, user, key string, payload any, s
 		raw, _ = json.Marshal(payload)
 	}
 	r := httptest.NewRequest(method, "/liveops/api/v1/environments/main"+path, bytes.NewReader(raw))
-	r.AddCookie(&http.Cookie{Name: "liveops_session", Value: "schedule-fixture-" + user})
+	r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "schedule-fixture-" + user})
 	if key != "" {
 		r.Header.Set("Idempotency-Key", key)
 	}

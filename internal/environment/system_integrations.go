@@ -104,7 +104,7 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 			"sshPasswordExecDisabled":    true,
 			"basementChannelRetired":     true,
 			"saltCheckReadOnlyKeyList":   true,
-			"saltManagedRoot":            "/liveops/files/",
+			"saltManagedRoot":            "/opt/hiops/files/",
 			"saltRemoteCopyMaxBytes":     32 << 20,
 			"operationLogParamsRedacted": true,
 			"operationLogAESGCMEnabled":  strings.TrimSpace(s.Delivery.CredentialKey) != "" || workKeyLen == 16 || workKeyLen == 24 || workKeyLen == 32,

@@ -406,8 +406,8 @@ END $$;
 		t.Fatalf("expected sqlTool inserted row 'hello;world', got note=%q err=%v", note, err)
 	}
 	var execType string
-	if err := s.DB.QueryRow(`SELECT execute_type FROM liveops_sql_versions WHERE sql_version='v1.0.0'`).Scan(&execType); err != nil || execType != "normal" {
-		t.Fatalf("expected liveops_sql_versions execute_type=normal, got %q err=%v", execType, err)
+	if err := s.DB.QueryRow(`SELECT execute_type FROM hiops_sql_versions WHERE sql_version='v1.0.0'`).Scan(&execType); err != nil || execType != "normal" {
+		t.Fatalf("expected hiops_sql_versions execute_type=normal, got %q err=%v", execType, err)
 	}
 
 	// 2. Same sqlVersion + same SQL content => idempotent skip (success).
@@ -462,7 +462,7 @@ END $$;
 	if err := s.DB.QueryRow(`SELECT note FROM v535_sqltool_items WHERE id=2`).Scan(&note); err != nil || note != "force-updated" {
 		t.Fatalf("expected forceExecute row 'force-updated', got %q err=%v", note, err)
 	}
-	if err := s.DB.QueryRow(`SELECT execute_type FROM liveops_sql_versions WHERE sql_version='v1.0.0'`).Scan(&execType); err != nil || execType != "force" {
+	if err := s.DB.QueryRow(`SELECT execute_type FROM hiops_sql_versions WHERE sql_version='v1.0.0'`).Scan(&execType); err != nil || execType != "force" {
 		t.Fatalf("expected execute_type=force, got %q err=%v", execType, err)
 	}
 

@@ -77,7 +77,7 @@ func (s *SaltBackend) CollectRegisteredFile(ctx context.Context, target SaltTarg
 }
 
 // CollectRegisteredFileForRemoteCopy collects a bounded file up to MaxSaltRemoteCopyBytes
-// (32 MiB) under /liveops/files/ for cross-master file.remote_copy with SHA-256 verification.
+// (32 MiB) under /opt/hiops/files/ for cross-master file.remote_copy with SHA-256 verification.
 func (s *SaltBackend) CollectRegisteredFileForRemoteCopy(ctx context.Context, target SaltTarget, pathname string) ([]byte, string, error) {
 	return s.collectRegisteredFileWithLimit(ctx, target, pathname, MaxSaltRemoteCopyBytes, maxSaltRemoteCopyResponse)
 }

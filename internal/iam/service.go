@@ -16,6 +16,7 @@ var UsernamePattern = usernamePattern
 
 const (
 	SessionCookieName          = sessionCookieName
+	CSRFCookieName             = csrfCookieName
 	ActiveLocalAccount         = activeLocalAccount
 	AppAccessSchema            = appAccessSchema
 	LegacyPortalIdentitySchema = legacyPortalIdentitySchema

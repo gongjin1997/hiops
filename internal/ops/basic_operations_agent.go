@@ -329,7 +329,7 @@ func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "节点已提交其他回执")
 		return
 	}
-	location := path.Join("/liveops/files/jobs", c.job, c.id, path.Base(c.pathname))
+	location := path.Join("/opt/hiops/files/jobs", c.job, c.id, path.Base(c.pathname))
 	r.Body = http.MaxBytesReader(w, r.Body, (1<<30)-1)
 	if e = software.SaveStream(ctx, tx, a.app, c.owner, location, r.Body, r.ContentLength); e != nil {
 		fail(w, 422, "文件接收不完整")

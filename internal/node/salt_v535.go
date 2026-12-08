@@ -18,7 +18,7 @@ func ValidSaltHashArg(v string) bool {
 	return saltHashArgPattern.MatchString(strings.TrimSpace(v))
 }
 
-// ValidSaltManagedPath checks that a path is confined beneath /liveops/files/.
+// ValidSaltManagedPath checks that a path is confined beneath /opt/hiops/files/.
 func ValidSaltManagedPath(pathname string) bool {
 	return validSaltFilePath(pathname, saltFileRoot+"/")
 }
@@ -126,7 +126,7 @@ func (s *SaltBackend) checkMinionStatusWithToken(ctx context.Context, target Sal
 }
 
 // CheckRegisteredFileHash implements 1.9.13.535 SaltFileCheck (file.check_hash)
-// strictly confined under /liveops/files/.
+// strictly confined under /opt/hiops/files/.
 func (s *SaltBackend) CheckRegisteredFileHash(ctx context.Context, target SaltTarget, destination, expectedHash string) (bool, error) {
 	if !validSaltFileTarget(target) || !ValidSaltManagedPath(destination) || !ValidSaltHashArg(expectedHash) {
 		return false, ErrSaltFileInvalid
@@ -152,7 +152,7 @@ func (s *SaltBackend) CheckRegisteredFileHash(ctx context.Context, target SaltTa
 }
 
 // WriteRegisteredFileBytes writes bounded raw bytes (up to MaxSaltRemoteCopyBytes)
-// to a target Salt 3008.6 minion under /liveops/files/ via file.makedirs +
+// to a target Salt 3008.6 minion under /opt/hiops/files/ via file.makedirs +
 // hashutil.base64_decodefile and verifies the landed SHA-256 via file.stats
 // (follow_symlinks=False). This enables cross-master file.remote_copy without
 // shared /srv/salt storage.

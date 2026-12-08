@@ -15,7 +15,7 @@ func TestSaltFileBackupClaimScopeAndWorkerPostgres(t *testing.T) {
 	f := newLifecycleDBFixture(t)
 	app := f.server.legacyAppID()
 	const host, asset = "backup-host", "asset-backup"
-	const origin, source = "/liveops/files/worker.conf", "salt://file/worker.conf"
+	const origin, source = "/opt/hiops/files/worker.conf", "salt://file/worker.conf"
 	const version = origin + ".20260228102030"
 	f.exec(`INSERT INTO liveops_master_configs(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
  VALUES(972,'https://127.0.0.1:1','192.0.2.222','fixture',decode('0011','hex'),'{}','fixture','fixture')`)

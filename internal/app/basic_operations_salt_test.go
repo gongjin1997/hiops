@@ -33,7 +33,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	const route = "/liveops/foundation/api/basicom/sendfile/start"
-	const destination = "/liveops/files/foundation/runtime.json"
+	const destination = "/opt/hiops/files/foundation/runtime.json"
 	const prefix = "/liveops/foundation/api"
 	contents := []byte("{\"fixedConfig\":true}\n")
 	actualSHA := releaseHash(contents)
@@ -259,7 +259,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	}
 	in := base
 	in.Servers = []basicServer{salt.host}
-	in.Parameters.Destination = "/liveops/files/foundation/other.json"
+	in.Parameters.Destination = "/opt/hiops/files/foundation/other.json"
 	checkRejected("unapproved-path", noMatchingRule, in)
 	in.Parameters = base.Parameters
 	in.Parameters.Package = otherFile

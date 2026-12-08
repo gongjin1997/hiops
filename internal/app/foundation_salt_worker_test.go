@@ -12,7 +12,7 @@ func TestFoundationSaltRecoveryAndDestinationOrderPostgres(t *testing.T) {
 	f := newLifecycleDBFixture(t)
 	ctx, s := t.Context(), f.server
 	app := s.legacyAppID()
-	const source, destination = "salt://file/orders/site.conf", "/liveops/files/orders/site.conf"
+	const source, destination = "salt://file/orders/site.conf", "/opt/hiops/files/orders/site.conf"
 	const asset, host, address = "queue-site-asset", "queue-site-host", "192.0.2.242"
 	digest := strings.Repeat("b", 64)
 	f.exec(`INSERT INTO liveops_master_configs(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE

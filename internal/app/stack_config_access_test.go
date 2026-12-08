@@ -16,7 +16,7 @@ import (
 
 func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	const env, app, host, address = "main", "main", "stack-access-fixture", "192.0.2.95"
-	const dir, name = "/liveops/files/access-fixture", "settings.yml"
+	const dir, name = "/opt/hiops/files/access-fixture", "settings.yml"
 	const selector = deploypkg.StackPrefix + "/querAppConfig"
 	const deploy = deploypkg.StackStatusDeployPath
 	const iac = deploypkg.DeployPrefix + "/deployApp"
