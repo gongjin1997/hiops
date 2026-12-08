@@ -4,11 +4,11 @@ const { mkdir } = require("node:fs/promises");
 const { join } = require("node:path");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 
-const base = process.env.LIVEOPS_TEST_URL;
-const adminPassword = process.env.LIVEOPS_ADMIN_PASSWORD;
-const screenshots = process.env.LIVEOPS_TEST_SCREENSHOTS;
+const base = process.env.HIOPS_TEST_URL;
+const adminPassword = process.env.HIOPS_ADMIN_PASSWORD;
+const screenshots = process.env.HIOPS_TEST_SCREENSHOTS;
 const system = "/liveops/systemcfg/";
-const api = "/liveops/api/v1";
+const api = "/api/v1";
 const permissions = "#/systemcfg/authManager";
 
 async function login(context, username, password) {
@@ -95,7 +95,7 @@ async function manageBusinessPolicies(page, memberPage, account) {
 
 async function main() {
   if (!base || !adminPassword) {
-    throw new Error("Set LIVEOPS_TEST_URL and LIVEOPS_ADMIN_PASSWORD for an isolated acceptance instance");
+    throw new Error("Set HIOPS_TEST_URL and HIOPS_ADMIN_PASSWORD for an isolated acceptance instance");
   }
   const origin = new URL(base).origin;
   const browser = await chromium.launch({

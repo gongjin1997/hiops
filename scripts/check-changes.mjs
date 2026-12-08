@@ -1,14 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 // Uses the operator-provided test account and creates a separate environment for this run.
-const origin =
-  process.env.HIOPS_TEST_URL ||
-  process.env.LIVEOPS_TEST_URL ||
-  "http://127.0.0.1:17880";
+const origin = process.env.HIOPS_TEST_URL || "http://127.0.0.1:17880";
 const base = origin + "/api/v1";
 const agentBase = origin + "/agent/v1";
-const password =
-  process.env.HIOPS_ADMIN_PASSWORD || process.env.LIVEOPS_ADMIN_PASSWORD;
+const password = process.env.HIOPS_ADMIN_PASSWORD;
 if (!password)
   throw Error("Set HIOPS_ADMIN_PASSWORD for an isolated installation");
 const tag = randomUUID().slice(0, 8),

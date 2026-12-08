@@ -3,8 +3,8 @@ const { randomUUID } = require("node:crypto");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 
 async function main() {
-  const base = process.env.LIVEOPS_TEST_URL;
-  const api = "/liveops/api/v1";
+  const base = process.env.HIOPS_TEST_URL;
+  const api = "/api/v1";
   const suffix = randomUUID().slice(0, 8);
   const name = "交付联调-" + suffix;
   const filename = "monitor-" + suffix + ".json";
@@ -19,7 +19,7 @@ async function main() {
     page.on("pageerror", e => faults.push(e.message));
     page.on("response", r => { if(r.status() >= 400) faults.push(r.status()+" "+new URL(r.url()).pathname); });
     const post = (path, data) => ctx.request.post(base+path,{data});
-    assert.equal((await post(api+"/login",{username:"admin",password:process.env.LIVEOPS_ADMIN_PASSWORD})).status(),200);
+    assert.equal((await post(api+"/login",{username:"admin",password:process.env.HIOPS_ADMIN_PASSWORD})).status(),200);
     const added = await post(api+"/system/environments",{name, class:"development"});
     assert.equal(added.status(),201);
     const env = (await added.json()).id;

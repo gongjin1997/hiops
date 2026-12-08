@@ -9,28 +9,28 @@ const { setTimeout: delay } = require("node:timers/promises");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 
 async function main() {
-  const base = process.env.LIVEOPS_TEST_URL;
+  const base = process.env.HIOPS_TEST_URL;
   const origin = new URL(base).origin;
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined, args: ["--no-sandbox"] });
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "liveops-browser-node-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "hiops-browser-node-"));
   let agent;
   let stopped;
   try {
     const context = await browser.newContext({ locale: "zh-CN", viewport: { width: 1440, height: 900 } });
     await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
-    const login = await context.request.post(base + "/liveops/api/v1/login", { data: { username: "admin", password: process.env.LIVEOPS_ADMIN_PASSWORD } });
+    const login = await context.request.post(base + "/api/v1/login", { data: { username: "admin", password: process.env.HIOPS_ADMIN_PASSWORD } });
     assert.equal(login.status(), 200);
     const suffix = randomUUID().slice(0, 8);
     const target = "node-" + suffix;
     const jobName = "节点巡检-" + suffix;
     const address = "192.0.2.77";
-    const enroll = await context.request.post(base + "/liveops/api/v1/environments/main/nodes", {
+    const enroll = await context.request.post(base + "/api/v1/environments/main/nodes", {
       data: { name: target, address, environment: "staging" },
     });
     assert.equal(enroll.status(), 201);
     const node = await enroll.json();
     const packaged = path.join(__dirname, "../bin/hiops-agent");
-    const binary = process.env.HIOPS_TEST_AGENT_BIN || process.env.LIVEOPS_AGENT_BIN || (fs.existsSync(packaged) ? packaged : path.join(process.env.HIOPS_STATE_DIR || process.env.LIVEOPS_STATE_DIR, "bin/hiops-agent"));
+    const binary = process.env.HIOPS_TEST_AGENT_BIN || (fs.existsSync(packaged) ? packaged : path.join(process.env.HIOPS_STATE_DIR, "bin/hiops-agent"));
     const tokenFile = path.join(home, "agent.token");
     fs.writeFileSync(tokenFile, node.token, { mode: 0o600 });
     agent = spawn(binary, [], { stdio: "ignore", env: {

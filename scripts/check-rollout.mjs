@@ -4,10 +4,9 @@ import { randomUUID, createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-const base = process.env.HIOPS_TEST_URL || process.env.LIVEOPS_TEST_URL,
-  adminPassword =
-    process.env.HIOPS_ADMIN_PASSWORD || process.env.LIVEOPS_ADMIN_PASSWORD,
-  bin = process.env.HIOPS_TEST_AGENT_BIN || process.env.LIVEOPS_AGENT_BIN;
+const base = process.env.HIOPS_TEST_URL,
+  adminPassword = process.env.HIOPS_ADMIN_PASSWORD,
+  bin = process.env.HIOPS_TEST_AGENT_BIN;
 if (!base || !adminPassword || !bin)
   throw Error(
     "Set HIOPS_TEST_URL, HIOPS_ADMIN_PASSWORD and HIOPS_TEST_AGENT_BIN on an acceptance instance",

@@ -33,11 +33,11 @@ def archive(parts):
 
 test_dir = Path(sys.argv[1]).resolve()
 state = test_dir / 'source'
-assert test_dir.parent == Path(tempfile.gettempdir()).resolve() and test_dir.name.startswith('liveops-verify.')
-assert state == Path(os.environ['LIVEOPS_STATE_DIR']).resolve()
+assert test_dir.parent == Path(tempfile.gettempdir()).resolve() and test_dir.name.startswith('hiops-verify.')
+assert state == Path(os.environ['HIOPS_STATE_DIR']).resolve()
 sfs = test_dir / 'delivery-source'
-api = os.environ['LIVEOPS_TEST_URL']
-registry = os.environ['LIVEOPS_TEST_OCI_REGISTRY'].rstrip('/')
+api = os.environ['HIOPS_TEST_URL']
+registry = os.environ['HIOPS_TEST_OCI_REGISTRY'].rstrip('/')
 repo = 'fixture/packaged'
 host = urlsplit(registry).netloc
 client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
@@ -54,17 +54,17 @@ def request(path, data, method='POST'):
         return json.load(res)
 
 
-request('/liveops/api/v1/login', {'username': 'admin', 'password': os.environ['LIVEOPS_ADMIN_PASSWORD']})
-request('/liveops/api/v1/session/environment', {'environmentId': 'main'})
-registered = request('/liveops/api/v1/system/environments/main/registry', {'revision': 0, 'url': registry,
+request('/api/v1/login', {'username': 'admin', 'password': os.environ['HIOPS_ADMIN_PASSWORD']})
+request('/api/v1/session/environment', {'environmentId': 'main'})
+registered = request('/api/v1/system/environments/main/registry', {'revision': 0, 'url': registry,
     'namespace': 'fixture', 'mode': 'anonymous'}, 'PUT')
 assert registered['revision'] == 1 and not registered['hasCredentials']
 created = request('/liveops/model/api/deploy/project', {'name': '归档恢复-' + case, 'type': 'deploy', 'version': '1.0'})
 assert created['code'] == '200', created.get('message')
 project = created['data']
-db = 'liveops-db-' + hashlib.sha256(str(state).encode()).hexdigest()[:12]
+db = 'hiops-db-' + hashlib.sha256(str(state).encode()).hexdigest()[:12]
 def sql(statement):
-    return subprocess.check_output(['docker', 'exec', '-i', db, 'psql', '-XAtq', '-U', 'liveops', '-d', 'liveops',
+    return subprocess.check_output(['docker', 'exec', '-i', db, 'psql', '-XAtq', '-U', 'hiops', '-d', 'hiops',
         '-v', 'ON_ERROR_STOP=1', '-v', 'project='+project, '-v', 'item='+case, '-v', 'target='+host+'/'+repo+':'+case],
         input=statement, text=True).strip()
 

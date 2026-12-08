@@ -2,11 +2,11 @@
 set -euo pipefail
 umask 077
 root="$(cd "$(dirname "$0")/.." && pwd)"
-state="${HIOPS_STATE_DIR:-${LIVEOPS_STATE_DIR:-$root/.local}}"
+state="${HIOPS_STATE_DIR:-$root/.local}"
 mkdir -p "$state";state="$(cd "$state" && pwd)";cd "$root"
 stamp="$(printf '%s' "$state" | sha256sum | cut -c1-12)"
-db="liveops-db-$stamp";api="liveops-web-$stamp";agent="liveops-node-$stamp";image=postgres:16
-action="${1:-start}";envfile="$state/local.env"
+db="hiops-db-$stamp";api="hiops-web-$stamp";agent="hiops-node-$stamp";image=postgres:16
+action="${1:-start}";envfile="$state/hiops.env"
 exec 9>"$state/control.lock";flock -w 120 9
 case "$action" in start|database|stop|status|logs|lan) ;; *) echo '用法：scripts/local start|database|stop|status|logs 或 scripts/local lan <本机IPv4地址|off>' >&2; exit 2;; esac
 if [[ -f "$state/.restore-pending" && ( "$action" == start || "$action" == lan ) ]];then
@@ -15,35 +15,35 @@ fi
 if [[ "$action" == lan && $# != 2 ]];then echo '用法：scripts/local lan <本机IPv4地址|off>' >&2;exit 2;fi
 if [[ ! -s "$envfile" ]];then
  if [[ "$action" != start && "$action" != database && "$action" != lan ]];then echo '本地实例尚未创建';exit 0;fi
- { printf 'LIVEOPS_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 20)"
-   printf 'LIVEOPS_DB_PASSWORD=%s\n' "$(openssl rand -hex 24)"
-   printf 'LIVEOPS_PORT=%s\n' "${HIOPS_PORT:-${LIVEOPS_PORT:-17880}}"
-   printf 'LIVEOPS_DB_PORT=%s\n' "${HIOPS_DB_PORT:-${LIVEOPS_DB_PORT:-15452}}"
+ { printf 'HIOPS_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 20)"
+   printf 'HIOPS_DB_PASSWORD=%s\n' "$(openssl rand -hex 24)"
+   printf 'HIOPS_PORT=%s\n' "${HIOPS_PORT:-17880}"
+   printf 'HIOPS_DB_PORT=%s\n' "${HIOPS_DB_PORT:-15452}"
  } > "$envfile.new";mv "$envfile.new" "$envfile"
 fi
 if [[ "$action" == start || "$action" == lan || "$action" == database ]]; then
- if ! grep -q '^LIVEOPS_CREDENTIAL_KEY=' "$envfile"; then
+ if ! grep -q '^HIOPS_CREDENTIAL_KEY=' "$envfile"; then
   cp "$envfile" "$envfile.new"
-  printf 'LIVEOPS_CREDENTIAL_KEY=%s\n' "$(openssl rand -hex 32)" >> "$envfile.new"
+  printf 'HIOPS_CREDENTIAL_KEY=%s\n' "$(openssl rand -hex 32)" >> "$envfile.new"
   mv "$envfile.new" "$envfile"
  fi
 fi
 source "$envfile"
-[[ "$LIVEOPS_PORT" =~ ^[0-9]+$ && "$LIVEOPS_DB_PORT" =~ ^[0-9]+$ ]] || exit 2
-url="http://127.0.0.1:$LIVEOPS_PORT"
+[[ "$HIOPS_PORT" =~ ^[0-9]+$ && "$HIOPS_DB_PORT" =~ ^[0-9]+$ ]] || exit 2
+url="http://127.0.0.1:$HIOPS_PORT"
 lan_file="$state/lan-ip"
 lan_ip=""
 if [[ -s "$lan_file" ]];then read -r lan_ip < "$lan_file";fi
 show_urls(){
  echo "$url"
- if [[ -n "$lan_ip" ]];then echo "http://$lan_ip:$LIVEOPS_PORT";fi
+ if [[ -n "$lan_ip" ]];then echo "http://$lan_ip:$HIOPS_PORT";fi
 }
 lan_ready(){
- curl --noproxy '*' -fsS --max-time 2 "http://$lan_ip:$LIVEOPS_PORT/api/v1/bootstrap" 2>/dev/null | grep -Fq '"user":null'
+ curl --noproxy '*' -fsS --max-time 2 "http://$lan_ip:$HIOPS_PORT/api/v1/bootstrap" 2>/dev/null | grep -Fq '"user":null'
 }
 exists(){ docker inspect "$1" >/dev/null 2>&1; }
 running(){ [[ "$(docker inspect --format '{{.State.Running}}' "$1" 2>/dev/null || :)" == true ]]; }
-for name in "$db" "$api" "$agent";do if exists "$name" && [[ "$(docker inspect --format '{{index .Config.Labels "liveops.instance"}}' "$name")" != "$stamp" ]];then echo "容器名已被占用: $name" >&2;exit 1;fi;done
+for name in "$db" "$api" "$agent";do if exists "$name" && [[ "$(docker inspect --format '{{index .Config.Labels "hiops.instance"}}' "$name")" != "$stamp" ]];then echo "容器名已被占用: $name" >&2;exit 1;fi;done
 if [[ "$action" == status ]];then for p in "api:$api" "agent:$agent" "postgres:$db";do if running "${p#*:}";then echo "${p%%:*} running";else echo "${p%%:*} stopped";fi;done;show_urls;exit 0;fi
 if [[ "$action" == logs ]];then for name in "$api" "$agent";do if exists "$name";then docker logs --tail 45 "$name";fi;done;exit 0;fi
 if [[ "$action" == stop ]];then for name in "$agent" "$api" "$db";do if running "$name";then docker stop -t 8 "$name" >/dev/null;fi;done;exit 0;fi
@@ -55,8 +55,8 @@ if [[ "$action" == lan ]];then
   echo '请指定已分配给本机网络接口的 IPv4 地址。' >&2;exit 2
  fi
  if [[ "$requested_ip" != "$lan_ip" ]];then
-  if [[ -n "$requested_ip" ]] && [[ -n "$(ss -H -4ltn "src $requested_ip and sport = :$LIVEOPS_PORT")" ]];then
-   echo "端口已占用：$requested_ip:$LIVEOPS_PORT" >&2;exit 1
+  if [[ -n "$requested_ip" ]] && [[ -n "$(ss -H -4ltn "src $requested_ip and sport = :$HIOPS_PORT")" ]];then
+   echo "端口已占用：$requested_ip:$HIOPS_PORT" >&2;exit 1
   fi
   printf '%s\n' "$requested_ip" > "$lan_file.new"
   if running "$api";then docker stop -t 8 "$api" >/dev/null;fi
@@ -65,10 +65,10 @@ if [[ "$action" == lan ]];then
   docker stop -t 8 "$api" >/dev/null
  fi
 fi
-if ! exists "$db";then POSTGRES_PASSWORD="$LIVEOPS_DB_PASSWORD" docker run -d --name "$db" --restart unless-stopped --label "liveops.instance=$stamp" -p "127.0.0.1:$LIVEOPS_DB_PORT:5432" -e POSTGRES_DB=liveops -e POSTGRES_USER=liveops -e POSTGRES_PASSWORD -v "liveops-pg-$stamp:/var/lib/postgresql/data" "$image" >/dev/null;elif ! running "$db";then docker start "$db" >/dev/null;fi
+if ! exists "$db";then POSTGRES_PASSWORD="$HIOPS_DB_PASSWORD" docker run -d --name "$db" --restart unless-stopped --label "hiops.instance=$stamp" -p "127.0.0.1:$HIOPS_DB_PORT:5432" -e POSTGRES_DB=hiops -e POSTGRES_USER=hiops -e POSTGRES_PASSWORD -v "hiops-pg-$stamp:/var/lib/postgresql/data" "$image" >/dev/null;elif ! running "$db";then docker start "$db" >/dev/null;fi
 dbready=0
 for _ in {1..120};do
- if docker exec "$db" pg_isready -h 127.0.0.1 -U liveops -d liveops >/dev/null 2>&1 && docker exec "$db" psql -X -v ON_ERROR_STOP=1 -U liveops -d liveops -Atqc 'select 1' >/dev/null 2>&1;then dbready=1;break;fi
+ if docker exec "$db" pg_isready -h 127.0.0.1 -U hiops -d hiops >/dev/null 2>&1 && docker exec "$db" psql -X -v ON_ERROR_STOP=1 -U hiops -d hiops -Atqc 'select 1' >/dev/null 2>&1;then dbready=1;break;fi
  sleep .4
 done
 if [[ "$dbready" != 1 ]];then echo "PostgreSQL 尚未就绪，详见 docker logs $db" >&2;exit 1;fi
@@ -87,14 +87,14 @@ write_secret_file(){
  mv -f "$state/secrets/$name.new" "$state/secrets/$name"
 }
 
-write_secret_file db.url "postgres://liveops:$LIVEOPS_DB_PASSWORD@127.0.0.1:$LIVEOPS_DB_PORT/liveops?sslmode=disable"
-write_secret_file admin.password "$LIVEOPS_ADMIN_PASSWORD"
-write_secret_file credential.key "$LIVEOPS_CREDENTIAL_KEY"
+write_secret_file db.url "postgres://hiops:$HIOPS_DB_PASSWORD@127.0.0.1:$HIOPS_DB_PORT/hiops?sslmode=disable"
+write_secret_file admin.password "$HIOPS_ADMIN_PASSWORD"
+write_secret_file credential.key "$HIOPS_CREDENTIAL_KEY"
 
 export HIOPS_DATABASE_URL_FILE=/run/secrets/db.url
 export HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE=/run/secrets/admin.password
 export HIOPS_SECURITY_CREDENTIAL_KEY_FILE=/run/secrets/credential.key
-export HIOPS_SERVER_LISTEN="127.0.0.1:$LIVEOPS_PORT"
+export HIOPS_SERVER_LISTEN="127.0.0.1:$HIOPS_PORT"
 if [[ -n "$lan_ip" ]];then export HIOPS_SERVER_LAN_IP="$lan_ip";fi
 
 launch(){
@@ -107,7 +107,7 @@ launch(){
  fi
  mv "$state/bin/$bin.new" "$state/bin/$bin"
  if exists "$name";then docker rm "$name" >/dev/null;fi
- docker run -d --name "$name" --restart unless-stopped --label "liveops.instance=$stamp" --network host --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:nosuid,nodev,size=12m --tmpfs /var/lib/postgresql/data:nosuid,nodev,size=1m --mount "type=bind,src=$state/bin/$bin,dst=/$bin,readonly" --entrypoint "/$bin" "$@" "$image" >/dev/null
+ docker run -d --name "$name" --restart unless-stopped --label "hiops.instance=$stamp" --network host --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:nosuid,nodev,size=12m --tmpfs /var/lib/postgresql/data:nosuid,nodev,size=1m --mount "type=bind,src=$state/bin/$bin,dst=/$bin,readonly" --entrypoint "/$bin" "$@" "$image" >/dev/null
 }
 
 if [[ -z "${HIOPS_TRANSITION_UPSTREAMS:-}" ]];then
@@ -115,7 +115,7 @@ if [[ -z "${HIOPS_TRANSITION_UPSTREAMS:-}" ]];then
 fi
 export HIOPS_TRANSITION_UPSTREAMS
 
-software_store="${HIOPS_SOFTWARE_PACKAGE_ROOT:-${LIVEOPS_SOFTWARE_PACKAGE_ROOT:-$state/software-packages}}"
+software_store="${HIOPS_SOFTWARE_PACKAGE_ROOT:-$state/software-packages}"
 mkdir -p "$software_store"
 software_store="$(realpath "$software_store")"
 export HIOPS_SOFTWARE_PACKAGE_ROOT=/host-software
@@ -125,9 +125,6 @@ enrollment_binary="${HIOPS_SERVER_AGENT_BINARY:-}"
 if [[ -z "$enrollment_binary" ]];then
  if [[ -x "$root/bin/hiops-agent" ]];then
   install -m700 "$root/bin/hiops-agent" "$state/bin/hiops-agent.new"
-  mv -f "$state/bin/hiops-agent.new" "$state/bin/hiops-agent"
- elif [[ -x "$root/bin/liveops-agent" ]];then
-  install -m700 "$root/bin/liveops-agent" "$state/bin/hiops-agent.new"
   mv -f "$state/bin/hiops-agent.new" "$state/bin/hiops-agent"
  else
   CGO_ENABLED=0 go build -trimpath -o "$state/bin/hiops-agent.new" ./cmd/hiops-agent
@@ -139,13 +136,13 @@ enrollment_binary="$(realpath "$enrollment_binary")"
 export HIOPS_SERVER_AGENT_BINARY=/enrollment/hiops-agent
 
 delivery_mount=()
-kit_src="${HIOPS_DELIVERY_KIT_ROOT:-${LIVEOPS_DELIVERY_SFS_ROOT:-}}"
+kit_src="${HIOPS_DELIVERY_KIT_ROOT:-}"
 if [[ -n "$kit_src" && -d "$kit_src" ]];then
  delivery_root="$(realpath "$kit_src")"
  delivery_mount=(--mount "type=bind,src=$delivery_root,dst=/delivery-source,readonly")
  export HIOPS_DELIVERY_KIT_ROOT=/delivery-source
 fi
-tpl_target="${HIOPS_TRANSITION_DELIVERY_TEMPLATE_TARGET_DIR:-${LIVEOPS_DELIVERY_TEMPLATE_TARGET_DIR:-}}"
+tpl_target="${HIOPS_TRANSITION_DELIVERY_TEMPLATE_TARGET_DIR:-}"
 if [[ -n "$tpl_target" && -d "$tpl_target" ]];then
  template_target="$(realpath "$tpl_target")"
  delivery_mount+=(--mount "type=bind,src=$template_target,dst=/delivery-templates,readonly")
@@ -159,7 +156,6 @@ if [[ -d "$state/site-ca" ]];then
  site_mount+=(-e SSL_CERT_DIR)
 fi
 
-# Stage any host-side *_FILE secrets into $state/secrets so the read-only container can read them.
 stage_file_var(){
  local var="$1" dest_name="$2"
  if [[ -v "$var" && -n "${!var}" && "${!var}" != /run/secrets/* ]];then
@@ -251,6 +247,6 @@ if [[ -n "${HIOPS_AGENT_NODE_ID:-}" && -n "${HIOPS_AGENT_TOKEN_FILE:-}" ]];then
   --mount "type=bind,src=$state/node,dst=/node" \
   "${node_env[@]}"
 fi
-if [[ -n "$lan_ip" ]] && ! lan_ready;then echo "本机入口已启动。局域网入口未就绪，请检查网卡地址 $lan_ip 和端口 $LIVEOPS_PORT。" >&2;exit 1;fi
+if [[ -n "$lan_ip" ]] && ! lan_ready;then echo "本机入口已启动。局域网入口未就绪，请检查网卡地址 $lan_ip 和端口 $HIOPS_PORT。" >&2;exit 1;fi
 show_urls
-echo "管理员 admin 的密码保存在 $envfile 的 LIVEOPS_ADMIN_PASSWORD。"
+echo "管理员 admin 的密码保存在 $envfile 的 HIOPS_ADMIN_PASSWORD。"

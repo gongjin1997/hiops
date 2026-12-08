@@ -8,7 +8,7 @@ browser=0
 if [[ "${1:-}" == --browser ]];then browser=1;shift;fi
 if [[ $# != 0 ]];then echo '用法：scripts/verify [--browser]' >&2;exit 2;fi
 if [[ "$browser" == 1 ]];then node -e 'require(process.env.PLAYWRIGHT_MODULE || "playwright")';fi
-verify_dir="$(mktemp -d -t liveops-verify.XXXXXXXX)"
+verify_dir="$(mktemp -d -t hiops-verify.XXXXXXXX)"
 test_registry=""
 cleanup(){
  if [[ -n "$test_registry" ]];then docker rm -f "$test_registry" >/dev/null 2>&1 || true;fi
@@ -16,32 +16,32 @@ cleanup(){
   [[ -d "$state" ]] || continue
   stamp="$(printf '%s' "$state" | sha256sum | cut -c1-12)"
   for kind in node web db;do
-   n="liveops-$kind-$stamp"
-   if [[ "$(docker inspect --format '{{index .Config.Labels "liveops.instance"}}' "$n" 2>/dev/null || :)" == "$stamp" ]];then
+   n="hiops-$kind-$stamp"
+   if [[ "$(docker inspect --format '{{index .Config.Labels "hiops.instance"}}' "$n" 2>/dev/null || :)" == "$stamp" ]];then
     docker stop --time 6 "$n" >/dev/null 2>&1 || :
     docker rm "$n" >/dev/null 2>&1 || :
    fi
   done
-  docker volume rm "liveops-pg-$stamp" >/dev/null 2>&1 || :
+  docker volume rm "hiops-pg-$stamp" >/dev/null 2>&1 || :
  done
  python3 - "$verify_dir" <<'PY'
 from pathlib import Path
 import shutil,sys,tempfile
 p=Path(sys.argv[1]).resolve()
-if p.parent==Path(tempfile.gettempdir()).resolve() and p.name.startswith('liveops-verify.'):shutil.rmtree(p)
+if p.parent==Path(tempfile.gettempdir()).resolve() and p.name.startswith('hiops-verify.'):shutil.rmtree(p)
 PY
 }
 trap cleanup EXIT
-if [[ -z "${LIVEOPS_TEST_OCI_REGISTRY:-}" ]];then
- test_registry="liveops-verify-registry-$(basename "$verify_dir" | cut -d'.' -f2)"
+if [[ -z "${HIOPS_TEST_OCI_REGISTRY:-}" ]];then
+ test_registry="hiops-verify-registry-$(basename "$verify_dir" | cut -d'.' -f2)"
  docker run -d --rm --name "$test_registry" --publish 127.0.0.1::5000 --tmpfs /var/lib/registry registry:2.8.3 >/dev/null
  registry_address=$(docker port "$test_registry" 5000/tcp)
- export LIVEOPS_TEST_OCI_REGISTRY="http://$registry_address"
+ export HIOPS_TEST_OCI_REGISTRY="http://$registry_address"
  for _ in {1..30};do
-  if curl --noproxy '*' -fsS --max-time 1 "$LIVEOPS_TEST_OCI_REGISTRY/v2/" >/dev/null 2>&1;then break;fi
+  if curl --noproxy '*' -fsS --max-time 1 "$HIOPS_TEST_OCI_REGISTRY/v2/" >/dev/null 2>&1;then break;fi
   sleep .2
  done
- curl --noproxy '*' -fsS --max-time 2 "$LIVEOPS_TEST_OCI_REGISTRY/v2/" >/dev/null
+ curl --noproxy '*' -fsS --max-time 2 "$HIOPS_TEST_OCI_REGISTRY/v2/" >/dev/null
 fi
 read -r port dbport restored_port restored_dbport repeated_port repeated_dbport < <(python3 - <<'PY'
 import socket
@@ -51,12 +51,11 @@ print(*(s.getsockname()[1] for s in sockets))
 PY
 )
 export HIOPS_STATE_DIR="$verify_dir/source" HIOPS_PORT="$port" HIOPS_DB_PORT="$dbport"
-export LIVEOPS_STATE_DIR="$HIOPS_STATE_DIR" LIVEOPS_PORT="$port" LIVEOPS_DB_PORT="$dbport"
 npm run lint --prefix ui
 if [[ "$browser" == 1 ]]; then
  npm run build --prefix ui
- export HIOPS_DELIVERY_KIT_ROOT="$verify_dir/delivery-source" LIVEOPS_DELIVERY_SFS_ROOT="$verify_dir/delivery-source" LIVEOPS_UI_CATALOG_VERSION=2.4.6.8
- mkdir -p "$HIOPS_DELIVERY_KIT_ROOT/$LIVEOPS_UI_CATALOG_VERSION"
+ export HIOPS_DELIVERY_KIT_ROOT="$verify_dir/delivery-source" HIOPS_UI_CATALOG_VERSION=2.4.6.8
+ mkdir -p "$HIOPS_DELIVERY_KIT_ROOT/$HIOPS_UI_CATALOG_VERSION"
 fi
 "$root/scripts/local" database
 printf '%s\n' '{"verify-key-scope":"0000000000000000"}' > "$HIOPS_STATE_DIR/config-env-work-keys.json"
@@ -65,26 +64,24 @@ printf '%s\n' \
  'HIOPS_TRANSITION_INSTALLED_ENVIRONMENT=main' \
  'HIOPS_VERIFY_LOCAL_ONLY=local-file' \
  "HIOPS_TRANSITION_STACK_STATUS_REGISTRATIONS='[]'" \
- "HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE='$HIOPS_STATE_DIR/config-env-work-keys.json'" >> "$HIOPS_STATE_DIR/local.env"
+ "HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE='$HIOPS_STATE_DIR/config-env-work-keys.json'" >> "$HIOPS_STATE_DIR/hiops.env"
 "$root/scripts/local" start
 source_instance=$(printf '%s' "$HIOPS_STATE_DIR" | sha256sum | cut -c1-12)
-docker exec "liveops-web-$source_instance" sh -ec 'test "$HIOPS_TRANSITION_INSTALLED_ENVIRONMENT" = main && test -z "${HIOPS_VERIFY_LOCAL_ONLY:-}"'
-docker exec "liveops-web-$source_instance" sh -ec 'test "$HIOPS_TRANSITION_STACK_STATUS_REGISTRATIONS" = "[]" && test -z "${HIOPS_AGENT_STACK_STATUS_FILE:-}"'
-docker exec "liveops-web-$source_instance" sh -ec 'test "$HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE" = /run/secrets/config-env-work-keys.json && test -r "$HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE"'
-docker exec "liveops-web-$source_instance" sh -ec 'test "$HIOPS_DATABASE_URL_FILE" = /run/secrets/db.url && test "$HIOPS_SECURITY_CREDENTIAL_KEY_FILE" = /run/secrets/credential.key && test "$HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE" = /run/secrets/admin.password'
+docker exec "hiops-web-$source_instance" sh -ec 'test "$HIOPS_TRANSITION_INSTALLED_ENVIRONMENT" = main && test -z "${HIOPS_VERIFY_LOCAL_ONLY:-}"'
+docker exec "hiops-web-$source_instance" sh -ec 'test "$HIOPS_TRANSITION_STACK_STATUS_REGISTRATIONS" = "[]" && test -z "${HIOPS_AGENT_STACK_STATUS_FILE:-}"'
+docker exec "hiops-web-$source_instance" sh -ec 'test "$HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE" = /run/secrets/config-env-work-keys.json && test -r "$HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE"'
+docker exec "hiops-web-$source_instance" sh -ec 'test "$HIOPS_DATABASE_URL_FILE" = /run/secrets/db.url && test "$HIOPS_SECURITY_CREDENTIAL_KEY_FILE" = /run/secrets/credential.key && test "$HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE" = /run/secrets/admin.password'
 echo 'PASS local launcher passed only allowed HIOPS_ settings and mounted *_FILE secrets read-only'
-LIVEOPS_ADMIN_PASSWORD="$(awk -F= '$1=="LIVEOPS_ADMIN_PASSWORD"{print substr($0,index($0,"=")+1)}' "$HIOPS_STATE_DIR/local.env" | tail -n 1)"
-LIVEOPS_DB_PASSWORD="$(awk -F= '$1=="LIVEOPS_DB_PASSWORD"{print substr($0,index($0,"=")+1)}' "$HIOPS_STATE_DIR/local.env" | tail -n 1)"
-export HIOPS_ADMIN_PASSWORD="$LIVEOPS_ADMIN_PASSWORD" LIVEOPS_ADMIN_PASSWORD
-export HIOPS_TEST_URL="http://127.0.0.1:$port" LIVEOPS_TEST_URL="http://127.0.0.1:$port"
-export HIOPS_TEST_AGENT_BIN="$HIOPS_STATE_DIR/bin/hiops-agent" LIVEOPS_AGENT_BIN="$HIOPS_STATE_DIR/bin/hiops-agent"
-export HIOPS_TEST_DATABASE_URL="postgres://liveops:$LIVEOPS_DB_PASSWORD@127.0.0.1:$dbport/liveops?sslmode=disable"
+HIOPS_ADMIN_PASSWORD="$(awk -F= '$1=="HIOPS_ADMIN_PASSWORD"{print substr($0,index($0,"=")+1)}' "$HIOPS_STATE_DIR/hiops.env" | tail -n 1)"
+HIOPS_DB_PASSWORD="$(awk -F= '$1=="HIOPS_DB_PASSWORD"{print substr($0,index($0,"=")+1)}' "$HIOPS_STATE_DIR/hiops.env" | tail -n 1)"
+export HIOPS_ADMIN_PASSWORD
+export HIOPS_TEST_URL="http://127.0.0.1:$port"
+export HIOPS_TEST_AGENT_BIN="$HIOPS_STATE_DIR/bin/hiops-agent"
+export HIOPS_TEST_DATABASE_URL="postgres://hiops:$HIOPS_DB_PASSWORD@127.0.0.1:$dbport/hiops?sslmode=disable"
 export HIOPS_TEST_CATALOG_DSN="$HIOPS_TEST_DATABASE_URL" HIOPS_TEST_RELEASE_DSN="$HIOPS_TEST_DATABASE_URL"
-export HIOPS_TEST_OCI_REGISTRY="$LIVEOPS_TEST_OCI_REGISTRY"
-export LIVEOPS_TEST_DATABASE_URL="$HIOPS_TEST_DATABASE_URL" LIVEOPS_CATALOG_TEST_DSN="$HIOPS_TEST_DATABASE_URL" LIVEOPS_RELEASE_TEST_DSN="$HIOPS_TEST_DATABASE_URL"
 # The platform package runs its PostgreSQL and real-process cases twice under race instrumentation.
 # Launcher-only HIOPS_* variables must not leak into go test processes where conf.Load rejects unknown HIOPS_* keys.
-env -u HIOPS_STATE_DIR -u HIOPS_PORT -u HIOPS_DB_PORT -u HIOPS_ADMIN_PASSWORD -u HIOPS_DELIVERY_KIT_ROOT -u HIOPS_TEST_URL -u HIOPS_TEST_SCREENSHOTS \
+env -u HIOPS_STATE_DIR -u HIOPS_PORT -u HIOPS_DB_PORT -u HIOPS_ADMIN_PASSWORD -u HIOPS_DELIVERY_KIT_ROOT -u HIOPS_UI_CATALOG_VERSION -u HIOPS_TEST_URL -u HIOPS_TEST_SCREENSHOTS \
  go test -race -count=2 -timeout=45m -json ./... > "$verify_dir/go.jsonl" || { python3 - "$verify_dir/go.jsonl" <<'PY'
 import json,sys
 records=[json.loads(line) for line in open(sys.argv[1])]
@@ -119,7 +116,7 @@ if [[ "$browser" == 1 ]];then
  node scripts/check-service-catalog.cjs
  node scripts/check-app-models.cjs
  node scripts/check-basic-operations.cjs
- node scripts/check-liveops-menu.cjs
+ node scripts/check-console-menu.cjs
  node scripts/check-business-environment.cjs
 fi
 python3 - <<'PY'
@@ -127,7 +124,7 @@ import http.cookiejar, json, os, urllib.parse, urllib.request
 client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 def request(path, body=None):
     data=json.dumps(body).encode() if body is not None else None
-    req=urllib.request.Request(os.environ["LIVEOPS_TEST_URL"]+path,data=data,headers={"Content-Type":"application/json"})
+    req=urllib.request.Request(os.environ["HIOPS_TEST_URL"]+path,data=data,headers={"Content-Type":"application/json"})
     with client.open(req,timeout=8) as result:
         return json.load(result)
 def create_delivery():
@@ -143,7 +140,7 @@ def found(project_id):
     return response["data"]["total"]==1
 api="/api/v1"
 delivery="/liveops/model/api/deploy/project"
-request(api+"/login", {"username":"admin","password":os.environ["LIVEOPS_ADMIN_PASSWORD"]})
+request(api+"/login", {"username":"admin","password":os.environ["HIOPS_ADMIN_PASSWORD"]})
 original=next(environment for environment in request(api+"/environments") if environment["selected"])
 first=create_delivery()
 isolated=request(api+"/system/environments", {"name":"备份验收环境","class":"development","settings":{"fixture":True}})
@@ -168,8 +165,8 @@ f.write_bytes(body)
 f.chmod(0o400)
 PY
 # Snapshot queued and already-claimed service operations on distinct fixture nodes.
-source_db="liveops-db-$(printf '%s' "$LIVEOPS_STATE_DIR" | sha256sum | cut -c1-12)"
-docker exec -i "$source_db" psql -Xq -v ON_ERROR_STOP=1 -U liveops -d liveops <<'SQL'
+source_db="hiops-db-$(printf '%s' "$HIOPS_STATE_DIR" | sha256sum | cut -c1-12)"
+docker exec -i "$source_db" psql -Xq -v ON_ERROR_STOP=1 -U hiops -d hiops <<'SQL'
 WITH targets AS (
  SELECT DISTINCT ON (n.id) n.*,i.release_id,i.task_id,i.application,r.config_sha256,r.artifact_sha256
  FROM relay_release_installations i JOIN nodes n ON n.id=i.node_id JOIN relay_releases r ON r.id=i.release_id
@@ -186,23 +183,23 @@ SQL
 "$root/scripts/verify-foundation-salt-restore" seed "$verify_dir/source"
 "$root/scripts/backup" "$verify_dir/backup"
 restore_instance(){
- HIOPS_PORT="$restored_port" HIOPS_DB_PORT="$restored_dbport" "$root/scripts/restore" "$verify_dir/backup" "$HIOPS_STATE_DIR/local.env" "$verify_dir/restored"
+ HIOPS_PORT="$restored_port" HIOPS_DB_PORT="$restored_dbport" "$root/scripts/restore" "$verify_dir/backup" "$HIOPS_STATE_DIR/hiops.env" "$verify_dir/restored"
 }
-restore_db="liveops-db-$(printf '%s' "$verify_dir/restored" | sha256sum | cut -c1-12)"
+restore_db="hiops-db-$(printf '%s' "$verify_dir/restored" | sha256sum | cut -c1-12)"
 restore_instance > "$verify_dir/interrupted-restore.log" 2>&1 & first_restore=$!
 terminated=""
 for _ in {1..240};do
  if ! kill -0 "$first_restore" 2>/dev/null;then break;fi
- objects=$(docker exec "$restore_db" psql -XAtq -U liveops -d liveops_restore_candidate -c "SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace" 2>/dev/null || true)
+ objects=$(docker exec "$restore_db" psql -XAtq -U hiops -d hiops_restore_candidate -c "SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace" 2>/dev/null || true)
  if [[ "${objects:-0}" -gt 5 ]];then
-  terminated=$(docker exec "$restore_db" psql -XAtq -U liveops -d postgres -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='liveops_restore_candidate' AND application_name='pg_restore'" 2>/dev/null || true)
+  terminated=$(docker exec "$restore_db" psql -XAtq -U hiops -d postgres -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='hiops_restore_candidate' AND application_name='pg_restore'" 2>/dev/null || true)
   if [[ "$terminated" == t ]];then break;fi
  fi
  sleep .25
 done
 if wait "$first_restore" || [[ "$terminated" != t ]];then echo '未复现独立实例恢复中断' >&2;exit 1;fi
 [[ -f "$verify_dir/restored/.restore-pending" ]]
-[[ "$(docker exec "$restore_db" psql -XAtq -U liveops -d liveops -c "SELECT to_regclass('public.users') IS NULL")" == t ]]
+[[ "$(docker exec "$restore_db" psql -XAtq -U hiops -d hiops -c "SELECT to_regclass('public.users') IS NULL")" == t ]]
 if HIOPS_STATE_DIR="$verify_dir/restored" "$root/scripts/local" start >/dev/null 2>&1;then echo '未完成的恢复实例被意外启动' >&2;exit 1;fi
 # Make only the service startup step fail after SQL promotion. The retry must
 # keep the promoted database and all writes subsequent to the promotion.
@@ -210,18 +207,18 @@ if HIOPS_STATE_DIR="$verify_dir/restored" "$root/scripts/local" start >/dev/null
 touch "$verify_dir/restored/bin"
 if restore_instance > "$verify_dir/startup-retry.log" 2>&1;then echo '未复现恢复后的服务启动失败' >&2;exit 1;fi
 [[ -f "$verify_dir/restored/.restore-ready" && ! -e "$verify_dir/restored/.restore-pending" ]]
-original_oid=$(docker exec "$restore_db" psql -XAtq -U liveops -d postgres -c "SELECT oid FROM pg_database WHERE datname='liveops'")
-docker exec "$restore_db" psql -Xq -v ON_ERROR_STOP=1 -U liveops -d liveops -c 'CREATE TABLE restore_verification_marker(id integer); INSERT INTO restore_verification_marker VALUES(1)'
+original_oid=$(docker exec "$restore_db" psql -XAtq -U hiops -d postgres -c "SELECT oid FROM pg_database WHERE datname='hiops'")
+docker exec "$restore_db" psql -Xq -v ON_ERROR_STOP=1 -U hiops -d hiops -c 'CREATE TABLE restore_verification_marker(id integer); INSERT INTO restore_verification_marker VALUES(1)'
 rm -- "$verify_dir/restored/bin"
 restore_instance
-[[ "$(docker exec "$restore_db" psql -XAtq -U liveops -d postgres -c "SELECT oid FROM pg_database WHERE datname='liveops'")" == "$original_oid" ]]
-[[ "$(docker exec "$restore_db" psql -XAtq -U liveops -d liveops -c 'SELECT id FROM restore_verification_marker')" == 1 ]]
-docker exec "$restore_db" psql -Xq -U liveops -d liveops -c 'DROP TABLE restore_verification_marker'
+[[ "$(docker exec "$restore_db" psql -XAtq -U hiops -d postgres -c "SELECT oid FROM pg_database WHERE datname='hiops'")" == "$original_oid" ]]
+[[ "$(docker exec "$restore_db" psql -XAtq -U hiops -d hiops -c 'SELECT id FROM restore_verification_marker')" == 1 ]]
+docker exec "$restore_db" psql -Xq -U hiops -d hiops -c 'DROP TABLE restore_verification_marker'
 echo 'PASS interrupted restore kept the service database empty; same backup retried and promoted atomically'
 "$root/scripts/verify-foundation-salt-restore" check "$verify_dir/source" "$verify_dir/restored" --origin "http://127.0.0.1:$restored_port"
 HIOPS_STATE_DIR="$verify_dir/restored" "$root/scripts/backup" "$verify_dir/repeated-backup"
 HIOPS_PORT="$repeated_port" HIOPS_DB_PORT="$repeated_dbport" "$root/scripts/restore" \
- "$verify_dir/repeated-backup" "$verify_dir/restored/local.env" "$verify_dir/restored-twice"
+ "$verify_dir/repeated-backup" "$verify_dir/restored/hiops.env" "$verify_dir/restored-twice"
 "$root/scripts/verify-foundation-salt-restore" check "$verify_dir/restored" "$verify_dir/restored-twice" \
  --mode repeated --origin "http://127.0.0.1:$repeated_port"
 echo 'PASS post-promotion startup retry preserved the database identity and subsequent writes'
@@ -241,8 +238,8 @@ python3 - "$verify_dir" "$browser" <<'PY'
 import hashlib,pathlib,re,subprocess,sys
 base=pathlib.Path(sys.argv[1]);src=base/'source';dst=base/'restored'
 def read(d,sql):
- n='liveops-db-'+hashlib.sha256(str(d).encode()).hexdigest()[:12]
- return subprocess.check_output(['docker','exec',n,'psql','-X','-U','liveops','-d','liveops','-Atqc',sql],text=True).strip()
+ n='hiops-db-'+hashlib.sha256(str(d).encode()).hexdigest()[:12]
+ return subprocess.check_output(['docker','exec',n,'psql','-X','-U','hiops','-d','hiops','-Atqc',sql],text=True).strip()
 for table in ['projects','project_environments','memberships','liveops_environment_storage','liveops_environment_registry','artifacts','config_versions','parameter_history','inventory_assets','inventory_requests','change_plans','change_batches','flow_runs','flow_steps','flow_events','relay_releases','relay_release_tasks','audit_events','relay_schema_versions']:
  q='select count(*) from '+table
  assert read(src,q)==read(dst,q), table

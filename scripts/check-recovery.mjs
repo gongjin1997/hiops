@@ -11,12 +11,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-const base = process.env.HIOPS_TEST_URL || process.env.LIVEOPS_TEST_URL,
-  dbState = process.env.HIOPS_STATE_DIR || process.env.LIVEOPS_STATE_DIR,
-  pw = process.env.HIOPS_ADMIN_PASSWORD || process.env.LIVEOPS_ADMIN_PASSWORD,
+const base = process.env.HIOPS_TEST_URL,
+  dbState = process.env.HIOPS_STATE_DIR,
+  pw = process.env.HIOPS_ADMIN_PASSWORD,
   agentBin =
     process.env.HIOPS_TEST_AGENT_BIN ||
-    process.env.LIVEOPS_AGENT_BIN ||
     (dbState ? join(dbState, "bin", "hiops-agent") : "");
 if (!base || !dbState || !pw || !agentBin)
   throw Error(
@@ -32,14 +31,14 @@ const state = resolve(dbState),
 mkdirSync(nodeRoot, { recursive: true });
 
 function restartWeb() {
-  const name = "liveops-web-" + stamp;
+  const name = "hiops-web-" + stamp;
   assert.equal(
     execFileSync(
       "docker",
       [
         "inspect",
         "--format",
-        '{{index .Config.Labels "liveops.instance"}}',
+        '{{index .Config.Labels "hiops.instance"}}',
         name,
       ],
       { encoding: "utf8" },

@@ -2,12 +2,12 @@ const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 
-const base = process.env.LIVEOPS_TEST_URL;
-const password = process.env.LIVEOPS_ADMIN_PASSWORD;
+const base = process.env.HIOPS_TEST_URL;
+const password = process.env.HIOPS_ADMIN_PASSWORD;
 const prefix = "/liveops/opsAppDeploy/api/appModel/";
 
 async function main() {
-  if (!base || !password) throw new Error("Set the URL and admin password for an isolated LiveOps instance");
+  if (!base || !password) throw new Error("Set HIOPS_TEST_URL and HIOPS_ADMIN_PASSWORD for an isolated instance");
   const browser = await chromium.launch({
     executablePath: process.env.CHROME_BIN || undefined,
     args: ["--no-sandbox", "--disable-dev-shm-usage"],
@@ -18,7 +18,7 @@ async function main() {
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN" });
     await context.route("**/*", route => new URL(route.request().url()).origin === new URL(base).origin ? route.continue() : route.abort());
-    const auth = await context.request.post(base + "/liveops/api/v1/login", { data: { username: "admin", password } });
+    const auth = await context.request.post(base + "/api/v1/login", { data: { username: "admin", password } });
     assert.equal(auth.status(), 200);
     const page = await context.newPage();
     const errors = [];

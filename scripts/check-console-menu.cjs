@@ -1,12 +1,12 @@
 const assert = require("node:assert/strict");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const base = process.env.LIVEOPS_TEST_URL || "http://127.0.0.1:17880";
+const base = process.env.HIOPS_TEST_URL || "http://127.0.0.1:17880";
 
 async function main() {
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN || undefined, args:["--no-sandbox","--disable-dev-shm-usage"]});
   try {
     const authCtx = await browser.newContext({ locale: "zh-CN" });
-    const session = await authCtx.request.post(base+"/liveops/api/v1/login",{data:{username:"admin",password:process.env.LIVEOPS_ADMIN_PASSWORD}});
+    const session = await authCtx.request.post(base+"/api/v1/login",{data:{username:"admin",password:process.env.HIOPS_ADMIN_PASSWORD}});
     assert.equal(session.status(),200);
     const storageState = await authCtx.storageState();
     await authCtx.close();

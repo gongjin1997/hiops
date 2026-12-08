@@ -3,13 +3,11 @@ const fs = require("node:fs"),
   path = require("node:path"),
   assert = require("node:assert/strict"),
   { spawn } = require("node:child_process");
-const base = process.env.HIOPS_TEST_URL || process.env.LIVEOPS_TEST_URL,
-  password =
-    process.env.HIOPS_ADMIN_PASSWORD || process.env.LIVEOPS_ADMIN_PASSWORD,
-  stateDir = process.env.HIOPS_STATE_DIR || process.env.LIVEOPS_STATE_DIR || ".local",
+const base = process.env.HIOPS_TEST_URL,
+  password = process.env.HIOPS_ADMIN_PASSWORD,
+  stateDir = process.env.HIOPS_STATE_DIR || ".local",
   agentBin =
     process.env.HIOPS_TEST_AGENT_BIN ||
-    process.env.LIVEOPS_AGENT_BIN ||
     path.join(stateDir, "bin", "hiops-agent"),
   stamp = Date.now().toString(),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms));

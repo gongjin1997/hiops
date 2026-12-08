@@ -72,11 +72,11 @@ def fixture_lease(target):
 
 def sql(state, command):
     stamp = digest(str(state.resolve()))[:12]
-    container = "liveops-db-" + stamp
+    container = "hiops-db-" + stamp
     label = subprocess.check_output(
-        ["docker", "inspect", "-f", '{{index .Config.Labels "liveops.instance"}}', container], text=True).strip()
+        ["docker", "inspect", "-f", '{{index .Config.Labels "hiops.instance"}}', container], text=True).strip()
     require(label == stamp, "database does not belong to this private fixture")
-    return subprocess.run(["docker", "exec", "-i", container, "psql", "-XAtq", "-v", "ON_ERROR_STOP=1", "-U", "liveops", "-d", "liveops"],
+    return subprocess.run(["docker", "exec", "-i", container, "psql", "-XAtq", "-v", "ON_ERROR_STOP=1", "-U", "hiops", "-d", "hiops"],
                           input=command, check=True, text=True, stdout=subprocess.PIPE).stdout.strip()
 
 
@@ -295,19 +295,19 @@ def client_at(origin, state):
         with response:
             require(response.status==expected, f"{method} {path} returned HTTP {response.status}, expected {expected}")
             return response.read(1<<20)
-    keys = dict(line.split("=",1) for line in (state/"local.env").read_text().splitlines() if "=" in line)
-    request("/liveops/api/v1/login","POST",{"username":"admin","password":keys["LIVEOPS_ADMIN_PASSWORD"]})
+    keys = dict(line.split("=",1) for line in (state/"hiops.env").read_text().splitlines() if "=" in line)
+    request("/api/v1/login","POST",{"username":"admin","password":keys["HIOPS_ADMIN_PASSWORD"]})
     try:
         yield request
     finally:
-        request("/liveops/api/v1/logout","POST")
+        request("/api/v1/logout","POST")
 
 
 def check_http(state, origin, app, restarted):
     with client_at(origin,state) as request:
         target = PREFIX+"parallel-2"
         proof = {"X-Node-ID":app+"-"+target,"Authorization":"Bearer "+fixture_token(target),"X-Lease-Token":fixture_lease(target)}
-        agent = "/liveops/api/v1/agent/operations/"
+        agent = "/agent/v1/operations/"
         actual = request(agent+target+"/file",headers=proof,expected=200 if restarted else 403)
         if restarted:
             require(actual==BODY, f"{app}: ordinary same-database restart lost the active Agent lease")

@@ -102,7 +102,7 @@ func run() error {
 }
 
 func (s *supervisor) start(ctx context.Context) error {
-	path := filepath.Join(s.state, "liveops")
+	path := filepath.Join(s.state, "hiops")
 	stat, err := os.Lstat(path)
 	if err != nil || !stat.Mode().IsRegular() || stat.Mode().Perm()&0100 == 0 {
 		return errors.New("状态目录缺少可执行的 Go 入口文件")
@@ -207,8 +207,8 @@ func (s *supervisor) install(ctx context.Context, expected upgrade.Release) erro
 		return err
 	}
 
-	current := filepath.Join(s.state, "liveops")
-	backup := filepath.Join(s.state, "liveops.previous")
+	current := filepath.Join(s.state, "hiops")
+	backup := filepath.Join(s.state, "hiops.previous")
 	nextBackup := filepath.Join(s.state, ".previous-next")
 	if err = os.Remove(nextBackup); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

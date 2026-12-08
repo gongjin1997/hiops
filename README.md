@@ -45,7 +45,7 @@ HIOPS_DB_PORT=16452 \
 ./scripts/local start
 ```
 
-- 首次启动会自动生成仅当前用户可读的凭据文件（`local.env`），并以只读 `/run/secrets/*` 方式挂载给容器，传递 `HIOPS_*` 配置变量。
+- 首次启动会自动生成仅当前用户可读的凭据文件（`hiops.env`），并以只读 `/run/secrets/*` 方式挂载给容器，传递 `HIOPS_*` 配置变量。
 - 常用操作：`./scripts/local status`、`./scripts/local logs`、`./scripts/local stop`、`./scripts/local lan <本机IPv4地址|off>`。
 - 节点接入：在系统管理页面签发主机接入凭证后，在目标主机设置 `HIOPS_AGENT_SERVER`、`HIOPS_AGENT_NODE_ID`、`HIOPS_AGENT_TOKEN_FILE`（`0600` 权限文件）、`HIOPS_AGENT_ROOT` 并运行 `bin/hiops-agent`。
 
@@ -71,7 +71,7 @@ npm run lint --prefix ui
 npm run build --prefix ui
 ```
 
-- 发行包构建：`./scripts/package /输出目录/hiops-linux-amd64.tar.gz`，内含 `MANIFEST.sha256` 逐文件校验清单。
+- 发行包构建：`./scripts/package /输出目录 0.9.0`（生成 `hiops-0.9.0-linux-amd64.tar.gz` 及 `MANIFEST.sha256` 逐文件校验清单）。
 
 ## 备份与恢复
 
@@ -81,7 +81,7 @@ HIOPS_STATE_DIR=/path/to/state ./scripts/backup /保护目录/备份名
 
 # 恢复到新的独立实例目录与端口
 HIOPS_PORT=18882 HIOPS_DB_PORT=16454 \
-./scripts/restore /保护目录/备份名 /保护目录/local.env /新目录/hiops-state
+./scripts/restore /保护目录/备份名 /保护目录/hiops.env /新目录/hiops-state
 ```
 
 恢复过程会先校验 `SHA256SUMS` 摘要、数据库转储与节点目录归档，在独立候选数据库中还原并清理旧会话、未领取一次性凭据与在途作业后原子切换数据库名称，支持中断重试并保留已切换后的写入。

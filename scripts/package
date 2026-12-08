@@ -1,31 +1,43 @@
 #!/usr/bin/env bash
-# Build an offline console + Go binaries. The source tree is allowlisted.
+# Build an offline Hand Infra OPS console + Go binaries archive.
+# 用法：
+#   scripts/package <输出目录> [版本号]               生成 <输出目录>/hiops-<版本号>-linux-amd64.tar.gz
+#   scripts/package <输出文件.tar.gz>                 生成指定路径的归档文件
 set -euo pipefail
 umask 077
-if [[ $# != 1 ]];then echo '用法：scripts/package /输出目录/liveops-linux-amd64.tar.gz' >&2;exit 2;fi
+if [[ $# -lt 1 || $# -gt 2 ]];then
+ echo '用法：scripts/package <输出目录> [版本号] 或 scripts/package /输出目录/hiops-<版本>-linux-amd64.tar.gz' >&2
+ exit 2
+fi
 root="$(cd "$(dirname "$0")/.." && pwd)"
-target="$(realpath -m "$1")"
+version="${2:-${HIOPS_VERSION:-0.9.0}}"
+if [[ "$1" == *.tar.gz ]];then
+ target="$(realpath -m "$1")"
+else
+ outdir="$(realpath -m "$1")"
+ target="$outdir/hiops-${version}-linux-amd64.tar.gz"
+fi
 mkdir -p "$(dirname "$target")"
-work="$(mktemp -d)";export LIVEOPS_PACKAGE_TEMP="$work"
+work="$(mktemp -d)";export HIOPS_PACKAGE_TEMP="$work"
 cleanup(){ python3 - <<'PY'
 import os, shutil
-shutil.rmtree(os.environ['LIVEOPS_PACKAGE_TEMP'],ignore_errors=True)
+shutil.rmtree(os.environ['HIOPS_PACKAGE_TEMP'],ignore_errors=True)
 PY
 }
 trap cleanup EXIT
 cd "$root"
 npm run lint --prefix ui
 npm run build --prefix ui
-mkdir -p "$work/liveops/bin" "$work/liveops/ui"
-cp -a cmd internal docs licenses scripts README.md go.mod go.sum .gitignore "$work/liveops/"
-cp -a ui/src ui/public ui/index.html ui/package.json ui/package-lock.json ui/eslint.config.js "$work/liveops/ui/"
-go mod vendor -o "$work/liveops/vendor"
-for program in liveops liveops-agent liveops-upgrader;do
- (cd "$work/liveops" && GOPROXY=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=vendor -buildvcs=false -trimpath -ldflags '-s -w' -o "bin/$program" "./cmd/${program/liveops/hiops}")
+mkdir -p "$work/hiops/bin" "$work/hiops/ui"
+cp -a cmd internal docs licenses scripts README.md go.mod go.sum .gitignore "$work/hiops/"
+cp -a ui/src ui/public ui/index.html ui/package.json ui/package-lock.json ui/eslint.config.js "$work/hiops/ui/"
+go mod vendor -o "$work/hiops/vendor"
+for program in hiops hiops-agent hiops-upgrader;do
+ (cd "$work/hiops" && GOPROXY=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=vendor -buildvcs=false -trimpath -ldflags '-s -w' -o "bin/$program" "./cmd/$program")
 done
-(cd "$work/liveops" && find . -type f ! -name MANIFEST.sha256 -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > MANIFEST.sha256 && sha256sum -c --quiet MANIFEST.sha256)
-tmpout="$(mktemp "$(dirname "$target")/.liveops-package.XXXXXXXX")"
-tar --sort=name --mode='u+rwX,go+rX,go-w' --owner=0 --group=0 --numeric-owner --mtime='UTC 2020-01-01' -C "$work" -cf - liveops | gzip -n > "$tmpout"
+(cd "$work/hiops" && find . -type f ! -name MANIFEST.sha256 -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > MANIFEST.sha256 && sha256sum -c --quiet MANIFEST.sha256)
+tmpout="$(mktemp "$(dirname "$target")/.hiops-package.XXXXXXXX")"
+tar --sort=name --mode='u+rwX,go+rX,go-w' --owner=0 --group=0 --numeric-owner --mtime='UTC 2020-01-01' -C "$work" -cf - hiops | gzip -n > "$tmpout"
 gzip -t "$tmpout";mv "$tmpout" "$target"
 (cd "$(dirname "$target")" && sha256sum "$(basename "$target")" > "$(basename "$target").sha256")
 printf '已生成 %s\n' "$target"

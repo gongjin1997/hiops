@@ -4,7 +4,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const { mkdir } = require("node:fs/promises");
 const { join } = require("node:path");
 
-const base = process.env.LIVEOPS_TEST_URL;
+const base = process.env.HIOPS_TEST_URL;
 const api = base + "/api/v1";
 const project = base + "/liveops/model/api/deploy/project";
 const list = base + "/liveops/deployDelivers/#/delivers";
@@ -17,7 +17,7 @@ async function run(width) {
     context.on("weberror", event => errors.push(event.error().message));
     await context.route("**/*", route => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
     const http = context.request;
-    const login = await http.post(api + "/login", { data: { username: "admin", password: process.env.LIVEOPS_ADMIN_PASSWORD } });
+    const login = await http.post(api + "/login", { data: { username: "admin", password: process.env.HIOPS_ADMIN_PASSWORD } });
     assert.equal(login.status(), 200);
     const suffix = randomUUID().slice(0,8);
     async function createEnvironment(name) {
@@ -48,9 +48,9 @@ async function run(width) {
     assert.equal((await switched).status(),200);
     await second.waitForURL(url => url.pathname === "/liveops/" && url.searchParams.get("viewEnvironment") === beta.id);
     await second.locator("#headerApplyName").getByText(beta.name,{exact:true}).waitFor();
-    if (process.env.LIVEOPS_TEST_SCREENSHOTS) {
-      await mkdir(process.env.LIVEOPS_TEST_SCREENSHOTS,{recursive:true});
-      await page.screenshot({path:join(process.env.LIVEOPS_TEST_SCREENSHOTS,"first-tab-before-save-"+width+".png")});
+    if (process.env.HIOPS_TEST_SCREENSHOTS) {
+      await mkdir(process.env.HIOPS_TEST_SCREENSHOTS,{recursive:true});
+      await page.screenshot({path:join(process.env.HIOPS_TEST_SCREENSHOTS,"first-tab-before-save-"+width+".png")});
     }
     const saving = page.waitForResponse(reply => reply.request().method() === "POST" && new URL(reply.url()).pathname === new URL(project).pathname);
     await form.getByRole("button", {name:/确\s*认/}).click();

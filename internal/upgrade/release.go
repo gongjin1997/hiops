@@ -1,4 +1,4 @@
-// Package upgradeartifact reads an offline release from the trusted local drop.
+// Package upgrade reads an offline release from the trusted local drop.
 package upgrade
 
 import (
@@ -17,9 +17,28 @@ import (
 )
 
 const ManifestName = "release.json"
-const ArchiveName = "liveops-linux-amd64.tar.gz"
+const ArchiveName = "hiops-linux-amd64.tar.gz"
+const ArchiveBinaryPath = "hiops/bin/hiops"
 const maxReleaseSize int64 = 256 << 20
 const maxBinarySize int64 = 96 << 20
+
+// VersionedArchiveName returns the canonical versioned release archive filename.
+func VersionedArchiveName(version string) string {
+	return "hiops-" + version + "-linux-amd64.tar.gz"
+}
+
+func openReleaseArchive(root *os.Root, version string) (*os.File, error) {
+	if version != "" {
+		f, err := root.Open(VersionedArchiveName(version))
+		if err == nil {
+			return f, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	return root.Open(ArchiveName)
+}
 
 var versionSyntax = regexp.MustCompile(`^(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}$`)
 var digestSyntax = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -73,7 +92,7 @@ func (s Source) Candidate() (Release, error) {
 		rel.SchemaVersion <= 0 || rel.SchemaVersion > 100000 {
 		return rel, errors.New("本地升级发行信息无效或摘要未获信任")
 	}
-	f, err := root.Open(ArchiveName)
+	f, err := openReleaseArchive(root, rel.Version)
 	if err != nil {
 		return rel, err
 	}
@@ -110,7 +129,7 @@ func (s Source) StageBinary(rel Release, dst *os.File) error {
 		return err
 	}
 	defer root.Close()
-	archive, err := root.Open(ArchiveName)
+	archive, err := openReleaseArchive(root, rel.Version)
 	if err != nil {
 		return err
 	}
@@ -148,7 +167,7 @@ func inspectArchive(f *os.File, rel Release, dst io.Writer) error {
 		if e != nil {
 			return errors.New("升级包目录无法读取")
 		}
-		if header.Name != "liveops/bin/liveops" {
+		if header.Name != ArchiveBinaryPath {
 			continue
 		}
 		if found || header.Typeflag != tar.TypeReg || header.Size <= 0 || header.Size > maxBinarySize {

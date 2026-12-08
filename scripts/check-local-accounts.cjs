@@ -3,8 +3,8 @@ const { randomUUID } = require("node:crypto");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 
 async function main() {
-  const base = process.env.LIVEOPS_TEST_URL;
-  if (!base || !process.env.LIVEOPS_ADMIN_PASSWORD) throw new Error("Isolated test instance required");
+  const base = process.env.HIOPS_TEST_URL;
+  if (!base || !process.env.HIOPS_ADMIN_PASSWORD) throw new Error("Isolated test instance required");
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN || undefined,args:["--no-sandbox","--disable-dev-shm-usage"]});
   try {
     const owner = await browser.newContext({ locale: "zh-CN" });
@@ -21,7 +21,7 @@ async function main() {
       await p.getByRole("button",{name:"登录",exact:true}).click();
     };
     await admin.goto(base+"/liveops/systemcfg/#/admin/user");
-    await submit(admin,"admin",process.env.LIVEOPS_ADMIN_PASSWORD);
+    await submit(admin,"admin",process.env.HIOPS_ADMIN_PASSWORD);
     await admin.getByRole("heading",{name:"用户管理",exact:true}).waitFor();
     const username="iac-it-"+randomUUID().slice(0,8);
     const password="本地部署人员验收-"+randomUUID();

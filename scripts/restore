@@ -1,13 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-if [[ $# != 3 ]];then echo '用法：HIOPS_PORT=新端口 HIOPS_DB_PORT=新数据库端口 scripts/restore 备份目录 原实例local.env 全新状态目录' >&2;exit 2;fi
-web_port="${HIOPS_PORT:-${LIVEOPS_PORT:-}}"
-db_port="${HIOPS_DB_PORT:-${LIVEOPS_DB_PORT:-}}"
-export HIOPS_PORT="$web_port" HIOPS_DB_PORT="$db_port"
+if [[ $# != 3 ]];then echo '用法：HIOPS_PORT=新端口 HIOPS_DB_PORT=新数据库端口 scripts/restore 备份目录 原实例hiops.env 全新状态目录' >&2;exit 2;fi
 : "${HIOPS_PORT:?需指定新端口}" "${HIOPS_DB_PORT:?需指定新的数据库端口}"
 root="$(cd "$(dirname "$0")/.." && pwd)";backup="$(cd "$1" && pwd)";keys="$(realpath "$2")";dest="$(realpath -m "$3")"
-stamp="$(printf '%s' "$dest" | sha256sum | cut -c1-12)";db="liveops-db-$stamp"
+stamp="$(printf '%s' "$dest" | sha256sum | cut -c1-12)";db="hiops-db-$stamp"
 signature="$(python3 - "$backup/SHA256SUMS" "$keys" "$HIOPS_PORT" "$HIOPS_DB_PORT" <<'PY'
 import hashlib, pathlib, sys
 manifest, keys, web_port, db_port = sys.argv[1:]
@@ -30,18 +27,18 @@ if [[ -e "$dest" ]];then
  if ! same_restore;then echo '目标须为新目录，或同一备份、凭据和端口的未完成恢复目录' >&2;exit 2;fi
  work="$dest";resume=1
 else
- for name in "$db" "liveops-web-$stamp" "liveops-node-$stamp";do
+ for name in "$db" "hiops-web-$stamp" "hiops-node-$stamp";do
   if docker container inspect "$name" >/dev/null 2>&1;then echo '目标已有实例容器，请选择新目录' >&2;exit 2;fi
  done
- if docker volume inspect "liveops-pg-$stamp" >/dev/null 2>&1;then echo '目标已有数据库卷，请选择新目录' >&2;exit 2;fi
+ if docker volume inspect "hiops-pg-$stamp" >/dev/null 2>&1;then echo '目标已有数据库卷，请选择新目录' >&2;exit 2;fi
  mkdir -p "$(dirname "$dest")"
- prepared="$(mktemp -d "$(dirname "$dest")/.liveops-restore.XXXXXXXX")"
+ prepared="$(mktemp -d "$(dirname "$dest")/.hiops-restore.XXXXXXXX")"
  work="$prepared";resume=0
 fi
 # Verify the archive on each attempt. Publish the prepared node and credentials
 # together so another launcher cannot see a half-extracted state directory.
 python3 - "$backup" "$keys" "$work" "$resume" "$root/scripts/restore-host-content" <<'PY'
-import hashlib, os, pathlib, re, secrets, socket, sys, tarfile
+import hashlib, os, pathlib, re, secrets, socket, sys
 src,keys,dest=map(pathlib.Path,sys.argv[1:4])
 files={'database.dump','node.tar'}
 manifest={}
@@ -62,12 +59,13 @@ if sys.argv[4]=='1':sys.exit(0)
 for p in ports:
  with socket.socket() as s:s.bind(('127.0.0.1',p))
 v=dict(line.split('=',1) for line in keys.read_text().splitlines() if '=' in line)
-if not re.fullmatch(r'[0-9a-f]{32,128}',v.get('LIVEOPS_ADMIN_PASSWORD','')):raise SystemExit('需要原本地启动器生成的凭据文件')
-env={'LIVEOPS_ADMIN_PASSWORD':v['LIVEOPS_ADMIN_PASSWORD'],'LIVEOPS_DB_PASSWORD':secrets.token_hex(24),'LIVEOPS_PORT':str(ports[0]),'LIVEOPS_DB_PORT':str(ports[1])}
-if 'LIVEOPS_CREDENTIAL_KEY' in v:
- if not re.fullmatch(r'[a-fA-F0-9]{64}',v['LIVEOPS_CREDENTIAL_KEY']):raise SystemExit('原凭据文件中的对象存储密钥无效')
- env['LIVEOPS_CREDENTIAL_KEY']=v['LIVEOPS_CREDENTIAL_KEY']
-(dest/'local.env').write_text(''.join(k+'='+v+'\n' for k,v in env.items()))
+admin_pw=v.get('HIOPS_ADMIN_PASSWORD','')
+if not re.fullmatch(r'[0-9a-f]{32,128}',admin_pw):raise SystemExit('需要原本地启动器生成的凭据文件')
+env={'HIOPS_ADMIN_PASSWORD':admin_pw,'HIOPS_DB_PASSWORD':secrets.token_hex(24),'HIOPS_PORT':str(ports[0]),'HIOPS_DB_PORT':str(ports[1])}
+if 'HIOPS_CREDENTIAL_KEY' in v:
+ if not re.fullmatch(r'[a-fA-F0-9]{64}',v['HIOPS_CREDENTIAL_KEY']):raise SystemExit('原凭据文件中的对象存储密钥无效')
+ env['HIOPS_CREDENTIAL_KEY']=v['HIOPS_CREDENTIAL_KEY']
+(dest/'hiops.env').write_text(''.join(k+'='+val+'\n' for k,val in env.items()))
 import runpy
 restore=runpy.run_path(sys.argv[5])
 restore['node_content'](src/'node.tar',dest/'node')
@@ -83,41 +81,38 @@ exec 8>"$dest/restore.lock"
 if ! flock -n 8;then echo '该实例正在恢复' >&2;exit 1;fi
 same_restore || { echo '恢复状态已变化' >&2;exit 1; }
 export HIOPS_STATE_DIR="$dest" HIOPS_SOFTWARE_PACKAGE_ROOT="$dest/software-packages";"$root/scripts/local" database >/dev/null
-sql(){ docker exec "$db" psql -X -Atq -v ON_ERROR_STOP=1 -U liveops -d "$1" -c "$2"; }
+sql(){ docker exec "$db" psql -X -Atq -v ON_ERROR_STOP=1 -U hiops -d "$1" -c "$2"; }
 # PostgreSQL 16 releases DDL locks after each archive item. Only the completed
 # database takes the service name, in one transaction after credential cleanup.
-sql postgres 'CREATE TABLE IF NOT EXISTS public.liveops_restore_receipts (signature text PRIMARY KEY)'
-if [[ "$(sql postgres "SELECT EXISTS(SELECT FROM public.liveops_restore_receipts WHERE signature='$signature')")" != t ]];then
- docker exec "$db" dropdb --if-exists -U liveops liveops_restore_candidate
- docker exec "$db" createdb -U liveops --template=template0 liveops_restore_candidate
- docker exec -i "$db" pg_restore --exit-on-error --no-owner -U liveops -d liveops_restore_candidate < "$backup/database.dump"
- sql liveops_restore_candidate 'TRUNCATE public.sessions'
- if [[ "$(sql liveops_restore_candidate "SELECT to_regclass('public.relay_node_enrollments') IS NOT NULL")" == t ]];then
+sql postgres 'CREATE TABLE IF NOT EXISTS public.hiops_restore_receipts (signature text PRIMARY KEY)'
+if [[ "$(sql postgres "SELECT EXISTS(SELECT FROM public.hiops_restore_receipts WHERE signature='$signature')")" != t ]];then
+ docker exec "$db" dropdb --if-exists -U hiops hiops_restore_candidate
+ docker exec "$db" createdb -U hiops --template=template0 hiops_restore_candidate
+ docker exec -i "$db" pg_restore --exit-on-error --no-owner -U hiops -d hiops_restore_candidate < "$backup/database.dump"
+ sql hiops_restore_candidate 'TRUNCATE public.sessions'
+ if [[ "$(sql hiops_restore_candidate "SELECT to_regclass('public.relay_node_enrollments') IS NOT NULL")" == t ]];then
   # A live one-time invitation must not be redeemable again on an independent restored instance.
-  sql liveops_restore_candidate "UPDATE public.relay_node_enrollments SET status='revoked',revoked_at=clock_timestamp(),credential_hash=NULL WHERE status IN ('issued','claimed')"
+  sql hiops_restore_candidate "UPDATE public.relay_node_enrollments SET status='revoked',revoked_at=clock_timestamp(),credential_hash=NULL WHERE status IN ('issued','claimed')"
  fi
  # Jobs copied to a separate instance cannot establish what ran on the original host.
- if [[ "$(sql liveops_restore_candidate "SELECT EXISTS(SELECT FROM information_schema.columns WHERE table_schema='public' AND table_name='relay_node_lifecycle' AND column_name='installed_task_id')")" == t ]];then
-  sql liveops_restore_candidate "UPDATE public.relay_node_lifecycle
+ if [[ "$(sql hiops_restore_candidate "SELECT EXISTS(SELECT FROM information_schema.columns WHERE table_schema='public' AND table_name='relay_node_lifecycle' AND column_name='installed_task_id')")" == t ]];then
+  sql hiops_restore_candidate "UPDATE public.relay_node_lifecycle
    SET status=CASE WHEN status='queued' THEN 'expired' ELSE 'unknown' END,
        observed_health=CASE WHEN status='leased' THEN 'unknown' END,
        result_reason=CASE WHEN status='leased' THEN 'action-unconfirmed' END,
        finished_at=clock_timestamp(), lease_hash=NULL, lease_until=NULL
    WHERE installed_task_id IS NOT NULL AND status IN ('queued','leased')"
  fi
- if [[ "$(sql liveops_restore_candidate "SELECT EXISTS(SELECT FROM information_schema.columns WHERE table_schema='public' AND table_name='relay_node_agent_installs' AND column_name='lifecycle_binding')")" == t ]];then
-  docker exec -i "$db" psql -Xq -v ON_ERROR_STOP=1 -U liveops -d liveops_restore_candidate < "$root/scripts/restore-role-work.sql"
- fi
- docker exec -i "$db" psql -Xq -v ON_ERROR_STOP=1 -U liveops -d liveops_restore_candidate < "$root/scripts/restore-foundation-salt.sql"
+ docker exec -i "$db" psql -Xq -v ON_ERROR_STOP=1 -U hiops -d hiops_restore_candidate < "$root/scripts/restore-foundation-salt.sql"
  for optional_table in oidc_pending account_credentials;do
-  if [[ "$(sql liveops_restore_candidate "SELECT to_regclass('public.$optional_table') IS NOT NULL")" == t ]];then
-   sql liveops_restore_candidate "TRUNCATE public.$optional_table"
+  if [[ "$(sql hiops_restore_candidate "SELECT to_regclass('public.$optional_table') IS NOT NULL")" == t ]];then
+   sql hiops_restore_candidate "TRUNCATE public.$optional_table"
   fi
  done
- sql postgres "BEGIN; ALTER DATABASE liveops RENAME TO liveops_restore_previous; ALTER DATABASE liveops_restore_candidate RENAME TO liveops; INSERT INTO public.liveops_restore_receipts VALUES ('$signature'); COMMIT"
+ sql postgres "BEGIN; ALTER DATABASE hiops RENAME TO hiops_restore_previous; ALTER DATABASE hiops_restore_candidate RENAME TO hiops; INSERT INTO public.hiops_restore_receipts VALUES ('$signature'); COMMIT"
 fi
 if [[ -f "$marker" ]];then mv -- "$marker" "$ready";fi
-docker exec "$db" dropdb --if-exists -U liveops liveops_restore_previous
+docker exec "$db" dropdb --if-exists -U hiops hiops_restore_previous
 "$root/scripts/local" start
 rm -- "$ready"
 echo "已恢复到独立实例，凭据沿用备份时的账号。"
