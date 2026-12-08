@@ -56,7 +56,7 @@ func TestAppModelObjectPush(t *testing.T) {
 	call("POST", SyncPrefix+"/pushModels", "foreign", body, "201")
 	call("POST", SyncPrefix+"/pushModels", "owner", strings.Replace(body, "v1", "failRelease", 1), "201")
 	call("POST", SyncPrefix+"/pushModels", "owner", body, "200")
-	const prefix = "/templates/hcsVmRelease/v1/owner/templates/"
+	const prefix = "/templates/" + httpx.LegacyTemplateReleaseRoot + "/v1/owner/templates/"
 	mutex.Lock()
 	raw := byPath[prefix+"models/"+id+".json"]
 	attachment := byPath[prefix+"files/5d41402abc4b2a76b9719d911017c592-script.txt"]
@@ -65,7 +65,7 @@ func TestAppModelObjectPush(t *testing.T) {
 	if err := json.Unmarshal(raw, &uploaded); err != nil || string(attachment) != "hello" {
 		t.Fatal(err, string(attachment))
 	}
-	if ref := uploaded.objects("steps")[0].string("filePath"); !strings.Contains(ref, ":S3File:hcsVmRelease/v1/owner/templates/files/") {
+	if ref := uploaded.objects("steps")[0].string("filePath"); !strings.Contains(ref, ":S3File:"+httpx.LegacyTemplateReleaseRoot+"/v1/owner/templates/files/") {
 		t.Fatal(ref)
 	}
 	call("POST", GroupPrefix+"/save", "owner", fmt.Sprintf(`{"groupName":"上传组","groupVersion":"1","serviceName":"service","microService":"api","amMembers":[{"amId":%q,"aliaName":"API"}]}`, id), "200")

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"io"
 	"net/http"
@@ -43,11 +44,11 @@ func TestTemplateStorageBucketList(t *testing.T) {
 	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, BucketListPath, nil))
 	var actual versionResponse
 	if err := json.Unmarshal(w.Body.Bytes(), &actual); err != nil || actual.Code != "200" {
-		t.Fatalf("SFS list: %s (%v)", w.Body.String(), err)
+		t.Fatalf("kit-mount list: %s (%v)", w.Body.String(), err)
 	}
 	slices.Sort(actual.Data)
 	if !slices.Equal(actual.Data, []string{"1.2.3.4", "fixtures"}) {
-		t.Fatalf("SFS listed %v", actual.Data)
+		t.Fatalf("kit-mount listed %v", actual.Data)
 	}
 	check(Options{VersionSourceDir: t.TempDir()}, BucketListPath+"/", "200", []string{})
 	check(Options{VersionSourceDir: filepath.Join(root, "missing")}, BucketListPath, "201", []string{})
@@ -115,24 +116,24 @@ func TestTemplateProjectParamsDictionary(t *testing.T) {
 	read(Options{}, "5000", nil)
 
 	for i, row := range [][2]string{
-		{"obs.config.from", "dictionary"}, {"storageType", "sfs"},
+		{httpx.LegacyStoreConfigFromKey, "dictionary"}, {"storageType", httpx.LegacyStorageTypeMount},
 		{"envConfig_cachePath", "/fixtures/cache"}, {"envConfig_imageRepo", "fixture-repo"},
 		{"envConfig_sourceDirPath", "/fixtures/source"}, {"envConfig_mountDirPath", "/fixtures/mount"},
-		{"Global.obs-endpoint", "http://fixture-user:fixture-only@fixture.invalid"},
-		{"Global.hcs-ak", "some-test-key"}, {"Global.hcs-sk", "some-test-secret"},
+		{httpx.LegacyGlobalStoreEndpointKey, "http://fixture-user:fixture-only@fixture.invalid"},
+		{"Global.cloud-ak", "some-test-key"}, {"Global.cloud-sk", "some-test-secret"},
 	} {
 		if _, err := db.Exec("INSERT INTO legacy_deploy_config(id,type,key_name,value) VALUES($1,'text',$2,$3)", fmt.Sprint(i), row[0], row[1]); err != nil {
 			t.Fatal(err)
 		}
 	}
 	read(Options{}, "200", map[string]string{
-		"from": "dictionary", "storageType": "sfs", "cachePath": "/fixtures/cache", "imageRepo": "fixture-repo",
+		"from": "dictionary", "storageType": httpx.LegacyStorageTypeMount, "cachePath": "/fixtures/cache", "imageRepo": "fixture-repo",
 		"sourceDirPath": "/fixtures/source", "mountDirPath": "/fixtures/mount",
 	})
 	read(Options{Storage: objectstore.ObjectStore{
 		Endpoint: "http://fixture.invalid", DefaultBucket: "target", AccessKey: "fixture-key", SecretKey: "fixture-secret",
 	}, VersionSourceBucket: "source"}, "200", map[string]string{
-		"from": "dictionary", "storageType": "OBS", "cachePath": "/fixtures/cache", "imageRepo": "fixture-repo",
+		"from": "dictionary", "storageType": httpx.LegacyStoreTypeUpper, "cachePath": "/fixtures/cache", "imageRepo": "fixture-repo",
 		"host": "http://fixture.invalid", "sourceBucket": "source", "targetBucket": "target",
 	})
 }

@@ -499,7 +499,7 @@ func (s *Server) environmentService() *environment.Service {
 		Delivery:            s.options.Delivery,
 		Maintenance:         s.options.Maintenance,
 		HasHostIntelligence: len(s.options.CMDBGaiaProviders) > 0 || s.options.CMDB.HostIntelligence != nil,
-		HasArtifactRepo:     foundationCloudDragonFromEnv() != nil,
+		HasArtifactRepo:     externalArtifactRepoFromEnv() != nil,
 		ConfigWorkKeyLen:    len(s.options.ConfigCenter.WorkKey),
 		IsRoot:              s.legacyRoot == nil,
 		LegacyProject:       s.legacyProject,

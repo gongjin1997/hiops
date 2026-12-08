@@ -37,7 +37,7 @@ func (s *Service) registerEnvAlias(mux *http.ServeMux, method, suffix string, h 
 	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, method, "/projects/{project}"+suffix, h)
 }
 
-const LegacyRiskAPI = httpx.LegacyPrefix + "/system/api/orc"
+const LegacyRiskAPI = httpx.LegacyPrefix + "/system/api/" + httpx.LegacyRiskAPISegment
 const RiskClearInstallation = "platform.installation.clear"
 const RiskSendFile = "basicom.sendfile"
 const RiskPushFile = "basicom.pushfile"
@@ -134,7 +134,7 @@ func (s *Service) riskEnvironment(r *http.Request, actor, op string) (string, er
 
 func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST "+LegacyRiskAPI+"/initialization", s.riskInitialize)
-	m.HandleFunc("POST "+LegacyRiskAPI+"/orc-number-check", s.riskCheckNumber)
+	m.HandleFunc("POST "+LegacyRiskAPI+"/"+httpx.LegacyRiskCheckSegment, s.riskCheckNumber)
 	s.registerRiskOrders(m)
 }
 
@@ -163,7 +163,7 @@ func riskFailure(w http.ResponseWriter, err error) {
 func (s *Service) riskCookie(w http.ResponseWriter, name, value string) {
 	for _, path := range []string{httpx.LegacyPrefix, httpx.LegacyDevPrefix} {
 		http.SetCookie(w, &http.Cookie{
-			Name: name, Value: value, Path: path, MaxAge: 120, HttpOnly: name == "x-orc-token",
+			Name: name, Value: value, Path: path, MaxAge: 120, HttpOnly: name == httpx.LegacyRiskTokenCookie,
 			Secure: s.SecureCookie, SameSite: http.SameSiteStrictMode,
 		})
 	}
@@ -230,7 +230,7 @@ func (s *Service) riskInitialize(w http.ResponseWriter, r *http.Request) {
 	if len(orders) == 0 {
 		reminder = `["当前环境已开启本地风控审批，当前账号暂无可用批准单，请先提交申请并等待其他管理员批准。"]`
 	}
-	s.riskCookie(w, "orc-api-code", in.InvokingMethod)
+	s.riskCookie(w, httpx.LegacyRiskAPICodeCookie, in.InvokingMethod)
 	riskResponse(w, 200, httpx.PortalInput{"operation": in.InvokingMethod, "orders": orders,
 		"attributes": httpx.PortalInput{"enableRegistry": 1, "record": 1, "registryVO": httpx.PortalInput{"value": reminder}, "dataObject": httpx.PortalInput{
 			"flowInfo": rules, "batchCheckInfo": httpx.PortalInput{"result": "Success", "messageCn": "当前操作需本地审批", "messageEn": "Local approval required"},
@@ -249,7 +249,7 @@ func (s *Service) riskCheckNumber(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in := body.Data.Attributes
-	api, apiErr := r.Cookie("orc-api-code")
+	api, apiErr := r.Cookie(httpx.LegacyRiskAPICodeCookie)
 	rule, ruleErr := strconv.ParseInt(in.RulesID.String(), 10, 32)
 	if apiErr != nil || riskInvocation(api.Value) != api.Value || api.Value == "" || len(in.ResourcesObjects) != 1 ||
 		!riskReference.MatchString(in.ResourcesObjects[0]) || !riskReference.MatchString(in.ProcessNumber) ||
@@ -313,8 +313,8 @@ func (s *Service) riskCheckNumber(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	s.riskCookie(w, "x-orc-token", token)
-	w.Header().Set("X-ORC-Token", token)
+	s.riskCookie(w, httpx.LegacyRiskTokenCookie, token)
+	w.Header().Set(httpx.LegacyRiskTokenHeader, token)
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.WriteJSON(w, 200, httpx.PortalInput{"data": "Success", "meta": httpx.PortalInput{
 		"escape": false, "workOrderInfo": httpx.PortalInput{"flowNumberEndTime": until},
@@ -398,11 +398,11 @@ func ConsumeOperationRisk(r *http.Request, tx *sql.Tx, actor, project, operation
 	if err != nil || !enabled {
 		return "", err
 	}
-	api, apiErr := r.Cookie("orc-api-code")
+	api, apiErr := r.Cookie(httpx.LegacyRiskAPICodeCookie)
 	session, sessionErr := r.Cookie(riskSessionCookieName)
-	token := r.Header.Get("X-ORC-Token")
+	token := r.Header.Get(httpx.LegacyRiskTokenHeader)
 	if token == "" {
-		if cookie, e := r.Cookie("x-orc-token"); e == nil {
+		if cookie, e := r.Cookie(httpx.LegacyRiskTokenCookie); e == nil {
 			token = cookie.Value
 		}
 	}

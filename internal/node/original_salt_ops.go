@@ -488,10 +488,10 @@ func (a originalAgentAPI) lookupSaltOpOrHistory(r *http.Request, scope saltScope
 			if len(active) != 1 || active[0].Grant != d.grant || active[0].Master.Revision != d.revision {
 				return &releaseError{Status: 403, Message: "作业主机的 Salt 归属已变更"}
 			}
-			obs := portalInput{"state": "pending"}
+			observation := portalInput{"state": "pending"}
 			switch d.state {
 			case "succeeded", "failed":
-				obs["state"] = d.state
+				observation["state"] = d.state
 				if fn == "cmd.script" {
 					rc := -1
 					if d.retcode.Valid {
@@ -502,18 +502,18 @@ func (a originalAgentAPI) lookupSaltOpOrHistory(r *http.Request, scope saltScope
 					values[d.name] = d.state == "succeeded"
 				}
 				if d.reason != "" {
-					obs["reason"] = d.reason
+					observation["reason"] = d.reason
 				}
 			case "unknown":
-				obs["state"] = "unknown"
-				obs["reason"] = d.reason
+				observation["state"] = "unknown"
+				observation["reason"] = d.reason
 				if fn == "cmd.script" {
 					values[d.name] = portalInput{"pid": d.pid, "retcode": -1, "stdout": d.stdout, "stderr": d.reason}
 				} else {
 					values[d.name] = false
 				}
 			}
-			states[d.name] = obs
+			states[d.name] = observation
 		}
 		return nil
 	})

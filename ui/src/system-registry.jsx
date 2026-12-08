@@ -5,14 +5,14 @@ const modes = {
   anonymous: "匿名",
   basic: "Basic 用户名和密码",
   bearer: "Bearer 访问令牌",
-  swr: "SWR 访问密钥",
+  swr: "访问密钥签名认证",
 };
 
 const credentialFields = {
   anonymous: [],
   basic: [{ name: "username", label: "仓库用户名" }, { name: "password", label: "仓库密码" }],
   bearer: [{ name: "token", label: "访问令牌" }],
-  swr: [{ name: "regionalProject", label: "SWR 区域项目" }, { name: "accessKey", label: "访问密钥 AK" }, { name: "secretKey", label: "秘密密钥 SK" }],
+  swr: [{ name: "regionalProject", label: "区域项目" }, { name: "accessKey", label: "访问密钥 AK" }, { name: "secretKey", label: "秘密密钥 SK" }],
 };
 
 export function RegistryEditor({ environment, settings, close, saved }) {

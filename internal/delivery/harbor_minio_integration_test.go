@@ -233,7 +233,7 @@ func TestHarborSelfSignedCAAndRobotBearerTokenAndPrivateHTTP(t *testing.T) {
 		t.Fatal("expected invalid CA PEM to fail validation")
 	}
 
-	// 4. Verify MinIO SigV4 protocol inheritance helper for DB-loaded OBS repositories.
+	// 4. Verify MinIO SigV4 protocol inheritance helper for DB-loaded object store repositories.
 	var child objectstore.ObjectStore
 	inheritObjectStoreProtocol(&child, objectstore.ObjectStore{SignatureVersion: objectstore.SignatureV4, Region: "cn-east-1"})
 	if child.SignatureVersion != objectstore.SignatureV4 || child.Region != "cn-east-1" {

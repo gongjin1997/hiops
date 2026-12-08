@@ -17,7 +17,7 @@ import (
 func (s *Server) ReconcileLegacyAppDeploy(ctx context.Context) error {
 	app, project := s.legacyAppID(), s.legacyProject()
 	return deploy.ReconcileEnvironment(ctx, s.DB, project, app, s.options.AppDeploy, deploy.StorageSources{
-		Objects: s.options.Delivery.Storage, KittingSFSRoot: s.options.Delivery.VersionSourceDir, KittingBucket: s.options.Delivery.VersionSourceBucket,
+		Objects: s.options.Delivery.Storage, KittingKitRoot: s.options.Delivery.VersionSourceDir, KittingBucket: s.options.Delivery.VersionSourceBucket,
 		IACAgent: s.iacAgentBackend(), IACInstallMinion: s.iacInstallMinionBackend(),
 		ConfigWorkKey: s.options.ConfigCenter.WorkKey,
 		CredentialKey: s.options.Delivery.CredentialKey, CheckManagedTargets: s.checkLegacyAppDeployTargets, AuthorizeRuntimeWrite: s.authorizeRuntimeGlobalWrite, ParameterEnvironment: project, ParameterApp: app, AuthorizeParameterDefaults: s.authorizeParameterDefaults,

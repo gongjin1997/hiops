@@ -52,7 +52,7 @@ func listKittingDirectory(ctx context.Context, opts Options, key string) ([]kitt
 	var out []kittingDirectoryEntry
 	if opts.VersionSourceDir != "" {
 		if !filepath.IsAbs(opts.VersionSourceDir) {
-			return nil, ruleArgumentError("齐套 SFS 源路径无效")
+			return nil, ruleArgumentError("齐套挂载源路径无效")
 		}
 		root, err := os.OpenRoot(opts.VersionSourceDir)
 		if err != nil {

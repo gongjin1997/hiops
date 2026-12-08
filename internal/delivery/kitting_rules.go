@@ -16,8 +16,8 @@ const defaultModelKittingRuleset = "general-delivery-default"
 var kittingPlaceholder = regexp.MustCompile(`\{([^}]*)\}`)
 
 type kittingRule struct {
-	obs, image string
-	variables  []object
+	object, image string
+	variables     []object
 }
 
 func applyKittingRules(ctx context.Context, tx *sql.Tx, family, ruleset string, project, version object, items []object) error {
@@ -85,7 +85,7 @@ func applyKittingRules(ctx context.Context, tx *sql.Tx, family, ruleset string, 
 		item["ruleVariable"] = document(values)
 		kind := str(item["type"])
 		registryCandidate := kind == "docker-image" || (kind == "baseimage" && str(item["heam"]) == "1")
-		if destination, ready := expandKittingRule(rule.obs, values); ready {
+		if destination, ready := expandKittingRule(rule.object, values); ready {
 			directory := strings.Trim(destination, "/")
 			if registryCandidate {
 				item["mediumpath"] = path.Join(directory, str(item["fullname"]))
@@ -116,7 +116,7 @@ func loadKittingRules(ctx context.Context, tx *sql.Tx, family, ruleset string) (
 	if ruleset == "" {
 		return result, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT name,coalesce(obs_rule,''),coalesce(swr_rule,''),variables FROM `+store.LegacyTablePrefix+`path_rule
+	rows, err := tx.QueryContext(ctx, `SELECT name,coalesce(`+store.LegacyColStoreRule+`,''),coalesce(`+store.LegacyColRegistryRule+`,''),variables FROM `+store.LegacyTablePrefix+`path_rule
  WHERE family=$1 AND ruleset_id=$2 ORDER BY name`, family, ruleset)
 	if err != nil {
 		return nil, err
@@ -126,7 +126,7 @@ func loadKittingRules(ctx context.Context, tx *sql.Tx, family, ruleset string) (
 		var name string
 		var rule kittingRule
 		var raw []byte
-		if err = rows.Scan(&name, &rule.obs, &rule.image, &raw); err != nil {
+		if err = rows.Scan(&name, &rule.object, &rule.image, &raw); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal(raw, &rule.variables); err != nil {

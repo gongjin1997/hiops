@@ -151,16 +151,16 @@ func (s service) lookupHostPerception(ctx context.Context, app, actor string, ho
 	name, address := host.str("host_name"), host.str("host_innerip")
 	reply, err := s.hostIntelligence(ctx, app, actor, name)
 	if err != nil {
-		return perceivedAssetHost{}, invalid("Gaia 主机感知查询失败，未写入本批更新")
+		return perceivedAssetHost{}, invalid("主机采集查询失败，未写入本批更新")
 	}
 	for _, key := range []string{"hostname", "host_name"} {
 		if observed, ok := reply[key].(string); ok && observed != "" && observed != name {
-			return perceivedAssetHost{}, invalid("Gaia 感知回执与登记主机名不匹配")
+			return perceivedAssetHost{}, invalid("主机采集回执与登记主机名不匹配")
 		}
 	}
 	for _, key := range []string{"host_innerip", "host_ip"} {
 		if observed, ok := reply[key].(string); ok && observed != "" && !sameInventoryAddress(observed, address) {
-			return perceivedAssetHost{}, invalid("Gaia 感知回执与登记主机地址不匹配")
+			return perceivedAssetHost{}, invalid("主机采集回执与登记主机地址不匹配")
 		}
 	}
 	return perceivedAssetHost{id: host.str("id"), address: address, data: reply}, nil

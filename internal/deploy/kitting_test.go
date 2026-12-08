@@ -3,6 +3,7 @@ package deploy
 import (
 	"encoding/xml"
 	"fmt"
+	"hiops/internal/httpx"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -74,7 +75,7 @@ func TestAppModelKittingCatalogAndImport(t *testing.T) {
 	if rows := objectField(list, "data").objects("owner"); len(rows) != 2 || strings.Contains(fmt.Sprint(list), "不可输出") || strings.Contains(fmt.Sprint(list), "齐套依赖") {
 		t.Fatal(list)
 	}
-	call("GET", readPath+"?storageType=sfs", "owner", "", "201")
+	call("GET", readPath+"?storageType="+httpx.LegacyStorageTypeMount, "owner", "", "201")
 	call("PUT", SyncPrefix+"/importKitting", "owner", `{"version":"release-v1","groupIds":["missing"]}`, "201")
 	call("PUT", SyncPrefix+"/importKitting", "owner", `{"version":"release-v1","modelIds":["private"]}`, "201")
 	call("PUT", SyncPrefix+"/importKitting", "owner", `{"version":"release-v1","modelIds":["core"]}`, "201")
@@ -104,11 +105,11 @@ func TestAppModelKittingCatalogAndImport(t *testing.T) {
 	}
 	entry := archive.doc.objects("steps")[1].string("filePath")
 	if string(archive.files[entry]) != "object artifact fixture" {
-		t.Fatal("imported OBS package attachment was not exported")
+		t.Fatal("imported object-store package attachment was not exported")
 	}
 }
 
-func TestAppModelSFSKittingAttachment(t *testing.T) {
+func TestAppModelKitMountKittingAttachment(t *testing.T) {
 	db := modelDB(t)
 	source := t.TempDir()
 	version := filepath.Join(source, "r1", "templates")
@@ -134,18 +135,18 @@ func TestAppModelSFSKittingAttachment(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := http.NewServeMux()
-	RegisterWithStorageSources(m, db, func(h http.Handler) http.Handler { return h }, nil, nil, StorageSources{KittingSFSRoot: source})
+	RegisterWithStorageSources(m, db, func(h http.Handler) http.Handler { return h }, nil, nil, StorageSources{KittingKitRoot: source})
 	call := appDeployFixture(t, m)
-	query := call("GET", SyncPrefix+"/kitting/r1?storageType=sfs", "owner", "", "200")
+	query := call("GET", SyncPrefix+"/kitting/r1?storageType="+httpx.LegacyStorageTypeMount, "owner", "", "200")
 	if got := objectField(query, "data").objects("owner"); len(got) != 2 {
 		t.Fatal(query)
 	}
-	call("GET", SyncPrefix+"/kitting/r1?storageType=sfs", "foreign", "", "201")
-	call("PUT", SyncPrefix+"/importKitting", "owner", `{"version":"r1","storageType":"sfs","modelIds":["missing","with-file"]}`, "201")
+	call("GET", SyncPrefix+"/kitting/r1?storageType="+httpx.LegacyStorageTypeMount, "foreign", "", "201")
+	call("PUT", SyncPrefix+"/importKitting", "owner", `{"version":"r1","storageType":"`+httpx.LegacyStorageTypeMount+`","modelIds":["missing","with-file"]}`, "201")
 	if rows := call("POST", Prefix+"/query", "owner", `{}`, "200").objects("data"); len(rows) != 0 {
 		t.Fatal(rows)
 	}
-	call("PUT", SyncPrefix+"/importKitting", "owner", `{"version":"r1","storageType":"sfs","modelIds":["with-file"]}`, "200")
+	call("PUT", SyncPrefix+"/importKitting", "owner", `{"version":"r1","storageType":"`+httpx.LegacyStorageTypeMount+`","modelIds":["with-file"]}`, "200")
 
 	req := httptest.NewRequest("POST", FilePrefix+"/downLoadAppModel", strings.NewReader(`{"amId":"with-file"}`))
 	req.Header.Set("appid", "owner")

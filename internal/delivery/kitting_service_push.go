@@ -3,6 +3,7 @@ package delivery
 import (
 	"database/sql"
 	"errors"
+	"hiops/internal/httpx"
 	"net/http"
 	"strings"
 	"time"
@@ -96,7 +97,7 @@ func (s service) pushProductKitting(r *http.Request, input object, opts Options)
 	}
 	meta := object{
 		"origid": firstKittingValue(manifest.content, "id", "KittingID"), "version": version, "name": name,
-		"byname": version, "jsonPathOnObs": key, "kittingKind": catalog.kind, "createdBy": actor(r),
+		"byname": version, httpx.LegacyFieldJSONPathOnStore: key, "kittingKind": catalog.kind, "createdBy": actor(r),
 		"createdDate": time.Now().UnixMilli(), "operateType": kittingOperateType(manifest.content), "projectId": id,
 	}
 	registry, err := opts.environmentRegistry(ctx, tx)

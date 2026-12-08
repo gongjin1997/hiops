@@ -57,7 +57,7 @@ func Register(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) http.Handl
 	routes := []route{
 		{"GET", "", false, s.list}, {"GET", "/year/statistic", false, s.yearStatistic},
 		{"POST", "", true, s.create}, {"PUT", "", true, s.update}, {"DELETE", "", false, s.removeWithPreparationLock},
-		{"GET", "/export", false, s.export}, {"POST", "/import", true, s.importProject}, {"POST", "/import/obs", true, s.importProject}, {"POST", "/update/stage/status", true, s.updateStage},
+		{"GET", "/export", false, s.export}, {"POST", "/import", true, s.importProject}, {"POST", "/import/" + httpx.LegacyStoreType, true, s.importProject}, {"POST", "/update/stage/status", true, s.updateStage},
 		{"GET", "/progress", false, s.view}, {"POST", "/progress/history", true, s.history},
 	}
 	for _, phase := range []string{"preparation", "preparation/globalparam/from", "preparation/globalparam/to", "deploy", "check"} {
@@ -108,7 +108,7 @@ func mount(mux *http.ServeMux, wrap func(http.Handler) http.Handler, prefix stri
 					return
 				}
 			}
-			if prefix == Prefix && v.suffix == "/import/obs" {
+			if prefix == Prefix && v.suffix == "/import/"+httpx.LegacyStoreType {
 				key := str(data["filePath"])
 				if strings.HasSuffix(key, "/") {
 					wire.Write(w, r, bad("文件路径不能以/结尾"))
@@ -120,7 +120,7 @@ func mount(mux *http.ServeMux, wrap func(http.Handler) http.Handler, prefix stri
 					return
 				}
 				if strings.TrimSpace(string(raw)) == "" {
-					wire.Write(w, r, bad("obs文件内容不能为空"))
+					wire.Write(w, r, bad("对象存储文件内容不能为空"))
 					return
 				}
 				value, problem := wire.ParseJSON(string(raw), '{')

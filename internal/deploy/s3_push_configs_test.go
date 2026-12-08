@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"fmt"
+	"hiops/internal/httpx"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -71,7 +72,7 @@ INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES
 	protected := save("密码配置", "protected")
 	call("POST", SyncPrefix+"/pushModels", "owner", fmt.Sprintf(`{"ids":[%q],"version":"redacted"}`, protected), "200")
 	mu.Lock()
-	masked := byPath["/templates/hcsVmRelease/redacted/owner/templates/configs/protected.json"]
+	masked := byPath["/templates/"+httpx.LegacyTemplateReleaseRoot+"/redacted/owner/templates/configs/protected.json"]
 	mu.Unlock()
 	secure, err := decodeDocument(masked)
 	if err != nil || len(secure.objects("configs")) != 1 || secure.objects("configs")[0]["redacted"] != true || secure.objects("configs")[0]["value"] != nil || strings.Contains(string(masked), "never-export-fixture") {
@@ -81,7 +82,7 @@ INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES
 	if fmt.Sprint(objectField(objectField(out, "data"), "configs")["success"]) != "[settings]" {
 		t.Fatal(out)
 	}
-	const key = "/templates/hcsVmRelease/v1/owner/templates/configs/settings.json"
+	const key = "/templates/" + httpx.LegacyTemplateReleaseRoot + "/v1/owner/templates/configs/settings.json"
 	mu.Lock()
 	configBytes := byPath[key]
 	mu.Unlock()
@@ -99,7 +100,7 @@ INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES
 		t.Fatal(out)
 	}
 	mu.Lock()
-	_, published := byPath["/templates/hcsVmRelease/fails/owner/templates/groups/"+gid+".json"]
+	_, published := byPath["/templates/"+httpx.LegacyTemplateReleaseRoot+"/fails/owner/templates/groups/"+gid+".json"]
 	mu.Unlock()
 	if published {
 		t.Fatal("a group manifest was published despite a failed dependency")

@@ -23,7 +23,7 @@ const nativeChunk = 512 << 10
 
 var ErrInvalidObjectKey = errors.New("invalid environment object key")
 var ErrObjectSizeMismatch = errors.New("object stream length differs from declared size")
-var ErrNativeMetadataUnsupported = errors.New("OBS user metadata requires an OBS repository")
+var ErrNativeMetadataUnsupported = errors.New("object user metadata requires an S3-compatible object repository")
 var nativeSequence atomic.Uint64
 
 type nativeStore struct {
@@ -52,7 +52,7 @@ func (o ObjectStore) WithTx(tx *sql.Tx) ObjectStore {
 }
 
 // WithOwner records the current actor as the owner of native writes.
-// Explicit OBS writes still use their configured account.
+// Explicit object storage writes still use their configured account.
 func (o ObjectStore) WithOwner(owner string) ObjectStore {
 	if o.IsNative() {
 		n := *o.native
@@ -198,7 +198,7 @@ func (o ObjectStore) nativeBuckets(ctx context.Context) ([]string, error) {
 }
 
 // DeleteObject removes exactly one object. Native storage returns false when no
-// row existed. OBS returns true for a successful delete acknowledgement.
+// row existed. Object storage returns true for a successful delete acknowledgement.
 func (o ObjectStore) DeleteObject(ctx context.Context, bucket, key string) (bool, error) {
 	if !o.IsNative() {
 		resp, err := o.send(ctx, http.MethodDelete, bucket, key)

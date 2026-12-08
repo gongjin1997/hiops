@@ -217,7 +217,7 @@ type StorageSources struct {
 	ConfigWorkKey                       string
 	Objects                             objectstore.ObjectStore
 	CredentialKey                       string
-	KittingSFSRoot                      string
+	KittingKitRoot                      string
 	KittingBucket                       string
 	CheckManagedTargets                 func(*http.Request, []string) (bool, error)
 	AuthorizeWork                       func(context.Context, string) (bool, error)
@@ -240,7 +240,7 @@ func RegisterWithStorage(m *http.ServeMux, db *sql.DB, access func(http.Handler)
 }
 
 func RegisterWithStorageSources(m *http.ServeMux, db *sql.DB, access func(http.Handler) http.Handler, audit func(*http.Request, string, string), provider *Provider, sources StorageSources) {
-	s := service{db: db, audit: audit, provider: provider, store: sources.Objects, credentialKey: sources.CredentialKey, configWorkKey: sources.ConfigWorkKey, kittingSFSRoot: sources.KittingSFSRoot, kittingBucket: sources.KittingBucket, checkManagedTargets: sources.CheckManagedTargets, authorizeWork: sources.AuthorizeWork, authorizeRuntimeWrite: sources.AuthorizeRuntimeWrite, parameterEnvironment: sources.ParameterEnvironment, parameterApp: sources.ParameterApp, authorizeParameterDefaults: sources.AuthorizeParameterDefaults, authorizeLibraryModel: sources.AuthorizeLibraryModel, authorizeLibraryRead: sources.AuthorizeLibraryRead}
+	s := service{db: db, audit: audit, provider: provider, store: sources.Objects, credentialKey: sources.CredentialKey, configWorkKey: sources.ConfigWorkKey, kittingKitRoot: sources.KittingKitRoot, kittingBucket: sources.KittingBucket, checkManagedTargets: sources.CheckManagedTargets, authorizeWork: sources.AuthorizeWork, authorizeRuntimeWrite: sources.AuthorizeRuntimeWrite, parameterEnvironment: sources.ParameterEnvironment, parameterApp: sources.ParameterApp, authorizeParameterDefaults: sources.AuthorizeParameterDefaults, authorizeLibraryModel: sources.AuthorizeLibraryModel, authorizeLibraryRead: sources.AuthorizeLibraryRead}
 	s.iacInstallMinion = sources.IACInstallMinion
 	s.authorizeProtectedParameterDefaults = sources.AuthorizeProtectedParameterDefaults
 	s.authorizeDeploymentDictionary = sources.AuthorizeDeploymentDictionary

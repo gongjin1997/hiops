@@ -116,11 +116,11 @@ func serviceBody(in object, update bool) (string, bool) {
 			in[f.k] = v
 		}
 	}
-	if val := str(in["deployType"]); val != "" && val != "CCE" && val != "ECS" {
-		return "部署类型只能是CCE或者ECS", true
+	if val := str(in["deployType"]); val != "" && val != httpx.LegacyDeployTypeContainer && val != "ECS" {
+		return "部署类型只能是" + httpx.LegacyDeployTypeContainer + "或者ECS", true
 	}
-	if val := str(in["testType"]); val != "" && val != "GAIA" && val != "SCRIPT" && val != "GAIA,SCRIPT" {
-		return "部署类型只能是GAIA或者SCRIPT", true
+	if val := str(in["testType"]); val != "" && val != httpx.LegacyProbeType && val != "SCRIPT" && val != httpx.LegacyProbeType+",SCRIPT" {
+		return "部署类型只能是" + httpx.LegacyProbeType + "或者SCRIPT", true
 	}
 	for _, c := range serviceCols[7:13] {
 		v := in[c.key]

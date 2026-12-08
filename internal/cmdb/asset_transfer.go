@@ -175,7 +175,7 @@ type transferredAssetBatch struct {
 	hosts                           []doc
 }
 
-// Optional Gaia perception follows HostService.save. It uses the authorized
+// Optional host inventory probe follows HostService.save. It uses the authorized
 // destination and the rows just committed by this request.
 func (s service) refreshTransferredHostPerception(r *http.Request, batch transferredAssetBatch) {
 	ctx, actor := r.Context(), r.Header.Get("userid")

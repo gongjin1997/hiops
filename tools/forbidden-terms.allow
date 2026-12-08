@@ -1,58 +1,104 @@
 # 禁用词豁免清单（格式：路径通配 规则序号或* # 原因与删除阶段）
-# 规则文件、豁免清单与基线文件自身不检查；每阶段结束时同步收缩，P8-04 清空。
+# 规则文件与豁免清单自身不检查；P2-07 起启用严格零容忍模式（无基线），每阶段结束时同步收缩，P8-04 清空。
 
 # 过渡文档与一次性升级包（P8-04 删除）
 docs/refactor/** * # 过渡期迁移对照、基线与阶段报告，P8-04 删除
 系统分析现状.md * # 过渡期现状分析文档，P8-04 删除
 internal/migrate/previous/** * # 一次性升级包与脱敏迁移样本，P8-04 删除
 
-# 3.1 云资源与外部客户端过渡保留路径（P3-06 / P3-08 删除）
+# 第三方上游版权声明与锁文件随机哈希巧合命中（按迁移对照第 1 节逐条登记）
+licenses/openjdk8-service-keys/UBUNTU-COPYRIGHT.txt 1 # 上游 OpenJDK 8 第三方版权声明原文，不可篡改
+ui/package-lock.json 7,19,21 # npm 锁文件随机 SHA-512 完整性摘要巧合命中，无实际词义
+
+# 3.1/3.5 云资源与外部客户端过渡保留路径（P3-02 / P3-06 / P3-08 删除）
 internal/deploy/cloud_runtime.go * # Salt 堆栈命令过渡运行时，P3-06/P3-08 删除
 internal/app/clouddragon_files.go * # 外部制品库，P3-08 删除
 internal/app/clouddragon_files.md * # 外部制品库说明，P3-08 删除
+internal/app/clouddragon_files_test.go * # 外部制品库契约测试，P3-08 删除
 internal/app/clouddragon_storage.go * # 外部制品库存储，P3-08 删除
 internal/app/engineering_dialing.go * # 外部拨测，P3-02/P3-08 删除
 internal/gaiaprovider/** * # 外部主机感知与拨测客户端，P3-08 删除
 internal/iacprovider/** * # 外部 IaC 平台客户端，P3-08 删除
+internal/app/server.go 14 # 过渡装配外部主机感知与拨测客户端 gaiaprovider，P3-08 删除
+internal/app/environment_storage.go 14 # 过渡按环境隔离 gaiaprovider，P3-08 删除
+internal/app/cmdb_gaia_scope_test.go 14 # 外部主机感知环境隔离测试，P3-08 删除
+internal/app/cmdb_transfer_test.go 14 # 外部主机感知迁移测试，P3-08 删除
+internal/app/engineering_dialing_deadline_test.go 14 # 外部拨测超时测试，P3-02/P3-08 删除
+internal/app/engineering_dialing_test.go 14 # 外部拨测测试，P3-02/P3-08 删除
+internal/app/engineering_runs_test.go 14 # 工程运行外部拨测兼容测试，P3-02/P3-08 删除
+internal/cmdb/asset_catalog_test.go 14 # 资产目录外部主机感知测试，P3-08 删除
 
-# 过渡期旧数据库表名、索引与环境 schema（P4-12 表改名与环境 schema 统一后删除）
-internal/store/legacy_tables.go 31 # 集中存放旧表名与旧环境 schema 前缀常量，P4-12 删除
+# 3.7 原厂 API 网关签名兼容（P3-09 删除）
+internal/deploy/model_sendapi.go 26 # 平台侧 API 调用原厂签名兼容分支，P3-09 删除
+internal/deploy/steps_rules.go 26 # 平台侧 API 调用原厂签名字段名常量，P3-09 删除
+internal/deploy/abcd_parity_test.go 26 # 平台侧 API 调用步骤测试中的过渡签名字段，P3-09 删除
+internal/app/appmodel_script_sendapi_cancel_test.go 26 # 平台侧 API 调用签名集成测试，P3-09 删除
+
+# 3.7 原厂打包清单格式兼容（P3-10 删除）
+internal/delivery/kitting_heam_recovery.go 28 # 原厂打包清单基础镜像恢复逻辑，P3-10 删除
+internal/delivery/kitting_catalog.go 28 # 原厂打包清单解析分支，P3-10 删除
+internal/delivery/kitting_catalog_test.go 28 # 原厂打包清单解析测试，P3-10 删除
+internal/delivery/kitting_layer_recovery.go 28 # 原厂打包清单基础镜像角色识别，P3-10 删除
+internal/delivery/kitting_layer_recovery_test.go 28 # 原厂打包清单镜像层恢复测试，P3-10 删除
+internal/delivery/kitting_middle_copy.go 28 # 原厂打包清单中间搬运过滤条件，P3-10 删除
+internal/delivery/kitting_rules.go 28 # 原厂打包清单规则选择分支，P3-10 删除
+internal/delivery/kitting_source.go 28 # 原厂打包清单类型识别分支，P3-10 删除
+internal/delivery/kitting_verified_copy_test.go 28 # 原厂打包清单基础镜像优先级测试，P3-10 删除
+internal/delivery/package_work.go 28 # 原厂打包清单镜像队列依赖条件，P3-10 删除
+internal/app/v535_model_system_test.go 28 # 交付制品清单兼容性测试，P3-10 删除
+
+# 过渡期旧数据库表名、列名、索引与环境 schema（P4-12 表改名与环境 schema 统一后删除）
+internal/store/legacy_tables.go 15,17,18,31 # 集中存放旧表名、旧列名与旧环境 schema 前缀常量，P4-12 删除
 internal/app/engineering_runs.sql 31 # 过渡期旧表名 DDL，P4-12 删除
 internal/app/engineering_template_queue_indexes.sql 31 # 过渡期旧表名索引 DDL，P4-12 删除
-internal/delivery/path_rules_data.sql 31 # 过渡期旧表名种子 DML，P4-12 删除
+internal/delivery/path_rules_data.sql 17,18,31 # 过渡期旧表名与旧列名种子 DML，P4-12 删除
 internal/delivery/service_parameter_import_work.sql 31 # 过渡期旧表名与触发器 DDL，P4-12 删除
+internal/delivery/testdata/preparation_fixture.sql 14,19 # 过渡期旧服务目录测试夹具，P3-02/P4-12 删除
 internal/iam/access_policies.sql 31 # 过渡期旧表名 DDL，P4-12 删除
 internal/ops/basic_operations.sql 31 # 过渡期旧表名 DDL，P4-12 删除
 internal/ops/dashboard.sql 31 # 过渡期旧表名 DDL，P4-12 删除
 scripts/restore-foundation-salt.sql 31 # 过渡期旧表名恢复校验 SQL，P4-12 删除
 
-# 集中存放的过渡期旧地址前缀、旧请求头与原版契约兼容常量（P8-01 删除兼容层时删除）
-internal/httpx/compat_paths.go 1,3,10,31 # 过渡期旧接口前缀、旧请求头、旧节点兼容头与原版契约常量，P8-01 删除
+# 集中存放的过渡期旧地址前缀、旧请求头与原版契约兼容常量（P3-04 / P3-08 / P3-10 / P4-14 / P8-01 逐步清理并于 P8-01 删除）
+internal/httpx/compat_paths.go 1,3,5,6,10,12,14,17,18,19,20,21,25,27,31 # 过渡期旧接口前缀、旧请求头、旧节点兼容头与原版协议契约常量，P8-01 删除
 
 # 原版前端包、页面适配与过渡期旧接口前端调用（P6-16 新前端上线并删除原版前端后删除）
 internal/web/releases/** * # 原版前端压缩包，P6-16 删除
 internal/businesspage/** * # 原版页面清单，P6-16 删除
-internal/web/*.go 31 # 原版前端包加载、注入与页面适配，P6-16 删除
-internal/web/*.js 31 # 原版前端页面注入脚本，P6-16 删除
-internal/web/*.css 31 # 原版前端页面样式适配，P6-16 删除
-internal/web/dist/assets/*.js 31 # 由过渡期 ui/src 构建产物中的原版接口路径，P6-16 删除
+internal/web/archive.go 3,4,31 # 原版前端压缩包路径映射，P6-16 删除
+internal/web/archive_test.go 31 # 原版前端压缩包映射测试，P6-16 删除
+internal/web/cmdb_enrollment.go 31 # 原版资产页主机接入适配，P6-16 删除
+internal/web/delivery_picker.go 17 # 原版交付页对象存储路径适配，P6-16 删除
+internal/web/entry.js 31 # 原版前端入口脚本，P6-16 删除
+internal/web/header.go 3 # 原版共享页头适配，P6-16 删除
+internal/web/navigation.css 8,22,25,31 # 原版前端导航样式覆盖，P6-16 删除
+internal/web/navigation.js 3,22,23,31 # 原版前端导航注入脚本，P6-16 删除
+internal/web/operation_risk.go 5,22,23,25,31 # 原版前端高危操作弹窗适配，P6-16 删除
+internal/web/page-environment.js 31 # 原版前端环境上下文注入脚本，P6-16 删除
+internal/web/salt_minion_entry.go 31 # 原版 Salt 节点页入口适配，P6-16 删除
+internal/web/settings-entry.js 31 # 原版系统管理入口脚本，P6-16 删除
+internal/web/site.go 3,22,31 # 原版前端包加载与页面适配，P6-16 删除
+internal/web/site_test.go 3,4,5,31 # 原版前端包适配测试，P6-16 删除
+internal/web/system_entry.go 31 # 原版系统设置入口适配，P6-16 删除
+internal/web/dist/assets/*.js 12,18,26,31 # 过渡期 ui/src 构建产物中的原版接口路径与字段，P6-16 删除
 ui/src/access-policies.jsx 31 # 过渡期调用原版权限与环境绑定接口，P6-16 删除
 ui/src/entry-path.js 31 # 过渡期原版门户与系统管理跳转路径，P6-16 删除
 ui/src/host-enrollment.jsx 31 # 过渡期调用原版主机接入接口，P6-16 删除
 ui/src/salt-minions.jsx 31 # 过渡期调用原版 Salt 绑定与受管文件接口，P6-16 删除
 ui/src/system-admin.jsx 31 # 过渡期调用原版菜单接口，P6-16 删除
 ui/src/system-integrations.jsx 31 # 过渡期调用原版对象存储配置接口，P6-16 删除
-ui/src/v535-workbench.jsx 31 # 过渡期调用原版部署模板与规格接口，P6-16 删除
+ui/src/system-registry.jsx 18 # 过渡期原版镜像仓库签名认证模式键值，P6-16 删除
+ui/src/v535-workbench.jsx 12,26,31 # 过渡期原版组件模板类型、接口签名字段与旧接口路径，P3-04/P3-09/P6-16 删除
 
-# 过渡期旧表与旧页面/旧接口回归验证脚本（随 P4-12 / P6-16 / P8-01 同步清理）
+# 过渡期旧表与旧页面/旧接口回归验证脚本（随 P3-10 / P4-12 / P6-16 / P8-01 同步清理）
 scripts/check-app-models.cjs 31 # 过渡期验证原版应用部署页，P6-16 删除
 scripts/check-basic-operations.cjs 31 # 过渡期验证原版基础运维页，P6-16 删除
 scripts/check-business-environment.cjs 31 # 过渡期验证原版业务环境页，P6-16 删除
-scripts/check-console-menu.cjs 31 # 过渡期验证原版菜单与入口页，P6-16 删除
-scripts/check-kitting-image 31 # 过渡期验证原版齐套镜像接口与旧表，P4-12/P8-01 删除
-scripts/check-local-accounts.cjs 31 # 过渡期验证原版门户与账号跳转，P6-16 删除
+scripts/check-console-menu.cjs 22,31 # 过渡期验证原版菜单与入口页，P6-16 删除
+scripts/check-kitting-image 20,31 # 过渡期验证原版齐套镜像接口、挂载类型与旧表，P3-10/P4-12/P8-01 删除
+scripts/check-local-accounts.cjs 3,31 # 过渡期验证原版门户与退役单点登录地址，P6-16 删除
 scripts/check-platform-upgrade 31 # 过渡期验证原版升级接口与旧表，P4-12/P8-01 删除
 scripts/check-service-catalog.cjs 31 # 过渡期验证原版服务目录页，P6-16 删除
-scripts/check-system-admin.cjs 31 # 过渡期验证原版系统管理页，P6-16 删除
+scripts/check-system-admin.cjs 22,31 # 过渡期验证原版系统管理页，P6-16 删除
 scripts/verify 31 # 过渡期验证旧表名与旧环境 schema，P4-12 删除
 scripts/verify-foundation-salt-restore 31 # 过渡期验证旧 Salt 表恢复与原版接口，P4-12/P8-01 删除

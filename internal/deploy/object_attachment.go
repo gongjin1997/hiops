@@ -70,10 +70,10 @@ func appAttachmentKey(app, key string) bool {
 		return true
 	}
 	parts := strings.Split(key, "/")
-	if len(parts) == 5 && parts[0] == "hcsVmRelease" && parts[2] == app && parts[3] == "files" {
+	if len(parts) == 5 && parts[0] == httpx.LegacyTemplateReleaseRoot && parts[2] == app && parts[3] == "files" {
 		return true
 	}
-	if len(parts) != 5 && len(parts) != 6 || parts[0] != "hcsVmRelease" {
+	if len(parts) != 5 && len(parts) != 6 || parts[0] != httpx.LegacyTemplateReleaseRoot {
 		return false
 	}
 	return parts[len(parts)-4] == app && parts[len(parts)-3] == "templates" && parts[len(parts)-2] == "files"

@@ -79,7 +79,7 @@ func TestLegacyRiskApprovalProtectsInstallationHistory(t *testing.T) {
 	}
 	var code *http.Cookie
 	for _, c := range w.Result().Cookies() {
-		if c.Name == "orc-api-code" && c.Path == httpx.LegacyPrefix && c.MaxAge == 120 {
+		if c.Name == httpx.LegacyRiskAPICodeCookie && c.Path == httpx.LegacyPrefix && c.MaxAge == 120 {
 			code = c
 		}
 	}
@@ -90,10 +90,10 @@ func TestLegacyRiskApprovalProtectsInstallationHistory(t *testing.T) {
 	check := func(resource string, rule int) portalInput {
 		return legacyBody(portalInput{"processNumber": order, "resourcesObjects": []string{resource}, "rulesId": rule})
 	}
-	checkNumber := legacyRiskAPI + "/orc-number-check"
+	checkNumber := legacyRiskAPI + "/" + httpx.LegacyRiskCheckSegment
 	_, rejected := request("POST", checkNumber, check(install, 7), cookies, nil, 403)
 	if errs, ok := rejected["errors"].([]any); !ok || len(errs) == 0 || errs[0].(map[string]any)["detail"] == "" {
-		t.Fatalf("missing ORC error detail array: %v", rejected)
+		t.Fatalf("missing risk error detail array: %v", rejected)
 	}
 	decision := riskDecision{Status: "approved", Reason: "change policy review"}
 	request("POST", api+"/"+order+"/decision", decision, adminCookies, nil, 409)
@@ -101,12 +101,12 @@ func TestLegacyRiskApprovalProtectsInstallationHistory(t *testing.T) {
 	request("POST", checkNumber, check("other-resource", 7), cookies, nil, 403)
 	request("POST", checkNumber, check(install, 8), cookies, nil, 403)
 	w, response = request("POST", checkNumber, check(install, 7), cookies, nil, 200)
-	token := w.Header().Get("X-ORC-Token")
+	token := w.Header().Get(httpx.LegacyRiskTokenHeader)
 	if token == "" || response["data"] != "Success" || response["meta"].(map[string]any)["workOrderInfo"] == nil {
 		t.Fatal(response)
 	}
 	request("POST", checkNumber, check(install, 7), cookies, nil, 409)
-	proofs := map[string]string{"X-ORC-Token": token, "fourNum": order, "fourNumType": "7", "requstUrl": "/not-a-policy"}
+	proofs := map[string]string{httpx.LegacyRiskTokenHeader: token, "fourNum": order, "fourNumType": "7", "requstUrl": "/not-a-policy"}
 	request("DELETE", clear, nil, []*http.Cookie{secondSession, code}, proofs, 403)
 	request("DELETE", installationAPI+"/clear/other-resource", nil, cookies, proofs, 403)
 	_, response = request("DELETE", clear, nil, cookies, proofs, 200)

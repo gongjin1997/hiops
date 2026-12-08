@@ -421,7 +421,7 @@ func (s service) prevSpecificationByMapping(w http.ResponseWriter, r *http.Reque
 			mappings = append(mappings, m)
 		}
 	}
-	// B-class live IaC CCE lookup hook (IacStackUtil.queryMatchCceList) when configured;
+	// B-class live IaC cluster lookup hook when configured;
 	// gracefully falls back to local deploy_specification_history snapshot when offline.
 	if opts.QueryIACPrevSpecs != nil {
 		if liveOut, err := opts.QueryIACPrevSpecs(r.Context(), mappings, projectID); err == nil && liveOut != nil {

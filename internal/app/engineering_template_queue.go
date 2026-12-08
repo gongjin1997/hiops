@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
 
@@ -424,7 +425,7 @@ func (s *Server) templateWorkerAllowed(ctx context.Context, actor, operation str
 	}
 	path := engineeringTemplatePrefix + "/validate/async"
 	if operation == "import" {
-		path = engineeringTemplatePrefix + "/import/obs/async"
+		path = engineeringTemplatePrefix + "/import/" + httpx.LegacyStoreType + "/async"
 	}
 	return evaluateBusinessPolicy(ctx, db, env, role, actor, []businessRoute{{Method: http.MethodPost, Path: path}}, false)
 }

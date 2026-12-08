@@ -449,7 +449,7 @@ func hasAcceptedEngineeringTestReceipt(i engineeringItem) bool {
 	for _, entry := range checks {
 		check, _ := entry.(map[string]any)
 		switch portalText(check, "provider") {
-		case "gaia":
+		case httpx.LegacyProbeTypeLower:
 			if portalText(check, "reportId") == "" {
 				return false
 			}
@@ -494,7 +494,7 @@ func (s *Server) engineeringReceipt(ctx context.Context, tx *sql.Tx, receipt por
 			return "run", "等待检查任务完成", nil
 		}
 		return "success", "全部检查已完成", nil
-	case "gaia":
+	case httpx.LegacyProbeTypeLower:
 		if !s.options.Dialing.Available() {
 			return "run", "当前环境未配置拨测回执提供方", nil
 		}
@@ -562,18 +562,18 @@ func (s *Server) engineeringReceipt(ctx context.Context, tx *sql.Tx, receipt por
 func (s *Server) checkEngineering(ctx context.Context, tx *sql.Tx, i engineeringItem) (bool, error) {
 	options := mapField(mapField(i.config, i.stage), "config")
 	receipt := portalInput{"provider": "checks", "checks": []any{}, "attempt": engineeringInt(i.receipt["attempt"]) + 1}
-	var gaia portalInput
-	if i.stage == "start" && strings.EqualFold(portalText(options, "testType"), "GAIA") {
-		gaia = options
+	var probe portalInput
+	if i.stage == "start" && strings.EqualFold(portalText(options, "testType"), httpx.LegacyProbeType) {
+		probe = options
 	}
-	if i.stage == "test" && portalText(options, "gaiaTestConfig") == "require" {
-		gaia = mapField(options, "gaiaTest")
-		if gaia == nil {
+	if i.stage == "test" && portalText(options, httpx.LegacyProbeTestConfigKey) == "require" {
+		probe = mapField(options, httpx.LegacyProbeTestKey)
+		if probe == nil {
 			return s.failEngineering(ctx, tx, i, "缺少必需的拨测配置")
 		}
 	}
 	needsScript := i.stage == "test" && portalText(options, "scriptTestConfig") == "require"
-	if gaia == nil {
+	if probe == nil {
 		if needsScript {
 			if err := s.runEngineeringScriptCheck(ctx, tx, i, receipt); err != nil {
 				return false, err
@@ -601,14 +601,14 @@ func (s *Server) checkEngineering(ctx context.Context, tx *sql.Tx, i engineering
 	if e := tx.Commit(); e != nil {
 		return false, e
 	}
-	raw, _ := gaia["labels"].([]any)
+	raw, _ := probe["labels"].([]any)
 	labels := make([]string, 0, len(raw))
 	for _, v := range raw {
 		if label, ok := v.(string); ok {
 			labels = append(labels, label)
 		}
 	}
-	report, remoteErr := s.options.Dialing.Create(ctx, portalText(gaia, "appId"), portalText(gaia, "reportName"), labels)
+	report, remoteErr := s.options.Dialing.Create(ctx, portalText(probe, "appId"), portalText(probe, "reportName"), labels)
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
@@ -629,7 +629,7 @@ func (s *Server) checkEngineering(ctx context.Context, tx *sql.Tx, i engineering
 		receipt["unconfirmed"] = true
 		e = s.completeEngineering(ctx, finish, i, "fail", "拨测未返回受理编号，需核对提供方", receipt)
 	} else {
-		receipt["checks"] = []any{portalInput{"provider": "gaia", "reportId": report}}
+		receipt["checks"] = []any{portalInput{"provider": httpx.LegacyProbeTypeLower, "reportId": report}}
 		e = s.scheduleEngineeringWatch(ctx, finish, i, receipt, "等待拨测报告")
 	}
 	if e != nil {

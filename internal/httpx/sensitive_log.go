@@ -7,7 +7,7 @@ import (
 	"sync"
 )
 
-// DefaultSensitiveLogWords preserves the 13 shipped roma.ops.sensitivewords
+// DefaultSensitiveLogWords preserves the 13 default sensitive log words
 // keywords loaded by legacy ops-common SensitiveLogConveterInit.init.
 var DefaultSensitiveLogWords = []string{
 	"seckey", "authkey", "password", "passwd", "pwd", "token", "auth",

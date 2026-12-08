@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"hiops/internal/httpx"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -150,11 +151,11 @@ func TestKittingFoundationStructureStagesAndMovesZIP(t *testing.T) {
 	}
 	if _, err = db.Exec(`INSERT INTO ` + store.LegacyTablePrefix + `path_ruleset(family,id,name,creator,updater)
  VALUES('foundation','release-set','独立工程规则','fixture','fixture');
- INSERT INTO ` + store.LegacyTablePrefix + `path_rule(family,id,ruleset_id,name,obs_rule,variables,creator,updater)
+ INSERT INTO ` + store.LegacyTablePrefix + `path_rule(family,id,ruleset_id,name,` + store.LegacyColStoreRule + `,variables,creator,updater)
  VALUES('foundation','notes-rule','release-set','Release Notes','signed/{deploy_version}/{service}/',
  '[{"scope":"version","mapfield":"version","varname":"deploy_version"},
  {"scope":"package","mapfield":"path","splitrule":"/,0","varname":"service"}]'::jsonb,'fixture','fixture');
- INSERT INTO ops_project_category_t(projectcode,name,source_bucket,target_bucket,source_obs,target_obs,rulesetid)
+ INSERT INTO ops_project_category_t(projectcode,name,source_bucket,target_bucket,` + store.LegacyColSourceStore + `,` + store.LegacyColTargetStore + `,rulesetid)
  VALUES('kitting','制品工程','origin','target','kitting-source','kitting-target','release-set');`); err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +174,7 @@ func TestKittingFoundationStructureStagesAndMovesZIP(t *testing.T) {
 		return body
 	}
 	registered := call("structure", object{
-		"projectcode": "kitting", "version": "1.2.3.4", "importType": "obs", "jsonPathOnObs": "source/package.json",
+		"projectcode": "kitting", "version": "1.2.3.4", "importType": httpx.LegacyStoreType, httpx.LegacyFieldJSONPathOnStore: "source/package.json",
 	}, "200")
 	id := registered["id"].(string)
 	call("items-process", object{"projectCode": "foreign", "projectId": id}, "201")
@@ -209,7 +210,7 @@ func TestKittingFoundationStructureStagesAndMovesZIP(t *testing.T) {
 	drain(3)
 	mu.Lock()
 	if copyCalls != 3 || listCalls != 4 {
-		t.Fatalf("same OBS issued %d copies and %d listing pages, want 3 and 4", copyCalls, listCalls)
+		t.Fatalf("same store issued %d copies and %d listing pages, want 3 and 4", copyCalls, listCalls)
 	}
 	loseReply = true
 	files["/origin/source/api/1/notes.txt"] = []byte("updated after real request")

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/csv"
 	"fmt"
+	"hiops/internal/httpx"
 	"io"
 	"net/http"
 	"strconv"
@@ -32,8 +33,8 @@ var specificationColumnsV535 = append(append([]column(nil), specificationColumns
 func (s service) registerSpecificationBooks(mux *http.ServeMux, wrap func(http.Handler) http.Handler, opts Options) {
 	mountExact(mux, wrap, http.MethodGet, SpecificationPrefix+"/export/all", s.exportSpecifications)
 	mountExact(mux, wrap, http.MethodPost, SpecificationPrefix+"/import/file", s.importSpecificationFile)
-	mountExact(mux, wrap, http.MethodPost, SpecificationPrefix+"/import/obs", func(w http.ResponseWriter, r *http.Request) {
-		s.importSpecificationOBS(w, r, opts)
+	mountExact(mux, wrap, http.MethodPost, SpecificationPrefix+"/import/"+httpx.LegacyStoreType, func(w http.ResponseWriter, r *http.Request) {
+		s.importSpecificationObjectStore(w, r, opts)
 	})
 }
 
@@ -78,7 +79,7 @@ func (s service) importSpecificationFile(w http.ResponseWriter, r *http.Request)
 	s.importSpecificationBook(w, r, file)
 }
 
-func (s service) importSpecificationOBS(w http.ResponseWriter, r *http.Request, opts Options) {
+func (s service) importSpecificationObjectStore(w http.ResponseWriter, r *http.Request, opts Options) {
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, preparationBookLimit))
 	if err != nil {
 		wire.Write(w, r, systemError())
@@ -96,7 +97,7 @@ func (s service) importSpecificationOBS(w http.ResponseWriter, r *http.Request, 
 	}
 	key := str(data["filePath"])
 	if key == "" {
-		wire.Write(w, r, bad("obs地址不能为空"))
+		wire.Write(w, r, bad("对象存储地址不能为空"))
 		return
 	}
 	if strings.HasSuffix(key, "/") {

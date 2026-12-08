@@ -50,7 +50,7 @@ func (u *upgradeSelection) UnmarshalJSON(raw []byte) error {
 		func() error { return readString("kittingVersion", &u.KittingVersion) },
 		func() error { return readString("jsonPath", &u.JSONPath) },
 		func() error { return readBool(httpx.LegacyUpgradeFieldUpdate, &u.UpdatePlatform) },
-		func() error { return readBool(httpx.LegacyUpgradeFieldCSB, &u.UpdateExternal) },
+		func() error { return readBool(httpx.LegacyUpgradeFieldExternal, &u.UpdateExternal) },
 	} {
 		if err := fn(); err != nil {
 			return err
@@ -157,7 +157,7 @@ func (s *Service) platformUpgradeCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	platformUpgradeResult(w, r, httpx.PortalInput{
 		"version": rel.Version, "kittingVersion": rel.Version, "jsonPath": ManifestName,
-		"numericVersion": VersionValue(rel.Version), httpx.LegacyUpgradeFieldUpdate: true, httpx.LegacyUpgradeFieldCSB: false,
+		"numericVersion": VersionValue(rel.Version), httpx.LegacyUpgradeFieldUpdate: true, httpx.LegacyUpgradeFieldExternal: false,
 		"description": "可安装的 Go 离线发行", httpx.LegacyUpgradeFieldApps: httpx.LegacyUpgradeAppValue, "schemaVersion": rel.SchemaVersion,
 		"sha256": rel.BundleDigest, "binarySha256": rel.BinaryDigest,
 	}, err)
@@ -277,7 +277,7 @@ func upgradeProjectSummary(id, status, stage, version string) httpx.PortalInput 
 	}
 	return httpx.PortalInput{"id": id, "projectId": id, "version": version, "kittingVersion": version,
 		"status": visibleStatus, "executionStatus": status, "stage": visibleStage, "stageNum": stageNumber,
-		"stageStatus": visibleStatus, httpx.LegacyUpgradeFieldUpdate: true, httpx.LegacyUpgradeFieldCSB: false}
+		"stageStatus": visibleStatus, httpx.LegacyUpgradeFieldUpdate: true, httpx.LegacyUpgradeFieldExternal: false}
 }
 
 func (s *Service) platformUpgradeConfirm(w http.ResponseWriter, r *http.Request) {

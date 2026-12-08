@@ -34,7 +34,7 @@ func (o ObjectStore) PutStream(ctx context.Context, bucket, key string, body io.
 	return o.PutStreamWithMetadata(ctx, bucket, key, body, size, nil)
 }
 
-// PutStreamWithMetadata includes supplied user metadata in the OBS Signature V2 request.
+// PutStreamWithMetadata includes supplied user metadata in the object storage Signature V2 request.
 func (o ObjectStore) PutStreamWithMetadata(ctx context.Context, bucket, key string, body io.Reader, size int64, metadata map[string]string) error {
 	if o.IsNative() {
 		if len(metadata) != 0 {

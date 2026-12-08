@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"hiops/internal/httpx"
 	"io"
 	"math/big"
 	"regexp"
@@ -36,7 +37,7 @@ type DeploymentFunctionResolver struct {
 
 const (
 	ecsPasswordSpecial   = "-_=+[{}]<>?%@^"
-	gaussPasswordSpecial = "~!@#%^*-_=+?"
+	dbPasswordSpecial    = "~!@#%^*-_=+?"
 	redisPasswordSpecial = "-_=+{}<>?@^*&!"
 )
 
@@ -153,7 +154,7 @@ func hasDeploymentFunction(text string) bool {
 
 func isDeploymentFunction(name string) bool {
 	switch name {
-	case "envVal", "randomPass", "randomEcsPwd", "randomGaussPwd", "randomRedisPwd", "getToken":
+	case "envVal", "randomPass", "randomEcsPwd", httpx.LegacyFnRandomDBPwd, "randomRedisPwd", "getToken":
 		return true
 	default:
 		return false
@@ -220,8 +221,8 @@ func evaluateDeploymentFunction(ctx context.Context, name, arg string, scope Dep
 		return deploymentResourcePassword(ctx, scope, resolver)
 	case "randomEcsPwd":
 		return deploymentRandomPassword(ecsPasswordSpecial)
-	case "randomGaussPwd":
-		return deploymentRandomPassword(gaussPasswordSpecial)
+	case httpx.LegacyFnRandomDBPwd:
+		return deploymentRandomPassword(dbPasswordSpecial)
 	case "randomRedisPwd":
 		return deploymentRandomPassword(redisPasswordSpecial)
 	case "getToken":
@@ -261,8 +262,8 @@ func deploymentResourcePassword(ctx context.Context, scope DeploymentFunctionSco
 		key, special = "adminPass", ecsPasswordSpecial
 	case "dnsBind":
 		key, special = "redisPass", redisPasswordSpecial
-	case "gaussOp":
-		key, special = "dbPass", gaussPasswordSpecial
+	case httpx.LegacyStepDBOp:
+		key, special = "dbPass", dbPasswordSpecial
 	default:
 		return "", errDeploymentFunctionArgs
 	}

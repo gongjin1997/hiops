@@ -33,7 +33,7 @@ func TestAppModelReleaseDictionaryAndPortableGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec(`INSERT INTO sys_data_dictionary_t(dic_code,dic_name,dic_ext_value1) VALUES
- ('releaseVersion','Version','IAC_PARAM(ops-release)'),('disableHcsS3Upload','Disabled','true');
+ ('releaseVersion','Version','IAC_PARAM(ops-release)'),('` + httpx.LegacyDisableUploadSetting + `','Disabled','true');
  INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES
  ('ops_configlabel_t','settings','{"appId":"owner","labelName":"部署参数"}'),
  ('ops_configparams_t','secret','{"confId":"settings","key":"TOKEN","type":"pwd","value":"source-secret"}'),
@@ -89,7 +89,7 @@ func TestAppModelReleaseDictionaryAndPortableGroup(t *testing.T) {
 			t.Fatal("disabled or cross-environment export was not blocked", app, denied, err)
 		}
 	}
-	if _, err := db.Exec(`UPDATE sys_data_dictionary_t SET dic_ext_value1='false' WHERE dic_code='disableHcsS3Upload'`); err != nil {
+	if _, err := db.Exec(`UPDATE sys_data_dictionary_t SET dic_ext_value1='false' WHERE dic_code='` + httpx.LegacyDisableUploadSetting + `'`); err != nil {
 		t.Fatal(err)
 	}
 	reply := export("owner")
@@ -99,7 +99,7 @@ func TestAppModelReleaseDictionaryAndPortableGroup(t *testing.T) {
 	}
 	ref := manifest.objects("appMemberArray")[0].objects("steps")[0].string("filePath")
 	object, _, _, err := parseJSONBundleAttachment(ref)
-	if err != nil || !strings.HasPrefix(object, "hcsVmRelease/r-secret/owner/files/") {
+	if err != nil || !strings.HasPrefix(object, httpx.LegacyTemplateReleaseRoot+"/r-secret/owner/files/") {
 		t.Fatal("release dictionary did not select original group export directory", object, err)
 	}
 	mu.Lock()
@@ -111,7 +111,7 @@ func TestAppModelReleaseDictionaryAndPortableGroup(t *testing.T) {
 	}
 	call("POST", SyncPrefix+"/pushModels", "owner", fmt.Sprintf(`{"ids":[%q]}`, id), "200")
 	mu.Lock()
-	config := string(objects["/templates/hcsVmRelease/r-secret/owner/templates/configs/"+name+".json"])
+	config := string(objects["/templates/"+httpx.LegacyTemplateReleaseRoot+"/r-secret/owner/templates/configs/"+name+".json"])
 	mu.Unlock()
 	if !strings.Contains(config, `"redacted":true`) || strings.Contains(config, "source-secret") {
 		t.Fatal("release config was not sanitized")

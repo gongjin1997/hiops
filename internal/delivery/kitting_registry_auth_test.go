@@ -16,7 +16,7 @@ import (
 	"testing"
 )
 
-func TestKittingSWRLoginAndScopedTokenRefresh(t *testing.T) {
+func TestKittingSignedRegistryLoginAndScopedTokenRefresh(t *testing.T) {
 	upstream := os.Getenv("HIOPS_TEST_OCI_REGISTRY")
 	if upstream == "" {
 		t.Skip("HIOPS_TEST_OCI_REGISTRY is unset")
@@ -54,7 +54,7 @@ func TestKittingSWRLoginAndScopedTokenRefresh(t *testing.T) {
 			if issued.Load() == 0 {
 				n, p, ok := r.BasicAuth()
 				if !ok || n != user || p != password {
-					t.Error("incorrect direct SWR login")
+					t.Error("incorrect direct signed registry login")
 				}
 			}
 			scope := "pull,push"

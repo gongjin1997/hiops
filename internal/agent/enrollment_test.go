@@ -110,8 +110,8 @@ func TestEnrollmentLostClaimAndConfirmedFirstBoot(t *testing.T) {
 			record.Status = "claimed"
 			_ = json.NewEncoder(w).Encode(record)
 		case agentproto.EnrollObservePath:
-			var obs agentproto.EnrollObserve
-			if json.NewDecoder(r.Body).Decode(&obs) != nil || obs.AgentSHA256 != digest || obs.Name != tkt.Name || obs.Address != tkt.Address || obs.ID != tkt.ID || r.Header.Get("X-Node-ID") != tkt.NodeID || enrollmentDigestText(bearer) != secretHash {
+			var observation agentproto.EnrollObserve
+			if json.NewDecoder(r.Body).Decode(&observation) != nil || observation.AgentSHA256 != digest || observation.Name != tkt.Name || observation.Address != tkt.Address || observation.ID != tkt.ID || r.Header.Get("X-Node-ID") != tkt.NodeID || enrollmentDigestText(bearer) != secretHash {
 				t.Error("invalid boot proof")
 				w.WriteHeader(401)
 				return

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/md5"
 	"fmt"
+	"hiops/internal/httpx"
 	"net/http"
 	"path"
 	"sort"
@@ -32,8 +33,8 @@ func (s service) queryObjectAttachments(r *http.Request, in document) (reply, er
 	if !s.store.Configured() || s.store.DefaultBucket == "" {
 		return reply{}, modelError("未配置应用部署对象存储")
 	}
-	if source == "CloudDragon" {
-		return reply{}, modelError("未配置 CloudDragon 制品提供方")
+	if source == httpx.LegacyExternalArtifactSource {
+		return reply{}, modelError("未配置外部制品库提供方")
 	}
 	dir := app + "/"
 	if source != "" && source != "S3File" {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/httpx"
 	"io"
 	"net/http"
 	"path"
@@ -54,9 +55,9 @@ func structureKitting(tx *sql.Tx, r *http.Request, in object, opts Options) (obj
 	}
 	var origin, bucket, ruleset string
 	var ruleProjectBytes []byte
-	err := tx.QueryRowContext(ctx, `SELECT coalesce(source_obs,''),coalesce(source_bucket,''),coalesce(rulesetid,'')
-  ,jsonb_build_object('projectcode',projectcode,'name',name,'description',description,'sourceOBS',source_obs,'sourceBucket',source_bucket,
- 'targetOBS',target_obs,'targetBucket',target_bucket,'imageRepo',image_repo,'imageOrga',image_orga,'rulesetid',rulesetid,'status',status)
+	err := tx.QueryRowContext(ctx, `SELECT coalesce(`+hiopsstore.LegacyColSourceStore+`,''),coalesce(source_bucket,''),coalesce(rulesetid,'')
+  ,jsonb_build_object('projectcode',projectcode,'name',name,'description',description,'`+httpx.LegacyFieldSourceStore+`',`+hiopsstore.LegacyColSourceStore+`,'sourceBucket',source_bucket,
+ '`+httpx.LegacyFieldTargetStore+`',`+hiopsstore.LegacyColTargetStore+`,'targetBucket',target_bucket,'imageRepo',image_repo,'imageOrga',image_orga,'rulesetid',rulesetid,'status',status)
  FROM ops_project_category_t WHERE projectcode=$1`, code).Scan(&origin, &bucket, &ruleset, &ruleProjectBytes)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ruleArgumentError("The project Category does not exist")
@@ -73,7 +74,7 @@ func structureKitting(tx *sql.Tx, r *http.Request, in object, opts Options) (obj
 	}
 	source := modelKittingSource(opts)
 	manifest := kittingManifest{content: in}
-	if importType == "obs" || origin != "" && kittingNeedsRestore(in) {
+	if importType == httpx.LegacyStoreType || origin != "" && kittingNeedsRestore(in) {
 		repo, err := loadRepository(ctx, tx, opts.CredentialKey, origin)
 		if err != nil {
 			return nil, err
@@ -86,8 +87,8 @@ func structureKitting(tx *sql.Tx, r *http.Request, in object, opts Options) (obj
 			return repo.store.OpenObject(ctx, bucket, key)
 		}}
 	}
-	if importType == "obs" {
-		manifest, err = source.readManifest(ctx, str(in["jsonPathOnObs"]))
+	if importType == httpx.LegacyStoreType {
+		manifest, err = source.readManifest(ctx, str(in[httpx.LegacyFieldJSONPathOnStore]))
 		if err != nil {
 			return nil, err
 		}
@@ -134,7 +135,7 @@ func structureKitting(tx *sql.Tx, r *http.Request, in object, opts Options) (obj
 		"status": firstKittingValue(manifest.content, "kitting_type", "Type"), "createdBy": actor(r),
 		"createdDate": time.Now().UnixMilli(), "pathPrefix": prefix, "targetBucket": in["targetBucket"],
 		"operateType": kittingOperateType(manifest.content), "origVersion": firstKittingValue(manifest.content, "origVersion", "version"),
-		"importType": importType, "jsonPathOnObs": in["jsonPathOnObs"], "kittingKind": catalog.kind,
+		"importType": importType, httpx.LegacyFieldJSONPathOnStore: in[httpx.LegacyFieldJSONPathOnStore], "kittingKind": catalog.kind,
 	}
 	var ruleProject object
 	if err = json.Unmarshal(ruleProjectBytes, &ruleProject); err != nil {
@@ -257,7 +258,7 @@ func (s service) resolveModelKitting(r *http.Request, in object, opts Options) (
 		"origVersion": firstKittingValue(manifest.content, "version", "Version"),
 		"status":      str(manifest.content["kitting_type"]),
 		"version":     version, "byname": version, "kittingKind": catalog.kind, "createdBy": actor(r),
-		"createdDate": time.Now().UnixMilli(), "jsonPathOnObs": key, "operateType": kittingOperateType(manifest.content), "projectId": project,
+		"createdDate": time.Now().UnixMilli(), httpx.LegacyFieldJSONPathOnStore: key, "operateType": kittingOperateType(manifest.content), "projectId": project,
 	}
 	if catalog.kind != "classic" {
 		meta["operateType"] = catalog.kind

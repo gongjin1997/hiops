@@ -22,8 +22,8 @@ import (
 )
 
 const projectImportSelection = Prefix + "/import/select"
-const FilePreviewPath = httpx.LegacyPrefix + "/model/api/deploy/file/view/obs"
-const fileDownloadPath = httpx.LegacyPrefix + "/model/api/deploy/file/download/obs"
+const FilePreviewPath = httpx.LegacyPrefix + "/model/api/deploy/file/view/" + httpx.LegacyStoreType
+const fileDownloadPath = httpx.LegacyPrefix + "/model/api/deploy/file/download/" + httpx.LegacyStoreType
 
 func registerProjectFiles(m *http.ServeMux, wrap func(http.Handler) http.Handler, opts Options) {
 	mountExact(m, wrap, "POST", projectImportSelection, func(w http.ResponseWriter, r *http.Request) {

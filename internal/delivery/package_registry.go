@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/httpx"
 	"hiops/internal/store"
 	"net/http"
 	"path"
@@ -27,7 +28,7 @@ CREATE INDEX ` + store.LegacyTablePrefix + `package_items_version ON ` + store.L
 const versionDTO = "(metadata || jsonb_build_object('id',id))"
 const itemDTO = "((metadata - '_middleImageCopy') || jsonb_build_object('id',id,'projectid',version_id))"
 
-var versionKeys = strings.Fields("origid projectcode name byname version description status createdBy createdDate pathPrefix targetBucket operateType origVersion importType jsonPathOnObs")
+var versionKeys = append(strings.Fields("origid projectcode name byname version description status createdBy createdDate pathPrefix targetBucket operateType origVersion importType"), httpx.LegacyFieldJSONPathOnStore)
 var itemKeys = strings.Fields("origpackid type tagInfo checksumSha256 checksumMd5 pathType origdirectory origpath currpath pathname version isorigpackexist iscurrpackexist ismidpackexist packcate schematar serviceName name taskid iszippack fullname mediumpath createdDate ruleVariable serialNumber log signatureFilepath imageType baseImageRepoUrl")
 
 func packageMetadata(input object, keys []string) object {

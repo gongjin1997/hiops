@@ -191,7 +191,7 @@ func menuChildren(rows []Menu, root int) []jsonMap {
 }
 func (s menuService) menuTree(r *http.Request, v httpx.PortalViewer, in jsonMap) (jsonMap, error) {
 	lang := "zh-CN"
-	if cookie, err := r.Cookie("_ROMA_LANG"); err == nil && strings.EqualFold(cookie.Value, "en-US") {
+	if cookie, err := r.Cookie(httpx.LegacyLangCookie); err == nil && strings.EqualFold(cookie.Value, "en-US") {
 		lang = "en-US"
 	}
 	condition := "true"

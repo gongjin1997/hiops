@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Plus, RefreshCw, ShieldCheck } from "lucide-react";
 import { api, Field, Modal } from "./shared";
 
-async function obsRequest(path, { environment, body, signal } = {}) {
+async function objectStoreRequest(path, { environment, body, signal } = {}) {
   const headers = { "Content-Type": "application/json" };
   if (environment) headers["X-HiOPS-Environment"] = environment;
   const response = await fetch(path, {
@@ -28,7 +28,7 @@ async function obsRequest(path, { environment, body, signal } = {}) {
   return data;
 }
 
-function OBSRepositoryModal({ item, environment, close, saved }) {
+function ObjectStoreRepositoryModal({ item, environment, close, saved }) {
   const isEdit = Boolean(item?.id);
   const [sigVer, setSigVer] = useState(item?.signatureVersion || "v4");
   const [busy, setBusy] = useState(false);
@@ -51,7 +51,7 @@ function OBSRepositoryModal({ item, environment, close, saved }) {
     setBusy(true);
     setError("");
     try {
-      await obsRequest("/liveops/foundation/api/obsconfig/" + (isEdit ? "update" : "save"), {
+      await objectStoreRequest("/liveops/foundation/api/obsconfig/" + (isEdit ? "update" : "save"), {
         environment,
         body,
       });
@@ -62,7 +62,7 @@ function OBSRepositoryModal({ item, environment, close, saved }) {
     }
   }
 
-  return <Modal className="sys-admin-modal" title={isEdit ? "编辑对象存储仓库 · " + item.name : "新建对象存储仓库（MinIO / OBS）"} close={() => { if (!busy) close(); }}>
+  return <Modal className="sys-admin-modal" title={isEdit ? "编辑对象存储仓库 · " + item.name : "新建对象存储仓库（S3 兼容）"} close={() => { if (!busy) close(); }}>
     <form className="sys-admin-form" onSubmit={submit}>
       <Field label="仓库名称"><input name="name" defaultValue={item?.name || ""} maxLength={64} required autoFocus /></Field>
       <Field label="协议签名版本">
@@ -133,7 +133,7 @@ export function SystemIntegrationsWorkbench() {
     if (!selectedEnv) return;
     const controller = new AbortController();
     setRepos(prev => ({ ...prev, loading: true, error: "" }));
-    obsRequest("/liveops/foundation/api/obsconfig/query", {
+    objectStoreRequest("/liveops/foundation/api/obsconfig/query", {
       environment: selectedEnv,
       body: { pageNum: 1, pageSize: 50 },
       signal: controller.signal,
@@ -151,7 +151,7 @@ export function SystemIntegrationsWorkbench() {
   async function deleteRepo(item) {
     setFeedback({ message: "", error: "" });
     try {
-      await obsRequest("/liveops/foundation/api/obsconfig/delete", {
+      await objectStoreRequest("/liveops/foundation/api/obsconfig/delete", {
         environment: selectedEnv,
         body: { id: item.id },
       });
@@ -176,7 +176,7 @@ export function SystemIntegrationsWorkbench() {
         <RefreshCw size={15} aria-hidden="true" />刷新状态
       </button>
       {selectedEnv ? <button type="button" className="sys-admin-button is-primary" onClick={() => setEditingRepo({})}>
-        <Plus size={15} aria-hidden="true" />新建 MinIO / OBS 仓库
+        <Plus size={15} aria-hidden="true" />新建对象存储仓库
       </button> : null}
     </div>
 
@@ -196,7 +196,7 @@ export function SystemIntegrationsWorkbench() {
       </div>
     </div> : null}
 
-    <h2 style={{ fontSize: 16, margin: "12px 0 8px" }}>对象存储仓库（支持同实例混用自建 MinIO SigV4 与历史 OBS SigV2）</h2>
+    <h2 style={{ fontSize: 16, margin: "12px 0 8px" }}>对象存储仓库（支持 S3 兼容 SigV4 与历史 SigV2）</h2>
     {repos.error ? <p role="alert" className="sys-admin-error">{repos.error}</p> : null}
     <div className="sys-admin-table-wrap" style={{ marginBottom: 20 }}>
       <table className="sys-admin-table">
@@ -210,7 +210,7 @@ export function SystemIntegrationsWorkbench() {
         </thead>
         <tbody>
           {repos.loading ? <tr><td colSpan={4} className="sys-admin-empty">正在读取对象存储仓库…</td></tr> :
-            repos.items.length === 0 ? <tr><td colSpan={4} className="sys-admin-empty">当前环境尚未登记单仓库对象存储，点击「新建 MinIO / OBS 仓库」即可配置（或沿用全局环境变量）。</td></tr> :
+            repos.items.length === 0 ? <tr><td colSpan={4} className="sys-admin-empty">当前环境尚未登记单仓库对象存储，点击「新建对象存储仓库」即可配置（或沿用全局环境变量）。</td></tr> :
               repos.items.map(item => <tr key={item.id}>
                 <td><strong>{item.name}</strong></td>
                 <td>
@@ -251,7 +251,7 @@ export function SystemIntegrationsWorkbench() {
       </table>
     </div>
 
-    {editingRepo ? <OBSRepositoryModal
+    {editingRepo ? <ObjectStoreRepositoryModal
       item={editingRepo}
       environment={selectedEnv}
       close={() => setEditingRepo(null)}

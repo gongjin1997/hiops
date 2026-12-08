@@ -22,18 +22,18 @@ const ProjectParamsPath = httpx.LegacyPrefix + "/model/api/project/manage/getPro
 // The released params object also has storage credential fields. Only the
 // settings used as browser metadata are selected from the dictionary.
 var projectParamKeys = map[string]string{
-	"obs.config.from":         "from",
-	"storageType":             "storageType",
-	"envConfig_cachePath":     "cachePath",
-	"envConfig_imageRepo":     "imageRepo",
-	"envConfig_imageOrga":     "imageOrga",
-	"envConfig_ruleSetId":     "ruleSetId",
-	"envConfig_sourceDirPath": "sourceDirPath",
-	"envConfig_targetDirPath": "targetDirPath",
-	"envConfig_mountDirPath":  "mountDirPath",
-	"Global.obs-endpoint":     "host",
-	"envConfig_sourceBucket":  "sourceBucket",
-	"envConfig_targetBucket":  "targetBucket",
+	httpx.LegacyStoreConfigFromKey:     "from",
+	"storageType":                      "storageType",
+	"envConfig_cachePath":              "cachePath",
+	"envConfig_imageRepo":              "imageRepo",
+	"envConfig_imageOrga":              "imageOrga",
+	"envConfig_ruleSetId":              "ruleSetId",
+	"envConfig_sourceDirPath":          "sourceDirPath",
+	"envConfig_targetDirPath":          "targetDirPath",
+	"envConfig_mountDirPath":           "mountDirPath",
+	httpx.LegacyGlobalStoreEndpointKey: "host",
+	"envConfig_sourceBucket":           "sourceBucket",
+	"envConfig_targetBucket":           "targetBucket",
 }
 
 func (s service) registerTemplateQueries(mux *http.ServeMux, wrap func(http.Handler) http.Handler, opts Options) {
@@ -42,7 +42,7 @@ func (s service) registerTemplateQueries(mux *http.ServeMux, wrap func(http.Hand
 		var out result
 		switch {
 		case errors.Is(err, objectstore.ErrStoreConfiguration) && opts.VersionSourceDir == "":
-			out = bad("缺少全局配置参数：Global.obs-endpoint")
+			out = bad("缺少全局配置参数：" + httpx.LegacyGlobalStoreEndpointKey)
 		case errors.Is(err, objectstore.ErrStoreConfiguration):
 			out = bad("未配置有效的模板制品存储")
 		case err != nil:
@@ -109,8 +109,8 @@ func projectParams(ctx context.Context, tx *sql.Tx, opts Options) (result, error
 		if !filepath.IsAbs(opts.VersionSourceDir) {
 			return bad("未配置有效的模板制品存储"), nil
 		}
-		if !strings.EqualFold(storage, "SFS") {
-			params["storageType"] = "SFS"
+		if !strings.EqualFold(storage, httpx.LegacyStorageTypeMountUpper) {
+			params["storageType"] = httpx.LegacyStorageTypeMountUpper
 		}
 		if params["sourceDirPath"] == "" {
 			params["sourceDirPath"] = opts.VersionSourceDir
@@ -125,8 +125,8 @@ func projectParams(ctx context.Context, tx *sql.Tx, opts Options) (result, error
 		delete(params, "host")
 		delete(params, "cachePath")
 	case opts.Storage.Endpoint != "":
-		if !strings.EqualFold(storage, "OBS") {
-			params["storageType"] = "OBS"
+		if !strings.EqualFold(storage, httpx.LegacyStoreTypeUpper) {
+			params["storageType"] = httpx.LegacyStoreTypeUpper
 		}
 		if params["host"] == "" && validParamHost(opts.Storage.Endpoint) {
 			params["host"] = opts.Storage.Endpoint
@@ -142,7 +142,7 @@ func projectParams(ctx context.Context, tx *sql.Tx, opts Options) (result, error
 			params["targetBucket"] = opts.Storage.DefaultBucket
 		}
 	}
-	if strings.EqualFold(params["storageType"], "SFS") {
+	if strings.EqualFold(params["storageType"], httpx.LegacyStorageTypeMountUpper) {
 		delete(params, "host")
 		delete(params, "sourceBucket")
 		delete(params, "targetBucket")

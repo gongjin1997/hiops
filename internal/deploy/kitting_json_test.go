@@ -3,6 +3,7 @@ package deploy
 import (
 	"encoding/xml"
 	"fmt"
+	"hiops/internal/httpx"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -52,16 +53,16 @@ INSERT INTO sys_data_dictionary_t(dic_code,dic_name,dic_ext_value1) VALUES ('kit
 			t.Fatal(err)
 		}
 	}
-	sfs := `{"appId":"owner","amId":"second","amName":"本地齐套","amVersion":"1","amType":"app","steps":[{"stepType":"sendFile","stepName":"三方字节","filePath":"third_party:/sfs.bin"}]}`
-	if err := os.WriteFile(filepath.Join(root, "r9/templates/appdeploy/second.json"), []byte(sfs), 0600); err != nil {
+	kitPayload := `{"appId":"owner","amId":"second","amName":"本地齐套","amVersion":"1","amType":"app","steps":[{"stepType":"sendFile","stepName":"三方字节","filePath":"third_party:/mounted.bin"}]}`
+	if err := os.WriteFile(filepath.Join(root, "r9/templates/appdeploy/second.json"), []byte(kitPayload), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "r9/special/third_party/sfs.bin"), []byte("mounted artifact"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "r9/special/third_party/mounted.bin"), []byte("mounted artifact"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
 	store := objectstore.ObjectStore{Endpoint: server.URL, DefaultBucket: "standard", AccessKey: "fixture", SecretKey: "fixture"}
-	RegisterWithStorageSources(mux, db, func(h http.Handler) http.Handler { return h }, nil, nil, StorageSources{Objects: store, KittingSFSRoot: root})
+	RegisterWithStorageSources(mux, db, func(h http.Handler) http.Handler { return h }, nil, nil, StorageSources{Objects: store, KittingKitRoot: root})
 	call := appDeployFixture(t, mux)
 	call("GET", SyncPrefix+"/kitting/r9", "owner", "", "200")
 	call("GET", SyncPrefix+"/kitting/r9", "foreign", "", "201")
@@ -74,9 +75,9 @@ INSERT INTO sys_data_dictionary_t(dic_code,dic_name,dic_ext_value1) VALUES ('kit
 	}
 	call("POST", SyncPrefix+"/importJson", "owner", request, "200")
 	call("POST", FilePrefix+"/upLoadAppModel/json", "owner", request, "201")
-	call("PUT", SyncPrefix+"/importKitting", "owner", `{"version":"r9","modelIds":["second"],"storageType":"sfs","prefixPath":"../outside"}`, "201")
+	call("PUT", SyncPrefix+"/importKitting", "owner", `{"version":"r9","modelIds":["second"],"storageType":"`+httpx.LegacyStorageTypeMount+`","prefixPath":"../outside"}`, "201")
 	for i := 0; i < 2; i++ {
-		call("PUT", SyncPrefix+"/importKitting", "owner", `{"version":"r9","modelIds":["second"],"storageType":"sfs","prefixPath":"r9/special"}`, "200")
+		call("PUT", SyncPrefix+"/importKitting", "owner", `{"version":"r9","modelIds":["second"],"storageType":"`+httpx.LegacyStorageTypeMount+`","prefixPath":"r9/special"}`, "200")
 	}
 	for id, expected := range map[string][]string{"one": {"\x00\x01\x02", "third party bytes"}, "second": {"mounted artifact"}} {
 		r := httptest.NewRequest("POST", FilePrefix+"/downLoadAppModel", strings.NewReader(fmt.Sprintf(`{"amId":%q}`, id)))

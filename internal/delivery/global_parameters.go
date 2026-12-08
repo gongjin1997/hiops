@@ -15,7 +15,7 @@ import (
 	"hiops/internal/objectstore"
 )
 
-const GlobalParameterPath = httpx.LegacyPrefix + "/model/api/csb/global/param"
+const GlobalParameterPath = httpx.LegacyPrefix + "/model/api/" + httpx.LegacyGlobalParamSegment + "/global/param"
 const protectedGlobalPrefix = httpx.LegacySecretPrefix
 
 // RestoreGlobalParameter writes one value using the same parsing, encryption,

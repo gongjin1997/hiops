@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"errors"
+	"hiops/internal/httpx"
 	"io"
 	"net/http"
 	"strconv"
@@ -153,7 +154,7 @@ func (s service) registerPreparationImports(mux *http.ServeMux, wrap func(http.H
 }
 
 func (s service) registerPreparationBookImports(mux *http.ServeMux, wrap func(http.Handler) http.Handler, opts Options, path string, read func(preparationBookSource) ([]object, error), save preparationBookSave) {
-	for _, mode := range []string{"file", "obs"} {
+	for _, mode := range []string{"file", httpx.LegacyStoreType} {
 		mountExact(mux, wrap, "POST", path+"/"+mode, func(w http.ResponseWriter, r *http.Request) {
 			r.Body = http.MaxBytesReader(w, r.Body, preparationBookLimit)
 			var reader preparationBookSource

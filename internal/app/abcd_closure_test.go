@@ -181,7 +181,7 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 		"serviceLevel":          "1",
 		"appId":                 app,
 		"templateMatch":         "stack-pay",
-		"deployType":            "CCE",
+		"deployType":            httpx.LegacyDeployTypeContainer,
 		"certReplaceTemplateId": "cert-tpl-001",
 	}, admin, 200, &svcOut)
 	if svcOut["code"] != "200" {
@@ -311,7 +311,7 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 	})
 	admin := loginProjectionUser(t, h, "admin")
 
-	// 1. A-12 (Migration 99): Save LAN HTTP MinIO (SigV4) AND Huawei OBS HTTPS (SigV2) side-by-side.
+	// 1. A-12 (Migration 99): Save LAN HTTP MinIO (SigV4) AND ObjectStore HTTPS (SigV2) side-by-side.
 	var minioOut portalInput
 	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/foundation/api/obsconfig/save", portalInput{
 		"name":             "lan-minio-v4",
@@ -329,17 +329,17 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 		t.Fatalf("unexpected MinIO repo projection: %+v", minioData)
 	}
 
-	// HTTP must STILL be rejected for SigV2 (OBS)!
-	var obsHTTPBad portalInput
+	// HTTP must STILL be rejected for SigV2 object storage!
+	var sigV2HTTPBad portalInput
 	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/foundation/api/obsconfig/save", portalInput{
-		"name":             "obs-http-bad",
+		"name":             "sigv2-http-bad",
 		"host":             "http://192.168.10.21:9000",
 		"signatureVersion": "v2",
 		"accessKeyId":      "ak",
 		"secretAccesskey":  "sk",
-	}, admin, 200, &obsHTTPBad)
-	if obsHTTPBad["code"] == "200" {
-		t.Fatalf("expected HTTP SigV2 repo to be rejected, got: %+v", obsHTTPBad)
+	}, admin, 200, &sigV2HTTPBad)
+	if sigV2HTTPBad["code"] == "200" {
+		t.Fatalf("expected HTTP SigV2 repo to be rejected, got: %+v", sigV2HTTPBad)
 	}
 
 	// 2. A-13 / C-class: sys_operationlog_t.params redacts sensitive keys + encrypts with AESGCM + decrypts on read!
@@ -400,7 +400,7 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/system/integrations/status", nil, admin, 200, &intOut)
 	rawJSON, _ := json.Marshal(intOut)
 	if strings.Contains(string(rawJSON), "miniosecret123") || strings.Contains(string(rawJSON), "minioadmin") {
-		t.Fatalf("integrations status leaked OBS credentials: %s", string(rawJSON))
+		t.Fatalf("integrations status leaked object store credentials: %s", string(rawJSON))
 	}
 	if ver, _ := intOut["schemaVersion"].(float64); int(ver) < 99 {
 		t.Fatalf("expected schemaVersion >= 99, got: %v", intOut["schemaVersion"])

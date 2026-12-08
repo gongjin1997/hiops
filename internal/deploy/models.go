@@ -46,7 +46,7 @@ type service struct {
 	store                               objectstore.ObjectStore
 	credentialKey                       string
 	configWorkKey                       string
-	kittingSFSRoot                      string
+	kittingKitRoot                      string
 	kittingBucket                       string
 	checkManagedTargets                 func(*http.Request, []string) (bool, error)
 	iacInstallMinion                    IACInstallMinionBackend

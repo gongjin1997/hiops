@@ -64,7 +64,7 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	adminLogin := login("admin", adminPass)
 	read(adminLogin, 200, nil)
 	admin := cookieOf(adminLogin)
-	for _, p := range []string{"/roma-web/sso/login", "/roma-web/sso/updateuser", "/roma-web/sso/checkcode"} {
+	for _, p := range []string{httpx.LegacySSOPrefix + "/sso/login", httpx.LegacySSOPrefix + "/sso/updateuser", httpx.LegacySSOPrefix + "/sso/checkcode"} {
 		w := do("POST", p, map[string]string{"username": "admin", "password": adminPass}, nil)
 		if w.Code < 400 || len(w.Result().Cookies()) != 0 {
 			t.Fatalf("old login accepted: %s", p)

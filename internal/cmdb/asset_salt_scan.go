@@ -32,14 +32,14 @@ type SaltHostObservation struct {
 // All Salt network I/O runs strictly outside CMDB database transactions.
 type HostSaltScanner func(ctx context.Context, project, app, actor string, names []string) ([]SaltHostObservation, error)
 
-func applySaltHostObservation(ctx context.Context, tx *sql.Tx, project, app, actor string, obs SaltHostObservation, exactAsset bool) (bool, error) {
-	if !obs.Online || obs.HostName == "" || obs.HostIP == "" {
+func applySaltHostObservation(ctx context.Context, tx *sql.Tx, project, app, actor string, observation SaltHostObservation, exactAsset bool) (bool, error) {
+	if !observation.Online || observation.HostName == "" || observation.HostIP == "" {
 		return false, nil
 	}
 	var nativeExists bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes
  WHERE project_id=$1 AND disabled_at IS NULL AND (lower(name)=lower($2) OR address=$3))`,
-		project, obs.HostName, obs.HostIP).Scan(&nativeExists); err != nil {
+		project, observation.HostName, observation.HostIP).Scan(&nativeExists); err != nil {
 		return false, err
 	}
 	if nativeExists {
@@ -47,32 +47,32 @@ func applySaltHostObservation(ctx context.Context, tx *sql.Tx, project, app, act
 	}
 	p := where(hostKind)
 	p.match("appid", app)
-	p.match("host_name", obs.HostName)
-	p.match("host_innerip", obs.HostIP)
+	p.match("host_name", observation.HostName)
+	p.match("host_innerip", observation.HostIP)
 	host, err := first(ctx, tx, p)
 	if err != nil || host == nil {
 		return false, err
 	}
-	if exactAsset && obs.AssetID != "" && host.str("id") != obs.AssetID {
+	if exactAsset && observation.AssetID != "" && host.str("id") != observation.AssetID {
 		return false, nil
 	}
 	host["status"], host["agent"], host["agent_status"] = true, true, "true"
-	if obs.OSInfo != "" {
-		host["os_info"] = obs.OSInfo
+	if observation.OSInfo != "" {
+		host["os_info"] = observation.OSInfo
 	}
-	if obs.Uname != "" {
-		host["uname"] = obs.Uname
-	} else if obs.Arch != "" {
-		host["uname"] = obs.Arch
+	if observation.Uname != "" {
+		host["uname"] = observation.Uname
+	} else if observation.Arch != "" {
+		host["uname"] = observation.Arch
 	}
-	if obs.CPU > 0 {
-		host["cpu"] = obs.CPU
+	if observation.CPU > 0 {
+		host["cpu"] = observation.CPU
 	}
-	if obs.MemoryBytes > 0 {
-		host["memory_size"] = obs.MemoryBytes
+	if observation.MemoryBytes > 0 {
+		host["memory_size"] = observation.MemoryBytes
 	}
-	if obs.DiskGB > 0 {
-		host["disk_size"] = obs.DiskGB
+	if observation.DiskGB > 0 {
+		host["disk_size"] = observation.DiskGB
 	}
 	assetChanges(host, actor, false)
 	if err := persist(ctx, tx, hostKind, host, true); err != nil {
@@ -111,8 +111,8 @@ func (s service) refreshSaltHosts(r *http.Request, names []string) int {
 	}
 	updated := 0
 	_, err = assetWrite(s, r.WithContext(scanCtx), func(ctx context.Context, tx *sql.Tx, app, actor string) (result, error) {
-		for _, obs := range observations {
-			ok, err := applySaltHostObservation(ctx, tx, project, app, actor, obs, true)
+		for _, observation := range observations {
+			ok, err := applySaltHostObservation(ctx, tx, project, app, actor, observation, true)
 			if err != nil {
 				return result{}, err
 			}
@@ -163,9 +163,9 @@ func (s service) refreshTransferredSaltHosts(r *http.Request, sourceProject, sou
 		}
 	}
 	filtered := make([]SaltHostObservation, 0, len(observations))
-	for _, obs := range observations {
-		if obs.Online && byIdentity[[2]string{obs.HostName, obs.HostIP}] {
-			filtered = append(filtered, obs)
+	for _, observation := range observations {
+		if observation.Online && byIdentity[[2]string{observation.HostName, observation.HostIP}] {
+			filtered = append(filtered, observation)
 		}
 	}
 	if len(filtered) == 0 {
@@ -178,8 +178,8 @@ func (s service) refreshTransferredSaltHosts(r *http.Request, sourceProject, sou
 		if err := catalogLock(scanCtx, tx, app); err != nil {
 			return err
 		}
-		for _, obs := range filtered {
-			if _, err := applySaltHostObservation(scanCtx, tx, targetProject, app, actor, obs, false); err != nil {
+		for _, observation := range filtered {
+			if _, err := applySaltHostObservation(scanCtx, tx, targetProject, app, actor, observation, false); err != nil {
 				return err
 			}
 		}

@@ -135,19 +135,19 @@ func TestExistingHostNativeEnrollmentPostgres(t *testing.T) {
 	assertEnrollmentNodeState(t, s.DB, record.NodeID, "", false)
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, testNativeAPI+"/agent/claim", record.NodeID, secret, nil), 401)
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", record.Token, enrollmentClaim(record, digest, "other-secret")), 409)
-	obs := enrollmentObservation(record, digest)
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, "another-node", secret, obs), 401)
-	obs.AgentSHA256 = strings.Repeat("a", 64)
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, record.NodeID, secret, obs), 409)
-	obs.AgentSHA256 = digest
-	state := enrollmentAgentCall(t, h, agentproto.EnrollObservePath, record.NodeID, secret, obs)
+	observation := enrollmentObservation(record, digest)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, "another-node", secret, observation), 401)
+	observation.AgentSHA256 = strings.Repeat("a", 64)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, record.NodeID, secret, observation), 409)
+	observation.AgentSHA256 = digest
+	state := enrollmentAgentCall(t, h, agentproto.EnrollObservePath, record.NodeID, secret, observation)
 	expectEnrollmentCode(t, state, 200)
 	assertEnrollmentNodeState(t, s.DB, record.NodeID, tokenDigest(secret), true)
 	if _, err := s.DB.Exec("UPDATE relay_node_enrollments SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", record.ID); err != nil {
 		t.Fatal(err)
 	}
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", record.Token, in), 410)
-	state = enrollmentAgentCall(t, h, agentproto.EnrollObservePath, record.NodeID, secret, obs)
+	state = enrollmentAgentCall(t, h, agentproto.EnrollObservePath, record.NodeID, secret, observation)
 	expectEnrollmentCode(t, state, 200)
 	var recovered agentproto.EnrollRecord
 	if err := json.Unmarshal(state.Body.Bytes(), &recovered); err != nil || recovered.Status != "online" || recovered.NodeID != record.NodeID || recovered.Token != "" {

@@ -32,7 +32,7 @@ var RulesSchema = `CREATE TABLE ` + hiopsstore.LegacyTablePrefix + `path_ruleset
  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(family,id), UNIQUE(family,name)
 );
 CREATE TABLE ` + hiopsstore.LegacyTablePrefix + `path_rule (
- family text NOT NULL, id text NOT NULL, ruleset_id text NOT NULL, name text NOT NULL, name_cn text, obs_rule text, swr_rule text, variables jsonb NOT NULL DEFAULT '[]' CHECK(jsonb_typeof(variables)='array'),
+ family text NOT NULL, id text NOT NULL, ruleset_id text NOT NULL, name text NOT NULL, name_cn text, ` + hiopsstore.LegacyColStoreRule + ` text, ` + hiopsstore.LegacyColRegistryRule + ` text, variables jsonb NOT NULL DEFAULT '[]' CHECK(jsonb_typeof(variables)='array'),
  creator text NOT NULL, updater text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(family,id), FOREIGN KEY(family,ruleset_id) REFERENCES ` + hiopsstore.LegacyTablePrefix + `path_ruleset(family,id) ON DELETE CASCADE,
  UNIQUE(family,ruleset_id,name)
@@ -187,7 +187,7 @@ func (a artifactRules) projection() string {
 	if a.sets {
 		common += `,'description',coalesce(description,'')`
 	} else {
-		common += `,'nameCn',name_cn,'obsrule',obs_rule,'swrrule',coalesce(swr_rule,''),'rulesetid',ruleset_id,'variable',variables::text,'variableObjects',variables`
+		common += `,'nameCn',name_cn,'` + httpx.LegacyFieldStoreRule + `',` + hiopsstore.LegacyColStoreRule + `,'` + httpx.LegacyFieldRegistryRule + `',coalesce(` + hiopsstore.LegacyColRegistryRule + `,''),'rulesetid',ruleset_id,'variable',variables::text,'variableObjects',variables`
 	}
 	return "jsonb_build_object(" + common + ")"
 }
@@ -209,7 +209,7 @@ func (a artifactRules) queryRules(ctx context.Context, tx *sql.Tx, in, out objec
 		keys = append(keys, preparationField{"ruleset_id", "rulesetid"})
 	}
 	if a.family == "foundation" && !a.sets {
-		keys = append(keys, preparationField{"name_cn", "nameCn"}, preparationField{"obs_rule", "obsrule"}, preparationField{"swr_rule", "swrrule"})
+		keys = append(keys, preparationField{"name_cn", "nameCn"}, preparationField{hiopsstore.LegacyColStoreRule, httpx.LegacyFieldStoreRule}, preparationField{hiopsstore.LegacyColRegistryRule, httpx.LegacyFieldRegistryRule})
 	}
 	args := []any{a.family}
 	source := " FROM " + a.table() + " WHERE family=$1"
@@ -272,10 +272,10 @@ func (a artifactRules) validate(in object) error {
 		return ruleArgumentError("规则所属规则组、英文名称和中文名称不能为空且须符合命名规则")
 	}
 	if !rulePattern.MatchString(str(in["obsrule"])) {
-		return ruleArgumentError("OBS规则格式错误")
+		return ruleArgumentError("对象存储规则格式错误")
 	}
-	if swr := str(in["swrrule"]); (swr != "" || a.family == "foundation") && !rulePattern.MatchString(swr) {
-		return ruleArgumentError("SWR规则格式错误")
+	if regRule := str(in[httpx.LegacyFieldRegistryRule]); (regRule != "" || a.family == "foundation") && !rulePattern.MatchString(regRule) {
+		return ruleArgumentError("镜像仓库规则格式错误")
 	}
 	return nil
 }
@@ -344,9 +344,9 @@ func (a artifactRules) storeRule(ctx context.Context, tx *sql.Tx, in, out object
 		}
 		args = append(args, str(in["rulesetid"]), str(in["nameCn"]), str(in["obsrule"]), str(in["swrrule"]), string(variables))
 		if update {
-			query = `UPDATE ` + hiopsstore.LegacyTablePrefix + `path_rule SET updater=$3,updated_at=now(),name=$4,ruleset_id=$5,name_cn=$6,obs_rule=$7,swr_rule=$8,variables=$9 WHERE family=$1 AND id=$2`
+			query = `UPDATE ` + hiopsstore.LegacyTablePrefix + `path_rule SET updater=$3,updated_at=now(),name=$4,ruleset_id=$5,name_cn=$6,` + hiopsstore.LegacyColStoreRule + `=$7,` + hiopsstore.LegacyColRegistryRule + `=$8,variables=$9 WHERE family=$1 AND id=$2`
 		} else {
-			query = `INSERT INTO ` + hiopsstore.LegacyTablePrefix + `path_rule(family,id,creator,updater,name,ruleset_id,name_cn,obs_rule,swr_rule,variables) VALUES($1,$2,$3,$3,$4,$5,$6,$7,$8,$9)`
+			query = `INSERT INTO ` + hiopsstore.LegacyTablePrefix + `path_rule(family,id,creator,updater,name,ruleset_id,name_cn,` + hiopsstore.LegacyColStoreRule + `,` + hiopsstore.LegacyColRegistryRule + `,variables) VALUES($1,$2,$3,$3,$4,$5,$6,$7,$8,$9)`
 		}
 	}
 	var data json.RawMessage
@@ -392,10 +392,10 @@ func (a artifactRules) loadRuleImport(r *http.Request, in object) error {
 	if kind == "" || str(in["rulesetid"]) == "" {
 		return ruleArgumentError("缺少导入方式或规则组编号")
 	}
-	if kind != "obs" {
+	if kind != httpx.LegacyStoreType {
 		return nil
 	}
-	key := str(in["jsonPathOnObs"])
+	key := str(in[httpx.LegacyFieldJSONPathOnStore])
 	if key == "." || !fs.ValidPath(key) {
 		return ruleArgumentError("规则文件路径无效")
 	}
@@ -417,13 +417,13 @@ func (a artifactRules) loadRuleImport(r *http.Request, in object) error {
 		bucket := a.opts.Storage.DefaultBucket
 		if a.family == "foundation" {
 			bucket = str(in["bucketName"])
-			if bucket == "" || str(in["obsConfigId"]) == "" {
-				return ruleArgumentError("缺少OBS配置或桶名称")
+			if bucket == "" || str(in[httpx.LegacyFieldStoreConfigID]) == "" {
+				return ruleArgumentError("缺少对象存储配置或桶名称")
 			}
 		}
 		storage := a.opts.Storage
 		if a.family == "foundation" {
-			config, e := loadRepository(r.Context(), a.db, a.opts.CredentialKey, str(in["obsConfigId"]))
+			config, e := loadRepository(r.Context(), a.db, a.opts.CredentialKey, str(in[httpx.LegacyFieldStoreConfigID]))
 			if e != nil {
 				return e
 			}

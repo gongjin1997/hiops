@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/httpx"
 	"time"
 
 	"hiops/internal/objectstore"
@@ -228,7 +229,7 @@ func (s service) observeModelInstall(ctx context.Context, tx *sql.Tx, work runti
 	case "check_minion":
 		body["bussinessType"], message, kind = "check_minion", "监督器已领取本次节点安装", "checkMinion"
 	case "minion_ok":
-		body["bussinessType"], message, kind = "minion_ok", "已收到可信安装和新进程启动回执，等待心跳", "pingE4x"
+		body["bussinessType"], message, kind = "minion_ok", "已收到可信安装和新进程启动回执，等待心跳", httpx.LegacyInstallKindPing
 	case "minion_reported":
 		body["bussinessType"], state, message, kind = "minion_reported", "success", "已确认节点心跳、主控关联及本应用资产", "saveMinionOk"
 		work.publishModelInstallOutput(work.inputs, step.Spec.Output, verifiedInstallHost{Name: receipt.Target.Name, Address: receipt.Target.Address})

@@ -104,9 +104,9 @@ func legacyRead(r *http.Request) bool {
 		return false
 	}
 	switch strings.TrimSuffix(r.URL.Path, "/") {
-	case engineeringTemplatePrefix + "/select/obs":
+	case engineeringTemplatePrefix + "/select/" + httpx.LegacyStoreType:
 		return true
-	case httpx.LegacyPrefix + "/model/api/deploy/service/param/select/obs", httpx.LegacyPrefix + "/model/api/project/manage/getjson", httpx.LegacyPrefix + "/foundation/api/project/package-version", httpx.LegacyPrefix + "/foundation/api/project/package-json", httpx.LegacyPrefix + "/foundation/api/project/items-query", software.TransferPrefix + "downLoadFile", httpx.LegacyPrefix + "/foundation/api/obsconfig/query", delivery.ProjectParamsPath, delivery.SpecificationPrefix + "/view", delivery.ProjectVersionsPath, cmdb.Prefix + "/host/list", gateway.RouterPrefix + "/list", delivery.CatalogPrefix + "/script/query", gateway.Prefix + "/listData", gateway.Prefix + "/queryOne", gateway.Prefix + "/queryData", gateway.Prefix + "/queryMonitor":
+	case httpx.LegacyPrefix + "/model/api/deploy/service/param/select/" + httpx.LegacyStoreType, httpx.LegacyPrefix + "/model/api/project/manage/getjson", httpx.LegacyPrefix + "/foundation/api/project/package-version", httpx.LegacyPrefix + "/foundation/api/project/package-json", httpx.LegacyPrefix + "/foundation/api/project/items-query", software.TransferPrefix + "downLoadFile", httpx.LegacyPrefix + "/foundation/api/obsconfig/query", delivery.ProjectParamsPath, delivery.SpecificationPrefix + "/view", delivery.ProjectVersionsPath, cmdb.Prefix + "/host/list", gateway.RouterPrefix + "/list", delivery.CatalogPrefix + "/script/query", gateway.Prefix + "/listData", gateway.Prefix + "/queryOne", gateway.Prefix + "/queryData", gateway.Prefix + "/queryMonitor":
 		return true
 	}
 	return false
@@ -138,7 +138,7 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 		IACAgent:      s.iacAgentBackend(),
 		ConfigWorkKey: s.options.ConfigCenter.WorkKey,
 		Objects:       s.options.Delivery.Storage, CredentialKey: s.options.Delivery.CredentialKey,
-		KittingSFSRoot: s.options.Delivery.VersionSourceDir, KittingBucket: s.options.Delivery.VersionSourceBucket,
+		KittingKitRoot: s.options.Delivery.VersionSourceDir, KittingBucket: s.options.Delivery.VersionSourceBucket,
 		IACInstallMinion:    s.iacInstallMinionBackend(),
 		CheckManagedTargets: s.checkLegacyAppDeployTargets,
 		AuthorizeWork:       s.legacyAppDeployActorAllowed, AuthorizeRuntimeWrite: s.authorizeRuntimeGlobalWrite,
@@ -149,7 +149,7 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 	}
 	deploy.RegisterWithStorageSources(mux, s.DB, s.legacyAccess, modelAudit, s.options.AppDeploy, modelSources)
 	software.RegisterTransfer(mux, s.DB, s.legacyAccess, s.authorizeLibraryTransfer)
-	s.registerFoundationCloudDragon(mux)
+	s.registerExternalArtifactRepo(mux)
 	cmdbOptions := s.options.CMDB
 	cmdbOptions.TransferTarget = s.cmdbTransferTarget
 	cmdbOptions.SaltScanner = s.scanCMDBSaltHosts

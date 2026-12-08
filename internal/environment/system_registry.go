@@ -19,7 +19,7 @@ const environmentRegistrySchema = `
 CREATE TABLE ` + store.LegacyTablePrefix + `environment_registry (
  environment_id text PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
  registry_url text NOT NULL, registry_namespace text NOT NULL, token_realm text NOT NULL,
- auth_mode text NOT NULL CHECK (auth_mode IN ('anonymous','basic','bearer','swr')),
+ auth_mode text NOT NULL CHECK (auth_mode IN ('anonymous','basic','bearer','` + httpx.LegacyRegistryAuthSigned + `')),
  sealed_credentials bytea,
  revision integer NOT NULL CHECK (revision>0),
  CHECK ((auth_mode='anonymous' AND sealed_credentials IS NULL) OR (auth_mode<>'anonymous' AND sealed_credentials IS NOT NULL))
@@ -169,7 +169,7 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 	}
 	in.URL, in.Namespace, in.TokenRealm = target.URL, target.Namespace, realm
 	switch in.Mode {
-	case "anonymous", "basic", "bearer", "swr":
+	case "anonymous", "basic", "bearer", httpx.LegacyRegistryAuthSigned:
 	default:
 		fail(w, 422, "请选择有效的仓库认证方式")
 		return
@@ -292,7 +292,7 @@ func registryCredentialsWire(cfg registryConfiguration, secret registrySecret) (
 	case "bearer":
 		valid = secret.Token != "" && !strings.ContainsAny(secret.Token, " \t") && secret.Username == "" && secret.Password == "" && secret.RegionalProject == "" && secret.AccessKey == "" && secret.SecretKey == ""
 		fields["token"] = secret.Token
-	case "swr":
+	case httpx.LegacyRegistryAuthSigned:
 		valid = secret.RegionalProject != "" && secret.AccessKey != "" && secret.SecretKey != "" && secret.Username == "" && secret.Password == "" && secret.Token == ""
 		fields["regionalProject"], fields["accessKey"], fields["secretKey"] = secret.RegionalProject, secret.AccessKey, secret.SecretKey
 	}

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"github.com/xuri/excelize/v2"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/httpx"
 	"io"
 	"net/http"
 	"strconv"
@@ -194,7 +195,7 @@ func (s service) registerSheets(mux *http.ServeMux, wrap func(http.Handler) http
 			_, _ = w.Write(buf.Bytes())
 		}
 	})
-	for _, mode := range []string{"file", "obs"} {
+	for _, mode := range []string{"file", httpx.LegacyStoreType} {
 		mountExact(mux, wrap, "POST", CatalogPrefix+"/import/"+mode, func(w http.ResponseWriter, r *http.Request) {
 			var reader io.Reader
 			if mode == "file" {

@@ -80,7 +80,7 @@ func TestDurablePackageChecksAndBoundRepositoryCopy(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	if _, err := db.Exec(`INSERT INTO ops_project_category_t(projectcode,name,source_bucket,target_bucket,source_obs,target_obs) VALUES('suite','Suite','origin','target','from','to')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO ops_project_category_t(projectcode,name,source_bucket,target_bucket,` + store.LegacyColSourceStore + `,` + store.LegacyColTargetStore + `) VALUES('suite','Suite','origin','target','from','to')`); err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()

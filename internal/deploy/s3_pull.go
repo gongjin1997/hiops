@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/httpx"
 	hiopsstore "hiops/internal/store"
 	"net/http"
 	"path"
@@ -131,7 +132,7 @@ func templateRoot(app, version string) (string, error) {
 	if version != "" && (len(version) > 64 || !groupKey.MatchString(version) || version == "." || strings.Contains(version, "..")) {
 		return "", modelError("版本号格式错误")
 	}
-	root := "hcsVmRelease/"
+	root := httpx.LegacyTemplateReleaseRoot + "/"
 	if version != "" {
 		root += version + "/"
 	}

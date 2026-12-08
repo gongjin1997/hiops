@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"hiops/internal/httpx"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -209,7 +210,7 @@ func (r *pausedDeliveryReader) Read(p []byte) (int, error) {
 	return r.Reader.Read(p)
 }
 
-func TestEnvironmentDeliveryFilesDoNotUseNativeForOBS(t *testing.T) {
+func TestEnvironmentDeliveryFilesDoNotUseNativeForExternalStore(t *testing.T) {
 	db := environmentTestDB(t)
 	config := Options{AdminPassword: testEnvironmentPassword, Delivery: delivery.Options{
 		Storage: objectstore.ObjectStore{Endpoint: "https://example.invalid/fixture", DefaultBucket: "external"},
@@ -226,7 +227,7 @@ func TestEnvironmentDeliveryFilesDoNotUseNativeForOBS(t *testing.T) {
 	target := testSystemEnvironments + "/main/delivery-files"
 	var view portalInput
 	identityRequest(t, router, "GET", target, nil, admin, 200, &view)
-	if view["mode"] != "external" || view["source"] != "OBS" || view["canWrite"] != false || view["entries"] != nil {
+	if view["mode"] != "external" || view["source"] != httpx.LegacyStoreTypeUpper || view["canWrite"] != false || view["entries"] != nil {
 		t.Fatal(view)
 	}
 	identityRequest(t, router, "GET", target+"/content?key=local.txt", nil, admin, 409, nil)

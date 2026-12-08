@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"encoding/json"
+	"hiops/internal/httpx"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -149,16 +150,16 @@ func TestArtifactRuleAndRepositoryLifecycle(t *testing.T) {
 		if prefix == ruleFoundation && len(res["repeatRules"].([]any)) != 1 {
 			t.Fatal(res)
 		}
-		local := object{"rulesetid": id, "importType": "obs", "jsonPathOnObs": "rules.json", "obsConfigId": storeID, "bucketName": "artifacts"}
+		local := object{"rulesetid": id, "importType": httpx.LegacyStoreType, httpx.LegacyFieldJSONPathOnStore: "rules.json", httpx.LegacyFieldStoreConfigID: storeID, "bucketName": "artifacts"}
 		ok(hit("POST", prefix+"rules/import", local))
 		if len(list("rules", "rulesetid="+id, nil)) != 3 {
 			t.Fatal("expected three persisted rules")
 		}
 		if prefix == ruleFoundation {
-			cs := object{"name": "交付分类", "imageRepo": "images", "imageOrga": "apps", "sourceBucket": "src", "targetBucket": "dst", "sourceOBS": storeID, "targetOBS": storeID, "rulesetid": id}
+			cs := object{"name": "交付分类", "imageRepo": "images", "imageOrga": "apps", "sourceBucket": "src", "targetBucket": "dst", httpx.LegacyFieldSourceStore: storeID, httpx.LegacyFieldTargetStore: storeID, "rulesetid": id}
 			c := ok(hit("POST", foundationAPI+"project/category-save", cs))["data"].(map[string]any)
 			cs["projectcode"] = c["projectcode"]
-			if c["sourceOBSName"] != "仓库2" || c["rulesetName"] != "测试规则" {
+			if c[httpx.LegacyFieldSourceStoreName] != "仓库2" || c["rulesetName"] != "测试规则" {
 				t.Fatal(c)
 			}
 			cs["description"] = "更新说明"

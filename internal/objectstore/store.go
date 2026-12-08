@@ -8,6 +8,7 @@ import (
 	"crypto/sha1"
 	"encoding/base64"
 	"errors"
+	"hiops/internal/store"
 	"io"
 	"net/http"
 	"net/url"
@@ -16,7 +17,7 @@ import (
 	"time"
 )
 
-// ObjectStore uses either the released OBS/S3 protocol (SigV2 or AWS SigV4 for
+// ObjectStore uses either the released S3-compatible object storage protocol (SigV2 or AWS SigV4 for
 // MinIO and modern S3-compatible stores) or the explicitly selected
 // environment-local library.
 type ObjectStore struct {
@@ -256,7 +257,7 @@ func (p Repository) DeleteObject(ctx context.Context, app, key string) error {
 	}
 	sources := p.Sources
 	if len(sources) == 0 {
-		sources = []string{"ops", "tfs", "ManualUpload", "CloudDragon"}
+		sources = []string{"ops", "tfs", "ManualUpload", store.LegacyExternalArtifactSource}
 	}
 	eligible := false
 	for _, source := range sources {

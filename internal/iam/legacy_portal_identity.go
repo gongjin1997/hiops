@@ -69,7 +69,7 @@ func legacyPortalUserView(actor Actor, session string) legacyPortalUser {
 	}
 	return legacyPortalUser{
 		ID: actor.ID, OID: actor.ID, Code: actor.Username, Name: actor.Username, Alias: actor.Name,
-		SID: strings.ToUpper(tokenDigest("roma-portal-sid\x00" + session)[:32]), EnterpriseID: legacyPortalEnterpriseID,
+		SID: strings.ToUpper(tokenDigest("hiops-portal-sid\x00" + session)[:32]), EnterpriseID: legacyPortalEnterpriseID,
 		LoginType: "foundation", Roles: []legacyPortalRole{role},
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/httpx"
 	"net/http"
 	"strings"
 	"time"
@@ -118,7 +119,7 @@ SELECT
  EXISTS (SELECT 1 FROM ancestors a WHERE NOT EXISTS (SELECT 1 FROM related r WHERE r.id=a.id)
    AND lower(coalesce(a.payload->>'status','')) NOT IN ('success','fail','timeout'))
  OR EXISTS (SELECT 1 FROM ancestors a JOIN `+store.LegacyTablePrefix+`deployment_doc o ON o.family='op_service_t' AND o.id=a.payload->>'opsId' AND o.payload->>'appId'=$1
-    WHERE o.payload->>'executor'='csb-order-app' AND o.payload->>'csbDeployTaskId'=a.payload->>'csbDeployTaskId')
+    WHERE o.payload->>'executor'='`+httpx.LegacyOrderExecutor+`' AND o.payload->>'`+httpx.LegacyOrderDeployTaskID+`'=a.payload->>'`+httpx.LegacyOrderDeployTaskID+`')
  OR EXISTS (SELECT 1 FROM runtime_runs run
    WHERE lower(coalesce(run.payload->>'status','')) NOT IN ('success','fail','timeout','stop')
       OR (lower(run.payload->>'status')='stop' AND EXISTS (

@@ -67,7 +67,7 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 	}
 	var method *http.Cookie
 	for _, cookie := range w.Result().Cookies() {
-		if cookie.Name == "orc-api-code" && cookie.Path == httpx.LegacyPrefix {
+		if cookie.Name == httpx.LegacyRiskAPICodeCookie && cookie.Path == httpx.LegacyPrefix {
 			method = cookie
 		}
 	}
@@ -75,13 +75,13 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 		t.Fatal("missing original SDK operation cookie")
 	}
 	cookies := []*http.Cookie{operator, method}
-	w, out = request("POST", legacyRiskAPI+"/orc-number-check", wire(portalInput{
+	w, out = request("POST", legacyRiskAPI+"/"+httpx.LegacyRiskCheckSegment, wire(portalInput{
 		"processNumber": order, "resourcesObjects": []string{"risk-app"}, "rulesId": "2", "processType": "change",
 	}), cookies, nil, 200)
-	if out["data"] != "Success" || w.Header().Get("X-ORC-Token") == "" {
+	if out["data"] != "Success" || w.Header().Get(httpx.LegacyRiskTokenHeader) == "" {
 		t.Fatal(out)
 	}
-	headers := map[string]string{"fourNum": order, "fourNumType": "2", "X-ORC-Token": w.Header().Get("X-ORC-Token")}
+	headers := map[string]string{"fourNum": order, "fourNumType": "2", httpx.LegacyRiskTokenHeader: w.Header().Get(httpx.LegacyRiskTokenHeader)}
 	mode := 0
 	in := basicJobInput{
 		Name: "risk-push", Type: "pushfile", Mode: &mode, Timeout: 300, ApplyType: 2,
@@ -110,7 +110,7 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 	}
 
 	if _, err = db.Exec(`INSERT INTO ops_file_t(id,appid,file_name,file_url,source)
- VALUES('risk-file','risk-app','sample.txt','risk/sample.txt','obs');
+ VALUES('risk-file','risk-app','sample.txt','risk/sample.txt','` + httpx.LegacyStoreType + `');
  INSERT INTO ` + store.LegacyTablePrefix + `transfer_file(appid,pathname,contents,sha256,owner_id)
  VALUES('risk-app','/risk/sample.txt',decode('74657374','hex'),decode(repeat('a',64),'hex'),'admin');`); err != nil {
 		t.Fatal(err)
@@ -121,7 +121,7 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 		params                  basicParameters
 	}{
 		{"sendfile", riskSendFile, riskLegacyFileMethod, basicParameters{
-			Name: "sample.txt", Destination: "/deployment/sample.txt", Source: "obs", Package: "risk-file", Mode: "0640", Replace: &backup,
+			Name: "sample.txt", Destination: "/deployment/sample.txt", Source: httpx.LegacyStoreType, Package: "risk-file", Mode: "0640", Replace: &backup,
 		}},
 		{"runscript", riskRunScript, riskLegacyScriptMethod, basicParameters{ScriptType: "shell", Script: "hostname"}},
 	} {
@@ -143,7 +143,7 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 			}
 			var cookie *http.Cookie
 			for _, c := range init.Result().Cookies() {
-				if c.Name == "orc-api-code" && c.Path == httpx.LegacyPrefix {
+				if c.Name == httpx.LegacyRiskAPICodeCookie && c.Path == httpx.LegacyPrefix {
 					cookie = c
 				}
 			}
@@ -151,13 +151,13 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 				t.Fatal("original method cookie missing")
 			}
 			auth := []*http.Cookie{operator, cookie}
-			check, result := request("POST", legacyRiskAPI+"/orc-number-check", wire(portalInput{
+			check, result := request("POST", legacyRiskAPI+"/"+httpx.LegacyRiskCheckSegment, wire(portalInput{
 				"processNumber": process, "resourcesObjects": []string{"risk-app"}, "rulesId": "2",
 			}), auth, nil, 200)
-			if result["data"] != "Success" || check.Header().Get("X-ORC-Token") == "" {
+			if result["data"] != "Success" || check.Header().Get(httpx.LegacyRiskTokenHeader) == "" {
 				t.Fatal(result)
 			}
-			headers := map[string]string{"fourNum": process, "fourNumType": "2", "X-ORC-Token": check.Header().Get("X-ORC-Token")}
+			headers := map[string]string{"fourNum": process, "fourNumType": "2", httpx.LegacyRiskTokenHeader: check.Header().Get(httpx.LegacyRiskTokenHeader)}
 			input := in
 			input.Name, input.Type, input.Parameters = "risk-"+item.kind, item.kind, item.params
 			url := basicAPI + item.kind + "/start"

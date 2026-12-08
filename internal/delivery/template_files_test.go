@@ -36,7 +36,7 @@ func readTemplateFiles(t *testing.T, mux http.Handler, bucket, prefix string) te
 	return out
 }
 
-func TestTemplateFileListSFS(t *testing.T) {
+func TestTemplateFileListKitMount(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
 	writeVersionFixture(t, root, "2.4.6.8/templates/fixture.yml")
 	writeVersionFixture(t, root, "2.4.6.8/serviceList.xlsx")
@@ -104,7 +104,7 @@ func serveTemplateContents(t *testing.T, w http.ResponseWriter, r *http.Request)
 	}
 }
 
-func TestTemplateFileListOBS(t *testing.T) {
+func TestTemplateFileListObjectStore(t *testing.T) {
 	var requests atomic.Int32
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -123,12 +123,12 @@ func TestTemplateFileListOBS(t *testing.T) {
 		{BucketName: "fixture-source", ObjectKey: "templates/fixture.yml", Type: "file", FileName: "fixture.yml", UpdateDate: &update},
 		{BucketName: "fixture-source", ObjectKey: "templates/services.xlsx", Type: "file", FileName: "services.xlsx", UpdateDate: &update},
 	}) {
-		t.Fatalf("OBS listed %+v", got)
+		t.Fatalf("object store listed %+v", got)
 	}
 	for _, input := range [][2]string{{"unconfigured", "templates/"}, {"fixture-source", "../"}, {"fixture-source", "/template"}} {
 		got := readTemplateFiles(t, mux, input[0], input[1])
 		if got.Code != "5000" || len(got.Data) != 0 {
-			t.Fatalf("unauthorized OBS list: %+v", got)
+			t.Fatalf("unauthorized object store list: %+v", got)
 		}
 	}
 	if requests.Load() != 2 {
@@ -157,7 +157,7 @@ func TestTemplateFileListProviderErrors(t *testing.T) {
 				Endpoint: remote.URL, DefaultBucket: "fixture-source", AccessKey: "fixture-key", SecretKey: "fixture-only",
 			}})
 			got := readTemplateFiles(t, mux, "fixture-source", "templates/")
-			if got.Code != "5000" || got.Message != "读取obs内容失败" || len(got.Data) != 0 {
+			if got.Code != "5000" || got.Message != "读取对象存储内容失败" || len(got.Data) != 0 {
 				t.Fatalf("upstream failure: %+v", got)
 			}
 		})

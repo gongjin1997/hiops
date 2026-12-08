@@ -71,7 +71,7 @@ func (s service) expireStoppedModelFile(ctx context.Context, tx *sql.Tx, app str
 	}
 	outcome, message := "timeout", "暂停期间已达到文件分发期限"
 	if len(step.Leases) > 0 && s.iacAgent.ModelFiles.Observe != nil {
-		obs, err := s.iacAgent.ModelFiles.Observe(ctx, tx, *step.Order, step.Leases)
+		observation, err := s.iacAgent.ModelFiles.Observe(ctx, tx, *step.Order, step.Leases)
 		if err != nil {
 			var rejected modelError
 			if !errors.As(modelFileBusinessError(err), &rejected) {
@@ -79,8 +79,8 @@ func (s service) expireStoppedModelFile(ctx context.Context, tx *sql.Tx, app str
 			}
 			outcome, message = "fail", rejected.Error()
 		} else {
-			step.Observations = obs
-			switch modelFileOutcome(*step.Order, obs) {
+			step.Observations = observation
+			switch modelFileOutcome(*step.Order, observation) {
 			case "success":
 				clearModelFileSchedule(job, id)
 				work.fileSteps[id] = step

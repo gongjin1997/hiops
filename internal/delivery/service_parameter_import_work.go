@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hiops/internal/httpx"
 	"hiops/internal/store"
 	"net/http"
 	"time"
@@ -37,7 +38,7 @@ func parameterSourceBinding(opts Options) string {
 	case opts.Storage.IsNative():
 		source = []string{"native", opts.ParameterImport.Application, parameterSourceBucket(opts)}
 	default:
-		source = []string{"obs", opts.Storage.Endpoint, parameterSourceBucket(opts), opts.Storage.AccessKey}
+		source = []string{httpx.LegacyStoreType, opts.Storage.Endpoint, parameterSourceBucket(opts), opts.Storage.AccessKey}
 	}
 	if opts.ParameterImportSourceID != "" {
 		source = append(source, opts.ParameterImportSourceID)

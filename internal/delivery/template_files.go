@@ -15,7 +15,7 @@ import (
 	"hiops/internal/objectstore"
 )
 
-const TemplateFileListPath = httpx.LegacyPrefix + "/model/api/deploy/file/list/obs"
+const TemplateFileListPath = httpx.LegacyPrefix + "/model/api/deploy/file/list/" + httpx.LegacyStoreType
 
 type templateFile struct {
 	BucketName string `json:"bucketName"`
@@ -52,12 +52,12 @@ func fileList(ctx context.Context, opts Options, bucket, prefix string) result {
 		return bad("文件路径无效")
 	}
 	if opts.VersionSourceDir != "" {
-		files, err := templateSFSFiles(opts.VersionSourceDir, bucket, strings.TrimSuffix(prefix, "/"))
+		files, err := templateKitFiles(opts.VersionSourceDir, bucket, strings.TrimSuffix(prefix, "/"))
 		if errors.Is(err, objectstore.ErrStoreConfiguration) {
 			return bad("未配置有效的模板制品存储")
 		}
 		if err != nil {
-			return bad("读取SFS内容失败")
+			return bad("读取齐套挂载目录内容失败")
 		}
 		return success(files)
 	}
@@ -66,10 +66,10 @@ func fileList(ctx context.Context, opts Options, bucket, prefix string) result {
 	}
 	entries, err := opts.Storage.ListDirectory(ctx, bucket, prefix)
 	if errors.Is(err, objectstore.ErrStoreConfiguration) {
-		return bad("缺少全局配置参数：Global.obs-endpoint")
+		return bad("缺少全局配置参数：" + httpx.LegacyGlobalStoreEndpointKey)
 	}
 	if err != nil {
-		return bad("读取obs内容失败")
+		return bad("读取对象存储内容失败")
 	}
 	files := make([]templateFile, 0, len(entries))
 	for _, entry := range entries {
@@ -95,7 +95,7 @@ func templateBucketAllowed(opts Options, bucket string) bool {
 	return bucket != "" && (bucket == opts.Storage.DefaultBucket || bucket == opts.VersionSourceBucket)
 }
 
-func templateSFSFiles(mount, bucket, prefix string) ([]templateFile, error) {
+func templateKitFiles(mount, bucket, prefix string) ([]templateFile, error) {
 	if !filepath.IsAbs(mount) {
 		return nil, objectstore.ErrStoreConfiguration
 	}

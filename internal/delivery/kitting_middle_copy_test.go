@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/httpx"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -154,7 +155,7 @@ func TestFoundationAutoMoveMiddleImageReceipt(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := db.Exec(`INSERT INTO ops_project_category_t(projectcode,name,source_bucket,target_bucket,source_obs,target_obs)
+	if _, err := db.Exec(`INSERT INTO ops_project_category_t(projectcode,name,source_bucket,target_bucket,` + hiopsstore.LegacyColSourceStore + `,` + hiopsstore.LegacyColTargetStore + `)
  VALUES('kit','Classic Images','source-bucket','target-bucket','source','target');
  INSERT INTO ` + hiopsstore.LegacyTablePrefix + `package_versions(id,metadata) VALUES('kit-v1','{"projectcode":"kit","kittingKind":"classic","operateType":"nuzip"}'),
  ('kit-revert','{"projectcode":"kit","kittingKind":"classic","operateType":"revert"}');`); err != nil {
@@ -237,7 +238,7 @@ func TestFoundationAutoMoveMiddleImageReceipt(t *testing.T) {
 	}
 	autoMove := func(expected float64) {
 		t.Helper()
-		out := post("autoMove", object{"id": "kit-v1", "targetOBS": "foreign", "targetBucket": "foreign", "mediumpath": "foreign/key"}, "200")
+		out := post("autoMove", object{"id": "kit-v1", httpx.LegacyFieldTargetStore: "foreign", "targetBucket": "foreign", "mediumpath": "foreign/key"}, "200")
 		if out["middleQueued"] != expected {
 			t.Fatalf("expected middle queue count %v, got %v", expected, out["middleQueued"])
 		}
@@ -364,7 +365,7 @@ func TestFoundationAutoMoveMiddleImageReceipt(t *testing.T) {
 	// Rebinding the category during a queued operation cannot forward its bytes
 	// to either a request-supplied target or the newly selected configuration.
 	autoMove(1)
-	if _, err := db.Exec("UPDATE ops_project_category_t SET target_obs='spare' WHERE projectcode='kit'"); err != nil {
+	if _, err := db.Exec("UPDATE ops_project_category_t SET " + hiopsstore.LegacyColTargetStore + "='spare' WHERE projectcode='kit'"); err != nil {
 		t.Fatal(err)
 	}
 	work(true)

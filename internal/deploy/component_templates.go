@@ -55,9 +55,9 @@ func validateComponentTemplate(doc document, requireID bool) error {
 		return modelError("组件模板名称长度不能超过64个字符")
 	}
 	switch typ {
-	case "IAC", "XAC", httpx.LegacyComponentType:
+	case "IAC", httpx.LegacyComponentTypeExternal, httpx.LegacyComponentType:
 	default:
-		return modelError("组件模板类型取值只能是IAC、XAC、" + httpx.LegacyComponentType)
+		return modelError("组件模板类型取值只能是IAC、" + httpx.LegacyComponentTypeExternal + "、" + httpx.LegacyComponentType)
 	}
 	if utf8.RuneCountInString(group) > 64 {
 		return modelError("组件模板分组长度不能超过64个字符")

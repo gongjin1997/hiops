@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"database/sql"
+	"hiops/internal/httpx"
 	"net/http"
 	"path"
 	"path/filepath"
@@ -20,8 +21,8 @@ func (s service) readJSONImportSource(r *http.Request, in document) ([]byte, str
 		return nil, "", "", modelError("Input parameter [jsonPath] can not be null!")
 	}
 	bucket := in.string("bucket")
-	if filepath.IsAbs(ref) && bucket == "" && s.kittingSFSRoot != "" {
-		rel, err := filepath.Rel(s.kittingSFSRoot, ref)
+	if filepath.IsAbs(ref) && bucket == "" && s.kittingKitRoot != "" {
+		rel, err := filepath.Rel(s.kittingKitRoot, ref)
 		if err == nil && validKittingFileKey(filepath.ToSlash(rel)) {
 			ref = "/" + filepath.ToSlash(rel)
 		}
@@ -35,14 +36,14 @@ func (s service) readJSONImportSource(r *http.Request, in document) ([]byte, str
 		if explicit := in.string("kittingVersion"); explicit != "" && explicit != version {
 			return nil, "", "", modelError("齐套版本与模板对象路径不一致")
 		}
-		if strings.HasPrefix(ref, "/") && bucket == "" && s.kittingSFSRoot != "" {
-			root, err := s.openSFSKitting(version)
+		if strings.HasPrefix(ref, "/") && bucket == "" && s.kittingKitRoot != "" {
+			root, err := s.openKitMount(version)
 			if err != nil {
 				return nil, "", "", err
 			}
 			defer root.Close()
-			value, err := readSFSRegularFile(root, rest, 16<<20)
-			return value, version, "sfs", err
+			value, err := readKitRegularFile(root, rest, 16<<20)
+			return value, version, httpx.LegacyStorageTypeMount, err
 		}
 		source, err := s.kittingSourceBucket(ctx)
 		if err != nil {
@@ -55,7 +56,7 @@ func (s service) readJSONImportSource(r *http.Request, in document) ([]byte, str
 		if err != nil {
 			return nil, "", "", modelError("无法读取当前环境的齐套模板 JSON")
 		}
-		return value, version, "obs", nil
+		return value, version, httpx.LegacyStoreType, nil
 	}
 	key, ok = modelObjectKey(app, ref)
 	if !ok {
@@ -74,7 +75,7 @@ func (s service) readJSONImportSource(r *http.Request, in document) ([]byte, str
 	if err != nil {
 		return nil, "", "", modelError("从对象存储读取 JSON 文件失败或超出 16 MiB")
 	}
-	return value, version, "obs", nil
+	return value, version, httpx.LegacyStoreType, nil
 }
 
 func (s service) readImportLibraryObject(r *http.Request, bucket, key string) ([]byte, error) {

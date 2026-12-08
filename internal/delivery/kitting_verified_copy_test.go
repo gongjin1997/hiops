@@ -206,7 +206,7 @@ func TestKittingVerifiedTargetAfterDisconnectAndParallelClaims(t *testing.T) {
 	}
 }
 
-func TestKittingSFSReplacesKnownVersionAndRechecksConcurrentChange(t *testing.T) {
+func TestKittingMountReplacesKnownVersionAndRechecksConcurrentChange(t *testing.T) {
 	directory, source := t.TempDir(), t.TempDir()
 	const key = "deep/包.bin"
 	write := func(body string) {
@@ -225,7 +225,7 @@ func TestKittingSFSReplacesKnownVersionAndRechecksConcurrentChange(t *testing.T)
 	}
 	write("second")
 	if ok, note := work.execute(t.Context()); !ok {
-		t.Fatal("original SFS replacement rejected", note)
+		t.Fatal("original kit mount replacement rejected", note)
 	}
 	filename := filepath.Join(directory, filepath.FromSlash(key))
 	actual, err := os.ReadFile(filename)
@@ -384,7 +384,7 @@ func TestKittingMovePreservesDeclaredArchiveStrategy(t *testing.T) {
 	}
 }
 
-func TestKittingLegacyOBSConditionFallbackChecksTarget(t *testing.T) {
+func TestKittingLegacyStoreConditionFallbackChecksTarget(t *testing.T) {
 	var conditional, ordinary atomic.Int32
 	var mu sync.Mutex
 	data := []byte("previous")

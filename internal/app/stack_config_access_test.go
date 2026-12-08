@@ -253,7 +253,7 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 		"objectList": []string{app}, "projectId": app}), owners, nil, 200)
 	var methodCookie *http.Cookie
 	for _, cookie := range init.Result().Cookies() {
-		if cookie.Name == "orc-api-code" {
+		if cookie.Name == httpx.LegacyRiskAPICodeCookie {
 			methodCookie = cookie
 		}
 	}
@@ -261,14 +261,14 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 		t.Fatal("legacy risk approval could not be initialized for the fixture")
 	}
 	authenticated := append(owners, methodCookie)
-	validation, approved := call(http.MethodPost, legacyRiskAPI+"/orc-number-check", wire(portalInput{
+	validation, approved := call(http.MethodPost, legacyRiskAPI+"/"+httpx.LegacyRiskCheckSegment, wire(portalInput{
 		"processNumber": number, "resourcesObjects": []string{app}, "rulesId": "2",
 	}), authenticated, nil, 200)
-	token := validation.Header().Get("X-ORC-Token")
+	token := validation.Header().Get(httpx.LegacyRiskTokenHeader)
 	if approved["data"] != "Success" || token == "" {
 		t.Fatal("originating session did not obtain the approved risk permit")
 	}
-	headers := map[string]string{"fourNum": number, "fourNumType": "2", "X-ORC-Token": token}
+	headers := map[string]string{"fourNum": number, "fourNumType": "2", httpx.LegacyRiskTokenHeader: token}
 	submit(target, []*http.Cookie{loginProjectionUser(t, handler, operator.Username), methodCookie}, headers, 200, "201")
 	submit(target, []*http.Cookie{admin, methodCookie}, headers, 200, "201")
 	assertJobs(0)

@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"database/sql"
+	"hiops/internal/httpx"
 	"strings"
 )
 
@@ -91,16 +92,16 @@ func configuredChecks(ctx context.Context, tx *sql.Tx, projectType *string, v se
 		}
 	}
 	delay, interval, timeout := timingValue(catalog.startDelay, 30), timingValue(catalog.startInterval, 30), timingValue(catalog.startTimeout, 480)
-	startConfig := object{"testType": "GAIA", "appId": v.app, "reportName": v.service + "启动", "delay": delay, "interval": interval, "timeout": timeout}
+	startConfig := object{"testType": httpx.LegacyProbeType, "appId": v.app, "reportName": v.service + "启动", "delay": delay, "interval": interval, "timeout": timeout}
 	attachCheckLabels(startConfig, startLabel)
 	start := object{"config": startConfig, "delay": delay, "interval": interval, "timeout": timeout, "call": emptyObj(), "result": emptyObj(), "startSummary": emptyObj()}
-	gaia, script := emptyObj(), emptyObj()
-	testConfig := object{"gaiaTestConfig": "skip", "scriptTestConfig": "skip", "gaiaTest": gaia, "scriptTest": script}
+	probe, script := emptyObj(), emptyObj()
+	testConfig := object{httpx.LegacyProbeTestConfigKey: "skip", "scriptTestConfig": "skip", httpx.LegacyProbeTestKey: probe, "scriptTest": script}
 	if catalog.testType != nil {
-		if strings.Contains(*catalog.testType, "GAIA") {
-			testConfig["gaiaTestConfig"] = "require"
-			gaia["testType"], gaia["appId"], gaia["reportName"] = "GAIA", v.app, v.service+"测试"
-			attachCheckLabels(gaia, testLabel)
+		if strings.Contains(*catalog.testType, httpx.LegacyProbeType) {
+			testConfig[httpx.LegacyProbeTestConfigKey] = "require"
+			probe["testType"], probe["appId"], probe["reportName"] = httpx.LegacyProbeType, v.app, v.service+"测试"
+			attachCheckLabels(probe, testLabel)
 		}
 		if strings.Contains(*catalog.testType, "SCRIPT") {
 			testConfig["scriptTestConfig"] = "require"
@@ -112,7 +113,7 @@ func configuredChecks(ctx context.Context, tx *sql.Tx, projectType *string, v se
 	}
 	test := object{
 		"config": testConfig, "delay": timingValue(catalog.testDelay, 30), "interval": timingValue(catalog.testInterval, 30), "maxtime": timingValue(catalog.testMax, 8),
-		"call": object{"gaiaTest": emptyObj(), "scriptTest": emptyObj()}, "result": object{"gaiaTest": emptyObj(), "scriptTest": emptyObj()},
+		"call": object{httpx.LegacyProbeTestKey: emptyObj(), "scriptTest": emptyObj()}, "result": object{httpx.LegacyProbeTestKey: emptyObj(), "scriptTest": emptyObj()},
 		"testSummary": emptyObj(), "successPercentage": 0,
 	}
 	return start, test, nil

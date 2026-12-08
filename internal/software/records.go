@@ -60,7 +60,7 @@ var implementorPattern = regexp.MustCompile(`^[A-Za-z]{0,3}[0-9]{6,8}$`)
 
 var recordConstraints = []requestConstraint{
 	{"changeContent", "变更内容不能为空", "变更内容不能超过256个字符", "", 256, nil},
-	{"fourNumber", "四号不能为空", "四号长度不能超过64个字符", "四号只能由英文、数字和._-组成", 64, plainIdent},
+	{"fourNumber", "关联单号不能为空", "关联单号长度不能超过64个字符", "关联单号只能由英文、数字和._-组成", 64, plainIdent},
 	{"changeApp", "变更平台不能为空", "变更平台长度不超过64个字符", "变更平台只能由英文、数字和._-组成", 64, plainIdent},
 	{"implementor", "实施人不能为空", "实施人长度不超过64个字符", "实施人只能由英文、数字和_-组成", 64, implementorPattern},
 	{"releaseTime", "发布时间不能为空", "", "", 0, nil},

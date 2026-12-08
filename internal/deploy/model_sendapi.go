@@ -695,7 +695,7 @@ func signLegacyServerAPIG(req *http.Request, signKey string, now time.Time) {
 	req.Header.Set("X-SERVER-SIGN", hex.EncodeToString(mac.Sum(nil)))
 }
 
-// signAPIGRequest applies Huawei APIG SDK-HMAC-SHA256 signing headers.
+// signAPIGRequest applies legacy API gateway SDK-HMAC-SHA256 signing headers.
 func signAPIGRequest(req *http.Request, body []byte, accessKey, secretKey string, now time.Time) {
 	sdkDate := now.UTC().Format("20060102T150405Z")
 	req.Header.Set("X-Sdk-Date", sdkDate)

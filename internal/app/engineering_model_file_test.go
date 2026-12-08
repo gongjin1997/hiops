@@ -114,21 +114,21 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 			envelope := func(v portalInput) portalInput { return portalInput{"data": portalInput{"attributes": v}} }
 			init, _ := call("POST", legacyRiskAPI+"/initialization", envelope(portalInput{"invokingMethod": riskLegacyFileMethod, "objectList": []string{"main"}, "projectId": "main"}), owners, nil, 200)
 			for _, cookie := range init.Result().Cookies() {
-				if cookie.Name == "orc-api-code" {
+				if cookie.Name == httpx.LegacyRiskAPICodeCookie {
 					owners = append(owners, cookie)
 				}
 			}
-			grant, reply := call("POST", legacyRiskAPI+"/orc-number-check", envelope(portalInput{"processNumber": number, "resourcesObjects": []string{"main"}, "rulesId": "2"}), owners, nil, 200)
-			headers := map[string]string{"fourNum": number, "fourNumType": "2", "X-ORC-Token": grant.Header().Get("X-ORC-Token")}
-			if reply["data"] != "Success" || headers["X-ORC-Token"] == "" {
-				t.Fatal("legacy ORC grant not created")
+			grant, reply := call("POST", legacyRiskAPI+"/"+httpx.LegacyRiskCheckSegment, envelope(portalInput{"processNumber": number, "resourcesObjects": []string{"main"}, "rulesId": "2"}), owners, nil, 200)
+			headers := map[string]string{"fourNum": number, "fourNumType": "2", httpx.LegacyRiskTokenHeader: grant.Header().Get(httpx.LegacyRiskTokenHeader)}
+			if reply["data"] != "Success" || headers[httpx.LegacyRiskTokenHeader] == "" {
+				t.Fatal("legacy risk grant not created")
 			}
 			submit("approved", headers, "200")
 			var run, snapshot string
 			var consumed bool
 			err = s.DB.QueryRowContext(ctx, "SELECT i.run_id,i.inputs,o.consumed_at IS NOT NULL FROM "+store.LegacyTablePrefix+"engineering_items i JOIN "+store.LegacyTablePrefix+"operation_risk_orders o ON o.id=$1 WHERE i.service='approved'", number).
 				Scan(&run, &snapshot, &consumed)
-			if err != nil || !consumed || strings.Contains(snapshot, forged) || strings.Contains(snapshot, number) || strings.Contains(snapshot, headers["X-ORC-Token"]) {
+			if err != nil || !consumed || strings.Contains(snapshot, forged) || strings.Contains(snapshot, number) || strings.Contains(snapshot, headers[httpx.LegacyRiskTokenHeader]) {
 				t.Fatalf("approval was not consumed and sealed: %v", err)
 			}
 			for _, service := range []string{"approved", "copy"} {

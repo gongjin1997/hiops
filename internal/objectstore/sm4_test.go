@@ -81,7 +81,7 @@ func TestSM4GCMAndChooseEncryptorAndFailClosed(t *testing.T) {
 	}
 }
 
-func TestValidateCredentialKeyAndOptionalOBS(t *testing.T) {
+func TestValidateCredentialKeyAndOptionalStore(t *testing.T) {
 	if err := ValidateCredentialKey(""); err != nil {
 		t.Fatalf("empty key should be allowed: %v", err)
 	}
@@ -94,14 +94,14 @@ func TestValidateCredentialKeyAndOptionalOBS(t *testing.T) {
 	}
 
 	if err := (ObjectStore{}).ValidateOptional("object_storage"); err != nil {
-		t.Fatalf("empty OBS store should be allowed: %v", err)
+		t.Fatalf("empty object store should be allowed: %v", err)
 	}
-	partial := ObjectStore{Endpoint: "https://obs.example.test", AccessKey: "ak-secret"}
+	partial := ObjectStore{Endpoint: "https://storage.example.test", AccessKey: "ak-secret"}
 	if err := partial.ValidateOptional("object_storage"); err == nil || strings.Contains(err.Error(), "ak-secret") {
-		t.Fatalf("partial OBS store must fail without echoing AK: %v", err)
+		t.Fatalf("partial object store must fail without echoing AK: %v", err)
 	}
-	valid := ObjectStore{Endpoint: "https://obs.example.test", DefaultBucket: "bucket-1", AccessKey: "ak", SecretKey: "sk"}
+	valid := ObjectStore{Endpoint: "https://storage.example.test", DefaultBucket: "bucket-1", AccessKey: "ak", SecretKey: "sk"}
 	if err := valid.ValidateOptional("object_storage"); err != nil {
-		t.Fatalf("valid OBS store rejected: %v", err)
+		t.Fatalf("valid object store rejected: %v", err)
 	}
 }

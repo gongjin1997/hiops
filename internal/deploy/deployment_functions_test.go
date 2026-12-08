@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"hiops/internal/httpx"
 	"reflect"
 	"strings"
 	"testing"
@@ -145,7 +146,7 @@ func TestDeploymentFunctionsStructuredCopyAndTargetCredential(t *testing.T) {
 func TestDeploymentFunctionsRandomPasswordsAndResourceReuse(t *testing.T) {
 	resolver := DeploymentFunctionResolver{}
 	for name, special := range map[string]string{
-		"randomEcsPwd": ecsPasswordSpecial, "randomGaussPwd": gaussPasswordSpecial, "randomRedisPwd": redisPasswordSpecial,
+		"randomEcsPwd": ecsPasswordSpecial, httpx.LegacyFnRandomDBPwd: dbPasswordSpecial, "randomRedisPwd": redisPasswordSpecial,
 	} {
 		t.Run(name, func(t *testing.T) {
 			token := "{Fn::" + name + "}"
@@ -165,7 +166,7 @@ func TestDeploymentFunctionsRandomPasswordsAndResourceReuse(t *testing.T) {
 		})
 	}
 	for _, tc := range []struct{ task, key, special string }{
-		{"createEcs", "adminPass", ecsPasswordSpecial}, {"dnsBind", "redisPass", redisPasswordSpecial}, {"gaussOp", "dbPass", gaussPasswordSpecial},
+		{"createEcs", "adminPass", ecsPasswordSpecial}, {"dnsBind", "redisPass", redisPasswordSpecial}, {httpx.LegacyStepDBOp, "dbPass", dbPasswordSpecial},
 	} {
 		t.Run(tc.task, func(t *testing.T) {
 			scope := functionFixtureScope

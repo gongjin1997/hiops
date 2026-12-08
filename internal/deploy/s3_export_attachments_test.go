@@ -51,7 +51,7 @@ VALUES ('appdeploy_attachment','`+httpx.LegacyFileScheme+`fixture',jsonb_build_o
 		}
 		return doc
 	}
-	wantedKey := fmt.Sprintf("hcsVmRelease/owner/templates/files/%x-asset.txt", md5.Sum([]byte(content)))
+	wantedKey := fmt.Sprintf(httpx.LegacyTemplateReleaseRoot+"/owner/templates/files/%x-asset.txt", md5.Sum([]byte(content)))
 	wanted := fmt.Sprintf("%d:%x:S3File:%s", len(content), md5.Sum([]byte(content)), wantedKey)
 	single := export(FilePrefix+"/downLoadAppModel/json", fmt.Sprintf(`{"amId":%q}`, id))
 	if got := single.objects("steps")[0].string("filePath"); got != wanted {

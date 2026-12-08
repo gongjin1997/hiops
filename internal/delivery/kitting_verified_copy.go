@@ -156,8 +156,8 @@ func (j packageJob) publishArtifact(ctx context.Context, key string, size int64,
 	if !validTemplatePath(key) {
 		return errors.New("目标制品路径无效")
 	}
-	// Serialize local workers for the same target, including SFS and older
-	// OBS implementations that provide only plain PUT.
+	// Serialize local workers for the same target, including mounted kit directories and older
+	// object-store implementations that provide only plain PUT.
 	if !j.stores.target.IsNative() {
 		hasher := fnv.New32a()
 		_, _ = io.WriteString(hasher, j.stores.targetDir+"\x00"+j.stores.target.Endpoint+"\x00"+j.stores.to+"\x00"+key)
@@ -200,7 +200,7 @@ func (j packageJob) publishArtifact(ctx context.Context, key string, size int64,
 	upload, cancel := context.WithTimeout(ctx, 150*time.Second)
 	switch {
 	case j.stores.targetDir != "":
-		err = saveArtifactOnSFS(upload, j.stores.targetDir, key, size, body, prior, recheck)
+		err = saveArtifactOnKitMount(upload, j.stores.targetDir, key, size, body, prior, recheck)
 	case prior.Exists && prior.ETag == "" && !j.stores.target.IsNative():
 		if err = recheck(upload); err == nil {
 			err = j.stores.target.PutStreamAtVersion(upload, j.stores.to, key, body, size, prior.ObjectVersion)
@@ -208,7 +208,7 @@ func (j packageJob) publishArtifact(ctx context.Context, key string, size int64,
 	default:
 		err = j.stores.target.PutStreamAtVersion(upload, j.stores.to, key, body, size, prior.ObjectVersion)
 		if errors.Is(err, objectstore.ErrObjectConditionUnsupported) {
-			// Some original OBS servers do not recognize conditional PUT.
+			// Some legacy object-store servers do not recognize conditional PUT.
 			// Recheck actual bytes before using the original plain PUT format.
 			if err = recheck(upload); err == nil {
 				var retry io.ReadCloser
@@ -223,7 +223,7 @@ func (j packageJob) publishArtifact(ctx context.Context, key string, size int64,
 	cancel()
 	actual, verifyErr := j.readArtifactTarget(ctx, key)
 	if verifyErr != nil {
-		if j.middle != nil || j.sameOBS != nil {
+		if j.middle != nil || j.sameStore != nil {
 			return errArtifactReceiptUnconfirmed
 		}
 		return verifyErr
@@ -240,7 +240,7 @@ func (j packageJob) publishArtifact(ctx context.Context, key string, size int64,
 	return errors.New("目标仓库完成后未找到匹配源快照的制品")
 }
 
-func saveArtifactOnSFS(ctx context.Context, directory, key string, size int64, body io.Reader, previous artifactTargetVersion, recheck func(context.Context) error) error {
+func saveArtifactOnKitMount(ctx context.Context, directory, key string, size int64, body io.Reader, previous artifactTargetVersion, recheck func(context.Context) error) error {
 	if !filepath.IsAbs(directory) {
 		return errors.New("目标文件目录必须为绝对路径")
 	}

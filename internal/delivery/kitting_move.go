@@ -128,7 +128,7 @@ func queueKittingMove(tx *sql.Tx, r *http.Request, opts Options, id, category, v
 			var added bool
 			var err error
 			if sameRepo && !strings.HasSuffix(src, "/") {
-				added, err = queueSameOBSCopy(ctx, tx, item.id, "ismidpackexist", src, str(item.metadata["mediumpath"]), sameStores.binding)
+				added, err = queueSameStoreCopy(ctx, tx, item.id, "ismidpackexist", src, str(item.metadata["mediumpath"]), sameStores.binding)
 			} else {
 				added, err = queueMiddleImageCopy(ctx, tx, item.id, src, str(item.metadata["mediumpath"]), middleBinding)
 			}
@@ -152,7 +152,7 @@ func queueKittingMove(tx *sql.Tx, r *http.Request, opts Options, id, category, v
 		prefix := strings.HasSuffix(original, "/") && strings.HasSuffix(current, "/")
 		if sameRepo && kind != "image" && ((kind == "copy" && !strings.HasSuffix(original, "/")) ||
 			(prefix && ((kind == "copy" && str(item.metadata["iszippack"]) != "1") || (kind == "extract" && str(item.metadata["isorigpackexist"]) == "1")))) {
-			if _, err = queueSameOBSCopy(ctx, tx, item.id, field, original, current, sameStores.binding); err != nil {
+			if _, err = queueSameStoreCopy(ctx, tx, item.id, field, original, current, sameStores.binding); err != nil {
 				return nil, err
 			}
 			needObjectTarget = true
@@ -168,7 +168,7 @@ func queueKittingMove(tx *sql.Tx, r *http.Request, opts Options, id, category, v
 				staged.requiresRestore++
 			}
 			if _, err = imageRegistryForVersion(ctx, tx, opts, id, dst, false); err != nil {
-				// The original full-image OBS copy runs independently of
+				// The original full-image object-store copy runs independently of
 				// the image registry, whose work reports its own status.
 				if !middle {
 					if restore {

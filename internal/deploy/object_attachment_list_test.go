@@ -70,7 +70,7 @@ func TestAppModelObjectAttachmentListing(t *testing.T) {
 	if resp := call("POST", route, "outside", `{}`, "200"); resp["total"] != float64(0) {
 		t.Fatal(resp)
 	}
-	call("POST", route, "owner", `{"source":"CloudDragon"}`, "201")
+	call("POST", route, "owner", `{"source":"`+httpx.LegacyExternalArtifactSource+`"}`, "201")
 	call("POST", route, "owner", `{"pageNum":1,"pageSize":101}`, "201")
 	if !IsRead(httptest.NewRequest(http.MethodPost, route, nil)) {
 		t.Fatal("authorized viewers must be able to read the object catalog")

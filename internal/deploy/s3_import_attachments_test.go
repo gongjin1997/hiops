@@ -3,6 +3,7 @@ package deploy
 import (
 	"crypto/md5"
 	"fmt"
+	"hiops/internal/httpx"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,7 +15,7 @@ import (
 
 func TestAppModelJSONBundleImportAttachments(t *testing.T) {
 	db := modelDB(t)
-	const key = "hcsVmRelease/v1/owner/templates/files/payload.txt"
+	const key = httpx.LegacyTemplateReleaseRoot + "/v1/owner/templates/files/payload.txt"
 	const content = "original provider bytes"
 	validRef := fmt.Sprintf("%d:%x:S3File:%s", len(content), md5.Sum([]byte(content)), key)
 	makeTemplate := func(id, ref string) string {
@@ -30,7 +31,7 @@ func TestAppModelJSONBundleImportAttachments(t *testing.T) {
 	var fileRequests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || !strings.HasPrefix(r.Header.Get("Authorization"), "AWS test:") {
-			t.Error("expected signed OBS request")
+			t.Error("expected signed object-store request")
 			http.Error(w, "", http.StatusBadRequest)
 			return
 		}

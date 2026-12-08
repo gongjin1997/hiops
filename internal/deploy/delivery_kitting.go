@@ -23,7 +23,7 @@ type DeliveryKitItem struct {
 }
 
 func (k DeliveryKitting) service() service {
-	return service{db: k.DB, store: k.Sources.Objects, credentialKey: k.Sources.CredentialKey, kittingBucket: k.Sources.KittingBucket, kittingSFSRoot: k.Sources.KittingSFSRoot, audit: k.Audit, authorizeLibraryModel: k.Sources.AuthorizeLibraryModel}
+	return service{db: k.DB, store: k.Sources.Objects, credentialKey: k.Sources.CredentialKey, kittingBucket: k.Sources.KittingBucket, kittingKitRoot: k.Sources.KittingKitRoot, audit: k.Audit, authorizeLibraryModel: k.Sources.AuthorizeLibraryModel}
 }
 
 func (k DeliveryKitting) QueryMonitoringTemplates(w http.ResponseWriter, r *http.Request, filters map[string]any) {

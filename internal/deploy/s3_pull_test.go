@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"fmt"
+	"hiops/internal/httpx"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,7 +17,7 @@ func TestAppModelObjectPull(t *testing.T) {
 	if _, err := db.Exec(configcenter.Schema); err != nil {
 		t.Fatal(err)
 	}
-	const root = "hcsVmRelease/v1/owner/templates/"
+	const root = httpx.LegacyTemplateReleaseRoot + "/v1/owner/templates/"
 	files := map[string]string{
 		root + "models/base.json":      `{"amId":"base","amName":"仓库依赖","amVersion":"1","amType":"app","steps":[{"stepType":"startStep","stepName":"启动"}]}`,
 		root + "models/main.json":      `{"amId":"main","amName":"仓库模板","amVersion":"1","amType":"cluster","steps":[{"stepType":"app","stepName":"部署","amType":"app","amId":"base","stepParams":[]}],"defaultFlageId":"settings"}`,

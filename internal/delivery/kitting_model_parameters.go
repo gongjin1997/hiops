@@ -3,23 +3,24 @@ package delivery
 import (
 	"context"
 	"database/sql"
+	"hiops/internal/httpx"
 	"strings"
 
 	"github.com/lib/pq"
 )
 
 // resolveKittingRuleProject reads the noncredential rule parameters formerly
-// backed by CSB or the deployment dictionary. Transport settings remain
+// backed by platform global settings or the deployment dictionary. Transport settings remain
 // instance-owned and are never copied to the artifact catalog.
 func resolveKittingRuleProject(ctx context.Context, tx *sql.Tx, opts Options, registry EnvironmentRegistry, app, project, version, key string) (object, string, error) {
-	const sourceKey = "obs.config.from"
+	const sourceKey = httpx.LegacyStoreConfigFromKey
 	keys := []string{"envconfig_rulesetid", "envconfig_imagerepo", "envconfig_imageorga"}
 	ruleProject := registry.RuleValues()
 	ruleProject["projectId"], ruleProject["version"], ruleProject["jsonPath"] = project, version, key
 	ruleProject["sourceBucket"], ruleProject["targetBucket"] = opts.VersionSourceBucket, opts.Storage.DefaultBucket
-	ruleProject["storageType"] = "OBS"
+	ruleProject["storageType"] = httpx.LegacyStoreTypeUpper
 	if opts.VersionSourceDir != "" {
-		ruleProject["storageType"] = "SFS"
+		ruleProject["storageType"] = httpx.LegacyStorageTypeMountUpper
 	}
 
 	var available bool

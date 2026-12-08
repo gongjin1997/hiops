@@ -47,7 +47,7 @@ func registryLogin(host, raw string) (registryAuthentication, error) {
 	if creds.AccessKey != "" || creds.SecretKey != "" || creds.RegionalProject != "" {
 		if a.Token != "" || a.Username != "" || a.Password != "" || creds.AccessKey == "" || creds.SecretKey == "" || creds.RegionalProject == "" ||
 			strings.ContainsAny(creds.RegionalProject+creds.AccessKey, "@:/ \t\r\n\x00") {
-			return registryAuthentication{}, errors.New("SWR 区域项目或访问密钥配置无效")
+			return registryAuthentication{}, errors.New("镜像仓库区域项目或访问密钥配置无效")
 		}
 		key := hmac.New(sha256.New, []byte(creds.SecretKey))
 		key.Write([]byte(creds.AccessKey))

@@ -3,6 +3,7 @@ package delivery
 import (
 	"encoding/base64"
 	"encoding/json"
+	"hiops/internal/httpx"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -154,7 +155,7 @@ func TestEngineeringTemplateParameterKeysShareNamespace(t *testing.T) {
 			t.Fatalf("registration or preparation failed at %s", path)
 		}
 	}
-	post(CatalogPrefix, object{"serviceName": "alias", "serviceLevel": "1", "appId": app, "templateMatch": "stack-a_api", "deployType": "CCE", "testType": "SCRIPT"})
+	post(CatalogPrefix, object{"serviceName": "alias", "serviceLevel": "1", "appId": app, "templateMatch": "stack-a_api", "deployType": httpx.LegacyDeployTypeContainer, "testType": "SCRIPT"})
 	post(SpecificationPrefix, object{"serviceName": "alias", "appId": app, "templateMatch": "stack-a_api", "parameterName": "Resource",
 		"cpuApply": "1", "cpuLimit": "2", "memoryApply": "512Mi", "memoryLimit": "1Gi", "nodeApply": 2})
 	for _, input := range []object{

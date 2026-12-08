@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"fmt"
+	"hiops/internal/httpx"
 	"io"
 	"io/fs"
 	"os"
@@ -28,25 +29,25 @@ func (s service) kittingSourceBucket(ctx context.Context) (string, error) {
 	return value, nil
 }
 
-func (s service) openSFSKitting(version string) (*os.Root, error) {
-	if s.kittingSFSRoot == "" {
-		return nil, modelError("当前实例未配置 SFS 齐套制品目录")
+func (s service) openKitMount(version string) (*os.Root, error) {
+	if s.kittingKitRoot == "" {
+		return nil, modelError("当前实例未配置齐套挂载目录")
 	}
-	source, err := os.OpenRoot(s.kittingSFSRoot)
+	source, err := os.OpenRoot(s.kittingKitRoot)
 	if err != nil {
-		return nil, modelError("无法读取 SFS 齐套制品目录")
+		return nil, modelError("无法读取齐套挂载目录")
 	}
 	defer source.Close()
 	release, err := source.OpenRoot(version)
 	if err != nil {
-		return nil, modelError("SFS 中不存在所选齐套版本目录")
+		return nil, modelError("齐套挂载目录中不存在所选齐套版本目录")
 	}
 	return release, nil
 }
 
-func (s service) readSFSKitting(app, version string) (kittingCatalog, error) {
+func (s service) readKitMount(app, version string) (kittingCatalog, error) {
 	catalog := newKittingCatalog()
-	root, err := s.openSFSKitting(version)
+	root, err := s.openKitMount(version)
 	if err != nil {
 		return catalog, err
 	}
@@ -54,7 +55,7 @@ func (s service) readSFSKitting(app, version string) (kittingCatalog, error) {
 	count, total := 0, 0
 	err = fs.WalkDir(root.FS(), "templates/appdeploy", func(name string, item fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			return modelError("读取 SFS 齐套制品目录失败")
+			return modelError("读取齐套挂载目录失败")
 		}
 		if item.IsDir() {
 			count++
@@ -70,9 +71,9 @@ func (s service) readSFSKitting(app, version string) (kittingCatalog, error) {
 		if count > maxKittingObjects || total >= maxKittingTransfer {
 			return modelError("齐套制品数量或大小超过限制")
 		}
-		raw, err := readSFSRegularFile(root, name, min(16<<20, int64(maxKittingTransfer-total)))
+		raw, err := readKitRegularFile(root, name, min(16<<20, int64(maxKittingTransfer-total)))
 		if err != nil {
-			return modelError("读取 SFS 齐套模板 JSON 失败")
+			return modelError("读取齐套挂载模板 JSON 失败")
 		}
 		total += len(raw)
 		doc, err := decodeDocument(raw)
@@ -87,7 +88,7 @@ func (s service) readSFSKitting(app, version string) (kittingCatalog, error) {
 	return catalog, err
 }
 
-func readSFSRegularFile(root *os.Root, name string, limit int64) ([]byte, error) {
+func readKitRegularFile(root *os.Root, name string, limit int64) ([]byte, error) {
 	meta, err := root.Lstat(name)
 	if err != nil || !meta.Mode().IsRegular() || meta.Size() > limit {
 		return nil, modelError("齐套制品文件无效或过大")
@@ -108,7 +109,7 @@ func readSFSRegularFile(root *os.Root, name string, limit int64) ([]byte, error)
 }
 
 // kittingThirdPrefix scopes the optional original prefixPath to the selected
-// version within the administrator-configured SFS mount.
+// version within the administrator-configured kit mount.
 func (s service) kittingThirdPrefix(version, storage, prefix string) (string, error) {
 	if err := validateKittingVersion(version); err != nil {
 		return "", err
@@ -116,14 +117,14 @@ func (s service) kittingThirdPrefix(version, storage, prefix string) (string, er
 	if prefix == "" {
 		return "", nil
 	}
-	if storage != "sfs" || s.kittingSFSRoot == "" || strings.ContainsAny(prefix, "\\:\x00\r\n") {
-		return "", modelError("第三方目录必须位于当前 SFS 齐套版本")
+	if storage != httpx.LegacyStorageTypeMount || s.kittingKitRoot == "" || strings.ContainsAny(prefix, "\\:\x00\r\n") {
+		return "", modelError("第三方目录必须位于当前齐套挂载版本")
 	}
 	candidate := prefix
 	if filepath.IsAbs(candidate) {
-		rel, err := filepath.Rel(filepath.Join(s.kittingSFSRoot, version), candidate)
+		rel, err := filepath.Rel(filepath.Join(s.kittingKitRoot, version), candidate)
 		if err != nil {
-			return "", modelError("第三方目录必须位于当前 SFS 齐套版本")
+			return "", modelError("第三方目录必须位于当前齐套挂载版本")
 		}
 		candidate = filepath.ToSlash(rel)
 	} else {
@@ -133,7 +134,7 @@ func (s service) kittingThirdPrefix(version, storage, prefix string) (string, er
 		return "", nil
 	}
 	if !fs.ValidPath(candidate) || len(candidate) > 1024 {
-		return "", modelError("第三方目录必须位于当前 SFS 齐套版本")
+		return "", modelError("第三方目录必须位于当前齐套挂载版本")
 	}
 	return candidate, nil
 }
@@ -142,7 +143,7 @@ func (s service) kittingPackageFiles(ctx context.Context, version, storage, thir
 	if err := validateKittingVersion(version); err != nil {
 		return templateFile{}, err
 	}
-	if storage != "sfs" && storage != "s3" && storage != "obs" && storage != "" {
+	if storage != httpx.LegacyStorageTypeMount && storage != "s3" && storage != httpx.LegacyStoreType && storage != "" {
 		return templateFile{}, modelError("当前实例未配置所选齐套制品来源")
 	}
 	files := templateFile{files: map[string][]byte{}}
@@ -201,9 +202,9 @@ func (s service) kittingPackageFiles(ctx context.Context, version, storage, thir
 				}
 				var raw []byte
 				var err error
-				if storage == "sfs" {
+				if storage == httpx.LegacyStorageTypeMount {
 					if root == nil {
-						root, err = s.openSFSKitting(version)
+						root, err = s.openKitMount(version)
 						if err != nil {
 							return templateFile{}, err
 						}
@@ -212,7 +213,7 @@ func (s service) kittingPackageFiles(ctx context.Context, version, storage, thir
 					if dir == "third_party/" && thirdPrefix != "" {
 						source = thirdPrefix + "/" + entry
 					}
-					raw, err = readSFSRegularFile(root, source, min(limit, int64(maxArchive)))
+					raw, err = readKitRegularFile(root, source, min(limit, int64(maxArchive)))
 				} else {
 					if bucket == "" {
 						bucket, err = s.kittingSourceBucket(ctx)
@@ -222,7 +223,7 @@ func (s service) kittingPackageFiles(ctx context.Context, version, storage, thir
 					}
 					raw, err = s.store.GetLimited(ctx, bucket, version+"/"+entry, min(limit, int64(maxArchive)))
 					if err != nil && dir == "third_party/" && isMissingBundleObject(err) {
-						// Older OBS releases placed third_party at the root of the dedicated
+						// Older object storage releases placed third_party at the root of the dedicated
 						// release bucket. Keep the fallback in that same configured bucket.
 						raw, err = s.store.GetLimited(ctx, bucket, entry, min(limit, int64(maxArchive)))
 					}
@@ -237,8 +238,8 @@ func (s service) kittingPackageFiles(ctx context.Context, version, storage, thir
 				return templateFile{}, modelError("齐套附件摘要或长度不一致")
 			}
 			step[field] = entry
-			if field == "sqlFile" && storage == "sfs" {
-				step["storageType"] = "sfs"
+			if field == "sqlFile" && storage == httpx.LegacyStorageTypeMount {
+				step["storageType"] = httpx.LegacyStorageTypeMount
 			}
 		}
 	}

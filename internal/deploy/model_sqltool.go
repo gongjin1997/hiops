@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hiops/internal/httpx"
 	"maps"
 	"net/url"
 	"os"
@@ -403,8 +404,8 @@ func (s service) loadSQLToolSource(ctx context.Context, tx *sql.Tx, app, sqlFile
 	if strings.Contains(sqlFile, "..") || strings.ContainsRune(sqlFile, '\x00') {
 		return "", errors.New("sqlFile 路径包含非法目录跳转")
 	}
-	// 1. S3/MinIO reference (s3://bucket/key, obs://bucket/key, or legacy size:md5:S3File:key)
-	if strings.HasPrefix(sqlFile, "s3://") || strings.HasPrefix(sqlFile, "obs://") || strings.Contains(sqlFile, ":S3File:") {
+	// 1. S3/object-store reference (s3://bucket/key, legacy scheme, or size:md5:S3File:key)
+	if strings.HasPrefix(sqlFile, "s3://") || strings.HasPrefix(sqlFile, httpx.LegacyStoreScheme) || strings.Contains(sqlFile, ":S3File:") {
 		if !s.store.Configured() {
 			return "", errors.New("对象存储未配置")
 		}
@@ -413,7 +414,7 @@ func (s service) loadSQLToolSource(ctx context.Context, tx *sql.Tx, app, sqlFile
 			_, after, _ := strings.Cut(sqlFile, ":S3File:")
 			key = strings.TrimPrefix(after, "/")
 		} else {
-			trimmed := strings.TrimPrefix(strings.TrimPrefix(sqlFile, "s3://"), "obs://")
+			trimmed := strings.TrimPrefix(strings.TrimPrefix(sqlFile, "s3://"), httpx.LegacyStoreScheme)
 			b, k, ok := strings.Cut(trimmed, "/")
 			if !ok || b == "" || k == "" {
 				return "", errors.New("对象存储 SQL 路径格式无效")
@@ -431,9 +432,9 @@ func (s service) loadSQLToolSource(ctx context.Context, tx *sql.Tx, app, sqlFile
 		if content := doc.string("content"); content != "" {
 			return content, nil
 		}
-		if pathStr := doc.string("filePath"); pathStr != "" && s.kittingSFSRoot != "" {
+		if pathStr := doc.string("filePath"); pathStr != "" && s.kittingKitRoot != "" {
 			clean := filepath.Clean(pathStr)
-			root := filepath.Clean(s.kittingSFSRoot)
+			root := filepath.Clean(s.kittingKitRoot)
 			if strings.HasPrefix(clean, root+string(os.PathSeparator)) {
 				if data, readErr := os.ReadFile(clean); readErr == nil && len(data) <= 4<<20 {
 					return string(data), nil
@@ -441,9 +442,9 @@ func (s service) loadSQLToolSource(ctx context.Context, tx *sql.Tx, app, sqlFile
 			}
 		}
 	}
-	// 3. Local SFS kitting file (strictly confined under s.kittingSFSRoot)
-	if s.kittingSFSRoot != "" {
-		root := filepath.Clean(s.kittingSFSRoot)
+	// 3. Local kit mount file (strictly confined under s.kittingKitRoot)
+	if s.kittingKitRoot != "" {
+		root := filepath.Clean(s.kittingKitRoot)
 		candidate := filepath.Clean(filepath.Join(root, strings.TrimPrefix(sqlFile, "/")))
 		if strings.HasPrefix(candidate, root+string(os.PathSeparator)) {
 			data, err := os.ReadFile(candidate)

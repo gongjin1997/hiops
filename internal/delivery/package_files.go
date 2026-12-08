@@ -39,7 +39,7 @@ func packageDefinitions(ctx context.Context, opts Options, version string) ([]ob
 	list := func(dir string) ([]templateFile, error) {
 		if opts.VersionSourceDir != "" {
 			prefix := strings.TrimPrefix(strings.TrimPrefix(dir, version), "/")
-			rows, e := templateSFSFiles(opts.VersionSourceDir, version, prefix)
+			rows, e := templateKitFiles(opts.VersionSourceDir, version, prefix)
 			for i := range rows {
 				rows[i].ObjectKey = path.Join(version, rows[i].ObjectKey)
 			}

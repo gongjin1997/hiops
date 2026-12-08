@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"hiops/internal/httpx"
 	"io"
 	"log"
 	"mime"
@@ -104,10 +105,10 @@ func (s *Service) deliveryFileLocation(w http.ResponseWriter, r *http.Request, a
 	sources := []string{}
 	if scope.store.Endpoint != "" || scope.store.DefaultBucket != "" || scope.store.AccessKey != "" ||
 		scope.store.SecretKey != "" || options.VersionSourceBucket != "" || options.TemplateTargetBucket != "" {
-		sources = append(sources, "OBS")
+		sources = append(sources, httpx.LegacyStoreTypeUpper)
 	}
 	if options.VersionSourceDir != "" || options.TemplateTargetDir != "" {
-		sources = append(sources, "SFS")
+		sources = append(sources, httpx.LegacyStorageTypeMountUpper)
 	}
 	if len(sources) != 0 {
 		scope.mode, scope.source = "external", strings.Join(sources, " / ")

@@ -505,15 +505,15 @@ func (s service) advanceModelScript(ctx context.Context, tx *sql.Tx, job, task, 
 	case "success":
 		if len(step.Exports) > 0 {
 			for _, host := range order.Hosts {
-				obs := observations[host]
+				observation := observations[host]
 				for _, exp := range step.Exports {
-					if val, ok := obs.Outputs[exp.Value]; ok {
+					if val, ok := observation.Outputs[exp.Value]; ok {
 						work.inputs[exp.Key] = document{"key": exp.Key, "value": val, "type": "string"}
 					}
 				}
 				// Mirror Java CheckJobIdService.outputScriptParams: write exported
 				// variables onto matching per-host objects inside type=="hosts" inputs.
-				if len(obs.Outputs) > 0 {
+				if len(observation.Outputs) > 0 {
 					for inputKey, entry := range work.inputs {
 						if !strings.EqualFold(entry.string("type"), "hosts") {
 							continue
@@ -530,7 +530,7 @@ func (s service) advanceModelScript(ctx context.Context, tx *sql.Tx, job, task, 
 							}
 							cloned := maps.Clone(hm)
 							for _, exp := range step.Exports {
-								if val, ok := obs.Outputs[exp.Value]; ok {
+								if val, ok := observation.Outputs[exp.Value]; ok {
 									cloned[exp.Key] = val
 									updated = true
 								}
@@ -604,8 +604,8 @@ func (s service) projectModelScript(ctx context.Context, tx *sql.Tx, work runtim
 	}
 	for _, host := range order.Hosts {
 		logID := resourceNetworkID("model-script-host-log-v1", id, host)
-		obs := step.Observations[host]
-		hostState := obs.State
+		observation := step.Observations[host]
+		hostState := observation.State
 		if hostState == "" {
 			hostState = "queued"
 		}
@@ -615,7 +615,7 @@ func (s service) projectModelScript(ctx context.Context, tx *sql.Tx, work runtim
 		if hostState == "canceled" || hostState == "failed" {
 			hostState = "fail"
 		}
-		msg := obs.Message
+		msg := observation.Message
 		if msg == "" {
 			msg = step.Message
 		}

@@ -2,6 +2,7 @@ package environment
 
 import (
 	"context"
+	"hiops/internal/httpx"
 	"net/http"
 	"strings"
 
@@ -13,7 +14,7 @@ func (s *Service) registerSystemIntegrations(m *http.ServeMux) {
 	s.handleAPI(m, "GET", "/system/integrations/status", s.readSystemIntegrationsStatus)
 }
 
-type obsRepoSummary struct {
+type objectStoreRepoSummary struct {
 	ID               string `json:"id"`
 	Name             string `json:"name"`
 	Host             string `json:"host"`
@@ -45,7 +46,7 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	schemaVersion := 0
 	_ = s.DB.QueryRowContext(ctx, `SELECT coalesce(max(version),0) FROM relay_schema_versions`).Scan(&schemaVersion)
 
-	repos := s.listSanitizedOBSRepos(ctx)
+	repos := s.listSanitizedObjectStoreRepos(ctx)
 	envRegistries := s.listSanitizedEnvRegistries(ctx)
 
 	allowlist := objectstore.OutboundAllowlistFromEnv()
@@ -57,13 +58,13 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	}
 	defaultRegion := strings.TrimSpace(s.Delivery.Storage.Region)
 
-	hasGaia := s.HasHostIntelligence
-	hasCloudDragon := s.HasArtifactRepo
+	hasHostProbe := s.HasHostIntelligence
+	hasExternalArtifactRepo := s.HasArtifactRepo
 	workKeyLen := s.ConfigWorkKeyLen
 
 	providers := []externalProviderSummary{
 		{
-			Key: "obs-minio", Name: "对象存储（自建 MinIO SigV4 / 兼容对象存储 SigV2）", Category: "自建平替",
+			Key: httpx.LegacyStoreMinIOKey, Name: "对象存储（自建 MinIO SigV4 / 兼容对象存储 SigV2）", Category: "自建平替",
 			Configured: s.Delivery.Storage.Configured() || len(repos) > 0,
 			Mode:       "self-hosted-ready",
 			Note:       "支持单仓库级 signatureVersion(v4/v2) 与 region 配置，可同实例混用自建 MinIO(SigV4) 与 SigV2 对象存储",
@@ -76,12 +77,12 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 		},
 		{
 			Key: "probe-gateway", Name: "外部主机感知与拨测（待平替）", Category: "过渡外部连接",
-			Configured: hasGaia, Mode: providerMode(hasGaia),
+			Configured: hasHostProbe, Mode: providerMode(hasHostProbe),
 			Note: "按需可选；将在自研服务检查与主机采集完成后移除",
 		},
 		{
 			Key: "artifact-gateway", Name: "外部制品库（待平替）", Category: "过渡外部连接",
-			Configured: hasCloudDragon, Mode: providerMode(hasCloudDragon),
+			Configured: hasExternalArtifactRepo, Mode: providerMode(hasExternalArtifactRepo),
 			Note: "按需可选；推荐直接使用本地存储或自建对象存储与镜像仓库管理制品",
 		},
 	}
@@ -121,8 +122,8 @@ func providerMode(configured bool) string {
 	return "optional-disabled"
 }
 
-func (s *Service) listSanitizedOBSRepos(ctx context.Context) []obsRepoSummary {
-	out := []obsRepoSummary{}
+func (s *Service) listSanitizedObjectStoreRepos(ctx context.Context) []objectStoreRepoSummary {
+	out := []objectStoreRepoSummary{}
 	var hasProto bool
 	_ = s.DB.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM information_schema.columns
@@ -138,7 +139,7 @@ func (s *Service) listSanitizedOBSRepos(ctx context.Context) []obsRepoSummary {
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var item obsRepoSummary
+		var item objectStoreRepoSummary
 		if rows.Scan(&item.ID, &item.Name, &item.Host, &item.CachePath, &item.SignatureVersion, &item.Region) == nil {
 			out = append(out, item)
 		}

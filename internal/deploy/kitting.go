@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"hiops/internal/httpx"
 	"io/fs"
 	"net/http"
 	"path"
@@ -128,10 +129,10 @@ func (s service) readKitting(ctx context.Context, app, version, storage string) 
 	if err := validateKittingVersion(version); err != nil {
 		return catalog, err
 	}
-	if storage == "sfs" {
-		return s.readSFSKitting(app, version)
+	if storage == httpx.LegacyStorageTypeMount {
+		return s.readKitMount(app, version)
 	}
-	if storage != "" && storage != "s3" && storage != "obs" {
+	if storage != "" && storage != "s3" && storage != httpx.LegacyStoreType {
 		return catalog, modelError("当前实例未配置所选齐套制品来源")
 	}
 	bucket, err := s.kittingSourceBucket(ctx)

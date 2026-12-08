@@ -245,7 +245,7 @@ func TestNativeLibraryRetainsVersionAndRollsBackFailedStream(t *testing.T) {
 	if err := store.PutStream(ctx, "", key, strings.NewReader(""), NativeMaxSize+1); !errors.Is(err, ErrObjectTooLarge) {
 		t.Fatal("large stream accepted", err)
 	}
-	if err := store.PutStreamWithMetadata(ctx, "", key, strings.NewReader("not obs"), 7, map[string]string{"source": "tag"}); !errors.Is(err, ErrNativeMetadataUnsupported) {
+	if err := store.PutStreamWithMetadata(ctx, "", key, strings.NewReader("not objectstore"), 7, map[string]string{"source": "tag"}); !errors.Is(err, ErrNativeMetadataUnsupported) {
 		t.Fatal("storage claimed to persist provider metadata", err)
 	}
 	if got, err := store.Get(ctx, "", key); err != nil || !bytes.Equal(got, next) {

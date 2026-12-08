@@ -19,7 +19,7 @@ const (
 
 // parseThirdPartyKitting implements 1.9.13.535 ProjectThirdPartyKttingParser +
 // ThirdPackDataExtractHandler: when {version}/third_party/thirdpackage.json exists
-// on MinIO/S3 or SFS, it extracts artifactory entries into kitting items compatible
+// on S3/object storage or kit mount, it extracts artifactory entries into kitting items compatible
 // with applyKittingRules and package items table.
 func parseThirdPartyKitting(ctx context.Context, source *kittingSource, projectID, version string) ([]object, error) {
 	if source == nil || source.open == nil || version == "" {

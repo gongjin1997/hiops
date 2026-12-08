@@ -3,6 +3,7 @@ package delivery
 import (
 	"database/sql"
 	"encoding/json"
+	"hiops/internal/httpx"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +18,7 @@ import (
 	"hiops/internal/store"
 )
 
-func TestSameOBSCopyEmptyListing(t *testing.T) {
+func TestSameStoreCopyEmptyListing(t *testing.T) {
 	const credentialKey = "1313131313131313131313131313131313131313131313131313131313131313"
 	const resumeDSN = "HIOPS_TEST_EMPTY_STORAGE_RESUME_DSN"
 	opts := Options{CredentialKey: credentialKey}
@@ -94,7 +95,7 @@ func TestSameOBSCopyEmptyListing(t *testing.T) {
 	if _, err := db.Exec("INSERT INTO ops_obsconfig_t(id,name,host,access_keyid,secret_accesskey,cache_path,created_by) VALUES('fixture','fixture',$1,$2,$3,'','fixture')", server.URL, access, secret); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("INSERT INTO ops_project_category_t(projectcode,name,source_bucket,target_bucket,source_obs,target_obs) VALUES('fixture','fixture','origin','target','fixture','fixture')"); err != nil {
+	if _, err := db.Exec("INSERT INTO ops_project_category_t(projectcode,name,source_bucket,target_bucket," + store.LegacyColSourceStore + "," + store.LegacyColTargetStore + ") VALUES('fixture','fixture','origin','target','fixture','fixture')"); err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
@@ -126,14 +127,14 @@ func TestSameOBSCopyEmptyListing(t *testing.T) {
 	}
 	queue("empty")
 	claimed, err := claimPackageWork(ctx, db, opts)
-	if err != nil || claimed.sameOBS == nil || claimed.setup != nil {
+	if err != nil || claimed.sameStore == nil || claimed.setup != nil {
 		t.Fatalf("claim empty prefix: %v", err)
 	}
-	if err := claimed.executeSameOBSCopy(ctx, db); err != nil {
+	if err := claimed.executeSameStoreCopy(ctx, db); err != nil {
 		t.Fatal(err)
 	}
 	var stored string
-	if err := db.QueryRow("SELECT metadata#>>'{_sameOBSCurrent,files}' FROM " + store.LegacyTablePrefix + "package_items WHERE id='empty'").Scan(&stored); err != nil || stored != "[]" {
+	if err := db.QueryRow("SELECT metadata#>>'{" + httpx.LegacySameStoreCurrentField + ",files}' FROM " + store.LegacyTablePrefix + "package_items WHERE id='empty'").Scan(&stored); err != nil || stored != "[]" {
 		t.Fatalf("complete empty prefix checkpoint %q: %v", stored, err)
 	}
 	status("empty", "2")
@@ -158,7 +159,7 @@ func TestSameOBSCopyEmptyListing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resume := exec.CommandContext(ctx, binary, "-test.run", "^TestSameOBSCopyEmptyListing$")
+	resume := exec.CommandContext(ctx, binary, "-test.run", "^TestSameStoreCopyEmptyListing$")
 	resume.Env = append(os.Environ(), resumeDSN+"="+dsn.String())
 	if output, err := resume.CombinedOutput(); err != nil {
 		t.Fatalf("restart: %v %s", err, output)

@@ -33,7 +33,7 @@ type packageStores struct {
 func storedPackageSources(ctx context.Context, tx *sql.Tx, id string, opts Options, needObjectTarget bool) (packageStores, error) {
 	var stores packageStores
 	var origin, dest string
-	err := tx.QueryRowContext(ctx, `SELECT coalesce(c.source_obs,''),coalesce(c.target_obs,''),coalesce(c.source_bucket,''),coalesce(c.target_bucket,'')
+	err := tx.QueryRowContext(ctx, `SELECT coalesce(c.`+hiopsstore.LegacyColSourceStore+`,''),coalesce(c.`+hiopsstore.LegacyColTargetStore+`,''),coalesce(c.source_bucket,''),coalesce(c.target_bucket,'')
  FROM `+hiopsstore.LegacyTablePrefix+`package_versions v JOIN ops_project_category_t c ON c.projectcode=v.metadata->>'projectcode' WHERE v.id=$1`, id).Scan(&origin, &dest, &stores.from, &stores.to)
 	if err != nil {
 		return stores, err
@@ -224,7 +224,7 @@ type packageJob struct {
 	setup                                       error
 	sourcePresence                              *string
 	middle                                      *middleImageCopy
-	sameOBS                                     *sameOBSCopy
+	sameStore                                   *sameStoreCopy
 }
 
 func claimPackageWork(ctx context.Context, db *sql.DB, opts Options) (packageJob, error) {
@@ -253,9 +253,9 @@ func claimPackageWork(ctx context.Context, db *sql.DB, opts Options) (packageJob
 	if j.kind == "copy" || j.kind == "extract" || j.kind == "image" {
 		j.stores, j.sourceDir, j.setup = openKittingMoveStores(ctx, tx, j.version, opts, kittingNeedsObjectTarget(j.kind, j.field))
 		if j.kind == "copy" && j.setup == nil {
-			j.sameOBS, j.setup = loadSameOBSCopy(ctx, tx, j)
+			j.sameStore, j.setup = loadSameStoreCopy(ctx, tx, j)
 		}
-		if j.kind == "copy" && j.field == "ismidpackexist" && j.setup == nil && j.sameOBS == nil {
+		if j.kind == "copy" && j.field == "ismidpackexist" && j.setup == nil && j.sameStore == nil {
 			j.middle, j.setup = loadMiddleImageCopy(ctx, tx, j)
 		}
 		if j.kind == "extract" && j.field == "isorigpackexist" {
@@ -348,13 +348,13 @@ func ProcessPackageWork(ctx context.Context, db *sql.DB, opts Options) (bool, er
 		j.stores.target = j.stores.target.WithTx(tx)
 	}
 	presence := ""
-	if j.field == "iscurrpackexist" || j.middle != nil || j.sameOBS != nil {
+	if j.field == "iscurrpackexist" || j.middle != nil || j.sameStore != nil {
 		j.sourcePresence = &presence
 	}
 	var ok bool
 	var message string
-	if j.setup == nil && j.sameOBS != nil {
-		err = j.executeSameOBSCopy(task, db)
+	if j.setup == nil && j.sameStore != nil {
+		err = j.executeSameStoreCopy(task, db)
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
@@ -416,7 +416,7 @@ func ProcessPackageWork(ctx context.Context, db *sql.DB, opts Options) (bool, er
 	_, err = tx.ExecContext(ctx, `UPDATE `+hiopsstore.LegacyTablePrefix+`package_items SET metadata=(metadata - CASE WHEN $2='ismidpackexist'
  THEN '_middleImageCopy' ELSE '' END - $6::text)||jsonb_build_object($2::text,$3::text,'log',$4::text)
  || CASE WHEN $5::text<>'' AND coalesce(metadata->>'isorigpackexist','') NOT IN ('2','3')
- THEN jsonb_build_object('isorigpackexist',$5::text) ELSE '{}'::jsonb END WHERE id=$1`, j.item, j.field, packageExistence(ok), document(log), presence, sameOBSReceiptField(j))
+ THEN jsonb_build_object('isorigpackexist',$5::text) ELSE '{}'::jsonb END WHERE id=$1`, j.item, j.field, packageExistence(ok), document(log), presence, sameStoreReceiptField(j))
 	if err == nil {
 		_, err = tx.ExecContext(ctx, "DELETE FROM "+hiopsstore.LegacyTablePrefix+"package_work WHERE item=$1 AND field=$2 AND claim=$3", j.item, j.field, j.token)
 	}

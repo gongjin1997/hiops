@@ -94,7 +94,7 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 			"contentType": "YAML", "content": "version: 3\n", "desc": "upserted",
 		},
 		{
-			"code": "harbor-registry-tf", "name": "Harbor Registry TF", "type": "XAC", "group": "registry",
+			"code": "harbor-registry-tf", "name": "Harbor Registry TF", "type": httpx.LegacyComponentTypeExternal, "group": "registry",
 			"contentType": "TF", "content": `resource "harbor_project" "main" { name = "hiops" }`, "desc": "tf",
 		},
 		{
@@ -282,7 +282,7 @@ func TestV535VersionedAppModelAndGroupPostgres(t *testing.T) {
 	}, admin, 200, nil)
 }
 
-func TestV535SQLToolEndToEndMinIOSigV4AndCSBDisabledPostgres(t *testing.T) {
+func TestV535SQLToolEndToEndMinIOSigV4AndExternalDisabledPostgres(t *testing.T) {
 	baseDSN := strings.TrimSpace(os.Getenv("HIOPS_TEST_DATABASE_URL"))
 	if baseDSN == "" {
 		t.Skip("HIOPS_TEST_DATABASE_URL is not set")

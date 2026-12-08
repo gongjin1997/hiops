@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/httpx"
 	"io"
 	"net/http"
 	"net/url"
@@ -174,9 +175,9 @@ func importMonitoringFile(w http.ResponseWriter, r *http.Request, opts Options, 
 		wire.Write(w, r, bad("拨测模板过大或未完整读取"))
 		return
 	}
-	mode := "obs"
+	mode := httpx.LegacyStoreType
 	if opts.VersionSourceDir != "" {
-		mode = "sfs"
+		mode = httpx.LegacyStorageTypeMount
 		key = path.Join(bucket, key)
 	}
 	id, err := opts.CatalogModels.ImportMonitoringTemplate(r, raw, key, mode)

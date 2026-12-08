@@ -268,7 +268,7 @@ func TestPreparationParity(t *testing.T) {
 			t.Fatalf("unexpected parameter export %v", rows)
 		}
 	})
-	// openGauss B can store these fixture timestamps at second resolution.
+	// Compatible PG databases can store these fixture timestamps at second resolution.
 	// Ensure the imported row sorts after the existing parameter on both engines.
 	time.Sleep(time.Second)
 	parameterBook, err := makePreparationBook("serviceParameter", parameterColumns, []object{

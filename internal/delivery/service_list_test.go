@@ -3,6 +3,7 @@ package delivery
 import (
 	"bytes"
 	"encoding/json"
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"io"
 	"mime/multipart"
@@ -44,7 +45,7 @@ func TestServiceCatalogContract(t *testing.T) {
 		}
 		return actual
 	}
-	input := object{"serviceName": "网关", "serviceLevel": "2", "appId": "fixture", "templateMatch": "cluster", "deployType": "CCE", "testType": "GAIA,SCRIPT", "testScriptId": "probe", "startDelay": 4, "startTimeout": -1, "description": "配置"}
+	input := object{"serviceName": "网关", "serviceLevel": "2", "appId": "fixture", "templateMatch": "cluster", "deployType": httpx.LegacyDeployTypeContainer, "testType": httpx.LegacyProbeType + ",SCRIPT", "testScriptId": "probe", "startDelay": 4, "startTimeout": -1, "description": "配置"}
 	call("POST", "", input, true, true)
 	call("GET", "?pageNum=1&pageSize=4&keyword=cl.ster", nil, false, true)
 	call("POST", "", input, false, false)
@@ -53,7 +54,7 @@ func TestServiceCatalogContract(t *testing.T) {
 	call("POST", "", object{"serviceName": "探针", "serviceLevel": "1", "appId": "fixture", "startDelay": 3601}, false, false)
 	call("PUT", "", object{"id": "$id", "serviceName": "网关", "serviceLevel": "4", "appId": "fixture", "templateMatch": "cluster", "testInterval": 3, "description": ""}, false, true)
 	v := call("GET", "?pageNum=1&pageSize=4&id=$id", nil, false, true)["data"].(map[string]any)["list"].([]any)[0].(map[string]any)
-	if v["startDelay"] != nil || v["testScriptId"] != "" || v["deployType"] != "CCE" || v["testInterval"] != float64(3) || v["serviceListKey"] != "网关_fixture_cluster" {
+	if v["startDelay"] != nil || v["testScriptId"] != "" || v["deployType"] != httpx.LegacyDeployTypeContainer || v["testInterval"] != float64(3) || v["serviceListKey"] != "网关_fixture_cluster" {
 		t.Fatal(v)
 	}
 	call("GET", "?pageNum=0&pageSize=5", nil, false, false)

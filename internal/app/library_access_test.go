@@ -103,7 +103,7 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	const oldList = delivery.TemplateFileListPath + "?bucketName=delivery&dirName=main/"
 	const oldRead = software.TransferPrefix + "downLoadFile"
 	const oldPreview = delivery.FilePreviewPath
-	const oldDownload = httpx.LegacyPrefix + "/model/api/deploy/file/download/obs?bucketName=delivery&path=" + name
+	const oldDownload = httpx.LegacyPrefix + "/model/api/deploy/file/download/" + httpx.LegacyStoreType + "?bucketName=delivery&path=" + name
 	const scriptQuery = delivery.CatalogPrefix + "/script/query"
 	const scriptImport = delivery.CatalogPrefix + "/script/import?bucketName=delivery&path=" + name
 	const oldModelQuery = deploy.Prefix + "/query"

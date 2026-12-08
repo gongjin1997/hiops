@@ -46,9 +46,9 @@ func TestProjectVersionsStorage(t *testing.T) {
 	}))
 	defer objects.Close()
 
-	obs := objectstore.ObjectStore{Endpoint: objects.URL, DefaultBucket: "fixture-target", AccessKey: "fixture-key", SecretKey: "fixture-only"}
+	objStore := objectstore.ObjectStore{Endpoint: objects.URL, DefaultBucket: "fixture-target", AccessKey: "fixture-key", SecretKey: "fixture-only"}
 	local := Options{VersionSourceDir: localRoot}
-	remote := Options{Storage: obs, VersionSourceBucket: "fixture-source"}
+	remote := Options{Storage: objStore, VersionSourceBucket: "fixture-source"}
 	want := []string{"0.0.0.0", "1.2.3.4", "10.2.3.4", "99.0.99.99"}
 	verify := func(t *testing.T, goOpts Options, body string, expected []string) {
 		t.Helper()
@@ -62,12 +62,12 @@ func TestProjectVersionsStorage(t *testing.T) {
 			t.Fatalf("version options %v, expected %v", sorted, expected)
 		}
 	}
-	t.Run("SFS-configured-root", func(t *testing.T) { verify(t, local, `{}`, want) })
-	t.Run("OBS-source-bucket-and-continuation", func(t *testing.T) {
+	t.Run("kit-mount-configured-root", func(t *testing.T) { verify(t, local, `{}`, want) })
+	t.Run("store-source-bucket-and-continuation", func(t *testing.T) {
 		verify(t, remote, `{"bucketName":"fixture-target","prefix":"archive/","path":"unused"}`, want)
 	})
-	t.Run("OBS-default-bucket", func(t *testing.T) {
-		fallback := obs
+	t.Run("store-default-bucket", func(t *testing.T) {
+		fallback := objStore
 		fallback.DefaultBucket = "fixture-source"
 		verify(t, Options{Storage: fallback}, ``, want)
 	})

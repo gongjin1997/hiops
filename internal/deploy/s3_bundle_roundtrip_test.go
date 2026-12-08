@@ -47,7 +47,7 @@ INSERT INTO `+hiopsstore.LegacyTablePrefix+`deployment_doc(family,id,payload) VA
 			return
 		}
 		key := req.URL.Path
-		if strings.HasPrefix(key, "/template-store/hcsVmRelease/owner/templates/files/") {
+		if strings.HasPrefix(key, "/template-store/"+httpx.LegacyTemplateReleaseRoot+"/owner/templates/files/") {
 			mu.Lock()
 			switch req.Method {
 			case http.MethodPut:
@@ -105,7 +105,7 @@ INSERT INTO `+hiopsstore.LegacyTablePrefix+`deployment_doc(family,id,payload) VA
 	if err != nil || doc.string("amId") != id || objectField(doc, "configData").string("confId") != "deploy-settings" {
 		t.Fatal("JSON export did not carry the template and label", err)
 	}
-	if !strings.Contains(doc.objects("steps")[0].string("filePath"), ":S3File:hcsVmRelease/owner/templates/files/") {
+	if !strings.Contains(doc.objects("steps")[0].string("filePath"), ":S3File:"+httpx.LegacyTemplateReleaseRoot+"/owner/templates/files/") {
 		t.Fatal("expected a stored object reference")
 	}
 	mu.Lock()

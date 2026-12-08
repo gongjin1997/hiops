@@ -138,19 +138,19 @@ func (s service) prepareHostAgent(w http.ResponseWriter, r *http.Request) {
 			observations, scanErr := s.saltScanner(scanCtx, project, app, actor, []string{in.Name})
 			cancel()
 			if scanErr == nil && len(observations) == 1 {
-				obs := observations[0]
-				masterMatches := (expectedMasterID == 0 || obs.MasterID == expectedMasterID) &&
-					(expectedMasterIP == "" || obs.MasterIP == expectedMasterIP)
-				if obs.Online && obs.HostName == in.Name && obs.HostIP == in.IP && obs.AssetID == hostID && masterMatches {
+				observation := observations[0]
+				masterMatches := (expectedMasterID == 0 || observation.MasterID == expectedMasterID) &&
+					(expectedMasterIP == "" || observation.MasterIP == expectedMasterIP)
+				if observation.Online && observation.HostName == in.Name && observation.HostIP == in.IP && observation.AssetID == hostID && masterMatches {
 					var applied bool
 					_, writeErr := assetWrite(s, r, func(ctx context.Context, tx *sql.Tx, app, actor string) (result, error) {
-						ok, err := applySaltHostObservation(ctx, tx, project, app, actor, obs, true)
+						ok, err := applySaltHostObservation(ctx, tx, project, app, actor, observation, true)
 						applied = ok
 						return success(nil), err
 					})
 					if writeErr == nil && applied {
 						firstEnrollment = false
-						out = success(doc{"hostName": in.Name, "hostIp": in.IP, "minionId": obs.MinionID, "transport": "salt", "status": "online"})
+						out = success(doc{"hostName": in.Name, "hostIp": in.IP, "minionId": observation.MinionID, "transport": "salt", "status": "online"})
 						out.Message = "主机已纳管，无需重复安装！"
 					}
 				}

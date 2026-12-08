@@ -117,7 +117,7 @@ func TestProjectImportSelectionAndFileRoundTrip(t *testing.T) {
 		}
 		if err := json.Unmarshal(do("POST", projectImportSelection, object{}).Body.Bytes(), &found); err != nil || found.Code != "200" || len(found.Data) != 1 || found.Data[0].ObjectKey != relative {
 			_, cause := projectDefinitions(t.Context(), opts)
-			t.Fatalf("selection (SFS=%t) %+v %v, storage: %v", opts.VersionSourceDir != "", found, err, cause)
+			t.Fatalf("selection (kitMount=%t) %+v %v, storage: %v", opts.VersionSourceDir != "", found, err, cause)
 		}
 		view := do("POST", FilePreviewPath, object{"bucketName": found.Data[0].BucketName, "path": relative})
 		var preview result

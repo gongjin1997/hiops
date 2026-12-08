@@ -152,24 +152,24 @@ func (a originalAgentAPI) confirmSaltGrants(r *http.Request, targets []SaltTarge
 	return err
 }
 
-func (a originalAgentAPI) upstreamSaltScope(r *http.Request, obs saltObservation, explicit bool) (saltScope, error) {
+func (a originalAgentAPI) upstreamSaltScope(r *http.Request, observation saltObservation, explicit bool) (saltScope, error) {
 	var result saltScope
 	// nil represents an external-only explicit ticket, [] preserves the
 	// original all-native behavior for an empty host list.
-	if !explicit || len(obs.external) == 0 {
+	if !explicit || len(observation.external) == 0 {
 		result.Native = []string{}
 	}
-	for _, native := range obs.native {
+	for _, native := range observation.native {
 		result.Native = append(result.Native, native.ID)
 	}
-	if len(obs.external) == 0 {
+	if len(observation.external) == 0 {
 		return result, nil
 	}
 	ctx, cancel := contextWithSaltDeadline(r)
 	defer cancel()
 	masters := map[int64]bool{}
-	result.External = make(map[string]int64, len(obs.external))
-	for _, target := range obs.external {
+	result.External = make(map[string]int64, len(observation.external))
+	for _, target := range observation.external {
 		result.External[target.Grant] = target.Master.Revision
 		if masters[target.Master.ID] {
 			continue
@@ -182,7 +182,7 @@ func (a originalAgentAPI) upstreamSaltScope(r *http.Request, obs saltObservation
 		}
 		masters[target.Master.ID] = true
 	}
-	return result, a.confirmSaltGrants(r, obs.external)
+	return result, a.confirmSaltGrants(r, observation.external)
 }
 
 func (a originalAgentAPI) scopedSaltPing(w http.ResponseWriter, r *http.Request, targets []string, scope saltScope, client string) {

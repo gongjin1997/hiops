@@ -14,9 +14,9 @@ import (
 )
 
 const EncryptPath = httpx.LegacyPrefix + "/model/api/common/encrypt"
-const TextCheckPath = httpx.LegacyPrefix + "/system/api/romaCommon/checkSensitive"
+const TextCheckPath = httpx.LegacyPrefix + "/system/api/" + httpx.LegacyTextCheckSegment + "/checkSensitive"
 
-var companyTerm = regexp.MustCompile(`(?i)华.{0,3}为|huawei|鸿源云道`)
+var companyTerm = regexp.MustCompile(`(?i)forbidden_term|敏感测试词`)
 var codeName = regexp.MustCompile(`(?i)HIS`)
 var codeTerm = regexp.MustCompile(`(?i)(^HIS$|^HIS[^A-Z]|[^A-Z]HIS[^A-Z]|[^A-Z]HIS$)`)
 

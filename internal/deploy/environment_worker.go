@@ -19,7 +19,7 @@ func ReconcileEnvironment(ctx context.Context, db *sql.DB, project, app string, 
 		return errors.New("应用部署后台对账缺少环境配置")
 	}
 	s := service{
-		db: db, provider: provider, store: sources.Objects, kittingSFSRoot: sources.KittingSFSRoot,
+		db: db, provider: provider, store: sources.Objects, kittingKitRoot: sources.KittingKitRoot,
 		kittingBucket: sources.KittingBucket, credentialKey: sources.CredentialKey, configWorkKey: sources.ConfigWorkKey,
 		checkManagedTargets: sources.CheckManagedTargets, audit: audit, authorizeWork: authorized,
 		authorizeRuntimeWrite: sources.AuthorizeRuntimeWrite, parameterEnvironment: sources.ParameterEnvironment,

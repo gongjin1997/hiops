@@ -280,7 +280,7 @@ function VersionedModelModal({ parentModel, templates = [], environment, close, 
 
       <Field label="步骤编排模式">
         <select value={stepMode} onChange={event => setStepMode(event.target.value)}>
-          <option value="sqlTool">sqlTool（PostgreSQL / OpenGauss 变更，支持 MinIO SigV4 与 SHA-256 幂等）</option>
+          <option value="sqlTool">sqlTool（兼容 PostgreSQL 协议的数据库变更，支持对象存储 SigV4 与 SHA-256 幂等）</option>
           <option value="script">script（Salt 3008.6 / Go Agent 脚本步骤）</option>
           <option value="builtin">内置 10 类主机运维步骤（用户组 / 文件复制替换解压权限）</option>
           <option value="sendAPI">sendAPI（支持平台侧 local 或目标主机侧 remote 调用）</option>

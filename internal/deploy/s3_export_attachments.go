@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"hiops/internal/httpx"
 	"strings"
 )
 
@@ -13,7 +14,7 @@ func (s service) prepareJSONExportAttachments(ctx context.Context, tx *sql.Tx, a
 	var prefix string
 	var disabled bool
 	if group {
-		value, err := s.releaseSetting(ctx, tx, "disableHcsS3Upload")
+		value, err := s.releaseSetting(ctx, tx, httpx.LegacyDisableUploadSetting)
 		if err != nil {
 			return nil, err
 		}

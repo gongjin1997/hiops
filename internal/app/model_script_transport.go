@@ -323,29 +323,29 @@ func (s *Server) observeModelScript(ctx context.Context, tx *sql.Tx, order deplo
 				return nil, denied
 			}
 		}
-		obs := deploy.ModelScriptObservation{State: status}
+		observation := deploy.ModelScriptObservation{State: status}
 		switch {
 		case finished.Valid && !finished.Time.Before(order.Deadline),
 			(status == "queued" || status == "running") && !time.Now().Before(order.Deadline):
-			obs.State = "timeout"
+			observation.State = "timeout"
 		case !current:
-			obs.State = "fail"
+			observation.State = "fail"
 		case status == "success" || status == "failed":
 			var res agentproto.OperationResult
 			if json.Unmarshal(receipt, &res) == nil {
-				obs.Message = res.Message
+				observation.Message = res.Message
 				if res.IACScript != nil {
 					if res.IACScript.ExitCode != nil {
-						obs.ExitCode = *res.IACScript.ExitCode
+						observation.ExitCode = *res.IACScript.ExitCode
 					}
-					obs.Outputs = res.IACScript.Outputs
+					observation.Outputs = res.IACScript.Outputs
 				}
 			}
 			if status == "failed" {
-				obs.State = "fail"
+				observation.State = "fail"
 			}
 		}
-		output[host] = obs
+		output[host] = observation
 	}
 	if len(output) != len(leases) {
 		return nil, denied

@@ -20,8 +20,8 @@ import (
 	"hiops/internal/store"
 )
 
-const serviceParameterSelect = httpx.LegacyPrefix + "/model/api/deploy/service/param/select/obs"
-const ServiceParameterImportPath = httpx.LegacyPrefix + "/model/api/deploy/service/param/import/obs"
+const serviceParameterSelect = httpx.LegacyPrefix + "/model/api/deploy/service/param/select/" + httpx.LegacyStoreType
+const ServiceParameterImportPath = httpx.LegacyPrefix + "/model/api/deploy/service/param/import/" + httpx.LegacyStoreType
 const integrationParamFiles = httpx.LegacyPrefix + "/model/api/deploy/integration/import/service/param"
 const ParameterImportSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `service_parameter_import (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -165,7 +165,7 @@ func normalizeParameterFile(version, file string) (string, error) {
 	if strings.HasPrefix(file, dir+"/") {
 		return file, nil
 	}
-	// The SFS picker returns paths relative to the version's parameter directory.
+	// The kit mount picker returns paths relative to the version's parameter directory.
 	// A full path belonging to another version may not be rebound here.
 	if strings.Contains("/"+file, "/service_config/") {
 		return "", ruleArgumentError("文件不属于当前工程版本")

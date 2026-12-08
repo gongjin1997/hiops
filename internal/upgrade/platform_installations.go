@@ -75,7 +75,7 @@ func hiopsComponent() httpx.PortalInput {
 }
 
 const installFields = `id,seq AS sort,build_version AS version,build_version AS "kittingVersion",'Go 服务已启动并连接业务库' AS description,
- true AS "` + httpx.LegacyUpgradeFieldUpdate + `",false AS "` + httpx.LegacyUpgradeFieldCSB + `",'success' AS status,'end' AS stage,15 AS "stageNum",'success' AS "stageStatus",
+ true AS "` + httpx.LegacyUpgradeFieldUpdate + `",false AS "` + httpx.LegacyUpgradeFieldExternal + `",'success' AS status,'end' AS stage,15 AS "stageNum",'success' AS "stageStatus",
  '` + httpx.LegacyUpgradeAppValue + `' AS "` + httpx.LegacyUpgradeFieldApps + `",'system' AS userid,registered AS "beginTime",registered AS "endTime",registered AS "updateTime",schema_version AS "schemaVersion",digest AS "binarySha256"`
 
 func (s *Service) RegisterRoutes(m *http.ServeMux) {

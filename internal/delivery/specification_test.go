@@ -3,6 +3,7 @@ package delivery
 import (
 	"bytes"
 	"encoding/json"
+	"hiops/internal/httpx"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -149,7 +150,7 @@ func TestSpecificationParity(t *testing.T) {
 	}
 	p.compare("DELETE", path+"?id=$csvRow", nil, "", "200")
 	for _, in := range []object{{}, {"filePath": "folder/"}} {
-		p.compare("POST", path+"/import/obs", in, "", "5000")
+		p.compare("POST", path+"/import/"+httpx.LegacyStoreType, in, "", "5000")
 	}
 	p.compare("DELETE", path, nil, "", "5000")
 	p.compare("DELETE", path+"?id=$bookRow", nil, "", "200")
@@ -231,7 +232,7 @@ func TestSpecificationUsesAuthorizationWrapper(t *testing.T) {
 	})
 	for _, op := range []struct{ method, suffix string }{
 		{"GET", ""}, {"POST", ""}, {"PUT", ""}, {"DELETE", ""}, {"GET", "/export/all"},
-		{"POST", "/import/file"}, {"POST", "/import/obs"}, {"POST", "/view"},
+		{"POST", "/import/file"}, {"POST", "/import/" + httpx.LegacyStoreType}, {"POST", "/view"},
 	} {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest(op.method, SpecificationPrefix+op.suffix, nil))

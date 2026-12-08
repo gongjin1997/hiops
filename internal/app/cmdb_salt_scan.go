@@ -82,7 +82,7 @@ func (s *Server) scanCMDBSaltHosts(ctx context.Context, project, app, actor stri
 		if pingErr != nil || !online {
 			continue
 		}
-		obs := cmdb.SaltHostObservation{
+		observation := cmdb.SaltHostObservation{
 			AssetID:  target.AssetID,
 			HostName: target.Name,
 			HostIP:   target.IP,
@@ -92,16 +92,16 @@ func (s *Server) scanCMDBSaltHosts(ctx context.Context, project, app, actor stri
 			Online:   true,
 		}
 		if inv, scanErr := backend.ScanHostInventory(ctx, target); scanErr == nil {
-			obs.OSInfo = inv.OSInfo
-			obs.Uname = inv.Uname
-			obs.Arch = inv.Arch
-			obs.CPU = inv.CPU
+			observation.OSInfo = inv.OSInfo
+			observation.Uname = inv.Uname
+			observation.Arch = inv.Arch
+			observation.CPU = inv.CPU
 			if inv.MemoryMB > 0 {
-				obs.MemoryBytes = inv.MemoryMB * 1024 * 1024
+				observation.MemoryBytes = inv.MemoryMB * 1024 * 1024
 			}
-			obs.DiskGB = inv.DiskGB
+			observation.DiskGB = inv.DiskGB
 		}
-		observations = append(observations, obs)
+		observations = append(observations, observation)
 	}
 	return observations, nil
 }

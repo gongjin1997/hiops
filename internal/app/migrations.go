@@ -253,7 +253,7 @@ CREATE TABLE IF NOT EXISTS project_third_party_dltask (
  name text NOT NULL DEFAULT '',
  size text NOT NULL DEFAULT '',
  status text NOT NULL DEFAULT '',
- obs_path text NOT NULL DEFAULT '',
+ ` + store.LegacyColStorePath + ` text NOT NULL DEFAULT '',
  download_link text NOT NULL DEFAULT '',
  created_by text NOT NULL DEFAULT '',
  last_updated_by text NOT NULL DEFAULT '',

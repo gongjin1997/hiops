@@ -265,14 +265,14 @@ func attachmentField(step document) string {
 	switch strings.ToLower(step.string("stepType")) {
 	case "sendfile":
 		return "filePath"
-	case "gaussop":
+	case httpx.LegacyStepDBOpLower:
 		return "sqlFile"
 	}
 	return ""
 }
 
 func externalAttachment(reference string) bool {
-	return strings.Contains(reference, ":S3File:") || strings.Contains(reference, ":CloudDragon:") || strings.HasPrefix(reference, "S3File:") || strings.HasPrefix(reference, "CloudDragon:") || strings.HasPrefix(reference, "${")
+	return strings.Contains(reference, ":S3File:") || strings.Contains(reference, ":"+httpx.LegacyExternalArtifactSource+":") || strings.HasPrefix(reference, "S3File:") || strings.HasPrefix(reference, httpx.LegacyExternalArtifactSource+":") || strings.HasPrefix(reference, "${")
 }
 
 func (s service) importModelArchive(r *http.Request, raw []byte) (reply, error) {

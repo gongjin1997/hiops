@@ -76,7 +76,7 @@ func (s opsService) jobs(r *http.Request, v httpx.PortalViewer) (httpx.JSONMap, 
 		if f.k == "applyType" {
 			n, e := strconv.Atoi(val)
 			if e != nil || n < 0 || n > 3 {
-				return httpx.Failed("四号类型参数错误"), nil
+				return httpx.Failed("关联单号类型参数错误"), nil
 			}
 		}
 		args = append(args, val)

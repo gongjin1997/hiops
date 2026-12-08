@@ -50,8 +50,8 @@ type foundationCloudDragon struct {
 
 type cloudDragonRecord map[string]any
 
-func (s *Server) registerFoundationCloudDragon(mux *http.ServeMux) {
-	provider := foundationCloudDragonFromEnv()
+func (s *Server) registerExternalArtifactRepo(mux *http.ServeMux) {
+	provider := externalArtifactRepoFromEnv()
 	handler := s.legacyAccess(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.foundationCloudDragon(w, r, provider)
 	}))
@@ -59,7 +59,7 @@ func (s *Server) registerFoundationCloudDragon(mux *http.ServeMux) {
 	mux.Handle("POST "+foundationCloudDragonPath+"/{$}", handler)
 }
 
-func foundationCloudDragonFromEnv() *foundationCloudDragon {
+func externalArtifactRepoFromEnv() *foundationCloudDragon {
 	return nil
 }
 

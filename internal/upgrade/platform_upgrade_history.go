@@ -12,7 +12,7 @@ import (
 const visibleUpgrade = `NOT EXISTS(SELECT 1 FROM ` + store.LegacyTablePrefix + `platform_upgrade_events e WHERE e.upgrade_id=u.id AND e.status='hidden')`
 
 const upgradeHistoryFields = `u.id,u.seq AS sort,u.version,u.version AS "kittingVersion",u.message AS description,
- true AS "` + httpx.LegacyUpgradeFieldUpdate + `",false AS "` + httpx.LegacyUpgradeFieldCSB + `",
+ true AS "` + httpx.LegacyUpgradeFieldUpdate + `",false AS "` + httpx.LegacyUpgradeFieldExternal + `",
  CASE WHEN u.status IN ('waiting','queued') THEN 'running' ELSE u.status END AS status,
  CASE u.stage WHEN 'manualConfirm' THEN '` + httpx.LegacyUpgradeStageCheck + `' WHEN 'install' THEN '` + httpx.LegacyUpgradeStageStart + `' ELSE 'end' END AS stage,
  CASE u.stage WHEN 'manualConfirm' THEN 7 WHEN 'install' THEN 8 ELSE 15 END AS "stageNum",

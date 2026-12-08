@@ -65,7 +65,7 @@ func checkModelSourceStage(t *testing.T, s service, rule IACFileRule, content st
 func TestModelFileSourcesUploadedAndImportedAttachmentsPostgres(t *testing.T) {
 	db := modelDB(t)
 	const content, file, object, model = "Fixture file bytes", "report.cfg",
-		"hcsVmRelease/v1/owner/templates/files/report.cfg", "fixture-source-model"
+		httpx.LegacyTemplateReleaseRoot + "/v1/owner/templates/files/report.cfg", "fixture-source-model"
 	ref := fmt.Sprintf("%d:%x:S3File:%s", len(content), md5.Sum([]byte(content)), object)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || !strings.HasPrefix(r.Header.Get("Authorization"), "AWS fixture:") {

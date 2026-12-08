@@ -16,7 +16,7 @@ import (
 func TestAppModelObjectAttachmentDownload(t *testing.T) {
 	db := modelDB(t)
 	var requests atomic.Int32
-	const key = "hcsVmRelease/v1/owner/templates/files/report.txt"
+	const key = httpx.LegacyTemplateReleaseRoot + "/v1/owner/templates/files/report.txt"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		if r.Method != "GET" || r.URL.Path != "/templates/"+key || !strings.HasPrefix(r.Header.Get("Authorization"), "AWS fixture:") {
@@ -36,7 +36,7 @@ func TestAppModelObjectAttachmentDownload(t *testing.T) {
 	request := fmt.Sprintf(`{"sourceFilePath":%q}`, "6:"+digest+":S3File:"+key)
 	call("POST", route, "foreign", request, "201")
 	call("POST", route, "owner", strings.Replace(request, "v1/owner", "v1/foreign", 1), "201")
-	call("POST", route, "owner", strings.Replace(request, ":S3File:", ":CloudDragon:", 1), "201")
+	call("POST", route, "owner", strings.Replace(request, ":S3File:", ":"+httpx.LegacyExternalArtifactSource+":", 1), "201")
 	if requests.Load() != 0 {
 		t.Fatal(requests.Load())
 	}

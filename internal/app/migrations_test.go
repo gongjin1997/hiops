@@ -158,7 +158,7 @@ func TestBuiltInSeedDataIntegrity(t *testing.T) {
 		t.Fatalf("expected single neutral example ruleset, got %v", sets)
 	}
 
-	ruleRows, err := db.Query(`SELECT family, id, ruleset_id, name, coalesce(name_cn,''), coalesce(obs_rule,''), variables::text FROM ` + store.LegacyTablePrefix + `path_rule ORDER BY id`)
+	ruleRows, err := db.Query(`SELECT family, id, ruleset_id, name, coalesce(name_cn,''), coalesce(` + store.LegacyColStoreRule + `,''), variables::text FROM ` + store.LegacyTablePrefix + `path_rule ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,8 +167,8 @@ func TestBuiltInSeedDataIntegrity(t *testing.T) {
 	ruleNames := map[string]bool{}
 	gotCN := map[string]bool{}
 	for ruleRows.Next() {
-		var family, id, rulesetID, name, nameCN, obsRule, varsRaw string
-		if err := ruleRows.Scan(&family, &id, &rulesetID, &name, &nameCN, &obsRule, &varsRaw); err != nil {
+		var family, id, rulesetID, name, nameCN, storeRule, varsRaw string
+		if err := ruleRows.Scan(&family, &id, &rulesetID, &name, &nameCN, &storeRule, &varsRaw); err != nil {
 			t.Fatal(err)
 		}
 		if ruleIDs[id] {
@@ -182,8 +182,8 @@ func TestBuiltInSeedDataIntegrity(t *testing.T) {
 		if _, ok := sets[family+":"+rulesetID]; !ok {
 			t.Fatalf("path rule %q references missing ruleset %s:%s", id, family, rulesetID)
 		}
-		if obsRule == "" {
-			t.Fatalf("path rule %q has empty obs_rule", id)
+		if storeRule == "" {
+			t.Fatalf("path rule %q has empty object store rule", id)
 		}
 		var vars []map[string]string
 		if err := json.Unmarshal([]byte(varsRaw), &vars); err != nil || len(vars) == 0 {

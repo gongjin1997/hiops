@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"hiops/internal/httpx"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -52,18 +53,18 @@ func TestEngineeringTemplatesSelectAndImportVersionedFiles(t *testing.T) {
 		}
 		return r
 	}
-	call("/select/obs?projectId=missing", nil, "201")
-	options := call("/select/obs?projectId=project-tpl", nil, "200")
+	call("/select/"+httpx.LegacyStoreType+"?projectId=missing", nil, "201")
+	options := call("/select/"+httpx.LegacyStoreType+"?projectId=project-tpl", nil, "200")
 	items := options["data"].([]any)
 	if len(items) != 2 || portalText(items[0].(map[string]any), "name") != "API" || portalText(items[1].(map[string]any), "id") != "cache" {
 		t.Fatal(options)
 	}
 	selected := items[0].(map[string]any)
-	call("/import/obs?projectId=project-tpl", []any{}, "201")
+	call("/import/"+httpx.LegacyStoreType+"?projectId=project-tpl", []any{}, "201")
 	if selected["filePath"] != "service/api.yaml" || selected["status"] != "noImport" {
 		t.Fatal(selected)
 	}
-	imported := call("/import/obs?projectId=project-tpl", items, "200")["data"].([]any)
+	imported := call("/import/"+httpx.LegacyStoreType+"?projectId=project-tpl", items, "200")["data"].([]any)
 	app := imported[0].(map[string]any)
 	iac := imported[1].(map[string]any)
 	if app["status"] != "success" || app["name"] != "Cache" || iac["status"] != "fail" {
@@ -73,7 +74,7 @@ func TestEngineeringTemplatesSelectAndImportVersionedFiles(t *testing.T) {
 	if e = db.QueryRow("SELECT count(*) FROM " + store.LegacyTablePrefix + "deployment_doc WHERE id='cache' AND payload->>'appId'='main'").Scan(&n); e != nil || n != 1 {
 		t.Fatal("model was not imported", n, e)
 	}
-	bad := call("/import/obs?projectId=project-tpl", []portalInput{{"deployType": "iac", "filePath": "../other.json"}, {"deployType": "appDeploy", "appid": "other", "id": "private", "templateType": "model"}}, "200")["data"].([]any)
+	bad := call("/import/"+httpx.LegacyStoreType+"?projectId=project-tpl", []portalInput{{"deployType": "iac", "filePath": "../other.json"}, {"deployType": "appDeploy", "appid": "other", "id": "private", "templateType": "model"}}, "200")["data"].([]any)
 	for _, row := range bad {
 		if row.(map[string]any)["status"] != "fail" {
 			t.Fatal(bad)
@@ -126,17 +127,17 @@ func TestEngineeringTemplatesSelectAndImportVersionedFiles(t *testing.T) {
 		t.Fatal(e)
 	}
 	s.options.IaCProvider = cl.WithScope("assigned", "")
-	row := call("/import/obs?projectId=project-tpl", []any{selected}, "200")["data"].([]any)[0].(map[string]any)
+	row := call("/import/"+httpx.LegacyStoreType+"?projectId=project-tpl", []any{selected}, "200")["data"].([]any)[0].(map[string]any)
 	if row["id"] != "external-id" || row["version"] != "v1.0.0" {
 		t.Fatal(row)
 	}
 	cloudVersion = "v1.99.99"
-	row = call("/import/obs?projectId=project-tpl", []any{selected}, "200")["data"].([]any)[0].(map[string]any)
+	row = call("/import/"+httpx.LegacyStoreType+"?projectId=project-tpl", []any{selected}, "200")["data"].([]any)[0].(map[string]any)
 	if row["sourceVersion"] != "v1.99.99" || row["version"] != "v2.0.0" {
 		t.Fatal(row)
 	}
 	reject = true
-	row = call("/import/obs?projectId=project-tpl", []any{selected}, "200")["data"].([]any)[0].(map[string]any)
+	row = call("/import/"+httpx.LegacyStoreType+"?projectId=project-tpl", []any{selected}, "200")["data"].([]any)[0].(map[string]any)
 	if row["status"] != "fail" {
 		t.Fatal("provider rejection accepted", row)
 	}
@@ -225,12 +226,12 @@ func TestEngineeringTemplateQueueAndStageValidation(t *testing.T) {
 			t.Fatal(done, e)
 		}
 	}
-	row := call("select/obs", nil, true)["data"].([]any)[0].(map[string]any)
+	row := call("select/"+httpx.LegacyStoreType, nil, true)["data"].([]any)[0].(map[string]any)
 	row["mapping"] = "web"
-	call("import/obs/async", []portalInput{row, {"deployType": "iac", "filePath": "../escape.json"}}, false)
+	call("import/"+httpx.LegacyStoreType+"/async", []portalInput{row, {"deployType": "iac", "filePath": "../escape.json"}}, false)
 	work(false)
 	for i := 0; i < 2; i++ {
-		out := call("import/obs/async", []portalInput{row}, true)
+		out := call("import/"+httpx.LegacyStoreType+"/async", []portalInput{row}, true)
 		want := "异步导入1个"
 		if i == 1 {
 			want = "异步导入0个"
@@ -249,7 +250,7 @@ func TestEngineeringTemplateQueueAndStageValidation(t *testing.T) {
 		t.Fatal(item)
 	}
 	id := item["id"].(string)
-	if !strings.Contains(portalText(call("import/obs/async", []portalInput{row}, true), "data"), "导入0个") {
+	if !strings.Contains(portalText(call("import/"+httpx.LegacyStoreType+"/async", []portalInput{row}, true), "data"), "导入0个") {
 		t.Fatal("replayed import")
 	}
 	work(false)
@@ -280,8 +281,8 @@ func TestEngineeringTemplateQueueAndStageValidation(t *testing.T) {
 	if out = validate(); out["status"] != "success" {
 		t.Fatal(out)
 	}
-	fresh := call("select/obs", nil, true)["data"].([]any)[0].(map[string]any)
-	call("import/obs/async", []portalInput{fresh}, true)
+	fresh := call("select/"+httpx.LegacyStoreType, nil, true)["data"].([]any)[0].(map[string]any)
+	call("import/"+httpx.LegacyStoreType+"/async", []portalInput{fresh}, true)
 	exec("UPDATE " + store.LegacyTablePrefix + "engineering_template_work SET state='running',lease='abandoned',expires=now()-interval '1 second' WHERE operation='import'")
 	work(true)
 	if !strings.Contains(portalText(progress()["templateList"].([]any)[0].(map[string]any), "message"), "回执中断") {

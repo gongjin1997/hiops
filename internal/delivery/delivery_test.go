@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	_ "github.com/lib/pq"
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"io"
 	"net/http"
@@ -233,12 +234,12 @@ func TestProjectLifecycle(t *testing.T) {
 	call("GET", "/export?id=$id", nil, false, false)
 	call("GET", "/progress", nil, false, false)
 	if objects.Endpoint != "" {
-		call("POST", "/import/obs", object{"filePath": "中文 1.json"}, true, true)
+		call("POST", "/import/"+httpx.LegacyStoreType, object{"filePath": "中文 1.json"}, true, true)
 		call("GET", "/export?id=$id", nil, false, true)
 		call("DELETE", "?id=$id", nil, false, true)
-		call("POST", "/import/obs", object{"filePath": "empty.json", "bucketName": "second"}, false, false)
-		call("POST", "/import/obs", object{"filePath": "dir/"}, false, false)
-		call("POST", "/import/obs", object{"filePath": "missing.json"}, false, false)
+		call("POST", "/import/"+httpx.LegacyStoreType, object{"filePath": "empty.json", "bucketName": "second"}, false, false)
+		call("POST", "/import/"+httpx.LegacyStoreType, object{"filePath": "dir/"}, false, false)
+		call("POST", "/import/"+httpx.LegacyStoreType, object{"filePath": "missing.json"}, false, false)
 	}
 	var remain int
 	if err := db.QueryRowContext(context.Background(), "SELECT count(*) FROM legacy_deploy_progress").Scan(&remain); err != nil || remain != 0 {

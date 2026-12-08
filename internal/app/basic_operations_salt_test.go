@@ -186,7 +186,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 			portalInput{"data": portalInput{"attributes": portalInput{"invokingMethod": riskLegacyFileMethod, "objectList": []string{mainApp}, "projectId": mainApp}}}, 200)
 		var method *http.Cookie
 		for _, c := range init.Result().Cookies() {
-			if c.Name == "orc-api-code" {
+			if c.Name == httpx.LegacyRiskAPICodeCookie {
 				method = c
 			}
 		}
@@ -199,14 +199,14 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r := httptest.NewRequest("POST", legacyRiskAPI+"/orc-number-check", bytes.NewReader(payload))
+		r := httptest.NewRequest("POST", legacyRiskAPI+"/"+httpx.LegacyRiskCheckSegment, bytes.NewReader(payload))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("X-HiOPS-Environment", "main")
 		r.AddCookie(cookie)
 		r.AddCookie(method)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
-		token := w.Header().Get("X-ORC-Token")
+		token := w.Header().Get(httpx.LegacyRiskTokenHeader)
 		if w.Code != 200 || token == "" || decode(w)["data"] != "Success" {
 			t.Fatalf("risk credential not issued: %s", w.Body)
 		}
@@ -225,7 +225,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 			r.AddCookie(method)
 			r.Header.Set("fourNum", input.Reference)
 			r.Header.Set("fourNumType", "2")
-			r.Header.Set("X-ORC-Token", token)
+			r.Header.Set(httpx.LegacyRiskTokenHeader, token)
 		}
 		r.Header.Set("Idempotency-Key", key)
 		r.Header.Set("X-HiOPS-Environment", environment)

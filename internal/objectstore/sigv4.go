@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	// SignatureV2 selects legacy S3/OBS HMAC-SHA1 request signing.
+	// SignatureV2 selects legacy S3-compatible SigV2 HMAC-SHA1 request signing.
 	SignatureV2 = "v2"
 	// SignatureV4 selects standard AWS4-HMAC-SHA256 signing required by modern MinIO and S3.
 	SignatureV4 = "v4"

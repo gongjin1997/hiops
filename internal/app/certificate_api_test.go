@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"hiops/internal/httpx"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -92,7 +93,7 @@ func TestCertificateValidityWorkbookAndParameterSync(t *testing.T) {
 		t.Fatal(rows, e)
 	}
 	ok(call("DELETE", cert+"?id="+id, nil, 200))
-	ok(call("POST", cert+"/import/obs", map[string]string{"bucketName": "imports", "filePath": "certs.xlsx"}, 200))
+	ok(call("POST", cert+"/import/"+httpx.LegacyStoreType, map[string]string{"bucketName": "imports", "filePath": "certs.xlsx"}, 200))
 	var payload bytes.Buffer
 	form := multipart.NewWriter(&payload)
 	file, e := form.CreateFormFile("file", "certs.xlsx")
@@ -150,10 +151,10 @@ func TestTextChecksAndOpaqueConfigValue(t *testing.T) {
 	if call(ops.EncryptPath, map[string]string{"message": cipher})["data"] != cipher {
 		t.Fatal("double encrypted")
 	}
-	checked := call(ops.TextCheckPath, map[string]any{"content": []string{"😀Huawei!", "XHISY", "·HIS!"}})["data"].([]any)
+	checked := call(ops.TextCheckPath, map[string]any{"content": []string{"😀forbidden_term!", "XHISY", "·HIS!"}})["data"].([]any)
 	first := checked[0].(map[string]any)["fail"].([]any)[0].(map[string]any)
 	last := checked[2].(map[string]any)["fail"].([]any)[0].(map[string]any)
-	if first["start"] != float64(2) || first["end"] != float64(7) || len(checked[1].(map[string]any)["ok"].([]any)) != 0 || last["key"] != "HIS" || last["start"] != float64(1) {
+	if first["start"] != float64(2) || first["end"] != float64(15) || len(checked[1].(map[string]any)["ok"].([]any)) != 0 || last["key"] != "HIS" || last["start"] != float64(1) {
 		t.Fatal(checked)
 	}
 }

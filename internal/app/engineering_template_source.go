@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/httpx"
 	"io"
 	"io/fs"
 	"os"
@@ -38,15 +39,15 @@ func (s *Server) engineeringTemplateSource() engineeringTemplateSource {
 	if bucket == "" {
 		bucket = options.VersionSourceBucket
 	}
-	sources := deploy.StorageSources{Objects: options.Storage, CredentialKey: options.CredentialKey, KittingSFSRoot: dir, KittingBucket: bucket}
+	sources := deploy.StorageSources{Objects: options.Storage, CredentialKey: options.CredentialKey, KittingKitRoot: dir, KittingBucket: bucket}
 	return engineeringTemplateSource{dir: dir, bucket: bucket, objects: options.Storage, apps: deploy.DeliveryKitting{DB: s.DB, Sources: sources}}
 }
 
 func (src engineeringTemplateSource) mode() string {
 	if src.dir != "" {
-		return "sfs"
+		return httpx.LegacyStorageTypeMount
 	}
-	return "obs"
+	return httpx.LegacyStoreType
 }
 
 type engineeringProjectTemplate struct{ id, version, description string }
