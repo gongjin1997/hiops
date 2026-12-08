@@ -1,18 +1,19 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
-import { mkdtempSync, mkdirSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-const base = process.env.LIVEOPS_TEST_URL,
-  adminPassword = process.env.LIVEOPS_ADMIN_PASSWORD,
-  bin = process.env.LIVEOPS_AGENT_BIN;
+const base = process.env.HIOPS_TEST_URL || process.env.LIVEOPS_TEST_URL,
+  adminPassword =
+    process.env.HIOPS_ADMIN_PASSWORD || process.env.LIVEOPS_ADMIN_PASSWORD,
+  bin = process.env.HIOPS_TEST_AGENT_BIN || process.env.LIVEOPS_AGENT_BIN;
 if (!base || !adminPassword || !bin)
   throw Error(
-    "Set LIVEOPS_TEST_URL, LIVEOPS_ADMIN_PASSWORD and LIVEOPS_AGENT_BIN on an acceptance instance",
+    "Set HIOPS_TEST_URL, HIOPS_ADMIN_PASSWORD and HIOPS_TEST_AGENT_BIN on an acceptance instance",
   );
 const tag = randomUUID().slice(0, 8),
-  root = mkdtempSync(join(tmpdir(), "liveops-rollout-")),
+  root = mkdtempSync(join(tmpdir(), "hiops-rollout-")),
   children = [];
 function client() {
   let session = "";
@@ -24,7 +25,7 @@ function client() {
       h["Content-Type"] = "application/json";
       data = JSON.stringify(data);
     }
-    const resp = await fetch(base + "/liveops/api/v1" + p, {
+    const resp = await fetch(base + "/api/v1" + p, {
       method,
       headers: h,
       body: data,
@@ -83,13 +84,16 @@ try {
     });
     nodes.push(x);
     mkdirSync(join(root, name));
+    const tokenFile = join(root, name + ".token");
+    writeFileSync(tokenFile, x.token, { mode: 0o600 });
     const proc = spawn(resolve(bin), [], {
       env: {
-        ...process.env,
-        LIVEOPS_AGENT_SERVER: base,
-        LIVEOPS_AGENT_NODE_ID: x.id,
-        LIVEOPS_AGENT_TOKEN: x.token,
-        LIVEOPS_AGENT_ROOT: join(root, name),
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        HIOPS_AGENT_SERVER: base,
+        HIOPS_AGENT_NODE_ID: x.id,
+        HIOPS_AGENT_TOKEN_FILE: tokenFile,
+        HIOPS_AGENT_ROOT: join(root, name),
       },
       stdio: ["ignore", "ignore", "pipe"],
     });
@@ -197,4 +201,5 @@ try {
         : new Promise((ok) => c.once("exit", ok)),
     ),
   );
+  rmSync(root, { recursive: true, force: true });
 }

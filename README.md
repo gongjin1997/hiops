@@ -1,123 +1,87 @@
-# LiveOps 运维交付平台（Go）
+# Hand Infra OPS（汉得基础架构运维平台，代号 `hiops`）
 
-交付人员在 LiveOps 运维门户选择授权环境，进入配置、应用部署和交付工程。环境 API 提供节点发布、执行回执与回滚。服务端、后台调度和独立 Linux 节点 Agent 使用 Go，PostgreSQL 16 保存业务数据。门户和业务页面随 Go 程序发布，本地账号和系统管理前端也已编译并嵌入服务端，运行时无需 Node.js。
+> 本文为当前重构阶段的运行与开发手册，详细架构约定、接口冻结与代码评审项以 [开发指南](docs/开发指南.md) 和 [配置说明](docs/配置说明.md) 为准。
 
-[系统业务复核与接入](docs/系统业务复核与接入.md) · [业务范围、状态机与开发入口](docs/业务范围与开发入口.md) · [API 使用](docs/接口使用.md) · [实测记录](docs/验收记录.md)
+Hand Infra OPS（界面简称“运维平台”）以 Go 提供服务端、后台调度器、独立 Linux 节点程序和平台升级器，使用 PostgreSQL 16 保存业务数据，前端资源已编译并内嵌到 Go 服务端，运行时无需 Node.js。
 
-通过 `/liveops/login` 使用 LiveOps 本地账号登录。工程书签登录后返回原工程。服务菜单可进入资产管理、配置平台、应用部署及部署交付。环境设置、授权和用户管理集中在 `/liveops/systemcfg/`。已获环境授权的账号从 `/liveops/#/platform` 进入运维门户。原版交付工程列表位于 `/liveops/deployDelivers/#/delivers`。 [页面入口和移植范围](docs/原版界面与业务入口.md)
+- 关键文档：[开发指南](docs/开发指南.md) · [配置说明](docs/配置说明.md) · [重构方案](重构方案.md) · [前端设计](DESIGN.md)
+- 规范入口：登录 `/login`、账号激活 `/activate`、账号中心 `/account`、控制台 `/console`、平台接口 `/api/v1/...`、节点协议 `/agent/v1/...`、健康探针 `/healthz` 与 `/readyz`。
 
-[按环境迁入工程、CMDB 日志和应用部署历史](docs/环境历史数据导入.md)
+## 三个可执行文件
 
-## 本地运行
-
-预编译发行包需要 Linux amd64、Docker、curl、openssl 和 flock。首次启动使用 postgres:16 容器镜像，可预先导入已有镜像。源码构建使用 Go 1.26.11，前端修改使用 Node.js 和 npm，恢复脚本使用 Python 3。从本目录运行启动脚本。
-
-~~~sh
-./scripts/local start
-~~~
-
-浏览器打开 `http://127.0.0.1:17880`。全新实例的初始管理员账号为 `admin`，随机密码保存在 `.local/local.env` 的 `LIVEOPS_ADMIN_PASSWORD`，文件仅当前用户可读。本地启动器使用名为 `liveops` 的数据库与数据库用户。数据库、服务端和节点均由 Docker 运行，退出启动终端后仍可访问。启动器提供一个带样例节点和制品的演示环境，使用具备该环境成员权限的本地账号进入。
-
-首次运行可以指定 `LIVEOPS_PORT`、`LIVEOPS_DB_PORT` 或 `LIVEOPS_STATE_DIR`。相同状态目录的后续启动复用端口、凭据和数据库。查看状态使用 `./scripts/local status`，关闭使用 `./scripts/local stop`。重新编译宿主程序前先停止。节点工作目录为 `.local/node`，运行日志使用 `./scripts/local logs`。
-
-自行启动时可用 `LIVEOPS_DEMO=1` 初始化样例环境和资产，并用 `LIVEOPS_DEMO_TOKEN` 登记样例节点。用户仍用各自的 LiveOps 账号和环境角色操作。
-
-同一局域网的设备也可以访问控制台。在服务器执行 `./scripts/local lan <本机局域网IPv4地址>`，在其他设备的浏览器打开命令输出的地址并使用已有 LiveOps 账号登录。入口使用与本机相同的端口，接受所选网卡 IPv4 子网的连接。再次启动会复用此设置，网卡地址变更时重新执行命令，`./scripts/local lan off` 可关闭局域网入口。
-
-实例目录的 `local.env` 可用普通 `名称=值` 为服务配置安装环境（`LIVEOPS_INSTALLED_ENVIRONMENT`）、原应用标识（`LIVEOPS_LEGACY_APP_ID`）和已登记的环境连接。JSON、空格或特殊字符用单引号包住。Web 和节点分别按各自的配置清单取值。首次启动会生成仅当前用户可读的文件。修改后在当前实例目录执行 `./scripts/local stop`、`./scripts/local start` 重建容器并应用配置。
-
-## 在门户进入部署交付
-
-1. 用本地账号登录，在页头选择已授权环境。
-2. 打开「服务菜单 → 部署交付」，从模块栏目进入「工程列表」，可创建工程或查看已有工程及其进度。
-3. 应用模板和应用部署从「服务菜单 → 应用部署」进入。节点与路由从「节点平台」进入，元模型、模型及部署记录从「服务模型」进入。
-4. 需要配置环境、添加成员或授予应用部署权限时，打开「系统管理」。其「定时任务」页面可为当前环境已有的工作流安排单次或每日执行。 [任务创建、参数和运行历史](docs/scheduling.md#从系统管理安排工作流)
-
-接入自动化发布的客户端可读取环境内的软件、配置版本和节点，提交发布并按发布 ID 查询回执。样例请求、幂等键、制品下载与回滚入口见[环境接口使用](docs/接口使用.md)。
-
-## 正式变更与验收
-
-受保护的部署目标通过环境的 `/changes` 接口提交变更。操作员固定软件与配置版本、部署目标、节点批次、变更理由和验收标准。每个节点只能出现在一个批次。由另一名环境管理员审批后，操作员放行第一批。节点作业终结后核对结果，成功才可放行下一批。任一批失败会结束该变更，保留全部已执行记录。所有批次成功后由独立管理员按验收标准填写依据并签收。服务端核对重复请求键、过期修订及资源所属环境。生产回退通过新的变更单选择先前制品和配置，再走同样的授权流程。
-
-## 系统管理与环境权限
-
-在 `/liveops/systemcfg/` 的「环境设置」创建和编辑环境，设置环境类型、说明和 JSON 配置。「交付文件」可浏览并上传当前环境的部署清单、模板和配置文件。每行的「镜像仓库」可登记该环境的仓库地址、命名空间和登录方式，用于制品解析及镜像发布。在「环境权限」给已有账号授予环境管理员、环境操作员或只读权限。环境管理员也可限制每个应用的部署操作员。环境切换只选择业务数据范围，由服务端逐次检查成员权限。平台管理员在「用户管理」开通、恢复、停用和重设账号，签发一次性码。本人访问 `/liveops/activate` 激活或重设密码，在 `/liveops/account` 管理自己的密码与会话。 [账号、授权与数据设计](docs/IaC平台用户与环境授权.md)
-
-环境沿用已有作用域 ID，环境内的部署目标如 `staging` 或 `production` 仍使用其原有标识。同名部署目标按所属环境隔离。原安装的全局业务表归属原安装环境，新增环境的原协议业务表放在独立 PostgreSQL schema 中。现有用户、业务记录及授权按原归属保留。
-
-首次加入环境的 Linux 主机可从「系统管理 → 主机软件」或 CMDB 的具体资产行签发凭证，在该主机运行 Go Agent。平台确认实际启动后启用节点身份。[首次接入与故障恢复](docs/已有主机首次接入.md)
-
-系统管理的「主机软件」可在已有节点安装 Elasticsearch 和 Linux 可执行程序，按环境选择软件、配置版本及目标，查看每台机器的安装状态和健康回执。[已有主机软件安装](docs/已有主机软件安装.md) · [已安装服务的状态与启停](docs/已安装主机服务启停.md)
-
-原节点目录的 Agent、Master、Router 可按实际角色进程启停，查看原操作日志和结果，并处理同一主机上的多个角色。[节点角色启停](docs/节点角色启停.md) 三张原列表均可按选中行扫描；同步 Agent 或 Router 目录后可查回归属、版本和状态。[节点目录扫描与同步](docs/节点目录扫描与同步.md)
-
-## 部署组件
-
-~~~sh
+```sh
 go build -o bin/hiops ./cmd/hiops
 go build -o bin/hiops-agent ./cmd/hiops-agent
 go build -o bin/hiops-upgrader ./cmd/hiops-upgrader
-~~~
+```
 
-`DATABASE_URL` 指向 PostgreSQL 数据库。数据库用户需能创建和管理 LiveOps 所需的表及环境 schema。首次启动设置 `LIVEOPS_ADMIN_PASSWORD`（12 到 72 字节）。`LIVEOPS_LISTEN` 默认 `127.0.0.1:17880`。HTTPS 反向代理后设置 `LIVEOPS_SECURE_COOKIE=1` 并保留请求 Host。启动 `bin/liveops serve` 运行 API 和调度，或分别运行 `bin/liveops api` 与 `bin/liveops worker` 并连接同一数据库。探针为 `/healthz` 和 `/readyz`。
+- `hiops`：平台服务端，支持 `serve`（默认，同时运行 API 与后台调度）、`api`、`worker`、`admin config check`、`migrate`、`version`。
+- `hiops-agent`：目标主机独立节点程序，仅主动出站连接平台 `/agent/v1/...`，负责制品安装、配置下发与受控运维执行。
+- `hiops-upgrader`：平台受控升级器。
 
-节点凭据在目标主机单独配置。设置 `LIVEOPS_AGENT_SERVER`、`LIVEOPS_AGENT_NODE_ID`、`LIVEOPS_AGENT_TOKEN`、`LIVEOPS_AGENT_ROOT` 后执行 `bin/liveops-agent`。目录结构为 `应用/环境/versions` 对应的版本目录和原子切换的 `current` 软链接，安装文件名为 `payload`，配置文件名为 `config`。节点只向平台出站连接，使用本地目录安装文件和版本化配置。可在指定节点配置固定服务的重启及健康检查，见[节点服务激活与健康检查](docs/node-services.md)。数据库业务迁移由相应应用的交付方案管理。客户端可通过发布事件 SSE 读进度，断线后按游标续读，并通过发布详情接口回读状态。审计接口支持关键字搜索及分页。
+## 配置模型
 
-## 资产治理、资源申请与运行监控
+所有配置通过一份 YAML 文件（`HIOPS_CONFIG_FILE`，或默认搜索 `./hiops.yaml`、`/etc/hiops/hiops.yaml`）与 `HIOPS_*` 环境变量加载，环境变量覆盖 YAML。
 
-通过环境的 `/inventory/commands` 接口分别建立业务分组和资源分组，再创建带类型与必填字段的资产模型。登记资产时选择两棵树上的位置，可绑定同一环境、同一部署目标中的节点。移动分组会检测环与跨树引用。资产模型、外部标识、部署目标和节点绑定在资产生命周期内固定，普通属性和业务位置支持带修订号的修改。每次操作都有对象历史。
+- 密码、密钥、令牌及含密码的数据库连接串只允许通过 `*_FILE` 文件路径传入，禁止通过环境变量或命令行参数明文传递。
+- 启动前可执行配置检查与脱敏摘要输出：
 
-同一资产可接受多人的申请。管理员独立审批，数据库保证同一时间只分配给一人。申请人可以撤回待审请求，使用结束后归还资产。未结清的申请、分配或在途部署会阻止退役。退役资产绑定的节点无法再成为新发布目标。运行监控聚合心跳超时、近七天失败发布、未确认执行和等待处置的变更，可从发布项查看原执行记录。
+```sh
+./bin/hiops admin config check
+```
 
-运行 `scripts/check-changes.mjs` 会用管理员凭据在指定实例创建独立测试环境和测试账号。在验收实例导出 `LIVEOPS_TEST_URL` 与 `LIVEOPS_ADMIN_PASSWORD` 后执行 `node scripts/check-changes.mjs`。其中生产分批链以合成节点回执核验控制面，实际文件安装使用独立 Go Agent 验证。
+完整配置键、环境变量映射及过渡配置节（`transition`）说明见 [docs/配置说明.md](docs/配置说明.md)。
 
-## 作业编排与持久化恢复
+## 本地运行（隔离实例）
 
-环境的 `/workflows/templates` 接口保存不可变模板版本。每一步用 key 声明身份，after 声明前置步骤。模板保存时拒绝缺失引用、重复标识和依赖环。执行类型支持非生产节点部署、人工检查点和生产变更验收。运行时固定模板版本并校验变更引用，后台只放行全部前驱成功的步骤。工作进程按环境与运行持有数据库锁，步骤状态、子发布与审计同事务提交。节点安装通过租约、回执及受控目录对账。
+预编译发行包运行需要 Linux amd64、Docker、curl、openssl 和 flock；源码构建需要 Go 1.26+，前端构建需要 Node.js 与 npm，恢复校验需要 Python 3。离线环境需预先导入 `postgres:16` 与 `registry:2.8.3` 镜像。
 
-取消编排会停止后续步骤，已派发的发布保留其真实执行结果。操作员可以从运行详情读取子发布 ID 并查询在途任务。人工检查点要求另一名环境管理员复核。运行详情保存每步状态、关联发布、所用变更及决策记录。
+为避免影响已运行的本地实例，开发与验证时应使用独立的状态目录与端口：
 
-环境的 `/schedules` 接口可以用固定模板修订配置一次性或每日工作，记录错过时点、暂停、恢复、每次触发的业务结果和重放。详细契约见[计划调度](docs/scheduling.md)。
+```sh
+HIOPS_STATE_DIR=/tmp/hiops-dev \
+HIOPS_PORT=18880 \
+HIOPS_DB_PORT=16452 \
+./scripts/local start
+```
 
-环境网关使用部署管理员配置的 `LIVEOPS_UPSTREAMS` 别名表。环境管理员可登记固定相对路径、GET/POST、允许的查询字段、默认接口及每人每分钟限额。客户端经 `/gateway/invoke/{rule}` 调用，并可按调用 ID 查找结果。本机样例含一条就绪检查规则。转发目标来自部署配置中的固定服务别名。
+- 首次启动会自动生成仅当前用户可读的凭据文件（`local.env`），并以只读 `/run/secrets/*` 方式挂载给容器，传递 `HIOPS_*` 配置变量。
+- 常用操作：`./scripts/local status`、`./scripts/local logs`、`./scripts/local stop`、`./scripts/local lan <本机IPv4地址|off>`。
+- 节点接入：在系统管理页面签发主机接入凭证后，在目标主机设置 `HIOPS_AGENT_SERVER`、`HIOPS_AGENT_NODE_ID`、`HIOPS_AGENT_TOKEN_FILE`（`0600` 权限文件）、`HIOPS_AGENT_ROOT` 并运行 `bin/hiops-agent`。
 
-## LiveOps 原版业务
+## 构建与验证
 
-在已获授权的环境打开「交付工程」，可创建、修改、导入和导出工程，登记准备、部署、检查与历史。服务端还提供原配置与环境、运行时规则与路由管理、配置中心、CMDB 建模及实例授权、服务目录、软件版本和发布记录接口。[业务实现、配置与验收](docs/原版业务开发与验收.md)
+```sh
+# 完整 CI 门禁（禁用词检查、前端 lint/build、go build/vet、隔离临时 PG16 全量测试）
+./scripts/ci
 
-706 个原发布 HTTP 操作的当前覆盖和待办按业务汇总在[接入进度](docs/原业务接入进度.md)。原声明按旧编号关联 Go 入口及验收证据。[原版接口迁移清单](docs/原版接口迁移清单.tsv)
+# 快速本地预检（不含临时 PG 集成测试）
+./scripts/ci --quick
 
-## 开发与验证
+# 端到端与脱敏样本恢复验证（可选 --no-browser）
+./scripts/ci-e2e
+./scripts/ci-e2e --no-browser
+```
 
-从页面请求的 HTTP 方法和路径开始。先看[业务范围与开发入口](docs/业务范围与开发入口.md#从一条业务入口查实现)，再按原操作编号查[Go 实现与验收](docs/原版接口迁移清单.tsv)或[后台任务](docs/原后台入口核对.tsv)。原 HTTP 合同及 JVM 方法图册在配套 `liveops-go-baseline.zip` 的 `LiveOps-Go文档/README.md` 中，和源码包使用同一操作编号。
+- 前端单独构建：
 
-后端入口在 `cmd/`，环境授权、资源目录、发布事务和审计在 `internal/platform/`，节点执行逻辑在 `internal/nodeagent/`。账号与系统管理前端源码在 `ui/src/`，业务页面和门户导航在 `internal/webui/`。从根目录构建内嵌资源并运行测试。
-
-~~~sh
+```sh
 npm ci --prefix ui
 npm run lint --prefix ui
 npm run build --prefix ui
-go test ./...
-~~~
+```
 
-运行完整验收可执行 `./scripts/verify`。它启动独立的临时 PostgreSQL、回环监听的 OCI Registry 和平台实例。离线环境需预先导入 postgres:16 和 registry:2.8.3 镜像。验收覆盖真实镜像清单推送、竞态测试、跨角色业务、两节点真实发布、进程重启及备份恢复，结束时清理本次资源。执行前用 `npm ci --prefix ui` 安装开发检查依赖。提供 Playwright 与 Chromium 后使用 `./scripts/verify --browser` 加入桌面和移动浏览器。可用 `PLAYWRIGHT_MODULE` 和 `CHROME_BIN` 指定本机安装路径。
-
-在 Linux 上运行 `./scripts/package /输出目录/liveops-linux-amd64.tar.gz` 可重建源码及静态二进制发行包，包内 `MANIFEST.sha256` 可逐文件校验。
+- 发行包构建：`./scripts/package /输出目录/hiops-linux-amd64.tar.gz`，内含 `MANIFEST.sha256` 逐文件校验清单。
 
 ## 备份与恢复
 
-`./scripts/backup /保护目录/备份名` 会暂停本地节点及 API/Worker，导出 PostgreSQL 数据库并保存节点目录，生成 SHA-256 清单，再恢复之前运行的组件。另行保管原实例的私有 `local.env`。恢复命令示例为 `LIVEOPS_PORT=17882 LIVEOPS_DB_PORT=15454 ./scripts/restore /保护目录/备份名 /保护目录/local.env /新目录/liveops-state`。恢复会验证摘要、目录与节点软链接，保留账号、环境数据及发布历史，撤销旧会话和一次性码。演练或切换时按实际节点核对当前运行状态。
+```sh
+# 备份独立实例
+HIOPS_STATE_DIR=/path/to/state ./scripts/backup /保护目录/备份名
 
-恢复先校验备份摘要和节点归档，在独立实例的候选数据库中逐项还原各环境的表、约束和数据。旧会话与一次性凭据清理完成后，数据库更名和恢复回执在同一事务提交。装载中断时，使用同一备份、凭据文件、端口和目录重试会重建候选库。数据库已切换后，重试从该回执继续启动平台和节点，保留切换后的写入。已投入运行的实例目录仍受保护。
+# 恢复到新的独立实例目录与端口
+HIOPS_PORT=18882 HIOPS_DB_PORT=16454 \
+./scripts/restore /保护目录/备份名 /保护目录/local.env /新目录/hiops-state
+```
 
-## 配置与监控
-
-环境的 `/settings/commands` 接口管理应用归档、部署审批保护与参数组修订。可把指定参数修订生成新的部署配置，或将配置快照复制到同一授权环境下的其他部署目标。受保护目标经变更审批发布。运行监控汇总实际接口调用、4xx、5xx 和延迟，跟踪失联节点、失败作业和待核实任务。
-
-### 部署使用本环境的参数
-
-在系统管理的「环境设置」选择「新部署的全局参数 → 使用本环境参数库」。Go 模板和运行组即可在本环境取得默认参数，配置同步回写同一个参数库。原先提交的作业继续跟踪受理时的目标。 [默认值、权限与写入恢复](docs/原异步执行与回放.md#本环境参数库与部署缺省值)
-
-部署模板中的 `reportMaster` 使用当前环境登记的主节点管理连接。固定目标、账号权限、保存回执、健康查询及停止后的续跑见[模板登记主节点](docs/原异步执行与回放.md#部署模板登记主节点)。工程准备第六阶段的文件异步导入有独立的后台队列。源目录、对象库、升级时已经受理的文件及逐文件结果见[导入服务参数文件](docs/原异步执行与回放.md#工程第六阶段导入服务参数文件)。
-
-应用模板中的 `deployByCsb` 使用该环境登记的资源栈创建及查询操作，后继步骤读取本作业已确认的输出。服务端配置、依赖输入、停止、超时和丢失创建应答的行为见[部署模板提交资源栈](docs/原异步执行与回放.md#部署模板提交资源栈)。
+恢复过程会先校验 `SHA256SUMS` 摘要、数据库转储与节点目录归档，在独立候选数据库中还原并清理旧会话、未领取一次性凭据与在途作业后原子切换数据库名称，支持中断重试并保留已切换后的写入。

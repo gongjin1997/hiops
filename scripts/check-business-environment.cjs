@@ -5,7 +5,7 @@ const { mkdir } = require("node:fs/promises");
 const { join } = require("node:path");
 
 const base = process.env.LIVEOPS_TEST_URL;
-const api = base + "/liveops/api/v1";
+const api = base + "/api/v1";
 const project = base + "/liveops/model/api/deploy/project";
 const list = base + "/liveops/deployDelivers/#/delivers";
 
@@ -43,7 +43,7 @@ async function run(width) {
     const second = await context.newPage();
     await second.goto(base + "/liveops/#/platform");
     await second.locator("#headerApplyName").click();
-    const switched = second.waitForResponse(reply => reply.request().method() === "POST" && new URL(reply.url()).pathname === "/liveops/api/v1/session/environment");
+    const switched = second.waitForResponse(reply => reply.request().method() === "POST" && new URL(reply.url()).pathname === "/api/v1/session/environment");
     await second.locator("button[data-env-id]").filter({hasText:beta.name}).click();
     assert.equal((await switched).status(),200);
     await second.waitForURL(url => url.pathname === "/liveops/" && url.searchParams.get("viewEnvironment") === beta.id);

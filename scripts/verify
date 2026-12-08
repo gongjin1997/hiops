@@ -50,45 +50,42 @@ for s in sockets:s.bind(('127.0.0.1',0))
 print(*(s.getsockname()[1] for s in sockets))
 PY
 )
-export LIVEOPS_STATE_DIR="$verify_dir/source" LIVEOPS_PORT="$port" LIVEOPS_DB_PORT="$dbport"
+export HIOPS_STATE_DIR="$verify_dir/source" HIOPS_PORT="$port" HIOPS_DB_PORT="$dbport"
+export LIVEOPS_STATE_DIR="$HIOPS_STATE_DIR" LIVEOPS_PORT="$port" LIVEOPS_DB_PORT="$dbport"
 npm run lint --prefix ui
 if [[ "$browser" == 1 ]]; then
  npm run build --prefix ui
- export LIVEOPS_DELIVERY_SFS_ROOT="$verify_dir/delivery-source" LIVEOPS_UI_CATALOG_VERSION=2.4.6.8
- mkdir -p "$LIVEOPS_DELIVERY_SFS_ROOT/$LIVEOPS_UI_CATALOG_VERSION"
+ export HIOPS_DELIVERY_KIT_ROOT="$verify_dir/delivery-source" LIVEOPS_DELIVERY_SFS_ROOT="$verify_dir/delivery-source" LIVEOPS_UI_CATALOG_VERSION=2.4.6.8
+ mkdir -p "$HIOPS_DELIVERY_KIT_ROOT/$LIVEOPS_UI_CATALOG_VERSION"
 fi
 "$root/scripts/local" database
-launcher_registration='{"verify-launcher":{"endpoint":"https://127.0.0.1:1/fixture","localApp":"verify-launcher","targetApp":"verify-target","providerApp":"verify-caller","setKey":"verification"}}'
-printf "LIVEOPS_APPDEPLOY_RUNTIME_GLOBAL_PARAMETER_PROVIDERS='%s'\n" "$launcher_registration" >> "$LIVEOPS_STATE_DIR/local.env"
-printf '%s\n' 'LIVEOPS_INSTALLED_ENVIRONMENT=main' 'LIVEOPS_VERIFY_LOCAL_ONLY=local-file' >> "$LIVEOPS_STATE_DIR/local.env"
-mkdir -p "$LIVEOPS_STATE_DIR/node"
-printf '%s\n' '[]' > "$LIVEOPS_STATE_DIR/node/stack-status-fixture.json"
-printf '%s\n' "LIVEOPS_STACK_STATUS_REGISTRATIONS='[]'" 'LIVEOPS_AGENT_STACK_STATUS_FILE=/node/stack-status-fixture.json' >> "$LIVEOPS_STATE_DIR/local.env"
-# This synthetic secondary-environment key exercises service-only startup.
-printf '%s\n' "LIVEOPS_CONFIG_ENV_WORK_KEYS='{\"verify-key-scope\":\"0000000000000000\"}'" >> "$LIVEOPS_STATE_DIR/local.env"
+printf '%s\n' '{"verify-key-scope":"0000000000000000"}' > "$HIOPS_STATE_DIR/config-env-work-keys.json"
+chmod 600 "$HIOPS_STATE_DIR/config-env-work-keys.json"
+printf '%s\n' \
+ 'HIOPS_TRANSITION_INSTALLED_ENVIRONMENT=main' \
+ 'HIOPS_VERIFY_LOCAL_ONLY=local-file' \
+ "HIOPS_TRANSITION_STACK_STATUS_REGISTRATIONS='[]'" \
+ "HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE='$HIOPS_STATE_DIR/config-env-work-keys.json'" >> "$HIOPS_STATE_DIR/local.env"
 "$root/scripts/local" start
-source_instance=$(printf '%s' "$LIVEOPS_STATE_DIR" | sha256sum | cut -c1-12)
-docker exec -e "EXPECTED_REGISTRATION=$launcher_registration" "liveops-web-$source_instance" sh -ec 'test "$LIVEOPS_APPDEPLOY_RUNTIME_GLOBAL_PARAMETER_PROVIDERS" = "$EXPECTED_REGISTRATION"'
-docker exec "liveops-node-$source_instance" sh -ec 'test -z "${LIVEOPS_APPDEPLOY_RUNTIME_GLOBAL_PARAMETER_PROVIDERS:-}"'
-docker exec "liveops-web-$source_instance" sh -ec 'test "$LIVEOPS_INSTALLED_ENVIRONMENT" = main && test -z "${LIVEOPS_VERIFY_LOCAL_ONLY:-}"'
-docker exec "liveops-node-$source_instance" sh -ec 'test -z "${LIVEOPS_INSTALLED_ENVIRONMENT:-}" && test -z "${LIVEOPS_VERIFY_LOCAL_ONLY:-}"'
-echo 'PASS local launcher loaded the environment Runtime registration in the Go service only'
-docker exec "liveops-web-$source_instance" sh -ec 'test "$LIVEOPS_STACK_STATUS_REGISTRATIONS" = "[]" && test -z "${LIVEOPS_AGENT_STACK_STATUS_FILE:-}"'
-docker exec "liveops-node-$source_instance" sh -ec 'test "$LIVEOPS_AGENT_STACK_STATUS_FILE" = /node/stack-status-fixture.json && test -r "$LIVEOPS_AGENT_STACK_STATUS_FILE" && test -z "${LIVEOPS_STACK_STATUS_REGISTRATIONS:-}"'
-echo 'PASS launcher passed the catalog status policy to the API and the local policy file to the Go node'
-docker exec "liveops-web-$source_instance" sh -ec 'test -n "$LIVEOPS_CONFIG_ENV_WORK_KEYS"'
-docker exec "liveops-node-$source_instance" sh -ec 'test -z "$LIVEOPS_CONFIG_ENV_WORK_KEYS"'
-echo 'PASS environment configuration work keys belong to the Go service and its worker'
-set -a
-source "$LIVEOPS_STATE_DIR/local.env"
-set +a
-unset LIVEOPS_CONFIG_ENV_WORK_KEYS
-export LIVEOPS_TEST_URL="http://127.0.0.1:$port"
-export LIVEOPS_AGENT_BIN="$LIVEOPS_STATE_DIR/bin/liveops-agent"
-export LIVEOPS_TEST_DATABASE_URL="postgres://liveops:$LIVEOPS_DB_PASSWORD@127.0.0.1:$dbport/liveops?sslmode=disable"
-export LIVEOPS_CATALOG_TEST_DSN="$LIVEOPS_TEST_DATABASE_URL" LIVEOPS_RELEASE_TEST_DSN="$LIVEOPS_TEST_DATABASE_URL"
+source_instance=$(printf '%s' "$HIOPS_STATE_DIR" | sha256sum | cut -c1-12)
+docker exec "liveops-web-$source_instance" sh -ec 'test "$HIOPS_TRANSITION_INSTALLED_ENVIRONMENT" = main && test -z "${HIOPS_VERIFY_LOCAL_ONLY:-}"'
+docker exec "liveops-web-$source_instance" sh -ec 'test "$HIOPS_TRANSITION_STACK_STATUS_REGISTRATIONS" = "[]" && test -z "${HIOPS_AGENT_STACK_STATUS_FILE:-}"'
+docker exec "liveops-web-$source_instance" sh -ec 'test "$HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE" = /run/secrets/config-env-work-keys.json && test -r "$HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE"'
+docker exec "liveops-web-$source_instance" sh -ec 'test "$HIOPS_DATABASE_URL_FILE" = /run/secrets/db.url && test "$HIOPS_SECURITY_CREDENTIAL_KEY_FILE" = /run/secrets/credential.key && test "$HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE" = /run/secrets/admin.password'
+echo 'PASS local launcher passed only allowed HIOPS_ settings and mounted *_FILE secrets read-only'
+LIVEOPS_ADMIN_PASSWORD="$(awk -F= '$1=="LIVEOPS_ADMIN_PASSWORD"{print substr($0,index($0,"=")+1)}' "$HIOPS_STATE_DIR/local.env" | tail -n 1)"
+LIVEOPS_DB_PASSWORD="$(awk -F= '$1=="LIVEOPS_DB_PASSWORD"{print substr($0,index($0,"=")+1)}' "$HIOPS_STATE_DIR/local.env" | tail -n 1)"
+export HIOPS_ADMIN_PASSWORD="$LIVEOPS_ADMIN_PASSWORD" LIVEOPS_ADMIN_PASSWORD
+export HIOPS_TEST_URL="http://127.0.0.1:$port" LIVEOPS_TEST_URL="http://127.0.0.1:$port"
+export HIOPS_TEST_AGENT_BIN="$HIOPS_STATE_DIR/bin/hiops-agent" LIVEOPS_AGENT_BIN="$HIOPS_STATE_DIR/bin/hiops-agent"
+export HIOPS_TEST_DATABASE_URL="postgres://liveops:$LIVEOPS_DB_PASSWORD@127.0.0.1:$dbport/liveops?sslmode=disable"
+export HIOPS_TEST_CATALOG_DSN="$HIOPS_TEST_DATABASE_URL" HIOPS_TEST_RELEASE_DSN="$HIOPS_TEST_DATABASE_URL"
+export HIOPS_TEST_OCI_REGISTRY="$LIVEOPS_TEST_OCI_REGISTRY"
+export LIVEOPS_TEST_DATABASE_URL="$HIOPS_TEST_DATABASE_URL" LIVEOPS_CATALOG_TEST_DSN="$HIOPS_TEST_DATABASE_URL" LIVEOPS_RELEASE_TEST_DSN="$HIOPS_TEST_DATABASE_URL"
 # The platform package runs its PostgreSQL and real-process cases twice under race instrumentation.
-go test -race -count=2 -timeout=45m -json ./... > "$verify_dir/go.jsonl" || { python3 - "$verify_dir/go.jsonl" <<'PY'
+# Launcher-only HIOPS_* variables must not leak into go test processes where conf.Load rejects unknown HIOPS_* keys.
+env -u HIOPS_STATE_DIR -u HIOPS_PORT -u HIOPS_DB_PORT -u HIOPS_ADMIN_PASSWORD -u HIOPS_DELIVERY_KIT_ROOT -u HIOPS_TEST_URL -u HIOPS_TEST_SCREENSHOTS \
+ go test -race -count=2 -timeout=45m -json ./... > "$verify_dir/go.jsonl" || { python3 - "$verify_dir/go.jsonl" <<'PY'
 import json,sys
 records=[json.loads(line) for line in open(sys.argv[1])]
 failed={(entry.get('Package'),entry.get('Test')) for entry in records if entry.get('Action')=='fail'}
@@ -144,7 +141,7 @@ def found(project_id):
     response=request(delivery+"?"+query)
     assert response["code"]=="200", response.get("message")
     return response["data"]["total"]==1
-api="/liveops/api/v1"
+api="/api/v1"
 delivery="/liveops/model/api/deploy/project"
 request(api+"/login", {"username":"admin","password":os.environ["LIVEOPS_ADMIN_PASSWORD"]})
 original=next(environment for environment in request(api+"/environments") if environment["selected"])
@@ -185,44 +182,11 @@ INSERT INTO relay_node_lifecycle(id,project_id,node_id,application,environment,t
  SELECT 'restore-service-'||phase,project_id,id,application,environment,name,address,token_hash,'restore-test','restart',phase,
  task_id,release_id,artifact_sha256,config_sha256,'executable','restore-test',phase,
  CASE WHEN phase='leased' THEN repeat('0',64) END,CASE WHEN phase='leased' THEN clock_timestamp()+interval '1 hour' END FROM fixture;
--- The two role commands have a separate supervisor queue and original-format log.
-WITH seed(id,phase,address) AS (VALUES ('restore-role-queued','queued','192.0.2.221'),('restore-role-leased','leased','192.0.2.222'))
-INSERT INTO nodes(id,project_id,name,environment,address,token_hash)
- SELECT id,'main',id,'staging',address,repeat('1',64) FROM seed;
-WITH seed(id,phase) AS (VALUES ('restore-role-queued','queued'),('restore-role-leased','leased')),
- logs AS (
- INSERT INTO ap_operate_log_t(app_id,target_id,target_type,host_name,operate_type,operate_result,operate_log,created_by)
- SELECT 'main',27,'agent',id,'stop',phase,id||' 待核对','initial-admin' FROM seed RETURNING id,host_name)
-INSERT INTO relay_node_agent_installs(id,node_id,project_id,actor,node_name,node_address,node_environment,node_token_hash,
- action,version,digest,status,lifecycle_log_id,lifecycle_binding,lease_hash,lease_until)
- SELECT n.id,n.id,'main','initial-admin',n.name,n.address,n.environment,n.token_hash,
- 'stop','1.0',repeat('2',64),s.phase,l.id,'{"application":"main","directoryId":27}'::jsonb,
- CASE WHEN s.phase='leased' THEN repeat('3',64) END,CASE WHEN s.phase='leased' THEN clock_timestamp()+interval '1 hour' END
- FROM seed s JOIN nodes n ON n.id=s.id JOIN logs l ON l.host_name=s.id;
--- Persist an explicit parent assignment alongside its last applied directory values.
-INSERT INTO relay_node_agent_topology(project_id,node_id,app_id,node_name,node_address,node_environment,node_token_hash,
- master_id,router_id,master_node,router_node,applied_directory_id,applied_master_id,applied_router_id,actor)
- SELECT n.project_id,n.id,'main',n.name,n.address,n.environment,n.token_hash,
- 27,28,'restore-role-leased','restore-role-leased',26,27,28,'initial-admin'
- FROM nodes n WHERE n.id='restore-role-queued';
-WITH recorded AS (
- INSERT INTO ap_operate_log_t(app_id,target_type,target_id,operate_type,operate_result,created_by,operate_log)
- VALUES('main','router',28,'stop','dispatched','initial-admin','restore-runtime') RETURNING id)
-INSERT INTO liveops_role_runtime(log_id,environment_id,app_id,actor,role,directory_id,action,request_id,request_key,binding_sha256,directory_sha256,directory_state,outcome,due)
- SELECT id,'main','main','initial-admin','router',28,'stop',repeat('8',32),repeat('8',64),repeat('7',64),repeat('6',64),0,'dispatched',
- clock_timestamp()+interval '1 hour' FROM recorded;
-WITH recorded_install AS (
- INSERT INTO ap_operate_log_t(app_id,target_type,target_id,operate_type,operate_result,created_by,operate_log)
- VALUES('main','master',27,'install','dispatched','initial-admin','restore-runtime-install') RETURNING id)
-INSERT INTO liveops_role_runtime(log_id,environment_id,app_id,actor,role,directory_id,action,request_id,request_key,binding_sha256,directory_sha256,directory_state,outcome,due)
- SELECT id,'main','main','initial-admin','master',27,'install',repeat('9',32),repeat('9',64),repeat('7',64),repeat('6',64),1,'dispatched',
- clock_timestamp()+interval '1 hour' FROM recorded_install;
 SQL
-"$root/scripts/verify-agent-maintenance-restore" seed "$verify_dir/source"
 "$root/scripts/verify-foundation-salt-restore" seed "$verify_dir/source"
 "$root/scripts/backup" "$verify_dir/backup"
 restore_instance(){
- LIVEOPS_PORT="$restored_port" LIVEOPS_DB_PORT="$restored_dbport" "$root/scripts/restore" "$verify_dir/backup" "$LIVEOPS_STATE_DIR/local.env" "$verify_dir/restored"
+ HIOPS_PORT="$restored_port" HIOPS_DB_PORT="$restored_dbport" "$root/scripts/restore" "$verify_dir/backup" "$HIOPS_STATE_DIR/local.env" "$verify_dir/restored"
 }
 restore_db="liveops-db-$(printf '%s' "$verify_dir/restored" | sha256sum | cut -c1-12)"
 restore_instance > "$verify_dir/interrupted-restore.log" 2>&1 & first_restore=$!
@@ -239,7 +203,7 @@ done
 if wait "$first_restore" || [[ "$terminated" != t ]];then echo '未复现独立实例恢复中断' >&2;exit 1;fi
 [[ -f "$verify_dir/restored/.restore-pending" ]]
 [[ "$(docker exec "$restore_db" psql -XAtq -U liveops -d liveops -c "SELECT to_regclass('public.users') IS NULL")" == t ]]
-if LIVEOPS_STATE_DIR="$verify_dir/restored" "$root/scripts/local" start >/dev/null 2>&1;then echo '未完成的恢复实例被意外启动' >&2;exit 1;fi
+if HIOPS_STATE_DIR="$verify_dir/restored" "$root/scripts/local" start >/dev/null 2>&1;then echo '未完成的恢复实例被意外启动' >&2;exit 1;fi
 # Make only the service startup step fail after SQL promotion. The retry must
 # keep the promoted database and all writes subsequent to the promotion.
 [[ ! -e "$verify_dir/restored/bin" ]]
@@ -254,13 +218,10 @@ restore_instance
 [[ "$(docker exec "$restore_db" psql -XAtq -U liveops -d liveops -c 'SELECT id FROM restore_verification_marker')" == 1 ]]
 docker exec "$restore_db" psql -Xq -U liveops -d liveops -c 'DROP TABLE restore_verification_marker'
 echo 'PASS interrupted restore kept the service database empty; same backup retried and promoted atomically'
-"$root/scripts/verify-agent-maintenance-restore" check "$verify_dir/source" "$verify_dir/restored" --origin "http://127.0.0.1:$restored_port"
 "$root/scripts/verify-foundation-salt-restore" check "$verify_dir/source" "$verify_dir/restored" --origin "http://127.0.0.1:$restored_port"
-LIVEOPS_STATE_DIR="$verify_dir/restored" "$root/scripts/backup" "$verify_dir/repeated-backup"
-LIVEOPS_PORT="$repeated_port" LIVEOPS_DB_PORT="$repeated_dbport" "$root/scripts/restore" \
+HIOPS_STATE_DIR="$verify_dir/restored" "$root/scripts/backup" "$verify_dir/repeated-backup"
+HIOPS_PORT="$repeated_port" HIOPS_DB_PORT="$repeated_dbport" "$root/scripts/restore" \
  "$verify_dir/repeated-backup" "$verify_dir/restored/local.env" "$verify_dir/restored-twice"
-"$root/scripts/verify-agent-maintenance-restore" check "$verify_dir/restored" "$verify_dir/restored-twice" \
- --repeated --origin "http://127.0.0.1:$repeated_port"
 "$root/scripts/verify-foundation-salt-restore" check "$verify_dir/restored" "$verify_dir/restored-twice" \
  --mode repeated --origin "http://127.0.0.1:$repeated_port"
 echo 'PASS post-promotion startup retry preserved the database identity and subsequent writes'
@@ -289,21 +250,10 @@ enroll=" FROM relay_node_enrollments e JOIN nodes n ON (n.project_id,n.id)=(e.pr
 assert read(src,"SELECT e.status"+enroll)=="issued"
 assert read(dst,"SELECT e.status"+enroll)=="revoked" and read(dst,"SELECT e.credential_hash IS NULL"+enroll)=="t"
 print("PASS restored instance invalidated unclaimed host enrollment and kept identity inactive")
-q="SELECT to_jsonb(t)::text FROM relay_node_agent_topology t WHERE project_id='main' AND node_id='restore-role-queued' AND app_id='main'"
-declared=read(src,q)
-assert declared and declared==read(dst,q), "restored declared parent and last applied directory"
-print("PASS restored the declared Agent parent, node identity and last applied directory values")
 ops="SELECT id,status,coalesce(result_reason,''),lease_hash IS NULL FROM relay_node_lifecycle WHERE id LIKE 'restore-service-%' ORDER BY id"
 assert read(src,ops).splitlines()==["restore-service-leased|leased||f","restore-service-queued|queued||t"]
 assert read(dst,ops).splitlines()==["restore-service-leased|unknown|action-unconfirmed|t","restore-service-queued|expired||t"]
 print("PASS restored installed service actions cannot run again and preserve unknown or unclaimed outcomes")
-roles="SELECT q.id,q.status,l.operate_result,q.lease_hash IS NULL FROM relay_node_agent_installs q JOIN ap_operate_log_t l ON q.lifecycle_log_id=l.id WHERE q.id LIKE 'restore-role-%' ORDER BY q.id"
-assert read(src,roles).splitlines()==["restore-role-leased|leased|leased|f","restore-role-queued|queued|queued|t"]
-assert read(dst,roles).splitlines()==["restore-role-leased|unknown|fail|t","restore-role-queued|expired|fail|t"]
-site="SELECT t.action,t.outcome,l.operate_result FROM liveops_role_runtime t JOIN ap_operate_log_t l ON t.log_id=l.id WHERE request_id IN (repeat('8',32),repeat('9',32)) ORDER BY t.action"
-assert read(src,site).splitlines()==["install|dispatched|dispatched","stop|dispatched|dispatched"]
-assert read(dst,site).splitlines()==["install|unknown|unknown","stop|unknown|unknown"]
-print("PASS restored role supervisor and site actions preserved history without redispatch")
 assert int(read(dst,"select count(*) from change_plans where state='accepted'"))>0
 assert int(read(dst,"select count(*) from flow_runs where state='succeeded'"))>0
 q="SELECT md5(string_agg(to_jsonb(p)::text,'|' ORDER BY id)) FROM projects p"

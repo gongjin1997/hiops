@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 // Uses the operator-provided test account and creates a separate environment for this run.
-const base =
-  (process.env.LIVEOPS_TEST_URL || "http://127.0.0.1:17880") + "/liveops/api/v1";
-const password = process.env.LIVEOPS_ADMIN_PASSWORD;
+const origin =
+  process.env.HIOPS_TEST_URL ||
+  process.env.LIVEOPS_TEST_URL ||
+  "http://127.0.0.1:17880";
+const base = origin + "/api/v1";
+const agentBase = origin + "/agent/v1";
+const password =
+  process.env.HIOPS_ADMIN_PASSWORD || process.env.LIVEOPS_ADMIN_PASSWORD;
 if (!password)
-  throw Error("Set LIVEOPS_ADMIN_PASSWORD for an isolated installation");
+  throw Error("Set HIOPS_ADMIN_PASSWORD for an isolated installation");
 const tag = randomUUID().slice(0, 8),
   userpass = randomUUID() + "Aa";
 function client() {
@@ -160,7 +165,7 @@ for (const n of nodes) {
     Authorization: "Bearer " + n.token,
     "Content-Type": "application/json",
   };
-  const response = await fetch(base + "/agent/claim", {
+  const response = await fetch(agentBase + "/claim", {
     method: "POST",
     headers: agentHeaders,
     body: "{}",
@@ -169,7 +174,7 @@ for (const n of nodes) {
   assert.equal(response.status, 200, JSON.stringify(payload));
   const w = payload.work;
   assert.equal(w.releaseId, batch.activeRelease);
-  const report = await fetch(base + "/agent/tasks/" + w.taskId + "/report", {
+  const report = await fetch(agentBase + "/tasks/" + w.taskId + "/report", {
     method: "POST",
     headers: agentHeaders,
     body: JSON.stringify({

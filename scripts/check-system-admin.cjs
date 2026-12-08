@@ -215,9 +215,9 @@ async function main() {
     assert.equal(activation.status(), 200);
 
     const delegated = await newPage(delegate.username, delegatePass);
-    await delegated.goto(base + "/liveops/login?returnTo=" + encodeURIComponent("/liveops/workspace/#settings"));
-    await delegated.waitForURL(url => url.pathname === "/liveops/" && url.hash === "#/platform");
-    await delegated.getByText("我的主机", { exact: true }).waitFor();
+    await delegated.goto(base + "/liveops/login?returnTo=" + encodeURIComponent("/liveops/deployDelivers/#/delivers"));
+    await delegated.waitForURL(url => url.pathname === "/liveops/deployDelivers/" && url.hash === "#/delivers");
+    await delegated.getByRole("button", { name: "创建工程", exact: true }).waitFor();
     const currentEnvironment = delegated.locator("#hic_Header #headerApplyName");
     await currentEnvironment.getByText(updated, {exact:true}).waitFor();
     await delegated.goto(base + system + permissions);

@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-if [[ $# != 3 ]];then echo '用法：LIVEOPS_PORT=新端口 LIVEOPS_DB_PORT=新数据库端口 scripts/restore 备份目录 原实例local.env 全新状态目录' >&2;exit 2;fi
-: "${LIVEOPS_PORT:?需指定新端口}" "${LIVEOPS_DB_PORT:?需指定新的数据库端口}"
+if [[ $# != 3 ]];then echo '用法：HIOPS_PORT=新端口 HIOPS_DB_PORT=新数据库端口 scripts/restore 备份目录 原实例local.env 全新状态目录' >&2;exit 2;fi
+web_port="${HIOPS_PORT:-${LIVEOPS_PORT:-}}"
+db_port="${HIOPS_DB_PORT:-${LIVEOPS_DB_PORT:-}}"
+export HIOPS_PORT="$web_port" HIOPS_DB_PORT="$db_port"
+: "${HIOPS_PORT:?需指定新端口}" "${HIOPS_DB_PORT:?需指定新的数据库端口}"
 root="$(cd "$(dirname "$0")/.." && pwd)";backup="$(cd "$1" && pwd)";keys="$(realpath "$2")";dest="$(realpath -m "$3")"
 stamp="$(printf '%s' "$dest" | sha256sum | cut -c1-12)";db="liveops-db-$stamp"
-signature="$(python3 - "$backup/SHA256SUMS" "$keys" "$LIVEOPS_PORT" "$LIVEOPS_DB_PORT" <<'PY'
+signature="$(python3 - "$backup/SHA256SUMS" "$keys" "$HIOPS_PORT" "$HIOPS_DB_PORT" <<'PY'
 import hashlib, pathlib, sys
 manifest, keys, web_port, db_port = sys.argv[1:]
 parts = [pathlib.Path(manifest).read_bytes(), pathlib.Path(keys).read_bytes(), web_port.encode(), db_port.encode()]
@@ -53,7 +56,7 @@ for name in files:
  with (src/name).open('rb') as f:
   for block in iter(lambda:f.read(1048576),b''):h.update(block)
  if h.hexdigest()!=manifest[name]:raise SystemExit(name+' 摘要不匹配')
-ports=[int(os.environ[k]) for k in ['LIVEOPS_PORT','LIVEOPS_DB_PORT']]
+ports=[int(os.environ[k]) for k in ['HIOPS_PORT','HIOPS_DB_PORT']]
 if len(set(ports))!=2 or not all(1024<=p<=65535 for p in ports):raise SystemExit('请选择两个不同的本机端口')
 if sys.argv[4]=='1':sys.exit(0)
 for p in ports:
@@ -79,7 +82,7 @@ fi
 exec 8>"$dest/restore.lock"
 if ! flock -n 8;then echo '该实例正在恢复' >&2;exit 1;fi
 same_restore || { echo '恢复状态已变化' >&2;exit 1; }
-export LIVEOPS_STATE_DIR="$dest" LIVEOPS_SOFTWARE_PACKAGE_ROOT="$dest/software-packages";"$root/scripts/local" database >/dev/null
+export HIOPS_STATE_DIR="$dest" HIOPS_SOFTWARE_PACKAGE_ROOT="$dest/software-packages";"$root/scripts/local" database >/dev/null
 sql(){ docker exec "$db" psql -X -Atq -v ON_ERROR_STOP=1 -U liveops -d "$1" -c "$2"; }
 # PostgreSQL 16 releases DDL locks after each archive item. Only the completed
 # database takes the service name, in one transaction after credential cleanup.

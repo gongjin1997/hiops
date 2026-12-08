@@ -29,10 +29,12 @@ async function main() {
     });
     assert.equal(enroll.status(), 201);
     const node = await enroll.json();
-    const packaged = path.join(__dirname, "../bin/liveops-agent");
-    const binary = fs.existsSync(packaged) ? packaged : path.join(process.env.LIVEOPS_STATE_DIR, "bin/liveops-agent");
+    const packaged = path.join(__dirname, "../bin/hiops-agent");
+    const binary = process.env.HIOPS_TEST_AGENT_BIN || process.env.LIVEOPS_AGENT_BIN || (fs.existsSync(packaged) ? packaged : path.join(process.env.HIOPS_STATE_DIR || process.env.LIVEOPS_STATE_DIR, "bin/hiops-agent"));
+    const tokenFile = path.join(home, "agent.token");
+    fs.writeFileSync(tokenFile, node.token, { mode: 0o600 });
     agent = spawn(binary, [], { stdio: "ignore", env: {
-      PATH: process.env.PATH, LIVEOPS_AGENT_SERVER: base, LIVEOPS_AGENT_NODE_ID: node.id, LIVEOPS_AGENT_TOKEN: node.token, LIVEOPS_AGENT_ROOT: home,
+      PATH: process.env.PATH, HOME: process.env.HOME, HIOPS_AGENT_SERVER: base, HIOPS_AGENT_NODE_ID: node.id, HIOPS_AGENT_TOKEN_FILE: tokenFile, HIOPS_AGENT_ROOT: home,
     } });
     stopped = once(agent, "exit");
     const errors = [];

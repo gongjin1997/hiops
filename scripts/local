@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 root="$(cd "$(dirname "$0")/.." && pwd)"
-state="${LIVEOPS_STATE_DIR:-$root/.local}"
+state="${HIOPS_STATE_DIR:-${LIVEOPS_STATE_DIR:-$root/.local}}"
 mkdir -p "$state";state="$(cd "$state" && pwd)";cd "$root"
 stamp="$(printf '%s' "$state" | sha256sum | cut -c1-12)"
 db="liveops-db-$stamp";api="liveops-web-$stamp";agent="liveops-node-$stamp";image=postgres:16
@@ -17,11 +17,10 @@ if [[ ! -s "$envfile" ]];then
  if [[ "$action" != start && "$action" != database && "$action" != lan ]];then echo '本地实例尚未创建';exit 0;fi
  { printf 'LIVEOPS_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 20)"
    printf 'LIVEOPS_DB_PASSWORD=%s\n' "$(openssl rand -hex 24)"
-   printf 'LIVEOPS_PORT=%s\n' "${LIVEOPS_PORT:-17880}"
-   printf 'LIVEOPS_DB_PORT=%s\n' "${LIVEOPS_DB_PORT:-15452}"
+   printf 'LIVEOPS_PORT=%s\n' "${HIOPS_PORT:-${LIVEOPS_PORT:-17880}}"
+   printf 'LIVEOPS_DB_PORT=%s\n' "${HIOPS_DB_PORT:-${LIVEOPS_DB_PORT:-15452}}"
  } > "$envfile.new";mv "$envfile.new" "$envfile"
 fi
-# Upgrade protected state files from installations before configurable object stores.
 if [[ "$action" == start || "$action" == lan || "$action" == database ]]; then
  if ! grep -q '^LIVEOPS_CREDENTIAL_KEY=' "$envfile"; then
   cp "$envfile" "$envfile.new"
@@ -33,14 +32,14 @@ source "$envfile"
 [[ "$LIVEOPS_PORT" =~ ^[0-9]+$ && "$LIVEOPS_DB_PORT" =~ ^[0-9]+$ ]] || exit 2
 url="http://127.0.0.1:$LIVEOPS_PORT"
 lan_file="$state/lan-ip"
-LIVEOPS_LAN_IP=""
-if [[ -s "$lan_file" ]];then read -r LIVEOPS_LAN_IP < "$lan_file";fi
+lan_ip=""
+if [[ -s "$lan_file" ]];then read -r lan_ip < "$lan_file";fi
 show_urls(){
  echo "$url"
- if [[ -n "$LIVEOPS_LAN_IP" ]];then echo "http://$LIVEOPS_LAN_IP:$LIVEOPS_PORT";fi
+ if [[ -n "$lan_ip" ]];then echo "http://$lan_ip:$LIVEOPS_PORT";fi
 }
 lan_ready(){
- curl --noproxy '*' -fsS --max-time 2 "http://$LIVEOPS_LAN_IP:$LIVEOPS_PORT/liveops/api/v1/bootstrap" 2>/dev/null | grep -Fq '"user":null'
+ curl --noproxy '*' -fsS --max-time 2 "http://$lan_ip:$LIVEOPS_PORT/api/v1/bootstrap" 2>/dev/null | grep -Fq '"user":null'
 }
 exists(){ docker inspect "$1" >/dev/null 2>&1; }
 running(){ [[ "$(docker inspect --format '{{.State.Running}}' "$1" 2>/dev/null || :)" == true ]]; }
@@ -55,14 +54,14 @@ if [[ "$action" == lan ]];then
  elif ! ip -o -4 addr show up scope global | awk -v wanted="$requested_ip" '{split($4,ip,"/");if(ip[1]==wanted)found=1} END{exit !found}';then
   echo '请指定已分配给本机网络接口的 IPv4 地址。' >&2;exit 2
  fi
- if [[ "$requested_ip" != "$LIVEOPS_LAN_IP" ]];then
+ if [[ "$requested_ip" != "$lan_ip" ]];then
   if [[ -n "$requested_ip" ]] && [[ -n "$(ss -H -4ltn "src $requested_ip and sport = :$LIVEOPS_PORT")" ]];then
    echo "端口已占用：$requested_ip:$LIVEOPS_PORT" >&2;exit 1
   fi
   printf '%s\n' "$requested_ip" > "$lan_file.new"
   if running "$api";then docker stop -t 8 "$api" >/dev/null;fi
-  mv "$lan_file.new" "$lan_file";LIVEOPS_LAN_IP="$requested_ip"
- elif [[ -n "$LIVEOPS_LAN_IP" ]] && running "$api" && ! lan_ready;then
+  mv "$lan_file.new" "$lan_file";lan_ip="$requested_ip"
+ elif [[ -n "$lan_ip" ]] && running "$api" && ! lan_ready;then
   docker stop -t 8 "$api" >/dev/null
  fi
 fi
@@ -74,143 +73,153 @@ for _ in {1..120};do
 done
 if [[ "$dbready" != 1 ]];then echo "PostgreSQL 尚未就绪，详见 docker logs $db" >&2;exit 1;fi
 if [[ "$action" == database ]];then echo 'PostgreSQL 已就绪';exit 0;fi
-mkdir -p "$state/bin" "$state/node" "$state/download-stage"
+
+mkdir -p "$state/bin" "$state/node" "$state/download-stage" "$state/secrets"
+chmod 700 "$state/secrets"
 if [[ -L "$state/download-stage" || ! -O "$state/download-stage" || "$(stat -c %a "$state/download-stage")" != 700 ]];then
  echo '下载暂存目录须由当前账号所有且权限为 0700' >&2;exit 1
 fi
-export DATABASE_URL="postgres://liveops:$LIVEOPS_DB_PASSWORD@127.0.0.1:$LIVEOPS_DB_PORT/liveops?sslmode=disable" LIVEOPS_LISTEN="127.0.0.1:$LIVEOPS_PORT" LIVEOPS_ADMIN_PASSWORD
-export LIVEOPS_AGENT_SERVER="$url" LIVEOPS_AGENT_ROOT=/node
-sync_packaged_agent(){
- local candidate="$root/bin/liveops-agent" current="$state/bin/liveops-agent" previous expected before fresh waiting
- [[ -x "$candidate" && -x "$root/bin/liveops" ]] || return 0
- # An already running server may belong to another release on an ordinary start.
- cmp -s "$root/bin/liveops" "$state/bin/liveops" || return 0
- expected=$(sha256sum "$candidate" | cut -d' ' -f1)
- if [[ "$(docker exec "$agent" sha256sum /proc/1/exe | cut -d' ' -f1)" == "$expected" ]];then return 0;fi
- waiting=$(docker exec "$db" psql -XAtq -v ON_ERROR_STOP=1 -U liveops -d liveops -c "SELECT count(*) FROM relay_release_tasks WHERE node_id='demo-local' AND status IN ('queued','running')")
- if [[ "$waiting" != 0 ]];then echo '节点仍有在途发布，请在发布结束后更新节点程序' >&2;return 1;fi
- before=$(docker exec "$db" psql -XAtq -U liveops -d liveops -c "SELECT (extract(epoch from last_seen)*1000000)::bigint FROM nodes WHERE id='demo-local'")
- previous=$(mktemp "$state/bin/.previous-agent.XXXXXXXX")
- docker cp "$agent:/liveops-agent" "$previous";chmod 700 "$previous"
- install -m700 "$candidate" "$current.new"
- docker stop -t 15 "$agent" >/dev/null
- mv "$current.new" "$current"
- if docker start "$agent" >/dev/null && [[ "$(docker exec "$agent" sha256sum /proc/1/exe | cut -d' ' -f1)" == "$expected" ]];then
-  for _ in {1..30};do
-   fresh=$(docker exec "$db" psql -XAtq -U liveops -d liveops -c "SELECT (extract(epoch from last_seen)*1000000)::bigint FROM nodes WHERE id='demo-local' AND disabled_at IS NULL")
-   if [[ -n "$fresh" && "$fresh" != "$before" ]];then rm -f "$previous";return 0;fi
-   sleep .4
-  done
- fi
- docker stop -t 10 "$agent" >/dev/null || true
- mv "$previous" "$current";docker start "$agent" >/dev/null
- echo '节点更新未完成，已恢复上一个节点程序' >&2;return 1
+
+write_secret_file(){
+ local name="$1" value="$2"
+ printf '%s' "$value" > "$state/secrets/$name.new"
+ chmod 600 "$state/secrets/$name.new"
+ mv -f "$state/secrets/$name.new" "$state/secrets/$name"
 }
-launch(){ local bin="$1" name="$2";shift 2;if running "$name";then
- if [[ "$bin" == liveops-agent ]];then sync_packaged_agent;fi
- return
-fi
- if [[ -x "$root/bin/$bin" ]];then install -m700 "$root/bin/$bin" "$state/bin/$bin.new";else local src="./cmd/${bin/liveops/hiops}"; CGO_ENABLED=0 go build -trimpath -o "$state/bin/$bin.new" "$src";fi;mv "$state/bin/$bin.new" "$state/bin/$bin"
+
+write_secret_file db.url "postgres://liveops:$LIVEOPS_DB_PASSWORD@127.0.0.1:$LIVEOPS_DB_PORT/liveops?sslmode=disable"
+write_secret_file admin.password "$LIVEOPS_ADMIN_PASSWORD"
+write_secret_file credential.key "$LIVEOPS_CREDENTIAL_KEY"
+
+export HIOPS_DATABASE_URL_FILE=/run/secrets/db.url
+export HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE=/run/secrets/admin.password
+export HIOPS_SECURITY_CREDENTIAL_KEY_FILE=/run/secrets/credential.key
+export HIOPS_SERVER_LISTEN="127.0.0.1:$LIVEOPS_PORT"
+if [[ -n "$lan_ip" ]];then export HIOPS_SERVER_LAN_IP="$lan_ip";fi
+
+launch(){
+ local bin="$1" name="$2" pkg="$3";shift 3
+ if running "$name";then return;fi
+ if [[ -x "$root/bin/$bin" ]];then
+  install -m700 "$root/bin/$bin" "$state/bin/$bin.new"
+ else
+  CGO_ENABLED=0 go build -trimpath -o "$state/bin/$bin.new" "$pkg"
+ fi
+ mv "$state/bin/$bin.new" "$state/bin/$bin"
  if exists "$name";then docker rm "$name" >/dev/null;fi
  docker run -d --name "$name" --restart unless-stopped --label "liveops.instance=$stamp" --network host --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:nosuid,nodev,size=12m --tmpfs /var/lib/postgresql/data:nosuid,nodev,size=1m --mount "type=bind,src=$state/bin/$bin,dst=/$bin,readonly" --entrypoint "/$bin" "$@" "$image" >/dev/null
 }
-if [[ -z "${LIVEOPS_UPSTREAMS:-}" ]];then LIVEOPS_UPSTREAMS="$(printf '{"platform":"%s"}' "$url")";fi
-export LIVEOPS_UPSTREAMS LIVEOPS_LAN_IP
-software_store="${LIVEOPS_SOFTWARE_PACKAGE_ROOT:-$state/software-packages}"
+
+if [[ -z "${HIOPS_TRANSITION_UPSTREAMS:-}" ]];then
+ HIOPS_TRANSITION_UPSTREAMS="$(printf '{"platform":"%s"}' "$url")"
+fi
+export HIOPS_TRANSITION_UPSTREAMS
+
+software_store="${HIOPS_SOFTWARE_PACKAGE_ROOT:-${LIVEOPS_SOFTWARE_PACKAGE_ROOT:-$state/software-packages}}"
 mkdir -p "$software_store"
 software_store="$(realpath "$software_store")"
-export LIVEOPS_SOFTWARE_PACKAGE_ROOT=/host-software
-# Serve the same packaged Agent that an administrator will run on the new host.
-enrollment_binary="${LIVEOPS_ENROLLMENT_AGENT_BINARY:-$root/bin/liveops-agent}"
-if [[ ! -f "$enrollment_binary" && -z "${LIVEOPS_ENROLLMENT_AGENT_BINARY:-}" ]];then
- enrollment_binary="$state/bin/liveops-enrollment-agent"
- CGO_ENABLED=0 go build -trimpath -o "$enrollment_binary.new" ./cmd/hiops-agent
- mv -f "$enrollment_binary.new" "$enrollment_binary"
+export HIOPS_SOFTWARE_PACKAGE_ROOT=/host-software
+export HIOPS_SOFTWARE_STAGE_DIR=/download-stage
+
+enrollment_binary="${HIOPS_SERVER_AGENT_BINARY:-}"
+if [[ -z "$enrollment_binary" ]];then
+ if [[ -x "$root/bin/hiops-agent" ]];then
+  install -m700 "$root/bin/hiops-agent" "$state/bin/hiops-agent.new"
+  mv -f "$state/bin/hiops-agent.new" "$state/bin/hiops-agent"
+ elif [[ -x "$root/bin/liveops-agent" ]];then
+  install -m700 "$root/bin/liveops-agent" "$state/bin/hiops-agent.new"
+  mv -f "$state/bin/hiops-agent.new" "$state/bin/hiops-agent"
+ else
+  CGO_ENABLED=0 go build -trimpath -o "$state/bin/hiops-agent.new" ./cmd/hiops-agent
+  mv -f "$state/bin/hiops-agent.new" "$state/bin/hiops-agent"
+ fi
+ enrollment_binary="$state/bin/hiops-agent"
 fi
 enrollment_binary="$(realpath "$enrollment_binary")"
-export LIVEOPS_ENROLLMENT_AGENT_BINARY=/enrollment/liveops-agent
+export HIOPS_SERVER_AGENT_BINARY=/enrollment/hiops-agent
+
 delivery_mount=()
-if [[ -n "${LIVEOPS_DELIVERY_SFS_ROOT:-}" && -d "$LIVEOPS_DELIVERY_SFS_ROOT" ]];then
- delivery_root="$(realpath "$LIVEOPS_DELIVERY_SFS_ROOT")"
+kit_src="${HIOPS_DELIVERY_KIT_ROOT:-${LIVEOPS_DELIVERY_SFS_ROOT:-}}"
+if [[ -n "$kit_src" && -d "$kit_src" ]];then
+ delivery_root="$(realpath "$kit_src")"
  delivery_mount=(--mount "type=bind,src=$delivery_root,dst=/delivery-source,readonly")
- export LIVEOPS_DELIVERY_SFS_ROOT=/delivery-source
+ export HIOPS_DELIVERY_KIT_ROOT=/delivery-source
 fi
-if [[ -n "${LIVEOPS_DELIVERY_TEMPLATE_TARGET_DIR:-}" && -d "$LIVEOPS_DELIVERY_TEMPLATE_TARGET_DIR" ]];then
- template_target="$(realpath "$LIVEOPS_DELIVERY_TEMPLATE_TARGET_DIR")"
+tpl_target="${HIOPS_TRANSITION_DELIVERY_TEMPLATE_TARGET_DIR:-${LIVEOPS_DELIVERY_TEMPLATE_TARGET_DIR:-}}"
+if [[ -n "$tpl_target" && -d "$tpl_target" ]];then
+ template_target="$(realpath "$tpl_target")"
  delivery_mount+=(--mount "type=bind,src=$template_target,dst=/delivery-templates,readonly")
- export LIVEOPS_DELIVERY_TEMPLATE_TARGET_DIR=/delivery-templates
+ export HIOPS_TRANSITION_DELIVERY_TEMPLATE_TARGET_DIR=/delivery-templates
 fi
+
 site_mount=()
-if [[ -n "${LIVEOPS_AGENT_DIRECT_BASEMENT:-}" ]];then
- # Mount the directory so a site's atomic credential-file rotation is visible.
- mkdir -p "$state/basement-auth"
- site_mount+=(--mount "type=bind,src=$state/basement-auth,dst=/etc/liveops/basement-auth,readonly")
-fi
 if [[ -d "$state/site-ca" ]];then
- site_mount+=(--mount "type=bind,src=$state/site-ca,dst=/etc/liveops/site-ca,readonly")
- export SSL_CERT_DIR=/etc/ssl/certs:/etc/liveops/site-ca
+ site_mount+=(--mount "type=bind,src=$state/site-ca,dst=/etc/hiops/site-ca,readonly")
+ export SSL_CERT_DIR=/etc/ssl/certs:/etc/hiops/site-ca
  site_mount+=(-e SSL_CERT_DIR)
 fi
-# Pass server configuration by name so credentials remain outside the command arguments.
+
+# Stage any host-side *_FILE secrets into $state/secrets so the read-only container can read them.
+stage_file_var(){
+ local var="$1" dest_name="$2"
+ if [[ -v "$var" && -n "${!var}" && "${!var}" != /run/secrets/* ]];then
+  if [[ -f "${!var}" ]];then
+   cp "${!var}" "$state/secrets/$dest_name.new"
+   chmod 600 "$state/secrets/$dest_name.new"
+   mv -f "$state/secrets/$dest_name.new" "$state/secrets/$dest_name"
+   printf -v "$var" '/run/secrets/%s' "$dest_name"
+   export "$var"
+  fi
+ fi
+}
+stage_file_var HIOPS_SECURITY_CONFIG_WORK_KEY_FILE config-work.key
+stage_file_var HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE config-env-work-keys.json
+stage_file_var HIOPS_SECURITY_SM4_WORK_KEY_FILE sm4-work.key
+stage_file_var HIOPS_AUDIT_HMAC_KEY_FILE audit-hmac.key
+stage_file_var HIOPS_AUDIT_GM_HMAC_KEY_FILE audit-gm-hmac.key
+stage_file_var HIOPS_TRANSITION_OBJECT_STORE_ACCESS_KEY_FILE object-store-ak
+stage_file_var HIOPS_TRANSITION_OBJECT_STORE_SECRET_KEY_FILE object-store-sk
+stage_file_var HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ACCESS_KEY_FILE sw-object-store-ak
+stage_file_var HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SECRET_KEY_FILE sw-object-store-sk
+stage_file_var HIOPS_TRANSITION_KITTING_REGISTRIES_FILE kitting-registries.json
+stage_file_var HIOPS_TRANSITION_KITTING_REGISTRY_CA_CERT_FILE kitting-ca.pem
+stage_file_var HIOPS_TRANSITION_SEND_API_ALLOWLIST_FILE send-api-allowlist.json
+
 api_settings=(
-  DATABASE_URL LIVEOPS_ADMIN_PASSWORD
-  LIVEOPS_MAINTENANCE_TIMEZONE LIVEOPS_OPERATION_LOG_DAYS LIVEOPS_PARAMETER_ARCHIVE_MONTHS
-  LIVEOPS_AGENT_LIFECYCLE_TOKEN LIVEOPS_AGENT_LIFECYCLE_URL LIVEOPS_AGENT_HEARTBEAT_PROVIDERS LIVEOPS_AGENT_DIRECT_BASEMENT
-  LIVEOPS_APPDEPLOY_DISPATCH_URL LIVEOPS_APPDEPLOY_PROVIDER_TOKEN
-  LIVEOPS_APPDEPLOY_REPORT_URL LIVEOPS_CMDB_INSTANCE_PERMISSIONS
-  LIVEOPS_APPDEPLOY_RUNTIME_GLOBAL_PARAMETER_PROVIDERS LIVEOPS_APPDEPLOY_MASTER_REPORT_PROVIDERS LIVEOPS_APPDEPLOY_CSB_STACK_PROVIDERS LIVEOPS_APPDEPLOY_ELB_CREATE_PROVIDERS LIVEOPS_APPDEPLOY_EC2_PROVIDERS
-  LIVEOPS_APPDEPLOY_XAC_PROVIDERS LIVEOPS_APPDEPLOY_ECR_PROVIDERS LIVEOPS_APPDEPLOY_COMPONENT_PROVIDERS LIVEOPS_APPDEPLOY_EKS_PROVIDERS LIVEOPS_APPDEPLOY_ECS_PROVIDERS
-  LIVEOPS_APPDEPLOY_ACL_PROVIDERS LIVEOPS_APPDEPLOY_DNS_BIND_PROVIDERS LIVEOPS_APPDEPLOY_GAUSS_OP_PROVIDERS
-  LIVEOPS_SM4_WORK_KEY LIVEOPS_ENCRYPT_ALGORITHM LIVEOPS_AUDIT_HMAC_KEY LIVEOPS_AUDIT_GM_HMAC_ENABLED LIVEOPS_AUDIT_GM_HMAC_KEY
-  LIVEOPS_SALT_ERROR_KEYWORDS LIVEOPS_SENSITIVE_WORDS
-  LIVEOPS_CMDB_GAIA_HOSTS_URL LIVEOPS_CMDB_GAIA_APP_KEY LIVEOPS_CMDB_GAIA_PROVIDERS
-  LIVEOPS_CMDB_GAIA_HW_ID LIVEOPS_CMDB_GAIA_HW_APP_KEY
-  LIVEOPS_CONFIG_APP_ID LIVEOPS_CONFIG_BASE_KEY
-  LIVEOPS_CONFIG_DIALING_REPORT_DETAIL_URL LIVEOPS_CONFIG_DIALING_REPORT_URL
-  LIVEOPS_CONFIG_ENTERPRISE LIVEOPS_CONFIG_ENTERPRISES_KEY
-  LIVEOPS_CONFIG_GATEWAY LIVEOPS_CONFIG_GATEWAY_METHOD
-  LIVEOPS_CONFIG_IAM_ACCOUNT LIVEOPS_CONFIG_IAM_PASSWORD
-  LIVEOPS_CONFIG_PROJECTS_KEY LIVEOPS_CONFIG_PUSH_KEY
-  LIVEOPS_CONFIG_TOKEN_KEY LIVEOPS_CONFIG_WORK_KEY LIVEOPS_CONFIG_ENV_WORK_KEYS
-  LIVEOPS_CREDENTIAL_KEY LIVEOPS_DELIVERY_SFS_ROOT LIVEOPS_DELIVERY_TEMPLATE_TARGET_DIR LIVEOPS_DELIVERY_TEMPLATE_TARGET_BUCKET
-  LIVEOPS_KITTING_MODEL_REGISTRY LIVEOPS_KITTING_MODEL_NAMESPACE LIVEOPS_KITTING_REGISTRIES
-  LIVEOPS_KITTING_REGISTRY_CA_CERT LIVEOPS_KITTING_REGISTRY_ALLOW_INSECURE_HTTP
-  LIVEOPS_DISABLE_CSB LIVEOPS_OUTBOUND_ALLOWLIST LIVEOPS_OUTBOUND_STRICT
-  LIVEOPS_DELIVERY_SOURCE_BUCKET
-  LIVEOPS_DELIVERY_PARAMETER_SOURCE_ID
-  LIVEOPS_IAC_APP_ID
-  LIVEOPS_IAC_ENDPOINT LIVEOPS_IAC_PROVIDERS
-  LIVEOPS_IAC_TENANT LIVEOPS_IAC_TOKEN LIVEOPS_IAC_FILE_REGISTRATIONS LIVEOPS_IAC_SCRIPT_REGISTRATIONS
-  LIVEOPS_APPDEPLOY_SEND_API_ALLOWLIST LIVEOPS_SALT_HISTORICAL_JID_DIR
-  LIVEOPS_STACK_STATUS_REGISTRATIONS
-  LIVEOPS_IMPORT_DAY_COUNT LIVEOPS_IMPORT_PATH_KEYWORD
-  LIVEOPS_INSTALLED_ENVIRONMENT LIVEOPS_LAN_IP
-  LIVEOPS_LEGACY_APP_ID LIVEOPS_LISTEN
-  LIVEOPS_MODEL_APP_ID LIVEOPS_MODEL_GATEWAY
-  LIVEOPS_MODEL_IMPORT_KEY LIVEOPS_MODEL_QUERY_KEY
-  LIVEOPS_MODEL_USER_ID LIVEOPS_OBS_ACCESS_KEY
-  LIVEOPS_OBS_BUCKET LIVEOPS_OBS_ENDPOINT
-  LIVEOPS_OBS_SECRET_KEY LIVEOPS_OBS_REGION LIVEOPS_OBS_SIGNATURE LIVEOPS_SECURE_COOKIE
-  LIVEOPS_SERVICE_CATALOG_ACCOUNT LIVEOPS_SERVICE_CATALOG_ENTERPRISE
-  LIVEOPS_SERVICE_CATALOG_SECRET LIVEOPS_SERVICE_CATALOG_TENANT
-  LIVEOPS_SERVICE_CATALOG_TOKEN_URL LIVEOPS_SERVICE_CATALOG_URL
-  LIVEOPS_SOFTWARE_MANUAL_UPLOAD LIVEOPS_SOFTWARE_OBS_ACCESS_KEY
-  LIVEOPS_SOFTWARE_OBS_BUCKET LIVEOPS_SOFTWARE_OBS_ENDPOINT
-  LIVEOPS_SOFTWARE_OBS_SECRET_KEY LIVEOPS_SOFTWARE_SOURCES
-  LIVEOPS_UPSTREAMS
+  HIOPS_CONFIG_FILE
+  HIOPS_SERVER_LISTEN HIOPS_SERVER_EXTERNAL_URL HIOPS_SERVER_LAN_IP HIOPS_SERVER_SECURE_COOKIE HIOPS_SERVER_AGENT_BINARY
+  HIOPS_DATABASE_URL HIOPS_DATABASE_URL_FILE HIOPS_DATABASE_MAX_OPEN_CONNS HIOPS_DATABASE_MAX_IDLE_CONNS
+  HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE HIOPS_SECURITY_CREDENTIAL_KEY_FILE
+  HIOPS_SECURITY_CONFIG_WORK_KEY_FILE HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE HIOPS_SECURITY_SM4_WORK_KEY_FILE
+  HIOPS_SECURITY_ENCRYPT_ALGORITHM HIOPS_SECURITY_OUTBOUND_ALLOWLIST HIOPS_SECURITY_OUTBOUND_STRICT
+  HIOPS_SECURITY_SENSITIVE_WORDS HIOPS_SECURITY_SESSION_TTL
+  HIOPS_DELIVERY_KIT_ROOT HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS
+  HIOPS_SOFTWARE_MANUAL_UPLOAD HIOPS_SOFTWARE_PACKAGE_ROOT HIOPS_SOFTWARE_STAGE_DIR
+  HIOPS_EXEC_SALT_ERROR_KEYWORDS
+  HIOPS_AUDIT_HMAC_KEY_FILE HIOPS_AUDIT_GM_HMAC_ENABLED HIOPS_AUDIT_GM_HMAC_KEY_FILE HIOPS_AUDIT_OPERATION_LOG_DAYS
+  HIOPS_MAINTENANCE_TIMEZONE
+  HIOPS_UPGRADE_STATE_DIR HIOPS_UPGRADE_DIR HIOPS_UPGRADE_DIGEST
+  HIOPS_TRANSITION_OBJECT_STORE_ENABLED HIOPS_TRANSITION_OBJECT_STORE_ENDPOINT HIOPS_TRANSITION_OBJECT_STORE_BUCKET
+  HIOPS_TRANSITION_OBJECT_STORE_ACCESS_KEY_FILE HIOPS_TRANSITION_OBJECT_STORE_SECRET_KEY_FILE
+  HIOPS_TRANSITION_OBJECT_STORE_REGION HIOPS_TRANSITION_OBJECT_STORE_SIGNATURE
+  HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ENABLED HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ENDPOINT HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_BUCKET
+  HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ACCESS_KEY_FILE HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SECRET_KEY_FILE
+  HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_REGION HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SIGNATURE HIOPS_TRANSITION_SOFTWARE_SOURCES
+  HIOPS_TRANSITION_KITTING_REGISTRY_URL HIOPS_TRANSITION_KITTING_REGISTRY_NAMESPACE
+  HIOPS_TRANSITION_KITTING_REGISTRIES_FILE HIOPS_TRANSITION_KITTING_REGISTRY_CA_CERT_FILE HIOPS_TRANSITION_KITTING_REGISTRY_ALLOW_INSECURE_HTTP
+  HIOPS_TRANSITION_DELIVERY_SOURCE_BUCKET HIOPS_TRANSITION_DELIVERY_TEMPLATE_TARGET_DIR
+  HIOPS_TRANSITION_DELIVERY_TEMPLATE_TARGET_BUCKET HIOPS_TRANSITION_DELIVERY_PARAMETER_SOURCE_ID
+  HIOPS_TRANSITION_IMPORT_PATH_KEYWORD HIOPS_TRANSITION_IMPORT_DAY_COUNT
+  HIOPS_TRANSITION_UPSTREAMS HIOPS_TRANSITION_SEND_API_ALLOWLIST_FILE
+  HIOPS_TRANSITION_STACK_STATUS_REGISTRATIONS HIOPS_TRANSITION_STACK_OPS_COMMANDS
+  HIOPS_TRANSITION_INSTALLED_ENVIRONMENT HIOPS_TRANSITION_INSTALLED_APP_ID
 )
-# Cloud catalog operations and IaC path overrides are optional, named settings.
-while IFS= read -r setting; do
- case "$setting" in LIVEOPS_APPDEPLOY_CLOUD_*|LIVEOPS_IAC_MODEL_*|LIVEOPS_FOUNDATION_CLOUDDRAGON_*) api_settings+=("$setting");; esac
-done < <(compgen -A variable)
-# An ordinary assignment in local.env is a shell variable. Docker -e NAME
-# reads the exported environment. Only forward the names for this container.
 container_settings(){
  local -n arguments=$1
  shift
  local setting
  for setting in "$@"; do
-  if [[ -v "$setting" ]]; then
+  if [[ -v "$setting" && -n "${!setting}" ]]; then
    export "$setting"
    arguments+=(-e "$setting")
   fi
@@ -218,16 +227,30 @@ container_settings(){
 }
 api_env=()
 container_settings api_env "${api_settings[@]}"
-launch liveops "$api" --mount "type=bind,src=$enrollment_binary,dst=/enrollment/liveops-agent,readonly" -e LIVEOPS_ENROLLMENT_AGENT_BINARY -e LIVEOPS_SOFTWARE_PACKAGE_ROOT --mount "type=bind,src=$software_store,dst=/host-software" --mount "type=bind,src=$state/download-stage,dst=/download-stage" -e LIVEOPS_DOWNLOAD_STAGE=/download-stage "${delivery_mount[@]}" "${site_mount[@]}" "${api_env[@]}"
+launch hiops "$api" ./cmd/hiops \
+  --mount "type=bind,src=$state/secrets,dst=/run/secrets,readonly" \
+  --mount "type=bind,src=$enrollment_binary,dst=/enrollment/hiops-agent,readonly" \
+  --mount "type=bind,src=$software_store,dst=/host-software" \
+  --mount "type=bind,src=$state/download-stage,dst=/download-stage" \
+  "${delivery_mount[@]}" "${site_mount[@]}" "${api_env[@]}"
+
 ready=0
-for _ in {1..80};do if running "$api" && curl -fsS --max-time 1 "$url/readyz" >/dev/null 2>&1;then ready=1;break;fi;sleep .35;done
-if [[ "$ready" != 1 ]];then docker logs --tail 8 "$api" >&2;exit 1;fi
-if [[ -n "${LIVEOPS_AGENT_NODE_ID:-}" && -n "${LIVEOPS_AGENT_TOKEN:-}" ]];then
+for _ in {1..80};do if running "$api" && curl --noproxy '*' -fsS --max-time 1 "$url/readyz" >/dev/null 2>&1;then ready=1;break;fi;sleep .35;done
+if [[ "$ready" != 1 ]];then docker logs --tail 25 "$api" >&2;exit 1;fi
+
+if [[ -n "${HIOPS_AGENT_NODE_ID:-}" && -n "${HIOPS_AGENT_TOKEN_FILE:-}" ]];then
+ stage_file_var HIOPS_AGENT_TOKEN_FILE agent.token
+ export HIOPS_AGENT_SERVER="${HIOPS_AGENT_SERVER:-$url}"
+ export HIOPS_AGENT_ROOT="${HIOPS_AGENT_ROOT:-/node}"
  node_env=()
- container_settings node_env LIVEOPS_AGENT_SERVER LIVEOPS_AGENT_NODE_ID LIVEOPS_AGENT_TOKEN LIVEOPS_AGENT_ROOT \
-  LIVEOPS_AGENT_REPORT_INVENTORY LIVEOPS_AGENT_NATIVE_LIFECYCLE LIVEOPS_AGENT_EXCHANGE_ROOT LIVEOPS_AGENT_EXCHANGE_PREFIX LIVEOPS_AGENT_OPERATIONS_FILE LIVEOPS_AGENT_IAC_OPERATIONS_FILE LIVEOPS_AGENT_STACK_STATUS_FILE
- launch liveops-agent "$agent" --mount "type=bind,src=$state/node,dst=/node" "${node_env[@]}"
+ container_settings node_env HIOPS_AGENT_SERVER HIOPS_AGENT_NODE_ID HIOPS_AGENT_TOKEN_FILE HIOPS_AGENT_ROOT \
+  HIOPS_AGENT_ALLOW_HTTP HIOPS_AGENT_REPORT_INVENTORY HIOPS_AGENT_EXCHANGE_ROOT HIOPS_AGENT_EXCHANGE_PREFIX \
+  HIOPS_AGENT_OPERATIONS_FILE HIOPS_AGENT_PEER_CHECKS_FILE HIOPS_AGENT_SERVICES_FILE HIOPS_AGENT_STACK_STATUS_FILE
+ launch hiops-agent "$agent" ./cmd/hiops-agent \
+  --mount "type=bind,src=$state/secrets,dst=/run/secrets,readonly" \
+  --mount "type=bind,src=$state/node,dst=/node" \
+  "${node_env[@]}"
 fi
-if [[ -n "$LIVEOPS_LAN_IP" ]] && ! lan_ready;then echo "本机入口已启动。局域网入口未就绪，请检查网卡地址 $LIVEOPS_LAN_IP 和端口 $LIVEOPS_PORT。" >&2;exit 1;fi
+if [[ -n "$lan_ip" ]] && ! lan_ready;then echo "本机入口已启动。局域网入口未就绪，请检查网卡地址 $lan_ip 和端口 $LIVEOPS_PORT。" >&2;exit 1;fi
 show_urls
 echo "管理员 admin 的密码保存在 $envfile 的 LIVEOPS_ADMIN_PASSWORD。"

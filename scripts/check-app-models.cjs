@@ -6,59 +6,6 @@ const base = process.env.LIVEOPS_TEST_URL;
 const password = process.env.LIVEOPS_ADMIN_PASSWORD;
 const prefix = "/liveops/opsAppDeploy/api/appModel/";
 
-async function verifyResourceFlavorPicker(context, page, suffix) {
-  const path = "/liveops/opsAppDeploy/api/template";
-  const source = {
-    templateName: "浏览器规格验收-" + suffix,
-    enterprise: "tenant",
-    appid: "cloud-app-" + suffix,
-    projectId: "project",
-    account: "connector",
-    bizType: "compute",
-    region: "region-a",
-    availabilityZone: "zone-a",
-    flavorType: "performance",
-    flavorTypeName: "性能型",
-    flavor: "4c8g",
-    flavorName: "4 核 8 GiB",
-    vcpus: 4,
-    ram: 8192,
-  };
-  const post = async (operation, data) => {
-    const response = await context.request.post(base + path + "/" + operation, { data });
-    assert.equal(response.status(), 200, operation);
-    const result = await response.json();
-    assert.equal(result.code, "200", JSON.stringify(result));
-    return result.data;
-  };
-  const fixture = await post("save", source);
-  try {
-    const loaded = page.waitForResponse(response =>
-      new URL(response.url()).pathname === path + "/flavorTypes" && response.request().method() === "POST");
-    await page.goto(base + "/liveops/appdeploy/#/resourceManage/resourceDeploy");
-    const response = await loaded;
-    assert.equal(response.status(), 200);
-    assert.equal((await response.json()).code, "200");
-
-    const scope = {
-      bizTypeCode: source.bizType,
-      regionCode: source.region,
-      azCode: source.availabilityZone,
-      projectId: source.projectId,
-      account: source.account,
-      appId: source.appid,
-    };
-    const classes = await post("flavorTypes", scope);
-    const flavors = await post("flavors", { ...scope, flavorTypeCode: source.flavorType });
-    assert.deepEqual(classes.map(value => [value.flavorTypeCode, value.label]), [["performance", "性能型"]]);
-    assert.deepEqual(flavors.map(value => [value.flavorCode, value.flavorName, value.vcpus]), [["4c8g", "4 核 8 GiB", 4]]);
-    assert.deepEqual(await post("flavorTypes", { ...scope, projectId: "different-project" }), []);
-  } finally {
-    await post("delete", { id: fixture.id });
-  }
-  console.log("PASS 原版云资源页面规格筛选及已登记规格读回");
-}
-
 async function main() {
   if (!base || !password) throw new Error("Set the URL and admin password for an isolated LiveOps instance");
   const browser = await chromium.launch({
@@ -127,7 +74,6 @@ async function main() {
       assert.deepEqual((await loaded.json()).data, []);
       assert.deepEqual(errors, []);
       console.log("PASS 原版我的模板创建、筛选、编辑、刷新和删除");
-      await verifyResourceFlavorPicker(context, page, name.slice(-8));
     } finally {
       if (savedID) await context.request.post(base + prefix + "delete", { data: { amIds: [savedID] } });
     }

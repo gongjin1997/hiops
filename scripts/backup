@@ -3,15 +3,17 @@ set -euo pipefail
 umask 077
 if [[ $# != 1 ]];then echo '用法：scripts/backup 输出目录' >&2;exit 2;fi
 root="$(cd "$(dirname "$0")/.." && pwd)"
-state="$(cd "${LIVEOPS_STATE_DIR:-$root/.local}" && pwd)"
+state="$(cd "${HIOPS_STATE_DIR:-${LIVEOPS_STATE_DIR:-$root/.local}}" && pwd)"
 dest="$(realpath -m "$1")"
 if [[ -e "$dest" || "$dest/" == "$state/"* ]];then echo "请指定实例状态目录外的新目录" >&2;exit 2;fi
 mkdir -p "$(dirname "$dest")"
 staging="$(mktemp -d "$(dirname "$dest")/.relay-backup.XXXXXX")"
 stamp="$(printf '%s' "$state" | sha256sum | cut -c1-12)";db="liveops-db-$stamp";api="liveops-web-$stamp";agent="liveops-node-$stamp"
 exec 9>"$state/control.lock";flock -w 120 9
-is_running(){ [[ "$(docker inspect --format '{{.State.Running}}' "$1")" == true ]]; }
-for name in "$db" "$api" "$agent";do [[ "$(docker inspect --format '{{index .Config.Labels "liveops.instance"}}' "$name")" == "$stamp" ]] || exit 1;done
+is_running(){ [[ "$(docker inspect --format '{{.State.Running}}' "$1" 2>/dev/null || :)" == true ]]; }
+check_owner(){ [[ "$(docker inspect --format '{{index .Config.Labels "liveops.instance"}}' "$1")" == "$stamp" ]] || exit 1; }
+for name in "$db" "$api";do check_owner "$name";done
+if docker inspect "$agent" >/dev/null 2>&1;then check_owner "$agent";fi
 is_running "$db" || { echo '数据库需要先启动' >&2;exit 1; }
 was_api=0;was_node=0;if is_running "$api";then was_api=1;fi;if is_running "$agent";then was_node=1;fi
 resume(){ if [[ "$was_api" == 1 ]];then docker start "$api" >/dev/null || return 1;fi;if [[ "$was_node" == 1 ]];then docker start "$agent" >/dev/null || return 1;fi; }
