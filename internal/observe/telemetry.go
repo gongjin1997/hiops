@@ -34,11 +34,12 @@ CREATE TABLE IF NOT EXISTS incident_history(
  reason text NOT NULL,at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(incident,revision));
 `
 
-// Service owns telemetry, incident tracking, and environment overview handlers.
+// Service owns telemetry, incident tracking, service checks, and environment overview handlers.
 type Service struct {
 	DB                *sql.DB
 	LegacyAPIV1Prefix string
 	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	CheckRunner       *PlatformRunner
 }
 
 type observedWriter struct {
@@ -100,6 +101,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p+"/incidents", s.readIncidents)
 	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p+"/incidents/{incident}", s.incidentDetail)
 	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", p+"/incidents/{incident}/actions", s.handleIncident)
+	s.registerCheckRoutes(m)
 }
 
 func (s *Service) readTelemetry(w http.ResponseWriter, r *http.Request) {

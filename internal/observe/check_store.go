@@ -1,0 +1,488 @@
+package observe
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"hiops/internal/audit"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
+)
+
+func (s *Service) runner() *PlatformRunner {
+	if s.CheckRunner != nil {
+		return s.CheckRunner
+	}
+	return DefaultPlatformRunner()
+}
+
+// CreateCheck validates and persists a new service check definition.
+func (s *Service) CreateCheck(ctx context.Context, project, actor string, def CheckDefinition, allowPending bool) (CheckDefinition, error) {
+	def.ProjectID = project
+	if err := NormalizeAndValidateCheck(&def, allowPending); err != nil {
+		return CheckDefinition{}, err
+	}
+	if def.ID == "" {
+		def.ID = "chk_" + store.UID()[:16]
+	}
+	cfgRaw, err := marshalCheckConfig(def.Config)
+	if err != nil {
+		return CheckDefinition{}, err
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return CheckDefinition{}, err
+	}
+	defer tx.Rollback()
+	err = tx.QueryRowContext(ctx, `INSERT INTO observe_checks(
+ id,project_id,scope_type,scope_id,stage,name,check_type,executor,status,config,
+ startup_delay_seconds,attempts,interval_seconds,timeout_seconds,pass_threshold_percent,
+ period_seconds,alert_after_failures,created_by,updated_by)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$18)
+ RETURNING created_at,updated_at`,
+		def.ID, project, def.ScopeType, def.ScopeID, def.Stage, def.Name, def.CheckType, def.Executor, def.Status, cfgRaw,
+		def.StartupDelaySeconds, def.Attempts, def.IntervalSeconds, def.TimeoutSeconds, def.PassThresholdPercent,
+		def.PeriodSeconds, def.AlertAfterFailures, actor).Scan(&def.CreatedAt, &def.UpdatedAt)
+	if err != nil {
+		return CheckDefinition{}, err
+	}
+	def.CreatedBy = actor
+	def.UpdatedBy = actor
+	if actor != "" {
+		if err = audit.Record(ctx, tx, project, actor, "observe.check.create", def.ID); err != nil {
+			return CheckDefinition{}, err
+		}
+	}
+	return def, tx.Commit()
+}
+
+// UpdateCheck validates and updates an existing service check definition.
+func (s *Service) UpdateCheck(ctx context.Context, project, actor, id string, def CheckDefinition, allowPending bool) (CheckDefinition, error) {
+	def.ID = id
+	def.ProjectID = project
+	if err := NormalizeAndValidateCheck(&def, allowPending); err != nil {
+		return CheckDefinition{}, err
+	}
+	cfgRaw, err := marshalCheckConfig(def.Config)
+	if err != nil {
+		return CheckDefinition{}, err
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return CheckDefinition{}, err
+	}
+	defer tx.Rollback()
+	err = tx.QueryRowContext(ctx, `UPDATE observe_checks SET
+ scope_type=$3,scope_id=$4,stage=$5,name=$6,check_type=$7,executor=$8,status=$9,config=$10,
+ startup_delay_seconds=$11,attempts=$12,interval_seconds=$13,timeout_seconds=$14,pass_threshold_percent=$15,
+ period_seconds=$16,alert_after_failures=$17,updated_by=$18,updated_at=now()
+ WHERE project_id=$1 AND id=$2
+ RETURNING consecutive_failures,last_verdict,last_run_at,created_by,created_at,updated_at`,
+		project, id, def.ScopeType, def.ScopeID, def.Stage, def.Name, def.CheckType, def.Executor, def.Status, cfgRaw,
+		def.StartupDelaySeconds, def.Attempts, def.IntervalSeconds, def.TimeoutSeconds, def.PassThresholdPercent,
+		def.PeriodSeconds, def.AlertAfterFailures, actor).Scan(
+		&def.ConsecutiveFailures, &def.LastVerdict, &def.LastRunAt, &def.CreatedBy, &def.CreatedAt, &def.UpdatedAt)
+	if err != nil {
+		return CheckDefinition{}, err
+	}
+	def.UpdatedBy = actor
+	if actor != "" {
+		if err = audit.Record(ctx, tx, project, actor, "observe.check.update", def.ID); err != nil {
+			return CheckDefinition{}, err
+		}
+	}
+	return def, tx.Commit()
+}
+
+// DeleteCheck removes a check definition by ID within project.
+func (s *Service) DeleteCheck(ctx context.Context, project, actor, id string) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `DELETE FROM observe_checks WHERE project_id=$1 AND id=$2`, project, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return sql.ErrNoRows
+	}
+	if actor != "" {
+		if err = audit.Record(ctx, tx, project, actor, "observe.check.delete", id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// GetCheck loads one check definition within project.
+func (s *Service) GetCheck(ctx context.Context, project, id string) (CheckDefinition, error) {
+	row := s.DB.QueryRowContext(ctx, `SELECT id,project_id,scope_type,scope_id,stage,name,check_type,executor,status,config,
+ startup_delay_seconds,attempts,interval_seconds,timeout_seconds,pass_threshold_percent,period_seconds,
+ alert_after_failures,consecutive_failures,last_verdict,last_run_at,created_by,created_at,updated_by,updated_at
+ FROM observe_checks WHERE project_id=$1 AND id=$2`, project, id)
+	return scanCheckDefinition(row)
+}
+
+// ListChecks returns service check definitions filtered by optional scopeType, scopeID, and stage.
+func (s *Service) ListChecks(ctx context.Context, project, scopeType, scopeID, stage string) ([]CheckDefinition, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,project_id,scope_type,scope_id,stage,name,check_type,executor,status,config,
+ startup_delay_seconds,attempts,interval_seconds,timeout_seconds,pass_threshold_percent,period_seconds,
+ alert_after_failures,consecutive_failures,last_verdict,last_run_at,created_by,created_at,updated_by,updated_at
+ FROM observe_checks
+ WHERE project_id=$1 AND ($2='' OR scope_type=$2) AND ($3='' OR scope_id=$3) AND ($4='' OR stage=$4)
+ ORDER BY created_at ASC, id ASC`, project, scopeType, scopeID, stage)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []CheckDefinition{}
+	for rows.Next() {
+		def, err := scanCheckDefinition(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, def)
+	}
+	return out, rows.Err()
+}
+
+func scanCheckDefinition(scanner interface{ Scan(...any) error }) (CheckDefinition, error) {
+	var def CheckDefinition
+	var cfgRaw []byte
+	var lastRun sql.NullTime
+	err := scanner.Scan(
+		&def.ID, &def.ProjectID, &def.ScopeType, &def.ScopeID, &def.Stage, &def.Name, &def.CheckType, &def.Executor, &def.Status, &cfgRaw,
+		&def.StartupDelaySeconds, &def.Attempts, &def.IntervalSeconds, &def.TimeoutSeconds, &def.PassThresholdPercent, &def.PeriodSeconds,
+		&def.AlertAfterFailures, &def.ConsecutiveFailures, &def.LastVerdict, &lastRun, &def.CreatedBy, &def.CreatedAt, &def.UpdatedBy, &def.UpdatedAt,
+	)
+	if err != nil {
+		return CheckDefinition{}, err
+	}
+	if lastRun.Valid {
+		t := lastRun.Time
+		def.LastRunAt = &t
+	}
+	def.Config, err = unmarshalCheckConfig(cfgRaw)
+	return def, err
+}
+
+// RunPlatformCheck executes one stored platform-side check definition, persists the run and
+// per-attempt results, updates consecutive failure count, and opens/resolves ops_incidents.
+func (s *Service) RunPlatformCheck(ctx context.Context, project, checkID, triggerType, triggerRef, actor string) (CheckRun, error) {
+	def, err := s.GetCheck(ctx, project, checkID)
+	if err != nil {
+		return CheckRun{}, err
+	}
+	if triggerType == "" {
+		triggerType = TriggerManual
+	}
+	started := s.runner().now()
+	eval, results := s.runner().Execute(ctx, def)
+	finished := s.runner().now()
+	return s.RecordCheckRun(ctx, CheckRun{
+		ProjectID:   project,
+		CheckID:     def.ID,
+		TriggerType: triggerType,
+		TriggerRef:  triggerRef,
+		Status:      eval.Verdict,
+		TotalItems:  eval.TotalItems,
+		PassedItems: eval.PassedItems,
+		PassRate:    eval.PassRate,
+		Summary:     eval.Summary,
+		StartedBy:   actor,
+		StartedAt:   started,
+		FinishedAt:  &finished,
+		Results:     results,
+	}, &def)
+}
+
+// RecordCheckRun persists a completed check run and its item results, optionally updating
+// the parent check's consecutive failure counter and incident state.
+func (s *Service) RecordCheckRun(ctx context.Context, run CheckRun, checkDef *CheckDefinition) (CheckRun, error) {
+	if run.ID == "" {
+		run.ID = "run_" + store.UID()[:16]
+	}
+	if run.StartedAt.IsZero() {
+		run.StartedAt = time.Now()
+	}
+	if run.FinishedAt == nil {
+		now := time.Now()
+		run.FinishedAt = &now
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return CheckRun{}, err
+	}
+	defer tx.Rollback()
+
+	var checkIDArg any
+	if run.CheckID != "" {
+		checkIDArg = run.CheckID
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO observe_check_runs(
+ id,project_id,check_id,trigger_type,trigger_ref,status,total_items,passed_items,pass_rate,summary,started_by,started_at,finished_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+		run.ID, run.ProjectID, checkIDArg, run.TriggerType, run.TriggerRef, run.Status,
+		run.TotalItems, run.PassedItems, run.PassRate, run.Summary, run.StartedBy, run.StartedAt, run.FinishedAt); err != nil {
+		return CheckRun{}, err
+	}
+
+	for i := range run.Results {
+		res := &run.Results[i]
+		res.RunID = run.ID
+		if res.CheckedAt.IsZero() {
+			res.CheckedAt = *run.FinishedAt
+		}
+		detailRaw, err := json.Marshal(res.Detail)
+		if err != nil || len(res.Detail) == 0 {
+			detailRaw = []byte("{}")
+		}
+		if err = tx.QueryRowContext(ctx, `INSERT INTO observe_check_results(
+ run_id,check_id,check_name,check_type,executor,target_host,attempt,verdict,duration_ms,status_code,message,detail,checked_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+			run.ID, res.CheckID, res.CheckName, res.CheckType, res.Executor, res.TargetHost, res.Attempt,
+			res.Verdict, res.DurationMS, res.StatusCode, res.Message, detailRaw, res.CheckedAt).Scan(&res.ID); err != nil {
+			return CheckRun{}, err
+		}
+	}
+
+	if checkDef != nil && checkDef.ID != "" {
+		var failures int
+		if run.Status == VerdictPassed {
+			failures = 0
+		} else if run.Status == VerdictFailed || run.Status == VerdictTimeout {
+			failures = checkDef.ConsecutiveFailures + 1
+		} else {
+			failures = checkDef.ConsecutiveFailures
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE observe_checks SET consecutive_failures=$3,last_verdict=$4,last_run_at=$5,updated_at=now() WHERE project_id=$1 AND id=$2`,
+			run.ProjectID, checkDef.ID, failures, run.Status, *run.FinishedAt); err != nil {
+			return CheckRun{}, err
+		}
+		if err = syncCheckIncident(ctx, tx, *checkDef, run.Status, failures); err != nil {
+			return CheckRun{}, err
+		}
+	}
+	return run, tx.Commit()
+}
+
+func syncCheckIncident(ctx context.Context, tx *sql.Tx, def CheckDefinition, verdict string, consecutiveFailures int) error {
+	const kind = "service_check"
+	if verdict == VerdictPassed {
+		_, err := tx.ExecContext(ctx, `UPDATE ops_incidents SET state='resolved',source_resolved_at=now(),last_seen=now(),revision=revision+1
+ WHERE project_id=$1 AND kind=$2 AND source_id=$3 AND source_resolved_at IS NULL`, def.ProjectID, kind, def.ID)
+		return err
+	}
+	if (verdict == VerdictFailed || verdict == VerdictTimeout) && consecutiveFailures >= def.AlertAfterFailures {
+		_, err := tx.ExecContext(ctx, `INSERT INTO ops_incidents(project_id,kind,source_id,name,state)
+ VALUES($1,$2,$3,$4,'open')
+ ON CONFLICT (project_id,kind,source_id) WHERE source_resolved_at IS NULL
+ DO UPDATE SET last_seen=now(),name=EXCLUDED.name`, def.ProjectID, kind, def.ID, "服务检查连续失败："+def.Name)
+		return err
+	}
+	return nil
+}
+
+// ListCheckRuns returns recent check runs within project filtered by optional checkID or triggerRef.
+func (s *Service) ListCheckRuns(ctx context.Context, project, checkID, triggerType, triggerRef string, limit int) ([]CheckRun, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,project_id,coalesce(check_id,''),trigger_type,trigger_ref,status,
+ total_items,passed_items,pass_rate,summary,started_by,started_at,finished_at
+ FROM observe_check_runs
+ WHERE project_id=$1 AND ($2='' OR check_id=$2) AND ($3='' OR trigger_type=$3) AND ($4='' OR trigger_ref=$4)
+ ORDER BY started_at DESC, id DESC LIMIT $5`, project, checkID, triggerType, triggerRef, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []CheckRun{}
+	for rows.Next() {
+		var run CheckRun
+		var finished sql.NullTime
+		if err = rows.Scan(&run.ID, &run.ProjectID, &run.CheckID, &run.TriggerType, &run.TriggerRef, &run.Status,
+			&run.TotalItems, &run.PassedItems, &run.PassRate, &run.Summary, &run.StartedBy, &run.StartedAt, &finished); err != nil {
+			return nil, err
+		}
+		if finished.Valid {
+			t := finished.Time
+			run.FinishedAt = &t
+		}
+		out = append(out, run)
+	}
+	return out, rows.Err()
+}
+
+// GetCheckRun returns one check run along with all its per-item results.
+func (s *Service) GetCheckRun(ctx context.Context, project, runID string) (CheckRun, error) {
+	var run CheckRun
+	var finished sql.NullTime
+	err := s.DB.QueryRowContext(ctx, `SELECT id,project_id,coalesce(check_id,''),trigger_type,trigger_ref,status,
+ total_items,passed_items,pass_rate,summary,started_by,started_at,finished_at
+ FROM observe_check_runs WHERE project_id=$1 AND id=$2`, project, runID).Scan(
+		&run.ID, &run.ProjectID, &run.CheckID, &run.TriggerType, &run.TriggerRef, &run.Status,
+		&run.TotalItems, &run.PassedItems, &run.PassRate, &run.Summary, &run.StartedBy, &run.StartedAt, &finished)
+	if err != nil {
+		return CheckRun{}, err
+	}
+	if finished.Valid {
+		t := finished.Time
+		run.FinishedAt = &t
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,run_id,check_id,check_name,check_type,executor,target_host,attempt,verdict,duration_ms,status_code,message,detail,checked_at
+ FROM observe_check_results WHERE run_id=$1 ORDER BY id ASC`, run.ID)
+	if err != nil {
+		return CheckRun{}, err
+	}
+	defer rows.Close()
+	run.Results = []CheckResult{}
+	for rows.Next() {
+		var res CheckResult
+		var detailRaw []byte
+		if err = rows.Scan(&res.ID, &res.RunID, &res.CheckID, &res.CheckName, &res.CheckType, &res.Executor, &res.TargetHost,
+			&res.Attempt, &res.Verdict, &res.DurationMS, &res.StatusCode, &res.Message, &detailRaw, &res.CheckedAt); err != nil {
+			return CheckRun{}, err
+		}
+		if len(detailRaw) > 0 {
+			_ = json.Unmarshal(detailRaw, &res.Detail)
+		}
+		run.Results = append(run.Results, res)
+	}
+	return run, rows.Err()
+}
+
+func (s *Service) registerCheckRoutes(m *http.ServeMux) {
+	p := "/environments/{project}"
+	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p+"/checks", s.handleListChecks)
+	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", p+"/checks", s.handleCreateCheck)
+	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "PUT", p+"/checks/{checkId}", s.handleUpdateCheck)
+	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "DELETE", p+"/checks/{checkId}", s.handleDeleteCheck)
+	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", p+"/checks/{checkId}/run", s.handleRunCheck)
+	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p+"/check-runs", s.handleListCheckRuns)
+	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p+"/check-runs/{runId}", s.handleGetCheckRun)
+}
+
+func (s *Service) handleListChecks(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	q := r.URL.Query()
+	items, err := s.ListChecks(r.Context(), r.PathValue("project"), q.Get("scopeType"), q.Get("scopeId"), q.Get("stage"))
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, map[string]any{"items": items})
+}
+
+func (s *Service) handleCreateCheck(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var def CheckDefinition
+	if !httpx.Decode(w, r, &def) {
+		return
+	}
+	created, err := s.CreateCheck(r.Context(), r.PathValue("project"), actor.ID, def, def.Status == CheckStatusPendingConfig)
+	if err != nil {
+		writeCheckErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, 201, created)
+}
+
+func (s *Service) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var def CheckDefinition
+	if !httpx.Decode(w, r, &def) {
+		return
+	}
+	updated, err := s.UpdateCheck(r.Context(), r.PathValue("project"), actor.ID, r.PathValue("checkId"), def, def.Status == CheckStatusPendingConfig)
+	if err != nil {
+		writeCheckErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, updated)
+}
+
+func (s *Service) handleDeleteCheck(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	err := s.DeleteCheck(r.Context(), r.PathValue("project"), actor.ID, r.PathValue("checkId"))
+	if err != nil {
+		writeCheckErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, map[string]any{"deleted": r.PathValue("checkId")})
+}
+
+func (s *Service) handleRunCheck(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	run, err := s.RunPlatformCheck(r.Context(), r.PathValue("project"), r.PathValue("checkId"), TriggerManual, "", actor.ID)
+	if err != nil {
+		writeCheckErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, run)
+}
+
+func (s *Service) handleListCheckRuns(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(strings.TrimSpace(q.Get("limit")))
+	runs, err := s.ListCheckRuns(r.Context(), r.PathValue("project"), q.Get("checkId"), q.Get("triggerType"), q.Get("triggerRef"), limit)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, map[string]any{"items": runs})
+}
+
+func (s *Service) handleGetCheckRun(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	run, err := s.GetCheckRun(r.Context(), r.PathValue("project"), r.PathValue("runId"))
+	if err != nil {
+		writeCheckErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, run)
+}
+
+func writeCheckErr(w http.ResponseWriter, err error) {
+	var bad *CheckValidationError
+	if errors.As(err, &bad) {
+		httpx.Fail(w, 422, bad.Message)
+		return
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, 404, "服务检查记录不存在")
+		return
+	}
+	httpx.InternalError(w, err)
+}
