@@ -1,0 +1,333 @@
+package iam
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"hiops/internal/httpx"
+)
+
+const sessionCookieName = "liveops_session"
+
+const activeLocalAccount = `u.account_status='active' AND u.id<>'demo-user'
+AND u.password_hash NOT IN ('external-only','pending-activation','pending-reset','disabled')`
+
+type loginAttempt struct {
+	N    int
+	From time.Time
+}
+
+var usernamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,47}$`)
+var ranks = map[string]int{"viewer": 1, "operator": 2, "admin": 3}
+
+func validPassword(v string) bool { return len(v) >= 12 && len(v) <= 72 }
+func validLabel(v string) bool    { return strings.TrimSpace(v) != "" && len(v) <= 150 }
+
+func (s *Service) registerIdentity(m *http.ServeMux) {
+	s.handleAPI(m, "GET", "/bootstrap", func(w http.ResponseWriter, r *http.Request) {
+		var current *Actor
+		a, err := s.sessionActor(r)
+		if err == nil {
+			current = &a
+		} else if !errors.Is(err, http.ErrNoCookie) && !errors.Is(err, sql.ErrNoRows) {
+			internalError(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"user": current})
+	})
+	s.handleAPI(m, "POST", "/login", s.login)
+	s.handleAPI(m, "POST", "/logout", s.logout)
+	s.handleAPI(m, "POST", "/account/password", s.changePassword)
+	s.handleAPI(m, "POST", "/account/revoke", s.revokeSessions)
+	s.handleAPI(m, "GET", "/session", func(w http.ResponseWriter, r *http.Request) {
+		a, ok := s.actor(w, r)
+		if ok {
+			writeJSON(w, 200, a)
+		}
+	})
+	s.handleAPI(m, "GET", "/environments/{project}/audit", s.listAudit)
+	s.handleAPI(m, "GET", "/environments/{project}/members", s.listMembers)
+}
+
+func (s *Service) sessionActor(r *http.Request) (Actor, error) {
+	c, err := r.Cookie(sessionCookieName)
+	if err != nil {
+		return Actor{}, err
+	}
+	var a Actor
+	err = s.DB.QueryRowContext(r.Context(), `SELECT u.id,u.name,u.username,u.is_admin FROM sessions s JOIN users u ON u.id=s.user_id
+		WHERE s.token_hash=$1 AND s.expires_at>now() AND `+activeLocalAccount, tokenDigest(c.Value)).Scan(&a.ID, &a.Name, &a.Username, &a.IsAdmin)
+	return a, err
+}
+
+func (s *Service) actor(w http.ResponseWriter, r *http.Request) (Actor, bool) {
+	a, err := s.sessionActor(r)
+	if errors.Is(err, http.ErrNoCookie) {
+		fail(w, 401, "请先登录")
+		return Actor{}, false
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 401, "会话已结束，请重新登录")
+		return Actor{}, false
+	}
+	if err != nil {
+		internalError(w, err)
+		return Actor{}, false
+	}
+	return a, true
+}
+
+// Read the session after taking the account lock so a waiter observes a
+// concurrent credential or session revocation before making its change.
+func lockLocalSession(r *http.Request, tx *sql.Tx, actorID string, write bool) (string, bool, error) {
+	cookie, err := r.Cookie(sessionCookieName)
+	if err != nil {
+		return "", false, &releaseError{Status: 401, Message: "请先登录"}
+	}
+	lock := " FOR SHARE"
+	if write {
+		lock = " FOR NO KEY UPDATE"
+	}
+	ctx := r.Context()
+	var hash string
+	var admin bool
+	err = tx.QueryRowContext(ctx, "SELECT u.password_hash,u.is_admin FROM users u WHERE u.id=$1 AND "+activeLocalAccount+lock, actorID).
+		Scan(&hash, &admin)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, &releaseError{Status: 401, Message: "会话已结束，请重新登录"}
+	}
+	if err != nil {
+		return "", false, err
+	}
+	var valid bool
+	err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sessions WHERE token_hash=$1 AND user_id=$2 AND expires_at>clock_timestamp())",
+		tokenDigest(cookie.Value), actorID).Scan(&valid)
+	if err != nil {
+		return "", false, err
+	}
+	if !valid {
+		return "", false, &releaseError{Status: 401, Message: "会话已结束，请重新登录"}
+	}
+	return hash, admin, nil
+}
+
+func (s *Service) project(w http.ResponseWriter, r *http.Request, minRole string) (Actor, bool) {
+	a, ok := s.actor(w, r)
+	if !ok {
+		return a, false
+	}
+	err := s.DB.QueryRowContext(r.Context(), "SELECT role FROM memberships WHERE project_id=$1 AND user_id=$2", r.PathValue("project"), a.ID).Scan(&a.Role)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 404, "环境不存在")
+		return a, false
+	}
+	if err != nil {
+		internalError(w, err)
+		return a, false
+	}
+	httpx.ObserveProject(r, r.PathValue("project"))
+	if ranks[a.Role] < ranks[minRole] {
+		fail(w, 403, "当前角色无此操作权限")
+		return a, false
+	}
+	return a, true
+}
+func (s *Service) cookie(w http.ResponseWriter, value string, age int) {
+	http.SetCookie(w, &http.Cookie{Name: sessionCookieName, Value: value, Path: "/", HttpOnly: true, Secure: s.SecureCookie, SameSite: http.SameSiteStrictMode, MaxAge: age})
+}
+func (s *Service) issueSession(w http.ResponseWriter, r *http.Request, actorID, verifiedHash string) (Actor, error) {
+	tok := uid() + uid()
+	ctx := r.Context()
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Actor{}, err
+	}
+	defer tx.Rollback()
+	var actor Actor
+	err = tx.QueryRowContext(ctx, `SELECT u.id,u.name,u.username,u.is_admin FROM users u WHERE u.id=$1
+		AND u.password_hash=$2 AND `+activeLocalAccount+` FOR SHARE`, actorID, verifiedHash).
+		Scan(&actor.ID, &actor.Name, &actor.Username, &actor.IsAdmin)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Actor{}, &releaseError{Status: 401, Message: "账号凭据已变更，请重新登录"}
+	}
+	if err != nil {
+		return Actor{}, err
+	}
+
+	if _, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE expires_at<=now()"); err != nil {
+		return Actor{}, err
+	}
+	if c, e := r.Cookie(sessionCookieName); e == nil {
+		if _, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE token_hash=$1", tokenDigest(c.Value)); err != nil {
+			return Actor{}, err
+		}
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO sessions(token_hash,user_id,expires_at) VALUES ($1,$2,clock_timestamp()+interval '12 hours')", tokenDigest(tok), actor.ID); err != nil {
+		return Actor{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return Actor{}, err
+	}
+	s.cookie(w, tok, 43200)
+	return actor, nil
+}
+func (s *Service) login(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Username, Password string }
+	if !decodeLimit(w, r, &in, 16<<10) {
+		return
+	}
+	if !s.allowPasswordAttempt(r) {
+		fail(w, http.StatusTooManyRequests, "登录次数过多，请稍后再试")
+		return
+	}
+	id, hash, err := s.verifyAccountPassword(r.Context(), in.Username, in.Password)
+	if err != nil {
+		changeHTTP(w, err)
+		return
+	}
+	actor, err := s.issueSession(w, r, id, hash)
+	if err != nil {
+		changeHTTP(w, err)
+		return
+	}
+	writeJSON(w, 200, actor)
+}
+
+func (s *Service) allowPasswordAttempt(r *http.Request) bool {
+	if s.limiter == nil {
+		return true
+	}
+	addr, _, _ := net.SplitHostPort(r.RemoteAddr)
+	now := time.Now()
+	s.limiter.mu.Lock()
+	defer s.limiter.mu.Unlock()
+	for k, a := range s.limiter.attempts {
+		if now.Sub(a.From) >= time.Minute {
+			delete(s.limiter.attempts, k)
+		}
+	}
+	a := s.limiter.attempts[addr]
+	if a.N >= 20 {
+		return false
+	}
+	if a.N == 0 {
+		a.From = now
+	}
+	a.N++
+	s.limiter.attempts[addr] = a
+	return true
+}
+
+func (s *Service) verifyAccountPassword(ctx context.Context, username, password string) (string, string, error) {
+	var id, hash string
+	username = strings.ToLower(strings.TrimSpace(username))
+	if usernamePattern.MatchString(username) {
+		err := s.DB.QueryRowContext(ctx, "SELECT u.id,u.password_hash FROM users u WHERE u.username=$1 AND "+activeLocalAccount, username).Scan(&id, &hash)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", "", err
+		}
+	}
+	usable := id != ""
+	if !usable && s.limiter != nil {
+		hash = s.limiter.dummyPassword
+	}
+	if !matchesAccountPassword(hash, password) || !usable {
+		return "", "", &releaseError{Status: http.StatusUnauthorized, Message: "账号或密码有误"}
+	}
+	return id, hash, nil
+}
+func (s *Service) logout(w http.ResponseWriter, r *http.Request) {
+	if err := s.endSession(w, r); err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Service) endSession(w http.ResponseWriter, r *http.Request) error {
+	if c, err := r.Cookie(sessionCookieName); err == nil {
+		if _, err = s.DB.ExecContext(r.Context(), "DELETE FROM sessions WHERE token_hash=$1", tokenDigest(c.Value)); err != nil {
+			return err
+		}
+	}
+	s.cookie(w, "", -1)
+	return nil
+}
+
+func (s *Service) listMembers(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.project(w, r, "viewer"); !ok {
+		return
+	}
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,m.role FROM memberships m JOIN users u ON m.user_id=u.id WHERE m.project_id=$1 ORDER BY u.name`, r.PathValue("project"))
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	defer rows.Close()
+	out := []Actor{}
+	for rows.Next() {
+		var a Actor
+		if err := rows.Scan(&a.ID, &a.Username, &a.Name, &a.Role); err != nil {
+			internalError(w, err)
+			return
+		}
+		out = append(out, a)
+	}
+	if err = rows.Err(); err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+func lockMembershipAdmin(r *http.Request, tx *sql.Tx, p, actorID string) (bool, error) {
+	ctx := r.Context()
+	if err := lockReleaseProject(ctx, tx, p); err != nil {
+		return false, err
+	}
+	var id, role string
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM projects WHERE id=$1 FOR UPDATE", p).Scan(&id); err != nil {
+		return false, err
+	}
+	_, admin, err := lockLocalSession(r, tx, actorID, false)
+	if err != nil {
+		return false, err
+	}
+	err = tx.QueryRowContext(ctx, "SELECT role FROM memberships WHERE project_id=$1 AND user_id=$2", p, actorID).Scan(&role)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && role != "admin") {
+		return false, &releaseError{Status: 403, Message: "需要环境管理员权限"}
+	}
+	return admin, err
+}
+func (s *Service) listAudit(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.project(w, r, "viewer"); !ok {
+		return
+	}
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT e.id,COALESCE(u.name,e.actor),e.action,e.target,e.created_at FROM audit_events e LEFT JOIN users u ON u.id=e.actor WHERE e.project_id=$1 ORDER BY e.id DESC LIMIT 300`, r.PathValue("project"))
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	defer rows.Close()
+	out := []map[string]any{}
+	for rows.Next() {
+		var id int64
+		var actor, action, target string
+		var at time.Time
+		if err := rows.Scan(&id, &actor, &action, &target, &at); err != nil {
+			internalError(w, err)
+			return
+		}
+		out = append(out, map[string]any{"id": id, "actor": actor, "action": action, "target": target, "createdAt": at})
+	}
+	if err = rows.Err(); err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}

@@ -1,0 +1,363 @@
+package app
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+
+	"github.com/lib/pq"
+	"hiops/internal/gaiaprovider"
+	"hiops/internal/cmdb"
+	"hiops/internal/configcenter"
+	"hiops/internal/delivery"
+	"hiops/internal/software"
+	auditpkg "hiops/internal/audit"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
+	"hiops/internal/iam"
+	"hiops/internal/upgrade"
+)
+
+const environmentStorageSchema = `CREATE TABLE liveops_environment_storage (
+ environment_id text PRIMARY KEY REFERENCES projects(id), namespace text NOT NULL UNIQUE, schema_version integer NOT NULL);`
+
+type legacyEnvironment struct {
+	db         *sql.DB
+	server     *Server
+	routesOnce sync.Once
+	mux        *http.ServeMux
+}
+
+func (e *legacyEnvironment) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	e.routesOnce.Do(func() { e.mux = e.server.newLegacyRoutes() })
+	e.mux.ServeHTTP(w, r)
+}
+
+// The platform owns identities, node receipts and installation-wide settings.
+// Business documents are read from the current server's environment database.
+func (s *Server) platformServer() *Server {
+	if s.legacyRoot != nil {
+		return s.legacyRoot
+	}
+	return s
+}
+
+type environmentOpen struct {
+	done  chan struct{}
+	scope *legacyEnvironment
+	err   error
+}
+
+// The installed data stays in its original schema. Each additional environment
+// has its own business tables, including tables in the release without an owner column.
+func (s *Server) serveLegacyEnvironment(w http.ResponseWriter, r *http.Request, installed *http.ServeMux) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if r.URL.Path == "/healthy" {
+		installed.ServeHTTP(w, r)
+		return
+	}
+	a, ok := s.actor(w, r)
+	if !ok {
+		return
+	}
+	if a.IsAdmin && (r.URL.Path == auditpkg.OperationLogPath || r.URL.Path == accountDirectoryPath || strings.HasPrefix(r.URL.Path, upgrade.InstallationAPI+"/")) {
+		removePageSelector(r)
+		installed.ServeHTTP(w, r)
+		return
+	}
+	env, err := s.businessEnvironment(r, a.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		if _, explicit := requestedBusinessEnvironment(r); explicit {
+			fail(w, 403, "此页面的环境已不可访问，请重新选择环境")
+			return
+		}
+		if a.IsAdmin && strings.HasPrefix(r.URL.Path, iam.MenuPrefix) {
+			installed.ServeHTTP(w, r)
+			return
+		}
+		if a.IsAdmin && r.URL.Path == originalSystem+"/login" {
+			// The global column editor reads a session profile before opening the menu.
+			s.writePortalLogin(w, r, httpx.PortalViewer{ID: a.ID, Username: a.Username, Name: a.Name, Role: "admin"})
+			return
+		}
+		fail(w, 403, "账号尚未获得环境授权")
+		return
+	}
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	if !s.enforceBusinessPolicy(w, r, env, a.ID) {
+		return
+	}
+	removePageSelector(r)
+	// Administrative routes still re-check the member's current rights in their handler.
+	if env.ID == s.legacyProject() {
+		installed.ServeHTTP(w, r)
+		return
+	}
+	scope, err := s.legacyEnvironment(r.Context(), env.ID)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	scope.ServeHTTP(w, r)
+}
+
+func (s *Server) legacyEnvironment(ctx context.Context, id string) (*legacyEnvironment, error) {
+	for ctx.Err() == nil {
+		s.scopeMu.Lock()
+		if s.scopesClosed {
+			s.scopeMu.Unlock()
+			return nil, sql.ErrConnDone
+		}
+		if scope := s.scopes[id]; scope != nil {
+			s.scopeMu.Unlock()
+			return scope, nil
+		}
+		if opening := s.openingScopes[id]; opening != nil {
+			s.scopeMu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-opening.done:
+			}
+			// A different caller owned the initialization and may have left.
+			if errors.Is(opening.err, context.Canceled) || errors.Is(opening.err, context.DeadlineExceeded) {
+				continue
+			}
+			return opening.scope, opening.err
+		}
+		if s.openingScopes == nil {
+			s.openingScopes = make(map[string]*environmentOpen)
+		}
+		opening := &environmentOpen{done: make(chan struct{})}
+		s.openingScopes[id] = opening
+		s.scopeMu.Unlock()
+		opening.scope, opening.err = s.openLegacyEnvironment(ctx, id)
+		if opening.err != nil && ctx.Err() != nil {
+			opening.err = ctx.Err()
+		}
+		s.scopeMu.Lock()
+		if s.scopesClosed && opening.err == nil {
+			rejected := opening.scope
+			s.scopeMu.Unlock()
+			_ = rejected.db.Close()
+			s.scopeMu.Lock()
+			opening.scope, opening.err = nil, sql.ErrConnDone
+		}
+		if opening.err == nil {
+			if s.scopes == nil {
+				s.scopes = make(map[string]*legacyEnvironment)
+			}
+			s.scopes[id] = opening.scope
+		}
+		delete(s.openingScopes, id)
+		close(opening.done)
+		s.scopeMu.Unlock()
+		return opening.scope, opening.err
+	}
+	return nil, ctx.Err()
+}
+
+// Close releases the environment pools opened by this server. The caller
+// retains ownership of the database supplied to New.
+func (s *Server) Close() error {
+	s.scopeMu.Lock()
+	s.scopesClosed = true
+	scopes := s.scopes
+	s.scopes = nil
+	pending := make([]*environmentOpen, 0, len(s.openingScopes))
+	for _, open := range s.openingScopes {
+		pending = append(pending, open)
+	}
+	s.scopeMu.Unlock()
+	err := s.environmentConnections.Close()
+	for _, scope := range scopes {
+		err = errors.Join(err, scope.db.Close())
+	}
+	for _, open := range pending {
+		<-open.done
+	}
+	return err
+}
+
+// PostgreSQL still serializes schema creation by namespace between processes.
+// In this process only the opener uses a database connection or builds handlers.
+func (s *Server) openLegacyEnvironment(ctx context.Context, id string) (*legacyEnvironment, error) {
+	if s.options.EnvironmentDSN == "" {
+		return nil, errors.New("环境数据连接未设置")
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	base, namespace, err := prepareEnvironmentStorage(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	path := pq.QuoteIdentifier(namespace) + "," + pq.QuoteIdentifier(base)
+	db, err := s.environmentConnections.Open(s.options.EnvironmentDSN, path)
+	if err != nil {
+		return nil, err
+	}
+	child := &Server{DB: db, options: s.environmentOptions(id), upstreams: s.upstreams, legacyRoot: s}
+	child.bindDeliveryLibrary()
+	return &legacyEnvironment{db: db, server: child}, nil
+}
+
+// Bind external capabilities only to the additional environment that owns them.
+func (s *Server) environmentOptions(id string) Options {
+	opts := s.options
+	opts.LegacyProject = id
+	opts.LegacyAppID = id
+	opts.IaCProvider = opts.IaCProviders[id]
+	opts.IaCProviders = nil
+	opts.Dialing = gaiaprovider.Reports{}
+	// Inherit policy, then bind external readers using the exact environment ID.
+	opts.CMDB = cmdb.Options{DisableInstancePermissions: s.options.CMDB.DisableInstancePermissions}
+	if provider := opts.CMDBGaiaProviders[id]; provider.Available() {
+		opts.CMDB.HostIntelligence = provider.Lookup
+	}
+	opts.CMDBGaiaProviders = nil
+	// Environment-local queue and app identity. Cross-environment integration credentials
+	// must be configured explicitly before they are used in another environment.
+	opts.ConfigCenter = configcenter.Options{DefaultAppID: id, WorkKey: s.environmentConfigWorkKey(id)}
+	opts.ConfigEnvironmentWorkKeys = nil
+	opts.Delivery = delivery.Options{CredentialKey: s.options.Delivery.CredentialKey}
+	opts.Software = software.Options{}
+	opts.AppDeploy = nil
+	return opts
+}
+
+func prepareEnvironmentStorage(ctx context.Context, tx *sql.Tx, id string) (string, string, error) {
+	var base string
+	if err := tx.QueryRowContext(ctx, "SELECT current_schema()").Scan(&base); err != nil {
+		return "", "", err
+	}
+	namespace := environmentNamespace(base, id)
+	return base, namespace, ensureEnvironmentStorageTx(ctx, tx, id, namespace)
+}
+
+func environmentNamespace(base, id string) string {
+	return "liveops_env_" + tokenDigest(base + "\x00" + id)[:32]
+}
+
+func environmentStorageVersion(ctx context.Context, tx *sql.Tx, id, namespace string) (int, error) {
+	var prior int
+	var registered string
+	err := tx.QueryRowContext(ctx, "SELECT namespace,schema_version FROM liveops_environment_storage WHERE environment_id=$1", id).
+		Scan(&registered, &prior)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err == nil && registered != namespace {
+		return 0, errors.New("环境数据命名空间与登记记录不符")
+	}
+	return prior, err
+}
+
+func ensureEnvironmentStorageTx(ctx context.Context, tx *sql.Tx, id, namespace string) error {
+	migrations := schemaMigrations()
+	latest := migrations[len(migrations)-1].Version
+	prior, err := environmentStorageVersion(ctx, tx, id, namespace)
+	if err != nil || prior == latest {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "liveops:env-storage:"+namespace); err != nil {
+		return err
+	}
+	prior, err = environmentStorageVersion(ctx, tx, id, namespace)
+	if err != nil || prior == latest {
+		return err
+	}
+	if prior > latest {
+		return errors.New("环境数据版本高于当前服务支持版本")
+	}
+	schema := pq.QuoteIdentifier(namespace)
+	// Register in the central schema before changing the transaction search path.
+	_, err = tx.ExecContext(ctx, `INSERT INTO liveops_environment_storage(environment_id,namespace,schema_version) VALUES($1,$2,$3)
+	 ON CONFLICT(environment_id) DO UPDATE SET schema_version=EXCLUDED.schema_version`, id, namespace, latest)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS "+schema); err != nil {
+		return err
+	}
+	return withEnvironmentTables(ctx, tx, namespace, func() error {
+		for _, m := range migrations {
+			if m.Version <= prior || !m.PerEnvironment {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, m.DDL); err != nil {
+				return fmt.Errorf("环境业务存储迁移 %d: %w", m.Version, err)
+			}
+		}
+		return nil
+	})
+}
+
+// Restrict unqualified legacy SQL to the requested namespace during the write,
+// then restore the caller's path before it writes any more central tables.
+func withEnvironmentTables(ctx context.Context, tx *sql.Tx, namespace string, action func() error) error {
+	return store.WithEnvironmentTables(ctx, tx, namespace, action)
+}
+
+func (s *Server) roleEnvironmentSQL(ctx context.Context, tx *sql.Tx, project string, fn func() error) error {
+	root := s.platformServer()
+	if root.legacyProject() == project {
+		return fn()
+	}
+	var namespace string
+	if err := tx.QueryRowContext(ctx, "SELECT namespace FROM liveops_environment_storage WHERE environment_id=$1", project).Scan(&namespace); err != nil {
+		return err
+	}
+	return withEnvironmentTables(ctx, tx, namespace, fn)
+}
+
+func (s *Server) cmdbTransferTarget(ctx context.Context, r *http.Request, requested string, copyHosts func(*sql.Tx, string, string) error) error {
+	root := s.platformServer()
+	actor := r.Header.Get("userid")
+	if actor == "" {
+		return errors.New("当前账号无权转移主机")
+	}
+	environment, app := requested, requested
+	if requested == root.legacyProject() || requested == root.legacyAppID() {
+		environment, app = root.legacyProject(), root.legacyAppID()
+	}
+	// Require destination membership before opening or provisioning its data namespace.
+	var role string
+	if err := root.DB.QueryRowContext(ctx, `SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
+WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active'`, environment, actor).Scan(&role); err != nil || role != "admin" {
+		return errors.New("当前账号无权写入目标环境")
+	}
+	db := root.DB
+	if environment != root.legacyProject() {
+		scope, err := root.legacyEnvironment(ctx, environment)
+		if err != nil {
+			return err
+		}
+		db = scope.db
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := tx.QueryRowContext(ctx, `SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
+WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active' FOR SHARE OF m,u`, environment, actor).Scan(&role); err != nil || role != "admin" {
+		return errors.New("当前账号无权写入目标环境")
+	}
+	if err := copyHosts(tx, environment, app); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

@@ -4,29 +4,31 @@ import (
 	"strconv"
 	"strings"
 
+	"hiops/internal/app"
+	"hiops/internal/audit"
 	"hiops/internal/conf"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
 	"hiops/internal/deploy"
+	"hiops/internal/gateway"
 	"hiops/internal/node"
 	"hiops/internal/objectstore"
-	"hiops/internal/platform"
 	"hiops/internal/upgrade"
 )
 
-func configuredPlatform(cfg conf.Config, sec conf.Secrets) (platform.Options, error) {
+func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) {
 	if err := objectstore.ValidateCredentialKey(sec.CredentialKey); err != nil {
-		return platform.Options{}, err
+		return app.Options{}, err
 	}
 	sm4WorkKey, err := objectstore.ParseSM4WorkKey(sec.SM4WorkKey)
 	if err != nil {
-		return platform.Options{}, err
+		return app.Options{}, err
 	}
 	encryptAlg := strings.ToLower(strings.TrimSpace(cfg.Security.EncryptAlgorithm))
 	encryptUseSM4 := encryptAlg == "sm4"
-	auditSigner, err := platform.ParseAuditSigner(sec.AuditHMACKey, cfg.Audit.GMHMACEnabled, sec.AuditGMHMACKey)
+	auditSigner, err := audit.ParseAuditSigner(sec.AuditHMACKey, cfg.Audit.GMHMACEnabled, sec.AuditGMHMACKey)
 	if err != nil {
-		return platform.Options{}, err
+		return app.Options{}, err
 	}
 	node.ConfigureSaltErrorKeywords(cfg.Exec.SaltErrorKeywords)
 
@@ -38,29 +40,29 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (platform.Options, er
 	if cfg.Delivery.ParameterArchiveMonths > 0 {
 		archiveMonths = strconv.Itoa(cfg.Delivery.ParameterArchiveMonths)
 	}
-	maintenance, err := platform.ParseMaintenanceOptions(cfg.Maintenance.Timezone, logDays, archiveMonths)
+	maintenance, err := app.ParseMaintenanceOptions(cfg.Maintenance.Timezone, logDays, archiveMonths)
 	if err != nil {
-		return platform.Options{}, err
+		return app.Options{}, err
 	}
 
 	t := cfg.Transition
 	sendAPIRules, err := deploy.ParseSendAPIRegistry(sec.SendAPIAllowlist)
 	if err != nil {
-		return platform.Options{}, err
+		return app.Options{}, err
 	}
-	stackStatusRules, err := platform.ParseStackStatusRegistrations(t.StackStatusRegistrations)
+	stackStatusRules, err := app.ParseStackStatusRegistrations(t.StackStatusRegistrations)
 	if err != nil {
-		return platform.Options{}, err
+		return app.Options{}, err
 	}
 	appDeploy, err := deploy.WithStackOpsCommands(nil, t.StackOpsCommands)
 	if err != nil {
-		return platform.Options{}, err
+		return app.Options{}, err
 	}
 	if err := delivery.ValidateRegistryCACert(sec.KittingRegistryCACertPEM); err != nil {
-		return platform.Options{}, err
+		return app.Options{}, err
 	}
-	if err := platform.ValidateUpstreams(t.Upstreams); err != nil {
-		return platform.Options{}, err
+	if err := gateway.ValidateUpstreams(t.Upstreams); err != nil {
+		return app.Options{}, err
 	}
 
 	var defaultStore objectstore.ObjectStore
@@ -74,11 +76,11 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (platform.Options, er
 			SignatureVersion: strings.TrimSpace(t.ObjectStoreSignature),
 		}
 		if err := defaultStore.ValidateOptional("HIOPS_TRANSITION_OBJECT_STORE"); err != nil {
-			return platform.Options{}, err
+			return app.Options{}, err
 		}
 	}
 
-	options := platform.Options{
+	options := app.Options{
 		EnrollmentAgentBinary: cfg.Server.AgentBinary,
 		SoftwarePackageRoot:   cfg.Software.PackageRoot,
 		StackStatusRules:      stackStatusRules,
@@ -124,7 +126,7 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (platform.Options, er
 			SignatureVersion: strings.TrimSpace(t.SoftwareObjectStoreSignature),
 		}
 		if err := softwareStore.ValidateOptional("HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE"); err != nil {
-			return platform.Options{}, err
+			return app.Options{}, err
 		}
 		if softwareStore.Endpoint != "" {
 			repo := objectstore.Repository{Store: softwareStore, ManualUpload: cfg.Software.ManualUpload}
@@ -135,10 +137,10 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (platform.Options, er
 		}
 	}
 	if err := options.ConfigureConfigEnvironmentWorkKeys(sec.ConfigEnvWorkKeys); err != nil {
-		return platform.Options{}, err
+		return app.Options{}, err
 	}
 	if err := options.Upgrade.Validate(); err != nil {
-		return platform.Options{}, err
+		return app.Options{}, err
 	}
 	return options, nil
 }

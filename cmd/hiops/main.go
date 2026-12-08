@@ -19,13 +19,14 @@ import (
 
 	_ "github.com/lib/pq"
 	"hiops/internal/conf"
+	"hiops/internal/httpx"
 	"hiops/internal/software"
-	"hiops/internal/platform"
+	"hiops/internal/app"
 	"hiops/internal/web"
 )
 
 func main() {
-	log.SetOutput(platform.NewSensitiveLogWriter(os.Stderr, platform.ParseSensitiveLogWords(os.Getenv("HIOPS_SECURITY_SENSITIVE_WORDS"))))
+	log.SetOutput(httpx.NewSensitiveLogWriter(os.Stderr, httpx.ParseSensitiveLogWords(os.Getenv("HIOPS_SECURITY_SENSITIVE_WORDS"))))
 	if err := run(os.Args[1:], os.Stdout); err != nil {
 		log.Fatal(err)
 	}
@@ -60,7 +61,7 @@ func run(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	log.SetOutput(platform.NewSensitiveLogWriter(os.Stderr, platform.ParseSensitiveLogWords(cfg.Security.SensitiveWords)))
+	log.SetOutput(httpx.NewSensitiveLogWriter(os.Stderr, httpx.ParseSensitiveLogWords(cfg.Security.SensitiveWords)))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -101,31 +102,31 @@ func run(args []string, stdout io.Writer) error {
 
 	startCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	app, err := platform.New(startCtx, db, options)
+	srv, err := app.New(startCtx, db, options)
 	if err != nil {
 		return err
 	}
-	defer app.Close()
+	defer srv.Close()
 
 	if mode == "migrate" {
 		_, _ = fmt.Fprintln(stdout, "数据库迁移已完成")
 		return nil
 	}
 	if mode == "worker" {
-		stopWorkers := startServiceWorkers(ctx, mode, app)
+		stopWorkers := startServiceWorkers(ctx, mode, srv)
 		defer stopWorkers()
 		<-ctx.Done()
 		return nil
 	}
 
 	addr := cfg.Server.Listen
-	server := &http.Server{Addr: addr, Handler: app.Handler(web.Handler()), ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 2 * time.Minute, WriteTimeout: 2 * time.Minute, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 32 << 10}
+	server := &http.Server{Addr: addr, Handler: srv.Handler(web.Handler()), ReadHeaderTimeout: 8 * time.Second, ReadTimeout: 2 * time.Minute, WriteTimeout: 2 * time.Minute, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 32 << 10}
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
-	if err = app.RecordRunningInstallation(startCtx); err != nil {
+	if err = srv.RecordRunningInstallation(startCtx); err != nil {
 		return fmt.Errorf("登记发行信息: %w", err)
 	}
 	listeners := []net.Listener{listener}
@@ -143,7 +144,7 @@ func run(args []string, stdout io.Writer) error {
 		}
 	}
 	// Claim work only after the API can bind and record the running installation.
-	stopWorkers := startServiceWorkers(ctx, mode, app)
+	stopWorkers := startServiceWorkers(ctx, mode, srv)
 	defer stopWorkers()
 	stopped := make(chan error, len(listeners))
 	for _, l := range listeners {
@@ -196,12 +197,12 @@ func runAdmin(args []string, stdout io.Writer) error {
 }
 
 // Stop every loop before releasing its database and temporary files.
-func startServiceWorkers(parent context.Context, mode string, app *platform.Server) func() {
+func startServiceWorkers(parent context.Context, mode string, srv *app.Server) func() {
 	ctx, cancel := context.WithCancel(parent)
 	var workers sync.WaitGroup
 	workers.Go(func() { software.RunDownloadStageReaper(ctx) })
 	if mode != "api" {
-		workers.Go(func() { app.RunSchedulers(ctx) })
+		workers.Go(func() { srv.RunSchedulers(ctx) })
 	}
 	return func() { cancel(); workers.Wait() }
 }

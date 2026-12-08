@@ -12,9 +12,9 @@ internal/web/releases/** * # 原版前端压缩包，P6-16 删除
 
 # 3.1 云资源过渡保留路径（P3-06 / P3-08 删除）
 internal/deploy/cloud_runtime.go * # Salt 堆栈命令过渡运行时，P3-06/P3-08 删除
-internal/platform/clouddragon_files.go * # 外部制品库，P3-08 删除
-internal/platform/clouddragon_storage.go * # 外部制品库存储，P3-08 删除
-internal/platform/engineering_dialing.go * # 外部拨测，P3-02/P3-08 删除
+internal/app/clouddragon_files.go * # 外部制品库，P3-08 删除
+internal/app/clouddragon_storage.go * # 外部制品库存储，P3-08 删除
+internal/app/engineering_dialing.go * # 外部拨测，P3-02/P3-08 删除
 internal/gaiaprovider/** * # 外部主机感知与拨测客户端，P3-08 删除
 internal/iacprovider/** * # 外部 IaC 平台客户端，P3-08 删除
 

@@ -21,7 +21,6 @@ import (
 	_ "github.com/lib/pq"
 
 	"hiops/internal/conf"
-	"hiops/internal/platform"
 	"hiops/internal/upgrade"
 )
 
@@ -94,7 +93,7 @@ func run() error {
 		case <-s.done:
 			return errors.New("被监管的 Go 进程已退出")
 		case <-ticker.C:
-			_, err = platform.RunQueuedPlatformUpgrade(ctx, db, s.install)
+			_, err = upgrade.RunQueuedPlatformUpgrade(ctx, db, s.install)
 			if err != nil {
 				log.Printf("本地升级执行结果：%v", err)
 			}

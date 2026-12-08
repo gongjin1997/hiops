@@ -1,0 +1,624 @@
+package ops
+
+import (
+	"context"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"hiops/internal/deploy"
+
+	"hiops/internal/agentproto"
+	"hiops/internal/software"
+)
+
+func (s *Service) registerBasicAgent(m *http.ServeMux) {
+	s.handleAgentRoute(m, "POST", agentproto.OperationPrefix+"claim", s.claimBasicOperation)
+	s.handleAgentRoute(m, "GET", agentproto.OperationPrefix+"{target}/file", s.basicOperationFile)
+	s.handleAgentRoute(m, "PUT", agentproto.OperationPrefix+"{target}/file", s.basicOperationFile)
+	s.handleAgentRoute(m, "POST", agentproto.OperationPrefix+"{target}/result", s.reportBasicOperation)
+}
+
+type basicNodeIdentity struct{ id, project, app, env, name, address, hash string }
+
+func (s *Service) basicAgentTx(r *http.Request) (*sql.Tx, basicNodeIdentity, error) {
+	id, hash := agentHeader(r)
+	a := basicNodeIdentity{id: id, hash: hash}
+	denied := &releaseError{Status: 401, Message: "节点身份无效"}
+	if id == "" {
+		return nil, a, denied
+	}
+	ctx := r.Context()
+	e := s.DB.QueryRowContext(ctx, "SELECT project_id FROM nodes WHERE id=$1 AND token_hash=$2 AND disabled_at IS NULL", id, hash).Scan(&a.project)
+	if errors.Is(e, sql.ErrNoRows) {
+		return nil, a, denied
+	}
+	if e != nil {
+		return nil, a, e
+	}
+	db := s.DB
+	a.app = s.legacyAppID()
+	if a.project != s.legacyProject() {
+		scopedDB, scopedApp, e := s.OpenScopedEnv(ctx, a.project)
+		if e != nil {
+			return nil, a, e
+		}
+		db = scopedDB
+		a.app = scopedApp
+	}
+	tx, e := db.BeginTx(ctx, nil)
+	if e != nil {
+		return nil, a, e
+	}
+	e = tx.QueryRowContext(ctx, `SELECT environment,name,coalesce(address,'') FROM nodes WHERE id=$1 AND project_id=$2 AND token_hash=$3 AND disabled_at IS NULL FOR SHARE`, id, a.project, hash).Scan(&a.env, &a.name, &a.address)
+	if e != nil {
+		tx.Rollback()
+		if errors.Is(e, sql.ErrNoRows) {
+			e = denied
+		}
+		return nil, a, e
+	}
+	return tx, a, nil
+}
+
+func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
+	tx, a, e := s.basicAgentTx(r)
+	if e != nil {
+		respondReleaseError(w, e)
+		return
+	}
+	defer tx.Rollback()
+	ctx := r.Context()
+	var id, kind, job, task, digest string
+	var size int64
+	var encoded []byte
+	var fingerprint string
+	var deadline time.Time
+	e = tx.QueryRowContext(ctx, `SELECT t.id,j.kind,t.job,t.task,j.parameters,coalesce(j.digest,''),coalesce(j.size_bytes,0),j.fingerprint,j.deadline
+ FROM liveops_basic_targets t JOIN liveops_basic_jobs j ON j.job=t.job
+ WHERE t.transport='agent' AND t.node_id=$1 AND t.environment=$2 AND t.node_name=$3 AND t.address=$4 AND t.credential_hash=$5 AND t.status='queued' AND j.deadline>clock_timestamp()
+ AND (coalesce(j.parameters->>'ownerPrimaryGroup','false')<>'true' OR $6)
+ AND (NOT jsonb_exists(j.parameters,'iacScript') OR $7)
+ AND (NOT starts_with(j.fingerprint,$8) OR $9)
+ AND ((NOT starts_with(j.fingerprint,$10) AND NOT starts_with(j.job,$11) AND NOT starts_with(j.fingerprint,$13)) OR $12)
+ AND NOT EXISTS(SELECT 1 FROM liveops_basic_targets prev WHERE prev.job=t.job AND prev.ordinal<t.ordinal AND prev.status<>'success')
+ ORDER BY j.deadline,t.ordinal,t.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, a.id, a.env, a.name, a.address, a.hash, r.Header.Get(agentproto.FileReceiptHeader) == agentproto.FileReceiptVersion, r.Header.Get(agentproto.ScriptReceiptHeader) == agentproto.ScriptReceiptVersion,
+		stackStatusFingerprint, r.Header.Get(agentproto.StackStatusHeader) == agentproto.StackStatusVersion,
+		modelFileFingerprintPrefix, deploy.ModelFileTransportPrefix, r.Header.Get(agentproto.ModelFileHeader) == agentproto.ModelFileVersion, stackConfigFileFingerprintPrefix).
+		Scan(&id, &kind, &job, &task, &encoded, &digest, &size, &fingerprint, &deadline)
+	if errors.Is(e, sql.ErrNoRows) {
+		writeJSON(w, 200, map[string]any{"work": nil})
+		return
+	}
+	if e != nil {
+		respondReleaseError(w, e)
+		return
+	}
+	var work agentproto.OperationWork
+	if e = json.Unmarshal(encoded, &work); e != nil {
+		internalError(w, e)
+		return
+	}
+	stackStatus := strings.HasPrefix(fingerprint, stackStatusFingerprint)
+	modelFile := isModelFileTransport(job, fingerprint)
+	if modelFile {
+		order, allowed, busy, err := s.AllowModelFileHandoff(ctx, tx, a, job, fingerprint, kind, id, false)
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		if busy {
+			writeJSON(w, http.StatusOK, map[string]any{"work": nil})
+			return
+		}
+		if order.StackConfig != nil && (digest != order.SHA256 || size != order.StackConfig.Size) {
+			allowed = false
+		}
+		if !allowed {
+			if err = completeBasicTarget(ctx, tx, basicClaim{id: id, job: job, task: task, kind: kind}, a.name,
+				agentproto.OperationResult{Message: "模型文件分发授权或登记已变更"}); err != nil {
+				internalError(w, err)
+				return
+			}
+			if err = tx.Commit(); err != nil {
+				internalError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"work": nil})
+			return
+		}
+		work = iacFileWork(order.IACFileHandoff)
+		work.ModelFile = &agentproto.ModelFileWork{Deadline: deadline.UTC()}
+	} else if work.IACScript != nil && strings.HasPrefix(job, deploy.ModelScriptTransportPrefix) {
+		names, err := loadModelScriptOutputs(ctx, tx, job)
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		work.IACScript.Outputs = names
+		work.IACScript.Deadline = deadline.UTC()
+	} else if stackStatus {
+		// Node and transport rows are already locked. A membership change
+		// can own this environment while waiting on a node row.
+		var ready bool
+		if e = tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))", "liveops:release:project:"+a.project).Scan(&ready); e != nil {
+			internalError(w, e)
+			return
+		}
+		if !ready {
+			writeJSON(w, http.StatusOK, map[string]any{"work": nil})
+			return
+		}
+
+		var permitted bool
+		var err error
+		message := "当前环境的堆栈状态检查授权或登记已变更"
+		var locked bool
+		locked, err = tryStackStatusWriteLock(ctx, tx)
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		if !locked {
+			writeJSON(w, 200, map[string]any{"work": nil})
+			return
+		}
+		permitted, err = s.AllowStackStatus(ctx, tx, a, job, fingerprint, work.StackStatus)
+		if work.StackStatus != nil {
+			work.StackStatus.Deadline = deadline.UTC()
+			work = agentproto.OperationWork{Timeout: work.Timeout, StackStatus: work.StackStatus}
+		}
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		if !permitted {
+			out := agentproto.OperationResult{Message: message}
+			if stackStatus {
+				if err = deploy.PublishStackStatus(ctx, tx, a.app, job, agentproto.StackUnknown, false, false); err != nil {
+					internalError(w, err)
+					return
+				}
+			}
+			if err = completeBasicTarget(ctx, tx, basicClaim{id: id, job: job, task: task, kind: kind}, a.name, out); err != nil {
+				internalError(w, err)
+				return
+			}
+			if err = tx.Commit(); err != nil {
+				internalError(w, err)
+				return
+			}
+			writeJSON(w, 200, map[string]any{"work": nil})
+			return
+		}
+	}
+	work.ID, work.Kind, work.Application, work.Environment, work.SHA256, work.Size = id, kind, a.app, a.env, digest, size
+	if stackStatus {
+		work.Kind = "stackStatus"
+	}
+	work.Lease, e = randomReleaseLease()
+	if e != nil {
+		internalError(w, e)
+		return
+	}
+	res, e := tx.ExecContext(ctx, "UPDATE liveops_basic_targets SET status='running',lease_hash=$2 WHERE id=$1 AND status='queued' AND transport='agent'", id, tokenDigest(work.Lease))
+	if e != nil {
+		internalError(w, e)
+		return
+	}
+	n, e := res.RowsAffected()
+	if e != nil {
+		internalError(w, e)
+		return
+	}
+	if n == 0 {
+		writeJSON(w, 200, map[string]any{"work": nil})
+		return
+	}
+	if _, e = tx.ExecContext(ctx, "UPDATE ops_task_t SET status='running' WHERE id=$1", task); e != nil {
+		internalError(w, e)
+		return
+	}
+	if e = tx.Commit(); e != nil {
+		internalError(w, e)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"work": work})
+}
+
+type basicClaim struct {
+	id, job, task, kind, status, digest, owner, pathname string
+	size                                                 int64
+	receipt                                              []byte
+	requiresOwner                                        bool
+	fileUser, fileMode                                   string
+	nativeScript                                         bool
+	scriptDigest                                         string
+	fingerprint                                          string
+	deadline                                             time.Time
+}
+
+func loadBasicClaim(r *http.Request, tx *sql.Tx, a basicNodeIdentity) (basicClaim, error) {
+	c := basicClaim{id: r.PathValue("target")}
+	lease := r.Header.Get("X-Lease-Token")
+	if len(lease) != 64 {
+		return c, &releaseError{Status: 403, Message: "作业领取凭据无效"}
+	}
+	var hash string
+	var timely bool
+	e := tx.QueryRowContext(r.Context(), `SELECT t.job,t.task,j.kind,t.status,coalesce(t.lease_hash,''),j.deadline>clock_timestamp(),coalesce(j.digest,''),coalesce(j.size_bytes,0),j.requester,coalesce(j.parameters->>'path',''),t.receipt,coalesce(j.parameters->>'ownerPrimaryGroup','false')='true',coalesce(j.parameters->>'user',''),coalesce(j.parameters->>'mode','0'),jsonb_exists(j.parameters,'iacScript'),coalesce(j.parameters->>'scriptDigest',''),j.fingerprint,j.deadline
+ FROM liveops_basic_targets t JOIN liveops_basic_jobs j ON j.job=t.job
+ WHERE t.transport='agent' AND t.id=$1 AND t.node_id=$2 AND t.environment=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6 FOR UPDATE OF j`, c.id, a.id, a.env, a.name, a.address, a.hash).Scan(&c.job, &c.task, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.owner, &c.pathname, &c.receipt, &c.requiresOwner, &c.fileUser, &c.fileMode, &c.nativeScript, &c.scriptDigest, &c.fingerprint, &c.deadline)
+	if errors.Is(e, sql.ErrNoRows) {
+		return c, &releaseError{Status: 404, Message: "该节点没有此作业"}
+	}
+	if e != nil {
+		return c, e
+	}
+	if subtle.ConstantTimeCompare([]byte(hash), []byte(tokenDigest(lease))) != 1 {
+		return c, &releaseError{Status: 403, Message: "作业领取凭据无效"}
+	}
+	if c.status != "success" && c.status != "fail" && (c.status != "running" || !timely) {
+		return c, releaseConflict("本次执行已经超时或取消")
+	}
+	return c, nil
+}
+
+func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
+	tx, a, e := s.basicAgentTx(r)
+	if e != nil {
+		respondReleaseError(w, e)
+		return
+	}
+	defer tx.Rollback()
+	c, e := loadBasicClaim(r, tx, a)
+	if e != nil {
+		respondReleaseError(w, e)
+		return
+	}
+	ctx := r.Context()
+	if r.Method == "GET" {
+		if c.kind != "sendfile" || c.status != "running" {
+			fail(w, 409, "此作业没有可领取的文件")
+			return
+		}
+		if isModelFileTransport(c.job, c.fingerprint) {
+			s.SendModelFile(w, r, tx, a, c)
+			return
+		}
+		if c.requiresOwner {
+			fail(w, 403, "文件分发授权或登记已变更")
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Length", strconv.FormatInt(c.size, 10))
+		w.Header().Set("Cache-Control", "no-store")
+		for offset := int64(0); offset < c.size; offset += 1 << 20 {
+			var chunk []byte
+			if e = tx.QueryRowContext(ctx, "SELECT substring(payload FROM $2::integer FOR 1048576) FROM liveops_basic_jobs WHERE job=$1", c.job, offset+1).Scan(&chunk); e != nil {
+				return
+			}
+			if _, e = w.Write(chunk); e != nil {
+				return
+			}
+		}
+		return
+	}
+	if c.kind != "pushfile" {
+		fail(w, 409, "当前作业不接收文件")
+		return
+	}
+	digest := r.Header.Get("X-Content-SHA256")
+	if !basicDigest.MatchString(digest) {
+		fail(w, 400, "需要完整的文件摘要")
+		return
+	}
+	if c.status != "running" {
+		var prior agentproto.OperationResult
+		if c.status == "success" && json.Unmarshal(c.receipt, &prior) == nil && prior.SHA256 == digest {
+			writeJSON(w, 200, prior)
+			return
+		}
+		fail(w, 409, "节点已提交其他回执")
+		return
+	}
+	location := path.Join("/liveops/files/jobs", c.job, c.id, path.Base(c.pathname))
+	r.Body = http.MaxBytesReader(w, r.Body, (1<<30)-1)
+	if e = software.SaveStream(ctx, tx, a.app, c.owner, location, r.Body, r.ContentLength); e != nil {
+		fail(w, 422, "文件接收不完整")
+		return
+	}
+	var actual string
+	e = tx.QueryRowContext(ctx, "SELECT encode(sha256,'hex') FROM liveops_transfer_file WHERE appid=$1 AND pathname=$2", a.app, location).Scan(&actual)
+	if e != nil {
+		internalError(w, e)
+		return
+	}
+	if actual != digest {
+		fail(w, 422, "文件摘要不符")
+		return
+	}
+	out := agentproto.OperationResult{Success: true, Message: location, SHA256: digest}
+	if e = completeBasicTarget(ctx, tx, c, a.name, out); e != nil {
+		internalError(w, e)
+		return
+	}
+	if e = tx.Commit(); e != nil {
+		internalError(w, e)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
+	tx, a, e := s.basicAgentTx(r)
+	if e != nil {
+		respondReleaseError(w, e)
+		return
+	}
+	defer tx.Rollback()
+	c, e := loadBasicClaim(r, tx, a)
+	if e != nil {
+		respondReleaseError(w, e)
+		return
+	}
+	var out agentproto.OperationResult
+	var statusMeta agentproto.StackStatusWork
+	statusWork, e := readStackStatusWork(r.Context(), tx, c.job, &statusMeta)
+	if e != nil {
+		internalError(w, e)
+		return
+	}
+	if statusWork {
+		if !readStackStatusReceipt(w, r, &out) {
+			return
+		}
+	} else if isModelFileTransport(c.job, c.fingerprint) {
+		if !readModelFileReceipt(w, r, &out) {
+			return
+		}
+	} else if c.nativeScript {
+		if !readIACScriptReceipt(w, r, &out) {
+			return
+		}
+	} else if !decode(w, r, &out) {
+		return
+	}
+	if len(out.Message) > 8192 || strings.ContainsRune(out.Message, '\x00') {
+		fail(w, 422, "回执内容无效")
+		return
+	}
+	if statusWork {
+		if !out.StackStatus.ValidFor(&statusMeta, out.Success) || out.Message != "" || out.IACScript != nil ||
+			out.SHA256 != "" || out.FileMode != "" || out.FileUser != "" || out.OwnerPrimaryGroup {
+			fail(w, 422, "回执与本次堆栈检查不符")
+			return
+		}
+		if c.status == "running" {
+			ready, err := tryStackStatusWriteLock(r.Context(), tx)
+			if err != nil || !ready {
+				fail(w, 503, "堆栈状态检查待核对")
+				return
+			}
+			e = tx.QueryRowContext(r.Context(), "SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))", "liveops:release:project:"+a.project).Scan(&ready)
+			if e != nil || !ready {
+				fail(w, 503, "堆栈状态检查待核对")
+				return
+			}
+			var fp string
+			e = tx.QueryRowContext(r.Context(), "SELECT fingerprint FROM liveops_basic_jobs WHERE job=$1", c.job).Scan(&fp)
+			if e != nil {
+				internalError(w, e)
+				return
+			}
+			permitted, err := s.AllowStackStatus(r.Context(), tx, a, c.job, fp, &statusMeta)
+			if err != nil {
+				internalError(w, err)
+				return
+			}
+			var expired bool
+			if err := tx.QueryRowContext(r.Context(), "SELECT deadline<=clock_timestamp() FROM liveops_basic_jobs WHERE job=$1", c.job).Scan(&expired); err != nil {
+				internalError(w, err)
+				return
+			}
+			if !permitted || expired {
+				out.Success, out.StackStatus.State = false, agentproto.StackUnknown
+			}
+			if err := deploy.PublishStackStatus(r.Context(), tx, a.app, c.job, out.StackStatus.State, expired, permitted); err != nil {
+				internalError(w, err)
+				return
+			}
+		}
+	} else if out.StackStatus != nil {
+		fail(w, 422, "本作业不接收堆栈状态检查回执")
+		return
+	}
+	if c.status != "running" {
+		var prior agentproto.OperationResult
+		if json.Unmarshal(c.receipt, &prior) != nil || !prior.Equal(publicStackConfigResult(c.fingerprint, out)) {
+			fail(w, 409, "节点已提交其他回执")
+			return
+		}
+		writeJSON(w, 200, out)
+		return
+	}
+	var completedFile deploy.ModelFileOrder
+	if isModelFileTransport(c.job, c.fingerprint) {
+		order, allowed, busy, err := s.AllowModelFileHandoff(r.Context(), tx, a, c.job, c.fingerprint, c.kind, c.id, true)
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		if busy {
+			fail(w, http.StatusServiceUnavailable, "模型文件回执暂缓")
+			return
+		}
+		if !allowed || !time.Now().Before(c.deadline) || order.StackConfig != nil && !modelFileClaimMatches(c, order) {
+			fail(w, http.StatusForbidden, "模型文件回执权限、归属或有效期已变更")
+			return
+		}
+		if out.Success && (!modelFileDownloadStarted(c.receipt) ||
+			deploy.MatchIACFileReceipt(out, order.Target, order.User, order.SHA256, fmt.Sprintf("%04o", order.Mode)) == nil) {
+			fail(w, http.StatusUnprocessableEntity, "模型文件回执未确认登记内容或合法下载")
+			return
+		}
+		completedFile = order
+	}
+	if c.nativeScript {
+		names, err := loadModelScriptOutputs(r.Context(), tx, c.job)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				fail(w, 409, "节点脚本任务与环境不符")
+			} else {
+				internalError(w, err)
+			}
+			return
+		}
+		if !out.IACScript.ValidFor(c.scriptDigest, c.fileUser, names, out.Success) || out.SHA256 != "" || out.FileMode != "" || out.FileUser != "" || out.OwnerPrimaryGroup {
+			fail(w, 422, "脚本回执与该节点的摘要、账号、输出或退出状态不符")
+			return
+		}
+	} else if out.IACScript != nil {
+		fail(w, 422, "本作业不接收 IaC 脚本回执")
+		return
+	}
+	if out.Success && (c.kind == "pushfile" || c.kind == "sendfile" && (out.SHA256 == "" || out.SHA256 != c.digest)) {
+		fail(w, 422, "缺少已核验的文件回执")
+		return
+	}
+	if c.requiresOwner && out.Success {
+		mode, err := strconv.ParseUint(c.fileMode, 10, 32)
+		if err != nil || out.Message != c.pathname || !out.OwnerPrimaryGroup || out.FileUser != c.fileUser || out.FileMode != fmt.Sprintf("%04o", mode) {
+			fail(w, 422, "文件落地的路径、属主或权限回执不符")
+			return
+		}
+	}
+	published := publicStackConfigResult(c.fingerprint, out)
+	if e = completeBasicTarget(r.Context(), tx, c, a.name, published); e != nil {
+		internalError(w, e)
+		return
+	}
+	if completedFile.StackConfig != nil {
+		key := s.ModelFileCredentialKey(a.project)
+		if e := deploy.PublishStackConfigReceipt(r.Context(), tx, completedFile, a.name, c.id, published, key); e != nil {
+			internalError(w, e)
+			return
+		}
+	}
+	if e = tx.Commit(); e != nil {
+		internalError(w, e)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func completeBasicTarget(ctx context.Context, tx *sql.Tx, c basicClaim, host string, out agentproto.OperationResult) error {
+	return completeBasicTargetFrom(ctx, tx, c, host, out, "Go Agent")
+}
+
+func completeBasicTargetFrom(ctx context.Context, tx *sql.Tx, c basicClaim, host string, out agentproto.OperationResult, source string) error {
+	state := "fail"
+	if out.Success {
+		state = "success"
+	}
+	raw, e := json.Marshal(out)
+	if e != nil {
+		return e
+	}
+	if _, e = tx.ExecContext(ctx, "UPDATE liveops_basic_targets SET status=$2,receipt=$3,finished_at=clock_timestamp() WHERE id=$1", c.id, state, string(raw)); e != nil {
+		return e
+	}
+	if _, e = tx.ExecContext(ctx, `INSERT INTO ops_task_log_t(task_oid,source,type,status,server_name,executed_result,created_date)
+ VALUES($1,CASE WHEN $2='pushfile' AND $3='success' THEN $5::jsonb->>'message' ELSE $6::text END,$2,$3,$4,
+ jsonb_build_array($5::jsonb||jsonb_build_object('time',to_char(clock_timestamp(),'YYYY-MM-DD HH24:MI:SS'),'logtype',$3::text))::text,clock_timestamp())`, c.task, c.kind, state, host, string(raw), source); e != nil {
+		return e
+	}
+	if !out.Success {
+		if _, e = tx.ExecContext(ctx, `UPDATE liveops_basic_targets SET status='canceled' WHERE job=$1 AND status='queued' AND ordinal>(SELECT ordinal FROM liveops_basic_targets WHERE id=$2)`, c.job, c.id); e != nil {
+			return e
+		}
+	}
+	return refreshBasicJob(ctx, tx, c.job)
+}
+
+func refreshBasicJob(ctx context.Context, tx *sql.Tx, job string) error {
+	// A failed predecessor or an expired whole job can finish Salt targets
+	// before their own worker is scheduled. Fence stale claims in that same transaction.
+	_, e := tx.ExecContext(ctx, `UPDATE liveops_basic_salt_targets p SET phase='finished',claim_id=NULL,claim_until=NULL
+ FROM liveops_basic_targets t WHERE t.job=$1 AND t.id=p.target AND t.status IN ('success','fail','canceled') AND p.phase<>'finished'`, job)
+	if e != nil {
+		return e
+	}
+	_, e = tx.ExecContext(ctx, `UPDATE liveops_basic_salt_ops p SET phase='finished',claim_id=NULL,claim_until=NULL
+ FROM liveops_basic_targets t WHERE t.job=$1 AND t.id=p.target AND t.status IN ('success','fail','canceled') AND p.phase<>'finished'`, job)
+	if e != nil {
+		return e
+	}
+	_, e = tx.ExecContext(ctx, `UPDATE ops_task_t o SET status=g.status FROM
+ (SELECT task,CASE WHEN bool_or(status='running') THEN 'running' WHEN bool_or(status='queued') THEN 'new' WHEN bool_and(status='success') THEN 'success' ELSE 'fail' END status
+ FROM liveops_basic_targets WHERE job=$1 GROUP BY task) g WHERE g.task=o.id`, job)
+	if e != nil {
+		return e
+	}
+	var status string
+	e = tx.QueryRowContext(ctx, `SELECT CASE WHEN bool_or(status IN ('running','queued')) THEN 'running' WHEN bool_and(status='success') THEN 'success' ELSE 'fail' END FROM liveops_basic_targets WHERE job=$1`, job).Scan(&status)
+	if e != nil {
+		return e
+	}
+	if _, e = tx.ExecContext(ctx, "UPDATE ops_job_t SET status=$2,last_updated_date=clock_timestamp() WHERE job_oid=$1", job, status); e != nil {
+		return e
+	}
+	if status != "running" {
+		if _, e = tx.ExecContext(ctx, "UPDATE ops_task_t SET status=$2 WHERE job_oid=$1 AND task_type='end'", job, status); e != nil {
+			return e
+		}
+		if _, e = tx.ExecContext(ctx, `UPDATE ops_job_log_t SET running_log=(running_log::jsonb||jsonb_build_array(jsonb_build_object('taskType','end','time',to_char(clock_timestamp(),'YYYY-MM-DD HH24:MI:SS'),'message',$2::text)))::text WHERE job_oid=$1`, job, status); e != nil {
+			return e
+		}
+		_, e = tx.ExecContext(ctx, "UPDATE liveops_basic_jobs SET payload=NULL WHERE job=$1", job)
+	}
+	return e
+}
+
+func (s *Service) expireBasicJob(ctx context.Context) (bool, error) {
+	tx, e := s.DB.BeginTx(ctx, nil)
+	if e != nil {
+		return false, e
+	}
+	defer tx.Rollback()
+	var job, fingerprint, app string
+	e = tx.QueryRowContext(ctx, `SELECT j.job,j.fingerprint,o.appid FROM liveops_basic_jobs j JOIN ops_job_t o ON o.job_oid=j.job
+ WHERE j.deadline<=clock_timestamp() AND EXISTS
+ (SELECT 1 FROM liveops_basic_targets t WHERE t.job=j.job AND t.status IN ('queued','running')) ORDER BY j.deadline LIMIT 1 FOR UPDATE OF j SKIP LOCKED`).Scan(&job, &fingerprint, &app)
+	if errors.Is(e, sql.ErrNoRows) {
+		return false, nil
+	}
+	if e != nil {
+		return false, e
+	}
+	if strings.HasPrefix(fingerprint, stackStatusFingerprint) {
+		ok, err := tryStackStatusWriteLock(ctx, tx)
+		if err != nil || !ok {
+			return false, err
+		}
+		if err := deploy.PublishStackStatus(ctx, tx, app, job, agentproto.StackUnknown, true, false); err != nil {
+			return false, err
+		}
+	}
+	_, e = tx.ExecContext(ctx, `WITH expired AS (UPDATE liveops_basic_targets SET status='fail',finished_at=clock_timestamp(),receipt='{"success":false,"message":"作业超时，节点结果未确认"}' WHERE job=$1 AND status IN ('queued','running') RETURNING task,node_name,receipt)
+ INSERT INTO ops_task_log_t(task_oid,type,source,status,server_name,executed_result,created_date) SELECT task,'timeout','Go','fail',node_name,jsonb_build_array(receipt||jsonb_build_object('logtype','fail','time',to_char(clock_timestamp(),'YYYY-MM-DD HH24:MI:SS')))::text,clock_timestamp() FROM expired`, job)
+	if e != nil {
+		return false, e
+	}
+	if e = refreshBasicJob(ctx, tx, job); e != nil {
+		return false, e
+	}
+	return true, tx.Commit()
+}

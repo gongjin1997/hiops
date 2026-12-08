@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"hiops/internal/ops"
+	execpkg "hiops/internal/exec"
 )
 
 const catalogStepType = "createStack"
@@ -134,7 +134,7 @@ func (s service) canRecordStack(ctx context.Context, tx *sql.Tx, app, actor, ori
 
 func checkCatalogScriptRules(ctx context.Context, tx *sql.Tx, spec document) error {
 	commands, _ := cloudELBObjects(spec["command"])
-	var rules ops.ScriptRules
+	var rules execpkg.ScriptRules
 	loaded := false
 	for _, command := range commands {
 		content := command.string("script")
@@ -144,7 +144,7 @@ func checkCatalogScriptRules(ctx context.Context, tx *sql.Tx, spec document) err
 		}
 		if !loaded {
 			var err error
-			rules, err = ops.ReadScriptRules(ctx, tx)
+			rules, err = execpkg.ReadScriptRules(ctx, tx)
 			if err != nil {
 				return err
 			}

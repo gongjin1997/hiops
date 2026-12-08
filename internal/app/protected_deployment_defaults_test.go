@@ -1,0 +1,95 @@
+package app
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+
+	"hiops/internal/deploy"
+	"hiops/internal/delivery"
+)
+
+func TestProtectedDeploymentDefaultsByEnvironmentAndWorker(t *testing.T) {
+	const private = "synthetic-protected-default-fixture-value"
+	s, h := projectionServer(t, Options{Delivery: delivery.Options{CredentialKey: strings.Repeat("5d", 32)}})
+	if _, err := s.DB.Exec(`INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES
+ ('ops_configlabel_t','lbl-default','{"confId":"lbl-default","labelName":"lbl-default","appId":"main","attribute":"fixture"}'::jsonb),
+ ('ops_configparams_t','param-default','{"paramsId":"param-default","confId":"lbl-default","key":"derived","name":"Derived","type":"string","value":"old","createdBy":"fixture","lastUpdatedBy":"fixture","version":1}'::jsonb)`); err != nil {
+		t.Fatal(err)
+	}
+	admin := loginProjectionUser(t, h, "admin")
+	actor := grantProjectionUser(t, h, admin, "main", "protected-default-operator", "operator")
+	operator := loginProjectionUser(t, h, actor.Username)
+	reply := func(cookie *http.Cookie, method, path string, body any, code string) map[string]any {
+		t.Helper()
+		out := startupStorageJSON(t, h, method, path, body, cookie)
+		if out["code"] != code {
+			t.Fatalf("%s %s returned code %v, want %s (message %v)", method, path, out["code"], code, out["message"])
+		}
+		return out
+	}
+	identityRequest(t, h, "PATCH", testNativeAPI+"/system/environments/main", portalInput{"localDeploymentParameters": true}, admin, 200, nil)
+	for _, row := range []portalInput{{"key": "secret.default", "value": private, "encrypt": true}, {"key": "public.default", "value": "fixture-public"}} {
+		row["appid"] = "main"
+		reply(admin, "PUT", delivery.GlobalParameterPath, row, "200")
+	}
+	model := func(name, input string) any {
+		return reply(admin, "POST", deploy.Prefix+"/save", portalInput{"amName": name, "amVersion": "1", "amType": "app", "share": "N", "defaultFlageId": "global", "steps": []portalInput{
+			{"stepName": "配置", "stepType": "updateConfig", "configs": []portalInput{{"pid": "param-default", "name": "Derived", "key": "derived", "type": "string", "value": "${" + input + "}"}}},
+			{"stepName": "结束", "stepType": "startStep", "fixture": "${" + input + "}"},
+		}}, "200")["data"]
+	}
+	protected := model("protected default", "secret_default")
+	plain := model("public default", "public_default")
+	deploy := func(model any, name, code string, explicit bool) any {
+		body := portalInput{"amId": model, "jobName": name, "regions": "default", "timeOut": "300", "protectedDefaults": true}
+		if explicit {
+			body["inputParams"] = []portalInput{{"key": "secret_default", "type": "string", "value": "fixture-explicit", "protectedDefaults": true}}
+		}
+		return reply(operator, "POST", deploy.DeployPrefix+"/deployApp", body, code)["jobId"]
+	}
+	deploy(protected, "operator denied protected default", "201", false)
+	explicitJob := deploy(protected, "explicit operator input", "200", true)
+	plainJob := deploy(plain, "plain operator input", "200", false)
+	setRole := func(role string) {
+		identityRequest(t, h, "PUT", testNativeAPI+"/system/environments/main/members/"+actor.ID, portalInput{"role": role}, admin, 200, nil)
+	}
+	setRole("admin")
+	protectedJob := deploy(protected, "protected before demotion", "200", false)
+	setRole("operator")
+	status := func(id any) string {
+		t.Helper()
+		var value string
+		if err := s.DB.QueryRow("SELECT payload->>'status' FROM liveops_deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1", id).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	advance := func() {
+		t.Helper()
+		if _, err := s.DB.Exec("UPDATE liveops_deployment_doc SET payload=payload-'controlCheckedAt' WHERE family='dp_appmodel_job_t'"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ReconcileLegacyAppDeploy(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 3 {
+		advance()
+	}
+	if status(explicitJob) != "success" || status(plainJob) != "success" || status(protectedJob) != "create" {
+		t.Fatal("worker did not restrict protected provenance while preserving ordinary and explicit work")
+	}
+	setRole("admin")
+	for range 3 {
+		advance()
+	}
+	if status(protectedJob) != "success" {
+		t.Fatal("restored environment administrator could not continue the admitted job")
+	}
+	var leaked bool
+	if err := s.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM liveops_deployment_doc WHERE strpos(payload::text,$1)>0)
+ OR EXISTS(SELECT 1 FROM liveops_appmodel_runtime_work WHERE strpos(encode(sealed_inputs,'escape'),$1)>0)`, private).Scan(&leaked); err != nil || leaked {
+		t.Fatal("protected default escaped its encrypted snapshot", err)
+	}
+}

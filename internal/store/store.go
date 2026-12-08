@@ -1,0 +1,162 @@
+// Package store provides PostgreSQL primitives, schema migration execution, and environment connection pooling.
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/lib/pq"
+)
+
+// BaseSchema defines the core identity, environment, session, and audit tables.
+const BaseSchema = `
+CREATE TABLE IF NOT EXISTS users (
+ id text PRIMARY KEY, username text NOT NULL UNIQUE, name text NOT NULL, password_hash text NOT NULL,
+ is_admin boolean NOT NULL DEFAULT false
+);
+CREATE TABLE IF NOT EXISTS projects (id text PRIMARY KEY, name text NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS memberships (
+ project_id text NOT NULL REFERENCES projects(id), user_id text NOT NULL REFERENCES users(id),
+ role text NOT NULL CHECK (role IN ('admin','operator','viewer')), PRIMARY KEY(project_id,user_id)
+);
+CREATE INDEX IF NOT EXISTS memberships_by_user ON memberships(user_id,project_id);
+CREATE TABLE IF NOT EXISTS sessions (
+ token_hash text PRIMARY KEY, user_id text NOT NULL REFERENCES users(id), expires_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
+CREATE TABLE IF NOT EXISTS audit_events(
+ id bigserial PRIMARY KEY, project_id text NOT NULL REFERENCES projects(id), actor text NOT NULL,
+ action text NOT NULL, target text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS audit_events_project_time ON audit_events(project_id,id DESC);
+`
+
+// Migration describes one versioned DDL step recorded in relay_schema_versions.
+type Migration struct {
+	Version        int
+	Name, DDL      string
+	PerEnvironment bool
+}
+
+// UID returns a cryptographically random 32-char lowercase hex identifier.
+func UID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b[:])
+}
+
+// TokenDigest returns the SHA-256 hex digest of v.
+func TokenDigest(v string) string {
+	hash := sha256.Sum256([]byte(v))
+	return hex.EncodeToString(hash[:])
+}
+
+// RoleRanks defines the ordered RBAC precedence for environment roles.
+const EnvironmentAdministrationQuery = `SELECT EXISTS(SELECT 1 FROM projects p
+ LEFT JOIN memberships m ON m.project_id=p.id AND m.user_id=$2 WHERE p.id=$1 AND ($3 OR m.role='admin'))`
+
+var RoleRanks = map[string]int{"viewer": 1, "operator": 2, "admin": 3}
+
+// LockReleaseProject acquires a transaction-scoped advisory lock for an environment.
+func LockReleaseProject(ctx context.Context, tx *sql.Tx, project string) error {
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "hiops:release:project:"+project)
+	return err
+}
+
+// WithEnvironmentTables restricts unqualified SQL to the requested schema
+// namespace during action and restores the previous search_path afterwards.
+func WithEnvironmentTables(ctx context.Context, tx *sql.Tx, namespace string, action func() error) error {
+	var prior string
+	if err := tx.QueryRowContext(ctx, "SHOW search_path").Scan(&prior); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "SET LOCAL search_path TO "+pq.QuoteIdentifier(namespace)+",pg_catalog"); err != nil {
+		return err
+	}
+	err := action()
+	_, restoreErr := tx.ExecContext(ctx, "SELECT pg_catalog.set_config('search_path',$1,true)", prior)
+	if err != nil {
+		return err
+	}
+	return restoreErr
+}
+
+// AuthorizeChange locks the environment row and verifies that user id holds at least requested role.
+func AuthorizeChange(ctx context.Context, tx *sql.Tx, project, id, requested string, denied error) error {
+	if err := LockReleaseProject(ctx, tx, project); err != nil {
+		return err
+	}
+	var scope string
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM projects WHERE id=$1 FOR KEY SHARE", project).Scan(&scope); err != nil {
+		return err
+	}
+	var role string
+	if err := tx.QueryRowContext(ctx, "SELECT role FROM memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE", project, id).Scan(&role); err != nil {
+		return err
+	}
+	if RoleRanks[role] < RoleRanks[requested] {
+		return denied
+	}
+	return nil
+}
+
+// ProjectRows runs a query and wraps each row via row_to_json(v).
+func ProjectRows(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]json.RawMessage, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT row_to_json(v) FROM ("+query+") v", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []json.RawMessage{}
+	for rows.Next() {
+		var raw json.RawMessage
+		if err = rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		out = append(out, raw)
+	}
+	return out, rows.Err()
+}
+
+// ApplyMigrations applies ordered DDL migrations inside tx and verifies recorded checksums.
+func ApplyMigrations(ctx context.Context, tx *sql.Tx, migrations []Migration) error {
+	if _, err := tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS relay_schema_versions(version integer PRIMARY KEY,name text NOT NULL,checksum text NOT NULL,applied_at timestamptz NOT NULL DEFAULT now())"); err != nil {
+		return err
+	}
+	var newest int
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(max(version),0) FROM relay_schema_versions").Scan(&newest); err != nil {
+		return err
+	}
+	if len(migrations) > 0 && newest > migrations[len(migrations)-1].Version {
+		return fmt.Errorf("数据库版本 %d 高于程序支持的版本", newest)
+	}
+	for _, m := range migrations {
+		sum := TokenDigest(m.DDL)
+		var previous string
+		err := tx.QueryRowContext(ctx, "SELECT checksum FROM relay_schema_versions WHERE version=$1", m.Version).Scan(&previous)
+		if err == nil {
+			if previous != sum {
+				return fmt.Errorf("数据库迁移 %d 的校验值与已应用记录不符", m.Version)
+			}
+			continue
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, m.DDL); err != nil {
+			return fmt.Errorf("应用数据库迁移 %d (%s): %w", m.Version, m.Name, err)
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO relay_schema_versions(version,name,checksum) VALUES($1,$2,$3)", m.Version, m.Name, sum); err != nil {
+			return err
+		}
+	}
+	return nil
+}

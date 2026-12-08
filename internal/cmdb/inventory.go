@@ -1,0 +1,476 @@
+package cmdb
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/lib/pq"
+
+	"hiops/internal/audit"
+	"hiops/internal/httpx"
+	"hiops/internal/release"
+	"hiops/internal/store"
+)
+
+type NativeService struct {
+	DB                *sql.DB
+	LegacyAPIV1Prefix string
+	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+}
+
+const InventorySchema = `
+CREATE TABLE IF NOT EXISTS inventory_groups(
+ project_id text NOT NULL REFERENCES projects(id),id text NOT NULL,tree text NOT NULL CHECK(tree IN('business','resource')),
+ parent_id text,name text NOT NULL,revision integer NOT NULL DEFAULT 1,PRIMARY KEY(project_id,id),
+ UNIQUE(project_id,id,tree),FOREIGN KEY(project_id,parent_id,tree) REFERENCES inventory_groups(project_id,id,tree),
+ CHECK(parent_id IS NULL OR parent_id<>id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS inventory_sibling_name ON inventory_groups(project_id,tree,COALESCE(parent_id,''),lower(name));
+CREATE TABLE IF NOT EXISTS inventory_models(project_id text NOT NULL REFERENCES projects(id),id text NOT NULL,name text NOT NULL,
+ fields jsonb NOT NULL,PRIMARY KEY(project_id,id),UNIQUE(project_id,name));
+CREATE TABLE IF NOT EXISTS inventory_assets(
+ project_id text NOT NULL REFERENCES projects(id),id text NOT NULL,model_id text NOT NULL,name text NOT NULL,external_key text NOT NULL,
+ environment text NOT NULL,business_group text NOT NULL,resource_group text NOT NULL,
+ business_tree text GENERATED ALWAYS AS ('business'::text) STORED,resource_tree text GENERATED ALWAYS AS ('resource'::text) STORED,
+ node_id text REFERENCES nodes(id),attrs jsonb NOT NULL,revision integer NOT NULL DEFAULT 1,retired_at timestamptz,
+ PRIMARY KEY(project_id,id),UNIQUE(project_id,external_key),UNIQUE(project_id,node_id),
+ FOREIGN KEY(project_id,model_id) REFERENCES inventory_models(project_id,id),
+ FOREIGN KEY(project_id,business_group,business_tree) REFERENCES inventory_groups(project_id,id,tree),
+ FOREIGN KEY(project_id,resource_group,resource_tree) REFERENCES inventory_groups(project_id,id,tree));
+CREATE INDEX IF NOT EXISTS inventory_assets_project_model ON inventory_assets(project_id,model_id);
+CREATE TABLE IF NOT EXISTS inventory_requests(
+ project_id text NOT NULL REFERENCES projects(id),id text NOT NULL,asset_id text NOT NULL,requester text NOT NULL REFERENCES users(id),
+ purpose text NOT NULL,state text NOT NULL CHECK(state IN('requested','assigned','rejected','returned','withdrawn')),
+ revision integer NOT NULL DEFAULT 1,actor text NOT NULL,reason text NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(project_id,id),
+ FOREIGN KEY(project_id,asset_id) REFERENCES inventory_assets(project_id,id));
+CREATE UNIQUE INDEX IF NOT EXISTS inventory_exclusive_assignment ON inventory_requests(project_id,asset_id) WHERE state='assigned';
+CREATE UNIQUE INDEX IF NOT EXISTS inventory_one_pending ON inventory_requests(project_id,asset_id,requester) WHERE state='requested';
+CREATE TABLE IF NOT EXISTS inventory_commands(project_id text NOT NULL,actor text NOT NULL,intent_key text NOT NULL, fingerprint text NOT NULL,result text NOT NULL,
+ PRIMARY KEY(project_id,actor,intent_key),FOREIGN KEY(project_id) REFERENCES projects(id));
+CREATE TABLE IF NOT EXISTS inventory_history(seq bigserial PRIMARY KEY,project_id text NOT NULL REFERENCES projects(id), object_id text NOT NULL, actor text NOT NULL,action text NOT NULL,reason text NOT NULL,revision integer NOT NULL,at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS inventory_history_object ON inventory_history(project_id,object_id,seq);
+`
+
+type invField struct {
+	Key      string `json:"key"`
+	Type     string `json:"type"`
+	Required bool   `json:"required"`
+}
+type invCommand struct {
+	Action      string         `json:"action"`
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	Tree        string         `json:"tree"`
+	Parent      string         `json:"parent"`
+	Revision    int            `json:"revision"`
+	Model       string         `json:"model"`
+	Fields      []invField     `json:"fields"`
+	Key         string         `json:"key"`
+	Environment string         `json:"environment"`
+	Business    string         `json:"business"`
+	Resource    string         `json:"resource"`
+	Node        string         `json:"node"`
+	Attrs       map[string]any `json:"attrs"`
+	Asset       string         `json:"asset"`
+	Reason      string         `json:"reason"`
+}
+
+func inventoryError(w http.ResponseWriter, e error) {
+	var p *pq.Error
+	if errors.As(e, &p) {
+		switch p.Code {
+		case "23505":
+			httpx.Fail(w, 409, "名称、资产标识或独占分配发生冲突")
+			return
+		case "23503", "23514":
+			httpx.Fail(w, 422, "引用的对象、拓扑树或输入无效")
+			return
+		}
+	}
+	httpx.ChangeHTTP(w, e)
+}
+func inventoryFields(fields []invField) error {
+	if len(fields) > 64 {
+		return httpx.ChangeBad("模型最多 64 个字段")
+	}
+	seen := map[string]bool{}
+	for _, f := range fields {
+		if !release.ApplicationSlug.MatchString(f.Key) || seen[f.Key] || (f.Type != "text" && f.Type != "number" && f.Type != "boolean") {
+			return httpx.ChangeBad("字段名必须唯一，类型可选 text、number 或 boolean")
+		}
+		seen[f.Key] = true
+	}
+	return nil
+}
+func inventoryValues(fields []invField, v map[string]any) error {
+	if len(v) > len(fields) {
+		return httpx.ChangeBad("属性包含未声明字段")
+	}
+	known := map[string]bool{}
+	for _, f := range fields {
+		known[f.Key] = true
+		a, ok := v[f.Key]
+		if !ok {
+			if f.Required {
+				return httpx.ChangeBad("缺少必填属性 " + f.Key)
+			}
+			continue
+		}
+		valid := false
+		switch t := a.(type) {
+		case string:
+			valid = f.Type == "text" && len(t) <= 8192
+		case float64:
+			valid = f.Type == "number"
+		case bool:
+			valid = f.Type == "boolean"
+		}
+		if !valid {
+			return httpx.ChangeBad("属性类型错误 " + f.Key)
+		}
+	}
+	for k := range v {
+		if !known[k] {
+			return httpx.ChangeBad("未声明属性 " + k)
+		}
+	}
+	return nil
+}
+func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
+	const p = "/environments/{project}/inventory"
+	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p, s.inventoryRead)
+	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", p+"/commands", s.inventoryCommand)
+	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p+"/{object}/history", s.inventoryHistory)
+	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", "/environments/{project}/operations", s.operationsRead)
+}
+
+func (s *NativeService) inventoryRead(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	ctx := r.Context()
+	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if e != nil {
+		inventoryError(w, e)
+		return
+	}
+	defer tx.Rollback()
+	out := map[string][]json.RawMessage{}
+	for _, v := range []struct{ k, q string }{
+		{"groups", "SELECT id,tree,parent_id AS parent,name,revision FROM inventory_groups WHERE project_id=$1 ORDER BY tree,name,id"},
+		{"models", "SELECT id,name,fields FROM inventory_models WHERE project_id=$1 ORDER BY name,id"},
+		{"assets", `SELECT a.id,a.name,a.external_key AS key,a.model_id AS model,a.environment,a.business_group AS business,a.resource_group AS resource,a.node_id AS node,a.attrs,a.revision,(a.retired_at IS NOT NULL) AS retired,m.name AS "modelName" FROM inventory_assets a JOIN inventory_models m ON (m.project_id,m.id)=(a.project_id,a.model_id) WHERE a.project_id=$1 ORDER BY a.name,a.id`},
+		{"requests", `SELECT q.id,q.asset_id AS asset,a.name AS "assetName",q.requester,u.name AS "requesterName",q.purpose,q.state,q.revision,q.reason,q.updated_at AS "updatedAt" FROM inventory_requests q JOIN inventory_assets a ON (a.project_id,a.id)=(q.project_id,q.asset_id) JOIN users u ON u.id=q.requester WHERE q.project_id=$1 ORDER BY q.updated_at DESC,q.id`}} {
+		out[v.k], e = store.ProjectRows(ctx, tx, v.q, r.PathValue("project"))
+		if e != nil {
+			inventoryError(w, e)
+			return
+		}
+	}
+	if e = tx.Commit(); e != nil {
+		inventoryError(w, e)
+		return
+	}
+	httpx.WriteJSON(w, 200, out)
+}
+func (s *NativeService) inventoryHistory(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	ctx := r.Context()
+	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if e != nil {
+		inventoryError(w, e)
+		return
+	}
+	defer tx.Rollback()
+	out, e := store.ProjectRows(ctx, tx, `SELECT h.seq,h.action,h.reason,h.revision,h.at,COALESCE(u.name,h.actor) AS actor FROM inventory_history h LEFT JOIN users u ON u.id=h.actor WHERE h.project_id=$1 AND h.object_id=$2 ORDER BY h.seq`, r.PathValue("project"), r.PathValue("object"))
+	if e != nil {
+		inventoryError(w, e)
+		return
+	}
+	if len(out) == 0 {
+		httpx.Fail(w, 404, "环境中没有此对象的历史")
+		return
+	}
+	httpx.WriteJSON(w, 200, out)
+}
+func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request) {
+	var c invCommand
+	if !httpx.Decode(w, r, &c) {
+		return
+	}
+	role := "operator"
+	switch c.Action {
+	case "group.create", "group.move", "model.create", "asset.retire", "request.assign", "request.reject":
+		role = "admin"
+	case "asset.create", "asset.update", "request.create", "request.return", "request.withdraw":
+	default:
+		httpx.Fail(w, 422, "不支持此资产操作")
+		return
+	}
+	a, ok := s.ProjectAuth(w, r, role)
+	if !ok {
+		return
+	}
+	key, e := release.ChangeKey(r)
+	if e != nil {
+		inventoryError(w, e)
+		return
+	}
+	if !httpx.ChangeReason(c.Reason) {
+		httpx.Fail(w, 422, "请填写操作依据")
+		return
+	}
+	ctx, p := r.Context(), r.PathValue("project")
+	tx, e := s.DB.BeginTx(ctx, nil)
+	if e != nil {
+		inventoryError(w, e)
+		return
+	}
+	defer tx.Rollback()
+	if e = store.LockReleaseProject(ctx, tx, p); e == nil {
+		e = release.AuthorizeChange(ctx, tx, p, a.ID, role)
+	}
+	if e != nil {
+		inventoryError(w, e)
+		return
+	}
+	raw, _ := json.Marshal(c)
+	fp := release.ReleaseHash(raw)
+	var prior, id string
+	e = tx.QueryRowContext(ctx, "SELECT fingerprint,result FROM inventory_commands WHERE project_id=$1 AND actor=$2 AND intent_key=$3", p, a.ID, key).Scan(&prior, &id)
+	if e == nil {
+		if prior != fp {
+			httpx.Fail(w, 409, "同一请求键对应不同操作")
+			return
+		}
+		httpx.WriteJSON(w, 200, map[string]string{"id": id})
+		return
+	}
+	if !errors.Is(e, sql.ErrNoRows) {
+		inventoryError(w, e)
+		return
+	}
+	id = store.UID()
+	rev := 1
+	c.Name = strings.TrimSpace(c.Name)
+	if c.Action == "group.create" || c.Action == "model.create" || c.Action == "asset.create" || c.Action == "asset.update" {
+		if !httpx.ValidLabel(c.Name) {
+			httpx.Fail(w, 422, "名称无效")
+			return
+		}
+	}
+	switch c.Action {
+	case "group.create":
+		if c.Tree != "resource" && c.Tree != "business" {
+			httpx.Fail(w, 422, "拓扑树类型无效")
+			return
+		}
+		_, e = tx.ExecContext(ctx, "INSERT INTO inventory_groups(project_id,id,tree,parent_id,name) VALUES($1,$2,$3,NULLIF($4,''),$5)", p, id, c.Tree, c.Parent, c.Name)
+	case "group.move":
+		id = c.ID
+		var cycle bool
+		e = tx.QueryRowContext(ctx, `WITH RECURSIVE below(id) AS (SELECT id FROM inventory_groups WHERE project_id=$1 AND id=$2 UNION SELECT g.id FROM inventory_groups g JOIN below b ON g.parent_id=b.id WHERE g.project_id=$1) SELECT EXISTS(SELECT 1 FROM below WHERE id=$3)`, p, id, c.Parent).Scan(&cycle)
+		if e != nil {
+			break
+		}
+		if cycle {
+			httpx.Fail(w, 409, "移动会形成拓扑环")
+			return
+		}
+		e = tx.QueryRowContext(ctx, "UPDATE inventory_groups SET parent_id=NULLIF($3,''),revision=revision+1 WHERE project_id=$1 AND id=$2 AND revision=$4 RETURNING revision", p, id, c.Parent, c.Revision).Scan(&rev)
+		if errors.Is(e, sql.ErrNoRows) {
+			e = httpx.ReleaseConflict("分组不存在或修订已变化")
+		}
+	case "model.create":
+		if e = inventoryFields(c.Fields); e != nil {
+			break
+		}
+		if c.Fields == nil {
+			c.Fields = []invField{}
+		}
+		b, _ := json.Marshal(c.Fields)
+		_, e = tx.ExecContext(ctx, "INSERT INTO inventory_models VALUES($1,$2,$3,$4)", p, id, c.Name, string(b))
+	case "asset.create", "asset.update":
+		var fields []byte
+		e = tx.QueryRowContext(ctx, "SELECT fields FROM inventory_models WHERE project_id=$1 AND id=$2", p, c.Model).Scan(&fields)
+		if e != nil {
+			break
+		}
+		var f []invField
+		if e = json.Unmarshal(fields, &f); e != nil {
+			break
+		}
+		if e = inventoryValues(f, c.Attrs); e != nil {
+			break
+		}
+		if !release.ValidReleaseEnvironment(c.Environment) || !release.ValidReleaseText(c.Key, 160) {
+			e = httpx.ChangeBad("环境或外部资产标识无效")
+			break
+		}
+		if c.Node != "" {
+			var b bool
+			e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM nodes WHERE project_id=$1 AND id=$2 AND environment=$3 AND disabled_at IS NULL)", p, c.Node, c.Environment).Scan(&b)
+			if e != nil {
+				break
+			}
+			if !b {
+				e = httpx.ChangeBad("节点必须属于相同环境和环境且已启用")
+				break
+			}
+		}
+		if c.Attrs == nil {
+			c.Attrs = map[string]any{}
+		}
+		b, _ := json.Marshal(c.Attrs)
+		if c.Action == "asset.create" {
+			_, e = tx.ExecContext(ctx, `INSERT INTO inventory_assets(project_id,id,model_id,name,external_key,environment,business_group,resource_group,node_id,attrs) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,''),$10)`, p, id, c.Model, c.Name, c.Key, c.Environment, c.Business, c.Resource, c.Node, string(b))
+		} else {
+			id = c.ID
+			e = tx.QueryRowContext(ctx, `UPDATE inventory_assets SET name=$4,business_group=$5,resource_group=$6,attrs=$7,revision=revision+1 WHERE project_id=$1 AND id=$2 AND revision=$3 AND retired_at IS NULL AND model_id=$8 AND external_key=$9 AND environment=$10 AND COALESCE(node_id,'')=$11 RETURNING revision`, p, id, c.Revision, c.Name, c.Business, c.Resource, string(b), c.Model, c.Key, c.Environment, c.Node).Scan(&rev)
+			if errors.Is(e, sql.ErrNoRows) {
+				e = httpx.ReleaseConflict("资产修订或不可变标识不匹配")
+			}
+		}
+	case "asset.retire":
+		id = c.ID
+		var held bool
+		e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM inventory_requests WHERE project_id=$1 AND asset_id=$2 AND state IN('requested','assigned')) OR EXISTS(SELECT 1 FROM inventory_assets a JOIN relay_release_tasks t ON t.node_id=a.node_id WHERE a.project_id=$1 AND a.id=$2 AND t.status IN('queued','running'))", p, id).Scan(&held)
+		if e != nil {
+			break
+		}
+		if held {
+			e = httpx.ReleaseConflict("资产仍有关联申请、分配或发布任务")
+			break
+		}
+		e = tx.QueryRowContext(ctx, "UPDATE inventory_assets SET retired_at=now(),revision=revision+1 WHERE project_id=$1 AND id=$2 AND revision=$3 AND retired_at IS NULL RETURNING revision", p, id, c.Revision).Scan(&rev)
+		if errors.Is(e, sql.ErrNoRows) {
+			e = httpx.ReleaseConflict("资产修订已变化或已退役")
+		}
+	case "request.create":
+		var exists bool
+		e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM inventory_assets WHERE project_id=$1 AND id=$2 AND retired_at IS NULL)", p, c.Asset).Scan(&exists)
+		if e != nil {
+			break
+		}
+		if !exists {
+			e = httpx.ChangeBad("资产不可申请")
+			break
+		}
+		_, e = tx.ExecContext(ctx, `INSERT INTO inventory_requests(project_id,id,asset_id,requester,purpose,state,actor,reason) VALUES($1,$2,$3,$4,$5,'requested',$4,$5)`, p, id, c.Asset, a.ID, c.Reason)
+	default:
+		id = c.ID
+		var old, requester string
+		var revision int
+		e = tx.QueryRowContext(ctx, "SELECT state,requester,revision FROM inventory_requests WHERE project_id=$1 AND id=$2 FOR UPDATE", p, id).Scan(&old, &requester, &revision)
+		if e != nil {
+			break
+		}
+		if revision != c.Revision {
+			e = httpx.ReleaseConflict("表单已过期")
+			break
+		}
+		next := ""
+		switch c.Action {
+		case "request.assign", "request.reject":
+			if old == "requested" {
+				if a.ID == requester {
+					e = &httpx.ReleaseError{Status: 403, Message: "资源审批须由另一名管理员处理"}
+					break
+				}
+				next = "assigned"
+				if c.Action == "request.reject" {
+					next = "rejected"
+				}
+			}
+		case "request.withdraw", "request.return":
+			if a.ID != requester && a.Role != "admin" {
+				e = &httpx.ReleaseError{Status: 403, Message: "仅申请人或管理员可以关闭申请"}
+				break
+			}
+			if old == "requested" && c.Action == "request.withdraw" {
+				next = "withdrawn"
+			}
+			if old == "assigned" && c.Action == "request.return" {
+				next = "returned"
+			}
+		}
+		if e != nil {
+			break
+		}
+		if next == "" {
+			e = httpx.ReleaseConflict("资源申请状态不允许此操作")
+			break
+		}
+		e = tx.QueryRowContext(ctx, "UPDATE inventory_requests SET state=$3,actor=$4,reason=$5,revision=revision+1,updated_at=now() WHERE project_id=$1 AND id=$2 RETURNING revision", p, id, next, a.ID, c.Reason).Scan(&rev)
+	}
+	if e == nil {
+		_, e = tx.ExecContext(ctx, "INSERT INTO inventory_commands VALUES($1,$2,$3,$4,$5)", p, a.ID, key, fp, id)
+	}
+	if e == nil {
+		_, e = tx.ExecContext(ctx, "INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision) VALUES($1,$2,$3,$4,$5,$6)", p, id, a.ID, c.Action, c.Reason, rev)
+	}
+	if e == nil {
+		e = audit.Record(ctx, tx, p, a.ID, c.Action, id)
+	}
+	if e == nil {
+		e = tx.Commit()
+	}
+	if e != nil {
+		inventoryError(w, e)
+		return
+	}
+	httpx.WriteJSON(w, 200, map[string]any{"id": id, "revision": rev})
+}
+
+type opsItem struct {
+	Kind  string    `json:"kind"`
+	ID    string    `json:"id"`
+	Name  string    `json:"name"`
+	State string    `json:"state"`
+	At    time.Time `json:"at"`
+}
+
+func (s *NativeService) operationsRead(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	ctx := r.Context()
+	rows, e := s.DB.QueryContext(ctx, `
+SELECT 'node',id,name,'stale',last_seen FROM nodes WHERE project_id=$1 AND disabled_at IS NULL AND last_seen<now()-interval '2 minutes'
+UNION ALL SELECT 'release',id,name,status,updated_at FROM relay_releases WHERE project_id=$1 AND status='failed' AND updated_at>=now()-interval '7 days'
+UNION ALL SELECT 'task',t.id,n.name,'uncertain',t.updated_at FROM relay_release_tasks t JOIN relay_releases r ON r.id=t.release_id JOIN nodes n ON n.id=t.node_id WHERE r.project_id=$1 AND t.result_uncertain
+UNION ALL SELECT 'change',id,spec->>'name',state,updated_at FROM change_plans WHERE project_id=$1 AND state IN('failed','review','paused') ORDER BY 5 DESC LIMIT 300`, r.PathValue("project"))
+	if e != nil {
+		inventoryError(w, e)
+		return
+	}
+	defer rows.Close()
+	out := []opsItem{}
+	for rows.Next() {
+		var i opsItem
+		if e = rows.Scan(&i.Kind, &i.ID, &i.Name, &i.State, &i.At); e != nil {
+			inventoryError(w, e)
+			return
+		}
+		out = append(out, i)
+	}
+	if e = rows.Err(); e != nil {
+		inventoryError(w, e)
+		return
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].At.Equal(out[j].At) {
+			return out[i].ID < out[j].ID
+		}
+		return out[i].At.After(out[j].At)
+	})
+	httpx.WriteJSON(w, 200, map[string]any{"observedAt": time.Now().UTC(), "items": out})
+}

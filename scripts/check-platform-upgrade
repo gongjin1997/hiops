@@ -149,4 +149,4 @@ assert api("/updateLog?status=fail")["total"] == 0
 print("实际离线发行通过校验、启动、人工确认、失败重试和新进程就绪核验")
 PY
 [[ "$(docker exec "$name" psql -X -U liveops -d liveops -Atqc 'SELECT count(*) FROM liveops_platform_installs')" == 2 ]]
-go test -count=1 -v ./internal/platform -run '^(TestLegacyRiskApprovalProtectsInstallationHistory|TestInstalledBinaryHistoryAndPublishedPage)$'
+go test -count=1 -v ./internal/app -run '^(TestLegacyRiskApprovalProtectsInstallationHistory|TestInstalledBinaryHistoryAndPublishedPage)$'

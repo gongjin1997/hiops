@@ -1,0 +1,679 @@
+package release
+
+import (
+	"hiops/internal/audit"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"path"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const CatalogSchema = `
+CREATE TABLE IF NOT EXISTS nodes (
+	id text PRIMARY KEY,
+	project_id text NOT NULL REFERENCES projects(id),
+	name text NOT NULL,
+	environment text NOT NULL,
+	address text NOT NULL,
+	token_hash text NOT NULL,
+	last_seen timestamptz
+);
+ALTER TABLE nodes ADD COLUMN IF NOT EXISTS disabled_at timestamptz;
+CREATE UNIQUE INDEX IF NOT EXISTS catalog_nodes_project_environment_name
+	ON nodes (project_id, environment, name);
+CREATE INDEX IF NOT EXISTS catalog_nodes_project_id ON nodes (project_id, id);
+
+CREATE TABLE IF NOT EXISTS artifacts (
+	id text PRIMARY KEY,
+	project_id text NOT NULL REFERENCES projects(id),
+	name text NOT NULL,
+	version text NOT NULL,
+	filename text NOT NULL,
+	sha256 text NOT NULL,
+	body bytea NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS catalog_artifacts_project_name_version
+	ON artifacts (project_id, name, version);
+
+CREATE TABLE IF NOT EXISTS config_sets (
+	id text PRIMARY KEY,
+	project_id text NOT NULL REFERENCES projects(id),
+	name text NOT NULL,
+	environment text NOT NULL,
+	current_version integer NOT NULL CHECK (current_version > 0),
+	UNIQUE (project_id, environment, name)
+);
+CREATE TABLE IF NOT EXISTS config_versions (
+	id text PRIMARY KEY,
+	project_id text NOT NULL REFERENCES projects(id),
+	config_id text NOT NULL,
+	name text NOT NULL,
+	version integer NOT NULL CHECK (version > 0),
+	content text NOT NULL,
+	environment text NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS catalog_config_versions_project_config_version
+	ON config_versions (project_id, config_id, version DESC);
+CREATE INDEX IF NOT EXISTS catalog_config_versions_project_environment_name
+	ON config_versions (project_id, environment, name);
+`
+
+const maxArtifactBytes = maxReleasePayload
+const maxConfigurationBytes = 1 << 20
+
+type CatalogNode struct {
+	ID          string     `json:"id"`
+	ProjectID   string     `json:"projectId"`
+	Name        string     `json:"name"`
+	Environment string     `json:"environment"`
+	Address     string     `json:"address"`
+	Status      string     `json:"status"`
+	LastSeen    *time.Time `json:"lastSeen"`
+	DisabledAt  *time.Time `json:"disabledAt,omitempty"`
+}
+
+type CatalogNodeCredential struct {
+	CatalogNode
+	Token string `json:"token"`
+}
+
+type catalogConfig struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Environment string `json:"environment"`
+	Version     int    `json:"version"`
+	VersionID   string `json:"versionId"`
+	Content     string `json:"content"`
+}
+
+type catalogArtifact struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Version  string `json:"version"`
+	Filename string `json:"filename"`
+	SHA256   string `json:"sha256"`
+	Size     int64  `json:"size"`
+}
+
+type CatalogItems[T any] struct {
+	Items []T `json:"items"`
+}
+
+type CatalogScanner interface {
+	Scan(dest ...any) error
+}
+
+func (s *Service) RegisterCatalog(mux *http.ServeMux) {
+	const base = "/environments/{project}"
+	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "GET", base+"/nodes", s.catalogListNodes)
+	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "POST", base+"/nodes", s.catalogCreateNode)
+	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "POST", base+"/nodes/{node}/offline", s.catalogOfflineNode)
+	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "POST", base+"/nodes/{node}/rotate", s.catalogRotateNode)
+	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "GET", base+"/configs", s.catalogListConfigs)
+	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "POST", base+"/configs", s.catalogCreateConfig)
+	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "PUT", base+"/configs/{config}", s.catalogUpdateConfig)
+	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "GET", base+"/configs/{config}/versions", s.catalogConfigHistory)
+	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "GET", base+"/artifacts", s.catalogListArtifacts)
+	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "POST", base+"/artifacts", s.catalogUploadArtifact)
+	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "GET", base+"/artifacts/{artifact}/download", s.catalogDownloadArtifact)
+}
+
+const CatalogNodeColumns = "id, project_id, name, environment, address, last_seen, disabled_at"
+
+func scanCatalogNode(row CatalogScanner) (CatalogNode, error) {
+	var n CatalogNode
+	err := row.Scan(&n.ID, &n.ProjectID, &n.Name, &n.Environment, &n.Address, &n.LastSeen, &n.DisabledAt)
+	switch {
+	case n.DisabledAt != nil:
+		n.Status = "offline"
+	case n.LastSeen != nil && time.Since(*n.LastSeen) < 2*time.Minute:
+		n.Status = "online"
+	case n.LastSeen != nil:
+		n.Status = "offline"
+	default:
+		n.Status = "registered"
+	}
+	return n, err
+}
+
+func catalogToken() (string, string, error) {
+	var random [32]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return "", "", err
+	}
+	token := base64.RawURLEncoding.EncodeToString(random[:])
+	sum := sha256.Sum256([]byte(token))
+	return token, hex.EncodeToString(sum[:]), nil
+}
+
+func catalogString(value string, maxBytes int) bool {
+	return value != "" && len(value) <= maxBytes && utf8.ValidString(value) &&
+		!strings.ContainsAny(value, "\x00\r\n")
+}
+
+func catalogConflict(err error) bool {
+	var state interface{ SQLState() string }
+	return errors.As(err, &state) && state.SQLState() == "23505"
+}
+
+func catalogFinish(ctx context.Context, tx *sql.Tx, projectID, actorID, action, target string) error {
+	if err := audit.Record(ctx, tx, projectID, actorID, action, target); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Service) catalogListNodes(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+CatalogNodeColumns+` FROM nodes
+		WHERE project_id=$1 AND ($2='' OR environment=$2)
+		ORDER BY environment, name, id`, r.PathValue("project"), strings.TrimSpace(r.URL.Query().Get("environment")))
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "节点列表暂不可用")
+		return
+	}
+	defer rows.Close()
+	items := make([]CatalogNode, 0)
+	for rows.Next() {
+		item, err := scanCatalogNode(rows)
+		if err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "无法读取节点")
+			return
+		}
+		items = append(items, item)
+	}
+	if rows.Err() != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "无法读取节点")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, CatalogItems[CatalogNode]{Items: items})
+}
+
+func (s *Service) catalogCreateNode(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "admin")
+	if !ok {
+		return
+	}
+	var input struct{ Name, Environment, Address string }
+	if !httpx.Decode(w, r, &input) {
+		return
+	}
+	input.Name = strings.TrimSpace(input.Name)
+	input.Environment = strings.TrimSpace(input.Environment)
+	input.Address = strings.TrimSpace(input.Address)
+	if !catalogString(input.Name, 128) || !catalogString(input.Environment, 64) || !catalogString(input.Address, 512) {
+		httpx.Fail(w, http.StatusBadRequest, "请填写有效的节点名称、环境和地址")
+		return
+	}
+	token, hash, err := catalogToken()
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "无法生成节点密钥")
+		return
+	}
+	ctx, projectID := r.Context(), r.PathValue("project")
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "节点登记失败")
+		return
+	}
+	defer tx.Rollback()
+	if _, err = httpx.RequireEnvironment(ctx, tx, projectID, input.Environment); err != nil {
+		httpx.ChangeHTTP(w, err)
+		return
+	}
+	if err = AuthorizeChange(ctx, tx, projectID, actor.ID, "admin"); err != nil {
+		httpx.ChangeHTTP(w, err)
+		return
+	}
+	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `INSERT INTO nodes
+		(id,project_id,name,environment,address,token_hash)
+		VALUES ($1,$2,$3,$4,$5,$6) RETURNING `+CatalogNodeColumns,
+		store.UID(), projectID, input.Name, input.Environment, input.Address, hash))
+	if catalogConflict(err) {
+		httpx.Fail(w, http.StatusConflict, "此环境已有同名节点")
+		return
+	}
+	if err != nil || catalogFinish(ctx, tx, projectID, actor.ID, "node.create", node.ID) != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "节点登记失败")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusCreated, CatalogNodeCredential{CatalogNode: node, Token: token})
+}
+
+func (s *Service) catalogOfflineNode(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	ctx, projectID, id := r.Context(), r.PathValue("project"), r.PathValue("node")
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "节点停用失败")
+		return
+	}
+	defer tx.Rollback()
+	if err = AuthorizeChange(ctx, tx, projectID, actor.ID, "operator"); err != nil {
+		httpx.ChangeHTTP(w, err)
+		return
+	}
+	if err = store.LockReleaseProject(ctx, tx, projectID); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	var active bool
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM relay_release_tasks t JOIN relay_releases r ON r.id=t.release_id WHERE r.project_id=$1 AND t.node_id=$2 AND t.status IN ('running','queued'))", projectID, id).Scan(&active); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if active {
+		httpx.Fail(w, 409, "节点仍有在途任务，请先处理任务再停用")
+		return
+	}
+	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `UPDATE nodes
+		SET disabled_at=COALESCE(disabled_at,now())
+		WHERE project_id=$1 AND id=$2 RETURNING `+CatalogNodeColumns, projectID, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, http.StatusNotFound, "节点不存在")
+		return
+	}
+	if err != nil || catalogFinish(ctx, tx, projectID, actor.ID, "node.offline", id) != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "节点停用失败")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, node)
+}
+
+func (s *Service) catalogRotateNode(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "admin")
+	if !ok {
+		return
+	}
+	token, hash, err := catalogToken()
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "无法生成节点密钥")
+		return
+	}
+	ctx, projectID, id := r.Context(), r.PathValue("project"), r.PathValue("node")
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "节点密钥轮换失败")
+		return
+	}
+	defer tx.Rollback()
+	if err = AuthorizeChange(ctx, tx, projectID, actor.ID, "admin"); err != nil {
+		httpx.ChangeHTTP(w, err)
+		return
+	}
+	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `UPDATE nodes SET token_hash=$3,disabled_at=NULL,last_seen=NULL
+		WHERE project_id=$1 AND id=$2 RETURNING `+CatalogNodeColumns, projectID, id, hash))
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, http.StatusNotFound, "节点不存在")
+		return
+	}
+	if err != nil || catalogFinish(ctx, tx, projectID, actor.ID, "node.rotate", id) != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "节点密钥轮换失败")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, CatalogNodeCredential{CatalogNode: node, Token: token})
+}
+
+const catalogConfigColumns = "config_id, name, environment, version, id, content"
+
+func scanCatalogConfig(row CatalogScanner) (catalogConfig, error) {
+	var c catalogConfig
+	err := row.Scan(&c.ID, &c.Name, &c.Environment, &c.Version, &c.VersionID, &c.Content)
+	return c, err
+}
+
+func readCatalogConfigs(w http.ResponseWriter, rows *sql.Rows, requireExisting bool) {
+	defer rows.Close()
+	items := make([]catalogConfig, 0)
+	for rows.Next() {
+		item, err := scanCatalogConfig(rows)
+		if err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "无法读取配置")
+			return
+		}
+		items = append(items, item)
+	}
+	if rows.Err() != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "无法读取配置")
+		return
+	}
+	if requireExisting && len(items) == 0 {
+		httpx.Fail(w, http.StatusNotFound, "配置不存在")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, CatalogItems[catalogConfig]{Items: items})
+}
+
+func (s *Service) catalogListConfigs(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+catalogConfigColumns+` FROM (
+		SELECT DISTINCT ON (config_id) `+catalogConfigColumns+` FROM config_versions
+		WHERE project_id=$1 AND ($2='' OR environment=$2)
+		ORDER BY config_id, version DESC
+	) AS latest ORDER BY environment, name, config_id`, r.PathValue("project"), strings.TrimSpace(r.URL.Query().Get("environment")))
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "配置列表暂不可用")
+		return
+	}
+	readCatalogConfigs(w, rows, false)
+}
+
+func (s *Service) catalogConfigHistory(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+catalogConfigColumns+` FROM config_versions
+		WHERE project_id=$1 AND config_id=$2 ORDER BY version DESC`, r.PathValue("project"), r.PathValue("config"))
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "无法读取配置历史")
+		return
+	}
+	readCatalogConfigs(w, rows, true)
+}
+
+func catalogContentValid(content *string) bool {
+	return content != nil && len(*content) <= maxConfigurationBytes && utf8.ValidString(*content) &&
+		!strings.ContainsRune(*content, '\x00')
+}
+
+func insertCatalogConfig(ctx context.Context, tx *sql.Tx, projectID string, config catalogConfig) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO config_versions
+		(id,project_id,config_id,name,version,content,environment)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+		config.VersionID, projectID, config.ID, config.Name, config.Version, config.Content, config.Environment)
+	return err
+}
+
+func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var input struct {
+		Name, Environment string
+		Content           *string
+	}
+	if !httpx.DecodeLimit(w, r, &input, 6*maxConfigurationBytes+4096) {
+		return
+	}
+	input.Name, input.Environment = strings.TrimSpace(input.Name), strings.TrimSpace(input.Environment)
+	if !catalogString(input.Name, 128) || !catalogString(input.Environment, 64) || !catalogContentValid(input.Content) {
+		httpx.Fail(w, http.StatusBadRequest, "请填写名称和环境，配置内容最多 1 MiB")
+		return
+	}
+	ctx, projectID := r.Context(), r.PathValue("project")
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "配置创建失败")
+		return
+	}
+	defer tx.Rollback()
+	if _, err = httpx.RequireEnvironment(ctx, tx, projectID, input.Environment); err != nil {
+		httpx.ChangeHTTP(w, err)
+		return
+	}
+	if err = AuthorizeChange(ctx, tx, projectID, actor.ID, "operator"); err != nil {
+		httpx.ChangeHTTP(w, err)
+		return
+	}
+	config := catalogConfig{ID: store.UID(), Name: input.Name, Environment: input.Environment, Version: 1,
+		VersionID: store.UID(), Content: *input.Content}
+	row, err := tx.ExecContext(ctx, `INSERT INTO config_sets (id,project_id,name,environment,current_version)
+		SELECT $1,$2,$3,$4,1 WHERE NOT EXISTS
+		(SELECT 1 FROM config_versions WHERE project_id=$2 AND name=$3 AND environment=$4)`,
+		config.ID, projectID, config.Name, config.Environment)
+	if catalogConflict(err) {
+		httpx.Fail(w, http.StatusConflict, "此环境已有同名配置")
+		return
+	}
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "配置创建失败")
+		return
+	}
+	changed, err := row.RowsAffected()
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "配置创建失败")
+		return
+	}
+	if changed == 0 {
+		httpx.Fail(w, http.StatusConflict, "此环境已有同名配置")
+		return
+	}
+	if insertCatalogConfig(ctx, tx, projectID, config) != nil ||
+		catalogFinish(ctx, tx, projectID, actor.ID, "config.create", config.ID) != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "配置创建失败")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, config)
+}
+
+func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var input struct {
+		ExpectedVersion int     `json:"expectedVersion"`
+		Content         *string `json:"content"`
+	}
+	if !httpx.DecodeLimit(w, r, &input, 6*maxConfigurationBytes+4096) {
+		return
+	}
+	if input.ExpectedVersion < 1 || !catalogContentValid(input.Content) {
+		httpx.Fail(w, http.StatusBadRequest, "请提供当前修订号，配置内容最多 1 MiB")
+		return
+	}
+	ctx, projectID, id := r.Context(), r.PathValue("project"), r.PathValue("config")
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "配置更新失败")
+		return
+	}
+	defer tx.Rollback()
+	if err = AuthorizeChange(ctx, tx, projectID, actor.ID, "operator"); err != nil {
+		httpx.ChangeHTTP(w, err)
+		return
+	}
+	config := catalogConfig{ID: id, VersionID: store.UID(), Content: *input.Content}
+	// Existing fixtures may supply version rows before a configuration head exists.
+	_, err = tx.ExecContext(ctx, `INSERT INTO config_sets (id,project_id,name,environment,current_version)
+		SELECT config_id,project_id,name,environment,version FROM config_versions
+		WHERE project_id=$1 AND config_id=$2 AND NOT EXISTS
+			(SELECT 1 FROM config_sets WHERE project_id=$1 AND id=$2)
+		ORDER BY version DESC LIMIT 1 ON CONFLICT (id) DO NOTHING`, projectID, id)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "配置更新失败")
+		return
+	}
+	err = tx.QueryRowContext(ctx, `UPDATE config_sets SET current_version=current_version+1
+		WHERE project_id=$1 AND id=$2 AND current_version=$3
+		RETURNING name,environment,current_version`,
+		projectID, id, input.ExpectedVersion).Scan(&config.Name, &config.Environment, &config.Version)
+	if errors.Is(err, sql.ErrNoRows) {
+		var current int
+		err = tx.QueryRowContext(ctx, "SELECT current_version FROM config_sets WHERE project_id=$1 AND id=$2",
+			projectID, id).Scan(&current)
+		if errors.Is(err, sql.ErrNoRows) {
+			httpx.Fail(w, http.StatusNotFound, "配置不存在")
+		} else if err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "配置更新失败")
+		} else {
+			httpx.Fail(w, http.StatusConflict, "配置已被其他人更新，请查看最新修订")
+		}
+		return
+	}
+	if err != nil || insertCatalogConfig(ctx, tx, projectID, config) != nil ||
+		catalogFinish(ctx, tx, projectID, actor.ID, "config.update", config.ID) != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "配置更新失败")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, config)
+}
+
+func scanCatalogArtifact(row CatalogScanner) (catalogArtifact, error) {
+	var a catalogArtifact
+	err := row.Scan(&a.ID, &a.Name, &a.Version, &a.Filename, &a.SHA256, &a.Size)
+	return a, err
+}
+
+func (s *Service) catalogListArtifacts(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT id,name,version,filename,sha256,octet_length(body)
+		FROM artifacts WHERE project_id=$1 ORDER BY name,version,id`, r.PathValue("project"))
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "制品列表暂不可用")
+		return
+	}
+	defer rows.Close()
+	items := make([]catalogArtifact, 0)
+	for rows.Next() {
+		item, err := scanCatalogArtifact(rows)
+		if err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, "无法读取制品")
+			return
+		}
+		items = append(items, item)
+	}
+	if rows.Err() != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "无法读取制品")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, CatalogItems[catalogArtifact]{Items: items})
+}
+
+func (s *Service) catalogUploadArtifact(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxArtifactBytes+(1<<20))
+	err := r.ParseMultipartForm(4 << 20)
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			httpx.Fail(w, http.StatusRequestEntityTooLarge, "软件文件超过 128 MiB")
+		} else {
+			httpx.Fail(w, http.StatusBadRequest, "请提交软件名称、版本和文件")
+		}
+		return
+	}
+	s.catalogStoreArtifact(w, r, actor)
+}
+
+func (s *Service) catalogStoreArtifact(w http.ResponseWriter, r *http.Request, actor httpx.Actor) {
+	values := r.MultipartForm.Value
+	if len(values["name"]) != 1 || len(values["version"]) != 1 || len(r.MultipartForm.File["file"]) != 1 {
+		httpx.Fail(w, http.StatusBadRequest, "每次上传须提交一个名称、一个版本和一个文件")
+		return
+	}
+	name := strings.TrimSpace(values["name"][0])
+	version := strings.TrimSpace(values["version"][0])
+	if !catalogString(name, 128) || !catalogString(version, 64) {
+		httpx.Fail(w, http.StatusBadRequest, "软件名称或版本格式无效")
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "无法读取上传文件")
+		return
+	}
+	defer file.Close()
+	filename := path.Base(strings.ReplaceAll(header.Filename, "\\", "/"))
+	if !catalogString(filename, 255) || filename == "." || filename == ".." || filename == "/" {
+		httpx.Fail(w, http.StatusBadRequest, "软件文件名无效")
+		return
+	}
+	if header.Size > maxArtifactBytes {
+		httpx.Fail(w, http.StatusRequestEntityTooLarge, "软件文件超过 128 MiB")
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(file, maxArtifactBytes+1))
+	if err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "无法读取上传文件")
+		return
+	}
+	if len(body) == 0 {
+		httpx.Fail(w, 422, "软件文件不能为空")
+		return
+	}
+	if len(body) > maxArtifactBytes {
+		httpx.Fail(w, http.StatusRequestEntityTooLarge, "软件文件超过 128 MiB")
+		return
+	}
+	digest := sha256.Sum256(body)
+	item := catalogArtifact{ID: store.UID(), Name: name, Version: version, Filename: filename,
+		SHA256: hex.EncodeToString(digest[:]), Size: int64(len(body))}
+	ctx, projectID := r.Context(), r.PathValue("project")
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "制品未保存")
+		return
+	}
+	defer tx.Rollback()
+	if err = AuthorizeChange(ctx, tx, projectID, actor.ID, "operator"); err != nil {
+		httpx.ChangeHTTP(w, err)
+		return
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO artifacts (id,project_id,name,version,filename,sha256,body)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)`, item.ID, projectID, item.Name, item.Version, item.Filename, item.SHA256, body)
+	if catalogConflict(err) {
+		httpx.Fail(w, http.StatusConflict, "同名软件的这个版本已存在")
+		return
+	}
+	if err != nil || catalogFinish(ctx, tx, projectID, actor.ID, "artifact.upload", item.ID) != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "制品未保存")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, item)
+}
+
+func (s *Service) catalogDownloadArtifact(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	var filename, hash string
+	var body []byte
+	err := s.DB.QueryRowContext(r.Context(), `SELECT filename,sha256,body FROM artifacts
+		WHERE project_id=$1 AND id=$2`, r.PathValue("project"), r.PathValue("artifact")).Scan(&filename, &hash, &body)
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, http.StatusNotFound, "制品不存在")
+		return
+	}
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "下载制品失败")
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
+	w.Header().Set("ETag", `"`+hash+`"`)
+	http.ServeContent(w, r, filename, time.Time{}, bytes.NewReader(body))
+}

@@ -1,0 +1,273 @@
+package app
+
+import (
+	"context"
+	"database/sql"
+	"hiops/internal/approval"
+	auditpkg "hiops/internal/audit"
+	"hiops/internal/cmdb"
+	"hiops/internal/configcenter"
+	"hiops/internal/delivery"
+	"hiops/internal/deploy"
+	"hiops/internal/flow"
+	"hiops/internal/gateway"
+	"hiops/internal/iam"
+	"hiops/internal/node"
+	"hiops/internal/observe"
+	"hiops/internal/ops"
+	"hiops/internal/release"
+	"hiops/internal/software"
+	"hiops/internal/store"
+	"hiops/internal/upgrade"
+)
+
+type schemaMigration = store.Migration
+
+const integritySchema = `
+CREATE UNIQUE INDEX IF NOT EXISTS immutable_config_head ON config_sets(project_id,id);
+INSERT INTO config_sets(id,project_id,name,environment,current_version)
+ SELECT DISTINCT ON (v.project_id,v.config_id) v.config_id,v.project_id,v.name,v.environment,v.version FROM config_versions v
+ WHERE NOT EXISTS(SELECT 1 FROM config_sets h WHERE h.id=v.config_id) ORDER BY v.project_id,v.config_id,v.version DESC ON CONFLICT DO NOTHING;
+ALTER TABLE config_versions ADD CONSTRAINT config_revision_head FOREIGN KEY(project_id,config_id) REFERENCES config_sets(project_id,id);
+ALTER TABLE config_sets ADD CONSTRAINT config_head_environment FOREIGN KEY(project_id,environment) REFERENCES project_environments(project_id,slug);
+ALTER TABLE nodes ADD CONSTRAINT catalog_node_environment FOREIGN KEY(project_id,environment) REFERENCES project_environments(project_id,slug);
+CREATE UNIQUE INDEX IF NOT EXISTS node_project_identity ON nodes(project_id,id);
+ALTER TABLE inventory_assets ADD CONSTRAINT asset_node_project FOREIGN KEY(project_id,node_id) REFERENCES nodes(project_id,id);
+ALTER TABLE inventory_assets ADD CONSTRAINT asset_environment FOREIGN KEY(project_id,environment) REFERENCES project_environments(project_id,slug);
+CREATE UNIQUE INDEX IF NOT EXISTS config_project_version_identity ON config_versions(project_id,id);
+CREATE UNIQUE INDEX IF NOT EXISTS artifact_project_identity ON artifacts(project_id,id);
+ALTER TABLE relay_releases ADD CONSTRAINT release_project_config FOREIGN KEY(project_id,config_version_id) REFERENCES config_versions(project_id,id);
+ALTER TABLE relay_releases ADD CONSTRAINT release_project_artifact FOREIGN KEY(project_id,artifact_id) REFERENCES artifacts(project_id,id);
+CREATE UNIQUE INDEX IF NOT EXISTS release_project_identity ON relay_releases(project_id,id);
+ALTER TABLE flow_steps ADD CONSTRAINT flow_release_project FOREIGN KEY(project_id,release_id) REFERENCES relay_releases(project_id,id);
+CREATE UNIQUE INDEX IF NOT EXISTS change_project_identity ON change_plans(project_id,id);
+ALTER TABLE flow_steps ADD CONSTRAINT flow_change_project FOREIGN KEY(project_id,change_id) REFERENCES change_plans(project_id,id);
+CREATE OR REPLACE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+ RAISE EXCEPTION '已固定的版本或决策记录不可覆盖' USING ERRCODE='23514',CONSTRAINT='relay_immutable_revision';
+ END $$;
+CREATE TRIGGER config_versions_frozen BEFORE UPDATE OR DELETE ON config_versions FOR EACH ROW EXECUTE FUNCTION deny_frozen_overwrite();
+CREATE TRIGGER artifact_versions_frozen BEFORE UPDATE OR DELETE ON artifacts FOR EACH ROW EXECUTE FUNCTION deny_frozen_overwrite();
+CREATE TRIGGER workflow_versions_frozen BEFORE UPDATE OR DELETE ON flow_versions FOR EACH ROW EXECUTE FUNCTION deny_frozen_overwrite();
+CREATE TRIGGER parameter_versions_frozen BEFORE UPDATE OR DELETE ON parameter_history FOR EACH ROW EXECUTE FUNCTION deny_frozen_overwrite();
+CREATE TRIGGER approval_history_frozen BEFORE UPDATE OR DELETE ON change_decisions FOR EACH ROW EXECUTE FUNCTION deny_frozen_overwrite();
+CREATE TRIGGER audit_history_frozen BEFORE UPDATE OR DELETE ON audit_events FOR EACH ROW EXECUTE FUNCTION deny_frozen_overwrite();
+CREATE TRIGGER inventory_history_frozen BEFORE UPDATE OR DELETE ON inventory_history FOR EACH ROW EXECUTE FUNCTION deny_frozen_overwrite();
+`
+
+func applySchema(ctx context.Context, tx *sql.Tx) error {
+	return store.ApplyMigrations(ctx, tx, schemaMigrations())
+}
+
+func schemaMigrations() []schemaMigration {
+	return []schemaMigration{
+		{Version: 1, Name: "项目与身份", DDL: baseSchema, PerEnvironment: false},
+		{Version: 2, Name: "资源目录与软件库", DDL: release.CatalogSchema, PerEnvironment: false},
+		{Version: 3, Name: "发布任务与回执", DDL: release.ReleaseSchema, PerEnvironment: false},
+		{Version: 4, Name: "应用环境与参数", DDL: environmentSchema, PerEnvironment: false},
+		{Version: 5, Name: "生产变更", DDL: release.ChangeSchema, PerEnvironment: false},
+		{Version: 6, Name: "资产拓扑与分配", DDL: cmdb.InventorySchema, PerEnvironment: false},
+		{Version: 7, Name: "工作流", DDL: flow.FlowSchema, PerEnvironment: false},
+		{Version: 8, Name: "接口观测与告警", DDL: observe.TelemetrySchema, PerEnvironment: false},
+		{Version: 9, Name: "企业身份", DDL: iam.SSOSchema, PerEnvironment: false},
+		{Version: 10, Name: "跨项目外键与快照不可变", DDL: integritySchema, PerEnvironment: false},
+		{Version: 11, Name: "计划调度", DDL: flow.ScheduleSchema, PerEnvironment: false},
+		{Version: 12, Name: "应用发布授权", DDL: iam.AppAccessSchema, PerEnvironment: false},
+		{Version: 13, Name: "接口规则与调用记录", DDL: gateway.NativeSchema, PerEnvironment: false},
+		{Version: 15, Name: "LiveOps 运行时规则与调用记录", DDL: gateway.Schema, PerEnvironment: true},
+		{Version: 16, Name: "LiveOps 交付工程与进度", DDL: delivery.Schema, PerEnvironment: true},
+		{Version: 17, Name: "LiveOps CMDB 建模", DDL: cmdb.Schema, PerEnvironment: true},
+		{Version: 18, Name: "LiveOps 配置中心与元数据", DDL: configcenter.Schema, PerEnvironment: true},
+		{Version: 19, Name: "LiveOps 主数据异步投递", DDL: configcenter.PushSchema, PerEnvironment: true},
+		{Version: 20, Name: "LiveOps 交付服务目录", DDL: delivery.CatalogSchema, PerEnvironment: true},
+		{Version: 21, Name: "LiveOps 软件版本及文件引用", DDL: software.Schema, PerEnvironment: true},
+		{Version: 22, Name: "LiveOps 交付日志层级", DDL: delivery.LogSchema, PerEnvironment: true},
+		{Version: 23, Name: "LiveOps 软件发布操作记录", DDL: software.RecordSchema, PerEnvironment: true},
+		{Version: 24, Name: "LiveOps 运行时规则及路由登记", DDL: gateway.ManageSchema, PerEnvironment: true},
+		{Version: 25, Name: "LiveOps 主数据投递目的地", DDL: configcenter.DestinationSchema, PerEnvironment: true},
+		{Version: 26, Name: "LiveOps IAM 登录与应用标识", DDL: iam.LegacyPortalIdentitySchema, PerEnvironment: false},
+		{Version: 27, Name: "LiveOps 门户角色与栏目", DDL: iam.MenuSchema + "\nALTER TABLE sessions ADD COLUMN portal_role text;", PerEnvironment: false},
+		{Version: 28, Name: "LiveOps 交付准备与服务执行记录", DDL: delivery.PreparationSchema, PerEnvironment: true},
+		{Version: 29, Name: "LiveOps 门户作业与统计数据", DDL: ops.DashboardSchema, PerEnvironment: true},
+		{Version: 31, Name: "交付服务规格索引", DDL: delivery.SpecificationSchema, PerEnvironment: true},
+		{Version: 32, Name: "本地账号生命周期与审计", DDL: iam.NativeAccountsSchema, PerEnvironment: false},
+		{Version: 33, Name: "LiveOps 专属账号启用", DDL: iam.IdentityDirectorySchema, PerEnvironment: false},
+		{Version: 34, Name: "系统环境与环境授权", DDL: systemEnvironmentSchema, PerEnvironment: false},
+		{Version: 35, Name: "业务环境存储登记", DDL: environmentStorageSchema, PerEnvironment: false},
+		{Version: 38, Name: "应用模板索引", DDL: deploy.Schema, PerEnvironment: true},
+		{Version: 39, Name: "系统业务字典", DDL: configcenter.DictionarySchema, PerEnvironment: true},
+		{Version: 40, Name: "系统操作日志", DDL: auditpkg.OperationLogSchema, PerEnvironment: false},
+		{Version: 42, Name: "制品路径规则及分组", DDL: delivery.RulesSchema, PerEnvironment: true},
+		{Version: 43, Name: "制品仓库与分类", DDL: delivery.RepositorySchema, PerEnvironment: true},
+		{Version: 44, Name: "基础作业步骤、主机及执行日志", DDL: ops.BasicLogSchema, PerEnvironment: true},
+		{Version: 45, Name: "产品与应用层级", DDL: software.ArchitectureSchema, PerEnvironment: true},
+		{Version: 47, Name: "应用配置版本与读取凭证", DDL: configcenter.ConfigSchema, PerEnvironment: true},
+		{Version: 48, Name: "本地账号旧协议目录编号", DDL: iam.AccountDirectorySchema, PerEnvironment: false},
+		{Version: 49, Name: "证书参数及有效期", DDL: delivery.CertificateSchema, PerEnvironment: true},
+		{Version: 51, Name: "运行时路由限流窗口", DDL: gateway.DispatchSchema, PerEnvironment: true},
+		{Version: 52, Name: "环境文件收发与分片回执", DDL: software.TransferSchema, PerEnvironment: true},
+		{Version: 53, Name: "环境业务权限集、接口规则与成员绑定", DDL: iam.AccessPoliciesSchema(), PerEnvironment: false},
+		{Version: 54, Name: "工程版本和制品明细", DDL: delivery.PackageSchema, PerEnvironment: true},
+		{Version: 55, Name: "制品检查与传送回执队列", DDL: delivery.PackageWorkSchema, PerEnvironment: true},
+		{Version: 56, Name: "交付工程服务参数文件导入", DDL: delivery.ParameterImportSchema, PerEnvironment: true},
+		{Version: 57, Name: "环境执行主节点连接登记", DDL: node.MasterConfigSchema, PerEnvironment: true},
+		{Version: 58, Name: "Go 平台发行与就绪记录", DDL: upgrade.InstallationSchema, PerEnvironment: false},
+		{Version: 60, Name: "工程服务执行队列和人工暂停点", DDL: engineeringRunSchema, PerEnvironment: true},
+		{Version: 61, Name: "登记节点的托管服务动作与回执", DDL: node.NodeLifecycleSchema, PerEnvironment: false},
+		{Version: 62, Name: "软件制品上传分片与完成回执", DDL: delivery.ManualUploadSchema, PerEnvironment: true},
+		{Version: 63, Name: "环境高风险操作审批及一次性凭据", DDL: approval.Schema, PerEnvironment: false},
+		{Version: 64, Name: "平台发行候选、升级审批及安装回执", DDL: upgrade.PlatformUpgradeSchema, PerEnvironment: false},
+		{Version: 65, Name: "基础运维的文件快照及逐节点作业回执", DDL: ops.BasicNodeOperationsSchema(), PerEnvironment: true},
+		{Version: 66, Name: "制品解包和镜像任务状态", DDL: delivery.KittingWorkSchema, PerEnvironment: true},
+		{Version: 67, Name: "工程第八阶段模板导入与校验队列", DDL: engineeringTemplateQueueSchema, PerEnvironment: true},
+		{Version: 68, Name: "登记节点间的连通性测试和回执", DDL: node.NodePeerProbeSchema, PerEnvironment: false},
+		{Version: 69, Name: "节点程序候选、安装请求和启动回执", DDL: node.NodeAgentInstallSchema, PerEnvironment: false},
+		{Version: 70, Name: "原操作日志和工程参数归档清理水位", DDL: legacyMaintenanceSchema, PerEnvironment: false},
+		{Version: 72, Name: "环境镜像仓库及加密凭据", DDL: environmentRegistrySchema, PerEnvironment: false},
+		{Version: 73, Name: "运行时原路由调用与限流日志", DDL: gateway.RequestInfoSchema, PerEnvironment: true},
+		{Version: 74, Name: "工程模板校验受理时保存环境参数", DDL: engineeringValidationSnapshotSchema, PerEnvironment: true},
+		{Version: 75, Name: "工程模板队列有序领取索引", DDL: engineeringTemplateQueueIndexesSchema, PerEnvironment: true},
+		{Version: 76, Name: "应用部署运行作业输入", DDL: deploy.RuntimeWorkSchema, PerEnvironment: true},
+		{Version: 77, Name: "环境内的部署全局参数目标", DDL: `ALTER TABLE projects ADD COLUMN IF NOT EXISTS local_deployment_parameters boolean NOT NULL DEFAULT false`, PerEnvironment: false},
+		{Version: 78, Name: "部署模板声明的环境参数索引", DDL: `CREATE INDEX IF NOT EXISTS liveops_deployment_default_parameter ON legacy_deploy_parameter_version
+ (appid,(translate(key_name,'.-','__') COLLATE "C"),(key_name COLLATE "C"),last_updated_time DESC NULLS LAST,id)
+ WHERE parameter_type='global' AND version_tag='last' AND key_value IS NOT NULL`, PerEnvironment: true},
+		{Version: 81, Name: "工程第六阶段服务参数导入租约", DDL: delivery.ParameterImportWorkSchema, PerEnvironment: true},
+		{Version: 85, Name: "已有主机的软件安装格式", DDL: `ALTER TABLE relay_releases ADD COLUMN package_format text NOT NULL DEFAULT '' CHECK (package_format IN ('','executable','elasticsearch-tar'))`, PerEnvironment: false},
+		{Version: 86, Name: "已有主机首次接入凭据与回执", DDL: node.NodeEnrollmentSchema, PerEnvironment: false},
+		{Version: 87, Name: "已安装主机软件的服务生命周期和回执", DDL: node.InstalledServicesSchema, PerEnvironment: false},
+		{Version: 91, Name: "已登记 Salt 主控和 Minion 的授权范围", DDL: node.SaltMinionBindingSchema, PerEnvironment: true},
+		{Version: 92, Name: "环境 Salt 文件分发及逐主机作业回执", DDL: node.SaltFileSchema, PerEnvironment: true},
+		{Version: 93, Name: "环境 Salt 文件分发的目录创建和版本备份回执", DDL: node.SaltFileCreateParentsSchema, PerEnvironment: true},
+		{Version: ops.FoundationSaltJobSchemaVersion, Name: "基础文件分发的已登记 Salt 目标与原作业关联", DDL: ops.FoundationSaltJobSchema, PerEnvironment: true},
+		{Version: ops.FoundationSaltOpsSchemaVersion, Name: "基础运维 Salt 脚本执行、反向收集与原 Salt 作业回执", DDL: ops.FoundationSaltOpsSchema, PerEnvironment: true},
+		{Version: 97, Name: "私有镜像仓库自签证书与局域网 HTTP 开关", DDL: environmentRegistryPrivateTLSSchema, PerEnvironment: false},
+		{Version: 98, Name: "1.9.13.535 部署规格历史、SQL 版本表与三方齐套配置表", DDL: v535BusinessTablesSchema, PerEnvironment: true},
+		{Version: 99, Name: "对象存储单仓库协议/区域与通知表 1.9.13.535 字段对齐", DDL: v99ProtocolAndNotifySchema, PerEnvironment: true},
+	}
+}
+
+const v99ProtocolAndNotifySchema = `
+ALTER TABLE ops_obsconfig_t ADD COLUMN IF NOT EXISTS signature_version text NOT NULL DEFAULT '';
+ALTER TABLE ops_obsconfig_t ADD COLUMN IF NOT EXISTS region text NOT NULL DEFAULT '';
+ALTER TABLE foundation_notify_message ADD COLUMN IF NOT EXISTS notify_title varchar(256) NOT NULL DEFAULT '';
+ALTER TABLE foundation_notify_message ADD COLUMN IF NOT EXISTS notify_content varchar(2048) NOT NULL DEFAULT '';
+ALTER TABLE foundation_notify_message ADD COLUMN IF NOT EXISTS notify_type varchar(16) NOT NULL DEFAULT '0';
+ALTER TABLE foundation_notify_message ADD COLUMN IF NOT EXISTS notify_date timestamp;
+ALTER TABLE foundation_notify_message ADD COLUMN IF NOT EXISTS notify_display_day int NOT NULL DEFAULT 0;
+ALTER TABLE foundation_notify_message ADD COLUMN IF NOT EXISTS created_date timestamp;
+ALTER TABLE foundation_notify_message ADD COLUMN IF NOT EXISTS last_updated_by varchar(32) NOT NULL DEFAULT '';
+ALTER TABLE foundation_notify_message ADD COLUMN IF NOT EXISTS last_updated_date timestamp;
+`
+
+const v535BusinessTablesSchema = `
+ALTER TABLE legacy_deploy_service_specification ADD COLUMN IF NOT EXISTS enable_tag text NOT NULL DEFAULT '1';
+ALTER TABLE legacy_deploy_service_specification ADD COLUMN IF NOT EXISTS specification_type text NOT NULL DEFAULT '默认规格';
+ALTER TABLE legacy_deploy_service_list ADD COLUMN IF NOT EXISTS cert_replace_template_id text NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS deploy_specification_history (
+ id text PRIMARY KEY,
+ source_id text NOT NULL DEFAULT '',
+ project_id text NOT NULL DEFAULT '',
+ history_id text NOT NULL DEFAULT '',
+ history_type text NOT NULL DEFAULT '',
+ service_name text NOT NULL DEFAULT '',
+ app_id text NOT NULL DEFAULT '',
+ template_match text NOT NULL DEFAULT '',
+ parameter_name text NOT NULL DEFAULT '',
+ cpu_apply text NOT NULL DEFAULT '',
+ cpu_limit text NOT NULL DEFAULT '',
+ memory_apply text NOT NULL DEFAULT '',
+ memory_limit text NOT NULL DEFAULT '',
+ node_apply bigint NOT NULL DEFAULT 0,
+ enable_tag text NOT NULL DEFAULT '1',
+ specification_type text NOT NULL DEFAULT '',
+ created_by text NOT NULL DEFAULT '',
+ created_time timestamp NOT NULL DEFAULT now(),
+ last_updated_by text NOT NULL DEFAULT '',
+ last_updated_time timestamp NOT NULL DEFAULT now(),
+ description text NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS deploy_specification_history_match_idx ON deploy_specification_history(template_match, created_time DESC, id);
+CREATE INDEX IF NOT EXISTS deploy_specification_history_project_idx ON deploy_specification_history(project_id, template_match);
+
+CREATE TABLE IF NOT EXISTS liveops_sql_versions (
+ sql_version text PRIMARY KEY,
+ file_name text NOT NULL DEFAULT '',
+ shasum text NOT NULL DEFAULT '',
+ execute_type text NOT NULL DEFAULT '',
+ execute_date text NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS project_service_config (
+ id text PRIMARY KEY,
+ code text NOT NULL DEFAULT '',
+ name text NOT NULL DEFAULT '',
+ description text NOT NULL DEFAULT '',
+ created_by text NOT NULL DEFAULT '',
+ created_time timestamp NOT NULL DEFAULT now(),
+ last_updated_by text NOT NULL DEFAULT '',
+ last_updated_time timestamp NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS project_service_config_history (
+ id text PRIMARY KEY,
+ cid text NOT NULL DEFAULT '',
+ tag text NOT NULL DEFAULT '',
+ version text NOT NULL DEFAULT '',
+ config text NOT NULL DEFAULT '',
+ created_by text NOT NULL DEFAULT '',
+ created_time timestamp NOT NULL DEFAULT now(),
+ last_updated_by text NOT NULL DEFAULT '',
+ last_updated_time timestamp NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS project_service_parameter (
+ id text PRIMARY KEY,
+ cid text NOT NULL DEFAULT '',
+ name text NOT NULL DEFAULT '',
+ value text NOT NULL DEFAULT '',
+ description text NOT NULL DEFAULT '',
+ created_by text NOT NULL DEFAULT '',
+ created_time timestamp NOT NULL DEFAULT now(),
+ last_updated_by text NOT NULL DEFAULT '',
+ last_updated_time timestamp NOT NULL DEFAULT now(),
+ appid text NOT NULL DEFAULT '',
+ mapping text NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS project_third_party (
+ id text PRIMARY KEY,
+ name text NOT NULL DEFAULT '',
+ version text NOT NULL DEFAULT '',
+ appid text NOT NULL DEFAULT '',
+ path text NOT NULL DEFAULT '',
+ description text NOT NULL DEFAULT '',
+ created_by text NOT NULL DEFAULT '',
+ last_updated_by text NOT NULL DEFAULT '',
+ created_time timestamp NOT NULL DEFAULT now(),
+ last_updated_time timestamp NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS project_third_party_dltask (
+ id text PRIMARY KEY,
+ name text NOT NULL DEFAULT '',
+ size text NOT NULL DEFAULT '',
+ status text NOT NULL DEFAULT '',
+ obs_path text NOT NULL DEFAULT '',
+ download_link text NOT NULL DEFAULT '',
+ created_by text NOT NULL DEFAULT '',
+ last_updated_by text NOT NULL DEFAULT '',
+ created_time timestamp NOT NULL DEFAULT now(),
+ last_updated_time timestamp NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS foundation_notify_message (
+ id text PRIMARY KEY,
+ title text NOT NULL DEFAULT '',
+ content text NOT NULL DEFAULT '',
+ level text NOT NULL DEFAULT '',
+ status text NOT NULL DEFAULT '',
+ created_by text NOT NULL DEFAULT '',
+ created_time timestamp NOT NULL DEFAULT now()
+);
+`

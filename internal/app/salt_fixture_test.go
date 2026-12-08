@@ -1,0 +1,44 @@
+package app
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+type lifecycleDBFixture struct {
+	t       *testing.T
+	server  *Server
+	handler http.Handler
+	cookie  *http.Cookie
+	actor   string
+}
+
+func newLifecycleDBFixture(t *testing.T) *lifecycleDBFixture {
+	t.Helper()
+	s, h := projectionServer(t, Options{LegacyAppID: "salt-fixture-app"})
+	f := &lifecycleDBFixture{t: t, server: s, handler: h, cookie: loginProjectionUser(t, h, "admin")}
+	identity, err := s.sessionActor(f.browser())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.actor = identity.ID
+	return f
+}
+
+func (f *lifecycleDBFixture) exec(query string, args ...any) {
+	f.t.Helper()
+	if _, err := f.server.DB.ExecContext(f.t.Context(), query, args...); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *lifecycleDBFixture) browser() *http.Request {
+	r := httptest.NewRequest(http.MethodPost, "/salt-request", nil).WithContext(f.t.Context())
+	r.AddCookie(f.cookie)
+	r.SetPathValue("project", "main")
+	r.Header.Set("ops-appid", f.server.legacyAppID())
+	r.Header.Set("userid", f.actor)
+	r.Header.Set("Prefer", "respond-async")
+	return r
+}

@@ -1,0 +1,326 @@
+package node
+
+import (
+	"context"
+	"crypto/subtle"
+	"database/sql"
+	"errors"
+	"net/http"
+	"net/netip"
+	"regexp"
+	"strings"
+
+	"hiops/internal/agentproto"
+	"hiops/internal/cmdb"
+)
+
+const enrollmentPath = "/environments/{project}/node-enrollments"
+
+var enrollmentHostName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,252}$`)
+
+type nodeEnrollmentInput struct {
+	Name              string `json:"name"`
+	Address           string `json:"address"`
+	Environment       string `json:"environment"`
+	NodeID            string `json:"nodeId,omitempty"`
+	ReplaceCredential bool   `json:"replaceCredential,omitempty"`
+}
+
+type enrollmentNode struct {
+	id, name, address, environment, version, credential string
+	disabled, seen                                      bool
+}
+
+type enrollmentBinding struct {
+	project, actor, actorVersion, membershipVersion string
+	projectRevision, targetRevision                 int
+	app, asset, nodeVersion                         string
+}
+
+func (s *Service) registerNodeEnrollment(m *http.ServeMux) {
+	s.handleAPI(m, "POST", enrollmentPath, s.createNodeEnrollment)
+	s.handleAPI(m, "GET", enrollmentPath, s.listNodeEnrollments)
+	s.handleAPI(m, "GET", enrollmentPath+"/{id}", s.getNodeEnrollment)
+	s.handleAPI(m, "POST", enrollmentPath+"/{id}/revoke", s.revokeNodeEnrollment)
+	s.handleAPI(m, "GET", enrollmentPath+"/agent", s.downloadEnrollmentAgent)
+	s.handleAgentRoute(m, "POST", agentproto.EnrollClaimPath, s.claimNodeEnrollment)
+	s.handleAgentRoute(m, "POST", agentproto.EnrollObservePath, s.observeNodeEnrollment)
+}
+
+func (s *Service) createNodeEnrollment(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.project(w, r, "admin")
+	if !ok {
+		return
+	}
+	var input nodeEnrollmentInput
+	if !decodeLimit(w, r, &input, 4<<10) {
+		return
+	}
+	record, err := s.issueNodeEnrollment(r, actor.ID, input, "")
+	if err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, record)
+}
+
+func (s *Service) issueLegacyNodeEnrollment(r *http.Request, name, address, environment string) (agentproto.EnrollRecord, error) {
+	out, err := s.rootService().issueNodeEnrollment(r, r.Header.Get("userid"), nodeEnrollmentInput{
+		Name: name, Address: address, Environment: environment,
+	}, s.legacyAppID())
+	var problem *releaseError
+	if errors.As(err, &problem) {
+		return out, cmdb.RejectHostEnrollment(problem.Message)
+	}
+	return out, err
+}
+
+func enrollmentIP(value string) (netip.Addr, bool) {
+	ip, err := netip.ParseAddr(value)
+	if err != nil || ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() || ip.Unmap() == netip.MustParseAddr("255.255.255.255") {
+		return netip.Addr{}, false
+	}
+	return ip.Unmap(), true
+}
+
+func sameEnrollmentIP(first, second string) bool {
+	a, okA := enrollmentIP(first)
+	b, okB := enrollmentIP(second)
+	return okA && okB && a == b
+}
+
+func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input nodeEnrollmentInput, cmdbApp string) (agentproto.EnrollRecord, error) {
+	input.Name, input.Address, input.Environment = strings.TrimSpace(input.Name), strings.TrimSpace(input.Address), strings.TrimSpace(input.Environment)
+	ip, validIP := enrollmentIP(input.Address)
+	if !validIP || !enrollmentHostName.MatchString(input.Name) ||
+		(input.NodeID != "" && !validReleaseText(input.NodeID, 128)) ||
+		(input.Environment != "" && !validReleaseEnvironment(input.Environment)) ||
+		(input.ReplaceCredential && input.NodeID == "") {
+		return agentproto.EnrollRecord{}, &releaseError{Status: 422, Message: "请提供确切的主机名、主机 IP 和有效的部署目标"}
+	}
+	if cmdbApp == "" {
+		input.Address = ip.String()
+	}
+	artifactDigest, err := s.enrollmentAgentDigest()
+	if err != nil {
+		return agentproto.EnrollRecord{}, &releaseError{Status: 503, Message: "首次接入的可信 Go Agent 发行文件不可用"}
+	}
+	token, err := randomReleaseLease()
+	if err != nil {
+		return agentproto.EnrollRecord{}, err
+	}
+	ctx := r.Context()
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return agentproto.EnrollRecord{}, err
+	}
+	defer tx.Rollback()
+	binding := enrollmentBinding{project: r.PathValue("project"), actor: actor, app: cmdbApp}
+	if _, _, err = lockLocalSession(r, tx, actor, false); err != nil {
+		return agentproto.EnrollRecord{}, err
+	}
+	if err = lockReleaseProject(ctx, tx, binding.project); err != nil {
+		return agentproto.EnrollRecord{}, err
+	}
+	if err = readEnrollmentAuthority(ctx, tx, &binding); err != nil {
+		return agentproto.EnrollRecord{}, err
+	}
+	if cmdbApp != "" {
+		if err = s.withEnrollmentAsset(ctx, tx, &binding, input.Name, input.Address, false); err != nil {
+			return agentproto.EnrollRecord{}, err
+		}
+	}
+	nodes, err := matchingEnrollmentNodes(ctx, tx, binding.project, input.Name, input.Address)
+	if err != nil {
+		return agentproto.EnrollRecord{}, err
+	}
+	if len(nodes) > 1 {
+		return agentproto.EnrollRecord{}, &releaseError{Status: 409, Message: "当前环境内主机名或 IP 匹配多个节点"}
+	}
+	var node enrollmentNode
+	if len(nodes) == 1 {
+		node = nodes[0]
+		if node.name != input.Name || !sameEnrollmentIP(node.address, input.Address) ||
+			(input.NodeID != "" && node.id != input.NodeID) || node.disabled || node.seen {
+			return agentproto.EnrollRecord{}, &releaseError{Status: 409, Message: "主机身份冲突，或节点已纳管、停用或存在历史心跳"}
+		}
+		if input.Environment != "" && input.Environment != node.environment {
+			return agentproto.EnrollRecord{}, &releaseError{Status: 409, Message: "节点的部署目标已登记为其他值"}
+		}
+		input.Environment = node.environment
+		input.Address = node.address
+		if err = reissueEnrollmentNode(ctx, tx, binding, node, input); err != nil {
+			return agentproto.EnrollRecord{}, err
+		}
+	} else if input.NodeID != "" {
+		return agentproto.EnrollRecord{}, &releaseError{Status: 404, Message: "当前环境中不存在匹配此主机的节点"}
+	}
+	input.Environment, binding.projectRevision, binding.targetRevision, err =
+		resolveEnrollmentEnvironment(ctx, tx, binding.project, input.Environment)
+	if err != nil {
+		return agentproto.EnrollRecord{}, err
+	}
+	if node.id == "" {
+		node.id = uid()
+		// The normal node API compares a SHA-256 digest. An empty stored value
+		// cannot authenticate, including when the submitted bearer is empty.
+		err = tx.QueryRowContext(ctx, `INSERT INTO nodes(id,project_id,name,address,environment,token_hash)
+ VALUES($1,$2,$3,$4,$5,'') RETURNING xmin::text`, node.id, binding.project, input.Name, input.Address, input.Environment).Scan(&node.version)
+		if catalogConflict(err) {
+			return agentproto.EnrollRecord{}, &releaseError{Status: 409, Message: "当前部署目标已登记同名节点"}
+		}
+		if err != nil {
+			return agentproto.EnrollRecord{}, err
+		}
+	}
+	binding.nodeVersion = node.version
+	record := agentproto.EnrollRecord{ID: uid(), NodeID: node.id, Name: input.Name, Address: input.Address,
+		Environment: input.Environment, Status: "issued", Token: token}
+	err = tx.QueryRowContext(ctx, `INSERT INTO relay_node_enrollments
+ (id,project_id,node_id,actor,actor_version,membership_version,project_revision,target_revision,node_version,
+ node_name,node_address,node_environment,cmdb_app,cmdb_asset,token_hash,agent_sha256)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING expires_at`,
+		record.ID, binding.project, record.NodeID, binding.actor, binding.actorVersion, binding.membershipVersion,
+		binding.projectRevision, binding.targetRevision, binding.nodeVersion, record.Name, record.Address,
+		record.Environment, binding.app, binding.asset, tokenDigest(token), artifactDigest).Scan(&record.ExpiresAt)
+	if err == nil {
+		err = audit(ctx, tx, binding.project, actor, "node.enrollment.issue", record.ID)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		return agentproto.EnrollRecord{}, err
+	}
+	return record, nil
+}
+
+func readEnrollmentAuthority(ctx context.Context, tx *sql.Tx, binding *enrollmentBinding) error {
+	err := tx.QueryRowContext(ctx, `SELECT u.xmin::text,m.xmin::text FROM users u
+ JOIN memberships m ON m.user_id=u.id AND m.project_id=$1 AND m.role='admin'
+ WHERE u.id=$2 AND `+activeLocalAccount+` FOR SHARE OF u,m`, binding.project, binding.actor).
+		Scan(&binding.actorVersion, &binding.membershipVersion)
+	if errors.Is(err, sql.ErrNoRows) {
+		return &releaseError{Status: 403, Message: "签发账号已失去环境管理员权限"}
+	}
+	if err != nil {
+		return err
+	}
+	var bindings, enabled int
+	err = tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE enabled)
+ FROM (SELECT enabled FROM liveops_environment_bindings WHERE env=$1 FOR SHARE) b`, binding.project).Scan(&bindings, &enabled)
+	if err == nil && bindings > 0 && enabled == 0 {
+		return &releaseError{Status: 403, Message: "当前环境已暂停"}
+	}
+	return err
+}
+
+func matchingEnrollmentNodes(ctx context.Context, tx *sql.Tx, project, name, address string) ([]enrollmentNode, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,''),environment,xmin::text,token_hash,
+ (n.disabled_at IS NOT NULL OR EXISTS (SELECT 1 FROM inventory_assets a WHERE a.node_id=n.id AND a.retired_at IS NOT NULL)),
+ n.last_seen IS NOT NULL FROM nodes n
+ WHERE n.project_id=$1 AND (lower(n.name)=lower($2) OR n.address=$3 OR strpos(n.address,':')>0)
+ ORDER BY id FOR NO KEY UPDATE`, project, name, address)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var nodes []enrollmentNode
+	for rows.Next() {
+		var node enrollmentNode
+		if err := rows.Scan(&node.id, &node.name, &node.address, &node.environment, &node.version,
+			&node.credential, &node.disabled, &node.seen); err != nil {
+			return nil, err
+		}
+		if strings.EqualFold(node.name, name) || sameEnrollmentIP(node.address, address) {
+			nodes = append(nodes, node)
+		}
+	}
+	return nodes, rows.Err()
+}
+
+func reissueEnrollmentNode(ctx context.Context, tx *sql.Tx, binding enrollmentBinding, node enrollmentNode, in nodeEnrollmentInput) error {
+	_, err := tx.ExecContext(ctx, `UPDATE relay_node_enrollments SET status='expired',credential_hash=NULL
+ WHERE node_id=$1 AND status IN ('issued','claimed') AND expires_at<=clock_timestamp()`, node.id)
+	if err != nil {
+		return err
+	}
+	var active bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_node_enrollments
+ WHERE node_id=$1 AND status IN ('issued','claimed'))`, node.id).Scan(&active)
+	if err != nil {
+		return err
+	}
+	if active {
+		return &releaseError{Status: 409, Message: "节点仍有生效的接入票据，请等待到期或撤销后再签发"}
+	}
+	if node.credential == "" {
+		var previousApp, previousAsset string
+		err = tx.QueryRowContext(ctx, `SELECT cmdb_app,cmdb_asset FROM relay_node_enrollments
+ WHERE node_id=$1 ORDER BY created_at DESC,id LIMIT 1`, node.id).Scan(&previousApp, &previousAsset)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && (previousApp != binding.app || previousAsset != binding.asset) {
+			return &releaseError{Status: 409, Message: "请从原资产所属入口为此节点重新签发"}
+		}
+		return err
+	}
+	if binding.app != "" || in.NodeID != node.id || !in.ReplaceCredential {
+		return &releaseError{Status: 409, Message: "接入已登记节点需要指定 nodeId 并明确同意更换节点凭据"}
+	}
+	return ensureEnrollmentNodeIdle(ctx, tx, node)
+}
+
+func ensureEnrollmentNodeIdle(ctx context.Context, tx *sql.Tx, node enrollmentNode) error {
+	var blocked bool
+	err := tx.QueryRowContext(ctx, `SELECT
+ EXISTS (SELECT 1 FROM relay_release_tasks WHERE node_id=$1 AND status IN ('queued','running'))
+ OR EXISTS (SELECT 1 FROM relay_node_lifecycle WHERE node_id=$1 AND status IN ('queued','leased'))
+ OR EXISTS (SELECT 1 FROM relay_node_agent_installs WHERE node_id=$1 AND status IN ('queued','leased'))
+ OR EXISTS (SELECT 1 FROM relay_node_agent_candidates WHERE node_id=$1 AND token_hash=$2)
+ OR EXISTS (SELECT 1 FROM relay_node_agent_boot_observations WHERE node_id=$1)
+ OR EXISTS (SELECT 1 FROM liveops_basic_targets WHERE node_id=$1 AND status IN ('queued','running'))`, node.id, node.credential).Scan(&blocked)
+	if err == nil && blocked {
+		return &releaseError{Status: 409, Message: "节点已有安装、任务、运行证据或停用资产"}
+	}
+	return err
+}
+
+func resolveEnrollmentEnvironment(ctx context.Context, tx *sql.Tx, project, target string) (string, int, int, error) {
+	if target == "" {
+		err := tx.QueryRowContext(ctx, `WITH deployed AS (
+ SELECT DISTINCT n.environment AS slug FROM nodes n JOIN project_environments e
+ ON (e.project_id,e.slug)=(n.project_id,n.environment)
+ WHERE n.project_id=$1 AND n.disabled_at IS NULL AND n.token_hash<>''
+ ), available AS (
+ SELECT slug FROM deployed UNION ALL SELECT slug FROM project_environments WHERE project_id=$1
+ AND NOT EXISTS (SELECT 1 FROM deployed)
+ )
+ SELECT min(a.slug) FROM available a JOIN project_environments e ON (e.project_id,e.slug)=($1,a.slug)
+ HAVING count(*)=1 AND NOT bool_or(e.protected OR lower(e.slug)='production')`, project).Scan(&target)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", 0, 0, &releaseError{Status: 422, Message: "请明确选择此主机的部署目标"}
+		}
+		if err != nil {
+			return "", 0, 0, err
+		}
+	}
+	var projectRevision, targetRevision int
+	err := tx.QueryRowContext(ctx, `SELECT p.environment_revision,e.revision FROM projects p
+ JOIN project_environments e ON e.project_id=p.id AND e.slug=$2 WHERE p.id=$1 FOR SHARE OF p,e`,
+		project, target).Scan(&projectRevision, &targetRevision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", 0, 0, &releaseError{Status: 422, Message: "部署目标未登记在当前环境"}
+	}
+	return target, projectRevision, targetRevision, err
+}
+
+func enrollmentHashEqual(expected, incoming string) bool {
+	return len(expected) == 64 && subtle.ConstantTimeCompare([]byte(expected), []byte(incoming)) == 1
+}
+
+func enrollmentBearer(r *http.Request) string {
+	value := strings.Fields(r.Header.Get("Authorization"))
+	if len(value) != 2 || !strings.EqualFold(value[0], "Bearer") || !agentproto.ValidProvisionDigest(value[1]) {
+		return ""
+	}
+	return tokenDigest(value[1])
+}

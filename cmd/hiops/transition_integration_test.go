@@ -27,7 +27,7 @@ import (
 
 	"hiops/internal/conf"
 	"hiops/internal/deploy"
-	"hiops/internal/platform"
+	"hiops/internal/app"
 )
 
 func openIsolatedTestDB(t *testing.T) (*sql.DB, string) {
@@ -69,7 +69,7 @@ func openIsolatedTestDB(t *testing.T) (*sql.DB, string) {
 	return db, scopedDSN
 }
 
-func bootFromConfigYAML(t *testing.T, db *sql.DB, scopedDSN, extraYAML string) (*platform.Server, *httptest.Server, *http.Client) {
+func bootFromConfigYAML(t *testing.T, db *sql.DB, scopedDSN, extraYAML string) (*app.Server, *httptest.Server, *http.Client) {
 	t.Helper()
 	dir := t.TempDir()
 	dbURLFile := writeTempSecret(t, "db.url", scopedDSN)
@@ -96,9 +96,9 @@ security:
 	if err != nil {
 		t.Fatalf("configuredPlatform failed: %v", err)
 	}
-	srv, err := platform.New(context.Background(), db, opts)
+	srv, err := app.New(context.Background(), db, opts)
 	if err != nil {
-		t.Fatalf("platform.New failed: %v", err)
+		t.Fatalf("app.New failed: %v", err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
 	httpSrv := httptest.NewServer(srv.Handler(nil))

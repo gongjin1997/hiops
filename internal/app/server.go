@@ -1,0 +1,967 @@
+package app
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"hiops/internal/agentproto"
+	"hiops/internal/approval"
+	auditpkg "hiops/internal/audit"
+	"hiops/internal/cmdb"
+	"hiops/internal/configcenter"
+	"hiops/internal/delivery"
+	"hiops/internal/deploy"
+	"hiops/internal/environment"
+	execpkg "hiops/internal/exec"
+	"hiops/internal/flow"
+	"hiops/internal/gaiaprovider"
+	"hiops/internal/gateway"
+	"hiops/internal/httpx"
+	"hiops/internal/iacprovider"
+	"hiops/internal/iam"
+	"hiops/internal/node"
+	"hiops/internal/objectstore"
+	"hiops/internal/observe"
+	"hiops/internal/ops"
+	"hiops/internal/release"
+	"hiops/internal/software"
+	"hiops/internal/store"
+	"hiops/internal/upgrade"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Options struct {
+	EnrollmentAgentBinary     string
+	SoftwarePackageRoot       string
+	Maintenance               MaintenanceOptions
+	Upgrade                   upgrade.Source
+	Dialing                   gaiaprovider.Reports
+	IaCProvider               *iacprovider.Client
+	IaCProviders              map[string]*iacprovider.Client
+	EnvironmentDSN            string
+	CMDB                      cmdb.Options
+	CMDBGaiaProviders         map[string]gaiaprovider.HostReader
+	Software                  software.Options
+	Delivery                  delivery.Options
+	ConfigCenter              configcenter.Options
+	ConfigEnvironmentWorkKeys map[string]string
+	SM4WorkKey                []byte
+	EncryptUseSM4             bool
+	AuditSigner               *auditpkg.AuditSigner
+	IACFileRules              deploy.IACFileRegistry
+	IACScriptRules            deploy.IACScriptRegistry
+	SendAPIRules              deploy.SendAPIRegistry
+	StackStatusRules   []StackStatusRegistration
+	AppDeploy          *deploy.Provider
+	LegacyProject      string
+	LegacyAppID        string
+	Upstreams          string
+	AdminPassword      string
+	SecureCookie       bool
+}
+
+type Server struct {
+	saltState              node.SaltState
+	legacyRoot             *Server
+	scopeMu                sync.Mutex
+	scopesClosed           bool
+	scopes                 map[string]*legacyEnvironment
+	openingScopes          map[string]*environmentOpen
+	environmentConnections store.EnvironmentConnections
+	upstreams              map[string]*url.URL
+	gatewayClient          *http.Client
+	DB                     *sql.DB
+	options                Options
+	iamSvc                 *iam.Service
+}
+
+type Actor = httpx.Actor
+
+const baseSchema = store.BaseSchema
+
+func uid() string               { return store.UID() }
+func tokenDigest(v string) string { return store.TokenDigest(v) }
+
+func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
+	if err := options.bindInstalledConfigWorkKey(); err != nil {
+		return nil, err
+	}
+	installed := options.LegacyProject
+	if installed == "" {
+		installed = defaultInstalledEnvironment
+	}
+	options.Delivery.ParameterImportSourceID = delivery.ParameterImportSourceID(options.Delivery.VersionSourceDir, options.Delivery.ParameterImportSourceID)
+	if provider := options.IaCProviders[installed]; provider != nil {
+		options.IaCProvider = provider
+	}
+	if provider := options.CMDBGaiaProviders[installed]; provider.Available() {
+		options.CMDB.HostIntelligence = provider.Lookup
+	}
+	if options.AuditSigner != nil {
+		auditpkg.SetActiveAuditSigner(options.AuditSigner)
+	}
+	s := &Server{DB: db, options: options}
+	iamSvc, err := iam.NewService(db, options.SecureCookie, legacyAPIV1Prefix, originalSystem, s.legacyProject, s.legacyAppID)
+	if err != nil {
+		return nil, err
+	}
+	s.iamSvc = iamSvc
+	s.bindDeliveryLibrary()
+	s.upstreams, err = gateway.ParseUpstreams(options.Upstreams)
+	if err != nil {
+		return nil, err
+	}
+	s.gatewayClient = &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(785821901648)"); err != nil {
+		return nil, err
+	}
+	if err = applySchema(ctx, tx); err != nil {
+		return nil, fmt.Errorf("initialize schema: %w", err)
+	}
+	var exists bool
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE is_admin)").Scan(&exists); err != nil {
+		return nil, err
+	}
+	if !exists {
+		if !validPassword(options.AdminPassword) {
+			return nil, errors.New("首次启动请通过 HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE 配置管理员口令（12 至 72 字节）")
+		}
+		hash, err := hashAccountPassword(options.AdminPassword)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO users(id,username,name,password_hash,is_admin) VALUES ('initial-admin','admin','平台管理员',$1,true)", hash); err != nil {
+			return nil, err
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO projects(id,name) VALUES ('main','默认环境')"); err != nil {
+			return nil, err
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO memberships VALUES ('main','initial-admin','admin')"); err != nil {
+			return nil, err
+		}
+		if err = audit(ctx, tx, "main", "initial-admin", "environment.create", "默认环境"); err != nil {
+			return nil, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Server) bindDeliveryLibrary() {
+	o := &s.options.Delivery
+	store := o.Storage
+	// An explicitly selected file or object source must report its own errors.
+	if store.IsNative() || store.Endpoint != "" || store.DefaultBucket != "" || store.AccessKey != "" || store.SecretKey != "" ||
+		o.VersionSourceDir != "" || o.VersionSourceBucket != "" || o.TemplateTargetDir != "" || o.TemplateTargetBucket != "" {
+		return
+	}
+	o.Storage = objectstore.Native(s.DB, s.legacyAppID())
+	o.VersionSourceBucket = o.Storage.DefaultBucket
+}
+
+const (
+	apiV1Prefix       = httpx.APIV1Prefix
+	legacyAPIV1Prefix = "/liveops/api/v1"
+	agentAPIPrefix    = httpx.AgentAPIPrefix
+	legacyAgentPrefix = "/liveops/api/v1/agent"
+)
+
+func handleAPI(m *http.ServeMux, method, suffix string, h http.HandlerFunc) {
+	httpx.HandleAPI(m, legacyAPIV1Prefix, method, suffix, h)
+}
+
+func handleAgentRoute(m *http.ServeMux, method, agentPath string, h http.HandlerFunc) {
+	httpx.HandleAgentRoute(m, legacyAgentPrefix, method, agentPath, h)
+}
+
+const (
+	installationAPI        = upgrade.InstallationAPI
+	legacyRiskAPI          = approval.LegacyRiskAPI
+	riskClearInstallation  = approval.RiskClearInstallation
+	riskSendFile           = approval.RiskSendFile
+	riskPushFile           = approval.RiskPushFile
+	riskRunScript          = approval.RiskRunScript
+	riskLegacyFileMethod   = approval.RiskLegacyFileMethod
+	riskLegacyScriptMethod = approval.RiskLegacyScriptMethod
+	maxConfigurationBytes  = release.MaxConfigurationBytes
+	catalogSchema          = release.CatalogSchema
+	releaseSchema          = release.ReleaseSchema
+	scheduleLocalLayout    = flow.ScheduleLocalLayout
+)
+
+type (
+	riskOrderInput        = approval.RiskOrderInput
+	riskDecision          = approval.RiskDecision
+	gatewayInput          = gateway.NativeRuleInput
+	releaseError          = httpx.ReleaseError
+	catalogNode           = release.CatalogNode
+	catalogNodeCredential = release.CatalogNodeCredential
+	catalogScanner        = release.CatalogScanner
+	catalogConfig         = release.CatalogConfig
+	releaseAgentIdentity  = release.ReleaseAgentIdentity
+	releaseInput          = release.ReleaseInput
+	releaseRecord         = release.ReleaseRecord
+	releaseWork           = release.ReleaseWork
+	releaseTaskReport     = release.ReleaseTaskReport
+	releaseAgentView      = release.ReleaseAgentView
+	changeSpec            = release.ChangeSpec
+	changePlan            = release.ChangePlan
+	changeDecision        = release.ChangeDecision
+	changeBatch           = release.ChangeBatch
+	flowNode              = flow.FlowNode
+	flowSpec              = flow.FlowSpec
+	scheduleRecord        = flow.ScheduleRecord
+	scheduleInput         = flow.ScheduleInput
+	scheduleBinding       = flow.ScheduleBinding
+	scheduleOccurrence    = flow.ScheduleOccurrence
+	portalInput           = httpx.PortalInput
+	businessRoute         = iam.BusinessRoute
+	businessPolicyQuery   = iam.BusinessPolicyDB
+	nativeAccount         = iam.NativeAccount
+	accountCredential     = iam.AccountCredential
+	MaintenanceOptions    = environment.MaintenanceOptions
+	environmentView       = environment.EnvironmentView
+	systemEnvironmentView = environment.SystemEnvironmentView
+	environmentMember     = environment.EnvironmentMember
+	deliveryFileEntry     = environment.DeliveryFileEntry
+	registrySettingsView  = environment.RegistrySettingsView
+	registryConfiguration     = environment.RegistryConfig
+	registrySecret            = environment.RegistrySecret
+	nodeEnrollmentInput       = node.NodeEnrollmentInput
+	originalAgentAPI          = node.OriginalAgentAPI
+	saltScope                 = node.SaltScope
+	saltActionInput           = node.SaltActionInput
+	saltPresenceTarget        = node.SaltPresenceTarget
+	saltBackupReceipt         = node.SaltBackupReceipt
+	saltFileOutcome           = node.SaltFileOutcome
+	installedService          = node.InstalledService
+	installedServiceOperation = node.InstalledServiceOperation
+	installedServiceInput     = node.InstalledServiceInput
+	basicNodeIdentity         = ops.BasicNodeIdentity
+	basicClaim                = ops.BasicClaim
+	basicJobInput             = ops.BasicJobInput
+	basicServer               = ops.BasicServer
+	basicParameters           = ops.BasicParameters
+	basicScriptParameter      = ops.BasicScriptParameter
+	basicTargetPlan           = ops.BasicTargetPlan
+	foundationSaltWork        = ops.FoundationSaltWork
+)
+
+var errFoundationSaltClaimLost = ops.ErrFoundationSaltClaimLost
+
+const (
+	sessionCookieName                   = iam.SessionCookieName
+	activeLocalAccount                  = iam.ActiveLocalAccount
+	stackConfigSourceRead               = iam.StackConfigSourceRead
+	accountDirectoryPath                = originalSystem + "/usermanager"
+	environmentSchema                   = environment.EnvironmentSchema
+	systemEnvironmentSchema             = environment.SystemEnvironmentSchema
+	legacyMaintenanceSchema             = environment.LegacyMaintenanceSchema
+	environmentRegistrySchema           = environment.EnvironmentRegistrySchema
+	environmentRegistryPrivateTLSSchema = environment.EnvironmentRegistryPrivateTLSSchema
+	businessEnvironmentKey              = environment.BusinessEnvironmentKey
+	originalSaltAPI                     = node.OriginalSaltAPI
+	originalFileCommand                 = node.OriginalFileCommand
+	originalConnection                  = node.OriginalConnection
+	nodeLifecycleSchema                 = node.NodeLifecycleSchema
+	validProvisionTarget                = node.ValidProvisionTarget
+	foundationSendFileRoute             = ops.FoundationSendFileRoute
+	foundationSaltOpsSchemaVersion      = ops.FoundationSaltOpsSchemaVersion
+	modelFileFingerprintPrefix          = ops.ModelFileFingerprintPrefix
+	stackConfigFileFingerprintPrefix    = ops.StackConfigFileFingerprintPrefix
+	stackStatusFingerprint              = ops.StackStatusFingerprint
+)
+
+func (s *Server) agentControlDB() *sql.DB { return s.platformServer().DB }
+
+func (s *Server) nodeService() *node.Service {
+	root := s.platformServer()
+	var rootNode *node.Service
+	if root != s {
+		rootNode = root.nodeService()
+	}
+	return &node.Service{
+		DB:                      s.DB,
+		RootDB:                  root.DB,
+		Root:                    rootNode,
+		IAM:                     s.iamService(),
+		Release:                 s.releaseService(),
+		SaltState:               &s.saltState,
+		LegacyAPIV1Prefix:       legacyAPIV1Prefix,
+		LegacyAgentPrefix:       legacyAgentPrefix,
+		EnrollmentAgentBinary:   s.options.EnrollmentAgentBinary,
+		CredentialKey:           s.options.Delivery.CredentialKey,
+		FoundationSendFileRoute: ops.FoundationSendFileRoute,
+		LegacyProject:           s.legacyProject,
+		LegacyAppID:             s.legacyAppID,
+		OpenScopedDB: func(ctx context.Context, env string) (*sql.DB, error) {
+			scoped, err := s.legacyEnvironment(ctx, env)
+			if err != nil {
+				return nil, err
+			}
+			return scoped.db, nil
+		},
+		RoleEnvironmentSQL:       s.roleEnvironmentSQL,
+		LegacyAccess:             s.legacyAccess,
+		RecordLegacyAudit:        s.recordLegacyAudit,
+		AuthorizeIACRoute:        s.authorizeIACRoute,
+		IsIACInstallProvision:    isIACInstallProvision,
+		AuthorizeIACInstallClaim: s.authorizeIACInstallClaim,
+		CheckBasicScriptRules:    ops.CheckBasicScriptRules,
+	}
+}
+
+func (s *Server) opsService() *ops.Service {
+	root := s.platformServer()
+	return &ops.Service{
+		DB:                    s.DB,
+		RootDB:                root.DB,
+		Node:                  s.nodeService(),
+		Storage:               s.options.Delivery.Storage,
+		LegacyAgentPrefix:     legacyAgentPrefix,
+		LegacyProject:         s.legacyProject,
+		LegacyAppID:           s.legacyAppID,
+		LegacyAccess:          s.legacyAccess,
+		OpenScopedEnv: func(ctx context.Context, env string) (*sql.DB, string, error) {
+			scoped, err := s.legacyEnvironment(ctx, env)
+			if err != nil {
+				return nil, "", err
+			}
+			return scoped.db, scoped.server.legacyAppID(), nil
+		},
+		AuthorizeIACRoute:     s.authorizeIACRoute,
+		AuthorizeIACComponent: s.authorizeIACComponent,
+		AllowModelFileHandoff: s.allowModelFileHandoff,
+		AllowStackStatus:      s.allowStackStatus,
+		SendModelFile:         s.sendModelFile,
+		ModelFileCredentialKey: func(project string) string {
+			return s.modelFileScope(project).options.Delivery.CredentialKey
+		},
+	}
+}
+
+func (s *Server) registerNodeEnrollment(m *http.ServeMux)    { s.nodeService().RegisterNodeEnrollment(m) }
+func (s *Server) registerNodeProvision(m *http.ServeMux)     { s.nodeService().RegisterNodeProvision(m) }
+func (s *Server) registerNodeLifecycle(m *http.ServeMux)     { s.nodeService().RegisterNodeLifecycle(m) }
+func (s *Server) registerPeerProbeAPI(m *http.ServeMux)      { s.nodeService().RegisterPeerProbeAPI(m) }
+func (s *Server) registerOriginalAgentAPI(m *http.ServeMux)  { s.nodeService().RegisterOriginalAgentAPI(m) }
+func (s *Server) recordReleaseAgentInventory(w http.ResponseWriter, r *http.Request) {
+	s.nodeService().RecordReleaseAgentInventory(w, r)
+}
+func (s *Server) issueLegacyNodeEnrollment(r *http.Request, name, address, env string) (agentproto.EnrollRecord, error) {
+	return s.nodeService().IssueLegacyNodeEnrollment(r, name, address, env)
+}
+func (s *Server) queueNodeProvisionTx(ctx context.Context, tx *sql.Tx, project, actor, key, nodeID, version, correlation string) (string, error) {
+	return s.nodeService().QueueNodeProvisionTx(ctx, tx, project, actor, key, nodeID, version, correlation)
+}
+func (s *Server) queueAgentProvisionByHost(r *http.Request, action, version, hostname, address string) (string, bool, error) {
+	return s.nodeService().QueueAgentProvisionByHost(r, action, version, hostname, address)
+}
+func (s *Server) queueNodeAction(r *http.Request, action, hostname, address, nodeID string) (string, bool, error) {
+	return s.nodeService().QueueNodeAction(r, action, hostname, address, nodeID)
+}
+func (s *Server) queueLegacyNodeAction(r *http.Request, action, hostname, address string) (string, bool, error) {
+	return s.nodeService().QueueLegacyNodeAction(r, action, hostname, address)
+}
+func (s *Server) registeredSalt() *node.SaltBackend { return s.nodeService().RegisteredSalt() }
+func (s *Server) withSaltFileTables(ctx context.Context, tx *sql.Tx, action func(control string) error) error {
+	return s.nodeService().WithSaltFileTables(ctx, tx, action)
+}
+func (s *Server) processSaltFileJob(ctx context.Context) (bool, error) {
+	return s.nodeService().ProcessSaltFiles(ctx)
+}
+func (s *Server) processOriginalSaltOp(ctx context.Context) (bool, error) {
+	return s.nodeService().ProcessOriginalSaltOps(ctx)
+}
+func (s *Server) claimSaltFile(ctx context.Context) (node.SaltFileWork, error) {
+	return s.nodeService().ClaimSaltFile(ctx)
+}
+func (s *Server) currentSaltFileAuthority(ctx context.Context, w node.SaltFileWork) (node.RegisteredSaltFile, error) {
+	return s.nodeService().CurrentSaltFileAuthority(ctx, w)
+}
+func (s *Server) runSaltFileWork(ctx context.Context, w node.SaltFileWork) node.SaltFileOutcome {
+	return s.nodeService().RunSaltFileWork(ctx, w)
+}
+func (s *Server) finishSaltFile(ctx context.Context, w node.SaltFileWork, out node.SaltFileOutcome) error {
+	return s.nodeService().FinishSaltFile(ctx, w, out)
+}
+func (s *Server) finishSaltBackup(ctx context.Context, asset, version, claim, state string) error {
+	return s.nodeService().FinishSaltBackup(ctx, asset, version, claim, state)
+}
+func (s *Server) newOriginalAgentAPI() originalAgentAPI { return s.nodeService().NewOriginalAgentAPI() }
+
+func (s *Server) registerBasicAgent(m *http.ServeMux) { s.opsService().RegisterBasicAgent(m) }
+func (s *Server) registerBasicJobs(m *http.ServeMux)  { s.opsService().RegisterBasicJobs(m) }
+func (s *Server) basicAgentTx(r *http.Request) (*sql.Tx, basicNodeIdentity, error) {
+	return s.opsService().BasicAgentTx(r)
+}
+func (s *Server) resolveBasicSaltTargets(ctx context.Context, tx *sql.Tx, actor, job string, work agentproto.OperationWork, targets []basicTargetPlan) error {
+	return s.opsService().ResolveBasicSaltTargets(ctx, tx, actor, job, work, targets)
+}
+func (s *Server) resolveBasicSaltOps(ctx context.Context, tx *sql.Tx, actor, kind string, work agentproto.OperationWork, targets []basicTargetPlan) error {
+	return s.opsService().ResolveBasicSaltOps(ctx, tx, actor, kind, work, targets)
+}
+func (s *Server) processFoundationSaltJob(ctx context.Context) (bool, error) {
+	return s.opsService().ProcessFoundationSalt(ctx)
+}
+func (s *Server) processFoundationSaltOp(ctx context.Context) (bool, error) {
+	return s.opsService().ProcessFoundationSaltOp(ctx)
+}
+func (s *Server) claimFoundationSalt(ctx context.Context) (foundationSaltWork, error) {
+	return s.opsService().ClaimFoundationSalt(ctx)
+}
+func (s *Server) foundationSaltDelivery(ctx context.Context, w foundationSaltWork) error {
+	return s.opsService().FoundationSaltDelivery(ctx, w)
+}
+func (s *Server) expireBasicJob(ctx context.Context) (bool, error) {
+	return s.opsService().ExpireBasicJob(ctx)
+}
+
+func nodeLifecycleInFlight(ctx context.Context, tx *sql.Tx, nodeID string) (bool, error) {
+	return node.NodeLifecycleInFlight(ctx, tx, nodeID)
+}
+func nodeProvisionInFlight(ctx context.Context, tx *sql.Tx, nodeID string) (bool, error) {
+	return node.NodeProvisionInFlight(ctx, tx, nodeID)
+}
+func validSaltSelector(value string) bool { return node.ValidSaltSelector(value) }
+func checkBasicScriptRules(ctx context.Context, tx *sql.Tx, script string) error {
+	return ops.CheckBasicScriptRules(ctx, tx, script)
+}
+func loadBasicClaim(r *http.Request, tx *sql.Tx, a basicNodeIdentity) (basicClaim, error) {
+	return ops.LoadBasicClaim(r, tx, a)
+}
+func basicInvalid(msg string) error { return ops.BasicInvalid(msg) }
+func resolveBasicNativeTargets(ctx context.Context, tx *sql.Tx, project string, servers []basicServer, allowSalt bool) ([]basicTargetPlan, error) {
+	return ops.ResolveBasicNativeTargets(ctx, tx, project, servers, allowSalt)
+}
+func insertResolvedBasicTargets(ctx context.Context, tx *sql.Tx, job, kind string, in basicJobInput, targets []basicTargetPlan) error {
+	return ops.InsertResolvedBasicTargets(ctx, tx, job, kind, in, targets)
+}
+func refreshBasicJob(ctx context.Context, tx *sql.Tx, job string) error {
+	return ops.RefreshBasicJob(ctx, tx, job)
+}
+func insertBasicTargets(ctx context.Context, tx *sql.Tx, project, job string, in basicJobInput) error {
+	return ops.InsertBasicTargets(ctx, tx, project, job, in)
+}
+func iacFileWork(plan deploy.IACFileHandoff) agentproto.OperationWork { return ops.IACFileWork(plan) }
+func modelFileClaimMatches(claim basicClaim, order deploy.ModelFileOrder) bool {
+	return ops.ModelFileClaimMatches(claim, order)
+}
+func tryStackStatusWriteLock(ctx context.Context, tx *sql.Tx) (bool, error) {
+	return ops.TryStackStatusWriteLock(ctx, tx)
+}
+func isModelFileTransport(job, fp string) bool { return ops.IsModelFileTransport(job, fp) }
+func hasModelFileFingerprint(fp string) bool {
+	return strings.HasPrefix(fp, modelFileFingerprintPrefix) || strings.HasPrefix(fp, stackConfigFileFingerprintPrefix)
+}
+
+func ParseMaintenanceOptions(zone, logDays, archiveMonths string) (MaintenanceOptions, error) {
+	return environment.ParseMaintenanceOptions(zone, logDays, archiveMonths)
+}
+func validPageEnvironment(id string) bool { return environment.ValidPageEnvironment(id) }
+func requestedBusinessEnvironment(r *http.Request) (string, bool) {
+	return environment.RequestedBusinessEnvironment(r)
+}
+func removePageSelector(r *http.Request) { environment.RemovePageSelector(r) }
+func unavailableBusinessPage(w http.ResponseWriter, r *http.Request) {
+	environment.UnavailableBusinessPage(w, r)
+}
+func registryCredentialsWire(cfg registryConfiguration, secret registrySecret) (string, error) {
+	return environment.RegistryCredentialsWire(cfg, secret)
+}
+func registerEnvironmentAlias(m *http.ServeMux, method, suffix string, h http.HandlerFunc) {
+	handleAPI(m, method, "/environments/{project}"+suffix, h)
+	handleAPI(m, method, "/projects/{project}"+suffix, h)
+}
+
+func (s *Server) environmentService() *environment.Service {
+	root := s.platformServer()
+	return &environment.Service{
+		DB:                s.DB,
+		IAM:               s.iamService(),
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		EnvironmentDSN:    s.options.EnvironmentDSN,
+		Delivery:          s.options.Delivery,
+		Maintenance:       s.options.Maintenance,
+		HasHostIntelligence: len(s.options.CMDBGaiaProviders) > 0 || s.options.CMDB.HostIntelligence != nil,
+		HasArtifactRepo:     foundationCloudDragonFromEnv() != nil,
+		ConfigWorkKeyLen:  len(s.options.ConfigCenter.WorkKey),
+		IsRoot:            s.legacyRoot == nil,
+		LegacyProject:     s.legacyProject,
+		LegacyAppID:       s.legacyAppID,
+		RootLegacyProject: func() string { return root.legacyProject() },
+		RootDeliveryOptions: func() delivery.Options {
+			return root.options.Delivery
+		},
+		OpenScopedDelivery: func(ctx context.Context, env string) (*sql.DB, string, delivery.Options, error) {
+			scoped, err := s.legacyEnvironment(ctx, env)
+			if err != nil {
+				return nil, "", delivery.Options{}, err
+			}
+			return scoped.server.DB, scoped.server.legacyAppID(), scoped.server.options.Delivery, nil
+		},
+	}
+}
+
+func (s *Server) registerEnvironment(m *http.ServeMux)        { s.environmentService().RegisterEnvironment(m) }
+func (s *Server) registerSystemEnvironments(m *http.ServeMux) { s.environmentService().RegisterSystemEnvironments(m) }
+func (s *Server) businessEnvironment(r *http.Request, actorID string) (environmentView, error) {
+	return s.environmentService().BusinessEnvironment(r, actorID)
+}
+func (s *Server) activeEnvironment(r *http.Request, actorID string) (environmentView, error) {
+	return s.environmentService().ActiveEnvironment(r, actorID)
+}
+func (s *Server) registryDeliveryOptions() delivery.Options {
+	return s.environmentService().RegistryDeliveryOptions()
+}
+func (s *Server) installedRegistry(env string) registrySettingsView {
+	return s.environmentService().InstalledRegistry(env)
+}
+func (s *Server) authorizeLegacyRoutes(r *http.Request, tx *sql.Tx, write bool, routes []businessRoute) (bool, error) {
+	return s.environmentService().AuthorizeLegacyRoutes(r, tx, write, routes)
+}
+func (s *Server) authorizeLibraryTransfer(r *http.Request, tx *sql.Tx, filename string, write bool) (bool, error) {
+	return s.environmentService().AuthorizeLibraryTransfer(r, tx, filename, write)
+}
+func (s *Server) authorizeLibraryModel(r *http.Request, tx *sql.Tx, write bool) (bool, error) {
+	return s.environmentService().AuthorizeLibraryModel(r, tx, write)
+}
+func (s *Server) openLegacyLibraryRead(w http.ResponseWriter, r *http.Request, content bool) (*sql.Tx, bool) {
+	return s.environmentService().OpenLegacyLibraryRead(w, r, content)
+}
+func (s *Server) authorizeLibraryObjectRead(r *http.Request, tx *sql.Tx) (bool, error) {
+	return s.environmentService().AuthorizeLibraryObjectRead(r, tx)
+}
+func (s *Server) canReadStackConfigText(r *http.Request, tx *sql.Tx) (bool, error) {
+	return s.environmentService().CanReadStackConfigText(r, tx)
+}
+func (s *Server) processLegacyMaintenance(ctx context.Context) (bool, error) {
+	return s.environmentService().ProcessLegacyMaintenance(ctx)
+}
+func (s *Server) maintainLegacyDataAt(ctx context.Context, now time.Time) (bool, error) {
+	return s.environmentService().MaintainLegacyDataAt(ctx, now)
+}
+
+var (
+	ranks           = store.RoleRanks
+	usernamePattern = iam.UsernamePattern
+)
+
+func (s *Server) iamService() *iam.Service {
+	if s.legacyRoot == nil && s.iamSvc != nil {
+		return s.iamSvc
+	}
+	if root := s.platformServer(); root != nil && root.iamSvc != nil {
+		return root.iamSvc.WithScope(s.DB, s.options.SecureCookie, s.legacyProject, s.legacyAppID)
+	}
+	svc, _ := iam.NewService(s.DB, s.options.SecureCookie, legacyAPIV1Prefix, originalSystem, s.legacyProject, s.legacyAppID)
+	return svc
+}
+
+func (s *Server) registerIdentity(m *http.ServeMux)       { s.iamService().RegisterIdentity(m) }
+func (s *Server) registerNativeAccounts(m *http.ServeMux) { s.iamService().RegisterNativeAccounts(m) }
+func (s *Server) registerAccessPolicies(m *http.ServeMux, native bool) {
+	s.iamService().RegisterAccessPolicies(m, native)
+}
+func (s *Server) registerAccountDirectory(m *http.ServeMux) { s.iamService().RegisterAccountDirectory(m) }
+func (s *Server) appPolicy(w http.ResponseWriter, r *http.Request) { s.iamService().AppPolicy(w, r) }
+func (s *Server) legacyPortalCurrentUser(w http.ResponseWriter, r *http.Request) {
+	s.iamService().LegacyPortalCurrentUser(w, r)
+}
+func (s *Server) legacyPortalApps(w http.ResponseWriter, r *http.Request) {
+	s.iamService().LegacyPortalApps(w, r)
+}
+func (s *Server) sessionActor(r *http.Request) (Actor, error) { return s.iamService().SessionActor(r) }
+func (s *Server) actor(w http.ResponseWriter, r *http.Request) (Actor, bool) {
+	return s.iamService().Actor(w, r)
+}
+func (s *Server) project(w http.ResponseWriter, r *http.Request, minRole string) (Actor, bool) {
+	return s.iamService().Project(w, r, minRole)
+}
+func (s *Server) accountAdmin(w http.ResponseWriter, r *http.Request) (Actor, bool) {
+	return s.iamService().AccountAdmin(w, r)
+}
+func (s *Server) accountTransaction(r *http.Request, actor Actor) (*sql.Tx, error) {
+	return s.iamService().AccountTransaction(r, actor)
+}
+func (s *Server) enforceBusinessPolicy(w http.ResponseWriter, r *http.Request, env environmentView, user string) bool {
+	return s.iamService().EnforceBusinessPolicy(w, r, env.ID, env.Role, user)
+}
+func (s *Server) effectiveMenuPermissions(r *http.Request, user string) ([]string, error) {
+	return s.iamService().EffectiveMenuPermissions(r, user)
+}
+func (s *Server) authorizeDeploymentAction(ctx context.Context, tx *sql.Tx, actor, action string, stable bool) (bool, error) {
+	return s.iamService().AuthorizeDeploymentAction(ctx, tx, actor, action, stable)
+}
+
+func validPassword(v string) bool                  { return iam.ValidPassword(v) }
+func validNewAccountPassword(v string) bool        { return iam.ValidNewAccountPassword(v) }
+func validLabel(v string) bool                     { return httpx.ValidLabel(v) }
+func hashAccountPassword(p string) (string, error) { return iam.HashAccountPassword(p) }
+func matchesAccountPassword(h, p string) bool      { return iam.MatchesAccountPassword(h, p) }
+func lockLocalSession(r *http.Request, tx *sql.Tx, actorID string, write bool) (string, bool, error) {
+	return iam.LockLocalSession(r, tx, actorID, write)
+}
+func lockMembershipAdmin(r *http.Request, tx *sql.Tx, p, actorID string) (bool, error) {
+	return iam.LockMembershipAdmin(r, tx, p, actorID)
+}
+func allowDeploy(ctx context.Context, tx *sql.Tx, project, application, actor string) error {
+	return iam.AllowDeploy(ctx, tx, project, application, actor)
+}
+func checkBusinessPolicy(w http.ResponseWriter, ctx context.Context, db businessPolicyQuery, env, role, user string, routes []businessRoute, requireAllAliases bool) bool {
+	return iam.CheckBusinessPolicy(w, ctx, db, env, role, user, routes, requireAllAliases)
+}
+func evaluateBusinessPolicy(ctx context.Context, db businessPolicyQuery, env, role, user string, routes []businessRoute, requireAllAliases bool) (bool, error) {
+	return iam.EvaluateBusinessPolicy(ctx, db, env, role, user, routes, requireAllAliases)
+}
+func (s *Server) endSession(w http.ResponseWriter, r *http.Request) error {
+	return s.iamService().EndSession(w, r)
+}
+func policyError(msg string) error { return iam.PolicyError(msg) }
+func accountEvent(ctx context.Context, tx *sql.Tx, actor, subject, action string) error {
+	return iam.AccountEvent(ctx, tx, actor, subject, action)
+}
+func iacJSONString(v json.RawMessage) bool { return execpkg.IACJSONString(v) }
+func iacReceiptFields(raw []byte, allowed ...string) (map[string]json.RawMessage, error) {
+	return execpkg.IACReceiptFields(raw, allowed...)
+}
+func readIACScriptReceipt(w http.ResponseWriter, r *http.Request, out *agentproto.OperationResult) bool {
+	return execpkg.ReadIACScriptReceipt(w, r, out)
+}
+func portalText(in portalInput, key string) string { return httpx.PortalText(in, key) }
+func readPortalInput(w http.ResponseWriter, r *http.Request) (portalInput, bool) {
+	return httpx.ReadPortalInput(w, r)
+}
+func portalBusinessResponse(w http.ResponseWriter, payload any, err error) {
+	httpx.PortalBusinessResponse(w, payload, err)
+}
+func inventoryError(w http.ResponseWriter, err error) { httpx.InventoryError(w, err) }
+
+func (s *Server) registerInventory(m *http.ServeMux) {
+	(&cmdb.NativeService{
+		DB:                s.DB,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		ProjectAuth:       s.project,
+	}).RegisterNativeRoutes(m)
+}
+
+func touchReleaseAgent(ctx context.Context, tx *sql.Tx, agent releaseAgentIdentity) error {
+	return release.TouchReleaseAgent(ctx, tx, agent)
+}
+
+func catalogToken() (string, string, error)         { return release.CatalogToken() }
+func catalogString(value string, maxBytes int) bool { return release.CatalogString(value, maxBytes) }
+func catalogConflict(err error) bool                { return release.CatalogConflict(err) }
+func insertCatalogConfig(ctx context.Context, tx *sql.Tx, projectID string, config catalogConfig) error {
+	return release.InsertCatalogConfig(ctx, tx, projectID, config)
+}
+func randomReleaseLease() (string, error) { return release.RandomReleaseLease() }
+func addReleaseEvent(ctx context.Context, tx *sql.Tx, rel, task, node, kind, status string, progress int, message string) error {
+	return release.AddReleaseEvent(ctx, tx, rel, task, node, kind, status, progress, message)
+}
+func refreshRelease(ctx context.Context, tx *sql.Tx, id string) error {
+	return release.RefreshRelease(ctx, tx, id)
+}
+func releaseConflictIfMissing(err error, message string) error {
+	return release.ReleaseConflictIfMissing(err, message)
+}
+func recoverReleaseTasks(ctx context.Context, tx *sql.Tx, project, node string) error {
+	return release.RecoverReleaseTasks(ctx, tx, project, node)
+}
+func updateReleaseReport(ctx context.Context, tx *sql.Tx, agent releaseAgentIdentity, task string, report releaseTaskReport) (releaseAgentView, error) {
+	return release.UpdateReleaseReport(ctx, tx, agent, task, report)
+}
+func changeKey(r *http.Request) (string, error)         { return release.ChangeKey(r) }
+func releaseRequestKey(r *http.Request) (string, error) { return release.ReleaseRequestKey(r) }
+
+type catalogItems[T any] = release.CatalogItems[T]
+
+var applicationSlug = release.ApplicationSlug
+
+func validReleaseText(v string, limit int) bool   { return release.ValidReleaseText(v, limit) }
+func validReleaseEnvironment(v string) bool       { return release.ValidReleaseEnvironment(v) }
+func releaseHash(b []byte) string                 { return release.ReleaseHash(b) }
+func agentHeader(r *http.Request) (string, string) { return release.AgentHeader(r) }
+func releaseConflict(msg string) error            { return httpx.ReleaseConflict(msg) }
+func respondReleaseError(w http.ResponseWriter, err error) { httpx.RespondReleaseError(w, err) }
+func changeHTTP(w http.ResponseWriter, err error) { httpx.ChangeHTTP(w, err) }
+func changeBad(msg string) error                  { return httpx.ChangeBad(msg) }
+func changeReason(s string) bool                  { return httpx.ChangeReason(s) }
+func authorizeChange(ctx context.Context, tx *sql.Tx, project, id, requested string) error {
+	return release.AuthorizeChange(ctx, tx, project, id, requested)
+}
+func lockReleaseProject(ctx context.Context, tx *sql.Tx, project string) error {
+	return store.LockReleaseProject(ctx, tx, project)
+}
+func newScheduleCalendar(kind, tz, localStart string) (flow.ScheduleCalendar, error) {
+	return flow.NewScheduleCalendar(kind, tz, localStart)
+}
+
+func (s *Server) releaseService() *release.Service {
+	return &release.Service{
+		DB:                   s.DB,
+		LegacyAPIV1Prefix:    legacyAPIV1Prefix,
+		LegacyAgentPrefix:    legacyAgentPrefix,
+		SoftwarePackageRoot:  s.options.SoftwarePackageRoot,
+		ProjectAuth:          s.project,
+		RecordAgentInventory: s.recordReleaseAgentInventory,
+		AllowDeploy:          allowDeploy,
+		NodeBusyCheck: func(ctx context.Context, tx *sql.Tx, nodeID string) (bool, error) {
+			inFlight, err := nodeLifecycleInFlight(ctx, tx, nodeID)
+			if err != nil || inFlight {
+				return inFlight, err
+			}
+			return nodeProvisionInFlight(ctx, tx, nodeID)
+		},
+	}
+}
+
+func (s *Server) flowService() *flow.Service {
+	return &flow.Service{
+		DB:                s.DB,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		ProjectAuth:       s.project,
+		Releases:          s.releaseService(),
+	}
+}
+
+func (s *Server) RunWorker(ctx context.Context)                  { s.releaseService().RunWorker(ctx) }
+func (s *Server) sweepReleases(ctx context.Context) error        { return s.releaseService().SweepReleases(ctx) }
+func (s *Server) sweepReleaseProject(ctx context.Context, project string) error {
+	return s.releaseService().SweepReleaseProject(ctx, project)
+}
+func (s *Server) registerCatalog(mux *http.ServeMux)  { s.releaseService().RegisterCatalog(mux) }
+func (s *Server) registerReleases(mux *http.ServeMux) { s.releaseService().RegisterRoutes(mux) }
+func (s *Server) reserveRelease(ctx context.Context, tx *sql.Tx, project, actor, key, fingerprint string, input releaseInput) (string, bool, error) {
+	return s.releaseService().ReserveRelease(ctx, tx, project, actor, key, fingerprint, input)
+}
+func (s *Server) createReleaseTransaction(ctx context.Context, project, actor, key, fingerprint string, input releaseInput) (string, bool, error) {
+	return s.releaseService().CreateReleaseTransaction(ctx, project, actor, key, fingerprint, input)
+}
+func (s *Server) readReleaseDetail(ctx context.Context, project, id string) (releaseRecord, error) {
+	return s.releaseService().ReadReleaseDetail(ctx, project, id)
+}
+func (s *Server) cancelReleaseTransaction(ctx context.Context, project, id, actor string) error {
+	return s.releaseService().CancelReleaseTransaction(ctx, project, id, actor)
+}
+func (s *Server) deriveReleaseTransaction(ctx context.Context, project, source, actor, operation, key string) (string, bool, error) {
+	return s.releaseService().DeriveReleaseTransaction(ctx, project, source, actor, operation, key)
+}
+func (s *Server) hostSoftwareDirectory(project string, create bool) (string, error) {
+	return s.releaseService().HostSoftwareDirectory(project, create)
+}
+func (s *Server) RunSchedules(ctx context.Context)               { s.flowService().RunSchedules(ctx) }
+func (s *Server) runWorkflowReconciliation(ctx context.Context)  { s.flowService().RunWorkflowReconciliation(ctx) }
+func (s *Server) advanceFlow(ctx context.Context, p, id string) error {
+	return s.flowService().AdvanceFlow(ctx, p, id)
+}
+func (s *Server) executeDueSchedule(ctx context.Context, p, id string, at time.Time) error {
+	return s.flowService().ExecuteDueSchedule(ctx, p, id, at)
+}
+func (s *Server) releaseAgentTransaction(ctx context.Context, r *http.Request) (*sql.Tx, release.ReleaseAgentIdentity, error) {
+	return s.releaseService().ReleaseAgentTransaction(ctx, r)
+}
+
+func readRiskPolicy(ctx context.Context, tx *sql.Tx, project, op string) (bool, error) {
+	return approval.ReadRiskPolicy(ctx, tx, project, op)
+}
+
+func riskProjectSession(r *http.Request, tx *sql.Tx, actor, project, minRole string) (string, error) {
+	return approval.RiskProjectSession(r, tx, lockLocalSession, actor, project, minRole)
+}
+
+func checkOperationRisk(r *http.Request, tx *sql.Tx, actor, project, operation, resource string) error {
+	return approval.CheckOperationRisk(r, tx, actor, project, operation, resource)
+}
+
+func consumeOperationRisk(r *http.Request, tx *sql.Tx, actor, project, operation, resource string) (string, error) {
+	return approval.ConsumeOperationRisk(r, tx, actor, project, operation, resource)
+}
+
+func (s *Server) approvalService() *approval.Service {
+	return &approval.Service{
+		DB:                s.DB,
+		LegacyProject:     s.legacyProject(),
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		SecureCookie:      s.options.SecureCookie,
+		ActorAuth:         s.actor,
+		ProjectAuth:       s.project,
+		BusinessEnv: func(r *http.Request, actor string) (string, error) {
+			env, err := s.businessEnvironment(r, actor)
+			return env.ID, err
+		},
+		LockLocalSession: lockLocalSession,
+	}
+}
+
+func (s *Server) gatewayService() *gateway.NativeService {
+	return &gateway.NativeService{
+		DB:                s.DB,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		Upstreams:         s.upstreams,
+		Client:            s.gatewayClient,
+		ProjectAuth:       s.project,
+		ProjectLegacyRuntime: func(ctx context.Context, tx *sql.Tx, environment string, write func(appID string) error) error {
+			if environment == s.legacyProject() {
+				return write(s.legacyAppID())
+			}
+			if s.options.EnvironmentDSN == "" {
+				return nil
+			}
+			_, namespace, err := prepareEnvironmentStorage(ctx, tx, environment)
+			if err != nil {
+				return err
+			}
+			return withEnvironmentTables(ctx, tx, namespace, func() error { return write(environment) })
+		},
+	}
+}
+
+func (s *Server) observeService() *observe.Service {
+	return &observe.Service{DB: s.DB, LegacyAPIV1Prefix: legacyAPIV1Prefix, ProjectAuth: s.project}
+}
+
+func (s *Server) upgradeService() *upgrade.Service {
+	return &upgrade.Service{
+		DB:               s.DB,
+		Source:           s.options.Upgrade,
+		AccountAdmin:     s.accountAdmin,
+		LockLocalSession: lockLocalSession,
+		CheckClearRisk: func(r *http.Request, tx *sql.Tx, actor, target string) error {
+			return checkOperationRisk(r, tx, actor, s.legacyProject(), riskClearInstallation, target)
+		},
+		AccountEvent: accountEvent,
+	}
+}
+
+func (s *Server) RecordRunningInstallation(ctx context.Context) error {
+	return s.upgradeService().RecordRunningInstallation(ctx)
+}
+
+func (s *Server) recordInstallDigest(ctx context.Context, digest string) error {
+	return s.upgradeService().RecordInstallDigest(ctx, digest)
+}
+
+func (s *Server) RunObservations(ctx context.Context) {
+	s.observeService().RunObservations(ctx)
+}
+
+func (s *Server) syncIncidents(ctx context.Context, p string) error {
+	return s.observeService().SyncIncidents(ctx, p)
+}
+
+func (s *Server) Handler(site http.Handler) http.Handler {
+	m := http.NewServeMux()
+	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]bool{"ok": true}) })
+	m.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if s.DB.PingContext(ctx) != nil {
+			fail(w, 503, "数据库暂不可用")
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
+	s.registerIdentity(m)
+	s.approvalService().RegisterRoutes(m)
+	s.registerNativeAccounts(m)
+	s.registerSystemEnvironments(m)
+	s.registerAccessPolicies(m, true)
+	handleAPI(m, "GET", "/ui/header/user", s.legacyPortalCurrentUser)
+	handleAPI(m, "GET", "/ui/header/apps", s.legacyPortalApps)
+	legacyRoutes := s.newLegacyRoutes()
+	auditPages := auditpkg.PageService{DB: s.DB, ProjectAuth: s.project}
+	handleAPI(m, "GET", "/environments/{project}/audit/page", auditPages.ProjectAudit)
+	relSvc := s.releaseService()
+	relSvc.RegisterCatalog(m)
+	s.registerNodeEnrollment(m)
+	relSvc.RegisterRoutes(m)
+	s.registerBasicAgent(m)
+	s.registerNodeLifecycle(m)
+	s.registerPeerProbeAPI(m)
+	s.registerNodeProvision(m)
+	handleAPI(m, "GET", "/environments/{project}/releases/{release}/events", relSvc.ReleaseEvents)
+	relSvc.RegisterChanges(m)
+	s.registerInventory(m)
+	s.registerEnvironment(m)
+	handleAPI(m, "GET", "/system/environments/{project}/apps/{app}/access", s.appPolicy)
+	handleAPI(m, "PUT", "/system/environments/{project}/apps/{app}/access", s.appPolicy)
+	flowSvc := s.flowService()
+	flowSvc.RegisterFlows(m)
+	flowSvc.RegisterSchedules(m)
+	s.observeService().RegisterRoutes(m)
+	s.gatewayService().RegisterNativeRoutes(m)
+	notFoundAPI := func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "接口不存在") }
+	m.HandleFunc("/api/", notFoundAPI)
+	m.HandleFunc("/agent/", notFoundAPI)
+	m.HandleFunc("/liveops/api/", notFoundAPI)
+	{
+		m.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, pattern := legacyRoutes.Handler(r); pattern != "" {
+				s.serveLegacyEnvironment(w, r, legacyRoutes)
+				return
+			}
+			if site == nil {
+				http.NotFound(w, r)
+				return
+			}
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				w.Header().Set("Allow", "GET, HEAD")
+				fail(w, 405, "此资源只支持读取")
+				return
+			}
+			if s.gateOriginalDocument(w, r) {
+				site.ServeHTTP(w, r)
+			}
+		}))
+	}
+	handler := s.observeService().Instrument(m)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
+		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/agent/") || strings.HasPrefix(r.URL.Path, "/liveops/api/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		if r.Method != "GET" && r.Method != "HEAD" {
+			origin := r.Header.Get("Origin")
+			if origin != "" {
+				u, err := url.Parse(origin)
+				if err != nil || u.User != nil || u.Host != r.Host || (u.Scheme != "https" && u.Scheme != "http") ||
+					((r.TLS != nil || s.options.SecureCookie) && u.Scheme != "https") {
+					fail(w, 403, "请求来源无效")
+					return
+				}
+			}
+		}
+		handler.ServeHTTP(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, data any) { httpx.WriteJSON(w, status, data) }
+func fail(w http.ResponseWriter, status int, message string) { httpx.Fail(w, status, message) }
+func internalError(w http.ResponseWriter, err error)         { httpx.InternalError(w, err) }
+func decode(w http.ResponseWriter, r *http.Request, dst any) bool { return httpx.Decode(w, r, dst) }
+func decodeLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
+	return httpx.DecodeLimit(w, r, dst, limit)
+}
+func audit(ctx context.Context, tx *sql.Tx, projectID, actorID, action, target string) error {
+	return auditpkg.Record(ctx, tx, projectID, actorID, action, target)
+}
+func projectRows(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]json.RawMessage, error) {
+	return store.ProjectRows(ctx, tx, query, args...)
+}

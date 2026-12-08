@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"github.com/lib/pq"
-	"hiops/internal/ops"
 )
 
 func modelDB(t *testing.T) *sql.DB {
@@ -49,7 +48,10 @@ func modelDB(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	if _, err := db.Exec(ops.DashboardSchema + Schema); err != nil {
+	const deployDocDDL = `CREATE TABLE IF NOT EXISTS liveops_deployment_doc (
+ family text NOT NULL, id text NOT NULL, payload jsonb NOT NULL CHECK(jsonb_typeof(payload)='object'), seq bigint GENERATED ALWAYS AS IDENTITY, PRIMARY KEY(family,id)
+);`
+	if _, err := db.Exec(deployDocDDL + Schema); err != nil {
 		t.Fatal(err)
 	}
 	return db

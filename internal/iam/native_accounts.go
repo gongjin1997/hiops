@@ -1,0 +1,405 @@
+package iam
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+)
+
+const nativeAccountsSchema = `
+ALTER TABLE users ADD COLUMN account_status text NOT NULL DEFAULT 'active' CHECK (account_status IN ('active','pending','disabled'));
+CREATE TABLE account_credentials (
+  user_id text PRIMARY KEY REFERENCES users(id), digest text NOT NULL UNIQUE,
+  purpose text NOT NULL CHECK(purpose IN ('activate','reset')), expires_at timestamptz NOT NULL
+);
+CREATE TABLE account_events (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, actor text NOT NULL REFERENCES users(id),
+  subject text NOT NULL REFERENCES users(id), action text NOT NULL, at timestamptz NOT NULL DEFAULT now()
+);
+`
+
+// Historical migration 9 remains part of the installed schema history.
+const ssoSchema = `
+CREATE TABLE IF NOT EXISTS oidc_pending(state_hash text PRIMARY KEY,nonce text NOT NULL,verifier text NOT NULL,browser_hash text NOT NULL,expires_at timestamptz NOT NULL);
+CREATE INDEX IF NOT EXISTS oidc_pending_expiry ON oidc_pending(expires_at);
+CREATE TABLE IF NOT EXISTS external_identities(issuer text NOT NULL,subject text NOT NULL,user_id text NOT NULL REFERENCES users(id),PRIMARY KEY(issuer,subject),UNIQUE(issuer,user_id));
+`
+
+const identityDirectorySchema = `
+DELETE FROM sessions;
+DELETE FROM oidc_pending;
+DELETE FROM legacy_portal_identity_key;
+DELETE FROM account_credentials;
+UPDATE users SET password_hash='pending-reset',
+ account_status=CASE WHEN account_status='disabled' THEN 'disabled' ELSE 'pending' END
+ WHERE password_hash='external-only';
+UPDATE users SET password_hash='disabled',account_status='disabled',is_admin=false WHERE id='demo-user';
+DELETE FROM memberships WHERE user_id='demo-user';
+`
+
+type nativeAccount struct {
+	ID             string `json:"id"`
+	Username       string `json:"username"`
+	Name           string `json:"name"`
+	IsAdmin        bool   `json:"isAdmin"`
+	Status         string `json:"status"`
+	CredentialType string `json:"credentialType"`
+}
+
+const accountColumns = `id,username,name,is_admin,account_status`
+
+type accountUpdate struct {
+	Name    *string `json:"name"`
+	IsAdmin *bool   `json:"isAdmin"`
+	Enabled *bool   `json:"enabled"`
+}
+type accountCredential struct {
+	Account   nativeAccount `json:"account"`
+	Code      string        `json:"code"`
+	ExpiresAt time.Time     `json:"expiresAt"`
+}
+
+func readAccount(row interface{ Scan(...any) error }) (v nativeAccount, err error) {
+	v.CredentialType = "local"
+	err = row.Scan(&v.ID, &v.Username, &v.Name, &v.IsAdmin, &v.Status)
+	return
+}
+func (s *Service) registerNativeAccounts(m *http.ServeMux) {
+	s.handleAPI(m, "GET", "/accounts", s.listNativeAccounts)
+	s.handleAPI(m, "POST", "/accounts", s.createNativeAccount)
+	s.handleAPI(m, "PATCH", "/accounts/{account}", s.patchNativeAccount)
+	s.handleAPI(m, "POST", "/accounts/{account}/credential", s.resetNativeAccount)
+	s.handleAPI(m, "POST", "/account/activate", s.activateNativeAccount)
+}
+func (s *Service) accountAdmin(w http.ResponseWriter, r *http.Request) (Actor, bool) {
+	a, ok := s.actor(w, r)
+	if ok && !a.IsAdmin {
+		fail(w, 403, "需要平台管理员权限")
+		return a, false
+	}
+	return a, ok
+}
+func (s *Service) listNativeAccounts(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.accountAdmin(w, r); !ok {
+		return
+	}
+	rows, err := s.DB.QueryContext(r.Context(), "SELECT "+accountColumns+" FROM users WHERE id<>'demo-user' ORDER BY username")
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	defer rows.Close()
+	out := []nativeAccount{}
+	for rows.Next() {
+		a, e := readAccount(rows)
+		if e != nil {
+			internalError(w, e)
+			return
+		}
+		out = append(out, a)
+	}
+	if err = rows.Err(); err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+// Serialize changes to the set of usable local administrators. Re-read the
+// caller's session under the same lock so a concurrent demotion takes effect.
+func (s *Service) accountTransaction(r *http.Request, actor Actor) (*sql.Tx, error) {
+	ctx := r.Context()
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	_, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(785821901650)")
+	if err == nil {
+		var admin bool
+		_, admin, err = lockLocalSession(r, tx, actor.ID, false)
+		if err == nil && !admin {
+			err = &releaseError{Status: 403, Message: "管理权限已失效"}
+		}
+	}
+	if err != nil {
+		tx.Rollback()
+		return nil, err
+	}
+	return tx, nil
+}
+func accountEvent(ctx context.Context, tx *sql.Tx, actor, subject, action string) error {
+	_, err := tx.ExecContext(ctx, "INSERT INTO account_events(actor,subject,action) VALUES($1,$2,$3)", actor, subject, action)
+	return err
+}
+func issueAccountCode(ctx context.Context, tx *sql.Tx, a nativeAccount, purpose string) (accountCredential, error) {
+	code := uid() + uid()
+	validity := "24 hours"
+	if purpose == "reset" {
+		validity = "1 hour"
+	}
+	result := accountCredential{Account: a, Code: code}
+	err := tx.QueryRowContext(ctx, `INSERT INTO account_credentials(user_id,digest,purpose,expires_at) VALUES($1,$2,$3,clock_timestamp()+$4::interval)
+	ON CONFLICT(user_id) DO UPDATE SET digest=EXCLUDED.digest,purpose=EXCLUDED.purpose,expires_at=EXCLUDED.expires_at RETURNING expires_at`, a.ID, tokenDigest(code), purpose, validity).Scan(&result.ExpiresAt)
+	return result, err
+}
+func (s *Service) createNativeAccount(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.accountAdmin(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Username, Name string
+		IsAdmin        bool
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	tx, err := s.accountTransaction(r, actor)
+	if err != nil {
+		changeHTTP(w, err)
+		return
+	}
+	defer tx.Rollback()
+	ctx := r.Context()
+	result, err := provisionLocalAccount(ctx, tx, actor.ID, in.Username, in.Name, in.IsAdmin)
+	if err != nil {
+		changeHTTP(w, err)
+		return
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, 201, result)
+}
+func provisionLocalAccount(ctx context.Context, tx *sql.Tx, actor, username, name string, isAdmin bool) (accountCredential, error) {
+	username = strings.ToLower(strings.TrimSpace(username))
+	name = strings.TrimSpace(name)
+	if !usernamePattern.MatchString(username) || !validLabel(name) || username == "demo" {
+		return accountCredential{}, &releaseError{Status: 422, Message: "请输入有效的本地账号和姓名"}
+	}
+	a, err := readAccount(tx.QueryRowContext(ctx, `INSERT INTO users(id,username,name,password_hash,is_admin,account_status) VALUES ($1,$2,$3,'pending-activation',$4,'pending') ON CONFLICT(username) DO NOTHING RETURNING `+accountColumns, uid(), username, name, isAdmin))
+	if errors.Is(err, sql.ErrNoRows) {
+		return accountCredential{}, &releaseError{Status: 409, Message: "登录名已存在"}
+	}
+	if err != nil {
+		return accountCredential{}, err
+	}
+	issued, err := issueAccountCode(ctx, tx, a, "activate")
+	if err == nil {
+		err = accountEvent(ctx, tx, actor, a.ID, "account.create")
+	}
+	return issued, err
+}
+func retainAccountAdmin(ctx context.Context, tx *sql.Tx, actor string, a nativeAccount) error {
+	if actor == a.ID {
+		return &releaseError{Status: 409, Message: "请由另一名平台管理员处理自己的管理资格或凭据"}
+	}
+	if !a.IsAdmin || a.Status != "active" {
+		return nil
+	}
+	var another bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users u WHERE u.id<>$1 AND u.is_admin AND `+activeLocalAccount+`)`, a.ID).Scan(&another)
+	if err == nil && !another {
+		return &releaseError{Status: 409, Message: "需保留一名可登录的本地平台管理员"}
+	}
+	return err
+}
+func (s *Service) modifyNativeAccount(w http.ResponseWriter, r *http.Request, update *accountUpdate) {
+	actor, ok := s.accountAdmin(w, r)
+	if !ok {
+		return
+	}
+	tx, err := s.accountTransaction(r, actor)
+	if err != nil {
+		changeHTTP(w, err)
+		return
+	}
+	defer tx.Rollback()
+	ctx := r.Context()
+	a, err := readAccount(tx.QueryRowContext(ctx, "SELECT "+accountColumns+" FROM users WHERE id=$1 AND id<>'demo-user' FOR NO KEY UPDATE", r.PathValue("account")))
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 404, "账号不存在")
+		return
+	}
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	var result any
+	action := "account.update"
+	if update == nil {
+		if a.Status == "disabled" {
+			fail(w, 409, "当前账号状态无法签发本地凭据")
+			return
+		}
+		if err = retainAccountAdmin(ctx, tx, actor.ID, a); err != nil {
+			changeHTTP(w, err)
+			return
+		}
+		var current string
+		err = tx.QueryRowContext(ctx, "SELECT password_hash FROM users WHERE id=$1", a.ID).Scan(&current)
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		purpose, marker := "reset", "pending-reset"
+		if current == "pending-activation" {
+			purpose, marker = "activate", "pending-activation"
+		}
+		a.Status = "pending"
+		_, err = tx.ExecContext(ctx, "UPDATE users SET password_hash=$2,account_status='pending' WHERE id=$1", a.ID, marker)
+		if err == nil {
+			_, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE user_id=$1", a.ID)
+		}
+		if err == nil {
+			result, err = issueAccountCode(ctx, tx, a, purpose)
+		}
+		action = "credential." + purpose
+	} else {
+		a, action, err = updateLocalAccount(ctx, tx, actor.ID, a, update)
+		if err != nil {
+			changeHTTP(w, err)
+			return
+		}
+		result = a
+	}
+	if err == nil {
+		err = accountEvent(ctx, tx, actor.ID, a.ID, action)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, 200, result)
+}
+func updateLocalAccount(ctx context.Context, tx *sql.Tx, actor string, a nativeAccount, update *accountUpdate) (nativeAccount, string, error) {
+	action := "account.update"
+	var err error
+	if (update.Enabled != nil && !*update.Enabled) || (update.IsAdmin != nil && !(*update.IsAdmin) && a.IsAdmin) {
+		if err = retainAccountAdmin(ctx, tx, actor, a); err != nil {
+			return a, action, err
+		}
+	}
+	if update.Name != nil {
+		a.Name = strings.TrimSpace(*update.Name)
+		if !validLabel(a.Name) {
+			return a, action, &releaseError{Status: 422, Message: "姓名不能为空或过长"}
+		}
+	}
+	if update.IsAdmin != nil {
+		a.IsAdmin = *update.IsAdmin
+	}
+	if update.Enabled != nil && !*update.Enabled {
+		a.Status = "disabled"
+		action = "account.disable"
+		_, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE user_id=$1", a.ID)
+		if err == nil {
+			_, err = tx.ExecContext(ctx, "DELETE FROM account_credentials WHERE user_id=$1", a.ID)
+		}
+	} else if update.Enabled != nil && *update.Enabled && a.Status == "disabled" {
+		err = tx.QueryRowContext(ctx, "SELECT CASE WHEN password_hash IN ('pending-reset','pending-activation') THEN 'pending' ELSE 'active' END FROM users WHERE id=$1", a.ID).Scan(&a.Status)
+		action = "account.enable"
+	}
+	if err == nil {
+		_, err = tx.ExecContext(ctx, "UPDATE users SET name=$2,is_admin=$3,account_status=$4 WHERE id=$1", a.ID, a.Name, a.IsAdmin, a.Status)
+	}
+	return a, action, err
+}
+func (s *Service) patchNativeAccount(w http.ResponseWriter, r *http.Request) {
+	var in accountUpdate
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Name == nil && in.IsAdmin == nil && in.Enabled == nil {
+		fail(w, 422, "缺少变更字段")
+		return
+	}
+	s.modifyNativeAccount(w, r, &in)
+}
+func (s *Service) resetNativeAccount(w http.ResponseWriter, r *http.Request) {
+	s.modifyNativeAccount(w, r, nil)
+}
+func (s *Service) activateNativeAccount(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Code, Password string }
+	if !decodeLimit(w, r, &in, 16<<10) {
+		return
+	}
+	if !s.allowPasswordAttempt(r) {
+		fail(w, 429, "请求过多，请稍后再试")
+		return
+	}
+	if !validNewAccountPassword(in.Password) {
+		fail(w, 422, "请使用 15 至 128 个字符的长密码")
+		return
+	}
+	invalid := func() { fail(w, 422, "激活码无效或已过期") }
+	if len(in.Code) != 64 {
+		invalid()
+		return
+	}
+	ctx := r.Context()
+	digest := tokenDigest(in.Code)
+	var id string
+	err := s.DB.QueryRowContext(ctx, "SELECT user_id FROM account_credentials WHERE digest=$1 AND expires_at>now()", digest).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		invalid()
+		return
+	}
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	hash, err := hashAccountPassword(in.Password)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	var status string
+	err = tx.QueryRowContext(ctx, "SELECT account_status FROM users WHERE id=$1 FOR NO KEY UPDATE", id).Scan(&status)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	if status != "pending" {
+		invalid()
+		return
+	}
+	var purpose string
+	err = tx.QueryRowContext(ctx, "DELETE FROM account_credentials WHERE user_id=$1 AND digest=$2 AND expires_at>clock_timestamp() RETURNING purpose", id, digest).Scan(&purpose)
+	if errors.Is(err, sql.ErrNoRows) {
+		invalid()
+		return
+	}
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE users SET password_hash=$2,account_status='active' WHERE id=$1", id, hash)
+	if err == nil {
+		err = accountEvent(ctx, tx, id, id, "credential.consume."+purpose)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
