@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"hiops/internal/store"
 	"io"
 	"net/http"
 	"strings"
@@ -95,7 +96,7 @@ func (o ObjectStore) putNativeAtVersion(ctx context.Context, bucket, key string,
 	write := func(tx *sql.Tx) error {
 		if previous.Exists {
 			var digest []byte
-			err := tx.QueryRowContext(ctx, `SELECT sha256 FROM liveops_transfer_file
+			err := tx.QueryRowContext(ctx, `SELECT sha256 FROM `+store.LegacyTablePrefix+`transfer_file
  WHERE appid=$1 AND pathname=$2 FOR UPDATE`, n.app, name).Scan(&digest)
 			if errors.Is(err, sql.ErrNoRows) || err == nil && !bytes.Equal(digest, previous.SHA256[:]) {
 				return ErrObjectVersionChanged
@@ -104,7 +105,7 @@ func (o ObjectStore) putNativeAtVersion(ctx context.Context, bucket, key string,
 				return err
 			}
 		} else {
-			inserted, err := tx.ExecContext(ctx, `INSERT INTO liveops_transfer_file(appid,pathname,contents,sha256,owner_id)
+			inserted, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`transfer_file(appid,pathname,contents,sha256,owner_id)
  VALUES($1,$2,''::bytea,sha256(''::bytea),$3) ON CONFLICT DO NOTHING`, n.app, name, n.owner)
 			if err != nil {
 				return err

@@ -56,10 +56,10 @@ func readModelUpdateConfigItems(step document) ([]modelUpdateConfigItem, error) 
 				// Fastjson converts a structured String DTO field to compact
 				// JSON and scalar numbers and booleans to their textual form.
 				var encoded bytes.Buffer
-				encoder:=json.NewEncoder(&encoded)
+				encoder := json.NewEncoder(&encoded)
 				encoder.SetEscapeHTML(false)
-				if err:=encoder.Encode(row[key]);err==nil {
-					value=strings.TrimSuffix(encoded.String(),"\n")
+				if err := encoder.Encode(row[key]); err == nil {
+					value = strings.TrimSuffix(encoded.String(), "\n")
 				}
 			}
 			*field.dest = value

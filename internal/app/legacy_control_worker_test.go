@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"hiops/internal/deploy"
+	"hiops/internal/store"
 )
 
 func TestLegacyLocalControlWorkerRestartAndIsolation(t *testing.T) {
@@ -35,7 +36,7 @@ func TestLegacyLocalControlWorkerRestartAndIsolation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = db.Exec("INSERT INTO liveops_deployment_doc(family,id,payload) VALUES($1,$2,$3)", family, id, raw); err != nil {
+		if _, err = db.Exec("INSERT INTO "+store.LegacyTablePrefix+"deployment_doc(family,id,payload) VALUES($1,$2,$3)", family, id, raw); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -69,7 +70,7 @@ func TestLegacyLocalControlWorkerRestartAndIsolation(t *testing.T) {
 	state := func(db *sql.DB, id, want string) {
 		t.Helper()
 		var got string
-		if err := db.QueryRow("SELECT payload->>'status' FROM liveops_deployment_doc WHERE id=$1", id).Scan(&got); err != nil || got != want {
+		if err := db.QueryRow("SELECT payload->>'status' FROM "+store.LegacyTablePrefix+"deployment_doc WHERE id=$1", id).Scan(&got); err != nil || got != want {
 			t.Fatalf("%s status=%q want %q: %v", id, got, want, err)
 		}
 	}
@@ -77,7 +78,7 @@ func TestLegacyLocalControlWorkerRestartAndIsolation(t *testing.T) {
 		t.Helper()
 		for range rounds {
 			// Make the persisted three-second poll deadline due without sleeping.
-			if _, err := db.Exec("UPDATE liveops_deployment_doc SET payload=payload-'controlCheckedAt' WHERE payload ? 'controlCheckedAt'"); err != nil {
+			if _, err := db.Exec("UPDATE " + store.LegacyTablePrefix + "deployment_doc SET payload=payload-'controlCheckedAt' WHERE payload ? 'controlCheckedAt'"); err != nil {
 				t.Fatal(err)
 			}
 			var wg sync.WaitGroup
@@ -123,7 +124,7 @@ func TestLegacyLocalControlWorkerRestartAndIsolation(t *testing.T) {
 	advance(scope.server, scope.db, 2)
 	state(scope.db, "await", "running")
 	state(scope.db, "upstream", "create")
-	if _, err := s.DB.Exec("UPDATE liveops_deployment_doc SET payload=jsonb_set(payload,'{status}','\"success\"') WHERE id='upstream'"); err != nil {
+	if _, err := s.DB.Exec("UPDATE " + store.LegacyTablePrefix + "deployment_doc SET payload=jsonb_set(payload,'{status}','\"success\"') WHERE id='upstream'"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -142,11 +143,11 @@ func TestLegacyLocalControlWorkerRestartAndIsolation(t *testing.T) {
 	state(scope.db, "await", "running")
 	state(scope.db, "tail", "create")
 	var applied string
-	if err := s.DB.QueryRow("SELECT payload#>>'{inputParams,0,value}' FROM liveops_deployment_doc WHERE id='root'").Scan(&applied); err != nil || applied != "main" {
+	if err := s.DB.QueryRow("SELECT payload#>>'{inputParams,0,value}' FROM " + store.LegacyTablePrefix + "deployment_doc WHERE id='root'").Scan(&applied); err != nil || applied != "main" {
 		t.Fatalf("owned source parameters not used: %q: %v", applied, err)
 	}
 	var rows, entries int
-	if err := s.DB.QueryRow("SELECT count(*),max(jsonb_array_length(payload->'execResult')) FROM liveops_deployment_doc WHERE family='dp_appmodel_tasklog_t' AND payload->>'taskId'='await'").Scan(&rows, &entries); err != nil || rows != 1 || entries != 2 {
+	if err := s.DB.QueryRow("SELECT count(*),max(jsonb_array_length(payload->'execResult')) FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family='dp_appmodel_tasklog_t' AND payload->>'taskId'='await'").Scan(&rows, &entries); err != nil || rows != 1 || entries != 2 {
 		t.Fatalf("waiting/success log replay count %d/%d: %v", rows, entries, err)
 	}
 	otherRestarted, err := restarted.legacyEnvironment(t.Context(), other)
@@ -154,14 +155,14 @@ func TestLegacyLocalControlWorkerRestartAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	identityRequest(t, h, "DELETE", testSystemEnvironments+"/"+other+"/members/"+worker.ID, nil, admin, 200, nil)
-	if _, err := scope.db.Exec("UPDATE liveops_deployment_doc SET payload=jsonb_set(payload,'{status}','\"success\"') WHERE id='upstream'"); err != nil {
+	if _, err := scope.db.Exec("UPDATE " + store.LegacyTablePrefix + "deployment_doc SET payload=jsonb_set(payload,'{status}','\"success\"') WHERE id='upstream'"); err != nil {
 		t.Fatal(err)
 	}
 	advance(otherRestarted.server, otherRestarted.db, 2)
 	state(scope.db, "await", "running")
 	state(scope.db, "ready", "create")
 	identityRequest(t, h, "PUT", testSystemEnvironments+"/"+other+"/members/"+worker.ID, map[string]string{"role": "operator"}, admin, 200, nil)
-	if _, err := scope.db.Exec("UPDATE liveops_deployment_doc SET payload=jsonb_set(payload,'{status}','\"fail\"') WHERE id='source'"); err != nil {
+	if _, err := scope.db.Exec("UPDATE " + store.LegacyTablePrefix + "deployment_doc SET payload=jsonb_set(payload,'{status}','\"fail\"') WHERE id='source'"); err != nil {
 		t.Fatal(err)
 	}
 	advance(otherRestarted.server, otherRestarted.db, 3)
@@ -206,13 +207,13 @@ func TestOriginalCommonYAMLUsesOwnedChildJobs(t *testing.T) {
 	}
 	run := deploy(model, "共同作业", "200")["jobId"].(string)
 	var all, jobs, tasks, children int
-	err := s.DB.QueryRow("SELECT count(*) FILTER(WHERE family='dp_appmodel_job_t'),count(*) FILTER(WHERE family='dp_appmodel_task_t'),count(*) FILTER(WHERE payload->>'parentId'=$1),count(*) FILTER(WHERE payload->>'status'='success') FROM liveops_deployment_doc WHERE family IN ('dp_appmodel_job_t','dp_appmodel_task_t')", run).Scan(&jobs, &tasks, &children, &all)
+	err := s.DB.QueryRow("SELECT count(*) FILTER(WHERE family='dp_appmodel_job_t'),count(*) FILTER(WHERE family='dp_appmodel_task_t'),count(*) FILTER(WHERE payload->>'parentId'=$1),count(*) FILTER(WHERE payload->>'status'='success') FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family IN ('dp_appmodel_job_t','dp_appmodel_task_t')", run).Scan(&jobs, &tasks, &children, &all)
 	if err != nil || jobs != 3 || tasks != 3 || children != 1 || all != 6 {
 		t.Fatalf("job graph: %d,%d,%d,%d %v", jobs, tasks, children, all, err)
 	}
 	bad := template("含独立提供方组合", "steps:\n  - stepName: preset\n    stepType: installMinion\n")
 	deploy(bad, "不能凭空通过", "201")
-	if err := s.DB.QueryRow("SELECT count(*) FROM liveops_deployment_doc WHERE family='dp_appmodel_job_t'").Scan(&jobs); err != nil || jobs != 3 {
+	if err := s.DB.QueryRow("SELECT count(*) FROM " + store.LegacyTablePrefix + "deployment_doc WHERE family='dp_appmodel_job_t'").Scan(&jobs); err != nil || jobs != 3 {
 		t.Fatalf("unsupported provider left jobs %d: %v", jobs, err)
 	}
 }
@@ -242,7 +243,7 @@ func runControlWorkerProcess(t *testing.T, schema string) {
 		rounds = 7
 	}
 	for range rounds {
-		if _, err = db.ExecContext(ctx, "UPDATE liveops_deployment_doc SET payload=payload-'controlCheckedAt' WHERE payload ? 'controlCheckedAt'"); err != nil {
+		if _, err = db.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"deployment_doc SET payload=payload-'controlCheckedAt' WHERE payload ? 'controlCheckedAt'"); err != nil {
 			t.Fatal(err)
 		}
 		if err = worker.ReconcileLegacyAppDeploy(ctx); err != nil {

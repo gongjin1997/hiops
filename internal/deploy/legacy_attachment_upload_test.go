@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/httpx"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -54,7 +55,7 @@ func TestAppModelLegacyAttachmentUpload(t *testing.T) {
 	upload("owner", "alice", name, "invalid", "201")
 	foreign := upload("owner", "bob", "report.txt", "independent", "200").string("data")
 	ref := upload("owner", "alice", "report.txt", "second", "200").string("data")
-	if !strings.HasPrefix(ref, "LiveOpsFile:") || ref == foreign || ref != upload("owner", "alice", "report.txt", "second", "200").string("data") {
+	if !strings.HasPrefix(ref, httpx.LegacyFileScheme) || ref == foreign || ref != upload("owner", "alice", "report.txt", "second", "200").string("data") {
 		t.Fatal("attachment isolation or idempotency failed")
 	}
 	upload("owner", "alice", "report.txt", "different", "201")

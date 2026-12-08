@@ -11,16 +11,16 @@ import (
 // SaltHostInventory holds read-only host inventory collected from a registered
 // Salt 3008.6 Minion via grains.item and status.diskusage.
 type SaltHostInventory struct {
-	OSInfo      string
-	Uname       string
-	Arch        string
-	CPU         int
-	MemoryMB    int64
-	DiskGB      int64
-	HostName    string
-	FQDN        string
-	Kernel      string
-	KernelRel   string
+	OSInfo    string
+	Uname     string
+	Arch      string
+	CPU       int
+	MemoryMB  int64
+	DiskGB    int64
+	HostName  string
+	FQDN      string
+	Kernel    string
+	KernelRel string
 }
 
 // ScanHostInventory reads OS, architecture, CPU, memory, and root disk totals

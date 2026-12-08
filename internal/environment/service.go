@@ -132,17 +132,19 @@ func (s *Service) MaintainLegacyDataAt(ctx context.Context, now time.Time) (bool
 func RegistryCredentialsWire(cfg RegistryConfig, secret RegistrySecret) (string, error) {
 	return registryCredentialsWire(cfg, secret)
 }
-func ValidPageEnvironment(id string) bool                  { return validPageEnvironment(id) }
-func RequestedBusinessEnvironment(r *http.Request) (string, bool) { return requestedBusinessEnvironment(r) }
-func RemovePageSelector(r *http.Request)                   { removePageSelector(r) }
+func ValidPageEnvironment(id string) bool { return validPageEnvironment(id) }
+func RequestedBusinessEnvironment(r *http.Request) (string, bool) {
+	return requestedBusinessEnvironment(r)
+}
+func RemovePageSelector(r *http.Request) { removePageSelector(r) }
 func UnavailableBusinessPage(w http.ResponseWriter, r *http.Request) {
 	unavailableBusinessPage(w, r)
 }
 
 // Package-local shims to shared foundation packages.
-func writeJSON(w http.ResponseWriter, code int, v any)     { httpx.WriteJSON(w, code, v) }
-func fail(w http.ResponseWriter, code int, msg string)     { httpx.Fail(w, code, msg) }
-func internalError(w http.ResponseWriter, err error)       { httpx.InternalError(w, err) }
+func writeJSON(w http.ResponseWriter, code int, v any)          { httpx.WriteJSON(w, code, v) }
+func fail(w http.ResponseWriter, code int, msg string)          { httpx.Fail(w, code, msg) }
+func internalError(w http.ResponseWriter, err error)            { httpx.InternalError(w, err) }
 func decode(w http.ResponseWriter, r *http.Request, v any) bool { return httpx.Decode(w, r, v) }
 func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
 	return httpx.DecodeLimit(w, r, v, limit)

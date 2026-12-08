@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"hiops/internal/httpx"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -57,7 +58,7 @@ func TestCatalogRouteRegistration(t *testing.T) {
 		{"GET", "/artifacts"}, {"POST", "/artifacts"},
 		{"GET", "/artifacts/a/download"},
 	} {
-		request := httptest.NewRequest(route.method, "/liveops/api/v1/environments/example"+route.suffix, nil)
+		request := httptest.NewRequest(route.method, httpx.LegacyPrefix+"/api/v1/environments/example"+route.suffix, nil)
 		if _, pattern := mux.Handler(request); pattern == "" {
 			t.Errorf("missing handler for %s %s", route.method, route.suffix)
 		}

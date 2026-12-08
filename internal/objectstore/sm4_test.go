@@ -55,7 +55,7 @@ func TestSM4GCMAndChooseEncryptorAndFailClosed(t *testing.T) {
 		t.Fatalf("expected invalid SM4 key error without echoing secret: %v", err)
 	}
 
-	cipherSM4, err := ChooseEncryptValue("liveops-secret-42", aesKey, sm4Key, true)
+	cipherSM4, err := ChooseEncryptValue("hiops-secret-42", aesKey, sm4Key, true)
 	if err != nil || !strings.HasPrefix(cipherSM4, SM4ValuePrefix) {
 		t.Fatalf("SM4GCM encrypt failed: %q %v", cipherSM4, err)
 	}
@@ -65,18 +65,18 @@ func TestSM4GCMAndChooseEncryptorAndFailClosed(t *testing.T) {
 	}
 	// ChooseDecryptValue decrypts both SM4GCM and AESGCM cleanly
 	gotSM4, err := ChooseDecryptValue(cipherSM4, aesKey, sm4Key)
-	if err != nil || gotSM4 != "liveops-secret-42" {
+	if err != nil || gotSM4 != "hiops-secret-42" {
 		t.Fatalf("ChooseDecryptValue SM4: %q %v", gotSM4, err)
 	}
 	if _, err := ChooseDecryptValue(cipherSM4, aesKey, rawSM4); err == nil {
 		t.Fatal("expected wrong SM4 key to fail GCM authentication")
 	}
-	cipherAES, err := ChooseEncryptValue("liveops-secret-aes", aesKey, sm4Key, false)
+	cipherAES, err := ChooseEncryptValue("hiops-secret-aes", aesKey, sm4Key, false)
 	if err != nil || !strings.HasPrefix(cipherAES, AESValuePrefix) {
 		t.Fatalf("AESGCM encrypt failed: %q %v", cipherAES, err)
 	}
 	gotAES, err := ChooseDecryptValue(cipherAES, aesKey, sm4Key)
-	if err != nil || gotAES != "liveops-secret-aes" {
+	if err != nil || gotAES != "hiops-secret-aes" {
 		t.Fatalf("ChooseDecryptValue AES: %q %v", gotAES, err)
 	}
 }

@@ -3,8 +3,8 @@ package delivery
 import (
 	"bytes"
 	"encoding/json"
-	"io"
 	"hiops/internal/delivery/wire"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -106,9 +106,9 @@ func registerModels(mux *http.ServeMux, wrap func(http.Handler) http.Handler, op
 				return
 			}
 			if res.StatusCode < 200 || res.StatusCode >= 300 {
-				msg := "liveops查询模型列表失败，"
+				msg := "查询模型列表失败，"
 				if action == "import" {
-					msg = "liveops导入模板失败，"
+					msg = "导入模板失败，"
 				}
 				wire.Write(w, r, bad(msg+string(raw)))
 				return

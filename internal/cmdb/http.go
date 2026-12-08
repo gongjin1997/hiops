@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/httpx"
 	"io"
 	"log"
 	"net/http"
@@ -17,7 +18,7 @@ import (
 	"unicode/utf16"
 )
 
-const Prefix = "/liveops/cmdb/api"
+const Prefix = httpx.LegacyPrefix + "/cmdb/api"
 
 type HostIntelligence func(context.Context, string, string, string) (map[string]any, error)
 

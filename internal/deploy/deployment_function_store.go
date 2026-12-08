@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/httpx"
 	"strings"
 )
 
@@ -83,7 +84,7 @@ func deploymentFunctionStoredText(value sql.NullString, tag string, err error) (
 	if err != nil || !value.Valid {
 		return nil, err
 	}
-	if tag == "1" || tag == "true" || strings.HasPrefix(value.String, "liveops:v1:") ||
+	if tag == "1" || tag == "true" || strings.HasPrefix(value.String, httpx.LegacySecretPrefix) ||
 		strings.HasPrefix(value.String, "SM4GCM:") || strings.HasPrefix(value.String, "AESGCM:") {
 		return nil, errDeploymentFunctionCapability
 	}

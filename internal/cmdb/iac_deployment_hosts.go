@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/store"
 )
 
 // DeploymentHost identifies the enrolled node selected at job admission.
@@ -23,8 +24,8 @@ type DeploymentHost struct {
 }
 
 const (
-	deploymentHostJobKind   = "liveops_iac_deployment_host_job"
-	deploymentHostAssetKind = "liveops_iac_deployment_host_asset"
+	deploymentHostJobKind   = store.LegacyTablePrefix + "iac_deployment_host_job"
+	deploymentHostAssetKind = store.LegacyTablePrefix + "iac_deployment_host_asset"
 )
 
 type deploymentHostLease struct {

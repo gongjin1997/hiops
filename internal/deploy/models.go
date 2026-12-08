@@ -14,19 +14,21 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
+	hiopsstore "hiops/internal/store"
 )
 
-const ServicePrefix = "/liveops/opsAppDeploy/api"
+const ServicePrefix = httpx.LegacyPrefix + "/opsAppDeploy/api"
 const Prefix = ServicePrefix + "/appModel"
 
 // Schema runs in the installed schema and in each environment's business schema.
 // Duplicate historical documents can still be inspected and repaired in place.
 const Schema = `
-CREATE INDEX liveops_appmodel_name_version ON liveops_deployment_doc
+CREATE INDEX ` + hiopsstore.LegacyTablePrefix + `appmodel_name_version ON ` + hiopsstore.LegacyTablePrefix + `deployment_doc
  ((payload->>'appId'), (payload->>'amName'), (payload->>'amVersion'))
  WHERE family='dp_appmodel_t';
-CREATE INDEX liveops_appmodel_update_date ON liveops_deployment_doc
+CREATE INDEX ` + hiopsstore.LegacyTablePrefix + `appmodel_update_date ON ` + hiopsstore.LegacyTablePrefix + `deployment_doc
  ((payload->>'amType'), (payload->>'lasteUpadteDate') DESC, seq DESC)
  WHERE family='dp_appmodel_t';
 `
@@ -217,7 +219,7 @@ func (s service) query(r *http.Request, in document) (reply, error) {
 		return reply{}, err
 	}
 	app := appID(r)
-	where := ` FROM liveops_deployment_doc
+	where := ` FROM ` + hiopsstore.LegacyTablePrefix + `deployment_doc
 WHERE family='dp_appmodel_t' AND (payload->>'appId'=$1 OR upper(payload->>'share')='Y')
   AND (cardinality($2::text[])=0 OR id=ANY($2) OR payload->>'amId'=ANY($2))
   AND ($3='' OR payload->>'amType'=$3)
@@ -350,7 +352,7 @@ func decodeDocument(raw []byte) (document, error) {
 func findDocument(ctx context.Context, tx *sql.Tx, family, id, idKey, app string, shared bool) (document, error) {
 	var raw []byte
 	err := tx.QueryRowContext(ctx, `
-SELECT payload FROM liveops_deployment_doc WHERE family=$1 AND id=$2
+SELECT payload FROM `+hiopsstore.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2
  AND (payload->>'appId'=$3 OR ($4 AND upper(payload->>'share')='Y'))`, family, id, app, shared).Scan(&raw)
 	if err != nil {
 		return nil, err
@@ -443,7 +445,7 @@ func persistModelFields(ctx context.Context, tx *sql.Tx, app, actor, id string, 
 	}
 
 	var duplicate bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS ( SELECT 1 FROM liveops_deployment_doc WHERE family='dp_appmodel_t'
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS ( SELECT 1 FROM `+hiopsstore.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_t'
  AND payload->>'appId'=$1 AND payload->>'amName'=$2 AND payload->>'amVersion'=$3 AND id<>$4)`,
 		app, model.string("amName"), model.string("amVersion"), id).Scan(&duplicate)
 	if err != nil {
@@ -485,7 +487,7 @@ func validateTemplateFields(model document) error {
 }
 
 func lockModelWrites(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':liveops-appmodel',0))`)
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':hiops-appmodel',0))`)
 	return err
 }
 
@@ -508,7 +510,7 @@ func saveDocument(ctx context.Context, tx *sql.Tx, family, id string, doc docume
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `
-INSERT INTO liveops_deployment_doc(family,id,payload) VALUES ($1,$2,$3)
+INSERT INTO `+hiopsstore.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES ($1,$2,$3)
 ON CONFLICT(family,id) DO UPDATE SET payload=EXCLUDED.payload`, family, id, raw)
 	return err
 }
@@ -519,7 +521,7 @@ func refreshDependents(ctx context.Context, tx *sql.Tx, app, id string, params a
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `
-UPDATE liveops_deployment_doc d SET payload=jsonb_set(payload,'{steps}',(
+UPDATE `+hiopsstore.LegacyTablePrefix+`deployment_doc d SET payload=jsonb_set(payload,'{steps}',(
  SELECT jsonb_agg(CASE WHEN step->>'amId'=$2 THEN jsonb_set(step,'{stepParams}',$3::jsonb) ELSE step END ORDER BY ord)
  FROM jsonb_array_elements(d.payload->'steps') WITH ORDINALITY AS items(step,ord)))
 WHERE family='dp_appmodel_t' AND payload->>'appId'=$1 AND payload->'steps' @> jsonb_build_array(jsonb_build_object('amId',$2::text))`, app, id, raw)
@@ -530,15 +532,15 @@ func invalidateGroupPackages(ctx context.Context, tx *sql.Tx, app string, ids []
 	_, err := tx.ExecContext(ctx, `
 WITH RECURSIVE affected(id) AS (
  SELECT unnest($2::text[]) UNION
- SELECT d.id FROM liveops_deployment_doc d JOIN affected a ON
+ SELECT d.id FROM `+hiopsstore.LegacyTablePrefix+`deployment_doc d JOIN affected a ON
   d.payload->'steps' @> jsonb_build_array(jsonb_build_object('amId',a.id))
   OR d.payload->'steps' @> jsonb_build_array(jsonb_build_object('startAmId',a.id))
  WHERE d.family='dp_appmodel_t' AND d.payload->>'appId'=$1
-), invalidated AS (UPDATE liveops_deployment_doc SET payload=payload-'packageFile' 
+), invalidated AS (UPDATE `+hiopsstore.LegacyTablePrefix+`deployment_doc SET payload=payload-'packageFile' 
 WHERE family='dp_appmodelgroup_t' AND payload->>'appId'=$1 AND payload ? 'packageFile'
  AND EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(payload->'amMembers')='array'
    THEN payload->'amMembers' ELSE '[]'::jsonb END) m WHERE m->>'amId' IN (SELECT id FROM affected)) RETURNING id)
-DELETE FROM liveops_deployment_doc WHERE family='appdeploy_group_archive' AND payload->>'appId'=$1 AND id IN (SELECT id FROM invalidated)`, app, pq.Array(ids))
+DELETE FROM `+hiopsstore.LegacyTablePrefix+`deployment_doc WHERE family='appdeploy_group_archive' AND payload->>'appId'=$1 AND id IN (SELECT id FROM invalidated)`, app, pq.Array(ids))
 	return err
 }
 
@@ -559,7 +561,7 @@ func (s service) delete(r *http.Request, in document) (reply, error) {
 	}
 	defer tx.Rollback()
 	var foreign bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_deployment_doc
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+hiopsstore.LegacyTablePrefix+`deployment_doc
 	WHERE family='dp_appmodel_t' AND id=ANY($1) AND payload->>'appId' IS DISTINCT FROM $2)`, pq.Array(ids), app).Scan(&foreign)
 	if err != nil {
 		return reply{}, err
@@ -567,7 +569,7 @@ func (s service) delete(r *http.Request, in document) (reply, error) {
 	if foreign {
 		return reply{}, modelError("模板不存在或不可删除")
 	}
-	rows, err := tx.QueryContext(ctx, `DELETE FROM liveops_deployment_doc WHERE family='dp_appmodel_t' AND payload->>'appId'=$1 AND id=ANY($2) RETURNING id,payload`, app, pq.Array(ids))
+	rows, err := tx.QueryContext(ctx, `DELETE FROM `+hiopsstore.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_t' AND payload->>'appId'=$1 AND id=ANY($2) RETURNING id,payload`, app, pq.Array(ids))
 	if err != nil {
 		return reply{}, err
 	}

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"hiops/internal/delivery"
+	"hiops/internal/httpx"
 	"hiops/internal/node"
 )
 
@@ -34,7 +35,7 @@ func TestSaltMinionBindingSeparateControlSchemaPostgres(t *testing.T) {
 		}
 		request := httptest.NewRequest(method, path, bytes.NewReader(raw))
 		request.AddCookie(admin)
-		request.Header.Set("X-LiveOps-Environment", environment)
+		request.Header.Set("X-HiOPS-Environment", environment)
 		request.Header.Set("Content-Type", "application/json")
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)
@@ -53,7 +54,7 @@ func TestSaltMinionBindingSeparateControlSchemaPostgres(t *testing.T) {
 	saved := call("POST", node.MasterConfigPath+"/saveSaltMaster", child,
 		portalInput{"masterApi": fixture.URL, "masterIp": "127.0.0.1", "username": "fixture", "password": "sealed-fixture"}, 200)
 	id := int64(saved["data"].(map[string]any)["id"].(float64))
-	asset := call("POST", "/liveops/cmdb/api/host/report", child,
+	asset := call("POST", httpx.LegacyPrefix+"/cmdb/api/host/report", child,
 		portalInput{"host_name": "salt-record", "host_innerip": hostIP, "pip": strconv.FormatInt(id, 10)}, 200)
 	assetID := asset["data"].([]any)[0].(map[string]any)["id"].(string)
 	bind := call("PUT", node.SaltMinionBindingPath, child,

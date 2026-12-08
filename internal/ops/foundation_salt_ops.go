@@ -16,18 +16,20 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy"
+	"hiops/internal/httpx"
 	"hiops/internal/node"
 	"hiops/internal/software"
+	"hiops/internal/store"
 )
 
 const (
 	foundationSaltOpsSchemaVersion = 96
-	foundationRunScriptRoute       = "/liveops/foundation/api/basicom/runscript/start"
-	foundationPushFileRoute        = "/liveops/foundation/api/basicom/pushfile/start"
+	foundationRunScriptRoute       = httpx.LegacyPrefix + "/foundation/api/basicom/runscript/start"
+	foundationPushFileRoute        = httpx.LegacyPrefix + "/foundation/api/basicom/pushfile/start"
 )
 
-const foundationSaltOpsSchema = `CREATE TABLE liveops_basic_salt_ops (
- target text PRIMARY KEY REFERENCES liveops_basic_targets(id) ON DELETE CASCADE,
+const foundationSaltOpsSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `basic_salt_ops (
+ target text PRIMARY KEY REFERENCES ` + store.LegacyTablePrefix + `basic_targets(id) ON DELETE CASCADE,
  app_id text NOT NULL,
  kind text NOT NULL CHECK (kind IN ('runscript','pushfile')),
  asset_id text NOT NULL,
@@ -44,8 +46,8 @@ const foundationSaltOpsSchema = `CREATE TABLE liveops_basic_salt_ops (
  claim_until timestamptz,
  next_attempt timestamptz NOT NULL DEFAULT clock_timestamp()
 );
-CREATE INDEX liveops_basic_salt_ops_due ON liveops_basic_salt_ops(app_id,next_attempt,target) WHERE phase<>'finished';
-CREATE TABLE liveops_salt_op_jobs (
+CREATE INDEX ` + store.LegacyTablePrefix + `basic_salt_ops_due ON ` + store.LegacyTablePrefix + `basic_salt_ops(app_id,next_attempt,target) WHERE phase<>'finished';
+CREATE TABLE ` + store.LegacyTablePrefix + `salt_op_jobs (
  id text PRIMARY KEY CHECK (id ~ '^[a-f0-9]{32}$'),
  app_id text NOT NULL,
  actor text NOT NULL,
@@ -59,8 +61,8 @@ CREATE TABLE liveops_salt_op_jobs (
  deadline timestamptz NOT NULL DEFAULT clock_timestamp()+interval '10 minutes',
  UNIQUE(app_id,actor,request_key)
 );
-CREATE TABLE liveops_salt_op_targets (
- job text NOT NULL REFERENCES liveops_salt_op_jobs(id) ON DELETE CASCADE,
+CREATE TABLE ` + store.LegacyTablePrefix + `salt_op_targets (
+ job text NOT NULL REFERENCES ` + store.LegacyTablePrefix + `salt_op_jobs(id) ON DELETE CASCADE,
  ordinal integer NOT NULL CHECK (ordinal>=0),
  asset_id text NOT NULL,
  host_name text NOT NULL,
@@ -83,7 +85,7 @@ CREATE TABLE liveops_salt_op_targets (
  PRIMARY KEY(job,ordinal),
  UNIQUE(job,asset_id)
 );
-CREATE INDEX liveops_salt_op_targets_due ON liveops_salt_op_targets(next_attempt,job,ordinal)
+CREATE INDEX ` + store.LegacyTablePrefix + `salt_op_targets_due ON ` + store.LegacyTablePrefix + `salt_op_targets(next_attempt,job,ordinal)
  WHERE state IN ('ready','submitting','accepted');`
 
 type basicSaltOpPlan struct {
@@ -93,7 +95,7 @@ type basicSaltOpPlan struct {
 }
 
 func (p basicSaltOpPlan) insert(ctx context.Context, tx *sql.Tx, targetID string) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO liveops_basic_salt_ops
+	_, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`basic_salt_ops
  (target,app_id,kind,asset_id,grant_id,master_id,master_revision,minion_id,script_digest,source_path)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
 		targetID, p.app, p.kind, p.asset, p.grant, p.master, p.revision, p.minion, p.scriptDigest, p.sourcePath)
@@ -180,11 +182,11 @@ func (s *Service) claimFoundationSaltOp(ctx context.Context) (foundationSaltOpWo
 	err = tx.QueryRowContext(ctx, `SELECT p.target,t.job,t.task,t.node_name,t.address,j.requester,j.deadline,j.parameters,
  p.app_id,p.kind,p.asset_id,p.grant_id::text,p.master_id,p.master_revision,p.minion_id,
  p.script_digest,p.source_path,p.phase,coalesce(p.salt_jid,''),coalesce(p.salt_proof,'')
- FROM liveops_basic_salt_ops p JOIN liveops_basic_targets t ON t.id=p.target JOIN liveops_basic_jobs j ON j.job=t.job
+ FROM `+store.LegacyTablePrefix+`basic_salt_ops p JOIN `+store.LegacyTablePrefix+`basic_targets t ON t.id=p.target JOIN `+store.LegacyTablePrefix+`basic_jobs j ON j.job=t.job
  WHERE p.app_id=$1 AND t.environment=$2 AND t.transport='salt' AND t.status IN ('queued','running')
  AND j.kind IN ('runscript','pushfile') AND j.deadline>clock_timestamp() AND p.phase<>'finished' AND p.next_attempt<=clock_timestamp()
  AND (p.claim_until IS NULL OR p.claim_until<=clock_timestamp())
- AND NOT EXISTS(SELECT 1 FROM liveops_basic_targets prev WHERE prev.job=t.job AND prev.ordinal<t.ordinal AND prev.status<>'success')
+ AND NOT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`basic_targets prev WHERE prev.job=t.job AND prev.ordinal<t.ordinal AND prev.status<>'success')
  ORDER BY p.next_attempt,t.ordinal,t.id LIMIT 1 FOR UPDATE OF j,p SKIP LOCKED`, s.legacyAppID(), s.legacyProject()).Scan(
 		&w.id, &w.job, &w.task, &w.name, &w.address, &w.actor, &w.deadline, &parameters,
 		&w.app, &w.kind, &w.asset, &w.grant, &w.master, &w.revision, &w.minion,
@@ -196,7 +198,7 @@ func (s *Service) claimFoundationSaltOp(ctx context.Context) (foundationSaltOpWo
 		return w, err
 	}
 	if w.phase == "queued" {
-		if _, err = tx.ExecContext(ctx, "UPDATE liveops_basic_targets SET status='running' WHERE id=$1", w.id); err != nil {
+		if _, err = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"basic_targets SET status='running' WHERE id=$1", w.id); err != nil {
 			return w, err
 		}
 		if _, err = tx.ExecContext(ctx, "UPDATE ops_task_t SET status='running' WHERE id=$1", w.task); err != nil {
@@ -204,7 +206,7 @@ func (s *Service) claimFoundationSaltOp(ctx context.Context) (foundationSaltOpWo
 		}
 	}
 	w.claim = uid()
-	if _, err = tx.ExecContext(ctx, `UPDATE liveops_basic_salt_ops SET claim_id=$2,claim_until=clock_timestamp()+interval '60 seconds'
+	if _, err = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_salt_ops SET claim_id=$2,claim_until=clock_timestamp()+interval '60 seconds'
  WHERE target=$1`, w.id, w.claim); err != nil {
 		return w, err
 	}
@@ -267,8 +269,8 @@ func (s *Service) withFoundationSaltOp(ctx context.Context, w foundationSaltOpWo
 
 func lockFoundationSaltOpClaim(ctx context.Context, tx *sql.Tx, w foundationSaltOpWork) error {
 	var id string
-	err := tx.QueryRowContext(ctx, `SELECT j.job FROM liveops_basic_jobs j JOIN liveops_basic_targets t ON t.job=j.job
- JOIN liveops_basic_salt_ops p ON p.target=t.id JOIN ops_job_t o ON o.job_oid=j.job
+	err := tx.QueryRowContext(ctx, `SELECT j.job FROM `+store.LegacyTablePrefix+`basic_jobs j JOIN `+store.LegacyTablePrefix+`basic_targets t ON t.job=j.job
+ JOIN `+store.LegacyTablePrefix+`basic_salt_ops p ON p.target=t.id JOIN ops_job_t o ON o.job_oid=j.job
  WHERE j.job=$1 AND t.id=$2 AND t.status='running' AND t.transport='salt' AND j.kind=$3
  AND j.requester=$4 AND o.appid=$5 AND p.app_id=$5 AND p.claim_id=$6 AND p.phase=$7
  AND p.claim_until>clock_timestamp() AND j.deadline>clock_timestamp() AND o.status='running'
@@ -280,7 +282,7 @@ func lockFoundationSaltOpClaim(ctx context.Context, tx *sql.Tx, w foundationSalt
 }
 
 func finishFoundationSaltOp(ctx context.Context, tx *sql.Tx, w foundationSaltOpWork, out agentproto.OperationResult) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE liveops_basic_salt_ops SET phase='finished',claim_id=NULL,claim_until=NULL
+	if _, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_salt_ops SET phase='finished',claim_id=NULL,claim_until=NULL
  WHERE target=$1 AND claim_id=$2`, w.id, w.claim); err != nil {
 		return err
 	}
@@ -304,7 +306,7 @@ func (s *Service) failFoundationSaltOp(ctx context.Context, w foundationSaltOpWo
 }
 
 func (s *Service) releaseFoundationSaltOp(ctx context.Context, w foundationSaltOpWork, delay time.Duration) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE liveops_basic_salt_ops SET claim_id=NULL,claim_until=NULL,next_attempt=clock_timestamp()+make_interval(secs=>$3)
+	_, err := s.DB.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_salt_ops SET claim_id=NULL,claim_until=NULL,next_attempt=clock_timestamp()+make_interval(secs=>$3)
  WHERE target=$1 AND claim_id=$2`, w.id, w.claim, delay.Seconds())
 	return err
 }
@@ -362,7 +364,7 @@ func (s *Service) runFoundationSaltScript(ctx context.Context, w foundationSaltO
 			var content string
 			if w.requested.IACScript != nil {
 				var raw []byte
-				err := tx.QueryRowContext(ctx, `SELECT payload FROM liveops_basic_jobs WHERE job=$1 AND encode(sha256(payload),'hex')=$2`,
+				err := tx.QueryRowContext(ctx, `SELECT payload FROM `+store.LegacyTablePrefix+`basic_jobs WHERE job=$1 AND encode(sha256(payload),'hex')=$2`,
 					w.job, w.requested.ScriptDigest).Scan(&raw)
 				if errors.Is(err, sql.ErrNoRows) {
 					return &releaseError{Status: 403, Message: "IaC 脚本内容快照已失效"}
@@ -385,7 +387,7 @@ func (s *Service) runFoundationSaltScript(ctx context.Context, w foundationSaltO
 				req.ScriptType = w.requested.ScriptType
 				req.Script = content
 				req.Digest = hex.EncodeToString(sum[:])
-				_, err = tx.ExecContext(ctx, "UPDATE liveops_basic_salt_ops SET script_digest=$2 WHERE target=$1", w.id, req.Digest)
+				_, err = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"basic_salt_ops SET script_digest=$2 WHERE target=$1", w.id, req.Digest)
 				return err
 			}
 			err := tx.QueryRowContext(ctx, `SELECT content FROM ops_script_t
@@ -409,7 +411,7 @@ func (s *Service) runFoundationSaltScript(ctx context.Context, w foundationSaltO
 		}
 		before := func(c context.Context) error {
 			return s.withFoundationSaltOp(c, w, func(tx *sql.Tx, _ node.SaltTarget) error {
-				_, err := tx.ExecContext(c, "UPDATE liveops_basic_salt_ops SET phase='submitting' WHERE target=$1", w.id)
+				_, err := tx.ExecContext(c, "UPDATE "+store.LegacyTablePrefix+"basic_salt_ops SET phase='submitting' WHERE target=$1", w.id)
 				return err
 			})
 		}
@@ -428,7 +430,7 @@ func (s *Service) runFoundationSaltScript(ctx context.Context, w foundationSaltO
 		}
 		w.phase = "submitting"
 		return s.withFoundationSaltOp(ctx, w, func(tx *sql.Tx, _ node.SaltTarget) error {
-			if _, err := tx.ExecContext(ctx, `UPDATE liveops_basic_salt_ops SET phase='running',salt_jid=$2,salt_proof=$3 WHERE target=$1`,
+			if _, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_salt_ops SET phase='running',salt_jid=$2,salt_proof=$3 WHERE target=$1`,
 				w.id, job.JID, job.Proof); err != nil {
 				return err
 			}
@@ -527,7 +529,7 @@ func saltScriptOutputNames(ctx context.Context, tx *sql.Tx, w foundationSaltOpWo
 	if strings.HasPrefix(w.job, deploy.ModelScriptTransportPrefix) {
 		var raw []byte
 		err := tx.QueryRowContext(ctx, `SELECT coalesce(parameters->'modelScript'->'Outputs','[]'::jsonb)
- FROM liveops_basic_jobs WHERE job=$1`, w.job).Scan(&raw)
+ FROM `+store.LegacyTablePrefix+`basic_jobs WHERE job=$1`, w.job).Scan(&raw)
 		if err != nil {
 			return nil, err
 		}
@@ -553,7 +555,7 @@ func (s *Service) runFoundationSaltPush(ctx context.Context, w foundationSaltOpW
 	}
 	before := func(c context.Context) error {
 		return s.withFoundationSaltOp(c, w, func(tx *sql.Tx, _ node.SaltTarget) error {
-			_, err := tx.ExecContext(c, "UPDATE liveops_basic_salt_ops SET phase='submitting' WHERE target=$1", w.id)
+			_, err := tx.ExecContext(c, "UPDATE "+store.LegacyTablePrefix+"basic_salt_ops SET phase='submitting' WHERE target=$1", w.id)
 			return err
 		})
 	}

@@ -529,7 +529,7 @@ func TestInstalledServiceLinkedUnitOwnership(t *testing.T) {
 
 	// A protected source link must not be able to grant trust to an accessible
 	// group-writable directory in its target chain.
-	public, err := os.MkdirTemp("/tmp", "liveops-unit-ownership-")
+	public, err := os.MkdirTemp("/tmp", "hiops-unit-ownership-")
 	if err != nil {
 		t.Fatal(err)
 	}

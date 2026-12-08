@@ -14,8 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/deploy"
 	"hiops/internal/delivery"
+	"hiops/internal/deploy"
+	"hiops/internal/httpx"
 	"hiops/internal/software"
 )
 
@@ -27,7 +28,7 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	peer := createProjectionEnvironment(t, handler, admin, "权限对照环境")
 	identityRequest(t, handler, "PUT", testSystemEnvironments+"/"+peer+"/members/"+operator.ID, portalInput{"role": "operator"}, admin, 200, nil)
 
-	const library = "/liveops/api/v1/system/environments/main/delivery-files"
+	const library = httpx.LegacyPrefix + "/api/v1/system/environments/main/delivery-files"
 	const name = "main/check.json"
 	const document = `{"amId":"check","amName":"受保护拨测脚本","amType":"app","amVersion":"1","steps":[{"stepType":"startStep","stepName":"开始"}]}`
 	content := library + "/content?key=" + url.QueryEscape(name)
@@ -102,7 +103,7 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	const oldList = delivery.TemplateFileListPath + "?bucketName=delivery&dirName=main/"
 	const oldRead = software.TransferPrefix + "downLoadFile"
 	const oldPreview = delivery.FilePreviewPath
-	const oldDownload = "/liveops/model/api/deploy/file/download/obs?bucketName=delivery&path=" + name
+	const oldDownload = httpx.LegacyPrefix + "/model/api/deploy/file/download/obs?bucketName=delivery&path=" + name
 	const scriptQuery = delivery.CatalogPrefix + "/script/query"
 	const scriptImport = delivery.CatalogPrefix + "/script/import?bucketName=delivery&path=" + name
 	const oldModelQuery = deploy.Prefix + "/query"
@@ -122,7 +123,7 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	settings("POST", "userrolemanager", portalInput{"roleId": role, "userId": operator.ID})
 	for _, entry := range []struct{ method, route string }{
 		{"GET", delivery.TemplateFileListPath},
-		{"POST", oldRead}, {"PUT", "/liveops/api/v1/system/environments/*/delivery-files/content"},
+		{"POST", oldRead}, {"PUT", httpx.LegacyPrefix + "/api/v1/system/environments/*/delivery-files/content"},
 		{"DELETE", library + "/content"}, {"POST", oldModelQuery}, {"POST", oldImport},
 	} {
 		settings("POST", "authManager/add", portalInput{"uriPattern": entry.route, "method": entry.method, "permId": perm})
@@ -224,12 +225,12 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	peerFile := testSystemEnvironments + "/" + peer + "/delivery-files/content?key=" + url.QueryEscape(name)
 	put(peerFile, "other environment", user, "", "*", 204)
 	assign(perm, alternate)
-	binding := settings("POST", "projectAuth", portalInput{"project": "main", "enterprise": "local-fixture", "isLiveops": 0})["id"]
+	binding := settings("POST", "projectAuth", portalInput{"project": "main", "enterprise": "local-fixture", httpx.LegacyFieldIsEnabled: 0})["id"]
 	checkFiles(403)
 	checkModels("deny")
 	read("GET", peerFile, user, "", 200)
 	read("GET", content, admin, "", 200)
-	settings("PUT", "projectAuth", portalInput{"id": binding, "isLiveops": 1})
+	settings("PUT", "projectAuth", portalInput{"id": binding, httpx.LegacyFieldIsEnabled: 1})
 	checkFiles(200)
 	if out := request("DELETE", content, user, nil, map[string]string{"If-Match": etag}); out.Code != 204 {
 		t.Fatal("authorized delete", out.Code, out.Body)

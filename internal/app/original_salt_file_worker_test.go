@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"hiops/internal/delivery"
+	"hiops/internal/httpx"
 	"hiops/internal/node"
+	"hiops/internal/store"
 )
 
 func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
@@ -31,7 +33,7 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 		r.SetPathValue("project", "main")
 		r.Header.Set("userid", actor.ID)
 		r.Header.Set("ops-appid", srv.legacyAppID())
-		r.Header.Set("LiveOps-Role", "admin")
+		r.Header.Set("X-HiOPS-Role", "admin")
 		if key != "" {
 			r.Header.Set("Idempotency-Key", key)
 		}
@@ -41,12 +43,12 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 		t.Helper()
 		raw, _ := json.Marshal(body)
 		r := httptest.NewRequest(method, path, bytes.NewReader(raw)).WithContext(t.Context())
-		r.Header.Set("X-LiveOps-Environment", "main")
+		r.Header.Set("X-HiOPS-Environment", "main")
 		r.AddCookie(cookie)
 		out := httptest.NewRecorder()
 		handler.ServeHTTP(out, r)
 		var result portalInput
-		if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &result) != nil || !(result["code"] == "200" || path == "/liveops/cmdb/api/host/report" && result["ret"] == float64(0)) {
+		if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &result) != nil || !(result["code"] == "200" || path == httpx.LegacyPrefix+"/cmdb/api/host/report" && result["ret"] == float64(0)) {
 			t.Fatalf("%s %s %d %s", method, path, out.Code, out.Body)
 		}
 		return result
@@ -54,7 +56,7 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 	master := configure("POST", node.MasterConfigPath+"/saveSaltMaster", portalInput{"masterApi": "https://127.0.0.1:1", "masterIp": "127.0.0.1", "username": "site-proof", "password": "fixture-private"})
 	id := master["data"].(map[string]any)["id"]
 	create := func(name, address string) (string, string) {
-		env := configure("POST", "/liveops/cmdb/api/host/report", portalInput{"host_name": name, "host_innerip": address, "pip": "1"})
+		env := configure("POST", httpx.LegacyPrefix+"/cmdb/api/host/report", portalInput{"host_name": name, "host_innerip": address, "pip": "1"})
 		asset := env["data"].([]any)[0].(map[string]any)["id"].(string)
 		grant := configure("PUT", node.SaltMinionBindingPath, portalInput{"assetId": asset, "masterId": id, "minionId": name, "expectedVersion": ""})
 		return asset, grant["data"].(map[string]any)["bindingVersion"].(string)
@@ -75,7 +77,7 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 	countJobs := func(want int) {
 		t.Helper()
 		var n int
-		if err := srv.DB.QueryRow("SELECT count(*) FROM liveops_salt_file_jobs").Scan(&n); err != nil || n != want {
+		if err := srv.DB.QueryRow("SELECT count(*) FROM " + store.LegacyTablePrefix + "salt_file_jobs").Scan(&n); err != nil || n != want {
 			t.Fatalf("jobs=%d want=%d err=%v", n, want, err)
 		}
 	}
@@ -155,7 +157,7 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 	if _, e = srv.claimSaltFile(t.Context()); !errors.Is(e, sql.ErrNoRows) {
 		t.Fatalf("overlap on same destination: %v", e)
 	}
-	if _, e = srv.DB.Exec("UPDATE liveops_salt_file_targets SET next_attempt=$1 WHERE job=$2", time.Now().Add(-time.Minute), jid); e != nil {
+	if _, e = srv.DB.Exec("UPDATE "+store.LegacyTablePrefix+"salt_file_targets SET next_attempt=$1 WHERE job=$2", time.Now().Add(-time.Minute), jid); e != nil {
 		t.Fatal(e)
 	}
 	recovered, e := srv.claimSaltFile(t.Context())

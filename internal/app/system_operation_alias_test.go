@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"hiops/internal/httpx"
 	"net/http"
 	"sort"
 	"strconv"
@@ -33,7 +34,7 @@ func TestOriginalSystemOperationLogProjectsAnnotatedAdds(t *testing.T) {
 		return res
 	}
 	methodName := func(class string) string {
-		return "com.huawei.it.roma.liveops.app.service.admin.impl." + class + ".add"
+		return httpx.LegacyAuditServicePrefix + class + ".add"
 	}
 	const secret = "do-not-copy-the-secret-field"
 	const root = originalSystem + "/"

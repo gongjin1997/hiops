@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	iacScriptReceiptDir  = ".liveops-iac-script-receipt"
+	iacScriptReceiptDir  = ".hiops-iac-script-receipt"
 	iacScriptReceiptName = "pending.json"
 	iacScriptReceiptMax  = 512 << 10
 )
@@ -30,12 +30,12 @@ var errIACScriptReceiptBinding = errors.New("节点 IaC 回执属于另一安装
 // Run holds the installation flock for the lifetime of this single slot.
 // A saved result is the only restart record. Recovery never executes scripts.
 type pendingIACScriptReceipt struct {
-	Version  int                  `json:"version"`
-	Binding  string               `json:"binding"`
-	Target   string               `json:"target"`
-	Lease    string               `json:"lease"`
-	Deadline time.Time            `json:"deadline"`
-	Names    []string             `json:"names,omitempty"`
+	Version  int                        `json:"version"`
+	Binding  string                     `json:"binding"`
+	Target   string                     `json:"target"`
+	Lease    string                     `json:"lease"`
+	Deadline time.Time                  `json:"deadline"`
+	Names    []string                   `json:"names,omitempty"`
 	Result   agentproto.OperationResult `json:"result"`
 }
 

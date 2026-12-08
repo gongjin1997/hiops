@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/store"
 	"io"
 )
 
@@ -25,23 +26,23 @@ func SaveStream(ctx context.Context, tx *sql.Tx, app, user, filename string, rea
 	if err := StageStream(ctx, tx, reader, length); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO liveops_transfer_file(appid,pathname,contents,sha256,owner_id)
- SELECT $1,$2,body,sha256(body),$3 FROM (SELECT coalesce(string_agg(contents,''::bytea ORDER BY n),''::bytea) body FROM pg_temp.liveops_incoming_parts) payload
+	_, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`transfer_file(appid,pathname,contents,sha256,owner_id)
+ SELECT $1,$2,body,sha256(body),$3 FROM (SELECT coalesce(string_agg(contents,''::bytea ORDER BY n),''::bytea) body FROM pg_temp.`+store.LegacyTablePrefix+`incoming_parts) payload
  ON CONFLICT(appid,pathname) DO UPDATE SET contents=excluded.contents,sha256=excluded.sha256,owner_id=excluded.owner_id,updated_at=now()`, app, name, user)
 	return err
 }
 
 // StageStream writes complete bounded bytes into a transaction-local table.
-// A consumer can insert its own immutable snapshot from pg_temp.liveops_incoming_parts
+// A consumer can insert its own immutable snapshot from temporary incoming parts table
 // ordered by n, in the same transaction, without publishing a library file.
 func StageStream(ctx context.Context, tx *sql.Tx, reader io.Reader, length int64) error {
 	if length > MaxFileBytes {
 		return ErrFileTooLarge
 	}
-	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS liveops_incoming_parts(n integer PRIMARY KEY,contents bytea NOT NULL) ON COMMIT DROP`); err != nil {
+	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS `+store.LegacyTablePrefix+`incoming_parts(n integer PRIMARY KEY,contents bytea NOT NULL) ON COMMIT DROP`); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "TRUNCATE pg_temp.liveops_incoming_parts"); err != nil {
+	if _, err := tx.ExecContext(ctx, "TRUNCATE pg_temp."+store.LegacyTablePrefix+"incoming_parts"); err != nil {
 		return err
 	}
 	buf := make([]byte, 512<<10)
@@ -53,7 +54,7 @@ func StageStream(ctx context.Context, tx *sql.Tx, reader io.Reader, length int64
 			return ErrFileTooLarge
 		}
 		if n > 0 {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO pg_temp.liveops_incoming_parts VALUES($1,$2)", index, buf[:n]); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO pg_temp."+store.LegacyTablePrefix+"incoming_parts VALUES($1,$2)", index, buf[:n]); err != nil {
 				return err
 			}
 		}

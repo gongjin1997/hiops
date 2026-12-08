@@ -141,7 +141,7 @@ async function main() {
 
     await page.goto(base + system);
     await page.getByRole("heading", { name: "环境设置", exact: true }).waitFor();
-    assert.match(await page.title(), /环境设置.*LiveOps/);
+    assert.match(await page.title(), /环境设置.*运维平台/);
     assert.equal(await page.locator(".sys-admin-sidebar").evaluate(node => node.offsetWidth), 200);
     assert.equal(await page.getByText(/Administrator|默认W3角色/).count(), 0);
     await page.getByRole("button", { name: "新建环境", exact: true }).click();

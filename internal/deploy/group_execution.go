@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/store"
 	"net/http"
 	"strconv"
 	"strings"
@@ -65,7 +66,7 @@ func (s service) submitDeploymentGroupVersionWithDefaults(ctx context.Context, t
 		return nil, err
 	}
 	var duplicate bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_deployment_doc
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc
 WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'jobName'=$3)`, modelGroupJobFamily, app, name).Scan(&duplicate); err != nil {
 		return nil, err
 	}
@@ -157,7 +158,7 @@ WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'jobName'=$3)`, modelGrou
 	if err := saveDocument(ctx, tx, modelGroupJobFamily, runID, run); err != nil {
 		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE liveops_deployment_doc SET payload=jsonb_set(payload,'{deployNum}',
+	if _, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=jsonb_set(payload,'{deployNum}',
  to_jsonb(CASE WHEN (payload->>'deployNum') ~ '^[0-9]{1,18}$' THEN (payload->>'deployNum')::bigint+1 ELSE 1 END))
 WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, modelGroupFamily, id, app); err != nil {
 		return nil, err

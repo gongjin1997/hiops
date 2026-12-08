@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"hiops/internal/store"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -67,7 +68,7 @@ func TestKittingRestoresOnlyDeclaredLayersAndPublishesOriginalManifest(t *testin
 	targetHost := strings.TrimPrefix(registry, "http://")
 	addItem := func(version, id string, fields object) {
 		t.Helper()
-		exec("INSERT INTO liveops_package_items(id,version_id,metadata,sequence_no) VALUES($1,$2,$3,1)", id, version, document(fields))
+		exec("INSERT INTO "+store.LegacyTablePrefix+"package_items(id,version_id,metadata,sequence_no) VALUES($1,$2,$3,1)", id, version, document(fields))
 	}
 	fetch := func(tag string) ([]byte, string, int) {
 		t.Helper()
@@ -104,13 +105,13 @@ func TestKittingRestoresOnlyDeclaredLayersAndPublishesOriginalManifest(t *testin
 			t.Fatal(worked, e)
 		}
 		var state string
-		if e := db.QueryRow("SELECT metadata->>'iscurrpackexist' FROM liveops_package_items WHERE id=$1", id).Scan(&state); e != nil || (state == "1") != want {
+		if e := db.QueryRow("SELECT metadata->>'iscurrpackexist' FROM "+store.LegacyTablePrefix+"package_items WHERE id=$1", id).Scan(&state); e != nil || (state == "1") != want {
 			t.Fatal(state, e)
 		}
 	}
 	for _, v := range []string{"nobase", "withbase"} {
 		exec("INSERT INTO legacy_deploy_project(id,name,version) VALUES($1,$1,'1')", v)
-		exec(`INSERT INTO liveops_package_versions(id,metadata) VALUES($1,jsonb_build_object('projectId',$1::text,'operateType','revert','version','1'))`, v)
+		exec(`INSERT INTO `+store.LegacyTablePrefix+`package_versions(id,metadata) VALUES($1,jsonb_build_object('projectId',$1::text,'operateType','revert','version','1'))`, v)
 	}
 	base := ociImageFixture(t)
 	write("base.tar", base)

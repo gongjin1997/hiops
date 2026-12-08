@@ -3,8 +3,10 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"io"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
 	"hiops/internal/web"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -47,7 +49,7 @@ func TestReleasedPortalReadsAndWrites(t *testing.T) {
 		}
 		return v
 	}
-	res, e := c.Get(server.URL + "/liveops/deployDelivers/")
+	res, e := c.Get(server.URL + httpx.LegacyPrefix + "/deployDelivers/")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -56,15 +58,15 @@ func TestReleasedPortalReadsAndWrites(t *testing.T) {
 	if !strings.Contains(string(raw), "/login-required.js") {
 		t.Fatal("unauthenticated document")
 	}
-	const menuOptions = "/liveops/system/api/menu/visibility-options"
+	const menuOptions = httpx.LegacyPrefix + "/system/api/menu/visibility-options"
 	call("GET", menuOptions, "", 401)
-	call("POST", "/liveops/api/v1/login", `{"username":"admin","password":"fixture-password-42"}`, 200)
-	role := call("GET", "/liveops/system/api/login", "", 200)
-	call("PUT", "/liveops/system/api/login", `{"roleCode":"admin"}`, 403)
+	call("POST", httpx.LegacyPrefix+"/api/v1/login", `{"username":"admin","password":"fixture-password-42"}`, 200)
+	role := call("GET", httpx.LegacyPrefix+"/system/api/login", "", 200)
+	call("PUT", httpx.LegacyPrefix+"/system/api/login", `{"roleCode":"admin"}`, 403)
 	if role["account"] != "admin" || role["currentRole"].(map[string]any)["roleCode"] != "admin" {
 		t.Fatal(role)
 	}
-	call("POST", "/liveops/system/api/menu", `{"menuItem":{"name":"验收栏目","url":"/fixture","permission":"existing.custom","enabled":1,"parentId":102,"showOrder":19}}`, 200)
+	call("POST", httpx.LegacyPrefix+"/system/api/menu", `{"menuItem":{"name":"验收栏目","url":"/fixture","permission":"existing.custom","enabled":1,"parentId":102,"showOrder":19}}`, 200)
 	options := call("GET", menuOptions, "", 200)
 	codes := map[string]bool{}
 	for _, item := range options["list"].([]any) {
@@ -74,7 +76,7 @@ func TestReleasedPortalReadsAndWrites(t *testing.T) {
 	if options["status"] != "0000" || !codes["common.admin.operate"] || !codes["common.default.search"] || !codes["existing.custom"] {
 		t.Fatal("missing menu visibility options", options)
 	}
-	search := call("GET", "/liveops/system/api/menu?itemName=%E9%AA%8C%E6%94%B6%E6%A0%8F%E7%9B%AE", "", 200)
+	search := call("GET", httpx.LegacyPrefix+"/system/api/menu?itemName=%E9%AA%8C%E6%94%B6%E6%A0%8F%E7%9B%AE", "", 200)
 	rows := search["listDto"].([]any)
 	if len(rows) != 1 {
 		t.Fatal(search)
@@ -82,13 +84,13 @@ func TestReleasedPortalReadsAndWrites(t *testing.T) {
 	item := rows[0].(map[string]any)
 	id := item["key"]
 	vraw, _ := json.Marshal(map[string]any{"menuItemId": id})
-	view := call("POST", "/liveops/system/api/menu/viewitem", string(vraw), 200)["menuItem"].(map[string]any)
+	view := call("POST", httpx.LegacyPrefix+"/system/api/menu/viewitem", string(vraw), 200)["menuItem"].(map[string]any)
 	view["name"] = "验收修改"
 	update, _ := json.Marshal(map[string]any{"menuItem": view})
-	if call("PUT", "/liveops/system/api/menu", string(update), 200)["result"] != float64(1) {
+	if call("PUT", httpx.LegacyPrefix+"/system/api/menu", string(update), 200)["result"] != float64(1) {
 		t.Fatal("update")
 	}
-	root := call("POST", "/liveops/system/api/menu/root", `{"id":102}`, 200)
+	root := call("POST", httpx.LegacyPrefix+"/system/api/menu/root", `{"id":102}`, 200)
 	found := false
 	for _, x := range root["listDto"].([]any) {
 		if x.(map[string]any)["name"] == "验收修改" {
@@ -99,12 +101,12 @@ func TestReleasedPortalReadsAndWrites(t *testing.T) {
 		t.Fatal(root)
 	}
 	del, _ := json.Marshal(map[string]any{"id": id})
-	call("DELETE", "/liveops/system/api/menu", string(del), 200)
+	call("DELETE", httpx.LegacyPrefix+"/system/api/menu", string(del), 200)
 	if _, e = db.Exec(`INSERT INTO ops_job_t(job_oid,job_name,appid,status,timeout,apply_type,created_date) VALUES('j1','交付校验','main','success',15,1,now()),('j2','另一个应用','other','fail',15,1,now()); INSERT INTO ops_script_t(id,appid,authority) VALUES('s1','main',1),('s2','other',0),('s3','other',1);
  INSERT INTO ops_file_t(id,file_url,appid) VALUES('f1','main/file','main');`); e != nil {
 		t.Fatal(e)
 	}
-	in := call("GET", "/liveops/foundation/api/basicom/job?pageNum=1&pageSize=8", "", 200)["data"].(map[string]any)
+	in := call("GET", httpx.LegacyPrefix+"/foundation/api/basicom/job?pageNum=1&pageSize=8", "", 200)["data"].(map[string]any)
 	if in["total"] != float64(1) || in["list"].([]any)[0].(map[string]any)["jobOid"] != "j1" {
 		t.Fatal(in)
 	}
@@ -116,11 +118,11 @@ func TestReleasedPortalReadsAndWrites(t *testing.T) {
 		{"dp_appmodel_job_t", "job", map[string]any{"jobId": "job", "appId": "main", "jobName": "发布", "createDate": now, "taskList": []any{map[string]any{"taskType": "script", "taskId": "t"}}}},
 		{"dp_appmodel_job_t", "other", map[string]any{"jobId": "other", "appId": "foreign", "createDate": now}}, {"dp_appmodel_task_t", "t", map[string]any{"taskId": "t", "appId": "main", "execBody": `{"pwd":"example"}`}}} {
 		data, _ := json.Marshal(row.obj)
-		if _, e = db.Exec("INSERT INTO liveops_deployment_doc(family,id,payload) VALUES($1,$2,$3)", row.family, row.id, data); e != nil {
+		if _, e = db.Exec("INSERT INTO "+store.LegacyTablePrefix+"deployment_doc(family,id,payload) VALUES($1,$2,$3)", row.family, row.id, data); e != nil {
 			t.Fatal(e)
 		}
 	}
-	logs := call("POST", "/liveops/opsAppDeploy/api/deploy/queryLogs", `{"jobId":"job","pageNum":1,"pageSize":5}`, 200)
+	logs := call("POST", httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/queryLogs", `{"jobId":"job","pageNum":1,"pageSize":5}`, 200)
 	if logs["total"] != float64(1) {
 		t.Fatal(logs)
 	}
@@ -129,10 +131,10 @@ func TestReleasedPortalReadsAndWrites(t *testing.T) {
 		t.Fatal("sensitive task input in response")
 	}
 	provisionEnvironmentMember(t, call, "main", "viewtest", "Viewer", "fixture-reader-test", "viewer")
-	call("POST", "/liveops/system/api/menu", `{"menuItem":{"name":"管理员菜单","url":"/admin/only","permission":"common.admin.operate","enabled":1,"parentId":0,"showOrder":1}}`, 200)
-	call("POST", "/liveops/api/v1/login", `{"username":"viewtest","password":"fixture-reader-test"}`, 200)
+	call("POST", httpx.LegacyPrefix+"/system/api/menu", `{"menuItem":{"name":"管理员菜单","url":"/admin/only","permission":"common.admin.operate","enabled":1,"parentId":0,"showOrder":1}}`, 200)
+	call("POST", httpx.LegacyPrefix+"/api/v1/login", `{"username":"viewtest","password":"fixture-reader-test"}`, 200)
 	call("GET", menuOptions, "", 403)
-	menu := call("POST", "/liveops/system/api/menu/root", `{"currentRole":"admin"}`, 200)
+	menu := call("POST", httpx.LegacyPrefix+"/system/api/menu/root", `{"currentRole":"admin"}`, 200)
 	for _, el := range menu["listDto"].([]any) {
 		if el.(map[string]any)["permission"] == "common.admin.operate" {
 			t.Fatal("forged menu role escalated")

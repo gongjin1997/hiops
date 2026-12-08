@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/store"
 )
 
 func (s service) stackConfigRule(app string, stack, command document) (string, IACFileRule, error) {
@@ -54,7 +55,7 @@ func (s service) hasStackConfigRule(app string, command document) bool {
 
 func stackOperationPending(ctx context.Context, tx *sql.Tx, app, id string) (bool, error) {
 	var busy bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_deployment_doc WHERE payload->>'appId'=$1 AND payload->>'stackId'=$2 AND
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc WHERE payload->>'appId'=$1 AND payload->>'stackId'=$2 AND
  ((family=$3 AND payload->>'status' IN ('create','running','dispatching','unconfirmed')) OR (family=$4 AND payload->>'state'='running')))`, app, id, stackLogFamily, stackConfigWorkFamily).Scan(&busy)
 	return busy, err
 }
@@ -63,7 +64,7 @@ func stackOperationPending(ctx context.Context, tx *sql.Tx, app, id string) (boo
 // configuration operation, whose private receipt may outlive its public row.
 func stackConfigPending(ctx context.Context, tx *sql.Tx, app, id string) (bool, error) {
 	var busy bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_deployment_doc WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'stackId'=$3 AND payload->>'state'='running')`, stackConfigWorkFamily, app, id).Scan(&busy)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'stackId'=$3 AND payload->>'state'='running')`, stackConfigWorkFamily, app, id).Scan(&busy)
 	return busy, err
 }
 
@@ -191,7 +192,7 @@ func (s service) finishStackConfig(ctx context.Context, tx *sql.Tx, work stackCo
 	if err := restoreStackConfigLog(ctx, tx, work); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE liveops_deployment_doc SET payload=payload-'stackConfigPendingId'
+	_, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=payload-'stackConfigPendingId'
  WHERE family=$1 AND id=$2 AND payload->>'appId'=$3 AND payload->>'stackConfigPendingId'=$4`, stackDataFamily, origin.StackID, work.Order.App, origin.LogID)
 	return err
 }
@@ -286,10 +287,10 @@ func restoreStackConfigLog(ctx context.Context, tx *sql.Tx, w stackConfigWork) e
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO liveops_deployment_doc(family,id,payload) VALUES($1,$2,$3::jsonb)
+	_, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES($1,$2,$3::jsonb)
  ON CONFLICT(family,id) DO UPDATE SET payload=EXCLUDED.payload
- WHERE liveops_deployment_doc.payload->>'appId'=$4 AND liveops_deployment_doc.payload->>'stackId'=$5
- AND liveops_deployment_doc.payload IS DISTINCT FROM EXCLUDED.payload`, stackLogFamily, w.Order.StackConfig.LogID, string(data), w.Order.App, w.Order.StackConfig.StackID)
+ WHERE `+store.LegacyTablePrefix+`deployment_doc.payload->>'appId'=$4 AND `+store.LegacyTablePrefix+`deployment_doc.payload->>'stackId'=$5
+ AND `+store.LegacyTablePrefix+`deployment_doc.payload IS DISTINCT FROM EXCLUDED.payload`, stackLogFamily, w.Order.StackConfig.LogID, string(data), w.Order.App, w.Order.StackConfig.StackID)
 	return err
 }
 
@@ -303,7 +304,7 @@ func (s service) refreshStackConfig(ctx context.Context, app, stack, log string)
 	}
 	defer tx.Rollback()
 	if log == "" {
-		err = tx.QueryRowContext(ctx, `SELECT id FROM liveops_deployment_doc WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'stackId'=$3 AND payload->>'state'='running' ORDER BY seq LIMIT 1`,
+		err = tx.QueryRowContext(ctx, `SELECT id FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'stackId'=$3 AND payload->>'state'='running' ORDER BY seq LIMIT 1`,
 			stackConfigWorkFamily, app, stack).Scan(&log)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -322,7 +323,7 @@ func (s service) reconcileStackConfigFiles(ctx context.Context, app string) erro
 	if s.iacAgent.ModelFiles.Observe == nil {
 		return nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id,payload->>'stackId' FROM liveops_deployment_doc WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'state'='running' AND coalesce(payload->>'checkedAt','')<$3
+	rows, err := s.db.QueryContext(ctx, `SELECT id,payload->>'stackId' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'state'='running' AND coalesce(payload->>'checkedAt','')<$3
  ORDER BY coalesce(payload->>'checkedAt',''),seq LIMIT 16`, stackConfigWorkFamily, app, workerTimestamp(time.Now().Add(-controlPollDelay)))
 	if err != nil {
 		return err
@@ -360,7 +361,7 @@ func (s service) checkQueuedStackConfig(ctx context.Context, app, id, stack stri
 	if err = s.reconcileStackConfigWork(ctx, tx, app, stack, id); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE liveops_deployment_doc SET payload=jsonb_set(payload,'{checkedAt}',to_jsonb($4::text)) WHERE family=$1 AND id=$2 AND payload->>'appId'=$3 AND payload->>'state'='running'`,
+	_, err = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=jsonb_set(payload,'{checkedAt}',to_jsonb($4::text)) WHERE family=$1 AND id=$2 AND payload->>'appId'=$3 AND payload->>'state'='running'`,
 		stackConfigWorkFamily, id, app, workerTimestamp(time.Now()))
 	if err != nil {
 		return err

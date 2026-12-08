@@ -607,7 +607,7 @@ export function SystemAdmin({ route, navigate }) {
         if (!environment) return;
         // The existing directory controls whether the stock or customized entry is published.
         return fetch("/liveops/system/api/menu/root", {
-          method: "POST", headers: { "Content-Type": "application/json", "X-LiveOps-Environment": environment.id },
+          method: "POST", headers: { "Content-Type": "application/json", "X-HiOPS-Environment": environment.id },
           body: "{}", signal: request.signal,
         }).then(response => response.ok ? response.json() : null).then(menu => {
           const root = menu?.listDto?.find(item => item.enabled && item.url && new URL(item.url, location.origin + "/liveops/").pathname === systemHome);
@@ -628,7 +628,7 @@ export function SystemAdmin({ route, navigate }) {
   }, [actor, section, route.environment]);
   const currentURL = location.pathname + location.search + location.hash;
   useEffect(() => {
-    document.title = current.title + " · LiveOps";
+    document.title = current.title + " · 运维平台";
   }, [current]);
 
   let content;
@@ -647,8 +647,8 @@ export function SystemAdmin({ route, navigate }) {
 
   return <div className="sys-admin">
     <header className="sys-admin-header">
-      <a className="sys-admin-logo" aria-label={home === environmentHome ? "系统管理首页" : "LiveOps 首页"} href={home}>
-        <img src="/liveops/common/header/images/HORIZ_icon.svg" alt="" width="40" height="26" />
+      <a className="sys-admin-logo" aria-label={home === environmentHome ? "系统管理首页" : "运维平台 首页"} href={home}>
+        <img src="/assets/hiops-icon.svg" alt="" width="40" height="26" />
       </a>
       <a className="sys-admin-brand" href={systemHome}>系统管理</a>
       {actor ? <a className="sys-admin-profile" href={accountHome} aria-label="个人账号">

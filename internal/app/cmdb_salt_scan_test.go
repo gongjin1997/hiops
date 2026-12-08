@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"hiops/internal/delivery"
+	"hiops/internal/httpx"
 )
 
 func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
@@ -77,9 +78,9 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 		return
 	}
 
-	// 1. POST /liveops/cmdb/api/host/installAgent short-circuits online Salt Minion & writes inventory
+	// 1. POST CMDB API /host/installAgent short-circuits online Salt Minion & writes inventory
 	var installOut portalInput
-	identityRequest(t, h, "POST", "/liveops/cmdb/api/host/installAgent", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/cmdb/api/host/installAgent", portalInput{
 		"hostName": "cmdb-salt-1", "hostIp": "192.0.2.91", "masterId": 701,
 	}, admin, 200, &installOut)
 	if installOut["status"] != float64(200) || installOut["msg"] != "主机已纳管，无需重复安装！" {
@@ -98,7 +99,7 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 		t.Fatalf("installAgent Salt inventory mismatch: os=%q uname=%q cpu=%d mem=%d disk=%d", osInfo, uname, cpu, mem, disk)
 	}
 
-	// 2. Clear fields & verify POST /liveops/cmdb/api/host/report + /host/rescan + /migrationhost/push refresh Salt inventory
+	// 2. Clear fields & verify POST CMDB API /host/report + /host/rescan + /migrationhost/push refresh Salt inventory
 	clearInventory := func() {
 		t.Helper()
 		if _, err := s.DB.Exec(`UPDATE legacy_cmdb_documents SET payload=payload - 'os_info' - 'uname' - 'cpu' - 'memory_size' - 'disk_size'
@@ -109,7 +110,7 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 
 	clearInventory()
 	var reportOut portalInput
-	identityRequest(t, h, "POST", "/liveops/cmdb/api/host/report", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/cmdb/api/host/report", portalInput{
 		"host_name": "cmdb-salt-1", "host_innerip": "192.0.2.91",
 	}, admin, 200, &reportOut)
 	if reportOut["status"] != float64(200) {
@@ -122,7 +123,7 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 
 	clearInventory()
 	var rescanOut portalInput
-	identityRequest(t, h, "POST", "/liveops/cmdb/api/host/rescan", []string{"cmdb-salt-1"}, admin, 200, &rescanOut)
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/cmdb/api/host/rescan", []string{"cmdb-salt-1"}, admin, 200, &rescanOut)
 	if rescanOut["status"] != float64(200) {
 		t.Fatalf("host/rescan: %+v", rescanOut)
 	}
@@ -133,7 +134,7 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 
 	clearInventory()
 	var pushOut portalInput
-	identityRequest(t, h, "POST", "/liveops/cmdb/api/migrationhost/push", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/cmdb/api/migrationhost/push", portalInput{
 		"data": []portalInput{{"host_name": "cmdb-salt-1", "host_innerip": "192.0.2.91"}},
 	}, admin, 200, &pushOut)
 	if pushOut["status"] != float64(200) {
@@ -144,10 +145,10 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 		t.Fatalf("migrationhost/push Salt refresh failed: os=%q cpu=%d disk=%d", osInfo, cpu, disk)
 	}
 
-	// 3. POST /liveops/cmdb/api/transferhost copies host to authorized child environment and attaches Salt inventory
+	// 3. POST CMDB API /transferhost copies host to authorized child environment and attaches Salt inventory
 	childEnv := createProjectionEnvironment(t, h, admin, "CMDB Salt 转移目标环境")
 	var transferOut portalInput
-	identityRequest(t, h, "POST", "/liveops/cmdb/api/transferhost", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/cmdb/api/transferhost", portalInput{
 		"appids": []string{childEnv},
 		"hosts":  []portalInput{{"hostName": "cmdb-salt-1", "hostInnerip": "192.0.2.91"}},
 	}, admin, 200, &transferOut)
@@ -166,7 +167,7 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 	// 4. When Salt Minion goes offline, installAgent does NOT short-circuit and falls back to Go Agent enrollment
 	online.Store(false)
 	var offlineOut portalInput
-	identityRequest(t, h, "POST", "/liveops/cmdb/api/host/installAgent", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/cmdb/api/host/installAgent", portalInput{
 		"hostName": "cmdb-salt-1", "hostIp": "192.0.2.91",
 	}, admin, 200, &offlineOut)
 	if offlineOut["status"] == float64(200) || offlineOut["msg"] != "首次接入的可信 Go Agent 发行文件不可用" {

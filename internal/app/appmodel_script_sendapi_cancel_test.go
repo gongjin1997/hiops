@@ -11,8 +11,10 @@ import (
 	"sync"
 	"testing"
 
-	"hiops/internal/deploy"
 	"hiops/internal/delivery"
+	"hiops/internal/deploy"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
@@ -78,7 +80,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.DB.Exec(`INSERT INTO liveops_deployment_doc(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, amID, string(raw)); err != nil {
+		if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, amID, string(raw)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -109,11 +111,11 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 	driveAll := func(n int) {
 		t.Helper()
 		for range n {
-			_, _ = s.DB.Exec(`UPDATE liveops_deployment_doc SET payload=payload - 'controlCheckedAt' WHERE family='dp_appmodel_job_t'`)
+			_, _ = s.DB.Exec(`UPDATE ` + store.LegacyTablePrefix + `deployment_doc SET payload=payload - 'controlCheckedAt' WHERE family='dp_appmodel_job_t'`)
 			if err := s.ReconcileLegacyAppDeploy(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			_, _ = s.DB.Exec(`UPDATE liveops_basic_salt_ops SET next_attempt=clock_timestamp()-interval '1 second' WHERE phase<>'finished'`)
+			_, _ = s.DB.Exec(`UPDATE ` + store.LegacyTablePrefix + `basic_salt_ops SET next_attempt=clock_timestamp()-interval '1 second' WHERE phase<>'finished'`)
 			for range 3 {
 				if _, err := s.processFoundationSaltOp(t.Context()); err != nil {
 					t.Fatal(err)
@@ -124,7 +126,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 
 	// 1. Run Model 1 end-to-end via deployApp
 	var deployOut portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/deploy/deployApp", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", portalInput{
 		"jobName": "script-and-api", "amId": "model-script-api", "regions": "global", "timeOut": "300",
 		"inputParams": []portalInput{{"key": "hosts", "type": "hosts", "value": []portalInput{{"hostName": "ms-salt-1", "ip": "192.0.2.95"}}}},
 	}, admin, 200, &deployOut)
@@ -135,7 +137,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 	driveAll(5)
 
 	var status string
-	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM liveops_deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&status); err != nil || status != "success" {
+	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&status); err != nil || status != "success" {
 		t.Fatalf("model-script-api status=%q err=%v", status, err)
 	}
 	apiMu.Lock()
@@ -147,12 +149,12 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 
 	// 2. Verify un-allowlisted sendAPI fails closed with 0 hits
 	var blockedOut portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/deploy/deployApp", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", portalInput{
 		"jobName": "blocked-api", "amId": "model-blocked-api", "regions": "global", "timeOut": "300",
 	}, admin, 200, &blockedOut)
 	blockedJob := blockedOut["jobId"].(string)
 	driveAll(3)
-	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM liveops_deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1`, blockedJob).Scan(&status); err != nil || status != "fail" {
+	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1`, blockedJob).Scan(&status); err != nil || status != "fail" {
 		t.Fatalf("blocked sendAPI status=%q want fail err=%v", status, err)
 	}
 	apiMu.Lock()
@@ -163,14 +165,14 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 
 	// 3. Pause before sendAPI runs, verify zero call while paused, then resume via modifyJobStatus
 	var pauseDeploy portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/deploy/deployApp", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", portalInput{
 		"jobName": "pause-resume-test", "amId": "model-script-api", "regions": "global", "timeOut": "300",
 		"inputParams": []portalInput{{"key": "hosts", "type": "hosts", "value": []portalInput{{"hostName": "ms-salt-1", "ip": "192.0.2.95"}}}},
 	}, admin, 200, &pauseDeploy)
 	pauseJob := pauseDeploy["jobId"].(string)
 	// Stop immediately before any step executes!
 	var stopOut portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/deploy/modifyJobStatus", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/modifyJobStatus", portalInput{
 		"jobId": pauseJob, "newStatus": "stop",
 	}, admin, 200, &stopOut)
 	if stopOut["code"] != "200" {
@@ -184,14 +186,14 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 	apiMu.Unlock()
 	// Resume via modifyJobStatus(running) and verify completion!
 	var resumeOut portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/deploy/modifyJobStatus", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/modifyJobStatus", portalInput{
 		"jobId": pauseJob, "newStatus": "running",
 	}, admin, 200, &resumeOut)
 	if resumeOut["code"] != "200" {
 		t.Fatalf("modifyJobStatus running failed: %+v", resumeOut)
 	}
 	driveAll(5)
-	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM liveops_deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1`, pauseJob).Scan(&status); err != nil || status != "success" {
+	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1`, pauseJob).Scan(&status); err != nil || status != "success" {
 		t.Fatalf("resumed job status=%q want success err=%v", status, err)
 	}
 	apiMu.Lock()
@@ -217,7 +219,7 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 
 	// Seed a dialing AppModel with a built-in Salt script check ("uname -s").
 	dialModel := `{"amId":"dial-script-m","amName":"dial-script-m","amVersion":"1.0","amType":"app","appId":"` + app + `","steps":[{"stepName":"check-os","stepType":"script","scriptType":"sh","execUser":"root","script":"uname -s","hosts":["eng-salt-1"]}]}`
-	if _, err := s.DB.Exec(`INSERT INTO liveops_deployment_doc(family,id,payload) VALUES('dp_appmodel_t','dial-script-m',$1::jsonb)`, dialModel); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES('dp_appmodel_t','dial-script-m',$1::jsonb)`, dialModel); err != nil {
 		t.Fatal(err)
 	}
 	// Seed engineering project & service for dialingtest!
@@ -230,22 +232,22 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 		t.Fatal(err)
 	}
 
-	// 1. Trigger POST /liveops/model/api/deploy/project/service/dialingtest and drive to real Salt script completion
+	// 1. Trigger POST dialingtest and drive to real Salt script completion
 	var dialOut portalInput
-	identityRequest(t, h, "POST", "/liveops/model/api/deploy/project/service/dialingtest?id=eng-svc-1", nil, admin, 200, &dialOut)
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/model/api/deploy/project/service/dialingtest?id=eng-svc-1", nil, admin, 200, &dialOut)
 	if dialOut["code"] != "200" {
 		t.Fatalf("dialingtest admission failed: %+v", dialOut)
 	}
 	for range 8 {
-		_, _ = s.DB.Exec(`UPDATE liveops_engineering_items SET due=clock_timestamp()-interval '1 second' WHERE state IN ('waiting','watch')`)
+		_, _ = s.DB.Exec(`UPDATE ` + store.LegacyTablePrefix + `engineering_items SET due=clock_timestamp()-interval '1 second' WHERE state IN ('waiting','watch')`)
 		if _, err := s.processEngineering(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		_, _ = s.DB.Exec(`UPDATE liveops_deployment_doc SET payload=payload - 'controlCheckedAt' WHERE family='dp_appmodel_job_t'`)
+		_, _ = s.DB.Exec(`UPDATE ` + store.LegacyTablePrefix + `deployment_doc SET payload=payload - 'controlCheckedAt' WHERE family='dp_appmodel_job_t'`)
 		if err := s.ReconcileLegacyAppDeploy(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		_, _ = s.DB.Exec(`UPDATE liveops_basic_salt_ops SET next_attempt=clock_timestamp()-interval '1 second' WHERE phase<>'finished'`)
+		_, _ = s.DB.Exec(`UPDATE ` + store.LegacyTablePrefix + `basic_salt_ops SET next_attempt=clock_timestamp()-interval '1 second' WHERE phase<>'finished'`)
 		for range 3 {
 			if _, err := s.processFoundationSaltOp(t.Context()); err != nil {
 				t.Fatal(err)
@@ -259,7 +261,7 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 
 	// 2. Batch cancel propagates to in-flight local appDeploy job!
 	const cancelJob = "local-eng-inflight-job"
-	if _, err := s.DB.Exec(`INSERT INTO liveops_deployment_doc(family,id,payload) VALUES
+	if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES
  ('dp_appmodel_job_t',$1,jsonb_build_object('jobId',$1::text,'appId',$2::text,'status','running','pluginType','local-model-script','createBy','initial-admin','taskList','[]'::jsonb))`, cancelJob, app); err != nil {
 		t.Fatal(err)
 	}
@@ -267,11 +269,11 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
  VALUES('eng-svc-2','eng-proj-1',$1,'svc-cancel','SvcCancel','appDeploy','M2',2,'deploy','run')`, app); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO liveops_engineering_runs(id,project,task_key,stage,level,actor,state)
+	if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`engineering_runs(id,project,task_key,stage,level,actor,state)
  VALUES('eng-run-cancel','eng-proj-1',$1,'deploy','M2','initial-admin','running')`, engineeringKey("batch", "eng-proj-1", "")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO liveops_engineering_items(run_id,service,position,state,inputs,receipt,due)
+	if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`engineering_items(run_id,service,position,state,inputs,receipt,due)
  VALUES('eng-run-cancel','eng-svc-2',1,'watch','{}'::jsonb,jsonb_build_object('provider','appDeploy','jobId',$1::text,'appId',$2::text),clock_timestamp()+interval '1 minute')`, cancelJob, app); err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +283,7 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 		t.Fatalf("engineering batch cancel failed: %+v", cancelOut)
 	}
 	var jobStatus string
-	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM liveops_deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1`, cancelJob).Scan(&jobStatus); err != nil || jobStatus != "stop" {
+	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1`, cancelJob).Scan(&jobStatus); err != nil || jobStatus != "stop" {
 		t.Fatalf("in-flight local appDeploy job was not stopped by batch cancel: status=%q err=%v", jobStatus, err)
 	}
 	// Reconcile engineering item so it reaches 'cancel' cleanly.
@@ -289,7 +291,7 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 		t.Fatal(err)
 	}
 	var itemState, runState string
-	if err := s.DB.QueryRow(`SELECT i.state, r.state FROM liveops_engineering_items i JOIN liveops_engineering_runs r ON r.id=i.run_id WHERE i.run_id='eng-run-cancel'`).Scan(&itemState, &runState); err != nil || itemState != "cancel" || runState != "cancel" {
+	if err := s.DB.QueryRow(`SELECT i.state, r.state FROM `+store.LegacyTablePrefix+`engineering_items i JOIN `+store.LegacyTablePrefix+`engineering_runs r ON r.id=i.run_id WHERE i.run_id='eng-run-cancel'`).Scan(&itemState, &runState); err != nil || itemState != "cancel" || runState != "cancel" {
 		t.Fatalf("batch cancel engineering item/run state mismatch: item=%q run=%q err=%v", itemState, runState, err)
 	}
 }

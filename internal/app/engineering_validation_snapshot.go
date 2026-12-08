@@ -12,20 +12,21 @@ import (
 
 	"hiops/internal/delivery"
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 // Older workers claim only queued/running. The constraint also prevents an
 // older API from overwriting an accepted snapshot during a rolling upgrade.
 const engineeringValidationSnapshotSchema = `
-ALTER TABLE liveops_engineering_template_work ADD COLUMN IF NOT EXISTS validation_inputs bytea;
-ALTER TABLE liveops_engineering_template_work DROP CONSTRAINT IF EXISTS liveops_engineering_template_work_state_check;
-ALTER TABLE liveops_engineering_template_work DROP CONSTRAINT IF EXISTS liveops_engineering_work_input_state;
-ALTER TABLE liveops_engineering_template_work ADD CONSTRAINT liveops_engineering_work_input_state CHECK (
+ALTER TABLE ` + store.LegacyTablePrefix + `engineering_template_work ADD COLUMN IF NOT EXISTS validation_inputs bytea;
+ALTER TABLE ` + store.LegacyTablePrefix + `engineering_template_work DROP CONSTRAINT IF EXISTS ` + store.LegacyTablePrefix + `engineering_template_work_state_check;
+ALTER TABLE ` + store.LegacyTablePrefix + `engineering_template_work DROP CONSTRAINT IF EXISTS ` + store.LegacyTablePrefix + `engineering_work_input_state;
+ALTER TABLE ` + store.LegacyTablePrefix + `engineering_template_work ADD CONSTRAINT ` + store.LegacyTablePrefix + `engineering_work_input_state CHECK (
  (state IN ('queued','running','done','unknown') AND validation_inputs IS NULL)
  OR (operation='validate' AND state IN ('snapshot_queued','snapshot_running') AND validation_inputs IS NOT NULL));
-CREATE TABLE IF NOT EXISTS liveops_engineering_snapshot_key (
+CREATE TABLE IF NOT EXISTS ` + store.LegacyTablePrefix + `engineering_snapshot_key (
  singleton boolean PRIMARY KEY CHECK(singleton), material bytea NOT NULL CHECK(octet_length(material)=32));
-INSERT INTO liveops_engineering_snapshot_key(singleton,material) VALUES(true,
+INSERT INTO ` + store.LegacyTablePrefix + `engineering_snapshot_key(singleton,material) VALUES(true,
  sha256(uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid()))) ON CONFLICT(singleton) DO NOTHING;
 `
 
@@ -103,7 +104,7 @@ func (s *Server) captureValidationWork(ctx context.Context, tx *sql.Tx, project,
 			}
 			ids[i], acceptances[i], metadata[i], sealed[i] = id, acceptance, string(requested), input
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO liveops_engineering_template_work
+		_, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`engineering_template_work
  (project,operation,entry_key,signature,requested,actor,state,validation_inputs)
  SELECT $1,'validate',x.id,x.signature,x.requested::jsonb,$2,'snapshot_queued',x.sealed
  FROM unnest($3::text[],$4::text[],$5::text[],$6::bytea[]) AS x(id,signature,requested,sealed)

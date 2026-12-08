@@ -19,7 +19,7 @@ import (
 
 const (
 	stagePrefix = "transfer-"
-	stageMarker = ".liveops-download-stage-v1"
+	stageMarker = ".hiops-download-stage-v1"
 	retention   = 24 * time.Hour
 	sweepPeriod = 15 * time.Minute
 )
@@ -28,7 +28,7 @@ func stagingDirectory() string {
 	if directory := os.Getenv("HIOPS_SOFTWARE_STAGE_DIR"); directory != "" {
 		return directory
 	}
-	return filepath.Join(os.TempDir(), "liveops-downloads-"+strconv.Itoa(os.Geteuid()))
+	return filepath.Join(os.TempDir(), "hiops-downloads-"+strconv.Itoa(os.Geteuid()))
 }
 
 // NewDownloadStage creates a workspace held by an exclusive operating-system lock until

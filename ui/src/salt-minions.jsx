@@ -8,7 +8,7 @@ const saltPath = "/liveops/opsSalt/api/salt";
 const validMinion = /^[A-Za-z0-9._-]{1,128}$/;
 
 async function scopedRequest(environment, path, { method = "GET", body, signal, token, idempotencyKey } = {}) {
-  const headers = { "X-LiveOps-Environment": environment };
+  const headers = { "X-HiOPS-Environment": environment };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (token) headers["X-Auth-Token"] = token;
   if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;

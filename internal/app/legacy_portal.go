@@ -3,7 +3,6 @@ package app
 import (
 	"database/sql"
 	"errors"
-	"io"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/businesspage"
 	"hiops/internal/configcenter"
@@ -11,11 +10,12 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/node"
 	"hiops/internal/ops"
+	"io"
 	"net/http"
 	"strings"
 )
 
-const originalSystem = "/liveops/system/api"
+const originalSystem = httpx.LegacyPrefix + "/system/api"
 
 func (s *Server) portalAccess(w http.ResponseWriter, r *http.Request, admin bool) (httpx.PortalViewer, bool) {
 	r.SetPathValue("project", s.legacyProject())
@@ -109,8 +109,8 @@ func (s *Server) writePortalLogin(w http.ResponseWriter, r *http.Request, user h
 		apps[user.App] = map[string]any{"appId": user.App, "roleList": roles}
 	}
 	u := map[string]any{"uid": user.Username, "w3Account": user.Username, "name": user.Name, "userUuid": user.ID, "enabled": true, "roleList": roles, "appIds": appIDs, "permlist": perms}
-	writeJSON(w, 200, map[string]any{"account": user.Username, "userId": user.Username, "name": user.Name, "uuid": user.ID, "envEn": "Liveops", "envZh": "Liveops", "needCheckFourNum": false,
-		"version": "Liveops2.0", "status": "0000", "currentRole": active, "roleList": roles, "appids": apps, "userDto": u})
+	writeJSON(w, 200, map[string]any{"account": user.Username, "userId": user.Username, "name": user.Name, "uuid": user.ID, "envEn": httpx.LegacyPortalEnvEn, "envZh": httpx.LegacyPortalEnvEn, "needCheckFourNum": false,
+		"version": httpx.LegacyPortalVersion, "status": "0000", "currentRole": active, "roleList": roles, "appids": apps, "userDto": u})
 }
 
 func (s *Server) gateOriginalDocument(w http.ResponseWriter, r *http.Request) bool {
@@ -127,7 +127,7 @@ func (s *Server) gateOriginalDocument(w http.ResponseWriter, r *http.Request) bo
 			return false
 		}
 		if errors.Is(err, sql.ErrNoRows) {
-			if p == "/liveops/systemcfg/" && actor.IsAdmin {
+			if p == httpx.LegacyPrefix+"/systemcfg/" && actor.IsAdmin {
 				// Platform management remains available to an admin without
 				// membership. Released business pages must retain an explicit
 				// stale scope so their requests cannot fall back to another one.
@@ -146,7 +146,7 @@ func (s *Server) gateOriginalDocument(w http.ResponseWriter, r *http.Request) bo
 			}
 			target := "/account#"
 			if actor.IsAdmin {
-				target = "/liveops/systemcfg/#/systemcfg/environments"
+				target = httpx.LegacyPrefix + "/systemcfg/#/systemcfg/environments"
 			}
 			w.Header().Set("Cache-Control", "private, no-store")
 			http.Redirect(w, r, target, http.StatusSeeOther)

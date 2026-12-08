@@ -1,7 +1,11 @@
 package upgrade
 
+import (
+	"hiops/internal/store"
+)
+
 const PlatformUpgradeSchema = `
-CREATE TABLE liveops_platform_upgrades (
+CREATE TABLE ` + store.LegacyTablePrefix + `platform_upgrades (
  seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  id text NOT NULL UNIQUE,
  version text NOT NULL,
@@ -10,11 +14,11 @@ CREATE TABLE liveops_platform_upgrades (
  binary_digest text NOT NULL CHECK(length(binary_digest)=64),
  requested_by text NOT NULL REFERENCES users(id),
  confirmed_by text REFERENCES users(id),
- retry_of text REFERENCES liveops_platform_upgrades(id),
+ retry_of text REFERENCES ` + store.LegacyTablePrefix + `platform_upgrades(id),
  status text NOT NULL CHECK(status IN ('waiting','queued','running','success','fail')),
  stage text NOT NULL CHECK(stage IN ('manualConfirm','install','end')),
  message text NOT NULL,
- installation_id text REFERENCES liveops_platform_installs(id),
+ installation_id text REFERENCES ` + store.LegacyTablePrefix + `platform_installs(id),
  run_started_at timestamptz,
  run_token text,
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -24,16 +28,16 @@ CREATE TABLE liveops_platform_upgrades (
  CHECK ((status='success')=(installation_id IS NOT NULL)),
  CHECK ((status='running')=(run_token IS NOT NULL))
 );
-CREATE UNIQUE INDEX liveops_platform_one_upgrade ON liveops_platform_upgrades((true)) WHERE status IN ('waiting','queued','running');
-CREATE INDEX liveops_platform_upgrades_version ON liveops_platform_upgrades(status,seq DESC);
-CREATE TABLE liveops_platform_upgrade_events (
+CREATE UNIQUE INDEX ` + store.LegacyTablePrefix + `platform_one_upgrade ON ` + store.LegacyTablePrefix + `platform_upgrades((true)) WHERE status IN ('waiting','queued','running');
+CREATE INDEX ` + store.LegacyTablePrefix + `platform_upgrades_version ON ` + store.LegacyTablePrefix + `platform_upgrades(status,seq DESC);
+CREATE TABLE ` + store.LegacyTablePrefix + `platform_upgrade_events (
  seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
- upgrade_id text NOT NULL REFERENCES liveops_platform_upgrades(id) ON DELETE CASCADE,
+ upgrade_id text NOT NULL REFERENCES ` + store.LegacyTablePrefix + `platform_upgrades(id) ON DELETE CASCADE,
  stage text NOT NULL,
  status text NOT NULL,
  actor text NOT NULL,
  message text NOT NULL,
  created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
-CREATE INDEX liveops_platform_upgrade_events_attempt ON liveops_platform_upgrade_events(upgrade_id,seq);
+CREATE INDEX ` + store.LegacyTablePrefix + `platform_upgrade_events_attempt ON ` + store.LegacyTablePrefix + `platform_upgrade_events(upgrade_id,seq);
 `

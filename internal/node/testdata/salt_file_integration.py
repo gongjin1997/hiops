@@ -31,8 +31,8 @@ NEW_DESTINATION = "/opt/hiops/files/salt-jid/new/nested/fixture.conf"
 DENIED_DESTINATION = "/opt/hiops/files/salt-jid/denied/nested/fixture.conf"
 SYMLINK_DESTINATION = "/opt/hiops/files/salt-jid/linked/nested/fixture.conf"
 FIFO_DESTINATION = "/opt/hiops/files/salt-jid/fifo/fixture.conf"
-MINION = "liveops-salt-proof-minion"
-DATA = b"[service]\nname=liveops-salt-jid-fixture\ninterval=30\n"
+MINION = "hiops-salt-proof-minion"
+DATA = b"[service]\nname=hiops-salt-jid-fixture\ninterval=30\n"
 
 BOOT = r'''
 set -eu
@@ -63,12 +63,12 @@ stop() {
 trap stop EXIT
 trap 'exit 0' INT TERM
 for attempt in $(seq 1 100); do
- if test -s /run/salt-proof/master/pki/minions_pre/liveops-salt-proof-minion; then break; fi
+ if test -s /run/salt-proof/master/pki/minions_pre/hiops-salt-proof-minion; then break; fi
  kill -0 "$master" "$minion"
  sleep .25
 done
-python3 -c 'from pathlib import Path; base=Path("/run/salt-proof"); a,b=(base.joinpath(p).read_bytes().strip() for p in ("master/pki/minions_pre/liveops-salt-proof-minion","minion/pki/minion.pub")); assert a==b and a.startswith(b"-----BEGIN PUBLIC KEY-----")'
-salt-key -c /run/salt-proof/master -a liveops-salt-proof-minion -y > /run/salt-proof/key.log 2>&1
+python3 -c 'from pathlib import Path; base=Path("/run/salt-proof"); a,b=(base.joinpath(p).read_bytes().strip() for p in ("master/pki/minions_pre/hiops-salt-proof-minion","minion/pki/minion.pub")); assert a==b and a.startswith(b"-----BEGIN PUBLIC KEY-----")'
+salt-key -c /run/salt-proof/master -a hiops-salt-proof-minion -y > /run/salt-proof/key.log 2>&1
 salt-api -c /run/salt-proof/master -l warning > /run/salt-proof/api.log 2>&1 &
 api=$!
 wait "$api"
@@ -222,7 +222,7 @@ def run(args):
     installed = subprocess.run([*DOCKER, "image", "inspect", args.image], capture_output=True, timeout=20)
     if installed.returncode != 0:
         raise RuntimeError("Docker and the selected local Python image are required (this runner never pulls images)")
-    container = "liveops-salt-integration-" + secrets.token_hex(7)
+    container = "hiops-salt-integration-" + secrets.token_hex(7)
     password = secrets.token_hex(12)
 
     def stop_container():
@@ -230,7 +230,7 @@ def run(args):
         subprocess.run([*DOCKER, "container", "rm", container], capture_output=True, timeout=10)
 
     with ExitStack() as cleanup:
-        work = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="liveops-salt-integration-")))
+        work = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="hiops-salt-integration-")))
         fixture, vendor = work / "fixture", work / "vendor"
         fixture.mkdir()
         vendor.mkdir()

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"hiops/internal/agent"
+	"hiops/internal/httpx"
 )
 
 func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
@@ -138,7 +139,7 @@ func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
 	}
 	permit := func(number int) {
 		t.Helper()
-		request("PUT", "/liveops/api/v1/projects/main/nodes/peer-source/peer-permits", portalInput{"targetNode": "peer-target", "port": number}, 200)
+		request("PUT", httpx.LegacyPrefix+"/api/v1/projects/main/nodes/peer-source/peer-permits", portalInput{"targetNode": "peer-target", "port": number}, 200)
 	}
 	permit(deniedPort)
 	refused := probe(deniedPort)
@@ -158,7 +159,7 @@ func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
 	if salt["data"].([]any)[0].(map[string]any)["code"] != float64(0) || accepted.Load() != 2 {
 		t.Fatal(salt, accepted.Load())
 	}
-	history := request("GET", "/liveops/api/v1/environments/main/peer-probes/"+reached["id"].(string), nil, 200)
+	history := request("GET", httpx.LegacyPrefix+"/api/v1/environments/main/peer-probes/"+reached["id"].(string), nil, 200)
 	if history["status"] != "reachable" || history["sourceNode"] != "peer-source" || history["targetNode"] != "peer-target" {
 		t.Fatal(history)
 	}

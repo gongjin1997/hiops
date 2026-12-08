@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"hiops/internal/httpx"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -47,7 +48,7 @@ func TestGatewayRulesAndQuota(t *testing.T) {
 	c := &http.Client{Jar: jar}
 	issue := func(method, p, b string, want int) map[string]any {
 		t.Helper()
-		r, _ := http.NewRequest(method, api.URL+"/liveops/api/v1"+p, strings.NewReader(b))
+		r, _ := http.NewRequest(method, api.URL+httpx.LegacyPrefix+"/api/v1"+p, strings.NewReader(b))
 		res, e := c.Do(r)
 		if e != nil {
 			t.Fatal(e)

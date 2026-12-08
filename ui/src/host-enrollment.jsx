@@ -9,14 +9,14 @@ const enrollmentStates = {
   revoked: "已失效（已撤销）",
   expired: "已失效（已过期）",
 };
-const ticketFile = "liveops-enrollment.json";
+const ticketFile = "hiops-enrollment.json";
 const accessDenied = "当前账号已无接入权限，请确认登录状态和所属环境的管理员权限。";
 const denied = failure => [401, 403].includes(failure.status);
 
 async function installAsset(environmentID, name, address, target, signal) {
   const response = await fetch("/liveops/cmdb/api/host/installAgent", {
     method: "POST", credentials: "same-origin", signal, cache: "no-store",
-    headers: { "Content-Type": "application/json", "X-LiveOps-Environment": environmentID },
+    headers: { "Content-Type": "application/json", "X-HiOPS-Environment": environmentID },
     body: JSON.stringify({ hostName: name, hostIp: address, environment: target }),
   });
   const result = await response.json().catch(() => ({}));

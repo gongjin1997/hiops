@@ -210,7 +210,7 @@ export default function Identity() {
     <div className="account-center">
       <header className="account-header">
         <a className="account-home" href={home === accountHome ? portalHome : home}>
-          <span className="account-logo"><img src="/liveops/common/header/images/HORIZ_icon.svg" alt="" width="40" height="26" /></span>
+          <span className="account-logo"><img src="/assets/hiops-icon.svg" alt="" width="40" height="26" /></span>
           <span className="account-home-label">{home === environmentHome ? "系统管理" : "运维门户"} <ArrowRight size={15} aria-hidden="true" /></span>
         </a>
         <div className="account-session">

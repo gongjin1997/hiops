@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"hiops/internal/conf"
 	"hiops/internal/agent"
+	"hiops/internal/conf"
 )
 
 func main() {

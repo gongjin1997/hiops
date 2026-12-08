@@ -10,8 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/deploy"
 	"hiops/internal/agentproto"
+	"hiops/internal/deploy"
+	"hiops/internal/store"
 )
 
 func TestModelInstallUsesExactOriginActionAndDedicatedTarget(t *testing.T) {
@@ -67,7 +68,7 @@ func TestModelInstallPlatformClaimDeniesUnboundJobPostgres(t *testing.T) {
  VALUES($1,$2,$3,'staging',$4,$5)`, node, environment, name, address, releaseHash([]byte(token))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := scope.db.ExecContext(ctx, `INSERT INTO liveops_master_configs(endpoint,address,username,secret,properties,creator,updater)
+	if _, err := scope.db.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`master_configs(endpoint,address,username,secret,properties,creator,updater)
  VALUES('https://192.0.2.40',$1,'fixture','fixture'::bytea,'{}','fixture','fixture')`, master); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +137,7 @@ func TestModelInstallPlatformClaimDeniesUnboundJobPostgres(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if _, err := tx.ExecContext(ctx, "INSERT INTO liveops_deployment_doc(family,id,payload) VALUES($1,$2,$3)",
+					if _, err := tx.ExecContext(ctx, "INSERT INTO "+store.LegacyTablePrefix+"deployment_doc(family,id,payload) VALUES($1,$2,$3)",
 						kind, doc["id"], raw); err != nil {
 						t.Fatal(err)
 					}
@@ -159,7 +160,7 @@ func TestModelInstallPlatformClaimDeniesUnboundJobPostgres(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer writer.Rollback()
-				if _, err := writer.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':liveops-appmodel',0))"); err != nil {
+				if _, err := writer.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':hiops-appmodel',0))"); err != nil {
 					t.Fatal(err)
 				}
 				if result := postAgent(agentproto.ProvisionClaimPath, ""); result["work"] != nil {

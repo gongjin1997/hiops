@@ -12,11 +12,13 @@ import (
 	"time"
 
 	"hiops/internal/delivery"
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 func TestKittingPublishRequiresCurrentDirectoryAndAccess(t *testing.T) {
-	const resolvePath = "/liveops/model/api/project/manage/resolve"
+	const resolvePath = httpx.LegacyPrefix + "/model/api/project/manage/resolve"
 	const manifestPath = "1.0/fixture/package.json"
 	type pausedRead struct {
 		entered, resume, ended chan struct{}
@@ -82,7 +84,7 @@ func TestKittingPublishRequiresCurrentDirectoryAndAccess(t *testing.T) {
 	checkPath := func(t *testing.T, id string) {
 		t.Helper()
 		var path string
-		if err := srv.DB.QueryRowContext(t.Context(), "SELECT metadata->>'origpath' FROM liveops_package_items WHERE version_id=$1", id).Scan(&path); err != nil || path != "1.0/fixture/fresh.txt" {
+		if err := srv.DB.QueryRowContext(t.Context(), "SELECT metadata->>'origpath' FROM "+store.LegacyTablePrefix+"package_items WHERE version_id=$1", id).Scan(&path); err != nil || path != "1.0/fixture/fresh.txt" {
 			t.Fatalf("accepted source path %q: %v", path, err)
 		}
 	}

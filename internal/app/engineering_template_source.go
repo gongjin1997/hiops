@@ -15,8 +15,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
-	"hiops/internal/deploy"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/deploy"
 	"hiops/internal/objectstore"
 )
 

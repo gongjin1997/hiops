@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"hiops/internal/store"
 	"testing"
 )
 
@@ -13,7 +14,7 @@ func TestControlWaitRetainsGroupDecisionAfterRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO liveops_deployment_doc(family,id,payload) VALUES
+	exec(`INSERT INTO ` + store.LegacyTablePrefix + `deployment_doc(family,id,payload) VALUES
  ('dp_appmodel_t','consumer-model','{"appId":"owner","assAmIds":["source"]}'),
  ('dp_appmodelgroupjob_t','run','{"appId":"owner","jobName":"old-run-name","status":"running","groupMembers":[{"jobId":"consumer"},{"jobId":"producer"}]}'),
  ('dp_appmodel_job_t','consumer','{"appId":"owner","amId":"consumer-model","groupId":"run","createBy":"operator","status":"running","inputParams":[{"key":"source.flag","type":"string","value":"true"}],"taskList":[{"taskType":"sleepStep","taskId":"wait"}]}'),
@@ -25,7 +26,7 @@ func TestControlWaitRetainsGroupDecisionAfterRestart(t *testing.T) {
  ('dp_appmodel_job_t','other-run','{"appId":"owner","amId":"source","groupId":"elsewhere","inputParams":[{"key":"flag","value":"true"}]}')`)
 	tick := func(wantState string) {
 		t.Helper()
-		exec(`UPDATE liveops_deployment_doc SET payload=payload-'controlCheckedAt' WHERE id='consumer'`)
+		exec(`UPDATE ` + store.LegacyTablePrefix + `deployment_doc SET payload=payload-'controlCheckedAt' WHERE id='consumer'`)
 		restarted := service{db: db}
 		err := restarted.reconcileLocalControls(t.Context(), "owner", func(_ context.Context, actor string) (bool, error) {
 			return actor == "operator", nil
@@ -35,19 +36,19 @@ func TestControlWaitRetainsGroupDecisionAfterRestart(t *testing.T) {
 		}
 		var state, decision, own string
 		err = db.QueryRow(`SELECT t.payload->>'status',t.payload#>>'{execBody,skip}',j.payload#>>'{inputParams,0,value}'
- FROM liveops_deployment_doc t JOIN liveops_deployment_doc j ON j.id='consumer' AND j.family=$1
+ FROM `+store.LegacyTablePrefix+`deployment_doc t JOIN `+store.LegacyTablePrefix+`deployment_doc j ON j.id='consumer' AND j.family=$1
  WHERE t.family=$2 AND t.id='wait'`, modelJobFamily, taskFamily).Scan(&state, &decision, &own)
 		if err != nil || state != wantState || decision != "false" || own != "true" {
 			t.Fatalf("status=%q decision=%q own input retained=%v (%v)", state, decision, own == "true", err)
 		}
 	}
 	tick("running")
-	exec(`UPDATE liveops_deployment_doc SET payload=jsonb_set(payload,'{inputParams,0,value}','"true"') WHERE id='producer'`)
+	exec(`UPDATE ` + store.LegacyTablePrefix + `deployment_doc SET payload=jsonb_set(payload,'{inputParams,0,value}','"true"') WHERE id='producer'`)
 	tick("running")
-	exec(`UPDATE liveops_deployment_doc SET payload=jsonb_set(payload,'{status}','"success"') WHERE id='signal'`)
+	exec(`UPDATE ` + store.LegacyTablePrefix + `deployment_doc SET payload=jsonb_set(payload,'{status}','"success"') WHERE id='signal'`)
 	tick("success")
 	var logs int
-	err := db.QueryRow(`SELECT jsonb_array_length(payload->'execResult') FROM liveops_deployment_doc
+	err := db.QueryRow(`SELECT jsonb_array_length(payload->'execResult') FROM `+store.LegacyTablePrefix+`deployment_doc
  WHERE family=$1 AND payload->>'taskId'='wait'`, taskLogFamily).Scan(&logs)
 	if err != nil || logs != 2 {
 		t.Fatalf("expected one waiting and one terminal log, got %d (%v)", logs, err)

@@ -14,6 +14,7 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy"
 	execpkg "hiops/internal/exec"
+	"hiops/internal/store"
 )
 
 const StackStatusFingerprint = "stack-status-v1/"
@@ -30,7 +31,7 @@ func iacFileWork(plan deploy.IACFileHandoff) agentproto.OperationWork {
 
 func LoadModelScriptOutputs(ctx context.Context, tx *sql.Tx, job string) ([]string, error) {
 	var raw []byte
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce(parameters->'modelScript'->'Outputs','[]'::jsonb) FROM liveops_basic_jobs WHERE job=$1`, job).Scan(&raw); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(parameters->'modelScript'->'Outputs','[]'::jsonb) FROM `+store.LegacyTablePrefix+`basic_jobs WHERE job=$1`, job).Scan(&raw); err != nil {
 		return nil, err
 	}
 	var names []string
@@ -100,7 +101,7 @@ func readModelFileReceipt(w http.ResponseWriter, r *http.Request, out *agentprot
 
 func ReadStackStatusWork(ctx context.Context, tx *sql.Tx, job string, meta *agentproto.StackStatusWork) (bool, error) {
 	var raw []byte
-	err := tx.QueryRowContext(ctx, `SELECT parameters->'stackStatus' FROM liveops_basic_jobs
+	err := tx.QueryRowContext(ctx, `SELECT parameters->'stackStatus' FROM `+store.LegacyTablePrefix+`basic_jobs
  WHERE job=$1 AND starts_with(fingerprint,$2)`, job, stackStatusFingerprint).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -117,7 +118,7 @@ func readStackStatusWork(ctx context.Context, tx *sql.Tx, job string, meta *agen
 
 func TryStackStatusWriteLock(ctx context.Context, tx *sql.Tx) (bool, error) {
 	var locked bool
-	err := tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended(current_schema() || ':liveops-appmodel',0))").Scan(&locked)
+	err := tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended(current_schema() || ':hiops-appmodel',0))").Scan(&locked)
 	return locked, err
 }
 

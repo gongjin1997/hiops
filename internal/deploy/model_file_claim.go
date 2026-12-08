@@ -35,7 +35,7 @@ func ModelFileClaimAllowed(ctx context.Context, tx *sql.Tx, order ModelFileOrder
 		return false, false, nil
 	}
 	var locked bool
-	if err := tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended(current_schema() || ':liveops-appmodel',0))").Scan(&locked); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended(current_schema() || ':hiops-appmodel',0))").Scan(&locked); err != nil {
 		return false, false, err
 	}
 	if !locked {

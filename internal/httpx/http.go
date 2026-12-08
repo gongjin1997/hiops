@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	APIV1Prefix    = "/api/v1"
+	APIV1Prefix       = "/api/v1"
 	AgentAPIPrefix    = "/agent/v1"
 	SessionCookieName = "hiops_session"
 	CSRFCookieName    = "hiops_csrf"

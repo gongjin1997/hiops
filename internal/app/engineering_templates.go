@@ -11,12 +11,13 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/iacprovider"
-	"hiops/internal/deploy"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/deploy"
+	"hiops/internal/httpx"
+	"hiops/internal/iacprovider"
 )
 
-const engineeringTemplatePrefix = "/liveops/model/api/deploy/template"
+const engineeringTemplatePrefix = httpx.LegacyPrefix + "/model/api/deploy/template"
 
 var errTemplateImportUnconfirmed = errors.New("模板提交结果未确认")
 
@@ -55,10 +56,10 @@ func (s *Server) selectEngineeringTemplates(w http.ResponseWriter, r *http.Reque
 	}
 	src := s.engineeringTemplateSource()
 	rows := []portalInput{}
-	msg := "liveops查询成功；"
+	msg := "模板查询成功；"
 	items, e := src.apps.List(r.Context(), s.legacyAppID(), project.version, src.mode())
 	if e != nil {
-		msg = "liveops查询失败：应用模板制品源不可用；"
+		msg = "模板查询失败：应用模板制品源不可用；"
 	} else {
 		for _, i := range items {
 			rows = append(rows, deliveryKitRow(s.legacyAppID(), i))

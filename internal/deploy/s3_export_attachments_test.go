@@ -3,6 +3,7 @@ package deploy
 import (
 	"crypto/md5"
 	"fmt"
+	"hiops/internal/httpx"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"hiops/internal/objectstore"
+	hiopsstore "hiops/internal/store"
 )
 
 func TestAppModelJSONExportAttachments(t *testing.T) {
@@ -29,14 +31,14 @@ func TestAppModelJSONExportAttachments(t *testing.T) {
 	mux := http.NewServeMux()
 	store := objectstore.ObjectStore{Endpoint: remote.URL, DefaultBucket: "files", AccessKey: "fixture", SecretKey: "fixture-secret"}
 	RegisterWithStorage(mux, db, func(h http.Handler) http.Handler { return h }, nil, nil, store)
-	if _, err := db.Exec(`INSERT INTO liveops_deployment_doc(family,id,payload)
-VALUES ('appdeploy_attachment','LiveOpsFile:fixture',jsonb_build_object('appId','owner','name','asset.txt',
+	if _, err := db.Exec(`INSERT INTO `+hiopsstore.LegacyTablePrefix+`deployment_doc(family,id,payload)
+VALUES ('appdeploy_attachment','`+httpx.LegacyFileScheme+`fixture',jsonb_build_object('appId','owner','name','asset.txt',
 'content',encode(convert_to($1,'UTF8'),'base64')));`, content); err != nil {
 		t.Fatal(err)
 	}
 	call := appDeployFixture(t, mux)
 	id := call("POST", Prefix+"/save", "owner", `{"amName":"JSON 附件","amVersion":"1","amType":"app","share":"N",
-"steps":[{"stepType":"sendFile","stepName":"附件","filePath":"LiveOpsFile:fixture"}]}`, "200").string("data")
+"steps":[{"stepType":"sendFile","stepName":"附件","filePath":"`+httpx.LegacyFileScheme+`fixture"}]}`, "200").string("data")
 	export := func(path, body string) document {
 		t.Helper()
 		req := httptest.NewRequest("POST", path, strings.NewReader(body))
@@ -66,7 +68,7 @@ VALUES ('appdeploy_attachment','LiveOpsFile:fixture',jsonb_build_object('appId',
 		t.Fatal("signed writes did not target the expected object")
 	}
 	model := call("POST", Prefix+"/query", "owner", fmt.Sprintf(`{"amId":%q}`, id), "200").objects("data")[0]
-	if model.objects("steps")[0].string("filePath") != "LiveOpsFile:fixture" {
+	if model.objects("steps")[0].string("filePath") != httpx.LegacyFileScheme+"fixture" {
 		t.Fatal("export replaced the live model's attachment reference")
 	}
 }

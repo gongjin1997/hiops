@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/store"
 	"net/http"
 	"strings"
 	"testing"
@@ -133,7 +134,7 @@ func (f *modelInstallFlowFixture) deploy(name string, steps []document, inputs [
 func (f *modelInstallFlowFixture) read(family, id string) document {
 	f.t.Helper()
 	var raw []byte
-	if err := f.db.QueryRowContext(f.t.Context(), "SELECT payload FROM liveops_deployment_doc WHERE family=$1 AND id=$2", family, id).Scan(&raw); err != nil {
+	if err := f.db.QueryRowContext(f.t.Context(), "SELECT payload FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND id=$2", family, id).Scan(&raw); err != nil {
 		f.t.Fatalf("read %s/%s: %v", family, id, err)
 	}
 	d, err := decodeDocument(raw)
@@ -157,7 +158,7 @@ func (f *modelInstallFlowFixture) task(job, kind string) string {
 func (f *modelInstallFlowFixture) tick() {
 	f.t.Helper()
 	ctx := f.t.Context()
-	if _, err := f.db.ExecContext(ctx, "UPDATE liveops_deployment_doc SET payload=payload-'controlCheckedAt' WHERE payload ? 'controlCheckedAt'"); err != nil {
+	if _, err := f.db.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"deployment_doc SET payload=payload-'controlCheckedAt' WHERE payload ? 'controlCheckedAt'"); err != nil {
 		f.t.Fatal(err)
 	}
 	if err := f.s.reconcileLocalControls(ctx, installFlowApp, func(_ context.Context, actor string) (bool, error) {
@@ -458,7 +459,7 @@ func TestModelInstallFlowUsesPrivateReceiptAfterPublicEditsPostgres(t *testing.T
 					t.Fatal(err)
 				}
 			}
-			if _, err := f.db.ExecContext(t.Context(), "UPDATE liveops_deployment_doc SET payload=$3 WHERE family=$1 AND id=$2",
+			if _, err := f.db.ExecContext(t.Context(), "UPDATE "+store.LegacyTablePrefix+"deployment_doc SET payload=$3 WHERE family=$1 AND id=$2",
 				taskFamily, task, f.wire(public)); err != nil {
 				t.Fatal(err)
 			}

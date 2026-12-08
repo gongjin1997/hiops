@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
 	"io"
 	"mime"
 	"net/http"
@@ -306,7 +308,7 @@ func storeModelDocument(ctx context.Context, tx *sql.Tx, app, actor string, file
 	}
 	var existingApp string
 	var previous document
-	err := tx.QueryRowContext(ctx, `SELECT coalesce(payload->>'appId','') FROM liveops_deployment_doc WHERE family='dp_appmodel_t' AND id=$1`, id).Scan(&existingApp)
+	err := tx.QueryRowContext(ctx, `SELECT coalesce(payload->>'appId','') FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_t' AND id=$1`, id).Scan(&existingApp)
 	if err == nil {
 		if existingApp == app {
 			if !replace {
@@ -340,7 +342,7 @@ func storeModelDocument(ctx context.Context, tx *sql.Tx, app, actor string, file
 		return "", err
 	}
 	var duplicate bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_deployment_doc
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc
 WHERE family='dp_appmodel_t' AND payload->>'appId'=$1 AND payload->>'amName'=$2 AND payload->>'amVersion'=$3 AND id<>$4)`,
 		app, model.string("amName"), model.string("amVersion"), id).Scan(&duplicate); err != nil {
 		return "", err
@@ -364,7 +366,7 @@ WHERE family='dp_appmodel_t' AND payload->>'appId'=$1 AND payload->>'amName'=$2 
 		if !exists {
 			return "", modelError("模板包缺少步骤引用的附件")
 		}
-		ref := fmt.Sprintf("LiveOpsFile:%x", sha256.Sum256([]byte(app+"\x00"+path.Base(filename)+"\x00"+string(content))))
+		ref := fmt.Sprintf(httpx.LegacyFileScheme+"%x", sha256.Sum256([]byte(app+"\x00"+path.Base(filename)+"\x00"+string(content))))
 		if err := saveDocument(ctx, tx, attachmentFamily, ref, document{"appId": app, "name": path.Base(filename), "content": content}); err != nil {
 			return "", err
 		}

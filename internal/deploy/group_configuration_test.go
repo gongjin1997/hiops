@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"hiops/internal/configcenter"
+	"hiops/internal/store"
 )
 
 func TestAppModelGroupOwnedConfigurationDefaults(t *testing.T) {
@@ -79,8 +80,8 @@ INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES
 		err := db.QueryRow(`SELECT l.payload#>>'{execResult,0,msg}',
  NOT EXISTS (SELECT 1 FROM jsonb_array_elements(j.payload->'inputParams') p
    WHERE p ? 'value' OR p->>'key'='unused')
- FROM liveops_deployment_doc l JOIN liveops_deployment_doc t ON t.id=l.payload->>'taskId'
- JOIN liveops_deployment_doc j ON j.id=t.payload->>'jobId'
+ FROM `+store.LegacyTablePrefix+`deployment_doc l JOIN `+store.LegacyTablePrefix+`deployment_doc t ON t.id=l.payload->>'taskId'
+ JOIN `+store.LegacyTablePrefix+`deployment_doc j ON j.id=t.payload->>'jobId'
  WHERE l.family=$1 AND t.family=$2 AND j.family=$3 AND j.id=$4 AND t.payload->>'taskName'='await'`,
 			taskLogFamily, taskFamily, modelJobFamily, members[0].string("jobId")).Scan(&message, &clean)
 		if err != nil || message != want || !clean {
@@ -96,7 +97,7 @@ INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES
 	missing := saveGroup("missing", "recover-label")
 	deploy(missing, "retry-label", "", "201")
 	var failedWrites int
-	if err := db.QueryRow(`SELECT count(*) FROM liveops_deployment_doc
+	if err := db.QueryRow(`SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc
 WHERE family IN ($1,$2) AND payload->>'jobName' IN ('deny-foreign','retry-label','deny-foreign_receiver','retry-label_receiver')`,
 		modelGroupJobFamily, modelJobFamily).Scan(&failedWrites); err != nil || failedWrites != 0 {
 		t.Fatalf("failed label left %d jobs (%v)", failedWrites, err)

@@ -16,12 +16,14 @@ import (
 	"strings"
 
 	"hiops/internal/delivery/wire"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
-const serviceParameterSelect = "/liveops/model/api/deploy/service/param/select/obs"
-const ServiceParameterImportPath = "/liveops/model/api/deploy/service/param/import/obs"
-const integrationParamFiles = "/liveops/model/api/deploy/integration/import/service/param"
-const ParameterImportSchema = `CREATE TABLE liveops_service_parameter_import (
+const serviceParameterSelect = httpx.LegacyPrefix + "/model/api/deploy/service/param/select/obs"
+const ServiceParameterImportPath = httpx.LegacyPrefix + "/model/api/deploy/service/param/import/obs"
+const integrationParamFiles = httpx.LegacyPrefix + "/model/api/deploy/integration/import/service/param"
+const ParameterImportSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `service_parameter_import (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  project text NOT NULL REFERENCES legacy_deploy_project(id) ON DELETE CASCADE,
  file_path text NOT NULL, version text NOT NULL, actor text NOT NULL, UNIQUE(project,file_path));`
@@ -314,7 +316,7 @@ func queueParameterFiles(tx *sql.Tx, r *http.Request, opts Options, files []obje
 		if status != "" && !strings.EqualFold(status, "noImport") {
 			continue
 		}
-		res, e := tx.ExecContext(ctx, `INSERT INTO liveops_service_parameter_import_work(project,file_path,version,actor,environment,application,source_binding)
+		res, e := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`service_parameter_import_work(project,file_path,version,actor,environment,application,source_binding)
  VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(project,file_path) DO NOTHING`, project, f, version, user, scope.Environment, scope.Application, binding)
 		if e != nil {
 			return result{}, e

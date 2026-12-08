@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/businesspage"
+	"hiops/internal/httpx"
 )
 
 const businessEnvironmentKey = "viewEnvironment"
@@ -18,7 +19,7 @@ const businessEnvironmentKey = "viewEnvironment"
 // environment in their URL or in the same-origin referring document.
 func requestedBusinessEnvironment(r *http.Request) (string, bool) {
 	query, present := pageEnvironmentInQuery(r.URL.RawQuery)
-	if values := r.Header.Values("X-LiveOps-Environment"); len(values) > 0 {
+	if values := httpx.EnvironmentHeaderValues(r.Header); len(values) > 0 {
 		if len(values) != 1 || !validPageEnvironment(values[0]) || present && values[0] != query {
 			return "", true
 		}
@@ -100,6 +101,6 @@ func unavailableBusinessPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusForbidden)
 	if r.Method != http.MethodHead {
-		_, _ = io.WriteString(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>环境不可访问 · LiveOps</title></head><body><main><h1>此环境已不可访问</h1><p>请选择仍有权限的环境。</p><a href="/liveops/#/platform" rel="noreferrer">返回运维门户</a></main></body></html>`)
+		_, _ = io.WriteString(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>环境不可访问 · 运维平台</title></head><body><main><h1>此环境已不可访问</h1><p>请选择仍有权限的环境。</p><a href="`+httpx.LegacyPrefix+`/#/platform" rel="noreferrer">返回运维门户</a></main></body></html>`)
 	}
 }

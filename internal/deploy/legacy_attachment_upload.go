@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
 	"io"
 	"net/http"
 	"regexp"
@@ -117,7 +119,7 @@ func (s service) storeLegacyAttachment(r *http.Request, name, original string, c
 	raw := append(prior, content...)
 	var ref string
 	if original != "" {
-		ref = "LiveOpsFile:" + uuid()
+		ref = httpx.LegacyFileScheme + uuid()
 		if err := saveDocument(ctx, tx, attachmentFamily, ref, document{"appId": app, "name": original, "content": raw}); err != nil {
 			return reply{}, err
 		}
@@ -144,7 +146,7 @@ func (s service) storeLegacyAttachment(r *http.Request, name, original string, c
 }
 
 func cleanupUploadSessions(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM liveops_deployment_doc WHERE family=$1 AND (payload->>'created')::bigint < $2`,
+	_, err := tx.ExecContext(ctx, `DELETE FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND (payload->>'created')::bigint < $2`,
 		uploadFamily, time.Now().Add(-24*time.Hour).Unix())
 	return err
 }

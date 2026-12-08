@@ -7,13 +7,14 @@ import (
 	"testing"
 
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 func TestRuntimeWorkInputsSealedAndScoped(t *testing.T) {
 	db := modelDB(t)
 	if _, err := db.Exec(RuntimeWorkSchema + `
- CREATE TABLE liveops_engineering_snapshot_key(singleton boolean PRIMARY KEY, material bytea NOT NULL);
- INSERT INTO liveops_engineering_snapshot_key VALUES(true,decode(repeat('56',32),'hex'));`); err != nil {
+ CREATE TABLE ` + store.LegacyTablePrefix + `engineering_snapshot_key(singleton boolean PRIMARY KEY, material bytea NOT NULL);
+ INSERT INTO ` + store.LegacyTablePrefix + `engineering_snapshot_key VALUES(true,decode(repeat('56',32),'hex'));`); err != nil {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
@@ -48,8 +49,8 @@ func TestRuntimeWorkInputsSealedAndScoped(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stored, public []byte
-	if err := tx.QueryRowContext(ctx, `SELECT w.sealed_inputs,d.payload FROM liveops_appmodel_runtime_work w
- JOIN liveops_deployment_doc d ON (d.family,d.id)=(w.family,w.job_id) WHERE w.job_id=$1`, work.jobID).Scan(&stored, &public); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT w.sealed_inputs,d.payload FROM `+store.LegacyTablePrefix+`appmodel_runtime_work w
+ JOIN `+store.LegacyTablePrefix+`deployment_doc d ON (d.family,d.id)=(w.family,w.job_id) WHERE w.job_id=$1`, work.jobID).Scan(&stored, &public); err != nil {
 		t.Fatal(err)
 	}
 	if len(stored) < 2 || stored[0] != 2 || bytes.Contains(stored, []byte(private)) || bytes.Contains(public, []byte(private)) {
@@ -94,7 +95,7 @@ func TestRuntimeWorkInputsSealedAndScoped(t *testing.T) {
 			t.Fatal("pending request could be opened under a different task, item, attempt or domain")
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE liveops_appmodel_runtime_work SET pending_task='task',pending_item=0,pending_attempt='attempt',pending_request=$2 WHERE job_id=$1`,
+	if _, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`appmodel_runtime_work SET pending_task='task',pending_item=0,pending_attempt='attempt',pending_request=$2 WHERE job_id=$1`,
 		work.jobID, pending); err != nil {
 		t.Fatal(err)
 	}
@@ -111,10 +112,10 @@ func TestRuntimeWorkInputsSealedAndScoped(t *testing.T) {
 		updated.pendingItem.Int64 != 0 || updated.pendingAttempt.String != "attempt" || !bytes.Equal(updated.pendingRequest, pending) {
 		t.Fatal("updating work inputs changed the separate pending request", err)
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT sealed_inputs FROM liveops_appmodel_runtime_work WHERE job_id=$1`, work.jobID).Scan(&stored); err != nil || len(stored) == 0 || stored[0] != 1 {
+	if err := tx.QueryRowContext(ctx, `SELECT sealed_inputs FROM `+store.LegacyTablePrefix+`appmodel_runtime_work WHERE job_id=$1`, work.jobID).Scan(&stored); err != nil || len(stored) == 0 || stored[0] != 1 {
 		t.Fatal("configured installation key did not take precedence on a new seal", err)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM liveops_deployment_doc WHERE family=$1 AND id=$2`, modelJobFamily, work.jobID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2`, modelJobFamily, work.jobID); err != nil {
 		t.Fatal(err)
 	}
 	if _, found, err := svc.readRuntimeWork(ctx, tx, work.jobID, work.appID); err != nil || found {

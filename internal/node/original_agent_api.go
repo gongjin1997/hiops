@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/httpx"
 	"io"
 	"net/http"
 	"slices"
@@ -17,9 +18,9 @@ import (
 	"time"
 )
 
-const originalSaltAPI = "/liveops/opsSalt/api/salt"
-const originalFileCommand = "/liveops/opsFile/api/fileManager/execCommand"
-const originalConnection = "/liveops/foundation/api/test/connection"
+const originalSaltAPI = httpx.LegacyPrefix + "/opsSalt/api/salt"
+const originalFileCommand = httpx.LegacyPrefix + "/opsFile/api/fileManager/execCommand"
+const originalConnection = httpx.LegacyPrefix + "/foundation/api/test/connection"
 
 type originalAgentAPI struct {
 	server *Service
@@ -223,12 +224,12 @@ func (a originalAgentAPI) saltLogin(w http.ResponseWriter, r *http.Request) {
 			perms = append(perms, "jobs.lookup_jid")
 		}
 	}
-	if r.Header.Get("LiveOps-Role") == "admin" && (scope.Native != nil || len(scope.External) == 0) {
+	if r.Header.Get("X-HiOPS-Role") == "admin" && (scope.Native != nil || len(scope.External) == 0) {
 		perms = append(perms, "test.remote", "service.start", "service.stop", "service.reload", "service.status")
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, portalInput{"return": []portalInput{{"start": now, "expire": now + 120, "token": proof,
-		"eauth": "liveops", "user": r.Header.Get("userid"), "perms": perms}}})
+		"eauth": httpx.LegacySaltEAuth, "user": r.Header.Get("userid"), "perms": perms}}})
 	auditTarget := "local"
 	if len(scope.External) > 0 {
 		auditTarget = "registered:" + strconv.Itoa(len(scope.External))

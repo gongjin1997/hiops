@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 func TestKittingVerifiedTargetAfterDisconnectAndParallelClaims(t *testing.T) {
@@ -121,7 +122,7 @@ func TestKittingVerifiedTargetAfterDisconnectAndParallelClaims(t *testing.T) {
 	}
 	call("resolve")
 	targets := map[string]string{}
-	rows, err := db.Query(`SELECT metadata->>'origpath',metadata->>'currpath' FROM liveops_package_items WHERE version_id='verified-project'`)
+	rows, err := db.Query(`SELECT metadata->>'origpath',metadata->>'currpath' FROM ` + store.LegacyTablePrefix + `package_items WHERE version_id='verified-project'`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +144,7 @@ func TestKittingVerifiedTargetAfterDisconnectAndParallelClaims(t *testing.T) {
 	call("push")
 	assertStated := func(want map[string]string) {
 		t.Helper()
-		rows, err := db.Query(`SELECT metadata->>'origpath',metadata->>'iscurrpackexist' FROM liveops_package_items WHERE version_id='verified-project'`)
+		rows, err := db.Query(`SELECT metadata->>'origpath',metadata->>'iscurrpackexist' FROM ` + store.LegacyTablePrefix + `package_items WHERE version_id='verified-project'`)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -314,10 +315,10 @@ func TestKittingHEAMClaimsBaseBeforeBusinessImage(t *testing.T) {
 	if _, err := db.Exec(RulesSchema + RepositorySchema + PackageSchema + PackageWorkSchema + KittingWorkSchema); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO liveops_package_versions(id,metadata) VALUES('heam-order','{}');
- INSERT INTO liveops_package_items(id,version_id,sequence_no,metadata) VALUES
+	if _, err := db.Exec(`INSERT INTO ` + store.LegacyTablePrefix + `package_versions(id,metadata) VALUES('heam-order','{}');
+ INSERT INTO ` + store.LegacyTablePrefix + `package_items(id,version_id,sequence_no,metadata) VALUES
  ('business','heam-order',1,'{"type":"docker-image","heam":"1"}'),('base','heam-order',2,'{"type":"baseimage","heam":"1"}');
- INSERT INTO liveops_package_work(item,field,kind,source_path,target_path,created) VALUES
+ INSERT INTO ` + store.LegacyTablePrefix + `package_work(item,field,kind,source_path,target_path,created) VALUES
  ('business','iscurrpackexist','image','business.tar','tag',clock_timestamp()-interval '1 minute'),
  ('base','iscurrpackexist','image','base.tar','tag',clock_timestamp());`); err != nil {
 		t.Fatal(err)
@@ -329,7 +330,7 @@ func TestKittingHEAMClaimsBaseBeforeBusinessImage(t *testing.T) {
 	if premature, err := claimPackageWork(t.Context(), db, Options{}); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("business image got the lease before the running base completed", premature.item, err)
 	}
-	if _, err := db.Exec("DELETE FROM liveops_package_work WHERE item='base'"); err != nil {
+	if _, err := db.Exec("DELETE FROM " + store.LegacyTablePrefix + "package_work WHERE item='base'"); err != nil {
 		t.Fatal(err)
 	}
 	j, err = claimPackageWork(t.Context(), db, Options{})

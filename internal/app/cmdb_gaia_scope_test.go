@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"hiops/internal/gaiaprovider"
 	"hiops/internal/cmdb"
+	"hiops/internal/gaiaprovider"
 )
 
 func TestCMDBGaiaUsesExactEnvironmentAndPreservesLocalHierarchy(t *testing.T) {

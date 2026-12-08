@@ -13,8 +13,8 @@ import (
 	"hiops/internal/objectstore"
 )
 
-const EncryptPath = "/liveops/model/api/common/encrypt"
-const TextCheckPath = "/liveops/system/api/romaCommon/checkSensitive"
+const EncryptPath = httpx.LegacyPrefix + "/model/api/common/encrypt"
+const TextCheckPath = httpx.LegacyPrefix + "/system/api/romaCommon/checkSensitive"
 
 var companyTerm = regexp.MustCompile(`(?i)华.{0,3}为|huawei|鸿源云道`)
 var codeName = regexp.MustCompile(`(?i)HIS`)

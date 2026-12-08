@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"fmt"
+	"hiops/internal/httpx"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,9 +15,9 @@ import (
 //go:embed preparation.sql
 var PreparationSchema string
 
-const ConfigPrefix = "/liveops/model/api/deploy/config"
+const ConfigPrefix = httpx.LegacyPrefix + "/model/api/deploy/config"
 const ServicePrefix = Prefix + "/service"
-const ParameterPrefix = "/liveops/model/api/deploy/parameter/version"
+const ParameterPrefix = httpx.LegacyPrefix + "/model/api/deploy/parameter/version"
 
 func (s service) registerPreparation(mux *http.ServeMux, wrap func(http.Handler) http.Handler, opts Options) {
 	mount(mux, wrap, ConfigPrefix, []route{

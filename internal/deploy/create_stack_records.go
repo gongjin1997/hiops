@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/store"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -197,7 +198,7 @@ func insertModelStackRecord(ctx context.Context, tx *sql.Tx, family, id string, 
 	if err != nil {
 		return err
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO liveops_deployment_doc(family,id,payload) VALUES($1,$2,$3)
+	result, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES($1,$2,$3)
  ON CONFLICT(family,id) DO NOTHING`, family, id, payload)
 	if err != nil {
 		return err
@@ -225,9 +226,9 @@ func stackGroupSourceJob(ctx context.Context, tx *sql.Tx, app string, group docu
 		return "", nil
 	}
 	var sameOrigin bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_deployment_doc
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc
  WHERE family=$1 AND id=$2 AND payload->>'appId'=$3 AND payload->>'amId'=$4)
- AND NOT EXISTS(SELECT 1 FROM liveops_deployment_doc WHERE family=$5 AND id=$2 AND payload->>'appId'=$3
+ AND NOT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$5 AND id=$2 AND payload->>'appId'=$3
  AND payload->>'groupId'=$6)`,
 		modelJobFamily, source, app, group.string("appModelId"), stackDataFamily, group.string("groupId")).Scan(&sameOrigin)
 	if !sameOrigin {

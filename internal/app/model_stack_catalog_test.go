@@ -7,8 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/deploy"
 	"hiops/internal/delivery"
+	"hiops/internal/deploy"
+	"hiops/internal/store"
 )
 
 func TestModelStackCatalogEngineeringPermissionPostgres(t *testing.T) {
@@ -100,20 +101,20 @@ VALUES($1,'catalog-engineering',$2,$1,'Fixture model',$3,'appDeploy','M3',1,'sus
 			}
 			var jobID, state, origin, admittedActor, admittedApp, binding string
 			err = s.DB.QueryRowContext(ctx, `SELECT d.id,i.state,w.action,w.actor,w.app_id,w.binding
-FROM liveops_engineering_items i JOIN liveops_deployment_doc d ON d.id=i.receipt->>'jobId' AND d.family='dp_appmodel_job_t'
-JOIN liveops_appmodel_runtime_work w ON w.job_id=d.id WHERE i.service=$1`, serviceID).
+FROM `+store.LegacyTablePrefix+`engineering_items i JOIN `+store.LegacyTablePrefix+`deployment_doc d ON d.id=i.receipt->>'jobId' AND d.family='dp_appmodel_job_t'
+JOIN `+store.LegacyTablePrefix+`appmodel_runtime_work w ON w.job_id=d.id WHERE i.service=$1`, serviceID).
 				Scan(&jobID, &state, &origin, &admittedActor, &admittedApp, &binding)
 			if err != nil || jobID == "" || state != "watch" || origin != action ||
 				admittedActor != actor.ID || admittedApp != app || !strings.HasPrefix(binding, "stack-catalog:") {
 				var detail string
-				_ = s.DB.QueryRowContext(ctx, "SELECT detail FROM liveops_engineering_items WHERE service=$1", serviceID).Scan(&detail)
+				_ = s.DB.QueryRowContext(ctx, "SELECT detail FROM "+store.LegacyTablePrefix+"engineering_items WHERE service=$1", serviceID).Scan(&detail)
 				t.Fatalf("engineering lost the original job identity or failed admission: state=%q origin=%q detail=%q err=%v", state, origin, detail, err)
 			}
 
 			checkWrites := func(want int) {
 				t.Helper()
 				var count int
-				if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM liveops_deployment_doc
+				if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc
 WHERE (family='dp_stack_group_t' AND (payload->>'modelJobId'=$1 OR payload->>'groupName'=$2))
  OR (family='dp_stack_data_t' AND (payload->>'modelJobId'=$1 OR payload->>'hostName'=$3))`,
 					jobID, groupName, host).Scan(&count); err != nil || count != want {
@@ -136,7 +137,7 @@ WHERE (family='dp_stack_group_t' AND (payload->>'modelJobId'=$1 OR payload->>'gr
 			checkWrites(0)
 			var taskID, stepState, successor string
 			err = s.DB.QueryRowContext(ctx, `SELECT t.id,t.payload->>'status',n.payload->>'status'
-FROM liveops_deployment_doc t JOIN liveops_deployment_doc n ON n.family=t.family
+FROM `+store.LegacyTablePrefix+`deployment_doc t JOIN `+store.LegacyTablePrefix+`deployment_doc n ON n.family=t.family
  AND n.payload->>'jobId'=t.payload->>'jobId' AND n.payload->>'taskType'='startStep'
 WHERE t.family='dp_appmodel_task_t' AND t.payload->>'jobId'=$1 AND t.payload->>'taskType'='createStack'`, jobID).
 				Scan(&taskID, &stepState, &successor)
@@ -145,7 +146,7 @@ WHERE t.family='dp_appmodel_task_t' AND t.payload->>'jobId'=$1 AND t.payload->>'
 			}
 			setCatalogGrants("")
 			for range 4 {
-				exec(`UPDATE liveops_deployment_doc SET payload=payload-'controlCheckedAt' WHERE family='dp_appmodel_job_t' AND id=$1`, jobID)
+				exec(`UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=payload-'controlCheckedAt' WHERE family='dp_appmodel_job_t' AND id=$1`, jobID)
 				if err := s.ReconcileLegacyAppDeploy(ctx); err != nil {
 					t.Fatal(err)
 				}
@@ -155,9 +156,9 @@ WHERE t.family='dp_appmodel_task_t' AND t.payload->>'jobId'=$1 AND t.payload->>'
 			err = s.DB.QueryRowContext(ctx, `SELECT g.id,m.id,g.payload->'appStackId'->>0,g.payload->>'appModelId',
  m.payload->>'hostName',m.payload->>'hostIp',m.payload->>'port',l.payload->>'stackId',l.payload->>'status',
  m.payload->'command'->0->>'script'
-FROM liveops_deployment_doc g
-JOIN liveops_deployment_doc m ON m.family='dp_stack_data_t' AND m.payload->>'groupId'=g.id AND m.payload->>'appId'=$2
-JOIN liveops_deployment_doc l ON l.family='dp_appmodel_tasklog_t' AND l.id=m.payload->>'modelHostLogId'
+FROM `+store.LegacyTablePrefix+`deployment_doc g
+JOIN `+store.LegacyTablePrefix+`deployment_doc m ON m.family='dp_stack_data_t' AND m.payload->>'groupId'=g.id AND m.payload->>'appId'=$2
+JOIN `+store.LegacyTablePrefix+`deployment_doc l ON l.family='dp_appmodel_tasklog_t' AND l.id=m.payload->>'modelHostLogId'
  AND l.payload->>'jobId'=$1 AND l.payload->>'taskId'=$3 AND l.payload->>'appId'=$2
 WHERE g.family='dp_stack_group_t' AND g.payload->>'modelJobId'=$1 AND g.payload->>'appId'=$2
  AND g.payload->>'modelTaskId'=$3 AND g.payload->>'createBy'=$4 AND g.payload->>'groupName'=$5`, jobID, app, taskID, actor.ID, groupName).
@@ -168,15 +169,15 @@ WHERE g.family='dp_stack_group_t' AND g.payload->>'modelJobId'=$1 AND g.payload-
 			}
 			groupIDs = append(groupIDs, gid)
 
-			exec("UPDATE liveops_engineering_items SET due=clock_timestamp() WHERE service=$1", serviceID)
+			exec("UPDATE "+store.LegacyTablePrefix+"engineering_items SET due=clock_timestamp() WHERE service=$1", serviceID)
 			if worked, err := s.processEngineering(ctx); !worked || err != nil {
 				t.Fatalf("engineering did not see the restored job's terminal receipt: %t %v", worked, err)
 			}
 			var jobLinkFinal, itemState, runState, serviceState, successorState string
 			err = s.DB.QueryRowContext(ctx, `SELECT i.receipt->>'jobId',i.state,r.state,l.status,n.payload->>'status'
-FROM liveops_engineering_items i JOIN liveops_engineering_runs r ON r.id=i.run_id
+FROM `+store.LegacyTablePrefix+`engineering_items i JOIN `+store.LegacyTablePrefix+`engineering_runs r ON r.id=i.run_id
 JOIN legacy_deploy_service_log l ON l.id=i.service
-JOIN liveops_deployment_doc n ON n.family='dp_appmodel_task_t' AND n.payload->>'taskType'='startStep'
+JOIN `+store.LegacyTablePrefix+`deployment_doc n ON n.family='dp_appmodel_task_t' AND n.payload->>'taskType'='startStep'
  AND n.payload->>'jobId'=i.receipt->>'jobId' WHERE i.service=$1`, serviceID).
 				Scan(&jobLinkFinal, &itemState, &runState, &serviceState, &successorState)
 			if err != nil || jobLinkFinal != jobID || itemState != "success" || runState != "success" ||

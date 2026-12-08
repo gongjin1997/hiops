@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"hiops/internal/store"
 	"os"
 	"testing"
 )
@@ -52,7 +53,7 @@ func TestFreshInstallExcludesDemoAndRetiredMenus(t *testing.T) {
 	if err := db.QueryRow(`SELECT
  (SELECT count(*) FROM projects WHERE id='demo' OR name='演示环境'),
  (SELECT count(*) FROM nodes WHERE id='demo-local'),
- (SELECT count(*) FROM liveops_menu_item WHERE menu_item_id IN (103,220,291,349) OR url LIKE '%workspace%'),
+ (SELECT count(*) FROM `+store.LegacyTablePrefix+`menu_item WHERE menu_item_id IN (103,220,291,349) OR url LIKE '%workspace%'),
  to_regclass('bootstrap_keys') IS NOT NULL`).Scan(&demoProjects, &demoNodes, &retiredMenus, &hasBootstrapKeys); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +71,7 @@ func TestBuiltInSeedDataIntegrity(t *testing.T) {
 
 	// 1. Built-in menu & i18n tables must start empty (menus come from navigation definitions).
 	var menuRows, menuI18nRows int
-	if err := db.QueryRow(`SELECT (SELECT count(*) FROM liveops_menu_item), (SELECT count(*) FROM liveops_menu_i18n)`).Scan(&menuRows, &menuI18nRows); err != nil {
+	if err := db.QueryRow(`SELECT (SELECT count(*) FROM `+store.LegacyTablePrefix+`menu_item), (SELECT count(*) FROM `+store.LegacyTablePrefix+`menu_i18n)`).Scan(&menuRows, &menuI18nRows); err != nil {
 		t.Fatal(err)
 	}
 	if menuRows != 0 || menuI18nRows != 0 {
@@ -133,7 +134,7 @@ func TestBuiltInSeedDataIntegrity(t *testing.T) {
 	}
 
 	// 3. Built-in artifact path rules: one neutral example ruleset "通用交付" with 6 valid rules.
-	setRows, err := db.Query(`SELECT family, id, name FROM liveops_path_ruleset ORDER BY family, id`)
+	setRows, err := db.Query(`SELECT family, id, name FROM ` + store.LegacyTablePrefix + `path_ruleset ORDER BY family, id`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +158,7 @@ func TestBuiltInSeedDataIntegrity(t *testing.T) {
 		t.Fatalf("expected single neutral example ruleset, got %v", sets)
 	}
 
-	ruleRows, err := db.Query(`SELECT family, id, ruleset_id, name, coalesce(name_cn,''), coalesce(obs_rule,''), variables::text FROM liveops_path_rule ORDER BY id`)
+	ruleRows, err := db.Query(`SELECT family, id, ruleset_id, name, coalesce(name_cn,''), coalesce(obs_rule,''), variables::text FROM ` + store.LegacyTablePrefix + `path_rule ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
 	}

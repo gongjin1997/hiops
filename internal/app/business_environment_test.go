@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"hiops/internal/delivery"
+	"hiops/internal/httpx"
 	"hiops/internal/web"
 )
 
@@ -23,8 +24,8 @@ func TestPublishedPageEnvironmentRemainsAuthorized(t *testing.T) {
 	session := loginProjectionUser(t, handler, reader.Username)
 	identityRequest(t, handler, "POST", testNativeAPI+"/session/environment", portalInput{"environmentId": beta}, session, 200, nil)
 
-	const origin = "https://liveops.invalid"
-	ref := origin + "/liveops/cmdb/?viewEnvironment=" + url.QueryEscape(alpha)
+	const origin = "https:/" + httpx.LegacyPrefix + ".invalid"
+	ref := origin + httpx.LegacyPrefix + "/cmdb/?viewEnvironment=" + url.QueryEscape(alpha)
 	request := func(path string, cookie *http.Cookie, referrer, id string, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest("GET", origin+path, nil)
@@ -35,7 +36,7 @@ func TestPublishedPageEnvironmentRemainsAuthorized(t *testing.T) {
 			r.Header.Set("Referer", referrer)
 		}
 		if id != "" {
-			r.Header.Set("X-LiveOps-Environment", id)
+			r.Header.Set("X-HiOPS-Environment", id)
 		}
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
@@ -50,8 +51,8 @@ func TestPublishedPageEnvironmentRemainsAuthorized(t *testing.T) {
 		{"AJAX without referrer", profile, "", alpha, alpha},
 		{"direct download", profile, ref, "", alpha},
 		{"explicit link", profile + "?viewEnvironment=" + alpha, "", "", alpha},
-		{"a management target is independent", profile, origin + "/liveops/systemcfg/?environment=" + alpha, "", beta},
-		{"unrelated referrer", profile, "https://other.invalid/liveops/cmdb/?viewEnvironment=" + alpha, "", beta},
+		{"a management target is independent", profile, origin + httpx.LegacyPrefix + "/systemcfg/?environment=" + alpha, "", beta},
+		{"unrelated referrer", profile, "https://other.invalid" + httpx.LegacyPrefix + "/cmdb/?viewEnvironment=" + alpha, "", beta},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			w := request(tc.path, session, tc.referrer, tc.header, 200)
@@ -81,7 +82,7 @@ func TestPublishedPageEnvironmentRemainsAuthorized(t *testing.T) {
 	identityRequest(t, handler, "DELETE", testSystemEnvironments+"/"+alpha+"/members/"+reader.ID, nil, admin, 200, nil)
 	request(profile, session, ref, "", 403)
 	request(profile, session, "", alpha, 403)
-	unavailable := request("/liveops/cmdb/?viewEnvironment="+alpha, session, "", "", 403)
+	unavailable := request(httpx.LegacyPrefix+"/cmdb/?viewEnvironment="+alpha, session, "", "", 403)
 	if !strings.Contains(unavailable.Body.String(), "返回运维门户") {
 		t.Fatal("missing recovery navigation for a revoked bookmark")
 	}
@@ -89,7 +90,7 @@ func TestPublishedPageEnvironmentRemainsAuthorized(t *testing.T) {
 }
 
 func TestPageSelectorPreservesOriginalQuery(t *testing.T) {
-	r := httptest.NewRequest("GET", "/liveops/cmdb/api/log?q=a+b&q=a%20c&view%45nvironment=alpha&x=%2f&flag", nil)
+	r := httptest.NewRequest("GET", httpx.LegacyPrefix+"/cmdb/api/log?q=a+b&q=a%20c&view%45nvironment=alpha&x=%2f&flag", nil)
 	removePageSelector(r)
 	if r.URL.RawQuery != "q=a+b&q=a%20c&x=%2f&flag" || r.RequestURI != r.URL.RequestURI() {
 		t.Fatal("business query changed", r.RequestURI)

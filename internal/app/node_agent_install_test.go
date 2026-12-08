@@ -15,6 +15,7 @@ import (
 
 	"hiops/internal/agent"
 	"hiops/internal/agentproto"
+	"hiops/internal/httpx"
 )
 
 func TestNodeSupervisorInstallsUpgradesRollsBackPostgres(t *testing.T) {
@@ -181,7 +182,7 @@ VALUES ('cmdb_host_t','provision-asset','{"id":"provision-asset","appid":"main",
 		})
 	}
 	awaitCandidate("1.0.0")
-	const hostInstall = "/liveops/cmdb/api/host/installAgent"
+	const hostInstall = httpx.LegacyPrefix + "/cmdb/api/host/installAgent"
 	type agentInstallResponse struct {
 		Code int `json:"code"`
 		Data struct {

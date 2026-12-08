@@ -20,7 +20,9 @@ import (
 	"time"
 
 	"hiops/internal/delivery"
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 func isolateSaltTestCA(t *testing.T, name string) bool {
@@ -177,9 +179,9 @@ func newMockSaltServer(t *testing.T) *mockSaltServer {
 			if c.Fun == "cmd.run_all" {
 				if c.Arg[0] == "uname -s" {
 					stdout = "Linux\n"
-				} else if stdin, _ := c.Kwarg["stdin"].(string); strings.Contains(stdin, "@liveops-output:") {
+				} else if stdin, _ := c.Kwarg["stdin"].(string); strings.Contains(stdin, "@hiops-output:") {
 					// Simulate executing the output-framed IaC script!
-					idx := strings.Index(stdin, "@liveops-output:")
+					idx := strings.Index(stdin, "@hiops-output:")
 					rest := stdin[idx:]
 					marker, _, _ := strings.Cut(rest, " begin")
 					stdout = "iac-log\n" + marker + " begin\nRESULT 11\nsalt-v96-ok\n" + marker + " end\n"
@@ -222,11 +224,11 @@ func seedSaltHostFixture(t *testing.T, s *Server, key, endpoint, app, asset, hos
 		q    string
 		args []any
 	}{
-		{`INSERT INTO liveops_master_configs(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
+		{`INSERT INTO ` + store.LegacyTablePrefix + `master_configs(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
  VALUES(701,$1,'127.0.0.1','saltuser',$2,'{"eauth":"pam"}','initial-admin','initial-admin')`, []any{endpoint, secret}},
 		{`INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES('cmdb_host_t',$1,jsonb_build_object(
  'id',$1::text,'appid',$2::text,'host_name',$3::text,'host_innerip',$4::text,'pip','701'))`, []any{asset, app, host, ip}},
-		{`INSERT INTO liveops_salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
+		{`INSERT INTO ` + store.LegacyTablePrefix + `salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
  VALUES($1,$2,$3,$4,701,$5,'initial-admin')`, []any{app, asset, host, ip, minion}},
 	} {
 		if _, err := s.DB.Exec(stmt.q, stmt.args...); err != nil {
@@ -234,7 +236,7 @@ func seedSaltHostFixture(t *testing.T, s *Server, key, endpoint, app, asset, hos
 		}
 	}
 	var grant string
-	if err := s.DB.QueryRow(`SELECT grant_id::text FROM liveops_salt_minion_bindings WHERE app_id=$1 AND asset_id=$2`, app, asset).Scan(&grant); err != nil {
+	if err := s.DB.QueryRow(`SELECT grant_id::text FROM `+store.LegacyTablePrefix+`salt_minion_bindings WHERE app_id=$1 AND asset_id=$2`, app, asset).Scan(&grant); err != nil {
 		t.Fatal(err)
 	}
 	return grant
@@ -269,7 +271,7 @@ func TestFoundationSaltScriptAndPushEndToEndPostgres(t *testing.T) {
 	}
 
 	// 1. Built-in check on Salt Minion via runscript/start
-	res := post("/liveops/foundation/api/basicom/runscript/start", map[string]any{
+	res := post(httpx.LegacyPrefix+"/foundation/api/basicom/runscript/start", map[string]any{
 		"jobName": "salt-check", "taskExeType": "script", "jobType": 0, "timeout": 120,
 		"serverList":    []map[string]any{{"hostName": "salt-host-1", "ip1": "192.0.2.81"}},
 		"jobParameters": map[string]any{"scriptType": "sh", "script": "uname -s"},
@@ -282,7 +284,7 @@ func TestFoundationSaltScriptAndPushEndToEndPostgres(t *testing.T) {
 		if _, err := s.processFoundationSaltOp(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		_, _ = s.DB.Exec(`UPDATE liveops_basic_salt_ops SET next_attempt=clock_timestamp()-interval '1 second' WHERE phase<>'finished'`)
+		_, _ = s.DB.Exec(`UPDATE ` + store.LegacyTablePrefix + `basic_salt_ops SET next_attempt=clock_timestamp()-interval '1 second' WHERE phase<>'finished'`)
 	}
 	var status, logText string
 	if err := s.DB.QueryRow(`SELECT o.status, l.executed_result FROM ops_job_t o
@@ -293,7 +295,7 @@ func TestFoundationSaltScriptAndPushEndToEndPostgres(t *testing.T) {
 	}
 
 	// 2. Registered script with named parameter on Salt Minion
-	res = post("/liveops/foundation/api/basicom/runscript/start", map[string]any{
+	res = post(httpx.LegacyPrefix+"/foundation/api/basicom/runscript/start", map[string]any{
 		"jobName": "salt-script-1", "taskExeType": "script", "jobType": 0, "timeout": 120,
 		"serverList": []map[string]any{{"hostName": "salt-host-1", "ip1": "192.0.2.81"}},
 		"jobParameters": map[string]any{
@@ -309,7 +311,7 @@ func TestFoundationSaltScriptAndPushEndToEndPostgres(t *testing.T) {
 		if _, err := s.processFoundationSaltOp(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		_, _ = s.DB.Exec(`UPDATE liveops_basic_salt_ops SET next_attempt=clock_timestamp()-interval '1 second' WHERE phase<>'finished'`)
+		_, _ = s.DB.Exec(`UPDATE ` + store.LegacyTablePrefix + `basic_salt_ops SET next_attempt=clock_timestamp()-interval '1 second' WHERE phase<>'finished'`)
 	}
 	if err := s.DB.QueryRow(`SELECT o.status, l.executed_result FROM ops_job_t o
  JOIN ops_task_t tk ON tk.job_oid=o.job_oid AND tk.task_type='script'
@@ -324,7 +326,7 @@ func TestFoundationSaltScriptAndPushEndToEndPostgres(t *testing.T) {
 	mock.mu.Lock()
 	mock.files[collectPath] = collectBytes
 	mock.mu.Unlock()
-	res = post("/liveops/foundation/api/basicom/pushfile/start", map[string]any{
+	res = post(httpx.LegacyPrefix+"/foundation/api/basicom/pushfile/start", map[string]any{
 		"jobName": "salt-push-1", "taskExeType": "push", "jobType": 0, "timeout": 120,
 		"serverList":    []map[string]any{{"hostName": "salt-host-1", "ip1": "192.0.2.81"}},
 		"jobParameters": map[string]any{"fileUrl": collectPath},
@@ -341,7 +343,7 @@ func TestFoundationSaltScriptAndPushEndToEndPostgres(t *testing.T) {
 	if err := s.DB.QueryRow(`SELECT status FROM ops_job_t WHERE job_oid=$1`, pushJob).Scan(&status); err != nil || status != "success" {
 		t.Fatalf("salt pushfile status=%q err=%v", status, err)
 	}
-	dlReq := httptest.NewRequest("GET", "/liveops/opsSalt/api/salt/downLoadMasterFile?hostName=salt-host-1&targetFile="+collectPath, nil)
+	dlReq := httptest.NewRequest("GET", httpx.LegacyPrefix+"/opsSalt/api/salt/downLoadMasterFile?hostName=salt-host-1&targetFile="+collectPath, nil)
 	dlReq.AddCookie(admin)
 	dlRec := httptest.NewRecorder()
 	h.ServeHTTP(dlRec, dlReq)
@@ -349,7 +351,7 @@ func TestFoundationSaltScriptAndPushEndToEndPostgres(t *testing.T) {
 		t.Fatalf("downLoadMasterFile: HTTP %d body=%q", dlRec.Code, dlRec.Body.String())
 	}
 	// Revoking the Salt binding blocks subsequent downloads!
-	if _, err := s.DB.Exec(`DELETE FROM liveops_salt_minion_bindings WHERE asset_id='salt-asset-1'`); err != nil {
+	if _, err := s.DB.Exec(`DELETE FROM ` + store.LegacyTablePrefix + `salt_minion_bindings WHERE asset_id='salt-asset-1'`); err != nil {
 		t.Fatal(err)
 	}
 	dlRec2 := httptest.NewRecorder()
@@ -389,7 +391,7 @@ func TestOriginalSaltOpsAndHistoricalJIDPostgres(t *testing.T) {
 	mock.hashes[scriptSrc] = scriptDigest
 	mock.files[fileDest] = fileBytes
 	mock.mu.Unlock()
-	if _, err := s.DB.Exec(`INSERT INTO liveops_salt_file_rules(app_id,asset_id,source,destination,sha256,grant_id,master_revision,actor)
+	if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`salt_file_rules(app_id,asset_id,source,destination,sha256,grant_id,master_revision,actor)
  VALUES($1,'salt-api-asset','salt://file/ops/app.conf',$2,$3,$4,1,'initial-admin')`, app, fileDest, fileDigest, grant); err != nil {
 		t.Fatal(err)
 	}
@@ -429,7 +431,7 @@ func TestOriginalSaltOpsAndHistoricalJIDPostgres(t *testing.T) {
 	scriptJID := asyncOut["return"].([]any)[0].(map[string]any)["jid"].(string)
 	for range 3 {
 		_, _ = s.processOriginalSaltOp(t.Context())
-		_, _ = s.DB.Exec(`UPDATE liveops_salt_op_targets SET next_attempt=clock_timestamp()-interval '1 second' WHERE job=$1`, scriptJID)
+		_, _ = s.DB.Exec(`UPDATE `+store.LegacyTablePrefix+`salt_op_targets SET next_attempt=clock_timestamp()-interval '1 second' WHERE job=$1`, scriptJID)
 	}
 	var lookupOut portalInput
 	identityRequest(t, h, "POST", originalSaltAPI, portalInput{
@@ -449,7 +451,7 @@ func TestOriginalSaltOpsAndHistoricalJIDPostgres(t *testing.T) {
 	pushJID := pushOut["return"].([]any)[0].(map[string]any)["jid"].(string)
 	for range 3 {
 		_, _ = s.processOriginalSaltOp(t.Context())
-		_, _ = s.DB.Exec(`UPDATE liveops_salt_op_targets SET next_attempt=clock_timestamp()-interval '1 second' WHERE job=$1`, pushJID)
+		_, _ = s.DB.Exec(`UPDATE `+store.LegacyTablePrefix+`salt_op_targets SET next_attempt=clock_timestamp()-interval '1 second' WHERE job=$1`, pushJID)
 	}
 	identityRequest(t, h, "POST", originalSaltAPI, portalInput{
 		"type": "salt", "client": "runner", "fun": "jobs.lookup_jid", "jid": pushJID, "token": token,

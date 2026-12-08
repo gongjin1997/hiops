@@ -17,9 +17,10 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"hiops/internal/httpx"
 )
 
-const DispatchPrefix = "/liveops/runtime/api/"
+const DispatchPrefix = httpx.LegacyPrefix + "/runtime/api/"
 const DispatchSchema = `CREATE TABLE legacy_runtime_rate(app_id text NOT NULL,api_id text NOT NULL,unit text NOT NULL,period bigint NOT NULL,hits integer NOT NULL,
  PRIMARY KEY(app_id,api_id,unit));`
 
@@ -84,7 +85,7 @@ func (d dispatcher) serve(w http.ResponseWriter, r *http.Request, mode string) {
 	w.Header().Set("Cache-Control", "no-store")
 	start := time.Now()
 	id := uuid()
-	w.Header().Set("X-LiveOps-Call-ID", id)
+	w.Header().Set(httpx.CanonicalCallIDHeader, id)
 	call, err := d.prepare(r, mode)
 	var raw []byte
 	status := 0
@@ -221,7 +222,7 @@ func (d dispatcher) prepare(r *http.Request, mode string) (dispatchRequest, erro
 	default:
 		return out, dispatchError{400, "请求类型无效"}
 	}
-	if (mode != "{resource...}" || out.method != "GET" && out.method != "HEAD") && r.Header.Get("LiveOps-Role") == "viewer" {
+	if (mode != "{resource...}" || out.method != "GET" && out.method != "HEAD") && r.Header.Get("X-HiOPS-Role") == "viewer" {
 		return out, dispatchError{403, "需要环境操作权限"}
 	}
 	u, err := d.target(target)
@@ -320,10 +321,11 @@ var uriField = regexp.MustCompile(`\{[A-Za-z0-9_.-]+\}`)
 
 func forbiddenOutbound(name string) bool {
 	switch strings.ToLower(name) {
-	case "authorization", "proxy-authorization", "cookie", "set-cookie", "host", "connection", "content-length", "transfer-encoding", "appid", "userid", "runtime", "appkey", "liveops-role", "x-forwarded-for", "forwarded":
+	case "authorization", "proxy-authorization", "cookie", "set-cookie", "host", "connection", "content-length", "transfer-encoding", "appid", "userid", "runtime", "appkey", httpx.LegacyRoleHeader, "x-forwarded-for", "forwarded":
 		return true
 	}
-	return strings.HasPrefix(strings.ToLower(name), "x-liveops-")
+	lower := strings.ToLower(name)
+	return strings.HasPrefix(lower, "x-hiops-") || strings.HasPrefix(lower, httpx.LegacyHeaderPrefix)
 }
 func dispatchHeader(h http.Header, name, value string) error {
 	if name == "" {

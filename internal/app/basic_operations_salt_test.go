@@ -14,7 +14,9 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/delivery"
+	"hiops/internal/httpx"
 	nodepkg "hiops/internal/node"
+	"hiops/internal/store"
 )
 
 func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
@@ -32,9 +34,9 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const route = "/liveops/foundation/api/basicom/sendfile/start"
+	const route = httpx.LegacyPrefix + "/foundation/api/basicom/sendfile/start"
 	const destination = "/opt/hiops/files/foundation/runtime.json"
-	const prefix = "/liveops/foundation/api"
+	const prefix = httpx.LegacyPrefix + "/foundation/api"
 	contents := []byte("{\"fixedConfig\":true}\n")
 	actualSHA := releaseHash(contents)
 	control := func(db *sql.DB, query string, args ...any) {
@@ -51,7 +53,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 		}
 		r := httptest.NewRequest(method, path, bytes.NewReader(payload))
 		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("X-LiveOps-Environment", environment)
+		r.Header.Set("X-HiOPS-Environment", environment)
 		r.AddCookie(cookie)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
@@ -84,7 +86,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 		}
 		r := httptest.NewRequest("POST", prefix+"/file/upLoadFileToS3", &data)
 		r.AddCookie(admin)
-		r.Header.Set("X-LiveOps-Environment", environment)
+		r.Header.Set("X-HiOPS-Environment", environment)
 		r.Header.Set("Content-Type", form.FormDataContentType())
 		r.Header.Set("originname", "runtime.json")
 		r.Header.Set("version", "foundation-fixture")
@@ -116,7 +118,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	}
 	register := func(environment string, master int64, host basicServer) registeredHost {
 		t.Helper()
-		out := decode(call(admin, "POST", "/liveops/cmdb/api/host/report", environment, portalInput{
+		out := decode(call(admin, "POST", httpx.LegacyPrefix+"/cmdb/api/host/report", environment, portalInput{
 			"host_name": host.HostName, "host_innerip": host.Address, "pip": strconv.FormatInt(master, 10),
 		}, 200))
 		if out["status"] != float64(200) {
@@ -199,7 +201,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 		}
 		r := httptest.NewRequest("POST", legacyRiskAPI+"/orc-number-check", bytes.NewReader(payload))
 		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("X-LiveOps-Environment", "main")
+		r.Header.Set("X-HiOPS-Environment", "main")
 		r.AddCookie(cookie)
 		r.AddCookie(method)
 		w := httptest.NewRecorder()
@@ -226,7 +228,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 			r.Header.Set("X-ORC-Token", token)
 		}
 		r.Header.Set("Idempotency-Key", key)
-		r.Header.Set("X-LiveOps-Environment", environment)
+		r.Header.Set("X-HiOPS-Environment", environment)
 		r.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
@@ -271,12 +273,12 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	in.AgentTag = 1
 	checkRejected("old-special-agent-tag", notRegistered, in)
 	in.AgentTag = 0
-	control(db, `UPDATE liveops_transfer_file SET sha256=decode(repeat('a',64),'hex') WHERE appid=$1 AND pathname=$2`, mainApp, object)
+	control(db, `UPDATE `+store.LegacyTablePrefix+`transfer_file SET sha256=decode(repeat('a',64),'hex') WHERE appid=$1 AND pathname=$2`, mainApp, object)
 	checkRejected("forged-upload-digest", "当前环境的源文件摘要与实际上传字节不符", in)
-	control(db, `UPDATE liveops_transfer_file SET sha256=sha256(contents) WHERE appid=$1 AND pathname=$2`, mainApp, object)
+	control(db, `UPDATE `+store.LegacyTablePrefix+`transfer_file SET sha256=sha256(contents) WHERE appid=$1 AND pathname=$2`, mainApp, object)
 	control(db, `WITH permission AS (
- INSERT INTO liveops_access_permissions(env,code,name,creator,updater) VALUES('main','fixture.salt','Fixture Salt','initial-admin','initial-admin') RETURNING id
- ) INSERT INTO liveops_access_rules(env,method,uri,perm_id,creator,updater) SELECT 'main','POST',$1,id,'initial-admin','initial-admin' FROM permission`, originalSaltAPI)
+ INSERT INTO `+store.LegacyTablePrefix+`access_permissions(env,code,name,creator,updater) VALUES('main','fixture.salt','Fixture Salt','initial-admin','initial-admin') RETURNING id
+ ) INSERT INTO `+store.LegacyTablePrefix+`access_rules(env,method,uri,perm_id,creator,updater) SELECT 'main','POST',$1,id,'initial-admin','initial-admin' FROM permission`, originalSaltAPI)
 	in.Reference = operatorOrder
 	w := request(operator, operatorMethod, operatorGrant, "main", route, "missing-salt-route", in)
 	if w.Code != 403 || decode(w)["error"] != "当前账号没有此环境应用的 Salt 文件分发权限" {
@@ -285,9 +287,9 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 
 	var count int
 	var consumed bool
-	err = db.QueryRow(`SELECT (SELECT count(*) FROM ops_job_t) + (SELECT count(*) FROM liveops_basic_targets) +
- (SELECT count(*) FROM liveops_basic_salt_targets) + (SELECT count(*) FROM audit_events WHERE action='basicom.sendfile'),
- EXISTS(SELECT 1 FROM liveops_operation_risk_orders WHERE id IN ($1,$2) AND consumed_at IS NOT NULL)`, order, operatorOrder).
+	err = db.QueryRow(`SELECT (SELECT count(*) FROM ops_job_t) + (SELECT count(*) FROM `+store.LegacyTablePrefix+`basic_targets) +
+ (SELECT count(*) FROM `+store.LegacyTablePrefix+`basic_salt_targets) + (SELECT count(*) FROM audit_events WHERE action='basicom.sendfile'),
+ EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`operation_risk_orders WHERE id IN ($1,$2) AND consumed_at IS NOT NULL)`, order, operatorOrder).
 		Scan(&count, &consumed)
 	if err != nil || count != 0 || consumed {
 		t.Fatalf("failed all-target admission left business records or consumed approval: %d %t %v", count, consumed, err)
@@ -331,7 +333,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
  b.source,b.destination,b.sha256,b.backup_path,b.phase,b.attributes_started,b.attributes_step,t.ordinal,t.environment,
  t.node_id IS NULL AND t.credential_hash IS NULL AND b.salt_job IS NULL AND b.claim_id IS NULL AND b.claim_until IS NULL
  AND b.effective_owner IS NULL AND b.effective_group IS NULL
- FROM liveops_basic_targets t JOIN liveops_basic_salt_targets b ON b.target=t.id WHERE t.job=$1 AND t.transport='salt'`, job).
+ FROM `+store.LegacyTablePrefix+`basic_targets t JOIN `+store.LegacyTablePrefix+`basic_salt_targets b ON b.target=t.id WHERE t.job=$1 AND t.transport='salt'`, job).
 		Scan(&saltTargetID, &app, &asset, &binding, &master, &revision, &minion, &pinnedRule, &source, &targetPath,
 			&calculated, &backupPath, &phase, &started, &attributesStep, &ordinal, &environment, &noNativeIdentity)
 	if err != nil || app != mainApp || asset != salt.asset || binding != salt.binding || master != salt.master || revision != 1 ||
@@ -341,8 +343,8 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 		t.Fatalf("queued snapshot differs: target=%s app=%s asset=%s grant=%s master=%d revision=%d minion=%s rule=%s source=%s targetPath=%s digest=%s backup=%s phase=%s attributesStarted=%t step=%s ordinal=%d environment=%s noNativeIdentity=%t: %v",
 			saltTargetID, app, asset, binding, master, revision, minion, pinnedRule, source, targetPath, calculated, backupPath, phase, started, attributesStep, ordinal, environment, noNativeIdentity, err)
 	}
-	err = db.QueryRow(`SELECT t.ordinal,t.environment FROM liveops_basic_targets t
- JOIN ops_task_t native ON native.id=t.task JOIN liveops_basic_targets salt ON salt.id=$2 AND salt.task=native.parent_oid
+	err = db.QueryRow(`SELECT t.ordinal,t.environment FROM `+store.LegacyTablePrefix+`basic_targets t
+ JOIN ops_task_t native ON native.id=t.task JOIN `+store.LegacyTablePrefix+`basic_targets salt ON salt.id=$2 AND salt.task=native.parent_oid
  WHERE t.job=$1 AND t.transport='agent' AND t.node_id=$3 AND t.credential_hash=$4`, job, saltTargetID, node.ID, tokenDigest(node.Token)).
 		Scan(&ordinal, &environment)
 	if err != nil || ordinal != 3 || environment != "staging" {
@@ -367,7 +369,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	if got := agentRequest("POST", saltTargetID+"/result"); got.Code != 404 {
 		t.Fatalf("native Agent reported a Salt target: HTTP %d %s", got.Code, got.Body)
 	}
-	if err = db.QueryRow("SELECT consumed_at IS NOT NULL FROM liveops_operation_risk_orders WHERE id=$1", order).Scan(&consumed); err != nil || !consumed {
+	if err = db.QueryRow("SELECT consumed_at IS NOT NULL FROM "+store.LegacyTablePrefix+"operation_risk_orders WHERE id=$1", order).Scan(&consumed); err != nil || !consumed {
 		t.Fatalf("accepted job did not consume the one approval: %v", err)
 	}
 
@@ -381,7 +383,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	if out.Code != 200 || decode(out)["code"] != "200" {
 		t.Fatalf("authorized child request was not accepted: HTTP %d %s", out.Code, out.Body)
 	}
-	if err = sibling.db.QueryRow(`SELECT count(*) FROM liveops_basic_salt_targets WHERE app_id=$1 AND asset_id=$2 AND backup_path IS NULL`, child, foreign.asset).
+	if err = sibling.db.QueryRow(`SELECT count(*) FROM `+store.LegacyTablePrefix+`basic_salt_targets WHERE app_id=$1 AND asset_id=$2 AND backup_path IS NULL`, child, foreign.asset).
 		Scan(&count); err != nil || count != 1 {
 		t.Fatalf("child target was not stored independently: %d %v", count, err)
 	}
@@ -400,13 +402,13 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 			t.Fatalf("parallel mixed job not accepted: HTTP %d %s", result.Code, result.Body)
 		}
 	}
-	err = db.QueryRow(`SELECT count(*) FROM liveops_basic_salt_targets b JOIN liveops_basic_targets t ON t.id=b.target
- JOIN liveops_basic_targets n ON n.job=t.job AND n.task=t.task AND n.ordinal=t.ordinal AND n.transport='agent'
+	err = db.QueryRow(`SELECT count(*) FROM `+store.LegacyTablePrefix+`basic_salt_targets b JOIN `+store.LegacyTablePrefix+`basic_targets t ON t.id=b.target
+ JOIN `+store.LegacyTablePrefix+`basic_targets n ON n.job=t.job AND n.task=t.task AND n.ordinal=t.ordinal AND n.transport='agent'
  WHERE b.asset_id=$1 AND b.backup_path<>$2`, salt.asset, backupPath).Scan(&count)
 	if err != nil || count != 2 {
 		t.Fatalf("parallel targets did not share tasks or reserve distinct backup versions: %d %v", count, err)
 	}
-	control(db, "UPDATE liveops_master_configs SET revision=revision+1 WHERE id=$1", mainMaster)
+	control(db, "UPDATE "+store.LegacyTablePrefix+"master_configs SET revision=revision+1 WHERE id=$1", mainMaster)
 	w = request(admin, nil, "", "main", route, "master-rotated", in)
 	if w.Code != 200 || decode(w)["message"] != noMatchingRule {
 		t.Fatalf("old rule survived a master revision change: HTTP %d %s", w.Code, w.Body)
@@ -438,18 +440,18 @@ func TestFoundationSaltMigrationPreservesNativeRowsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeProjectionScopes(s)
-	_, err = db.Exec(`DROP TABLE liveops_basic_salt_targets;
- ALTER TABLE liveops_basic_targets DROP CONSTRAINT liveops_basic_target_transport_identity, DROP COLUMN transport,
+	_, err = db.Exec(`DROP TABLE ` + store.LegacyTablePrefix + `basic_salt_targets;
+ ALTER TABLE ` + store.LegacyTablePrefix + `basic_targets DROP CONSTRAINT ` + store.LegacyTablePrefix + `basic_target_transport_identity, DROP COLUMN transport,
  ALTER COLUMN node_id SET NOT NULL, ALTER COLUMN credential_hash SET NOT NULL;
  DELETE FROM relay_schema_versions WHERE version=94;
  DELETE FROM sys_data_dictionary_t WHERE dic_parent_code='filePermission' AND dic_code IN ('0600','0644');
  UPDATE sys_data_dictionary_t SET dic_name='existing-mode-label',dic_order_num=65 WHERE dic_code='0640' AND dic_parent_code='filePermission';
  INSERT INTO ops_job_t(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date)
  VALUES('historical-file','历史文件','main','file','running','{}',300,0,'0','initial-admin','initial-admin',clock_timestamp(),clock_timestamp());
- INSERT INTO liveops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
+ INSERT INTO ` + store.LegacyTablePrefix + `basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
  VALUES('historical-file','sendfile','{}','initial-admin','v93',clock_timestamp()+interval '10 minutes');
  INSERT INTO ops_task_t(id,job_oid,task_type,status) VALUES('historical-task','historical-file','file','running');
- INSERT INTO liveops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,lease_hash,receipt)
+ INSERT INTO ` + store.LegacyTablePrefix + `basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,lease_hash,receipt)
  VALUES('historical-target','historical-file','historical-task','known-node','known-host','192.0.2.190','staging','known-hash',1,'running','old-lease','{"message":"keep"}');`)
 	if err != nil {
 		t.Fatal(err)
@@ -460,9 +462,9 @@ func TestFoundationSaltMigrationPreservesNativeRowsPostgres(t *testing.T) {
 	}
 	defer closeProjectionScopes(upgraded)
 	var preserved bool
-	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM liveops_basic_targets WHERE id='historical-target'
+	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM ` + store.LegacyTablePrefix + `basic_targets WHERE id='historical-target'
  AND transport='agent' AND node_id='known-node' AND credential_hash='known-hash' AND lease_hash='old-lease'
- AND receipt='{"message":"keep"}' AND status='running') AND NOT EXISTS(SELECT 1 FROM liveops_basic_salt_targets)`).Scan(&preserved)
+ AND receipt='{"message":"keep"}' AND status='running') AND NOT EXISTS(SELECT 1 FROM ` + store.LegacyTablePrefix + `basic_salt_targets)`).Scan(&preserved)
 	if err != nil || !preserved {
 		t.Fatalf("v94 changed native identity or in-flight receipt: %t %v", preserved, err)
 	}

@@ -12,16 +12,17 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"hiops/internal/store"
 )
 
-const engineeringTemplateQueueSchema = `CREATE TABLE liveops_engineering_template_work (
+const engineeringTemplateQueueSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `engineering_template_work (
  project text NOT NULL REFERENCES legacy_deploy_progress(id) ON DELETE CASCADE,
  operation text NOT NULL CHECK(operation IN ('import','validate')),
  entry_key text NOT NULL, signature text NOT NULL, requested jsonb NOT NULL, actor text NOT NULL,
  state text NOT NULL CHECK(state IN ('queued','running','done','unknown')),
  lease text, expires timestamptz, result jsonb, created timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY(project,operation,entry_key));
-CREATE INDEX liveops_engineering_template_due ON liveops_engineering_template_work(state,expires,created);`
+CREATE INDEX ` + store.LegacyTablePrefix + `engineering_template_due ON ` + store.LegacyTablePrefix + `engineering_template_work(state,expires,created);`
 
 //go:embed engineering_template_queue_indexes.sql
 var engineeringTemplateQueueIndexesSchema string
@@ -183,7 +184,7 @@ func (s *Server) queueEngineeringTemplateImports(ctx context.Context, project en
 func enqueueEngineeringTemplateImport(ctx context.Context, tx *sql.Tx, project, key, sign, actor string, raw []byte) (string, portalInput, bool, error) {
 	var state, old string
 	var receipt []byte
-	err := tx.QueryRowContext(ctx, "SELECT state,signature,result FROM liveops_engineering_template_work WHERE project=$1 AND operation='import' AND entry_key=$2 FOR UPDATE", project, key).Scan(&state, &old, &receipt)
+	err := tx.QueryRowContext(ctx, "SELECT state,signature,result FROM "+store.LegacyTablePrefix+"engineering_template_work WHERE project=$1 AND operation='import' AND entry_key=$2 FOR UPDATE", project, key).Scan(&state, &old, &receipt)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", nil, false, err
 	}
@@ -198,7 +199,7 @@ func enqueueEngineeringTemplateImport(ctx context.Context, tx *sql.Tx, project, 
 			return state, data, false, nil
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO liveops_engineering_template_work(project,operation,entry_key,signature,requested,actor,state) VALUES($1,'import',$2,$3,$4,$5,'queued')
+	_, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`engineering_template_work(project,operation,entry_key,signature,requested,actor,state) VALUES($1,'import',$2,$3,$4,$5,'queued')
  ON CONFLICT(project,operation,entry_key) DO UPDATE SET signature=excluded.signature,requested=excluded.requested,actor=excluded.actor,state='queued',result=NULL,lease=NULL,expires=NULL,created=clock_timestamp()`, project, key, sign, string(raw), actor)
 	return "queued", nil, true, err
 }
@@ -236,7 +237,7 @@ func (s *Server) clearEngineeringTemplateValidation(ctx context.Context, project
 	if err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM liveops_engineering_template_work WHERE project=$1 AND operation='validate'", project.id); err != nil {
+	if _, err = tx.ExecContext(ctx, "DELETE FROM "+store.LegacyTablePrefix+"engineering_template_work WHERE project=$1 AND operation='validate'", project.id); err != nil {
 		return err
 	}
 	progress.stage["templateValidate"] = portalInput{}
@@ -277,7 +278,7 @@ func (s *Server) acceptEngineeringValidations(ctx context.Context, project, acto
 		validate = portalInput{}
 		progress.stage["templateValidate"] = validate
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT entry_key FROM liveops_engineering_template_work
+	rows, e := tx.QueryContext(ctx, `SELECT entry_key FROM `+store.LegacyTablePrefix+`engineering_template_work
  WHERE project=$1 AND operation='validate' AND state IN ('queued','running','snapshot_queued','snapshot_running')
  AND entry_key=ANY($2)`, project, pq.Array(ids))
 	if e != nil {
@@ -334,20 +335,20 @@ type engineeringTemplateWork struct {
 // The two heads bound the ordered scan to the oldest eligible work. The
 // final scan acquires the row lock and can skip any older locked candidate.
 const engineeringTemplateClaimSQL = `WITH oldest AS MATERIALIZED (
- (SELECT created,entry_key FROM liveops_engineering_template_work
+ (SELECT created,entry_key FROM ` + store.LegacyTablePrefix + `engineering_template_work
   WHERE state IN ('queued','snapshot_queued') ORDER BY created,entry_key LIMIT 1)
  UNION ALL
- (SELECT created,entry_key FROM liveops_engineering_template_work
+ (SELECT created,entry_key FROM ` + store.LegacyTablePrefix + `engineering_template_work
   WHERE state IN ('queued','snapshot_queued','running','snapshot_running')
     AND state IN ('running','snapshot_running') AND expires<statement_timestamp()
   ORDER BY created,entry_key LIMIT 1)
  ORDER BY created,entry_key LIMIT 1), next AS (
- SELECT project,operation,entry_key,state FROM liveops_engineering_template_work
+ SELECT project,operation,entry_key,state FROM ` + store.LegacyTablePrefix + `engineering_template_work
  WHERE (created,entry_key) >= (SELECT created,entry_key FROM oldest)
    AND state IN ('queued','snapshot_queued','running','snapshot_running')
    AND (state IN ('queued','snapshot_queued') OR (state IN ('running','snapshot_running') AND expires<statement_timestamp()))
  ORDER BY created,entry_key LIMIT 1 FOR UPDATE SKIP LOCKED)
- UPDATE liveops_engineering_template_work w SET state=CASE WHEN w.validation_inputs IS NULL THEN 'running' ELSE 'snapshot_running' END,
+ UPDATE ` + store.LegacyTablePrefix + `engineering_template_work w SET state=CASE WHEN w.validation_inputs IS NULL THEN 'running' ELSE 'snapshot_running' END,
  lease=$1,expires=clock_timestamp()+interval '4 minutes' FROM next
  WHERE (w.project,w.operation,w.entry_key)=(next.project,next.operation,next.entry_key)
  RETURNING w.project,w.operation,w.entry_key,w.actor,w.requested,w.signature,w.validation_inputs,(next.state IN ('running','snapshot_running'))`
@@ -445,7 +446,7 @@ func (s *Server) finishEngineeringTemplate(ctx context.Context, job engineeringT
 	if e != nil {
 		return false, e
 	}
-	res, e := tx.ExecContext(ctx, `UPDATE liveops_engineering_template_work SET state=$5,result=$6,lease=NULL,expires=NULL,validation_inputs=NULL
+	res, e := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`engineering_template_work SET state=$5,result=$6,lease=NULL,expires=NULL,validation_inputs=NULL
  WHERE project=$1 AND operation=$2 AND entry_key=$3 AND lease=$4 AND state IN ('running','snapshot_running')`, job.project, job.operation, job.key, job.lease, state, string(raw))
 	if e != nil {
 		return false, e

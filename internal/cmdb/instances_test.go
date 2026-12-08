@@ -1,6 +1,7 @@
 package cmdb
 
 import (
+	"hiops/internal/httpx"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -107,7 +108,7 @@ func TestInstanceAndMasterDataContract(t *testing.T) {
 	}
 	if len(ends) == 2 {
 		seed := `{"cmdb_model_t":[{"id":"cm-tenant-builtin","unique_id":"m_tenant","appid":"cmdb_system"}]}`
-		resp, err := http.Post(ends[1].url+"/liveops/cmdb/__oracle/seed", "application/json", strings.NewReader(seed))
+		resp, err := http.Post(ends[1].url+httpx.LegacyPrefix+"/cmdb/__oracle/seed", "application/json", strings.NewReader(seed))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"hiops/internal/configcenter"
+	"hiops/internal/store"
 )
 
 const catalogFixtureActor = "trusted-account"
@@ -98,18 +99,18 @@ func TestModelCreateStackAdmissionAndLocalAuthorityPostgres(t *testing.T) {
 	hosts := []document{{"hostName": "one", "ip": "192.0.2.21", "password": "private-host-input"}, {"hostName": "two", "ip": "192.0.2.22"}}
 	f.denied = StackPrefix + "/addGroup"
 	f.submit(model, "denied", hosts, "201")
-	if n := f.count("SELECT count(*) FROM liveops_deployment_doc WHERE family=$1", modelJobFamily); n != 0 {
+	if n := f.count("SELECT count(*) FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1", modelJobFamily); n != 0 {
 		t.Fatal("admission denial persisted an unowned job", n)
 	}
 	f.denied = ""
 	job := f.submit(model, "accepted", hosts, "200")
 	var task string
-	if err := f.s.db.QueryRow("SELECT id FROM liveops_deployment_doc WHERE family=$1 AND payload->>'jobId'=$2 AND payload->>'taskType'=$3", taskFamily, job, catalogStepType).Scan(&task); err != nil {
+	if err := f.s.db.QueryRow("SELECT id FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND payload->>'jobId'=$2 AND payload->>'taskType'=$3", taskFamily, job, catalogStepType).Scan(&task); err != nil {
 		t.Fatal(err)
 	}
 	// A public status or execution body cannot change the private declaration
 	// or turn an unexecuted local step into an already successful predecessor.
-	if _, err := f.s.db.Exec(`UPDATE liveops_deployment_doc SET payload=payload||'{"status":"success","execBody":{"disable":true,"groupName":"foreign"}}' WHERE family=$1 AND id=$2`, taskFamily, task); err != nil {
+	if _, err := f.s.db.Exec(`UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=payload||'{"status":"success","execBody":{"disable":true,"groupName":"foreign"}}' WHERE family=$1 AND id=$2`, taskFamily, task); err != nil {
 		t.Fatal(err)
 	}
 	f.denied = StackPrefix + "/addStack"
@@ -148,17 +149,17 @@ func TestModelCreateStackAdmissionAndLocalAuthorityPostgres(t *testing.T) {
 			t.Fatal("wrong source context", member)
 		}
 	}
-	if f.count("SELECT count(*) FROM liveops_deployment_doc WHERE family=$1", stackLogFamily) != 0 {
+	if f.count("SELECT count(*) FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1", stackLogFamily) != 0 {
 		t.Fatal("creating catalog records executed an operation")
 	}
-	if f.count(`SELECT count(*) FROM liveops_deployment_doc WHERE family=$1 AND payload->>'taskId'=$2 AND payload->>'status'='success' AND payload ? 'stackId'`, taskLogFamily, task) != 2 {
+	if f.count(`SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'taskId'=$2 AND payload->>'status'='success' AND payload ? 'stackId'`, taskLogFamily, task) != 2 {
 		t.Fatal("missing per-host successful catalog receipts")
 	}
-	if f.count(`SELECT count(*) FROM liveops_deployment_doc WHERE family=ANY(ARRAY[$1,$2,$3]) AND
+	if f.count(`SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=ANY(ARRAY[$1,$2,$3]) AND
  (strpos(payload::text,'private-host-input')>0 OR strpos(payload::text,'catalog-display-only')>0)`, taskFamily, taskLogFamily, modelJobFamily) != 0 {
 		t.Fatal("private host or catalog definition leaked into public task history")
 	}
-	if _, err := f.s.db.Exec(`UPDATE liveops_deployment_doc SET payload=payload||'{"status":"running"}' WHERE id IN ($1,$2)`, job, task); err != nil {
+	if _, err := f.s.db.Exec(`UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=payload||'{"status":"running"}' WHERE id IN ($1,$2)`, job, task); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.tick(); err != nil {
@@ -196,11 +197,11 @@ func TestModelCreateStackMemberFailureAndDefaultPostgres(t *testing.T) {
 	if f.state(job) != "fail" || len(rows) != 1 || rows[0].string("hostName") != "recorded" {
 		t.Fatal("partial per-host results lost", f.state(job), rows)
 	}
-	if f.count(`SELECT count(*) FROM liveops_deployment_doc WHERE family=$1 AND payload->>'jobId'=$2 AND payload->>'taskType'='startStep' AND payload->>'status'='success'`, taskFamily, job) != 0 {
+	if f.count(`SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'jobId'=$2 AND payload->>'taskType'='startStep' AND payload->>'status'='success'`, taskFamily, job) != 0 {
 		t.Fatal("successor bypassed host failure")
 	}
 	for _, status := range []string{"fail", "success"} {
-		if f.count(`SELECT count(*) FROM liveops_deployment_doc WHERE family=$1 AND payload->>'jobId'=$2 AND payload->>'status'=$3`, taskLogFamily, job, status) != 1 {
+		if f.count(`SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'jobId'=$2 AND payload->>'status'=$3`, taskLogFamily, job, status) != 1 {
 			t.Fatal("missing distinct member outcome", status)
 		}
 	}
@@ -290,11 +291,11 @@ func TestModelCreateStackOriginalEntryPointsPostgres(t *testing.T) {
 				t.Fatal("graph did not complete", entry, f.state(root))
 			}
 			var owner, model, groupID string
-			if err := f.s.db.QueryRow("SELECT payload->>'modelJobId',payload->>'appModelId',id FROM liveops_deployment_doc WHERE family=$1", stackGroupFamily).Scan(&owner, &model, &groupID); err != nil {
+			if err := f.s.db.QueryRow("SELECT payload->>'modelJobId',payload->>'appModelId',id FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1", stackGroupFamily).Scan(&owner, &model, &groupID); err != nil {
 				t.Fatal(err)
 			}
 			if entry == "common" {
-				if n := f.count(`SELECT count(*) FROM liveops_deployment_doc WHERE family=$1 AND id=$2 AND payload->>'parentId'=$3`, modelJobFamily, owner, root); n != 1 {
+				if n := f.count(`SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2 AND payload->>'parentId'=$3`, modelJobFamily, owner, root); n != 1 {
 					t.Fatal("group not bound to the actual nested child")
 				}
 			} else if owner != root {
@@ -356,7 +357,7 @@ VALUES ('script_risk_patterns','目录仿真规则','0','true'),('fixture_catalo
 	}
 	job, group := run("环境规则启用")
 	if f.state(job) != "fail" || len(f.members(group, "owner")) != 0 || f.count(
-		`SELECT count(*) FROM liveops_deployment_doc WHERE family=$1 AND payload->>'jobId'=$2
+		`SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'jobId'=$2
  AND payload->>'status'='fail' AND strpos(payload::text,'部署规则')>0 AND strpos(payload::text,'catalog-display-only')=0`,
 		taskLogFamily, job) != 1 {
 		t.Fatal("original member risk check was not enforced")

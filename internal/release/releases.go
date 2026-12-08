@@ -1,9 +1,6 @@
 package release
 
 import (
-	"hiops/internal/audit"
-	"hiops/internal/httpx"
-	"hiops/internal/store"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -12,6 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"hiops/internal/agentproto"
+	"hiops/internal/audit"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
 	"net/http"
 	"regexp"
 	"sort"
@@ -22,7 +22,6 @@ import (
 
 	"github.com/lib/pq"
 )
-
 
 // Service owns catalog (nodes, configs, artifacts), releases, changes, SSE events, and host software packages.
 type Service struct {
@@ -202,7 +201,6 @@ type ReleaseTarget struct {
 	Name         string
 	ExpectedTask string
 }
-
 
 func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "PUT", "/environments/{project}/software-packages/{sha512}", s.uploadHostSoftwareArchive)
@@ -419,7 +417,6 @@ func ReleaseRequestKey(r *http.Request) (string, error) {
 	}
 	return key, nil
 }
-
 
 func findReleaseRequest(ctx context.Context, tx *sql.Tx, project, actor, key, fingerprint string) (string, error) {
 	if key == "" {

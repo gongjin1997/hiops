@@ -11,11 +11,12 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 )
 
-const GlobalParameterPath = "/liveops/model/api/csb/global/param"
-const protectedGlobalPrefix = "liveops:v1:"
+const GlobalParameterPath = httpx.LegacyPrefix + "/model/api/csb/global/param"
+const protectedGlobalPrefix = httpx.LegacySecretPrefix
 
 // RestoreGlobalParameter writes one value using the same parsing, encryption,
 // version pointer and audit behavior as the global-parameter API.

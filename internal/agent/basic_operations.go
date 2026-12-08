@@ -246,7 +246,7 @@ func (a *agent) receiveBasicFile(ctx context.Context, root *os.Root, name string
 	if e = root.MkdirAll(dir, 0700); e != nil {
 		return e
 	}
-	tmp := filepath.Join(dir, ".liveops-"+rand.Text())
+	tmp := filepath.Join(dir, ".hiops-"+rand.Text())
 	f, e := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if e != nil {
 		return e

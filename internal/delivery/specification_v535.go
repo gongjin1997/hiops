@@ -14,11 +14,13 @@ import (
 	"time"
 
 	"hiops/internal/delivery/wire"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 const (
-	SpecificationHistoryPrefix = "/liveops/model/api/deploy/specification/history"
-	ExpansionPrefix            = "/liveops/model/api/deploy/expansion"
+	SpecificationHistoryPrefix = httpx.LegacyPrefix + "/model/api/deploy/specification/history"
+	ExpansionPrefix            = httpx.LegacyPrefix + "/model/api/deploy/expansion"
 	specificationHistoryTable  = "deploy_specification_history"
 	defaultSpecificationType   = "默认规格"
 )
@@ -561,12 +563,12 @@ func (s service) queryExpansionIACTemplates(w http.ResponseWriter, r *http.Reque
 			}
 			rows.Close()
 		}
-		// 2. Match against IaC / component templates stored in liveops_deployment_doc when present.
+		// 2. Match against IaC / component templates stored in deployment document table when present.
 		var hasDocTable bool
-		_ = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='liveops_deployment_doc')`).Scan(&hasDocTable)
+		_ = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='`+store.LegacyTablePrefix+`deployment_doc')`).Scan(&hasDocTable)
 		if hasDocTable {
 			docRows, err := tx.QueryContext(ctx, `SELECT coalesce(payload->>'name', payload->>'amName', id), coalesce(payload->>'appId',''), family
- FROM liveops_deployment_doc WHERE family IN ('ops_component_template_t','dp_appmodel_new_t') ORDER BY seq DESC LIMIT 200`)
+ FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family IN ('ops_component_template_t','dp_appmodel_new_t') ORDER BY seq DESC LIMIT 200`)
 			if err == nil {
 				for docRows.Next() {
 					var name, appID, fam string

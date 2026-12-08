@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/store"
 	"testing"
 	"time"
 )
@@ -22,7 +23,7 @@ func TestEngineeringTemplateClaimOrderAndSingleLock(t *testing.T) {
 	s, _ := projectionServer(t, Options{})
 	_, err := s.DB.Exec(`INSERT INTO legacy_deploy_project(id,name,version,type) VALUES('claim-order','claim order','v1','deploy');
  INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('claim-order','{"8":{"templateList":[]}}');
- INSERT INTO liveops_engineering_template_work(project,operation,entry_key,signature,requested,actor,state,lease,expires,created,validation_inputs) VALUES
+ INSERT INTO ` + store.LegacyTablePrefix + `engineering_template_work(project,operation,entry_key,signature,requested,actor,state,lease,expires,created,validation_inputs) VALUES
  ('claim-order','validate','future','future','{}','initial-admin','snapshot_running','future-lease',now()+interval '1 hour','2025-01-01',decode('42','hex')),
  ('claim-order','validate','null-expiry','null-expiry','{}','initial-admin','running','null-lease',NULL,'2025-01-01',NULL),
  ('claim-order','validate','done','done','{}','initial-admin','done',NULL,NULL,'2025-01-01',NULL),
@@ -80,7 +81,7 @@ func TestEngineeringTemplateClaimConcurrentWorkers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.DB.Exec(`INSERT INTO liveops_engineering_template_work(project,operation,entry_key,signature,requested,actor,state,lease,expires,created,validation_inputs)
+	_, err = s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`engineering_template_work(project,operation,entry_key,signature,requested,actor,state,lease,expires,created,validation_inputs)
  SELECT 'claim-race',CASE WHEN i%2=0 THEN 'import' ELSE 'validate' END,'key-'||i,'sig-'||i,'{}','initial-admin',
   (CASE WHEN i%2=0 THEN '' ELSE 'snapshot_' END)||(CASE WHEN i%3=0 THEN 'running' ELSE 'queued' END),
   CASE WHEN i%3=0 THEN 'previous-worker' END, CASE WHEN i%3=0 THEN now()-interval '2 minutes' END,
@@ -114,7 +115,7 @@ func TestEngineeringTemplateClaimConcurrentWorkers(t *testing.T) {
 		byKey[out.job.key] = true
 	}
 	var claimed int
-	err = s.DB.QueryRowContext(ctx, `SELECT count(*) FROM liveops_engineering_template_work
+	err = s.DB.QueryRowContext(ctx, `SELECT count(*) FROM `+store.LegacyTablePrefix+`engineering_template_work
  WHERE project='claim-race' AND expires>clock_timestamp() AND lease<>'previous-worker'
  AND ((operation='import' AND state='running' AND validation_inputs IS NULL)
    OR (operation='validate' AND state='snapshot_running' AND validation_inputs IS NOT NULL))`).Scan(&claimed)

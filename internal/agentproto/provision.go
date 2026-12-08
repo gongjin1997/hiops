@@ -8,7 +8,7 @@ const ProvisionClaimPath = ProvisionBasePath + "claim"
 
 // ProvisionClaimLeaseHeader carries the supervisor's random lease across claim attempts.
 // The control plane returns it only to the authenticated node and stores its hash.
-const ProvisionClaimLeaseHeader = "X-LiveOps-Provision-Claim-Lease"
+const ProvisionClaimLeaseHeader = "X-HiOPS-Provision-Claim-Lease"
 
 const ProvisionObservePath = ProvisionBasePath + "boot"
 const ProvisionResultPath = ProvisionBasePath + "result/"

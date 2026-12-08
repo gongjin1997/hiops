@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/store"
 )
 
 const StackStatusDeployPath = StackPrefix + "/deployStack"
@@ -115,7 +116,7 @@ func (s service) deployStackStatus(r *http.Request, app, actor, stack string) (r
 	if err := saveDocument(ctx, tx, stackLogFamily, request.ID, log); err != nil {
 		return reply{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE liveops_deployment_doc SET payload=payload||jsonb_build_object(
+	if _, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=payload||jsonb_build_object(
  'runningStatus','running','stackStatusPendingId',$4::text,
  'stackStatusPrevious',coalesce(payload->>'stackStatusPrevious',payload->>'runningStatus','create'))
  WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`,
@@ -139,7 +140,7 @@ func (s service) refreshStackStatus(ctx context.Context, app, stack, id string) 
 	}
 	defer tx.Rollback()
 	var key string
-	err = tx.QueryRowContext(ctx, `SELECT id FROM liveops_deployment_doc
+	err = tx.QueryRowContext(ctx, `SELECT id FROM `+store.LegacyTablePrefix+`deployment_doc
 WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'stackId'=$3 AND ($4='' OR id=$4)
  AND payload->>'executor'=$5 AND payload->>'status'='running' ORDER BY seq LIMIT 1`,
 		stackLogFamily, app, stack, id, stackStatusExecutor).Scan(&key)
@@ -190,7 +191,7 @@ func PublishStackStatus(ctx context.Context, tx *sql.Tx, app, id, state string, 
 	if err := saveDocument(ctx, tx, stackLogFamily, id, row); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE liveops_deployment_doc member
+	_, err = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`deployment_doc member
  SET payload=(member.payload-'stackStatusPendingId'-'stackStatusPrevious')||
  CASE WHEN $4 THEN jsonb_build_object('runningStatus',$5::text,'serviceStatus',$6::text)
  ELSE jsonb_build_object('runningStatus',coalesce(member.payload->>'stackStatusPrevious','create')) END

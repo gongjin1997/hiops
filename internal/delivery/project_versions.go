@@ -11,10 +11,11 @@ import (
 	"strings"
 
 	"hiops/internal/delivery/wire"
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 )
 
-const ProjectVersionsPath = "/liveops/model/api/project/manage/getversion"
+const ProjectVersionsPath = httpx.LegacyPrefix + "/model/api/project/manage/getversion"
 
 var packageVersion = regexp.MustCompile(`^(0|[1-9][0-9]?)(\.(0|[1-9][0-9]?)){3}$`)
 

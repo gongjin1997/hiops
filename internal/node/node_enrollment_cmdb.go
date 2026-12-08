@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"hiops/internal/cmdb"
+	"hiops/internal/store"
 )
 
 func (s *Service) withEnrollmentAsset(ctx context.Context, tx *sql.Tx, binding *enrollmentBinding, name, address string, observe bool) error {
@@ -34,7 +35,7 @@ func (s *Service) withEnrollmentAsset(ctx context.Context, tx *sql.Tx, binding *
 		return check()
 	}
 	var namespace string
-	if err := tx.QueryRowContext(ctx, "SELECT namespace FROM liveops_environment_storage WHERE environment_id=$1", binding.project).Scan(&namespace); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT namespace FROM "+store.LegacyTablePrefix+"environment_storage WHERE environment_id=$1", binding.project).Scan(&namespace); err != nil {
 		return err
 	}
 	return withEnvironmentTables(ctx, tx, namespace, check)

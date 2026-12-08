@@ -1,8 +1,6 @@
 package release
 
 import (
-	"hiops/internal/httpx"
-	"hiops/internal/store"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -10,6 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
 	"log"
 	"mime"
 	"net/http"
@@ -125,7 +125,7 @@ func (s *Service) claimReleaseTask(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	work, err := s.takeReleaseTask(ctx, tx, agent, r.Header.Get("X-LiveOps-Software-Install") == "1")
+	work, err := s.takeReleaseTask(ctx, tx, agent, httpx.HeaderOrCompat(r.Header, httpx.CanonicalSoftwareInstallHeader, httpx.LegacySoftwareInstallHeader) == "1")
 	if err == nil {
 		err = tx.Commit()
 	}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 // The graph worker owns both local queues. No outbound call or system session
@@ -108,7 +109,7 @@ func (s service) advanceModelInstall(ctx context.Context, tx *sql.Tx, app, id st
 	if err != nil {
 		return "", err
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE liveops_appmodel_runtime_work SET pending_task=$5,pending_item=0,pending_attempt=$6,pending_request=$7
+	result, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`appmodel_runtime_work SET pending_task=$5,pending_item=0,pending_attempt=$6,pending_request=$7
  WHERE job_id=$1 AND app_id=$2 AND actor=$3 AND binding=$4 AND pending_task IS NULL`, work.jobID, app, work.actor, work.binding, id, call.attempt, sealed)
 	if err = requireRuntimeWorkRow(result, err); err != nil {
 		return "", err

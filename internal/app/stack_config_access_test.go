@@ -11,7 +11,9 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
 	deploypkg "hiops/internal/deploy"
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
@@ -103,8 +105,8 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec("INSERT INTO liveops_config_file(id,appid,group_name,file_name,current_version) VALUES($1,'another-application','fixture', $2,0)", sameSchemaForeign, name)
-	exec("INSERT INTO liveops_config_revision(file_id,revision,contents) VALUES($1,0,$2)", sameSchemaForeign, foreignContents)
+	exec("INSERT INTO "+store.LegacyTablePrefix+"config_file(id,appid,group_name,file_name,current_version) VALUES($1,'another-application','fixture', $2,0)", sameSchemaForeign, name)
+	exec("INSERT INTO "+store.LegacyTablePrefix+"config_revision(file_id,revision,contents) VALUES($1,0,$2)", sameSchemaForeign, foreignContents)
 
 	raw, err := json.Marshal([]deploypkg.IACFileRule{
 		{Environment: env, App: app, User: "fixture", Source: "stack-config", Reference: conf, Destination: dir + "/" + name, Mode: "0640"},
@@ -221,9 +223,9 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	assertJobs := func(n int) {
 		t.Helper()
 		var queue, work, logs int
-		if err := s.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM liveops_basic_jobs WHERE starts_with(fingerprint,$1)),
- count(*) FILTER (WHERE family='liveops_stack_config_work'),
- count(*) FILTER (WHERE family='dp_stack_log_t') FROM liveops_deployment_doc`, stackConfigFileFingerprintPrefix).Scan(&queue, &work, &logs); err != nil ||
+		if err := s.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM `+store.LegacyTablePrefix+`basic_jobs WHERE starts_with(fingerprint,$1)),
+ count(*) FILTER (WHERE family='`+store.LegacyTablePrefix+`stack_config_work'),
+ count(*) FILTER (WHERE family='dp_stack_log_t') FROM `+store.LegacyTablePrefix+`deployment_doc`, stackConfigFileFingerprintPrefix).Scan(&queue, &work, &logs); err != nil ||
 			queue != n || work != n || logs != n {
 			t.Fatalf("unexpected jobs/pending/logs after operation: %d/%d/%d %v", queue, work, logs, err)
 		}
@@ -239,7 +241,7 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	submit(outsideApp, owners, nil, 200, "201")
 	assertJobs(0)
 
-	const riskAPI = "/liveops/api/v1/projects/main/operation-risk"
+	const riskAPI = httpx.LegacyPrefix + "/api/v1/projects/main/operation-risk"
 	call(http.MethodPut, riskAPI+"/policy/"+riskSendFile, portalInput{"enabled": true}, root, nil, 200)
 	submit(target, owners, nil, 200, "201")
 	_, order := call(http.MethodPost, riskAPI, riskOrderInput{Operation: riskSendFile, Resource: app, RuleID: 2,
@@ -273,19 +275,19 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	assertConsumed := func(expected bool) {
 		t.Helper()
 		var used bool
-		if err := s.DB.QueryRowContext(ctx, "SELECT consumed_at IS NOT NULL FROM liveops_operation_risk_orders WHERE id=$1", number).Scan(&used); err != nil || used != expected {
+		if err := s.DB.QueryRowContext(ctx, "SELECT consumed_at IS NOT NULL FROM "+store.LegacyTablePrefix+"operation_risk_orders WHERE id=$1", number).Scan(&used); err != nil || used != expected {
 			t.Fatalf("unexpected one-time permit state: %t %v", used, err)
 		}
 	}
 	// Fail after consuming the request grant and inserting its native queue,
 	// but before persisting the private work row. All changes must roll back.
 	exec(`CREATE FUNCTION fixture_reject_stack_work() RETURNS trigger LANGUAGE plpgsql AS $$
- BEGIN IF new.family='liveops_stack_config_work' THEN RAISE EXCEPTION 'fixture work row rejection'; END IF; RETURN new; END $$;
- CREATE TRIGGER fixture_reject_stack_work BEFORE INSERT ON liveops_deployment_doc FOR EACH ROW EXECUTE FUNCTION fixture_reject_stack_work()`)
+ BEGIN IF new.family='` + store.LegacyTablePrefix + `stack_config_work' THEN RAISE EXCEPTION 'fixture work row rejection'; END IF; RETURN new; END $$;
+ CREATE TRIGGER fixture_reject_stack_work BEFORE INSERT ON ` + store.LegacyTablePrefix + `deployment_doc FOR EACH ROW EXECUTE FUNCTION fixture_reject_stack_work()`)
 	submit(target, authenticated, headers, 200, "201")
 	assertJobs(0)
 	assertConsumed(false)
-	exec("DROP TRIGGER fixture_reject_stack_work ON liveops_deployment_doc")
+	exec("DROP TRIGGER fixture_reject_stack_work ON " + store.LegacyTablePrefix + "deployment_doc")
 	id := portalText(submit(target, authenticated, headers, 200, "200"), "jobId")
 	if id == "" {
 		t.Fatal("original approved request did not return a stack log identifier")

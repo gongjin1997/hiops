@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 const runtimeWriteTimeout = 30 * time.Second
@@ -45,7 +46,7 @@ func (s service) prepareDeploymentAttempt(ctx context.Context, tx *sql.Tx, work 
 	if err != nil {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE liveops_appmodel_runtime_work SET pending_task=$2,pending_item=$3,pending_attempt=$4,pending_request=$5
+	res, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`appmodel_runtime_work SET pending_task=$2,pending_item=$3,pending_attempt=$4,pending_request=$5
  WHERE job_id=$1 AND app_id=$6 AND actor=$7 AND binding=$8 AND pending_task IS NULL`, call.job, call.task, call.item, call.attempt, sealed, call.app, call.actor, call.binding)
 	if err = requireRuntimeWorkRow(res, err); err != nil {
 		return err
@@ -73,7 +74,7 @@ func (s service) finishModelResourceCall(ctx context.Context, call deploymentSte
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, "UPDATE liveops_appmodel_runtime_work SET pending_task=NULL,pending_item=NULL,pending_attempt=NULL,pending_request=NULL"+runtimeAttemptOwner, call.ownerArgs()...)
+	res, err := tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"appmodel_runtime_work SET pending_task=NULL,pending_item=NULL,pending_attempt=NULL,pending_request=NULL"+runtimeAttemptOwner, call.ownerArgs()...)
 	if err != nil {
 		return err
 	}
@@ -118,7 +119,7 @@ func (s service) finishModelResourceCall(ctx context.Context, call deploymentSte
 
 func readResourceJobTask(ctx context.Context, tx *sql.Tx, app, jobID, taskID string) (document, error) {
 	var raw []byte
-	err := tx.QueryRowContext(ctx, `SELECT payload FROM liveops_deployment_doc
+	err := tx.QueryRowContext(ctx, `SELECT payload FROM `+store.LegacyTablePrefix+`deployment_doc
 WHERE family='dp_appmodel_task_t' AND id=$1 AND payload->>'jobId'=$2
  AND (payload->>'appId' IS NULL OR payload->>'appId'=$3)`, taskID, jobID, app).Scan(&raw)
 	if err != nil {

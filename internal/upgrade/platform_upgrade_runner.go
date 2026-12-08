@@ -57,7 +57,7 @@ func RunQueuedPlatformUpgrade(ctx context.Context, db *sql.DB, install PlatformU
 	save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 12*time.Second)
 	defer cancel()
 	if status == "success" {
-		err = conn.QueryRowContext(save, `SELECT id FROM liveops_platform_installs
+		err = conn.QueryRowContext(save, `SELECT id FROM `+store.LegacyTablePrefix+`platform_installs
  WHERE digest=$1 AND schema_version=$2 AND registered>=$3 ORDER BY seq DESC LIMIT 1`,
 			job.Release.BinaryDigest, job.Release.SchemaVersion, job.Started).Scan(&installation)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -71,11 +71,11 @@ func RunQueuedPlatformUpgrade(ctx context.Context, db *sql.DB, install PlatformU
 		return true, saveErr
 	}
 	defer tx.Rollback()
-	_, saveErr = tx.ExecContext(save, `UPDATE liveops_platform_upgrades
+	_, saveErr = tx.ExecContext(save, `UPDATE `+store.LegacyTablePrefix+`platform_upgrades
  SET status=$3,stage='end',message=$4,installation_id=nullif($5,''),run_token=NULL,updated_at=clock_timestamp(),finished_at=clock_timestamp()
  WHERE id=$1 AND run_token=$2 AND status='running'`, job.ID, job.Token, status, message, installation)
 	if saveErr == nil {
-		_, saveErr = tx.ExecContext(save, `INSERT INTO liveops_platform_upgrade_events(upgrade_id,stage,status,actor,message)
+		_, saveErr = tx.ExecContext(save, `INSERT INTO `+store.LegacyTablePrefix+`platform_upgrade_events(upgrade_id,stage,status,actor,message)
  VALUES($1,'end',$2,'upgrader',$3)`, job.ID, status, message)
 	}
 	if saveErr == nil {
@@ -102,7 +102,7 @@ func claimPlatformUpgrade(ctx context.Context, conn *sql.Conn) (queuedPlatformUp
 	defer tx.Rollback()
 	var state string
 	err = tx.QueryRowContext(ctx, `SELECT id,status,version,schema_version,bundle_digest,binary_digest,
- coalesce(run_started_at,clock_timestamp()),coalesce(run_token,'') FROM liveops_platform_upgrades
+ coalesce(run_started_at,clock_timestamp()),coalesce(run_token,'') FROM `+store.LegacyTablePrefix+`platform_upgrades
  WHERE status IN ('queued','running') FOR UPDATE`).Scan(&job.ID, &state, &job.Release.Version, &job.Release.SchemaVersion,
 		&job.Release.BundleDigest, &job.Release.BinaryDigest, &job.Started, &job.Token)
 	if err != nil {
@@ -113,11 +113,11 @@ func claimPlatformUpgrade(ctx context.Context, conn *sql.Conn) (queuedPlatformUp
 	}
 	job.Token = store.UID()
 	const message = "本地安装执行器已接收可信候选"
-	err = tx.QueryRowContext(ctx, `UPDATE liveops_platform_upgrades SET status='running',run_token=$2,
+	err = tx.QueryRowContext(ctx, `UPDATE `+store.LegacyTablePrefix+`platform_upgrades SET status='running',run_token=$2,
  run_started_at=clock_timestamp(),updated_at=clock_timestamp(),message=$3 WHERE id=$1 RETURNING run_started_at`,
 		job.ID, job.Token, message).Scan(&job.Started)
 	if err == nil {
-		_, err = tx.ExecContext(ctx, `INSERT INTO liveops_platform_upgrade_events(upgrade_id,stage,status,actor,message)
+		_, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`platform_upgrade_events(upgrade_id,stage,status,actor,message)
  VALUES($1,'install','running','upgrader',$2)`, job.ID, message)
 	}
 	if err == nil {

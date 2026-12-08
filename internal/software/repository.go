@@ -4,13 +4,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/store"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 )
 
-const RepositoryPrefix = "/liveops/foundation/api/software-repository"
+const RepositoryPrefix = store.LegacyURLPrefix + "/foundation/api/software-repository"
 
 func (s service) registerRepository(m *http.ServeMux, wrap func(http.Handler) http.Handler) {
 	for _, op := range []struct {

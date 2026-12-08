@@ -1,11 +1,11 @@
 package release
 
 import (
-	"hiops/internal/httpx"
 	"crypto/sha512"
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"hiops/internal/httpx"
 	"io"
 	"mime"
 	"net/http"

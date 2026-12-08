@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/store"
 	"strings"
 	"time"
 )
@@ -23,7 +24,7 @@ func (r modelInstallReceipt) fingerprint() string {
 func readModelInstallProjection(ctx context.Context, tx *sql.Tx, app, targetID string) (modelInstallReceipt, document, error) {
 	var r modelInstallReceipt
 	var parentRaw, subRaw []byte
-	err := tx.QueryRowContext(ctx, `SELECT p.payload,c.payload FROM liveops_deployment_doc c JOIN liveops_deployment_doc p
+	err := tx.QueryRowContext(ctx, `SELECT p.payload,c.payload FROM `+store.LegacyTablePrefix+`deployment_doc c JOIN `+store.LegacyTablePrefix+`deployment_doc p
  ON p.family=$1 AND p.id=c.payload->>'parentJobId' AND p.payload->>'project'=c.payload->>'project'
  WHERE c.family=$2 AND c.id=$3 AND p.payload->>'appid'=$4 AND c.payload->>'appid'=$4 AND p.payload->>'executor'=$5
  AND c.payload->>'type'='installMinion' AND p.payload->>'type'='installMinion'`, iacJobFamily, iacSubJobFamily, targetID, app, iacInstallMinionExecutor).Scan(&parentRaw, &subRaw)
@@ -60,7 +61,7 @@ func ModelInstallClaimAllowed(ctx context.Context, tx *sql.Tx, app, actor, actio
 		return false, false, nil
 	}
 	var locked bool
-	err := tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended(current_schema() || ':liveops-appmodel',0))").Scan(&locked)
+	err := tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended(current_schema() || ':hiops-appmodel',0))").Scan(&locked)
 	if err != nil || !locked {
 		return false, !locked, err
 	}
@@ -76,7 +77,7 @@ func ModelInstallClaimAllowed(ctx context.Context, tx *sql.Tx, app, actor, actio
 		return false, false, nil
 	}
 	var owned bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_appmodel_runtime_work
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`appmodel_runtime_work
  WHERE job_id=$1 AND app_id=$2 AND actor=$3 AND action=$4 AND pending_task=$5 AND pending_item=0 AND pending_attempt=$6 AND pending_request IS NOT NULL)`, modelJob, app, actor, action, modelTask, receipt.fingerprint()).Scan(&owned)
 	if err != nil || !owned {
 		return false, false, err

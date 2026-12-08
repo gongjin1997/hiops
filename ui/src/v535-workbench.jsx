@@ -4,7 +4,7 @@ import { api, Field, Modal } from "./shared";
 
 async function legacyRequest(path, { method = "GET", environment, body, signal } = {}) {
   const headers = {};
-  if (environment) headers["X-LiveOps-Environment"] = environment;
+  if (environment) headers["X-HiOPS-Environment"] = environment;
   const init = { method, credentials: "same-origin", headers, signal };
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -291,7 +291,7 @@ function VersionedModelModal({ parentModel, templates = [], environment, close, 
 
       {stepMode === "sqlTool" ? <>
         <Field label="步骤名称"><input name="stepName" defaultValue="apply-sql" maxLength={64} required /></Field>
-        <Field label="JDBC 连接串"><input name="connectionUrl" placeholder="jdbc:postgresql://192.168.x.x:5432/liveops?currentSchema=public" required /></Field>
+        <Field label="JDBC 连接串"><input name="connectionUrl" placeholder="jdbc:postgresql://192.168.x.x:5432/hiops?currentSchema=public" required /></Field>
         <Field label="数据库账号"><input name="username" placeholder="postgres" required /></Field>
         <Field label="数据库密码"><input name="password" type="password" autoComplete="new-password" placeholder="支持明文或 AESGCM 密文" required /></Field>
         <Field label="SQL 来源">

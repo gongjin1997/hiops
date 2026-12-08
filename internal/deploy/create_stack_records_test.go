@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/store"
 	"net/http"
 	"strings"
 	"sync"
@@ -20,7 +21,7 @@ func modelStackFixtureOrigin(t *testing.T, db *sql.DB, app string) modelStackOri
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO liveops_deployment_doc(family,id,payload) VALUES($1,$2,$3)`, modelJobFamily, o.Job, job); err != nil {
+	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES($1,$2,$3)`, modelJobFamily, o.Job, job); err != nil {
 		t.Fatal(err)
 	}
 	return o
@@ -93,7 +94,7 @@ func TestCreateStackRecordsPartialAndRepeatedPostgres(t *testing.T) {
 	if err := db.QueryRow(`SELECT
 count(*) FILTER (WHERE family=$1 AND payload->>'appId'='owner'),
 count(*) FILTER (WHERE family=$2 AND payload->>'appId'='owner')
-FROM liveops_deployment_doc`, stackDataFamily, stackGroupFamily).Scan(&hosts, &groups); err != nil || hosts != 4 || groups != 2 {
+FROM `+store.LegacyTablePrefix+`deployment_doc`, stackDataFamily, stackGroupFamily).Scan(&hosts, &groups); err != nil || hosts != 4 || groups != 2 {
 		t.Fatalf("wrong number of committed records: %d %d %v", hosts, groups, err)
 	}
 	mux := http.NewServeMux()
@@ -180,7 +181,7 @@ func TestCreateStackRecordsSerializeAndRollbackPostgres(t *testing.T) {
  END IF;
  RETURN NEW;
  END$$ LANGUAGE plpgsql;
-CREATE TRIGGER fail_model_stack_host BEFORE INSERT ON liveops_deployment_doc FOR EACH ROW EXECUTE FUNCTION fail_model_stack_host()`); err != nil {
+CREATE TRIGGER fail_model_stack_host BEFORE INSERT ON ` + store.LegacyTablePrefix + `deployment_doc FOR EACH ROW EXECUTE FUNCTION fail_model_stack_host()`); err != nil {
 		t.Fatal(err)
 	}
 	other := modelStackFixtureOrigin(t, db, "owner")
@@ -206,7 +207,7 @@ CREATE TRIGGER fail_model_stack_host BEFORE INSERT ON liveops_deployment_doc FOR
 		t.Fatal(err)
 	}
 	var count int
-	if err := db.QueryRow(`SELECT count(*) FROM liveops_deployment_doc
+	if err := db.QueryRow(`SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc
  WHERE family IN ($1,$2) AND payload->>'modelJobId'=$3`, stackGroupFamily, stackDataFamily, other.Job).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("a group or earlier host survived transaction rollback: %d %v", count, err)
 	}
@@ -216,7 +217,7 @@ func TestImportedModelStackGroupKeepsJobReferencePostgres(t *testing.T) {
 	db := modelDB(t)
 	origin := modelStackFixtureOrigin(t, db, "owner")
 	group, member := uuid(), uuid()
-	if _, err := db.Exec(`INSERT INTO liveops_deployment_doc(family,id,payload)
+	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload)
  VALUES ($1,$2,jsonb_build_object('appId','owner','appModelId',$3::text,'groupName','old literal group','appStackId',jsonb_build_array($4::text))),
  ($5,$6,jsonb_build_object('appId','owner','groupId',$2::text,'hostName','legacy','hostIp','default','port','4312'))`,
 		stackGroupFamily, group, origin.Model, origin.Job, stackDataFamily, member); err != nil {

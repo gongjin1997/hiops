@@ -10,11 +10,13 @@ import (
 	"strings"
 
 	"hiops/internal/delivery"
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 const environmentRegistrySchema = `
-CREATE TABLE liveops_environment_registry (
+CREATE TABLE ` + store.LegacyTablePrefix + `environment_registry (
  environment_id text PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
  registry_url text NOT NULL, registry_namespace text NOT NULL, token_realm text NOT NULL,
  auth_mode text NOT NULL CHECK (auth_mode IN ('anonymous','basic','bearer','swr')),
@@ -25,8 +27,8 @@ CREATE TABLE liveops_environment_registry (
 `
 
 const environmentRegistryPrivateTLSSchema = `
-ALTER TABLE liveops_environment_registry ADD COLUMN IF NOT EXISTS ca_cert_pem text NOT NULL DEFAULT '';
-ALTER TABLE liveops_environment_registry ADD COLUMN IF NOT EXISTS allow_insecure_http boolean NOT NULL DEFAULT false;
+ALTER TABLE ` + store.LegacyTablePrefix + `environment_registry ADD COLUMN IF NOT EXISTS ca_cert_pem text NOT NULL DEFAULT '';
+ALTER TABLE ` + store.LegacyTablePrefix + `environment_registry ADD COLUMN IF NOT EXISTS allow_insecure_http boolean NOT NULL DEFAULT false;
 `
 
 type registryConfiguration struct {
@@ -71,10 +73,10 @@ func readRegisteredRegistry(scanner interface{ Scan(...any) error }) (registryRo
 }
 
 const selectEnvironmentRegistry = `SELECT registry_url,registry_namespace,token_realm,auth_mode,ca_cert_pem,allow_insecure_http,revision,sealed_credentials
-FROM liveops_environment_registry WHERE environment_id=$1`
+FROM ` + store.LegacyTablePrefix + `environment_registry WHERE environment_id=$1`
 
 func registrySecretBinding(env string, cfg registryConfiguration) string {
-	parts := []string{"liveops-image-registry-v1", env, cfg.URL, cfg.Namespace, cfg.TokenRealm, cfg.Mode}
+	parts := []string{httpx.LegacyRegistryAADPrefix, env, cfg.URL, cfg.Namespace, cfg.TokenRealm, cfg.Mode}
 	// Preserve exact legacy AAD for existing rows when private Harbor extensions are unset.
 	if cfg.CACertPEM != "" || cfg.AllowInsecureHTTP {
 		flag := "0"
@@ -242,7 +244,7 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	revision := old.Revision + 1
-	_, err = tx.ExecContext(ctx, `INSERT INTO liveops_environment_registry (environment_id,registry_url,registry_namespace,token_realm,auth_mode,ca_cert_pem,allow_insecure_http,sealed_credentials,revision)
+	_, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`environment_registry (environment_id,registry_url,registry_namespace,token_realm,auth_mode,ca_cert_pem,allow_insecure_http,sealed_credentials,revision)
 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (environment_id) DO UPDATE SET registry_url=excluded.registry_url,
 registry_namespace=excluded.registry_namespace,token_realm=excluded.token_realm,auth_mode=excluded.auth_mode,ca_cert_pem=excluded.ca_cert_pem,
 allow_insecure_http=excluded.allow_insecure_http,sealed_credentials=excluded.sealed_credentials,revision=excluded.revision`,
@@ -342,18 +344,18 @@ func (s *Service) registryDeliveryOptions() delivery.Options {
 			CACertPEM:         row.CACertPEM,
 			AllowInsecureHTTP: row.AllowInsecureHTTP,
 			Credentials: func(actual delivery.RegistryTarget) (string, error) {
-			if target != actual {
-				return "", nil
-			}
-			if row.Mode == "anonymous" {
-				return registryCredentialsWire(row.registryConfiguration, registrySecret{})
-			}
-			clear, err := objectstore.OpenCredential(opts.CredentialKey, registrySecretBinding(env, row.registryConfiguration), row.sealed)
-			if err != nil {
-				return "", errors.New("无法解密当前环境镜像仓库凭据")
-			}
-			return clear, nil
-		}}, nil
+				if target != actual {
+					return "", nil
+				}
+				if row.Mode == "anonymous" {
+					return registryCredentialsWire(row.registryConfiguration, registrySecret{})
+				}
+				clear, err := objectstore.OpenCredential(opts.CredentialKey, registrySecretBinding(env, row.registryConfiguration), row.sealed)
+				if err != nil {
+					return "", errors.New("无法解密当前环境镜像仓库凭据")
+				}
+				return clear, nil
+			}}, nil
 	}
 	return opts
 }

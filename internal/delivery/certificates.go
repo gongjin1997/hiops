@@ -15,10 +15,11 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 )
 
-const CertPrefix = "/liveops/model/api/deploy/cert/parameter"
+const CertPrefix = httpx.LegacyPrefix + "/model/api/deploy/cert/parameter"
 const CertificateSchema = `CREATE TABLE deploy_cert_parameter(id text PRIMARY KEY,cert_name varchar(64) NOT NULL UNIQUE,cert_value bytea NOT NULL,
  begin_time timestamp,end_time timestamp,description varchar(255),created_by text,created_time timestamp NOT NULL DEFAULT now(),
  last_updated_by text,last_updated_time timestamp NOT NULL DEFAULT now());
@@ -92,11 +93,11 @@ func (c certificates) list(tx *sql.Tx, r *http.Request, _ object) (result, error
 	if e := tx.QueryRowContext(r.Context(), "SELECT count(*) FROM deploy_cert_parameter"+filter, a...).Scan(&total); e != nil {
 		return result{}, e
 	}
-	list, e := c.rows(r.Context(), tx, r.Header.Get("LiveOps-Role") == "admin", filter+" ORDER BY last_updated_time DESC,id LIMIT $4 OFFSET $5", append(a, size, (page-1)*size)...)
+	list, e := c.rows(r.Context(), tx, r.Header.Get("X-HiOPS-Role") == "admin", filter+" ORDER BY last_updated_time DESC,id LIMIT $4 OFFSET $5", append(a, size, (page-1)*size)...)
 	return success(object{"list": list, "pageNum": page, "pageSize": size, "total": total, "totalPage": (total + size - 1) / size}), e
 }
 func (c certificates) expiry(tx *sql.Tx, r *http.Request, _ object) (result, error) {
-	list, e := c.rows(r.Context(), tx, r.Header.Get("LiveOps-Role") == "admin", " WHERE end_time<=localtimestamp+interval '6 months' ORDER BY end_time,id")
+	list, e := c.rows(r.Context(), tx, r.Header.Get("X-HiOPS-Role") == "admin", " WHERE end_time<=localtimestamp+interval '6 months' ORDER BY end_time,id")
 	return success(list), e
 }
 func certTime(v any) (any, error) {

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"hiops/internal/store"
 	"sync"
 	"time"
 )
@@ -65,7 +66,7 @@ func (s *Server) runEnvironmentQueues(ctx context.Context, queues ...environment
 }
 
 func (s *Server) initializedEnvironmentIDs(ctx context.Context) ([]string, error) {
-	rows, err := s.DB.QueryContext(ctx, "SELECT environment_id FROM liveops_environment_storage ORDER BY environment_id")
+	rows, err := s.DB.QueryContext(ctx, "SELECT environment_id FROM "+store.LegacyTablePrefix+"environment_storage ORDER BY environment_id")
 	if err != nil {
 		return nil, err
 	}

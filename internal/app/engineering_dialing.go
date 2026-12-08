@@ -5,6 +5,7 @@ import (
 	"database/sql"
 
 	"hiops/internal/deploy"
+	"hiops/internal/store"
 )
 
 func (s *Server) advanceEngineeringCheck(ctx context.Context, tx *sql.Tx, i engineeringItem, state, message string) error {
@@ -20,7 +21,7 @@ func (s *Server) advanceEngineeringCheck(ctx context.Context, tx *sql.Tx, i engi
 		return s.completeEngineering(ctx, tx, i, state, message, i.receipt)
 	}
 	const summary = "拨测结果失败，等待下一次检查"
-	_, err := tx.ExecContext(ctx, `UPDATE liveops_engineering_items SET
+	_, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`engineering_items SET
  state='waiting',due=clock_timestamp()+make_interval(secs=>$3::double precision),deadline=NULL,detail=$4
  WHERE run_id=$1 AND service=$2`, i.run, i.service, engineeringPollSeconds(i), summary)
 	if err != nil {

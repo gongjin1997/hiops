@@ -136,7 +136,7 @@ func releaseRecordFlow(t *testing.T, root string) flowResult {
 func recordInput(id, app, product, release string) values {
 	return values{"appName": app, "appid": "input-app", "microVersionId": id, "microService": "demo", "fileName": "demo.zip",
 		"changeContent": "updated version", "versionType": "stable", "versionNo": "1.23", "fourType": "change", "fourNumber": "SAMPLE_1",
-		"changeApp": "liveops", "tag": "release", "implementor": "U123456", "releaseTime": release,
+		"changeApp": "hiops", "tag": "release", "implementor": "U123456", "releaseTime": release,
 		"nameCn": product, "prodNameCn": "group", "subProdNameCn": "team", "fileUrl": "tenant/archive/v1/pkg.zip"}
 }
 

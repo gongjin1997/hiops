@@ -17,7 +17,6 @@ import (
 	"hiops/internal/store"
 )
 
-
 // Service owns platform installation recording and offline platform upgrade orchestration.
 type Service struct {
 	DB               *sql.DB
@@ -28,8 +27,8 @@ type Service struct {
 	AccountEvent     func(context.Context, *sql.Tx, string, string, string) error
 }
 
-const InstallationAPI = "/liveops/model/api/platform"
-const InstallationSchema = `CREATE TABLE liveops_platform_installs(
+const InstallationAPI = httpx.LegacyPrefix + "/model/api/platform"
+const InstallationSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `platform_installs(
  seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,id text NOT NULL UNIQUE,digest text NOT NULL CHECK(length(digest)=64),schema_version integer NOT NULL,
  build_version text NOT NULL,registered timestamptz NOT NULL DEFAULT clock_timestamp(),hidden boolean NOT NULL DEFAULT false);`
 
@@ -62,8 +61,8 @@ func (s *Service) RecordInstallDigest(ctx context.Context, digest string) error 
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `WITH schema_head AS (SELECT max(version) AS version FROM relay_schema_versions),
- last_install AS (SELECT digest,schema_version FROM liveops_platform_installs ORDER BY seq DESC LIMIT 1)
- INSERT INTO liveops_platform_installs(id,digest,schema_version,build_version)
+ last_install AS (SELECT digest,schema_version FROM `+store.LegacyTablePrefix+`platform_installs ORDER BY seq DESC LIMIT 1)
+ INSERT INTO `+store.LegacyTablePrefix+`platform_installs(id,digest,schema_version,build_version)
  SELECT replace(gen_random_uuid()::text,'-',''),$1,version,format('Go %s+%s',version,left($1,12)) FROM schema_head
  WHERE NOT EXISTS(SELECT 1 FROM last_install WHERE digest=$1 AND schema_version=version)`, digest)
 	if err != nil {
@@ -71,13 +70,13 @@ func (s *Service) RecordInstallDigest(ctx context.Context, digest string) error 
 	}
 	return tx.Commit()
 }
-func liveopsComponent() httpx.PortalInput {
-	return httpx.PortalInput{"serviceType": "liveops", "serviceId": "liveops", "projectId": "liveops", "projectName": "LiveOps Go 服务", "healthyUrl": "/readyz"}
+func hiopsComponent() httpx.PortalInput {
+	return httpx.PortalInput{"serviceType": httpx.LegacyUpgradeAppValue, "serviceId": httpx.LegacyUpgradeAppValue, "projectId": httpx.LegacyUpgradeAppValue, "projectName": "Hand Infra OPS Go 服务", "healthyUrl": "/readyz"}
 }
 
 const installFields = `id,seq AS sort,build_version AS version,build_version AS "kittingVersion",'Go 服务已启动并连接业务库' AS description,
- true AS "updateLiveops",false AS "updateCsb",'success' AS status,'end' AS stage,15 AS "stageNum",'success' AS "stageStatus",
- 'liveops' AS "liveopsApps",'system' AS userid,registered AS "beginTime",registered AS "endTime",registered AS "updateTime",schema_version AS "schemaVersion",digest AS "binarySha256"`
+ true AS "` + httpx.LegacyUpgradeFieldUpdate + `",false AS "` + httpx.LegacyUpgradeFieldCSB + `",'success' AS status,'end' AS stage,15 AS "stageNum",'success' AS "stageStatus",
+ '` + httpx.LegacyUpgradeAppValue + `' AS "` + httpx.LegacyUpgradeFieldApps + `",'system' AS userid,registered AS "beginTime",registered AS "endTime",registered AS "updateTime",schema_version AS "schemaVersion",digest AS "binarySha256"`
 
 func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	s.registerPlatformUpgrade(m)
@@ -101,7 +100,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 			var data any
 			switch op.path {
 			case "/serviceList":
-				data = []httpx.PortalInput{liveopsComponent()}
+				data = []httpx.PortalInput{hiopsComponent()}
 			case "/updateLog":
 				data, err = installationPage(tx, r)
 			case "/clear/{projectId}":
@@ -123,7 +122,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 					err = e
 					break
 				}
-				res, e := tx.ExecContext(r.Context(), "UPDATE liveops_platform_installs SET hidden=true WHERE id=$1 AND NOT hidden", r.PathValue("projectId"))
+				res, e := tx.ExecContext(r.Context(), "UPDATE "+store.LegacyTablePrefix+"platform_installs SET hidden=true WHERE id=$1 AND NOT hidden", r.PathValue("projectId"))
 				if e != nil {
 					err = e
 					break
@@ -141,17 +140,17 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 				err = s.AccountEvent(r.Context(), tx, a.ID, a.ID, "platform.installation.clear."+r.PathValue("projectId"))
 			default:
 				var info json.RawMessage
-				err = tx.QueryRowContext(r.Context(), "SELECT row_to_json(t) FROM (SELECT "+installFields+" FROM liveops_platform_installs WHERE id=$1 AND NOT hidden) t", r.PathValue("projectId")).Scan(&info)
+				err = tx.QueryRowContext(r.Context(), "SELECT row_to_json(t) FROM (SELECT "+installFields+" FROM "+store.LegacyTablePrefix+"platform_installs WHERE id=$1 AND NOT hidden) t", r.PathValue("projectId")).Scan(&info)
 				if errors.Is(err, sql.ErrNoRows) {
 					data, err = platformUpgradeDetail(tx, r, r.PathValue("projectId"), op.path == "/getDeoloyServiceList/{projectId}")
 				} else if err == nil {
 					if op.path == "/getDeoloyServiceList/{projectId}" {
-						data = []httpx.PortalInput{liveopsComponent()}
+						data = []httpx.PortalInput{hiopsComponent()}
 					} else {
 						var logs []json.RawMessage
 						logs, err = store.ProjectRows(r.Context(), tx, `SELECT i.id AS "projectId",i.seq AS id,'end' AS stage,15 AS "stageNum",'success' AS status,
  format('Go 服务就绪，数据库版本 %s，发行文件 SHA-256 %s',i.schema_version,i.digest) AS "logText",'system' AS userid,i.registered AS "createTime",i.registered AS "updateTime"
- FROM liveops_platform_installs i WHERE i.id=$1`, r.PathValue("projectId"))
+ FROM `+store.LegacyTablePrefix+`platform_installs i WHERE i.id=$1`, r.PathValue("projectId"))
 						data = httpx.PortalInput{"info": info, "logs": logs}
 					}
 				}

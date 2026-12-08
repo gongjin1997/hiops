@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/store"
 )
 
 const (
@@ -39,7 +40,7 @@ func readWorkInputKey(ctx context.Context, db WorkInputKeyReader, credentialKey 
 		return WorkInputKey{mode: mode, key: credentialKey}, nil
 	case workInputEnvironmentKey:
 		var key string
-		err := db.QueryRowContext(ctx, "SELECT encode(material,'hex') FROM liveops_engineering_snapshot_key WHERE singleton").Scan(&key)
+		err := db.QueryRowContext(ctx, "SELECT encode(material,'hex') FROM "+store.LegacyTablePrefix+"engineering_snapshot_key WHERE singleton").Scan(&key)
 		return WorkInputKey{mode: mode, key: key}, err
 	default:
 		return WorkInputKey{}, ErrWorkInputEnvelope

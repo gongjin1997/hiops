@@ -12,6 +12,7 @@ import (
 	"hiops/internal/cmdb"
 	"hiops/internal/deploy"
 	"hiops/internal/node"
+	"hiops/internal/store"
 )
 
 func (s *Server) iacInstallMinionBackend() deploy.IACInstallMinionBackend {
@@ -66,7 +67,7 @@ func (s *Server) authorizeIACInstallActor(ctx context.Context, tx *sql.Tx, order
 	}
 	query := `SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
  WHERE m.project_id=$1 AND m.user_id=$2 AND m.role='admin' AND ` + activeLocalAccount + `
- AND NOT EXISTS(SELECT 1 FROM liveops_environment_bindings WHERE env=$1 AND NOT enabled)`
+ AND NOT EXISTS(SELECT 1 FROM ` + store.LegacyTablePrefix + `environment_bindings WHERE env=$1 AND NOT enabled)`
 	if stable {
 		query += " FOR SHARE OF m,u"
 	}
@@ -92,7 +93,7 @@ func (s *Server) admitIACInstallMinion(r *http.Request, tx *sql.Tx, order deploy
 	targets []deploy.IACInstallTarget) (deploy.IACInstallBinding, error) {
 	ctx := r.Context()
 	var binding deploy.IACInstallBinding
-	if hasIACInstallModelOrigin(order) || order.Project != s.legacyProject() || order.App != s.legacyAppID() || r.Header.Get("LiveOps-Role") != "admin" {
+	if hasIACInstallModelOrigin(order) || order.Project != s.legacyProject() || order.App != s.legacyAppID() || r.Header.Get("X-HiOPS-Role") != "admin" {
 		return binding, installMinionDenied
 	}
 	if err := cmdb.LockIACInstallCatalog(ctx, tx, order.App); err != nil {
@@ -180,7 +181,7 @@ func iacInstallMaster(ctx context.Context, tx *sql.Tx, address string) (string, 
 	if address == "" {
 		return "", nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,revision FROM liveops_master_configs
+	rows, err := tx.QueryContext(ctx, `SELECT id,revision FROM `+store.LegacyTablePrefix+`master_configs
  WHERE address=$1::inet ORDER BY id LIMIT 2 FOR SHARE`, address)
 	if err != nil {
 		return "", err
@@ -260,7 +261,7 @@ func (s *Server) authorizeIACInstallClaim(ctx context.Context, tx *sql.Tx, agent
 		err = tx.QueryRowContext(ctx, `SELECT p.payload->>'createdBy',p.payload->>'masterIp',p.payload->>'masterBinding',p.payload->>'deadline',
  c.payload->>'host',c.payload->>'hostIp',c.payload->>'assetId',
  coalesce(p.payload->>'modelAction',''),coalesce(p.payload->>'modelJob',''),coalesce(p.payload->>'modelTask','')
- FROM liveops_deployment_doc c JOIN liveops_deployment_doc p ON p.family='iac_job_t' AND p.id=c.payload->>'parentJobId'
+ FROM `+store.LegacyTablePrefix+`deployment_doc c JOIN `+store.LegacyTablePrefix+`deployment_doc p ON p.family='iac_job_t' AND p.id=c.payload->>'parentJobId'
  WHERE c.family='iac_sub_job_t' AND c.id=$1 AND c.payload->>'project'=$2 AND c.payload->>'appid'=$3
  AND c.payload->>'type'='installMinion' AND c.payload->>'status'='running' AND p.payload->>'project'=$2 AND p.payload->>'appid'=$3
  AND p.payload->>'executor'=$4`, id, order.Project, order.App, deploy.IACInstallMinionExecutor).
@@ -321,7 +322,7 @@ func (s *Server) authorizeIACInstallClaim(ctx context.Context, tx *sql.Tx, agent
 		err = load()
 	} else {
 		var namespace string
-		err = tx.QueryRowContext(ctx, "SELECT namespace FROM liveops_environment_storage WHERE environment_id=$1", agent.Project).Scan(&namespace)
+		err = tx.QueryRowContext(ctx, "SELECT namespace FROM "+store.LegacyTablePrefix+"environment_storage WHERE environment_id=$1", agent.Project).Scan(&namespace)
 		if err == nil {
 			err = withEnvironmentTables(ctx, tx, namespace, load)
 		}

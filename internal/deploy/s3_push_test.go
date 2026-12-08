@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/httpx"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"testing"
 
 	"hiops/internal/objectstore"
+	hiopsstore "hiops/internal/store"
 )
 
 func TestAppModelObjectPush(t *testing.T) {
@@ -45,11 +47,11 @@ func TestAppModelObjectPush(t *testing.T) {
 	store := objectstore.ObjectStore{Endpoint: remote.URL, DefaultBucket: "templates", AccessKey: "fixture", SecretKey: "secret"}
 	RegisterWithStorage(m, db, func(h http.Handler) http.Handler { return h }, nil, nil, store)
 	call := appDeployFixture(t, m)
-	if _, err := db.Exec(`INSERT INTO liveops_deployment_doc(family,id,payload)
- VALUES ('appdeploy_attachment','LiveOpsFile:text','{"appId":"owner","name":"script.txt","content":"aGVsbG8="}')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO ` + hiopsstore.LegacyTablePrefix + `deployment_doc(family,id,payload)
+ VALUES ('appdeploy_attachment','` + httpx.LegacyFileScheme + `text','{"appId":"owner","name":"script.txt","content":"aGVsbG8="}')`); err != nil {
 		t.Fatal(err)
 	}
-	id := call("POST", Prefix+"/save", "owner", `{"amName":"上传模板","amVersion":"1","amType":"app","share":"N","steps":[{"stepType":"sendFile","stepName":"分发","filePath":"LiveOpsFile:text"}]}`, "200").string("data")
+	id := call("POST", Prefix+"/save", "owner", `{"amName":"上传模板","amVersion":"1","amType":"app","share":"N","steps":[{"stepType":"sendFile","stepName":"分发","filePath":"`+httpx.LegacyFileScheme+`text"}]}`, "200").string("data")
 	body := fmt.Sprintf(`{"ids":[%q],"version":"v1"}`, id)
 	call("POST", SyncPrefix+"/pushModels", "foreign", body, "201")
 	call("POST", SyncPrefix+"/pushModels", "owner", strings.Replace(body, "v1", "failRelease", 1), "201")
@@ -76,7 +78,7 @@ func TestAppModelObjectPush(t *testing.T) {
 		t.Fatal(err, uploaded)
 	}
 	model := call("POST", Prefix+"/query", "owner", fmt.Sprintf(`{"amId":%q}`, id), "200").objects("data")[0]
-	if model.string("pushStatus") != "includeFile" || model.objects("steps")[0].string("filePath") != "LiveOpsFile:text" {
+	if model.string("pushStatus") != "includeFile" || model.objects("steps")[0].string("filePath") != httpx.LegacyFileScheme+"text" {
 		t.Fatal(model)
 	}
 }

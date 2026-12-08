@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 type saltStackConfigRegistration struct {
@@ -34,8 +35,8 @@ func (s service) prepareStackConfig(ctx context.Context, app, directory, selecto
 	var fileName string
 	var version int
 	var sealed []byte
-	err := s.db.QueryRowContext(ctx, "SELECT f.file_name,f.current_version,r.contents FROM liveops_config_file f"+
-		" JOIN liveops_config_revision r ON r.file_id=f.id AND r.revision=f.current_version"+
+	err := s.db.QueryRowContext(ctx, "SELECT f.file_name,f.current_version,r.contents FROM "+store.LegacyTablePrefix+"config_file f"+
+		" JOIN "+store.LegacyTablePrefix+"config_revision r ON r.file_id=f.id AND r.revision=f.current_version"+
 		" WHERE f.id=$1 AND f.appid=$2", approved.ConfigID, app).Scan(&fileName, &version, &sealed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, modelError("当前应用的配置或版本不可访问")

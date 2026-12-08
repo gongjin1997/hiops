@@ -13,7 +13,7 @@ import (
 	"hiops/internal/agentproto"
 )
 
-const scriptOutputMarker = "@liveops-output:"
+const scriptOutputMarker = "@hiops-output:"
 
 // IACScriptRule authorizes the digest of a registered script operation.
 // The node independently registers the same file, identity and outputs.

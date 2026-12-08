@@ -7,9 +7,10 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"io"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -21,7 +22,7 @@ var Schema string
 
 const LogSchema = "ALTER TABLE legacy_deploy_service_log ADD COLUMN deploy_level varchar(64);"
 
-const Prefix = "/liveops/model/api/deploy/project"
+const Prefix = httpx.LegacyPrefix + "/model/api/deploy/project"
 
 type object = map[string]any
 type result = wire.Response

@@ -10,6 +10,7 @@ import (
 
 	"errors"
 	"gopkg.in/yaml.v3"
+	"hiops/internal/store"
 	"net/http"
 	"strconv"
 	"strings"
@@ -629,7 +630,7 @@ func (s service) saveDeploymentPlan(ctx context.Context, tx *sql.Tx, app string,
 	if plan.job.string("amType") == "commonSteps" {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE liveops_deployment_doc SET payload=jsonb_set(payload,'{deployNum}',
+	_, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=jsonb_set(payload,'{deployNum}',
  to_jsonb((CASE WHEN (payload->>'deployNum') ~ '^[0-9]{1,18}$' THEN (payload->>'deployNum')::bigint ELSE 0 END + 1)::text))
 WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, modelFamily, plan.model.string("amId"), app)
 	if err != nil {

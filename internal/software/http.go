@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/store"
 	"mime"
 	"net/http"
 	"regexp"
@@ -16,7 +17,7 @@ import (
 	"unicode/utf16"
 )
 
-const Prefix = "/liveops/foundation/api/software-version"
+const Prefix = store.LegacyURLPrefix + "/foundation/api/software-version"
 
 type Options struct {
 	Registry          MicroserviceRegistry

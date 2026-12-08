@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"hiops/internal/cmdb"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 func TestRegisteredNodeInventoryAndCMDBRescanPostgres(t *testing.T) {
@@ -54,7 +56,7 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload)
  "processes":["fixture-process"],"accounts":[{"name":"fixture","uid":1200,"gid":1200,"home":"/home/fixture"}]}`
 	report := func(node, token, payload string, status int) {
 		t.Helper()
-		request := httptest.NewRequest(http.MethodPost, "/liveops/api/v1/agent/inventory", strings.NewReader(payload))
+		request := httptest.NewRequest(http.MethodPost, httpx.LegacyPrefix+"/api/v1/agent/inventory", strings.NewReader(payload))
 		request.Header.Set("X-Node-ID", node)
 		request.Header.Set("Authorization", "Bearer "+token)
 		response := httptest.NewRecorder()
@@ -67,7 +69,7 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload)
 	report("disabled-node", "fixture-disabled-secret", inventory, http.StatusUnauthorized)
 	report("registered-node", "fixture-node-secret", `{"hostname":"asset-a","os":"linux","arch":"arm64","cpuCount":0}`, http.StatusBadRequest)
 	var count int
-	if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind='liveops_node_asset_inventory'").Scan(&count); err != nil || count != 0 {
+	if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind='" + store.LegacyTablePrefix + "node_asset_inventory'").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("invalid reports wrote %d records (%v)", count, err)
 	}
 	var lastSeen sql.NullTime

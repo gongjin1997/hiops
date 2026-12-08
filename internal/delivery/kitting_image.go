@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"hiops/internal/software"
+	"hiops/internal/store"
 )
 
 func (s service) registerImagePublication(m *http.ServeMux, wrap func(http.Handler) http.Handler, opts Options) {
@@ -72,7 +73,7 @@ func imageRegistryForVersion(ctx context.Context, tx *sql.Tx, opts Options, vers
 	var repo, namespace, pinnedURL, pinnedNamespace string
 	err := tx.QueryRowContext(ctx, `SELECT coalesce(c.image_repo,''),coalesce(c.image_orga,''),
  coalesce(v.metadata->>'registryURL',''),coalesce(v.metadata->>'registryNamespace','')
- FROM liveops_package_versions v LEFT JOIN ops_project_category_t c ON c.projectcode=v.metadata->>'projectcode'
+ FROM `+store.LegacyTablePrefix+`package_versions v LEFT JOIN ops_project_category_t c ON c.projectcode=v.metadata->>'projectcode'
  WHERE v.id=$1`, version).Scan(&repo, &namespace, &pinnedURL, &pinnedNamespace)
 	if err != nil {
 		return nil, err

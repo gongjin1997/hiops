@@ -17,7 +17,9 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/httpx"
 	"hiops/internal/software"
+	"hiops/internal/store"
 )
 
 //go:embed basic_operations.sql
@@ -109,7 +111,7 @@ func basicControlResponse(w http.ResponseWriter, r *http.Request, value any, err
 }
 
 func (s *Service) registerBasicJobs(m *http.ServeMux) {
-	m.Handle("GET /liveops/opsSalt/api/salt/downLoadMasterFile", s.legacyAccess(http.HandlerFunc(s.downloadBasicObservation)))
+	m.Handle("GET "+httpx.LegacyPrefix+"/opsSalt/api/salt/downLoadMasterFile", s.legacyAccess(http.HandlerFunc(s.downloadBasicObservation)))
 	for _, kind := range []string{"sendfile", "pushfile", "runscript"} {
 		h := s.legacyAccess(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var input basicJobInput
@@ -120,7 +122,7 @@ func (s *Service) registerBasicJobs(m *http.ServeMux) {
 			job, e := s.startBasicJob(r, kind, input)
 			basicControlResponse(w, r, job, e)
 		}))
-		m.Handle("POST /liveops/foundation/api/basicom/"+kind+"/start", h)
+		m.Handle("POST "+httpx.LegacyPrefix+"/foundation/api/basicom/"+kind+"/start", h)
 	}
 }
 
@@ -131,14 +133,14 @@ func (s *Service) downloadBasicObservation(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var location string
-	err := s.DB.QueryRowContext(r.Context(), `SELECT t.receipt->>'message' FROM liveops_basic_targets t JOIN liveops_basic_jobs j ON j.job=t.job
+	err := s.DB.QueryRowContext(r.Context(), `SELECT t.receipt->>'message' FROM `+store.LegacyTablePrefix+`basic_targets t JOIN `+store.LegacyTablePrefix+`basic_jobs j ON j.job=t.job
  WHERE t.node_name=$2 AND j.kind='pushfile' AND j.parameters->>'path'=$3 AND t.status='success' AND (
   (t.transport='agent' AND EXISTS(SELECT 1 FROM nodes n WHERE n.id=t.node_id AND n.project_id=$1
    AND n.name=t.node_name AND n.address=t.address AND n.environment=t.environment AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL))
   OR
-  (t.transport='salt' AND EXISTS(SELECT 1 FROM liveops_basic_salt_ops o
-   JOIN liveops_salt_minion_bindings b ON b.app_id=o.app_id AND b.asset_id=o.asset_id AND b.grant_id=o.grant_id AND b.master_id=o.master_id
-   JOIN liveops_master_configs m ON m.id=b.master_id AND m.revision=o.master_revision
+  (t.transport='salt' AND EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`basic_salt_ops o
+   JOIN `+store.LegacyTablePrefix+`salt_minion_bindings b ON b.app_id=o.app_id AND b.asset_id=o.asset_id AND b.grant_id=o.grant_id AND b.master_id=o.master_id
+   JOIN `+store.LegacyTablePrefix+`master_configs m ON m.id=b.master_id AND m.revision=o.master_revision
    WHERE o.target=t.id AND o.app_id=$4 AND o.kind='pushfile'))
  )
  ORDER BY t.finished_at DESC,t.id LIMIT 1`, s.legacyProject(), host, filename, s.legacyAppID()).Scan(&location)
@@ -210,7 +212,7 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
 	if key != "" {
 		var prior, priorFingerprint, priorApp string
 		e = tx.QueryRowContext(ctx, `SELECT j.job,j.fingerprint,coalesce(o.appid,'')
- FROM liveops_basic_jobs j JOIN ops_job_t o ON o.job_oid=j.job WHERE j.requester=$1 AND j.request_key=$2`, actor, key).
+ FROM `+store.LegacyTablePrefix+`basic_jobs j JOIN ops_job_t o ON o.job_oid=j.job WHERE j.requester=$1 AND j.request_key=$2`, actor, key).
 			Scan(&prior, &priorFingerprint, &priorApp)
 		if e == nil {
 			if priorFingerprint != fingerprint || kind == "sendfile" && priorApp != app {
@@ -242,13 +244,13 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
 	if e != nil {
 		return "", e
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO liveops_basic_jobs(job,kind,parameters,requester,request_key,fingerprint,deadline)
+	if _, e = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`basic_jobs(job,kind,parameters,requester,request_key,fingerprint,deadline)
  VALUES($1,$2,$3,$4,nullif($5,''),$6,clock_timestamp()+make_interval(secs=>$7))`, id, kind, string(params), actor, key, fingerprint, in.Timeout); e != nil {
 		return "", e
 	}
 	if blobPath != "" {
-		result, e := tx.ExecContext(ctx, `UPDATE liveops_basic_jobs j SET payload=f.contents,size_bytes=octet_length(f.contents),digest=encode(f.sha256,'hex')
- FROM liveops_transfer_file f JOIN ops_file_t catalog ON catalog.id=$4 AND catalog.appid=f.appid
+		result, e := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_jobs j SET payload=f.contents,size_bytes=octet_length(f.contents),digest=encode(f.sha256,'hex')
+ FROM `+store.LegacyTablePrefix+`transfer_file f JOIN ops_file_t catalog ON catalog.id=$4 AND catalog.appid=f.appid
  WHERE j.job=$1 AND f.appid=$2 AND f.pathname=$3
  AND (coalesce(catalog.file_md5,'')='' OR lower(catalog.file_md5)=md5(f.contents))
  AND (coalesce(catalog.file_size,'') !~ '^[0-9]+$' OR catalog.file_size=octet_length(f.contents)::text)`, id, app, blobPath, in.Parameters.Package)
@@ -365,7 +367,7 @@ func (s *Service) basicWorkParameters(ctx context.Context, tx *sql.Tx, app, user
 			return "", basicInvalid("源存储路径无效")
 		}
 		var exists bool
-		if e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM liveops_transfer_file WHERE appid=$1 AND pathname=$2)", app, logical).Scan(&exists); e != nil {
+		if e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+store.LegacyTablePrefix+"transfer_file WHERE appid=$1 AND pathname=$2)", app, logical).Scan(&exists); e != nil {
 			return "", e
 		}
 		if exists {
@@ -488,7 +490,7 @@ func insertResolvedBasicTargets(ctx context.Context, tx *sql.Tx, job, kind strin
 		if target.transport == "agent" {
 			node, credential = target.nodeID, target.credentialHash
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO liveops_basic_targets
+		if _, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`basic_targets
  (id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',$10)`,
 			targetID, job, parent, node, server.HostName, server.Address, target.environment, credential, order, target.transport); err != nil {

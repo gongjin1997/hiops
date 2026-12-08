@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"hiops/internal/configcenter"
+	"hiops/internal/store"
 )
 
 func newUpdateConfigGraphFixture(t *testing.T) *catalogFlowFixture {
@@ -83,7 +84,7 @@ func TestModelUpdateConfigDeploymentGraphPostgres(t *testing.T) {
 			if test == "missing permission at admission" {
 				f.denied = configcenter.DeploymentConfigUpdatePath
 				submitModelUpdateGraph(f, model, "denied", "201")
-				if f.count("SELECT count(*) FROM liveops_deployment_doc WHERE family=$1", modelJobFamily) != 0 {
+				if f.count("SELECT count(*) FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1", modelJobFamily) != 0 {
 					t.Fatal("denial created a job")
 				}
 				return
@@ -130,7 +131,7 @@ func TestModelUpdateConfigDeploymentGraphPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = f.s.db.Exec("UPDATE liveops_deployment_doc SET payload=(payload-'controlCheckedAt')||'{\"status\":\"running\"}'::jsonb WHERE id IN ($1,$2)", root, task)
+			_, err = f.s.db.Exec("UPDATE "+store.LegacyTablePrefix+"deployment_doc SET payload=(payload-'controlCheckedAt')||'{\"status\":\"running\"}'::jsonb WHERE id IN ($1,$2)", root, task)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -140,7 +141,7 @@ func TestModelUpdateConfigDeploymentGraphPostgres(t *testing.T) {
 			if value, _ := readModelConfigValue(t, f.s.db, "param-a"); value != "post-commit edit" || f.state(task) != "success" {
 				t.Fatal("replay repeated a parameter write or lost its receipt")
 			}
-			if f.count("SELECT count(*) FROM liveops_deployment_doc WHERE family IN ($1,$2,$3) AND strpos(payload::text,'test zone')>0", modelJobFamily, taskFamily, taskLogFamily) != 0 {
+			if f.count("SELECT count(*) FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family IN ($1,$2,$3) AND strpos(payload::text,'test zone')>0", modelJobFamily, taskFamily, taskLogFamily) != 0 {
 				t.Fatal("resolved parameter appeared in public deployment records")
 			}
 		})
@@ -186,7 +187,7 @@ func TestModelUpdateConfigInlineGroupAndNestedPostgres(t *testing.T) {
 			if v, _ := readModelConfigValue(t, f.s.db, "param-a"); v != want || f.state(root) != "success" || group != "" && f.state(group) != "success" {
 				t.Fatal("entry did not apply its environment value and complete its graph", kind, f.state(root))
 			}
-			if f.count("SELECT count(*) FROM liveops_appmodel_runtime_work WHERE action=$1 AND actor=$2 AND app_id='owner'", origin, catalogFixtureActor) < 1 {
+			if f.count("SELECT count(*) FROM "+store.LegacyTablePrefix+"appmodel_runtime_work WHERE action=$1 AND actor=$2 AND app_id='owner'", origin, catalogFixtureActor) < 1 {
 				t.Fatal("the original entry was not recorded")
 			}
 		})
@@ -257,7 +258,7 @@ func TestModelUpdateConfigContentionExpiryAndRollbackPostgres(t *testing.T) {
 				}
 			case "receipt write failed":
 				if _, err := f.s.db.Exec(`CREATE FUNCTION abort_update_receipt() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture lost receipt'; END $$;
-CREATE TRIGGER abort_config_receipt BEFORE UPDATE ON liveops_appmodel_runtime_work FOR EACH ROW EXECUTE FUNCTION abort_update_receipt();`); err != nil {
+CREATE TRIGGER abort_config_receipt BEFORE UPDATE ON ` + store.LegacyTablePrefix + `appmodel_runtime_work FOR EACH ROW EXECUTE FUNCTION abort_update_receipt();`); err != nil {
 					t.Fatal(err)
 				}
 				if err := f.tick(); err == nil || !strings.Contains(err.Error(), "fixture lost receipt") {
@@ -266,7 +267,7 @@ CREATE TRIGGER abort_config_receipt BEFORE UPDATE ON liveops_appmodel_runtime_wo
 				if value, _ := readModelConfigValue(t, f.s.db, "param-a"); value != "old" {
 					t.Fatal("config escaped rolled back receipt transaction")
 				}
-				if _, err := f.s.db.Exec("DROP TRIGGER abort_config_receipt ON liveops_appmodel_runtime_work"); err != nil {
+				if _, err := f.s.db.Exec("DROP TRIGGER abort_config_receipt ON " + store.LegacyTablePrefix + "appmodel_runtime_work"); err != nil {
 					t.Fatal(err)
 				}
 				if err := f.tick(); err != nil || f.state(id) != "success" {

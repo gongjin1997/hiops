@@ -12,6 +12,7 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/configcenter"
+	"hiops/internal/store"
 )
 
 func closeProjectionScopes(s *Server) {
@@ -29,7 +30,7 @@ func projectionServer(t *testing.T, options Options) (*Server, http.Handler) {
 	}
 	t.Cleanup(func() {
 		closeProjectionScopes(s)
-		rows, err := db.Query("SELECT current_schema(),environment_id,namespace FROM liveops_environment_storage")
+		rows, err := db.Query("SELECT current_schema(),environment_id,namespace FROM " + store.LegacyTablePrefix + "environment_storage")
 		if err != nil {
 			t.Error(err)
 			return
@@ -88,7 +89,7 @@ func grantProjectionUser(t *testing.T, h http.Handler, admin *http.Cookie, envir
 func projectionSchema(t *testing.T, s *Server, environment string) string {
 	t.Helper()
 	var namespace string
-	if err := s.DB.QueryRow("SELECT namespace FROM liveops_environment_storage WHERE environment_id=$1", environment).Scan(&namespace); err != nil {
+	if err := s.DB.QueryRow("SELECT namespace FROM "+store.LegacyTablePrefix+"environment_storage WHERE environment_id=$1", environment).Scan(&namespace); err != nil {
 		t.Fatal(err)
 	}
 	return pq.QuoteIdentifier(namespace)

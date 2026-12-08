@@ -49,7 +49,7 @@ func (s opsService) registerBasicOperations(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("GET "+BasicPrefix+"/job/log", s.jobDetails)
 	mux.HandleFunc("POST "+BasicPrefix+"/job/getProdConfig", s.productDictionary)
-	mux.HandleFunc("POST /liveops/foundation/api/file/getFileTypes", s.fileTypes)
+	mux.HandleFunc("POST "+httpx.LegacyPrefix+"/foundation/api/file/getFileTypes", s.fileTypes)
 }
 func basicResponse(w http.ResponseWriter, out httpx.JSONMap, err error) {
 	if err != nil {
@@ -122,12 +122,12 @@ func (s opsService) scriptLibrary(w http.ResponseWriter, r *http.Request) {
 }
 
 type scriptData struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"scriptName"`
-	Description *string   `json:"scriptDesc"`
-	Type        string    `json:"type"`
-	Content     string    `json:"content"`
-	Grade       string    `json:"grade"`
+	ID          string          `json:"id"`
+	Name        string          `json:"scriptName"`
+	Description *string         `json:"scriptDesc"`
+	Type        string          `json:"type"`
+	Content     string          `json:"content"`
+	Grade       string          `json:"grade"`
 	Params      []httpx.JSONMap `json:"parameterList"`
 }
 

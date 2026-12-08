@@ -17,12 +17,13 @@ import (
 	"time"
 
 	"hiops/internal/delivery/wire"
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 )
 
 const projectImportSelection = Prefix + "/import/select"
-const FilePreviewPath = "/liveops/model/api/deploy/file/view/obs"
-const fileDownloadPath = "/liveops/model/api/deploy/file/download/obs"
+const FilePreviewPath = httpx.LegacyPrefix + "/model/api/deploy/file/view/obs"
+const fileDownloadPath = httpx.LegacyPrefix + "/model/api/deploy/file/download/obs"
 
 func registerProjectFiles(m *http.ServeMux, wrap func(http.Handler) http.Handler, opts Options) {
 	mountExact(m, wrap, "POST", projectImportSelection, func(w http.ResponseWriter, r *http.Request) {

@@ -38,7 +38,7 @@ type agentSupervisor struct {
 }
 
 type provisionReceipt struct {
-	ID     string               `json:"id"`
+	ID     string                     `json:"id"`
 	Result agentproto.ProvisionResult `json:"result"`
 }
 

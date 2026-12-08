@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"encoding/json"
+	"hiops/internal/store"
 	"net/http"
 	"strings"
 	"testing"
@@ -28,13 +29,18 @@ func TestModelUpdateConfigDeclaration(t *testing.T) {
 	if err != nil || len(items) != 2 || items[0] != items[1] || items[0].Value != row["value"] || items[0].PID != row["pid"] {
 		t.Fatal("configuration rows lost order or value bytes", err)
 	}
-	for _,tc:=range []struct{value any; expected string}{
-		{document{"html":"<&>"},`{"html":"<&>"}`},{[]any{"word",true},`["word",true]`},{json.Number("2.50"),"2.50"},{false,"false"},
+	for _, tc := range []struct {
+		value    any
+		expected string
+	}{
+		{document{"html": "<&>"}, `{"html":"<&>"}`}, {[]any{"word", true}, `["word",true]`}, {json.Number("2.50"), "2.50"}, {false, "false"},
 	} {
-		input:=validUpdateConfigRow()
-		input["value"]=tc.value
-		items,err:=readModelUpdateConfigItems(document{"configs":[]document{input}})
-		if err!=nil || items[0].Value!=tc.expected {t.Fatalf("String DTO field did not preserve its compact representation: %v",err)}
+		input := validUpdateConfigRow()
+		input["value"] = tc.value
+		items, err := readModelUpdateConfigItems(document{"configs": []document{input}})
+		if err != nil || items[0].Value != tc.expected {
+			t.Fatalf("String DTO field did not preserve its compact representation: %v", err)
+		}
 	}
 	for _, field := range []string{"key", "value", "type", "name", "pid"} {
 		bad := validUpdateConfigRow()
@@ -77,7 +83,7 @@ func TestModelUpdateConfigSaveContractPostgres(t *testing.T) {
 		t.Fatal("model save did not return its ID")
 	}
 	var value string
-	if err := db.QueryRow("SELECT payload #>> '{steps,0,configs,0,value}' FROM liveops_deployment_doc WHERE family=$1 AND id=$2", modelFamily, id).Scan(&value); err != nil || value != row["value"] {
+	if err := db.QueryRow("SELECT payload #>> '{steps,0,configs,0,value}' FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND id=$2", modelFamily, id).Scan(&value); err != nil || value != row["value"] {
 		t.Fatal("saved value with parameter lost", err)
 	}
 	in["amId"] = id
@@ -86,7 +92,7 @@ func TestModelUpdateConfigSaveContractPostgres(t *testing.T) {
 	if !strings.Contains(bad.string("msg"), "pid") {
 		t.Fatal("missing ID diagnostic", bad.string("msg"))
 	}
-	if err := db.QueryRow("SELECT payload #>> '{steps,0,configs,0,pid}' FROM liveops_deployment_doc WHERE family=$1 AND id=$2", modelFamily, id).Scan(&value); err != nil || value != "existing-parameter" {
+	if err := db.QueryRow("SELECT payload #>> '{steps,0,configs,0,pid}' FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND id=$2", modelFamily, id).Scan(&value); err != nil || value != "existing-parameter" {
 		t.Fatal("rejected edit changed the saved record", err)
 	}
 }

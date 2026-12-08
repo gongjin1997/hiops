@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"hiops/internal/store"
 	"reflect"
 	"strconv"
 	"time"
@@ -343,7 +344,7 @@ func (s service) sendModelFileStage(ctx context.Context, call deploymentStepCall
 			e = StageVerifiedIACFile(active, tx, source, length, order.SHA256)
 			closeErr := source.Close()
 			if e == nil && size < 0 {
-				e = tx.QueryRowContext(active, "SELECT coalesce(sum(octet_length(contents)),0) FROM pg_temp.liveops_incoming_parts").Scan(&size)
+				e = tx.QueryRowContext(active, "SELECT coalesce(sum(octet_length(contents)),0) FROM pg_temp."+store.LegacyTablePrefix+"incoming_parts").Scan(&size)
 			}
 			if e == nil && closeErr != nil {
 				e = modelError("读取登记文件时中断")

@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"hiops/internal/delivery"
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 func newMockSaltV535Master(t *testing.T, pingResults map[string]bool, wheelKeys map[string][]string) (*httptest.Server, *sync.Mutex, map[string][]byte) {
@@ -144,7 +146,7 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 		map[string][]string{"minions": {"minion-b", "minion-timeout"}},
 	)
 
-	payload := []byte("liveops-535-cross-master-payload\nline-2\n")
+	payload := []byte("hiops-535-cross-master-payload\nline-2\n")
 	sumBytes := sha256.Sum256(payload)
 	payloadSHA := hex.EncodeToString(sumBytes[:])
 	muA.Lock()
@@ -163,7 +165,7 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.DB.Exec(`INSERT INTO liveops_master_configs(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
+		if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`master_configs(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
  VALUES($1,$2,'127.0.0.1','saltuser',$3,'{"eauth":"pam"}','initial-admin','initial-admin') ON CONFLICT (id) DO NOTHING`, masterID, endpoint, secret); err != nil {
 			t.Fatal(err)
 		}
@@ -171,7 +173,7 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
  'id',$1::text,'appid',$2::text,'host_name',$3::text,'host_innerip',$4::text,'pip',$5::text))`, asset, app, host, ip, masterID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.DB.Exec(`INSERT INTO liveops_salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
+		if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
  VALUES($1,$2,$3,$4,$5,$6,'initial-admin')`, app, asset, host, ip, masterID, minion); err != nil {
 			t.Fatal(err)
 		}
@@ -182,7 +184,7 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 
 	// Login to obtain a scoped token covering all 3 Salt hosts across 2 distinct masters.
 	var loginOut portalInput
-	identityRequest(t, h, "POST", "/liveops/opsSalt/api/salt/login", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt/login", portalInput{
 		"type":     "salt",
 		"hostList": []string{"host-a", "host-b", "host-timeout"},
 	}, admin, 200, &loginOut)
@@ -190,7 +192,7 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 
 	// 1. test.check: aggregates ok / timeout across both Salt masters and unregistered for unknown host.
 	var checkOut portalInput
-	identityRequest(t, h, "POST", "/liveops/opsSalt/api/salt", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", portalInput{
 		"type":  "salt",
 		"fun":   "test.check",
 		"tgt":   []string{"host-a", "host-timeout", "ghost-host"},
@@ -218,7 +220,7 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 
 	// 2. file.check_hash: matches true on host-a, false on wrong hash, rejects traversal outside /opt/hiops/files/.
 	var hashOK portalInput
-	identityRequest(t, h, "POST", "/liveops/opsSalt/api/salt", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", portalInput{
 		"type":  "salt",
 		"fun":   "file.check_hash",
 		"tgt":   []string{"host-a", "host-b"},
@@ -231,7 +233,7 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 	}
 
 	// Reject disallowed path outside /opt/hiops/files/
-	identityRequest(t, h, "POST", "/liveops/opsSalt/api/salt", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", portalInput{
 		"type":  "salt",
 		"fun":   "file.check_hash",
 		"tgt":   []string{"host-a"},
@@ -241,7 +243,7 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 
 	// 3. file.remote_copy: async cross-master copy from host-a (Master A) -> host-b (Master B).
 	var copyOut portalInput
-	identityRequest(t, h, "POST", "/liveops/opsSalt/api/salt", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", portalInput{
 		"type":        "salt",
 		"fun":         "file.remote_copy",
 		"src":         "host-a",
@@ -261,7 +263,7 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 	status := ""
 	for time.Now().Before(deadline) {
 		var lookOut portalInput
-		identityRequest(t, h, "POST", "/liveops/opsSalt/api/salt", portalInput{
+		identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", portalInput{
 			"type":   "salt",
 			"client": "runner",
 			"fun":    "jobs.lookup_jid",
@@ -288,7 +290,7 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 	}
 
 	var hashAfter portalInput
-	identityRequest(t, h, "POST", "/liveops/opsSalt/api/salt", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", portalInput{
 		"type":  "salt",
 		"fun":   "file.check_hash",
 		"tgt":   []string{"host-b"},

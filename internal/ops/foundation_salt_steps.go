@@ -9,6 +9,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/node"
+	"hiops/internal/store"
 )
 
 func (s *Service) currentFoundationFile(ctx context.Context, w foundationSaltWork) (node.RegisteredSaltFile, error) {
@@ -65,7 +66,7 @@ func (s *Service) foundationSaltBackup(ctx context.Context, w foundationSaltWork
 		if err := foundationSaltLog(ctx, tx, w, "backup", level, message, map[string]string{"versionPath": w.backup.String}); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, "UPDATE liveops_basic_salt_targets SET phase='delivery' WHERE target=$1", w.id)
+		_, err := tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"basic_salt_targets SET phase='delivery' WHERE target=$1", w.id)
 		return err
 	})
 }
@@ -80,16 +81,16 @@ func (s *Service) foundationSaltDelivery(ctx context.Context, w foundationSaltWo
 			if err != nil {
 				return err
 			}
-			if _, err = tx.ExecContext(ctx, "UPDATE liveops_salt_file_jobs SET deadline=$2 WHERE id=$1", child.Job(), w.deadline); err != nil {
+			if _, err = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"salt_file_jobs SET deadline=$2 WHERE id=$1", child.Job(), w.deadline); err != nil {
 				return err
 			}
-			if _, err = tx.ExecContext(ctx, "UPDATE liveops_basic_salt_targets SET salt_job=$2 WHERE target=$1", w.id, child.Job()); err != nil {
+			if _, err = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"basic_salt_targets SET salt_job=$2 WHERE target=$1", w.id, child.Job()); err != nil {
 				return err
 			}
 			return foundationSaltLog(ctx, tx, w, "sendFile", "running", "Salt 文件作业已受理", map[string]string{"jid": child.Job()})
 		}
 		var state, reason string
-		err := tx.QueryRowContext(ctx, `SELECT state,reason FROM liveops_salt_file_targets WHERE job=$1 AND asset_id=$2 AND rule_version=$3::uuid`,
+		err := tx.QueryRowContext(ctx, `SELECT state,reason FROM `+store.LegacyTablePrefix+`salt_file_targets WHERE job=$1 AND asset_id=$2 AND rule_version=$3::uuid`,
 			w.child, w.asset, w.rule).Scan(&state, &reason)
 		if err != nil {
 			return err
@@ -100,7 +101,7 @@ func (s *Service) foundationSaltDelivery(ctx context.Context, w foundationSaltWo
 				map[string]string{"jid": w.child, "path": w.destination, "sha256": w.digest}); err != nil {
 				return err
 			}
-			_, err = tx.ExecContext(ctx, "UPDATE liveops_basic_salt_targets SET phase='attributes' WHERE target=$1", w.id)
+			_, err = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"basic_salt_targets SET phase='attributes' WHERE target=$1", w.id)
 			return err
 		case "failed", "unknown":
 			if err := foundationSaltLog(ctx, tx, w, "check_send", "fail", reason, map[string]string{"jid": w.child, "state": state}); err != nil {
@@ -137,7 +138,7 @@ func (s *Service) foundationSaltAttributes(ctx context.Context, w foundationSalt
 			group = w.requested.Group
 		}
 		return s.withFoundationSalt(ctx, w, func(tx *sql.Tx, _ node.RegisteredSaltFile) error {
-			_, err := tx.ExecContext(ctx, `UPDATE liveops_basic_salt_targets SET effective_owner=$2,effective_group=$3 WHERE target=$1`, w.id, owner, group)
+			_, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_salt_targets SET effective_owner=$2,effective_group=$3 WHERE target=$1`, w.id, owner, group)
 			return err
 		})
 	}
@@ -158,7 +159,7 @@ func (s *Service) foundationSaltAttributes(ctx context.Context, w foundationSalt
 		}
 		before := func(check context.Context) error {
 			return s.withFoundationSalt(check, w, func(tx *sql.Tx, _ node.RegisteredSaltFile) error {
-				_, err := tx.ExecContext(check, "UPDATE liveops_basic_salt_targets SET attributes_started=true WHERE target=$1", w.id)
+				_, err := tx.ExecContext(check, "UPDATE "+store.LegacyTablePrefix+"basic_salt_targets SET attributes_started=true WHERE target=$1", w.id)
 				return err
 			})
 		}
@@ -190,7 +191,7 @@ func (s *Service) foundationSaltAttributes(ctx context.Context, w foundationSalt
 				map[string]string{"owner": actual.Owner, "group": actual.Group}); err != nil {
 				return err
 			}
-			_, err := tx.ExecContext(ctx, "UPDATE liveops_basic_salt_targets SET attributes_step='mode',attributes_started=false WHERE target=$1", w.id)
+			_, err := tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"basic_salt_targets SET attributes_step='mode',attributes_started=false WHERE target=$1", w.id)
 			return err
 		}
 		if err := foundationSaltLog(ctx, tx, w, "chmod", "success", "已核对文件模式及最终摘要",

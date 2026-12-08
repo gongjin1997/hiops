@@ -25,9 +25,9 @@ import (
 
 	"github.com/lib/pq"
 
+	"hiops/internal/app"
 	"hiops/internal/conf"
 	"hiops/internal/deploy"
-	"hiops/internal/app"
 )
 
 func openIsolatedTestDB(t *testing.T) (*sql.DB, string) {

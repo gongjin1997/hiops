@@ -10,9 +10,10 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/store"
 )
 
-const nodeAssetInventory = "liveops_node_asset_inventory"
+const nodeAssetInventory = store.LegacyTablePrefix + "node_asset_inventory"
 
 func RecordNodeInventory(ctx context.Context, tx *sql.Tx, scope, id, name, address string, snapshot agentproto.InventorySnapshot) error {
 	if scope == "" || id == "" || !inventoryText(snapshot.Hostname, 253) ||

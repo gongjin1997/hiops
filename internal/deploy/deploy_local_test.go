@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"fmt"
+	"hiops/internal/store"
 	"net/http"
 	"testing"
 )
@@ -24,12 +25,12 @@ func TestAppModelLocalControlDeployment(t *testing.T) {
 	if err := db.QueryRow(`
 SELECT child.id, child.payload->>'status', task.id, task.payload->>'status',
        logs.payload#>>'{execResult,0,msg}'
-FROM liveops_deployment_doc parent
-JOIN liveops_deployment_doc child ON child.family='dp_appmodel_job_t'
+FROM `+store.LegacyTablePrefix+`deployment_doc parent
+JOIN `+store.LegacyTablePrefix+`deployment_doc child ON child.family='dp_appmodel_job_t'
   AND child.payload->>'parentId'=parent.id
-JOIN liveops_deployment_doc task ON task.family='dp_appmodel_task_t'
+JOIN `+store.LegacyTablePrefix+`deployment_doc task ON task.family='dp_appmodel_task_t'
   AND task.payload->>'jobId'=child.id
-JOIN liveops_deployment_doc logs ON logs.family='dp_appmodel_tasklog_t'
+JOIN `+store.LegacyTablePrefix+`deployment_doc logs ON logs.family='dp_appmodel_tasklog_t'
   AND logs.payload->>'taskId'=task.id
 WHERE parent.family='dp_appmodel_job_t' AND parent.id=$1 AND parent.payload->>'status'='success'
   AND parent.payload#>>'{taskList,0,taskId}'=child.id
@@ -41,18 +42,18 @@ WHERE parent.family='dp_appmodel_job_t' AND parent.id=$1 AND parent.payload->>'s
 		t.Fatal(childID, childStatus, taskID, taskStatus, detail)
 	}
 	var count int
-	if err := db.QueryRow(`SELECT count(*) FROM liveops_deployment_doc WHERE family=$1 AND id IN ($2,$3) AND payload->>'deployNum'='1'`, modelFamily, base, cluster).Scan(&count); err != nil || count != 2 {
+	if err := db.QueryRow(`SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id IN ($2,$3) AND payload->>'deployNum'='1'`, modelFamily, base, cluster).Scan(&count); err != nil || count != 2 {
 		t.Fatal(count, err)
 	}
 
 	unsupported := call("POST", Prefix+"/save", "owner", `{"amName":"外部步骤","amVersion":"1","amType":"app","share":"N","steps":[{"stepType":"script","stepName":"示例","execUser":"ops","script":"echo fixture"}]}`, "200").string("data")
 	call("POST", DeployPrefix+"/deployApp", "owner", fmt.Sprintf(`{"amId":%q,"jobName":"外部步骤","regions":"global","timeOut":10}`, unsupported), "201")
-	if err := db.QueryRow(`SELECT count(*) FROM liveops_deployment_doc WHERE family=$1 AND payload->>'amId'=$2`, modelJobFamily, unsupported).Scan(&count); err != nil || count != 0 {
+	if err := db.QueryRow(`SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'amId'=$2`, modelJobFamily, unsupported).Scan(&count); err != nil || count != 0 {
 		t.Fatal(count, err)
 	}
 
 	call("POST", DeployPrefix+"/deleteJobs", "owner", fmt.Sprintf(`{"jobIds":[%q]}`, job), "200")
-	if err := db.QueryRow(`SELECT count(*) FROM liveops_deployment_doc WHERE family IN ($1,$2,$3)`, modelJobFamily, taskFamily, taskLogFamily).Scan(&count); err != nil || count != 0 {
+	if err := db.QueryRow(`SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family IN ($1,$2,$3)`, modelJobFamily, taskFamily, taskLogFamily).Scan(&count); err != nil || count != 0 {
 		t.Fatal(count, err)
 	}
 }

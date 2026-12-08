@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/store"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -161,7 +162,7 @@ func selectStackCommand(stack document, name string) (document, error) {
 
 func (s service) readOwnedStack(ctx context.Context, app, id string) (document, error) {
 	var raw []byte
-	err := s.db.QueryRowContext(ctx, "SELECT payload FROM liveops_deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3",
+	err := s.db.QueryRowContext(ctx, "SELECT payload FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3",
 		stackDataFamily, id, app).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, modelError("运维堆栈不存在或不可访问")
@@ -258,7 +259,7 @@ func (s service) refreshStackScript(ctx context.Context, app, stack, logID strin
 		return nil
 	}
 	var raw []byte
-	err := s.db.QueryRowContext(ctx, "SELECT payload FROM liveops_deployment_doc WHERE family=$1 AND payload->>'appId'=$2"+
+	err := s.db.QueryRowContext(ctx, "SELECT payload FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND payload->>'appId'=$2"+
 		" AND payload->>'stackId'=$3 AND ($4='' OR id=$4) AND payload->>'executor'=$5 AND payload->>'status'='running' ORDER BY seq LIMIT 1",
 		stackLogFamily, app, stack, logID, stackSaltExecutor).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {

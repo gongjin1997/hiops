@@ -8,9 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/deploy"
-	"hiops/internal/delivery"
 	"hiops/internal/agentproto"
+	"hiops/internal/delivery"
+	"hiops/internal/deploy"
+	"hiops/internal/store"
 )
 
 func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
@@ -30,7 +31,7 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 				}
 			}
 			exec(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES($1,$2,$3,'staging',$4,$5)`, node, project, host, address, releaseHash([]byte(token)))
-			exec(`INSERT INTO liveops_master_configs(endpoint,address,username,secret,properties,creator,updater)
+			exec(`INSERT INTO `+store.LegacyTablePrefix+`master_configs(endpoint,address,username,secret,properties,creator,updater)
  VALUES('https://192.0.2.72',$1,'fixture','unused'::bytea,'{}','fixture','fixture')`, master)
 			postAgent := func(path string, body any) portalInput {
 				t.Helper()
@@ -79,8 +80,8 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 			}
 			var modelJob, engineeringState, modelState, origin, ownerID, workApp, binding string
 			err = s.DB.QueryRow(`SELECT d.id,i.state,d.payload->>'status',w.action,w.actor,w.app_id,w.binding
- FROM liveops_engineering_items i JOIN liveops_deployment_doc d ON d.id=i.receipt->>'jobId' AND d.family='dp_appmodel_job_t'
- JOIN liveops_appmodel_runtime_work w ON w.job_id=d.id WHERE i.service='install-service'`).
+ FROM `+store.LegacyTablePrefix+`engineering_items i JOIN `+store.LegacyTablePrefix+`deployment_doc d ON d.id=i.receipt->>'jobId' AND d.family='dp_appmodel_job_t'
+ JOIN `+store.LegacyTablePrefix+`appmodel_runtime_work w ON w.job_id=d.id WHERE i.service='install-service'`).
 				Scan(&modelJob, &engineeringState, &modelState, &origin, &ownerID, &workApp, &binding)
 			if err != nil || engineeringState != "watch" || modelState != "create" || origin != action || ownerID != actor.ID || workApp != app || binding == "" {
 				t.Fatalf("engineering did not persist the correct private admission: job=%s item=%s state=%s action=%s actor=%s app=%s binding=%t: %v",
@@ -112,16 +113,16 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 					t.Fatal("graph admitted a native installation after permission revocation")
 				}
 				var state string
-				if err := s.DB.QueryRow(`SELECT payload->>'status' FROM liveops_deployment_doc WHERE family='dp_appmodel_task_t' AND payload->>'jobId'=$1 AND payload->>'taskType'='installMinion'`, modelJob).Scan(&state); err != nil || state != "fail" {
+				if err := s.DB.QueryRow(`SELECT payload->>'status' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_task_t' AND payload->>'jobId'=$1 AND payload->>'taskType'='installMinion'`, modelJob).Scan(&state); err != nil || state != "fail" {
 					t.Fatalf("install task did not record the revoked admission: %s %v", state, err)
 				}
 				return
 			}
 			var target, targetProject, targetApp, parentAction, parentActor, nativeJob, modelTask, queueState string
 			err = s.DB.QueryRow(`SELECT c.id,p.payload->>'project',p.payload->>'appid',p.payload->>'modelAction',p.payload->>'createdBy',p.id,p.payload->>'modelTask',q.status
- FROM liveops_deployment_doc p JOIN liveops_deployment_doc c ON c.family='iac_sub_job_t' AND c.payload->>'parentJobId'=p.id
+ FROM `+store.LegacyTablePrefix+`deployment_doc p JOIN `+store.LegacyTablePrefix+`deployment_doc c ON c.family='iac_sub_job_t' AND c.payload->>'parentJobId'=p.id
  JOIN relay_node_agent_installs q ON q.id=c.id
- JOIN liveops_appmodel_runtime_work w ON w.job_id=p.payload->>'modelJob' AND w.pending_task=p.payload->>'modelTask' AND w.pending_request IS NOT NULL
+ JOIN `+store.LegacyTablePrefix+`appmodel_runtime_work w ON w.job_id=p.payload->>'modelJob' AND w.pending_task=p.payload->>'modelTask' AND w.pending_request IS NOT NULL
  WHERE p.family='iac_job_t' AND p.payload->>'modelJob'=$1 AND p.payload->>'executor'=$2`, modelJob, deploy.IACInstallMinionExecutor).
 				Scan(&target, &targetProject, &targetApp, &parentAction, &parentActor, &nativeJob, &modelTask, &queueState)
 			if err != nil || targetProject != project || targetApp != app || parentAction != origin || parentActor != ownerID || queueState != "queued" ||

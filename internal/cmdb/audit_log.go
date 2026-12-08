@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"hiops/internal/httpx"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -54,7 +55,7 @@ func (s service) recordAssetAudit(r *http.Request, route auditRoute, outcome aud
 		"id": id, "logId": newID(false), "businessId": newID(false),
 		"operation": auditOperations[r.Method], "operationType": r.Method, "resourcePath": path,
 		"opsAppid": app, "userAppid": app, "w3Account": actor, "createdBy": actor,
-		"className": "com.huawei.it.roma.liveops.app.controller." + route.class, "methodName": route.method,
+		"className": httpx.LegacyAuditControllerPrefix + route.class, "methodName": route.method,
 		"status": status, "resultStatus": outcome.status, "message": outcome.message,
 		"createdDate": now.Format(auditDateFormat), "timestamp": strconv.FormatInt(now.UnixMilli(), 10),
 	}
@@ -75,7 +76,7 @@ const (
 	auditApp          = "coalesce(nullif(payload->>'opsAppid',''),nullif(payload->>'ops_appid',''))"
 	auditActor        = "coalesce(payload->>'w3Account',payload->>'w3_account')"
 	auditUserApp      = "coalesce(payload->>'userAppid',payload->>'X_USER_APPID')"
-	oldAuditOperation = "(payload->>'operation' LIKE '/liveops/cmdb/api/%')"
+	oldAuditOperation = "(payload->>'operation' LIKE '" + httpx.LegacyPrefix + "/cmdb/api/%')"
 	auditPath         = "(CASE WHEN " + oldAuditOperation + " THEN payload->>'operation' ELSE payload->>'resourcePath' END)"
 	auditOperation    = "(CASE WHEN " + oldAuditOperation + " THEN CASE coalesce(payload->>'operationType',payload->>'operation_type') WHEN 'POST' THEN '创建' WHEN 'PUT' THEN '修改' WHEN 'DELETE' THEN '删除' ELSE payload->>'operation' END ELSE payload->>'operation' END)"
 	auditStatus       = "(CASE WHEN payload->>'status'='200' THEN 'success' WHEN payload->>'status' ~ '^-?[0-9]+$' THEN 'fail' ELSE payload->>'status' END)"

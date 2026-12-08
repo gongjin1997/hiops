@@ -15,7 +15,9 @@ import (
 	"github.com/xuri/excelize/v2"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPostgres(t *testing.T) {
@@ -25,7 +27,7 @@ func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPo
 
 	// 1. Save v1 (startStep named "from-v1") with declaredVars default.
 	var saveV1 portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/appModelVersion/save", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/save", portalInput{
 		"amName":    "order-versioned",
 		"amVersion": "v1.0.0",
 		"amType":    "component",
@@ -48,7 +50,7 @@ func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPo
 
 	// 2. Save v2 (startStep named "from-v2") on the same amId.
 	var saveV2 portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/appModelVersion/save", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/save", portalInput{
 		"amId":      amID,
 		"amName":    "order-versioned",
 		"amVersion": "v2.0.0",
@@ -64,7 +66,7 @@ func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPo
 
 	// 3. Create a versioned group pinning v1.0.0.
 	var saveGrp portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/appModelGroupVersion/save", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelGroupVersion/save", portalInput{
 		"groupName":    "order-release-group",
 		"groupVersion": "r1.0.0",
 		"descInfo":     "pins v1.0.0",
@@ -80,7 +82,7 @@ func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPo
 
 	// 4. AssociationAppModel guard (A-02): deleting model or referenced v1.0.0 MUST fail while pinned by group.
 	var delModelBlocked portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/appModel/version/delete", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModel/version/delete", portalInput{
 		"amId": amID,
 	}, admin, 200, &delModelBlocked)
 	if delModelBlocked["code"] == "200" {
@@ -88,7 +90,7 @@ func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPo
 	}
 
 	var delV1Blocked portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/appModelVersion/delete", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/delete", portalInput{
 		"amId":      amID,
 		"amVersion": "v1.0.0",
 	}, admin, 200, &delV1Blocked)
@@ -98,7 +100,7 @@ func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPo
 
 	// 5. Deploy EXPLICIT historical version v1.0.0 (even though latestVersion is v2.0.0!).
 	var depV1 portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/deploy/deployApp", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", portalInput{
 		"jobName":   "deploy-historical-v1",
 		"amId":      amID,
 		"amVersion": "v1.0.0",
@@ -114,7 +116,7 @@ func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPo
 	}
 	// Verify the deployed job recorded amVersion="v1.0.0" and taskName="from-v1" (NOT v2!).
 	var jobVer, taskName string
-	if err := s.DB.QueryRow(`SELECT payload->>'amVersion', payload#>>'{taskList,0,taskName}' FROM liveops_deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&jobVer, &taskName); err != nil {
+	if err := s.DB.QueryRow(`SELECT payload->>'amVersion', payload#>>'{taskList,0,taskName}' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&jobVer, &taskName); err != nil {
 		t.Fatalf("query deployed job failed: %v", err)
 	}
 	if jobVer != "v1.0.0" || taskName != "from-v1" {
@@ -123,7 +125,7 @@ func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPo
 
 	// Verify per-version deployNum incremented on v1.0.0 while v2.0.0 stays 0.
 	var qVer portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/appModelVersion/queryVersion", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/queryVersion", portalInput{
 		"amId":      amID,
 		"amVersion": "v1.0.0",
 	}, admin, 200, &qVer)
@@ -134,7 +136,7 @@ func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPo
 
 	// 6. Deploy versioned group r1.0.0 and confirm it runs pinned v1.0.0 and increments group deployNum.
 	var depGrp portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/appModelGroup/deploy", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelGroup/deploy", portalInput{
 		"groupId":      groupID,
 		"groupVersion": "r1.0.0",
 		"jobName":      "group-run-r1",
@@ -146,7 +148,7 @@ func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPo
 
 	// 7. Unreferenced v2.0.0 CAN be deleted cleanly.
 	var delV2 portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/appModelVersion/delete", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/delete", portalInput{
 		"amId":      amID,
 		"amVersion": "v2.0.0",
 	}, admin, 200, &delV2)
@@ -174,7 +176,7 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 
 	// 1. A-11: service/list POST/GET/PUT + Excel export preserves certReplaceTemplateId.
 	var svcOut portalInput
-	identityRequest(t, h, "POST", "/liveops/model/api/deploy/service/list", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/model/api/deploy/service/list", portalInput{
 		"serviceName":           "支付服务",
 		"serviceLevel":          "1",
 		"appId":                 app,
@@ -186,7 +188,7 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 		t.Fatalf("create service failed: %+v", svcOut)
 	}
 	var svcList portalInput
-	identityRequest(t, h, "GET", "/liveops/model/api/deploy/service/list?pageNum=1&pageSize=10&templateMatch=stack-pay", nil, admin, 200, &svcList)
+	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/model/api/deploy/service/list?pageNum=1&pageSize=10&templateMatch=stack-pay", nil, admin, 200, &svcList)
 	rows, _ := svcList["data"].(map[string]any)["list"].([]any)
 	if len(rows) != 1 || rows[0].(map[string]any)["certReplaceTemplateId"] != "cert-tpl-001" {
 		t.Fatalf("expected certReplaceTemplateId=cert-tpl-001 in service/list, got: %+v", rows)
@@ -194,7 +196,7 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 
 	// 2. A-06: Specification noticeCreate + validateDelete + deleteNotice.
 	var sp1 portalInput
-	identityRequest(t, h, "POST", "/liveops/model/api/deploy/service/specification", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/model/api/deploy/service/specification", portalInput{
 		"serviceName": "支付服务", "appId": app, "templateMatch": "stack-pay", "parameterName": "PayApi",
 		"cpuApply": "500m", "cpuLimit": "1", "memoryApply": "512Mi", "memoryLimit": "1Gi", "nodeApply": 2,
 	}, admin, 200, &sp1)
@@ -205,7 +207,7 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 
 	// Save-as creates a second specificationType "高可用规格".
 	var saveAs portalInput
-	identityRequest(t, h, "POST", "/liveops/model/api/deploy/service/specification/saveas/specification", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/model/api/deploy/service/specification/saveas/specification", portalInput{
 		"templateMatch": "stack-pay", "specificationType": "高可用规格",
 	}, admin, 200, &saveAs)
 	if saveAs["code"] != "200" {
@@ -214,14 +216,14 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 
 	// Deleting the ONLY enabled parameter row must be blocked by validateDelete!
 	var delLast portalInput
-	identityRequest(t, h, "DELETE", "/liveops/model/api/deploy/service/specification?id="+sp1ID, nil, admin, 200, &delLast)
+	identityRequest(t, h, "DELETE", httpx.LegacyPrefix+"/model/api/deploy/service/specification?id="+sp1ID, nil, admin, 200, &delLast)
 	if delLast["code"] == "200" {
 		t.Fatalf("expected deleting last enabled spec row to be blocked, got: %+v", delLast)
 	}
 
 	// Adding a second parameter "PayWorker" must auto-clone enable_tag='0' into "高可用规格" (noticeCreate)!
 	var sp2 portalInput
-	identityRequest(t, h, "POST", "/liveops/model/api/deploy/service/specification", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/model/api/deploy/service/specification", portalInput{
 		"serviceName": "支付服务", "appId": app, "templateMatch": "stack-pay", "parameterName": "PayWorker",
 		"cpuApply": "250m", "cpuLimit": "500m", "memoryApply": "256Mi", "memoryLimit": "512Mi", "nodeApply": 1,
 	}, admin, 200, &sp2)
@@ -236,7 +238,7 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 
 	// Now deleting PayWorker must cascade delete BOTH specificationTypes (deleteNotice)!
 	var del2 portalInput
-	identityRequest(t, h, "DELETE", "/liveops/model/api/deploy/service/specification?id="+sp2ID, nil, admin, 200, &del2)
+	identityRequest(t, h, "DELETE", httpx.LegacyPrefix+"/model/api/deploy/service/specification?id="+sp2ID, nil, admin, 200, &del2)
 	if del2["code"] != "200" {
 		t.Fatalf("delete spec2 failed: %+v", del2)
 	}
@@ -247,7 +249,7 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 
 	// 3. A-05: Export 12-column Excel and re-import via /import/file verifying 'import' history recorded.
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/liveops/model/api/deploy/service/specification/export/all", nil)
+	req := httptest.NewRequest(http.MethodGet, httpx.LegacyPrefix+"/model/api/deploy/service/specification/export/all", nil)
 	req.AddCookie(admin)
 	h.ServeHTTP(rec, req)
 	if rec.Code != 200 {
@@ -270,7 +272,7 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 	_, _ = part.Write(rec.Body.Bytes())
 	mw.Close()
 	impRec := httptest.NewRecorder()
-	impReq := httptest.NewRequest(http.MethodPost, "/liveops/model/api/deploy/service/specification/import/file", &mbuf)
+	impReq := httptest.NewRequest(http.MethodPost, httpx.LegacyPrefix+"/model/api/deploy/service/specification/import/file", &mbuf)
 	impReq.Header.Set("Content-Type", mw.FormDataContentType())
 	impReq.AddCookie(admin)
 	h.ServeHTTP(impRec, impReq)
@@ -284,7 +286,7 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 
 	// 4. A-07 + B-class IaC hook: /mapping/prev invokes live IaC hook returning list+sum.
 	var prevOut portalInput
-	identityRequest(t, h, "GET", "/liveops/model/api/deploy/specification/history/mapping/prev?mapping=stack-pay", nil, admin, 200, &prevOut)
+	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/model/api/deploy/specification/history/mapping/prev?mapping=stack-pay", nil, admin, 200, &prevOut)
 	if !iacHookCalled || prevOut["code"] != "200" {
 		t.Fatalf("expected live IaC prev hook to execute, called=%v resp=%+v", iacHookCalled, prevOut)
 	}
@@ -311,7 +313,7 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 
 	// 1. A-12 (Migration 99): Save LAN HTTP MinIO (SigV4) AND Huawei OBS HTTPS (SigV2) side-by-side.
 	var minioOut portalInput
-	identityRequest(t, h, "POST", "/liveops/foundation/api/obsconfig/save", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/foundation/api/obsconfig/save", portalInput{
 		"name":             "lan-minio-v4",
 		"host":             "http://192.168.10.20:9000",
 		"signatureVersion": "v4",
@@ -329,7 +331,7 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 
 	// HTTP must STILL be rejected for SigV2 (OBS)!
 	var obsHTTPBad portalInput
-	identityRequest(t, h, "POST", "/liveops/foundation/api/obsconfig/save", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/foundation/api/obsconfig/save", portalInput{
 		"name":             "obs-http-bad",
 		"host":             "http://192.168.10.21:9000",
 		"signatureVersion": "v2",
@@ -342,9 +344,9 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 
 	// 2. A-13 / C-class: sys_operationlog_t.params redacts sensitive keys + encrypts with AESGCM + decrypts on read!
 	var addLog portalInput
-	identityRequest(t, h, "POST", "/liveops/system/api/operationLogManager/add", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/system/api/operationLogManager/add", portalInput{
 		"operation": "abcd-secret-test",
-		"method":    "/liveops/test@POST",
+		"method":    httpx.LegacyPrefix + "/test@POST",
 		"params":    `{"user":"alice","password":"super-secret-value","accessKeyId":"AKIA12345","nested":{"token":"tok-999"}}`,
 		"ipStr":     "192.168.2.10",
 	}, admin, 200, &addLog)
@@ -362,7 +364,7 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 		t.Fatal("raw encrypted DB params leaked plaintext secret!")
 	}
 	var listLog portalInput
-	identityRequest(t, h, "GET", "/liveops/system/api/operationLogManager?operation=abcd-secret-test&pageNum=1&pageSize=5", nil, admin, 200, &listLog)
+	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/operationLogManager?operation=abcd-secret-test&pageNum=1&pageSize=5", nil, admin, 200, &listLog)
 	logRows, _ := listLog["list"].([]any)
 	if len(logRows) != 1 {
 		t.Fatalf("expected 1 decrypted op log row, got: %+v", listLog)
@@ -380,7 +382,7 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 		t.Fatal("expected file:// scheme to be blocked by CheckOutboundURLPolicy")
 	}
 	var regMetaErr portalInput
-	identityRequest(t, h, "PUT", "/liveops/api/v1/system/environments/default/registry", portalInput{
+	identityRequest(t, h, "PUT", httpx.LegacyPrefix+"/api/v1/system/environments/default/registry", portalInput{
 		"revision":          0,
 		"url":               "http://169.254.169.254",
 		"namespace":         "library",
@@ -390,12 +392,12 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 
 	// 4. B-class Integrations Status API: 401 unauthenticated, 200 authenticated with zero secret leaks.
 	unauthRec := httptest.NewRecorder()
-	h.ServeHTTP(unauthRec, httptest.NewRequest(http.MethodGet, "/liveops/api/v1/system/integrations/status", nil))
+	h.ServeHTTP(unauthRec, httptest.NewRequest(http.MethodGet, httpx.LegacyPrefix+"/api/v1/system/integrations/status", nil))
 	if unauthRec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 for unauthenticated integrations status, got %d", unauthRec.Code)
 	}
 	var intOut map[string]any
-	identityRequest(t, h, "GET", "/liveops/api/v1/system/integrations/status", nil, admin, 200, &intOut)
+	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/system/integrations/status", nil, admin, 200, &intOut)
 	rawJSON, _ := json.Marshal(intOut)
 	if strings.Contains(string(rawJSON), "miniosecret123") || strings.Contains(string(rawJSON), "minioadmin") {
 		t.Fatalf("integrations status leaked OBS credentials: %s", string(rawJSON))
@@ -414,7 +416,7 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 
 	// 5. C-class negative checks: opsFile execCommand rejects SSH password payload (HTTP 422 code 201), opsSalt rejects basement.
 	var execBad portalInput
-	identityRequest(t, h, "POST", "/liveops/opsFile/api/fileManager/execCommand", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsFile/api/fileManager/execCommand", portalInput{
 		"ip": "10.0.0.1", "user": "root", "pwd": "password123", "command": "id",
 	}, admin, 422, &execBad)
 	if execBad["code"] != "201" {

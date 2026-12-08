@@ -8,9 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/deploy"
-	"hiops/internal/delivery"
 	"hiops/internal/agentproto"
+	"hiops/internal/delivery"
+	"hiops/internal/deploy"
+	"hiops/internal/store"
 )
 
 func TestStackStatusReceiptProjectionPostgres(t *testing.T) {
@@ -68,7 +69,7 @@ func TestStackStatusReceiptProjectionPostgres(t *testing.T) {
 		}
 	}
 	var group, stack string
-	if err := s.DB.QueryRowContext(ctx, `SELECT payload->>'groupId',id FROM liveops_deployment_doc WHERE family='dp_stack_data_t' AND payload->>'appId'=$1`, app).Scan(&group, &stack); err != nil {
+	if err := s.DB.QueryRowContext(ctx, `SELECT payload->>'groupId',id FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_stack_data_t' AND payload->>'appId'=$1`, app).Scan(&group, &stack); err != nil {
 		t.Fatal(err)
 	}
 	directory := func(status string, state any) {
@@ -167,7 +168,7 @@ func TestStackStatusReceiptProjectionPostgres(t *testing.T) {
 	log(stopped, "fail", "stopped")
 
 	expired := click("200")
-	exec("UPDATE liveops_basic_jobs SET deadline=clock_timestamp()-interval '1 second' WHERE job=$1", expired)
+	exec("UPDATE "+store.LegacyTablePrefix+"basic_jobs SET deadline=clock_timestamp()-interval '1 second' WHERE job=$1", expired)
 	if worked, err := s.expireBasicJob(ctx); !worked || err != nil {
 		t.Fatalf("expiry did not close the status check: %t %v", worked, err)
 	}

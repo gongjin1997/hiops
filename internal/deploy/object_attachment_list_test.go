@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"fmt"
+	"hiops/internal/httpx"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -60,7 +61,7 @@ func TestAppModelObjectAttachmentListing(t *testing.T) {
 		t.Fatal(reference)
 	}
 	receipt := call("POST", FilePrefix+"/downLoadOpsManFiles", "owner", fmt.Sprintf(`{"sourceFilePath":%q}`, reference), "200")
-	if !strings.HasPrefix(receipt.string("targetPath"), "LiveOpsFile:") {
+	if !strings.HasPrefix(receipt.string("targetPath"), httpx.LegacyFileScheme) {
 		t.Fatal(receipt)
 	}
 	if resp := call("POST", route, "owner", `{"name":"a.txt"}`, "200"); len(resp.objects("data")) != 1 || resp.objects("data")[0].string("fileName") != "a.txt" {

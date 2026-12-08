@@ -14,6 +14,7 @@ import (
 
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/configcenter"
+	"hiops/internal/httpx"
 	"hiops/internal/ops"
 )
 
@@ -148,7 +149,7 @@ func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 		t.Fatal(prepared)
 	}
 	var count int
-	if err = db.QueryRow(`SELECT count(*) FROM legacy_deploy_parameter_version WHERE version_tag='project' AND parameter_type='global' AND batch_id=$1 AND key_name='env.token' AND encrypt_tag='1' AND key_value LIKE 'liveops:v1:%'`, create["data"]).Scan(&count); err != nil || count != 1 {
+	if err = db.QueryRow(`SELECT count(*) FROM legacy_deploy_parameter_version WHERE version_tag='project' AND parameter_type='global' AND batch_id=$1 AND key_name='env.token' AND encrypt_tag='1' AND key_value LIKE '`+httpx.LegacySecretPrefix+`%'`, create["data"]).Scan(&count); err != nil || count != 1 {
 		t.Fatal("frozen encrypted snapshot", count, err)
 	}
 	secret["value"] = "********"
@@ -200,7 +201,7 @@ func TestBasicScriptLibraryAndJobLogs(t *testing.T) {
 	if v := ok(call("POST", prefix+"/job/getProdConfig", nil)).([]any); len(v) != 0 {
 		t.Fatalf("retired product catalog should be empty, got %d rows", len(v))
 	}
-	if v := ok(call("POST", "/liveops/foundation/api/file/getFileTypes", nil)).([]any); len(v) != 1 {
+	if v := ok(call("POST", httpx.LegacyPrefix+"/foundation/api/file/getFileTypes", nil)).([]any); len(v) != 1 {
 		t.Fatal(v)
 	}
 	entry := map[string]any{"scriptName": "只读状态", "content": "printf ready", "grade": "ordinary", "type": "shell", "parameterList": []map[string]string{{"key": "service", "value": "api"}}}

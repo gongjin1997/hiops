@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/store"
 	"io"
 	"net/http"
 	"path"
@@ -17,24 +18,24 @@ import (
 	"unicode"
 )
 
-const ManualUploadSchema = `CREATE TABLE liveops_manual_upload (
+const ManualUploadSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `manual_upload (
  app text NOT NULL,actor text NOT NULL,token text NOT NULL,version text NOT NULL,indexed boolean NOT NULL,origin text NOT NULL DEFAULT '',last_hash bytea,
  record_id text,PRIMARY KEY(app,actor,token));
-CREATE TABLE liveops_manual_part (
+CREATE TABLE ` + store.LegacyTablePrefix + `manual_part (
  seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,app text NOT NULL,actor text NOT NULL,token text NOT NULL,part_key text,part_index integer,sha bytea NOT NULL,contents bytea NOT NULL,
- FOREIGN KEY(app,actor,token) REFERENCES liveops_manual_upload ON DELETE CASCADE,UNIQUE(app,actor,token,part_key));
-CREATE INDEX liveops_manual_part_order ON liveops_manual_part(app,actor,token,seq);
-CREATE FUNCTION liveops_clean_manual_upload() RETURNS trigger LANGUAGE plpgsql AS $$
+ FOREIGN KEY(app,actor,token) REFERENCES ` + store.LegacyTablePrefix + `manual_upload ON DELETE CASCADE,UNIQUE(app,actor,token,part_key));
+CREATE INDEX ` + store.LegacyTablePrefix + `manual_part_order ON ` + store.LegacyTablePrefix + `manual_part(app,actor,token,seq);
+CREATE FUNCTION ` + store.LegacyTablePrefix + `clean_manual_upload() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  IF OLD.source='ManualUpload' THEN
-  DELETE FROM liveops_manual_upload WHERE record_id=OLD.id;
+  DELETE FROM ` + store.LegacyTablePrefix + `manual_upload WHERE record_id=OLD.id;
   IF NOT EXISTS (SELECT 1 FROM ops_file_t WHERE appid=OLD.appid AND file_url=OLD.file_url) THEN
-   DELETE FROM liveops_transfer_file WHERE appid=OLD.appid AND pathname='/'||OLD.file_url;
+   DELETE FROM ` + store.LegacyTablePrefix + `transfer_file WHERE appid=OLD.appid AND pathname='/'||OLD.file_url;
   END IF;
  END IF;
  RETURN OLD;
 END $$;
-CREATE TRIGGER liveops_removed_manual_object AFTER DELETE ON ops_file_t FOR EACH ROW EXECUTE FUNCTION liveops_clean_manual_upload();`
+CREATE TRIGGER ` + store.LegacyTablePrefix + `removed_manual_object AFTER DELETE ON ops_file_t FOR EACH ROW EXECUTE FUNCTION ` + store.LegacyTablePrefix + `clean_manual_upload();`
 const manualUploadPath = foundationAPI + "file/upLoadFileToS3"
 
 type manualPart struct {
@@ -194,7 +195,7 @@ func (s service) acceptManualPart(r *http.Request, opts Options, p manualPart) (
 		}
 	}
 
-	_, e = tx.ExecContext(ctx, `INSERT INTO liveops_manual_upload(app,actor,token,indexed,version) VALUES($1,$2,$3,$5,coalesce(nullif($4::text,''),to_char(clock_timestamp(),'YYYY-MM-DD_HH24MISSMS'))) ON CONFLICT DO NOTHING`, app, user, p.token, p.version, p.index != nil)
+	_, e = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`manual_upload(app,actor,token,indexed,version) VALUES($1,$2,$3,$5,coalesce(nullif($4::text,''),to_char(clock_timestamp(),'YYYY-MM-DD_HH24MISSMS'))) ON CONFLICT DO NOTHING`, app, user, p.token, p.version, p.index != nil)
 	if e != nil {
 		return nil, e
 	}
@@ -202,7 +203,7 @@ func (s service) acceptManualPart(r *http.Request, opts Options, p manualPart) (
 	var indexed bool
 	var id sql.NullString
 	var finalHash []byte
-	e = tx.QueryRowContext(ctx, `SELECT version,origin,record_id,last_hash,indexed FROM liveops_manual_upload WHERE (app,actor,token)=($1,$2,$3) FOR UPDATE`, app, user, p.token).Scan(&version, &origin, &id, &finalHash, &indexed)
+	e = tx.QueryRowContext(ctx, `SELECT version,origin,record_id,last_hash,indexed FROM `+store.LegacyTablePrefix+`manual_upload WHERE (app,actor,token)=($1,$2,$3) FOR UPDATE`, app, user, p.token).Scan(&version, &origin, &id, &finalHash, &indexed)
 	if e != nil {
 		return nil, e
 	}
@@ -228,13 +229,13 @@ func (s service) acceptManualPart(r *http.Request, opts Options, p manualPart) (
 	if p.partKey != "" {
 		key = p.partKey
 	}
-	res, e := tx.ExecContext(ctx, `INSERT INTO liveops_manual_part(app,actor,token,part_key,sha,contents,part_index) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(app,actor,token,part_key) DO NOTHING`, app, user, p.token, key, p.hash, p.bytes, p.index)
+	res, e := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`manual_part(app,actor,token,part_key,sha,contents,part_index) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(app,actor,token,part_key) DO NOTHING`, app, user, p.token, key, p.hash, p.bytes, p.index)
 	if e != nil {
 		return nil, e
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		var digest []byte
-		if e = tx.QueryRowContext(ctx, "SELECT sha FROM liveops_manual_part WHERE (app,actor,token,part_key)=($1,$2,$3,$4)", app, user, p.token, p.partKey).Scan(&digest); e != nil {
+		if e = tx.QueryRowContext(ctx, "SELECT sha FROM "+store.LegacyTablePrefix+"manual_part WHERE (app,actor,token,part_key)=($1,$2,$3,$4)", app, user, p.token, p.partKey).Scan(&digest); e != nil {
 			return nil, e
 		}
 		if !bytes.Equal(digest, p.hash) {
@@ -246,7 +247,7 @@ func (s service) acceptManualPart(r *http.Request, opts Options, p manualPart) (
 	}
 	if indexed {
 		var contiguous bool
-		if e = tx.QueryRowContext(ctx, "SELECT min(part_index) IN (0,1) AND max(part_index)=$4 AND max(part_index)-min(part_index)+1=count(*) FROM liveops_manual_part WHERE (app,actor,token)=($1,$2,$3)", app, user, p.token, *p.index).Scan(&contiguous); e != nil {
+		if e = tx.QueryRowContext(ctx, "SELECT min(part_index) IN (0,1) AND max(part_index)=$4 AND max(part_index)-min(part_index)+1=count(*) FROM "+store.LegacyTablePrefix+"manual_part WHERE (app,actor,token)=($1,$2,$3)", app, user, p.token, *p.index).Scan(&contiguous); e != nil {
 			return nil, e
 		}
 		if !contiguous {
@@ -260,8 +261,8 @@ func (s service) acceptManualPart(r *http.Request, opts Options, p manualPart) (
 	}
 	var size int64
 	var occupied bool
-	e = tx.QueryRowContext(ctx, `SELECT (SELECT sum(octet_length(contents)) FROM liveops_manual_part WHERE (app,actor,token)=($1,$2,$3)),
- EXISTS(SELECT 1 FROM liveops_manual_upload WHERE app=$1 AND version=$4 AND origin=$5 AND record_id IS NULL AND (actor,token)<>($2,$3))`, app, user, p.token, version, p.name).Scan(&size, &occupied)
+	e = tx.QueryRowContext(ctx, `SELECT (SELECT sum(octet_length(contents)) FROM `+store.LegacyTablePrefix+`manual_part WHERE (app,actor,token)=($1,$2,$3)),
+ EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`manual_upload WHERE app=$1 AND version=$4 AND origin=$5 AND record_id IS NULL AND (actor,token)<>($2,$3))`, app, user, p.token, version, p.name).Scan(&size, &occupied)
 	if e != nil {
 		return nil, e
 	}
@@ -273,7 +274,7 @@ func (s service) acceptManualPart(r *http.Request, opts Options, p manualPart) (
 	}
 	var matches bool
 	e = tx.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM ops_file_t WHERE appid=$1 AND file_url=$4 AND source='ManualUpload'
- AND file_md5 IS DISTINCT FROM (SELECT md5(string_agg(contents,''::bytea ORDER BY part_index,seq)) FROM liveops_manual_part WHERE (app,actor,token)=($1,$2,$3)))`, app, user, p.token, objectKey).Scan(&matches)
+ AND file_md5 IS DISTINCT FROM (SELECT md5(string_agg(contents,''::bytea ORDER BY part_index,seq)) FROM `+store.LegacyTablePrefix+`manual_part WHERE (app,actor,token)=($1,$2,$3)))`, app, user, p.token, objectKey).Scan(&matches)
 	if e != nil {
 		return nil, e
 	}
@@ -282,7 +283,7 @@ func (s service) acceptManualPart(r *http.Request, opts Options, p manualPart) (
 	}
 	// Freeze the complete byte sequence and generated version before contacting storage.
 	// A missing acknowledgement leaves the same signed object key available for retry.
-	if _, e = tx.ExecContext(ctx, "UPDATE liveops_manual_upload SET origin=$4,last_hash=$5 WHERE (app,actor,token)=($1,$2,$3)", app, user, p.token, p.name, p.hash); e != nil {
+	if _, e = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"manual_upload SET origin=$4,last_hash=$5 WHERE (app,actor,token)=($1,$2,$3)", app, user, p.token, p.name, p.hash); e != nil {
 		return nil, e
 	}
 	if e = tx.Commit(); e != nil {
@@ -305,7 +306,7 @@ func (s service) publishManualPart(r *http.Request, opts Options, p manualPart, 
 	}
 	defer tx.Rollback()
 	var id sql.NullString
-	e = tx.QueryRowContext(ctx, `SELECT record_id FROM liveops_manual_upload WHERE (app,actor,token,version,origin,last_hash)=($1,$2,$3,$4,$5,$6) FOR UPDATE`, app, user, p.token, version, p.name, p.hash).Scan(&id)
+	e = tx.QueryRowContext(ctx, `SELECT record_id FROM `+store.LegacyTablePrefix+`manual_upload WHERE (app,actor,token,version,origin,last_hash)=($1,$2,$3,$4,$5,$6) FOR UPDATE`, app, user, p.token, version, p.name, p.hash).Scan(&id)
 	if e != nil {
 		return nil, e
 	}
@@ -321,8 +322,8 @@ func (s service) publishManualPart(r *http.Request, opts Options, p manualPart, 
 	}
 	var md5sum string
 	var size int64
-	e = tx.QueryRowContext(ctx, `INSERT INTO liveops_transfer_file(appid,pathname,contents,sha256,owner_id)
- SELECT $1,$4,body,sha256(body),$2 FROM (SELECT string_agg(contents,''::bytea ORDER BY part_index,seq) body FROM liveops_manual_part WHERE (app,actor,token)=($1,$2,$3)) parts
+	e = tx.QueryRowContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`transfer_file(appid,pathname,contents,sha256,owner_id)
+ SELECT $1,$4,body,sha256(body),$2 FROM (SELECT string_agg(contents,''::bytea ORDER BY part_index,seq) body FROM `+store.LegacyTablePrefix+`manual_part WHERE (app,actor,token)=($1,$2,$3)) parts
 	 ON CONFLICT(appid,pathname) DO UPDATE SET contents=excluded.contents,sha256=excluded.sha256,owner_id=excluded.owner_id,updated_at=now() RETURNING md5(contents),octet_length(contents)`, app, user, p.token, logical).Scan(&md5sum, &size)
 	if e != nil {
 		return nil, e
@@ -336,7 +337,7 @@ func (s service) publishManualPart(r *http.Request, opts Options, p manualPart, 
 		return nil, ruleArgumentError("该文件版本已用于其他内容")
 	}
 	if opts.Storage.Endpoint != "" {
-		rows, e := tx.QueryContext(ctx, "SELECT contents FROM liveops_manual_part WHERE (app,actor,token)=($1,$2,$3) ORDER BY part_index,seq", app, user, p.token)
+		rows, e := tx.QueryContext(ctx, "SELECT contents FROM "+store.LegacyTablePrefix+"manual_part WHERE (app,actor,token)=($1,$2,$3) ORDER BY part_index,seq", app, user, p.token)
 		if e != nil {
 			return nil, e
 		}
@@ -365,10 +366,10 @@ func (s service) publishManualPart(r *http.Request, opts Options, p manualPart, 
 			return nil, e
 		}
 	}
-	if _, e = tx.ExecContext(ctx, "UPDATE liveops_manual_upload SET record_id=$4 WHERE (app,actor,token)=($1,$2,$3)", app, user, p.token, newID); e != nil {
+	if _, e = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"manual_upload SET record_id=$4 WHERE (app,actor,token)=($1,$2,$3)", app, user, p.token, newID); e != nil {
 		return nil, e
 	}
-	if _, e = tx.ExecContext(ctx, "DELETE FROM liveops_manual_part WHERE (app,actor,token)=($1,$2,$3)", app, user, p.token); e != nil {
+	if _, e = tx.ExecContext(ctx, "DELETE FROM "+store.LegacyTablePrefix+"manual_part WHERE (app,actor,token)=($1,$2,$3)", app, user, p.token); e != nil {
 		return nil, e
 	}
 	if r.PathValue("project") != "" {

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	hiopsstore "hiops/internal/store"
 	"net/http"
 	"strings"
 	"time"
@@ -239,7 +240,7 @@ func prepareModelAttachments(ctx context.Context, tx *sql.Tx, prefix, app string
 }
 
 func (s service) savePushReceipt(r *http.Request, plan modelPush, status string) error {
-	result, err := s.db.ExecContext(r.Context(), `UPDATE liveops_deployment_doc
+	result, err := s.db.ExecContext(r.Context(), `UPDATE `+hiopsstore.LegacyTablePrefix+`deployment_doc
 SET payload=payload || jsonb_build_object('pushedBy',$4::text,'pushTime',$5::text,'pushStatus',$6::text)
 WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, plan.family, plan.id, appID(r), r.Header.Get("userid"), time.Now().Format(timeFormat), status)
 	if err != nil {

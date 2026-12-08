@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	modelFileDirectory = ".liveops-model-file"
+	modelFileDirectory = ".hiops-model-file"
 	modelFileRecord    = "pending.json"
 	modelFileMaxRecord = 16 << 10
 )
@@ -30,9 +30,9 @@ const (
 var errModelFileRetry = errors.New("节点模型文件传输暂缓")
 
 type pendingModelFile struct {
-	Binding  string                `json:"binding"`
+	Binding  string                      `json:"binding"`
 	Work     agentproto.OperationWork    `json:"work"`
-	Prepared bool                  `json:"prepared,omitempty"`
+	Prepared bool                        `json:"prepared,omitempty"`
 	Result   *agentproto.OperationResult `json:"result,omitempty"`
 }
 

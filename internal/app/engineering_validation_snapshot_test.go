@@ -11,8 +11,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"hiops/internal/iacprovider"
 	"hiops/internal/delivery"
+	"hiops/internal/iacprovider"
+	"hiops/internal/store"
 )
 
 func TestEngineeringValidationApplicationOverlayAndLease(t *testing.T) {
@@ -29,7 +30,7 @@ func TestEngineeringValidationApplicationOverlayAndLease(t *testing.T) {
 INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('timing','{"8":{"templateList":[
  {"id":"application","name":"Application","appid":"main","deployType":"appDeploy","mapping":"M","status":"inImport","note":"private-selection-note"},
  {"id":"second","name":"Second","appid":"main","deployType":"appDeploy","mapping":"M","status":"success"}]}}');
-INSERT INTO liveops_deployment_doc(family,id,payload) VALUES ('dp_appmodel_t','application',
+INSERT INTO ` + store.LegacyTablePrefix + `deployment_doc(family,id,payload) VALUES ('dp_appmodel_t','application',
  '{"appId":"main","stepParams":[{"name":"removed"},{"name":"overlaid"},{"name":"new_arg"},{"name":"secret"}]}');
 INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,mapping,parameter_type,appid,version_tag,version_time) VALUES
  ('removed','removed','accepted-before-delete','M','service','main','last',1),
@@ -50,7 +51,7 @@ INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,mapping,parame
 	}
 	var job engineeringTemplateWork
 	var meta string
-	err := s.DB.QueryRow(`SELECT project,entry_key,signature,actor,validation_inputs,requested::text FROM liveops_engineering_template_work
+	err := s.DB.QueryRow(`SELECT project,entry_key,signature,actor,validation_inputs,requested::text FROM `+store.LegacyTablePrefix+`engineering_template_work
  WHERE entry_key='application' AND state='snapshot_queued'`).Scan(&job.project, &job.key, &job.signature, &job.actor, &job.snapshot, &meta)
 	if err != nil || len(job.snapshot) < 2 || job.snapshot[0] != validationInstallationKey || bytes.Contains(job.snapshot, []byte("accepted-before-delete")) ||
 		strings.Contains(meta, "private-selection-note") || strings.Contains(meta, "private-input-value") {
@@ -69,7 +70,7 @@ INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,mapping,parame
 	if !strings.Contains(portalText(accepted, "data"), "异步校验0个") {
 		t.Fatal(accepted)
 	}
-	exec(`UPDATE liveops_engineering_template_work SET state='snapshot_running',lease='expired-worker',expires=now()-interval '2 seconds'
+	exec(`UPDATE ` + store.LegacyTablePrefix + `engineering_template_work SET state='snapshot_running',lease='expired-worker',expires=now()-interval '2 seconds'
  WHERE entry_key='application'`)
 	// A stale worker cannot erase the new owner's encrypted inputs or receipt.
 	old := job
@@ -84,7 +85,7 @@ INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,mapping,parame
 	}
 	var raw []byte
 	var cleared bool
-	err = s.DB.QueryRow(`SELECT result,validation_inputs IS NULL FROM liveops_engineering_template_work WHERE entry_key='application' AND state='done'`).Scan(&raw, &cleared)
+	err = s.DB.QueryRow(`SELECT result,validation_inputs IS NULL FROM `+store.LegacyTablePrefix+`engineering_template_work WHERE entry_key='application' AND state='done'`).Scan(&raw, &cleared)
 	var result portalInput
 	if err != nil || !cleared || json.Unmarshal(raw, &result) != nil || result["status"] != "success" || bytes.Contains(raw, []byte("private-input-value")) {
 		t.Fatalf("invalid terminal application receipt or snapshot not cleared: status=%v, cleared=%v, err=%v", result["status"], cleared, err)
@@ -122,7 +123,7 @@ INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,mapping,parame
 		t.Fatal("key mismatch did not produce a terminal receipt", done, err)
 	}
 	var failure string
-	if err := s.DB.QueryRow(`SELECT result->>'message' FROM liveops_engineering_template_work
+	if err := s.DB.QueryRow(`SELECT result->>'message' FROM ` + store.LegacyTablePrefix + `engineering_template_work
  WHERE entry_key='application' AND result->>'status'='error' AND validation_inputs IS NULL`).Scan(&failure); err != nil || !strings.Contains(failure, "参数快照") {
 		t.Fatal("a changed deployment key substituted fresh values", err)
 	}
@@ -135,7 +136,7 @@ func TestEngineeringValidationBatchPreservesLegacyRows(t *testing.T) {
  SELECT 'batch',jsonb_build_object('8',jsonb_build_object('templateList',
    jsonb_agg(jsonb_build_object('id',i::text,'deployType','iac','mapping','empty'))))::text
  FROM generate_series(1,130) i;
- INSERT INTO liveops_engineering_template_work(project,operation,entry_key,requested,signature,actor,state)
+ INSERT INTO ` + store.LegacyTablePrefix + `engineering_template_work(project,operation,entry_key,requested,signature,actor,state)
  VALUES('batch','validate','1','{"id":"1","version":"old","deployType":"iac"}','old-signature','initial-admin','queued')`)
 	if err != nil {
 		t.Fatal(err)
@@ -152,7 +153,7 @@ func TestEngineeringValidationBatchPreservesLegacyRows(t *testing.T) {
 	var modern, old, unique int
 	err = s.DB.QueryRow(`SELECT count(*) FILTER(WHERE state='snapshot_queued' AND validation_inputs IS NOT NULL),
  count(*) FILTER(WHERE state='queued' AND signature='old-signature' AND validation_inputs IS NULL),
- count(DISTINCT validation_inputs) FROM liveops_engineering_template_work WHERE project='batch'`).Scan(&modern, &old, &unique)
+ count(DISTINCT validation_inputs) FROM `+store.LegacyTablePrefix+`engineering_template_work WHERE project='batch'`).Scan(&modern, &old, &unique)
 	if err != nil || modern != 129 || unique != 129 || old != 1 {
 		t.Fatalf("new=%d legacy=%d distinct=%d (%v)", modern, old, unique, err)
 	}
@@ -213,7 +214,7 @@ func TestEngineeringValidationReadsGlobalsAfterDetailAndRechecksPermission(t *te
 			t.Fatal(done, err)
 		}
 		var raw []byte
-		if err := db.QueryRow(`SELECT result FROM liveops_engineering_template_work WHERE entry_key='external'
+		if err := db.QueryRow(`SELECT result FROM ` + store.LegacyTablePrefix + `engineering_template_work WHERE entry_key='external'
  AND state='done' AND validation_inputs IS NULL`).Scan(&raw); err != nil {
 			t.Fatal(err)
 		}
@@ -235,14 +236,14 @@ func TestEngineeringValidationReadsGlobalsAfterDetailAndRechecksPermission(t *te
 	submit()
 	// Route permission changes after acceptance, while the actor retains an
 	// active operator membership. Corrupt the envelope as a check on ordering.
-	_, err = db.Exec(`WITH p AS (INSERT INTO liveops_access_permissions(env,code,name,creator,updater)
+	_, err = db.Exec(`WITH p AS (INSERT INTO `+store.LegacyTablePrefix+`access_permissions(env,code,name,creator,updater)
  VALUES('main','snapshot.read','校验','initial-admin','initial-admin') RETURNING id)
- INSERT INTO liveops_access_rules(env,method,uri,perm_id,creator,updater)
+ INSERT INTO `+store.LegacyTablePrefix+`access_rules(env,method,uri,perm_id,creator,updater)
  SELECT 'main','POST',$1,id,'initial-admin','initial-admin' FROM p`, engineeringTemplatePrefix+"/validate/async")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`UPDATE liveops_engineering_template_work SET validation_inputs=decode('00','hex') WHERE entry_key='external'`); err != nil {
+	if _, err := db.Exec(`UPDATE ` + store.LegacyTablePrefix + `engineering_template_work SET validation_inputs=decode('00','hex') WHERE entry_key='external'`); err != nil {
 		t.Fatal(err)
 	}
 	denied := receipt()

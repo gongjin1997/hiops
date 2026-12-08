@@ -14,12 +14,14 @@ import (
 	"testing"
 
 	"hiops/internal/delivery"
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"hiops/internal/software"
+	"hiops/internal/store"
 )
 
 func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
-	const prefix = "/liveops/foundation/api/file/"
+	const prefix = httpx.LegacyPrefix + "/foundation/api/file/"
 	const token = "1234567890123"
 	const name = "config.tar.gz"
 	const cloudObject = "/bucket/main/ManualUpload/2.0/config.tar.gz"
@@ -131,7 +133,7 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 				mu.Unlock()
 				part(retryToken, -1, []byte("retry bytes"), retryName, false)
 				var reservations int
-				if err := db.QueryRow("SELECT version FROM liveops_manual_upload WHERE token=$1 AND record_id IS NULL", retryToken).Scan(&version); err != nil {
+				if err := db.QueryRow("SELECT version FROM "+store.LegacyTablePrefix+"manual_upload WHERE token=$1 AND record_id IS NULL", retryToken).Scan(&version); err != nil {
 					t.Fatal(err)
 				}
 				if err := db.QueryRow("SELECT count(*) FROM ops_file_t WHERE file_name=$1", retryName).Scan(&reservations); err != nil || reservations != 0 {
@@ -181,7 +183,7 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 			if _, e = db.Exec("DELETE FROM ops_file_t WHERE id=$1", record["id"]); e != nil {
 				t.Fatal(e)
 			}
-			if e = db.QueryRow("SELECT count(*) FROM liveops_transfer_file WHERE pathname=$1", "/"+record["fileUrl"].(string)).Scan(&total); e != nil || total != 0 {
+			if e = db.QueryRow("SELECT count(*) FROM "+store.LegacyTablePrefix+"transfer_file WHERE pathname=$1", "/"+record["fileUrl"].(string)).Scan(&total); e != nil || total != 0 {
 				t.Fatal("deleted package still published", total, e)
 			}
 			// A downloaded local copy is independent of the source catalog.

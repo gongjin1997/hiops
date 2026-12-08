@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"hiops/internal/gaiaprovider"
+	"hiops/internal/store"
 )
 
 func TestEngineeringDialingReadsAcceptedReceiptAtDeadline(t *testing.T) {
@@ -71,10 +72,10 @@ func TestEngineeringDialingReadsAcceptedReceiptAtDeadline(t *testing.T) {
 				t.Fatalf("initial dispatch %t: %v", worked, err)
 			}
 			var watch, short bool
-			if err := db.QueryRow(`SELECT state='watch', deadline-due < interval '100 milliseconds' FROM liveops_engineering_items WHERE service=$1`, tc.id).Scan(&watch, &short); err != nil || !watch || !short {
+			if err := db.QueryRow(`SELECT state='watch', deadline-due < interval '100 milliseconds' FROM `+store.LegacyTablePrefix+`engineering_items WHERE service=$1`, tc.id).Scan(&watch, &short); err != nil || !watch || !short {
 				t.Fatalf("test should have a one-interval observation budget: %t %t %v", watch, short, err)
 			}
-			if _, err := db.Exec(`UPDATE liveops_engineering_items SET due=clock_timestamp()-interval '1 second',deadline=clock_timestamp()-interval '1 second' WHERE service=$1`, tc.id); err != nil {
+			if _, err := db.Exec(`UPDATE `+store.LegacyTablePrefix+`engineering_items SET due=clock_timestamp()-interval '1 second',deadline=clock_timestamp()-interval '1 second' WHERE service=$1`, tc.id); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.Close(); err != nil {

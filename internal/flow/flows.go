@@ -1,21 +1,20 @@
 package flow
 
 import (
-	"hiops/internal/store"
-	"hiops/internal/release"
-	"hiops/internal/httpx"
-	"hiops/internal/audit"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/audit"
+	"hiops/internal/httpx"
+	"hiops/internal/release"
+	"hiops/internal/store"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
 )
-
 
 // Service owns DAG workflows and scheduled workflow runs.
 type Service struct {
@@ -49,9 +48,9 @@ CREATE INDEX IF NOT EXISTS flow_events_run ON flow_events(project_id,run_id,seq)
 `
 
 type flowNode struct {
-	Key     string        `json:"key"`
-	Kind    string        `json:"kind"`
-	After   []string      `json:"after"`
+	Key     string                `json:"key"`
+	Kind    string                `json:"kind"`
+	After   []string              `json:"after"`
 	Release *release.ReleaseInput `json:"release,omitempty"`
 }
 type flowSpec struct {

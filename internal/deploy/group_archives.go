@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
 	"mime"
 	"net/http"
 	"strconv"
@@ -95,9 +97,9 @@ func (s service) exportGroup(r *http.Request, in document) (reply, error) {
 	var filename string
 	var size int
 	err = tx.QueryRowContext(ctx, `SELECT a.payload->>'name', (a.payload->>'size')::int
-FROM liveops_deployment_doc a JOIN liveops_deployment_doc g ON g.id=a.id
+FROM `+store.LegacyTablePrefix+`deployment_doc a JOIN `+store.LegacyTablePrefix+`deployment_doc g ON g.id=a.id
 WHERE a.family=$1 AND g.family=$2 AND a.id=$3 AND a.payload->>'appId'=$4 AND g.payload->>'appId'=$4
- AND g.payload->>'packageFile'='LiveOpsPackage:'||g.id AND a.payload->>'credentialProjection'='1'`, groupArchiveFamily, modelGroupFamily, id, app).Scan(&filename, &size)
+ AND g.payload->>'packageFile'='`+httpx.LegacyPackageScheme+`'||g.id AND a.payload->>'credentialProjection'='1'`, groupArchiveFamily, modelGroupFamily, id, app).Scan(&filename, &size)
 	if err == nil {
 		return reply{Code: "200", Data: document{"fileName": filename, "size": size}}, nil
 	}
@@ -117,7 +119,7 @@ WHERE a.family=$1 AND g.family=$2 AND a.id=$3 AND a.payload->>'appId'=$4 AND g.p
 	if err = saveDocument(ctx, tx, groupArchiveFamily, id, document{"appId": app, "name": filename, "content": raw, "size": size, "credentialProjection": "1"}); err != nil {
 		return reply{}, err
 	}
-	group["packageFile"] = "LiveOpsPackage:" + id
+	group["packageFile"] = httpx.LegacyPackageScheme + id
 	if err = saveDocument(ctx, tx, modelGroupFamily, id, group); err != nil {
 		return reply{}, err
 	}
@@ -263,9 +265,9 @@ func (s service) groupArchiveRange(w http.ResponseWriter, r *http.Request) {
 	}
 	var name, content string
 	err := s.db.QueryRowContext(r.Context(), `SELECT a.payload->>'name',a.payload->>'content'
- FROM liveops_deployment_doc g JOIN liveops_deployment_doc a ON a.id=g.id
+ FROM `+store.LegacyTablePrefix+`deployment_doc g JOIN `+store.LegacyTablePrefix+`deployment_doc a ON a.id=g.id
  WHERE g.family=$1 AND a.family=$2 AND g.id=$3 AND g.payload->>'appId'=$4 AND a.payload->>'appId'=$4
-   AND g.payload->>'packageFile'='LiveOpsPackage:'||g.id AND a.payload->>'credentialProjection'='1'`, modelGroupFamily, groupArchiveFamily, id, appID(r)).Scan(&name, &content)
+   AND g.payload->>'packageFile'='`+httpx.LegacyPackageScheme+`'||g.id AND a.payload->>'credentialProjection'='1'`, modelGroupFamily, groupArchiveFamily, id, appID(r)).Scan(&name, &content)
 	if errors.Is(err, sql.ErrNoRows) {
 		http.Error(w, "下载文件不存在", http.StatusNotFound)
 		return
@@ -293,7 +295,7 @@ func importGroupArchive(ctx context.Context, tx *sql.Tx, app, actor string, arch
 		return "", modelError("运行组数据文件读取异常")
 	}
 	var duplicate bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_deployment_doc WHERE family=$1
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1
  AND payload->>'appId'=$2 AND ((id=$3 AND NOT $6) OR (id<>$3 AND payload->>'groupName'=$4 AND payload->>'groupVersion'=$5)))`,
 		modelGroupFamily, app, groupID, archive.doc.string("groupName"), archive.doc.string("groupVersion"), upsert).Scan(&duplicate); err != nil {
 		return "", err
@@ -303,7 +305,7 @@ func importGroupArchive(ctx context.Context, tx *sql.Tx, app, actor string, arch
 	}
 	// A group copied to another app receives a new ID only on a collision.
 	var used bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_deployment_doc WHERE family=$1 AND id=$2)`, modelGroupFamily, groupID).Scan(&used); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2)`, modelGroupFamily, groupID).Scan(&used); err != nil {
 		return "", err
 	}
 	var prior document

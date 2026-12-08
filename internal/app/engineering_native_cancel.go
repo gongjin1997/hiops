@@ -5,13 +5,15 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/httpx"
 
 	"hiops/internal/deploy"
+	"hiops/internal/store"
 )
 
 func (s *Server) cancelEngineeringNativeReleases(ctx context.Context, tx *sql.Tx, run, actor string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT i.receipt->>'releaseId' FROM liveops_engineering_items i
- WHERE i.run_id=$1 AND i.state='watch' AND i.receipt->>'provider'='liveops'
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT i.receipt->>'releaseId' FROM `+store.LegacyTablePrefix+`engineering_items i
+ WHERE i.run_id=$1 AND i.state='watch' AND i.receipt->>'provider'='`+httpx.LegacyWatchProvider+`'
  AND nullif(i.receipt->>'releaseId','') IS NOT NULL`, run)
 	if err != nil {
 		return err
@@ -76,7 +78,7 @@ func (s *Server) cancelEngineeringNativeReleases(ctx context.Context, tx *sql.Tx
 }
 
 func (s *Server) cancelEngineeringLocalAppDeploy(ctx context.Context, tx *sql.Tx, run, actor string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT i.service, i.receipt FROM liveops_engineering_items i
+	rows, err := tx.QueryContext(ctx, `SELECT i.service, i.receipt FROM `+store.LegacyTablePrefix+`engineering_items i
  WHERE i.run_id=$1 AND i.state='watch' AND i.receipt->>'provider' IN ('appDeploy','appDeployGroup','checks')`, run)
 	if err != nil {
 		return err
@@ -150,7 +152,7 @@ func (s *Server) cancelEngineeringLocalAppDeploy(ctx context.Context, tx *sql.Tx
 			}
 		}
 		if cancelled {
-			if _, err := tx.ExecContext(ctx, `UPDATE liveops_engineering_items
+			if _, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`engineering_items
  SET receipt=receipt || '{"localCancelled":"true"}'::jsonb, due=clock_timestamp()
  WHERE run_id=$1 AND service=$2 AND state='watch'`, run, w.service); err != nil {
 				return err

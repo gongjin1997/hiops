@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	hiopsstore "hiops/internal/store"
 	"net/http"
 	"time"
 )
@@ -68,7 +69,7 @@ func (s service) claimEnvironmentBatch(ctx context.Context, app, project string)
  SELECT d.family,d.id,
   coalesce(nullif(d.payload->>'lastUpdateBy',''),nullif(d.payload->>'createBy',''),nullif(d.payload->>'createdBy',''),d.payload->>'userId','') AS actor,
   coalesce(d.payload->>'executor','') AS executor,coalesce(d.payload->>'stackId','') AS stack
- FROM liveops_deployment_doc d
+ FROM `+hiopsstore.LegacyTablePrefix+`deployment_doc d
  WHERE coalesce(nullif(d.payload->>'appId',''),d.payload->>'appid')=$1
  AND (d.payload->>'workerCheckedAt' IS NULL OR d.payload->>'workerCheckedAt'<$6)
  AND (($7::boolean AND d.family=$4 AND d.payload->>'executor'='salt-stack-script' AND d.payload->>'status'='running')
@@ -76,7 +77,7 @@ func (s service) claimEnvironmentBatch(ctx context.Context, app, project string)
     AND coalesce(d.payload->>'stopScope','')<>'scheduler' AND EXISTS (
     SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.payload->'groupMembers')='array'
       THEN d.payload->'groupMembers' ELSE '[]'::jsonb END) m
-    JOIN liveops_deployment_doc j ON j.family=$3 AND j.payload->>'appId'=$1
+    JOIN `+hiopsstore.LegacyTablePrefix+`deployment_doc j ON j.family=$3 AND j.payload->>'appId'=$1
      AND coalesce(j.payload->>'parentId','')=''
      AND (j.payload->>'groupId'=d.id OR (d.payload->>'jobName'<>'' AND j.payload->>'groupId'=d.payload->>'jobName'))
      AND (j.id=m->>'jobId' OR (coalesce(m->>'jobId','')='' AND m->>'jobName'<>'' AND j.payload->>'jobName'=m->>'jobName'))
@@ -90,7 +91,7 @@ func (s service) claimEnvironmentBatch(ctx context.Context, app, project string)
  ORDER BY coalesce(d.payload->>'workerCheckedAt',''),d.seq LIMIT 12
  FOR UPDATE OF d SKIP LOCKED
 ), selected AS (
- UPDATE liveops_deployment_doc d SET payload=jsonb_set(d.payload,'{workerCheckedAt}',to_jsonb($5::text))
+ UPDATE `+hiopsstore.LegacyTablePrefix+`deployment_doc d SET payload=jsonb_set(d.payload,'{workerCheckedAt}',to_jsonb($5::text))
  FROM ready WHERE ready.family=d.family AND ready.id=d.id
  RETURNING d.family,d.id,ready.actor,ready.executor,ready.stack
 )

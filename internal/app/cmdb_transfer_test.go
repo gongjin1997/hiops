@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/lib/pq"
-	"hiops/internal/gaiaprovider"
-	"hiops/internal/cmdb"
 	"hiops/internal/agent"
+	"hiops/internal/cmdb"
+	"hiops/internal/gaiaprovider"
 )
 
 func TestCMDBTransferTargetsAuthorizedEnvironmentPostgres(t *testing.T) {

@@ -15,20 +15,20 @@ const OperationPrefix = "/agent/v1/operations/"
 
 // FileReceiptHeader advertises support for verifying the selected owner,
 // its primary group and the persisted mode on the new file descriptor.
-const FileReceiptHeader = "X-LiveOps-File-Receipt"
+const FileReceiptHeader = "X-HiOPS-File-Receipt"
 const FileReceiptVersion = "owner-mode-v1"
 
-const ModelFileHeader = "X-LiveOps-Model-File"
+const ModelFileHeader = "X-HiOPS-Model-File"
 const ModelFileVersion = "model-file-v1"
 
 type ModelFileWork struct {
 	Deadline time.Time `json:"deadline"`
 }
 
-const ScriptReceiptHeader = "X-LiveOps-Script-Receipt"
+const ScriptReceiptHeader = "X-HiOPS-Script-Receipt"
 const ScriptReceiptVersion = "iac-script-v1"
 
-const StackStatusHeader = "X-LiveOps-Stack-Status"
+const StackStatusHeader = "X-HiOPS-Stack-Status"
 const StackStatusVersion = "stack-status-v1"
 const (
 	StackRunning = "running"

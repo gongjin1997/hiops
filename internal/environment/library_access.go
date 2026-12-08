@@ -8,6 +8,7 @@ import (
 
 	"hiops/internal/delivery"
 	"hiops/internal/deploy"
+	"hiops/internal/httpx"
 	"hiops/internal/software"
 )
 
@@ -30,7 +31,7 @@ func (s *Service) deliveryLibraryRoutes(env, method string, content bool) []busi
 		routes = append(routes, businessRoute{Method: "GET", Path: delivery.TemplateFileListPath})
 	case (method == http.MethodGet || method == http.MethodHead) && content:
 		routes = append(routes,
-			businessRoute{Method: "GET", Path: "/liveops/model/api/deploy/file/download/obs"},
+			businessRoute{Method: "GET", Path: httpx.LegacyPrefix + "/model/api/deploy/file/download/obs"},
 			businessRoute{Method: "POST", Path: delivery.FilePreviewPath},
 			businessRoute{Method: "POST", Path: software.TransferPrefix + "downLoadFile"})
 	case method == http.MethodPut && content:

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/store"
 	"net/http"
 	"strconv"
 	"time"
@@ -54,7 +55,7 @@ func reserveSaltBackupRow(ctx context.Context, tx *sql.Tx, app, actor string, fi
 	var same bool
 	err := tx.QueryRowContext(ctx, `SELECT claim_id,source_sha256,state,deadline>clock_timestamp(),
  (grant_id=$4::uuid AND rule_version=$5::uuid AND master_revision=$6 AND original_path=$7)
- FROM liveops_salt_file_backups WHERE app_id=$1 AND asset_id=$2 AND version_path=$3 FOR SHARE`,
+ FROM `+store.LegacyTablePrefix+`salt_file_backups WHERE app_id=$1 AND asset_id=$2 AND version_path=$3 FOR SHARE`,
 		app, file.AssetID, version, file.Grant, file.rule, file.Master.Revision, original).Scan(&out.claim, &out.digest, &out.state, &out.live, &same)
 	if err == nil {
 		if !same {
@@ -66,8 +67,8 @@ func reserveSaltBackupRow(ctx context.Context, tx *sql.Tx, app, actor string, fi
 		return out, err
 	}
 	var heldForOther bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_basic_salt_targets p
- JOIN liveops_basic_targets t ON t.id=p.target WHERE p.app_id=$1 AND p.asset_id=$2 AND p.target<>$4
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`basic_salt_targets p
+ JOIN `+store.LegacyTablePrefix+`basic_targets t ON t.id=p.target WHERE p.app_id=$1 AND p.asset_id=$2 AND p.target<>$4
  AND (p.backup_path=$3 OR (p.destination=$5 AND t.status='running' AND p.phase IN ('backup','delivery','attributes'))))`,
 		app, file.AssetID, version, foundationTarget, original).Scan(&heldForOther); err != nil {
 		return out, err
@@ -76,9 +77,9 @@ func reserveSaltBackupRow(ctx context.Context, tx *sql.Tx, app, actor string, fi
 		return out, &releaseError{Status: 409, Message: "相关文件或备份版本已由文件分发作业预约"}
 	}
 	var occupied, active bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_salt_file_rules
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`salt_file_rules
  WHERE app_id=$1 AND asset_id=$2 AND destination=$3),
- EXISTS(SELECT 1 FROM liveops_salt_file_targets t JOIN liveops_salt_file_jobs j ON t.job=j.id
+ EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`salt_file_targets t JOIN `+store.LegacyTablePrefix+`salt_file_jobs j ON t.job=j.id
  WHERE j.app_id=$1 AND t.asset_id=$2 AND j.destination IN ($3,$4) AND t.state IN ('submitting','accepted','checking'))`,
 		app, file.AssetID, version, original).Scan(&occupied, &active)
 	if err != nil {
@@ -94,7 +95,7 @@ func reserveSaltBackupRow(ctx context.Context, tx *sql.Tx, app, actor string, fi
 		return out, nil
 	}
 	out = saltBackupReceipt{claim: uid(), digest: digest, state: "copying", live: true, created: true}
-	_, err = tx.ExecContext(ctx, `INSERT INTO liveops_salt_file_backups
+	_, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`salt_file_backups
  (app_id,asset_id,original_path,version_path,grant_id,master_revision,rule_version,actor,source_sha256,claim_id,state)
  VALUES($1,$2,$3,$4,$5::uuid,$6,$7::uuid,$8,$9,$10,'copying')`,
 		app, file.AssetID, original, version, file.Grant, file.Master.Revision, file.rule, actor, digest, out.claim)
@@ -102,7 +103,7 @@ func reserveSaltBackupRow(ctx context.Context, tx *sql.Tx, app, actor string, fi
 }
 
 func (s *Service) finishSaltBackup(ctx context.Context, asset, version, claim, state string) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE liveops_salt_file_backups SET state=$1,updated_at=clock_timestamp()
+	_, err := s.DB.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`salt_file_backups SET state=$1,updated_at=clock_timestamp()
  WHERE app_id=$2 AND asset_id=$3 AND version_path=$4 AND claim_id=$5 AND state IN ('copying','unknown')`,
 		state, s.legacyAppID(), asset, version, claim)
 	return err

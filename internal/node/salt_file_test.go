@@ -22,7 +22,7 @@ const (
 	fileTestSource = "salt://file/salt-jid/fixture.conf"
 	fileTestDest   = "/opt/hiops/files/salt-jid/fixture.conf"
 	fileTestJID    = "20261205114900123456"
-	fileTestMinion = "liveops-salt-proof-minion"
+	fileTestMinion = "hiops-salt-proof-minion"
 	fileTestDigest = "e562cb9d2b4af33f57a716a2d666145e9f8a94f907d3959f3d6aa6e214857c10"
 )
 

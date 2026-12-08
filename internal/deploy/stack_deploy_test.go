@@ -12,26 +12,28 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 func TestAppModelStackManagedScript(t *testing.T) {
 	db, root := modelDB(t), t.TempDir()
 	const source = "#!/bin/sh\nprintf stack-result\n"
-	const configBytes, configSelector, configPath = "listen=443\n", "cfg-1 relay.conf", "/opt/liveops/relay.conf"
+	const configBytes, configSelector, configPath = "listen=443\n", "cfg-1 relay.conf", "/opt" + httpx.LegacyPrefix + "/relay.conf"
 	key := strings.Repeat("19", 32)
-	if _, err := db.Exec(`CREATE TABLE liveops_config_file (id text PRIMARY KEY, appid text NOT NULL,
+	if _, err := db.Exec(`CREATE TABLE ` + store.LegacyTablePrefix + `config_file (id text PRIMARY KEY, appid text NOT NULL,
 file_name text NOT NULL, current_version integer NOT NULL);
-CREATE TABLE liveops_config_revision (file_id text NOT NULL, revision integer NOT NULL,
+CREATE TABLE ` + store.LegacyTablePrefix + `config_revision (file_id text NOT NULL, revision integer NOT NULL,
 contents bytea NOT NULL, PRIMARY KEY(file_id,revision));
-INSERT INTO liveops_config_file VALUES ('cfg-1','owner','source.conf',1)`); err != nil {
+INSERT INTO ` + store.LegacyTablePrefix + `config_file VALUES ('cfg-1','owner','source.conf',1)`); err != nil {
 		t.Fatal(err)
 	}
 	sealed, err := objectstore.SealCredential(key, "config/cfg-1", configBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("INSERT INTO liveops_config_revision VALUES ('cfg-1',1,$1)", sealed); err != nil {
+	if _, err := db.Exec("INSERT INTO "+store.LegacyTablePrefix+"config_revision VALUES ('cfg-1',1,$1)", sealed); err != nil {
 		t.Fatal(err)
 	}
 	var submissions, transfers, calls atomic.Int32
@@ -125,7 +127,7 @@ INSERT INTO liveops_config_file VALUES ('cfg-1','owner','source.conf',1)`); err 
 		"steps": []document{{"stepType": "startStep", "stepName": "继续"}}}), "200").string("data")
 	group := objectField(call("POST", StackPrefix+"/addGroup", "owner", body(document{"groupName": "堆栈", "appModelId": model, "appStackId": []string{}}), "200"), "data")
 	stack := call("POST", StackPrefix+"/addStack", "owner", body(document{
-		"hostName": "managed", "hostIp": "192.0.2.8", "port": "443", "runUser": "operator", "groupId": group.string("groupId"), "workPath": "/opt/liveops",
+		"hostName": "managed", "hostIp": "192.0.2.8", "port": "443", "runUser": "operator", "groupId": group.string("groupId"), "workPath": "/opt" + httpx.LegacyPrefix,
 		"command": []document{
 			{"name": "run", "type": "script", "script": source},
 			{"name": "publish-config", "type": "config", "script": configSelector},
@@ -169,7 +171,7 @@ INSERT INTO liveops_config_file VALUES ('cfg-1','owner','source.conf',1)`); err 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("UPDATE liveops_config_revision SET contents=$1 WHERE file_id='cfg-1'", replacement); err != nil {
+	if _, err := db.Exec("UPDATE "+store.LegacyTablePrefix+"config_revision SET contents=$1 WHERE file_id='cfg-1'", replacement); err != nil {
 		t.Fatal(err)
 	}
 	call("POST", route, "owner", publish, "201")

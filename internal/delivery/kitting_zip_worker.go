@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"hiops/internal/software"
 	"hiops/internal/objectstore"
+	"hiops/internal/software"
 )
 
 const maxKittingZIPBytes int64 = 256 << 20

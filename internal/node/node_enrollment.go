@@ -12,6 +12,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/cmdb"
+	"hiops/internal/store"
 )
 
 const enrollmentPath = "/environments/{project}/node-enrollments"
@@ -208,7 +209,7 @@ func readEnrollmentAuthority(ctx context.Context, tx *sql.Tx, binding *enrollmen
 	}
 	var bindings, enabled int
 	err = tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE enabled)
- FROM (SELECT enabled FROM liveops_environment_bindings WHERE env=$1 FOR SHARE) b`, binding.project).Scan(&bindings, &enabled)
+ FROM (SELECT enabled FROM `+store.LegacyTablePrefix+`environment_bindings WHERE env=$1 FOR SHARE) b`, binding.project).Scan(&bindings, &enabled)
 	if err == nil && bindings > 0 && enabled == 0 {
 		return &releaseError{Status: 403, Message: "当前环境已暂停"}
 	}
@@ -277,7 +278,7 @@ func ensureEnrollmentNodeIdle(ctx context.Context, tx *sql.Tx, node enrollmentNo
  OR EXISTS (SELECT 1 FROM relay_node_agent_installs WHERE node_id=$1 AND status IN ('queued','leased'))
  OR EXISTS (SELECT 1 FROM relay_node_agent_candidates WHERE node_id=$1 AND token_hash=$2)
  OR EXISTS (SELECT 1 FROM relay_node_agent_boot_observations WHERE node_id=$1)
- OR EXISTS (SELECT 1 FROM liveops_basic_targets WHERE node_id=$1 AND status IN ('queued','running'))`, node.id, node.credential).Scan(&blocked)
+ OR EXISTS (SELECT 1 FROM `+store.LegacyTablePrefix+`basic_targets WHERE node_id=$1 AND status IN ('queued','running'))`, node.id, node.credential).Scan(&blocked)
 	if err == nil && blocked {
 		return &releaseError{Status: 409, Message: "节点已有安装、任务、运行证据或停用资产"}
 	}

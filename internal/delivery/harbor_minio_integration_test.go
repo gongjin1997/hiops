@@ -81,10 +81,10 @@ func TestHarborSelfSignedCAAndRobotBearerTokenAndPrivateHTTP(t *testing.T) {
 	seenDockerSchema2Accept := false
 
 	const (
-		robotUser  = "robot$liveops+pusher"
+		robotUser  = "robot$hiops+pusher"
 		robotPass  = "HarborRobotSecret#2026"
 		issuedJWT  = "harbor-bearer-token-2026"
-		targetRepo = "liveops-proj/demo-app"
+		targetRepo = "hiops-proj/demo-app"
 		targetTag  = "1.9.13.535"
 	)
 
@@ -182,7 +182,7 @@ func TestHarborSelfSignedCAAndRobotBearerTokenAndPrivateHTTP(t *testing.T) {
 
 	// 1. Without custom CA PEM, self-signed Harbor TLS MUST fail cleanly (no InsecureSkipVerify!).
 	credsNoCA, _ := json.Marshal(map[string]any{u.Host: map[string]any{"username": robotUser, "password": robotPass}})
-	regNoCA, err := openKittingImageRegistryWithOptions(srv.URL, "liveops-proj", ref, string(credsNoCA), "", false)
+	regNoCA, err := openKittingImageRegistryWithOptions(srv.URL, "hiops-proj", ref, string(credsNoCA), "", false)
 	if err != nil {
 		t.Fatalf("unexpected open error: %v", err)
 	}
@@ -197,7 +197,7 @@ func TestHarborSelfSignedCAAndRobotBearerTokenAndPrivateHTTP(t *testing.T) {
 	}
 
 	// 2. With custom CA PEM, Harbor robot token exchange + blob upload + OCI manifest publish MUST succeed!
-	regCA, err := openKittingImageRegistryWithOptions(srv.URL, "liveops-proj", ref, string(credsBytes), "", false)
+	regCA, err := openKittingImageRegistryWithOptions(srv.URL, "hiops-proj", ref, string(credsBytes), "", false)
 	if err != nil {
 		t.Fatalf("openKittingImageRegistryWithOptions failed: %v", err)
 	}
@@ -219,10 +219,10 @@ func TestHarborSelfSignedCAAndRobotBearerTokenAndPrivateHTTP(t *testing.T) {
 	}
 
 	// 3. Private LAN HTTP Harbor rejected by default, allowed when explicitly enabled.
-	if _, err := NormalizeRegistryTarget("http://192.168.2.50:8080", "liveops-proj"); err == nil {
+	if _, err := NormalizeRegistryTarget("http://192.168.2.50:8080", "hiops-proj"); err == nil {
 		t.Fatal("expected non-loopback HTTP Harbor to be rejected by default")
 	}
-	norm, err := NormalizeRegistryTargetWithOptions("http://192.168.2.50:8080", "liveops-proj", true)
+	norm, err := NormalizeRegistryTargetWithOptions("http://192.168.2.50:8080", "hiops-proj", true)
 	if err != nil || norm.URL != "http://192.168.2.50:8080" {
 		t.Fatalf("expected private HTTP Harbor allowed when opt-in, got %#v err=%v", norm, err)
 	}

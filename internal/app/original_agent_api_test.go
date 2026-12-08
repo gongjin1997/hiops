@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"hiops/internal/httpx"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 
 	"hiops/internal/delivery"
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
@@ -60,12 +62,12 @@ func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`INSERT INTO liveops_master_configs(id,endpoint,address,username,secret,properties,creator,updater)
+	if _, err = db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`master_configs(id,endpoint,address,username,secret,properties,creator,updater)
  OVERRIDING SYSTEM VALUE VALUES(1,$1,$2::inet,$3,$4,'{}','fixture','fixture')`, master.URL, ip, account, encrypted); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec(`INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES
- ('liveops_node_asset_inventory','compat-node-a',jsonb_build_object(
+ ('` + store.LegacyTablePrefix + `node_asset_inventory','compat-node-a',jsonb_build_object(
  'id','compat-node-a','appid','main','registeredName','node-a','registeredAddress','192.0.2.221','observedAt',clock_timestamp(),
  'snapshot','{"managedFiles":[{"application":"main","environment":"staging","status":"present","artifactBytes":19}]}'::jsonb))`); err != nil {
 		t.Fatal(err)
@@ -93,7 +95,7 @@ func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
 		out := call(originalSaltAPI+"/login", portalInput{"type": "salt", "hostList": []string{target}}, cookie, 200)
 		payload := out["return"].([]any)[0].(map[string]any)
 		proof := payload["token"].(string)
-		if proof == "" || payload["eauth"] != "liveops" || strings.Contains(proof, cookie.Value) {
+		if proof == "" || payload["eauth"] != httpx.LegacySaltEAuth || strings.Contains(proof, cookie.Value) {
 			t.Fatal("token did not preserve session isolation")
 		}
 		return proof
@@ -149,7 +151,7 @@ func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
 	if masterCalls.Load() != 1 || out["data"].([]any)[0].(map[string]any)["targetResult"].([]any)[0].(map[string]any)["code"] != float64(0) {
 		t.Fatal("registered master did not receive native probe", out, masterCalls.Load())
 	}
-	if err := db.QueryRow(`SELECT running FROM liveops_master_configs WHERE id=1`).Scan(&state); err != nil || state != "ok" {
+	if err := db.QueryRow(`SELECT running FROM ` + store.LegacyTablePrefix + `master_configs WHERE id=1`).Scan(&state); err != nil || state != "ok" {
 		t.Fatal("master receipt was not persisted", state, err)
 	}
 }

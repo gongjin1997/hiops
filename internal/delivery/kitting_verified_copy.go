@@ -13,8 +13,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"hiops/internal/software"
 	"hiops/internal/objectstore"
+	"hiops/internal/software"
 )
 
 const maxVerifiedArtifactBytes int64 = 512 << 20
@@ -257,7 +257,7 @@ func saveArtifactOnSFS(ctx context.Context, directory, key string, size int64, b
 	if _, err := rand.Read(suffix[:]); err != nil {
 		return err
 	}
-	name := path.Join(parent, ".liveops-transfer-"+hex.EncodeToString(suffix[:]))
+	name := path.Join(parent, ".hiops-transfer-"+hex.EncodeToString(suffix[:]))
 	file, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err

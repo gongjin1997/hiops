@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/store"
 	"strings"
 )
 
@@ -51,7 +52,7 @@ func resolveRunMember(ctx context.Context, tx *sql.Tx, app string, run, member d
 	id := member.string("jobId")
 	if id == "" && member.string("jobName") != "" {
 		var matches int
-		err := tx.QueryRowContext(ctx, `SELECT coalesce(min(id),''),count(*) FROM liveops_deployment_doc
+		err := tx.QueryRowContext(ctx, `SELECT coalesce(min(id),''),count(*) FROM `+store.LegacyTablePrefix+`deployment_doc
 WHERE family=$1 AND payload->>'appId'=$2 AND coalesce(payload->>'parentId','')=''
  AND payload->>'jobName'=$3 AND (payload->>'groupId'=$4 OR ($5<>'' AND payload->>'groupId'=$5))`,
 			modelJobFamily, app, member.string("jobName"), run.string("id"), run.string("jobName")).Scan(&id, &matches)

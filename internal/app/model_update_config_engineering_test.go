@@ -9,9 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/deploy"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
+	"hiops/internal/deploy"
+	"hiops/internal/store"
 )
 
 func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
@@ -136,10 +137,10 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 						if done, err := s.processEngineering(ctx); !done || err != nil {
 							t.Fatalf("engine worker: %t %v", done, err)
 						}
-						err := s.DB.QueryRowContext(ctx, "SELECT receipt->>'jobId' FROM liveops_engineering_items WHERE service=$1 AND state='watch'", name).Scan(&id)
+						err := s.DB.QueryRowContext(ctx, "SELECT receipt->>'jobId' FROM "+store.LegacyTablePrefix+"engineering_items WHERE service=$1 AND state='watch'", name).Scan(&id)
 						if err != nil {
 							var detail string
-							_ = s.DB.QueryRowContext(ctx, "SELECT detail FROM liveops_engineering_items WHERE service=$1", name).Scan(&detail)
+							_ = s.DB.QueryRowContext(ctx, "SELECT detail FROM "+store.LegacyTablePrefix+"engineering_items WHERE service=$1", name).Scan(&detail)
 							t.Fatalf("engine did not admit private job: %v %s", err, detail)
 						}
 					} else {
@@ -148,7 +149,7 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 						id = portalText(children[0].(map[string]any), "jobId")
 					}
 					var actualActor, actualApp, actualAction, binding string
-					err := s.DB.QueryRowContext(ctx, "SELECT actor,app_id,action,binding FROM liveops_appmodel_runtime_work WHERE job_id=$1", id).Scan(&actualActor, &actualApp, &actualAction, &binding)
+					err := s.DB.QueryRowContext(ctx, "SELECT actor,app_id,action,binding FROM "+store.LegacyTablePrefix+"appmodel_runtime_work WHERE job_id=$1", id).Scan(&actualActor, &actualApp, &actualAction, &binding)
 					if err != nil || actualActor != actor.ID || actualApp != app || actualAction != action || !strings.HasPrefix(binding, "model-update-config:") {
 						t.Fatalf("private job has wrong request identity: %v %s %s", err, actualAction, binding)
 					}
@@ -157,7 +158,7 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 				step := func(job, typ string) string {
 					t.Helper()
 					var state string
-					if err := s.DB.QueryRowContext(ctx, "SELECT payload->>'status' FROM liveops_deployment_doc WHERE family='dp_appmodel_task_t' AND payload->>'jobId'=$1 AND payload->>'taskType'=$2", job, typ).Scan(&state); err != nil {
+					if err := s.DB.QueryRowContext(ctx, "SELECT payload->>'status' FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family='dp_appmodel_task_t' AND payload->>'jobId'=$1 AND payload->>'taskType'=$2", job, typ).Scan(&state); err != nil {
 						t.Fatal(err)
 					}
 					return state
@@ -165,7 +166,7 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 				reconcile := func(job, expected string) {
 					t.Helper()
 					for range 10 {
-						exec("UPDATE liveops_deployment_doc SET payload=payload-'controlCheckedAt' WHERE family='dp_appmodel_job_t' AND id=$1", job)
+						exec("UPDATE "+store.LegacyTablePrefix+"deployment_doc SET payload=payload-'controlCheckedAt' WHERE family='dp_appmodel_job_t' AND id=$1", job)
 						if err := s.ReconcileLegacyAppDeploy(ctx); err != nil {
 							t.Fatal(err)
 						}

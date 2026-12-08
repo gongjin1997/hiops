@@ -5,8 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"hiops/internal/agent"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,9 +16,10 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/deploy"
 	"hiops/internal/gaiaprovider"
 	"hiops/internal/iacprovider"
-	"hiops/internal/deploy"
+	"hiops/internal/store"
 )
 
 func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
@@ -153,14 +154,14 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	call("POST", single, nil, admin, true)
 	work(again, true)
 	call("POST", "/cancel/single?"+project+"&id=iac", nil, admin, false)
-	exec("UPDATE liveops_engineering_items SET due=now() WHERE state='watch'")
+	exec("UPDATE " + store.LegacyTablePrefix + "engineering_items SET due=now() WHERE state='watch'")
 	work(again, true)
 	if applies.Load() != 1 {
 		t.Fatal("IaC dispatch count", applies.Load())
 	}
 	call("POST", "/start/start/single?"+project+"&deployLevel=M2&id=one", nil, admin, true)
 	work(again, true)
-	exec("UPDATE liveops_engineering_items SET due=now() WHERE state='watch'")
+	exec("UPDATE " + store.LegacyTablePrefix + "engineering_items SET due=now() WHERE state='watch'")
 	work(again, true)
 	if probes.Load() != 1 {
 		t.Fatal("missing real probe")
@@ -169,7 +170,7 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	call("POST", "/cancel/batch?"+project, nil, admin, true)
 	work(again, false)
 	var records int
-	if e = db.QueryRow("SELECT count(*) FROM liveops_engineering_runs WHERE ended IS NOT NULL").Scan(&records); e != nil || records != 5 {
+	if e = db.QueryRow("SELECT count(*) FROM " + store.LegacyTablePrefix + "engineering_runs WHERE ended IS NOT NULL").Scan(&records); e != nil || records != 5 {
 		t.Fatal("durable receipts", records, e)
 	}
 	if e = db.QueryRow("SELECT start_result FROM legacy_deploy_service_log WHERE id='one'").Scan(&receipt); e != nil || !strings.Contains(receipt, "report-id") {
@@ -181,7 +182,7 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	call("POST", "/start/start/batch?"+project+"&deployLevel=M2", []string{"one", "two"}, admin, true)
 	for range 2 {
 		work(again, true)
-		exec("UPDATE liveops_engineering_items SET due=now() WHERE state='watch'")
+		exec("UPDATE " + store.LegacyTablePrefix + "engineering_items SET due=now() WHERE state='watch'")
 		work(again, true)
 	}
 	if probes.Load() != 3 {
@@ -193,7 +194,7 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	exec("UPDATE legacy_deploy_service_log SET dialing_test=$2 WHERE id=$1", "one", string(b))
 	call("POST", "/start/test/single?"+project+"&deployLevel=M2&id=one", nil, admin, true)
 	work(again, true)
-	exec("UPDATE liveops_engineering_items SET due=now() WHERE state='watch'")
+	exec("UPDATE " + store.LegacyTablePrefix + "engineering_items SET due=now() WHERE state='watch'")
 	work(again, true)
 	if probes.Load() != 4 {
 		t.Fatal("missing combined test")
@@ -201,7 +202,7 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	if e = db.QueryRow("SELECT dialing_test FROM legacy_deploy_service_log WHERE id='one'").Scan(&receipt); e != nil || !strings.Contains(receipt, "report-id") || !strings.Contains(receipt, "jobId") {
 		t.Fatal("both check receipts must be retained", receipt, e)
 	}
-	exec("UPDATE liveops_engineering_items SET due=now() WHERE state='watch'")
+	exec("UPDATE " + store.LegacyTablePrefix + "engineering_items SET due=now() WHERE state='watch'")
 	work(again, true)
 	// No first service may be queued when the final member of an all-service
 	// test is already executing under another task.
@@ -212,7 +213,7 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 		t.Fatal("overlapping test-all accepted")
 	}
 	var running int
-	if e = db.QueryRow("SELECT count(*) FROM liveops_engineering_runs WHERE ended IS NULL").Scan(&running); e != nil || running != 1 {
+	if e = db.QueryRow("SELECT count(*) FROM " + store.LegacyTablePrefix + "engineering_runs WHERE ended IS NULL").Scan(&running); e != nil || running != 1 {
 		t.Fatal("non-atomic test-all", running, e)
 	}
 	call("POST", "/cancel/single?"+project+"&id=iac", nil, admin, true)
@@ -356,7 +357,7 @@ func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 	call("schedule", nil, true)
 	call("retry/batch", []string{"service", "missing-service"}, false)
 	var n int
-	if e = db.QueryRow("SELECT count(*) FROM liveops_engineering_runs WHERE ended IS NULL").Scan(&n); e != nil || n != 1 {
+	if e = db.QueryRow("SELECT count(*) FROM " + store.LegacyTablePrefix + "engineering_runs WHERE ended IS NULL").Scan(&n); e != nil || n != 1 {
 		t.Fatal("valid retry should be durable", n, e)
 	}
 	call("schedule", nil, true)
@@ -372,7 +373,7 @@ func TestEngineeringImportedGroupDeployAndRetry(t *testing.T) {
 	h := s.Handler(nil)
 	admin := loginProjectionUser(t, h, "admin")
 	if _, err = db.Exec(`INSERT INTO legacy_deploy_project(id,name,version) VALUES ('group-eng','原运行组工程','1');
- INSERT INTO liveops_deployment_doc(family,id,payload) VALUES
+ INSERT INTO ` + store.LegacyTablePrefix + `deployment_doc(family,id,payload) VALUES
  ('dp_appmodel_t','group-member','{"amId":"group-member","amName":"组内控制步骤","appId":"main","steps":[{"stepType":"startStep","stepName":"开始"}]}'),
  ('dp_appmodelgroup_t','deployment-group','{"id":"deployment-group","groupName":"运行组","appId":"main","amMembers":[{"amId":"group-member","aliaName":"first"}]}');
  INSERT INTO legacy_deploy_service_log(id,project_id,app_id,service_id,service_name,deploy_type,deploy_level,batch_id,stage,status,deploy_parameter)
@@ -392,7 +393,7 @@ func TestEngineeringImportedGroupDeployAndRetry(t *testing.T) {
 		}
 		var id, state, child string
 		err = db.QueryRow(`SELECT d.id,l.status,d.payload#>>'{groupMembers,0,jobId}' FROM legacy_deploy_service_log l
- JOIN liveops_deployment_doc d ON d.id=l.callback_parameter::jsonb->>'id' AND d.family='dp_appmodelgroupjob_t'
+ JOIN `+store.LegacyTablePrefix+`deployment_doc d ON d.id=l.callback_parameter::jsonb->>'id' AND d.family='dp_appmodelgroupjob_t'
  WHERE l.id='group-row' AND l.callback_parameter::jsonb->>'templateType'='groupModel' AND d.payload->>'appId'='main'`).Scan(&id, &state, &child)
 		if err != nil || state != "success" || child == "" || id == first {
 			t.Fatal(id, state, child, err)

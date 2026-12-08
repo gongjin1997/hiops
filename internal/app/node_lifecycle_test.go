@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/httpx"
 )
 
 func TestNodeLifecycleLeasesPostgres(t *testing.T) {
@@ -163,7 +164,7 @@ INSERT INTO memberships(project_id,user_id,role) VALUES('managed','actor','admin
 		call(node, agentproto.LifecycleResultPath+id, string(data), want)
 	}
 	checkReleaseGuard(true)
-	if release := call("node-a", "/liveops/api/v1/agent/claim", "", http.StatusOK); !strings.Contains(release.Body.String(), `"work":null`) {
+	if release := call("node-a", httpx.LegacyPrefix+"/api/v1/agent/claim", "", http.StatusOK); !strings.Contains(release.Body.String(), `"work":null`) {
 		t.Fatalf("release claim during a leased service action %s", release.Body)
 	}
 	finish("node-b", "active", http.StatusConflict)

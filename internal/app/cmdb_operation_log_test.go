@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"hiops/internal/cmdb"
+	"hiops/internal/httpx"
 )
 
 func TestCMDBOperationLogPostgres(t *testing.T) {
@@ -156,7 +157,7 @@ func TestCMDBOperationLogPostgres(t *testing.T) {
 	list(admin, url.Values{"status": {"200"}, "operation": {"修改"}}, 2)
 	list(admin, url.Values{"operation": {"创建"}, "status": {"fail"}, "message": {"required param process_rule is blank"}}, 1)
 	postQuery := list(reader, url.Values{"operation": {"创建"}, "status": {"success"}, "businessDesc": {"查询进程"}}, 1).Rows[0]
-	if postQuery["className"] != "com.huawei.it.roma.liveops.app.controller.ProcessController" || postQuery["methodName"] != "find" ||
+	if postQuery["className"] != httpx.LegacyAuditControllerPrefix+"ProcessController" || postQuery["methodName"] != "find" ||
 		postQuery["createdBy"] != readerID || postQuery["w3Account"] != readerID || postQuery["userAppid"] != "legacy-source-app" {
 		t.Fatal("query action was not attributed to the actual local account and application")
 	}
@@ -248,7 +249,7 @@ func (f *cmdbLogFixture) call(cookie *http.Cookie, method, path, body string, st
 
 func (f *cmdbLogFixture) send(cookie *http.Cookie, method, path, body string, status int) []byte {
 	f.t.Helper()
-	req := httptest.NewRequest(method, "https://liveops.invalid"+path, strings.NewReader(body))
+	req := httptest.NewRequest(method, "https:/"+httpx.LegacyPrefix+".invalid"+path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("ops-appid", "private-spoof-app")
 	req.Header.Set("userid", "private-spoof-user")

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/httpx"
 	"io"
 	"log"
 	"mime"
@@ -16,7 +17,7 @@ import (
 	"time"
 )
 
-const Prefix = "/liveops/runtime/limitconfig"
+const Prefix = httpx.LegacyPrefix + "/runtime/limitconfig"
 
 type Options struct {
 	// Now uses the legacy service JVM clock and local timezone by default.

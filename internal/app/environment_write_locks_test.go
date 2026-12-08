@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/httpx"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -36,12 +37,12 @@ func TestLegacyEnvironmentWriteLockIsolation(t *testing.T) {
 		body                      func(string) portalInput
 		ok                        func(portalInput) bool
 	}{
-		{"configcenter", "legacy_config_center_docs", "/liveops/config/api/metasource/save",
+		{"configcenter", "legacy_config_center_docs", httpx.LegacyPrefix + "/config/api/metasource/save",
 			"payload->>'sourceName'", 785821901659,
 			func(name string) portalInput {
 				return portalInput{"sourceName": name, "sourceType": "enterprise", "sourceObj": portalInput{"data": name}, "parentId": "default", "parentCode": "default", "isUsed": "yes"}
 			}, func(out portalInput) bool { return out["code"] == "200" }},
-		{"runtime", "legacy_runtime_router", "/liveops/runtime/routerManage/save",
+		{"runtime", "legacy_runtime_router", httpx.LegacyPrefix + "/runtime/routerManage/save",
 			"name", 785821901662,
 			func(name string) portalInput {
 				return portalInput{"name": name, "domainName": "fixture.invalid", "urlType": "https://", "isDefault": false}

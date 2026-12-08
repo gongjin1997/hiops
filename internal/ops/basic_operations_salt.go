@@ -10,19 +10,20 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/node"
+	"hiops/internal/store"
 )
 
 const foundationSaltJobSchemaVersion = 94
 
-const foundationSaltJobSchema = `ALTER TABLE liveops_basic_targets
+const foundationSaltJobSchema = `ALTER TABLE ` + store.LegacyTablePrefix + `basic_targets
  ADD COLUMN transport text NOT NULL DEFAULT 'agent',
  ALTER COLUMN node_id DROP NOT NULL,
  ALTER COLUMN credential_hash DROP NOT NULL,
- ADD CONSTRAINT liveops_basic_target_transport_identity CHECK (
+ ADD CONSTRAINT ` + store.LegacyTablePrefix + `basic_target_transport_identity CHECK (
   (transport='agent' AND node_id IS NOT NULL AND credential_hash IS NOT NULL) OR
   (transport='salt' AND node_id IS NULL AND credential_hash IS NULL AND lease_hash IS NULL));
-CREATE TABLE liveops_basic_salt_targets (
- target text PRIMARY KEY REFERENCES liveops_basic_targets(id) ON DELETE CASCADE,
+CREATE TABLE ` + store.LegacyTablePrefix + `basic_salt_targets (
+ target text PRIMARY KEY REFERENCES ` + store.LegacyTablePrefix + `basic_targets(id) ON DELETE CASCADE,
  app_id text NOT NULL,
  asset_id text NOT NULL,
  grant_id uuid NOT NULL,
@@ -34,7 +35,7 @@ CREATE TABLE liveops_basic_salt_targets (
  destination text NOT NULL,
  sha256 text NOT NULL CHECK (sha256 ~ '^[a-f0-9]{64}$'),
  backup_path text,
- salt_job text UNIQUE REFERENCES liveops_salt_file_jobs(id),
+ salt_job text UNIQUE REFERENCES ` + store.LegacyTablePrefix + `salt_file_jobs(id),
  phase text NOT NULL DEFAULT 'queued' CHECK (phase IN ('queued','backup','delivery','attributes','finished')),
  attributes_started boolean NOT NULL DEFAULT false,
  attributes_step text NOT NULL DEFAULT 'owner' CHECK (attributes_step IN ('owner','mode')),
@@ -44,9 +45,9 @@ CREATE TABLE liveops_basic_salt_targets (
  claim_until timestamptz,
  next_attempt timestamptz NOT NULL DEFAULT clock_timestamp()
 );
-CREATE UNIQUE INDEX liveops_basic_salt_backup_version ON liveops_basic_salt_targets(app_id,asset_id,backup_path)
+CREATE UNIQUE INDEX ` + store.LegacyTablePrefix + `basic_salt_backup_version ON ` + store.LegacyTablePrefix + `basic_salt_targets(app_id,asset_id,backup_path)
  WHERE backup_path IS NOT NULL;
-CREATE INDEX liveops_basic_salt_due ON liveops_basic_salt_targets(app_id,next_attempt,target) WHERE phase<>'finished';
+CREATE INDEX ` + store.LegacyTablePrefix + `basic_salt_due ON ` + store.LegacyTablePrefix + `basic_salt_targets(app_id,next_attempt,target) WHERE phase<>'finished';
 INSERT INTO sys_data_dictionary_t(dic_code,dic_name,dic_parent_code,dic_order_num,created_by,last_updated_by)
  SELECT mode,label,'filePermission',100,'installation','installation'
  FROM (VALUES('0600','-rw-------'),('0640','-rw-r-----'),('0644','-rw-r--r--')) AS modes(mode,label)
@@ -61,7 +62,7 @@ type basicSaltTargetPlan struct {
 }
 
 func (p basicSaltTargetPlan) insert(ctx context.Context, tx *sql.Tx, targetID string) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO liveops_basic_salt_targets
+	_, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`basic_salt_targets
  (target,app_id,asset_id,grant_id,master_id,master_revision,minion_id,rule_version,source,destination,sha256,backup_path)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
 		targetID, p.app, p.asset, p.grant, p.master, p.revision, p.minion, p.rule, p.source, p.destination, p.digest, p.backup)
@@ -85,7 +86,7 @@ func (s *Service) resolveBasicSaltTargets(ctx context.Context, tx *sql.Tx, actor
 		return basicInvalid("Salt 配置文件的属主、组或读写权限无效")
 	}
 	var digest string
-	err = tx.QueryRowContext(ctx, `SELECT digest FROM liveops_basic_jobs
+	err = tx.QueryRowContext(ctx, `SELECT digest FROM `+store.LegacyTablePrefix+`basic_jobs
  WHERE job=$1 AND digest=encode(sha256(payload),'hex')`, job).Scan(&digest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return basicInvalid("当前环境的源文件摘要与实际上传字节不符")
@@ -143,7 +144,7 @@ func (s *Service) resolveBasicSaltTarget(ctx context.Context, tx *sql.Tx, contro
 	target := targets[0]
 	plan.asset, plan.grant, plan.minion = target.AssetID, target.Grant, target.Minion
 	plan.master, plan.revision = target.Master.ID, target.Master.Revision
-	err = tx.QueryRowContext(ctx, `SELECT source,rule_version::text FROM liveops_salt_file_rules
+	err = tx.QueryRowContext(ctx, `SELECT source,rule_version::text FROM `+store.LegacyTablePrefix+`salt_file_rules
  WHERE app_id=$1 AND asset_id=$2 AND destination=$3 AND sha256=$4 AND grant_id=$5::uuid AND master_revision=$6
  ORDER BY source COLLATE "C" LIMIT 1 FOR SHARE`, plan.app, plan.asset, destination, digest, plan.grant, plan.revision).
 		Scan(&plan.source, &plan.rule)
@@ -173,9 +174,9 @@ func allocateBasicSaltBackupPath(ctx context.Context, tx *sql.Tx, app, asset, de
 			return "", basicInvalid("当前 Salt 文件目标不能生成有效的版本备份路径")
 		}
 		var occupied bool
-		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_basic_salt_targets WHERE app_id=$1 AND asset_id=$2 AND backup_path=$3)
- OR EXISTS(SELECT 1 FROM liveops_salt_file_backups WHERE app_id=$1 AND asset_id=$2 AND version_path=$3)
- OR EXISTS(SELECT 1 FROM liveops_salt_file_rules WHERE app_id=$1 AND asset_id=$2 AND destination=$3)`,
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`basic_salt_targets WHERE app_id=$1 AND asset_id=$2 AND backup_path=$3)
+ OR EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`salt_file_backups WHERE app_id=$1 AND asset_id=$2 AND version_path=$3)
+ OR EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`salt_file_rules WHERE app_id=$1 AND asset_id=$2 AND destination=$3)`,
 			app, asset, name).Scan(&occupied)
 		if err != nil {
 			return "", err

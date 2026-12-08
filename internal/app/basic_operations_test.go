@@ -14,7 +14,9 @@ import (
 
 	"hiops/internal/agent"
 	"hiops/internal/agentproto"
+	"hiops/internal/httpx"
 	"hiops/internal/software"
+	"hiops/internal/store"
 )
 
 func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
@@ -34,7 +36,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	}
 	contents := bytes.Repeat([]byte("actual exchange file\n"), 110000)
 	exec(`INSERT INTO ops_file_t(id,file_name,file_url,version,appid,source) VALUES('input','service.cfg','main/ManualUpload/9/service.cfg','9','main','ManualUpload')`)
-	exec(`INSERT INTO liveops_transfer_file(appid,pathname,contents,sha256,owner_id) VALUES('main','/main/ManualUpload/9/service.cfg',$1,sha256($1),'initial-admin')`, contents)
+	exec(`INSERT INTO `+store.LegacyTablePrefix+`transfer_file(appid,pathname,contents,sha256,owner_id) VALUES('main','/main/ManualUpload/9/service.cfg',$1,sha256($1),'initial-admin')`, contents)
 	targets := []basicServer{{HostName: "edge1", Address: "192.0.2.31"}, {HostName: "edge2", Address: "节点收发地址"}}
 	nodes := []string{"enrolled-1", "enrolled-2"}
 	tokens := []string{strings.Repeat("a1", 24), strings.Repeat("2b", 24)}
@@ -84,7 +86,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 		t.Helper()
 		data, _ := json.Marshal(body)
 		data = bytes.Replace(data, []byte(`"applyType":0`), []byte(`"applyType":"0"`), 1)
-		req := httptest.NewRequest("POST", "/liveops/foundation/api/basicom/"+kind+"/start", bytes.NewReader(data))
+		req := httptest.NewRequest("POST", httpx.LegacyPrefix+"/foundation/api/basicom/"+kind+"/start", bytes.NewReader(data))
 		req.AddCookie(admin)
 		req.Header.Set("Idempotency-Key", key)
 		w := httptest.NewRecorder()
@@ -102,7 +104,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 		defer timer.Stop()
 		for {
 			var result portalInput
-			identityRequest(t, h, "GET", "/liveops/foundation/api/basicom/job/log?jobOid="+job, nil, admin, 200, &result)
+			identityRequest(t, h, "GET", httpx.LegacyPrefix+"/foundation/api/basicom/job/log?jobOid="+job, nil, admin, 200, &result)
 			data, ok := result["data"].(map[string]any)
 			if !ok {
 				t.Fatal(result)
@@ -212,7 +214,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 			t.Fatal("collected file mismatch", receipt)
 		}
 		for _, suffix := range []string{"", "&type=basement"} {
-			w = identityRequest(t, h, "GET", "/liveops/opsSalt/api/salt/downLoadMasterFile?hostName="+row["serverName"].(string)+"&targetFile=/opt/hiops/files/config/service.cfg"+suffix, nil, admin, 200, nil)
+			w = identityRequest(t, h, "GET", httpx.LegacyPrefix+"/opsSalt/api/salt/downLoadMasterFile?hostName="+row["serverName"].(string)+"&targetFile=/opt/hiops/files/config/service.cfg"+suffix, nil, admin, 200, nil)
 			if w.Body.String() != expected {
 				t.Fatal("original host download mismatch", w.Body.Len())
 			}
@@ -260,7 +262,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	exec("INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES('offline','main','offline','staging','192.0.2.99','offline')")
 	in.Servers = []basicServer{{HostName: "offline", Address: "192.0.2.99"}}
 	job = call("pushfile", "lost", in, "200")
-	exec("UPDATE liveops_basic_jobs SET deadline=clock_timestamp()-interval '1 second' WHERE job=$1", job)
+	exec("UPDATE "+store.LegacyTablePrefix+"basic_jobs SET deadline=clock_timestamp()-interval '1 second' WHERE job=$1", job)
 	if work, e := s.expireBasicJob(t.Context()); !work || e != nil {
 		t.Fatal(work, e)
 	}
@@ -269,7 +271,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	identityRequest(t, h, "POST", testSystemEnvironments, portalInput{"name": "其他文件环境", "class": "staging"}, admin, 201, &other)
 	identityRequest(t, h, "POST", testNativeAPI+"/session/environment", portalInput{"environmentId": other.ID}, admin, 200, nil)
 	var denied portalInput
-	identityRequest(t, h, "GET", "/liveops/opsSalt/api/salt/downLoadMasterFile?hostName=edge1&targetFile=/opt/hiops/files/config/service.cfg", nil, admin, 200, &denied)
+	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/opsSalt/api/salt/downLoadMasterFile?hostName=edge1&targetFile=/opt/hiops/files/config/service.cfg", nil, admin, 200, &denied)
 	if denied["code"] != "201" {
 		t.Fatal("another environment read the file", denied)
 	}

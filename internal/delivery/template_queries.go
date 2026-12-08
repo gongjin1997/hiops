@@ -12,11 +12,12 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 )
 
-const BucketListPath = "/liveops/model/api/deploy/bucket/list"
-const ProjectParamsPath = "/liveops/model/api/project/manage/getProjectParams"
+const BucketListPath = httpx.LegacyPrefix + "/model/api/deploy/bucket/list"
+const ProjectParamsPath = httpx.LegacyPrefix + "/model/api/project/manage/getProjectParams"
 
 // The released params object also has storage credential fields. Only the
 // settings used as browser metadata are selected from the dictionary.

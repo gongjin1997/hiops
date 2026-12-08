@@ -12,6 +12,7 @@ import (
 
 	"hiops/internal/delivery"
 	"hiops/internal/objectstore"
+	hiopsstore "hiops/internal/store"
 )
 
 func TestParameterImportUsesTheAcceptedEnvironment(t *testing.T) {
@@ -39,7 +40,7 @@ func TestParameterImportUsesTheAcceptedEnvironment(t *testing.T) {
 			t.Fatal("import was not accepted in its requested environment")
 		}
 		var environment, app, actor string
-		if err := target.DB.QueryRow(`SELECT environment,application,actor FROM liveops_service_parameter_import_work WHERE project='same-project'`).Scan(&environment, &app, &actor); err != nil ||
+		if err := target.DB.QueryRow(`SELECT environment,application,actor FROM `+hiopsstore.LegacyTablePrefix+`service_parameter_import_work WHERE project='same-project'`).Scan(&environment, &app, &actor); err != nil ||
 			environment != target.legacyProject() || app != target.legacyAppID() || actor != "initial-admin" {
 			t.Fatal("queue scope was not taken from the authenticated environment", err)
 		}
@@ -49,7 +50,7 @@ func TestParameterImportUsesTheAcceptedEnvironment(t *testing.T) {
 		t.Fatal("root environment made no progress", did, err)
 	}
 	var pending, written int
-	if err := child.db.QueryRow(`SELECT (SELECT count(*) FROM liveops_service_parameter_import_work),
+	if err := child.db.QueryRow(`SELECT (SELECT count(*) FROM `+hiopsstore.LegacyTablePrefix+`service_parameter_import_work),
  (SELECT count(*) FROM legacy_deploy_parameter_version WHERE key_name='same-key')`).Scan(&pending, &written); err != nil || pending != 1 || written != 0 {
 		t.Fatal("root worker touched the child environment", pending, written, err)
 	}
@@ -107,14 +108,14 @@ func TestParameterImportRechecksApplicationGrantAndRoute(t *testing.T) {
 	if accepted["data"] != "成功导入1个文件" {
 		t.Fatal("restored application grant did not admit")
 	}
-	if _, err := s.DB.Exec(`INSERT INTO liveops_environment_bindings(env,source,source_name,name,enabled,creator,updater)
+	if _, err := s.DB.Exec(`INSERT INTO ` + hiopsstore.LegacyTablePrefix + `environment_bindings(env,source,source_name,name,enabled,creator,updater)
  VALUES('main','protected-test','fixture','fixture',false,'initial-admin','initial-admin')`); err != nil {
 		t.Fatal(err)
 	}
 	if did, err := s.processParameterImports(t.Context()); !did || err != nil || calls.Load() != 0 {
 		t.Fatal("disabled runtime route policy allowed an object read", did, err, calls.Load())
 	}
-	if _, err := s.DB.Exec(`UPDATE liveops_environment_bindings SET enabled=true WHERE env='main' AND source='protected-test'`); err != nil {
+	if _, err := s.DB.Exec(`UPDATE ` + hiopsstore.LegacyTablePrefix + `environment_bindings SET enabled=true WHERE env='main' AND source='protected-test'`); err != nil {
 		t.Fatal(err)
 	}
 	identityRequest(t, handler, "POST", path, file, user, 200, &accepted)

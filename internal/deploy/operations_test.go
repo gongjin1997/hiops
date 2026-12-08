@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"fmt"
+	"hiops/internal/store"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -43,7 +44,7 @@ func TestAppModelStacks(t *testing.T) {
 	if len(out.objects("data")) != 1 || out.objects("data")[0].string("stackId") != stack {
 		t.Fatal(out)
 	}
-	if _, err := db.Exec(`INSERT INTO liveops_deployment_doc(family,id,payload) VALUES
+	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES
 ('dp_stack_log_t','mine',jsonb_build_object('appId','owner','stackId',$1::text)),
 ('dp_stack_log_t','theirs',jsonb_build_object('appId','foreign','stackId',$1::text))`, stack); err != nil {
 		t.Fatal(err)
@@ -63,7 +64,7 @@ func TestAppModelJobMutations(t *testing.T) {
 	m := http.NewServeMux()
 	Register(m, db, func(h http.Handler) http.Handler { return h }, nil)
 	call := appDeployFixture(t, m)
-	if _, err := db.Exec(`INSERT INTO liveops_deployment_doc(family,id,payload) VALUES
+	if _, err := db.Exec(`INSERT INTO ` + store.LegacyTablePrefix + `deployment_doc(family,id,payload) VALUES
 ('dp_appmodel_job_t','parent','{"appId":"owner","status":"running","taskList":[{"taskId":"child","taskType":"app"},{"taskId":"boundary","taskType":"script"}]}'),
 ('dp_appmodel_job_t','child','{"appId":"owner","parentId":"parent","status":"create","taskList":[{"taskId":"task","taskType":"script"}]}'),
 ('dp_appmodel_job_t','foreign','{"appId":"foreign","parentId":"parent","status":"running"}'),
@@ -79,15 +80,15 @@ func TestAppModelJobMutations(t *testing.T) {
 	call("POST", DeployPrefix+"/modifyJobStatus", "owner", `{"jobId":"parent","newStatus":"stop"}`, "200")
 	call("POST", DeployPrefix+"/modifyJobStatus", "owner", `{"jobId":"parent","newStatus":"fail"}`, "201")
 	var count int
-	if err := db.QueryRow(`SELECT count(*) FROM liveops_deployment_doc WHERE id IN('parent','child','task') AND payload->>'status'='stop'`).Scan(&count); err != nil || count != 3 {
+	if err := db.QueryRow(`SELECT count(*) FROM ` + store.LegacyTablePrefix + `deployment_doc WHERE id IN('parent','child','task') AND payload->>'status'='stop'`).Scan(&count); err != nil || count != 3 {
 		t.Fatal(count, err)
 	}
 	call("POST", DeployPrefix+"/deleteJobs", "owner", `{"jobIds":["parent","foreign"]}`, "201")
 	call("POST", DeployPrefix+"/deleteJobs", "owner", `{"jobIds":["parent"]}`, "200")
-	if err := db.QueryRow(`SELECT count(*) FROM liveops_deployment_doc WHERE id IN('foreign','boundary') AND payload->>'status'='running'`).Scan(&count); err != nil || count != 2 {
+	if err := db.QueryRow(`SELECT count(*) FROM ` + store.LegacyTablePrefix + `deployment_doc WHERE id IN('foreign','boundary') AND payload->>'status'='running'`).Scan(&count); err != nil || count != 2 {
 		t.Fatal(count, err)
 	}
-	if err := db.QueryRow(`SELECT count(*) FROM liveops_deployment_doc`).Scan(&count); err != nil || count != 2 {
+	if err := db.QueryRow(`SELECT count(*) FROM ` + store.LegacyTablePrefix + `deployment_doc`).Scan(&count); err != nil || count != 2 {
 		t.Fatal(count, err)
 	}
 }
@@ -103,7 +104,7 @@ func TestAppModelLocalJobResume(t *testing.T) {
 		{modelJobFamily, "blocked", `{"appId":"owner","pluginType":"local","status":"stop","taskList":[{"taskType":"startStep","taskId":"rollback"},{"taskType":"script","taskId":"remote-stage"}]}`},
 		{taskFamily, "rollback", `{"appId":"owner","jobId":"blocked","status":"stop","taskType":"startStep"}`},
 	} {
-		if _, err := db.Exec("INSERT INTO liveops_deployment_doc(family,id,payload) VALUES ($1,$2,$3::jsonb)", row.family, row.id, row.payload); err != nil {
+		if _, err := db.Exec("INSERT INTO "+store.LegacyTablePrefix+"deployment_doc(family,id,payload) VALUES ($1,$2,$3::jsonb)", row.family, row.id, row.payload); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -116,22 +117,22 @@ func TestAppModelLocalJobResume(t *testing.T) {
 	call("POST", endpoint, "owner", `{"jobId":"remote","newStatus":"stop"}`, "200")
 	call("POST", endpoint, "owner", `{"jobId":"remote","newStatus":"running"}`, "201")
 	var remoteStatus, providerStatus string
-	if err := db.QueryRow(`SELECT payload->>'status',payload->>'providerStatus' FROM liveops_deployment_doc WHERE family=$1 AND id='remote'`, modelJobFamily).Scan(&remoteStatus, &providerStatus); err != nil || remoteStatus != "stop" || providerStatus != "running" {
+	if err := db.QueryRow(`SELECT payload->>'status',payload->>'providerStatus' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id='remote'`, modelJobFamily).Scan(&remoteStatus, &providerStatus); err != nil || remoteStatus != "stop" || providerStatus != "running" {
 		t.Fatal("local stop changed the known remote receipt", remoteStatus, providerStatus, err)
 	}
 	call("POST", endpoint, "owner", `{"jobId":"parent-run","newStatus":"running"}`, "200")
 	call("POST", endpoint, "owner", `{"jobId":"parent-run","newStatus":"running"}`, "200")
 	var completed, attempts int
-	if err := db.QueryRow(`SELECT count(*) FROM liveops_deployment_doc WHERE id IN ('parent-run','child-run','done','interrupted')
+	if err := db.QueryRow(`SELECT count(*) FROM ` + store.LegacyTablePrefix + `deployment_doc WHERE id IN ('parent-run','child-run','done','interrupted')
  AND payload->>'status'='success'`).Scan(&completed); err != nil || completed != 4 {
 		t.Fatal("resumed parent, child or task did not complete", completed, err)
 	}
-	if err := db.QueryRow(`SELECT count(*) FROM liveops_deployment_doc WHERE family=$1
+	if err := db.QueryRow(`SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1
  AND payload->>'taskId'='interrupted'`, taskLogFamily).Scan(&attempts); err != nil || attempts != 1 {
 		t.Fatal("local control was repeated after confirmed completion", attempts, err)
 	}
 	var state string
-	if err := db.QueryRow("SELECT payload->>'status' FROM liveops_deployment_doc WHERE family=$1 AND id='rollback'", taskFamily).Scan(&state); err != nil || state != "stop" {
+	if err := db.QueryRow("SELECT payload->>'status' FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND id='rollback'", taskFamily).Scan(&state); err != nil || state != "stop" {
 		t.Fatal("failed plan left partial local progress", state, err)
 	}
 }
@@ -150,7 +151,7 @@ func TestAppModelJobGroupOutcome(t *testing.T) {
 		{modelJobFamily, "old-member", `{"appId":"owner","groupId":"old-name","jobName":"old-member","status":"running"}`},
 		{modelJobFamily, "ambiguous-member", `{"appId":"owner","groupId":"duplicate-name","jobName":"ambiguous-member","status":"running"}`},
 	} {
-		if _, err := db.Exec("INSERT INTO liveops_deployment_doc(family,id,payload) VALUES ($1,$2,$3::jsonb)", row.family, row.id, row.payload); err != nil {
+		if _, err := db.Exec("INSERT INTO "+store.LegacyTablePrefix+"deployment_doc(family,id,payload) VALUES ($1,$2,$3::jsonb)", row.family, row.id, row.payload); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -160,7 +161,7 @@ func TestAppModelJobGroupOutcome(t *testing.T) {
 	const endpoint = DeployPrefix + "/modifyJobStatus"
 	call("POST", endpoint, "owner", `{"jobId":"new-failure","newStatus":"fail"}`, "200")
 	var state, member string
-	if err := db.QueryRow(`SELECT payload->>'status',payload#>>'{groupMembers,0,status}' FROM liveops_deployment_doc
+	if err := db.QueryRow(`SELECT payload->>'status',payload#>>'{groupMembers,0,status}' FROM `+store.LegacyTablePrefix+`deployment_doc
 WHERE family=$1 AND id='new-group'`, modelGroupJobFamily).Scan(&state, &member); err != nil || state != "running" || member != "fail" {
 		t.Fatal("group completed while sibling still running", state, member, err)
 	}
@@ -168,7 +169,7 @@ WHERE family=$1 AND id='new-group'`, modelGroupJobFamily).Scan(&state, &member);
 	call("POST", endpoint, "owner", `{"jobId":"old-member","newStatus":"success"}`, "200")
 	call("POST", endpoint, "owner", `{"jobId":"ambiguous-member","newStatus":"success"}`, "200")
 	for id, expected := range map[string]string{"new-group": "fail", "old-group": "success", "forged-group": "running", "later-same-name": "running", "ambiguous-one": "running", "ambiguous-two": "running"} {
-		if err := db.QueryRow("SELECT payload->>'status' FROM liveops_deployment_doc WHERE family=$1 AND id=$2",
+		if err := db.QueryRow("SELECT payload->>'status' FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND id=$2",
 			modelGroupJobFamily, id).Scan(&state); err != nil || state != expected {
 			t.Fatal("wrong group outcome or application scope", id, state, err)
 		}
@@ -184,7 +185,7 @@ type runtimeStepFixture struct {
 
 func (f *runtimeStepFixture) tick() error {
 	ctx := f.t.Context()
-	if _, err := f.s.db.ExecContext(ctx, `UPDATE liveops_deployment_doc SET payload=payload-'controlCheckedAt' WHERE payload ? 'controlCheckedAt'`); err != nil {
+	if _, err := f.s.db.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=payload-'controlCheckedAt' WHERE payload ? 'controlCheckedAt'`); err != nil {
 		return err
 	}
 	return f.s.reconcileLocalControls(ctx, "owner", func(context.Context, string) (bool, error) { return true, nil })
@@ -193,7 +194,7 @@ func (f *runtimeStepFixture) tick() error {
 func (f *runtimeStepFixture) state(id string) string {
 	f.t.Helper()
 	var v string
-	if err := f.s.db.QueryRow("SELECT payload->>'status' FROM liveops_deployment_doc WHERE id=$1", id).Scan(&v); err != nil {
+	if err := f.s.db.QueryRow("SELECT payload->>'status' FROM "+store.LegacyTablePrefix+"deployment_doc WHERE id=$1", id).Scan(&v); err != nil {
 		f.t.Fatal(err)
 	}
 	return v
@@ -202,7 +203,7 @@ func (f *runtimeStepFixture) state(id string) string {
 func (f *runtimeStepFixture) task(job, name string) string {
 	f.t.Helper()
 	var id string
-	if err := f.s.db.QueryRow("SELECT id FROM liveops_deployment_doc WHERE family=$1 AND payload->>'jobId'=$2 AND payload->>'taskName'=$3", taskFamily, job, name).Scan(&id); err != nil {
+	if err := f.s.db.QueryRow("SELECT id FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND payload->>'jobId'=$2 AND payload->>'taskName'=$3", taskFamily, job, name).Scan(&id); err != nil {
 		f.t.Fatal(err)
 	}
 	return id

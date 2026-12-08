@@ -11,9 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
 	"hiops/internal/objectstore"
-	"hiops/internal/configcenter"
+	"hiops/internal/store"
 )
 
 func TestLocalConfigRevisionsAndOneTimeFetch(t *testing.T) {
@@ -66,7 +67,7 @@ func TestLocalConfigRevisionsAndOneTimeFetch(t *testing.T) {
 		t.Fatal(files)
 	}
 	var exposed bool
-	if err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM liveops_config_revision WHERE position(convert_to('production','UTF8') in contents)>0)").Scan(&exposed); err != nil || exposed {
+	if err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM " + store.LegacyTablePrefix + "config_revision WHERE position(convert_to('production','UTF8') in contents)>0)").Scan(&exposed); err != nil || exposed {
 		t.Fatal("stored plain text", err)
 	}
 	if call("POST", configcenter.SecretPath, map[string]string{"userid": "other", "option": "reset"}, 200)["code"] == "200" {
@@ -121,7 +122,7 @@ func TestLocalConfigRevisionsAndOneTimeFetch(t *testing.T) {
 		t.Fatal(del)
 	}
 	var count int
-	if err = db.QueryRow("SELECT count(*) FROM liveops_config_revision").Scan(&count); err != nil || count != 0 {
+	if err = db.QueryRow("SELECT count(*) FROM " + store.LegacyTablePrefix + "config_revision").Scan(&count); err != nil || count != 0 {
 		t.Fatal("orphan revision", count, err)
 	}
 	if _, err = db.Exec("UPDATE memberships SET role='viewer' WHERE user_id='initial-admin'"); err != nil {

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 func TestSameOBSCopyEmptyListing(t *testing.T) {
@@ -100,11 +101,11 @@ func TestSameOBSCopyEmptyListing(t *testing.T) {
 	Register(mux, db, nil, opts)
 	queue := func(id string) {
 		t.Helper()
-		if _, err := db.Exec("INSERT INTO liveops_package_versions(id,metadata) VALUES($1,'{\"projectcode\":\"fixture\",\"operateType\":\"nuzip\"}')", id); err != nil {
+		if _, err := db.Exec("INSERT INTO "+store.LegacyTablePrefix+"package_versions(id,metadata) VALUES($1,'{\"projectcode\":\"fixture\",\"operateType\":\"nuzip\"}')", id); err != nil {
 			t.Fatal(err)
 		}
 		row := object{"type": "package", "origpath": id + "/", "currpath": id + "/", "iszippack": "1", "isorigpackexist": "1"}
-		if _, err := db.Exec("INSERT INTO liveops_package_items(id,version_id,metadata,sequence_no) VALUES($1,$1,$2,1)", id, document(row)); err != nil {
+		if _, err := db.Exec("INSERT INTO "+store.LegacyTablePrefix+"package_items(id,version_id,metadata,sequence_no) VALUES($1,$1,$2,1)", id, document(row)); err != nil {
 			t.Fatal(err)
 		}
 		req := httptest.NewRequest("POST", ruleFoundation+"autoMove", strings.NewReader(document(object{"id": id})))
@@ -119,7 +120,7 @@ func TestSameOBSCopyEmptyListing(t *testing.T) {
 	status := func(id, want string) {
 		t.Helper()
 		var got, source string
-		if err := db.QueryRow("SELECT metadata->>'iscurrpackexist',metadata->>'isorigpackexist' FROM liveops_package_items WHERE id=$1", id).Scan(&got, &source); err != nil || got != want || source != "1" {
+		if err := db.QueryRow("SELECT metadata->>'iscurrpackexist',metadata->>'isorigpackexist' FROM "+store.LegacyTablePrefix+"package_items WHERE id=$1", id).Scan(&got, &source); err != nil || got != want || source != "1" {
 			t.Fatalf("%s receipt %q source %q, want %q and source 1: %v", id, got, source, want, err)
 		}
 	}
@@ -132,14 +133,14 @@ func TestSameOBSCopyEmptyListing(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stored string
-	if err := db.QueryRow("SELECT metadata#>>'{_sameOBSCurrent,files}' FROM liveops_package_items WHERE id='empty'").Scan(&stored); err != nil || stored != "[]" {
+	if err := db.QueryRow("SELECT metadata#>>'{_sameOBSCurrent,files}' FROM " + store.LegacyTablePrefix + "package_items WHERE id='empty'").Scan(&stored); err != nil || stored != "[]" {
 		t.Fatalf("complete empty prefix checkpoint %q: %v", stored, err)
 	}
 	status("empty", "2")
 	// The first worker has finished enumeration and exited before committing
 	// its status. The restart should observe the empty plan, not the late key.
 	late.Store(true)
-	if _, err := db.Exec("UPDATE liveops_package_work SET expires=clock_timestamp()-interval '1 second' WHERE item='empty'"); err != nil {
+	if _, err := db.Exec("UPDATE " + store.LegacyTablePrefix + "package_work SET expires=clock_timestamp()-interval '1 second' WHERE item='empty'"); err != nil {
 		t.Fatal(err)
 	}
 	var schema string

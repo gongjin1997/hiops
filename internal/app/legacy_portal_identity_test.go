@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"hiops/internal/httpx"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -48,7 +49,7 @@ func TestNativeAccountLifecycle(t *testing.T) {
 		}
 	}
 	login := func(user, password string) *httptest.ResponseRecorder {
-		return do("POST", "/liveops/api/v1/login", map[string]string{"username": user, "password": password}, nil)
+		return do("POST", httpx.LegacyPrefix+"/api/v1/login", map[string]string{"username": user, "password": password}, nil)
 	}
 	cookieOf := func(w *httptest.ResponseRecorder) *http.Cookie {
 		t.Helper()
@@ -69,10 +70,10 @@ func TestNativeAccountLifecycle(t *testing.T) {
 			t.Fatalf("old login accepted: %s", p)
 		}
 	}
-	read(do("GET", "/liveops/api/v1/accounts", nil, nil), 401, nil)
-	read(do("GET", "/liveops/api/v1/ui/header/user", nil, nil), 401, nil)
+	read(do("GET", httpx.LegacyPrefix+"/api/v1/accounts", nil, nil), 401, nil)
+	read(do("GET", httpx.LegacyPrefix+"/api/v1/ui/header/user", nil, nil), 401, nil)
 	var profile map[string]any
-	read(do("GET", "/liveops/api/v1/ui/header/user", nil, admin), 200, &profile)
+	read(do("GET", httpx.LegacyPrefix+"/api/v1/ui/header/user", nil, admin), 200, &profile)
 	if profile["userId"] != "initial-admin" {
 		t.Fatal(profile["userId"])
 	}
@@ -81,8 +82,8 @@ func TestNativeAccountLifecycle(t *testing.T) {
 		Code    string
 	}
 	var first, next codeResult
-	read(do("POST", "/liveops/api/v1/accounts", map[string]any{"name": "部署人员", "username": "deployer"}, admin), 201, &first)
-	path := "/liveops/api/v1/accounts/" + first.Account.ID
+	read(do("POST", httpx.LegacyPrefix+"/api/v1/accounts", map[string]any{"name": "部署人员", "username": "deployer"}, admin), 201, &first)
+	path := httpx.LegacyPrefix + "/api/v1/accounts/" + first.Account.ID
 	read(do("POST", path+"/credential", nil, admin), 200, &next)
 	if next.Code == first.Code || len(next.Code) != 64 {
 		t.Fatal("new credential")
@@ -93,7 +94,7 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	}
 	password := strings.Repeat("部署环境", 23)
 	activate := func(code string) *httptest.ResponseRecorder {
-		return do("POST", "/liveops/api/v1/account/activate", map[string]string{"code": code, "password": password}, nil)
+		return do("POST", httpx.LegacyPrefix+"/api/v1/account/activate", map[string]string{"code": code, "password": password}, nil)
 	}
 	read(activate(first.Code), 422, nil)
 	var wg sync.WaitGroup
@@ -115,13 +116,13 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	read(l, 200, nil)
 	user := cookieOf(l)
 	var projects []any
-	read(do("GET", "/liveops/api/v1/environments", nil, user), 200, &projects)
+	read(do("GET", httpx.LegacyPrefix+"/api/v1/environments", nil, user), 200, &projects)
 	if len(projects) != 0 {
 		t.Fatal("automatic project grant")
 	}
-	read(do("GET", "/liveops/api/v1/accounts", nil, user), 403, nil)
+	read(do("GET", httpx.LegacyPrefix+"/api/v1/accounts", nil, user), 403, nil)
 	read(do("PATCH", path, map[string]bool{"enabled": false}, admin), 200, nil)
-	read(do("GET", "/liveops/api/v1/session", nil, user), 401, nil)
+	read(do("GET", httpx.LegacyPrefix+"/api/v1/session", nil, user), 401, nil)
 	read(login("deployer", password), 401, nil)
 	read(do("POST", path+"/credential", nil, admin), 409, nil)
 	read(do("PATCH", path, map[string]bool{"enabled": true}, admin), 200, nil)
@@ -129,11 +130,11 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	read(l, 200, nil)
 	var reset codeResult
 	read(do("POST", path+"/credential", nil, admin), 200, &reset)
-	read(do("GET", "/liveops/api/v1/session", nil, cookieOf(l)), 401, nil)
+	read(do("GET", httpx.LegacyPrefix+"/api/v1/session", nil, cookieOf(l)), 401, nil)
 	read(login("deployer", password), 401, nil)
 	read(activate(reset.Code), 200, nil)
-	read(do("PATCH", "/liveops/api/v1/accounts/initial-admin", map[string]bool{"enabled": false}, admin), 409, nil)
-	read(do("PATCH", "/liveops/api/v1/accounts/initial-admin", map[string]bool{"isAdmin": false}, admin), 409, nil)
+	read(do("PATCH", httpx.LegacyPrefix+"/api/v1/accounts/initial-admin", map[string]bool{"enabled": false}, admin), 409, nil)
+	read(do("PATCH", httpx.LegacyPrefix+"/api/v1/accounts/initial-admin", map[string]bool{"isAdmin": false}, admin), 409, nil)
 	var events int
 	if e := db.QueryRow("SELECT count(*) FROM account_events WHERE subject=$1", first.Account.ID).Scan(&events); e != nil || events < 7 {
 		t.Fatal("account audit", events)

@@ -10,9 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/iacprovider"
 	"hiops/internal/delivery"
+	"hiops/internal/iacprovider"
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 func TestEngineeringTemplatesSelectAndImportVersionedFiles(t *testing.T) {
@@ -69,7 +70,7 @@ func TestEngineeringTemplatesSelectAndImportVersionedFiles(t *testing.T) {
 		t.Fatal(imported)
 	}
 	var n int
-	if e = db.QueryRow("SELECT count(*) FROM liveops_deployment_doc WHERE id='cache' AND payload->>'appId'='main'").Scan(&n); e != nil || n != 1 {
+	if e = db.QueryRow("SELECT count(*) FROM " + store.LegacyTablePrefix + "deployment_doc WHERE id='cache' AND payload->>'appId'='main'").Scan(&n); e != nil || n != 1 {
 		t.Fatal("model was not imported", n, e)
 	}
 	bad := call("/import/obs?projectId=project-tpl", []portalInput{{"deployType": "iac", "filePath": "../other.json"}, {"deployType": "appDeploy", "appid": "other", "id": "private", "templateType": "model"}}, "200")["data"].([]any)
@@ -281,7 +282,7 @@ func TestEngineeringTemplateQueueAndStageValidation(t *testing.T) {
 	}
 	fresh := call("select/obs", nil, true)["data"].([]any)[0].(map[string]any)
 	call("import/obs/async", []portalInput{fresh}, true)
-	exec("UPDATE liveops_engineering_template_work SET state='running',lease='abandoned',expires=now()-interval '1 second' WHERE operation='import'")
+	exec("UPDATE " + store.LegacyTablePrefix + "engineering_template_work SET state='running',lease='abandoned',expires=now()-interval '1 second' WHERE operation='import'")
 	work(true)
 	if !strings.Contains(portalText(progress()["templateList"].([]any)[0].(map[string]any), "message"), "回执中断") {
 		t.Fatal(progress())
@@ -327,7 +328,7 @@ func TestEngineeringTemplateValidationUsesMappedInputsAndProviderGrammar(t *test
 	exec(`INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,parameter_type,version_tag,appid,version_time,mapping) VALUES
  ('service','limit','service-value','service','last','main',1,'custom'),('incorrect','limit','other-value','service','last','main',1,'no'),
  ('shared','limit','global-value','global','last','main',1,NULL)`)
-	exec(`INSERT INTO liveops_deployment_doc(family,id,payload) VALUES
+	exec(`INSERT INTO ` + store.LegacyTablePrefix + `deployment_doc(family,id,payload) VALUES
  ('dp_appmodel_t','local','{"appId":"main","stepParams":[{"name":"limit"}]}'),
  ('dp_appmodelgroup_t','group','{"appId":"main","stepParams":[{"name":"missing"}]}')`)
 	project, e := s.templateProject(t.Context(), "upgrade")

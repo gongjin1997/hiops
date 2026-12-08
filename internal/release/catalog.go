@@ -1,9 +1,6 @@
 package release
 
 import (
-	"hiops/internal/audit"
-	"hiops/internal/httpx"
-	"hiops/internal/store"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -12,6 +9,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"hiops/internal/audit"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
 	"io"
 	"mime"
 	"net/http"

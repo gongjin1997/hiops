@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"fmt"
+	"hiops/internal/store"
 	"net/http"
 	"strings"
 	"testing"
@@ -37,10 +38,10 @@ func TestAppModelGroupMapsWaitingOutputs(t *testing.T) {
 	jobID := run.objects("groupMembers")[0].string("jobId")
 	var task, skipped, display string
 	err := db.QueryRow(`SELECT
- (SELECT t.payload->>'execBody' FROM liveops_deployment_doc t WHERE t.family=$1 AND t.payload->>'jobId'=$3 AND t.payload->>'taskName'='map'),
- (SELECT l.payload#>>'{execResult,0,msg}' FROM liveops_deployment_doc l JOIN liveops_deployment_doc t ON t.id=l.payload->>'taskId'
+ (SELECT t.payload->>'execBody' FROM `+store.LegacyTablePrefix+`deployment_doc t WHERE t.family=$1 AND t.payload->>'jobId'=$3 AND t.payload->>'taskName'='map'),
+ (SELECT l.payload#>>'{execResult,0,msg}' FROM `+store.LegacyTablePrefix+`deployment_doc l JOIN `+store.LegacyTablePrefix+`deployment_doc t ON t.id=l.payload->>'taskId'
   WHERE t.family=$1 AND l.family=$2 AND t.payload->>'jobId'=$3 AND t.payload->>'taskName'='next'),
- (SELECT payload->>'inputParams' FROM liveops_deployment_doc WHERE family=$4 AND id=$3)`, taskFamily, taskLogFamily, jobID, modelJobFamily).Scan(&task, &skipped, &display)
+ (SELECT payload->>'inputParams' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$4 AND id=$3)`, taskFamily, taskLogFamily, jobID, modelJobFamily).Scan(&task, &skipped, &display)
 	if err != nil || skipped != "skip=true,步骤跳过" || !strings.Contains(task, source) || !strings.Contains(task, "dependList") ||
 		!strings.Contains(display, `"mapped": true`) || !strings.Contains(display, "targets") || strings.Contains(display, "fixture-host-") ||
 		strings.Contains(display, `"value"`) {
@@ -48,17 +49,17 @@ func TestAppModelGroupMapsWaitingOutputs(t *testing.T) {
 	}
 	for _, name := range []string{"peer", "duplicate-target"} {
 		var message string
-		err := db.QueryRow(`SELECT l.payload#>>'{execResult,0,msg}' FROM liveops_deployment_doc t
- JOIN liveops_deployment_doc l ON l.family=$1 AND l.payload->>'taskId'=t.id
+		err := db.QueryRow(`SELECT l.payload#>>'{execResult,0,msg}' FROM `+store.LegacyTablePrefix+`deployment_doc t
+ JOIN `+store.LegacyTablePrefix+`deployment_doc l ON l.family=$1 AND l.payload->>'taskId'=t.id
  WHERE t.family=$2 AND t.payload->>'jobId'=$3 AND t.payload->>'taskName'=$4`, taskLogFamily, taskFamily, jobID, name).Scan(&message)
 		if err != nil || message != "skip=true,步骤跳过" {
 			t.Errorf("%s received %q (%v)", name, message, err)
 		}
 	}
 	var nested string
-	err = db.QueryRow(`SELECT l.payload#>>'{execResult,0,msg}' FROM liveops_deployment_doc j
- JOIN liveops_deployment_doc t ON t.family=$1 AND t.payload->>'jobId'=j.id
- JOIN liveops_deployment_doc l ON l.family=$2 AND l.payload->>'taskId'=t.id
+	err = db.QueryRow(`SELECT l.payload#>>'{execResult,0,msg}' FROM `+store.LegacyTablePrefix+`deployment_doc j
+ JOIN `+store.LegacyTablePrefix+`deployment_doc t ON t.family=$1 AND t.payload->>'jobId'=j.id
+ JOIN `+store.LegacyTablePrefix+`deployment_doc l ON l.family=$2 AND l.payload->>'taskId'=t.id
  WHERE j.family=$3 AND j.payload->>'parentId'=$4 AND t.payload->>'taskName'='nested-peer'`,
 		taskFamily, taskLogFamily, modelJobFamily, jobID).Scan(&nested)
 	if err != nil || nested != "skip=true,步骤跳过" {
@@ -74,7 +75,7 @@ func TestAppModelStoppedHistoricalGroupResumesFromReceipts(t *testing.T) {
 		return m
 	}
 	call := appDeployFixture(t, router())
-	if _, err := db.Exec(`INSERT INTO liveops_deployment_doc(family,id,payload) VALUES
+	if _, err := db.Exec(`INSERT INTO ` + store.LegacyTablePrefix + `deployment_doc(family,id,payload) VALUES
 ('dp_appmodelgroupjob_t','history','{"appId":"owner","jobName":"old-group","status":"running","groupMembers":[{"jobName":"old-receiver","status":"running"},{"jobName":"old-source","status":"success"}]}'),
 ('dp_appmodel_t','receiver-model','{"appId":"owner","assAmIds":["source-model"]}'),
 ('dp_appmodel_job_t','receiver','{"appId":"owner","amId":"receiver-model","jobName":"old-receiver","groupId":"old-group","status":"running","taskList":[{"taskType":"sleepStep","taskId":"waiting"},{"taskType":"sleepStep","taskId":"mapped-skip"},{"taskType":"sleepStep","taskId":"peer-skip"}]}'),
@@ -99,21 +100,21 @@ func TestAppModelStoppedHistoricalGroupResumesFromReceipts(t *testing.T) {
 	call("POST", resume, "owner", request, "201")
 	for _, entry := range []struct{ id, status string }{{"history", "success"}, {"source", "success"}, {"receiver", "success"}, {"waiting", "success"}, {"mapped-skip", "success"}, {"missing", "stop"}, {"unconfirmed", "stop"}} {
 		var state string
-		if err := db.QueryRow("SELECT payload->>'status' FROM liveops_deployment_doc WHERE id=$1", entry.id).Scan(&state); err != nil || state != entry.status {
+		if err := db.QueryRow("SELECT payload->>'status' FROM "+store.LegacyTablePrefix+"deployment_doc WHERE id=$1", entry.id).Scan(&state); err != nil || state != entry.status {
 			t.Fatalf("%s: %s (%v)", entry.id, state, err)
 		}
 	}
 	var emittedCount int
 	var preserved, skipped string
 	err := db.QueryRow(`SELECT
- (SELECT count(*) FROM liveops_deployment_doc WHERE family=$1 AND payload->>'taskId'='emitted'),
- (SELECT payload->>'endDate' FROM liveops_deployment_doc WHERE family=$2 AND id='emitted'),
- (SELECT payload#>>'{execResult,0,msg}' FROM liveops_deployment_doc WHERE family=$1 AND payload->>'taskId'='mapped-skip')`, taskLogFamily, taskFamily).Scan(&emittedCount, &preserved, &skipped)
+ (SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'taskId'='emitted'),
+ (SELECT payload->>'endDate' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$2 AND id='emitted'),
+ (SELECT payload#>>'{execResult,0,msg}' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'taskId'='mapped-skip')`, taskLogFamily, taskFamily).Scan(&emittedCount, &preserved, &skipped)
 	if err != nil || emittedCount != 1 || preserved != "completed" || skipped != "skip=true,步骤跳过" {
 		t.Fatalf("working from saved receipts: %d %q %q (%v)", emittedCount, preserved, skipped, err)
 	}
 	var peer string
-	if err := db.QueryRow(`SELECT (payload->>'execBody')::jsonb->>'skip' FROM liveops_deployment_doc
+	if err := db.QueryRow(`SELECT (payload->>'execBody')::jsonb->>'skip' FROM `+store.LegacyTablePrefix+`deployment_doc
  WHERE family=$1 AND id='peer-skip' AND payload->>'status'='success'`, taskFamily).Scan(&peer); err != nil || peer != "true" {
 		t.Fatalf("historical string execution body lost its group decision: %q (%v)", peer, err)
 	}

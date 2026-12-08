@@ -26,7 +26,7 @@ func (a *agent) prepareSoftwareCache(ctx context.Context, w *work, cache, payloa
 	}
 	// Create the private temporary file first. Read-only offline caches work
 	// with an existing entry and should never cause a network write or fetch.
-	tmp, err := os.CreateTemp(cache, ".liveops-package-")
+	tmp, err := os.CreateTemp(cache, ".hiops-package-")
 	if err != nil {
 		return errSoftwareCache
 	}

@@ -20,25 +20,27 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/httpx"
+	hiopsstore "hiops/internal/store"
 )
 
 //go:embed path_rules_data.sql
 var rulesSeed string
 
-var RulesSchema = `CREATE TABLE liveops_path_ruleset (
+var RulesSchema = `CREATE TABLE ` + hiopsstore.LegacyTablePrefix + `path_ruleset (
  family text NOT NULL, id text NOT NULL, name text NOT NULL, description text, creator text NOT NULL, updater text NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(family,id), UNIQUE(family,name)
 );
-CREATE TABLE liveops_path_rule (
+CREATE TABLE ` + hiopsstore.LegacyTablePrefix + `path_rule (
  family text NOT NULL, id text NOT NULL, ruleset_id text NOT NULL, name text NOT NULL, name_cn text, obs_rule text, swr_rule text, variables jsonb NOT NULL DEFAULT '[]' CHECK(jsonb_typeof(variables)='array'),
  creator text NOT NULL, updater text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
- PRIMARY KEY(family,id), FOREIGN KEY(family,ruleset_id) REFERENCES liveops_path_ruleset(family,id) ON DELETE CASCADE,
+ PRIMARY KEY(family,id), FOREIGN KEY(family,ruleset_id) REFERENCES ` + hiopsstore.LegacyTablePrefix + `path_ruleset(family,id) ON DELETE CASCADE,
  UNIQUE(family,ruleset_id,name)
 );
-CREATE INDEX liveops_path_rule_time ON liveops_path_rule(family,ruleset_id,updated_at,id);` + rulesSeed
+CREATE INDEX ` + hiopsstore.LegacyTablePrefix + `path_rule_time ON ` + hiopsstore.LegacyTablePrefix + `path_rule(family,ruleset_id,updated_at,id);` + rulesSeed
 
-const ruleFoundation = "/liveops/foundation/api/project/"
-const ruleModel = "/liveops/model/api/project/"
+const ruleFoundation = httpx.LegacyPrefix + "/foundation/api/project/"
+const ruleModel = httpx.LegacyPrefix + "/model/api/project/"
 
 type artifactRules struct {
 	db     *sql.DB
@@ -87,9 +89,9 @@ type ruleArgumentError string
 func (e ruleArgumentError) Error() string { return string(e) }
 func (a artifactRules) table() string {
 	if a.sets {
-		return "liveops_path_ruleset"
+		return hiopsstore.LegacyTablePrefix + "path_ruleset"
 	}
-	return "liveops_path_rule"
+	return hiopsstore.LegacyTablePrefix + "path_rule"
 }
 func (a artifactRules) serve(w http.ResponseWriter, r *http.Request, action string) {
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
@@ -331,9 +333,9 @@ func (a artifactRules) storeRule(ctx context.Context, tx *sql.Tx, in, out object
 	if a.sets {
 		args = append(args, str(in["description"]))
 		if update {
-			query = `UPDATE liveops_path_ruleset SET updater=$3,updated_at=now(),name=$4,description=coalesce(nullif($5,''),description) WHERE family=$1 AND id=$2`
+			query = `UPDATE ` + hiopsstore.LegacyTablePrefix + `path_ruleset SET updater=$3,updated_at=now(),name=$4,description=coalesce(nullif($5,''),description) WHERE family=$1 AND id=$2`
 		} else {
-			query = `INSERT INTO liveops_path_ruleset(family,id,creator,updater,name,description) VALUES($1,$2,$3,$3,$4,$5)`
+			query = `INSERT INTO ` + hiopsstore.LegacyTablePrefix + `path_ruleset(family,id,creator,updater,name,description) VALUES($1,$2,$3,$3,$4,$5)`
 		}
 	} else {
 		variables, e := ruleVariables(in["variable"])
@@ -342,9 +344,9 @@ func (a artifactRules) storeRule(ctx context.Context, tx *sql.Tx, in, out object
 		}
 		args = append(args, str(in["rulesetid"]), str(in["nameCn"]), str(in["obsrule"]), str(in["swrrule"]), string(variables))
 		if update {
-			query = `UPDATE liveops_path_rule SET updater=$3,updated_at=now(),name=$4,ruleset_id=$5,name_cn=$6,obs_rule=$7,swr_rule=$8,variables=$9 WHERE family=$1 AND id=$2`
+			query = `UPDATE ` + hiopsstore.LegacyTablePrefix + `path_rule SET updater=$3,updated_at=now(),name=$4,ruleset_id=$5,name_cn=$6,obs_rule=$7,swr_rule=$8,variables=$9 WHERE family=$1 AND id=$2`
 		} else {
-			query = `INSERT INTO liveops_path_rule(family,id,creator,updater,name,ruleset_id,name_cn,obs_rule,swr_rule,variables) VALUES($1,$2,$3,$3,$4,$5,$6,$7,$8,$9)`
+			query = `INSERT INTO ` + hiopsstore.LegacyTablePrefix + `path_rule(family,id,creator,updater,name,ruleset_id,name_cn,obs_rule,swr_rule,variables) VALUES($1,$2,$3,$3,$4,$5,$6,$7,$8,$9)`
 		}
 	}
 	var data json.RawMessage
@@ -452,7 +454,7 @@ func (a artifactRules) importRules(ctx context.Context, tx *sql.Tx, in, out obje
 	}
 	set := str(in["rulesetid"])
 	var locked string
-	err := tx.QueryRowContext(ctx, "SELECT id FROM liveops_path_ruleset WHERE family=$1 AND id=$2 FOR UPDATE", a.family, set).Scan(&locked)
+	err := tx.QueryRowContext(ctx, "SELECT id FROM "+hiopsstore.LegacyTablePrefix+"path_ruleset WHERE family=$1 AND id=$2 FOR UPDATE", a.family, set).Scan(&locked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ruleArgumentError("规则组不存在！")
 	}
@@ -466,7 +468,7 @@ func (a artifactRules) importRules(ctx context.Context, tx *sql.Tx, in, out obje
 			return ruleArgumentError("规则格式错误")
 		}
 		var exists bool
-		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM liveops_path_rule WHERE family=$1 AND ruleset_id=$2 AND name=$3)", a.family, set, str(item["name"])).Scan(&exists); err != nil {
+		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+hiopsstore.LegacyTablePrefix+"path_rule WHERE family=$1 AND ruleset_id=$2 AND name=$3)", a.family, set, str(item["name"])).Scan(&exists); err != nil {
 			return err
 		}
 		if exists {

@@ -1,13 +1,13 @@
 package node
 
 import (
-	"hiops/internal/httpx"
 	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/httpx"
 	"io"
 	"net"
 	"net/http"
@@ -21,20 +21,20 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
-const MasterConfigPath = "/liveops/system/api/saltMasterConfig"
-const MasterConfigSchema = `CREATE TABLE liveops_master_configs(
+const MasterConfigPath = httpx.LegacyPrefix + "/system/api/saltMasterConfig"
+const MasterConfigSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `master_configs(
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,endpoint text NOT NULL,address inet NOT NULL,username text NOT NULL,secret bytea NOT NULL,
  properties jsonb NOT NULL CHECK(jsonb_typeof(properties)='object'),state text NOT NULL DEFAULT 'fail',running text NOT NULL DEFAULT 'fail',
  revision bigint NOT NULL DEFAULT 1,creator text NOT NULL,updater text NOT NULL,created timestamptz NOT NULL DEFAULT now(),updated timestamptz NOT NULL DEFAULT now(),
  UNIQUE(endpoint,address));
-CREATE INDEX liveops_master_address ON liveops_master_configs(address);`
+CREATE INDEX ` + store.LegacyTablePrefix + `master_address ON ` + store.LegacyTablePrefix + `master_configs(address);`
 const masterProjection = `properties||jsonb_build_object('id',id,'masterApi',endpoint,'masterIp',host(address),'username',username,'password','********','status',state,
  'runningStatus',running,'createdBy',creator,'lastUpdatedBy',updater,'createdDate',created,'lastUpdatedDate',updated)`
 
 var masterUser = regexp.MustCompile(`^[A-Za-z0-9_-]{6,30}$`)
-
 
 type saltService struct {
 	db        *sql.DB
@@ -169,7 +169,7 @@ func masterPredicates(in httpx.JSONMap) (string, []any, error) {
 			conditions = append(conditions, "id=ANY($"+strconv.Itoa(len(args))+")")
 		}
 	}
-	return " FROM liveops_master_configs WHERE " + strings.Join(conditions, " AND "), args, nil
+	return " FROM " + store.LegacyTablePrefix + "master_configs WHERE " + strings.Join(conditions, " AND "), args, nil
 }
 func (s saltService) masterOperation(r *http.Request, v httpx.PortalViewer, in httpx.JSONMap, op string) (httpx.JSONMap, error) {
 	if op == "/search" || op == "/scanMaster" {
@@ -208,7 +208,7 @@ func (s saltService) masterOperation(r *http.Request, v httpx.PortalViewer, in h
 	id := int64(httpx.IntVal(in["id"]))
 	var out httpx.JSONMap
 	if op == "" {
-		res, err := tx.ExecContext(r.Context(), "DELETE FROM liveops_master_configs WHERE id=$1", id)
+		res, err := tx.ExecContext(r.Context(), "DELETE FROM "+store.LegacyTablePrefix+"master_configs WHERE id=$1", id)
 		if err != nil {
 			return nil, err
 		}
@@ -241,7 +241,7 @@ func (s saltService) saveMaster(r *http.Request, tx *sql.Tx, v httpx.PortalViewe
 	props := httpx.JSONMap{"authmodule": "pam"}
 	state := "fail"
 	if edit {
-		err := tx.QueryRowContext(ctx, "SELECT endpoint,host(address),username,secret,properties,state FROM liveops_master_configs WHERE id=$1 FOR UPDATE", id).Scan(&oldAPI, &oldIP, &oldUser, &secret, &raw, &state)
+		err := tx.QueryRowContext(ctx, "SELECT endpoint,host(address),username,secret,properties,state FROM "+store.LegacyTablePrefix+"master_configs WHERE id=$1 FOR UPDATE", id).Scan(&oldAPI, &oldIP, &oldUser, &secret, &raw, &state)
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, nil, configError("主节点不存在")
 		}
@@ -252,7 +252,7 @@ func (s saltService) saveMaster(r *http.Request, tx *sql.Tx, v httpx.PortalViewe
 			return 0, nil, err
 		}
 	} else {
-		if err := tx.QueryRowContext(ctx, "SELECT nextval(pg_get_serial_sequence('liveops_master_configs','id'))").Scan(&id); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT nextval(pg_get_serial_sequence('"+store.LegacyTablePrefix+"master_configs','id'))").Scan(&id); err != nil {
 			return 0, nil, err
 		}
 	}
@@ -303,8 +303,8 @@ func (s saltService) saveMaster(r *http.Request, tx *sql.Tx, v httpx.PortalViewe
 			props[k] = text
 		}
 	}
-	if masterText(props, "sendFileUrl") == "" || (edit && in["sendFileUrl"] == nil && masterText(props, "sendFileUrl") == oldAPI+"/liveops/opsFile/api/fileManager/upLoadFile") {
-		props["sendFileUrl"] = api + "/liveops/opsFile/api/fileManager/upLoadFile"
+	if masterText(props, "sendFileUrl") == "" || (edit && in["sendFileUrl"] == nil && masterText(props, "sendFileUrl") == oldAPI+httpx.LegacyPrefix+"/opsFile/api/fileManager/upLoadFile") {
+		props["sendFileUrl"] = api + httpx.LegacyPrefix + "/opsFile/api/fileManager/upLoadFile"
 	}
 	encoded, e := json.Marshal(props)
 	if e != nil {
@@ -315,9 +315,9 @@ func (s saltService) saveMaster(r *http.Request, tx *sql.Tx, v httpx.PortalViewe
 		if oldIP != ip || oldAPI != api || oldUser != user || (pass != "" && pass != "********") {
 			state = "fail"
 		}
-		e = tx.QueryRowContext(ctx, `UPDATE liveops_master_configs SET endpoint=$2,address=$3,username=$4,secret=$5,properties=$6,state=$7,running=$7,revision=revision+1,updater=$8,updated=now() WHERE id=$1 RETURNING `+masterProjection, id, api, ip, user, secret, encoded, state, v.ID).Scan(&record)
+		e = tx.QueryRowContext(ctx, `UPDATE `+store.LegacyTablePrefix+`master_configs SET endpoint=$2,address=$3,username=$4,secret=$5,properties=$6,state=$7,running=$7,revision=revision+1,updater=$8,updated=now() WHERE id=$1 RETURNING `+masterProjection, id, api, ip, user, secret, encoded, state, v.ID).Scan(&record)
 	} else {
-		e = tx.QueryRowContext(ctx, `INSERT INTO liveops_master_configs(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE VALUES($1,$2,$3,$4,$5,$6,$7,$7) RETURNING `+masterProjection, id, api, ip, user, secret, encoded, v.ID).Scan(&record)
+		e = tx.QueryRowContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`master_configs(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE VALUES($1,$2,$3,$4,$5,$6,$7,$7) RETURNING `+masterProjection, id, api, ip, user, secret, encoded, v.ID).Scan(&record)
 	}
 	return id, record, e
 }
@@ -357,7 +357,7 @@ func (s saltService) probeMasters(ctx context.Context, environment string, sourc
 			return e
 		}
 		// An old response must never overwrite a replacement connection's status.
-		_, e = s.db.ExecContext(ctx, "UPDATE liveops_master_configs SET state=$3,running=$3 WHERE id=$1 AND revision=$2", x.id, x.revision, state)
+		_, e = s.db.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"master_configs SET state=$3,running=$3 WHERE id=$1 AND revision=$2", x.id, x.revision, state)
 		if e != nil {
 			return e
 		}

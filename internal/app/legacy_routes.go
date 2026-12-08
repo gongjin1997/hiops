@@ -13,6 +13,7 @@ import (
 	"hiops/internal/delivery"
 	"hiops/internal/deploy"
 	"hiops/internal/gateway"
+	"hiops/internal/httpx"
 	"hiops/internal/software"
 )
 
@@ -57,7 +58,7 @@ func (s *Server) legacyAccess(next http.Handler) http.Handler {
 				return
 			}
 		}
-		if strings.HasPrefix(r.URL.Path, "/liveops/foundation/api/obsconfig/") && r.URL.Path != "/liveops/foundation/api/obsconfig/query" && a.Role != "admin" {
+		if strings.HasPrefix(r.URL.Path, httpx.LegacyPrefix+"/foundation/api/obsconfig/") && r.URL.Path != httpx.LegacyPrefix+"/foundation/api/obsconfig/query" && a.Role != "admin" {
 			fail(w, 403, "需要环境管理员权限")
 			return
 		}
@@ -73,7 +74,7 @@ func (s *Server) legacyAccess(next http.Handler) http.Handler {
 			fail(w, 403, "管理证书或导出内容需要环境管理员权限")
 			return
 		}
-		r.Header.Set("LiveOps-Role", a.Role)
+		r.Header.Set("X-HiOPS-Role", a.Role)
 		r.Header.Del("X-USER-APPID")
 		r.Header.Del("X-USER-APPNAME")
 		r.Header.Set("appid", s.legacyAppID())
@@ -105,19 +106,19 @@ func legacyRead(r *http.Request) bool {
 	switch strings.TrimSuffix(r.URL.Path, "/") {
 	case engineeringTemplatePrefix + "/select/obs":
 		return true
-	case "/liveops/model/api/deploy/service/param/select/obs", "/liveops/model/api/project/manage/getjson", "/liveops/foundation/api/project/package-version", "/liveops/foundation/api/project/package-json", "/liveops/foundation/api/project/items-query", software.TransferPrefix + "downLoadFile", "/liveops/foundation/api/obsconfig/query", delivery.ProjectParamsPath, delivery.SpecificationPrefix + "/view", delivery.ProjectVersionsPath, cmdb.Prefix + "/host/list", gateway.RouterPrefix + "/list", delivery.CatalogPrefix + "/script/query", gateway.Prefix + "/listData", gateway.Prefix + "/queryOne", gateway.Prefix + "/queryData", gateway.Prefix + "/queryMonitor":
+	case httpx.LegacyPrefix + "/model/api/deploy/service/param/select/obs", httpx.LegacyPrefix + "/model/api/project/manage/getjson", httpx.LegacyPrefix + "/foundation/api/project/package-version", httpx.LegacyPrefix + "/foundation/api/project/package-json", httpx.LegacyPrefix + "/foundation/api/project/items-query", software.TransferPrefix + "downLoadFile", httpx.LegacyPrefix + "/foundation/api/obsconfig/query", delivery.ProjectParamsPath, delivery.SpecificationPrefix + "/view", delivery.ProjectVersionsPath, cmdb.Prefix + "/host/list", gateway.RouterPrefix + "/list", delivery.CatalogPrefix + "/script/query", gateway.Prefix + "/listData", gateway.Prefix + "/queryOne", gateway.Prefix + "/queryData", gateway.Prefix + "/queryMonitor":
 		return true
 	}
 	return false
 }
 func (s *Server) newLegacyRoutes() *http.ServeMux {
 	mux := http.NewServeMux()
-	s.registerLegacyLiveOps(mux)
+	s.registerLegacyRoutes(mux)
 	s.registerOriginalPortal(mux)
 	return mux
 }
 
-func (s *Server) registerLegacyLiveOps(mux *http.ServeMux) {
+func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 	s.registerOriginalAgentAPI(mux)
 	s.registerEngineeringTemplates(mux)
 	s.registerBasicJobs(mux)

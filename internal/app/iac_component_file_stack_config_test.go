@@ -10,11 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/deploy"
-	"hiops/internal/delivery"
-	"hiops/internal/objectstore"
 	"hiops/internal/agentproto"
 	"hiops/internal/configcenter"
+	"hiops/internal/delivery"
+	"hiops/internal/deploy"
+	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 func TestStackConfigNativeTransportPostgres(t *testing.T) {
@@ -170,7 +171,7 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	var sealed []byte
 	var size int64
 	err = s.DB.QueryRowContext(ctx, `SELECT j.fingerprint,j.parameters,o.content,j.payload,j.digest,j.size_bytes
- FROM liveops_basic_jobs j JOIN ops_job_t o ON o.job_oid=j.job WHERE j.job=$1`, transport).
+ FROM `+store.LegacyTablePrefix+`basic_jobs j JOIN ops_job_t o ON o.job_oid=j.job WHERE j.job=$1`, transport).
 		Scan(&fingerprint, &params, &exposed, &sealed, &digest, &size)
 	if err != nil || !strings.HasPrefix(fingerprint, stackConfigFileFingerprintPrefix) || bytes.Contains(sealed, []byte(firstText)) ||
 		size != int64(len(firstText)) || digest != releaseHash([]byte(firstText)) ||
@@ -210,16 +211,16 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer lock.Rollback()
-		if _, err = lock.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "liveops:release:project:"+env); err != nil {
+		if _, err = lock.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "hiops:release:project:"+env); err != nil {
 			t.Fatal(err)
 		}
 		agent(http.MethodPost, work.ID+"/result", "", work.Lease, stackResult(work, "0640"), http.StatusServiceUnavailable)
 	}()
 	agent(http.MethodPost, work.ID+"/result", "", work.Lease, stackResult(work, "0640"), 422)
-	exec("UPDATE liveops_basic_jobs SET payload=$2 WHERE job=$1", transport, []byte("fixture-invalid-seal"))
+	exec("UPDATE "+store.LegacyTablePrefix+"basic_jobs SET payload=$2 WHERE job=$1", transport, []byte("fixture-invalid-seal"))
 	agent(http.MethodGet, work.ID+"/file", "", work.Lease, nil, 409)
 	agent(http.MethodPost, work.ID+"/result", "", work.Lease, stackResult(work, "0640"), 422)
-	exec("UPDATE liveops_basic_jobs SET payload=$2 WHERE job=$1", transport, sealed)
+	exec("UPDATE "+store.LegacyTablePrefix+"basic_jobs SET payload=$2 WHERE job=$1", transport, sealed)
 	got := agent(http.MethodGet, work.ID+"/file", "", work.Lease, nil, 200)
 	if got.Body.String() != firstText || got.Header().Get("Content-Length") != "21" {
 		t.Fatalf("authorized download did not retain the admitted revision")
@@ -229,7 +230,7 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	agent(http.MethodPost, work.ID+"/result", "", work.Lease, stackResult(work, "0640"), 200)
 	// The result transaction has already published the original log before a reader polls it.
 	var status string
-	err = s.DB.QueryRowContext(ctx, "SELECT payload->>'status' FROM liveops_deployment_doc WHERE family='dp_stack_log_t' AND id=$1", id).Scan(&status)
+	err = s.DB.QueryRowContext(ctx, "SELECT payload->>'status' FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family='dp_stack_log_t' AND id=$1", id).Scan(&status)
 	if err != nil || status != "success" {
 		t.Fatalf("original log did not enter the same terminal transaction: %v %s", err, status)
 	}
@@ -247,8 +248,8 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	agent(http.MethodPost, leased.ID+"/result", "", leased.Lease, stackResult(leased, "0640"), 403)
 	log(deniedID, "fail")
 	var purged bool
-	err = s.DB.QueryRowContext(ctx, `SELECT j.payload IS NULL AND t.status='canceled' FROM liveops_basic_jobs j
- JOIN liveops_basic_targets t ON t.job=j.job WHERE j.job=$1 AND t.id=$2`, transport, leased.ID).Scan(&purged)
+	err = s.DB.QueryRowContext(ctx, `SELECT j.payload IS NULL AND t.status='canceled' FROM `+store.LegacyTablePrefix+`basic_jobs j
+ JOIN `+store.LegacyTablePrefix+`basic_targets t ON t.job=j.job WHERE j.job=$1 AND t.id=$2`, transport, leased.ID).Scan(&purged)
 	if err != nil || !purged {
 		t.Fatalf("revocation did not close and clear the pending snapshot: %v", err)
 	}

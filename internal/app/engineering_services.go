@@ -10,9 +10,11 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
-const engineeringServiceAPI = "/liveops/model/api/deploy/project/service"
+const engineeringServiceAPI = httpx.LegacyPrefix + "/model/api/deploy/project/service"
 
 func (s *Server) registerEngineeringServices(m *http.ServeMux) {
 	for _, name := range []string{"retry", "retry/batch", "dialingstart", "dialingtest", "dialingtest/all", "goon", "start", "schedule"} {
@@ -162,12 +164,12 @@ func (s *Server) enableEngineeringSchedule(ctx context.Context, project, user st
 	if err = tx.QueryRowContext(ctx, "SELECT id FROM legacy_deploy_project WHERE id=$1 FOR UPDATE", project).Scan(&p); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE legacy_deploy_service_log l SET status=CASE WHEN EXISTS(SELECT 1 FROM liveops_engineering_items i JOIN liveops_engineering_runs r ON r.id=i.run_id WHERE i.service=l.id AND r.ended IS NULL) THEN 'create' ELSE 'inplan' END,stage=coalesce(nullif(l.stage,''),'deploy'),last_updated_by=$2,last_updated_time=clock_timestamp() WHERE project_id=$1 AND status='suspend'`, project, user)
+	_, err = tx.ExecContext(ctx, `UPDATE legacy_deploy_service_log l SET status=CASE WHEN EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`engineering_items i JOIN `+store.LegacyTablePrefix+`engineering_runs r ON r.id=i.run_id WHERE i.service=l.id AND r.ended IS NULL) THEN 'create' ELSE 'inplan' END,stage=coalesce(nullif(l.stage,''),'deploy'),last_updated_by=$2,last_updated_time=clock_timestamp() WHERE project_id=$1 AND status='suspend'`, project, user)
 	if err == nil {
 		_, err = tx.ExecContext(ctx, "INSERT INTO legacy_deploy_schedule VALUES($1,'runBatch') ON CONFLICT(project_id) DO UPDATE SET run_type='runBatch'", project)
 	}
 	if err == nil {
-		_, err = tx.ExecContext(ctx, "INSERT INTO liveops_engineering_schedules(project,actor) VALUES($1,$2) ON CONFLICT(project) DO UPDATE SET actor=$2", project, user)
+		_, err = tx.ExecContext(ctx, "INSERT INTO "+store.LegacyTablePrefix+"engineering_schedules(project,actor) VALUES($1,$2) ON CONFLICT(project) DO UPDATE SET actor=$2", project, user)
 	}
 	if err == nil {
 		err = audit(ctx, tx, s.legacyProject(), user, "delivery.schedule.start", project)
@@ -182,9 +184,9 @@ func (s *Server) scheduleNextEngineering(ctx context.Context) (bool, error) {
 	var ids []string
 	err := s.DB.QueryRowContext(ctx, `WITH candidates AS(
  SELECT l.project_id,l.batch_id,coalesce(l.deploy_level,'') level,coalesce(nullif(l.stage,''),'deploy') stage,s.actor,l.id,min(l.batch_id) OVER(PARTITION BY l.project_id) first_batch
- FROM liveops_engineering_schedules s JOIN legacy_deploy_schedule sched ON sched.project_id=s.project AND sched.run_type='runBatch'
+ FROM `+store.LegacyTablePrefix+`engineering_schedules s JOIN legacy_deploy_schedule sched ON sched.project_id=s.project AND sched.run_type='runBatch'
  JOIN legacy_deploy_service_log l ON l.project_id=s.project AND l.status='inplan'
- WHERE NOT EXISTS(SELECT 1 FROM liveops_engineering_runs r WHERE r.project=s.project AND r.ended IS NULL)
+ WHERE NOT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`engineering_runs r WHERE r.project=s.project AND r.ended IS NULL)
  AND NOT EXISTS(SELECT 1 FROM legacy_deploy_service_log p WHERE p.project_id=l.project_id AND p.batch_id<=l.batch_id
  AND p.status IN('run','running','create')))
  SELECT project_id,actor,level,stage,array_agg(id ORDER BY id) FROM candidates WHERE batch_id=first_batch
@@ -201,7 +203,7 @@ func (s *Server) scheduleNextEngineering(ctx context.Context) (bool, error) {
 		if errors.As(err, &invalid) {
 			// A revoked actor or an invalid binding must not starve other environments or projects.
 			_, pauseErr := s.DB.ExecContext(ctx, `UPDATE legacy_deploy_schedule SET run_type='paused/runBatch' WHERE project_id=$1 AND run_type='runBatch'
-			 AND EXISTS(SELECT 1 FROM liveops_engineering_schedules WHERE project=$1 AND actor=$2)`, project, actor)
+			 AND EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`engineering_schedules WHERE project=$1 AND actor=$2)`, project, actor)
 			return pauseErr == nil, pauseErr
 		}
 	}
@@ -236,7 +238,7 @@ func (s *Server) refreshEngineeringServiceMode(ctx context.Context, id, actor st
 	var item engineeringItem
 	var raw, inputs []byte
 	err = tx.QueryRowContext(ctx, `SELECT r.id,r.project,r.stage,r.level,r.actor,r.state,i.service,i.state,i.stop_after,i.receipt,i.inputs
- FROM liveops_engineering_runs r JOIN liveops_engineering_items i ON r.id=i.run_id WHERE r.project=$2 AND i.service=$1 AND i.state='watch' ORDER BY r.started DESC LIMIT 1 FOR UPDATE OF r,i`, id, project).Scan(&item.run, &item.project, &item.stage, &item.level, &item.actor, &item.runState, &item.service, &item.state, &item.stop, &raw, &inputs)
+ FROM `+store.LegacyTablePrefix+`engineering_runs r JOIN `+store.LegacyTablePrefix+`engineering_items i ON r.id=i.run_id WHERE r.project=$2 AND i.service=$1 AND i.state='watch' ORDER BY r.started DESC LIMIT 1 FOR UPDATE OF r,i`, id, project).Scan(&item.run, &item.project, &item.stage, &item.level, &item.actor, &item.runState, &item.service, &item.state, &item.stop, &raw, &inputs)
 	if err == nil {
 		if err = json.Unmarshal(raw, &item.receipt); err != nil {
 			return nil, err

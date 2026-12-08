@@ -6,4 +6,4 @@ The Go word-break table is a format conversion of `sun/text/resources/WordBreakI
 
 `OPENJDK-LICENSE.txt` is the `LICENSE` from that OpenJDK tag and contains the Classpath Exception. `UBUNTU-COPYRIGHT.txt`, `ASSEMBLY_EXCEPTION` and `THIRD_PARTY_README` are the accompanying files from the installed Ubuntu release. `GPL-2.0.txt` is the copy of GPLv2 referenced by the Ubuntu copyright file. [Tagged OpenJDK license](https://github.com/openjdk/jdk8u/blob/jdk8u514-b01/LICENSE)
 
-The matching root rule, generator, format and case-rule sources are linked from `liveops-reconstruction/reports/async-audit/parameter-unicode/jdk8-service-keys/复核说明.md`. That directory also contains the source digests, standalone table generator and behavioral verification materials for `internal/legacydelivery/service_parameter_jdk8*.go`.
+The matching root rule, generator, format and case-rule tables are compiled into `internal/delivery/service_parameter_jdk8*.go`. That directory also contains the source digests, standalone table generator and behavioral verification materials for `internal/legacydelivery/service_parameter_jdk8*.go`.

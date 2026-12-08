@@ -12,8 +12,9 @@ import (
 	"strings"
 	"unicode"
 
-	"hiops/internal/deploy"
 	"hiops/internal/agentproto"
+	"hiops/internal/deploy"
+	"hiops/internal/store"
 )
 
 const stackStatusTimeout = 45
@@ -106,7 +107,7 @@ func (s *Server) queueStackStatus(ctx context.Context, tx *sql.Tx, req deploy.St
 	}
 	var busy bool
 	fp := stackStatusFingerprint + req.Stack
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_basic_jobs j JOIN liveops_basic_targets t ON t.job=j.job
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`basic_jobs j JOIN `+store.LegacyTablePrefix+`basic_targets t ON t.job=j.job
  WHERE j.fingerprint=$1 AND j.deadline>clock_timestamp() AND t.status IN ('queued','running'))`, fp).Scan(&busy)
 	if err != nil {
 		return err
@@ -128,7 +129,7 @@ func (s *Server) queueStackStatus(ctx context.Context, tx *sql.Tx, req deploy.St
 		return err
 	}
 	var exact bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_basic_targets WHERE job=$1 AND node_id=$2 AND environment=$3)`,
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`basic_targets WHERE job=$1 AND node_id=$2 AND environment=$3)`,
 		req.ID, node, zone).Scan(&exact)
 	if err == nil && !exact {
 		return deploy.IACScriptRejection("堆栈状态检查节点身份已变更")
@@ -154,7 +155,7 @@ func (s *Server) allowStackStatus(ctx context.Context, tx *sql.Tx, a basicNodeId
 		return false, nil
 	}
 	var owner string
-	err = tx.QueryRowContext(ctx, `SELECT j.requester FROM liveops_basic_jobs j JOIN ops_job_t o ON o.job_oid=j.job
+	err = tx.QueryRowContext(ctx, `SELECT j.requester FROM `+store.LegacyTablePrefix+`basic_jobs j JOIN ops_job_t o ON o.job_oid=j.job
  WHERE j.job=$1 AND j.fingerprint=$2 AND o.appid=$3 AND j.deadline>clock_timestamp()`, job, fp, a.App()).Scan(&owner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -176,7 +177,7 @@ func (s *Server) readStackStatus(ctx context.Context, tx *sql.Tx, id, app string
 	var service agentproto.StackStatusWork
 	err := tx.QueryRowContext(ctx, `SELECT t.status,t.receipt,j.deadline<=clock_timestamp(),coalesce(t.finished_at<=j.deadline,false),
  j.parameters#>>'{stackStatus,environmentId}',j.parameters#>>'{stackStatus,serviceId}',j.parameters#>>'{stackStatus,selector}'
- FROM liveops_basic_targets t JOIN liveops_basic_jobs j ON j.job=t.job JOIN ops_job_t o ON o.job_oid=j.job
+ FROM `+store.LegacyTablePrefix+`basic_targets t JOIN `+store.LegacyTablePrefix+`basic_jobs j ON j.job=t.job JOIN ops_job_t o ON o.job_oid=j.job
  WHERE j.job=$1 AND o.appid=$2 AND starts_with(j.fingerprint,$3)`, id, app, stackStatusFingerprint).
 		Scan(&state, &receipt, &expired, &timely, &service.EnvironmentID, &service.ServiceID, &service.Selector)
 	if errors.Is(err, sql.ErrNoRows) {

@@ -16,8 +16,9 @@ import (
 
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
-	"hiops/internal/objectstore"
 	"hiops/internal/gateway"
+	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 func TestOriginalDAOStorageAtStartup(t *testing.T) {
@@ -58,7 +59,7 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 	}
 	namespace := projectionSchema(t, s, other)
 	for _, db := range []*sql.DB{s.DB, sibling.db} {
-		for _, table := range []string{"legacy_config_center_docs", "legacy_limit_config", "legacy_request_data", "legacy_request_monitor", "legacy_runtime_router", "legacy_runtime_request_info", "liveops_config_file"} {
+		for _, table := range []string{"legacy_config_center_docs", "legacy_limit_config", "legacy_request_data", "legacy_request_monitor", "legacy_runtime_router", "legacy_runtime_request_info", store.LegacyTablePrefix + "config_file"} {
 			var count int
 			if err := db.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 0 {
 				t.Fatalf("startup of %s created %d business rows: %v", table, count, err)
@@ -66,17 +67,17 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 		}
 		// Recreate the actual pre-73 layout before replaying the migration
 		// ledger. Later indexes and private work rows do not exist at v72.
-		if _, err := db.Exec(`DROP TRIGGER liveops_bridge_service_parameter_import_accept ON liveops_service_parameter_import;
-DROP TRIGGER liveops_bridge_service_parameter_import_hide ON liveops_service_parameter_import;
-DROP FUNCTION liveops_bridge_service_parameter_import();
-DROP TABLE liveops_basic_salt_targets, liveops_basic_salt_ops, liveops_salt_op_targets, liveops_salt_op_jobs;
-ALTER TABLE liveops_basic_targets DROP CONSTRAINT liveops_basic_target_transport_identity, DROP COLUMN transport,
+		if _, err := db.Exec(`DROP TRIGGER ` + store.LegacyTablePrefix + `bridge_service_parameter_import_accept ON ` + store.LegacyTablePrefix + `service_parameter_import;
+DROP TRIGGER ` + store.LegacyTablePrefix + `bridge_service_parameter_import_hide ON ` + store.LegacyTablePrefix + `service_parameter_import;
+DROP FUNCTION ` + store.LegacyTablePrefix + `bridge_service_parameter_import();
+DROP TABLE ` + store.LegacyTablePrefix + `basic_salt_targets, ` + store.LegacyTablePrefix + `basic_salt_ops, ` + store.LegacyTablePrefix + `salt_op_targets, ` + store.LegacyTablePrefix + `salt_op_jobs;
+ALTER TABLE ` + store.LegacyTablePrefix + `basic_targets DROP CONSTRAINT ` + store.LegacyTablePrefix + `basic_target_transport_identity, DROP COLUMN transport,
  ALTER COLUMN node_id SET NOT NULL, ALTER COLUMN credential_hash SET NOT NULL;
-DROP TABLE liveops_salt_file_backups, liveops_salt_file_targets, liveops_salt_file_jobs, liveops_salt_file_rules, liveops_salt_minion_bindings, liveops_service_parameter_import_work, liveops_appmodel_runtime_work, liveops_engineering_snapshot_key, legacy_runtime_request_info;
-DROP FUNCTION liveops_refresh_service_parameter_import_heads();
-DROP INDEX liveops_deployment_default_parameter, liveops_engineering_template_active_order, liveops_engineering_template_queued_order;
-ALTER TABLE liveops_engineering_template_work
- DROP CONSTRAINT liveops_engineering_work_input_state, DROP COLUMN validation_inputs,
+DROP TABLE ` + store.LegacyTablePrefix + `salt_file_backups, ` + store.LegacyTablePrefix + `salt_file_targets, ` + store.LegacyTablePrefix + `salt_file_jobs, ` + store.LegacyTablePrefix + `salt_file_rules, ` + store.LegacyTablePrefix + `salt_minion_bindings, ` + store.LegacyTablePrefix + `service_parameter_import_work, ` + store.LegacyTablePrefix + `appmodel_runtime_work, ` + store.LegacyTablePrefix + `engineering_snapshot_key, legacy_runtime_request_info;
+DROP FUNCTION ` + store.LegacyTablePrefix + `refresh_service_parameter_import_heads();
+DROP INDEX ` + store.LegacyTablePrefix + `deployment_default_parameter, ` + store.LegacyTablePrefix + `engineering_template_active_order, ` + store.LegacyTablePrefix + `engineering_template_queued_order;
+ALTER TABLE ` + store.LegacyTablePrefix + `engineering_template_work
+ DROP CONSTRAINT ` + store.LegacyTablePrefix + `engineering_work_input_state, DROP COLUMN validation_inputs,
  ADD CHECK (state IN ('queued','running','done','unknown'))`); err != nil {
 			t.Fatal(err)
 		}
@@ -90,7 +91,7 @@ DELETE FROM relay_schema_versions WHERE version>72`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.DB.Exec("UPDATE liveops_environment_storage SET schema_version=72 WHERE environment_id=$1", other); err != nil {
+	if _, err = s.DB.Exec("UPDATE "+store.LegacyTablePrefix+"environment_storage SET schema_version=72 WHERE environment_id=$1", other); err != nil {
 		t.Fatal(err)
 	}
 	const docID = "same-id"
@@ -120,9 +121,9 @@ DELETE FROM relay_schema_versions WHERE version>72`)
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = db.Exec("INSERT INTO liveops_config_file(id,appid,group_name,file_name,current_version) VALUES($1,$2,'revisions','app.yml',0)", docID, id)
+		_, err = db.Exec("INSERT INTO "+store.LegacyTablePrefix+"config_file(id,appid,group_name,file_name,current_version) VALUES($1,$2,'revisions','app.yml',0)", docID, id)
 		if err == nil {
-			_, err = db.Exec("INSERT INTO liveops_config_revision(file_id,revision,contents) VALUES($1,0,$2)", docID, ciphertext)
+			_, err = db.Exec("INSERT INTO "+store.LegacyTablePrefix+"config_revision(file_id,revision,contents) VALUES($1,0,$2)", docID, ciphertext)
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -146,18 +147,18 @@ DELETE FROM relay_schema_versions WHERE version>72`)
 	if err := s.DB.QueryRow("SELECT max(version) FROM relay_schema_versions").Scan(&version); err != nil || version < foundationSaltOpsSchemaVersion {
 		t.Fatalf("managed file migration version: %d: %v", version, err)
 	}
-	if err := s.DB.QueryRow("SELECT schema_version FROM liveops_environment_storage WHERE environment_id=$1", other).Scan(&version); err != nil || version != 72 {
+	if err := s.DB.QueryRow("SELECT schema_version FROM "+store.LegacyTablePrefix+"environment_storage WHERE environment_id=$1", other).Scan(&version); err != nil || version != 72 {
 		t.Fatalf("startup should leave inactive environment at v72: %d: %v", version, err)
 	}
 	if _, err := restarted.legacyEnvironment(t.Context(), other); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DB.QueryRow("SELECT schema_version FROM liveops_environment_storage WHERE environment_id=$1", other).Scan(&version); err != nil || version < foundationSaltOpsSchemaVersion {
+	if err := s.DB.QueryRow("SELECT schema_version FROM "+store.LegacyTablePrefix+"environment_storage WHERE environment_id=$1", other).Scan(&version); err != nil || version < foundationSaltOpsSchemaVersion {
 		t.Fatalf("lazy environment migration version: %d: %v", version, err)
 	}
 	for _, schema := range []string{"", namespace} {
 		var canCreateParents sql.NullBool
-		paths, foundation := "liveops_salt_file_jobs", "liveops_basic_salt_targets"
+		paths, foundation := store.LegacyTablePrefix+"salt_file_jobs", store.LegacyTablePrefix+"basic_salt_targets"
 		if schema != "" {
 			paths = schema + "." + paths
 			foundation = schema + "." + foundation
@@ -274,7 +275,7 @@ func TestOriginalRuntimePersistsRequestInfoPerEnvironment(t *testing.T) {
 		if out.Code != code {
 			t.Fatalf("runtime returned HTTP %d, expected %d: %s", out.Code, code, out.Body)
 		}
-		return out.Header().Get("X-LiveOps-Call-ID")
+		return out.Header().Get("X-HiOPS-Call-ID")
 	}
 	first := call(h, user, "same-rule-confidential-key", 200)
 	second := call(h, user, "same-rule-confidential-key", 429)

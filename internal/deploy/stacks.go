@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"hiops/internal/store"
 )
 
 const StackPrefix = ServicePrefix + "/stack"
@@ -177,7 +178,7 @@ func (s service) saveStack(r *http.Request, in document) (reply, error) {
 			return reply{}, err
 		}
 		if beforeGroup != "" {
-			if _, err = tx.ExecContext(ctx, `UPDATE liveops_deployment_doc SET payload=jsonb_set(payload,'{appStackId}',(payload->'appStackId')-$3::text)
+			if _, err = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=jsonb_set(payload,'{appStackId}',(payload->'appStackId')-$3::text)
 WHERE family=$1 AND id=$2 AND payload->>'appId'=$4 AND jsonb_typeof(payload->'appStackId')='array'
   AND coalesce(payload->>'modelJobId','')<>$3`, stackGroupFamily, beforeGroup, id, app); err != nil {
 				return reply{}, err
@@ -232,7 +233,7 @@ func checkStackGroupName(ctx context.Context, tx *sql.Tx, app, id, before, name 
 		return nil
 	}
 	var duplicate bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_deployment_doc WHERE family=$1
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1
  AND payload->>'appId'=$2 AND id<>$3 AND payload->>'groupName'=$4)`, stackGroupFamily, app, id, name).Scan(&duplicate)
 	if err != nil {
 		return err
@@ -268,7 +269,7 @@ func validateStackRecord(in document, model bool) error {
 
 func checkStackEndpoint(ctx context.Context, tx *sql.Tx, app, id, address, port string) error {
 	var duplicate bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_deployment_doc WHERE family=$1
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1
  AND payload->>'appId'=$2 AND id<>$3 AND payload->>'hostIp'=$4 AND payload->>'port'=$5)`, stackDataFamily, app, id, address, port).Scan(&duplicate)
 	if err != nil {
 		return err
@@ -323,7 +324,7 @@ func (s service) listStacks(r *http.Request, in document, family, idKey string, 
 		return reply{}, err
 	}
 	args := []any{family, appID(r)}
-	query := `SELECT id,payload FROM liveops_deployment_doc WHERE family=$1 AND payload->>'appId'=$2`
+	query := `SELECT id,payload FROM ` + store.LegacyTablePrefix + `deployment_doc WHERE family=$1 AND payload->>'appId'=$2`
 	for _, field := range exact {
 		value := in.string(field)
 		if value == "" {
@@ -415,20 +416,20 @@ func (s service) deleteStacks(r *http.Request, in document, family string) (repl
 	}
 	if family == stackGroupFamily {
 		var hasMembers bool
-		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_deployment_doc WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'groupId'=ANY($3))`, stackDataFamily, app, pq.Array(manualGroups)).Scan(&hasMembers); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'groupId'=ANY($3))`, stackDataFamily, app, pq.Array(manualGroups)).Scan(&hasMembers); err != nil {
 			return reply{}, err
 		}
 		if hasMembers {
 			return reply{}, modelError("请先删除分组内的堆栈")
 		}
 	} else {
-		if _, err = tx.ExecContext(ctx, `UPDATE liveops_deployment_doc
+		if _, err = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`deployment_doc
 SET payload=jsonb_set(payload,'{appStackId}',(payload->'appStackId')-$3::text[])
 WHERE family=$1 AND payload->>'appId'=$2 AND jsonb_typeof(payload->'appStackId')='array' AND (payload->'appStackId') ?| $3 AND coalesce(payload->>'modelJobId','')<>ALL($3)`, stackGroupFamily, app, pq.Array(ids)); err != nil {
 			return reply{}, err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM liveops_deployment_doc WHERE family=$1 AND payload->>'appId'=$2 AND id=ANY($3)`, family, app, pq.Array(ids)); err != nil {
+	if _, err = tx.ExecContext(ctx, `DELETE FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'appId'=$2 AND id=ANY($3)`, family, app, pq.Array(ids)); err != nil {
 		return reply{}, err
 	}
 	if err = tx.Commit(); err != nil {

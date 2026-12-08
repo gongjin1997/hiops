@@ -137,7 +137,9 @@ func TestIACScriptLocalScopeContentAndContrastWithLegacy(t *testing.T) {
 		{"inconsistent-same-variable", func(_ *testing.T, _ *agent, w *agentproto.OperationWork, _ iacRegisteredOperation) {
 			w.IACScript.Outputs = []string{"VALUE", "VALUE"}
 		}},
-		{"interpreter", func(_ *testing.T, _ *agent, w *agentproto.OperationWork, _ iacRegisteredOperation) { w.ScriptType = "python" }},
+		{"interpreter", func(_ *testing.T, _ *agent, w *agentproto.OperationWork, _ iacRegisteredOperation) {
+			w.ScriptType = "python"
+		}},
 		{"request-parameters", func(_ *testing.T, _ *agent, w *agentproto.OperationWork, _ iacRegisteredOperation) {
 			w.Parameters = map[string]string{}
 		}},

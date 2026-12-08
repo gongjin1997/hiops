@@ -18,10 +18,10 @@ import (
 	"time"
 
 	_ "github.com/lib/pq"
+	"hiops/internal/app"
 	"hiops/internal/conf"
 	"hiops/internal/httpx"
 	"hiops/internal/software"
-	"hiops/internal/app"
 	"hiops/internal/web"
 )
 

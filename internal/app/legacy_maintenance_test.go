@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"hiops/internal/store"
 	"os"
 	"sync"
 	"testing"
@@ -82,7 +83,7 @@ func TestLegacyMaintenanceUsesCalendarAndPreservesCurrentRows(t *testing.T) {
 	}
 	count("SELECT count(*) FROM legacy_deploy_parameter_version WHERE id IN ('edge','last')", 2)
 	count("SELECT count(*) FROM legacy_deploy_parameter_version WHERE id='old'", 0)
-	count("SELECT count(*) FROM liveops_maintenance_windows WHERE removed=1", 2)
+	count("SELECT count(*) FROM "+store.LegacyTablePrefix+"maintenance_windows WHERE removed=1", 2)
 	if did, e := s.maintainLegacyDataAt(context.Background(), now.AddDate(0, -1, 0)); e != nil || did {
 		t.Fatal("clock regression replay", did, e)
 	}

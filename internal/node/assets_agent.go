@@ -8,8 +8,8 @@ import (
 	"io"
 	"net/http"
 
-	"hiops/internal/cmdb"
 	"hiops/internal/agentproto"
+	"hiops/internal/cmdb"
 )
 
 func (s *Service) recordReleaseAgentInventory(w http.ResponseWriter, r *http.Request) {

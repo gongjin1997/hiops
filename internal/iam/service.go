@@ -98,12 +98,12 @@ func (s *Service) handleAPI(m *http.ServeMux, method, path string, h http.Handle
 	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, method, path, h)
 }
 
-func (s *Service) RegisterIdentity(m *http.ServeMux) { s.registerIdentity(m) }
+func (s *Service) RegisterIdentity(m *http.ServeMux)       { s.registerIdentity(m) }
 func (s *Service) RegisterNativeAccounts(m *http.ServeMux) { s.registerNativeAccounts(m) }
 func (s *Service) RegisterAccessPolicies(m *http.ServeMux, native bool) {
 	s.registerAccessPolicies(m, native)
 }
-func (s *Service) RegisterAccountDirectory(m *http.ServeMux) { s.registerAccountDirectory(m) }
+func (s *Service) RegisterAccountDirectory(m *http.ServeMux)        { s.registerAccountDirectory(m) }
 func (s *Service) AppPolicy(w http.ResponseWriter, r *http.Request) { s.appPolicy(w, r) }
 func (s *Service) AccountDirectory(w http.ResponseWriter, r *http.Request) {
 	s.accountDirectory(w, r)
@@ -138,10 +138,10 @@ func (s *Service) AuthorizeDeploymentAction(ctx context.Context, tx *sql.Tx, act
 	return s.authorizeDeploymentAction(ctx, tx, actor, action, stable)
 }
 
-func ValidPassword(v string) bool                { return validPassword(v) }
-func ValidNewAccountPassword(v string) bool      { return validNewAccountPassword(v) }
+func ValidPassword(v string) bool                  { return validPassword(v) }
+func ValidNewAccountPassword(v string) bool        { return validNewAccountPassword(v) }
 func HashAccountPassword(p string) (string, error) { return hashAccountPassword(p) }
-func MatchesAccountPassword(h, p string) bool    { return matchesAccountPassword(h, p) }
+func MatchesAccountPassword(h, p string) bool      { return matchesAccountPassword(h, p) }
 func LockLocalSession(r *http.Request, tx *sql.Tx, actorID string, write bool) (string, bool, error) {
 	return lockLocalSession(r, tx, actorID, write)
 }
@@ -175,9 +175,9 @@ func NewBusinessRoute(method, path string) BusinessRoute {
 }
 
 // Package-local shims to shared foundation packages.
-func writeJSON(w http.ResponseWriter, code int, v any)     { httpx.WriteJSON(w, code, v) }
-func fail(w http.ResponseWriter, code int, msg string)     { httpx.Fail(w, code, msg) }
-func internalError(w http.ResponseWriter, err error)       { httpx.InternalError(w, err) }
+func writeJSON(w http.ResponseWriter, code int, v any)          { httpx.WriteJSON(w, code, v) }
+func fail(w http.ResponseWriter, code int, msg string)          { httpx.Fail(w, code, msg) }
+func internalError(w http.ResponseWriter, err error)            { httpx.InternalError(w, err) }
 func decode(w http.ResponseWriter, r *http.Request, v any) bool { return httpx.Decode(w, r, v) }
 func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
 	return httpx.DecodeLimit(w, r, v, limit)

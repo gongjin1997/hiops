@@ -13,9 +13,10 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+	"hiops/internal/httpx"
 )
 
-const foundationAPI = "/liveops/foundation/api/"
+const foundationAPI = httpx.LegacyPrefix + "/foundation/api/"
 
 func legacyInputs(r *http.Request) (object, error) {
 	if err := r.ParseForm(); err != nil {

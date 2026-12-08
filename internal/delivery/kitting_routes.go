@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"hiops/internal/delivery/wire"
+	hiopsstore "hiops/internal/store"
 )
 
 var kittingID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
@@ -119,7 +120,7 @@ func structureKitting(tx *sql.Tx, r *http.Request, in object, opts Options) (obj
 		return nil, err
 	}
 	var count int
-	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM liveops_package_versions WHERE metadata->>'projectcode'=$1
+	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM `+hiopsstore.LegacyTablePrefix+`package_versions WHERE metadata->>'projectcode'=$1
  AND metadata->>'version'=$2 AND metadata->>'name'=$3`, code, version, name).Scan(&count); err != nil {
 		return nil, err
 	}
@@ -157,14 +158,14 @@ func structureKitting(tx *sql.Tx, r *http.Request, in object, opts Options) (obj
 		return nil, err
 	}
 	var id string
-	if err := tx.QueryRowContext(ctx, "INSERT INTO liveops_package_versions(metadata) VALUES($1) RETURNING id", document(meta)).Scan(&id); err != nil {
+	if err := tx.QueryRowContext(ctx, "INSERT INTO "+hiopsstore.LegacyTablePrefix+"package_versions(metadata) VALUES($1) RETURNING id", document(meta)).Scan(&id); err != nil {
 		return nil, err
 	}
 	return object{"id": id, "count": len(catalog.items)}, insertKittingItems(ctx, tx, id, catalog.items)
 }
 
 func insertKittingItems(ctx context.Context, tx *sql.Tx, versionID string, items []object) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO liveops_package_items(version_id,metadata,sequence_no)
+	_, err := tx.ExecContext(ctx, `INSERT INTO `+hiopsstore.LegacyTablePrefix+`package_items(version_id,metadata,sequence_no)
  SELECT $1,item,sequence_no FROM jsonb_array_elements($2::jsonb) WITH ORDINALITY source(item,sequence_no)`, versionID, document(items))
 	return err
 }
@@ -202,7 +203,7 @@ func (s service) resolveModelKitting(r *http.Request, in object, opts Options) (
 	// publication. Existing catalogs need no stored revision or backfill.
 	var projectRevision, catalogRevision string
 	err = s.db.QueryRowContext(ctx, `SELECT p.xmin::text,coalesce(v.xmin::text,'') FROM legacy_deploy_project p
- LEFT JOIN liveops_package_versions v ON v.id=p.id WHERE p.id=$1`, project).Scan(&projectRevision, &catalogRevision)
+ LEFT JOIN `+hiopsstore.LegacyTablePrefix+`package_versions v ON v.id=p.id WHERE p.id=$1`, project).Scan(&projectRevision, &catalogRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ruleArgumentError("部署工程不存在")
 	}
@@ -291,7 +292,7 @@ func (s service) resolveModelKitting(r *http.Request, in object, opts Options) (
 func replaceResolvedKitting(ctx context.Context, tx *sql.Tx, project, expectedRevision string, meta object, items []object) error {
 	var owner, category, revision string
 	err := tx.QueryRowContext(ctx, `SELECT coalesce(metadata->>'projectId',''),coalesce(metadata->>'projectcode',''),xmin::text
- FROM liveops_package_versions WHERE id=$1 FOR UPDATE`, project).Scan(&owner, &category, &revision)
+ FROM `+hiopsstore.LegacyTablePrefix+`package_versions WHERE id=$1 FOR UPDATE`, project).Scan(&owner, &category, &revision)
 	missing := errors.Is(err, sql.ErrNoRows)
 	if err != nil && !missing {
 		return err
@@ -306,24 +307,24 @@ func replaceResolvedKitting(ctx context.Context, tx *sql.Tx, project, expectedRe
 		return ruleArgumentError("工程版本不属于本部署工程")
 	}
 	var pending bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_package_items i
- JOIN liveops_package_work w ON w.item=i.id WHERE i.version_id=$1)`, project).Scan(&pending); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+hiopsstore.LegacyTablePrefix+`package_items i
+ JOIN `+hiopsstore.LegacyTablePrefix+`package_work w ON w.item=i.id WHERE i.version_id=$1)`, project).Scan(&pending); err != nil {
 		return err
 	}
 	if pending {
 		return ruleArgumentError("工程制品正在处理，完成后才能重新解析")
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE liveops_package_versions SET metadata=$2 WHERE id=$1`, project, document(meta)); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE `+hiopsstore.LegacyTablePrefix+`package_versions SET metadata=$2 WHERE id=$1`, project, document(meta)); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM liveops_package_items WHERE version_id=$1", project); err != nil {
+	if _, err = tx.ExecContext(ctx, "DELETE FROM "+hiopsstore.LegacyTablePrefix+"package_items WHERE version_id=$1", project); err != nil {
 		return err
 	}
 	return insertKittingItems(ctx, tx, project, items)
 }
 
 func storeResolvedKitting(ctx context.Context, tx *sql.Tx, project string, meta object, items []object) error {
-	inserted, err := tx.ExecContext(ctx, "INSERT INTO liveops_package_versions(id,metadata) VALUES($1,$2) ON CONFLICT(id) DO NOTHING", project, document(meta))
+	inserted, err := tx.ExecContext(ctx, "INSERT INTO "+hiopsstore.LegacyTablePrefix+"package_versions(id,metadata) VALUES($1,$2) ON CONFLICT(id) DO NOTHING", project, document(meta))
 	if err != nil {
 		return err
 	}

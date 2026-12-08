@@ -11,10 +11,11 @@ import (
 	"strings"
 
 	"hiops/internal/delivery/wire"
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 )
 
-const TemplateFileListPath = "/liveops/model/api/deploy/file/list/obs"
+const TemplateFileListPath = httpx.LegacyPrefix + "/model/api/deploy/file/list/obs"
 
 type templateFile struct {
 	BucketName string `json:"bucketName"`

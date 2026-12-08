@@ -214,9 +214,9 @@ func CheckBasicScriptRules(ctx context.Context, tx *sql.Tx, script string) error
 func BasicInvalid(msg string) error { return basicInvalid(msg) }
 
 // Package-local shims to shared foundation packages.
-func writeJSON(w http.ResponseWriter, code int, v any)     { httpx.WriteJSON(w, code, v) }
-func fail(w http.ResponseWriter, code int, msg string)     { httpx.Fail(w, code, msg) }
-func internalError(w http.ResponseWriter, err error)       { httpx.InternalError(w, err) }
+func writeJSON(w http.ResponseWriter, code int, v any)          { httpx.WriteJSON(w, code, v) }
+func fail(w http.ResponseWriter, code int, msg string)          { httpx.Fail(w, code, msg) }
+func internalError(w http.ResponseWriter, err error)            { httpx.InternalError(w, err) }
 func decode(w http.ResponseWriter, r *http.Request, v any) bool { return httpx.Decode(w, r, v) }
 func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
 	return httpx.DecodeLimit(w, r, v, limit)

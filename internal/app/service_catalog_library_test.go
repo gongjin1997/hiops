@@ -15,8 +15,10 @@ import (
 	"time"
 
 	"hiops/internal/delivery"
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"hiops/internal/software"
+	"hiops/internal/store"
 )
 
 func TestServiceConfigurationUsesEnvironmentLibrary(t *testing.T) {
@@ -55,7 +57,7 @@ func TestServiceConfigurationUsesEnvironmentLibrary(t *testing.T) {
 		if err = form.Close(); err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequest("POST", "https://liveops.invalid"+software.TransferPrefix+"upLoadFile", &body)
+		req := httptest.NewRequest("POST", "https:/"+httpx.LegacyPrefix+".invalid"+software.TransferPrefix+"upLoadFile", &body)
 		req.Header.Set("Content-Type", form.FormDataContentType())
 		req.Header.Set("appid", "forged-other")
 		req.AddCookie(cookie)
@@ -91,7 +93,7 @@ func TestServiceConfigurationUsesEnvironmentLibrary(t *testing.T) {
 	db.SetMaxOpenConns(1)
 	timed, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	r := httptest.NewRequestWithContext(timed, "POST", "https://liveops.invalid"+script+"import?"+ref.Encode(), nil)
+	r := httptest.NewRequestWithContext(timed, "POST", "https:/"+httpx.LegacyPrefix+".invalid"+script+"import?"+ref.Encode(), nil)
 	r.AddCookie(cookie)
 	response := httptest.NewRecorder()
 	h.ServeHTTP(response, r)
@@ -113,7 +115,7 @@ func TestServiceConfigurationUsesEnvironmentLibrary(t *testing.T) {
 	upload("/delivery/service-config", "group.json", `{"id":"other-group","groupName":"无关组","appMemberArray":[{"amId":"child"}]}`)
 	call("POST", script+"import?path=service-config/group.json&bucketName=delivery", nil, "5000")
 	var groups int
-	if err := db.QueryRow("SELECT count(*) FROM liveops_deployment_doc WHERE family='dp_appmodelgroup_t' AND id='other-group'").Scan(&groups); err != nil || groups != 0 {
+	if err := db.QueryRow("SELECT count(*) FROM " + store.LegacyTablePrefix + "deployment_doc WHERE family='dp_appmodelgroup_t' AND id='other-group'").Scan(&groups); err != nil || groups != 0 {
 		t.Fatal(groups, err)
 	}
 	var other systemEnvironmentView

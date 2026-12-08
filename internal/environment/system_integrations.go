@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 func (s *Service) registerSystemIntegrations(m *http.ServeMux) {
@@ -147,7 +148,7 @@ func (s *Service) listSanitizedOBSRepos(ctx context.Context) []obsRepoSummary {
 
 func (s *Service) listSanitizedEnvRegistries(ctx context.Context) []map[string]any {
 	out := []map[string]any{}
-	rows, err := s.DB.QueryContext(ctx, `SELECT environment_id,registry_url,registry_namespace,auth_mode,ca_cert_pem<>'',allow_insecure_http,revision FROM liveops_environment_registry ORDER BY environment_id LIMIT 100`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT environment_id,registry_url,registry_namespace,auth_mode,ca_cert_pem<>'',allow_insecure_http,revision FROM `+store.LegacyTablePrefix+`environment_registry ORDER BY environment_id LIMIT 100`)
 	if err != nil {
 		return out
 	}

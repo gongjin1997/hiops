@@ -18,7 +18,7 @@ import time
 
 DOCKER = ("docker", "--host", "unix:///var/run/docker.sock")
 ARCHIVE_SHA256 = "358fafbd598eee4854848068bd56dc718a1a955f8d6f56b983831bcaa3b82eda"
-MINION = "liveops-salt-proof-minion"
+MINION = "hiops-salt-proof-minion"
 SCRIPT_BODY = b'#!/bin/sh\necho "SALT_SCRIPT:$1:$HIOPS_PARAM"\n'
 COLLECT_BODY = b"salt-push-payload\x00\x01\x02\n"
 
@@ -54,11 +54,11 @@ stop() {
 trap stop EXIT
 trap 'exit 0' INT TERM
 for attempt in $(seq 1 100); do
- if test -s /run/salt-proof/master/pki/minions_pre/liveops-salt-proof-minion; then break; fi
+ if test -s /run/salt-proof/master/pki/minions_pre/hiops-salt-proof-minion; then break; fi
  kill -0 "$master" "$minion"
  sleep .25
 done
-salt-key -c /run/salt-proof/master -a liveops-salt-proof-minion -y > /run/salt-proof/key.log 2>&1
+salt-key -c /run/salt-proof/master -a hiops-salt-proof-minion -y > /run/salt-proof/key.log 2>&1
 salt-api -c /run/salt-proof/master -l warning > /run/salt-proof/api.log 2>&1 &
 api=$!
 wait "$api"
@@ -200,7 +200,7 @@ def run(args):
     binary = args.test_binary.resolve(strict=True)
     if digest(archive) != ARCHIVE_SHA256:
         raise RuntimeError("archive SHA-256 mismatch")
-    container = "liveops-salt-ops-int-" + secrets.token_hex(7)
+    container = "hiops-salt-ops-int-" + secrets.token_hex(7)
     password = secrets.token_hex(12)
 
     def stop_container():
@@ -208,7 +208,7 @@ def run(args):
         subprocess.run([*DOCKER, "container", "rm", container], capture_output=True, timeout=10)
 
     with ExitStack() as cleanup:
-        work = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="liveops-salt-ops-int-")))
+        work = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="hiops-salt-ops-int-")))
         fixture, vendor = work / "fixture", work / "vendor"
         fixture.mkdir()
         vendor.mkdir()

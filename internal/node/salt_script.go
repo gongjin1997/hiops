@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hiops/internal/httpx"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -54,7 +55,7 @@ func (s *SaltBackend) scriptJobProof(target SaltTarget, jid, scopeKey string) st
 	if err != nil || len(key) != 32 {
 		return ""
 	}
-	scope, _ := json.Marshal([]string{"liveops/salt/script/accepted/v1", s.environment, target.Grant, target.AssetID,
+	scope, _ := json.Marshal([]string{httpx.LegacySaltScriptAccepted, s.environment, target.Grant, target.AssetID,
 		target.Name, target.IP, target.Minion, strconv.FormatInt(target.Master.ID, 10), strconv.FormatInt(target.Master.Revision, 10),
 		target.Master.endpoint, jid, scopeKey})
 	proof := hmac.New(sha256.New, key)

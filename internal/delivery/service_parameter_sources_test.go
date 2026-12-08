@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/httpx"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -59,7 +60,7 @@ func TestServiceParameterSourcesAndApplicationResolution(t *testing.T) {
 		t.Helper()
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(method, path, strings.NewReader(document(body)))
-		req.Header.Set("LiveOps-Role", role)
+		req.Header.Set("X-HiOPS-Role", role)
 		req.Header.Set("userid", "fixture")
 		m.ServeHTTP(w, req)
 		var out object
@@ -121,7 +122,7 @@ func TestServiceParameterSourcesAndApplicationResolution(t *testing.T) {
 		t.Fatal("authorized decryption failed")
 	}
 	hidden := hit("GET", ParameterPrefix+"/service/last", nil, "operator", true)
-	if strings.Contains(document(hidden), "liveops:v1:") || strings.Contains(document(hidden), "fixture-private-value") {
+	if strings.Contains(document(hidden), httpx.LegacySecretPrefix) || strings.Contains(document(hidden), "fixture-private-value") {
 		t.Fatal("ciphertext or plaintext returned to the editing table")
 	}
 	hit("GET", appParametersPath, nil, "viewer", false)

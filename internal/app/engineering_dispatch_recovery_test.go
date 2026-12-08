@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"hiops/internal/iacprovider"
+	"hiops/internal/store"
 )
 
 func TestEngineeringIaCRecoversOnlyCorrelatedDispatch(t *testing.T) {
@@ -42,9 +43,9 @@ func TestEngineeringIaCRecoversOnlyCorrelatedDispatch(t *testing.T) {
  INSERT INTO legacy_deploy_service_log(id,project_id,app_id,service_id,deploy_type,batch_id,stage,status)
  VALUES ('good-service','dispatch-project','main','tpl','iac',1,'deploy','run'),
  ('bad-service','dispatch-project','main','tpl','iac',1,'deploy','run');
- INSERT INTO liveops_engineering_runs(id,project,task_key,stage,level,actor) VALUES
+ INSERT INTO ` + store.LegacyTablePrefix + `engineering_runs(id,project,task_key,stage,level,actor) VALUES
  ('good-run','dispatch-project','good','deploy','M3','admin'),('bad-run','dispatch-project','bad','deploy','M3','admin');
- INSERT INTO liveops_engineering_items(run_id,service,position,state,inputs,receipt,due)
+ INSERT INTO ` + store.LegacyTablePrefix + `engineering_items(run_id,service,position,state,inputs,receipt,due)
  VALUES ('good-run','good-service',1,'dispatch','{}','{"provider":"iac","priorStackId":"actual-stack","previousUpdate":100,"requestId":"good-run/good-service"}',clock_timestamp()-interval '2 seconds'),
  ('bad-run','bad-service',1,'dispatch','{}','{"provider":"iac","priorStackId":"other-stack","previousUpdate":100,"requestId":"bad-run/bad-service"}',clock_timestamp()-interval '1 second');`)
 	if err != nil {
@@ -58,13 +59,13 @@ func TestEngineeringIaCRecoversOnlyCorrelatedDispatch(t *testing.T) {
 	}
 	var expected, unexpected string
 	var uncertain bool
-	err = db.QueryRow(`SELECT (SELECT state FROM liveops_engineering_items WHERE run_id='good-run'),
- (SELECT state FROM liveops_engineering_items WHERE run_id='bad-run'),
- (SELECT (receipt->>'unconfirmed')::boolean FROM liveops_engineering_items WHERE run_id='bad-run')`).Scan(&expected, &unexpected, &uncertain)
+	err = db.QueryRow(`SELECT (SELECT state FROM `+store.LegacyTablePrefix+`engineering_items WHERE run_id='good-run'),
+ (SELECT state FROM `+store.LegacyTablePrefix+`engineering_items WHERE run_id='bad-run'),
+ (SELECT (receipt->>'unconfirmed')::boolean FROM `+store.LegacyTablePrefix+`engineering_items WHERE run_id='bad-run')`).Scan(&expected, &unexpected, &uncertain)
 	if err != nil || expected != "watch" || unexpected != "fail" || !uncertain || writes.Load() != 0 || reads.Load() != 2 {
 		t.Fatal(expected, unexpected, uncertain, writes.Load(), reads.Load(), err)
 	}
-	if _, err = db.Exec("UPDATE liveops_engineering_items SET due=now() WHERE run_id='good-run'"); err != nil {
+	if _, err = db.Exec("UPDATE " + store.LegacyTablePrefix + "engineering_items SET due=now() WHERE run_id='good-run'"); err != nil {
 		t.Fatal(err)
 	}
 	more, err := s.processEngineering(ctx)

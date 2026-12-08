@@ -4,11 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/store"
 	"strconv"
 	"time"
 )
 
-const legacyMaintenanceSchema = `CREATE TABLE liveops_maintenance_windows (
+const legacyMaintenanceSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `maintenance_windows (
  environment_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
  job text NOT NULL CHECK(job IN ('operation-log','parameter-archives')),
  last_window date NOT NULL,
@@ -101,8 +102,8 @@ func (s *Service) executeMaintenanceWindow(ctx context.Context, task string, win
 	defer tx.Rollback()
 	scope, date := s.legacyProject(), window.Format("2006-01-02")
 	var claimed string
-	e = tx.QueryRowContext(ctx, `INSERT INTO liveops_maintenance_windows(environment_id,job,last_window) VALUES($1,$2,$3)
- ON CONFLICT(environment_id,job) DO UPDATE SET last_window=excluded.last_window WHERE liveops_maintenance_windows.last_window<excluded.last_window RETURNING job`, scope, task, date).Scan(&claimed)
+	e = tx.QueryRowContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`maintenance_windows(environment_id,job,last_window) VALUES($1,$2,$3)
+ ON CONFLICT(environment_id,job) DO UPDATE SET last_window=excluded.last_window WHERE `+store.LegacyTablePrefix+`maintenance_windows.last_window<excluded.last_window RETURNING job`, scope, task, date).Scan(&claimed)
 	if errors.Is(e, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -117,7 +118,7 @@ func (s *Service) executeMaintenanceWindow(ctx context.Context, task string, win
 	if e != nil {
 		return false, e
 	}
-	if _, e = tx.ExecContext(ctx, "UPDATE liveops_maintenance_windows SET removed=$3,completed_at=clock_timestamp() WHERE environment_id=$1 AND job=$2", scope, task, n); e != nil {
+	if _, e = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"maintenance_windows SET removed=$3,completed_at=clock_timestamp() WHERE environment_id=$1 AND job=$2", scope, task, n); e != nil {
 		return false, e
 	}
 	return true, tx.Commit()

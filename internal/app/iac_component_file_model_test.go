@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"hiops/internal/deploy"
+	"hiops/internal/store"
 )
 
 func TestModelFileAtomicTransportAndCancelPostgres(t *testing.T) {
@@ -91,8 +92,8 @@ func TestModelFileAtomicTransportAndCancelPostgres(t *testing.T) {
 			t.Fatalf("visible queue count %d, want %d: %v", actual, count, err)
 		}
 	}
-	assertCount("SELECT count(*) FROM liveops_basic_jobs WHERE job=$1", 0)
-	assertCount("SELECT count(*) FROM liveops_basic_targets WHERE job=$1", 0)
+	assertCount("SELECT count(*) FROM "+store.LegacyTablePrefix+"basic_jobs WHERE job=$1", 0)
+	assertCount("SELECT count(*) FROM "+store.LegacyTablePrefix+"basic_targets WHERE job=$1", 0)
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +104,7 @@ func TestModelFileAtomicTransportAndCancelPostgres(t *testing.T) {
 	}
 	var published string
 	var stored []byte
-	if err := tx.QueryRowContext(ctx, `SELECT o.content,j.payload FROM ops_job_t o JOIN liveops_basic_jobs j ON j.job=o.job_oid WHERE o.job_oid=$1`, order.ID).Scan(&published, &stored); err != nil ||
+	if err := tx.QueryRowContext(ctx, `SELECT o.content,j.payload FROM ops_job_t o JOIN `+store.LegacyTablePrefix+`basic_jobs j ON j.job=o.job_oid WHERE o.job_oid=$1`, order.ID).Scan(&published, &stored); err != nil ||
 		!bytes.Equal(stored, data) || strings.Contains(published, order.ModelTask) || strings.Contains(published, rule.Reference) || strings.Contains(published, binding) {
 		t.Fatalf("snapshot bytes or private boundary changed: %v", err)
 	}
@@ -116,7 +117,7 @@ func TestModelFileAtomicTransportAndCancelPostgres(t *testing.T) {
 		t.Fatal("observation accepted a different host's lease")
 	}
 	_ = tx.Rollback()
-	assertCount("SELECT count(*) FROM liveops_basic_targets WHERE job=$1", 2)
+	assertCount("SELECT count(*) FROM "+store.LegacyTablePrefix+"basic_targets WHERE job=$1", 2)
 
 	identityRequest(t, h, http.MethodPut, membershipPath+actor.ID, portalInput{"role": "viewer"}, admin, 200, nil)
 	tx = start()
@@ -132,6 +133,6 @@ func TestModelFileAtomicTransportAndCancelPostgres(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	assertCount("SELECT count(*) FROM liveops_basic_targets WHERE job=$1 AND status='canceled'", 2)
-	assertCount("SELECT count(*) FROM liveops_basic_jobs WHERE job=$1 AND payload IS NOT NULL", 0)
+	assertCount("SELECT count(*) FROM "+store.LegacyTablePrefix+"basic_targets WHERE job=$1 AND status='canceled'", 2)
+	assertCount("SELECT count(*) FROM "+store.LegacyTablePrefix+"basic_jobs WHERE job=$1 AND payload IS NOT NULL", 0)
 }

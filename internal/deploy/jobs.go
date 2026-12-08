@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"hiops/internal/store"
 )
 
 const DeployPrefix = ServicePrefix + "/deploy"
@@ -48,16 +49,16 @@ func (s service) deleteJobs(r *http.Request, in document) (reply, error) {
 		}
 	}
 	const related = `WITH RECURSIVE related(id,payload) AS (
-   SELECT id,payload FROM liveops_deployment_doc
+   SELECT id,payload FROM ` + store.LegacyTablePrefix + `deployment_doc
     WHERE family='dp_appmodel_job_t' AND payload->>'appId'=$1 AND id=ANY($2)
    UNION
-   SELECT d.id,d.payload FROM liveops_deployment_doc d JOIN related r ON d.payload->>'parentId'=r.id
+   SELECT d.id,d.payload FROM ` + store.LegacyTablePrefix + `deployment_doc d JOIN related r ON d.payload->>'parentId'=r.id
     WHERE d.family='dp_appmodel_job_t' AND d.payload->>'appId'=$1
 )`
 	var active, hasRuntime bool
 	if err = tx.QueryRowContext(ctx, related+`SELECT
  EXISTS(SELECT 1 FROM related WHERE lower(payload->>'status') IN('create','running','pending')
-  OR (payload->>'executor'='iac-package-v2' AND EXISTS(SELECT 1 FROM liveops_deployment_doc j
+  OR (payload->>'executor'='iac-package-v2' AND EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc j
       WHERE j.family='iac_job_t' AND j.id=related.id AND j.payload->>'appid'=$1 AND j.payload->>'hostRegistrationState'='active'))
   OR (payload->>'runtimeGlobalWork' IS DISTINCT FROM 'true' AND payload->>'stopScope'='scheduler'
    AND coalesce(payload->>'providerStatus','') IN ('create','running','dispatching','script-dispatch','pending','unconfirmed'))),
@@ -73,10 +74,10 @@ func (s service) deleteJobs(r *http.Request, in document) (reply, error) {
 		}
 	}
 	_, err = tx.ExecContext(ctx, related+`, linked_tasks AS (
- SELECT id FROM liveops_deployment_doc d WHERE family='dp_appmodel_task_t'
+ SELECT id FROM `+store.LegacyTablePrefix+`deployment_doc d WHERE family='dp_appmodel_task_t'
    AND (d.payload->>'appId' IS NULL OR d.payload->>'appId'=$1) AND d.payload->>'jobId' IN(SELECT id FROM related)
 )
-DELETE FROM liveops_deployment_doc d WHERE
+DELETE FROM `+store.LegacyTablePrefix+`deployment_doc d WHERE
  (d.family='dp_appmodel_job_t' AND d.id IN(SELECT id FROM related)) OR
  (d.family='dp_appmodel_task_t' AND d.id IN(SELECT id FROM linked_tasks)) OR
  ((d.payload->>'appId' IS NULL OR d.payload->>'appId'=$1) AND
@@ -97,14 +98,14 @@ func checkRuntimeDeploymentDeletion(ctx context.Context, tx *sql.Tx, app string,
 	err := tx.QueryRowContext(ctx, related+`, ancestors(id,payload) AS (
  SELECT id,payload FROM related
  UNION
- SELECT p.id,p.payload FROM liveops_deployment_doc p JOIN ancestors c ON p.id=c.payload->>'parentId'
+ SELECT p.id,p.payload FROM `+store.LegacyTablePrefix+`deployment_doc p JOIN ancestors c ON p.id=c.payload->>'parentId'
  WHERE p.family='dp_appmodel_job_t' AND p.payload->>'appId'=$1
  AND EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p.payload->'taskList')='array'
     THEN p.payload->'taskList' ELSE '[]'::jsonb END) ref
   WHERE lower(ref->>'taskType') IN ('app','common') AND ref->>'taskId'=c.id)
 ), runtime_runs(id,payload,members) AS (
  SELECT DISTINCT r.id,r.payload,members.refs
- FROM liveops_deployment_doc r JOIN ancestors a ON r.id=a.payload->>'groupId'
+ FROM `+store.LegacyTablePrefix+`deployment_doc r JOIN ancestors a ON r.id=a.payload->>'groupId'
  CROSS JOIN LATERAL (SELECT CASE WHEN jsonb_typeof(r.payload->'groupMembers')='array'
     THEN r.payload->'groupMembers' ELSE '[]'::jsonb END AS refs) members
  WHERE r.family='dp_appmodelgroupjob_t' AND r.payload->>'appId'=$1
@@ -112,11 +113,11 @@ func checkRuntimeDeploymentDeletion(ctx context.Context, tx *sql.Tx, app string,
  AND EXISTS (SELECT 1 FROM jsonb_array_elements(members.refs) member WHERE member->>'jobId'=a.id)
 )
 SELECT
- EXISTS (SELECT 1 FROM related r JOIN liveops_appmodel_runtime_work work ON work.job_id=r.id
+ EXISTS (SELECT 1 FROM related r JOIN `+store.LegacyTablePrefix+`appmodel_runtime_work work ON work.job_id=r.id
    WHERE work.app_id=$1 AND (work.pending_task IS NOT NULL OR r.payload->>'modelFileQueued'=r.payload->>'modelFilePending')),
  EXISTS (SELECT 1 FROM ancestors a WHERE NOT EXISTS (SELECT 1 FROM related r WHERE r.id=a.id)
    AND lower(coalesce(a.payload->>'status','')) NOT IN ('success','fail','timeout'))
- OR EXISTS (SELECT 1 FROM ancestors a JOIN liveops_deployment_doc o ON o.family='op_service_t' AND o.id=a.payload->>'opsId' AND o.payload->>'appId'=$1
+ OR EXISTS (SELECT 1 FROM ancestors a JOIN `+store.LegacyTablePrefix+`deployment_doc o ON o.family='op_service_t' AND o.id=a.payload->>'opsId' AND o.payload->>'appId'=$1
     WHERE o.payload->>'executor'='csb-order-app' AND o.payload->>'csbDeployTaskId'=a.payload->>'csbDeployTaskId')
  OR EXISTS (SELECT 1 FROM runtime_runs run
    WHERE lower(coalesce(run.payload->>'status','')) NOT IN ('success','fail','timeout','stop')
@@ -223,9 +224,9 @@ func terminateJobGraph(ctx context.Context, tx *sql.Tx, app string, job document
 		if job["runtimeGlobalWork"] == true {
 			// Stop and the pre-send fence both hold the model write lock.
 			// Only this exact unsent attempt may be released without a readback.
-			if _, err := tx.ExecContext(ctx, `UPDATE liveops_appmodel_runtime_work w
+			if _, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`appmodel_runtime_work w
  SET pending_task=NULL,pending_item=NULL,pending_attempt=NULL,pending_request=NULL
- FROM liveops_deployment_doc t
+ FROM `+store.LegacyTablePrefix+`deployment_doc t
  WHERE w.job_id=$1 AND w.app_id=$2 AND w.actor=$3
  AND t.family=$4 AND t.id=w.pending_task AND t.payload->>'jobId'=$1 AND t.payload->>'appId'=$2
  AND t.payload->>'configPhase'='preparing'`, id, app, job.string("createBy"), taskFamily); err != nil {
@@ -262,7 +263,7 @@ func terminateJobGraph(ctx context.Context, tx *sql.Tx, app string, job document
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `
-UPDATE liveops_deployment_doc SET payload=payload || jsonb_build_object(
+UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=payload || jsonb_build_object(
  'status',$5::text,'endDate',$6::text,'startDate',CASE WHEN coalesce(payload->>'startDate','-')='-' THEN $6::text ELSE payload->>'startDate' END)
 WHERE family=$1 AND id=$2 AND payload->>'jobId'=$3 AND (payload->>'appId' IS NULL OR payload->>'appId'=$4)
  AND lower(coalesce(payload->>'status','')) NOT IN ('fail','success','timeout','stop')`, taskFamily, taskID, id, app, next, now); err != nil {

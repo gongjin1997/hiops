@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/httpx"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 	"testing"
 
 	"hiops/internal/objectstore"
+	hiopsstore "hiops/internal/store"
 )
 
 func modelSourceTestRegistry(t *testing.T, rule IACFileRule) IACFileRegistry {
@@ -54,7 +56,7 @@ func checkModelSourceStage(t *testing.T, s service, rule IACFileRule, content st
 		return err
 	}
 	var staged []byte
-	if err := tx.QueryRow("SELECT string_agg(contents,''::bytea ORDER BY n) FROM pg_temp.liveops_incoming_parts").Scan(&staged); err != nil || string(staged) != content {
+	if err := tx.QueryRow("SELECT string_agg(contents,''::bytea ORDER BY n) FROM pg_temp." + hiopsstore.LegacyTablePrefix + "incoming_parts").Scan(&staged); err != nil || string(staged) != content {
 		t.Fatalf("staged bytes differed from the live source: %v", err)
 	}
 	return nil
@@ -107,14 +109,14 @@ func TestModelFileSourcesUploadedAndImportedAttachmentsPostgres(t *testing.T) {
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	upload, err := decodeDocument(rec.Body.Bytes())
-	if err != nil || upload.string("code") != "200" || !strings.HasPrefix(upload.string("data"), "LiveOpsFile:") {
+	if err != nil || upload.string("code") != "200" || !strings.HasPrefix(upload.string("data"), httpx.LegacyFileScheme) {
 		t.Fatalf("legacy upload did not create a local attachment: HTTP %d %v %v", rec.Code, upload, err)
 	}
 	call := appDeployFixture(t, mux)
 	call(http.MethodPost, FilePrefix+"/upLoadAppModel/json", "owner", `{"jsonPath":"owner/source.json"}`, "200")
 	var fromImport string
-	if err := db.QueryRow("SELECT payload#>>'{steps,0,filePath}' FROM liveops_deployment_doc WHERE family=$1 AND id=$2", modelFamily, model).Scan(&fromImport); err != nil ||
-		!strings.HasPrefix(fromImport, "LiveOpsFile:") || fromImport == upload.string("data") {
+	if err := db.QueryRow("SELECT payload#>>'{steps,0,filePath}' FROM "+hiopsstore.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND id=$2", modelFamily, model).Scan(&fromImport); err != nil ||
+		!strings.HasPrefix(fromImport, httpx.LegacyFileScheme) || fromImport == upload.string("data") {
 		t.Fatalf("object import did not materialize a distinct application-owned attachment: %q %v", fromImport, err)
 	}
 	for _, tc := range []struct{ name, id string }{{"upload", upload.string("data")}, {"import", fromImport}} {
@@ -156,7 +158,7 @@ func TestModelFileSourcesUploadedAndImportedAttachmentsPostgres(t *testing.T) {
 					t.Fatalf("%s passed attachment fetch", change.name)
 				}
 			}
-			if _, err := db.Exec("UPDATE liveops_deployment_doc SET payload=jsonb_set(payload,'{content}',to_jsonb($3::text)) WHERE family=$1 AND id=$2",
+			if _, err := db.Exec("UPDATE "+hiopsstore.LegacyTablePrefix+"deployment_doc SET payload=jsonb_set(payload,'{content}',to_jsonb($3::text)) WHERE family=$1 AND id=$2",
 				attachmentFamily, tc.id, base64.StdEncoding.EncodeToString([]byte("changed DB bytes"))); err != nil {
 				t.Fatal(err)
 			}

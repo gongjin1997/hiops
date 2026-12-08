@@ -1,10 +1,14 @@
 // Package approval implements high-risk operation approval orders, grants, and policies.
 package approval
 
+import (
+	"hiops/internal/store"
+)
+
 // The operator, the decision-maker and the session that receives a grant are
 // recorded independently. A grant can authorize exactly one matching action.
 const Schema = `
-CREATE TABLE liveops_operation_risk_orders (
+CREATE TABLE ` + store.LegacyTablePrefix + `operation_risk_orders (
  id text PRIMARY KEY,
  project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
  requester text NOT NULL REFERENCES users(id),
@@ -24,14 +28,14 @@ CREATE TABLE liveops_operation_risk_orders (
  CHECK (decided_by IS NULL OR decided_by <> requester),
  CHECK (consumed_at IS NULL OR status = 'approved')
 );
-CREATE INDEX liveops_operation_risk_orders_project ON liveops_operation_risk_orders(project_id,created_at DESC,id);
-CREATE TABLE liveops_operation_risk_grants (
+CREATE INDEX ` + store.LegacyTablePrefix + `operation_risk_orders_project ON ` + store.LegacyTablePrefix + `operation_risk_orders(project_id,created_at DESC,id);
+CREATE TABLE ` + store.LegacyTablePrefix + `operation_risk_grants (
  token_hash text PRIMARY KEY,
- order_id text NOT NULL UNIQUE REFERENCES liveops_operation_risk_orders(id) ON DELETE CASCADE,
+ order_id text NOT NULL UNIQUE REFERENCES ` + store.LegacyTablePrefix + `operation_risk_orders(id) ON DELETE CASCADE,
  session_hash text NOT NULL,
  expires_at timestamptz NOT NULL
 );
-CREATE TABLE liveops_operation_risk_policies (
+CREATE TABLE ` + store.LegacyTablePrefix + `operation_risk_policies (
  project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
  operation text NOT NULL,
  enabled boolean NOT NULL,

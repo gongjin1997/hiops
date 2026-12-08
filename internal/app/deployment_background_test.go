@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/store"
 	"net/url"
 	"os"
 	"os/exec"
@@ -45,7 +46,7 @@ func TestDeploymentBackgroundResumesAfterProcessRestart(t *testing.T) {
 			{"amId": "bg-validate", "appId": app, "stepParams": []portalInput{{"name": parameter}}},
 			{"amId": "bg-check", "appId": app, "steps": []portalInput{{"stepType": "startStep", "stepName": "检查"}}},
 		} {
-			if _, err := db.Exec("INSERT INTO liveops_deployment_doc(family,id,payload) VALUES('dp_appmodel_t',$1,$2)", model["amId"], marshalEngineering(model)); err != nil {
+			if _, err := db.Exec("INSERT INTO "+store.LegacyTablePrefix+"deployment_doc(family,id,payload) VALUES('dp_appmodel_t',$1,$2)", model["amId"], marshalEngineering(model)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -78,7 +79,7 @@ func TestDeploymentBackgroundResumesAfterProcessRestart(t *testing.T) {
 	}
 	queue("main", true)
 	queue(peer, false)
-	if _, err = server.DB.Exec("UPDATE liveops_engineering_template_work SET state=CASE WHEN validation_inputs IS NULL THEN 'running' ELSE 'snapshot_running' END,lease='previous-process',expires=clock_timestamp()-interval '1 second'"); err != nil {
+	if _, err = server.DB.Exec("UPDATE " + store.LegacyTablePrefix + "engineering_template_work SET state=CASE WHEN validation_inputs IS NULL THEN 'running' ELSE 'snapshot_running' END,lease='previous-process',expires=clock_timestamp()-interval '1 second'"); err != nil {
 		t.Fatal(err)
 	}
 	var schema string
@@ -88,9 +89,9 @@ func TestDeploymentBackgroundResumesAfterProcessRestart(t *testing.T) {
 	verify := func(db *sql.DB, templateStatus string, jobs int) error {
 		var state, raw, preparation string
 		var count int
-		err := db.QueryRow(`SELECT state,result::text,(SELECT count(*) FROM liveops_deployment_doc WHERE family='dp_appmodel_job_t'),
+		err := db.QueryRow(`SELECT state,result::text,(SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_job_t'),
  (SELECT deploy_preparation FROM legacy_deploy_progress WHERE id='bg-project')
- FROM liveops_engineering_template_work WHERE entry_key='bg-validate' AND result IS NOT NULL`).Scan(&state, &raw, &count, &preparation)
+ FROM `+store.LegacyTablePrefix+`engineering_template_work WHERE entry_key='bg-validate' AND result IS NOT NULL`).Scan(&state, &raw, &count, &preparation)
 		var result portalInput
 		if err != nil || json.Unmarshal([]byte(raw), &result) != nil || state != "done" || portalText(result, "status") != templateStatus || count != jobs {
 			return fmt.Errorf("template status=%s jobs=%d (%v)", raw, count, err)
@@ -141,10 +142,10 @@ func TestDeploymentBackgroundResumesAfterProcessRestart(t *testing.T) {
 	wait("second environment produced its own failed validation", func() error { return verify(other.db, "fail", 0) })
 	first()
 	var pending bool
-	if err = server.DB.QueryRow("SELECT state='waiting' AND due>clock_timestamp() FROM liveops_engineering_items WHERE service='bg-service'").Scan(&pending); err != nil || !pending {
+	if err = server.DB.QueryRow("SELECT state='waiting' AND due>clock_timestamp() FROM " + store.LegacyTablePrefix + "engineering_items WHERE service='bg-service'").Scan(&pending); err != nil || !pending {
 		t.Fatal(pending, err)
 	}
-	if _, err = server.DB.Exec("UPDATE liveops_engineering_items SET due=clock_timestamp() WHERE service='bg-service'"); err != nil {
+	if _, err = server.DB.Exec("UPDATE " + store.LegacyTablePrefix + "engineering_items SET due=clock_timestamp() WHERE service='bg-service'"); err != nil {
 		t.Fatal(err)
 	}
 	second := start()

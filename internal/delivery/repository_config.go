@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/objectstore"
+	hiopsstore "hiops/internal/store"
 )
 
 const RepositorySchema = `CREATE TABLE ops_obsconfig_t(
@@ -24,7 +25,7 @@ CREATE TABLE ops_project_category_t (
  source_bucket text,target_bucket text,source_obs text REFERENCES ops_obsconfig_t(id),target_obs text REFERENCES ops_obsconfig_t(id),
  ruleset_family text NOT NULL DEFAULT 'foundation' CHECK(ruleset_family='foundation'),rulesetid text,
  created_by text,created_date timestamptz NOT NULL DEFAULT now(),
- FOREIGN KEY(ruleset_family,rulesetid) REFERENCES liveops_path_ruleset(family,id)
+ FOREIGN KEY(ruleset_family,rulesetid) REFERENCES ` + hiopsstore.LegacyTablePrefix + `path_ruleset(family,id)
 );`
 const maskedStorageKey = "********"
 const storeProjection = `jsonb_build_object('id',id,'name',name,'host',host,'accessKeyId','********','secretAccesskey','********','cachePath',cache_path,'createdBy',created_by,'createdDate',(extract(epoch from created_date)*1000)::bigint)`
@@ -238,7 +239,7 @@ const categoryData = `jsonb_strip_nulls(jsonb_build_object('projectcode',c.proje
  'targetOBS',c.target_obs,'rulesetid',c.rulesetid,'createdBy',c.created_by,'createdDate',(extract(epoch from c.created_date)*1000)::bigint,
  'sourceOBSName',src.name,'targetOBSName',dst.name,'rulesetName',rules.name))`
 const categorySource = `FROM ops_project_category_t c LEFT JOIN ops_obsconfig_t src ON src.id=c.source_obs
- LEFT JOIN ops_obsconfig_t dst ON dst.id=c.target_obs LEFT JOIN liveops_path_ruleset rules ON rules.family=c.ruleset_family AND rules.id=c.rulesetid`
+ LEFT JOIN ops_obsconfig_t dst ON dst.id=c.target_obs LEFT JOIN ` + hiopsstore.LegacyTablePrefix + `path_ruleset rules ON rules.family=c.ruleset_family AND rules.id=c.rulesetid`
 
 func (s service) queryCategories(tx *sql.Tx, r *http.Request, in object) (object, error) {
 	return foundationList(tx, r, in, categoryData, categorySource, "c.created_date DESC,c.projectcode", []preparationField{{"c.projectcode", "projectcode"}, {"c.name", "name"}, {"c.description", "description"}, {"c.image_repo", "imageRepo"}, {"c.image_orga", "imageOrga"}, {"c.status", "status"}, {"c.created_by", "createdBy"}, {"c.source_bucket", "sourceBucket"}, {"c.target_bucket", "targetBucket"}, {"c.source_obs", "sourceOBS"}, {"c.target_obs", "targetOBS"}, {"c.rulesetid", "rulesetid"}}, false)

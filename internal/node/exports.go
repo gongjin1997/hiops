@@ -50,10 +50,10 @@ func (r SaltBackupReceipt) Created() bool  { return r.created }
 func (a SaltFileAdmission) Job() string { return a.job }
 func (s SaltScope) Encode() string      { return s.encode() }
 
-func (w SaltFileWork) Job() string        { return w.job }
-func (w SaltFileWork) Previous() string   { return w.previous }
-func (w SaltFileWork) MakeDirs() bool     { return w.makeDirs }
-func (w SaltFileWork) Foundation() bool   { return w.foundation }
+func (w SaltFileWork) Job() string      { return w.job }
+func (w SaltFileWork) Previous() string { return w.previous }
+func (w SaltFileWork) MakeDirs() bool   { return w.makeDirs }
+func (w SaltFileWork) Foundation() bool { return w.foundation }
 
 func (o SaltFileOutcome) State() string  { return o.state }
 func (o SaltFileOutcome) Reason() string { return o.reason }

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"hiops/internal/iacprovider"
+	"hiops/internal/store"
 )
 
 func TestEngineeringTemplateNativeValidationLifecycle(t *testing.T) {
@@ -76,7 +77,7 @@ func TestEngineeringTemplateNativeValidationLifecycle(t *testing.T) {
 	exec(db, `INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,parameter_type,version_tag,appid,version_time,mapping) VALUES
 	 ('app-global','some.arg','global','global','last','main',1,NULL),
 	 ('app-empty','empty',' null ','global','last','main',1,NULL)`)
-	const docTable = "liveops_deployment_doc"
+	const docTable = store.LegacyTablePrefix + "deployment_doc"
 	exec(db, `INSERT INTO `+docTable+`(family,id,payload) VALUES
 	 ('dp_appmodel_t','model','{"appId":"main","stepParams":[{"name":"some_arg"}]}'),
 	 ('dp_appmodelgroup_t','group','{"appId":"main","amMembers":[{"amId":"group-member"}],"stepParams":[]}'),
@@ -115,7 +116,7 @@ func TestEngineeringTemplateNativeValidationLifecycle(t *testing.T) {
 			t.Fatalf("%s not pending: %v", id, out)
 		}
 	}
-	exec(db, `UPDATE liveops_engineering_template_work SET state='snapshot_running',lease='interrupted',expires=now()-interval '1 minute'
+	exec(db, `UPDATE `+store.LegacyTablePrefix+`engineering_template_work SET state='snapshot_running',lease='interrupted',expires=now()-interval '1 minute'
 	 WHERE project='grammar' AND entry_key='model'`)
 	restarted := newServer()
 	h = restarted.Handler(nil)
@@ -136,7 +137,7 @@ func TestEngineeringTemplateNativeValidationLifecycle(t *testing.T) {
 			t.Errorf("%s = %v; want %s", id, result, want)
 		}
 		var persisted bool
-		err := db.QueryRow(`SELECT state='done' AND lease IS NULL AND result->>'status'=$2 FROM liveops_engineering_template_work
+		err := db.QueryRow(`SELECT state='done' AND lease IS NULL AND result->>'status'=$2 FROM `+store.LegacyTablePrefix+`engineering_template_work
 		 WHERE project='grammar' AND operation='validate' AND entry_key=$1`, id, want).Scan(&persisted)
 		if err != nil || !persisted {
 			t.Errorf("%s receipt = %v, %v", id, persisted, err)
@@ -162,7 +163,7 @@ func TestEngineeringTemplateNativeValidationLifecycle(t *testing.T) {
 		t.Fatal("clear crossed environments")
 	}
 	call(h, []string{"scoped"}, "异步校验1个")
-	exec(otherScope.db, `UPDATE liveops_engineering_template_work SET state='snapshot_running',lease='previous-worker',expires=now()+interval '1 minute'
+	exec(otherScope.db, `UPDATE `+store.LegacyTablePrefix+`engineering_template_work SET state='snapshot_running',lease='previous-worker',expires=now()+interval '1 minute'
 	 WHERE project='grammar' AND entry_key='scoped'`)
 	call(h, []string{}, "校验清理完成")
 	finished, err := restartedScope.server.finishEngineeringTemplate(t.Context(),

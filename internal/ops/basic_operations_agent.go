@@ -13,10 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/deploy"
-
 	"hiops/internal/agentproto"
+	"hiops/internal/deploy"
+	"hiops/internal/httpx"
 	"hiops/internal/software"
+	"hiops/internal/store"
 )
 
 func (s *Service) registerBasicAgent(m *http.ServeMux) {
@@ -82,16 +83,20 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	var fingerprint string
 	var deadline time.Time
 	e = tx.QueryRowContext(ctx, `SELECT t.id,j.kind,t.job,t.task,j.parameters,coalesce(j.digest,''),coalesce(j.size_bytes,0),j.fingerprint,j.deadline
- FROM liveops_basic_targets t JOIN liveops_basic_jobs j ON j.job=t.job
+ FROM `+store.LegacyTablePrefix+`basic_targets t JOIN `+store.LegacyTablePrefix+`basic_jobs j ON j.job=t.job
  WHERE t.transport='agent' AND t.node_id=$1 AND t.environment=$2 AND t.node_name=$3 AND t.address=$4 AND t.credential_hash=$5 AND t.status='queued' AND j.deadline>clock_timestamp()
  AND (coalesce(j.parameters->>'ownerPrimaryGroup','false')<>'true' OR $6)
  AND (NOT jsonb_exists(j.parameters,'iacScript') OR $7)
  AND (NOT starts_with(j.fingerprint,$8) OR $9)
  AND ((NOT starts_with(j.fingerprint,$10) AND NOT starts_with(j.job,$11) AND NOT starts_with(j.fingerprint,$13)) OR $12)
- AND NOT EXISTS(SELECT 1 FROM liveops_basic_targets prev WHERE prev.job=t.job AND prev.ordinal<t.ordinal AND prev.status<>'success')
- ORDER BY j.deadline,t.ordinal,t.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, a.id, a.env, a.name, a.address, a.hash, r.Header.Get(agentproto.FileReceiptHeader) == agentproto.FileReceiptVersion, r.Header.Get(agentproto.ScriptReceiptHeader) == agentproto.ScriptReceiptVersion,
-		stackStatusFingerprint, r.Header.Get(agentproto.StackStatusHeader) == agentproto.StackStatusVersion,
-		modelFileFingerprintPrefix, deploy.ModelFileTransportPrefix, r.Header.Get(agentproto.ModelFileHeader) == agentproto.ModelFileVersion, stackConfigFileFingerprintPrefix).
+ AND NOT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`basic_targets prev WHERE prev.job=t.job AND prev.ordinal<t.ordinal AND prev.status<>'success')
+ ORDER BY j.deadline,t.ordinal,t.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, a.id, a.env, a.name, a.address, a.hash,
+		httpx.HeaderOrCompat(r.Header, agentproto.FileReceiptHeader, httpx.LegacyFileReceiptHeader) == agentproto.FileReceiptVersion,
+		httpx.HeaderOrCompat(r.Header, agentproto.ScriptReceiptHeader, httpx.LegacyScriptReceiptHeader) == agentproto.ScriptReceiptVersion,
+		stackStatusFingerprint, httpx.HeaderOrCompat(r.Header, agentproto.StackStatusHeader, httpx.LegacyStackStatusHeader) == agentproto.StackStatusVersion,
+		modelFileFingerprintPrefix, deploy.ModelFileTransportPrefix,
+		httpx.HeaderOrCompat(r.Header, agentproto.ModelFileHeader, httpx.LegacyModelFileHeader) == agentproto.ModelFileVersion,
+		stackConfigFileFingerprintPrefix).
 		Scan(&id, &kind, &job, &task, &encoded, &digest, &size, &fingerprint, &deadline)
 	if errors.Is(e, sql.ErrNoRows) {
 		writeJSON(w, 200, map[string]any{"work": nil})
@@ -148,7 +153,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		// Node and transport rows are already locked. A membership change
 		// can own this environment while waiting on a node row.
 		var ready bool
-		if e = tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))", "liveops:release:project:"+a.project).Scan(&ready); e != nil {
+		if e = tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))", "hiops:release:project:"+a.project).Scan(&ready); e != nil {
 			internalError(w, e)
 			return
 		}
@@ -208,7 +213,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		internalError(w, e)
 		return
 	}
-	res, e := tx.ExecContext(ctx, "UPDATE liveops_basic_targets SET status='running',lease_hash=$2 WHERE id=$1 AND status='queued' AND transport='agent'", id, tokenDigest(work.Lease))
+	res, e := tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"basic_targets SET status='running',lease_hash=$2 WHERE id=$1 AND status='queued' AND transport='agent'", id, tokenDigest(work.Lease))
 	if e != nil {
 		internalError(w, e)
 		return
@@ -254,7 +259,7 @@ func loadBasicClaim(r *http.Request, tx *sql.Tx, a basicNodeIdentity) (basicClai
 	var hash string
 	var timely bool
 	e := tx.QueryRowContext(r.Context(), `SELECT t.job,t.task,j.kind,t.status,coalesce(t.lease_hash,''),j.deadline>clock_timestamp(),coalesce(j.digest,''),coalesce(j.size_bytes,0),j.requester,coalesce(j.parameters->>'path',''),t.receipt,coalesce(j.parameters->>'ownerPrimaryGroup','false')='true',coalesce(j.parameters->>'user',''),coalesce(j.parameters->>'mode','0'),jsonb_exists(j.parameters,'iacScript'),coalesce(j.parameters->>'scriptDigest',''),j.fingerprint,j.deadline
- FROM liveops_basic_targets t JOIN liveops_basic_jobs j ON j.job=t.job
+ FROM `+store.LegacyTablePrefix+`basic_targets t JOIN `+store.LegacyTablePrefix+`basic_jobs j ON j.job=t.job
  WHERE t.transport='agent' AND t.id=$1 AND t.node_id=$2 AND t.environment=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6 FOR UPDATE OF j`, c.id, a.id, a.env, a.name, a.address, a.hash).Scan(&c.job, &c.task, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.owner, &c.pathname, &c.receipt, &c.requiresOwner, &c.fileUser, &c.fileMode, &c.nativeScript, &c.scriptDigest, &c.fingerprint, &c.deadline)
 	if errors.Is(e, sql.ErrNoRows) {
 		return c, &releaseError{Status: 404, Message: "该节点没有此作业"}
@@ -302,7 +307,7 @@ func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		for offset := int64(0); offset < c.size; offset += 1 << 20 {
 			var chunk []byte
-			if e = tx.QueryRowContext(ctx, "SELECT substring(payload FROM $2::integer FOR 1048576) FROM liveops_basic_jobs WHERE job=$1", c.job, offset+1).Scan(&chunk); e != nil {
+			if e = tx.QueryRowContext(ctx, "SELECT substring(payload FROM $2::integer FOR 1048576) FROM "+store.LegacyTablePrefix+"basic_jobs WHERE job=$1", c.job, offset+1).Scan(&chunk); e != nil {
 				return
 			}
 			if _, e = w.Write(chunk); e != nil {
@@ -336,7 +341,7 @@ func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var actual string
-	e = tx.QueryRowContext(ctx, "SELECT encode(sha256,'hex') FROM liveops_transfer_file WHERE appid=$1 AND pathname=$2", a.app, location).Scan(&actual)
+	e = tx.QueryRowContext(ctx, "SELECT encode(sha256,'hex') FROM "+store.LegacyTablePrefix+"transfer_file WHERE appid=$1 AND pathname=$2", a.app, location).Scan(&actual)
 	if e != nil {
 		internalError(w, e)
 		return
@@ -407,13 +412,13 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 				fail(w, 503, "堆栈状态检查待核对")
 				return
 			}
-			e = tx.QueryRowContext(r.Context(), "SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))", "liveops:release:project:"+a.project).Scan(&ready)
+			e = tx.QueryRowContext(r.Context(), "SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))", "hiops:release:project:"+a.project).Scan(&ready)
 			if e != nil || !ready {
 				fail(w, 503, "堆栈状态检查待核对")
 				return
 			}
 			var fp string
-			e = tx.QueryRowContext(r.Context(), "SELECT fingerprint FROM liveops_basic_jobs WHERE job=$1", c.job).Scan(&fp)
+			e = tx.QueryRowContext(r.Context(), "SELECT fingerprint FROM "+store.LegacyTablePrefix+"basic_jobs WHERE job=$1", c.job).Scan(&fp)
 			if e != nil {
 				internalError(w, e)
 				return
@@ -424,7 +429,7 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			var expired bool
-			if err := tx.QueryRowContext(r.Context(), "SELECT deadline<=clock_timestamp() FROM liveops_basic_jobs WHERE job=$1", c.job).Scan(&expired); err != nil {
+			if err := tx.QueryRowContext(r.Context(), "SELECT deadline<=clock_timestamp() FROM "+store.LegacyTablePrefix+"basic_jobs WHERE job=$1", c.job).Scan(&expired); err != nil {
 				internalError(w, err)
 				return
 			}
@@ -532,7 +537,7 @@ func completeBasicTargetFrom(ctx context.Context, tx *sql.Tx, c basicClaim, host
 	if e != nil {
 		return e
 	}
-	if _, e = tx.ExecContext(ctx, "UPDATE liveops_basic_targets SET status=$2,receipt=$3,finished_at=clock_timestamp() WHERE id=$1", c.id, state, string(raw)); e != nil {
+	if _, e = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"basic_targets SET status=$2,receipt=$3,finished_at=clock_timestamp() WHERE id=$1", c.id, state, string(raw)); e != nil {
 		return e
 	}
 	if _, e = tx.ExecContext(ctx, `INSERT INTO ops_task_log_t(task_oid,source,type,status,server_name,executed_result,created_date)
@@ -541,7 +546,7 @@ func completeBasicTargetFrom(ctx context.Context, tx *sql.Tx, c basicClaim, host
 		return e
 	}
 	if !out.Success {
-		if _, e = tx.ExecContext(ctx, `UPDATE liveops_basic_targets SET status='canceled' WHERE job=$1 AND status='queued' AND ordinal>(SELECT ordinal FROM liveops_basic_targets WHERE id=$2)`, c.job, c.id); e != nil {
+		if _, e = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_targets SET status='canceled' WHERE job=$1 AND status='queued' AND ordinal>(SELECT ordinal FROM `+store.LegacyTablePrefix+`basic_targets WHERE id=$2)`, c.job, c.id); e != nil {
 			return e
 		}
 	}
@@ -551,24 +556,24 @@ func completeBasicTargetFrom(ctx context.Context, tx *sql.Tx, c basicClaim, host
 func refreshBasicJob(ctx context.Context, tx *sql.Tx, job string) error {
 	// A failed predecessor or an expired whole job can finish Salt targets
 	// before their own worker is scheduled. Fence stale claims in that same transaction.
-	_, e := tx.ExecContext(ctx, `UPDATE liveops_basic_salt_targets p SET phase='finished',claim_id=NULL,claim_until=NULL
- FROM liveops_basic_targets t WHERE t.job=$1 AND t.id=p.target AND t.status IN ('success','fail','canceled') AND p.phase<>'finished'`, job)
+	_, e := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_salt_targets p SET phase='finished',claim_id=NULL,claim_until=NULL
+ FROM `+store.LegacyTablePrefix+`basic_targets t WHERE t.job=$1 AND t.id=p.target AND t.status IN ('success','fail','canceled') AND p.phase<>'finished'`, job)
 	if e != nil {
 		return e
 	}
-	_, e = tx.ExecContext(ctx, `UPDATE liveops_basic_salt_ops p SET phase='finished',claim_id=NULL,claim_until=NULL
- FROM liveops_basic_targets t WHERE t.job=$1 AND t.id=p.target AND t.status IN ('success','fail','canceled') AND p.phase<>'finished'`, job)
+	_, e = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_salt_ops p SET phase='finished',claim_id=NULL,claim_until=NULL
+ FROM `+store.LegacyTablePrefix+`basic_targets t WHERE t.job=$1 AND t.id=p.target AND t.status IN ('success','fail','canceled') AND p.phase<>'finished'`, job)
 	if e != nil {
 		return e
 	}
 	_, e = tx.ExecContext(ctx, `UPDATE ops_task_t o SET status=g.status FROM
  (SELECT task,CASE WHEN bool_or(status='running') THEN 'running' WHEN bool_or(status='queued') THEN 'new' WHEN bool_and(status='success') THEN 'success' ELSE 'fail' END status
- FROM liveops_basic_targets WHERE job=$1 GROUP BY task) g WHERE g.task=o.id`, job)
+ FROM `+store.LegacyTablePrefix+`basic_targets WHERE job=$1 GROUP BY task) g WHERE g.task=o.id`, job)
 	if e != nil {
 		return e
 	}
 	var status string
-	e = tx.QueryRowContext(ctx, `SELECT CASE WHEN bool_or(status IN ('running','queued')) THEN 'running' WHEN bool_and(status='success') THEN 'success' ELSE 'fail' END FROM liveops_basic_targets WHERE job=$1`, job).Scan(&status)
+	e = tx.QueryRowContext(ctx, `SELECT CASE WHEN bool_or(status IN ('running','queued')) THEN 'running' WHEN bool_and(status='success') THEN 'success' ELSE 'fail' END FROM `+store.LegacyTablePrefix+`basic_targets WHERE job=$1`, job).Scan(&status)
 	if e != nil {
 		return e
 	}
@@ -582,7 +587,7 @@ func refreshBasicJob(ctx context.Context, tx *sql.Tx, job string) error {
 		if _, e = tx.ExecContext(ctx, `UPDATE ops_job_log_t SET running_log=(running_log::jsonb||jsonb_build_array(jsonb_build_object('taskType','end','time',to_char(clock_timestamp(),'YYYY-MM-DD HH24:MI:SS'),'message',$2::text)))::text WHERE job_oid=$1`, job, status); e != nil {
 			return e
 		}
-		_, e = tx.ExecContext(ctx, "UPDATE liveops_basic_jobs SET payload=NULL WHERE job=$1", job)
+		_, e = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"basic_jobs SET payload=NULL WHERE job=$1", job)
 	}
 	return e
 }
@@ -594,9 +599,9 @@ func (s *Service) expireBasicJob(ctx context.Context) (bool, error) {
 	}
 	defer tx.Rollback()
 	var job, fingerprint, app string
-	e = tx.QueryRowContext(ctx, `SELECT j.job,j.fingerprint,o.appid FROM liveops_basic_jobs j JOIN ops_job_t o ON o.job_oid=j.job
+	e = tx.QueryRowContext(ctx, `SELECT j.job,j.fingerprint,o.appid FROM `+store.LegacyTablePrefix+`basic_jobs j JOIN ops_job_t o ON o.job_oid=j.job
  WHERE j.deadline<=clock_timestamp() AND EXISTS
- (SELECT 1 FROM liveops_basic_targets t WHERE t.job=j.job AND t.status IN ('queued','running')) ORDER BY j.deadline LIMIT 1 FOR UPDATE OF j SKIP LOCKED`).Scan(&job, &fingerprint, &app)
+ (SELECT 1 FROM `+store.LegacyTablePrefix+`basic_targets t WHERE t.job=j.job AND t.status IN ('queued','running')) ORDER BY j.deadline LIMIT 1 FOR UPDATE OF j SKIP LOCKED`).Scan(&job, &fingerprint, &app)
 	if errors.Is(e, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -612,7 +617,7 @@ func (s *Service) expireBasicJob(ctx context.Context) (bool, error) {
 			return false, err
 		}
 	}
-	_, e = tx.ExecContext(ctx, `WITH expired AS (UPDATE liveops_basic_targets SET status='fail',finished_at=clock_timestamp(),receipt='{"success":false,"message":"作业超时，节点结果未确认"}' WHERE job=$1 AND status IN ('queued','running') RETURNING task,node_name,receipt)
+	_, e = tx.ExecContext(ctx, `WITH expired AS (UPDATE `+store.LegacyTablePrefix+`basic_targets SET status='fail',finished_at=clock_timestamp(),receipt='{"success":false,"message":"作业超时，节点结果未确认"}' WHERE job=$1 AND status IN ('queued','running') RETURNING task,node_name,receipt)
  INSERT INTO ops_task_log_t(task_oid,type,source,status,server_name,executed_result,created_date) SELECT task,'timeout','Go','fail',node_name,jsonb_build_array(receipt||jsonb_build_object('logtype','fail','time',to_char(clock_timestamp(),'YYYY-MM-DD HH24:MI:SS')))::text,clock_timestamp() FROM expired`, job)
 	if e != nil {
 		return false, e

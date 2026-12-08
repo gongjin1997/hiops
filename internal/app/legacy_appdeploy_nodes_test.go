@@ -32,7 +32,7 @@ INSERT INTO memberships VALUES ('current','admin','admin'), ('current','operator
 		req := httptest.NewRequest(http.MethodPost, "/", nil)
 		req.SetPathValue("project", project)
 		req.Header.Set("userid", user)
-		req.Header.Set("LiveOps-Role", role)
+		req.Header.Set("X-HiOPS-Role", role)
 		ok, err := s.checkLegacyAppDeployTargets(req, hosts)
 		if err != nil {
 			t.Fatal(err)

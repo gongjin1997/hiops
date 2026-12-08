@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 func TestDurablePackageChecksAndBoundRepositoryCopy(t *testing.T) {
@@ -128,7 +129,7 @@ func TestDurablePackageChecksAndBoundRepositoryCopy(t *testing.T) {
 	if ok, e := ProcessPackageWork(ctx, db, opts); e != nil || ok {
 		t.Fatal("worker stole live lease", ok, e)
 	}
-	if _, err = db.Exec("UPDATE liveops_package_work SET expires=clock_timestamp()-interval '1 second' WHERE item=$1", id); err != nil {
+	if _, err = db.Exec("UPDATE "+store.LegacyTablePrefix+"package_work SET expires=clock_timestamp()-interval '1 second' WHERE item=$1", id); err != nil {
 		t.Fatal(err)
 	}
 	work := func() bool {

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+	"hiops/internal/store"
 )
 
 func originalSaltType(kind string) bool {
@@ -53,7 +54,7 @@ func (s *Service) registeredSaltFile(ctx context.Context, tx *sql.Tx, control, s
 		return out, &releaseError{Status: 403, Message: "主机没有当前应用的有效 Salt 归属"}
 	}
 	out.SaltTarget = items[0]
-	err = tx.QueryRowContext(ctx, `SELECT rule_version::text,sha256 FROM liveops_salt_file_rules
+	err = tx.QueryRowContext(ctx, `SELECT rule_version::text,sha256 FROM `+store.LegacyTablePrefix+`salt_file_rules
  WHERE app_id=$1 AND asset_id=$2 AND source=$3 AND destination=$4 AND grant_id=$5 AND master_revision=$6 FOR SHARE`,
 		s.legacyAppID(), out.AssetID, source, destination, out.Grant, out.Master.Revision).Scan(&out.rule, &out.digest)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && !ValidSaltFileRule(source, destination, out.digest) {
@@ -78,9 +79,9 @@ func (a originalAgentAPI) canUseSaltFileRules(r *http.Request, scope saltScope) 
 		grants = append(grants, grant)
 	}
 	err = a.server.roleEnvironmentSQL(ctx, tx, a.server.legacyProject(), func() error {
-		return tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_salt_file_rules r
- JOIN liveops_salt_minion_bindings b ON (r.app_id,r.asset_id,r.grant_id)=(b.app_id,b.asset_id,b.grant_id)
- JOIN liveops_master_configs m ON (m.id,m.revision)=(b.master_id,r.master_revision)
+		return tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`salt_file_rules r
+ JOIN `+store.LegacyTablePrefix+`salt_minion_bindings b ON (r.app_id,r.asset_id,r.grant_id)=(b.app_id,b.asset_id,b.grant_id)
+ JOIN `+store.LegacyTablePrefix+`master_configs m ON (m.id,m.revision)=(b.master_id,r.master_revision)
  WHERE r.app_id=$1 AND r.grant_id=ANY($2::uuid[]))`, a.server.legacyAppID(), pq.Array(grants)).Scan(&ok)
 	})
 	return err == nil && ok
@@ -214,7 +215,7 @@ func enqueueSaltFile(ctx context.Context, tx *sql.Tx, app, actor string, in salt
 		return out, err
 	}
 	fingerprint := releaseHash(raw)
-	result, err := tx.ExecContext(ctx, `INSERT INTO liveops_salt_file_jobs(id,app_id,actor,source,destination,request_key,fingerprint,make_dirs)
+	result, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`salt_file_jobs(id,app_id,actor,source,destination,request_key,fingerprint,make_dirs)
  VALUES($1,$2,$3,$4,$5,NULLIF($6,''),$7,$8) ON CONFLICT(app_id,actor,request_key) DO NOTHING`,
 		out.job, app, actor, in.source, in.destination, in.requestKey, fingerprint, in.makeDirs)
 	if err != nil {
@@ -227,7 +228,7 @@ func enqueueSaltFile(ctx context.Context, tx *sql.Tx, app, actor string, in salt
 	if inserted == 0 {
 		var saved string
 		var savedMakeDirs bool
-		err = tx.QueryRowContext(ctx, `SELECT id,fingerprint,make_dirs FROM liveops_salt_file_jobs
+		err = tx.QueryRowContext(ctx, `SELECT id,fingerprint,make_dirs FROM `+store.LegacyTablePrefix+`salt_file_jobs
  WHERE app_id=$1 AND actor=$2 AND request_key=$3`, app, actor, in.requestKey).Scan(&out.job, &saved, &savedMakeDirs)
 		if err != nil {
 			return out, err
@@ -235,7 +236,7 @@ func enqueueSaltFile(ctx context.Context, tx *sql.Tx, app, actor string, in salt
 		if saved != fingerprint || savedMakeDirs != in.makeDirs {
 			return out, &releaseError{Status: 409, Message: "该幂等标识已用于另一次分发"}
 		}
-		rows, err := tx.QueryContext(ctx, "SELECT host_name FROM liveops_salt_file_targets WHERE job=$1 ORDER BY ordinal", out.job)
+		rows, err := tx.QueryContext(ctx, "SELECT host_name FROM "+store.LegacyTablePrefix+"salt_file_targets WHERE job=$1 ORDER BY ordinal", out.job)
 		if err != nil {
 			return out, err
 		}
@@ -251,7 +252,7 @@ func enqueueSaltFile(ctx context.Context, tx *sql.Tx, app, actor string, in salt
 	}
 	out.created = true
 	for i, target := range targets {
-		_, err := tx.ExecContext(ctx, `INSERT INTO liveops_salt_file_targets
+		_, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`salt_file_targets
  (job,ordinal,asset_id,host_name,host_ip,master_id,grant_id,master_revision,minion_id,sha256,rule_version)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
 			out.job, i, target.AssetID, target.Name, target.IP, target.Master.ID, target.Grant, target.Master.Revision, target.Minion, target.digest, target.rule)
@@ -285,7 +286,7 @@ func (a originalAgentAPI) lookupSaltFile(r *http.Request, scope saltScope, in sa
 	foundFileJob := false
 	err = a.server.withSaltFileTables(ctx, tx, func(control string) error {
 		var owner string
-		err := tx.QueryRowContext(ctx, "SELECT actor FROM liveops_salt_file_jobs WHERE id=$1 AND app_id=$2", id, a.server.legacyAppID()).Scan(&owner)
+		err := tx.QueryRowContext(ctx, "SELECT actor FROM "+store.LegacyTablePrefix+"salt_file_jobs WHERE id=$1 AND app_id=$2", id, a.server.legacyAppID()).Scan(&owner)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -293,7 +294,7 @@ func (a originalAgentAPI) lookupSaltFile(r *http.Request, scope saltScope, in sa
 			return err
 		}
 		foundFileJob = true
-		if owner != actor && r.Header.Get("LiveOps-Role") != "admin" {
+		if owner != actor && r.Header.Get("X-HiOPS-Role") != "admin" {
 			return nil
 		}
 		targets, err := loadSaltFileResults(ctx, tx, id)
@@ -361,7 +362,7 @@ type saltFileResultRow struct {
 
 func loadSaltFileResults(ctx context.Context, tx *sql.Tx, job string) ([]saltFileResultRow, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT t.host_name,t.grant_id::text,t.master_revision,t.state,t.reason,j.destination
- FROM liveops_salt_file_targets t JOIN liveops_salt_file_jobs j ON j.id=t.job WHERE t.job=$1 ORDER BY t.ordinal`, job)
+ FROM `+store.LegacyTablePrefix+`salt_file_targets t JOIN `+store.LegacyTablePrefix+`salt_file_jobs j ON j.id=t.job WHERE t.job=$1 ORDER BY t.ordinal`, job)
 	if err != nil {
 		return nil, err
 	}

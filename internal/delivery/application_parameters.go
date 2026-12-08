@@ -8,10 +8,11 @@ import (
 	"net/http"
 	"strings"
 
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 )
 
-const appParametersPath = "/liveops/model/api/deploy/parameter/appid/last"
+const appParametersPath = httpx.LegacyPrefix + "/model/api/deploy/parameter/appid/last"
 
 func (s service) registerApplicationParameters(m *http.ServeMux, wrap func(http.Handler) http.Handler, opts Options) {
 	mountExact(m, wrap, "GET", appParametersPath, func(w http.ResponseWriter, r *http.Request) {
@@ -21,7 +22,7 @@ func (s service) registerApplicationParameters(m *http.ServeMux, wrap func(http.
 
 func (s service) applicationParameters(tx *sql.Tx, r *http.Request, opts Options) (result, error) {
 	q := r.URL.Query()
-	return collectApplicationParameters(r.Context(), tx, q.Get("appid"), q.Get("key"), opts, r.Header.Get("LiveOps-Role") == "admin")
+	return collectApplicationParameters(r.Context(), tx, q.Get("appid"), q.Get("key"), opts, r.Header.Get("X-HiOPS-Role") == "admin")
 }
 
 func collectApplicationParameters(ctx context.Context, tx *sql.Tx, app, key string, opts Options, reveal bool) (result, error) {

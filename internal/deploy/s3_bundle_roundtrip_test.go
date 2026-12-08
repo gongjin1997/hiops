@@ -5,6 +5,7 @@ import (
 	"crypto/sha1"
 	"encoding/base64"
 	"fmt"
+	"hiops/internal/httpx"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 
 	"hiops/internal/configcenter"
 	"hiops/internal/objectstore"
+	hiopsstore "hiops/internal/store"
 )
 
 func TestAppModelJSONBundleRoundTrip(t *testing.T) {
@@ -29,8 +31,8 @@ INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`
-INSERT INTO liveops_deployment_doc(family,id,payload) VALUES
-('appdeploy_attachment','LiveOpsFile:rewrite',jsonb_build_object('appId','owner','name','report.txt','content',encode(convert_to($1,'UTF8'),'base64')));`, data); err != nil {
+INSERT INTO `+hiopsstore.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES
+('appdeploy_attachment','`+httpx.LegacyFileScheme+`rewrite',jsonb_build_object('appId','owner','name','report.txt','content',encode(convert_to($1,'UTF8'),'base64')));`, data); err != nil {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex
@@ -85,7 +87,7 @@ INSERT INTO liveops_deployment_doc(family,id,payload) VALUES
 	RegisterWithStorage(mux, db, func(h http.Handler) http.Handler { return h }, nil, nil, store)
 	call := appDeployFixture(t, mux)
 	id := call("POST", Prefix+"/save", "owner", `{"amName":"往返模板","amVersion":"1","amType":"app","share":"N",
-"defaultFlageId":"deploy-settings","steps":[{"stepType":"sendFile","stepName":"报告","filePath":"LiveOpsFile:rewrite"}]}`, "200").string("data")
+"defaultFlageId":"deploy-settings","steps":[{"stepType":"sendFile","stepName":"报告","filePath":"`+httpx.LegacyFileScheme+`rewrite"}]}`, "200").string("data")
 	target := fmt.Sprintf(`{"amId":%q}`, id)
 	download := func(endpoint string) *httptest.ResponseRecorder {
 		t.Helper()

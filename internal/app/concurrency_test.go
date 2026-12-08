@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"hiops/internal/httpx"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -81,7 +82,7 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 	client := &http.Client{Jar: jar}
 	send := func(method, p string, v any) (int, error) {
 		raw, _ := json.Marshal(v)
-		r, _ := http.NewRequest(method, api.URL+"/liveops/api/v1"+p, bytes.NewReader(raw))
+		r, _ := http.NewRequest(method, api.URL+httpx.LegacyPrefix+"/api/v1"+p, bytes.NewReader(raw))
 		r.Header.Set("Content-Type", "application/json")
 		resp, e := client.Do(r)
 		if e != nil {

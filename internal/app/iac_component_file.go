@@ -10,8 +10,9 @@ import (
 
 	"github.com/lib/pq"
 
-	"hiops/internal/deploy"
 	"hiops/internal/agentproto"
+	"hiops/internal/deploy"
+	"hiops/internal/store"
 )
 
 func (s *Server) iacAgentBackend() deploy.IACAgentOperations {
@@ -66,8 +67,8 @@ func readRegisteredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor str
 }
 
 func storeStagedIACFile(ctx context.Context, tx *sql.Tx, id, digest string) error {
-	result, err := tx.ExecContext(ctx, `UPDATE liveops_basic_jobs SET payload=src.body,digest=$2,size_bytes=octet_length(src.body)
- FROM (SELECT coalesce(string_agg(contents,''::bytea ORDER BY n),''::bytea) AS body FROM pg_temp.liveops_incoming_parts) src
+	result, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_jobs SET payload=src.body,digest=$2,size_bytes=octet_length(src.body)
+ FROM (SELECT coalesce(string_agg(contents,''::bytea ORDER BY n),''::bytea) AS body FROM pg_temp.`+store.LegacyTablePrefix+`incoming_parts) src
  WHERE job=$1 AND encode(sha256(src.body),'hex')=$2`, id, digest)
 	if err != nil {
 		return err
@@ -95,7 +96,7 @@ func queueIACBasicJob(ctx context.Context, tx *sql.Tx, plan deploy.IACAgentBatch
 	if len(absoluteDeadline) != 0 {
 		deadline = absoluteDeadline[0]
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO liveops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
+	if _, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
  VALUES($1,$2,$3,$4,$5,coalesce($7::timestamptz,clock_timestamp()+make_interval(secs=>$6)))`, plan.ID, kind, string(wire), plan.Actor, fingerprint, plan.Timeout, deadline); err != nil {
 		return nil, err
 	}
@@ -115,7 +116,7 @@ func queueIACBasicJob(ctx context.Context, tx *sql.Tx, plan deploy.IACAgentBatch
 }
 
 func readIACBasicTargets(ctx context.Context, tx *sql.Tx, job string, count int) (map[string]string, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT node_name,id FROM liveops_basic_targets WHERE job=$1", job)
+	rows, err := tx.QueryContext(ctx, "SELECT node_name,id FROM "+store.LegacyTablePrefix+"basic_targets WHERE job=$1", job)
 	if err != nil {
 		return nil, err
 	}
@@ -140,6 +141,6 @@ func (s *Server) authorizeIACRoute(ctx context.Context, tx *sql.Tx, actor, route
 	if err != nil || !allowed {
 		return false, err
 	}
-	err = tx.QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT 1 FROM liveops_environment_bindings WHERE env=$1 AND NOT enabled)", s.legacyProject()).Scan(&allowed)
+	err = tx.QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT 1 FROM "+store.LegacyTablePrefix+"environment_bindings WHERE env=$1 AND NOT enabled)", s.legacyProject()).Scan(&allowed)
 	return allowed, err
 }

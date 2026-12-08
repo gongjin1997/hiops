@@ -10,19 +10,19 @@ import (
 	"sync"
 
 	"github.com/lib/pq"
-	"hiops/internal/gaiaprovider"
+	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
-	"hiops/internal/software"
-	auditpkg "hiops/internal/audit"
+	"hiops/internal/gaiaprovider"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 	"hiops/internal/iam"
+	"hiops/internal/software"
+	"hiops/internal/store"
 	"hiops/internal/upgrade"
 )
 
-const environmentStorageSchema = `CREATE TABLE liveops_environment_storage (
+const environmentStorageSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `environment_storage (
  environment_id text PRIMARY KEY REFERENCES projects(id), namespace text NOT NULL UNIQUE, schema_version integer NOT NULL);`
 
 type legacyEnvironment struct {
@@ -248,13 +248,13 @@ func prepareEnvironmentStorage(ctx context.Context, tx *sql.Tx, id string) (stri
 }
 
 func environmentNamespace(base, id string) string {
-	return "liveops_env_" + tokenDigest(base + "\x00" + id)[:32]
+	return store.LegacyEnvSchemaPrefix + tokenDigest(base + "\x00" + id)[:32]
 }
 
 func environmentStorageVersion(ctx context.Context, tx *sql.Tx, id, namespace string) (int, error) {
 	var prior int
 	var registered string
-	err := tx.QueryRowContext(ctx, "SELECT namespace,schema_version FROM liveops_environment_storage WHERE environment_id=$1", id).
+	err := tx.QueryRowContext(ctx, "SELECT namespace,schema_version FROM "+store.LegacyTablePrefix+"environment_storage WHERE environment_id=$1", id).
 		Scan(&registered, &prior)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
@@ -272,7 +272,7 @@ func ensureEnvironmentStorageTx(ctx context.Context, tx *sql.Tx, id, namespace s
 	if err != nil || prior == latest {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "liveops:env-storage:"+namespace); err != nil {
+	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "hiops:env-storage:"+namespace); err != nil {
 		return err
 	}
 	prior, err = environmentStorageVersion(ctx, tx, id, namespace)
@@ -284,7 +284,7 @@ func ensureEnvironmentStorageTx(ctx context.Context, tx *sql.Tx, id, namespace s
 	}
 	schema := pq.QuoteIdentifier(namespace)
 	// Register in the central schema before changing the transaction search path.
-	_, err = tx.ExecContext(ctx, `INSERT INTO liveops_environment_storage(environment_id,namespace,schema_version) VALUES($1,$2,$3)
+	_, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`environment_storage(environment_id,namespace,schema_version) VALUES($1,$2,$3)
 	 ON CONFLICT(environment_id) DO UPDATE SET schema_version=EXCLUDED.schema_version`, id, namespace, latest)
 	if err != nil {
 		return err
@@ -317,7 +317,7 @@ func (s *Server) roleEnvironmentSQL(ctx context.Context, tx *sql.Tx, project str
 		return fn()
 	}
 	var namespace string
-	if err := tx.QueryRowContext(ctx, "SELECT namespace FROM liveops_environment_storage WHERE environment_id=$1", project).Scan(&namespace); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT namespace FROM "+store.LegacyTablePrefix+"environment_storage WHERE environment_id=$1", project).Scan(&namespace); err != nil {
 		return err
 	}
 	return withEnvironmentTables(ctx, tx, namespace, fn)

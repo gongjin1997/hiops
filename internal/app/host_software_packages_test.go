@@ -79,7 +79,7 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 		req.Header.Set("X-Node-ID", "sw-node")
 		req.Header.Set("Authorization", "Bearer "+token)
 		if support {
-			req.Header.Set("X-LiveOps-Software-Install", "1")
+			req.Header.Set("X-HiOPS-Software-Install", "1")
 		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)

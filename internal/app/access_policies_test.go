@@ -10,7 +10,9 @@ import (
 	"testing"
 
 	"hiops/internal/configcenter"
+	"hiops/internal/httpx"
 	"hiops/internal/iam"
+	"hiops/internal/store"
 )
 
 func TestEnvironmentBusinessAccessPolicies(t *testing.T) {
@@ -99,7 +101,7 @@ func TestEnvironmentBusinessAccessPolicies(t *testing.T) {
 	if len(conditions["perms"].([]any)) != 1 || len(conditions["roles"].([]any)) != 2 {
 		t.Fatal(conditions)
 	}
-	if _, err = db.Exec(`INSERT INTO liveops_menu_item(name,url,permission,parent_id,enabled) VALUES('权限组专栏','project-lookup','warehouse.review',0,1)`); err != nil {
+	if _, err = db.Exec(`INSERT INTO ` + store.LegacyTablePrefix + `menu_item(name,url,permission,parent_id,enabled) VALUES('权限组专栏','project-lookup','warehouse.review',0,1)`); err != nil {
 		t.Fatal(err)
 	}
 	hasMenu := func(want bool) {
@@ -117,25 +119,25 @@ func TestEnvironmentBusinessAccessPolicies(t *testing.T) {
 	act("PUT", "rolesmanager", portalInput{"roleId": role, "enabled": true}, true)
 	call("POST", uri, portalInput{"dicCode": "bad", "dicName": "bad"}, viewer, 403)
 	// Replacing an enabled rule affects already-issued sessions immediately.
-	act("POST", "authManager/edit", portalInput{"id": rule, "permId": perm, "method": "POST", "uriPattern": "/liveops/runtime/routerManage/lis*"}, true)
+	act("POST", "authManager/edit", portalInput{"id": rule, "permId": perm, "method": "POST", "uriPattern": httpx.LegacyPrefix + "/runtime/routerManage/lis*"}, true)
 	act("DELETE", "userrolemanager", portalInput{"id": group}, true)
 	readDict(200)
-	call("POST", "/liveops/runtime/routerManage/list", portalInput{}, viewer, 403)
+	call("POST", httpx.LegacyPrefix+"/runtime/routerManage/list", portalInput{}, viewer, 403)
 	act("DELETE", "permmanager", portalInput{"id": perm}, false)
 	act("DELETE", "authManager/delete", portalInput{"permId": perm, "ids": []any{rule}}, true)
-	call("POST", "/liveops/runtime/routerManage/list", portalInput{}, viewer, 200)
+	call("POST", httpx.LegacyPrefix+"/runtime/routerManage/list", portalInput{}, viewer, 200)
 	rule = act("POST", "authManager/add", match, true)["id"]
 	act("DELETE", "authManager/deleteApi", match, true)
 	readDict(200)
 	// All nine inherited writes use real concrete routes and share the native state.
-	source := act("POST", "projectAuth", portalInput{"project": "main", "enterprise": "internal", "isLiveops": 0}, true)["id"]
+	source := act("POST", "projectAuth", portalInput{"project": "main", "enterprise": "internal", httpx.LegacyFieldIsEnabled: 0}, true)["id"]
 	readDict(403)
-	if rows := act("GET", "projectAuth?enterprise=internal&isLiveops=0", nil, true); rows["total"] != float64(1) {
+	if rows := act("GET", "projectAuth?enterprise=internal&"+httpx.LegacyFieldIsEnabled+"=0", nil, true); rows["total"] != float64(1) {
 		t.Fatal(rows)
 	}
-	act("PUT", "projectAuth", portalInput{"id": source, "isLiveops": 1}, true)
+	act("PUT", "projectAuth", portalInput{"id": source, httpx.LegacyFieldIsEnabled: 1}, true)
 	readDict(200)
-	act("POST", "projectAuth/save", portalInput{"id": source, "project": "foreign", "isLiveops": 0}, false)
+	act("POST", "projectAuth/save", portalInput{"id": source, "project": "foreign", httpx.LegacyFieldIsEnabled: 0}, false)
 	act("DELETE", "projectAuth", portalInput{"id": source}, true)
 	source = act("POST", "projectAuth/save", portalInput{"project": "main", "enterprise": "backup", "enterpriseName": "本地来源"}, true)["id"]
 	act("DELETE", "projectAuth/"+fmt.Sprint(source), nil, true)

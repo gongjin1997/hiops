@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"hiops/internal/httpx"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -54,11 +55,11 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 	if !ok || health["code"] != "200" || health["message"] != "SUCCESS" || data["pid"] != strconv.Itoa(os.Getpid()) {
 		t.Fatalf("invalid healthy envelope: %v", health)
 	}
-	const proj = "/liveops/model/api/deploy/project"
-	const mon = "/liveops/runtime/limitconfig/queryMonitor"
+	const proj = httpx.LegacyPrefix + "/model/api/deploy/project"
+	const mon = httpx.LegacyPrefix + "/runtime/limitconfig/queryMonitor"
 	request("GET", proj+"?pageNum=1&pageSize=5", "", 401)
 	request("POST", mon, `{"apiId":"fixture"}`, 401)
-	request("POST", "/liveops/api/v1/login", `{"username":"admin","password":"test-legacy-password"}`, 200)
+	request("POST", httpx.LegacyPrefix+"/api/v1/login", `{"username":"admin","password":"test-legacy-password"}`, 200)
 	created := request("POST", proj, `{"name":"fixture","version":"1.0","type":"deploy"}`, 200)
 	if created["code"] != "200" {
 		t.Fatalf("create %v", created)
@@ -68,7 +69,7 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 	if e != nil || owner != "initial-admin" || version != "1.0" {
 		t.Fatalf("unexpected project metadata %q %q %v", owner, version, e)
 	}
-	const meta = "/liveops/config/api/metasource/"
+	const meta = httpx.LegacyPrefix + "/config/api/metasource/"
 	var parentID, rootID string
 	for i, f := range []struct{ code, kind string }{{"native-corp", "enterprise"}, {"native-account", "account"}, {"native-region", "region"}, {"native-zone", "security_domain"}} {
 		if parentID == "" {
@@ -94,7 +95,7 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 		}
 	}
 	for _, k := range []string{"m_tenant", "m_region", "m_security_area"} {
-		out := request("GET", "/liveops/cmdb/api/modelinstance/list?model_id="+k, "", 200)
+		out := request("GET", httpx.LegacyPrefix+"/cmdb/api/modelinstance/list?model_id="+k, "", 200)
 		if out["total"] != float64(1) {
 			t.Fatalf("%s: %v", k, out)
 		}
@@ -104,22 +105,22 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 		t.Fatal(pushed, e)
 	}
 	provisionEnvironmentMember(t, request, "main", "old-viewer", "只读", "legacy-viewer-password", "viewer")
-	request("POST", "/liveops/api/v1/login", `{"username":"old-viewer","password":"legacy-viewer-password"}`, 200)
+	request("POST", httpx.LegacyPrefix+"/api/v1/login", `{"username":"old-viewer","password":"legacy-viewer-password"}`, 200)
 	request("POST", mon, `{"apiId":"fixture"}`, 200)
-	request("GET", "/liveops/model/api/deploy/project?pageNum=1&pageSize=5", "", 200)
-	request("POST", "/liveops/model/api/deploy/project", `{}`, 403)
-	request("GET", "/liveops/cmdb/api/model/list", "", 200)
-	request("POST", "/liveops/cmdb/api/model", `{}`, 403)
-	request("POST", "/liveops/runtime/routerManage/list", `{}`, 200)
-	request("POST", "/liveops/runtime/routerManage/save", `{}`, 403)
-	request("POST", "/liveops/runtime/limitconfig", `{}`, 403)
-	request("PUT", "/liveops/runtime/limitconfig/batchauth", `{}`, 403)
-	request("PUT", "/liveops/cmdb/api/authority/role/updatePerm", `{}`, 403)
-	request("GET", "/liveops/foundation/api/software-version", "", 200)
-	request("POST", "/liveops/foundation/api/software-version", `{}`, 403)
-	request("POST", "/liveops/config/api/config/queryGroup", `{}`, 200)
-	request("POST", "/liveops/config/api/config/addNewGroup", `{}`, 403)
-	request("POST", "/liveops/config/api/monitorData/manMonitorView", `{"optType":"query"}`, 200)
-	request("POST", "/liveops/config/api/monitorData/manMonitorView", `{"optType":"add"}`, 403)
-	request("POST", "/liveops/runtime/limitconfig/delData", `{"id":"fixture"}`, 403)
+	request("GET", httpx.LegacyPrefix+"/model/api/deploy/project?pageNum=1&pageSize=5", "", 200)
+	request("POST", httpx.LegacyPrefix+"/model/api/deploy/project", `{}`, 403)
+	request("GET", httpx.LegacyPrefix+"/cmdb/api/model/list", "", 200)
+	request("POST", httpx.LegacyPrefix+"/cmdb/api/model", `{}`, 403)
+	request("POST", httpx.LegacyPrefix+"/runtime/routerManage/list", `{}`, 200)
+	request("POST", httpx.LegacyPrefix+"/runtime/routerManage/save", `{}`, 403)
+	request("POST", httpx.LegacyPrefix+"/runtime/limitconfig", `{}`, 403)
+	request("PUT", httpx.LegacyPrefix+"/runtime/limitconfig/batchauth", `{}`, 403)
+	request("PUT", httpx.LegacyPrefix+"/cmdb/api/authority/role/updatePerm", `{}`, 403)
+	request("GET", httpx.LegacyPrefix+"/foundation/api/software-version", "", 200)
+	request("POST", httpx.LegacyPrefix+"/foundation/api/software-version", `{}`, 403)
+	request("POST", httpx.LegacyPrefix+"/config/api/config/queryGroup", `{}`, 200)
+	request("POST", httpx.LegacyPrefix+"/config/api/config/addNewGroup", `{}`, 403)
+	request("POST", httpx.LegacyPrefix+"/config/api/monitorData/manMonitorView", `{"optType":"query"}`, 200)
+	request("POST", httpx.LegacyPrefix+"/config/api/monitorData/manMonitorView", `{"optType":"add"}`, 403)
+	request("POST", httpx.LegacyPrefix+"/runtime/limitconfig/delData", `{"id":"fixture"}`, 403)
 }

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"hiops/internal/httpx"
 	"net/http"
 	"path"
 	"strings"
@@ -36,7 +37,7 @@ func (s service) downloadObjectAttachment(r *http.Request, in document) (reply, 
 	if int64(len(content)) != size || !strings.EqualFold(digest, fmt.Sprintf("%x", md5.Sum(content))) {
 		return reply{}, modelError("对象存储附件的大小或 MD5 不匹配")
 	}
-	ref := fmt.Sprintf("LiveOpsFile:%x", sha256.Sum256([]byte(app+"\x00"+key+"\x00"+fmt.Sprintf("%x", sha256.Sum256(content)))))
+	ref := fmt.Sprintf(httpx.LegacyFileScheme+"%x", sha256.Sum256([]byte(app+"\x00"+key+"\x00"+fmt.Sprintf("%x", sha256.Sum256(content)))))
 	tx, err := s.lockWrites(r.Context())
 	if err != nil {
 		return reply{}, err

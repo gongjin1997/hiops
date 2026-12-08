@@ -199,9 +199,9 @@ func ResolveOriginalAgent(r *http.Request, tx *sql.Tx, project, target string) (
 func OriginalSaltFileSchema() string { return saltFileSchema }
 
 // Package-local shims to shared foundation packages.
-func writeJSON(w http.ResponseWriter, code int, v any)     { httpx.WriteJSON(w, code, v) }
-func fail(w http.ResponseWriter, code int, msg string)     { httpx.Fail(w, code, msg) }
-func internalError(w http.ResponseWriter, err error)       { httpx.InternalError(w, err) }
+func writeJSON(w http.ResponseWriter, code int, v any)          { httpx.WriteJSON(w, code, v) }
+func fail(w http.ResponseWriter, code int, msg string)          { httpx.Fail(w, code, msg) }
+func internalError(w http.ResponseWriter, err error)            { httpx.InternalError(w, err) }
 func decode(w http.ResponseWriter, r *http.Request, v any) bool { return httpx.Decode(w, r, v) }
 func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
 	return httpx.DecodeLimit(w, r, v, limit)
@@ -217,9 +217,11 @@ func validReleaseText(v string, limit int) bool            { return release.Vali
 func validReleaseEnvironment(v string) bool                { return release.ValidReleaseEnvironment(v) }
 func releaseHash(b []byte) string                          { return release.ReleaseHash(b) }
 func releaseRequestKey(r *http.Request) (string, error)    { return release.ReleaseRequestKey(r) }
-func releaseConflictIfMissing(err error, msg string) error { return release.ReleaseConflictIfMissing(err, msg) }
-func randomReleaseLease() (string, error)                  { return release.RandomReleaseLease() }
-func agentHeader(r *http.Request) (string, string)         { return release.AgentHeader(r) }
+func releaseConflictIfMissing(err error, msg string) error {
+	return release.ReleaseConflictIfMissing(err, msg)
+}
+func randomReleaseLease() (string, error)          { return release.RandomReleaseLease() }
+func agentHeader(r *http.Request) (string, string) { return release.AgentHeader(r) }
 func recoverReleaseTasks(ctx context.Context, tx *sql.Tx, project, node string) error {
 	return release.RecoverReleaseTasks(ctx, tx, project, node)
 }

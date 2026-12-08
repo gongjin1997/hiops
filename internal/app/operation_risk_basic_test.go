@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -46,7 +48,7 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 		return w, result
 	}
 	adminCookies := []*http.Cookie{operator}
-	api := "/liveops/api/v1/projects/main/operation-risk"
+	api := httpx.LegacyPrefix + "/api/v1/projects/main/operation-risk"
 	for _, kind := range []string{riskPushFile, riskRunScript} {
 		request("PUT", api+"/policy/"+kind, portalInput{"enabled": true}, adminCookies, nil, 200)
 	}
@@ -65,7 +67,7 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 	}
 	var method *http.Cookie
 	for _, cookie := range w.Result().Cookies() {
-		if cookie.Name == "orc-api-code" && cookie.Path == "/liveops" {
+		if cookie.Name == "orc-api-code" && cookie.Path == httpx.LegacyPrefix {
 			method = cookie
 		}
 	}
@@ -86,7 +88,7 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 		Servers:    []basicServer{{HostName: "risk-node", Address: "192.0.2.219"}},
 		Parameters: basicParameters{Path: "/collection/receipt.txt"},
 	}
-	basicAPI := "/liveops/foundation/api/basicom/"
+	basicAPI := httpx.LegacyPrefix + "/foundation/api/basicom/"
 	request("POST", basicAPI+"pushfile/start", in, cookies, nil, 403)
 	request("POST", basicAPI+"runscript/start", in, cookies, headers, 403)
 	in.Servers[0].HostName = "unregistered-node"
@@ -102,14 +104,14 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 	request("POST", basicAPI+"pushfile/start", in, cookies, headers, 403)
 	var used bool
 	var count int
-	if err = db.QueryRow(`SELECT consumed_at IS NOT NULL,(SELECT count(*) FROM liveops_basic_targets WHERE node_id='risk-node')
- FROM liveops_operation_risk_orders WHERE id=$1`, order).Scan(&used, &count); err != nil || !used || count != 1 {
+	if err = db.QueryRow(`SELECT consumed_at IS NOT NULL,(SELECT count(*) FROM `+store.LegacyTablePrefix+`basic_targets WHERE node_id='risk-node')
+ FROM `+store.LegacyTablePrefix+`operation_risk_orders WHERE id=$1`, order).Scan(&used, &count); err != nil || !used || count != 1 {
 		t.Fatalf("consumed=%v target rows=%d err=%v", used, count, err)
 	}
 
 	if _, err = db.Exec(`INSERT INTO ops_file_t(id,appid,file_name,file_url,source)
  VALUES('risk-file','risk-app','sample.txt','risk/sample.txt','obs');
- INSERT INTO liveops_transfer_file(appid,pathname,contents,sha256,owner_id)
+ INSERT INTO ` + store.LegacyTablePrefix + `transfer_file(appid,pathname,contents,sha256,owner_id)
  VALUES('risk-app','/risk/sample.txt',decode('74657374','hex'),decode(repeat('a',64),'hex'),'admin');`); err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +143,7 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 			}
 			var cookie *http.Cookie
 			for _, c := range init.Result().Cookies() {
-				if c.Name == "orc-api-code" && c.Path == "/liveops" {
+				if c.Name == "orc-api-code" && c.Path == httpx.LegacyPrefix {
 					cookie = c
 				}
 			}
@@ -166,8 +168,8 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 			}
 			request("POST", url, input, auth, headers, 403)
 			if err := db.QueryRow(`SELECT o.consumed_at IS NOT NULL,(
- SELECT count(*) FROM liveops_basic_targets t JOIN liveops_basic_jobs j ON j.job=t.job
- WHERE t.node_id='risk-node' AND j.kind=$2) FROM liveops_operation_risk_orders o WHERE o.id=$1`, process, item.kind).
+ SELECT count(*) FROM `+store.LegacyTablePrefix+`basic_targets t JOIN `+store.LegacyTablePrefix+`basic_jobs j ON j.job=t.job
+ WHERE t.node_id='risk-node' AND j.kind=$2) FROM `+store.LegacyTablePrefix+`operation_risk_orders o WHERE o.id=$1`, process, item.kind).
 				Scan(&used, &count); err != nil || !used || count != 1 {
 				t.Fatalf("consumed=%v target rows=%d err=%v", used, count, err)
 			}

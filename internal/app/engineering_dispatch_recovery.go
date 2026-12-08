@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/store"
 	"net/url"
 )
 
@@ -13,7 +14,7 @@ func (s *Server) storeEngineeringDispatchBaseline(ctx context.Context, i enginee
 		return err
 	}
 	defer tx.Rollback()
-	updated, err := tx.ExecContext(ctx, `UPDATE liveops_engineering_items SET receipt=$3
+	updated, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`engineering_items SET receipt=$3
  WHERE run_id=$1 AND service=$2 AND state='dispatch'`, i.run, i.service, marshalEngineering(receipt))
 	if err != nil {
 		return err

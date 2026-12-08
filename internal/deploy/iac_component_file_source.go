@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hiops/internal/httpx"
 	"io"
 	"io/fs"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	hiopsstore "hiops/internal/store"
 )
 
 // A registration is the exact mapping from an original request to a managed
@@ -92,7 +94,7 @@ func ParseIACFileRegistry(raw string) (IACFileRegistry, error) {
 				return nil, invalid
 			}
 		case "attachment":
-			id, ok := strings.CutPrefix(rule.Reference, "LiveOpsFile:")
+			id, ok := strings.CutPrefix(rule.Reference, httpx.LegacyFileScheme)
 			raw, err := hex.DecodeString(id)
 			if !ok || err != nil || len(raw) != 16 && len(raw) != 32 || id != strings.ToLower(id) || rule.LocalFile != "" || rule.Bucket != "" || rule.FileName == "" || len(rule.FileName) > 255 || archiveFilename(rule.FileName) != rule.FileName {
 				return nil, invalid
@@ -188,7 +190,7 @@ func (s service) openIACFile(ctx context.Context, rule IACFileRule) (io.ReadClos
 		if rule.App == "" || rule.App != s.parameterApp || rule.Environment != s.parameterEnvironment || s.db == nil {
 			return nil, 0, unavailable
 		}
-		err := s.db.QueryRowContext(ctx, `SELECT payload->>'content' FROM liveops_deployment_doc
+		err := s.db.QueryRowContext(ctx, `SELECT payload->>'content' FROM `+hiopsstore.LegacyTablePrefix+`deployment_doc
  WHERE family=$1 AND id=$2 AND payload->>'appId'=$3 AND payload->>'name'=$4
  AND octet_length(payload->>'content') <= $5`, attachmentFamily, rule.Reference, rule.App, rule.FileName, base64.StdEncoding.EncodedLen(maxArchive)).Scan(&raw)
 		if err != nil {

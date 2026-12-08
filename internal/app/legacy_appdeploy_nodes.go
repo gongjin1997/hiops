@@ -8,7 +8,7 @@ import (
 
 func (s *Server) checkLegacyAppDeployTargets(r *http.Request, hosts []string) (bool, error) {
 	project, actor := r.PathValue("project"), r.Header.Get("userid")
-	if project == "" || actor == "" || r.Header.Get("LiveOps-Role") != "admin" || len(hosts) == 0 {
+	if project == "" || actor == "" || r.Header.Get("X-HiOPS-Role") != "admin" || len(hosts) == 0 {
 		return false, nil
 	}
 	root := s.platformServer()

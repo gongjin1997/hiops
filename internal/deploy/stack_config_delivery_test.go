@@ -12,9 +12,10 @@ import (
 	"sync"
 	"testing"
 
-	"hiops/internal/objectstore"
 	"hiops/internal/agentproto"
 	"hiops/internal/configcenter"
+	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 const stackConfigApp = "owner"
@@ -98,7 +99,7 @@ func newStackConfigFixture(t *testing.T, pin string) *stackConfigFixture {
 	mux := http.NewServeMux()
 	RegisterWithStorageSources(mux, db, func(h http.Handler) http.Handler { return h }, nil, nil, StorageSources{CredentialKey: key, ParameterEnvironment: stackConfigEnv, ParameterApp: stackConfigApp, IACAgent: ops, AuthorizeStackDeploy: grant, AuthorizeStackConfigText: canRead})
 	f.call = appDeployFixture(t, mux)
-	if _, err = db.Exec("INSERT INTO liveops_config_file(id,appid,group_name,file_name,current_version) VALUES($1,$2,'Delivery','feature.yaml',0)", rule.Reference, stackConfigApp); err != nil {
+	if _, err = db.Exec("INSERT INTO "+store.LegacyTablePrefix+"config_file(id,appid,group_name,file_name,current_version) VALUES($1,$2,'Delivery','feature.yaml',0)", rule.Reference, stackConfigApp); err != nil {
 		t.Fatal(err)
 	}
 	f.version(0, "feature: zero\n")
@@ -127,10 +128,10 @@ func (f *stackConfigFixture) version(revision int, contents string) {
 		f.t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec("INSERT INTO liveops_config_revision(file_id,revision,contents) VALUES('file-id',$1,$2)", revision, sealed); err != nil {
+	if _, err = tx.Exec("INSERT INTO "+store.LegacyTablePrefix+"config_revision(file_id,revision,contents) VALUES('file-id',$1,$2)", revision, sealed); err != nil {
 		f.t.Fatal(err)
 	}
-	if _, err = tx.Exec("UPDATE liveops_config_file SET current_version=$1 WHERE id='file-id'", revision); err != nil {
+	if _, err = tx.Exec("UPDATE "+store.LegacyTablePrefix+"config_file SET current_version=$1 WHERE id='file-id'", revision); err != nil {
 		f.t.Fatal(err)
 	}
 	if err = tx.Commit(); err != nil {
@@ -222,7 +223,7 @@ func TestStackConfigSelectorVersionsAndNativeReceiptPostgres(t *testing.T) {
 	}
 	f.deploy("201")
 	// A public status edit cannot consume the admission or mint a parallel one.
-	if _, err := f.s.db.Exec(`UPDATE liveops_deployment_doc SET payload=payload||'{"status":"success"}'::jsonb WHERE family=$1 AND id=$2`, stackLogFamily, id); err != nil {
+	if _, err := f.s.db.Exec(`UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=payload||'{"status":"success"}'::jsonb WHERE family=$1 AND id=$2`, stackLogFamily, id); err != nil {
 		t.Fatal(err)
 	}
 	f.deploy("201")
@@ -248,7 +249,7 @@ func TestStackConfigSelectorVersionsAndNativeReceiptPostgres(t *testing.T) {
 		t.Fatal("explicit operation-log ID returned another publication")
 	}
 	var health string
-	if err := f.s.db.QueryRow("SELECT payload->>'runningStatus' FROM liveops_deployment_doc WHERE family=$1 AND id=$2", stackDataFamily, f.stack).Scan(&health); err != nil || health != "create" {
+	if err := f.s.db.QueryRow("SELECT payload->>'runningStatus' FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND id=$2", stackDataFamily, f.stack).Scan(&health); err != nil || health != "create" {
 		t.Fatal("configuration publication altered service health", health, err)
 	}
 }
@@ -265,7 +266,7 @@ func TestStackConfigMutationRevocationAndAtomicityPostgres(t *testing.T) {
 			if kind == "missing lease" || kind == "wrong digest" {
 				f.deploy("201")
 				var count int
-				if err := f.s.db.QueryRow("SELECT (SELECT count(*) FROM fixture_stack_transfers)+(SELECT count(*) FROM liveops_deployment_doc WHERE family IN ($1,$2))", stackConfigWorkFamily, stackLogFamily).Scan(&count); err != nil || count != 0 {
+				if err := f.s.db.QueryRow("SELECT (SELECT count(*) FROM fixture_stack_transfers)+(SELECT count(*) FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family IN ($1,$2))", stackConfigWorkFamily, stackLogFamily).Scan(&count); err != nil || count != 0 {
 					t.Fatal("failed admission left a target or log", count, err)
 				}
 				return
@@ -281,7 +282,7 @@ func TestStackConfigMutationRevocationAndAtomicityPostgres(t *testing.T) {
 			case "delete member":
 				f.post(StackPrefix+"/delStack", stackConfigApp, document{"ids": []string{f.stack}}, "200")
 			case "remove source":
-				if _, err := f.s.db.Exec("DELETE FROM liveops_config_file WHERE id='file-id'"); err != nil {
+				if _, err := f.s.db.Exec("DELETE FROM " + store.LegacyTablePrefix + "config_file WHERE id='file-id'"); err != nil {
 					t.Fatal(err)
 				}
 			case "revoke actor":

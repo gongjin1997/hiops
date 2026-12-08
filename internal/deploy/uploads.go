@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
 	"net/http"
 	"path"
 	"strconv"
@@ -60,7 +62,7 @@ func (s service) storeChunk(r *http.Request, name string, content []byte, kind s
 	id = hex.EncodeToString(identity[:])
 	digest := sha256.Sum256(content)
 	hexDigest := hex.EncodeToString(digest[:])
-	const previous = `SELECT payload FROM liveops_deployment_doc WHERE family='appdeploy_upload' AND id=$1`
+	const previous = `SELECT payload FROM ` + store.LegacyTablePrefix + `deployment_doc WHERE family='appdeploy_upload' AND id=$1`
 	var raw []byte
 	var data document
 	err = tx.QueryRowContext(ctx, previous, id).Scan(&raw)
@@ -119,7 +121,7 @@ func (s service) storeChunk(r *http.Request, name string, content []byte, kind s
 		}
 		data["model"] = imported
 	} else if last {
-		ref := "LiveOpsFile:" + uuid()
+		ref := httpx.LegacyFileScheme + uuid()
 		if err := saveDocument(ctx, tx, attachmentFamily, ref, document{"appId": app, "name": archiveFilename(name), "content": content}); err != nil {
 			return reply{}, err
 		}
@@ -151,7 +153,7 @@ func (s service) inspectFiles(r *http.Request, _ document) (reply, error) {
 	ctx, app := r.Context(), appID(r)
 	attachments, modelFiles, missing := make([]string, 0), make([]string, 0), make([]string, 0)
 	known, used := map[string]bool{}, map[string]bool{}
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM liveops_deployment_doc WHERE family=$1 AND payload->>'appId'=$2 ORDER BY id`, attachmentFamily, app)
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'appId'=$2 ORDER BY id`, attachmentFamily, app)
 	if err != nil {
 		return reply{}, err
 	}
@@ -169,7 +171,7 @@ func (s service) inspectFiles(r *http.Request, _ document) (reply, error) {
 		return reply{}, err
 	}
 	rows.Close()
-	rows, err = tx.QueryContext(ctx, `SELECT id,payload FROM liveops_deployment_doc WHERE family=$1 AND payload->>'appId'=$2 ORDER BY id`, modelFamily, app)
+	rows, err = tx.QueryContext(ctx, `SELECT id,payload FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'appId'=$2 ORDER BY id`, modelFamily, app)
 	if err != nil {
 		return reply{}, err
 	}
@@ -204,12 +206,12 @@ func (s service) inspectFiles(r *http.Request, _ document) (reply, error) {
 func pruneFiles(ctx context.Context, tx *sql.Tx, app string, removed []document) error {
 	for _, step := range removed {
 		ref := step.string(attachmentField(step))
-		if !strings.HasPrefix(ref, "LiveOpsFile:") {
+		if !strings.HasPrefix(ref, httpx.LegacyFileScheme) {
 			continue
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM liveops_deployment_doc f
+		_, err := tx.ExecContext(ctx, `DELETE FROM `+store.LegacyTablePrefix+`deployment_doc f
 WHERE f.family=$1 AND f.id=$2 AND f.payload->>'appId'=$3
- AND NOT EXISTS(SELECT 1 FROM liveops_deployment_doc d WHERE d.family=$4 AND (
+ AND NOT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc d WHERE d.family=$4 AND (
  d.payload->'steps' @> jsonb_build_array(jsonb_build_object('filePath',f.id)) OR
  d.payload->'steps' @> jsonb_build_array(jsonb_build_object('sqlFile',f.id))
  ))`, attachmentFamily, ref, app, modelFamily)
@@ -241,11 +243,11 @@ func archiveAttachment(files map[string][]byte, location string) ([]byte, string
 
 func validateAttachmentReference(ctx context.Context, tx *sql.Tx, app string, step document) error {
 	ref := step.string(attachmentField(step))
-	if !strings.HasPrefix(ref, "LiveOpsFile:") {
+	if !strings.HasPrefix(ref, httpx.LegacyFileScheme) {
 		return nil
 	}
 	var present bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3)`,
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3)`,
 		attachmentFamily, ref, app).Scan(&present)
 	if err == nil && !present {
 		return modelError("步骤引用的附件未在当前应用登记")

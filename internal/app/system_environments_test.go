@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/httpx"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -117,13 +118,13 @@ func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 	if !selection.Selected || selection.ID != production.ID {
 		t.Fatalf("unexpected selected environment: %+v", selection)
 	}
-	sessionRequest := httptest.NewRequest("GET", "/liveops/", nil)
+	sessionRequest := httptest.NewRequest("GET", httpx.LegacyPrefix+"/", nil)
 	sessionRequest.AddCookie(admin)
 	selection, err = s.activeEnvironment(sessionRequest, "initial-admin")
 	if err != nil || selection.ID != production.ID {
 		t.Fatalf("saved selection: %+v, %v", selection, err)
 	}
-	selection, err = s.activeEnvironment(httptest.NewRequest("GET", "/liveops/", nil), "initial-admin")
+	selection, err = s.activeEnvironment(httptest.NewRequest("GET", httpx.LegacyPrefix+"/", nil), "initial-admin")
 	if err != nil || selection.ID != "main" || selection.Name != "默认环境" || !selection.LegacyDelivery {
 		t.Fatalf("fallback without a session preference: %+v, %v", selection, err)
 	}
@@ -174,12 +175,12 @@ func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 	if len(accessible) != 0 || accessible == nil {
 		t.Fatalf("expected an empty environment list: %+v", accessible)
 	}
-	if _, err = s.activeEnvironment(httptest.NewRequest("GET", "/liveops/", nil), account.Account.ID); !errors.Is(err, sql.ErrNoRows) {
+	if _, err = s.activeEnvironment(httptest.NewRequest("GET", httpx.LegacyPrefix+"/", nil), account.Account.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("no environment should return sql.ErrNoRows: %v", err)
 	}
 	request("PUT", testSystemEnvironments+"/main/members/"+account.Account.ID, map[string]string{"role": "viewer"}, admin, 200, nil)
 	request("PATCH", testNativeAPI+"/accounts/"+account.Account.ID, map[string]bool{"enabled": false}, admin, 200, nil)
-	if _, err = s.activeEnvironment(httptest.NewRequest("GET", "/liveops/", nil), account.Account.ID); !errors.Is(err, sql.ErrNoRows) {
+	if _, err = s.activeEnvironment(httptest.NewRequest("GET", httpx.LegacyPrefix+"/", nil), account.Account.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("a disabled account with an existing grant has an environment: %v", err)
 	}
 	request("GET", productionPath+"/members/lookup?username=release-operator", nil, admin, 404, nil)

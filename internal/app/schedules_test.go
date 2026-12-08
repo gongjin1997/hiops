@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/httpx"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -25,7 +26,7 @@ func (a scheduleTestHTTP) request(method, path, user, key string, payload any, s
 	if payload != nil {
 		raw, _ = json.Marshal(payload)
 	}
-	r := httptest.NewRequest(method, "/liveops/api/v1/environments/main"+path, bytes.NewReader(raw))
+	r := httptest.NewRequest(method, httpx.LegacyPrefix+"/api/v1/environments/main"+path, bytes.NewReader(raw))
 	r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "schedule-fixture-" + user})
 	if key != "" {
 		r.Header.Set("Idempotency-Key", key)

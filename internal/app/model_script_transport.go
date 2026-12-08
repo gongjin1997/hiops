@@ -13,9 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/deploy"
 	"hiops/internal/ops"
-	"hiops/internal/agentproto"
+	"hiops/internal/store"
 )
 
 const modelScriptFingerprintPrefix = "model-script-v1/"
@@ -70,7 +71,7 @@ func modelScriptRiskAllowed(ctx context.Context, tx *sql.Tx, order deploy.ModelS
 		return false, nil
 	}
 	var matched bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_operation_risk_orders
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`operation_risk_orders
  WHERE id=$1 AND project_id=$2 AND requester=$3 AND operation=$4 AND resource=$5 AND status='approved'
  AND consumed_at IS NOT NULL AND consumed_at<expires_at)`, order.RiskApproval, order.Environment, order.Actor, riskRunScript, order.App).Scan(&matched)
 	return matched, err
@@ -222,7 +223,7 @@ func (s *Server) queueModelScript(ctx context.Context, tx *sql.Tx, order deploy.
 		order.ID, order.App, string(wire), order.Timeout, order.Actor); err != nil {
 		return nil, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO liveops_basic_jobs(job,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
+	if _, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`basic_jobs(job,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
  VALUES($1,'runscript',$2::jsonb||jsonb_build_object('modelScript',$8::jsonb),$3,$4,$5,$6,$7,$9)`,
 		order.ID, string(wire), []byte(order.Script), len(order.Script), order.Digest, order.Actor, fp, string(raw), order.Deadline); err != nil {
 		return nil, err
@@ -275,7 +276,7 @@ func (s *Server) observeModelScript(ctx context.Context, tx *sql.Tx, order deplo
 	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.node_name,t.status,t.receipt,t.finished_at,t.transport,coalesce(t.node_id,''),t.address,t.environment,coalesce(t.credential_hash,''),
  EXISTS(SELECT 1 FROM nodes n WHERE n.id=t.node_id AND n.project_id=$2 AND n.name=t.node_name AND n.address=t.address
  AND n.environment=t.environment AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL)
- FROM liveops_basic_targets t WHERE t.job=$1`, order.ID, order.Environment)
+ FROM `+store.LegacyTablePrefix+`basic_targets t WHERE t.job=$1`, order.ID, order.Environment)
 	if err != nil {
 		return nil, err
 	}
@@ -356,7 +357,7 @@ func (s *Server) cancelModelScript(ctx context.Context, tx *sql.Tx, order deploy
 	if !validModelScriptOrder(order) || order.Environment != s.legacyProject() || order.App != s.legacyAppID() {
 		return deploy.IACScriptRejection("模型脚本取消范围无效")
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE liveops_basic_targets SET status='canceled',finished_at=clock_timestamp()
+	res, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_targets SET status='canceled',finished_at=clock_timestamp()
  WHERE job=$1 AND status IN ('queued','running')`, order.ID)
 	if err != nil {
 		return err

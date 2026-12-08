@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"hiops/internal/store"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -59,10 +60,10 @@ func TestKittingImageUploadReceivesRegistryDigest(t *testing.T) {
 	ref := strings.TrimPrefix(registry, "http://") + "/fixture/application:verified"
 	ociRef := strings.TrimPrefix(registry, "http://") + "/fixture/application:oci"
 	if _, err := db.Exec(`INSERT INTO legacy_deploy_project(id,name,version) VALUES('image-project','验证镜像','1.2.3.4');
- INSERT INTO liveops_package_versions(id,metadata) VALUES('image-project','{"projectId":"image-project","version":"1.2.3.4"}');`); err != nil {
+ INSERT INTO ` + store.LegacyTablePrefix + `package_versions(id,metadata) VALUES('image-project','{"projectId":"image-project","version":"1.2.3.4"}');`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO liveops_package_items(id,version_id,metadata,sequence_no)
+	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`package_items(id,version_id,metadata,sequence_no)
  VALUES('native-image','image-project',$1::jsonb,1),('wrong-image','image-project',$2::jsonb,2),
  ('oci-image','image-project',$3::jsonb,3)`,
 		document(object{"type": "docker-image", "origpath": "image.zip", "currpath": ref, "packcate": "K8S AMD Image"}),
@@ -117,7 +118,7 @@ func TestKittingImageUploadReceivesRegistryDigest(t *testing.T) {
 	}
 	var success, rejected, ociState string
 	if err := db.QueryRow(`SELECT max(metadata->>'iscurrpackexist') FILTER(WHERE id='native-image'),
- max(metadata->>'iscurrpackexist') FILTER(WHERE id='wrong-image'),max(metadata->>'iscurrpackexist') FILTER(WHERE id='oci-image') FROM liveops_package_items`).Scan(&success, &rejected, &ociState); err != nil || success != "1" || rejected != "0" || ociState != "1" {
+ max(metadata->>'iscurrpackexist') FILTER(WHERE id='wrong-image'),max(metadata->>'iscurrpackexist') FILTER(WHERE id='oci-image') FROM `+store.LegacyTablePrefix+`package_items`).Scan(&success, &rejected, &ociState); err != nil || success != "1" || rejected != "0" || ociState != "1" {
 		t.Fatalf("image release receipts %q %q %q (%v)", success, rejected, ociState, err)
 	}
 	for _, tag := range []string{"verified", "oci"} {

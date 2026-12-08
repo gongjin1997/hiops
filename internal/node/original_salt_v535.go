@@ -13,10 +13,11 @@ import (
 	"time"
 
 	nodesalt "hiops/internal/node/salt"
+	"hiops/internal/store"
 )
 
 const saltRemoteCopyDocFamily = "salt_remote_copy_t"
-const saltRemoteCopyDocTable = "liveops_deployment_doc"
+const saltRemoteCopyDocTable = store.LegacyTablePrefix + "deployment_doc"
 
 func validSaltSelector(value string) bool {
 	return nodesalt.ValidTargetSelector(value)
@@ -389,7 +390,7 @@ func (a originalAgentAPI) lookupRemoteCopyJID(r *http.Request, scope saltScope, 
 		return nil, true, err
 	}
 	actor := r.Header.Get("userid")
-	if rec.Actor != actor && r.Header.Get("LiveOps-Role") != "admin" {
+	if rec.Actor != actor && r.Header.Get("X-HiOPS-Role") != "admin" {
 		return nil, true, &releaseError{Status: 403, Message: "无权查询此远程文件复制任务"}
 	}
 	out := portalInput{}

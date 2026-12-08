@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/httpx"
 	"maps"
 	"net/http"
 	"strconv"
@@ -144,11 +145,11 @@ func (s service) matchModelFile(candidates map[string]string, source, destinatio
 		if !ok || r.Source == stackConfigSource || r.fingerprint() != original || r.App != s.parameterApp || r.Environment != s.parameterEnvironment || r.Destination != destination || user != "" && r.User != user || !agentproto.ValidOperationPath(r.modelTarget()) {
 			continue
 		}
-		if strings.HasPrefix(source, "LiveOpsFile:") && r.Source != "attachment" {
+		if strings.HasPrefix(source, httpx.LegacyFileScheme) && r.Source != "attachment" {
 			continue
 		}
 		match := source == r.Reference
-		if r.Source == "s3" && !strings.HasPrefix(source, "LiveOpsFile:") && !strings.Contains(source, "://") {
+		if r.Source == "s3" && !strings.HasPrefix(source, httpx.LegacyFileScheme) && !strings.Contains(source, "://") {
 			match = source[strings.LastIndexByte(source, ':')+1:] == r.Reference
 		} else if r.Source == "local" {
 			match = match || source == r.LocalFile

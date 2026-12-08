@@ -1,5 +1,5 @@
 // JDK 8 root casing and UTF-16 mapping equality are verified by materials in
-// liveops-reconstruction/reports/async-audit/parameter-unicode/jdk8-service-keys.
+// OpenJDK 8 java.util.Properties key compatibility specification.
 // See licenses/openjdk8-service-keys/NOTICE.md for upstream data and rule credits.
 package delivery
 

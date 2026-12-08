@@ -3,6 +3,7 @@ package deploy
 import (
 	"encoding/base64"
 	"fmt"
+	"hiops/internal/httpx"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
 	"hiops/internal/objectstore"
+	hiopsstore "hiops/internal/store"
 )
 
 func TestAppModelReleaseDictionaryAndPortableGroup(t *testing.T) {
@@ -27,7 +29,7 @@ func TestAppModelReleaseDictionaryAndPortableGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec(`INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,encrypt_tag,parameter_type,appid,version_tag,version_time) VALUES
- ('p','ops-release',$1,'1','global','ALL','last',1),('foreign','ops-release','wrong','0','global','other','last',2)`, "liveops:v1:"+base64.RawStdEncoding.EncodeToString(sealed)); err != nil {
+ ('p','ops-release',$1,'1','global','ALL','last',1),('foreign','ops-release','wrong','0','global','other','last',2)`, httpx.LegacySecretPrefix+base64.RawStdEncoding.EncodeToString(sealed)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec(`INSERT INTO sys_data_dictionary_t(dic_code,dic_name,dic_ext_value1) VALUES
@@ -36,8 +38,8 @@ func TestAppModelReleaseDictionaryAndPortableGroup(t *testing.T) {
  ('ops_configlabel_t','settings','{"appId":"owner","labelName":"部署参数"}'),
  ('ops_configparams_t','secret','{"confId":"settings","key":"TOKEN","type":"pwd","value":"source-secret"}'),
  ('ops_configparams_t','port','{"confId":"settings","key":"PORT","type":"string","value":"8080"}');
- INSERT INTO liveops_deployment_doc(family,id,payload) VALUES
- ('appdeploy_attachment','LiveOpsFile:fixture','{"appId":"owner","name":"config.bin","content":"AAECAwQ="}');`); err != nil {
+ INSERT INTO ` + hiopsstore.LegacyTablePrefix + `deployment_doc(family,id,payload) VALUES
+ ('appdeploy_attachment','` + httpx.LegacyFileScheme + `fixture','{"appId":"owner","name":"config.bin","content":"AAECAwQ="}');`); err != nil {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex
@@ -71,7 +73,7 @@ func TestAppModelReleaseDictionaryAndPortableGroup(t *testing.T) {
 	mux := http.NewServeMux()
 	RegisterWithStorageSources(mux, db, func(h http.Handler) http.Handler { return h }, nil, nil, StorageSources{Objects: store, CredentialKey: key})
 	call := appDeployFixture(t, mux)
-	id := call("POST", Prefix+"/save", "owner", `{"amName":"部署模板","amVersion":"1","amType":"app","share":"N","defaultFlageId":"settings","steps":[{"stepType":"sendFile","stepName":"制品","filePath":"LiveOpsFile:fixture"}]}`, "200").string("data")
+	id := call("POST", Prefix+"/save", "owner", `{"amName":"部署模板","amVersion":"1","amType":"app","share":"N","defaultFlageId":"settings","steps":[{"stepType":"sendFile","stepName":"制品","filePath":"`+httpx.LegacyFileScheme+`fixture"}]}`, "200").string("data")
 	call("POST", GroupPrefix+"/save", "owner", fmt.Sprintf(`{"groupName":"配置组","groupVersion":"1","serviceName":"service","microService":"api","amMembers":[{"amId":%q,"aliaName":"API"}],"defaultFlageId":"settings"}`, id), "200")
 	group := call("POST", GroupPrefix+"/query", "owner", `{}`, "200").objects("data")[0].string("id")
 	export := func(app string) *httptest.ResponseRecorder {

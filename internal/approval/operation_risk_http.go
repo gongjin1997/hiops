@@ -20,7 +20,6 @@ import (
 
 const riskSessionCookieName = httpx.SessionCookieName
 
-
 // Service owns high-risk operation policies, approval orders, and legacy verification endpoints.
 type Service struct {
 	DB                *sql.DB
@@ -38,14 +37,14 @@ func (s *Service) registerEnvAlias(mux *http.ServeMux, method, suffix string, h 
 	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, method, "/projects/{project}"+suffix, h)
 }
 
-const LegacyRiskAPI = "/liveops/system/api/orc"
+const LegacyRiskAPI = httpx.LegacyPrefix + "/system/api/orc"
 const RiskClearInstallation = "platform.installation.clear"
 const RiskSendFile = "basicom.sendfile"
 const RiskPushFile = "basicom.pushfile"
 const RiskRunScript = "basicom.runscript"
 
-const RiskLegacyFileMethod = "com.huawei.it.roma.liveops.operateFile"
-const RiskLegacyScriptMethod = "com.huawei.it.roma.liveops.operateScript"
+const RiskLegacyFileMethod = httpx.LegacyRiskFileMethod
+const RiskLegacyScriptMethod = httpx.LegacyRiskScriptMethod
 
 type riskAttributes struct {
 	InvokingMethod   string      `json:"invokingMethod"`
@@ -65,11 +64,11 @@ func canonicalRiskOperation(op string) string {
 	switch strings.ToLower(op) {
 	case RiskClearInstallation:
 		return RiskClearInstallation
-	case RiskSendFile, "sendfile", "/basicom/sendfile/start", "/liveops/foundation/api/basicom/sendfile/start":
+	case RiskSendFile, "sendfile", "/basicom/sendfile/start", httpx.LegacyPrefix + "/foundation/api/basicom/sendfile/start":
 		return RiskSendFile
-	case RiskPushFile, "pushfile", "/basicom/pushfile/start", "/liveops/foundation/api/basicom/pushfile/start":
+	case RiskPushFile, "pushfile", "/basicom/pushfile/start", httpx.LegacyPrefix + "/foundation/api/basicom/pushfile/start":
 		return RiskPushFile
-	case RiskRunScript, "runscript", "/basicom/runscript/start", "/liveops/foundation/api/basicom/runscript/start":
+	case RiskRunScript, "runscript", "/basicom/runscript/start", httpx.LegacyPrefix + "/foundation/api/basicom/runscript/start":
 		return RiskRunScript
 	}
 	return ""
@@ -162,7 +161,7 @@ func riskFailure(w http.ResponseWriter, err error) {
 }
 
 func (s *Service) riskCookie(w http.ResponseWriter, name, value string) {
-	for _, path := range []string{"/liveops", "/liveops-dev"} {
+	for _, path := range []string{httpx.LegacyPrefix, httpx.LegacyDevPrefix} {
 		http.SetCookie(w, &http.Cookie{
 			Name: name, Value: value, Path: path, MaxAge: 120, HttpOnly: name == "x-orc-token",
 			Secure: s.SecureCookie, SameSite: http.SameSiteStrictMode,
@@ -210,7 +209,7 @@ func (s *Service) riskInitialize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	args := []any{actor.ID, project, pq.Array(enabled), in.ObjectList[0]}
-	const available = `FROM liveops_operation_risk_orders WHERE requester=$1 AND project_id=$2 AND operation=ANY($3::text[]) AND resource=$4
+	const available = `FROM ` + store.LegacyTablePrefix + `operation_risk_orders WHERE requester=$1 AND project_id=$2 AND operation=ANY($3::text[]) AND resource=$4
  AND status='approved' AND consumed_at IS NULL AND expires_at>clock_timestamp()`
 	orders, err := store.ProjectRows(r.Context(), tx, `SELECT id AS "processNumber",rule_id AS "ruleId",reason,expires_at AS "flowNumberEndTime" `+
 		available+` ORDER BY created_at DESC,id LIMIT 100`, args...)
@@ -283,7 +282,7 @@ func (s *Service) riskCheckNumber(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var order string
-	err = tx.QueryRowContext(r.Context(), `SELECT id FROM liveops_operation_risk_orders
+	err = tx.QueryRowContext(r.Context(), `SELECT id FROM `+store.LegacyTablePrefix+`operation_risk_orders
  WHERE id=$1 AND project_id=$2 AND requester=$3 AND operation=ANY($4::text[]) AND resource=$5 AND rule_id=$6 AND status='approved'
  AND consumed_at IS NULL AND expires_at>clock_timestamp() FOR UPDATE`,
 		in.ProcessNumber, project, actor.ID, pq.Array(enabled), in.ResourcesObjects[0], rule).Scan(&order)
@@ -298,10 +297,10 @@ func (s *Service) riskCheckNumber(w http.ResponseWriter, r *http.Request) {
 	session, _ := r.Cookie(riskSessionCookieName)
 	token := store.UID() + store.UID()
 	var until time.Time
-	err = tx.QueryRowContext(r.Context(), `INSERT INTO liveops_operation_risk_grants(token_hash,order_id,session_hash,expires_at)
- SELECT $1,id,$2,LEAST(expires_at,clock_timestamp()+interval '2 minutes') FROM liveops_operation_risk_orders WHERE id=$3
+	err = tx.QueryRowContext(r.Context(), `INSERT INTO `+store.LegacyTablePrefix+`operation_risk_grants(token_hash,order_id,session_hash,expires_at)
+ SELECT $1,id,$2,LEAST(expires_at,clock_timestamp()+interval '2 minutes') FROM `+store.LegacyTablePrefix+`operation_risk_orders WHERE id=$3
  ON CONFLICT(order_id) DO UPDATE SET token_hash=excluded.token_hash,session_hash=excluded.session_hash,expires_at=excluded.expires_at
- WHERE liveops_operation_risk_grants.expires_at<=clock_timestamp() RETURNING expires_at`,
+ WHERE `+store.LegacyTablePrefix+`operation_risk_grants.expires_at<=clock_timestamp() RETURNING expires_at`,
 		store.TokenDigest(token), store.TokenDigest(session.Value), order).Scan(&until)
 	if errors.Is(err, sql.ErrNoRows) {
 		riskResponse(w, 409, nil, "已签发一份有效风控凭据", false)
@@ -334,7 +333,7 @@ func ReadRiskPolicy(ctx context.Context, tx *sql.Tx, project, operation string) 
 		return false, err
 	}
 	var enabled bool
-	err := tx.QueryRowContext(ctx, `SELECT enabled FROM liveops_operation_risk_policies
+	err := tx.QueryRowContext(ctx, `SELECT enabled FROM `+store.LegacyTablePrefix+`operation_risk_policies
  WHERE project_id=$1 AND operation=$2 FOR SHARE`, project, operation).Scan(&enabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -373,7 +372,7 @@ func (s *Service) setRiskPolicy(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	_, err = tx.ExecContext(r.Context(), `INSERT INTO liveops_operation_risk_policies(project_id,operation,enabled,updated_by) VALUES($1,$2,$3,$4)
+	_, err = tx.ExecContext(r.Context(), `INSERT INTO `+store.LegacyTablePrefix+`operation_risk_policies(project_id,operation,enabled,updated_by) VALUES($1,$2,$3,$4)
  ON CONFLICT(project_id,operation) DO UPDATE SET enabled=excluded.enabled,updated_by=excluded.updated_by,updated_at=clock_timestamp()`,
 		project, op, *body.Enabled, actor.ID)
 	if err == nil {
@@ -414,8 +413,8 @@ func ConsumeOperationRisk(r *http.Request, tx *sql.Tx, actor, project, operation
 		return "", &httpx.ReleaseError{Status: 403, Message: "此操作需要已批准的风控编号和有效凭据"}
 	}
 	var consumed string
-	err = tx.QueryRowContext(r.Context(), `UPDATE liveops_operation_risk_orders o SET consumed_at=clock_timestamp()
- FROM liveops_operation_risk_grants g WHERE g.token_hash=$1 AND g.session_hash=$2 AND g.expires_at>clock_timestamp()
+	err = tx.QueryRowContext(r.Context(), `UPDATE `+store.LegacyTablePrefix+`operation_risk_orders o SET consumed_at=clock_timestamp()
+ FROM `+store.LegacyTablePrefix+`operation_risk_grants g WHERE g.token_hash=$1 AND g.session_hash=$2 AND g.expires_at>clock_timestamp()
  AND o.id=g.order_id AND o.id=$3 AND o.project_id=$4 AND o.requester=$5 AND o.operation=$6 AND o.resource=$7
  AND o.rule_id=$8 AND o.status='approved' AND o.expires_at>clock_timestamp() AND o.consumed_at IS NULL RETURNING o.id`,
 		store.TokenDigest(token), store.TokenDigest(session.Value), number, project, actor, operation, resource, rule).Scan(&consumed)

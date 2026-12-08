@@ -4,7 +4,7 @@ import { api, Field, Modal } from "./shared";
 
 async function obsRequest(path, { environment, body, signal } = {}) {
   const headers = { "Content-Type": "application/json" };
-  if (environment) headers["X-LiveOps-Environment"] = environment;
+  if (environment) headers["X-HiOPS-Environment"] = environment;
   const response = await fetch(path, {
     method: "POST",
     credentials: "same-origin",
@@ -69,7 +69,7 @@ function OBSRepositoryModal({ item, environment, close, saved }) {
         <select value={sigVer} onChange={e => setSigVer(e.target.value)}>
           <option value="v4">AWS SigV4（推荐：自建 MinIO / 现代 S3，支持局域网私有 IP HTTP）</option>
           <option value="v2">兼容对象存储 SigV2（要求 HTTPS）</option>
-          <option value="">跟随实例全局环境变量（LIVEOPS_OBS_SIGNATURE）</option>
+          <option value="">跟随实例全局配置（对象存储签名版本）</option>
         </select>
       </Field>
       <Field label="端点地址（Endpoint）">

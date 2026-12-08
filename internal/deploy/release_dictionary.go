@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"hiops/internal/httpx"
 	"strings"
 
 	"hiops/internal/objectstore"
@@ -47,7 +48,7 @@ ORDER BY last_updated_time DESC NULLS LAST,id LIMIT 1`, key).Scan(&value, &tag)
 	if err != nil {
 		return "", err
 	}
-	const protected = "liveops:v1:"
+	const protected = httpx.LegacySecretPrefix
 	if encoded, ok := strings.CutPrefix(value, protected); ok {
 		raw, err := base64.RawStdEncoding.DecodeString(encoded)
 		if err != nil {

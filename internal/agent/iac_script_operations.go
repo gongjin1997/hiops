@@ -266,7 +266,7 @@ func appendIACScriptEpilogue(source []byte, names []string, token string) []byte
 	// incomplete report and fails the receipt while preserving exit code zero.
 	suffix.WriteString("\n\ncase $? in 0) ;; *) exit ;; esac\n(\nset +x\nset --")
 	for _, name := range names {
-		suffix.WriteString(` "${` + name + `?LiveOps output unavailable}"`)
+		suffix.WriteString(` "${` + name + `?hiops output unavailable}"`)
 	}
 	suffix.WriteString("\ncommand printf '%s\\000' '" + token + "' \"$@\" >&3\n) || :\n")
 	return append(source, suffix.String()...)

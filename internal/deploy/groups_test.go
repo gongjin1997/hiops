@@ -3,6 +3,7 @@ package deploy
 import (
 	"encoding/json"
 	"fmt"
+	"hiops/internal/store"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -58,7 +59,7 @@ func TestAppModelGroupLifecycle(t *testing.T) {
 	if out.objects("data")[0].string("groupName") != "新名称" || len(out.objects("data")[0].objects("stepParams")) != 1 {
 		t.Fatal(out)
 	}
-	if _, err := db.Exec(`INSERT INTO liveops_deployment_doc(family,id,payload) VALUES
+	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES
 ('dp_appmodelgroupjob_t','batch',jsonb_build_object('appId','owner','groupId',$1::text,'groupMembers','[{"jobId":"owned"},{"jobId":"foreign"}]'::jsonb)),
 ('dp_appmodel_job_t','owned','{"appId":"owner","status":"success"}'),
 ('dp_appmodel_job_t','foreign','{"appId":"foreign","status":"fail"}')`, id); err != nil {

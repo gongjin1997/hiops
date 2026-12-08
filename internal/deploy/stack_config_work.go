@@ -16,14 +16,15 @@ import (
 	"time"
 	"unicode"
 
-	"hiops/internal/objectstore"
 	"hiops/internal/agentproto"
 	"hiops/internal/configcenter"
+	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 const stackConfigSource = "stack-config"
 const nativeStackConfigExecutor = "go-stack-config"
-const stackConfigWorkFamily = "liveops_stack_config_work"
+const stackConfigWorkFamily = store.LegacyTablePrefix + "stack_config_work"
 
 type StackConfigOrigin struct {
 	StackID, LogID, Command, ConfigID, GroupID, Host, Address, WorkPath, RunUser string
@@ -129,8 +130,8 @@ func stackConfigCurrent(ctx context.Context, tx *sql.Tx, order ModelFileOrder) (
 		return false, nil
 	}
 	var valid bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_deployment_doc g, liveops_config_file f
- JOIN liveops_config_revision r ON r.file_id=f.id AND r.revision=$5
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc g, `+store.LegacyTablePrefix+`config_file f
+ JOIN `+store.LegacyTablePrefix+`config_revision r ON r.file_id=f.id AND r.revision=$5
  WHERE g.family=$1 AND g.id=$2 AND g.payload->>'appId'=$3 AND f.id=$4 AND f.appid=$3)`,
 		stackGroupFamily, o.GroupID, order.App, o.ConfigID, o.Revision).Scan(&valid)
 	return valid, err
@@ -161,7 +162,7 @@ func StackConfigClaimAllowed(ctx context.Context, tx *sql.Tx, order ModelFileOrd
 		return false, false, nil
 	}
 	var locked bool
-	if err := tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended(current_schema() || ':liveops-appmodel',0))").Scan(&locked); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended(current_schema() || ':hiops-appmodel',0))").Scan(&locked); err != nil {
 		return false, false, err
 	}
 	if !locked {
@@ -194,8 +195,8 @@ type stackConfigVersion struct {
 func (s service) stackConfigVersion(ctx context.Context, tx *sql.Tx, app, id string) (stackConfigVersion, error) {
 	var v stackConfigVersion
 	var encrypted []byte
-	err := tx.QueryRowContext(ctx, `SELECT f.file_name,f.group_name,f.current_version,r.contents FROM liveops_config_file f
- JOIN liveops_config_revision r ON r.file_id=f.id AND r.revision=f.current_version WHERE f.appid=$1 AND f.id=$2 AND octet_length(r.contents)<=$3 FOR SHARE OF f,r`, app, id, configcenter.MaxAppConfigBytes+64).Scan(&v.name, &v.group, &v.version, &encrypted)
+	err := tx.QueryRowContext(ctx, `SELECT f.file_name,f.group_name,f.current_version,r.contents FROM `+store.LegacyTablePrefix+`config_file f
+ JOIN `+store.LegacyTablePrefix+`config_revision r ON r.file_id=f.id AND r.revision=f.current_version WHERE f.appid=$1 AND f.id=$2 AND octet_length(r.contents)<=$3 FOR SHARE OF f,r`, app, id, configcenter.MaxAppConfigBytes+64).Scan(&v.name, &v.group, &v.version, &encrypted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, modelError("当前应用的配置文件或修订不存在")
 	}

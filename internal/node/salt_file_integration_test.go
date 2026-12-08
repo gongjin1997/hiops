@@ -24,7 +24,7 @@ import (
 var saltFileIntegrationRunner []byte
 
 const saltFixtureConfig = "/fixture/private.json"
-const fileTestBody = "[service]\nname=liveops-salt-jid-fixture\ninterval=30\n"
+const fileTestBody = "[service]\nname=hiops-salt-jid-fixture\ninterval=30\n"
 
 func runSaltFileIntegration(t *testing.T) {
 	t.Helper()

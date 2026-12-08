@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"encoding/json"
+	"hiops/internal/store"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -77,7 +78,7 @@ func TestKittingStructureAndModelResolve(t *testing.T) {
 	call(foundation, input, "200")
 	call(foundation, input, "200")
 	var first, second string
-	query := `SELECT min(metadata->>'byname'),max(metadata->>'byname') FROM liveops_package_versions WHERE metadata->>'projectcode'='retail'`
+	query := `SELECT min(metadata->>'byname'),max(metadata->>'byname') FROM ` + store.LegacyTablePrefix + `package_versions WHERE metadata->>'projectcode'='retail'`
 	if err := db.QueryRow(query).Scan(&first, &second); err != nil || first != "1.2.3.4(retail)" || second != "1.2.3.4(retail1)" {
 		t.Fatalf("generated names %q %q (%v)", first, second, err)
 	}
@@ -109,21 +110,21 @@ func TestKittingStructureAndModelResolve(t *testing.T) {
  max(metadata->>'packcate') FILTER(WHERE metadata->>'restoreRole'='heam-base-image'),
  count(*) FILTER(WHERE metadata->>'restoreRole'='heam-base-image'),
  max(metadata->>'schematar') FILTER(WHERE metadata->>'requiresRestore'='1')
- FROM liveops_package_items WHERE version_id='engineering-partition'`).Scan(&baseURI, &category, &discovered, &scheme); err != nil ||
+ FROM `+store.LegacyTablePrefix+`package_items WHERE version_id='engineering-partition'`).Scan(&baseURI, &category, &discovered, &scheme); err != nil ||
 		baseURI != "example.test/project/base:1" || category != "Base Image" || discovered != 1 || scheme != "NZ" {
 		t.Fatal(baseURI, category, discovered, scheme, err)
 	}
 	var count int
 	var artifact string
 	if err := db.QueryRow(`SELECT count(*),max(metadata->>'origpath') FILTER(WHERE metadata->>'type'<>'json')
- FROM liveops_package_items WHERE version_id='engineering'`).Scan(&count, &artifact); err != nil || count != 2 || artifact != "1.2.3.4/retail/build/api/3.1/api.zip" {
+ FROM `+store.LegacyTablePrefix+`package_items WHERE version_id='engineering'`).Scan(&count, &artifact); err != nil || count != 2 || artifact != "1.2.3.4/retail/build/api/3.1/api.zip" {
 		t.Fatalf("classic projection: %d %q (%v)", count, artifact, err)
 	}
 	if err := db.QueryRow(`SELECT count(*),max(metadata->>'origpath') FILTER(WHERE metadata->>'type'<>'json')
- FROM liveops_package_items WHERE version_id='engineering-heam'`).Scan(&count, &artifact); err != nil || count != 1 || artifact != "1.2.3.4/heam/worker/api/2.0/worker.tar" {
+ FROM `+store.LegacyTablePrefix+`package_items WHERE version_id='engineering-heam'`).Scan(&count, &artifact); err != nil || count != 1 || artifact != "1.2.3.4/heam/worker/api/2.0/worker.tar" {
 		t.Fatalf("HEAM projection: %d %q (%v)", count, artifact, err)
 	}
-	if err := db.QueryRow(`SELECT count(*) FROM liveops_package_versions WHERE id='engineering-invalid'`).Scan(&count); err != nil || count != 0 {
+	if err := db.QueryRow(`SELECT count(*) FROM ` + store.LegacyTablePrefix + `package_versions WHERE id='engineering-invalid'`).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("invalid tree wrote %d records (%v)", count, err)
 	}
 }

@@ -277,11 +277,11 @@ func TestMinIOSigV4FullCRUDCopyListAndSigV2Rejected(t *testing.T) {
 	// 1. Legacy SigV2 MUST be rejected by MinIO-strict server.
 	v2Store := ObjectStore{
 		Endpoint:      srv.URL,
-		DefaultBucket: "liveops",
+		DefaultBucket: "hiops-test",
 		AccessKey:     "minioadmin",
 		SecretKey:     "miniosecret123",
 	}
-	if err := v2Store.Put(ctx, "liveops", "pkg/hello.txt", "text/plain", []byte("hi")); err == nil {
+	if err := v2Store.Put(ctx, "hiops-test", "pkg/hello.txt", "text/plain", []byte("hi")); err == nil {
 		t.Fatal("expected SigV2 request to be rejected by SigV4-only MinIO server")
 	}
 	if backend.sigV2 == 0 {
@@ -291,7 +291,7 @@ func TestMinIOSigV4FullCRUDCopyListAndSigV2Rejected(t *testing.T) {
 	// 2. SigV4 MUST succeed for Put, Get, Exists, PutStreamWithMetadata, PutStreamAtVersion, CopyObjectAtVersion, ListDirectory, Delete.
 	v4Store := ObjectStore{
 		Endpoint:         srv.URL,
-		DefaultBucket:    "liveops",
+		DefaultBucket:    "hiops-test",
 		AccessKey:        "minioadmin",
 		SecretKey:        "miniosecret123",
 		Region:           "cn-north-1",
@@ -300,40 +300,40 @@ func TestMinIOSigV4FullCRUDCopyListAndSigV2Rejected(t *testing.T) {
 	if err := v4Store.ValidateOptional("object_storage"); err != nil {
 		t.Fatalf("valid SigV4 store rejected: %v", err)
 	}
-	if err := v4Store.Put(ctx, "liveops", "releases/v1/应用包.tar.gz", "application/gzip", []byte("payload-v1")); err != nil {
+	if err := v4Store.Put(ctx, "hiops-test", "releases/v1/应用包.tar.gz", "application/gzip", []byte("payload-v1")); err != nil {
 		t.Fatalf("SigV4 Put failed: %v", err)
 	}
-	got, err := v4Store.Get(ctx, "liveops", "releases/v1/应用包.tar.gz")
+	got, err := v4Store.Get(ctx, "hiops-test", "releases/v1/应用包.tar.gz")
 	if err != nil || string(got) != "payload-v1" {
 		t.Fatalf("SigV4 Get mismatch: %q err=%v", string(got), err)
 	}
-	exists, err := v4Store.ObjectExists(ctx, "liveops", "releases/v1/应用包.tar.gz")
+	exists, err := v4Store.ObjectExists(ctx, "hiops-test", "releases/v1/应用包.tar.gz")
 	if err != nil || !exists {
 		t.Fatalf("SigV4 ObjectExists failed: exists=%v err=%v", exists, err)
 	}
-	if err := v4Store.PutStreamWithMetadata(ctx, "liveops", "releases/v1/meta.bin", bytes.NewReader([]byte("meta-body")), 9, map[string]string{"sha256": "abc123"}); err != nil {
+	if err := v4Store.PutStreamWithMetadata(ctx, "hiops-test", "releases/v1/meta.bin", bytes.NewReader([]byte("meta-body")), 9, map[string]string{"sha256": "abc123"}); err != nil {
 		t.Fatalf("SigV4 PutStreamWithMetadata failed: %v", err)
 	}
-	if backend.objects["liveops/releases/v1/meta.bin"].meta["sha256"] != "abc123" {
-		t.Fatalf("metadata not preserved: %#v", backend.objects["liveops/releases/v1/meta.bin"].meta)
+	if backend.objects["hiops-test/releases/v1/meta.bin"].meta["sha256"] != "abc123" {
+		t.Fatalf("metadata not preserved: %#v", backend.objects["hiops-test/releases/v1/meta.bin"].meta)
 	}
-	srcETag := backend.objects["liveops/releases/v1/meta.bin"].etag
-	if err := v4Store.CopyObjectAtVersion(ctx, "liveops", "releases/v1/meta.bin", "liveops", "releases/v2/meta-copy.bin", srcETag, ObjectVersion{}); err != nil {
+	srcETag := backend.objects["hiops-test/releases/v1/meta.bin"].etag
+	if err := v4Store.CopyObjectAtVersion(ctx, "hiops-test", "releases/v1/meta.bin", "hiops-test", "releases/v2/meta-copy.bin", srcETag, ObjectVersion{}); err != nil {
 		t.Fatalf("SigV4 CopyObjectAtVersion failed: %v", err)
 	}
-	copied, err := v4Store.Get(ctx, "liveops", "releases/v2/meta-copy.bin")
+	copied, err := v4Store.Get(ctx, "hiops-test", "releases/v2/meta-copy.bin")
 	if err != nil || string(copied) != "meta-body" {
 		t.Fatalf("SigV4 copied object mismatch: %q err=%v", string(copied), err)
 	}
 	// Conditional conflict check
-	if err := v4Store.PutStreamAtVersion(ctx, "liveops", "releases/v2/meta-copy.bin", bytes.NewReader([]byte("x")), 1, ObjectVersion{}); !errors.Is(err, ErrObjectVersionChanged) {
+	if err := v4Store.PutStreamAtVersion(ctx, "hiops-test", "releases/v2/meta-copy.bin", bytes.NewReader([]byte("x")), 1, ObjectVersion{}); !errors.Is(err, ErrObjectVersionChanged) {
 		t.Fatalf("expected ErrObjectVersionChanged on existing object, got %v", err)
 	}
-	entries, err := v4Store.ListDirectory(ctx, "liveops", "releases/")
+	entries, err := v4Store.ListDirectory(ctx, "hiops-test", "releases/")
 	if err != nil || len(entries) < 2 {
 		t.Fatalf("SigV4 ListDirectory failed: %#v err=%v", entries, err)
 	}
-	if _, err := v4Store.DeleteObject(ctx, "liveops", "releases/v2/meta-copy.bin"); err != nil {
+	if _, err := v4Store.DeleteObject(ctx, "hiops-test", "releases/v2/meta-copy.bin"); err != nil {
 		t.Fatalf("SigV4 DeleteObject failed: %v", err)
 	}
 	if backend.sigV4 < 8 {

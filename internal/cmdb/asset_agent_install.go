@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/store"
 )
 
 // HostAgentProvision submits a trusted installation for an already registered
@@ -75,10 +76,10 @@ func (s service) prepareHostAgent(w http.ResponseWriter, r *http.Request) {
 					return result{}, invalid("master不存在")
 				}
 				expectedMasterID = id
-				err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM liveops_master_configs WHERE id=$1)", id).Scan(&bound)
+				err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+store.LegacyTablePrefix+"master_configs WHERE id=$1)", id).Scan(&bound)
 			} else if ip := net.ParseIP(in.MasterIP); ip != nil {
 				expectedMasterIP = ip.String()
-				err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM liveops_master_configs WHERE address=$1::inet)", ip.String()).Scan(&bound)
+				err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+store.LegacyTablePrefix+"master_configs WHERE address=$1::inet)", ip.String()).Scan(&bound)
 			}
 			if err != nil {
 				return result{}, err

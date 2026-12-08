@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"hiops/internal/store"
 )
 
 const controlPollDelay = 3 * time.Second
@@ -21,7 +22,7 @@ const originalControlTimeout = 6000
 // their existing provider. No message is dispatched from this reconciler.
 func (s service) reconcileLocalControls(ctx context.Context, app string, authorized func(context.Context, string) (bool, error)) error {
 	const candidates = `SELECT d.id,coalesce(d.payload->>'createBy','')
- FROM liveops_deployment_doc d WHERE d.family=$1 AND d.payload->>'appId'=$2
+ FROM ` + store.LegacyTablePrefix + `deployment_doc d WHERE d.family=$1 AND d.payload->>'appId'=$2
  AND (lower(d.payload->>'status') IN ('create','running') OR
    (d.payload->>'status'='stop' AND d.payload->>'runtimeGlobalWork'='true' AND (d.payload->>'modelFileCheckAt'<=$3 OR d.payload->>'modelScriptCheckAt'<=$3)) OR
    (d.payload->>'status'='stop' AND d.payload->>'runtimeGlobalWork'='true' AND d.payload->>'runtimeAwaitingReceipt'='true'))
@@ -34,7 +35,7 @@ func (s service) reconcileLocalControls(ctx context.Context, app string, authori
       THEN d.payload->'taskList' ELSE '[]'::jsonb END) ref
     WHERE lower(ref->>'taskType') IN ('startstep','sleepstep','app','common'))`
 	const privateWork = ` OR (d.payload->>'runtimeGlobalWork'='true' AND EXISTS (
-    SELECT 1 FROM liveops_appmodel_runtime_work w
+    SELECT 1 FROM ` + store.LegacyTablePrefix + `appmodel_runtime_work w
     WHERE w.job_id=d.id AND w.app_id=$2 AND w.actor=d.payload->>'createBy'))`
 	const order = `) ORDER BY coalesce(d.payload->>'controlCheckedAt',''),d.seq LIMIT 12`
 	cutoff := workerTimestamp(time.Now().Add(-controlPollDelay))
@@ -175,7 +176,7 @@ func (s service) advanceLocalControl(ctx context.Context, app, id, actor string,
 		// Stopped jobs may observe an already dispatched item. They never
 		// advance to another task or issue a new write.
 		var id string
-		err = tx.QueryRowContext(ctx, `SELECT pending_task FROM liveops_appmodel_runtime_work
+		err = tx.QueryRowContext(ctx, `SELECT pending_task FROM `+store.LegacyTablePrefix+`appmodel_runtime_work
  WHERE job_id=$1 AND app_id=$2 AND actor=$3 AND pending_task IS NOT NULL`, job.string("jobId"), app, actor).Scan(&id)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
@@ -587,7 +588,7 @@ func (s service) ownedControlJobs(ctx context.Context, tx *sql.Tx, app string, r
 	if alias := run.string("jobName"); alias != "" && alias != groupIDs[0] {
 		groupIDs = append(groupIDs, alias)
 	}
-	const query = `SELECT id,payload FROM liveops_deployment_doc
+	const query = `SELECT id,payload FROM ` + store.LegacyTablePrefix + `deployment_doc
  WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'groupId'=ANY($3) AND payload->>'amId'=ANY($4)
  ORDER BY payload->>'createDate' DESC NULLS LAST,seq LIMIT 1001`
 	rows, err := tx.QueryContext(ctx, query, modelJobFamily, app, pq.Array(groupIDs), pq.Array(models))
@@ -688,7 +689,7 @@ func finishControlStep(ctx context.Context, tx *sql.Tx, app, id string, task doc
 	if err := saveDocument(ctx, tx, taskFamily, id, task); err != nil {
 		return "", err
 	}
-	const previous = `SELECT id,payload FROM liveops_deployment_doc
+	const previous = `SELECT id,payload FROM ` + store.LegacyTablePrefix + `deployment_doc
  WHERE family=$1 AND payload->>'taskId'=$2 AND coalesce(payload->>'appId',$3)=$3
  ORDER BY seq`
 	rows, err := tx.QueryContext(ctx, previous, taskLogFamily, id, app)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/store"
 	"net/http"
 	"strconv"
 )
@@ -71,7 +72,7 @@ func (s *Service) resolveSaltFileDestination(ctx context.Context, tx *sql.Tx, co
 func saltPresenceRule(ctx context.Context, tx *sql.Tx, app string, target SaltTarget, destination string, expected *string) (registeredSaltFile, error) {
 	file := registeredSaltFile{SaltTarget: target}
 	var source string
-	err := tx.QueryRowContext(ctx, `SELECT source,sha256,rule_version::text FROM liveops_salt_file_rules
+	err := tx.QueryRowContext(ctx, `SELECT source,sha256,rule_version::text FROM `+store.LegacyTablePrefix+`salt_file_rules
  WHERE app_id=$1 AND asset_id=$2 AND destination=$3 AND grant_id=$4 AND master_revision=$5
  AND ($6::text IS NULL OR rule_version::text=$6) ORDER BY rule_version LIMIT 1 FOR SHARE`,
 		app, target.AssetID, destination, target.Grant, target.Master.Revision, expected).Scan(&source, &file.digest, &file.rule)

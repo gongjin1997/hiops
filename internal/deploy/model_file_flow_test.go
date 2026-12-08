@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"hiops/internal/configcenter"
+	"hiops/internal/store"
 )
 
 // The real source reader, staging transaction and sealed graph run against
@@ -74,7 +75,7 @@ func newModelFileFlow(t *testing.T) *modelFileFlow {
 		},
 		Queue: func(ctx context.Context, tx *sql.Tx, order ModelFileOrder) (map[string]string, error) {
 			var actual []byte
-			if err := tx.QueryRowContext(ctx, "SELECT string_agg(contents,''::bytea ORDER BY n) FROM pg_temp.liveops_incoming_parts").Scan(&actual); err != nil {
+			if err := tx.QueryRowContext(ctx, "SELECT string_agg(contents,''::bytea ORDER BY n) FROM pg_temp."+store.LegacyTablePrefix+"incoming_parts").Scan(&actual); err != nil {
 				return nil, err
 			}
 			if string(actual) != fileFlowContents || order.RiskApproval != "bound-risk-order" {
@@ -178,10 +179,10 @@ func TestModelFileOriginalGraphEntriesPostgres(t *testing.T) {
 			if f.queues != 1 || f.state(tail) != "success" || group != "" && f.state(group) != "success" {
 				t.Fatal("final graph or retry", kind)
 			}
-			if f.count("SELECT count(*) FROM liveops_deployment_doc WHERE family=$1 AND payload->>'taskId'=$2 AND payload->>'status'='success' AND payload->>'fileMode'='0640' AND payload->>'jid'<>''", taskLogFamily, task) != 2 {
+			if f.count("SELECT count(*) FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND payload->>'taskId'=$2 AND payload->>'status'='success' AND payload->>'fileMode'='0640' AND payload->>'jid'<>''", taskLogFamily, task) != 2 {
 				t.Fatal("missing both verified host receipts")
 			}
-			if f.count("SELECT count(*) FROM liveops_deployment_doc WHERE family IN ($1,$2,$3) AND strpos(payload::text,'private fixture property')>0", modelJobFamily, taskFamily, taskLogFamily) != 0 {
+			if f.count("SELECT count(*) FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family IN ($1,$2,$3) AND strpos(payload::text,'private fixture property')>0", modelJobFamily, taskFamily, taskLogFamily) != 0 {
 				t.Fatal("private host data escaped step projection")
 			}
 		})
@@ -228,7 +229,7 @@ func TestModelFileStopOwnershipAndFailurePostgres(t *testing.T) {
 	if f.state(task) != "fail" || f.state(tail) == "success" || f.queues != 1 || f.cancels != 1 {
 		t.Fatal("partial failure was lost or redelivered", f.queues, f.cancels)
 	}
-	if f.count("SELECT count(*) FROM liveops_deployment_doc WHERE family=$1 AND payload->>'taskId'=$2 AND payload->>'hostName'='one' AND payload->>'status'='success'", taskLogFamily, task) != 1 {
+	if f.count("SELECT count(*) FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND payload->>'taskId'=$2 AND payload->>'hostName'='one' AND payload->>'status'='success'", taskLogFamily, task) != 1 {
 		t.Fatal("verified peer receipt lost")
 	}
 }
@@ -269,7 +270,7 @@ func TestModelFileAdmittedDefinitionsAndFunctionsPostgres(t *testing.T) {
 	steps[0]["filePath"] = "{Fn::envVal(fileName)}"
 	root := f.submit(f.model("scoped dictionary", steps), "dictionary", fileFlowHosts(), "200")
 	fileID := f.task(root, "publish settings")
-	if _, err := f.s.db.Exec(`UPDATE liveops_deployment_doc SET payload=payload||'{"status":"success","execBody":{"disable":true}}'::jsonb WHERE family=$1 AND id=$2`, taskFamily, fileID); err != nil {
+	if _, err := f.s.db.Exec(`UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=payload||'{"status":"success","execBody":{"disable":true}}'::jsonb WHERE family=$1 AND id=$2`, taskFamily, fileID); err != nil {
 		t.Fatal(err)
 	}
 	f.until(func() bool { return f.queues == 1 })

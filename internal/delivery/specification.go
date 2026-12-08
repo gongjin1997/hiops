@@ -13,12 +13,13 @@ import (
 	"time"
 
 	"hiops/internal/delivery/wire"
+	"hiops/internal/httpx"
 )
 
 //go:embed specification_index.sql
 var SpecificationSchema string
 
-const SpecificationPrefix = "/liveops/model/api/deploy/service/specification"
+const SpecificationPrefix = httpx.LegacyPrefix + "/model/api/deploy/service/specification"
 const specificationTable = "legacy_deploy_service_specification"
 const specificationSelect = `SELECT id,service_name,app_id,template_match,parameter_name,cpu_apply,cpu_limit,
  memory_apply,memory_limit,node_apply,description,created_by,created_time,last_updated_by,last_updated_time FROM ` + specificationTable

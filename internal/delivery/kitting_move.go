@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/store"
 	"net/http"
 	"path"
 	"strings"
@@ -66,7 +67,7 @@ func queueKittingMove(tx *sql.Tx, r *http.Request, opts Options, id, category, v
 	if (category != "" && category != str(meta["projectcode"])) || (version != "" && version != str(meta["version"])) {
 		return nil, ruleArgumentError("工程版本或分类与已登记制品不匹配")
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,metadata FROM liveops_package_items
+	rows, err := tx.QueryContext(ctx, `SELECT id,metadata FROM `+store.LegacyTablePrefix+`package_items
  WHERE version_id=$1 ORDER BY sequence_no,id LIMIT 1025 FOR UPDATE`, id)
 	if err != nil {
 		return nil, err
@@ -195,7 +196,7 @@ func queueKittingMove(tx *sql.Tx, r *http.Request, opts Options, id, category, v
 
 func lockKittingVersion(ctx context.Context, tx *sql.Tx, id string) (object, error) {
 	var raw []byte
-	err := tx.QueryRowContext(ctx, "SELECT metadata FROM liveops_package_versions WHERE id=$1 FOR UPDATE", id).Scan(&raw)
+	err := tx.QueryRowContext(ctx, "SELECT metadata FROM "+store.LegacyTablePrefix+"package_versions WHERE id=$1 FOR UPDATE", id).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ruleArgumentError("没有项目版本信息！")
 	}
@@ -253,7 +254,7 @@ func openKittingMoveStores(ctx context.Context, tx *sql.Tx, version string, opts
 	// The model resolver links the version to a real environment project.
 	// Its only permitted repositories are those configured for that environment.
 	var modelProject bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_package_versions v JOIN legacy_deploy_project p
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`package_versions v JOIN legacy_deploy_project p
  ON p.id=v.id WHERE v.id=$1 AND v.metadata->>'projectId'=p.id AND coalesce(v.metadata->>'projectcode','')='')`, version).Scan(&modelProject)
 	if err != nil {
 		return stores, "", err

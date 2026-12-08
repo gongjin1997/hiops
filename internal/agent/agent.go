@@ -243,7 +243,7 @@ func (a *agent) requestHeaders(ctx context.Context, method, path, lease string, 
 		}
 	}
 	if path == "/agent/v1/claim" {
-		r.Header.Set("X-LiveOps-Software-Install", "1")
+		r.Header.Set("X-HiOPS-Software-Install", "1")
 	}
 	res, err := a.http.Do(r)
 	if err != nil {

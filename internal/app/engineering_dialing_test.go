@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"hiops/internal/gaiaprovider"
+	"hiops/internal/store"
 )
 
 func TestEngineeringDialingRetriesBeforeStartingScript(t *testing.T) {
@@ -47,7 +48,7 @@ func TestEngineeringDialingRetriesBeforeStartingScript(t *testing.T) {
 		}
 	}
 	exec(`INSERT INTO legacy_deploy_project(id,name,version) VALUES('checks','组合检查','1');
- INSERT INTO liveops_deployment_doc(family,id,payload) VALUES ('dp_appmodel_t','script-check',
+ INSERT INTO ` + store.LegacyTablePrefix + `deployment_doc(family,id,payload) VALUES ('dp_appmodel_t','script-check',
  '{"amId":"script-check","amName":"组合后的脚本","appId":"main","steps":[{"stepType":"startStep","stepName":"启动"}]}');
  INSERT INTO legacy_deploy_service_log(id,project_id,app_id,service_id,service_name,deploy_type,deploy_level,batch_id,stage,status,dialing_test)
  VALUES('checks-row','checks','main','script-check','组合','appDeploy','M2',1,'deploy','success',
@@ -69,8 +70,8 @@ func TestEngineeringDialingRetriesBeforeStartingScript(t *testing.T) {
 	var waiting bool
 	var count int
 	err = db.QueryRow(`SELECT state='waiting' AND due>clock_timestamp()+interval '20 seconds' AND receipt->>'attempt'='1',
- (SELECT count(*) FROM liveops_deployment_doc WHERE family='dp_appmodel_job_t')
- FROM liveops_engineering_items WHERE service='checks-row'`).Scan(&waiting, &count)
+ (SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_job_t')
+ FROM `+store.LegacyTablePrefix+`engineering_items WHERE service='checks-row'`).Scan(&waiting, &count)
 	if err != nil || !waiting || count != 0 || reports.Load() != 1 {
 		t.Fatal(waiting, count, reports.Load(), err)
 	}
@@ -80,7 +81,7 @@ func TestEngineeringDialingRetriesBeforeStartingScript(t *testing.T) {
 	}
 	work(restarted, false)
 	for range 3 {
-		exec(`UPDATE liveops_engineering_items SET due=clock_timestamp() WHERE service='checks-row'`)
+		exec(`UPDATE ` + store.LegacyTablePrefix + `engineering_items SET due=clock_timestamp() WHERE service='checks-row'`)
 		work(restarted, true)
 	}
 	var state, report, job string

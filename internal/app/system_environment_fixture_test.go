@@ -2,10 +2,11 @@ package app
 
 import (
 	"encoding/json"
+	"hiops/internal/httpx"
 	"testing"
 )
 
-const testNativeAPI = "/liveops/api/v1"
+const testNativeAPI = httpx.LegacyPrefix + "/api/v1"
 
 type testJSONRequest func(method, path, raw string, status int) map[string]any
 

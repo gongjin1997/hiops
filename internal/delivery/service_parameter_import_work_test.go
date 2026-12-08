@@ -17,6 +17,7 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 func TestParameterImportLeaseProjectOrderAndReplacement(t *testing.T) {
@@ -68,7 +69,7 @@ INSERT INTO legacy_deploy_progress(id,deploy_preparation)
 	other := claim("/another.json")
 	claim("") // The second file of serial is blocked by its live first lease.
 	finish(other, "other", true)
-	if _, err := db.Exec(`UPDATE liveops_service_parameter_import_work SET expires=clock_timestamp()-interval '1 second' WHERE id=$1`, old.id); err != nil {
+	if _, err := db.Exec(`UPDATE `+store.LegacyTablePrefix+`service_parameter_import_work SET expires=clock_timestamp()-interval '1 second' WHERE id=$1`, old.id); err != nil {
 		t.Fatal(err)
 	}
 	racing := make(chan parameterImportWork, 2)
@@ -92,7 +93,7 @@ INSERT INTO legacy_deploy_progress(id,deploy_preparation)
 	finish(first, "renewed", true)
 	finish(first, "repeated", false)
 	stale := claim("/next.json")
-	if _, err := db.Exec(`DELETE FROM liveops_service_parameter_import_work WHERE id=$1`, stale.id); err != nil {
+	if _, err := db.Exec(`DELETE FROM `+store.LegacyTablePrefix+`service_parameter_import_work WHERE id=$1`, stale.id); err != nil {
 		t.Fatal(err)
 	}
 	request("serial", "new-user", "1", "next")
@@ -198,7 +199,7 @@ func TestParameterImportHeadAcrossConcurrentAdmissionAndLostCommit(t *testing.T)
 	if _, err := db.Exec(PreparationSchema + ParameterImportSchema + `
 INSERT INTO legacy_deploy_project(id,name,version) VALUES('serial','fixture','v1'),('legacy','fixture','v1');
 INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('serial','{}'),('legacy','{}');
-INSERT INTO liveops_service_parameter_import(project,file_path,version,actor) VALUES
+INSERT INTO ` + store.LegacyTablePrefix + `service_parameter_import(project,file_path,version,actor) VALUES
  ('legacy','v1/service_config/legacy1.json','v1','old-user'),('legacy','v1/service_config/legacy2.json','v1','old-user');` + ParameterImportWorkSchema); err != nil {
 		t.Fatal(err)
 	}
@@ -207,20 +208,20 @@ INSERT INTO liveops_service_parameter_import(project,file_path,version,actor) VA
 		var got *string
 		var count, heads int
 		err := db.QueryRow(`SELECT count(*),count(*) FILTER (WHERE is_head),min(file_path) FILTER (WHERE is_head AND id=(
- SELECT min(id) FROM liveops_service_parameter_import_work WHERE project=$1))
- FROM liveops_service_parameter_import_work WHERE project=$1`, project).Scan(&count, &heads, &got)
+ SELECT min(id) FROM `+store.LegacyTablePrefix+`service_parameter_import_work WHERE project=$1))
+ FROM `+store.LegacyTablePrefix+`service_parameter_import_work WHERE project=$1`, project).Scan(&count, &heads, &got)
 		if count != total || err != nil || (total != 0 && (heads != 1 || got == nil || *got != "v1/service_config/"+file)) ||
 			(total == 0 && heads != 0) {
 			t.Fatalf("queue head invariant failed for %s (rows=%d heads=%d db=%v)", project, count, heads, err)
 		}
 	}
 	head("legacy", "legacy1.json", 2)
-	if _, err := db.Exec(`DELETE FROM liveops_service_parameter_import_work WHERE project='legacy' AND is_head`); err != nil {
+	if _, err := db.Exec(`DELETE FROM ` + store.LegacyTablePrefix + `service_parameter_import_work WHERE project='legacy' AND is_head`); err != nil {
 		t.Fatal(err)
 	}
 	head("legacy", "legacy2.json", 1)
 	for _, want := range []int64{1, 0} {
-		res, err := db.Exec(`INSERT INTO liveops_service_parameter_import(project,file_path,version,actor)
+		res, err := db.Exec(`INSERT INTO ` + store.LegacyTablePrefix + `service_parameter_import(project,file_path,version,actor)
  VALUES('legacy','v1/service_config/bridged.json','v1','old-user') ON CONFLICT(project,file_path) DO NOTHING`)
 		if err != nil {
 			t.Fatal(err)
@@ -232,7 +233,7 @@ INSERT INTO liveops_service_parameter_import(project,file_path,version,actor) VA
 	}
 	head("legacy", "legacy2.json", 2)
 	var oldCount int
-	if err := db.QueryRow(`SELECT count(*) FROM liveops_service_parameter_import`).Scan(&oldCount); err != nil || oldCount != 0 {
+	if err := db.QueryRow(`SELECT count(*) FROM ` + store.LegacyTablePrefix + `service_parameter_import`).Scan(&oldCount); err != nil || oldCount != 0 {
 		t.Fatal("bridge exposed a work row to v80", oldCount, err)
 	}
 

@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"fmt"
+	"hiops/internal/store"
 	"net/http"
 	"testing"
 )
@@ -29,13 +30,13 @@ func TestAppModelLocalGroupExecution(t *testing.T) {
 		t.Fatal(row)
 	}
 	var msg string
-	if err := db.QueryRow(`SELECT l.payload#>>'{execResult,0,msg}' FROM liveops_deployment_doc l
-JOIN liveops_deployment_doc t ON t.id=l.payload->>'taskId' AND t.family=$1
+	if err := db.QueryRow(`SELECT l.payload#>>'{execResult,0,msg}' FROM `+store.LegacyTablePrefix+`deployment_doc l
+JOIN `+store.LegacyTablePrefix+`deployment_doc t ON t.id=l.payload->>'taskId' AND t.family=$1
 WHERE l.family=$2 AND l.payload->>'taskType'='sleepStep' AND t.payload->>'jobId'=$3`, taskFamily, taskLogFamily, members[0].string("jobId")).Scan(&msg); err != nil || msg != "获取启动信号" {
 		t.Fatal(msg, err)
 	}
 	call("POST", GroupPrefix+"/stop/"+id, "owner", "", "201")
-	if _, err := db.Exec(`INSERT INTO liveops_deployment_doc(family,id,payload) VALUES
+	if _, err := db.Exec(`INSERT INTO ` + store.LegacyTablePrefix + `deployment_doc(family,id,payload) VALUES
 ('dp_appmodelgroupjob_t','active-group','{"appId":"owner","status":"running","groupMembers":[{"jobId":"active-job","status":"running"},{"jobId":"finished-job","status":"success"}]}'),
 ('dp_appmodel_job_t','active-job','{"appId":"owner","groupId":"active-group","status":"running","taskList":[{"taskId":"active-task","taskType":"startStep"}]}'),
 ('dp_appmodel_task_t','active-task','{"appId":"owner","jobId":"active-job","status":"running"}'),
@@ -45,7 +46,7 @@ WHERE l.family=$2 AND l.payload->>'taskType'='sleepStep' AND t.payload->>'jobId'
 	call("POST", GroupPrefix+"/stop/active-group", "foreign", "", "201")
 	call("POST", GroupPrefix+"/stop/active-group", "owner", "", "200")
 	var stopped int
-	if err := db.QueryRow(`SELECT count(*) FROM liveops_deployment_doc WHERE id IN ('active-group','active-job','active-task') AND payload->>'status'='stop'`).Scan(&stopped); err != nil || stopped != 3 {
+	if err := db.QueryRow(`SELECT count(*) FROM ` + store.LegacyTablePrefix + `deployment_doc WHERE id IN ('active-group','active-job','active-task') AND payload->>'status'='stop'`).Scan(&stopped); err != nil || stopped != 3 {
 		t.Fatal(stopped, err)
 	}
 	row = call("POST", GroupPrefix+"/jobStack", "owner", `{"id":"active-group"}`, "200").objects("data")[0]

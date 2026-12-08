@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 const enrollmentTestPath = testNativeAPI + "/environments/main/node-enrollments"
@@ -34,7 +36,7 @@ func enrollmentAgentCall(t *testing.T, h http.Handler, path, node, token string,
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := httptest.NewRequest("POST", "https://liveops.invalid"+path, bytes.NewReader(raw))
+	r := httptest.NewRequest("POST", "https:/"+httpx.LegacyPrefix+".invalid"+path, bytes.NewReader(raw))
 	r.Header.Set("Authorization", "Bearer "+token)
 	r.Header.Set("X-Node-ID", node)
 	w := httptest.NewRecorder()
@@ -225,7 +227,7 @@ func TestHostEnrollmentRejectsChangedAuthorityAndTargetPostgres(t *testing.T) {
 	observe(identityChanged, 409)
 	paused := issue("paused-node", "192.0.2.91", admin)
 	claim(paused, 200)
-	exec(`INSERT INTO liveops_environment_bindings(env,source,source_name,name,enabled,creator,updater)
+	exec(`INSERT INTO ` + store.LegacyTablePrefix + `environment_bindings(env,source,source_name,name,enabled,creator,updater)
  VALUES('main','fixture','fixture','fixture',false,'fixture','fixture')`)
 	observe(paused, 403)
 	assertEnrollmentNodeState(t, s.DB, paused.NodeID, "", false)
@@ -233,10 +235,10 @@ func TestHostEnrollmentRejectsChangedAuthorityAndTargetPostgres(t *testing.T) {
 
 func TestCMDBExistingHostEnrollmentPostgres(t *testing.T) {
 	s, h, admin, digest := enrollmentFixture(t)
-	const install = "/liveops/cmdb/api/host/installAgent"
+	const install = httpx.LegacyPrefix + "/cmdb/api/host/installAgent"
 	const name, address = "cmdb-first-host", "192.0.2.101"
 	var related struct {
-		Code int               `json:"code"`
+		Code int                     `json:"code"`
 		Data agentproto.EnrollRecord `json:"data"`
 	}
 	createAsset := func(db *sql.DB, app, id string) {
@@ -263,7 +265,7 @@ func TestCMDBExistingHostEnrollmentPostgres(t *testing.T) {
 		t.Fatal("issued a CMDB ticket without an asset in the selected application")
 	}
 	createAsset(s.DB, "enrollment-installed-app", "base-asset")
-	if _, err := s.DB.Exec(`INSERT INTO liveops_master_configs(endpoint,address,username,secret,properties,creator,updater) VALUES('https://master.invalid','192.0.2.81','fixture','unused','{}','tester','tester')`); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO ` + store.LegacyTablePrefix + `master_configs(endpoint,address,username,secret,properties,creator,updater) VALUES('https://master.invalid','192.0.2.81','fixture','unused','{}','tester','tester')`); err != nil {
 		t.Fatal(err)
 	}
 	missingMaster := identityRequest(t, h, "POST", install, map[string]any{"hostName": name, "hostIp": address, "environment": "staging", "masterId": 9999, "masterIp": "192.0.2.81"}, admin, 200, &related)
@@ -316,7 +318,7 @@ func TestCMDBExistingHostEnrollmentPostgres(t *testing.T) {
 
 	identityRequest(t, h, "POST", testNativeAPI+"/session/environment", map[string]string{"environmentId": "main"}, admin, 200, nil)
 	var status struct {
-		Code int               `json:"code"`
+		Code int                     `json:"code"`
 		Data agentproto.EnrollRecord `json:"data"`
 	}
 	identityRequest(t, h, "POST", install, in, admin, 200, &status)

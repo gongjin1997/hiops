@@ -11,9 +11,10 @@ import (
 	"strings"
 
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
-const RuntimeWorkSchema = `CREATE TABLE liveops_appmodel_runtime_work (
+const RuntimeWorkSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `appmodel_runtime_work (
  job_id text PRIMARY KEY,
  family text NOT NULL DEFAULT 'dp_appmodel_job_t' CHECK (family='dp_appmodel_job_t'),
  app_id text NOT NULL, actor text NOT NULL, binding text NOT NULL, action text NOT NULL,
@@ -21,7 +22,7 @@ const RuntimeWorkSchema = `CREATE TABLE liveops_appmodel_runtime_work (
  pending_task text, pending_item integer, pending_attempt text, pending_request bytea,
  CHECK (num_nonnulls(pending_task,pending_item,pending_attempt,pending_request)=0 OR
    (num_nonnulls(pending_task,pending_item,pending_attempt,pending_request)=4 AND pending_task<>'' AND pending_item>=0 AND pending_attempt<>'' AND octet_length(pending_request)>0)),
- FOREIGN KEY (family,job_id) REFERENCES liveops_deployment_doc(family,id) ON DELETE CASCADE
+ FOREIGN KEY (family,job_id) REFERENCES ` + store.LegacyTablePrefix + `deployment_doc(family,id) ON DELETE CASCADE
 );`
 
 type runtimeWork struct {
@@ -80,8 +81,8 @@ func (s service) createRuntimeWork(ctx context.Context, tx *sql.Tx, work runtime
 	if err != nil {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO liveops_appmodel_runtime_work(job_id,app_id,actor,binding,action,sealed_inputs)
- SELECT d.id,$2,$3,$4,$5,$6 FROM liveops_deployment_doc d
+	res, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`appmodel_runtime_work(job_id,app_id,actor,binding,action,sealed_inputs)
+ SELECT d.id,$2,$3,$4,$5,$6 FROM `+store.LegacyTablePrefix+`deployment_doc d
  WHERE d.family='dp_appmodel_job_t' AND d.id=$1 AND d.payload->>'appId'=$2 AND d.payload->>'createBy'=$3`,
 		work.jobID, work.appID, work.actor, work.binding, work.action, sealed)
 	return requireRuntimeWorkRow(res, err)
@@ -93,7 +94,7 @@ func (s service) readRuntimeWork(ctx context.Context, tx *sql.Tx, jobID, appID s
 	work := runtimeWork{jobID: jobID}
 	var sealed []byte
 	err := tx.QueryRowContext(ctx, `SELECT app_id,actor,binding,action,sealed_inputs,pending_task,pending_item,pending_attempt,pending_request
- FROM liveops_appmodel_runtime_work WHERE job_id=$1`, jobID).Scan(&work.appID, &work.actor, &work.binding, &work.action,
+ FROM `+store.LegacyTablePrefix+`appmodel_runtime_work WHERE job_id=$1`, jobID).Scan(&work.appID, &work.actor, &work.binding, &work.action,
 		&sealed, &work.pendingTask, &work.pendingItem, &work.pendingAttempt, &work.pendingRequest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return runtimeWork{}, false, nil
@@ -169,7 +170,7 @@ func (s service) updateRuntimeWorkInputs(ctx context.Context, tx *sql.Tx, work r
 	if err != nil {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE liveops_appmodel_runtime_work SET sealed_inputs=$6
+	res, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`appmodel_runtime_work SET sealed_inputs=$6
  WHERE job_id=$1 AND app_id=$2 AND actor=$3 AND binding=$4 AND action=$5`,
 		work.jobID, work.appID, work.actor, work.binding, work.action, sealed)
 	return requireRuntimeWorkRow(res, err)

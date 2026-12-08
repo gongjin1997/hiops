@@ -62,7 +62,7 @@ func (s *Service) requestRiskOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := store.UID()
-	_, err = tx.ExecContext(r.Context(), `INSERT INTO liveops_operation_risk_orders
+	_, err = tx.ExecContext(r.Context(), `INSERT INTO `+store.LegacyTablePrefix+`operation_risk_orders
  (id,project_id,requester,operation,resource,rule_id,reason,expires_at)
  VALUES ($1,$2,$3,$4,$5,$6,$7,clock_timestamp()+interval '24 hours')`,
 		id, project, actor.ID, input.Operation, input.Resource, input.RuleID, input.Reason)
@@ -95,7 +95,7 @@ func (s *Service) listRiskOrders(w http.ResponseWriter, r *http.Request) {
 	}
 	orders, err := store.ProjectRows(r.Context(), tx, `SELECT id AS "processNumber",operation,resource,rule_id AS "ruleId",requester,reason,
  status,decided_by AS "decidedBy",decision_reason AS "decisionReason",decided_at AS "decidedAt",expires_at AS "expiresAt",
- consumed_at AS "consumedAt",created_at AS "createdAt" FROM liveops_operation_risk_orders
+ consumed_at AS "consumedAt",created_at AS "createdAt" FROM `+store.LegacyTablePrefix+`operation_risk_orders
  WHERE project_id=$1 AND ($2 OR requester=$3) ORDER BY created_at DESC,id LIMIT 200`, project, role == "admin", actor.ID)
 	if err == nil {
 		err = tx.Commit()
@@ -133,7 +133,7 @@ func (s *Service) decideRiskOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var id string
-	err = tx.QueryRowContext(r.Context(), `UPDATE liveops_operation_risk_orders
+	err = tx.QueryRowContext(r.Context(), `UPDATE `+store.LegacyTablePrefix+`operation_risk_orders
  SET status=$1,decided_by=$2,decision_reason=$3,decided_at=clock_timestamp()
  WHERE project_id=$4 AND id=$5 AND requester<>$2 AND expires_at>clock_timestamp() AND consumed_at IS NULL
  AND ((status='pending' AND $1 IN ('approved','rejected')) OR (status='approved' AND $1='revoked')) RETURNING id`,

@@ -12,16 +12,17 @@ import (
 	"time"
 
 	"hiops/internal/objectstore"
+	hiopsstore "hiops/internal/store"
 )
 
 // The referenced item and status field identify one current operation. A worker
 // claim can be recovered after restart; its token prevents a stale completion.
-const PackageWorkSchema = `CREATE TABLE liveops_package_work (
- item text NOT NULL REFERENCES liveops_package_items(id) ON DELETE CASCADE,
+const PackageWorkSchema = `CREATE TABLE ` + hiopsstore.LegacyTablePrefix + `package_work (
+ item text NOT NULL REFERENCES ` + hiopsstore.LegacyTablePrefix + `package_items(id) ON DELETE CASCADE,
  field text NOT NULL CHECK(field IN ('isorigpackexist','iscurrpackexist','ismidpackexist')),
  kind text NOT NULL CHECK(kind IN ('check','copy')), source_path text NOT NULL,target_path text NOT NULL DEFAULT '',
  created timestamptz NOT NULL DEFAULT now(), claim text, expires timestamptz, PRIMARY KEY(item,field));
-CREATE INDEX liveops_package_work_ready ON liveops_package_work(created,item);`
+CREATE INDEX ` + hiopsstore.LegacyTablePrefix + `package_work_ready ON ` + hiopsstore.LegacyTablePrefix + `package_work(created,item);`
 
 type packageStores struct {
 	source, target      objectstore.ObjectStore
@@ -33,7 +34,7 @@ func storedPackageSources(ctx context.Context, tx *sql.Tx, id string, opts Optio
 	var stores packageStores
 	var origin, dest string
 	err := tx.QueryRowContext(ctx, `SELECT coalesce(c.source_obs,''),coalesce(c.target_obs,''),coalesce(c.source_bucket,''),coalesce(c.target_bucket,'')
- FROM liveops_package_versions v JOIN ops_project_category_t c ON c.projectcode=v.metadata->>'projectcode' WHERE v.id=$1`, id).Scan(&origin, &dest, &stores.from, &stores.to)
+ FROM `+hiopsstore.LegacyTablePrefix+`package_versions v JOIN ops_project_category_t c ON c.projectcode=v.metadata->>'projectcode' WHERE v.id=$1`, id).Scan(&origin, &dest, &stores.from, &stores.to)
 	if err != nil {
 		return stores, err
 	}
@@ -65,7 +66,7 @@ func packageDestination(item object) (key, field string) {
 }
 func registeredItem(tx *sql.Tx, ctx context.Context, version, id string) (object, error) {
 	var raw []byte
-	err := tx.QueryRowContext(ctx, "SELECT metadata FROM liveops_package_items WHERE version_id=$1 AND id=$2 FOR UPDATE", version, id).Scan(&raw)
+	err := tx.QueryRowContext(ctx, "SELECT metadata FROM "+hiopsstore.LegacyTablePrefix+"package_items WHERE version_id=$1 AND id=$2 FOR UPDATE", version, id).Scan(&raw)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +95,7 @@ func (s service) productPushStatus(tx *sql.Tx, r *http.Request, _ object) (resul
 	var failure sql.NullString
 	err := tx.QueryRowContext(r.Context(), `SELECT count(*),count(*) FILTER (WHERE metadata->>'iscurrpackexist'='1'),
  (array_agg(coalesce(metadata->>'log','') ORDER BY sequence_no,id) FILTER (WHERE metadata->>'iscurrpackexist'='0'))[1]
- FROM liveops_package_items WHERE version_id=$1`, version).Scan(&total, &complete, &failure)
+ FROM `+hiopsstore.LegacyTablePrefix+`package_items WHERE version_id=$1`, version).Scan(&total, &complete, &failure)
 	if err != nil {
 		return dbError(), err
 	}
@@ -127,7 +128,7 @@ func foundationPackageWork(tx *sql.Tx, r *http.Request, in object, action string
 		return nil, ruleArgumentError("缺少制品版本编号")
 	}
 	var locked string
-	if err := tx.QueryRowContext(ctx, "SELECT id FROM liveops_package_versions WHERE id=$1 FOR UPDATE", version).Scan(&locked); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM "+hiopsstore.LegacyTablePrefix+"package_versions WHERE id=$1 FOR UPDATE", version).Scan(&locked); err != nil {
 		return nil, err
 	}
 	stores, err := storedPackageSources(ctx, tx, version, opts, true)
@@ -164,8 +165,8 @@ func foundationPackageWork(tx *sql.Tx, r *http.Request, in object, action string
 			return nil, err
 		}
 		// A parallel copy owns the target status until its actual storage receipt.
-		_, err = tx.ExecContext(ctx, `UPDATE liveops_package_items SET metadata=metadata || jsonb_build_object('isorigpackexist',$2::text)
- || CASE WHEN EXISTS(SELECT 1 FROM liveops_package_work WHERE item=$1 AND field=$3) THEN '{}'::jsonb ELSE jsonb_build_object($3::text,$4::text) END WHERE id=$1`, id, packageExistence(sourceOK), field, packageExistence(targetOK))
+		_, err = tx.ExecContext(ctx, `UPDATE `+hiopsstore.LegacyTablePrefix+`package_items SET metadata=metadata || jsonb_build_object('isorigpackexist',$2::text)
+ || CASE WHEN EXISTS(SELECT 1 FROM `+hiopsstore.LegacyTablePrefix+`package_work WHERE item=$1 AND field=$3) THEN '{}'::jsonb ELSE jsonb_build_object($3::text,$4::text) END WHERE id=$1`, id, packageExistence(sourceOK), field, packageExistence(targetOK))
 		if err != nil {
 			return nil, err
 		}
@@ -179,7 +180,7 @@ func packageExistence(ok bool) string {
 	return "0"
 }
 func enqueuePackageWork(ctx context.Context, tx *sql.Tx, id, field, kind, src, dst string) error {
-	res, e := tx.ExecContext(ctx, `INSERT INTO liveops_package_work(item,field,kind,source_path,target_path) VALUES($1,$2,$3,$4,$5) ON CONFLICT(item,field) DO NOTHING`, id, field, kind, src, dst)
+	res, e := tx.ExecContext(ctx, `INSERT INTO `+hiopsstore.LegacyTablePrefix+`package_work(item,field,kind,source_path,target_path) VALUES($1,$2,$3,$4,$5) ON CONFLICT(item,field) DO NOTHING`, id, field, kind, src, dst)
 	if e != nil {
 		return e
 	}
@@ -187,7 +188,7 @@ func enqueuePackageWork(ctx context.Context, tx *sql.Tx, id, field, kind, src, d
 	if e != nil || n == 0 {
 		return e
 	}
-	_, e = tx.ExecContext(ctx, `UPDATE liveops_package_items SET metadata=metadata||jsonb_build_object($2::text,'3') WHERE id=$1`, id, field)
+	_, e = tx.ExecContext(ctx, `UPDATE `+hiopsstore.LegacyTablePrefix+`package_items SET metadata=metadata||jsonb_build_object($2::text,'3') WHERE id=$1`, id, field)
 	return e
 }
 func (s service) queueSourceCheck(tx *sql.Tx, r *http.Request, in object) (result, error) {
@@ -197,7 +198,7 @@ func (s service) queueSourceCheck(tx *sql.Tx, r *http.Request, in object) (resul
 		return bad("工程ID和版本号不能为空"), nil
 	}
 	var id string
-	err := tx.QueryRowContext(ctx, "SELECT id FROM liveops_package_versions WHERE id=$1 FOR UPDATE", version).Scan(&id)
+	err := tx.QueryRowContext(ctx, "SELECT id FROM "+hiopsstore.LegacyTablePrefix+"package_versions WHERE id=$1 FOR UPDATE", version).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return bad("没有项目版本信息！"), nil
 	}
@@ -205,10 +206,10 @@ func (s service) queueSourceCheck(tx *sql.Tx, r *http.Request, in object) (resul
 		return dbError(), err
 	}
 	retry := strings.HasSuffix(strings.TrimSuffix(r.URL.Path, "/"), "/recheck")
-	_, err = tx.ExecContext(ctx, `WITH added AS (INSERT INTO liveops_package_work(item,field,kind,source_path)
- SELECT id,'isorigpackexist','check',coalesce(metadata->>'origpath','') FROM liveops_package_items WHERE version_id=$1 AND (NOT $2 OR metadata->>'isorigpackexist'='0')
+	_, err = tx.ExecContext(ctx, `WITH added AS (INSERT INTO `+hiopsstore.LegacyTablePrefix+`package_work(item,field,kind,source_path)
+ SELECT id,'isorigpackexist','check',coalesce(metadata->>'origpath','') FROM `+hiopsstore.LegacyTablePrefix+`package_items WHERE version_id=$1 AND (NOT $2 OR metadata->>'isorigpackexist'='0')
  ON CONFLICT(item,field) DO NOTHING RETURNING item)
- UPDATE liveops_package_items i SET metadata=metadata||'{"isorigpackexist":"3"}'::jsonb FROM added WHERE i.id=added.item`, version, retry)
+ UPDATE `+hiopsstore.LegacyTablePrefix+`package_items i SET metadata=metadata||'{"isorigpackexist":"3"}'::jsonb FROM added WHERE i.id=added.item`, version, retry)
 	return success(nil), err
 }
 
@@ -234,18 +235,18 @@ func claimPackageWork(ctx context.Context, db *sql.DB, opts Options) (packageJob
 	}
 	defer tx.Rollback()
 	err = tx.QueryRowContext(ctx, `WITH next AS (
- SELECT q.item,q.field FROM liveops_package_work q JOIN liveops_package_items i ON i.id=q.item
+ SELECT q.item,q.field FROM `+hiopsstore.LegacyTablePrefix+`package_work q JOIN `+hiopsstore.LegacyTablePrefix+`package_items i ON i.id=q.item
  WHERE (q.expires IS NULL OR q.expires<clock_timestamp())
  AND NOT (q.kind='image' AND i.metadata->>'heam'='1' AND i.metadata->>'type'='docker-image'
-  AND EXISTS(SELECT 1 FROM liveops_package_work work JOIN liveops_package_items base ON base.id=work.item
+  AND EXISTS(SELECT 1 FROM `+hiopsstore.LegacyTablePrefix+`package_work work JOIN `+hiopsstore.LegacyTablePrefix+`package_items base ON base.id=work.item
    WHERE base.version_id=i.version_id AND base.metadata->>'type'='baseimage' AND work.kind='image'))
  ORDER BY q.created,q.item FOR UPDATE OF q SKIP LOCKED LIMIT 1)
- UPDATE liveops_package_work w SET claim=gen_random_uuid()::text,expires=clock_timestamp()+interval '4 minutes' FROM next,liveops_package_items i
+ UPDATE `+hiopsstore.LegacyTablePrefix+`package_work w SET claim=gen_random_uuid()::text,expires=clock_timestamp()+interval '4 minutes' FROM next,`+hiopsstore.LegacyTablePrefix+`package_items i
  WHERE (w.item,w.field)=(next.item,next.field) AND i.id=w.item RETURNING w.item,w.field,w.kind,w.source_path,w.target_path,i.version_id,w.claim`).Scan(&j.item, &j.field, &j.kind, &j.src, &j.dst, &j.version, &j.token)
 	if err != nil {
 		return j, err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE liveops_package_items SET metadata=metadata||jsonb_build_object($2::text,'2') WHERE id=$1`, j.item, j.field)
+	_, err = tx.ExecContext(ctx, `UPDATE `+hiopsstore.LegacyTablePrefix+`package_items SET metadata=metadata||jsonb_build_object($2::text,'2') WHERE id=$1`, j.item, j.field)
 	if err != nil {
 		return j, err
 	}
@@ -263,7 +264,7 @@ func claimPackageWork(ctx context.Context, db *sql.DB, opts Options) (packageJob
 		if j.kind == "image" && j.setup == nil {
 			var category string
 			err = tx.QueryRowContext(ctx, `SELECT coalesce(i.metadata->>'packcate',''),coalesce(i.metadata->>'requiresRestore','')='1' OR coalesce(v.metadata->>'operateType','')='revert'
- FROM liveops_package_items i JOIN liveops_package_versions v ON i.version_id=v.id WHERE i.id=$1`, j.item).Scan(&category, &j.restoreImage)
+ FROM `+hiopsstore.LegacyTablePrefix+`package_items i JOIN `+hiopsstore.LegacyTablePrefix+`package_versions v ON i.version_id=v.id WHERE i.id=$1`, j.item).Scan(&category, &j.restoreImage)
 			if err != nil {
 				return j, err
 			}
@@ -397,7 +398,7 @@ func ProcessPackageWork(ctx context.Context, db *sql.DB, opts Options) (bool, er
 		defer tx.Rollback()
 	}
 	var old string
-	err = tx.QueryRowContext(ctx, `SELECT coalesce(i.metadata->>'log','') FROM liveops_package_work w JOIN liveops_package_items i ON i.id=w.item
+	err = tx.QueryRowContext(ctx, `SELECT coalesce(i.metadata->>'log','') FROM `+hiopsstore.LegacyTablePrefix+`package_work w JOIN `+hiopsstore.LegacyTablePrefix+`package_items i ON i.id=w.item
  WHERE w.item=$1 AND w.field=$2 AND w.claim=$3 FOR UPDATE OF w,i`, j.item, j.field, j.token).Scan(&old)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -412,12 +413,12 @@ func ProcessPackageWork(ctx context.Context, db *sql.DB, opts Options) (bool, er
 		}
 	}
 	log[time.Now().UTC().Format(time.RFC3339Nano)] = []string{message}
-	_, err = tx.ExecContext(ctx, `UPDATE liveops_package_items SET metadata=(metadata - CASE WHEN $2='ismidpackexist'
+	_, err = tx.ExecContext(ctx, `UPDATE `+hiopsstore.LegacyTablePrefix+`package_items SET metadata=(metadata - CASE WHEN $2='ismidpackexist'
  THEN '_middleImageCopy' ELSE '' END - $6::text)||jsonb_build_object($2::text,$3::text,'log',$4::text)
  || CASE WHEN $5::text<>'' AND coalesce(metadata->>'isorigpackexist','') NOT IN ('2','3')
  THEN jsonb_build_object('isorigpackexist',$5::text) ELSE '{}'::jsonb END WHERE id=$1`, j.item, j.field, packageExistence(ok), document(log), presence, sameOBSReceiptField(j))
 	if err == nil {
-		_, err = tx.ExecContext(ctx, "DELETE FROM liveops_package_work WHERE item=$1 AND field=$2 AND claim=$3", j.item, j.field, j.token)
+		_, err = tx.ExecContext(ctx, "DELETE FROM "+hiopsstore.LegacyTablePrefix+"package_work WHERE item=$1 AND field=$2 AND claim=$3", j.item, j.field, j.token)
 	}
 	if err != nil {
 		return false, err

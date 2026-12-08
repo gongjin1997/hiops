@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hiops/internal/store"
 	"net/http"
 	"slices"
 	"strings"
@@ -288,7 +289,7 @@ func (a originalAgentAPI) saltAttrAction(w http.ResponseWriter, r *http.Request,
 				return &releaseError{Status: 403, Message: "主机不属于当前票据范围"}
 			}
 			var digest string
-			e = tx.QueryRowContext(ctx, `SELECT sha256 FROM liveops_salt_file_rules
+			e = tx.QueryRowContext(ctx, `SELECT sha256 FROM `+store.LegacyTablePrefix+`salt_file_rules
  WHERE app_id=$1 AND asset_id=$2 AND destination=$3 AND grant_id=$4 AND master_revision=$5 ORDER BY source LIMIT 1`,
 				app, t.AssetID, destination, t.Grant, t.Master.Revision).Scan(&digest)
 			if errors.Is(e, sql.ErrNoRows) {
@@ -338,7 +339,7 @@ func (a originalAgentAPI) saltAttrAction(w http.ResponseWriter, r *http.Request,
 					return &releaseError{Status: 403, Message: "主机 Salt 归属或主控版本已变更"}
 				}
 				var exists bool
-				e = checkTx.QueryRowContext(c, `SELECT EXISTS(SELECT 1 FROM liveops_salt_file_rules
+				e = checkTx.QueryRowContext(c, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`salt_file_rules
  WHERE app_id=$1 AND asset_id=$2 AND destination=$3 AND sha256=$4 AND grant_id=$5 AND master_revision=$6)`,
 					app, p.target.AssetID, destination, p.digest, p.target.Grant, p.target.Master.Revision).Scan(&exists)
 				if e != nil {
@@ -379,7 +380,7 @@ func enqueueSaltOp(ctx context.Context, tx *sql.Tx, app, actor, fn, source, dige
 		return out, err
 	}
 	fp := releaseHash(raw)
-	res, err := tx.ExecContext(ctx, `INSERT INTO liveops_salt_op_jobs(id,app_id,actor,function,source,digest,args,request_key,fingerprint)
+	res, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`salt_op_jobs(id,app_id,actor,function,source,digest,args,request_key,fingerprint)
  VALUES($1,$2,$3,$4,$5,NULLIF($6,''),$7,NULLIF($8,''),$9) ON CONFLICT(app_id,actor,request_key) DO NOTHING`,
 		out.job, app, actor, fn, source, digest, args, requestKey, fp)
 	if err != nil {
@@ -391,14 +392,14 @@ func enqueueSaltOp(ctx context.Context, tx *sql.Tx, app, actor, fn, source, dige
 	}
 	if inserted == 0 {
 		var saved string
-		if err = tx.QueryRowContext(ctx, `SELECT id,fingerprint FROM liveops_salt_op_jobs WHERE app_id=$1 AND actor=$2 AND request_key=$3`,
+		if err = tx.QueryRowContext(ctx, `SELECT id,fingerprint FROM `+store.LegacyTablePrefix+`salt_op_jobs WHERE app_id=$1 AND actor=$2 AND request_key=$3`,
 			app, actor, requestKey).Scan(&out.job, &saved); err != nil {
 			return out, err
 		}
 		if saved != fp {
 			return out, &releaseError{Status: 409, Message: "该幂等标识已用于另一项 Salt 作业"}
 		}
-		rows, err := tx.QueryContext(ctx, "SELECT host_name FROM liveops_salt_op_targets WHERE job=$1 ORDER BY ordinal", out.job)
+		rows, err := tx.QueryContext(ctx, "SELECT host_name FROM "+store.LegacyTablePrefix+"salt_op_targets WHERE job=$1 ORDER BY ordinal", out.job)
 		if err != nil {
 			return out, err
 		}
@@ -414,7 +415,7 @@ func enqueueSaltOp(ctx context.Context, tx *sql.Tx, app, actor, fn, source, dige
 	}
 	out.created = true
 	for i, t := range targets {
-		if _, err = tx.ExecContext(ctx, `INSERT INTO liveops_salt_op_targets
+		if _, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`salt_op_targets
  (job,ordinal,asset_id,host_name,host_ip,master_id,grant_id,master_revision,minion_id)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
 			out.job, i, t.AssetID, t.Name, t.IP, t.Master.ID, t.Grant, t.Master.Revision, t.Minion); err != nil {
@@ -425,7 +426,7 @@ func enqueueSaltOp(ctx context.Context, tx *sql.Tx, app, actor, fn, source, dige
 	return out, nil
 }
 
-// lookupSaltOpOrHistory handles jobs.lookup_jid for liveops_salt_op_jobs
+// lookupSaltOpOrHistory handles jobs.lookup_jid for salt operation jobs table
 // (32-hex platform JID) and optional read-only historical disk JIDs (20-digit).
 func (a originalAgentAPI) lookupSaltOpOrHistory(r *http.Request, scope saltScope, id string) (portalInput, bool, error) {
 	raw, decodeErr := hex.DecodeString(id)
@@ -442,7 +443,7 @@ func (a originalAgentAPI) lookupSaltOpOrHistory(r *http.Request, scope saltScope
 	found := false
 	err = a.server.withSaltFileTables(ctx, tx, func(control string) error {
 		var owner, fn string
-		e := tx.QueryRowContext(ctx, "SELECT actor,function FROM liveops_salt_op_jobs WHERE id=$1 AND app_id=$2", id, app).Scan(&owner, &fn)
+		e := tx.QueryRowContext(ctx, "SELECT actor,function FROM "+store.LegacyTablePrefix+"salt_op_jobs WHERE id=$1 AND app_id=$2", id, app).Scan(&owner, &fn)
 		if errors.Is(e, sql.ErrNoRows) {
 			return nil
 		}
@@ -450,11 +451,11 @@ func (a originalAgentAPI) lookupSaltOpOrHistory(r *http.Request, scope saltScope
 			return e
 		}
 		found = true
-		if owner != actor && r.Header.Get("LiveOps-Role") != "admin" {
+		if owner != actor && r.Header.Get("X-HiOPS-Role") != "admin" {
 			return nil
 		}
 		rows, e := tx.QueryContext(ctx, `SELECT host_name,grant_id::text,master_revision,state,pid,retcode,stdout,stderr,reason
- FROM liveops_salt_op_targets WHERE job=$1 ORDER BY ordinal`, id)
+ FROM `+store.LegacyTablePrefix+`salt_op_targets WHERE job=$1 ORDER BY ordinal`, id)
 		if e != nil {
 			return e
 		}
@@ -542,12 +543,12 @@ func (s *Service) claimOriginalSaltOp(ctx context.Context) (saltOpWork, error) {
 	var w saltOpWork
 	w.claim = uid()
 	err := s.DB.QueryRowContext(ctx, `WITH due AS (
- SELECT t.job,t.ordinal,t.state FROM liveops_salt_op_targets t JOIN liveops_salt_op_jobs j ON j.id=t.job
+ SELECT t.job,t.ordinal,t.state FROM `+store.LegacyTablePrefix+`salt_op_targets t JOIN `+store.LegacyTablePrefix+`salt_op_jobs j ON j.id=t.job
  WHERE j.app_id=$1 AND t.state IN ('ready','submitting','accepted') AND t.next_attempt<=clock_timestamp()
  ORDER BY t.next_attempt,t.job,t.ordinal LIMIT 1 FOR UPDATE OF t SKIP LOCKED
-) UPDATE liveops_salt_op_targets t SET state=CASE WHEN d.state IN ('ready','submitting') THEN 'submitting' ELSE 'accepted' END,
+) UPDATE `+store.LegacyTablePrefix+`salt_op_targets t SET state=CASE WHEN d.state IN ('ready','submitting') THEN 'submitting' ELSE 'accepted' END,
  claim_id=$2,next_attempt=clock_timestamp()+interval '45 seconds',updated_at=clock_timestamp()
- FROM due d,liveops_salt_op_jobs j WHERE (t.job,t.ordinal)=(d.job,d.ordinal) AND j.id=d.job
+ FROM due d,`+store.LegacyTablePrefix+`salt_op_jobs j WHERE (t.job,t.ordinal)=(d.job,d.ordinal) AND j.id=d.job
  RETURNING t.job,t.ordinal,j.app_id,j.actor,j.function,j.source,coalesce(j.digest,''),j.args,
  t.asset_id,t.host_name,t.host_ip,t.master_id,t.grant_id::text,t.master_revision,t.minion_id,d.state,
  coalesce(t.salt_jid,''),coalesce(t.salt_proof,''),j.deadline<=clock_timestamp()`, s.legacyAppID(), w.claim).Scan(
@@ -568,7 +569,7 @@ func (s *Service) processOriginalSaltOp(ctx context.Context) (bool, error) {
 	settle := func(state, reason string, pid int, retcode *int, stdout, stderr string, upstream SaltFileJob) error {
 		save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
 		defer cancel()
-		_, err := s.DB.ExecContext(save, `UPDATE liveops_salt_op_targets
+		_, err := s.DB.ExecContext(save, `UPDATE `+store.LegacyTablePrefix+`salt_op_targets
  SET state=$4,reason=$5,pid=$6,retcode=$7,stdout=$8,stderr=$9,
  salt_jid=coalesce(nullif($10,''),salt_jid),salt_proof=coalesce(nullif($11,''),salt_proof),
  claim_id=NULL,next_attempt=clock_timestamp()+interval '1 second',updated_at=clock_timestamp()

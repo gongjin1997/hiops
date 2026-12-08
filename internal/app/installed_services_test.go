@@ -65,7 +65,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 		req := httptest.NewRequest("POST", testNativeAPI+"/agent/claim", nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("X-Node-ID", node)
-		req.Header.Set("X-LiveOps-Software-Install", "1")
+		req.Header.Set("X-HiOPS-Software-Install", "1")
 		resp := httptest.NewRecorder()
 		h.ServeHTTP(resp, req)
 		expectEnrollmentCode(t, resp, 200)

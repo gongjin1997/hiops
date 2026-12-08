@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"hiops/internal/store"
 	"net/netip"
 	"regexp"
 	"time"
@@ -111,7 +112,7 @@ func recordIACInstallObservation(sub document, step string) error {
 
 func updateIACJobAggregate(ctx context.Context, tx *sql.Tx, app, id string) error {
 	var raw []byte
-	err := tx.QueryRowContext(ctx, "SELECT payload FROM liveops_deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appid'=$3",
+	err := tx.QueryRowContext(ctx, "SELECT payload FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appid'=$3",
 		iacJobFamily, id, app).Scan(&raw)
 	if err != nil {
 		return err
@@ -121,7 +122,7 @@ func updateIACJobAggregate(ctx context.Context, tx *sql.Tx, app, id string) erro
 		return err
 	}
 	rows, err := tx.QueryContext(ctx,
-		"SELECT id,payload FROM liveops_deployment_doc WHERE family=$1 AND payload->>'parentJobId'=$2 AND payload->>'appid'=$3 ORDER BY seq",
+		"SELECT id,payload FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND payload->>'parentJobId'=$2 AND payload->>'appid'=$3 ORDER BY seq",
 		iacSubJobFamily, id, app)
 	if err != nil {
 		return err

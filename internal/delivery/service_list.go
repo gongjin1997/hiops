@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"fmt"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"net/http"
 	"regexp"
@@ -18,30 +19,30 @@ import (
 //go:embed service_list.sql
 var CatalogSchema string
 
-const CatalogPrefix = "/liveops/model/api/deploy/service/list"
+const CatalogPrefix = httpx.LegacyPrefix + "/model/api/deploy/service/list"
 
 type Options struct {
-	ImportPathKeyword        string
-	ImportDayCount           int
-	CredentialKey            string
-	Storage                  objectstore.ObjectStore
-	Models                   ModelGateway
-	CatalogModels            CatalogModels
-	OpenLibraryRead          func(http.ResponseWriter, *http.Request, bool) (*sql.Tx, bool)
-	VersionSourceDir         string
-	VersionSourceBucket      string
-	ParameterImport          ParameterImportScope
-	ParameterImportSourceID  string // Optional deployment-provided source identity or revision.
-	AuthorizeKittingPublish  func(*http.Request, *sql.Tx) (bool, error)
+	ImportPathKeyword                string
+	ImportDayCount                   int
+	CredentialKey                    string
+	Storage                          objectstore.ObjectStore
+	Models                           ModelGateway
+	CatalogModels                    CatalogModels
+	OpenLibraryRead                  func(http.ResponseWriter, *http.Request, bool) (*sql.Tx, bool)
+	VersionSourceDir                 string
+	VersionSourceBucket              string
+	ParameterImport                  ParameterImportScope
+	ParameterImportSourceID          string // Optional deployment-provided source identity or revision.
+	AuthorizeKittingPublish          func(*http.Request, *sql.Tx) (bool, error)
 	KittingRegistryURL               string
 	KittingRegistryNamespace         string
 	KittingRegistryAuth              string
 	KittingRegistryCACertPEM         string
 	KittingRegistryAllowInsecureHTTP bool
 	ResolveRegistry                  func(context.Context, *sql.Tx) (EnvironmentRegistry, error)
-	TemplateTargetDir        string
-	TemplateTargetBucket     string
-	QueryIACPrevSpecs        func(ctx context.Context, mappings []string, projectID string) (map[string]any, error)
+	TemplateTargetDir                string
+	TemplateTargetBucket             string
+	QueryIACPrevSpecs                func(ctx context.Context, mappings []string, projectID string) (map[string]any, error)
 }
 type column struct {
 	key, sql, title string

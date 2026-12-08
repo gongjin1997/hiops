@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"hiops/internal/store"
 	"net/http"
 	"strings"
 	"sync"
@@ -23,7 +24,7 @@ func TestInstalledBinaryHistoryAndPublishedPage(t *testing.T) {
 		t.Fatal(e)
 	}
 	var actual string
-	if e = db.QueryRow("SELECT digest FROM liveops_platform_installs").Scan(&actual); e != nil || len(actual) != 64 {
+	if e = db.QueryRow("SELECT digest FROM " + store.LegacyTablePrefix + "platform_installs").Scan(&actual); e != nil || len(actual) != 64 {
 		t.Fatal(actual, e)
 	}
 	var wg sync.WaitGroup

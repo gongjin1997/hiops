@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/store"
 	"os"
 	"sync/atomic"
 	"testing"
@@ -94,13 +95,13 @@ func TestQueuesReadOneSharedEnvironmentDirectory(t *testing.T) {
 	}
 	// Count executions in PostgreSQL instead of inferring them from Go timers.
 	_, err := s.DB.Exec(`CREATE SEQUENCE env_directory_reads;
-ALTER TABLE liveops_environment_storage RENAME TO directory_entries;
-CREATE VIEW liveops_environment_storage AS SELECT * FROM directory_entries WHERE nextval('env_directory_reads') > 0`)
+ALTER TABLE ` + store.LegacyTablePrefix + `environment_storage RENAME TO directory_entries;
+CREATE VIEW ` + store.LegacyTablePrefix + `environment_storage AS SELECT * FROM directory_entries WHERE nextval('env_directory_reads') > 0`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if _, err := s.DB.Exec("DROP VIEW liveops_environment_storage; ALTER TABLE directory_entries RENAME TO liveops_environment_storage"); err != nil {
+		if _, err := s.DB.Exec("DROP VIEW " + store.LegacyTablePrefix + "environment_storage; ALTER TABLE directory_entries RENAME TO " + store.LegacyTablePrefix + "environment_storage"); err != nil {
 			t.Error(err)
 		}
 	})
@@ -150,7 +151,7 @@ func TestColdEnvironmentDoesNotExhaustOtherScopeConnections(t *testing.T) {
 	if err := block.QueryRow("SELECT current_schema(),pg_backend_pid()").Scan(&base, &locker); err != nil {
 		t.Fatal(err)
 	}
-	key := "liveops:env-storage:" + environmentNamespace(base, slow)
+	key := "hiops:env-storage:" + environmentNamespace(base, slow)
 	if _, err := block.Exec("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", key); err != nil {
 		t.Fatal(err)
 	}

@@ -13,7 +13,9 @@ import (
 	"testing"
 
 	"hiops/internal/delivery"
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
@@ -26,11 +28,11 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 		method string
 		path   string
 	}{
-		{"POST", "/liveops/opsAppDeploy/api/component/template/query"},
-		{"POST", "/liveops/opsAppDeploy/api/component/template/save"},
-		{"POST", "/liveops/opsAppDeploy/api/component/template/update"},
-		{"POST", "/liveops/opsAppDeploy/api/component/template/import"},
-		{"DELETE", "/liveops/opsAppDeploy/api/component/template/delete/test-id"},
+		{"POST", httpx.LegacyPrefix + "/opsAppDeploy/api/component/template/query"},
+		{"POST", httpx.LegacyPrefix + "/opsAppDeploy/api/component/template/save"},
+		{"POST", httpx.LegacyPrefix + "/opsAppDeploy/api/component/template/update"},
+		{"POST", httpx.LegacyPrefix + "/opsAppDeploy/api/component/template/import"},
+		{"DELETE", httpx.LegacyPrefix + "/opsAppDeploy/api/component/template/delete/test-id"},
 	} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString("{}"))
@@ -43,8 +45,8 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 
 	// Reject malformed JSON content.
 	var badOut portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/component/template/save", portalInput{
-		"code": "bad-json", "name": "Bad JSON", "type": "LiveOps", "group": "db",
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/save", portalInput{
+		"code": "bad-json", "name": "Bad JSON", "type": httpx.LegacyComponentType, "group": "db",
 		"contentType": "JSON", "content": "{not-valid-json",
 	}, admin, 200, &badOut)
 	if badOut["code"] == "200" {
@@ -53,8 +55,8 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 
 	// Save valid JSON, YAML, and TF templates.
 	var saveOut portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/component/template/save", portalInput{
-		"code": "pg-sql-init", "name": "PG SQL Init", "type": "LiveOps", "group": "database",
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/save", portalInput{
+		"code": "pg-sql-init", "name": "PG SQL Init", "type": httpx.LegacyComponentType, "group": "database",
 		"contentType": "JSON", "content": `{"stepType":"sqlTool","sqlVersion":"v1"}`, "desc": "sql template",
 	}, admin, 200, &saveOut)
 	if saveOut["code"] != "200" {
@@ -67,8 +69,8 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 
 	// Duplicate code rejected.
 	var dupOut portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/component/template/save", portalInput{
-		"code": "pg-sql-init", "name": "Other Name", "type": "LiveOps", "group": "database",
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/save", portalInput{
+		"code": "pg-sql-init", "name": "Other Name", "type": httpx.LegacyComponentType, "group": "database",
 		"contentType": "YAML", "content": "kind: ConfigMap\nmetadata:\n  name: demo\n",
 	}, admin, 200, &dupOut)
 	if dupOut["code"] == "200" {
@@ -77,7 +79,7 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 
 	// Update template.
 	var updOut portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/component/template/update", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/update", portalInput{
 		"id": id1, "code": "pg-sql-init", "name": "PG SQL Init v2", "type": "IAC", "group": "database",
 		"contentType": "YAML", "content": "version: 2\nengine: postgresql\n", "desc": "updated",
 	}, admin, 200, &updOut)
@@ -88,19 +90,19 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 	// Batch import (JSON array): 1 upsert by code, 1 new TF template, 1 invalid type.
 	importPayload, _ := json.Marshal([]portalInput{
 		{
-			"code": "pg-sql-init", "name": "PG SQL Init v3", "type": "LiveOps", "group": "database",
+			"code": "pg-sql-init", "name": "PG SQL Init v3", "type": httpx.LegacyComponentType, "group": "database",
 			"contentType": "YAML", "content": "version: 3\n", "desc": "upserted",
 		},
 		{
 			"code": "harbor-registry-tf", "name": "Harbor Registry TF", "type": "XAC", "group": "registry",
-			"contentType": "TF", "content": `resource "harbor_project" "main" { name = "liveops" }`, "desc": "tf",
+			"contentType": "TF", "content": `resource "harbor_project" "main" { name = "hiops" }`, "desc": "tf",
 		},
 		{
 			"code": "invalid-type", "name": "Invalid Type", "type": "UNKNOWN", "group": "bad",
 			"contentType": "JSON", "content": `{}`,
 		},
 	})
-	req := httptest.NewRequest("POST", "/liveops/opsAppDeploy/api/component/template/import", bytes.NewReader(importPayload))
+	req := httptest.NewRequest("POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/import", bytes.NewReader(importPayload))
 	req.Header.Set("Content-Type", "application/json")
 	req.AddCookie(admin)
 	rec := httptest.NewRecorder()
@@ -119,7 +121,7 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 
 	// Query with keyword and pagination.
 	var qOut portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/component/template/query", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/query", portalInput{
 		"keyword": "harbor", "pageNum": 1, "pageSize": 10,
 	}, admin, 200, &qOut)
 	if qOut["code"] != "200" || qOut["total"] != float64(1) {
@@ -128,7 +130,7 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 
 	// Delete template.
 	var delOut portalInput
-	identityRequest(t, h, "DELETE", "/liveops/opsAppDeploy/api/component/template/delete/"+id1, nil, admin, 200, &delOut)
+	identityRequest(t, h, "DELETE", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/delete/"+id1, nil, admin, 200, &delOut)
 	if delOut["code"] != "200" {
 		t.Fatalf("delete component template failed: %+v", delOut)
 	}
@@ -141,16 +143,16 @@ func TestV535VersionedAppModelAndGroupPostgres(t *testing.T) {
 
 	// All 10 versioned routes must require authentication.
 	for _, p := range []string{
-		"/liveops/opsAppDeploy/api/appModel/version/query",
-		"/liveops/opsAppDeploy/api/appModel/version/delete",
-		"/liveops/opsAppDeploy/api/appModelVersion/save",
-		"/liveops/opsAppDeploy/api/appModelVersion/delete",
-		"/liveops/opsAppDeploy/api/appModelVersion/queryVersion",
-		"/liveops/opsAppDeploy/api/appModelGroup/version/query",
-		"/liveops/opsAppDeploy/api/appModelGroup/version/delete",
-		"/liveops/opsAppDeploy/api/appModelGroupVersion/save",
-		"/liveops/opsAppDeploy/api/appModelGroupVersion/delete",
-		"/liveops/opsAppDeploy/api/appModelGroupVersion/queryVersion",
+		httpx.LegacyPrefix + "/opsAppDeploy/api/appModel/version/query",
+		httpx.LegacyPrefix + "/opsAppDeploy/api/appModel/version/delete",
+		httpx.LegacyPrefix + "/opsAppDeploy/api/appModelVersion/save",
+		httpx.LegacyPrefix + "/opsAppDeploy/api/appModelVersion/delete",
+		httpx.LegacyPrefix + "/opsAppDeploy/api/appModelVersion/queryVersion",
+		httpx.LegacyPrefix + "/opsAppDeploy/api/appModelGroup/version/query",
+		httpx.LegacyPrefix + "/opsAppDeploy/api/appModelGroup/version/delete",
+		httpx.LegacyPrefix + "/opsAppDeploy/api/appModelGroupVersion/save",
+		httpx.LegacyPrefix + "/opsAppDeploy/api/appModelGroupVersion/delete",
+		httpx.LegacyPrefix + "/opsAppDeploy/api/appModelGroupVersion/queryVersion",
 	} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest("POST", p, bytes.NewBufferString("{}"))
@@ -163,7 +165,7 @@ func TestV535VersionedAppModelAndGroupPostgres(t *testing.T) {
 
 	// Save v1.0 of a versioned AppModel with declaredVars and sqlTool step.
 	var saveV1 portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/appModelVersion/save", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/save", portalInput{
 		"amName":    "db-migration-model",
 		"amVersion": "1.0.0",
 		"amType":    "app",
@@ -193,7 +195,7 @@ func TestV535VersionedAppModelAndGroupPostgres(t *testing.T) {
 
 	// Save v2.0 under the same amId.
 	var saveV2 portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/appModelVersion/save", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/save", portalInput{
 		"amId":      amID,
 		"amName":    "db-migration-model",
 		"amVersion": "2.0.0",
@@ -216,7 +218,7 @@ func TestV535VersionedAppModelAndGroupPostgres(t *testing.T) {
 
 	// Query versioned models & versions.
 	var listM portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/appModel/version/query", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModel/version/query", portalInput{
 		"amName": "db-migration", "pageNum": 1, "pageSize": 10,
 	}, admin, 200, &listM)
 	if listM["code"] != "200" || listM["total"] != float64(1) {
@@ -224,7 +226,7 @@ func TestV535VersionedAppModelAndGroupPostgres(t *testing.T) {
 	}
 
 	var queryVer portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/appModelVersion/queryVersion", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/queryVersion", portalInput{
 		"amId": amID,
 	}, admin, 200, &queryVer)
 	if queryVer["code"] != "200" || queryVer["total"] != float64(2) {
@@ -233,7 +235,7 @@ func TestV535VersionedAppModelAndGroupPostgres(t *testing.T) {
 
 	// Save versioned AppModelGroup referencing amId + 2.0.0.
 	var saveGrp portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/appModelGroupVersion/save", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelGroupVersion/save", portalInput{
 		"groupName":    "release-group",
 		"groupVersion": "r1.0",
 		"descInfo":     "group release",
@@ -249,7 +251,7 @@ func TestV535VersionedAppModelAndGroupPostgres(t *testing.T) {
 
 	// Query group version and verify member modelVersion enrichment.
 	var grpVerOut portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/appModelGroupVersion/queryVersion", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelGroupVersion/queryVersion", portalInput{
 		"groupId": groupID, "groupVersion": "r1.0",
 	}, admin, 200, &grpVerOut)
 	if grpVerOut["code"] != "200" {
@@ -266,16 +268,16 @@ func TestV535VersionedAppModelAndGroupPostgres(t *testing.T) {
 	}
 
 	// Delete group version, group, model version, and model.
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/appModelGroupVersion/delete", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelGroupVersion/delete", portalInput{
 		"groupId": groupID, "groupVersion": "r1.0",
 	}, admin, 200, nil)
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/appModelGroup/version/delete", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelGroup/version/delete", portalInput{
 		"groupId": groupID,
 	}, admin, 200, nil)
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/appModelVersion/delete", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/delete", portalInput{
 		"amId": amID, "amVersion": "1.0.0",
 	}, admin, 200, nil)
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/appModel/version/delete", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModel/version/delete", portalInput{
 		"amId": amID,
 	}, admin, 200, nil)
 }
@@ -355,7 +357,7 @@ END $$;
 
 	runModel := func(amID, jobName string, steps []portalInput) (string, string) {
 		var saveOut portalInput
-		identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/appModelVersion/save", portalInput{
+		identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/save", portalInput{
 			"amName":    amID,
 			"amVersion": "1.0.0",
 			"amType":    "app",
@@ -367,7 +369,7 @@ END $$;
 		modelID, _ := saveOut["data"].(map[string]any)["amId"].(string)
 
 		var dep portalInput
-		identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/deploy/deployApp", portalInput{
+		identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", portalInput{
 			"jobName": jobName, "amId": modelID, "regions": "global", "timeOut": "120", "inputParams": []portalInput{},
 		}, admin, 200, &dep)
 		if dep["code"] != "200" {
@@ -375,13 +377,13 @@ END $$;
 		}
 		jobID, _ := dep["jobId"].(string)
 		for i := 0; i < 10; i++ {
-			_, _ = s.DB.Exec(`UPDATE liveops_deployment_doc SET payload=payload - 'controlCheckedAt' WHERE family='dp_appmodel_job_t'`)
+			_, _ = s.DB.Exec(`UPDATE ` + store.LegacyTablePrefix + `deployment_doc SET payload=payload - 'controlCheckedAt' WHERE family='dp_appmodel_job_t'`)
 			if err := s.ReconcileLegacyAppDeploy(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 		}
 		var status, detail string
-		if err := s.DB.QueryRow(`SELECT payload->>'status', coalesce(payload->>'errMsg','') FROM liveops_deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&status, &detail); err != nil {
+		if err := s.DB.QueryRow(`SELECT payload->>'status', coalesce(payload->>'errMsg','') FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&status, &detail); err != nil {
 			t.Fatal(err)
 		}
 		return status, detail
@@ -481,7 +483,7 @@ END $$;
 
 	// 6. Retired step types are rejected immediately on save while sqlTool remains active.
 	var saveRetired portalInput
-	identityRequest(t, h, "POST", "/liveops/opsAppDeploy/api/appModelVersion/save", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/save", portalInput{
 		"amName":    "retired-step-check",
 		"amVersion": "1.0.0",
 		"amType":    "app",

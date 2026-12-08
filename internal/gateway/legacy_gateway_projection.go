@@ -7,7 +7,6 @@ import (
 	"errors"
 	"strconv"
 	"time"
-
 )
 
 func (s *NativeService) mirrorRule(ctx context.Context, tx *sql.Tx, environment, actor string, in NativeRuleInput) error {

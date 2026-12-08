@@ -1,6 +1,7 @@
 package iam
 
 import (
+	"hiops/internal/httpx"
 	"net/http"
 	"strings"
 )
@@ -119,7 +120,7 @@ ORDER BY name, id`
 		if role == "admin" {
 			appRole = legacyPortalRole{"ADMIN", "管理员"}
 			if project == binding {
-				appRole = legacyPortalRole{"liveops_admin", "liveops admin"}
+				appRole = legacyPortalRole{httpx.LegacyPortalAdminRole, httpx.LegacyPortalAdminRoleName}
 			}
 		}
 		app.Roles = []legacyPortalRole{appRole}

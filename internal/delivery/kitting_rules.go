@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"hiops/internal/store"
 	"path"
 	"regexp"
 	"strconv"
@@ -115,7 +116,7 @@ func loadKittingRules(ctx context.Context, tx *sql.Tx, family, ruleset string) (
 	if ruleset == "" {
 		return result, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT name,coalesce(obs_rule,''),coalesce(swr_rule,''),variables FROM liveops_path_rule
+	rows, err := tx.QueryContext(ctx, `SELECT name,coalesce(obs_rule,''),coalesce(swr_rule,''),variables FROM `+store.LegacyTablePrefix+`path_rule
  WHERE family=$1 AND ruleset_id=$2 ORDER BY name`, family, ruleset)
 	if err != nil {
 		return nil, err

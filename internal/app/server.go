@@ -57,13 +57,13 @@ type Options struct {
 	IACFileRules              deploy.IACFileRegistry
 	IACScriptRules            deploy.IACScriptRegistry
 	SendAPIRules              deploy.SendAPIRegistry
-	StackStatusRules   []StackStatusRegistration
-	AppDeploy          *deploy.Provider
-	LegacyProject      string
-	LegacyAppID        string
-	Upstreams          string
-	AdminPassword      string
-	SecureCookie       bool
+	StackStatusRules          []StackStatusRegistration
+	AppDeploy                 *deploy.Provider
+	LegacyProject             string
+	LegacyAppID               string
+	Upstreams                 string
+	AdminPassword             string
+	SecureCookie              bool
 }
 
 type Server struct {
@@ -85,7 +85,7 @@ type Actor = httpx.Actor
 
 const baseSchema = store.BaseSchema
 
-func uid() string               { return store.UID() }
+func uid() string                 { return store.UID() }
 func tokenDigest(v string) string { return store.TokenDigest(v) }
 
 func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
@@ -174,9 +174,9 @@ func (s *Server) bindDeliveryLibrary() {
 
 const (
 	apiV1Prefix       = httpx.APIV1Prefix
-	legacyAPIV1Prefix = "/liveops/api/v1"
+	legacyAPIV1Prefix = httpx.LegacyPrefix + "/api/v1"
 	agentAPIPrefix    = httpx.AgentAPIPrefix
-	legacyAgentPrefix = "/liveops/api/v1/agent"
+	legacyAgentPrefix = httpx.LegacyPrefix + "/api/v1/agent"
 )
 
 func handleAPI(m *http.ServeMux, method, suffix string, h http.HandlerFunc) {
@@ -203,41 +203,41 @@ const (
 )
 
 type (
-	riskOrderInput        = approval.RiskOrderInput
-	riskDecision          = approval.RiskDecision
-	gatewayInput          = gateway.NativeRuleInput
-	releaseError          = httpx.ReleaseError
-	catalogNode           = release.CatalogNode
-	catalogNodeCredential = release.CatalogNodeCredential
-	catalogScanner        = release.CatalogScanner
-	catalogConfig         = release.CatalogConfig
-	releaseAgentIdentity  = release.ReleaseAgentIdentity
-	releaseInput          = release.ReleaseInput
-	releaseRecord         = release.ReleaseRecord
-	releaseWork           = release.ReleaseWork
-	releaseTaskReport     = release.ReleaseTaskReport
-	releaseAgentView      = release.ReleaseAgentView
-	changeSpec            = release.ChangeSpec
-	changePlan            = release.ChangePlan
-	changeDecision        = release.ChangeDecision
-	changeBatch           = release.ChangeBatch
-	flowNode              = flow.FlowNode
-	flowSpec              = flow.FlowSpec
-	scheduleRecord        = flow.ScheduleRecord
-	scheduleInput         = flow.ScheduleInput
-	scheduleBinding       = flow.ScheduleBinding
-	scheduleOccurrence    = flow.ScheduleOccurrence
-	portalInput           = httpx.PortalInput
-	businessRoute         = iam.BusinessRoute
-	businessPolicyQuery   = iam.BusinessPolicyDB
-	nativeAccount         = iam.NativeAccount
-	accountCredential     = iam.AccountCredential
-	MaintenanceOptions    = environment.MaintenanceOptions
-	environmentView       = environment.EnvironmentView
-	systemEnvironmentView = environment.SystemEnvironmentView
-	environmentMember     = environment.EnvironmentMember
-	deliveryFileEntry     = environment.DeliveryFileEntry
-	registrySettingsView  = environment.RegistrySettingsView
+	riskOrderInput            = approval.RiskOrderInput
+	riskDecision              = approval.RiskDecision
+	gatewayInput              = gateway.NativeRuleInput
+	releaseError              = httpx.ReleaseError
+	catalogNode               = release.CatalogNode
+	catalogNodeCredential     = release.CatalogNodeCredential
+	catalogScanner            = release.CatalogScanner
+	catalogConfig             = release.CatalogConfig
+	releaseAgentIdentity      = release.ReleaseAgentIdentity
+	releaseInput              = release.ReleaseInput
+	releaseRecord             = release.ReleaseRecord
+	releaseWork               = release.ReleaseWork
+	releaseTaskReport         = release.ReleaseTaskReport
+	releaseAgentView          = release.ReleaseAgentView
+	changeSpec                = release.ChangeSpec
+	changePlan                = release.ChangePlan
+	changeDecision            = release.ChangeDecision
+	changeBatch               = release.ChangeBatch
+	flowNode                  = flow.FlowNode
+	flowSpec                  = flow.FlowSpec
+	scheduleRecord            = flow.ScheduleRecord
+	scheduleInput             = flow.ScheduleInput
+	scheduleBinding           = flow.ScheduleBinding
+	scheduleOccurrence        = flow.ScheduleOccurrence
+	portalInput               = httpx.PortalInput
+	businessRoute             = iam.BusinessRoute
+	businessPolicyQuery       = iam.BusinessPolicyDB
+	nativeAccount             = iam.NativeAccount
+	accountCredential         = iam.AccountCredential
+	MaintenanceOptions        = environment.MaintenanceOptions
+	environmentView           = environment.EnvironmentView
+	systemEnvironmentView     = environment.SystemEnvironmentView
+	environmentMember         = environment.EnvironmentMember
+	deliveryFileEntry         = environment.DeliveryFileEntry
+	registrySettingsView      = environment.RegistrySettingsView
 	registryConfiguration     = environment.RegistryConfig
 	registrySecret            = environment.RegistrySecret
 	nodeEnrollmentInput       = node.NodeEnrollmentInput
@@ -327,14 +327,14 @@ func (s *Server) nodeService() *node.Service {
 func (s *Server) opsService() *ops.Service {
 	root := s.platformServer()
 	return &ops.Service{
-		DB:                    s.DB,
-		RootDB:                root.DB,
-		Node:                  s.nodeService(),
-		Storage:               s.options.Delivery.Storage,
-		LegacyAgentPrefix:     legacyAgentPrefix,
-		LegacyProject:         s.legacyProject,
-		LegacyAppID:           s.legacyAppID,
-		LegacyAccess:          s.legacyAccess,
+		DB:                s.DB,
+		RootDB:            root.DB,
+		Node:              s.nodeService(),
+		Storage:           s.options.Delivery.Storage,
+		LegacyAgentPrefix: legacyAgentPrefix,
+		LegacyProject:     s.legacyProject,
+		LegacyAppID:       s.legacyAppID,
+		LegacyAccess:      s.legacyAccess,
 		OpenScopedEnv: func(ctx context.Context, env string) (*sql.DB, string, error) {
 			scoped, err := s.legacyEnvironment(ctx, env)
 			if err != nil {
@@ -353,11 +353,13 @@ func (s *Server) opsService() *ops.Service {
 	}
 }
 
-func (s *Server) registerNodeEnrollment(m *http.ServeMux)    { s.nodeService().RegisterNodeEnrollment(m) }
-func (s *Server) registerNodeProvision(m *http.ServeMux)     { s.nodeService().RegisterNodeProvision(m) }
-func (s *Server) registerNodeLifecycle(m *http.ServeMux)     { s.nodeService().RegisterNodeLifecycle(m) }
-func (s *Server) registerPeerProbeAPI(m *http.ServeMux)      { s.nodeService().RegisterPeerProbeAPI(m) }
-func (s *Server) registerOriginalAgentAPI(m *http.ServeMux)  { s.nodeService().RegisterOriginalAgentAPI(m) }
+func (s *Server) registerNodeEnrollment(m *http.ServeMux) { s.nodeService().RegisterNodeEnrollment(m) }
+func (s *Server) registerNodeProvision(m *http.ServeMux)  { s.nodeService().RegisterNodeProvision(m) }
+func (s *Server) registerNodeLifecycle(m *http.ServeMux)  { s.nodeService().RegisterNodeLifecycle(m) }
+func (s *Server) registerPeerProbeAPI(m *http.ServeMux)   { s.nodeService().RegisterPeerProbeAPI(m) }
+func (s *Server) registerOriginalAgentAPI(m *http.ServeMux) {
+	s.nodeService().RegisterOriginalAgentAPI(m)
+}
 func (s *Server) recordReleaseAgentInventory(w http.ResponseWriter, r *http.Request) {
 	s.nodeService().RecordReleaseAgentInventory(w, r)
 }
@@ -490,19 +492,19 @@ func registerEnvironmentAlias(m *http.ServeMux, method, suffix string, h http.Ha
 func (s *Server) environmentService() *environment.Service {
 	root := s.platformServer()
 	return &environment.Service{
-		DB:                s.DB,
-		IAM:               s.iamService(),
-		LegacyAPIV1Prefix: legacyAPIV1Prefix,
-		EnvironmentDSN:    s.options.EnvironmentDSN,
-		Delivery:          s.options.Delivery,
-		Maintenance:       s.options.Maintenance,
+		DB:                  s.DB,
+		IAM:                 s.iamService(),
+		LegacyAPIV1Prefix:   legacyAPIV1Prefix,
+		EnvironmentDSN:      s.options.EnvironmentDSN,
+		Delivery:            s.options.Delivery,
+		Maintenance:         s.options.Maintenance,
 		HasHostIntelligence: len(s.options.CMDBGaiaProviders) > 0 || s.options.CMDB.HostIntelligence != nil,
 		HasArtifactRepo:     foundationCloudDragonFromEnv() != nil,
-		ConfigWorkKeyLen:  len(s.options.ConfigCenter.WorkKey),
-		IsRoot:            s.legacyRoot == nil,
-		LegacyProject:     s.legacyProject,
-		LegacyAppID:       s.legacyAppID,
-		RootLegacyProject: func() string { return root.legacyProject() },
+		ConfigWorkKeyLen:    len(s.options.ConfigCenter.WorkKey),
+		IsRoot:              s.legacyRoot == nil,
+		LegacyProject:       s.legacyProject,
+		LegacyAppID:         s.legacyAppID,
+		RootLegacyProject:   func() string { return root.legacyProject() },
 		RootDeliveryOptions: func() delivery.Options {
 			return root.options.Delivery
 		},
@@ -516,8 +518,10 @@ func (s *Server) environmentService() *environment.Service {
 	}
 }
 
-func (s *Server) registerEnvironment(m *http.ServeMux)        { s.environmentService().RegisterEnvironment(m) }
-func (s *Server) registerSystemEnvironments(m *http.ServeMux) { s.environmentService().RegisterSystemEnvironments(m) }
+func (s *Server) registerEnvironment(m *http.ServeMux) { s.environmentService().RegisterEnvironment(m) }
+func (s *Server) registerSystemEnvironments(m *http.ServeMux) {
+	s.environmentService().RegisterSystemEnvironments(m)
+}
 func (s *Server) businessEnvironment(r *http.Request, actorID string) (environmentView, error) {
 	return s.environmentService().BusinessEnvironment(r, actorID)
 }
@@ -576,7 +580,9 @@ func (s *Server) registerNativeAccounts(m *http.ServeMux) { s.iamService().Regis
 func (s *Server) registerAccessPolicies(m *http.ServeMux, native bool) {
 	s.iamService().RegisterAccessPolicies(m, native)
 }
-func (s *Server) registerAccountDirectory(m *http.ServeMux) { s.iamService().RegisterAccountDirectory(m) }
+func (s *Server) registerAccountDirectory(m *http.ServeMux) {
+	s.iamService().RegisterAccountDirectory(m)
+}
 func (s *Server) appPolicy(w http.ResponseWriter, r *http.Request) { s.iamService().AppPolicy(w, r) }
 func (s *Server) legacyPortalCurrentUser(w http.ResponseWriter, r *http.Request) {
 	s.iamService().LegacyPortalCurrentUser(w, r)
@@ -691,15 +697,15 @@ type catalogItems[T any] = release.CatalogItems[T]
 
 var applicationSlug = release.ApplicationSlug
 
-func validReleaseText(v string, limit int) bool   { return release.ValidReleaseText(v, limit) }
-func validReleaseEnvironment(v string) bool       { return release.ValidReleaseEnvironment(v) }
-func releaseHash(b []byte) string                 { return release.ReleaseHash(b) }
-func agentHeader(r *http.Request) (string, string) { return release.AgentHeader(r) }
-func releaseConflict(msg string) error            { return httpx.ReleaseConflict(msg) }
+func validReleaseText(v string, limit int) bool            { return release.ValidReleaseText(v, limit) }
+func validReleaseEnvironment(v string) bool                { return release.ValidReleaseEnvironment(v) }
+func releaseHash(b []byte) string                          { return release.ReleaseHash(b) }
+func agentHeader(r *http.Request) (string, string)         { return release.AgentHeader(r) }
+func releaseConflict(msg string) error                     { return httpx.ReleaseConflict(msg) }
 func respondReleaseError(w http.ResponseWriter, err error) { httpx.RespondReleaseError(w, err) }
-func changeHTTP(w http.ResponseWriter, err error) { httpx.ChangeHTTP(w, err) }
-func changeBad(msg string) error                  { return httpx.ChangeBad(msg) }
-func changeReason(s string) bool                  { return httpx.ChangeReason(s) }
+func changeHTTP(w http.ResponseWriter, err error)          { httpx.ChangeHTTP(w, err) }
+func changeBad(msg string) error                           { return httpx.ChangeBad(msg) }
+func changeReason(s string) bool                           { return httpx.ChangeReason(s) }
 func authorizeChange(ctx context.Context, tx *sql.Tx, project, id, requested string) error {
 	return release.AuthorizeChange(ctx, tx, project, id, requested)
 }
@@ -738,8 +744,10 @@ func (s *Server) flowService() *flow.Service {
 	}
 }
 
-func (s *Server) RunWorker(ctx context.Context)                  { s.releaseService().RunWorker(ctx) }
-func (s *Server) sweepReleases(ctx context.Context) error        { return s.releaseService().SweepReleases(ctx) }
+func (s *Server) RunWorker(ctx context.Context) { s.releaseService().RunWorker(ctx) }
+func (s *Server) sweepReleases(ctx context.Context) error {
+	return s.releaseService().SweepReleases(ctx)
+}
 func (s *Server) sweepReleaseProject(ctx context.Context, project string) error {
 	return s.releaseService().SweepReleaseProject(ctx, project)
 }
@@ -763,8 +771,10 @@ func (s *Server) deriveReleaseTransaction(ctx context.Context, project, source, 
 func (s *Server) hostSoftwareDirectory(project string, create bool) (string, error) {
 	return s.releaseService().HostSoftwareDirectory(project, create)
 }
-func (s *Server) RunSchedules(ctx context.Context)               { s.flowService().RunSchedules(ctx) }
-func (s *Server) runWorkflowReconciliation(ctx context.Context)  { s.flowService().RunWorkflowReconciliation(ctx) }
+func (s *Server) RunSchedules(ctx context.Context) { s.flowService().RunSchedules(ctx) }
+func (s *Server) runWorkflowReconciliation(ctx context.Context) {
+	s.flowService().RunWorkflowReconciliation(ctx)
+}
 func (s *Server) advanceFlow(ctx context.Context, p, id string) error {
 	return s.flowService().AdvanceFlow(ctx, p, id)
 }
@@ -907,7 +917,7 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	notFoundAPI := func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "接口不存在") }
 	m.HandleFunc("/api/", notFoundAPI)
 	m.HandleFunc("/agent/", notFoundAPI)
-	m.HandleFunc("/liveops/api/", notFoundAPI)
+	m.HandleFunc(httpx.LegacyPrefix+"/api/", notFoundAPI)
 	{
 		m.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if _, pattern := legacyRoutes.Handler(r); pattern != "" {
@@ -934,7 +944,7 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
-		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/agent/") || strings.HasPrefix(r.URL.Path, "/liveops/api/") {
+		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/agent/") || strings.HasPrefix(r.URL.Path, httpx.LegacyPrefix+"/api/") {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		if r.Method != "GET" && r.Method != "HEAD" {
@@ -952,9 +962,9 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	})
 }
 
-func writeJSON(w http.ResponseWriter, status int, data any) { httpx.WriteJSON(w, status, data) }
-func fail(w http.ResponseWriter, status int, message string) { httpx.Fail(w, status, message) }
-func internalError(w http.ResponseWriter, err error)         { httpx.InternalError(w, err) }
+func writeJSON(w http.ResponseWriter, status int, data any)       { httpx.WriteJSON(w, status, data) }
+func fail(w http.ResponseWriter, status int, message string)      { httpx.Fail(w, status, message) }
+func internalError(w http.ResponseWriter, err error)              { httpx.InternalError(w, err) }
 func decode(w http.ResponseWriter, r *http.Request, dst any) bool { return httpx.Decode(w, r, dst) }
 func decodeLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
 	return httpx.DecodeLimit(w, r, dst, limit)

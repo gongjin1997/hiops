@@ -38,7 +38,6 @@ func gatewayDBError(w http.ResponseWriter, e error) {
 	httpx.ChangeHTTP(w, e)
 }
 
-
 // NativeService owns native gateway rules, rate limiting, upstream proxying, and call projection.
 type NativeService struct {
 	DB                   *sql.DB

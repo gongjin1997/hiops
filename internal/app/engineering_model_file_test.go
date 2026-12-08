@@ -10,6 +10,8 @@ import (
 
 	"hiops/internal/delivery"
 	"hiops/internal/deploy"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
@@ -17,7 +19,7 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			ctx := t.Context()
 			const file, target = "/fixture/input.bin", "/opt/hiops/files/engineering-fixture.bin"
-			const risk = "/liveops/api/v1/projects/main/operation-risk"
+			const risk = httpx.LegacyPrefix + "/api/v1/projects/main/operation-risk"
 			const forged = "fake-client-approval"
 			action := engineeringAPI + "/start/deploy/" + kind
 			rule := deploy.IACFileRule{Environment: "main", App: "main", User: "1000", Source: "local", Reference: file,
@@ -124,7 +126,7 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 			submit("approved", headers, "200")
 			var run, snapshot string
 			var consumed bool
-			err = s.DB.QueryRowContext(ctx, "SELECT i.run_id,i.inputs,o.consumed_at IS NOT NULL FROM liveops_engineering_items i JOIN liveops_operation_risk_orders o ON o.id=$1 WHERE i.service='approved'", number).
+			err = s.DB.QueryRowContext(ctx, "SELECT i.run_id,i.inputs,o.consumed_at IS NOT NULL FROM "+store.LegacyTablePrefix+"engineering_items i JOIN "+store.LegacyTablePrefix+"operation_risk_orders o ON o.id=$1 WHERE i.service='approved'", number).
 				Scan(&run, &snapshot, &consumed)
 			if err != nil || !consumed || strings.Contains(snapshot, forged) || strings.Contains(snapshot, number) || strings.Contains(snapshot, headers["X-ORC-Token"]) {
 				t.Fatalf("approval was not consumed and sealed: %v", err)
@@ -149,17 +151,17 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 				t.Fatalf("engineering worker did not admit its own approved work: %v", err)
 			}
 			var state, savedAction, savedActor, app string
-			err = s.DB.QueryRowContext(ctx, "SELECT i.state,w.action,w.actor,w.app_id FROM liveops_engineering_items i JOIN liveops_appmodel_runtime_work w ON w.job_id=i.receipt->>'jobId' OR EXISTS(SELECT 1 FROM liveops_deployment_doc d WHERE d.family='dp_appmodel_job_t' AND d.id=w.job_id AND d.payload->>'groupId'=i.receipt->>'id') WHERE i.run_id=$1 AND i.service='approved'", run).
+			err = s.DB.QueryRowContext(ctx, "SELECT i.state,w.action,w.actor,w.app_id FROM "+store.LegacyTablePrefix+"engineering_items i JOIN "+store.LegacyTablePrefix+"appmodel_runtime_work w ON w.job_id=i.receipt->>'jobId' OR EXISTS(SELECT 1 FROM "+store.LegacyTablePrefix+"deployment_doc d WHERE d.family='dp_appmodel_job_t' AND d.id=w.job_id AND d.payload->>'groupId'=i.receipt->>'id') WHERE i.run_id=$1 AND i.service='approved'", run).
 				Scan(&state, &savedAction, &savedActor, &app)
 			if err != nil || state != "watch" || savedAction != action || savedActor != actor.ID || app != "main" {
 				var detail string
-				_ = s.DB.QueryRowContext(ctx, "SELECT detail FROM liveops_engineering_items WHERE run_id=$1 AND service='approved'", run).Scan(&detail)
+				_ = s.DB.QueryRowContext(ctx, "SELECT detail FROM "+store.LegacyTablePrefix+"engineering_items WHERE run_id=$1 AND service='approved'", run).Scan(&detail)
 				t.Fatalf("engineering worker lost its app model's origin: %s %s %v", state, detail, err)
 			}
 			setRisk(false)
 			submit("no-risk", nil, "200")
 			var hasProof bool
-			err = s.DB.QueryRowContext(ctx, "SELECT jsonb_exists(inputs,'sealedModelFileApproval') FROM liveops_engineering_items WHERE service='no-risk'").Scan(&hasProof)
+			err = s.DB.QueryRowContext(ctx, "SELECT jsonb_exists(inputs,'sealedModelFileApproval') FROM "+store.LegacyTablePrefix+"engineering_items WHERE service='no-risk'").Scan(&hasProof)
 			if err != nil || hasProof {
 				t.Fatalf("disabled risk left an unexpected claim: %v", err)
 			}

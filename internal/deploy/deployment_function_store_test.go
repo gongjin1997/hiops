@@ -4,10 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/httpx"
 	"testing"
 
-	"hiops/internal/delivery"
 	"hiops/internal/configcenter"
+	"hiops/internal/delivery"
 )
 
 func TestDeploymentFunctionEnvironmentReadsPostgres(t *testing.T) {
@@ -19,7 +20,7 @@ INSERT INTO sys_data_dictionary_t(dic_code,dic_name,dic_ext_value1) VALUES
  ('label','label','  abc  '),('blank','blank',''),('unset','unset',NULL),
  ('ref','ref','IAC_PARAM(label)'),('emptyRef','emptyRef','IAC_PARAM(noSuchKey)'),
  ('privateRef','privateRef','IAC_PARAM(private)'),('legacyRef','legacyRef','IAC_PARAM(legacy)'),
- ('sealed','sealed','liveops:v1:fixture');
+ ('sealed','sealed','` + httpx.LegacySecretPrefix + `fixture');
 INSERT INTO sys_data_dictionary_t(dic_code,dic_name,dic_ext_value1,created_date)
  VALUES ('newest','newest','newest row',now()+interval '1 hour');
 INSERT INTO legacy_deploy_parameter_version

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/lib/pq"
+	"hiops/internal/store"
 )
 
 func modelDB(t *testing.T) *sql.DB {
@@ -48,7 +49,7 @@ func modelDB(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	const deployDocDDL = `CREATE TABLE IF NOT EXISTS liveops_deployment_doc (
+	const deployDocDDL = `CREATE TABLE IF NOT EXISTS ` + store.LegacyTablePrefix + `deployment_doc (
  family text NOT NULL, id text NOT NULL, payload jsonb NOT NULL CHECK(jsonb_typeof(payload)='object'), seq bigint GENERATED ALWAYS AS IDENTITY, PRIMARY KEY(family,id)
 );`
 	if _, err := db.Exec(deployDocDDL + Schema); err != nil {
@@ -109,7 +110,7 @@ func TestAppModelLifecycle(t *testing.T) {
 	clusterID := call("save", "local", cluster, "200").string("data")
 	call("save", "local", strings.ReplaceAll(cluster, id, privateID), "201")
 	groupSource := fmt.Sprintf(`{"appId":"local","amMembers":[{"amId":%q}],"packageFile":"historical-name"}`, id)
-	if _, err := db.Exec(`INSERT INTO liveops_deployment_doc(family,id,payload) VALUES ('dp_appmodelgroup_t','group-test',$1)`, groupSource); err != nil {
+	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES ('dp_appmodelgroup_t','group-test',$1)`, groupSource); err != nil {
 		t.Fatal(err)
 	}
 
@@ -125,7 +126,7 @@ func TestAppModelLifecycle(t *testing.T) {
 		t.Fatal(ref)
 	}
 	var valid bool
-	if err := db.QueryRow(`SELECT NOT payload ? 'packageFile' FROM liveops_deployment_doc WHERE family='dp_appmodelgroup_t' AND id='group-test'`).Scan(&valid); err != nil || !valid {
+	if err := db.QueryRow(`SELECT NOT payload ? 'packageFile' FROM ` + store.LegacyTablePrefix + `deployment_doc WHERE family='dp_appmodelgroup_t' AND id='group-test'`).Scan(&valid); err != nil || !valid {
 		t.Fatal(valid, err)
 	}
 

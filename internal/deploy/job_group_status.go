@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/store"
 	"strings"
 	"time"
 )
@@ -17,7 +18,7 @@ func findRunForMember(ctx context.Context, tx *sql.Tx, app string, job document)
 	var id string
 	var raw []byte
 	err := tx.QueryRowContext(ctx, `WITH candidates AS (
- SELECT id,payload,id=$3 AS exact FROM liveops_deployment_doc
+ SELECT id,payload,id=$3 AS exact FROM `+store.LegacyTablePrefix+`deployment_doc
  WHERE family=$1 AND payload->>'appId'=$2 AND (id=$3 OR payload->>'jobName'=$3)
  AND EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(payload->'groupMembers')='array'
    THEN payload->'groupMembers' ELSE '[]'::jsonb END) AS member

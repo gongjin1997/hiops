@@ -14,9 +14,10 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+	"hiops/internal/httpx"
 )
 
-const RouterPrefix = "/liveops/runtime/routerManage"
+const RouterPrefix = httpx.LegacyPrefix + "/runtime/routerManage"
 
 const ManageSchema = `
 ALTER TABLE legacy_runtime_router ADD COLUMN name text;

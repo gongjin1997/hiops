@@ -14,7 +14,7 @@ import (
 	"hiops/internal/httpx"
 )
 
-const DictionaryPath = "/liveops/system/api/dictionary"
+const DictionaryPath = httpx.LegacyPrefix + "/system/api/dictionary"
 
 //go:embed dictionary.sql
 var DictionarySchema string

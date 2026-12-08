@@ -20,11 +20,13 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/software"
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
+	"hiops/internal/software"
+	"hiops/internal/store"
 )
 
-const foundationCloudDragonPath = "/liveops/foundation/api/file/downLoadFileByCloudDragon"
+const foundationCloudDragonPath = httpx.LegacyPrefix + "/foundation/api/file/downLoadFileByCloudDragon"
 const cloudDragonTimestamp = "2006-01-02 15:04:05"
 const cloudDragonMaxArtifact = (1 << 30) - 1
 
@@ -512,7 +514,7 @@ func (s *Server) importCloudDragonArtifact(ctx context.Context, p *foundationClo
 		return nil, errors.New("无法保存 CloudDragon 制品文件")
 	}
 	var md5Hex string
-	if err := tx.QueryRowContext(ctx, "SELECT md5(contents) FROM liveops_transfer_file WHERE appid=$1 AND pathname=$2",
+	if err := tx.QueryRowContext(ctx, "SELECT md5(contents) FROM "+store.LegacyTablePrefix+"transfer_file WHERE appid=$1 AND pathname=$2",
 		app, "/"+location).Scan(&md5Hex); err != nil {
 		return nil, errors.New("无法核对已保存的 CloudDragon 文件")
 	}

@@ -187,18 +187,18 @@ func TestCanonicalPageAndAssetPrefixes(t *testing.T) {
 		}
 	}
 	redirects := map[string]string{
-		"/login/":                      "/login",
-		"/activate/":                   "/activate",
-		"/account/":                    "/account",
-		legacyWebPrefix + "/login":     "/login",
-		legacyWebPrefix + "/login/":    "/login",
-		legacyWebPrefix + "/activate":  "/activate",
-		legacyWebPrefix + "/activate/": "/activate",
-		legacyWebPrefix + "/account":   "/account",
-		legacyWebPrefix + "/account/":  "/account",
-		legacyWebPrefix + "/login?a=1": "/login?a=1",
-		legacyIAMPrefix:                "/login",
-		legacyIAMPrefix + "/":          "/login",
+		"/login/":                       "/login",
+		"/activate/":                    "/activate",
+		"/account/":                     "/account",
+		legacyWebPrefix + "/login":      "/login",
+		legacyWebPrefix + "/login/":     "/login",
+		legacyWebPrefix + "/activate":   "/activate",
+		legacyWebPrefix + "/activate/":  "/activate",
+		legacyWebPrefix + "/account":    "/account",
+		legacyWebPrefix + "/account/":   "/account",
+		legacyWebPrefix + "/login?a=1":  "/login?a=1",
+		legacyIAMPrefix:                 "/login",
+		legacyIAMPrefix + "/":           "/login",
 		legacyIAMPrefix + "/index.html": "/login",
 	}
 	for from, want := range redirects {

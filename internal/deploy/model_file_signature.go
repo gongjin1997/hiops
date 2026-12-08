@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hiops/internal/httpx"
 	"io"
 	"net"
 	"net/http"
@@ -95,7 +96,7 @@ func modelFileSignatureBinding(policy *ModelFileSignaturePolicy) string {
 	// The encoding of this string-only struct is deterministic. Keep the
 	// registered endpoint, key and signature out of the persisted binding.
 	encoded, _ := json.Marshal(policy)
-	digest := sha256.Sum256(append([]byte("liveops:model-file-signature:v1\x00"), encoded...))
+	digest := sha256.Sum256(append([]byte(httpx.LegacyModelFileSigDomain), encoded...))
 	return hex.EncodeToString(digest[:])
 }
 

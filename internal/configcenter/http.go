@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"hiops/internal/httpx"
 	"io"
 	"mime"
 	"net/http"
@@ -18,7 +19,7 @@ import (
 	"unicode/utf16"
 )
 
-const Prefix = "/liveops/config"
+const Prefix = httpx.LegacyPrefix + "/config"
 const ManagerPrefix = Prefix + "/api/config"
 const MonitorPath = Prefix + "/api/monitorData/manMonitorView"
 const MetadataPrefix = Prefix + "/api/metasource"

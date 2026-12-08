@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 const (
@@ -53,9 +55,9 @@ func validateComponentTemplate(doc document, requireID bool) error {
 		return modelError("组件模板名称长度不能超过64个字符")
 	}
 	switch typ {
-	case "IAC", "XAC", "LiveOps":
+	case "IAC", "XAC", httpx.LegacyComponentType:
 	default:
-		return modelError("组件模板类型取值只能是IAC、XAC、LiveOps")
+		return modelError("组件模板类型取值只能是IAC、XAC、" + httpx.LegacyComponentType)
 	}
 	if utf8.RuneCountInString(group) > 64 {
 		return modelError("组件模板分组长度不能超过64个字符")
@@ -97,7 +99,7 @@ func validComponentTemplateContent(contentType, content string) bool {
 
 func loadAllComponentTemplates(ctx *http.Request, tx *sql.Tx) ([]document, error) {
 	rows, err := tx.QueryContext(ctx.Context(),
-		`SELECT payload FROM liveops_deployment_doc WHERE family=$1 ORDER BY seq DESC`, componentTemplateFamily)
+		`SELECT payload FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 ORDER BY seq DESC`, componentTemplateFamily)
 	if err != nil {
 		return nil, err
 	}
@@ -314,7 +316,7 @@ func (s service) deleteComponentTemplate(r *http.Request, _ document) (reply, er
 	defer tx.Rollback()
 
 	res, err := tx.ExecContext(r.Context(),
-		`DELETE FROM liveops_deployment_doc WHERE family=$1 AND id=$2`, componentTemplateFamily, id)
+		`DELETE FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2`, componentTemplateFamily, id)
 	if err != nil {
 		return reply{}, err
 	}

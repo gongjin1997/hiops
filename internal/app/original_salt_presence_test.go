@@ -17,7 +17,9 @@ import (
 	"time"
 
 	"hiops/internal/delivery"
+	"hiops/internal/httpx"
 	"hiops/internal/node"
+	"hiops/internal/store"
 )
 
 func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
@@ -78,7 +80,7 @@ func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 		case call.Fun == "file.stats" && path == destination && minion == "salt-present":
 			value = portalInput{"type": "file", "target": path, "mode": "0644"}
 			if changeRule.Swap(false) {
-				if _, err := srv.DB.Exec("UPDATE liveops_salt_file_rules SET rule_version=gen_random_uuid() WHERE destination=$1 AND asset_id=(SELECT asset_id FROM liveops_salt_minion_bindings WHERE minion_id=$2)", destination, minion); err != nil {
+				if _, err := srv.DB.Exec("UPDATE "+store.LegacyTablePrefix+"salt_file_rules SET rule_version=gen_random_uuid() WHERE destination=$1 AND asset_id=(SELECT asset_id FROM "+store.LegacyTablePrefix+"salt_minion_bindings WHERE minion_id=$2)", destination, minion); err != nil {
 					t.Error(err)
 				}
 			}
@@ -106,7 +108,7 @@ func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 		r := httptest.NewRequest(method, path, bytes.NewReader(raw)).WithContext(t.Context())
 		r.AddCookie(auth)
 		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("X-LiveOps-Environment", environment)
+		r.Header.Set("X-HiOPS-Environment", environment)
 		r.Header.Set("X-Auth-Token", token)
 		out := httptest.NewRecorder()
 		h.ServeHTTP(out, r)
@@ -133,7 +135,7 @@ func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 	versions := map[string]string{}
 	grants := map[string]string{}
 	for i, name := range names {
-		host := save("POST", "/liveops/cmdb/api/host/report", portalInput{"host_name": name, "host_innerip": fmt.Sprintf("192.0.2.%d", i+210), "pip": fmt.Sprint(id)})
+		host := save("POST", httpx.LegacyPrefix+"/cmdb/api/host/report", portalInput{"host_name": name, "host_innerip": fmt.Sprintf("192.0.2.%d", i+210), "pip": fmt.Sprint(id)})
 		asset := host["data"].([]any)[0].(map[string]any)["id"]
 		bind := save("PUT", node.SaltMinionBindingPath, portalInput{"assetId": asset, "masterId": id, "minionId": "salt-" + name, "expectedVersion": ""})
 		grants[name] = bind["data"].(map[string]any)["bindingVersion"].(string)

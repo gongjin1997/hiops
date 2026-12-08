@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/deploy"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
+	"hiops/internal/deploy"
 	"hiops/internal/objectstore"
 )
 

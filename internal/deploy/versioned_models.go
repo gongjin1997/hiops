@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/store"
 	"net/http"
 	"sort"
 	"strconv"
@@ -39,7 +40,7 @@ func (s service) registerVersionedModels(m *http.ServeMux, access func(http.Hand
 
 func loadFamilyDocsForApp(ctx context.Context, tx *sql.Tx, family, app string) ([]document, error) {
 	rows, err := tx.QueryContext(ctx,
-		`SELECT payload FROM liveops_deployment_doc WHERE family=$1 AND payload->>'appId'=$2 ORDER BY seq DESC`,
+		`SELECT payload FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'appId'=$2 ORDER BY seq DESC`,
 		family, app)
 	if err != nil {
 		return nil, err
@@ -182,12 +183,12 @@ func (s service) deleteVersionedModel(r *http.Request, in document) (reply, erro
 		return reply{}, err
 	}
 	if _, err := tx.ExecContext(r.Context(),
-		`DELETE FROM liveops_deployment_doc WHERE family=$1 AND id=$2`, versionedModelFamily, amID); err != nil {
+		`DELETE FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2`, versionedModelFamily, amID); err != nil {
 		return reply{}, err
 	}
 	// Remove bridged legacy document if present.
 	_, _ = tx.ExecContext(r.Context(),
-		`DELETE FROM liveops_deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, modelFamily, amID, app)
+		`DELETE FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, modelFamily, amID, app)
 
 	if err := tx.Commit(); err != nil {
 		return reply{}, err
@@ -538,11 +539,11 @@ func (s service) deleteVersionedGroup(r *http.Request, in document) (reply, erro
 		return reply{}, err
 	}
 	if _, err := tx.ExecContext(r.Context(),
-		`DELETE FROM liveops_deployment_doc WHERE family=$1 AND id=$2`, versionedModelGroupFamily, groupID); err != nil {
+		`DELETE FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2`, versionedModelGroupFamily, groupID); err != nil {
 		return reply{}, err
 	}
 	_, _ = tx.ExecContext(r.Context(),
-		`DELETE FROM liveops_deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, modelGroupFamily, groupID, app)
+		`DELETE FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, modelGroupFamily, groupID, app)
 
 	if err := tx.Commit(); err != nil {
 		return reply{}, err
@@ -656,20 +657,20 @@ func (s service) saveAppModelGroupVersion(r *http.Request, in document) (reply, 
 	}
 
 	verDoc := document{
-		"groupId":         groupID,
-		"groupName":       groupName,
-		"groupVersion":    groupVersion,
-		"amMembers":       in["amMembers"],
-		"descInfo":        in.string("descInfo"),
-		"packageFile":     in.string("packageFile"),
-		"defaultFlageId":  in.string("defaultFlageId"),
+		"groupId":          groupID,
+		"groupName":        groupName,
+		"groupVersion":     groupVersion,
+		"amMembers":        in["amMembers"],
+		"descInfo":         in.string("descInfo"),
+		"packageFile":      in.string("packageFile"),
+		"defaultFlageId":   in.string("defaultFlageId"),
 		"defaultFlageName": in.string("defaultFlageName"),
-		"stepParams":      in["stepParams"],
-		"deployNum":       0,
-		"createBy":        user,
-		"createDate":      now,
-		"lastUpdateBy":    user,
-		"lasteUpadteDate": now,
+		"stepParams":       in["stepParams"],
+		"deployNum":        0,
+		"createBy":         user,
+		"createDate":       now,
+		"lastUpdateBy":     user,
+		"lasteUpadteDate":  now,
 	}
 
 	versions := parent.objects("versions")
@@ -699,21 +700,21 @@ func (s service) saveAppModelGroupVersion(r *http.Request, in document) (reply, 
 	}
 	// Bridge into legacy dp_appmodelgroup_t for seamless appModelGroup/deploy execution.
 	legacyGroup := document{
-		"id":              groupID,
-		"groupName":       groupName,
-		"groupVersion":    groupVersion,
-		"appId":           app,
-		"serviceName":     parent.string("serviceName"),
-		"microService":    parent.string("microService"),
-		"amMembers":       in["amMembers"],
-		"defaultFlageId":  in.string("defaultFlageId"),
+		"id":               groupID,
+		"groupName":        groupName,
+		"groupVersion":     groupVersion,
+		"appId":            app,
+		"serviceName":      parent.string("serviceName"),
+		"microService":     parent.string("microService"),
+		"amMembers":        in["amMembers"],
+		"defaultFlageId":   in.string("defaultFlageId"),
 		"defaultFlageName": in.string("defaultFlageName"),
-		"descInfo":        in.string("descInfo"),
-		"packageFile":     in.string("packageFile"),
-		"createBy":        verDoc.string("createBy"),
-		"createDate":      verDoc.string("createDate"),
-		"lastUpdateBy":    user,
-		"lasteUpadteDate": now,
+		"descInfo":         in.string("descInfo"),
+		"packageFile":      in.string("packageFile"),
+		"createBy":         verDoc.string("createBy"),
+		"createDate":       verDoc.string("createDate"),
+		"lastUpdateBy":     user,
+		"lasteUpadteDate":  now,
 	}
 	if err := saveDocument(r.Context(), tx, modelGroupFamily, groupID, legacyGroup); err != nil {
 		return reply{}, err
@@ -880,18 +881,18 @@ func findModelForDeployment(ctx context.Context, tx *sql.Tx, app, amID, requeste
 				}
 			}
 			flat := document{
-				"amId":            amID,
-				"amName":          defaultString(chosen.string("amName"), parent.string("amName")),
-				"amVersion":       chosen.string("amVersion"),
-				"amType":          defaultString(chosen.string("amType"), parent.string("amType")),
-				"appId":           defaultString(parent.string("appId"), app),
-				"share":           defaultString(parent.string("share"), "N"),
-				"descInfo":        chosen.string("descInfo"),
-				"steps":           chosen["steps"],
-				"stepParams":      chosen["stepParams"],
-				"declaredVars":    chosen["declaredVars"],
-				"assAmIds":        chosen["assAmIds"],
-				"defaultFlageId":  chosen.string("defaultFlageId"),
+				"amId":             amID,
+				"amName":           defaultString(chosen.string("amName"), parent.string("amName")),
+				"amVersion":        chosen.string("amVersion"),
+				"amType":           defaultString(chosen.string("amType"), parent.string("amType")),
+				"appId":            defaultString(parent.string("appId"), app),
+				"share":            defaultString(parent.string("share"), "N"),
+				"descInfo":         chosen.string("descInfo"),
+				"steps":            chosen["steps"],
+				"stepParams":       chosen["stepParams"],
+				"declaredVars":     chosen["declaredVars"],
+				"assAmIds":         chosen["assAmIds"],
+				"defaultFlageId":   chosen.string("defaultFlageId"),
 				"defaultFlageName": chosen.string("defaultFlageName"),
 			}
 			return flat, nil
@@ -1078,7 +1079,7 @@ func checkVersionedModelReferences(ctx context.Context, tx *sql.Tx, app, amID, a
 
 // legacyModelAsVersionedParent projects a legacy dp_appmodel_t document into the
 // 1.9.13.535 dp_appmodel_new_t parent shape on read without duplicating rows in
-// liveops_deployment_doc.
+// deployment document table.
 func legacyModelAsVersionedParent(model document) document {
 	amID := strings.TrimSpace(model.string("amId"))
 	amVer := defaultString(model.string("amVersion"), "v1")
@@ -1120,7 +1121,7 @@ func legacyModelAsVersionedParent(model document) document {
 
 // legacyGroupAsVersionedParent projects a legacy dp_appmodelgroup_t document into
 // the 1.9.13.535 dp_appmodelgroup_new_t parent shape on read without duplicating
-// rows in liveops_deployment_doc.
+// rows in deployment document table.
 func legacyGroupAsVersionedParent(group document) document {
 	groupID := strings.TrimSpace(firstNonEmpty(group.string("id"), group.string("groupId")))
 	groupVer := defaultString(group.string("groupVersion"), "v1")

@@ -17,6 +17,7 @@ import (
 
 	_ "github.com/lib/pq"
 	"golang.org/x/crypto/bcrypt"
+	"hiops/internal/httpx"
 )
 
 func TestSampleProjectRequiresLocalAccount(t *testing.T) {
@@ -25,34 +26,34 @@ func TestSampleProjectRequiresLocalAccount(t *testing.T) {
 		t.Skip("set HIOPS_TEST_DATABASE_URL to run PostgreSQL integration")
 	}
 	db := freshIntegrationDB(t, dsn)
-	const password = "liveops-fixture-admin-password"
+	const password = "hiops-fixture-admin-password"
 	s, err := New(context.Background(), db, Options{AdminPassword: password})
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := s.Handler(http.NotFoundHandler())
 	var bootstrap map[string]any
-	identityRequest(t, h, "GET", "/liveops/api/v1/bootstrap", nil, nil, 200, &bootstrap)
+	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/bootstrap", nil, nil, 200, &bootstrap)
 	if len(bootstrap) != 1 || bootstrap["user"] != nil {
 		t.Fatalf("unexpected anonymous bootstrap: %v", bootstrap)
 	}
 	for _, retired := range []struct {
 		method, path string
 	}{
-		{"POST", "/liveops/api/v1/demo"},
-		{"GET", "/liveops/api/v1/sso/start"},
-		{"GET", "/liveops/api/v1/sso/callback"},
+		{"POST", httpx.LegacyPrefix + "/api/v1/demo"},
+		{"GET", httpx.LegacyPrefix + "/api/v1/sso/start"},
+		{"GET", httpx.LegacyPrefix + "/api/v1/sso/callback"},
 	} {
 		res := identityRequest(t, h, retired.method, retired.path, nil, nil, 404, nil)
 		if len(res.Result().Cookies()) != 0 {
 			t.Fatalf("retired endpoint issued a cookie: %s", retired.path)
 		}
 	}
-	identityRequest(t, h, "GET", "/liveops/api/v1/environments/main/nodes", nil, nil, 401, nil)
-	identityRequest(t, h, "POST", "/liveops/api/v1/login", map[string]string{"username": "demo", "password": password}, nil, 401, nil)
-	login := identityRequest(t, h, "POST", "/liveops/api/v1/login", map[string]string{"username": "admin", "password": password}, nil, 200, nil)
-	identityRequest(t, h, "GET", "/liveops/api/v1/environments/main/nodes", nil, login.Result().Cookies()[0], 200, nil)
-	identityRequest(t, h, "GET", "/liveops/api/v1/environments/demo/nodes", nil, login.Result().Cookies()[0], 404, nil)
+	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/environments/main/nodes", nil, nil, 401, nil)
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/api/v1/login", map[string]string{"username": "demo", "password": password}, nil, 401, nil)
+	login := identityRequest(t, h, "POST", httpx.LegacyPrefix+"/api/v1/login", map[string]string{"username": "admin", "password": password}, nil, 200, nil)
+	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/environments/main/nodes", nil, login.Result().Cookies()[0], 200, nil)
+	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/environments/demo/nodes", nil, login.Result().Cookies()[0], 404, nil)
 	var actorCount, demoCount, nodeCount int
 	err = db.QueryRow("SELECT (SELECT count(*) FROM users WHERE id='demo-user'), (SELECT count(*) FROM projects WHERE id='demo' OR name='演示环境'), (SELECT count(*) FROM nodes WHERE id='demo-local')").
 		Scan(&actorCount, &demoCount, &nodeCount)
@@ -67,7 +68,7 @@ func identityRequest(t *testing.T, h http.Handler, method, path string, body any
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(method, "https://liveops.invalid"+path, bytes.NewReader(raw))
+	req := httptest.NewRequest(method, "https:/"+httpx.LegacyPrefix+".invalid"+path, bytes.NewReader(raw))
 	if cookie != nil {
 		req.AddCookie(cookie)
 	}
@@ -84,7 +85,7 @@ func identityRequest(t *testing.T, h http.Handler, method, path string, body any
 	return w
 }
 
-func TestLiveOpsIdentityMigration(t *testing.T) {
+func TestLegacyIdentityMigration(t *testing.T) {
 	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set HIOPS_TEST_DATABASE_URL to run PostgreSQL integration")
@@ -129,7 +130,7 @@ func TestLiveOpsIdentityMigration(t *testing.T) {
 	}
 	h := s.Handler(http.NotFoundHandler())
 	for _, token := range []string{"old-admin-token", "old-external-token", "old-demo-token"} {
-		identityRequest(t, h, "GET", "/liveops/api/v1/session", nil, &http.Cookie{Name: sessionCookieName, Value: token}, 401, nil)
+		identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/session", nil, &http.Cookie{Name: sessionCookieName, Value: token}, 401, nil)
 	}
 	for _, table := range []string{"sessions", "oidc_pending", "legacy_portal_identity_key", "account_credentials"} {
 		var count int
@@ -151,7 +152,7 @@ func TestLiveOpsIdentityMigration(t *testing.T) {
 	}
 	login := func(username, password string) *http.Cookie {
 		t.Helper()
-		r := identityRequest(t, h, "POST", "/liveops/api/v1/login", map[string]string{"username": username, "password": password}, nil, 200, nil)
+		r := identityRequest(t, h, "POST", httpx.LegacyPrefix+"/api/v1/login", map[string]string{"username": username, "password": password}, nil, 200, nil)
 		cookies := r.Result().Cookies()
 		if len(cookies) != 1 || cookies[0].Name != sessionCookieName || !cookies[0].Secure || !cookies[0].HttpOnly {
 			t.Fatal("missing local secure session cookie")
@@ -159,17 +160,17 @@ func TestLiveOpsIdentityMigration(t *testing.T) {
 		return cookies[0]
 	}
 	admin := login("admin", adminPass)
-	identityRequest(t, h, "GET", "/liveops/api/v1/session", nil, &http.Cookie{Name: "relay_session", Value: admin.Value}, 401, nil)
+	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/session", nil, &http.Cookie{Name: "relay_session", Value: admin.Value}, 401, nil)
 	var credential accountCredential
-	identityRequest(t, h, "POST", "/liveops/api/v1/accounts/external-actor/credential", nil, admin, 200, &credential)
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/api/v1/accounts/external-actor/credential", nil, admin, 200, &credential)
 	if credential.Account.ID != "external-actor" || credential.Account.CredentialType != "local" || credential.Account.Status != "pending" {
 		t.Fatalf("unexpected recovery account: %+v", credential.Account)
 	}
 	const password = "former-external-actor-local-password"
-	identityRequest(t, h, "POST", "/liveops/api/v1/account/activate", map[string]string{"code": credential.Code, "password": password}, nil, 200, nil)
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/api/v1/account/activate", map[string]string{"code": credential.Code, "password": password}, nil, 200, nil)
 	local := login("sso-old-account", password)
 	var projects []environmentView
-	identityRequest(t, h, "GET", "/liveops/api/v1/environments", nil, local, 200, &projects)
+	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/environments", nil, local, 200, &projects)
 	if len(projects) != 1 || projects[0].ID != "main" || projects[0].Role != "operator" {
 		t.Fatalf("recovered account lost its project role: %+v", projects)
 	}
@@ -178,7 +179,7 @@ func TestLiveOpsIdentityMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	h = s.Handler(http.NotFoundHandler())
-	identityRequest(t, h, "GET", "/liveops/api/v1/session", nil, local, 200, nil)
+	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/session", nil, local, 200, nil)
 }
 
 func TestProjectMembershipAndSessions(t *testing.T) {
@@ -218,7 +219,7 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 	do := func(c *http.Client, method, path string, body any, want int) map[string]any {
 		t.Helper()
 		raw, _ := json.Marshal(body)
-		req, _ := http.NewRequest(method, srv.URL+"/liveops/api/v1"+path, bytes.NewReader(raw))
+		req, _ := http.NewRequest(method, srv.URL+httpx.LegacyPrefix+"/api/v1"+path, bytes.NewReader(raw))
 		res, e := c.Do(req)
 		if e != nil {
 			t.Fatal(e)

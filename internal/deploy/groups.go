@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"hiops/internal/store"
 	"net/http"
 	"regexp"
 	"strings"
@@ -62,7 +63,7 @@ func (s service) listGroups(r *http.Request, in document, family string) (reply,
 	}
 	defer tx.Rollback()
 	app := appID(r)
-	where := ` FROM liveops_deployment_doc
+	where := ` FROM ` + store.LegacyTablePrefix + `deployment_doc
 WHERE family=$1 AND payload->>'appId'=$2 AND ($3='' OR id=$3)
  AND ($4='' OR payload->>'groupName'=$4) AND ($5='' OR payload->>'serviceName'=$5)
  AND ($6='' OR payload->>'microService'=$6) AND ($7='' OR payload->>'groupId'=$7)`
@@ -135,7 +136,7 @@ func (s service) writeGroup(r *http.Request, in document, update bool) (reply, e
 		return reply{}, err
 	}
 	var duplicate bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM liveops_deployment_doc WHERE family='dp_appmodelgroup_t'
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodelgroup_t'
  AND payload->>'appId'=$1 AND payload->>'groupName'=$2 AND payload->>'groupVersion'=$3 AND id<>$4)`, app, group.string("groupName"), group.string("groupVersion"), id).Scan(&duplicate)
 	if err != nil {
 		return reply{}, err
@@ -145,7 +146,7 @@ func (s service) writeGroup(r *http.Request, in document, update bool) (reply, e
 	}
 	delete(group, "packageFile")
 	delete(group, "stepParams")
-	if _, err = tx.ExecContext(ctx, `DELETE FROM liveops_deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, groupArchiveFamily, id, app); err != nil {
+	if _, err = tx.ExecContext(ctx, `DELETE FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, groupArchiveFamily, id, app); err != nil {
 		return reply{}, err
 	}
 	if err = saveDocument(ctx, tx, modelGroupFamily, id, group); err != nil {
@@ -212,7 +213,7 @@ func (s service) deleteGroup(r *http.Request, in document) (reply, error) {
 		return reply{}, err
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `DELETE FROM liveops_deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, modelGroupFamily, id, appID(r))
+	result, err := tx.ExecContext(ctx, `DELETE FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, modelGroupFamily, id, appID(r))
 	if err != nil {
 		return reply{}, err
 	}
@@ -223,7 +224,7 @@ func (s service) deleteGroup(r *http.Request, in document) (reply, error) {
 	if n == 0 {
 		return reply{}, modelError("运行组不存在或不在当前应用")
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM liveops_deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, groupArchiveFamily, id, appID(r)); err != nil {
+	if _, err = tx.ExecContext(ctx, `DELETE FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, groupArchiveFamily, id, appID(r)); err != nil {
 		return reply{}, err
 	}
 	if err = tx.Commit(); err != nil {

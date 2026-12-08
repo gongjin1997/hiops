@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"fmt"
+	"hiops/internal/httpx"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"hiops/internal/objectstore"
+	hiopsstore "hiops/internal/store"
 )
 
 func TestAppModelObjectAttachmentDownload(t *testing.T) {
@@ -41,14 +43,14 @@ func TestAppModelObjectAttachmentDownload(t *testing.T) {
 	call("POST", route, "owner", strings.Replace(request, digest, strings.Repeat("a", 32), 1), "201")
 	out := call("POST", route, "owner", request, "200")
 	ref := out.string("targetPath")
-	if !strings.HasPrefix(ref, "LiveOpsFile:") || out.string("sourceFilePath") != key || out["fileSize"] != float64(6) {
+	if !strings.HasPrefix(ref, httpx.LegacyFileScheme) || out.string("sourceFilePath") != key || out["fileSize"] != float64(6) {
 		t.Fatal(out)
 	}
 	if got := call("POST", route, "owner", request, "200").string("targetPath"); got != ref {
 		t.Fatal(got, ref)
 	}
 	var count int
-	if err := db.QueryRow(`SELECT count(*) FROM liveops_deployment_doc WHERE family='appdeploy_attachment' AND id=$1`, ref).Scan(&count); err != nil || count != 1 {
+	if err := db.QueryRow(`SELECT count(*) FROM `+hiopsstore.LegacyTablePrefix+`deployment_doc WHERE family='appdeploy_attachment' AND id=$1`, ref).Scan(&count); err != nil || count != 1 {
 		t.Fatal(count, err)
 	}
 	call("POST", Prefix+"/save", "owner", fmt.Sprintf(`{"amName":"附件源","amVersion":"1","amType":"app","share":"N",

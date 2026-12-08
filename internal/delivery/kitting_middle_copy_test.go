@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"hiops/internal/objectstore"
+	hiopsstore "hiops/internal/store"
 )
 
 func TestFoundationAutoMoveMiddleImageReceipt(t *testing.T) {
@@ -155,13 +156,13 @@ func TestFoundationAutoMoveMiddleImageReceipt(t *testing.T) {
 	}
 	if _, err := db.Exec(`INSERT INTO ops_project_category_t(projectcode,name,source_bucket,target_bucket,source_obs,target_obs)
  VALUES('kit','Classic Images','source-bucket','target-bucket','source','target');
- INSERT INTO liveops_package_versions(id,metadata) VALUES('kit-v1','{"projectcode":"kit","kittingKind":"classic","operateType":"nuzip"}'),
+ INSERT INTO ` + hiopsstore.LegacyTablePrefix + `package_versions(id,metadata) VALUES('kit-v1','{"projectcode":"kit","kittingKind":"classic","operateType":"nuzip"}'),
  ('kit-revert','{"projectcode":"kit","kittingKind":"classic","operateType":"revert"}');`); err != nil {
 		t.Fatal(err)
 	}
 	item := object{"type": "docker-image", "origpath": src, "currpath": registryRef, "mediumpath": dst,
 		"packcate": "K8S AMD Image", "iscurrpackexist": "-1", "isorigpackexist": "-1", "ismidpackexist": "-1"}
-	if _, err := db.Exec(`INSERT INTO liveops_package_items(id,version_id,metadata,sequence_no)
+	if _, err := db.Exec(`INSERT INTO `+hiopsstore.LegacyTablePrefix+`package_items(id,version_id,metadata,sequence_no)
  VALUES('full','kit-v1',$1,1),('slim','kit-revert',$1,1)`, document(item)); err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +204,7 @@ func TestFoundationAutoMoveMiddleImageReceipt(t *testing.T) {
 	}
 	expire := func(token string) {
 		t.Helper()
-		result, err := db.Exec(`UPDATE liveops_package_work SET expires=clock_timestamp()-interval '1 second'
+		result, err := db.Exec(`UPDATE `+hiopsstore.LegacyTablePrefix+`package_work SET expires=clock_timestamp()-interval '1 second'
  WHERE item='full' AND field='ismidpackexist' AND ($1='' OR claim=$1)`, token)
 		if err != nil {
 			t.Fatal(err)
@@ -227,11 +228,11 @@ func TestFoundationAutoMoveMiddleImageReceipt(t *testing.T) {
 
 	post("autoMove", object{"id": "kit-revert"}, "200")
 	var slim int
-	if err := db.QueryRow("SELECT count(*) FROM liveops_package_work WHERE item='slim' AND field='ismidpackexist'").Scan(&slim); err != nil || slim != 0 {
+	if err := db.QueryRow("SELECT count(*) FROM " + hiopsstore.LegacyTablePrefix + "package_work WHERE item='slim' AND field='ismidpackexist'").Scan(&slim); err != nil || slim != 0 {
 		t.Fatal("revert queued a full archive copy", err)
 	}
 	// Imported recovery remains a separate pipeline. Remove any independently queued registry fixture before running this version.
-	if _, err := db.Exec("DELETE FROM liveops_package_work WHERE item='slim'"); err != nil {
+	if _, err := db.Exec("DELETE FROM " + hiopsstore.LegacyTablePrefix + "package_work WHERE item='slim'"); err != nil {
 		t.Fatal(err)
 	}
 	autoMove := func(expected float64) {
@@ -255,7 +256,7 @@ func TestFoundationAutoMoveMiddleImageReceipt(t *testing.T) {
 	autoMove(0)
 	var receipt middleImageCopy
 	var raw []byte
-	if err := db.QueryRow("SELECT metadata->'_middleImageCopy' FROM liveops_package_items WHERE id='full'").Scan(&raw); err != nil ||
+	if err := db.QueryRow("SELECT metadata->'_middleImageCopy' FROM " + hiopsstore.LegacyTablePrefix + "package_items WHERE id='full'").Scan(&raw); err != nil ||
 		json.Unmarshal(raw, &receipt) != nil || receipt.Digest != fmt.Sprintf("%x", sha256.Sum256(content)) || receipt.Size != int64(len(content)) {
 		t.Fatal("expected snapshot missing after lost response", err)
 	}
@@ -304,7 +305,7 @@ func TestFoundationAutoMoveMiddleImageReceipt(t *testing.T) {
 	check("1", imageStatus, 1, content)
 	work(false)
 	var pending bool
-	if err := db.QueryRow("SELECT metadata ? '_middleImageCopy' FROM liveops_package_items WHERE id='full'").Scan(&pending); err != nil || pending {
+	if err := db.QueryRow("SELECT metadata ? '_middleImageCopy' FROM " + hiopsstore.LegacyTablePrefix + "package_items WHERE id='full'").Scan(&pending); err != nil || pending {
 		t.Fatal("receipt state was not cleaned", err)
 	}
 

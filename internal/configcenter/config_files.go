@@ -19,19 +19,20 @@ import (
 	"github.com/lib/pq"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 const MaxAppConfigBytes = 4 << 20
 
-const ConfigPrefix = "/liveops/system/api/appcfg/"
-const SecretPath = "/liveops/system/api/usermanager/set_api_secret"
-const CreditPath = "/liveops/system/api/credit"
-const ConfigSchema = `CREATE TABLE liveops_config_file(id text PRIMARY KEY,appid text NOT NULL,group_name text NOT NULL,file_name text NOT NULL,description text,current_version integer NOT NULL,created_by text,updated_by text,created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now(),UNIQUE(appid,group_name,file_name));
-CREATE TABLE liveops_config_revision(file_id text NOT NULL REFERENCES liveops_config_file(id) ON DELETE CASCADE,revision integer NOT NULL,contents bytea NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(file_id,revision));
-CREATE INDEX liveops_config_file_app ON liveops_config_file(appid,created_at DESC,id);
-CREATE TABLE liveops_config_client(user_id text PRIMARY KEY,api_secret bytea NOT NULL);
-CREATE TABLE liveops_config_credit(digest text PRIMARY KEY,user_id text NOT NULL REFERENCES liveops_config_client(user_id) ON DELETE CASCADE,appid text NOT NULL,group_name text NOT NULL,expires_at timestamptz NOT NULL);
-CREATE INDEX liveops_config_credit_expiry ON liveops_config_credit(expires_at);`
+const ConfigPrefix = httpx.LegacyPrefix + "/system/api/appcfg/"
+const SecretPath = httpx.LegacyPrefix + "/system/api/usermanager/set_api_secret"
+const CreditPath = httpx.LegacyPrefix + "/system/api/credit"
+const ConfigSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `config_file(id text PRIMARY KEY,appid text NOT NULL,group_name text NOT NULL,file_name text NOT NULL,description text,current_version integer NOT NULL,created_by text,updated_by text,created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now(),UNIQUE(appid,group_name,file_name));
+CREATE TABLE ` + store.LegacyTablePrefix + `config_revision(file_id text NOT NULL REFERENCES ` + store.LegacyTablePrefix + `config_file(id) ON DELETE CASCADE,revision integer NOT NULL,contents bytea NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(file_id,revision));
+CREATE INDEX ` + store.LegacyTablePrefix + `config_file_app ON ` + store.LegacyTablePrefix + `config_file(appid,created_at DESC,id);
+CREATE TABLE ` + store.LegacyTablePrefix + `config_client(user_id text PRIMARY KEY,api_secret bytea NOT NULL);
+CREATE TABLE ` + store.LegacyTablePrefix + `config_credit(digest text PRIMARY KEY,user_id text NOT NULL REFERENCES ` + store.LegacyTablePrefix + `config_client(user_id) ON DELETE CASCADE,appid text NOT NULL,group_name text NOT NULL,expires_at timestamptz NOT NULL);
+CREATE INDEX ` + store.LegacyTablePrefix + `config_credit_expiry ON ` + store.LegacyTablePrefix + `config_credit(expires_at);`
 
 type systemConfigService struct {
 	db        *sql.DB
@@ -136,8 +137,8 @@ func (s systemConfigService) registerConfigFiles(mux *http.ServeMux) {
 
 const configMeta = `jsonb_build_object('confId',f.id,'appId',f.appid,'groupName',f.group_name,'fileName',f.file_name,'confDesc',coalesce(f.description,''),'currVersion','V'||f.current_version,
  'createdBy',f.created_by,'lastUpdatedBy',f.updated_by,'createdDate',to_char(f.created_at,'YYYY-MM-DD HH24:MI:SS'),'lastUpdatedDate',to_char(f.updated_at,'YYYY-MM-DD HH24:MI:SS'),
- 'files',(SELECT jsonb_agg(jsonb_build_object('fileVersion','V'||v.revision,'createDate',to_char(v.created_at,'YYYY-MM-DD HH24:MI:SS')) ORDER BY v.revision) FROM liveops_config_revision v WHERE v.file_id=f.id))`
-const configFrom = ` FROM liveops_config_file f JOIN liveops_config_revision current ON current.file_id=f.id AND current.revision=f.current_version `
+ 'files',(SELECT jsonb_agg(jsonb_build_object('fileVersion','V'||v.revision,'createDate',to_char(v.created_at,'YYYY-MM-DD HH24:MI:SS')) ORDER BY v.revision) FROM ` + store.LegacyTablePrefix + `config_revision v WHERE v.file_id=f.id))`
+const configFrom = ` FROM ` + store.LegacyTablePrefix + `config_file f JOIN ` + store.LegacyTablePrefix + `config_revision current ON current.file_id=f.id AND current.revision=f.current_version `
 
 func (s systemConfigService) queryConfigFiles(tx *sql.Tx, r *http.Request, v httpx.PortalViewer, _ httpx.JSONMap) (any, error) {
 	pg, ok := httpx.SystemPage(r, false)
@@ -167,7 +168,7 @@ func ListAppConfigFiles(ctx context.Context, tx *sql.Tx, app, key string, filter
 		args = append(args, filters[item.key])
 	}
 	var total int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM liveops_config_file f"+where, args...).Scan(&total); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM "+store.LegacyTablePrefix+"config_file f"+where, args...).Scan(&total); err != nil {
 		return nil, err
 	}
 	bodyColumn := "NULL::bytea"
@@ -220,7 +221,7 @@ func (s systemConfigService) saveConfigFile(tx *sql.Tx, r *http.Request, v httpx
 		if err != nil {
 			return nil, err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO liveops_config_file(id,appid,group_name,file_name,description,current_version,created_by,updated_by) VALUES($1,$2,$3,$4,$5,0,$6,$6)`, id, v.App, group, name, in["confDesc"], v.ID)
+		_, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`config_file(id,appid,group_name,file_name,description,current_version,created_by,updated_by) VALUES($1,$2,$3,$4,$5,0,$6,$6)`, id, v.App, group, name, in["confDesc"], v.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -244,7 +245,7 @@ func (s systemConfigService) saveConfigFile(tx *sql.Tx, r *http.Request, v httpx
 				return nil, configError("配置已被其他操作更新，请刷新后重试")
 			}
 			var exists bool
-			err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM liveops_config_revision WHERE file_id=$1 AND revision=$2)", id, rev).Scan(&exists)
+			err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+store.LegacyTablePrefix+"config_revision WHERE file_id=$1 AND revision=$2)", id, rev).Scan(&exists)
 			if err != nil {
 				return nil, err
 			}
@@ -257,14 +258,14 @@ func (s systemConfigService) saveConfigFile(tx *sql.Tx, r *http.Request, v httpx
 				return nil, e
 			}
 			if body != prior {
-				err = tx.QueryRowContext(ctx, "SELECT max(revision)+1 FROM liveops_config_revision WHERE file_id=$1", id).Scan(&rev)
+				err = tx.QueryRowContext(ctx, "SELECT max(revision)+1 FROM "+store.LegacyTablePrefix+"config_revision WHERE file_id=$1", id).Scan(&rev)
 				if err != nil {
 					return nil, err
 				}
 				next = true
 			}
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE liveops_config_file SET group_name=$3,file_name=$4,description=$5,current_version=$6,updated_by=$7,updated_at=now() WHERE id=$1 AND appid=$2`, id, v.App, group, name, in["confDesc"], rev, v.ID)
+		_, err = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`config_file SET group_name=$3,file_name=$4,description=$5,current_version=$6,updated_by=$7,updated_at=now() WHERE id=$1 AND appid=$2`, id, v.App, group, name, in["confDesc"], rev, v.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -274,12 +275,12 @@ func (s systemConfigService) saveConfigFile(tx *sql.Tx, r *http.Request, v httpx
 		if e != nil {
 			return nil, e
 		}
-		if _, err = tx.ExecContext(ctx, "INSERT INTO liveops_config_revision(file_id,revision,contents) VALUES($1,$2,$3)", id, rev, blob); err != nil {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO "+store.LegacyTablePrefix+"config_revision(file_id,revision,contents) VALUES($1,$2,$3)", id, rev, blob); err != nil {
 			return nil, err
 		}
 	}
 	var item json.RawMessage
-	if err = tx.QueryRowContext(ctx, "SELECT "+configMeta+" FROM liveops_config_file f WHERE f.id=$1", id).Scan(&item); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT "+configMeta+" FROM "+store.LegacyTablePrefix+"config_file f WHERE f.id=$1", id).Scan(&item); err != nil {
 		return nil, err
 	}
 	return httpx.SystemOK("ok", item), configAudit(ctx, tx, r, v, "save", id)
@@ -300,7 +301,7 @@ func (s systemConfigService) deleteConfigFiles(tx *sql.Tx, r *http.Request, v ht
 			}
 		}
 	}
-	rows, err := tx.QueryContext(r.Context(), "DELETE FROM liveops_config_file WHERE appid=$1 AND id=ANY($2) RETURNING id", v.App, pq.Array(ids))
+	rows, err := tx.QueryContext(r.Context(), "DELETE FROM "+store.LegacyTablePrefix+"config_file WHERE appid=$1 AND id=ANY($2) RETURNING id", v.App, pq.Array(ids))
 	if err != nil {
 		return nil, err
 	}
@@ -336,7 +337,7 @@ func (s systemConfigService) rotateClientSecret(tx *sql.Tx, r *http.Request, v h
 	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "config-client:"+v.ID); err != nil {
 		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM liveops_config_client WHERE user_id=$1", v.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM "+store.LegacyTablePrefix+"config_client WHERE user_id=$1", v.ID); err != nil {
 		return nil, err
 	}
 	var secret string
@@ -350,7 +351,7 @@ func (s systemConfigService) rotateClientSecret(tx *sql.Tx, r *http.Request, v h
 		if e != nil {
 			return nil, e
 		}
-		if _, e = tx.ExecContext(ctx, "INSERT INTO liveops_config_client(user_id,api_secret) VALUES($1,$2)", v.ID, raw); e != nil {
+		if _, e = tx.ExecContext(ctx, "INSERT INTO "+store.LegacyTablePrefix+"config_client(user_id,api_secret) VALUES($1,$2)", v.ID, raw); e != nil {
 			return nil, e
 		}
 	}
@@ -358,7 +359,7 @@ func (s systemConfigService) rotateClientSecret(tx *sql.Tx, r *http.Request, v h
 }
 func (s systemConfigService) clientKey(tx *sql.Tx, r *http.Request, v httpx.PortalViewer) (string, error) {
 	var raw []byte
-	err := tx.QueryRowContext(r.Context(), "SELECT api_secret FROM liveops_config_client WHERE user_id=$1 FOR SHARE", v.ID).Scan(&raw)
+	err := tx.QueryRowContext(r.Context(), "SELECT api_secret FROM "+store.LegacyTablePrefix+"config_client WHERE user_id=$1 FOR SHARE", v.ID).Scan(&raw)
 	if err != nil {
 		return "", configError("请先签发本人的配置读取密钥")
 	}
@@ -389,10 +390,10 @@ func (s systemConfigService) issueConfigCredit(tx *sql.Tx, r *http.Request, v ht
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.ExecContext(r.Context(), "DELETE FROM liveops_config_credit WHERE expires_at<=now()"); err != nil {
+	if _, err = tx.ExecContext(r.Context(), "DELETE FROM "+store.LegacyTablePrefix+"config_credit WHERE expires_at<=now()"); err != nil {
 		return nil, err
 	}
-	_, err = tx.ExecContext(r.Context(), `INSERT INTO liveops_config_credit(digest,user_id,appid,group_name,expires_at) VALUES($1,$2,$3,$4,now()+interval '20 seconds')`, digest(token), v.ID, v.App, group)
+	_, err = tx.ExecContext(r.Context(), `INSERT INTO `+store.LegacyTablePrefix+`config_credit(digest,user_id,appid,group_name,expires_at) VALUES($1,$2,$3,$4,now()+interval '20 seconds')`, digest(token), v.ID, v.App, group)
 	return httpx.SystemOK("获取成功", token), err
 }
 func (s systemConfigService) fetchConfig(tx *sql.Tx, r *http.Request, v httpx.PortalViewer, in httpx.JSONMap) (any, error) {
@@ -401,7 +402,7 @@ func (s systemConfigService) fetchConfig(tx *sql.Tx, r *http.Request, v httpx.Po
 	if err != nil {
 		return nil, err
 	}
-	use, err := tx.ExecContext(r.Context(), `DELETE FROM liveops_config_credit WHERE digest=$1 AND user_id=$2 AND appid=$3 AND group_name=$4 AND expires_at>clock_timestamp()`, digest(r.Header.Get("token")), v.ID, v.App, group)
+	use, err := tx.ExecContext(r.Context(), `DELETE FROM `+store.LegacyTablePrefix+`config_credit WHERE digest=$1 AND user_id=$2 AND appid=$3 AND group_name=$4 AND expires_at>clock_timestamp()`, digest(r.Header.Get("token")), v.ID, v.App, group)
 	if err != nil {
 		return nil, err
 	}

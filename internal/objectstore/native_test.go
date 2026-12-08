@@ -23,6 +23,7 @@ import (
 
 	_ "github.com/lib/pq"
 	"hiops/internal/software"
+	hiopsstore "hiops/internal/store"
 )
 
 func nativeTestDB(t *testing.T) *sql.DB {
@@ -163,7 +164,7 @@ func TestNativeLibrarySharesCompletedUploadsAndScopesPaths(t *testing.T) {
 	}
 	sum := sha256.Sum256(want)
 	var digest, owner string
-	if err := db.QueryRow("SELECT encode(sha256,'hex'),owner_id FROM liveops_transfer_file WHERE appid='app' AND pathname=$1", "/delivery/"+key).Scan(&digest, &owner); err != nil ||
+	if err := db.QueryRow("SELECT encode(sha256,'hex'),owner_id FROM "+hiopsstore.LegacyTablePrefix+"transfer_file WHERE appid='app' AND pathname=$1", "/delivery/"+key).Scan(&digest, &owner); err != nil ||
 		digest != hex.EncodeToString(sum[:]) || owner != "fixture-uploader" {
 		t.Fatal("manual upload digest/owner", digest, owner, err)
 	}
