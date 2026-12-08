@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
+	"hiops/internal/observe"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -22,6 +25,7 @@ var CatalogSchema string
 const CatalogPrefix = httpx.LegacyPrefix + "/model/api/deploy/service/list"
 
 type Options struct {
+	ProjectID                        string
 	ImportPathKeyword                string
 	ImportDayCount                   int
 	CredentialKey                    string
@@ -59,6 +63,14 @@ var serviceCols = []column{
 }
 
 var certReplaceCol = column{"certReplaceTemplateId", "cert_replace_template_id", "证书替换模板ID", 28}
+
+func catalogChecksEnabled(ctx context.Context, tx *sql.Tx) bool {
+	var ok bool
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('observe_checks') IS NOT NULL`).Scan(&ok); err != nil {
+		return false
+	}
+	return ok
+}
 
 func catalogCertReplaceEnabled(ctx context.Context, tx *sql.Tx) bool {
 	var ok bool
@@ -119,8 +131,8 @@ func serviceBody(in object, update bool) (string, bool) {
 	if val := str(in["deployType"]); val != "" && val != httpx.LegacyDeployTypeContainer && val != "ECS" {
 		return "部署类型只能是" + httpx.LegacyDeployTypeContainer + "或者ECS", true
 	}
-	if val := str(in["testType"]); val != "" && val != httpx.LegacyProbeType && val != "SCRIPT" && val != httpx.LegacyProbeType+",SCRIPT" {
-		return "部署类型只能是" + httpx.LegacyProbeType + "或者SCRIPT", true
+	if val := str(in["testType"]); val != "" && val != "CHECK" && val != httpx.LegacyProbeType && val != "SCRIPT" && val != httpx.LegacyProbeType+",SCRIPT" {
+		return "检查类型只能是CHECK、" + httpx.LegacyProbeType + "或者SCRIPT", true
 	}
 	for _, c := range serviceCols[7:13] {
 		v := in[c.key]
@@ -237,6 +249,15 @@ func (s service) catalogList(tx *sql.Tx, r *http.Request, _ object) (result, err
 	}
 	tail := fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
 	data, err := serviceRows(r.Context(), tx, where, tail, append(args, size, (page-1)*size))
+	if err == nil && len(data) > 0 && catalogChecksEnabled(r.Context(), tx) {
+		for _, row := range data {
+			checks, checkErr := observe.ListChecksTx(r.Context(), tx, s.projectID, observe.ScopeService, str(row["id"]), "")
+			if checkErr != nil {
+				return result{}, checkErr
+			}
+			row["checkItems"] = checks
+		}
+	}
 	return success(object{"pageNum": page, "pageSize": size, "total": total, "totalPage": pages, "list": data}), err
 }
 func putService(ctx context.Context, tx *sql.Tx, id, user string, in object, existing bool) error {
@@ -307,6 +328,28 @@ func (s service) saveService(tx *sql.Tx, r *http.Request, in object) (result, er
 		}
 	}
 	err = putService(ctx, tx, id, actor(r), in, update)
+	if err == nil && catalogChecksEnabled(ctx, tx) {
+		if rawItems, hasCheckItems := in["checkItems"]; hasCheckItems {
+			var defs []observe.CheckDefinition
+			if rawItems != nil {
+				blob, mErr := json.Marshal(rawItems)
+				if mErr != nil || json.Unmarshal(blob, &defs) != nil {
+					return bad("检查项格式无效"), nil
+				}
+			}
+			if _, err = observe.UpsertServiceChecksTx(ctx, tx, s.projectID, actor(r), id, defs); err != nil {
+				var badCheck *observe.CheckValidationError
+				if errors.As(err, &badCheck) {
+					return bad(badCheck.Message), nil
+				}
+				return result{}, err
+			}
+		} else if str(in["testType"]) != "" {
+			if _, err = observe.MigrateLegacyServiceChecksTx(ctx, tx, s.projectID, actor(r)); err != nil {
+				return result{}, err
+			}
+		}
+	}
 	if update {
 		return success(nil), err
 	}
@@ -319,6 +362,11 @@ func (s service) deleteService(tx *sql.Tx, r *http.Request, _ object) (result, e
 	}
 	if err := lockCatalog(r.Context(), tx); err != nil {
 		return result{}, err
+	}
+	if catalogChecksEnabled(r.Context(), tx) {
+		if err := observe.DeleteServiceChecksTx(r.Context(), tx, s.projectID, id); err != nil {
+			return result{}, err
+		}
 	}
 	_, err := tx.ExecContext(r.Context(), "DELETE FROM "+catalogTable+" WHERE id=$1", id)
 	return success(nil), err

@@ -49,6 +49,12 @@ func decodeBasicOperationClaim(reader io.Reader) (*agentproto.OperationWork, err
 		}
 	}
 	for key := range fields {
+		if strings.EqualFold(key, "serviceCheck") {
+			if w.ServiceCheck == nil || !validServiceCheckWireFields(fields) {
+				return nil, errors.New("服务检查任务包含不受支持的字段")
+			}
+			break
+		}
 		if strings.EqualFold(key, "stackStatus") {
 			if w.StackStatus == nil || !validStackStatusWireFields(fields) {
 				return nil, errors.New("堆栈状态任务包含不受支持的字段")

@@ -440,7 +440,33 @@ func (s *Service) handleRunCheck(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	run, err := s.RunPlatformCheck(r.Context(), r.PathValue("project"), r.PathValue("checkId"), TriggerManual, "", actor.ID)
+	project := r.PathValue("project")
+	checkID := r.PathValue("checkId")
+	def, err := s.GetCheck(r.Context(), project, checkID)
+	if err != nil {
+		writeCheckErr(w, err)
+		return
+	}
+	if def.Executor == ExecutorNode {
+		var body struct {
+			TargetHosts []string `json:"targetHosts"`
+		}
+		if r.Body != nil && r.ContentLength != 0 {
+			_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body)
+		}
+		if s.NodeCheckRunner == nil {
+			httpx.Fail(w, 422, "节点侧检查执行器未启用")
+			return
+		}
+		run, err := s.NodeCheckRunner(r.Context(), project, actor.ID, def, body.TargetHosts, TriggerManual, "")
+		if err != nil {
+			writeCheckErr(w, err)
+			return
+		}
+		httpx.WriteJSON(w, 200, run)
+		return
+	}
+	run, err := s.RunPlatformCheck(r.Context(), project, checkID, TriggerManual, "", actor.ID)
 	if err != nil {
 		writeCheckErr(w, err)
 		return

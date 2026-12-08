@@ -42,6 +42,14 @@ func (s *Server) reconcileEngineeringDispatchResult(ctx context.Context, tx *sql
 	if receipt == nil {
 		receipt = portalInput{}
 	}
+	if portalText(receipt, "provider") == "service_check" {
+		if jobs, ok := receipt["nodeJobs"].([]any); ok && len(jobs) > 0 {
+			if err := s.scheduleEngineeringWatch(ctx, tx, i, receipt, "等待节点侧服务检查完成"); err != nil {
+				return err
+			}
+			return tx.Commit()
+		}
+	}
 	if s.options.IaCProvider != nil && portalText(receipt, "provider") == "iac" {
 		id, reqID := portalText(receipt, "priorStackId"), portalText(receipt, "requestId")
 		if validReleaseText(id, 256) && reqID != "" {

@@ -40,6 +40,7 @@ func dbError() result     { return result{Code: "201", Message: "数据操作失
 type service struct {
 	db            *sql.DB
 	credentialKey string
+	projectID     string
 }
 type handler func(*sql.Tx, *http.Request, object) (result, error)
 type route struct {
@@ -53,7 +54,11 @@ func Register(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) http.Handl
 	if len(configured) > 0 {
 		options = configured[0]
 	}
-	s := service{db: db, credentialKey: options.CredentialKey}
+	projectID := strings.TrimSpace(options.ProjectID)
+	if projectID == "" {
+		projectID = "main"
+	}
+	s := service{db: db, credentialKey: options.CredentialKey, projectID: projectID}
 	routes := []route{
 		{"GET", "", false, s.list}, {"GET", "/year/statistic", false, s.yearStatistic},
 		{"POST", "", true, s.create}, {"PUT", "", true, s.update}, {"DELETE", "", false, s.removeWithPreparationLock},

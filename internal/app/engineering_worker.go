@@ -439,7 +439,13 @@ func (s *Server) watchEngineering(ctx context.Context, tx *sql.Tx, i engineering
 }
 
 func hasAcceptedEngineeringTestReceipt(i engineeringItem) bool {
-	if i.stage != "test" || portalText(i.receipt, "provider") != "checks" {
+	if i.stage != "test" {
+		return false
+	}
+	if portalText(i.receipt, "provider") == "service_check" {
+		return portalText(i.receipt, "runId") != ""
+	}
+	if portalText(i.receipt, "provider") != "checks" {
 		return false
 	}
 	checks, _ := i.receipt["checks"].([]any)
@@ -474,6 +480,8 @@ func (s *Server) expireEngineeringWatch(ctx context.Context, tx *sql.Tx, i engin
 func (s *Server) engineeringReceipt(ctx context.Context, tx *sql.Tx, receipt portalInput) (string, string, error) {
 	var status string
 	switch portalText(receipt, "provider") {
+	case "service_check":
+		return s.watchEngineeringServiceChecks(ctx, tx, receipt)
 	case "checks":
 		results, _ := receipt["checks"].([]any)
 		pending := false
@@ -560,6 +568,13 @@ func (s *Server) engineeringReceipt(ctx context.Context, tx *sql.Tx, receipt por
 	}
 }
 func (s *Server) checkEngineering(ctx context.Context, tx *sql.Tx, i engineeringItem) (bool, error) {
+	serviceChecks, err := s.resolveEngineeringServiceChecks(ctx, tx, i)
+	if err != nil {
+		return false, err
+	}
+	if len(serviceChecks) > 0 {
+		return s.runEngineeringServiceChecks(ctx, tx, i, serviceChecks)
+	}
 	options := mapField(mapField(i.config, i.stage), "config")
 	receipt := portalInput{"provider": "checks", "checks": []any{}, "attempt": engineeringInt(i.receipt["attempt"]) + 1}
 	var probe portalInput
@@ -569,6 +584,9 @@ func (s *Server) checkEngineering(ctx context.Context, tx *sql.Tx, i engineering
 	if i.stage == "test" && portalText(options, httpx.LegacyProbeTestConfigKey) == "require" {
 		probe = mapField(options, httpx.LegacyProbeTestKey)
 		if probe == nil {
+			if !s.options.Dialing.Available() {
+				return s.suspendEngineeringPendingChecks(ctx, tx, i, nil, serviceCheckPendingMessage)
+			}
 			return s.failEngineering(ctx, tx, i, "缺少必需的拨测配置")
 		}
 	}
@@ -587,6 +605,9 @@ func (s *Server) checkEngineering(ctx context.Context, tx *sql.Tx, i engineering
 		return true, tx.Commit()
 	}
 	if !s.options.Dialing.Available() {
+		if isServiceCheckLegacyProbePending(i, probe) {
+			return s.suspendEngineeringPendingChecks(ctx, tx, i, nil, serviceCheckPendingMessage)
+		}
 		return s.failEngineering(ctx, tx, i, "当前环境未配置拨测报告发起及查询地址")
 	}
 	if needsScript {

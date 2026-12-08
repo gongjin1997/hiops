@@ -200,7 +200,7 @@ func (s *Server) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in engineer
 	for idx, id := range in.services {
 		var status, level, app, currentStage string
 		var inputs []byte
-		err = tx.QueryRowContext(ctx, `SELECT status,coalesce(deploy_level,''),app_id,coalesce(nullif(stage,''),'deploy'),jsonb_build_object('kind',deploy_type,'model',service_id,'app',app_id,'name',coalesce(template_name,service_name),
+		err = tx.QueryRowContext(ctx, `SELECT status,coalesce(deploy_level,''),app_id,coalesce(nullif(stage,''),'deploy'),jsonb_build_object('kind',deploy_type,'model',service_id,'app',app_id,'serviceName',service_name,'name',coalesce(template_name,service_name),
  'params',coalesce(nullif(deploy_parameter,''),'{}')::jsonb,'start',coalesce(nullif(start_result,''),'{}')::jsonb,'test',coalesce(nullif(dialing_test,''),'{}')::jsonb,
  'previous',coalesce(nullif(callback_parameter,''),'{}')::jsonb) FROM legacy_deploy_service_log WHERE id=$1 AND project_id=$2 FOR UPDATE`, id, in.project).Scan(&status, &level, &app, &currentStage, &inputs)
 		if err != nil {
@@ -274,10 +274,37 @@ func writeEngineeringLog(ctx context.Context, tx *sql.Tx, id, stage, state, mess
 		}
 		callback = string(b)
 	}
+	var extraJSON string
+	if stage != "deploy" && receipt != nil && portalText(receipt, "provider") == "service_check" {
+		summaryObj := portalInput{
+			"runId":       receipt["runId"],
+			"verdict":     receipt["verdict"],
+			"totalItems":  receipt["totalItems"],
+			"passedItems": receipt["passedItems"],
+			"passRate":    receipt["passRate"],
+			"summary":     receipt["summary"],
+			"checkItems":  receipt["checkItems"],
+		}
+		extra := portalInput{}
+		if stage == "test" {
+			extra["testSummary"] = summaryObj
+			if receipt["passRate"] != nil {
+				extra["successPercentage"] = receipt["passRate"]
+			}
+		} else if stage == "start" {
+			extra["startSummary"] = summaryObj
+		}
+		if b, e := json.Marshal(extra); e == nil {
+			extraJSON = string(b)
+		}
+	}
+	if extraJSON == "" {
+		extraJSON = "{}"
+	}
 	_, err := tx.ExecContext(ctx, `UPDATE legacy_deploy_service_log SET stage=$2::text,status=$3::text,last_updated_by=$5::text,last_updated_time=clock_timestamp(),
  begin_time=CASE WHEN $3='run' AND begin_time IS NULL AND status NOT IN ('run','running') THEN clock_timestamp() WHEN $3='create' AND $2='deploy' THEN NULL ELSE begin_time END,
  end_time=CASE WHEN $3 IN ('success','fail','cancel') THEN clock_timestamp() ELSE NULL END,
- callback_parameter=CASE WHEN $2='deploy' THEN coalesce($6,callback_parameter) ELSE callback_parameter END,`+col+`=(coalesce(nullif(`+col+`,''),'{}')::jsonb||jsonb_build_object('status',$3::text,'message',$4::text)||CASE WHEN $2<>'deploy' AND $6 IS NOT NULL THEN jsonb_build_object('result',$6::text::jsonb) ELSE '{}'::jsonb END)::text WHERE id=$1`, id, stage, state, message, user, callback)
+ callback_parameter=CASE WHEN $2='deploy' THEN coalesce($6,callback_parameter) ELSE callback_parameter END,`+col+`=(coalesce(nullif(`+col+`,''),'{}')::jsonb||jsonb_build_object('status',$3::text,'message',$4::text)||CASE WHEN $2<>'deploy' AND $6 IS NOT NULL THEN jsonb_build_object('result',$6::text::jsonb) ELSE '{}'::jsonb END||$7::text::jsonb)::text WHERE id=$1`, id, stage, state, message, user, callback, extraJSON)
 	return err
 }
 func (s *Server) manageEngineeringRun(w http.ResponseWriter, r *http.Request) {

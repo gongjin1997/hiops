@@ -164,6 +164,7 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 	cmdb.Register(mux, s.DB, s.legacyAccess, cmdbOptions)
 	software.Register(mux, s.DB, s.legacyAccess, s.options.Software)
 	deliveryOpts := s.registryDeliveryOptions()
+	deliveryOpts.ProjectID = s.legacyProject()
 	deliveryOpts.ParameterImport = s.parameterImportScope()
 	deliveryOpts.OpenLibraryRead = s.openLegacyLibraryRead
 	deliveryOpts.AuthorizeKittingPublish = func(r *http.Request, tx *sql.Tx) (bool, error) {

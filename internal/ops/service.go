@@ -28,9 +28,11 @@ const (
 	FoundationSaltOpsSchema          = foundationSaltOpsSchema
 	ModelFileFingerprintPrefix       = "model-send-file-v1/"
 	StackConfigFileFingerprintPrefix = "stack-config-file-v1/"
+	ServiceCheckFingerprintPrefix    = "service-check-v1/"
 
 	modelFileFingerprintPrefix       = ModelFileFingerprintPrefix
 	stackConfigFileFingerprintPrefix = StackConfigFileFingerprintPrefix
+	serviceCheckFingerprintPrefix    = ServiceCheckFingerprintPrefix
 	originalSaltAPI                  = node.OriginalSaltAPI
 	riskSendFile                     = approval.RiskSendFile
 	riskPushFile                     = approval.RiskPushFile

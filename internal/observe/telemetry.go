@@ -40,6 +40,7 @@ type Service struct {
 	LegacyAPIV1Prefix string
 	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 	CheckRunner       *PlatformRunner
+	NodeCheckRunner   func(ctx context.Context, project, actor string, def CheckDefinition, targetHosts []string, triggerType, triggerRef string) (CheckRun, error)
 }
 
 type observedWriter struct {

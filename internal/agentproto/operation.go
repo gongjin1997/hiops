@@ -30,6 +30,130 @@ const ScriptReceiptVersion = "iac-script-v1"
 
 const StackStatusHeader = "X-HiOPS-Stack-Status"
 const StackStatusVersion = "stack-status-v1"
+
+const ServiceCheckHeader = "X-HiOPS-Service-Check"
+const ServiceCheckVersion = "service-check-v1"
+const (
+	CheckVerdictPassed  = "passed"
+	CheckVerdictFailed  = "failed"
+	CheckVerdictTimeout = "timeout"
+)
+
+type ServiceCheckWork struct {
+	CheckID            string            `json:"checkId,omitempty"`
+	CheckName          string            `json:"checkName,omitempty"`
+	CheckType          string            `json:"checkType"`
+	Method             string            `json:"method,omitempty"`
+	URL                string            `json:"url,omitempty"`
+	Headers            map[string]string `json:"headers,omitempty"`
+	ExpectStatusMin    int               `json:"expectStatusMin,omitempty"`
+	ExpectStatusMax    int               `json:"expectStatusMax,omitempty"`
+	ExpectBodyContains string            `json:"expectBodyContains,omitempty"`
+	Host               string            `json:"host,omitempty"`
+	Port               int               `json:"port,omitempty"`
+	ProcessName        string            `json:"processName,omitempty"`
+	ProcessPattern     string            `json:"processPattern,omitempty"`
+	MinInstances       int               `json:"minInstances,omitempty"`
+	ScriptType         string            `json:"scriptType,omitempty"`
+	ScriptDigest       string            `json:"scriptDigest,omitempty"`
+	ScriptUser         string            `json:"scriptUser,omitempty"`
+	ScriptArgs         map[string]string `json:"scriptArgs,omitempty"`
+	ExpectExitCode     *int              `json:"expectExitCode,omitempty"`
+	TimeoutSeconds     int               `json:"timeoutSeconds,omitempty"`
+	Deadline           time.Time         `json:"deadline,omitzero"`
+}
+
+type ServiceCheckResult struct {
+	CheckID          string `json:"checkId,omitempty"`
+	CheckType        string `json:"checkType"`
+	Verdict          string `json:"verdict"`
+	DurationMS       int64  `json:"durationMs"`
+	StatusCode       int    `json:"statusCode,omitempty"`
+	ExitCode         *int   `json:"exitCode,omitempty"`
+	MatchedInstances int    `json:"matchedInstances,omitempty"`
+	Message          string `json:"message,omitempty"`
+}
+
+func (w ServiceCheckWork) Valid() bool {
+	if w.TimeoutSeconds < 0 || w.TimeoutSeconds > 120 {
+		return false
+	}
+	if len(w.CheckID) > 128 || len(w.CheckName) > 256 {
+		return false
+	}
+	switch w.CheckType {
+	case "http":
+		if strings.TrimSpace(w.URL) == "" || len(w.URL) > 2048 {
+			return false
+		}
+		if !strings.HasPrefix(w.URL, "http://") && !strings.HasPrefix(w.URL, "https://") {
+			return false
+		}
+		if w.Method != "" && w.Method != "GET" && w.Method != "HEAD" && w.Method != "POST" {
+			return false
+		}
+		if w.ExpectStatusMin != 0 || w.ExpectStatusMax != 0 {
+			minCode, maxCode := w.ExpectStatusMin, w.ExpectStatusMax
+			if maxCode == 0 {
+				maxCode = minCode
+			}
+			if minCode < 100 || maxCode > 599 || minCode > maxCode {
+				return false
+			}
+		}
+		return len(w.Headers) <= 32 && len(w.ExpectBodyContains) <= 1024
+	case "tcp":
+		host := strings.TrimSpace(w.Host)
+		return host != "" && len(host) <= 255 && !strings.ContainsAny(host, " \t\r\n/") && w.Port >= 1 && w.Port <= 65535
+	case "process":
+		if strings.TrimSpace(w.ProcessName) == "" && strings.TrimSpace(w.ProcessPattern) == "" {
+			return false
+		}
+		if len(w.ProcessName) > 256 || len(w.ProcessPattern) > 512 {
+			return false
+		}
+		return w.MinInstances >= 0 && w.MinInstances <= 1000
+	case "script":
+		switch w.ScriptType {
+		case "shell", "sh", "python", "python3":
+		default:
+			return false
+		}
+		decoded, err := hex.DecodeString(w.ScriptDigest)
+		if err != nil || len(decoded) != sha256.Size || strings.ToLower(w.ScriptDigest) != w.ScriptDigest {
+			return false
+		}
+		if w.ExpectExitCode != nil && (*w.ExpectExitCode < 0 || *w.ExpectExitCode > 255) {
+			return false
+		}
+		return len(w.ScriptArgs) <= 64
+	default:
+		return false
+	}
+}
+
+func (r *ServiceCheckResult) ValidFor(w *ServiceCheckWork, success bool) bool {
+	if r == nil || w == nil || r.CheckType != w.CheckType || r.DurationMS < 0 {
+		return false
+	}
+	if w.CheckID != "" && r.CheckID != w.CheckID {
+		return false
+	}
+	if len(r.Message) > 4096 || strings.ContainsRune(r.Message, 0) || !utf8.ValidString(r.Message) {
+		return false
+	}
+	if r.ExitCode != nil && (*r.ExitCode < -1 || *r.ExitCode > 255) {
+		return false
+	}
+	switch r.Verdict {
+	case CheckVerdictPassed:
+		return success
+	case CheckVerdictFailed, CheckVerdictTimeout:
+		return !success
+	default:
+		return false
+	}
+}
 const (
 	StackRunning = "running"
 	StackStopped = "stopped"
@@ -152,22 +276,43 @@ type OperationWork struct {
 	ScriptType        string            `json:"scriptType,omitempty"`
 	IACScript         *IACScriptWork    `json:"iacScript,omitempty"`
 	StackStatus       *StackStatusWork  `json:"stackStatus,omitempty"`
+	ServiceCheck      *ServiceCheckWork `json:"serviceCheck,omitempty"`
 	Parameters        map[string]string `json:"parameters,omitempty"`
 	Timeout           int               `json:"timeout"`
 }
 
 type OperationResult struct {
-	Success           bool               `json:"success"`
-	FileMode          string             `json:"fileMode,omitempty"`
-	FileUser          string             `json:"fileUser,omitempty"`
-	OwnerPrimaryGroup bool               `json:"ownerPrimaryGroup,omitempty"`
-	Message           string             `json:"message"`
-	SHA256            string             `json:"sha256,omitempty"`
-	IACScript         *IACScriptResult   `json:"iacScript,omitempty"`
-	StackStatus       *StackStatusResult `json:"stackStatus,omitempty"`
+	Success           bool                `json:"success"`
+	FileMode          string              `json:"fileMode,omitempty"`
+	FileUser          string              `json:"fileUser,omitempty"`
+	OwnerPrimaryGroup bool                `json:"ownerPrimaryGroup,omitempty"`
+	Message           string              `json:"message"`
+	SHA256            string              `json:"sha256,omitempty"`
+	IACScript         *IACScriptResult    `json:"iacScript,omitempty"`
+	StackStatus       *StackStatusResult  `json:"stackStatus,omitempty"`
+	ServiceCheck      *ServiceCheckResult `json:"serviceCheck,omitempty"`
 }
 
 func (r OperationResult) Equal(other OperationResult) bool {
+	leftCheck, rightCheck := r.ServiceCheck, other.ServiceCheck
+	if leftCheck == nil && rightCheck != nil || leftCheck != nil && rightCheck == nil {
+		return false
+	}
+	if leftCheck != nil {
+		if leftCheck.CheckID != rightCheck.CheckID || leftCheck.CheckType != rightCheck.CheckType ||
+			leftCheck.Verdict != rightCheck.Verdict || leftCheck.DurationMS != rightCheck.DurationMS ||
+			leftCheck.StatusCode != rightCheck.StatusCode || leftCheck.MatchedInstances != rightCheck.MatchedInstances ||
+			leftCheck.Message != rightCheck.Message {
+			return false
+		}
+		if (leftCheck.ExitCode == nil) != (rightCheck.ExitCode == nil) {
+			return false
+		}
+		if leftCheck.ExitCode != nil && *leftCheck.ExitCode != *rightCheck.ExitCode {
+			return false
+		}
+	}
+	r.ServiceCheck, other.ServiceCheck = nil, nil
 	leftStatus, rightStatus := r.StackStatus, other.StackStatus
 	if leftStatus == nil && rightStatus != nil || leftStatus != nil && (rightStatus == nil || *leftStatus != *rightStatus) {
 		return false

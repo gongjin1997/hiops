@@ -116,6 +116,22 @@ func readStackStatusWork(ctx context.Context, tx *sql.Tx, job string, meta *agen
 	return ReadStackStatusWork(ctx, tx, job, meta)
 }
 
+func ReadServiceCheckWork(ctx context.Context, tx *sql.Tx, job string) (agentproto.ServiceCheckWork, error) {
+	var raw []byte
+	var meta agentproto.ServiceCheckWork
+	err := tx.QueryRowContext(ctx, `SELECT parameters->'serviceCheck' FROM `+store.LegacyTablePrefix+`basic_jobs
+ WHERE job=$1 AND starts_with(fingerprint,$2)`, job, serviceCheckFingerprintPrefix).Scan(&raw)
+	if err != nil {
+		return meta, err
+	}
+	err = json.Unmarshal(raw, &meta)
+	return meta, err
+}
+
+func readServiceCheckWork(ctx context.Context, tx *sql.Tx, job string) (agentproto.ServiceCheckWork, error) {
+	return ReadServiceCheckWork(ctx, tx, job)
+}
+
 func TryStackStatusWriteLock(ctx context.Context, tx *sql.Tx) (bool, error) {
 	var locked bool
 	err := tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended(current_schema() || ':hiops-appmodel',0))").Scan(&locked)

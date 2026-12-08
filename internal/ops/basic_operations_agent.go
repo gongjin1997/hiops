@@ -89,6 +89,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
  AND (NOT jsonb_exists(j.parameters,'iacScript') OR $7)
  AND (NOT starts_with(j.fingerprint,$8) OR $9)
  AND ((NOT starts_with(j.fingerprint,$10) AND NOT starts_with(j.job,$11) AND NOT starts_with(j.fingerprint,$13)) OR $12)
+ AND (NOT starts_with(j.fingerprint,$14) OR $15)
  AND NOT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`basic_targets prev WHERE prev.job=t.job AND prev.ordinal<t.ordinal AND prev.status<>'success')
  ORDER BY j.deadline,t.ordinal,t.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, a.id, a.env, a.name, a.address, a.hash,
 		httpx.HeaderOrCompat(r.Header, agentproto.FileReceiptHeader, httpx.LegacyFileReceiptHeader) == agentproto.FileReceiptVersion,
@@ -96,7 +97,8 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		stackStatusFingerprint, httpx.HeaderOrCompat(r.Header, agentproto.StackStatusHeader, httpx.LegacyStackStatusHeader) == agentproto.StackStatusVersion,
 		modelFileFingerprintPrefix, deploy.ModelFileTransportPrefix,
 		httpx.HeaderOrCompat(r.Header, agentproto.ModelFileHeader, httpx.LegacyModelFileHeader) == agentproto.ModelFileVersion,
-		stackConfigFileFingerprintPrefix).
+		stackConfigFileFingerprintPrefix,
+		serviceCheckFingerprintPrefix, r.Header.Get(agentproto.ServiceCheckHeader) == agentproto.ServiceCheckVersion).
 		Scan(&id, &kind, &job, &task, &encoded, &digest, &size, &fingerprint, &deadline)
 	if errors.Is(e, sql.ErrNoRows) {
 		writeJSON(w, 200, map[string]any{"work": nil})
@@ -112,8 +114,25 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stackStatus := strings.HasPrefix(fingerprint, stackStatusFingerprint)
+	serviceCheck := strings.HasPrefix(fingerprint, serviceCheckFingerprintPrefix)
 	modelFile := isModelFileTransport(job, fingerprint)
-	if modelFile {
+	if serviceCheck {
+		if work.ServiceCheck == nil || !work.ServiceCheck.Valid() {
+			if err := completeBasicTarget(ctx, tx, basicClaim{id: id, job: job, task: task, kind: kind}, a.name,
+				agentproto.OperationResult{Message: "服务检查作业参数无效"}); err != nil {
+				internalError(w, err)
+				return
+			}
+			if err := tx.Commit(); err != nil {
+				internalError(w, err)
+				return
+			}
+			writeJSON(w, 200, map[string]any{"work": nil})
+			return
+		}
+		work.ServiceCheck.Deadline = deadline.UTC()
+		work = agentproto.OperationWork{Timeout: work.Timeout, User: work.User, ServiceCheck: work.ServiceCheck}
+	} else if modelFile {
 		order, allowed, busy, err := s.AllowModelFileHandoff(ctx, tx, a, job, fingerprint, kind, id, false)
 		if err != nil {
 			internalError(w, err)
@@ -207,6 +226,8 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	work.ID, work.Kind, work.Application, work.Environment, work.SHA256, work.Size = id, kind, a.app, a.env, digest, size
 	if stackStatus {
 		work.Kind = "stackStatus"
+	} else if serviceCheck {
+		work.Kind = "check"
 	}
 	work.Lease, e = randomReleaseLease()
 	if e != nil {
@@ -443,6 +464,22 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if out.StackStatus != nil {
 		fail(w, 422, "本作业不接收堆栈状态检查回执")
+		return
+	}
+	serviceCheck := strings.HasPrefix(c.fingerprint, serviceCheckFingerprintPrefix)
+	if serviceCheck {
+		checkMeta, err := readServiceCheckWork(r.Context(), tx, c.job)
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		if !out.ServiceCheck.ValidFor(&checkMeta, out.Success) || out.StackStatus != nil || out.IACScript != nil ||
+			out.SHA256 != "" || out.FileMode != "" || out.FileUser != "" || out.OwnerPrimaryGroup {
+			fail(w, 422, "回执与本次服务检查不符")
+			return
+		}
+	} else if out.ServiceCheck != nil {
+		fail(w, 422, "本作业不接收服务检查回执")
 		return
 	}
 	if c.status != "running" {

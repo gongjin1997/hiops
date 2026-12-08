@@ -29,7 +29,10 @@ func (a *agent) serveBasicOperation(ctx context.Context) error {
 		return err
 	}
 	claim, cancel := context.WithTimeout(ctx, 8*time.Second)
-	headers := http.Header{agentproto.FileReceiptHeader: {agentproto.FileReceiptVersion}}
+	headers := http.Header{
+		agentproto.FileReceiptHeader:  {agentproto.FileReceiptVersion},
+		agentproto.ServiceCheckHeader: {agentproto.ServiceCheckVersion},
+	}
 	if fileSlot {
 		headers.Set(agentproto.ModelFileHeader, agentproto.ModelFileVersion)
 	}
@@ -104,6 +107,9 @@ func (a *agent) serveBasicOperation(ctx context.Context) error {
 }
 
 func (a *agent) applyBasicOperation(ctx context.Context, w *agentproto.OperationWork) (agentproto.OperationResult, bool) {
+	if w.ServiceCheck != nil {
+		return a.runServiceCheck(ctx, w), false
+	}
 	if w.StackStatus != nil {
 		return a.checkStackStatus(ctx, w), false
 	}

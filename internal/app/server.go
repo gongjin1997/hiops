@@ -154,6 +154,9 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 			return nil, err
 		}
 	}
+	if _, err = observe.MigrateLegacyServiceChecksTx(ctx, tx, installed, "system"); err != nil {
+		return nil, fmt.Errorf("migrate legacy service checks: %w", err)
+	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -841,7 +844,12 @@ func (s *Server) gatewayService() *gateway.NativeService {
 }
 
 func (s *Server) observeService() *observe.Service {
-	return &observe.Service{DB: s.DB, LegacyAPIV1Prefix: legacyAPIV1Prefix, ProjectAuth: s.project}
+	return &observe.Service{
+		DB:                s.DB,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		ProjectAuth:       s.project,
+		NodeCheckRunner:   s.runNodeServiceCheck,
+	}
 }
 
 func (s *Server) upgradeService() *upgrade.Service {

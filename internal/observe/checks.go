@@ -127,9 +127,15 @@ type CheckConfig struct {
 	ProcessPattern string `json:"processPattern,omitempty"`
 	MinInstances   int    `json:"minInstances,omitempty"`
 
+	// Node target hosts (optional; node executor checks)
+	TargetHosts []string `json:"targetHosts,omitempty"`
+
 	// Script check fields (node executor only)
 	ScriptID       string            `json:"scriptId,omitempty"`
 	ScriptName     string            `json:"scriptName,omitempty"`
+	ScriptType     string            `json:"scriptType,omitempty"`
+	ScriptDigest   string            `json:"scriptDigest,omitempty"`
+	ExecuteUser    string            `json:"executeUser,omitempty"`
 	ScriptArgs     map[string]string `json:"scriptArgs,omitempty"`
 	ExpectExitCode *int              `json:"expectExitCode,omitempty"`
 }
@@ -399,11 +405,21 @@ func normalizeAndValidateConfig(checkType string, cfg *CheckConfig) (pending boo
 	case CheckTypeScript:
 		cfg.ScriptID = strings.TrimSpace(cfg.ScriptID)
 		cfg.ScriptName = strings.TrimSpace(cfg.ScriptName)
+		cfg.ScriptType = strings.ToLower(strings.TrimSpace(cfg.ScriptType))
+		cfg.ScriptDigest = strings.ToLower(strings.TrimSpace(cfg.ScriptDigest))
+		cfg.ExecuteUser = strings.TrimSpace(cfg.ExecuteUser)
+		if cfg.ScriptType != "" {
+			switch cfg.ScriptType {
+			case "shell", "sh", "python", "python3":
+			default:
+				return false, &CheckValidationError{Message: "脚本检查类型仅支持 shell、sh、python、python3"}
+			}
+		}
 		if cfg.ExpectExitCode == nil {
 			zero := 0
 			cfg.ExpectExitCode = &zero
 		}
-		if cfg.ScriptID == "" && cfg.ScriptName == "" {
+		if cfg.ScriptID == "" && cfg.ScriptName == "" && cfg.ScriptDigest == "" {
 			return true, nil
 		}
 		return false, nil
