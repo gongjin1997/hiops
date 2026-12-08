@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -33,6 +35,7 @@ type Config struct {
 	Audit       AuditConfig       `yaml:"audit"`
 	Maintenance MaintenanceConfig `yaml:"maintenance"`
 	Upgrade     UpgradeConfig     `yaml:"upgrade"`
+	Transition  TransitionConfig  `yaml:"transition"`
 }
 
 type ServerConfig struct {
@@ -115,28 +118,115 @@ type UpgradeConfig struct {
 	Digest   string `yaml:"digest"`
 }
 
+// TransitionConfig carries connection settings that move to database tables in
+// P4-13 and installation identity settings removed after P4-12/P4-14.
+type TransitionConfig struct {
+	// Default object storage connection (delivery / deployment)
+	ObjectStoreEnabled       *bool  `yaml:"object_store_enabled"`
+	ObjectStoreEndpoint      string `yaml:"object_store_endpoint"`
+	ObjectStoreBucket        string `yaml:"object_store_bucket"`
+	ObjectStoreAccessKeyFile string `yaml:"object_store_access_key_file"`
+	ObjectStoreSecretKeyFile string `yaml:"object_store_secret_key_file"`
+	ObjectStoreRegion        string `yaml:"object_store_region"`
+	ObjectStoreSignature     string `yaml:"object_store_signature"`
+
+	// Software repository object storage connection & sources
+	SoftwareObjectStoreEnabled       *bool  `yaml:"software_object_store_enabled"`
+	SoftwareObjectStoreEndpoint      string `yaml:"software_object_store_endpoint"`
+	SoftwareObjectStoreBucket        string `yaml:"software_object_store_bucket"`
+	SoftwareObjectStoreAccessKeyFile string `yaml:"software_object_store_access_key_file"`
+	SoftwareObjectStoreSecretKeyFile string `yaml:"software_object_store_secret_key_file"`
+	SoftwareObjectStoreRegion        string `yaml:"software_object_store_region"`
+	SoftwareObjectStoreSignature     string `yaml:"software_object_store_signature"`
+	SoftwareSources                  string `yaml:"software_sources"`
+
+	// Kitting OCI image registry
+	KittingRegistryURL               string `yaml:"kitting_registry_url"`
+	KittingRegistryNamespace         string `yaml:"kitting_registry_namespace"`
+	KittingRegistriesFile            string `yaml:"kitting_registries_file"`
+	KittingRegistryCACertFile        string `yaml:"kitting_registry_ca_cert_file"`
+	KittingRegistryAllowInsecureHTTP bool   `yaml:"kitting_registry_allow_insecure_http"`
+
+	// Delivery source/target buckets, template target dir & parameter source
+	DeliverySourceBucket         string `yaml:"delivery_source_bucket"`
+	DeliveryTemplateTargetDir    string `yaml:"delivery_template_target_dir"`
+	DeliveryTemplateTargetBucket string `yaml:"delivery_template_target_bucket"`
+	DeliveryParameterSourceID    string `yaml:"delivery_parameter_source_id"`
+
+	// Project import manifest scan filter
+	ImportPathKeyword string `yaml:"import_path_keyword"`
+	ImportDayCount    int    `yaml:"import_day_count"`
+
+	// Runtime/gateway upstreams & platform-side sendAPI allowlist
+	Upstreams            string `yaml:"upstreams"`
+	SendAPIAllowlistFile string `yaml:"send_api_allowlist_file"`
+
+	// Stack status & stack ops command registrations (until P3-06/P3-07)
+	StackStatusRegistrations string `yaml:"stack_status_registrations"`
+	StackOpsCommands         string `yaml:"stack_ops_commands"`
+
+	// Installed environment and application identifier (until P4-12/P4-14)
+	InstalledEnvironment string `yaml:"installed_environment"`
+	InstalledAppID       string `yaml:"installed_app_id"`
+}
+
+// ObjectStoreActive reports whether the default transition object store should be wired.
+func (t TransitionConfig) ObjectStoreActive() bool {
+	if t.ObjectStoreEnabled != nil {
+		return *t.ObjectStoreEnabled
+	}
+	return strings.TrimSpace(t.ObjectStoreEndpoint) != "" ||
+		strings.TrimSpace(t.ObjectStoreBucket) != "" ||
+		strings.TrimSpace(t.ObjectStoreAccessKeyFile) != "" ||
+		strings.TrimSpace(t.ObjectStoreSecretKeyFile) != ""
+}
+
+// SoftwareObjectStoreActive reports whether the software repository transition object store should be wired.
+func (t TransitionConfig) SoftwareObjectStoreActive() bool {
+	if t.SoftwareObjectStoreEnabled != nil {
+		return *t.SoftwareObjectStoreEnabled
+	}
+	return strings.TrimSpace(t.SoftwareObjectStoreEndpoint) != "" ||
+		strings.TrimSpace(t.SoftwareObjectStoreBucket) != "" ||
+		strings.TrimSpace(t.SoftwareObjectStoreAccessKeyFile) != "" ||
+		strings.TrimSpace(t.SoftwareObjectStoreSecretKeyFile) != ""
+}
+
 // Secrets holds secret values loaded exclusively from *_FILE paths.
 type Secrets struct {
-	DatabaseURL          string
-	InitialAdminPassword string
-	CredentialKey        string
-	ConfigWorkKey        string
-	ConfigEnvWorkKeys    string
-	SM4WorkKey           string
-	AuditHMACKey         string
-	AuditGMHMACKey       string
-	AgentToken           string
+	DatabaseURL                  string
+	InitialAdminPassword         string
+	CredentialKey                string
+	ConfigWorkKey                string
+	ConfigEnvWorkKeys            string
+	SM4WorkKey                   string
+	AuditHMACKey                 string
+	AuditGMHMACKey               string
+	AgentToken                   string
+	ObjectStoreAccessKey         string
+	ObjectStoreSecretKey         string
+	SoftwareObjectStoreAccessKey string
+	SoftwareObjectStoreSecretKey string
+	KittingRegistries            string
+	KittingRegistryCACertPEM     string
+	SendAPIAllowlist             string
 }
 
 var secretDirectHints = map[string]string{
-	"HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD": "HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE",
-	"HIOPS_SECURITY_CREDENTIAL_KEY":         "HIOPS_SECURITY_CREDENTIAL_KEY_FILE",
-	"HIOPS_SECURITY_CONFIG_WORK_KEY":        "HIOPS_SECURITY_CONFIG_WORK_KEY_FILE",
-	"HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS":   "HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE",
-	"HIOPS_SECURITY_SM4_WORK_KEY":           "HIOPS_SECURITY_SM4_WORK_KEY_FILE",
-	"HIOPS_AUDIT_HMAC_KEY":                  "HIOPS_AUDIT_HMAC_KEY_FILE",
-	"HIOPS_AUDIT_GM_HMAC_KEY":               "HIOPS_AUDIT_GM_HMAC_KEY_FILE",
-	"HIOPS_AGENT_TOKEN":                     "HIOPS_AGENT_TOKEN_FILE",
+	"HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD":       "HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE",
+	"HIOPS_SECURITY_CREDENTIAL_KEY":               "HIOPS_SECURITY_CREDENTIAL_KEY_FILE",
+	"HIOPS_SECURITY_CONFIG_WORK_KEY":              "HIOPS_SECURITY_CONFIG_WORK_KEY_FILE",
+	"HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS":         "HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE",
+	"HIOPS_SECURITY_SM4_WORK_KEY":                 "HIOPS_SECURITY_SM4_WORK_KEY_FILE",
+	"HIOPS_AUDIT_HMAC_KEY":                        "HIOPS_AUDIT_HMAC_KEY_FILE",
+	"HIOPS_AUDIT_GM_HMAC_KEY":                     "HIOPS_AUDIT_GM_HMAC_KEY_FILE",
+	"HIOPS_AGENT_TOKEN":                           "HIOPS_AGENT_TOKEN_FILE",
+	"HIOPS_TRANSITION_OBJECT_STORE_ACCESS_KEY":    "HIOPS_TRANSITION_OBJECT_STORE_ACCESS_KEY_FILE",
+	"HIOPS_TRANSITION_OBJECT_STORE_SECRET_KEY":    "HIOPS_TRANSITION_OBJECT_STORE_SECRET_KEY_FILE",
+	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ACCESS_KEY": "HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ACCESS_KEY_FILE",
+	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SECRET_KEY": "HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SECRET_KEY_FILE",
+	"HIOPS_TRANSITION_KITTING_REGISTRIES":         "HIOPS_TRANSITION_KITTING_REGISTRIES_FILE",
+	"HIOPS_TRANSITION_SEND_API_ALLOWLIST":         "HIOPS_TRANSITION_SEND_API_ALLOWLIST_FILE",
 }
 
 var knownEnvVars = map[string]bool{
@@ -215,31 +305,65 @@ var knownEnvVars = map[string]bool{
 	"HIOPS_UPGRADE_DIR":       true,
 	"HIOPS_UPGRADE_DIGEST":    true,
 
+	// transition (removed after P4-12 / P4-13 / P4-14)
+	"HIOPS_TRANSITION_OBJECT_STORE_ENABLED":                 true,
+	"HIOPS_TRANSITION_OBJECT_STORE_ENDPOINT":                true,
+	"HIOPS_TRANSITION_OBJECT_STORE_BUCKET":                  true,
+	"HIOPS_TRANSITION_OBJECT_STORE_ACCESS_KEY_FILE":         true,
+	"HIOPS_TRANSITION_OBJECT_STORE_SECRET_KEY_FILE":         true,
+	"HIOPS_TRANSITION_OBJECT_STORE_REGION":                  true,
+	"HIOPS_TRANSITION_OBJECT_STORE_SIGNATURE":               true,
+	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ENABLED":        true,
+	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ENDPOINT":       true,
+	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_BUCKET":         true,
+	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ACCESS_KEY_FILE": true,
+	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SECRET_KEY_FILE": true,
+	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_REGION":         true,
+	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SIGNATURE":      true,
+	"HIOPS_TRANSITION_SOFTWARE_SOURCES":                     true,
+	"HIOPS_TRANSITION_KITTING_REGISTRY_URL":                 true,
+	"HIOPS_TRANSITION_KITTING_REGISTRY_NAMESPACE":           true,
+	"HIOPS_TRANSITION_KITTING_REGISTRIES_FILE":              true,
+	"HIOPS_TRANSITION_KITTING_REGISTRY_CA_CERT_FILE":        true,
+	"HIOPS_TRANSITION_KITTING_REGISTRY_ALLOW_INSECURE_HTTP": true,
+	"HIOPS_TRANSITION_DELIVERY_SOURCE_BUCKET":               true,
+	"HIOPS_TRANSITION_DELIVERY_TEMPLATE_TARGET_DIR":         true,
+	"HIOPS_TRANSITION_DELIVERY_TEMPLATE_TARGET_BUCKET":      true,
+	"HIOPS_TRANSITION_DELIVERY_PARAMETER_SOURCE_ID":         true,
+	"HIOPS_TRANSITION_IMPORT_PATH_KEYWORD":                  true,
+	"HIOPS_TRANSITION_IMPORT_DAY_COUNT":                     true,
+	"HIOPS_TRANSITION_UPSTREAMS":                            true,
+	"HIOPS_TRANSITION_SEND_API_ALLOWLIST_FILE":              true,
+	"HIOPS_TRANSITION_STACK_STATUS_REGISTRATIONS":           true,
+	"HIOPS_TRANSITION_STACK_OPS_COMMANDS":                   true,
+	"HIOPS_TRANSITION_INSTALLED_ENVIRONMENT":                true,
+	"HIOPS_TRANSITION_INSTALLED_APP_ID":                     true,
+
 	// script runtime helper variable (non-config)
 	"HIOPS_BUILTIN_SECRET_PASS": true,
 
 	// documented test-harness variables
-	"HIOPS_PARAM":                           true,
-	"HIOPS_TEST_AGENT_BIN":                  true,
-	"HIOPS_TEST_BACKGROUND_SCHEMA":          true,
-	"HIOPS_TEST_CATALOG_DSN":                true,
-	"HIOPS_TEST_CONTROL_ROUNDS":             true,
-	"HIOPS_TEST_CONTROL_SCHEMA":             true,
-	"HIOPS_TEST_DATABASE_URL":               true,
-	"HIOPS_TEST_EMPTY_STORAGE_RESUME_DSN":   true,
-	"HIOPS_TEST_EXPECT_GLOBAL_WRITE_LOCK":   true,
-	"HIOPS_TEST_HANDOFF_DSN":                true,
-	"HIOPS_TEST_MIDDLE_IMAGE_RESUME_DSN":    true,
-	"HIOPS_TEST_OCI_REGISTRY":               true,
-	"HIOPS_TEST_ORPHAN_DOWNLOAD_STAGE":      true,
-	"HIOPS_TEST_RELEASE_DSN":                true,
-	"HIOPS_TEST_SALT_3008_6_ARCHIVE":        true,
-	"HIOPS_TEST_SALT_3008_6_IMAGE":          true,
-	"HIOPS_TEST_SALT_FILE_CONFIG":           true,
-	"HIOPS_TEST_SALT_OPS_CHILD":             true,
-	"HIOPS_TEST_SALT_OPS_CONFIG":            true,
-	"HIOPS_TEST_SALT_PRESENCE_CHILD":        true,
-	"HIOPS_TEST_UNIT_CONFIG":                true,
+	"HIOPS_PARAM":                         true,
+	"HIOPS_TEST_AGENT_BIN":                true,
+	"HIOPS_TEST_BACKGROUND_SCHEMA":        true,
+	"HIOPS_TEST_CATALOG_DSN":              true,
+	"HIOPS_TEST_CONTROL_ROUNDS":           true,
+	"HIOPS_TEST_CONTROL_SCHEMA":           true,
+	"HIOPS_TEST_DATABASE_URL":             true,
+	"HIOPS_TEST_EMPTY_STORAGE_RESUME_DSN": true,
+	"HIOPS_TEST_EXPECT_GLOBAL_WRITE_LOCK": true,
+	"HIOPS_TEST_HANDOFF_DSN":              true,
+	"HIOPS_TEST_MIDDLE_IMAGE_RESUME_DSN":  true,
+	"HIOPS_TEST_OCI_REGISTRY":             true,
+	"HIOPS_TEST_ORPHAN_DOWNLOAD_STAGE":    true,
+	"HIOPS_TEST_RELEASE_DSN":              true,
+	"HIOPS_TEST_SALT_3008_6_ARCHIVE":      true,
+	"HIOPS_TEST_SALT_3008_6_IMAGE":        true,
+	"HIOPS_TEST_SALT_FILE_CONFIG":         true,
+	"HIOPS_TEST_SALT_OPS_CHILD":           true,
+	"HIOPS_TEST_SALT_OPS_CONFIG":          true,
+	"HIOPS_TEST_SALT_PRESENCE_CHILD":      true,
+	"HIOPS_TEST_UNIT_CONFIG":              true,
 }
 
 func Default() Config {
@@ -372,6 +496,27 @@ func applyEnvOverrides(cfg *Config, env map[string]string) error {
 		}
 		return nil
 	}
+	setOptBool := func(key string, target **bool) error {
+		v, ok := env[key]
+		if !ok {
+			return nil
+		}
+		raw := strings.ToLower(strings.TrimSpace(v))
+		if raw == "" {
+			return nil
+		}
+		var b bool
+		switch raw {
+		case "false", "0":
+			b = false
+		case "true", "1":
+			b = true
+		default:
+			return fmt.Errorf("%s 仅支持 true、false、1 或 0", key)
+		}
+		*target = &b
+		return nil
+	}
 	setInt := func(key string, target *int) error {
 		v, ok := env[key]
 		if !ok {
@@ -404,11 +549,6 @@ func applyEnvOverrides(cfg *Config, env map[string]string) error {
 	// database
 	setString("HIOPS_DATABASE_URL", &cfg.Database.URL)
 	setString("HIOPS_DATABASE_URL_FILE", &cfg.Database.URLFile)
-	if cfg.Database.URL == "" && cfg.Database.URLFile == "" {
-		if v := env["DATABASE_URL"]; v != "" {
-			cfg.Database.URL = v
-		}
-	}
 	if err := setInt("HIOPS_DATABASE_MAX_OPEN_CONNS", &cfg.Database.MaxOpenConns); err != nil {
 		return err
 	}
@@ -487,6 +627,53 @@ func applyEnvOverrides(cfg *Config, env map[string]string) error {
 	setString("HIOPS_UPGRADE_DIR", &cfg.Upgrade.Dir)
 	setString("HIOPS_UPGRADE_DIGEST", &cfg.Upgrade.Digest)
 
+	// transition
+	if err := setOptBool("HIOPS_TRANSITION_OBJECT_STORE_ENABLED", &cfg.Transition.ObjectStoreEnabled); err != nil {
+		return err
+	}
+	setString("HIOPS_TRANSITION_OBJECT_STORE_ENDPOINT", &cfg.Transition.ObjectStoreEndpoint)
+	setString("HIOPS_TRANSITION_OBJECT_STORE_BUCKET", &cfg.Transition.ObjectStoreBucket)
+	setString("HIOPS_TRANSITION_OBJECT_STORE_ACCESS_KEY_FILE", &cfg.Transition.ObjectStoreAccessKeyFile)
+	setString("HIOPS_TRANSITION_OBJECT_STORE_SECRET_KEY_FILE", &cfg.Transition.ObjectStoreSecretKeyFile)
+	setString("HIOPS_TRANSITION_OBJECT_STORE_REGION", &cfg.Transition.ObjectStoreRegion)
+	setString("HIOPS_TRANSITION_OBJECT_STORE_SIGNATURE", &cfg.Transition.ObjectStoreSignature)
+
+	if err := setOptBool("HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ENABLED", &cfg.Transition.SoftwareObjectStoreEnabled); err != nil {
+		return err
+	}
+	setString("HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ENDPOINT", &cfg.Transition.SoftwareObjectStoreEndpoint)
+	setString("HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_BUCKET", &cfg.Transition.SoftwareObjectStoreBucket)
+	setString("HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ACCESS_KEY_FILE", &cfg.Transition.SoftwareObjectStoreAccessKeyFile)
+	setString("HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SECRET_KEY_FILE", &cfg.Transition.SoftwareObjectStoreSecretKeyFile)
+	setString("HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_REGION", &cfg.Transition.SoftwareObjectStoreRegion)
+	setString("HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SIGNATURE", &cfg.Transition.SoftwareObjectStoreSignature)
+	setString("HIOPS_TRANSITION_SOFTWARE_SOURCES", &cfg.Transition.SoftwareSources)
+
+	setString("HIOPS_TRANSITION_KITTING_REGISTRY_URL", &cfg.Transition.KittingRegistryURL)
+	setString("HIOPS_TRANSITION_KITTING_REGISTRY_NAMESPACE", &cfg.Transition.KittingRegistryNamespace)
+	setString("HIOPS_TRANSITION_KITTING_REGISTRIES_FILE", &cfg.Transition.KittingRegistriesFile)
+	setString("HIOPS_TRANSITION_KITTING_REGISTRY_CA_CERT_FILE", &cfg.Transition.KittingRegistryCACertFile)
+	if err := setBool("HIOPS_TRANSITION_KITTING_REGISTRY_ALLOW_INSECURE_HTTP", &cfg.Transition.KittingRegistryAllowInsecureHTTP); err != nil {
+		return err
+	}
+
+	setString("HIOPS_TRANSITION_DELIVERY_SOURCE_BUCKET", &cfg.Transition.DeliverySourceBucket)
+	setString("HIOPS_TRANSITION_DELIVERY_TEMPLATE_TARGET_DIR", &cfg.Transition.DeliveryTemplateTargetDir)
+	setString("HIOPS_TRANSITION_DELIVERY_TEMPLATE_TARGET_BUCKET", &cfg.Transition.DeliveryTemplateTargetBucket)
+	setString("HIOPS_TRANSITION_DELIVERY_PARAMETER_SOURCE_ID", &cfg.Transition.DeliveryParameterSourceID)
+
+	setString("HIOPS_TRANSITION_IMPORT_PATH_KEYWORD", &cfg.Transition.ImportPathKeyword)
+	if err := setInt("HIOPS_TRANSITION_IMPORT_DAY_COUNT", &cfg.Transition.ImportDayCount); err != nil {
+		return err
+	}
+
+	setString("HIOPS_TRANSITION_UPSTREAMS", &cfg.Transition.Upstreams)
+	setString("HIOPS_TRANSITION_SEND_API_ALLOWLIST_FILE", &cfg.Transition.SendAPIAllowlistFile)
+	setString("HIOPS_TRANSITION_STACK_STATUS_REGISTRATIONS", &cfg.Transition.StackStatusRegistrations)
+	setString("HIOPS_TRANSITION_STACK_OPS_COMMANDS", &cfg.Transition.StackOpsCommands)
+	setString("HIOPS_TRANSITION_INSTALLED_ENVIRONMENT", &cfg.Transition.InstalledEnvironment)
+	setString("HIOPS_TRANSITION_INSTALLED_APP_ID", &cfg.Transition.InstalledAppID)
+
 	return nil
 }
 
@@ -532,6 +719,13 @@ func loadSecrets(cfg Config) (Secrets, error) {
 		{"audit.hmac_key_file", cfg.Audit.HMACKeyFile, &s.AuditHMACKey},
 		{"audit.gm_hmac_key_file", cfg.Audit.GMHMACKeyFile, &s.AuditGMHMACKey},
 		{"agent.token_file", cfg.Agent.TokenFile, &s.AgentToken},
+		{"transition.object_store_access_key_file", cfg.Transition.ObjectStoreAccessKeyFile, &s.ObjectStoreAccessKey},
+		{"transition.object_store_secret_key_file", cfg.Transition.ObjectStoreSecretKeyFile, &s.ObjectStoreSecretKey},
+		{"transition.software_object_store_access_key_file", cfg.Transition.SoftwareObjectStoreAccessKeyFile, &s.SoftwareObjectStoreAccessKey},
+		{"transition.software_object_store_secret_key_file", cfg.Transition.SoftwareObjectStoreSecretKeyFile, &s.SoftwareObjectStoreSecretKey},
+		{"transition.kitting_registries_file", cfg.Transition.KittingRegistriesFile, &s.KittingRegistries},
+		{"transition.kitting_registry_ca_cert_file", cfg.Transition.KittingRegistryCACertFile, &s.KittingRegistryCACertPEM},
+		{"transition.send_api_allowlist_file", cfg.Transition.SendAPIAllowlistFile, &s.SendAPIAllowlist},
 	} {
 		val, err := ReadSecretFile(item.label, item.path)
 		if err != nil {
@@ -540,6 +734,41 @@ func loadSecrets(cfg Config) (Secrets, error) {
 		*item.dest = val
 	}
 	return s, nil
+}
+
+func dsnHasPassword(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	if u, err := url.Parse(trimmed); err == nil && u.Scheme != "" && u.User != nil {
+		if _, ok := u.User.Password(); ok {
+			return true
+		}
+	}
+	// Keyword/value PostgreSQL DSN format: password=...
+	for _, field := range strings.Fields(trimmed) {
+		k, v, ok := strings.Cut(field, "=")
+		if ok && strings.EqualFold(k, "password") && strings.Trim(v, "'\"") != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidateRequiredForRun ensures required startup settings exist for hiops admin config check.
+func ValidateRequiredForRun(cfg Config, s Secrets) error {
+	var missing []string
+	if strings.TrimSpace(s.DatabaseURL) == "" {
+		missing = append(missing, "database.url_file / HIOPS_DATABASE_URL_FILE（或不含密码的 database.url）")
+	}
+	if strings.TrimSpace(s.CredentialKey) == "" {
+		missing = append(missing, "security.credential_key_file / HIOPS_SECURITY_CREDENTIAL_KEY_FILE")
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("缺少必填配置项：%s", strings.Join(missing, "、"))
+	}
+	return nil
 }
 
 func Validate(cfg Config, s Secrets) error {
@@ -551,6 +780,9 @@ func Validate(cfg Config, s Secrets) error {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return errors.New("server.external_url 必须为合法的 http 或 https 地址")
 		}
+	}
+	if strings.TrimSpace(cfg.Database.URL) != "" && dsnHasPassword(cfg.Database.URL) {
+		return errors.New("database.url / HIOPS_DATABASE_URL 包含密码，请改用 database.url_file / HIOPS_DATABASE_URL_FILE 指定连接串文件")
 	}
 	if cfg.Database.MaxOpenConns < 1 {
 		return errors.New("database.max_open_conns 必须大于 0")
@@ -622,6 +854,105 @@ func Validate(cfg Config, s Secrets) error {
 	if state := strings.TrimSpace(cfg.Upgrade.StateDir); state != "" && !filepath.IsAbs(state) {
 		return errors.New("HIOPS_UPGRADE_STATE_DIR 必须为绝对路径")
 	}
+
+	// transition validation
+	if err := validateTransition(cfg.Transition, s); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateTransition(t TransitionConfig, s Secrets) error {
+	if err := validateObjectStoreSig("transition.object_store_signature", t.ObjectStoreSignature); err != nil {
+		return err
+	}
+	if err := validateObjectStoreSig("transition.software_object_store_signature", t.SoftwareObjectStoreSignature); err != nil {
+		return err
+	}
+	if t.ObjectStoreEnabled != nil && *t.ObjectStoreEnabled && strings.TrimSpace(t.ObjectStoreEndpoint) == "" {
+		return errors.New("启用 transition.object_store_enabled 时必须配置 transition.object_store_endpoint")
+	}
+	if t.SoftwareObjectStoreEnabled != nil && *t.SoftwareObjectStoreEnabled && strings.TrimSpace(t.SoftwareObjectStoreEndpoint) == "" {
+		return errors.New("启用 transition.software_object_store_enabled 时必须配置 transition.software_object_store_endpoint")
+	}
+	if t.ImportDayCount < 0 {
+		return errors.New("transition.import_day_count 必须为非负整数")
+	}
+	if strings.TrimSpace(s.KittingRegistries) != "" {
+		if err := validateSingleJSONObject("transition.kitting_registries_file", s.KittingRegistries); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(t.Upstreams) != "" {
+		if err := validateSingleJSONObject("transition.upstreams", t.Upstreams); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(s.SendAPIAllowlist) != "" {
+		if err := validateSingleJSONArray("transition.send_api_allowlist_file", s.SendAPIAllowlist); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(t.StackStatusRegistrations) != "" {
+		if err := validateSingleJSONArray("transition.stack_status_registrations", t.StackStatusRegistrations); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(t.StackOpsCommands) != "" {
+		if err := validateSingleJSONArray("transition.stack_ops_commands", t.StackOpsCommands); err != nil {
+			return err
+		}
+	}
+	if err := validateTransitionID("transition.installed_environment", t.InstalledEnvironment); err != nil {
+		return err
+	}
+	if err := validateTransitionID("transition.installed_app_id", t.InstalledAppID); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateObjectStoreSig(name, sig string) error {
+	v := strings.ToLower(strings.TrimSpace(sig))
+	if v != "" && v != "v2" && v != "v4" {
+		return fmt.Errorf("%s 仅支持 v2 或 v4", name)
+	}
+	return nil
+}
+
+func validateTransitionID(name, value string) error {
+	if value == "" {
+		return nil
+	}
+	if !utf8.ValidString(value) || strings.TrimSpace(value) != value || len(value) > 128 || strings.ContainsFunc(value, unicode.IsControl) {
+		return fmt.Errorf("%s 格式无效", name)
+	}
+	return nil
+}
+
+func validateSingleJSONObject(label, raw string) error {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	var parsed map[string]any
+	if err := dec.Decode(&parsed); err != nil || parsed == nil {
+		return fmt.Errorf("%s 必须为合法 JSON 对象", label)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return fmt.Errorf("%s 必须为单个 JSON 对象", label)
+	}
+	return nil
+}
+
+func validateSingleJSONArray(label, raw string) error {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	var parsed []any
+	if err := dec.Decode(&parsed); err != nil || parsed == nil {
+		return fmt.Errorf("%s 必须为合法 JSON 数组", label)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return fmt.Errorf("%s 必须为单个 JSON 数组", label)
+	}
 	return nil
 }
 
@@ -675,6 +1006,13 @@ func fileStatus(path, value string) string {
 	return "未配置"
 }
 
+func configuredStatus(active bool) string {
+	if active {
+		return "已配置"
+	}
+	return "未配置"
+}
+
 func textOrUnset(v string) string {
 	if strings.TrimSpace(v) == "" {
 		return "(未配置)"
@@ -692,6 +1030,7 @@ func (c Config) Summary(s Secrets) string {
 	if tz == "" {
 		tz = "系统默认"
 	}
+	t := c.Transition
 	var b strings.Builder
 	b.WriteString("Hand Infra OPS 配置摘要（不含密钥）:\n")
 	fmt.Fprintf(&b, "  server.listen=%s server.lan_ip=%s server.external_url=%s server.secure_cookie=%t server.agent_binary=%s\n",
@@ -715,5 +1054,29 @@ func (c Config) Summary(s Secrets) string {
 	fmt.Fprintf(&b, "  maintenance.timezone=%s\n", tz)
 	fmt.Fprintf(&b, "  upgrade.state_dir=%s upgrade.dir=%s upgrade.digest=%s\n",
 		textOrUnset(c.Upgrade.StateDir), textOrUnset(c.Upgrade.Dir), textOrUnset(c.Upgrade.Digest))
+	fmt.Fprintf(&b, "  transition.object_store=%s transition.software_object_store=%s transition.software_sources=%s\n",
+		configuredStatus(t.ObjectStoreActive()),
+		configuredStatus(t.SoftwareObjectStoreActive()),
+		configuredStatus(strings.TrimSpace(t.SoftwareSources) != ""))
+	fmt.Fprintf(&b, "  transition.kitting_registry=%s transition.kitting_registries=%s transition.kitting_registry_ca_cert=%s transition.kitting_registry_allow_insecure_http=%t\n",
+		configuredStatus(strings.TrimSpace(t.KittingRegistryURL) != "" || strings.TrimSpace(t.KittingRegistryNamespace) != ""),
+		fileStatus(t.KittingRegistriesFile, s.KittingRegistries),
+		fileStatus(t.KittingRegistryCACertFile, s.KittingRegistryCACertPEM),
+		t.KittingRegistryAllowInsecureHTTP)
+	fmt.Fprintf(&b, "  transition.delivery_source_bucket=%s transition.delivery_template_target_dir=%s transition.delivery_template_target_bucket=%s transition.delivery_parameter_source_id=%s\n",
+		configuredStatus(strings.TrimSpace(t.DeliverySourceBucket) != ""),
+		configuredStatus(strings.TrimSpace(t.DeliveryTemplateTargetDir) != ""),
+		configuredStatus(strings.TrimSpace(t.DeliveryTemplateTargetBucket) != ""),
+		configuredStatus(strings.TrimSpace(t.DeliveryParameterSourceID) != ""))
+	fmt.Fprintf(&b, "  transition.import_path_keyword=%s transition.import_day_count=%s transition.upstreams=%s transition.send_api_allowlist=%s\n",
+		configuredStatus(strings.TrimSpace(t.ImportPathKeyword) != ""),
+		configuredStatus(t.ImportDayCount > 0),
+		configuredStatus(strings.TrimSpace(t.Upstreams) != ""),
+		fileStatus(t.SendAPIAllowlistFile, s.SendAPIAllowlist))
+	fmt.Fprintf(&b, "  transition.stack_status_registrations=%s transition.stack_ops_commands=%s transition.installed_environment=%s transition.installed_app_id=%s\n",
+		configuredStatus(strings.TrimSpace(t.StackStatusRegistrations) != ""),
+		configuredStatus(strings.TrimSpace(t.StackOpsCommands) != ""),
+		configuredStatus(strings.TrimSpace(t.InstalledEnvironment) != ""),
+		configuredStatus(strings.TrimSpace(t.InstalledAppID) != ""))
 	return b.String()
 }

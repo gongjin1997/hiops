@@ -41,11 +41,14 @@ func TestServiceConfigurationErrorReleasesStagingDirectory(t *testing.T) {
 }
 
 func TestAdminConfigCheckOutputsRedactedSummary(t *testing.T) {
+	dbFile := writeTempSecret(t, "db.url", "postgres://hiops:super-db-pass@127.0.0.1:5432/hiops?sslmode=disable")
 	credFile := writeTempSecret(t, "cred.key", strings.Repeat("a1", 32))
 	sm4File := writeTempSecret(t, "sm4.key", strings.Repeat("b2", 16))
 	gmFile := writeTempSecret(t, "gm.key", "secret-gm-key-value")
+	s3AKFile := writeTempSecret(t, "s3.ak", "s3-ak-secret-val")
+	s3SKFile := writeTempSecret(t, "s3.sk", "s3-sk-secret-val")
 	yamlPath := filepath.Join(t.TempDir(), "hiops.yaml")
-	body := "server:\n  listen: \"127.0.0.1:18888\"\n  secure_cookie: true\ndatabase:\n  url: \"postgres://hiops:super-db-pass@127.0.0.1:5432/hiops?sslmode=disable\"\nsecurity:\n  credential_key_file: \"" + credFile + "\"\n  sm4_work_key_file: \"" + sm4File + "\"\n  encrypt_algorithm: \"sm4\"\naudit:\n  gm_hmac_enabled: true\n  gm_hmac_key_file: \"" + gmFile + "\"\n  operation_log_days: 30\n"
+	body := "server:\n  listen: \"127.0.0.1:18888\"\n  secure_cookie: true\ndatabase:\n  url_file: \"" + dbFile + "\"\nsecurity:\n  credential_key_file: \"" + credFile + "\"\n  sm4_work_key_file: \"" + sm4File + "\"\n  encrypt_algorithm: \"sm4\"\naudit:\n  gm_hmac_enabled: true\n  gm_hmac_key_file: \"" + gmFile + "\"\n  operation_log_days: 30\ntransition:\n  object_store_endpoint: \"http://127.0.0.1:9000\"\n  object_store_bucket: \"demo-bucket\"\n  object_store_access_key_file: \"" + s3AKFile + "\"\n  object_store_secret_key_file: \"" + s3SKFile + "\"\n  upstreams: '{\"svc\":\"http://127.0.0.1:19999\"}'\n"
 	if err := os.WriteFile(yamlPath, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -54,13 +57,46 @@ func TestAdminConfigCheckOutputsRedactedSummary(t *testing.T) {
 		t.Fatalf("hiops admin config check failed: %v", err)
 	}
 	text := out.String()
-	if !strings.Contains(text, "Hand Infra OPS 配置摘要") || !strings.Contains(text, "127.0.0.1:18888") || !strings.Contains(text, "audit.operation_log_days=30") {
-		t.Fatalf("unexpected config summary:\n%s", text)
+	for _, want := range []string{
+		"Hand Infra OPS 配置摘要",
+		"127.0.0.1:18888",
+		"audit.operation_log_days=30",
+		"transition.object_store=已配置",
+		"transition.upstreams=已配置",
+		"transition.send_api_allowlist=未配置",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("summary missing %q:\n%s", want, text)
+		}
 	}
-	for _, secret := range []string{"super-db-pass", "secret-gm-key-value", strings.Repeat("a1", 32), strings.Repeat("b2", 16)} {
+	for _, secret := range []string{"super-db-pass", "secret-gm-key-value", "s3-ak-secret-val", "s3-sk-secret-val", strings.Repeat("a1", 32), strings.Repeat("b2", 16)} {
 		if strings.Contains(text, secret) {
 			t.Fatalf("summary leaked secret %q:\n%s", secret, text)
 		}
+	}
+}
+
+func TestAdminConfigCheckFailsWhenRequiredFieldsMissing(t *testing.T) {
+	t.Setenv("HIOPS_DATABASE_URL", "")
+	t.Setenv("HIOPS_DATABASE_URL_FILE", "")
+	t.Setenv("HIOPS_SECURITY_CREDENTIAL_KEY_FILE", "")
+	emptyYAML := filepath.Join(t.TempDir(), "empty.yaml")
+	if err := os.WriteFile(emptyYAML, []byte("server:\n  listen: \"127.0.0.1:18888\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := run([]string{"admin", "config", "check", "--config", emptyYAML}, &out); err == nil {
+		t.Fatal("expected admin config check to fail when database and credential_key are missing")
+	}
+
+	// Missing credential key alone must also fail.
+	dbFile := writeTempSecret(t, "db.url", "postgres://hiops:pass@127.0.0.1:5432/hiops?sslmode=disable")
+	onlyDBYAML := filepath.Join(t.TempDir(), "only-db.yaml")
+	if err := os.WriteFile(onlyDBYAML, []byte("database:\n  url_file: \""+dbFile+"\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"admin", "config", "check", "--config", onlyDBYAML}, &out); err == nil || !strings.Contains(err.Error(), "HIOPS_SECURITY_CREDENTIAL_KEY_FILE") {
+		t.Fatalf("expected missing credential key error, got: %v", err)
 	}
 }
 

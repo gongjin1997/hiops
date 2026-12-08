@@ -41,6 +41,12 @@ type gatewayRule struct {
 	Enabled                   bool
 }
 
+// ValidateUpstreams validates transitional upstream alias JSON before server start.
+func ValidateUpstreams(raw string) error {
+	_, err := parseUpstreams(raw)
+	return err
+}
+
 func parseUpstreams(raw string) (map[string]*url.URL, error) {
 	out := map[string]*url.URL{}
 	if raw == "" {

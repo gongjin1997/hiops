@@ -82,6 +82,35 @@ func WithCloudRuntime(provider *Provider, endpoint, _ string, catalog ...CloudCa
 	return &out, nil
 }
 
+// WithStackOpsCommands parses and attaches transitional stack operation command
+// registrations without requiring the removed cloud runtime endpoint.
+func WithStackOpsCommands(provider *Provider, raw string) (*Provider, error) {
+	if strings.TrimSpace(raw) == "" {
+		return provider, nil
+	}
+	commands, err := parseSaltCommandRegistry(raw)
+	if err != nil {
+		return nil, err
+	}
+	out := Provider{}
+	if provider != nil {
+		out = *provider
+	}
+	if out.cloudRuntime == nil {
+		out.cloudRuntime = &CloudRuntime{
+			saltCommands: commands,
+			client: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			}},
+		}
+	} else {
+		copied := *out.cloudRuntime
+		copied.saltCommands = commands
+		out.cloudRuntime = &copied
+	}
+	return &out, nil
+}
+
 func (c *CloudRuntime) saltRequest(ctx context.Context, app, actor string, body document, timeout time.Duration) (document, error) {
 	return c.saltOperation(ctx, app, actor, c.catalog.SaltAPIKey, body, timeout)
 }

@@ -81,7 +81,7 @@ func run(args []string, stdout io.Writer) error {
 	}
 
 	if sec.DatabaseURL == "" {
-		return errors.New("请配置 database.url / HIOPS_DATABASE_URL 或 HIOPS_DATABASE_URL_FILE")
+		return errors.New("请配置 database.url_file / HIOPS_DATABASE_URL_FILE（或不含密码的 database.url / HIOPS_DATABASE_URL）")
 	}
 	options, err := configuredPlatform(cfg, sec)
 	if err != nil {
@@ -181,6 +181,9 @@ func runAdmin(args []string, stdout io.Writer) error {
 		}
 		cfg, sec, err := conf.LoadDefault(configPath)
 		if err != nil {
+			return err
+		}
+		if err := conf.ValidateRequiredForRun(cfg, sec); err != nil {
 			return err
 		}
 		if _, err := configuredPlatform(cfg, sec); err != nil {

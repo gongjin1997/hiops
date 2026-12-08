@@ -92,7 +92,113 @@ maintenance:
 	}
 }
 
-func TestLoadRejectsUnknownEnvAndDirectSecrets(t *testing.T) {
+func TestTransitionConfigParsingValidationAndSummary(t *testing.T) {
+	dir := t.TempDir()
+	akFile := writeSecret(t, "s3-ak", "ak-secret-default-123\n")
+	skFile := writeSecret(t, "s3-sk", "sk-secret-default-456\n")
+	swAKFile := writeSecret(t, "sw-ak", "ak-secret-soft-789\n")
+	swSKFile := writeSecret(t, "sw-sk", "sk-secret-soft-012\n")
+	regAuthFile := writeSecret(t, "reg-auth.json", `{"127.0.0.1:5000":{"username":"reguser","password":"reg-password-secret"}}`)
+	caFile := writeSecret(t, "reg-ca.pem", "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n")
+	sendAPIFile := writeSecret(t, "sendapi.json", `[{"environment":"prod-a","appId":"app-a","urlPrefix":"https://127.0.0.1/api/","accessKey":"api-ak-secret","secretKey":"api-sk-secret"}]`)
+
+	yamlPath := filepath.Join(dir, "hiops.yaml")
+	yamlBody := `
+transition:
+  object_store_enabled: true
+  object_store_endpoint: "http://127.0.0.1:9000"
+  object_store_bucket: "delivery-bucket"
+  object_store_access_key_file: "` + akFile + `"
+  object_store_secret_key_file: "` + skFile + `"
+  object_store_region: "cn-east-1"
+  object_store_signature: "v4"
+  software_object_store_enabled: true
+  software_object_store_endpoint: "http://127.0.0.1:9001"
+  software_object_store_bucket: "software-bucket"
+  software_object_store_access_key_file: "` + swAKFile + `"
+  software_object_store_secret_key_file: "` + swSKFile + `"
+  software_object_store_region: "cn-east-1"
+  software_object_store_signature: "v2"
+  software_sources: "local,s3"
+  kitting_registry_url: "http://127.0.0.1:5000"
+  kitting_registry_namespace: "platform"
+  kitting_registries_file: "` + regAuthFile + `"
+  kitting_registry_ca_cert_file: "` + caFile + `"
+  kitting_registry_allow_insecure_http: true
+  delivery_source_bucket: "kit-src"
+  delivery_template_target_dir: "/srv/templates"
+  delivery_template_target_bucket: "kit-tpl"
+  delivery_parameter_source_id: "src-1"
+  import_path_keyword: "deploy_manifest"
+  import_day_count: 14
+  upstreams: '{"svc":"http://127.0.0.1:18081"}'
+  send_api_allowlist_file: "` + sendAPIFile + `"
+  stack_status_registrations: '[]'
+  stack_ops_commands: '[]'
+  installed_environment: "prod-a"
+  installed_app_id: "app-a"
+`
+	if err := os.WriteFile(yamlPath, []byte(yamlBody), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, sec, err := Load(yamlPath, []string{
+		"HIOPS_TRANSITION_IMPORT_DAY_COUNT=30",
+		"HIOPS_TRANSITION_INSTALLED_ENVIRONMENT=prod-b",
+	})
+	if err != nil {
+		t.Fatalf("Load transition YAML failed: %v", err)
+	}
+	if !cfg.Transition.ObjectStoreActive() || !cfg.Transition.SoftwareObjectStoreActive() {
+		t.Fatal("expected transition object stores to be active")
+	}
+	if cfg.Transition.ImportDayCount != 30 || cfg.Transition.InstalledEnvironment != "prod-b" || cfg.Transition.InstalledAppID != "app-a" {
+		t.Fatalf("unexpected transition override values: %+v", cfg.Transition)
+	}
+	if sec.ObjectStoreAccessKey != "ak-secret-default-123" || sec.ObjectStoreSecretKey != "sk-secret-default-456" ||
+		sec.SoftwareObjectStoreAccessKey != "ak-secret-soft-789" || sec.SoftwareObjectStoreSecretKey != "sk-secret-soft-012" ||
+		!strings.Contains(sec.KittingRegistries, "reg-password-secret") ||
+		!strings.Contains(sec.SendAPIAllowlist, "api-sk-secret") {
+		t.Fatal("transition secret files were not loaded cleanly")
+	}
+
+	summary := cfg.Summary(sec)
+	for _, want := range []string{
+		"transition.object_store=已配置",
+		"transition.software_object_store=已配置",
+		"transition.software_sources=已配置",
+		"transition.kitting_registry=已配置",
+		"transition.kitting_registries=已配置(文件)",
+		"transition.kitting_registry_ca_cert=已配置(文件)",
+		"transition.delivery_source_bucket=已配置",
+		"transition.delivery_template_target_dir=已配置",
+		"transition.delivery_template_target_bucket=已配置",
+		"transition.delivery_parameter_source_id=已配置",
+		"transition.import_path_keyword=已配置",
+		"transition.import_day_count=已配置",
+		"transition.upstreams=已配置",
+		"transition.send_api_allowlist=已配置(文件)",
+		"transition.stack_status_registrations=已配置",
+		"transition.stack_ops_commands=已配置",
+		"transition.installed_environment=已配置",
+		"transition.installed_app_id=已配置",
+	} {
+		if !strings.Contains(summary, want) {
+			t.Fatalf("summary missing %q:\n%s", want, summary)
+		}
+	}
+	for _, secret := range []string{
+		"ak-secret-default-123", "sk-secret-default-456",
+		"ak-secret-soft-789", "sk-secret-soft-012",
+		"reg-password-secret", "api-ak-secret", "api-sk-secret",
+	} {
+		if strings.Contains(summary, secret) {
+			t.Fatalf("summary leaked transition secret %q:\n%s", secret, summary)
+		}
+	}
+}
+
+func TestLoadRejectsUnknownEnvAndDirectSecretsAndPasswordInDatabaseURL(t *testing.T) {
 	if _, _, err := Load("", []string{"HIOPS_NOT_A_REAL_OPTION=1"}); err == nil || !strings.Contains(err.Error(), "HIOPS_NOT_A_REAL_OPTION") {
 		t.Fatalf("expected unknown HIOPS_ env error, got: %v", err)
 	}
@@ -104,6 +210,49 @@ func TestLoadRejectsUnknownEnvAndDirectSecrets(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), wantHint) || strings.Contains(err.Error(), "plaintext-secret-value") {
 			t.Fatalf("direct secret %s should be rejected with hint %s and no leak, got: %v", envKey, wantHint, err)
 		}
+	}
+
+	// Database URL containing password must use database.url_file / HIOPS_DATABASE_URL_FILE.
+	for _, tc := range []struct {
+		name string
+		dsn  string
+		pass string
+	}{
+		{"url with password", "postgres://hiops:InlineDBSecret99@127.0.0.1:5432/hiops?sslmode=disable", "InlineDBSecret99"},
+		{"kv dsn with password", "host=127.0.0.1 user=hiops password=InlineKVSecret88 dbname=hiops", "InlineKVSecret88"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := Load("", []string{"HIOPS_DATABASE_URL=" + tc.dsn})
+			if err == nil || !strings.Contains(err.Error(), "HIOPS_DATABASE_URL_FILE") || strings.Contains(err.Error(), tc.pass) {
+				t.Fatalf("expected password DSN rejection without secret leak, got: %v", err)
+			}
+		})
+	}
+	// Passwordless database.url (e.g. local trust/peer auth) remains valid.
+	if _, sec, err := Load("", []string{"HIOPS_DATABASE_URL=postgres://hiops@127.0.0.1:5432/hiops?sslmode=disable"}); err != nil || sec.DatabaseURL == "" {
+		t.Fatalf("passwordless database.url should succeed, got: %v", err)
+	}
+}
+
+func TestValidateRequiredForRun(t *testing.T) {
+	cfg, sec, err := Load("", nil)
+	if err != nil {
+		t.Fatalf("empty Load should succeed before required check: %v", err)
+	}
+	if err := ValidateRequiredForRun(cfg, sec); err == nil || !strings.Contains(err.Error(), "HIOPS_DATABASE_URL_FILE") || !strings.Contains(err.Error(), "HIOPS_SECURITY_CREDENTIAL_KEY_FILE") {
+		t.Fatalf("expected missing required fields error, got: %v", err)
+	}
+	dbFile := writeSecret(t, "db.url", "postgres://hiops:pass@127.0.0.1:5432/hiops?sslmode=disable")
+	credFile := writeSecret(t, "cred.key", strings.Repeat("ab", 32))
+	cfg, sec, err = Load("", []string{
+		"HIOPS_DATABASE_URL_FILE=" + dbFile,
+		"HIOPS_SECURITY_CREDENTIAL_KEY_FILE=" + credFile,
+	})
+	if err != nil {
+		t.Fatalf("valid Load failed: %v", err)
+	}
+	if err := ValidateRequiredForRun(cfg, sec); err != nil {
+		t.Fatalf("ValidateRequiredForRun unexpectedly failed: %v", err)
 	}
 }
 
@@ -124,6 +273,8 @@ func TestLoadRejectsUnknownYAMLKeyAndBadValues(t *testing.T) {
 	badWork := writeSecret(t, "bad-work", "short-work")
 	badSM4 := writeSecret(t, "bad-sm4", "bad-sm4-key")
 	badEnvKeys := writeSecret(t, "bad-env-keys", `{"env1":"too-short"}`)
+	badRegJSON := writeSecret(t, "bad-reg.json", `not-json-secret`)
+	badSendAPIJSON := writeSecret(t, "bad-sendapi.json", `{"not":"an-array"}`)
 
 	cases := []struct {
 		name   string
@@ -147,6 +298,18 @@ func TestLoadRejectsUnknownYAMLKeyAndBadValues(t *testing.T) {
 		{"bad upgrade digest", []string{"HIOPS_UPGRADE_DIGEST=not-hex"}, ""},
 		{"relative upgrade state dir", []string{"HIOPS_UPGRADE_STATE_DIR=relative/state"}, ""},
 		{"missing secret file", []string{"HIOPS_AUDIT_HMAC_KEY_FILE=/nonexistent/hiops/secret"}, ""},
+		{"transition bad object store sig", []string{"HIOPS_TRANSITION_OBJECT_STORE_SIGNATURE=v9"}, ""},
+		{"transition bad software object store sig", []string{"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SIGNATURE=sigv1"}, ""},
+		{"transition object store enabled without endpoint", []string{"HIOPS_TRANSITION_OBJECT_STORE_ENABLED=true"}, ""},
+		{"transition software object store enabled without endpoint", []string{"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ENABLED=true"}, ""},
+		{"transition negative import day count", []string{"HIOPS_TRANSITION_IMPORT_DAY_COUNT=-1"}, ""},
+		{"transition malformed upstreams json", []string{"HIOPS_TRANSITION_UPSTREAMS=[1,2]"}, ""},
+		{"transition malformed registries file", []string{"HIOPS_TRANSITION_KITTING_REGISTRIES_FILE=" + badRegJSON}, "not-json-secret"},
+		{"transition malformed send api file", []string{"HIOPS_TRANSITION_SEND_API_ALLOWLIST_FILE=" + badSendAPIJSON}, ""},
+		{"transition malformed stack status json", []string{"HIOPS_TRANSITION_STACK_STATUS_REGISTRATIONS={}"}, ""},
+		{"transition malformed stack ops json", []string{"HIOPS_TRANSITION_STACK_OPS_COMMANDS={}"}, ""},
+		{"transition invalid installed env", []string{"HIOPS_TRANSITION_INSTALLED_ENVIRONMENT=  padded  "}, ""},
+		{"transition invalid installed app", []string{"HIOPS_TRANSITION_INSTALLED_APP_ID=bad\napp"}, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
