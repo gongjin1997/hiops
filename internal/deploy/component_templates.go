@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,11 @@ const (
 	ComponentTemplatePrefix = ServicePrefix + "/component/template"
 	componentTemplateFamily = "ops_component_template_t"
 	maxComponentImportSize  = 200
+
+	ComponentTypeGeneral    = "通用"
+	ComponentStatusActive   = "active"
+	ComponentStatusDisabled = "已停用"
+	componentRetiredReason  = "原外部模板类型或格式已停用，仅支持查看或删除"
 )
 
 func (s service) registerComponentTemplates(m *http.ServeMux, access func(http.Handler) http.Handler) {
@@ -28,6 +34,133 @@ func (s service) registerComponentTemplates(m *http.ServeMux, access func(http.H
 	m.Handle("POST "+ComponentTemplatePrefix+"/update", access(s.handle(s.updateComponentTemplate)))
 	m.Handle("POST "+ComponentTemplatePrefix+"/import", access(http.HandlerFunc(s.importComponentTemplatesHTTP)))
 	m.Handle("DELETE "+ComponentTemplatePrefix+"/delete/{id}", access(http.HandlerFunc(s.deleteComponentTemplateHTTP)))
+}
+
+func normalizeComponentType(raw string) (string, bool) {
+	v := strings.TrimSpace(raw)
+	if v == ComponentTypeGeneral || strings.EqualFold(v, "general") {
+		return ComponentTypeGeneral, true
+	}
+	return "", false
+}
+
+func normalizeComponentContentType(raw string) (string, bool) {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "JSON":
+		return "JSON", true
+	case "YAML":
+		return "YAML", true
+	default:
+		return "", false
+	}
+}
+
+func isComponentTemplateDisabled(doc document) bool {
+	if doc == nil {
+		return false
+	}
+	if b, ok := doc["disabled"].(bool); ok && b {
+		return true
+	}
+	if strings.TrimSpace(doc.string("status")) == ComponentStatusDisabled {
+		return true
+	}
+	typ := strings.TrimSpace(doc.string("type"))
+	ct := strings.ToUpper(strings.TrimSpace(doc.string("contentType")))
+	if ct != "JSON" && ct != "YAML" {
+		return true
+	}
+	if typ != ComponentTypeGeneral && !strings.EqualFold(typ, "general") && typ != httpx.LegacyComponentType {
+		return true
+	}
+	return false
+}
+
+func normalizeComponentTemplateForRead(doc document) document {
+	if doc == nil {
+		return doc
+	}
+	out := make(document, len(doc)+3)
+	for k, v := range doc {
+		out[k] = v
+	}
+	if isComponentTemplateDisabled(doc) {
+		out["status"] = ComponentStatusDisabled
+		out["disabled"] = true
+		if strings.TrimSpace(out.string("retiredReason")) == "" {
+			out["retiredReason"] = componentRetiredReason
+		}
+		return out
+	}
+	out["type"] = ComponentTypeGeneral
+	if ct, ok := normalizeComponentContentType(out.string("contentType")); ok {
+		out["contentType"] = ct
+	}
+	out["status"] = ComponentStatusActive
+	out["disabled"] = false
+	delete(out, "retiredReason")
+	return out
+}
+
+// MigrateComponentTemplatesTx upgrades legacy native component templates to
+// the converged "通用" type (JSON/YAML) and marks retired external types/TF
+// templates as "已停用" (viewable and deletable, but not editable or usable).
+func MigrateComponentTemplatesTx(ctx context.Context, tx *sql.Tx) (int, error) {
+	table := store.LegacyTablePrefix + "deployment_doc"
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists); err != nil {
+		return 0, err
+	}
+	if !exists {
+		return 0, nil
+	}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id, payload FROM `+table+` WHERE family=$1 ORDER BY seq ASC`, componentTemplateFamily)
+	if err != nil {
+		return 0, err
+	}
+	type entry struct {
+		id  string
+		doc document
+	}
+	var list []entry
+	for rows.Next() {
+		var id string
+		var raw []byte
+		if err := rows.Scan(&id, &raw); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		var d document
+		if err := json.Unmarshal(raw, &d); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		list = append(list, entry{id: id, doc: d})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+
+	migrated := 0
+	for _, item := range list {
+		cur := item.doc
+		next := normalizeComponentTemplateForRead(cur)
+		if cur.string("type") == next.string("type") &&
+			cur.string("contentType") == next.string("contentType") &&
+			cur.string("status") == next.string("status") &&
+			cur["disabled"] == next["disabled"] &&
+			cur.string("retiredReason") == next.string("retiredReason") {
+			continue
+		}
+		if err := saveDocument(ctx, tx, componentTemplateFamily, item.id, next); err != nil {
+			return migrated, err
+		}
+		migrated++
+	}
+	return migrated, nil
 }
 
 func validateComponentTemplate(doc document, requireID bool) error {
@@ -54,18 +187,15 @@ func validateComponentTemplate(doc document, requireID bool) error {
 	if utf8.RuneCountInString(name) > 64 {
 		return modelError("组件模板名称长度不能超过64个字符")
 	}
-	switch typ {
-	case "IAC", httpx.LegacyComponentTypeExternal, httpx.LegacyComponentType:
-	default:
-		return modelError("组件模板类型取值只能是IAC、" + httpx.LegacyComponentTypeExternal + "、" + httpx.LegacyComponentType)
+	if _, ok := normalizeComponentType(typ); !ok {
+		return modelError("组件模板类型只支持“通用”")
 	}
 	if utf8.RuneCountInString(group) > 64 {
 		return modelError("组件模板分组长度不能超过64个字符")
 	}
-	switch contentType {
-	case "JSON", "YAML", "TF":
-	default:
-		return modelError("组件模板内容类型取值只能是JSON、YAML、TF")
+	normalizedCT, ok := normalizeComponentContentType(contentType)
+	if !ok {
+		return modelError("组件模板内容类型只支持 JSON、YAML")
 	}
 	if strings.TrimSpace(content) == "" {
 		return modelError("组件模板内容不能为空")
@@ -76,22 +206,20 @@ func validateComponentTemplate(doc document, requireID bool) error {
 	if utf8.RuneCountInString(desc) > 5000 {
 		return modelError("组件模板描述长度不能超过5000个字符")
 	}
-	if !validComponentTemplateContent(contentType, content) {
+	if !validComponentTemplateContent(normalizedCT, content) {
 		return modelError("组件模板内容格式错误，请检查!")
 	}
 	return nil
 }
 
 func validComponentTemplateContent(contentType, content string) bool {
-	switch contentType {
+	switch strings.ToUpper(strings.TrimSpace(contentType)) {
 	case "JSON":
 		var parsed any
 		return json.Unmarshal([]byte(content), &parsed) == nil
 	case "YAML":
 		var parsed any
 		return yaml.Unmarshal([]byte(content), &parsed) == nil
-	case "TF":
-		return strings.TrimSpace(content) != ""
 	default:
 		return false
 	}
@@ -136,10 +264,16 @@ func (s service) queryComponentTemplates(r *http.Request, in document) (reply, e
 	typeFilter := strings.TrimSpace(in.string("type"))
 	groupFilter := strings.TrimSpace(in.string("group"))
 	ctFilter := strings.TrimSpace(in.string("contentType"))
+	statusFilter := strings.TrimSpace(in.string("status"))
+	usableOnly, _ := in["usableOnly"].(bool)
 	keyword := strings.ToLower(strings.TrimSpace(in.string("keyword")))
 
 	filtered := make([]document, 0, len(all))
-	for _, d := range all {
+	for _, raw := range all {
+		d := normalizeComponentTemplateForRead(raw)
+		if usableOnly && isComponentTemplateDisabled(d) {
+			continue
+		}
 		if idFilter != "" && d.string("id") != idFilter {
 			continue
 		}
@@ -155,7 +289,10 @@ func (s service) queryComponentTemplates(r *http.Request, in document) (reply, e
 		if groupFilter != "" && d.string("group") != groupFilter {
 			continue
 		}
-		if ctFilter != "" && d.string("contentType") != ctFilter {
+		if ctFilter != "" && !strings.EqualFold(d.string("contentType"), ctFilter) {
+			continue
+		}
+		if statusFilter != "" && d.string("status") != statusFilter {
 			continue
 		}
 		if keyword != "" {
@@ -213,15 +350,19 @@ func (s service) saveComponentTemplate(r *http.Request, in document) (reply, err
 	now := time.Now().Format(timeFormat)
 	user := r.Header.Get("userid")
 	id := uuid()
+	normalizedType, _ := normalizeComponentType(in.string("type"))
+	normalizedCT, _ := normalizeComponentContentType(in.string("contentType"))
 	doc := document{
 		"id":              id,
 		"code":            code,
 		"name":            name,
-		"type":            strings.TrimSpace(in.string("type")),
+		"type":            normalizedType,
 		"group":           strings.TrimSpace(in.string("group")),
-		"contentType":     strings.TrimSpace(in.string("contentType")),
+		"contentType":     normalizedCT,
 		"content":         in.string("content"),
 		"desc":            in.string("desc"),
+		"status":          ComponentStatusActive,
+		"disabled":        false,
 		"createdBy":       user,
 		"createdDate":     now,
 		"lastUpdatedBy":   user,
@@ -238,10 +379,10 @@ func (s service) saveComponentTemplate(r *http.Request, in document) (reply, err
 }
 
 func (s service) updateComponentTemplate(r *http.Request, in document) (reply, error) {
-	if err := validateComponentTemplate(in, true); err != nil {
-		return reply{}, err
-	}
 	id := strings.TrimSpace(in.string("id"))
+	if id == "" {
+		return reply{}, modelError("组件模板id不能为空!")
+	}
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		return reply{}, err
@@ -253,11 +394,25 @@ func (s service) updateComponentTemplate(r *http.Request, in document) (reply, e
 		return reply{}, err
 	}
 	var current document
+	for _, existing := range all {
+		if existing.string("id") == id {
+			current = existing
+			break
+		}
+	}
+	if current == nil {
+		return reply{}, modelError("组件模板不存在!")
+	}
+	if isComponentTemplateDisabled(current) {
+		return reply{}, modelError("组件模板已停用，仅支持查看或删除，不可编辑或使用")
+	}
+	if err := validateComponentTemplate(in, true); err != nil {
+		return reply{}, err
+	}
 	code := strings.TrimSpace(in.string("code"))
 	name := strings.TrimSpace(in.string("name"))
 	for _, existing := range all {
 		if existing.string("id") == id {
-			current = existing
 			continue
 		}
 		if existing.string("code") == code {
@@ -267,20 +422,21 @@ func (s service) updateComponentTemplate(r *http.Request, in document) (reply, e
 			return reply{}, modelError("组件模板名称已经存在!")
 		}
 	}
-	if current == nil {
-		return reply{}, modelError("组件模板不存在!")
-	}
 	now := time.Now().Format(timeFormat)
 	user := r.Header.Get("userid")
+	normalizedType, _ := normalizeComponentType(in.string("type"))
+	normalizedCT, _ := normalizeComponentContentType(in.string("contentType"))
 	doc := document{
 		"id":              id,
 		"code":            code,
 		"name":            name,
-		"type":            strings.TrimSpace(in.string("type")),
+		"type":            normalizedType,
 		"group":           strings.TrimSpace(in.string("group")),
-		"contentType":     strings.TrimSpace(in.string("contentType")),
+		"contentType":     normalizedCT,
 		"content":         in.string("content"),
 		"desc":            in.string("desc"),
+		"status":          ComponentStatusActive,
+		"disabled":        false,
 		"createdBy":       current.string("createdBy"),
 		"createdDate":     current.string("createdDate"),
 		"lastUpdatedBy":   user,
@@ -386,6 +542,10 @@ func (s service) importComponentTemplatesHTTP(w http.ResponseWriter, r *http.Req
 		name := strings.TrimSpace(item.string("name"))
 		var id, createdBy, createdDate string
 		if prev, ok := byCode[code]; ok {
+			if isComponentTemplateDisabled(prev) {
+				failures = append(failures, "组件模板已停用，不可更新或使用: "+code)
+				continue
+			}
 			if other, nameTaken := byName[name]; nameTaken && other.string("id") != prev.string("id") {
 				failures = append(failures, "组件模板名称冲突: "+name)
 				continue
@@ -403,15 +563,19 @@ func (s service) importComponentTemplatesHTTP(w http.ResponseWriter, r *http.Req
 			createdDate = now
 			imported++
 		}
+		normalizedType, _ := normalizeComponentType(item.string("type"))
+		normalizedCT, _ := normalizeComponentContentType(item.string("contentType"))
 		doc := document{
 			"id":              id,
 			"code":            code,
 			"name":            name,
-			"type":            strings.TrimSpace(item.string("type")),
+			"type":            normalizedType,
 			"group":           strings.TrimSpace(item.string("group")),
-			"contentType":     strings.TrimSpace(item.string("contentType")),
+			"contentType":     normalizedCT,
 			"content":         item.string("content"),
 			"desc":            item.string("desc"),
+			"status":          ComponentStatusActive,
+			"disabled":        false,
 			"createdBy":       createdBy,
 			"createdDate":     createdDate,
 			"lastUpdatedBy":   user,

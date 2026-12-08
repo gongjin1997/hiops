@@ -53,11 +53,14 @@ func (s service) readKitMount(app, version string) (kittingCatalog, error) {
 	}
 	defer root.Close()
 	count, total := 0, 0
-	err = fs.WalkDir(root.FS(), "templates/appdeploy", func(name string, item fs.DirEntry, walkErr error) error {
+	err = fs.WalkDir(root.FS(), "templates", func(name string, item fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return modelError("读取齐套挂载目录失败")
 		}
 		if item.IsDir() {
+			if name == "templates/package" || name == "templates/iac" {
+				return fs.SkipDir
+			}
 			count++
 			if count > maxKittingObjects {
 				return modelError("齐套制品目录过多")

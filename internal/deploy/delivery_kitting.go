@@ -38,7 +38,7 @@ func (k DeliveryKitting) QueryMonitoringTemplates(w http.ResponseWriter, r *http
 // Versioned exports reuse the same bound attachment and configuration import as AppDeploy.
 func (k DeliveryKitting) ImportMonitoringTemplate(r *http.Request, raw []byte, key, mode string) (string, error) {
 	version, rest, ok := strings.Cut(key, "/")
-	if !ok || !strings.HasPrefix(rest, "templates/appdeploy/") {
+	if !ok || !isKittingTemplatePath(rest) {
 		version = ""
 	} else if err := validateKittingVersion(version); err != nil {
 		return "", err

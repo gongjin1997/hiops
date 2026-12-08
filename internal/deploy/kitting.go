@@ -143,7 +143,7 @@ func (s service) readKitting(ctx context.Context, app, version, storage string) 
 		return catalog, modelError("未配置齐套对象存储")
 	}
 	catalog = newKittingCatalog()
-	dirs := []string{version + "/templates/appdeploy/"}
+	dirs := []string{version + "/templates/"}
 	readCount, total := 0, 0
 	for len(dirs) > 0 {
 		if len(dirs) > maxKittingObjects {
@@ -159,6 +159,11 @@ func (s service) readKitting(ctx context.Context, app, version, storage string) 
 			key := strings.TrimSuffix(entry.Key, "/")
 			if !fs.ValidPath(key) || key == "." || strings.ContainsAny(key, "\\:\x00\r\n") {
 				return catalog, modelError("齐套制品对象路径无效")
+			}
+			rel, _ := strings.CutPrefix(key, version+"/")
+			if rel == "templates/package" || strings.HasPrefix(rel, "templates/package/") ||
+				rel == "templates/iac" || strings.HasPrefix(rel, "templates/iac/") {
+				continue
 			}
 			if entry.Folder {
 				readCount++

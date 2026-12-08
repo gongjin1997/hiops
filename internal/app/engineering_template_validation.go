@@ -3,17 +3,12 @@ package app
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
-	"net/http"
-	"regexp"
 	"sort"
 	"strings"
 
 	"hiops/internal/delivery"
 	"hiops/internal/deploy"
 )
-
-var engineeringExpression = regexp.MustCompile(`\$\{([^}]+)\}`)
 
 func (s *Server) validateQueuedEngineeringTemplate(ctx context.Context, project engineeringProjectTemplate, job engineeringTemplateWork) (portalInput, error) {
 	var captured delivery.TemplateServiceSnapshot
@@ -27,15 +22,19 @@ func (s *Server) validateQueuedEngineeringTemplate(ctx context.Context, project 
 	return s.validateEngineeringTemplate(ctx, project, job.row, captured)
 }
 
-// A nil snapshot denotes an already accepted pre-migration task. Its original
-// submit-time values cannot be recovered, so keep its previous binding rules.
-func (s *Server) validateEngineeringTemplate(ctx context.Context, project engineeringProjectTemplate, row portalInput, captured delivery.TemplateServiceSnapshot) (portalInput, error) {
+// validateEngineeringTemplate performs platform-native template checks
+// (required parameters, ${...} references, step field rules, and registered
+// script prechecks). External IaC grammar checks are retired.
+func (s *Server) validateEngineeringTemplate(ctx context.Context, _ engineeringProjectTemplate, row portalInput, captured delivery.TemplateServiceSnapshot) (portalInput, error) {
 	app := s.legacyAppID()
 	kind := strings.ToLower(portalText(row, "deployType"))
-	if kind != "appdeploy" && kind != "iac" {
+	if kind == "iac" {
+		return nil, basicInvalid("已停用外部 IaC 模板校验，请使用平台原生模板")
+	}
+	if kind != "appdeploy" {
 		return nil, basicInvalid("未知的模板部署类型")
 	}
-	if owner := portalText(row, "appid"); kind == "appdeploy" && owner != "" && owner != app {
+	if owner := portalText(row, "appid"); owner != "" && owner != app {
 		return nil, basicInvalid("模板不属于当前应用")
 	}
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
@@ -50,122 +49,16 @@ func (s *Server) validateEngineeringTemplate(ctx context.Context, project engine
 			return nil, e
 		}
 	}
-	if kind == "appdeploy" {
-		return s.checkApplicationTemplate(ctx, tx, app, row, captured, legacyValues)
-	}
-	var projectType string
-	if e = tx.QueryRowContext(ctx, "SELECT coalesce(type,'') FROM legacy_deploy_project WHERE id=$1", project.id).Scan(&projectType); e != nil {
-		return nil, e
-	}
-	id := strings.TrimSpace(portalText(row, "id"))
-	version := strings.TrimSpace(portalText(row, "version"))
-	if id == "" || version == "" || len(id) > 512 || len(version) > 512 {
-		return nil, basicInvalid("IaC 模板编号或版本无效")
-	}
-	if e = tx.Commit(); e != nil {
-		return nil, e
-	}
-	if s.options.IaCProvider == nil {
-		return nil, basicInvalid("当前环境未配置外部 IaC 提供方")
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "/rest/v2/template/detail", nil)
-	if err != nil {
-		return nil, err
-	}
-	document, e := s.readProviderIaCTemplate(request, id, version)
-	if e != nil {
-		return nil, e
-	}
-	const native = false
-	overrides := legacyValues.Service
-	if captured != nil {
-		values, err := delivery.ResolveTemplateServiceParameters(captured, s.options.Delivery.CredentialKey)
-		if err != nil {
-			return nil, err
-		}
-		overrides = make(map[string]delivery.TemplateValue, len(values))
-		for _, entry := range values {
-			overrides[entry.Name] = entry.TemplateValue
-		}
-	}
-	var grammar portalInput
-	if native && projectType != "deploy" {
-		grammar = nativeTemplateGrammar(document, false)
-		if grammar["success"] != true {
-			return templateGrammarFailure(grammar), nil
-		}
-	}
-	inputs, data, e := applyTemplateOverrides(document, native, overrides)
-	if e != nil {
-		return nil, e
-	}
-	raw, e := json.Marshal(document)
-	if e != nil {
-		return nil, e
-	}
-	var expected []string
-	keys := map[string]bool{}
-	for _, ref := range engineeringExpression.FindAllStringSubmatch(string(raw), -1) {
-		if !strings.Contains(ref[1], "::") && !keys[ref[1]] {
-			keys[ref[1]] = true
-			expected = append(expected, ref[1])
-		}
-	}
-	sort.Strings(expected)
-	resolved := legacyValues.Global
-	if captured != nil {
-		// The selected template (including a remote revision) must be read
-		// before taking the current global values. Never hold a DB transaction
-		// while waiting for the provider.
-		current, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-		if err != nil {
-			return nil, err
-		}
-		resolved, err = delivery.ReadTemplateGlobalValues(ctx, current, app, s.options.Delivery.CredentialKey)
-		_ = current.Rollback()
-		if err != nil {
-			return nil, err
-		}
-	}
-	for _, declaration := range []portalInput{inputs, data} {
-		for key := range declaration {
-			item := mapField(declaration, key)
-			if item == nil {
-				return nil, basicInvalid("模板 spec.data 参数条目须为对象")
-			}
-			sensitive := item["sensitive"] == true || item["noEcho"] == true || overrides[key].Sensitive
-			if declarationName := mapField(inputs, key); declarationName != nil {
-				sensitive = sensitive || declarationName["sensitive"] == true || declarationName["noEcho"] == true
-			}
-			resolved[key] = delivery.TemplateValue{Value: engineeringTemplateValue(item["value"]), Sensitive: sensitive}
-		}
-	}
-	result := templateParameterResult(expected, resolved, true)
-	details := portalInput{"parameterCheckResult": result["result"]}
-	if projectType != "deploy" {
-		if native {
-			grammar = nativeTemplateGrammar(document, true)
-		} else {
-			reply, e := s.options.IaCProvider.Do(ctx, "POST", "/rest/v1/stack/grammarcheck", nil, document)
-			if e != nil {
-				return nil, e
-			}
-			// Preserve the decision while omitting all provider-echoed values.
-			grammar = portalInput{"success": engineeringProviderGrammarSuccess(reply["success"])}
-		}
-		details["grammarCheckResult"] = grammar
-		if grammar["success"] != true {
-			result["status"] = "fail"
-			result["message"] = "校验失败，请查看校验结果明细信息"
-		}
-	}
-	result["result"] = details
-	return result, nil
+	return s.checkApplicationTemplate(ctx, tx, app, row, captured, legacyValues)
 }
 
 func (s *Server) checkApplicationTemplate(ctx context.Context, tx *sql.Tx, app string, row portalInput, captured delivery.TemplateServiceSnapshot, legacyValues delivery.TemplateValues) (portalInput, error) {
 	group := strings.EqualFold(portalText(row, "templateType"), "groupModel")
-	names, found, err := deploy.EngineeringStepParameters(ctx, tx, app, portalText(row, "id"), group)
+	var scriptRules deploy.IACScriptRegistry
+	if root := s.platformServer(); root != nil {
+		scriptRules = root.options.IACScriptRules
+	}
+	report, found, err := deploy.ValidateEngineeringTemplateTx(ctx, tx, app, portalText(row, "id"), group, scriptRules)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +71,7 @@ func (s *Server) checkApplicationTemplate(ctx context.Context, tx *sql.Tx, app s
 		for _, entry := range append(orderedValidationValues(legacyValues.Service), orderedValidationValues(legacyValues.Global)...) {
 			result[normalize.Replace(entry.Name)] = entry.TemplateValue
 		}
-		return templateParameterResult(names, result, false), nil
+		return buildTemplateValidationResult(report, result), nil
 	}
 	current, err := delivery.ReadTemplateApplicationValues(ctx, tx, app, s.options.Delivery.CredentialKey)
 	if err != nil {
@@ -190,7 +83,7 @@ func (s *Server) checkApplicationTemplate(ctx context.Context, tx *sql.Tx, app s
 		result[normalize.Replace(entry.Name)] = entry.TemplateValue
 	}
 	required := map[string]bool{}
-	for _, name := range names {
+	for _, name := range report.Parameters {
 		if _, present := result[name]; !present {
 			required[name] = true
 		}
@@ -207,58 +100,7 @@ func (s *Server) checkApplicationTemplate(ctx context.Context, tx *sql.Tx, app s
 		result[name] = value[0].TemplateValue
 		delete(required, name)
 	}
-	return templateParameterResult(names, result, false), nil
-}
-
-func applyTemplateOverrides(document portalInput, native bool, overrides map[string]delivery.TemplateValue) (portalInput, portalInput, error) {
-	spec := mapField(document, "spec")
-	if spec == nil && (document["spec"] != nil || (!native && len(overrides) > 0)) {
-		return nil, nil, basicInvalid("模板 spec 须为对象，应用服务参数时不能为空")
-	}
-	data := mapField(spec, "data")
-	if spec["data"] != nil && data == nil {
-		return nil, nil, basicInvalid("模板 spec.data 须为参数对象")
-	}
-	inputs := portalInput(nil)
-	if native {
-		// The native resource schema allows root inputs. Explicit spec.data
-		// still takes precedence, just as spec.data does over globals.
-		inputs = mapField(document, "inputs")
-		if document["inputs"] != nil && inputs == nil {
-			return nil, nil, basicInvalid("模板 inputs 须为参数对象")
-		}
-		for key := range inputs {
-			item := mapField(inputs, key)
-			if item == nil {
-				return nil, nil, basicInvalid("模板 inputs 参数条目须为对象")
-			}
-			if override, configured := overrides[key]; configured {
-				item["value"] = override.Value
-			}
-		}
-	}
-	if len(overrides) > 0 {
-		if spec == nil {
-			spec = portalInput{}
-			document["spec"] = spec
-		}
-		if data == nil {
-			data = portalInput{}
-			spec["data"] = data
-		}
-		for key, value := range overrides {
-			entry := mapField(data, key)
-			if entry == nil {
-				if _, exists := data[key]; exists {
-					return nil, nil, basicInvalid("模板 spec.data 参数条目须为对象")
-				}
-				entry = portalInput{"type": "string", "description": ""}
-				data[key] = entry
-			}
-			entry["value"] = value.Value
-		}
-	}
-	return inputs, data, nil
+	return buildTemplateValidationResult(report, result), nil
 }
 
 func orderedValidationValues(values map[string]delivery.TemplateValue) []delivery.NamedTemplateValue {
@@ -274,34 +116,20 @@ func orderedValidationValues(values map[string]delivery.TemplateValue) []deliver
 	return out
 }
 
-func engineeringTemplateValue(raw any) string {
-	if raw == nil {
-		return ""
-	}
-	if text, ok := raw.(string); ok {
-		return text
-	}
-	data, _ := json.Marshal(raw)
-	return string(data)
-}
-
-func templateParameterResult(expected []string, values map[string]delivery.TemplateValue, iac bool) portalInput {
+func buildTemplateValidationResult(report deploy.EngineeringTemplateReport, values map[string]delivery.TemplateValue) portalInput {
 	missing := []string{}
 	warn := map[string]string{}
 	normal := map[string]string{}
-	for _, key := range expected {
+	for _, key := range report.Parameters {
 		item, ok := values[key]
 		value := item.Value
 		switch {
 		case !ok:
 			missing = append(missing, key)
-		case strings.TrimSpace(value) == "" || (!iac && strings.EqualFold(strings.TrimSpace(value), "null")):
-			switch {
-			case iac:
-				warn[key] = ""
-			case item.Sensitive && value != "":
+		case strings.TrimSpace(value) == "" || strings.EqualFold(strings.TrimSpace(value), "null"):
+			if item.Sensitive && value != "" {
 				warn[key] = "******"
-			default:
+			} else {
 				warn[key] = value
 			}
 		default:
@@ -312,11 +140,25 @@ func templateParameterResult(expected []string, values map[string]delivery.Templ
 			}
 		}
 	}
+	details := portalInput{
+		"missingList": missing,
+		"warnMap":     warn,
+		"normalMap":   normal,
+	}
+	if len(report.StepErrors) > 0 {
+		details["stepErrors"] = report.StepErrors
+	}
+	if len(report.StepWarnings) > 0 {
+		details["stepWarnings"] = report.StepWarnings
+	}
+	if len(report.ScriptPrechecks) > 0 {
+		details["scriptPrecheck"] = report.ScriptPrechecks
+	}
 	state, message := "success", "模板校验成功"
-	if len(missing) > 0 {
+	if len(missing) > 0 || len(report.StepErrors) > 0 {
 		state, message = "fail", "校验失败，请查看校验结果明细信息"
-	} else if len(warn) > 0 {
+	} else if len(warn) > 0 || len(report.StepWarnings) > 0 {
 		state, message = "warn", "校验存在警告，请查看校验结果明细信息"
 	}
-	return portalInput{"status": state, "message": message, "result": portalInput{"missingList": missing, "warnMap": warn, "normalMap": normal}}
+	return portalInput{"status": state, "message": message, "result": details}
 }

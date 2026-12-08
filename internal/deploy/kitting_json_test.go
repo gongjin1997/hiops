@@ -22,7 +22,7 @@ INSERT INTO sys_data_dictionary_t(dic_code,dic_name,dic_ext_value1) VALUES ('kit
 		t.Fatal(err)
 	}
 	const release = "r9"
-	const dir = release + "/templates/appdeploy/"
+	const dir = release + "/templates/"
 	const model = `{"appId":"owner","amId":"one","amName":"单模板","amVersion":"1","amType":"app","steps":[{"stepType":"sendFile","stepName":"制品","filePath":"previous","kittingFile":"/ready.bin"},{"stepType":"sendFile","stepName":"三方","filePath":"S3File:third_party/lib.bin"}],"configData":{"confId":"label","labelName":"标签","configs":[{"key":"PORT","type":"string","value":"8080"},{"key":"TOKEN","type":"pwd","redacted":true}]}}`
 	objects := map[string]string{dir + "one.json": model, release + "/templates/package/ready.bin": "\x00\x01\x02", "third_party/lib.bin": "third party bytes"}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -48,13 +48,13 @@ INSERT INTO sys_data_dictionary_t(dic_code,dic_name,dic_ext_value1) VALUES ('kit
 	}))
 	defer server.Close()
 	root := t.TempDir()
-	for _, name := range []string{"r9/templates/appdeploy", "r9/special/third_party"} {
+	for _, name := range []string{"r9/templates", "r9/special/third_party"} {
 		if err := os.MkdirAll(filepath.Join(root, name), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	kitPayload := `{"appId":"owner","amId":"second","amName":"本地齐套","amVersion":"1","amType":"app","steps":[{"stepType":"sendFile","stepName":"三方字节","filePath":"third_party:/mounted.bin"}]}`
-	if err := os.WriteFile(filepath.Join(root, "r9/templates/appdeploy/second.json"), []byte(kitPayload), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "r9/templates/second.json"), []byte(kitPayload), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "r9/special/third_party/mounted.bin"), []byte("mounted artifact"), 0600); err != nil {
@@ -66,10 +66,11 @@ INSERT INTO sys_data_dictionary_t(dic_code,dic_name,dic_ext_value1) VALUES ('kit
 	call := appDeployFixture(t, mux)
 	call("GET", SyncPrefix+"/kitting/r9", "owner", "", "200")
 	call("GET", SyncPrefix+"/kitting/r9", "foreign", "", "201")
-	const request = `{"jsonPath":"r9/templates/appdeploy/one.json","bucket":"kit"}`
+	const request = `{"jsonPath":"r9/templates/one.json","bucket":"kit"}`
 	call("POST", SyncPrefix+"/importJson", "foreign", request, "201")
-	call("POST", SyncPrefix+"/importJson", "owner", `{"jsonPath":"r9/templates/appdeploy/one.json","bucket":"kit","kittingVersion":"wrong"}`, "201")
-	call("POST", SyncPrefix+"/importJson", "owner", `{"jsonPath":"r9/templates/appdeploy/one.json","bucket":"physical-other-bucket"}`, "201")
+	call("POST", SyncPrefix+"/importJson", "owner", `{"jsonPath":"r9/templates/one.json","bucket":"kit","kittingVersion":"wrong"}`, "201")
+	call("POST", SyncPrefix+"/importJson", "owner", `{"jsonPath":"r9/templates/one.json","bucket":"physical-other-bucket"}`, "201")
+	call("POST", SyncPrefix+"/importJson", "owner", `{"jsonPath":"r9/templates/iac/one.json","bucket":"kit"}`, "201")
 	if got := call("POST", SyncPrefix+"/importJson", "owner", request, "200"); objectField(got, "data").string("id") != "one" {
 		t.Fatal(got)
 	}

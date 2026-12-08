@@ -20,7 +20,7 @@ func TestAppModelKittingCatalogAndImport(t *testing.T) {
 	if _, err := db.Exec(configcenter.Schema); err != nil {
 		t.Fatal(err)
 	}
-	const root = "release-v1/templates/appdeploy/"
+	const root = "release-v1/templates/"
 	const child = `{"appId":"owner","amId":"core","amName":"齐套依赖","amVersion":"1","amType":"app","defaultFlageId":"settings",
 "steps":[{"stepType":"startStep","stepName":"开始"},{"stepType":"sendFile","stepName":"附件","filePath":"previous","kittingFile":"config/source.txt"}],"configData":{"confId":"settings","appId":"owner","labelName":"齐套配置",
 "configs":[{"name":"端口","key":"PORT","type":"string","value":"8080"}]}}`
@@ -29,6 +29,7 @@ func TestAppModelKittingCatalogAndImport(t *testing.T) {
 	files := map[string]string{
 		root + "cluster/group.json":                      group,
 		"release-v1/templates/package/config/source.txt": "object artifact fixture",
+		"release-v1/templates/iac/ignored.json":          `{"appId":"owner","amId":"iac-ignored","amName":"不可读取IaC","amVersion":"1","amType":"app"}`,
 		root + "foreign.json":                            `{"appId":"other","amId":"private","amName":"不可输出","amVersion":"1","amType":"app"}`,
 		root + "unselected.json":                         `{"appId":"owner","amId":"extra","amName":"未选模板","amVersion":"1","amType":"app","steps":[{"stepType":"startStep","stepName":"开始"}]}`,
 	}
@@ -46,6 +47,8 @@ func TestAppModelKittingCatalogAndImport(t *testing.T) {
 			_, _ = fmt.Fprint(w, "<ListBucketResult><IsTruncated>false</IsTruncated>")
 			if prefix == root {
 				_, _ = fmt.Fprintf(w, "<CommonPrefixes><Prefix>%scluster/</Prefix></CommonPrefixes>", root)
+				_, _ = fmt.Fprintf(w, "<CommonPrefixes><Prefix>%spackage/</Prefix></CommonPrefixes>", root)
+				_, _ = fmt.Fprintf(w, "<CommonPrefixes><Prefix>%siac/</Prefix></CommonPrefixes>", root)
 			}
 			for key := range files {
 				suffix, ok := strings.CutPrefix(key, prefix)
@@ -72,7 +75,7 @@ func TestAppModelKittingCatalogAndImport(t *testing.T) {
 	call := appDeployFixture(t, m)
 	const readPath = SyncPrefix + "/kitting/release-v1"
 	list := call("GET", readPath, "owner", "", "200")
-	if rows := objectField(list, "data").objects("owner"); len(rows) != 2 || strings.Contains(fmt.Sprint(list), "不可输出") || strings.Contains(fmt.Sprint(list), "齐套依赖") {
+	if rows := objectField(list, "data").objects("owner"); len(rows) != 2 || strings.Contains(fmt.Sprint(list), "不可输出") || strings.Contains(fmt.Sprint(list), "齐套依赖") || strings.Contains(fmt.Sprint(list), "不可读取IaC") {
 		t.Fatal(list)
 	}
 	call("GET", readPath+"?storageType="+httpx.LegacyStorageTypeMount, "owner", "", "201")
@@ -113,14 +116,17 @@ func TestAppModelKitMountKittingAttachment(t *testing.T) {
 	db := modelDB(t)
 	source := t.TempDir()
 	version := filepath.Join(source, "r1", "templates")
-	for _, dir := range []string{"appdeploy/nested", "package/assets", "../third_party"} {
+	for _, dir := range []string{"nested", "iac", "package/assets", "../third_party"} {
 		if err := os.MkdirAll(filepath.Join(version, dir), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	const plan = `{"appId":"owner","amId":"with-file","amName":"齐套文件","amVersion":"1","amType":"app",
 "steps":[{"stepType":"sendFile","stepName":"分发","kittingFile":"/assets/config.txt","filePath":"old"},{"stepType":"sendFile","stepName":"分发三方附件","filePath":"third_party:/shared.txt"}]}`
-	if err := os.WriteFile(filepath.Join(version, "appdeploy/nested/plan.json"), []byte(plan), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(version, "nested/plan.json"), []byte(plan), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(version, "iac/external.json"), []byte(`{"appId":"owner","amId":"iac-ext","amName":"外部IaC","amVersion":"1","amType":"app"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(version, "package/assets/config.txt"), []byte("original package content"), 0600); err != nil {
@@ -131,7 +137,7 @@ func TestAppModelKitMountKittingAttachment(t *testing.T) {
 	}
 	other := strings.Replace(plan, "/assets/config.txt", "/assets/missing.txt", 1)
 	other = strings.ReplaceAll(other, "with-file", "missing")
-	if err := os.WriteFile(filepath.Join(version, "appdeploy/missing.json"), []byte(other), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(version, "missing.json"), []byte(other), 0600); err != nil {
 		t.Fatal(err)
 	}
 	m := http.NewServeMux()

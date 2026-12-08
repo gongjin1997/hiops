@@ -46,7 +46,6 @@ type Options struct {
 	ResolveRegistry                  func(context.Context, *sql.Tx) (EnvironmentRegistry, error)
 	TemplateTargetDir                string
 	TemplateTargetBucket             string
-	QueryIACPrevSpecs                func(ctx context.Context, mappings []string, projectID string) (map[string]any, error)
 }
 type column struct {
 	key, sql, title string

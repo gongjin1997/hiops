@@ -32,9 +32,7 @@ func (s service) registerSpecificationV535(mux *http.ServeMux, wrap func(http.Ha
 	mountExact(mux, wrap, http.MethodPost, SpecificationPrefix+"/saveas/specification", s.saveAsSpecificationType)
 	mountExact(mux, wrap, http.MethodDelete, SpecificationPrefix+"/delete/specification", s.deleteSpecificationType)
 	mountExact(mux, wrap, http.MethodGet, SpecificationHistoryPrefix, s.querySpecificationHistory)
-	mountExact(mux, wrap, http.MethodGet, SpecificationHistoryPrefix+"/mapping/prev", func(w http.ResponseWriter, r *http.Request) {
-		s.prevSpecificationByMapping(w, r, opts)
-	})
+	mountExact(mux, wrap, http.MethodGet, SpecificationHistoryPrefix+"/mapping/prev", s.prevSpecificationByMapping)
 	mountExact(mux, wrap, http.MethodGet, ExpansionPrefix+"/iac/template/query", s.queryExpansionIACTemplates)
 }
 
@@ -403,7 +401,7 @@ func (s service) querySpecificationHistory(w http.ResponseWriter, r *http.Reques
 	})
 }
 
-func (s service) prevSpecificationByMapping(w http.ResponseWriter, r *http.Request, opts Options) {
+func (s service) prevSpecificationByMapping(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	rawMappings := strings.TrimSpace(q.Get("mapping"))
 	if rawMappings == "" {
@@ -419,14 +417,6 @@ func (s service) prevSpecificationByMapping(w http.ResponseWriter, r *http.Reque
 		if m != "" && !seen[m] {
 			seen[m] = true
 			mappings = append(mappings, m)
-		}
-	}
-	// B-class live IaC cluster lookup hook when configured;
-	// gracefully falls back to local deploy_specification_history snapshot when offline.
-	if opts.QueryIACPrevSpecs != nil {
-		if liveOut, err := opts.QueryIACPrevSpecs(r.Context(), mappings, projectID); err == nil && liveOut != nil {
-			wire.Write(w, r, success(liveOut))
-			return
 		}
 	}
 	writePreparationTx(s, w, r, func(tx *sql.Tx) (result, error) {
@@ -568,7 +558,11 @@ func (s service) queryExpansionIACTemplates(w http.ResponseWriter, r *http.Reque
 		_ = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='`+store.LegacyTablePrefix+`deployment_doc')`).Scan(&hasDocTable)
 		if hasDocTable {
 			docRows, err := tx.QueryContext(ctx, `SELECT coalesce(payload->>'name', payload->>'amName', id), coalesce(payload->>'appId',''), family
- FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family IN ('ops_component_template_t','dp_appmodel_new_t') ORDER BY seq DESC LIMIT 200`)
+ FROM `+store.LegacyTablePrefix+`deployment_doc
+ WHERE family IN ('ops_component_template_t','dp_appmodel_new_t')
+   AND coalesce(payload->>'status','') <> '已停用'
+   AND coalesce((payload->>'disabled')::boolean, false) = false
+ ORDER BY seq DESC LIMIT 200`)
 			if err == nil {
 				for docRows.Next() {
 					var name, appID, fam string

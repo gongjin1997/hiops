@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"hiops/internal/delivery"
-	"hiops/internal/iacprovider"
 	"hiops/internal/objectstore"
 	"hiops/internal/store"
 )
@@ -29,11 +28,13 @@ func TestEngineeringTemplatesSelectAndImportVersionedFiles(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
+	// External IaC templates under templates/iac/ must be completely ignored.
 	put("templates/iac/service/api.yaml", "metadata:\n  name: API\ninputs:\n  count:\n    value: 3\n")
-	put("templates/iac/service/z.json", `{"metadata":{"name":"later"}}`)
-	put("templates/iac/broken/invalid.yaml", "metadata: [")
-	put("templates/appdeploy/cache.json", `{"appId":"main","amId":"cache","amName":"Cache","amVersion":"2","amType":"app","steps":[{"stepType":"startStep","stepName":"开始"}]}`)
-	put("templates/appdeploy/other.json", `{"appId":"other","amId":"private","amName":"Other","amVersion":"3","amType":"app"}`)
+	put("templates/iac/service/z.json", `{"appId":"main","amId":"iac-ignored","amName":"IgnoredIaC","amVersion":"1","amType":"app"}`)
+	// Native templates directly under templates/ and nested service subdirectories must both be recognized.
+	put("templates/cache.json", `{"appId":"main","amId":"cache","amName":"Cache","amVersion":"2","amType":"app","steps":[{"stepType":"startStep","stepName":"开始"}]}`)
+	put("templates/worker/worker.json", `{"appId":"main","amId":"worker","amName":"Worker","amVersion":"1","amType":"app","steps":[{"stepType":"startStep","stepName":"开始"}]}`)
+	put("templates/other.json", `{"appId":"other","amId":"private","amName":"Other","amVersion":"3","amType":"app"}`)
 	db := environmentTestDB(t)
 	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: delivery.Options{TemplateTargetDir: root, VersionSourceDir: t.TempDir()}})
 	if e != nil {
@@ -56,95 +57,37 @@ func TestEngineeringTemplatesSelectAndImportVersionedFiles(t *testing.T) {
 	call("/select/"+httpx.LegacyStoreType+"?projectId=missing", nil, "201")
 	options := call("/select/"+httpx.LegacyStoreType+"?projectId=project-tpl", nil, "200")
 	items := options["data"].([]any)
-	if len(items) != 2 || portalText(items[0].(map[string]any), "name") != "API" || portalText(items[1].(map[string]any), "id") != "cache" {
+	if len(items) != 2 || portalText(items[0].(map[string]any), "id") != "cache" || portalText(items[1].(map[string]any), "id") != "worker" {
 		t.Fatal(options)
 	}
-	selected := items[0].(map[string]any)
 	call("/import/"+httpx.LegacyStoreType+"?projectId=project-tpl", []any{}, "201")
-	if selected["filePath"] != "service/api.yaml" || selected["status"] != "noImport" {
-		t.Fatal(selected)
-	}
+
 	imported := call("/import/"+httpx.LegacyStoreType+"?projectId=project-tpl", items, "200")["data"].([]any)
-	app := imported[0].(map[string]any)
-	iac := imported[1].(map[string]any)
-	if app["status"] != "success" || app["name"] != "Cache" || iac["status"] != "fail" {
+	if len(imported) != 2 || imported[0].(map[string]any)["status"] != "success" || imported[1].(map[string]any)["status"] != "success" {
 		t.Fatal(imported)
 	}
 	var n int
-	if e = db.QueryRow("SELECT count(*) FROM " + store.LegacyTablePrefix + "deployment_doc WHERE id='cache' AND payload->>'appId'='main'").Scan(&n); e != nil || n != 1 {
-		t.Fatal("model was not imported", n, e)
+	if e = db.QueryRow("SELECT count(*) FROM " + store.LegacyTablePrefix + "deployment_doc WHERE id IN ('cache','worker') AND payload->>'appId'='main'").Scan(&n); e != nil || n != 2 {
+		t.Fatal("models were not imported", n, e)
 	}
-	bad := call("/import/"+httpx.LegacyStoreType+"?projectId=project-tpl", []portalInput{{"deployType": "iac", "filePath": "../other.json"}, {"deployType": "appDeploy", "appid": "other", "id": "private", "templateType": "model"}}, "200")["data"].([]any)
+
+	// External IaC rows and foreign app rows must be rejected cleanly without external network calls.
+	bad := call("/import/"+httpx.LegacyStoreType+"?projectId=project-tpl", []portalInput{
+		{"deployType": "iac", "filePath": "service/api.yaml"},
+		{"deployType": "appDeploy", "appid": "other", "id": "private", "templateType": "model"},
+	}, "200")["data"].([]any)
+	if len(bad) != 2 {
+		t.Fatal(bad)
+	}
 	for _, row := range bad {
 		if row.(map[string]any)["status"] != "fail" {
 			t.Fatal(bad)
 		}
 	}
-
-	var cloudVersion string
-	reject := false
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer fixture" || r.URL.Query().Get("appid") != "assigned" {
-			t.Error("provider identity mismatch")
-		}
-		var data any
-		switch r.URL.Path {
-		case "/rest/v2/template/list":
-			if r.Method != "GET" || r.URL.Query().Get("name") != "API" {
-				t.Error("invalid provider selector")
-			}
-			data = []portalInput{}
-			if cloudVersion != "" {
-				data = []portalInput{{"name": "API", "id": "external-id", "version": cloudVersion}}
-			}
-		case "/rest/v2/template/create", "/rest/v2/template/version/create":
-			var body portalInput
-			if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&body) != nil || body["description"] != "工程说明" || mapField(body["content"].(map[string]any), "metadata")["name"] != "API" {
-				t.Error("invalid template import")
-			}
-			if reject {
-				json.NewEncoder(w).Encode(portalInput{"code": "201"})
-				return
-			}
-			if cloudVersion == "" {
-				if body["type"] != "private" || body["name"] != "API" {
-					t.Error("invalid create")
-				}
-				data = portalInput{"templateId": "external-id"}
-			} else if r.URL.Query().Get("id") != "external-id" {
-				t.Error("invalid update id")
-			}
-			cloudVersion = portalText(body, "version")
-		default:
-			http.NotFound(w, r)
-			return
-		}
-		json.NewEncoder(w).Encode(portalInput{"code": "200", "data": data})
-	}))
-	defer provider.Close()
-	cl, e := iacprovider.New(provider.URL, "fixture")
-	if e != nil {
-		t.Fatal(e)
-	}
-	s.options.IaCProvider = cl.WithScope("assigned", "")
-	row := call("/import/"+httpx.LegacyStoreType+"?projectId=project-tpl", []any{selected}, "200")["data"].([]any)[0].(map[string]any)
-	if row["id"] != "external-id" || row["version"] != "v1.0.0" {
-		t.Fatal(row)
-	}
-	cloudVersion = "v1.99.99"
-	row = call("/import/"+httpx.LegacyStoreType+"?projectId=project-tpl", []any{selected}, "200")["data"].([]any)[0].(map[string]any)
-	if row["sourceVersion"] != "v1.99.99" || row["version"] != "v2.0.0" {
-		t.Fatal(row)
-	}
-	reject = true
-	row = call("/import/"+httpx.LegacyStoreType+"?projectId=project-tpl", []any{selected}, "200")["data"].([]any)[0].(map[string]any)
-	if row["status"] != "fail" {
-		t.Fatal("provider rejection accepted", row)
-	}
 }
 
 func TestEngineeringTemplateSelectionFromSignedTargetBucket(t *testing.T) {
-	const prefix = "6.0/templates/iac"
+	const prefix = "6.0/templates/"
 	var requests int
 	objects := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "AWS target:") || !strings.HasPrefix(r.URL.Path, "/templates") {
@@ -153,27 +96,34 @@ func TestEngineeringTemplateSelectionFromSignedTargetBucket(t *testing.T) {
 		}
 		requests++
 		switch {
-		case r.URL.Query().Get("prefix") == prefix+"/":
-			io.WriteString(w, "<ListBucketResult><IsTruncated>false</IsTruncated><CommonPrefixes><Prefix>"+prefix+"/service/</Prefix></CommonPrefixes></ListBucketResult>")
-		case r.URL.Query().Get("prefix") == prefix+"/service/":
-			io.WriteString(w, "<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>"+prefix+"/service/base.json</Key></Contents></ListBucketResult>")
-		case r.URL.Path == "/templates/"+prefix+"/service/base.json":
-			io.WriteString(w, `{"metadata":{"name":"object-template"}}`)
+		case r.URL.Query().Get("prefix") == prefix:
+			io.WriteString(w, "<ListBucketResult><IsTruncated>false</IsTruncated>"+
+				"<CommonPrefixes><Prefix>"+prefix+"service/</Prefix></CommonPrefixes>"+
+				"<CommonPrefixes><Prefix>"+prefix+"iac/</Prefix></CommonPrefixes>"+
+				"<CommonPrefixes><Prefix>"+prefix+"package/</Prefix></CommonPrefixes>"+
+				"</ListBucketResult>")
+		case r.URL.Query().Get("prefix") == prefix+"service/":
+			io.WriteString(w, "<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>"+prefix+"service/base.json</Key></Contents></ListBucketResult>")
+		case r.URL.Path == "/templates/"+prefix+"service/base.json":
+			io.WriteString(w, `{"appId":"main","amId":"base-tpl","amName":"object-template","amVersion":"1.0","amType":"app","steps":[{"stepType":"startStep","stepName":"开始"}]}`)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer objects.Close()
-	s := &Server{options: Options{Delivery: delivery.Options{VersionSourceDir: t.TempDir(), TemplateTargetBucket: "templates", Storage: objectstore.ObjectStore{Endpoint: objects.URL, DefaultBucket: "other", AccessKey: "target", SecretKey: "fixture"}}}}
-	entries, e := s.engineeringTemplateSource().selectIaC(t.Context(), "6.0")
-	if e != nil || len(entries) != 1 || entries[0]["name"] != "object-template" || entries[0]["filePath"] != "service/base.json" || requests != 3 {
-		t.Fatal(entries, e, requests)
+	s := &Server{options: Options{Delivery: delivery.Options{
+		TemplateTargetBucket: "templates",
+		Storage:              objectstore.ObjectStore{Endpoint: objects.URL, DefaultBucket: "other", AccessKey: "target", SecretKey: "fixture"},
+	}}}
+	items, e := s.engineeringTemplateSource().apps.List(t.Context(), "main", "6.0", httpx.LegacyStoreType)
+	if e != nil || len(items) != 1 || items[0].ID != "base-tpl" || items[0].Name != "object-template" || requests != 3 {
+		t.Fatal(items, e, requests)
 	}
 }
 
 func TestEngineeringTemplateQueueAndStageValidation(t *testing.T) {
 	root := t.TempDir()
-	base := filepath.Join(root, "1.0", "templates", "appdeploy")
+	base := filepath.Join(root, "1.0", "templates")
 	if e := os.MkdirAll(base, 0700); e != nil {
 		t.Fatal(e)
 	}
@@ -228,7 +178,7 @@ func TestEngineeringTemplateQueueAndStageValidation(t *testing.T) {
 	}
 	row := call("select/"+httpx.LegacyStoreType, nil, true)["data"].([]any)[0].(map[string]any)
 	row["mapping"] = "web"
-	call("import/"+httpx.LegacyStoreType+"/async", []portalInput{row, {"deployType": "iac", "filePath": "../escape.json"}}, false)
+	call("import/"+httpx.LegacyStoreType+"/async", []portalInput{row, {"deployType": "iac", "filePath": "service/api.yaml"}}, false)
 	work(false)
 	for i := 0; i < 2; i++ {
 		out := call("import/"+httpx.LegacyStoreType+"/async", []portalInput{row}, true)
@@ -281,6 +231,10 @@ func TestEngineeringTemplateQueueAndStageValidation(t *testing.T) {
 	if out = validate(); out["status"] != "success" {
 		t.Fatal(out)
 	}
+	rawResult, _ := json.Marshal(out)
+	if strings.Contains(string(rawResult), "未经提供方语法检查") || strings.Contains(string(rawResult), "providerGrammarChecked") || strings.Contains(string(rawResult), "grammarCheckResult") {
+		t.Fatalf("unexpected external grammar wording in result: %s", string(rawResult))
+	}
 	fresh := call("select/"+httpx.LegacyStoreType, nil, true)["data"].([]any)[0].(map[string]any)
 	call("import/"+httpx.LegacyStoreType+"/async", []portalInput{fresh}, true)
 	exec("UPDATE " + store.LegacyTablePrefix + "engineering_template_work SET state='running',lease='abandoned',expires=now()-interval '1 second' WHERE operation='import'")
@@ -290,32 +244,9 @@ func TestEngineeringTemplateQueueAndStageValidation(t *testing.T) {
 	}
 }
 
-func TestEngineeringTemplateValidationUsesMappedInputsAndProviderGrammar(t *testing.T) {
+func TestEngineeringTemplatePlatformValidationStepsAndScripts(t *testing.T) {
 	db := environmentTestDB(t)
-	var accepted any = false
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer grammar-fixture" {
-			t.Error("missing provider credential")
-		}
-		switch r.URL.Path {
-		case "/rest/v2/template/detail":
-			json.NewEncoder(w).Encode(portalInput{"code": "200", "data": portalInput{"content": portalInput{"metadata": portalInput{"name": "ordered"}, "spec": portalInput{"data": portalInput{"limit": portalInput{"value": "old"}}, "message": "${limit}"}}}})
-		case "/rest/v1/stack/grammarcheck":
-			var model portalInput
-			if json.NewDecoder(r.Body).Decode(&model) != nil || mapField(mapField(mapField(model, "spec"), "data"), "limit")["value"] != "service-value" {
-				t.Error("provider did not receive the mapped value")
-			}
-			json.NewEncoder(w).Encode(portalInput{"success": accepted, "code": "ok", "unneededDetails": "private-echo"})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer provider.Close()
-	cl, e := iacprovider.New(provider.URL, "grammar-fixture")
-	if e != nil {
-		t.Fatal(e)
-	}
-	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, IaCProvider: cl})
+	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -325,50 +256,84 @@ func TestEngineeringTemplateValidationUsesMappedInputsAndProviderGrammar(t *test
 			t.Fatal(e)
 		}
 	}
+	const scriptBody = "#!/bin/sh\necho hiops-ok\n"
 	exec("INSERT INTO legacy_deploy_project(id,name,version,type) VALUES('upgrade','升级验收','1','upgrade')")
 	exec(`INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,parameter_type,version_tag,appid,version_time,mapping) VALUES
- ('service','limit','service-value','service','last','main',1,'custom'),('incorrect','limit','other-value','service','last','main',1,'no'),
+ ('service','limit','service-value','service','last','main',1,'custom'),
  ('shared','limit','global-value','global','last','main',1,NULL)`)
 	exec(`INSERT INTO ` + store.LegacyTablePrefix + `deployment_doc(family,id,payload) VALUES
  ('dp_appmodel_t','local','{"appId":"main","stepParams":[{"name":"limit"}]}'),
- ('dp_appmodelgroup_t','group','{"appId":"main","stepParams":[{"name":"missing"}]}')`)
+ ('dp_appmodelgroup_t','group','{"appId":"main","stepParams":[{"name":"missing"}]}'),
+ ('dp_appmodel_t','retired-step','{"appId":"main","steps":[{"stepType":"createCloudCluster","stepName":"旧云步骤"}]}'),
+ ('dp_appmodel_t','bad-step','{"appId":"main","steps":[{"stepType":"sqlTool","stepName":"缺连接串SQL","username":"pg","password":"pwd"}]}'),
+ ('dp_appmodel_t','script-step',$1)`,
+		`{"appId":"main","steps":[{"stepType":"script","stepName":"初始化脚本","scriptType":"sh","execUser":"root","script":"#!/bin/sh\necho hiops-ok\n","hostInfos":"${limit}"}]}`)
 	project, e := s.templateProject(t.Context(), "upgrade")
 	if e != nil {
 		t.Fatal(e)
 	}
-	row := portalInput{"id": "remote", "name": "ordered", "version": "v1.0.0", "deployType": "iac", "mapping": "CUSTOM"}
-	check := func(want string) portalInput {
+
+	check := func(row portalInput, want string) portalInput {
 		t.Helper()
 		out, e := s.validateEngineeringTemplate(t.Context(), project, row, nil)
 		if e != nil || out["status"] != want {
 			t.Fatal(out, e)
 		}
 		raw, e := json.Marshal(out)
+		if e != nil {
+			t.Fatal(e)
+		}
+		text := string(raw)
+		if strings.Contains(text, "未经提供方语法检查") || strings.Contains(text, "providerGrammarChecked") || strings.Contains(text, "grammarCheckResult") {
+			t.Fatalf("external grammar artifact leaked: %s", text)
+		}
 		var saved portalInput
-		if e != nil || json.Unmarshal(raw, &saved) != nil {
-			t.Fatal("invalid persisted validation receipt", e)
+		if json.Unmarshal(raw, &saved) != nil {
+			t.Fatal("invalid persisted validation receipt")
 		}
 		return saved
 	}
-	out := check("fail")
-	details := mapField(out, "result")
-	if mapField(details, "grammarCheckResult")["success"] != false || mapField(mapField(details, "parameterCheckResult"), "normalMap")["limit"] != "service-value" {
-		t.Fatal(out)
+
+	// External IaC validation is rejected cleanly.
+	if _, e = s.validateEngineeringTemplate(t.Context(), project, portalInput{"id": "remote", "name": "ordered", "version": "v1.0.0", "deployType": "iac", "mapping": "CUSTOM"}, nil); e == nil {
+		t.Fatal("expected external IaC validation to be rejected")
 	}
-	raw, _ := json.Marshal(out)
-	if strings.Contains(string(raw), "private-echo") {
-		t.Fatal("provider payload leaked")
-	}
-	accepted = "true"
-	check("success")
-	row = portalInput{"id": "local", "deployType": "appDeploy", "templateType": "model", "appid": "main", "mapping": "custom"}
-	out = check("success")
+
+	// Native local model succeeds.
+	row := portalInput{"id": "local", "deployType": "appDeploy", "templateType": "model", "appid": "main", "mapping": "custom"}
+	out := check(row, "success")
 	if mapField(mapField(out, "result"), "normalMap")["limit"] != "global-value" {
 		t.Fatal(out)
 	}
-	row["id"] = "group"
-	row["templateType"] = "groupModel"
-	check("fail")
+
+	// Group missing parameter fails.
+	check(portalInput{"id": "group", "deployType": "appDeploy", "templateType": "groupModel", "appid": "main", "mapping": "custom"}, "fail")
+
+	// Retired step type fails with stepErrors.
+	retired := check(portalInput{"id": "retired-step", "deployType": "appDeploy", "templateType": "model", "appid": "main"}, "fail")
+	if errs, _ := mapField(retired, "result")["stepErrors"].([]any); len(errs) == 0 {
+		t.Fatalf("expected stepErrors for retired step, got: %+v", retired)
+	}
+
+	// Missing required step field fails with stepErrors.
+	badStep := check(portalInput{"id": "bad-step", "deployType": "appDeploy", "templateType": "model", "appid": "main"}, "fail")
+	if errs, _ := mapField(badStep, "result")["stepErrors"].([]any); len(errs) == 0 {
+		t.Fatalf("expected stepErrors for missing apiUrl, got: %+v", badStep)
+	}
+
+	// Unregistered script step warns; after registering in ops_script_t it passes cleanly.
+	scriptRow := portalInput{"id": "script-step", "deployType": "appDeploy", "templateType": "model", "appid": "main"}
+	warnOut := check(scriptRow, "warn")
+	if warns, _ := mapField(warnOut, "result")["stepWarnings"].([]any); len(warns) != 1 {
+		t.Fatalf("expected 1 script precheck warning, got: %+v", warnOut)
+	}
+	exec(`INSERT INTO ops_script_t(id,appid,script_name,type,content,parameters) VALUES('scr-1','main','init','shell',$1,'[]')`, scriptBody)
+	okOut := check(scriptRow, "success")
+	if prechecks, _ := mapField(okOut, "result")["scriptPrecheck"].([]any); len(prechecks) != 1 || prechecks[0].(map[string]any)["registered"] != true {
+		t.Fatalf("expected registered script precheck, got: %+v", okOut)
+	}
+
+	// Foreign application is rejected.
 	row["appid"] = "unrelated"
 	if _, e = s.validateEngineeringTemplate(t.Context(), project, row, nil); e == nil {
 		t.Fatal("accepted foreign application")

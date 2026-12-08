@@ -9,6 +9,12 @@ import (
 	"strings"
 )
 
+func isKittingTemplatePath(rest string) bool {
+	return strings.HasPrefix(rest, "templates/") &&
+		!strings.HasPrefix(rest, "templates/package/") &&
+		!strings.HasPrefix(rest, "templates/iac/")
+}
+
 // readJSONImportSource recognizes the original explicit and inferred release
 // arguments without allowing a request to reach an unconfigured bucket or file.
 func (s service) readJSONImportSource(r *http.Request, in document) ([]byte, string, string, error) {
@@ -29,7 +35,10 @@ func (s service) readJSONImportSource(r *http.Request, in document) ([]byte, str
 	}
 	key := strings.TrimPrefix(strings.TrimPrefix(ref, "S3File:"), "/")
 	version, rest, ok := strings.Cut(key, "/")
-	if ok && strings.HasPrefix(rest, "templates/appdeploy/") {
+	if ok && strings.HasPrefix(rest, "templates/iac/") {
+		return nil, "", "", modelError("已停用外部 IaC 模板目录，请使用原生模板目录 templates/")
+	}
+	if ok && isKittingTemplatePath(rest) {
 		if err := validateKittingVersion(version); err != nil || !validKittingFileKey(rest) || !strings.EqualFold(path.Ext(key), ".json") {
 			return nil, "", "", modelError("齐套模板 JSON 路径无效")
 		}

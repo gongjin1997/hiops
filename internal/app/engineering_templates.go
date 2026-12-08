@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -14,7 +13,6 @@ import (
 	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy"
 	"hiops/internal/httpx"
-	"hiops/internal/iacprovider"
 )
 
 const engineeringTemplatePrefix = httpx.LegacyPrefix + "/model/api/deploy/template"
@@ -56,21 +54,14 @@ func (s *Server) selectEngineeringTemplates(w http.ResponseWriter, r *http.Reque
 	}
 	src := s.engineeringTemplateSource()
 	rows := []portalInput{}
-	msg := "模板查询成功；"
+	msg := "模板查询成功"
 	items, e := src.apps.List(r.Context(), s.legacyAppID(), project.version, src.mode())
 	if e != nil {
-		msg = "模板查询失败：应用模板制品源不可用；"
+		msg = "模板查询失败：应用模板制品源不可用"
 	} else {
 		for _, i := range items {
 			rows = append(rows, deliveryKitRow(s.legacyAppID(), i))
 		}
-	}
-	iac, e := src.selectIaC(r.Context(), project.version)
-	if e != nil {
-		msg += "iac查询失败：IaC 模板制品源不可用；"
-	} else {
-		msg += "iac查询成功；"
-		rows = append(rows, iac...)
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		return strings.ToLower(portalText(rows[i], "name")) < strings.ToLower(portalText(rows[j], "name"))
@@ -103,22 +94,16 @@ func (s *Server) importEngineeringTemplates(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	result := make([]portalInput, 0, len(input))
-	// The original returns application templates first, followed by IaC templates.
-	for _, kind := range []string{"appDeploy", "iac"} {
-		for _, row := range input {
-			if !strings.EqualFold(portalText(row, "deployType"), kind) {
-				continue
+	for _, row := range input {
+		updated, e := s.importEngineeringTemplate(r.Context(), project, r.Header.Get("userid"), row)
+		if e != nil {
+			updated["status"] = "fail"
+			updated["message"] = templateProblem(e)
+			if errors.Is(e, errTemplateImportUnconfirmed) {
+				updated["outcomeUnknown"] = true
 			}
-			updated, e := s.importEngineeringTemplate(r.Context(), project, r.Header.Get("userid"), row)
-			if e != nil {
-				updated["status"] = "fail"
-				updated["message"] = templateProblem(e)
-				if errors.Is(e, errTemplateImportUnconfirmed) {
-					updated["outcomeUnknown"] = true
-				}
-			}
-			result = append(result, updated)
 		}
+		result = append(result, updated)
 	}
 	templateReply(w, r, result, "SUCCESS", nil)
 }
@@ -139,104 +124,23 @@ func (s *Server) importEngineeringTemplate(ctx context.Context, project engineer
 	for k, v := range requested {
 		row[k] = v
 	}
+	if !strings.EqualFold(portalText(row, "deployType"), "appDeploy") {
+		return row, basicInvalid("已停用外部 IaC 模板，仅支持导入平台原生模板")
+	}
 	src := s.engineeringTemplateSource()
 	app := s.legacyAppID()
-	if strings.EqualFold(portalText(row, "deployType"), "appDeploy") {
-		if named := portalText(row, "appid"); named != "" && named != app {
-			return row, basicInvalid("模板不属于当前环境的应用")
-		}
-		item, e := src.apps.Import(ctx, app, actor, project.version, src.mode(), portalText(row, "id"), portalText(row, "templateType"))
-		if e != nil {
-			return row, e
-		}
-		for k, v := range deliveryKitRow(app, item) {
-			row[k] = v
-		}
-		row["message"] = "应用部署导入模板成功"
-	} else {
-		content, name, e := src.document(ctx, project.version, portalText(row, "filePath"))
-		if e != nil {
-			return row, e
-		}
-		var id, version, prior string
-		description := project.description
-		if s.options.IaCProvider == nil {
-			return row, basicInvalid("当前环境未配置外部 IaC 提供方")
-		}
-		id, version, prior, e = s.importExternalTemplate(ctx, description, name, content)
-		if e != nil {
-			return row, e
-		}
-		row["name"], row["id"], row["version"] = name, id, version
-		row["message"] = "新增导入成功"
-		if prior != "" {
-			row["sourceVersion"] = prior
-			row["message"] = "更新导入成功"
-		}
+	if named := portalText(row, "appid"); named != "" && named != app {
+		return row, basicInvalid("模板不属于当前环境的应用")
 	}
+	item, e := src.apps.Import(ctx, app, actor, project.version, src.mode(), portalText(row, "id"), portalText(row, "templateType"))
+	if e != nil {
+		return row, e
+	}
+	for k, v := range deliveryKitRow(app, item) {
+		row[k] = v
+	}
+	row["message"] = "应用部署导入模板成功"
 	row["status"] = "success"
 	row["lastUpdatedTime"] = time.Now().UnixMilli()
 	return row, nil
-}
-
-func (s *Server) importExternalTemplate(ctx context.Context, description, name string, content map[string]any) (id, version, prior string, e error) {
-	provider := s.options.IaCProvider
-	list, e := provider.Do(ctx, "GET", "/rest/v2/template/list", url.Values{"name": {name}}, nil)
-	if e != nil {
-		return
-	}
-	if !engineeringIaCAccepted(list) {
-		e = basicInvalid("IaC 提供方未确认模板查询")
-		return
-	}
-	items, ok := list["data"].([]any)
-	if !ok {
-		e = basicInvalid("IaC 模板查询回执缺少列表")
-		return
-	}
-	for _, item := range items {
-		obj, _ := item.(map[string]any)
-		if !strings.EqualFold(portalText(obj, "name"), name) {
-			continue
-		}
-		if id != "" || portalText(obj, "id") == "" || portalText(obj, "version") == "" {
-			e = basicInvalid("IaC 模板名称未唯一匹配有效版本")
-			return
-		}
-		id, prior = portalText(obj, "id"), portalText(obj, "version")
-	}
-	version, e = iacprovider.NextTemplateVersion(prior)
-	if e != nil {
-		return
-	}
-	target := "/rest/v2/template/create"
-	query := url.Values{}
-	body := portalInput{"content": content, "version": version, "description": description}
-	if prior == "" {
-		body["name"] = name
-		body["type"] = "private"
-	} else {
-		target = "/rest/v2/template/version/create"
-		query.Set("id", id)
-	}
-	reply, err := provider.Do(ctx, "POST", target, query, body)
-	if err != nil {
-		return "", "", "", errTemplateImportUnconfirmed
-	}
-	if !engineeringIaCAccepted(reply) {
-		return "", "", "", basicInvalid("IaC 提供方未确认模板导入")
-	}
-	if prior == "" {
-		obj, _ := reply["data"].(map[string]any)
-		id = portalText(obj, "templateId")
-		if id == "" {
-			return "", "", "", errTemplateImportUnconfirmed
-		}
-	}
-	return
-}
-
-func engineeringIaCAccepted(reply map[string]any) bool {
-	code := portalText(reply, "code")
-	return code == "" || code == "200" || code == "0" || code == "0000" || strings.EqualFold(code, "success")
 }

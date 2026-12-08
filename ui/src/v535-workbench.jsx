@@ -55,9 +55,11 @@ function ComponentTemplateModal({ item, environment, close, saved }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const isEdit = Boolean(item?.id);
+  const isDisabled = Boolean(item?.disabled || item?.status === "已停用");
 
   async function submit(event) {
     event.preventDefault();
+    if (isDisabled) return;
     const values = new FormData(event.currentTarget);
     const payload = {
       code: values.get("code").trim(),
@@ -83,33 +85,34 @@ function ComponentTemplateModal({ item, environment, close, saved }) {
     }
   }
 
-  return <Modal className="sys-admin-modal" title={isEdit ? "编辑组件模板" : "新建组件模板"} close={() => { if (!busy) close(); }}>
+  return <Modal className="sys-admin-modal" title={isDisabled ? "查看组件模板（已停用）" : (isEdit ? "编辑组件模板" : "新建组件模板")} close={() => { if (!busy) close(); }}>
     <form className="sys-admin-form" onSubmit={submit}>
-      <Field label="模板编码"><input name="code" defaultValue={item?.code || ""} maxLength={64} required autoFocus /></Field>
-      <Field label="模板名称"><input name="name" defaultValue={item?.name || ""} maxLength={64} required /></Field>
+      {isDisabled ? <p role="status" className="sys-admin-registry-note">{item?.retiredReason || "该组件模板已停用，仅支持查看或删除，不可编辑或使用。"}</p> : null}
+      <Field label="模板编码"><input name="code" defaultValue={item?.code || ""} maxLength={64} required disabled={isDisabled} autoFocus={!isDisabled} /></Field>
+      <Field label="模板名称"><input name="name" defaultValue={item?.name || ""} maxLength={64} required disabled={isDisabled} /></Field>
       <Field label="模板类型">
-        <select name="type" defaultValue={item?.type || "LiveOps"}>
-          <option value="LiveOps">LiveOps</option>
-          <option value="IAC">IAC</option>
-          <option value="XAC">XAC</option>
+        <select name="type" defaultValue={isDisabled ? (item?.type || "已停用") : "通用"} disabled={isDisabled}>
+          {isDisabled ? <option value={item?.type || "已停用"}>{item?.type || "已停用"}（已停用）</option> : <option value="通用">通用</option>}
         </select>
       </Field>
-      <Field label="分组"><input name="group" defaultValue={item?.group || ""} maxLength={64} placeholder="例如 database / registry" /></Field>
+      <Field label="分组"><input name="group" defaultValue={item?.group || ""} maxLength={64} placeholder="例如 database / registry" disabled={isDisabled} /></Field>
       <Field label="内容格式">
-        <select name="contentType" defaultValue={item?.contentType || "JSON"}>
+        <select name="contentType" defaultValue={item?.contentType || "JSON"} disabled={isDisabled}>
+          {isDisabled && item?.contentType && item.contentType !== "JSON" && item.contentType !== "YAML"
+            ? <option value={item.contentType}>{item.contentType}（已停用）</option>
+            : null}
           <option value="JSON">JSON</option>
           <option value="YAML">YAML</option>
-          <option value="TF">TF</option>
         </select>
       </Field>
       <Field label="模板内容">
-        <textarea name="content" className="sys-admin-json" defaultValue={item?.content || '{\n  "stepType": "sqlTool",\n  "sqlVersion": "v1.0.0"\n}'} rows={6} spellCheck={false} required />
+        <textarea name="content" className="sys-admin-json" defaultValue={item?.content || '{\n  "stepType": "sqlTool",\n  "sqlVersion": "v1.0.0"\n}'} rows={6} spellCheck={false} required disabled={isDisabled} />
       </Field>
-      <Field label="说明"><textarea name="desc" defaultValue={item?.desc || ""} rows={2} maxLength={500} /></Field>
+      <Field label="说明"><textarea name="desc" defaultValue={item?.desc || ""} rows={2} maxLength={500} disabled={isDisabled} /></Field>
       {error ? <p role="alert" className="sys-admin-error">{error}</p> : null}
       <footer>
-        <button type="button" className="sys-admin-button" disabled={busy} onClick={close}>取消</button>
-        <button className="sys-admin-button is-primary" disabled={busy}>保存模板</button>
+        <button type="button" className="sys-admin-button" disabled={busy} onClick={close}>{isDisabled ? "关闭" : "取消"}</button>
+        {isDisabled ? null : <button className="sys-admin-button is-primary" disabled={busy}>保存模板</button>}
       </footer>
     </form>
   </Modal>;
@@ -129,11 +132,12 @@ const BUILTIN_STEPS = [
 ];
 
 function VersionedModelModal({ parentModel, templates = [], environment, close, saved }) {
+  const usableTemplates = templates.filter(t => !t.disabled && t.status !== "已停用");
   const [stepMode, setStepMode] = useState("sqlTool");
   const [sqlSource, setSqlSource] = useState("sqlContent");
   const [builtinType, setBuiltinType] = useState("addGroup");
   const [apiExecMachine, setApiExecMachine] = useState("local");
-  const [selectedTemplateID, setSelectedTemplateID] = useState(templates[0]?.id || "");
+  const [selectedTemplateID, setSelectedTemplateID] = useState(usableTemplates[0]?.id || "");
   const [vars, setVars] = useState([{ key: "", defaultVal: "" }]);
   const [replaces, setReplaces] = useState([{ key: "", value: "" }]);
   const [busy, setBusy] = useState(false);
@@ -215,9 +219,9 @@ function VersionedModelModal({ parentModel, templates = [], environment, close, 
         body: values.get("apiBody") || "",
       }];
     } else if (stepMode === "template") {
-      const chosen = templates.find(t => t.id === selectedTemplateID);
+      const chosen = usableTemplates.find(t => t.id === selectedTemplateID);
       if (!chosen) {
-        setError("请先在「组件模板库」创建至少一个组件模板。");
+        setError("请先在「组件模板库」创建至少一个可用的通用组件模板。");
         return;
       }
       try {
@@ -390,8 +394,8 @@ function VersionedModelModal({ parentModel, templates = [], environment, close, 
       </> : stepMode === "template" ? <>
         <Field label="选择已有组件模板">
           <select value={selectedTemplateID} onChange={e => setSelectedTemplateID(e.target.value)} required>
-            {templates.length === 0 ? <option value="">暂无可用组件模板</option> :
-              templates.map(t => <option key={t.id} value={t.id}>{t.name}（{t.code} · {t.type}）</option>)}
+            {usableTemplates.length === 0 ? <option value="">暂无可用组件模板</option> :
+              usableTemplates.map(t => <option key={t.id} value={t.id}>{t.name}（{t.code} · {t.type}）</option>)}
           </select>
         </Field>
       </> : <Field label="步骤 JSON 数组">
@@ -970,18 +974,21 @@ export function ComponentTemplatesWorkbench() {
           <tbody>
             {templates.loading ? <tr><td colSpan={4} className="sys-admin-empty">正在读取组件模板…</td></tr> :
               templates.items.length === 0 ? <tr><td colSpan={4} className="sys-admin-empty">当前环境暂无组件模板，点击「新建组件模板」即可创建。</td></tr> :
-                templates.items.map(item => <tr key={item.id}>
-                  <td>
-                    <strong>{item.name}</strong>
-                    <div className="sys-admin-compact-detail">{item.code} · {item.type}/{item.contentType}</div>
-                  </td>
-                  <td className="sys-admin-wide-cell">{item.type} / {item.contentType}</td>
-                  <td className="sys-admin-wide-cell">{item.group || "—"}</td>
-                  <td className="sys-admin-actions">
-                    <button type="button" className="sys-admin-link" onClick={() => setEditingTemplate(item)}>编辑</button>
-                    <button type="button" className="sys-admin-link" onClick={() => removeTemplate(item)}>删除</button>
-                  </td>
-                </tr>)}
+                templates.items.map(item => {
+                  const disabled = Boolean(item.disabled || item.status === "已停用");
+                  return <tr key={item.id}>
+                    <td>
+                      <strong>{item.name}</strong>{disabled ? " · 已停用" : ""}
+                      <div className="sys-admin-compact-detail">{item.code} · {item.type}/{item.contentType}{disabled ? " · 已停用" : ""}</div>
+                    </td>
+                    <td className="sys-admin-wide-cell">{item.type} / {item.contentType}{disabled ? "（已停用）" : ""}</td>
+                    <td className="sys-admin-wide-cell">{item.group || "—"}</td>
+                    <td className="sys-admin-actions">
+                      <button type="button" className="sys-admin-link" onClick={() => setEditingTemplate(item)}>{disabled ? "查看" : "编辑"}</button>
+                      <button type="button" className="sys-admin-link" onClick={() => removeTemplate(item)}>删除</button>
+                    </td>
+                  </tr>;
+                })}
           </tbody>
         </table>
       </div>

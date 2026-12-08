@@ -157,6 +157,9 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	if _, err = observe.MigrateLegacyServiceChecksTx(ctx, tx, installed, "system"); err != nil {
 		return nil, fmt.Errorf("migrate legacy service checks: %w", err)
 	}
+	if _, err = deploy.MigrateComponentTemplatesTx(ctx, tx); err != nil {
+		return nil, fmt.Errorf("migrate component templates: %w", err)
+	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}

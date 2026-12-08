@@ -159,18 +159,8 @@ func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPo
 
 func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapshotPostgres(t *testing.T) {
 	const app = "abcd-model-app"
-	iacHookCalled := false
 	s, h := projectionServer(t, Options{
 		LegacyAppID: app,
-		Delivery: delivery.Options{
-			QueryIACPrevSpecs: func(_ context.Context, mappings []string, _ string) (map[string]any, error) {
-				iacHookCalled = true
-				return map[string]any{
-					"list": []map[string]any{{"templateMatch": mappings[0], "source": "live-iac-mock"}},
-					"sum":  []map[string]any{{"templateMatch": mappings[0], "nodeApplySum": 4, "source": "live-iac-mock"}},
-				}, nil
-			},
-		},
 	})
 	admin := loginProjectionUser(t, h, "admin")
 
@@ -284,18 +274,19 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 		t.Fatalf("expected import history recorded in deploy_specification_history, got count=%d err=%v", importHistCount, err)
 	}
 
-	// 4. A-07 + B-class IaC hook: /mapping/prev invokes live IaC hook returning list+sum.
+	// 4. Specification comparison uses only local specification history.
 	var prevOut portalInput
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/model/api/deploy/specification/history/mapping/prev?mapping=stack-pay", nil, admin, 200, &prevOut)
-	if !iacHookCalled || prevOut["code"] != "200" {
-		t.Fatalf("expected live IaC prev hook to execute, called=%v resp=%+v", iacHookCalled, prevOut)
+	if prevOut["code"] != "200" {
+		t.Fatalf("expected local spec prev query to succeed, resp=%+v", prevOut)
 	}
 	prevData, _ := prevOut["data"].(map[string]any)
 	if _, ok := prevData["list"]; !ok {
 		t.Fatalf("expected list in prev response: %+v", prevData)
 	}
-	if _, ok := prevData["sum"]; !ok {
-		t.Fatalf("expected sum in prev response: %+v", prevData)
+	sumRows, ok := prevData["sum"].([]any)
+	if !ok || len(sumRows) == 0 || sumRows[0].(map[string]any)["source"] != "local-history" {
+		t.Fatalf("expected sum from local-history in prev response: %+v", prevData)
 	}
 }
 

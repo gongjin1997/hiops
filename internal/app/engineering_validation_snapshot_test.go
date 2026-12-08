@@ -4,15 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"hiops/internal/delivery"
-	"hiops/internal/iacprovider"
 	"hiops/internal/store"
 )
 
@@ -134,10 +131,10 @@ func TestEngineeringValidationBatchPreservesLegacyRows(t *testing.T) {
 	_, err := s.DB.Exec(`INSERT INTO legacy_deploy_project(id,name,version,type) VALUES('batch','批量','1','deploy');
  INSERT INTO legacy_deploy_progress(id,deploy_preparation)
  SELECT 'batch',jsonb_build_object('8',jsonb_build_object('templateList',
-   jsonb_agg(jsonb_build_object('id',i::text,'deployType','iac','mapping','empty'))))::text
+   jsonb_agg(jsonb_build_object('id',i::text,'deployType','appDeploy','templateType','model','mapping','empty'))))::text
  FROM generate_series(1,130) i;
  INSERT INTO ` + store.LegacyTablePrefix + `engineering_template_work(project,operation,entry_key,requested,signature,actor,state)
- VALUES('batch','validate','1','{"id":"1","version":"old","deployType":"iac"}','old-signature','initial-admin','queued')`)
+ VALUES('batch','validate','1','{"id":"1","version":"old","deployType":"appDeploy","templateType":"model"}','old-signature','initial-admin','queued')`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,29 +159,9 @@ func TestEngineeringValidationBatchPreservesLegacyRows(t *testing.T) {
 	}
 }
 
-func TestEngineeringValidationReadsGlobalsAfterDetailAndRechecksPermission(t *testing.T) {
+func TestEngineeringValidationReadsGlobalsAndRechecksPermission(t *testing.T) {
 	db := environmentTestDB(t)
-	var details atomic.Int32
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/rest/v2/template/detail" {
-			t.Errorf("deploy-type project made unexpected provider call %s", r.URL.Path)
-			http.NotFound(w, r)
-			return
-		}
-		details.Add(1)
-		if _, err := db.Exec("UPDATE legacy_deploy_parameter_version SET key_value='changed-during-detail' WHERE id='live'"); err != nil {
-			t.Error(err)
-			http.Error(w, "fixture database error", 500)
-			return
-		}
-		_, _ = w.Write([]byte(`{"code":"200","data":{"content":{"metadata":{"name":"old-template"},"spec":{"use":"${region} ${edition}"}}}}`))
-	}))
-	defer provider.Close()
-	upstream, err := iacprovider.New(provider.URL, "fixture-check")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, IaCProvider: upstream})
+	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,17 +169,18 @@ func TestEngineeringValidationReadsGlobalsAfterDetailAndRechecksPermission(t *te
 	admin := loginProjectionUser(t, h, "admin")
 	operator := grantProjectionUser(t, h, admin, "main", "template-operator", "operator")
 	session := loginProjectionUser(t, h, operator.Username)
-	_, err = db.Exec(`INSERT INTO legacy_deploy_project(id,name,version,type) VALUES('remote-job','remote','v1','deploy');
- INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('remote-job','{"8":{"templateList":[{"id":"external","name":"remote","version":"v1","mapping":"site","deployType":"iac"}]}}');
+	_, err = db.Exec(`INSERT INTO legacy_deploy_project(id,name,version,type) VALUES('local-job','local','v1','deploy');
+ INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('local-job','{"8":{"templateList":[{"id":"native-tpl","name":"local","appid":"main","deployType":"appDeploy","templateType":"model","mapping":"site"}]}}');
+ INSERT INTO ` + store.LegacyTablePrefix + `deployment_doc(family,id,payload) VALUES('dp_appmodel_t','native-tpl','{"appId":"main","stepParams":[{"name":"region"},{"name":"edition"}]}');
  INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,version_tag,parameter_type,appid,mapping,version_time)
- VALUES('live','region','before-detail','last','global','main',NULL,1),('captured','edition','at-acceptance','last','service','main','site',1)`)
+ VALUES('live','region','live-region','last','global','main',NULL,1),('captured','edition','at-acceptance','last','service','main','site',1)`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	submit := func() {
 		t.Helper()
 		var out portalInput
-		identityRequest(t, h, "POST", engineeringTemplatePrefix+"/validate/async?projectId=remote-job", []string{"external"}, session, 200, &out)
+		identityRequest(t, h, "POST", engineeringTemplatePrefix+"/validate/async?projectId=local-job", []string{"native-tpl"}, session, 200, &out)
 		if out["code"] != "200" || !strings.Contains(portalText(out, "data"), "异步校验1个") {
 			t.Fatal(out)
 		}
@@ -214,7 +192,7 @@ func TestEngineeringValidationReadsGlobalsAfterDetailAndRechecksPermission(t *te
 			t.Fatal(done, err)
 		}
 		var raw []byte
-		if err := db.QueryRow(`SELECT result FROM ` + store.LegacyTablePrefix + `engineering_template_work WHERE entry_key='external'
+		if err := db.QueryRow(`SELECT result FROM ` + store.LegacyTablePrefix + `engineering_template_work WHERE entry_key='native-tpl'
  AND state='done' AND validation_inputs IS NULL`).Scan(&raw); err != nil {
 			t.Fatal(err)
 		}
@@ -225,13 +203,13 @@ func TestEngineeringValidationReadsGlobalsAfterDetailAndRechecksPermission(t *te
 		return out
 	}
 	submit()
-	if _, err := db.Exec("UPDATE legacy_deploy_parameter_version SET key_value='after-acceptance' WHERE id='captured'"); err != nil {
+	if _, err := db.Exec("DELETE FROM legacy_deploy_parameter_version WHERE id='captured'"); err != nil {
 		t.Fatal(err)
 	}
 	first := receipt()
-	values := mapField(mapField(mapField(first, "result"), "parameterCheckResult"), "normalMap")
-	if first["status"] != "success" || values["edition"] != "at-acceptance" || values["region"] != "changed-during-detail" || details.Load() != 1 {
-		t.Fatal("global read did not follow remote detail, or acceptance inputs changed", first["status"])
+	values := mapField(mapField(first, "result"), "normalMap")
+	if first["status"] != "success" || values["edition"] != "at-acceptance" || values["region"] != "live-region" {
+		t.Fatal("captured or live values mismatch", first)
 	}
 	submit()
 	// Route permission changes after acceptance, while the actor retains an
@@ -243,18 +221,18 @@ func TestEngineeringValidationReadsGlobalsAfterDetailAndRechecksPermission(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`UPDATE ` + store.LegacyTablePrefix + `engineering_template_work SET validation_inputs=decode('00','hex') WHERE entry_key='external'`); err != nil {
+	if _, err := db.Exec(`UPDATE ` + store.LegacyTablePrefix + `engineering_template_work SET validation_inputs=decode('00','hex') WHERE entry_key='native-tpl'`); err != nil {
 		t.Fatal(err)
 	}
 	denied := receipt()
-	if denied["status"] != "error" || !strings.Contains(portalText(denied, "message"), "权限已撤销") || details.Load() != 1 {
-		t.Fatal("revoked action read the input snapshot or reached the provider", denied["status"], denied["message"])
+	if denied["status"] != "error" || !strings.Contains(portalText(denied, "message"), "权限已撤销") {
+		t.Fatal("revoked action did not abort before reading snapshot", denied["status"], denied["message"])
 	}
 	// A former worker can finish after deletion of the project and its queue.
-	if _, err = db.Exec("DELETE FROM legacy_deploy_progress WHERE id='remote-job'"); err != nil {
+	if _, err = db.Exec("DELETE FROM legacy_deploy_progress WHERE id='local-job'"); err != nil {
 		t.Fatal(err)
 	}
-	done, err := s.finishEngineeringTemplate(t.Context(), engineeringTemplateWork{project: "remote-job", operation: "validate", key: "external", lease: "stale"}, "done", portalInput{"status": "success"})
+	done, err := s.finishEngineeringTemplate(t.Context(), engineeringTemplateWork{project: "local-job", operation: "validate", key: "native-tpl", lease: "stale"}, "done", portalInput{"status": "success"})
 	if done || err != nil {
 		t.Fatalf("late receipt after deletion: %v %v", done, err)
 	}

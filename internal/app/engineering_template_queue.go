@@ -67,16 +67,13 @@ func (p templateProgress) save(ctx context.Context, tx *sql.Tx, project, actor s
 
 func requestedTemplateKey(row portalInput) (string, error) {
 	switch strings.ToLower(portalText(row, "deployType")) {
-	case "iac":
-		f := portalText(row, "filePath")
-		if validIaCFile(f) {
-			return "iac/" + f, nil
-		}
 	case "appdeploy":
 		id, kind := portalText(row, "id"), portalText(row, "templateType")
 		if validReleaseText(id, 128) && (kind == "model" || kind == "groupModel") {
 			return kind + "/" + id, nil
 		}
+	case "iac":
+		return "", basicInvalid("已停用外部 IaC 模板，仅支持平台原生模板")
 	}
 	return "", basicInvalid("模板类型、编号或文件路径无效")
 }
