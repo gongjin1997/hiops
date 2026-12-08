@@ -456,7 +456,7 @@ func TestInstalledServiceEnrollmentPolling(t *testing.T) {
 			genericCount.Add(1)
 		case agentproto.InstalledServicesClaimPath:
 			typedCount.Add(1)
-		case "/agent/v1/claim":
+		case "/agent/v1/claim", "/agent/v1/inventory":
 		default:
 			t.Errorf("unexpected endpoint %s", r.URL.Path)
 		}

@@ -37,9 +37,11 @@ func main() {
 		log.Fatal(err)
 	}
 
+	reportInventory := cfg.Agent.ReportInventory
 	options := agent.Options{
 		Token:             sec.AgentToken,
 		AllowInsecureHTTP: cfg.Agent.AllowHTTP,
+		ReportInventory:   &reportInventory,
 	}
 	flag.StringVar(&configPath, "config", configPath, "hiops.yaml configuration file path")
 	flag.StringVar(&options.EnrollmentDir, "enrollment-state", cfg.Agent.EnrollmentState, "load locally enrolled node identity from this private directory")

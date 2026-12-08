@@ -3,9 +3,11 @@ package cmdb
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"strings"
+	"time"
 )
 
 var ErrHostEnrollmentAsset = errors.New("当前应用的主机资产不存在、身份不唯一或已经变更")
@@ -57,8 +59,30 @@ func exactHostIdentity(ctx context.Context, tx *sql.Tx, app, name, address strin
 }
 
 func MarkHostEnrollmentObserved(ctx context.Context, tx *sql.Tx, app, id, actor string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE legacy_cmdb_documents SET payload=payload||jsonb_build_object(
- 'status',true,'agent',true,'agent_status','true','last_updated_by',$4::text,'last_updated_date',$5::text)
- WHERE kind=$1 AND payload->>'appid'=$2 AND id=$3`, hostKind, app, id, actor, stamp())
-	return err
+	return MarkHostEnrollmentObservedInProject(ctx, tx, app, app, id, actor)
+}
+
+func MarkHostEnrollmentObservedInProject(ctx context.Context, tx *sql.Tx, project, app, id, actor string) error {
+	var raw []byte
+	err := tx.QueryRowContext(ctx, `SELECT payload FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'appid'=$2 AND id=$3 FOR UPDATE`,
+		hostKind, app, id).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var host doc
+	if err = json.Unmarshal(raw, &host); err != nil {
+		return err
+	}
+	host["status"], host["agent"], host["agent_status"] = true, true, "true"
+	if project == "" {
+		project = app
+	}
+	if _, _, _, err = ApplyRegionRulesToHostTx(ctx, tx, project, host, time.Now().UTC()); err != nil {
+		return err
+	}
+	assetChanges(host, actor, false)
+	return persist(ctx, tx, hostKind, host, true)
 }

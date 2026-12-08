@@ -19,8 +19,19 @@ func RecordNodeInventory(ctx context.Context, tx *sql.Tx, scope, id, name, addre
 	if scope == "" || id == "" || !inventoryText(snapshot.Hostname, 253) ||
 		!inventoryText(snapshot.OS, 32) || !inventoryText(snapshot.Arch, 32) ||
 		snapshot.CPUCount < 1 || snapshot.CPUCount > 65536 || snapshot.MemoryBytes < 0 ||
+		snapshot.DiskBytes < 0 || len(snapshot.Disks) > 256 || len(snapshot.Interfaces) > 128 ||
 		len(snapshot.Processes) > agentproto.MaxInventoryEntries || len(snapshot.Accounts) > agentproto.MaxInventoryEntries {
 		return ErrInvalidInventory
+	}
+	for _, d := range snapshot.Disks {
+		if !inventoryText(d.MountPoint, 512) || d.TotalBytes < 0 || d.FreeBytes < 0 {
+			return ErrInvalidInventory
+		}
+	}
+	for _, iface := range snapshot.Interfaces {
+		if !inventoryText(iface.Name, 64) || len(iface.Addresses) > 64 {
+			return ErrInvalidInventory
+		}
 	}
 	for _, process := range snapshot.Processes {
 		if !inventoryText(process, 256) {
@@ -59,23 +70,107 @@ func RecordNodeInventory(ctx context.Context, tx *sql.Tx, scope, id, name, addre
 
 // ProjectNodeInventory applies a freshly authenticated inventory report to
 // the matching CMDB host, if the environment already contains that host.
+// Collected fields are merged by provenance so manual edits are never overwritten,
+// and enabled region rules are applied automatically.
 func ProjectNodeInventory(ctx context.Context, tx *sql.Tx, project, scope, id, name, address string, snapshot agentproto.InventorySnapshot) error {
 	if name == "" || address == "" {
 		return nil
 	}
-	// A transfer can precede the first target-node heartbeat. Write only
-	// inventory fields into the exact name/address host in this application.
-	// Manual host fields and rows with only one matching identifier remain intact.
-	_, err := tx.ExecContext(ctx, `WITH observation AS (
- SELECT jsonb_build_object('status',true,'agent',true,'agent_status','true','os_info',$5::text,'uname',$6::text,'cpu',$7::int)
- || CASE WHEN $8::bigint>0 THEN jsonb_build_object('memory_size',$8::bigint) ELSE '{}'::jsonb END AS fields
- ) UPDATE legacy_cmdb_documents h SET payload=h.payload||o.fields FROM observation o
- WHERE h.kind=$1 AND h.payload->>'appid'=$2 AND h.payload->>'host_name'=$3 AND h.payload->>'host_innerip'=$4
- AND NOT (h.payload @> o.fields)
- AND EXISTS(SELECT 1 FROM nodes WHERE id=$9 AND project_id=$10 AND disabled_at IS NULL AND name=$3 AND address=$4)
- AND NOT EXISTS(SELECT 1 FROM nodes WHERE id<>$9 AND project_id=$10 AND disabled_at IS NULL AND name=$3 AND address=$4)`,
-		hostKind, scope, name, address, snapshot.OS, snapshot.Arch, snapshot.CPUCount, snapshot.MemoryBytes, id, project)
-	return err
+	var uniqueNode bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE id=$1 AND project_id=$2 AND disabled_at IS NULL AND name=$3 AND address=$4)
+ AND NOT EXISTS(SELECT 1 FROM nodes WHERE id<>$1 AND project_id=$2 AND disabled_at IS NULL AND name=$3 AND address=$4)`,
+		id, project, name, address).Scan(&uniqueNode); err != nil {
+		return err
+	}
+	if !uniqueNode {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT payload FROM legacy_cmdb_documents
+ WHERE kind=$1 AND payload->>'appid'=$2 AND payload->>'host_name'=$3 AND payload->>'host_innerip'=$4
+ ORDER BY id FOR UPDATE`, hostKind, scope, name, address)
+	if err != nil {
+		return err
+	}
+	var hosts []doc
+	for rows.Next() {
+		var raw []byte
+		if err = rows.Scan(&raw); err != nil {
+			rows.Close()
+			return err
+		}
+		var h doc
+		if err = json.Unmarshal(raw, &h); err != nil {
+			rows.Close()
+			return err
+		}
+		hosts = append(hosts, h)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	if len(hosts) == 0 {
+		return nil
+	}
+	collected := collectedHostFieldsFromSnapshot(snapshot)
+	now := time.Now().UTC()
+	for _, host := range hosts {
+		changed := false
+		if host["status"] != true || host["agent"] != true || host["agent_status"] != "true" {
+			host["status"], host["agent"], host["agent_status"] = true, true, "true"
+			changed = true
+		}
+		if merged, _ := MergeCollectedHostFields(host, collected, now); merged {
+			changed = true
+		}
+		if _, ruleChanged, _, err := ApplyRegionRulesToHostTx(ctx, tx, project, host, now); err != nil {
+			return err
+		} else if ruleChanged {
+			changed = true
+		}
+		if changed {
+			if err := persist(ctx, tx, hostKind, host, true); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func collectedHostFieldsFromSnapshot(snapshot agentproto.InventorySnapshot) map[string]any {
+	collected := map[string]any{
+		"os_info": snapshot.OS,
+		"uname":   snapshot.Arch,
+		"cpu":     snapshot.CPUCount,
+	}
+	if snapshot.MemoryBytes > 0 {
+		collected["memory_size"] = snapshot.MemoryBytes
+	}
+	if snapshot.DiskBytes > 0 {
+		collected["disk_size"] = snapshot.DiskBytes
+	}
+	if len(snapshot.Disks) > 0 {
+		raw, _ := json.Marshal(snapshot.Disks)
+		var disks []any
+		if json.Unmarshal(raw, &disks) == nil {
+			collected["disks"] = disks
+		}
+	}
+	if len(snapshot.Interfaces) > 0 {
+		raw, _ := json.Marshal(snapshot.Interfaces)
+		var ifaces []any
+		if json.Unmarshal(raw, &ifaces) == nil {
+			collected["interfaces"] = ifaces
+		}
+	}
+	if len(snapshot.Processes) > 0 {
+		collected["processes_count"] = len(snapshot.Processes)
+	}
+	if len(snapshot.Accounts) > 0 {
+		collected["accounts_count"] = len(snapshot.Accounts)
+	}
+	return collected
 }
 
 var ErrInvalidInventory = errors.New("节点资产数据无效")

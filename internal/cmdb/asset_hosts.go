@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 )
 
 var managedHosts = assetCatalog{hostKind, "host", "appid", "host_name host_innerip group_id", "", nil}
@@ -37,6 +38,10 @@ func findHostMatch(ctx context.Context, q reader, app, hostname, address string)
 }
 
 func saveManagedHost(ctx context.Context, tx *sql.Tx, app, actor string, in doc) (doc, error) {
+	return saveManagedHostWithSource(ctx, tx, app, app, actor, in, FieldSourceManual)
+}
+
+func saveManagedHostWithSource(ctx context.Context, tx *sql.Tx, project, app, actor string, in doc, source string) (doc, error) {
 	hostname, address := in.str("host_name"), in.str("host_innerip")
 	if net.ParseIP(address) == nil {
 		return nil, rejected{400, "required param host_innerip is blank or is not valid."}
@@ -55,6 +60,18 @@ func saveManagedHost(ctx context.Context, tx *sql.Tx, app, actor string, in doc)
 		return nil, invalid("The host(host_name or host_innerip) already exists!")
 	}
 	in["id"], in["appid"] = newID(true), app
+	now := time.Now().UTC()
+	keys := make([]string, 0, len(in))
+	for k := range in {
+		keys = append(keys, k)
+	}
+	RecordHostFieldSources(in, keys, source, now)
+	if project == "" {
+		project = app
+	}
+	if _, _, _, err := ApplyRegionRulesToHostTx(ctx, tx, project, in, now); err != nil {
+		return nil, err
+	}
 	assetChanges(in, actor, true)
 	return in, persist(ctx, tx, hostKind, in, true)
 }
@@ -82,15 +99,18 @@ func updateManagedHost(ctx context.Context, tx *sql.Tx, app, actor string, chang
 			current["service_group"] = value
 		}
 	} else {
+		changedKeys := make([]string, 0, len(change))
 		for key, value := range change {
 			switch key {
-			case "id", "appid", "host_innerip", "created_by", "created_date", "last_updated_by", "last_updated_date":
+			case "id", "appid", "host_innerip", "created_by", "created_date", "last_updated_by", "last_updated_date", fieldSourcesKey:
 				continue
 			}
 			if value != nil {
 				current[key] = value
+				changedKeys = append(changedKeys, key)
 			}
 		}
+		RecordHostFieldSources(current, changedKeys, FieldSourceManual, time.Now().UTC())
 	}
 	assetChanges(current, actor, false)
 	return current, persist(ctx, tx, hostKind, current, true)
@@ -146,7 +166,7 @@ func (s service) reportHosts(w http.ResponseWriter, r *http.Request) {
 			if item == nil {
 				return result{}, invalid("主机记录不能为空")
 			}
-			row, created, err := receiveHostReport(ctx, tx, app, actor, item, single)
+			row, created, err := receiveHostReport(ctx, tx, r.PathValue("project"), app, actor, item, single)
 			if err != nil {
 				if IsBusinessError(err) {
 					return result{}, hostReportFailure{err, item.str("host_name"), append(data, item)}
@@ -182,7 +202,7 @@ func (s service) reportHosts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, out)
 }
 
-func receiveHostReport(ctx context.Context, tx *sql.Tx, app, actor string, in doc, exact bool) (doc, bool, error) {
+func receiveHostReport(ctx context.Context, tx *sql.Tx, project, app, actor string, in doc, exact bool) (doc, bool, error) {
 	in["appid"] = app
 	name, address := in.str("host_name"), in.str("host_innerip")
 	if exact {
@@ -206,7 +226,7 @@ func receiveHostReport(ctx context.Context, tx *sql.Tx, app, actor string, in do
 			return in, false, nil
 		}
 	}
-	row, err := saveManagedHost(ctx, tx, app, actor, in)
+	row, err := saveManagedHostWithSource(ctx, tx, project, app, actor, in, FieldSourceCollected)
 	return row, err == nil, err
 }
 
@@ -216,7 +236,7 @@ func ReceiveAgentHostReport(ctx context.Context, tx *sql.Tx, project, app, actor
 	if err := catalogLock(ctx, tx, app); err != nil {
 		return false, err
 	}
-	_, created, err := receiveHostReport(ctx, tx, app, actor, doc{"host_name": name, "host_innerip": address}, true)
+	_, created, err := receiveHostReport(ctx, tx, project, app, actor, doc{"host_name": name, "host_innerip": address}, true)
 	if IsBusinessError(err) {
 		return false, nil
 	}
@@ -231,7 +251,11 @@ func (s service) managedHost(w http.ResponseWriter, r *http.Request) {
 		return assetWrite(s, r, func(ctx context.Context, tx *sql.Tx, app, actor string) (result, error) {
 			switch r.Method {
 			case http.MethodPost:
-				out, err := saveManagedHost(ctx, tx, app, actor, in)
+				project := r.PathValue("project")
+				if project == "" {
+					project = app
+				}
+				out, err := saveManagedHostWithSource(ctx, tx, project, app, actor, in, FieldSourceManual)
 				return success(out), err
 			case http.MethodPut:
 				out, err := updateManagedHost(ctx, tx, app, actor, in, false)

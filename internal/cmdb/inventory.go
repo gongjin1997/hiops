@@ -1,6 +1,7 @@
 package cmdb
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,8 @@ type NativeService struct {
 	DB                *sql.DB
 	LegacyAPIV1Prefix string
 	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	LegacyAppID       func() string
+	OpenScopedAppDB   func(ctx context.Context, project string) (*sql.DB, string, error)
 }
 
 const InventorySchema = `
@@ -148,6 +151,7 @@ func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", p+"/commands", s.inventoryCommand)
 	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p+"/{object}/history", s.inventoryHistory)
 	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", "/environments/{project}/operations", s.operationsRead)
+	s.registerRegionRuleRoutes(m)
 }
 
 func (s *NativeService) inventoryRead(w http.ResponseWriter, r *http.Request) {

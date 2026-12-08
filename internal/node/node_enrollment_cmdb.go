@@ -27,7 +27,7 @@ func (s *Service) withEnrollmentAsset(ctx context.Context, tx *sql.Tx, binding *
 		}
 		binding.asset = id
 		if observe {
-			return cmdb.MarkHostEnrollmentObserved(ctx, tx, binding.app, id, binding.actor)
+			return cmdb.MarkHostEnrollmentObservedInProject(ctx, tx, binding.project, binding.app, id, binding.actor)
 		}
 		return nil
 	}

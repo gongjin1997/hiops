@@ -664,6 +664,17 @@ func (s *Server) registerInventory(m *http.ServeMux) {
 		DB:                s.DB,
 		LegacyAPIV1Prefix: legacyAPIV1Prefix,
 		ProjectAuth:       s.project,
+		LegacyAppID:       s.legacyAppID,
+		OpenScopedAppDB: func(ctx context.Context, project string) (*sql.DB, string, error) {
+			if project == s.legacyProject() {
+				return s.DB, s.legacyAppID(), nil
+			}
+			scoped, err := s.legacyEnvironment(ctx, project)
+			if err != nil {
+				return nil, "", err
+			}
+			return scoped.db, scoped.server.legacyAppID(), nil
+		},
 	}).RegisterNativeRoutes(m)
 }
 

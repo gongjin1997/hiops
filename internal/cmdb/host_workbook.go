@@ -368,7 +368,11 @@ func (s service) importHostWorkbook(w http.ResponseWriter, r *http.Request) {
 				data = append(data, in)
 				continue
 			}
-			saved, err := saveManagedHost(ctx, tx, app, actor, in)
+			project := r.PathValue("project")
+			if project == "" {
+				project = app
+			}
+			saved, err := saveManagedHostWithSource(ctx, tx, project, app, actor, in, FieldSourceImported)
 			if err != nil {
 				if !IsBusinessError(err) {
 					return result{}, err

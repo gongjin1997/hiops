@@ -34,6 +34,8 @@ type Options struct {
 	StackStatusFile   string
 	PeerChecksFile    string
 	PollInterval      time.Duration
+	InventoryInterval time.Duration
+	ReportInventory   *bool
 	AllowInsecureHTTP bool
 }
 
@@ -113,7 +115,16 @@ func Run(ctx context.Context, opts Options) error {
 	defer cleanup.Stop()
 	failures := 0
 	var receiptPending bool
-	reportInventory := os.Getenv("HIOPS_AGENT_REPORT_INVENTORY") == "1" || strings.EqualFold(os.Getenv("HIOPS_AGENT_REPORT_INVENTORY"), "true")
+	reportInventory := true
+	if opts.ReportInventory != nil {
+		reportInventory = *opts.ReportInventory
+	} else if raw := strings.TrimSpace(os.Getenv("HIOPS_AGENT_REPORT_INVENTORY")); raw != "" {
+		reportInventory = raw == "1" || strings.EqualFold(raw, "true")
+	}
+	inventoryInterval := opts.InventoryInterval
+	if inventoryInterval <= 0 {
+		inventoryInterval = 5 * time.Minute
+	}
 	installedLifecycle := a.hasInstalledServicePolicies()
 	var nextInventoryReport time.Time
 	for {
@@ -131,7 +142,7 @@ func Run(ctx context.Context, opts Options) error {
 			receiptPending = false
 		}
 		if reportInventory && !time.Now().Before(nextInventoryReport) {
-			nextInventoryReport = time.Now().Add(time.Minute)
+			nextInventoryReport = time.Now().Add(inventoryInterval)
 			if err := a.reportLocalAssets(ctx); err != nil && ctx.Err() == nil {
 				log.Printf("hiops-agent: 资产上报失败: %v", err)
 			}

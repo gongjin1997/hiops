@@ -375,6 +375,9 @@ func Default() Config {
 			MaxOpenConns: 24,
 			MaxIdleConns: 6,
 		},
+		Agent: AgentConfig{
+			ReportInventory: true,
+		},
 	}
 }
 

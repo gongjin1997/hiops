@@ -92,7 +92,7 @@ func (s service) transferHosts(w http.ResponseWriter, r *http.Request) {
 			names := make([]string, 0, len(hosts))
 			for i, host := range hosts {
 				copy := doc{"host_name": host["host_name"], "host_innerip": host["host_innerip"]}
-				row, err := saveManagedHost(ctx, tx, targetApp, actor, copy)
+				row, err := saveManagedHostWithSource(ctx, tx, targetProject, targetApp, actor, copy, FieldSourceImported)
 				if err == nil {
 					saved = append(saved, row)
 					names = append(names, host.str("host_name"))

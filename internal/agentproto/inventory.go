@@ -5,21 +5,41 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
+type HostDisk struct {
+	Device     string `json:"device,omitempty"`
+	MountPoint string `json:"mountPoint"`
+	FSType     string `json:"fsType,omitempty"`
+	TotalBytes int64  `json:"totalBytes"`
+	FreeBytes  int64  `json:"freeBytes,omitempty"`
+}
+
+type HostInterface struct {
+	Name      string   `json:"name"`
+	MAC       string   `json:"mac,omitempty"`
+	Addresses []string `json:"addresses,omitempty"`
+}
+
 type InventorySnapshot struct {
-	Hostname     string         `json:"hostname"`
-	OS           string         `json:"os"`
-	Arch         string         `json:"arch"`
-	CPUCount     int            `json:"cpuCount"`
-	MemoryBytes  int64          `json:"memoryBytes,omitempty"`
-	Processes    []string       `json:"processes,omitempty"`
-	Accounts     []HostAccount  `json:"accounts,omitempty"`
-	ManagedFiles []ManagedFiles `json:"managedFiles,omitempty"`
+	Hostname     string          `json:"hostname"`
+	OS           string          `json:"os"`
+	Arch         string          `json:"arch"`
+	CPUCount     int             `json:"cpuCount"`
+	MemoryBytes  int64           `json:"memoryBytes,omitempty"`
+	DiskBytes    int64           `json:"diskBytes,omitempty"`
+	Disks        []HostDisk      `json:"disks,omitempty"`
+	Interfaces   []HostInterface `json:"interfaces,omitempty"`
+	Processes    []string        `json:"processes,omitempty"`
+	Accounts     []HostAccount   `json:"accounts,omitempty"`
+	ManagedFiles []ManagedFiles  `json:"managedFiles,omitempty"`
 }
 
 type ManagedFiles struct {
@@ -51,10 +71,115 @@ func CollectLocalInventory() (InventorySnapshot, error) {
 	out := InventorySnapshot{Hostname: hostname, OS: runtime.GOOS, Arch: runtime.GOARCH, CPUCount: runtime.NumCPU()}
 	if runtime.GOOS == "linux" {
 		out.MemoryBytes = localMemory(os.DirFS("/proc"))
+		out.Disks, out.DiskBytes = localDisks(os.DirFS("/proc"))
 		out.Processes = localProcesses(os.DirFS("/proc"))
 		out.Accounts = localAccounts(os.DirFS("/etc"))
 	}
+	out.Interfaces = localInterfaces()
 	return out, nil
+}
+
+func localDisks(proc fs.FS) ([]HostDisk, int64) {
+	file, err := proc.Open("mounts")
+	if err != nil {
+		return nil, 0
+	}
+	defer file.Close()
+	skipFS := map[string]bool{
+		"proc": true, "sysfs": true, "tmpfs": true, "devtmpfs": true, "devpts": true,
+		"cgroup": true, "cgroup2": true, "overlay": true, "squashfs": true, "tracefs": true,
+		"debugfs": true, "mqueue": true, "hugetlbfs": true, "pstore": true, "securityfs": true,
+		"autofs": true, "nsfs": true, "fusectl": true, "bpf": true, "rpc_pipefs": true,
+		"configfs": true, "efivarfs": true, "ramfs": true,
+	}
+	seenDev := map[string]bool{}
+	seenMount := map[string]bool{}
+	var disks []HostDisk
+	var totalBytes int64
+	scan := bufio.NewScanner(io.LimitReader(file, 512<<10))
+	for scan.Scan() {
+		fields := strings.Fields(scan.Text())
+		if len(fields) < 3 {
+			continue
+		}
+		device, mountPoint, fsType := fields[0], fields[1], fields[2]
+		if skipFS[fsType] || !strings.HasPrefix(mountPoint, "/") || seenMount[mountPoint] {
+			continue
+		}
+		if strings.HasPrefix(device, "/") && seenDev[device] {
+			continue
+		}
+		var st syscall.Statfs_t
+		if err := syscall.Statfs(mountPoint, &st); err != nil || st.Blocks == 0 || st.Bsize <= 0 {
+			continue
+		}
+		total := int64(st.Blocks) * int64(st.Bsize)
+		free := int64(st.Bavail) * int64(st.Bsize)
+		if total <= 0 {
+			continue
+		}
+		seenMount[mountPoint] = true
+		if strings.HasPrefix(device, "/") {
+			seenDev[device] = true
+		}
+		disks = append(disks, HostDisk{
+			Device:     device,
+			MountPoint: mountPoint,
+			FSType:     fsType,
+			TotalBytes: total,
+			FreeBytes:  free,
+		})
+		totalBytes += total
+		if len(disks) >= 128 {
+			break
+		}
+	}
+	return disks, totalBytes
+}
+
+func localInterfaces() []HostInterface {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	out := make([]HostInterface, 0, len(ifaces))
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagLoopback != 0 || iface.Name == "" || len(iface.Name) > 64 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		var ips []string
+		for _, addr := range addrs {
+			var ip net.IP
+			switch v := addr.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+				continue
+			}
+			ips = append(ips, ip.String())
+		}
+		if len(ips) == 0 && len(iface.HardwareAddr) == 0 {
+			continue
+		}
+		sort.Strings(ips)
+		out = append(out, HostInterface{
+			Name:      iface.Name,
+			MAC:       iface.HardwareAddr.String(),
+			Addresses: ips,
+		})
+		if len(out) >= 128 {
+			break
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
 
 func localMemory(proc fs.FS) int64 {

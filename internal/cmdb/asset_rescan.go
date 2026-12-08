@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/lib/pq"
 	"hiops/internal/agentproto"
@@ -65,13 +66,13 @@ func assetScanTargets(ctx context.Context, tx *sql.Tx, project, app string, name
 	return targets, rows.Err()
 }
 
-func applyHostSnapshot(ctx context.Context, tx *sql.Tx, target assetScanTarget, actor string) error {
+func applyHostSnapshot(ctx context.Context, tx *sql.Tx, project string, target assetScanTarget, actor string) error {
 	host := target.host
+	now := time.Now().UTC()
 	host["status"], host["agent"], host["agent_status"] = true, true, "true"
-	host["os_info"], host["uname"] = target.snapshot.OS, target.snapshot.Arch
-	host["cpu"] = target.snapshot.CPUCount
-	if target.snapshot.MemoryBytes > 0 {
-		host["memory_size"] = target.snapshot.MemoryBytes
+	MergeCollectedHostFields(host, collectedHostFieldsFromSnapshot(target.snapshot), now)
+	if _, _, _, err := ApplyRegionRulesToHostTx(ctx, tx, project, host, now); err != nil {
+		return err
 	}
 	assetChanges(host, actor, false)
 	return persist(ctx, tx, hostKind, host, true)
@@ -123,7 +124,7 @@ func refreshAssetHosts(ctx context.Context, tx *sql.Tx, project, app, actor stri
 		return 0, err
 	}
 	for _, target := range targets {
-		if err := applyHostSnapshot(ctx, tx, target, actor); err != nil {
+		if err := applyHostSnapshot(ctx, tx, project, target, actor); err != nil {
 			return 0, err
 		}
 	}

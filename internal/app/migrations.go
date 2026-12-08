@@ -144,6 +144,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 98, Name: "1.9.13.535 部署规格历史、SQL 版本表与三方齐套配置表", DDL: v535BusinessTablesSchema, PerEnvironment: true},
 		{Version: 99, Name: "对象存储单仓库协议/区域与通知表 1.9.13.535 字段对齐", DDL: v99ProtocolAndNotifySchema, PerEnvironment: true},
 		{Version: 100, Name: "自研服务检查定义、运行与结果", DDL: observe.ServiceCheckSchema, PerEnvironment: false},
+		{Version: 101, Name: "主机资产区域规则", DDL: cmdb.RegionRuleSchema, PerEnvironment: false},
 	}
 }
 
