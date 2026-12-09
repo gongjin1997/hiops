@@ -157,24 +157,31 @@ type Event struct {
 	LegacyRef    string         `json:"-"`
 }
 
+const (
+	VerifyStatusVerified = "verified"
+	VerifyStatusUnsigned = "unsigned"
+	VerifyStatusInvalid  = "invalid"
+)
+
 // UnifiedAuditEntry is the JSON output returned by unified audit search APIs.
 type UnifiedAuditEntry struct {
-	ID            int64          `json:"id"`
-	ProjectID     string         `json:"projectId,omitempty"`
-	OccurredAt    time.Time      `json:"occurredAt"`
-	ActorType     string         `json:"actorType"`
-	ActorID       string         `json:"actorId"`
-	ActorName     string         `json:"actorName"`
-	Action        string         `json:"action"`
-	ResourceType  string         `json:"resourceType"`
-	ResourceID    string         `json:"resourceId"`
-	Outcome       string         `json:"outcome"`
-	SourceIP      string         `json:"sourceIp"`
-	RequestID     string         `json:"requestId"`
-	Detail        map[string]any `json:"detail,omitempty"`
-	Signature     string         `json:"signature"`
-	SignAlgorithm string         `json:"signAlgorithm"`
-	Verified      bool           `json:"verified"`
+	ID                 int64          `json:"id"`
+	ProjectID          string         `json:"projectId,omitempty"`
+	OccurredAt         time.Time      `json:"occurredAt"`
+	ActorType          string         `json:"actorType"`
+	ActorID            string         `json:"actorId"`
+	ActorName          string         `json:"actorName"`
+	Action             string         `json:"action"`
+	ResourceType       string         `json:"resourceType"`
+	ResourceID         string         `json:"resourceId"`
+	Outcome            string         `json:"outcome"`
+	SourceIP           string         `json:"sourceIp"`
+	RequestID          string         `json:"requestId"`
+	Detail             map[string]any `json:"detail,omitempty"`
+	Signature          string         `json:"signature"`
+	SignAlgorithm      string         `json:"signAlgorithm"`
+	Verified           bool           `json:"verified"`
+	VerificationStatus string         `json:"verificationStatus"`
 }
 
 func normalizeActorType(actorType, actorID string) string {
@@ -350,8 +357,12 @@ func SignCanonical(payload string) (signature, algorithm string) {
 	return strings.ToUpper(hex.EncodeToString(sum[:])), "SHA256"
 }
 
-// VerifyEntry checks whether an audit entry's stored signature matches its canonical fields.
-func VerifyEntry(scope string, e UnifiedAuditEntry) bool {
+// VerifyEntryStatus classifies an audit entry's signature verification result:
+//   - "verified": signed with an active HMAC key (HmacSHA256 / HmacSM3) and verified cleanly.
+//   - "unsigned": written without an HMAC key (SHA256 content digest or blank algorithm);
+//     never reported as verified even when the plain SHA-256 digest matches.
+//   - "invalid": HMAC signature missing, wrong key/algorithm, or tampered fields.
+func VerifyEntryStatus(scope string, e UnifiedAuditEntry) string {
 	detailRaw, _ := json.Marshal(e.Detail)
 	if len(e.Detail) == 0 {
 		detailRaw = []byte("{}")
@@ -360,22 +371,31 @@ func VerifyEntry(scope string, e UnifiedAuditEntry) bool {
 		e.Action, e.ResourceType, e.ResourceID, e.Outcome, e.SourceIP, e.RequestID, detailRaw)
 	alg := strings.TrimSpace(e.SignAlgorithm)
 	sig := strings.ToUpper(strings.TrimSpace(e.Signature))
-	if sig == "" {
-		return false
-	}
 	switch alg {
 	case "HmacSHA256", "HmacSM3":
+		if sig == "" {
+			return VerifyStatusInvalid
+		}
 		signer := activeSigner()
 		if signer == nil || signer.Algorithm() != alg {
-			return false
+			return VerifyStatusInvalid
 		}
-		return signer.Verify(canonical, sig)
-	case "SHA256":
-		sum := sha256.Sum256([]byte(canonical))
-		return strings.ToUpper(hex.EncodeToString(sum[:])) == sig
+		if signer.Verify(canonical, sig) {
+			return VerifyStatusVerified
+		}
+		return VerifyStatusInvalid
+	case "SHA256", "":
+		// Unkeyed SHA-256 digests are NOT cryptographic signatures and must never
+		// pass verification (especially once HMAC signing is enabled).
+		return VerifyStatusUnsigned
 	default:
-		return false
+		return VerifyStatusInvalid
 	}
+}
+
+// VerifyEntry reports whether an audit entry carries a valid HMAC cryptographic signature.
+func VerifyEntry(scope string, e UnifiedAuditEntry) bool {
+	return VerifyEntryStatus(scope, e) == VerifyStatusVerified
 }
 
 func prepareEvent(ctx context.Context, scope string, ev Event) (Event, []byte, string, string) {
@@ -441,11 +461,20 @@ func RecordPlatform(ctx context.Context, db DBExec, ev Event) error {
 	}
 	ev.ProjectID = ""
 	ev, detailRaw, sig, alg := prepareEvent(ctx, "platform", ev)
+	if err := ensureAuditMonthPartition(ctx, db, "audit_platform_logs", ev.OccurredAt); err != nil {
+		return err
+	}
+	var isPartitioned bool
+	_ = db.QueryRowContext(ctx, `SELECT COALESCE((SELECT relkind = 'p' FROM pg_class WHERE oid = to_regclass('audit_platform_logs')), false)`).Scan(&isPartitioned)
+	conflictClause := `ON CONFLICT (legacy_ref) WHERE legacy_ref <> '' DO NOTHING`
+	if isPartitioned {
+		conflictClause = `ON CONFLICT (legacy_ref, occurred_at) WHERE legacy_ref <> '' DO NOTHING`
+	}
 	_, err := db.ExecContext(ctx, `INSERT INTO audit_platform_logs(
  occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id,
  outcome, source_ip, request_id, detail, signature, sign_algorithm, legacy_ref
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13,$14)
-ON CONFLICT (legacy_ref) WHERE legacy_ref <> '' DO NOTHING`,
+`+conflictClause,
 		ev.OccurredAt, ev.ActorType, ev.ActorID, ev.ActorName, ev.Action, ev.ResourceType, ev.ResourceID,
 		ev.Outcome, ev.SourceIP, ev.RequestID, string(detailRaw), sig, alg, ev.LegacyRef)
 	if err == nil {
@@ -468,11 +497,20 @@ func RecordEnv(ctx context.Context, db DBExec, ev Event) error {
 		return nil
 	}
 	ev, detailRaw, sig, alg := prepareEvent(ctx, "environment", ev)
+	if err := ensureAuditMonthPartition(ctx, db, "audit_env_events", ev.OccurredAt); err != nil {
+		return err
+	}
+	var isPartitioned bool
+	_ = db.QueryRowContext(ctx, `SELECT COALESCE((SELECT relkind = 'p' FROM pg_class WHERE oid = to_regclass('audit_env_events')), false)`).Scan(&isPartitioned)
+	conflictClause := `ON CONFLICT (project_id, legacy_ref) WHERE legacy_ref <> '' DO NOTHING`
+	if isPartitioned {
+		conflictClause = `ON CONFLICT (project_id, legacy_ref, occurred_at) WHERE legacy_ref <> '' DO NOTHING`
+	}
 	_, err := db.ExecContext(ctx, `INSERT INTO audit_env_events(
  project_id, occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id,
  outcome, source_ip, request_id, detail, signature, sign_algorithm, legacy_ref
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15)
-ON CONFLICT (project_id, legacy_ref) WHERE legacy_ref <> '' DO NOTHING`,
+`+conflictClause,
 		ev.ProjectID, ev.OccurredAt, ev.ActorType, ev.ActorID, ev.ActorName, ev.Action, ev.ResourceType, ev.ResourceID,
 		ev.Outcome, ev.SourceIP, ev.RequestID, string(detailRaw), sig, alg, ev.LegacyRef)
 	if err == nil {

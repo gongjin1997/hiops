@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	auditpkg "hiops/internal/audit"
 	"hiops/internal/store"
 	"strconv"
 	"time"
@@ -75,6 +76,11 @@ func (s *Service) maintainLegacyDataAt(ctx context.Context, now time.Time) (bool
 		ok, e := s.executeMaintenanceWindow(ctx, "operation-log", date, `DELETE FROM sys_operationlog_t WHERE created_date<$1`, date.AddDate(0, 0, -days))
 		if e != nil {
 			return false, e
+		}
+		if ok {
+			if _, pErr := auditpkg.PurgeExpiredAuditPartitions(ctx, s.DB, days, now); pErr != nil {
+				return false, pErr
+			}
 		}
 		done = ok
 	}

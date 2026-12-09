@@ -176,17 +176,98 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 		t.Fatalf("expected empty future window, got %+v", emptyWin)
 	}
 
-	// 5. Verify tamper detection & DB immutability triggers on both tables.
+	// 5. Verify tamper detection, SHA256 unsigned classification under HMAC, & DB immutability triggers.
 	tampered := envAll.Items[0]
 	tampered.ResourceID = "tampered-target"
-	if auditpkg.VerifyEntry("environment", tampered) {
-		t.Fatal("expected VerifyEntry to detect tampered resourceId")
+	if auditpkg.VerifyEntry("environment", tampered) || auditpkg.VerifyEntryStatus("environment", tampered) != auditpkg.VerifyStatusInvalid {
+		t.Fatalf("expected VerifyEntryStatus to detect tampered resourceId as invalid, got %q", auditpkg.VerifyEntryStatus("environment", tampered))
 	}
+	if platAll.Items[0].VerificationStatus != auditpkg.VerifyStatusVerified {
+		t.Fatalf("expected valid HMAC entry status=verified, got %+v", platAll.Items[0])
+	}
+	// Insert a forged SHA256 record whose plain SHA-256 digest matches its canonical fields while HMAC is configured.
+	forgedAt := time.Now().UTC().Truncate(time.Microsecond)
+	forgedCanon := auditpkg.CanonicalAuditPayload("platform", "", forgedAt, "user", "attacker", "forged.sha256.test", "auth", "fake-1", "success", "127.0.0.1", "req-forged", []byte("{}"))
+	auditpkg.SetActiveAuditSigner(nil)
+	forgedSig, forgedAlg := auditpkg.SignCanonical(forgedCanon)
+	auditpkg.SetActiveAuditSigner(signer)
+	if forgedAlg != "SHA256" {
+		t.Fatalf("expected fallback SHA256 alg without signer, got %q", forgedAlg)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO audit_platform_logs(
+ occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id, outcome, source_ip, request_id, detail, signature, sign_algorithm
+) VALUES($1,'user','attacker','attacker','forged.sha256.test','auth','fake-1','success','127.0.0.1','req-forged','{}'::jsonb,$2,'SHA256')`,
+		forgedAt, forgedSig); err != nil {
+		t.Fatal(err)
+	}
+	var forgedSearch auditSearchResp
+	identityRequest(t, h, "GET", "/api/v1/system/audit-logs?action=forged.sha256.test", nil, admin, 200, &forgedSearch)
+	if len(forgedSearch.Items) != 1 || forgedSearch.Items[0].Verified || forgedSearch.Items[0].VerificationStatus != auditpkg.VerifyStatusUnsigned {
+		t.Fatalf("expected SHA256 record under HMAC to report verified=false status=unsigned, got %+v", forgedSearch.Items)
+	}
+
 	if _, err := db.Exec(`DELETE FROM audit_platform_logs WHERE id=$1`, platAll.Items[0].ID); err == nil {
 		t.Fatal("expected audit_platform_logs DELETE to be blocked by immutability trigger")
 	}
 	if _, err := db.Exec(`UPDATE audit_env_events SET action='forged' WHERE id=$1`, envAll.Items[0].ID); err == nil {
 		t.Fatal("expected audit_env_events UPDATE to be blocked by immutability trigger")
+	}
+
+	// 5b. Verify monthly partition retention drops expired months cleanly while preserving recent
+	// rows and keeping row-level UPDATE/DELETE immutability triggers enforced.
+	oldMonth := time.Now().UTC().AddDate(0, -6, 0).Truncate(time.Microsecond)
+	if err := auditpkg.RecordPlatform(ctx, db, auditpkg.Event{
+		OccurredAt:   oldMonth,
+		ActorID:      "initial-admin",
+		Action:       "audit.retention.expired_platform",
+		ResourceType: "platform",
+		ResourceID:   "expired-plat-1",
+		Outcome:      "success",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := auditpkg.RecordEnv(ctx, db, auditpkg.Event{
+		OccurredAt:   oldMonth,
+		ProjectID:    "main",
+		ActorID:      "initial-admin",
+		Action:       "audit.retention.expired_env",
+		ResourceType: "cmdb",
+		ResourceID:   "expired-env-1",
+		Outcome:      "success",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var oldPlatBefore, oldEnvBefore int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE action='audit.retention.expired_platform'`).Scan(&oldPlatBefore); err != nil || oldPlatBefore != 1 {
+		t.Fatalf("expected 1 old platform audit row before purge, got %d err=%v", oldPlatBefore, err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE action='audit.retention.expired_env'`).Scan(&oldEnvBefore); err != nil || oldEnvBefore != 1 {
+		t.Fatalf("expected 1 old env audit row before purge, got %d err=%v", oldEnvBefore, err)
+	}
+	purgeRes, err := auditpkg.PurgeExpiredAuditPartitions(ctx, db, 90, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("PurgeExpiredAuditPartitions failed: %v", err)
+	}
+	if len(purgeRes.DroppedPartitions) < 2 {
+		t.Fatalf("expected >=2 expired monthly partitions dropped, got %+v", purgeRes)
+	}
+	var oldPlatAfter, oldEnvAfter, recentPlatAfter, recentEnvAfter int
+	_ = db.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE action='audit.retention.expired_platform'`).Scan(&oldPlatAfter)
+	_ = db.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE action='audit.retention.expired_env'`).Scan(&oldEnvAfter)
+	_ = db.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE id=$1`, platAll.Items[0].ID).Scan(&recentPlatAfter)
+	_ = db.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE id=$1`, envAll.Items[0].ID).Scan(&recentEnvAfter)
+	if oldPlatAfter != 0 || oldEnvAfter != 0 {
+		t.Fatalf("expected expired audit rows removed via partition drop, got plat=%d env=%d", oldPlatAfter, oldEnvAfter)
+	}
+	if recentPlatAfter != 1 || recentEnvAfter != 1 {
+		t.Fatalf("expected non-expired recent audit rows intact, got plat=%d env=%d", recentPlatAfter, recentEnvAfter)
+	}
+	// Row-level DELETE and UPDATE remain strictly blocked after partition purge.
+	if _, err := db.Exec(`DELETE FROM audit_platform_logs WHERE id=$1`, platAll.Items[0].ID); err == nil {
+		t.Fatal("expected single-row DELETE on partitioned audit_platform_logs to remain blocked")
+	}
+	if _, err := db.Exec(`UPDATE audit_env_events SET action='forged2' WHERE id=$1`, envAll.Items[0].ID); err == nil {
+		t.Fatal("expected single-row UPDATE on partitioned audit_env_events to remain blocked")
 	}
 
 	// 6. Verify RBAC permissions: env_auditor can read env audit logs; env_viewer cannot.

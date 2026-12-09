@@ -169,6 +169,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 122, Name: "节点脚本登记独立签名密钥与历史导入状态", DDL: ops.NodeScriptSigningKeySchema, PerEnvironment: false},
 		{Version: 123, Name: "审批 Webhook 签名密钥与异步投递记录表", DDL: approval.WebhookDeliverySchema, PerEnvironment: false},
 		{Version: 124, Name: "双因素认证防重放时间步记录", DDL: iam.MFASecurityHardeningSchema, PerEnvironment: false},
+		{Version: 125, Name: "统一审计表按月分区与到期保留清理", DDL: auditpkg.PartitionRetentionSchema, PerEnvironment: false},
 	}
 }
 

@@ -194,7 +194,8 @@ func queryAuditTable(ctx context.Context, db *sql.DB, scope, projectID string, f
 		if e.Detail == nil {
 			e.Detail = map[string]any{}
 		}
-		e.Verified = VerifyEntry(scope, e)
+		e.VerificationStatus = VerifyEntryStatus(scope, e)
+		e.Verified = e.VerificationStatus == VerifyStatusVerified
 		items = append(items, e)
 	}
 	if err = rows.Err(); err != nil {
