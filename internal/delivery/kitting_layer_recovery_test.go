@@ -43,7 +43,7 @@ func TestKittingRestoresOnlyDeclaredLayersAndPublishesOriginalManifest(t *testin
 		t.Skip("HIOPS_TEST_OCI_REGISTRY is unset")
 	}
 	db := isolatedDB(t)
-	if _, e := db.Exec(RulesSchema + RepositorySchema + PackageSchema + PackageWorkSchema + KittingWorkSchema); e != nil {
+	if _, e := db.Exec(RulesSchema + RepositorySchema + UnifiedArtifactRulesSchema + PackageSchema + PackageWorkSchema + KittingWorkSchema); e != nil {
 		t.Fatal(e)
 	}
 	root := t.TempDir()

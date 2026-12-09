@@ -26,7 +26,7 @@ func TestKittingImageUploadReceivesRegistryDigest(t *testing.T) {
 		t.Skip("HIOPS_TEST_OCI_REGISTRY is unset")
 	}
 	db := isolatedDB(t)
-	if _, err := db.Exec(RulesSchema + RepositorySchema + PackageSchema + PackageWorkSchema + KittingWorkSchema); err != nil {
+	if _, err := db.Exec(RulesSchema + RepositorySchema + UnifiedArtifactRulesSchema + PackageSchema + PackageWorkSchema + KittingWorkSchema); err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()

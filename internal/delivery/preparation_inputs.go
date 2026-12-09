@@ -26,8 +26,16 @@ func serviceParameterInputs(ctx context.Context, tx *sql.Tx, index templateParam
 }
 
 func deployInput(row serviceTemplate, inputs []object) object {
-	x := object{"id": row.id, "appid": row.app, "deployType": row.kind, "serviceConfig": inputs}
-	if row.goRelease != nil {
+	mode := row.deployMode
+	if mode == "" {
+		if len(row.goRelease) > 0 {
+			mode = "release"
+		} else {
+			mode = "template"
+		}
+	}
+	x := object{"id": row.id, "appid": row.app, "deployType": row.kind, "deployMode": mode, "serviceConfig": inputs}
+	if mode == "release" && row.goRelease != nil {
 		x["goRelease"] = row.goRelease
 	}
 	if row.name != "" {

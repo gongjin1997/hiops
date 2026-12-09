@@ -23,7 +23,7 @@ import (
 
 func TestKittingStructureAndModelResolve(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(RulesSchema + RepositorySchema + PackageSchema + PackageWorkSchema + KittingWorkSchema); err != nil {
+	if _, err := db.Exec(RulesSchema + RepositorySchema + UnifiedArtifactRulesSchema + PackageSchema + PackageWorkSchema + KittingWorkSchema); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO ops_project_category_t(projectcode,name) VALUES('retail','零售');
@@ -252,7 +252,7 @@ func TestKittingDocExamplesImportCheckAndTransfer(t *testing.T) {
 	slimRootFSList := extractDocJSONExample(t, docPath, "slim-rootfs-list")
 
 	db := isolatedDB(t)
-	if _, err := db.Exec(RulesSchema + RepositorySchema + PackageSchema + PackageWorkSchema + KittingWorkSchema + PreparationSchema); err != nil {
+	if _, err := db.Exec(RulesSchema + RepositorySchema + UnifiedArtifactRulesSchema + PackageSchema + PackageWorkSchema + KittingWorkSchema + PreparationSchema); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO legacy_deploy_project(id,name,version) VALUES

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"hiops/internal/store"
 	"path"
 	"regexp"
 	"strconv"
@@ -104,13 +103,13 @@ func applyKittingRules(ctx context.Context, tx *sql.Tx, family, ruleset string, 
 	return nil
 }
 
-func loadKittingRules(ctx context.Context, tx *sql.Tx, family, ruleset string) (map[string]kittingRule, error) {
+func loadKittingRules(ctx context.Context, tx *sql.Tx, _ string, ruleset string) (map[string]kittingRule, error) {
 	result := map[string]kittingRule{}
 	if ruleset == "" {
 		return result, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT name,coalesce(`+store.LegacyColStoreRule+`,''),coalesce(`+store.LegacyColRegistryRule+`,''),variables FROM `+store.LegacyTablePrefix+`path_rule
- WHERE family=$1 AND ruleset_id=$2 ORDER BY name`, family, ruleset)
+	rows, err := tx.QueryContext(ctx, `SELECT name,coalesce(storage_rule,''),coalesce(registry_rule,''),variables FROM delivery_artifact_rules
+ WHERE ruleset_id=$1 ORDER BY name`, ruleset)
 	if err != nil {
 		return nil, err
 	}

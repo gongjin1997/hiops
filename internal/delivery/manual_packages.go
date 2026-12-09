@@ -169,8 +169,8 @@ func allowedManualFile(ctx context.Context, tx *sql.Tx, name string) (bool, erro
 	return false, nil
 }
 
-const manualDescriptor = `jsonb_build_object('id',id,'fileName',file_name,'fileUrl',file_url,'fileSize',file_size,'version',version,'appid',appid,
- 'source',source,'type',type,'fileMd5',file_md5,'createdBy',created_by,'lastUpdatedBy',last_updated_by,'createdDate',created_date,'lastUpdatedDate',last_updated_date)`
+const manualDescriptor = `jsonb_build_object('id',id,'fileName',filename,'fileUrl',storage_location,'fileSize',size_bytes::text,'version',version,'appid',app_id,
+ 'source',source,'type',file_type,'fileMd5',digest,'createdBy',created_by,'lastUpdatedBy',updated_by,'createdDate',created_at,'lastUpdatedDate',updated_at)`
 
 func (s service) acceptManualPart(r *http.Request, opts Options, p manualPart) (object, error) {
 	ctx := r.Context()
@@ -274,8 +274,8 @@ func (s service) acceptManualPart(r *http.Request, opts Options, p manualPart) (
 		return nil, ruleArgumentError("文件超过本地存储容量")
 	}
 	var matches bool
-	e = tx.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM ops_file_t WHERE appid=$1 AND file_url=$4 AND source='ManualUpload'
- AND file_md5 IS DISTINCT FROM (SELECT md5(string_agg(contents,''::bytea ORDER BY part_index,seq)) FROM `+store.LegacyTablePrefix+`manual_part WHERE (app,actor,token)=($1,$2,$3)))`, app, user, p.token, objectKey).Scan(&matches)
+	e = tx.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM software_artifacts WHERE artifact_type <> 'software_version' AND app_id=$1 AND storage_location=$4 AND source='ManualUpload'
+ AND digest IS DISTINCT FROM (SELECT md5(string_agg(contents,''::bytea ORDER BY part_index,seq)) FROM `+store.LegacyTablePrefix+`manual_part WHERE (app,actor,token)=($1,$2,$3)))`, app, user, p.token, objectKey).Scan(&matches)
 	if e != nil {
 		return nil, e
 	}
@@ -295,7 +295,7 @@ func (s service) acceptManualPart(r *http.Request, opts Options, p manualPart) (
 
 func manualReceipt(ctx context.Context, tx *sql.Tx, app, id string) (object, error) {
 	var data json.RawMessage
-	err := tx.QueryRowContext(ctx, "SELECT "+manualDescriptor+" FROM ops_file_t WHERE id=$1 AND appid=$2", id, app).Scan(&data)
+	err := tx.QueryRowContext(ctx, "SELECT "+manualDescriptor+" FROM software_artifacts WHERE id=$1 AND app_id=$2", id, app).Scan(&data)
 	return object{"code": "200", "data": data}, err
 }
 
@@ -330,7 +330,7 @@ func (s service) publishManualPart(r *http.Request, opts Options, p manualPart, 
 		return nil, e
 	}
 	var existingID, existingDigest string
-	e = tx.QueryRowContext(ctx, "SELECT id,coalesce(file_md5,'') FROM ops_file_t WHERE appid=$1 AND file_url=$2 AND source='ManualUpload' ORDER BY created_date DESC,id LIMIT 1", app, objectKey).Scan(&existingID, &existingDigest)
+	e = tx.QueryRowContext(ctx, "SELECT id,coalesce(digest,'') FROM software_artifacts WHERE artifact_type <> 'software_version' AND app_id=$1 AND storage_location=$2 AND source='ManualUpload' ORDER BY created_at DESC,id LIMIT 1", app, objectKey).Scan(&existingID, &existingDigest)
 	if e != nil && !errors.Is(e, sql.ErrNoRows) {
 		return nil, e
 	}
@@ -351,7 +351,7 @@ func (s service) publishManualPart(r *http.Request, opts Options, p manualPart, 
 	newID := existingID
 	var data json.RawMessage
 	if newID != "" {
-		e = tx.QueryRowContext(ctx, "SELECT "+manualDescriptor+" FROM ops_file_t WHERE id=$1", newID).Scan(&data)
+		e = tx.QueryRowContext(ctx, "SELECT "+manualDescriptor+" FROM software_artifacts WHERE id=$1", newID).Scan(&data)
 		if e != nil {
 			return nil, e
 		}
@@ -361,8 +361,11 @@ func (s service) publishManualPart(r *http.Request, opts Options, p manualPart, 
 			return nil, e
 		}
 
-		e = tx.QueryRowContext(ctx, `INSERT INTO ops_file_t(id,file_name,file_url,file_size,version,appid,source,type,file_md5,created_by,last_updated_by,created_date,last_updated_date)
- VALUES($1,$2,$3,$4,$5,$6,'ManualUpload',$7,$8,$9,$9,now(),now()) RETURNING `+manualDescriptor, newID, p.name, objectKey, strconv.FormatInt(size, 10), version, app, strings.TrimPrefix(path.Ext(p.name), "."), md5sum, user).Scan(&data)
+		e = tx.QueryRowContext(ctx, `INSERT INTO software_artifacts(
+ id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,
+ storage_kind,storage_location,source,file_type,created_by,updated_by,created_at,updated_at
+) VALUES($1,$6,$6,'manual_upload',$2,$5,$2,$8,$4,'object_store',$3,'ManualUpload',$7,$9,$9,now(),now()) RETURNING `+manualDescriptor,
+			newID, p.name, objectKey, size, version, app, strings.TrimPrefix(path.Ext(p.name), "."), md5sum, user).Scan(&data)
 		if e != nil {
 			return nil, e
 		}

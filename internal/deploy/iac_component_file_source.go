@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -23,7 +22,6 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
-	hiopsstore "hiops/internal/store"
 )
 
 // A registration is the exact mapping from an original request to a managed
@@ -186,17 +184,13 @@ func (s service) openIACFile(ctx context.Context, rule IACFileRule) (io.ReadClos
 	unavailable := modelError("无法读取当前环境登记的源文件")
 	switch rule.Source {
 	case "attachment":
-		var raw string
+		var data []byte
 		if rule.App == "" || rule.App != s.parameterApp || rule.Environment != s.parameterEnvironment || s.db == nil {
 			return nil, 0, unavailable
 		}
-		err := s.db.QueryRowContext(ctx, `SELECT payload->>'content' FROM `+hiopsstore.LegacyTablePrefix+`deployment_doc
- WHERE family=$1 AND id=$2 AND payload->>'appId'=$3 AND payload->>'name'=$4
- AND octet_length(payload->>'content') <= $5`, attachmentFamily, rule.Reference, rule.App, rule.FileName, base64.StdEncoding.EncodedLen(maxArchive)).Scan(&raw)
-		if err != nil {
-			return nil, 0, unavailable
-		}
-		data, err := base64.StdEncoding.DecodeString(raw)
+		err := s.db.QueryRowContext(ctx, `SELECT body FROM software_artifacts
+ WHERE artifact_type='template_attachment' AND id=$1 AND app_id=$2 AND filename=$3
+ AND body IS NOT NULL AND octet_length(body) <= $4`, rule.Reference, rule.App, rule.FileName, maxArchive).Scan(&data)
 		if err != nil || len(data) > maxArchive {
 			return nil, 0, unavailable
 		}

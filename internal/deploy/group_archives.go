@@ -149,14 +149,10 @@ func buildGroupArchive(ctx context.Context, tx *sql.Tx, app string, group docume
 			}
 			name, ok := written[ref]
 			if !ok {
-				doc, err := findDocument(ctx, tx, attachmentFamily, ref, "id", app, false)
+				fileName, attachment, _, err := findTemplateAttachment(ctx, tx, ref, app)
 				if errors.Is(err, sql.ErrNoRows) {
 					return nil, modelError("运行组模板引用的附件未登记，请重新上传")
 				}
-				if err != nil {
-					return nil, err
-				}
-				attachment, err := base64.StdEncoding.DecodeString(doc.string("content"))
 				if err != nil {
 					return nil, err
 				}
@@ -164,7 +160,7 @@ func buildGroupArchive(ctx context.Context, tx *sql.Tx, app string, group docume
 				if total > maxArchive {
 					return nil, modelError("运行组包超过导出限制")
 				}
-				name = "files/" + uuid() + "/" + archiveFilename(doc.string("name"))
+				name = "files/" + uuid() + "/" + archiveFilename(fileName)
 				if err := zipWrite(w, name, attachment); err != nil {
 					return nil, err
 				}

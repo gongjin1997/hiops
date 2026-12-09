@@ -37,9 +37,9 @@ func TestKittingMigratesProtectedParametersThroughLocalSession(t *testing.T) {
 	readOnly := loginProjectionUser(t, h, viewer.Username)
 	_, err = db.Exec(`INSERT INTO legacy_deploy_project(id,name,version) VALUES('protected-parameter-project','fixture','1.0');
  INSERT INTO config_dictionaries(id,namespace,item_type,code,name,value) VALUES('kitting-source-fixture','delivery','String','` + httpx.LegacyStoreConfigFromKey + `','` + httpx.LegacyStoreConfigFromKey + `','iac');
- INSERT INTO ` + store.LegacyTablePrefix + `path_ruleset(family,id,name,creator,updater) VALUES('model','scoped-rules','测试路径','fixture','fixture');
- INSERT INTO ` + store.LegacyTablePrefix + `path_rule(family,id,ruleset_id,name,` + store.LegacyColStoreRule + `,variables,creator,updater)
- VALUES('model','scoped-rule','scoped-rules','Metadata','selected/{name}/','[{"scope":"project","mapfield":"imageOrga","varname":"name"}]','fixture','fixture');
+ INSERT INTO delivery_artifact_rulesets(id,name,creator,updater) VALUES('scoped-rules','测试路径','fixture','fixture');
+ INSERT INTO delivery_artifact_rules(id,ruleset_id,name,storage_rule,variables,creator,updater)
+ VALUES('scoped-rule','scoped-rules','Metadata','selected/{name}/','[{"scope":"project","mapfield":"imageOrga","varname":"name"}]','fixture','fixture');
  INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,encrypt_tag,parameter_type,appid,version_tag,version_time) VALUES
  ('legacy-cipher','envConfig_ruleSetId','opaque-synthetic-legacy-cipher','1','global','main','last',1),
  ('foreign-cipher','envConfig_ruleSetId','foreign-unused','1','global','foreign','last',2)`)

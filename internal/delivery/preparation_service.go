@@ -110,6 +110,7 @@ func (s service) removeWithPreparationLock(tx *sql.Tx, r *http.Request, in objec
 
 type serviceTemplate struct {
 	id, service, name, app, mapping, kind, version, model string
+	deployMode                                            string
 	level                                                 any
 	batch                                                 int64
 	goRelease                                             object
@@ -138,6 +139,26 @@ func parseServiceTemplates(raw string) ([]serviceTemplate, string) {
 		v := serviceTemplate{id: str(item["id"]), service: str(item["serviceName"]), name: str(item["name"]), app: str(item["appid"]),
 			mapping: str(item["mapping"]), kind: str(item["deployType"]), version: str(item["version"]), model: str(item["templateType"]),
 			level: preparationText(item["deployLevel"]), batch: 1, goRelease: asObject(item["goRelease"])}
+		rawMode := strings.TrimSpace(str(item["deployMode"]))
+		switch strings.ToLower(rawMode) {
+		case "":
+			if len(v.goRelease) > 0 {
+				v.deployMode = "release"
+			} else {
+				v.deployMode = "template"
+			}
+		case "template", "按模板部署":
+			v.deployMode = "template"
+		case "release", "按发布部署":
+			v.deployMode = "release"
+		default:
+			return nil, "服务部署方式仅支持 template（按模板部署）或 release（按发布部署）"
+		}
+		if v.deployMode == "release" {
+			if len(v.goRelease) == 0 || str(v.goRelease["artifactId"]) == "" || str(v.goRelease["configVersionId"]) == "" || str(v.goRelease["environment"]) == "" {
+				return nil, "按发布部署的服务必须提供有效的 goRelease（制品、配置版本与部署目标）"
+			}
+		}
 		if strings.TrimSpace(v.service) == "" {
 			return nil, "serviceName不能为空"
 		}

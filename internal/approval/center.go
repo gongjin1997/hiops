@@ -37,7 +37,7 @@ var AllHighRiskOperations = []struct {
 	Description string `json:"description"`
 }{
 	{Code: "file.dispatch", LegacyCode: RiskSendFile, Label: "文件分发", Description: "向目标主机批量分发文件"},
-	{Code: "file.collect", LegacyCode: RiskCollectFile, Label: "文件收集", Description: "从目标主机批量拉取收集文件"},
+	{Code: "file.collect", LegacyCode: RiskPushFile, Label: "文件收集", Description: "从目标主机批量拉取收集文件"},
 	{Code: "command.run", LegacyCode: RiskRunScript, Label: "命令执行", Description: "在目标主机执行运维脚本或命令"},
 	{Code: "template.script", LegacyCode: RiskTemplateScript, Label: "模板脚本步骤", Description: "部署模板或交付工程中的脚本执行步骤"},
 	{Code: "stack.command", LegacyCode: RiskStackCommand, Label: "堆栈运维命令", Description: "部署堆栈上执行的运维命令"},
@@ -183,8 +183,8 @@ func normalizeHighRiskOp(op string) (canonical, legacy string) {
 	switch strings.ToLower(strings.TrimSpace(op)) {
 	case "file.dispatch", RiskSendFile, "sendfile":
 		return "file.dispatch", RiskSendFile
-	case RiskCollectFile, "basicom.collectfile":
-		return RiskCollectFile, RiskCollectFile
+	case RiskCollectFile, RiskPushFile, "pushfile", "basicom.collectfile":
+		return RiskCollectFile, RiskPushFile
 	case "command.run", RiskRunScript, "runscript":
 		return "command.run", RiskRunScript
 	case RiskTemplateScript:
@@ -193,8 +193,6 @@ func normalizeHighRiskOp(op string) (canonical, legacy string) {
 		return RiskStackCommand, RiskStackCommand
 	case RiskClearInstallation:
 		return RiskClearInstallation, RiskClearInstallation
-	case RiskPushFile, "pushfile":
-		return RiskPushFile, RiskPushFile
 	default:
 		return "", ""
 	}

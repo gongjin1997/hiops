@@ -346,8 +346,8 @@ INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision)
 
 	// Guard 3: Cannot retire while an in-flight release task exists on its Go node.
 	if _, err := db.Exec(`
-INSERT INTO artifacts(id,project_id,name,version,filename,sha256,body)
- VALUES('art-p404','main','pay-svc','1.0.0','pay.bin','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','abc'::bytea);
+INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body)
+ VALUES('art-p404','main','main','release','pay-svc','1.0.0','pay.bin','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',3,'inline','inline://art-p404','Release','abc'::bytea);
 INSERT INTO ` + store.LegacyTablePrefix + `config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version)
  VALUES('cfg-p404','main','main','staging','staging','pay-cfg','release',1);
 INSERT INTO ` + store.LegacyTablePrefix + `config_revision(file_id,revision,version_id,contents,content_encoding)

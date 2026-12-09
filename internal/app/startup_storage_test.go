@@ -96,7 +96,38 @@ CREATE TABLE legacy_deploy_config (
  value text, ext_value1 text, ext_value2 text, ext_value3 text, description varchar(255),
  created_by varchar(64), created_time timestamp, last_updated_by varchar(64), last_updated_time timestamp
 );
-DROP TABLE config_dictionaries`); err != nil {
+DROP TABLE config_dictionaries;
+ALTER TABLE ops_project_category_t DROP CONSTRAINT IF EXISTS ops_project_category_ruleset_fk;
+DROP TABLE delivery_artifact_rules, delivery_artifact_rulesets;
+CREATE TABLE ` + store.LegacyTablePrefix + `path_ruleset (
+ family text NOT NULL, id text NOT NULL, name text NOT NULL, description text, creator text NOT NULL, updater text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(family,id), UNIQUE(family,name)
+);
+CREATE TABLE ` + store.LegacyTablePrefix + `path_rule (
+ family text NOT NULL, id text NOT NULL, ruleset_id text NOT NULL, name text NOT NULL, name_cn text, ` + store.LegacyColStoreRule + ` text, ` + store.LegacyColRegistryRule + ` text, variables jsonb NOT NULL DEFAULT '[]' CHECK(jsonb_typeof(variables)='array'),
+ creator text NOT NULL, updater text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(family,id), FOREIGN KEY(family,ruleset_id) REFERENCES ` + store.LegacyTablePrefix + `path_ruleset(family,id) ON DELETE CASCADE,
+ UNIQUE(family,ruleset_id,name)
+);
+ALTER TABLE ops_project_category_t ADD COLUMN ruleset_family text NOT NULL DEFAULT 'foundation' CHECK(ruleset_family='foundation'),
+ ADD FOREIGN KEY(ruleset_family,rulesetid) REFERENCES ` + store.LegacyTablePrefix + `path_ruleset(family,id);
+DROP TABLE software_artifacts;
+CREATE TABLE ops_file_t (
+ id varchar(32) PRIMARY KEY, file_name varchar(1024), version varchar(32), file_url varchar(1024),
+ signature_url varchar(1024), type varchar(32), body text, source varchar(32), file_md5 varchar(1024),
+ s3_file_oid varchar(32), file_size varchar(32), appid varchar(100), created_date timestamptz(6),
+ created_by varchar(32), last_updated_by varchar(32), last_updated_date timestamptz(6)
+);
+CREATE TABLE ops_soft_version_manager_t (
+ id varchar(50) PRIMARY KEY, appid varchar(100), project_id text, project_name text, micro_service text,
+ four_type text, four_number text, tag text, change_content text, file_name text, file_url text,
+ version_type text, version_no text, source varchar(10), plan_implementer text, release_time timestamptz(6),
+ created_by varchar(50), created_date timestamptz(6), last_updated_by varchar(50), last_updated_date timestamptz(6)
+);
+CREATE TABLE ops_softversion_package_relations_t (
+ id varchar(64) PRIMARY KEY, file_id varchar(32), external_id varchar(64), type varchar(32),
+ created_date varchar(32), created_by varchar(32)
+)`); err != nil {
 			t.Fatal(err)
 		}
 	}

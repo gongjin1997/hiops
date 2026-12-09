@@ -300,9 +300,10 @@ func TestReleasedSoftwareFileRepository(t *testing.T) {
 		identityRequest(t, h, method, path, in, cookie, status, &out)
 		return out
 	}
-	if _, err = db.Exec(`INSERT INTO ops_file_t(id,file_name,file_url,appid,file_size,type,source,created_date) VALUES
- ('x','应用甲','main/ops/one.tgz','main','2048','archive','ops',now()),('y','应用乙','main/ops/used.tgz','main','120','archive','ops',now()),('z','其他应用','other/ops/other.tgz','other','1','archive','ops',now());
- INSERT INTO ops_softversion_package_relations_t(id,file_id,external_id,type) VALUES('r','y','version','software')`); err != nil {
+	if _, err = db.Exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,filename,storage_location,size_bytes,file_type,source,metadata,created_at) VALUES
+ ('x','main','main','repository','应用甲','应用甲','main/ops/one.tgz',2048,'archive','ops','{}'::jsonb,now()),
+ ('y','main','main','repository','应用乙','应用乙','main/ops/used.tgz',120,'archive','ops','{"externalRefs":["version"]}'::jsonb,now()),
+ ('z','other','other','repository','其他应用','其他应用','other/ops/other.tgz',1,'archive','ops','{}'::jsonb,now())`); err != nil {
 		t.Fatal(err)
 	}
 	const base = software.RepositoryPrefix
@@ -320,7 +321,7 @@ func TestReleasedSoftwareFileRepository(t *testing.T) {
 		t.Fatal(del)
 	}
 	var preserved int64
-	if e := db.QueryRow("SELECT count(*) FROM ops_file_t WHERE id IN ('y','z')").Scan(&preserved); e != nil || preserved != 2 {
+	if e := db.QueryRow("SELECT count(*) FROM software_artifacts WHERE id IN ('y','z')").Scan(&preserved); e != nil || preserved != 2 {
 		t.Fatal(e, preserved)
 	}
 }

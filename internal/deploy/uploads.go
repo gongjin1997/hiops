@@ -122,7 +122,7 @@ func (s service) storeChunk(r *http.Request, name string, content []byte, kind s
 		data["model"] = imported
 	} else if last {
 		ref := httpx.LegacyFileScheme + uuid()
-		if err := saveDocument(ctx, tx, attachmentFamily, ref, document{"appId": app, "name": archiveFilename(name), "content": content}); err != nil {
+		if err := saveTemplateAttachment(ctx, tx, app, ref, archiveFilename(name), content, actor); err != nil {
 			return reply{}, err
 		}
 		result.Data, data["result"] = ref, ref
@@ -151,27 +151,16 @@ func (s service) inspectFiles(r *http.Request, _ document) (reply, error) {
 	}
 	defer tx.Rollback()
 	ctx, app := r.Context(), appID(r)
-	attachments, modelFiles, missing := make([]string, 0), make([]string, 0), make([]string, 0)
+	modelFiles, missing := make([]string, 0), make([]string, 0)
 	known, used := map[string]bool{}, map[string]bool{}
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'appId'=$2 ORDER BY id`, attachmentFamily, app)
+	attachments, err := listTemplateAttachments(ctx, tx, app)
 	if err != nil {
 		return reply{}, err
 	}
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			rows.Close()
-			return reply{}, err
-		}
+	for _, id := range attachments {
 		known[id] = true
-		attachments = append(attachments, id)
 	}
-	if err = rows.Err(); err != nil {
-		rows.Close()
-		return reply{}, err
-	}
-	rows.Close()
-	rows, err = tx.QueryContext(ctx, `SELECT id,payload FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'appId'=$2 ORDER BY id`, modelFamily, app)
+	rows, err := tx.QueryContext(ctx, `SELECT id,payload FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'appId'=$2 ORDER BY id`, modelFamily, app)
 	if err != nil {
 		return reply{}, err
 	}
@@ -209,13 +198,7 @@ func pruneFiles(ctx context.Context, tx *sql.Tx, app string, removed []document)
 		if !strings.HasPrefix(ref, httpx.LegacyFileScheme) {
 			continue
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM `+store.LegacyTablePrefix+`deployment_doc f
-WHERE f.family=$1 AND f.id=$2 AND f.payload->>'appId'=$3
- AND NOT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc d WHERE d.family=$4 AND (
- d.payload->'steps' @> jsonb_build_array(jsonb_build_object('filePath',f.id)) OR
- d.payload->'steps' @> jsonb_build_array(jsonb_build_object('sqlFile',f.id))
- ))`, attachmentFamily, ref, app, modelFamily)
-		if err != nil {
+		if err := deleteUnusedTemplateAttachment(ctx, tx, ref, app); err != nil {
 			return err
 		}
 	}
@@ -246,9 +229,7 @@ func validateAttachmentReference(ctx context.Context, tx *sql.Tx, app string, st
 	if !strings.HasPrefix(ref, httpx.LegacyFileScheme) {
 		return nil
 	}
-	var present bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3)`,
-		attachmentFamily, ref, app).Scan(&present)
+	present, err := templateAttachmentExists(ctx, tx, ref, app)
 	if err == nil && !present {
 		return modelError("步骤引用的附件未在当前应用登记")
 	}

@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"hiops/internal/objectstore"
-	hiopsstore "hiops/internal/store"
 )
 
 func TestAppModelObjectAttachmentDownload(t *testing.T) {
@@ -50,7 +49,7 @@ func TestAppModelObjectAttachmentDownload(t *testing.T) {
 		t.Fatal(got, ref)
 	}
 	var count int
-	if err := db.QueryRow(`SELECT count(*) FROM `+hiopsstore.LegacyTablePrefix+`deployment_doc WHERE family='appdeploy_attachment' AND id=$1`, ref).Scan(&count); err != nil || count != 1 {
+	if err := db.QueryRow(`SELECT count(*) FROM software_artifacts WHERE artifact_type='template_attachment' AND id=$1`, ref).Scan(&count); err != nil || count != 1 {
 		t.Fatal(count, err)
 	}
 	call("POST", Prefix+"/save", "owner", fmt.Sprintf(`{"amName":"附件源","amVersion":"1","amType":"app","share":"N",

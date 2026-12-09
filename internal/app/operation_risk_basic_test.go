@@ -109,8 +109,8 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 		t.Fatalf("consumed=%v target rows=%d err=%v", used, count, err)
 	}
 
-	if _, err = db.Exec(`INSERT INTO ops_file_t(id,appid,file_name,file_url,source)
- VALUES('risk-file','risk-app','sample.txt','risk/sample.txt','` + httpx.LegacyStoreType + `');
+	if _, err = db.Exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,filename,storage_location,source)
+ VALUES('risk-file','risk-app','risk-app','repository','sample.txt','sample.txt','risk/sample.txt','` + httpx.LegacyStoreType + `');
  INSERT INTO ` + store.LegacyTablePrefix + `transfer_file(appid,pathname,contents,sha256,owner_id)
  VALUES('risk-app','/risk/sample.txt',decode('74657374','hex'),decode(repeat('a',64),'hex'),'admin');`); err != nil {
 		t.Fatal(err)

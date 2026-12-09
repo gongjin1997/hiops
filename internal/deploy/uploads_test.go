@@ -3,7 +3,6 @@ package deploy
 import (
 	"bytes"
 	"encoding/json"
-	"hiops/internal/store"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -50,9 +49,9 @@ func TestAppModelAttachments(t *testing.T) {
 		t.Fatal(ref, retry)
 	}
 	upload("/chunkUpLoadFile/id/1/1", "owner", "la", "201")
-	var content string
-	if err := db.QueryRow(`SELECT payload->>'content' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2`, attachmentFamily, ref).Scan(&content); err != nil || content != "aGVsbG8=" {
-		t.Fatal(content, err)
+	var content []byte
+	if err := db.QueryRow(`SELECT body FROM software_artifacts WHERE artifact_type='template_attachment' AND id=$1`, ref).Scan(&content); err != nil || string(content) != "hello" {
+		t.Fatal(string(content), err)
 	}
 	request := `{"amName":"attachment","amVersion":"1.0","amType":"app","share":"N","steps":[{"stepType":"sendFile","stepName":"分发","filePath":"` + ref + `"}]}`
 	out, err := modelRequest(m, "save", "owner", request)
@@ -69,7 +68,7 @@ func TestAppModelAttachments(t *testing.T) {
 		t.Fatal(out, err)
 	}
 	var count int
-	if err = db.QueryRow(`SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2`, attachmentFamily, ref).Scan(&count); err != nil || count != 0 {
+	if err = db.QueryRow(`SELECT count(*) FROM software_artifacts WHERE artifact_type='template_attachment' AND id=$1`, ref).Scan(&count); err != nil || count != 0 {
 		t.Fatal(count, err)
 	}
 }

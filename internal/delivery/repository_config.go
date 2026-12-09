@@ -240,7 +240,7 @@ const categoryData = `jsonb_strip_nulls(jsonb_build_object('projectcode',c.proje
  '` + httpx.LegacyFieldTargetStore + `',c.` + hiopsstore.LegacyColTargetStore + `,'rulesetid',c.rulesetid,'createdBy',c.created_by,'createdDate',(extract(epoch from c.created_date)*1000)::bigint,
  '` + httpx.LegacyFieldSourceStoreName + `',src.name,'` + httpx.LegacyFieldTargetStoreName + `',dst.name,'rulesetName',rules.name))`
 const categorySource = `FROM ops_project_category_t c LEFT JOIN ops_obsconfig_t src ON src.id=c.` + hiopsstore.LegacyColSourceStore + `
- LEFT JOIN ops_obsconfig_t dst ON dst.id=c.` + hiopsstore.LegacyColTargetStore + ` LEFT JOIN ` + hiopsstore.LegacyTablePrefix + `path_ruleset rules ON rules.family=c.ruleset_family AND rules.id=c.rulesetid`
+ LEFT JOIN ops_obsconfig_t dst ON dst.id=c.` + hiopsstore.LegacyColTargetStore + ` LEFT JOIN delivery_artifact_rulesets rules ON rules.id=c.rulesetid`
 
 func (s service) queryCategories(tx *sql.Tx, r *http.Request, in object) (object, error) {
 	return foundationList(tx, r, in, categoryData, categorySource, "c.created_date DESC,c.projectcode", []preparationField{{"c.projectcode", "projectcode"}, {"c.name", "name"}, {"c.description", "description"}, {"c.image_repo", "imageRepo"}, {"c.image_orga", "imageOrga"}, {"c.status", "status"}, {"c.created_by", "createdBy"}, {"c.source_bucket", "sourceBucket"}, {"c.target_bucket", "targetBucket"}, {"c." + hiopsstore.LegacyColSourceStore, httpx.LegacyFieldSourceStore}, {"c." + hiopsstore.LegacyColTargetStore, httpx.LegacyFieldTargetStore}, {"c.rulesetid", "rulesetid"}}, false)

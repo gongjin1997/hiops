@@ -346,12 +346,7 @@ func ReadRiskPolicy(ctx context.Context, tx *sql.Tx, project, operation string) 
 	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock_shared("+riskPolicyAdvisoryKey+")", project, operation); err != nil {
 		return false, err
 	}
-	var enabled bool
-	err := tx.QueryRowContext(ctx, `SELECT enabled FROM `+store.LegacyTablePrefix+`operation_risk_policies
- WHERE project_id=$1 AND operation=$2 FOR SHARE`, project, operation).Scan(&enabled)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
+	enabled, _, err := HighRiskApprovalRequiredTx(ctx, tx, project, operation)
 	return enabled, err
 }
 
@@ -412,6 +407,12 @@ func ConsumeOperationRisk(r *http.Request, tx *sql.Tx, actor, project, operation
 	if err != nil || !enabled {
 		return "", err
 	}
+	// 1. Unified Approval Center flow (P4-11 / P4-09): X-Approval-Order-Id header.
+	if orderID := strings.TrimSpace(r.Header.Get("X-Approval-Order-Id")); orderID != "" {
+		return CheckAndConsumeHighRiskOrderTx(r.Context(), tx, project, actor, operation, resource, orderID)
+	}
+	// 2. Legacy risk grant flow (fourNum / fourNumType / risk cookies).
+	canon, leg := normalizeHighRiskOp(operation)
 	api, apiErr := r.Cookie(httpx.LegacyRiskAPICodeCookie)
 	session, sessionErr := r.Cookie(riskSessionCookieName)
 	token := r.Header.Get(httpx.LegacyRiskTokenHeader)
@@ -422,16 +423,17 @@ func ConsumeOperationRisk(r *http.Request, tx *sql.Tx, actor, project, operation
 	}
 	number := r.Header.Get("fourNum")
 	rule, ruleErr := strconv.Atoi(r.Header.Get("fourNumType"))
-	if apiErr != nil || !slices.Contains(riskOperations(api.Value), operation) || sessionErr != nil || !riskReference.MatchString(token) ||
+	apiAllowed := apiErr == nil && (slices.Contains(riskOperations(api.Value), operation) || slices.Contains(riskOperations(api.Value), leg) || slices.Contains(riskOperations(api.Value), canon))
+	if !apiAllowed || sessionErr != nil || !riskReference.MatchString(token) ||
 		!riskReference.MatchString(number) || ruleErr != nil || rule < 0 || rule > 2147483647 {
-		return "", &httpx.ReleaseError{Status: 403, Message: "此操作需要已批准的风控编号和有效凭据"}
+		return "", &httpx.ReleaseError{Status: 403, Message: "此操作需要已批准的高危操作审批单或有效风控凭据"}
 	}
 	var consumed string
 	err = tx.QueryRowContext(r.Context(), `UPDATE `+store.LegacyTablePrefix+`operation_risk_orders o SET consumed_at=clock_timestamp()
  FROM `+store.LegacyTablePrefix+`operation_risk_grants g WHERE g.token_hash=$1 AND g.session_hash=$2 AND g.expires_at>clock_timestamp()
- AND o.id=g.order_id AND o.id=$3 AND o.project_id=$4 AND o.requester=$5 AND o.operation=$6 AND o.resource=$7
- AND o.rule_id=$8 AND o.status='approved' AND o.expires_at>clock_timestamp() AND o.consumed_at IS NULL RETURNING o.id`,
-		store.TokenDigest(token), store.TokenDigest(session.Value), number, project, actor, operation, resource, rule).Scan(&consumed)
+ AND o.id=g.order_id AND o.id=$3 AND o.project_id=$4 AND o.requester=$5 AND o.operation IN ($6,$7) AND ($8='' OR o.resource=$8)
+ AND o.rule_id=$9 AND o.status='approved' AND o.expires_at>clock_timestamp() AND o.consumed_at IS NULL RETURNING o.id`,
+		store.TokenDigest(token), store.TokenDigest(session.Value), number, project, actor, canon, leg, resource, rule).Scan(&consumed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", &httpx.ReleaseError{Status: 403, Message: "风控凭据无效、已过期或已使用"}
 	}

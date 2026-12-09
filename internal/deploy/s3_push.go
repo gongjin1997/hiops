@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/md5"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -216,14 +215,10 @@ func prepareModelAttachments(ctx context.Context, tx *sql.Tx, prefix, app string
 		if key == "" || externalAttachment(ref) || skipKitting && strings.TrimSpace(step.string("kittingFile")) != "" {
 			continue
 		}
-		file, err := findDocument(ctx, tx, attachmentFamily, ref, "id", app, false)
+		fileName, raw, _, err := findTemplateAttachment(ctx, tx, ref, app)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, modelError("模板文件未在当前应用登记")
 		}
-		if err != nil {
-			return nil, err
-		}
-		raw, err := base64.StdEncoding.DecodeString(file.string("content"))
 		if err != nil {
 			return nil, err
 		}
@@ -232,7 +227,7 @@ func prepareModelAttachments(ctx context.Context, tx *sql.Tx, prefix, app string
 			return nil, modelError("模板附件超过推送限制")
 		}
 		sum := md5.Sum(raw)
-		location := prefix + "files/" + fmt.Sprintf("%x", sum) + "-" + archiveFilename(file.string("name"))
+		location := prefix + "files/" + fmt.Sprintf("%x", sum) + "-" + archiveFilename(fileName)
 		step[key] = fmt.Sprintf("%d:%x:S3File:%s", len(raw), sum, location)
 		objects = append(objects, objectToPush{key: location, contentType: "application/octet-stream", body: raw})
 	}

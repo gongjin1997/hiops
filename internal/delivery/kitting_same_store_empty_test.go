@@ -35,7 +35,7 @@ func TestSameStoreCopyEmptyListing(t *testing.T) {
 		return
 	}
 	db := isolatedDB(t)
-	if _, err := db.Exec(RulesSchema + RepositorySchema + PackageSchema + PackageWorkSchema + KittingWorkSchema); err != nil {
+	if _, err := db.Exec(RulesSchema + RepositorySchema + UnifiedArtifactRulesSchema + PackageSchema + PackageWorkSchema + KittingWorkSchema); err != nil {
 		t.Fatal(err)
 	}
 	var put, unexpected atomic.Int32

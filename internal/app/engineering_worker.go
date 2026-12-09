@@ -8,6 +8,7 @@ import (
 	"hiops/internal/httpx"
 	"strings"
 
+	"hiops/internal/approval"
 	"hiops/internal/deploy"
 	"hiops/internal/store"
 )
@@ -107,8 +108,12 @@ func (s *Server) processEngineering(ctx context.Context) (bool, error) {
 		return s.checkEngineering(ctx, tx, item)
 	}
 	params := mapField(item.config, "params")
+	deployMode := strings.ToLower(strings.TrimSpace(portalText(params, "deployMode")))
 	native := mapField(params, "goRelease")
-	if native != nil {
+	if deployMode == "release" || (deployMode == "" && native != nil) {
+		if native == nil {
+			return s.failEngineering(ctx, tx, item, "按发布部署的服务缺少 goRelease 配置")
+		}
 		blob, _ := json.Marshal(native)
 		var input releaseInput
 		if json.Unmarshal(blob, &input) != nil || input.ArtifactID == "" || input.ConfigVersionID == "" || input.Environment == "" || len(input.NodeIDs) == 0 {
@@ -135,6 +140,14 @@ func (s *Server) processEngineering(ctx context.Context) (bool, error) {
 			return false, err
 		}
 		return true, tx.Commit()
+	}
+	targetEnv := strings.TrimSpace(portalText(params, "targetEnvironment"))
+	if targetEnv == "" {
+		targetEnv = strings.TrimSpace(portalText(params, "environment"))
+	}
+	changePlanID := strings.TrimSpace(portalText(params, "changePlanId"))
+	if _, _, err := approval.EnforceProtectedTargetChange(ctx, s.platformServer().DB, s.legacyProject(), targetEnv, changePlanID); err != nil {
+		return s.failEngineering(ctx, tx, item, err.Error())
 	}
 	switch strings.ToLower(portalText(item.config, "kind")) {
 	case "appdeploy":

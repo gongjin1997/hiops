@@ -140,32 +140,36 @@ func TestBuiltInSeedDataIntegrity(t *testing.T) {
 		t.Fatalf("serviceType 0104 not neutralized: %+v", e)
 	}
 
-	// 3. Built-in artifact path rules: one neutral example ruleset "通用交付" with 6 valid rules.
-	setRows, err := db.Query(`SELECT family, id, name FROM ` + store.LegacyTablePrefix + `path_ruleset ORDER BY family, id`)
+	// 3. Built-in artifact path rules: single unified delivery_artifact_rulesets / delivery_artifact_rules tables
+	// (legacy path_ruleset / path_rule tables dropped), one neutral example ruleset "通用交付" with 6 valid rules.
+	var hasLegacySets, hasLegacyRules bool
+	if err := db.QueryRow(`SELECT to_regclass('` + store.LegacyTablePrefix + `path_ruleset') IS NOT NULL, to_regclass('` + store.LegacyTablePrefix + `path_rule') IS NOT NULL`).Scan(&hasLegacySets, &hasLegacyRules); err != nil || hasLegacySets || hasLegacyRules {
+		t.Fatalf("legacy artifact rule tables still exist: sets=%t rules=%t err=%v", hasLegacySets, hasLegacyRules, err)
+	}
+	setRows, err := db.Query(`SELECT id, name FROM delivery_artifact_rulesets ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer setRows.Close()
 	sets := map[string]string{}
 	for setRows.Next() {
-		var family, id, name string
-		if err := setRows.Scan(&family, &id, &name); err != nil {
+		var id, name string
+		if err := setRows.Scan(&id, &name); err != nil {
 			t.Fatal(err)
 		}
-		key := family + ":" + id
-		if _, dup := sets[key]; dup {
-			t.Fatalf("duplicate path ruleset key %q", key)
+		if _, dup := sets[id]; dup {
+			t.Fatalf("duplicate path ruleset key %q", id)
 		}
-		sets[key] = name
+		sets[id] = name
 	}
 	if err := setRows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if len(sets) != 1 || sets["model:general-delivery-default"] != "通用交付" {
+	if len(sets) != 1 || sets["general-delivery-default"] != "通用交付" {
 		t.Fatalf("expected single neutral example ruleset, got %v", sets)
 	}
 
-	ruleRows, err := db.Query(`SELECT family, id, ruleset_id, name, coalesce(name_cn,''), coalesce(` + store.LegacyColStoreRule + `,''), variables::text FROM ` + store.LegacyTablePrefix + `path_rule ORDER BY id`)
+	ruleRows, err := db.Query(`SELECT id, ruleset_id, name, coalesce(name_cn,''), coalesce(storage_rule,''), variables::text FROM delivery_artifact_rules ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,8 +178,8 @@ func TestBuiltInSeedDataIntegrity(t *testing.T) {
 	ruleNames := map[string]bool{}
 	gotCN := map[string]bool{}
 	for ruleRows.Next() {
-		var family, id, rulesetID, name, nameCN, storeRule, varsRaw string
-		if err := ruleRows.Scan(&family, &id, &rulesetID, &name, &nameCN, &storeRule, &varsRaw); err != nil {
+		var id, rulesetID, name, nameCN, storeRule, varsRaw string
+		if err := ruleRows.Scan(&id, &rulesetID, &name, &nameCN, &storeRule, &varsRaw); err != nil {
 			t.Fatal(err)
 		}
 		if ruleIDs[id] {
@@ -186,8 +190,8 @@ func TestBuiltInSeedDataIntegrity(t *testing.T) {
 			t.Fatalf("duplicate path rule name %q", name)
 		}
 		ruleNames[name] = true
-		if _, ok := sets[family+":"+rulesetID]; !ok {
-			t.Fatalf("path rule %q references missing ruleset %s:%s", id, family, rulesetID)
+		if _, ok := sets[rulesetID]; !ok {
+			t.Fatalf("path rule %q references missing ruleset %s", id, rulesetID)
 		}
 		if storeRule == "" {
 			t.Fatalf("path rule %q has empty object store rule", id)

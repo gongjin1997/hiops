@@ -427,17 +427,17 @@ func (s service) loadSQLToolSource(ctx context.Context, tx *sql.Tx, app, sqlFile
 		}
 		return string(data), nil
 	}
-	// 2. Check registered attachment document in DB (appdeploy_attachment)
-	if doc, err := findDocument(ctx, tx, attachmentFamily, sqlFile, "id", app, false); err == nil && doc != nil {
-		if content := doc.string("content"); content != "" {
-			return content, nil
+	// 2. Check registered template attachment in unified software_artifacts.
+	if _, data, pathStr, err := findTemplateAttachment(ctx, tx, sqlFile, app); err == nil {
+		if len(data) > 0 {
+			return string(data), nil
 		}
-		if pathStr := doc.string("filePath"); pathStr != "" && s.kittingKitRoot != "" {
+		if pathStr != "" && s.kittingKitRoot != "" {
 			clean := filepath.Clean(pathStr)
 			root := filepath.Clean(s.kittingKitRoot)
 			if strings.HasPrefix(clean, root+string(os.PathSeparator)) {
-				if data, readErr := os.ReadFile(clean); readErr == nil && len(data) <= 4<<20 {
-					return string(data), nil
+				if rawData, readErr := os.ReadFile(clean); readErr == nil && len(rawData) <= 4<<20 {
+					return string(rawData), nil
 				}
 			}
 		}

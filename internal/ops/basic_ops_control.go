@@ -252,10 +252,10 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
 	}
 	if blobPath != "" {
 		result, e := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_jobs j SET payload=f.contents,size_bytes=octet_length(f.contents),digest=encode(f.sha256,'hex')
- FROM `+store.LegacyTablePrefix+`transfer_file f JOIN ops_file_t catalog ON catalog.id=$4 AND catalog.appid=f.appid
+ FROM `+store.LegacyTablePrefix+`transfer_file f JOIN software_artifacts catalog ON catalog.id=$4 AND catalog.artifact_type <> 'software_version' AND catalog.app_id=f.appid
  WHERE j.job=$1 AND f.appid=$2 AND f.pathname=$3
- AND (coalesce(catalog.file_md5,'')='' OR lower(catalog.file_md5)=md5(f.contents))
- AND (coalesce(catalog.file_size,'') !~ '^[0-9]+$' OR catalog.file_size=octet_length(f.contents)::text)`, id, app, blobPath, in.Parameters.Package)
+ AND (coalesce(catalog.digest,'')='' OR lower(catalog.digest)=md5(f.contents) OR lower(catalog.digest)=encode(f.sha256,'hex'))
+ AND (catalog.size_bytes <= 0 OR catalog.size_bytes=octet_length(f.contents))`, id, app, blobPath, in.Parameters.Package)
 		if e != nil {
 			return "", e
 		}
@@ -332,7 +332,7 @@ func (s *Service) basicWorkParameters(ctx context.Context, tx *sql.Tx, app, user
 			return "", basicInvalid("分发文件、权限或来源参数无效")
 		}
 		var name, objectKey string
-		e = tx.QueryRowContext(ctx, "SELECT file_name,file_url FROM ops_file_t WHERE id=$1 AND appid=$2 AND lower(source)=lower($3)", p.Package, app, p.Source).Scan(&name, &objectKey)
+		e = tx.QueryRowContext(ctx, "SELECT filename,storage_location FROM software_artifacts WHERE id=$1 AND artifact_type <> 'software_version' AND app_id=$2 AND lower(source)=lower($3)", p.Package, app, p.Source).Scan(&name, &objectKey)
 		if errors.Is(e, sql.ErrNoRows) {
 			return "", basicInvalid("当前环境没有登记该源文件")
 		}

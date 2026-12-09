@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	"hiops/internal/objectstore"
-	hiopsstore "hiops/internal/store"
 )
 
 func TestAppModelObjectPush(t *testing.T) {
@@ -47,8 +46,8 @@ func TestAppModelObjectPush(t *testing.T) {
 	store := objectstore.ObjectStore{Endpoint: remote.URL, DefaultBucket: "templates", AccessKey: "fixture", SecretKey: "secret"}
 	RegisterWithStorage(m, db, func(h http.Handler) http.Handler { return h }, nil, nil, store)
 	call := appDeployFixture(t, m)
-	if _, err := db.Exec(`INSERT INTO ` + hiopsstore.LegacyTablePrefix + `deployment_doc(family,id,payload)
- VALUES ('appdeploy_attachment','` + httpx.LegacyFileScheme + `text','{"appId":"owner","name":"script.txt","content":"aGVsbG8="}')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,filename,storage_kind,storage_location,source,body,size_bytes)
+ VALUES ('` + httpx.LegacyFileScheme + `text','owner','owner','template_attachment','script.txt','script.txt','inline','` + httpx.LegacyFileScheme + `text','TemplateAttachment',convert_to('hello','UTF8'),5)`); err != nil {
 		t.Fatal(err)
 	}
 	id := call("POST", Prefix+"/save", "owner", `{"amName":"上传模板","amVersion":"1","amType":"app","share":"N","steps":[{"stepType":"sendFile","stepName":"分发","filePath":"`+httpx.LegacyFileScheme+`text"}]}`, "200").string("data")

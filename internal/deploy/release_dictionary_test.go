@@ -14,7 +14,6 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
 	"hiops/internal/objectstore"
-	hiopsstore "hiops/internal/store"
 )
 
 func TestAppModelReleaseDictionaryAndPortableGroup(t *testing.T) {
@@ -38,8 +37,8 @@ func TestAppModelReleaseDictionaryAndPortableGroup(t *testing.T) {
  ('ops_configlabel_t','settings','{"appId":"owner","labelName":"部署参数"}'),
  ('ops_configparams_t','secret','{"confId":"settings","key":"TOKEN","type":"pwd","value":"source-secret"}'),
  ('ops_configparams_t','port','{"confId":"settings","key":"PORT","type":"string","value":"8080"}');
- INSERT INTO ` + hiopsstore.LegacyTablePrefix + `deployment_doc(family,id,payload) VALUES
- ('appdeploy_attachment','` + httpx.LegacyFileScheme + `fixture','{"appId":"owner","name":"config.bin","content":"AAECAwQ="}');`); err != nil {
+ INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,filename,storage_kind,storage_location,source,body,size_bytes) VALUES
+ ('` + httpx.LegacyFileScheme + `fixture','owner','owner','template_attachment','config.bin','config.bin','inline','` + httpx.LegacyFileScheme + `fixture','TemplateAttachment',decode('AAECAwQ=','base64'),4);`); err != nil {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex

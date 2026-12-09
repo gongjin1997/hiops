@@ -46,15 +46,17 @@ func TestSoftwareVersionContract(t *testing.T) {
 	t.Cleanup(srv.Close)
 	goLog := softwareFlow(t, srv.URL, func(id, wantFileID string) {
 		var linked string
-		err := db.QueryRow("SELECT file_id FROM ops_softversion_package_relations_t WHERE external_id=$1", id).Scan(&linked)
+		err := db.QueryRow("SELECT metadata->>'linkedArtifactId' FROM software_artifacts WHERE artifact_type='software_version' AND id=$1", id).Scan(&linked)
 		if err != nil || linked != wantFileID {
 			t.Fatalf("unexpected version relation %q, want %q: %v", linked, wantFileID, err)
 		}
 	})
 	var versionCount, refCount int
 	var kept sql.NullString
-	err := db.QueryRow(`SELECT (SELECT count(*) FROM ops_soft_version_manager_t), (SELECT count(*) FROM ops_softversion_package_relations_t),
- (SELECT string_agg(id,',' ORDER BY id) FROM ops_file_t)`).Scan(&versionCount, &refCount, &kept)
+	err := db.QueryRow(`SELECT
+ (SELECT count(*) FROM software_artifacts WHERE artifact_type='software_version'),
+ (SELECT count(*) FROM software_artifacts WHERE artifact_type='software_version' AND coalesce(metadata->>'linkedArtifactId','')<>''),
+ (SELECT string_agg(id,',' ORDER BY id) FROM software_artifacts WHERE artifact_type<>'software_version')`).Scan(&versionCount, &refCount, &kept)
 	if err != nil || versionCount != 0 || refCount != 0 || kept.Valid {
 		t.Fatalf("unexpected end state versions=%d references=%d files=%v: %v", versionCount, refCount, kept, err)
 	}
@@ -90,8 +92,10 @@ func TestFailedStorageCleanupKeepsVersion(t *testing.T) {
 		t.Fatalf("unexpected deletion failure: %v", result)
 	}
 	var versions, files, refs int
-	if err := db.QueryRow(`SELECT (SELECT count(*) FROM ops_soft_version_manager_t),
-(SELECT count(*) FROM ops_file_t),(SELECT count(*) FROM ops_softversion_package_relations_t)`).Scan(&versions, &files, &refs); err != nil || versions != 1 || files != 1 || refs != 1 {
+	if err := db.QueryRow(`SELECT
+ (SELECT count(*) FROM software_artifacts WHERE artifact_type='software_version'),
+ (SELECT count(*) FROM software_artifacts WHERE artifact_type<>'software_version'),
+ (SELECT count(*) FROM software_artifacts WHERE artifact_type='software_version' AND coalesce(metadata->>'linkedArtifactId','')<>'')`).Scan(&versions, &files, &refs); err != nil || versions != 1 || files != 1 || refs != 1 {
 		t.Fatalf("repository failure did not retain the stored state: %d/%d/%d %v", versions, files, refs, err)
 	}
 }
@@ -318,7 +322,7 @@ func softwareDB(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	if _, err := db.Exec(Schema); err != nil {
+	if _, err := db.Exec(Schema + UnifiedArtifactSchema); err != nil {
 		t.Fatal(err)
 	}
 	return db

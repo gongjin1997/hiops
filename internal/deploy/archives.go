@@ -120,25 +120,17 @@ func (s service) modelDownload(r *http.Request, id string, archive bool) ([]byte
 		}
 		entry, registered := written[reference]
 		if !registered {
-			file, err := findDocument(ctx, tx, attachmentFamily, reference, "id", app, false)
+			fileName, data, _, err := findTemplateAttachment(ctx, tx, reference, app)
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, "", modelError("模板引用的附件未登记，请先重新上传文件")
 			}
 			if err != nil {
 				return nil, "", err
 			}
-			raw, err := json.Marshal(file["content"])
-			if err != nil {
-				return nil, "", err
-			}
-			var data []byte
-			if err = json.Unmarshal(raw, &data); err != nil {
-				return nil, "", err
-			}
 			if buffer.Len()+len(data) > maxArchive {
 				return nil, "", modelError("模板包超过导出限制")
 			}
-			entry = "files/" + uuid() + "/" + archiveFilename(file.string("name"))
+			entry = "files/" + uuid() + "/" + archiveFilename(fileName)
 			if err = zipWrite(writer, entry, data); err != nil {
 				return nil, "", err
 			}
@@ -367,7 +359,7 @@ WHERE family='dp_appmodel_t' AND payload->>'appId'=$1 AND payload->>'amName'=$2 
 			return "", modelError("模板包缺少步骤引用的附件")
 		}
 		ref := fmt.Sprintf(httpx.LegacyFileScheme+"%x", sha256.Sum256([]byte(app+"\x00"+path.Base(filename)+"\x00"+string(content))))
-		if err := saveDocument(ctx, tx, attachmentFamily, ref, document{"appId": app, "name": path.Base(filename), "content": content}); err != nil {
+		if err := saveTemplateAttachment(ctx, tx, app, ref, path.Base(filename), content, actor); err != nil {
 			return "", err
 		}
 		step[field] = ref

@@ -233,7 +233,16 @@ AND t.lease_hash=$5 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 		return
 	}
 	var body []byte
-	err = s.DB.QueryRowContext(ctx, `SELECT body FROM artifacts WHERE id=$1 AND project_id=$2 AND octet_length(body)=$3`, artifact, agent.Project, size).Scan(&body)
+	readTx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err == nil {
+		defer readTx.Rollback()
+		err = store.WithEnvironmentTablesIfScoped(ctx, readTx, agent.Project, func() error {
+			return readTx.QueryRowContext(ctx, `SELECT body FROM software_artifacts WHERE id=$1 AND project_id=$2 AND artifact_type='release' AND octet_length(body)=$3`, artifact, agent.Project, size).Scan(&body)
+		})
+		if err == nil {
+			_ = readTx.Commit()
+		}
+	}
 	if err != nil || ReleaseHash(body) != expected {
 		httpx.Fail(w, http.StatusConflict, "制品内容与发布快照不一致")
 		return

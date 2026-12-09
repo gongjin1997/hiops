@@ -24,7 +24,7 @@ import (
 
 func TestKittingFoundationStructureStagesAndMovesZIP(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(RulesSchema + RepositorySchema + PackageSchema + PackageWorkSchema + KittingWorkSchema); err != nil {
+	if _, err := db.Exec(RulesSchema + RepositorySchema + UnifiedArtifactRulesSchema + PackageSchema + PackageWorkSchema + KittingWorkSchema); err != nil {
 		t.Fatal(err)
 	}
 	var zipBuffer bytes.Buffer
@@ -149,10 +149,10 @@ func TestKittingFoundationStructureStagesAndMovesZIP(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	if _, err = db.Exec(`INSERT INTO ` + store.LegacyTablePrefix + `path_ruleset(family,id,name,creator,updater)
- VALUES('foundation','release-set','独立工程规则','fixture','fixture');
- INSERT INTO ` + store.LegacyTablePrefix + `path_rule(family,id,ruleset_id,name,` + store.LegacyColStoreRule + `,variables,creator,updater)
- VALUES('foundation','notes-rule','release-set','Release Notes','signed/{deploy_version}/{service}/',
+	if _, err = db.Exec(`INSERT INTO delivery_artifact_rulesets(id,name,creator,updater)
+ VALUES('release-set','独立工程规则','fixture','fixture');
+ INSERT INTO delivery_artifact_rules(id,ruleset_id,name,storage_rule,variables,creator,updater)
+ VALUES('notes-rule','release-set','Release Notes','signed/{deploy_version}/{service}/',
  '[{"scope":"version","mapfield":"version","varname":"deploy_version"},
  {"scope":"package","mapfield":"path","splitrule":"/,0","varname":"service"}]'::jsonb,'fixture','fixture');
  INSERT INTO ops_project_category_t(projectcode,name,source_bucket,target_bucket,` + store.LegacyColSourceStore + `,` + store.LegacyColTargetStore + `,rulesetid)

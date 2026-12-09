@@ -15,7 +15,6 @@ import (
 
 	"hiops/internal/configcenter"
 	"hiops/internal/objectstore"
-	hiopsstore "hiops/internal/store"
 )
 
 func TestAppModelJSONBundleRoundTrip(t *testing.T) {
@@ -31,8 +30,8 @@ INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`
-INSERT INTO `+hiopsstore.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES
-('appdeploy_attachment','`+httpx.LegacyFileScheme+`rewrite',jsonb_build_object('appId','owner','name','report.txt','content',encode(convert_to($1,'UTF8'),'base64')));`, data); err != nil {
+INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,filename,storage_kind,storage_location,source,body,size_bytes) VALUES
+('`+httpx.LegacyFileScheme+`rewrite','owner','owner','template_attachment','report.txt','report.txt','inline','`+httpx.LegacyFileScheme+`rewrite','TemplateAttachment',convert_to($1,'UTF8'),octet_length(convert_to($1,'UTF8')));`, data); err != nil {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex

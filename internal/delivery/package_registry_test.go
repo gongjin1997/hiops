@@ -14,7 +14,7 @@ import (
 
 func TestPackageCatalogVersionItemsAndStatistics(t *testing.T) {
 	db := isolatedDB(t)
-	if _, e := db.Exec(RulesSchema + RepositorySchema + PackageSchema + PackageWorkSchema); e != nil {
+	if _, e := db.Exec(RulesSchema + RepositorySchema + UnifiedArtifactRulesSchema + PackageSchema + PackageWorkSchema); e != nil {
 		t.Fatal(e)
 	}
 	_, e := db.Exec("INSERT INTO ops_project_category_t(projectcode,name) VALUES('retail','零售')")

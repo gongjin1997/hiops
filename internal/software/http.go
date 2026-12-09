@@ -328,17 +328,8 @@ func (s service) saveRecord(ctx context.Context, row values, create bool, actor 
 		if err != nil {
 			return err
 		}
-		if !create {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM ops_softversion_package_relations_t WHERE external_id=$1`, row["id"]); err != nil {
-				return err
-			}
-		}
-		if fileID != "" {
-			_, err := tx.ExecContext(ctx, `INSERT INTO ops_softversion_package_relations_t(id,file_id,external_id,type,created_by,created_date)
- VALUES($1,$2,$3,'foundation',$4,$5)`, uuid(false), fileID, row["id"], actor, now.Format(displayDate))
-			if err != nil {
-				return err
-			}
+		if err := linkVersionArtifact(ctx, tx, stringValue(row["id"]), fileID); err != nil {
+			return err
 		}
 	}
 	return tx.Commit()
@@ -380,7 +371,7 @@ func (s service) delete(r *http.Request) values {
 		if app != "" && s.DeleteObject == nil {
 			return fail("制品仓库删除接口未配置")
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM ops_file_t WHERE file_url=$1`, url); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM software_artifacts WHERE artifact_type <> 'software_version' AND storage_location=$1`, url); err != nil {
 			return fail("数据库操作失败")
 		}
 		if app != "" {
@@ -389,10 +380,7 @@ func (s service) delete(r *http.Request) values {
 			}
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM ops_softversion_package_relations_t WHERE external_id=$1`, id); err != nil {
-		return fail("数据库操作失败")
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM ops_soft_version_manager_t WHERE id=$1`, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM software_artifacts WHERE id=$1 AND artifact_type='software_version'`, id); err != nil {
 		return fail("数据库操作失败")
 	}
 	if err := tx.Commit(); err != nil {

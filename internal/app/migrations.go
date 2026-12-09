@@ -159,6 +159,9 @@ func schemaMigrations() []schemaMigration {
 		{Version: 112, Name: "统一平台与交付数据字典表", DDL: configcenter.UnifiedDictionarySchema, PerEnvironment: true},
 		{Version: 113, Name: "配置中心参数历史与统一配置文件版本字段", DDL: configcenter.ConfigConvergenceEnvSchema, PerEnvironment: true},
 		{Version: 114, Name: "参数组与配置快照收敛及环境设置显式化", DDL: environment.ConfigConvergenceControlSchema, PerEnvironment: false},
+		{Version: 115, Name: "统一交付与运维制品规则表", DDL: delivery.UnifiedArtifactRulesSchema, PerEnvironment: true},
+		{Version: 116, Name: "统一软件仓库制品表（手工上传、齐套、模板附件与软件版本）", DDL: software.UnifiedArtifactSchema, PerEnvironment: true},
+		{Version: 117, Name: "发布制品迁入统一软件制品表并移除冗余制品表", DDL: software.UnifiedArtifactControlSchema, PerEnvironment: false},
 	}
 }
 

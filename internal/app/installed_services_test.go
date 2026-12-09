@@ -50,7 +50,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 		{"search-v2", "8.19.26", []byte(strings.ReplaceAll(string(manifest), "8.19.25", "8.19.26"))},
 		{"elf-fixture", "1.1", []byte("\x7fELF test release fixture")},
 	} {
-		exec(`INSERT INTO artifacts(id,project_id,name,version,filename,sha256,body) VALUES ($1,'main',$1,$2,'package',$3,$4)`,
+		exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES ($1,'main','main','release',$1,$2,'package',$3,octet_length($4::bytea),'inline','inline://'||$1,'Release',$4::bytea)`,
 			artifact.ID, artifact.Version, releaseHash(artifact.Body), artifact.Body)
 	}
 	release := func(node, app, artifact, format string) releaseRecord {

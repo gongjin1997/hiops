@@ -41,17 +41,27 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	var total, active, online, nodes, configs, artifacts int64
 	e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM relay_releases WHERE project_id=$1),(SELECT count(*) FROM relay_releases WHERE project_id=$1 AND status IN('queued','running')),
- (SELECT count(*) FROM nodes WHERE project_id=$1 AND disabled_at IS NULL AND last_seen>=now()-interval '2 minutes'),(SELECT count(*) FROM nodes WHERE project_id=$1),(SELECT count(*) FROM artifacts WHERE project_id=$1)`, p).Scan(&total, &active, &online, &nodes, &artifacts)
+ (SELECT count(*) FROM nodes WHERE project_id=$1 AND disabled_at IS NULL AND last_seen>=now()-interval '2 minutes'),(SELECT count(*) FROM nodes WHERE project_id=$1)`, p).Scan(&total, &active, &online, &nodes)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
 	}
 	e = store.WithEnvironmentTablesIfScoped(ctx, tx, p, func() error {
-		var hasConfigTable bool
-		if err := tx.QueryRowContext(ctx, `SELECT to_regclass('`+store.LegacyTablePrefix+`config_file') IS NOT NULL`).Scan(&hasConfigTable); err != nil || !hasConfigTable {
+		var hasConfigTable, hasArtifactsTable bool
+		if err := tx.QueryRowContext(ctx, `SELECT to_regclass('`+store.LegacyTablePrefix+`config_file') IS NOT NULL, to_regclass('software_artifacts') IS NOT NULL`).Scan(&hasConfigTable, &hasArtifactsTable); err != nil {
 			return err
 		}
-		return tx.QueryRowContext(ctx, `SELECT count(*) FROM `+store.LegacyTablePrefix+`config_file WHERE project_id=$1 OR (project_id='' AND appid=$1)`, p).Scan(&configs)
+		if hasConfigTable {
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM `+store.LegacyTablePrefix+`config_file WHERE project_id=$1 OR (project_id='' AND appid=$1)`, p).Scan(&configs); err != nil {
+				return err
+			}
+		}
+		if hasArtifactsTable {
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM software_artifacts WHERE (project_id=$1 OR (project_id='' AND app_id=$1)) AND artifact_type <> 'software_version'`, p).Scan(&artifacts); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if e != nil {
 		httpx.InternalError(w, e)

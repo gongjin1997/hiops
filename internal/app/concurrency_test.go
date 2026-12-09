@@ -32,7 +32,7 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, e = db.Exec("INSERT INTO artifacts(id,project_id,name,version,filename,sha256,body) VALUES('art','main','software','1','file',$1,$2)", tokenDigest("bytes"), []byte("bytes"))
+	_, e = db.Exec("INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES('art','main','main','release','software','1','file',$1,octet_length($2::bytea),'inline','inline://art','Release',$2::bytea)", tokenDigest("bytes"), []byte("bytes"))
 	if e != nil {
 		t.Fatal(e)
 	}
