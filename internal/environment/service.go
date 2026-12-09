@@ -67,6 +67,14 @@ type Service struct {
 	RootLegacyProject   func() string
 	RootDeliveryOptions func() delivery.Options
 	OpenScopedDelivery  func(ctx context.Context, env string) (db *sql.DB, appID string, opts delivery.Options, err error)
+	WithEnvTables       func(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error
+}
+
+func (s *Service) withEnvTables(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error {
+	if s.WithEnvTables != nil {
+		return s.WithEnvTables(ctx, tx, project, createIfMissing, fn)
+	}
+	return store.WithEnvironmentTablesIfScoped(ctx, tx, project, fn)
 }
 
 func (s *Service) handleAPI(m *http.ServeMux, method, path string, h http.HandlerFunc) {

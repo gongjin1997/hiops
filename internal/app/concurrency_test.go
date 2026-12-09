@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -26,8 +27,8 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 		t.Fatal(e)
 	}
 	_, e = db.Exec(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES('n','main','fixture','staging','local','test');
- INSERT INTO config_sets VALUES('cfg','main','settings','staging',1);
- INSERT INTO config_versions(id,project_id,config_id,name,version,content,environment) VALUES('v1','main','cfg','settings',1,'old','staging')`)
+ INSERT INTO `+store.LegacyTablePrefix+`config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('cfg','main','main','staging','staging','settings','release',1);
+ INSERT INTO `+store.LegacyTablePrefix+`config_revision(file_id,revision,version_id,contents,content_encoding) VALUES('cfg',1,'v1',convert_to('old','UTF8'),'utf8')`)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -117,7 +118,7 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 		t.Fatalf("version arbitration: %v", counts)
 	}
 	var versions, taskCount int
-	if e = db.QueryRow("SELECT (SELECT count(*) FROM config_versions WHERE config_id='cfg'),(SELECT count(*) FROM relay_release_tasks)").Scan(&versions, &taskCount); e != nil || versions != 2 || taskCount != 1 {
+	if e = db.QueryRow("SELECT (SELECT count(*) FROM "+store.LegacyTablePrefix+"config_revision WHERE file_id='cfg'),(SELECT count(*) FROM relay_release_tasks)").Scan(&versions, &taskCount); e != nil || versions != 2 || taskCount != 1 {
 		t.Fatalf("versions=%d tasks=%d: %v", versions, taskCount, e)
 	}
 }

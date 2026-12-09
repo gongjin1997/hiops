@@ -348,10 +348,10 @@ INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision)
 	if _, err := db.Exec(`
 INSERT INTO artifacts(id,project_id,name,version,filename,sha256,body)
  VALUES('art-p404','main','pay-svc','1.0.0','pay.bin','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','abc'::bytea);
-INSERT INTO config_sets(id,project_id,name,environment,current_version)
- VALUES('cfg-p404','main','pay-cfg','staging',1);
-INSERT INTO config_versions(id,project_id,config_id,name,version,content,environment)
- VALUES('cfgv-p404','main','cfg-p404','pay-cfg',1,'k=v','staging');
+INSERT INTO ` + store.LegacyTablePrefix + `config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version)
+ VALUES('cfg-p404','main','main','staging','staging','pay-cfg','release',1);
+INSERT INTO ` + store.LegacyTablePrefix + `config_revision(file_id,revision,version_id,contents,content_encoding)
+ VALUES('cfg-p404',1,'cfgv-p404',convert_to('k=v','UTF8'),'utf8');
 INSERT INTO relay_releases(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,operation,requested_by,request_hash)
  VALUES('rel-p404','main','r1','pay-svc','staging','art-p404','pay-svc','1.0.0','pay.bin','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',3,'cfgv-p404','k=v','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','deploy','initial-admin','hash1');
 INSERT INTO relay_release_tasks(id,release_id,node_id,node_name,status)

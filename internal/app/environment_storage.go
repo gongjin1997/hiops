@@ -314,6 +314,27 @@ func (s *Server) roleEnvironmentSQL(ctx context.Context, tx *sql.Tx, project str
 	return withEnvironmentTables(ctx, tx, namespace, fn)
 }
 
+func (s *Server) withEnvTablesTx(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error {
+	root := s.platformServer()
+	if project == "" || project == root.legacyProject() {
+		return fn()
+	}
+	var namespace string
+	err := tx.QueryRowContext(ctx, "SELECT namespace FROM "+store.LegacyTablePrefix+"environment_storage WHERE environment_id=$1", project).Scan(&namespace)
+	if errors.Is(err, sql.ErrNoRows) {
+		if !createIfMissing {
+			return fn()
+		}
+		_, namespace, err = prepareEnvironmentStorage(ctx, tx, project)
+		if err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	return withEnvironmentTables(ctx, tx, namespace, fn)
+}
+
 func (s *Server) cmdbTransferTarget(ctx context.Context, r *http.Request, requested string, copyHosts func(*sql.Tx, string, string) error) error {
 	root := s.platformServer()
 	actor := r.Header.Get("userid")

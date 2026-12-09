@@ -137,8 +137,9 @@ func (s systemConfigService) registerConfigFiles(mux *http.ServeMux) {
 }
 
 const configMeta = `jsonb_build_object('confId',f.id,'appId',f.appid,'groupName',f.group_name,'fileName',f.file_name,'confDesc',coalesce(f.description,''),'currVersion','V'||f.current_version,
+ 'currVersionId',(SELECT v.version_id FROM ` + store.LegacyTablePrefix + `config_revision v WHERE v.file_id=f.id AND v.revision=f.current_version LIMIT 1),
  'createdBy',f.created_by,'lastUpdatedBy',f.updated_by,'createdDate',to_char(f.created_at,'YYYY-MM-DD HH24:MI:SS'),'lastUpdatedDate',to_char(f.updated_at,'YYYY-MM-DD HH24:MI:SS'),
- 'files',(SELECT jsonb_agg(jsonb_build_object('fileVersion','V'||v.revision,'createDate',to_char(v.created_at,'YYYY-MM-DD HH24:MI:SS')) ORDER BY v.revision) FROM ` + store.LegacyTablePrefix + `config_revision v WHERE v.file_id=f.id))`
+ 'files',(SELECT jsonb_agg(jsonb_build_object('fileVersion','V'||v.revision,'versionId',v.version_id,'createDate',to_char(v.created_at,'YYYY-MM-DD HH24:MI:SS')) ORDER BY v.revision) FROM ` + store.LegacyTablePrefix + `config_revision v WHERE v.file_id=f.id))`
 const configFrom = ` FROM ` + store.LegacyTablePrefix + `config_file f JOIN ` + store.LegacyTablePrefix + `config_revision current ON current.file_id=f.id AND current.revision=f.current_version `
 
 func (s systemConfigService) queryConfigFiles(tx *sql.Tx, r *http.Request, v httpx.PortalViewer, _ httpx.JSONMap) (any, error) {
@@ -163,7 +164,7 @@ func ListAppConfigFiles(ctx context.Context, tx *sql.Tx, app, key string, filter
 		return nil, configError("分页参数错误")
 	}
 	args := []any{app}
-	where := " WHERE f.appid=$1"
+	where := " WHERE f.appid=$1 AND f.file_kind='appcfg'"
 	for i, item := range []struct{ column, key string }{{"f.id", "confId"}, {"f.group_name", "groupName"}, {"f.file_name", "fileName"}, {"coalesce(f.description,'')", "confDesc"}} {
 		where += " AND position($" + strconv.Itoa(i+2) + " in " + item.column + ")>0"
 		args = append(args, filters[item.key])
@@ -172,9 +173,9 @@ func ListAppConfigFiles(ctx context.Context, tx *sql.Tx, app, key string, filter
 	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM "+store.LegacyTablePrefix+"config_file f"+where, args...).Scan(&total); err != nil {
 		return nil, err
 	}
-	bodyColumn := "NULL::bytea"
+	bodyColumn := "NULL::bytea, 'sealed'"
 	if withText {
-		bodyColumn = "current.contents"
+		bodyColumn = "current.contents, current.content_encoding"
 	}
 	rows, err := tx.QueryContext(ctx, "SELECT "+configMeta+",f.id,"+bodyColumn+configFrom+where+" ORDER BY f.created_at DESC,f.group_name,f.id LIMIT $6 OFFSET $7", append(args, size, (page-1)*size)...)
 	if err != nil {
@@ -184,8 +185,8 @@ func ListAppConfigFiles(ctx context.Context, tx *sql.Tx, app, key string, filter
 	list := []httpx.JSONMap{}
 	for rows.Next() {
 		var raw, content []byte
-		var id string
-		if err = rows.Scan(&raw, &id, &content); err != nil {
+		var id, encoding string
+		if err = rows.Scan(&raw, &id, &content, &encoding); err != nil {
 			return nil, err
 		}
 		var item httpx.JSONMap
@@ -193,7 +194,7 @@ func ListAppConfigFiles(ctx context.Context, tx *sql.Tx, app, key string, filter
 			return nil, err
 		}
 		if withText {
-			item["currFileText"], err = objectstore.OpenCredential(key, "config/"+id, content)
+			item["currFileText"], err = DecodeConfigRevisionContent(id, encoding, content, key)
 			if err != nil {
 				return nil, err
 			}
@@ -222,7 +223,7 @@ func (s systemConfigService) saveConfigFile(tx *sql.Tx, r *http.Request, v httpx
 		if err != nil {
 			return nil, err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`config_file(id,appid,group_name,file_name,description,current_version,created_by,updated_by) VALUES($1,$2,$3,$4,$5,0,$6,$6)`, id, v.App, group, name, in["confDesc"], v.ID)
+		_, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`config_file(id,appid,project_id,group_name,file_name,file_kind,description,current_version,created_by,updated_by) VALUES($1,$2,$3,$4,$5,'appcfg',$6,0,$7,$7)`, id, v.App, r.PathValue("project"), group, name, in["confDesc"], v.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -276,7 +277,8 @@ func (s systemConfigService) saveConfigFile(tx *sql.Tx, r *http.Request, v httpx
 		if e != nil {
 			return nil, e
 		}
-		if _, err = tx.ExecContext(ctx, "INSERT INTO "+store.LegacyTablePrefix+"config_revision(file_id,revision,contents) VALUES($1,$2,$3)", id, rev, blob); err != nil {
+		versionID := id + ":v" + strconv.Itoa(rev)
+		if _, err = tx.ExecContext(ctx, "INSERT INTO "+store.LegacyTablePrefix+"config_revision(file_id,revision,version_id,contents,content_encoding,created_by) VALUES($1,$2,$3,$4,'sealed',$5)", id, rev, versionID, blob, v.ID); err != nil {
 			return nil, err
 		}
 	}
@@ -413,19 +415,19 @@ func (s systemConfigService) fetchConfig(tx *sql.Tx, r *http.Request, v httpx.Po
 	if n == 0 {
 		return nil, configError("配置读取令牌已失效")
 	}
-	rows, err := tx.QueryContext(r.Context(), "SELECT f.id,f.file_name,current.contents"+configFrom+" WHERE f.appid=$1 AND f.group_name=$2 ORDER BY f.file_name,f.id", v.App, group)
+	rows, err := tx.QueryContext(r.Context(), "SELECT f.id,f.file_name,current.contents,current.content_encoding"+configFrom+" WHERE f.appid=$1 AND f.group_name=$2 AND f.file_kind='appcfg' ORDER BY f.file_name,f.id", v.App, group)
 	if err != nil {
 		return nil, err
 	}
 	files := map[string]map[string]string{}
 	for rows.Next() {
-		var id, name string
+		var id, name, encoding string
 		var raw []byte
-		if err = rows.Scan(&id, &name, &raw); err != nil {
+		if err = rows.Scan(&id, &name, &raw, &encoding); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		value, e := objectstore.OpenCredential(s.configKey, "config/"+id, raw)
+		value, e := DecodeConfigRevisionContent(id, encoding, raw, s.configKey)
 		if e != nil {
 			rows.Close()
 			return nil, e

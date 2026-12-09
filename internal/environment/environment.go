@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
+	"hiops/internal/store"
 	"net/http"
 	"strconv"
 	"strings"
@@ -68,14 +70,28 @@ func (s *Service) settingsRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	out := map[string][]json.RawMessage{}
-	for _, item := range []struct{ k, q string }{{"environments", "SELECT slug,name,protected,revision FROM project_environments WHERE project_id=$1 ORDER BY slug"}, {"applications", "SELECT slug,name,description,archived,restricted,revision FROM project_apps WHERE project_id=$1 ORDER BY slug"}, {"parameters", "SELECT environment,tag,revision,body FROM parameter_sets WHERE project_id=$1 ORDER BY environment,tag"}} {
+	out := map[string]any{}
+	for _, item := range []struct{ k, q string }{
+		{"environments", "SELECT slug,name,protected,revision FROM project_environments WHERE project_id=$1 ORDER BY slug"},
+		{"applications", "SELECT slug,name,description,archived,restricted,revision FROM project_apps WHERE project_id=$1 ORDER BY slug"},
+	} {
 		out[item.k], e = projectRows(ctx, tx, item.q, p)
 		if e != nil {
 			internalError(w, e)
 			return
 		}
 	}
+	var params []configcenter.ParameterSetEntry
+	e = s.withEnvTables(ctx, tx, p, false, func() error {
+		var err error
+		params, err = configcenter.ListParameterLabelsTx(ctx, tx, p)
+		return err
+	})
+	if e != nil {
+		internalError(w, e)
+		return
+	}
+	out["parameters"] = params
 	if e = tx.Commit(); e != nil {
 		internalError(w, e)
 		return
@@ -86,13 +102,20 @@ func (s *Service) settingsHistory(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.project(w, r, "viewer"); !ok {
 		return
 	}
-	tx, e := s.DB.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
+	ctx, p := r.Context(), r.PathValue("project")
+	envSlug, tag := r.PathValue("environment"), r.PathValue("tag")
+	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if e != nil {
 		internalError(w, e)
 		return
 	}
 	defer tx.Rollback()
-	rows, e := projectRows(r.Context(), tx, "SELECT h.revision,h.body,h.at,COALESCE(u.name,h.actor) AS actor FROM parameter_history h LEFT JOIN users u ON u.id=h.actor WHERE h.project_id=$1 AND h.environment=$2 AND h.tag=$3 ORDER BY h.revision DESC", r.PathValue("project"), r.PathValue("environment"), r.PathValue("tag"))
+	var rows []configcenter.ParameterHistoryEntry
+	e = s.withEnvTables(ctx, tx, p, false, func() error {
+		var err error
+		rows, err = configcenter.ListParameterHistoryTx(ctx, tx, p, envSlug, tag)
+		return err
+	})
 	if e != nil {
 		internalError(w, e)
 		return
@@ -100,6 +123,15 @@ func (s *Service) settingsHistory(w http.ResponseWriter, r *http.Request) {
 	if len(rows) == 0 {
 		fail(w, 404, "参数组不存在")
 		return
+	}
+	// Resolve actor display names from control users table after search_path is restored.
+	for i := range rows {
+		if rows[i].ActorID != "" {
+			var name string
+			if err := tx.QueryRowContext(ctx, `SELECT name FROM users WHERE id=$1`, rows[i].ActorID).Scan(&name); err == nil && name != "" {
+				rows[i].ActorName = name
+			}
+		}
 	}
 	writeJSON(w, 200, rows)
 }
@@ -240,15 +272,10 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 			e = changeBad("参数组超过 1 MiB")
 			break
 		}
-		rev := 1
-		if in.Revision == 0 {
-			_, e = tx.ExecContext(ctx, "INSERT INTO parameter_sets VALUES($1,$2,$3,1,$4)", p, in.Environment, in.Tag, string(raw))
-		} else {
-			e = tx.QueryRowContext(ctx, "UPDATE parameter_sets SET revision=revision+1,body=$4 WHERE project_id=$1 AND environment=$2 AND tag=$3 AND revision=$5 RETURNING revision", p, in.Environment, in.Tag, string(raw), in.Revision).Scan(&rev)
-		}
-		if e == nil {
-			_, e = tx.ExecContext(ctx, "INSERT INTO parameter_history(project_id,environment,tag,revision,body,actor) VALUES($1,$2,$3,$4,$5,$6)", p, in.Environment, in.Tag, rev, string(raw), a.ID)
-		}
+		e = s.withEnvTables(ctx, tx, p, true, func() error {
+			_, err := configcenter.UpsertParameterLabelTx(ctx, tx, p, in.Environment, in.Tag, a.ID, in.Revision, in.Body)
+			return err
+		})
 		id = in.Environment + "/" + in.Tag
 	case "materialize", "promote":
 		if !validLabel(in.Name) {
@@ -258,29 +285,52 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 		if _, e = requireEnvironment(ctx, tx, p, in.Environment); e != nil {
 			break
 		}
-		content, src := "", ""
-		if in.Action == "promote" {
-			e = tx.QueryRowContext(ctx, "SELECT content FROM config_versions WHERE project_id=$1 AND id=$2", p, in.SourceVersion).Scan(&content)
-			src = in.SourceVersion
-		} else {
-			e = tx.QueryRowContext(ctx, "SELECT body::text FROM parameter_history WHERE project_id=$1 AND environment=$2 AND tag=$3 AND revision=$4", p, in.Environment, in.Tag, in.SourceRevision).Scan(&content)
-			src = in.Environment + "/" + in.Tag + "@" + strconv.Itoa(in.SourceRevision)
-		}
-		if e != nil {
-			break
-		}
-		cfg := catalogConfig{ID: uid(), Name: in.Name, Environment: in.Environment, VersionID: uid(), Content: content, Version: 1}
-		if in.Revision == 0 {
-			_, e = tx.ExecContext(ctx, "INSERT INTO config_sets VALUES($1,$2,$3,$4,1)", cfg.ID, p, cfg.Name, cfg.Environment)
-		} else {
-			e = tx.QueryRowContext(ctx, "UPDATE config_sets SET current_version=current_version+1 WHERE project_id=$1 AND name=$2 AND environment=$3 AND current_version=$4 RETURNING id,current_version", p, cfg.Name, cfg.Environment, in.Revision).Scan(&cfg.ID, &cfg.Version)
-		}
-		if e == nil {
-			e = insertCatalogConfig(ctx, tx, p, cfg)
-		}
-		if e == nil {
-			_, e = tx.ExecContext(ctx, "INSERT INTO config_origins VALUES($1,$2,$3,$4)", cfg.VersionID, p, in.Action, src)
-		}
+		cfg := catalogConfig{ID: uid(), Name: in.Name, Environment: in.Environment, VersionID: uid(), Version: 1}
+		e = s.withEnvTables(ctx, tx, p, true, func() error {
+			content, src := "", ""
+			if in.Action == "promote" {
+				var fileID, enc string
+				var rawContent []byte
+				if err := tx.QueryRowContext(ctx, `SELECT f.id, r.contents, r.content_encoding
+ FROM `+store.LegacyTablePrefix+`config_revision r
+ JOIN `+store.LegacyTablePrefix+`config_file f ON f.id=r.file_id
+ WHERE r.version_id=$1 AND (f.project_id=$2 OR f.appid=$2)`, in.SourceVersion, p).Scan(&fileID, &rawContent, &enc); err != nil {
+					return err
+				}
+				var err error
+				content, err = configcenter.DecodeConfigRevisionContent(fileID, enc, rawContent, s.Delivery.CredentialKey)
+				if err != nil {
+					return err
+				}
+				src = in.SourceVersion
+			} else {
+				var err error
+				content, err = configcenter.ReadParameterRevisionBodyTx(ctx, tx, p, in.Environment, in.Tag, in.SourceRevision)
+				if err != nil {
+					return err
+				}
+				src = in.Environment + "/" + in.Tag + "@" + strconv.Itoa(in.SourceRevision)
+			}
+			cfg.Content = content
+			if in.Revision == 0 {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`config_file(
+ id, appid, project_id, group_name, environment, file_name, file_kind, description, current_version, created_by, updated_by
+) VALUES($1,$2,$2,$3,$3,$4,'release','',1,$5,$5)`, cfg.ID, p, cfg.Environment, cfg.Name, a.ID); err != nil {
+					return err
+				}
+			} else {
+				if err := tx.QueryRowContext(ctx, `UPDATE `+store.LegacyTablePrefix+`config_file
+ SET current_version=current_version+1, updated_by=$5, updated_at=now()
+ WHERE file_kind='release' AND project_id=$1 AND file_name=$2 AND environment=$3 AND current_version=$4
+ RETURNING id, current_version`, p, cfg.Name, cfg.Environment, in.Revision, a.ID).Scan(&cfg.ID, &cfg.Version); err != nil {
+					return err
+				}
+			}
+			_, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`config_revision(
+ file_id, revision, version_id, contents, content_encoding, source_kind, source_ref, created_by
+) VALUES($1,$2,$3,$4,'utf8',$5,$6,$7)`, cfg.ID, cfg.Version, cfg.VersionID, []byte(cfg.Content), in.Action, src, a.ID)
+			return err
+		})
 		id = cfg.VersionID
 	}
 	if errors.Is(e, sql.ErrNoRows) {

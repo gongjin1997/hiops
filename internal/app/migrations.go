@@ -9,6 +9,7 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
 	"hiops/internal/deploy"
+	"hiops/internal/environment"
 	"hiops/internal/flow"
 	"hiops/internal/gateway"
 	"hiops/internal/iam"
@@ -156,6 +157,8 @@ func schemaMigrations() []schemaMigration {
 		{Version: 110, Name: "删除基础数据至资产推送队列", DDL: cmdb.HostAggregationEnvSchema, PerEnvironment: true},
 		{Version: 111, Name: "统一平台操作日志与环境审计表", DDL: auditpkg.UnifiedAuditSchema, PerEnvironment: false},
 		{Version: 112, Name: "统一平台与交付数据字典表", DDL: configcenter.UnifiedDictionarySchema, PerEnvironment: true},
+		{Version: 113, Name: "配置中心参数历史与统一配置文件版本字段", DDL: configcenter.ConfigConvergenceEnvSchema, PerEnvironment: true},
+		{Version: 114, Name: "参数组与配置快照收敛及环境设置显式化", DDL: environment.ConfigConvergenceControlSchema, PerEnvironment: false},
 	}
 }
 

@@ -292,7 +292,7 @@ func (s *Service) changesCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in := c.input(c.Batches[0])
-	if _, e = ReadReleasePayload(ctx, tx, project, in); e != nil {
+	if _, e = ReadReleasePayloadWithKey(ctx, tx, project, in, s.CredentialKey); e != nil {
 		httpx.ChangeHTTP(w, e)
 		return
 	}
@@ -405,7 +405,7 @@ func (s *Service) changesAct(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		input := p.Spec.input(p.Spec.Batches[p.Next])
-		payload, e := ReadReleasePayload(ctx, tx, project, input)
+		payload, e := ReadReleasePayloadWithKey(ctx, tx, project, input, s.CredentialKey)
 		if e != nil {
 			httpx.ChangeHTTP(w, e)
 			return

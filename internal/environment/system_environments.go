@@ -1,9 +1,7 @@
 package environment
 
 import (
-	"bytes"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -59,19 +57,24 @@ type environmentView struct {
 
 type systemEnvironmentView struct {
 	environmentView
-	LocalDeploymentParameters bool            `json:"localDeploymentParameters"`
-	Description               string          `json:"description"`
-	Settings                  json.RawMessage `json:"settings"`
-	Revision                  int             `json:"revision"`
+	LocalDeploymentParameters bool   `json:"localDeploymentParameters"`
+	Protected                 bool   `json:"protected"`
+	MaintenanceReadOnly       bool   `json:"maintenanceReadOnly"`
+	ChangeApprovalRequired    bool   `json:"changeApprovalRequired"`
+	Description               string `json:"description"`
+	Revision                  int    `json:"revision"`
 }
 
 type systemEnvironmentInput struct {
-	LocalDeploymentParameters *bool           `json:"localDeploymentParameters"`
-	Name                      *string         `json:"name"`
-	Class                     *string         `json:"class"`
-	Description               *string         `json:"description"`
-	Settings                  json.RawMessage `json:"settings"`
-	Revision                  *int            `json:"revision"`
+	LocalDeploymentParameters *bool   `json:"localDeploymentParameters"`
+	Protected                 *bool   `json:"protected"`
+	MaintenanceReadOnly       *bool   `json:"maintenanceReadOnly"`
+	ChangeApprovalRequired    *bool   `json:"changeApprovalRequired"`
+	DefaultTarget             *string `json:"defaultTarget"`
+	Name                      *string `json:"name"`
+	Class                     *string `json:"class"`
+	Description               *string `json:"description"`
+	Revision                  *int    `json:"revision"`
 }
 
 type environmentMember struct {
@@ -114,7 +117,7 @@ SELECT ` + environmentColumns + `,m.role
  WHERE ` + activeLocalAccount + `
  ORDER BY (p.id=current_session.environment_id) DESC NULLS LAST, (p.id=$3) DESC, p.name,p.id`
 
-const systemEnvironmentColumns = environmentColumns + `,COALESCE(m.role,''),p.environment_description,p.environment_settings,p.environment_revision,p.local_deployment_parameters`
+const systemEnvironmentColumns = environmentColumns + `,COALESCE(m.role,''),p.environment_description,p.default_target_protected,p.maintenance_readonly,p.change_approval_required,p.environment_revision,p.local_deployment_parameters`
 
 const grantableLocalAccount = `(` + activeLocalAccount + ` OR
  (u.account_status='pending' AND u.id<>'demo-user' AND u.password_hash IN ('pending-activation','pending-reset')))`
@@ -167,7 +170,7 @@ func (s *Service) scanEnvironment(row interface{ Scan(...any) error }) (environm
 
 func (s *Service) scanSystemEnvironment(row interface{ Scan(...any) error }) (systemEnvironmentView, error) {
 	var v systemEnvironmentView
-	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.DefaultTarget, &v.Role, &v.Description, &v.Settings, &v.Revision, &v.LocalDeploymentParameters)
+	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.DefaultTarget, &v.Role, &v.Description, &v.Protected, &v.MaintenanceReadOnly, &v.ChangeApprovalRequired, &v.Revision, &v.LocalDeploymentParameters)
 	v.LegacyDelivery = s.publishedDeliveryAvailable(v.ID)
 	v.AppID = v.ID
 	if v.ID == s.legacyProject() {
@@ -356,17 +359,32 @@ func (in systemEnvironmentInput) apply(v *systemEnvironmentView) error {
 	if in.LocalDeploymentParameters != nil {
 		v.LocalDeploymentParameters = *in.LocalDeploymentParameters
 	}
+	if in.Protected != nil {
+		v.Protected = *in.Protected
+	}
+	if in.MaintenanceReadOnly != nil {
+		v.MaintenanceReadOnly = *in.MaintenanceReadOnly
+	}
+	if in.ChangeApprovalRequired != nil {
+		v.ChangeApprovalRequired = *in.ChangeApprovalRequired
+	}
 	if in.Name != nil {
 		v.Name = strings.TrimSpace(*in.Name)
 	}
 	if in.Class != nil {
 		v.Class = *in.Class
 	}
+	if in.DefaultTarget != nil {
+		t := strings.TrimSpace(*in.DefaultTarget)
+		switch t {
+		case "development", "staging", "production", "default":
+			v.DefaultTarget = t
+		default:
+			return &releaseError{Status: 422, Message: "默认部署目标无效"}
+		}
+	}
 	if in.Description != nil {
 		v.Description = strings.TrimSpace(*in.Description)
-	}
-	if len(in.Settings) > 0 {
-		v.Settings = bytes.TrimSpace(in.Settings)
 	}
 	if !validLabel(v.Name) || strings.ContainsRune(v.Name, 0) {
 		return &releaseError{Status: 422, Message: "请填写有效的环境名称"}
@@ -374,11 +392,11 @@ func (in systemEnvironmentInput) apply(v *systemEnvironmentView) error {
 	if environmentTarget(v.Class) == "" {
 		return &releaseError{Status: 422, Message: "环境类型无效"}
 	}
+	if v.Class == "production" {
+		v.Protected = true
+	}
 	if len(v.Description) > 1500 || strings.ContainsRune(v.Description, 0) {
 		return &releaseError{Status: 422, Message: "环境说明无效或过长"}
-	}
-	if len(v.Settings) == 0 || len(v.Settings) > 16<<10 || v.Settings[0] != '{' {
-		return &releaseError{Status: 422, Message: "环境设置必须为 16 KiB 以内的 JSON 对象"}
 	}
 	return nil
 }
@@ -407,12 +425,17 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 	if !decodeLimit(w, r, &in, 20<<10) {
 		return
 	}
-	v := systemEnvironmentView{environmentView: environmentView{ID: uid(), Class: "custom", Role: "admin"}, Settings: json.RawMessage(`{}`), Revision: 1}
+	v := systemEnvironmentView{environmentView: environmentView{ID: uid(), Class: "custom", Role: "admin"}, Revision: 1}
 	if err := in.apply(&v); err != nil {
 		changeHTTP(w, err)
 		return
 	}
-	v.DefaultTarget = environmentTarget(v.Class)
+	if v.DefaultTarget == "" {
+		v.DefaultTarget = environmentTarget(v.Class)
+	}
+	if v.Class == "production" {
+		v.Protected = true
+	}
 	v.LegacyDelivery = s.publishedDeliveryAvailable(v.ID)
 	v.AppID = v.ID
 	if v.ID == s.legacyProject() {
@@ -425,8 +448,11 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `INSERT INTO projects(id,name,environment_class,environment_description,environment_settings,environment_default_target,local_deployment_parameters)
- VALUES($1,$2,$3,$4,$5,$6,$7)`, v.ID, v.Name, v.Class, v.Description, string(v.Settings), v.DefaultTarget, v.LocalDeploymentParameters)
+	_, err = tx.ExecContext(ctx, `INSERT INTO projects(id,name,environment_class,environment_description,default_target_protected,maintenance_readonly,change_approval_required,environment_default_target,local_deployment_parameters)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, v.ID, v.Name, v.Class, v.Description, v.Protected, v.MaintenanceReadOnly, v.ChangeApprovalRequired, v.DefaultTarget, v.LocalDeploymentParameters)
+	if err == nil && v.Protected {
+		_, err = tx.ExecContext(ctx, `UPDATE project_environments SET protected=true WHERE project_id=$1 AND slug=$2`, v.ID, v.DefaultTarget)
+	}
 	if err == nil {
 		_, err = tx.ExecContext(ctx, `INSERT INTO memberships(project_id,user_id,role) VALUES($1,$2,'admin')`, v.ID, actor.ID)
 	}
@@ -455,7 +481,8 @@ func (s *Service) updateSystemEnvironment(w http.ResponseWriter, r *http.Request
 	if !decodeLimit(w, r, &in, 20<<10) {
 		return
 	}
-	if in.Name == nil && in.Class == nil && in.Description == nil && len(in.Settings) == 0 && in.LocalDeploymentParameters == nil {
+	if in.Name == nil && in.Class == nil && in.Description == nil && in.LocalDeploymentParameters == nil &&
+		in.Protected == nil && in.MaintenanceReadOnly == nil && in.ChangeApprovalRequired == nil && in.DefaultTarget == nil {
 		fail(w, 422, "缺少环境变更字段")
 		return
 	}
@@ -486,14 +513,20 @@ func (s *Service) updateSystemEnvironment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	previousClass := v.Class
+	previousProtected := v.Protected
 	if err = in.apply(&v); err != nil {
 		changeHTTP(w, err)
 		return
 	}
+	if previousProtected && !v.Protected && (v.Class == "production" || strings.EqualFold(v.DefaultTarget, "production")) {
+		fail(w, 409, "生产环境须保留受保护审批策略")
+		return
+	}
 	err = tx.QueryRowContext(ctx, `UPDATE projects SET name=$2,environment_class=$3,environment_description=$4,
- environment_settings=$5,local_deployment_parameters=$6,environment_revision=environment_revision+1 WHERE id=$1 RETURNING environment_revision`,
-		id, v.Name, v.Class, v.Description, string(v.Settings), v.LocalDeploymentParameters).Scan(&v.Revision)
-	if err == nil && v.Class == "production" && previousClass != v.Class {
+ default_target_protected=$5,maintenance_readonly=$6,change_approval_required=$7,environment_default_target=$8,
+ local_deployment_parameters=$9,environment_revision=environment_revision+1 WHERE id=$1 RETURNING environment_revision`,
+		id, v.Name, v.Class, v.Description, v.Protected, v.MaintenanceReadOnly, v.ChangeApprovalRequired, v.DefaultTarget, v.LocalDeploymentParameters).Scan(&v.Revision)
+	if err == nil && ((v.Class == "production" && previousClass != v.Class) || (v.Protected && !previousProtected)) {
 		_, err = tx.ExecContext(ctx, `UPDATE project_environments SET protected=true,revision=revision+1
  WHERE project_id=$1 AND slug=$2 AND NOT protected`, id, v.DefaultTarget)
 	}

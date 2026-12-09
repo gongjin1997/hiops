@@ -35,7 +35,7 @@ type stackConfigFixture struct {
 func newStackConfigFixture(t *testing.T, pin string) *stackConfigFixture {
 	t.Helper()
 	db := modelDB(t)
-	if _, err := db.Exec(configcenter.ConfigSchema + RuntimeWorkSchema + configcenter.DictionarySchema + configcenter.UnifiedDictionarySchema + `CREATE TABLE fixture_stack_transfers(job text PRIMARY KEY, lease text NOT NULL, body jsonb NOT NULL, cancelled boolean DEFAULT false)`); err != nil {
+	if _, err := db.Exec(configcenter.ConfigSchema + configcenter.ConfigConvergenceEnvSchema + RuntimeWorkSchema + configcenter.DictionarySchema + configcenter.UnifiedDictionarySchema + `CREATE TABLE fixture_stack_transfers(job text PRIMARY KEY, lease text NOT NULL, body jsonb NOT NULL, cancelled boolean DEFAULT false)`); err != nil {
 		t.Fatal(err)
 	}
 	f := &stackConfigFixture{t: t, allowed: true, viewContent: true, result: ModelFileObservation{State: "queued"}}

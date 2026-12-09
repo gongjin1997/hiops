@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -78,9 +79,9 @@ func TestSchedulePostgres(t *testing.T) {
 		exec(`INSERT INTO artifacts(id,project_id,name,version,filename,sha256,body) VALUES($1,'main','package',$2,'fixture',$3,$4)`, "artifact-"+suffix, suffix, releaseHash(body), body)
 		exec(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES($1,'main',$1,'staging','fixture',$2)`, "node-"+suffix, tokenDigest(suffix))
 	}
-	exec(`INSERT INTO config_sets(id,project_id,name,environment,current_version) VALUES('settings','main','options','staging',2)`)
+	exec(`INSERT INTO `+store.LegacyTablePrefix+`config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('settings','main','main','staging','staging','options','release',2)`)
 	for i := 1; i <= 2; i++ {
-		exec(`INSERT INTO config_versions(id,project_id,config_id,name,version,content,environment) VALUES($1,'main','settings','options',$2,$3,'staging')`, fmt.Sprint("config-", i), i, fmt.Sprint("x=", i))
+		exec(`INSERT INTO `+store.LegacyTablePrefix+`config_revision(file_id,revision,version_id,contents,content_encoding) VALUES('settings',$2,$1,convert_to($3,'UTF8'),'utf8')`, fmt.Sprint("config-", i), i, fmt.Sprint("x=", i))
 	}
 	exec(`INSERT INTO flow_templates(project_id,id,name,revision) VALUES('main','fixture','workflow fixture',2)`)
 	spec := flowSpec{Name: "workflow fixture", Steps: []flowNode{{Key: "deploy", Kind: "deploy", After: []string{}, Release: &releaseInput{

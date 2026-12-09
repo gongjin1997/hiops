@@ -10,6 +10,7 @@ import (
 	"errors"
 	"hiops/internal/agentproto"
 	"hiops/internal/audit"
+	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/store"
@@ -31,10 +32,19 @@ type Service struct {
 	LegacyAPIV1Prefix    string
 	LegacyAgentPrefix    string
 	SoftwarePackageRoot  string
+	CredentialKey        string
+	WithEnvTables        func(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error
 	ProjectAuth          func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 	RecordAgentInventory func(http.ResponseWriter, *http.Request)
 	AllowDeploy          func(context.Context, *sql.Tx, string, string, string) error
 	NodeBusyCheck        func(context.Context, *sql.Tx, string) (bool, error)
+}
+
+func (s *Service) withEnvTables(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error {
+	if s.WithEnvTables != nil {
+		return s.WithEnvTables(ctx, tx, project, createIfMissing, fn)
+	}
+	return store.WithEnvironmentTablesIfScoped(ctx, tx, project, fn)
 }
 
 const ReleaseSchema = `
@@ -439,6 +449,12 @@ func findReleaseRequest(ctx context.Context, tx *sql.Tx, project, actor, key, fi
 }
 
 func ReadReleasePayload(ctx context.Context, tx *sql.Tx, project string, input ReleaseInput) (ReleasePayload, error) {
+	return ReadReleasePayloadWithKey(ctx, tx, project, input, "")
+}
+
+// ReadReleasePayloadWithKey resolves artifact metadata and a unified config file revision
+// (config_revision joined with config_file) for a release (方案 6.5).
+func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, input ReleaseInput, credentialKey string) (ReleasePayload, error) {
 	if _, err := httpx.RequireEnvironment(ctx, tx, project, input.Environment); err != nil {
 		return ReleasePayload{}, err
 	}
@@ -468,12 +484,27 @@ func ReadReleasePayload(ctx context.Context, tx *sql.Tx, project string, input R
 			return x, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "请选择 Linux ELF 可执行制品"}
 		}
 	}
-	err = tx.QueryRowContext(ctx, `SELECT content FROM config_versions WHERE project_id=$1 AND id=$2 AND environment=$3`, project, input.ConfigVersionID, input.Environment).Scan(&x.Config)
+	var fileID, encoding string
+	var rawConfig []byte
+	err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
+		return tx.QueryRowContext(ctx, `SELECT f.id, r.contents, r.content_encoding
+ FROM `+store.LegacyTablePrefix+`config_revision r
+ JOIN `+store.LegacyTablePrefix+`config_file f ON f.id = r.file_id
+ WHERE r.version_id = $1
+   AND (
+     (f.file_kind = 'release' AND f.project_id = $2 AND f.environment = $3)
+     OR (f.file_kind = 'appcfg' AND (f.project_id = $2 OR f.project_id = '' OR f.appid = $2))
+   )`, input.ConfigVersionID, project, input.Environment).Scan(&fileID, &rawConfig, &encoding)
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return x, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "找不到当前环境下该部署目标的配置版本"}
 	}
 	if err != nil {
 		return x, err
+	}
+	x.Config, err = configcenter.DecodeConfigRevisionContent(fileID, encoding, rawConfig, credentialKey)
+	if err != nil {
+		return x, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "无法解密所选配置文件版本"}
 	}
 	if len(x.Config) > maxReleaseConfig {
 		return x, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "配置版本超过 1 MiB"}
@@ -589,7 +620,7 @@ func (s *Service) reserveRelease(ctx context.Context, tx *sql.Tx, project, actor
 	if existing, err := findReleaseRequest(ctx, tx, project, actor, key, fingerprint); err != nil || existing != "" {
 		return existing, false, err
 	}
-	payload, err := ReadReleasePayload(ctx, tx, project, input)
+	payload, err := ReadReleasePayloadWithKey(ctx, tx, project, input, s.CredentialKey)
 	if err != nil {
 		return "", false, err
 	}

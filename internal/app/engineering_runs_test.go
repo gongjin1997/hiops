@@ -200,8 +200,8 @@ func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 	config := "priority=engineering\n"
 	nodeToken := strings.Repeat("25", 32)
 	exec("INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES('engineering-node','main','原工程目标','staging','fixture',$1)", releaseHash([]byte(nodeToken)))
-	exec("INSERT INTO config_sets(id,project_id,name,environment,current_version) VALUES('eng-key','main','Engineering settings','staging',1)")
-	exec("INSERT INTO config_versions(id,project_id,config_id,name,version,content,environment) VALUES('eng-config','main','eng-key','Engineering settings',1,$1,'staging')", config)
+	exec("INSERT INTO "+store.LegacyTablePrefix+"config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('eng-key','main','main','staging','staging','Engineering settings','release',1)")
+	exec("INSERT INTO "+store.LegacyTablePrefix+"config_revision(file_id,revision,version_id,contents,content_encoding) VALUES('eng-key',1,'eng-config',convert_to($1,'UTF8'),'utf8')", config)
 	exec("INSERT INTO artifacts(id,project_id,name,version,filename,sha256,body) VALUES('eng-artifact','main','engineering','1','payload',$1,$2)", releaseHash(artifact), artifact)
 	exec("INSERT INTO legacy_deploy_project(id,name,version) VALUES('eng','工程','1')")
 	binding := portalInput{"goRelease": portalInput{"name": "rollout", "application": "demo", "environment": "staging", "artifactId": "eng-artifact", "configVersionId": "eng-config", "nodeIds": []string{"engineering-node"}}}

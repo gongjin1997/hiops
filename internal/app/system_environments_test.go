@@ -91,11 +91,11 @@ func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 	}
 	admin := login("admin")
 	var production systemEnvironmentView
-	input := map[string]any{"name": "东京生产", "class": "production", "description": "东京机房", "settings": map[string]bool{"readOnlyWindow": true}}
+	input := map[string]any{"name": "东京生产", "class": "production", "description": "东京机房", "maintenanceReadOnly": true}
 	request("POST", testSystemEnvironments, input, admin, 201, &production)
 	request("POST", testSystemEnvironments, input, admin, 409, nil)
-	request("POST", testSystemEnvironments, map[string]any{"name": "错误设置", "settings": []any{true}}, admin, 422, nil)
-	if production.Role != "admin" || production.Class != "production" || production.DefaultTarget != "production" || production.Revision != 1 || !production.LegacyDelivery {
+	request("POST", testSystemEnvironments, map[string]any{"name": "错误设置", "settings": map[string]any{"readOnlyWindow": true}}, admin, 400, nil)
+	if production.Role != "admin" || production.Class != "production" || production.DefaultTarget != "production" || !production.Protected || !production.MaintenanceReadOnly || production.Revision != 1 || !production.LegacyDelivery {
 		t.Fatalf("unexpected new environment: %+v", production)
 	}
 	var targets int
@@ -110,7 +110,7 @@ func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 	request("PATCH", productionPath, map[string]any{"description": "东京生产", "revision": 1}, admin, 200, &updated)
 	request("PATCH", productionPath, map[string]any{"name": "覆盖更新", "revision": 1}, admin, 409, nil)
 	request("GET", productionPath, nil, admin, 200, &updated)
-	if updated.Revision != 2 || updated.Description != "东京生产" || !strings.Contains(string(updated.Settings), "readOnlyWindow") {
+	if updated.Revision != 2 || updated.Description != "东京生产" || !updated.MaintenanceReadOnly || !updated.Protected {
 		t.Fatalf("environment update lost metadata: %+v", updated)
 	}
 	var selection environmentView

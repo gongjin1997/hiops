@@ -99,23 +99,14 @@ function EnvironmentEditor({ environment, close, saved }) {
   async function submit(event) {
     event.preventDefault();
     const values = new FormData(event.currentTarget);
-    const raw = values.get("settings").trim();
-    let settings;
-    try {
-      settings = raw ? JSON.parse(raw) : {};
-      if (settings === null || Array.isArray(settings) || typeof settings !== "object") {
-        throw new Error();
-      }
-    } catch {
-      setError("环境配置须为 JSON 对象，例如 {}。");
-      return;
-    }
     const body = {
       name: values.get("name").trim(),
       class: values.get("class"),
       description: values.get("description").trim(),
       localDeploymentParameters: values.get("parameterStore") === "environment",
-      settings,
+      protected: values.get("protected") === "on",
+      maintenanceReadOnly: values.get("maintenanceReadOnly") === "on",
+      changeApprovalRequired: values.get("changeApprovalRequired") === "on",
     };
     setBusy(true);
     setError("");
@@ -147,8 +138,12 @@ function EnvironmentEditor({ environment, close, saved }) {
           <option value="runtime">使用已登记的 Runtime</option>
         </select>
       </Field>
-      <Field label="环境配置（JSON）">
-        <textarea name="settings" className="sys-admin-json" spellCheck={false} defaultValue={JSON.stringify(environment?.settings || {}, null, 2)} rows={5} />
+      <Field label="受保护策略">
+        <label><input type="checkbox" name="protected" defaultChecked={Boolean(environment?.protected || environment?.class === "production")} /> 默认部署目标受保护（部署需走变更审批）</label>
+      </Field>
+      <Field label="维护与变更策略">
+        <label><input type="checkbox" name="maintenanceReadOnly" defaultChecked={Boolean(environment?.maintenanceReadOnly)} /> 维护只读窗口</label>
+        <label><input type="checkbox" name="changeApprovalRequired" defaultChecked={Boolean(environment?.changeApprovalRequired)} /> 默认要求变更审批</label>
       </Field>
       <ErrorMessage message={error} />
       <DialogActions close={close} busy={busy} label="保存环境" />

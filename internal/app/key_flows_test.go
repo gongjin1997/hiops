@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"hiops/internal/store"
 )
 
 func keyFlowBasePrefix() string {
@@ -366,10 +368,10 @@ func TestKeyFlowReleaseAndRollbackHTTPPostgres(t *testing.T) {
 	if _, err := s.DB.Exec(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES('kf-n1','main','staging-node-1','staging','192.0.2.51',$1)`, releaseHash([]byte(nodeToken))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO config_sets(id,project_id,name,environment,current_version) VALUES('kf-cfg','main','app-cfg','staging',1)`); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('kf-cfg','main','main','staging','staging','app-cfg','release',1)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO config_versions(id,project_id,config_id,name,version,content,environment) VALUES('kf-cfg-v1','main','kf-cfg','app-cfg',1,'PORT=8080','staging')`); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`config_revision(file_id,revision,version_id,contents,content_encoding) VALUES('kf-cfg',1,'kf-cfg-v1',convert_to('PORT=8080','UTF8'),'utf8')`); err != nil {
 		t.Fatal(err)
 	}
 	for _, ver := range []string{"1.0.0", "2.0.0"} {
@@ -455,10 +457,10 @@ ON CONFLICT (project_id,slug) DO UPDATE SET protected=true`, envID); err != nil 
 ('kf-prod-2',$1,'prod-node-2','production','192.0.2.62',$3)`, envID, releaseHash([]byte(tok1)), releaseHash([]byte(tok2))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO config_sets(id,project_id,name,environment,current_version) VALUES('kf-prod-cfg',$1,'prod-cfg','production',1)`, envID); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('kf-prod-cfg',$1,$1,'production','production','prod-cfg','release',1)`, envID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO config_versions(id,project_id,config_id,name,version,content,environment) VALUES('kf-prod-cfg-1',$1,'kf-prod-cfg','prod-cfg',1,'ENV=prod','production')`, envID); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`config_revision(file_id,revision,version_id,contents,content_encoding) VALUES('kf-prod-cfg',1,'kf-prod-cfg-1',convert_to('ENV=prod','UTF8'),'utf8')`); err != nil {
 		t.Fatal(err)
 	}
 	body := []byte("production-binary-v1")

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/store"
 )
 
 const testInstalledServices = testNativeAPI + "/environments/main/host-services"
@@ -37,9 +38,9 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 		exec(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash)
  VALUES($1,'main',$1,'staging','192.0.2.20',$2)`, node, releaseHash([]byte(token)))
 	}
-	exec(`INSERT INTO config_sets(id,project_id,name,environment,current_version) VALUES('svc-config','main','config','staging',1);
- INSERT INTO config_versions(id,project_id,config_id,name,version,content,environment)
- VALUES('svc-config-v1','main','svc-config','config',1,'node.name: managed','staging')`)
+	exec(`INSERT INTO ` + store.LegacyTablePrefix + `config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('svc-config','main','main','staging','staging','config','release',1);
+ INSERT INTO ` + store.LegacyTablePrefix + `config_revision(file_id,revision,version_id,contents,content_encoding)
+ VALUES('svc-config',1,'svc-config-v1',convert_to('node.name: managed','UTF8'),'utf8')`)
 	manifest := []byte(`{"kind":"elasticsearch","version":"8.19.25","sha512":"` + strings.Repeat("a", 128) + `"}`)
 	for _, artifact := range []struct {
 		ID, Version string

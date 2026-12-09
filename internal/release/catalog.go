@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"hiops/internal/audit"
+	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/store"
@@ -369,29 +370,93 @@ func (s *Service) catalogListConfigs(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+catalogConfigColumns+` FROM (
-		SELECT DISTINCT ON (config_id) `+catalogConfigColumns+` FROM config_versions
-		WHERE project_id=$1 AND ($2='' OR environment=$2)
-		ORDER BY config_id, version DESC
-	) AS latest ORDER BY environment, name, config_id`, r.PathValue("project"), strings.TrimSpace(r.URL.Query().Get("environment")))
+	ctx, projectID := r.Context(), r.PathValue("project")
+	envFilter := strings.TrimSpace(r.URL.Query().Get("environment"))
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "配置列表暂不可用")
 		return
 	}
-	readCatalogConfigs(w, rows, false)
+	defer tx.Rollback()
+	items := make([]catalogConfig, 0)
+	err = s.withEnvTables(ctx, tx, projectID, false, func() error {
+		rows, err := tx.QueryContext(ctx, `SELECT f.id, f.file_name, f.environment, r.revision, r.version_id, r.contents, r.content_encoding
+ FROM `+store.LegacyTablePrefix+`config_file f
+ JOIN `+store.LegacyTablePrefix+`config_revision r ON r.file_id=f.id AND r.revision=f.current_version
+ WHERE f.file_kind='release' AND f.project_id=$1 AND ($2='' OR f.environment=$2)
+ ORDER BY f.environment, f.file_name, f.id`, projectID, envFilter)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var c catalogConfig
+			var raw []byte
+			var enc string
+			if err := rows.Scan(&c.ID, &c.Name, &c.Environment, &c.Version, &c.VersionID, &raw, &enc); err != nil {
+				return err
+			}
+			c.Content, err = configcenter.DecodeConfigRevisionContent(c.ID, enc, raw, s.CredentialKey)
+			if err != nil {
+				return err
+			}
+			items = append(items, c)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "配置列表暂不可用")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, CatalogItems[catalogConfig]{Items: items})
 }
 
 func (s *Service) catalogConfigHistory(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+catalogConfigColumns+` FROM config_versions
-		WHERE project_id=$1 AND config_id=$2 ORDER BY version DESC`, r.PathValue("project"), r.PathValue("config"))
+	ctx, projectID, cfgID := r.Context(), r.PathValue("project"), r.PathValue("config")
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "无法读取配置历史")
 		return
 	}
-	readCatalogConfigs(w, rows, true)
+	defer tx.Rollback()
+	items := make([]catalogConfig, 0)
+	err = s.withEnvTables(ctx, tx, projectID, false, func() error {
+		rows, err := tx.QueryContext(ctx, `SELECT f.id, f.file_name, f.environment, r.revision, r.version_id, r.contents, r.content_encoding
+ FROM `+store.LegacyTablePrefix+`config_file f
+ JOIN `+store.LegacyTablePrefix+`config_revision r ON r.file_id=f.id
+ WHERE f.file_kind='release' AND f.project_id=$1 AND f.id=$2
+ ORDER BY r.revision DESC`, projectID, cfgID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var c catalogConfig
+			var raw []byte
+			var enc string
+			if err := rows.Scan(&c.ID, &c.Name, &c.Environment, &c.Version, &c.VersionID, &raw, &enc); err != nil {
+				return err
+			}
+			c.Content, err = configcenter.DecodeConfigRevisionContent(c.ID, enc, raw, s.CredentialKey)
+			if err != nil {
+				return err
+			}
+			items = append(items, c)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "无法读取配置历史")
+		return
+	}
+	if len(items) == 0 {
+		httpx.Fail(w, http.StatusNotFound, "配置不存在")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, CatalogItems[catalogConfig]{Items: items})
 }
 
 func catalogContentValid(content *string) bool {
@@ -400,10 +465,10 @@ func catalogContentValid(content *string) bool {
 }
 
 func insertCatalogConfig(ctx context.Context, tx *sql.Tx, projectID string, config catalogConfig) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO config_versions
-		(id,project_id,config_id,name,version,content,environment)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-		config.VersionID, projectID, config.ID, config.Name, config.Version, config.Content, config.Environment)
+	_, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`config_revision
+		(file_id,revision,version_id,contents,content_encoding,created_by)
+		VALUES ($1,$2,$3,$4,'utf8','')`,
+		config.ID, config.Version, config.VersionID, []byte(config.Content))
 	return err
 }
 
@@ -441,29 +506,39 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	config := catalogConfig{ID: store.UID(), Name: input.Name, Environment: input.Environment, Version: 1,
 		VersionID: store.UID(), Content: *input.Content}
-	row, err := tx.ExecContext(ctx, `INSERT INTO config_sets (id,project_id,name,environment,current_version)
-		SELECT $1,$2,$3,$4,1 WHERE NOT EXISTS
-		(SELECT 1 FROM config_versions WHERE project_id=$2 AND name=$3 AND environment=$4)`,
-		config.ID, projectID, config.Name, config.Environment)
-	if catalogConflict(err) {
+	var conflict bool
+	err = s.withEnvTables(ctx, tx, projectID, true, func() error {
+		row, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`config_file
+			(id,appid,project_id,group_name,environment,file_name,file_kind,description,current_version,created_by,updated_by)
+			SELECT $1,$2,$2,$3,$3,$4,'release','',1,$5,$5 WHERE NOT EXISTS
+			(SELECT 1 FROM `+store.LegacyTablePrefix+`config_file WHERE appid=$2 AND group_name=$3 AND file_name=$4)`,
+			config.ID, projectID, config.Environment, config.Name, actor.ID)
+		if catalogConflict(err) {
+			conflict = true
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		changed, err := row.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if changed == 0 {
+			conflict = true
+			return nil
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`config_revision
+			(file_id,revision,version_id,contents,content_encoding,created_by)
+			VALUES ($1,1,$2,$3,'utf8',$4)`,
+			config.ID, config.VersionID, []byte(config.Content), actor.ID)
+		return err
+	})
+	if conflict {
 		httpx.Fail(w, http.StatusConflict, "此环境已有同名配置")
 		return
 	}
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "配置创建失败")
-		return
-	}
-	changed, err := row.RowsAffected()
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "配置创建失败")
-		return
-	}
-	if changed == 0 {
-		httpx.Fail(w, http.StatusConflict, "此环境已有同名配置")
-		return
-	}
-	if insertCatalogConfig(ctx, tx, projectID, config) != nil ||
-		catalogFinish(ctx, tx, projectID, actor.ID, "config.create", config.ID) != nil {
+	if err != nil || catalogFinish(ctx, tx, projectID, actor.ID, "config.create", config.ID) != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "配置创建失败")
 		return
 	}
@@ -498,35 +573,44 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	config := catalogConfig{ID: id, VersionID: store.UID(), Content: *input.Content}
-	// Existing fixtures may supply version rows before a configuration head exists.
-	_, err = tx.ExecContext(ctx, `INSERT INTO config_sets (id,project_id,name,environment,current_version)
-		SELECT config_id,project_id,name,environment,version FROM config_versions
-		WHERE project_id=$1 AND config_id=$2 AND NOT EXISTS
-			(SELECT 1 FROM config_sets WHERE project_id=$1 AND id=$2)
-		ORDER BY version DESC LIMIT 1 ON CONFLICT (id) DO NOTHING`, projectID, id)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "配置更新失败")
-		return
-	}
-	err = tx.QueryRowContext(ctx, `UPDATE config_sets SET current_version=current_version+1
-		WHERE project_id=$1 AND id=$2 AND current_version=$3
-		RETURNING name,environment,current_version`,
-		projectID, id, input.ExpectedVersion).Scan(&config.Name, &config.Environment, &config.Version)
-	if errors.Is(err, sql.ErrNoRows) {
-		var current int
-		err = tx.QueryRowContext(ctx, "SELECT current_version FROM config_sets WHERE project_id=$1 AND id=$2",
-			projectID, id).Scan(&current)
+	statusCode := 0
+	statusMsg := ""
+	err = s.withEnvTables(ctx, tx, projectID, true, func() error {
+		err := tx.QueryRowContext(ctx, `UPDATE `+store.LegacyTablePrefix+`config_file
+			SET current_version=current_version+1, updated_by=$4, updated_at=now()
+			WHERE file_kind='release' AND project_id=$1 AND id=$2 AND current_version=$3
+			RETURNING file_name,environment,current_version`,
+			projectID, id, input.ExpectedVersion, actor.ID).Scan(&config.Name, &config.Environment, &config.Version)
 		if errors.Is(err, sql.ErrNoRows) {
-			httpx.Fail(w, http.StatusNotFound, "配置不存在")
-		} else if err != nil {
-			httpx.Fail(w, http.StatusInternalServerError, "配置更新失败")
-		} else {
-			httpx.Fail(w, http.StatusConflict, "配置已被其他人更新，请查看最新修订")
+			var current int
+			err = tx.QueryRowContext(ctx, "SELECT current_version FROM "+store.LegacyTablePrefix+"config_file WHERE file_kind='release' AND project_id=$1 AND id=$2",
+				projectID, id).Scan(&current)
+			if errors.Is(err, sql.ErrNoRows) {
+				statusCode = http.StatusNotFound
+				statusMsg = "配置不存在"
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			statusCode = http.StatusConflict
+			statusMsg = "配置已被其他人更新，请查看最新修订"
+			return nil
 		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`config_revision
+			(file_id,revision,version_id,contents,content_encoding,created_by)
+			VALUES ($1,$2,$3,$4,'utf8',$5)`,
+			config.ID, config.Version, config.VersionID, []byte(config.Content), actor.ID)
+		return err
+	})
+	if statusCode != 0 {
+		httpx.Fail(w, statusCode, statusMsg)
 		return
 	}
-	if err != nil || insertCatalogConfig(ctx, tx, projectID, config) != nil ||
-		catalogFinish(ctx, tx, projectID, actor.ID, "config.update", config.ID) != nil {
+	if err != nil || catalogFinish(ctx, tx, projectID, actor.ID, "config.update", config.ID) != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "配置更新失败")
 		return
 	}

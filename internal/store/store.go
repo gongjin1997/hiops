@@ -95,6 +95,30 @@ func WithEnvironmentTables(ctx context.Context, tx *sql.Tx, namespace string, ac
 	return restoreErr
 }
 
+// WithEnvironmentTablesIfScoped switches tx to the environment's registered namespace when one
+// exists in the environment storage registry, or runs action directly in the current schema otherwise.
+func WithEnvironmentTablesIfScoped(ctx context.Context, tx *sql.Tx, project string, action func() error) error {
+	if project == "" {
+		return action()
+	}
+	var hasRegistry bool
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('`+LegacyTablePrefix+`environment_storage') IS NOT NULL`).Scan(&hasRegistry); err != nil {
+		return err
+	}
+	if !hasRegistry {
+		return action()
+	}
+	var namespace string
+	err := tx.QueryRowContext(ctx, `SELECT namespace FROM `+LegacyTablePrefix+`environment_storage WHERE environment_id=$1`, project).Scan(&namespace)
+	if errors.Is(err, sql.ErrNoRows) {
+		return action()
+	}
+	if err != nil {
+		return err
+	}
+	return WithEnvironmentTables(ctx, tx, namespace, action)
+}
+
 // AuthorizeChange locks the environment row and verifies that user id holds at least requested role.
 func AuthorizeChange(ctx context.Context, tx *sql.Tx, project, id, requested string, denied error) error {
 	if err := LockReleaseProject(ctx, tx, project); err != nil {

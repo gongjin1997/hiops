@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"hiops/internal/store"
 )
 
 func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
@@ -60,8 +62,8 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	}
 	token := "isolated-owner-node"
 	exec("INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES ('sw-node','main','host','staging','127.0.0.1',$1)", releaseHash([]byte(token)))
-	exec("INSERT INTO config_sets(id,project_id,name,environment,current_version) VALUES ('sw-config','main','config','staging',1)")
-	exec("INSERT INTO config_versions(id,project_id,config_id,name,version,content,environment) VALUES('sw-conf-v1','main','sw-config','config',1,'node.name: host','staging')")
+	exec("INSERT INTO "+store.LegacyTablePrefix+"config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES ('sw-config','main','main','staging','staging','config','release',1)")
+	exec("INSERT INTO "+store.LegacyTablePrefix+"config_revision(file_id,revision,version_id,contents,content_encoding) VALUES('sw-config',1,'sw-conf-v1',convert_to('node.name: host','UTF8'),'utf8')")
 	body, _ := json.Marshal(map[string]string{"kind": "elasticsearch", "version": "8.19.25", "sha512": digest})
 	exec("INSERT INTO artifacts(id,project_id,name,version,filename,sha256,body) VALUES ('sw-manifest','main','search','1','package.json',$1,$2)", releaseHash(body), body)
 	input := releaseInput{Name: "host installation", Application: "search", Environment: "staging", ArtifactID: "sw-manifest", ConfigVersionID: "sw-conf-v1", NodeIDs: []string{"sw-node"}, PackageFormat: "elasticsearch-tar"}

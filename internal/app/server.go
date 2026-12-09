@@ -530,6 +530,7 @@ func (s *Server) environmentService() *environment.Service {
 			}
 			return scoped.server.DB, scoped.server.legacyAppID(), scoped.server.options.Delivery, nil
 		},
+		WithEnvTables: s.withEnvTablesTx,
 	}
 }
 
@@ -750,6 +751,8 @@ func (s *Server) releaseService() *release.Service {
 		LegacyAgentPrefix:    legacyAgentPrefix,
 		Routes:               s.routes,
 		SoftwarePackageRoot:  s.options.SoftwarePackageRoot,
+		CredentialKey:        s.options.Delivery.CredentialKey,
+		WithEnvTables:        s.withEnvTablesTx,
 		ProjectAuth:          s.project,
 		RecordAgentInventory: s.recordReleaseAgentInventory,
 		AllowDeploy:          allowDeploy,

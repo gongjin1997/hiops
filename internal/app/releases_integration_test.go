@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	_ "github.com/lib/pq"
+	"hiops/internal/store"
 )
 
 // Each run uses an isolated schema in the test database.
@@ -28,8 +29,8 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 		}
 	}
 	exec(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES ('r-n1','main','node one','staging','fixture',$1),('r-n2','main','node two','staging','fixture',$2)`, releaseHash([]byte("n1")), releaseHash([]byte("n2")))
-	exec(`INSERT INTO config_sets(id,project_id,name,environment,current_version) VALUES ('r-cfg','main','settings','staging',1)`)
-	exec(`INSERT INTO config_versions(id,project_id,config_id,name,version,content,environment) VALUES ('r-config','main','r-cfg','settings',1,'x=1','staging')`)
+	exec(`INSERT INTO `+store.LegacyTablePrefix+`config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES ('r-cfg','main','main','staging','staging','settings','release',1)`)
+	exec(`INSERT INTO `+store.LegacyTablePrefix+`config_revision(file_id,revision,version_id,contents,content_encoding) VALUES ('r-cfg',1,'r-config',convert_to('x=1','UTF8'),'utf8')`)
 	for _, version := range []string{"one", "two"} {
 		body := []byte("test payload " + version)
 		exec(`INSERT INTO artifacts(id,project_id,name,version,filename,sha256,body) VALUES ($1,'main','fixture artifact',$2,'fixture',$3,$4)`, "r-"+version, version, releaseHash(body), body)
