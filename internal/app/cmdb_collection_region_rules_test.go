@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -87,10 +88,11 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 			InventoryInterval: 100 * time.Millisecond,
 		})
 	}()
-	defer func() {
+	shutdownAgent := sync.OnceFunc(func() {
 		stopAgent()
 		<-agentDone
-	}()
+	})
+	defer shutdownAgent()
 
 	loadHost := func(id string) map[string]any {
 		t.Helper()
@@ -143,6 +145,9 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 	if afterManual["os_info"] != "Manual-OS-Enterprise" || afterManual["region_code"] != "cn-manual-zone" {
 		t.Fatalf("agent collection overwrote manual host fields: os_info=%v region_code=%v", afterManual["os_info"], afterManual["region_code"])
 	}
+	// Stop the 100ms background inventory loop before mutating region rules so
+	// an asynchronous collection report cannot race with the preview-only assertion.
+	shutdownAgent()
 
 	// 5. Update rule1 targetRegion & targetSecurityZone -> preview reclassify -> apply reclassify.
 	var updatedRule map[string]any
