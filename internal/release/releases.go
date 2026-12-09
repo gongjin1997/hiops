@@ -486,7 +486,7 @@ func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project, environment st
 	targets := make([]ReleaseTarget, 0, len(ids))
 	for _, id := range ids {
 		target := ReleaseTarget{ID: id}
-		err := tx.QueryRowContext(ctx, `SELECT name FROM nodes WHERE project_id=$1 AND id=$2 AND environment=$3 AND disabled_at IS NULL AND NOT EXISTS(SELECT 1 FROM inventory_assets a WHERE a.project_id=$1 AND a.node_id=$2 AND a.retired_at IS NOT NULL)`, project, id, environment).Scan(&target.Name)
+		err := tx.QueryRowContext(ctx, `SELECT name FROM nodes WHERE project_id=$1 AND id=$2 AND environment=$3 AND disabled_at IS NULL AND retired_at IS NULL AND NOT EXISTS(SELECT 1 FROM inventory_assets a WHERE a.project_id=$1 AND a.node_id=$2 AND a.retired_at IS NOT NULL)`, project, id, environment).Scan(&target.Name)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "所选节点必须属于当前环境和部署目标"}
 		}

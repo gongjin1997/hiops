@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	_ "github.com/lib/pq"
+	"hiops/internal/configcenter"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -46,6 +47,9 @@ func modelDB(t *testing.T) *sql.DB {
 	}
 	t.Cleanup(func() { conn.Close() })
 	if _, err = conn.Exec(Schema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = conn.Exec(configcenter.Schema); err != nil {
 		t.Fatal(err)
 	}
 	return conn

@@ -1,8 +1,11 @@
 package configcenter
 
 import (
+	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/lib/pq"
 )
 
 func metadataRoutes() []route {
@@ -12,7 +15,6 @@ func metadataRoutes() []route {
 		{"POST", MetadataPrefix + "/save", "", true, saveMetadata},
 		{"POST", MetadataPrefix + "/delete", "", true, deleteMetadata},
 		{"POST", MetadataPrefix + "/update", "", true, updateMetadata},
-		{"POST", MetadataPrefix + "/pushCmdb", "", false, pushCMDB},
 	}
 }
 
@@ -256,7 +258,171 @@ func deleteMetadata(s *request) document {
 	if id == "" {
 		return fail("数据项的sourceId不能为空!")
 	}
+	ids, codes, problem := collectMetaSubtree(s, id, map[string]bool{})
+	if problem != nil {
+		return problem
+	}
+	if len(ids) > 0 {
+		refs, err := findMetadataReferences(s, ids, codes)
+		if err != nil {
+			return daoFailure("业务", "查找")
+		}
+		if len(refs) > 0 {
+			return fail("基础数据节点已被引用，无法删除：" + strings.Join(refs, "；"))
+		}
+	}
 	return deleteMetaTree(s, id, map[string]bool{})
+}
+
+func collectMetaSubtree(s *request, id string, seen map[string]bool) ([]string, []string, document) {
+	if id == "" || seen[id] {
+		return nil, nil, nil
+	}
+	seen[id] = true
+	row, err := get(s.ctx, s.db, metadata, id)
+	if err != nil {
+		return nil, nil, daoFailure("业务", "查找")
+	}
+	ids := []string{id}
+	codes := []string{}
+	if row != nil {
+		if obj := object(row["sourceObj"]); obj != nil {
+			if code := strings.TrimSpace(text(obj["data"])); code != "" {
+				codes = append(codes, code)
+			}
+		}
+	}
+	children, err := find(s.ctx, s.db, metadata, document{"sourceParentId": id}, false, 0, searchLimit)
+	if err != nil {
+		return nil, nil, daoFailure("业务", "查找")
+	}
+	for _, child := range children {
+		cIDs, cCodes, prob := collectMetaSubtree(s, text(child["sourceId"]), seen)
+		if prob != nil {
+			return nil, nil, prob
+		}
+		ids = append(ids, cIDs...)
+		codes = append(codes, cCodes...)
+	}
+	return ids, codes, nil
+}
+
+func findMetadataReferences(s *request, sourceIDs, codes []string) ([]string, error) {
+	refs := []string{}
+	matchValues := make([]string, 0, len(sourceIDs)+len(codes))
+	seenVal := map[string]bool{}
+	for _, v := range append(append([]string(nil), sourceIDs...), codes...) {
+		v = strings.TrimSpace(v)
+		if v != "" && !seenVal[v] {
+			seenVal[v] = true
+			matchValues = append(matchValues, v)
+		}
+	}
+	// 1. Check CMDB hosts referencing any node in the subtree.
+	var cmdbExists bool
+	if err := s.db.QueryRowContext(s.ctx, `SELECT to_regclass('legacy_cmdb_documents') IS NOT NULL`).Scan(&cmdbExists); err != nil {
+		return nil, err
+	}
+	if cmdbExists {
+		rows, err := s.db.QueryContext(s.ctx, `SELECT coalesce(payload->>'host_name', id), coalesce(payload->>'host_innerip', '')
+ FROM legacy_cmdb_documents
+ WHERE kind='cmdb_host_t'
+   AND (
+     payload->>'group_id' = ANY($1::text[])
+     OR payload->>'enterprise_id' = ANY($1::text[])
+     OR payload->>'region_id' = ANY($1::text[])
+     OR payload->>'security_area_id' = ANY($1::text[])
+     OR payload->>'security_area' = ANY($1::text[])
+     OR (coalesce(payload->>'region_id','')='' AND payload->>'region_code' = ANY($2::text[]))
+     OR (coalesce(payload->>'security_area_id','')='' AND payload->>'security_area_code' = ANY($2::text[]))
+   )
+ ORDER BY id LIMIT 20`, pq.Array(sourceIDs), pq.Array(matchValues))
+		if err != nil {
+			return nil, err
+		}
+		var hostLabels []string
+		for rows.Next() {
+			var name, ip string
+			if err = rows.Scan(&name, &ip); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if ip != "" {
+				hostLabels = append(hostLabels, fmt.Sprintf("%s(%s)", name, ip))
+			} else {
+				hostLabels = append(hostLabels, name)
+			}
+		}
+		if err = rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+		if len(hostLabels) > 0 {
+			refs = append(refs, "主机["+strings.Join(hostLabels, ", ")+"]")
+		}
+	}
+	// 2. Check region rules referencing any node in the subtree.
+	var ruleTable sqlNullString
+	if err := s.db.QueryRowContext(s.ctx, `SELECT coalesce(to_regclass('cmdb_region_rules')::text, to_regclass('public.cmdb_region_rules')::text, '')`).Scan(&ruleTable); err != nil {
+		return nil, err
+	}
+	if ruleTable.Valid && ruleTable.String != "" {
+		q := `SELECT id, name FROM ` + ruleTable.String + ` WHERE (target_region = ANY($1::text[]) OR target_security_zone = ANY($1::text[]))`
+		args := []any{pq.Array(matchValues)}
+		if s.options.ProjectID != "" {
+			q += ` AND project_id = $2`
+			args = append(args, s.options.ProjectID)
+		}
+		q += ` ORDER BY id LIMIT 20`
+		rows, err := s.db.QueryContext(s.ctx, q, args...)
+		if err != nil {
+			return nil, err
+		}
+		var ruleLabels []string
+		for rows.Next() {
+			var rid, rname string
+			if err = rows.Scan(&rid, &rname); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if rname != "" {
+				ruleLabels = append(ruleLabels, fmt.Sprintf("%s(%s)", rname, rid))
+			} else {
+				ruleLabels = append(ruleLabels, rid)
+			}
+		}
+		if err = rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+		if len(ruleLabels) > 0 {
+			refs = append(refs, "区域规则["+strings.Join(ruleLabels, ", ")+"]")
+		}
+	}
+	return refs, nil
+}
+
+type sqlNullString struct {
+	String string
+	Valid  bool
+}
+
+func (ns *sqlNullString) Scan(value any) error {
+	if value == nil {
+		ns.String, ns.Valid = "", false
+		return nil
+	}
+	switch v := value.(type) {
+	case string:
+		ns.String, ns.Valid = v, true
+	case []byte:
+		ns.String, ns.Valid = string(v), true
+	default:
+		ns.String, ns.Valid = fmt.Sprint(v), true
+	}
+	return nil
 }
 
 func deleteMetaTree(s *request, id string, seen map[string]bool) document {
@@ -282,68 +448,4 @@ func deleteMetaTree(s *request, id string, seen map[string]bool) document {
 func legacyTrue(raw any) bool {
 	text := strings.ToLower(text(raw))
 	return text == "true" || text == "1" || text == "y" || text == "t"
-}
-
-func pushCMDB(s *request) document {
-	id := text(s.body["sourceId"])
-	if id == "" {
-		return fail("参数sourceId不能为空")
-	}
-	root, err := get(s.ctx, s.db, metadata, id)
-	if err != nil {
-		return daoFailure("业务", "查找")
-	}
-	if root == nil || object(root["sourceObj"]) == nil {
-		return nullFailure("业务")
-	}
-	root = entity(metadata, root)
-	root["data"] = object(root["sourceObj"])["data"]
-	regions, err := find(s.ctx, s.db, metadata, document{"sourceGrandId": id}, false, 0, searchLimit)
-	if err != nil {
-		return daoFailure("业务", "查找")
-	}
-	regionSet, securitySet := map[string]document{}, map[string]document{}
-	for _, region := range regions {
-		data := object(region["sourceObj"])
-		if data == nil || data["data"] == nil {
-			return nullFailure("业务")
-		}
-		region["data"], region["belong"] = data["data"], root["data"]
-		regionSet[text(region["data"])] = region
-		security, err := find(s.ctx, s.db, metadata, document{"sourceParentId": region["sourceId"], "sourceType": "security_domain"}, false, 0, searchLimit)
-		if err != nil {
-			return daoFailure("业务", "查找")
-		}
-		for _, record := range security {
-			data := object(record["sourceObj"])
-			if data == nil {
-				return nullFailure("业务")
-			}
-			key := javaText(region["data"]) + "#" + javaText(data["data"])
-			record["data"], record["belong"] = data["data"], key
-			securitySet[key] = record
-		}
-	}
-	publish := s.options.PushCMDB
-	if publish == nil {
-		return fail("CMDB 集成未配置")
-	}
-	payload := document{"enterprise": root, "region": sortedDocuments(regionSet), "security": sortedDocuments(securitySet)}
-	if err := publish(s.ctx, s.app, s.http.Header.Get("userid"), payload); err != nil {
-		return fail("业务执行失败!" + err.Error())
-	}
-	return success()
-}
-
-func sortedDocuments(records map[string]document) []document {
-	keys := make([]string, 0, len(records))
-	for key := range records {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	out := make([]document, 0, len(keys))
-	for _, key := range keys {
-		out = append(out, records[key])
-	}
-	return out
 }

@@ -37,7 +37,7 @@ type enrollmentNode struct {
 type enrollmentBinding struct {
 	project, actor, actorVersion, membershipVersion string
 	projectRevision, targetRevision                 int
-	app, asset, nodeVersion                         string
+	app, asset, nodeVersion, nodeID, nodeEnv        string
 }
 
 func (s *Service) registerNodeEnrollment(m *http.ServeMux) {
@@ -167,8 +167,8 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input nodeE
 		node.id = uid()
 		// The normal node API compares a SHA-256 digest. An empty stored value
 		// cannot authenticate, including when the submitted bearer is empty.
-		err = tx.QueryRowContext(ctx, `INSERT INTO nodes(id,project_id,name,address,environment,token_hash)
- VALUES($1,$2,$3,$4,$5,'') RETURNING xmin::text`, node.id, binding.project, input.Name, input.Address, input.Environment).Scan(&node.version)
+		err = tx.QueryRowContext(ctx, `INSERT INTO nodes(id,project_id,name,address,environment,token_hash,host_asset_id)
+ VALUES($1,$2,$3,$4,$5,'',$6) RETURNING xmin::text`, node.id, binding.project, input.Name, input.Address, input.Environment, binding.asset).Scan(&node.version)
 		if catalogConflict(err) {
 			return agentproto.EnrollRecord{}, &releaseError{Status: 409, Message: "当前部署目标已登记同名节点"}
 		}
@@ -220,7 +220,7 @@ func readEnrollmentAuthority(ctx context.Context, tx *sql.Tx, binding *enrollmen
 
 func matchingEnrollmentNodes(ctx context.Context, tx *sql.Tx, project, name, address string) ([]enrollmentNode, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,''),environment,xmin::text,token_hash,
- (n.disabled_at IS NOT NULL OR EXISTS (SELECT 1 FROM inventory_assets a WHERE a.node_id=n.id AND a.retired_at IS NOT NULL)),
+ (n.disabled_at IS NOT NULL OR n.retired_at IS NOT NULL OR EXISTS (SELECT 1 FROM inventory_assets a WHERE a.node_id=n.id AND a.retired_at IS NOT NULL)),
  n.last_seen IS NOT NULL FROM nodes n
  WHERE n.project_id=$1 AND (lower(n.name)=lower($2) OR n.address=$3 OR strpos(n.address,':')>0)
  ORDER BY id FOR NO KEY UPDATE`, project, name, address)

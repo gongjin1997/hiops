@@ -65,7 +65,7 @@ type replayBody struct {
 }
 
 type Options struct {
-	PushCMDB          func(context.Context, string, string, map[string]any) error
+	ProjectID         string
 	DefaultAppID      string
 	DefaultEnterprise string
 	WorkKey           string

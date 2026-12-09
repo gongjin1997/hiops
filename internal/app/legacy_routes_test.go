@@ -86,14 +86,17 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 			rootID = parentID
 		}
 	}
-	for range 2 {
-		push := request("POST", meta+"pushCmdb", `{"sourceId":"`+rootID+`"}`, 200)
-		if push["code"] != "200" {
-			t.Fatal(push)
-		}
-		if applied, e := s.deliverNativeCMDB(context.Background()); e != nil || !applied {
-			t.Fatal(applied, e)
-		}
+	// Master data is read directly by CMDB without any pushCmdb replication queue (方案 6.13, P4-04).
+	pushReq, _ := http.NewRequest("POST", srv.URL+meta+"pushCmdb", strings.NewReader(`{"sourceId":"`+rootID+`"}`))
+	pushReq.Header.Set("Content-Type", "application/json")
+	attachTestCSRF(c, pushReq)
+	pushRes, err := c.Do(pushReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pushRes.Body.Close()
+	if pushRes.StatusCode != 404 {
+		t.Fatalf("expected pushCmdb to return 404, got %d", pushRes.StatusCode)
 	}
 	for _, k := range []string{"m_tenant", "m_region", "m_security_area"} {
 		out := request("GET", httpx.LegacyPrefix+"/cmdb/api/modelinstance/list?model_id="+k, "", 200)
@@ -101,9 +104,9 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 			t.Fatalf("%s: %v", k, out)
 		}
 	}
-	var pushed int
-	if e := db.QueryRow("SELECT count(*) FROM legacy_cmdb_push WHERE state='delivered' AND destination='native'").Scan(&pushed); e != nil || pushed != 2 {
-		t.Fatal(pushed, e)
+	var pushTableExists bool
+	if e := db.QueryRow("SELECT to_regclass('legacy_cmdb_push') IS NOT NULL").Scan(&pushTableExists); e != nil || pushTableExists {
+		t.Fatalf("expected legacy_cmdb_push to be dropped in P4-04, exists=%v err=%v", pushTableExists, e)
 	}
 	provisionEnvironmentMember(t, request, "main", "old-viewer", "只读", "Legacy-Viewer-01", "viewer")
 	request("POST", httpx.LegacyPrefix+"/api/v1/login", `{"username":"old-viewer","password":"Legacy-Viewer-01"}`, 200)

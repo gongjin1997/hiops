@@ -150,36 +150,7 @@ func (s service) initializeAssets(w http.ResponseWriter, r *http.Request) {
 }
 
 func seedIdleAssetGroup(ctx context.Context, tx *sql.Tx) error {
-	tenant := where(instanceKind("m_tenant"))
-	tenant.match("appid", systemApp)
-	tenant.match("account_id", "free_group")
-	existing, err := first(ctx, tx, tenant)
-	if err != nil || existing != nil {
-		return err
-	}
-	group := where(bizCatalog)
-	group.match("appid", systemApp)
-	group.match("objId", "m_tenant")
-	group.match("objName", "空闲分组")
-	existing, err = first(ctx, tx, group)
-	if err != nil {
-		return err
-	}
-	id := newID(false)
-	if existing != nil {
-		id = existing.str("instId")
-	}
-	if id == "" {
-		id = newID(false)
-	}
-	if existing == nil {
-		if err := persist(ctx, tx, bizCatalog, doc{"id": newID(true), "instId": id, "objId": "m_tenant", "objName": "空闲分组", "appid": systemApp, "type": 1, "groupType": 0}, true); err != nil {
-			return err
-		}
-	}
-	return persist(ctx, tx, instanceKind("m_tenant"), doc{"id": newID(true), "inst_id": id, "obj_id": "m_tenant", "obj_name": "空闲分组",
-		"model_id": "m_tenant", "inst_name": "企业", "account_id": "free_group", "appid": systemApp, "source_type": "enterprise",
-		"association_type": "m_region_bk_mainline_m_tenant"}, true)
+	return seedIdleMasterDataGroup(ctx, tx)
 }
 
 func assignLegacyAccountIDs(ctx context.Context, tx *sql.Tx, app string) error {

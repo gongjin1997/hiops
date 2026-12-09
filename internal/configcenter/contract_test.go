@@ -2,7 +2,6 @@ package configcenter
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
@@ -47,14 +46,9 @@ func TestIsReadPreservesBody(t *testing.T) {
 
 func TestConfigCenterContract(t *testing.T) {
 	db := temporaryDB(t)
-	var pushes []document
 	var audits []string
 	mux := http.NewServeMux()
 	store := Register(mux, db, nil, Options{DefaultAppID: "shared", DefaultEnterprise: "tenant", WorkKey: "0123456789abcdef",
-		PushCMDB: func(_ context.Context, _, _ string, payload map[string]any) error {
-			pushes = append(pushes, payload)
-			return nil
-		},
 		Audit: func(_ *http.Request, operation, code string) { audits = append(audits, operation+"/"+code) }})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
@@ -73,14 +67,8 @@ func TestConfigCenterContract(t *testing.T) {
 			}
 		})
 	_ = local
-	if len(audits) == 0 || len(pushes) != 1 {
-		t.Fatalf("unexpected audit or push calls: %v %v", audits, pushes)
-	}
-	payload := pushes[0]
-	if object(payload["enterprise"])["data"] != "tenant" ||
-		payload["region"].([]document)[0]["belong"] != "tenant" ||
-		payload["security"].([]document)[0]["belong"] != "region#secure" {
-		t.Fatalf("unexpected delivered payload %v", payload)
+	if len(audits) == 0 {
+		t.Fatalf("unexpected audit calls: %v", audits)
 	}
 	var configsRemaining, groupsRemaining, viewsRemaining int
 	if err := db.QueryRow("SELECT count(*) FILTER (WHERE kind='ops_configparams_t'),count(*) FILTER (WHERE kind='ops_configgrouplabel_t'),count(*) FILTER (WHERE kind='ops_monitor_view_t') FROM legacy_config_center_docs").Scan(&configsRemaining, &groupsRemaining, &viewsRemaining); err != nil || configsRemaining != 2 || groupsRemaining != 0 || viewsRemaining != 0 {
@@ -271,7 +259,10 @@ func fixedRun(t *testing.T, root string, importFixture func(string, document), i
 	} {
 		importFixture(metadata.index, record)
 	}
-	post("push-into-cmdb", meta+"/pushCmdb", document{"sourceId": "e"}, "200")
+	// pushCmdb was retired in P4-04 (方案 6.13); CMDB reads master data directly.
+	if status, _ := fetch(t, root, "POST", Prefix+meta+"/pushCmdb", document{"sourceId": "e"}, true); status != http.StatusNotFound {
+		t.Fatalf("expected pushCmdb to return 404 after P4-04 removal, got %d", status)
+	}
 	return run
 }
 

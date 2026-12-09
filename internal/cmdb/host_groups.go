@@ -31,18 +31,13 @@ func (s service) sourceManager(w http.ResponseWriter, r *http.Request) {
 }
 
 func sourceTree(ctx context.Context, q reader, app string) ([]doc, error) {
-	tenants, err := many(ctx, q, sourceScope("m_tenant", app), "seq", searchLimit, 0)
+	levels, err := readMasterDataLevels(ctx, q, app)
 	if err != nil {
 		return nil, err
 	}
-	regions, err := many(ctx, q, sourceScope("m_region", app), "seq", searchLimit, 0)
-	if err != nil {
-		return nil, err
-	}
-	areas, err := many(ctx, q, sourceScope("m_security_area", app), "seq", searchLimit, 0)
-	if err != nil {
-		return nil, err
-	}
+	tenants := levels["m_tenant"]
+	regions := levels["m_region"]
+	areas := levels["m_security_area"]
 	attachSourceChildren(regions, areas)
 	attachSourceChildren(tenants, regions)
 	return tenants, nil
@@ -103,14 +98,13 @@ func addDynamicHostGroup(ctx context.Context, q reader, p *predicate, app string
 }
 
 func hostGroupIDs(ctx context.Context, q reader, app, id, model string, service bool) ([]string, error) {
+	if !service && isMasterDataModel(model) {
+		return masterDataDescendantIDs(ctx, q, app, id, model)
+	}
 	var levels []string
 	switch {
-	case !service && model == "m_tenant":
-		levels = []string{"m_region", "m_security_area"}
 	case service && model == "m_biz":
 		levels = []string{"m_set", "m_module"}
-	case model == "m_region":
-		levels = []string{"m_security_area"}
 	}
 	ids := []string{id}
 	for _, level := range levels {

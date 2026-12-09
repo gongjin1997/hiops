@@ -120,6 +120,9 @@ func (s service) bizGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func sourceByInstance(ctx context.Context, q reader, model, app, id string) (doc, error) {
+	if isMasterDataModel(model) {
+		return findMasterDataNode(ctx, q, model, app, id, "")
+	}
 	p := sourceScope(model, app)
 	p.match("inst_id", id)
 	return first(ctx, q, p)
@@ -256,13 +259,9 @@ func (s service) machineView(w http.ResponseWriter, r *http.Request) {
 			return result{}, err
 		}
 		defer tx.Rollback()
-		levels := map[string][]doc{}
-		for _, model := range []string{"m_tenant", "m_region", "m_security_area"} {
-			rows, err := many(ctx, tx, sourceScope(model, app), "seq", searchLimit, 0)
-			if err != nil {
-				return result{}, err
-			}
-			levels[model] = rows
+		levels, err := readMasterDataLevels(ctx, tx, app)
+		if err != nil {
+			return result{}, err
 		}
 		p := where(hostKind)
 		p.match("appid", app)

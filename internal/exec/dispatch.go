@@ -129,6 +129,7 @@ var (
 	ErrUnsupportedWork    = errors.New("不支持的执行作业类型")
 	ErrChannelUnavailable = errors.New("目标主机执行通道不可用")
 	ErrHostUnregistered   = errors.New("目标主机未唯一登记在当前环境")
+	ErrHostRetired        = errors.New("目标主机已退役")
 )
 
 // Router implements Dispatcher, routing mixed Go Agent and Salt target batches

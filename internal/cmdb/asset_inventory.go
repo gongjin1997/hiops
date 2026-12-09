@@ -121,6 +121,18 @@ func ProjectNodeInventory(ctx context.Context, tx *sql.Tx, project, scope, id, n
 			host["status"], host["agent"], host["agent_status"] = true, true, "true"
 			changed = true
 		}
+		if host.str("go_node_id") != id {
+			host["go_node_id"] = id
+			changed = true
+		}
+		if wantCh := computeHostChannelType(host); host.str("channel_type") != wantCh {
+			host["channel_type"] = wantCh
+			changed = true
+		}
+		if host.str("lifecycle_status") == "" {
+			host["lifecycle_status"] = HostLifecycleActive
+			changed = true
+		}
 		if merged, _ := MergeCollectedHostFields(host, collected, now); merged {
 			changed = true
 		}

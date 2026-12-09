@@ -15,6 +15,7 @@ import (
 
 	"github.com/jamesdrando/xlsgo"
 	"hiops/internal/agentproto"
+	"hiops/internal/configcenter"
 )
 
 func TestAssetCatalogPostgres(t *testing.T) {
@@ -45,6 +46,9 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	}
 	defer db.Close()
 	if _, err := db.Exec(Schema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(configcenter.Schema); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`CREATE TABLE nodes (
@@ -222,9 +226,15 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	request("DELETE", "/bizgroup?id="+gid, "", "other", "admin", -1)
 	req("DELETE", "/bizgroup?id="+gid, "")
 
-	seed(instanceKind("m_tenant"), "tenant", `{"id":"tenant","appid":"app","inst_id":"tenant"}`)
-	seed(instanceKind("m_region"), "region", `{"id":"region","appid":"app","inst_id":"region","belong":"tenant"}`)
-	seed(instanceKind("m_security_area"), "area", `{"id":"area","appid":"app","inst_id":"area","belong":"region"}`)
+	seedMeta := func(id, payload string) {
+		t.Helper()
+		if _, err := db.Exec(`INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES('dp_metaresource_t',$1,$2::jsonb)`, id, payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seedMeta("tenant", `{"sourceId":"tenant","appId":"app","sourceName":"tenant","sourceType":"enterprise","sourceParentId":"default","sourceObj":{"data":"tenant"}}`)
+	seedMeta("region", `{"sourceId":"region","appId":"app","sourceName":"region","sourceType":"region","sourceParentId":"tenant","sourceObj":{"data":"region"}}`)
+	seedMeta("area", `{"sourceId":"area","appId":"app","sourceName":"area","sourceType":"security_domain","sourceParentId":"region","sourceGrandId":"tenant","sourceObj":{"data":"area"}}`)
 	seed(hostKind, "grouped-host", `{"id":"grouped-host","appid":"app","host_name":"visible","group_id":"area"}`)
 	seed(hostKind, "foreign-host", `{"id":"foreign-host","appid":"other","host_name":"invisible","group_id":"area"}`)
 	groupRules := object(req("POST", "/dynamicgroup", `{"groupType":"0","businessId":"tenant","modelId":"m_host","groupName":"prod","columns":"host_name","type":0,"conditions":[{"column":"host_name","operation":"is","value":"visible"}]}`))
@@ -398,7 +408,7 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	if err := db.QueryRow("SELECT payload->>'description' FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'host_name'='reported' AND payload->>'appid'='app'", hostKind).Scan(&synced); err != nil || synced != "已同步" {
 		t.Fatalf("migrated host description %q, %v", synced, err)
 	}
-	if err := db.QueryRow("SELECT payload->>'description' FROM legacy_cmdb_documents WHERE kind=$1 AND id='area'", instanceKind("m_security_area")).Scan(&synced); err != nil || synced != "区域属性" {
+	if err := db.QueryRow("SELECT payload->'sourceObj'->>'description' FROM legacy_config_center_docs WHERE kind='dp_metaresource_t' AND id='area'").Scan(&synced); err != nil || synced != "区域属性" {
 		t.Fatalf("migrated zone description %q, %v", synced, err)
 	}
 	seed(assetMigrationFlag, "legacy-init-flag", `{"id":"legacy-init-flag","sync_status":1}`)
@@ -456,7 +466,7 @@ func TestAssetCatalogPostgres(t *testing.T) {
 		}
 	}
 	var idle, username string
-	if err := db.QueryRow("SELECT payload->>'inst_id' FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'account_id'='free_group'", instanceKind("m_tenant")).Scan(&idle); err != nil || idle == "" {
+	if err := db.QueryRow("SELECT payload->>'sourceId' FROM legacy_config_center_docs WHERE kind='dp_metaresource_t' AND payload->'sourceObj'->>'data'='free_group'").Scan(&idle); err != nil || idle == "" {
 		t.Fatalf("initial idle group: %q (%v)", idle, err)
 	}
 	if err := db.QueryRow("SELECT coalesce(payload->>'system_user_oid','') FROM legacy_cmdb_documents WHERE kind=$1 AND id='legacy-init-user'", systemUser).Scan(&username); err != nil || username == "" {

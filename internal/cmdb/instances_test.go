@@ -1,11 +1,9 @@
 package cmdb
 
 import (
-	"hiops/internal/httpx"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"strings"
 	"testing"
 )
 
@@ -86,42 +84,37 @@ func TestInstanceAndMasterDataContract(t *testing.T) {
 	call("GET", qs+"&inst_id=$asset-inst_id", nil, "", true)
 	call("PUT", root, map[string]any{"id": "$asset-id", "model_id": "instance_native", "size": "bad"}, "", false)
 	call("PUT", root, map[string]any{"id": "missing", "model_id": "instance_native"}, "", false)
-	feed := map[string]any{"enterprise": map[string]any{"appId": "cm-app", "sourceName": "企业", "data": "corp"}, "region": []any{map[string]any{"appId": "cm-app", "sourceName": "区域", "data": "r1"}}, "security": []any{map[string]any{"appId": "cm-app", "sourceName": "安全域", "data": "s1", "belong": "r1#s1"}}}
-	call("POST", root+"/receiveMainData", feed, "", true)
+	// Master data (enterprise/region/security_domain) is read directly from dp_metaresource_t
+	// and can no longer be pushed or mutated as CMDB copies (方案 6.13, P4-04).
+	mdCorp, mdR1, mdS1 := newID(true), newID(true), newID(true)
+	for _, mrow := range []struct{ id, raw string }{
+		{mdCorp, `{"sourceId":"` + mdCorp + `","appId":"cm-app","sourceName":"企业","sourceType":"enterprise","sourceParentId":"default","sourceObj":{"data":"corp"}}`},
+		{mdR1, `{"sourceId":"` + mdR1 + `","appId":"cm-app","sourceName":"区域","sourceType":"region","sourceParentId":"` + mdCorp + `","sourceObj":{"data":"r1"}}`},
+		{mdS1, `{"sourceId":"` + mdS1 + `","appId":"cm-app","sourceName":"安全域","sourceType":"security_domain","sourceParentId":"` + mdR1 + `","sourceGrandId":"` + mdCorp + `","sourceObj":{"data":"s1"}}`},
+	} {
+		if _, err := db.Exec(`INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES('dp_metaresource_t',$1,$2::jsonb)`, mrow.id, mrow.raw); err != nil {
+			t.Fatal(err)
+		}
+	}
 	call("GET", root+"/list?model_id=m_tenant&keyword=corp", nil, "enterprise", true)
 	call("GET", root+"/detail?model_id=m_tenant&association_type=m_region_bk_mainline_m_tenant&inst_id=$enterprise-inst_id", nil, "region", true)
 	call("GET", root+"/detail?model_id=m_region&association_type=m_security_area_bk_mainline_m_region&inst_id=$region-inst_id", nil, "security", true)
-	call("POST", root+"/receiveMainData", feed, "", true)
 	call("GET", root+"/list?model_id=m_security_area&belong=$region-inst_id", nil, "", true)
 	var count int
-	if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind IN ('cmdb_m_region_t','cmdb_m_security_area_t','cmdb_m_tenant_t')").Scan(&count); err != nil || count != 3 {
-		t.Fatal(count, err)
+	if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind IN ('cmdb_m_region_t','cmdb_m_security_area_t','cmdb_m_tenant_t')").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("expected zero CMDB master data copies, got %d (%v)", count, err)
 	}
 	call("POST", "/model", map[string]any{"uniqueId": "m_grant_placeholder", "modelName": "测试模型", "appid": "cm-app", "scope": 1}, "unrelated", true)
 	denied := ends[0].req(t, "POST", root, map[string]any{"model_id": "m_grant_placeholder", "obj_name": "受限资源", "account_id": "tenant", "association_type": "bound"})
 	if denied["msg"] != "暂无修改权限!" || denied["status"] != float64(400) {
 		t.Fatalf("wrong-model grant: %v", denied)
 	}
-	// The published install ships m_tenant as a built-in model. Seed that catalog object in both isolated stores.
+	// Mutating m_tenant directly via CMDB modelinstance is rejected in favor of master data.
 	if _, err := db.Exec(`INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES('model','cm-tenant-builtin','{"id":"cm-tenant-builtin","uniqueId":"m_tenant","appid":"cmdb_system"}')`); err != nil {
 		t.Fatal(err)
 	}
-	if len(ends) == 2 {
-		seed := `{"cmdb_model_t":[{"id":"cm-tenant-builtin","unique_id":"m_tenant","appid":"cmdb_system"}]}`
-		resp, err := http.Post(ends[1].url+httpx.LegacyPrefix+"/cmdb/__oracle/seed", "application/json", strings.NewReader(seed))
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-	}
 	call("PUT", roles+"/updatePerm", map[string]any{"id": "$role-id", "modelConfig": []any{map[string]any{"uniqueId": "g_perm", "modelPermList": []any{map[string]any{"uniqueId": "instance_native", "operations": []string{"save", "update", "delete"}}, map[string]any{"uniqueId": "m_tenant", "operations": []string{"delete"}}}}}}, "", true)
-	call("DELETE", root+"?model_id=m_tenant&id=$enterprise-id", nil, "", true)
-	for _, k := range []string{"m_tenant", "m_region", "m_security_area"} {
-		v := call("GET", root+"/list?model_id="+k, nil, "", true)
-		if len(v["data"].([]any)) != 0 {
-			t.Fatal(v)
-		}
-	}
+	call("DELETE", root+"?model_id=m_tenant&id=$enterprise-id", nil, "", false)
 	call("DELETE", root+"?model_id=instance_native&id=$asset-id", nil, "", true)
 	call("DELETE", root+"?model_id=instance_native&id=$asset-id", nil, "", false)
 	call("DELETE", "/modelcolumns?id=$field-id", nil, "", true)

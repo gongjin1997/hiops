@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+	"hiops/internal/cmdb"
 	"hiops/internal/store"
 )
 
@@ -60,7 +61,10 @@ type saltBindingInput struct {
 	ExpectedVersion *string `json:"expectedVersion,omitempty"`
 }
 
-type saltHost struct{ id, name, ip, pip string }
+type saltHost struct {
+	id, name, ip, pip string
+	retired           bool
+}
 
 type saltMasterChoice struct {
 	ID int64  `json:"masterId"`
@@ -80,7 +84,8 @@ type saltBindingView struct {
 const saltBindingColumns = `b.asset_id,b.host_name,b.host_ip,b.master_id,b.minion_id,b.grant_id::text,host(m.address)
  FROM ` + store.LegacyTablePrefix + `salt_minion_bindings b JOIN ` + store.LegacyTablePrefix + `master_configs m ON m.id=b.master_id`
 
-const saltHostColumns = `id,coalesce(payload->>'host_name',''),coalesce(payload->>'host_innerip',''),coalesce(payload->>'pip','')`
+const saltHostColumns = `id,coalesce(payload->>'host_name',''),coalesce(payload->>'host_innerip',''),coalesce(payload->>'pip',''),
+ (coalesce(payload->>'lifecycle_status','')='retired' OR coalesce(payload->>'retired_at','')<>'')`
 const saltHostScope = ` FROM legacy_cmdb_documents WHERE kind='cmdb_host_t' AND payload->>'appid'=$1`
 
 func readSaltHost(ctx context.Context, tx *sql.Tx, app, value string, byID bool) (saltHost, error) {
@@ -100,7 +105,7 @@ func readSaltHost(ctx context.Context, tx *sql.Tx, app, value string, byID bool)
 		}
 		return host, sql.ErrNoRows
 	}
-	if err = rows.Scan(&host.id, &host.name, &host.ip, &host.pip); err != nil {
+	if err = rows.Scan(&host.id, &host.name, &host.ip, &host.pip, &host.retired); err != nil {
 		return saltHost{}, err
 	}
 	if rows.Next() {
@@ -185,6 +190,9 @@ func (s saltService) saltBindingOperation(w http.ResponseWriter, r *http.Request
 			err = tx.QueryRowContext(ctx, `DELETE FROM `+store.LegacyTablePrefix+`salt_minion_bindings WHERE app_id=$1 AND asset_id=$2 RETURNING asset_id`, v.App, in.AssetID).Scan(&id)
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, configError("当前应用没有此 Salt 绑定")
+			}
+			if err == nil {
+				err = cmdb.SyncHostSaltChannelTx(ctx, tx, v.App, id, 0, "", v.ID)
 			}
 			target = id
 		} else {
@@ -314,6 +322,9 @@ func writeSaltBinding(ctx context.Context, tx *sql.Tx, v httpx.PortalViewer, in 
 	if err != nil {
 		return out, err
 	}
+	if h.retired {
+		return out, configError("已退役主机不能绑定 Salt Minion")
+	}
 	ip, ipErr := netip.ParseAddr(h.ip)
 	if ipErr != nil || ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() || !exactSaltMinion.MatchString(h.name) || !h.canUse(in.MasterID) {
 		return out, configError("资产身份无效或主控不属于此 CMDB 主机的 pip")
@@ -344,6 +355,9 @@ func writeSaltBinding(ctx context.Context, tx *sql.Tx, v httpx.PortalViewer, in 
 		if errors.As(err, &conflict) && conflict.SQLState() == "23505" {
 			return out, configError("此 Minion 已绑定当前应用的另一主机")
 		}
+		return out, err
+	}
+	if err = cmdb.SyncHostSaltChannelTx(ctx, tx, v.App, h.id, in.MasterID, in.MinionID, v.ID); err != nil {
 		return out, err
 	}
 	err = tx.QueryRowContext(ctx, "SELECT "+saltBindingColumns+" WHERE b.app_id=$1 AND b.asset_id=$2", v.App, h.id).
@@ -377,6 +391,9 @@ func lockSaltBinding(ctx context.Context, tx *sql.Tx, app, asset string, expecte
 }
 
 func saltHostConflict(ctx context.Context, tx *sql.Tx, v httpx.PortalViewer, h saltHost) (string, error) {
+	if h.retired {
+		return "此主机已退役", nil
+	}
 	var native, duplicate bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE project_id=$1 AND (lower(name)=lower($2) OR address=$3)),
  EXISTS(SELECT 1 FROM legacy_cmdb_documents WHERE kind='cmdb_host_t' AND payload->>'appid'=$4 AND id<>$5
@@ -401,6 +418,7 @@ func SaltTargets(ctx context.Context, tx *sql.Tx, controlSchema, project, app, t
  FROM `+store.LegacyTablePrefix+`salt_minion_bindings b
  JOIN legacy_cmdb_documents h ON h.kind='cmdb_host_t' AND h.id=b.asset_id AND h.payload->>'appid'=b.app_id
   AND h.payload->>'host_name'=b.host_name AND h.payload->>'host_innerip'=b.host_ip
+  AND coalesce(h.payload->>'lifecycle_status','')<>'retired' AND coalesce(h.payload->>'retired_at','')=''
  JOIN `+store.LegacyTablePrefix+`master_configs m ON m.id=b.master_id
  WHERE b.app_id=$1 AND ($2='' OR b.host_name=$2 OR b.host_ip=$2)
  AND m.id::text=ANY(regexp_split_to_array(btrim(coalesce(h.payload->>'pip','')),'\s*,\s*'))

@@ -419,6 +419,9 @@ func resolveBasicNativeTargets(ctx context.Context, tx *sql.Tx, project string, 
 	}
 	resolved, err := exec.ResolveHostChannelsTx(ctx, tx, project, input, allowSalt)
 	if err != nil {
+		if errors.Is(err, exec.ErrHostRetired) {
+			return nil, basicInvalid("目标主机已退役，不能作为运维作业或部署目标")
+		}
 		if errors.Is(err, exec.ErrHostUnregistered) {
 			return nil, basicInvalid("目标主机未唯一登记在当前环境")
 		}
@@ -493,6 +496,9 @@ func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, a
 	router := exec.TxRouter{
 		Resolve: func(ctx context.Context, tx *sql.Tx, tgts []exec.Target, w exec.Work) ([]exec.Target, error) {
 			resolved, err := exec.ResolveHostChannelsTx(ctx, tx, w.Environment, tgts, w.AllowSalt)
+			if errors.Is(err, exec.ErrHostRetired) {
+				return nil, basicInvalid("目标主机已退役，不能作为运维作业或部署目标")
+			}
 			if errors.Is(err, exec.ErrHostUnregistered) {
 				return nil, basicInvalid("目标主机未唯一登记在当前环境")
 			}

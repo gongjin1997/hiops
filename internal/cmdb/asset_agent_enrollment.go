@@ -27,7 +27,7 @@ func BindHostEnrollmentAsset(ctx context.Context, tx *sql.Tx, app, name, address
 }
 
 func exactHostIdentity(ctx context.Context, tx *sql.Tx, app, name, address string) (string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,payload->>'host_name',coalesce(payload->>'host_innerip','')
+	rows, err := tx.QueryContext(ctx, `SELECT id,payload->>'host_name',coalesce(payload->>'host_innerip',''),coalesce(payload->>'lifecycle_status',''),coalesce(payload->>'retired_at','')
  FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'appid'=$2
  AND (lower(payload->>'host_name')=lower($3) OR payload->>'host_innerip'=$4 OR strpos(payload->>'host_innerip',':')>0)
  ORDER BY id FOR NO KEY UPDATE`, hostKind, app, name, address)
@@ -38,14 +38,17 @@ func exactHostIdentity(ctx context.Context, tx *sql.Tx, app, name, address strin
 	expected, _ := netip.ParseAddr(address)
 	var matched string
 	for rows.Next() {
-		var id, dbName, dbAddress string
-		if err = rows.Scan(&id, &dbName, &dbAddress); err != nil {
+		var id, dbName, dbAddress, lifecycle, retiredAt string
+		if err = rows.Scan(&id, &dbName, &dbAddress, &lifecycle, &retiredAt); err != nil {
 			return "", err
 		}
 		candidate, parseErr := netip.ParseAddr(dbAddress)
 		sameIP := parseErr == nil && candidate.Unmap() == expected.Unmap()
 		if !strings.EqualFold(dbName, name) && !sameIP {
 			continue
+		}
+		if strings.EqualFold(lifecycle, HostLifecycleRetired) || retiredAt != "" {
+			return "", ErrHostEnrollmentAsset
 		}
 		if matched != "" || dbName != name || !sameIP {
 			return "", ErrHostEnrollmentAsset
@@ -63,6 +66,10 @@ func MarkHostEnrollmentObserved(ctx context.Context, tx *sql.Tx, app, id, actor 
 }
 
 func MarkHostEnrollmentObservedInProject(ctx context.Context, tx *sql.Tx, project, app, id, actor string) error {
+	return MarkHostEnrollmentObservedWithNode(ctx, tx, project, app, id, "", "", actor)
+}
+
+func MarkHostEnrollmentObservedWithNode(ctx context.Context, tx *sql.Tx, project, app, id, nodeID, nodeEnv, actor string) error {
 	var raw []byte
 	err := tx.QueryRowContext(ctx, `SELECT payload FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'appid'=$2 AND id=$3 FOR UPDATE`,
 		hostKind, app, id).Scan(&raw)
@@ -77,6 +84,16 @@ func MarkHostEnrollmentObservedInProject(ctx context.Context, tx *sql.Tx, projec
 		return err
 	}
 	host["status"], host["agent"], host["agent_status"] = true, true, "true"
+	if nodeID != "" {
+		host["go_node_id"] = nodeID
+	}
+	if nodeEnv != "" {
+		host["go_node_environment"] = nodeEnv
+	}
+	if host.str("lifecycle_status") == "" || host.str("lifecycle_status") == HostLifecyclePlanned {
+		host["lifecycle_status"] = HostLifecycleActive
+	}
+	host["channel_type"] = computeHostChannelType(host)
 	if project == "" {
 		project = app
 	}

@@ -478,7 +478,7 @@ ORDER BY r.created_at DESC, s.run_id, s.key LIMIT 300`, project)
 
 	// 4. Resource requests (inventory_requests)
 	iRows, err := s.DB.QueryContext(ctx, `
-SELECT r.id, r.asset_id, COALESCE(a.name, r.asset_id), r.requester, COALESCE(u.name, r.requester),
+SELECT r.id, r.asset_id, COALESCE(NULLIF(r.asset_name,''), a.name, r.asset_id), r.requester, COALESCE(u.name, r.requester),
  r.purpose, r.state, r.revision, r.actor, r.reason, r.created_at, r.updated_at
 FROM inventory_requests r
 LEFT JOIN inventory_assets a ON (a.project_id, a.id) = (r.project_id, r.asset_id)

@@ -154,6 +154,7 @@ func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{object}/history", Permission: iam.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "object"}, s.inventoryHistory)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/operations", Permission: iam.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.operationsRead)
 	s.registerRegionRuleRoutes(m)
+	s.registerHostAssetRoutes(m)
 }
 
 func (s *NativeService) inventoryRead(w http.ResponseWriter, r *http.Request) {
@@ -348,9 +349,25 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 	case "asset.retire":
 		id = c.ID
 		var held bool
-		e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM inventory_requests WHERE project_id=$1 AND asset_id=$2 AND state IN('requested','assigned')) OR EXISTS(SELECT 1 FROM inventory_assets a JOIN relay_release_tasks t ON t.node_id=a.node_id WHERE a.project_id=$1 AND a.id=$2 AND t.status IN('queued','running'))", p, id).Scan(&held)
+		e = tx.QueryRowContext(ctx, `SELECT
+			EXISTS(SELECT 1 FROM inventory_requests WHERE project_id=$1 AND asset_id=$2 AND state IN('requested','assigned'))
+			OR EXISTS(SELECT 1 FROM inventory_assets a JOIN relay_release_tasks t ON t.node_id=a.node_id WHERE a.project_id=$1 AND a.id=$2 AND t.status IN('queued','running'))
+			OR EXISTS(SELECT 1 FROM inventory_assets a JOIN relay_node_lifecycle l ON l.node_id=a.node_id WHERE a.project_id=$1 AND a.id=$2 AND l.status IN('queued','leased'))
+			OR EXISTS(SELECT 1 FROM inventory_assets a JOIN relay_node_agent_installs i ON i.node_id=a.node_id WHERE a.project_id=$1 AND a.id=$2 AND i.status IN('queued','leased'))`, p, id).Scan(&held)
 		if e != nil {
 			break
+		}
+		if !held {
+			basicTable := store.LegacyTablePrefix + "basic_targets"
+			if tableExistsIn(ctx, tx, basicTable) {
+				e = tx.QueryRowContext(ctx, `SELECT EXISTS(
+					SELECT 1 FROM inventory_assets a JOIN `+basicTable+` t ON t.node_id=a.node_id
+					WHERE a.project_id=$1 AND a.id=$2 AND t.status IN('queued','running')
+				)`, p, id).Scan(&held)
+				if e != nil {
+					break
+				}
+			}
 		}
 		if held {
 			e = httpx.ReleaseConflict("资产仍有关联申请、分配或发布任务")
@@ -359,6 +376,11 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 		e = tx.QueryRowContext(ctx, "UPDATE inventory_assets SET retired_at=now(),revision=revision+1 WHERE project_id=$1 AND id=$2 AND revision=$3 AND retired_at IS NULL RETURNING revision", p, id, c.Revision).Scan(&rev)
 		if errors.Is(e, sql.ErrNoRows) {
 			e = httpx.ReleaseConflict("资产修订已变化或已退役")
+			break
+		}
+		if e == nil {
+			_, e = tx.ExecContext(ctx, `UPDATE nodes SET retired_at=COALESCE(retired_at,now())
+				WHERE project_id=$1 AND id=(SELECT node_id FROM inventory_assets WHERE project_id=$1 AND id=$2 AND node_id IS NOT NULL)`, p, id)
 		}
 	case "request.create":
 		var exists bool

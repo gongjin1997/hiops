@@ -2,6 +2,7 @@ package cmdb
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -25,18 +26,6 @@ func TestHostAndSourceRead(t *testing.T) {
 			{"id": "host-b", "appid": "cm-app", "host_name": "beta-host", "host_innerip": "192.0.2.2", "status": "false", "os_info": "windows", "group_id": "area-b", "last_updated_date": "2025-01-03 10:00:00", "service_group": []doc{{"group_id": "module-b", "appid": "cm-app"}}},
 			{"id": "host-c", "appid": "cm-app", "host_name": "alpha2", "host_innerip": "198.51.100.1", "os_info": "linux"},
 		},
-		"cmdb_m_tenant_t": {
-			{"id": "tenant-storage", "inst_id": "tenant-root", "appid": "cmdb_system", "obj_name": "Enterprise"},
-			{"id": "tenant-empty", "inst_id": "tenant-empty", "appid": "cm-app", "obj_name": "Empty enterprise"},
-		},
-		"cmdb_m_region_t": {
-			{"id": "region-storage-a", "inst_id": "region-a", "appid": "cmdb_system", "belong": "tenant-root", "obj_name": "Region A"},
-			{"id": "region-storage-b", "inst_id": "region-b", "appid": "cmdb_system", "belong": "tenant-root", "obj_name": "Region B"},
-		},
-		"cmdb_m_security_area_t": {
-			{"id": "area-storage-a", "inst_id": "area-a", "appid": "cmdb_system", "belong": "region-a", "obj_name": "Area A"},
-			{"id": "area-storage-b", "inst_id": "area-b", "appid": "cmdb_system", "belong": "region-b", "obj_name": "Area B"},
-		},
 		"cmdb_m_set_t":    {{"id": "set-storage", "inst_id": "set-a", "appid": "cm-app", "belong": "biz-a"}},
 		"cmdb_m_module_t": {{"id": "module-storage", "inst_id": "module-a", "appid": "cm-app", "belong": "set-a"}},
 		systemUser: {
@@ -45,6 +34,26 @@ func TestHostAndSourceRead(t *testing.T) {
 		},
 		systemUserHost: {{"id": "os-link", "appid": "cm-app", "system_user_oid": "os-id", "host_name": "alpha.prod"}},
 	}
+	seedMeta := func(rows []doc) {
+		t.Helper()
+		for _, row := range rows {
+			raw, err := json.Marshal(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES('dp_metaresource_t',$1,$2::jsonb)`, row.str("sourceId"), string(raw)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	seedMeta([]doc{
+		{"sourceId": "tenant-root", "appId": "cmdb_system", "sourceName": "Enterprise", "sourceType": "enterprise", "sourceParentId": "default", "sourceObj": doc{"data": "tenant-root"}},
+		{"sourceId": "tenant-empty", "appId": "cm-app", "sourceName": "Empty enterprise", "sourceType": "enterprise", "sourceParentId": "default", "sourceObj": doc{"data": "tenant-empty"}},
+		{"sourceId": "region-a", "appId": "cmdb_system", "sourceName": "Region A", "sourceType": "region", "sourceParentId": "tenant-root", "sourceObj": doc{"data": "region-a"}},
+		{"sourceId": "region-b", "appId": "cmdb_system", "sourceName": "Region B", "sourceType": "region", "sourceParentId": "tenant-root", "sourceObj": doc{"data": "region-b"}},
+		{"sourceId": "area-a", "appId": "cmdb_system", "sourceName": "Area A", "sourceType": "security_domain", "sourceParentId": "region-a", "sourceGrandId": "tenant-root", "sourceObj": doc{"data": "area-a"}},
+		{"sourceId": "area-b", "appId": "cmdb_system", "sourceName": "Area B", "sourceType": "security_domain", "sourceParentId": "region-b", "sourceGrandId": "tenant-root", "sourceObj": doc{"data": "area-b"}},
+	})
 	column := doc{"id": "os-map", "appid": "cmdb_system", "uniqueId": "m_host", "propertyId": "os_info", "order": 15, "source": "01", "mappingTable": doc{"linux": "Linux"}}
 
 	pgRows := func(fixture map[string][]doc) {
@@ -185,10 +194,12 @@ func TestHostAndSourceRead(t *testing.T) {
 
 	t.Run("scoped source records and host type 4", func(t *testing.T) {
 		pgRows(map[string][]doc{
-			hostKind:                 {{"id": "foreign-host", "appid": "cm-other", "host_name": "foreign"}},
-			"cmdb_m_tenant_t":        {{"id": "foreign-tenant", "appid": "cm-other", "inst_id": "foreign-tenant"}},
-			"cmdb_m_region_t":        {{"id": "foreign-region", "appid": "cm-other", "inst_id": "foreign-region", "belong": "tenant-root"}},
-			"cmdb_m_security_area_t": {{"id": "foreign-area", "appid": "cm-other", "inst_id": "foreign-area", "belong": "region-a"}},
+			hostKind: {{"id": "foreign-host", "appid": "cm-other", "host_name": "foreign"}},
+		})
+		seedMeta([]doc{
+			{"sourceId": "foreign-tenant", "appId": "cm-other", "sourceName": "Foreign", "sourceType": "enterprise", "sourceParentId": "default", "sourceObj": doc{"data": "foreign-tenant"}},
+			{"sourceId": "foreign-region", "appId": "cm-other", "sourceName": "Foreign R", "sourceType": "region", "sourceParentId": "tenant-root", "sourceObj": doc{"data": "foreign-region"}},
+			{"sourceId": "foreign-area", "appId": "cm-other", "sourceName": "Foreign A", "sourceType": "security_domain", "sourceParentId": "region-a", "sourceObj": doc{"data": "foreign-area"}},
 		})
 		got := goSide.req(t, "POST", "/host/list", doc{"appid": "cm-other", "pageNumber": 1, "pageSize": 10, "type": "4"})
 		if got["total"] != float64(3) || !reflect.DeepEqual(tree, goSide.req(t, "GET", "/sourcemanager", nil)) {
@@ -201,25 +212,21 @@ func TestHostAndSourceRead(t *testing.T) {
 			t.Fatalf("nested group %v", got)
 		}
 	})
-	t.Run("source hierarchy reflects main data ingestion", func(t *testing.T) {
-		input := doc{
-			"enterprise": doc{"appId": "cm-app", "sourceName": "Imported enterprise", "data": "new-tenant"},
-			"region":     []doc{{"appId": "cm-app", "sourceName": "Imported region", "data": "new-region"}},
-			"security":   []doc{{"appId": "cm-app", "sourceName": "Imported area", "data": "new-area", "belong": "new-region#new-area"}},
-		}
-		added := goSide.req(t, "POST", "/modelinstance/receiveMainData", input)
-		if added["status"] != float64(200) {
-			t.Fatalf("main data import %v", added)
-		}
+	t.Run("source hierarchy reads directly from master data without push", func(t *testing.T) {
+		seedMeta([]doc{
+			{"sourceId": "new-tenant-id", "appId": "cm-app", "sourceName": "Imported enterprise", "sourceType": "enterprise", "sourceParentId": "default", "sourceObj": doc{"data": "new-tenant"}},
+			{"sourceId": "new-region-id", "appId": "cm-app", "sourceName": "Imported region", "sourceType": "region", "sourceParentId": "new-tenant-id", "sourceObj": doc{"data": "new-region"}},
+			{"sourceId": "new-area-id", "appId": "cm-app", "sourceName": "Imported area", "sourceType": "security_domain", "sourceParentId": "new-region-id", "sourceGrandId": "new-tenant-id", "sourceObj": doc{"data": "new-area"}},
+		})
 		read := goSide.req(t, "GET", "/sourcemanager", nil)
 		if read["total"] != float64(3) {
-			t.Fatalf("source tree after import %v", read)
+			t.Fatalf("source tree after master data insert %v", read)
 		}
 		root := read["data"].([]any)[2].(map[string]any)
 		region := root["child"].([]any)[0].(map[string]any)
 		area := region["child"].([]any)[0].(map[string]any)
 		if root["account_id"] != "new-tenant" || region["belong"] != root["inst_id"] || area["belong"] != region["inst_id"] {
-			t.Fatalf("imported source parent and child IDs %v", root)
+			t.Fatalf("source parent and child IDs %v", root)
 		}
 	})
 	t.Logf("host and source reads compared across %d implementations", len(sides))

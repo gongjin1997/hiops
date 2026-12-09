@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
 	"hiops/internal/store"
 )
@@ -215,54 +216,31 @@ func TestNativeCMDBQueuePreservesEnvironmentAndMemberRights(t *testing.T) {
 	if source.Code != "200" || source.Data == "" {
 		t.Fatalf("could not create scoped metadata: %s", source.Message)
 	}
-	push := map[string]string{"sourceId": source.Data}
-	identityRequest(t, legacy, "POST", metadata+"/pushCmdb", push, viewerCookie, 403, nil)
-	var wrong legacyResult
-	identityRequest(t, legacy, "POST", metadata+"/pushCmdb", push, admin, 200, &wrong)
-	if wrong.Code == "200" {
-		t.Fatal("an environment used another environment's metadata")
+	// CMDB reads enterprise/region/security_domain directly from the environment's master data.
+	var blueSources map[string]any
+	identityRequest(t, legacy, "GET", cmdb.Prefix+"/sourcemanager", nil, viewerCookie, 200, &blueSources)
+	if blueSources["total"] != float64(1) {
+		t.Fatalf("expected blue sourcemanager to see 1 master-data enterprise directly, got %v", blueSources)
 	}
-	var pushed legacyResult
-	identityRequest(t, legacy, "POST", metadata+"/pushCmdb", push, workerCookie, 200, &pushed)
-	if pushed.Code != "200" {
-		t.Fatalf("operator could not enqueue local CMDB data: %s", pushed.Message)
+	identityRequest(t, legacy, "POST", metadata+"/save", map[string]any{
+		"sourceName": "只读成员不可写入", "sourceType": "enterprise",
+		"sourceObj": map[string]string{"data": "viewer-denied"}, "parentId": "default", "parentCode": "current", "isUsed": "yes",
+	}, viewerCookie, 403, nil)
+	var greenSources map[string]any
+	identityRequest(t, legacy, "GET", cmdb.Prefix+"/sourcemanager", nil, admin, 200, &greenSources)
+	if greenSources["total"] != float64(0) {
+		t.Fatalf("expected green sourcemanager to be isolated from blue master data, got %v", greenSources)
 	}
 	blueSchema, greenSchema := projectionSchema(t, s, blue), projectionSchema(t, s, green)
 	var owned bool
-	err := s.DB.QueryRow(`SELECT (SELECT count(*) FROM `+blueSchema+`.legacy_cmdb_push WHERE app_id=$1 AND actor=$2 AND destination='native' AND state='pending')=1
- AND NOT EXISTS(SELECT 1 FROM legacy_cmdb_push)
- AND NOT EXISTS(SELECT 1 FROM `+greenSchema+`.legacy_cmdb_push)`, blue, operator.ID).Scan(&owned)
+	err := s.DB.QueryRow(`SELECT
+		EXISTS(SELECT 1 FROM `+blueSchema+`.legacy_config_center_docs WHERE kind='dp_metaresource_t' AND payload->'sourceObj'->>'data'='scoped-tenant' AND payload->>'appId'=$1)
+		AND NOT EXISTS(SELECT 1 FROM legacy_config_center_docs WHERE kind='dp_metaresource_t' AND payload->'sourceObj'->>'data'='scoped-tenant')
+		AND NOT EXISTS(SELECT 1 FROM `+greenSchema+`.legacy_config_center_docs WHERE kind='dp_metaresource_t' AND payload->'sourceObj'->>'data'='scoped-tenant')
+		AND NOT EXISTS(SELECT 1 FROM `+blueSchema+`.legacy_cmdb_documents WHERE kind='cmdb_m_tenant_t')`, blue).Scan(&owned)
 	if err != nil || !owned {
-		t.Fatalf("queue operation was not isolated or used supplied identity: %v", err)
+		t.Fatalf("master data was not isolated or still created CMDB copy: %v", err)
 	}
-	// A fresh worker discovers the durable queue through the environment registry.
-	worker := &Server{DB: s.DB, options: s.options}
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		worker.runEnvironmentQueues(ctx, environmentQueue{time.Second, (*Server).deliverNativeCMDB})
-	}()
-	defer func() { cancel(); <-done; closeProjectionScopes(worker) }()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		var state string
-		if err = s.DB.QueryRow("SELECT state FROM " + blueSchema + ".legacy_cmdb_push").Scan(&state); err != nil {
-			t.Fatal(err)
-		}
-		if state == "delivered" {
-			err = s.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+blueSchema+`.legacy_cmdb_documents WHERE kind='cmdb_m_tenant_t' AND payload->>'account_id'='scoped-tenant' AND payload->>'appid'=$1)
- AND NOT EXISTS(SELECT 1 FROM legacy_cmdb_documents WHERE payload->>'account_id'='scoped-tenant')
- AND NOT EXISTS(SELECT 1 FROM `+greenSchema+`.legacy_cmdb_documents WHERE payload->>'account_id'='scoped-tenant')`, blue).Scan(&owned)
-			if err != nil || !owned {
-				t.Fatalf("worker applied metadata outside its source environment: %v", err)
-			}
-			return
-		}
-		if state == "failed" {
-			t.Fatal("local CMDB rejected the fixture")
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.Fatal("local CMDB queue did not complete")
+	// Push endpoint is permanently removed.
+	identityRequest(t, legacy, "POST", metadata+"/pushCmdb", map[string]string{"sourceId": source.Data}, workerCookie, 404, nil)
 }

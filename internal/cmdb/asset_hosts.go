@@ -60,6 +60,18 @@ func saveManagedHostWithSource(ctx context.Context, tx *sql.Tx, project, app, ac
 		return nil, invalid("The host(host_name or host_innerip) already exists!")
 	}
 	in["id"], in["appid"] = newID(true), app
+	if in.str("lifecycle_status") == "" {
+		in["lifecycle_status"] = HostLifecycleActive
+	}
+	if in.str("channel_type") == "" {
+		in["channel_type"] = computeHostChannelType(in)
+	}
+	if hostInt64(in["revision"]) < 1 {
+		in["revision"] = 1
+	}
+	if err := normalizeHostMasterDataRefs(ctx, tx, app, in); err != nil {
+		return nil, err
+	}
 	now := time.Now().UTC()
 	keys := make([]string, 0, len(in))
 	for k := range in {
@@ -102,7 +114,8 @@ func updateManagedHost(ctx context.Context, tx *sql.Tx, app, actor string, chang
 		changedKeys := make([]string, 0, len(change))
 		for key, value := range change {
 			switch key {
-			case "id", "appid", "host_innerip", "created_by", "created_date", "last_updated_by", "last_updated_date", fieldSourcesKey:
+			case "id", "appid", "host_innerip", "created_by", "created_date", "last_updated_by", "last_updated_date", fieldSourcesKey,
+				"lifecycle_status", "retired_at", "retired_by", "retire_reason":
 				continue
 			}
 			if value != nil {
@@ -111,6 +124,9 @@ func updateManagedHost(ctx context.Context, tx *sql.Tx, app, actor string, chang
 			}
 		}
 		RecordHostFieldSources(current, changedKeys, FieldSourceManual, time.Now().UTC())
+		if err := normalizeHostMasterDataRefs(ctx, tx, app, current); err != nil {
+			return nil, err
+		}
 	}
 	assetChanges(current, actor, false)
 	return current, persist(ctx, tx, hostKind, current, true)

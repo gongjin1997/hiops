@@ -13,21 +13,13 @@ import (
 
 const mutationLock int64 = 516462756493
 
-// ReceiveMainData applies the same business operation to a locally accepted push and its durable receipt.
-func ReceiveMainData(ctx context.Context, tx *sql.Tx, payload map[string]any) error {
-	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock($1)", mutationLock); err != nil {
-		return err
-	}
-	return receiveMaster(ctx, tx, doc(payload))
-}
-
 const instancePrefix = Prefix + "/modelinstance"
 
 var builtinInstanceNames = map[string]string{"m_biz": "业务", "m_set": "集群", "m_module": "模块", "m_tenant": "企业", "m_region": "区域", "m_security_area": "安全域"}
 
 func instanceKind(model string) string { return "cmdb_" + model + "_t" }
 func (s service) registerInstances(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
-	for _, rule := range []struct{ method, path string }{{"GET", "/list"}, {"GET", "/detail"}, {"POST", ""}, {"PUT", ""}, {"DELETE", ""}, {"POST", "/receiveMainData"}} {
+	for _, rule := range []struct{ method, path string }{{"GET", "/list"}, {"GET", "/detail"}, {"POST", ""}, {"PUT", ""}, {"DELETE", ""}} {
 		var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.instanceRequest(w, r, rule.path) })
 		if wrap != nil {
 			h = wrap(h)
@@ -82,9 +74,11 @@ func (s service) instanceRequest(w http.ResponseWriter, r *http.Request, path st
 		}
 	}
 	var data any
+	if isMasterDataModel(in.str("model_id")) {
+		writeJSON(w, r, failure(rejected{400, "企业、区域、安全域已统一由基础数据维护，请在「配置管理 › 基础数据」操作"}))
+		return
+	}
 	switch {
-	case path == "/receiveMainData":
-		err = receiveMaster(r.Context(), tx, in)
 	case r.Method == "DELETE":
 		err = deleteInstance(r.Context(), tx, in)
 	case r.Method == "POST":
@@ -121,7 +115,7 @@ func (s service) readInstances(r *http.Request, in doc, detail bool) (result, er
 	if model == "" && !detail {
 		return result{}, invalid("")
 	}
-	p := where(instanceKind(model))
+	targetModel := model
 	if detail {
 		kind := in.str("association_type")
 		if kind == "" || model == "" {
@@ -135,17 +129,9 @@ func (s service) readInstances(r *http.Request, in doc, detail bool) (result, er
 			}
 			peer = parts[1]
 		}
-		p = where(instanceKind(peer))
+		targetModel = peer
 		if in["inst_id"] == nil {
 			return result{}, invalid("value cannot be null")
-		}
-		p.match("belong", in.str("inst_id"))
-	} else {
-		p.optional("inst_id", in.str("inst_id"))
-		p.optional("belong", in.str("belong"))
-		if k := in.str("keyword"); hasText(k) {
-			p.args = append(p.args, wildcard(k))
-			p.conditions = append(p.conditions, fmt.Sprintf("(payload->>'account_id' LIKE $%[1]d OR payload->>'obj_name' LIKE $%[1]d)", len(p.args)))
 		}
 	}
 	page := pageInfo{PageNumber: 1, PageSize: 10}
@@ -164,6 +150,60 @@ func (s service) readInstances(r *http.Request, in doc, detail bool) (result, er
 		}
 	}
 	page.Start = int(int32(page.PageNumber-1) * int32(page.PageSize))
+	if isMasterDataModel(targetModel) {
+		levels, err := readMasterDataLevels(r.Context(), s.db, requestApp(r))
+		if err != nil {
+			return result{}, err
+		}
+		all := levels[targetModel]
+		filtered := make([]doc, 0, len(all))
+		for _, row := range all {
+			if detail {
+				if row.str("belong") != in.str("inst_id") {
+					continue
+				}
+			} else {
+				if v := in.str("inst_id"); v != "" && row.str("inst_id") != v {
+					continue
+				}
+				if v := in.str("belong"); v != "" && row.str("belong") != v {
+					continue
+				}
+				if k := in.str("keyword"); hasText(k) {
+					if !strings.Contains(row.str("account_id"), k) && !strings.Contains(row.str("obj_name"), k) {
+						continue
+					}
+				}
+			}
+			filtered = append(filtered, row)
+		}
+		page.TotalSize = int64(len(filtered))
+		start := page.Start
+		if start < 0 {
+			start = 0
+		}
+		if start > len(filtered) {
+			start = len(filtered)
+		}
+		end := start + page.PageSize
+		if end > len(filtered) {
+			end = len(filtered)
+		}
+		out := success(filtered[start:end])
+		out.PageInfo = &page
+		return out, nil
+	}
+	p := where(instanceKind(targetModel))
+	if detail {
+		p.match("belong", in.str("inst_id"))
+	} else {
+		p.optional("inst_id", in.str("inst_id"))
+		p.optional("belong", in.str("belong"))
+		if k := in.str("keyword"); hasText(k) {
+			p.args = append(p.args, wildcard(k))
+			p.conditions = append(p.conditions, fmt.Sprintf("(payload->>'account_id' LIKE $%[1]d OR payload->>'obj_name' LIKE $%[1]d)", len(p.args)))
+		}
+	}
 	if err := s.db.QueryRowContext(r.Context(), "SELECT count(*) FROM legacy_cmdb_documents WHERE "+p.sql(), p.args...).Scan(&page.TotalSize); err != nil {
 		return result{}, err
 	}
@@ -190,8 +230,13 @@ func validateInstance(ctx context.Context, tx *sql.Tx, in doc) error {
 	if row == nil {
 		return rejected{400, "required params modelId is not exist."}
 	}
+	isNative := row["native_model"] == true
 	for _, key := range []string{"obj_name", "account_id", "association_type"} {
-		if key == "association_type" && (model == "m_security_area" || model == "m_module") {
+		if key == "association_type" && (model == "m_security_area" || model == "m_module" || isNative) {
+			continue
+		}
+		if key == "account_id" && isNative && in["external_key"] != nil && hasText(fmt.Sprint(in["external_key"])) {
+			in["account_id"] = fmt.Sprint(in["external_key"])
 			continue
 		}
 		if in[key] == nil || !hasText(fmt.Sprint(in[key])) {
@@ -200,7 +245,13 @@ func validateInstance(ctx context.Context, tx *sql.Tx, in doc) error {
 	}
 	return nil
 }
-func applyColumns(ctx context.Context, tx *sql.Tx, in doc) error {
+func isColumnRequired(row doc) bool {
+	if b, ok := row["required"].(bool); ok {
+		return b
+	}
+	return strings.EqualFold(strings.TrimSpace(fmt.Sprint(row["required"])), "true")
+}
+func applyColumns(ctx context.Context, tx *sql.Tx, in doc, creating bool) error {
 	p := where(columns)
 	p.match("uniqueId", in.str("model_id"))
 	rows, err := many(ctx, tx, p, "COALESCE((payload->>'order')::integer,0),seq", 9999, 0)
@@ -209,11 +260,20 @@ func applyColumns(ctx context.Context, tx *sql.Tx, in doc) error {
 	}
 	for _, row := range rows {
 		key := row.str("propertyId")
-		if in[key] == nil {
-			continue
+		rawVal, present := in[key]
+		if !present || rawVal == nil || (strings.TrimSpace(fmt.Sprint(rawVal)) == "" && row["fieldType"] != nil) {
+			if isColumnRequired(row) && (creating || present) {
+				if !present || rawVal == nil || strings.TrimSpace(fmt.Sprint(rawVal)) == "" {
+					return rejected{400, "缺少必填属性 " + key}
+				}
+			}
+			if !present || rawVal == nil {
+				continue
+			}
 		}
-		v := fmt.Sprint(in[key])
-		t := fmt.Sprint(row["fieldType"])
+		v := fmt.Sprint(rawVal)
+		t := strings.ToLower(strings.TrimSpace(fmt.Sprint(row["fieldType"])))
+		valueType := strings.ToLower(strings.TrimSpace(row.str("valueType")))
 		switch t {
 		case "1", "2":
 			bits := 64
@@ -225,14 +285,28 @@ func applyColumns(ctx context.Context, tx *sql.Tx, in doc) error {
 				return invalid(fmt.Sprintf("For input string: %q", v))
 			}
 			in[key] = x
-		case "3":
+		case "3", "number":
 			x, e := strconv.ParseFloat(v, 64)
 			if e != nil || math.IsNaN(x) || math.IsInf(x, 0) {
 				return invalid(fmt.Sprintf("For input string: %q", v))
 			}
 			in[key] = x
-		case "4":
-			in[key] = strings.EqualFold(v, "true")
+		case "4", "boolean":
+			switch b := rawVal.(type) {
+			case bool:
+				in[key] = b
+			case string:
+				switch strings.ToLower(strings.TrimSpace(b)) {
+				case "true":
+					in[key] = true
+				case "false":
+					in[key] = false
+				default:
+					return invalid("属性类型错误 " + key)
+				}
+			default:
+				return invalid("属性类型错误 " + key)
+			}
 		case "5":
 			var year, month, day int
 			if _, e := fmt.Sscanf(v, "%d-%d-%d", &year, &month, &day); e == nil {
@@ -241,7 +315,15 @@ func applyColumns(ctx context.Context, tx *sql.Tx, in doc) error {
 				in[key] = nil
 			}
 		default:
-			in[key] = v
+			if valueType == "text" {
+				s, ok := rawVal.(string)
+				if !ok || len(s) > 8192 {
+					return invalid("属性类型错误 " + key)
+				}
+				in[key] = s
+			} else {
+				in[key] = v
+			}
 		}
 	}
 	return nil
@@ -253,7 +335,7 @@ func saveInstance(ctx context.Context, tx *sql.Tx, in doc) error {
 	if name, ok := builtinInstanceNames[model]; ok {
 		in["obj_id"], in["inst_name"] = model, name
 	}
-	if err := applyColumns(ctx, tx, in); err != nil {
+	if err := applyColumns(ctx, tx, in, true); err != nil {
 		return err
 	}
 	in["id"] = newID(true)
@@ -274,7 +356,7 @@ func patchInstance(ctx context.Context, tx *sql.Tx, in doc) error {
 	}
 	in["last_updated_date"] = stamp()
 	delete(in, "id")
-	if err = applyColumns(ctx, tx, in); err != nil {
+	if err = applyColumns(ctx, tx, in, false); err != nil {
 		return err
 	}
 	patch := doc{"id": id}
@@ -303,11 +385,11 @@ func deleteInstance(ctx context.Context, tx *sql.Tx, in doc) error {
 	if err = remove(ctx, tx, kind, id); err != nil {
 		return err
 	}
-	child := map[string]string{"m_biz": "m_set", "m_set": "m_module", "m_tenant": "m_region", "m_region": "m_security_area"}[model]
+	child := map[string]string{"m_biz": "m_set", "m_set": "m_module"}[model]
 	if child == "" {
 		return nil
 	}
-	grand := map[string]string{"m_biz": "m_module", "m_tenant": "m_security_area"}[model]
+	grand := map[string]string{"m_biz": "m_module"}[model]
 	if grand != "" {
 		_, err = tx.ExecContext(ctx, `DELETE FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'belong' IN (SELECT payload->>'inst_id' FROM legacy_cmdb_documents WHERE kind=$2 AND payload->>'belong'=$3 ORDER BY seq LIMIT 9999)`, instanceKind(grand), instanceKind(child), row.str("inst_id"))
 		if err != nil {
@@ -316,99 +398,4 @@ func deleteInstance(ctx context.Context, tx *sql.Tx, in doc) error {
 	}
 	_, err = tx.ExecContext(ctx, "DELETE FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'belong'=$2", instanceKind(child), row.str("inst_id"))
 	return err
-}
-func findMaster(ctx context.Context, tx *sql.Tx, model, code, parent string) (doc, error) {
-	p := where(instanceKind(model))
-	p.match("account_id", code)
-	if parent != "" {
-		p.match("belong", parent)
-	}
-	return first(ctx, tx, p)
-}
-func masterRow(ctx context.Context, tx *sql.Tx, model string, source, parent doc) (doc, error) {
-	row := doc{"model_id": model, "inst_id": newID(false), "appid": source["appId"], "obj_name": source["sourceName"], "account_id": source["data"]}
-	if parent != nil {
-		row["belong"], row["belong_name"] = parent["inst_id"], parent["obj_name"]
-	}
-	switch model {
-	case "m_tenant":
-		row["source_type"] = "enterprise"
-		row["association_type"] = "m_region_bk_mainline_m_tenant"
-	case "m_region":
-		row["source_type"] = "region"
-		row["association_type"] = "m_security_area_bk_mainline_m_region"
-	default:
-		row["source_type"] = "security_area"
-	}
-	return row, saveInstance(ctx, tx, row)
-}
-func receiveMaster(ctx context.Context, tx *sql.Tx, in doc) error {
-	enter, ok := in["enterprise"].(map[string]any)
-	if !ok {
-		return nil
-	}
-	if enter["data"] == nil {
-		return invalid("value cannot be null")
-	}
-	root, err := findMaster(ctx, tx, "m_tenant", fmt.Sprint(enter["data"]), "")
-	if err != nil {
-		return err
-	}
-	fresh := root == nil
-	if fresh {
-		root, err = masterRow(ctx, tx, "m_tenant", enter, nil)
-		if err != nil {
-			return err
-		}
-	}
-	regions, ok := in["region"].([]any)
-	if !ok {
-		return invalid("")
-	}
-	for _, value := range regions {
-		r, ok := value.(map[string]any)
-		if !ok {
-			return invalid("")
-		}
-		var region doc
-		if !fresh {
-			region, err = findMaster(ctx, tx, "m_region", fmt.Sprint(r["data"]), root.str("inst_id"))
-			if err != nil {
-				return err
-			}
-		}
-		newRegion := region == nil
-		if newRegion {
-			region, err = masterRow(ctx, tx, "m_region", r, root)
-			if err != nil {
-				return err
-			}
-		}
-		security, ok := in["security"].([]any)
-		if !ok {
-			return invalid("")
-		}
-		for _, value := range security {
-			z, ok := value.(map[string]any)
-			if !ok || z["belong"] == nil {
-				return invalid("")
-			}
-			if !strings.Contains(fmt.Sprint(z["belong"]), fmt.Sprint(r["data"])) {
-				continue
-			}
-			if !newRegion {
-				prior, err := findMaster(ctx, tx, "m_security_area", fmt.Sprint(z["data"]), region.str("inst_id"))
-				if err != nil {
-					return err
-				}
-				if prior != nil {
-					continue
-				}
-			}
-			if _, err = masterRow(ctx, tx, "m_security_area", z, region); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }

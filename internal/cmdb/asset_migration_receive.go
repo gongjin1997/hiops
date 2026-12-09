@@ -8,6 +8,9 @@ import (
 )
 
 func migrationSource(ctx context.Context, tx *sql.Tx, model, app, identity, parent string) (doc, error) {
+	if isMasterDataModel(model) {
+		return findMasterDataNode(ctx, tx, model, app, identity, parent)
+	}
 	p := where(instanceKind(model))
 	p.match("appid", app)
 	p.optional("belong", parent)
@@ -88,6 +91,12 @@ func (s service) migrationReceive(w http.ResponseWriter, r *http.Request) {
 			case !ok:
 				item["error"] = "迁移属性格式不正确!"
 				failures = append(failures, item)
+				continue
+			}
+			if kind == instanceKind("m_security_area") {
+				if err := updateMasterDataNodeProps(ctx, tx, app, target.str("inst_id"), properties); err != nil {
+					return result{}, err
+				}
 				continue
 			}
 			for key, value := range properties {

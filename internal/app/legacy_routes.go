@@ -186,9 +186,7 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 	}
 	delivery.Register(mux, s.DB, s.legacyAccess, deliveryOpts)
 	opts := s.options.ConfigCenter
-	if opts.PushCMDB == nil {
-		opts.PushCMDB = s.enqueueNativeCMDB
-	}
+	opts.ProjectID = s.legacyProject()
 	opts.Audit = func(r *http.Request, operation, code string) {
 		s.recordLegacyAudit(r, "legacy.config."+operation, code)
 	}

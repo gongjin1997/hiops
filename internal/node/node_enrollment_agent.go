@@ -321,12 +321,15 @@ func (s *Service) revalidateEnrollment(ctx context.Context, tx *sql.Tx, record s
 }
 
 func (s *Service) activateEnrollment(ctx context.Context, tx *sql.Tx, record storedNodeEnrollment, node enrollmentNode) error {
+	record.binding.nodeID = node.id
+	record.binding.nodeEnv = node.environment
 	if record.binding.app != "" {
 		if err := s.withEnrollmentAsset(ctx, tx, &record.binding, node.name, node.address, true); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET token_hash=$2,last_seen=clock_timestamp() WHERE id=$1`, node.id, record.credential); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET token_hash=$2,last_seen=clock_timestamp(),
+ host_asset_id=CASE WHEN $3<>'' THEN $3 ELSE host_asset_id END WHERE id=$1`, node.id, record.credential, record.binding.asset); err != nil {
 		return err
 	}
 	return advanceEnrollment(ctx, tx, `UPDATE relay_node_enrollments SET status='online',observed_at=clock_timestamp()

@@ -101,7 +101,7 @@ func (s service) dynamicMenu(w http.ResponseWriter, r *http.Request) {
 				if err := menuRequired(ctx, tx, model, app, in); err != nil {
 					return result{}, err
 				}
-				if err := applyColumns(ctx, tx, in); err != nil {
+				if err := applyColumns(ctx, tx, in, true); err != nil {
 					return result{}, err
 				}
 				in["id"] = newID(true)
@@ -139,7 +139,7 @@ func (s service) dynamicMenu(w http.ResponseWriter, r *http.Request) {
 				if err := menuRequired(ctx, tx, model, app, existing); err != nil {
 					return result{}, err
 				}
-				if err := applyColumns(ctx, tx, existing); err != nil {
+				if err := applyColumns(ctx, tx, existing, false); err != nil {
 					return result{}, err
 				}
 				assetChanges(existing, actor, false)

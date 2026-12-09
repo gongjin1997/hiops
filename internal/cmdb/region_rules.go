@@ -407,6 +407,43 @@ func ruleClassificationFields(rule *RegionRule, host doc) map[string]any {
 	return fields
 }
 
+func ruleClassificationFieldsWithMaster(ctx context.Context, q reader, app string, rule *RegionRule, host doc) map[string]any {
+	fields := ruleClassificationFields(rule, host)
+	if rule == nil || q == nil || !masterDataTableExists(ctx, q) {
+		return fields
+	}
+	if rule.TargetRegion != "" {
+		if reg, err := resolveMasterDataNode(ctx, q, app, "m_region", rule.TargetRegion); err == nil && reg != nil {
+			fields["region_id"] = reg.SourceID
+			fields["region_code"] = reg.Code
+			fields["region_name"] = reg.SourceName
+			if reg.EnterpriseID != "" {
+				fields["enterprise_id"] = reg.EnterpriseID
+			}
+		}
+	}
+	if rule.TargetSecurityZone != "" {
+		if area, err := resolveMasterDataNode(ctx, q, app, "m_security_area", rule.TargetSecurityZone); err == nil && area != nil {
+			fields["security_area_id"] = area.SourceID
+			fields["security_area"] = area.SourceID
+			fields["security_area_code"] = area.Code
+			fields["group_id"] = area.SourceID
+			fields["group_name"] = area.SourceName
+			if _, hasReg := fields["region_id"]; !hasReg && area.RegionID != "" {
+				if reg, err := resolveMasterDataNode(ctx, q, app, "m_region", area.RegionID); err == nil && reg != nil {
+					fields["region_id"] = reg.SourceID
+					fields["region_code"] = reg.Code
+					fields["region_name"] = reg.SourceName
+				}
+			}
+			if _, hasEnt := fields["enterprise_id"]; !hasEnt && area.EnterpriseID != "" {
+				fields["enterprise_id"] = area.EnterpriseID
+			}
+		}
+	}
+	return fields
+}
+
 // ApplyRegionRulesToHostTx matches enabled region rules for project and applies non-manual target fields to host.
 func ApplyRegionRulesToHostTx(ctx context.Context, tx *sql.Tx, project string, host doc, now time.Time) (*RegionRule, bool, []string, error) {
 	if project == "" || host == nil {
@@ -420,7 +457,7 @@ func ApplyRegionRulesToHostTx(ctx context.Context, tx *sql.Tx, project string, h
 	if !ok {
 		return nil, false, nil, nil
 	}
-	updates := ruleClassificationFields(matched, host)
+	updates := ruleClassificationFieldsWithMaster(ctx, tx, host.str("appid"), matched, host)
 	changed, skipped := MergeCollectedHostFields(host, updates, now)
 	if host["_matched_region_rule"] != matched.ID {
 		host["_matched_region_rule"] = matched.ID
@@ -534,6 +571,46 @@ func (s *NativeService) handleListRegionRules(w http.ResponseWriter, r *http.Req
 	httpx.WriteJSON(w, 200, map[string]any{"items": rules})
 }
 
+func (s *NativeService) resolveRegionRuleMasterRefs(ctx context.Context, project string, rule *RegionRule) error {
+	hostDB, appID, err := s.resolveHostDB(ctx, project)
+	if err != nil || hostDB == nil || !masterDataTableExists(ctx, hostDB) {
+		return nil
+	}
+	if rule.TargetRegion != "" {
+		hasRegions, err := hasMasterDataLevel(ctx, hostDB, appID, "m_region")
+		if err != nil {
+			return err
+		}
+		if hasRegions {
+			node, err := resolveMasterDataNode(ctx, hostDB, appID, "m_region", rule.TargetRegion)
+			if err != nil {
+				return err
+			}
+			if node == nil {
+				return &RegionRuleValidationError{Message: fmt.Sprintf("目标区域在基础数据中不存在：%s", rule.TargetRegion)}
+			}
+			rule.TargetRegion = node.SourceID
+		}
+	}
+	if rule.TargetSecurityZone != "" {
+		hasAreas, err := hasMasterDataLevel(ctx, hostDB, appID, "m_security_area")
+		if err != nil {
+			return err
+		}
+		if hasAreas {
+			node, err := resolveMasterDataNode(ctx, hostDB, appID, "m_security_area", rule.TargetSecurityZone)
+			if err != nil {
+				return err
+			}
+			if node == nil {
+				return &RegionRuleValidationError{Message: fmt.Sprintf("目标安全域在基础数据中不存在：%s", rule.TargetSecurityZone)}
+			}
+			rule.TargetSecurityZone = node.SourceID
+		}
+	}
+	return nil
+}
+
 func (s *NativeService) handleCreateRegionRule(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
@@ -546,6 +623,10 @@ func (s *NativeService) handleCreateRegionRule(w http.ResponseWriter, r *http.Re
 	project := r.PathValue("project")
 	rule.ProjectID = project
 	if err := NormalizeAndValidateRegionRule(&rule); err != nil {
+		writeRegionRuleErr(w, err)
+		return
+	}
+	if err := s.resolveRegionRuleMasterRefs(r.Context(), project, &rule); err != nil {
 		writeRegionRuleErr(w, err)
 		return
 	}
@@ -598,6 +679,10 @@ func (s *NativeService) handleUpdateRegionRule(w http.ResponseWriter, r *http.Re
 	rule.ID = r.PathValue("ruleId")
 	rule.ProjectID = project
 	if err := NormalizeAndValidateRegionRule(&rule); err != nil {
+		writeRegionRuleErr(w, err)
+		return
+	}
+	if err := s.resolveRegionRuleMasterRefs(r.Context(), project, &rule); err != nil {
 		writeRegionRuleErr(w, err)
 		return
 	}
@@ -767,7 +852,7 @@ func (s *NativeService) runReclassify(w http.ResponseWriter, r *http.Request, pr
 			if host == nil || rule == nil {
 				continue
 			}
-			targets := ruleClassificationFields(rule, host)
+			targets := ruleClassificationFieldsWithMaster(ctx, tx, appID, rule, host)
 			if req.IncludeManual {
 				ts := now.Format(time.RFC3339)
 				sources := ensureFieldSourcesMap(host)
