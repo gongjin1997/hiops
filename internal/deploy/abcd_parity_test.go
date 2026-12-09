@@ -64,7 +64,7 @@ func TestABCDAllTenBuiltinStepsAndRemoteSendAPICompileAndSecurityGuards(t *testi
 	// A-09: sendAPI execMachine=remote compiles to controlled curl script & rejects non-http schemes.
 	remoteOK := document{
 		"stepName": "health-probe", "stepType": "sendAPI", "execMachine": "remote",
-		"apiUrl": "http://127.0.0.1:8080/healthz", "apiType": "GET", "successCode": "200", "outParam": "probe", "apigSign": false,
+		"apiUrl": "http://127.0.0.1:8080/healthz", "apiType": "GET", "successCode": "200", "outParam": "probe",
 	}
 	if err := validateStep(remoteOK); err != nil {
 		t.Fatalf("validateStep remote sendAPI failed: %v", err)
@@ -78,7 +78,7 @@ func TestABCDAllTenBuiltinStepsAndRemoteSendAPICompileAndSecurityGuards(t *testi
 	}
 	remoteBad := document{
 		"stepName": "bad-scheme", "stepType": "sendAPI", "execMachine": "remote",
-		"apiUrl": "file:///etc/passwd", "apiType": "GET", "successCode": "200", "outParam": "probe", "apigSign": false,
+		"apiUrl": "file:///etc/passwd", "apiType": "GET", "successCode": "200", "outParam": "probe",
 	}
 	if _, _, err := compileRemoteSendAPIToScript(remoteBad); err == nil {
 		t.Fatal("expected non-http remote sendAPI URL to be rejected")

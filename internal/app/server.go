@@ -50,7 +50,6 @@ type Options struct {
 	AuditSigner               *auditpkg.AuditSigner
 	IACFileRules              deploy.IACFileRegistry
 	IACScriptRules            deploy.IACScriptRegistry
-	SendAPIRules              deploy.SendAPIRegistry
 	StackStatusRules          []StackStatusRegistration
 	AppDeploy                 *deploy.Provider
 	LegacyProject             string
@@ -923,6 +922,7 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	s.observeService().RegisterRoutes(m)
 	s.registerStackOpsRoutes(m)
 	s.registerScriptRegistryRoutes(m)
+	s.registerAPICallRulesRoutes(m)
 	s.gatewayService().RegisterNativeRoutes(m)
 	notFoundAPI := func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "接口不存在") }
 	m.HandleFunc("/api/", notFoundAPI)

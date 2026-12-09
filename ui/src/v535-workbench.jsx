@@ -215,7 +215,6 @@ function VersionedModelModal({ parentModel, templates = [], environment, close, 
         apiType: values.get("apiType") || "GET",
         successCode: values.get("successCode").trim() || "200",
         outParam: values.get("outParam").trim() || "apiResp",
-        apigSign: false,
         body: values.get("apiBody") || "",
       }];
     } else if (stepMode === "template") {

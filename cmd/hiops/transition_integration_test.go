@@ -274,60 +274,85 @@ func isolateHTTPSChild(t *testing.T, testName string) bool {
 	return true
 }
 
-func TestTransitionConfigSendAPIAllowlistThroughYAML(t *testing.T) {
+func TestDBAPICallRulesSendAPIThroughYAML(t *testing.T) {
 	if isolateHTTPSChild(t, t.Name()) {
 		return
 	}
 	db, scopedDSN := openIsolatedTestDB(t)
 
 	var hits atomic.Int32
-	var lastBody string
+	var lastBody, lastSig, lastDate string
 	var mu sync.Mutex
 	apiSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		hits.Add(1)
 		mu.Lock()
 		lastBody = string(body)
+		lastSig = r.Header.Get(deploy.HiopsSignatureHeader)
+		lastDate = r.Header.Get(deploy.HiopsDateHeader)
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"code":"200","msg":"transition-sendapi-ok"}`)
+		_, _ = io.WriteString(w, `{"code":"200","msg":"db-rule-sendapi-ok"}`)
 	}))
 	defer apiSrv.Close()
 
-	rulesRaw, err := json.Marshal([]deploy.SendAPIRule{{
-		Environment: "main",
-		App:         "main",
-		Prefix:      apiSrv.URL + "/v1/",
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	allowFile := writeTempSecret(t, "sendapi.json", string(rulesRaw))
-	extraYAML := fmt.Sprintf(`transition:
-  send_api_allowlist_file: %q
+	extraYAML := `transition:
   installed_app_id: "main"
-`, allowFile)
-
+`
 	srv, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, extraYAML)
 
-	// Save template with a platform-side sendAPI step matching the YAML allowlist.
-	saveOut := doJSON(t, client, http.MethodPost, httpSrv.URL+deploy.Prefix+"/save", map[string]any{
-		"amName":    "TransitionSendAPI",
+	// 1. Saving a sendAPI template before configuring a matching DB rule must fail immediately.
+	unmatchedOut := doJSON(t, client, http.MethodPost, httpSrv.URL+deploy.Prefix+"/save", map[string]any{
+		"amName":    "UnmatchedSendAPI",
 		"amVersion": "1.0",
 		"amType":    "app",
 		"share":     "N",
 		"steps": []map[string]any{
 			{
-				"stepName":                "call-endpoint",
-				"stepType":                "sendAPI",
-				"execMachine":             "local",
-				"apiType":                 "POST",
-				"apiUrl":                  apiSrv.URL + "/v1/notify",
-				"body":                    `{"ok":true}`,
-				"successCode":             "200",
-				"successTexts":            []string{"transition-sendapi-ok"},
-				"outParam":                "OUT_MSG::msg",
-				deploy.SendAPISignFlagKey: false,
+				"stepName":    "call-endpoint",
+				"stepType":    "sendAPI",
+				"execMachine": "local",
+				"apiType":     "POST",
+				"apiUrl":      apiSrv.URL + "/v1/notify",
+				"body":        `{"ok":true}`,
+				"successCode": "200",
+				"outParam":    "OUT_MSG::msg",
+			},
+		},
+	}, http.StatusOK)
+	if unmatchedOut["code"] == "200" {
+		t.Fatalf("expected save rejection when URL does not match any API call rule: %+v", unmatchedOut)
+	}
+
+	// 2. Register a DB-backed HMAC-SHA256 API call rule via /api/v1 (secret encrypted at rest).
+	const hmacSecret = "hiops-db-rule-super-secret"
+	createdRule := doJSON(t, client, http.MethodPost, httpSrv.URL+"/api/v1/environments/main/api-call-rules", map[string]any{
+		"name":        "deploy-notify",
+		"httpsPrefix": apiSrv.URL + "/v1/",
+		"authType":    deploy.AuthTypeHMACSHA256,
+		"credentials": map[string]any{"secret": hmacSecret},
+	}, http.StatusCreated)
+	if createdRule["hasCredentials"] != true || strings.Contains(fmt.Sprint(createdRule), hmacSecret) {
+		t.Fatalf("rule response leaked secret or missing hasCredentials: %+v", createdRule)
+	}
+
+	// 3. Save template with a platform-side sendAPI step matching the DB rule.
+	saveOut := doJSON(t, client, http.MethodPost, httpSrv.URL+deploy.Prefix+"/save", map[string]any{
+		"amName":    "DBRuleSendAPI",
+		"amVersion": "1.0",
+		"amType":    "app",
+		"share":     "N",
+		"steps": []map[string]any{
+			{
+				"stepName":     "call-endpoint",
+				"stepType":     "sendAPI",
+				"execMachine":  "local",
+				"apiType":      "POST",
+				"apiUrl":       apiSrv.URL + "/v1/notify",
+				"body":         `{"ok":true}`,
+				"successCode":  "200",
+				"successTexts": []string{"db-rule-sendapi-ok"},
+				"outParam":     "OUT_MSG::msg",
 			},
 		},
 	}, http.StatusOK)
@@ -337,7 +362,7 @@ func TestTransitionConfigSendAPIAllowlistThroughYAML(t *testing.T) {
 	modelID, _ := saveOut["data"].(string)
 
 	deployOut := doJSON(t, client, http.MethodPost, httpSrv.URL+deploy.DeployPrefix+"/deployApp", map[string]any{
-		"jobName": "transition-sendapi-job",
+		"jobName": "db-rule-sendapi-job",
 		"amId":    modelID,
 		"regions": "global",
 		"timeOut": "300",
@@ -364,11 +389,14 @@ func TestTransitionConfigSendAPIAllowlistThroughYAML(t *testing.T) {
 	if status != "success" {
 		t.Fatalf("expected sendAPI stack success, got entry=%+v", entryObj)
 	}
+	if strings.Contains(fmt.Sprint(detailOut), hmacSecret) {
+		t.Fatalf("credential leaked into job logs: %+v", detailOut)
+	}
 	mu.Lock()
-	gotBody := lastBody
+	gotBody, gotSig, gotDate := lastBody, lastSig, lastDate
 	mu.Unlock()
-	if hits.Load() != 1 || gotBody != `{"ok":true}` {
-		t.Fatalf("unexpected sendAPI delivery hits=%d body=%q", hits.Load(), gotBody)
+	if hits.Load() != 1 || gotBody != `{"ok":true}` || len(gotSig) != 64 || gotDate == "" {
+		t.Fatalf("unexpected sendAPI delivery hits=%d body=%q sig=%q date=%q", hits.Load(), gotBody, gotSig, gotDate)
 	}
 }
 

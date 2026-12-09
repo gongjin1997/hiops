@@ -63,7 +63,6 @@ func TestAdminConfigCheckOutputsRedactedSummary(t *testing.T) {
 		"audit.operation_log_days=30",
 		"transition.object_store=已配置",
 		"transition.upstreams=已配置",
-		"transition.send_api_allowlist=未配置",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("summary missing %q:\n%s", want, text)

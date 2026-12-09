@@ -46,10 +46,6 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) 
 	}
 
 	t := cfg.Transition
-	sendAPIRules, err := deploy.ParseSendAPIRegistry(sec.SendAPIAllowlist)
-	if err != nil {
-		return app.Options{}, err
-	}
 	stackStatusRules, err := app.ParseStackStatusRegistrations(t.StackStatusRegistrations)
 	if err != nil {
 		return app.Options{}, err
@@ -81,7 +77,6 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) 
 		EnrollmentAgentBinary: cfg.Server.AgentBinary,
 		SoftwarePackageRoot:   cfg.Software.PackageRoot,
 		StackStatusRules:      stackStatusRules,
-		SendAPIRules:          sendAPIRules,
 		AppDeploy:             appDeploy,
 		Maintenance:           maintenance,
 		Upgrade:               upgrade.Source{Directory: cfg.Upgrade.Dir, TrustedDigest: cfg.Upgrade.Digest},

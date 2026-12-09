@@ -2,9 +2,6 @@ package deploy
 
 const retiredStepTypeLabel = "已停用的步骤类型"
 
-// SendAPISignFlagKey holds the legacy gateway-signing boolean field key until P3-09 replaces it.
-const SendAPISignFlagKey = "apigSign"
-
 // Required fields from the retained deployment template step types.
 var stepRules = map[string]stepRule{
 	"addGroup":          {blank: []string{"groupName"}},
@@ -19,7 +16,7 @@ var stepRules = map[string]stepRule{
 	"installMinion":     {},
 	"script":            {blank: []string{"script", "execUser"}},
 	"sedProfile":        {present: []string{"fileParams"}},
-	"sendAPI":           {blank: []string{"execMachine", "apiUrl", "apiType", "outParam"}, present: []string{"successCode", SendAPISignFlagKey}},
+	"sendAPI":           {blank: []string{"execMachine", "apiUrl", "apiType", "outParam"}, present: []string{"successCode"}},
 	"sendFile":          {blank: []string{"filePath"}},
 	"sleepStep":         {blank: []string{"startAmId", "startName", "amName"}},
 	"sqlTool":           {blank: []string{"username", "password", "connectionUrl"}},

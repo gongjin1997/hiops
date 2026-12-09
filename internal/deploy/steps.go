@@ -107,6 +107,12 @@ func prepareSteps(ctx context.Context, tx *sql.Tx, app, id string, model documen
 					return stepError(i+1, step, err.Error())
 				}
 			}
+		case "sendAPI":
+			if disabled, _ := step["disable"].(bool); !disabled {
+				if err := ValidateSendAPIStepRuleAtSaveTx(ctx, tx, app, step.string("apiUrl")); err != nil {
+					return stepError(i+1, step, err.Error())
+				}
+			}
 		}
 	}
 	model["steps"] = steps

@@ -21,7 +21,7 @@ func (s service) deploymentBindingAvailable(app string, work runtimeWork) bool {
 	if strings.HasPrefix(work.binding, modelScriptPrefix) {
 		return work.scriptBinding != "" && work.scriptBinding == work.binding
 	}
-	if work.apiBinding != "" && (work.apiBinding != modelSendAPIBinding(s.parameterEnvironment, app) || len(s.iacAgent.SendAPIRules) == 0) {
+	if work.apiBinding != "" && work.apiBinding != modelSendAPIBinding(s.parameterEnvironment, app) {
 		return false
 	}
 	if strings.HasPrefix(work.binding, modelSendAPIPrefix) {

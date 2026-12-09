@@ -10,12 +10,6 @@ internal/migrate/previous/** * # 一次性升级包与脱敏迁移样本，P8-04
 licenses/openjdk8-service-keys/UBUNTU-COPYRIGHT.txt 1 # 上游 OpenJDK 8 第三方版权声明原文，不可篡改
 ui/package-lock.json 7,19,21 # npm 锁文件随机 SHA-512 完整性摘要巧合命中，无实际词义
 
-# 3.7 原厂 API 网关签名兼容（P3-09 删除）
-internal/deploy/model_sendapi.go 26 # 平台侧 API 调用原厂签名兼容分支，P3-09 删除
-internal/deploy/steps_rules.go 26 # 平台侧 API 调用原厂签名字段名常量，P3-09 删除
-internal/deploy/abcd_parity_test.go 26 # 平台侧 API 调用步骤测试中的过渡签名字段，P3-09 删除
-internal/app/appmodel_script_sendapi_cancel_test.go 26 # 平台侧 API 调用签名集成测试，P3-09 删除
-
 # 3.7 原厂打包清单格式兼容（P3-10 删除）
 internal/delivery/kitting_heam_recovery.go 28 # 原厂打包清单基础镜像恢复逻辑，P3-10 删除
 internal/delivery/kitting_catalog.go 28 # 原厂打包清单解析分支，P3-10 删除
@@ -62,7 +56,7 @@ internal/web/settings-entry.js 31 # 原版系统管理入口脚本，P6-16 删�
 internal/web/site.go 3,22,31 # 原版前端包加载与页面适配，P6-16 删除
 internal/web/site_test.go 3,4,5,31 # 原版前端包适配测试，P6-16 删除
 internal/web/system_entry.go 31 # 原版系统设置入口适配，P6-16 删除
-internal/web/dist/assets/*.js 18,26,31 # 过渡期 ui/src 构建产物中的原版接口路径与字段，P6-16 删除
+internal/web/dist/assets/*.js 18,31 # 过渡期 ui/src 构建产物中的原版接口路径与字段，P6-16 删除
 ui/src/access-policies.jsx 31 # 过渡期调用原版权限与环境绑定接口，P6-16 删除
 ui/src/entry-path.js 31 # 过渡期原版门户与系统管理跳转路径，P6-16 删除
 ui/src/host-enrollment.jsx 31 # 过渡期调用原版主机接入接口，P6-16 删除
@@ -70,7 +64,7 @@ ui/src/salt-minions.jsx 31 # 过渡期调用原版 Salt 绑定与受管文件接
 ui/src/system-admin.jsx 31 # 过渡期调用原版菜单接口，P6-16 删除
 ui/src/system-integrations.jsx 31 # 过渡期调用原版对象存储配置接口，P6-16 删除
 ui/src/system-registry.jsx 18 # 过渡期原版镜像仓库签名认证模式键值，P6-16 删除
-ui/src/v535-workbench.jsx 26,31 # 过渡期原版接口签名字段与旧接口路径，P3-09/P6-16 删除
+ui/src/v535-workbench.jsx 31 # 过渡期原版旧接口路径，P6-16 删除
 
 # 过渡期旧表与旧页面/旧接口回归验证脚本（随 P3-10 / P4-12 / P6-16 / P8-01 同步清理）
 scripts/check-app-models.cjs 31 # 过渡期验证原版应用部署页，P6-16 删除

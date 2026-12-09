@@ -25,7 +25,6 @@ type IACAgentOperations struct {
 	Files        IACFileRegistry
 	ModelFiles   ModelFileTransport
 	ModelScripts ModelScriptTransport
-	SendAPIRules SendAPIRegistry
 	Scripts      IACScriptRegistry
 	Nodes        func(context.Context, *sql.Tx, string, string, string, []string) (map[string]IACNode, error)
 	SaltNodes    func(context.Context, *sql.Tx, string, string, string, []string) (map[string]IACNode, error)

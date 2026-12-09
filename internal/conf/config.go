@@ -157,9 +157,8 @@ type TransitionConfig struct {
 	ImportPathKeyword string `yaml:"import_path_keyword"`
 	ImportDayCount    int    `yaml:"import_day_count"`
 
-	// Runtime/gateway upstreams & platform-side sendAPI allowlist
-	Upstreams            string `yaml:"upstreams"`
-	SendAPIAllowlistFile string `yaml:"send_api_allowlist_file"`
+	// Runtime/gateway upstreams
+	Upstreams string `yaml:"upstreams"`
 
 	// Stack status & stack ops command registrations (until P3-06/P3-07)
 	StackStatusRegistrations string `yaml:"stack_status_registrations"`
@@ -209,7 +208,6 @@ type Secrets struct {
 	SoftwareObjectStoreSecretKey string
 	KittingRegistries            string
 	KittingRegistryCACertPEM     string
-	SendAPIAllowlist             string
 }
 
 var secretDirectHints = map[string]string{
@@ -226,7 +224,6 @@ var secretDirectHints = map[string]string{
 	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ACCESS_KEY": "HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ACCESS_KEY_FILE",
 	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SECRET_KEY": "HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SECRET_KEY_FILE",
 	"HIOPS_TRANSITION_KITTING_REGISTRIES":               "HIOPS_TRANSITION_KITTING_REGISTRIES_FILE",
-	"HIOPS_TRANSITION_SEND_API_ALLOWLIST":               "HIOPS_TRANSITION_SEND_API_ALLOWLIST_FILE",
 }
 
 var knownEnvVars = map[string]bool{
@@ -333,7 +330,6 @@ var knownEnvVars = map[string]bool{
 	"HIOPS_TRANSITION_IMPORT_PATH_KEYWORD":                   true,
 	"HIOPS_TRANSITION_IMPORT_DAY_COUNT":                      true,
 	"HIOPS_TRANSITION_UPSTREAMS":                             true,
-	"HIOPS_TRANSITION_SEND_API_ALLOWLIST_FILE":               true,
 	"HIOPS_TRANSITION_STACK_STATUS_REGISTRATIONS":            true,
 	"HIOPS_TRANSITION_STACK_OPS_COMMANDS":                    true,
 	"HIOPS_TRANSITION_INSTALLED_ENVIRONMENT":                 true,
@@ -671,7 +667,6 @@ func applyEnvOverrides(cfg *Config, env map[string]string) error {
 	}
 
 	setString("HIOPS_TRANSITION_UPSTREAMS", &cfg.Transition.Upstreams)
-	setString("HIOPS_TRANSITION_SEND_API_ALLOWLIST_FILE", &cfg.Transition.SendAPIAllowlistFile)
 	setString("HIOPS_TRANSITION_STACK_STATUS_REGISTRATIONS", &cfg.Transition.StackStatusRegistrations)
 	setString("HIOPS_TRANSITION_STACK_OPS_COMMANDS", &cfg.Transition.StackOpsCommands)
 	setString("HIOPS_TRANSITION_INSTALLED_ENVIRONMENT", &cfg.Transition.InstalledEnvironment)
@@ -728,7 +723,6 @@ func loadSecrets(cfg Config) (Secrets, error) {
 		{"transition.software_object_store_secret_key_file", cfg.Transition.SoftwareObjectStoreSecretKeyFile, &s.SoftwareObjectStoreSecretKey},
 		{"transition.kitting_registries_file", cfg.Transition.KittingRegistriesFile, &s.KittingRegistries},
 		{"transition.kitting_registry_ca_cert_file", cfg.Transition.KittingRegistryCACertFile, &s.KittingRegistryCACertPEM},
-		{"transition.send_api_allowlist_file", cfg.Transition.SendAPIAllowlistFile, &s.SendAPIAllowlist},
 	} {
 		val, err := ReadSecretFile(item.label, item.path)
 		if err != nil {
@@ -888,11 +882,6 @@ func validateTransition(t TransitionConfig, s Secrets) error {
 	}
 	if strings.TrimSpace(t.Upstreams) != "" {
 		if err := validateSingleJSONObject("transition.upstreams", t.Upstreams); err != nil {
-			return err
-		}
-	}
-	if strings.TrimSpace(s.SendAPIAllowlist) != "" {
-		if err := validateSingleJSONArray("transition.send_api_allowlist_file", s.SendAPIAllowlist); err != nil {
 			return err
 		}
 	}
@@ -1071,11 +1060,10 @@ func (c Config) Summary(s Secrets) string {
 		configuredStatus(strings.TrimSpace(t.DeliveryTemplateTargetDir) != ""),
 		configuredStatus(strings.TrimSpace(t.DeliveryTemplateTargetBucket) != ""),
 		configuredStatus(strings.TrimSpace(t.DeliveryParameterSourceID) != ""))
-	fmt.Fprintf(&b, "  transition.import_path_keyword=%s transition.import_day_count=%s transition.upstreams=%s transition.send_api_allowlist=%s\n",
+	fmt.Fprintf(&b, "  transition.import_path_keyword=%s transition.import_day_count=%s transition.upstreams=%s\n",
 		configuredStatus(strings.TrimSpace(t.ImportPathKeyword) != ""),
 		configuredStatus(t.ImportDayCount > 0),
-		configuredStatus(strings.TrimSpace(t.Upstreams) != ""),
-		fileStatus(t.SendAPIAllowlistFile, s.SendAPIAllowlist))
+		configuredStatus(strings.TrimSpace(t.Upstreams) != ""))
 	fmt.Fprintf(&b, "  transition.stack_status_registrations=%s transition.stack_ops_commands=%s transition.installed_environment=%s transition.installed_app_id=%s\n",
 		configuredStatus(strings.TrimSpace(t.StackStatusRegistrations) != ""),
 		configuredStatus(strings.TrimSpace(t.StackOpsCommands) != ""),

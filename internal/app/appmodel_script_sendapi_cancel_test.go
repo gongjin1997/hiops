@@ -27,13 +27,13 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 
 	var apiMu sync.Mutex
 	var apiHits []string
-	var lastAuth, lastSDKDate, lastBody string
+	var lastSig, lastHiopsDate, lastBody string
 	apiSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		apiMu.Lock()
 		apiHits = append(apiHits, r.Method+" "+r.URL.Path)
-		lastAuth = r.Header.Get("Authorization")
-		lastSDKDate = r.Header.Get("X-Sdk-Date")
+		lastSig = r.Header.Get(deploy.HiopsSignatureHeader)
+		lastHiopsDate = r.Header.Get(deploy.HiopsDateHeader)
 		lastBody = string(body)
 		apiMu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -52,23 +52,27 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sendRulesRaw, _ := json.Marshal([]deploy.SendAPIRule{{
-		Environment: "main", App: app, Prefix: apiSrv.URL + "/v1/",
-		SignKey: "apig-prod", AccessKey: "ak-fixture", SecretKey: "sk-fixture",
-	}})
-	sendRules, err := deploy.ParseSendAPIRegistry(string(sendRulesRaw))
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	s, h := projectionServer(t, Options{
 		LegacyAppID:    app,
 		Delivery:       delivery.Options{CredentialKey: credKey},
 		IACScriptRules: scriptRules,
-		SendAPIRules:   sendRules,
 	})
 	admin := loginProjectionUser(t, h, "admin")
 	seedSaltHostFixture(t, s, credKey, mockSalt.server.URL, app, "ms-asset-1", "ms-salt-1", "192.0.2.95", "ms-salt-minion-1")
+
+	// Register a DB-backed HMAC-SHA256 API call rule via /api/v1 (P3-09, 方案 5.7).
+	const ruleSecret = "hiops-sendapi-hmac-secret-key"
+	var createdRule deploy.APICallRule
+	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/api-call-rules", map[string]any{
+		"name":        "deploy-v1-hmac",
+		"httpsPrefix": apiSrv.URL + "/v1/",
+		"authType":    deploy.AuthTypeHMACSHA256,
+		"credentials": map[string]any{"secret": ruleSecret},
+	}, admin, http.StatusCreated, &createdRule)
+	if !createdRule.HasCredentials {
+		t.Fatalf("expected hasCredentials=true: %+v", createdRule)
+	}
 
 	saveModel := func(amID string, steps []portalInput) {
 		t.Helper()
@@ -85,7 +89,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 		}
 	}
 
-	// Model 1: script (Salt 3008.6 + exportParams) -> sendAPI (APIG HMAC-SHA256 + ${SCRIPT_OUT} + outParam)
+	// Model 1: script (Salt 3008.6 + exportParams) -> sendAPI (HiOPS HMAC-SHA256 + ${SCRIPT_OUT} + outParam)
 	saveModel("model-script-api", []portalInput{
 		{
 			"stepName": "run-salt-script", "stepType": "script", "scriptType": "sh",
@@ -96,15 +100,24 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 			"stepName": "notify-api", "stepType": "sendAPI", "apiType": "POST",
 			"apiUrl": apiSrv.URL + "/v1/deploy", "body": `{"result":"${SCRIPT_OUT}"}`,
 			"successCode": "200", "successTexts": []string{"deployed-ok"},
-			"outParam": "API_TOKEN::data.items.0.token", "apigSign": true, "apigSignKey": "apig-prod",
+			"outParam": "API_TOKEN::data.items.0.token",
 		},
 	})
 
-	// Model 2: sendAPI to un-allowlisted URL must fail closed without outbound call
+	// Model 2: sendAPI to unmatched URL must fail closed without outbound call
 	saveModel("model-blocked-api", []portalInput{
 		{
 			"stepName": "blocked-api", "stepType": "sendAPI", "apiType": "GET",
 			"apiUrl": apiSrv.URL + "/admin/secret", "successCode": "200",
+		},
+	})
+
+	// Model 3: migrated legacy signed sendAPI step flagged "需重新配置认证" must fail execution with hint.
+	saveModel("model-migrated-api", []portalInput{
+		{
+			"stepName": "migrated-api", "stepType": "sendAPI", "apiType": "POST",
+			"apiUrl": apiSrv.URL + "/v1/deploy", "successCode": "200",
+			"authMigrationStatus": deploy.SendAPIAuthMigrationRequired,
 		},
 	})
 
@@ -142,10 +155,27 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 	}
 	apiMu.Lock()
 	if len(apiHits) != 1 || apiHits[0] != "POST /v1/deploy" || lastBody != `{"result":"salt-v96-ok"}` ||
-		!strings.HasPrefix(lastAuth, "SDK-HMAC-SHA256 Access=ak-fixture,") || lastSDKDate == "" {
-		t.Fatalf("sendAPI verification failed: hits=%v body=%q auth=%q date=%q", apiHits, lastBody, lastAuth, lastSDKDate)
+		len(lastSig) != 64 || lastHiopsDate == "" {
+		t.Fatalf("sendAPI verification failed: hits=%v body=%q sig=%q date=%q", apiHits, lastBody, lastSig, lastHiopsDate)
 	}
 	apiMu.Unlock()
+
+	// Ensure credentials are never persisted in deployment_doc logs or runtime_work pending_request.
+	var leakedCount int
+	if err := s.DB.QueryRow(`SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc WHERE payload::text LIKE $1`, "%"+ruleSecret+"%").Scan(&leakedCount); err != nil || leakedCount != 0 {
+		t.Fatalf("sendAPI secret leaked into deployment_doc: count=%d err=%v", leakedCount, err)
+	}
+
+	// 1b. Migrated legacy signed step ("需重新配置认证") must fail execution without hitting upstream.
+	var migOut portalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", portalInput{
+		"jobName": "migrated-api", "amId": "model-migrated-api", "regions": "global", "timeOut": "300",
+	}, admin, 200, &migOut)
+	migJob := migOut["jobId"].(string)
+	driveAll(3)
+	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1`, migJob).Scan(&status); err != nil || status != "fail" {
+		t.Fatalf("migrated sendAPI status=%q want fail err=%v", status, err)
+	}
 
 	// 2. Verify un-allowlisted sendAPI fails closed with 0 hits
 	var blockedOut portalInput

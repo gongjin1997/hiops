@@ -2,19 +2,13 @@ package deploy
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"net/http"
-	"net/url"
-	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -29,97 +23,30 @@ const (
 	maxSendAPIBody     = 256 << 10
 )
 
-// SendAPIRule authorizes outbound HTTPS requests from AppModel sendAPI steps
-// within one environment and application. Only HTTPS prefixes explicitly
-// registered here may be contacted.
-type SendAPIRule struct {
-	Environment string `json:"environment"`
-	App         string `json:"appId"`
-	Prefix      string `json:"urlPrefix"`
-	SignKey     string `json:"signKey,omitempty"`
-	AccessKey   string `json:"accessKey,omitempty"`
-	SecretKey   string `json:"secretKey,omitempty"`
-}
-
-type SendAPIRegistry []SendAPIRule
-
-func ParseSendAPIRegistry(raw string) (SendAPIRegistry, error) {
-	if strings.TrimSpace(raw) == "" {
-		return nil, nil
-	}
-	bad := errors.New("AppDeploy sendAPI 白名单规则格式、环境、应用或 HTTPS 前缀无效")
-	if len(raw) > 1<<20 {
-		return nil, bad
-	}
-	d := json.NewDecoder(strings.NewReader(raw))
-	d.DisallowUnknownFields()
-	var entries []SendAPIRule
-	if err := d.Decode(&entries); err != nil || entries == nil || len(entries) > 256 || d.Decode(new(any)) != io.EOF {
-		return nil, bad
-	}
-	for i := range entries {
-		r := &entries[i]
-		r.Prefix = strings.TrimSpace(r.Prefix)
-		u, err := url.Parse(r.Prefix)
-		if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
-			!validCloudComputeID(r.Environment) || !validCloudComputeID(r.App) {
-			return nil, bad
-		}
-		if (r.AccessKey != "") != (r.SecretKey != "") {
-			return nil, bad
-		}
-	}
-	return SendAPIRegistry(entries), nil
-}
-
-func (reg SendAPIRegistry) Match(env, app, targetURL, signKey string) (SendAPIRule, bool) {
-	u, err := url.Parse(targetURL)
-	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" || u.User != nil {
-		return SendAPIRule{}, false
-	}
-	// Normalize dot-segments before prefix checking to prevent path traversal.
-	cleanPath := u.EscapedPath()
-	if strings.Contains(cleanPath, "..") {
-		return SendAPIRule{}, false
-	}
-	for _, r := range reg {
-		if r.Environment != env || r.App != app {
-			continue
-		}
-		if !strings.HasPrefix(targetURL, r.Prefix) {
-			continue
-		}
-		if signKey != "" && r.SignKey != "" && r.SignKey != signKey {
-			continue
-		}
-		return r, true
-	}
-	return SendAPIRule{}, false
-}
-
 type sendAPIHeader struct {
 	Key   string `json:"key"`
 	Value string `json:"value"`
 }
 
 type modelSendAPIStep struct {
-	ModelID      string          `json:"modelId"`
-	Disabled     bool            `json:"disabled,omitempty"`
-	Method       string          `json:"method,omitempty"`
-	URL          string          `json:"url,omitempty"`
-	Headers      []sendAPIHeader `json:"headers,omitempty"`
-	Receive      []sendAPIHeader `json:"receive,omitempty"`
-	Body         string          `json:"body,omitempty"`
-	SuccessCode  string          `json:"successCode,omitempty"`
-	SuccessTexts []string        `json:"successTexts,omitempty"`
-	OutParam     string          `json:"outParam,omitempty"`
-	APIGSign     bool            `json:"apigSign,omitempty"`
-	APIGSignKey  string          `json:"apigSignKey,omitempty"`
-	Timeout      int             `json:"timeout,omitempty"`
-	Result       string          `json:"result,omitempty"`
-	Message      string          `json:"message,omitempty"`
+	ModelID             string          `json:"modelId"`
+	Disabled            bool            `json:"disabled,omitempty"`
+	Method              string          `json:"method,omitempty"`
+	URL                 string          `json:"url,omitempty"`
+	Headers             []sendAPIHeader `json:"headers,omitempty"`
+	Receive             []sendAPIHeader `json:"receive,omitempty"`
+	Body                string          `json:"body,omitempty"`
+	SuccessCode         string          `json:"successCode,omitempty"`
+	SuccessTexts        []string        `json:"successTexts,omitempty"`
+	OutParam            string          `json:"outParam,omitempty"`
+	AuthMigrationStatus string          `json:"authMigrationStatus,omitempty"`
+	Timeout             int             `json:"timeout,omitempty"`
+	Result              string          `json:"result,omitempty"`
+	Message             string          `json:"message,omitempty"`
 }
 
+// pendingModelSendAPI persists ONLY the rule reference and request metadata;
+// credentials are never written into pending_request or execution logs.
 type pendingModelSendAPI struct {
 	Method       string          `json:"method"`
 	URL          string          `json:"url"`
@@ -128,10 +55,8 @@ type pendingModelSendAPI struct {
 	SuccessCode  string          `json:"successCode,omitempty"`
 	SuccessTexts []string        `json:"successTexts,omitempty"`
 	OutParam     string          `json:"outParam,omitempty"`
-	APIGSign     bool            `json:"apigSign,omitempty"`
-	SignKey      string          `json:"signKey,omitempty"`
-	AccessKey    string          `json:"accessKey,omitempty"`
-	SecretKey    string          `json:"secretKey,omitempty"`
+	RuleID       string          `json:"ruleId,omitempty"`
+	AuthType     string          `json:"authType,omitempty"`
 	Timeout      int             `json:"timeout,omitempty"`
 }
 
@@ -194,8 +119,7 @@ func modelSendAPISpec(point document) (modelSendAPIStep, error) {
 	if len(spec.OutParam) > 4096 {
 		return spec, modelError("模型 sendAPI 步骤 outParam 过长")
 	}
-	spec.APIGSign, _ = point["apigSign"].(bool)
-	spec.APIGSignKey = strings.TrimSpace(point.string("apigSignKey"))
+	spec.AuthMigrationStatus = strings.TrimSpace(point.string("authMigrationStatus"))
 	if raw := point.string("timeOut"); raw != "" {
 		sec, err := strconv.Atoi(raw)
 		if err != nil || sec < 1 || sec > 300 {
@@ -207,8 +131,15 @@ func modelSendAPISpec(point document) (modelSendAPIStep, error) {
 }
 
 func (s service) admitModelSendAPIPlans(ctx context.Context, tx *sql.Tx, app, actor, action string, plans []*deploymentJob) (string, error) {
-	if s.parameterApp != app || s.parameterEnvironment == "" || len(s.iacAgent.SendAPIRules) == 0 {
-		return "", modelError("当前环境和应用尚未配置 sendAPI 允许调用的白名单")
+	if s.parameterApp != app || s.parameterEnvironment == "" {
+		return "", modelError("当前环境和应用未绑定接口调用上下文")
+	}
+	rules, err := ListAPICallRulesTx(ctx, tx, app)
+	if err != nil {
+		return "", err
+	}
+	if len(rules) == 0 {
+		return "", modelError("当前环境和应用尚未配置接口调用规则，请前往「环境管理 › 接口调用」添加规则")
 	}
 	allowed, err := s.canDeployStack(ctx, tx, actor, action, false)
 	if err != nil {
@@ -355,12 +286,15 @@ func (s service) advanceModelSendAPI(ctx context.Context, tx *sql.Tx, job, task,
 	for i := range headers {
 		headers[i].Value = fnResolved.string(fmt.Sprintf("header_%d", i))
 	}
-	rule, matched := s.iacAgent.SendAPIRules.Match(s.parameterEnvironment, app, targetURL, step.APIGSignKey)
-	if !matched {
-		return finish("fail", "目标接口 URL 未在当前环境和应用白名单登记")
+	if step.AuthMigrationStatus == SendAPIAuthMigrationRequired {
+		return finish("fail", "该接口调用步骤需重新配置认证，请前往「环境管理 › 接口调用」配置接口调用规则并更新模板")
 	}
-	if step.APIGSign && rule.SignKey == "" && (rule.AccessKey == "" || rule.SecretKey == "") {
-		return finish("fail", "启用 APIG 签名时须在白名单登记 signKey 或 AK/SK 签发凭据")
+	rule, matched, err := MatchAPICallRuleTx(ctx, tx, app, targetURL)
+	if err != nil {
+		return "", nil, err
+	}
+	if !matched {
+		return finish("fail", "目标接口 URL 未匹配当前环境的接口调用规则")
 	}
 	timeout := step.Timeout
 	if timeout <= 0 || timeout > 30 {
@@ -369,7 +303,7 @@ func (s service) advanceModelSendAPI(ctx context.Context, tx *sql.Tx, job, task,
 	req := &pendingModelSendAPI{
 		Method: step.Method, URL: targetURL, Headers: headers, Body: bodyText,
 		SuccessCode: step.SuccessCode, SuccessTexts: step.SuccessTexts, OutParam: step.OutParam,
-		APIGSign: step.APIGSign, SignKey: rule.SignKey, AccessKey: rule.AccessKey, SecretKey: rule.SecretKey, Timeout: timeout,
+		RuleID: rule.ID, AuthType: rule.AuthType, Timeout: timeout,
 	}
 	call := &deploymentStepCall{
 		app: app, job: work.jobID, task: id, actor: work.actor, binding: work.binding,
@@ -417,13 +351,18 @@ func (s service) sendModelAPI(ctx context.Context, call deploymentStepCall) erro
 	if reqSpec.Body != "" && httpReq.Header.Get("Content-Type") == "" {
 		httpReq.Header.Set("Content-Type", "application/json")
 	}
-	if reqSpec.APIGSign {
-		nowUTC := time.Now().UTC()
-		if reqSpec.SignKey != "" {
-			signLegacyServerAPIG(httpReq, reqSpec.SignKey, nowUTC)
+	if reqSpec.RuleID != "" && reqSpec.AuthType != "" && reqSpec.AuthType != AuthTypeNone {
+		rtx, rerr := s.db.BeginTx(netCtx, &sql.TxOptions{ReadOnly: true})
+		if rerr != nil {
+			return s.finishModelSendAPI(context.WithoutCancel(ctx), call, "fail", "读取接口调用认证规则失败", nil)
 		}
-		if reqSpec.AccessKey != "" && reqSpec.SecretKey != "" {
-			signAPIGRequest(httpReq, []byte(reqSpec.Body), reqSpec.AccessKey, reqSpec.SecretKey, nowUTC)
+		authType, creds, lerr := LoadAPICallRuleAuthTx(netCtx, rtx, call.app, reqSpec.RuleID, s.credentialKey)
+		_ = rtx.Rollback()
+		if lerr != nil {
+			return s.finishModelSendAPI(context.WithoutCancel(ctx), call, "fail", lerr.Error(), nil)
+		}
+		if aerr := ApplyAPICallAuth(httpReq, []byte(reqSpec.Body), authType, creds, time.Now().UTC()); aerr != nil {
+			return s.finishModelSendAPI(context.WithoutCancel(ctx), call, "fail", "应用接口调用认证失败", nil)
 		}
 	}
 	client := &http.Client{
@@ -680,58 +619,4 @@ func analyseSendAPIPath(cur any, expr string) (any, bool) {
 		}
 	}
 	return cur, cur != nil
-}
-
-// signLegacyServerAPIG applies the exact Java SendAPIService.apigSignHeader
-// scheme: X-SIGN-TIME (GMT yyyy-MM-dd HH:mm:ss), X-NONCE-TOKEN (32-char UUID),
-// and X-SERVER-SIGN (lowercase hex HMAC-SHA256(signKey, signTime+"|"+nonce)).
-func signLegacyServerAPIG(req *http.Request, signKey string, now time.Time) {
-	signTime := now.UTC().Format("2006-01-02 15:04:05")
-	nonce := strings.ReplaceAll(uuid(), "-", "")
-	mac := hmac.New(sha256.New, []byte(signKey))
-	_, _ = mac.Write([]byte(signTime + "|" + nonce))
-	req.Header.Set("X-SIGN-TIME", signTime)
-	req.Header.Set("X-NONCE-TOKEN", nonce)
-	req.Header.Set("X-SERVER-SIGN", hex.EncodeToString(mac.Sum(nil)))
-}
-
-// signAPIGRequest applies legacy API gateway SDK-HMAC-SHA256 signing headers.
-func signAPIGRequest(req *http.Request, body []byte, accessKey, secretKey string, now time.Time) {
-	sdkDate := now.UTC().Format("20060102T150405Z")
-	req.Header.Set("X-Sdk-Date", sdkDate)
-	canonicalURI := req.URL.EscapedPath()
-	if canonicalURI == "" {
-		canonicalURI = "/"
-	}
-	if !strings.HasSuffix(canonicalURI, "/") {
-		canonicalURI += "/"
-	}
-	q := req.URL.Query()
-	qKeys := make([]string, 0, len(q))
-	for k := range q {
-		qKeys = append(qKeys, k)
-	}
-	sort.Strings(qKeys)
-	var qParts []string
-	for _, k := range qKeys {
-		vals := slices.Clone(q[k])
-		sort.Strings(vals)
-		for _, v := range vals {
-			qParts = append(qParts, url.QueryEscape(k)+"="+url.QueryEscape(v))
-		}
-	}
-	canonicalQuery := strings.Join(qParts, "&")
-	headerNames := []string{"host", "x-sdk-date"}
-	canonicalHeaders := fmt.Sprintf("host:%s\nx-sdk-date:%s\n", strings.TrimSpace(req.URL.Host), sdkDate)
-	signedHeaders := strings.Join(headerNames, ";")
-	bodyHash := sha256.Sum256(body)
-	canonicalReq := strings.Join([]string{
-		req.Method, canonicalURI, canonicalQuery, canonicalHeaders, signedHeaders, hex.EncodeToString(bodyHash[:]),
-	}, "\n")
-	reqHash := sha256.Sum256([]byte(canonicalReq))
-	stringToSign := "SDK-HMAC-SHA256\n" + sdkDate + "\n" + hex.EncodeToString(reqHash[:])
-	mac := hmac.New(sha256.New, []byte(secretKey))
-	_, _ = mac.Write([]byte(stringToSign))
-	sig := hex.EncodeToString(mac.Sum(nil))
-	req.Header.Set("Authorization", fmt.Sprintf("SDK-HMAC-SHA256 Access=%s, SignedHeaders=%s, Signature=%s", accessKey, signedHeaders, sig))
 }

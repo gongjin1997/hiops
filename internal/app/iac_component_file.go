@@ -18,7 +18,7 @@ import (
 func (s *Server) iacAgentBackend() deploy.IACAgentOperations {
 	return deploy.IACAgentOperations{
 		Authorize: s.authorizeIACComponent, Files: s.options.IACFileRules, ModelFiles: s.modelFileTransport(),
-		ModelScripts: s.modelScriptTransport(), SendAPIRules: s.platformServer().options.SendAPIRules,
+		ModelScripts: s.modelScriptTransport(),
 		Scripts: s.options.IACScriptRules, Nodes: s.nativeIACNodes, SaltNodes: s.saltIACNodes,
 	}
 }

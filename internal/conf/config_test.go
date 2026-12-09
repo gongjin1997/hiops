@@ -100,7 +100,6 @@ func TestTransitionConfigParsingValidationAndSummary(t *testing.T) {
 	swSKFile := writeSecret(t, "sw-sk", "sk-secret-soft-012\n")
 	regAuthFile := writeSecret(t, "reg-auth.json", `{"127.0.0.1:5000":{"username":"reguser","password":"reg-password-secret"}}`)
 	caFile := writeSecret(t, "reg-ca.pem", "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n")
-	sendAPIFile := writeSecret(t, "sendapi.json", `[{"environment":"prod-a","appId":"app-a","urlPrefix":"https://127.0.0.1/api/","accessKey":"api-ak-secret","secretKey":"api-sk-secret"}]`)
 
 	yamlPath := filepath.Join(dir, "hiops.yaml")
 	yamlBody := `
@@ -132,7 +131,6 @@ transition:
   import_path_keyword: "deploy_manifest"
   import_day_count: 14
   upstreams: '{"svc":"http://127.0.0.1:18081"}'
-  send_api_allowlist_file: "` + sendAPIFile + `"
   stack_status_registrations: '[]'
   stack_ops_commands: '[]'
   installed_environment: "prod-a"
@@ -157,8 +155,7 @@ transition:
 	}
 	if sec.ObjectStoreAccessKey != "ak-secret-default-123" || sec.ObjectStoreSecretKey != "sk-secret-default-456" ||
 		sec.SoftwareObjectStoreAccessKey != "ak-secret-soft-789" || sec.SoftwareObjectStoreSecretKey != "sk-secret-soft-012" ||
-		!strings.Contains(sec.KittingRegistries, "reg-password-secret") ||
-		!strings.Contains(sec.SendAPIAllowlist, "api-sk-secret") {
+		!strings.Contains(sec.KittingRegistries, "reg-password-secret") {
 		t.Fatal("transition secret files were not loaded cleanly")
 	}
 
@@ -177,7 +174,6 @@ transition:
 		"transition.import_path_keyword=已配置",
 		"transition.import_day_count=已配置",
 		"transition.upstreams=已配置",
-		"transition.send_api_allowlist=已配置(文件)",
 		"transition.stack_status_registrations=已配置",
 		"transition.stack_ops_commands=已配置",
 		"transition.installed_environment=已配置",
@@ -190,7 +186,7 @@ transition:
 	for _, secret := range []string{
 		"ak-secret-default-123", "sk-secret-default-456",
 		"ak-secret-soft-789", "sk-secret-soft-012",
-		"reg-password-secret", "api-ak-secret", "api-sk-secret",
+		"reg-password-secret",
 	} {
 		if strings.Contains(summary, secret) {
 			t.Fatalf("summary leaked transition secret %q:\n%s", secret, summary)
@@ -274,7 +270,6 @@ func TestLoadRejectsUnknownYAMLKeyAndBadValues(t *testing.T) {
 	badSM4 := writeSecret(t, "bad-sm4", "bad-sm4-key")
 	badEnvKeys := writeSecret(t, "bad-env-keys", `{"env1":"too-short"}`)
 	badRegJSON := writeSecret(t, "bad-reg.json", `not-json-secret`)
-	badSendAPIJSON := writeSecret(t, "bad-sendapi.json", `{"not":"an-array"}`)
 
 	cases := []struct {
 		name   string
@@ -305,7 +300,6 @@ func TestLoadRejectsUnknownYAMLKeyAndBadValues(t *testing.T) {
 		{"transition negative import day count", []string{"HIOPS_TRANSITION_IMPORT_DAY_COUNT=-1"}, ""},
 		{"transition malformed upstreams json", []string{"HIOPS_TRANSITION_UPSTREAMS=[1,2]"}, ""},
 		{"transition malformed registries file", []string{"HIOPS_TRANSITION_KITTING_REGISTRIES_FILE=" + badRegJSON}, "not-json-secret"},
-		{"transition malformed send api file", []string{"HIOPS_TRANSITION_SEND_API_ALLOWLIST_FILE=" + badSendAPIJSON}, ""},
 		{"transition malformed stack status json", []string{"HIOPS_TRANSITION_STACK_STATUS_REGISTRATIONS={}"}, ""},
 		{"transition malformed stack ops json", []string{"HIOPS_TRANSITION_STACK_OPS_COMMANDS={}"}, ""},
 		{"transition invalid installed env", []string{"HIOPS_TRANSITION_INSTALLED_ENVIRONMENT=  padded  "}, ""},
