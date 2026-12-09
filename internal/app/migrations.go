@@ -150,6 +150,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 104, Name: "环境接口调用规则与加密凭据存储", DDL: deploy.APICallRuleSchema, PerEnvironment: true},
 		{Version: 105, Name: "统一 IAM 角色、用户组、绑定、收窄策略与菜单配置", DDL: iam.AuthorizationSchema, PerEnvironment: false},
 		{Version: 106, Name: "认证增强（密码历史、失败锁定、TOTP 双因素、会话安全与可选 SSO）", DDL: iam.AuthSecuritySchema, PerEnvironment: false},
+		{Version: 107, Name: "个人访问令牌与服务账号", DDL: iam.TokensSchema, PerEnvironment: false},
 	}
 }
 

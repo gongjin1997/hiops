@@ -606,62 +606,125 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 		return next
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
-		actor, ok := s.actor(w, r)
-		if !ok {
-			return
-		}
-		if !isSecurityGateExemptRoute(spec.Pattern) {
-			if st, err := s.passwordStatus(r.Context(), actor.ID); err == nil {
-				if st.MustChangePassword || st.PasswordExpired {
-					fail(w, http.StatusForbidden, "密码须修改后方可继续操作，请先完成改密")
-					return
-				}
-				if st.MFAEnrollmentRequired {
-					fail(w, http.StatusForbidden, "平台策略要求平台管理员必须开启双因素认证，请先完成 TOTP 绑定")
-					return
-				}
+		var actor Actor
+		subjectType := SubjectUser
+		subjectID := ""
+		var bt *bearerTokenIdentity
+		if _, isBearer := IsIAMBearerToken(r.Header.Get("Authorization")); isBearer {
+			var err error
+			bt, err = s.authenticateBearerToken(r)
+			if errors.Is(err, sql.ErrNoRows) {
+				fail(w, http.StatusUnauthorized, "访问令牌无效、已过期或已吊销")
+				return
 			}
-		}
-		if spec.Scope == httpx.ScopeAuthenticated {
-			next(w, r)
-			return
-		}
-		// Check optional platform permission first when declared on an env-management route.
-		if spec.PlatformPermission != "" {
-			pDec, err := Evaluate(r.Context(), s.DB, AuthzRequest{
-				SubjectType: SubjectUser,
-				SubjectID:   actor.ID,
-				Permission:  spec.PlatformPermission,
-				ScopeType:   ScopePlatform,
-			})
 			if err != nil {
 				internalError(w, err)
 				return
 			}
-			if pDec.Allowed {
-				if spec.EnvParam != "" {
-					if envID := r.PathValue(spec.EnvParam); envID != "" {
-						httpx.ObserveProject(r, envID)
+			actor = bt.Actor
+			subjectType = bt.OwnerType
+			subjectID = bt.OwnerID
+		} else {
+			var ok bool
+			actor, ok = s.actor(w, r)
+			if !ok {
+				return
+			}
+			subjectID = actor.ID
+			if !isSecurityGateExemptRoute(spec.Pattern) {
+				if st, err := s.passwordStatus(r.Context(), actor.ID); err == nil {
+					if st.MustChangePassword || st.PasswordExpired {
+						fail(w, http.StatusForbidden, "密码须修改后方可继续操作，请先完成改密")
+						return
+					}
+					if st.MFAEnrollmentRequired {
+						fail(w, http.StatusForbidden, "平台策略要求平台管理员必须开启双因素认证，请先完成 TOTP 绑定")
+						return
 					}
 				}
-				actor.Role = "admin"
+			}
+		}
+
+		// Helper to filter required permissions against optional token permission narrowing.
+		filterTokenPerms := func(candidates ...string) ([]string, bool) {
+			clean := make([]string, 0, len(candidates))
+			for _, p := range candidates {
+				if p != "" && !slices.Contains(clean, p) {
+					clean = append(clean, p)
+				}
+			}
+			if bt == nil || len(bt.ScopePerms) == 0 {
+				return clean, true
+			}
+			matched := make([]string, 0, len(clean))
+			for _, p := range clean {
+				if slices.Contains(bt.ScopePerms, p) {
+					matched = append(matched, p)
+				}
+			}
+			return matched, len(matched) > 0
+		}
+
+		if spec.Scope == httpx.ScopeAuthenticated {
+			if bt != nil {
 				ctx := withAuthorizedContext(r.Context(), authorizedContext{
 					actor:    actor,
-					scope:    httpx.ScopePlatform,
-					envID:    r.PathValue(spec.EnvParam),
-					decision: pDec,
+					scope:    httpx.ScopeAuthenticated,
+					decision: AuthzDecision{Allowed: true},
 				})
 				next(w, r.WithContext(ctx))
 				return
 			}
+			next(w, r)
+			return
+		}
+
+		// Check optional platform permission first when declared on an env-management route.
+		if spec.PlatformPermission != "" && (bt == nil || len(bt.ScopeEnvs) == 0) {
+			if pPerms, ok := filterTokenPerms(spec.PlatformPermission); ok && len(pPerms) > 0 {
+				pDec, err := Evaluate(r.Context(), s.DB, AuthzRequest{
+					SubjectType: subjectType,
+					SubjectID:   subjectID,
+					Permission:  pPerms[0],
+					ScopeType:   ScopePlatform,
+				})
+				if err != nil {
+					internalError(w, err)
+					return
+				}
+				if pDec.Allowed {
+					if spec.EnvParam != "" {
+						if envID := r.PathValue(spec.EnvParam); envID != "" {
+							httpx.ObserveProject(r, envID)
+						}
+					}
+					actor.Role = "admin"
+					ctx := withAuthorizedContext(r.Context(), authorizedContext{
+						actor:    actor,
+						scope:    httpx.ScopePlatform,
+						envID:    r.PathValue(spec.EnvParam),
+						decision: pDec,
+					})
+					next(w, r.WithContext(ctx))
+					return
+				}
+			}
 		}
 
 		if spec.Scope == httpx.ScopePlatform {
+			if bt != nil && len(bt.ScopeEnvs) > 0 {
+				fail(w, http.StatusForbidden, "访问令牌已收窄至指定环境，无平台级接口权限")
+				return
+			}
+			allowedPerms, ok := filterTokenPerms(append([]string{spec.Permission}, spec.AnyOf...)...)
+			if !ok {
+				fail(w, http.StatusForbidden, "访问令牌未包含此操作所需权限")
+				return
+			}
 			dec, err := Evaluate(r.Context(), s.DB, AuthzRequest{
-				SubjectType: SubjectUser,
-				SubjectID:   actor.ID,
-				Permission:  spec.Permission,
-				AnyOf:       spec.AnyOf,
+				SubjectType: subjectType,
+				SubjectID:   subjectID,
+				AnyOf:       allowedPerms,
 				ScopeType:   ScopePlatform,
 			})
 			if err != nil {
@@ -700,11 +763,20 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 			return
 		}
 
+		if bt != nil && len(bt.ScopeEnvs) > 0 && !slices.Contains(bt.ScopeEnvs, envID) {
+			fail(w, http.StatusForbidden, "访问令牌未授权访问该环境")
+			return
+		}
+		allowedPerms, ok := filterTokenPerms(append([]string{spec.Permission}, spec.AnyOf...)...)
+		if !ok {
+			fail(w, http.StatusForbidden, "访问令牌未包含此操作所需权限")
+			return
+		}
+
 		req := AuthzRequest{
-			SubjectType: SubjectUser,
-			SubjectID:   actor.ID,
-			Permission:  spec.Permission,
-			AnyOf:       spec.AnyOf,
+			SubjectType: subjectType,
+			SubjectID:   subjectID,
+			AnyOf:       allowedPerms,
 			ScopeType:   string(spec.Scope),
 			EnvID:       envID,
 		}

@@ -928,6 +928,7 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	s.registerIdentity(m)
 	iamSvc.RegisterRBAC(m)
 	iamSvc.RegisterAuthSecurity(m)
+	iamSvc.RegisterTokens(m)
 	s.approvalService().RegisterRoutes(m)
 	s.registerNativeAccounts(m)
 	s.registerSystemEnvironments(m)
@@ -958,6 +959,7 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	s.registerStackOpsRoutes(m)
 	s.registerScriptRegistryRoutes(m)
 	s.registerAPICallRulesRoutes(m)
+	s.registerConfigFilesFetchRoute(m)
 	s.gatewayService().RegisterNativeRoutes(m)
 	notFoundAPI := func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "接口不存在") }
 	m.HandleFunc("/api/", notFoundAPI)

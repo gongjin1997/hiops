@@ -68,6 +68,16 @@ func (s *Service) registerIdentity(m *http.ServeMux) {
 }
 
 func (s *Service) sessionActor(r *http.Request) (Actor, error) {
+	if ac, ok := authorizedFromContext(r.Context()); ok && ac.actor.ID != "" {
+		return ac.actor, nil
+	}
+	if _, ok := IsIAMBearerToken(r.Header.Get("Authorization")); ok {
+		bt, err := s.authenticateBearerToken(r)
+		if err != nil {
+			return Actor{}, err
+		}
+		return bt.Actor, nil
+	}
 	c, err := r.Cookie(sessionCookieName)
 	if err != nil {
 		return Actor{}, err
