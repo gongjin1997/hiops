@@ -68,15 +68,21 @@ type riskEnvelope struct {
 }
 
 func canonicalRiskOperation(op string) string {
-	switch strings.ToLower(op) {
+	switch strings.ToLower(strings.TrimSpace(op)) {
 	case RiskClearInstallation:
 		return RiskClearInstallation
-	case RiskSendFile, "sendfile", "/basicom/sendfile/start", httpx.LegacyPrefix + "/foundation/api/basicom/sendfile/start":
+	case RiskSendFile, "file.dispatch", "sendfile", "/basicom/sendfile/start", httpx.LegacyPrefix + "/foundation/api/basicom/sendfile/start":
 		return RiskSendFile
 	case RiskPushFile, "pushfile", "/basicom/pushfile/start", httpx.LegacyPrefix + "/foundation/api/basicom/pushfile/start":
 		return RiskPushFile
-	case RiskRunScript, "runscript", "/basicom/runscript/start", httpx.LegacyPrefix + "/foundation/api/basicom/runscript/start":
+	case RiskRunScript, "command.run", "runscript", "/basicom/runscript/start", httpx.LegacyPrefix + "/foundation/api/basicom/runscript/start":
 		return RiskRunScript
+	case RiskCollectFile, "basicom.collectfile":
+		return RiskCollectFile
+	case RiskTemplateScript:
+		return RiskTemplateScript
+	case RiskStackCommand:
+		return RiskStackCommand
 	}
 	return ""
 }
@@ -143,6 +149,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST "+LegacyRiskAPI+"/initialization", s.riskInitialize)
 	m.HandleFunc("POST "+LegacyRiskAPI+"/"+httpx.LegacyRiskCheckSegment, s.riskCheckNumber)
 	s.registerRiskOrders(m)
+	s.registerApprovalCenterRoutes(m)
 }
 
 func riskResponse(w http.ResponseWriter, status int, data any, cause string, escape bool) {
