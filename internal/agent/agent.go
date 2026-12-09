@@ -119,6 +119,8 @@ func Run(ctx context.Context, opts Options) error {
 	if opts.ReportInventory != nil {
 		reportInventory = *opts.ReportInventory
 	} else if raw := strings.TrimSpace(os.Getenv("HIOPS_AGENT_REPORT_INVENTORY")); raw != "" {
+		// 独立节点进程选项回退：cmd/hiops-agent 默认经 internal/conf 注入 opts.ReportInventory；
+		// 仅当外部调用方直接构造 agent.Options 未显式赋值时回退到节点环境变量。
 		reportInventory = raw == "1" || strings.EqualFold(raw, "true")
 	}
 	inventoryInterval := opts.InventoryInterval

@@ -13,6 +13,7 @@ import (
 
 func (s *Service) registerSystemIntegrations(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/integrations/status", Permission: iam.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readSystemIntegrationsStatus)
+	s.registerSystemSettings(m)
 }
 
 type objectStoreRepoSummary struct {
@@ -50,8 +51,12 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	repos := s.listSanitizedObjectStoreRepos(ctx)
 	envRegistries := s.listSanitizedEnvRegistries(ctx)
 
-	allowlist := objectstore.OutboundAllowlistFromEnv()
-	strictSSRF := objectstore.OutboundStrictFromEnv()
+	policy := objectstore.CurrentOutboundPolicy(ctx)
+	allowlist := policy.Allowlist
+	if allowlist == nil {
+		allowlist = []string{}
+	}
+	strictSSRF := policy.Strict
 
 	defaultSig := strings.TrimSpace(s.Delivery.Storage.SignatureVersion)
 	if defaultSig == "" {
@@ -82,7 +87,7 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 			"strictMode":      strictSSRF,
 			"allowlist":       allowlist,
 			"metadataBlocked": true,
-			"guardWired":      []string{"sendAPI", "objectStore", "registry"},
+			"guardWired":      []string{"sendAPI", "objectStore", "registry", "serviceCheck", "approvalWebhook", "componentURL", "fileSignature"},
 		},
 		"objectStorage": map[string]any{
 			"defaultSignatureVersion": defaultSig,

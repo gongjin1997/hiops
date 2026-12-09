@@ -1,0 +1,256 @@
+package environment
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+
+	auditpkg "hiops/internal/audit"
+	"hiops/internal/httpx"
+	"hiops/internal/iam"
+	"hiops/internal/objectstore"
+)
+
+// SystemSettingsSchema (Migration v121, PerEnvironment: false) persists platform-level
+// runtime settings maintained inside "系统管理 › 集成配置" (方案 3.9, P4-15).
+const SystemSettingsSchema = `
+CREATE TABLE IF NOT EXISTS system_settings (
+ key text PRIMARY KEY,
+ category text NOT NULL,
+ value jsonb NOT NULL,
+ updated_by text NOT NULL DEFAULT '',
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS system_settings_category_idx ON system_settings(category, key);
+`
+
+const (
+	SettingOutboundStrict    = "security.outbound_strict"
+	SettingOutboundAllowlist = "security.outbound_allowlist"
+)
+
+// SecuritySettingsView describes the live security system settings maintained in DB.
+type SecuritySettingsView struct {
+	OutboundStrict    bool       `json:"outboundStrict"`
+	OutboundAllowlist []string   `json:"outboundAllowlist"`
+	UpdatedBy         string     `json:"updatedBy,omitempty"`
+	UpdatedAt         *time.Time `json:"updatedAt,omitempty"`
+}
+
+// SecuritySettingsInput is the request payload for PUT /api/v1/system/settings/security.
+type SecuritySettingsInput struct {
+	OutboundStrict    *bool    `json:"outboundStrict"`
+	OutboundAllowlist []string `json:"outboundAllowlist"`
+	AllowlistText     *string  `json:"allowlistText,omitempty"`
+}
+
+func (s *Service) registerSystemSettings(m *http.ServeMux) {
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings", Permission: iam.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readAllSystemSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/security", Permission: iam.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readSecuritySettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/security", Permission: iam.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.updateSecuritySettings)
+}
+
+// ReadOutboundPolicy loads the live outbound SSRF protection settings directly from system_settings.
+func ReadOutboundPolicy(ctx context.Context, db *sql.DB) objectstore.OutboundPolicy {
+	if db == nil {
+		return objectstore.OutboundPolicy{}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	rows, err := db.QueryContext(ctx, `SELECT key, value FROM system_settings WHERE key IN ($1, $2)`, SettingOutboundStrict, SettingOutboundAllowlist)
+	if err != nil {
+		return objectstore.OutboundPolicy{}
+	}
+	defer rows.Close()
+	var policy objectstore.OutboundPolicy
+	for rows.Next() {
+		var key string
+		var raw []byte
+		if err := rows.Scan(&key, &raw); err != nil {
+			continue
+		}
+		switch key {
+		case SettingOutboundStrict:
+			var b bool
+			if json.Unmarshal(raw, &b) == nil {
+				policy.Strict = b
+			}
+		case SettingOutboundAllowlist:
+			var list []string
+			if json.Unmarshal(raw, &list) == nil {
+				policy.Allowlist = list
+			}
+		}
+	}
+	if len(policy.Allowlist) > 0 {
+		policy.Strict = true
+	}
+	return policy
+}
+
+func (s *Service) loadSecuritySettingsView(ctx context.Context) (SecuritySettingsView, error) {
+	view := SecuritySettingsView{OutboundAllowlist: []string{}}
+	rows, err := s.DB.QueryContext(ctx, `SELECT key, value, updated_by, updated_at FROM system_settings WHERE category = 'security' ORDER BY key`)
+	if err != nil {
+		return view, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key, by string
+		var raw []byte
+		var at time.Time
+		if err := rows.Scan(&key, &raw, &by, &at); err != nil {
+			return view, err
+		}
+		switch key {
+		case SettingOutboundStrict:
+			_ = json.Unmarshal(raw, &view.OutboundStrict)
+		case SettingOutboundAllowlist:
+			var list []string
+			if json.Unmarshal(raw, &list) == nil && list != nil {
+				view.OutboundAllowlist = list
+			}
+		}
+		if view.UpdatedAt == nil || at.After(*view.UpdatedAt) {
+			t := at
+			view.UpdatedAt = &t
+			view.UpdatedBy = by
+		}
+	}
+	return view, rows.Err()
+}
+
+func (s *Service) readAllSystemSettings(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.actor(w, r); !ok {
+		return
+	}
+	sec, err := s.loadSecuritySettingsView(r.Context())
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"security": sec,
+	})
+}
+
+func (s *Service) readSecuritySettings(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.actor(w, r); !ok {
+		return
+	}
+	sec, err := s.loadSecuritySettingsView(r.Context())
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, 200, sec)
+}
+
+func (s *Service) updateSecuritySettings(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.actor(w, r)
+	if !ok {
+		return
+	}
+	var in SecuritySettingsInput
+	if !decode(w, r, &in) {
+		return
+	}
+	cur, err := s.loadSecuritySettingsView(r.Context())
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	strict := cur.OutboundStrict
+	if in.OutboundStrict != nil {
+		strict = *in.OutboundStrict
+	}
+	allowlist := cur.OutboundAllowlist
+	if in.AllowlistText != nil {
+		parsed, err := objectstore.ParseOutboundAllowlist(*in.AllowlistText)
+		if err != nil {
+			fail(w, 422, err.Error())
+			return
+		}
+		allowlist = parsed
+	} else if in.OutboundAllowlist != nil {
+		clean := make([]string, 0, len(in.OutboundAllowlist))
+		seen := make(map[string]bool, len(in.OutboundAllowlist))
+		for _, item := range in.OutboundAllowlist {
+			trimmed := strings.TrimSpace(item)
+			if trimmed == "" {
+				continue
+			}
+			if err := objectstore.ValidateOutboundAllowlistEntry(trimmed); err != nil {
+				fail(w, 422, err.Error())
+				return
+			}
+			if !seen[trimmed] {
+				seen[trimmed] = true
+				clean = append(clean, trimmed)
+			}
+		}
+		allowlist = clean
+	}
+	if allowlist == nil {
+		allowlist = []string{}
+	}
+
+	strictRaw, _ := json.Marshal(strict)
+	allowRaw, _ := json.Marshal(allowlist)
+
+	tx, err := s.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+
+	for _, kv := range []struct {
+		key string
+		val []byte
+	}{
+		{SettingOutboundStrict, strictRaw},
+		{SettingOutboundAllowlist, allowRaw},
+	} {
+		if _, err := tx.ExecContext(r.Context(), `
+INSERT INTO system_settings (key, category, value, updated_by, updated_at)
+VALUES ($1, 'security', $2::jsonb, $3, now())
+ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`,
+			kv.key, kv.val, actor.ID); err != nil {
+			internalError(w, err)
+			return
+		}
+	}
+
+	if err := auditpkg.RecordPlatform(r.Context(), tx, auditpkg.Event{
+		ActorType:    "user",
+		ActorID:      actor.ID,
+		ActorName:    actor.Name,
+		Action:       "system.settings.security.update",
+		ResourceType: "system_settings",
+		ResourceID:   "security",
+		Outcome:      "success",
+		Detail: map[string]any{
+			"outboundStrict":    strict,
+			"outboundAllowlist": allowlist,
+		},
+	}); err != nil {
+		internalError(w, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		internalError(w, err)
+		return
+	}
+
+	updated, err := s.loadSecuritySettingsView(r.Context())
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, 200, updated)
+}

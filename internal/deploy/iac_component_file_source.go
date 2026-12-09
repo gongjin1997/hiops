@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/objectstore"
 )
 
 // A registration is the exact mapping from an original request to a managed
@@ -224,15 +225,16 @@ func (s service) openIACFile(ctx context.Context, rule IACFileRule) (io.ReadClos
 		}
 		return f, size, nil
 	case "url":
+		if err := objectstore.CheckOutboundURLPolicy(ctx, rule.Reference); err != nil {
+			return nil, 0, modelError("目标地址被出站安全策略拦截: " + err.Error())
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rule.Reference, nil)
 		if err != nil {
 			return nil, 0, unavailable
 		}
 		req.Header.Set("Accept-Encoding", "identity")
-		tr := http.DefaultTransport.(*http.Transport).Clone()
-		tr.Proxy = nil
+		tr := objectstore.NewSafeOutboundTransport(30*time.Second, false)
 		tr.DisableCompression = true
-		tr.DisableKeepAlives = true
 		client := http.Client{Transport: tr, Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		res, err := client.Do(req)
 		if err != nil {

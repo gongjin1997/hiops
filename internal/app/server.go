@@ -37,6 +37,7 @@ import (
 type Options struct {
 	EnrollmentAgentBinary     string
 	SoftwarePackageRoot       string
+	SoftwareStageDir          string
 	Maintenance               MaintenanceOptions
 	Upgrade                   upgrade.Source
 	EnvironmentDSN            string
@@ -95,6 +96,12 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	if options.AuditSigner != nil {
 		auditpkg.SetActiveAuditSigner(options.AuditSigner)
 	}
+	if strings.TrimSpace(options.SoftwareStageDir) != "" {
+		software.SetStagingDirectory(options.SoftwareStageDir)
+	}
+	objectstore.SetOutboundPolicyProvider(func(c context.Context) objectstore.OutboundPolicy {
+		return environment.ReadOutboundPolicy(c, db)
+	})
 	s := &Server{DB: db, options: options}
 	iamSvc, err := iam.NewService(db, options.SecureCookie, legacyAPIV1Prefix, originalSystem, s.legacyProject, s.legacyAppID)
 	if err != nil {

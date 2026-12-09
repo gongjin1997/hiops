@@ -165,6 +165,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 118, Name: "接口网关旧控制面表暂存", DDL: gateway.UnifiedGatewayPreControlSchema, PerEnvironment: false},
 		{Version: 119, Name: "接口规则、上游、调用记录与限流合一", DDL: gateway.UnifiedGatewayEnvSchema, PerEnvironment: true},
 		{Version: 120, Name: "原生接口规则、调用与限流迁入环境表", DDL: gateway.UnifiedGatewayPostControlSchema, PerEnvironment: false},
+		{Version: 121, Name: "平台系统设置表", DDL: environment.SystemSettingsSchema, PerEnvironment: false},
 	}
 }
 

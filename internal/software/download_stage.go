@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -24,11 +25,32 @@ const (
 	sweepPeriod = 15 * time.Minute
 )
 
-func stagingDirectory() string {
-	if directory := os.Getenv("HIOPS_SOFTWARE_STAGE_DIR"); directory != "" {
-		return directory
+var (
+	stageDirMu     sync.RWMutex
+	configuredRoot string
+)
+
+// SetStagingDirectory injects the startup-configured software.stage_dir path
+// loaded via internal/conf (方案 3.9). Empty value reverts to the default temp root.
+func SetStagingDirectory(dir string) {
+	stageDirMu.Lock()
+	configuredRoot = strings.TrimSpace(dir)
+	stageDirMu.Unlock()
+}
+
+// StagingDirectory returns the active download staging root directory.
+func StagingDirectory() string {
+	stageDirMu.RLock()
+	dir := configuredRoot
+	stageDirMu.RUnlock()
+	if dir != "" {
+		return dir
 	}
 	return filepath.Join(os.TempDir(), "hiops-downloads-"+strconv.Itoa(os.Geteuid()))
+}
+
+func stagingDirectory() string {
+	return StagingDirectory()
 }
 
 // NewDownloadStage creates a workspace held by an exclusive operating-system lock until

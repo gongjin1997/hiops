@@ -41,7 +41,6 @@ security:
   config_work_key_file: "` + workKeyFile + `"
   sm4_work_key_file: "` + sm4File + `"
   encrypt_algorithm: "sm4"
-  outbound_strict: true
 delivery:
   kit_root: "/srv/kits"
   parameter_archive_months: 6
@@ -89,6 +88,49 @@ maintenance:
 	}
 	if !strings.Contains(summary, "127.0.0.1:19090") || !strings.Contains(summary, "postgres://hiops:xxxxx@127.0.0.1:5432/hiops") {
 		t.Fatalf("unexpected summary output:\n%s", summary)
+	}
+}
+
+func TestMovedOutboundSettingsAndWarnings(t *testing.T) {
+	dir := t.TempDir()
+	// 1. hiops.yaml with moved security.outbound_strict must fail with UI guidance.
+	yamlStrict := filepath.Join(dir, "strict.yaml")
+	if err := os.WriteFile(yamlStrict, []byte("security:\n  outbound_strict: true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Load(yamlStrict, nil); err == nil || !strings.Contains(err.Error(), "系统管理 › 集成配置 › 安全") {
+		t.Fatalf("expected moved-key hint for security.outbound_strict, got %v", err)
+	}
+	// 2. hiops.yaml with moved security.outbound_allowlist must fail with UI guidance.
+	yamlAllow := filepath.Join(dir, "allow.yaml")
+	if err := os.WriteFile(yamlAllow, []byte("security:\n  outbound_allowlist: \"10.0.0.0/8\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Load(yamlAllow, nil); err == nil || !strings.Contains(err.Error(), "系统管理 › 集成配置 › 安全") {
+		t.Fatalf("expected moved-key hint for security.outbound_allowlist, got %v", err)
+	}
+	// 3. Env vars for moved outbound keys & removed session_ttl must fail with UI guidance.
+	for _, kv := range []string{
+		"HIOPS_SECURITY_OUTBOUND_STRICT=true",
+		"HIOPS_SECURITY_OUTBOUND_ALLOWLIST=10.0.0.0/8",
+		"HIOPS_SECURITY_SESSION_TTL=12h",
+	} {
+		if _, _, err := Load("", []string{kv}); err == nil || !strings.Contains(err.Error(), "系统管理 › 集成配置 › 安全") {
+			t.Fatalf("expected moved-key hint for %s, got %v", kv, err)
+		}
+	}
+	// 4. Missing audit HMAC key & configured transition.stack_ops_commands emit clear warnings.
+	yamlWarn := filepath.Join(dir, "warn.yaml")
+	if err := os.WriteFile(yamlWarn, []byte("transition:\n  stack_ops_commands: '[{\"name\":\"restart\"}]'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, sec, err := Load(yamlWarn, nil)
+	if err != nil {
+		t.Fatalf("Load warn yaml failed: %v", err)
+	}
+	summary := cfg.Summary(sec)
+	if !strings.Contains(summary, "audit.hmac_key_file") || !strings.Contains(summary, "堆栈运维") {
+		t.Fatalf("expected warnings for missing audit HMAC key and transition.stack_ops_commands, got:\n%s", summary)
 	}
 }
 

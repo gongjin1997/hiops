@@ -26,6 +26,7 @@ import (
 )
 
 func main() {
+	// 启动前尽早启用日志脱敏；待 P4-15 将日志脱敏词迁入数据库系统设置后移除此处的启动前环境变量回退。
 	log.SetOutput(httpx.NewSensitiveLogWriter(os.Stderr, httpx.ParseSensitiveLogWords(os.Getenv("HIOPS_SECURITY_SENSITIVE_WORDS"))))
 	if err := run(os.Args[1:], os.Stdout); err != nil {
 		log.Fatal(err)
@@ -62,6 +63,7 @@ func run(args []string, stdout io.Writer) error {
 		return err
 	}
 	log.SetOutput(httpx.NewSensitiveLogWriter(os.Stderr, httpx.ParseSensitiveLogWords(cfg.Security.SensitiveWords)))
+	software.SetStagingDirectory(cfg.Software.StageDir)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

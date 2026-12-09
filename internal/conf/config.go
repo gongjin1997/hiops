@@ -60,10 +60,7 @@ type SecurityConfig struct {
 	ConfigEnvWorkKeysFile    string `yaml:"config_env_work_keys_file"`
 	SM4WorkKeyFile           string `yaml:"sm4_work_key_file"`
 	EncryptAlgorithm         string `yaml:"encrypt_algorithm"`
-	OutboundAllowlist        string `yaml:"outbound_allowlist"`
-	OutboundStrict           bool   `yaml:"outbound_strict"`
 	SensitiveWords           string `yaml:"sensitive_words"`
-	SessionTTL               string `yaml:"session_ttl"`
 }
 
 type AgentConfig struct {
@@ -226,6 +223,22 @@ var secretDirectHints = map[string]string{
 	"HIOPS_TRANSITION_KITTING_REGISTRIES":               "HIOPS_TRANSITION_KITTING_REGISTRIES_FILE",
 }
 
+// movedSystemSettingEnvHints lists environment variables that have been moved to
+// in-system database settings (方案 3.9, P4-15) or removed, with actionable guidance.
+var movedSystemSettingEnvHints = map[string]string{
+	"HIOPS_SECURITY_OUTBOUND_ALLOWLIST": "配置项 security.outbound_allowlist（HIOPS_SECURITY_OUTBOUND_ALLOWLIST）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
+	"HIOPS_SECURITY_OUTBOUND_STRICT":    "配置项 security.outbound_strict（HIOPS_SECURITY_OUTBOUND_STRICT）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
+	"HIOPS_SECURITY_SESSION_TTL":        "配置项 security.session_ttl（HIOPS_SECURITY_SESSION_TTL）已移除，会话策略请前往“系统管理 › 集成配置 › 安全”（认证策略）维护",
+}
+
+var movedSystemSettingYAMLHints = map[string]map[string]string{
+	"security": {
+		"outbound_allowlist": "配置项 security.outbound_allowlist 已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
+		"outbound_strict":    "配置项 security.outbound_strict 已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
+		"session_ttl":        "配置项 security.session_ttl 已移除，会话策略请前往“系统管理 › 集成配置 › 安全”（认证策略）维护",
+	},
+}
+
 var knownEnvVars = map[string]bool{
 	"HIOPS_CONFIG_FILE": true,
 
@@ -249,10 +262,7 @@ var knownEnvVars = map[string]bool{
 	"HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE":   true,
 	"HIOPS_SECURITY_SM4_WORK_KEY_FILE":           true,
 	"HIOPS_SECURITY_ENCRYPT_ALGORITHM":           true,
-	"HIOPS_SECURITY_OUTBOUND_ALLOWLIST":          true,
-	"HIOPS_SECURITY_OUTBOUND_STRICT":             true,
 	"HIOPS_SECURITY_SENSITIVE_WORDS":             true,
-	"HIOPS_SECURITY_SESSION_TTL":                 true,
 
 	// agent
 	"HIOPS_AGENT_ALLOW_HTTP":           true,
@@ -436,6 +446,12 @@ func parseEnv(environ []string) (map[string]string, error) {
 				}
 				continue
 			}
+			if hint, isMoved := movedSystemSettingEnvHints[key]; isMoved {
+				if strings.TrimSpace(value) != "" {
+					return nil, errors.New(hint)
+				}
+				continue
+			}
 			if !knownEnvVars[key] && !strings.HasPrefix(key, "HIOPS_AGENT_SUPERVISOR_") {
 				return nil, fmt.Errorf("存在无法识别的配置环境变量 %s", key)
 			}
@@ -455,6 +471,9 @@ func loadYAML(cfg *Config, path string, explicit bool) error {
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil
+	}
+	if err := checkMovedYAMLKeys(raw); err != nil {
+		return fmt.Errorf("配置文件 %s 包含已迁出的配置项: %w", path, err)
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true)
@@ -562,12 +581,7 @@ func applyEnvOverrides(cfg *Config, env map[string]string) error {
 	setString("HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE", &cfg.Security.ConfigEnvWorkKeysFile)
 	setString("HIOPS_SECURITY_SM4_WORK_KEY_FILE", &cfg.Security.SM4WorkKeyFile)
 	setString("HIOPS_SECURITY_ENCRYPT_ALGORITHM", &cfg.Security.EncryptAlgorithm)
-	setString("HIOPS_SECURITY_OUTBOUND_ALLOWLIST", &cfg.Security.OutboundAllowlist)
-	if err := setBool("HIOPS_SECURITY_OUTBOUND_STRICT", &cfg.Security.OutboundStrict); err != nil {
-		return err
-	}
 	setString("HIOPS_SECURITY_SENSITIVE_WORDS", &cfg.Security.SensitiveWords)
-	setString("HIOPS_SECURITY_SESSION_TTL", &cfg.Security.SessionTTL)
 
 	// agent
 	setString("HIOPS_AGENT_SERVER", &cfg.Agent.Server)
@@ -816,12 +830,6 @@ func Validate(cfg Config, s Secrets) error {
 	if alg == "sm4" && strings.TrimSpace(s.SM4WorkKey) == "" {
 		return errors.New("启用 SM4 加密算法时必须配置 HIOPS_SECURITY_SM4_WORK_KEY_FILE")
 	}
-	if ttl := strings.TrimSpace(cfg.Security.SessionTTL); ttl != "" {
-		d, err := time.ParseDuration(ttl)
-		if err != nil || d <= 0 {
-			return errors.New("security.session_ttl 必须为正时长（如 12h）")
-		}
-	}
 
 	if cfg.Audit.GMHMACEnabled && strings.TrimSpace(s.AuditGMHMACKey) == "" {
 		return errors.New("启用 HIOPS_AUDIT_GM_HMAC_ENABLED 时必须配置 HIOPS_AUDIT_GM_HMAC_KEY_FILE")
@@ -1029,8 +1037,8 @@ func (c Config) Summary(s Secrets) string {
 		c.Server.Listen, textOrUnset(c.Server.LANIP), textOrUnset(c.Server.ExternalURL), c.Server.SecureCookie, textOrUnset(c.Server.AgentBinary))
 	fmt.Fprintf(&b, "  database.url=%s database.max_open_conns=%d database.max_idle_conns=%d\n",
 		RedactDSN(s.DatabaseURL), c.Database.MaxOpenConns, c.Database.MaxIdleConns)
-	fmt.Fprintf(&b, "  security.encrypt_algorithm=%s security.outbound_strict=%t security.outbound_allowlist=%s security.credential_key=%s security.config_work_key=%s security.config_env_work_keys=%s security.sm4_work_key=%s security.initial_admin_password=%s\n",
-		alg, c.Security.OutboundStrict, textOrUnset(c.Security.OutboundAllowlist),
+	fmt.Fprintf(&b, "  security.encrypt_algorithm=%s security.credential_key=%s security.config_work_key=%s security.config_env_work_keys=%s security.sm4_work_key=%s security.initial_admin_password=%s (出站地址防护见系统管理 › 集成配置 › 安全)\n",
+		alg,
 		fileStatus(c.Security.CredentialKeyFile, s.CredentialKey),
 		fileStatus(c.Security.ConfigWorkKeyFile, s.ConfigWorkKey),
 		fileStatus(c.Security.ConfigEnvWorkKeysFile, s.ConfigEnvWorkKeys),
@@ -1069,5 +1077,39 @@ func (c Config) Summary(s Secrets) string {
 		configuredStatus(strings.TrimSpace(t.StackOpsCommands) != ""),
 		configuredStatus(strings.TrimSpace(t.InstalledEnvironment) != ""),
 		configuredStatus(strings.TrimSpace(t.InstalledAppID) != ""))
+	for _, w := range c.Warnings(s) {
+		fmt.Fprintf(&b, "  [警告] %s\n", w)
+	}
 	return b.String()
+}
+
+// Warnings returns non-fatal configuration warnings displayed by hiops admin config check and startup logs.
+func (c Config) Warnings(s Secrets) []string {
+	var warnings []string
+	if strings.TrimSpace(s.AuditHMACKey) == "" && (!c.Audit.GMHMACEnabled || strings.TrimSpace(s.AuditGMHMACKey) == "") {
+		warnings = append(warnings, "未配置 audit.hmac_key_file（或国密 HMAC 密钥），新写入的审计记录将标记为“未签名”")
+	}
+	if strings.TrimSpace(c.Transition.StackOpsCommands) != "" {
+		warnings = append(warnings, "transition.stack_ops_commands 已迁至部署模板“堆栈运维”页签维护，当前运行不再读取该配置；请使用 hiops migrate --upgrade-from-previous 导入数据库")
+	}
+	return warnings
+}
+
+func checkMovedYAMLKeys(raw []byte) error {
+	var top map[string]any
+	if err := yaml.Unmarshal(raw, &top); err != nil {
+		return nil
+	}
+	for section, keys := range movedSystemSettingYAMLHints {
+		sub, ok := top[section].(map[string]any)
+		if !ok {
+			continue
+		}
+		for key, hint := range keys {
+			if _, present := sub[key]; present {
+				return errors.New(hint)
+			}
+		}
+	}
+	return nil
 }

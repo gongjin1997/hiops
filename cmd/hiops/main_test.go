@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"hiops/internal/conf"
+	"hiops/internal/software"
 )
 
 func writeTempSecret(t *testing.T, name, value string) string {
@@ -37,6 +38,38 @@ func TestServiceConfigurationErrorReleasesStagingDirectory(t *testing.T) {
 		if strings.HasPrefix(entry.Name(), "transfer-") {
 			t.Fatal("startup left a staging workspace")
 		}
+	}
+}
+
+func TestStageDirFromYAMLOnlyUsedByDownloadStage(t *testing.T) {
+	stageDir := filepath.Join(t.TempDir(), "yaml-stage")
+	if err := os.Mkdir(stageDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HIOPS_SOFTWARE_STAGE_DIR", "")
+	t.Cleanup(func() { software.SetStagingDirectory("") })
+
+	dbFile := writeTempSecret(t, "db.url", "postgres://hiops:pass@127.0.0.1:5432/hiops?sslmode=disable")
+	credFile := writeTempSecret(t, "cred.key", strings.Repeat("a1", 32))
+	yamlPath := filepath.Join(t.TempDir(), "hiops.yaml")
+	body := "database:\n  url_file: \"" + dbFile + "\"\nsecurity:\n  credential_key_file: \"" + credFile + "\"\nsoftware:\n  stage_dir: \"" + stageDir + "\"\n"
+	if err := os.WriteFile(yamlPath, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, sec, err := conf.Load(yamlPath, nil)
+	if err != nil {
+		t.Fatalf("conf.Load failed: %v", err)
+	}
+	if _, err := configuredPlatform(cfg, sec); err != nil {
+		t.Fatalf("configuredPlatform failed: %v", err)
+	}
+	workspace, release, err := software.NewDownloadStage()
+	if err != nil {
+		t.Fatalf("NewDownloadStage failed: %v", err)
+	}
+	defer release()
+	if filepath.Dir(workspace) != stageDir {
+		t.Fatalf("expected staging workspace under YAML stage_dir %q, got %q", stageDir, workspace)
 	}
 }
 

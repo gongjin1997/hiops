@@ -2,12 +2,15 @@ package objectstore
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
-	"os"
 	"strings"
+	"sync"
+	"time"
 )
 
 var cloudMetadataIPs = []net.IP{
@@ -16,40 +19,130 @@ var cloudMetadataIPs = []net.IP{
 	net.ParseIP("fd00:ec2::254"),
 }
 
-// OutboundAllowlistFromEnv reads comma-separated IPs/CIDRs from HIOPS_SECURITY_OUTBOUND_ALLOWLIST.
-func OutboundAllowlistFromEnv() []string {
-	raw := strings.TrimSpace(os.Getenv("HIOPS_SECURITY_OUTBOUND_ALLOWLIST"))
+// OutboundPolicy describes the live outbound SSRF protection settings
+// stored in the database (系统管理 › 集成配置 › 安全).
+type OutboundPolicy struct {
+	Strict    bool     `json:"strictMode"`
+	Allowlist []string `json:"allowlist"`
+}
+
+var (
+	outboundPolicyMu       sync.RWMutex
+	outboundPolicyProvider func(context.Context) OutboundPolicy
+)
+
+// SetOutboundPolicyProvider installs a live provider (typically backed by DB system_settings)
+// consulted on every outbound URL check and dial-time address check.
+func SetOutboundPolicyProvider(fn func(context.Context) OutboundPolicy) {
+	outboundPolicyMu.Lock()
+	outboundPolicyProvider = fn
+	outboundPolicyMu.Unlock()
+}
+
+// SetStaticOutboundPolicy sets a fixed in-memory outbound policy (useful for tests).
+func SetStaticOutboundPolicy(policy OutboundPolicy) {
+	cp := OutboundPolicy{
+		Strict:    policy.Strict,
+		Allowlist: append([]string(nil), policy.Allowlist...),
+	}
+	SetOutboundPolicyProvider(func(context.Context) OutboundPolicy {
+		return OutboundPolicy{
+			Strict:    cp.Strict,
+			Allowlist: append([]string(nil), cp.Allowlist...),
+		}
+	})
+}
+
+// CurrentOutboundPolicy returns the currently active outbound SSRF policy.
+// Defaults to non-strict (metadata & unspecified always blocked) when unconfigured.
+func CurrentOutboundPolicy(ctx context.Context) OutboundPolicy {
+	outboundPolicyMu.RLock()
+	fn := outboundPolicyProvider
+	outboundPolicyMu.RUnlock()
+	if fn == nil {
+		return OutboundPolicy{}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	p := fn(ctx)
+	if len(p.Allowlist) > 0 {
+		// An explicit allowlist always implies strict enforcement against non-whitelisted internal IPs.
+		p.Strict = true
+	}
+	return p
+}
+
+// ParseOutboundAllowlist parses and validates a comma-separated list of IP addresses or CIDRs.
+func ParseOutboundAllowlist(raw string) ([]string, error) {
+	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return nil
+		return []string{}, nil
 	}
 	parts := strings.Split(raw, ",")
 	out := make([]string, 0, len(parts))
+	seen := make(map[string]bool, len(parts))
 	for _, p := range parts {
-		if trimmed := strings.TrimSpace(p); trimmed != "" {
-			out = append(out, trimmed)
+		entry := strings.TrimSpace(p)
+		if entry == "" {
+			continue
+		}
+		if err := ValidateOutboundAllowlistEntry(entry); err != nil {
+			return nil, err
+		}
+		if !seen[entry] {
+			seen[entry] = true
+			out = append(out, entry)
 		}
 	}
-	return out
+	return out, nil
 }
 
-// OutboundStrictFromEnv reports whether strict SSRF mode (blocking all non-whitelisted
-// private/loopback/link-local targets) is active via HIOPS_SECURITY_OUTBOUND_STRICT=true
-// or an explicit HIOPS_SECURITY_OUTBOUND_ALLOWLIST.
-func OutboundStrictFromEnv() bool {
-	if len(OutboundAllowlistFromEnv()) > 0 {
-		return true
+// ValidateOutboundAllowlistEntry validates a single IP or CIDR entry.
+func ValidateOutboundAllowlistEntry(entry string) error {
+	entry = strings.TrimSpace(entry)
+	if entry == "" {
+		return errors.New("出站白名单项不能为空")
 	}
-	v := strings.ToLower(strings.TrimSpace(os.Getenv("HIOPS_SECURITY_OUTBOUND_STRICT")))
-	return v == "1" || v == "true" || v == "yes" || v == "on"
+	if strings.Contains(entry, "/") {
+		ip, _, err := net.ParseCIDR(entry)
+		if err != nil {
+			return fmt.Errorf("出站白名单 CIDR 格式无效: %s", entry)
+		}
+		if isAlwaysBlockedMetadataOrUnspecified(ip) {
+			return fmt.Errorf("出站白名单不允许放行受保护地址: %s", entry)
+		}
+		return nil
+	}
+	ip := net.ParseIP(entry)
+	if ip == nil {
+		return fmt.Errorf("出站白名单 IP 格式无效: %s", entry)
+	}
+	if isAlwaysBlockedMetadataOrUnspecified(ip) {
+		return fmt.Errorf("出站白名单不允许放行受保护地址: %s", entry)
+	}
+	return nil
 }
 
-// CheckOutboundURLPolicy enforces SSRF protection across outbound HTTP clients.
+// CheckOutboundURLPolicy enforces SSRF protection across outbound HTTP clients
+// using the live DB-backed outbound policy (系统管理 › 集成配置 › 安全).
 //   - Always enforces http/https scheme, non-empty host, and blocks cloud metadata IPs
 //     (169.254.169.254 / 169.254.170.2 / fd00:ec2::254) plus unspecified 0.0.0.0/::.
-//   - When HIOPS_SECURITY_OUTBOUND_ALLOWLIST or HIOPS_SECURITY_OUTBOUND_STRICT=true is set,
+//   - When strict mode is enabled or an allowlist is configured in system settings,
 //     enforces full ValidatePublicOutboundURL against the allowlist (blocking any
 //     non-whitelisted loopback/private/link-local address).
 func CheckOutboundURLPolicy(ctx context.Context, rawURL string) error {
+	return checkOutboundURLPolicy(ctx, rawURL, false, nil)
+}
+
+// CheckStrictOutboundURLPolicy ALWAYS enforces strict SSRF protection (blocking loopback,
+// cloud metadata, unspecified, and any private/link-local IP not explicitly permitted in the
+// system outbound allowlist). Used for user-configurable callback URLs such as approval webhooks.
+func CheckStrictOutboundURLPolicy(ctx context.Context, rawURL string) error {
+	return checkOutboundURLPolicy(ctx, rawURL, true, nil)
+}
+
+func checkOutboundURLPolicy(ctx context.Context, rawURL string, alwaysStrict bool, lookup func(context.Context, string) ([]net.IP, error)) error {
 	trimmed := strings.TrimSpace(rawURL)
 	if trimmed == "" {
 		return errors.New("URL不能为空")
@@ -71,21 +164,116 @@ func CheckOutboundURLPolicy(ctx context.Context, rawURL string) error {
 			return fmt.Errorf("不允许访问受保护地址: %s", ip.String())
 		}
 	}
-	allowlist := OutboundAllowlistFromEnv()
-	if len(allowlist) > 0 || OutboundStrictFromEnv() {
-		return ValidatePublicOutboundURL(ctx, trimmed, allowlist)
+	policy := CurrentOutboundPolicy(ctx)
+	if alwaysStrict || policy.Strict || len(policy.Allowlist) > 0 {
+		return ValidateOutboundURLWithResolver(ctx, trimmed, policy.Allowlist, true, lookup)
 	}
 	// Even in default LAN-compatible mode, resolve hostnames and block cloud metadata / unspecified IPs.
 	if net.ParseIP(host) == nil {
-		if addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host); err == nil {
+		var ips []net.IP
+		if lookup != nil {
+			ips, _ = lookup(ctx, host)
+		} else if addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host); err == nil {
 			for _, a := range addrs {
-				if isAlwaysBlockedMetadataOrUnspecified(a.IP) {
-					return fmt.Errorf("不允许访问受保护地址: %s", a.IP.String())
-				}
+				ips = append(ips, a.IP)
+			}
+		}
+		for _, ip := range ips {
+			if isAlwaysBlockedMetadataOrUnspecified(ip) {
+				return fmt.Errorf("不允许访问受保护地址: %s", ip.String())
 			}
 		}
 	}
 	return nil
+}
+
+// SafeOutboundDialContext returns a DialContext that resolves the target hostname at dial time,
+// validates every resolved IP against the live outbound SSRF policy (preventing DNS rebinding),
+// and dials the exact validated IP literal.
+func SafeOutboundDialContext(dialer *net.Dialer, alwaysStrict bool) func(context.Context, string, string) (net.Conn, error) {
+	if dialer == nil {
+		dialer = &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	}
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, fmt.Errorf("无效的目标地址: %s", addr)
+		}
+		policy := CurrentOutboundPolicy(ctx)
+		strict := alwaysStrict || policy.Strict || len(policy.Allowlist) > 0
+
+		var ips []net.IP
+		if ip := net.ParseIP(host); ip != nil {
+			ips = []net.IP{ip}
+		} else {
+			addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil || len(addrs) == 0 {
+				return nil, fmt.Errorf("无法解析主机地址: %s", host)
+			}
+			ips = make([]net.IP, 0, len(addrs))
+			for _, a := range addrs {
+				ips = append(ips, a.IP)
+			}
+		}
+		for _, ip := range ips {
+			if isAlwaysBlockedMetadataOrUnspecified(ip) {
+				return nil, fmt.Errorf("不允许访问受保护地址: %s", ip.String())
+			}
+			if strict && isBlockedOutboundIP(ip, policy.Allowlist, true) {
+				return nil, fmt.Errorf("不允许访问内网地址: %s", ip.String())
+			}
+		}
+		var lastErr error
+		for _, ip := range ips {
+			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			if err == nil {
+				return conn, nil
+			}
+			lastErr = err
+		}
+		return nil, lastErr
+	}
+}
+
+// NewSafeOutboundTransport constructs an HTTP transport with dial-time SSRF validation.
+func NewSafeOutboundTransport(timeout time.Duration, alwaysStrict bool) *http.Transport {
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	return &http.Transport{
+		Proxy:                  nil,
+		DialContext:            SafeOutboundDialContext(&net.Dialer{Timeout: timeout}, alwaysStrict),
+		TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12},
+		TLSHandshakeTimeout:    timeout,
+		ResponseHeaderTimeout:  timeout,
+		MaxResponseHeaderBytes: 64 << 10,
+		DisableKeepAlives:      true,
+	}
+}
+
+// NewSafeOutboundClient constructs an HTTP client protected by dial-time SSRF validation
+// and redirect enforcement. When followRedirects is false, any 3xx redirect is rejected;
+// when true, each redirect hop is re-validated against the outbound URL policy.
+func NewSafeOutboundClient(timeout time.Duration, alwaysStrict bool, followRedirects bool) *http.Client {
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: NewSafeOutboundTransport(timeout, alwaysStrict),
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if !followRedirects {
+				return errors.New("出站安全策略禁止自动跟随重定向")
+			}
+			if len(via) >= 5 {
+				return errors.New("重定向次数过多")
+			}
+			if err := checkOutboundURLPolicy(req.Context(), req.URL.String(), alwaysStrict, nil); err != nil {
+				return fmt.Errorf("重定向目标被出站安全策略拦截: %w", err)
+			}
+			return nil
+		},
+	}
 }
 
 func isAlwaysBlockedMetadataOrUnspecified(ip net.IP) bool {
@@ -100,7 +288,7 @@ func isAlwaysBlockedMetadataOrUnspecified(ip net.IP) bool {
 	return false
 }
 
-// ValidateOutboundURL implements 1.9.13.535 UrlSecurityUtil SSRF protection:
+// ValidateOutboundURL implements UrlSecurityUtil SSRF protection:
 // - Allows only http/https schemes and non-empty host.
 // - Resolves host IPs (or parses literal IP) and always blocks loopback & unspecified addresses.
 // - When whitelist is non-empty, blocks any internal/private/link-local/multicast IP not matched by an exact IP or CIDR in whitelist.

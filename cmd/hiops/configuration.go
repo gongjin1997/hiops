@@ -9,10 +9,10 @@ import (
 	"hiops/internal/conf"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
-	"hiops/internal/deploy"
 	"hiops/internal/gateway"
 	"hiops/internal/node"
 	"hiops/internal/objectstore"
+	"hiops/internal/software"
 	"hiops/internal/upgrade"
 )
 
@@ -50,7 +50,6 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) 
 	if err != nil {
 		return app.Options{}, err
 	}
-	var appDeploy *deploy.Provider
 	if err := delivery.ValidateRegistryCACert(sec.KittingRegistryCACertPEM); err != nil {
 		return app.Options{}, err
 	}
@@ -73,11 +72,13 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) 
 		}
 	}
 
+	software.SetStagingDirectory(cfg.Software.StageDir)
+
 	options := app.Options{
 		EnrollmentAgentBinary: cfg.Server.AgentBinary,
 		SoftwarePackageRoot:   cfg.Software.PackageRoot,
+		SoftwareStageDir:      strings.TrimSpace(cfg.Software.StageDir),
 		StackStatusRules:      stackStatusRules,
-		AppDeploy:             appDeploy,
 		Maintenance:           maintenance,
 		Upgrade:               upgrade.Source{Directory: cfg.Upgrade.Dir, TrustedDigest: cfg.Upgrade.Digest},
 		EnvironmentDSN:        sec.DatabaseURL,
