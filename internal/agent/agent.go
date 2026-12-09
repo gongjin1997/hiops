@@ -176,7 +176,7 @@ func Run(ctx context.Context, opts Options) error {
 				}
 			}
 			if w == nil && (a.operations || a.hasPendingModelFile()) {
-				if a.operations && a.opts.OperationsFile == "" && a.opts.IACOperationsFile == "" && !time.Now().Before(nextScriptSync) {
+				if a.operations && !time.Now().Before(nextScriptSync) {
 					nextScriptSync = time.Now().Add(scriptSyncInterval)
 					if err := a.syncScriptRegistry(ctx); err != nil && ctx.Err() == nil {
 						log.Printf("hiops-agent: 同步已批准脚本登记: %v", err)

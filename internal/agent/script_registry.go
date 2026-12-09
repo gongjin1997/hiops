@@ -18,13 +18,29 @@ import (
 	"hiops/internal/agentproto"
 )
 
-const signedScriptRegistryFilename = "script-registry.signed.json"
+const (
+	signedScriptRegistryFilename = "script-registry.signed.json"
+	scriptSigningKeyFilename     = "script-signing.key.json"
+)
+
+type persistedScriptSigningKey struct {
+	NodeID     string `json:"nodeId"`
+	KeyVersion int    `json:"keyVersion"`
+	KeyHex     string `json:"keyHex"`
+}
 
 func (a *agent) signedScriptCachePath() string {
 	if strings.TrimSpace(a.opts.Root) == "" {
 		return ""
 	}
 	return filepath.Join(a.opts.Root, signedScriptRegistryFilename)
+}
+
+func (a *agent) scriptSigningKeyPath() string {
+	if strings.TrimSpace(a.opts.Root) == "" {
+		return ""
+	}
+	return filepath.Join(a.opts.Root, scriptSigningKeyFilename)
 }
 
 func (a *agent) hasSignedScriptCache() bool {
@@ -36,14 +52,111 @@ func (a *agent) hasSignedScriptCache() bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// syncScriptRegistry fetches the platform-signed approved script registry,
-// verifies its HMAC-SHA256 signature and every content digest before writing
+func (a *agent) loadScriptSigningKey() ([]byte, int, error) {
+	keyPath := a.scriptSigningKeyPath()
+	if keyPath == "" {
+		return nil, 0, basicFileError("节点未配置脚本登记密钥目录")
+	}
+	if _, err := os.Stat(keyPath); errors.Is(err, os.ErrNotExist) {
+		return nil, 0, os.ErrNotExist
+	}
+	raw, err := readLocalOperationFile(keyPath, 64<<10, false)
+	if err != nil {
+		return nil, 0, basicFileError("无法读取节点脚本签名密钥文件")
+	}
+	var stored persistedScriptSigningKey
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&stored); err != nil || dec.Decode(new(any)) != io.EOF {
+		return nil, 0, basicFileError("节点脚本签名密钥文件格式无效")
+	}
+	if strings.TrimSpace(a.opts.NodeID) != "" && stored.NodeID != a.opts.NodeID {
+		return nil, 0, basicFileError("节点脚本签名密钥与当前节点编号不符")
+	}
+	if stored.KeyVersion < 1 {
+		return nil, 0, basicFileError("节点脚本签名密钥版本无效")
+	}
+	keyBytes, err := hex.DecodeString(strings.TrimSpace(stored.KeyHex))
+	if err != nil || len(keyBytes) != agentproto.ScriptSigningKeyBytes {
+		return nil, 0, basicFileError("节点脚本签名密钥内容无效")
+	}
+	return keyBytes, stored.KeyVersion, nil
+}
+
+func (a *agent) saveScriptSigningKey(keyBytes []byte, version int) error {
+	keyPath := a.scriptSigningKeyPath()
+	if keyPath == "" {
+		return basicFileError("节点未配置脚本登记密钥目录")
+	}
+	if len(keyBytes) != agentproto.ScriptSigningKeyBytes || version < 1 {
+		return basicFileError("节点脚本签名密钥无效")
+	}
+	encoded, err := json.Marshal(persistedScriptSigningKey{
+		NodeID:     a.opts.NodeID,
+		KeyVersion: version,
+		KeyHex:     hex.EncodeToString(keyBytes),
+	})
+	if err != nil {
+		return err
+	}
+	return writeSignedScriptCacheAtomic(keyPath, encoded)
+}
+
+func (a *agent) claimScriptSigningKey(ctx context.Context, currentKey []byte, currentVersion int) ([]byte, int, error) {
+	callCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	resp, err := a.requestHeaders(callCtx, http.MethodPost, agentproto.ScriptRegistryKeyPath, "", nil, http.Header{
+		agentproto.ScriptRegistryHeader: {agentproto.ScriptRegistryVersion},
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	resp.Body.Close()
+	if readErr != nil {
+		return nil, 0, readErr
+	}
+	var prov agentproto.ScriptSigningKeyProvision
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&prov); err != nil || dec.Decode(new(any)) != io.EOF {
+		return nil, 0, basicFileError("平台下发的节点脚本签名密钥格式无效")
+	}
+	newKey, err := agentproto.VerifyScriptKeyProvision(&prov, a.opts.NodeID, currentKey, currentVersion)
+	if err != nil {
+		return nil, 0, basicFileError(err.Error())
+	}
+	if err := a.saveScriptSigningKey(newKey, prov.KeyVersion); err != nil {
+		return nil, 0, err
+	}
+	return newKey, prov.KeyVersion, nil
+}
+
+// syncScriptRegistry fetches the platform-signed approved script registry (and revoked digests),
+// provisions or rotates the node's independent random signing key over the authenticated channel
+// when needed, verifies the v2 HMAC-SHA256 signature and every content digest before writing
 // the local cache atomically, and acknowledges synced digests back to the platform.
 func (a *agent) syncScriptRegistry(ctx context.Context) error {
 	cachePath := a.signedScriptCachePath()
 	if cachePath == "" || strings.TrimSpace(a.opts.Token) == "" {
 		return nil
 	}
+	key, keyVer, keyErr := a.loadScriptSigningKey()
+	if keyErr != nil && !errors.Is(keyErr, os.ErrNotExist) {
+		return keyErr
+	}
+	if errors.Is(keyErr, os.ErrNotExist) {
+		var err error
+		key, keyVer, err = a.claimScriptSigningKey(ctx, nil, 0)
+		if err != nil {
+			var statusErr *responseError
+			if errors.As(err, &statusErr) && (statusErr.code == http.StatusNotFound || statusErr.code == http.StatusMethodNotAllowed) {
+				return nil
+			}
+			return err
+		}
+	}
+
 	callCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	resp, err := a.requestHeaders(callCtx, http.MethodGet, agentproto.ScriptRegistryPath, "", nil, http.Header{
@@ -56,6 +169,7 @@ func (a *agent) syncScriptRegistry(ctx context.Context) error {
 		}
 		return err
 	}
+	keyPending := strings.TrimSpace(resp.Header.Get(agentproto.ScriptKeyPendingHeader)) == "1"
 	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	resp.Body.Close()
 	if readErr != nil {
@@ -67,8 +181,20 @@ func (a *agent) syncScriptRegistry(ctx context.Context) error {
 	if err := dec.Decode(&bundle); err != nil || dec.Decode(new(any)) != io.EOF {
 		return basicFileError("平台下发的脚本登记包格式无效")
 	}
-	tokenHash := agentproto.TokenHashHex(a.opts.Token)
-	if err := agentproto.VerifyScriptRegistry(&bundle, a.opts.NodeID, tokenHash); err != nil {
+
+	if keyPending || bundle.KeyVersion > keyVer {
+		newKey, newVer, cerr := a.claimScriptSigningKey(ctx, key, keyVer)
+		if cerr != nil {
+			// If the bundle itself requires a newer key version, fail immediately.
+			if bundle.KeyVersion > keyVer {
+				return cerr
+			}
+		} else {
+			key, keyVer = newKey, newVer
+		}
+	}
+
+	if err := agentproto.VerifyScriptRegistry(&bundle, a.opts.NodeID, key, keyVer); err != nil {
 		return basicFileError(err.Error())
 	}
 	encoded, err := json.Marshal(bundle)
@@ -88,8 +214,9 @@ func (a *agent) syncScriptRegistry(ctx context.Context) error {
 	}
 	slices.Sort(digests)
 	ackBody, err := json.Marshal(agentproto.ScriptRegistryAck{
-		Revision: bundle.Revision,
-		Digests:  digests,
+		Revision:   bundle.Revision,
+		KeyVersion: bundle.KeyVersion,
+		Digests:    digests,
 	})
 	if err != nil {
 		return nil
@@ -138,12 +265,19 @@ func writeSignedScriptCacheAtomic(target string, data []byte) error {
 	return nil
 }
 
-// loadSignedScriptRegistry reads and strictly verifies the local signed cache.
-// Any missing signature, tampered signature, tampered entry, or digest mismatch is rejected.
+// loadSignedScriptRegistry reads and strictly verifies the local signed cache
+// using the node's persisted random signing key and monotonic minimum key version.
 func (a *agent) loadSignedScriptRegistry() (*agentproto.SignedScriptRegistry, error) {
 	cachePath := a.signedScriptCachePath()
 	if cachePath == "" {
 		return nil, basicFileError("节点未配置脚本登记缓存目录")
+	}
+	key, keyVer, err := a.loadScriptSigningKey()
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, basicFileError("节点尚未获取脚本登记签名密钥")
+		}
+		return nil, err
 	}
 	raw, err := readLocalOperationFile(cachePath, 4<<20, false)
 	if err != nil {
@@ -155,86 +289,113 @@ func (a *agent) loadSignedScriptRegistry() (*agentproto.SignedScriptRegistry, er
 	if err := dec.Decode(&reg); err != nil || dec.Decode(new(any)) != io.EOF {
 		return nil, basicFileError("节点签名脚本登记缓存格式无效")
 	}
-	tokenHash := agentproto.TokenHashHex(a.opts.Token)
-	if err := agentproto.VerifyScriptRegistry(&reg, a.opts.NodeID, tokenHash); err != nil {
+	if err := agentproto.VerifyScriptRegistry(&reg, a.opts.NodeID, key, keyVer); err != nil {
 		return nil, basicFileError(err.Error())
 	}
 	return &reg, nil
 }
 
-// resolveSignedScriptEntry finds a verified approved script matching the work request.
-// If the local signed cache is missing or does not yet include the requested digest,
-// it performs one on-demand sync from the platform before rejecting.
-func (a *agent) resolveSignedScriptEntry(ctx context.Context, app, env, execUser, scriptType, digest string) (*agentproto.SignedScriptEntry, []byte, error) {
+func findSignedScriptInBundle(reg *agentproto.SignedScriptRegistry, app, env, execUser, scriptType, digest string) (*agentproto.SignedScriptEntry, []byte, error) {
 	wantType := agentproto.CanonicalScriptType(scriptType)
-	findIn := func(reg *agentproto.SignedScriptRegistry) (*agentproto.SignedScriptEntry, []byte, error) {
-		var matched *agentproto.SignedScriptEntry
-		for i := range reg.Scripts {
-			row := &reg.Scripts[i]
-			if row.Application != app {
-				continue
-			}
-			if row.Environment != "" && row.Environment != env {
-				continue
-			}
-			if row.ExecuteUser != "" && execUser != "" && row.ExecuteUser != execUser {
-				continue
-			}
-			if agentproto.CanonicalScriptType(row.ScriptType) != wantType {
-				continue
-			}
-			if row.Digest != digest {
-				continue
-			}
-			if matched != nil {
-				return nil, nil, basicFileError("节点签名登记缓存存在重复的脚本摘要")
-			}
-			matched = row
+	var matched *agentproto.SignedScriptEntry
+	for i := range reg.Scripts {
+		row := &reg.Scripts[i]
+		if row.Application != app {
+			continue
 		}
-		if matched == nil {
-			return nil, nil, nil
+		if row.Environment != "" && row.Environment != env {
+			continue
 		}
-		src := []byte(matched.Content)
-		sum := sha256.Sum256(src)
-		if hex.EncodeToString(sum[:]) != digest {
-			return nil, nil, basicFileError("节点脚本内容与已批准摘要不符")
+		if row.ExecuteUser != "" && execUser != "" && row.ExecuteUser != execUser {
+			continue
 		}
-		return matched, src, nil
+		if agentproto.CanonicalScriptType(row.ScriptType) != wantType {
+			continue
+		}
+		if row.Digest != digest {
+			continue
+		}
+		if matched != nil {
+			return nil, nil, basicFileError("节点签名登记缓存存在重复的脚本摘要")
+		}
+		matched = row
 	}
-
-	reg, err := a.loadSignedScriptRegistry()
-	if err == nil {
-		entry, src, findErr := findIn(reg)
-		if findErr != nil {
-			return nil, nil, findErr
-		}
-		if entry != nil {
-			return entry, src, nil
-		}
-	} else if a.hasSignedScriptCache() {
-		// Cache file exists on disk but failed signature/integrity verification — reject immediately!
-		return nil, nil, err
+	if matched == nil {
+		return nil, nil, nil
 	}
+	src := []byte(matched.Content)
+	sum := sha256.Sum256(src)
+	if hex.EncodeToString(sum[:]) != digest {
+		return nil, nil, basicFileError("节点脚本内容与已批准摘要不符")
+	}
+	return matched, src, nil
+}
 
-	// Cache missing or digest not yet present; attempt a live signed sync if server is configured.
-	if a.base != "" && a.http != nil {
-		if syncErr := a.syncScriptRegistry(ctx); syncErr != nil {
-			if err != nil {
-				return nil, nil, err
-			}
-			return nil, nil, syncErr
-		}
-		reg, err = a.loadSignedScriptRegistry()
+// resolveSignedScriptPolicy resolves a script execution request against the platform-signed
+// registry FIRST, enforcing platform revocations and post-import legacy file disablement.
+//
+// Legacy local OperationsFile / IACOperationsFile compatibility (allowLegacy=true) is ONLY
+// permitted when the script is NOT revoked by the platform AND the environment has NOT
+// completed import-legacy. Compatibility fallback is scheduled for removal in P8-01.
+func (a *agent) resolveSignedScriptPolicy(ctx context.Context, app, env, execUser, scriptType, digest string, hasLegacyFile bool) (*agentproto.SignedScriptEntry, []byte, bool, error) {
+	var reg *agentproto.SignedScriptRegistry
+	if a.hasSignedScriptCache() {
+		loaded, err := a.loadSignedScriptRegistry()
 		if err != nil {
-			return nil, nil, err
+			// Cache exists on disk but failed signature/key-version/integrity verification — reject immediately!
+			return nil, nil, false, err
 		}
-		entry, src, findErr := findIn(reg)
+		reg = loaded
+	}
+
+	if reg != nil {
+		if slices.Contains(reg.RevokedDigests, digest) {
+			return nil, nil, false, basicFileError("该脚本已在平台撤销，节点拒绝执行")
+		}
+		entry, src, findErr := findSignedScriptInBundle(reg, app, env, execUser, scriptType, digest)
 		if findErr != nil {
-			return nil, nil, findErr
+			return nil, nil, false, findErr
 		}
 		if entry != nil {
-			return entry, src, nil
+			return entry, src, false, nil
 		}
 	}
-	return nil, nil, basicFileError("节点未登记对应环境、执行账号与已批准脚本摘要")
+
+	// If server is configured, perform a live signed sync so newly approved scripts,
+	// newly revoked scripts, key rotations, and import-legacy flags take immediate effect.
+	if a.base != "" && a.http != nil && a.signedScriptCachePath() != "" {
+		if syncErr := a.syncScriptRegistry(ctx); syncErr != nil {
+			if reg != nil && reg.LegacyImported {
+				return nil, nil, false, basicFileError("节点已完成历史脚本导入，不再读取本地旧登记文件；请先在平台脚本仓库批准该脚本")
+			}
+			return nil, nil, false, syncErr
+		}
+		if a.hasSignedScriptCache() {
+			loaded, err := a.loadSignedScriptRegistry()
+			if err != nil {
+				return nil, nil, false, err
+			}
+			reg = loaded
+			if slices.Contains(reg.RevokedDigests, digest) {
+				return nil, nil, false, basicFileError("该脚本已在平台撤销，节点拒绝执行")
+			}
+			entry, src, findErr := findSignedScriptInBundle(reg, app, env, execUser, scriptType, digest)
+			if findErr != nil {
+				return nil, nil, false, findErr
+			}
+			if entry != nil {
+				return entry, src, false, nil
+			}
+		}
+	}
+
+	if reg != nil && reg.LegacyImported {
+		return nil, nil, false, basicFileError("节点已完成历史脚本导入，不再读取本地旧登记文件；请先在平台脚本仓库批准该脚本")
+	}
+	if hasLegacyFile {
+		// 兼容旧节点本地登记文件（OperationsFile / IACOperationsFile），仅在平台未撤销且未完成
+		// import-legacy 导入时允许回退；该兼容开关计划在 P8-01 删除。
+		return nil, nil, true, nil
+	}
+	return nil, nil, false, basicFileError("节点未登记对应环境、执行账号与已批准脚本摘要")
 }

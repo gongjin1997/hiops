@@ -463,29 +463,46 @@ func RevokeScriptTx(ctx context.Context, tx *sql.Tx, app, id, actor, comment str
 	return GetScriptTx(ctx, tx, app, id)
 }
 
-// BuildSignedScriptRegistryTx builds and signs the bundle of all approved scripts for one Go Agent node.
-func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, project, app, nodeID, nodeEnv, tokenHash string) (agentproto.SignedScriptRegistry, error) {
+// BuildSignedScriptRegistryTx builds and signs the bundle of all approved scripts
+// and revoked script digests for one Go Agent node using its per-node random signing key.
+func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, project, app, nodeID, nodeEnv string, signingKey []byte, keyVersion int, legacyImported bool) (agentproto.SignedScriptRegistry, error) {
 	rev, err := currentScriptRegistryRevisionTx(ctx, tx, app)
 	if err != nil {
 		return agentproto.SignedScriptRegistry{}, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, coalesce(script_name,''), coalesce(type,'shell'), coalesce(content,''),
- coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb), coalesce(outputs,'[]'::jsonb), coalesce(script_status,'')
+ coalesce(sha256,''), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb), coalesce(outputs,'[]'::jsonb), coalesce(script_status,'')
  FROM ops_script_t
- WHERE appid=$1 AND (script_status IS NULL OR script_status='' OR lower(script_status)='approved')
+ WHERE appid=$1
  ORDER BY id`, app)
 	if err != nil {
 		return agentproto.SignedScriptRegistry{}, err
 	}
 	defer rows.Close()
 	entries := make([]agentproto.SignedScriptEntry, 0)
+	approvedDigests := map[string]bool{}
+	rawRevoked := make([]string, 0)
 	for rows.Next() {
-		var id, name, kind, content, execUser, status string
+		var id, name, kind, content, storedDigest, execUser, status string
 		var rawRules, rawOutputs []byte
-		if err := rows.Scan(&id, &name, &kind, &content, &execUser, &rawRules, &rawOutputs, &status); err != nil {
+		if err := rows.Scan(&id, &name, &kind, &content, &storedDigest, &execUser, &rawRules, &rawOutputs, &status); err != nil {
 			return agentproto.SignedScriptRegistry{}, err
 		}
-		if NormalizeScriptStatus(status) != ScriptStatusApproved || strings.TrimSpace(content) == "" {
+		normStatus := NormalizeScriptStatus(status)
+		if normStatus == ScriptStatusRevoked {
+			d := strings.ToLower(strings.TrimSpace(storedDigest))
+			if d == "" && content != "" {
+				d = agentproto.ScriptContentDigest(content)
+			}
+			if len(d) == 64 {
+				rawRevoked = append(rawRevoked, d)
+			}
+			continue
+		}
+		// Only explicitly approved scripts (approved via workflow or import-legacy) are
+		// signed and distributed to nodes; legacy rows with blank/NULL script_status are
+		// not implicitly approved.
+		if !strings.EqualFold(strings.TrimSpace(status), ScriptStatusApproved) || strings.TrimSpace(content) == "" {
 			continue
 		}
 		st := agentproto.CanonicalScriptType(kind)
@@ -500,6 +517,8 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, project, app, 
 		if len(rawOutputs) > 0 {
 			_ = json.Unmarshal(rawOutputs, &outputs)
 		}
+		digest := agentproto.ScriptContentDigest(content)
+		approvedDigests[digest] = true
 		entries = append(entries, agentproto.SignedScriptEntry{
 			ScriptID:    id,
 			ScriptName:  name,
@@ -507,7 +526,7 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, project, app, 
 			Environment: nodeEnv,
 			ExecuteUser: execUser,
 			ScriptType:  st,
-			Digest:      agentproto.ScriptContentDigest(content),
+			Digest:      digest,
 			Content:     content,
 			Parameters:  paramRules,
 			Outputs:     outputs,
@@ -516,15 +535,24 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, project, app, 
 	if err := rows.Err(); err != nil {
 		return agentproto.SignedScriptRegistry{}, err
 	}
-	bundle := agentproto.SignedScriptRegistry{
-		Version:   agentproto.ScriptRegistryVersion,
-		NodeID:    nodeID,
-		ProjectID: project,
-		Revision:  rev,
-		IssuedAt:  time.Now().UTC(),
-		Scripts:   entries,
+	revokedDigests := make([]string, 0, len(rawRevoked))
+	for _, d := range rawRevoked {
+		if !approvedDigests[d] {
+			revokedDigests = append(revokedDigests, d)
+		}
 	}
-	if err := agentproto.SignScriptRegistry(&bundle, tokenHash); err != nil {
+	bundle := agentproto.SignedScriptRegistry{
+		Version:        agentproto.ScriptRegistryVersion,
+		NodeID:         nodeID,
+		ProjectID:      project,
+		KeyVersion:     keyVersion,
+		Revision:       rev,
+		IssuedAt:       time.Now().UTC(),
+		LegacyImported: legacyImported,
+		RevokedDigests: revokedDigests,
+		Scripts:        entries,
+	}
+	if err := agentproto.SignScriptRegistry(&bundle, signingKey); err != nil {
 		return agentproto.SignedScriptRegistry{}, err
 	}
 	return bundle, nil
@@ -814,6 +842,9 @@ func ImportLegacyNodeScriptRegistryTx(ctx context.Context, tx *sql.Tx, app, acto
 		}
 		out.Imported++
 		out.Scripts = append(out.Scripts, rec)
+	}
+	if err := MarkLegacyScriptsImportedTx(ctx, tx, app); err != nil {
+		return out, err
 	}
 	return out, nil
 }

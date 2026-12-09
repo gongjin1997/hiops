@@ -186,18 +186,12 @@ func (a *agent) runIACScriptOperation(ctx context.Context, w *agentproto.Operati
 		source []byte
 		err    error
 	)
-	if a.opts.IACOperationsFile != "" {
-		entry, err = a.registeredIACOperation(w)
-		if err != nil {
-			result.Message = err.Error()
-			return result
-		}
-		source, err = verifiedOperationSource(&entry.registeredOperation, 128<<10, true)
-		if err != nil {
-			result.Message = err.Error()
-			return result
-		}
-	} else {
+	signed, signedSrc, allowLegacy, policyErr := a.resolveSignedScriptPolicy(ctx, w.Application, w.Environment, w.User, w.ScriptType, w.ScriptDigest, a.opts.IACOperationsFile != "")
+	if policyErr != nil {
+		result.Message = policyErr.Error()
+		return result
+	}
+	if signed != nil {
 		binding := agentproto.IACScriptResult{Digest: w.ScriptDigest, User: w.User}
 		if w.Kind != "runscript" || w.ScriptType != "shell" && w.ScriptType != "sh" ||
 			!applicationPattern.MatchString(w.Application) || !safeComponent(w.Environment, 80) || !safeComponent(w.IACScript.EnvironmentID, 128) ||
@@ -205,11 +199,6 @@ func (a *agent) runIACScriptOperation(ctx context.Context, w *agentproto.Operati
 			w.Mode != 0 || w.Backup || w.OwnerPrimaryGroup || w.Group != "" || w.Check != "" || w.Parameters != nil ||
 			!binding.ValidFor(w.ScriptDigest, w.User, nil, false) {
 			result.Message = "IaC 脚本任务范围、账号、摘要或输出声明无效"
-			return result
-		}
-		signed, src, serr := a.resolveSignedScriptEntry(ctx, w.Application, w.Environment, w.User, w.ScriptType, w.ScriptDigest)
-		if serr != nil {
-			result.Message = serr.Error()
 			return result
 		}
 		execUser := signed.ExecuteUser
@@ -242,7 +231,21 @@ func (a *agent) runIACScriptOperation(ctx context.Context, w *agentproto.Operati
 			EnvironmentID: w.IACScript.EnvironmentID,
 			Outputs:       signed.Outputs,
 		}
-		source = src
+		source = signedSrc
+	} else if allowLegacy && a.opts.IACOperationsFile != "" {
+		entry, err = a.registeredIACOperation(w)
+		if err != nil {
+			result.Message = err.Error()
+			return result
+		}
+		source, err = verifiedOperationSource(&entry.registeredOperation, 128<<10, true)
+		if err != nil {
+			result.Message = err.Error()
+			return result
+		}
+	} else {
+		result.Message = "节点未登记对应环境、执行账号与已批准脚本摘要"
+		return result
 	}
 	if !utf8.Valid(source) || bytes.IndexByte(source, 0) >= 0 {
 		result.Message = "节点 IaC 脚本必须是有效的 shell 文本"

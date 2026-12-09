@@ -349,11 +349,16 @@ func (s *Server) nodeService() *node.Service {
 
 func (s *Server) opsService() *ops.Service {
 	root := s.platformServer()
+	credKey := root.options.Delivery.CredentialKey
+	if credKey == "" {
+		credKey = s.options.Delivery.CredentialKey
+	}
 	return &ops.Service{
 		DB:                s.DB,
 		RootDB:            root.DB,
 		Node:              s.nodeService(),
 		Storage:           s.options.Delivery.Storage,
+		CredentialKey:     credKey,
 		LegacyAgentPrefix: legacyAgentPrefix,
 		LegacyProject:     s.legacyProject,
 		LegacyAppID:       s.legacyAppID,

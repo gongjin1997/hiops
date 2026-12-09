@@ -84,7 +84,26 @@ func (a *agent) runRegisteredOperation(ctx context.Context, w *agentproto.Operat
 		workDirFile string
 		source      []byte
 	)
-	if a.opts.OperationsFile != "" {
+	// Always consult the platform-signed script registry first (enforcing revocations
+	// and post-import legacy file disablement). OperationsFile fallback is retained
+	// solely as a pre-import compatibility switch scheduled for removal in P8-01.
+	signed, signedSrc, allowLegacy, e := a.resolveSignedScriptPolicy(ctx, w.Application, w.Environment, w.User, w.ScriptType, w.ScriptDigest, a.opts.OperationsFile != "")
+	if e != nil {
+		return "", e
+	}
+	if signed != nil {
+		execUser = signed.ExecuteUser
+		if execUser == "" {
+			execUser = w.User
+		}
+		if e := checkBasicFileIdentity(execUser, ""); e != nil {
+			return "", e
+		}
+		scriptType = signed.ScriptType
+		paramRules = signed.Parameters
+		workDirFile = filepath.Join(a.opts.Root, "script")
+		source = signedSrc
+	} else if allowLegacy && a.opts.OperationsFile != "" {
 		file, e := readOperationFile(a.opts.OperationsFile, 512<<10)
 		if e != nil {
 			return "", e
@@ -105,37 +124,24 @@ func (a *agent) runRegisteredOperation(ctx context.Context, w *agentproto.Operat
 				entry = row
 			}
 		}
-		if entry != nil {
-			if e := checkBasicFileIdentity(entry.User, ""); e != nil {
-				return "", e
-			}
-			src, e := verifiedOperationSource(entry, 64<<10, false)
-			if e != nil {
-				return "", e
-			}
-			execUser = entry.User
-			scriptType = entry.Type
-			paramRules = entry.Parameters
-			workDirFile = entry.File
-			source = src
+		if entry == nil {
+			return "", basicFileError("节点未登记对应环境、执行账号与已批准脚本摘要")
 		}
-	}
-	if source == nil {
-		signed, src, e := a.resolveSignedScriptEntry(ctx, w.Application, w.Environment, w.User, w.ScriptType, w.ScriptDigest)
+		if e := checkBasicFileIdentity(entry.User, ""); e != nil {
+			return "", e
+		}
+		src, e := verifiedOperationSource(entry, 64<<10, false)
 		if e != nil {
 			return "", e
 		}
-		execUser = signed.ExecuteUser
-		if execUser == "" {
-			execUser = w.User
-		}
-		if e := checkBasicFileIdentity(execUser, ""); e != nil {
-			return "", e
-		}
-		scriptType = signed.ScriptType
-		paramRules = signed.Parameters
-		workDirFile = filepath.Join(a.opts.Root, "script")
+		execUser = entry.User
+		scriptType = entry.Type
+		paramRules = entry.Parameters
+		workDirFile = entry.File
 		source = src
+	}
+	if source == nil {
+		return "", basicFileError("节点未登记对应环境、执行账号与已批准脚本摘要")
 	}
 	var interpreter string
 	var arguments []string

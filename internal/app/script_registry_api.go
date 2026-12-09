@@ -22,6 +22,7 @@ func (s *Server) registerScriptRegistryRoutes(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/{scriptId}/actions/revoke", Permission: iam.PermOpsScriptApprove, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.revokeOpsScript)
 	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/precheck", Permission: iam.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.precheckOpsScript)
 	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/import-legacy", Permission: iam.PermOpsScriptApprove, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.importLegacyOpsScripts)
+	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/nodes/{nodeId}/rotate-key", Permission: iam.PermOpsScriptApprove, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.rotateNodeScriptSigningKey)
 }
 
 func (s *Server) listOpsScripts(w http.ResponseWriter, r *http.Request) {
@@ -269,10 +270,34 @@ func (s *Server) importLegacyOpsScripts(w http.ResponseWriter, r *http.Request) 
 		respondReleaseError(w, err)
 		return
 	}
+	if err := ops.MarkLegacyScriptsImportedTx(r.Context(), tx, project); err != nil {
+		respondReleaseError(w, err)
+		return
+	}
 	if err := tx.Commit(); err != nil {
 		fail(w, http.StatusInternalServerError, "提交历史脚本导入失败")
 		return
 	}
 	_ = s.auditPlatformEvent(r.Context(), project, actor.ID, "ops.script.import_legacy", project)
 	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) rotateNodeScriptSigningKey(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.project(w, r, "admin")
+	if !ok {
+		return
+	}
+	project := r.PathValue("project")
+	nodeID := strings.TrimSpace(r.PathValue("nodeId"))
+	if nodeID == "" {
+		fail(w, http.StatusBadRequest, "缺少节点编号")
+		return
+	}
+	res, err := s.opsService().RotateNodeScriptSigningKey(r.Context(), project, nodeID)
+	if err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	_ = s.auditPlatformEvent(r.Context(), project, actor.ID, "ops.script.rotate_node_key", nodeID)
+	writeJSON(w, http.StatusOK, res)
 }

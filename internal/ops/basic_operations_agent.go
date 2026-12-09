@@ -26,7 +26,23 @@ func (s *Service) registerBasicAgent(m *http.ServeMux) {
 	s.handleAgentRoute(m, "PUT", agentproto.OperationPrefix+"{target}/file", s.basicOperationFile)
 	s.handleAgentRoute(m, "POST", agentproto.OperationPrefix+"{target}/result", s.reportBasicOperation)
 	s.handleAgentRoute(m, "GET", agentproto.ScriptRegistryPath, s.fetchSignedScriptRegistry)
+	s.handleAgentRoute(m, "POST", agentproto.ScriptRegistryKeyPath, s.claimSignedScriptRegistryKey)
 	s.handleAgentRoute(m, "POST", agentproto.ScriptRegistryAckPath, s.ackSignedScriptRegistry)
+}
+
+func (s *Service) claimSignedScriptRegistryKey(w http.ResponseWriter, r *http.Request) {
+	tx, a, e := s.basicAgentTx(r)
+	if e != nil {
+		respondReleaseError(w, e)
+		return
+	}
+	tx.Rollback()
+	provision, err := ClaimNodeScriptSigningKey(r.Context(), s.controlDB(), s.CredentialKey, a.project, a.id, a.hash)
+	if err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, provision)
 }
 
 func (s *Service) fetchSignedScriptRegistry(w http.ResponseWriter, r *http.Request) {
@@ -35,24 +51,42 @@ func (s *Service) fetchSignedScriptRegistry(w http.ResponseWriter, r *http.Reque
 		respondReleaseError(w, e)
 		return
 	}
+	// Release FOR SHARE on nodes before EnsureNodeScriptSigningKey may acquire FOR UPDATE on nodes.
+	tx.Rollback()
+	keyState, err := EnsureNodeScriptSigningKey(r.Context(), s.controlDB(), s.CredentialKey, a.project, a.id)
+	if err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	tx, a, e = s.basicAgentTx(r)
+	if e != nil {
+		respondReleaseError(w, e)
+		return
+	}
 	defer tx.Rollback()
+	w.Header().Set(agentproto.ScriptKeyVersionHeader, strconv.Itoa(keyState.KeyVersion))
+	if keyState.PendingDelivery {
+		w.Header().Set(agentproto.ScriptKeyPendingHeader, "1")
+	}
 	if !scriptRegistryColumnsExist(r.Context(), tx) {
 		bundle := agentproto.SignedScriptRegistry{
-			Version:   agentproto.ScriptRegistryVersion,
-			NodeID:    a.id,
-			ProjectID: a.project,
-			Revision:  1,
-			IssuedAt:  time.Now().UTC(),
-			Scripts:   []agentproto.SignedScriptEntry{},
+			Version:        agentproto.ScriptRegistryVersion,
+			NodeID:         a.id,
+			ProjectID:      a.project,
+			KeyVersion:     keyState.KeyVersion,
+			Revision:       1,
+			IssuedAt:       time.Now().UTC(),
+			LegacyImported: keyState.LegacyImported,
+			Scripts:        []agentproto.SignedScriptEntry{},
 		}
-		if err := agentproto.SignScriptRegistry(&bundle, a.hash); err != nil {
+		if err := agentproto.SignScriptRegistry(&bundle, keyState.Key); err != nil {
 			internalError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, bundle)
 		return
 	}
-	bundle, err := BuildSignedScriptRegistryTx(r.Context(), tx, a.project, a.app, a.id, a.env, a.hash)
+	bundle, err := BuildSignedScriptRegistryTx(r.Context(), tx, a.project, a.app, a.id, a.env, keyState.Key, keyState.KeyVersion, keyState.LegacyImported)
 	if err != nil {
 		internalError(w, err)
 		return

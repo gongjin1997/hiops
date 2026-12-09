@@ -308,7 +308,29 @@ func (a *agent) runNodeScriptCheck(ctx context.Context, w *agentproto.OperationW
 		workDirFile string
 		source      []byte
 	)
-	if a.opts.OperationsFile != "" {
+	signed, signedSrc, allowLegacy, policyErr := a.resolveSignedScriptPolicy(ctx, w.Application, w.Environment, wantUser, spec.ScriptType, spec.ScriptDigest, a.opts.OperationsFile != "")
+	if policyErr != nil {
+		res.Verdict = agentproto.CheckVerdictFailed
+		res.Message = policyErr.Error()
+		return
+	}
+	if signed != nil {
+		execUser := signed.ExecuteUser
+		if execUser == "" {
+			execUser = wantUser
+		}
+		if execUser != "" {
+			if err := checkBasicFileIdentity(execUser, ""); err != nil {
+				res.Verdict = agentproto.CheckVerdictFailed
+				res.Message = err.Error()
+				return
+			}
+		}
+		scriptType = signed.ScriptType
+		paramRules = signed.Parameters
+		workDirFile = filepath.Join(a.opts.Root, "script")
+		source = signedSrc
+	} else if allowLegacy && a.opts.OperationsFile != "" {
 		file, err := readOperationFile(a.opts.OperationsFile, 512<<10)
 		if err != nil {
 			res.Verdict = agentproto.CheckVerdictFailed
@@ -337,46 +359,31 @@ func (a *agent) runNodeScriptCheck(ctx context.Context, w *agentproto.OperationW
 				entry = row
 			}
 		}
-		if entry != nil {
-			if err := checkBasicFileIdentity(entry.User, ""); err != nil {
-				res.Verdict = agentproto.CheckVerdictFailed
-				res.Message = err.Error()
-				return
-			}
-			src, err := verifiedOperationSource(entry, 64<<10, false)
-			if err != nil {
-				res.Verdict = agentproto.CheckVerdictFailed
-				res.Message = err.Error()
-				return
-			}
-			scriptType = entry.Type
-			paramRules = entry.Parameters
-			workDirFile = entry.File
-			source = src
+		if entry == nil {
+			res.Verdict = agentproto.CheckVerdictFailed
+			res.Message = "节点未登记对应环境、执行账号与已批准脚本摘要"
+			return
 		}
-	}
-	if source == nil {
-		signed, src, err := a.resolveSignedScriptEntry(ctx, w.Application, w.Environment, wantUser, spec.ScriptType, spec.ScriptDigest)
+		if err := checkBasicFileIdentity(entry.User, ""); err != nil {
+			res.Verdict = agentproto.CheckVerdictFailed
+			res.Message = err.Error()
+			return
+		}
+		src, err := verifiedOperationSource(entry, 64<<10, false)
 		if err != nil {
 			res.Verdict = agentproto.CheckVerdictFailed
 			res.Message = err.Error()
 			return
 		}
-		execUser := signed.ExecuteUser
-		if execUser == "" {
-			execUser = wantUser
-		}
-		if execUser != "" {
-			if err := checkBasicFileIdentity(execUser, ""); err != nil {
-				res.Verdict = agentproto.CheckVerdictFailed
-				res.Message = err.Error()
-				return
-			}
-		}
-		scriptType = signed.ScriptType
-		paramRules = signed.Parameters
-		workDirFile = filepath.Join(a.opts.Root, "script")
+		scriptType = entry.Type
+		paramRules = entry.Parameters
+		workDirFile = entry.File
 		source = src
+	}
+	if source == nil {
+		res.Verdict = agentproto.CheckVerdictFailed
+		res.Message = "节点未登记对应环境、执行账号与已批准脚本摘要"
+		return
 	}
 	var interpreter string
 	var arguments []string

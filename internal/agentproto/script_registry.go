@@ -8,19 +8,37 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const (
-	ScriptRegistryVersion = "1"
-	ScriptRegistryHeader  = "X-HiOPS-Script-Registry"
-	ScriptRegistryPath    = OperationPrefix + "scripts"
-	ScriptRegistryAckPath = OperationPrefix + "scripts/ack"
-	MaxSignedScripts      = 512
+	// ScriptRegistryVersion identifies the v2 signed registry protocol using
+	// per-node random 32-byte signing keys (encrypted at rest by platform
+	// CredentialKey). Legacy v1 bundles derived from nodes.token_hash are
+	// permanently rejected.
+	ScriptRegistryVersion  = "2"
+	ScriptRegistryHeader   = "X-HiOPS-Script-Registry"
+	ScriptKeyVersionHeader = "X-HiOPS-Script-Key-Version"
+	ScriptKeyPendingHeader = "X-HiOPS-Script-Key-Pending"
+	ScriptRegistryPath     = OperationPrefix + "scripts"
+	ScriptRegistryAckPath  = OperationPrefix + "scripts/ack"
+	ScriptRegistryKeyPath  = OperationPrefix + "scripts/key"
+	ScriptSigningKeyBytes  = 32
+	MaxSignedScripts       = 512
+	MaxRevokedDigests      = 2048
 )
 
-var scriptParamNamePattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`)
+const (
+	scriptRegistryDomainV2 = "hiops-script-registry-v2\n"
+	scriptKeyRotateDomain  = "hiops-script-key-rotate-v2\n"
+)
+
+var (
+	scriptParamNamePattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`)
+	sha256HexPattern       = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
 
 // SignedScriptEntry describes one platform-approved script cached on a Go Agent node.
 type SignedScriptEntry struct {
@@ -38,19 +56,33 @@ type SignedScriptEntry struct {
 
 // SignedScriptRegistry is the signed bundle of approved scripts distributed to a Go Agent.
 type SignedScriptRegistry struct {
-	Version   string              `json:"version"`
-	NodeID    string              `json:"nodeId"`
-	ProjectID string              `json:"projectId"`
-	Revision  int64               `json:"revision"`
-	IssuedAt  time.Time           `json:"issuedAt"`
-	Scripts   []SignedScriptEntry `json:"scripts"`
-	Signature string              `json:"signature"`
+	Version        string              `json:"version"`
+	NodeID         string              `json:"nodeId"`
+	ProjectID      string              `json:"projectId"`
+	KeyVersion     int                 `json:"keyVersion"`
+	Revision       int64               `json:"revision"`
+	IssuedAt       time.Time           `json:"issuedAt"`
+	LegacyImported bool                `json:"legacyImported,omitempty"`
+	RevokedDigests []string            `json:"revokedDigests,omitempty"`
+	Scripts        []SignedScriptEntry `json:"scripts"`
+	Signature      string              `json:"signature"`
 }
 
 // ScriptRegistryAck is sent by a Go Agent after verifying and persisting the signed cache.
 type ScriptRegistryAck struct {
-	Revision int64    `json:"revision"`
-	Digests  []string `json:"digests"`
+	Revision   int64    `json:"revision"`
+	KeyVersion int      `json:"keyVersion,omitempty"`
+	Digests    []string `json:"digests"`
+}
+
+// ScriptSigningKeyProvision delivers a node's random 32-byte signing key once
+// over the authenticated agent channel (on initial setup or after platform key rotation).
+type ScriptSigningKeyProvision struct {
+	NodeID           string    `json:"nodeId"`
+	KeyVersion       int       `json:"keyVersion"`
+	KeyHex           string    `json:"keyHex"`
+	IssuedAt         time.Time `json:"issuedAt"`
+	PrevKeySignature string    `json:"prevKeySignature,omitempty"`
 }
 
 // TokenHashHex returns the lowercase SHA-256 hex digest matching nodes.token_hash.
@@ -63,13 +95,6 @@ func TokenHashHex(rawToken string) string {
 func ScriptContentDigest(content string) string {
 	sum := sha256.Sum256([]byte(content))
 	return hex.EncodeToString(sum[:])
-}
-
-// ScriptRegistrySigningKey derives a per-node HMAC-SHA256 signing key from the node's token hash.
-func ScriptRegistrySigningKey(tokenHashHex string) []byte {
-	mac := hmac.New(sha256.New, []byte("hiops-script-registry-v1"))
-	_, _ = mac.Write([]byte(strings.ToLower(strings.TrimSpace(tokenHashHex))))
-	return mac.Sum(nil)
 }
 
 // CanonicalScriptType normalizes shell/python aliases.
@@ -89,13 +114,71 @@ func ValidScriptParamName(name string) bool {
 	return scriptParamNamePattern.MatchString(name)
 }
 
-// SignScriptRegistry normalizes entries, computes content digests, and signs the bundle.
-func SignScriptRegistry(reg *SignedScriptRegistry, tokenHashHex string) error {
+// SignScriptKeyRotation authenticates a rotated key (keyVersion > 1) using the
+// node's previously delivered signing key so an already-provisioned node will
+// only accept key rotations chained from its existing platform-issued key.
+func SignScriptKeyRotation(nodeID string, keyVersion int, newKey, prevKey []byte) (string, error) {
+	if strings.TrimSpace(nodeID) == "" || keyVersion < 2 {
+		return "", errors.New("脚本签名密钥轮换参数无效")
+	}
+	if len(newKey) != ScriptSigningKeyBytes || len(prevKey) != ScriptSigningKeyBytes {
+		return "", errors.New("脚本签名密钥长度无效")
+	}
+	mac := hmac.New(sha256.New, prevKey)
+	_, _ = mac.Write([]byte(scriptKeyRotateDomain))
+	_, _ = mac.Write([]byte(nodeID + "\n" + strconv.Itoa(keyVersion) + "\n" + hex.EncodeToString(newKey)))
+	return hex.EncodeToString(mac.Sum(nil)), nil
+}
+
+// VerifyScriptKeyProvision validates a one-time key delivery response. When the
+// agent already holds a local signing key (currentVersion > 0), the provision
+// MUST advance KeyVersion monotonically and carry a valid PrevKeySignature
+// computed with currentKey.
+func VerifyScriptKeyProvision(p *ScriptSigningKeyProvision, expectedNodeID string, currentKey []byte, currentVersion int) ([]byte, error) {
+	if p == nil {
+		return nil, errors.New("节点脚本签名密钥响应为空")
+	}
+	if strings.TrimSpace(expectedNodeID) != "" && p.NodeID != expectedNodeID {
+		return nil, errors.New("节点脚本签名密钥与当前节点编号不符")
+	}
+	if p.KeyVersion < 1 {
+		return nil, errors.New("节点脚本签名密钥版本无效")
+	}
+	newKey, err := hex.DecodeString(strings.TrimSpace(p.KeyHex))
+	if err != nil || len(newKey) != ScriptSigningKeyBytes {
+		return nil, errors.New("节点脚本签名密钥格式或长度无效")
+	}
+	if currentVersion > 0 {
+		if p.KeyVersion <= currentVersion {
+			return nil, errors.New("节点脚本签名密钥版本不能回退")
+		}
+		if len(currentKey) != ScriptSigningKeyBytes {
+			return nil, errors.New("本地已有脚本签名密钥无效，无法校验轮换")
+		}
+		gotSig, err := hex.DecodeString(strings.TrimSpace(p.PrevKeySignature))
+		if err != nil || len(gotSig) != sha256.Size {
+			return nil, errors.New("节点脚本签名密钥轮换缺少有效的前序密钥签名")
+		}
+		expectedHex, err := SignScriptKeyRotation(p.NodeID, p.KeyVersion, newKey, currentKey)
+		if err != nil {
+			return nil, err
+		}
+		expectedSig, _ := hex.DecodeString(expectedHex)
+		if !hmac.Equal(gotSig, expectedSig) {
+			return nil, errors.New("节点脚本签名密钥轮换签名校验失败")
+		}
+	}
+	return newKey, nil
+}
+
+// SignScriptRegistry normalizes entries, computes content digests, and signs the bundle
+// using the node's random 32-byte signing key.
+func SignScriptRegistry(reg *SignedScriptRegistry, signingKey []byte) error {
 	if reg == nil {
 		return errors.New("脚本登记包为空")
 	}
-	if strings.TrimSpace(tokenHashHex) == "" {
-		return errors.New("节点密钥哈希为空")
+	if len(signingKey) != ScriptSigningKeyBytes {
+		return errors.New("节点脚本签名密钥长度无效")
 	}
 	if reg.Version == "" {
 		reg.Version = ScriptRegistryVersion
@@ -106,11 +189,17 @@ func SignScriptRegistry(reg *SignedScriptRegistry, tokenHashHex string) error {
 	if strings.TrimSpace(reg.NodeID) == "" {
 		return errors.New("脚本登记包缺少节点编号")
 	}
+	if reg.KeyVersion < 1 {
+		return errors.New("脚本登记包缺少有效的签名密钥版本")
+	}
 	if len(reg.Scripts) > MaxSignedScripts {
 		return errors.New("脚本登记数量超出上限")
 	}
+	if len(reg.RevokedDigests) > MaxRevokedDigests {
+		return errors.New("已撤销脚本摘要数量超出上限")
+	}
 	if reg.IssuedAt.IsZero() {
-		reg.IssuedAt = time.Now().UTC()
+		reg.IssuedAt = time.Now().UTC().Truncate(time.Second)
 	} else {
 		reg.IssuedAt = reg.IssuedAt.UTC().Truncate(time.Second)
 	}
@@ -144,35 +233,53 @@ func SignScriptRegistry(reg *SignedScriptRegistry, tokenHashHex string) error {
 		return strings.Compare(a.ExecuteUser, b.ExecuteUser)
 	})
 	reg.Scripts = normalized
+
+	revoked, err := normalizeRevokedDigests(reg.RevokedDigests)
+	if err != nil {
+		return err
+	}
+	reg.RevokedDigests = revoked
+
 	payload, err := canonicalScriptRegistryPayload(*reg)
 	if err != nil {
 		return err
 	}
-	mac := hmac.New(sha256.New, ScriptRegistrySigningKey(tokenHashHex))
+	mac := hmac.New(sha256.New, signingKey)
+	_, _ = mac.Write([]byte(scriptRegistryDomainV2))
 	_, _ = mac.Write(payload)
 	reg.Signature = hex.EncodeToString(mac.Sum(nil))
 	return nil
 }
 
-// VerifyScriptRegistry verifies the HMAC-SHA256 signature and every script digest in the bundle.
-func VerifyScriptRegistry(reg *SignedScriptRegistry, expectedNodeID, tokenHashHex string) error {
+// VerifyScriptRegistry verifies the v2 HMAC-SHA256 signature, monotonic key version,
+// revoked digests, and every script digest in the bundle using the node's random 32-byte key.
+func VerifyScriptRegistry(reg *SignedScriptRegistry, expectedNodeID string, signingKey []byte, minKeyVersion int) error {
 	if reg == nil {
 		return errors.New("节点脚本登记缓存为空")
 	}
 	if reg.Version != ScriptRegistryVersion {
-		return errors.New("节点脚本登记缓存版本无效")
+		return errors.New("节点脚本登记缓存版本不受支持（仅接受 v2 签名登记包）")
 	}
 	if strings.TrimSpace(expectedNodeID) != "" && reg.NodeID != expectedNodeID {
 		return errors.New("节点脚本登记缓存与当前节点编号不符")
 	}
+	if reg.KeyVersion < 1 {
+		return errors.New("节点脚本登记缓存缺少签名密钥版本")
+	}
+	if minKeyVersion > 0 && reg.KeyVersion < minKeyVersion {
+		return errors.New("节点脚本登记缓存使用了已轮换淘汰的旧密钥版本")
+	}
 	if strings.TrimSpace(reg.Signature) == "" {
 		return errors.New("节点脚本登记缓存缺少平台签名")
 	}
-	if strings.TrimSpace(tokenHashHex) == "" {
-		return errors.New("节点密钥哈希缺失，无法校验签名")
+	if len(signingKey) != ScriptSigningKeyBytes {
+		return errors.New("节点脚本签名密钥缺失或长度无效，无法校验签名")
 	}
 	if len(reg.Scripts) > MaxSignedScripts {
 		return errors.New("节点脚本登记缓存条目数量超出上限")
+	}
+	if len(reg.RevokedDigests) > MaxRevokedDigests {
+		return errors.New("节点脚本登记缓存已撤销摘要数量超出上限")
 	}
 	gotSig, err := hex.DecodeString(reg.Signature)
 	if err != nil || len(gotSig) != sha256.Size {
@@ -182,11 +289,19 @@ func VerifyScriptRegistry(reg *SignedScriptRegistry, expectedNodeID, tokenHashHe
 	if err != nil {
 		return errors.New("节点脚本登记缓存序列化失败")
 	}
-	mac := hmac.New(sha256.New, ScriptRegistrySigningKey(tokenHashHex))
+	mac := hmac.New(sha256.New, signingKey)
+	_, _ = mac.Write([]byte(scriptRegistryDomainV2))
 	_, _ = mac.Write(payload)
 	expectedSig := mac.Sum(nil)
 	if !hmac.Equal(gotSig, expectedSig) {
 		return errors.New("节点脚本登记缓存签名校验失败")
+	}
+	revokedSet := make(map[string]bool, len(reg.RevokedDigests))
+	for _, d := range reg.RevokedDigests {
+		if !sha256HexPattern.MatchString(d) {
+			return errors.New("节点脚本登记缓存包含无效的已撤销摘要")
+		}
+		revokedSet[d] = true
 	}
 	for _, entry := range reg.Scripts {
 		st := CanonicalScriptType(entry.ScriptType)
@@ -197,11 +312,40 @@ func VerifyScriptRegistry(reg *SignedScriptRegistry, expectedNodeID, tokenHashHe
 		if entry.Digest == "" || entry.Digest != computed {
 			return errors.New("节点脚本内容与已批准摘要不符")
 		}
+		if revokedSet[entry.Digest] {
+			return errors.New("节点脚本登记缓存中已批准条目与已撤销摘要冲突")
+		}
 		if err := validateSignedEntryParams(entry.Parameters); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func normalizeRevokedDigests(in []string) ([]string, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, raw := range in {
+		d := strings.ToLower(strings.TrimSpace(raw))
+		if d == "" {
+			continue
+		}
+		if !sha256HexPattern.MatchString(d) {
+			return nil, errors.New("已撤销脚本摘要格式无效")
+		}
+		if !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	slices.Sort(out)
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
 func validateSignedEntryParams(params map[string]string) error {

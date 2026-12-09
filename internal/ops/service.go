@@ -133,6 +133,7 @@ type Service struct {
 	RootDB                 *sql.DB
 	Node                   *node.Service
 	Storage                objectstore.ObjectStore
+	CredentialKey          string
 	LegacyAgentPrefix      string
 	LegacyProject          func() string
 	LegacyAppID            func() string

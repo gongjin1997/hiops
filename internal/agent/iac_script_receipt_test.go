@@ -141,6 +141,8 @@ func TestIACScriptReceiptRestartsOneRealExecution(t *testing.T) {
 					_ = json.NewEncoder(resp).Encode(committed.Load())
 				case "/agent/v1/inventory":
 					resp.WriteHeader(http.StatusOK)
+				case agentproto.ScriptRegistryKeyPath, agentproto.ScriptRegistryPath, agentproto.ScriptRegistryAckPath:
+					http.NotFound(resp, req)
 				default:
 					t.Error("unexpected request", req.URL.Path)
 					http.NotFound(resp, req)
