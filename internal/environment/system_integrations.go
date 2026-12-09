@@ -58,7 +58,6 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	}
 	defaultRegion := strings.TrimSpace(s.Delivery.Storage.Region)
 
-	hasHostProbe := s.HasHostIntelligence
 	workKeyLen := s.ConfigWorkKeyLen
 
 	providers := []externalProviderSummary{
@@ -73,11 +72,6 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 			Configured: s.Delivery.KittingRegistryURL != "" || len(envRegistries) > 0,
 			Mode:       "self-hosted-ready",
 			Note:       "支持私有自签 CA 证书与局域网 HTTP 仓库，原生兼容 Docker Registry V2 Schema 2",
-		},
-		{
-			Key: "probe-gateway", Name: "外部主机感知与拨测（待平替）", Category: "过渡外部连接",
-			Configured: hasHostProbe, Mode: providerMode(hasHostProbe),
-			Note: "按需可选；将在自研服务检查与主机采集完成后移除",
 		},
 	}
 
@@ -107,13 +101,6 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 		},
 		"externalProviders": providers,
 	})
-}
-
-func providerMode(configured bool) string {
-	if configured {
-		return "configured"
-	}
-	return "optional-disabled"
 }
 
 func (s *Service) listSanitizedObjectStoreRepos(ctx context.Context) []objectStoreRepoSummary {

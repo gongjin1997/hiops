@@ -16,10 +16,8 @@ import (
 	"hiops/internal/environment"
 	execpkg "hiops/internal/exec"
 	"hiops/internal/flow"
-	"hiops/internal/gaiaprovider"
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
-	"hiops/internal/iacprovider"
 	"hiops/internal/iam"
 	"hiops/internal/node"
 	"hiops/internal/objectstore"
@@ -41,12 +39,8 @@ type Options struct {
 	SoftwarePackageRoot       string
 	Maintenance               MaintenanceOptions
 	Upgrade                   upgrade.Source
-	Dialing                   gaiaprovider.Reports
-	IaCProvider               *iacprovider.Client
-	IaCProviders              map[string]*iacprovider.Client
 	EnvironmentDSN            string
 	CMDB                      cmdb.Options
-	CMDBGaiaProviders         map[string]gaiaprovider.HostReader
 	Software                  software.Options
 	Delivery                  delivery.Options
 	ConfigCenter              configcenter.Options
@@ -97,12 +91,6 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 		installed = defaultInstalledEnvironment
 	}
 	options.Delivery.ParameterImportSourceID = delivery.ParameterImportSourceID(options.Delivery.VersionSourceDir, options.Delivery.ParameterImportSourceID)
-	if provider := options.IaCProviders[installed]; provider != nil {
-		options.IaCProvider = provider
-	}
-	if provider := options.CMDBGaiaProviders[installed]; provider.Available() {
-		options.CMDB.HostIntelligence = provider.Lookup
-	}
 	if options.AuditSigner != nil {
 		auditpkg.SetActiveAuditSigner(options.AuditSigner)
 	}
@@ -504,7 +492,6 @@ func (s *Server) environmentService() *environment.Service {
 		EnvironmentDSN:      s.options.EnvironmentDSN,
 		Delivery:            s.options.Delivery,
 		Maintenance:         s.options.Maintenance,
-		HasHostIntelligence: len(s.options.CMDBGaiaProviders) > 0 || s.options.CMDB.HostIntelligence != nil,
 		ConfigWorkKeyLen:    len(s.options.ConfigCenter.WorkKey),
 		IsRoot:              s.legacyRoot == nil,
 		LegacyProject:       s.legacyProject,

@@ -17,7 +17,7 @@ import (
 
 func TestServiceCatalogContract(t *testing.T) {
 	db := isolatedDB(t)
-	options := Options{Storage: objectstore.ObjectStore{DefaultBucket: "projects", AccessKey: "fixture-id", SecretKey: "fixture-secret"}, Models: ModelGateway{AppID: "fixture-app", UserID: "fixture-user", QueryKey: "query", ImportKey: "import"}}
+	options := Options{Storage: objectstore.ObjectStore{DefaultBucket: "projects", AccessKey: "fixture-id", SecretKey: "fixture-secret"}}
 	mux := http.NewServeMux()
 	Register(mux, db, nil, options)
 	srv := httptest.NewServer(mux)
@@ -134,8 +134,6 @@ func TestServiceCatalogContract(t *testing.T) {
 			t.Fatal(out)
 		}
 	}
-	n++
-	call("POST", "/script/import", nil, false, false)
 	v = call("GET", "?pageNum=1&pageSize=4&id=$id", nil, false, true)["data"].(map[string]any)["list"].([]any)[0].(map[string]any)
 	if v["serviceLevel"] != "7" || v["startDelay"] != float64(12) {
 		t.Fatal(v)

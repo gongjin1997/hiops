@@ -104,8 +104,6 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	const oldRead = software.TransferPrefix + "downLoadFile"
 	const oldPreview = delivery.FilePreviewPath
 	const oldDownload = httpx.LegacyPrefix + "/model/api/deploy/file/download/" + httpx.LegacyStoreType + "?bucketName=delivery&path=" + name
-	const scriptQuery = delivery.CatalogPrefix + "/script/query"
-	const scriptImport = delivery.CatalogPrefix + "/script/import?bucketName=delivery&path=" + name
 	const oldModelQuery = deploy.Prefix + "/query"
 	const oldImport = deploy.FilePrefix + "/upLoadAppModel/json"
 	const oldImportPayload = `{"bucket":"delivery","jsonPath":"main/old-check.json"}`
@@ -119,7 +117,6 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	}
 	role := settings("POST", "rolesmanager", portalInput{"roleCode": "library.role", "roleName": "交付文件授权"})["id"]
 	perm := settings("POST", "permmanager", portalInput{"permCode": "library.access", "permName": "交付文件动作"})["id"]
-	alternate := settings("POST", "permmanager", portalInput{"permCode": "library.alternate", "permName": "另一查询约束"})["id"]
 	settings("POST", "userrolemanager", portalInput{"roleId": role, "userId": operator.ID})
 	for _, entry := range []struct{ method, route string }{
 		{"GET", delivery.TemplateFileListPath},
@@ -128,7 +125,6 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	} {
 		settings("POST", "authManager/add", portalInput{"uriPattern": entry.route, "method": entry.method, "permId": perm})
 	}
-	settings("POST", "authManager/add", portalInput{"uriPattern": scriptQuery, "method": "POST", "permId": alternate})
 	assign := func(permissions ...any) {
 		t.Helper()
 		grants := make([]any, 0, len(permissions))
@@ -150,24 +146,17 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	}
 	checkModels := func(want string) {
 		t.Helper()
-		for _, route := range []string{scriptQuery, oldModelQuery} {
-			res := request("POST", route, user, strings.NewReader("{}"), map[string]string{"Content-Type": "application/json"})
-			got := res.Code == 200 && legacyCode(res) == "200"
-			if got != (want == "allow") {
-				t.Fatalf("model query %s = %d %s", route, res.Code, res.Body)
-			}
+		res := request("POST", oldModelQuery, user, strings.NewReader("{}"), map[string]string{"Content-Type": "application/json"})
+		got := res.Code == 200 && legacyCode(res) == "200"
+		if got != (want == "allow") {
+			t.Fatalf("model query %s = %d %s", oldModelQuery, res.Code, res.Body)
 		}
 	}
 	checkFiles(403)
+	checkModels("deny")
 	assign(perm)
 	checkFiles(200)
-	// Having just one of two endpoint constraints is insufficient on either route.
-	checkModels("deny")
-	assign(perm, alternate)
 	checkModels("allow")
-	if code := legacyCode(read("POST", scriptImport, user, "", 200)); code != "200" {
-		t.Fatal(code)
-	}
 	if response := read("POST", oldImport, user, oldImportPayload, 200); legacyCode(response) != "200" {
 		t.Fatal(response.Body.String())
 	}
@@ -204,11 +193,7 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	}
 	checkFiles(403)
 	checkModels("deny")
-	res := request("POST", scriptImport, user, nil, nil)
-	if res.Code == 200 && legacyCode(res) == "200" {
-		t.Fatal("script import bypass", res.Body.String())
-	}
-	res = request("POST", deploy.SyncPrefix+"/importJson", user,
+	res := request("POST", deploy.SyncPrefix+"/importJson", user,
 		strings.NewReader(marshalEngineering(portalInput{"text": strings.ReplaceAll(document, "\"check\"", "\"unauthorized\"")})),
 		map[string]string{"Content-Type": "application/json"})
 	if res.Code == 200 && legacyCode(res) == "200" {
@@ -224,7 +209,7 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	}
 	peerFile := testSystemEnvironments + "/" + peer + "/delivery-files/content?key=" + url.QueryEscape(name)
 	put(peerFile, "other environment", user, "", "*", 204)
-	assign(perm, alternate)
+	assign(perm)
 	binding := settings("POST", "projectAuth", portalInput{"project": "main", "enterprise": "local-fixture", httpx.LegacyFieldIsEnabled: 0})["id"]
 	checkFiles(403)
 	checkModels("deny")

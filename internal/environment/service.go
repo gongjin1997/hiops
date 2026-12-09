@@ -59,7 +59,6 @@ type Service struct {
 	EnvironmentDSN      string
 	Delivery            delivery.Options
 	Maintenance         MaintenanceOptions
-	HasHostIntelligence bool
 	ConfigWorkKeyLen    int
 	IsRoot              bool
 	LegacyProject       func() string

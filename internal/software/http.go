@@ -20,7 +20,6 @@ import (
 const Prefix = store.LegacyURLPrefix + "/foundation/api/software-version"
 
 type Options struct {
-	Registry          MicroserviceRegistry
 	AllowManualUpload bool
 	// DeleteObject removes a repository object when its last reference is
 	// deleted. It must enforce the authorized application's repository scope.

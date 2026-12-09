@@ -94,9 +94,6 @@ func legacyRead(r *http.Request) bool {
 	if strings.HasPrefix(r.URL.Path, configcenter.Prefix+"/") {
 		return configcenter.IsRead(r)
 	}
-	if strings.HasPrefix(r.URL.Path, software.ApplicationPrefix+"/") {
-		return true
-	}
 	if deploy.IsRead(r) || delivery.IsRuleQuery(r) {
 		return true
 	}
@@ -106,7 +103,7 @@ func legacyRead(r *http.Request) bool {
 	switch strings.TrimSuffix(r.URL.Path, "/") {
 	case engineeringTemplatePrefix + "/select/" + httpx.LegacyStoreType:
 		return true
-	case httpx.LegacyPrefix + "/model/api/deploy/service/param/select/" + httpx.LegacyStoreType, httpx.LegacyPrefix + "/model/api/project/manage/getjson", httpx.LegacyPrefix + "/foundation/api/project/package-version", httpx.LegacyPrefix + "/foundation/api/project/package-json", httpx.LegacyPrefix + "/foundation/api/project/items-query", software.TransferPrefix + "downLoadFile", httpx.LegacyPrefix + "/foundation/api/obsconfig/query", delivery.ProjectParamsPath, delivery.SpecificationPrefix + "/view", delivery.ProjectVersionsPath, cmdb.Prefix + "/host/list", gateway.RouterPrefix + "/list", delivery.CatalogPrefix + "/script/query", gateway.Prefix + "/listData", gateway.Prefix + "/queryOne", gateway.Prefix + "/queryData", gateway.Prefix + "/queryMonitor":
+	case httpx.LegacyPrefix + "/model/api/deploy/service/param/select/" + httpx.LegacyStoreType, httpx.LegacyPrefix + "/model/api/project/manage/getjson", httpx.LegacyPrefix + "/foundation/api/project/package-version", httpx.LegacyPrefix + "/foundation/api/project/package-json", httpx.LegacyPrefix + "/foundation/api/project/items-query", software.TransferPrefix + "downLoadFile", httpx.LegacyPrefix + "/foundation/api/obsconfig/query", delivery.ProjectParamsPath, delivery.SpecificationPrefix + "/view", delivery.ProjectVersionsPath, cmdb.Prefix + "/host/list", gateway.RouterPrefix + "/list", gateway.Prefix + "/listData", gateway.Prefix + "/queryOne", gateway.Prefix + "/queryData", gateway.Prefix + "/queryMonitor":
 		return true
 	}
 	return false
@@ -170,10 +167,9 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 	deliveryOpts.AuthorizeKittingPublish = func(r *http.Request, tx *sql.Tx) (bool, error) {
 		return s.authorizeLegacyRoutes(r, tx, true, []businessRoute{{Method: r.Method, Path: r.URL.Path}})
 	}
-	deliveryOpts.CatalogModels = deploy.DeliveryKitting{DB: s.DB, Sources: modelSources, Audit: modelAudit}
 	delivery.Register(mux, s.DB, s.legacyAccess, deliveryOpts)
 	opts := s.options.ConfigCenter
-	if opts.PushCMDB == nil && opts.External == nil {
+	if opts.PushCMDB == nil {
 		opts.PushCMDB = s.enqueueNativeCMDB
 	}
 	opts.Audit = func(r *http.Request, operation, code string) {

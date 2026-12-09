@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
-	"strings"
 )
 
 // DeliveryKitting uses the same application-scoped catalog and importer as the application model UI.
@@ -24,34 +23,6 @@ type DeliveryKitItem struct {
 
 func (k DeliveryKitting) service() service {
 	return service{db: k.DB, store: k.Sources.Objects, credentialKey: k.Sources.CredentialKey, kittingBucket: k.Sources.KittingBucket, kittingKitRoot: k.Sources.KittingKitRoot, audit: k.Audit, authorizeLibraryModel: k.Sources.AuthorizeLibraryModel}
-}
-
-func (k DeliveryKitting) QueryMonitoringTemplates(w http.ResponseWriter, r *http.Request, filters map[string]any) {
-	out, err := k.service().query(r, document(filters))
-	if err != nil {
-		out = errorReply(err)
-	}
-	writeReply(w, out)
-}
-
-// The caller reads the selected JSON from its registered environment source.
-// Versioned exports reuse the same bound attachment and configuration import as AppDeploy.
-func (k DeliveryKitting) ImportMonitoringTemplate(r *http.Request, raw []byte, key, mode string) (string, error) {
-	version, rest, ok := strings.Cut(key, "/")
-	if !ok || !isKittingTemplatePath(rest) {
-		version = ""
-	} else if err := validateKittingVersion(version); err != nil {
-		return "", err
-	}
-	out, err := k.service().importTemplateJSON(r, raw, version, mode, "model", true)
-	if err != nil {
-		return "", modelError(errorReply(err).Message)
-	}
-	data, _ := out.Data.(document)
-	if id := data.string("id"); out.Code == "200" && id != "" && data.string("type") == "model" {
-		return id, nil
-	}
-	return "", modelError("拨测模板导入缺少已提交的编号")
 }
 
 func (k DeliveryKitting) List(ctx context.Context, app, version, mode string) ([]DeliveryKitItem, error) {

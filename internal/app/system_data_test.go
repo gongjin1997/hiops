@@ -2,14 +2,11 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"hiops/internal/delivery"
 	"hiops/internal/software"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	auditpkg "hiops/internal/audit"
@@ -251,40 +248,9 @@ func TestBasicScriptLibraryAndJobLogs(t *testing.T) {
 	identityRequest(t, h, "POST", prefix+"/script", entry, actor, 403, nil)
 }
 
-func TestSoftwareArchitectureAndExternalRegistry(t *testing.T) {
+func TestSoftwareArchitectureAndReleaseRank(t *testing.T) {
 	db := environmentTestDB(t)
-	var tokenCalls, listCalls atomic.Int32
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/token":
-			if r.Method != "POST" {
-				t.Errorf("unexpected token method %s", r.Method)
-			}
-			var doc map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&doc); err != nil {
-				t.Error(err)
-				return
-			}
-			data := doc["data"].(map[string]any)
-			attrs := data["attributes"].(map[string]any)
-			if data["type"] != "JWT-Token" || attrs["method"] != "CREATE" || attrs["account"] != "local" || attrs["secret"] != "test-secret" {
-				t.Error("token body")
-			}
-			tokenCalls.Add(1)
-			json.NewEncoder(w).Encode(map[string]any{"access_token": "fixture-authorization"})
-		case "/apps/app-a/services":
-			if r.Header.Get("Authorization") != "fixture-authorization" || r.URL.Query().Get("page") != "2" || r.URL.Query().Get("size") != "3" {
-				t.Error("registry request")
-			}
-			listCalls.Add(1)
-			json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"rows": []string{"网关"}, "total": 4}})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer provider.Close()
-	opts := Options{AdminPassword: testEnvironmentPassword, Software: software.Options{Registry: software.MicroserviceRegistry{URL: provider.URL + "/apps/{appid}/services", TokenURL: provider.URL + "/token", Account: "local", Secret: "test-secret"}}}
-	srv, err := New(t.Context(), db, opts)
+	srv, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,52 +267,16 @@ func TestSoftwareArchitectureAndExternalRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const app = software.ApplicationPrefix
-	roots := req("POST", app+"/query", map[string]string{}, 200)["data"].([]any)
-	if len(roots) != 1 || roots[0].(map[string]any)["name_cn"] != "业务" {
-		t.Fatal(roots)
-	}
-	products := req("POST", app+"/query", map[string]string{"name_cn": "业务"}, 200)["data"].([]any)
-	if len(products) != 1 || products[0].(map[string]any)["prod_name_cn"] != "运维" {
-		t.Fatal(products)
-	}
-	if dest := req("POST", app+"/getAppTreePath", map[string]string{"appid": "app-a"}, 200)["data"].(map[string]any); dest["app_name_cn"] != "服务甲" {
-		t.Fatal(dest)
-	}
-	tree := req("GET", app+"/getMenuTree?nameCn=业务", nil, 200)["data"].([]any)[0].(map[string]any)
-	for i := 0; i < 2; i++ {
-		tree = tree["trees"].([]any)[0].(map[string]any)
-	}
-	if len(tree["trees"].([]any)) != 2 {
-		t.Fatal(tree)
-	}
 	rank := req("GET", software.SoftwareRankPath+"?top=1&nameCn=业务", nil, 200)["data"].([]any)
 	if len(rank) != 1 || rank[0].(map[string]any)["versionCount"] != "2" {
 		t.Fatal(rank)
 	}
-	info := req("POST", app+"/queryMicroServices", map[string]any{"appid": "app-a", "page": 2, "size": 3}, 200)
-	if info["data"].(map[string]any)["total"] != float64(4) || tokenCalls.Load() != 1 || listCalls.Load() != 1 {
-		t.Fatal(info)
-	}
-	if req("POST", app+"/queryMicroServices", map[string]string{"appid": "unknown"}, 200)["code"] == "200" || tokenCalls.Load() != 1 {
-		t.Fatal("unregistered external lookup")
-	}
-	// A local installation reads real microservice names already in the version catalog.
-	srv.options.Software.Registry = software.MicroserviceRegistry{}
-	h = srv.Handler(nil)
-	_, err = db.Exec("INSERT INTO ops_soft_version_manager_t(id,appid,micro_service) VALUES('v1','app-a','service-1'),('v2','app-a','service-1'),('v3','app-b','service-2')")
-	if err != nil {
-		t.Fatal(err)
-	}
-	page := req("POST", app+"/queryMicroServices", map[string]string{"appid": "app-a"}, 200)["data"].(map[string]any)
-	if page["total"] != float64(1) {
-		t.Fatal(page)
-	}
+	// External microservice registry routes (applicationInfo/*) are removed in P3-08.
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/foundation/api/applicationInfo/queryMicroServices", map[string]string{"appid": "app-a"}, cookie, 404, nil)
 	if _, err = db.Exec("UPDATE memberships SET role='viewer' WHERE project_id='main' AND user_id='initial-admin'"); err != nil {
 		t.Fatal(err)
 	}
 	req("GET", software.SoftwareRankPath, nil, 403)
-	req("POST", app+"/getAppTreePath", map[string]string{"appid": "app-b"}, 200)
 }
 
 func TestReleasedSoftwareFileRepository(t *testing.T) {

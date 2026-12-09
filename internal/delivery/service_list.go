@@ -30,8 +30,6 @@ type Options struct {
 	ImportDayCount                   int
 	CredentialKey                    string
 	Storage                          objectstore.ObjectStore
-	Models                           ModelGateway
-	CatalogModels                    CatalogModels
 	OpenLibraryRead                  func(http.ResponseWriter, *http.Request, bool) (*sql.Tx, bool)
 	VersionSourceDir                 string
 	VersionSourceBucket              string
@@ -93,7 +91,6 @@ func keyForService(v object) string {
 func (s service) registerCatalog(mux *http.ServeMux, wrap func(http.Handler) http.Handler, opts Options) {
 	mount(mux, wrap, CatalogPrefix, []route{{"GET", "", false, s.catalogList}, {"POST", "", true, s.saveService}, {"PUT", "", true, s.saveService}, {"DELETE", "", false, s.deleteService}}, s, opts.Storage)
 	s.registerSheets(mux, wrap, opts)
-	registerModels(mux, wrap, opts)
 }
 func serviceBody(in object, update bool) (string, bool) {
 	if update && strings.TrimSpace(str(in["id"])) == "" {

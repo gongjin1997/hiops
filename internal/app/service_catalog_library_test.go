@@ -2,23 +2,18 @@ package app
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"strconv"
-	"strings"
 	"testing"
-	"time"
 
 	"hiops/internal/delivery"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"hiops/internal/software"
-	"hiops/internal/store"
 )
 
 func TestServiceConfigurationUsesEnvironmentLibrary(t *testing.T) {
@@ -69,8 +64,6 @@ func TestServiceConfigurationUsesEnvironmentLibrary(t *testing.T) {
 		}
 	}
 	const script = delivery.CatalogPrefix + "/script/"
-	const name = "native-monitor"
-	ref := url.Values{"path": {"service-config/monitor.json"}, "bucketName": {"delivery"}}
 	const raw = `{"amId":"native-monitor","amName":"环境拨测","amType":"app","amVersion":"1","steps":[{"stepType":"startStep","stepName":"启动"}]}`
 	info := call("POST", delivery.ProjectParamsPath, map[string]any{}, "200")["data"].(map[string]any)
 	if info["storageType"] != "LOCAL" || info["sourceBucket"] != objectstore.NativeBucket || info["targetBucket"] != objectstore.NativeBucket || info["host"] != nil {
@@ -86,57 +79,9 @@ func TestServiceConfigurationUsesEnvironmentLibrary(t *testing.T) {
 	if len(files) != 1 || files[0].(map[string]any)["objectKey"] != "service-config/monitor.json" {
 		t.Fatal(files)
 	}
-	call("POST", script+"import?path=hidden.json&bucketName=other-private", nil, "5000")
-	call("POST", script+"import?bucketName=delivery&path=../other-private/hidden.json", nil, "5000")
-	// A cursor and the application model transaction must also work in a
-	// single-connection pool. The file is closed before import starts.
-	db.SetMaxOpenConns(1)
-	timed, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-	defer cancel()
-	r := httptest.NewRequestWithContext(timed, "POST", "https:/"+httpx.LegacyPrefix+".invalid"+script+"import?"+ref.Encode(), nil)
-	r.AddCookie(cookie)
-	response := httptest.NewRecorder()
-	h.ServeHTTP(response, r)
-	var imported map[string]any
-	if json.Unmarshal(response.Body.Bytes(), &imported) != nil || imported["code"] != "200" || imported["data"] != name {
-		t.Fatalf("import did not complete with a single connection: %s", response.Body.String())
-	}
-	db.SetMaxOpenConns(4)
-	assertFound := func(want int) {
-		t.Helper()
-		res := call("POST", script+"query", map[string]any{"appId": "forged", "amName": "环境拨测", "pageNum": 1, "pageSize": 4}, "200")
-		data, ok := res["data"].([]any)
-		if !ok || len(data) != want || res["total"] != float64(want) {
-			t.Fatal(res)
-		}
-	}
-	assertFound(1)
-	// Type validation precedes any write by the shared application importer.
-	upload("/delivery/service-config", "group.json", `{"id":"other-group","groupName":"无关组","appMemberArray":[{"amId":"child"}]}`)
-	call("POST", script+"import?path=service-config/group.json&bucketName=delivery", nil, "5000")
-	var groups int
-	if err := db.QueryRow("SELECT count(*) FROM " + store.LegacyTablePrefix + "deployment_doc WHERE family='dp_appmodelgroup_t' AND id='other-group'").Scan(&groups); err != nil || groups != 0 {
-		t.Fatal(groups, err)
-	}
-	var other systemEnvironmentView
-	identityRequest(t, h, "POST", testSystemEnvironments, map[string]any{"name": "独立制品环境"}, cookie, 201, &other)
-	selectEnv := func(id string) {
-		t.Helper()
-		identityRequest(t, h, "POST", testNativeAPI+"/session/environment", map[string]string{"environmentId": id}, cookie, 200, nil)
-	}
-	selectEnv(other.ID)
-	assertFound(0)
-	call("POST", script+"import?"+ref.Encode(), nil, "5000")
-	upload("/delivery/service-config", "monitor.json", strings.ReplaceAll(raw, "环境拨测", "隔离模板"))
-	if id := call("POST", script+"import?"+ref.Encode(), nil, "200")["data"]; id != name {
-		t.Fatal(id)
-	}
-	selectEnv("main")
-	assertFound(1)
-	viewer := grantProjectionUser(t, h, cookie, "main", "library-viewer", "viewer")
-	viewerCookie := loginProjectionUser(t, h, viewer.Username)
-	identityRequest(t, h, "POST", script+"query", map[string]any{}, viewerCookie, 200, nil)
-	identityRequest(t, h, "POST", script+"import?"+ref.Encode(), nil, viewerCookie, 403, nil)
+	// External model gateway routes (/script/query, /script/import) are removed in P3-08.
+	identityRequest(t, h, "POST", script+"query", map[string]any{}, cookie, http.StatusNotFound, nil)
+	identityRequest(t, h, "POST", script+"import?bucketName=delivery&path=service-config/monitor.json", nil, cookie, http.StatusNotFound, nil)
 	bad := Server{DB: db, options: Options{Delivery: delivery.Options{Storage: objectstore.ObjectStore{DefaultBucket: "registered-external"}}}}
 	bad.bindDeliveryLibrary()
 	if bad.options.Delivery.Storage.IsNative() {

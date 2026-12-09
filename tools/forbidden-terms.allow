@@ -10,19 +10,6 @@ internal/migrate/previous/** * # 一次性升级包与脱敏迁移样本，P8-04
 licenses/openjdk8-service-keys/UBUNTU-COPYRIGHT.txt 1 # 上游 OpenJDK 8 第三方版权声明原文，不可篡改
 ui/package-lock.json 7,19,21 # npm 锁文件随机 SHA-512 完整性摘要巧合命中，无实际词义
 
-# 3.1/3.5 云资源与外部客户端过渡保留路径（P3-02 / P3-08 删除）
-internal/app/engineering_dialing.go * # 外部拨测，P3-02/P3-08 删除
-internal/gaiaprovider/** * # 外部主机感知与拨测客户端，P3-08 删除
-internal/iacprovider/** * # 外部 IaC 平台客户端，P3-08 删除
-internal/app/server.go 14 # 过渡装配外部主机感知与拨测客户端 gaiaprovider，P3-08 删除
-internal/app/environment_storage.go 14 # 过渡按环境隔离 gaiaprovider，P3-08 删除
-internal/app/cmdb_gaia_scope_test.go 14 # 外部主机感知环境隔离测试，P3-08 删除
-internal/app/cmdb_transfer_test.go 14 # 外部主机感知迁移测试，P3-08 删除
-internal/app/engineering_dialing_deadline_test.go 14 # 外部拨测超时测试，P3-02/P3-08 删除
-internal/app/engineering_dialing_test.go 14 # 外部拨测测试，P3-02/P3-08 删除
-internal/app/engineering_runs_test.go 14 # 工程运行外部拨测兼容测试，P3-02/P3-08 删除
-internal/cmdb/asset_catalog_test.go 14 # 资产目录外部主机感知测试，P3-08 删除
-
 # 3.7 原厂 API 网关签名兼容（P3-09 删除）
 internal/deploy/model_sendapi.go 26 # 平台侧 API 调用原厂签名兼容分支，P3-09 删除
 internal/deploy/steps_rules.go 26 # 平台侧 API 调用原厂签名字段名常量，P3-09 删除

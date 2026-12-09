@@ -158,7 +158,7 @@ func (s service) reportHosts(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	var newHosts, reportedNames []string
+	var reportedNames []string
 	out, err := assetWrite(s, r, func(ctx context.Context, tx *sql.Tx, app, actor string) (result, error) {
 		data := []doc{}
 		names := make([]string, 0, len(in))
@@ -178,9 +178,6 @@ func (s service) reportHosts(w http.ResponseWriter, r *http.Request) {
 				names = append(names, row.str("host_name"))
 			}
 			reportedNames = append(reportedNames, row.str("host_name"))
-			if created {
-				newHosts = append(newHosts, row.str("host_name"))
-			}
 		}
 		if project := r.PathValue("project"); project != "" && len(names) > 0 {
 			if _, err := refreshAssetHosts(ctx, tx, project, app, actor, names); err != nil {
@@ -196,7 +193,6 @@ func (s service) reportHosts(w http.ResponseWriter, r *http.Request) {
 			out = result{Status: -1, Ret: -1, Message: string(detail), Data: report.data}
 		}
 	} else {
-		s.refreshReportedHostPerception(r, newHosts)
 		s.refreshSaltHosts(r, reportedNames)
 	}
 	writeJSON(w, r, out)

@@ -401,12 +401,13 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 		t.Fatalf("unexpected C-class securityPosture: %+v", posture)
 	}
 	providers, _ := intOut["externalProviders"].([]any)
-	if len(providers) < 3 {
-		t.Fatalf("expected remaining externalProviders diagnostics, got %d", len(providers))
+	if len(providers) != 2 {
+		t.Fatalf("expected 2 self-hosted providers (object store + registry), got %d: %+v", len(providers), providers)
 	}
 	for _, p := range providers {
-		if p.(map[string]any)["key"] == "artifact-gateway" {
-			t.Fatalf("external artifact-gateway should be removed from integrations status: %+v", providers)
+		key := p.(map[string]any)["key"]
+		if key == "artifact-gateway" || key == "probe-gateway" {
+			t.Fatalf("removed external provider %v should not appear in integrations status: %+v", key, providers)
 		}
 	}
 

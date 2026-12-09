@@ -20,23 +20,19 @@ import (
 
 const Prefix = httpx.LegacyPrefix + "/cmdb/api"
 
-type HostIntelligence func(context.Context, string, string, string) (map[string]any, error)
-
 type service struct {
-	db               *sql.DB
-	permissions      bool
-	transferTarget   HostTransferTarget
-	provisionAgent   HostAgentProvision
-	enrollAgent      HostAgentEnrollment
-	hostIntelligence HostIntelligence
-	saltScanner      HostSaltScanner
+	db             *sql.DB
+	permissions    bool
+	transferTarget HostTransferTarget
+	provisionAgent HostAgentProvision
+	enrollAgent    HostAgentEnrollment
+	saltScanner    HostSaltScanner
 }
 type Options struct {
 	DisableInstancePermissions bool
 	TransferTarget             HostTransferTarget
 	ProvisionAgent             HostAgentProvision
 	EnrollAgent                HostAgentEnrollment
-	HostIntelligence           HostIntelligence
 	SaltScanner                HostSaltScanner
 	Audit                      func(*http.Request, int, string)
 }
@@ -292,7 +288,6 @@ func Register(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) http.Handl
 		s.transferTarget = options[0].TransferTarget
 		s.provisionAgent = options[0].ProvisionAgent
 		s.enrollAgent = options[0].EnrollAgent
-		s.hostIntelligence = options[0].HostIntelligence
 		s.saltScanner = options[0].SaltScanner
 	}
 

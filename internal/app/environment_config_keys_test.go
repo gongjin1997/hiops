@@ -123,8 +123,8 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if scope.server.options.ConfigCenter.External != nil || len(scope.server.options.ConfigEnvironmentWorkKeys) != 0 {
-			t.Fatal("child inherited the installation's integration or the key map")
+		if len(scope.server.options.ConfigEnvironmentWorkKeys) != 0 {
+			t.Fatal("child inherited the installation's key map")
 		}
 		pid, _ := ciphertext(scope.server, label)
 		definition := post(h, deploy.Prefix+"/save", portalInput{"amName": "Configuration fixture", "amVersion": "1", "amType": "app", "share": "N",

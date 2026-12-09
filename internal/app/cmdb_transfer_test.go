@@ -10,14 +10,12 @@ import (
 	"os"
 	"runtime"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/lib/pq"
 	"hiops/internal/agent"
 	"hiops/internal/cmdb"
-	"hiops/internal/gaiaprovider"
 )
 
 func TestCMDBTransferTargetsAuthorizedEnvironmentPostgres(t *testing.T) {
@@ -79,30 +77,13 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload)
 
 	root := &Server{DB: source, options: Options{LegacyProject: "installed", LegacyAppID: "source-app"},
 		scopes: map[string]*legacyEnvironment{"destination": {db: target}}}
-	var perceptions atomic.Int32
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var request map[string]string
-		err := json.NewDecoder(r.Body).Decode(&request)
-		if err != nil || request["hostname"] != "asset-a" || r.Header.Get("appid") != "destination" ||
-			r.Header.Get("userid") != "transfer-admin" || r.Header.Get("appKey") != "fixture-key" {
-			t.Error("Gaia received a host or identity outside the authorized destination")
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		perceptions.Add(1)
-		writeJSON(w, http.StatusOK, map[string]any{"code": "200", "data": map[string]any{"data": []map[string]any{
-			{"hostname": "asset-a", "host_ip": "192.0.2.28", "cpu_core": "12"},
-		}}})
-	}))
-	defer provider.Close()
-	hostReader := gaiaprovider.HostReader{URL: provider.URL, AppKey: "fixture-key", HWID: "fixture-id", HWKey: "fixture-hw-key"}
 	mux := http.NewServeMux()
 	cmdb.Register(mux, source, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			r.Header.Set("ops-appid", "source-app")
 			next.ServeHTTP(w, r)
 		})
-	}, cmdb.Options{TransferTarget: root.cmdbTransferTarget, HostIntelligence: hostReader.Lookup})
+	}, cmdb.Options{TransferTarget: root.cmdbTransferTarget})
 	call := func(user, environment string, want int) {
 		t.Helper()
 		body, err := json.Marshal(map[string]any{"appids": []string{environment},
@@ -134,12 +115,7 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload)
 	call("transfer-admin", "other", -1)
 	assertRows(target, "destination", 0)
 	call("transfer-admin", "destination", 200)
-	var perceivedCPU string
-	if err := target.QueryRow(`SELECT payload->>'cpu' FROM legacy_cmdb_documents
- WHERE kind='cmdb_host_t' AND payload->>'appid'='destination'`).Scan(&perceivedCPU); err != nil ||
-		perceivedCPU != "12" || perceptions.Load() != 1 {
-		t.Fatal("approved Gaia transfer perception was not written", perceivedCPU, perceptions.Load(), err)
-	}
+	assertRows(target, "destination", 1)
 	if _, err := target.Exec(`UPDATE legacy_cmdb_documents SET payload=payload||'{"group_id":"kept"}'::jsonb WHERE kind='cmdb_host_t';
  INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES
  ('cmdb_host_t','different-address','{"id":"different-address","appid":"destination","host_name":"asset-a","host_innerip":"192.0.2.29"}'),
@@ -215,7 +191,4 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload)
 	}
 	call("transfer-admin", "destination", -1)
 	assertRows(target, "destination", 1)
-	if perceptions.Load() != 1 {
-		t.Fatal("duplicate or unauthorized transfers triggered a provider lookup")
-	}
 }

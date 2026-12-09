@@ -14,7 +14,6 @@ import (
 	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
-	"hiops/internal/gaiaprovider"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/software"
@@ -219,15 +218,7 @@ func (s *Server) environmentOptions(id string) Options {
 	opts := s.options
 	opts.LegacyProject = id
 	opts.LegacyAppID = id
-	opts.IaCProvider = opts.IaCProviders[id]
-	opts.IaCProviders = nil
-	opts.Dialing = gaiaprovider.Reports{}
-	// Inherit policy, then bind external readers using the exact environment ID.
 	opts.CMDB = cmdb.Options{DisableInstancePermissions: s.options.CMDB.DisableInstancePermissions}
-	if provider := opts.CMDBGaiaProviders[id]; provider.Available() {
-		opts.CMDB.HostIntelligence = provider.Lookup
-	}
-	opts.CMDBGaiaProviders = nil
 	// Environment-local queue and app identity. Cross-environment integration credentials
 	// must be configured explicitly before they are used in another environment.
 	opts.ConfigCenter = configcenter.Options{DefaultAppID: id, WorkKey: s.environmentConfigWorkKey(id)}

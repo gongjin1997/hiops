@@ -80,21 +80,16 @@ func (s *Service) authorizeLegacyRoutes(r *http.Request, tx *sql.Tx, write bool,
 func libraryModelRoutes(write bool) []businessRoute {
 	if write {
 		return []businessRoute{
-			{Method: http.MethodPost, Path: delivery.CatalogPrefix + "/script/import"},
 			{Method: http.MethodPost, Path: deploy.FilePrefix + "/upLoadAppModel/json"},
 			{Method: http.MethodPost, Path: deploy.SyncPrefix + "/importJson"},
 		}
 	}
 	return []businessRoute{
-		{Method: http.MethodPost, Path: delivery.CatalogPrefix + "/script/query"},
 		{Method: http.MethodPost, Path: deploy.Prefix + "/query"},
 	}
 }
 
 func (s *Service) authorizeLibraryModel(r *http.Request, tx *sql.Tx, write bool) (bool, error) {
-	if s.Delivery.Models != (delivery.ModelGateway{}) {
-		return true, nil
-	}
 	return s.authorizeLegacyRoutes(r, tx, write, libraryModelRoutes(write))
 }
 

@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"hiops/internal/httpx"
-	"net/http"
-	"net/url"
 	"strings"
 
 	"hiops/internal/deploy"
@@ -210,20 +208,7 @@ func (s *Server) processEngineering(ctx context.Context) (bool, error) {
 		}
 		return true, tx.Commit()
 	case "iac":
-		if s.options.IaCProvider == nil {
-			return s.failEngineering(ctx, tx, item, "环境尚未登记 IaC 提供方或 Go 发布目标")
-		}
-		receipt := portalInput{"provider": "iac", "name": portalText(item.config, "name"), "requestId": item.run + "/" + item.service}
-		if _, err = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`engineering_items SET state='dispatch',due=clock_timestamp()+interval '3 minutes',receipt=$3 WHERE run_id=$1 AND service=$2`, item.run, item.service, marshalEngineering(receipt)); err != nil {
-			return false, err
-		}
-		if err = writeEngineeringLog(ctx, tx, item.service, "deploy", "run", "正在提交已登记模板", item.actor, receipt); err != nil {
-			return false, err
-		}
-		if err = tx.Commit(); err != nil {
-			return false, err
-		}
-		return true, s.dispatchEngineeringIaC(ctx, item, receipt)
+		return s.failEngineering(ctx, tx, item, "已移除外部 IaC 平台依赖，请改用原生部署模板或 Go 发布目标")
 	default:
 		return s.failEngineering(ctx, tx, item, "该服务没有适用的部署执行器")
 	}
@@ -308,92 +293,6 @@ func (s *Server) completeEngineering(ctx context.Context, tx *sql.Tx, i engineer
 		return e
 	}
 	return nil
-}
-func (s *Server) dispatchEngineeringIaC(ctx context.Context, i engineeringItem, receipt portalInput) error {
-	model := portalText(i.config, "model")
-	params := mapField(i.config, "params")
-	version := portalText(params, "version")
-	detail, err := s.options.IaCProvider.Do(ctx, "GET", "/rest/v2/template/detail", url.Values{"id": {model}, "versionid": {model + version}}, nil)
-	message := "IaC 提供方未返回可部署的模板"
-	confirmed := false
-	content := mapField(mapField(detail, "data"), "content")
-	if err == nil && acceptedEngineeringResponse(detail) && len(content) > 0 {
-		inputs := mapField(content, "inputs")
-		if inputs == nil {
-			inputs = portalInput{}
-			content["inputs"] = inputs
-		}
-		for _, v := range splitEngineeringInput(params["serviceConfig"]) {
-			name := portalText(v, "name")
-			if name == "" {
-				name = portalText(v, "key")
-			}
-			if field := mapField(inputs, name); field != nil {
-				field["value"] = v["value"]
-			}
-		}
-		before, e := s.options.IaCProvider.Do(ctx, "GET", "/rest/v1/stack/eaas/info", url.Values{"name": {portalText(receipt, "name")}}, nil)
-		if e == nil && acceptedEngineeringResponse(before) {
-			prior := mapField(before, "data")
-			receipt["previousUpdate"] = engineeringInt(prior["updateTime"])
-			if stack := historicalText(prior, "id", "stackId"); validReleaseText(stack, 256) {
-				receipt["priorStackId"] = stack
-			}
-		}
-		if e = s.storeEngineeringDispatchBaseline(ctx, i, receipt); e != nil {
-			return e
-		}
-		ack, e := s.options.IaCProvider.Do(ctx, http.MethodPost, "/rest/v1/stack/apply", nil, content)
-		if e != nil {
-			message = "IaC 提交结果待核对，未重复发起"
-		} else {
-			data := mapField(ack, "data")
-			id := portalText(data, "id")
-			if id == "" {
-				id = portalText(data, "stackId")
-			}
-			if id == "" {
-				if x, ok := ack["data"].(string); ok {
-					id = x
-				}
-			}
-			if id != "" && acceptedEngineeringResponse(ack) {
-				receipt["stackId"] = id
-				confirmed = true
-				message = "IaC 资源栈已受理"
-			} else {
-				message = "IaC 未返回资源栈回执，需核对提供方"
-			}
-		}
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	tx, e := s.DB.BeginTx(ctx, nil)
-	if e != nil {
-		return e
-	}
-	defer tx.Rollback()
-	var state string
-	e = tx.QueryRowContext(ctx, `SELECT i.state FROM `+store.LegacyTablePrefix+`engineering_items i JOIN `+store.LegacyTablePrefix+`engineering_runs r ON i.run_id=r.id WHERE r.id=$1 AND i.service=$2 FOR UPDATE OF r,i`, i.run, i.service).Scan(&state)
-	if errors.Is(e, sql.ErrNoRows) || e == nil && state != "dispatch" {
-		return nil
-	}
-	if e != nil {
-		return e
-	}
-	if confirmed {
-		e = s.scheduleEngineeringWatch(ctx, tx, i, receipt, message)
-	} else if portalText(receipt, "priorStackId") != "" && engineeringInt(receipt["previousUpdate"]) > 0 {
-		i.receipt = receipt
-		return s.reconcileEngineeringDispatchResult(ctx, tx, i)
-	} else {
-		e = s.completeEngineering(ctx, tx, i, "fail", message, receipt)
-	}
-	if e != nil {
-		return e
-	}
-	return tx.Commit()
 }
 func (s *Server) watchEngineering(ctx context.Context, tx *sql.Tx, i engineeringItem) (bool, error) {
 	var state, message string
@@ -502,22 +401,6 @@ func (s *Server) engineeringReceipt(ctx context.Context, tx *sql.Tx, receipt por
 			return "run", "等待检查任务完成", nil
 		}
 		return "success", "全部检查已完成", nil
-	case httpx.LegacyProbeTypeLower:
-		if !s.options.Dialing.Available() {
-			return "run", "当前环境未配置拨测回执提供方", nil
-		}
-		data, e := s.options.Dialing.Detail(ctx, portalText(receipt, "reportId"))
-		if e != nil {
-			return "", "", e
-		}
-		if portalText(data, "state") == "0" {
-			return "run", "拨测报告生成中", nil
-		}
-		total, passed := engineeringInt(data["totalNum"]), engineeringInt(data["totalSuccessNum"])
-		if total > 0 && total == passed {
-			return "success", "拨测报告全部通过", nil
-		}
-		return "fail", "拨测报告未全部通过", nil
 	case httpx.LegacyWatchProvider:
 		e := tx.QueryRowContext(ctx, "SELECT status FROM relay_releases WHERE id=$1 AND project_id=$2", portalText(receipt, "releaseId"), s.legacyProject()).Scan(&status)
 		if e != nil {
@@ -536,22 +419,6 @@ func (s *Server) engineeringReceipt(ctx context.Context, tx *sql.Tx, receipt por
 		e := tx.QueryRowContext(ctx, `SELECT coalesce(payload->>'status','') FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, family, id, app).Scan(&status)
 		if e != nil {
 			return "", "", e
-		}
-	case "iac":
-		if s.options.IaCProvider == nil {
-			return "run", "当前环境未配置 IaC 回执提供方", nil
-		}
-		data, e := s.options.IaCProvider.Do(ctx, "GET", "/rest/v1/stack/eaas/info", url.Values{"id": {portalText(receipt, "stackId")}, "detail": {"true"}}, nil)
-		if e != nil {
-			return "", "", e
-		}
-		if !acceptedEngineeringResponse(data) {
-			return "", "", errors.New("IaC 提供方未返回有效回执")
-		}
-		body := mapField(data, "data")
-		status = portalText(body, "status")
-		if prev := engineeringInt(receipt["previousUpdate"]); prev > 0 && engineeringInt(body["updateTime"]) <= prev {
-			return "run", "等待本次资源栈回执", nil
 		}
 	default:
 		return "fail", "没有可核对的部署回执", nil
@@ -584,10 +451,7 @@ func (s *Server) checkEngineering(ctx context.Context, tx *sql.Tx, i engineering
 	if i.stage == "test" && portalText(options, httpx.LegacyProbeTestConfigKey) == "require" {
 		probe = mapField(options, httpx.LegacyProbeTestKey)
 		if probe == nil {
-			if !s.options.Dialing.Available() {
-				return s.suspendEngineeringPendingChecks(ctx, tx, i, nil, serviceCheckPendingMessage)
-			}
-			return s.failEngineering(ctx, tx, i, "缺少必需的拨测配置")
+			return s.suspendEngineeringPendingChecks(ctx, tx, i, nil, serviceCheckPendingMessage)
 		}
 	}
 	needsScript := i.stage == "test" && portalText(options, "scriptTestConfig") == "require"
@@ -604,64 +468,7 @@ func (s *Server) checkEngineering(ctx context.Context, tx *sql.Tx, i engineering
 		}
 		return true, tx.Commit()
 	}
-	if !s.options.Dialing.Available() {
-		if isServiceCheckLegacyProbePending(i, probe) {
-			return s.suspendEngineeringPendingChecks(ctx, tx, i, nil, serviceCheckPendingMessage)
-		}
-		return s.failEngineering(ctx, tx, i, "当前环境未配置拨测报告发起及查询地址")
-	}
-	if needsScript {
-		receipt["awaitScript"] = true
-	}
-	if _, e := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`engineering_items SET state='dispatch',due=clock_timestamp()+interval '3 minutes',receipt=$3 WHERE run_id=$1 AND service=$2`, i.run, i.service, marshalEngineering(receipt)); e != nil {
-		return false, e
-	}
-	if e := writeEngineeringLog(ctx, tx, i.service, i.stage, "run", "正在发起已配置的拨测", i.actor, receipt); e != nil {
-		return false, e
-	}
-	if e := tx.Commit(); e != nil {
-		return false, e
-	}
-	raw, _ := probe["labels"].([]any)
-	labels := make([]string, 0, len(raw))
-	for _, v := range raw {
-		if label, ok := v.(string); ok {
-			labels = append(labels, label)
-		}
-	}
-	report, remoteErr := s.options.Dialing.Create(ctx, portalText(probe, "appId"), portalText(probe, "reportName"), labels)
-	if ctx.Err() != nil {
-		return false, ctx.Err()
-	}
-	finish, e := s.DB.BeginTx(ctx, nil)
-	if e != nil {
-		return false, e
-	}
-	defer finish.Rollback()
-	var state string
-	e = finish.QueryRowContext(ctx, `SELECT i.state FROM `+store.LegacyTablePrefix+`engineering_items i JOIN `+store.LegacyTablePrefix+`engineering_runs r ON r.id=i.run_id WHERE r.id=$1 AND i.service=$2 FOR UPDATE OF r,i`, i.run, i.service).Scan(&state)
-	if e != nil {
-		return false, e
-	}
-	if state != "dispatch" {
-		return false, nil
-	}
-	if remoteErr != nil {
-		receipt["unconfirmed"] = true
-		e = s.completeEngineering(ctx, finish, i, "fail", "拨测未返回受理编号，需核对提供方", receipt)
-	} else {
-		receipt["checks"] = []any{portalInput{"provider": httpx.LegacyProbeTypeLower, "reportId": report}}
-		e = s.scheduleEngineeringWatch(ctx, finish, i, receipt, "等待拨测报告")
-	}
-	if e != nil {
-		return false, e
-	}
-	return true, finish.Commit()
-}
-
-func acceptedEngineeringResponse(doc portalInput) bool {
-	code := portalText(doc, "code")
-	return code == "" || code == "200" || code == "0" || code == "0000" || strings.EqualFold(code, "SUCCESS")
+	return s.suspendEngineeringPendingChecks(ctx, tx, i, nil, serviceCheckPendingMessage)
 }
 
 func engineeringPollSeconds(i engineeringItem) int64 {

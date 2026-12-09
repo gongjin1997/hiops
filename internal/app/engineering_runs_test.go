@@ -17,56 +17,21 @@ import (
 	"time"
 
 	"hiops/internal/deploy"
-	"hiops/internal/gaiaprovider"
-	"hiops/internal/iacprovider"
+	"hiops/internal/observe"
 	"hiops/internal/store"
 )
 
 func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	db := environmentTestDB(t)
 	ctx := context.Background()
-	var applies, probes atomic.Int32
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var data any
-		switch r.URL.Path {
-		case "/rest/v2/template/detail":
-			if r.URL.Query().Get("versionid") != "external3" {
-				t.Errorf("invalid version")
-			}
-			data = portalInput{"content": portalInput{"metadata": portalInput{"name": "cloud"}, "inputs": portalInput{"zone": portalInput{"value": "old"}}}}
-		case "/rest/v1/stack/apply":
-			var body portalInput
-			e := json.NewDecoder(r.Body).Decode(&body)
-			if e != nil || mapField(mapField(body, "inputs"), "zone")["value"] != "east" {
-				t.Errorf("missing applied input")
-			}
-			applies.Add(1)
-			data = portalInput{"id": "cloud-receipt"}
-		case "/rest/v1/stack/eaas/info":
-			if r.URL.Query().Get("name") != "" {
-				data = portalInput{"status": "SUCCESS", "updateTime": 8}
-			} else {
-				data = portalInput{"status": "SUCCESS", "updateTime": 10}
-			}
-		case "/reports":
-			var body portalInput
-			json.NewDecoder(r.Body).Decode(&body)
-			if body["jobName"] != "核心检测即时验收报告" {
-				t.Errorf("report name %v", body["jobName"])
-			}
-			probes.Add(1)
-			data = portalInput{"id": "report-id"}
-		case "/reports/report-id":
-			data = portalInput{"state": "1", "totalNum": 4, "totalSuccessNum": 4}
-		default:
-			http.NotFound(w, r)
-			return
-		}
-		json.NewEncoder(w).Encode(portalInput{"code": 200, "data": data})
+	var probes atomic.Int32
+	healthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		probes.Add(1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("service-healthy"))
 	}))
-	defer provider.Close()
-	infra, _ := iacprovider.New(provider.URL, "fixture")
-	opts := Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), IaCProvider: infra, Dialing: gaiaprovider.Reports{CreateURL: provider.URL + "/reports", DetailURL: provider.URL + "/reports/{reportId}"}}
+	defer healthSrv.Close()
+	opts := Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")}
 	s, e := New(ctx, db, opts)
 	if e != nil {
 		t.Fatal(e)
@@ -88,14 +53,32 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 		}
 	}
 	exec(`INSERT INTO legacy_deploy_project(id,name,version) VALUES('engineering','delivery','1'),('other','second','1')`)
-	const start = `{"config":{"testType":"GAIA","appId":"main","reportName":"核心检测","labels":["CORE"]}}`
+	exec(`INSERT INTO legacy_deploy_service_list(id,service_name,app_id,template_match) VALUES('svc-one','one','main','one'),('svc-two','two','main','two')`)
+	// Configure native self-hosted platform HTTP service checks (P3-01/P3-02 replacing external dialing).
+	for _, svcID := range []string{"svc-one", "svc-two"} {
+		for _, stage := range []string{"start", "test"} {
+			identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/checks", map[string]any{
+				"scopeType":            observe.ScopeService,
+				"scopeId":              svcID,
+				"stage":                stage,
+				"name":                 svcID + "-" + stage + "-http",
+				"checkType":            observe.CheckTypeHTTP,
+				"executor":             observe.ExecutorPlatform,
+				"config":               map[string]any{"url": healthSrv.URL + "/health", "expectBodyContains": "service-healthy"},
+				"timeoutSeconds":       5,
+				"attempts":             1,
+				"intervalSeconds":      1,
+				"passThresholdPercent": 100,
+			}, admin, http.StatusCreated, nil)
+		}
+	}
 	for _, v := range []struct {
 		id, project, level, kind, model string
 		params                          portalInput
-	}{{"one", "engineering", "M2", "appDeploy", model, portalInput{}}, {"two", "engineering", "M2", "appDeploy", model, portalInput{}}, {"iac", "engineering", "M3", "iac", "external", portalInput{"version": "3", "serviceConfig": []any{portalInput{"name": "zone", "value": "east"}}}}, {"foreign", "other", "M2", "appDeploy", model, portalInput{}}} {
+	}{{"one", "engineering", "M2", "appDeploy", model, portalInput{}}, {"two", "engineering", "M2", "appDeploy", model, portalInput{}}, {"iac", "engineering", "M3", "iac", "external", portalInput{"version": "3"}}, {"foreign", "other", "M2", "appDeploy", model, portalInput{}}} {
 		raw, _ := json.Marshal(v.params)
 		exec(`INSERT INTO legacy_deploy_service_log(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,stage,deploy_parameter,start_result,dialing_test)
- VALUES($1,$2,$3,$1,$1,'main',$4,$5,1,'suspend','',$6,$7,'{"config":{"gaiaTestConfig":"skip","scriptTestConfig":"skip"}}')`, v.id, v.project, v.model, v.kind, v.level, string(raw), start)
+ VALUES($1,$2,$3,$1,$1,'main',$4,$5,1,'suspend','',$6,'{"config":{}}','{"config":{"scriptTestConfig":"skip"}}')`, v.id, v.project, v.model, v.kind, v.level, string(raw))
 	}
 	call := func(method, path string, body any, cookie *http.Cookie, success bool) any {
 		t.Helper()
@@ -142,29 +125,24 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	if v := call("GET", "/ifrun/batch?"+project, nil, viewer, true); v != false {
 		t.Fatal("finished batch", v)
 	}
+	// External IaC provider is retired in P3-08; running an iac service fails closed cleanly.
 	const single = "/start/deploy/single?" + project + "&deployLevel=M3&id=iac"
 	call("POST", single, nil, admin, true)
 	if v := call("GET", "/ifrun/single?"+project+"&id=iac", nil, viewer, true); v != true {
 		t.Fatal(v)
 	}
 	call("POST", "/cancel/single?"+project+"&id=iac", nil, admin, true)
-	if applies.Load() != 0 {
-		t.Fatal("queued cancellation dispatched")
-	}
 	call("POST", single, nil, admin, true)
 	work(again, true)
-	call("POST", "/cancel/single?"+project+"&id=iac", nil, admin, false)
-	exec("UPDATE " + store.LegacyTablePrefix + "engineering_items SET due=now() WHERE state='watch'")
-	work(again, true)
-	if applies.Load() != 1 {
-		t.Fatal("IaC dispatch count", applies.Load())
+	var iacStatus string
+	if e = db.QueryRow("SELECT status FROM legacy_deploy_service_log WHERE id='iac'").Scan(&iacStatus); e != nil || iacStatus != "fail" {
+		t.Fatalf("retired iac deploy must fail closed, got %q (%v)", iacStatus, e)
 	}
+	// Native self-hosted service checks execute on start & test stages with zero external providers.
 	call("POST", "/start/start/single?"+project+"&deployLevel=M2&id=one", nil, admin, true)
 	work(again, true)
-	exec("UPDATE " + store.LegacyTablePrefix + "engineering_items SET due=now() WHERE state='watch'")
-	work(again, true)
 	if probes.Load() != 1 {
-		t.Fatal("missing real probe")
+		t.Fatal("missing native platform HTTP start check", probes.Load())
 	}
 	call("POST", "/start/test/batch?"+project+"&deployLevel=M2", []string{"one", "two"}, admin, true)
 	call("POST", "/cancel/batch?"+project, nil, admin, true)
@@ -173,8 +151,8 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	if e = db.QueryRow("SELECT count(*) FROM " + store.LegacyTablePrefix + "engineering_runs WHERE ended IS NOT NULL").Scan(&records); e != nil || records != 5 {
 		t.Fatal("durable receipts", records, e)
 	}
-	if e = db.QueryRow("SELECT start_result FROM legacy_deploy_service_log WHERE id='one'").Scan(&receipt); e != nil || !strings.Contains(receipt, "report-id") {
-		t.Fatalf("missing start receipt %v %v", receipt, e)
+	if e = db.QueryRow("SELECT start_result FROM legacy_deploy_service_log WHERE id='one'").Scan(&receipt); e != nil || !strings.Contains(receipt, "service_check") {
+		t.Fatalf("missing start service_check receipt %v %v", receipt, e)
 	}
 	if data := call("GET", "/taskid/list", nil, viewer, true); fmt.Sprint(data) != "[]" {
 		t.Fatal("pending after completion", data)
@@ -182,28 +160,10 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	call("POST", "/start/start/batch?"+project+"&deployLevel=M2", []string{"one", "two"}, admin, true)
 	for range 2 {
 		work(again, true)
-		exec("UPDATE " + store.LegacyTablePrefix + "engineering_items SET due=now() WHERE state='watch'")
-		work(again, true)
 	}
 	if probes.Load() != 3 {
-		t.Fatal("batch did not execute both startup probes")
+		t.Fatal("batch did not execute both startup service checks", probes.Load())
 	}
-	check := portalInput{"config": portalInput{"gaiaTestConfig": "require", "scriptTestConfig": "require", "gaiaTest": portalInput{"appId": "main", "reportName": "核心检测"},
-		"scriptTest": portalInput{"testScriptId": model, "serviceConfig": []any{}}}}
-	b, _ := json.Marshal(check)
-	exec("UPDATE legacy_deploy_service_log SET dialing_test=$2 WHERE id=$1", "one", string(b))
-	call("POST", "/start/test/single?"+project+"&deployLevel=M2&id=one", nil, admin, true)
-	work(again, true)
-	exec("UPDATE " + store.LegacyTablePrefix + "engineering_items SET due=now() WHERE state='watch'")
-	work(again, true)
-	if probes.Load() != 4 {
-		t.Fatal("missing combined test")
-	}
-	if e = db.QueryRow("SELECT dialing_test FROM legacy_deploy_service_log WHERE id='one'").Scan(&receipt); e != nil || !strings.Contains(receipt, "report-id") || !strings.Contains(receipt, "jobId") {
-		t.Fatal("both check receipts must be retained", receipt, e)
-	}
-	exec("UPDATE " + store.LegacyTablePrefix + "engineering_items SET due=now() WHERE state='watch'")
-	work(again, true)
 	// No first service may be queued when the final member of an all-service
 	// test is already executing under another task.
 	call("POST", single, nil, admin, true)
@@ -217,7 +177,6 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 		t.Fatal("non-atomic test-all", running, e)
 	}
 	call("POST", "/cancel/single?"+project+"&id=iac", nil, admin, true)
-
 }
 func recSuccess(r portalInput) bool { return r["code"] == "200" }
 

@@ -36,15 +36,13 @@ func IsRead(r *http.Request) bool {
 			}
 		}
 		return false
-	case http.MethodGet, http.MethodHead:
-		return path == MetadataPrefix+"/projectList"
 	case http.MethodPost:
 	default:
 		return false
 	}
 	switch path {
 	case ManagerPrefix + "/queryConfigs", ManagerPrefix + "/queryGroup", ManagerPrefix + "/replaceConfigsByHost",
-		MetadataPrefix + "/query", MetadataPrefix + "/query2", MetadataPrefix + "/enterpriseList":
+		MetadataPrefix + "/query", MetadataPrefix + "/query2":
 		return true
 	case MonitorPath:
 		if r.Body == nil {
@@ -71,7 +69,6 @@ type Options struct {
 	DefaultAppID      string
 	DefaultEnterprise string
 	WorkKey           string
-	External          MetadataIntegration
 	Audit             func(*http.Request, string, string)
 }
 

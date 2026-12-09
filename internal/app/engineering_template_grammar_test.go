@@ -4,29 +4,16 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
-	"sync/atomic"
 	"testing"
 
-	"hiops/internal/iacprovider"
 	"hiops/internal/store"
 )
 
 func TestEngineeringTemplateNativeValidationLifecycle(t *testing.T) {
 	db := environmentTestDB(t)
-	var upstream atomic.Int32
-	spy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		upstream.Add(1)
-		http.Error(w, "unexpected local validation network request", http.StatusInternalServerError)
-	}))
-	defer spy.Close()
-	provider, err := iacprovider.New(spy.URL, "local-test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	options := Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), IaCProvider: provider}
+	options := Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")}
 	newServer := func() *Server {
 		t.Helper()
 		server, err := New(t.Context(), db, options)
@@ -169,7 +156,7 @@ func TestEngineeringTemplateNativeValidationLifecycle(t *testing.T) {
 	finished, err := restartedScope.server.finishEngineeringTemplate(t.Context(),
 		engineeringTemplateWork{project: "grammar", operation: "validate", key: "scoped", lease: "previous-worker", actor: "initial-admin"},
 		"done", portalInput{"status": "success"})
-	if err != nil || finished || len(progress(otherScope.db)) != 0 || upstream.Load() != 0 {
-		t.Fatalf("obsolete completion or external provider call: %v %v count=%d", finished, err, upstream.Load())
+	if err != nil || finished || len(progress(otherScope.db)) != 0 {
+		t.Fatalf("obsolete completion: %v %v", finished, err)
 	}
 }

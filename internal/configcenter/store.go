@@ -219,3 +219,17 @@ func whereClause(kind collection, filter document) (string, []any) {
 	}
 	return where, args
 }
+
+// PushSchema and DestinationSchema are historical migration DDLs preserved for
+// migration checksum stability; legacy_cmdb_push will be dropped in P4-04/P4-12.
+const PushSchema = `
+CREATE TABLE legacy_cmdb_push (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ app_id text NOT NULL, actor text NOT NULL, payload jsonb NOT NULL,
+ state text NOT NULL DEFAULT 'pending' CHECK(state IN('pending','sending','delivered','failed','unknown')),
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ started_at timestamptz, finished_at timestamptz, last_error text
+);
+CREATE INDEX legacy_cmdb_pending_push ON legacy_cmdb_push(id) WHERE state='pending';`
+
+const DestinationSchema = `ALTER TABLE legacy_cmdb_push ADD COLUMN destination text NOT NULL DEFAULT 'gateway' CHECK(destination IN ('gateway','native'));`

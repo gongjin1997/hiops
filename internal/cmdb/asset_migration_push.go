@@ -66,7 +66,7 @@ func (s service) migrationPush(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return result{}, invalid("同步主机列表无效")
 		}
-		var newHosts, pushedNames []string
+		var pushedNames []string
 		out, err := assetWrite(s, r, func(ctx context.Context, tx *sql.Tx, app, actor string) (result, error) {
 			names := make([]string, 0, len(raw))
 			for _, value := range raw {
@@ -74,7 +74,7 @@ func (s service) migrationPush(w http.ResponseWriter, r *http.Request) {
 				if !ok {
 					continue
 				}
-				created, err := pushMigratedHost(ctx, tx, app, actor, input)
+				_, err := pushMigratedHost(ctx, tx, app, actor, input)
 				// The released receiver continues with the next item on a
 				// validation failure. Database faults abort the batch.
 				if err != nil && !IsBusinessError(err) {
@@ -84,9 +84,6 @@ func (s service) migrationPush(w http.ResponseWriter, r *http.Request) {
 					name := doc(input).str("host_name")
 					names = append(names, name)
 					pushedNames = append(pushedNames, name)
-					if created {
-						newHosts = append(newHosts, name)
-					}
 				}
 			}
 			if project := r.PathValue("project"); project != "" && len(names) != 0 {
@@ -97,7 +94,6 @@ func (s service) migrationPush(w http.ResponseWriter, r *http.Request) {
 			return success(nil), nil
 		})
 		if err == nil {
-			s.refreshReportedHostPerception(r, newHosts)
 			s.refreshSaltHosts(r, pushedNames)
 		}
 		return out, err

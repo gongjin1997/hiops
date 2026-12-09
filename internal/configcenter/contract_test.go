@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -31,8 +30,7 @@ func TestIsReadPreservesBody(t *testing.T) {
 		{ManagerPrefix + "/queryConfigs", http.MethodPost, `{}`, true},
 		{ManagerPrefix + "/replaceConfigsByHost", http.MethodPost, `{}`, true},
 		{ManagerPrefix + "/deleteConfigs", http.MethodPost, `{}`, false},
-		{MetadataPrefix + "/projectList", http.MethodGet, "", true},
-		{MetadataPrefix + "/projectList", http.MethodPost, "", false},
+		{MetadataPrefix + "/query", http.MethodPost, `{}`, true},
 		{ManagerPrefix + "/unknown", http.MethodOptions, "", false},
 	} {
 		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
@@ -49,11 +47,15 @@ func TestIsReadPreservesBody(t *testing.T) {
 
 func TestConfigCenterContract(t *testing.T) {
 	db := temporaryDB(t)
-	deps := &testIntegration{}
+	var pushes []document
 	var audits []string
 	mux := http.NewServeMux()
 	store := Register(mux, db, nil, Options{DefaultAppID: "shared", DefaultEnterprise: "tenant", WorkKey: "0123456789abcdef",
-		External: deps, Audit: func(_ *http.Request, operation, code string) { audits = append(audits, operation+"/"+code) }})
+		PushCMDB: func(_ context.Context, _, _ string, payload map[string]any) error {
+			pushes = append(pushes, payload)
+			return nil
+		},
+		Audit: func(_ *http.Request, operation, code string) { audits = append(audits, operation+"/"+code) }})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	local := fixedRun(t, server.URL,
@@ -71,10 +73,10 @@ func TestConfigCenterContract(t *testing.T) {
 			}
 		})
 	_ = local
-	if len(audits) == 0 || len(deps.pushes) != 1 || !reflect.DeepEqual(deps.query, ProjectQuery{Enterprise: "tenant", Condition: "Project+%E5%AD%90", Page: 1, Size: 5}) {
-		t.Fatalf("unexpected audit or external calls: %v %v %v", audits, deps.query, deps.pushes)
+	if len(audits) == 0 || len(pushes) != 1 {
+		t.Fatalf("unexpected audit or push calls: %v %v", audits, pushes)
 	}
-	payload := deps.pushes[0]
+	payload := pushes[0]
 	if object(payload["enterprise"])["data"] != "tenant" ||
 		payload["region"].([]document)[0]["belong"] != "tenant" ||
 		payload["security"].([]document)[0]["belong"] != "region#secure" {
@@ -262,13 +264,6 @@ func fixedRun(t *testing.T, root string, importFixture func(string, document), i
 	post("meta-query2", meta+"/query2", document{"parentId": "default"}, "200")
 	post("delete-meta-cascade", meta+"/delete", document{"sourceId": sourceID}, "200")
 	post("metadata-removed", meta+"/query", document{"parentId": "default"}, "200")
-	post("enterprise-list", meta+"/enterpriseList", document{}, "200")
-	call("project-list", "GET", meta+"/projectList?enterprise=tenant&condition="+url.QueryEscape("Project 子")+"&page=2&size=5", nil, true, "200")
-	syncResult := post("sync-iam-main-tree", meta+"/syscIAMBaseData", document{}, "200")
-	for _, value := range array(syncResult["data"]) {
-		row := object(value)
-		track(text(row["id"]), "<"+text(row["name"])+">")
-	}
 	for _, record := range []document{
 		{"sourceId": "e", "sourceType": "enterprise", "sourceObj": document{"data": "tenant"}},
 		{"sourceId": "r", "sourceGrandId": "e", "sourceType": "region", "sourceObj": document{"data": "region"}},
@@ -358,27 +353,4 @@ func temporaryDB(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 	return db
-}
-
-type testIntegration struct {
-	query  ProjectQuery
-	pushes []document
-}
-
-func (*testIntegration) EnterpriseList(context.Context) (document, error) {
-	return document{"data": []any{document{"attributes": document{"name": "tenant", "display_name_cn": "企业"}}}, "meta": document{"count": 1}}, nil
-}
-func (s *testIntegration) ProjectList(_ context.Context, q ProjectQuery) (document, error) {
-	s.query = q
-	return document{"data": []any{document{"id": "project", "attributes": document{"name": "项目", "name_en": "Project"}}}, "meta": document{"count": 1}}, nil
-}
-func (*testIntegration) BaseData(context.Context, string, string) (document, error) {
-	node := func(name, code, kind string, children ...any) document {
-		return document{"display_name_cn": name, "module_name": kind, "ext_attributes": []any{document{"attr_name": "code", "value_en": code}}, "child_node": children}
-	}
-	return node("IAM企业", "tenant", "enterprise", node("IAM账号", "account-1", "account", node("IAM区域", "region-1", "region"))), nil
-}
-func (s *testIntegration) EnqueueCMDB(_ context.Context, _, _ string, payload document) error {
-	s.pushes = append(s.pushes, payload)
-	return nil
 }

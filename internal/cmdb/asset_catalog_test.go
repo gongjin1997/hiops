@@ -5,19 +5,16 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/jamesdrando/xlsgo"
 	"hiops/internal/agentproto"
-	"hiops/internal/gaiaprovider"
 )
 
 func TestAssetCatalogPostgres(t *testing.T) {
@@ -56,29 +53,6 @@ func TestAssetCatalogPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	var perceptionCalls atomic.Int32
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var in map[string]string
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			http.Error(w, "invalid request", 400)
-			return
-		}
-		if in["hostname"] != "perception-host" && in["hostname"] != "perception-reported" && in["hostname"] != "perception-pushed" {
-			io.WriteString(w, `{"code":"200","data":{"data":[]}}`)
-			return
-		}
-		perceptionCalls.Add(1)
-		if r.Header.Get("appid") != "app" || r.Header.Get("userid") != "tester" || r.Header.Get("appKey") != "fixture-gaia" {
-			http.Error(w, "invalid scope", 400)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(doc{"code": "200", "data": doc{"data": []doc{{
-			"hostname": in["hostname"], "enterprise_id": "tenant", "region_code": "region", "security_area": "area",
-			"cpu_core": "12", "memory_size": 24576, "serial_number": "live-perception", "unlisted_test": "discard", "appid": "foreign",
-		}}}})
-	}))
-	defer provider.Close()
-	reader := gaiaprovider.HostReader{URL: provider.URL, AppKey: "fixture-gaia", HWID: "fixture", HWKey: "fixture-key"}
 	Register(mux, db, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			r.SetPathValue("project", "fixture-environment")
@@ -90,7 +64,6 @@ func TestAssetCatalogPostgres(t *testing.T) {
 		})
 	}, Options{
 		DisableInstancePermissions: true,
-		HostIntelligence:           reader.Lookup,
 		TransferTarget: func(ctx context.Context, r *http.Request, requested string, transfer func(*sql.Tx, string, string) error) error {
 			if requested != "destination" || requestApp(r) != "app" {
 				return invalid("forbidden fixture destination")
@@ -650,37 +623,6 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	var crossScope int
 	if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind=$1 AND id='fixture-foreign-region-sync' AND payload ? 'group_id'", hostKind).Scan(&crossScope); err != nil || crossScope != 0 {
 		t.Fatalf("region sync changed another application's asset: %d (%v)", crossScope, err)
-	}
-	seed(hostKind, "perception-host", `{"id":"perception-host","appid":"app","host_name":"perception-host","host_innerip":"192.0.2.211"}`)
-	seed(columns, "perception-field", `{"id":"perception-field","appid":"app","unique_id":"m_host","property_id":"serial_number","source":"01"}`)
-	seed(columns, "perception-unsafe-field", `{"id":"perception-unsafe-field","appid":"app","uniqueId":"host","propertyId":"appid","source":"01"}`)
-	request("POST", "/migrationhost/regionSync", `["perception-host"]`, "app", "viewer", 403)
-	if perceptionCalls.Load() != 0 {
-		t.Fatal("unauthorized perception request reached the provider")
-	}
-	req("POST", "/migrationhost/regionSync", `["perception-host","perception-host","not-registered"]`)
-	var memory, serial, perceptionApp, area string
-	var persistedUnlisted bool
-	if err := db.QueryRow(`SELECT payload->>'cpu',payload->>'memory_size',payload->>'serial_number',
- payload->>'appid',payload->>'group_id',payload ? 'unlisted_test'
- FROM legacy_cmdb_documents WHERE id='perception-host'`).Scan(&cpu, &memory, &serial, &perceptionApp, &area, &persistedUnlisted); err != nil ||
-		cpu != "12" || memory != "24576" || serial != "live-perception" || perceptionApp != "app" ||
-		area != "area" || persistedUnlisted || perceptionCalls.Load() != 1 {
-		t.Fatalf("incorrect perception import: %q %q %q %q %q bool=%v err=%v calls=%d",
-			cpu, memory, serial, perceptionApp, area, persistedUnlisted, err, perceptionCalls.Load())
-	}
-	reportBody := `[{"host_name":"perception-reported","host_innerip":"192.0.2.212"}]`
-	pushed := `{"data":[{"appid":"app","host_name":"perception-pushed","host_innerip":"192.0.2.213"}]}`
-	for range 2 {
-		req("POST", "/host/report", reportBody)
-		req("POST", "/migrationhost/push", pushed)
-	}
-	var enriched int
-	if err := db.QueryRow(`SELECT count(*) FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'appid'='app'
- AND payload->>'host_name' IN ('perception-reported','perception-pushed')
- AND payload->>'serial_number'='live-perception' AND payload->>'group_id'='area'`, hostKind).Scan(&enriched); err != nil ||
-		enriched != 2 || perceptionCalls.Load() != 3 {
-		t.Fatalf("host save perceptions: %d rows, %d provider requests (%v)", enriched, perceptionCalls.Load(), err)
 	}
 	seed(cmdbAuditCatalog, "audit", `{"id":"audit","opsAppid":"app","message":"record"}`)
 	if len(rows(req("GET", "/log", ""))) != 1 {

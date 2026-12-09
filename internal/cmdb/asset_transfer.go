@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -65,7 +64,7 @@ func (s service) transferHosts(w http.ResponseWriter, r *http.Request) {
 		hosts = append(hosts, doc{"host_name": host["host_name"], "host_innerip": host["host_innerip"]})
 	}
 	var problems []string
-	var perceptionBatches, saltBatches []transferredAssetBatch
+	var saltBatches []transferredAssetBatch
 	seen := map[string]bool{}
 	actor := r.Header.Get("userid")
 	for _, requested := range in.AppIDs {
@@ -112,28 +111,12 @@ func (s service) transferHosts(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			problems = append(problems, requested+": 目标环境拒绝转移或写入失败")
 		} else {
-			if len(saved) > 0 {
-				batch := transferredAssetBatch{requested, targetEnv, targetApp, saved}
-				if s.hostIntelligence != nil {
-					perceptionBatches = append(perceptionBatches, batch)
-				}
-				if s.saltScanner != nil {
-					saltBatches = append(saltBatches, batch)
-				}
+			if len(saved) > 0 && s.saltScanner != nil {
+				saltBatches = append(saltBatches, transferredAssetBatch{requested, targetEnv, targetApp, saved})
 			}
 			if len(duplicates) > 0 {
 				problems = append(problems, requested+": "+strings.Join(duplicates, ", "))
 			}
-		}
-	}
-	if len(perceptionBatches) > 0 {
-		providerCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		defer cancel()
-		for _, batch := range perceptionBatches {
-			if providerCtx.Err() != nil {
-				break
-			}
-			s.refreshTransferredHostPerception(r.WithContext(providerCtx), batch)
 		}
 	}
 	if len(saltBatches) > 0 {
@@ -173,58 +156,4 @@ ORDER BY n.id FOR SHARE OF n`, project, pq.Array(names), pq.Array(addresses))
 type transferredAssetBatch struct {
 	destination, targetProject, app string
 	hosts                           []doc
-}
-
-// Optional host inventory probe follows HostService.save. It uses the authorized
-// destination and the rows just committed by this request.
-func (s service) refreshTransferredHostPerception(r *http.Request, batch transferredAssetBatch) {
-	ctx, actor := r.Context(), r.Header.Get("userid")
-	var hosts []doc
-	if err := s.transferTarget(ctx, r, batch.destination, func(tx *sql.Tx, _, app string) error {
-		if app != batch.app {
-			return invalid("目标应用发生变化")
-		}
-		for _, previous := range batch.hosts {
-			current, err := hostRecord(ctx, tx, app, previous.str("id"))
-			if err != nil {
-				return err
-			}
-			if current != nil && current.str("host_name") == previous.str("host_name") &&
-				current.str("host_innerip") == previous.str("host_innerip") {
-				hosts = append(hosts, current)
-			}
-		}
-		return nil
-	}); err != nil {
-		return
-	}
-	names := make([]string, 0, len(hosts))
-	observations := make(map[string]perceivedAssetHost, len(hosts))
-	for _, host := range hosts {
-		observation, err := s.lookupHostPerception(ctx, batch.app, actor, host)
-		if err != nil {
-			log.Print("CMDB 转移目标资产的感知结果未确认")
-			return
-		}
-		if observation.data != nil {
-			name := host.str("host_name")
-			names = append(names, name)
-			observations[name] = observation
-		}
-	}
-	if len(observations) == 0 {
-		return
-	}
-	if err := s.transferTarget(ctx, r, batch.destination, func(tx *sql.Tx, _, app string) error {
-		if app != batch.app {
-			return invalid("目标应用发生变化")
-		}
-		if err := catalogLock(ctx, tx, app); err != nil {
-			return err
-		}
-		_, err := writeHostPerception(ctx, tx, app, actor, names, observations, false)
-		return err
-	}); err != nil {
-		log.Print("CMDB 转移目标资产的感知结果未写入")
-	}
 }
