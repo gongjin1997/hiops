@@ -298,57 +298,89 @@ func runNodeProcessCheck(ctx context.Context, procRoot string, spec *agentproto.
 }
 
 func (a *agent) runNodeScriptCheck(ctx context.Context, w *agentproto.OperationWork, spec *agentproto.ServiceCheckWork, res *agentproto.ServiceCheckResult) {
-	file, err := readOperationFile(a.opts.OperationsFile, 512<<10)
-	if err != nil {
-		res.Verdict = agentproto.CheckVerdictFailed
-		res.Message = err.Error()
-		return
-	}
-	var entries []registeredOperation
-	decoder := json.NewDecoder(bytes.NewReader(file))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&entries) != nil || decoder.Decode(new(any)) != io.EOF || len(entries) > 256 {
-		res.Verdict = agentproto.CheckVerdictFailed
-		res.Message = "节点运维命令登记格式错误"
-		return
-	}
 	wantUser := spec.ScriptUser
 	if wantUser == "" {
 		wantUser = w.User
 	}
-	var entry *registeredOperation
-	for i := range entries {
-		row := &entries[i]
-		if row.Application == w.Application && row.Environment == w.Environment &&
-			(wantUser == "" || row.User == wantUser) &&
-			row.Type == spec.ScriptType && row.Digest == spec.ScriptDigest {
-			if entry != nil {
+	var (
+		scriptType  string
+		paramRules  map[string]string
+		workDirFile string
+		source      []byte
+	)
+	if a.opts.OperationsFile != "" {
+		file, err := readOperationFile(a.opts.OperationsFile, 512<<10)
+		if err != nil {
+			res.Verdict = agentproto.CheckVerdictFailed
+			res.Message = err.Error()
+			return
+		}
+		var entries []registeredOperation
+		decoder := json.NewDecoder(bytes.NewReader(file))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&entries) != nil || decoder.Decode(new(any)) != io.EOF || len(entries) > 256 {
+			res.Verdict = agentproto.CheckVerdictFailed
+			res.Message = "节点运维命令登记格式错误"
+			return
+		}
+		var entry *registeredOperation
+		for i := range entries {
+			row := &entries[i]
+			if row.Application == w.Application && row.Environment == w.Environment &&
+				(wantUser == "" || row.User == wantUser) &&
+				row.Type == spec.ScriptType && row.Digest == spec.ScriptDigest {
+				if entry != nil {
+					res.Verdict = agentproto.CheckVerdictFailed
+					res.Message = "节点存在重复的检查脚本登记"
+					return
+				}
+				entry = row
+			}
+		}
+		if entry != nil {
+			if err := checkBasicFileIdentity(entry.User, ""); err != nil {
 				res.Verdict = agentproto.CheckVerdictFailed
-				res.Message = "节点存在重复的检查脚本登记"
+				res.Message = err.Error()
 				return
 			}
-			entry = row
+			src, err := verifiedOperationSource(entry, 64<<10, false)
+			if err != nil {
+				res.Verdict = agentproto.CheckVerdictFailed
+				res.Message = err.Error()
+				return
+			}
+			scriptType = entry.Type
+			paramRules = entry.Parameters
+			workDirFile = entry.File
+			source = src
 		}
 	}
-	if entry == nil {
-		res.Verdict = agentproto.CheckVerdictFailed
-		res.Message = "节点未登记对应的检查脚本摘要或执行账号"
-		return
-	}
-	if err := checkBasicFileIdentity(entry.User, ""); err != nil {
-		res.Verdict = agentproto.CheckVerdictFailed
-		res.Message = err.Error()
-		return
-	}
-	source, err := verifiedOperationSource(entry, 64<<10, false)
-	if err != nil {
-		res.Verdict = agentproto.CheckVerdictFailed
-		res.Message = err.Error()
-		return
+	if source == nil {
+		signed, src, err := a.resolveSignedScriptEntry(ctx, w.Application, w.Environment, wantUser, spec.ScriptType, spec.ScriptDigest)
+		if err != nil {
+			res.Verdict = agentproto.CheckVerdictFailed
+			res.Message = err.Error()
+			return
+		}
+		execUser := signed.ExecuteUser
+		if execUser == "" {
+			execUser = wantUser
+		}
+		if execUser != "" {
+			if err := checkBasicFileIdentity(execUser, ""); err != nil {
+				res.Verdict = agentproto.CheckVerdictFailed
+				res.Message = err.Error()
+				return
+			}
+		}
+		scriptType = signed.ScriptType
+		paramRules = signed.Parameters
+		workDirFile = filepath.Join(a.opts.Root, "script")
+		source = src
 	}
 	var interpreter string
 	var arguments []string
-	switch entry.Type {
+	switch scriptType {
 	case "shell", "sh":
 		interpreter, arguments = "/bin/sh", []string{"-s"}
 	case "python", "python3":
@@ -358,20 +390,20 @@ func (a *agent) runNodeScriptCheck(ctx context.Context, w *agentproto.OperationW
 		res.Message = "节点未登记该脚本类型"
 		return
 	}
-	if len(spec.ScriptArgs) != len(entry.Parameters) {
+	if len(spec.ScriptArgs) != len(paramRules) {
 		res.Verdict = agentproto.CheckVerdictFailed
 		res.Message = "检查脚本参数与节点登记不符"
 		return
 	}
 	var keys []string
-	for key := range entry.Parameters {
+	for key := range paramRules {
 		keys = append(keys, key)
 	}
 	slices.Sort(keys)
 	env := []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
 	for _, key := range keys {
 		value, ok := spec.ScriptArgs[key]
-		expression := entry.Parameters[key]
+		expression := paramRules[key]
 		if !ok || len(expression) == 0 || len(expression) > 256 || !operationParam.MatchString(key) || len(value) > 2048 || reservedEnvKey(key) {
 			res.Verdict = agentproto.CheckVerdictFailed
 			res.Message = "检查脚本参数与节点登记不符"
@@ -385,7 +417,7 @@ func (a *agent) runNodeScriptCheck(ctx context.Context, w *agentproto.OperationW
 		}
 		env = append(env, key+"="+value)
 	}
-	cmd := registeredOperationCommand(ctx, entry.File, source, env, interpreter, arguments...)
+	cmd := registeredOperationCommand(ctx, workDirFile, source, env, interpreter, arguments...)
 	var output basicOutput
 	cmd.Stdout = &output
 	cmd.Stderr = &output

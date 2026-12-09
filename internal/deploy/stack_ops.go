@@ -289,10 +289,10 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 				return StackOpsConfig{}, err
 			}
 			if status == "missing" {
-				return StackOpsConfig{}, modelError("命令[" + name + "]绑定的脚本不存在")
+				return StackOpsConfig{}, modelError("命令[" + name + "]绑定的脚本不存在，请前往「运维作业 › 脚本仓库」新建并提交批准")
 			}
 			if status != "approved" {
-				return StackOpsConfig{}, modelError("命令[" + name + "]绑定的脚本未处于已批准状态(" + status + ")")
+				return StackOpsConfig{}, modelError("命令[" + name + "]绑定的脚本未处于已批准状态(" + status + ")，请前往「运维作业 › 脚本仓库」提交并完成批准")
 			}
 			if foundName != "" {
 				scriptName = foundName

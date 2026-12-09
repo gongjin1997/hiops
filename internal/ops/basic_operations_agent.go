@@ -25,6 +25,64 @@ func (s *Service) registerBasicAgent(m *http.ServeMux) {
 	s.handleAgentRoute(m, "GET", agentproto.OperationPrefix+"{target}/file", s.basicOperationFile)
 	s.handleAgentRoute(m, "PUT", agentproto.OperationPrefix+"{target}/file", s.basicOperationFile)
 	s.handleAgentRoute(m, "POST", agentproto.OperationPrefix+"{target}/result", s.reportBasicOperation)
+	s.handleAgentRoute(m, "GET", agentproto.ScriptRegistryPath, s.fetchSignedScriptRegistry)
+	s.handleAgentRoute(m, "POST", agentproto.ScriptRegistryAckPath, s.ackSignedScriptRegistry)
+}
+
+func (s *Service) fetchSignedScriptRegistry(w http.ResponseWriter, r *http.Request) {
+	tx, a, e := s.basicAgentTx(r)
+	if e != nil {
+		respondReleaseError(w, e)
+		return
+	}
+	defer tx.Rollback()
+	if !scriptRegistryColumnsExist(r.Context(), tx) {
+		bundle := agentproto.SignedScriptRegistry{
+			Version:   agentproto.ScriptRegistryVersion,
+			NodeID:    a.id,
+			ProjectID: a.project,
+			Revision:  1,
+			IssuedAt:  time.Now().UTC(),
+			Scripts:   []agentproto.SignedScriptEntry{},
+		}
+		if err := agentproto.SignScriptRegistry(&bundle, a.hash); err != nil {
+			internalError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, bundle)
+		return
+	}
+	bundle, err := BuildSignedScriptRegistryTx(r.Context(), tx, a.project, a.app, a.id, a.env, a.hash)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, bundle)
+}
+
+func (s *Service) ackSignedScriptRegistry(w http.ResponseWriter, r *http.Request) {
+	tx, a, e := s.basicAgentTx(r)
+	if e != nil {
+		respondReleaseError(w, e)
+		return
+	}
+	defer tx.Rollback()
+	var ack agentproto.ScriptRegistryAck
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512<<10)).Decode(&ack); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "脚本同步回执格式无效"})
+		return
+	}
+	if scriptRegistryColumnsExist(r.Context(), tx) {
+		if err := RecordNodeScriptSyncTx(r.Context(), tx, a.project, a.id, a.name, ack); err != nil {
+			internalError(w, err)
+			return
+		}
+		if err := tx.Commit(); err != nil {
+			internalError(w, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 type basicNodeIdentity struct{ id, project, app, env, name, address, hash string }

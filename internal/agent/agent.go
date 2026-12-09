@@ -125,8 +125,16 @@ func Run(ctx context.Context, opts Options) error {
 	if inventoryInterval <= 0 {
 		inventoryInterval = 5 * time.Minute
 	}
+	scriptSyncInterval := a.opts.PollInterval * 4
+	if scriptSyncInterval < 100*time.Millisecond {
+		scriptSyncInterval = 100 * time.Millisecond
+	}
+	if scriptSyncInterval > 30*time.Second {
+		scriptSyncInterval = 30 * time.Second
+	}
 	installedLifecycle := a.hasInstalledServicePolicies()
 	var nextInventoryReport time.Time
+	var nextScriptSync time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -166,6 +174,12 @@ func Run(ctx context.Context, opts Options) error {
 				}
 			}
 			if w == nil && (a.operations || a.hasPendingModelFile()) {
+				if a.operations && a.opts.OperationsFile == "" && a.opts.IACOperationsFile == "" && !time.Now().Before(nextScriptSync) {
+					nextScriptSync = time.Now().Add(scriptSyncInterval)
+					if err := a.syncScriptRegistry(ctx); err != nil && ctx.Err() == nil {
+						log.Printf("hiops-agent: 同步已批准脚本登记: %v", err)
+					}
+				}
 				if err := a.serveBasicOperation(ctx); err != nil && ctx.Err() == nil {
 					log.Printf("hiops-agent: 基础运维作业: %v", err)
 				}

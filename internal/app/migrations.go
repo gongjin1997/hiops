@@ -146,6 +146,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 100, Name: "自研服务检查定义、运行与结果", DDL: observe.ServiceCheckSchema, PerEnvironment: false},
 		{Version: 101, Name: "主机资产区域规则", DDL: cmdb.RegionRuleSchema, PerEnvironment: false},
 		{Version: 102, Name: "部署模板堆栈运维命令与状态检查配置", DDL: deploy.StackOpsSchema, PerEnvironment: true},
+		{Version: 103, Name: "脚本仓库审批流程与节点签名登记同步状态", DDL: ops.ScriptRegistrySchema, PerEnvironment: true},
 	}
 }
 

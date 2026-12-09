@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -180,15 +181,68 @@ func (a *agent) runIACScriptOperation(ctx context.Context, w *agentproto.Operati
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	entry, err := a.registeredIACOperation(w)
-	if err != nil {
-		result.Message = err.Error()
-		return result
-	}
-	source, err := verifiedOperationSource(&entry.registeredOperation, 128<<10, true)
-	if err != nil {
-		result.Message = err.Error()
-		return result
+	var (
+		entry  *iacRegisteredOperation
+		source []byte
+		err    error
+	)
+	if a.opts.IACOperationsFile != "" {
+		entry, err = a.registeredIACOperation(w)
+		if err != nil {
+			result.Message = err.Error()
+			return result
+		}
+		source, err = verifiedOperationSource(&entry.registeredOperation, 128<<10, true)
+		if err != nil {
+			result.Message = err.Error()
+			return result
+		}
+	} else {
+		binding := agentproto.IACScriptResult{Digest: w.ScriptDigest, User: w.User}
+		if w.Kind != "runscript" || w.ScriptType != "shell" && w.ScriptType != "sh" ||
+			!applicationPattern.MatchString(w.Application) || !safeComponent(w.Environment, 80) || !safeComponent(w.IACScript.EnvironmentID, 128) ||
+			!agentproto.ValidIACScriptNames(w.IACScript.Outputs) || w.Path != "" || w.Size != 0 || w.SHA256 != "" ||
+			w.Mode != 0 || w.Backup || w.OwnerPrimaryGroup || w.Group != "" || w.Check != "" || w.Parameters != nil ||
+			!binding.ValidFor(w.ScriptDigest, w.User, nil, false) {
+			result.Message = "IaC 脚本任务范围、账号、摘要或输出声明无效"
+			return result
+		}
+		signed, src, serr := a.resolveSignedScriptEntry(ctx, w.Application, w.Environment, w.User, w.ScriptType, w.ScriptDigest)
+		if serr != nil {
+			result.Message = serr.Error()
+			return result
+		}
+		execUser := signed.ExecuteUser
+		if execUser == "" {
+			execUser = w.User
+		}
+		if len(signed.Parameters) != 0 || !agentproto.ValidIACScriptNames(signed.Outputs) {
+			result.Message = "节点 IaC 脚本的公开变量登记无效"
+			return result
+		}
+		for _, output := range w.IACScript.Outputs {
+			if !slices.Contains(signed.Outputs, output) {
+				result.Message = "节点未登记本次申请的公开脚本输出"
+				return result
+			}
+		}
+		if err := checkBasicFileIdentity(execUser, ""); err != nil {
+			result.Message = err.Error()
+			return result
+		}
+		entry = &iacRegisteredOperation{
+			registeredOperation: registeredOperation{
+				Application: signed.Application,
+				Environment: signed.Environment,
+				User:        execUser,
+				Digest:      signed.Digest,
+				Type:        signed.ScriptType,
+				File:        filepath.Join(a.opts.Root, "script"),
+			},
+			EnvironmentID: w.IACScript.EnvironmentID,
+			Outputs:       signed.Outputs,
+		}
+		source = src
 	}
 	if !utf8.Valid(source) || bytes.IndexByte(source, 0) >= 0 {
 		result.Message = "节点 IaC 脚本必须是有效的 shell 文本"

@@ -301,12 +301,17 @@ func (s *Service) basicWorkParameters(ctx context.Context, tx *sql.Tx, app, user
 				return "", nil
 			}
 		}
-		var registered bool
-		if e := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM ops_script_t WHERE appid=$1 AND lower(type)=$2 AND content=$3)", app, kind, p.Script).Scan(&registered); e != nil {
+		var scriptName string
+		var rawStatus sql.NullString
+		e := tx.QueryRowContext(ctx, "SELECT coalesce(script_name,''), script_status FROM ops_script_t WHERE appid=$1 AND lower(type)=$2 AND content=$3 ORDER BY created_date DESC NULLS LAST LIMIT 1", app, kind, p.Script).Scan(&scriptName, &rawStatus)
+		if errors.Is(e, sql.ErrNoRows) {
+			return "", basicInvalid("当前环境的脚本仓库未登记该脚本，请前往「运维作业 › 脚本仓库」新建并提交批准后再试")
+		}
+		if e != nil {
 			return "", e
 		}
-		if !registered {
-			return "", basicInvalid("当前环境的脚本库没有该内容")
+		if st := NormalizeScriptStatus(rawStatus.String); st != ScriptStatusApproved {
+			return "", basicInvalid("脚本「" + scriptName + "」当前状态为「" + ScriptStatusLabel(st) + "」，尚未批准，请前往「运维作业 › 脚本仓库」提交并完成批准后再试")
 		}
 		work.ScriptType = kind
 		work.ScriptDigest = releaseHash([]byte(p.Script))
@@ -494,6 +499,11 @@ func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, a
 			return resolved, err
 		},
 		Agent: func(ctx context.Context, tx *sql.Tx, tgts []exec.Target, w exec.Work) ([]exec.Receipt, error) {
+			if kind == "runscript" && work.ScriptDigest != "" && scriptRegistryColumnsExist(ctx, tx) {
+				if err := verifyAgentTargetsScriptSyncedTx(ctx, tx, app, work.ScriptDigest, tgts); err != nil {
+					return nil, err
+				}
+			}
 			receipts := make([]exec.Receipt, len(tgts))
 			for i, tgt := range tgts {
 				taskID := tgt.Metadata["task_id"]

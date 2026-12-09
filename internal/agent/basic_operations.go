@@ -40,11 +40,14 @@ func (a *agent) serveBasicOperation(ctx context.Context) error {
 		headers.Set(agentproto.StackStatusHeader, agentproto.StackStatusVersion)
 	}
 	var acceptScript bool
-	if filepath.IsAbs(a.opts.IACOperationsFile) {
+	if filepath.IsAbs(a.opts.IACOperationsFile) || a.hasSignedScriptCache() {
 		acceptScript = a.iacScriptReceiptAvailable()
 	}
 	if acceptScript {
 		headers.Set(agentproto.ScriptReceiptHeader, agentproto.ScriptReceiptVersion)
+	}
+	if a.hasSignedScriptCache() {
+		headers.Set(agentproto.ScriptRegistryHeader, agentproto.ScriptRegistryVersion)
 	}
 	resp, e := a.requestHeaders(claim, "POST", agentproto.OperationPrefix+"claim", "", nil, headers)
 	if e != nil {

@@ -198,7 +198,7 @@ func isEngineeringScriptRegistered(ctx context.Context, tx *sql.Tx, hasScriptTab
 	}
 	var registered bool
 	err := tx.QueryRowContext(ctx,
-		`SELECT EXISTS(SELECT 1 FROM ops_script_t WHERE appid=$1 AND lower(type)=ANY($2) AND content=$3)`,
+		`SELECT EXISTS(SELECT 1 FROM ops_script_t WHERE appid=$1 AND lower(type)=ANY($2) AND content=$3 AND (script_status IS NULL OR script_status='' OR lower(script_status)='approved'))`,
 		app, pq.Array(types), script).Scan(&registered)
 	return registered, err
 }

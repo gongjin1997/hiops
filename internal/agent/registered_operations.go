@@ -77,39 +77,69 @@ func (w *basicOutput) Write(p []byte) (int, error) {
 }
 
 func (a *agent) runRegisteredOperation(ctx context.Context, w *agentproto.OperationWork) (string, error) {
-	file, e := readOperationFile(a.opts.OperationsFile, 512<<10)
-	if e != nil {
-		return "", e
-	}
-	var entries []registeredOperation
-	decoder := json.NewDecoder(bytes.NewReader(file))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&entries) != nil || decoder.Decode(new(any)) != io.EOF || len(entries) > 256 {
-		return "", basicFileError("节点运维命令登记格式错误")
-	}
-	var entry *registeredOperation
-	for i := range entries {
-		row := &entries[i]
-		if row.Application == w.Application && row.Environment == w.Environment && row.User == w.User && row.Type == w.ScriptType && row.Digest == w.ScriptDigest {
-			if entry != nil {
-				return "", basicFileError("节点存在重复的运维命令登记")
+	var (
+		execUser    string
+		scriptType  string
+		paramRules  map[string]string
+		workDirFile string
+		source      []byte
+	)
+	if a.opts.OperationsFile != "" {
+		file, e := readOperationFile(a.opts.OperationsFile, 512<<10)
+		if e != nil {
+			return "", e
+		}
+		var entries []registeredOperation
+		decoder := json.NewDecoder(bytes.NewReader(file))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&entries) != nil || decoder.Decode(new(any)) != io.EOF || len(entries) > 256 {
+			return "", basicFileError("节点运维命令登记格式错误")
+		}
+		var entry *registeredOperation
+		for i := range entries {
+			row := &entries[i]
+			if row.Application == w.Application && row.Environment == w.Environment && row.User == w.User && row.Type == w.ScriptType && row.Digest == w.ScriptDigest {
+				if entry != nil {
+					return "", basicFileError("节点存在重复的运维命令登记")
+				}
+				entry = row
 			}
-			entry = row
+		}
+		if entry != nil {
+			if e := checkBasicFileIdentity(entry.User, ""); e != nil {
+				return "", e
+			}
+			src, e := verifiedOperationSource(entry, 64<<10, false)
+			if e != nil {
+				return "", e
+			}
+			execUser = entry.User
+			scriptType = entry.Type
+			paramRules = entry.Parameters
+			workDirFile = entry.File
+			source = src
 		}
 	}
-	if entry == nil {
-		return "", basicFileError("节点未登记对应环境、执行账号与脚本摘要")
-	}
-	if e := checkBasicFileIdentity(entry.User, ""); e != nil {
-		return "", e
-	}
-	source, e := verifiedOperationSource(entry, 64<<10, false)
-	if e != nil {
-		return "", e
+	if source == nil {
+		signed, src, e := a.resolveSignedScriptEntry(ctx, w.Application, w.Environment, w.User, w.ScriptType, w.ScriptDigest)
+		if e != nil {
+			return "", e
+		}
+		execUser = signed.ExecuteUser
+		if execUser == "" {
+			execUser = w.User
+		}
+		if e := checkBasicFileIdentity(execUser, ""); e != nil {
+			return "", e
+		}
+		scriptType = signed.ScriptType
+		paramRules = signed.Parameters
+		workDirFile = filepath.Join(a.opts.Root, "script")
+		source = src
 	}
 	var interpreter string
 	var arguments []string
-	switch entry.Type {
+	switch scriptType {
 	case "shell", "sh":
 		interpreter, arguments = "/bin/sh", []string{"-s"}
 	case "python", "python3":
@@ -117,18 +147,18 @@ func (a *agent) runRegisteredOperation(ctx context.Context, w *agentproto.Operat
 	default:
 		return "", basicFileError("节点未登记该脚本类型")
 	}
-	if len(w.Parameters) != len(entry.Parameters) {
+	if len(w.Parameters) != len(paramRules) {
 		return "", basicFileError("运维脚本参数与节点登记不符")
 	}
 	var keys []string
-	for key := range entry.Parameters {
+	for key := range paramRules {
 		keys = append(keys, key)
 	}
 	slices.Sort(keys)
 	env := []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
 	for _, key := range keys {
 		value, ok := w.Parameters[key]
-		expression := entry.Parameters[key]
+		expression := paramRules[key]
 		if !ok || len(expression) == 0 || len(expression) > 256 || !operationParam.MatchString(key) || len(value) > 2048 || reservedEnvKey(key) {
 			return "", basicFileError("运维脚本参数与节点登记不符")
 		}
@@ -138,11 +168,11 @@ func (a *agent) runRegisteredOperation(ctx context.Context, w *agentproto.Operat
 		}
 		env = append(env, key+"="+value)
 	}
-	cmd := registeredOperationCommand(ctx, entry.File, source, env, interpreter, arguments...)
+	cmd := registeredOperationCommand(ctx, workDirFile, source, env, interpreter, arguments...)
 	var output basicOutput
 	cmd.Stdout = &output
 	cmd.Stderr = &output
-	if e = cmd.Run(); e != nil {
+	if e := cmd.Run(); e != nil {
 		message := strings.TrimSpace(strings.ToValidUTF8(output.data.String(), ""))
 		if message != "" {
 			return "", basicFileError("节点运维脚本失败 " + message)

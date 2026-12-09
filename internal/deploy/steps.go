@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -11,6 +12,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/lib/pq"
 )
 
 var (
@@ -80,7 +83,8 @@ func prepareSteps(ctx context.Context, tx *sql.Tx, app, id string, model documen
 				return stepError(i+1, step, "禁用标记须为布尔值")
 			}
 		}
-		if !hostParameter.MatchString(step.string("hostInfos")) {
+		rawHostInfos := step.string("hostInfos")
+		if !hostParameter.MatchString(rawHostInfos) {
 			step["hostInfos"] = `[{"hostName":"default","ip":"default"}]`
 		}
 		if err := validateAttachmentReference(ctx, tx, app, step); err != nil {
@@ -96,6 +100,12 @@ func prepareSteps(ctx context.Context, tx *sql.Tx, app, id string, model documen
 		case "app", "sleepStep":
 			if err := checkTemplateReference(ctx, tx, app, id, model, step); err != nil {
 				return err
+			}
+		case "script":
+			if disabled, _ := step["disable"].(bool); !disabled {
+				if err := validateScriptStepRegistrationTx(ctx, tx, app, step, extractStaticStepHosts(rawHostInfos, step)); err != nil {
+					return stepError(i+1, step, err.Error())
+				}
 			}
 		}
 	}
@@ -284,4 +294,130 @@ func deriveParameters(steps []document) ([]document, []string) {
 		}
 	}
 	return params, references
+}
+
+func extractStaticStepHosts(rawHostInfos string, step document) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(host string) {
+		host = strings.TrimSpace(host)
+		if host == "" || host == "default" || strings.Contains(host, "${") || seen[host] {
+			return
+		}
+		seen[host] = true
+		out = append(out, host)
+	}
+	if strings.HasPrefix(strings.TrimSpace(rawHostInfos), "[") {
+		var items []map[string]any
+		if json.Unmarshal([]byte(rawHostInfos), &items) == nil {
+			for _, item := range items {
+				if h, ok := item["hostName"].(string); ok {
+					add(h)
+				}
+			}
+		}
+	}
+	for _, key := range []string{"hosts", "targetHosts"} {
+		if list, ok := step[key].([]any); ok {
+			for _, v := range list {
+				if h, ok := v.(string); ok {
+					add(h)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func validateScriptStepRegistrationTx(ctx context.Context, tx *sql.Tx, app string, step document, staticHosts []string) error {
+	if !scriptTableExists(ctx, tx) {
+		return nil
+	}
+	script := step.string("script")
+	if strings.TrimSpace(script) == "" {
+		return nil
+	}
+	scriptType := strings.ToLower(strings.TrimSpace(step.string("scriptType")))
+	if scriptType == "" {
+		scriptType = "shell"
+	}
+	types := []string{scriptType}
+	switch scriptType {
+	case "sh", "shell":
+		types = []string{"sh", "shell"}
+	case "python", "python3":
+		types = []string{"python", "python3"}
+	}
+	var hasApprovalCols bool
+	_ = tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM information_schema.columns
+ WHERE table_schema = ANY(current_schemas(false)) AND table_name='ops_script_t' AND column_name='approved_at'
+)`).Scan(&hasApprovalCols)
+
+	var (
+		name        string
+		rawStatus   sql.NullString
+		hasApproved bool
+		err         error
+	)
+	if hasApprovalCols {
+		err = tx.QueryRowContext(ctx,
+			`SELECT coalesce(script_name,''), script_status, approved_at IS NOT NULL FROM ops_script_t WHERE appid=$1 AND lower(type)=ANY($2) AND content=$3 ORDER BY created_date DESC NULLS LAST LIMIT 1`,
+			app, pq.Array(types), script).Scan(&name, &rawStatus, &hasApproved)
+	} else {
+		err = tx.QueryRowContext(ctx,
+			`SELECT coalesce(script_name,''), script_status FROM ops_script_t WHERE appid=$1 AND lower(type)=ANY($2) AND content=$3 ORDER BY created_date DESC NULLS LAST LIMIT 1`,
+			app, pq.Array(types), script).Scan(&name, &rawStatus)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return modelError("步骤脚本未在脚本仓库中登记，请前往「运维作业 › 脚本仓库」新建并提交批准")
+	}
+	if err != nil {
+		return err
+	}
+	status := strings.ToLower(strings.TrimSpace(rawStatus.String))
+	if status != "" && status != "approved" {
+		return modelError("步骤脚本「" + name + "」尚未批准(" + status + ")，请前往「运维作业 › 脚本仓库」提交并完成批准")
+	}
+	if len(staticHosts) == 0 {
+		return nil
+	}
+	var hasSyncTable, hasNodesTable bool
+	_ = tx.QueryRowContext(ctx, `SELECT to_regclass('ops_node_script_sync') IS NOT NULL, to_regclass('nodes') IS NOT NULL`).Scan(&hasSyncTable, &hasNodesTable)
+	if !hasSyncTable || !hasNodesTable {
+		return nil
+	}
+	sum := sha256.Sum256([]byte(script))
+	digest := hex.EncodeToString(sum[:])
+	var missing []string
+	for _, host := range staticHosts {
+		var nodeID string
+		nerr := tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE name=$1 AND disabled_at IS NULL ORDER BY id LIMIT 1`, host).Scan(&nodeID)
+		if errors.Is(nerr, sql.ErrNoRows) {
+			continue
+		}
+		if nerr != nil {
+			return nerr
+		}
+		var rawDigests []byte
+		serr := tx.QueryRowContext(ctx, `SELECT synced_digests FROM ops_node_script_sync WHERE node_id=$1`, nodeID).Scan(&rawDigests)
+		if errors.Is(serr, sql.ErrNoRows) {
+			if hasApproved {
+				missing = append(missing, host)
+			}
+			continue
+		}
+		if serr != nil {
+			return serr
+		}
+		var digests []string
+		_ = json.Unmarshal(rawDigests, &digests)
+		if !slices.Contains(digests, digest) {
+			missing = append(missing, host)
+		}
+	}
+	if len(missing) > 0 {
+		return modelError("目标节点 [" + strings.Join(missing, ", ") + "] 尚未同步已批准脚本「" + name + "」的本地登记缓存，请确认节点在线并完成同步，或前往「运维作业 › 脚本仓库」检查下发状态")
+	}
+	return nil
 }
