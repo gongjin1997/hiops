@@ -59,7 +59,7 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 	}
 	namespace := projectionSchema(t, s, other)
 	for _, db := range []*sql.DB{s.DB, sibling.db} {
-		for _, table := range []string{"legacy_config_center_docs", "legacy_limit_config", "legacy_request_data", "legacy_request_monitor", "legacy_runtime_router", "legacy_runtime_request_info", store.LegacyTablePrefix + "config_file"} {
+		for _, table := range []string{"legacy_config_center_docs", "gateway_upstreams", "gateway_rules", "gateway_calls", "gateway_rate_counters", store.LegacyTablePrefix + "config_file"} {
 			var count int
 			if err := db.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 0 {
 				t.Fatalf("startup of %s created %d business rows: %v", table, count, err)
@@ -73,7 +73,8 @@ DROP FUNCTION ` + store.LegacyTablePrefix + `bridge_service_parameter_import();
 DROP TABLE ` + store.LegacyTablePrefix + `basic_salt_targets, ` + store.LegacyTablePrefix + `basic_salt_ops, ` + store.LegacyTablePrefix + `salt_op_targets, ` + store.LegacyTablePrefix + `salt_op_jobs;
 ALTER TABLE ` + store.LegacyTablePrefix + `basic_targets DROP CONSTRAINT ` + store.LegacyTablePrefix + `basic_target_transport_identity, DROP COLUMN transport,
  ALTER COLUMN node_id SET NOT NULL, ALTER COLUMN credential_hash SET NOT NULL;
-DROP TABLE ` + store.LegacyTablePrefix + `salt_file_backups, ` + store.LegacyTablePrefix + `salt_file_targets, ` + store.LegacyTablePrefix + `salt_file_jobs, ` + store.LegacyTablePrefix + `salt_file_rules, ` + store.LegacyTablePrefix + `salt_minion_bindings, ` + store.LegacyTablePrefix + `service_parameter_import_work, ` + store.LegacyTablePrefix + `appmodel_runtime_work, ` + store.LegacyTablePrefix + `engineering_snapshot_key, legacy_runtime_request_info;
+DROP TABLE ` + store.LegacyTablePrefix + `salt_file_backups, ` + store.LegacyTablePrefix + `salt_file_targets, ` + store.LegacyTablePrefix + `salt_file_jobs, ` + store.LegacyTablePrefix + `salt_file_rules, ` + store.LegacyTablePrefix + `salt_minion_bindings, ` + store.LegacyTablePrefix + `service_parameter_import_work, ` + store.LegacyTablePrefix + `appmodel_runtime_work, ` + store.LegacyTablePrefix + `engineering_snapshot_key, gateway_upstreams, gateway_rules, gateway_calls, gateway_rate_counters;
+` + gateway.Schema + gateway.ManageSchema + gateway.DispatchSchema + `
 DROP FUNCTION ` + store.LegacyTablePrefix + `refresh_service_parameter_import_heads();
 DROP INDEX ` + store.LegacyTablePrefix + `deployment_default_parameter, ` + store.LegacyTablePrefix + `engineering_template_active_order, ` + store.LegacyTablePrefix + `engineering_template_queued_order;
 ALTER TABLE ` + store.LegacyTablePrefix + `engineering_template_work
@@ -132,8 +133,8 @@ CREATE TABLE ops_softversion_package_relations_t (
 		}
 	}
 	// The root and environment schemas must both represent the same old release.
-	// At v72 the root-only node queue still used its original v61 layout.
-	_, err = s.DB.Exec(`DROP TABLE relay_node_enrollments, relay_node_lifecycle;` + nodeLifecycleSchema + `
+	// At v72 the root-only node queue still used its original v61 layout and v13 gateway tables.
+	_, err = s.DB.Exec(`DROP TABLE relay_node_enrollments, relay_node_lifecycle;` + nodeLifecycleSchema + gateway.NativeSchema + `
 ALTER TABLE relay_releases DROP COLUMN package_format;
 ALTER TABLE projects DROP COLUMN local_deployment_parameters;
 DELETE FROM relay_schema_versions WHERE version>72`)
@@ -159,11 +160,12 @@ DELETE FROM relay_schema_versions WHERE version>72`)
 				t.Fatal(err)
 			}
 		}
-		runtime := gateway.NewStore(db)
-		if err := runtime.SaveLimitConfig(t.Context(), gateway.LimitConfig{ID: docID, AppID: &id, Description: &id}); err != nil {
+		ruleRaw, _ := json.Marshal(gateway.LimitConfig{ID: docID, AppID: &id, Description: &id})
+		if _, err := db.Exec(`INSERT INTO legacy_limit_config(id, payload) VALUES($1, $2::jsonb)`, docID, ruleRaw); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := runtime.Observe(t.Context(), docID, docID, "fail", &id, time.Now()); err != nil {
+		if _, err := db.Exec(`INSERT INTO legacy_request_monitor(id, api_id, create_date, status, response_info) VALUES($1, $2, $3, 'fail', $4)`,
+			docID, docID, time.Now().Format("20060102"), id); err != nil {
 			t.Fatal(err)
 		}
 		ciphertext, err := objectstore.SealCredential(key, "config/"+docID, "environment: "+id)
@@ -276,7 +278,7 @@ DELETE FROM relay_schema_versions WHERE version>72`)
 			t.Fatal(updated)
 		}
 	}
-	if err := s.DB.QueryRow("SELECT to_regclass($1) IS NOT NULL AND EXISTS (SELECT 1 FROM legacy_config_center_docs WHERE kind='ops_configlabel_t' AND payload ? 'unknownHistoricalField')", namespace+".legacy_runtime_request_info").Scan(&clean); err != nil || !clean {
+	if err := s.DB.QueryRow("SELECT to_regclass($1) IS NOT NULL AND EXISTS (SELECT 1 FROM legacy_config_center_docs WHERE kind='ops_configlabel_t' AND payload ? 'unknownHistoricalField')", namespace+".gateway_calls").Scan(&clean); err != nil || !clean {
 		t.Fatalf("migration was not replayed or prior fields lost: %v", err)
 	}
 }
@@ -352,21 +354,21 @@ func TestOriginalRuntimePersistsRequestInfoPerEnvironment(t *testing.T) {
 		t.Fatalf("request receipts and original monitor disagree: %v", monitor)
 	}
 	var leaked bool
-	if err := sibling.db.QueryRow("SELECT EXISTS(SELECT 1 FROM legacy_runtime_request_info r WHERE to_jsonb(r)::text ~ 'private-fixture|private-query|confidential-key|spoof')").Scan(&leaked); err != nil || leaked {
+	if err := sibling.db.QueryRow("SELECT EXISTS(SELECT 1 FROM gateway_calls r WHERE to_jsonb(r)::text ~ 'private-fixture|private-query|confidential-key|spoof')").Scan(&leaked); err != nil || leaked {
 		t.Fatalf("sensitive request content retained: %v", err)
 	}
 	schema := projectionSchema(t, s, other)
-	if _, err := s.DB.Exec("ALTER TABLE " + schema + ".legacy_runtime_request_info ADD CONSTRAINT reject_runtime_start CHECK (false) NOT VALID"); err != nil {
+	if _, err := s.DB.Exec("ALTER TABLE " + schema + ".gateway_calls ADD CONSTRAINT reject_runtime_start CHECK (false) NOT VALID"); err != nil {
 		t.Fatal(err)
 	}
 	call(h, user, "upstream-error-confidential-key", 503)
 	if sent.Load() != 2 {
 		t.Fatal("request sent even though persistent preflight failed")
 	}
-	if _, err := s.DB.Exec("ALTER TABLE " + schema + ".legacy_runtime_request_info DROP CONSTRAINT reject_runtime_start"); err != nil {
+	if _, err := s.DB.Exec("ALTER TABLE " + schema + ".gateway_calls DROP CONSTRAINT reject_runtime_start"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec("ALTER TABLE " + schema + ".legacy_request_monitor ADD CONSTRAINT fail_runtime_monitor CHECK (false) NOT VALID"); err != nil {
+	if _, err := s.DB.Exec("ALTER TABLE " + schema + ".gateway_calls ADD CONSTRAINT fail_runtime_monitor CHECK (NOT has_monitor) NOT VALID"); err != nil {
 		t.Fatal(err)
 	}
 	unknown := call(h, user, "upstream-error-confidential-key", 500)
@@ -375,10 +377,10 @@ func TestOriginalRuntimePersistsRequestInfoPerEnvironment(t *testing.T) {
 	if pending["state"] != "unconfirmed" || pending["httpStatus"] != nil || sent.Load() != 3 {
 		t.Fatalf("ambiguous result was fabricated or retried upstream: %v", pending)
 	}
-	if err := sibling.db.QueryRow("SELECT id FROM legacy_request_monitor WHERE id=$1", unknown).Scan(new(string)); !errors.Is(err, sql.ErrNoRows) {
+	if err := sibling.db.QueryRow("SELECT id FROM gateway_calls WHERE id=$1 AND has_monitor", unknown).Scan(new(string)); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("monitor was partially written: %v", err)
 	}
-	if _, err := s.DB.Exec("ALTER TABLE " + schema + ".legacy_request_monitor DROP CONSTRAINT fail_runtime_monitor"); err != nil {
+	if _, err := s.DB.Exec("ALTER TABLE " + schema + ".gateway_calls DROP CONSTRAINT fail_runtime_monitor"); err != nil {
 		t.Fatal(err)
 	}
 	// Recreate a single serialization rejection after the outbound request.
@@ -390,7 +392,7 @@ func TestOriginalRuntimePersistsRequestInfoPerEnvironment(t *testing.T) {
 		"BEGIN IF nextval('runtime_receipt_retry_fixture')=1 THEN RAISE SQLSTATE '40001'; END IF; RETURN NEW; END $$"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sibling.db.Exec("CREATE TRIGGER force_runtime_receipt_retry BEFORE INSERT ON legacy_request_monitor FOR EACH ROW EXECUTE FUNCTION force_runtime_receipt_retry()"); err != nil {
+	if _, err := sibling.db.Exec("CREATE TRIGGER force_runtime_receipt_retry BEFORE UPDATE ON gateway_calls FOR EACH ROW WHEN (NEW.has_monitor AND NOT OLD.has_monitor) EXECUTE FUNCTION force_runtime_receipt_retry()"); err != nil {
 		t.Fatal(err)
 	}
 	retried := call(h, user, "upstream-error-confidential-key", 502)

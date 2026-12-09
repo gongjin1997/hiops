@@ -72,14 +72,9 @@ func (m manager) transact(ctx context.Context, onError string, operation func(*S
 		return failed(-1, onError)
 	}
 	defer tx.Rollback()
-	// Share the old global key before either local lock. Rule and router
-	// mutations both take the physical table keys in the same order, since
-	// deleting a router also inspects its limit rules.
-	const writeLock = `WITH compatibility AS MATERIALIZED (SELECT pg_advisory_xact_lock_shared(785821901662)),
- rules AS MATERIALIZED (
-  SELECT pg_advisory_xact_lock(662,('legacy_limit_config'::regclass::oid::bigint-2147483648)::integer)
-  FROM compatibility)
- SELECT pg_advisory_xact_lock(662,('legacy_runtime_router'::regclass::oid::bigint-2147483648)::integer) FROM rules`
+	// Share the old global key before the local table lock on unified gateway_rules.
+	const writeLock = `WITH compatibility AS MATERIALIZED (SELECT pg_advisory_xact_lock_shared(785821901662))
+ SELECT pg_advisory_xact_lock(662,('gateway_rules'::regclass::oid::bigint-2147483648)::integer) FROM compatibility`
 	if _, err := tx.ExecContext(ctx, writeLock); err != nil {
 		return failed(-1, onError)
 	}
@@ -277,7 +272,7 @@ func (m manager) createRule(ctx context.Context, row LimitConfig, actor *string)
 	row.CreateDate, row.LastUpdateDate = &now, &now
 	return m.transact(ctx, "保存失败", func(s *Store) result {
 		var exists bool
-		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM legacy_limit_config WHERE payload->>'appKey'=$1)`, *row.AppKey).Scan(&exists); err != nil {
+		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gateway_rules WHERE rule_kind='api' AND app_key=$1)`, *row.AppKey).Scan(&exists); err != nil {
 			return failed(-1, "查找失败")
 		}
 		if exists {
@@ -310,7 +305,7 @@ func (m manager) updateRule(w http.ResponseWriter, r *http.Request) {
 func (m manager) applyRuleUpdate(ctx context.Context, row LimitConfig, actor *string) result {
 	return m.transact(ctx, "更新失败", func(s *Store) result {
 		var original []byte
-		err := s.db.QueryRowContext(ctx, `SELECT payload FROM legacy_limit_config WHERE id=$1`, row.ID).Scan(&original)
+		err := s.db.QueryRowContext(ctx, `SELECT legacy_payload FROM gateway_rules WHERE rule_kind='api' AND id=$1`, row.ID).Scan(&original)
 		if err == sql.ErrNoRows {
 			return failed(-1, "invalid params.")
 		}
@@ -337,8 +332,12 @@ func (m manager) applyRuleUpdate(ctx context.Context, row LimitConfig, actor *st
 		if err != nil {
 			return failed(-1, "更新失败")
 		}
-		if _, err := s.db.ExecContext(ctx, `UPDATE legacy_limit_config SET payload=$2::jsonb,
-   create_date=$2::jsonb->>'createDate',last_update_date=$2::jsonb->>'lastUpdateDate' WHERE id=$1`, row.ID, merged); err != nil {
+		var mergedRow LimitConfig
+		if err := json.Unmarshal(merged, &mergedRow); err != nil {
+			return failed(-1, "更新失败")
+		}
+		mergedRow.ID = row.ID
+		if err := s.upsertLimitPayload(ctx, row.ID, mergedRow, merged); err != nil {
 			return failed(-1, "更新失败")
 		}
 		return ok(row, 1, nil)
@@ -400,7 +399,7 @@ func (m manager) deleteRule(w http.ResponseWriter, r *http.Request) {
 	outcome := failed(400, "The appid or appkey cannot be null!")
 	if app != "" && key != "" {
 		outcome = m.transact(r.Context(), "删除失败", func(s *Store) result {
-			_, err := s.db.ExecContext(r.Context(), `DELETE FROM legacy_limit_config WHERE payload->>'appid'=$1 AND payload->>'appKey'=$2`, app, key)
+			_, err := s.db.ExecContext(r.Context(), `DELETE FROM gateway_rules WHERE rule_kind='api' AND app_id=$1 AND app_key=$2`, app, key)
 			if err != nil {
 				return failed(-1, "删除失败")
 			}
@@ -549,9 +548,9 @@ func (m manager) applyBatchAuth(ctx context.Context, app string, ids, appKeys []
 		}
 		if len(appKeys) > 0 {
 			args = append(args, pq.Array(appKeys))
-			predicates = append(predicates, fmt.Sprintf("(payload->>'appKey') = ANY($%d)", len(args)))
+			predicates = append(predicates, fmt.Sprintf("app_key = ANY($%d)", len(args)))
 		}
-		rows, err := s.db.QueryContext(ctx, `SELECT id, payload FROM legacy_limit_config WHERE `+strings.Join(predicates, " OR ")+` ORDER BY id`, args...)
+		rows, err := s.db.QueryContext(ctx, `SELECT id, legacy_payload FROM gateway_rules WHERE rule_kind='api' AND (`+strings.Join(predicates, " OR ")+`) ORDER BY id`, args...)
 		if err != nil {
 			return failed(-1, "查找失败")
 		}
@@ -594,8 +593,11 @@ func (m manager) applyBatchAuth(ctx context.Context, app string, ids, appKeys []
 			if err != nil {
 				return failed(-1, "更新失败")
 			}
-			if _, err := s.db.ExecContext(ctx, `UPDATE legacy_limit_config SET payload=$2::jsonb,
-   last_update_date=$2::jsonb->>'lastUpdateDate' WHERE id=$1`, entry.id, encoded); err != nil {
+			authJSON, _ := json.Marshal(auths)
+			if _, err := s.db.ExecContext(ctx, `
+UPDATE gateway_rules
+SET legacy_payload=$2::jsonb, auth_app_ids=$3::jsonb, updated_date_text=$4, updated_by=COALESCE(NULLIF($5,''), updated_by), updated_at=now()
+WHERE rule_kind='api' AND id=$1`, entry.id, encoded, authJSON, now, val(actor)); err != nil {
 				return failed(-1, "更新失败")
 			}
 			updated++

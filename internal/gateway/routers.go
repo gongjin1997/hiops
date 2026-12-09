@@ -103,10 +103,7 @@ func (m manager) saveRouter(w http.ResponseWriter, r *http.Request) {
 				return failed(-1, "保存失败")
 			}
 		}
-		if err := s.SaveRouter(r.Context(), Router{ID: *row.ID, IsDefault: row.IsDefault, URLType: row.URLType, DomainName: row.DomainName}); err != nil {
-			return failed(-1, "保存失败")
-		}
-		if _, err := s.db.ExecContext(r.Context(), `UPDATE legacy_runtime_router SET name=$2 WHERE id=$1`, *row.ID, row.Name); err != nil {
+		if err := s.SaveRouter(r.Context(), Router{ID: *row.ID, Name: row.Name, IsDefault: row.IsDefault, URLType: row.URLType, DomainName: row.DomainName}); err != nil {
 			return failed(-1, "保存失败")
 		}
 		return ok(row, 1, nil)
@@ -121,7 +118,7 @@ func (m manager) listRouter(w http.ResponseWriter, r *http.Request) {
 	}
 	filtered := presentText(row.ID) || presentText(row.Name)
 	var args []any
-	where := " WHERE true"
+	where := " WHERE rule_kind='router'"
 	if presentText(row.ID) {
 		args = append(args, *row.ID)
 		where += fmt.Sprintf(" AND id=$%d", len(args))
@@ -156,7 +153,7 @@ func (m manager) updateRouter(w http.ResponseWriter, r *http.Request) {
 			return failed(-1, "更新失败")
 		}
 		var exists int
-		if err := s.db.QueryRowContext(r.Context(), `SELECT 1 FROM legacy_runtime_router WHERE id=$1`, *row.ID).Scan(&exists); err != nil {
+		if err := s.db.QueryRowContext(r.Context(), `SELECT 1 FROM gateway_rules WHERE rule_kind='router' AND id=$1`, *row.ID).Scan(&exists); err != nil {
 			return failed(-1, "更新失败")
 		}
 		if *row.IsDefault {
@@ -165,13 +162,13 @@ func (m manager) updateRouter(w http.ResponseWriter, r *http.Request) {
 				return failed(-1, "更新失败")
 			}
 			if prior != nil && *prior != *row.ID {
-				if _, err := s.db.ExecContext(r.Context(), `UPDATE legacy_runtime_router SET is_default=false WHERE id=$1`, *prior); err != nil {
+				if _, err := s.db.ExecContext(r.Context(), `UPDATE gateway_rules SET is_default=false WHERE rule_kind='router' AND id=$1`, *prior); err != nil {
 					return failed(-1, "更新失败")
 				}
 			}
 		}
-		update, err := s.db.ExecContext(r.Context(), `UPDATE legacy_runtime_router
-  SET name=$2,domain_name=$3,url_type=$4,is_default=$5 WHERE id=$1`, *row.ID, row.Name, row.DomainName, row.URLType, row.IsDefault)
+		update, err := s.db.ExecContext(r.Context(), `UPDATE gateway_rules
+  SET name=$2,domain_name=$3,url_type=$4,is_default=$5,updated_at=now() WHERE rule_kind='router' AND id=$1`, *row.ID, val(row.Name), val(row.DomainName), val(row.URLType), *row.IsDefault)
 		if err != nil {
 			return failed(-1, "更新失败")
 		}
@@ -189,15 +186,15 @@ func (m manager) deleteRouter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	outcome := m.transact(r.Context(), "删除失败", func(s *Store) result {
-		rules, err := readDocuments[LimitConfig](r.Context(), s.db, `SELECT payload FROM legacy_limit_config
-  WHERE payload->>'routerId'=$1 ORDER BY create_date DESC NULLS LAST,id LIMIT 1`, id)
+		rules, err := readDocuments[LimitConfig](r.Context(), s.db, `SELECT legacy_payload FROM gateway_rules
+  WHERE rule_kind='api' AND router_id=$1 ORDER BY created_date_text DESC NULLS LAST,id LIMIT 1`, id)
 		if err != nil {
 			return failed(-1, "查找失败")
 		}
 		if len(rules) > 0 {
 			return failed(400, fmt.Sprintf("router is used by %s.", javaString(rules[0].URL)))
 		}
-		if _, err := s.db.ExecContext(r.Context(), `DELETE FROM legacy_runtime_router WHERE id=$1`, id); err != nil {
+		if _, err := s.db.ExecContext(r.Context(), `DELETE FROM gateway_rules WHERE rule_kind='router' AND id=$1`, id); err != nil {
 			return failed(-1, "删除失败")
 		}
 		return ok(nil, 0, nil)
@@ -207,12 +204,12 @@ func (m manager) deleteRouter(w http.ResponseWriter, r *http.Request) {
 
 func availableRouterName(ctx context.Context, s *Store, row routerDocument) bool {
 	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM legacy_runtime_router WHERE name=$1 ORDER BY id LIMIT 1`, row.Name).Scan(&id)
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM gateway_rules WHERE rule_kind='router' AND name=$1 ORDER BY id LIMIT 1`, val(row.Name)).Scan(&id)
 	return err == sql.ErrNoRows || err == nil && row.ID != nil && *row.ID == id
 }
 func defaultRouter(ctx context.Context, s *Store) (*string, error) {
 	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM legacy_runtime_router WHERE is_default=true ORDER BY id LIMIT 1`).Scan(&id)
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM gateway_rules WHERE rule_kind='router' AND is_default=true ORDER BY id LIMIT 1`).Scan(&id)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -223,7 +220,7 @@ func defaultRouter(ctx context.Context, s *Store) (*string, error) {
 }
 
 func routers(ctx context.Context, s *Store, where string, args ...any) ([]routerDocument, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,name,domain_name,url_type,is_default FROM legacy_runtime_router`+where+` ORDER BY id LIMIT 9999`, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, NULLIF(name,''), NULLIF(domain_name,''), NULLIF(url_type,''), is_default FROM gateway_rules`+where+` ORDER BY id LIMIT 9999`, args...)
 	if err != nil {
 		return nil, err
 	}

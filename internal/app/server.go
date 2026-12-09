@@ -858,18 +858,24 @@ func (s *Server) gatewayService() *gateway.NativeService {
 		Upstreams:         s.upstreams,
 		Client:            s.gatewayClient,
 		ProjectAuth:       s.project,
-		ProjectLegacyRuntime: func(ctx context.Context, tx *sql.Tx, environment string, write func(appID string) error) error {
-			if environment == s.legacyProject() {
-				return write(s.legacyAppID())
+		WithEnvTx: func(ctx context.Context, tx *sql.Tx, environment string, createIfMissing bool, fn func(appID string) error) error {
+			if environment == "" || environment == s.legacyProject() {
+				return fn(s.legacyAppID())
 			}
-			if s.options.EnvironmentDSN == "" {
-				return nil
-			}
-			_, namespace, err := prepareEnvironmentStorage(ctx, tx, environment)
-			if err != nil {
+			var namespace string
+			err := tx.QueryRowContext(ctx, "SELECT namespace FROM "+store.LegacyTablePrefix+"environment_storage WHERE environment_id=$1", environment).Scan(&namespace)
+			if errors.Is(err, sql.ErrNoRows) {
+				if !createIfMissing {
+					return gateway.ErrEnvNotInitialized
+				}
+				_, namespace, err = prepareEnvironmentStorage(ctx, tx, environment)
+				if err != nil {
+					return err
+				}
+			} else if err != nil {
 				return err
 			}
-			return withEnvironmentTables(ctx, tx, namespace, func() error { return write(environment) })
+			return withEnvironmentTables(ctx, tx, namespace, func() error { return fn(environment) })
 		},
 	}
 }

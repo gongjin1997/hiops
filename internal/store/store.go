@@ -140,6 +140,7 @@ WITH combined_roles AS (
  JOIN iam_roles r ON r.id=b.role_id
  WHERE b.scope_env_id=$1 AND b.scope_type IN ('environment','application','resource')
    AND ((b.subject_type='user' AND b.subject_id=$2)
+     OR (b.subject_type='service_account' AND b.subject_id=$2)
      OR (b.subject_type='group' AND b.subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id=$2)))
 )
 SELECT role FROM combined_roles

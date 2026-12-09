@@ -18,9 +18,6 @@ import (
 
 func TestRuntimeManagementContract(t *testing.T) {
 	db := runtimeTestDB(t)
-	if _, err := db.Exec(ManageSchema); err != nil {
-		t.Fatal(err)
-	}
 	now := time.Now()
 	var audits []string
 	var lock sync.Mutex
@@ -39,13 +36,13 @@ func TestRuntimeManagementContract(t *testing.T) {
 		t.Fatalf("unsafe empty-criterion delete returned %v", blocked)
 	}
 	var existing int
-	if err := db.QueryRow(`SELECT count(*) FROM legacy_limit_config WHERE id IN ('rule-a','rule-b')`).Scan(&existing); err != nil || existing != 2 {
+	if err := db.QueryRow(`SELECT count(*) FROM gateway_rules WHERE rule_kind='api' AND id IN ('rule-a','rule-b')`).Scan(&existing); err != nil || existing != 2 {
 		t.Fatalf("empty delete criteria changed existing rules: %d %v", existing, err)
 	}
 	var rules, routers, defaults int
-	if err := db.QueryRow(`SELECT (SELECT count(*) FROM legacy_limit_config WHERE id LIKE 'managed-%'),
- (SELECT count(*) FROM legacy_runtime_router WHERE name LIKE 'managed%'),
- (SELECT count(*) FROM legacy_runtime_router WHERE is_default)`).Scan(&rules, &routers, &defaults); err != nil || rules != 0 || routers != 0 || defaults != 0 {
+	if err := db.QueryRow(`SELECT (SELECT count(*) FROM gateway_rules WHERE rule_kind='api' AND id LIKE 'managed-%'),
+ (SELECT count(*) FROM gateway_rules WHERE rule_kind='router' AND name LIKE 'managed%'),
+ (SELECT count(*) FROM gateway_rules WHERE rule_kind='router' AND is_default)`).Scan(&rules, &routers, &defaults); err != nil || rules != 0 || routers != 0 || defaults != 0 {
 		t.Fatalf("management persisted cleanup %d/%d/%d: %v", rules, routers, defaults, err)
 	}
 	lock.Lock()
@@ -319,9 +316,6 @@ func managementRequest(t *testing.T, root, method, path string, input any, actor
 
 func TestBatchAuthGrantsAndRevokesAcrossRules(t *testing.T) {
 	db := runtimeTestDB(t)
-	if _, err := db.Exec(ManageSchema); err != nil {
-		t.Fatal(err)
-	}
 	mux := http.NewServeMux()
 	Register(mux, db, nil, Options{Now: func() time.Time { return time.Date(2025, 3, 2, 10, 0, 0, 0, time.UTC) }})
 	srv := httptest.NewServer(mux)

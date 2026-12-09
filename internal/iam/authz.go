@@ -40,10 +40,11 @@ type AuthzDecision struct {
 type authzCtxKey struct{}
 
 type authorizedContext struct {
-	actor    Actor
-	scope    httpx.ScopeKind
-	envID    string
-	decision AuthzDecision
+	actor       Actor
+	subjectType string
+	scope       httpx.ScopeKind
+	envID       string
+	decision    AuthzDecision
 }
 
 func withAuthorizedContext(ctx context.Context, ac authorizedContext) context.Context {
@@ -53,6 +54,15 @@ func withAuthorizedContext(ctx context.Context, ac authorizedContext) context.Co
 func authorizedFromContext(ctx context.Context) (authorizedContext, bool) {
 	ac, ok := ctx.Value(authzCtxKey{}).(authorizedContext)
 	return ac, ok
+}
+
+// RequestSubjectType returns "service_account" when the authenticated request actor
+// is a service account token, and "user" otherwise.
+func RequestSubjectType(ctx context.Context) string {
+	if ac, ok := authorizedFromContext(ctx); ok && ac.subjectType != "" {
+		return ac.subjectType
+	}
+	return SubjectUser
 }
 
 // EffectiveRoleLabel converts an IAM role code to the compatibility role string used by handlers.
@@ -668,9 +678,10 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 		if spec.Scope == httpx.ScopeAuthenticated {
 			if bt != nil {
 				ctx := withAuthorizedContext(r.Context(), authorizedContext{
-					actor:    actor,
-					scope:    httpx.ScopeAuthenticated,
-					decision: AuthzDecision{Allowed: true},
+					actor:       actor,
+					subjectType: subjectType,
+					scope:       httpx.ScopeAuthenticated,
+					decision:    AuthzDecision{Allowed: true},
 				})
 				next(w, r.WithContext(ctx))
 				return
@@ -700,10 +711,11 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 					}
 					actor.Role = "admin"
 					ctx := withAuthorizedContext(r.Context(), authorizedContext{
-						actor:    actor,
-						scope:    httpx.ScopePlatform,
-						envID:    r.PathValue(spec.EnvParam),
-						decision: pDec,
+						actor:       actor,
+						subjectType: subjectType,
+						scope:       httpx.ScopePlatform,
+						envID:       r.PathValue(spec.EnvParam),
+						decision:    pDec,
 					})
 					next(w, r.WithContext(ctx))
 					return
@@ -740,9 +752,10 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 				return
 			}
 			ctx := withAuthorizedContext(r.Context(), authorizedContext{
-				actor:    actor,
-				scope:    httpx.ScopePlatform,
-				decision: dec,
+				actor:       actor,
+				subjectType: subjectType,
+				scope:       httpx.ScopePlatform,
+				decision:    dec,
 			})
 			next(w, r.WithContext(ctx))
 			return
@@ -807,10 +820,11 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 		}
 		actor.Role = EffectiveRoleLabel(dec.MatchedRoleCode, dec.IsEnvAdmin)
 		ctx := withAuthorizedContext(r.Context(), authorizedContext{
-			actor:    actor,
-			scope:    spec.Scope,
-			envID:    envID,
-			decision: dec,
+			actor:       actor,
+			subjectType: subjectType,
+			scope:       spec.Scope,
+			envID:       envID,
+			decision:    dec,
 		})
 		next(w, r.WithContext(ctx))
 	}

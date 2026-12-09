@@ -130,12 +130,12 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 	mainRule, blueRule, greenRule := saveRule("main"), saveRule(blue), saveRule(green)
 	blueSchema, greenSchema := projectionSchema(t, s, blue), projectionSchema(t, s, green)
 	for _, test := range []struct{ app, id, table string }{
-		{"installed-app", mainRule.ID, "legacy_limit_config"},
-		{blue, blueRule.ID, blueSchema + ".legacy_limit_config"},
-		{green, greenRule.ID, greenSchema + ".legacy_limit_config"},
+		{"installed-app", mainRule.ID, "gateway_rules"},
+		{blue, blueRule.ID, blueSchema + ".gateway_rules"},
+		{green, greenRule.ID, greenSchema + ".gateway_rules"},
 	} {
 		var app string
-		if err := db.QueryRow("SELECT payload->>'appid' FROM "+test.table+" WHERE id=$1", test.id).Scan(&app); err != nil || app != test.app {
+		if err := db.QueryRow("SELECT app_id FROM "+test.table+" WHERE rule_kind='api' AND id=$1", test.id).Scan(&app); err != nil || app != test.app {
 			t.Fatalf("%s app=%q, want %q: %v", test.table, app, test.app, err)
 		}
 	}
@@ -146,11 +146,9 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 
 	call := identityRequest(t, h, "GET", gatewayPath(blue)+"/invoke/"+blueRule.ID, nil, admin, 200, nil).Header().Get("X-Relay-Call")
 	var isolated bool
-	err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM gateway_calls WHERE id=$1 AND project_id=$2 AND status=200 AND ended_at IS NOT NULL)
- AND EXISTS(SELECT 1 FROM `+blueSchema+`.legacy_request_data WHERE id=$1 AND api_id=$3)
- AND EXISTS(SELECT 1 FROM `+blueSchema+`.legacy_request_monitor WHERE id=$1 AND api_id=$3 AND status='success')
- AND NOT EXISTS(SELECT 1 FROM legacy_request_data WHERE id=$1)
- AND NOT EXISTS(SELECT 1 FROM `+greenSchema+`.legacy_request_monitor WHERE id=$1)
+	err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+blueSchema+`.gateway_calls WHERE id=$1 AND project_id=$2 AND rule_id=$3 AND status=200 AND ended_at IS NOT NULL AND has_preview AND has_monitor AND outcome='success')
+ AND NOT EXISTS(SELECT 1 FROM gateway_calls WHERE id=$1)
+ AND NOT EXISTS(SELECT 1 FROM `+greenSchema+`.gateway_calls WHERE id=$1)
  AND EXISTS(SELECT 1 FROM audit_events WHERE project_id=$2 AND action='gateway.rule' AND target=$3)`,
 		call, blue, blueRule.ID).Scan(&isolated)
 	if err != nil || !isolated {
@@ -158,24 +156,23 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 	}
 
 	// A failed monitor write also rolls back the preview and the completion of the native call.
-	if _, err = db.Exec("ALTER TABLE " + blueSchema + ".legacy_request_monitor ADD CONSTRAINT refuse_projection CHECK (false) NOT VALID"); err != nil {
+	if _, err = db.Exec("ALTER TABLE " + blueSchema + ".gateway_calls ADD CONSTRAINT refuse_projection CHECK (NOT has_monitor) NOT VALID"); err != nil {
 		t.Fatal(err)
 	}
 	failed := identityRequest(t, h, "GET", gatewayPath(blue)+"/invoke/"+blueRule.ID, nil, admin, 500, nil).Header().Get("X-Relay-Call")
-	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM gateway_calls WHERE id=$1 AND project_id=$2 AND ended_at IS NULL)
- AND NOT EXISTS(SELECT 1 FROM `+blueSchema+`.legacy_request_data WHERE id=$1)`, failed, blue).Scan(&isolated)
+	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+blueSchema+`.gateway_calls WHERE id=$1 AND project_id=$2 AND ended_at IS NULL AND NOT has_preview AND NOT has_monitor)`, failed, blue).Scan(&isolated)
 	if err != nil || !isolated {
 		t.Fatalf("gateway completion or preview was partly committed: %v", err)
 	}
 	// An absent scoped table cannot leak the write to the installation namespace.
-	if _, err = db.Exec("ALTER TABLE " + blueSchema + ".legacy_limit_config RENAME TO missing_projection_fixture"); err != nil {
+	if _, err = db.Exec("ALTER TABLE " + blueSchema + ".gateway_rules RENAME TO missing_projection_fixture"); err != nil {
 		t.Fatal(err)
 	}
 	update := rule
 	update.ID, update.Revision, update.Name = blueRule.ID, blueRule.Revision, "未提交的修改"
 	identityRequest(t, h, "POST", gatewayPath(blue)+"/rules", update, admin, 500, nil)
-	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM gateway_rules WHERE project_id=$1 AND id=$2 AND revision=1 AND name=$3)
- AND NOT EXISTS(SELECT 1 FROM legacy_limit_config WHERE id=$2)`, blue, blueRule.ID, rule.Name).Scan(&isolated)
+	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+blueSchema+`.missing_projection_fixture WHERE id=$1 AND revision=1 AND name=$2)
+ AND NOT EXISTS(SELECT 1 FROM gateway_rules WHERE id=$1)`, blueRule.ID, rule.Name).Scan(&isolated)
 	if err != nil || !isolated {
 		t.Fatalf("missing scoped table altered a rule or wrote to the installation: %v", err)
 	}

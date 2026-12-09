@@ -162,6 +162,9 @@ func schemaMigrations() []schemaMigration {
 		{Version: 115, Name: "统一交付与运维制品规则表", DDL: delivery.UnifiedArtifactRulesSchema, PerEnvironment: true},
 		{Version: 116, Name: "统一软件仓库制品表（手工上传、齐套、模板附件与软件版本）", DDL: software.UnifiedArtifactSchema, PerEnvironment: true},
 		{Version: 117, Name: "发布制品迁入统一软件制品表并移除冗余制品表", DDL: software.UnifiedArtifactControlSchema, PerEnvironment: false},
+		{Version: 118, Name: "接口网关旧控制面表暂存", DDL: gateway.UnifiedGatewayPreControlSchema, PerEnvironment: false},
+		{Version: 119, Name: "接口规则、上游、调用记录与限流合一", DDL: gateway.UnifiedGatewayEnvSchema, PerEnvironment: true},
+		{Version: 120, Name: "原生接口规则、调用与限流迁入环境表", DDL: gateway.UnifiedGatewayPostControlSchema, PerEnvironment: false},
 	}
 }
 

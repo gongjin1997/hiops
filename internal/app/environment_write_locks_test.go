@@ -42,7 +42,7 @@ func TestLegacyEnvironmentWriteLockIsolation(t *testing.T) {
 			func(name string) portalInput {
 				return portalInput{"sourceName": name, "sourceType": "enterprise", "sourceObj": portalInput{"data": name}, "parentId": "default", "parentCode": "default", "isUsed": "yes"}
 			}, func(out portalInput) bool { return out["code"] == "200" }},
-		{"runtime", "legacy_runtime_router", httpx.LegacyPrefix + "/runtime/routerManage/save",
+		{"runtime", "gateway_rules", httpx.LegacyPrefix + "/runtime/routerManage/save",
 			"name", 785821901662,
 			func(name string) portalInput {
 				return portalInput{"name": name, "domainName": "fixture.invalid", "urlType": "https://", "isDefault": false}

@@ -79,17 +79,17 @@ func TestGatewayRulesAndQuota(t *testing.T) {
 		t.Fatal("redirect was followed")
 	}
 	var count int
-	e = db.QueryRow("SELECT count(*) FROM gateway_calls WHERE ended_at IS NOT NULL AND principal='initial-admin'").Scan(&count)
+	e = db.QueryRow("SELECT count(*) FROM gateway_calls WHERE ended_at IS NOT NULL AND caller_id='initial-admin'").Scan(&count)
 	if e != nil || count != 2 {
 		t.Fatalf("calls=%d %v", count, e)
 	}
 	var details, samples, rules int
-	e = db.QueryRow("SELECT (SELECT count(*) FROM legacy_request_data),(SELECT count(*) FROM legacy_request_monitor),(SELECT count(*) FROM legacy_limit_config)").Scan(&details, &samples, &rules)
+	e = db.QueryRow("SELECT (SELECT count(*) FROM gateway_calls WHERE has_preview),(SELECT count(*) FROM gateway_calls WHERE has_monitor),(SELECT count(*) FROM gateway_rules WHERE rule_kind='api')").Scan(&details, &samples, &rules)
 	if e != nil || details != 2 || samples != 2 || rules != 2 {
-		t.Fatalf("legacy runtime projections details=%d samples=%d rules=%d err=%v", details, samples, rules, e)
+		t.Fatalf("unified gateway records details=%d samples=%d rules=%d err=%v", details, samples, rules, e)
 	}
 	var successDay string
-	e = db.QueryRow("SELECT create_date FROM legacy_request_monitor WHERE api_id=$1 AND status='success'", id).Scan(&successDay)
+	e = db.QueryRow("SELECT monitor_day FROM gateway_calls WHERE has_monitor AND rule_id=$1 AND outcome='success'", id).Scan(&successDay)
 	if e != nil || len(successDay) != 8 {
 		t.Fatalf("missing day for real upstream dispatch: %q %v", successDay, e)
 	}

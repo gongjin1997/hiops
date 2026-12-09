@@ -99,7 +99,7 @@ func TestReleasedRouterCallsAndMonitor(t *testing.T) {
 	}
 	var monitors, samples int
 	var leaked bool
-	if e := db.QueryRow(`SELECT (SELECT count(*) FROM legacy_request_monitor),(SELECT count(*) FROM legacy_request_data),EXISTS(SELECT 1 FROM legacy_request_data WHERE payload::text LIKE '%client-only%' OR payload::text LIKE '%execution%')`).Scan(&monitors, &samples, &leaked); e != nil || monitors < 5 || samples != 3 || leaked {
+	if e := db.QueryRow(`SELECT (SELECT count(*) FROM gateway_calls WHERE has_monitor),(SELECT count(*) FROM gateway_calls WHERE has_preview),EXISTS(SELECT 1 FROM gateway_calls WHERE preview_payload::text LIKE '%client-only%' OR preview_payload::text LIKE '%execution%')`).Scan(&monitors, &samples, &leaked); e != nil || monitors < 5 || samples != 3 || leaked {
 		t.Fatalf("monitor %d samples %d leaked %v error %v", monitors, samples, leaked, e)
 	}
 	if _, e := db.Exec("UPDATE memberships SET role='viewer' WHERE user_id='initial-admin' AND project_id='main'"); e != nil {

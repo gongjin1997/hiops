@@ -199,7 +199,7 @@ func (s *Service) sweepIncidents(ctx context.Context) error {
 			return e
 		}
 	}
-	_, e = s.DB.ExecContext(ctx, "DELETE FROM gateway_counts WHERE minute<now()-interval '2 days'")
+	_, e = s.DB.ExecContext(ctx, "DELETE FROM gateway_rate_counters WHERE updated_at<now()-interval '2 days'")
 	if e != nil {
 		return e
 	}

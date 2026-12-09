@@ -108,7 +108,7 @@ func TestRuntimeContract(t *testing.T) {
 		t.Errorf("unexpected audit export counts %v", auditExports)
 	}
 	var requestRows, monitorRows int
-	if err := db.QueryRow("SELECT (SELECT count(*) FROM legacy_request_data),(SELECT count(*) FROM legacy_request_monitor)").Scan(&requestRows, &monitorRows); err != nil || requestRows != 1 || monitorRows != 9 {
+	if err := db.QueryRow("SELECT (SELECT count(*) FROM gateway_calls WHERE has_preview),(SELECT count(*) FROM gateway_calls WHERE has_monitor)").Scan(&requestRows, &monitorRows); err != nil || requestRows != 1 || monitorRows != 9 {
 		t.Fatalf("unexpected final persisted counts %d %d: %v", requestRows, monitorRows, err)
 	}
 }
@@ -215,7 +215,7 @@ func runtimeTestDB(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	if _, err := db.Exec(Schema); err != nil {
+	if _, err := db.Exec(Schema + ManageSchema + DispatchSchema + RequestInfoSchema + UnifiedGatewayEnvSchema); err != nil {
 		t.Fatal(err)
 	}
 	return db
