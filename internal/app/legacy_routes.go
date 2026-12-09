@@ -134,7 +134,8 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 		s.recordLegacyAudit(r, "legacy.appmodel."+operation, target)
 	}
 	modelSources := deploy.StorageSources{
-		StackStatus: s.stackStatusBackend(), AuthorizeStackConfigText: s.canReadStackConfigText,
+		StackStatus: s.stackStatusBackend(), StackCommandExec: s.stackCommandBackend(), StackCheckRunner: s.runStackOpsChecks,
+		AuthorizeStackConfigText: s.canReadStackConfigText,
 		IACAgent:      s.iacAgentBackend(),
 		ConfigWorkKey: s.options.ConfigCenter.WorkKey,
 		Objects:       s.options.Delivery.Storage, CredentialKey: s.options.Delivery.CredentialKey,

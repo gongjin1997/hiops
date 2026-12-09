@@ -4,15 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"hiops/internal/store"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
+
+	"hiops/internal/store"
 )
 
-const stackSaltExecutor = "salt-stack-script"
+const stackUnifiedExecutor = "unified-exec"
 
 func (s service) deployStack(r *http.Request, in document) (reply, error) {
 	app, actor := appID(r), r.Header.Get("userid")
@@ -25,11 +24,38 @@ func (s service) deployStack(r *http.Request, in document) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	command, err := selectStackCommand(stack, commandName)
-	if err != nil {
-		return reply{}, err
+
+	// First check whether the stack's template defines a DB-configured stack ops command.
+	var dbCmd *StackOpsCommand
+	var dbChecks []StackOpsCheck
+	{
+		rtx, txErr := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if txErr == nil {
+			_, opsCfg, cfgErr := ResolveStackOpsForStackTx(ctx, rtx, app, stackID)
+			_ = rtx.Rollback()
+			if cfgErr == nil {
+				dbChecks = opsCfg.StatusChecks
+				for i := range opsCfg.Commands {
+					if opsCfg.Commands[i].CommandName == commandName {
+						c := opsCfg.Commands[i]
+						dbCmd = &c
+						break
+					}
+				}
+			}
+		}
 	}
-	if stackStatusCommand(stack, command) {
+
+	command, cmdErr := selectStackCommand(stack, commandName)
+	if dbCmd == nil && cmdErr != nil {
+		return reply{}, cmdErr
+	}
+
+	// Built-in or DB-configured status check.
+	if command != nil && stackStatusCommand(stack, command) {
+		if len(dbChecks) > 0 && s.stackCheckRunner != nil {
+			return s.runDBStackStatusChecks(r, app, actor, stack, dbChecks)
+		}
 		switch in.string("pluginType") {
 		case "", "saltstack", "go":
 			return s.deployStackStatus(r, app, actor, stackID)
@@ -37,108 +63,161 @@ func (s service) deployStack(r *http.Request, in document) (reply, error) {
 			return reply{}, modelError("内置堆栈检查类型无效")
 		}
 	}
-	if command.string("builtin") == catalogStatusBuiltin {
+	if command != nil && command.string("builtin") == catalogStatusBuiltin {
 		return reply{}, modelError("内置检查没有原模型目录绑定")
 	}
-	if command.string("type") == "config" {
-		switch in.string("pluginType") {
-		case "", "go", "saltstack":
-			native := s.hasStackConfigRule(app, command)
-			if native || in.string("pluginType") == "go" || s.provider == nil || s.provider.cloudRuntime == nil || !s.provider.cloudRuntime.saltDirectoryReady() {
-				return s.deployStackConfig(r, app, actor, stackID, commandName)
-			}
-		}
+
+	// Configuration delivery routes through the unified model file transport (internal/exec).
+	if command != nil && command.string("type") == "config" {
+		return s.deployStackConfig(r, app, actor, stackID, commandName)
 	}
-	if plugin := in.string("pluginType"); plugin != "" && plugin != "saltstack" {
-		return reply{}, modelError("当前堆栈执行器仅登记 SaltStack")
+
+	return s.deployStackCommandUnified(r, app, actor, stack, commandName, dbCmd, command)
+}
+
+func (s service) runDBStackStatusChecks(r *http.Request, app, actor string, stack document, checks []StackOpsCheck) (reply, error) {
+	if s.stackCheckRunner == nil {
+		return reply{}, modelError("当前环境未配置堆栈状态检查执行器")
 	}
-	if s.checkManagedTargets == nil || s.provider == nil || s.provider.cloudRuntime == nil || !s.provider.cloudRuntime.saltDirectoryReady() {
-		return reply{}, modelError("未配置堆栈操作的原 Salt 提供方")
-	}
-	cloud := s.provider.cloudRuntime
-	host, user := stack.string("hostName"), stack.string("runUser")
-	if !validCloudComputeID(host) || !saltVariable.MatchString(user) || len(user) > 32 {
-		return reply{}, modelError("堆栈主机或执行用户无效")
-	}
-	approved, err := cloud.registeredSaltCommand(r, user, command.string("script"))
+	stackID := stack.string("stackId")
+	host := stack.string("hostName")
+	address := stack.string("hostIp")
+	results, verdict, err := s.stackCheckRunner(r.Context(), app, actor, stackID, host, address, checks)
 	if err != nil {
 		return reply{}, err
 	}
-	mode := command.string("type")
-	var config document
-	if mode == "config" {
-		if approved.StackConfig == nil || !filepath.IsAbs(cloud.catalog.SaltFileRoot) {
-			return reply{}, modelError("未登记该堆栈配置及文件共享目录")
-		}
-		config, err = s.prepareStackConfig(ctx, app, stack.string("workPath"), approved.Content, *approved.StackConfig)
+	tx, err := s.lockWrites(r.Context())
+	if err != nil {
+		return reply{}, err
+	}
+	defer tx.Rollback()
+	if err := UpdateStackCheckResultTx(r.Context(), tx, app, stackID, verdict, results); err != nil {
+		return reply{}, err
+	}
+	id := uuid()
+	now := time.Now().Format(timeFormat)
+	status := "fail"
+	if verdict == "passed" {
+		status = "success"
+	}
+	log := document{
+		"logId": id, "stackId": stackID, "appId": app, "createBy": actor, "createDate": now,
+		"hostName": host, "hostIp": address, "port": stack.string("port"), "exeType": catalogStatusName,
+		"status": status, "serviceStatus": verdict, "executor": stackUnifiedExecutor,
+		"execResult": []document{{"type": "check", "time": now, "text": verdict, "msg": verdict}},
+	}
+	if err := saveDocument(r.Context(), tx, stackLogFamily, id, log); err != nil {
+		return reply{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return reply{}, err
+	}
+	s.record(r, "stack.status.check", id)
+	return reply{Code: "200", Fields: document{"jobId": id, "verdict": verdict, "results": results}}, nil
+}
+
+func (s service) deployStackCommandUnified(r *http.Request, app, actor string, stack document, commandName string, dbCmd *StackOpsCommand, legacyCmd document) (reply, error) {
+	if s.stackCommandExec.Queue == nil {
+		return reply{}, modelError("当前环境未启用统一堆栈命令执行通道")
+	}
+	host := stack.string("hostName")
+	address := stack.string("hostIp")
+	user := stack.string("runUser")
+	if dbCmd != nil && strings.TrimSpace(dbCmd.ExecUser) != "" {
+		user = strings.TrimSpace(dbCmd.ExecUser)
+	}
+	if !validCloudComputeID(host) || (user != "" && (!saltVariable.MatchString(user) || len(user) > 32)) {
+		return reply{}, modelError("堆栈主机或执行用户无效")
+	}
+	if s.checkManagedTargets != nil {
+		allowed, err := s.checkManagedTargets(r, []string{host})
 		if err != nil {
 			return reply{}, err
 		}
+		if !allowed {
+			return reply{}, modelError("当前环境未授权执行此节点")
+		}
 	}
-	allowed, err := s.checkManagedTargets(r, []string{host})
+	ctx := r.Context()
+	tx, err := s.lockWrites(ctx)
 	if err != nil {
 		return reply{}, err
 	}
-	if !allowed {
-		return reply{}, modelError("当前环境未授权执行此节点")
-	}
-	ping, err := cloud.saltMasterOperation(ctx, "saltstack", document{"client": "local", "fun": "test.ping", "type": "saltstack", "tgt": []string{host}})
+	defer tx.Rollback()
+
+	stackID := stack.string("stackId")
+	current, err := findDocument(ctx, tx, stackDataFamily, stackID, "stackId", app, false)
 	if err != nil {
 		return reply{}, err
 	}
-	hostState := ping.objects("return")
-	if len(hostState) != 1 || hostState[0][host] != true {
-		return reply{}, modelError("堆栈节点不可接通")
-	}
-	allowed, err = s.checkManagedTargets(r, []string{host})
+	active, err := stackOperationPending(ctx, tx, app, stackID)
 	if err != nil {
 		return reply{}, err
 	}
-	if !allowed {
-		return reply{}, modelError("节点或环境授权已变更")
+	if active {
+		return reply{}, modelError("当前堆栈仍有待确认或运行的操作")
 	}
 
-	id := uuid()
-	directory, file := cloud.catalog.SaltScriptRoot, "stack-"+id+".sh"
-	if mode == "config" {
-		directory, file = cloud.catalog.SaltFileRoot, "stack-"+id+"-"+config.string("name")
+	var scriptID, fallbackContent string
+	timeout := 300
+	var params map[string]string
+	if dbCmd != nil {
+		scriptID = dbCmd.ScriptID
+		if dbCmd.TimeoutSeconds > 0 {
+			timeout = dbCmd.TimeoutSeconds
+		}
+		params = ResolveStackParamMappings(current, dbCmd.ParamMappings)
+	} else if legacyCmd != nil {
+		fallbackContent = legacyCmd.string("script")
 	}
-	root, err := os.OpenRoot(directory)
+	resolvedID, scriptType, content, digest, err := resolveApprovedScriptTx(ctx, tx, app, scriptID, fallbackContent)
 	if err != nil {
-		return reply{}, modelError("Salt 主控脚本目录不可用")
-	}
-	defer root.Close()
-	content := approved.Content
-	if mode == "config" {
-		content = config.string("content")
-	}
-	if err := writeSaltScript(root, file, content); err != nil {
 		return reply{}, err
 	}
-	row, err := s.reserveStackScript(ctx, app, actor, id, file, stack, command, config)
+
+	jobID := uuid()
+	req := StackCommandRequest{
+		JobID:       jobID,
+		App:         app,
+		Actor:       actor,
+		StackID:     stackID,
+		CommandName: commandName,
+		HostName:    host,
+		Address:     address,
+		ExecUser:    user,
+		ScriptID:    resolvedID,
+		ScriptType:  scriptType,
+		Script:      content,
+		Digest:      digest,
+		Parameters:  params,
+		TimeoutSec:  timeout,
+		Request:     r,
+	}
+	receipt, err := s.stackCommandExec.Queue(ctx, tx, req)
 	if err != nil {
-		_ = root.Remove(file)
+		var rejected IACScriptRejection
+		if errors.As(err, &rejected) {
+			return reply{}, modelError(rejected.Error())
+		}
 		return reply{}, err
 	}
-	var jid string
-	var callErr error
-	if mode == "config" {
-		jid, callErr = cloud.submitSaltPackage(ctx, host, file, config.string("target"))
-	} else {
-		jid, callErr = cloud.submitSaltScript(ctx, host, file, user, "saltstack")
+	now := time.Now().Format(timeFormat)
+	row := document{
+		"logId": jobID, "stackId": stackID, "appId": app, "createBy": actor, "createDate": now,
+		"hostName": host, "hostIp": address, "port": current["port"], "execUser": user,
+		"exeType": commandName, "scriptId": resolvedID, "channel": string(receipt.Channel),
+		"executor": stackUnifiedExecutor, "status": "running",
+		"targetId": receipt.TargetID, "timeOut": timeout, "execResult": []document{},
 	}
-	row["jid"], row["status"] = jid, "running"
-	if callErr != nil {
-		row["status"] = "unconfirmed"
-		addStackScriptLog(row, "failLog", "未收到完整回执，请核对节点执行状态")
-	} else {
-		addStackScriptLog(row, "scriptLogEnd", "原 Salt 主控已确认操作")
-	}
-	if err := s.persistStackScript(ctx, app, "dispatching", row); err != nil {
+	addStackScriptLog(row, "start", "已通过统一执行通道("+string(receipt.Channel)+")派发堆栈命令")
+	if err := saveDocument(ctx, tx, stackLogFamily, jobID, row); err != nil {
 		return reply{}, err
 	}
-	s.record(r, "stack.deploy", id)
-	return reply{Code: "200", Fields: document{"jobId": id}}, nil
+	if err := tx.Commit(); err != nil {
+		return reply{}, err
+	}
+	s.record(r, "stack.deploy", jobID)
+	return reply{Code: "200", Fields: document{"jobId": jobID, "channel": string(receipt.Channel), "targetId": receipt.TargetID}}, nil
 }
 
 func selectStackCommand(stack document, name string) (document, error) {
@@ -181,48 +260,6 @@ func (s service) readOwnedStack(ctx context.Context, app, id string) (document, 
 	return record, nil
 }
 
-func (s service) reserveStackScript(ctx context.Context, app, actor, id, file string, stack, command, config document) (document, error) {
-	tx, err := s.lockWrites(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	stackID := stack.string("stackId")
-	current, err := findDocument(ctx, tx, stackDataFamily, stackID, "stackId", app, false)
-	if err != nil {
-		return nil, err
-	}
-	currentCommand, err := selectStackCommand(current, command.string("name"))
-	if err != nil {
-		return nil, err
-	}
-	if current.string("hostName") != stack.string("hostName") || current.string("runUser") != stack.string("runUser") ||
-		currentCommand.string("script") != command.string("script") || currentCommand.string("type") != command.string("type") ||
-		current.string("workPath") != stack.string("workPath") {
-		return nil, modelError("运维堆栈在批准过程中已更新，请重新操作")
-	}
-	active, err := stackOperationPending(ctx, tx, app, stackID)
-	if err != nil {
-		return nil, err
-	}
-	if active {
-		return nil, modelError("当前堆栈仍有待确认或运行的操作")
-	}
-	now := time.Now().Format(timeFormat)
-	row := document{"logId": id, "stackId": stackID, "appId": app, "createBy": actor, "createDate": now,
-		"hostName": stack["hostName"], "hostIp": stack["hostIp"], "port": stack["port"], "execUser": stack["runUser"],
-		"exeType": command["name"], "pluginType": "saltstack", "executor": stackSaltExecutor, "status": "dispatching",
-		"filePath": file, "timeOut": "1500", "execResult": []document{}}
-	row["operationType"] = command["type"]
-	if config != nil {
-		row["configurationId"], row["configurationTarget"], row["configurationVersion"] = config["id"], config["target"], config["version"]
-	}
-	if err := saveDocument(ctx, tx, stackLogFamily, id, row); err != nil {
-		return nil, err
-	}
-	return row, tx.Commit()
-}
-
 func addStackScriptLog(row document, kind, value string) {
 	logs, ok := row["execResult"].([]document)
 	if !ok {
@@ -233,35 +270,20 @@ func addStackScriptLog(row document, kind, value string) {
 	row["lastUpdateTime"] = now
 }
 
-func (s service) persistStackScript(ctx context.Context, app, old string, row document) error {
-	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
-	defer cancel()
-	tx, err := s.lockWrites(persist)
+func (s service) refreshStackScript(ctx context.Context, app, stack, logID string) error {
+	if s.stackCommandExec.State == nil {
+		return nil
+	}
+	tx, err := s.lockWrites(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	current, err := findDocument(persist, tx, stackLogFamily, row.string("logId"), "logId", app, false)
-	if err != nil {
-		return err
-	}
-	if current.string("status") != old {
-		return nil
-	}
-	if err := saveDocument(persist, tx, stackLogFamily, row.string("logId"), row); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-func (s service) refreshStackScript(ctx context.Context, app, stack, logID string) error {
-	if s.provider == nil || s.provider.cloudRuntime == nil || !s.provider.cloudRuntime.saltDirectoryReady() {
-		return nil
-	}
+	var key string
 	var raw []byte
-	err := s.db.QueryRowContext(ctx, "SELECT payload FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND payload->>'appId'=$2"+
+	err = tx.QueryRowContext(ctx, "SELECT id, payload FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND payload->>'appId'=$2"+
 		" AND payload->>'stackId'=$3 AND ($4='' OR id=$4) AND payload->>'executor'=$5 AND payload->>'status'='running' ORDER BY seq LIMIT 1",
-		stackLogFamily, app, stack, logID, stackSaltExecutor).Scan(&raw)
+		stackLogFamily, app, stack, logID, stackUnifiedExecutor).Scan(&key, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -272,49 +294,31 @@ func (s service) refreshStackScript(ctx context.Context, app, stack, logID strin
 	if err != nil {
 		return err
 	}
-	cloud := s.provider.cloudRuntime
-	check, cancel := context.WithTimeout(ctx, 9*time.Second)
-	defer cancel()
-	value, err := cloud.lookupSaltHost(check, row.string("hostName"), row.string("jid"), "saltstack")
-	resultFields, _ := value.(map[string]any)
-	result := document(resultFields)
-	config := row.string("operationType") == "config"
-	if err != nil || value == nil || !config && result.string("retcode") == "" {
-		created, parseErr := time.ParseInLocation(timeFormat, row.string("createDate"), time.Local)
-		if parseErr == nil && time.Since(created) > 1500*time.Second {
-			row["status"] = "timeout"
-			addStackScriptLog(row, "TimeOut", "没有收到堆栈操作的终态")
-			return s.persistStackScript(ctx, app, "running", row)
-		}
-		return nil
-	}
-	row["status"] = "success"
-	if config {
-		if saltConfirmedPackageResult(value, row.string("configurationTarget"), row.string("filePath")) {
-			addStackScriptLog(row, "checkJid", "已确认分发到登记路径")
-		} else {
-			row["status"] = "fail"
-			addStackScriptLog(row, "checkJid", "分发回执未确认登记路径")
-		}
-	} else {
-		if result.string("retcode") != "0" {
-			row["status"] = "fail"
-		}
-		addStackScriptLog(row, "checkJid", strings.TrimSpace(result.string("stderr")+"\n"+result.string("stdout")))
-	}
-	if err := s.persistStackScript(ctx, app, "running", row); err != nil {
+	st, err := s.stackCommandExec.State(ctx, tx, key, app)
+	if err != nil {
 		return err
 	}
-	file, prefix := row.string("filePath"), "stack-"+row.string("logId")
-	directory, clean := cloud.catalog.SaltScriptRoot, file == prefix+".sh"
-	if config {
-		directory, clean = cloud.catalog.SaltFileRoot, validCloudComputeID(file) && strings.HasPrefix(file, prefix+"-")
+	switch st.Status {
+	case "", "queued", "running":
+		return nil
+	case "success":
+		row["status"] = "success"
+		addStackScriptLog(row, "finish", st.Message)
+	case "timeout":
+		row["status"] = "timeout"
+		addStackScriptLog(row, "TimeOut", st.Message)
+	default:
+		row["status"] = "fail"
+		addStackScriptLog(row, "failLog", st.Message)
 	}
-	if clean {
-		if root, err := os.OpenRoot(directory); err == nil {
-			_ = root.Remove(file)
-			_ = root.Close()
-		}
+	if st.Channel != "" {
+		row["channel"] = string(st.Channel)
 	}
-	return nil
+	if st.ExitCode != nil {
+		row["exitCode"] = *st.ExitCode
+	}
+	if err := saveDocument(ctx, tx, stackLogFamily, key, row); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

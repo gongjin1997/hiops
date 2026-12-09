@@ -18,7 +18,6 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/configcenter"
 	"hiops/internal/deploy"
-	"hiops/internal/node"
 	"hiops/internal/objectstore"
 	"hiops/internal/ops"
 	"hiops/internal/store"
@@ -235,7 +234,7 @@ func (s *Server) queueModelFile(ctx context.Context, tx *sql.Tx, order deploy.Mo
 	if !allowed {
 		return nil, denied
 	}
-	_, saltNodes, current, err := s.resolveModelFileNodes(ctx, tx, order.Environment, order.App, order.Actor, order.StackConfig == nil, order.Hosts)
+	_, _, current, err := s.resolveModelFileNodes(ctx, tx, order.Environment, order.App, order.Actor, order.StackConfig == nil, order.Hosts)
 	if err != nil {
 		return nil, err
 	}
@@ -269,76 +268,17 @@ func (s *Server) queueModelFile(ctx context.Context, tx *sql.Tx, order deploy.Mo
 		}
 		name, message = "堆栈配置文件投递", "已核验登记的配置版本，等待节点领取"
 	}
-	var targets map[string]string
-	if len(saltNodes) > 0 {
-		work := iacFileWork(order.IACFileHandoff)
-		if !node.ValidSaltFileAttributes(node.SaltFileAttributes{
-			Owner: work.User, Mode: fmt.Sprintf("%04o", work.Mode),
-		}) {
-			return nil, denied
-		}
-		wire, err := json.Marshal(work)
-		if err != nil {
-			return nil, err
-		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_t(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES($1,$6,$2,'sendfile','running',$3,$4,0,$5,$5,clock_timestamp(),clock_timestamp(),clock_timestamp())`, order.ID, order.App, string(wire), order.Timeout, order.Actor, name); err != nil {
-			return nil, err
-		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
- VALUES($1,'sendfile',$2,$3,$4,$5)`, order.ID, string(wire), order.Actor, fingerprint, order.Deadline); err != nil {
-			return nil, err
-		}
-		if err = storeStagedIACFile(ctx, tx, order.ID, order.SHA256); err != nil {
-			return nil, err
-		}
-		mode := 0
-		in := basicJobInput{Type: "sendfile", Timeout: order.Timeout, Mode: &mode}
-		for _, host := range order.Hosts {
-			in.Servers = append(in.Servers, basicServer{HostName: host, Address: order.Nodes[host].Address})
-		}
-		resolved, err := resolveBasicNativeTargets(ctx, tx, order.Environment, in.Servers, true)
-		if err != nil {
-			return nil, denied
-		}
-		if err = s.resolveBasicSaltTargets(ctx, tx, order.Actor, order.ID, work, resolved); err != nil {
-			var invalid *releaseError
-			if errors.As(err, &invalid) {
-				return nil, denied
-			}
-			return nil, err
-		}
-		if err = insertResolvedBasicTargets(ctx, tx, order.ID, "sendfile", in, resolved); err != nil {
-			return nil, err
-		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_log_t(id,job_oid,running_log,created_date,created_by)
- VALUES($1,$1,jsonb_build_array(jsonb_build_object('taskType','start','message',$3::text))::text,clock_timestamp(),$2)`, order.ID, order.Actor, message); err != nil {
-			return nil, err
-		}
-		if _, err = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_jobs SET parameters=parameters||jsonb_build_object('modelFile',$2::jsonb)
- WHERE job=$1`, order.ID, string(raw)); err != nil {
-			return nil, err
-		}
-		targets, err = readIACBasicTargets(ctx, tx, order.ID, len(order.Hosts))
-		if err != nil || len(targets) != len(order.Hosts) {
-			return nil, denied
-		}
-		return targets, nil
-	}
-	targets, err = queueIACBasicJob(ctx, tx, order.IACAgentBatch, iacFileWork(order.IACFileHandoff), "sendfile",
-		name, message, fingerprint, order.Deadline)
+	work := iacFileWork(order.IACFileHandoff)
+	wire, err := json.Marshal(work)
 	if err != nil {
-		var invalid *releaseError
-		if errors.As(err, &invalid) && invalid.Status == http.StatusUnprocessableEntity {
-			return nil, denied
-		}
 		return nil, err
 	}
-	if len(targets) != len(order.Hosts) {
-		return nil, denied
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_t(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
+ VALUES($1,$6,$2,'sendfile','running',$3,$4,0,$5,$5,clock_timestamp(),clock_timestamp(),clock_timestamp())`, order.ID, order.App, string(wire), order.Timeout, order.Actor, name); err != nil {
+		return nil, err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_jobs SET parameters=parameters||jsonb_build_object('modelFile',$2::jsonb)
- WHERE job=$1`, order.ID, string(raw)); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
+ VALUES($1,'sendfile',$2::jsonb||jsonb_build_object('modelFile',$6::jsonb),$3,$4,$5)`, order.ID, string(wire), order.Actor, fingerprint, order.Deadline, string(raw)); err != nil {
 		return nil, err
 	}
 	if order.StackConfig != nil {
@@ -348,6 +288,30 @@ func (s *Server) queueModelFile(ctx context.Context, tx *sql.Tx, order deploy.Mo
 	}
 	if err != nil {
 		return nil, err
+	}
+	mode := 0
+	in := basicJobInput{Type: "sendfile", Timeout: order.Timeout, Mode: &mode}
+	for _, host := range order.Hosts {
+		in.Servers = append(in.Servers, basicServer{HostName: host, Address: order.Nodes[host].Address})
+	}
+	receipts, err := s.opsService().DispatchBasicJobTx(ctx, tx, order.Environment, order.App, order.Actor, order.ID, "sendfile", in, work, order.StackConfig == nil)
+	if err != nil {
+		var invalid *releaseError
+		if errors.As(err, &invalid) {
+			return nil, denied
+		}
+		return nil, err
+	}
+	if len(receipts) != len(order.Hosts) {
+		return nil, denied
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_log_t(id,job_oid,running_log,created_date,created_by)
+ VALUES($1,$1,jsonb_build_array(jsonb_build_object('taskType','start','message',$3::text))::text,clock_timestamp(),$2)`, order.ID, order.Actor, message); err != nil {
+		return nil, err
+	}
+	targets := make(map[string]string, len(receipts))
+	for _, rec := range receipts {
+		targets[rec.HostName] = rec.TargetID
 	}
 	return targets, nil
 }

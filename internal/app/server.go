@@ -934,6 +934,7 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	flowSvc.RegisterFlows(m)
 	flowSvc.RegisterSchedules(m)
 	s.observeService().RegisterRoutes(m)
+	s.registerStackOpsRoutes(m)
 	s.gatewayService().RegisterNativeRoutes(m)
 	notFoundAPI := func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "接口不存在") }
 	m.HandleFunc("/api/", notFoundAPI)

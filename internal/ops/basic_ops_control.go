@@ -17,6 +17,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/software"
 	"hiops/internal/store"
@@ -265,20 +266,7 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
 			return "", basicInvalid("文件内容不可用")
 		}
 	}
-	targets, e := resolveBasicNativeTargets(ctx, tx, project, in.Servers, in.AgentTag == 0)
-	if e != nil {
-		return "", e
-	}
-	if kind == "sendfile" {
-		if e = s.resolveBasicSaltTargets(ctx, tx, actor, id, work, targets); e != nil {
-			return "", e
-		}
-	} else {
-		if e = s.resolveBasicSaltOps(ctx, tx, actor, kind, work, targets); e != nil {
-			return "", e
-		}
-	}
-	if e = insertResolvedBasicTargets(ctx, tx, id, kind, in, targets); e != nil {
+	if _, e = s.DispatchBasicJobTx(ctx, tx, project, app, actor, id, kind, in, work, in.AgentTag == 0); e != nil {
 		return "", e
 	}
 	if _, e = tx.ExecContext(ctx, `INSERT INTO ops_job_log_t(id,job_oid,running_log,created_date,created_by)
@@ -416,41 +404,202 @@ type basicTargetPlan struct {
 }
 
 func resolveBasicNativeTargets(ctx context.Context, tx *sql.Tx, project string, servers []basicServer, allowSalt bool) ([]basicTargetPlan, error) {
-	targets := make([]basicTargetPlan, len(servers))
+	input := make([]exec.Target, len(servers))
 	for i, server := range servers {
-		resolved := &targets[i]
-		resolved.server = server
-		rows, err := tx.QueryContext(ctx, `SELECT id,environment,token_hash FROM nodes
- WHERE project_id=$1 AND name=$2 AND address=$3 AND disabled_at IS NULL LIMIT 2 FOR SHARE`, project, server.HostName, server.Address)
-		if err != nil {
-			return nil, err
+		input[i] = exec.Target{
+			HostName:    server.HostName,
+			Address:     server.Address,
+			Environment: project,
 		}
-		count := 0
-		for rows.Next() {
-			if err = rows.Scan(&resolved.nodeID, &resolved.environment, &resolved.credentialHash); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			count++
-		}
-		if err = rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if err = rows.Close(); err != nil {
-			return nil, err
-		}
-		switch {
-		case count == 1:
-			resolved.transport = "agent"
-		case count == 0 && allowSalt:
-			resolved.transport = "salt"
-			resolved.environment = project
-		default:
+	}
+	resolved, err := exec.ResolveHostChannelsTx(ctx, tx, project, input, allowSalt)
+	if err != nil {
+		if errors.Is(err, exec.ErrHostUnregistered) {
 			return nil, basicInvalid("目标主机未唯一登记在当前环境")
+		}
+		return nil, err
+	}
+	targets := make([]basicTargetPlan, len(resolved))
+	for i, item := range resolved {
+		targets[i] = basicTargetPlan{
+			server:         basicServer{HostName: item.HostName, Address: item.Address},
+			nodeID:         item.NodeID,
+			environment:    item.NodeEnvironment,
+			credentialHash: item.CredentialHash,
+			transport:      string(item.Channel),
 		}
 	}
 	return targets, nil
+}
+
+func basicExecWorkKind(kind string) exec.WorkKind {
+	switch kind {
+	case "sendfile":
+		return exec.WorkFile
+	case "pushfile":
+		return exec.WorkCollect
+	default:
+		return exec.WorkScript
+	}
+}
+
+// DispatchBasicJobTx routes a basic ops / template / stack job batch through the
+// unified internal/exec TxRouter, supporting mixed Go Agent and Salt targets in
+// a single batch without callers choosing channels.
+func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, app, actor, job, kind string, in basicJobInput, work agentproto.OperationWork, allowSalt bool) ([]exec.Receipt, error) {
+	mode := 0
+	if in.Mode != nil {
+		mode = *in.Mode
+	}
+	parent := uid()
+	createTask := func(id, previous, taskType, state string, order int) error {
+		_, e := tx.ExecContext(ctx, `INSERT INTO ops_task_t(id,job_oid,status,task_type,order_by_task,parent_oid,timeout_second,created_date)
+ VALUES($1,$2,$3,$4,$5,nullif($6,''),$7,clock_timestamp())`, id, job, state, taskType, order, previous, in.Timeout)
+		return e
+	}
+	if e := createTask(parent, "", "start", "success", 0); e != nil {
+		return nil, e
+	}
+	targets := make([]exec.Target, len(in.Servers))
+	order := 0
+	for i, server := range in.Servers {
+		if i == 0 || mode == 1 {
+			next := uid()
+			order += i + 1
+			if err := createTask(next, parent, in.Type, "new", order); err != nil {
+				return nil, err
+			}
+			parent = next
+		}
+		targets[i] = exec.Target{
+			HostName:    server.HostName,
+			Address:     server.Address,
+			Environment: project,
+			Metadata: map[string]string{
+				"task_id": parent,
+				"ordinal": strconv.Itoa(order),
+			},
+		}
+	}
+	if e := createTask(uid(), parent, "end", "new", order+1); e != nil {
+		return nil, e
+	}
+
+	router := exec.TxRouter{
+		Resolve: func(ctx context.Context, tx *sql.Tx, tgts []exec.Target, w exec.Work) ([]exec.Target, error) {
+			resolved, err := exec.ResolveHostChannelsTx(ctx, tx, w.Environment, tgts, w.AllowSalt)
+			if errors.Is(err, exec.ErrHostUnregistered) {
+				return nil, basicInvalid("目标主机未唯一登记在当前环境")
+			}
+			return resolved, err
+		},
+		Agent: func(ctx context.Context, tx *sql.Tx, tgts []exec.Target, w exec.Work) ([]exec.Receipt, error) {
+			receipts := make([]exec.Receipt, len(tgts))
+			for i, tgt := range tgts {
+				taskID := tgt.Metadata["task_id"]
+				ord, _ := strconv.Atoi(tgt.Metadata["ordinal"])
+				if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_host_t(task_oid,host_name) VALUES($1,$2)", taskID, tgt.HostName); err != nil {
+					return nil, err
+				}
+				targetID := uid()
+				if _, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`basic_targets
+ (id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued','agent')`,
+					targetID, w.ID, taskID, tgt.NodeID, tgt.HostName, tgt.Address, tgt.NodeEnvironment, tgt.CredentialHash, ord); err != nil {
+					return nil, err
+				}
+				receipts[i] = exec.Receipt{
+					HostID:   tgt.NodeID,
+					HostName: tgt.HostName,
+					Address:  tgt.Address,
+					Channel:  exec.ChannelAgent,
+					TargetID: targetID,
+					JobID:    w.ID,
+					Status:   "queued",
+				}
+			}
+			return receipts, nil
+		},
+		Salt: func(ctx context.Context, tx *sql.Tx, tgts []exec.Target, w exec.Work) ([]exec.Receipt, error) {
+			plans := make([]basicTargetPlan, len(tgts))
+			for i, tgt := range tgts {
+				plans[i] = basicTargetPlan{
+					server:      basicServer{HostName: tgt.HostName, Address: tgt.Address},
+					environment: tgt.NodeEnvironment,
+					transport:   string(exec.ChannelSalt),
+				}
+			}
+			if kind == "sendfile" {
+				if err := s.resolveBasicSaltTargets(ctx, tx, w.Actor, w.ID, work, plans); err != nil {
+					return nil, err
+				}
+			} else {
+				if err := s.resolveBasicSaltOps(ctx, tx, w.Actor, kind, work, plans); err != nil {
+					return nil, err
+				}
+			}
+			receipts := make([]exec.Receipt, len(tgts))
+			for i, tgt := range tgts {
+				taskID := tgt.Metadata["task_id"]
+				ord, _ := strconv.Atoi(tgt.Metadata["ordinal"])
+				if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_host_t(task_oid,host_name) VALUES($1,$2)", taskID, tgt.HostName); err != nil {
+					return nil, err
+				}
+				targetID := uid()
+				if _, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`basic_targets
+ (id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
+ VALUES($1,$2,$3,NULL,$4,$5,$6,NULL,$7,'queued','salt')`,
+					targetID, w.ID, taskID, tgt.HostName, tgt.Address, tgt.NodeEnvironment, ord); err != nil {
+					return nil, err
+				}
+				if kind == "sendfile" {
+					if err := plans[i].salt.insert(ctx, tx, targetID); err != nil {
+						return nil, err
+					}
+				} else {
+					if err := plans[i].saltOp.insert(ctx, tx, targetID); err != nil {
+						return nil, err
+					}
+				}
+				hostID := plans[i].salt.asset
+				if hostID == "" {
+					hostID = plans[i].saltOp.asset
+				}
+				receipts[i] = exec.Receipt{
+					HostID:   hostID,
+					HostName: tgt.HostName,
+					Address:  tgt.Address,
+					Channel:  exec.ChannelSalt,
+					TargetID: targetID,
+					JobID:    w.ID,
+					Status:   "queued",
+				}
+			}
+			return receipts, nil
+		},
+	}
+
+	execWork := exec.Work{
+		ID:           job,
+		Environment:  project,
+		App:          app,
+		Actor:        actor,
+		Kind:         basicExecWorkKind(kind),
+		JobType:      in.Type,
+		Mode:         mode,
+		AllowSalt:    allowSalt,
+		ScriptType:   work.ScriptType,
+		ScriptDigest: work.ScriptDigest,
+		Parameters:   work.Parameters,
+		RunAs:        work.User,
+		Group:        work.Group,
+		FileMode:     work.Mode,
+		Backup:       work.Backup,
+		DestPath:     work.Path,
+		TimeoutSec:   in.Timeout,
+		Extra:        work,
+	}
+	return router.DispatchTx(ctx, tx, targets, execWork)
 }
 
 func insertBasicTargets(ctx context.Context, tx *sql.Tx, project, job string, in basicJobInput) error {

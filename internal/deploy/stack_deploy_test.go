@@ -1,181 +1,189 @@
 package deploy
 
 import (
-	"crypto/sha256"
+	"context"
+	"database/sql"
 	"encoding/json"
-	"fmt"
 	"net/http"
-	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"hiops/internal/exec"
 	"hiops/internal/httpx"
-	"hiops/internal/objectstore"
-	"hiops/internal/store"
+	"hiops/internal/observe"
 )
 
-func TestAppModelStackManagedScript(t *testing.T) {
-	db, root := modelDB(t), t.TempDir()
-	const source = "#!/bin/sh\nprintf stack-result\n"
-	const configBytes, configSelector, configPath = "listen=443\n", "cfg-1 relay.conf", "/opt" + httpx.LegacyPrefix + "/relay.conf"
-	key := strings.Repeat("19", 32)
-	if _, err := db.Exec(`CREATE TABLE ` + store.LegacyTablePrefix + `config_file (id text PRIMARY KEY, appid text NOT NULL,
-file_name text NOT NULL, current_version integer NOT NULL);
-CREATE TABLE ` + store.LegacyTablePrefix + `config_revision (file_id text NOT NULL, revision integer NOT NULL,
-contents bytea NOT NULL, PRIMARY KEY(file_id,revision));
-INSERT INTO ` + store.LegacyTablePrefix + `config_file VALUES ('cfg-1','owner','source.conf',1)`); err != nil {
+func TestAppModelStackUnifiedOpsCommandsAndChecks(t *testing.T) {
+	db := modelDB(t)
+	if _, err := db.Exec(StackOpsSchema + `
+CREATE TABLE IF NOT EXISTS ops_script_t (
+ id text PRIMARY KEY,
+ appid text NOT NULL,
+ script_name text NOT NULL DEFAULT '',
+ type text NOT NULL DEFAULT 'shell',
+ content text NOT NULL DEFAULT '',
+ script_status text DEFAULT 'approved',
+ created_date timestamptz DEFAULT now()
+);
+INSERT INTO ops_script_t(id, appid, script_name, type, content, script_status) VALUES
+ ('scr-restart', 'owner', '重启服务', 'shell', E'#!/bin/sh\necho restart $PORT\n', 'approved'),
+ ('scr-revoked', 'owner', '已撤销脚本', 'shell', E'#!/bin/sh\necho revoked\n', 'revoked');`); err != nil {
 		t.Fatal(err)
 	}
-	sealed, err := objectstore.SealCredential(key, "config/cfg-1", configBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec("INSERT INTO "+store.LegacyTablePrefix+"config_revision VALUES ('cfg-1',1,$1)", sealed); err != nil {
-		t.Fatal(err)
-	}
-	var submissions, transfers, calls atomic.Int32
-	providerServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		var body document
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || r.Header.Get("appid") != "salt-system" {
-			t.Error("wrong Salt runtime contract")
-			http.Error(w, "", 400)
-			return
-		}
-		out := document{}
-		if r.Header.Get("appkey") == "login" {
-			out["return"] = []document{{"token": "fixture", "perms": []string{"version=3000"}}}
-		} else {
-			switch body.string("fun") {
-			case "test.ping":
-				out["return"] = []document{{"managed": true}}
-			case "cmd.script":
-				submissions.Add(1)
-				args := body["arg"].([]any)
-				file := fmt.Sprint(args[0])
-				actual, err := os.ReadFile(filepath.Join(root, filepath.Base(file)))
-				if fmt.Sprint(body["tgt"]) != "[managed]" || body.string("type") != "saltstack" ||
-					args[1] != "runas=operator" || !strings.HasPrefix(file, "salt://script/stack-") || err != nil || string(actual) != source {
-					t.Error("wrong registered stack command")
-				}
-				out["return"] = []document{{"jid": "stack-jid", "minions": []string{"managed"}}}
-			case "cp.get_file":
-				transfers.Add(1)
-				args := body["arg"].([]any)
-				file := fmt.Sprint(args[0])
-				actual, err := os.ReadFile(filepath.Join(root, filepath.Base(file)))
-				if fmt.Sprint(body["tgt"]) != "[managed]" || args[1] != configPath ||
-					!strings.HasPrefix(file, "salt://file/stack-") || err != nil || string(actual) != configBytes {
-					t.Error("configuration transfer did not use the approved version and target")
-				}
-				out["return"] = []document{{"jid": "configuration-jid", "minions": []string{"managed"}}}
-			case "jobs.lookup_jid":
-				switch body.string("jid") {
-				case "stack-jid":
-					out["return"] = []document{{"managed": document{"retcode": 0, "stdout": "runtime-stack-result"}}}
-				case "configuration-jid":
-					out["return"] = []document{{"managed": configPath}}
-				default:
-					t.Error("lookup did not reference actual JID")
-				}
-			default:
-				t.Error("unrecognized request")
-				http.Error(w, "", 400)
-				return
-			}
-		}
-		_ = json.NewEncoder(w).Encode(document{"code": "200", "data": out})
-	}))
-	defer providerServer.Close()
-	registry, err := json.Marshal([]saltCommandRegistration{{
-		Project: "env", AppID: "owner", ExecUser: "operator", Content: source, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(source))),
-	}, {
-		Project: "env", AppID: "owner", ExecUser: "operator", Content: configSelector, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(configSelector))),
-		StackConfig: &saltStackConfigRegistration{ConfigID: "cfg-1", Target: configPath, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(configBytes)))},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	provider, err := WithCloudRuntime(nil, providerServer.URL+"/runtime", "", CloudCatalogSettings{
-		SaltAPIKey: "salt", SaltLoginKey: "login", SaltMasterAppID: "salt-system", SaltScriptRoot: root, SaltFileRoot: root, SaltCommands: string(registry),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	provider.cloudRuntime.client.Transport = providerServer.Client().Transport
+
+	var queueCount atomic.Int32
+	var receivedParams map[string]string
+	var lastChannel exec.Channel
+	stateMap := map[string]StackCommandStatus{}
+
 	mux := http.NewServeMux()
 	RegisterWithStorageSources(mux, db, func(h http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			r.SetPathValue("project", "env")
 			h.ServeHTTP(w, r)
 		})
-	}, nil, provider, StorageSources{CredentialKey: key, CheckManagedTargets: func(r *http.Request, hosts []string) (bool, error) {
-		return appID(r) == "owner" && len(hosts) == 1 && hosts[0] == "managed", nil
-	}})
+	}, nil, nil, StorageSources{
+		CheckManagedTargets: func(r *http.Request, hosts []string) (bool, error) {
+			return appID(r) == "owner" && len(hosts) == 1 && (hosts[0] == "agent-host" || hosts[0] == "salt-host"), nil
+		},
+		StackCommandExec: StackCommandBackend{
+			Queue: func(_ context.Context, _ *sql.Tx, req StackCommandRequest) (exec.Receipt, error) {
+				queueCount.Add(1)
+				receivedParams = req.Parameters
+				ch := exec.ChannelAgent
+				if req.HostName == "salt-host" {
+					ch = exec.ChannelSalt
+				}
+				lastChannel = ch
+				stateMap[req.JobID] = StackCommandStatus{
+					Status:  "success",
+					Channel: ch,
+					Message: "unified-exec-ok:" + string(ch),
+				}
+				return exec.Receipt{
+					HostName: req.HostName,
+					Address:  req.Address,
+					Channel:  ch,
+					TargetID: "tgt-" + req.JobID,
+					JobID:    req.JobID,
+					Status:   "queued",
+				}, nil
+			},
+			State: func(_ context.Context, _ *sql.Tx, jobID, _ string) (StackCommandStatus, error) {
+				return stateMap[jobID], nil
+			},
+		},
+		StackCheckRunner: func(_ context.Context, _, _, _, host, _ string, checks []StackOpsCheck) ([]observe.CheckResult, string, error) {
+			out := make([]observe.CheckResult, len(checks))
+			for i, chk := range checks {
+				out[i] = observe.CheckResult{
+					CheckName:  chk.Name,
+					CheckType:  chk.CheckType,
+					Executor:   observe.ExecutorNode,
+					TargetHost: host,
+					Attempt:    1,
+					Verdict:    observe.VerdictPassed,
+					Message:    "ok",
+				}
+			}
+			return out, observe.VerdictPassed, nil
+		},
+	})
 	call := appDeployFixture(t, mux)
 	body := func(data document) string {
-		bytes, err := json.Marshal(data)
+		raw, err := json.Marshal(data)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return string(bytes)
+		return string(raw)
 	}
-	model := call("POST", Prefix+"/save", "owner", body(document{"amName": "模板", "amVersion": "1", "amType": "app", "share": "N",
-		"steps": []document{{"stepType": "startStep", "stepName": "继续"}}}), "200").string("data")
-	group := objectField(call("POST", StackPrefix+"/addGroup", "owner", body(document{"groupName": "堆栈", "appModelId": model, "appStackId": []string{}}), "200"), "data")
-	stack := call("POST", StackPrefix+"/addStack", "owner", body(document{
-		"hostName": "managed", "hostIp": "192.0.2.8", "port": "443", "runUser": "operator", "groupId": group.string("groupId"), "workPath": "/opt" + httpx.LegacyPrefix,
-		"command": []document{
-			{"name": "run", "type": "script", "script": source},
-			{"name": "publish-config", "type": "config", "script": configSelector},
-			{"name": "different", "type": "script", "script": source + "\nprintf unexpected\n"},
-		},
+
+	model := call("POST", Prefix+"/save", "owner", body(document{
+		"amName": "模板", "amVersion": "1", "amType": "app", "share": "N",
+		"steps": []document{{"stepType": "startStep", "stepName": "继续"}},
 	}), "200").string("data")
-	const route = StackPrefix + "/deployStack"
-	run := body(document{"stackId": stack, "exceType": "run"})
-	call("POST", route, "outside", run, "201")
-	call("POST", route, "owner", body(document{"stackId": stack, "exceType": "different"}), "201")
-	if calls.Load() != 0 {
-		t.Fatal("foreign or unregistered command reached Runtime")
-	}
-	id := call("POST", route, "owner", run, "200").string("jobId")
-	call("POST", route, "owner", run, "201")
-	if id == "" || submissions.Load() != 1 {
-		t.Fatal("stack operation not accepted or repeated while running")
-	}
-	query := body(document{"stackId": stack, "stackLogId": id})
-	logs := call("POST", StackPrefix+"/queryStackLog", "owner", query, "200").objects("data")
-	if len(logs) != 1 || logs[0].string("status") != "success" || logs[0].string("jid") != "stack-jid" ||
-		logs[0].objects("execResult")[1].string("text") != "runtime-stack-result" || strings.Contains(fmt.Sprint(logs), source) {
-		t.Fatal("stack log does not contain scoped provider feedback", logs)
-	}
-	if _, err := os.Stat(filepath.Join(root, "stack-"+id+".sh")); !os.IsNotExist(err) {
-		t.Fatal("finished stack file not cleaned", err)
-	}
-	publish := body(document{"stackId": stack, "exceType": "publish-config"})
-	call("POST", route, "outside", publish, "201")
-	configJobID := call("POST", route, "owner", publish, "200").string("jobId")
-	if configJobID == "" || transfers.Load() != 1 {
-		t.Fatal("managed configuration transfer did not start")
-	}
-	configQuery := body(document{"stackId": stack, "stackLogId": configJobID})
-	logs = call("POST", StackPrefix+"/queryStackLog", "owner", configQuery, "200").objects("data")
-	if len(logs) != 1 || logs[0].string("status") != "success" || logs[0].string("configurationVersion") != "1" ||
-		strings.Contains(fmt.Sprint(logs), configBytes) {
-		t.Fatal("configuration confirmation or private data isolation incorrect", logs)
-	}
-	replacement, err := objectstore.SealCredential(key, "config/cfg-1", "listen=80\n")
+
+	// Save DB-backed template "堆栈运维" commands + service-check-typed status checks.
+	tx, err := db.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("UPDATE "+store.LegacyTablePrefix+"config_revision SET contents=$1 WHERE file_id='cfg-1'", replacement); err != nil {
+	// Reject revoked script binding.
+	if _, err := SaveTemplateStackOpsTx(t.Context(), tx, "owner", model, "", "actor", []StackOpsCommand{
+		{CommandName: "bad", ScriptID: "scr-revoked"},
+	}, nil); err == nil {
+		t.Fatal("expected revoked script binding to fail")
+	}
+	saved, err := SaveTemplateStackOpsTx(t.Context(), tx, "owner", model, "", "actor",
+		[]StackOpsCommand{{
+			CommandName:    "restart",
+			ScriptID:       "scr-restart",
+			ParamMappings:  map[string]string{"PORT": "${port}", "MODE": "graceful"},
+			TimeoutSeconds: 180,
+		}},
+		[]StackOpsCheck{{
+			Name:           "tcp-port",
+			CheckType:      observe.CheckTypeTCP,
+			Config:         observe.CheckConfig{Host: "127.0.0.1", Port: 443},
+			TimeoutSeconds: 10,
+		}},
+	)
+	if err != nil || len(saved.Commands) != 1 || len(saved.StatusChecks) != 1 {
+		t.Fatalf("SaveTemplateStackOpsTx failed: cfg=%+v err=%v", saved, err)
+	}
+	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	call("POST", route, "owner", publish, "201")
-	if transfers.Load() != 1 {
-		t.Fatal("changed configuration reached the provider")
+
+	group := objectField(call("POST", StackPrefix+"/addGroup", "owner", body(document{
+		"groupName": "堆栈", "appModelId": model, "appStackId": []string{},
+	}), "200"), "data")
+
+	agentStack := call("POST", StackPrefix+"/addStack", "owner", body(document{
+		"hostName": "agent-host", "hostIp": "192.0.2.8", "port": "443", "runUser": "operator",
+		"groupId": group.string("groupId"), "workPath": "/opt" + httpx.LegacyPrefix,
+		"command": []document{{"name": "unregistered", "type": "script", "script": "echo nope"}},
+	}), "200").string("data")
+	saltStack := call("POST", StackPrefix+"/addStack", "owner", body(document{
+		"hostName": "salt-host", "hostIp": "192.0.2.9", "port": "8443", "runUser": "operator",
+		"groupId": group.string("groupId"), "workPath": "/opt" + httpx.LegacyPrefix,
+		"command": []document{},
+	}), "200").string("data")
+
+	const route = StackPrefix + "/deployStack"
+	// Foreign app or unregistered command rejected cleanly.
+	call("POST", route, "outside", body(document{"stackId": agentStack, "exceType": "restart"}), "201")
+	call("POST", route, "owner", body(document{"stackId": agentStack, "exceType": "unregistered"}), "201")
+	if queueCount.Load() != 0 {
+		t.Fatal("foreign or unregistered command was queued")
 	}
+
+	// Execute DB-configured command on Go Agent stack host.
+	agentRun := call("POST", route, "owner", body(document{"stackId": agentStack, "exceType": "restart"}), "200")
+	agentJobID := agentRun.string("jobId")
+	if agentJobID == "" || lastChannel != exec.ChannelAgent || receivedParams["PORT"] != "443" || receivedParams["MODE"] != "graceful" {
+		t.Fatalf("unexpected agent stack command run: %+v ch=%s params=%+v", agentRun, lastChannel, receivedParams)
+	}
+	// Querying stack log refreshes terminal receipt from unified backend.
+	agentLogs := call("POST", StackPrefix+"/queryStackLog", "owner", body(document{"stackId": agentStack, "stackLogId": agentJobID}), "200").objects("data")
+	if len(agentLogs) != 1 || agentLogs[0].string("status") != "success" || !strings.Contains(fmtJSON(agentLogs[0]), "unified-exec-ok:agent") {
+		t.Fatalf("expected refreshed agent stack log, got %+v", agentLogs)
+	}
+
+	// Execute the same DB-configured command on Salt stack host (caller never specifies channel!).
+	saltRun := call("POST", route, "owner", body(document{"stackId": saltStack, "exceType": "restart"}), "200")
+	saltJobID := saltRun.string("jobId")
+	if saltJobID == "" || lastChannel != exec.ChannelSalt || receivedParams["PORT"] != "8443" {
+		t.Fatalf("unexpected salt stack command run: %+v ch=%s params=%+v", saltRun, lastChannel, receivedParams)
+	}
+	saltLogs := call("POST", StackPrefix+"/queryStackLog", "owner", body(document{"stackId": saltStack, "stackLogId": saltJobID}), "200").objects("data")
+	if len(saltLogs) != 1 || saltLogs[0].string("status") != "success" || !strings.Contains(fmtJSON(saltLogs[0]), "unified-exec-ok:salt") {
+		t.Fatalf("expected refreshed salt stack log, got %+v", saltLogs)
+	}
+}
+
+func fmtJSON(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
 }

@@ -192,7 +192,7 @@ func (s *Server) queueModelScript(ctx context.Context, tx *sql.Tx, order deploy.
 	if !admitted {
 		return nil, deploy.IACScriptRejection("模型脚本未在本环境脚本库或 IaC 脚本规则中登记")
 	}
-	_, saltNodes, current, err := s.resolveModelFileNodes(ctx, tx, order.Environment, order.App, order.Actor, true, order.Hosts)
+	_, _, current, err := s.resolveModelFileNodes(ctx, tx, order.Environment, order.App, order.Actor, true, order.Hosts)
 	if err != nil {
 		return nil, err
 	}
@@ -233,32 +233,24 @@ func (s *Server) queueModelScript(ctx context.Context, tx *sql.Tx, order deploy.
 	for _, host := range order.Hosts {
 		in.Servers = append(in.Servers, basicServer{HostName: host, Address: order.Nodes[host].Address})
 	}
-	if len(saltNodes) > 0 {
-		resolved, err := resolveBasicNativeTargets(ctx, tx, order.Environment, in.Servers, true)
-		if err != nil {
-			return nil, denied
+	receipts, err := s.opsService().DispatchBasicJobTx(ctx, tx, order.Environment, order.App, order.Actor, order.ID, "runscript", in, work, true)
+	if err != nil {
+		var rejected *releaseError
+		if errors.As(err, &rejected) {
+			return nil, deploy.IACScriptRejection(rejected.Message)
 		}
-		if err = s.resolveBasicSaltOps(ctx, tx, order.Actor, "runscript", work, resolved); err != nil {
-			var rejected *releaseError
-			if errors.As(err, &rejected) {
-				return nil, deploy.IACScriptRejection(rejected.Message)
-			}
-			return nil, err
-		}
-		if err = insertResolvedBasicTargets(ctx, tx, order.ID, "runscript", in, resolved); err != nil {
-			return nil, err
-		}
-	} else {
-		if err = insertBasicTargets(ctx, tx, order.Environment, order.ID, in); err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_log_t(id,job_oid,running_log,created_date,created_by)
  VALUES($1,$1,jsonb_build_array(jsonb_build_object('taskType','start','message','已核验模型脚本，等待节点执行'))::text,clock_timestamp(),$2)`,
 		order.ID, order.Actor); err != nil {
 		return nil, err
 	}
-	return readIACBasicTargets(ctx, tx, order.ID, len(order.Hosts))
+	targets := make(map[string]string, len(receipts))
+	for _, rec := range receipts {
+		targets[rec.HostName] = rec.TargetID
+	}
+	return targets, nil
 }
 
 func (s *Server) observeModelScript(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder, leases map[string]string) (map[string]deploy.ModelScriptObservation, error) {

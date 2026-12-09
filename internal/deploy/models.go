@@ -54,6 +54,8 @@ type service struct {
 	iacAgent                            IACAgentOperations
 	authorizeStackConfigText            func(*http.Request, *sql.Tx) (bool, error)
 	stackStatus                         StackStatusBackend
+	stackCommandExec                    StackCommandBackend
+	stackCheckRunner                    StackCheckRunner
 	authorizeWork                       func(context.Context, string) (bool, error)
 	parameterEnvironment, parameterApp  string
 	authorizeParameterDefaults          func(context.Context, *sql.Tx, string) (bool, error)

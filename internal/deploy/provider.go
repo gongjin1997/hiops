@@ -1,8 +1,5 @@
 package deploy
 
-// Provider holds explicitly enabled application deployment integrations.
-// The Salt gateway runtime remains here until P3-06 migrates stack scripts
-// onto the unified execution channel.
-type Provider struct {
-	cloudRuntime *CloudRuntime
-}
+// Provider is retained as an empty options placeholder for backward-compatible
+// Register call signatures after deleting cloud gateway script execution.
+type Provider struct{}

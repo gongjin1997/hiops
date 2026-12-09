@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+	"hiops/internal/exec"
 	"hiops/internal/store"
 )
 
@@ -168,8 +169,51 @@ func (a originalAgentAPI) submitSaltFile(r *http.Request, scope saltScope, in sa
 			seen[t.AssetID] = true
 			targets = append(targets, t)
 		}
-		var err error
-		accepted, err = enqueueSaltFile(ctx, tx, app, actor, saltFileDispatch{source, destination, key, makeDirs}, targets)
+		execTargets := make([]exec.Target, len(targets))
+		for i, t := range targets {
+			execTargets[i] = exec.Target{
+				HostID:        t.AssetID,
+				HostName:      t.Name,
+				Address:       t.IP,
+				Environment:   a.server.legacyProject(),
+				Channel:       exec.ChannelSalt,
+				SaltMasterID:  t.Master.ID,
+				SaltMasterRev: t.Master.Revision,
+				SaltGrant:     t.Grant,
+				SaltAssetID:   t.AssetID,
+				SaltMinion:    t.Minion,
+			}
+		}
+		router := exec.TxRouter{
+			Salt: func(ctx context.Context, tx *sql.Tx, tgts []exec.Target, w exec.Work) ([]exec.Receipt, error) {
+				var enqueueErr error
+				accepted, enqueueErr = enqueueSaltFile(ctx, tx, w.App, w.Actor, saltFileDispatch{w.SourcePath, w.DestPath, key, makeDirs}, targets)
+				if enqueueErr != nil {
+					return nil, enqueueErr
+				}
+				receipts := make([]exec.Receipt, len(tgts))
+				for i, tgt := range tgts {
+					receipts[i] = exec.Receipt{
+						HostID:   tgt.HostID,
+						HostName: tgt.HostName,
+						Address:  tgt.Address,
+						Channel:  exec.ChannelSalt,
+						JobID:    accepted.job,
+						Status:   "queued",
+					}
+				}
+				return receipts, nil
+			},
+		}
+		_, err := router.DispatchTx(ctx, tx, execTargets, exec.Work{
+			Environment: a.server.legacyProject(),
+			App:         app,
+			Actor:       actor,
+			Kind:        exec.WorkFile,
+			SourcePath:  source,
+			DestPath:    destination,
+			AllowSalt:   true,
+		})
 		return err
 	})
 	if err == nil && accepted.created {

@@ -19,6 +19,7 @@ func (s *Server) ReconcileLegacyAppDeploy(ctx context.Context) error {
 	return deploy.ReconcileEnvironment(ctx, s.DB, project, app, s.options.AppDeploy, deploy.StorageSources{
 		Objects: s.options.Delivery.Storage, KittingKitRoot: s.options.Delivery.VersionSourceDir, KittingBucket: s.options.Delivery.VersionSourceBucket,
 		IACAgent: s.iacAgentBackend(), IACInstallMinion: s.iacInstallMinionBackend(),
+		StackCommandExec: s.stackCommandBackend(), StackCheckRunner: s.runStackOpsChecks,
 		ConfigWorkKey: s.options.ConfigCenter.WorkKey,
 		CredentialKey: s.options.Delivery.CredentialKey, CheckManagedTargets: s.checkLegacyAppDeployTargets, AuthorizeRuntimeWrite: s.authorizeRuntimeGlobalWrite, ParameterEnvironment: project, ParameterApp: app, AuthorizeParameterDefaults: s.authorizeParameterDefaults,
 		AuthorizeDeploymentDictionary:       s.authorizeDeploymentDictionary,

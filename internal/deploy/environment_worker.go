@@ -30,6 +30,8 @@ func ReconcileEnvironment(ctx context.Context, db *sql.DB, project, app string, 
 	s.iacAgent = sources.IACAgent
 	s.iacInstallMinion = sources.IACInstallMinion
 	s.authorizeStackDeploy = sources.AuthorizeStackDeploy
+	s.stackCommandExec = sources.StackCommandExec
+	s.stackCheckRunner = sources.StackCheckRunner
 	result := errors.Join(s.reconcileLocalControls(ctx, app, authorized), s.reconcileStackConfigFiles(ctx, app))
 	batch, err := s.claimEnvironmentBatch(ctx, app, project)
 	if err != nil {
@@ -62,7 +64,7 @@ type environmentWork struct {
 }
 
 func (s service) claimEnvironmentBatch(ctx context.Context, app, project string) ([]environmentWork, error) {
-	configured := s.provider != nil && s.provider.cloudRuntime != nil
+	configured := s.stackCommandExec.State != nil
 	now := time.Now()
 	claimAt := workerTimestamp(now)
 	rows, err := s.db.QueryContext(ctx, `WITH ready AS (
@@ -72,7 +74,7 @@ func (s service) claimEnvironmentBatch(ctx context.Context, app, project string)
  FROM `+hiopsstore.LegacyTablePrefix+`deployment_doc d
  WHERE coalesce(nullif(d.payload->>'appId',''),d.payload->>'appid')=$1
  AND (d.payload->>'workerCheckedAt' IS NULL OR d.payload->>'workerCheckedAt'<$6)
- AND (($7::boolean AND d.family=$4 AND d.payload->>'executor'='salt-stack-script' AND d.payload->>'status'='running')
+ AND (($7::boolean AND d.family=$4 AND d.payload->>'executor'='unified-exec' AND d.payload->>'status'='running')
   OR (d.family=$2 AND lower(d.payload->>'status') IN ('create','running')
     AND coalesce(d.payload->>'stopScope','')<>'scheduler' AND EXISTS (
     SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.payload->'groupMembers')='array'

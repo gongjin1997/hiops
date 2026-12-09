@@ -54,10 +54,7 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) 
 	if err != nil {
 		return app.Options{}, err
 	}
-	appDeploy, err := deploy.WithStackOpsCommands(nil, t.StackOpsCommands)
-	if err != nil {
-		return app.Options{}, err
-	}
+	var appDeploy *deploy.Provider
 	if err := delivery.ValidateRegistryCACert(sec.KittingRegistryCACertPEM); err != nil {
 		return app.Options{}, err
 	}

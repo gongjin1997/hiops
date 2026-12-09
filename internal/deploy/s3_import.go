@@ -213,6 +213,8 @@ type StorageSources struct {
 	IACAgent                            IACAgentOperations
 	AuthorizeStackConfigText            func(*http.Request, *sql.Tx) (bool, error)
 	StackStatus                         StackStatusBackend
+	StackCommandExec                    StackCommandBackend
+	StackCheckRunner                    StackCheckRunner
 	IACInstallMinion                    IACInstallMinionBackend
 	ConfigWorkKey                       string
 	Objects                             objectstore.ObjectStore
@@ -247,6 +249,8 @@ func RegisterWithStorageSources(m *http.ServeMux, db *sql.DB, access func(http.H
 	s.authorizeStackDeploy = sources.AuthorizeStackDeploy
 	s.iacAgent = sources.IACAgent
 	s.stackStatus = sources.StackStatus
+	s.stackCommandExec = sources.StackCommandExec
+	s.stackCheckRunner = sources.StackCheckRunner
 	s.authorizeStackConfigText = sources.AuthorizeStackConfigText
 	s.register(m, access)
 }
