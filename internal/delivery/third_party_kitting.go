@@ -80,7 +80,7 @@ func parseThirdPartyKitting(ctx context.Context, source *kittingSource, projectI
 			"tag_info":        tagInfo,
 			"version":         version,
 			"name":            str(packItem["name"]),
-			"origdirectory":   str(packItem["microservice_name"]),
+			"origdirectory":   firstKittingValue(packItem, "service_name", "microservice_name"),
 			"fullname":        path.Base(relPath),
 			"origpath":        origPath,
 			"currpath":        origPath,

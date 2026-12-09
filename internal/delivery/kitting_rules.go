@@ -26,18 +26,11 @@ func applyKittingRules(ctx context.Context, tx *sql.Tx, family, ruleset string, 
 		return err
 	}
 	for _, item := range items {
-		if str(item["heam"]) == "1" && str(item["requiresRestore"]) == "1" {
-			host, organization := str(project["imageRepo"]), str(project["imageOrga"])
-			image, tag := str(item["baseImageName"]), str(item["baseImageVersion"])
-			if host != "" && registryRepository.MatchString(organization+"/"+image) && registryTag.MatchString(tag) {
-				item["baseImageRepoUrl"] = host + "/" + organization + "/" + image + ":" + tag
-			}
-		}
 		ruleInput := asObject(item["ruleInput"])
 		delete(item, "ruleInput")
 		category := str(item["packcate"])
-		if str(item["heam"]) == "1" || family == "model" && ruleInput != nil {
-			category, item["schematar"] = selectHEAMRule(item, rules)
+		if family == "model" && ruleInput != nil {
+			category, item["schematar"] = selectPlatformRule(item, rules)
 		}
 		if family == "foundation" && str(item["requiresRestore"]) == "1" && str(item["type"]) == "docker-image" {
 			if _, matched := rules[category]; !matched {
@@ -84,7 +77,7 @@ func applyKittingRules(ctx context.Context, tx *sql.Tx, family, ruleset string, 
 		}
 		item["ruleVariable"] = document(values)
 		kind := str(item["type"])
-		registryCandidate := kind == "docker-image" || (kind == "baseimage" && str(item["heam"]) == "1")
+		registryCandidate := kind == "docker-image"
 		if destination, ready := expandKittingRule(rule.object, values); ready {
 			directory := strings.Trim(destination, "/")
 			if registryCandidate {
@@ -187,12 +180,11 @@ func expandKittingRule(template string, values map[string]string) (string, bool)
 	return target, ready
 }
 
-func selectHEAMRule(item object, rules map[string]kittingRule) (string, string) {
-	if str(item["type"]) == "baseimage" {
+func selectPlatformRule(item object, rules map[string]kittingRule) (string, string) {
+	if str(item["type"]) == "base-image" && str(item["tagInfo"]) == "" {
 		if _, ok := rules["Base Image"]; ok {
-			return "Base Image", "UZ"
+			return "Base Image", "NZ"
 		}
-		return "-1", "NZ"
 	}
 	var category, scheme string
 	for _, label := range strings.Split(str(item["tagInfo"]), ",") {

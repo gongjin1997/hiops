@@ -96,7 +96,7 @@ func (s service) pushProductKitting(r *http.Request, input object, opts Options)
 		}
 	}
 	meta := object{
-		"origid": firstKittingValue(manifest.content, "id", "KittingID"), "version": version, "name": name,
+		"origid": firstKittingValue(manifest.content, "id"), "version": version, "name": name,
 		"byname": version, httpx.LegacyFieldJSONPathOnStore: key, "kittingKind": catalog.kind, "createdBy": actor(r),
 		"createdDate": time.Now().UnixMilli(), "operateType": kittingOperateType(manifest.content), "projectId": id,
 	}

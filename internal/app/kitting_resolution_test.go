@@ -42,7 +42,7 @@ func TestKittingPublishRequiresCurrentDirectoryAndAccess(t *testing.T) {
 			}
 		default:
 		}
-		fmt.Fprintf(w, `{"KittingID":"fixture","Artifacts":[{"Type":"file","path":"root/%s.txt","artifact_labels":"Metadata"}]}`, name)
+		fmt.Fprintf(w, `{"version":"1.0","name":"fixture","artifactory":[{"type":"file","path":"%s.txt","tag_info":"Metadata"}]}`, name)
 	}))
 	t.Cleanup(source.Close)
 	srv, handler := projectionServer(t, Options{Delivery: delivery.Options{
@@ -84,7 +84,7 @@ func TestKittingPublishRequiresCurrentDirectoryAndAccess(t *testing.T) {
 	checkPath := func(t *testing.T, id string) {
 		t.Helper()
 		var path string
-		if err := srv.DB.QueryRowContext(t.Context(), "SELECT metadata->>'origpath' FROM "+store.LegacyTablePrefix+"package_items WHERE version_id=$1", id).Scan(&path); err != nil || path != "1.0/fixture/fresh.txt" {
+		if err := srv.DB.QueryRowContext(t.Context(), "SELECT metadata->>'origpath' FROM "+store.LegacyTablePrefix+"package_items WHERE version_id=$1 AND metadata->>'type'<>'json'", id).Scan(&path); err != nil || path != "1.0/fixture/fresh.txt" {
 			t.Fatalf("accepted source path %q: %v", path, err)
 		}
 	}

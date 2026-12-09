@@ -22,7 +22,7 @@ func kittingOperateType(manifest object) string {
 }
 
 func addKittingRecovery(ctx context.Context, source *kittingSource, manifest kittingManifest, targetBase string, contract kittingParseContract, catalog *parsedKitting) error {
-	if catalog.kind != "classic" || !kittingNeedsRestore(manifest.content) {
+	if !kittingNeedsRestore(manifest.content) {
 		return nil
 	}
 	config := asObject(manifest.content["build_config"])

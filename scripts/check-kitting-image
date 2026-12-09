@@ -35,7 +35,7 @@ test_dir = Path(sys.argv[1]).resolve()
 state = test_dir / 'source'
 assert test_dir.parent == Path(tempfile.gettempdir()).resolve() and test_dir.name.startswith('hiops-verify.')
 assert state == Path(os.environ['HIOPS_STATE_DIR']).resolve()
-sfs = test_dir / 'delivery-source'
+kit_root = test_dir / 'delivery-source'
 api = os.environ['HIOPS_TEST_URL']
 registry = os.environ['HIOPS_TEST_OCI_REGISTRY'].rstrip('/')
 repo = 'fixture/packaged'
@@ -45,7 +45,7 @@ case = secrets.token_hex(9)
 layer = archive({'large-file': bytes(16 * 1024 * 1024)})
 config = json.dumps({'os': 'linux', 'architecture': 'amd64', 'rootfs': {'type': 'layers', 'diff_ids': [digest(layer)]}}).encode()
 bundle_manifest = [{'Config': 'config.json', 'Layers': ['part/layer.tar']}]
-(sfs / (case + '.tar')).write_bytes(archive({
+(kit_root / (case + '.tar')).write_bytes(archive({
     'manifest.json': json.dumps(bundle_manifest).encode(), 'config.json': config, 'part/layer.tar': layer}))
 
 def request(path, data, method='POST'):
@@ -96,4 +96,4 @@ with urllib.request.urlopen(url+'/blobs/'+blob['digest'], timeout=10) as result:
     compressed = result.read()
 assert len(compressed) == blob['size'] and digest(compressed) == blob['digest']
 assert gzip.decompress(compressed) == layer
-print('PASS container SFS to registry, 16 MiB installed file contents, layer, configuration and manifest digests, durable success receipt')
+print('PASS container kit mount to registry, 16 MiB installed file contents, layer, configuration and manifest digests, durable success receipt')

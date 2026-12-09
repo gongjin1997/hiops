@@ -200,7 +200,7 @@ func TestKittingRestoresOnlyDeclaredLayersAndPublishesOriginalManifest(t *testin
 	}
 	delete(dockerParts, dManifest[0].Layers[0])
 	write("docker-partial.tar", pack(dockerParts))
-	addItem("withbase", "heam", object{"type": "baseimage", "restoreRole": "heam-base-image", "origpath": "docker-base.tar"})
+	addItem("withbase", "runtime-base", object{"type": "base-image", "restoreRole": "base-image", "origpath": "docker-base.tar"})
 	target("withbase", "docker", "docker-partial.tar")
 	upload("withbase", "docker", true)
 	got, _, code = fetch("docker")

@@ -13,7 +13,7 @@ var errMissingKittingLayer = errors.New("已登记的基础镜像中未找到与
 func kittingBaseArchives(ctx context.Context, tx *sql.Tx, version, target string) ([]string, error) {
 	rows, e := tx.QueryContext(ctx, `SELECT DISTINCT metadata->>'origpath' AS source FROM `+store.LegacyTablePrefix+`package_items
  WHERE version_id=$1 AND id<>$2 AND coalesce(metadata->>'origpath','')<>'' AND
- (metadata->>'restoreRole' IN ('base-image','heam-base-image') OR metadata->>'packcate'='Base Image' OR metadata->>'type'='baseimage')
+ (metadata->>'restoreRole'='base-image' OR metadata->>'packcate'='Base Image' OR metadata->>'type' IN ('base-image','baseimage'))
  ORDER BY source LIMIT $3`, version, target, maxKittingArtifacts+1)
 	if e != nil {
 		return nil, e

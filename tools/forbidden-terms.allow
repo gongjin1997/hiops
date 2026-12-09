@@ -10,19 +10,6 @@ internal/migrate/previous/** * # 一次性升级包与脱敏迁移样本，P8-04
 licenses/openjdk8-service-keys/UBUNTU-COPYRIGHT.txt 1 # 上游 OpenJDK 8 第三方版权声明原文，不可篡改
 ui/package-lock.json 7,19,21 # npm 锁文件随机 SHA-512 完整性摘要巧合命中，无实际词义
 
-# 3.7 原厂打包清单格式兼容（P3-10 删除）
-internal/delivery/kitting_heam_recovery.go 28 # 原厂打包清单基础镜像恢复逻辑，P3-10 删除
-internal/delivery/kitting_catalog.go 28 # 原厂打包清单解析分支，P3-10 删除
-internal/delivery/kitting_catalog_test.go 28 # 原厂打包清单解析测试，P3-10 删除
-internal/delivery/kitting_layer_recovery.go 28 # 原厂打包清单基础镜像角色识别，P3-10 删除
-internal/delivery/kitting_layer_recovery_test.go 28 # 原厂打包清单镜像层恢复测试，P3-10 删除
-internal/delivery/kitting_middle_copy.go 28 # 原厂打包清单中间搬运过滤条件，P3-10 删除
-internal/delivery/kitting_rules.go 28 # 原厂打包清单规则选择分支，P3-10 删除
-internal/delivery/kitting_source.go 28 # 原厂打包清单类型识别分支，P3-10 删除
-internal/delivery/kitting_verified_copy_test.go 28 # 原厂打包清单基础镜像优先级测试，P3-10 删除
-internal/delivery/package_work.go 28 # 原厂打包清单镜像队列依赖条件，P3-10 删除
-internal/app/v535_model_system_test.go 28 # 交付制品清单兼容性测试，P3-10 删除
-
 # 过渡期旧数据库表名、列名、索引与环境 schema（P4-12 表改名与环境 schema 统一后删除）
 internal/store/legacy_tables.go 15,17,18,31 # 集中存放旧表名、旧列名与旧环境 schema 前缀常量，P4-12 删除
 internal/app/engineering_runs.sql 31 # 过渡期旧表名 DDL，P4-12 删除
@@ -35,7 +22,7 @@ internal/ops/basic_operations.sql 31 # 过渡期旧表名 DDL，P4-12 删除
 internal/ops/dashboard.sql 31 # 过渡期旧表名 DDL，P4-12 删除
 scripts/restore-foundation-salt.sql 31 # 过渡期旧表名恢复校验 SQL，P4-12 删除
 
-# 集中存放的过渡期旧地址前缀、旧请求头与原版契约兼容常量（P3-04 / P3-08 / P3-10 / P4-14 / P8-01 逐步清理并于 P8-01 删除）
+# 集中存放的过渡期旧地址前缀、旧请求头与原版契约兼容常量（P4-14 / P8-01 逐步清理并于 P8-01 删除）
 internal/httpx/compat_paths.go 1,3,5,6,10,12,14,17,18,19,20,21,25,27,31 # 过渡期旧接口前缀、旧请求头、旧节点兼容头与原版协议契约常量，P8-01 删除
 
 # 原版前端包、页面适配与过渡期旧接口前端调用（P6-16 新前端上线并删除原版前端后删除）
@@ -66,12 +53,12 @@ ui/src/system-integrations.jsx 31 # 过渡期调用原版对象存储配置接�
 ui/src/system-registry.jsx 18 # 过渡期原版镜像仓库签名认证模式键值，P6-16 删除
 ui/src/v535-workbench.jsx 31 # 过渡期原版旧接口路径，P6-16 删除
 
-# 过渡期旧表与旧页面/旧接口回归验证脚本（随 P3-10 / P4-12 / P6-16 / P8-01 同步清理）
+# 过渡期旧表与旧页面/旧接口回归验证脚本（随 P4-12 / P6-16 / P8-01 同步清理）
 scripts/check-app-models.cjs 31 # 过渡期验证原版应用部署页，P6-16 删除
 scripts/check-basic-operations.cjs 31 # 过渡期验证原版基础运维页，P6-16 删除
 scripts/check-business-environment.cjs 31 # 过渡期验证原版业务环境页，P6-16 删除
 scripts/check-console-menu.cjs 22,31 # 过渡期验证原版菜单与入口页，P6-16 删除
-scripts/check-kitting-image 20,31 # 过渡期验证原版齐套镜像接口、挂载类型与旧表，P3-10/P4-12/P8-01 删除
+scripts/check-kitting-image 31 # 过渡期验证原版齐套镜像接口与旧表，P4-12/P8-01 删除
 scripts/check-local-accounts.cjs 3,31 # 过渡期验证原版门户与退役单点登录地址，P6-16 删除
 scripts/check-platform-upgrade 31 # 过渡期验证原版升级接口与旧表，P4-12/P8-01 删除
 scripts/check-service-catalog.cjs 31 # 过渡期验证原版服务目录页，P6-16 删除

@@ -212,9 +212,9 @@ func TestV535ThirdPartyKittingMinIOSigV4AndEnvRegistryPrivateTLSPostgres(t *test
 			"id": "kit-250",
 			"name": "demo-suite",
 			"version": "2.5.0",
-			"kitting_type": "heam",
+			"kitting_type": "standard",
 			"artifactory": [
-				{"Type": "package", "tag_info": "App&NZ", "microservice_name": "orders", "name": "orders-app", "path": "apps/orders.tar.gz"}
+				{"type": "package", "tag_info": "App&NZ", "service_name": "orders", "name": "orders-app", "path": "apps/orders.tar.gz"}
 			]
 		}`,
 		version + "/third_party/thirdpackage.json": `{

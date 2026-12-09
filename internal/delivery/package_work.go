@@ -237,9 +237,6 @@ func claimPackageWork(ctx context.Context, db *sql.DB, opts Options) (packageJob
 	err = tx.QueryRowContext(ctx, `WITH next AS (
  SELECT q.item,q.field FROM `+hiopsstore.LegacyTablePrefix+`package_work q JOIN `+hiopsstore.LegacyTablePrefix+`package_items i ON i.id=q.item
  WHERE (q.expires IS NULL OR q.expires<clock_timestamp())
- AND NOT (q.kind='image' AND i.metadata->>'heam'='1' AND i.metadata->>'type'='docker-image'
-  AND EXISTS(SELECT 1 FROM `+hiopsstore.LegacyTablePrefix+`package_work work JOIN `+hiopsstore.LegacyTablePrefix+`package_items base ON base.id=work.item
-   WHERE base.version_id=i.version_id AND base.metadata->>'type'='baseimage' AND work.kind='image'))
  ORDER BY q.created,q.item FOR UPDATE OF q SKIP LOCKED LIMIT 1)
  UPDATE `+hiopsstore.LegacyTablePrefix+`package_work w SET claim=gen_random_uuid()::text,expires=clock_timestamp()+interval '4 minutes' FROM next,`+hiopsstore.LegacyTablePrefix+`package_items i
  WHERE (w.item,w.field)=(next.item,next.field) AND i.id=w.item RETURNING w.item,w.field,w.kind,w.source_path,w.target_path,i.version_id,w.claim`).Scan(&j.item, &j.field, &j.kind, &j.src, &j.dst, &j.version, &j.token)

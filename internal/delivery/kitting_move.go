@@ -211,7 +211,7 @@ func lockKittingVersion(ctx context.Context, tx *sql.Tx, id string) (object, err
 func kittingMoveItem(row object, mode string) (kind, source, destination, field string, eligible bool) {
 	kind, source, field = "copy", str(row["origpath"]), "iscurrpackexist"
 	destination = str(row["currpath"])
-	isImage := str(row["type"]) == "docker-image" || (str(row["type"]) == "baseimage" && str(row["registryPublish"]) == "1")
+	isImage := str(row["type"]) == "docker-image"
 	zipStored := str(row["iszippack"]) == "1" && (strings.EqualFold(path.Ext(source), ".zip") || strings.HasSuffix(source, "/"))
 	category := str(row["packcate"])
 	noUnzip := str(row["schematar"]) == "NZ" && (category != "" && category != "-1" || strings.HasSuffix(str(row["tagInfo"]), "&NZ"))

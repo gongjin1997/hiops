@@ -31,9 +31,9 @@ func middleTargetSnapshot(v artifactTargetVersion) middleTargetVersion {
 
 func isFullFoundationImage(version, item object) bool {
 	kind := str(version["kittingKind"])
-	return str(version["projectcode"]) != "" && (kind == "" || kind == "classic") &&
+	return str(version["projectcode"]) != "" && (kind == "" || kind == "classic" || kind == "platform") &&
 		str(version["operateType"]) != "revert" && str(item["requiresRestore"]) != "1" &&
-		str(item["type"]) == "docker-image" && str(item["heam"]) != "1"
+		str(item["type"]) == "docker-image"
 }
 
 func middleStorageBinding(sourceID, targetID string, stores packageStores) string {

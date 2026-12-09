@@ -40,16 +40,8 @@ func buildKittingCatalog(ctx context.Context, source *kittingSource, manifest ki
 	if len(contracts) != 0 {
 		b.contract = contracts[0]
 	}
-	if b.contract.family == "foundation" && kind != "classic" {
-		return parsedKitting{}, ruleArgumentError("该接口只接受 classic 工程清单")
-	}
 	if err = b.addManifest(ctx, manifest, "", 0); err != nil {
 		return parsedKitting{}, err
-	}
-	if kind == "Service-Product" {
-		if err = b.addHEAMBaseImages(ctx, manifest); err != nil {
-			return parsedKitting{}, err
-		}
 	}
 	if err = addKittingRecovery(ctx, source, manifest, targetBase, b.contract, &b.catalog); err != nil {
 		return parsedKitting{}, err
@@ -74,92 +66,71 @@ func (b *kittingCatalogBuilder) addManifest(ctx context.Context, manifest kittin
 	if b.seen[manifest.key] {
 		return nil
 	}
-	kind, err := kittingKind(manifest.content)
-	if err != nil {
+	if _, err := kittingKind(manifest.content); err != nil {
 		return err
 	}
 	b.seen[manifest.key], b.visiting[manifest.key] = true, true
 	defer delete(b.visiting, manifest.key)
-	if kind == "classic" || b.contract.version == "" {
-		if err = b.addItem(object{
-			"type": "json", "origpath": manifest.key, "pathname": path.Base(manifest.key), "name": path.Base(manifest.key),
-			"fullname": path.Base(manifest.key), "currpath": path.Join(b.targetBase, manifest.key), "packcate": "-1",
-			"serviceName": service, "version": firstKittingValue(manifest.content, "version", "Version"),
-		}); err != nil {
+	if err := b.addItem(object{
+		"type": "json", "origpath": manifest.key, "pathname": path.Base(manifest.key), "name": path.Base(manifest.key),
+		"fullname": path.Base(manifest.key), "currpath": path.Join(b.targetBase, manifest.key), "packcate": "-1",
+		"serviceName": service, "version": firstKittingValue(manifest.content, "version", "Version"),
+	}); err != nil {
+		return err
+	}
+	if b.contract.version != "" {
+		item := b.catalog.items[len(b.catalog.items)-1]
+		item["version"], item["packcate"] = b.contract.version, "Kitting Model"
+		item["currpath"] = item["origpath"]
+	}
+	items, ok := manifest.content["artifactory"].([]any)
+	if !ok {
+		return ruleArgumentError("不支持的清单格式")
+	}
+	if b.contract.family == "foundation" && len(items) > maxKittingArtifacts {
+		return ruleArgumentError("工程制品超过 1024 条")
+	}
+	for _, entry := range items {
+		row := asObject(entry)
+		if row == nil {
+			return ruleArgumentError("齐套制品条目格式无效")
+		}
+		item, err := b.artifact(manifest, row, service)
+		if err != nil {
 			return err
 		}
-		if b.contract.version != "" {
-			item := b.catalog.items[len(b.catalog.items)-1]
-			item["version"], item["packcate"] = b.contract.version, "Kitting Model"
-			item["currpath"] = item["origpath"]
-		}
-	}
-	if kind == "classic" || kind == "Service-Product" {
-		itemsKey := "artifactory"
-		if kind != "classic" {
-			itemsKey = "Artifacts"
-		}
-		items, ok := manifest.content[itemsKey].([]any)
-		if !ok {
-			return ruleArgumentError("齐套制品清单缺少有效的制品数组")
-		}
-		if b.contract.family == "foundation" && len(items) > maxKittingArtifacts {
-			return ruleArgumentError("工程制品超过 1024 条")
-		}
-		for _, entry := range items {
-			row := asObject(entry)
-			if row == nil {
-				return ruleArgumentError("齐套制品条目格式无效")
-			}
-			item, err := b.artifact(manifest, row, kind, service)
-			if err != nil {
+		itemService := str(item["serviceName"])
+		if len(b.filters) == 0 || str(item["type"]) == "base-image" || b.filters[itemService] || b.contract.version == "" {
+			if err = b.addItem(item); err != nil {
 				return err
 			}
-			itemService := str(item["serviceName"])
-			if len(b.filters) != 0 && kind != "classic" && str(item["type"]) != "baseimage" && str(row["microservice_name"]) == "" {
-				return ruleArgumentError("HEAM 制品缺少 microservice_name")
-			}
-			if len(b.filters) == 0 || str(item["type"]) == "baseimage" || b.filters[itemService] || b.contract.version == "" && (kind == "classic" || itemService == "") {
-				if err = b.addItem(item); err != nil {
-					return err
-				}
-			}
 		}
-		return nil
 	}
-	return b.addHEAMChildren(ctx, manifest, kind, depth)
+	return nil
 }
 
-func (b *kittingCatalogBuilder) artifact(manifest kittingManifest, in object, kind, service string) (object, error) {
-	item, err := kittingArtifact(manifest, in, kind, service, b.targetBase)
+func (b *kittingCatalogBuilder) artifact(manifest kittingManifest, in object, service string) (object, error) {
+	item, err := kittingArtifact(manifest, in, service, b.targetBase)
 	if err != nil || b.contract.version == "" {
 		return item, err
 	}
 	item["ruleInput"] = in
 	raw := firstKittingValue(in, "path", "Path")
-	if kind != "classic" {
-		if head, rest, ok := strings.Cut(raw, "/"); ok && head != "" {
-			key, err := kittingRelative(manifest.key, rest)
-			if err != nil {
-				return nil, err
-			}
-			item["origpath"], item["currpath"] = key, key
-		}
-		delete(item, "mediumpath")
-		item["version"], item["serviceName"] = str(in["version"]), str(in["microservice_name"])
-		if name := str(in["name"]); name != "" {
-			item["name"] = name
-		}
-		return item, nil
-	}
 	segments := strings.FieldsFunc(raw, func(c rune) bool { return c == '/' })
 	if len(segments) < 3 {
 		// Earlier Go catalogs also permit a contained short relative path.
 		return item, nil
 	}
-	item["serviceName"], item["version"], item["fullname"] = segments[0], segments[1], segments[2]
-	if str(item["type"]) != "docker-image" {
-		item["name"] = segments[2]
+	if firstKittingValue(in, "service_name", "serviceName", "ServiceName", "Service") == "" {
+		item["serviceName"] = segments[0]
+	}
+	if firstKittingValue(in, "version", "Version") == "" {
+		item["version"] = segments[1]
+	}
+	leaf := segments[len(segments)-1]
+	item["fullname"] = leaf
+	if str(item["type"]) != "docker-image" && firstKittingValue(in, "name") == "" {
+		item["name"] = leaf
 	}
 	if str(manifest.content["kitting_type"]) == "1" {
 		subkit := strings.Trim(str(in["sub_kitting_name"]), "/")
@@ -184,26 +155,24 @@ func (b *kittingCatalogBuilder) artifact(manifest kittingManifest, in object, ki
 		item["origpath"], item["currpath"] = origPath, origPath
 	}
 	if b.contract.family == "foundation" && strings.HasSuffix(raw, ".zip") {
-		name := strings.TrimSuffix(segments[2], ".zip")
+		name := strings.TrimSuffix(leaf, ".zip")
 		key := strings.TrimSuffix(str(item["origpath"]), ".zip") + "/"
 		item["name"], item["fullname"], item["origpath"], item["currpath"] = name+"/", name, key, key
 	}
 	return item, nil
 }
 
-func kittingArtifact(manifest kittingManifest, in object, kind, service, targetBase string) (object, error) {
+func kittingArtifact(manifest kittingManifest, in object, service, targetBase string) (object, error) {
 	file := firstKittingValue(in, "path", "Path")
 	if file == "" {
 		return nil, ruleArgumentError("齐套制品路径不能为空")
 	}
-	dir, subKitting := "", ""
-	if kind == "classic" {
-		dir = str(in["directory"])
-		if str(manifest.content["kitting_type"]) == "1" {
-			subKitting = strings.Trim(str(in["sub_kitting_name"]), "/")
-			if !validTemplatePath(subKitting) || strings.Contains(subKitting, "/") {
-				return nil, ruleArgumentError("classic 子齐套目录无效")
-			}
+	dir := str(in["directory"])
+	subKitting := ""
+	if str(manifest.content["kitting_type"]) == "1" {
+		subKitting = strings.Trim(str(in["sub_kitting_name"]), "/")
+		if !validTemplatePath(subKitting) || strings.Contains(subKitting, "/") {
+			return nil, ruleArgumentError("子齐套目录无效")
 		}
 	}
 	sourceKey, err := kittingRelative(manifest.key, subKitting, dir, file)
@@ -211,10 +180,8 @@ func kittingArtifact(manifest kittingManifest, in object, kind, service, targetB
 		return nil, err
 	}
 	base := path.Base(sourceKey)
-	if kind != "classic" && str(in["microservice_name"]) != "" {
-		service = str(in["microservice_name"])
-	} else if service == "" {
-		service = firstKittingValue(in, "ServiceName", "service_name", "Service", "serviceName")
+	if service == "" {
+		service = firstKittingValue(in, "service_name", "serviceName", "ServiceName", "Service")
 	}
 	parts := strings.Split(strings.TrimPrefix(file, "/"), "/")
 	version := firstKittingValue(in, "version", "Version")
@@ -234,37 +201,33 @@ func kittingArtifact(manifest kittingManifest, in object, kind, service, targetB
 	if category == "" {
 		category = "-1"
 	}
-	kindName := firstKittingValue(in, "Type", "type", "artifact_type")
+	kindName := firstKittingValue(in, "type", "Type", "artifact_type")
 	if kindName == "" {
 		kindName = "file"
+	}
+	displayName := base
+	if rawName := firstKittingValue(in, "name"); rawName != "" && validTemplatePath(rawName) && !strings.Contains(rawName, "/") {
+		displayName = rawName
 	}
 	out := object{
 		"origpackid": firstKittingValue(in, "id", "ID", "ArtifactID"), "type": kindName, "tagInfo": tag,
 		"pathType": firstKittingValue(in, "path_type", "isOnline"), "origdirectory": dir, "origpath": sourceKey,
 		"pathname": firstKittingValue(in, "pathname", "path", "Path"), "currpath": path.Join(targetBase, sourceKey), "version": version,
 		"kittingPath": file,
-		"name":        base, "fullname": base, "serviceName": service, "packcate": category, "schematar": schema,
+		"name":        displayName, "fullname": base, "serviceName": service, "packcate": category, "schematar": schema,
 		"checksumSha256": firstKittingValue(in, "checksum_sha256", "sha256", "checksum"),
 		"checksumMd5":    firstKittingValue(in, "checksum_md5", "md5"),
 	}
-	if kind != "classic" {
-		out["heam"] = "1"
-		out["signatureFilepath"] = str(in["signature_filepath"])
-		out["origdirectory"] = str(in["module_name"])
-		if raw := str(in["name"]); raw != "" && validTemplatePath(raw) && !strings.Contains(raw, "/") {
-			out["name"] = raw
-		}
-		if kindName == "baseimage" {
+	if kindName == "base-image" {
+		out["restoreRole"] = "base-image"
+		if category == "-1" {
 			out["packcate"] = "Base Image"
 		}
 	}
 	if kindName == "docker-image" {
-		imageType := str(in["image_type"])
-		out["imageType"] = imageType
-		if kind != "classic" && imageType == "partition" {
+		out["imageType"] = str(in["image_type"])
+		if kittingBool(in["requires_restore"]) || kittingBool(in["requiresRestore"]) {
 			out["requiresRestore"] = "1"
-			out["baseImageName"] = str(in["base_image_name"])
-			out["baseImageVersion"] = str(in["base_image_version"])
 		}
 		out["mediumpath"] = out["currpath"]
 		imageName, _, _ := strings.Cut(path.Base(str(out["pathname"])), ":")
@@ -274,6 +237,18 @@ func kittingArtifact(manifest kittingManifest, in object, kind, service, targetB
 		out["iszippack"] = "1"
 	}
 	return out, nil
+}
+
+func kittingBool(value any) bool {
+	switch v := value.(type) {
+	case bool:
+		return v
+	case string:
+		trimmed := strings.TrimSpace(v)
+		return trimmed == "1" || strings.EqualFold(trimmed, "true")
+	default:
+		return false
+	}
 }
 
 func (b *kittingCatalogBuilder) addItem(item object) error {
@@ -301,51 +276,4 @@ func firstKittingValue(row object, fields ...string) string {
 		}
 	}
 	return ""
-}
-
-func (b *kittingCatalogBuilder) addHEAMChildren(ctx context.Context, manifest kittingManifest, kind string, depth int) error {
-	products, ok := manifest.content["Product"].([]any)
-	if !ok || len(products) == 0 {
-		return ruleArgumentError("HEAM 齐套清单缺少 Product")
-	}
-	for _, group := range []string{"Product", "BaseImage"} {
-		items, _ := manifest.content[group].([]any)
-		for _, raw := range items {
-			entry := asObject(raw)
-			zipKey := firstKittingValue(entry, "path", "Path")
-			extension := path.Ext(zipKey)
-			if entry == nil || !strings.EqualFold(extension, ".zip") ||
-				!validTemplatePath(strings.TrimPrefix(zipKey, "/")) {
-				return ruleArgumentError("HEAM 子制品引用无效")
-			}
-			directory := strings.TrimSuffix(path.Base(zipKey), extension)
-			service := firstKittingValue(entry, "name", "Name", "ProductName", "ServiceName")
-			if group == "Product" && service == "" {
-				service = directory
-			}
-			key, err := kittingRelative(manifest.key, directory, "package.json")
-			if err != nil {
-				return err
-			}
-			if b.visiting[key] {
-				return ruleArgumentError("HEAM 齐套清单存在循环")
-			}
-			if b.seen[key] {
-				continue
-			}
-			child, err := b.source.readManifest(ctx, key)
-			if err != nil {
-				return err
-			}
-			// The nested parser treats the downloaded submanifest as an
-			// Artifacts collection, including older files without KittingID.
-			if _, hasID := child.content["KittingID"]; !hasID && child.content["Artifacts"] != nil {
-				child.content["KittingID"] = directory
-			}
-			if err = b.addManifest(ctx, child, service, depth+1); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }

@@ -253,15 +253,12 @@ func (s service) resolveModelKitting(r *http.Request, in object, opts Options) (
 		return nil, ruleArgumentError("部署工程已变化，请重新选择齐套清单")
 	}
 	meta := object{
-		"origid": firstKittingValue(manifest.content, "id", "KittingID"), "name": firstKittingValue(manifest.content, "name", "KittingName", "Name"),
+		"origid": firstKittingValue(manifest.content, "id"), "name": firstKittingValue(manifest.content, "name", "Name"),
 		"description": firstKittingValue(manifest.content, "description", "Description"),
 		"origVersion": firstKittingValue(manifest.content, "version", "Version"),
 		"status":      str(manifest.content["kitting_type"]),
 		"version":     version, "byname": version, "kittingKind": catalog.kind, "createdBy": actor(r),
 		"createdDate": time.Now().UnixMilli(), httpx.LegacyFieldJSONPathOnStore: key, "operateType": kittingOperateType(manifest.content), "projectId": project,
-	}
-	if catalog.kind != "classic" {
-		meta["operateType"] = catalog.kind
 	}
 	registry, err := opts.environmentRegistry(ctx, tx)
 	if err != nil {

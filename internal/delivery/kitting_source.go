@@ -137,22 +137,30 @@ func parseKittingMetadata(raw []byte) (object, error) {
 }
 
 func kittingKind(row object) (string, error) {
-	if _, heam := row["KittingID"]; !heam {
-		return "classic", nil
+	if _, hasLegacyID := row["KittingID"]; hasLegacyID {
+		return "", ruleArgumentError("不支持的清单格式")
 	}
-	if artifacts, ok := row["Artifacts"].([]any); ok && len(artifacts) != 0 {
-		return "Service-Product", nil
+	if _, hasLegacyArtifacts := row["Artifacts"]; hasLegacyArtifacts {
+		return "", ruleArgumentError("不支持的清单格式")
 	}
-	switch kind := str(row["Type"]); kind {
+	if _, hasLegacyProduct := row["Product"]; hasLegacyProduct {
+		return "", ruleArgumentError("不支持的清单格式")
+	}
+	switch str(row["Type"]) {
 	case "Solution", "Product", "Service-Product":
-		return kind, nil
-	default:
-		return "", ruleArgumentError("不支持的 HEAM 齐套类型")
+		return "", ruleArgumentError("不支持的清单格式")
 	}
+	if _, ok := row["artifactory"].([]any); !ok {
+		return "", ruleArgumentError("不支持的清单格式")
+	}
+	if firstKittingValue(row, "version", "Version") == "" {
+		return "", ruleArgumentError("不支持的清单格式")
+	}
+	return "platform", nil
 }
 
 // kittingRelative joins the manifest directory and an artifact/reference path.
-// Both older formats may represent a relative segment with one leading slash.
+// Platform manifest entries may represent a relative segment with one leading slash.
 func kittingRelative(manifest string, parts ...string) (string, error) {
 	base := path.Dir(manifest)
 	for _, part := range parts {

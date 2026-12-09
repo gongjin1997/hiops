@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -307,35 +306,6 @@ func TestKittingRegistryReconcilesLostReceipt(t *testing.T) {
 	}
 	if err := registry.publish(context.Background(), img); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestKittingHEAMClaimsBaseBeforeBusinessImage(t *testing.T) {
-	db := isolatedDB(t)
-	if _, err := db.Exec(RulesSchema + RepositorySchema + PackageSchema + PackageWorkSchema + KittingWorkSchema); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO ` + store.LegacyTablePrefix + `package_versions(id,metadata) VALUES('heam-order','{}');
- INSERT INTO ` + store.LegacyTablePrefix + `package_items(id,version_id,sequence_no,metadata) VALUES
- ('business','heam-order',1,'{"type":"docker-image","heam":"1"}'),('base','heam-order',2,'{"type":"baseimage","heam":"1"}');
- INSERT INTO ` + store.LegacyTablePrefix + `package_work(item,field,kind,source_path,target_path,created) VALUES
- ('business','iscurrpackexist','image','business.tar','tag',clock_timestamp()-interval '1 minute'),
- ('base','iscurrpackexist','image','base.tar','tag',clock_timestamp());`); err != nil {
-		t.Fatal(err)
-	}
-	j, err := claimPackageWork(t.Context(), db, Options{})
-	if err != nil || j.item != "base" {
-		t.Fatal("business image got the lease before the queued base", j.item, err)
-	}
-	if premature, err := claimPackageWork(t.Context(), db, Options{}); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatal("business image got the lease before the running base completed", premature.item, err)
-	}
-	if _, err := db.Exec("DELETE FROM " + store.LegacyTablePrefix + "package_work WHERE item='base'"); err != nil {
-		t.Fatal(err)
-	}
-	j, err = claimPackageWork(t.Context(), db, Options{})
-	if err != nil || j.item != "business" {
-		t.Fatal("business image did not proceed after base receipt", j.item, err)
 	}
 }
 
