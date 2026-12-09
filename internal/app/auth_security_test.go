@@ -242,7 +242,16 @@ func TestAuthTOTPMFAAndAdminEnforcement(t *testing.T) {
 	if setup.Secret == "" || !strings.HasPrefix(setup.OTPAuthURI, "otpauth://totp/") {
 		t.Fatalf("unexpected mfa setup: %+v", setup)
 	}
-	totpNow, err := iam.ComputeTOTPAt(setup.Secret, time.Now())
+	now := time.Now()
+	totpPrev, err := iam.ComputeTOTPAt(setup.Secret, now.Add(-30*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	totpNow, err := iam.ComputeTOTPAt(setup.Secret, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	totpNext, err := iam.ComputeTOTPAt(setup.Secret, now.Add(30*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,12 +259,13 @@ func TestAuthTOTPMFAAndAdminEnforcement(t *testing.T) {
 		Enabled       bool     `json:"enabled"`
 		RecoveryCodes []string `json:"recoveryCodes"`
 	}
-	identityRequest(t, h, "POST", "/api/v1/me/mfa/enable", map[string]string{"code": totpNow}, userCookie, 200, &enabled)
+	identityRequest(t, h, "POST", "/api/v1/me/mfa/enable", map[string]string{"code": totpPrev}, userCookie, 200, &enabled)
 	if !enabled.Enabled || len(enabled.RecoveryCodes) != 8 {
 		t.Fatalf("unexpected mfa enable response: %+v", enabled)
 	}
 
-	// 2. Login without TOTP fails (401 + mfaRequired:true), valid TOTP succeeds (200), single-use recovery code works once.
+	// 2. Login without TOTP fails (401 + mfaRequired:true), valid TOTP succeeds once,
+	// replaying same or older TOTP step is rejected, strictly newer step succeeds, and recovery code works once.
 	var mfaPrompt map[string]any
 	identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
 		"username": "mfa-user", "password": "MFAUserPass!2026",
@@ -263,16 +273,110 @@ func TestAuthTOTPMFAAndAdminEnforcement(t *testing.T) {
 	if mfaPrompt["mfaRequired"] != true {
 		t.Fatalf("expected mfaRequired=true, got %v", mfaPrompt)
 	}
+	// Replaying the T-1 code already used to enable MFA must fail!
+	identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "mfa-user", "password": "MFAUserPass!2026", "totpCode": totpPrev,
+	}, nil, 401, nil)
+	// Step T succeeds!
 	identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
 		"username": "mfa-user", "password": "MFAUserPass!2026", "totpCode": totpNow,
 	}, nil, 200, nil)
+	// Replaying exact same step T code MUST be rejected!
 	identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
-		"username": "mfa-user", "password": "MFAUserPass!2026", "recoveryCode": enabled.RecoveryCodes[0],
-	}, nil, 200, nil)
-	// Reusing the same recovery code must fail!
-	identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
-		"username": "mfa-user", "password": "MFAUserPass!2026", "recoveryCode": enabled.RecoveryCodes[0],
+		"username": "mfa-user", "password": "MFAUserPass!2026", "totpCode": totpNow,
 	}, nil, 401, nil)
+	// Strictly newer step T+1 succeeds!
+	identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "mfa-user", "password": "MFAUserPass!2026", "totpCode": totpNext,
+	}, nil, 200, nil)
+
+	// Concurrent logins with the exact same recovery code: strictly ONE must succeed!
+	const racers = 6
+	var raceWG sync.WaitGroup
+	var raceMu sync.Mutex
+	raceSuccess := 0
+	raceDenied := 0
+	startBarrier := make(chan struct{})
+	for i := 0; i < racers; i++ {
+		raceWG.Add(1)
+		go func(idx int) {
+			defer raceWG.Done()
+			<-startBarrier
+			raw, _ := json.Marshal(map[string]string{
+				"username":     "mfa-user",
+				"password":     "MFAUserPass!2026",
+				"recoveryCode": enabled.RecoveryCodes[0],
+			})
+			req := httptest.NewRequest("POST", "/api/v1/login", bytes.NewReader(raw))
+			req.Header.Set("Content-Type", "application/json")
+			req.RemoteAddr = "10.10.0." + string(rune('1'+idx)) + ":12345"
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			raceMu.Lock()
+			if rec.Code == http.StatusOK {
+				raceSuccess++
+			} else if rec.Code == http.StatusUnauthorized || rec.Code == http.StatusLocked {
+				raceDenied++
+			}
+			raceMu.Unlock()
+		}(i)
+	}
+	close(startBarrier)
+	raceWG.Wait()
+	if raceSuccess != 1 || raceDenied != racers-1 {
+		t.Fatalf("concurrent recovery code race: expected exactly 1 success and %d denied, got success=%d denied=%d",
+			racers-1, raceSuccess, raceDenied)
+	}
+
+	// MFA failures count toward account lockout (5 consecutive wrong TOTP codes -> 423 Locked!).
+	var lockTarget struct{ Account struct{ ID string } }
+	identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
+		"username": "mfa-lock-user", "name": "双因素锁定用户", "initialPassword": "MFALockPass!2026", "mustChangePassword": false,
+	}, adminCookie, 201, &lockTarget)
+	lockUserCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "mfa-lock-user", "password": "MFALockPass!2026",
+	}, nil, 200, nil))
+	var lockSetup struct{ Secret string }
+	identityRequest(t, h, "POST", "/api/v1/me/mfa/setup", nil, lockUserCookie, 200, &lockSetup)
+	lockCodePrev, _ := iam.ComputeTOTPAt(lockSetup.Secret, time.Now().Add(-30*time.Second))
+	var lockEnabled struct {
+		RecoveryCodes []string `json:"recoveryCodes"`
+	}
+	identityRequest(t, h, "POST", "/api/v1/me/mfa/enable", map[string]string{"code": lockCodePrev}, lockUserCookie, 200, &lockEnabled)
+	for i := 1; i <= 4; i++ {
+		identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+			"username": "mfa-lock-user", "password": "MFALockPass!2026", "totpCode": "000000",
+		}, nil, 401, nil)
+	}
+	// 5th bad MFA code locks account with 423 Locked!
+	identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "mfa-lock-user", "password": "MFALockPass!2026", "totpCode": "000000",
+	}, nil, http.StatusLocked, nil)
+	// Even with a valid unused recovery code, account remains locked (423)!
+	identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "mfa-lock-user", "password": "MFALockPass!2026", "recoveryCode": lockEnabled.RecoveryCodes[0],
+	}, nil, http.StatusLocked, nil)
+
+	// LDAP invalid filter & invalid OIDC alg rejected on save (422).
+	identityRequest(t, h, "PUT", "/api/v1/system/sso/ldap", map[string]any{
+		"name":    "BadLDAP",
+		"enabled": true,
+		"config": map[string]any{
+			"url":        "ldap://127.0.0.1:389",
+			"baseDn":     "dc=example,dc=com",
+			"userFilter": "(&(objectClass=person)(uid=%s", // unbalanced
+		},
+	}, adminCookie, 422, nil)
+	identityRequest(t, h, "PUT", "/api/v1/system/sso/oidc", map[string]any{
+		"name":    "BadOIDC",
+		"enabled": true,
+		"config": map[string]any{
+			"issuer":            "https://idp.example.invalid",
+			"clientId":          "hiops",
+			"redirectUri":       "https://hiops.example.invalid/callback",
+			"idTokenSigningAlg": "none",
+		},
+	}, adminCookie, 422, nil)
 
 	// 3. Enforce platform admin MFA via auth settings -> admin without MFA is gated until enrolling.
 	identityRequest(t, h, "PUT", "/api/v1/system/auth/settings", map[string]any{

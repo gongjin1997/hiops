@@ -3,10 +3,12 @@ package iam
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/pbkdf2"
 	"crypto/sha256"
 	"encoding/base32"
 	"encoding/base64"
+	"encoding/json"
 	"net"
 	"strings"
 	"testing"
@@ -172,9 +174,202 @@ func TestLDAPEscapingAndLoopbackAuth(t *testing.T) {
 	}
 }
 
+func TestLDAPCompoundFilterSpecialCharsAndValidation(t *testing.T) {
+	// 1. ValidateLDAPUserFilter accepts simple & compound filters and rejects malformed ones.
+	for _, valid := range []string{
+		"(uid=%s)",
+		"(&(objectClass=person)(memberOf=cn=sre-team,ou=groups,dc=hiops,dc=local)(uid=%s))",
+		"(&(objectClass=*)(|(uid=%s)(mail=%s))(!(accountDisabled=true)))",
+	} {
+		if err := ValidateLDAPUserFilter(valid); err != nil {
+			t.Fatalf("expected valid filter %q, got err=%v", valid, err)
+		}
+	}
+	for _, invalid := range []string{
+		"",
+		"uid=%s",
+		"(&(objectClass=person)(uid=%s)",
+		"(&(objectClass=person)(uid=static))",
+		"(&(uid=%d))",
+		"(()(uid=%s))",
+		"(! (uid=%s)(cn=a))",
+	} {
+		if err := ValidateLDAPUserFilter(invalid); err == nil {
+			t.Fatalf("expected invalid filter %q to be rejected", invalid)
+		}
+	}
+
+	// 2. Real loopback LDAP server evaluating BER compound AND/OR/NOT/Equality/Present filters!
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	specialUser := `ops*(a)\b`
+	go serveMockLDAP(ln, map[string]mockLDAPUser{
+		"ldap-alice": {
+			DN:          "uid=ldap-alice,ou=people,dc=hiops,dc=local",
+			Password:    "LdapUserPass!2026",
+			Name:        "LDAP 爱丽丝",
+			Email:       "alice@hiops.local",
+			ObjectClass: []string{"person", "inetOrgPerson"},
+			Groups:      []string{"cn=sre-team,ou=groups,dc=hiops,dc=local"},
+		},
+		"ldap-outsider": {
+			DN:          "uid=ldap-outsider,ou=people,dc=hiops,dc=local",
+			Password:    "OutsiderPass!2026",
+			Name:        "LDAP 外部用户",
+			Email:       "outsider@hiops.local",
+			ObjectClass: []string{"person"},
+			Groups:      []string{"cn=guests,ou=groups,dc=hiops,dc=local"},
+		},
+		specialUser: {
+			DN:          `uid=ops*\(a\)\\b,ou=people,dc=hiops,dc=local`,
+			Password:    "SpecialUserPass!2026",
+			Name:        "特殊字符用户",
+			Email:       "special@hiops.local",
+			ObjectClass: []string{"person"},
+			Groups:      []string{"cn=sre-team,ou=groups,dc=hiops,dc=local"},
+		},
+	}, "cn=bind,dc=hiops,dc=local", "BindSecret!2026")
+
+	cfg := LDAPConfig{
+		URL:          "ldap://" + ln.Addr().String(),
+		BindDN:       "cn=bind,dc=hiops,dc=local",
+		BindPassword: "BindSecret!2026",
+		BaseDN:       "ou=people,dc=hiops,dc=local",
+		UserFilter:   "(&(objectClass=person)(memberOf=cn=sre-team,ou=groups,dc=hiops,dc=local)(uid=%s))",
+		UsernameAttr: "uid",
+		NameAttr:     "cn",
+		EmailAttr:    "mail",
+		GroupAttr:    "memberOf",
+	}
+
+	// Member matching compound filter succeeds.
+	ident, err := AuthenticateLDAP(context.Background(), cfg, "ldap-alice", "LdapUserPass!2026")
+	if err != nil || ident.Username != "ldap-alice" {
+		t.Fatalf("expected compound filter match for ldap-alice, got ident=%+v err=%v", ident, err)
+	}
+	// Non-member rejected by compound group filter!
+	if _, err := AuthenticateLDAP(context.Background(), cfg, "ldap-outsider", "OutsiderPass!2026"); err == nil {
+		t.Fatal("expected ldap-outsider to be excluded by compound memberOf filter")
+	}
+	// Username containing '*', '(', ')', '\' MUST authenticate cleanly via raw BER equality bytes!
+	specIdent, err := AuthenticateLDAP(context.Background(), cfg, specialUser, "SpecialUserPass!2026")
+	if err != nil || specIdent.Username != specialUser {
+		t.Fatalf("expected special-char username %q to authenticate via LDAP, got ident=%+v err=%v", specialUser, specIdent, err)
+	}
+	// Filter injection payload must NOT match ldap-alice!
+	if _, err := AuthenticateLDAP(context.Background(), cfg, "*)(uid=ldap-alice", "LdapUserPass!2026"); err == nil {
+		t.Fatal("expected LDAP filter injection payload to be rejected")
+	}
+}
+
+func TestOIDCVerifyPinnedAlgorithmRejectsAlgConfusion(t *testing.T) {
+	const secret = "oidc-shared-client-secret"
+	claimsBytes, _ := json.Marshal(map[string]any{
+		"iss":   "https://idp.example.invalid",
+		"aud":   "hiops-client",
+		"sub":   "attacker",
+		"nonce": "n1",
+		"exp":   time.Now().Add(5 * time.Minute).Unix(),
+	})
+	makeJWT := func(alg string, signWithSecret bool) string {
+		hdrBytes, _ := json.Marshal(map[string]string{"alg": alg, "typ": "JWT"})
+		input := base64.RawURLEncoding.EncodeToString(hdrBytes) + "." + base64.RawURLEncoding.EncodeToString(claimsBytes)
+		var sig []byte
+		if signWithSecret {
+			mac := hmac.New(sha256.New, []byte(secret))
+			mac.Write([]byte(input))
+			sig = mac.Sum(nil)
+		}
+		return input + "." + base64.RawURLEncoding.EncodeToString(sig)
+	}
+
+	// HS256 token signed with client_secret MUST be rejected when provider pins RS256!
+	hsToken := makeJWT("HS256", true)
+	if _, err := verifyOIDCIDToken(context.Background(), nil, hsToken, "https://idp.example.invalid", "hiops-client", "n1", "https://idp.example.invalid/jwks", secret, "RS256"); err == nil {
+		t.Fatal("expected HS256 token to be rejected when OIDC provider pins RS256")
+	}
+	// alg=none MUST be rejected!
+	noneToken := makeJWT("none", false)
+	if _, err := verifyOIDCIDToken(context.Background(), nil, noneToken, "https://idp.example.invalid", "hiops-client", "n1", "", secret, "HS256"); err == nil {
+		t.Fatal("expected alg=none token to be rejected")
+	}
+	// HS256 succeeds ONLY when provider explicitly pins HS256!
+	claims, err := verifyOIDCIDToken(context.Background(), nil, hsToken, "https://idp.example.invalid", "hiops-client", "n1", "", secret, "HS256")
+	if err != nil || claims["sub"] != "attacker" {
+		t.Fatalf("expected HS256 token to pass when pinned to HS256, got claims=%v err=%v", claims, err)
+	}
+}
+
 type mockLDAPUser struct {
 	DN, Password, Name, Email string
+	ObjectClass               []string
 	Groups                    []string
+}
+
+func evalMockLDAPFilter(tag byte, val []byte, uid string, u mockLDAPUser) bool {
+	attrs := map[string][]string{
+		"uid":         {uid},
+		"cn":          {u.Name},
+		"mail":        {u.Email},
+		"memberof":    u.Groups,
+		"objectclass": u.ObjectClass,
+	}
+	switch tag {
+	case 0xa0: // AND
+		r := bytes.NewReader(val)
+		anyChild := false
+		for r.Len() > 0 {
+			ct, cv, err := berReadElement(r)
+			if err != nil {
+				return false
+			}
+			anyChild = true
+			if !evalMockLDAPFilter(ct, cv, uid, u) {
+				return false
+			}
+		}
+		return anyChild
+	case 0xa1: // OR
+		r := bytes.NewReader(val)
+		for r.Len() > 0 {
+			ct, cv, err := berReadElement(r)
+			if err != nil {
+				return false
+			}
+			if evalMockLDAPFilter(ct, cv, uid, u) {
+				return true
+			}
+		}
+		return false
+	case 0xa2: // NOT
+		r := bytes.NewReader(val)
+		ct, cv, err := berReadElement(r)
+		if err != nil {
+			return false
+		}
+		return !evalMockLDAPFilter(ct, cv, uid, u)
+	case 0x87: // present
+		vals := attrs[strings.ToLower(string(val))]
+		return len(vals) > 0 && vals[0] != ""
+	case 0xa3: // equalityMatch
+		fr := bytes.NewReader(val)
+		_, attrB, err1 := berReadElement(fr)
+		_, valB, err2 := berReadElement(fr)
+		if err1 != nil || err2 != nil {
+			return false
+		}
+		for _, candidate := range attrs[strings.ToLower(string(attrB))] {
+			if candidate == string(valB) {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
 }
 
 func serveMockLDAP(ln net.Listener, users map[string]mockLDAPUser, bindDN, bindPass string) {
@@ -234,11 +429,11 @@ func serveMockLDAP(ln net.Listener, users map[string]mockLDAPUser, bindDN, bindP
 					for i := 0; i < 6; i++ {
 						_, _, _ = berReadElement(sr)
 					}
-					_, filterVal, _ := berReadElement(sr)
-					fr := bytes.NewReader(filterVal)
-					_, _, _ = berReadElement(fr) // attr
-					_, targetVal, _ := berReadElement(fr)
-					if u, ok := users[string(targetVal)]; ok {
+					filterTag, filterVal, _ := berReadElement(sr)
+					for uidKey, u := range users {
+						if !evalMockLDAPFilter(filterTag, filterVal, uidKey, u) {
+							continue
+						}
 						var attrs bytes.Buffer
 						writeAttr := func(k string, vals ...string) {
 							var set bytes.Buffer
@@ -250,7 +445,7 @@ func serveMockLDAP(ln net.Listener, users map[string]mockLDAPUser, bindDN, bindP
 							pa.Write(berWrap(0x31, set.Bytes()))
 							attrs.Write(berWrap(0x30, pa.Bytes()))
 						}
-						writeAttr("uid", string(targetVal))
+						writeAttr("uid", uidKey)
 						writeAttr("cn", u.Name)
 						writeAttr("mail", u.Email)
 						if len(u.Groups) > 0 {

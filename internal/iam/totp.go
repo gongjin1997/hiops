@@ -16,8 +16,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-
-	auditpkg "hiops/internal/audit"
 )
 
 const (
@@ -63,18 +61,30 @@ func ComputeTOTPAt(secretBase32 string, t time.Time) (string, error) {
 
 // VerifyTOTPAt verifies a 6-digit TOTP code against secretBase32 within ±1 time step.
 func VerifyTOTPAt(secretBase32, code string, now time.Time) bool {
+	_, ok := verifyTOTPWithStep(secretBase32, code, now)
+	return ok
+}
+
+// verifyTOTPWithStep verifies a 6-digit TOTP code within ±1 time step and returns the
+// matched 30-second time-step counter so callers can reject replayed or older codes.
+func verifyTOTPWithStep(secretBase32, code string, now time.Time) (int64, bool) {
 	code = strings.TrimSpace(code)
 	if len(code) != totpDigits {
-		return false
+		return 0, false
 	}
+	baseStep := now.Unix() / totpPeriodSeconds
 	for delta := -totpSkewSteps; delta <= totpSkewSteps; delta++ {
-		ts := now.Add(time.Duration(delta*totpPeriodSeconds) * time.Second)
+		step := baseStep + int64(delta)
+		if step < 0 {
+			continue
+		}
+		ts := time.Unix(step*totpPeriodSeconds, 0).UTC()
 		expected, err := ComputeTOTPAt(secretBase32, ts)
 		if err == nil && subtle.ConstantTimeCompare([]byte(expected), []byte(code)) == 1 {
-			return true
+			return step, true
 		}
 	}
-	return false
+	return 0, false
 }
 
 // BuildOTPAuthURI builds a standard otpauth://totp/ URI for authenticator apps.
@@ -110,10 +120,21 @@ func normalizeRecoveryCode(code string) string {
 }
 
 func (s *Service) verifyUserMFA(ctx context.Context, userID, totpCode, recoveryCode string) (enabled bool, ok bool, err error) {
-	var ciphertext []byte
-	var recRaw []byte
-	err = s.DB.QueryRowContext(ctx, `SELECT secret_ciphertext, enabled, recovery_hashes FROM iam_mfa WHERE user_id=$1`, userID).
-		Scan(&ciphertext, &enabled, &recRaw)
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, false, err
+	}
+	defer tx.Rollback()
+
+	var (
+		ciphertext   []byte
+		recRaw       []byte
+		lastUsedStep int64
+	)
+	err = tx.QueryRowContext(ctx, `
+SELECT secret_ciphertext, enabled, recovery_hashes, coalesce(last_used_step, 0)
+FROM iam_mfa WHERE user_id=$1 FOR UPDATE`, userID).
+		Scan(&ciphertext, &enabled, &recRaw, &lastUsedStep)
 	if errors.Is(err, sql.ErrNoRows) || !enabled {
 		return false, true, nil
 	}
@@ -125,7 +146,15 @@ func (s *Service) verifyUserMFA(ctx context.Context, userID, totpCode, recoveryC
 		if err != nil {
 			return true, false, err
 		}
-		if VerifyTOTPAt(string(secretBytes), totpCode, time.Now()) {
+		matchedStep, valid := verifyTOTPWithStep(string(secretBytes), totpCode, time.Now())
+		if valid && matchedStep > lastUsedStep {
+			if _, err := tx.ExecContext(ctx, `
+UPDATE iam_mfa SET last_used_step=$2, updated_at=now() WHERE user_id=$1`, userID, matchedStep); err != nil {
+				return true, false, err
+			}
+			if err := tx.Commit(); err != nil {
+				return true, false, err
+			}
 			return true, true, nil
 		}
 	}
@@ -141,12 +170,19 @@ func (s *Service) verifyUserMFA(ctx context.Context, userID, totpCode, recoveryC
 			}
 		}
 		if matchedIdx >= 0 {
-			remaining := append(hashes[:matchedIdx], hashes[matchedIdx+1:]...)
+			remaining := make([]string, 0, len(hashes)-1)
+			remaining = append(remaining, hashes[:matchedIdx]...)
+			remaining = append(remaining, hashes[matchedIdx+1:]...)
 			nextJSON, _ := json.Marshal(remaining)
-			if _, err := s.DB.ExecContext(ctx, `UPDATE iam_mfa SET recovery_hashes=$2, updated_at=now() WHERE user_id=$1`, userID, nextJSON); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE iam_mfa SET recovery_hashes=$2, updated_at=now() WHERE user_id=$1`, userID, nextJSON); err != nil {
 				return true, false, err
 			}
-			_ = auditpkg.RecordAccountEventDB(ctx, s.DB, userID, userID, "auth.mfa.recovery_used")
+			if err := accountEvent(ctx, tx, userID, userID, "auth.mfa.recovery_used"); err != nil {
+				return true, false, err
+			}
+			if err := tx.Commit(); err != nil {
+				return true, false, err
+			}
 			return true, true, nil
 		}
 	}
@@ -214,9 +250,9 @@ func (s *Service) handleSetupMyMFA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := s.DB.ExecContext(r.Context(), `
-INSERT INTO iam_mfa(user_id, secret_ciphertext, enabled, recovery_hashes, updated_at)
-VALUES($1,$2,false,'[]'::jsonb,now())
-ON CONFLICT(user_id) DO UPDATE SET secret_ciphertext=EXCLUDED.secret_ciphertext, enabled=false, updated_at=now()`,
+INSERT INTO iam_mfa(user_id, secret_ciphertext, enabled, recovery_hashes, last_used_step, updated_at)
+VALUES($1,$2,false,'[]'::jsonb,0,now())
+ON CONFLICT(user_id) DO UPDATE SET secret_ciphertext=EXCLUDED.secret_ciphertext, enabled=false, last_used_step=0, updated_at=now()`,
 		actor.ID, sealed); err != nil {
 		internalError(w, err)
 		return
@@ -261,7 +297,8 @@ func (s *Service) handleEnableMyMFA(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	if !VerifyTOTPAt(string(secretBytes), in.Code, time.Now()) {
+	matchedStep, valid := verifyTOTPWithStep(string(secretBytes), in.Code, time.Now())
+	if !valid {
 		fail(w, http.StatusUnprocessableEntity, "动态验证码无效或已过期")
 		return
 	}
@@ -278,8 +315,8 @@ func (s *Service) handleEnableMyMFA(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(r.Context(), `
-UPDATE iam_mfa SET enabled=true, recovery_hashes=$2, verified_at=now(), updated_at=now()
-WHERE user_id=$1`, actor.ID, hashesJSON); err != nil {
+UPDATE iam_mfa SET enabled=true, recovery_hashes=$2, last_used_step=$3, verified_at=now(), updated_at=now()
+WHERE user_id=$1`, actor.ID, hashesJSON, matchedStep); err != nil {
 		internalError(w, err)
 		return
 	}

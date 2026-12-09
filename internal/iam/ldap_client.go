@@ -5,12 +5,14 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -98,18 +100,19 @@ func AuthenticateLDAP(ctx context.Context, cfg LDAPConfig, username, password st
 			return ssoIdentity{}, fmt.Errorf("ldap service bind: %w", err)
 		}
 		msgID++
-		filterAttr := cfg.UsernameAttr
+		filterAttr := strings.TrimSpace(cfg.UsernameAttr)
 		if filterAttr == "" {
 			filterAttr = "uid"
 		}
-		filterVal := EscapeLDAPFilter(username)
-		if cfg.UserFilter != "" {
-			// Parse simple equality filter "(attr=%s)" for BER encoding.
-			if a := extractEqualityAttr(cfg.UserFilter); a != "" {
-				filterAttr = a
-			}
+		filterTemplate := strings.TrimSpace(cfg.UserFilter)
+		if filterTemplate == "" {
+			filterTemplate = "(" + filterAttr + "=%s)"
 		}
-		dn, foundAttrs, err := ldapSearchEquality(conn, msgID, cfg.BaseDN, filterAttr, filterVal)
+		filterBER, err := EncodeLDAPFilterBER(filterTemplate, username)
+		if err != nil {
+			return ssoIdentity{}, fmt.Errorf("ldap user filter: %w", err)
+		}
+		dn, foundAttrs, err := ldapSearchFilter(conn, msgID, cfg.BaseDN, filterBER)
 		if err != nil {
 			return ssoIdentity{}, err
 		}
@@ -172,14 +175,338 @@ func AuthenticateLDAP(ctx context.Context, cfg LDAPConfig, username, password st
 	}, nil
 }
 
-func extractEqualityAttr(filter string) string {
-	s := strings.TrimSpace(filter)
-	s = strings.TrimPrefix(s, "(")
-	s = strings.TrimSuffix(s, ")")
-	if attr, _, ok := strings.Cut(s, "="); ok {
-		return strings.TrimSpace(attr)
+var ldapAttrPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9;-]*$|^[0-9]+(\.[0-9]+)*$`)
+
+type ldapFilterKind int
+
+const (
+	ldapFilterAnd ldapFilterKind = iota + 1
+	ldapFilterOr
+	ldapFilterNot
+	ldapFilterEq
+	ldapFilterPresent
+	ldapFilterGTE
+	ldapFilterLTE
+	ldapFilterApprox
+	ldapFilterSubstrings
+)
+
+type ldapFilterNode struct {
+	kind           ldapFilterKind
+	attr           string
+	rawParts       []string // template text segments around %s placeholders (only for value assertions)
+	hasPlaceholder bool
+	children       []*ldapFilterNode
+}
+
+// ValidateLDAPUserFilter validates an RFC 4515 LDAP search filter template (including
+// compound filters using &, |, !) and verifies it contains at least one %s username
+// placeholder in a valid equality assertion value.
+func ValidateLDAPUserFilter(template string) error {
+	node, placeholders, err := parseLDAPFilterTemplate(template)
+	if err != nil {
+		return err
 	}
-	return ""
+	if node == nil || placeholders == 0 {
+		return errors.New("LDAP 用户过滤条件必须包含至少一个 %s 用户名占位符")
+	}
+	return nil
+}
+
+// EncodeLDAPFilterBER parses an RFC 4515 filter template and encodes it into an
+// RFC 4511 BER Filter element. Usernames substituted at %s are inserted as raw
+// unescaped OCTET STRING bytes inside leaf assertions (never pre-escaped via
+// EscapeLDAPFilter and never re-parsed as filter syntax), so usernames containing
+// '*', '(', ')', or '\' authenticate accurately without filter injection.
+func EncodeLDAPFilterBER(template, rawUsername string) ([]byte, error) {
+	node, _, err := parseLDAPFilterTemplate(template)
+	if err != nil {
+		return nil, err
+	}
+	return encodeLDAPFilterNodeBER(node, rawUsername)
+}
+
+func parseLDAPFilterTemplate(template string) (*ldapFilterNode, int, error) {
+	s := strings.TrimSpace(template)
+	if s == "" {
+		return nil, 0, errors.New("LDAP 过滤条件不能为空")
+	}
+	if len(s) > 2048 {
+		return nil, 0, errors.New("LDAP 过滤条件过长")
+	}
+	p := &ldapFilterParser{src: s}
+	node, err := p.parseFilter(0)
+	if err != nil {
+		return nil, 0, err
+	}
+	p.skipWS()
+	if p.pos != len(p.src) {
+		return nil, 0, fmt.Errorf("LDAP 过滤条件包含多余内容: %q", p.src[p.pos:])
+	}
+	return node, p.placeholders, nil
+}
+
+type ldapFilterParser struct {
+	src          string
+	pos          int
+	placeholders int
+}
+
+func (p *ldapFilterParser) skipWS() {
+	for p.pos < len(p.src) && (p.src[p.pos] == ' ' || p.src[p.pos] == '\t' || p.src[p.pos] == '\r' || p.src[p.pos] == '\n') {
+		p.pos++
+	}
+}
+
+func (p *ldapFilterParser) parseFilter(depth int) (*ldapFilterNode, error) {
+	if depth > 16 {
+		return nil, errors.New("LDAP 过滤条件嵌套层级过深")
+	}
+	p.skipWS()
+	if p.pos >= len(p.src) || p.src[p.pos] != '(' {
+		return nil, errors.New("LDAP 过滤条件必须以 '(' 开始")
+	}
+	p.pos++ // consume '('
+	p.skipWS()
+	if p.pos >= len(p.src) {
+		return nil, errors.New("LDAP 过滤条件括号未闭合")
+	}
+	switch p.src[p.pos] {
+	case '&', '|':
+		op := p.src[p.pos]
+		p.pos++
+		kind := ldapFilterAnd
+		if op == '|' {
+			kind = ldapFilterOr
+		}
+		var children []*ldapFilterNode
+		for {
+			p.skipWS()
+			if p.pos >= len(p.src) {
+				return nil, errors.New("LDAP 组合过滤条件括号未闭合")
+			}
+			if p.src[p.pos] == ')' {
+				p.pos++
+				break
+			}
+			child, err := p.parseFilter(depth + 1)
+			if err != nil {
+				return nil, err
+			}
+			children = append(children, child)
+		}
+		if len(children) == 0 {
+			return nil, errors.New("LDAP 组合过滤条件至少需要一个子条件")
+		}
+		return &ldapFilterNode{kind: kind, children: children}, nil
+	case '!':
+		p.pos++
+		child, err := p.parseFilter(depth + 1)
+		if err != nil {
+			return nil, err
+		}
+		p.skipWS()
+		if p.pos >= len(p.src) || p.src[p.pos] != ')' {
+			return nil, errors.New("LDAP 非过滤条件 (!) 只能包含一个子条件且须闭合括号")
+		}
+		p.pos++
+		return &ldapFilterNode{kind: ldapFilterNot, children: []*ldapFilterNode{child}}, nil
+	default:
+		return p.parseItem()
+	}
+}
+
+func (p *ldapFilterParser) parseItem() (*ldapFilterNode, error) {
+	start := p.pos
+	for p.pos < len(p.src) && p.src[p.pos] != ')' {
+		if p.src[p.pos] == '(' {
+			return nil, errors.New("LDAP 叶子过滤条件中包含未转义的 '('")
+		}
+		p.pos++
+	}
+	if p.pos >= len(p.src) || p.src[p.pos] != ')' {
+		return nil, errors.New("LDAP 过滤条件括号未闭合")
+	}
+	expr := p.src[start:p.pos]
+	p.pos++ // consume ')'
+
+	var (
+		attr   string
+		rawVal string
+		kind   ldapFilterKind
+	)
+	if idx := strings.Index(expr, ">="); idx > 0 {
+		attr, rawVal, kind = strings.TrimSpace(expr[:idx]), expr[idx+2:], ldapFilterGTE
+	} else if idx := strings.Index(expr, "<="); idx > 0 {
+		attr, rawVal, kind = strings.TrimSpace(expr[:idx]), expr[idx+2:], ldapFilterLTE
+	} else if idx := strings.Index(expr, "~="); idx > 0 {
+		attr, rawVal, kind = strings.TrimSpace(expr[:idx]), expr[idx+2:], ldapFilterApprox
+	} else if idx := strings.IndexByte(expr, '='); idx > 0 {
+		attr, rawVal, kind = strings.TrimSpace(expr[:idx]), expr[idx+1:], ldapFilterEq
+	} else {
+		return nil, fmt.Errorf("LDAP 过滤条件缺少有效运算符: (%s)", expr)
+	}
+	if !ldapAttrPattern.MatchString(attr) {
+		return nil, fmt.Errorf("LDAP 过滤属性名无效: %q", attr)
+	}
+	// Split rawVal around "%s" placeholders, rejecting malformed '%' verbs.
+	parts, count, err := splitLDAPTemplatePlaceholder(rawVal)
+	if err != nil {
+		return nil, err
+	}
+	p.placeholders += count
+
+	if kind == ldapFilterEq && count == 0 {
+		if rawVal == "*" {
+			return &ldapFilterNode{kind: ldapFilterPresent, attr: attr}, nil
+		}
+		if strings.Contains(rawVal, "*") {
+			subParts := strings.Split(rawVal, "*")
+			decoded := make([]string, len(subParts))
+			for i, sp := range subParts {
+				u, uerr := unescapeRFC4515Literal(sp)
+				if uerr != nil {
+					return nil, uerr
+				}
+				decoded[i] = u
+			}
+			return &ldapFilterNode{kind: ldapFilterSubstrings, attr: attr, rawParts: decoded}, nil
+		}
+	}
+	decodedParts := make([]string, len(parts))
+	for i, seg := range parts {
+		u, uerr := unescapeRFC4515Literal(seg)
+		if uerr != nil {
+			return nil, uerr
+		}
+		decodedParts[i] = u
+	}
+	return &ldapFilterNode{
+		kind:           kind,
+		attr:           attr,
+		rawParts:       decodedParts,
+		hasPlaceholder: count > 0,
+	}, nil
+}
+
+func splitLDAPTemplatePlaceholder(raw string) ([]string, int, error) {
+	parts := []string{}
+	var cur strings.Builder
+	count := 0
+	for i := 0; i < len(raw); i++ {
+		if raw[i] == '%' {
+			if i+1 >= len(raw) {
+				return nil, 0, errors.New("LDAP 过滤条件包含无效占位符 '%'")
+			}
+			switch raw[i+1] {
+			case 's':
+				parts = append(parts, cur.String())
+				cur.Reset()
+				count++
+				i++
+			case '%':
+				cur.WriteByte('%')
+				i++
+			default:
+				return nil, 0, fmt.Errorf("LDAP 过滤条件仅支持 %%s 占位符，不支持 %%%c", raw[i+1])
+			}
+		} else {
+			cur.WriteByte(raw[i])
+		}
+	}
+	parts = append(parts, cur.String())
+	return parts, count, nil
+}
+
+func unescapeRFC4515Literal(s string) (string, error) {
+	if !strings.ContainsRune(s, '\\') {
+		return s, nil
+	}
+	var out bytes.Buffer
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' {
+			if i+2 >= len(s) {
+				return "", errors.New("LDAP 过滤条件包含无效转义序列")
+			}
+			b, err := hex.DecodeString(s[i+1 : i+3])
+			if err != nil || len(b) != 1 {
+				return "", fmt.Errorf("LDAP 过滤条件包含无效十六进制转义: %q", s[i:i+3])
+			}
+			out.WriteByte(b[0])
+			i += 2
+		} else {
+			out.WriteByte(s[i])
+		}
+	}
+	return out.String(), nil
+}
+
+func encodeLDAPFilterNodeBER(node *ldapFilterNode, rawUsername string) ([]byte, error) {
+	switch node.kind {
+	case ldapFilterAnd, ldapFilterOr:
+		var buf bytes.Buffer
+		for _, ch := range node.children {
+			b, err := encodeLDAPFilterNodeBER(ch, rawUsername)
+			if err != nil {
+				return nil, err
+			}
+			buf.Write(b)
+		}
+		tag := byte(0xa0)
+		if node.kind == ldapFilterOr {
+			tag = 0xa1
+		}
+		return berWrap(tag, buf.Bytes()), nil
+	case ldapFilterNot:
+		if len(node.children) != 1 {
+			return nil, errors.New("LDAP 非过滤节点子项数量无效")
+		}
+		b, err := encodeLDAPFilterNodeBER(node.children[0], rawUsername)
+		if err != nil {
+			return nil, err
+		}
+		return berWrap(0xa2, b), nil
+	case ldapFilterPresent:
+		return berWrap(0x87, []byte(node.attr)), nil
+	case ldapFilterSubstrings:
+		var seq bytes.Buffer
+		for i, seg := range node.rawParts {
+			if seg == "" {
+				continue
+			}
+			var choiceTag byte
+			switch {
+			case i == 0:
+				choiceTag = 0x80 // initial [0]
+			case i == len(node.rawParts)-1:
+				choiceTag = 0x82 // final [2]
+			default:
+				choiceTag = 0x81 // any [1]
+			}
+			seq.Write(berWrap(choiceTag, []byte(seg)))
+		}
+		var sub bytes.Buffer
+		sub.Write(berOctetString(node.attr))
+		sub.Write(berWrap(0x30, seq.Bytes()))
+		return berWrap(0xa4, sub.Bytes()), nil
+	case ldapFilterEq, ldapFilterGTE, ldapFilterLTE, ldapFilterApprox:
+		val := strings.Join(node.rawParts, rawUsername)
+		var ava bytes.Buffer
+		ava.Write(berOctetString(node.attr))
+		ava.Write(berOctetString(val))
+		var tag byte = 0xa3
+		switch node.kind {
+		case ldapFilterGTE:
+			tag = 0xa5
+		case ldapFilterLTE:
+			tag = 0xa6
+		case ldapFilterApprox:
+			tag = 0xa8
+		}
+		return berWrap(tag, ava.Bytes()), nil
+	default:
+		return nil, errors.New("不支持的 LDAP 过滤节点类型")
+	}
 }
 
 func dialLDAP(ctx context.Context, rawURL string, insecureTLS bool) (net.Conn, error) {
@@ -328,12 +655,7 @@ func ldapSimpleBind(conn net.Conn, msgID int, dn, password string) error {
 	return nil
 }
 
-func ldapSearchEquality(conn net.Conn, msgID int, baseDN, attr, value string) (string, map[string][]string, error) {
-	var eq bytes.Buffer
-	eq.Write(berOctetString(attr))
-	eq.Write(berOctetString(value))
-	filter := berWrap(0xa3, eq.Bytes()) // equalityMatch [3]
-
+func ldapSearchFilter(conn net.Conn, msgID int, baseDN string, filter []byte) (string, map[string][]string, error) {
 	var body bytes.Buffer
 	body.Write(berOctetString(baseDN))
 	body.Write(berEnum(2))   // wholeSubtree

@@ -149,6 +149,21 @@ func (s *Service) handleUpsertSSOProvider(w http.ResponseWriter, r *http.Request
 			fail(w, http.StatusUnprocessableEntity, errMsg)
 			return
 		}
+	} else {
+		if kind == "ldap" {
+			if uf := cfgString(in.Config, "userFilter", ""); uf != "" {
+				if err := ValidateLDAPUserFilter(uf); err != nil {
+					fail(w, http.StatusUnprocessableEntity, "LDAP 用户过滤条件无效: "+err.Error())
+					return
+				}
+			}
+		} else if kind == "oidc" {
+			if cfgString(in.Config, "idTokenSigningAlg", cfgString(in.Config, "signatureAlg", "")) != "" &&
+				resolveConfiguredOIDCAlg(in.Config, false) == "" {
+				fail(w, http.StatusUnprocessableEntity, "OIDC 签名算法仅支持 RS256、ES256 或 HS256")
+				return
+			}
+		}
 	}
 
 	var existingCipher []byte
@@ -240,6 +255,9 @@ func validateSSOConfig(kind string, cfg map[string]any) string {
 				return "OIDC 配置地址无效: " + field
 			}
 		}
+		if alg := resolveConfiguredOIDCAlg(cfg, false); alg == "" {
+			return "OIDC 签名算法仅支持 RS256、ES256 或 HS256"
+		}
 		return ""
 	}
 	if str("url") == "" {
@@ -248,7 +266,28 @@ func validateSSOConfig(kind string, cfg map[string]any) string {
 	if str("userDnTemplate") == "" && str("baseDn") == "" {
 		return "LDAP 配置必须提供 baseDn 或 userDnTemplate"
 	}
+	if uf := str("userFilter"); uf != "" {
+		if err := ValidateLDAPUserFilter(uf); err != nil {
+			return "LDAP 用户过滤条件无效: " + err.Error()
+		}
+	}
 	return ""
+}
+
+func resolveConfiguredOIDCAlg(cfg map[string]any, defaultRS256 bool) string {
+	raw := strings.ToUpper(strings.TrimSpace(cfgString(cfg, "idTokenSigningAlg", cfgString(cfg, "signatureAlg", ""))))
+	if raw == "" {
+		if defaultRS256 {
+			return "RS256"
+		}
+		return "RS256"
+	}
+	switch raw {
+	case "RS256", "ES256", "HS256":
+		return raw
+	default:
+		return ""
+	}
 }
 
 func (s *Service) handlePublicSSOProviders(w http.ResponseWriter, r *http.Request) {
@@ -497,7 +536,8 @@ RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &veri
 		return
 	}
 
-	claims, err := verifyOIDCIDToken(r.Context(), client, tokenPayload.IDToken, disc.Issuer, cfgString(rec.Config, "clientId", ""), nonce, disc.JWKSURI, rec.Secret)
+	expectedAlg := resolveConfiguredOIDCAlg(rec.Config, true)
+	claims, err := verifyOIDCIDToken(r.Context(), client, tokenPayload.IDToken, disc.Issuer, cfgString(rec.Config, "clientId", ""), nonce, disc.JWKSURI, rec.Secret, expectedAlg)
 	if err != nil {
 		fail(w, http.StatusUnauthorized, "OIDC 身份令牌校验失败: "+err.Error())
 		return
@@ -733,8 +773,14 @@ func claimStringSlice(claims map[string]any, key string) []string {
 	}
 }
 
-// verifyOIDCIDToken verifies JWT signature (RS256, ES256, HS256) and standard OIDC claims (iss, aud, exp, nonce).
-func verifyOIDCIDToken(ctx context.Context, client *http.Client, rawToken, expectedIssuer, expectedAudience, expectedNonce, jwksURI, clientSecret string) (map[string]any, error) {
+// verifyOIDCIDToken verifies JWT signature against the provider-pinned algorithm
+// (RS256, ES256, or HS256 — never trusting the untrusted token header alg to select
+// verification mode) and standard OIDC claims (iss, aud, exp, nonce).
+func verifyOIDCIDToken(ctx context.Context, client *http.Client, rawToken, expectedIssuer, expectedAudience, expectedNonce, jwksURI, clientSecret, expectedAlg string) (map[string]any, error) {
+	expectedAlg = strings.ToUpper(strings.TrimSpace(expectedAlg))
+	if expectedAlg != "RS256" && expectedAlg != "ES256" && expectedAlg != "HS256" {
+		return nil, fmt.Errorf("invalid pinned jwt alg %q", expectedAlg)
+	}
 	parts := strings.Split(rawToken, ".")
 	if len(parts) != 3 {
 		return nil, errors.New("malformed jwt")
@@ -758,8 +804,11 @@ func verifyOIDCIDToken(ctx context.Context, client *http.Client, rawToken, expec
 	if err := json.Unmarshal(headerBytes, &hdr); err != nil {
 		return nil, errors.New("invalid jwt header json")
 	}
+	if hdr.Alg != expectedAlg {
+		return nil, fmt.Errorf("jwt alg %q does not match provider configured alg %q", hdr.Alg, expectedAlg)
+	}
 	signingInput := []byte(parts[0] + "." + parts[1])
-	switch hdr.Alg {
+	switch expectedAlg {
 	case "HS256":
 		if clientSecret == "" {
 			return nil, errors.New("missing client secret for HS256")
@@ -773,11 +822,9 @@ func verifyOIDCIDToken(ctx context.Context, client *http.Client, rawToken, expec
 		if jwksURI == "" {
 			return nil, errors.New("missing jwks_uri")
 		}
-		if err := verifyJWKS(ctx, client, jwksURI, hdr.Alg, hdr.Kid, signingInput, sigBytes); err != nil {
+		if err := verifyJWKS(ctx, client, jwksURI, expectedAlg, hdr.Kid, signingInput, sigBytes); err != nil {
 			return nil, err
 		}
-	default:
-		return nil, fmt.Errorf("unsupported jwt alg %q", hdr.Alg)
 	}
 
 	var claims map[string]any
