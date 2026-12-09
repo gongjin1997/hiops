@@ -25,15 +25,15 @@ func TestAppModelReleaseDictionaryAndPortableGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(configcenter.DictionarySchema + delivery.Schema + delivery.PreparationSchema + configcenter.Schema); err != nil {
+	if _, err = db.Exec(configcenter.DictionarySchema + delivery.Schema + delivery.PreparationSchema + configcenter.UnifiedDictionarySchema + configcenter.Schema); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec(`INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,encrypt_tag,parameter_type,appid,version_tag,version_time) VALUES
  ('p','ops-release',$1,'1','global','ALL','last',1),('foreign','ops-release','wrong','0','global','other','last',2)`, httpx.LegacySecretPrefix+base64.RawStdEncoding.EncodeToString(sealed)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`INSERT INTO sys_data_dictionary_t(dic_code,dic_name,dic_ext_value1) VALUES
- ('releaseVersion','Version','IAC_PARAM(ops-release)'),('` + httpx.LegacyDisableUploadSetting + `','Disabled','true');
+	if _, err = db.Exec(`INSERT INTO config_dictionaries(id,namespace,code,name,ext_value1) VALUES
+ ('d_relver','platform','releaseVersion','Version','IAC_PARAM(ops-release)'),('d_dis','platform','` + httpx.LegacyDisableUploadSetting + `','Disabled','true');
  INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES
  ('ops_configlabel_t','settings','{"appId":"owner","labelName":"部署参数"}'),
  ('ops_configparams_t','secret','{"confId":"settings","key":"TOKEN","type":"pwd","value":"source-secret"}'),
@@ -89,7 +89,7 @@ func TestAppModelReleaseDictionaryAndPortableGroup(t *testing.T) {
 			t.Fatal("disabled or cross-environment export was not blocked", app, denied, err)
 		}
 	}
-	if _, err := db.Exec(`UPDATE sys_data_dictionary_t SET dic_ext_value1='false' WHERE dic_code='` + httpx.LegacyDisableUploadSetting + `'`); err != nil {
+	if _, err := db.Exec(`UPDATE config_dictionaries SET ext_value1='false', value='false' WHERE namespace='platform' AND code='` + httpx.LegacyDisableUploadSetting + `'`); err != nil {
 		t.Fatal(err)
 	}
 	reply := export("owner")

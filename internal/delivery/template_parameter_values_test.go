@@ -10,12 +10,13 @@ import (
 	"strings"
 	"testing"
 
+	"hiops/internal/configcenter"
 	"hiops/internal/objectstore"
 )
 
 func TestEngineeringTemplateParameterSources(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(PreparationSchema); err != nil {
+	if _, err := db.Exec(PreparationSchema + configcenter.UnifiedDictionarySchema); err != nil {
 		t.Fatal(err)
 	}
 	seedPreparation(t, db)

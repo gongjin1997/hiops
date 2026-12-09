@@ -13,11 +13,13 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"hiops/internal/configcenter"
 )
 
 func TestLegacyJDK8ServiceParameterImportsAndSelection(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(PreparationSchema + SpecificationSchema + ParameterImportSchema + ParameterImportWorkSchema + `
+	if _, err := db.Exec(PreparationSchema + configcenter.UnifiedDictionarySchema + SpecificationSchema + ParameterImportSchema + ParameterImportWorkSchema + `
 INSERT INTO legacy_deploy_project(id,name,version) VALUES('key-fixture','fixture','1.0');
 INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('key-fixture','{}');`); err != nil {
 		t.Fatal(err)
@@ -163,7 +165,7 @@ FROM legacy_deploy_parameter_version WHERE appid='app' AND parameter_type='servi
 
 func TestServiceParameterImportWhitespace(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(PreparationSchema + ParameterImportSchema + ParameterImportWorkSchema + `
+	if _, err := db.Exec(PreparationSchema + configcenter.UnifiedDictionarySchema + ParameterImportSchema + ParameterImportWorkSchema + `
 INSERT INTO legacy_deploy_project(id,name,version) VALUES('whitespace','fixture','1.0');
 INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('whitespace','{}');`); err != nil {
 		t.Fatal(err)

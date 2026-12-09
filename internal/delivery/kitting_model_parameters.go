@@ -24,7 +24,7 @@ func resolveKittingRuleProject(ctx context.Context, tx *sql.Tx, opts Options, re
 	}
 
 	var available bool
-	if err := tx.QueryRowContext(ctx, "SELECT to_regclass('legacy_deploy_config') IS NOT NULL AND to_regclass('legacy_deploy_parameter_version') IS NOT NULL").Scan(&available); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT to_regclass('config_dictionaries') IS NOT NULL AND to_regclass('legacy_deploy_parameter_version') IS NOT NULL").Scan(&available); err != nil {
 		return nil, "", err
 	}
 	ruleset := defaultModelKittingRuleset
@@ -33,8 +33,8 @@ func resolveKittingRuleProject(ctx context.Context, tx *sql.Tx, opts Options, re
 		return ruleProject, ruleset, nil
 	}
 	var from string
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT value FROM legacy_deploy_config
- WHERE key_name=$1 ORDER BY last_updated_time DESC NULLS LAST,id LIMIT 1),'')`, sourceKey).Scan(&from); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT value FROM config_dictionaries
+ WHERE namespace='delivery' AND code=$1 ORDER BY updated_at DESC NULLS LAST,id LIMIT 1),'')`, sourceKey).Scan(&from); err != nil {
 		return nil, "", err
 	}
 	var rows *sql.Rows
@@ -45,8 +45,8 @@ func resolveKittingRuleProject(ctx context.Context, tx *sql.Tx, opts Options, re
  AND lower(key_name)=ANY($2::text[])
  ORDER BY lower(key_name),(appid=$1) DESC,last_updated_time DESC NULLS LAST,version_time DESC,id`, app, pq.Array(keys))
 	} else {
-		rows, err = tx.QueryContext(ctx, `SELECT DISTINCT ON (lower(key_name)) lower(key_name),key_name,coalesce(value,''),'',''
- FROM legacy_deploy_config WHERE lower(key_name)=ANY($1::text[]) ORDER BY lower(key_name),last_updated_time DESC NULLS LAST,id`, pq.Array(keys))
+		rows, err = tx.QueryContext(ctx, `SELECT DISTINCT ON (lower(code)) lower(code),code,coalesce(value,''),'',''
+ FROM config_dictionaries WHERE namespace='delivery' AND lower(code)=ANY($1::text[]) ORDER BY lower(code),updated_at DESC NULLS LAST,id`, pq.Array(keys))
 	}
 	if err != nil {
 		return nil, "", err

@@ -35,7 +35,7 @@ const fileFlowContents = "application settings for two registered test nodes\n"
 func newModelFileFlow(t *testing.T) *modelFileFlow {
 	t.Helper()
 	db := modelDB(t)
-	if _, err := db.Exec(RuntimeWorkSchema + configcenter.DictionarySchema); err != nil {
+	if _, err := db.Exec(RuntimeWorkSchema + configcenter.DictionarySchema + configcenter.UnifiedDictionarySchema); err != nil {
 		t.Fatal(err)
 	}
 	f := &modelFileFlow{catalogFlowFixture: &catalogFlowFixture{runtimeStepFixture: &runtimeStepFixture{t: t}}, allow: true, observed: map[string]ModelFileObservation{}}
@@ -263,7 +263,7 @@ func TestModelFilePausedExpiryAndRevocationPostgres(t *testing.T) {
 
 func TestModelFileAdmittedDefinitionsAndFunctionsPostgres(t *testing.T) {
 	f := newModelFileFlow(t)
-	if _, err := f.s.db.Exec(`INSERT INTO sys_data_dictionary_t(dic_code,dic_name,dic_ext_value1) VALUES('fileName','test source','approved.txt')`); err != nil {
+	if _, err := f.s.db.Exec(`INSERT INTO config_dictionaries(id,namespace,code,name,ext_value1) VALUES('d_fn','platform','fileName','test source','approved.txt')`); err != nil {
 		t.Fatal(err)
 	}
 	steps := fileFlowSteps()

@@ -111,11 +111,11 @@ func (s service) readPackagePage(r *http.Request) (values, error) {
 	}
 	var upload string
 	var hasDict bool
-	if err = tx.QueryRowContext(r.Context(), `SELECT to_regclass('sys_data_dictionary_t') IS NOT NULL`).Scan(&hasDict); err != nil {
+	if err = tx.QueryRowContext(r.Context(), `SELECT to_regclass('config_dictionaries') IS NOT NULL`).Scan(&hasDict); err != nil {
 		return nil, err
 	}
 	if hasDict {
-		err = tx.QueryRowContext(r.Context(), "SELECT coalesce((SELECT dic_ext_value1 FROM sys_data_dictionary_t WHERE dic_code='supportUploadFile'),'')").Scan(&upload)
+		err = tx.QueryRowContext(r.Context(), "SELECT coalesce((SELECT coalesce(ext_value1,value,'') FROM config_dictionaries WHERE namespace='platform' AND code='supportUploadFile'),'')").Scan(&upload)
 		if err != nil {
 			return nil, err
 		}

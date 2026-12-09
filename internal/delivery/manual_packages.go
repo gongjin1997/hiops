@@ -155,7 +155,7 @@ func (s service) manualUpload(m *http.ServeMux, wrap func(http.Handler) http.Han
 }
 func allowedManualFile(ctx context.Context, tx *sql.Tx, name string) (bool, error) {
 	var allowed string
-	e := tx.QueryRowContext(ctx, "SELECT coalesce(dic_ext_value1,'') FROM sys_data_dictionary_t WHERE dic_code='commonFileTypeWhiteList' AND dic_parent_code='FileTypeWhiteListGroup' ORDER BY dic_id LIMIT 1").Scan(&allowed)
+	e := tx.QueryRowContext(ctx, "SELECT coalesce(ext_value1,value,'') FROM config_dictionaries WHERE namespace='platform' AND code='commonFileTypeWhiteList' AND parent_code='FileTypeWhiteListGroup' ORDER BY dic_id LIMIT 1").Scan(&allowed)
 	if e != nil {
 		return false, e
 	}

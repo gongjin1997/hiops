@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"io"
@@ -86,7 +87,7 @@ func TestTemplateStorageBucketList(t *testing.T) {
 
 func TestTemplateProjectParamsDictionary(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(PreparationSchema); err != nil {
+	if _, err := db.Exec(PreparationSchema + configcenter.UnifiedDictionarySchema); err != nil {
 		t.Fatal(err)
 	}
 	read := func(opts Options, code string, want map[string]string) {
@@ -122,7 +123,7 @@ func TestTemplateProjectParamsDictionary(t *testing.T) {
 		{httpx.LegacyGlobalStoreEndpointKey, "http://fixture-user:fixture-only@fixture.invalid"},
 		{"Global.cloud-ak", "some-test-key"}, {"Global.cloud-sk", "some-test-secret"},
 	} {
-		if _, err := db.Exec("INSERT INTO legacy_deploy_config(id,type,key_name,value) VALUES($1,'text',$2,$3)", fmt.Sprint(i), row[0], row[1]); err != nil {
+		if _, err := db.Exec("INSERT INTO config_dictionaries(id,namespace,item_type,code,name,value) VALUES($1,'delivery','text',$2,$2,$3)", fmt.Sprint(i), row[0], row[1]); err != nil {
 			t.Fatal(err)
 		}
 	}

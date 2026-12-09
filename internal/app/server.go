@@ -941,6 +941,21 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	auditSearch := auditpkg.SearchService{DB: s.DB, PlatformAuth: s.actor, ProjectAuth: s.project}
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/audit-logs", Permission: iam.PermSystemOpLogRead, Scope: httpx.ScopePlatform}, auditSearch.ListPlatformAuditLogs)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/audit-logs", Permission: iam.PermAuditLogRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, auditSearch.ListEnvAuditLogs)
+	dictSvc := configcenter.UnifiedDictionaryService{
+		ControlDB: s.DB,
+		EnvDB: func(ctx context.Context, project string) (*sql.DB, func(), error) {
+			scoped, cleanup, err := s.openStackOpsScope(ctx, project)
+			if err != nil {
+				return nil, nil, err
+			}
+			return scoped.DB, cleanup, nil
+		},
+		ProjectAuth: s.project,
+	}
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/dictionaries", Permission: iam.PermConfigItemRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.List)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/dictionaries", Permission: iam.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Create)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/dictionaries/{id}", Permission: iam.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Update)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/dictionaries/{id}", Permission: iam.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Delete)
 	relSvc := s.releaseService()
 	relSvc.RegisterCatalog(m)
 	s.registerNodeEnrollment(m)

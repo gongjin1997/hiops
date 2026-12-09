@@ -78,8 +78,15 @@ func TestBuiltInSeedDataIntegrity(t *testing.T) {
 		t.Fatalf("fresh install must not seed menu tables: items=%d i18n=%d", menuRows, menuI18nRows)
 	}
 
-	// 2. Built-in dictionary: exact row count, unique codes, referential integrity, neutral labels, no retired product catalog.
-	dictRows, err := db.Query(`SELECT dic_code, dic_name, dic_parent_code, coalesce(dic_desc,''), coalesce(dic_ext_value1,'') FROM sys_data_dictionary_t ORDER BY dic_id`)
+	// 2. Built-in dictionary: single config_dictionaries table only (legacy tables dropped), exact row count, unique codes, referential integrity, neutral labels, no retired product catalog.
+	var oldPlatExists, oldDelivExists bool
+	if err := db.QueryRow(`SELECT to_regclass('sys_data_dictionary_t') IS NOT NULL, to_regclass('legacy_deploy_config') IS NOT NULL`).Scan(&oldPlatExists, &oldDelivExists); err != nil {
+		t.Fatal(err)
+	}
+	if oldPlatExists || oldDelivExists {
+		t.Fatalf("legacy dictionary tables must be dropped after v112: sys_data_dictionary_t=%t legacy_deploy_config=%t", oldPlatExists, oldDelivExists)
+	}
+	dictRows, err := db.Query(`SELECT code, name, parent_code, coalesce(description,''), coalesce(ext_value1,'') FROM config_dictionaries WHERE namespace='platform' ORDER BY dic_id`)
 	if err != nil {
 		t.Fatal(err)
 	}

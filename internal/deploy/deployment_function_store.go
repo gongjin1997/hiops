@@ -48,8 +48,8 @@ func (s service) deploymentFunctionResolver(tx *sql.Tx) DeploymentFunctionResolv
 			}
 			// The original dictionary endpoint omitted its code filter for an
 			// empty code. Use the same ordering as the system dictionary page.
-			const query = `SELECT dic_ext_value1 FROM sys_data_dictionary_t
-WHERE ($1='' OR dic_code=$1) ORDER BY created_date DESC,dic_id LIMIT 1`
+			const query = `SELECT coalesce(ext_value1,value) FROM config_dictionaries
+WHERE namespace='platform' AND ($1='' OR code=$1) ORDER BY created_at DESC,dic_id LIMIT 1`
 			var value sql.NullString
 			err := tx.QueryRowContext(ctx, query, code).Scan(&value)
 			if errors.Is(err, sql.ErrNoRows) {

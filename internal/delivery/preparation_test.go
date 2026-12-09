@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/configcenter"
 	"hiops/internal/objectstore"
 )
 
@@ -35,7 +36,7 @@ type preparationSuite struct {
 func provisionPreparation(t *testing.T) (*sql.DB, *httptest.Server) {
 	t.Helper()
 	db := isolatedDB(t)
-	if _, err := db.Exec(PreparationSchema); err != nil {
+	if _, err := db.Exec(PreparationSchema + configcenter.UnifiedDictionarySchema); err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
@@ -52,8 +53,11 @@ func seedPreparation(t *testing.T, db *sql.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sqlText := strings.ReplaceAll(string(fixture),
+		"INSERT INTO deploy_config(id,pid,type,key_name,value) VALUES\n('fixture-prefix','0','text','test.script.version.prefix','test-'),('fixture-label','0','text','M1.Template-A.start.label','青,CORE');",
+		"INSERT INTO config_dictionaries(id,namespace,parent_id,parent_code,item_type,code,name,value) VALUES\n('fixture-prefix','delivery','0','0','text','test.script.version.prefix','test.script.version.prefix','test-'),('fixture-label','delivery','0','0','text','M1.Template-A.start.label','M1.Template-A.start.label','青,CORE');")
 	names := regexp.MustCompile(`\bdeploy_(project|progress|service_log|service_history|service_list|config|parameter_version|service_specification)\b`)
-	if _, err := db.Exec(names.ReplaceAllString(string(fixture), "legacy_deploy_${1}")); err != nil {
+	if _, err := db.Exec(names.ReplaceAllString(sqlText, "legacy_deploy_${1}")); err != nil {
 		t.Fatal(err)
 	}
 }

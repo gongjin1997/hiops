@@ -23,7 +23,7 @@ type catalogFlowFixture struct {
 func newCatalogFlow(t *testing.T) *catalogFlowFixture {
 	t.Helper()
 	db := modelDB(t)
-	if _, err := db.Exec(RuntimeWorkSchema + configcenter.DictionarySchema); err != nil {
+	if _, err := db.Exec(RuntimeWorkSchema + configcenter.DictionarySchema + configcenter.UnifiedDictionarySchema); err != nil {
 		t.Fatal(err)
 	}
 	f := &catalogFlowFixture{runtimeStepFixture: &runtimeStepFixture{t: t}}
@@ -337,8 +337,8 @@ func TestModelStackStatusOperationMetadata(t *testing.T) {
 
 func TestModelCreateStackEnvironmentScriptRulePostgres(t *testing.T) {
 	f := newCatalogFlow(t)
-	if _, err := f.s.db.Exec(`INSERT INTO sys_data_dictionary_t(dic_code,dic_name,dic_parent_code,dic_ext_value1)
-VALUES ('script_risk_patterns','目录仿真规则','0','true'),('fixture_catalog_risk','部署规则','script_risk_patterns','^catalog-display-only$')`); err != nil {
+	if _, err := f.s.db.Exec(`INSERT INTO config_dictionaries(id,namespace,code,name,parent_code,ext_value1)
+VALUES ('d_srp','platform','script_risk_patterns','目录仿真规则','0','true'),('d_cat','platform','fixture_catalog_risk','部署规则','script_risk_patterns','^catalog-display-only$')`); err != nil {
 		t.Fatal(err)
 	}
 	run := func(name string) (string, string) {
@@ -362,7 +362,7 @@ VALUES ('script_risk_patterns','目录仿真规则','0','true'),('fixture_catalo
 		taskLogFamily, job) != 1 {
 		t.Fatal("original member risk check was not enforced")
 	}
-	if _, err := f.s.db.Exec("UPDATE sys_data_dictionary_t SET dic_ext_value1='false' WHERE dic_code='script_risk_patterns'"); err != nil {
+	if _, err := f.s.db.Exec("UPDATE config_dictionaries SET ext_value1='false', value='false' WHERE namespace='platform' AND code='script_risk_patterns'"); err != nil {
 		t.Fatal(err)
 	}
 	job, group = run("环境规则停用")

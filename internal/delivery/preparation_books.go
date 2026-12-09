@@ -245,7 +245,7 @@ func (s service) registerDictionaryBooks(mux *http.ServeMux, wrap func(http.Hand
 			return
 		}
 		defer tx.Rollback()
-		rows, err := prepRows(r.Context(), tx, dictionaryFields, dictionaryTable, " ORDER BY pid,key_name LIMIT 1000")
+		rows, err := prepRows(r.Context(), tx, dictionaryFields, dictionaryTable, " WHERE namespace='delivery' ORDER BY parent_id,code LIMIT 1000")
 		if err != nil {
 			wire.Write(w, r, dbError())
 			return
@@ -278,7 +278,7 @@ func saveDictionaryBook(tx *sql.Tx, r *http.Request, rows []object) (result, err
 			return bad(reason), err
 		}
 		var exists bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM legacy_deploy_config WHERE id=$1)", id).Scan(&exists); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM config_dictionaries WHERE namespace='delivery' AND id=$1)", id).Scan(&exists); err != nil {
 			return result{}, err
 		}
 		checkID := ""

@@ -62,7 +62,7 @@ func prepRows(ctx context.Context, tx *sql.Tx, fields []preparationField, table,
 			case time.Time:
 				item[f.key] = date(&v)
 			case nil:
-				if strings.HasSuffix(f.column, "_time") || f.column == "batch_id" && table == "legacy_deploy_service_log" {
+				if strings.HasSuffix(f.column, "_time") || strings.HasSuffix(f.column, "_at") || f.column == "batch_id" && table == "legacy_deploy_service_log" {
 					item[f.key] = nil
 				} else {
 					item[f.key] = ""
@@ -77,6 +77,10 @@ func prepRows(ctx context.Context, tx *sql.Tx, fields []preparationField, table,
 }
 
 func pagedPreparation(tx *sql.Tx, r *http.Request, fields []preparationField, table, order string, filters []preparationField) (result, error) {
+	return pagedPreparationWhere(tx, r, fields, table, "true", order, filters)
+}
+
+func pagedPreparationWhere(tx *sql.Tx, r *http.Request, fields []preparationField, table, baseWhere, order string, filters []preparationField) (result, error) {
 	q := r.URL.Query()
 	page, pageErr := strconv.ParseInt(strings.TrimSpace(q.Get("pageNum")), 10, 32)
 	size, sizeErr := strconv.ParseInt(strings.TrimSpace(q.Get("pageSize")), 10, 32)
@@ -86,7 +90,10 @@ func pagedPreparation(tx *sql.Tx, r *http.Request, fields []preparationField, ta
 	if page < 1 || size < 1 {
 		return bad("分页参数异常"), nil
 	}
-	where := " WHERE true"
+	if strings.TrimSpace(baseWhere) == "" {
+		baseWhere = "true"
+	}
+	where := " WHERE " + baseWhere
 	var args []any
 	for _, f := range filters {
 		if value := strings.Join(q[f.key], ","); value != "" {

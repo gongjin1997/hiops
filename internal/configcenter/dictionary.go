@@ -13,6 +13,7 @@ import (
 	"github.com/lib/pq"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 const DictionaryPath = httpx.LegacyPrefix + "/system/api/dictionary"
@@ -21,11 +22,11 @@ const DictionaryPath = httpx.LegacyPrefix + "/system/api/dictionary"
 var DictionarySchema string
 
 const DictionaryProjection = `jsonb_strip_nulls(jsonb_build_object(
- 'dicId',dic_id,'dicName',dic_name,'dicCode',dic_code,'dicParentCode',dic_parent_code,'dicOrderNum',dic_order_num,'dicDesc',dic_desc,
- 'dicExtValue1',dic_ext_value1,'dicExtValue2',dic_ext_value2,'dicExtValue3',dic_ext_value3,'dicExtValue4',dic_ext_value4,
- 'dicRemark',dic_remark,'createdBy',created_by,'lastUpdatedBy',last_updated_by,
- 'createdDate',to_char(created_date AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS'),
- 'lastUpdatedDate',to_char(last_updated_date AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS')))`
+ 'dicId',dic_id,'dicName',name,'dicCode',code,'dicParentCode',parent_code,'dicOrderNum',order_num,'dicDesc',description,
+ 'dicExtValue1',ext_value1,'dicExtValue2',ext_value2,'dicExtValue3',ext_value3,'dicExtValue4',ext_value4,
+ 'dicRemark',remark,'createdBy',created_by,'lastUpdatedBy',updated_by,
+ 'createdDate',to_char(created_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS'),
+ 'lastUpdatedDate',to_char(updated_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI:SS')))`
 
 var dictCode = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,32}$`)
 var dictName = regexp.MustCompile(`^[一-龥a-zA-Z0-9_.-]{1,32}$`)
@@ -77,9 +78,9 @@ func (s systemConfigService) dictionary(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		q := r.URL.Query()
-		const src = `FROM sys_data_dictionary_t
-  WHERE ($1='' OR dic_parent_code=$1) AND ($2='' OR dic_code=$2) AND ($3='' OR dic_name ~ $3 OR dic_code ~ $3)`
-		res, err := httpx.SystemList(r.Context(), s.db, p, DictionaryProjection, src, "created_date DESC,dic_id", q.Get("dicParentCode"), q.Get("dicCode"), q.Get("keyword"))
+		const src = `FROM config_dictionaries
+  WHERE namespace='platform' AND ($1='' OR parent_code=$1) AND ($2='' OR code=$2) AND ($3='' OR name ~ $3 OR code ~ $3)`
+		res, err := httpx.SystemList(r.Context(), s.db, p, DictionaryProjection, src, "created_at DESC,dic_id", q.Get("dicParentCode"), q.Get("dicCode"), q.Get("keyword"))
 		httpx.SystemResult(w, res, err)
 		return
 	}
@@ -136,9 +137,9 @@ func (s systemConfigService) changeDictionary(r *http.Request, v httpx.PortalVie
 	switch r.Method {
 	case "POST":
 		var duplicateCode, duplicateName, validParent bool
-		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sys_data_dictionary_t WHERE dic_code=$1),
-  EXISTS(SELECT 1 FROM sys_data_dictionary_t WHERE dic_name=$2),
-  $3='0' OR EXISTS(SELECT 1 FROM sys_data_dictionary_t WHERE dic_code=$3)`, in.Code, in.Name, in.Parent).Scan(&duplicateCode, &duplicateName, &validParent)
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM config_dictionaries WHERE namespace='platform' AND code=$1),
+  EXISTS(SELECT 1 FROM config_dictionaries WHERE namespace='platform' AND name=$2),
+  $3='0' OR EXISTS(SELECT 1 FROM config_dictionaries WHERE namespace='platform' AND code=$3)`, in.Code, in.Name, in.Parent).Scan(&duplicateCode, &duplicateName, &validParent)
 		if err != nil {
 			return nil, err
 		}
@@ -151,12 +152,12 @@ func (s systemConfigService) changeDictionary(r *http.Request, v httpx.PortalVie
 		if !validParent {
 			return httpx.SystemFailure("父项不存在"), nil
 		}
-		result["data"], err = dictionaryItem(tx.QueryRowContext(ctx, `INSERT INTO sys_data_dictionary_t(dic_code,dic_name,dic_parent_code,dic_order_num,
-  dic_desc,dic_ext_value1,dic_ext_value2,dic_ext_value3,dic_ext_value4,dic_remark,created_by,last_updated_by)
-  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11) RETURNING `+DictionaryProjection, in.Code, in.Name, in.Parent, in.Order, in.Desc, in.Value1, in.Value2, in.Value3, in.Value4, in.Remark, v.ID))
+		result["data"], err = dictionaryItem(tx.QueryRowContext(ctx, `INSERT INTO config_dictionaries(id,namespace,parent_id,code,name,parent_code,order_num,
+  description,value,ext_value1,ext_value2,ext_value3,ext_value4,remark,created_by,updated_by)
+  VALUES($1,'platform','0',$2,$3,$4,$5,$6,$7,$7,$8,$9,$10,$11,$12,$12) RETURNING `+DictionaryProjection, "plat_"+store.UID(), in.Code, in.Name, in.Parent, in.Order, in.Desc, in.Value1, in.Value2, in.Value3, in.Value4, in.Remark, v.ID))
 	case "PUT":
 		// The released editor keeps the code, parent and ordering stable.
-		if err = tx.QueryRowContext(ctx, "SELECT dic_code FROM sys_data_dictionary_t WHERE dic_id=$1", in.ID).Scan(&target); errors.Is(err, sql.ErrNoRows) {
+		if err = tx.QueryRowContext(ctx, "SELECT code FROM config_dictionaries WHERE namespace='platform' AND dic_id=$1", in.ID).Scan(&target); errors.Is(err, sql.ErrNoRows) {
 			return httpx.SystemFailure("编辑对象不存在"), nil
 		}
 		if err != nil {
@@ -167,13 +168,13 @@ func (s systemConfigService) changeDictionary(r *http.Request, v httpx.PortalVie
 				*field = strings.TrimSpace(*field)
 			}
 		}
-		result["data"], err = dictionaryItem(tx.QueryRowContext(ctx, `UPDATE sys_data_dictionary_t SET dic_name=$2,
-  dic_desc=coalesce($3,dic_desc),dic_ext_value1=coalesce($4,dic_ext_value1),dic_ext_value2=coalesce($5,dic_ext_value2),
-  dic_ext_value3=coalesce($6,dic_ext_value3),dic_ext_value4=coalesce($7,dic_ext_value4),last_updated_by=$8,last_updated_date=now()
-  WHERE dic_id=$1 RETURNING `+DictionaryProjection, in.ID, in.Name, in.Desc, in.Value1, in.Value2, in.Value3, in.Value4, v.ID))
+		result["data"], err = dictionaryItem(tx.QueryRowContext(ctx, `UPDATE config_dictionaries SET name=$2,
+  description=coalesce($3,description),value=coalesce($4,value),ext_value1=coalesce($4,ext_value1),ext_value2=coalesce($5,ext_value2),
+  ext_value3=coalesce($6,ext_value3),ext_value4=coalesce($7,ext_value4),updated_by=$8,updated_at=now()
+  WHERE namespace='platform' AND dic_id=$1 RETURNING `+DictionaryProjection, in.ID, in.Name, in.Desc, in.Value1, in.Value2, in.Value3, in.Value4, v.ID))
 	case "DELETE":
 		// Children in all three published editor levels move through this same deletion.
-		err = tx.QueryRowContext(ctx, "SELECT dic_code FROM sys_data_dictionary_t WHERE dic_id=$1", in.ID).Scan(&target)
+		err = tx.QueryRowContext(ctx, "SELECT code FROM config_dictionaries WHERE namespace='platform' AND dic_id=$1", in.ID).Scan(&target)
 		if errors.Is(err, sql.ErrNoRows) {
 			return httpx.SystemFailure("删除对象不存在"), nil
 		}
@@ -181,8 +182,9 @@ func (s systemConfigService) changeDictionary(r *http.Request, v httpx.PortalVie
 			return nil, err
 		}
 		_, err = tx.ExecContext(ctx, `WITH RECURSIVE branch(code) AS (
-   SELECT dic_code FROM sys_data_dictionary_t WHERE dic_id=$1 UNION SELECT d.dic_code FROM sys_data_dictionary_t d JOIN branch b ON d.dic_parent_code=b.code
-  ) DELETE FROM sys_data_dictionary_t d USING branch WHERE d.dic_code=branch.code`, in.ID)
+   SELECT code FROM config_dictionaries WHERE namespace='platform' AND dic_id=$1
+   UNION SELECT d.code FROM config_dictionaries d JOIN branch b ON d.parent_code=b.code WHERE d.namespace='platform'
+  ) DELETE FROM config_dictionaries d USING branch WHERE d.namespace='platform' AND d.code=branch.code`, in.ID)
 		result["id"] = in.ID
 	}
 	var dbError *pq.Error

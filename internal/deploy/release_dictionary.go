@@ -19,11 +19,11 @@ type releaseSettingsReader interface {
 
 func (s service) releaseSetting(ctx context.Context, source releaseSettingsReader, code string) (string, error) {
 	var table bool
-	if err := source.QueryRowContext(ctx, `SELECT to_regclass('sys_data_dictionary_t') IS NOT NULL`).Scan(&table); err != nil || !table {
+	if err := source.QueryRowContext(ctx, `SELECT to_regclass('config_dictionaries') IS NOT NULL`).Scan(&table); err != nil || !table {
 		return "", err
 	}
 	var value string
-	err := source.QueryRowContext(ctx, `SELECT coalesce(dic_ext_value1,'') FROM sys_data_dictionary_t WHERE dic_code=$1`, code).Scan(&value)
+	err := source.QueryRowContext(ctx, `SELECT coalesce(ext_value1,value,'') FROM config_dictionaries WHERE namespace='platform' AND code=$1`, code).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

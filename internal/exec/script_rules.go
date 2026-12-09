@@ -23,8 +23,8 @@ type scriptRule struct {
 
 func ReadScriptRules(ctx context.Context, tx *sql.Tx) (ScriptRules, error) {
 	var result ScriptRules
-	rows, err := tx.QueryContext(ctx, `SELECT dic_name,dic_ext_value1 FROM sys_data_dictionary_t WHERE dic_parent_code='script_risk_patterns' AND coalesce(dic_ext_value1,'')<>''
- AND lower(coalesce((SELECT dic_ext_value1 FROM sys_data_dictionary_t WHERE dic_code='script_risk_patterns' ORDER BY dic_id LIMIT 1),''))<>'false' ORDER BY dic_order_num DESC NULLS LAST,dic_id`)
+	rows, err := tx.QueryContext(ctx, `SELECT name,coalesce(ext_value1,value,'') FROM config_dictionaries WHERE namespace='platform' AND parent_code='script_risk_patterns' AND coalesce(ext_value1,value,'')<>''
+ AND lower(coalesce((SELECT coalesce(ext_value1,value,'') FROM config_dictionaries WHERE namespace='platform' AND code='script_risk_patterns' ORDER BY dic_id LIMIT 1),''))<>'false' ORDER BY order_num DESC NULLS LAST,dic_id`)
 	if err != nil {
 		return result, err
 	}

@@ -196,7 +196,7 @@ func TestModelUpdateConfigInlineGroupAndNestedPostgres(t *testing.T) {
 
 func TestModelUpdateConfigRuntimeResolutionPostgres(t *testing.T) {
 	f := newUpdateConfigGraphFixture(t)
-	if _, err := f.s.db.Exec(`INSERT INTO sys_data_dictionary_t(dic_code,dic_name,dic_ext_value1) VALUES('regionCode','Test mapping','west')`); err != nil {
+	if _, err := f.s.db.Exec(`INSERT INTO config_dictionaries(id,namespace,code,name,ext_value1) VALUES('d_reg','platform','regionCode','Test mapping','west')`); err != nil {
 		t.Fatal(err)
 	}
 	f.s.authorizeDeploymentDictionary = func(context.Context, *sql.Tx, string) (bool, error) { return true, nil }

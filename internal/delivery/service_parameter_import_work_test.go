@@ -16,13 +16,14 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"hiops/internal/configcenter"
 	"hiops/internal/objectstore"
 	"hiops/internal/store"
 )
 
 func TestParameterImportLeaseProjectOrderAndReplacement(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(PreparationSchema + ParameterImportSchema + ParameterImportWorkSchema + `
+	if _, err := db.Exec(PreparationSchema + configcenter.UnifiedDictionarySchema + ParameterImportSchema + ParameterImportWorkSchema + `
 INSERT INTO legacy_deploy_project(id,name,version) VALUES('serial','fixture','v1'),('other','fixture','v1');
 INSERT INTO legacy_deploy_progress(id,deploy_preparation)
  VALUES('serial','{"8":{"retained":true}}'),('other','{"8":{"retained":true}}');`); err != nil {
@@ -119,7 +120,7 @@ INSERT INTO legacy_deploy_progress(id,deploy_preparation)
 
 func TestParameterImportRefusesChangedBindingBeforeGETAndVersionAfterGET(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(PreparationSchema + ParameterImportSchema + ParameterImportWorkSchema + `
+	if _, err := db.Exec(PreparationSchema + configcenter.UnifiedDictionarySchema + ParameterImportSchema + ParameterImportWorkSchema + `
 INSERT INTO legacy_deploy_project(id,name,version) VALUES('binding','fixture','v1');
 INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('binding','{"8":{"retained":true}}');`); err != nil {
 		t.Fatal(err)
@@ -196,7 +197,7 @@ INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('binding','{"8"
 
 func TestParameterImportHeadAcrossConcurrentAdmissionAndLostCommit(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(PreparationSchema + ParameterImportSchema + `
+	if _, err := db.Exec(PreparationSchema + configcenter.UnifiedDictionarySchema + ParameterImportSchema + `
 INSERT INTO legacy_deploy_project(id,name,version) VALUES('serial','fixture','v1'),('legacy','fixture','v1');
 INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('serial','{}'),('legacy','{}');
 INSERT INTO ` + store.LegacyTablePrefix + `service_parameter_import(project,file_path,version,actor) VALUES

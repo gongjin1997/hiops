@@ -13,16 +13,16 @@ import (
 
 func TestDeploymentFunctionEnvironmentReadsPostgres(t *testing.T) {
 	db := modelDB(t)
-	_, err := db.Exec(configcenter.DictionarySchema + delivery.Schema + delivery.PreparationSchema + `
+	_, err := db.Exec(configcenter.DictionarySchema + configcenter.UnifiedDictionarySchema + delivery.Schema + delivery.PreparationSchema + `
 CREATE TABLE projects(id text PRIMARY KEY,local_deployment_parameters boolean NOT NULL);
 INSERT INTO projects VALUES ('env-a',true);
-INSERT INTO sys_data_dictionary_t(dic_code,dic_name,dic_ext_value1) VALUES
- ('label','label','  abc  '),('blank','blank',''),('unset','unset',NULL),
- ('ref','ref','IAC_PARAM(label)'),('emptyRef','emptyRef','IAC_PARAM(noSuchKey)'),
- ('privateRef','privateRef','IAC_PARAM(private)'),('legacyRef','legacyRef','IAC_PARAM(legacy)'),
- ('sealed','sealed','` + httpx.LegacySecretPrefix + `fixture');
-INSERT INTO sys_data_dictionary_t(dic_code,dic_name,dic_ext_value1,created_date)
- VALUES ('newest','newest','newest row',now()+interval '1 hour');
+INSERT INTO config_dictionaries(id,namespace,code,name,ext_value1) VALUES
+ ('d1','platform','label','label','  abc  '),('d2','platform','blank','blank',''),('d3','platform','unset','unset',NULL),
+ ('d4','platform','ref','ref','IAC_PARAM(label)'),('d5','platform','emptyRef','emptyRef','IAC_PARAM(noSuchKey)'),
+ ('d6','platform','privateRef','privateRef','IAC_PARAM(private)'),('d7','platform','legacyRef','legacyRef','IAC_PARAM(legacy)'),
+ ('d8','platform','sealed','sealed','` + httpx.LegacySecretPrefix + `fixture');
+INSERT INTO config_dictionaries(id,namespace,code,name,ext_value1,created_at)
+ VALUES ('d9','platform','newest','newest','newest row',now()+interval '1 hour');
 INSERT INTO legacy_deploy_parameter_version
  (id,key_name,key_value,appid,parameter_type,version_tag,version_time,last_updated_time,encrypt_tag) VALUES
  ('a','label','other app','owner','global','last',1,now(),NULL),

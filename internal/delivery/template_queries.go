@@ -81,8 +81,8 @@ func projectParams(ctx context.Context, tx *sql.Tx, opts Options) (result, error
 	for key := range projectParamKeys {
 		keys = append(keys, key)
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT ON (key_name) key_name,coalesce(value,'')
- FROM legacy_deploy_config WHERE key_name=ANY($1) ORDER BY key_name,id`, pq.Array(keys))
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT ON (code) code,coalesce(value,'')
+ FROM config_dictionaries WHERE namespace='delivery' AND code=ANY($1) ORDER BY code,id`, pq.Array(keys))
 	if err != nil {
 		return result{}, err
 	}

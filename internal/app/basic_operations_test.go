@@ -252,7 +252,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 		t.Fatal(e)
 	}
 	wait(call("runscript", "changed-source", in, "200"), "fail")
-	exec("INSERT INTO sys_data_dictionary_t(dic_code,dic_parent_code,dic_name,dic_ext_value1) VALUES('no-observation','script_risk_patterns','巡检暂时停用','registered observation')")
+	exec("INSERT INTO config_dictionaries(id,namespace,code,parent_code,name,ext_value1) VALUES('d_no_check','platform','no-observation','script_risk_patterns','巡检暂时停用','registered observation')")
 	call("runscript", "risk-rule", in, "201")
 	in.Type = "pushfile"
 	in.Parameters = basicParameters{Path: "/outside/exchange/file"}

@@ -33,7 +33,7 @@ INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,mapping,parame
  ('removed','removed','accepted-before-delete','M','service','main','last',1),
  ('overlaid','overlaid','accepted-before-edit','M','service','main','last',1),
  ('global','overlaid','lost-global',NULL,'global','main','last',1)`)
-	exec(`INSERT INTO legacy_deploy_config(id,type,key_name,value) VALUES('timing-encryption','data','parameter.version.encrypt.keyword','secret')`)
+	exec(`INSERT INTO config_dictionaries(id,namespace,item_type,code,name,value) VALUES('timing-encryption','delivery','data','parameter.version.encrypt.keyword','parameter.version.encrypt.keyword','secret')`)
 	var created portalInput
 	identityRequest(t, handler, http.MethodPost, delivery.ParameterPrefix+"/create/project/service",
 		portalInput{"appid": "main", "mapping": "M", "keyName": "secret", "keyValue": "private-input-value"}, admin, 200, &created)

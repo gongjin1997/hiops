@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
 	"net/http"
 	"net/http/httptest"
@@ -22,12 +23,12 @@ func parameterImportFixtureScope() ParameterImportScope {
 
 func TestServiceParameterSourcesAndApplicationResolution(t *testing.T) {
 	db := isolatedDB(t)
-	if _, e := db.Exec(PreparationSchema + SpecificationSchema + ParameterImportSchema + ParameterImportWorkSchema); e != nil {
+	if _, e := db.Exec(PreparationSchema + SpecificationSchema + ParameterImportSchema + ParameterImportWorkSchema + configcenter.UnifiedDictionarySchema); e != nil {
 		t.Fatal(e)
 	}
 	_, e := db.Exec(`INSERT INTO legacy_deploy_project(id,name,version) VALUES('delivery','test','5.2');
  INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('delivery','{"9":{"preserved":true}}');
- INSERT INTO legacy_deploy_config(id,type,key_name,value) VALUES('rule','data','parameter.version.encrypt.keyword','password');
+ INSERT INTO config_dictionaries(id,namespace,item_type,code,name,value) VALUES('rule','delivery','data','parameter.version.encrypt.keyword','parameter.version.encrypt.keyword','password');
  INSERT INTO legacy_deploy_service_specification(id,service_name,app_id,template_match,parameter_name,cpu_apply,cpu_limit,memory_apply,memory_limit,node_apply)
  VALUES('spec','api','app','x','Web','100m','500m','200Mi','500Mi',2)`)
 	if e != nil {

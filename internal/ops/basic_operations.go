@@ -61,7 +61,7 @@ func basicResponse(w http.ResponseWriter, out httpx.JSONMap, err error) {
 	_ = json.NewEncoder(w).Encode(out)
 }
 func (s opsService) dictionaryRows(r *http.Request, condition string) ([]httpx.JSONMap, error) {
-	rows, err := s.db.QueryContext(r.Context(), "SELECT "+configcenter.DictionaryProjection+" FROM sys_data_dictionary_t WHERE "+condition+" ORDER BY dic_order_num DESC NULLS LAST,dic_id")
+	rows, err := s.db.QueryContext(r.Context(), "SELECT "+configcenter.DictionaryProjection+" FROM config_dictionaries WHERE namespace='platform' AND ("+condition+") ORDER BY order_num DESC NULLS LAST,dic_id")
 	if err != nil {
 		return nil, err
 	}
@@ -71,14 +71,14 @@ func (s opsService) productDictionary(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.authorize(w, r, false); !ok {
 		return
 	}
-	rows, err := s.dictionaryRows(r, `dic_code='PROD_CONFIG' OR dic_parent_code='PROD_CONFIG'`)
+	rows, err := s.dictionaryRows(r, `code='PROD_CONFIG' OR parent_code='PROD_CONFIG'`)
 	basicResponse(w, httpx.Succeeded(rows), err)
 }
 func (s opsService) fileTypes(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.authorize(w, r, false); !ok {
 		return
 	}
-	rows, err := s.dictionaryRows(r, `dic_parent_code='FileTypeWhiteListGroup' AND dic_code='commonFileTypeWhiteList'`)
+	rows, err := s.dictionaryRows(r, `parent_code='FileTypeWhiteListGroup' AND code='commonFileTypeWhiteList'`)
 	if err == nil && len(rows) == 0 {
 		basicResponse(w, httpx.JSONMap{"code": "201", "msg": "文件类型白名单获取失败!"}, nil)
 		return

@@ -17,8 +17,8 @@ import (
 
 func TestAppModelOriginalKittingJSONScopesAndBytes(t *testing.T) {
 	db := modelDB(t)
-	if _, err := db.Exec(configcenter.DictionarySchema + configcenter.Schema + `
-INSERT INTO sys_data_dictionary_t(dic_code,dic_name,dic_ext_value1) VALUES ('kittingBucket','齐套桶','kit');`); err != nil {
+	if _, err := db.Exec(configcenter.DictionarySchema + configcenter.UnifiedDictionarySchema + configcenter.Schema + `
+INSERT INTO config_dictionaries(id,namespace,code,name,ext_value1) VALUES ('d_kit','platform','kittingBucket','齐套桶','kit');`); err != nil {
 		t.Fatal(err)
 	}
 	const release = "r9"

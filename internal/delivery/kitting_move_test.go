@@ -13,12 +13,13 @@ import (
 	"sync"
 	"testing"
 
+	"hiops/internal/configcenter"
 	"hiops/internal/objectstore"
 )
 
 func TestKittingPushRetryWritesRealObjects(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(RulesSchema + RepositorySchema + PackageSchema + PackageWorkSchema + KittingWorkSchema + PreparationSchema); err != nil {
+	if _, err := db.Exec(RulesSchema + RepositorySchema + PackageSchema + PackageWorkSchema + KittingWorkSchema + PreparationSchema + configcenter.UnifiedDictionarySchema); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO legacy_deploy_project(id,name,version) VALUES('move-project','施工','1.2.3.4')`); err != nil {
