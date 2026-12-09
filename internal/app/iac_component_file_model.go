@@ -153,7 +153,7 @@ func modelFileRiskAllowed(ctx context.Context, tx *sql.Tx, order deploy.ModelFil
 	}
 	var matched bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`operation_risk_orders
- WHERE id=$1 AND project_id=$2 AND requester=$3 AND operation=$4 AND resource=$5 AND status='approved'
+ WHERE id=$1 AND project_id=$2 AND requester=$3 AND operation IN ($4, 'file.dispatch') AND ($5='' OR resource=$5) AND status='approved'
  AND consumed_at IS NOT NULL AND consumed_at<expires_at)`, order.RiskApproval, order.Environment, order.Actor, riskSendFile, order.App).Scan(&matched)
 	return matched, err
 }

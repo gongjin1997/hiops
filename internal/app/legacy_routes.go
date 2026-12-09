@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"hiops/internal/approval"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
@@ -159,6 +160,9 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 		AuthorizeDeploymentDictionary:       s.authorizeDeploymentDictionary,
 		AuthorizeProtectedParameterDefaults: s.authorizeProtectedParameterDefaults, AuthorizeStackDeploy: s.authorizeDeploymentAction,
 		AuthorizeLibraryModel: s.authorizeLibraryModel, AuthorizeLibraryRead: s.authorizeLibraryObjectRead,
+		AuthorizeProtectedTarget: func(r *http.Request, targetEnv, changePlanID string) (string, string, error) {
+			return approval.EnforceProtectedTargetChange(r.Context(), s.platformServer().DB, s.legacyProject(), targetEnv, changePlanID)
+		},
 	}
 	deploy.RegisterWithStorageSources(mux, s.DB, s.legacyAccess, modelAudit, s.options.AppDeploy, modelSources)
 	software.SetAuditRecorder(func(ctx context.Context, db software.AuditExec, project, actor, action, resourceType, resourceID, legacyRef string, detail map[string]any) error {

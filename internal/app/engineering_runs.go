@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+	"hiops/internal/approval"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
@@ -233,6 +234,48 @@ func (s *Server) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in engineer
 		}
 		if in.action != "" {
 			snapshot["runtimeWriteAction"] = in.action
+		}
+		if in.stage == "deploy" {
+			params := mapField(snapshot, "params")
+			if params == nil {
+				params = portalInput{}
+				snapshot["params"] = params
+			}
+			deployMode := strings.ToLower(strings.TrimSpace(portalText(params, "deployMode")))
+			if deployMode == "" && mapField(params, "goRelease") != nil {
+				deployMode = "release"
+			}
+			if deployMode != "release" {
+				targetEnv := strings.TrimSpace(portalText(params, "targetEnvironment"))
+				if targetEnv == "" {
+					targetEnv = strings.TrimSpace(portalText(params, "environment"))
+				}
+				changePlanID := strings.TrimSpace(portalText(params, "changePlanId"))
+				if in.request != nil {
+					if targetEnv == "" {
+						targetEnv = strings.TrimSpace(in.request.URL.Query().Get("targetEnvironment"))
+					}
+					if targetEnv == "" {
+						targetEnv = strings.TrimSpace(in.request.Header.Get("X-Target-Environment"))
+					}
+					if changePlanID == "" {
+						changePlanID = strings.TrimSpace(in.request.URL.Query().Get("changePlanId"))
+					}
+					if changePlanID == "" {
+						changePlanID = strings.TrimSpace(in.request.Header.Get("X-Change-Plan-Id"))
+					}
+				}
+				resolvedTarget, verifiedChange, err := approval.EnforceProtectedTargetChange(ctx, s.platformServer().DB, s.legacyProject(), targetEnv, changePlanID)
+				if err != nil {
+					return "", err
+				}
+				if resolvedTarget != "" {
+					params["targetEnvironment"] = resolvedTarget
+				}
+				if verifiedChange != "" {
+					params["changePlanId"] = verifiedChange
+				}
+			}
 		}
 		if in.stage == "deploy" && in.action != "" {
 			sealed, err := s.sealEngineeringFileApproval(ctx, tx, in.request, run, id, actor, snapshot)

@@ -25,6 +25,24 @@ func (s service) deployGroup(r *http.Request, in document) (reply, error) {
 	if err != nil || timeout < 1 || timeout > 7*24*3600 {
 		return reply{}, modelError("超时时间须为 1 到 604800 秒")
 	}
+	targetEnv := strings.TrimSpace(in.string("targetEnvironment"))
+	if targetEnv == "" {
+		targetEnv = strings.TrimSpace(in.string("environment"))
+	}
+	if targetEnv == "" {
+		targetEnv = strings.TrimSpace(r.Header.Get("X-Target-Environment"))
+	}
+	changePlanID := strings.TrimSpace(in.string("changePlanId"))
+	if changePlanID == "" {
+		changePlanID = strings.TrimSpace(r.Header.Get("X-Change-Plan-Id"))
+	}
+	if s.authorizeProtectedTarget != nil {
+		resolvedTarget, verifiedChange, err := s.authorizeProtectedTarget(r, targetEnv, changePlanID)
+		if err != nil {
+			return reply{}, modelError(err.Error())
+		}
+		targetEnv, changePlanID = resolvedTarget, verifiedChange
+	}
 	input, err := readDeploymentInputs(in)
 	if err != nil {
 		return reply{}, err
@@ -32,7 +50,22 @@ func (s service) deployGroup(r *http.Request, in document) (reply, error) {
 	groupVersion := strings.TrimSpace(in.string("groupVersion"))
 	ctx, app, actor := modelDeploymentContext(r), appID(r), r.Header.Get("userid")
 	run, err := s.admitWithDeploymentDefaults(ctx, app, actor, func(tx *sql.Tx, defaults *deploymentDefaultInputs) (document, error) {
-		return s.submitDeploymentGroupVersionWithDefaults(ctx, tx, app, actor, GroupPrefix+"/deploy", id, groupVersion, name, timeout, input, nil, defaults)
+		doc, err := s.submitDeploymentGroupVersionWithDefaults(ctx, tx, app, actor, GroupPrefix+"/deploy", id, groupVersion, name, timeout, input, nil, defaults)
+		if err != nil {
+			return nil, err
+		}
+		if targetEnv != "" || changePlanID != "" {
+			if targetEnv != "" {
+				doc["targetEnvironment"] = targetEnv
+			}
+			if changePlanID != "" {
+				doc["changePlanId"] = changePlanID
+			}
+			if err := saveDocument(ctx, tx, modelGroupJobFamily, doc.string("id"), doc); err != nil {
+				return nil, err
+			}
+		}
+		return doc, nil
 	})
 	if err != nil {
 		return reply{}, err

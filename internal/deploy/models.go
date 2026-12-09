@@ -65,6 +65,7 @@ type service struct {
 	authorizeRuntimeWrite               func(context.Context, *sql.Tx, string, string) (bool, error)
 	authorizeLibraryModel               func(*http.Request, *sql.Tx, bool) (bool, error)
 	authorizeLibraryRead                func(*http.Request, *sql.Tx) (bool, error)
+	authorizeProtectedTarget            func(*http.Request, string, string) (string, string, error)
 }
 
 type modelError string

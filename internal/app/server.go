@@ -1010,6 +1010,7 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	flowSvc.RegisterSchedules(m)
 	s.observeService().RegisterRoutes(m)
 	s.registerStackOpsRoutes(m)
+	s.registerExecutionRoutes(m)
 	s.registerScriptRegistryRoutes(m)
 	s.registerAPICallRulesRoutes(m)
 	s.registerConfigFilesFetchRoute(m)

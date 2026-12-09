@@ -62,6 +62,24 @@ func (s service) deployApp(r *http.Request, in document) (reply, error) {
 	if err != nil || timeout < 1 || timeout > 7*24*3600 {
 		return reply{}, modelError("任务超时参数 timeOut 须为秒数")
 	}
+	targetEnv := strings.TrimSpace(in.string("targetEnvironment"))
+	if targetEnv == "" {
+		targetEnv = strings.TrimSpace(in.string("environment"))
+	}
+	if targetEnv == "" {
+		targetEnv = strings.TrimSpace(r.Header.Get("X-Target-Environment"))
+	}
+	changePlanID := strings.TrimSpace(in.string("changePlanId"))
+	if changePlanID == "" {
+		changePlanID = strings.TrimSpace(r.Header.Get("X-Change-Plan-Id"))
+	}
+	if s.authorizeProtectedTarget != nil {
+		resolvedTarget, verifiedChange, err := s.authorizeProtectedTarget(r, targetEnv, changePlanID)
+		if err != nil {
+			return reply{}, modelError(err.Error())
+		}
+		targetEnv, changePlanID = resolvedTarget, verifiedChange
+	}
 	input, err := readDeploymentInputs(in)
 	if err != nil {
 		return reply{}, err
@@ -71,6 +89,17 @@ func (s service) deployApp(r *http.Request, in document) (reply, error) {
 		plan, err := s.submitDeploymentModelWithDefaults(ctx, tx, app, actor, DeployPrefix+"/deployApp", in.string("amId"), in, input, defaults)
 		if err != nil {
 			return nil, err
+		}
+		if targetEnv != "" || changePlanID != "" {
+			if targetEnv != "" {
+				plan.job["targetEnvironment"] = targetEnv
+			}
+			if changePlanID != "" {
+				plan.job["changePlanId"] = changePlanID
+			}
+			if err := saveDocument(ctx, tx, modelJobFamily, plan.job.string("jobId"), plan.job); err != nil {
+				return nil, err
+			}
 		}
 		return plan.job, nil
 	})
