@@ -3,35 +3,84 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"hiops/internal/approval"
+	"hiops/internal/delivery"
+	"hiops/internal/httpx"
 	"hiops/internal/iam"
+	"hiops/internal/objectstore"
 )
 
-func TestApprovalCenterAllFourTypesSoDPoliciesAndNotifications(t *testing.T) {
-	db := openTestDB(t)
-	s, err := New(context.Background(), db, Options{AdminPassword: "ApprAdmin-Pass!2026"})
+// simulatedPublicWebhookTarget maps a public documentation IP (93.184.216.34:<port>) to an
+// in-process httptest.Server while keeping the REAL objectstore.NewSafeOutboundClient
+// (real CheckRedirect blocking redirects and real SafeOutboundDialContext for all other IPs).
+func simulatedPublicWebhookTarget(t *testing.T, srv *httptest.Server, timeout time.Duration) (string, *approval.WebhookHTTPConfig) {
+	t.Helper()
+	u, err := url.Parse(srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := s.Handler(nil)
+	_, port, err := net.SplitHostPort(u.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicHostPort := net.JoinHostPort("93.184.216.34", port)
+	client := objectstore.NewSafeOutboundClient(timeout, true, false)
+	realDial := client.Transport.(*http.Transport).DialContext
+	client.Transport.(*http.Transport).DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if addr == publicHostPort {
+			return (&net.Dialer{Timeout: timeout}).DialContext(ctx, network, u.Host)
+		}
+		return realDial(ctx, network, addr)
+	}
+	return "http://" + publicHostPort, &approval.WebhookHTTPConfig{
+		// Leave ValidateURL nil so REAL objectstore.CheckStrictOutboundURLPolicy always executes!
+		Client: client,
+	}
+}
 
-	// Local webhook receiver to verify optional webhook notifications (方案 6.11).
+func TestApprovalCenterAllFourTypesSoDPoliciesAndNotifications(t *testing.T) {
+	db := openTestDB(t)
+	s, err := New(context.Background(), db, Options{
+		AdminPassword: "ApprAdmin-Pass!2026",
+		Delivery:      delivery.Options{CredentialKey: strings.Repeat("3c", 32)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Local webhook receiver verifying 方案 5.7 HMAC-SHA256 signatures on async deliveries.
+	const webhookSecret = "approval-center-hmac-secret-2026"
 	var whMu sync.Mutex
 	var whEvents []map[string]any
+	var whSigOK int
 	whSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		validSig := httpx.VerifyHiopsHMACSHA256(r, body, webhookSecret)
 		var payload map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&payload)
+		_ = json.Unmarshal(body, &payload)
 		whMu.Lock()
 		whEvents = append(whEvents, payload)
+		if validSig {
+			whSigOK++
+		}
 		whMu.Unlock()
-		w.WriteHeader(200)
+		w.WriteHeader(http.StatusOK)
 	}))
 	defer whSrv.Close()
+
+	publicURL, whCfg := simulatedPublicWebhookTarget(t, whSrv, 3*time.Second)
+	s.approvalWebhookHTTP = whCfg
+	h := s.Handler(nil)
 
 	admin1 := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
 		"username": "admin", "password": "ApprAdmin-Pass!2026",
@@ -57,12 +106,23 @@ func TestApprovalCenterAllFourTypesSoDPoliciesAndNotifications(t *testing.T) {
 	_, admin2 := provision("appr-admin2", iam.RoleEnvAdmin)
 
 	// Configure webhook notification channel & high-risk approval policy for command.run & stack.command.
+	var saveChannelsResp struct {
+		Items []approval.ApprovalChannelView `json:"items"`
+	}
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/approval-channels", map[string]any{
 		"items": []map[string]any{
 			{"kind": "in_app", "name": "站内待办", "enabled": true},
-			{"kind": "webhook", "name": "测试通知钩子", "target": whSrv.URL, "enabled": true},
+			{"kind": "webhook", "name": "测试通知钩子", "target": publicURL + "/hook?src=hiops", "secret": webhookSecret, "enabled": true},
 		},
-	}, admin1, 200, nil)
+	}, admin1, 200, &saveChannelsResp)
+	for _, ch := range saveChannelsResp.Items {
+		if ch.Secret != "" {
+			t.Fatalf("webhook channel secret must never be echoed in response: %+v", ch)
+		}
+		if ch.Kind == "webhook" && !ch.HasSecret {
+			t.Fatalf("expected hasSecret=true for webhook channel: %+v", ch)
+		}
+	}
 
 	var policiesResp struct {
 		Items []approval.ApprovalPolicyView `json:"items"`
@@ -165,7 +225,6 @@ VALUES
  ('chg-appr-2','main','initial-admin','ik-2','fp-2','{"name":"生产变更二","application":"order","environment":"production","rationale":"待驳回"}','submitted',1)`); err != nil {
 		t.Fatal(err)
 	}
-	// Self-approval blocked (403), peer admin2 approves chg-appr-1 and rejects chg-appr-2.
 	identityRequest(t, h, "POST", "/api/v1/environments/main/approvals/change/chg-appr-1/decision", map[string]any{
 		"action": "approve", "reason": "自批", "revision": 1,
 	}, admin1, 403, nil)
@@ -175,7 +234,6 @@ VALUES
 	identityRequest(t, h, "POST", "/api/v1/environments/main/approvals/change/chg-appr-2/decision", map[string]any{
 		"action": "reject", "reason": "缺少回滚预案", "revision": 1,
 	}, admin2, 200, nil)
-	// Transition chg-appr-1 to 'review' -> applicant cannot accept (403), peer admin2 accepts (200)!
 	if _, err := db.Exec(`UPDATE change_plans SET state='review' WHERE id='chg-appr-1'`); err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +293,7 @@ INSERT INTO inventory_requests(project_id,id,asset_id,requester,purpose,state,ac
 	}, admin2, 200, nil)
 
 	// =========================================================================
-	// 5. Unified query & in-app/webhook notifications check!
+	// 5. Unified query & in-app/async signed webhook notifications check!
 	// =========================================================================
 	var doneResp struct {
 		Items        []approval.ApprovalItem `json:"items"`
@@ -261,10 +319,180 @@ INSERT INTO inventory_requests(project_id,id,asset_id,requester,purpose,state,ac
 	}
 	identityRequest(t, h, "POST", "/api/v1/environments/main/approvals/notifications/"+notifs.Items[0].ID+"/read", nil, opCookie, 200, nil)
 
+	// Before the background worker runs, zero webhooks should have been sent synchronously.
+	whMu.Lock()
+	syncCount := len(whEvents)
+	whMu.Unlock()
+	if syncCount != 0 {
+		t.Fatalf("expected zero synchronous webhook calls during approval HTTP handlers, got %d", syncCount)
+	}
+
+	// Drain queued webhook deliveries via the async worker.
+	for i := 0; i < 64; i++ {
+		worked, werr := s.ProcessPendingApprovalWebhook(context.Background())
+		if werr != nil {
+			t.Fatalf("ProcessPendingApprovalWebhook failed: %v", werr)
+		}
+		if !worked {
+			break
+		}
+	}
 	whMu.Lock()
 	whCount := len(whEvents)
+	sigCount := whSigOK
 	whMu.Unlock()
-	if whCount == 0 {
-		t.Fatal("expected webhook notification channel to receive approval events")
+	if whCount == 0 || sigCount != whCount {
+		t.Fatalf("expected all async webhooks delivered with valid HMAC-SHA256 signatures, events=%d sigOK=%d", whCount, sigCount)
+	}
+	var deliveries struct {
+		Items []approval.WebhookDeliveryView `json:"items"`
+	}
+	identityRequest(t, h, "GET", "/api/v1/environments/main/approval-channels/deliveries?status=delivered", nil, admin1, 200, &deliveries)
+	if len(deliveries.Items) != whCount {
+		t.Fatalf("expected %d delivered records in approval_webhook_deliveries, got %d", whCount, len(deliveries.Items))
+	}
+}
+
+func TestApprovalWebhookSSRFRedirectAsyncRetryAndHMAC(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	s, err := New(ctx, db, Options{
+		AdminPassword: "ApprSSRF-Pass!2026",
+		Delivery:      delivery.Options{CredentialKey: strings.Repeat("4d", 32)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := s.Handler(nil)
+	admin := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "admin", "password": "ApprSSRF-Pass!2026",
+	}, nil, 200, nil))
+
+	// 1. Save-time SSRF protection (production strict policy): loopback, metadata, and private IPs MUST be rejected!
+	for _, blockedURL := range []string{
+		"http://127.0.0.1:8080/hook",
+		"http://[::1]:8080/hook",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://10.0.0.12/internal-hook",
+		"http://192.168.1.10/hook",
+		"file:///etc/passwd",
+	} {
+		identityRequest(t, h, "PUT", "/api/v1/environments/main/approval-channels", map[string]any{
+			"items": []map[string]any{
+				{"kind": "webhook", "name": "blocked", "target": blockedURL, "enabled": true},
+			},
+		}, admin, 422, nil)
+	}
+
+	// 2. Send-time SSRF protection: even if loopback/metadata rows exist directly in DB,
+	// the async worker MUST reject them at send time and record the failure!
+	if _, err := db.ExecContext(ctx, `
+INSERT INTO approval_webhook_deliveries
+ (id, project_id, channel_id, approval_type, approval_id, event, target_url, payload, status, attempts, max_attempts, next_attempt_at)
+VALUES
+ ('awhd-ssrf-loop', 'main', 'ch-ssrf', 'operation_risk', 'ord-1', 'approval.submitted', 'http://127.0.0.1:1/hook', '{}'::jsonb, 'pending', 0, 5, now()),
+ ('awhd-ssrf-meta', 'main', 'ch-ssrf', 'operation_risk', 'ord-2', 'approval.submitted', 'http://169.254.169.254/latest/meta-data/', '{}'::jsonb, 'pending', 0, 5, now())`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		worked, werr := s.ProcessPendingApprovalWebhook(ctx)
+		if werr != nil || !worked {
+			t.Fatalf("expected worker to process SSRF-blocked row %d: worked=%v err=%v", i, worked, werr)
+		}
+	}
+	for _, id := range []string{"awhd-ssrf-loop", "awhd-ssrf-meta"} {
+		var status, lastErr string
+		var attempts int
+		if err := db.QueryRowContext(ctx, `SELECT status, attempts, last_error FROM approval_webhook_deliveries WHERE id=$1`, id).
+			Scan(&status, &attempts, &lastErr); err != nil {
+			t.Fatal(err)
+		}
+		if status != approval.WebhookDeliveryPending || attempts != 1 || !strings.Contains(lastErr, "出站安全策略") {
+			t.Fatalf("expected send-time SSRF rejection recorded for %s: status=%s attempts=%d err=%q", id, status, attempts, lastErr)
+		}
+	}
+	// Clear those two rows so subsequent worker calls process our redirect & hanging tests cleanly.
+	if _, err := db.ExecContext(ctx, `DELETE FROM approval_webhook_deliveries WHERE id IN ('awhd-ssrf-loop','awhd-ssrf-meta')`); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Redirect-to-private AND hanging-target behavior with REAL CheckRedirect + async retry!
+	hangRelease := make(chan struct{})
+	defer close(hangRelease)
+	internalHit := false
+	internalSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		internalHit = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer internalSrv.Close()
+
+	testSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/redirect-private":
+			http.Redirect(w, r, "http://10.0.0.5/secret", http.StatusFound)
+		case "/redirect-loopback":
+			http.Redirect(w, r, internalSrv.URL+"/secret", http.StatusFound)
+		case "/hang":
+			select {
+			case <-hangRelease:
+			case <-r.Context().Done():
+			case <-time.After(5 * time.Second):
+			}
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer testSrv.Close()
+
+	publicURL, whCfg := simulatedPublicWebhookTarget(t, testSrv, 250*time.Millisecond)
+	s.approvalWebhookHTTP = whCfg
+
+	identityRequest(t, h, "PUT", "/api/v1/environments/main/approval-channels", map[string]any{
+		"items": []map[string]any{
+			{"id": "ch-redir-priv", "kind": "webhook", "name": "跳转内网", "target": publicURL + "/redirect-private", "enabled": true},
+			{"id": "ch-redir-loop", "kind": "webhook", "name": "跳转回环", "target": publicURL + "/redirect-loopback", "enabled": true},
+			{"id": "ch-hang", "kind": "webhook", "name": "挂起目标", "target": publicURL + "/hang", "enabled": true},
+		},
+	}, admin, 200, nil)
+
+	// Submit approval — MUST return immediately despite hanging webhook target!
+	start := time.Now()
+	var created struct{ ID string }
+	identityRequest(t, h, "POST", "/api/v1/environments/main/approvals/operation-risk", map[string]any{
+		"operation": "command.run", "resource": "host-async-01", "reason": "验证异步与重定向拦截",
+	}, admin, 201, &created)
+	if elapsed := time.Since(start); elapsed > 1*time.Second {
+		t.Fatalf("approval submit must not block on hanging webhook, took %v", elapsed)
+	}
+
+	// Process all 3 queued deliveries asynchronously.
+	for i := 0; i < 3; i++ {
+		worked, werr := s.ProcessPendingApprovalWebhook(ctx)
+		if werr != nil || !worked {
+			t.Fatalf("expected worker to process delivery %d: worked=%v err=%v", i, worked, werr)
+		}
+	}
+	if internalHit {
+		t.Fatal("redirect to loopback/internal target MUST NOT be followed")
+	}
+
+	var deliveriesResp struct {
+		Items []approval.WebhookDeliveryView `json:"items"`
+	}
+	identityRequest(t, h, "GET", "/api/v1/environments/main/approval-channels/deliveries", nil, admin, 200, &deliveriesResp)
+	if len(deliveriesResp.Items) != 3 {
+		t.Fatalf("expected 3 delivery records, got %d", len(deliveriesResp.Items))
+	}
+	for _, d := range deliveriesResp.Items {
+		if d.Status != approval.WebhookDeliveryPending || d.Attempts != 1 || d.LastError == "" {
+			t.Fatalf("expected failed delivery scheduled for backoff retry: %+v", d)
+		}
+		if !d.NextAttemptAt.After(time.Now().Add(2 * time.Second)) {
+			t.Fatalf("expected nextAttemptAt backed off into future: %+v", d)
+		}
+		if (d.ChannelID == "ch-redir-priv" || d.ChannelID == "ch-redir-loop") && !strings.Contains(d.LastError, "重定向") {
+			t.Fatalf("expected redirect rejection error for %s, got %q", d.ChannelID, d.LastError)
+		}
 	}
 }

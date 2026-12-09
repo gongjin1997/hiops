@@ -75,6 +75,7 @@ type Server struct {
 	options                Options
 	iamSvc                 *iam.Service
 	routes                 *httpx.RouteRegistry
+	approvalWebhookHTTP    *approval.WebhookHTTPConfig
 }
 
 type Actor = httpx.Actor
@@ -846,11 +847,18 @@ func consumeOperationRisk(r *http.Request, tx *sql.Tx, actor, project, operation
 }
 
 func (s *Server) approvalService() *approval.Service {
+	root := s.platformServer()
+	credKey := root.options.Delivery.CredentialKey
+	if credKey == "" {
+		credKey = s.options.Delivery.CredentialKey
+	}
 	return &approval.Service{
 		DB:                s.DB,
 		LegacyProject:     s.legacyProject(),
 		LegacyAPIV1Prefix: legacyAPIV1Prefix,
 		Routes:            s.routes,
+		CredentialKey:     credKey,
+		WebhookHTTP:       root.approvalWebhookHTTP,
 		SecureCookie:      s.options.SecureCookie,
 		ActorAuth:         s.actor,
 		ProjectAuth:       s.project,
@@ -860,6 +868,11 @@ func (s *Server) approvalService() *approval.Service {
 		},
 		LockLocalSession: lockLocalSession,
 	}
+}
+
+// ProcessPendingApprovalWebhook processes one due approval webhook delivery asynchronously.
+func (s *Server) ProcessPendingApprovalWebhook(ctx context.Context) (bool, error) {
+	return s.approvalService().ProcessPendingWebhookDelivery(ctx)
 }
 
 func (s *Server) gatewayService() *gateway.NativeService {

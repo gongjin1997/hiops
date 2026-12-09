@@ -167,6 +167,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 120, Name: "原生接口规则、调用与限流迁入环境表", DDL: gateway.UnifiedGatewayPostControlSchema, PerEnvironment: false},
 		{Version: 121, Name: "平台系统设置表", DDL: environment.SystemSettingsSchema, PerEnvironment: false},
 		{Version: 122, Name: "节点脚本登记独立签名密钥与历史导入状态", DDL: ops.NodeScriptSigningKeySchema, PerEnvironment: false},
+		{Version: 123, Name: "审批 Webhook 签名密钥与异步投递记录表", DDL: approval.WebhookDeliverySchema, PerEnvironment: false},
 	}
 }
 

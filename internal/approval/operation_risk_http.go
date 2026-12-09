@@ -26,6 +26,8 @@ type Service struct {
 	Routes            *httpx.RouteRegistry
 	LegacyProject     string
 	LegacyAPIV1Prefix string
+	CredentialKey     string
+	WebhookHTTP       *WebhookHTTPConfig
 	SecureCookie      bool
 	ActorAuth         func(http.ResponseWriter, *http.Request) (httpx.Actor, bool)
 	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)

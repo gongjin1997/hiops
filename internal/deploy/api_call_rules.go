@@ -2,22 +2,18 @@ package deploy
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
-	"slices"
-	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 )
 
@@ -27,8 +23,8 @@ const (
 	AuthTypeBasic      = "basic"
 	AuthTypeHMACSHA256 = "hmac_sha256"
 
-	HiopsSignatureHeader = "X-Hiops-Signature"
-	HiopsDateHeader      = "X-Hiops-Date"
+	HiopsSignatureHeader = httpx.HiopsSignatureHeader
+	HiopsDateHeader      = httpx.HiopsDateHeader
 
 	SendAPIAuthMigrationRequired = "需重新配置认证"
 )
@@ -390,50 +386,12 @@ func LoadAPICallRuleAuthTx(ctx context.Context, tx *sql.Tx, app, ruleID, credent
 
 // CanonicalHiopsHMACString constructs the 5-line canonical signing string defined in 方案 5.7.
 func CanonicalHiopsHMACString(method string, u *url.URL, body []byte, dateRFC3339 string) string {
-	canonicalMethod := strings.ToUpper(strings.TrimSpace(method))
-	if canonicalMethod == "" {
-		canonicalMethod = http.MethodGet
-	}
-	canonicalPath := "/"
-	if u != nil && u.EscapedPath() != "" {
-		canonicalPath = u.EscapedPath()
-	}
-	canonicalQuery := ""
-	if u != nil {
-		q := u.Query()
-		keys := make([]string, 0, len(q))
-		for k := range q {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		parts := make([]string, 0, len(keys))
-		for _, k := range keys {
-			vals := slices.Clone(q[k])
-			sort.Strings(vals)
-			for _, v := range vals {
-				parts = append(parts, url.QueryEscape(k)+"="+url.QueryEscape(v))
-			}
-		}
-		canonicalQuery = strings.Join(parts, "&")
-	}
-	bodySum := sha256.Sum256(body)
-	return strings.Join([]string{
-		canonicalMethod,
-		canonicalPath,
-		canonicalQuery,
-		hex.EncodeToString(bodySum[:]),
-		dateRFC3339,
-	}, "\n")
+	return httpx.CanonicalHiopsHMACString(method, u, body, dateRFC3339)
 }
 
 // SignHiopsHMACSHA256 computes X-Hiops-Date and X-Hiops-Signature per 方案 5.7.
 func SignHiopsHMACSHA256(req *http.Request, body []byte, secret string, now time.Time) (dateHeader, sigHex string) {
-	dateHeader = now.UTC().Truncate(time.Second).Format(time.RFC3339)
-	canonical := CanonicalHiopsHMACString(req.Method, req.URL, body, dateHeader)
-	mac := hmac.New(sha256.New, []byte(secret))
-	_, _ = mac.Write([]byte(canonical))
-	sigHex = hex.EncodeToString(mac.Sum(nil))
-	return dateHeader, sigHex
+	return httpx.SignHiopsHMACSHA256(req, body, secret, now)
 }
 
 // ApplyAPICallAuth applies one of the four platform auth modes (none, bearer, basic, hmac_sha256)

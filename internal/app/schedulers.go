@@ -30,5 +30,6 @@ func (s *Server) RunSchedulers(ctx context.Context) {
 		workers.Go(func() { run(ctx) })
 	}
 	workers.Go(func() { s.runWorkflowReconciliation(ctx) })
+	workers.Go(func() { s.approvalService().RunWebhookDeliveries(ctx) })
 	workers.Wait()
 }

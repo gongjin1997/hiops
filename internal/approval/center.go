@@ -1,10 +1,8 @@
 package approval
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -15,6 +13,7 @@ import (
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
+	"hiops/internal/objectstore"
 	"hiops/internal/store"
 )
 
@@ -154,11 +153,13 @@ type ApprovalNotificationView struct {
 }
 
 type ApprovalChannelView struct {
-	ID      string `json:"id"`
-	Kind    string `json:"kind"`
-	Name    string `json:"name"`
-	Target  string `json:"target"`
-	Enabled bool   `json:"enabled"`
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	Target    string `json:"target"`
+	Enabled   bool   `json:"enabled"`
+	HasSecret bool   `json:"hasSecret,omitempty"`
+	Secret    string `json:"secret,omitempty"`
 }
 
 func (s *Service) registerApprovalCenterRoutes(m *http.ServeMux) {
@@ -177,6 +178,7 @@ func (s *Service) registerApprovalCenterRoutes(m *http.ServeMux) {
 	s.registerEnvAlias(m, "PUT", "/approval-policies/{operation}", iam.PermEnvPolicyWrite, nil, s.handleUpdateApprovalPolicy)
 	s.registerEnvAlias(m, "GET", "/approval-channels", iam.PermEnvSettingsRead, nil, s.handleListApprovalChannels)
 	s.registerEnvAlias(m, "PUT", "/approval-channels", iam.PermEnvPolicyWrite, nil, s.handleSaveApprovalChannels)
+	s.registerEnvAlias(m, "GET", "/approval-channels/deliveries", "", []string{iam.PermEnvSettingsRead, iam.PermApprovalRequestDecide}, s.handleListWebhookDeliveries)
 }
 
 func normalizeHighRiskOp(op string) (canonical, legacy string) {
@@ -733,11 +735,15 @@ RETURNING expires_at`,
 		httpx.InternalError(w, err)
 		return
 	}
+	if err := s.enqueueWebhookDeliveriesTx(r.Context(), tx, project, ApprovalTypeRisk, id,
+		"approval.submitted", "待审批高危操作："+riskOperationLabel(canon), in.Reason); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
 	if err := tx.Commit(); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	s.dispatchWebhookNotification(r.Context(), project, ApprovalTypeRisk, id, "approval.submitted", "待审批高危操作："+riskOperationLabel(canon), in.Reason)
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
 		"id":            id,
 		"processNumber": id,
@@ -831,11 +837,14 @@ func (s *Service) handleApprovalDecision(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
+	if err := s.enqueueWebhookDeliveriesTx(r.Context(), tx, project, aType, id, "approval."+in.Action, notifTitle, in.Reason); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
 	if err := tx.Commit(); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	s.dispatchWebhookNotification(r.Context(), project, aType, id, "approval."+in.Action, notifTitle, in.Reason)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"type":   aType,
 		"id":     id,
@@ -1271,7 +1280,9 @@ func (s *Service) handleListApprovalChannels(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	project := r.PathValue("project")
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT id, kind, name, target, enabled FROM approval_notification_channels WHERE project_id=$1 ORDER BY kind, name`, project)
+	rows, err := s.DB.QueryContext(r.Context(), `
+SELECT id, kind, name, target, enabled, (secret_enc IS NOT NULL AND octet_length(secret_enc) > 0)
+FROM approval_notification_channels WHERE project_id=$1 ORDER BY kind, name`, project)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -1280,7 +1291,7 @@ func (s *Service) handleListApprovalChannels(w http.ResponseWriter, r *http.Requ
 	out := []ApprovalChannelView{}
 	for rows.Next() {
 		var v ApprovalChannelView
-		if err := rows.Scan(&v.ID, &v.Kind, &v.Name, &v.Target, &v.Enabled); err != nil {
+		if err := rows.Scan(&v.ID, &v.Kind, &v.Name, &v.Target, &v.Enabled, &v.HasSecret); err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
@@ -1306,17 +1317,35 @@ func (s *Service) handleSaveApprovalChannels(w http.ResponseWriter, r *http.Requ
 		it.Kind = strings.ToLower(strings.TrimSpace(it.Kind))
 		it.Name = strings.TrimSpace(it.Name)
 		it.Target = strings.TrimSpace(it.Target)
+		it.Secret = strings.TrimSpace(it.Secret)
 		if !slices.Contains([]string{"in_app", "webhook", "email"}, it.Kind) {
 			httpx.Fail(w, http.StatusUnprocessableEntity, "通知渠道类型仅支持 in_app/webhook/email")
 			return
 		}
-		if it.Kind == "webhook" && it.Enabled && !strings.HasPrefix(it.Target, "https://") && !strings.HasPrefix(it.Target, "http://") {
-			httpx.Fail(w, http.StatusUnprocessableEntity, "Webhook 地址须为 HTTP/HTTPS URL")
-			return
+		if it.Kind == "webhook" {
+			if it.Enabled && it.Target == "" {
+				httpx.Fail(w, http.StatusUnprocessableEntity, "启用的 Webhook 渠道必须填写目标地址")
+				return
+			}
+			if it.Target != "" {
+				if err := s.validateWebhookURL(r.Context(), it.Target); err != nil {
+					httpx.Fail(w, http.StatusUnprocessableEntity, "Webhook 地址未通过出站安全校验: "+err.Error())
+					return
+				}
+			}
+			if len(it.Secret) > 512 {
+				httpx.Fail(w, http.StatusUnprocessableEntity, "Webhook 签名密钥长度不能超过 512 字符")
+				return
+			}
 		}
 		if it.ID == "" {
 			it.ID = "ach-" + store.UID()[:12]
 		}
+	}
+	masterKey, err := effectiveApprovalCredentialKey(s.CredentialKey)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
 	}
 	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
@@ -1324,14 +1353,60 @@ func (s *Service) handleSaveApprovalChannels(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	defer tx.Rollback()
+
+	// Preserve existing encrypted webhook secrets when updating channels without rotating secret.
+	existingSecrets := map[string][]byte{}
+	prevRows, err := tx.QueryContext(r.Context(), `SELECT id, secret_enc FROM approval_notification_channels WHERE project_id=$1 AND secret_enc IS NOT NULL`, project)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	for prevRows.Next() {
+		var cid string
+		var enc []byte
+		if err := prevRows.Scan(&cid, &enc); err == nil && len(enc) > 0 {
+			existingSecrets[cid] = enc
+		}
+	}
+	prevRows.Close()
+
 	if _, err := tx.ExecContext(r.Context(), `DELETE FROM approval_notification_channels WHERE project_id=$1`, project); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	for _, it := range in.Items {
+	for i := range in.Items {
+		it := &in.Items[i]
+		var secretEnc []byte
+		if it.Kind == "webhook" {
+			if it.Secret != "" {
+				secretEnc, err = objectstore.SealCredential(masterKey, webhookChannelSecretOwner(it.ID), it.Secret)
+				if err != nil {
+					httpx.InternalError(w, err)
+					return
+				}
+			} else if prev, ok := existingSecrets[it.ID]; ok && len(prev) > 0 {
+				secretEnc = prev
+			} else {
+				generated, gerr := generateWebhookSecret()
+				if gerr != nil {
+					httpx.InternalError(w, gerr)
+					return
+				}
+				secretEnc, err = objectstore.SealCredential(masterKey, webhookChannelSecretOwner(it.ID), generated)
+				if err != nil {
+					httpx.InternalError(w, err)
+					return
+				}
+			}
+			it.HasSecret = len(secretEnc) > 0
+			it.Secret = ""
+		} else {
+			it.HasSecret = false
+			it.Secret = ""
+		}
 		if _, err := tx.ExecContext(r.Context(), `
-INSERT INTO approval_notification_channels(id,project_id,kind,name,target,enabled,updated_by,updated_at)
-VALUES($1,$2,$3,$4,$5,$6,$7,now())`, it.ID, project, it.Kind, it.Name, it.Target, it.Enabled, actor.ID); err != nil {
+INSERT INTO approval_notification_channels(id,project_id,kind,name,target,enabled,secret_enc,updated_by,updated_at)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,now())`, it.ID, project, it.Kind, it.Name, it.Target, it.Enabled, secretEnc, actor.ID); err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
@@ -1386,43 +1461,4 @@ SELECT DISTINCT uid FROM (
 		}
 	}
 	return nil
-}
-
-func (s *Service) dispatchWebhookNotification(ctx context.Context, project, aType, aID, event, title, message string) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT target FROM approval_notification_channels WHERE project_id=$1 AND kind='webhook' AND enabled=true AND target<>''`, project)
-	if err != nil {
-		return
-	}
-	var targets []string
-	for rows.Next() {
-		var t string
-		if err := rows.Scan(&t); err == nil && t != "" {
-			targets = append(targets, t)
-		}
-	}
-	rows.Close()
-	if len(targets) == 0 {
-		return
-	}
-	payload, _ := json.Marshal(map[string]any{
-		"project":      project,
-		"approvalType": aType,
-		"approvalId":   aID,
-		"event":        event,
-		"title":        title,
-		"message":      message,
-		"at":           time.Now().UTC().Format(time.RFC3339),
-	})
-	client := &http.Client{Timeout: 3 * time.Second}
-	for _, target := range targets {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(payload))
-		if err != nil {
-			continue
-		}
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := client.Do(req)
-		if err == nil {
-			_ = resp.Body.Close()
-		}
-	}
 }
