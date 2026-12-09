@@ -272,7 +272,7 @@ func attachmentField(step document) string {
 }
 
 func externalAttachment(reference string) bool {
-	return strings.Contains(reference, ":S3File:") || strings.Contains(reference, ":"+httpx.LegacyExternalArtifactSource+":") || strings.HasPrefix(reference, "S3File:") || strings.HasPrefix(reference, httpx.LegacyExternalArtifactSource+":") || strings.HasPrefix(reference, "${")
+	return strings.Contains(reference, ":S3File:") || strings.HasPrefix(reference, "S3File:") || strings.HasPrefix(reference, "${")
 }
 
 func (s service) importModelArchive(r *http.Request, raw []byte) (reply, error) {

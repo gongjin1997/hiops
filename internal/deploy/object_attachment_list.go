@@ -29,19 +29,20 @@ func (s service) queryObjectAttachments(r *http.Request, in document) (reply, er
 	if !groupKey.MatchString(app) || app == "." || app == ".." {
 		return reply{}, modelError("当前应用标识无效")
 	}
-	source := in.string("source")
+	source := strings.TrimSpace(in.string("source"))
 	if !s.store.Configured() || s.store.DefaultBucket == "" {
 		return reply{}, modelError("未配置应用部署对象存储")
 	}
-	if source == httpx.LegacyExternalArtifactSource {
-		return reply{}, modelError("未配置外部制品库提供方")
+	if strings.EqualFold(source, httpx.LegacyExternalArtifactSource) {
+		return reply{}, modelError("已移除外部制品库来源，仅支持对象存储、本地存储与手工上传")
 	}
 	dir := app + "/"
-	if source != "" && source != "S3File" {
-		if !groupKey.MatchString(source) || source == "." || source == ".." || len(source) > 64 {
-			return reply{}, modelError("文件来源无效")
-		}
+	switch source {
+	case "", "S3File":
+	case "Local", "ManualUpload", "ops", "tfs":
 		dir += source + "/"
+	default:
+		return reply{}, modelError("文件来源无效，仅支持对象存储、本地存储或手工上传")
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()

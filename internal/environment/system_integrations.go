@@ -59,7 +59,6 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	defaultRegion := strings.TrimSpace(s.Delivery.Storage.Region)
 
 	hasHostProbe := s.HasHostIntelligence
-	hasExternalArtifactRepo := s.HasArtifactRepo
 	workKeyLen := s.ConfigWorkKeyLen
 
 	providers := []externalProviderSummary{
@@ -79,11 +78,6 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 			Key: "probe-gateway", Name: "外部主机感知与拨测（待平替）", Category: "过渡外部连接",
 			Configured: hasHostProbe, Mode: providerMode(hasHostProbe),
 			Note: "按需可选；将在自研服务检查与主机采集完成后移除",
-		},
-		{
-			Key: "artifact-gateway", Name: "外部制品库（待平替）", Category: "过渡外部连接",
-			Configured: hasExternalArtifactRepo, Mode: providerMode(hasExternalArtifactRepo),
-			Note: "按需可选；推荐直接使用本地存储或自建对象存储与镜像仓库管理制品",
 		},
 	}
 

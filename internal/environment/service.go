@@ -60,7 +60,6 @@ type Service struct {
 	Delivery            delivery.Options
 	Maintenance         MaintenanceOptions
 	HasHostIntelligence bool
-	HasArtifactRepo     bool
 	ConfigWorkKeyLen    int
 	IsRoot              bool
 	LegacyProject       func() string

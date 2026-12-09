@@ -20,6 +20,7 @@ import (
 	"time"
 
 	_ "github.com/lib/pq"
+	hiopsstore "hiops/internal/store"
 )
 
 func TestSoftwareVersionContract(t *testing.T) {
@@ -168,6 +169,20 @@ func softwareFlow(t *testing.T, root string, verifyRelation func(id, wantFileID 
 	noSource := body("0.0", "tenant/archive/v1/pkg.zip")
 	delete(noSource, "source")
 	call("missing-source", "POST", "", noSource, "201")
+	externalSource := body("0.0", "tenant/archive/v1/pkg.zip")
+	externalSource["source"] = hiopsstore.LegacyExternalArtifactSource
+	call("external-artifact-source-rejected", "POST", "", externalSource, "201")
+	extQuery := foundationRequest(t, root, "GET", RepositoryPrefix+"/packages?source="+url.QueryEscape(hiopsstore.LegacyExternalArtifactSource), nil)
+	if extQuery["code"] != "201" {
+		t.Fatalf("expected external artifact repo query to fail, got %+v", extQuery)
+	}
+	okQuery := foundationRequest(t, root, "GET", RepositoryPrefix+"/packages?source=ManualUpload", nil)
+	if okQuery["code"] != "200" {
+		t.Fatalf("expected ManualUpload package query to succeed, got %+v", okQuery)
+	}
+	if search, _ := okQuery["search"].(map[string]any); search == nil || len(search["allowedSources"].([]any)) != 3 {
+		t.Fatalf("expected allowedSources in software repository search metadata, got %+v", okQuery)
+	}
 	badFile := body("0.0", "tenant/archive/v1/pkg.zip")
 	badFile["fileName"] = "invalid name.zip"
 	call("invalid-filename", "POST", "", badFile, "201")

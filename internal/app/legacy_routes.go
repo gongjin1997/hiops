@@ -149,7 +149,6 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 	}
 	deploy.RegisterWithStorageSources(mux, s.DB, s.legacyAccess, modelAudit, s.options.AppDeploy, modelSources)
 	software.RegisterTransfer(mux, s.DB, s.legacyAccess, s.authorizeLibraryTransfer)
-	s.registerExternalArtifactRepo(mux)
 	cmdbOptions := s.options.CMDB
 	cmdbOptions.TransferTarget = s.cmdbTransferTarget
 	cmdbOptions.SaltScanner = s.scanCMDBSaltHosts

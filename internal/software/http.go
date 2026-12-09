@@ -264,6 +264,9 @@ func validateEntity(row values, create bool) values {
 	if len(messages) > 0 {
 		return fail("对象参数格式不对! " + strings.Join(messages, "||"))
 	}
+	if strings.EqualFold(strings.TrimSpace(stringValue(row["source"])), store.LegacyExternalArtifactSource) {
+		return fail("已移除外部制品库来源，仅支持对象存储、本地存储或手工上传")
+	}
 	return nil
 }
 

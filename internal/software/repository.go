@@ -47,8 +47,12 @@ func (s service) readPackagePage(r *http.Request) (values, error) {
 	if size < 1 {
 		size = 15
 	}
+	sourceFilter := strings.TrimSpace(q.Get("source"))
+	if strings.EqualFold(sourceFilter, store.LegacyExternalArtifactSource) {
+		return values{"code": "201", "msg": "已移除外部制品库来源，仅支持对象存储、本地存储与手工上传"}, nil
+	}
 	src := ` FROM ops_file_t WHERE appid=$1 AND ($2='' OR strpos(file_name,$2)>0) AND ($3='' OR source=$3) AND ($4='' OR type=$4)`
-	args := []any{stringValue(appHeader(r)), q.Get("fileName"), q.Get("source"), q.Get("type")}
+	args := []any{stringValue(appHeader(r)), q.Get("fileName"), sourceFilter, q.Get("type")}
 	if raw := q.Get("createdDate"); raw != "" {
 		date, err := time.Parse("2006-01-02", raw)
 		if err != nil {
@@ -106,9 +110,15 @@ func (s service) readPackagePage(r *http.Request) (values, error) {
 		return nil, err
 	}
 	var upload string
-	err = tx.QueryRowContext(r.Context(), "SELECT coalesce((SELECT dic_ext_value1 FROM sys_data_dictionary_t WHERE dic_code='supportUploadFile'),'')").Scan(&upload)
-	if err != nil {
+	var hasDict bool
+	if err = tx.QueryRowContext(r.Context(), `SELECT to_regclass('sys_data_dictionary_t') IS NOT NULL`).Scan(&hasDict); err != nil {
 		return nil, err
+	}
+	if hasDict {
+		err = tx.QueryRowContext(r.Context(), "SELECT coalesce((SELECT dic_ext_value1 FROM sys_data_dictionary_t WHERE dic_code='supportUploadFile'),'')").Scan(&upload)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if upload == "" {
 		upload = strconv.FormatBool(s.AllowManualUpload)
@@ -119,7 +129,7 @@ func (s service) readPackagePage(r *http.Request) (values, error) {
 		first = (num-1)*size + 1
 		last = first + int64(len(items)) - 1
 	}
-	return values{"code": "200", "data": values{"list": items, "pageNum": num, "pageSize": size, "total": total, "pages": pages, "size": len(items), "startRow": first, "endRow": last, "hasPreviousPage": num > 1, "hasNextPage": num < pages, "isFirstPage": num == 1, "isLastPage": num >= pages}, "search": values{"isSupperS3": s.DeleteObject != nil, "supportUploadFile": upload}}, tx.Commit()
+	return values{"code": "200", "data": values{"list": items, "pageNum": num, "pageSize": size, "total": total, "pages": pages, "size": len(items), "startRow": first, "endRow": last, "hasPreviousPage": num > 1, "hasNextPage": num < pages, "isFirstPage": num == 1, "isLastPage": num >= pages}, "search": values{"isSupperS3": s.DeleteObject != nil, "supportUploadFile": upload, "allowedSources": []string{"S3File", "Local", "ManualUpload"}}}, tx.Commit()
 }
 func (s service) deletePackages(w http.ResponseWriter, r *http.Request) {
 	var in struct {

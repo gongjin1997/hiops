@@ -401,8 +401,13 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 		t.Fatalf("unexpected C-class securityPosture: %+v", posture)
 	}
 	providers, _ := intOut["externalProviders"].([]any)
-	if len(providers) < 4 {
-		t.Fatalf("expected all 4 externalProviders diagnostics, got %d", len(providers))
+	if len(providers) < 3 {
+		t.Fatalf("expected remaining externalProviders diagnostics, got %d", len(providers))
+	}
+	for _, p := range providers {
+		if p.(map[string]any)["key"] == "artifact-gateway" {
+			t.Fatalf("external artifact-gateway should be removed from integrations status: %+v", providers)
+		}
 	}
 
 	// 5. C-class negative checks: opsFile execCommand rejects SSH password payload (HTTP 422 code 201), opsSalt rejects basement.

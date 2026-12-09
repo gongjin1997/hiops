@@ -8,7 +8,6 @@ import (
 	"crypto/sha1"
 	"encoding/base64"
 	"errors"
-	"hiops/internal/store"
 	"io"
 	"net/http"
 	"net/url"
@@ -257,7 +256,7 @@ func (p Repository) DeleteObject(ctx context.Context, app, key string) error {
 	}
 	sources := p.Sources
 	if len(sources) == 0 {
-		sources = []string{"ops", "tfs", "ManualUpload", store.LegacyExternalArtifactSource}
+		sources = []string{"ops", "tfs", "ManualUpload", "Local", "S3File"}
 	}
 	eligible := false
 	for _, source := range sources {

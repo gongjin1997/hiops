@@ -70,7 +70,12 @@ func TestAppModelObjectAttachmentListing(t *testing.T) {
 	if resp := call("POST", route, "outside", `{}`, "200"); resp["total"] != float64(0) {
 		t.Fatal(resp)
 	}
-	call("POST", route, "owner", `{"source":"`+httpx.LegacyExternalArtifactSource+`"}`, "201")
+	rejected := call("POST", route, "owner", `{"source":"`+httpx.LegacyExternalArtifactSource+`"}`, "201")
+	if !strings.Contains(rejected.string("msg"), "已移除外部制品库来源") {
+		t.Fatalf("expected retired external artifact repo error, got %+v", rejected)
+	}
+	call("POST", route, "owner", `{"source":"UnknownExternal"}`, "201")
+	call("POST", route, "owner", `{"source":"S3File"}`, "200")
 	call("POST", route, "owner", `{"pageNum":1,"pageSize":101}`, "201")
 	if !IsRead(httptest.NewRequest(http.MethodPost, route, nil)) {
 		t.Fatal("authorized viewers must be able to read the object catalog")
