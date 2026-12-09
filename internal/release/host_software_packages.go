@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/store"
 )
 
 const archiveTransferTimeout = 30 * time.Minute
@@ -140,13 +141,23 @@ func (s *Service) downloadHostSoftwareArchive(w http.ResponseWriter, r *http.Req
 	}
 	defer tx.Rollback()
 	// Read only the small immutable manifest owned by this live release lease.
-	const query = `SELECT a.body,rel.artifact_sha256 FROM relay_release_tasks t JOIN relay_releases rel ON rel.id=t.release_id
- JOIN artifacts a ON a.id=rel.artifact_id AND a.project_id=rel.project_id
+	const query = `SELECT rel.artifact_id,rel.artifact_sha256 FROM relay_release_tasks t JOIN relay_releases rel ON rel.id=t.release_id
  WHERE t.id=$1 AND t.node_id=$2 AND rel.project_id=$3 AND rel.environment=$4 AND rel.package_format='elasticsearch-tar'
- AND t.status='running' AND t.lease_hash=$5 AND t.lease_until>clock_timestamp() AND NOT rel.cancel_requested AND octet_length(a.body)<=4096`
+ AND t.status='running' AND t.lease_hash=$5 AND t.lease_until>clock_timestamp() AND NOT rel.cancel_requested`
+	var artifactID, expected string
+	err = tx.QueryRowContext(ctx, query, r.PathValue("task"), agent.ID, agent.Project, agent.Environment, ReleaseHash([]byte(lease))).Scan(&artifactID, &expected)
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.RespondReleaseError(w, httpx.ReleaseConflict("安装任务不可领取或租约已失效"))
+		return
+	}
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
 	var raw []byte
-	var expected string
-	err = tx.QueryRowContext(ctx, query, r.PathValue("task"), agent.ID, agent.Project, agent.Environment, ReleaseHash([]byte(lease))).Scan(&raw, &expected)
+	err = store.WithEnvironmentTablesIfScoped(ctx, tx, agent.Project, func() error {
+		return tx.QueryRowContext(ctx, `SELECT body FROM software_artifacts WHERE id=$1 AND project_id=$2 AND artifact_type='release' AND octet_length(body)<=4096`, artifactID, agent.Project).Scan(&raw)
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.RespondReleaseError(w, httpx.ReleaseConflict("安装任务不可领取或租约已失效"))
 		return

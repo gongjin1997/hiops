@@ -18,7 +18,7 @@ import (
 
 func TestKittingSlimRecoveryAttachmentsMoveWithoutFalseImageReceipt(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(RulesSchema + RepositorySchema + PackageSchema + PackageWorkSchema + KittingWorkSchema); err != nil {
+	if _, err := db.Exec(RulesSchema + RepositorySchema + UnifiedArtifactRulesSchema + PackageSchema + PackageWorkSchema + KittingWorkSchema); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO legacy_deploy_project(id,name,version)

@@ -91,9 +91,9 @@ type ruleArgumentError string
 func (e ruleArgumentError) Error() string { return string(e) }
 func (a artifactRules) table() string {
 	if a.sets {
-		return hiopsstore.LegacyTablePrefix + "path_ruleset"
+		return "delivery_artifact_rulesets"
 	}
-	return hiopsstore.LegacyTablePrefix + "path_rule"
+	return "delivery_artifact_rules"
 }
 func (a artifactRules) serve(w http.ResponseWriter, r *http.Request, action string) {
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
@@ -189,7 +189,7 @@ func (a artifactRules) projection() string {
 	if a.sets {
 		common += `,'description',coalesce(description,'')`
 	} else {
-		common += `,'nameCn',name_cn,'` + httpx.LegacyFieldStoreRule + `',` + hiopsstore.LegacyColStoreRule + `,'` + httpx.LegacyFieldRegistryRule + `',coalesce(` + hiopsstore.LegacyColRegistryRule + `,''),'rulesetid',ruleset_id,'variable',variables::text,'variableObjects',variables`
+		common += `,'nameCn',name_cn,'storageRule',storage_rule,'registryRule',coalesce(registry_rule,''),'` + httpx.LegacyFieldStoreRule + `',storage_rule,'` + httpx.LegacyFieldRegistryRule + `',coalesce(registry_rule,''),'rulesetid',ruleset_id,'variable',variables::text,'variableObjects',variables`
 	}
 	return "jsonb_build_object(" + common + ")"
 }
@@ -211,10 +211,16 @@ func (a artifactRules) queryRules(ctx context.Context, tx *sql.Tx, in, out objec
 		keys = append(keys, preparationField{"ruleset_id", "rulesetid"})
 	}
 	if a.family == "foundation" && !a.sets {
-		keys = append(keys, preparationField{"name_cn", "nameCn"}, preparationField{hiopsstore.LegacyColStoreRule, httpx.LegacyFieldStoreRule}, preparationField{hiopsstore.LegacyColRegistryRule, httpx.LegacyFieldRegistryRule})
+		keys = append(keys,
+			preparationField{"name_cn", "nameCn"},
+			preparationField{"storage_rule", httpx.LegacyFieldStoreRule},
+			preparationField{"storage_rule", "storageRule"},
+			preparationField{"registry_rule", httpx.LegacyFieldRegistryRule},
+			preparationField{"registry_rule", "registryRule"},
+		)
 	}
-	args := []any{a.family}
-	source := " FROM " + a.table() + " WHERE family=$1"
+	var args []any
+	source := " FROM " + a.table() + " WHERE 1=1"
 	for _, f := range keys {
 		if val := str(in[f.key]); val != "" {
 			args = append(args, val)
@@ -273,10 +279,18 @@ func (a artifactRules) validate(in object) error {
 	if strings.TrimSpace(str(in["rulesetid"])) == "" || strings.TrimSpace(str(in["name"])) == "" || !ruleEnglish.MatchString(str(in["name"])) || !ruleChinese.MatchString(str(in["nameCn"])) {
 		return ruleArgumentError("规则所属规则组、英文名称和中文名称不能为空且须符合命名规则")
 	}
-	if !rulePattern.MatchString(str(in["obsrule"])) {
+	storageRule := str(in["storageRule"])
+	if storageRule == "" {
+		storageRule = str(in[httpx.LegacyFieldStoreRule])
+	}
+	if !rulePattern.MatchString(storageRule) {
 		return ruleArgumentError("对象存储规则格式错误")
 	}
-	if regRule := str(in[httpx.LegacyFieldRegistryRule]); (regRule != "" || a.family == "foundation") && !rulePattern.MatchString(regRule) {
+	regRule := str(in["registryRule"])
+	if regRule == "" {
+		regRule = str(in[httpx.LegacyFieldRegistryRule])
+	}
+	if (regRule != "" || a.family == "foundation") && !rulePattern.MatchString(regRule) {
 		return ruleArgumentError("镜像仓库规则格式错误")
 	}
 	return nil
@@ -330,25 +344,33 @@ func (a artifactRules) storeRule(ctx context.Context, tx *sql.Tx, in, out object
 	} else if id == "" {
 		return ruleArgumentError("缺少规则或规则组编号")
 	}
-	args := []any{a.family, id, user, str(in["name"])}
+	args := []any{id, user, str(in["name"])}
 	var query string
 	if a.sets {
 		args = append(args, str(in["description"]))
 		if update {
-			query = `UPDATE ` + hiopsstore.LegacyTablePrefix + `path_ruleset SET updater=$3,updated_at=now(),name=$4,description=coalesce(nullif($5,''),description) WHERE family=$1 AND id=$2`
+			query = `UPDATE delivery_artifact_rulesets SET updater=$2,updated_at=now(),name=$3,description=coalesce(nullif($4,''),description) WHERE id=$1`
 		} else {
-			query = `INSERT INTO ` + hiopsstore.LegacyTablePrefix + `path_ruleset(family,id,creator,updater,name,description) VALUES($1,$2,$3,$3,$4,$5)`
+			query = `INSERT INTO delivery_artifact_rulesets(id,creator,updater,name,description) VALUES($1,$2,$2,$3,$4)`
 		}
 	} else {
 		variables, e := ruleVariables(in["variable"])
 		if e != nil {
 			return e
 		}
-		args = append(args, str(in["rulesetid"]), str(in["nameCn"]), str(in["obsrule"]), str(in["swrrule"]), string(variables))
+		storageRule := str(in["storageRule"])
+		if storageRule == "" {
+			storageRule = str(in[httpx.LegacyFieldStoreRule])
+		}
+		regRule := str(in["registryRule"])
+		if regRule == "" {
+			regRule = str(in[httpx.LegacyFieldRegistryRule])
+		}
+		args = append(args, str(in["rulesetid"]), str(in["nameCn"]), storageRule, regRule, string(variables))
 		if update {
-			query = `UPDATE ` + hiopsstore.LegacyTablePrefix + `path_rule SET updater=$3,updated_at=now(),name=$4,ruleset_id=$5,name_cn=$6,` + hiopsstore.LegacyColStoreRule + `=$7,` + hiopsstore.LegacyColRegistryRule + `=$8,variables=$9 WHERE family=$1 AND id=$2`
+			query = `UPDATE delivery_artifact_rules SET updater=$2,updated_at=now(),name=$3,ruleset_id=$4,name_cn=$5,storage_rule=$6,registry_rule=$7,variables=$8 WHERE id=$1`
 		} else {
-			query = `INSERT INTO ` + hiopsstore.LegacyTablePrefix + `path_rule(family,id,creator,updater,name,ruleset_id,name_cn,` + hiopsstore.LegacyColStoreRule + `,` + hiopsstore.LegacyColRegistryRule + `,variables) VALUES($1,$2,$3,$3,$4,$5,$6,$7,$8,$9)`
+			query = `INSERT INTO delivery_artifact_rules(id,creator,updater,name,ruleset_id,name_cn,storage_rule,registry_rule,variables) VALUES($1,$2,$2,$3,$4,$5,$6,$7,$8)`
 		}
 	}
 	var data json.RawMessage
@@ -366,7 +388,7 @@ func (a artifactRules) deleteRule(ctx context.Context, tx *sql.Tx, in, out objec
 	if id == "" {
 		return ruleArgumentError("缺少规则或规则组编号")
 	}
-	result, err := tx.ExecContext(ctx, "DELETE FROM "+a.table()+" WHERE family=$1 AND id=$2", a.family, id)
+	result, err := tx.ExecContext(ctx, "DELETE FROM "+a.table()+" WHERE id=$1", id)
 	if err != nil {
 		return err
 	}
@@ -456,7 +478,7 @@ func (a artifactRules) importRules(ctx context.Context, tx *sql.Tx, in, out obje
 	}
 	set := str(in["rulesetid"])
 	var locked string
-	err := tx.QueryRowContext(ctx, "SELECT id FROM "+hiopsstore.LegacyTablePrefix+"path_ruleset WHERE family=$1 AND id=$2 FOR UPDATE", a.family, set).Scan(&locked)
+	err := tx.QueryRowContext(ctx, "SELECT id FROM delivery_artifact_rulesets WHERE id=$1 FOR UPDATE", set).Scan(&locked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ruleArgumentError("规则组不存在！")
 	}
@@ -470,7 +492,7 @@ func (a artifactRules) importRules(ctx context.Context, tx *sql.Tx, in, out obje
 			return ruleArgumentError("规则格式错误")
 		}
 		var exists bool
-		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+hiopsstore.LegacyTablePrefix+"path_rule WHERE family=$1 AND ruleset_id=$2 AND name=$3)", a.family, set, str(item["name"])).Scan(&exists); err != nil {
+		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM delivery_artifact_rules WHERE ruleset_id=$1 AND name=$2)", set, str(item["name"])).Scan(&exists); err != nil {
 			return err
 		}
 		if exists {

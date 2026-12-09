@@ -136,7 +136,7 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 				if err := db.QueryRow("SELECT version FROM "+store.LegacyTablePrefix+"manual_upload WHERE token=$1 AND record_id IS NULL", retryToken).Scan(&version); err != nil {
 					t.Fatal(err)
 				}
-				if err := db.QueryRow("SELECT count(*) FROM ops_file_t WHERE file_name=$1", retryName).Scan(&reservations); err != nil || reservations != 0 {
+				if err := db.QueryRow("SELECT count(*) FROM software_artifacts WHERE filename=$1", retryName).Scan(&reservations); err != nil || reservations != 0 {
 					t.Fatal("unacknowledged publication", reservations, err)
 				}
 				part("9999999999999", -1, []byte("another session"), retryName, false)
@@ -177,10 +177,10 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 				t.Fatal("old intact bytes lost", res.Body.Len())
 			}
 			var total int
-			if e := db.QueryRow("SELECT count(*) FROM ops_file_t WHERE file_url=$1", record["fileUrl"]).Scan(&total); e != nil || total != 1 {
+			if e := db.QueryRow("SELECT count(*) FROM software_artifacts WHERE storage_location=$1", record["fileUrl"]).Scan(&total); e != nil || total != 1 {
 				t.Fatal(total, e)
 			}
-			if _, e = db.Exec("DELETE FROM ops_file_t WHERE id=$1", record["id"]); e != nil {
+			if _, e = db.Exec("DELETE FROM software_artifacts WHERE id=$1", record["id"]); e != nil {
 				t.Fatal(e)
 			}
 			if e = db.QueryRow("SELECT count(*) FROM "+store.LegacyTablePrefix+"transfer_file WHERE pathname=$1", "/"+record["fileUrl"].(string)).Scan(&total); e != nil || total != 0 {

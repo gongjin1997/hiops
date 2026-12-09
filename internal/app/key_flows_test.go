@@ -376,7 +376,7 @@ func TestKeyFlowReleaseAndRollbackHTTPPostgres(t *testing.T) {
 	}
 	for _, ver := range []string{"1.0.0", "2.0.0"} {
 		body := []byte("release-payload-" + ver)
-		if _, err := s.DB.Exec(`INSERT INTO artifacts(id,project_id,name,version,filename,sha256,body) VALUES($1,'main','demo-svc',$2,'demo.bin',$3,$4)`,
+		if _, err := s.DB.Exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES($1,'main','main','release','demo-svc',$2,'demo.bin',$3,octet_length($4::bytea),'inline','inline://'||$1,'Release',$4::bytea)`,
 			"kf-art-"+ver, ver, releaseHash(body), body); err != nil {
 			t.Fatal(err)
 		}
@@ -464,7 +464,7 @@ ON CONFLICT (project_id,slug) DO UPDATE SET protected=true`, envID); err != nil 
 		t.Fatal(err)
 	}
 	body := []byte("production-binary-v1")
-	if _, err := s.DB.Exec(`INSERT INTO artifacts(id,project_id,name,version,filename,sha256,body) VALUES('kf-prod-art',$1,'core-api','1.0.0','core-api',$2,$3)`,
+	if _, err := s.DB.Exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES('kf-prod-art',$1,$1,'release','core-api','1.0.0','core-api',$2,octet_length($3::bytea),'inline','inline://kf-prod-art','Release',$3::bytea)`,
 		envID, releaseHash(body), body); err != nil {
 		t.Fatal(err)
 	}

@@ -15,7 +15,7 @@ import (
 // wire envelopes and object-source settings are independent.
 func TestArtifactRuleAndRepositoryLifecycle(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(RulesSchema + RepositorySchema); err != nil {
+	if _, err := db.Exec(RulesSchema + RepositorySchema + UnifiedArtifactRulesSchema); err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()

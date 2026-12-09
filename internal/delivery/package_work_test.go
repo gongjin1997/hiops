@@ -21,7 +21,7 @@ import (
 func TestDurablePackageChecksAndBoundRepositoryCopy(t *testing.T) {
 	ctx := context.Background()
 	db := isolatedDB(t)
-	if _, err := db.Exec(RulesSchema + RepositorySchema + PackageSchema + PackageWorkSchema); err != nil {
+	if _, err := db.Exec(RulesSchema + RepositorySchema + UnifiedArtifactRulesSchema + PackageSchema + PackageWorkSchema); err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()

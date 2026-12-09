@@ -65,7 +65,7 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	exec("INSERT INTO "+store.LegacyTablePrefix+"config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES ('sw-config','main','main','staging','staging','config','release',1)")
 	exec("INSERT INTO "+store.LegacyTablePrefix+"config_revision(file_id,revision,version_id,contents,content_encoding) VALUES('sw-config',1,'sw-conf-v1',convert_to('node.name: host','UTF8'),'utf8')")
 	body, _ := json.Marshal(map[string]string{"kind": "elasticsearch", "version": "8.19.25", "sha512": digest})
-	exec("INSERT INTO artifacts(id,project_id,name,version,filename,sha256,body) VALUES ('sw-manifest','main','search','1','package.json',$1,$2)", releaseHash(body), body)
+	exec("INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES ('sw-manifest','main','main','release','search','1','package.json',$1,octet_length($2::bytea),'inline','inline://sw-manifest','Release',$2::bytea)", releaseHash(body), body)
 	input := releaseInput{Name: "host installation", Application: "search", Environment: "staging", ArtifactID: "sw-manifest", ConfigVersionID: "sw-conf-v1", NodeIDs: []string{"sw-node"}, PackageFormat: "elasticsearch-tar"}
 	job, fresh, err := s.createReleaseTransaction(t.Context(), "main", "initial-admin", "software-fixture", "software", input)
 	if err != nil || !fresh {

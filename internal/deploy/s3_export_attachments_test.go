@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"hiops/internal/objectstore"
-	hiopsstore "hiops/internal/store"
 )
 
 func TestAppModelJSONExportAttachments(t *testing.T) {
@@ -31,9 +30,8 @@ func TestAppModelJSONExportAttachments(t *testing.T) {
 	mux := http.NewServeMux()
 	store := objectstore.ObjectStore{Endpoint: remote.URL, DefaultBucket: "files", AccessKey: "fixture", SecretKey: "fixture-secret"}
 	RegisterWithStorage(mux, db, func(h http.Handler) http.Handler { return h }, nil, nil, store)
-	if _, err := db.Exec(`INSERT INTO `+hiopsstore.LegacyTablePrefix+`deployment_doc(family,id,payload)
-VALUES ('appdeploy_attachment','`+httpx.LegacyFileScheme+`fixture',jsonb_build_object('appId','owner','name','asset.txt',
-'content',encode(convert_to($1,'UTF8'),'base64')));`, content); err != nil {
+	if _, err := db.Exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,filename,storage_kind,storage_location,source,body,size_bytes)
+VALUES ('`+httpx.LegacyFileScheme+`fixture','owner','owner','template_attachment','asset.txt','asset.txt','inline','`+httpx.LegacyFileScheme+`fixture','TemplateAttachment',convert_to($1,'UTF8'),octet_length(convert_to($1,'UTF8')));`, content); err != nil {
 		t.Fatal(err)
 	}
 	call := appDeployFixture(t, mux)

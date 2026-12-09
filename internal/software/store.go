@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -92,7 +93,7 @@ type File struct {
 }
 
 // SaveFile registers package metadata from the repository's successful upload
-// or the original ops_file_t import.
+// or unified software_artifacts catalog import.
 func (s *Store) SaveFile(ctx context.Context, file File) error {
 	if file.ID == "" || file.URL == "" {
 		return errors.New("software file id and url are required")
@@ -101,10 +102,30 @@ func (s *Store) SaveFile(ctx context.Context, file File) error {
 	if !file.CreatedDate.IsZero() {
 		date = &file.CreatedDate
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO ops_file_t(id,file_url,appid,file_name,version,source,created_date)
- VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO UPDATE SET file_url=EXCLUDED.file_url,
- appid=EXCLUDED.appid,file_name=EXCLUDED.file_name,version=EXCLUDED.version,source=EXCLUDED.source,created_date=EXCLUDED.created_date`,
-		file.ID, file.URL, nullable(file.AppID), nullable(file.Name), nullable(file.Version), nullable(file.Source), date)
+	storageKind := "object_store"
+	if strings.EqualFold(file.Source, "local") {
+		storageKind = "local"
+	}
+	artifactType := ArtifactTypeRepository
+	if file.Source == "ManualUpload" {
+		artifactType = ArtifactTypeManualUpload
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO software_artifacts(
+ id, project_id, app_id, artifact_type, name, version, filename,
+ storage_kind, storage_location, source, created_at, updated_at
+) VALUES($1,$2,$2,$3,$4,$5,$4,$6,$7,$8,coalesce($9,now()),coalesce($9,now()))
+ON CONFLICT(id) DO UPDATE SET
+ storage_location=EXCLUDED.storage_location,
+ app_id=EXCLUDED.app_id,
+ project_id=EXCLUDED.project_id,
+ name=EXCLUDED.name,
+ filename=EXCLUDED.filename,
+ version=EXCLUDED.version,
+ source=EXCLUDED.source,
+ storage_kind=EXCLUDED.storage_kind,
+ created_at=EXCLUDED.created_at,
+ updated_at=now()`,
+		file.ID, file.AppID, artifactType, file.Name, file.Version, storageKind, file.URL, file.Source, date)
 	return err
 }
 
@@ -113,12 +134,26 @@ type values = map[string]any
 type mappedField struct{ property, column string }
 
 var versionFields = []mappedField{
-	{"id", "id"}, {"appid", "appid"}, {"projectId", "project_id"}, {"projectName", "project_name"},
-	{"microService", "micro_service"}, {"fourType", "four_type"}, {"fourNumber", "four_number"}, {"tag", "tag"},
-	{"changeContent", "change_content"}, {"fileName", "file_name"}, {"fileUrl", "file_url"},
-	{"versionType", "version_type"}, {"versionNo", "version_no"}, {"source", "source"}, {"planImplementer", "plan_implementer"},
-	{"releaseTime", "release_time"}, {"createdBy", "created_by"}, {"createdDate", "created_date"},
-	{"lastUpdatedBy", "last_updated_by"}, {"lastUpdatedDate", "last_updated_date"},
+	{"id", "id"},
+	{"appid", "nullif(app_id,'')"},
+	{"projectId", "metadata->>'projectId'"},
+	{"projectName", "metadata->>'projectName'"},
+	{"microService", "coalesce(metadata->>'microService', nullif(name,''))"},
+	{"fourType", "metadata->>'fourType'"},
+	{"fourNumber", "metadata->>'fourNumber'"},
+	{"tag", "metadata->>'tag'"},
+	{"changeContent", "nullif(release_notes,'')"},
+	{"fileName", "nullif(filename,'')"},
+	{"fileUrl", "nullif(storage_location,'')"},
+	{"versionType", "nullif(file_type,'')"},
+	{"versionNo", "nullif(version,'')"},
+	{"source", "nullif(source,'')"},
+	{"planImplementer", "metadata->>'planImplementer'"},
+	{"releaseTime", "metadata->>'releaseTime'"},
+	{"createdBy", "nullif(created_by,'')"},
+	{"createdDate", "created_at"},
+	{"lastUpdatedBy", "nullif(updated_by,'')"},
+	{"lastUpdatedDate", "updated_at"},
 }
 
 var deserializedFields = map[string]bool{
@@ -142,7 +177,7 @@ func nullable(s string) any {
 
 func versionQuery(filter values) (string, []any) {
 	var query strings.Builder
-	query.WriteString(" FROM ops_soft_version_manager_t WHERE true")
+	query.WriteString(" FROM software_artifacts WHERE artifact_type='software_version'")
 	var args []any
 	for _, field := range versionFields {
 		if !filterFields[field.property] {
@@ -153,9 +188,10 @@ func versionQuery(filter values) (string, []any) {
 			continue
 		}
 		args = append(args, value)
-		fmt.Fprintf(&query, " AND %s = $%d", field.column, len(args))
 		if field.property == "releaseTime" {
-			query.WriteString("::timestamptz")
+			fmt.Fprintf(&query, " AND NULLIF(metadata->>'releaseTime','')::timestamptz = $%d::timestamptz", len(args))
+		} else {
+			fmt.Fprintf(&query, " AND %s = $%d", field.column, len(args))
 		}
 	}
 	return query.String(), args
@@ -164,13 +200,9 @@ func versionQuery(filter values) (string, []any) {
 func versionRows(ctx context.Context, db dbRunner, where string, args []any, offset, pageSize int64) ([]values, error) {
 	columns := make([]string, 0, len(versionFields))
 	for _, field := range versionFields {
-		name := field.column
-		if field.property == "releaseTime" {
-			name += "::text"
-		}
-		columns = append(columns, name)
+		columns = append(columns, field.column)
 	}
-	sqlText := "SELECT " + strings.Join(columns, ",") + where + " ORDER BY last_updated_date DESC"
+	sqlText := "SELECT " + strings.Join(columns, ",") + where + " ORDER BY updated_at DESC"
 	if pageSize > 0 {
 		args = append(args, pageSize, offset)
 		sqlText += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)-1, len(args))
@@ -218,37 +250,134 @@ func scanVersion(row *sql.Rows) (values, error) {
 }
 
 func writeVersion(ctx context.Context, db dbRunner, row values, create bool) (int64, error) {
-	var fields, argsNames []string
-	var args []any
-	for _, field := range versionFields {
-		value := row[field.property]
-		if !create && (value == nil || value == "") {
-			continue
+	metaPatch := map[string]any{}
+	for _, key := range []string{"projectId", "projectName", "microService", "fourType", "fourNumber", "tag", "planImplementer"} {
+		if v := stringValue(row[key]); v != "" {
+			metaPatch[key] = v
 		}
-		args = append(args, value)
-		placeholder := fmt.Sprintf("$%d", len(args))
-		if field.property == "releaseTime" {
-			placeholder += "::timestamptz"
-		}
-		fields = append(fields, field.column)
-		argsNames = append(argsNames, placeholder)
 	}
+	releaseTimeVal := stringValue(row["releaseTime"])
 	if create {
-		res, err := db.ExecContext(ctx, "INSERT INTO ops_soft_version_manager_t("+strings.Join(fields, ",")+
-			") VALUES("+strings.Join(argsNames, ",")+")", args...)
+		metaBytes, err := json.Marshal(metaPatch)
+		if err != nil {
+			return 0, err
+		}
+		appID := stringValue(row["appid"])
+		projectID := stringValue(row["projectId"])
+		if projectID == "" {
+			projectID = appID
+		}
+		source := stringValue(row["source"])
+		storageKind := "object_store"
+		if strings.EqualFold(source, "local") {
+			storageKind = "local"
+		}
+		createdAt, _ := row["createdDate"].(time.Time)
+		updatedAt, _ := row["lastUpdatedDate"].(time.Time)
+		if createdAt.IsZero() {
+			createdAt = time.Now()
+		}
+		if updatedAt.IsZero() {
+			updatedAt = createdAt
+		}
+		metaExpr := "$13::jsonb"
+		args := []any{
+			stringValue(row["id"]),
+			projectID,
+			appID,
+			stringValue(row["microService"]),
+			stringValue(row["versionNo"]),
+			stringValue(row["fileName"]),
+			storageKind,
+			stringValue(row["fileUrl"]),
+			source,
+			stringValue(row["versionType"]),
+			stringValue(row["changeContent"]),
+			stringValue(row["createdBy"]),
+			string(metaBytes),
+			createdAt,
+			stringValue(row["lastUpdatedBy"]),
+			updatedAt,
+		}
+		if releaseTimeVal != "" {
+			args = append(args, releaseTimeVal)
+			metaExpr = fmt.Sprintf("$13::jsonb || jsonb_build_object('releaseTime', ($%d::timestamptz)::text)", len(args))
+		}
+		res, err := db.ExecContext(ctx, `INSERT INTO software_artifacts(
+ id, project_id, app_id, artifact_type, name, version, filename,
+ storage_kind, storage_location, source, file_type, release_notes,
+ created_by, metadata, created_at, updated_by, updated_at
+) VALUES($1,$2,$3,'software_version',$4,$5,$6,$7,$8,$9,$10,$11,$12,`+metaExpr+`,$14,$15,$16)`, args...)
 		if err != nil {
 			return 0, err
 		}
 		n, _ := res.RowsAffected()
 		return n, nil
 	}
-	set := make([]string, 0, len(fields))
-	for i, column := range fields {
-		set = append(set, column+"="+argsNames[i])
+
+	var sets []string
+	var args []any
+	addCol := func(col string, val any) {
+		args = append(args, val)
+		sets = append(sets, fmt.Sprintf("%s=$%d", col, len(args)))
 	}
-	args = append(args, row["id"])
-	res, err := db.ExecContext(ctx, "UPDATE ops_soft_version_manager_t SET "+strings.Join(set, ",")+
-		fmt.Sprintf(" WHERE id=$%d", len(args)), args...)
+	if v := stringValue(row["appid"]); v != "" {
+		addCol("app_id", v)
+	}
+	if v := stringValue(row["projectId"]); v != "" {
+		addCol("project_id", v)
+	}
+	if v := stringValue(row["microService"]); v != "" {
+		addCol("name", v)
+	}
+	if v := stringValue(row["versionNo"]); v != "" {
+		addCol("version", v)
+	}
+	if v := stringValue(row["fileName"]); v != "" {
+		addCol("filename", v)
+	}
+	if v := stringValue(row["fileUrl"]); v != "" {
+		addCol("storage_location", v)
+	}
+	if v := stringValue(row["source"]); v != "" {
+		addCol("source", v)
+		if strings.EqualFold(v, "local") {
+			addCol("storage_kind", "local")
+		} else {
+			addCol("storage_kind", "object_store")
+		}
+	}
+	if v := stringValue(row["versionType"]); v != "" {
+		addCol("file_type", v)
+	}
+	if v := stringValue(row["changeContent"]); v != "" {
+		addCol("release_notes", v)
+	}
+	if v := stringValue(row["lastUpdatedBy"]); v != "" {
+		addCol("updated_by", v)
+	}
+	if t, ok := row["lastUpdatedDate"].(time.Time); ok && !t.IsZero() {
+		addCol("updated_at", t)
+	}
+	if len(metaPatch) > 0 || releaseTimeVal != "" {
+		metaBytes, err := json.Marshal(metaPatch)
+		if err != nil {
+			return 0, err
+		}
+		args = append(args, string(metaBytes))
+		expr := fmt.Sprintf("coalesce(metadata,'{}'::jsonb) || $%d::jsonb", len(args))
+		if releaseTimeVal != "" {
+			args = append(args, releaseTimeVal)
+			expr += fmt.Sprintf(" || jsonb_build_object('releaseTime', ($%d::timestamptz)::text)", len(args))
+		}
+		sets = append(sets, "metadata="+expr)
+	}
+	if len(sets) == 0 {
+		return 0, nil
+	}
+	args = append(args, stringValue(row["id"]))
+	res, err := db.ExecContext(ctx, "UPDATE software_artifacts SET "+strings.Join(sets, ",")+
+		fmt.Sprintf(" WHERE id=$%d AND artifact_type='software_version'", len(args)), args...)
 	if err != nil {
 		return 0, err
 	}
@@ -258,24 +387,37 @@ func writeVersion(ctx context.Context, db dbRunner, row values, create bool) (in
 
 func fileByURL(ctx context.Context, db dbRunner, url string) (string, error) {
 	var id string
-	err := db.QueryRowContext(ctx, `SELECT id FROM ops_file_t WHERE file_url=$1 ORDER BY created_date DESC LIMIT 1`, url).Scan(&id)
+	err := db.QueryRowContext(ctx, `SELECT id FROM software_artifacts WHERE artifact_type <> 'software_version' AND storage_location=$1 ORDER BY created_at DESC LIMIT 1`, url).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	return id, err
 }
 
+func linkVersionArtifact(ctx context.Context, db dbRunner, versionID, artifactID string) error {
+	if artifactID != "" {
+		_, err := db.ExecContext(ctx, `UPDATE software_artifacts
+ SET metadata = jsonb_set(coalesce(metadata,'{}'::jsonb), '{linkedArtifactId}', to_jsonb($2::text))
+ WHERE id=$1 AND artifact_type='software_version'`, versionID, artifactID)
+		return err
+	}
+	_, err := db.ExecContext(ctx, `UPDATE software_artifacts
+ SET metadata = coalesce(metadata,'{}'::jsonb) - 'linkedArtifactId'
+ WHERE id=$1 AND artifact_type='software_version'`, versionID)
+	return err
+}
+
 func referenceCount(ctx context.Context, db dbRunner, id string) (int, error) {
 	var fileID *string
-	err := db.QueryRowContext(ctx, `SELECT file_id FROM ops_softversion_package_relations_t WHERE external_id=$1 LIMIT 1`, id).Scan(&fileID)
+	err := db.QueryRowContext(ctx, `SELECT metadata->>'linkedArtifactId' FROM software_artifacts WHERE id=$1 AND artifact_type='software_version' LIMIT 1`, id).Scan(&fileID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
-	if err != nil || fileID == nil {
+	if err != nil || fileID == nil || *fileID == "" {
 		return 0, err
 	}
 	var count int
-	err = db.QueryRowContext(ctx, `SELECT count(*) FROM ops_softversion_package_relations_t WHERE file_id=$1`, *fileID).Scan(&count)
+	err = db.QueryRowContext(ctx, `SELECT count(*) FROM software_artifacts WHERE artifact_type='software_version' AND metadata->>'linkedArtifactId'=$1`, *fileID).Scan(&count)
 	return count, err
 }
 

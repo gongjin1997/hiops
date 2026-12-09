@@ -35,7 +35,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 		}
 	}
 	contents := bytes.Repeat([]byte("actual exchange file\n"), 110000)
-	exec(`INSERT INTO ops_file_t(id,file_name,file_url,version,appid,source) VALUES('input','service.cfg','main/ManualUpload/9/service.cfg','9','main','ManualUpload')`)
+	exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,filename,storage_location,version,source) VALUES('input','main','main','manual_upload','service.cfg','service.cfg','main/ManualUpload/9/service.cfg','9','ManualUpload')`)
 	exec(`INSERT INTO `+store.LegacyTablePrefix+`transfer_file(appid,pathname,contents,sha256,owner_id) VALUES('main','/main/ManualUpload/9/service.cfg',$1,sha256($1),'initial-admin')`, contents)
 	targets := []basicServer{{HostName: "edge1", Address: "192.0.2.31"}, {HostName: "edge2", Address: "节点收发地址"}}
 	nodes := []string{"enrolled-1", "enrolled-2"}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -414,6 +415,9 @@ func ProcessPackageWork(ctx context.Context, db *sql.DB, opts Options) (bool, er
  THEN '_middleImageCopy' ELSE '' END - $6::text)||jsonb_build_object($2::text,$3::text,'log',$4::text)
  || CASE WHEN $5::text<>'' AND coalesce(metadata->>'isorigpackexist','') NOT IN ('2','3')
  THEN jsonb_build_object('isorigpackexist',$5::text) ELSE '{}'::jsonb END WHERE id=$1`, j.item, j.field, packageExistence(ok), document(log), presence, sameStoreReceiptField(j))
+	if err == nil && ok && (j.kind == "copy" || j.kind == "extract" || j.kind == "image") {
+		err = registerKittingArtifactTx(ctx, tx, j)
+	}
 	if err == nil {
 		_, err = tx.ExecContext(ctx, "DELETE FROM "+hiopsstore.LegacyTablePrefix+"package_work WHERE item=$1 AND field=$2 AND claim=$3", j.item, j.field, j.token)
 	}
@@ -421,4 +425,45 @@ func ProcessPackageWork(ctx context.Context, db *sql.DB, opts Options) (bool, er
 		return false, err
 	}
 	return true, tx.Commit()
+}
+
+func registerKittingArtifactTx(ctx context.Context, tx *sql.Tx, j packageJob) error {
+	var hasTable bool
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('software_artifacts') IS NOT NULL`).Scan(&hasTable); err != nil || !hasTable {
+		return err
+	}
+	var name, fileType, versionName, projectID, actorName string
+	err := tx.QueryRowContext(ctx, `SELECT
+ coalesce(i.metadata->>'name', ''),
+ coalesce(i.metadata->>'type', ''),
+ coalesce(v.metadata->>'version', ''),
+ coalesce(v.metadata->>'projectId', ''),
+ coalesce(v.metadata->>'createdBy', 'kitting')
+ FROM `+hiopsstore.LegacyTablePrefix+`package_items i
+ JOIN `+hiopsstore.LegacyTablePrefix+`package_versions v ON v.id = i.version_id
+ WHERE i.id = $1`, j.item).Scan(&name, &fileType, &versionName, &projectID, &actorName)
+	if err != nil {
+		return err
+	}
+	if name == "" {
+		name = path.Base(j.dst)
+	}
+	storageKind := "object_store"
+	if j.kind == "image" {
+		storageKind = "registry"
+	} else if j.stores.target.IsNative() || j.stores.targetDir != "" {
+		storageKind = "local"
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO software_artifacts(
+ id, project_id, app_id, artifact_type, name, version, filename, storage_kind, storage_location,
+ source, file_type, metadata, created_by, updated_by
+) VALUES($1,$2,$2,'kitting',$3,$4,$3,$5,$6,'KittingImport',$7,jsonb_build_object('kittingItemId',$8::text,'kittingVersionId',$9::text,'workKind',$10::text),$11,$11)
+ON CONFLICT(id) DO UPDATE SET
+ storage_kind=EXCLUDED.storage_kind,
+ storage_location=EXCLUDED.storage_location,
+ version=EXCLUDED.version,
+ updated_by=EXCLUDED.updated_by,
+ updated_at=now()`,
+		"kit:"+j.item, projectID, name, versionName, storageKind, j.dst, fileType, j.item, j.version, j.kind, actorName)
+	return err
 }

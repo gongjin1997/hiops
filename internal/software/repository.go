@@ -51,24 +51,40 @@ func (s service) readPackagePage(r *http.Request) (values, error) {
 	if strings.EqualFold(sourceFilter, store.LegacyExternalArtifactSource) {
 		return values{"code": "201", "msg": "已移除外部制品库来源，仅支持对象存储、本地存储与手工上传"}, nil
 	}
-	src := ` FROM ops_file_t WHERE appid=$1 AND ($2='' OR strpos(file_name,$2)>0) AND ($3='' OR source=$3) AND ($4='' OR type=$4)`
+	src := ` FROM software_artifacts WHERE artifact_type <> 'software_version' AND app_id=$1 AND ($2='' OR strpos(filename,$2)>0) AND ($3='' OR source=$3) AND ($4='' OR file_type=$4)`
 	args := []any{stringValue(appHeader(r)), q.Get("fileName"), sourceFilter, q.Get("type")}
 	if raw := q.Get("createdDate"); raw != "" {
 		date, err := time.Parse("2006-01-02", raw)
 		if err != nil {
 			return nil, err
 		}
-		src += " AND created_date::date=$5::date"
+		src += " AND created_at::date=$5::date"
 		args = append(args, date.Format("2006-01-02"))
 	}
 	var total int64
 	if err = tx.QueryRowContext(r.Context(), "SELECT count(*)"+src, args...).Scan(&total); err != nil {
 		return nil, err
 	}
-	const fields = `jsonb_strip_nulls(jsonb_build_object('id',id,'fileName',file_name,'version',version,'fileUrl',file_url,'signatureUrl',signature_url,
- 'type',type,'body',body,'source',source,'s3FileOid',s3_file_oid,'fileSize',file_size,'appid',appid,'createdBy',created_by,'createdDate',to_char(created_date,'YYYY-MM-DD HH24:MI:SS'),
- 'lastUpdatedBy',last_updated_by,'lastUpdatedDate',to_char(last_updated_date,'YYYY-MM-DD HH24:MI:SS')))`
-	sqlText := "SELECT " + fields + src + fmt.Sprintf(" ORDER BY created_date DESC NULLS LAST,id LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
+	const fields = `jsonb_strip_nulls(jsonb_build_object(
+ 'id',id,
+ 'fileName',nullif(filename,''),
+ 'version',nullif(version,''),
+ 'fileUrl',nullif(storage_location,''),
+ 'signatureUrl',nullif(signature_url,''),
+ 'type',nullif(file_type,''),
+ 'body',nullif(release_notes,''),
+ 'source',nullif(source,''),
+ 's3FileOid',nullif(s3_file_oid,''),
+ 'fileSize',CASE WHEN metadata ? 'rawSize' THEN metadata->>'rawSize' WHEN size_bytes > 0 THEN size_bytes::text ELSE NULL END,
+ 'appid',nullif(app_id,''),
+ 'artifactType',artifact_type,
+ 'digest',nullif(digest,''),
+ 'storageKind',storage_kind,
+ 'createdBy',nullif(created_by,''),
+ 'createdDate',to_char(created_at,'YYYY-MM-DD HH24:MI:SS'),
+ 'lastUpdatedBy',nullif(updated_by,''),
+ 'lastUpdatedDate',to_char(updated_at,'YYYY-MM-DD HH24:MI:SS')))`
+	sqlText := "SELECT " + fields + src + fmt.Sprintf(" ORDER BY created_at DESC NULLS LAST,id LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
 	rows, err := tx.QueryContext(r.Context(), sqlText, append(args, size, (num-1)*size)...)
 	if err != nil {
 		return nil, err
@@ -175,14 +191,22 @@ func (s service) deleteCatalogFile(r *http.Request, id, key string) (string, err
 		return "", e
 	}
 	defer tx.Rollback()
-	var found, ref bool
-	e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_file_t WHERE appid=$1 AND file_url=$2 AND ($3='' OR id=$3)),
- EXISTS(SELECT 1 FROM ops_file_t f JOIN ops_softversion_package_relations_t l ON l.file_id=f.id WHERE f.appid=$1 AND f.file_url=$2)`, app, key, id).Scan(&found, &ref)
+	var found, ref, isRelease bool
+	e = tx.QueryRowContext(ctx, `SELECT
+ EXISTS(SELECT 1 FROM software_artifacts WHERE artifact_type <> 'software_version' AND app_id=$1 AND storage_location=$2 AND ($3='' OR id=$3)),
+ EXISTS(SELECT 1 FROM software_artifacts f WHERE f.artifact_type <> 'software_version' AND f.app_id=$1 AND f.storage_location=$2 AND (
+  EXISTS(SELECT 1 FROM software_artifacts v WHERE v.artifact_type='software_version' AND v.metadata->>'linkedArtifactId'=f.id)
+  OR jsonb_array_length(coalesce(f.metadata->'externalRefs','[]'::jsonb)) > 0
+ )),
+ EXISTS(SELECT 1 FROM software_artifacts WHERE artifact_type = 'release' AND app_id=$1 AND storage_location=$2 AND ($3='' OR id=$3))`, app, key, id).Scan(&found, &ref, &isRelease)
 	if e != nil {
 		return "", e
 	}
 	if !found {
 		return "该文件不存在！", nil
+	}
+	if isRelease {
+		return "已发布的制品不可删除!", nil
 	}
 	if ref {
 		return "该文件被其他业务使用，不能被删除!", nil
@@ -198,7 +222,7 @@ func (s service) deleteCatalogFile(r *http.Request, id, key string) (string, err
 	if err := s.DeleteObject(ctx, app, key); err != nil {
 		return "制品仓库删除结果待核对", nil
 	}
-	_, e = tx.ExecContext(ctx, "DELETE FROM ops_file_t WHERE appid=$1 AND file_url=$2", app, key)
+	_, e = tx.ExecContext(ctx, "DELETE FROM software_artifacts WHERE artifact_type <> 'software_version' AND app_id=$1 AND storage_location=$2", app, key)
 	if e != nil {
 		return "", e
 	}

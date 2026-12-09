@@ -76,7 +76,7 @@ func TestSchedulePostgres(t *testing.T) {
 	for i := 1; i <= 2; i++ {
 		suffix := fmt.Sprint(i)
 		body := []byte("fixture payload " + suffix)
-		exec(`INSERT INTO artifacts(id,project_id,name,version,filename,sha256,body) VALUES($1,'main','package',$2,'fixture',$3,$4)`, "artifact-"+suffix, suffix, releaseHash(body), body)
+		exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES($1,'main','main','release','package',$2,'fixture',$3,octet_length($4::bytea),'inline','inline://'||$1,'Release',$4::bytea)`, "artifact-"+suffix, suffix, releaseHash(body), body)
 		exec(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES($1,'main',$1,'staging','fixture',$2)`, "node-"+suffix, tokenDigest(suffix))
 	}
 	exec(`INSERT INTO `+store.LegacyTablePrefix+`config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('settings','main','main','staging','staging','options','release',2)`)

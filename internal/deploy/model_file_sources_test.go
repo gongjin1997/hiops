@@ -158,8 +158,8 @@ func TestModelFileSourcesUploadedAndImportedAttachmentsPostgres(t *testing.T) {
 					t.Fatalf("%s passed attachment fetch", change.name)
 				}
 			}
-			if _, err := db.Exec("UPDATE "+hiopsstore.LegacyTablePrefix+"deployment_doc SET payload=jsonb_set(payload,'{content}',to_jsonb($3::text)) WHERE family=$1 AND id=$2",
-				attachmentFamily, tc.id, base64.StdEncoding.EncodeToString([]byte("changed DB bytes"))); err != nil {
+			if _, err := db.Exec("UPDATE software_artifacts SET body=$2 WHERE artifact_type='template_attachment' AND id=$1",
+				tc.id, []byte("changed DB bytes")); err != nil {
 				t.Fatal(err)
 			}
 			if err := checkModelSourceStage(t, scope, picked, content); err == nil || !strings.Contains(err.Error(), "摘要") {

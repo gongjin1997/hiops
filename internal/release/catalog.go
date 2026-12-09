@@ -627,26 +627,35 @@ func (s *Service) catalogListArtifacts(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT id,name,version,filename,sha256,octet_length(body)
-		FROM artifacts WHERE project_id=$1 ORDER BY name,version,id`, r.PathValue("project"))
+	ctx, project := r.Context(), r.PathValue("project")
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "制品列表暂不可用")
 		return
 	}
-	defer rows.Close()
+	defer tx.Rollback()
 	items := make([]catalogArtifact, 0)
-	for rows.Next() {
-		item, err := scanCatalogArtifact(rows)
+	err = s.withEnvTables(ctx, tx, project, false, func() error {
+		rows, err := tx.QueryContext(ctx, `SELECT id,name,version,filename,digest,coalesce(octet_length(body),size_bytes)
+		FROM software_artifacts WHERE project_id=$1 AND artifact_type='release' ORDER BY name,version,id`, project)
 		if err != nil {
-			httpx.Fail(w, http.StatusInternalServerError, "无法读取制品")
-			return
+			return err
 		}
-		items = append(items, item)
-	}
-	if rows.Err() != nil {
+		defer rows.Close()
+		for rows.Next() {
+			item, err := scanCatalogArtifact(rows)
+			if err != nil {
+				return err
+			}
+			items = append(items, item)
+		}
+		return rows.Err()
+	})
+	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "无法读取制品")
 		return
 	}
+	_ = tx.Commit()
 	httpx.WriteJSON(w, http.StatusOK, CatalogItems[catalogArtifact]{Items: items})
 }
 
@@ -726,8 +735,14 @@ func (s *Service) catalogStoreArtifact(w http.ResponseWriter, r *http.Request, a
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO artifacts (id,project_id,name,version,filename,sha256,body)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)`, item.ID, projectID, item.Name, item.Version, item.Filename, item.SHA256, body)
+	err = s.withEnvTables(ctx, tx, projectID, true, func() error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO software_artifacts (
+			id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,
+			storage_kind,storage_location,source,body,created_by,updated_by
+		) VALUES ($1,$2,$2,'release',$3,$4,$5,$6,$7,'inline','inline://'||$1,'Release',$8,$9,$9)`,
+			item.ID, projectID, item.Name, item.Version, item.Filename, item.SHA256, item.Size, body, actor.ID)
+		return err
+	})
 	if catalogConflict(err) {
 		httpx.Fail(w, http.StatusConflict, "同名软件的这个版本已存在")
 		return
@@ -743,10 +758,19 @@ func (s *Service) catalogDownloadArtifact(w http.ResponseWriter, r *http.Request
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
+	ctx, project, artifactID := r.Context(), r.PathValue("project"), r.PathValue("artifact")
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "下载制品失败")
+		return
+	}
+	defer tx.Rollback()
 	var filename, hash string
 	var body []byte
-	err := s.DB.QueryRowContext(r.Context(), `SELECT filename,sha256,body FROM artifacts
-		WHERE project_id=$1 AND id=$2`, r.PathValue("project"), r.PathValue("artifact")).Scan(&filename, &hash, &body)
+	err = s.withEnvTables(ctx, tx, project, false, func() error {
+		return tx.QueryRowContext(ctx, `SELECT filename,digest,body FROM software_artifacts
+		WHERE project_id=$1 AND id=$2 AND artifact_type='release'`, project, artifactID).Scan(&filename, &hash, &body)
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "制品不存在")
 		return
@@ -755,6 +779,7 @@ func (s *Service) catalogDownloadArtifact(w http.ResponseWriter, r *http.Request
 		httpx.Fail(w, http.StatusInternalServerError, "下载制品失败")
 		return
 	}
+	_ = tx.Commit()
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, no-cache")

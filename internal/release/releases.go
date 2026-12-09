@@ -459,8 +459,21 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 		return ReleasePayload{}, err
 	}
 	x := ReleasePayload{PackageFormat: input.PackageFormat, ArtifactID: input.ArtifactID, ConfigVersionID: input.ConfigVersionID}
-	err := tx.QueryRowContext(ctx, `SELECT name,version::text,filename,sha256,octet_length(body) FROM artifacts WHERE project_id=$1 AND id=$2`, project, input.ArtifactID).
-		Scan(&x.ArtifactName, &x.ArtifactVersion, &x.Filename, &x.SHA256, &x.Size)
+	var header []byte
+	err := store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
+		if err := tx.QueryRowContext(ctx, `SELECT name,version::text,filename,digest,coalesce(octet_length(body),size_bytes)
+ FROM software_artifacts WHERE project_id=$1 AND id=$2 AND artifact_type='release'`, project, input.ArtifactID).
+			Scan(&x.ArtifactName, &x.ArtifactVersion, &x.Filename, &x.SHA256, &x.Size); err != nil {
+			return err
+		}
+		if input.PackageFormat != "" {
+			if err := tx.QueryRowContext(ctx, `SELECT substring(body from 1 for 4097)
+ FROM software_artifacts WHERE project_id=$1 AND id=$2 AND artifact_type='release'`, project, x.ArtifactID).Scan(&header); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return x, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "当前环境中找不到指定的制品"}
 	}
@@ -472,10 +485,6 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 		return x, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "制品大小或 SHA-256 无效"}
 	}
 	if input.PackageFormat != "" {
-		var header []byte
-		if err := tx.QueryRowContext(ctx, "SELECT substring(body from 1 for 4097) FROM artifacts WHERE project_id=$1 AND id=$2", project, x.ArtifactID).Scan(&header); err != nil {
-			return x, err
-		}
 		if input.PackageFormat == "elasticsearch-tar" {
 			if _, err := agentproto.ParseSoftwareManifest(header); err != nil {
 				return x, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "请选择包含版本及 SHA-512 的 Elasticsearch 安装清单"}

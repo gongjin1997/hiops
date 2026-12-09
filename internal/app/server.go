@@ -959,6 +959,38 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/dictionaries", Permission: iam.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Create)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/dictionaries/{id}", Permission: iam.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Update)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/dictionaries/{id}", Permission: iam.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Delete)
+	envDBOpener := func(ctx context.Context, project string) (*sql.DB, func(), error) {
+		scoped, cleanup, err := s.openStackOpsScope(ctx, project)
+		if err != nil {
+			return nil, nil, err
+		}
+		return scoped.DB, cleanup, nil
+	}
+	ruleSvc := delivery.UnifiedArtifactRulesService{
+		ControlDB:   s.DB,
+		EnvDB:       envDBOpener,
+		ProjectAuth: s.project,
+	}
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/artifact-rulesets", Permission: iam.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.ListRulesets)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/artifact-rulesets", Permission: iam.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.CreateRuleset)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/artifact-rulesets/{id}", Permission: iam.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.UpdateRuleset)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/artifact-rulesets/{id}", Permission: iam.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.DeleteRuleset)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/artifact-rules", Permission: iam.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.ListRules)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/artifact-rules", Permission: iam.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.CreateRule)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/artifact-rules/{id}", Permission: iam.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.UpdateRule)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/artifact-rules/{id}", Permission: iam.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.DeleteRule)
+	softArtSvc := software.UnifiedArtifactService{
+		ControlDB: s.DB,
+		EnvDB:     envDBOpener,
+		ProjectAuth: func(w http.ResponseWriter, r *http.Request, role string) (string, bool) {
+			actor, ok := s.project(w, r, role)
+			return actor.ID, ok
+		},
+	}
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/software-artifacts", Permission: iam.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.List)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/software-artifacts/{id}", Permission: iam.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.Get)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/software-artifacts", Permission: iam.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.Create)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/software-artifacts/{id}", Permission: iam.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.Delete)
 	relSvc := s.releaseService()
 	relSvc.RegisterCatalog(m)
 	s.registerNodeEnrollment(m)

@@ -33,7 +33,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 	exec(`INSERT INTO `+store.LegacyTablePrefix+`config_revision(file_id,revision,version_id,contents,content_encoding) VALUES ('r-cfg',1,'r-config',convert_to('x=1','UTF8'),'utf8')`)
 	for _, version := range []string{"one", "two"} {
 		body := []byte("test payload " + version)
-		exec(`INSERT INTO artifacts(id,project_id,name,version,filename,sha256,body) VALUES ($1,'main','fixture artifact',$2,'fixture',$3,$4)`, "r-"+version, version, releaseHash(body), body)
+		exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES ($1,'main','main','release','fixture artifact',$2,'fixture',$3,octet_length($4::bytea),'inline','inline://'||$1,'Release',$4::bytea)`, "r-"+version, version, releaseHash(body), body)
 	}
 	agent := releaseAgentIdentity{ID: "r-n1", Project: "main", Environment: "staging"}
 	create := func(version, key string) (string, bool) {

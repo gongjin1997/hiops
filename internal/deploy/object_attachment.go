@@ -3,8 +3,6 @@ package deploy
 import (
 	"crypto/md5"
 	"crypto/sha256"
-	"database/sql"
-	"errors"
 	"fmt"
 	"hiops/internal/httpx"
 	"net/http"
@@ -43,11 +41,9 @@ func (s service) downloadObjectAttachment(r *http.Request, in document) (reply, 
 		return reply{}, err
 	}
 	defer tx.Rollback()
-	_, err = findDocument(r.Context(), tx, attachmentFamily, ref, "id", app, false)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = saveDocument(r.Context(), tx, attachmentFamily, ref, document{
-			"appId": app, "name": archiveFilename(path.Base(key)), "content": content,
-		})
+	exists, err := templateAttachmentExists(r.Context(), tx, ref, app)
+	if err == nil && !exists {
+		err = saveTemplateAttachment(r.Context(), tx, app, ref, archiveFilename(path.Base(key)), content, r.Header.Get("userid"))
 	}
 	if err != nil {
 		return reply{}, err

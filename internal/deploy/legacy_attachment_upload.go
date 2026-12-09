@@ -120,7 +120,7 @@ func (s service) storeLegacyAttachment(r *http.Request, name, original string, c
 	var ref string
 	if original != "" {
 		ref = httpx.LegacyFileScheme + uuid()
-		if err := saveDocument(ctx, tx, attachmentFamily, ref, document{"appId": app, "name": original, "content": raw}); err != nil {
+		if err := saveTemplateAttachment(ctx, tx, app, ref, original, raw, actor); err != nil {
 			return reply{}, err
 		}
 		row["result"], row["original"], row["digest"] = ref, original, digest
