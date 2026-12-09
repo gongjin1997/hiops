@@ -19,15 +19,16 @@ async function run(width) {
     const http = context.request;
     const login = await http.post(api + "/login", { data: { username: "admin", password: process.env.HIOPS_ADMIN_PASSWORD } });
     assert.equal(login.status(), 200);
+    const csrfHeaders = async () => { const c = (await context.cookies()).find(x => x.name === "hiops_csrf"); return c ? { "X-CSRF-Token": c.value } : {}; };
     const suffix = randomUUID().slice(0,8);
     async function createEnvironment(name) {
-      const reply = await http.post(api + "/system/environments", {data:{ name: name + suffix, class:"staging" }});
+      const reply = await http.post(api + "/system/environments", { headers: await csrfHeaders(), data:{ name: name + suffix, class:"staging" }});
       assert.equal(reply.status(),201);
       return reply.json();
     }
     const alpha = await createEnvironment("预发布甲");
     const beta = await createEnvironment("预发布乙");
-    const select = async target => assert.equal((await http.post(api + "/session/environment",{data:{environmentId:target.id}})).status(),200);
+    const select = async target => assert.equal((await http.post(api + "/session/environment",{ headers: await csrfHeaders(), data:{environmentId:target.id}})).status(),200);
     await select(alpha);
     const page = await context.newPage();
     await page.goto(list);

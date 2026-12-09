@@ -587,6 +587,19 @@ func (s *Service) EffectivePermissions(ctx context.Context, userID, envID string
 	return platformPerms, envPerms, nil
 }
 
+func isSecurityGateExemptRoute(pattern string) bool {
+	switch pattern {
+	case "/bootstrap", "/login", "/logout", "/session",
+		"/account/password", "/account/revoke",
+		"/me", "/me/password", "/me/navigation",
+		"/me/mfa", "/me/mfa/setup", "/me/mfa/enable", "/me/mfa/disable",
+		"/me/sessions", "/me/sessions/{session}",
+		"/ui/header/user", "/ui/header/apps":
+		return true
+	}
+	return false
+}
+
 // AuthorizeMiddleware enforces a declared httpx.RouteSpec uniformly before invoking the handler.
 func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFunc) http.HandlerFunc {
 	if spec.Scope == httpx.ScopePublic {
@@ -596,6 +609,18 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 		actor, ok := s.actor(w, r)
 		if !ok {
 			return
+		}
+		if !isSecurityGateExemptRoute(spec.Pattern) {
+			if st, err := s.passwordStatus(r.Context(), actor.ID); err == nil {
+				if st.MustChangePassword || st.PasswordExpired {
+					fail(w, http.StatusForbidden, "密码须修改后方可继续操作，请先完成改密")
+					return
+				}
+				if st.MFAEnrollmentRequired {
+					fail(w, http.StatusForbidden, "平台策略要求平台管理员必须开启双因素认证，请先完成 TOTP 绑定")
+					return
+				}
+			}
 		}
 		if spec.Scope == httpx.ScopeAuthenticated {
 			next(w, r)

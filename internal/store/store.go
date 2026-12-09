@@ -105,22 +105,21 @@ func AuthorizeChange(ctx context.Context, tx *sql.Tx, project, id, requested str
 		return err
 	}
 	var role string
-	err := tx.QueryRowContext(ctx, "SELECT role FROM memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE", project, id).Scan(&role)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = tx.QueryRowContext(ctx, `
-SELECT CASE WHEN b.scope_type='environment' THEN
-  CASE r.code WHEN 'env_admin' THEN 'admin' WHEN 'env_operator' THEN 'operator' WHEN 'env_auditor' THEN 'auditor' ELSE 'viewer' END
- ELSE 'viewer' END AS eff_role
-FROM iam_bindings b
-JOIN iam_roles r ON r.id=b.role_id
-WHERE b.scope_env_id=$1 AND b.scope_type IN ('environment','application','resource')
-  AND ((b.subject_type='user' AND b.subject_id=$2)
-    OR (b.subject_type='group' AND b.subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id=$2)))
-ORDER BY CASE WHEN b.scope_type='environment' AND r.code='env_admin' THEN 3
-  WHEN b.scope_type='environment' AND r.code='env_operator' THEN 2
-  WHEN b.scope_type='environment' AND r.code='env_auditor' THEN 1
-  ELSE 0 END DESC LIMIT 1`, project, id).Scan(&role)
-	}
+	err := tx.QueryRowContext(ctx, `
+WITH combined_roles AS (
+ SELECT role FROM memberships WHERE project_id=$1 AND user_id=$2
+ UNION ALL
+ SELECT CASE WHEN b.scope_type='environment' THEN
+   CASE r.code WHEN 'env_admin' THEN 'admin' WHEN 'env_operator' THEN 'operator' WHEN 'env_auditor' THEN 'auditor' ELSE 'viewer' END
+  ELSE 'viewer' END AS role
+ FROM iam_bindings b
+ JOIN iam_roles r ON r.id=b.role_id
+ WHERE b.scope_env_id=$1 AND b.scope_type IN ('environment','application','resource')
+   AND ((b.subject_type='user' AND b.subject_id=$2)
+     OR (b.subject_type='group' AND b.subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id=$2)))
+)
+SELECT role FROM combined_roles
+ORDER BY CASE role WHEN 'admin' THEN 3 WHEN 'operator' THEN 2 WHEN 'auditor' THEN 1 ELSE 0 END DESC LIMIT 1`, project, id).Scan(&role)
 	if err != nil {
 		return err
 	}

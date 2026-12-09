@@ -52,8 +52,9 @@ async function main() {
     await user.getByRole("heading",{name:"账号中心"}).waitFor();
     const actor = await (await member.request.get(base+"/api/v1/session")).json();
     const adminURL = base+"/api/v1/accounts/"+encodeURIComponent(actor.id);
-    assert.ok((await owner.request.patch(adminURL,{data:{isAdmin:true}})).ok());
-    await member.request.post(base+"/api/v1/logout");
+    const csrfFor = async (c) => { const f = (await c.cookies()).find(x => x.name === "hiops_csrf"); return f ? { "X-CSRF-Token": f.value } : {}; };
+    assert.ok((await owner.request.patch(adminURL,{headers: await csrfFor(owner), data:{isAdmin:true}})).ok());
+    await member.request.post(base+"/api/v1/logout",{headers: await csrfFor(member)});
     await user.goto(base+"/login");
     await submit(user,username,password);
     await user.getByRole("heading",{name:"环境设置",exact:true}).waitFor();
@@ -67,8 +68,8 @@ async function main() {
     const profile = await (await member.request.get(base+"/liveops/system/api/login")).json();
     assert.deepEqual(profile.userDto.appIds,[]);
     assert.equal((await member.request.get(base+"/liveops/model/api/deploy/project?pageNum=1&pageSize=10")).status(),403);
-    assert.ok((await owner.request.patch(adminURL,{data:{isAdmin:false}})).ok());
-    await member.request.post(base+"/api/v1/logout");
+    assert.ok((await owner.request.patch(adminURL,{headers: await csrfFor(owner), data:{isAdmin:false}})).ok());
+    await member.request.post(base+"/api/v1/logout",{headers: await csrfFor(member)});
     await user.goto(base+"/login");
     await submit(user,username,password);
     await user.waitForURL(isAccount);

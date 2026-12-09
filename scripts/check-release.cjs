@@ -12,8 +12,12 @@ const base = process.env.HIOPS_TEST_URL,
   stamp = Date.now().toString(),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let cookie = "";
+let cookieMap = {};
 async function req(p, method = "GET", body, headers = {}) {
-  const hdr = { ...headers, ...(cookie ? { Cookie: cookie } : {}) };
+  const pairs = Object.entries(cookieMap).filter(([, v]) => v).map(([k, v]) => k + "=" + v);
+  const hdr = { ...headers, ...(pairs.length ? { Cookie: pairs.join("; ") } : {}) };
+  if (cookieMap.hiops_csrf && method !== "GET" && method !== "HEAD")
+    hdr["X-CSRF-Token"] = cookieMap.hiops_csrf;
   const multipart = body instanceof FormData;
   if (body && !multipart) hdr["Content-Type"] = "application/json";
   const r = await fetch(base + "/api/v1" + p, {
@@ -21,8 +25,12 @@ async function req(p, method = "GET", body, headers = {}) {
     headers: hdr,
     body: multipart ? body : body ? JSON.stringify(body) : undefined,
   });
-  if (r.headers.get("set-cookie"))
-    cookie = r.headers.get("set-cookie").split(";")[0];
+  const sc = typeof r.headers.getSetCookie === "function" ? r.headers.getSetCookie() : (r.headers.get("set-cookie") ? [r.headers.get("set-cookie")] : []);
+  for (const raw of sc) {
+    const pair = raw.split(";")[0];
+    const eq = pair.indexOf("=");
+    if (eq > 0) cookieMap[pair.slice(0, eq).trim()] = pair.slice(eq + 1).trim();
+  }
   const raw = await r.text();
   let v;
   try {

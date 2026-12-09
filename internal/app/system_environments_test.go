@@ -13,7 +13,7 @@ import (
 )
 
 const testSystemEnvironments = testNativeAPI + "/system/environments"
-const testEnvironmentPassword = "isolated-environment-test-password"
+const testEnvironmentPassword = "Isolated-Env-Test-Pass-01"
 
 func environmentTestDB(t *testing.T) *sql.DB {
 	t.Helper()

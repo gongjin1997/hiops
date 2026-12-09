@@ -121,10 +121,14 @@ if [[ "$browser" == 1 ]];then
 fi
 python3 - <<'PY'
 import http.cookiejar, json, os, urllib.parse, urllib.request
-client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+jar=http.cookiejar.CookieJar()
+client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
 def request(path, body=None):
     data=json.dumps(body).encode() if body is not None else None
-    req=urllib.request.Request(os.environ["HIOPS_TEST_URL"]+path,data=data,headers={"Content-Type":"application/json"})
+    hdrs={"Content-Type":"application/json"}
+    for c in jar:
+        if c.name=="hiops_csrf": hdrs["X-CSRF-Token"]=c.value
+    req=urllib.request.Request(os.environ["HIOPS_TEST_URL"]+path,data=data,headers=hdrs)
     with client.open(req,timeout=8) as result:
         return json.load(result)
 def create_delivery():

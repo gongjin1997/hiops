@@ -167,10 +167,12 @@ func (s *Service) handleMeProfile(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
+	st, _ := s.passwordStatus(r.Context(), actor.ID)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"user":                actor,
 		"platformPermissions": platformPerms,
 		"envPermissions":      envPerms,
+		"security":            st,
 	})
 }
 
@@ -674,6 +676,10 @@ func (s *Service) handleSetGroupMembers(w http.ResponseWriter, r *http.Request) 
 			inventoryError(w, err)
 			return
 		}
+		if err := RevokeOtherSessionsTx(r.Context(), tx, m, ""); err != nil {
+			internalError(w, err)
+			return
+		}
 		clean = append(clean, m)
 	}
 	if err := audit(r.Context(), tx, s.LegacyProject(), actor.ID, "system.group.members", groupID); err != nil {
@@ -829,6 +835,12 @@ RETURNING id, created_at`,
 		inventoryError(w, err)
 		return
 	}
+	if in.SubjectType == SubjectUser {
+		if err := RevokeOtherSessionsTx(r.Context(), tx, in.SubjectID, ""); err != nil {
+			internalError(w, err)
+			return
+		}
+	}
 	auditEnv := in.ScopeEnvID
 	if auditEnv == "" {
 		auditEnv = s.LegacyProject()
@@ -869,19 +881,26 @@ func (s *Service) deleteBindingScoped(w http.ResponseWriter, r *http.Request, fo
 		return
 	}
 	defer tx.Rollback()
-	var res sql.Result
+	var deletedSubType, deletedSubID string
+	var delErr error
 	if forcedEnvID != "" {
-		res, err = tx.ExecContext(r.Context(), `DELETE FROM iam_bindings WHERE id=$1 AND scope_env_id=$2`, bindingID, forcedEnvID)
+		delErr = tx.QueryRowContext(r.Context(), `DELETE FROM iam_bindings WHERE id=$1 AND scope_env_id=$2 RETURNING subject_type, subject_id`, bindingID, forcedEnvID).Scan(&deletedSubType, &deletedSubID)
 	} else {
-		res, err = tx.ExecContext(r.Context(), `DELETE FROM iam_bindings WHERE id=$1`, bindingID)
+		delErr = tx.QueryRowContext(r.Context(), `DELETE FROM iam_bindings WHERE id=$1 RETURNING subject_type, subject_id`, bindingID).Scan(&deletedSubType, &deletedSubID)
 	}
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if errors.Is(delErr, sql.ErrNoRows) {
 		fail(w, http.StatusNotFound, "绑定不存在")
 		return
+	}
+	if delErr != nil {
+		internalError(w, delErr)
+		return
+	}
+	if deletedSubType == SubjectUser {
+		if err := RevokeOtherSessionsTx(r.Context(), tx, deletedSubID, ""); err != nil {
+			internalError(w, err)
+			return
+		}
 	}
 	auditEnv := forcedEnvID
 	if auditEnv == "" {

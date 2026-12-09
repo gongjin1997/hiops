@@ -166,10 +166,18 @@ func (s *Service) createNativeAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Username, Name string
-		IsAdmin        bool
+		Username           string `json:"username"`
+		Name               string `json:"name"`
+		Email              string `json:"email"`
+		IsAdmin            bool   `json:"isAdmin"`
+		InitialPassword    string `json:"initialPassword"`
+		MustChangePassword *bool  `json:"mustChangePassword"`
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	if in.InitialPassword != "" && !validNewAccountPassword(in.InitialPassword) {
+		fail(w, 422, "初始密码须至少 12 位且包含至少三类字符")
 		return
 	}
 	tx, err := s.accountTransaction(r, actor)
@@ -179,7 +187,16 @@ func (s *Service) createNativeAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	ctx := r.Context()
-	result, err := provisionLocalAccount(ctx, tx, actor.ID, in.Username, in.Name, in.IsAdmin)
+	var result any
+	if in.InitialPassword != "" {
+		mustChange := true
+		if in.MustChangePassword != nil {
+			mustChange = *in.MustChangePassword
+		}
+		result, err = provisionLocalAccountWithPassword(ctx, tx, actor.ID, in.Username, in.Name, in.Email, in.InitialPassword, in.IsAdmin, mustChange)
+	} else {
+		result, err = provisionLocalAccount(ctx, tx, actor.ID, in.Username, in.Name, in.IsAdmin)
+	}
 	if err != nil {
 		changeHTTP(w, err)
 		return
@@ -214,6 +231,38 @@ func provisionLocalAccount(ctx context.Context, tx *sql.Tx, actor, username, nam
 		err = accountEvent(ctx, tx, actor, a.ID, "account.create")
 	}
 	return issued, err
+}
+
+func provisionLocalAccountWithPassword(ctx context.Context, tx *sql.Tx, actor, username, name, email, password string, isAdmin, mustChange bool) (accountCredential, error) {
+	username = strings.ToLower(strings.TrimSpace(username))
+	name = strings.TrimSpace(name)
+	email = strings.TrimSpace(email)
+	if !usernamePattern.MatchString(username) || !validLabel(name) || username == "demo" {
+		return accountCredential{}, &releaseError{Status: 422, Message: "请输入有效的本地账号和姓名"}
+	}
+	hash, err := hashAccountPassword(password)
+	if err != nil {
+		return accountCredential{}, err
+	}
+	a, err := readAccount(tx.QueryRowContext(ctx, `
+INSERT INTO users(id,username,name,email,password_hash,is_admin,account_status,password_updated_at,must_change_password)
+VALUES ($1,$2,$3,$4,$5,$6,'active',clock_timestamp(),$7)
+ON CONFLICT(username) DO NOTHING RETURNING `+accountColumns, uid(), username, name, email, hash, isAdmin, mustChange))
+	if errors.Is(err, sql.ErrNoRows) {
+		return accountCredential{}, &releaseError{Status: 409, Message: "登录名已存在"}
+	}
+	if err != nil {
+		return accountCredential{}, err
+	}
+	if isAdmin {
+		if err = SyncLegacyPlatformAdminBindingTx(ctx, tx, a.ID, true, actor); err != nil {
+			return accountCredential{}, err
+		}
+	}
+	if err = accountEvent(ctx, tx, actor, a.ID, "account.create"); err != nil {
+		return accountCredential{}, err
+	}
+	return accountCredential{Account: a}, nil
 }
 func retainAccountAdmin(ctx context.Context, tx *sql.Tx, actor string, a nativeAccount) error {
 	if actor == a.ID {
@@ -270,9 +319,14 @@ func (s *Service) modifyNativeAccount(w http.ResponseWriter, r *http.Request, up
 		purpose, marker := "reset", "pending-reset"
 		if current == "pending-activation" {
 			purpose, marker = "activate", "pending-activation"
+		} else {
+			if err = recordPasswordHistoryTx(ctx, tx, a.ID, current); err != nil {
+				internalError(w, err)
+				return
+			}
 		}
 		a.Status = "pending"
-		_, err = tx.ExecContext(ctx, "UPDATE users SET password_hash=$2,account_status='pending' WHERE id=$1", a.ID, marker)
+		_, err = tx.ExecContext(ctx, "UPDATE users SET password_hash=$2,account_status='pending',must_change_password=false,locked_until=NULL WHERE id=$1", a.ID, marker)
 		if err == nil {
 			_, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE user_id=$1", a.ID)
 		}
@@ -314,6 +368,7 @@ func updateLocalAccount(ctx context.Context, tx *sql.Tx, actor string, a nativeA
 			return a, action, &releaseError{Status: 422, Message: "姓名不能为空或过长"}
 		}
 	}
+	isAdminChanged := update.IsAdmin != nil && *update.IsAdmin != a.IsAdmin
 	if update.IsAdmin != nil {
 		a.IsAdmin = *update.IsAdmin
 	}
@@ -333,6 +388,9 @@ func updateLocalAccount(ctx context.Context, tx *sql.Tx, actor string, a nativeA
 	}
 	if err == nil && update.IsAdmin != nil {
 		err = SyncLegacyPlatformAdminBindingTx(ctx, tx, a.ID, a.IsAdmin, actor)
+	}
+	if err == nil && isAdminChanged {
+		err = RevokeOtherSessionsTx(ctx, tx, a.ID, "")
 	}
 	return a, action, err
 }
@@ -360,7 +418,7 @@ func (s *Service) activateNativeAccount(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if !validNewAccountPassword(in.Password) {
-		fail(w, 422, "请使用 15 至 128 个字符的长密码")
+		fail(w, 422, "密码须至少 12 位且包含至少三类字符")
 		return
 	}
 	invalid := func() { fail(w, 422, "激活码无效或已过期") }
@@ -411,7 +469,11 @@ func (s *Service) activateNativeAccount(w http.ResponseWriter, r *http.Request) 
 		internalError(w, err)
 		return
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE users SET password_hash=$2,account_status='active' WHERE id=$1", id, hash)
+	if err = checkPasswordHistoryTx(ctx, tx, id, "", in.Password); err != nil {
+		changeHTTP(w, err)
+		return
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE users SET password_hash=$2,account_status='active',password_updated_at=clock_timestamp(),must_change_password=false,locked_until=NULL WHERE id=$1", id, hash)
 	if err == nil {
 		err = accountEvent(ctx, tx, id, id, "credential.consume."+purpose)
 	}

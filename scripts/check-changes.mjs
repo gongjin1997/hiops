@@ -10,10 +10,13 @@ if (!password)
 const tag = randomUUID().slice(0, 8),
   userpass = randomUUID() + "Aa";
 function client() {
-  let session = "";
+  let cookies = {};
   return async function (path, method = "GET", body, key, want = 200) {
     const headers = {};
-    if (session) headers.Cookie = session;
+    const pairs = Object.entries(cookies).filter(([, v]) => v).map(([k, v]) => k + "=" + v);
+    if (pairs.length) headers.Cookie = pairs.join("; ");
+    if (cookies.hiops_csrf && method !== "GET" && method !== "HEAD")
+      headers["X-CSRF-Token"] = cookies.hiops_csrf;
     if (key) headers["Idempotency-Key"] = key;
     let data = body;
     if (body && !(body instanceof FormData)) {
@@ -21,8 +24,12 @@ function client() {
       data = JSON.stringify(body);
     }
     const r = await fetch(base + path, { method, body: data, headers });
-    if (r.headers.get("set-cookie"))
-      session = r.headers.get("set-cookie").split(";")[0];
+    const sc = typeof r.headers.getSetCookie === "function" ? r.headers.getSetCookie() : (r.headers.get("set-cookie") ? [r.headers.get("set-cookie")] : []);
+    for (const raw of sc) {
+      const pair = raw.split(";")[0];
+      const eq = pair.indexOf("=");
+      if (eq > 0) cookies[pair.slice(0, eq).trim()] = pair.slice(eq + 1).trim();
+    }
     const v = await r.json();
     if (r.status !== want)
       throw Error(

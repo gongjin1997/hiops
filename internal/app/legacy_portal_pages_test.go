@@ -34,6 +34,7 @@ func TestReleasedPortalReadsAndWrites(t *testing.T) {
 		t.Helper()
 		r, _ := http.NewRequest(method, server.URL+path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
+		attachTestCSRF(&c, r)
 		response, e := c.Do(r)
 		if e != nil {
 			t.Fatal(e)
@@ -126,9 +127,9 @@ func TestReleasedPortalReadsAndWrites(t *testing.T) {
 	if task["execBody"] != `{"pwd":"*****"}` {
 		t.Fatal("sensitive task input in response")
 	}
-	provisionEnvironmentMember(t, call, "main", "viewtest", "Viewer", "fixture-reader-test", "viewer")
+	provisionEnvironmentMember(t, call, "main", "viewtest", "Viewer", "Fixture-Reader-01", "viewer")
 	call("POST", httpx.LegacyPrefix+"/system/api/menu", `{"menuItem":{"name":"管理员菜单","url":"/admin/only","permission":"common.admin.operate","enabled":1,"parentId":0,"showOrder":1}}`, 200)
-	call("POST", httpx.LegacyPrefix+"/api/v1/login", `{"username":"viewtest","password":"fixture-reader-test"}`, 200)
+	call("POST", httpx.LegacyPrefix+"/api/v1/login", `{"username":"viewtest","password":"Fixture-Reader-01"}`, 200)
 	call("GET", menuOptions, "", 404)
 	menu := call("POST", httpx.LegacyPrefix+"/system/api/menu/root", `{"currentRole":"admin"}`, 200)
 	for _, el := range menu["listDto"].([]any) {

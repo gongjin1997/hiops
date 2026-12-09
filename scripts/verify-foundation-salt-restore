@@ -286,8 +286,12 @@ def client_at(origin, state):
     cookies = http.cookiejar.CookieJar()
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(cookies))
     def request(path, method="GET", body=None, headers=None, expected=200):
+        hdrs = {"Content-Type":"application/json"} | (headers or {})
+        for c in cookies:
+            if c.name == "hiops_csrf":
+                hdrs.setdefault("X-CSRF-Token", c.value)
         req=urllib.request.Request(origin+path, method=method, data=json.dumps(body).encode() if body is not None else None,
-                                   headers={"Content-Type":"application/json"} | (headers or {}))
+                                   headers=hdrs)
         try:
             response=opener.open(req,timeout=10)
         except urllib.error.HTTPError as error:

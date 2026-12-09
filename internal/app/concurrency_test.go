@@ -84,6 +84,7 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 		raw, _ := json.Marshal(v)
 		r, _ := http.NewRequest(method, api.URL+httpx.LegacyPrefix+"/api/v1"+p, bytes.NewReader(raw))
 		r.Header.Set("Content-Type", "application/json")
+		attachTestCSRF(client, r)
 		resp, e := client.Do(r)
 		if e != nil {
 			return 0, e

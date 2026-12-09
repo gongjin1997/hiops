@@ -25,7 +25,8 @@ async function main() {
       const pathname = new URL(r.url()).pathname;
       if (r.status() >= 400 && !retiredEndpoints.has(pathname)) faults.push(r.status()+" "+pathname);
     });
-    const post = (path, data) => ctx.request.post(base+path,{data});
+    const csrfHeaders = async () => { const c = (await ctx.cookies()).find(x => x.name === "hiops_csrf"); return c ? { "X-CSRF-Token": c.value } : {}; };
+    const post = async (path, data) => ctx.request.post(base+path,{ headers: await csrfHeaders(), data });
     assert.equal((await post(api+"/login",{username:"admin",password:process.env.HIOPS_ADMIN_PASSWORD})).status(),200);
     const added = await post(api+"/system/environments",{name, class:"development"});
     assert.equal(added.status(),201);
@@ -46,6 +47,7 @@ async function main() {
     assert.equal((await post(api+"/session/environment",{environmentId:env})).status(),200);
 
     const part = await ctx.request.post(base+"/liveops/opsFile/api/fileManager/upLoadFile", {
+      headers: await csrfHeaders(),
       multipart:{fileId:"catalog-"+suffix, orgName:filename, fileSize:String(content.length), savePath:"/delivery/compat",
         file:{name:"0",mimeType:"application/json",buffer:content}},
     });

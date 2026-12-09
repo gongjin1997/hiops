@@ -133,6 +133,14 @@ func doJSON(t *testing.T, client *http.Client, method, endpoint string, body any
 	if err != nil {
 		t.Fatal(err)
 	}
+	if client != nil && client.Jar != nil && req.URL != nil {
+		for _, c := range client.Jar.Cookies(req.URL) {
+			if c.Name == "hiops_csrf" && c.Value != "" {
+				req.Header.Set("X-CSRF-Token", c.Value)
+				break
+			}
+		}
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

@@ -154,8 +154,9 @@ func TestLegacyIdentityMigration(t *testing.T) {
 		t.Helper()
 		r := identityRequest(t, h, "POST", httpx.LegacyPrefix+"/api/v1/login", map[string]string{"username": username, "password": password}, nil, 200, nil)
 		cookies := r.Result().Cookies()
-		if len(cookies) != 1 || cookies[0].Name != sessionCookieName || !cookies[0].Secure || !cookies[0].HttpOnly {
-			t.Fatal("missing local secure session cookie")
+		if len(cookies) != 2 || cookies[0].Name != sessionCookieName || !cookies[0].Secure || !cookies[0].HttpOnly ||
+			cookies[1].Name != httpx.CSRFCookieName || !cookies[1].Secure || cookies[1].HttpOnly {
+			t.Fatalf("missing local secure session+csrf cookies: %+v", cookies)
 		}
 		return cookies[0]
 	}
@@ -166,7 +167,7 @@ func TestLegacyIdentityMigration(t *testing.T) {
 	if credential.Account.ID != "external-actor" || credential.Account.CredentialType != "local" || credential.Account.Status != "pending" {
 		t.Fatalf("unexpected recovery account: %+v", credential.Account)
 	}
-	const password = "former-external-actor-local-password"
+	const password = "Former-External-Actor-01"
 	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/api/v1/account/activate", map[string]string{"code": credential.Code, "password": password}, nil, 200, nil)
 	local := login("sso-old-account", password)
 	var projects []environmentView
@@ -220,6 +221,7 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 		t.Helper()
 		raw, _ := json.Marshal(body)
 		req, _ := http.NewRequest(method, srv.URL+httpx.LegacyPrefix+"/api/v1"+path, bytes.NewReader(raw))
+		attachTestCSRF(c, req)
 		res, e := c.Do(req)
 		if e != nil {
 			t.Fatal(e)
@@ -261,10 +263,10 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 	do(c, "GET", "/environments/main/configs", nil, 401)
 	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 200)
 	do(c, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 200)
-	do(b, "POST", "/account/password", map[string]string{"current": "reader-test-1298374", "new": "reader-next-password"}, 200)
+	do(b, "POST", "/account/password", map[string]string{"current": "reader-test-1298374", "new": "Reader-Next-Pass-01"}, 200)
 	do(c, "GET", "/environments/main/configs", nil, 401)
 	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 401)
-	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "reader-next-password"}, 200)
+	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "Reader-Next-Pass-01"}, 200)
 	do(a, "PUT", readerRolePath, map[string]string{"role": "admin"}, 200)
 	do(b, "PUT", "/system/environments/main/members/unregistered", map[string]string{"role": "viewer"}, 404)
 }

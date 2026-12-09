@@ -50,9 +50,18 @@ func (s *Service) registerIdentity(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/account/revoke", Scope: httpx.ScopeAuthenticated}, s.revokeSessions)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/session", Scope: httpx.ScopeAuthenticated}, func(w http.ResponseWriter, r *http.Request) {
 		a, ok := s.actor(w, r)
-		if ok {
-			writeJSON(w, 200, a)
+		if !ok {
+			return
 		}
+		st, err := s.passwordStatus(r.Context(), a.ID)
+		if err != nil {
+			writeJSON(w, 200, a)
+			return
+		}
+		writeJSON(w, 200, struct {
+			Actor
+			PasswordStatus
+		}{Actor: a, PasswordStatus: st})
 	})
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/audit", Permission: PermAuditLogRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listAudit)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/members", Permission: PermEnvMemberRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listMembers)
@@ -63,10 +72,23 @@ func (s *Service) sessionActor(r *http.Request) (Actor, error) {
 	if err != nil {
 		return Actor{}, err
 	}
+	cfg := s.loadAuthSettings(r.Context(), s.DB)
+	tokHash := tokenDigest(c.Value)
 	var a Actor
-	err = s.DB.QueryRowContext(r.Context(), `SELECT u.id,u.name,u.username,u.is_admin FROM sessions s JOIN users u ON u.id=s.user_id
-		WHERE s.token_hash=$1 AND s.expires_at>now() AND `+activeLocalAccount, tokenDigest(c.Value)).Scan(&a.ID, &a.Name, &a.Username, &a.IsAdmin)
-	return a, err
+	var lastSeen time.Time
+	err = s.DB.QueryRowContext(r.Context(), `SELECT u.id,u.name,u.username,u.is_admin,s.last_seen_at
+ FROM sessions s JOIN users u ON u.id=s.user_id
+ WHERE s.token_hash=$1 AND s.expires_at>clock_timestamp()
+   AND s.last_seen_at > clock_timestamp() - ($2 * interval '1 minute')
+   AND `+activeLocalAccount, tokHash, cfg.IdleTimeoutMinutes).
+		Scan(&a.ID, &a.Name, &a.Username, &a.IsAdmin, &lastSeen)
+	if err != nil {
+		return Actor{}, err
+	}
+	if time.Since(lastSeen) >= time.Minute {
+		_, _ = s.DB.ExecContext(r.Context(), `UPDATE sessions SET last_seen_at=clock_timestamp() WHERE token_hash=$1`, tokHash)
+	}
+	return a, nil
 }
 
 func (s *Service) actor(w http.ResponseWriter, r *http.Request) (Actor, bool) {
@@ -109,7 +131,11 @@ func lockLocalSession(r *http.Request, tx *sql.Tx, actorID string, write bool) (
 		return "", false, err
 	}
 	var valid bool
-	err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sessions WHERE token_hash=$1 AND user_id=$2 AND expires_at>clock_timestamp())",
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM sessions
+ WHERE token_hash=$1 AND user_id=$2 AND expires_at>clock_timestamp()
+   AND last_seen_at > clock_timestamp() - (COALESCE((SELECT idle_timeout_minutes FROM iam_auth_settings WHERE id='default'), 30) * interval '1 minute')
+)`,
 		tokenDigest(cookie.Value), actorID).Scan(&valid)
 	if err != nil {
 		return "", false, err
@@ -183,14 +209,27 @@ func (s *Service) project(w http.ResponseWriter, r *http.Request, minRole string
 func (s *Service) cookie(w http.ResponseWriter, value string, age int) {
 	http.SetCookie(w, &http.Cookie{Name: sessionCookieName, Value: value, Path: "/", HttpOnly: true, Secure: s.SecureCookie, SameSite: http.SameSiteStrictMode, MaxAge: age})
 }
+
+func (s *Service) csrfCookie(w http.ResponseWriter, value string, age int) {
+	http.SetCookie(w, &http.Cookie{Name: csrfCookieName, Value: value, Path: "/", HttpOnly: false, Secure: s.SecureCookie, SameSite: http.SameSiteStrictMode, MaxAge: age})
+}
+
+func (s *Service) clearSessionCookies(w http.ResponseWriter) {
+	s.cookie(w, "", -1)
+	s.csrfCookie(w, "", -1)
+}
+
 func (s *Service) issueSession(w http.ResponseWriter, r *http.Request, actorID, verifiedHash string) (Actor, error) {
 	tok := uid() + uid()
+	sid := "sess-" + uid()[:16]
+	csrf := uid()
 	ctx := r.Context()
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return Actor{}, err
 	}
 	defer tx.Rollback()
+	cfg := s.loadAuthSettings(ctx, tx)
 	var actor Actor
 	err = tx.QueryRowContext(ctx, `SELECT u.id,u.name,u.username,u.is_admin FROM users u WHERE u.id=$1
 		AND u.password_hash=$2 AND `+activeLocalAccount+` FOR SHARE`, actorID, verifiedHash).
@@ -202,7 +241,7 @@ func (s *Service) issueSession(w http.ResponseWriter, r *http.Request, actorID, 
 		return Actor{}, err
 	}
 
-	if _, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE expires_at<=now()"); err != nil {
+	if _, err = tx.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at<=clock_timestamp() OR last_seen_at <= clock_timestamp() - ($1 * interval '1 minute')`, cfg.IdleTimeoutMinutes); err != nil {
 		return Actor{}, err
 	}
 	if c, e := r.Cookie(sessionCookieName); e == nil {
@@ -210,17 +249,40 @@ func (s *Service) issueSession(w http.ResponseWriter, r *http.Request, actorID, 
 			return Actor{}, err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, "INSERT INTO sessions(token_hash,user_id,expires_at) VALUES ($1,$2,clock_timestamp()+interval '12 hours')", tokenDigest(tok), actor.ID); err != nil {
+	ua := strings.TrimSpace(r.UserAgent())
+	if len(ua) > 256 {
+		ua = ua[:256]
+	}
+	if _, err = tx.ExecContext(ctx, `
+INSERT INTO sessions(token_hash,user_id,expires_at,id,created_at,last_seen_at,ip_address,user_agent,csrf_token)
+VALUES ($1,$2,clock_timestamp()+($3 * interval '1 hour'),$4,clock_timestamp(),clock_timestamp(),$5,$6,$7)`,
+		tokenDigest(tok), actor.ID, cfg.AbsoluteTimeoutHours, sid, clientIP(r), ua, csrf); err != nil {
+		return Actor{}, err
+	}
+	// Enforce max concurrent sessions per user (方案 7.2: default 5), evicting oldest sessions.
+	if _, err = tx.ExecContext(ctx, `
+DELETE FROM sessions
+WHERE user_id=$1 AND token_hash NOT IN (
+ SELECT token_hash FROM sessions WHERE user_id=$1 ORDER BY created_at DESC, token_hash DESC LIMIT $2
+)`, actor.ID, cfg.MaxConcurrentSessions); err != nil {
 		return Actor{}, err
 	}
 	if err = tx.Commit(); err != nil {
 		return Actor{}, err
 	}
-	s.cookie(w, tok, 43200)
+	maxAge := cfg.AbsoluteTimeoutHours * 3600
+	// Keep hiops_session as the FIRST Set-Cookie header so single-cookie callers remain deterministic.
+	s.cookie(w, tok, maxAge)
+	s.csrfCookie(w, csrf, maxAge)
 	return actor, nil
 }
 func (s *Service) login(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Username, Password string }
+	var in struct {
+		Username     string `json:"username"`
+		Password     string `json:"password"`
+		TOTPCode     string `json:"totpCode"`
+		RecoveryCode string `json:"recoveryCode"`
+	}
 	if !decodeLimit(w, r, &in, 16<<10) {
 		return
 	}
@@ -228,17 +290,58 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusTooManyRequests, "登录次数过多，请稍后再试")
 		return
 	}
-	id, hash, err := s.verifyAccountPassword(r.Context(), in.Username, in.Password)
+	normUser := strings.ToLower(strings.TrimSpace(in.Username))
+	ip := clientIP(r)
+	id, hash, err := s.verifyAccountPassword(r.Context(), normUser, in.Password)
 	if err != nil {
+		var re *releaseError
+		if errors.As(err, &re) && re.Status == http.StatusUnauthorized && usernamePattern.MatchString(normUser) {
+			if locked, lErr := s.checkAndApplyLockout(r.Context(), normUser, ip); lErr == nil && locked {
+				fail(w, http.StatusLocked, "连续登录失败次数过多，账号已锁定 15 分钟")
+				return
+			}
+		}
 		changeHTTP(w, err)
 		return
 	}
+	// Verify TOTP / recovery code when MFA is enabled on this account (方案 7.2).
+	mfaEnabled, mfaOK, mfaErr := s.verifyUserMFA(r.Context(), id, in.TOTPCode, in.RecoveryCode)
+	if mfaErr != nil {
+		internalError(w, mfaErr)
+		return
+	}
+	if mfaEnabled && !mfaOK {
+		s.recordLoginAttempt(r.Context(), normUser, ip, false)
+		writeJSON(w, http.StatusUnauthorized, map[string]any{
+			"error":       "请输入有效的双因素动态验证码或恢复码",
+			"mfaRequired": true,
+		})
+		return
+	}
+	// Transparently upgrade legacy bcrypt/PBKDF2 hashes to Argon2id on successful login.
+	if needsPasswordRehash(hash) {
+		if upgraded, hErr := hashAccountPassword(in.Password); hErr == nil {
+			if _, uErr := s.DB.ExecContext(r.Context(), `UPDATE users SET password_hash=$2 WHERE id=$1 AND password_hash=$3`, id, upgraded, hash); uErr == nil {
+				hash = upgraded
+			}
+		}
+	}
+	s.recordLoginAttempt(r.Context(), normUser, ip, true)
+	_, _ = s.DB.ExecContext(r.Context(), `UPDATE users SET locked_until=NULL WHERE id=$1 AND locked_until IS NOT NULL`, id)
 	actor, err := s.issueSession(w, r, id, hash)
 	if err != nil {
 		changeHTTP(w, err)
 		return
 	}
-	writeJSON(w, 200, actor)
+	st, err := s.passwordStatus(r.Context(), actor.ID)
+	if err != nil {
+		writeJSON(w, 200, actor)
+		return
+	}
+	writeJSON(w, 200, struct {
+		Actor
+		PasswordStatus
+	}{Actor: actor, PasswordStatus: st})
 }
 
 func (s *Service) allowPasswordAttempt(r *http.Request) bool {
@@ -268,14 +371,19 @@ func (s *Service) allowPasswordAttempt(r *http.Request) bool {
 
 func (s *Service) verifyAccountPassword(ctx context.Context, username, password string) (string, string, error) {
 	var id, hash string
+	var lockedUntil sql.NullTime
 	username = strings.ToLower(strings.TrimSpace(username))
 	if usernamePattern.MatchString(username) {
-		err := s.DB.QueryRowContext(ctx, "SELECT u.id,u.password_hash FROM users u WHERE u.username=$1 AND "+activeLocalAccount, username).Scan(&id, &hash)
+		err := s.DB.QueryRowContext(ctx, "SELECT u.id,u.password_hash,u.locked_until FROM users u WHERE u.username=$1 AND "+activeLocalAccount, username).
+			Scan(&id, &hash, &lockedUntil)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return "", "", err
 		}
 	}
-	usable := id != ""
+	if id != "" && lockedUntil.Valid && lockedUntil.Time.After(time.Now()) {
+		return "", "", &releaseError{Status: http.StatusLocked, Message: "账号已因多次登录失败被锁定，请稍后再试或联系管理员解锁"}
+	}
+	usable := id != "" && hash != "sso-managed"
 	if !usable && s.limiter != nil {
 		hash = s.limiter.dummyPassword
 	}
@@ -298,7 +406,7 @@ func (s *Service) endSession(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
-	s.cookie(w, "", -1)
+	s.clearSessionCookies(w)
 	return nil
 }
 

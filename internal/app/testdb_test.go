@@ -2,9 +2,24 @@ package app
 
 import (
 	"database/sql"
+	"net/http"
 	"net/url"
 	"testing"
+
+	"hiops/internal/httpx"
 )
+
+func attachTestCSRF(client *http.Client, req *http.Request) {
+	if client == nil || client.Jar == nil || req == nil || req.URL == nil {
+		return
+	}
+	for _, c := range client.Jar.Cookies(req.URL) {
+		if c.Name == httpx.CSRFCookieName && c.Value != "" {
+			req.Header.Set("X-CSRF-Token", c.Value)
+			return
+		}
+	}
+}
 
 func freshIntegrationDB(t *testing.T, dsn string) *sql.DB {
 	t.Helper()

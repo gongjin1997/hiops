@@ -35,7 +35,8 @@ async function main() {
         const retired=await context.request.get(base+old,{maxRedirects:0});
         assert.equal(retired.status(),404,old);
       }
-      const tree=await (await context.request.post(base+"/liveops/system/api/menu/root",{data:{}})).json();
+      const csrfC = (await context.cookies()).find(x => x.name === "hiops_csrf");
+      const tree=await (await context.request.post(base+"/liveops/system/api/menu/root",{headers: csrfC ? {"X-CSRF-Token": csrfC.value} : {}, data:{}})).json();
       assert.equal(tree.status,"0000");
       assert.ok(Array.isArray(tree.listDto));
       assert.ok(!tree.listDto.some(item=>item.name==="IaC 部署" || item.url?.includes("workspace")),"retired service absent in menu data");

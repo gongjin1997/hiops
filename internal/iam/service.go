@@ -53,6 +53,8 @@ type Service struct {
 	SecureCookie         bool
 	LegacyAPIV1Prefix    string
 	OriginalSystemPrefix string
+	CredentialKey        string
+	StrictCSRF           bool
 	LegacyProject        func() string
 	LegacyAppID          func() string
 	Routes               *httpx.RouteRegistry
@@ -89,6 +91,8 @@ func (s *Service) WithScope(db *sql.DB, secureCookie bool, legacyProject, legacy
 		SecureCookie:         secureCookie,
 		LegacyAPIV1Prefix:    s.LegacyAPIV1Prefix,
 		OriginalSystemPrefix: s.OriginalSystemPrefix,
+		CredentialKey:        s.CredentialKey,
+		StrictCSRF:           s.StrictCSRF,
 		LegacyProject:        legacyProject,
 		LegacyAppID:          legacyAppID,
 		Routes:               s.Routes,

@@ -20,11 +20,13 @@ async function main() {
     await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     const login = await context.request.post(base + "/api/v1/login", { data: { username: "admin", password: process.env.HIOPS_ADMIN_PASSWORD } });
     assert.equal(login.status(), 200);
+    const csrfHeaders = async () => { const c = (await context.cookies()).find(x => x.name === "hiops_csrf"); return c ? { "X-CSRF-Token": c.value } : {}; };
     const suffix = randomUUID().slice(0, 8);
     const target = "node-" + suffix;
     const jobName = "节点巡检-" + suffix;
     const address = "192.0.2.77";
     const enroll = await context.request.post(base + "/api/v1/environments/main/nodes", {
+      headers: await csrfHeaders(),
       data: { name: target, address, environment: "staging" },
     });
     assert.equal(enroll.status(), 201);
@@ -33,12 +35,13 @@ async function main() {
     // Register, submit, and approve the script via the platform script registry (P3-07)
     // before starting the agent so its initial loop pulls and acks the signed bundle immediately.
     const createdScript = await context.request.post(base + "/api/v1/environments/main/ops/scripts", {
+      headers: await csrfHeaders(),
       data: { scriptName: "hostname-" + suffix, scriptDesc: "browser e2e hostname check", type: "shell", content: "hostname", grade: "ordinary" },
     });
     assert.equal(createdScript.status(), 201, await createdScript.text());
     const scriptRec = await createdScript.json();
-    assert.equal((await context.request.post(base + "/api/v1/environments/main/ops/scripts/" + scriptRec.id + "/actions/submit", { data: { comment: "e2e" } })).status(), 200);
-    assert.equal((await context.request.post(base + "/api/v1/environments/main/ops/scripts/" + scriptRec.id + "/actions/approve", { data: { comment: "e2e" } })).status(), 200);
+    assert.equal((await context.request.post(base + "/api/v1/environments/main/ops/scripts/" + scriptRec.id + "/actions/submit", { headers: await csrfHeaders(), data: { comment: "e2e" } })).status(), 200);
+    assert.equal((await context.request.post(base + "/api/v1/environments/main/ops/scripts/" + scriptRec.id + "/actions/approve", { headers: await csrfHeaders(), data: { comment: "e2e" } })).status(), 200);
 
     const packaged = path.join(__dirname, "../bin/hiops-agent");
     const binary = process.env.HIOPS_TEST_AGENT_BIN || (fs.existsSync(packaged) ? packaged : path.join(process.env.HIOPS_STATE_DIR, "bin/hiops-agent"));
@@ -68,6 +71,7 @@ async function main() {
     let synced = false;
     for (let poll = 0; poll < 80; poll++) {
       const precheck = await context.request.post(base + "/api/v1/environments/main/ops/scripts/precheck", {
+        headers: await csrfHeaders(),
         data: { scriptId: scriptRec.id, targetHosts: [target] },
       });
       if (precheck.status() === 200 && (await precheck.json()).ready) {

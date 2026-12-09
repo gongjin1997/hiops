@@ -102,6 +102,7 @@ func run(args []string, stdout io.Writer) error {
 
 	startCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	options.StrictCSRF = true
 	srv, err := app.New(startCtx, db, options)
 	if err != nil {
 		return err

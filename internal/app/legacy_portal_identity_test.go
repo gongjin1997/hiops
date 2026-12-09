@@ -25,6 +25,7 @@ func TestNativeAccountLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := server.Handler(http.NotFoundHandler())
+	csrfBySession := map[string]string{}
 	do := func(method, path string, body any, cookie *http.Cookie) *httptest.ResponseRecorder {
 		raw, _ := json.Marshal(body)
 		r := httptest.NewRequest(method, "https://iac.invalid"+path, bytes.NewReader(raw))
@@ -32,6 +33,10 @@ func TestNativeAccountLifecycle(t *testing.T) {
 		r.Header.Set("Origin", "https://iac.invalid")
 		if cookie != nil {
 			r.AddCookie(cookie)
+			if tok := csrfBySession[cookie.Value]; tok != "" {
+				r.AddCookie(&http.Cookie{Name: httpx.CSRFCookieName, Value: tok})
+				r.Header.Set("X-CSRF-Token", tok)
+			}
 		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
@@ -53,13 +58,23 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	}
 	cookieOf := func(w *httptest.ResponseRecorder) *http.Cookie {
 		t.Helper()
+		var sess *http.Cookie
+		var csrf string
 		for _, c := range w.Result().Cookies() {
 			if c.Name == sessionCookieName {
-				return c
+				sess = c
+			}
+			if c.Name == httpx.CSRFCookieName {
+				csrf = c.Value
 			}
 		}
-		t.Fatal("missing local session")
-		return nil
+		if sess == nil {
+			t.Fatal("missing local session")
+		}
+		if csrf != "" {
+			csrfBySession[sess.Value] = csrf
+		}
+		return sess
 	}
 	adminLogin := login("admin", adminPass)
 	read(adminLogin, 200, nil)
@@ -92,9 +107,12 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	if e := db.QueryRow("SELECT digest FROM account_credentials WHERE user_id=$1", first.Account.ID).Scan(&stored); e != nil || stored != tokenDigest(next.Code) {
 		t.Fatal("stored verifier")
 	}
-	password := strings.Repeat("部署环境", 23)
+	password := "DeployEnv-92!" + strings.Repeat("部署环境", 19)
+	activateWith := func(code, pass string) *httptest.ResponseRecorder {
+		return do("POST", httpx.LegacyPrefix+"/api/v1/account/activate", map[string]string{"code": code, "password": pass}, nil)
+	}
 	activate := func(code string) *httptest.ResponseRecorder {
-		return do("POST", httpx.LegacyPrefix+"/api/v1/account/activate", map[string]string{"code": code, "password": password}, nil)
+		return activateWith(code, password)
 	}
 	read(activate(first.Code), 422, nil)
 	var wg sync.WaitGroup
@@ -132,7 +150,7 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	read(do("POST", path+"/credential", nil, admin), 200, &reset)
 	read(do("GET", httpx.LegacyPrefix+"/api/v1/session", nil, cookieOf(l)), 401, nil)
 	read(login("deployer", password), 401, nil)
-	read(activate(reset.Code), 200, nil)
+	read(activateWith(reset.Code, "DeployEnv-93!"+strings.Repeat("部署环境", 19)), 200, nil)
 	read(do("PATCH", httpx.LegacyPrefix+"/api/v1/accounts/initial-admin", map[string]bool{"enabled": false}, admin), 409, nil)
 	read(do("PATCH", httpx.LegacyPrefix+"/api/v1/accounts/initial-admin", map[string]bool{"isAdmin": false}, admin), 409, nil)
 	var events int

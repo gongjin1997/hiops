@@ -193,8 +193,9 @@ async function main() {
     assert.equal(new URL(page.url()).hash, permissions);
     const environmentID = new URL(page.url()).searchParams.get("environment");
     assert.ok(environmentID);
+    const adminCSRF = (await page.context().cookies()).find(x => x.name === "hiops_csrf");
     const application = await page.context().request.post(base + api + "/environments/" + environmentID + "/settings/commands", {
-      headers: { "Idempotency-Key": randomUUID() },
+      headers: { "Idempotency-Key": randomUUID(), ...(adminCSRF ? { "X-CSRF-Token": adminCSRF.value } : {}) },
       data: { action: "app", slug: app.slug, name: app.name, revision: 0 },
     });
     assert.equal(application.status(), 200, "create an application for deployment permissions");
@@ -208,7 +209,7 @@ async function main() {
     await page.getByRole("combobox", { name: "授权环境", exact: true }).waitFor();
     assert.equal(await page.getByRole("combobox", { name: "授权环境", exact: true }).inputValue(), environmentID);
     await grantMember(page, delegate.username, "admin");
-    const delegatePass = "local-environment-fixture-password";
+    const delegatePass = "Local-Env-Fixture-01";
     const activation = await page.context().request.post(base + api + "/account/activate", {
       data: { code: delegateCode, password: delegatePass },
     });
@@ -244,7 +245,7 @@ async function main() {
     }
     await delegated.getByRole("link", { name: "环境成员", exact: true }).click();
     await grantMember(delegated, member.username, "operator");
-    const memberPass = "scoped-business-fixture-password";
+    const memberPass = "Scoped-Biz-Fixture-01";
     const activated = await delegated.context().request.post(base + api + "/account/activate", {data:{code:memberCode,password:memberPass}});
     assert.equal(activated.status(),200);
     const memberBrowser = await newPage(member.username,memberPass);

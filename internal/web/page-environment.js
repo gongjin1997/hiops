@@ -144,6 +144,41 @@
     bindForms();
   }
 
+  function readCSRFCookie() {
+    const m = document.cookie.match(/(?:^|;\s*)hiops_csrf=([^;]+)/);
+    return m ? decodeURIComponent(m[1]) : "";
+  }
+
+  function installCSRF() {
+    if (window.__hiopsCSRFInstalled) return;
+    window.__hiopsCSRFInstalled = true;
+    const origFetch = window.fetch;
+    window.fetch = function(input, init) {
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET") ?? "GET").toUpperCase();
+      if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+        const token = readCSRFCookie();
+        const url = localURL(input instanceof Request ? input.url : input);
+        if (token && url) {
+          const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+          if (!headers.has("X-CSRF-Token")) headers.set("X-CSRF-Token", token);
+          init = {...init, headers};
+        }
+      }
+      return origFetch.call(this, input, init);
+    };
+    const origOpen = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function(method, input, ...args) {
+      const result = origOpen.call(this, method, input, ...args);
+      const m = String(method || "GET").toUpperCase();
+      if (m !== "GET" && m !== "HEAD" && m !== "OPTIONS") {
+        const token = readCSRFCookie();
+        if (token && localURL(input)) this.setRequestHeader("X-CSRF-Token", token);
+      }
+      return result;
+    };
+  }
+  installCSRF();
+
   if (location.pathname.replace(/\/index\.html$/, "/") === settings) {
     // Management documents select their own target through the native settings route.
     document.addEventListener("liveops:business-page", bind, {once:true});

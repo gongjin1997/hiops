@@ -57,6 +57,7 @@ type Options struct {
 	Upstreams                 string
 	AdminPassword             string
 	SecureCookie              bool
+	StrictCSRF                bool
 }
 
 type Server struct {
@@ -99,6 +100,8 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	iamSvc.CredentialKey = options.Delivery.CredentialKey
+	iamSvc.StrictCSRF = options.StrictCSRF
 	s.iamSvc = iamSvc
 	s.bindDeliveryLibrary()
 	s.upstreams, err = gateway.ParseUpstreams(options.Upstreams)
@@ -924,6 +927,7 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	})
 	s.registerIdentity(m)
 	iamSvc.RegisterRBAC(m)
+	iamSvc.RegisterAuthSecurity(m)
 	s.approvalService().RegisterRoutes(m)
 	s.registerNativeAccounts(m)
 	s.registerSystemEnvironments(m)
@@ -979,7 +983,7 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 			}
 		}))
 	}
-	handler := s.observeService().Instrument(m)
+	handler := iamSvc.EnforceCSRF(s.observeService().Instrument(m))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")

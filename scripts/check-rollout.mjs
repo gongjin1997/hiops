@@ -15,9 +15,13 @@ const tag = randomUUID().slice(0, 8),
   root = mkdtempSync(join(tmpdir(), "hiops-rollout-")),
   children = [];
 function client() {
-  let session = "";
+  let cookies = {};
   return async (p, method = "GET", body, idem) => {
-    const h = { Cookie: session };
+    const h = {};
+    const pairs = Object.entries(cookies).filter(([, v]) => v).map(([k, v]) => k + "=" + v);
+    if (pairs.length) h.Cookie = pairs.join("; ");
+    if (cookies.hiops_csrf && method !== "GET" && method !== "HEAD")
+      h["X-CSRF-Token"] = cookies.hiops_csrf;
     let data = body;
     if (idem) h["Idempotency-Key"] = idem;
     if (data && !(data instanceof FormData)) {
@@ -29,8 +33,12 @@ function client() {
       headers: h,
       body: data,
     });
-    if (resp.headers.get("set-cookie"))
-      session = resp.headers.get("set-cookie").split(";")[0];
+    const sc = typeof resp.headers.getSetCookie === "function" ? resp.headers.getSetCookie() : (resp.headers.get("set-cookie") ? [resp.headers.get("set-cookie")] : []);
+    for (const raw of sc) {
+      const pair = raw.split(";")[0];
+      const eq = pair.indexOf("=");
+      if (eq > 0) cookies[pair.slice(0, eq).trim()] = pair.slice(eq + 1).trim();
+    }
     const v = await resp.json();
     assert.ok(
       resp.ok,

@@ -8,51 +8,114 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
-	"unicode/utf8"
 
+	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/bcrypt"
 )
 
-const passwordPrefix = "$pbkdf2-sha256$600000$"
+const (
+	argon2Prefix        = "$argon2id$v=19$"
+	argon2MemoryKiB     = 19456 // 19 MiB (OWASP recommended minimum for Argon2id)
+	argon2Iterations    = 2
+	argon2Parallelism   = 1
+	argon2SaltLen       = 16
+	argon2KeyLen        = 32
+	legacyPBKDF2Prefix  = "$pbkdf2-sha256$600000$"
+)
 
 func validNewAccountPassword(v string) bool {
-	n := utf8.RuneCountInString(v)
-	return utf8.ValidString(v) && n >= 15 && n <= 128 && strings.TrimSpace(v) != ""
+	return ValidPasswordPolicy(v)
 }
 
 func hashAccountPassword(password string) (string, error) {
-	var salt [16]byte
+	var salt [argon2SaltLen]byte
 	if _, err := rand.Read(salt[:]); err != nil {
 		return "", err
 	}
-	key, err := pbkdf2.Key(sha256.New, password, salt[:], 600000, 32)
-	if err != nil {
-		return "", err
-	}
+	key := argon2.IDKey([]byte(password), salt[:], argon2Iterations, argon2MemoryKiB, argon2Parallelism, argon2KeyLen)
 	enc := base64.RawStdEncoding
-	return passwordPrefix + enc.EncodeToString(salt[:]) + "$" + enc.EncodeToString(key), nil
+	return fmt.Sprintf("%sm=%d,t=%d,p=%d$%s$%s",
+		argon2Prefix, argon2MemoryKiB, argon2Iterations, argon2Parallelism,
+		enc.EncodeToString(salt[:]), enc.EncodeToString(key)), nil
+}
+
+func needsPasswordRehash(hash string) bool {
+	return !strings.HasPrefix(hash, argon2Prefix)
 }
 
 func matchesAccountPassword(hash, password string) bool {
-	if !strings.HasPrefix(hash, passwordPrefix) {
-		return len(password) <= 72 && bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
-	}
-	s, k, ok := strings.Cut(strings.TrimPrefix(hash, passwordPrefix), "$")
-	if !ok || len(password) > 512 {
+	if len(password) > 512 {
 		return false
 	}
-	salt, e := base64.RawStdEncoding.DecodeString(s)
-	if e != nil || len(salt) != 16 {
+	if strings.HasPrefix(hash, argon2Prefix) {
+		return matchesArgon2id(hash, password)
+	}
+	if strings.HasPrefix(hash, legacyPBKDF2Prefix) {
+		s, k, ok := strings.Cut(strings.TrimPrefix(hash, legacyPBKDF2Prefix), "$")
+		if !ok {
+			return false
+		}
+		salt, e := base64.RawStdEncoding.DecodeString(s)
+		if e != nil || len(salt) != 16 {
+			return false
+		}
+		stored, e := base64.RawStdEncoding.DecodeString(k)
+		if e != nil || len(stored) != 32 {
+			return false
+		}
+		computed, e := pbkdf2.Key(sha256.New, password, salt, 600000, 32)
+		return e == nil && subtle.ConstantTimeCompare(stored, computed) == 1
+	}
+	return len(password) <= 72 && bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
+}
+
+func matchesArgon2id(hash, password string) bool {
+	rest := strings.TrimPrefix(hash, argon2Prefix)
+	parts := strings.Split(rest, "$")
+	if len(parts) != 3 {
 		return false
 	}
-	stored, e := base64.RawStdEncoding.DecodeString(k)
-	if e != nil || len(stored) != 32 {
+	var mem uint32
+	var iter uint32
+	var threads uint8
+	for _, kv := range strings.Split(parts[0], ",") {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			return false
+		}
+		n, err := strconv.ParseUint(v, 10, 32)
+		if err != nil {
+			return false
+		}
+		switch k {
+		case "m":
+			mem = uint32(n)
+		case "t":
+			iter = uint32(n)
+		case "p":
+			if n == 0 || n > 255 {
+				return false
+			}
+			threads = uint8(n)
+		}
+	}
+	if mem == 0 || iter == 0 || threads == 0 {
 		return false
 	}
-	computed, e := pbkdf2.Key(sha256.New, password, salt, 600000, 32)
-	return e == nil && subtle.ConstantTimeCompare(stored, computed) == 1
+	salt, err := base64.RawStdEncoding.DecodeString(parts[1])
+	if err != nil || len(salt) < 8 {
+		return false
+	}
+	stored, err := base64.RawStdEncoding.DecodeString(parts[2])
+	if err != nil || len(stored) < 16 {
+		return false
+	}
+	computed := argon2.IDKey([]byte(password), salt, iter, mem, threads, uint32(len(stored)))
+	return subtle.ConstantTimeCompare(stored, computed) == 1
 }
 
 func (s *Service) revokeSessions(w http.ResponseWriter, r *http.Request) {
@@ -82,7 +145,7 @@ func (s *Service) revokeSessions(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	s.cookie(w, "", -1)
+	s.clearSessionCookies(w)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -96,7 +159,7 @@ func (s *Service) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !validNewAccountPassword(in.New) || in.Current == in.New {
-		fail(w, 422, "新密码应与旧密码不同，长度为 15 至 128 个字符")
+		fail(w, 422, "新密码须至少 12 位、包含至少三类字符，且不能与当前密码相同")
 		return
 	}
 	if !s.allowPasswordAttempt(r) {
@@ -138,7 +201,15 @@ func (s *Service) changePassword(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "账号凭据已变更，请重新登录")
 		return
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE users SET password_hash=$2 WHERE id=$1", actor.ID, next)
+	if err = checkPasswordHistoryTx(ctx, tx, actor.ID, previous, in.New); err != nil {
+		changeHTTP(w, err)
+		return
+	}
+	if err = recordPasswordHistoryTx(ctx, tx, actor.ID, previous); err != nil {
+		internalError(w, err)
+		return
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE users SET password_hash=$2, password_updated_at=clock_timestamp(), must_change_password=false WHERE id=$1", actor.ID, next)
 	if err == nil {
 		_, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE user_id=$1", actor.ID)
 	}
@@ -152,6 +223,6 @@ func (s *Service) changePassword(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	s.cookie(w, "", -1)
+	s.clearSessionCookies(w)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }

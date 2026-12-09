@@ -48,8 +48,13 @@ function restartWeb() {
   execFileSync("docker", ["restart", "-t", "5", name], { stdio: "ignore" });
 }
 let ck = "";
+let ckMap = {};
 async function req(path, method = "GET", body, key) {
-  const headers = { Cookie: ck };
+  const headers = {};
+  const pairs = Object.entries(ckMap).filter(([, v]) => v).map(([k, v]) => k + "=" + v);
+  if (pairs.length) headers.Cookie = pairs.join("; ");
+  if (ckMap.hiops_csrf && method !== "GET" && method !== "HEAD")
+    headers["X-CSRF-Token"] = ckMap.hiops_csrf;
   const multipart = body instanceof FormData;
   if (body && !multipart) headers["Content-Type"] = "application/json";
   if (key) headers["Idempotency-Key"] = key;
@@ -58,8 +63,12 @@ async function req(path, method = "GET", body, key) {
     headers,
     body: multipart ? body : body ? JSON.stringify(body) : undefined,
   });
-  if (r.headers.get("set-cookie"))
-    ck = r.headers.get("set-cookie").split(";")[0];
+  const sc = typeof r.headers.getSetCookie === "function" ? r.headers.getSetCookie() : (r.headers.get("set-cookie") ? [r.headers.get("set-cookie")] : []);
+  for (const raw of sc) {
+    const pair = raw.split(";")[0];
+    const eq = pair.indexOf("=");
+    if (eq > 0) ckMap[pair.slice(0, eq).trim()] = pair.slice(eq + 1).trim();
+  }
   const v = await r.json();
   assert.ok(r.ok, r.status + " " + JSON.stringify(v));
   return v;
@@ -161,7 +170,7 @@ try {
       ],
     },
   });
-  const operatorPassword = randomUUID();
+  const operatorPassword = randomUUID() + "Aa1!";
   const { account, code } = await req("/accounts", "POST", {
     username: "recover-" + tag,
     name: "恢复验收操作员",

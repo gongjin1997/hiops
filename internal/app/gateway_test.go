@@ -49,6 +49,7 @@ func TestGatewayRulesAndQuota(t *testing.T) {
 	issue := func(method, p, b string, want int) map[string]any {
 		t.Helper()
 		r, _ := http.NewRequest(method, api.URL+httpx.LegacyPrefix+"/api/v1"+p, strings.NewReader(b))
+		attachTestCSRF(c, r)
 		res, e := c.Do(r)
 		if e != nil {
 			t.Fatal(e)

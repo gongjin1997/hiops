@@ -266,7 +266,7 @@ SELECT `+environmentColumns+`,m.role FROM (
 		return
 	}
 	var selected string
-	err = tx.QueryRowContext(ctx, `UPDATE sessions SET environment_id=$1
+	err = tx.QueryRowContext(ctx, `UPDATE sessions SET environment_id=$1, last_seen_at=clock_timestamp()
  WHERE token_hash=$2 AND user_id=$3 AND expires_at>clock_timestamp() RETURNING environment_id`,
 		v.ID, environmentSessionKey(r), actor.ID).Scan(&selected)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -679,13 +679,20 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 			err = iam.SyncLegacyMembershipBindingTx(ctx, tx, environment, target, "", actor.ID)
 		}
 		if err == nil {
+			err = iam.RevokeOtherSessionsTx(ctx, tx, target, "")
+		}
+		if err == nil {
 			err = audit(ctx, tx, environment, actor.ID, "environment.member.remove", member.Username)
 		}
 	} else if member.Role != in.Role {
+		prevRole := member.Role
 		_, err = tx.ExecContext(ctx, `INSERT INTO memberships(project_id,user_id,role) VALUES($1,$2,$3)
  ON CONFLICT(project_id,user_id) DO UPDATE SET role=EXCLUDED.role`, environment, target, in.Role)
 		if err == nil {
 			err = iam.SyncLegacyMembershipBindingTx(ctx, tx, environment, target, in.Role, actor.ID)
+		}
+		if err == nil && prevRole != "" {
+			err = iam.RevokeOtherSessionsTx(ctx, tx, target, "")
 		}
 		if err == nil {
 			err = audit(ctx, tx, environment, actor.ID, "environment.member.set", member.Username+" / "+in.Role)

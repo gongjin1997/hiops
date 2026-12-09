@@ -70,12 +70,15 @@ async function main() {
       const confirm = page.locator(".ant-popconfirm:visible, .ant-modal:visible").getByRole("button", { name: /确\s*认/ });
       await save("delete", () => confirm.click());
       await row(edited).waitFor({ state: "hidden" });
-      const loaded = await context.request.post(base + prefix + "query", { data: { amId: savedID } });
+      const csrfC = (await context.cookies()).find(x => x.name === "hiops_csrf");
+      const csrfHdr = csrfC ? { "X-CSRF-Token": csrfC.value } : {};
+      const loaded = await context.request.post(base + prefix + "query", { headers: csrfHdr, data: { amId: savedID } });
       assert.deepEqual((await loaded.json()).data, []);
       assert.deepEqual(errors, []);
       console.log("PASS 原版我的模板创建、筛选、编辑、刷新和删除");
     } finally {
-      if (savedID) await context.request.post(base + prefix + "delete", { data: { amIds: [savedID] } });
+      const csrfC = (await context.cookies()).find(x => x.name === "hiops_csrf");
+      if (savedID) await context.request.post(base + prefix + "delete", { headers: csrfC ? { "X-CSRF-Token": csrfC.value } : {}, data: { amIds: [savedID] } });
     }
   } finally {
     await browser.close();

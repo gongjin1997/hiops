@@ -35,6 +35,7 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 		r.Header.Set("userid", "untrusted")
 		r.Header.Set("appid", "untrusted")
 		r.Header.Set("ops-appid", "untrusted")
+		attachTestCSRF(c, r)
 		res, e := c.Do(r)
 		if e != nil {
 			t.Fatal(e)
@@ -104,8 +105,8 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 	if e := db.QueryRow("SELECT count(*) FROM legacy_cmdb_push WHERE state='delivered' AND destination='native'").Scan(&pushed); e != nil || pushed != 2 {
 		t.Fatal(pushed, e)
 	}
-	provisionEnvironmentMember(t, request, "main", "old-viewer", "只读", "legacy-viewer-password", "viewer")
-	request("POST", httpx.LegacyPrefix+"/api/v1/login", `{"username":"old-viewer","password":"legacy-viewer-password"}`, 200)
+	provisionEnvironmentMember(t, request, "main", "old-viewer", "只读", "Legacy-Viewer-01", "viewer")
+	request("POST", httpx.LegacyPrefix+"/api/v1/login", `{"username":"old-viewer","password":"Legacy-Viewer-01"}`, 200)
 	request("POST", mon, `{"apiId":"fixture"}`, 200)
 	request("GET", httpx.LegacyPrefix+"/model/api/deploy/project?pageNum=1&pageSize=5", "", 200)
 	request("POST", httpx.LegacyPrefix+"/model/api/deploy/project", `{}`, 403)
