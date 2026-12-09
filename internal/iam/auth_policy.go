@@ -19,6 +19,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
 )
 
@@ -271,7 +272,7 @@ WHERE username=$1 AND account_status='active' RETURNING id`,
 	if err != nil {
 		return false, err
 	}
-	_, _ = s.DB.ExecContext(ctx, `INSERT INTO account_events(actor,subject,action) VALUES($1,$1,'auth.account.locked')`, userID)
+	_ = auditpkg.RecordAccountEventDB(ctx, s.DB, userID, userID, "auth.account.locked")
 	return true, nil
 }
 
@@ -508,7 +509,7 @@ func (s *Service) handleRevokeMySession(w http.ResponseWriter, r *http.Request) 
 		fail(w, http.StatusNotFound, "会话不存在")
 		return
 	}
-	_, _ = s.DB.ExecContext(r.Context(), `INSERT INTO account_events(actor,subject,action) VALUES($1,$1,'session.revoke')`, actor.ID)
+	_ = auditpkg.RecordAccountEventDB(r.Context(), s.DB, actor.ID, actor.ID, "session.revoke")
 	writeJSON(w, http.StatusOK, map[string]bool{"revoked": true})
 }
 
@@ -528,7 +529,7 @@ func (s *Service) handleAdminRevokeSession(w http.ResponseWriter, r *http.Reques
 		fail(w, http.StatusNotFound, "会话不存在")
 		return
 	}
-	_, _ = s.DB.ExecContext(r.Context(), `INSERT INTO account_events(actor,subject,action) VALUES($1,$2,'session.admin_revoke')`, actor.ID, userID)
+	_ = auditpkg.RecordAccountEventDB(r.Context(), s.DB, actor.ID, userID, "session.admin_revoke")
 	writeJSON(w, http.StatusOK, map[string]bool{"revoked": true})
 }
 
@@ -542,7 +543,7 @@ func (s *Service) handleAdminRevokeAllSessions(w http.ResponseWriter, r *http.Re
 		internalError(w, err)
 		return
 	}
-	_, _ = s.DB.ExecContext(r.Context(), `INSERT INTO account_events(actor,subject,action) VALUES($1,$2,'session.admin_revoke_all')`, actor.ID, userID)
+	_ = auditpkg.RecordAccountEventDB(r.Context(), s.DB, actor.ID, userID, "session.admin_revoke_all")
 	writeJSON(w, http.StatusOK, map[string]bool{"revoked": true})
 }
 

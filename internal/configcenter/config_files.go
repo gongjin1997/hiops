@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lib/pq"
+	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"hiops/internal/store"
@@ -286,8 +287,7 @@ func (s systemConfigService) saveConfigFile(tx *sql.Tx, r *http.Request, v httpx
 	return httpx.SystemOK("ok", item), configAudit(ctx, tx, r, v, "save", id)
 }
 func configAudit(ctx context.Context, tx *sql.Tx, r *http.Request, v httpx.PortalViewer, action, target string) error {
-	_, err := tx.ExecContext(ctx, "INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,$3,$4)", r.PathValue("project"), v.ID, "system.config."+action, target)
-	return err
+	return audit.Record(ctx, tx, r.PathValue("project"), v.ID, "system.config."+action, target)
 }
 func (s systemConfigService) deleteConfigFiles(tx *sql.Tx, r *http.Request, v httpx.PortalViewer, in httpx.JSONMap) (any, error) {
 	ids := []string{}

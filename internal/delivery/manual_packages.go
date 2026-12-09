@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/audit"
 	"hiops/internal/store"
 	"io"
 	"net/http"
@@ -373,7 +374,7 @@ func (s service) publishManualPart(r *http.Request, opts Options, p manualPart, 
 		return nil, e
 	}
 	if r.PathValue("project") != "" {
-		if _, e = tx.ExecContext(ctx, "INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,'foundation.file.manual-upload',$3)", r.PathValue("project"), user, newID); e != nil {
+		if e = audit.Record(ctx, tx, r.PathValue("project"), user, "foundation.file.manual-upload", newID); e != nil {
 			return nil, e
 		}
 	}

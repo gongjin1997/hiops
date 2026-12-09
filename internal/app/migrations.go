@@ -154,6 +154,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 108, Name: "统一审批中心策略与通知渠道", DDL: approval.CenterSchema, PerEnvironment: false},
 		{Version: 109, Name: "主机资产唯一身份与节点退役关联", DDL: cmdb.HostAggregationControlSchema, PerEnvironment: false},
 		{Version: 110, Name: "删除基础数据至资产推送队列", DDL: cmdb.HostAggregationEnvSchema, PerEnvironment: true},
+		{Version: 111, Name: "统一平台操作日志与环境审计表", DDL: auditpkg.UnifiedAuditSchema, PerEnvironment: false},
 	}
 }
 

@@ -143,7 +143,7 @@ func (s *Service) queueNodeProvisionTx(ctx context.Context, tx *sql.Tx, project,
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,nullif($10,''),nullif($11,''),'queued')`,
 		id, node, project, actor, name, address, environment, token, action, spec.Version, spec.Digest)
 	if err == nil {
-		_, err = tx.ExecContext(ctx, "INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,$3,$4)", project, actor, "node.provision."+action, node)
+		err = audit(ctx, tx, project, actor, "node.provision."+action, node)
 	}
 	if err != nil {
 		return "", err

@@ -18,6 +18,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"hiops/internal/audit"
+
 	"github.com/lib/pq"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
@@ -169,7 +171,7 @@ func (a artifactRules) transact(r *http.Request, in object, action string) (obje
 		return nil, err
 	}
 	if !readonly && r.PathValue("project") != "" {
-		_, err = tx.ExecContext(ctx, "INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,$3,$4)", r.PathValue("project"), actor(r), a.family+".artifact-rule."+action, str(in["name"])+str(in["id"])+str(in["rulesetid"]))
+		err = audit.Record(ctx, tx, r.PathValue("project"), actor(r), a.family+".artifact-rule."+action, str(in["name"])+str(in["id"])+str(in["rulesetid"]))
 		if err != nil {
 			return nil, err
 		}

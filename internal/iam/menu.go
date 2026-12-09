@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
@@ -277,7 +278,7 @@ func (s menuService) writeMenu(r *http.Request, v httpx.PortalViewer, in jsonMap
 		return nil, err
 	}
 	out["result"] = n
-	_, err = tx.ExecContext(ctx, "INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,$3,$4)", r.PathValue("project"), v.ID, "legacy.system.menu."+r.Method, r.URL.Path)
+	err = auditpkg.Record(ctx, tx, r.PathValue("project"), v.ID, "legacy.system.menu."+r.Method, r.URL.Path)
 	if err != nil {
 		return nil, err
 	}

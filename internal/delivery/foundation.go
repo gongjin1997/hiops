@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+	"hiops/internal/audit"
 	"hiops/internal/httpx"
 )
 
@@ -86,7 +87,7 @@ func (s service) foundationTx(r *http.Request, operation string, read bool, in o
 		if target == "" {
 			target = str(in["name"])
 		}
-		if _, err = tx.ExecContext(r.Context(), "INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,$3,$4)", r.PathValue("project"), actor(r), "foundation."+operation, target); err != nil {
+		if err = audit.Record(r.Context(), tx, r.PathValue("project"), actor(r), "foundation."+operation, target); err != nil {
 			return nil, err
 		}
 	}

@@ -72,8 +72,7 @@ func configMsg(err error) string {
 }
 
 func configAudit(ctx context.Context, tx *sql.Tx, r *http.Request, v httpx.PortalViewer, action, target string) error {
-	_, err := tx.ExecContext(ctx, "INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,$3,$4)", r.PathValue("project"), v.ID, "system.config."+action, target)
-	return err
+	return audit(ctx, tx, r.PathValue("project"), v.ID, "system.config."+action, target)
 }
 
 type masterProbe struct {

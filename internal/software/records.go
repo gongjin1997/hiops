@@ -161,6 +161,29 @@ func (s service) saveRecordOperation(r *http.Request, create bool) values {
 		}
 		return fail("修改软件版本发布操作记录失败!")
 	}
+	if project := r.PathValue("project"); project != "" {
+		action := "software.release.update"
+		if create {
+			action = "software.release.create"
+		}
+		target := stringValue(row["id"])
+		if svc := stringValue(row["microService"]); svc != "" {
+			target = svc
+			if ver := stringValue(row["versionNo"]); ver != "" {
+				target += ":" + ver
+			}
+		}
+		actor := r.Header.Get("userid")
+		if actor == "" {
+			actor = stringValue(row["implementor"])
+		}
+		_ = recordSoftwareAudit(r.Context(), s.db, project, actor, action, "software.release", target, "software_record:"+stringValue(row["id"]), map[string]any{
+			"recordId":      stringValue(row["id"]),
+			"service":       stringValue(row["microService"]),
+			"version":       stringValue(row["versionNo"]),
+			"changeContent": stringValue(row["changeContent"]),
+		})
+	}
 	row["statusUpdateTime"] = now.In(releaseZone).Format(displayDate)
 	return values{"code": "200", "data": row}
 }
@@ -234,6 +257,9 @@ func (s service) deleteRecordOperation(r *http.Request) values {
 	id := strings.Join(ids, ",")
 	if _, err := s.db.ExecContext(r.Context(), `DELETE FROM ops_softversion_release_operarecord_t WHERE id=$1`, id); err != nil {
 		return fail("删除软件版本发布记录失败!")
+	}
+	if project := r.PathValue("project"); project != "" {
+		_ = recordSoftwareAudit(r.Context(), s.db, project, r.Header.Get("userid"), "software.release.delete", "software.release", id, "", nil)
 	}
 	return values{"code": "200"}
 }

@@ -222,5 +222,18 @@ func (s operationLogService) addOperationLog(w http.ResponseWriter, r *http.Requ
 		httpx.SystemResult(w, nil, err)
 		return
 	}
+	_ = RecordPlatform(r.Context(), s.db, Event{
+		ActorID:      actor.ID,
+		ActorName:    username,
+		Action:       "oplog." + operation,
+		ResourceType: "oplog",
+		ResourceID:   strings.TrimSpace(in.Method),
+		Outcome:      "success",
+		SourceIP:     ip,
+		Detail: map[string]any{
+			"method": strings.TrimSpace(in.Method),
+			"params": sanitizeOperationLogParams(in.Params),
+		},
+	})
 	httpx.SystemResult(w, httpx.JSONMap{"status": "0000", "message": "Success"}, nil)
 }

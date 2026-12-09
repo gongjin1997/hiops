@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/agentproto"
+	auditpkg "hiops/internal/audit"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
@@ -273,7 +274,7 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
  VALUES($1,$1,jsonb_build_array(jsonb_build_object('taskType','start','message','作业已登记','time',to_char(clock_timestamp(),'YYYY-MM-DD HH24:MI:SS')))::text,clock_timestamp(),$2)`, id, actor); e != nil {
 		return "", e
 	}
-	if _, e = tx.ExecContext(ctx, "INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,$3,$4)", project, actor, operation, id); e != nil {
+	if e = auditpkg.Record(ctx, tx, project, actor, operation, id); e != nil {
 		return "", e
 	}
 	return id, tx.Commit()

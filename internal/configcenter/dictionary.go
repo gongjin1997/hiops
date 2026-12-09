@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lib/pq"
+	"hiops/internal/audit"
 	"hiops/internal/httpx"
 )
 
@@ -191,7 +192,7 @@ func (s systemConfigService) changeDictionary(r *http.Request, v httpx.PortalVie
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.ExecContext(ctx, "INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,$3,$4)", r.PathValue("project"), v.ID, "system.dictionary."+r.Method, target); err != nil {
+	if err = audit.Record(ctx, tx, r.PathValue("project"), v.ID, "system.dictionary."+r.Method, target); err != nil {
 		return nil, err
 	}
 	return result, tx.Commit()

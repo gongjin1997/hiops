@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
@@ -160,6 +161,18 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 		AuthorizeLibraryModel: s.authorizeLibraryModel, AuthorizeLibraryRead: s.authorizeLibraryObjectRead,
 	}
 	deploy.RegisterWithStorageSources(mux, s.DB, s.legacyAccess, modelAudit, s.options.AppDeploy, modelSources)
+	software.SetAuditRecorder(func(ctx context.Context, db software.AuditExec, project, actor, action, resourceType, resourceID, legacyRef string, detail map[string]any) error {
+		return auditpkg.RecordEnv(ctx, db, auditpkg.Event{
+			ProjectID:    project,
+			ActorID:      actor,
+			Action:       action,
+			ResourceType: resourceType,
+			ResourceID:   resourceID,
+			Outcome:      "success",
+			Detail:       detail,
+			LegacyRef:    legacyRef,
+		})
+	})
 	software.RegisterTransfer(mux, s.DB, s.legacyAccess, s.authorizeLibraryTransfer)
 	cmdbOptions := s.options.CMDB
 	cmdbOptions.AuthorizeResource = func(ctx context.Context, r *http.Request, resourceID, _ string) (bool, error) {
@@ -205,8 +218,7 @@ func isCMDBResourceWrite(r *http.Request) bool {
 }
 
 func (s *Server) recordLegacyAudit(r *http.Request, operation, target string) {
-	_, err := s.DB.ExecContext(r.Context(), "INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,$3,$4)", s.legacyProject(), r.Header.Get("userid"), operation, target)
-	if err != nil {
+	if err := auditpkg.RecordEnvSimple(r.Context(), s.DB, s.legacyProject(), r.Header.Get("userid"), operation, target); err != nil {
 		log.Printf("hiops audit: %v", err)
 	}
 }

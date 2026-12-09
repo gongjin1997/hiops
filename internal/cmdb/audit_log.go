@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"net/http"
 	"net/url"
@@ -69,6 +70,32 @@ func (s service) recordAssetAudit(r *http.Request, route auditRoute, outcome aud
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Second)
 	defer cancel()
 	_, err = s.db.ExecContext(ctx, "INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES($1,$2,$3)", cmdbAuditCatalog, id, string(raw))
+	if err == nil {
+		project := r.PathValue("project")
+		if project == "" {
+			project = app
+		}
+		evOutcome := "success"
+		if status != "success" {
+			evOutcome = "failure"
+		}
+		_ = audit.RecordEnv(ctx, s.db, audit.Event{
+			OccurredAt:   now.UTC(),
+			ProjectID:    project,
+			ActorID:      actor,
+			Action:       "cmdb." + route.method,
+			ResourceType: "cmdb." + route.class,
+			ResourceID:   path,
+			Outcome:      evOutcome,
+			Detail: map[string]any{
+				"operation":   auditOperations[r.Method],
+				"method":      r.Method,
+				"description": route.description,
+				"message":     outcome.message,
+			},
+			LegacyRef: "cmdb_log:" + id,
+		})
+	}
 	return err
 }
 

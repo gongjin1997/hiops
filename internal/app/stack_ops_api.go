@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	auditpkg "hiops/internal/audit"
 	"hiops/internal/deploy"
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
@@ -501,6 +502,5 @@ func (s *Server) runStackOpsChecks(ctx context.Context, app, actor, stackID, hos
 }
 
 func (s *Server) auditPlatformEvent(ctx context.Context, project, actor, action, target string) error {
-	_, err := s.platformServer().DB.ExecContext(ctx, `INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,$3,$4)`, project, actor, action, target)
-	return err
+	return auditpkg.RecordEnvSimple(ctx, s.platformServer().DB, project, actor, action, target)
 }

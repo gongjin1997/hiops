@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
 )
 
@@ -146,8 +147,7 @@ func (s *Service) accountTransaction(r *http.Request, actor Actor) (*sql.Tx, err
 	return tx, nil
 }
 func accountEvent(ctx context.Context, tx *sql.Tx, actor, subject, action string) error {
-	_, err := tx.ExecContext(ctx, "INSERT INTO account_events(actor,subject,action) VALUES($1,$2,$3)", actor, subject, action)
-	return err
+	return auditpkg.RecordAccountEvent(ctx, tx, actor, subject, action)
 }
 func issueAccountCode(ctx context.Context, tx *sql.Tx, a nativeAccount, purpose string) (accountCredential, error) {
 	code := uid() + uid()

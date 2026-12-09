@@ -73,8 +73,7 @@ func (s *Service) changePeerProbePermit(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	if err == nil {
-		_, err = tx.ExecContext(ctx, "INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,$3,$4)",
-			project, actor.ID, "node.peer.permit."+r.Method, source+"/"+input.Target)
+		err = audit(ctx, tx, project, actor.ID, "node.peer.permit."+r.Method, source+"/"+input.Target)
 	}
 	if err == nil {
 		err = tx.Commit()

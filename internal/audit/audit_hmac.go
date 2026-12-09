@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"hash"
-	"log"
 	"strings"
 	"sync"
 	"time"
@@ -29,24 +28,14 @@ func SetActiveAuditSigner(signer *AuditSigner) {
 	activeAuditSignerMu.Unlock()
 }
 
-// RecordAccountEvent inserts a platform account lifecycle event inside tx.
+// RecordAccountEvent inserts a platform account lifecycle event inside tx and writes a signed audit_platform_logs row.
 func RecordAccountEvent(ctx context.Context, tx *sql.Tx, actor, subject, action string) error {
-	_, err := tx.ExecContext(ctx, "INSERT INTO account_events(actor,subject,action) VALUES($1,$2,$3)", actor, subject, action)
-	return err
+	return RecordAccountEventDB(ctx, tx, actor, subject, action)
 }
 
-// Record inserts an environment audit event inside tx and emits a signed security audit log when enabled.
+// Record inserts an environment audit event inside tx and writes a signed unified audit row.
 func Record(ctx context.Context, tx *sql.Tx, projectID, actorID, action, target string) error {
-	_, err := tx.ExecContext(ctx, "INSERT INTO audit_events(project_id,actor,action,target) VALUES ($1,$2,$3,$4)", projectID, actorID, action, target)
-	if err == nil {
-		activeAuditSignerMu.RLock()
-		signer := activeAuditSignerMu.signer
-		activeAuditSignerMu.RUnlock()
-		if signer != nil {
-			log.Printf("security_audit %s", signer.FormatSignedAuditRecord(time.Now(), projectID, actorID, action, target))
-		}
-	}
-	return err
+	return RecordEnvSimple(ctx, tx, projectID, actorID, action, target)
 }
 
 // AuditSigner reproduces legacy ops-common HMAC.setHmacKey (HmacSHA256) and

@@ -16,6 +16,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	auditpkg "hiops/internal/audit"
 )
 
 const (
@@ -144,7 +146,7 @@ func (s *Service) verifyUserMFA(ctx context.Context, userID, totpCode, recoveryC
 			if _, err := s.DB.ExecContext(ctx, `UPDATE iam_mfa SET recovery_hashes=$2, updated_at=now() WHERE user_id=$1`, userID, nextJSON); err != nil {
 				return true, false, err
 			}
-			_, _ = s.DB.ExecContext(ctx, `INSERT INTO account_events(actor,subject,action) VALUES($1,$1,'auth.mfa.recovery_used')`, userID)
+			_ = auditpkg.RecordAccountEventDB(ctx, s.DB, userID, userID, "auth.mfa.recovery_used")
 			return true, true, nil
 		}
 	}

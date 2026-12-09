@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
@@ -173,11 +174,9 @@ WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, 
 		_, _ = s.DB.ExecContext(ctx, `UPDATE iam_tokens SET last_used_at=clock_timestamp(), last_used_ip=$2 WHERE id=$1`, id, ip)
 	}
 	if !lastUsed.Valid {
-		_, _ = s.DB.ExecContext(ctx, `INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,'iam.token.first_use',$3)`,
-			s.LegacyProject(), actor.ID, id+"@"+ip)
+		_ = auditpkg.RecordEnvSimple(ctx, s.DB, s.LegacyProject(), actor.ID, "iam.token.first_use", id+"@"+ip)
 	} else if lastIP != "" && ip != "" && lastIP != ip {
-		_, _ = s.DB.ExecContext(ctx, `INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,'iam.token.source_change',$3)`,
-			s.LegacyProject(), actor.ID, id+":"+lastIP+"->"+ip)
+		_ = auditpkg.RecordEnvSimple(ctx, s.DB, s.LegacyProject(), actor.ID, "iam.token.source_change", id+":"+lastIP+"->"+ip)
 	}
 
 	return &bearerTokenIdentity{

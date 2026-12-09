@@ -203,8 +203,10 @@ func (s service) deleteCatalogFile(r *http.Request, id, key string) (string, err
 		return "", e
 	}
 	if env := r.PathValue("project"); env != "" {
-		_, e = tx.ExecContext(ctx, "INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,'software.file.delete',$3)", env, r.Header.Get("userid"), key)
-		if e != nil {
+		if _, e = tx.ExecContext(ctx, "INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,'software.file.delete',$3)", env, r.Header.Get("userid"), key); e != nil {
+			return "", e
+		}
+		if e = recordSoftwareAudit(ctx, tx, env, r.Header.Get("userid"), "software.file.delete", "software", key, "", nil); e != nil {
 			return "", e
 		}
 	}

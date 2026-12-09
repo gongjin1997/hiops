@@ -938,6 +938,9 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	legacyRoutes := s.newLegacyRoutes()
 	auditPages := auditpkg.PageService{DB: s.DB, ProjectAuth: s.project}
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/audit/page", Permission: iam.PermAuditLogRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, auditPages.ProjectAudit)
+	auditSearch := auditpkg.SearchService{DB: s.DB, PlatformAuth: s.actor, ProjectAuth: s.project}
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/audit-logs", Permission: iam.PermSystemOpLogRead, Scope: httpx.ScopePlatform}, auditSearch.ListPlatformAuditLogs)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/audit-logs", Permission: iam.PermAuditLogRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, auditSearch.ListEnvAuditLogs)
 	relSvc := s.releaseService()
 	relSvc.RegisterCatalog(m)
 	s.registerNodeEnrollment(m)
@@ -985,7 +988,7 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 			}
 		}))
 	}
-	handler := iamSvc.EnforceCSRF(s.observeService().Instrument(m))
+	handler := auditpkg.RequestContextMiddleware(iamSvc.EnforceCSRF(s.observeService().Instrument(m)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")

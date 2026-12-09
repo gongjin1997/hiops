@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+	"hiops/internal/audit"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
@@ -202,7 +203,7 @@ func mutateGlobalParameter(ctx context.Context, tx *sql.Tx, method, env, user st
 		}
 	}
 	if env != "" {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,$3,$4)", env, user, "model.global-parameter."+method, app+"/"+key); err != nil {
+		if err := audit.Record(ctx, tx, env, user, "model.global-parameter."+method, app+"/"+key); err != nil {
 			return result{}, err
 		}
 	}

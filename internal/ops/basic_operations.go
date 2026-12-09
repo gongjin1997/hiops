@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 
+	auditpkg "hiops/internal/audit"
 	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
 )
@@ -225,7 +226,7 @@ func (s opsService) mutateScript(w http.ResponseWriter, r *http.Request, v httpx
 			return nil, err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, "INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,$3,$4)", r.PathValue("project"), v.ID, "foundation.script."+r.Method, target); err != nil {
+	if err = auditpkg.Record(ctx, tx, r.PathValue("project"), v.ID, "foundation.script."+r.Method, target); err != nil {
 		return nil, err
 	}
 	return httpx.Succeeded(data), tx.Commit()

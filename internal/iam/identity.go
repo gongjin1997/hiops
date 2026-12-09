@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
 )
 
@@ -304,6 +305,15 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	id, hash, err := s.verifyAccountPassword(r.Context(), normUser, in.Password)
 	if err != nil {
+		_ = auditpkg.RecordPlatform(r.Context(), s.DB, auditpkg.Event{
+			ActorID:      normUser,
+			ActorName:    normUser,
+			Action:       "auth.login",
+			ResourceType: "auth",
+			ResourceID:   normUser,
+			Outcome:      "failure",
+			SourceIP:     ip,
+		})
 		var re *releaseError
 		if errors.As(err, &re) && re.Status == http.StatusUnauthorized && usernamePattern.MatchString(normUser) {
 			if locked, lErr := s.checkAndApplyLockout(r.Context(), normUser, ip); lErr == nil && locked {
@@ -322,6 +332,15 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 	}
 	if mfaEnabled && !mfaOK {
 		s.recordLoginAttempt(r.Context(), normUser, ip, false)
+		_ = auditpkg.RecordPlatform(r.Context(), s.DB, auditpkg.Event{
+			ActorID:      id,
+			ActorName:    normUser,
+			Action:       "auth.mfa.verify",
+			ResourceType: "auth",
+			ResourceID:   id,
+			Outcome:      "failure",
+			SourceIP:     ip,
+		})
 		writeJSON(w, http.StatusUnauthorized, map[string]any{
 			"error":       "请输入有效的双因素动态验证码或恢复码",
 			"mfaRequired": true,
@@ -343,6 +362,15 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		changeHTTP(w, err)
 		return
 	}
+	_ = auditpkg.RecordPlatform(r.Context(), s.DB, auditpkg.Event{
+		ActorID:      actor.ID,
+		ActorName:    actor.Name,
+		Action:       "auth.login",
+		ResourceType: "auth",
+		ResourceID:   actor.ID,
+		Outcome:      "success",
+		SourceIP:     ip,
+	})
 	st, err := s.passwordStatus(r.Context(), actor.ID)
 	if err != nil {
 		writeJSON(w, 200, actor)
@@ -403,9 +431,21 @@ func (s *Service) verifyAccountPassword(ctx context.Context, username, password 
 	return id, hash, nil
 }
 func (s *Service) logout(w http.ResponseWriter, r *http.Request) {
+	actor, _ := s.sessionActor(r)
 	if err := s.endSession(w, r); err != nil {
 		internalError(w, err)
 		return
+	}
+	if actor.ID != "" {
+		_ = auditpkg.RecordPlatform(r.Context(), s.DB, auditpkg.Event{
+			ActorID:      actor.ID,
+			ActorName:    actor.Name,
+			Action:       "auth.logout",
+			ResourceType: "auth",
+			ResourceID:   actor.ID,
+			Outcome:      "success",
+			SourceIP:     clientIP(r),
+		})
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
