@@ -12,6 +12,8 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy"
 	"hiops/internal/exec"
+	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/observe"
 	"hiops/internal/store"
 )
@@ -19,11 +21,11 @@ import (
 const stackCommandFingerprintPrefix = "stack-cmd-v1/"
 
 func (s *Server) registerStackOpsRoutes(m *http.ServeMux) {
-	handleAPI(m, http.MethodGet, "/environments/{project}/deploy/templates/{templateId}/stack-ops", s.getTemplateStackOps)
-	handleAPI(m, http.MethodPut, "/environments/{project}/deploy/templates/{templateId}/stack-ops", s.saveTemplateStackOps)
-	handleAPI(m, http.MethodGet, "/environments/{project}/deploy/stacks/{stackId}/ops", s.getStackOpsView)
-	handleAPI(m, http.MethodPost, "/environments/{project}/deploy/stacks/{stackId}/ops/commands/{commandName}/run", s.runStackOpsCommand)
-	handleAPI(m, http.MethodPost, "/environments/{project}/deploy/stacks/{stackId}/ops/status/check", s.triggerStackOpsStatusCheck)
+	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/deploy/templates/{templateId}/stack-ops", Permission: iam.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getTemplateStackOps)
+	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{project}/deploy/templates/{templateId}/stack-ops", Permission: iam.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.saveTemplateStackOps)
+	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/deploy/stacks/{stackId}/ops", Permission: iam.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getStackOpsView)
+	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/deploy/stacks/{stackId}/ops/commands/{commandName}/run", Permission: iam.PermDeployStackOpsExec, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.runStackOpsCommand)
+	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/deploy/stacks/{stackId}/ops/status/check", Permission: iam.PermDeployStackOpsExec, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.triggerStackOpsStatusCheck)
 }
 
 func (s *Server) openStackOpsScope(ctx context.Context, project string) (*Server, func(), error) {

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"hiops/internal/httpx"
 )
 
 const nativeAccountsSchema = `
@@ -68,13 +70,16 @@ func readAccount(row interface{ Scan(...any) error }) (v nativeAccount, err erro
 	return
 }
 func (s *Service) registerNativeAccounts(m *http.ServeMux) {
-	s.handleAPI(m, "GET", "/accounts", s.listNativeAccounts)
-	s.handleAPI(m, "POST", "/accounts", s.createNativeAccount)
-	s.handleAPI(m, "PATCH", "/accounts/{account}", s.patchNativeAccount)
-	s.handleAPI(m, "POST", "/accounts/{account}/credential", s.resetNativeAccount)
-	s.handleAPI(m, "POST", "/account/activate", s.activateNativeAccount)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/accounts", Permission: PermSystemUserRead, Scope: httpx.ScopePlatform}, s.listNativeAccounts)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/accounts", Permission: PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.createNativeAccount)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PATCH", Pattern: "/accounts/{account}", Permission: PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.patchNativeAccount)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/accounts/{account}/credential", Permission: PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.resetNativeAccount)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/account/activate", Scope: httpx.ScopePublic}, s.activateNativeAccount)
 }
 func (s *Service) accountAdmin(w http.ResponseWriter, r *http.Request) (Actor, bool) {
+	if ac, ok := authorizedFromContext(r.Context()); ok && ac.decision.Allowed && ac.scope == httpx.ScopePlatform {
+		return ac.actor, true
+	}
 	a, ok := s.actor(w, r)
 	if ok && !a.IsAdmin {
 		fail(w, 403, "需要平台管理员权限")
@@ -121,7 +126,17 @@ func (s *Service) accountTransaction(r *http.Request, actor Actor) (*sql.Tx, err
 		var admin bool
 		_, admin, err = lockLocalSession(r, tx, actor.ID, false)
 		if err == nil && !admin {
-			err = &releaseError{Status: 403, Message: "管理权限已失效"}
+			dec, dErr := Evaluate(ctx, tx, AuthzRequest{
+				SubjectType: SubjectUser,
+				SubjectID:   actor.ID,
+				AnyOf:       []string{PermSystemUserWrite, PermSystemEnvironmentWrite},
+				ScopeType:   ScopePlatform,
+			})
+			if dErr != nil {
+				err = dErr
+			} else if !dec.Allowed {
+				err = &releaseError{Status: 403, Message: "管理权限已失效"}
+			}
 		}
 	}
 	if err != nil {
@@ -192,6 +207,9 @@ func provisionLocalAccount(ctx context.Context, tx *sql.Tx, actor, username, nam
 		return accountCredential{}, err
 	}
 	issued, err := issueAccountCode(ctx, tx, a, "activate")
+	if err == nil && isAdmin {
+		err = SyncLegacyPlatformAdminBindingTx(ctx, tx, a.ID, true, actor)
+	}
 	if err == nil {
 		err = accountEvent(ctx, tx, actor, a.ID, "account.create")
 	}
@@ -312,6 +330,9 @@ func updateLocalAccount(ctx context.Context, tx *sql.Tx, actor string, a nativeA
 	}
 	if err == nil {
 		_, err = tx.ExecContext(ctx, "UPDATE users SET name=$2,is_admin=$3,account_status=$4 WHERE id=$1", a.ID, a.Name, a.IsAdmin, a.Status)
+	}
+	if err == nil && update.IsAdmin != nil {
+		err = SyncLegacyPlatformAdminBindingTx(ctx, tx, a.ID, a.IsAdmin, actor)
 	}
 	return a, action, err
 }

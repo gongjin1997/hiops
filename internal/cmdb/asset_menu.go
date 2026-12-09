@@ -80,7 +80,13 @@ func (s service) dynamicMenu(w http.ResponseWriter, r *http.Request) {
 			}
 			if s.permissions {
 				action := map[string]string{http.MethodPost: "save", http.MethodPut: "update", http.MethodDelete: "delete"}[r.Method]
-				granted, err := instanceGrant(ctx, tx, actor, model, action)
+				var granted bool
+				var err error
+				if s.authorizeResource != nil {
+					granted, err = s.authorizeResource(ctx, r, model, action)
+				} else {
+					granted, err = instanceGrant(ctx, tx, actor, model, action)
+				}
 				if err != nil {
 					return result{}, err
 				}

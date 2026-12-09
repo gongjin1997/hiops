@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+	"hiops/internal/httpx"
+	"hiops/internal/iam"
 )
 
 const systemEnvironmentSchema = `
@@ -86,12 +88,30 @@ const environmentColumns = `p.id,p.name,p.environment_class,
  COALESCE(p.environment_default_target,(SELECT e.slug FROM project_environments e WHERE e.project_id=p.id
  ORDER BY CASE e.slug WHEN 'staging' THEN 0 WHEN 'development' THEN 1 WHEN 'production' THEN 3 ELSE 2 END,e.slug LIMIT 1),'')`
 
-const accessibleEnvironments = `SELECT ` + environmentColumns + `,m.role
- FROM memberships m JOIN projects p ON p.id=m.project_id
- JOIN users u ON u.id=m.user_id
+const accessibleEnvironments = `WITH user_env_roles AS (
+ SELECT project_id, role FROM memberships WHERE user_id=$1
+ UNION ALL
+ SELECT b.scope_env_id AS project_id,
+  CASE WHEN b.scope_type='environment' THEN
+   CASE r.code WHEN 'env_admin' THEN 'admin' WHEN 'env_operator' THEN 'operator' WHEN 'env_auditor' THEN 'auditor' ELSE 'viewer' END
+  ELSE 'viewer' END AS role
+ FROM iam_bindings b
+ JOIN iam_roles r ON r.id=b.role_id
+ WHERE b.scope_type IN ('environment','application','resource') AND b.scope_env_id<>''
+   AND ((b.subject_type='user' AND b.subject_id=$1)
+     OR (b.subject_type='group' AND b.subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id=$1)))
+),
+effective_envs AS (
+ SELECT DISTINCT ON (project_id) project_id, role
+ FROM user_env_roles
+ ORDER BY project_id, CASE role WHEN 'admin' THEN 3 WHEN 'operator' THEN 2 WHEN 'auditor' THEN 1 ELSE 0 END DESC
+)
+SELECT ` + environmentColumns + `,m.role
+ FROM effective_envs m JOIN projects p ON p.id=m.project_id
+ JOIN users u ON u.id=$1
  LEFT JOIN sessions current_session ON current_session.token_hash=$2
- AND current_session.user_id=m.user_id AND current_session.expires_at>clock_timestamp()
- WHERE m.user_id=$1 AND ` + activeLocalAccount + `
+ AND current_session.user_id=u.id AND current_session.expires_at>clock_timestamp()
+ WHERE ` + activeLocalAccount + `
  ORDER BY (p.id=current_session.environment_id) DESC NULLS LAST, (p.id=$3) DESC, p.name,p.id`
 
 const systemEnvironmentColumns = environmentColumns + `,COALESCE(m.role,''),p.environment_description,p.environment_settings,p.environment_revision,p.local_deployment_parameters`
@@ -111,16 +131,16 @@ func (s *Service) registerSystemEnvironments(mux *http.ServeMux) {
 	s.registerRegistrySettings(mux)
 	s.registerDeliveryFiles(mux)
 	s.registerSystemIntegrations(mux)
-	s.handleAPI(mux, "GET", "/environments", s.listEnvironments)
-	s.handleAPI(mux, "POST", "/session/environment", s.selectEnvironment)
-	s.handleAPI(mux, "GET", system, s.readSystemEnvironments)
-	s.handleAPI(mux, "POST", system, s.createSystemEnvironment)
-	s.handleAPI(mux, "GET", system+"/{env}", s.readSystemEnvironments)
-	s.handleAPI(mux, "PATCH", system+"/{env}", s.updateSystemEnvironment)
-	s.handleAPI(mux, "GET", system+"/{env}/members", s.readSystemEnvironmentMembers)
-	s.handleAPI(mux, "GET", system+"/{env}/members/lookup", s.lookupSystemEnvironmentMember)
-	s.handleAPI(mux, "PUT", system+"/{env}/members/{user}", s.writeSystemEnvironmentMember)
-	s.handleAPI(mux, "DELETE", system+"/{env}/members/{user}", s.writeSystemEnvironmentMember)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: "/environments", Scope: httpx.ScopeAuthenticated}, s.listEnvironments)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "POST", Pattern: "/session/environment", Scope: httpx.ScopeAuthenticated}, s.selectEnvironment)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system, Permission: iam.PermSystemEnvironmentRead, AnyOf: []string{iam.PermEnvSettingsWrite}, Scope: httpx.ScopePlatform}, s.readSystemEnvironments)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "POST", Pattern: system, Permission: iam.PermSystemEnvironmentWrite, Scope: httpx.ScopePlatform}, s.createSystemEnvironment)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}", Permission: iam.PermEnvSettingsWrite, PlatformPermission: iam.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404}, s.readSystemEnvironments)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "PATCH", Pattern: system + "/{env}", Permission: iam.PermSystemEnvironmentWrite, Scope: httpx.ScopePlatform}, s.updateSystemEnvironment)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}/members", Permission: iam.PermEnvMemberWrite, PlatformPermission: iam.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404}, s.readSystemEnvironmentMembers)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}/members/lookup", Permission: iam.PermEnvMemberWrite, PlatformPermission: iam.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404}, s.lookupSystemEnvironmentMember)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "PUT", Pattern: system + "/{env}/members/{user}", Permission: iam.PermEnvMemberWrite, PlatformPermission: iam.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404}, s.writeSystemEnvironmentMember)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "DELETE", Pattern: system + "/{env}/members/{user}", Permission: iam.PermEnvMemberWrite, PlatformPermission: iam.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404}, s.writeSystemEnvironmentMember)
 }
 
 func environmentSessionKey(r *http.Request) string {
@@ -219,8 +239,23 @@ func (s *Service) selectEnvironment(w http.ResponseWriter, r *http.Request) {
 		changeHTTP(w, err)
 		return
 	}
-	row := tx.QueryRowContext(ctx, `SELECT `+environmentColumns+`,m.role FROM memberships m
- JOIN projects p ON p.id=m.project_id WHERE m.project_id=$1 AND m.user_id=$2 FOR SHARE OF m`, in.EnvironmentID, actor.ID)
+	row := tx.QueryRowContext(ctx, `WITH user_env_roles AS (
+ SELECT project_id, role FROM memberships WHERE project_id=$1 AND user_id=$2
+ UNION ALL
+ SELECT b.scope_env_id AS project_id,
+  CASE WHEN b.scope_type='environment' THEN
+   CASE r.code WHEN 'env_admin' THEN 'admin' WHEN 'env_operator' THEN 'operator' WHEN 'env_auditor' THEN 'auditor' ELSE 'viewer' END
+  ELSE 'viewer' END AS role
+ FROM iam_bindings b
+ JOIN iam_roles r ON r.id=b.role_id
+ WHERE b.scope_env_id=$1 AND b.scope_type IN ('environment','application','resource')
+   AND ((b.subject_type='user' AND b.subject_id=$2)
+     OR (b.subject_type='group' AND b.subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id=$2)))
+)
+SELECT `+environmentColumns+`,m.role FROM (
+ SELECT project_id, role FROM user_env_roles
+ ORDER BY CASE role WHEN 'admin' THEN 3 WHEN 'operator' THEN 2 WHEN 'auditor' THEN 1 ELSE 0 END DESC LIMIT 1
+) m JOIN projects p ON p.id=m.project_id`, in.EnvironmentID, actor.ID)
 	v, err := s.scanEnvironment(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 404, "环境不存在或尚未授权")
@@ -260,9 +295,18 @@ func (s *Service) readSystemEnvironments(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	id := r.PathValue("env")
+	canReadAll := actor.IsAdmin
+	if !canReadAll && s.IAM != nil {
+		if ok, pErr := s.IAM.HasPlatformPermission(r.Context(), actor.ID, iam.PermSystemEnvironmentRead); pErr == nil && ok {
+			canReadAll = true
+		}
+	}
 	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+systemEnvironmentColumns+` FROM projects p
  LEFT JOIN memberships m ON m.project_id=p.id AND m.user_id=$1
- WHERE ($2 OR m.role='admin') AND ($3='' OR p.id=$3) ORDER BY p.name,p.id`, actor.ID, actor.IsAdmin, id)
+ WHERE ($2 OR m.role='admin' OR EXISTS(
+  SELECT 1 FROM iam_bindings b JOIN iam_roles r ON r.id=b.role_id
+  WHERE b.scope_env_id=p.id AND b.scope_type='environment' AND b.subject_type='user' AND b.subject_id=$1 AND r.code=$4
+ )) AND ($3='' OR p.id=$3) ORDER BY p.name,p.id`, actor.ID, canReadAll, id, iam.RoleEnvAdmin)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -290,7 +334,7 @@ func (s *Service) readSystemEnvironments(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, 200, out[0])
 		return
 	}
-	if !actor.IsAdmin && len(out) == 0 {
+	if !canReadAll && len(out) == 0 {
 		fail(w, 403, "需要环境管理员权限")
 		return
 	}
@@ -387,6 +431,9 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 		_, err = tx.ExecContext(ctx, `INSERT INTO memberships(project_id,user_id,role) VALUES($1,$2,'admin')`, v.ID, actor.ID)
 	}
 	if err == nil {
+		err = iam.SyncLegacyMembershipBindingTx(ctx, tx, v.ID, actor.ID, "admin", actor.ID)
+	}
+	if err == nil {
 		err = audit(ctx, tx, v.ID, actor.ID, "environment.create", v.Name)
 	}
 	if err == nil {
@@ -468,8 +515,14 @@ func (s *Service) readEnvironmentAdministrator(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return false
 	}
+	canReadPlatform := actor.IsAdmin
+	if !canReadPlatform && s.IAM != nil {
+		if ok, pErr := s.IAM.HasPlatformPermission(r.Context(), actor.ID, iam.PermSystemEnvironmentRead); pErr == nil && ok {
+			canReadPlatform = true
+		}
+	}
 	var allowed bool
-	err := s.DB.QueryRowContext(r.Context(), environmentAdministration, r.PathValue("env"), actor.ID, actor.IsAdmin).Scan(&allowed)
+	err := s.DB.QueryRowContext(r.Context(), environmentAdministration, r.PathValue("env"), actor.ID, canReadPlatform).Scan(&allowed)
 	if err != nil {
 		internalError(w, err)
 		return false
@@ -623,11 +676,17 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 	if remove {
 		_, err = tx.ExecContext(ctx, `DELETE FROM memberships WHERE project_id=$1 AND user_id=$2`, environment, target)
 		if err == nil {
+			err = iam.SyncLegacyMembershipBindingTx(ctx, tx, environment, target, "", actor.ID)
+		}
+		if err == nil {
 			err = audit(ctx, tx, environment, actor.ID, "environment.member.remove", member.Username)
 		}
 	} else if member.Role != in.Role {
 		_, err = tx.ExecContext(ctx, `INSERT INTO memberships(project_id,user_id,role) VALUES($1,$2,$3)
  ON CONFLICT(project_id,user_id) DO UPDATE SET role=EXCLUDED.role`, environment, target, in.Role)
+		if err == nil {
+			err = iam.SyncLegacyMembershipBindingTx(ctx, tx, environment, target, in.Role, actor.ID)
+		}
 		if err == nil {
 			err = audit(ctx, tx, environment, actor.ID, "environment.member.set", member.Username+" / "+in.Role)
 		}

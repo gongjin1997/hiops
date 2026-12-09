@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/store"
 )
 
@@ -28,10 +29,10 @@ type RiskDecision struct {
 }
 
 func (s *Service) registerRiskOrders(m *http.ServeMux) {
-	s.registerEnvAlias(m, "PUT", riskOrderPath+"/policy/{operation}", s.setRiskPolicy)
-	s.registerEnvAlias(m, "GET", riskOrderPath, s.listRiskOrders)
-	s.registerEnvAlias(m, "POST", riskOrderPath, s.requestRiskOrder)
-	s.registerEnvAlias(m, "POST", riskOrderPath+"/{order}/decision", s.decideRiskOrder)
+	s.registerEnvAlias(m, "PUT", riskOrderPath+"/policy/{operation}", iam.PermEnvPolicyWrite, nil, s.setRiskPolicy)
+	s.registerEnvAlias(m, "GET", riskOrderPath, "", []string{iam.PermApprovalRequestCreate, iam.PermApprovalRequestDecide}, s.listRiskOrders)
+	s.registerEnvAlias(m, "POST", riskOrderPath, iam.PermApprovalRequestCreate, nil, s.requestRiskOrder)
+	s.registerEnvAlias(m, "POST", riskOrderPath+"/{order}/decision", iam.PermApprovalRequestDecide, nil, s.decideRiskOrder)
 }
 
 func (s *Service) requestRiskOrder(w http.ResponseWriter, r *http.Request) {
@@ -160,6 +161,21 @@ func RiskProjectSession(r *http.Request, tx *sql.Tx, lockLocalSession func(*http
 	var role string
 	err := tx.QueryRowContext(r.Context(), "SELECT role FROM memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE",
 		project, actor).Scan(&role)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = tx.QueryRowContext(r.Context(), `
+SELECT CASE WHEN b.scope_type='environment' THEN
+  CASE r.code WHEN 'env_admin' THEN 'admin' WHEN 'env_operator' THEN 'operator' WHEN 'env_auditor' THEN 'auditor' ELSE 'viewer' END
+ ELSE 'viewer' END AS eff_role
+FROM iam_bindings b
+JOIN iam_roles r ON r.id=b.role_id
+WHERE b.scope_env_id=$1 AND b.scope_type IN ('environment','application','resource')
+  AND ((b.subject_type='user' AND b.subject_id=$2)
+    OR (b.subject_type='group' AND b.subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id=$2)))
+ORDER BY CASE WHEN b.scope_type='environment' AND r.code='env_admin' THEN 3
+  WHEN b.scope_type='environment' AND r.code='env_operator' THEN 2
+  WHEN b.scope_type='environment' AND r.code='env_auditor' THEN 1
+  ELSE 0 END DESC LIMIT 1`, project, actor).Scan(&role)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", &httpx.ReleaseError{Status: 404, Message: "环境不存在"}
 	}

@@ -12,6 +12,8 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/cmdb"
+	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/store"
 )
 
@@ -39,11 +41,11 @@ type enrollmentBinding struct {
 }
 
 func (s *Service) registerNodeEnrollment(m *http.ServeMux) {
-	s.handleAPI(m, "POST", enrollmentPath, s.createNodeEnrollment)
-	s.handleAPI(m, "GET", enrollmentPath, s.listNodeEnrollments)
-	s.handleAPI(m, "GET", enrollmentPath+"/{id}", s.getNodeEnrollment)
-	s.handleAPI(m, "POST", enrollmentPath+"/{id}/revoke", s.revokeNodeEnrollment)
-	s.handleAPI(m, "GET", enrollmentPath+"/agent", s.downloadEnrollmentAgent)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: enrollmentPath, Permission: iam.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.createNodeEnrollment)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: enrollmentPath, Permission: iam.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listNodeEnrollments)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: enrollmentPath + "/{id}", Permission: iam.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getNodeEnrollment)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: enrollmentPath + "/{id}/revoke", Permission: iam.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.revokeNodeEnrollment)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: enrollmentPath + "/agent", Permission: iam.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.downloadEnrollmentAgent)
 	s.handleAgentRoute(m, "POST", agentproto.EnrollClaimPath, s.claimNodeEnrollment)
 	s.handleAgentRoute(m, "POST", agentproto.EnrollObservePath, s.observeNodeEnrollment)
 }

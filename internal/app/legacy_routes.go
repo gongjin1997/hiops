@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"database/sql"
 	"log"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"hiops/internal/deploy"
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/software"
 )
 
@@ -67,8 +69,20 @@ func (s *Server) legacyAccess(next http.Handler) http.Handler {
 			return
 		}
 		if ranks[a.Role] < ranks["operator"] && !legacyRead(r) {
-			fail(w, 403, "当前角色无此操作权限")
-			return
+			if isCMDBResourceWrite(r) {
+				allowed, err := s.platformServer().iamService().HasResourceScopePermission(r.Context(), a.ID, project, iam.PermCMDBAssetWrite)
+				if err != nil {
+					internalError(w, err)
+					return
+				}
+				if !allowed {
+					fail(w, 403, "当前角色无此操作权限")
+					return
+				}
+			} else {
+				fail(w, 403, "当前角色无此操作权限")
+				return
+			}
 		}
 		if strings.HasPrefix(r.URL.Path, delivery.CertPrefix) && a.Role != "admin" && (r.Method != "GET" && r.Method != "HEAD" || strings.HasSuffix(r.URL.Path, "/export/all")) {
 			fail(w, 403, "管理证书或导出内容需要环境管理员权限")
@@ -148,6 +162,9 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 	deploy.RegisterWithStorageSources(mux, s.DB, s.legacyAccess, modelAudit, s.options.AppDeploy, modelSources)
 	software.RegisterTransfer(mux, s.DB, s.legacyAccess, s.authorizeLibraryTransfer)
 	cmdbOptions := s.options.CMDB
+	cmdbOptions.AuthorizeResource = func(ctx context.Context, r *http.Request, resourceID, _ string) (bool, error) {
+		return s.platformServer().iamService().AuthorizeResourceScope(ctx, r, s.legacyProject(), resourceID, iam.PermCMDBAssetWrite)
+	}
 	cmdbOptions.TransferTarget = s.cmdbTransferTarget
 	cmdbOptions.SaltScanner = s.scanCMDBSaltHosts
 	cmdbOptions.EnrollAgent = s.issueLegacyNodeEnrollment
@@ -181,6 +198,14 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 		s.recordLegacyAudit(r, "legacy.runtime."+operation, strconv.Itoa(status))
 	}, AuditExport: func(r *http.Request, n int) { s.recordLegacyAudit(r, "legacy.runtime.export", strconv.Itoa(n)) }})
 }
+func isCMDBResourceWrite(r *http.Request) bool {
+	if r.Method != http.MethodPost && r.Method != http.MethodPut && r.Method != http.MethodDelete {
+		return false
+	}
+	p := strings.TrimSuffix(r.URL.Path, "/")
+	return p == cmdb.Prefix+"/modelinstance" || strings.HasPrefix(p, cmdb.Prefix+"/dynamicmenu/")
+}
+
 func (s *Server) recordLegacyAudit(r *http.Request, operation, target string) {
 	_, err := s.DB.ExecContext(r.Context(), "INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,$3,$4)", s.legacyProject(), r.Header.Get("userid"), operation, target)
 	if err != nil {

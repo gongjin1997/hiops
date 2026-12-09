@@ -115,7 +115,7 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 	request("POST", httpx.LegacyPrefix+"/runtime/routerManage/save", `{}`, 403)
 	request("POST", httpx.LegacyPrefix+"/runtime/limitconfig", `{}`, 403)
 	request("PUT", httpx.LegacyPrefix+"/runtime/limitconfig/batchauth", `{}`, 403)
-	request("PUT", httpx.LegacyPrefix+"/cmdb/api/authority/role/updatePerm", `{}`, 403)
+	request("PUT", httpx.LegacyPrefix+"/cmdb/api/authority/role/updatePerm", `{}`, 404)
 	request("GET", httpx.LegacyPrefix+"/foundation/api/software-version", "", 200)
 	request("POST", httpx.LegacyPrefix+"/foundation/api/software-version", `{}`, 403)
 	request("POST", httpx.LegacyPrefix+"/config/api/config/queryGroup", `{}`, 200)

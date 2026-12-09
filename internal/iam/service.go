@@ -55,6 +55,7 @@ type Service struct {
 	OriginalSystemPrefix string
 	LegacyProject        func() string
 	LegacyAppID          func() string
+	Routes               *httpx.RouteRegistry
 	limiter              *loginLimiter
 }
 
@@ -90,12 +91,17 @@ func (s *Service) WithScope(db *sql.DB, secureCookie bool, legacyProject, legacy
 		OriginalSystemPrefix: s.OriginalSystemPrefix,
 		LegacyProject:        legacyProject,
 		LegacyAppID:          legacyAppID,
+		Routes:               s.Routes,
 		limiter:              lim,
 	}
 }
 
 func (s *Service) handleAPI(m *http.ServeMux, method, path string, h http.HandlerFunc) {
 	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, method, path, h)
+}
+
+func (s *Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
 }
 
 func (s *Service) RegisterIdentity(m *http.ServeMux)       { s.registerIdentity(m) }

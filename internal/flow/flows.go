@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/release"
 	"hiops/internal/store"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 // Service owns DAG workflows and scheduled workflow runs.
 type Service struct {
 	DB                *sql.DB
+	Routes            *httpx.RouteRegistry
 	LegacyAPIV1Prefix string
 	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 	Releases          *release.Service
@@ -128,11 +130,11 @@ func (f *flowSpec) normalize() error {
 }
 func (s *Service) RegisterFlows(m *http.ServeMux) {
 	p := "/environments/{project}/workflows"
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p, s.listFlows)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", p+"/templates", s.saveFlow)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", p+"/runs", s.startFlow)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p+"/runs/{run}", s.readFlow)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", p+"/runs/{run}/actions", s.flowAction)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: iam.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listFlows)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/templates", Permission: iam.PermFlowWorkflowWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.saveFlow)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs", Permission: iam.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.startFlow)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/runs/{run}", Permission: iam.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.readFlow)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs/{run}/actions", AnyOf: []string{iam.PermFlowWorkflowExecute, iam.PermApprovalRequestDecide}, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.flowAction)
 }
 func (s *Service) listFlows(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {

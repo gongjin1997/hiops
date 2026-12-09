@@ -39,9 +39,9 @@ async function main() {
       assert.equal(tree.status,"0000");
       assert.ok(Array.isArray(tree.listDto));
       assert.ok(!tree.listDto.some(item=>item.name==="IaC 部署" || item.url?.includes("workspace")),"retired service absent in menu data");
-      const vis=await (await context.request.get(base+"/liveops/system/api/menu/visibility-options")).json();
-      assert.equal(vis.status,"0000");
-      assert.ok(vis.list.some(o=>o.permName==="环境成员可见") && vis.list.some(o=>o.permName==="仅管理员可见"));
+      assert.equal((await context.request.get(base+"/liveops/system/api/menu/visibility-options")).status(),404,"menu visibility-options retired (ISS-18)");
+      const nav=await (await context.request.get(base+"/api/v1/me/navigation")).json();
+      assert.ok(Array.isArray(nav.items) && nav.items.length>=1,"permission-computed navigation available");
       await page.goto(base+"/liveops/#/platform");
       await page.waitForURL(url=>url.pathname==="/liveops/" && url.hash==="#/platform");
       const bar=page.locator("#hic_Header.liveops-navigation");

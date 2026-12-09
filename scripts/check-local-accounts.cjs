@@ -62,7 +62,8 @@ async function main() {
     await user.getByRole("heading",{name:"环境设置",exact:true}).waitFor();
     await user.getByRole("link",{name:"用户管理",exact:true}).click();
     await user.getByRole("button",{name:"开通账号",exact:true}).waitFor();
-    assert.equal((await member.request.get(base+"/liveops/system/api/menu/visibility-options")).status(),200);
+    assert.equal((await member.request.get(base+"/liveops/system/api/menu/visibility-options")).status(),404);
+    assert.equal((await member.request.get(base+"/api/v1/system/menus")).status(),200);
     const profile = await (await member.request.get(base+"/liveops/system/api/login")).json();
     assert.deepEqual(profile.userDto.appIds,[]);
     assert.equal((await member.request.get(base+"/liveops/model/api/deploy/project?pageNum=1&pageSize=10")).status(),403);

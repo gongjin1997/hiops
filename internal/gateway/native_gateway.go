@@ -18,6 +18,7 @@ import (
 	"github.com/lib/pq"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/store"
 )
 
@@ -41,6 +42,7 @@ func gatewayDBError(w http.ResponseWriter, e error) {
 // NativeService owns native gateway rules, rate limiting, upstream proxying, and call projection.
 type NativeService struct {
 	DB                   *sql.DB
+	Routes               *httpx.RouteRegistry
 	LegacyAPIV1Prefix    string
 	Upstreams            map[string]*url.URL
 	Client               *http.Client
@@ -124,10 +126,10 @@ func validFixedPath(v string) bool {
 }
 func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	p := "/environments/{project}/gateway"
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p, s.gatewayRead)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", p+"/rules", s.gatewaySave)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p+"/invoke/{rule}", s.gatewayInvoke)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", p+"/invoke/{rule}", s.gatewayInvoke)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: iam.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.gatewayRead)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/rules", Permission: iam.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.gatewaySave)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/invoke/{rule}", Permission: iam.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.gatewayInvoke)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/invoke/{rule}", Permission: iam.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.gatewayInvoke)
 }
 func (s *NativeService) gatewayRead(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {

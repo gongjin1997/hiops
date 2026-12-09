@@ -12,6 +12,7 @@ import (
 
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/store"
 )
 
@@ -366,13 +367,13 @@ func (s *Service) GetCheckRun(ctx context.Context, project, runID string) (Check
 
 func (s *Service) registerCheckRoutes(m *http.ServeMux) {
 	p := "/environments/{project}"
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p+"/checks", s.handleListChecks)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", p+"/checks", s.handleCreateCheck)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "PUT", p+"/checks/{checkId}", s.handleUpdateCheck)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "DELETE", p+"/checks/{checkId}", s.handleDeleteCheck)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", p+"/checks/{checkId}/run", s.handleRunCheck)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p+"/check-runs", s.handleListCheckRuns)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p+"/check-runs/{runId}", s.handleGetCheckRun)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/checks", Permission: iam.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleListChecks)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/checks", Permission: iam.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleCreateCheck)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/checks/{checkId}", Permission: iam.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleUpdateCheck)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/checks/{checkId}", Permission: iam.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleDeleteCheck)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/checks/{checkId}/run", Permission: iam.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleRunCheck)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-runs", Permission: iam.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleListCheckRuns)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-runs/{runId}", Permission: iam.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleGetCheckRun)
 }
 
 func (s *Service) handleListChecks(w http.ResponseWriter, r *http.Request) {

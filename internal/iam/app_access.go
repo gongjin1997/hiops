@@ -18,6 +18,65 @@ CREATE TABLE app_deploy_grants(project_id text NOT NULL,application text NOT NUL
 `
 
 func allowDeploy(ctx context.Context, tx *sql.Tx, project, application, actor string) error {
+	// Check unified IAM application/environment bindings first when IAM tables are initialized.
+	var hasIAM bool
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('iam_bindings') IS NOT NULL`).Scan(&hasIAM); err == nil && hasIAM {
+		var restricted bool
+		_ = tx.QueryRowContext(ctx, `SELECT restricted FROM project_apps WHERE project_id=$1 AND slug=$2`, project, application).Scan(&restricted)
+		dec, err := Evaluate(ctx, tx, AuthzRequest{
+			SubjectType: SubjectUser,
+			SubjectID:   actor,
+			AnyOf:       []string{PermReleaseExecute, PermDeployStackExecute, PermDeliveryProjectExecute},
+			ScopeType:   ScopeApplication,
+			EnvID:       project,
+			AppID:       application,
+		})
+		if err != nil {
+			return err
+		}
+		if dec.DeniedByPolicy != "" {
+			return &releaseError{Status: 403, Message: dec.Reason}
+		}
+		if !dec.Allowed {
+			return &releaseError{Status: 403, Message: "当前环境成员没有此应用的发布权限"}
+		}
+		if dec.IsEnvAdmin || !restricted {
+			return nil
+		}
+		// Restricted application: require explicit application-scope binding OR legacy app_deploy_grants.
+		groups, gErr := subjectGroups(ctx, tx, SubjectUser, actor)
+		if gErr != nil {
+			return gErr
+		}
+		var explicit bool
+		if len(groups) > 0 {
+			err = tx.QueryRowContext(ctx, `
+SELECT EXISTS(
+ SELECT 1 FROM iam_bindings b JOIN iam_role_permissions rp ON rp.role_id=b.role_id
+ WHERE b.scope_env_id=$1 AND b.scope_type='application' AND b.scope_id=$2
+   AND rp.permission IN ($3,$4,$5)
+   AND ((b.subject_type='user' AND b.subject_id=$6) OR (b.subject_type='group' AND b.subject_id=ANY($7)))
+) OR EXISTS(SELECT 1 FROM app_deploy_grants g WHERE (g.project_id,g.application,g.user_id)=($1,$2,$6))`,
+				project, application, PermReleaseExecute, PermDeployStackExecute, PermDeliveryProjectExecute, actor, pq.Array(groups)).Scan(&explicit)
+		} else {
+			err = tx.QueryRowContext(ctx, `
+SELECT EXISTS(
+ SELECT 1 FROM iam_bindings b JOIN iam_role_permissions rp ON rp.role_id=b.role_id
+ WHERE b.scope_env_id=$1 AND b.scope_type='application' AND b.scope_id=$2
+   AND rp.permission IN ($3,$4,$5)
+   AND b.subject_type='user' AND b.subject_id=$6
+) OR EXISTS(SELECT 1 FROM app_deploy_grants g WHERE (g.project_id,g.application,g.user_id)=($1,$2,$6))`,
+				project, application, PermReleaseExecute, PermDeployStackExecute, PermDeliveryProjectExecute, actor).Scan(&explicit)
+		}
+		if err != nil {
+			return err
+		}
+		if !explicit {
+			return &releaseError{Status: 403, Message: "当前环境成员没有此应用的发布权限"}
+		}
+		return nil
+	}
+
 	var permitted bool
 	err := tx.QueryRowContext(ctx, `
  SELECT EXISTS(SELECT 1 FROM memberships m WHERE (m.project_id,m.user_id)=($1,$3) AND m.role IN('operator','admin') AND (m.role='admin'

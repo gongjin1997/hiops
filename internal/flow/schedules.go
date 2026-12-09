@@ -7,6 +7,7 @@ import (
 	"errors"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/release"
 	"hiops/internal/store"
 	"net/http"
@@ -92,13 +93,13 @@ type scheduleOccurrence struct {
 
 func (s *Service) RegisterSchedules(m *http.ServeMux) {
 	path := "/environments/{project}/schedules"
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", path, s.listSchedules)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", path, s.createSchedule)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", path+"/{schedule}", s.getSchedule)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", path+"/{schedule}/pause", s.pauseSchedule)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", path+"/{schedule}/resume", s.resumeSchedule)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", path+"/{schedule}/runs", s.manuallyRunSchedule)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", path+"/{schedule}/runs/{occurrence}/replay", s.replaySchedule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: path, Permission: iam.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listSchedules)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: path, Permission: iam.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.createSchedule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: path + "/{schedule}", Permission: iam.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getSchedule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: path + "/{schedule}/pause", Permission: iam.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.pauseSchedule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: path + "/{schedule}/resume", Permission: iam.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.resumeSchedule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: path + "/{schedule}/runs", Permission: iam.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.manuallyRunSchedule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: path + "/{schedule}/runs/{occurrence}/replay", Permission: iam.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.replaySchedule)
 }
 
 const scheduleFields = `s.id,s.project_id,s.owner_id,s.name,s.template_id,t.name,s.revision,s.kind,s.timezone,s.local_start,s.missed_policy,

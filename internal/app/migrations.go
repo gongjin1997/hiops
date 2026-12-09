@@ -148,6 +148,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 102, Name: "部署模板堆栈运维命令与状态检查配置", DDL: deploy.StackOpsSchema, PerEnvironment: true},
 		{Version: 103, Name: "脚本仓库审批流程与节点签名登记同步状态", DDL: ops.ScriptRegistrySchema, PerEnvironment: true},
 		{Version: 104, Name: "环境接口调用规则与加密凭据存储", DDL: deploy.APICallRuleSchema, PerEnvironment: true},
+		{Version: 105, Name: "统一 IAM 角色、用户组、绑定、收窄策略与菜单配置", DDL: iam.AuthorizationSchema, PerEnvironment: false},
 	}
 }
 

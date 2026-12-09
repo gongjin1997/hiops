@@ -67,14 +67,10 @@ func TestReleasedPortalReadsAndWrites(t *testing.T) {
 		t.Fatal(role)
 	}
 	call("POST", httpx.LegacyPrefix+"/system/api/menu", `{"menuItem":{"name":"验收栏目","url":"/fixture","permission":"existing.custom","enabled":1,"parentId":102,"showOrder":19}}`, 200)
-	options := call("GET", menuOptions, "", 200)
-	codes := map[string]bool{}
-	for _, item := range options["list"].([]any) {
-		option := item.(map[string]any)
-		codes[option["permCode"].(string)] = option["permName"] != ""
-	}
-	if options["status"] != "0000" || !codes["common.admin.operate"] || !codes["common.default.search"] || !codes["existing.custom"] {
-		t.Fatal("missing menu visibility options", options)
+	call("GET", menuOptions, "", 404)
+	nav := call("GET", "/api/v1/me/navigation?environment=main", "", 200)
+	if items, ok := nav["items"].([]any); !ok || len(items) != 12 {
+		t.Fatalf("expected 12 navigation groups for admin, got %v", nav)
 	}
 	search := call("GET", httpx.LegacyPrefix+"/system/api/menu?itemName=%E9%AA%8C%E6%94%B6%E6%A0%8F%E7%9B%AE", "", 200)
 	rows := search["listDto"].([]any)
@@ -133,7 +129,7 @@ func TestReleasedPortalReadsAndWrites(t *testing.T) {
 	provisionEnvironmentMember(t, call, "main", "viewtest", "Viewer", "fixture-reader-test", "viewer")
 	call("POST", httpx.LegacyPrefix+"/system/api/menu", `{"menuItem":{"name":"管理员菜单","url":"/admin/only","permission":"common.admin.operate","enabled":1,"parentId":0,"showOrder":1}}`, 200)
 	call("POST", httpx.LegacyPrefix+"/api/v1/login", `{"username":"viewtest","password":"fixture-reader-test"}`, 200)
-	call("GET", menuOptions, "", 403)
+	call("GET", menuOptions, "", 404)
 	menu := call("POST", httpx.LegacyPrefix+"/system/api/menu/root", `{"currentRole":"admin"}`, 200)
 	for _, el := range menu["listDto"].([]any) {
 		if el.(map[string]any)["permission"] == "common.admin.operate" {

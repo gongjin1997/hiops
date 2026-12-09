@@ -49,7 +49,6 @@ func RegisterMenus(mux *http.ServeMux, db *sql.DB, authorize httpx.PortalAuthori
 		fn           func(*http.Request, httpx.PortalViewer, jsonMap) (jsonMap, error)
 	}{
 		{"POST", "/root", false, s.menuTree}, {"GET", "", true, s.searchMenu}, {"POST", "/viewitem", true, s.viewMenu},
-		{"GET", "/visibility-options", true, s.menuVisibilityOptions},
 		{"POST", "", true, s.writeMenu}, {"PUT", "", true, s.writeMenu}, {"DELETE", "", true, s.writeMenu},
 	} {
 		mux.HandleFunc(op.method+" "+MenuPrefix+op.path, func(w http.ResponseWriter, r *http.Request) {
@@ -75,6 +74,9 @@ func RegisterMenus(mux *http.ServeMux, db *sql.DB, authorize httpx.PortalAuthori
 			_ = json.NewEncoder(w).Encode(out)
 		})
 	}
+	mux.HandleFunc("GET "+MenuPrefix+"/visibility-options", func(w http.ResponseWriter, _ *http.Request) {
+		httpx.Fail(w, http.StatusNotFound, "菜单可见性设置已下线，菜单可见性统一由权限模型计算")
+	})
 }
 func menuPage(input jsonMap) jsonMap {
 	v := jsonMap{"pageNum": 1, "pageSize": 10, "result": 0}
@@ -88,31 +90,7 @@ func menuPage(input jsonMap) jsonMap {
 }
 
 const memberMenuPermission = "common.default.search"
-const adminMenuPermission = "common.admin.operate"
 
-func (s menuService) menuVisibilityOptions(r *http.Request, v httpx.PortalViewer, _ jsonMap) (jsonMap, error) {
-	options := []jsonMap{
-		{"permCode": memberMenuPermission, "permName": "环境成员可见"},
-		{"permCode": adminMenuPermission, "permName": "仅管理员可见"},
-	}
-	// Keep historical menu values selectable alongside locally managed permissions.
-	rows, err := s.db.QueryContext(r.Context(), `SELECT code,coalesce(max(name),'仅管理员可见（'||code||'）') FROM (
- SELECT permission AS code,NULL::text AS name FROM `+store.LegacyTablePrefix+`menu_item WHERE permission <> '' AND permission NOT IN ($1,$2)
- UNION ALL SELECT code,name FROM `+store.LegacyTablePrefix+`access_permissions WHERE env=$3
- ) choices GROUP BY code ORDER BY code`, memberMenuPermission, adminMenuPermission, v.Environment)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var code, name string
-		if err := rows.Scan(&code, &name); err != nil {
-			return nil, err
-		}
-		options = append(options, jsonMap{"permCode": code, "permName": name})
-	}
-	return jsonMap{"status": "0000", "list": options}, rows.Err()
-}
 func menuList(ctx context.Context, db queryer, conditions string, args []any, lang string, tail string) ([]Menu, error) {
 	// The localized name overrides the stored name only when that language has a translation.
 	query := `SELECT m.menu_item_id,coalesce(i.name,m.name),m.url,m.url_type,m.i18n_key,m.parent_id,m.permission,m.enabled,m.show_order,m.description,m.created_by,m.last_updated_by,m.created_date,m.last_updated_date
@@ -283,10 +261,12 @@ func (s menuService) writeMenu(r *http.Request, v httpx.PortalViewer, in jsonMap
 		if href := stringVal(item["url"]); strings.HasPrefix(href, "//") || strings.ContainsAny(href, "\\\r\n") || strings.Contains(strings.SplitN(href, "/", 2)[0], ":") {
 			return nil, errors.New("menu URL must be local")
 		}
+		// ISS-18 (方案 7.5): menu management only edits order, enabled, and display name;
+		// visibility/permission is no longer configurable in menu management.
 		if r.Method == "POST" {
-			changed, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`menu_item(name,url,url_type,i18n_key,parent_id,permission,enabled,show_order,description,last_updated_date,last_updated_by,created_by,created_date) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,now(),$10,$10,now())`, item["name"], item["url"], item["urlType"], item["i18nKey"], item["parentId"], item["permission"], item["enabled"], item["showOrder"], item["description"], v.Username)
+			changed, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`menu_item(name,url,url_type,i18n_key,parent_id,permission,enabled,show_order,description,last_updated_date,last_updated_by,created_by,created_date) VALUES($1,$2,$3,$4,$5,'', $6,$7,$8,now(),$9,$9,now())`, item["name"], item["url"], item["urlType"], item["i18nKey"], item["parentId"], item["enabled"], item["showOrder"], item["description"], v.Username)
 		} else {
-			changed, err = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`menu_item SET name=$1,url=$2,url_type=$3,parent_id=$4,permission=$5,enabled=$6,show_order=$7,description=$8,last_updated_date=now(),last_updated_by=$9 WHERE menu_item_id=$10`, item["name"], item["url"], item["urlType"], item["parentId"], item["permission"], item["enabled"], item["showOrder"], item["description"], v.Username, iValue(item["menuItemId"]))
+			changed, err = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`menu_item SET name=$1,url=$2,url_type=$3,parent_id=$4,enabled=$5,show_order=$6,description=$7,last_updated_date=now(),last_updated_by=$8 WHERE menu_item_id=$9`, item["name"], item["url"], item["urlType"], item["parentId"], item["enabled"], item["showOrder"], item["description"], v.Username, iValue(item["menuItemId"]))
 		}
 	}
 	if err != nil {

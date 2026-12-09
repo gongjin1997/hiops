@@ -72,6 +72,7 @@ type Server struct {
 	DB                     *sql.DB
 	options                Options
 	iamSvc                 *iam.Service
+	routes                 *httpx.RouteRegistry
 }
 
 type Actor = httpx.Actor
@@ -141,6 +142,12 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 			return nil, err
 		}
 	}
+	if err = iam.SeedBuiltinRolesTx(ctx, tx); err != nil {
+		return nil, fmt.Errorf("seed builtin iam roles: %w", err)
+	}
+	if _, err = iam.MigrateCMDBRolesToResourceBindingsTx(ctx, tx, installed, "system"); err != nil {
+		return nil, fmt.Errorf("migrate cmdb roles to iam bindings: %w", err)
+	}
 	if _, err = observe.MigrateLegacyServiceChecksTx(ctx, tx, installed, "system"); err != nil {
 		return nil, fmt.Errorf("migrate legacy service checks: %w", err)
 	}
@@ -174,6 +181,18 @@ const (
 
 func handleAPI(m *http.ServeMux, method, suffix string, h http.HandlerFunc) {
 	httpx.HandleAPI(m, legacyAPIV1Prefix, method, suffix, h)
+}
+
+func (s *Server) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
+	httpx.RegisterAPI(m, s.routes, legacyAPIV1Prefix, spec, h)
+}
+
+// RegisteredAPIRoutes returns all declared /api/v1 routes registered on the last Handler() build.
+func (s *Server) RegisteredAPIRoutes() []httpx.RouteSpec {
+	if s.routes == nil {
+		return nil
+	}
+	return s.routes.Specs()
 }
 
 func handleAgentRoute(m *http.ServeMux, method, agentPath string, h http.HandlerFunc) {
@@ -292,6 +311,7 @@ func (s *Server) nodeService() *node.Service {
 		Root:                    rootNode,
 		IAM:                     s.iamService(),
 		Release:                 s.releaseService(),
+		Routes:                  s.routes,
 		SaltState:               &s.saltState,
 		LegacyAPIV1Prefix:       legacyAPIV1Prefix,
 		LegacyAgentPrefix:       legacyAgentPrefix,
@@ -487,6 +507,7 @@ func (s *Server) environmentService() *environment.Service {
 	return &environment.Service{
 		DB:                  s.DB,
 		IAM:                 s.iamService(),
+		Routes:              s.routes,
 		LegacyAPIV1Prefix:   legacyAPIV1Prefix,
 		EnvironmentDSN:      s.options.EnvironmentDSN,
 		Delivery:            s.options.Delivery,
@@ -651,6 +672,7 @@ func (s *Server) registerInventory(m *http.ServeMux) {
 	(&cmdb.NativeService{
 		DB:                s.DB,
 		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		Routes:            s.routes,
 		ProjectAuth:       s.project,
 		LegacyAppID:       s.legacyAppID,
 		OpenScopedAppDB: func(ctx context.Context, project string) (*sql.DB, string, error) {
@@ -723,6 +745,7 @@ func (s *Server) releaseService() *release.Service {
 		DB:                   s.DB,
 		LegacyAPIV1Prefix:    legacyAPIV1Prefix,
 		LegacyAgentPrefix:    legacyAgentPrefix,
+		Routes:               s.routes,
 		SoftwarePackageRoot:  s.options.SoftwarePackageRoot,
 		ProjectAuth:          s.project,
 		RecordAgentInventory: s.recordReleaseAgentInventory,
@@ -741,6 +764,7 @@ func (s *Server) flowService() *flow.Service {
 	return &flow.Service{
 		DB:                s.DB,
 		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		Routes:            s.routes,
 		ProjectAuth:       s.project,
 		Releases:          s.releaseService(),
 	}
@@ -808,6 +832,7 @@ func (s *Server) approvalService() *approval.Service {
 		DB:                s.DB,
 		LegacyProject:     s.legacyProject(),
 		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		Routes:            s.routes,
 		SecureCookie:      s.options.SecureCookie,
 		ActorAuth:         s.actor,
 		ProjectAuth:       s.project,
@@ -823,6 +848,7 @@ func (s *Server) gatewayService() *gateway.NativeService {
 	return &gateway.NativeService{
 		DB:                s.DB,
 		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		Routes:            s.routes,
 		Upstreams:         s.upstreams,
 		Client:            s.gatewayClient,
 		ProjectAuth:       s.project,
@@ -846,6 +872,7 @@ func (s *Server) observeService() *observe.Service {
 	return &observe.Service{
 		DB:                s.DB,
 		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		Routes:            s.routes,
 		ProjectAuth:       s.project,
 		NodeCheckRunner:   s.runNodeServiceCheck,
 	}
@@ -882,6 +909,9 @@ func (s *Server) syncIncidents(ctx context.Context, p string) error {
 
 func (s *Server) Handler(site http.Handler) http.Handler {
 	m := http.NewServeMux()
+	iamSvc := s.iamService()
+	s.routes = httpx.NewRouteRegistry(legacyAPIV1Prefix, iamSvc.AuthorizeMiddleware)
+	iamSvc.Routes = s.routes
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]bool{"ok": true}) })
 	m.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
@@ -893,15 +923,16 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
 	s.registerIdentity(m)
+	iamSvc.RegisterRBAC(m)
 	s.approvalService().RegisterRoutes(m)
 	s.registerNativeAccounts(m)
 	s.registerSystemEnvironments(m)
 	s.registerAccessPolicies(m, true)
-	handleAPI(m, "GET", "/ui/header/user", s.legacyPortalCurrentUser)
-	handleAPI(m, "GET", "/ui/header/apps", s.legacyPortalApps)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/ui/header/user", Scope: httpx.ScopeAuthenticated}, s.legacyPortalCurrentUser)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/ui/header/apps", Scope: httpx.ScopeAuthenticated}, s.legacyPortalApps)
 	legacyRoutes := s.newLegacyRoutes()
 	auditPages := auditpkg.PageService{DB: s.DB, ProjectAuth: s.project}
-	handleAPI(m, "GET", "/environments/{project}/audit/page", auditPages.ProjectAudit)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/audit/page", Permission: iam.PermAuditLogRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, auditPages.ProjectAudit)
 	relSvc := s.releaseService()
 	relSvc.RegisterCatalog(m)
 	s.registerNodeEnrollment(m)
@@ -910,12 +941,12 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	s.registerNodeLifecycle(m)
 	s.registerPeerProbeAPI(m)
 	s.registerNodeProvision(m)
-	handleAPI(m, "GET", "/environments/{project}/releases/{release}/events", relSvc.ReleaseEvents)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/releases/{release}/events", Permission: iam.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, relSvc.ReleaseEvents)
 	relSvc.RegisterChanges(m)
 	s.registerInventory(m)
 	s.registerEnvironment(m)
-	handleAPI(m, "GET", "/system/environments/{project}/apps/{app}/access", s.appPolicy)
-	handleAPI(m, "PUT", "/system/environments/{project}/apps/{app}/access", s.appPolicy)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/environments/{project}/apps/{app}/access", Permission: iam.PermEnvSettingsRead, PlatformPermission: iam.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.appPolicy)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/environments/{project}/apps/{app}/access", Permission: iam.PermEnvSettingsWrite, PlatformPermission: iam.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.appPolicy)
 	flowSvc := s.flowService()
 	flowSvc.RegisterFlows(m)
 	flowSvc.RegisterSchedules(m)

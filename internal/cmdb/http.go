@@ -21,20 +21,24 @@ import (
 const Prefix = httpx.LegacyPrefix + "/cmdb/api"
 
 type service struct {
-	db             *sql.DB
-	permissions    bool
-	transferTarget HostTransferTarget
-	provisionAgent HostAgentProvision
-	enrollAgent    HostAgentEnrollment
-	saltScanner    HostSaltScanner
+	db                *sql.DB
+	permissions       bool
+	authorizeResource func(ctx context.Context, r *http.Request, resourceID, action string) (bool, error)
+	transferTarget    HostTransferTarget
+	provisionAgent    HostAgentProvision
+	enrollAgent       HostAgentEnrollment
+	saltScanner       HostSaltScanner
 }
 type Options struct {
 	DisableInstancePermissions bool
-	TransferTarget             HostTransferTarget
-	ProvisionAgent             HostAgentProvision
-	EnrollAgent                HostAgentEnrollment
-	SaltScanner                HostSaltScanner
-	Audit                      func(*http.Request, int, string)
+	// AuthorizeResource replaces the retired CMDB instance role check (ISS-17) with
+	// IAM resource-scope evaluation. When set, the legacy /authority/role API is not mounted.
+	AuthorizeResource func(ctx context.Context, r *http.Request, resourceID, action string) (bool, error)
+	TransferTarget    HostTransferTarget
+	ProvisionAgent    HostAgentProvision
+	EnrollAgent       HostAgentEnrollment
+	SaltScanner       HostSaltScanner
+	Audit             func(*http.Request, int, string)
 }
 type auditKey struct{}
 type auditOutcome struct {
@@ -285,6 +289,7 @@ func RequiresAdmin(r *http.Request) bool {
 func Register(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) http.Handler, options ...Options) {
 	s := service{db: db, permissions: len(options) == 0 || !options[0].DisableInstancePermissions}
 	if len(options) > 0 {
+		s.authorizeResource = options[0].AuthorizeResource
 		s.transferTarget = options[0].TransferTarget
 		s.provisionAgent = options[0].ProvisionAgent
 		s.enrollAgent = options[0].EnrollAgent
@@ -324,7 +329,17 @@ func Register(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) http.Handl
 			return h
 		}
 	}
-	s.registerRoles(mux, wrap)
+	if s.authorizeResource == nil {
+		s.registerRoles(mux, wrap)
+	} else {
+		retiredRole := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			httpx.Fail(w, http.StatusNotFound, "资产实例权限角色接口已下线，请改用 IAM 资源作用域绑定")
+		})
+		mux.Handle(RolePath, retiredRole)
+		mux.Handle(RolePath+"/{$}", retiredRole)
+		mux.Handle(RolePath+"/updatePerm", retiredRole)
+		mux.Handle(RolePath+"/updatePerm/{$}", retiredRole)
+	}
 	s.registerInstances(mux, wrap)
 	register := func(path, allow string, f http.HandlerFunc) {
 		var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

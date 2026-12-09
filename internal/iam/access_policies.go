@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lib/pq"
+	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
 
@@ -103,7 +104,18 @@ func (s *Service) registerAccessPolicies(m *http.ServeMux, native bool) {
 			portalBusinessResponse(w, out, policyBusinessError(err))
 		}
 		if native {
-			s.handleAPI(m, op.method, "/system/environments/{env}/policies/"+op.route, handler)
+			platformPerm := PermSystemEnvironmentRead
+			if op.write {
+				platformPerm = PermSystemEnvironmentWrite
+			}
+			s.registerDeclared(m, httpx.RouteSpec{
+				Method:             op.method,
+				Pattern:            "/system/environments/{env}/policies/" + op.route,
+				Permission:         PermEnvPolicyWrite,
+				PlatformPermission: platformPerm,
+				Scope:              httpx.ScopeEnvironment,
+				EnvParam:           "env",
+			}, handler)
 		} else {
 			m.HandleFunc(op.method+" "+s.OriginalSystemPrefix+"/"+op.route, handler)
 		}

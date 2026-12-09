@@ -63,6 +63,7 @@ type Service struct {
 	RootDB                   *sql.DB
 	Root                     *Service
 	IAM                      *iam.Service
+	Routes                   *httpx.RouteRegistry
 	Release                  *release.Service
 	SaltState                *SaltState
 	LegacyAPIV1Prefix        string
@@ -105,13 +106,22 @@ func (s *Service) handleAPI(m *http.ServeMux, method, path string, h http.Handle
 	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, method, path, h)
 }
 
+func (s *Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
+}
+
 func (s *Service) handleAgentRoute(m *http.ServeMux, method, path string, h http.HandlerFunc) {
 	httpx.HandleAgentRoute(m, s.LegacyAgentPrefix, method, path, h)
 }
 
-func (s *Service) registerEnvironmentAlias(m *http.ServeMux, method, suffix string, h http.HandlerFunc) {
-	s.handleAPI(m, method, "/environments/{project}"+suffix, h)
-	s.handleAPI(m, method, "/projects/{project}"+suffix, h)
+func (s *Service) registerEnvironmentAlias(m *http.ServeMux, method, suffix, perm string, h http.HandlerFunc) {
+	httpx.RegisterEnvAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     method,
+		Pattern:    suffix,
+		Permission: perm,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+	}, h)
 }
 
 func (s *Service) project(w http.ResponseWriter, r *http.Request, minRole string) (Actor, bool) {

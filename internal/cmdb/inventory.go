@@ -14,12 +14,14 @@ import (
 
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/release"
 	"hiops/internal/store"
 )
 
 type NativeService struct {
 	DB                *sql.DB
+	Routes            *httpx.RouteRegistry
 	LegacyAPIV1Prefix string
 	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	LegacyAppID       func() string
@@ -147,10 +149,10 @@ func inventoryValues(fields []invField, v map[string]any) error {
 }
 func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	const p = "/environments/{project}/inventory"
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p, s.inventoryRead)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", p+"/commands", s.inventoryCommand)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p+"/{object}/history", s.inventoryHistory)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", "/environments/{project}/operations", s.operationsRead)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: iam.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project"}, s.inventoryRead)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", AnyOf: []string{iam.PermCMDBAssetWrite, iam.PermCMDBModelWrite, iam.PermCMDBRequestCreate, iam.PermApprovalRequestDecide}, Scope: httpx.ScopeResource, EnvParam: "project"}, s.inventoryCommand)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{object}/history", Permission: iam.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "object"}, s.inventoryHistory)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/operations", Permission: iam.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.operationsRead)
 	s.registerRegionRuleRoutes(m)
 }
 

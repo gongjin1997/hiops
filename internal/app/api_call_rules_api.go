@@ -7,13 +7,15 @@ import (
 	"strings"
 
 	"hiops/internal/deploy"
+	"hiops/internal/httpx"
+	"hiops/internal/iam"
 )
 
 func (s *Server) registerAPICallRulesRoutes(m *http.ServeMux) {
-	handleAPI(m, http.MethodGet, "/environments/{project}/api-call-rules", s.listAPICallRules)
-	handleAPI(m, http.MethodPost, "/environments/{project}/api-call-rules", s.createAPICallRule)
-	handleAPI(m, http.MethodPut, "/environments/{project}/api-call-rules/{ruleId}", s.updateAPICallRule)
-	handleAPI(m, http.MethodDelete, "/environments/{project}/api-call-rules/{ruleId}", s.deleteAPICallRule)
+	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/api-call-rules", Permission: iam.PermEnvSettingsRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listAPICallRules)
+	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/api-call-rules", Permission: iam.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.createAPICallRule)
+	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{project}/api-call-rules/{ruleId}", Permission: iam.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.updateAPICallRule)
+	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodDelete, Pattern: "/environments/{project}/api-call-rules/{ruleId}", Permission: iam.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.deleteAPICallRule)
 }
 
 func (s *Server) listAPICallRules(w http.ResponseWriter, r *http.Request) {

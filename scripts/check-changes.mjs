@@ -611,7 +611,8 @@ assert.equal(
   totals.total,
   totals.days.reduce((sum, b) => sum + b.total, 0),
 );
-assert.ok((await reader(p + "/audit/page?limit=2")).hasMore);
+await reader(p + "/audit/page?limit=2", "GET", undefined, undefined, 403);
+assert.ok((await peer(p + "/audit/page?limit=2")).hasMore);
 console.log(
   "PASS application grant denial and grant activation, terminal feed cursor, keyset release pages, full-project chart counts and audit paging",
 );

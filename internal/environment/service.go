@@ -55,6 +55,7 @@ type (
 type Service struct {
 	DB                  *sql.DB
 	IAM                 *iam.Service
+	Routes              *httpx.RouteRegistry
 	LegacyAPIV1Prefix   string
 	EnvironmentDSN      string
 	Delivery            delivery.Options
@@ -70,6 +71,10 @@ type Service struct {
 
 func (s *Service) handleAPI(m *http.ServeMux, method, path string, h http.HandlerFunc) {
 	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, method, path, h)
+}
+
+func (s *Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
 }
 
 func (s *Service) actor(w http.ResponseWriter, r *http.Request) (Actor, bool) {

@@ -11,6 +11,7 @@ import (
 
 	"hiops/internal/delivery"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/objectstore"
 	"hiops/internal/store"
 )
@@ -107,8 +108,8 @@ func (s *Service) installedRegistry(env string) registrySettingsView {
 
 func (s *Service) registerRegistrySettings(m *http.ServeMux) {
 	const endpoint = "/system/environments/{env}/registry"
-	s.handleAPI(m, "GET", endpoint, s.readRegistrySettings)
-	s.handleAPI(m, "PUT", endpoint, s.writeRegistrySettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: endpoint, Permission: iam.PermEnvSettingsWrite, PlatformPermission: iam.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404}, s.readRegistrySettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: endpoint, Permission: iam.PermEnvSettingsWrite, PlatformPermission: iam.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404}, s.writeRegistrySettings)
 }
 
 func (s *Service) readRegistrySettings(w http.ResponseWriter, r *http.Request) {

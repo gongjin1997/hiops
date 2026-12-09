@@ -13,6 +13,7 @@ import (
 
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/store"
 )
 
@@ -37,6 +38,7 @@ CREATE TABLE IF NOT EXISTS incident_history(
 // Service owns telemetry, incident tracking, service checks, and environment overview handlers.
 type Service struct {
 	DB                *sql.DB
+	Routes            *httpx.RouteRegistry
 	LegacyAPIV1Prefix string
 	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 	CheckRunner       *PlatformRunner
@@ -97,11 +99,11 @@ func (s *Service) Instrument(m *http.ServeMux) http.Handler {
 
 func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	p := "/environments/{project}"
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p+"/overview", s.ProjectOverview)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p+"/telemetry", s.readTelemetry)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p+"/incidents", s.readIncidents)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p+"/incidents/{incident}", s.incidentDetail)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", p+"/incidents/{incident}/actions", s.handleIncident)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/overview", Permission: iam.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.ProjectOverview)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/telemetry", Permission: iam.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.readTelemetry)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/incidents", Permission: iam.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.readIncidents)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/incidents/{incident}", Permission: iam.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.incidentDetail)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/incidents/{incident}/actions", Permission: iam.PermObserveAlertHandle, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleIncident)
 	s.registerCheckRoutes(m)
 }
 

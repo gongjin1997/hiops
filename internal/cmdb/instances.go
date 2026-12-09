@@ -65,7 +65,13 @@ func (s service) instanceRequest(w http.ResponseWriter, r *http.Request, path st
 	defer tx.Rollback()
 	if s.permissions && path == "" {
 		op := map[string]string{"POST": "save", "PUT": "update", "DELETE": "delete"}[r.Method]
-		granted, e := instanceGrant(r.Context(), tx, r.Header.Get("userid"), in.str("model_id"), op)
+		var granted bool
+		var e error
+		if s.authorizeResource != nil {
+			granted, e = s.authorizeResource(r.Context(), r, in.str("model_id"), op)
+		} else {
+			granted, e = instanceGrant(r.Context(), tx, r.Header.Get("userid"), in.str("model_id"), op)
+		}
 		if e != nil {
 			writeJSON(w, r, failure(e))
 			return

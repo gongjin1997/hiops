@@ -11,6 +11,7 @@ import (
 	"errors"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/store"
 	"io"
 	"mime"
@@ -118,17 +119,17 @@ type CatalogScanner interface {
 
 func (s *Service) RegisterCatalog(mux *http.ServeMux) {
 	const base = "/environments/{project}"
-	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "GET", base+"/nodes", s.catalogListNodes)
-	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "POST", base+"/nodes", s.catalogCreateNode)
-	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "POST", base+"/nodes/{node}/offline", s.catalogOfflineNode)
-	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "POST", base+"/nodes/{node}/rotate", s.catalogRotateNode)
-	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "GET", base+"/configs", s.catalogListConfigs)
-	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "POST", base+"/configs", s.catalogCreateConfig)
-	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "PUT", base+"/configs/{config}", s.catalogUpdateConfig)
-	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "GET", base+"/configs/{config}/versions", s.catalogConfigHistory)
-	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "GET", base+"/artifacts", s.catalogListArtifacts)
-	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "POST", base+"/artifacts", s.catalogUploadArtifact)
-	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, "GET", base+"/artifacts/{artifact}/download", s.catalogDownloadArtifact)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/nodes", Permission: iam.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.catalogListNodes)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: base + "/nodes", Permission: iam.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.catalogCreateNode)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: base + "/nodes/{node}/offline", Permission: iam.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.catalogOfflineNode)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: base + "/nodes/{node}/rotate", Permission: iam.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.catalogRotateNode)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs", Permission: iam.PermConfigFileRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.catalogListConfigs)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: base + "/configs", Permission: iam.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.catalogCreateConfig)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: base + "/configs/{config}", Permission: iam.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.catalogUpdateConfig)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs/{config}/versions", Permission: iam.PermConfigFileRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.catalogConfigHistory)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts", Permission: iam.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.catalogListArtifacts)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: base + "/artifacts", Permission: iam.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.catalogUploadArtifact)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts/{artifact}/download", Permission: iam.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.catalogDownloadArtifact)
 }
 
 const CatalogNodeColumns = "id, project_id, name, environment, address, last_seen, disabled_at"

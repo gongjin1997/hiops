@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/store"
 	"net/http"
 	"strings"
@@ -111,10 +112,10 @@ func (c changeSpec) input(nodes []string) ReleaseInput {
 }
 func (s *Service) RegisterChanges(m *http.ServeMux) {
 	p := "/environments/{project}/changes"
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p, s.changesList)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", p, s.changesCreate)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p+"/{change}", s.changesDetail)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", p+"/{change}/actions", s.changesAct)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: iam.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.changesList)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p, Permission: iam.PermReleaseChangeCreate, Scope: httpx.ScopeApplication, EnvParam: "project"}, s.changesCreate)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{change}", Permission: iam.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.changesDetail)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/{change}/actions", AnyOf: []string{iam.PermApprovalRequestDecide, iam.PermReleaseChangeExec, iam.PermReleaseChangeAccept, iam.PermReleaseChangeCreate}, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.changesAct)
 }
 func (s *Service) changesList(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
@@ -386,8 +387,8 @@ func (s *Service) changesAct(w http.ResponseWriter, r *http.Request) {
 			conflict()
 			return
 		}
-		if p.Requester == a.ID {
-			httpx.Fail(w, 403, "该变更需要其他环境管理员独立审批")
+		if err := iam.EnforceSeparationOfDuties(iam.PermApprovalRequestDecide, a.ID, p.Requester); err != nil {
+			httpx.ChangeHTTP(w, err)
 			return
 		}
 		p.State = "approved"
@@ -453,8 +454,8 @@ func (s *Service) changesAct(w http.ResponseWriter, r *http.Request) {
 			conflict()
 			return
 		}
-		if a.ID == p.Requester {
-			httpx.Fail(w, 403, "需要独立验收人员")
+		if err := iam.EnforceSeparationOfDuties(iam.PermReleaseChangeAccept, a.ID, p.Requester); err != nil {
+			httpx.ChangeHTTP(w, err)
 			return
 		}
 		p.State = "accepted"

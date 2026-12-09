@@ -14,6 +14,7 @@ import (
 
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/store"
 )
 
@@ -497,12 +498,12 @@ func cloneHostDoc(src doc) doc {
 
 func (s *NativeService) registerRegionRuleRoutes(m *http.ServeMux) {
 	const p = "/environments/{project}/region-rules"
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "GET", p, s.handleListRegionRules)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", p, s.handleCreateRegionRule)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "PUT", p+"/{ruleId}", s.handleUpdateRegionRule)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "DELETE", p+"/{ruleId}", s.handleDeleteRegionRule)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", p+"/reclassify/preview", s.handleReclassifyPreview)
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, "POST", p+"/reclassify/apply", s.handleReclassifyApply)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: iam.PermCMDBAssetRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleListRegionRules)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p, Permission: iam.PermCMDBRegionWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleCreateRegionRule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/{ruleId}", Permission: iam.PermCMDBRegionWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleUpdateRegionRule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/{ruleId}", Permission: iam.PermCMDBRegionWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleDeleteRegionRule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/reclassify/preview", Permission: iam.PermCMDBRegionWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleReclassifyPreview)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/reclassify/apply", Permission: iam.PermCMDBRegionWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleReclassifyApply)
 }
 
 func writeRegionRuleErr(w http.ResponseWriter, err error) {

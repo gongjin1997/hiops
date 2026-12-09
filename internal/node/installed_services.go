@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/iam"
 )
 
 const installedServicesSchema = `
@@ -77,9 +78,9 @@ type installedServiceInput struct {
 }
 
 func (s *Service) registerInstalledServices(mux *http.ServeMux) {
-	s.registerEnvironmentAlias(mux, "GET", "/host-services", s.listInstalledServices)
-	s.registerEnvironmentAlias(mux, "GET", "/host-services/{node}/operations", s.listInstalledServiceOperations)
-	s.registerEnvironmentAlias(mux, "POST", "/host-services/{node}/operations", s.submitInstalledServiceOperation)
+	s.registerEnvironmentAlias(mux, "GET", "/host-services", iam.PermNodeAgentRead, s.listInstalledServices)
+	s.registerEnvironmentAlias(mux, "GET", "/host-services/{node}/operations", iam.PermNodeAgentRead, s.listInstalledServiceOperations)
+	s.registerEnvironmentAlias(mux, "POST", "/host-services/{node}/operations", iam.PermNodeServiceControl, s.submitInstalledServiceOperation)
 	s.handleAgentRoute(mux, "POST", agentproto.InstalledServicesClaimPath, s.claimInstalledServiceOperation)
 }
 

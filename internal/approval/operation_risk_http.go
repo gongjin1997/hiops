@@ -23,6 +23,7 @@ const riskSessionCookieName = httpx.SessionCookieName
 // Service owns high-risk operation policies, approval orders, and legacy verification endpoints.
 type Service struct {
 	DB                *sql.DB
+	Routes            *httpx.RouteRegistry
 	LegacyProject     string
 	LegacyAPIV1Prefix string
 	SecureCookie      bool
@@ -32,9 +33,15 @@ type Service struct {
 	LockLocalSession  func(*http.Request, *sql.Tx, string, bool) (string, bool, error)
 }
 
-func (s *Service) registerEnvAlias(mux *http.ServeMux, method, suffix string, h http.HandlerFunc) {
-	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, method, "/environments/{project}"+suffix, h)
-	httpx.HandleAPI(mux, s.LegacyAPIV1Prefix, method, "/projects/{project}"+suffix, h)
+func (s *Service) registerEnvAlias(mux *http.ServeMux, method, suffix, perm string, anyOf []string, h http.HandlerFunc) {
+	httpx.RegisterEnvAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     method,
+		Pattern:    suffix,
+		Permission: perm,
+		AnyOf:      anyOf,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+	}, h)
 }
 
 const LegacyRiskAPI = httpx.LegacyPrefix + "/system/api/" + httpx.LegacyRiskAPISegment

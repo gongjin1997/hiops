@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"net/http"
 	"strconv"
 	"strings"
@@ -51,9 +53,9 @@ func bindApplication(ctx context.Context, tx *sql.Tx, p, app string) error {
 }
 func (s *Service) registerEnvironment(m *http.ServeMux) {
 	p := "/environments/{project}/settings"
-	s.handleAPI(m, "GET", p, s.settingsRead)
-	s.handleAPI(m, "POST", p+"/commands", s.settingsCommand)
-	s.handleAPI(m, "GET", p+"/parameters/{environment}/{tag}", s.settingsHistory)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: iam.PermEnvSettingsRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.settingsRead)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", Permission: iam.PermEnvSettingsWrite, AnyOf: []string{iam.PermConfigItemWrite}, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.settingsCommand)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p + "/parameters/{environment}/{tag}", Permission: iam.PermConfigItemRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.settingsHistory)
 }
 func (s *Service) settingsRead(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.project(w, r, "viewer"); !ok {
