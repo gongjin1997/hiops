@@ -14,10 +14,17 @@ async function main() {
   try {
     const ctx = await browser.newContext({ locale:"zh-CN", viewport:{width:1440,height:900} });
     const faults = [];
+    const retiredEndpoints = new Set([
+      "/liveops/model/api/deploy/service/list/script/query",
+      "/liveops/model/api/deploy/service/list/script/import",
+    ]);
     await ctx.route("**/*", route => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
     const page = await ctx.newPage();
     page.on("pageerror", e => faults.push(e.message));
-    page.on("response", r => { if(r.status() >= 400) faults.push(r.status()+" "+new URL(r.url()).pathname); });
+    page.on("response", r => {
+      const pathname = new URL(r.url()).pathname;
+      if (r.status() >= 400 && !retiredEndpoints.has(pathname)) faults.push(r.status()+" "+pathname);
+    });
     const post = (path, data) => ctx.request.post(base+path,{data});
     assert.equal((await post(api+"/login",{username:"admin",password:process.env.HIOPS_ADMIN_PASSWORD})).status(),200);
     const added = await post(api+"/system/environments",{name, class:"development"});
@@ -49,38 +56,31 @@ async function main() {
     assert.ok((await copied.body()).equals(content),"original uploaded file can be read through the environment library");
 
     const delivery = "/liveops/model/api/deploy/service/list";
-    const resources = ["/liveops/model/api/deploy/bucket/list", "/liveops/model/api/project/manage/getProjectParams", delivery+"/script/query"];
+    assert.ok([404, 405].includes((await ctx.request.get(base+delivery+"/script/query")).status()), "retired external model-gateway script query must be absent");
+    assert.ok([404, 405].includes((await post(delivery+"/script/import", {filePath:"/delivery/"+filename})).status()), "retired external model-gateway script import must be absent");
+
+    const resources = ["/liveops/model/api/deploy/bucket/list", "/liveops/model/api/project/manage/getProjectParams"];
     const initial = Promise.all(resources.map(path => page.waitForResponse(r => new URL(r.url()).pathname === path)));
     await page.goto(base+"/liveops/deployDelivers/#/systemcfg/serviceConfig");
     const replies = await initial;
     for(const response of replies) assert.equal((await response.json()).code,"200",new URL(response.url()).pathname);
-    await page.getByRole("button",{name:/新\s*增/}).click();
-    const form = page.getByRole("dialog").last();
-    await form.getByText("脚本",{exact:true}).click();
-    await form.getByRole("img",{name:"more",exact:true}).click();
-    const row = page.getByRole("row").filter({hasText:filename});
-    await row.getByRole("radio").check();
-    const imported = page.waitForResponse(r => new URL(r.url()).pathname === delivery+"/script/import");
-    await page.getByRole("button",{name:/确\s*认/}).last().click();
-    const receipt = await (await imported).json();
-    assert.equal(receipt.code,"200",receipt.message);
-    assert.equal(receipt.data,id);
-    await page.waitForFunction(want => document.querySelector("#testScriptId")?.value === want,id);
-    await form.locator("#serviceName").fill("服务-"+suffix);
-    await form.locator("#serviceLevel").fill("1");
-    await form.locator("#appId").fill("app-"+suffix);
-    await form.locator("#templateMatch").fill("svc-"+suffix);
-    const saved = page.waitForResponse(r => new URL(r.url()).pathname === delivery && r.request().method() === "POST");
-    await form.getByRole("button",{name:/确\s*定/}).click();
-    const record = await (await saved).json();
+
+    const saved = await post(delivery, {
+      serviceName: "服务-"+suffix,
+      serviceLevel: "1",
+      appId: "app-"+suffix,
+      templateMatch: "svc-"+suffix,
+      checkItems: [{ name: "健康检查-"+suffix, checkType: "http", executor: "platform", config: { method: "GET", url: "https://example.invalid/healthz" } }],
+    });
+    const record = await saved.json();
     assert.equal(record.code,"200",record.message);
     await page.reload();
     const savedRow = page.getByRole("row").filter({hasText:"服务-"+suffix});
     await savedRow.waitFor();
-    assert.ok((await savedRow.innerText()).includes(id),"saved service is bound to imported template");
+    assert.ok((await savedRow.innerText()).includes("svc-"+suffix),"saved service persists after reload");
     assert.deepEqual(faults,[]);
     await post(api+"/logout",{});
-    console.log("PASS pinned environment 13 MiB file upload, original service configuration picker and model import, saved script reference after reload");
+    console.log("PASS pinned environment 13 MiB file upload, retired external script routes 404, and saved service with platform checkItems after reload");
   } finally {await browser.close()}
 }
 main().catch(err=>{ console.error(err.message); process.exitCode=1; });

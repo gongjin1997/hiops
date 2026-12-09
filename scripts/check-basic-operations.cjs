@@ -29,6 +29,17 @@ async function main() {
     });
     assert.equal(enroll.status(), 201);
     const node = await enroll.json();
+
+    // Register, submit, and approve the script via the platform script registry (P3-07)
+    // before starting the agent so its initial loop pulls and acks the signed bundle immediately.
+    const createdScript = await context.request.post(base + "/api/v1/environments/main/ops/scripts", {
+      data: { scriptName: "hostname-" + suffix, scriptDesc: "browser e2e hostname check", type: "shell", content: "hostname", grade: "ordinary" },
+    });
+    assert.equal(createdScript.status(), 201, await createdScript.text());
+    const scriptRec = await createdScript.json();
+    assert.equal((await context.request.post(base + "/api/v1/environments/main/ops/scripts/" + scriptRec.id + "/actions/submit", { data: { comment: "e2e" } })).status(), 200);
+    assert.equal((await context.request.post(base + "/api/v1/environments/main/ops/scripts/" + scriptRec.id + "/actions/approve", { data: { comment: "e2e" } })).status(), 200);
+
     const packaged = path.join(__dirname, "../bin/hiops-agent");
     const binary = process.env.HIOPS_TEST_AGENT_BIN || (fs.existsSync(packaged) ? packaged : path.join(process.env.HIOPS_STATE_DIR, "bin/hiops-agent"));
     const tokenFile = path.join(home, "agent.token");
@@ -41,6 +52,32 @@ async function main() {
     const page = await context.newPage();
     page.on("pageerror", e => errors.push(e.message));
     await page.goto(base + "/liveops/#/resourcebundle/order");
+    // Unregistered scripts must be rejected before execution (P3-07).
+    const rejected = await page.evaluate(async input => {
+      const response = await fetch("/liveops/foundation/api/basicom/runscript/start", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+      });
+      return response.json();
+    }, {
+      jobName: "unapproved-" + suffix, taskExeType: "script", applyType: "0", fourName: "0", jobType: 0, agentTag: 0, timeout: 300, executeUser: "",
+      serverList: [{ hostName: target, ip1: address }], jobParameters: { scriptType: "shell", script: "echo unapproved-" + suffix, parameter: [] },
+    });
+    assert.notEqual(rejected.code, "200", "unapproved script must be rejected at submit time");
+
+    // Wait for the running Go agent to pull and ack the signed script registry automatically (no manual node files).
+    let synced = false;
+    for (let poll = 0; poll < 80; poll++) {
+      const precheck = await context.request.post(base + "/api/v1/environments/main/ops/scripts/precheck", {
+        data: { scriptId: scriptRec.id, targetHosts: [target] },
+      });
+      if (precheck.status() === 200 && (await precheck.json()).ready) {
+        synced = true;
+        break;
+      }
+      await delay(250);
+    }
+    assert.equal(synced, true, "Go agent did not sync signed script registry within timeout");
+
     const result = await page.evaluate(async input => {
       const response = await fetch("/liveops/foundation/api/basicom/runscript/start", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
@@ -48,9 +85,9 @@ async function main() {
       return response.json();
     }, {
       jobName, taskExeType: "script", applyType: "0", fourName: "0", jobType: 0, agentTag: 0, timeout: 300, executeUser: "",
-      serverList: [{ hostName: target, ip1: address }], jobParameters: { scriptType: "shell", script: "hostname", parameter: [] },
+      serverList: [{ hostName: target, ip1: address }], jobParameters: { scriptId: scriptRec.id, scriptType: "shell", script: "hostname", parameter: [] },
     });
-    assert.equal(result.code, "200");
+    assert.equal(result.code, "200", JSON.stringify(result));
     let state;
     for (let poll = 0; poll < 100; poll++) {
       const reply = await context.request.get(base + "/liveops/foundation/api/basicom/job/log?jobOid=" + result.data);

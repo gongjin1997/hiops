@@ -271,15 +271,17 @@ for table in ("legacy_deploy_project","legacy_deploy_progress"):
 if sys.argv[2]=="1":
  found=False
  for namespace in namespaces:
-  query=f"""SELECT string_agg(f.pathname||':'||encode(sha256(f.contents),'hex')||':'||m.id||':'||s.test_script_id,'|' ORDER BY f.pathname)
+  file_query=f"""SELECT string_agg(f.pathname||':'||encode(sha256(f.contents),'hex'),'|' ORDER BY f.pathname)
   FROM {namespace}.liveops_transfer_file f
-  JOIN {namespace}.liveops_deployment_doc m ON m.family='dp_appmodel_t' AND f.pathname='/delivery/'||m.id||'.json' AND f.appid=m.payload->>'appId'
-  JOIN {namespace}.legacy_deploy_service_list s ON s.test_script_id=m.id
-  WHERE m.id LIKE 'monitor-%' AND sha256(f.contents)=f.sha256"""
-  before=read(src,query)
-  assert before==read(dst,query), "environment file bytes and imported service template"
-  found=found or bool(before)
- assert found,"expected a restored upload, imported template and service reference"
+  WHERE f.pathname LIKE '/delivery/monitor-%.json' AND sha256(f.contents)=f.sha256"""
+  svc_query=f"""SELECT string_agg(s.service_name||':'||coalesce(s.template_match,''),'|' ORDER BY s.service_name)
+  FROM {namespace}.legacy_deploy_service_list s
+  WHERE s.service_name LIKE '服务-%'"""
+  before_files,before_svcs=read(src,file_query),read(src,svc_query)
+  assert before_files==read(dst,file_query), "environment delivery file bytes"
+  assert before_svcs==read(dst,svc_query), "environment service catalog records"
+  found=found or (bool(before_files) and bool(before_svcs))
+ assert found,"expected a restored 13 MiB upload and service catalog record"
 assert read(dst,"select count(*) from sessions")=='0'
 q="select string_agg(id||':'||sha256,',' order by id) from artifacts"
 assert read(src,q)==read(dst,q)

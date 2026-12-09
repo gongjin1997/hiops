@@ -19,6 +19,7 @@ async function main() {
         "/liveops/foundation/api/basicom/statis/summary",
         "/liveops/foundation/api/basicom/statis/log",
         "/liveops/opsAppDeploy/api/deploy/queryStaticLogs",
+        "/liveops/model/api/deploy/service/list/script/query",
       ]);
       const page = await context.newPage();
       page.on("pageerror", e=>failures.push(e.message));
