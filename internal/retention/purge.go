@@ -328,18 +328,14 @@ func purgeBatchedEnv(ctx context.Context, controlDB, envDB *sql.DB, envID, table
 				return rec, err
 			}
 		} else {
+			if err := recordSplitDBPurgeAudit(ctx, controlDB, "retention.purge.start", "environment", envID, table, cutoff, n, rec.Batches, digest); err != nil {
+				_ = tx.Rollback()
+				return rec, err
+			}
 			if err := tx.Commit(); err != nil {
 				return rec, err
 			}
-			aTx, err := controlDB.BeginTx(ctx, nil)
-			if err != nil {
-				return rec, err
-			}
-			if err := recordPurgeAuditTx(ctx, aTx, "environment", envID, table, cutoff, n, rec.Batches, digest); err != nil {
-				_ = aTx.Rollback()
-				return rec, err
-			}
-			if err := aTx.Commit(); err != nil {
+			if err := recordSplitDBPurgeAudit(ctx, controlDB, "retention.purge", "environment", envID, table, cutoff, n, rec.Batches, digest); err != nil {
 				return rec, err
 			}
 		}
@@ -400,6 +396,11 @@ WHERE p.stage_path <> ''`, cutoff, batch)
 				}
 				stagePaths = append(stagePaths, sp)
 			}
+			if err := pRows.Err(); err != nil {
+				pRows.Close()
+				_ = tx.Rollback()
+				return rec, err
+			}
 			pRows.Close()
 		}
 		rows, err := tx.QueryContext(ctx, `DELETE FROM `+table+` t WHERE ctid IN (
@@ -452,18 +453,14 @@ WHERE p.stage_path <> ''`, cutoff, batch)
 				return rec, err
 			}
 		} else {
+			if err := recordSplitDBPurgeAudit(ctx, controlDB, "retention.purge.start", "environment", envID, table, cutoff, n, rec.Batches, digest); err != nil {
+				_ = tx.Rollback()
+				return rec, err
+			}
 			if err := tx.Commit(); err != nil {
 				return rec, err
 			}
-			aTx, err := controlDB.BeginTx(ctx, nil)
-			if err != nil {
-				return rec, err
-			}
-			if err := recordPurgeAuditTx(ctx, aTx, "environment", envID, table, cutoff, n, rec.Batches, digest); err != nil {
-				_ = aTx.Rollback()
-				return rec, err
-			}
-			if err := aTx.Commit(); err != nil {
+			if err := recordSplitDBPurgeAudit(ctx, controlDB, "retention.purge", "environment", envID, table, cutoff, n, rec.Batches, digest); err != nil {
 				return rec, err
 			}
 		}
@@ -524,7 +521,23 @@ func streamDeleteDigest(ctx context.Context, tx *sql.Tx, query string, cutoff ti
 	return n, hex.EncodeToString(h.Sum(nil)), nil
 }
 
+func recordSplitDBPurgeAudit(ctx context.Context, controlDB *sql.DB, action, scope, envID, table string, cutoff time.Time, rows int64, batchNum int, digest string) error {
+	aTx, err := controlDB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := recordPurgeAuditActionTx(ctx, aTx, action, scope, envID, table, cutoff, rows, batchNum, digest); err != nil {
+		_ = aTx.Rollback()
+		return err
+	}
+	return aTx.Commit()
+}
+
 func recordPurgeAuditTx(ctx context.Context, tx *sql.Tx, scope, envID, table string, cutoff time.Time, rows int64, batchNum int, digest string) error {
+	return recordPurgeAuditActionTx(ctx, tx, "retention.purge", scope, envID, table, cutoff, rows, batchNum, digest)
+}
+
+func recordPurgeAuditActionTx(ctx context.Context, tx *sql.Tx, action, scope, envID, table string, cutoff time.Time, rows int64, batchNum int, digest string) error {
 	resID := table
 	if envID != "" {
 		resID = envID + ":" + table
@@ -544,7 +557,7 @@ func recordPurgeAuditTx(ctx context.Context, tx *sql.Tx, scope, envID, table str
 		ActorType:    "system",
 		ActorID:      "system",
 		ActorName:    "retention-worker",
-		Action:       "retention.purge",
+		Action:       action,
 		ResourceType: "retention",
 		ResourceID:   resID,
 		Outcome:      "success",

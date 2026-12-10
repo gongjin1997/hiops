@@ -1,6 +1,7 @@
 package audit_test
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -122,5 +123,254 @@ END $$;
 	var auditRows int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE action='audit.partition.purge' AND resource_id='audit_platform_logs_y2026m04'`).Scan(&auditRows); err != nil || auditRows != 1 {
 		t.Fatalf("expected 1 platform audit record for dropped partition, got %d err=%v", auditRows, err)
+	}
+}
+
+func TestAuditPartitionPurgeDoesNotBlockConcurrentWritersAndResumesFinalize(t *testing.T) {
+	db := testkit.Postgres(t)
+	ctx := t.Context()
+
+	if _, err := db.ExecContext(ctx, `
+CREATE OR REPLACE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+ RAISE EXCEPTION 'immutable';
+END $$;
+`+auditpkg.UnifiedAuditSchema+"\n"+auditpkg.PartitionRetentionSchema); err != nil {
+		t.Fatal(err)
+	}
+	if err := auditpkg.InitAuditStorage(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+
+	origTimeout := auditpkg.AuditPartitionLockTimeout
+	auditpkg.AuditPartitionLockTimeout = 400 * time.Millisecond
+	t.Cleanup(func() { auditpkg.AuditPartitionLockTimeout = origTimeout })
+
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	if err := auditpkg.EnsureUpcomingAuditPartitions(ctx, db, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed an expired partition (2025-03) with 2 rows.
+	oldTime := time.Date(2025, 3, 10, 8, 0, 0, 0, time.UTC)
+	for _, id := range []string{"conc-1", "conc-2"} {
+		if err := auditpkg.RecordPlatform(ctx, db, auditpkg.Event{
+			OccurredAt:   oldTime,
+			ActorID:      "tester",
+			Action:       "platform.old.concurrent",
+			ResourceType: "platform",
+			ResourceID:   id,
+			Outcome:      "success",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Session 1: hold an open transaction with an audit insert on the parent table.
+	tx1, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx1.Rollback()
+	if err := auditpkg.RecordPlatform(ctx, tx1, auditpkg.Event{
+		OccurredAt:   now,
+		ActorID:      "session-1",
+		Action:       "platform.inflight",
+		ResourceType: "platform",
+		ResourceID:   "tx-1",
+		Outcome:      "success",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Session 2: run PurgeExpiredAuditPartitions concurrently.
+	var (
+		wg       sync.WaitGroup
+		purgeRes auditpkg.AuditRetentionResult
+		purgeErr error
+		purgeDur time.Duration
+	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		start := time.Now()
+		purgeRes, purgeErr = auditpkg.PurgeExpiredAuditPartitions(ctx, db, 180, now)
+		purgeDur = time.Since(start)
+	}()
+
+	// Give Session 2 a moment to enter DETACH CONCURRENTLY waiting on Session 1's virtualxid.
+	time.Sleep(100 * time.Millisecond)
+
+	// Session 3: concurrent writer MUST NOT be blocked by partition cleanup.
+	writeStart := time.Now()
+	if err := auditpkg.RecordPlatform(ctx, db, auditpkg.Event{
+		OccurredAt:   now,
+		ActorID:      "session-3",
+		Action:       "platform.concurrent_writer",
+		ResourceType: "platform",
+		ResourceID:   "tx-3",
+		Outcome:      "success",
+	}); err != nil {
+		t.Fatalf("concurrent writer session-3 failed during partition purge: %v", err)
+	}
+	if elapsed := time.Since(writeStart); elapsed > 250*time.Millisecond {
+		t.Fatalf("concurrent writer session-3 was blocked by partition purge for %s", elapsed)
+	}
+
+	wg.Wait()
+	if purgeErr != nil {
+		t.Fatalf("PurgeExpiredAuditPartitions should skip cleanly on lock timeout, got err=%v", purgeErr)
+	}
+	if purgeDur > 3*time.Second {
+		t.Fatalf("PurgeExpiredAuditPartitions exceeded bounded lock_timeout: took %s", purgeDur)
+	}
+	var skippedOld bool
+	for _, p := range purgeRes.SkippedPartitions {
+		if p == "audit_platform_logs_y2025m03" {
+			skippedOld = true
+		}
+	}
+	if !skippedOld {
+		t.Fatalf("expected audit_platform_logs_y2025m03 in SkippedPartitions while session-1 open, got dropped=%v skipped=%v",
+			purgeRes.DroppedPartitions, purgeRes.SkippedPartitions)
+	}
+	var detachPending bool
+	if err := db.QueryRowContext(ctx, `
+SELECT i.inhdetachpending
+FROM pg_inherits i
+JOIN pg_class c ON c.oid = i.inhrelid
+WHERE c.relname = 'audit_platform_logs_y2025m03'`).Scan(&detachPending); err != nil || !detachPending {
+		t.Fatalf("expected audit_platform_logs_y2025m03 to be marked inhdetachpending=true, got pending=%t err=%v", detachPending, err)
+	}
+
+	// Release Session 1; next purge cycle must execute DETACH ... FINALIZE, write 1 audit, and drop the partition.
+	if err := tx1.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	res2, err := auditpkg.PurgeExpiredAuditPartitions(ctx, db, 180, now)
+	if err != nil {
+		t.Fatalf("second PurgeExpiredAuditPartitions (FINALIZE) failed: %v", err)
+	}
+	var found bool
+	for _, rec := range res2.Records {
+		if rec.Partition == "audit_platform_logs_y2025m03" {
+			found = true
+			if rec.RowCount != 2 || len(rec.Digest) != 64 {
+				t.Fatalf("unexpected finalized purge record: %+v", rec)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("expected audit_platform_logs_y2025m03 to be finalized and dropped, got %+v", res2)
+	}
+	var exists bool
+	if err := db.QueryRowContext(ctx, `SELECT to_regclass('audit_platform_logs_y2025m03') IS NOT NULL`).Scan(&exists); err != nil || exists {
+		t.Fatalf("expected finalized partition to be dropped, exists=%t err=%v", exists, err)
+	}
+	var auditCount int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE action='audit.partition.purge' AND resource_id='audit_platform_logs_y2025m03'`).Scan(&auditCount); err != nil || auditCount != 1 {
+		t.Fatalf("expected exactly 1 purge audit row after FINALIZE, got %d err=%v", auditCount, err)
+	}
+}
+
+func TestAuditPartitionPurgeCrashRecoveryBetweenDetachAuditAndDrop(t *testing.T) {
+	db := testkit.Postgres(t)
+	ctx := t.Context()
+
+	if _, err := db.ExecContext(ctx, `
+CREATE OR REPLACE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+ RAISE EXCEPTION 'immutable';
+END $$;
+`+auditpkg.UnifiedAuditSchema+"\n"+auditpkg.PartitionRetentionSchema); err != nil {
+		t.Fatal(err)
+	}
+	if err := auditpkg.InitAuditStorage(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	if err := auditpkg.EnsureUpcomingAuditPartitions(ctx, db, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// Scenario A: crash right after DETACH CONCURRENTLY, before audit or DROP.
+	tJan := time.Date(2025, 1, 15, 0, 0, 0, 0, time.UTC)
+	for _, id := range []string{"jan-1", "jan-2"} {
+		if err := auditpkg.RecordPlatform(ctx, db, auditpkg.Event{
+			OccurredAt:   tJan,
+			ActorID:      "tester",
+			Action:       "platform.old.jan",
+			ResourceType: "platform",
+			ResourceID:   id,
+			Outcome:      "success",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `ALTER TABLE audit_platform_logs DETACH PARTITION audit_platform_logs_y2025m01 CONCURRENTLY`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Scenario B: crash right after audit commit, before DROP TABLE.
+	tFeb := time.Date(2025, 2, 15, 0, 0, 0, 0, time.UTC)
+	for _, id := range []string{"feb-1", "feb-2", "feb-3"} {
+		if err := auditpkg.RecordPlatform(ctx, db, auditpkg.Event{
+			OccurredAt:   tFeb,
+			ActorID:      "tester",
+			Action:       "platform.old.feb",
+			ResourceType: "platform",
+			ResourceID:   id,
+			Outcome:      "success",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `ALTER TABLE audit_platform_logs DETACH PARTITION audit_platform_logs_y2025m02 CONCURRENTLY`); err != nil {
+		t.Fatal(err)
+	}
+	if err := auditpkg.RecordPlatform(ctx, db, auditpkg.Event{
+		OccurredAt:   now,
+		ActorType:    "system",
+		ActorID:      "system",
+		ActorName:    "system",
+		Action:       "audit.partition.purge",
+		ResourceType: "audit",
+		ResourceID:   "audit_platform_logs_y2025m02",
+		Outcome:      "success",
+		Detail: map[string]any{
+			"table":         "audit_platform_logs",
+			"partition":     "audit_platform_logs_y2025m02",
+			"rowCount":      3,
+			"digest":        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			"retentionDays": 180,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Next maintenance run must finish both without missing or duplicating purge audits.
+	res, err := auditpkg.PurgeExpiredAuditPartitions(ctx, db, 180, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byPart := map[string]auditpkg.PurgedPartitionRecord{}
+	for _, rec := range res.Records {
+		byPart[rec.Partition] = rec
+	}
+	if rec, ok := byPart["audit_platform_logs_y2025m01"]; !ok || rec.RowCount != 2 || len(rec.Digest) != 64 {
+		t.Fatalf("expected crash-after-detach partition y2025m01 to be audited and dropped with 2 rows, got %+v", byPart)
+	}
+	if rec, ok := byPart["audit_platform_logs_y2025m02"]; !ok || rec.RowCount != 3 {
+		t.Fatalf("expected crash-after-audit partition y2025m02 to be dropped reusing prior audit, got %+v", byPart)
+	}
+
+	for _, part := range []string{"audit_platform_logs_y2025m01", "audit_platform_logs_y2025m02"} {
+		var exists bool
+		if err := db.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, part).Scan(&exists); err != nil || exists {
+			t.Fatalf("expected recovered partition %s to be dropped, exists=%t err=%v", part, exists, err)
+		}
+		var count int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE action='audit.partition.purge' AND resource_id=$1`, part).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("expected exactly 1 audit.partition.purge row for %s (no missing, no duplicate), got %d err=%v", part, count, err)
+		}
 	}
 }
