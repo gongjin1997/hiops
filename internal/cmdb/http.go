@@ -1,24 +1,21 @@
-// Package legacycmdb serves the released CMDB modeling routes.
+// Package cmdb serves the CMDB domain APIs and legacy compatibility routes.
 package cmdb
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
-	"errors"
-	"hiops/internal/httpx"
-	"io"
 	"log"
 	"net/http"
-	"strconv"
 	"strings"
-	"time"
-	"unicode"
-	"unicode/utf16"
+
+	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/collect"
+	"hiops/internal/cmdb/host"
+	"hiops/internal/cmdb/migration"
+	"hiops/internal/httpx"
 )
 
-const Prefix = httpx.LegacyPrefix + "/cmdb/api"
+const Prefix = catalog.Prefix
 
 type service struct {
 	db                *sql.DB
@@ -29,6 +26,7 @@ type service struct {
 	enrollAgent       HostAgentEnrollment
 	saltScanner       HostSaltScanner
 }
+
 type Options struct {
 	DisableInstancePermissions bool
 	// AuthorizeResource replaces the retired CMDB instance role check (ISS-17) with
@@ -40,219 +38,6 @@ type Options struct {
 	SaltScanner       HostSaltScanner
 	Audit             func(*http.Request, int, string)
 }
-type auditKey struct{}
-type auditOutcome struct {
-	status  int
-	message string
-	reply   func()
-}
-
-type result struct {
-	Code     int       `json:"code,omitempty"`
-	Status   int       `json:"status"`
-	Ret      int       `json:"ret"`
-	Message  string    `json:"msg"`
-	Data     any       `json:"data"`
-	PageInfo *pageInfo `json:"pageInfo"`
-	Total    int64     `json:"total"`
-}
-
-type pageInfo struct {
-	TotalSize  int64 `json:"totalSize"`
-	PageSize   int   `json:"pageSize"`
-	PageNumber int   `json:"pageNumber"`
-	Start      int   `json:"start"`
-}
-
-type rejected struct {
-	status  int
-	message string
-}
-
-func (e rejected) Error() string     { return e.message }
-func IsBusinessError(err error) bool { var r rejected; return errors.As(err, &r) }
-func invalid(msg string) error       { return rejected{-1, msg} }
-
-func failure(err error) result {
-	e := rejected{-1, "CMDB storage operation failed."}
-	_ = errors.As(err, &e)
-	return result{Status: e.status, Ret: -1, Message: e.message}
-}
-
-func success(data any) result {
-	out := result{Status: 200, Message: "success", Data: data}
-	switch d := data.(type) {
-	case doc:
-		out.Total = 1
-	case []doc:
-		out.Total = int64(len(d))
-	}
-	return out
-}
-
-func writeJSON(w http.ResponseWriter, r *http.Request, out result) {
-	var body bytes.Buffer
-	encoder := json.NewEncoder(&body)
-	encoder.SetEscapeHTML(false)
-	if encoder.Encode(out) != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		return
-	}
-	payload := bytes.TrimSuffix(body.Bytes(), []byte("\n"))
-	reply := func() {
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
-		if r.Method != http.MethodHead {
-			_, _ = w.Write(payload)
-		}
-	}
-	if outcome, ok := r.Context().Value(auditKey{}).(*auditOutcome); ok {
-		// Run the audit after the handler releases its transaction, before
-		// sending the reply. The next request can then read the log entry.
-		outcome.status = out.Status
-		outcome.message = safeAuditMessage(out)
-		outcome.reply = reply
-		return
-	}
-	reply()
-}
-
-var fields = map[string]map[string]string{
-	groups: {"uniqueId": "s", "groupName": "s", "appid": "s", "type": "i"},
-	models: {"uniqueId": "s", "modelName": "s", "appid": "s", "type": "i", "modelGroup": "s", "scope": "i", "icon": "s", "positionX": "s", "positionY": "s"},
-	columns: {"uniqueId": "s", "propertyId": "s", "propertyName": "s", "propertyGroup": "a", "fieldType": "i", "unit": "s", "required": "b",
-		"readonly": "b", "display": "b", "appid": "s", "type": "i", "source": "s", "mappingTable": "o", "script": "s", "order": "i"},
-	types:        {"appId": "s", "asstId": "s", "asstName": "s", "supplierAccount": "s", "destDes": "s", "srcDes": "s", "direction": "s", "edit": "b"},
-	associations: {"uniqueId": "s", "modelAssociationDesc": "s", "appId": "s", "asstType": "s", "mapping": "s", "srcModel": "s", "destModel": "s", "edit": "b"},
-}
-
-func properties(kind string) map[string]string {
-	m := map[string]string{"id": "s", "createdBy": "s", "lastUpdatedBy": "s", "createdDate": "s", "lastUpdatedDate": "s"}
-	for k, v := range fields[kind] {
-		m[k] = v
-	}
-	return m
-}
-
-func bind(kind string, input doc) (doc, error) {
-	out := make(doc)
-	if kind == types || kind == associations {
-		out["edit"] = false
-	}
-	for key, spec := range properties(kind) {
-		v, exists := input[key]
-		if !exists {
-			continue
-		}
-		if v == nil {
-			out[key] = nil
-			continue
-		}
-		var problem error
-		switch spec {
-		case "s":
-			switch value := v.(type) {
-			case string:
-				out[key] = value
-			case json.Number:
-				out[key] = value.String()
-			case bool:
-				out[key] = strconv.FormatBool(value)
-			default:
-				problem = errors.New("invalid string")
-			}
-		case "i":
-			if v == "" {
-				out[key] = nil
-				continue
-			}
-			var n int64
-			n, problem = strconv.ParseInt(strings.TrimSpace(toString(v)), 10, 32)
-			out[key] = n
-		case "b":
-			var b bool
-			b, problem = strconv.ParseBool(toString(v))
-			out[key] = b
-		case "o":
-			if _, ok := v.(map[string]any); !ok {
-				problem = errors.New("invalid object")
-			}
-			out[key] = v
-		case "a":
-			if _, ok := v.([]any); !ok {
-				problem = errors.New("invalid array")
-			}
-			out[key] = v
-		}
-		if problem != nil {
-			return nil, problem
-		}
-	}
-	return out, nil
-}
-
-func toString(v any) string {
-	switch value := v.(type) {
-	case string:
-		return value
-	case json.Number:
-		return value.String()
-	case bool:
-		return strconv.FormatBool(value)
-	}
-	return ""
-}
-
-func wire(kind string, d doc) doc {
-	out := make(doc)
-	for key := range properties(kind) {
-		out[key] = d[key]
-	}
-	return out
-}
-
-func queryDoc(kind string, r *http.Request) (doc, error) {
-	in := make(doc)
-	for key, values := range r.URL.Query() {
-		if len(values) > 0 {
-			in[key] = values[0]
-		}
-	}
-	return bind(kind, in)
-}
-
-func decodeJSON(w http.ResponseWriter, r *http.Request, out any) error {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20))
-	decoder.UseNumber()
-	if err := decoder.Decode(out); err != nil {
-		return err
-	}
-	if decoder.Decode(new(any)) != io.EOF {
-		return errors.New("extra input")
-	}
-	return nil
-}
-
-func hasText(value string) bool {
-	for _, char := range value {
-		if !unicode.IsSpace(char) || char == '\u00a0' || char == '\u2007' || char == '\u202f' {
-			return true
-		}
-	}
-	return false
-}
-func javaLength(value string) int { return len(utf16.Encode([]rune(value))) }
-
-func requestApp(r *http.Request) string {
-	for _, name := range []string{"ops-appid", "X-USER-APPID", "appid"} {
-		if v := r.Header.Get(name); v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-func stamp() string { return time.Now().Format("2006-01-02 15:04:05") }
 
 // IsRead identifies the original POST endpoints that only return results.
 func IsRead(r *http.Request) bool {
@@ -296,6 +81,28 @@ func Register(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) http.Handl
 		s.saltScanner = options[0].SaltScanner
 	}
 
+	catSvc := catalog.Service{
+		DB:                s.db,
+		Permissions:       s.permissions,
+		AuthorizeResource: s.authorizeResource,
+	}
+	colSvc := collect.Service{
+		DB:             s.db,
+		TransferTarget: s.transferTarget,
+		ProvisionAgent: s.provisionAgent,
+		EnrollAgent:    s.enrollAgent,
+		SaltScanner:    s.saltScanner,
+	}
+	hostSvc := host.Service{
+		DB:             s.db,
+		Collector:      colSvc,
+		TransferTarget: s.transferTarget,
+	}
+	migSvc := migration.Service{
+		DB:        s.db,
+		Collector: colSvc,
+	}
+
 	if len(options) > 0 && options[0].Audit != nil {
 		original := wrap
 		audit := options[0].Audit
@@ -310,18 +117,18 @@ func Register(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) http.Handl
 				}
 				outcome := &auditOutcome{}
 				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), auditKey{}, outcome)))
-				if outcome.reply == nil {
+				if outcome.Reply == nil {
 					return
 				}
 				if systemAudit {
-					audit(r, outcome.status, outcome.message)
+					audit(r, outcome.Status, outcome.Message)
 				}
 				if catalogAudit {
 					if err := s.recordAssetAudit(r, route, *outcome); err != nil {
 						log.Print("CMDB operation audit could not be stored")
 					}
 				}
-				outcome.reply()
+				outcome.Reply()
 			})
 			if original != nil {
 				h = original(h)
@@ -330,7 +137,7 @@ func Register(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) http.Handl
 		}
 	}
 	if s.authorizeResource == nil {
-		s.registerRoles(mux, wrap)
+		catSvc.RegisterRoles(mux, wrap)
 	} else {
 		retiredRole := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			httpx.Fail(w, http.StatusNotFound, "资产实例权限角色接口已下线，请改用 IAM 资源作用域绑定")
@@ -340,7 +147,7 @@ func Register(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) http.Handl
 		mux.Handle(RolePath+"/updatePerm", retiredRole)
 		mux.Handle(RolePath+"/updatePerm/{$}", retiredRole)
 	}
-	s.registerInstances(mux, wrap)
+	catSvc.RegisterInstances(mux, wrap)
 	register := func(path, allow string, f http.HandlerFunc) {
 		var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodOptions {
@@ -362,99 +169,67 @@ func Register(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) http.Handl
 		mux.Handle(Prefix+path+"/{$}", h)
 	}
 	for _, kind := range []string{groups, models, columns, types, associations} {
-		register("/"+kind+"/list", "GET,HEAD,OPTIONS", func(w http.ResponseWriter, r *http.Request) { s.serve(kind, w, r) })
-		register("/"+kind, "POST,PUT,DELETE,OPTIONS", func(w http.ResponseWriter, r *http.Request) { s.serve(kind, w, r) })
+		k := kind
+		register("/"+k+"/list", "GET,HEAD,OPTIONS", func(w http.ResponseWriter, r *http.Request) { catSvc.Serve(k, w, r) })
+		register("/"+k, "POST,PUT,DELETE,OPTIONS", func(w http.ResponseWriter, r *http.Request) { catSvc.Serve(k, w, r) })
 	}
-	register("/modelcolumns/update/order", "POST,OPTIONS", s.reorder)
-	register("/host/list", "POST,OPTIONS", s.hostList)
-	register("/host/fine-header-rows", "POST,OPTIONS", s.hostHeaderView)
-	register("/host/fine-template-headers", "POST,OPTIONS", s.hostHeaderView)
-	register("/host/save-header-rows", "POST,OPTIONS", s.hostHeaderView)
-	register("/host/download", "GET,HEAD,OPTIONS", s.hostWorkbook)
-	register("/host/downloadModel", "GET,HEAD,OPTIONS", s.hostWorkbook)
-	register("/host/downloadDetail", "POST,OPTIONS", s.hostWorkbook)
-	register("/host/upload", "POST,OPTIONS", s.importHostWorkbook)
+	register("/modelcolumns/update/order", "POST,OPTIONS", catSvc.Reorder)
+	register("/host/list", "POST,OPTIONS", hostSvc.HostList)
+	register("/host/fine-header-rows", "POST,OPTIONS", hostSvc.HostHeaderView)
+	register("/host/fine-template-headers", "POST,OPTIONS", hostSvc.HostHeaderView)
+	register("/host/save-header-rows", "POST,OPTIONS", hostSvc.HostHeaderView)
+	register("/host/download", "GET,HEAD,OPTIONS", hostSvc.HostWorkbook)
+	register("/host/downloadModel", "GET,HEAD,OPTIONS", hostSvc.HostWorkbook)
+	register("/host/downloadDetail", "POST,OPTIONS", hostSvc.HostWorkbook)
+	register("/host/upload", "POST,OPTIONS", hostSvc.ImportHostWorkbook)
 
-	register("/host", "POST,PUT,DELETE,OPTIONS", s.managedHost)
-	register("/host/report", "POST,OPTIONS", s.reportHosts)
-	register("/host/rescan", "POST,OPTIONS", s.rescanHosts)
-	register("/host/installAgent", "POST,OPTIONS", s.prepareHostAgent)
-	register("/process/scan", "GET,HEAD,OPTIONS", s.rescanProcesses)
-	register("/process/businessScan", "POST,OPTIONS", s.rescanProcesses)
-	register("/systemuserhost/scan", "GET,HEAD,OPTIONS", s.rescanHostAccounts)
-	register("/migrationhost/receive", "POST,OPTIONS", s.migrationReceive)
-	register("/migrationhost/push", "POST,OPTIONS", s.migrationPush)
-	register("/migrationhost/regionSync", "POST,OPTIONS", s.syncMigratedHostRegions)
-	register("/transferhost", "POST,OPTIONS", s.transferHosts)
-	register("/init/resetsyncstatus", "GET,HEAD,OPTIONS", s.resetAssetInitialization)
-	register("/init", "GET,HEAD,OPTIONS", s.initializeAssets)
-	register("/host/batchDelete", "POST,OPTIONS", s.batchManagedHosts)
-	register("/host/batchUpdate", "POST,OPTIONS", s.batchManagedHosts)
-	register("/host/serviceBind", "POST,OPTIONS", s.batchManagedHosts)
-	register("/host/deleteByIpAndHostname", "POST,OPTIONS", s.removeHostByIdentity)
+	register("/host", "POST,PUT,DELETE,OPTIONS", hostSvc.ManagedHost)
+	register("/host/report", "POST,OPTIONS", hostSvc.ReportHosts)
+	register("/host/rescan", "POST,OPTIONS", colSvc.RescanHosts)
+	register("/host/installAgent", "POST,OPTIONS", colSvc.PrepareHostAgent)
+	register("/process/scan", "GET,HEAD,OPTIONS", colSvc.RescanProcesses)
+	register("/process/businessScan", "POST,OPTIONS", colSvc.RescanProcesses)
+	register("/systemuserhost/scan", "GET,HEAD,OPTIONS", colSvc.RescanHostAccounts)
+	register("/migrationhost/receive", "POST,OPTIONS", migSvc.MigrationReceive)
+	register("/migrationhost/push", "POST,OPTIONS", migSvc.MigrationPush)
+	register("/migrationhost/regionSync", "POST,OPTIONS", migSvc.SyncMigratedHostRegions)
+	register("/transferhost", "POST,OPTIONS", hostSvc.TransferHosts)
+	register("/init/resetsyncstatus", "GET,HEAD,OPTIONS", hostSvc.ResetAssetInitialization)
+	register("/init", "GET,HEAD,OPTIONS", hostSvc.InitializeAssets)
+	register("/host/batchDelete", "POST,OPTIONS", hostSvc.BatchManagedHosts)
+	register("/host/batchUpdate", "POST,OPTIONS", hostSvc.BatchManagedHosts)
+	register("/host/serviceBind", "POST,OPTIONS", hostSvc.BatchManagedHosts)
+	register("/host/deleteByIpAndHostname", "POST,OPTIONS", hostSvc.RemoveHostByIdentity)
 
-	register("/sourcemanager", "GET,HEAD,OPTIONS", s.sourceManager)
-	register("/businessmanager", "GET,HEAD,OPTIONS", s.businessManager)
-	register("/business/statistics/dropMenu", "GET,HEAD,OPTIONS", s.businessStatistics)
-	register("/business/statistics/chartdata", "POST,OPTIONS", s.businessStatistics)
+	register("/sourcemanager", "GET,HEAD,OPTIONS", hostSvc.SourceManager)
+	register("/businessmanager", "GET,HEAD,OPTIONS", hostSvc.BusinessManager)
+	register("/business/statistics/dropMenu", "GET,HEAD,OPTIONS", catSvc.BusinessStatistics)
+	register("/business/statistics/chartdata", "POST,OPTIONS", catSvc.BusinessStatistics)
 
-	register("/bizgroup", "POST,PUT,DELETE,OPTIONS", s.bizGroup)
-	register("/bizgroup/list", "GET,HEAD,OPTIONS", s.bizGroup)
-	register("/dynamicgroup", "POST,PUT,DELETE,OPTIONS", s.dynamicGroup)
-	register("/dynamicgroup/list", "GET,HEAD,OPTIONS", s.dynamicGroup)
-	register("/dynamicgroup/preview", "POST,OPTIONS", s.groupPreview)
-	register("/sourcemanager/machineView", "GET,HEAD,OPTIONS", s.machineView)
+	register("/bizgroup", "POST,PUT,DELETE,OPTIONS", hostSvc.BizGroup)
+	register("/bizgroup/list", "GET,HEAD,OPTIONS", hostSvc.BizGroup)
+	register("/dynamicgroup", "POST,PUT,DELETE,OPTIONS", hostSvc.DynamicGroup)
+	register("/dynamicgroup/list", "GET,HEAD,OPTIONS", hostSvc.DynamicGroup)
+	register("/dynamicgroup/preview", "POST,OPTIONS", hostSvc.GroupPreview)
+	register("/sourcemanager/machineView", "GET,HEAD,OPTIONS", hostSvc.MachineView)
 
-	register("/businessmodel", "GET,HEAD,OPTIONS", s.businessModel)
-	register("/businessmodel/add", "POST,OPTIONS", s.businessModelAdd)
-	register("/modeltopology", "GET,HEAD,PUT,OPTIONS", s.modelTopology)
-	register("/process/find", "POST,OPTIONS", s.processFind)
-	register("/process/bind", "POST,OPTIONS", s.processBinding)
-	register("/process/unbind", "POST,OPTIONS", s.processBinding)
-	register("/processhost/list", "GET,HEAD,OPTIONS", s.processHosts)
-	register("/processhost/findHostProcess", "GET,HEAD,OPTIONS", s.processHosts)
+	register("/businessmodel", "GET,HEAD,OPTIONS", hostSvc.BusinessModel)
+	register("/businessmodel/add", "POST,OPTIONS", hostSvc.BusinessModelAdd)
+	register("/modeltopology", "GET,HEAD,PUT,OPTIONS", hostSvc.ModelTopology)
+	register("/process/find", "POST,OPTIONS", hostSvc.ProcessFind)
+	register("/process/bind", "POST,OPTIONS", hostSvc.ProcessBinding)
+	register("/process/unbind", "POST,OPTIONS", hostSvc.ProcessBinding)
+	register("/processhost/list", "GET,HEAD,OPTIONS", hostSvc.ProcessHosts)
+	register("/processhost/findHostProcess", "GET,HEAD,OPTIONS", hostSvc.ProcessHosts)
 	register("/log", "GET,HEAD,DELETE,OPTIONS", s.auditLog)
-	register("/modeltableshow", "GET,HEAD,OPTIONS", s.tableView)
-	register("/modeltableshow/apply", "POST,OPTIONS", s.tableView)
-	register("/dynamicmenu/list/{model}", "GET,HEAD,OPTIONS", s.dynamicMenu)
-	register("/dynamicmenu/save/{model}", "POST,OPTIONS", s.dynamicMenu)
-	register("/dynamicmenu/put/{model}", "PUT,OPTIONS", s.dynamicMenu)
-	register("/dynamicmenu/del/{model}", "DELETE,OPTIONS", s.dynamicMenu)
+	register("/modeltableshow", "GET,HEAD,OPTIONS", hostSvc.TableView)
+	register("/modeltableshow/apply", "POST,OPTIONS", hostSvc.TableView)
+	register("/dynamicmenu/list/{model}", "GET,HEAD,OPTIONS", catSvc.DynamicMenu)
+	register("/dynamicmenu/save/{model}", "POST,OPTIONS", catSvc.DynamicMenu)
+	register("/dynamicmenu/put/{model}", "PUT,OPTIONS", catSvc.DynamicMenu)
+	register("/dynamicmenu/del/{model}", "DELETE,OPTIONS", catSvc.DynamicMenu)
 
-	register("/process", "GET,HEAD,POST,PUT,DELETE,OPTIONS", func(w http.ResponseWriter, r *http.Request) { s.namedAsset(processAssets, w, r) })
-	register("/systemuser", "GET,HEAD,POST,PUT,DELETE,OPTIONS", func(w http.ResponseWriter, r *http.Request) { s.namedAsset(userAssets, w, r) })
-	register("/systemuserhost", "GET,HEAD,POST,PUT,DELETE,OPTIONS", s.userHost)
-
-}
-
-func (s service) serve(kind string, w http.ResponseWriter, r *http.Request) {
-	var d doc
-	var err error
-	if r.Method == http.MethodPost || r.Method == http.MethodPut {
-		var input doc
-		err = decodeJSON(w, r, &input)
-		if err == nil && input != nil {
-			d, err = bind(kind, input)
-		}
-		if err != nil || d == nil {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-	} else {
-		d, err = queryDoc(kind, r)
-		if err != nil {
-			writeJSON(w, r, failure(rejected{201, err.Error()}))
-			return
-		}
-	}
-	var out result
-	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		out, err = s.list(kind, d, r)
-	} else {
-		out, err = s.write(kind, d, r)
-	}
-	if err != nil {
-		out = failure(err)
-	}
-	writeJSON(w, r, out)
+	register("/process", "GET,HEAD,POST,PUT,DELETE,OPTIONS", func(w http.ResponseWriter, r *http.Request) { catSvc.NamedAsset(catalog.ProcessAssets, w, r) })
+	register("/systemuser", "GET,HEAD,POST,PUT,DELETE,OPTIONS", func(w http.ResponseWriter, r *http.Request) { catSvc.NamedAsset(catalog.UserAssets, w, r) })
+	register("/systemuserhost", "GET,HEAD,POST,PUT,DELETE,OPTIONS", catSvc.UserHost)
 }

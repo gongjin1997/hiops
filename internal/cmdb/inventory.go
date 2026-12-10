@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lib/pq"
-
 	"hiops/internal/audit"
+	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/host"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/release"
@@ -62,11 +62,6 @@ CREATE TABLE IF NOT EXISTS inventory_history(seq bigserial PRIMARY KEY,project_i
 CREATE INDEX IF NOT EXISTS inventory_history_object ON inventory_history(project_id,object_id,seq);
 `
 
-type invField struct {
-	Key      string `json:"key"`
-	Type     string `json:"type"`
-	Required bool   `json:"required"`
-}
 type invCommand struct {
 	Action      string         `json:"action"`
 	ID          string         `json:"id"`
@@ -86,20 +81,6 @@ type invCommand struct {
 	Reason      string         `json:"reason"`
 }
 
-func inventoryError(w http.ResponseWriter, e error) {
-	var p *pq.Error
-	if errors.As(e, &p) {
-		switch p.Code {
-		case "23505":
-			httpx.Fail(w, 409, "名称、资产标识或独占分配发生冲突")
-			return
-		case "23503", "23514":
-			httpx.Fail(w, 422, "引用的对象、拓扑树或输入无效")
-			return
-		}
-	}
-	httpx.ChangeHTTP(w, e)
-}
 func inventoryFields(fields []invField) error {
 	if len(fields) > 64 {
 		return httpx.ChangeBad("模型最多 64 个字段")
@@ -153,8 +134,16 @@ func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", AnyOf: []string{iam.PermCMDBAssetWrite, iam.PermCMDBModelWrite, iam.PermCMDBRequestCreate, iam.PermApprovalRequestDecide}, Scope: httpx.ScopeResource, EnvParam: "project"}, s.inventoryCommand)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{object}/history", Permission: iam.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "object"}, s.inventoryHistory)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/operations", Permission: iam.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.operationsRead)
-	s.registerRegionRuleRoutes(m)
-	s.registerHostAssetRoutes(m)
+	cfg := &catalog.NativeConfig{
+		DB:                s.DB,
+		Routes:            s.Routes,
+		LegacyAPIV1Prefix: s.LegacyAPIV1Prefix,
+		ProjectAuth:       s.ProjectAuth,
+		LegacyAppID:       s.LegacyAppID,
+		OpenScopedAppDB:   s.OpenScopedAppDB,
+	}
+	cfg.RegisterRegionRuleRoutes(m)
+	host.RegisterHostAssetRoutes(cfg, m)
 }
 
 func (s *NativeService) inventoryRead(w http.ResponseWriter, r *http.Request) {

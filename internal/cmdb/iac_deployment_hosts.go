@@ -121,11 +121,11 @@ func reserveDeploymentHost(ctx context.Context, tx *sql.Tx, environment, app, jo
 			return deploymentHostLease{}, err
 		}
 		original = row
-		if err := tx.QueryRowContext(ctx, "SELECT seq FROM legacy_cmdb_documents WHERE kind=$1 AND id=$2", hostKind, row.str("id")).Scan(&sequence); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT seq FROM legacy_cmdb_documents WHERE kind=$1 AND id=$2", hostKind, row.Str("id")).Scan(&sequence); err != nil {
 			return deploymentHostLease{}, err
 		}
 	}
-	assetID := row.str("id")
+	assetID := row.Str("id")
 	lease := deploymentHostLease{DeploymentHost: host, Asset: assetID}
 	var asset deploymentHostAsset
 	found, err := loadDeploymentHostRecord(ctx, tx, deploymentHostAssetKind, assetID, &asset)
@@ -176,7 +176,7 @@ func DeploymentHostBinding(ctx context.Context, tx *sql.Tx, environment, app, jo
 		if errors.As(err, &conflict) {
 			return DeploymentHost{}, false, nil
 		}
-		if err != nil || row.str("id") != lease.Asset {
+		if err != nil || row.Str("id") != lease.Asset {
 			return DeploymentHost{}, false, err
 		}
 		return lease.DeploymentHost, true, nil
@@ -235,8 +235,8 @@ func matchingDeploymentHost(ctx context.Context, tx *sql.Tx, app string, host De
 	// Managed hosts accept IPv6 text variants. Compare canonical addresses as
 	// well as names while accepting only one exact identity in the application.
 	p := where(hostKind)
-	p.match("appid", app)
-	p.add("lower(payload->>'host_name')=?", strings.ToLower(host.Name))
+	p.Match("appid", app)
+	p.Add("lower(payload->>'host_name')=?", strings.ToLower(host.Name))
 	matches, err := many(ctx, tx, p, "seq", 2, 0)
 	if err != nil {
 		return nil, err
@@ -261,8 +261,8 @@ func matchingDeploymentHost(ctx context.Context, tx *sql.Tx, app string, host De
 		return nil, nil
 	}
 	row := matches[0]
-	addr, err := netip.ParseAddr(row.str("host_innerip"))
-	if len(matches) != 1 || row.str("host_name") != host.Name || err != nil || addr.Unmap().String() != host.Address {
+	addr, err := netip.ParseAddr(row.Str("host_innerip"))
+	if len(matches) != 1 || row.Str("host_name") != host.Name || err != nil || addr.Unmap().String() != host.Address {
 		return nil, invalid("部署主机的名称或地址存在冲突")
 	}
 	return row, nil
@@ -294,12 +294,12 @@ func deleteUnchangedDeploymentHost(ctx context.Context, tx *sql.Tx, app string, 
 	if err := decoder.Decode(&current); err != nil {
 		return err
 	}
-	if current.str("appid") != app || current.str("host_name") != lease.Name || current.str("host_innerip") != lease.Address {
+	if current.Str("appid") != app || current.Str("host_name") != lease.Name || current.Str("host_innerip") != lease.Address {
 		return nil
 	}
 	match, err := matchingDeploymentHost(ctx, tx, app, lease.DeploymentHost)
 	var conflict rejected
-	if errors.As(err, &conflict) || err == nil && match.str("id") != lease.Asset {
+	if errors.As(err, &conflict) || err == nil && match.Str("id") != lease.Asset {
 		return nil
 	}
 	if err != nil {
@@ -331,9 +331,9 @@ func deploymentHostUnchanged(ctx context.Context, tx *sql.Tx, app string, asset 
 	// Authenticated inventory projection updates only these observation fields.
 	// Accept them only with the matching node inventory and exact values.
 	p := where(nodeAssetInventory)
-	p.match("appid", app)
-	p.match("registeredName", asset.Lease.Name)
-	p.match("registeredAddress", asset.Lease.Address)
+	p.Match("appid", app)
+	p.Match("registeredName", asset.Lease.Name)
+	p.Match("registeredAddress", asset.Lease.Address)
 	items, err := many(ctx, tx, p, "seq", 2, 0)
 	if err != nil || len(items) != 1 {
 		return false, err

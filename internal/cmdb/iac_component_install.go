@@ -35,7 +35,7 @@ func IACInstallAsset(ctx context.Context, tx *sql.Tx, app, name, address string)
 	if row == nil && (len(name) > 32 || !cmdbHostName.MatchString(name)) {
 		return "", invalid("主机名称无法用于首次 CMDB 登记")
 	}
-	return row.str("id"), nil
+	return row.Str("id"), nil
 }
 
 // ReportIACInstallAsset writes authenticated installation health while the

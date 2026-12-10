@@ -21,22 +21,6 @@ var auditOperations = map[string]string{
 	http.MethodPost: "创建", http.MethodPut: "修改", http.MethodDelete: "删除",
 }
 
-// Only fixed, server-owned text can enter the new audit store. Some business
-// replies include submitted parameter values or upstream error content.
-func safeAuditMessage(out result) string {
-	switch out.Message {
-	case "success", "required params id is blank", "删除失败", "查找失败",
-		"required param name is blank", "required param process_rule is blank",
-		"invalid params, process is not exists.", "进程id不能为空",
-		"CMDB storage operation failed.", "暂无修改权限!":
-		return out.Message
-	}
-	if out.Status == http.StatusOK {
-		return "success"
-	}
-	return "operation rejected"
-}
-
 func (s service) recordAssetAudit(r *http.Request, route auditRoute, outcome auditOutcome) error {
 	app, actor := requestApp(r), r.Header.Get("userid")
 	if app == "" || actor == "" {
@@ -45,7 +29,7 @@ func (s service) recordAssetAudit(r *http.Request, route auditRoute, outcome aud
 	id := newID(false)
 	now := time.Now()
 	status := "fail"
-	if outcome.status == http.StatusOK {
+	if outcome.Status == http.StatusOK {
 		status = "success"
 	}
 	path := strings.TrimSuffix(r.URL.Path, "/")
@@ -57,7 +41,7 @@ func (s service) recordAssetAudit(r *http.Request, route auditRoute, outcome aud
 		"operation": auditOperations[r.Method], "operationType": r.Method, "resourcePath": path,
 		"opsAppid": app, "userAppid": app, "w3Account": actor, "createdBy": actor,
 		"className": httpx.LegacyAuditControllerPrefix + route.class, "methodName": route.method,
-		"status": status, "resultStatus": outcome.status, "message": outcome.message,
+		"status": status, "resultStatus": outcome.Status, "message": outcome.Message,
 		"createdDate": now.Format(auditDateFormat), "timestamp": strconv.FormatInt(now.UnixMilli(), 10),
 	}
 	if route.description != "" {
@@ -91,7 +75,7 @@ func (s service) recordAssetAudit(r *http.Request, route auditRoute, outcome aud
 				"operation":   auditOperations[r.Method],
 				"method":      r.Method,
 				"description": route.description,
-				"message":     outcome.message,
+				"message":     outcome.Message,
 			},
 			LegacyRef: "cmdb_log:" + id,
 		})
@@ -113,7 +97,7 @@ const (
 
 func auditScope(app string) predicate {
 	p := where(cmdbAuditCatalog)
-	p.add(auditApp+"=?", app)
+	p.Add(auditApp+"=?", app)
 	return p
 }
 
@@ -130,7 +114,7 @@ func auditPredicate(app string, in url.Values) predicate {
 		{"businessDesc", "coalesce(payload->>'businessDesc',payload->>'business_desc')"},
 	} {
 		if value := in.Get(field.key); hasText(value) {
-			p.add(field.expr+"=?", value)
+			p.Add(field.expr+"=?", value)
 		}
 	}
 	if operation := in.Get("operation"); hasText(operation) {
@@ -139,14 +123,14 @@ func auditPredicate(app string, in url.Values) predicate {
 			field = auditPath
 			operation = strings.TrimSuffix(operation, "/")
 		}
-		p.add(field+"=?", operation)
+		p.Add(field+"=?", operation)
 	}
 	if status := in.Get("status"); hasText(status) {
 		field := auditStatus
 		if _, err := strconv.Atoi(status); err == nil {
 			field = auditResultStatus
 		}
-		p.add(field+"=?", status)
+		p.Add(field+"=?", status)
 	}
 	for _, field := range []struct{ camel, original, expr string }{
 		{"opsAppid", "ops_appid", auditApp}, {"w3Account", "w3_account", auditActor}, {"userAppid", "X_USER_APPID", auditUserApp},
@@ -156,7 +140,7 @@ func auditPredicate(app string, in url.Values) predicate {
 			value = in.Get(field.original)
 		}
 		if hasText(value) {
-			p.add(field.expr+" LIKE ?", auditContainsPattern(value))
+			p.Add(field.expr+" LIKE ?", auditContainsPattern(value))
 		}
 	}
 	return p
@@ -236,9 +220,9 @@ func wireAudit(source doc) doc {
 			out[field.name] = value
 		}
 	}
-	if operation := source.str("operation"); strings.HasPrefix(operation, Prefix+"/") {
+	if operation := source.Str("operation"); strings.HasPrefix(operation, Prefix+"/") {
 		out["resourcePath"] = operation
-		if name := auditOperations[out.str("operationType")]; name != "" {
+		if name := auditOperations[out.Str("operationType")]; name != "" {
 			out["operation"] = name
 		}
 	}
@@ -248,12 +232,12 @@ func wireAudit(source doc) doc {
 			out["status"] = "success"
 		}
 	}
-	if !hasText(out.str("createdDate")) {
-		if _, err := time.Parse(auditDateFormat, out.str("timestamp")); err == nil {
+	if !hasText(out.Str("createdDate")) {
+		if _, err := time.Parse(auditDateFormat, out.Str("timestamp")); err == nil {
 			out["createdDate"] = out["timestamp"]
 		}
 	}
-	if !hasText(out.str("createdBy")) && hasText(out.str("w3Account")) {
+	if !hasText(out.Str("createdBy")) && hasText(out.Str("w3Account")) {
 		out["createdBy"] = out["w3Account"]
 	}
 	return out
@@ -262,7 +246,7 @@ func wireAudit(source doc) doc {
 func (s service) auditLog(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodDelete {
 		assetHandler(s, w, r, func(in doc) (result, error) {
-			return s.deleteAuditLog(r, in.str("id"))
+			return s.deleteAuditLog(r, in.Str("id"))
 		})
 		return
 	}
@@ -303,8 +287,8 @@ func (s service) deleteAuditLog(r *http.Request, id string) (result, error) {
 		return result{}, invalid("required params id is blank")
 	}
 	p := auditScope(requestApp(r))
-	p.add("id=?", id)
-	deleted, err := s.db.ExecContext(r.Context(), "DELETE FROM legacy_cmdb_documents WHERE "+p.sql(), p.args...)
+	p.Add("id=?", id)
+	deleted, err := s.db.ExecContext(r.Context(), "DELETE FROM legacy_cmdb_documents WHERE "+p.SQL(), p.Args...)
 	if err != nil {
 		return result{}, invalid("删除失败")
 	}
