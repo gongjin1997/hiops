@@ -3,7 +3,6 @@
 # test <文件>：尚未迁入 test/ 目录的测试文件；迁移后删除该行。
 # testdata <目录>：尚未迁入 test/ 目录的测试数据；迁移后删除该行。
 # 更新方式：go run ./tools/layoutcheck -write-baseline（只删除或调低条目）。规则见 docs/开发指南.md 第 5 节。
-dir internal/deploy 78
 dir ui/src 25
 test internal/app/abcd_closure_test.go
 test internal/app/access_policies_test.go
@@ -49,50 +48,5 @@ test internal/app/system_operation_alias_test.go
 test internal/app/testdb_test.go
 test internal/app/v535_appdeploy_test.go
 test internal/app/v535_model_system_test.go
-test internal/deploy/abcd_parity_test.go
-test internal/deploy/archives_test.go
-test internal/deploy/browser_resource_queries_test.go
-test internal/deploy/configs_test.go
-test internal/deploy/control_parameters_test.go
-test internal/deploy/create_stack_records_test.go
-test internal/deploy/deploy_local_test.go
-test internal/deploy/deployment_defaults_test.go
-test internal/deploy/deployment_function_store_test.go
-test internal/deploy/deployment_functions_test.go
-test internal/deploy/export_config_test.go
-test internal/deploy/group_archives_test.go
-test internal/deploy/group_configuration_test.go
-test internal/deploy/group_execution_test.go
-test internal/deploy/group_resume_test.go
-test internal/deploy/groups_test.go
-test internal/deploy/kitting_json_test.go
-test internal/deploy/kitting_test.go
-test internal/deploy/legacy_attachment_upload_test.go
-test internal/deploy/model_file_flow_test.go
-test internal/deploy/model_file_signature_test.go
-test internal/deploy/model_file_sources_test.go
-test internal/deploy/model_install_flow_test.go
-test internal/deploy/model_install_parameters_test.go
-test internal/deploy/model_stack_catalog_flow_test.go
-test internal/deploy/model_update_config_flow_test.go
-test internal/deploy/model_update_config_step_test.go
-test internal/deploy/models_test.go
-test internal/deploy/object_attachment_list_test.go
-test internal/deploy/object_attachment_test.go
-test internal/deploy/operations_test.go
-test internal/deploy/release_dictionary_test.go
-test internal/deploy/runtime_work_inputs_test.go
-test internal/deploy/s3_bundle_roundtrip_test.go
-test internal/deploy/s3_export_attachments_test.go
-test internal/deploy/s3_import_attachments_test.go
-test internal/deploy/s3_import_configs_test.go
-test internal/deploy/s3_import_test.go
-test internal/deploy/s3_pull_test.go
-test internal/deploy/s3_push_configs_test.go
-test internal/deploy/s3_push_test.go
-test internal/deploy/stack_config_delivery_test.go
-test internal/deploy/stack_deploy_test.go
-test internal/deploy/steps_retired_test.go
-test internal/deploy/uploads_test.go
 test internal/web/archive_test.go
 test internal/web/site_test.go

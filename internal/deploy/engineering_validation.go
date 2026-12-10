@@ -11,6 +11,8 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/deploy/apicall"
+	"hiops/internal/deploy/contract"
+	modelpkg "hiops/internal/deploy/model"
 	"hiops/internal/deploy/sqlstep"
 )
 
@@ -37,8 +39,8 @@ type EngineeringTemplateReport struct {
 
 // EngineeringStepParameters reads the same parameter declarations exposed to the
 // model service. Group member parameters are derived from the current records.
-func EngineeringStepParameters(ctx context.Context, tx *sql.Tx, app, id string, group bool) ([]string, bool, error) {
-	report, found, err := ValidateEngineeringTemplateTx(ctx, tx, app, id, group, nil)
+func EngineeringStepParameters(ctx context.Context, tx *sql.Tx, app, id string, isGroup bool) ([]string, bool, error) {
+	report, found, err := ValidateEngineeringTemplateTx(ctx, tx, app, id, isGroup, nil)
 	if err != nil || !found {
 		return nil, found, err
 	}
@@ -47,13 +49,13 @@ func EngineeringStepParameters(ctx context.Context, tx *sql.Tx, app, id string, 
 
 // ValidateEngineeringTemplateTx runs platform-native validation on an
 // application model or model group without invoking any external IaC provider.
-func ValidateEngineeringTemplateTx(ctx context.Context, tx *sql.Tx, app, id string, group bool, scriptRules IACScriptRegistry) (EngineeringTemplateReport, bool, error) {
+func ValidateEngineeringTemplateTx(ctx context.Context, tx *sql.Tx, app, id string, isGroup bool, scriptRules IACScriptRegistry) (EngineeringTemplateReport, bool, error) {
 	var report EngineeringTemplateReport
-	family, identity := modelFamily, "amId"
-	if group {
-		family, identity = modelGroupFamily, "id"
+	family, identity := contract.ModelFamily, "amId"
+	if isGroup {
+		family, identity = contract.ModelGroupFamily, "id"
 	}
-	doc, err := findDocument(ctx, tx, family, id, identity, app, !group)
+	doc, err := contract.FindDocument(ctx, tx, family, id, identity, app, !isGroup)
 	if errors.Is(err, sql.ErrNoRows) {
 		return report, false, nil
 	}
@@ -61,7 +63,7 @@ func ValidateEngineeringTemplateTx(ctx context.Context, tx *sql.Tx, app, id stri
 		return report, false, err
 	}
 
-	models := make([]document, 0, 1)
+	models := make([]contract.Document, 0, 1)
 	seenParam := map[string]bool{}
 	addParam := func(name string) {
 		name = strings.TrimSpace(name)
@@ -72,22 +74,22 @@ func ValidateEngineeringTemplateTx(ctx context.Context, tx *sql.Tx, app, id stri
 		report.Parameters = append(report.Parameters, name)
 	}
 
-	if group {
+	if isGroup {
 		if _, hasMembers := doc["amMembers"]; hasMembers {
-			params, err := groupParameters(ctx, tx, app, doc)
+			params, err := modelpkg.GroupParameters(ctx, tx, app, doc)
 			if err != nil {
-				var invalid modelError
+				var invalid contract.ModelError
 				if !errors.As(err, &invalid) {
 					return report, false, err
 				}
 				return report, false, nil
 			}
 			for _, p := range params {
-				addParam(p.string("name"))
+				addParam(p.String("name"))
 			}
-			for _, member := range doc.objects("amMembers") {
-				mid := member.string("amId")
-				m, err := findDocument(ctx, tx, modelFamily, mid, "amId", app, true)
+			for _, member := range doc.Objects("amMembers") {
+				mid := member.String("amId")
+				m, err := contract.FindDocument(ctx, tx, contract.ModelFamily, mid, "amId", app, true)
 				if err != nil {
 					if errors.Is(err, sql.ErrNoRows) {
 						return report, false, nil
@@ -97,13 +99,13 @@ func ValidateEngineeringTemplateTx(ctx context.Context, tx *sql.Tx, app, id stri
 				models = append(models, m)
 			}
 		} else {
-			for _, p := range doc.objects("stepParams") {
-				addParam(p.string("name"))
+			for _, p := range doc.Objects("stepParams") {
+				addParam(p.String("name"))
 			}
 		}
 	} else {
-		for _, p := range doc.objects("stepParams") {
-			addParam(p.string("name"))
+		for _, p := range doc.Objects("stepParams") {
+			addParam(p.String("name"))
 		}
 		models = append(models, doc)
 	}
@@ -121,41 +123,39 @@ func ValidateEngineeringTemplateTx(ctx context.Context, tx *sql.Tx, app, id stri
 		return ok
 	}
 
-	for _, model := range models {
-		modelID := model.string("amId")
-		steps := model.objects("steps")
+	for _, mdl := range models {
+		modelID := mdl.String("amId")
+		steps := mdl.Objects("steps")
 		if len(steps) == 0 {
 			continue
 		}
-		// Include any ${...} variable referenced across active step fields so
-		// templates edited or imported with undeclared expressions are validated too.
-		derived, _ := deriveParameters(steps)
+		derived, _ := contract.DeriveParameters(steps)
 		for _, p := range derived {
-			addParam(p.string("name"))
+			addParam(p.String("name"))
 		}
-		for idx, step := range steps {
-			if step == nil {
+		for idx, st := range steps {
+			if st == nil {
 				report.StepErrors = append(report.StepErrors, fmt.Sprintf("第 %d 步数据格式无效", idx+1))
 				continue
 			}
-			if disabled, _ := step["disable"].(bool); disabled {
+			if disabled, _ := st["disable"].(bool); disabled {
 				continue
 			}
-			stepName := strings.TrimSpace(step.string("stepName"))
+			stepName := strings.TrimSpace(st.String("stepName"))
 			if stepName == "" {
 				stepName = fmt.Sprintf("第%d步", idx+1)
 			}
-			if err := validateStep(step); err != nil {
+			if err := modelpkg.ValidateStep(st); err != nil {
 				report.StepErrors = append(report.StepErrors, fmt.Sprintf("步骤[%s]校验失败: %s", stepName, err.Error()))
 				continue
 			}
-			if step.string("stepType") == "script" {
-				script := step.string("script")
-				scriptType := strings.ToLower(strings.TrimSpace(step.string("scriptType")))
+			if st.String("stepType") == "script" {
+				script := st.String("script")
+				scriptType := strings.ToLower(strings.TrimSpace(st.String("scriptType")))
 				if scriptType == "" {
 					scriptType = "sh"
 				}
-				execUser := strings.TrimSpace(step.string("execUser"))
+				execUser := strings.TrimSpace(st.String("execUser"))
 				sum := sha256.Sum256([]byte(script))
 				digest := hex.EncodeToString(sum[:])
 
@@ -177,12 +177,12 @@ func ValidateEngineeringTemplateTx(ctx context.Context, tx *sql.Tx, app, id stri
 				}
 				report.ScriptPrechecks = append(report.ScriptPrechecks, item)
 			}
-			if step.string("stepType") == "sendAPI" && step.string("authMigrationStatus") == apicall.SendAPIAuthMigrationRequired {
+			if st.String("stepType") == "sendAPI" && st.String("authMigrationStatus") == apicall.SendAPIAuthMigrationRequired {
 				report.StepWarnings = append(report.StepWarnings, fmt.Sprintf("步骤[%s]原启用了已移除的网关签名，需重新配置认证，请前往「环境管理 › 接口调用」配置接口调用规则", stepName))
 			}
-			if step.string("stepType") == sqlToolStepType {
-				if connURL := strings.TrimSpace(step.string("connectionUrl")); connURL != "" && !strings.Contains(connURL, "${") {
-					if _, warns, dsnErr := sqlstep.TargetDSN(connURL, step.string("username"), "", ""); dsnErr == nil {
+			if st.String("stepType") == contract.SQLToolStepType {
+				if connURL := strings.TrimSpace(st.String("connectionUrl")); connURL != "" && !strings.Contains(connURL, "${") {
+					if _, warns, dsnErr := sqlstep.TargetDSN(connURL, st.String("username"), "", ""); dsnErr == nil {
 						for _, w := range warns {
 							report.StepWarnings = append(report.StepWarnings, fmt.Sprintf("步骤[%s]数据库连接安全提醒：%s", stepName, w))
 						}

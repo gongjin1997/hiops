@@ -6,6 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/group"
+	"hiops/internal/deploy/model"
 )
 
 type DeliveryRuntimeScope struct {
@@ -26,6 +30,24 @@ type DeliveryRuntimeScope struct {
 	AuthorizeProtectedTarget      ProtectedTargetAuthorizer
 }
 
+func deliveryGroupService(scope DeliveryRuntimeScope) group.Service {
+	base := contract.Service{
+		IACInstallMinion:                    scope.IACInstallMinion,
+		Provider:                            scope.Provider,
+		CredentialKey:                       scope.CredentialKey,
+		AuthorizeRuntimeWrite:               scope.Authorize,
+		ParameterEnvironment:                scope.Environment,
+		ParameterApp:                        scope.EnvironmentApp,
+		AuthorizeParameterDefaults:          scope.AuthorizeDefaults,
+		AuthorizeProtectedParameterDefaults: scope.AuthorizeProtectedDefaults,
+		AuthorizeDeploymentDictionary:       scope.AuthorizeDeploymentDictionary,
+		AuthorizeStackDeploy:                scope.AuthorizeStackDeploy,
+		IACAgent:                            scope.IACAgent,
+		ModelFileApproval:                   scope.ModelFileApproval,
+	}
+	return group.New(base)
+}
+
 // ResolveDeliveryPlanHosts builds the deployment plan(s) for a delivery
 // template or group without persisting anything and returns the actual target
 // hosts resolved from the template and its parameters (方案 6.7 / ISS-11).
@@ -33,138 +55,117 @@ func ResolveDeliveryPlanHosts(ctx context.Context, tx *sql.Tx, app, actor, id st
 	if app == "" || id == "" {
 		return nil, false, nil
 	}
-	s := service{
-		iacInstallMinion:                    scope.IACInstallMinion,
-		provider:                            scope.Provider,
-		credentialKey:                       scope.CredentialKey,
-		authorizeRuntimeWrite:               scope.Authorize,
-		parameterEnvironment:                scope.Environment,
-		parameterApp:                        scope.EnvironmentApp,
-		authorizeParameterDefaults:          scope.AuthorizeDefaults,
-		authorizeProtectedParameterDefaults: scope.AuthorizeProtectedDefaults,
-		authorizeDeploymentDictionary:       scope.AuthorizeDeploymentDictionary,
-		authorizeStackDeploy:                scope.AuthorizeStackDeploy,
-		iacAgent:                            scope.IACAgent,
-		modelFileApproval:                   scope.ModelFileApproval,
-	}
-	defaults := s.localDeploymentDefaults(app, actor, scope.Action)
+	s := deliveryGroupService(scope)
+	defaults := s.LocalDeploymentDefaults(app, actor, scope.Action)
 	input := deliveryInputs(values)
 	if !isGroup {
-		setup := document{"amId": id, "jobName": "preview", "regions": "global", "timeOut": "3600"}
-		plan, err := buildDeploymentJob(ctx, tx, app, actor, setup, id, "", "", input, map[string]bool{}, new(int), true, defaults)
+		setup := contract.Document{"amId": id, "jobName": "preview", "regions": "global", "timeOut": "3600"}
+		plan, err := group.BuildDeploymentJob(ctx, tx, app, actor, setup, id, "", "", input, map[string]bool{}, new(int), true, defaults)
 		if err != nil {
 			return nil, false, err
 		}
-		hosts, hasHostSteps := collectPlanDeploymentHosts([]*deploymentJob{plan})
+		hosts, hasHostSteps := group.CollectPlanDeploymentHosts([]*contract.DeploymentJob{plan})
 		return hosts, hasHostSteps, nil
 	}
-	group, err := findGroupForDeployment(ctx, tx, app, id, "")
+	grpDoc, err := model.FindGroupForDeployment(ctx, tx, app, id, "")
 	if err != nil {
 		return nil, false, err
 	}
-	configuration := group.string("defaultFlageId")
-	var baseValues map[string]document
+	configuration := grpDoc.String("defaultFlageId")
+	var baseValues map[string]contract.Document
 	if defaults != nil && configuration == "global" {
-		if reqs, rerr := groupParameters(ctx, tx, app, group); rerr == nil {
-			baseValues, _ = defaults.globalInputs(ctx, tx, reqs, input)
+		if reqs, rerr := model.GroupParameters(ctx, tx, app, grpDoc); rerr == nil {
+			baseValues, _ = defaults.GlobalInputs(ctx, tx, reqs, input)
 		}
 	} else {
-		baseValues, _ = groupConfigurationInputs(ctx, tx, app, configuration)
+		baseValues, _ = group.GroupConfigurationInputs(ctx, tx, app, configuration)
 	}
-	var jobs []*deploymentJob
+	var jobs []*contract.DeploymentJob
 	var size int
-	for _, member := range group.objects("amMembers") {
-		jobArgs := document{"jobName": "preview_" + member.string("aliaName"), "timeOut": "3600", "regions": configuration}
-		if mVer := strings.TrimSpace(member.string("amVersion")); mVer != "" {
+	for _, member := range grpDoc.Objects("amMembers") {
+		jobArgs := contract.Document{"jobName": "preview_" + member.String("aliaName"), "timeOut": "3600", "regions": configuration}
+		if mVer := strings.TrimSpace(member.String("amVersion")); mVer != "" {
 			jobArgs["amVersion"] = mVer
 		}
-		if jobArgs.string("regions") == "" {
+		if jobArgs.String("regions") == "" {
 			jobArgs["regions"] = "global"
 		}
-		params := mergeDeploymentInputs(baseValues, input)
-		plan, err := buildDeploymentJob(ctx, tx, app, actor, jobArgs, member.string("amId"), "", "preview", params, map[string]bool{}, &size, true, defaults)
+		params := group.MergeDeploymentInputs(baseValues, input)
+		plan, err := group.BuildDeploymentJob(ctx, tx, app, actor, jobArgs, member.String("amId"), "", "preview", params, map[string]bool{}, &size, true, defaults)
 		if err != nil {
 			return nil, false, err
 		}
 		jobs = append(jobs, plan)
 	}
-	hosts, hasHostSteps := collectPlanDeploymentHosts(jobs)
+	hosts, hasHostSteps := group.CollectPlanDeploymentHosts(jobs)
 	return hosts, hasHostSteps, nil
 }
 
 // RunDeliveryModel runs the same template interpreter and persists the same
 // job, child tasks and control-step receipts as the application deployment UI.
 // The engineering scheduler owns the transaction that binds this receipt.
-func RunDeliveryModel(ctx context.Context, tx *sql.Tx, app, actor, model, name, region string, values []map[string]any) (string, string, error) {
-	return RunDeliveryModelWithRuntime(ctx, tx, app, actor, model, name, region, values, DeliveryRuntimeScope{})
+func RunDeliveryModel(ctx context.Context, tx *sql.Tx, app, actor, modelID, name, region string, values []map[string]any) (string, string, error) {
+	return RunDeliveryModelWithRuntime(ctx, tx, app, actor, modelID, name, region, values, DeliveryRuntimeScope{})
 }
 
-func RunDeliveryModelWithRuntime(ctx context.Context, tx *sql.Tx, app, actor, model, name, region string, values []map[string]any, scope DeliveryRuntimeScope) (string, string, error) {
-	if app == "" || actor == "" || model == "" || strings.TrimSpace(region) == "" {
-		return "", "", modelError("模板或部署环境无效")
+func RunDeliveryModelWithRuntime(ctx context.Context, tx *sql.Tx, app, actor, modelID, name, region string, values []map[string]any, scope DeliveryRuntimeScope) (string, string, error) {
+	if app == "" || actor == "" || modelID == "" || strings.TrimSpace(region) == "" {
+		return "", "", contract.ModelError("模板或部署环境无效")
 	}
-	if err := lockModelWrites(ctx, tx); err != nil {
+	if err := contract.LockModelWrites(ctx, tx); err != nil {
 		return "", "", err
 	}
-	setup := document{"amId": model, "jobName": name, "regions": region, "timeOut": "3600"}
-	s := service{iacInstallMinion: scope.IACInstallMinion, provider: scope.Provider, credentialKey: scope.CredentialKey, authorizeRuntimeWrite: scope.Authorize, parameterEnvironment: scope.Environment, parameterApp: scope.EnvironmentApp, authorizeParameterDefaults: scope.AuthorizeDefaults}
-	s.authorizeProtectedParameterDefaults = scope.AuthorizeProtectedDefaults
-	s.authorizeDeploymentDictionary = scope.AuthorizeDeploymentDictionary
-	s.authorizeStackDeploy = scope.AuthorizeStackDeploy
-	s.iacAgent, s.modelFileApproval = scope.IACAgent, scope.ModelFileApproval
-	plan, err := s.submitDeploymentModel(ctx, tx, app, actor, scope.Action, model, setup, deliveryInputs(values))
+	setup := contract.Document{"amId": modelID, "jobName": name, "regions": region, "timeOut": "3600"}
+	s := deliveryGroupService(scope)
+	plan, err := s.SubmitDeploymentModel(ctx, tx, app, actor, scope.Action, modelID, setup, deliveryInputs(values))
 	if err != nil {
 		return "", "", err
 	}
 	if scope.AuthorizeProtectedTarget != nil {
-		hosts, hasHostSteps := collectPlanDeploymentHosts([]*deploymentJob{plan})
+		hosts, hasHostSteps := group.CollectPlanDeploymentHosts([]*contract.DeploymentJob{plan})
 		resolvedTarget, verifiedChange, err := scope.AuthorizeProtectedTarget(ctx, tx, scope.DeclaredTarget, scope.ChangePlanID, hosts, !hasHostSteps)
 		if err != nil {
-			return "", "", modelError(err.Error())
+			return "", "", contract.ModelError(err.Error())
 		}
 		if resolvedTarget != "" || verifiedChange != "" {
 			if resolvedTarget != "" {
-				plan.job["targetEnvironment"] = resolvedTarget
+				plan.Job["targetEnvironment"] = resolvedTarget
 			}
 			if verifiedChange != "" {
-				plan.job["changePlanId"] = verifiedChange
+				plan.Job["changePlanId"] = verifiedChange
 			}
-			if err := saveDocument(ctx, tx, modelJobFamily, plan.job.string("jobId"), plan.job); err != nil {
+			if err := contract.SaveDocument(ctx, tx, contract.ModelJobFamily, plan.Job.String("jobId"), plan.Job); err != nil {
 				return "", "", err
 			}
 		}
 	}
-	return plan.job.string("jobId"), plan.job.string("status"), nil
+	return plan.Job.String("jobId"), plan.Job.String("status"), nil
 }
 
 // RunDeliveryGroup binds the engineering run to the same persisted template
 // group and member jobs that the application deployment UI displays.
-func RunDeliveryGroup(ctx context.Context, tx *sql.Tx, app, actor, group, name string, values []map[string]any) (string, string, error) {
-	return RunDeliveryGroupWithRuntime(ctx, tx, app, actor, group, name, values, DeliveryRuntimeScope{})
+func RunDeliveryGroup(ctx context.Context, tx *sql.Tx, app, actor, groupID, name string, values []map[string]any) (string, string, error) {
+	return RunDeliveryGroupWithRuntime(ctx, tx, app, actor, groupID, name, values, DeliveryRuntimeScope{})
 }
 
-func RunDeliveryGroupWithRuntime(ctx context.Context, tx *sql.Tx, app, actor, group, name string, values []map[string]any, scope DeliveryRuntimeScope) (string, string, error) {
-	if app == "" || actor == "" || group == "" || strings.TrimSpace(name) == "" {
-		return "", "", modelError("运行组或任务名称无效")
+func RunDeliveryGroupWithRuntime(ctx context.Context, tx *sql.Tx, app, actor, groupID, name string, values []map[string]any, scope DeliveryRuntimeScope) (string, string, error) {
+	if app == "" || actor == "" || groupID == "" || strings.TrimSpace(name) == "" {
+		return "", "", contract.ModelError("运行组或任务名称无效")
 	}
-	if err := lockModelWrites(ctx, tx); err != nil {
+	if err := contract.LockModelWrites(ctx, tx); err != nil {
 		return "", "", err
 	}
-	s := service{iacInstallMinion: scope.IACInstallMinion, provider: scope.Provider, credentialKey: scope.CredentialKey, authorizeRuntimeWrite: scope.Authorize, parameterEnvironment: scope.Environment, parameterApp: scope.EnvironmentApp, authorizeParameterDefaults: scope.AuthorizeDefaults}
-	s.authorizeProtectedParameterDefaults = scope.AuthorizeProtectedDefaults
-	s.authorizeDeploymentDictionary = scope.AuthorizeDeploymentDictionary
-	s.authorizeStackDeploy = scope.AuthorizeStackDeploy
-	s.iacAgent, s.modelFileApproval = scope.IACAgent, scope.ModelFileApproval
-	defaults := s.localDeploymentDefaults(app, actor, scope.Action)
-	run, jobs, err := s.submitDeploymentGroupVersionWithDefaultsAndJobs(ctx, tx, app, actor, scope.Action, group, "", name, 3600, deliveryInputs(values), nil, defaults)
+	s := deliveryGroupService(scope)
+	defaults := s.LocalDeploymentDefaults(app, actor, scope.Action)
+	run, jobs, err := s.SubmitDeploymentGroupVersionWithDefaultsAndJobs(ctx, tx, app, actor, scope.Action, groupID, "", name, 3600, deliveryInputs(values), nil, defaults)
 	if err != nil {
 		return "", "", err
 	}
 	if scope.AuthorizeProtectedTarget != nil {
-		hosts, hasHostSteps := collectPlanDeploymentHosts(jobs)
+		hosts, hasHostSteps := group.CollectPlanDeploymentHosts(jobs)
 		resolvedTarget, verifiedChange, err := scope.AuthorizeProtectedTarget(ctx, tx, scope.DeclaredTarget, scope.ChangePlanID, hosts, !hasHostSteps)
 		if err != nil {
-			return "", "", modelError(err.Error())
+			return "", "", contract.ModelError(err.Error())
 		}
 		if resolvedTarget != "" || verifiedChange != "" {
 			if resolvedTarget != "" {
@@ -173,24 +174,24 @@ func RunDeliveryGroupWithRuntime(ctx context.Context, tx *sql.Tx, app, actor, gr
 			if verifiedChange != "" {
 				run["changePlanId"] = verifiedChange
 			}
-			if err := saveDocument(ctx, tx, modelGroupJobFamily, run.string("id"), run); err != nil {
+			if err := contract.SaveDocument(ctx, tx, contract.ModelGroupJobFamily, run.String("id"), run); err != nil {
 				return "", "", err
 			}
 		}
 	}
-	return run.string("id"), run.string("status"), nil
+	return run.String("id"), run.String("status"), nil
 }
 
 // DeliveryModelFileRevision identifies exactly the engineering template graph
 // covered by a file-risk admission. An empty revision needs no file approval.
-func DeliveryModelFileRevision(ctx context.Context, tx *sql.Tx, app, id string, group bool) (string, error) {
+func DeliveryModelFileRevision(ctx context.Context, tx *sql.Tx, app, id string, isGroup bool) (string, error) {
 	var parts []string
 	var usesFile bool
 	seen := make(map[string]bool)
 	budget := 1000
 	var visitModel func(string, int) error
-	var visitSteps func([]document, int) error
-	visitSteps = func(steps []document, depth int) error {
+	var visitSteps func([]contract.Document, int) error
+	visitSteps = func(steps []contract.Document, depth int) error {
 		if depth >= 30 {
 			return nil
 		}
@@ -202,15 +203,15 @@ func DeliveryModelFileRevision(ctx context.Context, tx *sql.Tx, app, id string, 
 			if step["disable"] == true {
 				continue
 			}
-			switch step.string("stepType") {
+			switch step.String("stepType") {
 			case "sendFile":
 				usesFile = true
 			case "app":
-				if err := visitModel(step.string("amId"), depth+1); err != nil {
+				if err := visitModel(step.String("amId"), depth+1); err != nil {
 					return err
 				}
 			case "common":
-				children, err := readCommonSteps(step)
+				children, err := contract.ReadCommonSteps(step)
 				if err == nil {
 					if err := visitSteps(children, depth+1); err != nil {
 						return err
@@ -225,7 +226,7 @@ func DeliveryModelFileRevision(ctx context.Context, tx *sql.Tx, app, id string, 
 			return nil
 		}
 		seen[id], budget = true, budget-1
-		row, err := findDocument(ctx, tx, modelFamily, id, "amId", app, true)
+		row, err := contract.FindDocument(ctx, tx, contract.ModelFamily, id, "amId", app, true)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -236,11 +237,11 @@ func DeliveryModelFileRevision(ctx context.Context, tx *sql.Tx, app, id string, 
 		if err != nil {
 			return err
 		}
-		parts = append(parts, resourceNetworkID(id, string(raw)))
-		return visitSteps(row.objects("steps"), depth)
+		parts = append(parts, contract.ResourceNetworkID(id, string(raw)))
+		return visitSteps(row.Objects("steps"), depth)
 	}
-	if group {
-		row, err := findDocument(ctx, tx, modelGroupFamily, id, "id", app, false)
+	if isGroup {
+		row, err := contract.FindDocument(ctx, tx, contract.ModelGroupFamily, id, "id", app, false)
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", nil
 		}
@@ -251,9 +252,9 @@ func DeliveryModelFileRevision(ctx context.Context, tx *sql.Tx, app, id string, 
 		if err != nil {
 			return "", err
 		}
-		parts = append(parts, resourceNetworkID(id, row.string("defaultFlageId"), string(raw)))
-		for _, member := range row.objects("amMembers") {
-			if err := visitModel(member.string("amId"), 0); err != nil {
+		parts = append(parts, contract.ResourceNetworkID(id, row.String("defaultFlageId"), string(raw)))
+		for _, member := range row.Objects("amMembers") {
+			if err := visitModel(member.String("amId"), 0); err != nil {
 				return "", err
 			}
 		}
@@ -263,18 +264,18 @@ func DeliveryModelFileRevision(ctx context.Context, tx *sql.Tx, app, id string, 
 	if !usesFile {
 		return "", nil
 	}
-	return resourceNetworkID(append([]string{"engineering-model-file-v1", app, id}, parts...)...), nil
+	return contract.ResourceNetworkID(append([]string{"engineering-model-file-v1", app, id}, parts...)...), nil
 }
 
-func deliveryInputs(values []map[string]any) map[string]document {
-	input := map[string]document{}
+func deliveryInputs(values []map[string]any) map[string]contract.Document {
+	input := map[string]contract.Document{}
 	for _, v := range values {
-		k := document(v).string("key")
+		k := contract.Document(v).String("key")
 		if k == "" {
-			k = document(v).string("name")
+			k = contract.Document(v).String("name")
 		}
 		if k != "" {
-			input[k] = document(v)
+			input[k] = contract.Document(v)
 		}
 	}
 	return input
