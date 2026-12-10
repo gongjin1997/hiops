@@ -1,9 +1,11 @@
 package preparation
 
 import (
+	"archive/zip"
 	"bytes"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -13,12 +15,27 @@ import (
 	"github.com/xuri/excelize/v2"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
+	"hiops/internal/objectstore"
 )
 
 const BookLimit = 16 << 20
 const BookUnzipLimit = 64 << 20
+const BookJSONBodyLimit = 64 << 10
 const dictionarySheet = "dataDictionary"
 const DictionarySheet = dictionarySheet
+
+var (
+	ErrWorkbookTooLarge      = errors.New("工作簿文件超过大小限制")
+	ErrWorkbookUnzipTooLarge = errors.New("工作簿解压内容超过大小限制")
+)
+
+type WorkbookInputError struct {
+	Result wire.Result
+}
+
+func (e *WorkbookInputError) Error() string {
+	return e.Result.Message
+}
 
 var dictionaryColumns = []wire.Column{
 	{Key: "id", Title: "id", Width: 22}, {Key: "pid", Title: "父id", Width: 22},
@@ -90,7 +107,67 @@ func BoundedBookRows(reader io.Reader, columns []wire.Column, rowLimit int) ([]w
 }
 
 func OpenBook(reader io.Reader) (*excelize.File, error) {
-	return excelize.OpenReader(reader, excelize.Options{UnzipSizeLimit: BookUnzipLimit, UnzipXMLSizeLimit: BookLimit, RawCellValue: true})
+	raw, err := io.ReadAll(io.LimitReader(reader, BookLimit+1))
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			return nil, fmt.Errorf("%w: %v", ErrWorkbookTooLarge, err)
+		}
+		return nil, err
+	}
+	if int64(len(raw)) > BookLimit {
+		return nil, ErrWorkbookTooLarge
+	}
+	if err := verifyZipUnzipLimit(raw, BookUnzipLimit); err != nil {
+		return nil, err
+	}
+	f, err := excelize.OpenReader(bytes.NewReader(raw), excelize.Options{UnzipSizeLimit: BookUnzipLimit, UnzipXMLSizeLimit: BookLimit, RawCellValue: true})
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unzip size") {
+			return nil, fmt.Errorf("%w: %v", ErrWorkbookUnzipTooLarge, err)
+		}
+		return nil, err
+	}
+	return f, nil
+}
+
+func verifyZipUnzipLimit(raw []byte, maxUnzip int64) error {
+	if len(raw) < 4 || raw[0] != 'P' || raw[1] != 'K' {
+		return nil
+	}
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		return err
+	}
+	var declared uint64
+	limit := uint64(maxUnzip)
+	for _, entry := range zr.File {
+		if entry.UncompressedSize64 > limit || declared > limit-entry.UncompressedSize64 {
+			return ErrWorkbookUnzipTooLarge
+		}
+		declared += entry.UncompressedSize64
+	}
+	remaining := maxUnzip
+	scratch := make([]byte, 32<<10)
+	for _, entry := range zr.File {
+		if entry.FileInfo().IsDir() {
+			continue
+		}
+		rc, err := entry.Open()
+		if err != nil {
+			return err
+		}
+		n, copyErr := io.CopyBuffer(io.Discard, io.LimitReader(rc, remaining+1), scratch)
+		_ = rc.Close()
+		if n > remaining || errors.Is(copyErr, zip.ErrFormat) {
+			return ErrWorkbookUnzipTooLarge
+		}
+		if copyErr != nil {
+			return copyErr
+		}
+		remaining -= n
+	}
+	return nil
 }
 
 func SheetRows(f *excelize.File, columns []wire.Column, rowLimit int, inlineCells func(int, []string) ([]string, error)) ([]wire.Object, error) {
@@ -156,53 +233,109 @@ func RegisterImports(mux *http.ServeMux, base wire.Service, wrap func(http.Handl
 	}, save)
 }
 
+// ReadWorkbookUpload reads a delivery spreadsheet from either a multipart file
+// upload ("file") or an object-storage reference while enforcing request size,
+// object size, unzip limits, and multipart temp-file cleanup.
+func ReadWorkbookUpload(
+	w http.ResponseWriter,
+	r *http.Request,
+	mode string,
+	storage objectstore.ObjectStore,
+	emptyPathMessage string,
+	read func(BookSource) ([]wire.Object, error),
+) ([]wire.Object, error) {
+	if emptyPathMessage == "" {
+		emptyPathMessage = "文件路径不能为空"
+	}
+	if mode == "file" {
+		if r.ContentLength > BookLimit {
+			return nil, ErrWorkbookTooLarge
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, BookLimit)
+		if err := r.ParseMultipartForm(4 << 20); err != nil {
+			if r.MultipartForm != nil {
+				defer r.MultipartForm.RemoveAll()
+			}
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				return nil, fmt.Errorf("%w: %v", ErrWorkbookTooLarge, err)
+			}
+			return nil, err
+		}
+		if r.MultipartForm != nil {
+			defer r.MultipartForm.RemoveAll()
+		}
+		f, _, err := r.FormFile("file")
+		if err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				return nil, fmt.Errorf("%w: %v", ErrWorkbookTooLarge, err)
+			}
+			return nil, err
+		}
+		defer f.Close()
+		return read(f)
+	}
+	if r.ContentLength > BookJSONBodyLimit {
+		return nil, ErrWorkbookTooLarge
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, BookJSONBodyLimit)
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			return nil, fmt.Errorf("%w: %v", ErrWorkbookTooLarge, err)
+		}
+		return nil, err
+	}
+	data, problem := wire.ParseJSON(string(raw), '{')
+	if problem != "" {
+		return nil, &WorkbookInputError{Result: wire.Bad(problem + "  请检查参数中的JSON类型参数")}
+	}
+	obj := wire.AsObject(data)
+	if obj == nil {
+		return nil, &WorkbookInputError{Result: wire.Result{Code: "201", Message: "api请求数据解析失败"}}
+	}
+	key := wire.Str(obj["filePath"])
+	if strings.TrimSpace(key) == "" {
+		return nil, &WorkbookInputError{Result: wire.Bad(emptyPathMessage)}
+	}
+	if strings.HasSuffix(key, "/") {
+		return nil, &WorkbookInputError{Result: wire.Bad("文件路径不能以/结尾")}
+	}
+	raw, err = storage.GetLimited(r.Context(), strings.TrimSpace(wire.Str(obj["bucketName"])), key, BookLimit)
+	if err != nil {
+		if errors.Is(err, objectstore.ErrObjectTooLarge) {
+			return nil, fmt.Errorf("%w: %v", ErrWorkbookTooLarge, err)
+		}
+		return nil, err
+	}
+	return read(bytes.NewReader(raw))
+}
+
+func WriteWorkbookError(w http.ResponseWriter, r *http.Request, err error) {
+	var inputErr *WorkbookInputError
+	if errors.As(err, &inputErr) {
+		wire.Write(w, r, inputErr.Result)
+		return
+	}
+	if errors.Is(err, ErrWorkbookTooLarge) {
+		wire.WriteStatus(w, r, http.StatusRequestEntityTooLarge, wire.Result{Code: "413", Message: ErrWorkbookTooLarge.Error()})
+		return
+	}
+	if errors.Is(err, ErrWorkbookUnzipTooLarge) {
+		wire.WriteStatus(w, r, http.StatusUnprocessableEntity, wire.Result{Code: "422", Message: ErrWorkbookUnzipTooLarge.Error()})
+		return
+	}
+	wire.Write(w, r, wire.SystemError())
+}
+
 func RegisterBookImports(mux *http.ServeMux, base wire.Service, wrap func(http.Handler) http.Handler, opts wire.Options, path string, read func(BookSource) ([]wire.Object, error), save BookSave) {
 	for _, mode := range []string{"file", httpx.LegacyStoreType} {
 		wire.MountExact(mux, wrap, "POST", path+"/"+mode, func(w http.ResponseWriter, r *http.Request) {
-			r.Body = http.MaxBytesReader(w, r.Body, BookLimit)
-			var reader BookSource
-			if mode == "file" {
-				f, _, err := r.FormFile("file")
-				if r.MultipartForm != nil {
-					defer r.MultipartForm.RemoveAll()
-				}
-				if err != nil {
-					wire.Write(w, r, wire.SystemError())
-					return
-				}
-				defer f.Close()
-				reader = f
-			} else {
-				raw, err := io.ReadAll(r.Body)
-				if err != nil {
-					wire.Write(w, r, wire.SystemError())
-					return
-				}
-				data, problem := wire.ParseJSON(string(raw), '{')
-				if problem != "" {
-					wire.Write(w, r, wire.Bad(problem+"  请检查参数中的JSON类型参数"))
-					return
-				}
-				obj := wire.AsObject(data)
-				key := wire.Str(obj["filePath"])
-				if strings.TrimSpace(key) == "" {
-					wire.Write(w, r, wire.Bad("文件路径不能为空"))
-					return
-				}
-				if strings.HasSuffix(key, "/") {
-					wire.Write(w, r, wire.Bad("文件路径不能以/结尾"))
-					return
-				}
-				raw, err = opts.Storage.GetLimited(r.Context(), wire.Str(obj["bucketName"]), key, BookLimit)
-				if err != nil || len(raw) > BookLimit {
-					wire.Write(w, r, wire.SystemError())
-					return
-				}
-				reader = bytes.NewReader(raw)
-			}
-			records, err := read(reader)
+			records, err := ReadWorkbookUpload(w, r, mode, opts.Storage, "文件路径不能为空", read)
 			if err != nil {
-				wire.Write(w, r, wire.SystemError())
+				WriteWorkbookError(w, r, err)
 				return
 			}
 			WriteTx(base, w, r, func(tx *sql.Tx) (wire.Result, error) { return save(tx, r, records) })

@@ -16,6 +16,10 @@ type Response struct {
 }
 
 func Write(w http.ResponseWriter, r *http.Request, result Response) {
+	WriteStatus(w, r, http.StatusOK, result)
+}
+
+func WriteStatus(w http.ResponseWriter, r *http.Request, status int, result Response) {
 	w.Header().Set("Content-Type", responseMediaType(r.Header.Values("Accept")))
 	var body bytes.Buffer
 	encoder := json.NewEncoder(&body)
@@ -25,6 +29,9 @@ func Write(w http.ResponseWriter, r *http.Request, result Response) {
 	}
 	payload := bytes.TrimSuffix(body.Bytes(), []byte{'\n'})
 	w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+	if status > 0 && status != http.StatusOK {
+		w.WriteHeader(status)
+	}
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(payload)
 	}

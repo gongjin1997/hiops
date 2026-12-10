@@ -3,6 +3,7 @@ package preparation
 import (
 	"bytes"
 	"database/sql"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -11,7 +12,6 @@ import (
 
 	"github.com/xuri/excelize/v2"
 	"hiops/internal/delivery/wire"
-	"hiops/internal/httpx"
 )
 
 const sheetName = "serviceList"
@@ -73,7 +73,7 @@ func ReadBook(reader io.Reader) ([]wire.Object, error) {
 }
 
 func readBook(reader io.Reader) ([]wire.Object, error) {
-	f, err := excelize.OpenReader(reader)
+	f, err := OpenBook(reader)
 	if err != nil {
 		return nil, err
 	}
@@ -82,26 +82,39 @@ func readBook(reader io.Reader) ([]wire.Object, error) {
 	if len(tabs) == 0 {
 		return nil, nil
 	}
-	rows, err := f.GetRows(tabs[0])
+	rows, err := f.Rows(tabs[0])
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return []wire.Object{}, rows.Error()
+	}
+	header, err := rows.Columns()
 	if err != nil {
 		return nil, err
 	}
 	certIdx := -1
-	if len(rows) > 0 {
-		for idx, h := range rows[0] {
-			if strings.TrimSpace(h) == certReplaceCol.Title || strings.EqualFold(strings.TrimSpace(h), certReplaceCol.Key) {
-				certIdx = idx
-				break
-			}
-		}
-		if certIdx < 0 && len(rows[0]) > len(serviceCols) {
-			certIdx = len(serviceCols)
+	for idx, h := range header {
+		if strings.TrimSpace(h) == certReplaceCol.Title || strings.EqualFold(strings.TrimSpace(h), certReplaceCol.Key) {
+			certIdx = idx
+			break
 		}
 	}
+	if certIdx < 0 && len(header) > len(serviceCols) {
+		certIdx = len(serviceCols)
+	}
 	records := []wire.Object{}
-	for i, row := range rows {
-		if i == 0 || len(row) == 0 {
+	for rows.Next() {
+		row, err := rows.Columns()
+		if err != nil {
+			return nil, err
+		}
+		if len(row) == 0 {
 			continue
+		}
+		if len(records) >= 5000 {
+			return nil, errors.New("工作簿最多可导入 5000 行")
 		}
 		item := wire.Object{}
 		for j, c := range serviceCols[:14] {
@@ -123,6 +136,9 @@ func readBook(reader io.Reader) ([]wire.Object, error) {
 			item[certReplaceCol.Key] = strings.TrimSpace(row[certIdx])
 		}
 		records = append(records, item)
+	}
+	if err := rows.Error(); err != nil {
+		return nil, err
 	}
 	return records, nil
 }
@@ -199,67 +215,7 @@ func (s service) registerSheets(mux *http.ServeMux, wrap func(http.Handler) http
 			_, _ = w.Write(buf.Bytes())
 		}
 	})
-	for _, mode := range []string{"file", httpx.LegacyStoreType} {
-		wire.MountExact(mux, wrap, "POST", CatalogPrefix+"/import/"+mode, func(w http.ResponseWriter, r *http.Request) {
-			var reader io.Reader
-			if mode == "file" {
-				f, _, err := r.FormFile("file")
-				if err != nil {
-					wire.Write(w, r, wire.SystemError())
-					return
-				}
-				defer f.Close()
-				if r.MultipartForm != nil {
-					defer r.MultipartForm.RemoveAll()
-				}
-				reader = f
-			} else {
-				raw, err := io.ReadAll(r.Body)
-				if err != nil {
-					wire.Write(w, r, wire.SystemError())
-					return
-				}
-				data, problem := wire.ParseJSON(string(raw), '{')
-				if problem != "" {
-					wire.Write(w, r, wire.Bad(problem+"  请检查参数中的JSON类型参数"))
-					return
-				}
-				obj := wire.AsObject(data)
-				key := wire.Str(obj["filePath"])
-				if strings.TrimSpace(key) == "" {
-					wire.Write(w, r, wire.Bad("文件路径不能为空"))
-					return
-				}
-				if strings.HasSuffix(key, "/") {
-					wire.Write(w, r, wire.Bad("文件路径不能以/结尾"))
-					return
-				}
-				raw, err = opts.Storage.Get(r.Context(), wire.Str(obj["bucketName"]), key)
-				if err != nil {
-					wire.Write(w, r, wire.SystemError())
-					return
-				}
-				reader = bytes.NewReader(raw)
-			}
-			records, err := readBook(reader)
-			if err != nil {
-				wire.Write(w, r, wire.SystemError())
-				return
-			}
-			tx, err := s.DB.BeginTx(r.Context(), nil)
-			if err != nil {
-				wire.Write(w, r, wire.DBError())
-				return
-			}
-			defer tx.Rollback()
-			res, err := saveBook(tx, r, records)
-			if err == nil && res.Code == "200" {
-				err = tx.Commit()
-			}
-			if err != nil {
-				res = wire.DBError()
-			}
-			wire.Write(w, r, res)
-		})
-	}
+	RegisterBookImports(mux, s.Service, wrap, opts, CatalogPrefix+"/import", func(source BookSource) ([]wire.Object, error) {
+		return readBook(source)
+	}, saveBook)
 }

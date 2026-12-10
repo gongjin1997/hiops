@@ -2,7 +2,6 @@ package specification
 
 import (
 	"bufio"
-	"bytes"
 	"database/sql"
 	"encoding/csv"
 	"fmt"
@@ -36,7 +35,9 @@ var specificationColumnsV535 = append(append([]wire.Column(nil), specificationCo
 
 func (s service) registerSpecificationBooks(mux *http.ServeMux, wrap func(http.Handler) http.Handler, opts wire.Options) {
 	wire.MountExact(mux, wrap, http.MethodGet, SpecificationPrefix+"/export/all", s.exportSpecifications)
-	wire.MountExact(mux, wrap, http.MethodPost, SpecificationPrefix+"/import/file", s.importSpecificationFile)
+	wire.MountExact(mux, wrap, http.MethodPost, SpecificationPrefix+"/import/file", func(w http.ResponseWriter, r *http.Request) {
+		s.importSpecificationFile(w, r, opts)
+	})
 	wire.MountExact(mux, wrap, http.MethodPost, SpecificationPrefix+"/import/"+httpx.LegacyStoreType, func(w http.ResponseWriter, r *http.Request) {
 		s.importSpecificationObjectStore(w, r, opts)
 	})
@@ -69,57 +70,23 @@ func (s service) exportSpecifications(w http.ResponseWriter, r *http.Request) {
 	preparation.SendBook(w, r, specificationSheet, specificationSheet, cols, items)
 }
 
-func (s service) importSpecificationFile(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, preparation.BookLimit)
-	file, _, err := r.FormFile("file")
-	if r.MultipartForm != nil {
-		defer r.MultipartForm.RemoveAll()
-	}
+func (s service) importSpecificationFile(w http.ResponseWriter, r *http.Request, opts wire.Options) {
+	rows, err := preparation.ReadWorkbookUpload(w, r, "file", opts.Storage, "对象存储地址不能为空", func(source preparation.BookSource) ([]wire.Object, error) {
+		return readSpecificationBook(source)
+	})
 	if err != nil {
-		wire.Write(w, r, wire.SystemError())
+		preparation.WriteWorkbookError(w, r, err)
 		return
 	}
-	defer file.Close()
-	s.importSpecificationBook(w, r, file)
+	preparation.WriteTx(s.Service, w, r, func(tx *sql.Tx) (wire.Result, error) { return saveSpecificationBook(tx, r, rows) })
 }
 
 func (s service) importSpecificationObjectStore(w http.ResponseWriter, r *http.Request, opts wire.Options) {
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, preparation.BookLimit))
+	rows, err := preparation.ReadWorkbookUpload(w, r, httpx.LegacyStoreType, opts.Storage, "对象存储地址不能为空", func(source preparation.BookSource) ([]wire.Object, error) {
+		return readSpecificationBook(source)
+	})
 	if err != nil {
-		wire.Write(w, r, wire.SystemError())
-		return
-	}
-	value, problem := wire.ParseJSON(string(raw), '{')
-	if problem != "" {
-		wire.Write(w, r, wire.Bad(problem+"  请检查参数中的JSON类型参数"))
-		return
-	}
-	data := wire.AsObject(value)
-	if data == nil {
-		wire.Write(w, r, wire.Result{Code: "201", Message: "api请求数据解析失败"})
-		return
-	}
-	key := wire.Str(data["filePath"])
-	if key == "" {
-		wire.Write(w, r, wire.Bad("对象存储地址不能为空"))
-		return
-	}
-	if strings.HasSuffix(key, "/") {
-		wire.Write(w, r, wire.Bad("文件路径不能以/结尾"))
-		return
-	}
-	raw, err = opts.Storage.Get(r.Context(), strings.TrimSpace(wire.Str(data["bucketName"])), key)
-	if err != nil || len(raw) > preparation.BookLimit {
-		wire.Write(w, r, wire.SystemError())
-		return
-	}
-	s.importSpecificationBook(w, r, bytes.NewReader(raw))
-}
-
-func (s service) importSpecificationBook(w http.ResponseWriter, r *http.Request, input io.Reader) {
-	rows, err := readSpecificationBook(input)
-	if err != nil {
-		wire.Write(w, r, wire.SystemError())
+		preparation.WriteWorkbookError(w, r, err)
 		return
 	}
 	preparation.WriteTx(s.Service, w, r, func(tx *sql.Tx) (wire.Result, error) { return saveSpecificationBook(tx, r, rows) })
