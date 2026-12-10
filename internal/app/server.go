@@ -249,6 +249,9 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	if err = applySchema(ctx, tx); err != nil {
 		return nil, fmt.Errorf("initialize schema: %w", err)
 	}
+	if err = iam.SeedBuiltinRolesTx(ctx, tx); err != nil {
+		return nil, fmt.Errorf("seed builtin iam roles: %w", err)
+	}
 	var exists bool
 	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM iam_users WHERE is_admin)").Scan(&exists); err != nil {
 		return nil, err
@@ -267,15 +270,15 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 		if _, err = tx.ExecContext(ctx, "INSERT INTO env_environments(id,name) VALUES ('main','默认环境')"); err != nil {
 			return nil, err
 		}
-		if _, err = tx.ExecContext(ctx, "INSERT INTO iam_memberships VALUES ('main','initial-admin','admin')"); err != nil {
-			return nil, err
+		if err = iam.SyncLegacyPlatformAdminBindingTx(ctx, tx, "initial-admin", true, "system"); err != nil {
+			return nil, fmt.Errorf("bind initial platform admin: %w", err)
+		}
+		if err = iam.SyncLegacyMembershipBindingTx(ctx, tx, "main", "initial-admin", "admin", "system"); err != nil {
+			return nil, fmt.Errorf("bind initial env admin: %w", err)
 		}
 		if err = audit(ctx, tx, "main", "initial-admin", "environment.create", "默认环境"); err != nil {
 			return nil, err
 		}
-	}
-	if err = iam.SeedBuiltinRolesTx(ctx, tx); err != nil {
-		return nil, fmt.Errorf("seed builtin iam roles: %w", err)
 	}
 	if err = upgradeRegisteredEnvironmentStoragesTx(ctx, tx); err != nil {
 		return nil, fmt.Errorf("upgrade environment storages: %w", err)

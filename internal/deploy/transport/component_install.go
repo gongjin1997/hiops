@@ -68,7 +68,7 @@ func (s *Service) authorizeIACInstallActor(ctx context.Context, tx *sql.Tx, orde
  WHERE m.project_id=$1 AND m.user_id=$2 AND m.role='admin' AND ` + activeLocalAccount + `
  AND NOT EXISTS(SELECT 1 FROM iam_policy_env_bindings WHERE env=$1 AND NOT enabled)`
 	if stable {
-		query += " FOR SHARE OF m,u"
+		query += " FOR SHARE OF u"
 	}
 	var role string
 	err := tx.QueryRowContext(ctx, query, order.Project, order.Actor).Scan(&role)

@@ -95,9 +95,8 @@ INSERT INTO audit_platform_logs(id,occurred_at,actor_id,actor_name,action,resour
 		t.Fatal(projects)
 	}
 	call("GET", logs, nil, nil, 401)
-	if _, err = db.Exec("UPDATE iam_users SET is_admin=false WHERE id='initial-admin'; UPDATE iam_memberships SET role='viewer' WHERE user_id='initial-admin'"); err != nil {
-		t.Fatal(err)
-	}
+	setTestPlatformAdmin(t, db, "initial-admin", false)
+	setTestEnvRole(t, db, "main", "initial-admin", "viewer")
 	call("GET", lookup, nil, admin, 200)
 	call("POST", dict, map[string]any{}, admin, 403)
 	call("GET", logs, nil, admin, 403)
@@ -159,14 +158,10 @@ func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 	if v := hit("GET", param+"?extAppids=svc&key=env.token&decrypt=true", nil, 200)["data"].([]any)[0].(map[string]any)["value"]; v != "synthetic-parameter-secret" {
 		t.Fatal("decrypt after masked edit")
 	}
-	if _, err = db.Exec("UPDATE iam_memberships SET role='viewer' WHERE project_id='main' AND user_id='initial-admin'"); err != nil {
-		t.Fatal(err)
-	}
+	setTestEnvRole(t, db, "main", "initial-admin", "viewer")
 	hit("GET", param+"?extAppids=svc&decrypt=true", nil, 403)
 	hit("PUT", param, entry, 403)
-	if _, err = db.Exec("UPDATE iam_memberships SET role='admin' WHERE project_id='main' AND user_id='initial-admin'"); err != nil {
-		t.Fatal(err)
-	}
+	setTestEnvRole(t, db, "main", "initial-admin", "admin")
 	if hit("DELETE", param, secret, 200)["code"] != "200" {
 		t.Fatal("delete")
 	}
@@ -249,9 +244,7 @@ func TestBasicScriptLibraryAndJobLogs(t *testing.T) {
 	if call("GET", prefix+"/job/log?jobOid=other", nil)["code"] == "200" {
 		t.Fatal("foreign job leaked")
 	}
-	if _, err = db.Exec("UPDATE iam_memberships SET role='viewer' WHERE project_id='main' AND user_id='initial-admin'"); err != nil {
-		t.Fatal(err)
-	}
+	setTestEnvRole(t, db, "main", "initial-admin", "viewer")
 	identityRequest(t, h, "POST", prefix+"/script", entry, actor, 403, nil)
 }
 
@@ -282,9 +275,7 @@ func TestSoftwareArchitectureAndReleaseRank(t *testing.T) {
 	}
 	// External microservice registry routes (applicationInfo/*) are removed in P3-08.
 	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/foundation/api/applicationInfo/queryMicroServices", map[string]string{"appid": "app-a"}, cookie, 404, nil)
-	if _, err = db.Exec("UPDATE iam_memberships SET role='viewer' WHERE project_id='main' AND user_id='initial-admin'"); err != nil {
-		t.Fatal(err)
-	}
+	setTestEnvRole(t, db, "main", "initial-admin", "viewer")
 	req("GET", software.SoftwareRankPath, nil, 403)
 }
 

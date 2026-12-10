@@ -212,9 +212,18 @@ func (s *Service) submitInstalledServiceOperation(w http.ResponseWriter, r *http
 // A later grant cannot revive work from a withdrawn grant.
 func readInstalledServiceAuthority(ctx context.Context, tx *sql.Tx, project, actor string) (string, error) {
 	var version string
-	err := tx.QueryRowContext(ctx, `SELECT m.xmin::text||':'||u.xmin::text
- FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
- WHERE m.project_id=$1 AND m.user_id=$2 AND m.role='admin' AND `+activeLocalAccount+` FOR SHARE OF m,u`, project, actor).Scan(&version)
+	err := tx.QueryRowContext(ctx, `SELECT b.id || ':' || b.xmin::text || ':' || u.xmin::text
+ FROM iam_users u
+ JOIN iam_bindings b ON b.scope_type='environment' AND b.scope_env_id=$1
+   AND (
+     (b.subject_type='user' AND b.subject_id=u.id)
+     OR (b.subject_type='group' AND EXISTS(SELECT 1 FROM iam_group_members gm WHERE gm.group_id=b.subject_id AND gm.user_id=u.id))
+   )
+ JOIN iam_roles r ON r.id=b.role_id AND r.code='env_admin'
+ WHERE u.id=$2 AND `+activeLocalAccount+`
+ ORDER BY b.id
+ LIMIT 1
+ FOR SHARE OF u,b`, project, actor).Scan(&version)
 	return version, err
 }
 

@@ -14,6 +14,7 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 
 	"hiops/internal/testkit"
 )
@@ -179,4 +180,37 @@ func provisionEnvironmentMember(t *testing.T, request testJSONRequest, environme
 	post("POST", "/account/activate", map[string]string{"code": code, "password": password}, 200)
 	post("PUT", "/system/environments/"+environment+"/members/"+id, map[string]string{"role": role}, 200)
 	return id
+}
+
+func setTestEnvRole(t *testing.T, db *sql.DB, envID, userID, role string) {
+	t.Helper()
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := iam.SyncLegacyMembershipBindingTx(t.Context(), tx, envID, userID, role, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setTestPlatformAdmin(t *testing.T, db *sql.DB, userID string, isAdmin bool) {
+	t.Helper()
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(t.Context(), `UPDATE iam_users SET is_admin=$1 WHERE id=$2`, isAdmin, userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := iam.SyncLegacyPlatformAdminBindingTx(t.Context(), tx, userID, isAdmin, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
 }

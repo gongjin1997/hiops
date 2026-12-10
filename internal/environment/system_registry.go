@@ -209,7 +209,7 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 	// Hold the membership while a scoped admin changes repository settings.
 	if !admin {
 		var role string
-		err = tx.QueryRowContext(ctx, `SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE`, env, actor.ID).Scan(&role)
+		err = tx.QueryRowContext(ctx, `SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, env, actor.ID).Scan(&role)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && role != "admin" {
 			fail(w, 404, "环境不存在或尚未授权管理")
 			return

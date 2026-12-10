@@ -65,7 +65,7 @@ func (s *Service) authorizeLegacyRoutes(r *http.Request, tx *sql.Tx, write bool,
 		if err := lockReleaseProject(ctx, tx, env); err != nil {
 			return false, err
 		}
-		lock = " FOR SHARE OF m,u"
+		lock = " FOR SHARE OF u"
 	}
 	role, err := deliveryMemberRole(ctx, tx, env, actor, lock)
 	if errors.Is(err, sql.ErrNoRows) {

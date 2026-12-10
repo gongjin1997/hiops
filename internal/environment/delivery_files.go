@@ -360,7 +360,7 @@ func (s *Service) writeDeliveryFile(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	role, err := deliveryMemberRole(ctx, tx, library.env, actor.ID, " FOR SHARE OF m,u")
+	role, err := deliveryMemberRole(ctx, tx, library.env, actor.ID, " FOR SHARE OF u")
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, http.StatusNotFound, "环境不存在或尚未授权")
 		return

@@ -103,7 +103,7 @@ func (s *Service) queueCorrelatedNodeAction(r *http.Request, action, hostname, a
 	}
 	var role string
 	err = tx.QueryRowContext(ctx, `SELECT m.role FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
-WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active' FOR SHARE OF m,u`, project, actor).Scan(&role)
+WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active' FOR SHARE OF u`, project, actor).Scan(&role)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && role != "admin" {
 		return "", true, errNodeLifecycleAuthority
 	}

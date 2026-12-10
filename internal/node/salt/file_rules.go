@@ -76,7 +76,7 @@ func (s saltService) saltFileRuleOperation(w http.ResponseWriter, r *http.Reques
 	defer tx.Rollback()
 	var role string
 	err = tx.QueryRowContext(ctx, `SELECT m.role FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
-	WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active' FOR SHARE OF m,u`, v.Environment, v.ID).Scan(&role)
+	WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active' FOR SHARE OF u`, v.Environment, v.ID).Scan(&role)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && role != "admin" {
 		return nil, configError("需要当前环境管理员")
 	}

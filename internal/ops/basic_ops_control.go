@@ -203,7 +203,7 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
 		return "", e
 	}
 	var role string
-	e = tx.QueryRowContext(ctx, "SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE", project, actor).Scan(&role)
+	e = tx.QueryRowContext(ctx, "SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2", project, actor).Scan(&role)
 	if errors.Is(e, sql.ErrNoRows) || e == nil && ranks[role] < ranks["operator"] {
 		return "", &releaseError{Status: 403, Message: "需要当前环境的操作权限"}
 	}

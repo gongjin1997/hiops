@@ -12,6 +12,7 @@ import (
 	"hiops/internal/app"
 	"hiops/internal/delivery"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 
 	"net"
 	"net/http"
@@ -1107,8 +1108,10 @@ func TestNodeLifecycleLeasesPostgres(t *testing.T) {
 		t.Fatalf("migration 61 did not create the lifecycle queue: installed=%t, error=%v", installed, err)
 	}
 	if _, err := tx.Exec(`INSERT INTO env_environments(id,name) VALUES('managed','Managed'),('outside','Outside');
-INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','lifecycle-test','Lifecycle test','fixture',false);
-INSERT INTO iam_memberships(project_id,user_id,role) VALUES('managed','actor','admin');`); err != nil {
+INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','lifecycle-test','Lifecycle test','fixture',false);`); err != nil {
+		t.Fatal(err)
+	}
+	if err := iam.SyncLegacyMembershipBindingTx(t.Context(), tx, "managed", "actor", "admin", "test"); err != nil {
 		t.Fatal(err)
 	}
 	for _, node := range []struct{ id, project, name, address string }{
@@ -1280,9 +1283,7 @@ INSERT INTO iam_memberships(project_id,user_id,role) VALUES('managed','actor','a
 	if _, matched, err := queueByID("stop", "node-a"); err != nil || !matched {
 		t.Fatalf("new request for updated registration: matched=%t (%v)", matched, err)
 	}
-	if _, err := db.Exec("UPDATE iam_memberships SET role='viewer' WHERE user_id='actor' AND project_id='managed'"); err != nil {
-		t.Fatal(err)
-	}
+	setTestEnvRole(t, db, "managed", "actor", "viewer")
 	if out := call("node-a", agentproto.LifecycleClaimPath, "", 200); !strings.Contains(out.Body.String(), `"work":null`) {
 		t.Fatalf("revoked actor's operation was claimed: %s", out.Body)
 	}

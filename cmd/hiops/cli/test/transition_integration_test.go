@@ -563,7 +563,8 @@ func TestTransitionConfigInstalledEnvironmentAndAppIDThroughYAML(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO env_environments(id,name) VALUES('custom-prod','定制生产环境')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO iam_memberships(project_id,user_id,role) VALUES('custom-prod','initial-admin','admin')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by)
+SELECT 'bind-custom-prod-admin','user','initial-admin',id,'environment','custom-prod','','test' FROM iam_roles WHERE code='env_admin'`); err != nil {
 		t.Fatal(err)
 	}
 	// Select custom-prod as active environment.

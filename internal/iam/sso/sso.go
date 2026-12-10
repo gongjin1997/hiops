@@ -708,13 +708,17 @@ INSERT INTO iam_users(id,username,name,email,password_hash,is_admin,account_stat
 VALUES($1,$2,$3,$4,$5,false,'active')`, userID, username, displayName, ext.Email, passHash); err != nil {
 				return Actor{}, err
 			}
-			// Default read-only binding in installed environment.
+			// Default read-only binding in installed environment (iam_bindings is the sole source of truth).
 			defEnv := s.LegacyProject()
 			if defEnv != "" {
 				var envExists bool
-				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1)`, defEnv).Scan(&envExists); err == nil && envExists {
-					_, _ = tx.ExecContext(ctx, `INSERT INTO iam_memberships(project_id,user_id,role) VALUES($1,$2,'viewer') ON CONFLICT DO NOTHING`, defEnv, userID)
-					_ = s.SyncLegacyMembershipBindingTx(ctx, tx, defEnv, userID, "viewer", "sso:"+rec.Kind)
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1)`, defEnv).Scan(&envExists); err != nil {
+					return Actor{}, err
+				}
+				if envExists {
+					if err := s.SyncLegacyMembershipBindingTx(ctx, tx, defEnv, userID, "viewer", "sso:"+rec.Kind); err != nil {
+						return Actor{}, err
+					}
 				}
 			}
 			if err := accountEvent(ctx, tx, userID, userID, "sso.auto_provision."+rec.Kind); err != nil {

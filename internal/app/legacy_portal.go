@@ -27,22 +27,22 @@ func (s *Server) portalAccess(w http.ResponseWriter, r *http.Request, admin bool
 	} else {
 		a, ok = s.actor(w, r)
 		if ok {
-			var role string
-			err := s.DB.QueryRowContext(r.Context(), "SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2", s.legacyProject(), a.ID).Scan(&role)
-			if err == nil {
-				a.Role = role
-			} else if errors.Is(err, sql.ErrNoRows) && a.IsAdmin && strings.HasPrefix(r.URL.Path, iam.MenuPrefix) {
-				a.Role = "admin"
-			} else if errors.Is(err, sql.ErrNoRows) {
-				if iamRole, hasIAM := iam.AuthorizedEnvRole(r.Context(), s.legacyProject()); hasIAM {
-					a.Role = iamRole
-				} else {
+			if iamRole, hasIAM := iam.AuthorizedEnvRole(r.Context(), s.legacyProject()); hasIAM {
+				a.Role = iamRole
+			} else {
+				var role string
+				err := s.DB.QueryRowContext(r.Context(), "SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2", s.legacyProject(), a.ID).Scan(&role)
+				if err == nil {
+					a.Role = role
+				} else if errors.Is(err, sql.ErrNoRows) && a.IsAdmin && strings.HasPrefix(r.URL.Path, iam.MenuPrefix) {
+					a.Role = "admin"
+				} else if errors.Is(err, sql.ErrNoRows) {
 					fail(w, 403, "没有该环境的访问权限")
 					ok = false
+				} else {
+					internalError(w, err)
+					ok = false
 				}
-			} else {
-				internalError(w, err)
-				ok = false
 			}
 		}
 	}

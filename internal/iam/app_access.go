@@ -198,7 +198,7 @@ func (s *Service) authorizeDeploymentAction(ctx context.Context, tx *sql.Tx, act
 		if err := lockReleaseProject(ctx, tx, environment); err != nil {
 			return false, err
 		}
-		query += " FOR SHARE OF m,u"
+		query += " FOR SHARE OF u"
 	}
 	var role string
 	err := tx.QueryRowContext(ctx, query, environment, actor).Scan(&role)

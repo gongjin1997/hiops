@@ -200,6 +200,21 @@ func attachTestCSRF(client *http.Client, req *http.Request) {
 	testkit.AttachCSRF(client, req)
 }
 
+func setTestEnvRole(t *testing.T, db *sql.DB, envID, userID, role string) {
+	t.Helper()
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := iam.SyncLegacyMembershipBindingTx(t.Context(), tx, envID, userID, role, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func freshIntegrationDB(t *testing.T, dsn string) *sql.DB {
 	t.Helper()
 	return testkit.FreshDB(t, dsn)

@@ -75,14 +75,11 @@ func TestSchedulePostgres(t *testing.T) {
 	}
 	for _, user := range []string{"initial-admin", "operator-a", "operator-b", "viewer"} {
 		if user != "initial-admin" {
-			role := "operator"
 			roleCode := "env_operator"
 			if user == "viewer" {
-				role = user
 				roleCode = "env_viewer"
 			}
 			exec(`INSERT INTO iam_users(id,username,name,password_hash) VALUES($1,$1,$1,'fixture')`, user)
-			exec(`INSERT INTO iam_memberships(project_id,user_id,role) VALUES('main',$1,$2)`, user, role)
 			exec(`INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by) SELECT 'bind-env-main-'||$1,'user',$1,id,'environment','main','','test' FROM iam_roles WHERE code=$2`, user, roleCode)
 		}
 		exec(`INSERT INTO iam_sessions(token_hash,user_id,expires_at) VALUES($1,$2,clock_timestamp()+interval '1 hour')`, tokenDigest("schedule-fixture-"+user), user)
@@ -223,7 +220,6 @@ func TestSchedulePostgres(t *testing.T) {
 	in.Name, in.MissedPolicy = "revoked", "latest"
 	var revoked scheduleRecord
 	a.request("POST", "/schedules", "operator-a", "", in, 201, &revoked)
-	exec(`DELETE FROM iam_memberships WHERE project_id='main' AND user_id='operator-a'`)
 	exec(`DELETE FROM iam_bindings WHERE subject_type='user' AND subject_id='operator-a' AND scope_env_id='main'`)
 	if err := s.ExecuteDueSchedule(ctx, "main", revoked.ID, start.Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
@@ -235,7 +231,6 @@ func TestSchedulePostgres(t *testing.T) {
 	}
 	blocked := revokedPath + "/runs/" + detail.Occurrences[0].ID + "/replay"
 	a.request("POST", blocked, "initial-admin", "", nil, 403, nil)
-	exec(`INSERT INTO iam_memberships(project_id,user_id,role) VALUES('main','operator-a','operator')`)
 	exec(`INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by) SELECT 'bind-env-main-operator-a-restore','user','operator-a',id,'environment','main','','test' FROM iam_roles WHERE code='env_operator'`)
 	exec(`UPDATE env_apps SET restricted=true WHERE project_id='main' AND slug='demo'`)
 	a.request("POST", blocked, "initial-admin", "", nil, 403, nil)

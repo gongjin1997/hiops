@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -98,10 +99,13 @@ func EffectiveRoleLabel(roleCode string, isEnvAdmin bool) string {
 	}
 }
 
-type authzQueryer interface {
+// AuthzQueryer abstracts *sql.DB / *sql.Tx for authorization evaluation and testing.
+type AuthzQueryer interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
+
+type authzQueryer = AuthzQueryer
 
 // EnforceSeparationOfDuties enforces 方案 7.3: approval.request:decide and release.change:accept
 // cannot be executed by the applicant/requester themselves.
@@ -118,9 +122,9 @@ func EnforceSeparationOfDuties(permission, actorID, applicantID string) error {
 	return nil
 }
 
-// Evaluate computes an IAM authorization decision against iam_roles, iam_bindings,
-// iam_groups, iam_policies, and legacy memberships/users.is_admin fallback.
-func Evaluate(ctx context.Context, q authzQueryer, req AuthzRequest) (AuthzDecision, error) {
+// Evaluate computes an IAM authorization decision strictly against iam_roles,
+// iam_bindings, iam_groups, and iam_policies.
+func Evaluate(ctx context.Context, q AuthzQueryer, req AuthzRequest) (AuthzDecision, error) {
 	if req.SubjectType == "" {
 		req.SubjectType = SubjectUser
 	}
@@ -168,29 +172,17 @@ func subjectGroups(ctx context.Context, q authzQueryer, subjectType, subjectID s
 }
 
 func evaluatePlatform(ctx context.Context, q authzQueryer, subjectType, subjectID string, groupIDs, needed []string) (AuthzDecision, error) {
-	roleIDs, roleCodes, perms, err := loadBindingsAndPerms(ctx, q, subjectType, subjectID, groupIDs, ScopePlatform, "", "", "")
+	_, roleCodes, perms, permRoles, err := loadBindingsAndPerms(ctx, q, subjectType, subjectID, groupIDs, ScopePlatform, "", "", "")
 	if err != nil {
 		return AuthzDecision{}, err
 	}
-	// Bridge legacy users.is_admin when no explicit platform binding was removed.
-	if subjectType == SubjectUser && len(roleIDs) == 0 {
-		var isAdmin bool
-		err := q.QueryRowContext(ctx, `SELECT u.is_admin FROM iam_users u WHERE u.id=$1 AND `+activeLocalAccount, subjectID).Scan(&isAdmin)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return AuthzDecision{}, err
-		}
-		if isAdmin {
-			roleCodes[RolePlatformAdmin] = true
-			if def, ok := BuiltinRoleByCode(RolePlatformAdmin); ok {
-				for _, p := range def.Permissions {
-					perms[p] = true
-				}
-			}
-		}
-	}
 	for _, p := range needed {
 		if perms[p] {
-			return AuthzDecision{Allowed: true, MatchedRoleCode: highestRoleCode(roleCodes)}, nil
+			matchedRole := highestRoleCode(permRoles[p])
+			if matchedRole == "" {
+				matchedRole = highestRoleCode(roleCodes)
+			}
+			return AuthzDecision{Allowed: true, MatchedRoleCode: matchedRole}, nil
 		}
 	}
 	// If a platform-listing route also accepts an environment-scoped permission (e.g. GET /system/environments
@@ -209,7 +201,7 @@ SELECT EXISTS(
  SELECT 1 FROM iam_bindings b JOIN iam_role_permissions rp ON rp.role_id=b.role_id
  WHERE b.scope_type='environment' AND rp.permission=ANY($1)
    AND ((b.subject_type=$2 AND b.subject_id=$3) OR (b.subject_type='group' AND b.subject_id=ANY($4)))
-) OR EXISTS(SELECT 1 FROM iam_memberships WHERE user_id=$3 AND role='admin')`, pq.Array(envPerms), subjectType, subjectID, pq.Array(groupIDs)).Scan(&hasAny)
+)`, pq.Array(envPerms), subjectType, subjectID, pq.Array(groupIDs)).Scan(&hasAny)
 			if err != nil {
 				return AuthzDecision{}, err
 			}
@@ -219,7 +211,7 @@ SELECT EXISTS(
  SELECT 1 FROM iam_bindings b JOIN iam_role_permissions rp ON rp.role_id=b.role_id
  WHERE b.scope_type='environment' AND rp.permission=ANY($1)
    AND b.subject_type=$2 AND b.subject_id=$3
-) OR ($2='user' AND EXISTS(SELECT 1 FROM iam_memberships WHERE user_id=$3 AND role='admin'))`, pq.Array(envPerms), subjectType, subjectID).Scan(&hasAny)
+)`, pq.Array(envPerms), subjectType, subjectID).Scan(&hasAny)
 			if err != nil {
 				return AuthzDecision{}, err
 			}
@@ -256,31 +248,9 @@ func evaluateEnvironment(ctx context.Context, q authzQueryer, req AuthzRequest, 
 		return AuthzDecision{}, err
 	}
 
-	roleIDs, roleCodes, perms, err := loadBindingsAndPerms(ctx, q, req.SubjectType, req.SubjectID, groupIDs, req.ScopeType, req.EnvID, req.AppID, req.ResourceID)
+	roleIDs, roleCodes, perms, permRoles, err := loadBindingsAndPerms(ctx, q, req.SubjectType, req.SubjectID, groupIDs, req.ScopeType, req.EnvID, req.AppID, req.ResourceID)
 	if err != nil {
 		return AuthzDecision{}, err
-	}
-
-	// Legacy memberships fallback when a user has no explicit iam_bindings in this environment
-	// (e.g., direct SQL inserts in legacy fixtures).
-	if req.SubjectType == SubjectUser && !hasBinding {
-		var legacyRole string
-		err := q.QueryRowContext(ctx, `SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, req.EnvID, req.SubjectID).Scan(&legacyRole)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return AuthzDecision{}, err
-		}
-		if err == nil {
-			hasBinding = true
-			if code := LegacyMemberRoleToBuiltin(legacyRole); code != "" {
-				roleCodes[code] = true
-				if def, ok := BuiltinRoleByCode(code); ok {
-					roleIDs[def.ID] = true
-					for _, p := range def.Permissions {
-						perms[p] = true
-					}
-				}
-			}
-		}
 	}
 
 	if !hasBinding {
@@ -305,6 +275,7 @@ func evaluateEnvironment(ctx context.Context, q authzQueryer, req AuthzRequest, 
 	}
 
 	// Narrowing policies (deny wins over allow), except env_admin is exempt (方案 7.3).
+	allowedPerm := matched
 	if !isEnvAdmin {
 		conds := map[string]string{}
 		for k, v := range req.Conditions {
@@ -318,7 +289,12 @@ func evaluateEnvironment(ctx context.Context, q authzQueryer, req AuthzRequest, 
 		}
 		if conds["environmentClass"] == "" {
 			var envClass string
-			if err := q.QueryRowContext(ctx, `SELECT coalesce(environment_class,'') FROM env_environments WHERE id=$1`, req.EnvID).Scan(&envClass); err == nil && envClass != "" {
+			if err := q.QueryRowContext(ctx, `SELECT coalesce(environment_class,'') FROM env_environments WHERE id=$1`, req.EnvID).Scan(&envClass); err != nil {
+				if !errors.Is(err, sql.ErrNoRows) {
+					log.Printf("iam authz: query environment_class failed env=%s subject=%s: %v", req.EnvID, req.SubjectID, err)
+					return AuthzDecision{}, fmt.Errorf("读取环境类别失败: %w", err)
+				}
+			} else if envClass != "" {
 				conds["environmentClass"] = envClass
 			}
 		}
@@ -335,6 +311,7 @@ func evaluateEnvironment(ctx context.Context, q authzQueryer, req AuthzRequest, 
 			}
 			if polName == "" {
 				anyAllowedAfterPolicy = true
+				allowedPerm = p
 				break
 			}
 			if deniedName == "" {
@@ -352,11 +329,17 @@ func evaluateEnvironment(ctx context.Context, q authzQueryer, req AuthzRequest, 
 		}
 	}
 
+	matchedRole := highestRoleCode(permRoles[allowedPerm])
+	if isEnvAdmin {
+		matchedRole = RoleEnvAdmin
+	} else if matchedRole == "" {
+		matchedRole = highestRoleCode(roleCodes)
+	}
 	return AuthzDecision{
 		Allowed:         true,
 		HasEnvBinding:   true,
 		IsEnvAdmin:      isEnvAdmin,
-		MatchedRoleCode: highestRoleCode(roleCodes),
+		MatchedRoleCode: matchedRole,
 	}, nil
 }
 
@@ -386,10 +369,11 @@ func loadBindingsAndPerms(
 	subjectType, subjectID string,
 	groupIDs []string,
 	scopeType, envID, appID, resourceID string,
-) (map[string]bool, map[string]bool, map[string]bool, error) {
+) (map[string]bool, map[string]bool, map[string]bool, map[string]map[string]bool, error) {
 	roleIDs := map[string]bool{}
 	roleCodes := map[string]bool{}
 	perms := map[string]bool{}
+	permRoles := map[string]map[string]bool{}
 
 	var rows *sql.Rows
 	var err error
@@ -441,22 +425,26 @@ WHERE b.scope_env_id=$1 AND `+scopeFilter+`
 		}
 	}
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var rid, rcode string
 		var perm sql.NullString
 		if err := rows.Scan(&rid, &rcode, &perm); err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 		roleIDs[rid] = true
 		roleCodes[rcode] = true
 		if perm.Valid && perm.String != "" {
 			perms[perm.String] = true
+			if permRoles[perm.String] == nil {
+				permRoles[perm.String] = map[string]bool{}
+			}
+			permRoles[perm.String][rcode] = true
 		}
 	}
-	return roleIDs, roleCodes, perms, rows.Err()
+	return roleIDs, roleCodes, perms, permRoles, rows.Err()
 }
 
 func matchDenyPolicy(
@@ -544,19 +532,9 @@ func (s *Service) EffectivePermissions(ctx context.Context, userID, envID string
 		return nil, nil, err
 	}
 	// Platform permissions
-	pIDs, _, pMap, err := loadBindingsAndPerms(ctx, s.DB, SubjectUser, userID, groups, ScopePlatform, "", "", "")
+	_, _, pMap, _, err := loadBindingsAndPerms(ctx, s.DB, SubjectUser, userID, groups, ScopePlatform, "", "", "")
 	if err != nil {
 		return nil, nil, err
-	}
-	if len(pIDs) == 0 {
-		var isAdmin bool
-		if qErr := s.DB.QueryRowContext(ctx, `SELECT is_admin FROM iam_users WHERE id=$1 AND `+activeLocalAccount, userID).Scan(&isAdmin); qErr == nil && isAdmin {
-			if def, ok := BuiltinRoleByCode(RolePlatformAdmin); ok {
-				for _, p := range def.Permissions {
-					pMap[p] = true
-				}
-			}
-		}
 	}
 	for p := range pMap {
 		platformPerms = append(platformPerms, p)
@@ -565,31 +543,16 @@ func (s *Service) EffectivePermissions(ctx context.Context, userID, envID string
 
 	// Environment permissions (NOTE: platform_admin does NOT automatically receive env permissions!)
 	if envID != "" {
-		hasBinding, err := subjectHasAnyEnvBinding(ctx, s.DB, SubjectUser, userID, groups, envID)
-		if err != nil {
-			return nil, nil, err
-		}
 		eIDs, eCodes, eMap, err := loadAllEnvScopePerms(ctx, s.DB, SubjectUser, userID, groups, envID)
 		if err != nil {
 			return nil, nil, err
 		}
-		if !hasBinding {
-			var legacyRole string
-			if qErr := s.DB.QueryRowContext(ctx, `SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, envID, userID).Scan(&legacyRole); qErr == nil {
-				if code := LegacyMemberRoleToBuiltin(legacyRole); code != "" {
-					eCodes[code] = true
-					if def, ok := BuiltinRoleByCode(code); ok {
-						eIDs[def.ID] = true
-						for _, p := range def.Permissions {
-							eMap[p] = true
-						}
-					}
-				}
-			}
-		}
 		isEnvAdmin := eCodes[RoleEnvAdmin]
 		var envClass string
-		_ = s.DB.QueryRowContext(ctx, `SELECT coalesce(environment_class,'') FROM env_environments WHERE id=$1`, envID).Scan(&envClass)
+		if err := s.DB.QueryRowContext(ctx, `SELECT coalesce(environment_class,'') FROM env_environments WHERE id=$1`, envID).Scan(&envClass); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			log.Printf("iam effective_permissions: query environment_class failed env=%s user=%s: %v", envID, userID, err)
+			return nil, nil, fmt.Errorf("读取环境类别失败: %w", err)
+		}
 		baseConds := map[string]string{"environmentClass": envClass}
 		for p := range eMap {
 			if !isEnvAdmin {

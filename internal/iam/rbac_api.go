@@ -836,6 +836,12 @@ RETURNING id, created_at`,
 		return
 	}
 	if in.SubjectType == SubjectUser {
+		if in.ScopeType == ScopePlatform {
+			if err := syncUserIsAdminFromBindingsTx(r.Context(), tx, in.SubjectID); err != nil {
+				internalError(w, err)
+				return
+			}
+		}
 		if err := RevokeOtherSessionsTx(r.Context(), tx, in.SubjectID, ""); err != nil {
 			internalError(w, err)
 			return
@@ -881,12 +887,12 @@ func (s *Service) deleteBindingScoped(w http.ResponseWriter, r *http.Request, fo
 		return
 	}
 	defer tx.Rollback()
-	var deletedSubType, deletedSubID string
+	var deletedSubType, deletedSubID, deletedScopeType, deletedEnvID string
 	var delErr error
 	if forcedEnvID != "" {
-		delErr = tx.QueryRowContext(r.Context(), `DELETE FROM iam_bindings WHERE id=$1 AND scope_env_id=$2 RETURNING subject_type, subject_id`, bindingID, forcedEnvID).Scan(&deletedSubType, &deletedSubID)
+		delErr = tx.QueryRowContext(r.Context(), `DELETE FROM iam_bindings WHERE id=$1 AND scope_env_id=$2 RETURNING subject_type, subject_id, scope_type, scope_env_id`, bindingID, forcedEnvID).Scan(&deletedSubType, &deletedSubID, &deletedScopeType, &deletedEnvID)
 	} else {
-		delErr = tx.QueryRowContext(r.Context(), `DELETE FROM iam_bindings WHERE id=$1 RETURNING subject_type, subject_id`, bindingID).Scan(&deletedSubType, &deletedSubID)
+		delErr = tx.QueryRowContext(r.Context(), `DELETE FROM iam_bindings WHERE id=$1 RETURNING subject_type, subject_id, scope_type, scope_env_id`, bindingID).Scan(&deletedSubType, &deletedSubID, &deletedScopeType, &deletedEnvID)
 	}
 	if errors.Is(delErr, sql.ErrNoRows) {
 		fail(w, http.StatusNotFound, "绑定不存在")
@@ -897,6 +903,16 @@ func (s *Service) deleteBindingScoped(w http.ResponseWriter, r *http.Request, fo
 		return
 	}
 	if deletedSubType == SubjectUser {
+		if deletedScopeType == ScopePlatform {
+			if err := syncUserIsAdminFromBindingsTx(r.Context(), tx, deletedSubID); err != nil {
+				internalError(w, err)
+				return
+			}
+		}
+		if err := cleanupRevokedUserEnvPointersTx(r.Context(), tx, deletedEnvID, deletedSubID); err != nil {
+			internalError(w, err)
+			return
+		}
 		if err := RevokeOtherSessionsTx(r.Context(), tx, deletedSubID, ""); err != nil {
 			internalError(w, err)
 			return

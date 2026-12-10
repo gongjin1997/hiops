@@ -446,9 +446,6 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 		_, err = tx.ExecContext(ctx, `UPDATE env_targets SET protected=true WHERE project_id=$1 AND slug=$2`, v.ID, v.DefaultTarget)
 	}
 	if err == nil {
-		_, err = tx.ExecContext(ctx, `INSERT INTO iam_memberships(project_id,user_id,role) VALUES($1,$2,'admin')`, v.ID, actor.ID)
-	}
-	if err == nil {
 		err = iam.SyncLegacyMembershipBindingTx(ctx, tx, v.ID, actor.ID, "admin", actor.ID)
 	}
 	if err == nil {
@@ -676,7 +673,14 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 		internalError(w, err)
 		return
 	}
-	if remove && member.Role == "" {
+	var hasAnyDirectBinding bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM iam_bindings WHERE subject_type='user' AND subject_id=$1 AND scope_env_id=$2
+)`, target, environment).Scan(&hasAnyDirectBinding); err != nil {
+		internalError(w, err)
+		return
+	}
+	if remove && member.Role == "" && !hasAnyDirectBinding {
 		fail(w, 404, "环境成员不存在")
 		return
 	}
@@ -686,8 +690,12 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 	}
 	if member.Role == "admin" && in.Role != "admin" {
 		var another bool
-		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
- WHERE m.project_id=$1 AND m.role='admin' AND u.id<>$2 AND `+activeLocalAccount+`)`, environment, target).Scan(&another)
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM iam_bindings b
+ JOIN iam_roles r ON r.id=b.role_id
+ JOIN iam_users u ON u.id=b.subject_id
+ WHERE b.subject_type='user' AND b.scope_type='environment' AND b.scope_env_id=$1
+   AND r.code='env_admin' AND u.id<>$2 AND `+activeLocalAccount+`)`, environment, target).Scan(&another)
 		if err != nil {
 			internalError(w, err)
 			return
@@ -697,24 +705,30 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 			return
 		}
 	}
+	var deletedBindings []iam.RemovedBinding
 	if remove {
-		_, err = tx.ExecContext(ctx, `DELETE FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, environment, target)
-		if err == nil {
-			err = iam.SyncLegacyMembershipBindingTx(ctx, tx, environment, target, "", actor.ID)
-		}
+		deletedBindings, err = iam.RemoveAllUserEnvBindingsTx(ctx, tx, environment, target)
 		if err == nil {
 			err = iam.RevokeOtherSessionsTx(ctx, tx, target, "")
 		}
 		if err == nil {
-			err = audit(ctx, tx, environment, actor.ID, "environment.member.remove", member.Username)
+			summary := member.Username
+			if len(deletedBindings) > 0 {
+				ids := make([]string, 0, len(deletedBindings))
+				for _, b := range deletedBindings {
+					label := b.RoleCode
+					if label == "" {
+						label = b.RoleID
+					}
+					ids = append(ids, label+":"+b.ScopeType)
+				}
+				summary += " [" + strings.Join(ids, ",") + "]"
+			}
+			err = audit(ctx, tx, environment, actor.ID, "environment.member.remove", summary)
 		}
 	} else if member.Role != in.Role {
 		prevRole := member.Role
-		_, err = tx.ExecContext(ctx, `INSERT INTO iam_memberships(project_id,user_id,role) VALUES($1,$2,$3)
- ON CONFLICT(project_id,user_id) DO UPDATE SET role=EXCLUDED.role`, environment, target, in.Role)
-		if err == nil {
-			err = iam.SyncLegacyMembershipBindingTx(ctx, tx, environment, target, in.Role, actor.ID)
-		}
+		err = iam.SyncLegacyMembershipBindingTx(ctx, tx, environment, target, in.Role, actor.ID)
 		if err == nil && prevRole != "" {
 			err = iam.RevokeOtherSessionsTx(ctx, tx, target, "")
 		}
@@ -731,7 +745,10 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if remove {
-		writeJSON(w, 200, map[string]bool{"ok": true})
+		if deletedBindings == nil {
+			deletedBindings = []iam.RemovedBinding{}
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "deletedBindings": deletedBindings})
 		return
 	}
 	writeJSON(w, 200, member)

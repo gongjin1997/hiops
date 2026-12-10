@@ -314,7 +314,12 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		})
 		var re *releaseError
 		if errors.As(err, &re) && re.Status == http.StatusUnauthorized && usernamePattern.MatchString(normUser) {
-			if locked, lErr := s.checkAndApplyLockout(r.Context(), normUser, ip); lErr == nil && locked {
+			locked, lErr := s.checkAndApplyLockout(r.Context(), normUser, ip)
+			if lErr != nil {
+				internalError(w, lErr)
+				return
+			}
+			if locked {
 				fail(w, http.StatusLocked, "连续登录失败次数过多，账号已锁定 15 分钟")
 				return
 			}
@@ -339,12 +344,18 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 			SourceIP:     ip,
 		})
 		if strings.TrimSpace(in.TOTPCode) != "" || strings.TrimSpace(in.RecoveryCode) != "" {
-			if locked, lErr := s.checkAndApplyLockout(r.Context(), normUser, ip); lErr == nil && locked {
+			locked, lErr := s.checkAndApplyLockout(r.Context(), normUser, ip)
+			if lErr != nil {
+				internalError(w, lErr)
+				return
+			}
+			if locked {
 				fail(w, http.StatusLocked, "连续验证失败次数过多，账号已锁定 15 分钟")
 				return
 			}
-		} else {
-			s.recordLoginAttempt(r.Context(), normUser, ip, false)
+		} else if rErr := s.recordLoginAttempt(r.Context(), normUser, ip, false); rErr != nil {
+			internalError(w, rErr)
+			return
 		}
 		writeJSON(w, http.StatusUnauthorized, map[string]any{
 			"error":       "请输入有效的双因素动态验证码或恢复码",
@@ -360,7 +371,10 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	s.recordLoginAttempt(r.Context(), normUser, ip, true)
+	if rErr := s.recordLoginAttempt(r.Context(), normUser, ip, true); rErr != nil {
+		internalError(w, rErr)
+		return
+	}
 	_, _ = s.DB.ExecContext(r.Context(), `UPDATE iam_users SET locked_until=NULL WHERE id=$1 AND locked_until IS NOT NULL`, id)
 	actor, err := s.issueSession(w, r, id, hash)
 	if err != nil {

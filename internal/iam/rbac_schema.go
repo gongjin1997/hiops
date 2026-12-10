@@ -91,6 +91,162 @@ CREATE TABLE IF NOT EXISTS iam_menu_settings(
 );
 `
 
+// SingleSourceAuthzSchema enforces 方案 7.3 / 问题 17 ("授权只有一个来源"):
+//  1. Creates upgrade_leftovers (shared with P4-14) to record any role conflicts
+//     between legacy iam_memberships and iam_bindings (iam_bindings wins).
+//  2. Backfills any legacy iam_memberships rows missing from iam_bindings.
+//  3. Drops the legacy iam_memberships table and replaces it with a read-only SQL
+//     VIEW derived strictly from iam_bindings + iam_roles (highest built-in role).
+//
+// Fully idempotent across fresh install, replay, and step upgrade (Migration v143).
+const SingleSourceAuthzSchema = `
+CREATE TABLE IF NOT EXISTS upgrade_leftovers (
+  id bigserial PRIMARY KEY,
+  migration int NOT NULL,
+  source text NOT NULL,
+  item_key text NOT NULL,
+  reason text NOT NULL,
+  payload jsonb NOT NULL,
+  recorded_at timestamptz NOT NULL DEFAULT now()
+);
+
+DO $$
+DECLARE
+  mem_kind char;
+BEGIN
+  SELECT c.relkind INTO mem_kind
+  FROM pg_class c
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = current_schema() AND c.relname = 'iam_memberships';
+
+  IF mem_kind = 'r' THEN
+    INSERT INTO iam_roles(id, code, name, scope_type, builtin, description)
+    VALUES
+      ('role-platform-admin', 'platform_admin', '平台管理员', 'platform', true, '系统管理全部权限，不含具体环境业务权限'),
+      ('role-env-admin', 'env_admin', '环境管理员', 'environment', true, '环境内全部权限'),
+      ('role-env-operator', 'env_operator', '环境操作员', 'environment', true, '环境内业务写与执行权限'),
+      ('role-env-auditor', 'env_auditor', '环境审计员', 'environment', true, '环境内只读及审计日志查看权限'),
+      ('role-env-viewer', 'env_viewer', '只读成员', 'environment', true, '环境内只读权限')
+    ON CONFLICT (code) DO NOTHING;
+
+    INSERT INTO iam_bindings(id, subject_type, subject_id, role_id, scope_type, scope_env_id, scope_id, created_by)
+    SELECT 'bind-pa-' || u.id, 'user', u.id, r.id, 'platform', '', '', 'system'
+    FROM iam_users u
+    CROSS JOIN iam_roles r
+    WHERE u.is_admin AND u.id <> 'demo-user' AND r.code = 'platform_admin'
+    ON CONFLICT (subject_type, subject_id, role_id, scope_type, scope_env_id, scope_id) DO NOTHING;
+
+    WITH ranked_bindings AS (
+      SELECT DISTINCT ON (b.scope_env_id, b.subject_id)
+        b.scope_env_id AS project_id,
+        b.subject_id AS user_id,
+        CASE r.code
+          WHEN 'env_admin' THEN 'admin'
+          WHEN 'env_operator' THEN 'operator'
+          WHEN 'env_auditor' THEN 'auditor'
+          ELSE 'viewer'
+        END AS binding_role,
+        r.code AS binding_role_code
+      FROM iam_bindings b
+      JOIN iam_roles r ON r.id = b.role_id
+      WHERE b.subject_type = 'user'
+        AND b.scope_type = 'environment'
+        AND b.scope_env_id <> ''
+        AND r.builtin = true
+        AND r.code IN ('env_admin', 'env_operator', 'env_auditor', 'env_viewer')
+      ORDER BY b.scope_env_id, b.subject_id,
+        CASE r.code WHEN 'env_admin' THEN 4 WHEN 'env_operator' THEN 3 WHEN 'env_auditor' THEN 2 ELSE 1 END DESC
+    )
+    INSERT INTO upgrade_leftovers(migration, source, item_key, reason, payload)
+    SELECT 143, 'iam_memberships', m.project_id || ':' || m.user_id,
+      '环境成员表与角色绑定角色不一致，以角色绑定为准',
+      jsonb_build_object(
+        'projectId', m.project_id,
+        'userId', m.user_id,
+        'membershipRole', m.role,
+        'bindingRole', rb.binding_role,
+        'bindingRoleCode', rb.binding_role_code
+      )
+    FROM iam_memberships m
+    JOIN ranked_bindings rb ON rb.project_id = m.project_id AND rb.user_id = m.user_id
+    WHERE m.user_id <> 'demo-user' AND m.role <> rb.binding_role;
+
+    INSERT INTO iam_bindings(id, subject_type, subject_id, role_id, scope_type, scope_env_id, scope_id, created_by)
+    SELECT 'bind-v143-' || md5(m.project_id || ':' || m.user_id || ':' || r.code),
+      'user', m.user_id, r.id, 'environment', m.project_id, '', 'system'
+    FROM iam_memberships m
+    JOIN iam_roles r ON r.code = CASE m.role
+      WHEN 'admin' THEN 'env_admin'
+      WHEN 'operator' THEN 'env_operator'
+      WHEN 'auditor' THEN 'env_auditor'
+      ELSE 'env_viewer'
+    END
+    WHERE m.user_id <> 'demo-user'
+      AND NOT EXISTS (
+        SELECT 1 FROM iam_bindings b
+        WHERE b.subject_type = 'user'
+          AND b.subject_id = m.user_id
+          AND b.scope_type = 'environment'
+          AND b.scope_env_id = m.project_id
+      )
+    ON CONFLICT (subject_type, subject_id, role_id, scope_type, scope_env_id, scope_id) DO NOTHING;
+
+    DROP TABLE iam_memberships CASCADE;
+  END IF;
+END $$;
+
+CREATE OR REPLACE VIEW iam_memberships AS
+WITH direct_and_group AS (
+  SELECT b.scope_env_id AS project_id, b.subject_id AS user_id, r.code
+  FROM iam_bindings b
+  JOIN iam_roles r ON r.id = b.role_id
+  WHERE b.subject_type = 'user'
+    AND b.scope_type = 'environment'
+    AND b.scope_env_id <> ''
+    AND r.builtin = true
+    AND r.code IN ('env_admin', 'env_operator', 'env_auditor', 'env_viewer')
+  UNION ALL
+  SELECT b.scope_env_id AS project_id, gm.user_id AS user_id, r.code
+  FROM iam_bindings b
+  JOIN iam_roles r ON r.id = b.role_id
+  JOIN iam_group_members gm ON gm.group_id = b.subject_id
+  WHERE b.subject_type = 'group'
+    AND b.scope_type = 'environment'
+    AND b.scope_env_id <> ''
+    AND r.builtin = true
+    AND r.code IN ('env_admin', 'env_operator', 'env_auditor', 'env_viewer')
+)
+SELECT DISTINCT ON (project_id, user_id)
+  project_id,
+  user_id,
+  CASE code
+    WHEN 'env_admin' THEN 'admin'
+    WHEN 'env_operator' THEN 'operator'
+    WHEN 'env_auditor' THEN 'auditor'
+    ELSE 'viewer'
+  END AS role
+FROM direct_and_group
+ORDER BY project_id, user_id,
+  CASE code
+    WHEN 'env_admin' THEN 4
+    WHEN 'env_operator' THEN 3
+    WHEN 'env_auditor' THEN 2
+    ELSE 1
+  END DESC;
+`
+
+// RemovedBinding summarizes one iam_bindings row deleted when removing an
+// environment member through the member-management facade (方案 7.3, 问题 17).
+type RemovedBinding struct {
+	ID        string `json:"id"`
+	RoleID    string `json:"roleId"`
+	RoleCode  string `json:"roleCode"`
+	RoleName  string `json:"roleName"`
+	Builtin   bool   `json:"builtin"`
+	ScopeType string `json:"scopeType"`
+	ScopeID   string `json:"scopeId,omitempty"`
+}
+
 // SeedBuiltinRolesTx idempotently upserts the 6 immutable built-in roles and their exact
 // permission sets, and backfills initial platform/environment bindings from existing
 // users.is_admin and memberships rows when not yet present.
@@ -122,18 +278,26 @@ ON CONFLICT(code) DO UPDATE SET
 		}
 	}
 
-	// Backfill platform_admin bindings for existing platform admins (iam_users.is_admin=true).
-	if _, err := tx.ExecContext(ctx, `
+	// Backfill legacy platform/environment bindings ONLY when running on a pre-v143 database
+	// where iam_memberships is still a base table (relkind='r'). After v143 iam_bindings is
+	// the sole source of truth and revoking bindings must not be undone on restart.
+	var isLegacyTable bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname=current_schema() AND c.relname='iam_memberships' AND c.relkind='r'
+)`).Scan(&isLegacyTable); err != nil {
+		return fmt.Errorf("check iam_memberships relkind: %w", err)
+	}
+	if isLegacyTable {
+		if _, err := tx.ExecContext(ctx, `
 INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by)
 SELECT 'bind-pa-'||u.id,'user',u.id,r.id,'platform','','','system'
 FROM iam_users u CROSS JOIN iam_roles r
 WHERE u.is_admin AND u.id<>'demo-user' AND r.code=$1
 ON CONFLICT(subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id) DO NOTHING`, RolePlatformAdmin); err != nil {
-		return fmt.Errorf("backfill platform_admin bindings: %w", err)
-	}
-
-	// Backfill environment-scope bindings from existing memberships when the user has no explicit env binding yet.
-	if _, err := tx.ExecContext(ctx, `
+			return fmt.Errorf("backfill platform_admin bindings: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `
 INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by)
 SELECT 'bind-env-'||m.project_id||'-'||m.user_id||'-'||r.code,'user',m.user_id,r.id,'environment',m.project_id,'','system'
 FROM iam_memberships m
@@ -149,10 +313,97 @@ WHERE m.user_id<>'demo-user'
    WHERE b.subject_type='user' AND b.subject_id=m.user_id AND b.scope_type='environment' AND b.scope_env_id=m.project_id
   )
 ON CONFLICT(subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id) DO NOTHING`,
-		RoleEnvAdmin, RoleEnvOperator, RoleEnvAuditor, RoleEnvViewer); err != nil {
-		return fmt.Errorf("backfill membership bindings: %w", err)
+			RoleEnvAdmin, RoleEnvOperator, RoleEnvAuditor, RoleEnvViewer); err != nil {
+			return fmt.Errorf("backfill membership bindings: %w", err)
+		}
 	}
 
+	return nil
+}
+
+func syncUserIsAdminFromBindingsTx(ctx context.Context, tx *sql.Tx, userID string) error {
+	if userID == "" {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `
+UPDATE iam_users SET is_admin = EXISTS(
+  SELECT 1 FROM iam_bindings b
+  JOIN iam_roles r ON r.id=b.role_id
+  WHERE b.subject_type='user' AND b.subject_id=$1
+    AND b.scope_type='platform' AND r.code=$2
+) WHERE id=$1`, userID, RolePlatformAdmin)
+	return err
+}
+
+// RemoveAllUserEnvBindingsTx removes EVERY direct iam_bindings row (both built-in
+// and custom roles across environment, application, and resource scopes) for userID
+// in envID, cleans up dependent session/policy-member pointers, and returns the
+// deleted bindings for API response and audit (方案 7.3, 问题 17).
+func RemoveAllUserEnvBindingsTx(ctx context.Context, tx *sql.Tx, envID, userID string) ([]RemovedBinding, error) {
+	rows, err := tx.QueryContext(ctx, `
+WITH deleted AS (
+  DELETE FROM iam_bindings
+  WHERE subject_type='user' AND subject_id=$1 AND scope_env_id=$2
+  RETURNING id, role_id, scope_type, scope_id
+)
+SELECT d.id, d.role_id, coalesce(r.code,''), coalesce(r.name,''), coalesce(r.builtin,false), d.scope_type, d.scope_id
+FROM deleted d
+LEFT JOIN iam_roles r ON r.id=d.role_id
+ORDER BY d.scope_type, d.id`, userID, envID)
+	if err != nil {
+		return nil, err
+	}
+	var removed []RemovedBinding
+	for rows.Next() {
+		var item RemovedBinding
+		if err := rows.Scan(&item.ID, &item.RoleID, &item.RoleCode, &item.RoleName, &item.Builtin, &item.ScopeType, &item.ScopeID); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		removed = append(removed, item)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if err := cleanupRevokedUserEnvPointersTx(ctx, tx, envID, userID); err != nil {
+		return nil, err
+	}
+	return removed, nil
+}
+
+func cleanupRevokedUserEnvPointersTx(ctx context.Context, tx *sql.Tx, envID, userID string) error {
+	if envID == "" || userID == "" {
+		return nil
+	}
+	hasRemainingBindingSQL := `
+  NOT EXISTS(
+    SELECT 1 FROM iam_bindings b
+    WHERE b.scope_env_id=$1
+      AND (
+        (b.subject_type='user' AND b.subject_id=$2)
+        OR (b.subject_type='group' AND EXISTS(
+          SELECT 1 FROM iam_group_members gm WHERE gm.group_id=b.subject_id AND gm.user_id=$2
+        ))
+      )
+  )`
+	if _, err := tx.ExecContext(ctx, `
+UPDATE iam_sessions SET environment_id=NULL
+WHERE environment_id=$1 AND user_id=$2 AND `+hasRemainingBindingSQL, envID, userID); err != nil {
+		return err
+	}
+	var hasPolicyMembers bool
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('iam_policy_members') IS NOT NULL`).Scan(&hasPolicyMembers); err != nil {
+		return err
+	}
+	if hasPolicyMembers {
+		if _, err := tx.ExecContext(ctx, `
+DELETE FROM iam_policy_members
+WHERE env=$1 AND user_id=$2 AND `+hasRemainingBindingSQL, envID, userID); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -172,8 +423,10 @@ WHERE b.role_id=r.id AND b.subject_type='user' AND b.subject_id=$1
 	}
 	code := LegacyMemberRoleToBuiltin(legacyRole)
 	if code == "" {
-		_, err := tx.ExecContext(ctx, `DELETE FROM iam_bindings WHERE subject_type='user' AND subject_id=$1 AND scope_type='application' AND scope_env_id=$2`, userID, envID)
-		return err
+		if _, err := tx.ExecContext(ctx, `DELETE FROM iam_bindings WHERE subject_type='user' AND subject_id=$1 AND scope_type='application' AND scope_env_id=$2`, userID, envID); err != nil {
+			return err
+		}
+		return cleanupRevokedUserEnvPointersTx(ctx, tx, envID, userID)
 	}
 	var roleID string
 	if err := tx.QueryRowContext(ctx, `SELECT id FROM iam_roles WHERE code=$1`, code).Scan(&roleID); err != nil {

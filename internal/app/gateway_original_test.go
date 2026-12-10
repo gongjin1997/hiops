@@ -105,9 +105,7 @@ func TestReleasedRouterCallsAndMonitor(t *testing.T) {
 	if e := envDB.QueryRow(`SELECT (SELECT count(*) FROM gateway_calls WHERE has_monitor),(SELECT count(*) FROM gateway_calls WHERE has_preview),EXISTS(SELECT 1 FROM gateway_calls WHERE preview_payload::text LIKE '%client-only%' OR preview_payload::text LIKE '%execution%')`).Scan(&monitors, &samples, &leaked); e != nil || monitors < 5 || samples != 3 || leaked {
 		t.Fatalf("monitor %d samples %d leaked %v error %v", monitors, samples, leaked, e)
 	}
-	if _, e := db.Exec("UPDATE iam_memberships SET role='viewer' WHERE user_id='initial-admin' AND project_id='main'"); e != nil {
-		t.Fatal(e)
-	}
+	setTestEnvRole(t, db, "main", "initial-admin", "viewer")
 	call("GET", "custom", "write-key", nil, 403)
 	call("GET", "custom", "read-key", nil, 200)
 	call("GET", "custom", "never-seen", nil, 400)

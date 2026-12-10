@@ -18,6 +18,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/keyring"
+	"hiops/internal/ops"
 	"hiops/internal/store"
 	"io"
 	"math/big"
@@ -1797,13 +1798,16 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 	}, nil, 200, nil))
 
 	type matrixActor struct {
-		label    string
-		roleCode string
-		isMember bool
-		cookie   *http.Cookie
+		label     string
+		roleCode  string
+		isMember  bool
+		username  string
+		password  string
+		bindingID string
+		cookie    *http.Cookie
 	}
 
-	provisionWithBinding := func(username, roleCode, scopeType, envID string) *http.Cookie {
+	provisionWithBinding := func(username, roleCode, scopeType, envID string) matrixActor {
 		var created struct {
 			Account struct{ ID string }
 			Code    string
@@ -1815,29 +1819,46 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 		identityRequest(t, h, "POST", "/api/v1/account/activate", map[string]string{
 			"code": created.Code, "password": pass,
 		}, nil, 200, nil)
+		bindingID := ""
 		if roleCode != "" {
+			var bRes struct {
+				ID string `json:"id"`
+			}
 			identityRequest(t, h, "POST", "/api/v1/system/bindings", map[string]any{
 				"subjectType": "user",
 				"subjectId":   created.Account.ID,
 				"role":        roleCode,
 				"scopeType":   scopeType,
 				"scopeEnvId":  envID,
-			}, bootstrapCookie, 201, nil)
+			}, bootstrapCookie, 201, &bRes)
+			bindingID = bRes.ID
 		}
-		return identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		cookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
 			"username": username, "password": pass,
 		}, nil, 200, nil))
+		return matrixActor{
+			label:     roleCode,
+			roleCode:  roleCode,
+			isMember:  scopeType == iam.ScopeEnvironment,
+			username:  username,
+			password:  pass,
+			bindingID: bindingID,
+			cookie:    cookie,
+		}
 	}
 
+	outsider := provisionWithBinding("mx-outsider", "", "", "")
+	outsider.label = "outsider"
+	outsider.roleCode = "none"
 	actors := []matrixActor{
 		{label: "unauthenticated", roleCode: "", isMember: false, cookie: nil},
-		{label: "outsider", roleCode: "none", isMember: false, cookie: provisionWithBinding("mx-outsider", "", "", "")},
-		{label: iam.RolePlatformAdmin, roleCode: iam.RolePlatformAdmin, isMember: false, cookie: provisionWithBinding("mx-padmin", iam.RolePlatformAdmin, iam.ScopePlatform, "")},
-		{label: iam.RolePlatformAuditor, roleCode: iam.RolePlatformAuditor, isMember: false, cookie: provisionWithBinding("mx-paudit", iam.RolePlatformAuditor, iam.ScopePlatform, "")},
-		{label: iam.RoleEnvAdmin, roleCode: iam.RoleEnvAdmin, isMember: true, cookie: provisionWithBinding("mx-eadmin", iam.RoleEnvAdmin, iam.ScopeEnvironment, "main")},
-		{label: iam.RoleEnvOperator, roleCode: iam.RoleEnvOperator, isMember: true, cookie: provisionWithBinding("mx-eoper", iam.RoleEnvOperator, iam.ScopeEnvironment, "main")},
-		{label: iam.RoleEnvViewer, roleCode: iam.RoleEnvViewer, isMember: true, cookie: provisionWithBinding("mx-eview", iam.RoleEnvViewer, iam.ScopeEnvironment, "main")},
-		{label: iam.RoleEnvAuditor, roleCode: iam.RoleEnvAuditor, isMember: true, cookie: provisionWithBinding("mx-eaudit", iam.RoleEnvAuditor, iam.ScopeEnvironment, "main")},
+		outsider,
+		provisionWithBinding("mx-padmin", iam.RolePlatformAdmin, iam.ScopePlatform, ""),
+		provisionWithBinding("mx-paudit", iam.RolePlatformAuditor, iam.ScopePlatform, ""),
+		provisionWithBinding("mx-eadmin", iam.RoleEnvAdmin, iam.ScopeEnvironment, "main"),
+		provisionWithBinding("mx-eoper", iam.RoleEnvOperator, iam.ScopeEnvironment, "main"),
+		provisionWithBinding("mx-eview", iam.RoleEnvViewer, iam.ScopeEnvironment, "main"),
+		provisionWithBinding("mx-eaudit", iam.RoleEnvAuditor, iam.ScopeEnvironment, "main"),
 	}
 
 	// Deduplicate routes by method+pattern and skip session-terminating endpoints so shared test cookies stay valid.
@@ -1954,7 +1975,70 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 		identityRequest(t, h, "GET", envRoute, nil, pAdmin, http.StatusNotFound, nil)
 	}
 
-	t.Logf("Verified %d declared /api/v1 routes across %d actors (%d real HTTP matrix checks)", checkedRoutes, len(actors), checkedRoutes*len(actors))
+	// 3. "Revoked" column (问题 17): revoke each built-in role binding and verify that the
+	// user's existing session IMMEDIATELY loses access (403/404) on EVERY declared route
+	// with zero iam_memberships/is_admin fallback.
+	revokedActors := make([]matrixActor, 0, 6)
+	for _, a := range actors[2:] {
+		identityRequest(t, h, "DELETE", "/api/v1/system/bindings/"+a.bindingID, nil, bootstrapCookie, 200, nil)
+		revokedActors = append(revokedActors, matrixActor{
+			label:    "revoked:" + a.label,
+			roleCode: "none",
+			isMember: false,
+			cookie:   a.cookie,
+		})
+	}
+	seenRevoked := map[string]bool{}
+	for _, spec := range specs {
+		key := spec.Method + " " + spec.Pattern
+		if seenRevoked[key] || spec.Pattern == "/logout" || spec.Pattern == "/account/revoke" {
+			continue
+		}
+		seenRevoked[key] = true
+		if expectedMatrixAllow(spec, "none", false) {
+			continue
+		}
+		target := "/api/v1" + substituteMatrixPath(spec.Pattern)
+		for _, a := range revokedActors {
+			var body []byte
+			if spec.Method == http.MethodPost || spec.Method == http.MethodPut || spec.Method == http.MethodPatch {
+				body = []byte(`{}`)
+			}
+			req := httptest.NewRequest(spec.Method, target, bytes.NewReader(body))
+			if body != nil {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			req.AddCookie(a.cookie)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
+				t.Errorf("MATRIX REVOKED DENY (%s) %s %s: got %d, want 403/404 (body=%s)", a.label, spec.Method, spec.Pattern, rec.Code, rec.Body.String())
+			}
+		}
+	}
+	for _, spec := range legacySpecs {
+		target := substituteMatrixPath(spec.Pattern)
+		for _, a := range revokedActors {
+			var body []byte
+			if spec.Method == http.MethodPost || spec.Method == http.MethodPut || spec.Method == http.MethodPatch {
+				body = []byte(`{}`)
+			} else if spec.Method == http.MethodDelete {
+				body = []byte(`[]`)
+			}
+			req := httptest.NewRequest(spec.Method, target, bytes.NewReader(body))
+			if body != nil {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			req.AddCookie(a.cookie)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
+				t.Errorf("LEGACY MATRIX REVOKED DENY (%s) %s %s: got %d, want 403/404 (body=%s)", a.label, spec.Method, spec.Pattern, rec.Code, rec.Body.String())
+			}
+		}
+	}
+
+	t.Logf("Verified %d declared /api/v1 routes across %d active + %d revoked actors", checkedRoutes, len(actors), len(revokedActors))
 }
 
 func TestIAMCustomRolesGroupsBindingsAndNarrowingPolicies(t *testing.T) {
@@ -2336,5 +2420,359 @@ func TestIAMNavigationAndMenuManagementNoVisibility(t *testing.T) {
 	}
 	if !hasKey(auditorNav.Items, "audit") || hasKey(auditorNav.Items, "system") {
 		t.Fatalf("auditor must see audit menu and not system menu: %+v", auditorNav.Items)
+	}
+}
+
+type failingEnvClassQueryer struct {
+	db *sql.DB
+}
+
+func (f failingEnvClassQueryer) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return f.db.QueryContext(ctx, query, args...)
+}
+
+func (f failingEnvClassQueryer) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if strings.Contains(query, "environment_class") && strings.Contains(query, "env_environments") {
+		return f.db.QueryRowContext(ctx, "SELECT 1/0")
+	}
+	return f.db.QueryRowContext(ctx, query, args...)
+}
+
+func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
+	db := openTestDB(t)
+	s, err := New(context.Background(), db, Options{
+		AdminPassword: "SingleSource-Admin!01",
+		Delivery:      delivery.Options{CredentialKey: strings.Repeat("7e", 32)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	h := s.Handler(nil)
+
+	adminCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "admin", "password": "SingleSource-Admin!01",
+	}, nil, 200, nil))
+
+	provisionUser := func(username string, isAdmin bool) (string, string) {
+		var created struct {
+			Account struct{ ID string }
+			Code    string
+		}
+		identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
+			"username": username, "name": username, "isAdmin": isAdmin,
+		}, adminCookie, 201, &created)
+		pass := "UserPass!2026-" + username
+		identityRequest(t, h, "POST", "/api/v1/account/activate", map[string]string{
+			"code": created.Code, "password": pass,
+		}, nil, 200, nil)
+		return created.Account.ID, pass
+	}
+	loginAs := func(username, pass string) *http.Cookie {
+		return identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+			"username": username, "password": pass,
+		}, nil, 200, nil))
+	}
+
+	// Scenario 1 (问题 17): Grant operator via /members, delete all bindings via /bindings ->
+	// BOTH /api/v1 and legacy operator endpoints must reject, and iam_memberships view returns 0 rows.
+	u1ID, u1Pass := provisionUser("ss-user1", false)
+	identityRequest(t, h, "PUT", "/api/v1/system/environments/main/members/"+u1ID, map[string]string{
+		"role": "operator",
+	}, adminCookie, 200, nil)
+	u1Cookie := loginAs("ss-user1", u1Pass)
+	identityRequest(t, h, "GET", "/api/v1/environments/main/overview", nil, u1Cookie, 200, nil)
+	identityRequest(t, h, "POST", ops.BasicPrefix+"/script", map[string]any{
+		"name": "ss-s1", "scriptType": "shell", "content": "echo ok",
+	}, u1Cookie, 200, nil)
+
+	var listBindings struct {
+		Items []iam.BindingView `json:"items"`
+	}
+	identityRequest(t, h, "GET", "/api/v1/environments/main/bindings", nil, adminCookie, 200, &listBindings)
+	deletedCount := 0
+	for _, b := range listBindings.Items {
+		if b.SubjectID == u1ID {
+			identityRequest(t, h, "DELETE", "/api/v1/environments/main/bindings/"+b.ID, nil, adminCookie, 200, nil)
+			deletedCount++
+		}
+	}
+	if deletedCount == 0 {
+		t.Fatal("expected at least one binding for ss-user1")
+	}
+	var viewRows int
+	if err := db.QueryRow(`SELECT count(*) FROM iam_memberships WHERE project_id='main' AND user_id=$1`, u1ID).Scan(&viewRows); err != nil || viewRows != 0 {
+		t.Fatalf("expected 0 rows in iam_memberships view after deleting bindings, got %d (err=%v)", viewRows, err)
+	}
+	u1Cookie = loginAs("ss-user1", u1Pass)
+	identityRequest(t, h, "GET", "/api/v1/environments/main/overview", nil, u1Cookie, http.StatusNotFound, nil)
+	identityRequest(t, h, "POST", ops.BasicPrefix+"/script", map[string]any{
+		"name": "ss-s1-revoked", "scriptType": "shell", "content": "echo no",
+	}, u1Cookie, http.StatusForbidden, nil)
+
+	// Scenario 2 (问题 17): Grant viewer via /members + custom role binding via /bindings ->
+	// DELETE /members/{user} MUST remove BOTH builtin and custom bindings and return deletedBindings.
+	u2ID, u2Pass := provisionUser("ss-user2", false)
+	var customRole struct {
+		ID string `json:"id"`
+	}
+	identityRequest(t, h, "POST", "/api/v1/system/roles", map[string]any{
+		"code":        "custom_script_writer",
+		"name":        "脚本维护自定义角色",
+		"scopeType":   iam.ScopeEnvironment,
+		"permissions": []string{iam.PermOpsRecordRead, iam.PermOpsScriptWrite},
+	}, adminCookie, 201, &customRole)
+	identityRequest(t, h, "PUT", "/api/v1/system/environments/main/members/"+u2ID, map[string]string{
+		"role": "viewer",
+	}, adminCookie, 200, nil)
+	identityRequest(t, h, "POST", "/api/v1/environments/main/bindings", map[string]any{
+		"subjectType": "user",
+		"subjectId":   u2ID,
+		"role":        customRole.ID,
+		"scopeType":   iam.ScopeEnvironment,
+	}, adminCookie, 201, nil)
+	u2Cookie := loginAs("ss-user2", u2Pass)
+	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
+		"scriptName": "ss-s2-v1-custom", "type": "shell", "content": "echo custom-v1",
+	}, u2Cookie, 201, nil)
+	identityRequest(t, h, "POST", ops.BasicPrefix+"/script", map[string]any{
+		"name": "ss-s2-custom", "scriptType": "shell", "content": "echo custom",
+	}, u2Cookie, 200, nil)
+
+	var removeResp struct {
+		OK              bool                 `json:"ok"`
+		DeletedBindings []iam.RemovedBinding `json:"deletedBindings"`
+	}
+	identityRequest(t, h, "DELETE", "/api/v1/system/environments/main/members/"+u2ID, nil, adminCookie, 200, &removeResp)
+	if !removeResp.OK || len(removeResp.DeletedBindings) != 2 {
+		t.Fatalf("expected 2 deletedBindings (builtin + custom), got %+v", removeResp)
+	}
+	var remainingBindings int
+	if err := db.QueryRow(`SELECT count(*) FROM iam_bindings WHERE subject_type='user' AND subject_id=$1 AND scope_env_id='main'`, u2ID).Scan(&remainingBindings); err != nil || remainingBindings != 0 {
+		t.Fatalf("expected 0 remaining bindings for u2, got %d (err=%v)", remainingBindings, err)
+	}
+	u2Cookie = loginAs("ss-user2", u2Pass)
+	identityRequest(t, h, "GET", "/api/v1/environments/main/overview", nil, u2Cookie, http.StatusNotFound, nil)
+	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
+		"scriptName": "ss-s2-v1-revoked", "type": "shell", "content": "echo no",
+	}, u2Cookie, http.StatusNotFound, nil)
+	identityRequest(t, h, "POST", ops.BasicPrefix+"/script", map[string]any{
+		"name": "ss-s2-revoked", "scriptType": "shell", "content": "echo no",
+	}, u2Cookie, http.StatusForbidden, nil)
+
+	// Scenario 3 (问题 17): Grant env_operator ONLY via /bindings (never touching /members) ->
+	// legacy operator endpoints MUST allow and iam_memberships view MUST reflect 'operator'.
+	u3ID, u3Pass := provisionUser("ss-user3", false)
+	identityRequest(t, h, "POST", "/api/v1/environments/main/bindings", map[string]any{
+		"subjectType": "user",
+		"subjectId":   u3ID,
+		"role":        iam.RoleEnvOperator,
+		"scopeType":   iam.ScopeEnvironment,
+	}, adminCookie, 201, nil)
+	var u3ViewRole string
+	if err := db.QueryRow(`SELECT role FROM iam_memberships WHERE project_id='main' AND user_id=$1`, u3ID).Scan(&u3ViewRole); err != nil || u3ViewRole != "operator" {
+		t.Fatalf("expected iam_memberships view role=operator, got %q (err=%v)", u3ViewRole, err)
+	}
+	u3Cookie := loginAs("ss-user3", u3Pass)
+	identityRequest(t, h, "POST", ops.BasicPrefix+"/script", map[string]any{
+		"name": "ss-s3-binding-only", "scriptType": "shell", "content": "echo ok",
+	}, u3Cookie, 200, nil)
+
+	// Scenario 4 (问题 17): Verify initial-admin, env creator, platform_admin binding revocation,
+	// and AdminInitAccount all write iam_bindings directly without fallback.
+	var createdEnv environmentView
+	identityRequest(t, h, "POST", "/api/v1/system/environments", map[string]string{
+		"name": "新业务环境", "class": "staging",
+	}, adminCookie, 201, &createdEnv)
+	var envCreatorRole string
+	if err := db.QueryRow(`SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id='initial-admin'`, createdEnv.ID).Scan(&envCreatorRole); err != nil || envCreatorRole != "admin" {
+		t.Fatalf("expected env creator admin binding, got %q (err=%v)", envCreatorRole, err)
+	}
+	u4ID, u4Pass := provisionUser("ss-padmin", true)
+	u4Cookie := loginAs("ss-padmin", u4Pass)
+	identityRequest(t, h, "GET", "/api/v1/system/roles", nil, u4Cookie, 200, nil)
+	var pAdminBindingID string
+	if err := db.QueryRow(`SELECT b.id FROM iam_bindings b JOIN iam_roles r ON r.id=b.role_id WHERE b.subject_type='user' AND b.subject_id=$1 AND r.code='platform_admin'`, u4ID).Scan(&pAdminBindingID); err != nil {
+		t.Fatalf("expected platform_admin binding for isAdmin=true user: %v", err)
+	}
+	identityRequest(t, h, "DELETE", "/api/v1/system/bindings/"+pAdminBindingID, nil, adminCookie, 200, nil)
+	// Even after SeedBuiltinRolesTx runs again (simulating server restart), revocation MUST persist.
+	txSeed, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := iam.SeedBuiltinRolesTx(t.Context(), txSeed); err != nil {
+		txSeed.Rollback()
+		t.Fatal(err)
+	}
+	if err := txSeed.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	u4Cookie = loginAs("ss-padmin", u4Pass)
+	identityRequest(t, h, "GET", "/api/v1/system/roles", nil, u4Cookie, http.StatusForbidden, nil)
+
+	// Verify iam.AdminInitAccount creates platform_admin + env_admin bindings on a fresh schema.
+	initDB := openTestDB(t)
+	txInit, err := initDB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applySchema(t.Context(), txInit); err != nil {
+		txInit.Rollback()
+		t.Fatal(err)
+	}
+	if err := txInit.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	initRes, err := iam.AdminInitAccount(t.Context(), initDB, "bootadmin", "初始平台管理员", "main")
+	if err != nil {
+		t.Fatalf("AdminInitAccount: %v", err)
+	}
+	var initBindings int
+	if err := initDB.QueryRow(`SELECT count(*) FROM iam_bindings WHERE subject_type='user' AND subject_id=$1`, initRes.UserID).Scan(&initBindings); err != nil || initBindings != 2 {
+		t.Fatalf("expected 2 iam_bindings (platform_admin + env_admin) from AdminInitAccount, got %d (err=%v)", initBindings, err)
+	}
+
+	// Issue 21a: DB read failure when querying env_environments.environment_class MUST fail closed.
+	dec, evalErr := iam.Evaluate(t.Context(), failingEnvClassQueryer{db: db}, iam.AuthzRequest{
+		SubjectType: iam.SubjectUser,
+		SubjectID:   u3ID,
+		ScopeType:   iam.ScopeEnvironment,
+		EnvID:       "main",
+		Permission:  iam.PermOpsScriptWrite,
+	})
+	if evalErr == nil || dec.Allowed {
+		t.Fatalf("expected fail-closed error when environment_class query fails, got allowed=%v err=%v", dec.Allowed, evalErr)
+	}
+
+	// Issue 21b: DB write failure when inserting iam_login_attempts MUST reject login (500) and issue no cookie.
+	if _, err := db.Exec(`
+CREATE OR REPLACE FUNCTION fail_login_attempt_insert() RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'simulated iam_login_attempts write failure';
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER trg_fail_login_attempt BEFORE INSERT ON iam_login_attempts
+FOR EACH ROW EXECUTE FUNCTION fail_login_attempt_insert();`); err != nil {
+		t.Fatal(err)
+	}
+	rec := identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "admin", "password": "SingleSource-Admin!01",
+	}, nil, http.StatusInternalServerError, nil)
+	if identityCookie(rec) != nil {
+		t.Fatal("login issued a session cookie despite iam_login_attempts write failure")
+	}
+	if _, err := db.Exec(`DROP TRIGGER trg_fail_login_attempt ON iam_login_attempts; DROP FUNCTION fail_login_attempt_insert();`); err != nil {
+		t.Fatal(err)
+	}
+	if identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "admin", "password": "SingleSource-Admin!01",
+	}, nil, http.StatusOK, nil)) == nil {
+		t.Fatal("expected login to succeed after removing trigger")
+	}
+}
+
+func TestMigrationV143SingleSourceAuthzThreeWayPostgres(t *testing.T) {
+	// 1. Fresh install: iam_memberships must be a read-only view, upgrade_leftovers must exist.
+	freshDB := openTestDB(t)
+	txFresh, err := freshDB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applySchema(t.Context(), txFresh); err != nil {
+		txFresh.Rollback()
+		t.Fatal(err)
+	}
+	if err := txFresh.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	var relKind string
+	if err := freshDB.QueryRow(`SELECT c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname='iam_memberships'`).Scan(&relKind); err != nil || relKind != "v" {
+		t.Fatalf("expected iam_memberships to be view (v) on fresh install, got %q (err=%v)", relKind, err)
+	}
+	if _, err := freshDB.Exec(`INSERT INTO iam_memberships(project_id,user_id,role) VALUES('main','x','admin')`); err == nil {
+		t.Fatal("expected INSERT into read-only iam_memberships view to fail")
+	}
+
+	// 2. Idempotent replay: applying SingleSourceAuthzSchema again must succeed cleanly.
+	if _, err := freshDB.Exec(iam.SingleSourceAuthzSchema); err != nil {
+		t.Fatalf("idempotent replay of v143 failed: %v", err)
+	}
+
+	// 3. Step upgrade from v142 with legacy memberships (missing + conflicting) and is_admin user.
+	stepDB := openTestDB(t)
+	var pre143 []schemaMigration
+	for _, m := range schemaMigrations() {
+		if m.Version <= 142 {
+			pre143 = append(pre143, m)
+		}
+	}
+	txPre, err := stepDB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyMigrations(t.Context(), txPre, pre143); err != nil {
+		txPre.Rollback()
+		t.Fatal(err)
+	}
+	if err := iam.SeedBuiltinRolesTx(t.Context(), txPre); err != nil {
+		txPre.Rollback()
+		t.Fatal(err)
+	}
+	if _, err := txPre.Exec(`
+INSERT INTO env_environments(id,name) VALUES('main','默认环境') ON CONFLICT DO NOTHING;
+INSERT INTO iam_users(id,username,name,password_hash,is_admin,account_status) VALUES
+  ('u-missing','u-missing','缺失绑定成员','x',false,'active'),
+  ('u-conflict','u-conflict','冲突角色成员','x',false,'active'),
+  ('u-padmin','u-padmin','旧平台管理员','x',true,'active');
+INSERT INTO iam_memberships(project_id,user_id,role) VALUES
+  ('main','u-missing','operator'),
+  ('main','u-conflict','admin');
+INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by)
+  SELECT 'bind-conflict-viewer','user','u-conflict',id,'environment','main','','test' FROM iam_roles WHERE code='env_viewer';
+`); err != nil {
+		txPre.Rollback()
+		t.Fatal(err)
+	}
+	if err := txPre.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Upgrade to v143.
+	txUp, err := stepDB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applySchema(t.Context(), txUp); err != nil {
+		txUp.Rollback()
+		t.Fatalf("upgrade v142 -> v143 failed: %v", err)
+	}
+	if err := txUp.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify iam_memberships is now a view, u-missing was backfilled, u-conflict kept binding (viewer) + logged leftover, u-padmin backfilled.
+	if err := stepDB.QueryRow(`SELECT c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname='iam_memberships'`).Scan(&relKind); err != nil || relKind != "v" {
+		t.Fatalf("expected iam_memberships to become view after upgrade, got %q (err=%v)", relKind, err)
+	}
+	var missingRole, conflictRole string
+	if err := stepDB.QueryRow(`SELECT role FROM iam_memberships WHERE project_id='main' AND user_id='u-missing'`).Scan(&missingRole); err != nil || missingRole != "operator" {
+		t.Fatalf("expected u-missing backfilled as operator, got %q (err=%v)", missingRole, err)
+	}
+	if err := stepDB.QueryRow(`SELECT role FROM iam_memberships WHERE project_id='main' AND user_id='u-conflict'`).Scan(&conflictRole); err != nil || conflictRole != "viewer" {
+		t.Fatalf("expected u-conflict to keep binding role=viewer, got %q (err=%v)", conflictRole, err)
+	}
+	var leftoverCount int
+	var payload string
+	if err := stepDB.QueryRow(`SELECT count(*), coalesce(min(payload::text),'') FROM upgrade_leftovers WHERE migration=143 AND source='iam_memberships' AND item_key='main:u-conflict'`).Scan(&leftoverCount, &payload); err != nil || leftoverCount != 1 || !strings.Contains(payload, `"membershipRole": "admin"`) {
+		t.Fatalf("expected 1 conflict row in upgrade_leftovers for u-conflict, got count=%d payload=%s err=%v", leftoverCount, payload, err)
+	}
+	var pAdminCount int
+	if err := stepDB.QueryRow(`SELECT count(*) FROM iam_bindings b JOIN iam_roles r ON r.id=b.role_id WHERE b.subject_type='user' AND b.subject_id='u-padmin' AND r.code='platform_admin'`).Scan(&pAdminCount); err != nil || pAdminCount != 1 {
+		t.Fatalf("expected u-padmin to be backfilled with platform_admin binding, got %d (err=%v)", pAdminCount, err)
+	}
+	// Replay on upgraded DB must also be idempotent.
+	if _, err := stepDB.Exec(iam.SingleSourceAuthzSchema); err != nil {
+		t.Fatalf("replay v143 on upgraded DB failed: %v", err)
 	}
 }

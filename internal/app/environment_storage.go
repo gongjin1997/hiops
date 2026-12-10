@@ -435,7 +435,7 @@ WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active'`, environme
 	}
 	defer tx.Rollback()
 	if err := tx.QueryRowContext(ctx, `SELECT m.role FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
-WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active' FOR SHARE OF m,u`, environment, actor).Scan(&role); err != nil || role != "admin" {
+WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active' FOR SHARE OF u`, environment, actor).Scan(&role); err != nil || role != "admin" {
 		return errors.New("当前账号无权写入目标环境")
 	}
 	if err := copyHosts(tx, environment, app); err != nil {

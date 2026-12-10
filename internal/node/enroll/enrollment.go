@@ -198,9 +198,18 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input nodeE
 }
 
 func readEnrollmentAuthority(ctx context.Context, tx *sql.Tx, binding *enrollmentBinding) error {
-	err := tx.QueryRowContext(ctx, `SELECT u.xmin::text,m.xmin::text FROM iam_users u
- JOIN iam_memberships m ON m.user_id=u.id AND m.project_id=$1 AND m.role='admin'
- WHERE u.id=$2 AND `+activeLocalAccount+` FOR SHARE OF u,m`, binding.project, binding.actor).
+	err := tx.QueryRowContext(ctx, `SELECT u.xmin::text, b.id || ':' || b.xmin::text
+ FROM iam_users u
+ JOIN iam_bindings b ON b.scope_type='environment' AND b.scope_env_id=$1
+   AND (
+     (b.subject_type='user' AND b.subject_id=u.id)
+     OR (b.subject_type='group' AND EXISTS(SELECT 1 FROM iam_group_members gm WHERE gm.group_id=b.subject_id AND gm.user_id=u.id))
+   )
+ JOIN iam_roles r ON r.id=b.role_id AND r.code='env_admin'
+ WHERE u.id=$2 AND `+activeLocalAccount+`
+ ORDER BY b.id
+ LIMIT 1
+ FOR SHARE OF u,b`, binding.project, binding.actor).
 		Scan(&binding.actorVersion, &binding.membershipVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &releaseError{Status: 403, Message: "签发账号已失去环境管理员权限"}

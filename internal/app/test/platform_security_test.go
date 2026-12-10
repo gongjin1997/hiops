@@ -842,10 +842,7 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 		_ = w.Close()
 		t.Fatal("upload did not reach the byte stream")
 	}
-	if _, err := db.Exec("UPDATE iam_memberships SET role='viewer' WHERE project_id=$1 AND user_id=$2", first, writerUser.ID); err != nil {
-		_ = w.Close()
-		t.Fatal(err)
-	}
+	setTestEnvRole(t, db, first, writerUser.ID, "viewer")
 	if _, err := w.Write([]byte("new bytes")); err != nil {
 		t.Fatal(err)
 	}
@@ -853,9 +850,7 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 	if reply := <-response; reply.Code != 403 {
 		t.Fatalf("revoked upload completed %d: %s", reply.Code, reply.Body)
 	}
-	if _, err := db.Exec("UPDATE iam_memberships SET role='operator' WHERE project_id=$1 AND user_id=$2", first, writerUser.ID); err != nil {
-		t.Fatal(err)
-	}
+	setTestEnvRole(t, db, first, writerUser.ID, "operator")
 	req := httptest.NewRequest("PUT", file, strings.NewReader("truncated"))
 	req.Header.Set("If-Match", firstVersion)
 	req.ContentLength = 99
@@ -900,9 +895,11 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 	if err := db.QueryRow("SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action LIKE 'delivery.file.%'", first).Scan(&auditCount); err != nil || auditCount != 3 {
 		t.Fatal("unexpected audit count", auditCount, err)
 	}
-	if _, err := db.Exec("DELETE FROM iam_memberships WHERE project_id=$1 AND user_id=(SELECT id FROM iam_users WHERE username='admin')", second); err != nil {
+	var adminUID string
+	if err := db.QueryRow("SELECT id FROM iam_users WHERE username='admin'").Scan(&adminUID); err != nil {
 		t.Fatal(err)
 	}
+	setTestEnvRole(t, db, second, adminUID, "")
 	expect("GET", secondPath, admin, nil, "", "", 404)
 }
 

@@ -123,11 +123,14 @@ VALUES($1, $2, $3, $4, true, 'active', true, now())`, adminID, username, display
 	if _, err := tx.ExecContext(ctx, `INSERT INTO env_environments(id, name) VALUES($1, '默认环境') ON CONFLICT(id) DO NOTHING`, installedProject); err != nil {
 		return AdminInitResult{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO iam_memberships(project_id, user_id, role) VALUES($1, $2, 'admin') ON CONFLICT DO NOTHING`, installedProject, adminID); err != nil {
-		return AdminInitResult{}, err
-	}
 	if err := SeedBuiltinRolesTx(ctx, tx); err != nil {
 		return AdminInitResult{}, fmt.Errorf("seed builtin iam roles: %w", err)
+	}
+	if err := SyncLegacyPlatformAdminBindingTx(ctx, tx, adminID, true, "cli-admin"); err != nil {
+		return AdminInitResult{}, fmt.Errorf("bind platform_admin role: %w", err)
+	}
+	if err := SyncLegacyMembershipBindingTx(ctx, tx, installedProject, adminID, "admin", "cli-admin"); err != nil {
+		return AdminInitResult{}, fmt.Errorf("bind env_admin role: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO iam_password_history(id, user_id, password_hash) VALUES($1, $2, $3)`, uid(), adminID, hash); err != nil {
 		return AdminInitResult{}, err
