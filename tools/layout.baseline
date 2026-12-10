@@ -3,7 +3,6 @@
 # test <文件>：尚未迁入 test/ 目录的测试文件；迁移后删除该行。
 # testdata <目录>：尚未迁入 test/ 目录的测试数据；迁移后删除该行。
 # 更新方式：go run ./tools/layoutcheck -write-baseline（只删除或调低条目）。规则见 docs/开发指南.md 第 5 节。
-dir internal/agent 24
 dir internal/cmdb 37
 dir internal/delivery 59
 dir internal/deploy 78
@@ -12,23 +11,6 @@ test cmd/hiops/lan_test.go
 test cmd/hiops/main_test.go
 test cmd/hiops/startup_validation_test.go
 test cmd/hiops/transition_integration_test.go
-test internal/agent/activation_test.go
-test internal/agent/enrollment_test.go
-test internal/agent/iac_script_operations_test.go
-test internal/agent/iac_script_receipt_test.go
-test internal/agent/install_test.go
-test internal/agent/installed_service_test.go
-test internal/agent/lifecycle_actions_test.go
-test internal/agent/lifecycle_transport_test.go
-test internal/agent/managed_file_status_test.go
-test internal/agent/model_file_receipt_test.go
-test internal/agent/provision_candidate_test.go
-test internal/agent/provision_supervisor_test.go
-test internal/agent/script_registry_test.go
-test internal/agent/service_check_test.go
-test internal/agent/software_health_test.go
-test internal/agent/software_package_test.go
-test internal/agent/stack_status_test.go
 test internal/agentproto/inventory_test.go
 test internal/agentproto/operation_test.go
 test internal/agentproto/script_registry_test.go

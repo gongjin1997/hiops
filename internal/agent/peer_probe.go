@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
@@ -65,10 +66,10 @@ func readPeerEndpoints(file string) (map[peerEndpoint]bool, error) {
 func (a *agent) servePeerProbe(ctx context.Context) error {
 	readCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	response, err := a.request(readCtx, http.MethodPost, agentproto.PeerProbeClaimPath, "", nil)
+	response, err := a.Request(readCtx, http.MethodPost, agentproto.PeerProbeClaimPath, "", nil)
 	if err != nil {
-		var status *responseError
-		if errors.As(err, &status) && status.code == http.StatusNotFound {
+		var status *transport.ResponseError
+		if errors.As(err, &status) && status.Code == http.StatusNotFound {
 			return nil
 		}
 		return err
@@ -87,11 +88,11 @@ func (a *agent) servePeerProbe(ctx context.Context) error {
 	if item == nil {
 		return nil
 	}
-	if !safeComponent(item.ID, 128) || len(item.Lease) != 64 || !agentproto.ValidPeerProbeTarget(item.TargetNode) {
+	if !transport.SafeComponent(item.ID, 128) || len(item.Lease) != 64 || !agentproto.ValidPeerProbeTarget(item.TargetNode) {
 		return errors.New("节点连接任务编号无效")
 	}
 	state := "refused"
-	if address, err := netip.ParseAddr(item.Address); err == nil && address.Zone() == "" && item.TargetNode != a.opts.NodeID {
+	if address, err := netip.ParseAddr(item.Address); err == nil && address.Zone() == "" && item.TargetNode != a.Opts.NodeID {
 		target := peerEndpoint{item.TargetNode, address.Unmap().String(), item.Port}
 		if a.peerEndpoints[target] {
 			state = "unreachable"
@@ -109,7 +110,7 @@ func (a *agent) servePeerProbe(ctx context.Context) error {
 	}
 	reportCtx, stop := context.WithTimeout(ctx, 4*time.Second)
 	defer stop()
-	response, err = a.request(reportCtx, http.MethodPost, agentproto.PeerProbeResultPath+item.ID, "", bytes.NewReader(data))
+	response, err = a.Request(reportCtx, http.MethodPost, agentproto.PeerProbeResultPath+item.ID, "", bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
