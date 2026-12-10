@@ -167,7 +167,7 @@ func TestEnvironmentBusinessAccessPolicies(t *testing.T) {
 	act("DELETE", "rolesmanager", portalInput{"roleId": role}, true)
 	act("DELETE", "permmanager", portalInput{"id": perm}, true)
 	var audits int
-	if err := db.QueryRow("SELECT count(*) FROM audit_events WHERE project_id='main' AND action LIKE 'system.policy.%'").Scan(&audits); err != nil || audits < 20 {
+	if err := db.QueryRow("SELECT count(*) FROM audit_env_events WHERE project_id='main' AND action LIKE 'system.policy.%'").Scan(&audits); err != nil || audits < 20 {
 		t.Fatal(audits, err)
 	}
 }

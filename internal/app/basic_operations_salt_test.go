@@ -288,7 +288,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	var count int
 	var consumed bool
 	err = db.QueryRow(`SELECT (SELECT count(*) FROM ops_job_t) + (SELECT count(*) FROM `+store.LegacyTablePrefix+`basic_targets) +
- (SELECT count(*) FROM `+store.LegacyTablePrefix+`basic_salt_targets) + (SELECT count(*) FROM audit_events WHERE action='basicom.sendfile'),
+ (SELECT count(*) FROM `+store.LegacyTablePrefix+`basic_salt_targets) + (SELECT count(*) FROM audit_env_events WHERE action='basicom.sendfile'),
  EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`operation_risk_orders WHERE id IN ($1,$2) AND consumed_at IS NOT NULL)`, order, operatorOrder).
 		Scan(&count, &consumed)
 	if err != nil || count != 0 || consumed {

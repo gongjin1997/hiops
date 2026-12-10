@@ -748,16 +748,11 @@ VALUES ('main', 'u1', 'tok-abandoned', 'p1', decode('00','hex'), decode('01','he
 		t.Fatalf("seed manual_part: %v", err)
 	}
 
-	// 4h. Notifications: control-plane (approval_notifications) + per-env (foundation_notify_message).
+	// 4h. Notifications: control-plane (approval_notifications); foundation_notify_message was retired & dropped in P4-12.
 	if _, err := db.ExecContext(ctx, `INSERT INTO approval_notifications (id, project_id, approval_type, approval_id, recipient_id, event, title, created_at)
 VALUES ('an-old-1', 'main', 'change', 'ch-1', 'u1', 'created', 'old', now() - interval '40 days'),
        ('an-fresh-1', 'main', 'change', 'ch-2', 'u1', 'created', 'fresh', now() - interval '2 days')`); err != nil {
 		t.Fatalf("seed approval_notifications: %v", err)
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO foundation_notify_message (id, title, content, created_time, created_date)
-VALUES ('fn-old-1', 'old', 'msg', now() - interval '40 days', now() - interval '40 days'),
-       ('fn-fresh-1', 'fresh', 'msg', now() - interval '2 days', now() - interval '2 days')`); err != nil {
-		t.Fatalf("seed foundation_notify_message: %v", err)
 	}
 
 	// 5. Execute retention purge with small batchSize=2 to exercise non-blocking batched loops.
@@ -765,7 +760,7 @@ VALUES ('fn-old-1', 'old', 'msg', now() - interval '40 days', now() - interval '
 	if err != nil {
 		t.Fatalf("RunRetentionPurgeOnce failed: %v", err)
 	}
-	if len(report.Records) < 10 {
+	if len(report.Records) < 9 {
 		t.Fatalf("expected purge records across all categories, got %d: %+v", len(report.Records), report.Records)
 	}
 
@@ -801,7 +796,6 @@ VALUES ('fn-old-1', 'old', 'msg', now() - interval '40 days', now() - interval '
 	assertCount(`SELECT count(*) FROM `+manualTbl, 2) // completed + active
 	assertCount(`SELECT count(*) FROM `+manualPartTbl, 1)
 	assertCount(`SELECT count(*) FROM approval_notifications`, 1)
-	assertCount(`SELECT count(*) FROM foundation_notify_message`, 1)
 
 	// 6. Verify signed platform audit entries for retention settings update, audit partition purges, and batched purges.
 	var settingsAudits, partPurgeAudits, batchPurgeAudits int
@@ -812,7 +806,7 @@ VALUES ('fn-old-1', 'old', 'msg', now() - interval '40 days', now() - interval '
 FROM audit_platform_logs`).Scan(&settingsAudits, &partPurgeAudits, &batchPurgeAudits); err != nil {
 		t.Fatal(err)
 	}
-	if settingsAudits < 1 || partPurgeAudits < 2 || batchPurgeAudits < 8 {
+	if settingsAudits < 1 || partPurgeAudits < 2 || batchPurgeAudits < 7 {
 		t.Fatalf("missing retention audit entries: settings=%d partPurge=%d batchPurge=%d", settingsAudits, partPurgeAudits, batchPurgeAudits)
 	}
 	// Verify every purge audit row passes signature verification.

@@ -186,7 +186,7 @@ func (s *NativeService) inventoryHistory(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	defer tx.Rollback()
-	out, e := store.ProjectRows(ctx, tx, `SELECT h.seq,h.action,h.reason,h.revision,h.at,COALESCE(u.name,h.actor) AS actor FROM inventory_history h LEFT JOIN users u ON u.id=h.actor WHERE h.project_id=$1 AND h.object_id=$2 ORDER BY h.seq`, r.PathValue("project"), r.PathValue("object"))
+	out, e := store.ProjectRows(ctx, tx, `SELECT e.id AS seq,e.action,COALESCE(e.detail->>'reason','') AS reason,COALESCE(NULLIF(e.detail->>'revision','')::int,1) AS revision,e.occurred_at AS at,COALESCE(u.name,NULLIF(e.actor_name,''),e.actor_id) AS actor FROM audit_env_events e LEFT JOIN users u ON u.id=e.actor_id WHERE e.project_id=$1 AND e.resource_id=$2 ORDER BY e.id`, r.PathValue("project"), r.PathValue("object"))
 	if e != nil {
 		inventoryError(w, e)
 		return
@@ -432,10 +432,16 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 		_, e = tx.ExecContext(ctx, "INSERT INTO inventory_commands VALUES($1,$2,$3,$4,$5)", p, a.ID, key, fp, id)
 	}
 	if e == nil {
-		_, e = tx.ExecContext(ctx, "INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision) VALUES($1,$2,$3,$4,$5,$6)", p, id, a.ID, c.Action, c.Reason, rev)
-	}
-	if e == nil {
-		e = audit.Record(ctx, tx, p, a.ID, c.Action, id)
+		e = audit.RecordEnv(ctx, tx, audit.Event{
+			ProjectID:    p,
+			ActorID:      a.ID,
+			ActorName:    a.Name,
+			Action:       c.Action,
+			ResourceType: audit.InferResourceType(c.Action),
+			ResourceID:   id,
+			Outcome:      "success",
+			Detail:       map[string]any{"reason": c.Reason, "revision": rev},
+		})
 	}
 	if e == nil {
 		e = tx.Commit()

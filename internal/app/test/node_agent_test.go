@@ -877,7 +877,7 @@ func TestExistingHostNativeEnrollmentPostgres(t *testing.T) {
 	identityRequest(t, h, "POST", enrollmentTestPath, nodeEnrollmentInput{Name: input.Name, Address: input.Address, NodeID: record.NodeID,
 		Environment: input.Environment, ReplaceCredential: true}, admin, 409, nil)
 	var auditCount int
-	if err := s.DB.QueryRow(`SELECT count(*) FROM audit_events WHERE target=$1
+	if err := s.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE resource_id=$1
  AND action IN ('node.enrollment.issue','node.enrollment.claimed','node.enrollment.online')`, record.ID).Scan(&auditCount); err != nil || auditCount != 3 {
 		t.Fatalf("idempotent claim/observation audit count %d: %v", auditCount, err)
 	}

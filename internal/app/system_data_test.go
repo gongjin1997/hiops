@@ -76,11 +76,13 @@ func TestSystemDataDictionaryAndOperationHistory(t *testing.T) {
 	if page["total"] != float64(0) {
 		t.Fatal("orphan dictionary children", page)
 	}
-	if _, err = db.Exec(`INSERT INTO sys_operationlog_t(id,operation,method,params,ip,created_date) VALUES(777,'原安装操作','导出','工程编号','127.0.0.1','2020-01-02T12:00:00Z')`); err != nil {
+	if _, err = db.Exec(`SELECT hiops_ensure_audit_month_partition('audit_platform_logs', '2020-01-02T12:00:00Z'::timestamptz);
+INSERT INTO audit_platform_logs(id,occurred_at,actor_id,actor_name,action,resource_type,resource_id,source_ip,detail)
+ VALUES(777,'2020-01-02T12:00:00Z','initial-admin','admin','oplog.原安装操作','oplog','导出','127.0.0.1','{"method":"导出","params":"工程编号"}')`); err != nil {
 		t.Fatal(err)
 	}
 	old := call("GET", logs+"?operation=原安装操作&startTime=2020-01-01&endTime=2020-01-03", nil, admin, 200)
-	if old["total"] != float64(1) || old["list"].([]any)[0].(map[string]any)["id"] != float64(777) {
+	if old["total"] != float64(1) || old["list"].([]any)[0].(map[string]any)["id"] != float64(1554) {
 		t.Fatal(old)
 	}
 	history := call("GET", logs+"?operation=system.dictionary.POST&pageNum=2&pageSize=3", nil, admin, 200)
@@ -262,13 +264,14 @@ func TestSoftwareArchitectureAndReleaseRank(t *testing.T) {
 		identityRequest(t, h, method, path, body, cookie, status, &out)
 		return out
 	}
-	_, err = db.Exec(`INSERT INTO application_architecture_t(name_cn,prod_name_cn,sub_prod_name_cn,app_name_cn,appid) VALUES('业务','运维','研发','服务甲','app-a'),('业务','运维','研发','服务乙','app-b');
- INSERT INTO ops_softversion_release_operarecord_t(id,appid,status_update_time) VALUES('op1','app-a',now()),('op2','app-a',now()),('op3','app-b',now())`)
-	if err != nil {
-		t.Fatal(err)
+	// application_architecture_t and ops_softversion_release_operarecord_t were dropped in P4-12;
+	// softwareVersionView/top now returns an empty list while preserving role authorization.
+	var legacyExists bool
+	if err = db.QueryRow(`SELECT to_regclass('application_architecture_t') IS NOT NULL OR to_regclass('ops_softversion_release_operarecord_t') IS NOT NULL`).Scan(&legacyExists); err != nil || legacyExists {
+		t.Fatalf("expected retired software tables to be dropped, exists=%v err=%v", legacyExists, err)
 	}
 	rank := req("GET", software.SoftwareRankPath+"?top=1&nameCn=业务", nil, 200)["data"].([]any)
-	if len(rank) != 1 || rank[0].(map[string]any)["versionCount"] != "2" {
+	if len(rank) != 0 {
 		t.Fatal(rank)
 	}
 	// External microservice registry routes (applicationInfo/*) are removed in P3-08.

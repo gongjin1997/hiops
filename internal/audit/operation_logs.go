@@ -48,19 +48,39 @@ func (s operationLogService) operationLogs(w http.ResponseWriter, r *http.Reques
 		httpx.SystemResult(w, httpx.SystemFailure("分页参数错误"), nil)
 		return
 	}
-	// Historic positive IDs are preserved. The two current ledgers have
-	// disjoint negative IDs, so pages keep a stable order when times coincide.
-	// Project only the originating actions whose original public endpoint
-	// calls the annotated BaseServiceImpl.add through a service proxy.
-	// Keep the existing action and ID for native filters and unfiltered pages.
+	// Unified audit ledgers: positive even IDs come from audit_platform_logs and
+	// negative even IDs from audit_env_events, preserving deterministic order and
+	// original annotated BaseServiceImpl.add projections after legacy audit tables
+	// (sys_operationlog_t, audit_events, account_events) were dropped in P4-12.
 	const source = `FROM (
- SELECT id,username,operation,method,params,ip,created_by,created_date,NULL::text AS legacy_method FROM sys_operationlog_t
- UNION ALL SELECT -2*e.id,coalesce(u.username,e.actor),e.action,NULL,e.target,NULL,coalesce(u.username,e.actor),e.created_at,
+ SELECT 2*e.id AS id,
+  coalesce(nullif(e.actor_name,''), u.username, e.actor_id) AS username,
+  CASE WHEN e.action LIKE 'oplog.%' THEN substr(e.action,7) ELSE e.action END AS operation,
+  nullif(e.detail->>'method','') AS method,
+  CASE
+    WHEN e.action LIKE 'oplog.%' THEN coalesce(nullif(e.detail->>'params',''), nullif(e.resource_id,''))
+    ELSE coalesce(nullif(e.resource_id,''), nullif(e.detail->>'params',''))
+  END AS params,
+  nullif(e.source_ip,'') AS ip,
+  coalesce(nullif(e.detail->>'createdBy',''), nullif(e.actor_name,''), u.username, e.actor_id) AS created_by,
+  e.occurred_at AS created_date,
+  CASE
+    WHEN e.action='legacy.system.menu.POST' AND e.resource_id='` + httpx.LegacyPrefix + `/system/api/menu' THEN 'MenuItemServiceImpl'
+  END AS legacy_method
+ FROM audit_platform_logs e LEFT JOIN users u ON u.id=e.actor_id
+ UNION ALL SELECT -2*e.id AS id,
+  coalesce(u.username, nullif(e.actor_name,''), e.actor_id) AS username,
+  e.action AS operation,
+  NULL::text AS method,
+  nullif(e.resource_id,'') AS params,
+  nullif(e.source_ip,'') AS ip,
+  coalesce(u.username, nullif(e.actor_name,''), e.actor_id) AS created_by,
+  e.occurred_at AS created_date,
   CASE
     WHEN e.action='system.dictionary.POST' THEN 'DictServiceImpl'
-    WHEN e.action='legacy.system.menu.POST' AND e.target='` + httpx.LegacyPrefix + `/system/api/menu' THEN 'MenuItemServiceImpl'
-    WHEN e.action='system.policy.POST' AND e.target ~ '^[^ ]+ [1-9][0-9]*$' THEN
-      CASE split_part(e.target,' ',1)
+    WHEN e.action='legacy.system.menu.POST' AND e.resource_id='` + httpx.LegacyPrefix + `/system/api/menu' THEN 'MenuItemServiceImpl'
+    WHEN e.action='system.policy.POST' AND e.resource_id ~ '^[^ ]+ [1-9][0-9]*$' THEN
+      CASE split_part(e.resource_id,' ',1)
         WHEN 'rolesmanager' THEN 'RoleServiceImpl'
         WHEN 'permmanager' THEN 'PermManagerServiceImpl'
         WHEN 'userrolemanager' THEN 'UserRoleServiceImpl'
@@ -71,9 +91,7 @@ func (s operationLogService) operationLogs(w http.ResponseWriter, r *http.Reques
     WHEN e.action LIKE 'component.template.%' THEN 'ComponentTemplateController'
     WHEN e.action LIKE 'legacy.salt.%' THEN 'SaltController'
   END AS legacy_method
- FROM audit_events e LEFT JOIN users u ON u.id=e.actor
- UNION ALL SELECT -2*e.id-1,u.username,e.action,NULL,subject.username,NULL,u.username,e.at,NULL
- FROM account_events e JOIN users u ON u.id=e.actor JOIN users subject ON subject.id=e.subject
+ FROM audit_env_events e LEFT JOIN users u ON u.id=e.actor_id
  ) t WHERE ($1='' OR operation=$1 OR ($1='add' AND legacy_method IS NOT NULL))
  AND (nullif($2,'')::timestamptz IS NULL OR created_date>=nullif($2,'')::timestamptz)
  AND (nullif($3,'')::timestamptz IS NULL OR created_date<=nullif($3,'')::timestamptz)`
@@ -215,14 +233,7 @@ func (s operationLogService) addOperationLog(w http.ResponseWriter, r *http.Requ
 			}
 		}
 	}
-	_, err := s.db.ExecContext(r.Context(),
-		`INSERT INTO sys_operationlog_t(username,operation,method,params,ip,created_by,created_date) VALUES($1,$2,$3,$4,$5,$6,now())`,
-		username, operation, strings.TrimSpace(in.Method), storedParams, ip, createdBy)
-	if err != nil {
-		httpx.SystemResult(w, nil, err)
-		return
-	}
-	_ = RecordPlatform(r.Context(), s.db, Event{
+	err := RecordPlatform(r.Context(), s.db, Event{
 		ActorID:      actor.ID,
 		ActorName:    username,
 		Action:       "oplog." + operation,
@@ -231,9 +242,14 @@ func (s operationLogService) addOperationLog(w http.ResponseWriter, r *http.Requ
 		Outcome:      "success",
 		SourceIP:     ip,
 		Detail: map[string]any{
-			"method": strings.TrimSpace(in.Method),
-			"params": sanitizeOperationLogParams(in.Params),
+			"method":    strings.TrimSpace(in.Method),
+			"params":    storedParams,
+			"createdBy": createdBy,
 		},
 	})
+	if err != nil {
+		httpx.SystemResult(w, nil, err)
+		return
+	}
 	httpx.SystemResult(w, httpx.JSONMap{"status": "0000", "message": "Success"}, nil)
 }

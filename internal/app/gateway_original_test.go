@@ -179,7 +179,7 @@ func TestOriginalFileTransferReassemblesAndSurvivesRetry(t *testing.T) {
 		t.Fatal("replace existing")
 	}
 	var count int
-	if e = db.QueryRow("SELECT count(*) FROM audit_events WHERE action='file.upload'").Scan(&count); e != nil || count != 2 {
+	if e = db.QueryRow("SELECT count(*) FROM audit_env_events WHERE action='file.upload'").Scan(&count); e != nil || count != 2 {
 		t.Fatal(count, e)
 	}
 }

@@ -183,6 +183,8 @@ func schemaMigrations() []schemaMigration {
 		{Version: 131, Name: "控制面数据保留清理索引", DDL: retention.ControlRetentionIndexesSchema, PerEnvironment: false},
 		{Version: 132, Name: "对象存储签名版本回填与手工分片上传磁盘暂存列", DDL: delivery.RepositorySignatureBackfillSchema + "\n" + delivery.ManualUploadDiskStageSchema, PerEnvironment: true},
 		{Version: 133, Name: "平台与环境连接集成配置表", DDL: environment.EnvIntegrationsSchema, PerEnvironment: false},
+		{Version: 134, Name: "迁移并删除旧审计表、旧外部身份与无用控制面历史表", DDL: dropLegacyControlAuditAndDeadSchema, PerEnvironment: false},
+		{Version: 135, Name: "迁移旧软件发布记录并删除无用环境历史表", DDL: dropLegacyEnvDeadTablesSchema, PerEnvironment: true},
 	}
 }
 
@@ -310,4 +312,124 @@ CREATE TABLE IF NOT EXISTS foundation_notify_message (
  created_by text NOT NULL DEFAULT '',
  created_time timestamp NOT NULL DEFAULT now()
 );
+`
+
+// dropLegacyControlAuditAndDeadSchema migrates any remaining rows out of legacy audit and
+// external identity tables into the unified tables before dropping all retired control-plane
+// tables (P4-12, Migration v134). Fully idempotent on fresh, replay, and upgraded databases.
+const dropLegacyControlAuditAndDeadSchema = `
+DO $$
+DECLARE
+ m_ts timestamptz;
+BEGIN
+ IF to_regclass('audit_events') IS NOT NULL THEN
+  FOR m_ts IN SELECT DISTINCT (date_trunc('month', COALESCE(created_at, now()) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') FROM audit_events LOOP
+   PERFORM hiops_ensure_audit_month_partition('audit_env_events', m_ts);
+  END LOOP;
+  INSERT INTO audit_env_events(project_id, occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id, outcome, detail, legacy_ref)
+  SELECT e.project_id, COALESCE(e.created_at, now()), 'user', COALESCE(e.actor,''), COALESCE(u.username, COALESCE(e.actor,'')), e.action,
+   split_part(e.action, '.', 1), COALESCE(e.target,''), 'success', '{}'::jsonb, 'audit_event:' || e.id::text
+  FROM audit_events e LEFT JOIN users u ON u.id=e.actor
+  WHERE NOT EXISTS (
+   SELECT 1 FROM audit_env_events a WHERE a.project_id=e.project_id AND a.legacy_ref='audit_event:' || e.id::text
+  )
+  ON CONFLICT (project_id, legacy_ref, occurred_at) WHERE legacy_ref <> '' DO NOTHING;
+  DROP TABLE audit_events CASCADE;
+ END IF;
+
+ IF to_regclass('sys_operationlog_t') IS NOT NULL THEN
+  FOR m_ts IN SELECT DISTINCT (date_trunc('month', COALESCE(created_date, now()) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') FROM sys_operationlog_t LOOP
+   PERFORM hiops_ensure_audit_month_partition('audit_platform_logs', m_ts);
+  END LOOP;
+  INSERT INTO audit_platform_logs(occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id, outcome, source_ip, detail, legacy_ref)
+  SELECT COALESCE(created_date, now()), 'user', COALESCE(NULLIF(created_by,''), COALESCE(username,'')), COALESCE(NULLIF(username,''), COALESCE(created_by,'')),
+   'oplog.' || COALESCE(NULLIF(operation,''), 'op'), 'oplog', COALESCE(method,''), 'success', COALESCE(ip,''),
+   jsonb_build_object('method', COALESCE(method,''), 'params', COALESCE(params,''), 'createdBy', COALESCE(created_by,'')),
+   'sys_oplog:' || id::text
+  FROM sys_operationlog_t o
+  WHERE NOT EXISTS (
+   SELECT 1 FROM audit_platform_logs a WHERE a.legacy_ref='sys_oplog:' || o.id::text
+  )
+  ON CONFLICT (legacy_ref, occurred_at) WHERE legacy_ref <> '' DO NOTHING;
+  DROP TABLE sys_operationlog_t CASCADE;
+ END IF;
+
+ IF to_regclass('account_events') IS NOT NULL THEN
+  FOR m_ts IN SELECT DISTINCT (date_trunc('month', COALESCE(at, now()) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') FROM account_events LOOP
+   PERFORM hiops_ensure_audit_month_partition('audit_platform_logs', m_ts);
+  END LOOP;
+  INSERT INTO audit_platform_logs(occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id, outcome, detail, legacy_ref)
+  SELECT COALESCE(e.at, now()), 'user', COALESCE(e.actor,''), COALESCE(u.username, COALESCE(e.actor,'')), e.action,
+   'user', COALESCE(e.subject,''), 'success', '{}'::jsonb, 'account_event:' || e.id::text
+  FROM account_events e LEFT JOIN users u ON u.id=e.actor
+  WHERE NOT EXISTS (
+   SELECT 1 FROM audit_platform_logs a WHERE a.legacy_ref='account_event:' || e.id::text
+  )
+  ON CONFLICT (legacy_ref, occurred_at) WHERE legacy_ref <> '' DO NOTHING;
+  DROP TABLE account_events CASCADE;
+ END IF;
+
+ IF to_regclass('inventory_history') IS NOT NULL THEN
+  FOR m_ts IN SELECT DISTINCT (date_trunc('month', COALESCE(at, now()) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') FROM inventory_history LOOP
+   PERFORM hiops_ensure_audit_month_partition('audit_env_events', m_ts);
+  END LOOP;
+  INSERT INTO audit_env_events(project_id, occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id, outcome, detail, legacy_ref)
+  SELECT h.project_id, COALESCE(h.at, now()), 'user', COALESCE(h.actor,''), COALESCE(u.username, COALESCE(h.actor,'')), h.action,
+   'cmdb', COALESCE(h.object_id,''), 'success', jsonb_build_object('reason', h.reason, 'revision', h.revision, 'seq', h.seq),
+   'inventory_history:' || h.seq::text
+  FROM inventory_history h LEFT JOIN users u ON u.id=h.actor
+  WHERE NOT EXISTS (
+   SELECT 1 FROM audit_env_events a WHERE a.project_id=h.project_id AND a.legacy_ref='inventory_history:' || h.seq::text
+  )
+  ON CONFLICT (project_id, legacy_ref, occurred_at) WHERE legacy_ref <> '' DO NOTHING;
+  DROP TABLE inventory_history CASCADE;
+ END IF;
+
+ IF to_regclass('external_identities') IS NOT NULL THEN
+  INSERT INTO iam_user_identities(provider_id, external_subject, user_id)
+  SELECT issuer, subject, user_id FROM external_identities
+  ON CONFLICT DO NOTHING;
+  DROP TABLE external_identities CASCADE;
+ END IF;
+END $$;
+
+DROP TABLE IF EXISTS legacy_portal_identity_key CASCADE;
+DROP TABLE IF EXISTS ` + store.LegacyTablePrefix + `menu_i18n CASCADE;
+`
+
+// dropLegacyEnvDeadTablesSchema migrates any remaining ops_softversion_release_operarecord_t rows
+// into audit_env_events (when reachable) and drops all retired/unused per-environment tables
+// including P3-08 retained application_architecture_t (P4-12, Migration v135).
+const dropLegacyEnvDeadTablesSchema = `
+DO $$
+DECLARE
+ m_ts timestamptz;
+BEGIN
+ IF to_regclass('ops_softversion_release_operarecord_t') IS NOT NULL AND to_regclass('audit_env_events') IS NOT NULL THEN
+  FOR m_ts IN SELECT DISTINCT (date_trunc('month', COALESCE(status_update_time, now()) AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') FROM ops_softversion_release_operarecord_t LOOP
+   PERFORM hiops_ensure_audit_month_partition('audit_env_events', m_ts);
+  END LOOP;
+  INSERT INTO audit_env_events(project_id, occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id, outcome, detail, legacy_ref)
+  SELECT COALESCE(NULLIF(appid,''), 'main'), COALESCE(status_update_time, now()), 'user',
+   COALESCE(implementor,''), COALESCE(implementor,''), 'software.release.record', 'software',
+   COALESCE(NULLIF(micro_service,''), COALESCE(app_name,'')) || CASE WHEN COALESCE(version_no,'') <> '' THEN ':' || version_no ELSE '' END,
+   CASE WHEN release_status = 2 THEN 'failure' ELSE 'success' END,
+   jsonb_build_object('appId', COALESCE(appid,''), 'microService', COALESCE(micro_service,''), 'versionNo', COALESCE(version_no,''), 'changeContent', COALESCE(change_content,'')),
+   'software_record:' || id
+  FROM ops_softversion_release_operarecord_t r
+  WHERE NOT EXISTS (
+   SELECT 1 FROM audit_env_events a WHERE a.project_id=COALESCE(NULLIF(r.appid,''), 'main') AND a.legacy_ref='software_record:' || r.id
+  )
+  ON CONFLICT (project_id, legacy_ref, occurred_at) WHERE legacy_ref <> '' DO NOTHING;
+ END IF;
+END $$;
+
+DROP TABLE IF EXISTS ops_softversion_release_operarecord_t CASCADE;
+DROP TABLE IF EXISTS application_architecture_t CASCADE;
+DROP TABLE IF EXISTS foundation_notify_message CASCADE;
+DROP TABLE IF EXISTS project_service_config CASCADE;
+DROP TABLE IF EXISTS project_service_config_history CASCADE;
+DROP TABLE IF EXISTS project_service_parameter CASCADE;
+DROP TABLE IF EXISTS project_third_party_dltask CASCADE;
+DROP TABLE IF EXISTS hiops_sql_versions CASCADE;
 `

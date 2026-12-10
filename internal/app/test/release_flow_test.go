@@ -240,7 +240,7 @@ func TestSchedulePostgres(t *testing.T) {
 	var atomic scheduleRecord
 	a.request("POST", "/schedules", "operator-a", "", in, 201, &atomic)
 	exec(`CREATE FUNCTION schedule_test_broken_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.action='schedule.scheduled.started' THEN RAISE EXCEPTION 'test audit interrupted'; END IF; RETURN NEW; END $$`)
-	exec(`CREATE TRIGGER schedule_test_interrupt BEFORE INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION schedule_test_broken_audit()`)
+	exec(`CREATE TRIGGER schedule_test_interrupt BEFORE INSERT ON audit_env_events FOR EACH ROW EXECUTE FUNCTION schedule_test_broken_audit()`)
 	if err := s.ExecuteDueSchedule(ctx, "main", atomic.ID, start.Add(time.Second)); err == nil {
 		t.Fatal("expected audit transaction failure")
 	}
@@ -252,7 +252,7 @@ func TestSchedulePostgres(t *testing.T) {
 	if detail.Schedule.State != "active" || len(detail.Occurrences) != 0 {
 		t.Fatalf("schedule cursor advanced after failed commit: %+v", detail)
 	}
-	exec(`DROP TRIGGER schedule_test_interrupt ON audit_events`)
+	exec(`DROP TRIGGER schedule_test_interrupt ON audit_env_events`)
 	if err := s.ExecuteDueSchedule(ctx, "main", atomic.ID, start.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}

@@ -197,11 +197,13 @@ INSERT INTO inventory_assets(project_id,id,model_id,name,external_key,environmen
  ('main','inv-asset-sw-1','mod-switch','core-sw-01','ext-sw-1','staging','inv-biz-mod','inv-res-zone',NULL,'{"vendor":"H3C","ports":48,"managed":true}',1);
 INSERT INTO inventory_assets(project_id,id,model_id,name,external_key,environment,business_group,resource_group,node_id,attrs,revision,retired_at) VALUES
  ('main','inv-asset-host-retired','mod-host','retired-native-01','ext-host-ret','staging','inv-biz-mod','inv-res-zone',NULL,'{"rack":"R99","ip":"10.88.2.99"}',3,now());
+CREATE TABLE IF NOT EXISTS inventory_history(seq bigserial PRIMARY KEY,project_id text NOT NULL,object_id text NOT NULL,actor text NOT NULL,action text NOT NULL,reason text NOT NULL,revision integer NOT NULL,at timestamptz NOT NULL DEFAULT now());
 INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision) VALUES
  ('main','inv-asset-host-1','initial-admin','asset.create','初始化核心主机',1),
  ('main','inv-asset-sw-1','initial-admin','asset.create','登记核心交换机',1);`); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _, _ = db.Exec(`DROP TABLE IF EXISTS inventory_history`) })
 
 	// Seed a Salt master and Salt-managed host + binding to verify Salt channel backfill.
 	var saltHostView cmdb.HostAssetView

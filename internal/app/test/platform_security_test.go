@@ -486,7 +486,7 @@ func TestMigrationsReplayAndFrozenRows(t *testing.T) {
 	if e := db.QueryRow("select count(*) from relay_schema_versions").Scan(&b); e != nil || a != b || b < 10 {
 		t.Fatalf("migration replay %d/%d %v", a, b, e)
 	}
-	if _, e := db.Exec("UPDATE audit_events SET target='rewrite' WHERE project_id='main'"); e == nil {
+	if _, e := db.Exec("UPDATE audit_env_events SET resource_id='rewrite' WHERE project_id='main'"); e == nil {
 		t.Fatal("audit overwritten")
 	}
 	if _, e := db.Exec("INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES('x','main','x','missing','test','x')"); e == nil {
@@ -884,7 +884,7 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 		t.Fatal("file affected another environment")
 	}
 	var auditCount int
-	if err := db.QueryRow("SELECT count(*) FROM audit_events WHERE project_id=$1 AND action LIKE 'delivery.file.%'", first).Scan(&auditCount); err != nil || auditCount != 3 {
+	if err := db.QueryRow("SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action LIKE 'delivery.file.%'", first).Scan(&auditCount); err != nil || auditCount != 3 {
 		t.Fatal("unexpected audit count", auditCount, err)
 	}
 	if _, err := db.Exec("DELETE FROM memberships WHERE project_id=$1 AND user_id=(SELECT id FROM users WHERE username='admin')", second); err != nil {

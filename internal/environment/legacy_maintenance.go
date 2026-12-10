@@ -87,19 +87,9 @@ func (s *Service) maintainLegacyDataAt(ctx context.Context, now time.Time) (bool
 		if now.Before(trigger) {
 			date = date.AddDate(0, 0, -1)
 		}
-		days := 90
-		if config.LogDaysSet {
-			days = config.LogDays
-		}
-		ok, e := s.executeMaintenanceWindow(ctx, "operation-log", date, `DELETE FROM sys_operationlog_t WHERE created_date<$1`, date.AddDate(0, 0, -days))
+		ok, e := s.claimDailyAuditRetentionWindow(ctx, date, now)
 		if e != nil {
 			return false, e
-		}
-		if ok {
-			auditDays := ReadAuditRetentionDays(ctx, s.DB)
-			if _, pErr := auditpkg.PurgeExpiredAuditPartitions(ctx, s.DB, auditDays, now); pErr != nil {
-				return false, pErr
-			}
 		}
 		done = ok
 	}
@@ -117,6 +107,38 @@ func (s *Service) maintainLegacyDataAt(ctx context.Context, now time.Time) (bool
 		done = done || ok
 	}
 	return done, nil
+}
+
+func (s *Service) claimDailyAuditRetentionWindow(ctx context.Context, window, now time.Time) (bool, error) {
+	tx, e := s.DB.BeginTx(ctx, nil)
+	if e != nil {
+		return false, e
+	}
+	defer tx.Rollback()
+	scope, date := s.legacyProject(), window.Format("2006-01-02")
+	var claimed string
+	e = tx.QueryRowContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`maintenance_windows(environment_id,job,last_window) VALUES($1,$2,$3)
+ ON CONFLICT(environment_id,job) DO UPDATE SET last_window=excluded.last_window WHERE `+store.LegacyTablePrefix+`maintenance_windows.last_window<excluded.last_window RETURNING job`, scope, "operation-log", date).Scan(&claimed)
+	if errors.Is(e, sql.ErrNoRows) {
+		return false, nil
+	}
+	if e != nil {
+		return false, e
+	}
+	if e = tx.Commit(); e != nil {
+		return false, e
+	}
+	auditDays := ReadAuditRetentionDays(ctx, s.DB)
+	purged, pErr := auditpkg.PurgeExpiredAuditPartitions(ctx, s.DB, auditDays, window)
+	if pErr != nil {
+		return false, pErr
+	}
+	var removed int64
+	for _, rec := range purged.Records {
+		removed += rec.RowCount
+	}
+	_, _ = s.DB.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"maintenance_windows SET removed=$3,completed_at=clock_timestamp() WHERE environment_id=$1 AND job=$2", scope, "operation-log", removed)
+	return true, nil
 }
 
 func (s *Service) executeMaintenanceWindow(ctx context.Context, task string, window time.Time, query string, cutoff any) (bool, error) {

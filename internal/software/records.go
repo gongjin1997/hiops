@@ -223,7 +223,19 @@ func validJSONDate(value any) bool {
 	return err == nil
 }
 
+func hasLegacyRecordTable(ctx context.Context, db dbRunner) bool {
+	var exists bool
+	if err := db.QueryRowContext(ctx, `SELECT to_regclass('ops_softversion_release_operarecord_t') IS NOT NULL`).Scan(&exists); err != nil {
+		return false
+	}
+	return exists
+}
+
 func persistRecord(ctx context.Context, db dbRunner, row values, create bool) error {
+	if !hasLegacyRecordTable(ctx, db) {
+		// ops_softversion_release_operarecord_t was merged into audit_env_events and dropped in P4-12.
+		return nil
+	}
 	var columns, bind []string
 	var args []any
 	for _, field := range recordFields {
@@ -255,8 +267,10 @@ func (s service) deleteRecordOperation(r *http.Request) values {
 		return advice("系统错误！")
 	}
 	id := strings.Join(ids, ",")
-	if _, err := s.db.ExecContext(r.Context(), `DELETE FROM ops_softversion_release_operarecord_t WHERE id=$1`, id); err != nil {
-		return fail("删除软件版本发布记录失败!")
+	if hasLegacyRecordTable(r.Context(), s.db) {
+		if _, err := s.db.ExecContext(r.Context(), `DELETE FROM ops_softversion_release_operarecord_t WHERE id=$1`, id); err != nil {
+			return fail("删除软件版本发布记录失败!")
+		}
 	}
 	if project := r.PathValue("project"); project != "" {
 		_ = recordSoftwareAudit(r.Context(), s.db, project, r.Header.Get("userid"), "software.release.delete", "software.release", id, "", nil)
@@ -273,6 +287,9 @@ func (s service) queryRecords(r *http.Request) values {
 	number, size, err := pageValues(filter)
 	if err != nil {
 		return fail("初始化数据执行异常!" + err.Error())
+	}
+	if !hasLegacyRecordTable(r.Context(), s.db) {
+		return values{"code": "200", "data": []releaseRecord{}, "pageInfo": values{"pageNum": number, "pageSize": size, "total": 0}}
 	}
 	unions := make(map[string][]string)
 	for _, key := range recordUnionOrder {

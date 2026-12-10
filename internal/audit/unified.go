@@ -532,6 +532,14 @@ func RecordEnv(ctx context.Context, db DBExec, ev Event) error {
 		return nil
 	}
 	if ev.ProjectID == "" || IsPlatformAction(ev.Action) {
+		if ev.ProjectID != "" {
+			if ev.Detail == nil {
+				ev.Detail = map[string]any{}
+			}
+			if _, ok := ev.Detail["projectId"]; !ok {
+				ev.Detail["projectId"] = ev.ProjectID
+			}
+		}
 		return RecordPlatform(ctx, db, ev)
 	}
 	ev, detailRaw, sig, alg, keyID := prepareEvent(ctx, "environment", ev)
@@ -572,16 +580,11 @@ func RecordEnv(ctx context.Context, db DBExec, ev Event) error {
 	return err
 }
 
-// RecordEnvSimple records a business write in both legacy audit_events (until P4-12) and
-// the unified signed audit_env_events (or audit_platform_logs for platform actions).
+// RecordEnvSimple records a business write in the unified signed audit_env_events
+// (or audit_platform_logs for platform actions). Legacy audit_events dual-write was removed in P4-12.
 func RecordEnvSimple(ctx context.Context, db DBExec, projectID, actorID, action, target string) error {
 	if db == nil {
 		return nil
-	}
-	if legacyAuditEventsPresent.Load() && projectID != "" {
-		if _, err := db.ExecContext(ctx, "INSERT INTO audit_events(project_id,actor,action,target) VALUES ($1,$2,$3,$4)", projectID, actorID, action, target); err != nil {
-			return err
-		}
 	}
 	return RecordEnv(ctx, db, Event{
 		ProjectID:    projectID,
@@ -594,14 +597,10 @@ func RecordEnvSimple(ctx context.Context, db DBExec, projectID, actorID, action,
 }
 
 // RecordAccountEventDB writes a platform account/auth/session event using either *sql.DB or *sql.Tx.
+// Legacy account_events dual-write was removed in P4-12.
 func RecordAccountEventDB(ctx context.Context, db DBExec, actor, subject, action string) error {
 	if db == nil {
 		return nil
-	}
-	if legacyAccountEventsExists.Load() {
-		if _, err := db.ExecContext(ctx, "INSERT INTO account_events(actor,subject,action) VALUES($1,$2,$3)", actor, subject, action); err != nil {
-			return err
-		}
 	}
 	return RecordPlatform(ctx, db, Event{
 		ActorID:      actor,

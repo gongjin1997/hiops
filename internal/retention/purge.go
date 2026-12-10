@@ -229,17 +229,6 @@ func PurgeEnvironment(ctx context.Context, controlDB, envDB *sql.DB, envID strin
   LIMIT $2 FOR UPDATE SKIP LOCKED
 ) RETURNING row_to_json(t)::text`,
 		},
-		{
-			label:  "环境站内通知清理",
-			table:  "foundation_notify_message",
-			cutoff: now.AddDate(0, 0, -policy.NotificationDays),
-			query: `DELETE FROM foundation_notify_message t WHERE ctid IN (
-  SELECT ctid FROM foundation_notify_message
-  WHERE COALESCE(created_date, created_time) < ($1::timestamptz AT TIME ZONE current_setting('TIMEZONE'))
-  ORDER BY COALESCE(created_date, created_time) ASC, id ASC
-  LIMIT $2 FOR UPDATE SKIP LOCKED
-) RETURNING row_to_json(t)::text`,
-		},
 	}
 
 	for _, tgt := range targets {

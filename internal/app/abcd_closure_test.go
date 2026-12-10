@@ -334,7 +334,7 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 		t.Fatalf("expected HTTP SigV2 repo to be rejected, got: %+v", sigV2HTTPBad)
 	}
 
-	// 2. A-13 / C-class: sys_operationlog_t.params redacts sensitive keys + encrypts with AESGCM + decrypts on read!
+	// 2. A-13 / C-class: audit_platform_logs detail.params redacts sensitive keys + encrypts with AESGCM + decrypts on read!
 	var addLog portalInput
 	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/system/api/operationLogManager/add", portalInput{
 		"operation": "abcd-secret-test",
@@ -346,8 +346,8 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 		t.Fatalf("add operation log failed: %+v", addLog)
 	}
 	var rawStoredParams string
-	if err := s.DB.QueryRow(`SELECT params FROM sys_operationlog_t WHERE operation='abcd-secret-test' ORDER BY id DESC LIMIT 1`).Scan(&rawStoredParams); err != nil {
-		t.Fatalf("query raw sys_operationlog_t failed: %v", err)
+	if err := s.DB.QueryRow(`SELECT detail->>'params' FROM audit_platform_logs WHERE action='oplog.abcd-secret-test' ORDER BY id DESC LIMIT 1`).Scan(&rawStoredParams); err != nil {
+		t.Fatalf("query raw audit_platform_logs failed: %v", err)
 	}
 	if !strings.HasPrefix(rawStoredParams, keyring.AESValuePrefix) {
 		t.Fatalf("expected AESGCM encrypted params at rest, got: %q", rawStoredParams)

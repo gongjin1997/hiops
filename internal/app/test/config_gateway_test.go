@@ -1366,7 +1366,7 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 	err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+blueSchema+`.gateway_calls WHERE id=$1 AND project_id=$2 AND rule_id=$3 AND status=200 AND ended_at IS NOT NULL AND has_preview AND has_monitor AND outcome='success')
  AND NOT EXISTS(SELECT 1 FROM gateway_calls WHERE id=$1)
  AND NOT EXISTS(SELECT 1 FROM `+greenSchema+`.gateway_calls WHERE id=$1)
- AND EXISTS(SELECT 1 FROM audit_events WHERE project_id=$2 AND action='gateway.rule' AND target=$3)`,
+ AND EXISTS(SELECT 1 FROM audit_env_events WHERE project_id=$2 AND action='gateway.rule' AND resource_id=$3)`,
 		call, blue, blueRule.ID).Scan(&isolated)
 	if err != nil || !isolated {
 		t.Fatalf("gateway call, preview, monitoring or central audit escaped its scope: %v", err)

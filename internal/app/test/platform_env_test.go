@@ -189,8 +189,9 @@ func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 	request("GET", productionPath+"/members/lookup?username=release-operator", nil, admin, 404, nil)
 	request("PUT", memberPath, map[string]string{"role": "operator"}, admin, 409, nil)
 	var events int
-	err = db.QueryRow(`SELECT count(*) FROM audit_events WHERE project_id=$1
- AND action IN ('environment.create','environment.update','environment.member.set','environment.member.remove')`, production.ID).Scan(&events)
+	err = db.QueryRow(`SELECT
+ (SELECT count(*) FROM audit_platform_logs WHERE (detail->>'projectId'=$1 OR resource_id=$1) AND action IN ('environment.create','environment.update'))
+ + (SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action IN ('environment.member.set','environment.member.remove'))`, production.ID).Scan(&events)
 	if err != nil || events != 4 {
 		t.Fatalf("expected all four settings and grant operations to be audited: %d, %v", events, err)
 	}
@@ -342,7 +343,7 @@ func TestEnvironmentRegistrySettingsPostgres(t *testing.T) {
 		t.Fatal("wrong key did not fail closed")
 	}
 	var n int
-	if err := db.QueryRow(`SELECT count(*) FROM audit_events WHERE project_id=$1 AND action='environment.registry.update'`, a).Scan(&n); err != nil || n != 2 {
+	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action='environment.registry.update'`, a).Scan(&n); err != nil || n != 2 {
 		t.Fatal(n, err)
 	}
 	target["revision"], target["mode"] = 2, "anonymous"

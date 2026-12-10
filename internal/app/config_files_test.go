@@ -184,7 +184,7 @@ func TestPublishedAccountDirectoryUsesLocalLifecycle(t *testing.T) {
 		t.Fatal("disabled last platform admin")
 	}
 	var events int
-	if err = db.QueryRow("SELECT count(*) FROM account_events WHERE subject=$1", id).Scan(&events); err != nil || events < 4 {
+	if err = db.QueryRow("SELECT count(*) FROM audit_platform_logs WHERE resource_id=$1 AND action LIKE 'account.%'", id).Scan(&events); err != nil || events < 4 {
 		t.Fatal(events, err)
 	}
 }

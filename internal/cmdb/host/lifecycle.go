@@ -1027,49 +1027,67 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 		}
 	}
 
-	// 4. Migrate inventory_history -> audit_events (idempotent via unique marker in target).
-	hRows, err := controlTx.QueryContext(ctx, `SELECT seq, object_id, actor, action, reason, revision, at
-		FROM inventory_history WHERE project_id=$1 ORDER BY seq ASC`, project)
-	if err != nil {
+	// 4. Migrate legacy inventory_history (if still present prior to P4-12 drop) -> unified audit_env_events.
+	var hasLegacyHistory bool
+	if err = controlTx.QueryRowContext(ctx, `SELECT to_regclass('inventory_history') IS NOT NULL`).Scan(&hasLegacyHistory); err != nil {
 		return nil, err
 	}
-	type histRow struct {
-		seq                     int64
-		objectID, actor, action string
-		reason                  string
-		revision                int
-		at                      time.Time
-	}
-	var histories []histRow
-	for hRows.Next() {
-		var hr histRow
-		if err = hRows.Scan(&hr.seq, &hr.objectID, &hr.actor, &hr.action, &hr.reason, &hr.revision, &hr.at); err != nil {
+	if hasLegacyHistory {
+		hRows, err := controlTx.QueryContext(ctx, `SELECT seq, object_id, actor, action, reason, revision, at
+			FROM inventory_history WHERE project_id=$1 ORDER BY seq ASC`, project)
+		if err != nil {
+			return nil, err
+		}
+		type histRow struct {
+			seq                     int64
+			objectID, actor, action string
+			reason                  string
+			revision                int
+			at                      time.Time
+		}
+		var histories []histRow
+		for hRows.Next() {
+			var hr histRow
+			if err = hRows.Scan(&hr.seq, &hr.objectID, &hr.actor, &hr.action, &hr.reason, &hr.revision, &hr.at); err != nil {
+				hRows.Close()
+				return nil, err
+			}
+			histories = append(histories, hr)
+		}
+		if err = hRows.Err(); err != nil {
 			hRows.Close()
 			return nil, err
 		}
-		histories = append(histories, hr)
-	}
-	if err = hRows.Err(); err != nil {
 		hRows.Close()
-		return nil, err
-	}
-	hRows.Close()
 
-	for _, hr := range histories {
-		auditAction := "inventory." + hr.action
-		auditTarget := fmt.Sprintf("inventory:%s#seq=%d rev=%d %s", hr.objectID, hr.seq, hr.revision, hr.reason)
-		var exists bool
-		if err = controlTx.QueryRowContext(ctx, `SELECT EXISTS(
-			SELECT 1 FROM audit_events WHERE project_id=$1 AND action=$2 AND target=$3
-		)`, project, auditAction, auditTarget).Scan(&exists); err != nil {
-			return nil, err
-		}
-		if !exists {
-			if _, err = controlTx.ExecContext(ctx, `INSERT INTO audit_events(project_id, actor, action, target, created_at)
-				VALUES($1,$2,$3,$4,$5)`, project, hr.actor, auditAction, auditTarget, hr.at); err != nil {
+		for _, hr := range histories {
+			legacyRef := fmt.Sprintf("inventory_history:%d", hr.seq)
+			var exists bool
+			if err = controlTx.QueryRowContext(ctx, `SELECT EXISTS(
+				SELECT 1 FROM audit_env_events WHERE project_id=$1 AND legacy_ref=$2
+			)`, project, legacyRef).Scan(&exists); err != nil {
 				return nil, err
 			}
-			report.MigratedHistories++
+			if !exists {
+				if err = audit.RecordEnv(ctx, controlTx, audit.Event{
+					OccurredAt:   hr.at,
+					ProjectID:    project,
+					ActorID:      hr.actor,
+					Action:       "inventory." + hr.action,
+					ResourceType: "cmdb",
+					ResourceID:   hr.objectID,
+					Outcome:      "success",
+					Detail: map[string]any{
+						"reason":   hr.reason,
+						"revision": hr.revision,
+						"seq":      hr.seq,
+					},
+					LegacyRef: legacyRef,
+				}); err != nil {
+					return nil, err
+				}
+				report.MigratedHistories++
+			}
 		}
 	}
 
@@ -1711,12 +1729,16 @@ func (s *NativeService) handleCreateHostRequest(w http.ResponseWriter, r *http.R
 		inventoryError(w, err)
 		return
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision) VALUES($1,$2,$3,'request.create',$4,1)`,
-		project, reqID, actor.ID, purpose); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if err = audit.Record(ctx, tx, project, actor.ID, "cmdb.host.request.create", reqID); err != nil {
+	if err = audit.RecordEnv(ctx, tx, audit.Event{
+		ProjectID:    project,
+		ActorID:      actor.ID,
+		ActorName:    actor.Name,
+		Action:       "cmdb.host.request.create",
+		ResourceType: "approval",
+		ResourceID:   reqID,
+		Outcome:      "success",
+		Detail:       map[string]any{"reason": purpose, "revision": 1, "action": "request.create"},
+	}); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}

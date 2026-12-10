@@ -1070,11 +1070,15 @@ func (s *Service) decideResourceRequestInTx(ctx context.Context, tx *sql.Tx, pro
 		project, id, nextState, actorID, reason, nextRev); err != nil {
 		return "", "", err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision) VALUES($1,$2,$3,$4,$5,$6)`,
-		project, id, actorID, histAction, reason, nextRev); err != nil {
-		return "", "", err
-	}
-	if err := audit.Record(ctx, tx, project, actorID, histAction, id); err != nil {
+	if err := audit.RecordEnv(ctx, tx, audit.Event{
+		ProjectID:    project,
+		ActorID:      actorID,
+		Action:       histAction,
+		ResourceType: "approval",
+		ResourceID:   id,
+		Outcome:      "success",
+		Detail:       map[string]any{"reason": reason, "revision": nextRev},
+	}); err != nil {
 		return "", "", err
 	}
 	return requester, nextState, nil

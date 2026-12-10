@@ -531,7 +531,7 @@ func (s *Service) listAudit(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.project(w, r, "viewer"); !ok {
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT e.id,COALESCE(u.name,e.actor),e.action,e.target,e.created_at FROM audit_events e LEFT JOIN users u ON u.id=e.actor WHERE e.project_id=$1 ORDER BY e.id DESC LIMIT 300`, r.PathValue("project"))
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT e.id,COALESCE(u.name,nullif(e.actor_name,''),e.actor_id),e.action,e.resource_id,e.occurred_at FROM audit_env_events e LEFT JOIN users u ON u.id=e.actor_id WHERE e.project_id=$1 ORDER BY e.id DESC LIMIT 300`, r.PathValue("project"))
 	if err != nil {
 		internalError(w, err)
 		return

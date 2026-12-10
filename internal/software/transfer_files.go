@@ -219,9 +219,6 @@ func (s transferStore) addPart(ctx context.Context, r *http.Request, id, filenam
 		return "", e
 	}
 	if env := r.PathValue("project"); env != "" {
-		if _, e = tx.ExecContext(ctx, `INSERT INTO audit_events(project_id,actor,action,target) VALUES($1,$2,'file.upload',$3)`, env, r.Header.Get("userid"), filename); e != nil {
-			return "", e
-		}
 		if e = recordSoftwareAudit(ctx, tx, env, r.Header.Get("userid"), "file.upload", "software", filename, "", nil); e != nil {
 			return "", e
 		}

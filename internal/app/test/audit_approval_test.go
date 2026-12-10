@@ -892,19 +892,51 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 	identityRequest(t, h, "GET", "/api/v1/environments/main/audit-logs", nil, viewerCookie, 403, nil)
 	identityRequest(t, h, "GET", "/api/v1/system/audit-logs", nil, viewerCookie, 403, nil)
 
-	// 7. Verify idempotent historical migration from all 5 legacy sources.
-	if _, err := db.Exec(`
+	// 7. Verify idempotent historical migration from all 5 legacy sources on a real pre-P4-12 (v133) DB,
+	// then upgrade v133 -> latest (v134/v135) and assert retired legacy tables are dropped with data preserved.
+	legacyDB := environmentTestDB(t)
+	tx133, err := legacyDB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var upTo133 []schemaMigration
+	for _, m := range schemaMigrations() {
+		if m.Version <= 133 {
+			upTo133 = append(upTo133, m)
+		}
+	}
+	if err := store.ApplyMigrations(ctx, tx133, upTo133); err != nil {
+		_ = tx133.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx133.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	var adminHash string
+	if err := db.QueryRow(`SELECT password_hash FROM users WHERE id='initial-admin'`).Scan(&adminHash); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacyDB.Exec(`INSERT INTO projects(id,name) VALUES('main','默认环境') ON CONFLICT DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacyDB.Exec(`INSERT INTO users(id,username,name,password_hash,is_admin) VALUES('initial-admin','admin','初始管理员',$1,true) ON CONFLICT DO NOTHING`, adminHash); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacyDB.Exec(`
+INSERT INTO memberships(project_id,user_id,role) VALUES('main','initial-admin','admin') ON CONFLICT DO NOTHING;
 INSERT INTO sys_operationlog_t(username,operation,method,params,ip,created_by) VALUES('legacy-op','old_export','OldCtrl.export','{"token":"secret123"}','10.0.0.1','legacy-op');
 INSERT INTO account_events(actor,subject,action) VALUES('initial-admin','initial-admin','legacy.account.check');
 INSERT INTO audit_events(project_id,actor,action,target) VALUES('main','initial-admin','legacy.env.action','legacy-obj-1');
 INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES('cmdb_log','legacy-cmdb-log-1','{"id":"legacy-cmdb-log-1","w3Account":"initial-admin","operationType":"POST","methodName":"saveHost","resourcePath":"` + cmdb.Prefix + `/host","status":"success","createdDate":"2026-01-02 03:04:05"}');
 INSERT INTO ops_softversion_release_operarecord_t(id,appid,micro_service,version_no,release_status,implementor,change_content,status_update_time) VALUES('legacy-sw-rec-1','main','billing-svc','v1.0.9',1,'a123456','历史发布记录','2026-01-03 04:05:06+00');
+INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision) VALUES('main','legacy-inv-1','initial-admin','asset.create','历史资产',1);
+INSERT INTO external_identities(issuer,subject,user_id) VALUES('https://legacy-sso.invalid','sub-1','initial-admin');
 `); err != nil {
 		t.Fatal(err)
 	}
 	runMig := func() *auditpkg.AuditMigrationReport {
 		t.Helper()
-		tx, err := db.BeginTx(ctx, nil)
+		tx, err := legacyDB.BeginTx(ctx, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -928,17 +960,53 @@ INSERT INTO ops_softversion_release_operarecord_t(id,appid,micro_service,version
 		m2.CMDBLogsMigrated != 0 || m2.SoftwareRecsMigrated != 0 {
 		t.Fatalf("expected second audit migration run to be idempotent, got %+v", m2)
 	}
+	// Seed one extra unmigrated row in each legacy table to verify v134/v135 SQL migration captures stragglers before drop.
+	if _, err := legacyDB.Exec(`
+INSERT INTO audit_events(project_id,actor,action,target) VALUES('main','initial-admin','v134.straggler.env','obj-straggler');
+INSERT INTO sys_operationlog_t(username,operation,method,params,ip,created_by) VALUES('legacy-op','v134_straggler','Straggler.run','{}','10.0.0.2','legacy-op');
+INSERT INTO ops_softversion_release_operarecord_t(id,appid,micro_service,version_no,release_status,implementor,change_content,status_update_time) VALUES('legacy-sw-rec-2','main','order-svc','v2.0.0',1,'a123456','补充记录','2026-01-04 04:05:06+00');
+`); err != nil {
+		t.Fatal(err)
+	}
+	legacySrv, err := New(ctx, legacyDB, Options{AdminPassword: testEnvironmentPassword})
+	if err != nil {
+		t.Fatalf("upgrade v133 -> latest failed: %v", err)
+	}
+	legacyH := legacySrv.Handler(nil)
+	legacyAdmin := loginProjectionUser(t, legacyH, "admin")
 
-	// Migrated historical software release record & CMDB log are immediately searchable with valid signatures!
+	// All retired legacy audit and dead historical tables must be dropped after v134/v135.
+	for _, retired := range []string{
+		"audit_events", "sys_operationlog_t", "account_events", "inventory_history",
+		"external_identities", "legacy_portal_identity_key", store.LegacyTablePrefix + "menu_i18n",
+		"ops_softversion_release_operarecord_t", "application_architecture_t",
+		"foundation_notify_message", "project_service_config", "project_service_config_history",
+		"project_service_parameter", "project_third_party_dltask", "hiops_sql_versions",
+	} {
+		var exists bool
+		if err := legacyDB.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, retired).Scan(&exists); err != nil || exists {
+			t.Fatalf("expected retired table %s to be dropped, exists=%v err=%v", retired, exists, err)
+		}
+	}
+	// Verify migrated records (including v134/v135 stragglers, inventory_history, external_identities) survived intact.
 	var migSW auditSearchResp
-	identityRequest(t, h, "GET", "/api/v1/environments/main/audit-logs?object=billing-svc:v1.0.9", nil, admin, 200, &migSW)
+	identityRequest(t, legacyH, "GET", "/api/v1/environments/main/audit-logs?object=billing-svc:v1.0.9", nil, legacyAdmin, 200, &migSW)
 	if len(migSW.Items) != 1 || !migSW.Items[0].Verified {
 		t.Fatalf("expected migrated verified billing-svc record, got %+v", migSW.Items)
 	}
 	var migCMDB auditSearchResp
-	identityRequest(t, h, "GET", "/api/v1/environments/main/audit-logs?action=cmdb.saveHost", nil, admin, 200, &migCMDB)
+	identityRequest(t, legacyH, "GET", "/api/v1/environments/main/audit-logs?action=cmdb.saveHost", nil, legacyAdmin, 200, &migCMDB)
 	if len(migCMDB.Items) != 1 || !migCMDB.Items[0].Verified {
 		t.Fatalf("expected migrated verified cmdb.saveHost record, got %+v", migCMDB.Items)
+	}
+	var stragglerCheck bool
+	if err := legacyDB.QueryRow(`SELECT
+ EXISTS(SELECT 1 FROM audit_env_events WHERE project_id='main' AND action='v134.straggler.env' AND resource_id='obj-straggler')
+ AND EXISTS(SELECT 1 FROM audit_env_events WHERE project_id='main' AND resource_id='legacy-inv-1')
+ AND EXISTS(SELECT 1 FROM audit_env_events WHERE project_id='main' AND resource_id='order-svc:v2.0.0')
+ AND EXISTS(SELECT 1 FROM audit_platform_logs WHERE action='oplog.v134_straggler')
+ AND EXISTS(SELECT 1 FROM iam_user_identities WHERE provider_id='https://legacy-sso.invalid' AND external_subject='sub-1')`).Scan(&stragglerCheck); err != nil || !stragglerCheck {
+		t.Fatalf("v134/v135 straggler/identity preservation check failed: %v", err)
 	}
 }
 

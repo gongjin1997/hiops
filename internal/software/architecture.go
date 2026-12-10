@@ -3,14 +3,10 @@ package software
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"hiops/internal/store"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
-
-	"github.com/lib/pq"
 )
 
 const SoftwareRankPath = store.LegacyURLPrefix + "/foundation/api/softwareVersionView/top"
@@ -77,57 +73,8 @@ func (s service) registerArchitecture(mux *http.ServeMux, wrap func(http.Handler
 	mux.Handle(op.method+" "+op.path, h)
 }
 
-func catalogString(v any) string {
-	if v == nil {
-		return ""
-	}
-	return fmt.Sprint(v)
-}
-
-func (s service) catalogRows(r *http.Request, query string, args ...any) ([]values, error) {
-	rows, err := s.db.QueryContext(r.Context(), query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []values{}
-	for rows.Next() {
-		var raw []byte
-		var row values
-		if err = rows.Scan(&raw); err != nil {
-			return nil, err
-		}
-		if err = json.Unmarshal(raw, &row); err != nil {
-			return nil, err
-		}
-		out = append(out, row)
-	}
-	return out, rows.Err()
-}
-
-var treeColumns = []string{"name_cn", "prod_name_cn", "sub_prod_name_cn", "app_name_cn", "appid"}
-var treeKeys = []string{"nameCn", "prodNameCn", "subProdNameCn", "appNameCn", "appid"}
-
-func (s service) releaseRank(r *http.Request, in values) (any, error) {
-	top, e := strconv.Atoi(catalogString(in["top"]))
-	if e != nil || top < 0 {
-		top = 10
-	}
-	where := []string{"true"}
-	args := []any{}
-	for i, key := range treeKeys[:4] {
-		if value := catalogString(in[key]); value != "" {
-			args = append(args, pq.Array(strings.Split(value, ",")))
-			where = append(where, fmt.Sprintf("a.%s=ANY($%d)", treeColumns[i], len(args)))
-		}
-	}
-	start, end := catalogString(in["startTime"]), catalogString(in["endTime"])
-	if start != "" && end != "" {
-		where = append(where, fmt.Sprintf("r.status_update_time BETWEEN $%d AND $%d", len(args)+1, len(args)+2))
-		args = append(args, start, end)
-	}
-	args = append(args, top)
-	query := `SELECT jsonb_strip_nulls(jsonb_build_object('nameCn',a.name_cn,'prodNameCn',a.prod_name_cn,'subProdNameCn',a.sub_prod_name_cn,'appNameCn',a.app_name_cn,'versionCount',count(*)::text))
- FROM (SELECT DISTINCT ON (appid) * FROM application_architecture_t ORDER BY appid,id) a JOIN ops_softversion_release_operarecord_t r ON a.appid=r.appid WHERE ` + strings.Join(where, " AND ") + fmt.Sprintf(" GROUP BY a.appid,a.name_cn,a.prod_name_cn,a.sub_prod_name_cn,a.app_name_cn ORDER BY count(*) DESC,a.appid LIMIT $%d", len(args))
-	return s.catalogRows(r, query, args...)
+func (s service) releaseRank(_ *http.Request, _ values) (any, error) {
+	// application_architecture_t and ops_softversion_release_operarecord_t were
+	// retired in P3-08/P4-05 and dropped in P4-12; return an empty list cleanly.
+	return []values{}, nil
 }

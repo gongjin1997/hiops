@@ -199,38 +199,30 @@ var (
 	// Defaults assume current (post-v125) schema; InitAuditStorage / RefreshPartitionState refreshes them.
 	platformTablePartitioned    atomic.Bool
 	envTablePartitioned         atomic.Bool
-	legacyAuditEventsPresent    atomic.Bool
-	legacyAccountEventsExists   atomic.Bool
 	auditSignKeyIDColumnPresent atomic.Bool
 )
 
 func init() {
 	platformTablePartitioned.Store(true)
 	envTablePartitioned.Store(true)
-	legacyAuditEventsPresent.Store(true)
-	legacyAccountEventsExists.Store(true)
 	auditSignKeyIDColumnPresent.Store(true)
 }
 
 // RefreshPartitionState queries PostgreSQL catalog metadata once to record whether the
-// unified audit tables are partitioned and whether legacy dual-write tables still exist.
+// unified audit tables are partitioned and carry sign_key_id.
 func RefreshPartitionState(ctx context.Context, db DBExec) error {
 	if db == nil {
 		return nil
 	}
-	var platPart, envPart, legacyAudit, legacyAcct, hasKeyID bool
+	var platPart, envPart, hasKeyID bool
 	if err := db.QueryRowContext(ctx, `SELECT
  COALESCE((SELECT relkind = 'p' FROM pg_class WHERE oid = to_regclass('audit_platform_logs')), false),
  COALESCE((SELECT relkind = 'p' FROM pg_class WHERE oid = to_regclass('audit_env_events')), false),
- to_regclass('audit_events') IS NOT NULL,
- to_regclass('account_events') IS NOT NULL,
- EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='audit_platform_logs' AND column_name='sign_key_id')`).Scan(&platPart, &envPart, &legacyAudit, &legacyAcct, &hasKeyID); err != nil {
+ EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='audit_platform_logs' AND column_name='sign_key_id')`).Scan(&platPart, &envPart, &hasKeyID); err != nil {
 		return err
 	}
 	platformTablePartitioned.Store(platPart)
 	envTablePartitioned.Store(envPart)
-	legacyAuditEventsPresent.Store(legacyAudit)
-	legacyAccountEventsExists.Store(legacyAcct)
 	auditSignKeyIDColumnPresent.Store(hasKeyID)
 	return nil
 }

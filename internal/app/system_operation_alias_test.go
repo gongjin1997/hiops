@@ -66,18 +66,21 @@ func TestOriginalSystemOperationLogProjectsAnnotatedAdds(t *testing.T) {
 	call("POST", configcenter.DictionaryPath, dict, true)
 	identityRequest(t, handler, "POST", testNativeAPI+"/session/environment", portalInput{"environmentId": "main"}, admin, 200, nil)
 	var distinct int
-	if err := server.DB.QueryRow("SELECT count(DISTINCT project_id) FROM audit_events WHERE action='system.dictionary.POST' AND target='audit-shared'").Scan(&distinct); err != nil || distinct != 2 {
+	if err := server.DB.QueryRow("SELECT count(DISTINCT project_id) FROM audit_env_events WHERE action='system.dictionary.POST' AND resource_id='audit-shared'").Scan(&distinct); err != nil || distinct != 2 {
 		t.Fatalf("dictionary audit did not keep distinct environments: %d %v", distinct, err)
 	}
 
-	// Include genuine legacy entries and rows already persisted by earlier Go.
+	// Include migrated historical operation logs and earlier environment audit records in unified tables.
 	if _, err := server.DB.Exec(`
-INSERT INTO sys_operationlog_t(id,operation,method,created_date) VALUES
- (812,'add','old.add','2020-01-02T12:00:00Z'),(813,'delete','old.delete','2020-01-02T12:00:00Z');
-INSERT INTO audit_events(project_id,actor,action,target,created_at) VALUES
- ('main','initial-admin','system.dictionary.POST','old-go','2020-01-02T12:00:00Z'),
- ('main','initial-admin','system.policy.POST','projectAuth/save 23','2020-01-02T12:00:00Z'),
- ('main','initial-admin','system.policy.POST','authManager/add 55','2020-01-02T12:00:00Z');
+SELECT hiops_ensure_audit_month_partition('audit_platform_logs', '2020-01-02T12:00:00Z'::timestamptz);
+SELECT hiops_ensure_audit_month_partition('audit_env_events', '2020-01-02T12:00:00Z'::timestamptz);
+INSERT INTO audit_platform_logs(occurred_at,actor_id,actor_name,action,resource_type,resource_id,detail) VALUES
+ ('2020-01-02T12:00:00Z','initial-admin','admin','oplog.add','oplog','old.add','{"method":"old.add"}'),
+ ('2020-01-02T12:00:00Z','initial-admin','admin','oplog.delete','oplog','old.delete','{"method":"old.delete"}');
+INSERT INTO audit_env_events(project_id,occurred_at,actor_id,actor_name,action,resource_type,resource_id) VALUES
+ ('main','2020-01-02T12:00:00Z','initial-admin','admin','system.dictionary.POST','dictionary','old-go'),
+ ('main','2020-01-02T12:00:00Z','initial-admin','admin','system.policy.POST','system','projectAuth/save 23'),
+ ('main','2020-01-02T12:00:00Z','initial-admin','admin','system.policy.POST','system','authManager/add 55');
 `); err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +127,7 @@ INSERT INTO audit_events(project_id,actor,action,target,created_at) VALUES
 	if old := read("operation=add&startTime=2020-01-02&endTime=2020-01-03"); old["total"] != float64(2) {
 		t.Fatal(old)
 	}
-	if deleted := read("operation=delete"); deleted["total"] != float64(1) || deleted["list"].([]any)[0].(map[string]any)["id"] != float64(813) {
+	if deleted := read("operation=delete"); deleted["total"] != float64(1) || deleted["list"].([]any)[0].(map[string]any)["method"] != "old.delete" {
 		t.Fatal(deleted)
 	}
 	if current := read("operation=system.dictionary.POST"); current["total"] != float64(3) {

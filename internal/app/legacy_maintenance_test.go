@@ -39,9 +39,15 @@ func TestLegacyMaintenanceUsesCalendarAndPreservesCurrentRows(t *testing.T) {
 		}
 	}
 	now := time.Date(2024, 5, 1, 2, 59, 0, 0, config.Zone)
-	cut := time.Date(2024, 5, 1, 0, 0, 0, 0, config.Zone).AddDate(0, 0, -90)
-	exec("INSERT INTO sys_operationlog_t(created_date,operation) VALUES($1,'outside'),($2,'boundary')", cut.Add(-time.Second), cut)
-	exec("INSERT INTO audit_events(project_id,actor,action,target,created_at) VALUES('main','initial-admin','retention-fixture','kept',$1)", cut.AddDate(-1, 0, 0))
+	// Set audit_retention_days=181 so 2023-10 (ending 2023-11-01T00:00Z) is kept at
+	// 2024-04-30T00:00+09:00 (cutoff 2023-10-31T15:00Z) and dropped at 2024-05-01T02:59+09:00 (cutoff 2023-11-01T15:00Z).
+	exec(`INSERT INTO system_settings(key, category, value) VALUES('security.audit_retention_days', 'security', '181'::jsonb)
+ ON CONFLICT (key) DO UPDATE SET value=excluded.value`)
+	oldMonth := time.Date(2023, 10, 15, 0, 0, 0, 0, time.UTC)
+	freshMonth := time.Date(2024, 4, 15, 0, 0, 0, 0, time.UTC)
+	exec("SELECT hiops_ensure_audit_month_partition('audit_platform_logs', $1)", oldMonth)
+	exec("SELECT hiops_ensure_audit_month_partition('audit_platform_logs', $1)", freshMonth)
+	exec("INSERT INTO audit_platform_logs(occurred_at,actor_id,action,resource_id) VALUES($1,'initial-admin','retention.old','old'),($2,'initial-admin','retention.fresh','fresh')", oldMonth, freshMonth)
 	const archives = `INSERT INTO legacy_deploy_parameter_version(id,key_name,parameter_type,version_tag,version_time,appid) VALUES($1,$1,'service',$2,$3,'main')`
 	limit := time.Date(2023, 5, 1, 1, 0, 0, 0, config.Zone).UnixMilli()
 	exec(archives, "old", "project", limit-1)
@@ -50,13 +56,12 @@ func TestLegacyMaintenanceUsesCalendarAndPreservesCurrentRows(t *testing.T) {
 	if _, e = s.maintainLegacyDataAt(t.Context(), now.Add(-time.Minute)); e != nil {
 		t.Fatal(e)
 	}
-	count("SELECT count(*) FROM sys_operationlog_t", 2)
+	count("SELECT count(*) FROM audit_platform_logs WHERE action IN ('retention.old','retention.fresh')", 2)
 	if did, e := s.maintainLegacyDataAt(t.Context(), now); e != nil || !did {
 		t.Fatal(did, e)
 	}
-	count("SELECT count(*) FROM sys_operationlog_t WHERE operation='outside'", 0)
-	count("SELECT count(*) FROM sys_operationlog_t WHERE operation='boundary'", 1)
-	count("SELECT count(*) FROM audit_events WHERE action='retention-fixture'", 1)
+	count("SELECT count(*) FROM audit_platform_logs WHERE action='retention.old'", 0)
+	count("SELECT count(*) FROM audit_platform_logs WHERE action='retention.fresh'", 1)
 	count("SELECT count(*) FROM legacy_deploy_parameter_version", 3)
 	s.options.Maintenance.ArchiveMonths = 12
 	var wg sync.WaitGroup

@@ -93,9 +93,10 @@ func menuPage(input jsonMap) jsonMap {
 const memberMenuPermission = "common.default.search"
 
 func menuList(ctx context.Context, db queryer, conditions string, args []any, lang string, tail string) ([]Menu, error) {
-	// The localized name overrides the stored name only when that language has a translation.
-	query := `SELECT m.menu_item_id,coalesce(i.name,m.name),m.url,m.url_type,m.i18n_key,m.parent_id,m.permission,m.enabled,m.show_order,m.description,m.created_by,m.last_updated_by,m.created_date,m.last_updated_date
- FROM ` + store.LegacyTablePrefix + `menu_item m LEFT JOIN ` + store.LegacyTablePrefix + `menu_i18n i ON i.code=m.i18n_key AND i.language=$1 WHERE ` + conditions + tail
+	// The legacy menu i18n table was retired and dropped in P4-12; preserve $1 placeholder
+	// binding so existing condition strings ($2, $3, ...) remain unchanged.
+	query := `SELECT m.menu_item_id,m.name,m.url,m.url_type,m.i18n_key,m.parent_id,m.permission,m.enabled,m.show_order,m.description,m.created_by,m.last_updated_by,m.created_date,m.last_updated_date
+ FROM ` + store.LegacyTablePrefix + `menu_item m WHERE ($1::text IS NOT NULL OR true) AND (` + conditions + `)` + tail
 	rows, err := db.QueryContext(ctx, query, append([]any{lang}, args...)...)
 	if err != nil {
 		return nil, err

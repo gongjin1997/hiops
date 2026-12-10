@@ -1025,7 +1025,23 @@ func TestLegacyIdentityMigration(t *testing.T) {
 	db := freshIntegrationDB(t, dsn)
 	ctx := context.Background()
 	const adminPass = "long-legacy-admin-password"
-	if _, err := New(ctx, db, Options{AdminPassword: adminPass}); err != nil {
+	// Build a genuine pre-v33 schema (v1..v32) with retired identity & legacy audit tables,
+	// then upgrade via New() to verify both v33 identity migration and v134 audit migration/cleanup.
+	tx32, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var upTo32 []schemaMigration
+	for _, m := range schemaMigrations() {
+		if m.Version <= 32 {
+			upTo32 = append(upTo32, m)
+		}
+	}
+	if err := store.ApplyMigrations(ctx, tx32, upTo32); err != nil {
+		_ = tx32.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx32.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	exec := func(query string, args ...any) {
@@ -1038,15 +1054,15 @@ func TestLegacyIdentityMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec("UPDATE users SET password_hash=$1 WHERE id='initial-admin'", string(hash))
+	exec(`INSERT INTO projects(id,name) VALUES('main','默认环境')`)
+	exec(`INSERT INTO users(id,username,name,password_hash,is_admin,account_status) VALUES
+		  ('initial-admin','admin','初始管理员',$1,true,'active'),
+		  ('demo-user','demo','历史样例账号','disabled',false,'active'),
+		  ('external-actor','sso-old-account','历史操作员','external-only',false,'active'),
+		  ('external-disabled','sso-disabled-account','历史停用账号','external-only',false,'disabled'),
+		  ('local-pending','local-pending','待激活账号','pending-activation',false,'pending')`, string(hash))
 	exec(`
-		DELETE FROM relay_schema_versions WHERE version=33;
-		INSERT INTO users(id,username,name,password_hash,account_status) VALUES
-		  ('demo-user','demo','历史样例账号','disabled','active'),
-		  ('external-actor','sso-old-account','历史操作员','external-only','active'),
-		  ('external-disabled','sso-disabled-account','历史停用账号','external-only','disabled'),
-		  ('local-pending','local-pending','待激活账号','pending-activation','pending');
-		INSERT INTO memberships VALUES ('main','demo-user','operator'),('main','external-actor','operator');
+		INSERT INTO memberships VALUES ('main','initial-admin','admin'),('main','demo-user','operator'),('main','external-actor','operator');
 		INSERT INTO external_identities VALUES ('https://retired.invalid','old-subject','external-actor');
 		INSERT INTO oidc_pending VALUES ('state','nonce','verifier','browser', now() + interval '1 hour');
 		INSERT INTO legacy_portal_identity_key(private_key) VALUES ('retired-key');
@@ -1064,7 +1080,7 @@ func TestLegacyIdentityMigration(t *testing.T) {
 	for _, token := range []string{"old-admin-token", "old-external-token", "old-demo-token"} {
 		identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/session", nil, &http.Cookie{Name: sessionCookieName, Value: token}, 401, nil)
 	}
-	for _, table := range []string{"sessions", "oidc_pending", "legacy_portal_identity_key", "account_credentials"} {
+	for _, table := range []string{"sessions", "oidc_pending", "account_credentials"} {
 		var count int
 		if err = db.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("retired records in %s: %d, %v", table, count, err)
@@ -1072,10 +1088,14 @@ func TestLegacyIdentityMigration(t *testing.T) {
 	}
 	var preserved bool
 	err = db.QueryRow(`SELECT
-		EXISTS(SELECT 1 FROM audit_events WHERE actor='demo-user' AND action='fixture.old')
+		to_regclass('legacy_portal_identity_key') IS NULL
+		AND to_regclass('external_identities') IS NULL
+		AND to_regclass('audit_events') IS NULL
+		AND to_regclass('account_events') IS NULL
+		AND EXISTS(SELECT 1 FROM audit_env_events WHERE actor_id='demo-user' AND action='fixture.old')
 		AND EXISTS(SELECT 1 FROM users WHERE id='demo-user' AND account_status='disabled')
 		AND NOT EXISTS(SELECT 1 FROM memberships WHERE user_id='demo-user')
-		AND EXISTS(SELECT 1 FROM account_events WHERE subject='external-actor' AND action='account.import')
+		AND EXISTS(SELECT 1 FROM audit_platform_logs WHERE resource_id='external-actor' AND action='account.import')
 		AND EXISTS(SELECT 1 FROM users WHERE id='external-disabled' AND account_status='disabled')
 		AND EXISTS(SELECT 1 FROM users WHERE id='external-actor' AND account_status='pending')
 		AND EXISTS(SELECT 1 FROM users WHERE id='local-pending' AND account_status='pending')`).Scan(&preserved)
@@ -1345,7 +1365,7 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	read(do("PATCH", httpx.LegacyPrefix+"/api/v1/accounts/initial-admin", map[string]bool{"enabled": false}, admin), 409, nil)
 	read(do("PATCH", httpx.LegacyPrefix+"/api/v1/accounts/initial-admin", map[string]bool{"isAdmin": false}, admin), 409, nil)
 	var events int
-	if e := db.QueryRow("SELECT count(*) FROM account_events WHERE subject=$1", first.Account.ID).Scan(&events); e != nil || events < 7 {
+	if e := db.QueryRow("SELECT count(*) FROM audit_platform_logs WHERE resource_id=$1 AND action LIKE 'account.%'", first.Account.ID).Scan(&events); e != nil || events < 7 {
 		t.Fatal("account audit", events)
 	}
 }
@@ -1486,7 +1506,7 @@ func TestPersonalAccessTokenLifecycleAndCapping(t *testing.T) {
 		t.Fatalf("expected lastUsedAt and lastUsedIp=10.1.2.4, got %+v", listResp.Items[0])
 	}
 	var auditCount int
-	if err := db.QueryRow(`SELECT count(*) FROM audit_events WHERE action IN ('iam.token.first_use','iam.token.source_change')`).Scan(&auditCount); err != nil || auditCount < 2 {
+	if err := db.QueryRow(`SELECT count(*) FROM audit_platform_logs WHERE action IN ('iam.token.first_use','iam.token.source_change')`).Scan(&auditCount); err != nil || auditCount < 2 {
 		t.Fatalf("expected first_use and source_change audit events, got count=%d err=%v", auditCount, err)
 	}
 

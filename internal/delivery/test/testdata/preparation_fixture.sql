@@ -6,7 +6,7 @@ INSERT INTO deploy_progress(id,deploy_preparation) VALUES
 INSERT INTO deploy_config(id,pid,type,key_name,value) VALUES
 ('fixture-prefix','0','text','test.script.version.prefix','test-'),('fixture-label','0','text','M1.Template-A.start.label','青,CORE');
 INSERT INTO deploy_service_list(id,service_name,service_level,app_id,template_match,deploy_type,test_type,start_delay,test_maxtime) VALUES
-('service-A','应用A','1','app-fixture','stack-a','CCE','GAIA',0,4),('service-B','应用B','2','app-fixture','stack-b','CCE','SCRIPT',4,8);
+('service-A','应用A','1','app-fixture','stack-a','CONTAINER','HTTP',0,4),('service-B','应用B','2','app-fixture','stack-b','CONTAINER','SCRIPT',4,8);
 INSERT INTO deploy_service_specification(id,service_name,app_id,template_match,parameter_name,cpu_apply,cpu_limit,memory_apply,memory_limit,node_apply) VALUES
 ('spec-fixture','应用A','app-fixture','stack-a','Resource','1','2','512Mi','1Gi',3);
 INSERT INTO deploy_parameter_version(id,key_name,key_value,parameter_type,appid,mapping,version_tag,version_time,last_updated_time) VALUES
