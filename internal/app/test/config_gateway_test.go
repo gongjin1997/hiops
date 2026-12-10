@@ -459,12 +459,12 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 		"body":        map[string]any{"db_pool": 32, "feature_flag": true, "endpoint": "https://pay-v2.internal"},
 	}, 200)
 
-	// Confirm Config Center label & items exist directly in legacy_config_center_docs.
+	// Confirm Config Center label & items exist directly in split tables config_labels & config_items.
 	confID := configcenter.ParameterSetLabelID("main", "staging", "payments")
 	var labelCount, itemCount int
 	if err := db.QueryRow(`SELECT
- (SELECT count(*) FROM legacy_config_center_docs WHERE kind='ops_configlabel_t' AND id=$1),
- (SELECT count(*) FROM legacy_config_center_docs WHERE kind='ops_configparams_t' AND payload->>'confId'=$1)`, confID).Scan(&labelCount, &itemCount); err != nil {
+ (SELECT count(*) FROM config_labels WHERE id=$1),
+ (SELECT count(*) FROM config_items WHERE payload->>'confId'=$1)`, confID).Scan(&labelCount, &itemCount); err != nil {
 		t.Fatal(err)
 	}
 	if labelCount != 1 || itemCount != 3 {
@@ -1448,9 +1448,9 @@ func TestNativeCMDBQueuePreservesEnvironmentAndMemberRights(t *testing.T) {
 	blueSchema, greenSchema := projectionSchema(t, s, blue), projectionSchema(t, s, green)
 	var owned bool
 	err := s.DB.QueryRow(`SELECT
-		EXISTS(SELECT 1 FROM `+blueSchema+`.legacy_config_center_docs WHERE kind='dp_metaresource_t' AND payload->'sourceObj'->>'data'='scoped-tenant' AND payload->>'appId'=$1)
-		AND NOT EXISTS(SELECT 1 FROM legacy_config_center_docs WHERE kind='dp_metaresource_t' AND payload->'sourceObj'->>'data'='scoped-tenant')
-		AND NOT EXISTS(SELECT 1 FROM `+greenSchema+`.legacy_config_center_docs WHERE kind='dp_metaresource_t' AND payload->'sourceObj'->>'data'='scoped-tenant')
+		EXISTS(SELECT 1 FROM `+blueSchema+`.config_master_data WHERE payload->'sourceObj'->>'data'='scoped-tenant' AND payload->>'appId'=$1)
+		AND NOT EXISTS(SELECT 1 FROM config_master_data WHERE payload->'sourceObj'->>'data'='scoped-tenant')
+		AND NOT EXISTS(SELECT 1 FROM `+greenSchema+`.config_master_data WHERE payload->'sourceObj'->>'data'='scoped-tenant')
 		AND NOT EXISTS(SELECT 1 FROM `+blueSchema+`.legacy_cmdb_documents WHERE kind='cmdb_m_tenant_t')`, blue).Scan(&owned)
 	if err != nil || !owned {
 		t.Fatalf("master data was not isolated or still created CMDB copy: %v", err)

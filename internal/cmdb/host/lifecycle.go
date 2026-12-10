@@ -796,7 +796,7 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 				}
 			}
 			var exists bool
-			if err = envTx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM legacy_config_center_docs WHERE kind=$1 AND id=$2)`, masterDataKind, g.id).Scan(&exists); err != nil {
+			if err = envTx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM config_master_data WHERE id=$1)`, g.id).Scan(&exists); err != nil {
 				return nil, err
 			}
 			if !exists {
@@ -822,7 +822,7 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 				if err != nil {
 					return nil, err
 				}
-				if _, err = envTx.ExecContext(ctx, `INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES($1,$2,$3::jsonb) ON CONFLICT (kind,id) DO NOTHING`, masterDataKind, g.id, string(raw)); err != nil {
+				if _, err = envTx.ExecContext(ctx, `INSERT INTO config_master_data(id,payload) VALUES($1,$2::jsonb) ON CONFLICT (id) DO NOTHING`, g.id, string(raw)); err != nil {
 					return nil, err
 				}
 				report.MigratedResNodes++

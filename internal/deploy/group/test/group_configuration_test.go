@@ -16,13 +16,14 @@ import (
 
 func TestAppModelGroupOwnedConfigurationDefaults(t *testing.T) {
 	db := modelDB(t)
-	if _, err := db.Exec(configcenter.Schema + `
-INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES
-('ops_configlabel_t','local-label','{"appId":"owner","labelName":"local"}'),
-('ops_configlabel_t','foreign-label','{"appId":"foreign","labelName":"foreign"}'),
-('ops_configparams_t','local-flag','{"appId":"owner","confId":"local-label","key":"flag","type":"string","value":"true"}'),
-('ops_configparams_t','foreign-flag','{"appId":"foreign","confId":"local-label","key":"flag","type":"string","value":"false"}'),
-('ops_configparams_t','redacted','{"appId":"owner","confId":"local-label","key":"unused","type":"pwd","value":"redacted-fixture"}')`); err != nil {
+	if _, err := db.Exec(configcenter.SplitSchema + `
+INSERT INTO config_labels(id,payload) VALUES
+('local-label','{"appId":"owner","labelName":"local"}'),
+('foreign-label','{"appId":"foreign","labelName":"foreign"}');
+INSERT INTO config_items(id,payload) VALUES
+('local-flag','{"appId":"owner","confId":"local-label","key":"flag","type":"string","value":"true"}'),
+('foreign-flag','{"appId":"foreign","confId":"local-label","key":"flag","type":"string","value":"false"}'),
+('redacted','{"appId":"owner","confId":"local-label","key":"unused","type":"pwd","value":"redacted-fixture"}')`); err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
@@ -104,9 +105,10 @@ WHERE family IN ($1,$2) AND payload->>'jobName' IN ('deny-foreign','retry-label'
 		contract.ModelGroupJobFamily, contract.ModelJobFamily).Scan(&failedWrites); err != nil || failedWrites != 0 {
 		t.Fatalf("failed label left %d jobs (%v)", failedWrites, err)
 	}
-	if _, err := db.Exec(`INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES
-('ops_configlabel_t','recover-label','{"appId":"owner","labelName":"recovered"}'),
-('ops_configparams_t','recovered-flag','{"appId":"owner","confId":"recover-label","key":"flag","type":"string","value":"true"}')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO config_labels(id,payload) VALUES
+('recover-label','{"appId":"owner","labelName":"recovered"}');
+INSERT INTO config_items(id,payload) VALUES
+('recovered-flag','{"appId":"owner","confId":"recover-label","key":"flag","type":"string","value":"true"}')`); err != nil {
 		t.Fatal(err)
 	}
 	check(deploy(missing, "retry-label", "", "200"), "skip=true,步骤跳过")

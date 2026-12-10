@@ -28,7 +28,7 @@ func TestAppModelReleaseDictionaryAndPortableGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(configcenter.DictionarySchema + delivery.Schema + delivery.PreparationSchema + configcenter.UnifiedDictionarySchema + configcenter.Schema); err != nil {
+	if _, err = db.Exec(configcenter.DictionarySchema + delivery.Schema + delivery.PreparationSchema + configcenter.UnifiedDictionarySchema + configcenter.SplitSchema); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec(`INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,encrypt_tag,parameter_type,appid,version_tag,version_time) VALUES
@@ -37,10 +37,11 @@ func TestAppModelReleaseDictionaryAndPortableGroup(t *testing.T) {
 	}
 	if _, err = db.Exec(`INSERT INTO config_dictionaries(id,namespace,code,name,ext_value1) VALUES
  ('d_relver','platform','releaseVersion','Version','IAC_PARAM(ops-release)'),('d_dis','platform','` + httpx.LegacyDisableUploadSetting + `','Disabled','true');
- INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES
- ('ops_configlabel_t','settings','{"appId":"owner","labelName":"部署参数"}'),
- ('ops_configparams_t','secret','{"confId":"settings","key":"TOKEN","type":"pwd","value":"source-secret"}'),
- ('ops_configparams_t','port','{"confId":"settings","key":"PORT","type":"string","value":"8080"}');
+ INSERT INTO config_labels(id,payload) VALUES
+ ('settings','{"appId":"owner","labelName":"部署参数"}');
+ INSERT INTO config_items(id,payload) VALUES
+ ('secret','{"confId":"settings","key":"TOKEN","type":"pwd","value":"source-secret"}'),
+ ('port','{"confId":"settings","key":"PORT","type":"string","value":"8080"}');
  INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,filename,storage_kind,storage_location,source,body,size_bytes) VALUES
  ('` + httpx.LegacyFileScheme + `fixture','owner','owner','template_attachment','config.bin','config.bin','inline','` + httpx.LegacyFileScheme + `fixture','TemplateAttachment',decode('AAECAwQ=','base64'),4);`); err != nil {
 		t.Fatal(err)

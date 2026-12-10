@@ -39,8 +39,8 @@ func (s Service) queryAppMetadata(r *http.Request, in contract.Document) (contra
 }
 
 func readMetadataChildren(ctx context.Context, tx *sql.Tx, app, parent, kind, name, source string) ([]contract.Document, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,payload FROM legacy_config_center_docs
-WHERE kind='dp_metaresource_t' AND payload->>'sourceParentId'=$2
+	rows, err := tx.QueryContext(ctx, `SELECT id,payload FROM config_master_data
+WHERE payload->>'sourceParentId'=$2
   AND (payload->>'appId'=$1 OR lower(coalesce(payload->>'isShare','')) IN ('y','true'))
   AND ($3='' OR payload->>'sourceType'=$3)
   AND ($4='' OR payload->>'sourceName'=$4)

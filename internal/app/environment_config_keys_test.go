@@ -77,8 +77,8 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 		t.Helper()
 		var id, sealed string
 		err := s.DB.QueryRowContext(ctx, `SELECT p.id,p.payload->>'value'
- FROM legacy_config_center_docs p JOIN legacy_config_center_docs l ON l.id=p.payload->>'confId'
- WHERE p.kind='ops_configparams_t' AND l.kind='ops_configlabel_t' AND l.payload->>'labelName'=$1`, label).Scan(&id, &sealed)
+ FROM config_items p JOIN config_labels l ON l.id=p.payload->>'confId'
+ WHERE l.payload->>'labelName'=$1`, label).Scan(&id, &sealed)
 		if err != nil || !strings.HasPrefix(sealed, keyring.AESValuePrefix) {
 			t.Fatalf("expected a persisted ciphertext: %v", err)
 		}
@@ -199,14 +199,14 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 		t.Fatal("unregistered environment inherited a configuration work key")
 	}
 	for _, row := range []struct {
-		kind, id string
-		data     portalInput
+		table, id string
+		data      portalInput
 	}{
-		{"ops_configlabel_t", "unregistered-label", portalInput{"confId": "unregistered-label", "labelName": label, "appId": absent}},
-		{"ops_configparams_t", "unregistered-value", portalInput{"paramsId": "unregistered-value", "confId": "unregistered-label",
+		{"config_labels", "unregistered-label", portalInput{"confId": "unregistered-label", "labelName": label, "appId": absent}},
+		{"config_items", "unregistered-value", portalInput{"paramsId": "unregistered-value", "confId": "unregistered-label",
 			"key": "fixtureSecret", "name": "Fixture Secret", "type": "pwd", "value": installedCipher}},
 	} {
-		if _, err := missing.db.ExecContext(ctx, "INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES($1,$2,$3)", row.kind, row.id, marshalEngineering(row.data)); err != nil {
+		if _, err := missing.db.ExecContext(ctx, "INSERT INTO "+row.table+"(id,payload) VALUES($1,$2)", row.id, marshalEngineering(row.data)); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -46,7 +46,7 @@ func isMasterDataModel(model string) bool {
 
 func masterDataTableExists(ctx context.Context, q reader) bool {
 	var ok bool
-	if err := q.QueryRowContext(ctx, `SELECT to_regclass('legacy_config_center_docs') IS NOT NULL`).Scan(&ok); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT to_regclass('config_master_data') IS NOT NULL`).Scan(&ok); err != nil {
 		return false
 	}
 	return ok
@@ -86,10 +86,10 @@ func readMasterDataNodes(ctx context.Context, q reader, app string) ([]MasterDat
 	if !masterDataTableExists(ctx, q) {
 		return nil, nil
 	}
-	query := `SELECT id, payload FROM legacy_config_center_docs WHERE kind=$1`
-	args := []any{masterDataKind}
+	query := `SELECT id, payload FROM config_master_data WHERE true`
+	args := []any{}
 	if hasText(app) {
-		query += ` AND (payload->>'appId' IN ('cmdb_system',$2) OR coalesce(payload->>'appId','')='')`
+		query += ` AND (payload->>'appId' IN ('cmdb_system',$1) OR coalesce(payload->>'appId','')='')`
 		args = append(args, app)
 	}
 	query += ` ORDER BY sequence ASC, id ASC LIMIT 9999`
@@ -375,7 +375,7 @@ func updateMasterDataNodeProps(ctx context.Context, tx *sql.Tx, app, sourceID st
 		return invalid("基础数据表不可用")
 	}
 	var raw []byte
-	err := tx.QueryRowContext(ctx, `SELECT payload FROM legacy_config_center_docs WHERE kind=$1 AND id=$2 FOR UPDATE`, masterDataKind, sourceID).Scan(&raw)
+	err := tx.QueryRowContext(ctx, `SELECT payload FROM config_master_data WHERE id=$1 FOR UPDATE`, sourceID).Scan(&raw)
 	if err != nil {
 		return err
 	}
@@ -409,7 +409,7 @@ func updateMasterDataNodeProps(ctx context.Context, tx *sql.Tx, app, sourceID st
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE legacy_config_center_docs SET payload=$3::jsonb WHERE kind=$1 AND id=$2`, masterDataKind, sourceID, string(updated))
+	_, err = tx.ExecContext(ctx, `UPDATE config_master_data SET payload=$2::jsonb WHERE id=$1`, sourceID, string(updated))
 	return err
 }
 
@@ -419,9 +419,9 @@ func seedIdleMasterDataGroup(ctx context.Context, tx *sql.Tx) error {
 	}
 	var exists bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
-		SELECT 1 FROM legacy_config_center_docs
-		WHERE kind=$1 AND payload->>'appId'=$2 AND payload->'sourceObj'->>'data'='free_group'
-	)`, masterDataKind, systemApp).Scan(&exists); err != nil || exists {
+		SELECT 1 FROM config_master_data
+		WHERE payload->>'appId'=$1 AND payload->'sourceObj'->>'data'='free_group'
+	)`, systemApp).Scan(&exists); err != nil || exists {
 		return err
 	}
 	group := where(bizCatalog)
@@ -464,7 +464,7 @@ func seedIdleMasterDataGroup(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES($1,$2,$3::jsonb) ON CONFLICT (kind,id) DO NOTHING`, masterDataKind, id, string(raw))
+	_, err = tx.ExecContext(ctx, `INSERT INTO config_master_data(id,payload) VALUES($1,$2::jsonb) ON CONFLICT (id) DO NOTHING`, id, string(raw))
 	return err
 }
 
@@ -608,7 +608,7 @@ func MigrateCMDBMasterDataCopiesToConfigCenterTx(ctx context.Context, tx *sql.Tx
 				if err != nil {
 					return nil, err
 				}
-				if _, err := tx.ExecContext(ctx, `INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES($1,$2,$3::jsonb) ON CONFLICT (kind,id) DO NOTHING`, masterDataKind, sourceID, string(raw)); err != nil {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO config_master_data(id,payload) VALUES($1,$2::jsonb) ON CONFLICT (id) DO NOTHING`, sourceID, string(raw)); err != nil {
 					return nil, err
 				}
 				matched = MasterDataNode{

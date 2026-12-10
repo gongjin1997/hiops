@@ -20,7 +20,7 @@ import (
 
 func TestAppModelOriginalKittingJSONScopesAndBytes(t *testing.T) {
 	db := modelDB(t)
-	if _, err := db.Exec(configcenter.DictionarySchema + configcenter.UnifiedDictionarySchema + configcenter.Schema + `
+	if _, err := db.Exec(configcenter.DictionarySchema + configcenter.UnifiedDictionarySchema + configcenter.SplitSchema + `
 INSERT INTO config_dictionaries(id,namespace,code,name,ext_value1) VALUES ('d_kit','platform','kittingBucket','齐套桶','kit');`); err != nil {
 		t.Fatal(err)
 	}
@@ -99,10 +99,10 @@ INSERT INTO config_dictionaries(id,namespace,code,name,ext_value1) VALUES ('d_ki
 		}
 	}
 	var values int
-	if err := db.QueryRow(`SELECT count(*) FROM legacy_config_center_docs WHERE kind='ops_configparams_t' AND payload->>'confId'='label' AND payload->>'key'='PORT' AND payload->>'value'='8080'`).Scan(&values); err != nil || values != 1 {
+	if err := db.QueryRow(`SELECT count(*) FROM config_items WHERE payload->>'confId'='label' AND payload->>'key'='PORT' AND payload->>'value'='8080'`).Scan(&values); err != nil || values != 1 {
 		t.Fatal(values, err)
 	}
-	if err := db.QueryRow(`SELECT count(*) FROM legacy_config_center_docs WHERE kind='ops_configparams_t' AND payload->>'confId'='label' AND payload->>'key'='TOKEN'`).Scan(&values); err != nil || values != 0 {
+	if err := db.QueryRow(`SELECT count(*) FROM config_items WHERE payload->>'confId'='label' AND payload->>'key'='TOKEN'`).Scan(&values); err != nil || values != 0 {
 		t.Fatal(values, err)
 	}
 }

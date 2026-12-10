@@ -20,7 +20,7 @@ import (
 
 func TestAppModelKittingCatalogAndImport(t *testing.T) {
 	db := modelDB(t)
-	if _, err := db.Exec(configcenter.Schema); err != nil {
+	if _, err := db.Exec(configcenter.SplitSchema); err != nil {
 		t.Fatal(err)
 	}
 	const root = "release-v1/templates/"

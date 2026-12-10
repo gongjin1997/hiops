@@ -15,9 +15,9 @@ import (
 
 func TestAppModelJSONBundleImportConfigs(t *testing.T) {
 	db := modelDB(t)
-	if _, err := db.Exec(configcenter.Schema + `
-INSERT INTO legacy_config_center_docs(kind,id,payload)
-VALUES('ops_configlabel_t','foreign-label','{"appId":"outside","labelName":"隔离配置"}');`); err != nil {
+	if _, err := db.Exec(configcenter.SplitSchema + `
+INSERT INTO config_labels(id,payload)
+VALUES('foreign-label','{"appId":"outside","labelName":"隔离配置"}');`); err != nil {
 		t.Fatal(err)
 	}
 	files := map[string]string{
@@ -62,8 +62,8 @@ VALUES('ops_configlabel_t','foreign-label','{"appId":"outside","labelName":"隔�
 		call("POST", route, "owner", fmt.Sprintf(`{"jsonPath":%q}`, "owner/"+key+".json"), "201")
 	}
 	var count int
-	if err := db.QueryRow(`SELECT count(*) FROM legacy_config_center_docs
-WHERE kind='ops_configlabel_t' AND id IN ('must-rollback','secret-label')`).Scan(&count); err != nil || count != 0 {
+	if err := db.QueryRow(`SELECT count(*) FROM config_labels
+WHERE id IN ('must-rollback','secret-label')`).Scan(&count); err != nil || count != 0 {
 		t.Fatal(count, err)
 	}
 }

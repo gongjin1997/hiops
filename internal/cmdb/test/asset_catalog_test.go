@@ -51,7 +51,7 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	if _, err := db.Exec(InventoryRetentionSchema); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(configcenter.Schema); err != nil {
+	if _, err := db.Exec(configcenter.SplitSchema); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`CREATE TABLE nodes (
@@ -231,7 +231,7 @@ func TestAssetCatalogPostgres(t *testing.T) {
 
 	seedMeta := func(id, payload string) {
 		t.Helper()
-		if _, err := db.Exec(`INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES('dp_metaresource_t',$1,$2::jsonb)`, id, payload); err != nil {
+		if _, err := db.Exec(`INSERT INTO config_master_data(id,payload) VALUES($1,$2::jsonb)`, id, payload); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -411,7 +411,7 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	if err := db.QueryRow("SELECT payload->>'description' FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'host_name'='reported' AND payload->>'appid'='app'", hostKind).Scan(&synced); err != nil || synced != "已同步" {
 		t.Fatalf("migrated host description %q, %v", synced, err)
 	}
-	if err := db.QueryRow("SELECT payload->'sourceObj'->>'description' FROM legacy_config_center_docs WHERE kind='dp_metaresource_t' AND id='area'").Scan(&synced); err != nil || synced != "区域属性" {
+	if err := db.QueryRow("SELECT payload->'sourceObj'->>'description' FROM config_master_data WHERE id='area'").Scan(&synced); err != nil || synced != "区域属性" {
 		t.Fatalf("migrated zone description %q, %v", synced, err)
 	}
 	seed(assetMigrationFlag, "legacy-init-flag", `{"id":"legacy-init-flag","sync_status":1}`)
@@ -469,7 +469,7 @@ func TestAssetCatalogPostgres(t *testing.T) {
 		}
 	}
 	var idle, username string
-	if err := db.QueryRow("SELECT payload->>'sourceId' FROM legacy_config_center_docs WHERE kind='dp_metaresource_t' AND payload->'sourceObj'->>'data'='free_group'").Scan(&idle); err != nil || idle == "" {
+	if err := db.QueryRow("SELECT payload->>'sourceId' FROM config_master_data WHERE payload->'sourceObj'->>'data'='free_group'").Scan(&idle); err != nil || idle == "" {
 		t.Fatalf("initial idle group: %q (%v)", idle, err)
 	}
 	if err := db.QueryRow("SELECT coalesce(payload->>'system_user_oid','') FROM legacy_cmdb_documents WHERE kind=$1 AND id='legacy-init-user'", systemUser).Scan(&username); err != nil || username == "" {

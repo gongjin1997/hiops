@@ -92,7 +92,7 @@ func TestInstanceAndMasterDataContract(t *testing.T) {
 		{mdR1, `{"sourceId":"` + mdR1 + `","appId":"cm-app","sourceName":"区域","sourceType":"region","sourceParentId":"` + mdCorp + `","sourceObj":{"data":"r1"}}`},
 		{mdS1, `{"sourceId":"` + mdS1 + `","appId":"cm-app","sourceName":"安全域","sourceType":"security_domain","sourceParentId":"` + mdR1 + `","sourceGrandId":"` + mdCorp + `","sourceObj":{"data":"s1"}}`},
 	} {
-		if _, err := db.Exec(`INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES('dp_metaresource_t',$1,$2::jsonb)`, mrow.id, mrow.raw); err != nil {
+		if _, err := db.Exec(`INSERT INTO config_master_data(id,payload) VALUES($1,$2::jsonb)`, mrow.id, mrow.raw); err != nil {
 			t.Fatal(err)
 		}
 	}

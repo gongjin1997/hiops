@@ -346,8 +346,7 @@ func SaveBundleConfig(ctx context.Context, tx *sql.Tx, app, actor string, bundle
 		return err
 	}
 	var existing string
-	err = tx.QueryRowContext(ctx, `SELECT coalesce(payload->>'appId','') FROM legacy_config_center_docs
- WHERE kind='ops_configlabel_t' AND id=$1`, id).Scan(&existing)
+	err = tx.QueryRowContext(ctx, `SELECT coalesce(payload->>'appId','') FROM config_labels WHERE id=$1`, id).Scan(&existing)
 	if err == nil {
 		if existing != app {
 			return contract.ModelError("配置标签不属于当前应用")
@@ -362,7 +361,7 @@ func SaveBundleConfig(ctx context.Context, tx *sql.Tx, app, actor string, bundle
 	if err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES('ops_configlabel_t',$1,$2)`, id, data); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO config_labels(id,payload) VALUES($1,$2)`, id, data); err != nil {
 		return err
 	}
 	for _, param := range parameters {
@@ -373,7 +372,7 @@ func SaveBundleConfig(ctx context.Context, tx *sql.Tx, app, actor string, bundle
 		if err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES ('ops_configparams_t',$1,$2)`, rowID, raw); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO config_items(id,payload) VALUES($1,$2)`, rowID, raw); err != nil {
 			return err
 		}
 	}

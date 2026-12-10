@@ -79,11 +79,11 @@ func updateDeploymentConfigValues(ctx context.Context, db dbRunner, opts Options
 	// Read only parameters linked to a current label of this application. Both
 	// rows stay stable until the transaction, including the model receipt, ends.
 	matched, err := db.QueryContext(ctx, `SELECT p.id,coalesce(p.payload->>'type',''),l.id
- FROM legacy_config_center_docs p
- JOIN legacy_config_center_docs l ON l.kind=$1 AND l.id=p.payload->>'confId' AND l.payload->>'appId'=$2
- WHERE p.kind=$3 AND p.id=ANY($4) AND ($5='' OR l.id=$5)
- AND coalesce(nullif(p.payload->>'appId',''),$2)=$2
- ORDER BY p.id FOR UPDATE OF p FOR SHARE OF l`, labels.index, ownerApp, configs.index, pq.Array(ids), labelID)
+ FROM config_items p
+ JOIN config_labels l ON l.id=p.payload->>'confId' AND l.payload->>'appId'=$1
+ WHERE p.id=ANY($2) AND ($3='' OR l.id=$3)
+ AND coalesce(nullif(p.payload->>'appId',''),$1)=$1
+ ORDER BY p.id FOR UPDATE OF p FOR SHARE OF l`, ownerApp, pq.Array(ids), labelID)
 	if err != nil {
 		return err
 	}
@@ -129,9 +129,9 @@ func updateDeploymentConfigValues(ctx context.Context, db dbRunner, opts Options
 	if err != nil {
 		return err
 	}
-	result, err := db.ExecContext(ctx, `UPDATE legacy_config_center_docs p SET payload=p.payload||
- jsonb_build_object('value',v.value,'lastUpdatedDate',$3::text)
- FROM jsonb_each_text($2::jsonb) v WHERE p.kind=$1 AND p.id=v.key`, configs.index, raw, now)
+	result, err := db.ExecContext(ctx, `UPDATE config_items p SET payload=p.payload||
+ jsonb_build_object('value',v.value,'lastUpdatedDate',$2::text)
+ FROM jsonb_each_text($1::jsonb) v WHERE p.id=v.key`, raw, now)
 	if err != nil {
 		return err
 	}

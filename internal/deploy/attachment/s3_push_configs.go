@@ -37,8 +37,8 @@ func ReadExportConfig(ctx context.Context, tx *sql.Tx, app, id string) (json.Raw
 	}
 	var raw []byte
 	err := tx.QueryRowContext(ctx, `SELECT jsonb_build_object('confId',id,'appId',payload->'appId',
- 'labelName',payload->'labelName','attribute',payload->'attribute') FROM legacy_config_center_docs
- WHERE kind='ops_configlabel_t' AND id=$1 AND payload->>'appId'=$2`, id, app).Scan(&raw)
+ 'labelName',payload->'labelName','attribute',payload->'attribute') FROM config_labels
+ WHERE id=$1 AND payload->>'appId'=$2`, id, app).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, contract.ModelError("默认配置标签不存在或不可访问")
 	}
@@ -55,7 +55,7 @@ func ReadExportConfig(ctx context.Context, tx *sql.Tx, app, id string) (json.Raw
 	rows, err := tx.QueryContext(ctx, `SELECT id,jsonb_build_object('name',payload->'name',
  'key',payload->'key','type',payload->'type','desc',payload->'desc','value',
  CASE WHEN lower(coalesce(payload->>'type','')) IN ('pwd','password') THEN NULL ELSE payload->'value' END)
- FROM legacy_config_center_docs WHERE kind='ops_configparams_t' AND payload->>'confId'=$1
+ FROM config_items WHERE payload->>'confId'=$1
  AND (payload->>'appId' IS NULL OR payload->>'appId'=$2)
  ORDER BY sequence LIMIT 1001`, id, app)
 	if err != nil {

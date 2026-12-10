@@ -186,7 +186,7 @@ func withWrite(db *sql.DB, s *request, handle func(*request) document) document 
 	return result
 }
 
-const configTableLockID = "('legacy_config_center_docs'::regclass::oid::bigint-2147483648)::integer"
+const configTableLockID = "('config_labels'::regclass::oid::bigint-2147483648)::integer"
 
 func LockConfigCenterWrites(ctx context.Context, tx *sql.Tx) error {
 	return lockConfigCenterWrites(ctx, tx)

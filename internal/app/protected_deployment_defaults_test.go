@@ -13,9 +13,10 @@ import (
 func TestProtectedDeploymentDefaultsByEnvironmentAndWorker(t *testing.T) {
 	const private = "synthetic-protected-default-fixture-value"
 	s, h := projectionServer(t, Options{Delivery: delivery.Options{CredentialKey: strings.Repeat("5d", 32)}})
-	if _, err := s.DB.Exec(`INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES
- ('ops_configlabel_t','lbl-default','{"confId":"lbl-default","labelName":"lbl-default","appId":"main","attribute":"fixture"}'::jsonb),
- ('ops_configparams_t','param-default','{"paramsId":"param-default","confId":"lbl-default","key":"derived","name":"Derived","type":"string","value":"old","createdBy":"fixture","lastUpdatedBy":"fixture","version":1}'::jsonb)`); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO config_labels(id,payload) VALUES
+ ('lbl-default','{"confId":"lbl-default","labelName":"lbl-default","appId":"main","attribute":"fixture"}'::jsonb);
+INSERT INTO config_items(id,payload) VALUES
+ ('param-default','{"paramsId":"param-default","confId":"lbl-default","key":"derived","name":"Derived","type":"string","value":"old","createdBy":"fixture","lastUpdatedBy":"fixture","version":1}'::jsonb)`); err != nil {
 		t.Fatal(err)
 	}
 	admin := loginProjectionUser(t, h, "admin")

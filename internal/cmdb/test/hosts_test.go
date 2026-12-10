@@ -41,7 +41,7 @@ func TestHostAndSourceRead(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.Exec(`INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES('dp_metaresource_t',$1,$2::jsonb)`, row.Str("sourceId"), string(raw)); err != nil {
+			if _, err := db.Exec(`INSERT INTO config_master_data(id,payload) VALUES($1,$2::jsonb)`, row.Str("sourceId"), string(raw)); err != nil {
 				t.Fatal(err)
 			}
 		}

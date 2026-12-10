@@ -59,7 +59,7 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 	}
 	namespace := projectionSchema(t, s, other)
 	for _, db := range []*sql.DB{s.DB, sibling.db} {
-		for _, table := range []string{"legacy_config_center_docs", "gateway_upstreams", "gateway_rules", "gateway_calls", "gateway_rate_counters", store.LegacyTablePrefix + "config_file"} {
+		for _, table := range []string{"config_labels", "config_items", "config_label_groups", "config_master_data", "config_monitor_views", "gateway_upstreams", "gateway_rules", "gateway_calls", "gateway_rate_counters", store.LegacyTablePrefix + "config_file"} {
 			var count int
 			if err := db.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 0 {
 				t.Fatalf("startup of %s created %d business rows: %v", table, count, err)
@@ -128,7 +128,9 @@ CREATE TABLE ops_soft_version_manager_t (
 CREATE TABLE ops_softversion_package_relations_t (
  id varchar(64) PRIMARY KEY, file_id varchar(32), external_id varchar(64), type varchar(32),
  created_date varchar(32), created_by varchar(32)
-)`); err != nil {
+);
+DROP TABLE config_labels, config_items, config_label_groups, config_master_data, config_monitor_views;
+` + configcenter.Schema); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -159,7 +161,8 @@ DELETE FROM relay_schema_versions WHERE version>72`)
 			{"ops_monitor_view_t", map[string]any{"mvId": docID, "appId": id, "mvName": id, "mvBody": map[string]any{"owner": id}}},
 			{"dp_metaresource_t", map[string]any{"sourceId": docID, "appId": id, "sourceName": id, "sourceParentId": "default", "sourceType": "enterprise", "sourceObj": map[string]any{"data": id}}},
 		} {
-			if err := configcenter.NewStore(db).Import(t.Context(), doc.family, doc.fields); err != nil {
+			raw, _ := json.Marshal(doc.fields)
+			if _, err := db.Exec(`INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES($1,$2,$3::jsonb)`, doc.family, docID, string(raw)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -281,7 +284,7 @@ DELETE FROM relay_schema_versions WHERE version>72`)
 			t.Fatal(updated)
 		}
 	}
-	if err := s.DB.QueryRow("SELECT to_regclass($1) IS NOT NULL AND EXISTS (SELECT 1 FROM legacy_config_center_docs WHERE kind='ops_configlabel_t' AND payload ? 'unknownHistoricalField')", namespace+".gateway_calls").Scan(&clean); err != nil || !clean {
+	if err := s.DB.QueryRow("SELECT to_regclass($1) IS NOT NULL AND to_regclass('legacy_config_center_docs') IS NULL AND EXISTS (SELECT 1 FROM config_labels WHERE payload ? 'unknownHistoricalField')", namespace+".gateway_calls").Scan(&clean); err != nil || !clean {
 		t.Fatalf("migration was not replayed or prior fields lost: %v", err)
 	}
 }

@@ -23,13 +23,14 @@ import (
 func TestAppModelJSONBundleRoundTrip(t *testing.T) {
 	db := modelDB(t)
 	const data = "round-trip attachment bytes"
-	if _, err := db.Exec(configcenter.Schema); err != nil {
+	if _, err := db.Exec(configcenter.SplitSchema); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`
-INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES
-('ops_configlabel_t','deploy-settings','{"appId":"owner","labelName":"应用配置"}'),
-('ops_configparams_t','deploy-port','{"confId":"deploy-settings","key":"PORT","name":"端口","type":"string","value":"8080"}');`); err != nil {
+INSERT INTO config_labels(id,payload) VALUES
+('deploy-settings','{"appId":"owner","labelName":"应用配置"}');
+INSERT INTO config_items(id,payload) VALUES
+('deploy-port','{"confId":"deploy-settings","key":"PORT","name":"端口","type":"string","value":"8080"}');`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`
@@ -114,7 +115,7 @@ INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,filename,
 	objects["/template-store/owner/exported.json"] = exported.Body.Bytes()
 	mu.Unlock()
 	call("POST", contract.Prefix+"/delete", "owner", fmt.Sprintf(`{"amIds":[%q]}`, id), "200")
-	if _, err := db.Exec(`DELETE FROM legacy_config_center_docs WHERE id IN ('deploy-settings','deploy-port')`); err != nil {
+	if _, err := db.Exec(`DELETE FROM config_labels WHERE id='deploy-settings'; DELETE FROM config_items WHERE id='deploy-port'`); err != nil {
 		t.Fatal(err)
 	}
 	const importRequest = `{"jsonPath":"owner/exported.json"}`

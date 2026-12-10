@@ -18,13 +18,14 @@ import (
 
 func TestAppModelS3PushConfigDependencies(t *testing.T) {
 	db := modelDB(t)
-	if _, err := db.Exec(configcenter.Schema + `
-INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES
-('ops_configlabel_t','settings','{"appId":"owner","labelName":"配置","attribute":"部署"}'),
-('ops_configparams_t','port','{"confId":"settings","key":"port","type":"string","name":"端口","value":"8080"}'),
-('ops_configlabel_t','private','{"appId":"other","labelName":"私有"}'),
-('ops_configlabel_t','protected','{"appId":"owner","labelName":"凭据"}'),
-('ops_configparams_t','password','{"confId":"protected","key":"password","type":"pwd","value":"never-export-fixture"}');`); err != nil {
+	if _, err := db.Exec(configcenter.SplitSchema + `
+INSERT INTO config_labels(id,payload) VALUES
+('settings','{"appId":"owner","labelName":"配置","attribute":"部署"}'),
+('private','{"appId":"other","labelName":"私有"}'),
+('protected','{"appId":"owner","labelName":"凭据"}');
+INSERT INTO config_items(id,payload) VALUES
+('port','{"confId":"settings","key":"port","type":"string","name":"端口","value":"8080"}'),
+('password','{"confId":"protected","key":"password","type":"pwd","value":"never-export-fixture"}');`); err != nil {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex

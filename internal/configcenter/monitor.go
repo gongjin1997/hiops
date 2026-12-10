@@ -33,7 +33,7 @@ func monitorView(s *request) document {
 			if target == "" {
 				return fail("mvIds不能为空!")
 			}
-			if _, err := s.db.ExecContext(s.ctx, `DELETE FROM legacy_config_center_docs WHERE kind=$1 AND (id=$2 OR payload->>'mvId'=$2 OR payload->>'id'=$2)`, views.index, target); err != nil {
+			if _, err := s.db.ExecContext(s.ctx, `DELETE FROM config_monitor_views WHERE id=$1 OR payload->>'mvId'=$1 OR payload->>'id'=$1`, target); err != nil {
 				return daoFailure("业务", "删除")
 			}
 		}

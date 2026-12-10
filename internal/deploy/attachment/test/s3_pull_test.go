@@ -16,7 +16,7 @@ import (
 
 func TestAppModelObjectPull(t *testing.T) {
 	db := modelDB(t)
-	if _, err := db.Exec(configcenter.Schema); err != nil {
+	if _, err := db.Exec(configcenter.SplitSchema); err != nil {
 		t.Fatal(err)
 	}
 	const root = httpx.LegacyTemplateReleaseRoot + "/v1/owner/templates/"

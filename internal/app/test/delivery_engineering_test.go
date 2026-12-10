@@ -1565,14 +1565,14 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 					},
 				}, admin)
 				var pid string
-				err := s.DB.QueryRowContext(ctx, "SELECT p.id FROM legacy_config_center_docs p JOIN legacy_config_center_docs l ON l.id=p.payload->>'confId' WHERE p.kind='ops_configparams_t' AND l.kind='ops_configlabel_t' AND l.payload->>'labelName'=$1", labelName).Scan(&pid)
+				err := s.DB.QueryRowContext(ctx, "SELECT p.id FROM config_items p JOIN config_labels l ON l.id=p.payload->>'confId' WHERE l.payload->>'labelName'=$1", labelName).Scan(&pid)
 				if err != nil || pid == "" {
 					t.Fatalf("no owned fixture setting: %v", err)
 				}
 				assertValue := func(value string) {
 					t.Helper()
 					var stored string
-					if err := s.DB.QueryRowContext(ctx, "SELECT payload->>'value' FROM legacy_config_center_docs WHERE kind='ops_configparams_t' AND id=$1", pid).Scan(&stored); err != nil || stored != value {
+					if err := s.DB.QueryRowContext(ctx, "SELECT payload->>'value' FROM config_items WHERE id=$1", pid).Scan(&stored); err != nil || stored != value {
 						t.Fatalf("fixture config was not %q: got %q, %v", value, stored, err)
 					}
 				}

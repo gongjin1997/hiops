@@ -11,15 +11,17 @@ import (
 
 func TestAppModelConfigQueries(t *testing.T) {
 	db := modelDB(t)
-	if _, err := db.Exec(configcenter.Schema + `
-INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES
-('ops_configlabel_t','label-a','{"appId":"owner","labelName":"部署设置","attribute":"测试"}'),
-('ops_configlabel_t','label-b','{"appId":"other","labelName":"部署设置","attribute":"测试"}'),
-('ops_configparams_t','a-1','{"confId":"label-a","name":"应用端口","type":"string","value":"8080"}'),
-('ops_configparams_t','a-2','{"confId":"label-a","name":"连接凭据","type":"pwd","value":"secret"}'),
-('ops_configparams_t','b-1','{"confId":"label-b","name":"外域配置","type":"string","value":"foreign"}'),
-('ops_configgrouplabel_t','group-a','{"appId":"owner","type":"config","groupName":"部署配置"}'),
-('ops_configgrouplabel_t','group-b','{"appId":"other","type":"config","groupName":"外域配置"}');
+	if _, err := db.Exec(configcenter.SplitSchema + `
+INSERT INTO config_labels(id,payload) VALUES
+('label-a','{"appId":"owner","labelName":"部署设置","attribute":"测试"}'),
+('label-b','{"appId":"other","labelName":"部署设置","attribute":"测试"}');
+INSERT INTO config_items(id,payload) VALUES
+('a-1','{"confId":"label-a","name":"应用端口","type":"string","value":"8080"}'),
+('a-2','{"confId":"label-a","name":"连接凭据","type":"pwd","value":"secret"}'),
+('b-1','{"confId":"label-b","name":"外域配置","type":"string","value":"foreign"}');
+INSERT INTO config_label_groups(id,payload) VALUES
+('group-a','{"appId":"owner","type":"config","groupName":"部署配置"}'),
+('group-b','{"appId":"other","type":"config","groupName":"外域配置"}');
 `); err != nil {
 		t.Fatal(err)
 	}

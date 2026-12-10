@@ -20,7 +20,7 @@ import (
 func newUpdateConfigGraphFixture(t *testing.T) *catalogFlowFixture {
 	t.Helper()
 	f := newCatalogFlow(t)
-	if _, err := f.s.DB.Exec(configcenter.Schema); err != nil {
+	if _, err := f.s.DB.Exec(configcenter.SplitSchema); err != nil {
 		t.Fatal(err)
 	}
 	// Use the application's persisted label and parameter documents so that the
@@ -29,11 +29,11 @@ func newUpdateConfigGraphFixture(t *testing.T) *catalogFlowFixture {
 		label := contract.Document{"confId": scope.label, "labelName": scope.label, "appId": scope.app, "attribute": "fixture"}
 		row := contract.Document{"paramsId": scope.id, "confId": scope.label, "key": "region", "name": "Region", "type": "string", "value": "old", "createdBy": "fixture", "lastUpdatedBy": "fixture", "version": 7}
 		for _, d := range []struct {
-			kind, id string
-			value    contract.Document
-		}{{"ops_configlabel_t", scope.label, label}, {"ops_configparams_t", scope.id, row}} {
+			table, id string
+			value     contract.Document
+		}{{"config_labels", scope.label, label}, {"config_items", scope.id, row}} {
 			b, _ := json.Marshal(d.value)
-			if _, err := f.s.DB.Exec("INSERT INTO legacy_config_center_docs (kind,id,payload) VALUES($1,$2,$3::jsonb)", d.kind, d.id, string(b)); err != nil {
+			if _, err := f.s.DB.Exec("INSERT INTO "+d.table+" (id,payload) VALUES($1,$2::jsonb)", d.id, string(b)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -56,7 +56,7 @@ func submitModelUpdateGraph(f *catalogFlowFixture, model, name, code string) str
 func readModelConfigValue(t *testing.T, db *sql.DB, id string) (string, string) {
 	t.Helper()
 	var value, changed string
-	if err := db.QueryRow("SELECT payload->>'value',coalesce(payload->>'lastUpdatedDate','') FROM legacy_config_center_docs WHERE kind='ops_configparams_t' AND id=$1", id).Scan(&value, &changed); err != nil {
+	if err := db.QueryRow("SELECT payload->>'value',coalesce(payload->>'lastUpdatedDate','') FROM config_items WHERE id=$1", id).Scan(&value, &changed); err != nil {
 		t.Fatal(err)
 	}
 	return value, changed
@@ -131,7 +131,7 @@ func TestModelUpdateConfigDeploymentGraphPostgres(t *testing.T) {
 			}
 			// Replace only public projections; a subsequently edited value must not
 			// be overwritten by a replay of the already committed private receipt.
-			_, err := f.s.DB.Exec("UPDATE legacy_config_center_docs SET payload=jsonb_set(payload,'{value}',to_jsonb('post-commit edit'::text)) WHERE kind='ops_configparams_t' AND id='param-a'")
+			_, err := f.s.DB.Exec("UPDATE config_items SET payload=jsonb_set(payload,'{value}',to_jsonb('post-commit edit'::text)) WHERE id='param-a'")
 			if err != nil {
 				t.Fatal(err)
 			}

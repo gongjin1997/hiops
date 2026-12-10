@@ -11,7 +11,7 @@ import (
 
 const (
 	Prefix                     = configcenter.Prefix
-	Schema                     = configcenter.Schema
+	Schema                     = configcenter.SplitSchema
 	ManagerPrefix              = configcenter.ManagerPrefix
 	MetadataPrefix             = configcenter.MetadataPrefix
 	MonitorPath                = configcenter.MonitorPath

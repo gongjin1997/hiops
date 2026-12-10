@@ -38,8 +38,8 @@ func (s Service) queryDeploymentConfigs(r *http.Request, in contract.Document) (
 	}
 	defer tx.Rollback()
 	app := contract.AppID(r)
-	rows, err := tx.QueryContext(r.Context(), `SELECT id,payload FROM legacy_config_center_docs 
-WHERE kind='ops_configlabel_t' AND payload->>'appId'=$1
+	rows, err := tx.QueryContext(r.Context(), `SELECT id,payload FROM config_labels
+WHERE payload->>'appId'=$1
  AND ($2='' OR id=ANY(string_to_array($2,',')) OR payload->>'labelName'=ANY(string_to_array($2,',')))
  AND ($3='' OR strpos(payload->>'labelName',$3)>0) AND ($4='' OR strpos(payload->>'attribute',$4)>0)
  AND ($5='' OR strpos(payload->>'appId',$5)>0)
@@ -56,8 +56,8 @@ WHERE kind='ops_configlabel_t' AND payload->>'appId'=$1
 		if mode == "labels" {
 			continue
 		}
-		values, err := tx.QueryContext(r.Context(), `SELECT id,payload FROM legacy_config_center_docs
-WHERE kind='ops_configparams_t' AND payload->>'confId'=$1 ORDER BY payload->>'createdDate' DESC NULLS LAST,sequence DESC`, label.String("confId"))
+		values, err := tx.QueryContext(r.Context(), `SELECT id,payload FROM config_items
+WHERE payload->>'confId'=$1 ORDER BY payload->>'createdDate' DESC NULLS LAST,sequence DESC`, label.String("confId"))
 		if err != nil {
 			return contract.Reply{}, err
 		}
@@ -80,8 +80,8 @@ func (s Service) queryDeploymentConfigGroups(r *http.Request, in contract.Docume
 	if kind == "" {
 		return contract.Reply{}, contract.ModelError("请求参数type不能为空!")
 	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT id,payload FROM legacy_config_center_docs
-WHERE kind='ops_configgrouplabel_t' AND payload->>'appId'=$1 AND payload->>'type'=$2
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT id,payload FROM config_label_groups
+WHERE payload->>'appId'=$1 AND payload->>'type'=$2
 ORDER BY payload->>'createdDate' DESC NULLS LAST,sequence DESC`, contract.AppID(r), kind)
 	if err != nil {
 		return contract.Reply{}, err

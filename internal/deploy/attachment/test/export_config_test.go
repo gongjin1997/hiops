@@ -14,13 +14,14 @@ import (
 
 func TestAppModelJSONExportConfigs(t *testing.T) {
 	db := modelDB(t)
-	if _, err := db.Exec(configcenter.Schema + `
-INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES
-('ops_configlabel_t','settings','{"appId":"owner","labelName":"应用配置"}'),
-('ops_configparams_t','named','{"confId":"settings","key":"PORT","name":"端口","type":"string","value":"8080"}'),
-('ops_configlabel_t','foreign','{"appId":"other","labelName":"其他应用"}'),
-('ops_configlabel_t','credentials','{"appId":"owner","labelName":"密码配置"}'),
-('ops_configparams_t','secret','{"confId":"credentials","key":"KEY","name":"密码","type":"pwd","value":"never-export-value"}');`); err != nil {
+	if _, err := db.Exec(configcenter.SplitSchema + `
+INSERT INTO config_labels(id,payload) VALUES
+('settings','{"appId":"owner","labelName":"应用配置"}'),
+('foreign','{"appId":"other","labelName":"其他应用"}'),
+('credentials','{"appId":"owner","labelName":"密码配置"}');
+INSERT INTO config_items(id,payload) VALUES
+('named','{"confId":"settings","key":"PORT","name":"端口","type":"string","value":"8080"}'),
+('secret','{"confId":"credentials","key":"KEY","name":"密码","type":"pwd","value":"never-export-value"}');`); err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()

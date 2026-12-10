@@ -25,7 +25,7 @@ func TestPasswordConfigRequiresUsableWorkKey(t *testing.T) {
 			t.Fatalf("unexpected password write result %d %v", code, body)
 		}
 		var count int
-		if err := db.QueryRowContext(ctx, "SELECT count(*) FROM legacy_config_center_docs").Scan(&count); err != nil || count != 0 {
+		if err := db.QueryRowContext(ctx, "SELECT (SELECT count(*) FROM config_labels)+(SELECT count(*) FROM config_items)").Scan(&count); err != nil || count != 0 {
 			t.Fatalf("password write did not roll back the complete label and parameter batch: %d %v", count, err)
 		}
 	}
@@ -39,7 +39,7 @@ func TestPasswordConfigRequiresUsableWorkKey(t *testing.T) {
 		t.Fatalf("valid key rejected: %d %v", code, body)
 	}
 	var cipher string
-	if err := db.QueryRowContext(ctx, "SELECT payload->>'value' FROM legacy_config_center_docs WHERE payload->>'key'='protected'").Scan(&cipher); err != nil || !strings.HasPrefix(cipher, encryptedPrefix) || strings.Contains(cipher, value) {
+	if err := db.QueryRowContext(ctx, "SELECT payload->>'value' FROM config_items WHERE payload->>'key'='protected'").Scan(&cipher); err != nil || !strings.HasPrefix(cipher, encryptedPrefix) || strings.Contains(cipher, value) {
 		t.Fatalf("password was not written as ciphertext: %v", err)
 	}
 }

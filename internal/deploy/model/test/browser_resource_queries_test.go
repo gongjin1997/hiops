@@ -11,13 +11,13 @@ import (
 
 func TestAppModelMetadataAndOrderQueries(t *testing.T) {
 	db := modelDB(t)
-	if _, err := db.Exec(configcenter.Schema + `
-INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES
-('dp_metaresource_t','item-a','{"appId":"owner","sourceParentId":"root","sourceType":"region","sourceName":"这里","sourceObj":{"data":"region-a"}}'),
-('dp_metaresource_t','child-a','{"appId":"owner","sourceParentId":"item-a","sourceType":"zone"}'),
-('dp_metaresource_t','child-hidden','{"appId":"foreign","sourceParentId":"item-a","sourceType":"zone"}'),
-('dp_metaresource_t','item-hidden','{"appId":"foreign","sourceParentId":"root","sourceType":"region","sourceName":"foreign"}'),
-('dp_metaresource_t','item-shared','{"appId":"foreign","isShare":"Y","sourceParentId":"root","sourceType":"region","sourceName":"共享"}');`); err != nil {
+	if _, err := db.Exec(configcenter.SplitSchema + `
+INSERT INTO config_master_data(id,payload) VALUES
+('item-a','{"appId":"owner","sourceParentId":"root","sourceType":"region","sourceName":"这里","sourceObj":{"data":"region-a"}}'),
+('child-a','{"appId":"owner","sourceParentId":"item-a","sourceType":"zone"}'),
+('child-hidden','{"appId":"foreign","sourceParentId":"item-a","sourceType":"zone"}'),
+('item-hidden','{"appId":"foreign","sourceParentId":"root","sourceType":"region","sourceName":"foreign"}'),
+('item-shared','{"appId":"foreign","isShare":"Y","sourceParentId":"root","sourceType":"region","sourceName":"共享"}');`); err != nil {
 		t.Fatal(err)
 	}
 	m := http.NewServeMux()

@@ -91,7 +91,7 @@ func TestUpdateDeploymentConfigsPostgres(t *testing.T) {
 	}
 	// The historic source may have no document PID in its payload. The
 	// stored database identifier and actual label still bind the target.
-	if _, err := db.Exec("UPDATE legacy_config_center_docs SET payload=payload-'paramsId' WHERE kind=$1 AND id=$2", configs.Index(), "p-json"); err != nil {
+	if _, err := db.Exec("UPDATE config_items SET payload=payload-'paramsId' WHERE id=$1", "p-json"); err != nil {
 		t.Fatal(err)
 	}
 	historical, err := db.BeginTx(ctx, nil)

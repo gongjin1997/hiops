@@ -49,7 +49,7 @@ func modelDB(t *testing.T) *sql.DB {
 	if _, err = conn.Exec(Schema); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = conn.Exec(configcenter.Schema); err != nil {
+	if _, err = conn.Exec(configcenter.SplitSchema); err != nil {
 		t.Fatal(err)
 	}
 	return conn

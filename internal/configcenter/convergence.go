@@ -127,7 +127,7 @@ func UpsertParameterLabelTx(ctx context.Context, tx *sql.Tx, projectID, envSlug,
 	nowStr := time.Now().UTC().Format("2006-01-02 15:04:05")
 
 	var existingRaw []byte
-	err = tx.QueryRowContext(ctx, `SELECT payload FROM legacy_config_center_docs WHERE kind='ops_configlabel_t' AND id=$1 FOR UPDATE`, confID).Scan(&existingRaw)
+	err = tx.QueryRowContext(ctx, `SELECT payload FROM config_labels WHERE id=$1 FOR UPDATE`, confID).Scan(&existingRaw)
 	exists := true
 	if errors.Is(err, sql.ErrNoRows) {
 		exists = false
@@ -183,13 +183,13 @@ func UpsertParameterLabelTx(ctx context.Context, tx *sql.Tx, projectID, envSlug,
 	if err != nil {
 		return 0, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES('ops_configlabel_t',$1,$2::jsonb)
- ON CONFLICT(kind,id) DO UPDATE SET payload=EXCLUDED.payload`, confID, string(labelJSON)); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO config_labels(id,payload) VALUES($1,$2::jsonb)
+ ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload`, confID, string(labelJSON)); err != nil {
 		return 0, err
 	}
 
-	// Synchronize child ops_configparams_t items so Config Center UI/APIs directly expose every key.
-	if _, err := tx.ExecContext(ctx, `DELETE FROM legacy_config_center_docs WHERE kind='ops_configparams_t' AND payload->>'confId'=$1`, confID); err != nil {
+	// Synchronize child config_items so Config Center UI/APIs directly expose every key.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM config_items WHERE payload->>'confId'=$1`, confID); err != nil {
 		return 0, err
 	}
 	keys := make([]string, 0, len(body))
@@ -224,8 +224,8 @@ func UpsertParameterLabelTx(ctx context.Context, tx *sql.Tx, projectID, envSlug,
 		if err != nil {
 			return 0, err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES('ops_configparams_t',$1,$2::jsonb)
- ON CONFLICT(kind,id) DO UPDATE SET payload=EXCLUDED.payload`, paramID, string(paramJSON)); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO config_items(id,payload) VALUES($1,$2::jsonb)
+ ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload`, paramID, string(paramJSON)); err != nil {
 			return 0, err
 		}
 	}
@@ -244,8 +244,8 @@ func ListParameterLabelsTx(ctx context.Context, tx *sql.Tx, projectID string) ([
  COALESCE(payload->>'tag',''),
  COALESCE((payload->>'revision')::int, 1),
  COALESCE(payload->'body', '{}'::jsonb)
- FROM legacy_config_center_docs
- WHERE kind='ops_configlabel_t' AND payload->>'attribute'='parameter_set' AND payload->>'appId'=$1
+ FROM config_labels
+ WHERE payload->>'attribute'='parameter_set' AND payload->>'appId'=$1
  ORDER BY COALESCE(payload->>'environment',''), COALESCE(payload->>'tag','')`, projectID)
 	if err != nil {
 		return nil, err
@@ -347,7 +347,7 @@ func MigrateParameterSetsToConfigCenterTx(ctx context.Context, controlTx, envTx 
 		for _, r := range list {
 			confID := ParameterSetLabelID(r.proj, r.env, r.tag)
 			var exists bool
-			if err := envTx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM legacy_config_center_docs WHERE kind='ops_configlabel_t' AND id=$1)`, confID).Scan(&exists); err != nil {
+			if err := envTx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM config_labels WHERE id=$1)`, confID).Scan(&exists); err != nil {
 				return setsCount, histCount, err
 			}
 			if exists {
@@ -373,7 +373,7 @@ func MigrateParameterSetsToConfigCenterTx(ctx context.Context, controlTx, envTx 
 				"lastUpdatedBy":   "migration",
 				"lastUpdatedDate": nowStr,
 			})
-			if _, err := envTx.ExecContext(ctx, `INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES('ops_configlabel_t',$1,$2::jsonb) ON CONFLICT(kind,id) DO NOTHING`, confID, string(labelDoc)); err != nil {
+			if _, err := envTx.ExecContext(ctx, `INSERT INTO config_labels(id,payload) VALUES($1,$2::jsonb) ON CONFLICT(id) DO NOTHING`, confID, string(labelDoc)); err != nil {
 				return setsCount, histCount, err
 			}
 			for k, v := range bodyMap {
@@ -391,7 +391,7 @@ func MigrateParameterSetsToConfigCenterTx(ctx context.Context, controlTx, envTx 
 					"lastUpdatedBy":   "migration",
 					"lastUpdatedDate": nowStr,
 				})
-				if _, err := envTx.ExecContext(ctx, `INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES('ops_configparams_t',$1,$2::jsonb) ON CONFLICT(kind,id) DO NOTHING`, paramID, string(paramDoc)); err != nil {
+				if _, err := envTx.ExecContext(ctx, `INSERT INTO config_items(id,payload) VALUES($1,$2::jsonb) ON CONFLICT(id) DO NOTHING`, paramID, string(paramDoc)); err != nil {
 					return setsCount, histCount, err
 				}
 			}

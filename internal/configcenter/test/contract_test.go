@@ -71,7 +71,7 @@ func TestConfigCenterContract(t *testing.T) {
 		t.Fatalf("unexpected audit calls: %v", audits)
 	}
 	var configsRemaining, groupsRemaining, viewsRemaining int
-	if err := db.QueryRow("SELECT count(*) FILTER (WHERE kind='ops_configparams_t'),count(*) FILTER (WHERE kind='ops_configgrouplabel_t'),count(*) FILTER (WHERE kind='ops_monitor_view_t') FROM legacy_config_center_docs").Scan(&configsRemaining, &groupsRemaining, &viewsRemaining); err != nil || configsRemaining != 2 || groupsRemaining != 0 || viewsRemaining != 0 {
+	if err := db.QueryRow("SELECT (SELECT count(*) FROM config_items),(SELECT count(*) FROM config_label_groups),(SELECT count(*) FROM config_monitor_views)").Scan(&configsRemaining, &groupsRemaining, &viewsRemaining); err != nil || configsRemaining != 2 || groupsRemaining != 0 || viewsRemaining != 0 {
 		t.Fatalf("unexpected persisted row totals: %d / %d / %d, %v", configsRemaining, groupsRemaining, viewsRemaining, err)
 	}
 }
