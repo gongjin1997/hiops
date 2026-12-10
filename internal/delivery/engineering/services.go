@@ -88,6 +88,13 @@ func (s *Service) retryEngineeringService(ctx context.Context, id, user, stage s
 		return err
 	}
 	if stage == "deploy" {
+		alreadySucceeded, err := s.reconcilePreviousDeployBeforeRetry(ctx, id, user)
+		if err != nil {
+			return err
+		}
+		if alreadySucceeded {
+			return nil
+		}
 		_, err = s.createEngineeringRun(ctx, engineeringRunInput{
 			project: project, stage: stage, level: level, kind: "single", services: []string{id}, retryDeploy: true,
 			action: engineeringServiceAPI + "/retry",
@@ -197,7 +204,7 @@ func (s *Service) scheduleNextEngineering(ctx context.Context) (bool, error) {
  JOIN delivery_service_logs l ON l.project_id=s.project AND l.status='inplan'
  WHERE NOT EXISTS(SELECT 1 FROM delivery_engineering_runs r WHERE r.project=s.project AND r.ended IS NULL)
  AND NOT EXISTS(SELECT 1 FROM delivery_service_logs p WHERE p.project_id=l.project_id AND p.batch_id<=l.batch_id
- AND p.status IN('run','running','create')))
+ AND p.status IN('run','running','create','unconfirmed')))
  SELECT project_id,actor,level,stage,array_agg(id ORDER BY id) FROM candidates WHERE batch_id=first_batch
  GROUP BY project_id,actor,level,stage ORDER BY project_id,CASE stage WHEN 'test' THEN 0 WHEN 'start' THEN 1 ELSE 2 END,level LIMIT 1`).Scan(&project, &actor, &level, &stage, pq.Array(&ids))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -247,7 +254,7 @@ func (s *Service) refreshEngineeringServiceMode(ctx context.Context, id, actor s
 	var item engineeringItem
 	var raw, inputs []byte
 	err = tx.QueryRowContext(ctx, `SELECT r.id,r.project,r.stage,r.level,r.actor,r.state,i.service,i.state,i.stop_after,i.receipt,i.inputs
- FROM delivery_engineering_runs r JOIN delivery_engineering_items i ON r.id=i.run_id WHERE r.project=$2 AND i.service=$1 AND i.state='watch' ORDER BY r.started DESC LIMIT 1 FOR UPDATE OF r,i`, id, project).Scan(&item.run, &item.project, &item.stage, &item.level, &item.actor, &item.runState, &item.service, &item.state, &item.stop, &raw, &inputs)
+ FROM delivery_engineering_runs r JOIN delivery_engineering_items i ON r.id=i.run_id WHERE r.project=$2 AND i.service=$1 AND i.state IN ('watch','unconfirmed') ORDER BY r.started DESC LIMIT 1 FOR UPDATE OF r,i`, id, project).Scan(&item.run, &item.project, &item.stage, &item.level, &item.actor, &item.runState, &item.service, &item.state, &item.stop, &raw, &inputs)
 	if err == nil {
 		if err = json.Unmarshal(raw, &item.receipt); err != nil {
 			return nil, err
@@ -288,4 +295,89 @@ func readEngineeringServiceStage(ctx context.Context, tx *sql.Tx, id, stage stri
  WHEN 'start' THEN start_result ELSE deploy_result END,''),'{}')
  FROM delivery_service_logs WHERE id=$1`, id, stage).Scan(&raw)
 	return raw, err
+}
+
+// reconcilePreviousDeployBeforeRetry enforces 方案 6.7 / 问题 26: before starting a
+// deploy retry, inspect the previous associated deployment job/release. If it is
+// still running, reject the retry; if it already succeeded while the service log
+// recorded a non-success/unconfirmed status, write back success instead of
+// launching a duplicate deployment.
+func (s *Service) reconcilePreviousDeployBeforeRetry(ctx context.Context, id, user string) (bool, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+
+	var project, app, status, rawCallback string
+	err = tx.QueryRowContext(ctx, `SELECT project_id,coalesce(app_id,''),coalesce(status,''),coalesce(callback_parameter,'{}')
+ FROM delivery_service_logs WHERE id=$1 FOR UPDATE`, id).Scan(&project, &app, &status, &rawCallback)
+	if err != nil {
+		return false, err
+	}
+	if err = authorizeChange(ctx, tx, s.legacyProject(), user, "operator"); err != nil {
+		return false, err
+	}
+	if err = allowDeploy(ctx, tx, s.legacyProject(), app, user); err != nil {
+		return false, err
+	}
+
+	var item engineeringItem
+	var rawInputs, rawReceipt []byte
+	itemErr := tx.QueryRowContext(ctx, `SELECT r.id,r.project,r.actor,r.stage,r.level,r.state,i.service,i.state,i.stop_after,i.inputs,i.receipt
+ FROM delivery_engineering_runs r JOIN delivery_engineering_items i ON r.id=i.run_id
+ WHERE r.project=$1 AND i.service=$2 AND r.ended IS NULL
+ ORDER BY r.started DESC LIMIT 1 FOR UPDATE OF r,i`, project, id).Scan(
+		&item.run, &item.project, &item.actor, &item.stage, &item.level, &item.runState, &item.service, &item.state, &item.stop, &rawInputs, &rawReceipt)
+	if itemErr == nil {
+		if item.state != "unconfirmed" {
+			return false, policyError("部署任务处于执行中状态，不能重试")
+		}
+		_ = json.Unmarshal(rawInputs, &item.config)
+		_ = json.Unmarshal(rawReceipt, &item.receipt)
+		if portalText(item.receipt, "provider") == "" {
+			return false, policyError("上一项任务结果待核对，请先核对或确认放弃后再重试")
+		}
+		prevState, prevMsg, rErr := s.engineeringReceipt(ctx, tx, item.receipt)
+		if rErr != nil || prevState == "run" {
+			return false, policyError("上一次关联的部署作业仍在执行中或待核对，请先终止或等待其结束后再重试")
+		}
+		delete(item.receipt, "unconfirmed")
+		item.receipt["reconciled"] = true
+		if err = s.advanceEngineeringCheck(ctx, tx, item, prevState, prevMsg); err != nil {
+			return false, err
+		}
+		if err = tx.Commit(); err != nil {
+			return false, err
+		}
+		return prevState == "success", nil
+	} else if !errors.Is(itemErr, sql.ErrNoRows) {
+		return false, itemErr
+	}
+
+	var cb portalInput
+	_ = json.Unmarshal([]byte(rawCallback), &cb)
+	prevReceipt := s.latestDeployReceiptTx(ctx, tx, id, cb)
+	if len(prevReceipt) > 0 {
+		prevState, prevMsg, rErr := s.engineeringReceipt(ctx, tx, prevReceipt)
+		if rErr == nil {
+			if prevState == "run" {
+				return false, policyError("上一次关联的部署作业仍在执行中，请先终止或等待其结束后再重试")
+			}
+			if prevState == "success" && status != "success" {
+				delete(prevReceipt, "unconfirmed")
+				prevReceipt["reconciled"] = true
+				if err = writeEngineeringLog(ctx, tx, id, "deploy", "success", prevMsg, user, prevReceipt); err != nil {
+					return false, err
+				}
+				return true, tx.Commit()
+			}
+		} else if status == "unconfirmed" {
+			return false, policyError("上一项任务结果待核对，请先核对或确认放弃后再重试")
+		}
+	}
+	if status == "unconfirmed" {
+		return false, policyError("上一项任务结果待核对，请先核对或确认放弃后再重试")
+	}
+	return false, nil
 }

@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -115,6 +117,9 @@ func (s Service) SubmitDeploymentModelWithDefaults(ctx context.Context, tx *sql.
 	}
 	if defaults != nil && defaults.protected {
 		plan.ProtectedDefaults = true
+	}
+	if err := CheckSameTargetActiveDeploymentTx(ctx, tx, app, []*contract.DeploymentJob{plan}); err != nil {
+		return nil, err
 	}
 	return plan, s.saveDeploymentPlan(ctx, tx, app, plan, binding, action)
 }
@@ -771,4 +776,161 @@ func parseRawHostString(raw string, addHost func(string)) {
 	for _, part := range strings.Split(raw, ",") {
 		addHost(part)
 	}
+}
+
+// CheckSameTargetActiveDeploymentTx enforces 方案 6.7 / 问题 26 ("同目标互斥与重试"):
+// within the same environment/application, rejects submitting a template when an
+// unfinished job for the same template already targets any overlapping host.
+// Uses CollectPlanDeploymentHosts so mutual exclusion and protected-target checks
+// rely on the exact same resolved host set, and records targetHosts on each plan.
+func CheckSameTargetActiveDeploymentTx(ctx context.Context, tx *sql.Tx, app string, plans []*contract.DeploymentJob) error {
+	if len(plans) == 0 {
+		return nil
+	}
+	// Flatten top-level plans and any nested child app plans (skipping commonSteps wrappers).
+	var checkList []*contract.DeploymentJob
+	var collect func(p *contract.DeploymentJob)
+	collect = func(p *contract.DeploymentJob) {
+		if p == nil || p.Job == nil {
+			return
+		}
+		if p.Job.String("amType") != "commonSteps" {
+			checkList = append(checkList, p)
+		}
+		for _, st := range p.Steps {
+			if st.Child != nil {
+				collect(st.Child)
+			}
+		}
+	}
+	for _, p := range plans {
+		collect(p)
+	}
+
+	batchSeen := make(map[string]map[string]string) // amId -> lowerHost -> jobName
+	for _, p := range checkList {
+		hosts, _ := CollectPlanDeploymentHosts([]*contract.DeploymentJob{p})
+		if len(hosts) == 0 {
+			continue
+		}
+		p.Job["targetHosts"] = hosts
+		amID := strings.TrimSpace(p.Job.String("amId"))
+		if amID == "" {
+			continue
+		}
+		want := make(map[string]string, len(hosts))
+		for _, h := range hosts {
+			key := strings.ToLower(strings.TrimSpace(h))
+			if key != "" {
+				want[key] = h
+			}
+		}
+		if len(want) == 0 {
+			continue
+		}
+		if existingBatch := batchSeen[amID]; len(existingBatch) > 0 {
+			var overlap []string
+			for key, orig := range want {
+				if _, dup := existingBatch[key]; dup {
+					overlap = append(overlap, orig)
+				}
+			}
+			if len(overlap) > 0 {
+				sort.Strings(overlap)
+				return contract.ModelError(fmt.Sprintf("模板 %s 在同一次提交中对主机 %s 存在重复部署冲突", amID, strings.Join(overlap, ",")))
+			}
+		}
+		if batchSeen[amID] == nil {
+			batchSeen[amID] = make(map[string]string, len(want))
+		}
+		for key := range want {
+			batchSeen[amID][key] = p.Job.String("jobName")
+		}
+
+		rows, err := tx.QueryContext(ctx, `SELECT id, coalesce(payload->'targetHosts', '[]'::jsonb)
+ FROM deploy_stacks
+ WHERE family = $1
+   AND payload->>'appId' = $2
+   AND payload->>'amId' = $3
+   AND coalesce(payload->>'amType', '') <> 'commonSteps'
+   AND lower(coalesce(payload->>'status', '')) IN ('create', 'running', 'dispatching', 'unconfirmed')
+ ORDER BY seq ASC`, contract.ModelJobFamily, app, amID)
+		if err != nil {
+			return err
+		}
+		type activeJob struct {
+			id    string
+			hosts []string
+		}
+		var active []activeJob
+		for rows.Next() {
+			var existingID string
+			var rawHosts []byte
+			if err := rows.Scan(&existingID, &rawHosts); err != nil {
+				rows.Close()
+				return err
+			}
+			var parsed []string
+			_ = json.Unmarshal(rawHosts, &parsed)
+			active = append(active, activeJob{id: existingID, hosts: parsed})
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+
+		for _, aj := range active {
+			existingHosts := aj.hosts
+			if len(existingHosts) == 0 {
+				existingHosts = loadUnfinishedJobTaskHostsTx(ctx, tx, app, aj.id)
+			}
+			var overlap []string
+			seenOverlap := map[string]bool{}
+			for _, eh := range existingHosts {
+				key := strings.ToLower(strings.TrimSpace(eh))
+				if orig, hit := want[key]; hit && !seenOverlap[key] {
+					seenOverlap[key] = true
+					overlap = append(overlap, orig)
+				}
+			}
+			if len(overlap) > 0 {
+				sort.Strings(overlap)
+				return contract.ModelError(fmt.Sprintf("模板 %s 在主机 %s 上已有未结束的部署作业（%s），请等待完成或先终止后再提交", amID, strings.Join(overlap, ","), aj.id))
+			}
+		}
+	}
+	return nil
+}
+
+func loadUnfinishedJobTaskHostsTx(ctx context.Context, tx *sql.Tx, app, jobID string) []string {
+	rows, err := tx.QueryContext(ctx, `SELECT payload->>'execBody'
+ FROM deploy_stack_tasks
+ WHERE family = $1 AND payload->>'appId' = $2 AND payload->>'jobId' = $3`, contract.TaskFamily, app, jobID)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	seen := map[string]bool{}
+	var out []string
+	add := func(ref string) {
+		ref = strings.TrimSpace(ref)
+		if ref == "" || ref == "default" || seen[ref] {
+			return
+		}
+		seen[ref] = true
+		out = append(out, ref)
+	}
+	for rows.Next() {
+		var raw sql.NullString
+		if err := rows.Scan(&raw); err != nil || !raw.Valid || strings.TrimSpace(raw.String) == "" {
+			continue
+		}
+		var body contract.Document
+		if json.Unmarshal([]byte(raw.String), &body) != nil {
+			continue
+		}
+		extractHostsFromStep(body, runconfig.DeploymentFieldValues{}, map[string]bool{}, add)
+	}
+	return out
 }

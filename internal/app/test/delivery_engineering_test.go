@@ -12,11 +12,13 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
 	"hiops/internal/delivery/engineering"
+	"hiops/internal/delivery/preparation"
 	"hiops/internal/deploy"
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 	"hiops/internal/observe"
+	"hiops/internal/store"
 
 	"io"
 	"io/fs"
@@ -2327,4 +2329,446 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 		t.Fatal("a rebound stack received source configuration bytes")
 	}
 	log(reboundID, "fail")
+}
+
+// TestEngineeringDeployTimeoutUnconfirmedAndLateWritebackPostgres verifies Issue 25 & Issue 26a:
+// - Service catalog deployTimeout and template step timeout sum propagate to watch deadline & job timeOut.
+// - Watch expiration marks item/service "unconfirmed" without cancelling subsequent M1/M2 services.
+// - Retry while previous job is running is rejected; deploy-mode edit while unconfirmed is rejected.
+// - Late terminal job success writes back and advances subsequent M1 services; late fail cancels subsequent services.
+// - Explicit reconcile API checks live job or abandons when confirmed.
+// - Unified executions API filters "unconfirmed" and exposes unconfirmed/manual_intervention in statusDictionary.
+func TestEngineeringDeployTimeoutUnconfirmedAndLateWritebackPostgres(t *testing.T) {
+	ctx := t.Context()
+	s, h := projectionServer(t, Options{
+		Delivery: delivery.Options{CredentialKey: strings.Repeat("51", 32)},
+	})
+	envDB := mainEnvDB(t, s)
+	admin := loginProjectionUser(t, h, "admin")
+	post := func(path string, body any, want int) portalInput {
+		t.Helper()
+		var out portalInput
+		identityRequest(t, h, http.MethodPost, path, body, admin, want, &out)
+		return out
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := envDB.ExecContext(ctx, query, args...); err != nil {
+			t.Fatalf("exec %s: %v", query, err)
+		}
+	}
+
+	saveCatalogModel := func(name, groupName string, stepTimeouts []string) string {
+		t.Helper()
+		step1 := portalInput{
+			"stepType": "createStack", "stepName": "Catalog", "hostInfos": "$" + "{catalogHosts}",
+			"groupId": "orig-placeholder", "groupName": groupName, "port": 8081,
+			"processRule": "svc-proc", "runUser": "ops", "workPath": "/opt/hiops/work", "logPath": "/opt/hiops/log",
+			"command": []portalInput{{"name": "Check", "script": "ok"}},
+		}
+		step2 := portalInput{"stepType": "startStep", "stepName": "Start"}
+		if len(stepTimeouts) > 0 && stepTimeouts[0] != "" {
+			step1["timeOut"] = stepTimeouts[0]
+		}
+		if len(stepTimeouts) > 1 && stepTimeouts[1] != "" {
+			step2["timeOut"] = stepTimeouts[1]
+		}
+		res := post(deploy.Prefix+"/save", portalInput{
+			"amName": name, "amVersion": "1", "amType": "app", "share": "N",
+			"steps": []portalInput{step1, step2},
+		}, 200)
+		id := portalText(res, "data")
+		if !recSuccess(res) || id == "" {
+			t.Fatalf("save model %s failed: %+v", name, res)
+		}
+		return id
+	}
+
+	// --- Scenario 1: Service catalog deployTimeout=5400 -> watch expiry -> unconfirmed -> late success advances svc-2 ---
+	exec(`INSERT INTO delivery_projects(id,name,version) VALUES('proj-25-ok','Project 25 OK','1')`)
+	catResp := post(preparation.CatalogPrefix, portalInput{
+		"serviceName": "svc-cat-1", "serviceLevel": "1", "appId": "main",
+		"templateMatch": "match-1", "deployType": "ECS", "deployTimeout": 5400,
+	}, 200)
+	if !recSuccess(catResp) {
+		t.Fatalf("create service catalog with deployTimeout failed: %+v", catResp)
+	}
+	model1 := saveCatalogModel("Model-25-1", "grp-25-1", nil)
+	model2 := saveCatalogModel("Model-25-2", "grp-25-2", nil)
+	p1, _ := json.Marshal(portalInput{"id": model1, "appid": "main", "serviceConfig": []portalInput{
+		{"key": "catalogHosts", "type": "hosts", "value": []portalInput{{"hostName": "h25-a", "ip": "10.25.0.1"}}},
+	}})
+	p2, _ := json.Marshal(portalInput{"id": model2, "appid": "main", "serviceConfig": []portalInput{
+		{"key": "catalogHosts", "type": "hosts", "value": []portalInput{{"hostName": "h25-b", "ip": "10.25.0.2"}}},
+	}})
+	exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
+VALUES('svc-25-1','proj-25-ok',$1,'svc-cat-1','Model-25-1','main','appDeploy','M1',1,'suspend',$2),
+      ('svc-25-2','proj-25-ok',$3,'svc-cat-2','Model-25-2','main','appDeploy','M1',1,'suspend',$4)`,
+		model1, string(p1), model2, string(p2))
+
+	batchRes := post(engineeringAPI+"/start/deploy/batch?projectId=proj-25-ok&deployLevel=M1", []string{"svc-25-1", "svc-25-2"}, 200)
+	if !recSuccess(batchRes) {
+		t.Fatalf("start M1 batch failed: %+v", batchRes)
+	}
+	if worked, err := s.ProcessEngineering(ctx); err != nil || !worked {
+		t.Fatalf("ProcessEngineering dispatch svc-25-1 failed: worked=%t err=%v", worked, err)
+	}
+	var job1ID, job1Timeout, item1State string
+	var deadlineSecs float64
+	if err := envDB.QueryRowContext(ctx, `SELECT i.state, i.receipt->>'jobId', EXTRACT(EPOCH FROM (i.deadline - clock_timestamp())), d.payload->>'timeOut'
+ FROM delivery_engineering_items i JOIN deploy_stacks d ON d.family='dp_appmodel_job_t' AND d.id=i.receipt->>'jobId'
+ WHERE i.service='svc-25-1'`).Scan(&item1State, &job1ID, &deadlineSecs, &job1Timeout); err != nil {
+		t.Fatalf("query admitted job1: %v", err)
+	}
+	if item1State != "watch" || job1Timeout != "5400" || deadlineSecs < 5000 || deadlineSecs > 5500 {
+		t.Fatalf("expected watch with catalog timeout 5400s, got state=%q jobTimeout=%q deadlineIn=%.0fs", item1State, job1Timeout, deadlineSecs)
+	}
+
+	// Expire watch deadline while job1 is still 'create' (unfinished).
+	exec(`UPDATE delivery_engineering_items SET deadline=clock_timestamp()-interval '5 seconds', due=clock_timestamp()-interval '1 second' WHERE service='svc-25-1'`)
+	if worked, err := s.ProcessEngineering(ctx); err != nil || !worked {
+		t.Fatalf("ProcessEngineering expire svc-25-1 failed: worked=%t err=%v", worked, err)
+	}
+	var svc1Status, svc2ItemState, svc2Status, runState string
+	var runEnded bool
+	if err := envDB.QueryRowContext(ctx, `SELECT i1.state, l1.status, i2.state, l2.status, r.state, r.ended IS NOT NULL
+ FROM delivery_engineering_items i1
+ JOIN delivery_service_logs l1 ON l1.id=i1.service
+ JOIN delivery_engineering_items i2 ON i2.run_id=i1.run_id AND i2.service='svc-25-2'
+ JOIN delivery_service_logs l2 ON l2.id=i2.service
+ JOIN delivery_engineering_runs r ON r.id=i1.run_id
+ WHERE i1.service='svc-25-1'`).Scan(&item1State, &svc1Status, &svc2ItemState, &svc2Status, &runState, &runEnded); err != nil {
+		t.Fatalf("query post-expiry state: %v", err)
+	}
+	if item1State != "unconfirmed" || svc1Status != "unconfirmed" || svc2ItemState != "waiting" || runEnded {
+		t.Fatalf("expected unconfirmed without cancelling svc-25-2, got item1=%q svc1=%q item2=%q svc2=%q run=%q ended=%t",
+			item1State, svc1Status, svc2ItemState, svc2Status, runState, runEnded)
+	}
+
+	// Unified executions endpoint must surface "unconfirmed" & include statusDictionary entries.
+	var execOut map[string]any
+	identityRequest(t, h, http.MethodGet, "/api/v1/environments/main/executions?type=engineering_run&status=unconfirmed", nil, admin, 200, &execOut)
+	itemsList, _ := execOut["items"].([]any)
+	if len(itemsList) == 0 {
+		t.Fatalf("expected unconfirmed engineering run in /executions filter, got %+v", execOut)
+	}
+	dictRaw, _ := json.Marshal(execOut["statusDictionary"])
+	if !strings.Contains(string(dictRaw), `"unconfirmed"`) || !strings.Contains(string(dictRaw), `"manual_intervention"`) {
+		t.Fatalf("statusDictionary missing unconfirmed/manual_intervention: %s", string(dictRaw))
+	}
+
+	// Suggestion 6.3: deploy-mode edit rejected while service is unconfirmed.
+	identityRequest(t, h, http.MethodPut, "/api/v1/environments/main/delivery/projects/proj-25-ok/services/svc-25-1/deploy-mode",
+		map[string]any{"deployMode": "template"}, admin, 409, nil)
+
+	// Issue 26a: retry while previous job is still running MUST be rejected without launching a second job.
+	retryRes := post(engineeringServiceAPI+"/retry?id=svc-25-1", nil, 200)
+	if recSuccess(retryRes) {
+		t.Fatalf("expected retry to be rejected while previous job is running, got %+v", retryRes)
+	}
+	var unfinishedCount int
+	if err := envDB.QueryRowContext(ctx, `SELECT count(*) FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND payload->>'amId'=$1 AND lower(payload->>'status') IN ('create','running')`, model1).Scan(&unfinishedCount); err != nil || unfinishedCount != 1 {
+		t.Fatalf("expected exactly 1 unfinished job for model1, got %d err=%v", unfinishedCount, err)
+	}
+
+	// Reconcile check while job1 still running -> stays unconfirmed.
+	var recCheck map[string]any
+	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/delivery/projects/proj-25-ok/services/svc-25-1/reconcile",
+		map[string]any{"action": "check"}, admin, 200, &recCheck)
+	if recCheck["state"] != "unconfirmed" || recCheck["reconciled"] != false {
+		t.Fatalf("expected check to keep unconfirmed while running, got %+v", recCheck)
+	}
+
+	// Now let original job1 finish with 'success' after deadline -> must write back success AND advance svc-25-2!
+	exec(`UPDATE deploy_stacks SET payload=jsonb_set(payload,'{status}','"success"') WHERE family='dp_appmodel_job_t' AND id=$1`, job1ID)
+	exec(`UPDATE delivery_engineering_items SET due=clock_timestamp()-interval '1 second' WHERE service='svc-25-1'`)
+	if worked, err := s.ProcessEngineering(ctx); err != nil || !worked {
+		t.Fatalf("ProcessEngineering late writeback svc-25-1 failed: worked=%t err=%v", worked, err)
+	}
+	// Dispatch svc-25-2 now that svc-25-1 succeeded!
+	if worked, err := s.ProcessEngineering(ctx); err != nil || !worked {
+		t.Fatalf("ProcessEngineering dispatch svc-25-2 failed: worked=%t err=%v", worked, err)
+	}
+	var job2ID string
+	if err := envDB.QueryRowContext(ctx, `SELECT receipt->>'jobId' FROM delivery_engineering_items WHERE service='svc-25-2' AND state='watch'`).Scan(&job2ID); err != nil || job2ID == "" {
+		t.Fatalf("expected svc-25-2 to advance to watch after svc-25-1 late success: job2=%q err=%v", job2ID, err)
+	}
+	exec(`UPDATE deploy_stacks SET payload=jsonb_set(payload,'{status}','"success"') WHERE family='dp_appmodel_job_t' AND id=$1`, job2ID)
+	exec(`UPDATE delivery_engineering_items SET due=clock_timestamp()-interval '1 second' WHERE service='svc-25-2'`)
+	if worked, err := s.ProcessEngineering(ctx); err != nil || !worked {
+		t.Fatalf("ProcessEngineering finish svc-25-2 failed: worked=%t err=%v", worked, err)
+	}
+	if err := envDB.QueryRowContext(ctx, `SELECT l1.status, l2.status, r.state FROM delivery_service_logs l1
+ JOIN delivery_service_logs l2 ON l2.id='svc-25-2'
+ JOIN delivery_engineering_runs r ON r.project='proj-25-ok'
+ WHERE l1.id='svc-25-1'`).Scan(&svc1Status, &svc2Status, &runState); err != nil {
+		t.Fatalf("query final success states: %v", err)
+	}
+	if svc1Status != "success" || svc2Status != "success" || runState != "success" {
+		t.Fatalf("expected both services & run to succeed, got svc1=%q svc2=%q run=%q", svc1Status, svc2Status, runState)
+	}
+
+	// --- Scenario 2: Template step timeout sum (2400+1800=4200) -> expiry -> late fail cancels svc-f2 ---
+	exec(`INSERT INTO delivery_projects(id,name,version) VALUES('proj-25-fail','Project 25 Fail','1')`)
+	modelSum := saveCatalogModel("Model-25-Sum", "grp-25-sum", []string{"2400", "1800"})
+	modelNext := saveCatalogModel("Model-25-Next", "grp-25-next", nil)
+	pf1, _ := json.Marshal(portalInput{"id": modelSum, "appid": "main", "serviceConfig": []portalInput{
+		{"key": "catalogHosts", "type": "hosts", "value": []portalInput{{"hostName": "h25-f1", "ip": "10.25.0.11"}}},
+	}})
+	pf2, _ := json.Marshal(portalInput{"id": modelNext, "appid": "main", "serviceConfig": []portalInput{
+		{"key": "catalogHosts", "type": "hosts", "value": []portalInput{{"hostName": "h25-f2", "ip": "10.25.0.12"}}},
+	}})
+	exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
+VALUES('svc-25-f1','proj-25-fail',$1,'svc-sum-1','Model-25-Sum','main','appDeploy','M1',1,'suspend',$2),
+      ('svc-25-f2','proj-25-fail',$3,'svc-sum-2','Model-25-Next','main','appDeploy','M1',1,'suspend',$4)`,
+		modelSum, string(pf1), modelNext, string(pf2))
+	if res := post(engineeringAPI+"/start/deploy/batch?projectId=proj-25-fail&deployLevel=M1", []string{"svc-25-f1", "svc-25-f2"}, 200); !recSuccess(res) {
+		t.Fatalf("start fail batch: %+v", res)
+	}
+	if worked, err := s.ProcessEngineering(ctx); err != nil || !worked {
+		t.Fatalf("dispatch svc-25-f1: %t %v", worked, err)
+	}
+	var jobF1ID, jobF1Timeout string
+	if err := envDB.QueryRowContext(ctx, `SELECT i.receipt->>'jobId', d.payload->>'timeOut'
+ FROM delivery_engineering_items i JOIN deploy_stacks d ON d.family='dp_appmodel_job_t' AND d.id=i.receipt->>'jobId'
+ WHERE i.service='svc-25-f1'`).Scan(&jobF1ID, &jobF1Timeout); err != nil {
+		t.Fatalf("query jobF1: %v", err)
+	}
+	if jobF1Timeout != "4200" {
+		t.Fatalf("expected job timeOut=4200 from step timeout sum (2400+1800), got %q", jobF1Timeout)
+	}
+	exec(`UPDATE delivery_engineering_items SET deadline=clock_timestamp()-interval '5 seconds', due=clock_timestamp()-interval '1 second' WHERE service='svc-25-f1'`)
+	if worked, err := s.ProcessEngineering(ctx); err != nil || !worked {
+		t.Fatalf("expire svc-25-f1: %t %v", worked, err)
+	}
+	// Mark underlying job fail -> svc-25-f1 becomes fail, svc-25-f2 cancelled.
+	exec(`UPDATE deploy_stacks SET payload=jsonb_set(payload,'{status}','"fail"') WHERE family='dp_appmodel_job_t' AND id=$1`, jobF1ID)
+	exec(`UPDATE delivery_engineering_items SET due=clock_timestamp()-interval '1 second' WHERE service='svc-25-f1'`)
+	if worked, err := s.ProcessEngineering(ctx); err != nil || !worked {
+		t.Fatalf("late fail writeback svc-25-f1: %t %v", worked, err)
+	}
+	if err := envDB.QueryRowContext(ctx, `SELECT l1.status, l2.status, i2.state, r.state FROM delivery_service_logs l1
+ JOIN delivery_service_logs l2 ON l2.id='svc-25-f2'
+ JOIN delivery_engineering_items i2 ON i2.service='svc-25-f2'
+ JOIN delivery_engineering_runs r ON r.id=i2.run_id
+ WHERE l1.id='svc-25-f1'`).Scan(&svc1Status, &svc2Status, &svc2ItemState, &runState); err != nil {
+		t.Fatalf("query late fail states: %v", err)
+	}
+	if svc1Status != "fail" || svc2Status != "cancel" || svc2ItemState != "cancel" || runState != "fail" {
+		t.Fatalf("expected late fail to cancel svc-25-f2, got svc1=%q svc2=%q item2=%q run=%q", svc1Status, svc2Status, svc2ItemState, runState)
+	}
+
+	// --- Scenario 3: Explicit reconcile abandon + stale-fail retry guard when previous job still runs ---
+	exec(`INSERT INTO delivery_projects(id,name,version) VALUES('proj-25-ab','Project 25 Abandon','1')`)
+	modelAb1 := saveCatalogModel("Model-25-Ab1", "grp-25-ab1", nil)
+	modelAb2 := saveCatalogModel("Model-25-Ab2", "grp-25-ab2", nil)
+	pa1, _ := json.Marshal(portalInput{"id": modelAb1, "appid": "main", "serviceConfig": []portalInput{
+		{"key": "catalogHosts", "type": "hosts", "value": []portalInput{{"hostName": "h25-a1", "ip": "10.25.0.21"}}},
+	}})
+	pa2, _ := json.Marshal(portalInput{"id": modelAb2, "appid": "main", "serviceConfig": []portalInput{
+		{"key": "catalogHosts", "type": "hosts", "value": []portalInput{{"hostName": "h25-a2", "ip": "10.25.0.22"}}},
+	}})
+	exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
+VALUES('svc-25-a1','proj-25-ab',$1,'svc-ab-1','Model-25-Ab1','main','appDeploy','M1',1,'suspend',$2),
+      ('svc-25-a2','proj-25-ab',$3,'svc-ab-2','Model-25-Ab2','main','appDeploy','M1',1,'suspend',$4)`,
+		modelAb1, string(pa1), modelAb2, string(pa2))
+	if res := post(engineeringAPI+"/start/deploy/batch?projectId=proj-25-ab&deployLevel=M1", []string{"svc-25-a1", "svc-25-a2"}, 200); !recSuccess(res) {
+		t.Fatalf("start abandon batch: %+v", res)
+	}
+	if worked, err := s.ProcessEngineering(ctx); err != nil || !worked {
+		t.Fatalf("dispatch svc-25-a1: %t %v", worked, err)
+	}
+	exec(`UPDATE delivery_engineering_items SET deadline=clock_timestamp()-interval '5 seconds', due=clock_timestamp()-interval '1 second' WHERE service='svc-25-a1'`)
+	if worked, err := s.ProcessEngineering(ctx); err != nil || !worked {
+		t.Fatalf("expire svc-25-a1: %t %v", worked, err)
+	}
+	var abOut map[string]any
+	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/delivery/projects/proj-25-ab/services/svc-25-a1/reconcile",
+		map[string]any{"action": "abandon", "reason": "确认人工放弃"}, admin, 200, &abOut)
+	if abOut["abandoned"] != true || abOut["state"] != "fail" {
+		t.Fatalf("expected abandon reconcile to fail svc-25-a1, got %+v", abOut)
+	}
+	if err := envDB.QueryRowContext(ctx, `SELECT status FROM delivery_service_logs WHERE id='svc-25-a2'`).Scan(&svc2Status); err != nil || svc2Status != "cancel" {
+		t.Fatalf("expected abandon to cancel subsequent M1 service svc-25-a2, got %q err=%v", svc2Status, err)
+	}
+
+	// Simulate legacy/stale 'fail' service record whose callback_parameter points to an actually-running job -> retry MUST reject!
+	exec(`INSERT INTO deploy_stacks(family,id,payload) VALUES('dp_appmodel_job_t','stale-running-job','{"jobId":"stale-running-job","appId":"main","amId":"m-stale","status":"running"}')`)
+	exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter,callback_parameter)
+VALUES('svc-25-stale','proj-25-ab',$1,'svc-stale','Model-25-Ab1','main','appDeploy','M1',1,'fail',$2,'{"provider":"appDeploy","appId":"main","jobId":"stale-running-job"}')`, modelAb1, string(pa1))
+	if staleRetry := post(engineeringServiceAPI+"/retry?id=svc-25-stale", nil, 200); recSuccess(staleRetry) {
+		t.Fatalf("expected retry on stale-fail service with still-running job to be rejected, got %+v", staleRetry)
+	}
+}
+
+// TestTemplateSameTargetMutualExclusionPostgres verifies Issue 26b:
+// Submitting the same template against an overlapping host while an unfinished
+// job exists is rejected; submitting against a disjoint host succeeds; once the
+// first job finishes, submitting against the original host succeeds again.
+func TestTemplateSameTargetMutualExclusionPostgres(t *testing.T) {
+	ctx := t.Context()
+	s, h := projectionServer(t, Options{
+		Delivery: delivery.Options{CredentialKey: strings.Repeat("52", 32)},
+	})
+	envDB := mainEnvDB(t, s)
+	admin := loginProjectionUser(t, h, "admin")
+	post := func(path string, body any) portalInput {
+		t.Helper()
+		var out portalInput
+		identityRequest(t, h, http.MethodPost, path, body, admin, 200, &out)
+		return out
+	}
+
+	saveRes := post(deploy.Prefix+"/save", portalInput{
+		"amName": "MutexTemplate", "amVersion": "1", "amType": "app", "share": "N",
+		"steps": []portalInput{
+			{
+				"stepType": "createStack", "stepName": "Catalog", "hostInfos": "$" + "{targetHosts}",
+				"groupId": "orig-mutex", "groupName": "mutex-grp", "port": 8082,
+				"processRule": "mutex-proc", "runUser": "ops", "workPath": "/opt/hiops/mutex", "logPath": "/opt/hiops/log",
+				"command": []portalInput{{"name": "Check", "script": "ok"}},
+			},
+			{"stepType": "startStep", "stepName": "Start"},
+		},
+	})
+	modelID := portalText(saveRes, "data")
+	if !recSuccess(saveRes) || modelID == "" {
+		t.Fatalf("save mutex template failed: %+v", saveRes)
+	}
+
+	deployHosts := func(jobName string, hosts []portalInput) portalInput {
+		return post(httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", portalInput{
+			"amId": modelID, "jobName": jobName, "regions": "global", "timeOut": "600",
+			"inputParams": []portalInput{{"key": "targetHosts", "type": "hosts", "value": hosts}},
+		})
+	}
+
+	// 1. First deployment on host-alpha -> accepted.
+	first := deployHosts("mutex-job-1", []portalInput{{"hostName": "host-alpha", "ip": "10.26.0.1"}})
+	job1ID := portalText(first, "jobId")
+	if !recSuccess(first) || job1ID == "" {
+		t.Fatalf("first deploy on host-alpha failed: %+v", first)
+	}
+
+	// 2. Second deployment of SAME template on SAME host-alpha -> rejected!
+	dup := deployHosts("mutex-job-2", []portalInput{{"hostName": "host-alpha", "ip": "10.26.0.1"}})
+	if recSuccess(dup) {
+		t.Fatalf("expected duplicate template deployment on host-alpha to be rejected, got %+v", dup)
+	}
+
+	// 3. Deployment of SAME template on DIFFERENT host-beta -> allowed!
+	other := deployHosts("mutex-job-3", []portalInput{{"hostName": "host-beta", "ip": "10.26.0.2"}})
+	if !recSuccess(other) || portalText(other, "jobId") == "" {
+		t.Fatalf("expected same template on different host-beta to succeed, got %+v", other)
+	}
+
+	// 4. Deployment of SAME template on [host-gamma, host-alpha] (partial overlap) -> rejected!
+	partial := deployHosts("mutex-job-4", []portalInput{
+		{"hostName": "host-gamma", "ip": "10.26.0.3"},
+		{"hostName": "host-alpha", "ip": "10.26.0.1"},
+	})
+	if recSuccess(partial) {
+		t.Fatalf("expected overlapping host set deployment to be rejected, got %+v", partial)
+	}
+
+	// 5. After job1 reaches terminal 'success', deploying on host-alpha succeeds again.
+	if _, err := envDB.ExecContext(ctx, `UPDATE deploy_stacks SET payload=jsonb_set(payload,'{status}','"success"') WHERE family='dp_appmodel_job_t' AND id=$1`, job1ID); err != nil {
+		t.Fatal(err)
+	}
+	afterDone := deployHosts("mutex-job-5", []portalInput{{"hostName": "host-alpha", "ip": "10.26.0.1"}})
+	if !recSuccess(afterDone) || portalText(afterDone, "jobId") == "" {
+		t.Fatalf("expected deploy on host-alpha after job1 finished to succeed, got %+v", afterDone)
+	}
+}
+
+// TestMigrationV142ThreeWayPostgres verifies Migration v142 across fresh install,
+// idempotent replay, and step upgrade from v141 with existing rows (开发指南 §4.4).
+func TestMigrationV142ThreeWayPostgres(t *testing.T) {
+	ctx := t.Context()
+
+	// 1. Fresh install + 2. Idempotent replay.
+	s, _ := projectionServer(t, Options{
+		Delivery: delivery.Options{CredentialKey: strings.Repeat("53", 32)},
+	})
+	envDB := mainEnvDB(t, s)
+	if _, err := envDB.ExecContext(ctx, `INSERT INTO delivery_services(id,service_name,service_level,app_id,template_match,deploy_timeout)
+ VALUES('v142-svc','svc-v142','1','main','m-v142',7200)`); err != nil {
+		t.Fatalf("insert delivery_services with deploy_timeout on fresh install: %v", err)
+	}
+	if _, err := envDB.ExecContext(ctx, engineering.ReliabilitySchema); err != nil {
+		t.Fatalf("idempotent replay of v142 failed: %v", err)
+	}
+	var gotTimeout int
+	if err := envDB.QueryRowContext(ctx, `SELECT deploy_timeout FROM delivery_services WHERE id='v142-svc'`).Scan(&gotTimeout); err != nil || gotTimeout != 7200 {
+		t.Fatalf("v142 replay lost deploy_timeout: got %d err=%v", gotTimeout, err)
+	}
+
+	// 3. Step upgrade from v141 with pre-existing data via real New() startup.
+	upgradeDB := environmentTestDB(t)
+	allMigrations := schemaMigrations()
+	var upTo140 []store.Migration
+	var v141 store.Migration
+	for _, m := range allMigrations {
+		if m.Version <= 140 {
+			upTo140 = append(upTo140, m)
+		} else if m.Version == 141 {
+			v141 = m
+		}
+	}
+	if v141.Version != 141 {
+		t.Fatal("missing migration v141")
+	}
+	tx140, err := upgradeDB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyMigrations(ctx, tx140, upTo140); err != nil {
+		tx140.Rollback()
+		t.Fatalf("apply migrations 1..140: %v", err)
+	}
+	if _, err := tx140.ExecContext(ctx, `INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('initial-admin','admin','平台管理员','dummy',true) ON CONFLICT DO NOTHING;
+INSERT INTO env_environments(id,name) VALUES('main','默认环境') ON CONFLICT DO NOTHING;
+INSERT INTO delivery_services(id,service_name,service_level,app_id,template_match) VALUES('pre-svc','svc-pre','1','main','m-pre');
+INSERT INTO delivery_projects(id,name,version) VALUES('pre-proj','Pre','1');
+INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,app_id,deploy_type,deploy_level,batch_id,status) VALUES('pre-log','pre-proj','m-pre','svc-pre','main','appDeploy','M1',1,'run');
+INSERT INTO delivery_engineering_runs(id,project,task_key,stage,level,actor,state) VALUES('pre-run','pre-proj','singleTaskId_pre-log','deploy','M1','admin','running');
+INSERT INTO delivery_engineering_items(run_id,service,position,state,inputs,receipt) VALUES('pre-run','pre-log',0,'watch','{}','{}')`); err != nil {
+		tx140.Rollback()
+		t.Fatalf("seed pre-v141/v142 data: %v", err)
+	}
+	if err := store.ApplyMigrations(ctx, tx140, []store.Migration{v141}); err != nil {
+		tx140.Rollback()
+		t.Fatalf("apply migration v141: %v", err)
+	}
+	if err := tx140.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Start real server -> upgrades registered env_storages from v141 to v142.
+	upSrv, err := New(ctx, upgradeDB, Options{
+		AdminPassword:  testEnvironmentPassword,
+		EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"),
+		Delivery:       delivery.Options{CredentialKey: strings.Repeat("53", 32)},
+	})
+	if err != nil {
+		t.Fatalf("step upgrade to v142 via New() failed: %v", err)
+	}
+	defer upSrv.Close()
+
+	var schemaVer int
+	if err := upgradeDB.QueryRowContext(ctx, `SELECT schema_version FROM env_storages WHERE environment_id='main'`).Scan(&schemaVer); err != nil || schemaVer < 142 {
+		t.Fatalf("expected main env schema_version >= 142 after upgrade, got %d err=%v", schemaVer, err)
+	}
+	upEnvDB := mainEnvDB(t, upSrv)
+	if _, err := upEnvDB.ExecContext(ctx, `UPDATE delivery_engineering_items SET state='unconfirmed', error_count=2, last_error='probe' WHERE run_id='pre-run' AND service='pre-log'`); err != nil {
+		t.Fatalf("expected unconfirmed & error columns valid after v142 upgrade: %v", err)
+	}
+	var errCount int
+	var svcName string
+	if err := upEnvDB.QueryRowContext(ctx, `SELECT error_count FROM delivery_engineering_items WHERE run_id='pre-run' AND service='pre-log'`).Scan(&errCount); err != nil || errCount != 2 {
+		t.Fatalf("unexpected error_count after v142 upgrade: %d %v", errCount, err)
+	}
+	if err := upEnvDB.QueryRowContext(ctx, `SELECT service_name FROM delivery_services WHERE id='pre-svc'`).Scan(&svcName); err != nil || svcName != "svc-pre" {
+		t.Fatalf("pre-v142 delivery_services row lost: %q %v", svcName, err)
+	}
 }

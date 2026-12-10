@@ -12,20 +12,75 @@ import (
 	"hiops/internal/deploy"
 )
 
+// ReliabilitySchema adds configurable service deploy timeout, the "unconfirmed"
+// ("待核对") engineering item state, and per-item error isolation columns
+// (Migration v142, Issues 25 & 27).
+const ReliabilitySchema = `
+ALTER TABLE delivery_services ADD COLUMN IF NOT EXISTS deploy_timeout integer;
+
+DO $$
+DECLARE c record;
+BEGIN
+  FOR c IN
+    SELECT conname
+    FROM pg_constraint
+    WHERE conrelid = 'delivery_engineering_items'::regclass
+      AND contype = 'c'
+      AND pg_get_constraintdef(oid) LIKE '%state%'
+  LOOP
+    EXECUTE format('ALTER TABLE delivery_engineering_items DROP CONSTRAINT %I', c.conname);
+  END LOOP;
+END $$;
+
+ALTER TABLE delivery_engineering_items
+  ADD CONSTRAINT delivery_engineering_items_state_check
+  CHECK (state IN ('waiting','dispatch','watch','unconfirmed','held','success','fail','cancel'));
+
+ALTER TABLE delivery_engineering_items ADD COLUMN IF NOT EXISTS error_count integer NOT NULL DEFAULT 0;
+ALTER TABLE delivery_engineering_items ADD COLUMN IF NOT EXISTS last_error text NOT NULL DEFAULT '';
+
+DO $$
+DECLARE idx record;
+BEGIN
+  FOR idx IN
+    SELECT i.relname
+    FROM pg_index x
+    JOIN pg_class i ON i.oid = x.indexrelid
+    JOIN pg_class t ON t.oid = x.indrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE n.nspname = current_schema()
+      AND t.relname = 'delivery_engineering_items'
+      AND NOT x.indisprimary
+      AND x.indpred IS NOT NULL
+  LOOP
+    EXECUTE format('DROP INDEX IF EXISTS %I', idx.relname);
+  END LOOP;
+END $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS delivery_engineering_service_active
+  ON delivery_engineering_items(service)
+  WHERE state IN ('waiting','dispatch','watch','unconfirmed','held');
+
+CREATE INDEX IF NOT EXISTS delivery_engineering_due
+  ON delivery_engineering_items(due, run_id, position)
+  WHERE state IN ('waiting','dispatch','watch','unconfirmed');
+`
+
 type engineeringItem struct {
 	run, project, actor, stage, level, runState, service, state string
 	stop, expired                                               bool
+	errorCount                                                  int
 	config, receipt                                             portalInput
 }
 
 func readEngineeringItem(ctx context.Context, tx *sql.Tx) (engineeringItem, error) {
 	var i engineeringItem
 	var inputs, receipt []byte
-	err := tx.QueryRowContext(ctx, `SELECT r.id,r.project,r.actor,r.stage,r.level,r.state,i.service,i.state,i.stop_after,i.inputs,i.receipt,coalesce(i.deadline<=clock_timestamp(),false)
- FROM delivery_engineering_runs r JOIN delivery_engineering_items i ON i.run_id=r.id WHERE r.ended IS NULL AND i.state IN ('waiting','dispatch','watch') AND i.due<=clock_timestamp()
+	err := tx.QueryRowContext(ctx, `SELECT r.id,r.project,r.actor,r.stage,r.level,r.state,i.service,i.state,i.stop_after,i.inputs,i.receipt,coalesce(i.deadline<=clock_timestamp(),false),i.error_count
+ FROM delivery_engineering_runs r JOIN delivery_engineering_items i ON i.run_id=r.id WHERE r.ended IS NULL AND i.state IN ('waiting','dispatch','watch','unconfirmed') AND i.due<=clock_timestamp()
  AND (i.state<>'waiting' OR NOT EXISTS(SELECT 1 FROM delivery_project_schedules sched WHERE sched.project_id=r.project AND sched.run_type LIKE 'paused/%'))
  AND (r.level='M3' OR NOT EXISTS(SELECT 1 FROM delivery_engineering_items p WHERE p.run_id=r.id AND p.position<i.position AND p.state NOT IN ('success','cancel','fail')))
- ORDER BY i.due,r.started,i.position LIMIT 1 FOR UPDATE OF r,i SKIP LOCKED`).Scan(&i.run, &i.project, &i.actor, &i.stage, &i.level, &i.runState, &i.service, &i.state, &i.stop, &inputs, &receipt, &i.expired)
+ ORDER BY i.due,r.started,i.position LIMIT 1 FOR UPDATE OF r,i SKIP LOCKED`).Scan(&i.run, &i.project, &i.actor, &i.stage, &i.level, &i.runState, &i.service, &i.state, &i.stop, &inputs, &receipt, &i.expired, &i.errorCount)
 	if err == nil {
 		err = json.Unmarshal(inputs, &i.config)
 	}
@@ -86,7 +141,7 @@ func (s *Service) processEngineering(ctx context.Context) (bool, error) {
 			return true, tx.Commit()
 		}
 	}
-	if item.state == "watch" {
+	if item.state == "watch" || item.state == "unconfirmed" {
 		return s.watchEngineering(ctx, tx, item)
 	}
 	if e := authorizeChange(ctx, tx, s.legacyProject(), item.actor, "operator"); e != nil {
@@ -173,6 +228,7 @@ func (s *Service) processEngineering(ctx context.Context) (bool, error) {
 		runtime := s.runtimeDeliveryScope(item)
 		runtime.DeclaredTarget = targetEnv
 		runtime.ChangePlanID = changePlanID
+		runtime.DeployTimeoutSeconds = engineeringDeployTimeoutSeconds(item.config)
 		runtime.AuthorizeProtectedTarget = func(callCtx context.Context, _ *sql.Tx, declaredTarget, cid string, hosts []string, allowEmptyHosts bool) (string, string, error) {
 			return approval.EnforceProtectedTargetHosts(callCtx, s.controlDB(), s.legacyProject(), declaredTarget, cid, hosts, allowEmptyHosts)
 		}
@@ -234,9 +290,27 @@ func (s *Service) failEngineering(ctx context.Context, tx *sql.Tx, i engineering
 	}
 	return true, tx.Commit()
 }
+func engineeringDeployTimeoutSeconds(inputs portalInput) int64 {
+	if t := engineeringStageSeconds(inputs, "deploy", "timeout"); t >= 1 && t <= 604800 {
+		return t
+	}
+	params := mapField(inputs, "params")
+	for _, key := range []string{"deployTimeout", "timeOut", "timeout"} {
+		if t := engineeringInt(params[key]); t >= 1 && t <= 604800 {
+			return t
+		}
+	}
+	return 3600
+}
+
 func (s *Service) scheduleEngineeringWatch(ctx context.Context, tx *sql.Tx, i engineeringItem, receipt portalInput, message string) error {
 	interval := engineeringPollSeconds(i)
-	timeout := engineeringStageSeconds(i.config, i.stage, "timeout")
+	var timeout int64
+	if i.stage == "deploy" {
+		timeout = engineeringDeployTimeoutSeconds(i.config)
+	} else {
+		timeout = engineeringStageSeconds(i.config, i.stage, "timeout")
+	}
 	if i.stage == "test" {
 		max := engineeringStageSeconds(i.config, i.stage, "maxtime")
 		if max > 0 && max <= 604800/interval {
@@ -247,7 +321,7 @@ func (s *Service) scheduleEngineeringWatch(ctx context.Context, tx *sql.Tx, i en
 		timeout = 3600
 	}
 	_, e := tx.ExecContext(ctx, `UPDATE delivery_engineering_items SET state='watch',due=clock_timestamp()+make_interval(secs=>$6::double precision),
- deadline=coalesce(deadline,clock_timestamp()+make_interval(secs=>$5::double precision)),receipt=$3,detail=$4 WHERE run_id=$1 AND service=$2`, i.run, i.service, marshalEngineering(receipt), message, timeout, interval)
+ deadline=coalesce(deadline,clock_timestamp()+make_interval(secs=>$5::double precision)),receipt=$3,detail=$4,error_count=0,last_error='' WHERE run_id=$1 AND service=$2`, i.run, i.service, marshalEngineering(receipt), message, timeout, interval)
 	if e != nil {
 		return e
 	}
@@ -267,7 +341,7 @@ func (s *Service) completeEngineering(ctx context.Context, tx *sql.Tx, i enginee
 	if receipt == nil {
 		receipt = portalInput{}
 	}
-	if _, e := tx.ExecContext(ctx, "UPDATE delivery_engineering_items SET state=$3,detail=$4,receipt=$5 WHERE run_id=$1 AND service=$2", i.run, i.service, out, message, marshalEngineering(receipt)); e != nil {
+	if _, e := tx.ExecContext(ctx, "UPDATE delivery_engineering_items SET state=$3,detail=$4,receipt=$5,error_count=0,last_error='' WHERE run_id=$1 AND service=$2", i.run, i.service, out, message, marshalEngineering(receipt)); e != nil {
 		return e
 	}
 	if e := writeEngineeringLog(ctx, tx, i.service, i.stage, state, message, i.actor, receipt); e != nil {
@@ -309,20 +383,22 @@ func (s *Service) completeEngineering(ctx context.Context, tx *sql.Tx, i enginee
 	return nil
 }
 func (s *Service) watchEngineering(ctx context.Context, tx *sql.Tx, i engineeringItem) (bool, error) {
-	var state, message string
-	var e error
-	// A test's poll can be due at its deadline, including on the first
-	// observation of a single-attempt test. Give the accepted receipt one
-	// final read before treating it as unknown.
-	if i.expired && !hasAcceptedEngineeringTestReceipt(i) && !isScheduledServiceCheckReceipt(i.receipt) {
-		return s.expireEngineeringWatch(ctx, tx, i)
+	// An unconfirmed item with no external provider receipt (e.g. dispatch crash
+	// before receipt registration) must stay unconfirmed until manually reconciled
+	// rather than being auto-failed.
+	if i.state == "unconfirmed" && portalText(i.receipt, "provider") == "" {
+		_, e := tx.ExecContext(ctx, "UPDATE delivery_engineering_items SET due=clock_timestamp()+interval '60 seconds' WHERE run_id=$1 AND service=$2", i.run, i.service)
+		if e != nil {
+			return false, e
+		}
+		return false, tx.Commit()
 	}
-	state, message, e = s.engineeringReceipt(ctx, tx, i.receipt)
+	state, message, e := s.engineeringReceipt(ctx, tx, i.receipt)
 	if e != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
-		if i.expired && !isScheduledServiceCheckReceipt(i.receipt) {
+		if i.state == "watch" && i.expired && !isScheduledServiceCheckReceipt(i.receipt) {
 			return s.expireEngineeringWatch(ctx, tx, i)
 		}
 		_, e = tx.ExecContext(ctx, "UPDATE delivery_engineering_items SET due=clock_timestamp()+interval '10 seconds',detail=$3 WHERE run_id=$1 AND service=$2", i.run, i.service, "等待提供方回执")
@@ -332,14 +408,21 @@ func (s *Service) watchEngineering(ctx context.Context, tx *sql.Tx, i engineerin
 		return false, tx.Commit()
 	}
 	if state == "run" {
-		if i.expired && !isScheduledServiceCheckReceipt(i.receipt) {
+		if i.state == "watch" && i.expired && !isScheduledServiceCheckReceipt(i.receipt) {
 			return s.expireEngineeringWatch(ctx, tx, i)
 		}
-		_, e = tx.ExecContext(ctx, "UPDATE delivery_engineering_items SET due=clock_timestamp()+make_interval(secs=>$3::double precision) WHERE run_id=$1 AND service=$2", i.run, i.service, engineeringPollSeconds(i))
+		_, e = tx.ExecContext(ctx, "UPDATE delivery_engineering_items SET due=clock_timestamp()+make_interval(secs=>$3::double precision),error_count=0,last_error='' WHERE run_id=$1 AND service=$2", i.run, i.service, engineeringPollSeconds(i))
 		if e != nil {
 			return false, e
 		}
 		return false, tx.Commit()
+	}
+	if i.state == "unconfirmed" {
+		if i.receipt == nil {
+			i.receipt = portalInput{}
+		}
+		delete(i.receipt, "unconfirmed")
+		i.receipt["reconciled"] = true
 	}
 	if i.runState == "cancelling" && state == "fail" && portalText(i.receipt, "localCancelled") == "true" {
 		state, message = "cancel", "工程已取消在途本地部署作业"
@@ -351,46 +434,36 @@ func (s *Service) watchEngineering(ctx context.Context, tx *sql.Tx, i engineerin
 	return true, tx.Commit()
 }
 
-func hasAcceptedEngineeringTestReceipt(i engineeringItem) bool {
-	if i.stage != "test" {
-		return false
-	}
-	if portalText(i.receipt, "provider") == "service_check" {
-		return portalText(i.receipt, "runId") != ""
-	}
-	if portalText(i.receipt, "provider") != "checks" {
-		return false
-	}
-	checks, _ := i.receipt["checks"].([]any)
-	if len(checks) == 0 {
-		return false
-	}
-	for _, entry := range checks {
-		check, _ := entry.(map[string]any)
-		switch portalText(check, "provider") {
-		case httpx.LegacyProbeTypeLower:
-			if portalText(check, "reportId") == "" {
-				return false
-			}
-		case "appDeploy":
-			if portalText(check, "jobId") == "" {
-				return false
-			}
-		default:
-			return false
-		}
-	}
-	return true
+func (s *Service) expireEngineeringWatch(ctx context.Context, tx *sql.Tx, i engineeringItem) (bool, error) {
+	return s.markEngineeringUnconfirmed(ctx, tx, i, "等待执行方回执超时，已标记待核对并继续跟踪关联作业")
 }
 
-func (s *Service) expireEngineeringWatch(ctx context.Context, tx *sql.Tx, i engineeringItem) (bool, error) {
+// markEngineeringUnconfirmed transitions an item and its service log into the
+// "unconfirmed" ("待核对") state without failing or cancelling subsequent items,
+// keeping the item scheduled for polling so any eventual terminal outcome from
+// the underlying job/release always writes back cleanly (方案 3.8, 问题 25).
+func (s *Service) markEngineeringUnconfirmed(ctx context.Context, tx *sql.Tx, i engineeringItem, message string) (bool, error) {
 	if i.receipt == nil {
 		i.receipt = portalInput{}
 	}
 	i.receipt["unconfirmed"] = true
-	return s.failEngineering(ctx, tx, i, "等待执行方回执超时，请核对已登记任务")
+	interval := engineeringPollSeconds(i)
+	if _, e := tx.ExecContext(ctx, `UPDATE delivery_engineering_items
+ SET state='unconfirmed',due=clock_timestamp()+make_interval(secs=>$5::double precision),receipt=$3,detail=$4
+ WHERE run_id=$1 AND service=$2`, i.run, i.service, marshalEngineering(i.receipt), message, interval); e != nil {
+		return false, e
+	}
+	if e := writeEngineeringLog(ctx, tx, i.service, i.stage, "unconfirmed", message, i.actor, i.receipt); e != nil {
+		return false, e
+	}
+	return true, tx.Commit()
 }
+
 func (s *Service) engineeringReceipt(ctx context.Context, tx *sql.Tx, receipt portalInput) (string, string, error) {
+	return s.engineeringReceiptForEnv(ctx, tx, s.legacyProject(), s.legacyAppID(), receipt)
+}
+
+func (s *Service) engineeringReceiptForEnv(ctx context.Context, tx *sql.Tx, project, defaultApp string, receipt portalInput) (string, string, error) {
 	var status string
 	switch portalText(receipt, "provider") {
 	case "service_check":
@@ -400,7 +473,7 @@ func (s *Service) engineeringReceipt(ctx context.Context, tx *sql.Tx, receipt po
 		pending := false
 		for _, v := range results {
 			check, _ := v.(map[string]any)
-			state, msg, err := s.engineeringReceipt(ctx, tx, check)
+			state, msg, err := s.engineeringReceiptForEnv(ctx, tx, project, defaultApp, check)
 			if err != nil {
 				return "", "", err
 			}
@@ -416,14 +489,14 @@ func (s *Service) engineeringReceipt(ctx context.Context, tx *sql.Tx, receipt po
 		}
 		return "success", "全部检查已完成", nil
 	case httpx.LegacyWatchProvider:
-		e := tx.QueryRowContext(ctx, "SELECT status FROM release_records WHERE id=$1 AND project_id=$2", portalText(receipt, "releaseId"), s.legacyProject()).Scan(&status)
+		e := tx.QueryRowContext(ctx, "SELECT status FROM release_records WHERE id=$1 AND project_id=$2", portalText(receipt, "releaseId"), project).Scan(&status)
 		if e != nil {
 			return "", "", e
 		}
 	case "appDeploy", "appDeployGroup":
 		app := portalText(receipt, "appId")
 		if app == "" {
-			app = s.legacyAppID()
+			app = defaultApp
 		}
 		family, id := "dp_appmodel_job_t", portalText(receipt, "jobId")
 		if portalText(receipt, "provider") == "appDeployGroup" {
@@ -447,7 +520,7 @@ func (s *Service) engineeringReceipt(ctx context.Context, tx *sql.Tx, receipt po
 		return "success", "执行方已确认成功", nil
 	case "cancel", "cancelled":
 		return "cancel", "执行方已确认取消", nil
-	case "failed", "fail", "error", "failure", "stop":
+	case "failed", "fail", "error", "failure", "stop", "timeout", "manual_intervention":
 		return "fail", "执行方报告失败或已停止", nil
 	default:
 		return "run", "执行方处理中", nil

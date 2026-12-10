@@ -47,6 +47,7 @@ var serviceCols = []wire.Column{
 }
 
 var certReplaceCol = wire.Column{Key: "certReplaceTemplateId", SQL: "cert_replace_template_id", Title: "证书替换模板ID", Width: 28}
+var deployTimeoutCol = wire.Column{Key: "deployTimeout", SQL: "deploy_timeout", Title: "部署超时时间", Width: 20}
 
 func catalogChecksEnabled(ctx context.Context, tx *sql.Tx) bool {
 	var ok bool
@@ -56,15 +57,23 @@ func catalogChecksEnabled(ctx context.Context, tx *sql.Tx) bool {
 	return ok
 }
 
-func catalogCertReplaceEnabled(ctx context.Context, tx *sql.Tx) bool {
+func catalogColumnEnabled(ctx context.Context, tx *sql.Tx, column string) bool {
 	var ok bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM information_schema.columns
- WHERE table_schema=current_schema() AND table_name=$1 AND column_name='cert_replace_template_id'
-)`, CatalogTable).Scan(&ok); err != nil {
+ WHERE table_schema=current_schema() AND table_name=$1 AND column_name=$2
+)`, CatalogTable, column).Scan(&ok); err != nil {
 		return false
 	}
 	return ok
+}
+
+func catalogCertReplaceEnabled(ctx context.Context, tx *sql.Tx) bool {
+	return catalogColumnEnabled(ctx, tx, certReplaceCol.SQL)
+}
+
+func catalogDeployTimeoutEnabled(ctx context.Context, tx *sql.Tx) bool {
+	return catalogColumnEnabled(ctx, tx, deployTimeoutCol.SQL)
 }
 
 const serviceSort = " ORDER BY service_level ASC,service_name ASC,template_match ASC"
@@ -147,6 +156,18 @@ func serviceBody(in wire.Object, update bool) (string, bool) {
 		}
 		in[c.Key] = val
 	}
+	if v := in[deployTimeoutCol.Key]; v != nil && strings.TrimSpace(wire.Str(v)) != "" {
+		val, err := strconv.ParseInt(strings.TrimSpace(wire.Str(v)), 10, 32)
+		if err != nil {
+			return "parseInt error, field : deployTimeout  请检查参数中的JSON类型参数", true
+		}
+		if val < 1 || val > 604800 {
+			return "部署超时时间须在 1 到 604800 秒之间", true
+		}
+		in[deployTimeoutCol.Key] = val
+	} else {
+		in[deployTimeoutCol.Key] = nil
+	}
 	if len(utf16.Encode([]rune(wire.Str(in["description"])))) > 255 {
 		return "描述长度不能超过255个字符", true
 	}
@@ -180,9 +201,13 @@ func serviceCriteria(in wire.Object) (string, []any) {
 
 func serviceRows(ctx context.Context, tx *sql.Tx, where, tail string, args []any) ([]wire.Object, error) {
 	hasCert := catalogCertReplaceEnabled(ctx, tx)
-	activeCols := serviceCols
+	hasDeployTimeout := catalogDeployTimeoutEnabled(ctx, tx)
+	activeCols := append([]wire.Column(nil), serviceCols...)
 	if hasCert {
-		activeCols = append(append([]wire.Column(nil), serviceCols...), certReplaceCol)
+		activeCols = append(activeCols, certReplaceCol)
+	}
+	if hasDeployTimeout {
+		activeCols = append(activeCols, deployTimeoutCol)
 	}
 	cols := make([]string, 0, len(activeCols)+1)
 	cols = append(cols, "id")
@@ -209,7 +234,7 @@ func serviceRows(ctx context.Context, tx *sql.Tx, where, tail string, args []any
 		for i, c := range activeCols {
 			if value, ok := v[i].(time.Time); ok {
 				row[c.Key] = wire.Date(&value)
-			} else if v[i] == nil && !(i >= 7 && i < 13) && c.Key != "createdTime" && c.Key != "lastUpdatedTime" {
+			} else if v[i] == nil && !(i >= 7 && i < 13) && c.Key != "createdTime" && c.Key != "lastUpdatedTime" && c.Key != deployTimeoutCol.Key {
 				row[c.Key] = ""
 			} else {
 				row[c.Key] = v[i]
@@ -282,6 +307,13 @@ func putService(ctx context.Context, tx *sql.Tx, id, user string, in wire.Object
 		names = append(names, certReplaceCol.SQL)
 		bindings = append(bindings, p)
 		sets = append(sets, fmt.Sprintf("%s=CASE WHEN $%d<>'' THEN $%d ELSE %s END", certReplaceCol.SQL, len(args), len(args), certReplaceCol.SQL))
+	}
+	if catalogDeployTimeoutEnabled(ctx, tx) {
+		args = append(args, in[deployTimeoutCol.Key])
+		p := fmt.Sprintf("$%d", len(args))
+		names = append(names, deployTimeoutCol.SQL)
+		bindings = append(bindings, p)
+		sets = append(sets, deployTimeoutCol.SQL+"="+p)
 	}
 	var stmt string
 	if existing {

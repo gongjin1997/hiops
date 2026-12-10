@@ -719,7 +719,7 @@ func queryExists(ctx context.Context, db *sql.DB, q string, args ...any) bool {
 func hasPendingEngineeringWork(env *Server, ctx context.Context) bool {
 	return queryExists(ctx, env.DB, `SELECT 1 FROM delivery_engineering_items i
 JOIN delivery_engineering_runs r ON r.id=i.run_id
-WHERE r.ended IS NULL AND i.state IN ('waiting','dispatch','watch') AND i.due <= clock_timestamp()`) ||
+WHERE r.ended IS NULL AND i.state IN ('waiting','dispatch','watch','unconfirmed') AND i.due <= clock_timestamp()`) ||
 		queryExists(ctx, env.DB, `SELECT 1 FROM delivery_engineering_schedules`)
 }
 

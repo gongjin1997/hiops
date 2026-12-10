@@ -308,9 +308,21 @@ func applyServiceScripts(ctx context.Context, tx *sql.Tx, rows []serviceTemplate
 
 func savePreparedService(ctx context.Context, tx *sql.Tx, project string, projectType *string, v serviceTemplate, existing wire.Object, user string, index parameter.TemplateParameterIndex) (string, error) {
 	var cat preparedChecks
-	err := tx.QueryRowContext(ctx, `SELECT test_type,test_script_id,start_delay,start_interval,start_timeout,test_delay,test_interval,test_maxtime
+	var hasDeployTimeout bool
+	_ = tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM information_schema.columns
+ WHERE table_schema=current_schema() AND table_name='delivery_services' AND column_name='deploy_timeout'
+)`).Scan(&hasDeployTimeout)
+	var err error
+	if hasDeployTimeout {
+		err = tx.QueryRowContext(ctx, `SELECT test_type,test_script_id,deploy_timeout,start_delay,start_interval,start_timeout,test_delay,test_interval,test_maxtime
 FROM delivery_services WHERE service_name=$1 AND template_match=$2 ORDER BY id LIMIT 1`, v.service, v.mapping).
-		Scan(&cat.testType, &cat.script, &cat.startDelay, &cat.startInterval, &cat.startTimeout, &cat.testDelay, &cat.testInterval, &cat.testMax)
+			Scan(&cat.testType, &cat.script, &cat.deployTimeout, &cat.startDelay, &cat.startInterval, &cat.startTimeout, &cat.testDelay, &cat.testInterval, &cat.testMax)
+	} else {
+		err = tx.QueryRowContext(ctx, `SELECT test_type,test_script_id,start_delay,start_interval,start_timeout,test_delay,test_interval,test_maxtime
+FROM delivery_services WHERE service_name=$1 AND template_match=$2 ORDER BY id LIMIT 1`, v.service, v.mapping).
+			Scan(&cat.testType, &cat.script, &cat.startDelay, &cat.startInterval, &cat.startTimeout, &cat.testDelay, &cat.testInterval, &cat.testMax)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return "根据服务名和模板映射查询不到服务列表记录", nil
 	}
@@ -321,7 +333,7 @@ FROM delivery_services WHERE service_name=$1 AND template_match=$2 ORDER BY id L
 	if err != nil {
 		return "", err
 	}
-	params := deployInput(v, inputs)
+	params := deployInput(v, inputs, cat.deployTimeout)
 	start, test, err := configuredChecks(ctx, tx, projectType, v, cat, inputs)
 	if err != nil {
 		return "", err

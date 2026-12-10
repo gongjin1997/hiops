@@ -212,6 +212,9 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 		if level != in.level {
 			return "", policyError("服务不属于所选部署层级")
 		}
+		if status == "unconfirmed" {
+			return "", policyError("上一项任务结果待核对，请先核对或确认放弃后再执行")
+		}
 		if status == "run" || status == "running" || status == "create" || status == "inplan" && !in.scheduled {
 			if in.retryDeploy {
 				return "", policyError("部署任务处于执行中状态，不能重试")
@@ -227,6 +230,13 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 		var snapshot portalInput
 		if err = json.Unmarshal(inputs, &snapshot); err != nil {
 			return "", err
+		}
+		if in.stage == "deploy" {
+			if prevReceipt := s.latestDeployReceiptTx(ctx, tx, id, mapField(snapshot, "previous")); len(prevReceipt) > 0 {
+				if prevState, _, rErr := s.engineeringReceipt(ctx, tx, prevReceipt); rErr == nil && prevState == "run" {
+					return "", policyError("上一次关联的部署作业仍在执行中，请先终止或等待其结束后再提交")
+				}
+			}
 		}
 		stripEngineeringFileApproval(snapshot)
 		if in.retryDeploy {
@@ -311,6 +321,12 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 				if verifiedChange != "" {
 					params["changePlanId"] = verifiedChange
 				}
+				deployTimeoutSec := s.resolveEngineeringDeployTimeoutTx(ctx, tx, app, snapshot, params)
+				snapshot["deploy"] = portalInput{"timeout": deployTimeoutSec}
+			}
+			if _, hasDeployCfg := snapshot["deploy"]; !hasDeployCfg {
+				deployTimeoutSec := s.resolveEngineeringDeployTimeoutTx(ctx, tx, app, snapshot, params)
+				snapshot["deploy"] = portalInput{"timeout": deployTimeoutSec}
 			}
 		}
 		if in.stage == "deploy" && in.action != "" {
@@ -434,9 +450,9 @@ func (s *Service) manageEngineeringRun(w http.ResponseWriter, r *http.Request) {
 	} else if err == nil {
 		if single {
 			var processing bool
-			err = tx.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM delivery_engineering_items WHERE run_id=$1 AND state IN('dispatch','watch'))", run).Scan(&processing)
+			err = tx.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM delivery_engineering_items WHERE run_id=$1 AND state IN('dispatch','watch','unconfirmed'))", run).Scan(&processing)
 			if err == nil && processing {
-				err = policyError("任务处于部署运行中状态，不能取消")
+				err = policyError("任务处于部署运行中或待核对状态，不能取消")
 			}
 		}
 		if err == nil {
@@ -484,7 +500,7 @@ func (s *Service) manageEngineeringRun(w http.ResponseWriter, r *http.Request) {
 func finishEngineeringRun(ctx context.Context, tx *sql.Tx, run string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE delivery_engineering_runs r SET ended=clock_timestamp(),
  state=CASE WHEN r.state='cancelling' THEN 'cancel' WHEN EXISTS(SELECT 1 FROM delivery_engineering_items WHERE run_id=r.id AND state='fail') THEN 'fail' WHEN EXISTS(SELECT 1 FROM delivery_engineering_items WHERE run_id=r.id AND state='cancel') THEN 'cancel' ELSE 'success' END
- WHERE id=$1 AND ended IS NULL AND NOT EXISTS(SELECT 1 FROM delivery_engineering_items WHERE run_id=r.id AND state IN('waiting','dispatch','watch','held'))`, run)
+ WHERE id=$1 AND ended IS NULL AND NOT EXISTS(SELECT 1 FROM delivery_engineering_items WHERE run_id=r.id AND state IN('waiting','dispatch','watch','unconfirmed','held'))`, run)
 	return err
 }
 func splitEngineeringInput(v any) []map[string]any {
@@ -525,6 +541,94 @@ func (s *Service) registerDeliveryServiceDeployModeRoute(m *http.ServeMux) {
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
 	}, s.updateDeliveryServiceDeployMode)
+	s.registerDeclared(m, httpx.RouteSpec{
+		Method:     http.MethodPost,
+		Pattern:    "/environments/{project}/delivery/projects/{projectId}/services/{serviceId}/reconcile",
+		Permission: iam.PermDeliveryProjectExecute,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+	}, s.reconcileDeliveryService)
+}
+
+func (s *Service) latestDeployReceiptTx(ctx context.Context, tx *sql.Tx, serviceID string, callbackParam portalInput) portalInput {
+	if isTrackableDeployReceipt(callbackParam) {
+		return callbackParam
+	}
+	var raw []byte
+	err := tx.QueryRowContext(ctx, `SELECT i.receipt FROM delivery_engineering_items i
+ JOIN delivery_engineering_runs r ON r.id=i.run_id
+ WHERE i.service=$1 AND r.stage='deploy' AND i.receipt IS NOT NULL AND i.receipt <> '{}'::jsonb
+ ORDER BY r.started DESC, i.position DESC LIMIT 1`, serviceID).Scan(&raw)
+	if err != nil || len(raw) == 0 {
+		return nil
+	}
+	var rec portalInput
+	if json.Unmarshal(raw, &rec) != nil {
+		return nil
+	}
+	if isTrackableDeployReceipt(rec) {
+		return rec
+	}
+	return nil
+}
+
+func isTrackableDeployReceipt(rec portalInput) bool {
+	if len(rec) == 0 {
+		return false
+	}
+	switch portalText(rec, "provider") {
+	case "appDeploy":
+		return portalText(rec, "jobId") != ""
+	case "appDeployGroup":
+		return historicalText(rec, "id", "jobId") != ""
+	case httpx.LegacyWatchProvider:
+		return portalText(rec, "releaseId") != ""
+	default:
+		return false
+	}
+}
+
+func (s *Service) resolveEngineeringDeployTimeoutTx(ctx context.Context, tx *sql.Tx, app string, snapshot, params portalInput) int64 {
+	for _, key := range []string{"deployTimeout", "timeOut", "timeout"} {
+		if t := engineeringInt(params[key]); t >= 1 && t <= 604800 {
+			return t
+		}
+	}
+	serviceName := strings.TrimSpace(portalText(snapshot, "serviceName"))
+	if serviceName != "" {
+		var catalogTimeout sql.NullInt64
+		err := tx.QueryRowContext(ctx, `SELECT deploy_timeout FROM delivery_services
+ WHERE service_name=$1 AND ($2='' OR app_id=$2) AND deploy_timeout IS NOT NULL
+ ORDER BY id LIMIT 1`, serviceName, app).Scan(&catalogTimeout)
+		if errors.Is(err, sql.ErrNoRows) && app != "" {
+			err = tx.QueryRowContext(ctx, `SELECT deploy_timeout FROM delivery_services
+ WHERE service_name=$1 AND deploy_timeout IS NOT NULL
+ ORDER BY id LIMIT 1`, serviceName).Scan(&catalogTimeout)
+		}
+		if err == nil && catalogTimeout.Valid && catalogTimeout.Int64 >= 1 && catalogTimeout.Int64 <= 604800 {
+			return catalogTimeout.Int64
+		}
+	}
+	if strings.EqualFold(portalText(snapshot, "kind"), "appdeploy") {
+		modelApp := historicalText(params, "appid", "appId")
+		if modelApp == "" {
+			modelApp = app
+		}
+		if modelApp == "" {
+			modelApp = s.legacyAppID()
+		}
+		modelID := portalText(params, "id")
+		if modelID == "" {
+			modelID = portalText(snapshot, "model")
+		}
+		if modelID != "" {
+			isGroup := strings.EqualFold(portalText(params, "templateType"), "groupModel")
+			if estimated, err := deploy.EstimateDeliveryTemplateTimeout(ctx, tx, modelApp, modelID, isGroup); err == nil && estimated >= 1 && estimated <= 604800 {
+				return estimated
+			}
+		}
+	}
+	return 3600
 }
 
 // updateDeliveryServiceDeployMode lets operators explicitly choose "template" (按模板部署)
@@ -584,8 +688,8 @@ func (s *Service) updateDeliveryServiceDeployMode(w http.ResponseWriter, r *http
 	}
 	defer tx.Rollback()
 
-	var rawParam string
-	err = tx.QueryRowContext(r.Context(), `SELECT coalesce(deploy_parameter, '{}') FROM delivery_service_logs WHERE id=$1 AND project_id=$2 FOR UPDATE`, serviceID, deliveryProjectID).Scan(&rawParam)
+	var svcStatus, rawParam string
+	err = tx.QueryRowContext(r.Context(), `SELECT coalesce(status,''), coalesce(deploy_parameter, '{}') FROM delivery_service_logs WHERE id=$1 AND project_id=$2 FOR UPDATE`, serviceID, deliveryProjectID).Scan(&svcStatus, &rawParam)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, http.StatusNotFound, "交付工程服务记录不存在")
 		return
@@ -594,9 +698,23 @@ func (s *Service) updateDeliveryServiceDeployMode(w http.ResponseWriter, r *http
 		httpx.InternalError(w, err)
 		return
 	}
+	var hasActiveItem bool
+	if err := tx.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM delivery_engineering_items i
+ JOIN delivery_engineering_runs r ON r.id=i.run_id
+ WHERE i.service=$1 AND r.ended IS NULL AND i.state IN ('waiting','dispatch','watch','unconfirmed','held'))`, serviceID).Scan(&hasActiveItem); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if hasActiveItem || svcStatus == "run" || svcStatus == "running" || svcStatus == "create" || svcStatus == "unconfirmed" {
+		fail(w, http.StatusConflict, "服务正在执行或处于待核对状态，不能修改部署方式")
+		return
+	}
 	params := map[string]any{}
 	if strings.TrimSpace(rawParam) != "" {
-		_ = json.Unmarshal([]byte(rawParam), &params)
+		if err := json.Unmarshal([]byte(rawParam), &params); err != nil {
+			fail(w, http.StatusUnprocessableEntity, "现有部署参数 JSON 格式无效，请先修复后再修改部署方式")
+			return
+		}
 	}
 	params["deployMode"] = mode
 	if mode == "release" {
@@ -638,5 +756,265 @@ func (s *Service) updateDeliveryServiceDeployMode(w http.ResponseWriter, r *http
 		"serviceId":  serviceID,
 		"deployMode": mode,
 		"params":     params,
+	})
+}
+
+// reconcileDeliveryService inspects the associated deployment job/release for an
+// engineering service (especially when "unconfirmed") and either writes back its
+// actual terminal outcome or, when explicitly requested with abandon=true while
+// still unresolved, terminates/marks the item failed and cancels subsequent items
+// in the same M1/M2 batch (方案 3.8, 问题 25).
+func (s *Service) reconcileDeliveryService(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.project(w, r, "operator")
+	if !ok {
+		return
+	}
+	project := r.PathValue("project")
+	deliveryProjectID := strings.TrimSpace(r.PathValue("projectId"))
+	serviceID := strings.TrimSpace(r.PathValue("serviceId"))
+	var in struct {
+		Action  string `json:"action"`
+		Abandon bool   `json:"abandon"`
+		Reason  string `json:"reason"`
+	}
+	if r.Body != nil && r.ContentLength != 0 {
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+			fail(w, http.StatusBadRequest, "核对请求体格式无效")
+			return
+		}
+	}
+	action := strings.ToLower(strings.TrimSpace(in.Action))
+	if in.Abandon {
+		action = "abandon"
+	}
+	if action == "" {
+		action = "check"
+	}
+	if action != "check" && action != "abandon" {
+		fail(w, http.StatusBadRequest, "核对动作仅支持 check 或 abandon")
+		return
+	}
+
+	envDB, cleanup, err := s.OpenEnvDB(r.Context(), project)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer cleanup()
+
+	tx, err := envDB.BeginTx(r.Context(), nil)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+
+	var svcApp, svcStage, svcStatus, rawCallback string
+	err = tx.QueryRowContext(r.Context(), `SELECT coalesce(app_id,''), coalesce(nullif(stage,''),'deploy'), coalesce(status,''), coalesce(callback_parameter,'{}')
+ FROM delivery_service_logs WHERE id=$1 AND project_id=$2 FOR UPDATE`, serviceID, deliveryProjectID).Scan(&svcApp, &svcStage, &svcStatus, &rawCallback)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, http.StatusNotFound, "交付工程服务记录不存在")
+		return
+	}
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defaultApp := svcApp
+	if defaultApp == "" {
+		defaultApp = s.legacyAppID()
+	}
+
+	var item engineeringItem
+	var rawInputs, rawReceipt []byte
+	itemErr := tx.QueryRowContext(r.Context(), `SELECT r.id,r.project,r.actor,r.stage,r.level,r.state,i.service,i.state,i.stop_after,i.inputs,i.receipt
+ FROM delivery_engineering_runs r JOIN delivery_engineering_items i ON i.run_id=r.id
+ WHERE r.project=$1 AND i.service=$2 AND r.ended IS NULL
+ ORDER BY r.started DESC LIMIT 1 FOR UPDATE OF r,i`, deliveryProjectID, serviceID).Scan(
+		&item.run, &item.project, &item.actor, &item.stage, &item.level, &item.runState, &item.service, &item.state, &item.stop, &rawInputs, &rawReceipt)
+	if itemErr != nil && !errors.Is(itemErr, sql.ErrNoRows) {
+		httpx.InternalError(w, itemErr)
+		return
+	}
+
+	if itemErr == nil {
+		if item.state != "watch" && item.state != "unconfirmed" && item.state != "dispatch" {
+			fail(w, http.StatusConflict, "当前服务不处于执行中或待核对状态，无需核对")
+			return
+		}
+		_ = json.Unmarshal(rawInputs, &item.config)
+		_ = json.Unmarshal(rawReceipt, &item.receipt)
+		if item.receipt == nil {
+			item.receipt = portalInput{}
+		}
+		var realState, realMsg string
+		var rErr error
+		if portalText(item.receipt, "provider") != "" {
+			realState, realMsg, rErr = s.engineeringReceiptForEnv(r.Context(), tx, project, defaultApp, item.receipt)
+		} else {
+			rErr = errors.New("缺少外部回执")
+		}
+		if rErr == nil && realState != "run" {
+			delete(item.receipt, "unconfirmed")
+			item.receipt["reconciled"] = true
+			item.receipt["reconciledBy"] = actor.ID
+			if err := s.advanceEngineeringCheck(r.Context(), tx, item, realState, realMsg); err != nil {
+				httpx.InternalError(w, err)
+				return
+			}
+			if err := tx.Commit(); err != nil {
+				httpx.InternalError(w, err)
+				return
+			}
+			_ = auditpkg.RecordEnv(r.Context(), s.controlDB(), auditpkg.Event{
+				ProjectID: project, ActorID: actor.ID, ActorName: actor.ID,
+				Action: "delivery.service.reconcile", ResourceType: "delivery.service",
+				ResourceID: deliveryProjectID + "/" + serviceID, Outcome: "success",
+				Detail: map[string]any{"action": action, "resolvedState": realState},
+			})
+			writeJSON(w, http.StatusOK, map[string]any{
+				"projectId":  deliveryProjectID,
+				"serviceId":  serviceID,
+				"state":      realState,
+				"reconciled": true,
+				"message":    realMsg,
+				"receipt":    item.receipt,
+			})
+			return
+		}
+		if action == "abandon" {
+			_ = s.stopSingleEngineeringReceipt(r.Context(), tx, project, defaultApp, actor.ID, item.receipt)
+			delete(item.receipt, "unconfirmed")
+			item.receipt["abandoned"] = true
+			item.receipt["abandonedBy"] = actor.ID
+			msg := "人工核对确认放弃"
+			if reason := strings.TrimSpace(in.Reason); reason != "" {
+				msg += "：" + reason
+			}
+			if err := s.completeEngineering(r.Context(), tx, item, "fail", msg, item.receipt); err != nil {
+				httpx.InternalError(w, err)
+				return
+			}
+			if err := tx.Commit(); err != nil {
+				httpx.InternalError(w, err)
+				return
+			}
+			_ = auditpkg.RecordEnv(r.Context(), s.controlDB(), auditpkg.Event{
+				ProjectID: project, ActorID: actor.ID, ActorName: actor.ID,
+				Action: "delivery.service.reconcile_abandon", ResourceType: "delivery.service",
+				ResourceID: deliveryProjectID + "/" + serviceID, Outcome: "success",
+				Detail: map[string]any{"reason": strings.TrimSpace(in.Reason)},
+			})
+			writeJSON(w, http.StatusOK, map[string]any{
+				"projectId":  deliveryProjectID,
+				"serviceId":  serviceID,
+				"state":      "fail",
+				"reconciled": true,
+				"abandoned":  true,
+				"message":    msg,
+				"receipt":    item.receipt,
+			})
+			return
+		}
+		if err := tx.Commit(); err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"projectId":    deliveryProjectID,
+			"serviceId":    serviceID,
+			"state":        item.state,
+			"receiptState": "run",
+			"reconciled":   false,
+			"message":      "关联作业仍在执行中或暂不可读，保持当前状态",
+			"receipt":      item.receipt,
+		})
+		return
+	}
+
+	// No active engineering item: inspect callback_parameter on delivery_service_logs.
+	var cb portalInput
+	_ = json.Unmarshal([]byte(rawCallback), &cb)
+	receipt := s.latestDeployReceiptTx(r.Context(), tx, serviceID, cb)
+	if len(receipt) > 0 {
+		realState, realMsg, rErr := s.engineeringReceiptForEnv(r.Context(), tx, project, defaultApp, receipt)
+		if rErr == nil && realState != "run" && realState != svcStatus {
+			delete(receipt, "unconfirmed")
+			receipt["reconciled"] = true
+			receipt["reconciledBy"] = actor.ID
+			if err := writeEngineeringLog(r.Context(), tx, serviceID, svcStage, realState, realMsg, actor.ID, receipt); err != nil {
+				httpx.InternalError(w, err)
+				return
+			}
+			if err := tx.Commit(); err != nil {
+				httpx.InternalError(w, err)
+				return
+			}
+			_ = auditpkg.RecordEnv(r.Context(), s.controlDB(), auditpkg.Event{
+				ProjectID: project, ActorID: actor.ID, ActorName: actor.ID,
+				Action: "delivery.service.reconcile", ResourceType: "delivery.service",
+				ResourceID: deliveryProjectID + "/" + serviceID, Outcome: "success",
+				Detail: map[string]any{"action": action, "resolvedState": realState},
+			})
+			writeJSON(w, http.StatusOK, map[string]any{
+				"projectId":  deliveryProjectID,
+				"serviceId":  serviceID,
+				"state":      realState,
+				"reconciled": true,
+				"message":    realMsg,
+				"receipt":    receipt,
+			})
+			return
+		}
+	}
+	if action == "abandon" && svcStatus == "unconfirmed" {
+		if receipt == nil {
+			receipt = portalInput{}
+		}
+		delete(receipt, "unconfirmed")
+		receipt["abandoned"] = true
+		receipt["abandonedBy"] = actor.ID
+		msg := "人工核对确认放弃"
+		if reason := strings.TrimSpace(in.Reason); reason != "" {
+			msg += "：" + reason
+		}
+		if err := writeEngineeringLog(r.Context(), tx, serviceID, svcStage, "fail", msg, actor.ID, receipt); err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		if err := tx.Commit(); err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		_ = auditpkg.RecordEnv(r.Context(), s.controlDB(), auditpkg.Event{
+			ProjectID: project, ActorID: actor.ID, ActorName: actor.ID,
+			Action: "delivery.service.reconcile_abandon", ResourceType: "delivery.service",
+			ResourceID: deliveryProjectID + "/" + serviceID, Outcome: "success",
+			Detail: map[string]any{"reason": strings.TrimSpace(in.Reason)},
+		})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"projectId":  deliveryProjectID,
+			"serviceId":  serviceID,
+			"state":      "fail",
+			"reconciled": true,
+			"abandoned":  true,
+			"message":    msg,
+			"receipt":    receipt,
+		})
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"projectId":  deliveryProjectID,
+		"serviceId":  serviceID,
+		"state":      svcStatus,
+		"reconciled": false,
+		"message":    "当前服务无待核对的在途任务",
+		"receipt":    receipt,
 	})
 }

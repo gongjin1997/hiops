@@ -191,6 +191,9 @@ WHERE payload->>'appId'=$1 AND payload->>'jobName'=$2)`, app, name).Scan(&duplic
 			delete(members[i], "endTime")
 		}
 	}
+	if err := CheckSameTargetActiveDeploymentTx(ctx, tx, app, jobs); err != nil {
+		return nil, nil, err
+	}
 	for _, job := range jobs {
 		if defaults != nil && defaults.protected {
 			job.ProtectedDefaults = true

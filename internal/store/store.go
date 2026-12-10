@@ -244,8 +244,14 @@ SELECT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespa
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, m.DDL); err != nil {
-			return fmt.Errorf("应用数据库迁移 %d (%s): %w", m.Version, m.Name, err)
+		// After v141 (UnifyEnvSchemasDDL), per-environment tables live exclusively
+		// inside env_<hash> schemas (migrated via ensureEnvironmentStorageTx), never
+		// in the control-plane schema. Record the version/checksum here without
+		// executing per-environment DDL on the control-plane schema.
+		if !(m.Version > 141 && m.PerEnvironment) {
+			if _, err = tx.ExecContext(ctx, m.DDL); err != nil {
+				return fmt.Errorf("应用数据库迁移 %d (%s): %w", m.Version, m.Name, err)
+			}
 		}
 		if versionTable == "relay_schema_versions" {
 			var renamed bool

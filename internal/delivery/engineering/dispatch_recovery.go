@@ -24,12 +24,9 @@ func (s *Service) reconcileEngineeringDispatchResult(ctx context.Context, tx *sq
 			return tx.Commit()
 		}
 	}
-	receipt["unconfirmed"] = true
-	if err := s.completeEngineering(ctx, tx, i, "fail", "提交结果待核对，未重复发起", receipt); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		return err
+	_, err := s.markEngineeringUnconfirmed(ctx, tx, i, "提交结果待核对，未重复发起")
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
 	}
-	return tx.Commit()
+	return err
 }

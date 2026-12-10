@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
+	"strconv"
 	"strings"
 
 	"hiops/internal/deploy/contract"
@@ -28,6 +30,7 @@ type DeliveryRuntimeScope struct {
 	DeclaredTarget                string
 	ChangePlanID                  string
 	AuthorizeProtectedTarget      ProtectedTargetAuthorizer
+	DeployTimeoutSeconds          int64
 }
 
 func deliveryGroupService(scope DeliveryRuntimeScope) group.Service {
@@ -115,7 +118,8 @@ func RunDeliveryModelWithRuntime(ctx context.Context, tx *sql.Tx, app, actor, mo
 	if err := contract.LockModelWrites(ctx, tx); err != nil {
 		return "", "", err
 	}
-	setup := contract.Document{"amId": modelID, "jobName": name, "regions": region, "timeOut": "3600"}
+	timeoutSec := normalizeDeliveryTimeout(scope.DeployTimeoutSeconds)
+	setup := contract.Document{"amId": modelID, "jobName": name, "regions": region, "timeOut": strconv.FormatInt(timeoutSec, 10)}
 	s := deliveryGroupService(scope)
 	plan, err := s.SubmitDeploymentModel(ctx, tx, app, actor, scope.Action, modelID, setup, deliveryInputs(values))
 	if err != nil {
@@ -157,7 +161,8 @@ func RunDeliveryGroupWithRuntime(ctx context.Context, tx *sql.Tx, app, actor, gr
 	}
 	s := deliveryGroupService(scope)
 	defaults := s.LocalDeploymentDefaults(app, actor, scope.Action)
-	run, jobs, err := s.SubmitDeploymentGroupVersionWithDefaultsAndJobs(ctx, tx, app, actor, scope.Action, groupID, "", name, 3600, deliveryInputs(values), nil, defaults)
+	timeoutSec := int(normalizeDeliveryTimeout(scope.DeployTimeoutSeconds))
+	run, jobs, err := s.SubmitDeploymentGroupVersionWithDefaultsAndJobs(ctx, tx, app, actor, scope.Action, groupID, "", name, timeoutSec, deliveryInputs(values), nil, defaults)
 	if err != nil {
 		return "", "", err
 	}
@@ -279,4 +284,151 @@ func deliveryInputs(values []map[string]any) map[string]contract.Document {
 		}
 	}
 	return input
+}
+
+const (
+	defaultDeliveryTimeoutSeconds = 3600
+	maxDeliveryTimeoutSeconds     = 7 * 24 * 3600
+)
+
+func normalizeDeliveryTimeout(sec int64) int64 {
+	if sec < 1 || sec > maxDeliveryTimeoutSeconds {
+		return defaultDeliveryTimeoutSeconds
+	}
+	return sec
+}
+
+func parsePositiveTimeout(v any) int64 {
+	switch x := v.(type) {
+	case float64:
+		if math.Trunc(x) != x || x < 1 || x > maxDeliveryTimeoutSeconds {
+			return 0
+		}
+		return int64(x)
+	case int:
+		if x < 1 || x > maxDeliveryTimeoutSeconds {
+			return 0
+		}
+		return int64(x)
+	case int64:
+		if x < 1 || x > maxDeliveryTimeoutSeconds {
+			return 0
+		}
+		return x
+	case string:
+		n, err := strconv.ParseInt(strings.TrimSpace(x), 10, 64)
+		if err != nil || n < 1 || n > maxDeliveryTimeoutSeconds {
+			return 0
+		}
+		return n
+	default:
+		return 0
+	}
+}
+
+func docExplicitTimeout(doc contract.Document) int64 {
+	for _, key := range []string{"deployTimeout", "timeOut", "timeout"} {
+		if n := parsePositiveTimeout(doc[key]); n > 0 {
+			return n
+		}
+	}
+	return 0
+}
+
+// EstimateDeliveryTemplateTimeout computes the deploy wait timeout for a template
+// or run group when the service catalog does not specify one: explicit template
+// deployTimeout/timeOut or the sum of enabled step timeouts, clamped to [1, 604800].
+// Returns 0 when neither the template nor its steps declare explicit timeouts.
+func EstimateDeliveryTemplateTimeout(ctx context.Context, tx *sql.Tx, app, id string, isGroup bool) (int64, error) {
+	if app == "" || id == "" {
+		return 0, nil
+	}
+	seen := make(map[string]bool)
+	budget := 1000
+	var stepSum int64
+	var explicit int64
+	var visitModel func(string, int) error
+	var visitSteps func([]contract.Document, int) error
+	visitSteps = func(steps []contract.Document, depth int) error {
+		if depth >= 30 {
+			return nil
+		}
+		for _, step := range steps {
+			if budget == 0 {
+				break
+			}
+			budget--
+			if step == nil || step["disable"] == true {
+				continue
+			}
+			switch step.String("stepType") {
+			case "app":
+				if err := visitModel(step.String("amId"), depth+1); err != nil {
+					return err
+				}
+			case "common":
+				if children, err := contract.ReadCommonSteps(step); err == nil {
+					if err := visitSteps(children, depth+1); err != nil {
+						return err
+					}
+				}
+			default:
+				t := docExplicitTimeout(step)
+				if t == 0 && strings.EqualFold(step.String("stepType"), "sleepStep") {
+					t = parsePositiveTimeout(step["sleepTime"])
+				}
+				if t > 0 {
+					stepSum += t
+					if stepSum > maxDeliveryTimeoutSeconds {
+						stepSum = maxDeliveryTimeoutSeconds
+					}
+				}
+			}
+		}
+		return nil
+	}
+	visitModel = func(mid string, depth int) error {
+		if mid == "" || seen[mid] || budget == 0 || depth >= 30 {
+			return nil
+		}
+		seen[mid], budget = true, budget-1
+		row, err := contract.FindDocument(ctx, tx, contract.ModelFamily, mid, "amId", app, true)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if depth == 0 && explicit == 0 {
+			explicit = docExplicitTimeout(row)
+		}
+		return visitSteps(row.Objects("steps"), depth)
+	}
+	if isGroup {
+		row, err := contract.FindDocument(ctx, tx, contract.ModelGroupFamily, id, "id", app, false)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, nil
+		}
+		if err != nil {
+			return 0, err
+		}
+		explicit = docExplicitTimeout(row)
+		for _, member := range row.Objects("amMembers") {
+			if err := visitModel(member.String("amId"), 0); err != nil {
+				return 0, err
+			}
+		}
+	} else if err := visitModel(id, 0); err != nil {
+		return 0, err
+	}
+	if explicit > 0 && explicit >= stepSum {
+		return normalizeDeliveryTimeout(explicit), nil
+	}
+	if stepSum > 0 {
+		return normalizeDeliveryTimeout(stepSum), nil
+	}
+	if explicit > 0 {
+		return normalizeDeliveryTimeout(explicit), nil
+	}
+	return 0, nil
 }

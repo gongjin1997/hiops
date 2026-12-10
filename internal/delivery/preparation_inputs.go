@@ -13,6 +13,7 @@ import (
 
 type preparedChecks struct {
 	testType, script                        *string
+	deployTimeout                           *int64
 	startDelay, startInterval, startTimeout *int64
 	testDelay, testInterval, testMax        *int64
 }
@@ -29,7 +30,7 @@ func serviceParameterInputs(ctx context.Context, tx *sql.Tx, index parameter.Tem
 	return inputs, nil
 }
 
-func deployInput(row serviceTemplate, inputs []wire.Object) wire.Object {
+func deployInput(row serviceTemplate, inputs []wire.Object, deployTimeout *int64) wire.Object {
 	mode := row.deployMode
 	if mode == "" {
 		if len(row.goRelease) > 0 {
@@ -39,6 +40,9 @@ func deployInput(row serviceTemplate, inputs []wire.Object) wire.Object {
 		}
 	}
 	x := wire.Object{"id": row.id, "appid": row.app, "deployType": row.kind, "deployMode": mode, "serviceConfig": inputs}
+	if deployTimeout != nil && *deployTimeout > 0 {
+		x["deployTimeout"] = *deployTimeout
+	}
 	if mode == "release" && row.goRelease != nil {
 		x["goRelease"] = row.goRelease
 	}

@@ -53,18 +53,22 @@ var executionStatusDictionary = []ExecutionStatusEntry{
 	{Code: "queued", Label: "待执行", Tone: "neutral"},
 	{Code: "running", Label: "执行中", Tone: "info"},
 	{Code: "paused", Label: "已暂停", Tone: "warning"},
+	{Code: "unconfirmed", Label: "待核对", Tone: "warning"},
+	{Code: "manual_intervention", Label: "需人工处理", Tone: "danger"},
 	{Code: "succeeded", Label: "已成功", Tone: "success"},
 	{Code: "failed", Label: "已失败", Tone: "danger"},
 	{Code: "cancelled", Label: "已取消", Tone: "neutral"},
 }
 
 var validExecutionStatuses = map[string]bool{
-	"queued":    true,
-	"running":   true,
-	"paused":    true,
-	"succeeded": true,
-	"failed":    true,
-	"cancelled": true,
+	"queued":              true,
+	"running":             true,
+	"paused":              true,
+	"unconfirmed":         true,
+	"manual_intervention": true,
+	"succeeded":           true,
+	"failed":              true,
+	"cancelled":           true,
 }
 
 // NormalizeExecutionStatus maps legacy/domain-specific execution states onto the single platform status dictionary.
@@ -76,6 +80,10 @@ func NormalizeExecutionStatus(raw string) string {
 		return "running"
 	case "paused", "held", "suspend", "suspended", "wait":
 		return "paused"
+	case "unconfirmed", "reconcile", "uncertain", "result_uncertain", "awaiting_reconcile":
+		return "unconfirmed"
+	case "manual_intervention", "manual":
+		return "manual_intervention"
 	case "succeeded", "success", "done", "completed", "finished", "pass":
 		return "succeeded"
 	case "failed", "fail", "error", "timeout", "timed_out":
@@ -231,7 +239,9 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 
 	// Control-plane sources: release & workflow_run.
 	if selectedTypes[ExecTypeRelease] {
-		rows, err := s.DB.QueryContext(ctx, `SELECT id, name, application, artifact_version, environment, status, operation, requested_by, created_at,
+		rows, err := s.DB.QueryContext(ctx, `SELECT id, name, application, artifact_version, environment,
+ CASE WHEN status IN ('queued','running') AND EXISTS(SELECT 1 FROM release_tasks t WHERE t.release_id=release_records.id AND t.result_uncertain) THEN 'unconfirmed' ELSE status END,
+ operation, requested_by, created_at,
  CASE WHEN status IN ('succeeded','failed','cancelled') THEN updated_at ELSE NULL END
  FROM release_records WHERE project_id=$1 ORDER BY created_at DESC, id DESC LIMIT 500`, project)
 		if err != nil {
@@ -271,6 +281,11 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 				StartedAt:   started.UTC(),
 				FinishedAt:  fin,
 			})
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			httpx.InternalError(w, err)
+			return
 		}
 		rows.Close()
 	}
@@ -313,6 +328,11 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 				StartedAt:  started.UTC(),
 				FinishedAt: fin,
 			})
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			httpx.InternalError(w, err)
+			return
 		}
 		rows.Close()
 	}
@@ -371,6 +391,11 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 					FinishedAt: fin,
 				})
 			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				httpx.InternalError(w, err)
+				return
+			}
 			rows.Close()
 		}
 
@@ -380,7 +405,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
   coalesce(payload->>'jobName', payload->>'amName', payload->>'groupName', id) AS name,
   coalesce(payload->>'amName', payload->>'groupName', payload->>'appId', '') AS obj,
   coalesce(payload->>'targetEnvironment', '') AS target_env,
-  coalesce(payload->>'status', '') AS status,
+  CASE WHEN coalesce(payload->>'manualIntervention','')='true' THEN 'manual_intervention' ELSE coalesce(payload->>'status', '') END AS status,
   coalesce(payload->>'createBy', '') AS actor,
   coalesce(payload->>'createDate', payload->>'createTime', '') AS start_str,
   coalesce(payload->>'endDate', payload->>'endTime', '') AS end_str,
@@ -393,7 +418,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
   coalesce(payload->>'jobName', payload->>'amName', payload->>'groupName', id) AS name,
   coalesce(payload->>'amName', payload->>'groupName', payload->>'appId', '') AS obj,
   coalesce(payload->>'targetEnvironment', '') AS target_env,
-  coalesce(payload->>'status', '') AS status,
+  CASE WHEN coalesce(payload->>'manualIntervention','')='true' THEN 'manual_intervention' ELSE coalesce(payload->>'status', '') END AS status,
   coalesce(payload->>'createBy', '') AS actor,
   coalesce(payload->>'createDate', payload->>'createTime', '') AS start_str,
   coalesce(payload->>'endDate', payload->>'endTime', '') AS end_str,
@@ -443,11 +468,18 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 					FinishedAt:  fin,
 				})
 			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				httpx.InternalError(w, err)
+				return
+			}
 			rows.Close()
 		}
 
 		if selectedTypes[ExecTypeEngineeringRun] {
-			rows, err := envDB.QueryContext(ctx, `SELECT r.id, r.project, coalesce(p.name, r.project), r.stage, r.level, r.state, r.actor, r.started, r.ended
+			rows, err := envDB.QueryContext(ctx, `SELECT r.id, r.project, coalesce(p.name, r.project), r.stage, r.level,
+ CASE WHEN r.ended IS NULL AND EXISTS(SELECT 1 FROM delivery_engineering_items i WHERE i.run_id=r.id AND i.state='unconfirmed') THEN 'unconfirmed' ELSE r.state END,
+ r.actor, r.started, r.ended
  FROM delivery_engineering_runs r
  LEFT JOIN delivery_projects p ON p.id=r.project
  ORDER BY r.started DESC, r.id DESC LIMIT 500`)
@@ -483,6 +515,11 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 					StartedAt:  started.UTC(),
 					FinishedAt: fin,
 				})
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				httpx.InternalError(w, err)
+				return
 			}
 			rows.Close()
 		}
@@ -623,6 +660,10 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 				"releaseId": relID, "changeId": chID, "reason": reason,
 			})
 		}
+		if err := rows.Err(); err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"type": ExecTypeWorkflowRun, "id": id, "status": NormalizeExecutionStatus(state), "rawStatus": state,
 			"detail": map[string]any{
@@ -685,6 +726,9 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 		var doc map[string]any
 		_ = json.Unmarshal(raw, &doc)
 		rawStatus, _ := doc["status"].(string)
+		if mi, ok := doc["manualIntervention"].(bool); ok && mi {
+			rawStatus = "manual_intervention"
+		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"type": ExecTypeDeployStack, "id": id, "status": NormalizeExecutionStatus(rawStatus), "rawStatus": rawStatus,
 			"family": family, "detail": doc,
@@ -716,6 +760,7 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 		}
 		defer rows.Close()
 		items := []map[string]any{}
+		var hasUnconfirmed bool
 		for rows.Next() {
 			var svc, st, det string
 			var pos int
@@ -724,10 +769,20 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 				httpx.InternalError(w, err)
 				return
 			}
+			if st == "unconfirmed" {
+				hasUnconfirmed = true
+			}
 			items = append(items, map[string]any{
 				"serviceId": svc, "position": pos, "status": NormalizeExecutionStatus(st), "rawStatus": st,
 				"detail": det, "receipt": receipt,
 			})
+		}
+		if err := rows.Err(); err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		if !ended.Valid && hasUnconfirmed {
+			rawStatus = "unconfirmed"
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"type": ExecTypeEngineeringRun, "id": id, "status": NormalizeExecutionStatus(rawStatus), "rawStatus": rawStatus,
