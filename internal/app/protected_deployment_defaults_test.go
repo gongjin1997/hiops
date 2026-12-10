@@ -62,14 +62,14 @@ INSERT INTO config_items(id,payload) VALUES
 	status := func(id any) string {
 		t.Helper()
 		var value string
-		if err := s.DB.QueryRow("SELECT payload->>'status' FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1", id).Scan(&value); err != nil {
+		if err := s.DB.QueryRow("SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1", id).Scan(&value); err != nil {
 			t.Fatal(err)
 		}
 		return value
 	}
 	advance := func() {
 		t.Helper()
-		if _, err := s.DB.Exec("UPDATE " + store.LegacyTablePrefix + "deployment_doc SET payload=payload-'controlCheckedAt' WHERE family='dp_appmodel_job_t'"); err != nil {
+		if _, err := s.DB.Exec("UPDATE deploy_stacks SET payload=payload-'controlCheckedAt' WHERE family='dp_appmodel_job_t'"); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.ReconcileLegacyAppDeploy(t.Context()); err != nil {
@@ -90,7 +90,10 @@ INSERT INTO config_items(id,payload) VALUES
 		t.Fatal("restored environment administrator could not continue the admitted job")
 	}
 	var leaked bool
-	if err := s.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc WHERE strpos(payload::text,$1)>0)
+	if err := s.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM deploy_stacks WHERE strpos(payload::text,$1)>0)
+ OR EXISTS(SELECT 1 FROM deploy_stack_tasks WHERE strpos(payload::text,$1)>0)
+ OR EXISTS(SELECT 1 FROM deploy_stack_logs WHERE strpos(payload::text,$1)>0)
+ OR EXISTS(SELECT 1 FROM deploy_templates WHERE strpos(payload::text,$1)>0)
  OR EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`appmodel_runtime_work WHERE strpos(encode(sealed_inputs,'escape'),$1)>0)`, private).Scan(&leaked); err != nil || leaked {
 		t.Fatal("protected default escaped its encrypted snapshot", err)
 	}

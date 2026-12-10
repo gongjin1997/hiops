@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 	"net/http"
 	"path"
 	"strconv"
@@ -63,7 +62,7 @@ func (s Service) storeChunk(r *http.Request, name string, content []byte, kind s
 	id = hex.EncodeToString(identity[:])
 	digest := sha256.Sum256(content)
 	hexDigest := hex.EncodeToString(digest[:])
-	const previous = `SELECT payload FROM ` + store.LegacyTablePrefix + `deployment_doc WHERE family='appdeploy_upload' AND id=$1`
+	const previous = `SELECT payload FROM deploy_templates WHERE family='appdeploy_upload' AND id=$1`
 	var raw []byte
 	var data contract.Document
 	err = tx.QueryRowContext(ctx, previous, id).Scan(&raw)
@@ -161,7 +160,7 @@ func (s Service) inspectFiles(r *http.Request, _ contract.Document) (contract.Re
 	for _, id := range attachments {
 		known[id] = true
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,payload FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'appId'=$2 ORDER BY id`, contract.ModelFamily, app)
+	rows, err := tx.QueryContext(ctx, `SELECT id,payload FROM deploy_templates WHERE family=$1 AND payload->>'appId'=$2 ORDER BY id`, contract.ModelFamily, app)
 	if err != nil {
 		return contract.Reply{}, err
 	}

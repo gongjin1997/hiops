@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 	"io"
 	"mime"
 	"net/http"
@@ -269,7 +268,7 @@ func StoreModelDocument(ctx context.Context, tx *sql.Tx, app, actor string, file
 	}
 	var existingApp string
 	var previous contract.Document
-	err := tx.QueryRowContext(ctx, `SELECT coalesce(payload->>'appId','') FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_t' AND id=$1`, id).Scan(&existingApp)
+	err := tx.QueryRowContext(ctx, `SELECT coalesce(payload->>'appId','') FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, id).Scan(&existingApp)
 	if err == nil {
 		if existingApp == app {
 			if !replace {
@@ -303,7 +302,7 @@ func StoreModelDocument(ctx context.Context, tx *sql.Tx, app, actor string, file
 		return "", err
 	}
 	var duplicate bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deploy_templates
 WHERE family='dp_appmodel_t' AND payload->>'appId'=$1 AND payload->>'amName'=$2 AND payload->>'amVersion'=$3 AND id<>$4)`,
 		app, model.String("amName"), model.String("amVersion"), id).Scan(&duplicate); err != nil {
 		return "", err

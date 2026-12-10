@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 )
 
 const BasicPrefix = httpx.LegacyPrefix + "/foundation/api/basicom"
@@ -103,7 +102,7 @@ func (s opsService) deploymentLogs(r *http.Request, v httpx.PortalViewer) (httpx
 	if err != nil {
 		return httpx.JSONMap{"code": "201", "msg": "请求体错误"}, nil
 	}
-	where := " FROM " + store.LegacyTablePrefix + "deployment_doc WHERE family='dp_appmodel_job_t' AND payload->>'appId'=$1 AND payload->>'parentId' IS NULL"
+	where := " FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND payload->>'appId'=$1 AND payload->>'parentId' IS NULL"
 	args := []any{v.App}
 	for _, k := range []string{"jobId", "jobName", "amName", "amType", "amId", "status", "fourNumber", "fourNumberType", "environmentId"} {
 		if val := httpx.StringVal(body[k]); val != "" {
@@ -161,7 +160,14 @@ func (s opsService) deploymentLogs(r *http.Request, v httpx.PortalViewer) (httpx
 	return httpx.JSONMap{"code": "200", "data": entries, "total": total}, nil
 }
 func (s opsService) related(r *http.Request, app, family, key, value string) ([]httpx.JSONMap, error) {
-	rows, err := s.db.QueryContext(r.Context(), "SELECT payload FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND payload->>$2=$3 AND (payload->>'appId' IS NULL OR payload->>'appId'=$4) ORDER BY seq", family, key, value, app)
+	table := "deploy_stack_logs"
+	switch family {
+	case "dp_appmodel_task_t":
+		table = "deploy_stack_tasks"
+	case "dp_appmodel_job_t":
+		table = "deploy_stacks"
+	}
+	rows, err := s.db.QueryContext(r.Context(), "SELECT payload FROM "+table+" WHERE family=$1 AND payload->>$2=$3 AND (payload->>'appId' IS NULL OR payload->>'appId'=$4) ORDER BY seq", family, key, value, app)
 	if err != nil {
 		return nil, err
 	}

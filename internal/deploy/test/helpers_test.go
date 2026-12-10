@@ -17,17 +17,13 @@ import (
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/group"
 	"hiops/internal/software"
-	"hiops/internal/store"
 	"hiops/internal/testkit"
 )
 
 func modelDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db := testkit.Postgres(t)
-	const deployDocDDL = `CREATE TABLE IF NOT EXISTS ` + store.LegacyTablePrefix + `deployment_doc (
- family text NOT NULL, id text NOT NULL, payload jsonb NOT NULL CHECK(jsonb_typeof(payload)='object'), seq bigint GENERATED ALWAYS AS IDENTITY, PRIMARY KEY(family,id)
-);`
-	if _, err := db.Exec(deployDocDDL + deploy.Schema + software.UnifiedArtifactSchema); err != nil {
+	if _, err := db.Exec(deploy.SplitSchema + software.UnifiedArtifactSchema); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -67,7 +63,7 @@ type runtimeStepFixture struct {
 
 func (f *runtimeStepFixture) tick() error {
 	ctx := f.t.Context()
-	if _, err := f.s.DB.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=payload-'controlCheckedAt' WHERE payload ? 'controlCheckedAt'`); err != nil {
+	if _, err := f.s.DB.ExecContext(ctx, `UPDATE deploy_stacks SET payload=payload-'controlCheckedAt' WHERE payload ? 'controlCheckedAt'`); err != nil {
 		return err
 	}
 	return group.New(f.s).ReconcileLocalControls(ctx, "owner", func(context.Context, string) (bool, error) { return true, nil })
@@ -76,7 +72,11 @@ func (f *runtimeStepFixture) tick() error {
 func (f *runtimeStepFixture) state(id string) string {
 	f.t.Helper()
 	var v string
-	if err := f.s.DB.QueryRow("SELECT payload->>'status' FROM "+store.LegacyTablePrefix+"deployment_doc WHERE id=$1", id).Scan(&v); err != nil {
+	if err := f.s.DB.QueryRow(`SELECT payload->>'status' FROM (
+ SELECT id,payload FROM deploy_stacks
+ UNION ALL SELECT id,payload FROM deploy_stack_tasks
+ UNION ALL SELECT id,payload FROM deploy_run_group_stacks
+) d WHERE id=$1 LIMIT 1`, id).Scan(&v); err != nil {
 		f.t.Fatal(err)
 	}
 	return v
@@ -85,7 +85,7 @@ func (f *runtimeStepFixture) state(id string) string {
 func (f *runtimeStepFixture) task(job, name string) string {
 	f.t.Helper()
 	var id string
-	if err := f.s.DB.QueryRow("SELECT id FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND payload->>'jobId'=$2 AND payload->>'taskName'=$3", contract.TaskFamily, job, name).Scan(&id); err != nil {
+	if err := f.s.DB.QueryRow("SELECT id FROM deploy_stack_tasks WHERE family=$1 AND payload->>'jobId'=$2 AND payload->>'taskName'=$3", contract.TaskFamily, job, name).Scan(&id); err != nil {
 		f.t.Fatal(err)
 	}
 	return id

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"hiops/internal/store"
 	"net/http"
 	"strings"
 	"testing"
@@ -46,7 +45,7 @@ func newModelInstallFlowFixture(t *testing.T) *modelInstallFlowFixture {
 	t.Helper()
 	f := &modelInstallFlowFixture{t: t, db: modelDB(t), admitted: map[string]contract.IACInstallOrder{},
 		targets: map[string]contract.IACInstallTarget{}, phase: "queued", allowed: true, expirations: map[string]int{}}
-	if _, err := f.db.Exec(runconfig.RuntimeWorkSchema); err != nil {
+	if _, err := f.db.Exec(runconfig.RuntimeWorkSplitSchema); err != nil {
 		t.Fatal(err)
 	}
 	backend := contract.IACInstallMinionBackend{}
@@ -139,8 +138,15 @@ func (f *modelInstallFlowFixture) deploy(name string, steps []contract.Document,
 
 func (f *modelInstallFlowFixture) read(family, id string) contract.Document {
 	f.t.Helper()
+	table, hasFamily := contract.TableForFamily(family)
 	var raw []byte
-	if err := f.db.QueryRowContext(f.t.Context(), "SELECT payload FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND id=$2", family, id).Scan(&raw); err != nil {
+	var err error
+	if hasFamily {
+		err = f.db.QueryRowContext(f.t.Context(), "SELECT payload FROM "+table+" WHERE family=$1 AND id=$2", family, id).Scan(&raw)
+	} else {
+		err = f.db.QueryRowContext(f.t.Context(), "SELECT payload FROM "+table+" WHERE id=$1", id).Scan(&raw)
+	}
+	if err != nil {
 		f.t.Fatalf("read %s/%s: %v", family, id, err)
 	}
 	d, err := contract.DecodeDocument(raw)
@@ -164,7 +170,7 @@ func (f *modelInstallFlowFixture) task(job, kind string) string {
 func (f *modelInstallFlowFixture) tick() {
 	f.t.Helper()
 	ctx := f.t.Context()
-	if _, err := f.db.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"deployment_doc SET payload=payload-'controlCheckedAt' WHERE payload ? 'controlCheckedAt'"); err != nil {
+	if _, err := f.db.ExecContext(ctx, "UPDATE deploy_stacks SET payload=payload-'controlCheckedAt' WHERE payload ? 'controlCheckedAt'"); err != nil {
 		f.t.Fatal(err)
 	}
 	if err := group.New(f.s).ReconcileLocalControls(ctx, installFlowApp, func(_ context.Context, actor string) (bool, error) {
@@ -465,7 +471,7 @@ func TestModelInstallFlowUsesPrivateReceiptAfterPublicEditsPostgres(t *testing.T
 					t.Fatal(err)
 				}
 			}
-			if _, err := f.db.ExecContext(t.Context(), "UPDATE "+store.LegacyTablePrefix+"deployment_doc SET payload=$3 WHERE family=$1 AND id=$2",
+			if _, err := f.db.ExecContext(t.Context(), "UPDATE deploy_stack_tasks SET payload=$3 WHERE family=$1 AND id=$2",
 				contract.TaskFamily, task, f.wire(public)); err != nil {
 				t.Fatal(err)
 			}

@@ -261,7 +261,7 @@ func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testin
 			"apiUrl": rebindBase + "/v1/deploy", "successCode": "200",
 		}},
 	})
-	if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES('dp_appmodel_t','model-rebind-api',$1::jsonb)`, string(modelRaw)); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','model-rebind-api',$1::jsonb)`, string(modelRaw)); err != nil {
 		t.Fatal(err)
 	}
 	var deployOut portalInput
@@ -278,12 +278,12 @@ func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testin
 		}
 	}
 	var jobStatus, taskLogPayload string
-	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&jobStatus); err != nil {
+	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&jobStatus); err != nil {
 		t.Fatal(err)
 	}
 	_ = s.DB.QueryRow(`SELECT l.payload::text
-		FROM `+store.LegacyTablePrefix+`deployment_doc l
-		JOIN `+store.LegacyTablePrefix+`deployment_doc t ON t.family='dp_appmodel_task_t' AND t.id=l.payload->>'taskId'
+		FROM deploy_stack_logs l
+		JOIN deploy_stack_tasks t ON t.family='dp_appmodel_task_t' AND t.id=l.payload->>'taskId'
 		WHERE l.family='dp_appmodel_tasklog_t' AND t.payload->>'jobId'=$1
 		LIMIT 1`, jobID).Scan(&taskLogPayload)
 	if jobStatus != "fail" || hits.Load() != 0 {

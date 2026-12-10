@@ -754,10 +754,12 @@ WHERE state IN ('ready','submitting','accepted') AND next_attempt <= clock_times
 }
 
 func hasPendingDeployReconcileWork(env *Server, ctx context.Context) bool {
-	return queryExists(ctx, env.DB, `SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc
-WHERE family IN ($1,$2,$3,$4)
-  AND lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','stop','dispatching','unconfirmed')`,
-		contract.ModelJobFamily, contract.ModelGroupJobFamily, contract.StackLogFamily, contract.StackConfigWorkFamily)
+	return queryExists(ctx, env.DB, `SELECT 1 WHERE
+ EXISTS(SELECT 1 FROM deploy_stacks WHERE family=$1 AND lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','stop','dispatching','unconfirmed'))
+ OR EXISTS(SELECT 1 FROM deploy_run_group_stacks WHERE lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','stop','dispatching','unconfirmed'))
+ OR EXISTS(SELECT 1 FROM deploy_stack_logs WHERE family=$2 AND lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','stop','dispatching','unconfirmed'))
+ OR EXISTS(SELECT 1 FROM deploy_stack_config_works WHERE lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','stop','dispatching','unconfirmed'))`,
+		contract.ModelJobFamily, contract.StackLogFamily)
 }
 
 func (s *Server) processParameterImports(ctx context.Context) (bool, error) {

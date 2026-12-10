@@ -88,7 +88,7 @@ func TestModelUpdateConfigDeploymentGraphPostgres(t *testing.T) {
 			if test == "missing permission at admission" {
 				f.denied = configcenter.DeploymentConfigUpdatePath
 				submitModelUpdateGraph(f, model, "denied", "201")
-				if f.count("SELECT count(*) FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1", contract.ModelJobFamily) != 0 {
+				if f.count("SELECT count(*) FROM deploy_stacks WHERE family=$1", contract.ModelJobFamily) != 0 {
 					t.Fatal("denial created a job")
 				}
 				return
@@ -135,7 +135,10 @@ func TestModelUpdateConfigDeploymentGraphPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = f.s.DB.Exec("UPDATE "+store.LegacyTablePrefix+"deployment_doc SET payload=(payload-'controlCheckedAt')||'{\"status\":\"running\"}'::jsonb WHERE id IN ($1,$2)", root, task)
+			if _, err = f.s.DB.Exec("UPDATE deploy_stacks SET payload=(payload-'controlCheckedAt')||'{\"status\":\"running\"}'::jsonb WHERE id=$1", root); err != nil {
+				t.Fatal(err)
+			}
+			_, err = f.s.DB.Exec("UPDATE deploy_stack_tasks SET payload=(payload-'controlCheckedAt')||'{\"status\":\"running\"}'::jsonb WHERE id=$1", task)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -145,7 +148,7 @@ func TestModelUpdateConfigDeploymentGraphPostgres(t *testing.T) {
 			if value, _ := readModelConfigValue(t, f.s.DB, "param-a"); value != "post-commit edit" || f.state(task) != "success" {
 				t.Fatal("replay repeated a parameter write or lost its receipt")
 			}
-			if f.count("SELECT count(*) FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family IN ($1,$2,$3) AND strpos(payload::text,'test zone')>0", contract.ModelJobFamily, contract.TaskFamily, contract.TaskLogFamily) != 0 {
+			if f.count("SELECT (SELECT count(*) FROM deploy_stacks WHERE family=$1 AND strpos(payload::text,'test zone')>0)+(SELECT count(*) FROM deploy_stack_tasks WHERE family=$2 AND strpos(payload::text,'test zone')>0)+(SELECT count(*) FROM deploy_stack_logs WHERE family=$3 AND strpos(payload::text,'test zone')>0)", contract.ModelJobFamily, contract.TaskFamily, contract.TaskLogFamily) != 0 {
 				t.Fatal("resolved parameter appeared in public deployment records")
 			}
 		})

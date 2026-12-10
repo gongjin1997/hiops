@@ -69,7 +69,7 @@ func TestStackStatusReceiptProjectionPostgres(t *testing.T) {
 		}
 	}
 	var group, stack string
-	if err := s.DB.QueryRowContext(ctx, `SELECT payload->>'groupId',id FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_stack_data_t' AND payload->>'appId'=$1`, app).Scan(&group, &stack); err != nil {
+	if err := s.DB.QueryRowContext(ctx, `SELECT payload->>'groupId',id FROM deploy_stack_entries WHERE payload->>'appId'=$1`, app).Scan(&group, &stack); err != nil {
 		t.Fatal(err)
 	}
 	directory := func(status string, state any) {

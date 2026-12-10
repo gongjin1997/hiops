@@ -8,8 +8,6 @@ import (
 	"sync"
 	"testing"
 
-	"hiops/internal/store"
-
 	"hiops/internal/deploy/contract"
 )
 
@@ -52,7 +50,7 @@ func TestAppModelLifecycle(t *testing.T) {
 	clusterID := call("save", "local", cluster, "200").String("data")
 	call("save", "local", strings.ReplaceAll(cluster, id, privateID), "201")
 	groupSource := fmt.Sprintf(`{"appId":"local","amMembers":[{"amId":%q}],"packageFile":"historical-name"}`, id)
-	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES ('dp_appmodelgroup_t','group-test',$1)`, groupSource); err != nil {
+	if _, err := db.Exec(`INSERT INTO deploy_run_groups(family,id,payload) VALUES ('dp_appmodelgroup_t','group-test',$1)`, groupSource); err != nil {
 		t.Fatal(err)
 	}
 
@@ -68,7 +66,7 @@ func TestAppModelLifecycle(t *testing.T) {
 		t.Fatal(ref)
 	}
 	var valid bool
-	if err := db.QueryRow(`SELECT NOT payload ? 'packageFile' FROM ` + store.LegacyTablePrefix + `deployment_doc WHERE family='dp_appmodelgroup_t' AND id='group-test'`).Scan(&valid); err != nil || !valid {
+	if err := db.QueryRow(`SELECT NOT payload ? 'packageFile' FROM deploy_run_groups WHERE family='dp_appmodelgroup_t' AND id='group-test'`).Scan(&valid); err != nil || !valid {
 		t.Fatal(valid, err)
 	}
 

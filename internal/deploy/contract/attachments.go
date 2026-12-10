@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 )
 
 const MaxArchive = 32 << 20
@@ -78,7 +77,7 @@ func TemplateAttachmentExists(ctx context.Context, db AttachmentQueryer, ref, ap
 func DeleteUnusedTemplateAttachment(ctx context.Context, tx *sql.Tx, ref, app string) error {
 	_, err := tx.ExecContext(ctx, `DELETE FROM software_artifacts f
  WHERE f.artifact_type='template_attachment' AND f.id=$1 AND f.app_id=$2
-   AND NOT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc d WHERE d.family=$3 AND (
+   AND NOT EXISTS(SELECT 1 FROM deploy_templates d WHERE d.family=$3 AND (
      d.payload->'steps' @> jsonb_build_array(jsonb_build_object('filePath',f.id)) OR
      d.payload->'steps' @> jsonb_build_array(jsonb_build_object('sqlFile',f.id))
    ))`, ref, app, ModelFamily)

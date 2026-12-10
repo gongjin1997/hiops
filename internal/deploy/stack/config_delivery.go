@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/store"
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/modelfile"
@@ -59,8 +58,10 @@ func (s Service) HasStackConfigRule(app string, command contract.Document) bool 
 
 func stackOperationPending(ctx context.Context, tx *sql.Tx, app, id string) (bool, error) {
 	var busy bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc WHERE payload->>'appId'=$1 AND payload->>'stackId'=$2 AND
- ((family=$3 AND payload->>'status' IN ('create','running','dispatching','unconfirmed')) OR (family=$4 AND payload->>'state'='running')))`, app, id, contract.StackLogFamily, contract.StackConfigWorkFamily).Scan(&busy)
+	err := tx.QueryRowContext(ctx, `SELECT (
+ EXISTS(SELECT 1 FROM deploy_stack_logs WHERE family=$3 AND payload->>'appId'=$1 AND payload->>'stackId'=$2 AND payload->>'status' IN ('create','running','dispatching','unconfirmed'))
+ OR EXISTS(SELECT 1 FROM deploy_stack_config_works WHERE payload->>'appId'=$1 AND payload->>'stackId'=$2 AND payload->>'state'='running')
+)`, app, id, contract.StackLogFamily).Scan(&busy)
 	return busy, err
 }
 
@@ -68,7 +69,7 @@ func stackOperationPending(ctx context.Context, tx *sql.Tx, app, id string) (boo
 // configuration operation, whose private receipt may outlive its public row.
 func stackConfigPending(ctx context.Context, tx *sql.Tx, app, id string) (bool, error) {
 	var busy bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'stackId'=$3 AND payload->>'state'='running')`, contract.StackConfigWorkFamily, app, id).Scan(&busy)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deploy_stack_config_works WHERE payload->>'appId'=$1 AND payload->>'stackId'=$2 AND payload->>'state'='running')`, app, id).Scan(&busy)
 	return busy, err
 }
 
@@ -196,8 +197,8 @@ func (s Service) finishStackConfig(ctx context.Context, tx *sql.Tx, work StackCo
 	if err := restoreStackConfigLog(ctx, tx, work); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=payload-'stackConfigPendingId'
- WHERE family=$1 AND id=$2 AND payload->>'appId'=$3 AND payload->>'stackConfigPendingId'=$4`, contract.StackDataFamily, origin.StackID, work.Order.App, origin.LogID)
+	_, err := tx.ExecContext(ctx, `UPDATE deploy_stack_entries SET payload=payload-'stackConfigPendingId'
+ WHERE id=$1 AND payload->>'appId'=$2 AND payload->>'stackConfigPendingId'=$3`, origin.StackID, work.Order.App, origin.LogID)
 	return err
 }
 
@@ -291,10 +292,10 @@ func restoreStackConfigLog(ctx context.Context, tx *sql.Tx, w StackConfigWork) e
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES($1,$2,$3::jsonb)
+	_, err = tx.ExecContext(ctx, `INSERT INTO deploy_stack_logs(family,id,payload) VALUES($1,$2,$3::jsonb)
  ON CONFLICT(family,id) DO UPDATE SET payload=EXCLUDED.payload
- WHERE `+store.LegacyTablePrefix+`deployment_doc.payload->>'appId'=$4 AND `+store.LegacyTablePrefix+`deployment_doc.payload->>'stackId'=$5
- AND `+store.LegacyTablePrefix+`deployment_doc.payload IS DISTINCT FROM EXCLUDED.payload`, contract.StackLogFamily, w.Order.StackConfig.LogID, string(data), w.Order.App, w.Order.StackConfig.StackID)
+ WHERE deploy_stack_logs.payload->>'appId'=$4 AND deploy_stack_logs.payload->>'stackId'=$5
+ AND deploy_stack_logs.payload IS DISTINCT FROM EXCLUDED.payload`, contract.StackLogFamily, w.Order.StackConfig.LogID, string(data), w.Order.App, w.Order.StackConfig.StackID)
 	return err
 }
 
@@ -308,8 +309,8 @@ func (s Service) refreshStackConfig(ctx context.Context, app, stack, log string)
 	}
 	defer tx.Rollback()
 	if log == "" {
-		err = tx.QueryRowContext(ctx, `SELECT id FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'stackId'=$3 AND payload->>'state'='running' ORDER BY seq LIMIT 1`,
-			contract.StackConfigWorkFamily, app, stack).Scan(&log)
+		err = tx.QueryRowContext(ctx, `SELECT id FROM deploy_stack_config_works WHERE payload->>'appId'=$1 AND payload->>'stackId'=$2 AND payload->>'state'='running' ORDER BY seq LIMIT 1`,
+			app, stack).Scan(&log)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -327,8 +328,8 @@ func (s Service) ReconcileStackConfigFiles(ctx context.Context, app string) erro
 	if s.IACAgent.ModelFiles.Observe == nil {
 		return nil
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,payload->>'stackId' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'state'='running' AND coalesce(payload->>'checkedAt','')<$3
- ORDER BY coalesce(payload->>'checkedAt',''),seq LIMIT 16`, contract.StackConfigWorkFamily, app, contract.WorkerTimestamp(time.Now().Add(-contract.ControlPollDelay)))
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,payload->>'stackId' FROM deploy_stack_config_works WHERE payload->>'appId'=$1 AND payload->>'state'='running' AND coalesce(payload->>'checkedAt','')<$2
+ ORDER BY coalesce(payload->>'checkedAt',''),seq LIMIT 16`, app, contract.WorkerTimestamp(time.Now().Add(-contract.ControlPollDelay)))
 	if err != nil {
 		return err
 	}
@@ -365,8 +366,8 @@ func (s Service) checkQueuedStackConfig(ctx context.Context, app, id, stack stri
 	if err = s.reconcileStackConfigWork(ctx, tx, app, stack, id); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=jsonb_set(payload,'{checkedAt}',to_jsonb($4::text)) WHERE family=$1 AND id=$2 AND payload->>'appId'=$3 AND payload->>'state'='running'`,
-		contract.StackConfigWorkFamily, id, app, contract.WorkerTimestamp(time.Now()))
+	_, err = tx.ExecContext(ctx, `UPDATE deploy_stack_config_works SET payload=jsonb_set(payload,'{checkedAt}',to_jsonb($3::text)) WHERE id=$1 AND payload->>'appId'=$2 AND payload->>'state'='running'`,
+		id, app, contract.WorkerTimestamp(time.Now()))
 	if err != nil {
 		return err
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"hiops/internal/store"
 	"net/http"
 	"strconv"
 	"strings"
@@ -112,8 +111,8 @@ func (s Service) SubmitDeploymentGroupVersionWithDefaultsAndJobs(ctx context.Con
 		return nil, nil, err
 	}
 	var duplicate bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc
-WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'jobName'=$3)`, contract.ModelGroupJobFamily, app, name).Scan(&duplicate); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deploy_run_group_stacks
+WHERE payload->>'appId'=$1 AND payload->>'jobName'=$2)`, app, name).Scan(&duplicate); err != nil {
 		return nil, nil, err
 	}
 	if duplicate {
@@ -204,7 +203,7 @@ WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'jobName'=$3)`, contract.
 	if err := contract.SaveDocument(ctx, tx, contract.ModelGroupJobFamily, runID, run); err != nil {
 		return nil, nil, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=jsonb_set(payload,'{deployNum}',
+	if _, err := tx.ExecContext(ctx, `UPDATE deploy_run_groups SET payload=jsonb_set(payload,'{deployNum}',
  to_jsonb(CASE WHEN (payload->>'deployNum') ~ '^[0-9]{1,18}$' THEN (payload->>'deployNum')::bigint+1 ELSE 1 END))
 WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, contract.ModelGroupFamily, id, app); err != nil {
 		return nil, nil, err

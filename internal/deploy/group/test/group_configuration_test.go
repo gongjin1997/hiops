@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"hiops/internal/configcenter"
-	"hiops/internal/store"
 
 	"hiops/internal/deploy/contract"
 )
@@ -83,8 +82,8 @@ INSERT INTO config_items(id,payload) VALUES
 		err := db.QueryRow(`SELECT l.payload#>>'{execResult,0,msg}',
  NOT EXISTS (SELECT 1 FROM jsonb_array_elements(j.payload->'inputParams') p
    WHERE p ? 'value' OR p->>'key'='unused')
- FROM `+store.LegacyTablePrefix+`deployment_doc l JOIN `+store.LegacyTablePrefix+`deployment_doc t ON t.id=l.payload->>'taskId'
- JOIN `+store.LegacyTablePrefix+`deployment_doc j ON j.id=t.payload->>'jobId'
+ FROM deploy_stack_logs l JOIN deploy_stack_tasks t ON t.id=l.payload->>'taskId'
+ JOIN deploy_stacks j ON j.id=t.payload->>'jobId'
  WHERE l.family=$1 AND t.family=$2 AND j.family=$3 AND j.id=$4 AND t.payload->>'taskName'='await'`,
 			contract.TaskLogFamily, contract.TaskFamily, contract.ModelJobFamily, members[0].String("jobId")).Scan(&message, &clean)
 		if err != nil || message != want || !clean {
@@ -100,9 +99,8 @@ INSERT INTO config_items(id,payload) VALUES
 	missing := saveGroup("missing", "recover-label")
 	deploy(missing, "retry-label", "", "201")
 	var failedWrites int
-	if err := db.QueryRow(`SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc
-WHERE family IN ($1,$2) AND payload->>'jobName' IN ('deny-foreign','retry-label','deny-foreign_receiver','retry-label_receiver')`,
-		contract.ModelGroupJobFamily, contract.ModelJobFamily).Scan(&failedWrites); err != nil || failedWrites != 0 {
+	if err := db.QueryRow(`SELECT (SELECT count(*) FROM deploy_stacks WHERE family=$1 AND payload->>'jobName' IN ('deny-foreign','retry-label','deny-foreign_receiver','retry-label_receiver'))+(SELECT count(*) FROM deploy_run_group_stacks WHERE payload->>'jobName' IN ('deny-foreign','retry-label','deny-foreign_receiver','retry-label_receiver'))`,
+		contract.ModelJobFamily).Scan(&failedWrites); err != nil || failedWrites != 0 {
 		t.Fatalf("failed label left %d jobs (%v)", failedWrites, err)
 	}
 	if _, err := db.Exec(`INSERT INTO config_labels(id,payload) VALUES

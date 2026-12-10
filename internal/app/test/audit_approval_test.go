@@ -982,6 +982,20 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES
  ('cmdb_system_user_host_t','ah-v137','{"id":"ah-v137","appid":"main","host_name":"h1"}'),
  ('cmdb_host_t','h-v137','{"id":"h-v137","appid":"main","host_name":"h1","host_innerip":"192.0.2.99"}'),
  ('` + store.LegacyTablePrefix + `node_asset_inventory','inv-v137','{"id":"inv-v137","appid":"main","registeredName":"h1"}');
+INSERT INTO ` + store.LegacyTablePrefix + `deployment_doc(family,id,payload) VALUES
+ ('dp_appmodel_t','tpl-v138','{"amId":"tpl-v138","appId":"main","amName":"t1","amVersion":"1.0"}'),
+ ('dp_appmodel_new_t','tplv-v138','{"id":"tplv-v138","appId":"main","version":"v1"}'),
+ ('dp_appmodelgroup_t','rg-v138','{"id":"rg-v138","appId":"main","groupName":"g1"}'),
+ ('dp_appmodelgroup_new_t','rgv-v138','{"id":"rgv-v138","appId":"main","version":"v1"}'),
+ ('dp_appmodel_job_t','st-v138','{"jobId":"st-v138","appId":"main","status":"success"}'),
+ ('dp_appmodelgroupjob_t','rgs-v138','{"id":"rgs-v138","appId":"main","status":"success"}'),
+ ('dp_appmodel_task_t','tk-v138','{"id":"tk-v138","appId":"main","jobId":"st-v138"}'),
+ ('dp_appmodel_tasklog_t','tl-v138','{"id":"tl-v138","appId":"main","taskId":"tk-v138"}'),
+ ('dp_stack_group_t','sg-v138','{"id":"sg-v138","appId":"main","groupName":"sg1"}'),
+ ('dp_stack_data_t','se-v138','{"id":"se-v138","appId":"main","groupId":"sg-v138"}'),
+ ('` + store.LegacyTablePrefix + `stack_config_work','cw-v138','{"id":"cw-v138","appId":"main","state":"done"}');
+INSERT INTO ` + store.LegacyTablePrefix + `appmodel_runtime_work(job_id,app_id,actor,binding,action,sealed_inputs)
+ VALUES('st-v138','main','initial-admin','b1','deploy','\x01'::bytea);
 `); err != nil {
 		t.Fatal(err)
 	}
@@ -999,7 +1013,7 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES
 		"ops_softversion_release_operarecord_t", "application_architecture_t",
 		"foundation_notify_message", "project_service_config", "project_service_config_history",
 		"project_service_parameter", "project_third_party_dltask", "hiops_sql_versions",
-		"legacy_cmdb_documents", "legacy_config_center_docs",
+		"legacy_cmdb_documents", "legacy_config_center_docs", store.LegacyTablePrefix + "deployment_doc",
 	} {
 		var exists bool
 		if err := legacyDB.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, retired).Scan(&exists); err != nil || exists {
@@ -1038,7 +1052,19 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES
  AND EXISTS(SELECT 1 FROM cmdb_accounts WHERE id='ac-v137')
  AND EXISTS(SELECT 1 FROM cmdb_account_hosts WHERE id='ah-v137')
  AND EXISTS(SELECT 1 FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='h-v137')
- AND EXISTS(SELECT 1 FROM cmdb_instances WHERE kind='node_asset_inventory' AND id='inv-v137')`).Scan(&stragglerCheck); err != nil || !stragglerCheck {
+ AND EXISTS(SELECT 1 FROM cmdb_instances WHERE kind='node_asset_inventory' AND id='inv-v137')
+ AND EXISTS(SELECT 1 FROM deploy_templates WHERE family='dp_appmodel_t' AND id='tpl-v138')
+ AND EXISTS(SELECT 1 FROM deploy_template_versions WHERE id='tplv-v138')
+ AND EXISTS(SELECT 1 FROM deploy_run_groups WHERE family='dp_appmodelgroup_t' AND id='rg-v138')
+ AND EXISTS(SELECT 1 FROM deploy_run_group_versions WHERE id='rgv-v138')
+ AND EXISTS(SELECT 1 FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id='st-v138')
+ AND EXISTS(SELECT 1 FROM deploy_run_group_stacks WHERE id='rgs-v138')
+ AND EXISTS(SELECT 1 FROM deploy_stack_tasks WHERE family='dp_appmodel_task_t' AND id='tk-v138')
+ AND EXISTS(SELECT 1 FROM deploy_stack_logs WHERE family='dp_appmodel_tasklog_t' AND id='tl-v138')
+ AND EXISTS(SELECT 1 FROM deploy_stack_groups WHERE id='sg-v138')
+ AND EXISTS(SELECT 1 FROM deploy_stack_entries WHERE id='se-v138')
+ AND EXISTS(SELECT 1 FROM deploy_stack_config_works WHERE id='cw-v138')
+ AND EXISTS(SELECT 1 FROM pg_constraint WHERE conname='deploy_runtime_works_stack_fkey')`).Scan(&stragglerCheck); err != nil || !stragglerCheck {
 		t.Fatalf("v134/v135/v137 straggler/split preservation check failed: %v", err)
 	}
 }

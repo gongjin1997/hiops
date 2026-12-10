@@ -2,7 +2,6 @@ package model_test
 
 import (
 	"encoding/json"
-	"hiops/internal/store"
 	"net/http"
 	"strings"
 	"testing"
@@ -86,7 +85,7 @@ func TestModelUpdateConfigSaveContractPostgres(t *testing.T) {
 		t.Fatal("model save did not return its ID")
 	}
 	var value string
-	if err := db.QueryRow("SELECT payload #>> '{steps,0,configs,0,value}' FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND id=$2", contract.ModelFamily, id).Scan(&value); err != nil || value != row["value"] {
+	if err := db.QueryRow("SELECT payload #>> '{steps,0,configs,0,value}' FROM deploy_templates WHERE family=$1 AND id=$2", contract.ModelFamily, id).Scan(&value); err != nil || value != row["value"] {
 		t.Fatal("saved value with parameter lost", err)
 	}
 	in["amId"] = id
@@ -95,7 +94,7 @@ func TestModelUpdateConfigSaveContractPostgres(t *testing.T) {
 	if !strings.Contains(bad.String("msg"), "pid") {
 		t.Fatal("missing ID diagnostic", bad.String("msg"))
 	}
-	if err := db.QueryRow("SELECT payload #>> '{steps,0,configs,0,pid}' FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND id=$2", contract.ModelFamily, id).Scan(&value); err != nil || value != "existing-parameter" {
+	if err := db.QueryRow("SELECT payload #>> '{steps,0,configs,0,pid}' FROM deploy_templates WHERE family=$1 AND id=$2", contract.ModelFamily, id).Scan(&value); err != nil || value != "existing-parameter" {
 		t.Fatal("rejected edit changed the saved record", err)
 	}
 }

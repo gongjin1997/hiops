@@ -13,11 +13,10 @@ import (
 	"time"
 
 	"hiops/internal/node/salt"
-	"hiops/internal/store"
 )
 
 const saltRemoteCopyDocFamily = "salt_remote_copy_t"
-const saltRemoteCopyDocTable = store.LegacyTablePrefix + "deployment_doc"
+const saltRemoteCopyDocTable = "deploy_stack_tasks"
 
 func validSaltSelector(value string) bool {
 	return salt.ValidTargetSelector(value)

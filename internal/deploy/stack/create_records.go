@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"hiops/internal/store"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -201,8 +200,15 @@ func insertModelStackRecord(ctx context.Context, tx *sql.Tx, family, id string, 
 	if err != nil {
 		return err
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES($1,$2,$3)
+	table, hasFamily := contract.TableForFamily(family)
+	var result sql.Result
+	if hasFamily {
+		result, err = tx.ExecContext(ctx, `INSERT INTO `+table+`(family,id,payload) VALUES($1,$2,$3)
  ON CONFLICT(family,id) DO NOTHING`, family, id, payload)
+	} else {
+		result, err = tx.ExecContext(ctx, `INSERT INTO `+table+`(id,payload) VALUES($1,$2)
+ ON CONFLICT(id) DO NOTHING`, id, payload)
+	}
 	if err != nil {
 		return err
 	}
@@ -229,11 +235,11 @@ func stackGroupSourceJob(ctx context.Context, tx *sql.Tx, app string, group cont
 		return "", nil
 	}
 	var sameOrigin bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deploy_stacks
  WHERE family=$1 AND id=$2 AND payload->>'appId'=$3 AND payload->>'amId'=$4)
- AND NOT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$5 AND id=$2 AND payload->>'appId'=$3
- AND payload->>'groupId'=$6)`,
-		contract.ModelJobFamily, source, app, group.String("appModelId"), contract.StackDataFamily, group.String("groupId")).Scan(&sameOrigin)
+ AND NOT EXISTS(SELECT 1 FROM deploy_stack_entries WHERE id=$2 AND payload->>'appId'=$3
+ AND payload->>'groupId'=$5)`,
+		contract.ModelJobFamily, source, app, group.String("appModelId"), group.String("groupId")).Scan(&sameOrigin)
 	if !sameOrigin {
 		return "", err
 	}

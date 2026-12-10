@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"hiops/internal/deploy/contract"
-	"hiops/internal/store"
 )
 
 type Service struct {
@@ -87,7 +86,7 @@ func RecordIACInstallObservation(sub contract.Document, step string) error {
 
 func UpdateIACJobAggregate(ctx context.Context, tx *sql.Tx, app, id string) error {
 	var raw []byte
-	err := tx.QueryRowContext(ctx, "SELECT payload FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appid'=$3",
+	err := tx.QueryRowContext(ctx, "SELECT payload FROM deploy_stacks WHERE family=$1 AND id=$2 AND payload->>'appid'=$3",
 		contract.IACJobFamily, id, app).Scan(&raw)
 	if err != nil {
 		return err
@@ -97,7 +96,7 @@ func UpdateIACJobAggregate(ctx context.Context, tx *sql.Tx, app, id string) erro
 		return err
 	}
 	rows, err := tx.QueryContext(ctx,
-		"SELECT id,payload FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND payload->>'parentJobId'=$2 AND payload->>'appid'=$3 ORDER BY seq",
+		"SELECT id,payload FROM deploy_stack_tasks WHERE family=$1 AND payload->>'parentJobId'=$2 AND payload->>'appid'=$3 ORDER BY seq",
 		contract.IACSubJobFamily, id, app)
 	if err != nil {
 		return err

@@ -27,7 +27,7 @@ func (r modelInstallReceipt) fingerprint() string {
 func readModelInstallProjection(ctx context.Context, tx *sql.Tx, app, targetID string) (modelInstallReceipt, contract.Document, error) {
 	var r modelInstallReceipt
 	var parentRaw, subRaw []byte
-	err := tx.QueryRowContext(ctx, `SELECT p.payload,c.payload FROM `+store.LegacyTablePrefix+`deployment_doc c JOIN `+store.LegacyTablePrefix+`deployment_doc p
+	err := tx.QueryRowContext(ctx, `SELECT p.payload,c.payload FROM deploy_stack_tasks c JOIN deploy_stacks p
  ON p.family=$1 AND p.id=c.payload->>'parentJobId' AND p.payload->>'project'=c.payload->>'project'
  WHERE c.family=$2 AND c.id=$3 AND p.payload->>'appid'=$4 AND c.payload->>'appid'=$4 AND p.payload->>'executor'=$5
  AND c.payload->>'type'='installMinion' AND p.payload->>'type'='installMinion'`, contract.IACJobFamily, contract.IACSubJobFamily, targetID, app, contract.IACInstallMinionExecutor).Scan(&parentRaw, &subRaw)

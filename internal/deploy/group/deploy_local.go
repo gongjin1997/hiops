@@ -18,7 +18,6 @@ import (
 	"hiops/internal/deploy/runconfig"
 	"hiops/internal/deploy/stack"
 	steppkg "hiops/internal/deploy/step"
-	"hiops/internal/store"
 )
 
 func (s Service) deployApp(r *http.Request, in contract.Document) (contract.Reply, error) {
@@ -587,7 +586,7 @@ func (s Service) saveDeploymentPlan(ctx context.Context, tx *sql.Tx, app string,
 	if plan.Job.String("amType") == "commonSteps" {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=jsonb_set(payload,'{deployNum}',
+	_, err := tx.ExecContext(ctx, `UPDATE deploy_templates SET payload=jsonb_set(payload,'{deployNum}',
  to_jsonb((CASE WHEN (payload->>'deployNum') ~ '^[0-9]{1,18}$' THEN (payload->>'deployNum')::bigint ELSE 0 END + 1)::text))
 WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, contract.ModelFamily, plan.Model.String("amId"), app)
 	if err != nil {

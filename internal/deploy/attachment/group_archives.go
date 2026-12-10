@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 	"mime"
 	"net/http"
 	"strconv"
@@ -97,7 +96,7 @@ func (s Service) exportGroup(r *http.Request, in contract.Document) (contract.Re
 	var filename string
 	var size int
 	err = tx.QueryRowContext(ctx, `SELECT a.payload->>'name', (a.payload->>'size')::int
-FROM `+store.LegacyTablePrefix+`deployment_doc a JOIN `+store.LegacyTablePrefix+`deployment_doc g ON g.id=a.id
+FROM deploy_run_groups a JOIN deploy_run_groups g ON g.id=a.id
 WHERE a.family=$1 AND g.family=$2 AND a.id=$3 AND a.payload->>'appId'=$4 AND g.payload->>'appId'=$4
  AND g.payload->>'packageFile'='`+httpx.LegacyPackageScheme+`'||g.id AND a.payload->>'credentialProjection'='1'`, contract.GroupArchiveFamily, contract.ModelGroupFamily, id, app).Scan(&filename, &size)
 	if err == nil {
@@ -261,7 +260,7 @@ func (s Service) groupArchiveRange(w http.ResponseWriter, r *http.Request) {
 	}
 	var name, content string
 	err := s.DB.QueryRowContext(r.Context(), `SELECT a.payload->>'name',a.payload->>'content'
- FROM `+store.LegacyTablePrefix+`deployment_doc g JOIN `+store.LegacyTablePrefix+`deployment_doc a ON a.id=g.id
+ FROM deploy_run_groups g JOIN deploy_run_groups a ON a.id=g.id
  WHERE g.family=$1 AND a.family=$2 AND g.id=$3 AND g.payload->>'appId'=$4 AND a.payload->>'appId'=$4
    AND g.payload->>'packageFile'='`+httpx.LegacyPackageScheme+`'||g.id AND a.payload->>'credentialProjection'='1'`, contract.ModelGroupFamily, contract.GroupArchiveFamily, id, contract.AppID(r)).Scan(&name, &content)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -291,7 +290,7 @@ func ImportGroupArchive(ctx context.Context, tx *sql.Tx, app, actor string, arch
 		return "", contract.ModelError("运行组数据文件读取异常")
 	}
 	var duplicate bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deploy_run_groups WHERE family=$1
  AND payload->>'appId'=$2 AND ((id=$3 AND NOT $6) OR (id<>$3 AND payload->>'groupName'=$4 AND payload->>'groupVersion'=$5)))`,
 		contract.ModelGroupFamily, app, groupID, archive.Doc.String("groupName"), archive.Doc.String("groupVersion"), upsert).Scan(&duplicate); err != nil {
 		return "", err
@@ -301,7 +300,7 @@ func ImportGroupArchive(ctx context.Context, tx *sql.Tx, app, actor string, arch
 	}
 	// A group copied to another app receives a new ID only on a collision.
 	var used bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2)`, contract.ModelGroupFamily, groupID).Scan(&used); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deploy_run_groups WHERE family=$1 AND id=$2)`, contract.ModelGroupFamily, groupID).Scan(&used); err != nil {
 		return "", err
 	}
 	var prior contract.Document

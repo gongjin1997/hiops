@@ -224,8 +224,8 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 		t.Helper()
 		var queue, work, logs int
 		if err := s.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM `+store.LegacyTablePrefix+`basic_jobs WHERE starts_with(fingerprint,$1)),
- count(*) FILTER (WHERE family='`+store.LegacyTablePrefix+`stack_config_work'),
- count(*) FILTER (WHERE family='dp_stack_log_t') FROM `+store.LegacyTablePrefix+`deployment_doc`, stackConfigFileFingerprintPrefix).Scan(&queue, &work, &logs); err != nil ||
+ (SELECT count(*) FROM deploy_stack_config_works),
+ (SELECT count(*) FROM deploy_stack_logs WHERE family='dp_stack_log_t')`, stackConfigFileFingerprintPrefix).Scan(&queue, &work, &logs); err != nil ||
 			queue != n || work != n || logs != n {
 			t.Fatalf("unexpected jobs/pending/logs after operation: %d/%d/%d %v", queue, work, logs, err)
 		}
@@ -282,12 +282,12 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	// Fail after consuming the request grant and inserting its native queue,
 	// but before persisting the private work row. All changes must roll back.
 	exec(`CREATE FUNCTION fixture_reject_stack_work() RETURNS trigger LANGUAGE plpgsql AS $$
- BEGIN IF new.family='` + store.LegacyTablePrefix + `stack_config_work' THEN RAISE EXCEPTION 'fixture work row rejection'; END IF; RETURN new; END $$;
- CREATE TRIGGER fixture_reject_stack_work BEFORE INSERT ON ` + store.LegacyTablePrefix + `deployment_doc FOR EACH ROW EXECUTE FUNCTION fixture_reject_stack_work()`)
+ BEGIN RAISE EXCEPTION 'fixture work row rejection'; END $$;
+ CREATE TRIGGER fixture_reject_stack_work BEFORE INSERT ON deploy_stack_config_works FOR EACH ROW EXECUTE FUNCTION fixture_reject_stack_work()`)
 	submit(target, authenticated, headers, 200, "201")
 	assertJobs(0)
 	assertConsumed(false)
-	exec("DROP TRIGGER fixture_reject_stack_work ON " + store.LegacyTablePrefix + "deployment_doc")
+	exec("DROP TRIGGER fixture_reject_stack_work ON deploy_stack_config_works")
 	id := portalText(submit(target, authenticated, headers, 200, "200"), "jobId")
 	if id == "" {
 		t.Fatal("original approved request did not return a stack log identifier")

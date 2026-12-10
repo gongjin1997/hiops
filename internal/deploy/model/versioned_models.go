@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hiops/internal/store"
 	"net/http"
 	"sort"
 	"strconv"
@@ -32,9 +31,18 @@ func (s Service) RegisterVersionedModels(m *http.ServeMux, access func(http.Hand
 }
 
 func loadFamilyDocsForApp(ctx context.Context, tx *sql.Tx, family, app string) ([]contract.Document, error) {
-	rows, err := tx.QueryContext(ctx,
-		`SELECT payload FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND payload->>'appId'=$2 ORDER BY seq DESC`,
-		family, app)
+	table, hasFamily := contract.TableForFamily(family)
+	var rows *sql.Rows
+	var err error
+	if hasFamily {
+		rows, err = tx.QueryContext(ctx,
+			`SELECT payload FROM `+table+` WHERE family=$1 AND payload->>'appId'=$2 ORDER BY seq DESC`,
+			family, app)
+	} else {
+		rows, err = tx.QueryContext(ctx,
+			`SELECT payload FROM `+table+` WHERE payload->>'appId'=$1 ORDER BY seq DESC`,
+			app)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -176,12 +184,12 @@ func (s Service) deleteVersionedModel(r *http.Request, in contract.Document) (co
 		return contract.Reply{}, err
 	}
 	if _, err := tx.ExecContext(r.Context(),
-		`DELETE FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2`, contract.VersionedModelFamily, amID); err != nil {
+		`DELETE FROM deploy_template_versions WHERE id=$1`, amID); err != nil {
 		return contract.Reply{}, err
 	}
 	// Remove bridged legacy document if present.
 	_, _ = tx.ExecContext(r.Context(),
-		`DELETE FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, contract.ModelFamily, amID, app)
+		`DELETE FROM deploy_templates WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, contract.ModelFamily, amID, app)
 
 	if err := tx.Commit(); err != nil {
 		return contract.Reply{}, err
@@ -532,11 +540,11 @@ func (s Service) deleteVersionedGroup(r *http.Request, in contract.Document) (co
 		return contract.Reply{}, err
 	}
 	if _, err := tx.ExecContext(r.Context(),
-		`DELETE FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2`, contract.VersionedModelGroupFamily, groupID); err != nil {
+		`DELETE FROM deploy_run_group_versions WHERE id=$1`, groupID); err != nil {
 		return contract.Reply{}, err
 	}
 	_, _ = tx.ExecContext(r.Context(),
-		`DELETE FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, contract.ModelGroupFamily, groupID, app)
+		`DELETE FROM deploy_run_groups WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, contract.ModelGroupFamily, groupID, app)
 
 	if err := tx.Commit(); err != nil {
 		return contract.Reply{}, err

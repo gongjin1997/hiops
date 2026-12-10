@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"hiops/internal/httpx"
-	hiopsstore "hiops/internal/store"
 	"net/http"
 	"path"
 	"slices"
@@ -110,7 +109,7 @@ func (s Service) pullTemplateObjects(r *http.Request, in contract.Document) (con
 			return contract.Reply{}, err
 		}
 		var foreign bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+hiopsstore.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2)`, contract.ModelGroupFamily, groupID).Scan(&foreign); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deploy_run_groups WHERE family=$1 AND id=$2)`, contract.ModelGroupFamily, groupID).Scan(&foreign); err != nil {
 			return contract.Reply{}, err
 		}
 		if foreign {
@@ -223,7 +222,7 @@ func (s Service) readReferencedModelOnce(ctx context.Context, prefix, app, id st
 	m := models[id]
 	if m == nil {
 		var owner string
-		err := s.DB.QueryRowContext(ctx, `SELECT coalesce(payload->>'appId','') FROM `+hiopsstore.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2`, contract.ModelFamily, id).Scan(&owner)
+		err := s.DB.QueryRowContext(ctx, `SELECT coalesce(payload->>'appId','') FROM deploy_templates WHERE family=$1 AND id=$2`, contract.ModelFamily, id).Scan(&owner)
 		if err == nil {
 			if owner != app {
 				return contract.ModelError("不能导入其他应用下的模板文件")
@@ -299,7 +298,7 @@ func ImportBundleMember(ctx context.Context, tx *sql.Tx, app, actor, id string, 
 	}
 	if pull && existing == nil {
 		var foreign bool
-		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+hiopsstore.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2)`, contract.ModelFamily, id).Scan(&foreign); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deploy_templates WHERE family=$1 AND id=$2)`, contract.ModelFamily, id).Scan(&foreign); err != nil {
 			return "", err
 		}
 		if foreign {

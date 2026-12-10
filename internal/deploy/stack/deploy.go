@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/store"
-
 	"hiops/internal/deploy/contract"
 )
 
@@ -243,8 +241,8 @@ func selectStackCommand(stack contract.Document, name string) (contract.Document
 
 func (s Service) readOwnedStack(ctx context.Context, app, id string) (contract.Document, error) {
 	var raw []byte
-	err := s.DB.QueryRowContext(ctx, "SELECT payload FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3",
-		contract.StackDataFamily, id, app).Scan(&raw)
+	err := s.DB.QueryRowContext(ctx, "SELECT payload FROM deploy_stack_entries WHERE id=$1 AND payload->>'appId'=$2",
+		id, app).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, contract.ModelError("运维堆栈不存在或不可访问")
 	}
@@ -283,7 +281,7 @@ func (s Service) RefreshStackScript(ctx context.Context, app, stack, logID strin
 	defer tx.Rollback()
 	var key string
 	var raw []byte
-	err = tx.QueryRowContext(ctx, "SELECT id, payload FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND payload->>'appId'=$2"+
+	err = tx.QueryRowContext(ctx, "SELECT id, payload FROM deploy_stack_logs WHERE family=$1 AND payload->>'appId'=$2"+
 		" AND payload->>'stackId'=$3 AND ($4='' OR id=$4) AND payload->>'executor'=$5 AND payload->>'status'='running' ORDER BY seq LIMIT 1",
 		contract.StackLogFamily, app, stack, logID, stackUnifiedExecutor).Scan(&key, &raw)
 	if errors.Is(err, sql.ErrNoRows) {

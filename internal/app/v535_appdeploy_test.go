@@ -16,7 +16,6 @@ import (
 	"hiops/internal/deploy"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
-	"hiops/internal/store"
 )
 
 func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
@@ -145,7 +144,7 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 	}
 	for _, row := range legacyRows {
 		raw, _ := json.Marshal(row)
-		if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES('ops_component_template_t',$1,$2)`, row["id"], string(raw)); err != nil {
+		if _, err := s.DB.Exec(`INSERT INTO deploy_templates(family,id,payload) VALUES('ops_component_template_t',$1,$2)`, row["id"], string(raw)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -445,13 +444,13 @@ END $$;
 		}
 		jobID, _ := dep["jobId"].(string)
 		for i := 0; i < 10; i++ {
-			_, _ = s.DB.Exec(`UPDATE ` + store.LegacyTablePrefix + `deployment_doc SET payload=payload - 'controlCheckedAt' WHERE family='dp_appmodel_job_t'`)
+			_, _ = s.DB.Exec(`UPDATE deploy_stacks SET payload=payload - 'controlCheckedAt' WHERE family='dp_appmodel_job_t'`)
 			if err := s.ReconcileLegacyAppDeploy(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 		}
 		var status, detail string
-		if err := s.DB.QueryRow(`SELECT payload->>'status', coalesce(payload->>'errMsg','') FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&status, &detail); err != nil {
+		if err := s.DB.QueryRow(`SELECT payload->>'status', coalesce(payload->>'errMsg','') FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&status, &detail); err != nil {
 			t.Fatal(err)
 		}
 		return status, detail
@@ -579,7 +578,7 @@ END $$;
 		t.Fatalf("expected omitted sslmode to default to verify-full and fail against non-TLS PG, got status=%q", stNoTLS)
 	}
 	var warnModelID string
-	if err := s.DB.QueryRow(`SELECT id FROM ` + store.LegacyTablePrefix + `deployment_doc WHERE family='dp_appmodel_t' AND payload->>'amName'='sqltool-v1' LIMIT 1`).Scan(&warnModelID); err != nil {
+	if err := s.DB.QueryRow(`SELECT id FROM deploy_templates WHERE family='dp_appmodel_t' AND payload->>'amName'='sqltool-v1' LIMIT 1`).Scan(&warnModelID); err != nil {
 		t.Fatal(err)
 	}
 	txVal, err := s.DB.BeginTx(t.Context(), nil)

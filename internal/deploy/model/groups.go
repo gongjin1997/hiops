@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"hiops/internal/store"
 	"net/http"
 	"time"
 
@@ -45,16 +44,30 @@ func (s Service) listGroups(r *http.Request, in contract.Document, family string
 	}
 	defer tx.Rollback()
 	app := contract.AppID(r)
-	where := ` FROM ` + store.LegacyTablePrefix + `deployment_doc
+	table, hasFamily := contract.TableForFamily(family)
+	var where string
+	var args []any
+	var limitClause string
+	if hasFamily {
+		where = ` FROM ` + table + `
 WHERE family=$1 AND payload->>'appId'=$2 AND ($3='' OR id=$3)
  AND ($4='' OR payload->>'groupName'=$4) AND ($5='' OR payload->>'serviceName'=$5)
  AND ($6='' OR payload->>'microService'=$6) AND ($7='' OR payload->>'groupId'=$7)`
-	args := []any{family, app, in.String("id"), in.String("groupName"), in.String("serviceName"), in.String("microService"), in.String("groupId")}
+		args = []any{family, app, in.String("id"), in.String("groupName"), in.String("serviceName"), in.String("microService"), in.String("groupId")}
+		limitClause = " ORDER BY payload->>'createTime' DESC NULLS LAST,seq DESC LIMIT $8 OFFSET $9"
+	} else {
+		where = ` FROM ` + table + `
+WHERE payload->>'appId'=$1 AND ($2='' OR id=$2)
+ AND ($3='' OR payload->>'groupName'=$3) AND ($4='' OR payload->>'serviceName'=$4)
+ AND ($5='' OR payload->>'microService'=$5) AND ($6='' OR payload->>'groupId'=$6)`
+		args = []any{app, in.String("id"), in.String("groupName"), in.String("serviceName"), in.String("microService"), in.String("groupId")}
+		limitClause = " ORDER BY payload->>'createTime' DESC NULLS LAST,seq DESC LIMIT $7 OFFSET $8"
+	}
 	var total int
 	if err = tx.QueryRowContext(ctx, "SELECT count(*)"+where, args...).Scan(&total); err != nil {
 		return contract.Reply{}, err
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT id,payload"+where+" ORDER BY payload->>'createTime' DESC NULLS LAST,seq DESC LIMIT $8 OFFSET $9", append(args, size, (page-1)*size)...)
+	rows, err := tx.QueryContext(ctx, "SELECT id,payload"+where+limitClause, append(args, size, (page-1)*size)...)
 	if err != nil {
 		return contract.Reply{}, err
 	}
@@ -118,7 +131,7 @@ func (s Service) writeGroup(r *http.Request, in contract.Document, update bool) 
 		return contract.Reply{}, err
 	}
 	var duplicate bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodelgroup_t'
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deploy_run_groups WHERE family='dp_appmodelgroup_t'
  AND payload->>'appId'=$1 AND payload->>'groupName'=$2 AND payload->>'groupVersion'=$3 AND id<>$4)`, app, group.String("groupName"), group.String("groupVersion"), id).Scan(&duplicate)
 	if err != nil {
 		return contract.Reply{}, err
@@ -128,7 +141,7 @@ func (s Service) writeGroup(r *http.Request, in contract.Document, update bool) 
 	}
 	delete(group, "packageFile")
 	delete(group, "stepParams")
-	if _, err = tx.ExecContext(ctx, `DELETE FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, contract.GroupArchiveFamily, id, app); err != nil {
+	if _, err = tx.ExecContext(ctx, `DELETE FROM deploy_run_groups WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, contract.GroupArchiveFamily, id, app); err != nil {
 		return contract.Reply{}, err
 	}
 	if err = contract.SaveDocument(ctx, tx, contract.ModelGroupFamily, id, group); err != nil {
@@ -156,7 +169,7 @@ func (s Service) deleteGroup(r *http.Request, in contract.Document) (contract.Re
 		return contract.Reply{}, err
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `DELETE FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, contract.ModelGroupFamily, id, contract.AppID(r))
+	result, err := tx.ExecContext(ctx, `DELETE FROM deploy_run_groups WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, contract.ModelGroupFamily, id, contract.AppID(r))
 	if err != nil {
 		return contract.Reply{}, err
 	}
@@ -167,7 +180,7 @@ func (s Service) deleteGroup(r *http.Request, in contract.Document) (contract.Re
 	if n == 0 {
 		return contract.Reply{}, contract.ModelError("运行组不存在或不在当前应用")
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, contract.GroupArchiveFamily, id, contract.AppID(r)); err != nil {
+	if _, err = tx.ExecContext(ctx, `DELETE FROM deploy_run_groups WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, contract.GroupArchiveFamily, id, contract.AppID(r)); err != nil {
 		return contract.Reply{}, err
 	}
 	if err = tx.Commit(); err != nil {

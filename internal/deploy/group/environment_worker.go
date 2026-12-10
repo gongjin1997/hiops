@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	hiopsstore "hiops/internal/store"
 	"net/http"
 	"time"
 
@@ -70,37 +69,57 @@ func (s Service) claimEnvironmentBatch(ctx context.Context, app, project string)
 	configured := s.StackCommandExec.State != nil
 	now := time.Now()
 	claimAt := contract.WorkerTimestamp(now)
-	rows, err := s.DB.QueryContext(ctx, `WITH ready AS (
+	rows, err := s.DB.QueryContext(ctx, `WITH ready_logs AS (
  SELECT d.family,d.id,
   coalesce(nullif(d.payload->>'lastUpdateBy',''),nullif(d.payload->>'createBy',''),nullif(d.payload->>'createdBy',''),d.payload->>'userId','') AS actor,
-  coalesce(d.payload->>'executor','') AS executor,coalesce(d.payload->>'stackId','') AS stack
- FROM `+hiopsstore.LegacyTablePrefix+`deployment_doc d
- WHERE coalesce(nullif(d.payload->>'appId',''),d.payload->>'appid')=$1
+  coalesce(d.payload->>'executor','') AS executor,coalesce(d.payload->>'stackId','') AS stack,
+  coalesce(d.payload->>'workerCheckedAt','') AS checked_at,d.seq
+ FROM deploy_stack_logs d
+ WHERE $7::boolean AND d.family=$4
+ AND coalesce(nullif(d.payload->>'appId',''),d.payload->>'appid')=$1
  AND (d.payload->>'workerCheckedAt' IS NULL OR d.payload->>'workerCheckedAt'<$6)
- AND (($7::boolean AND d.family=$4 AND d.payload->>'executor'='unified-exec' AND d.payload->>'status'='running')
-  OR (d.family=$2 AND lower(d.payload->>'status') IN ('create','running')
-    AND coalesce(d.payload->>'stopScope','')<>'scheduler' AND EXISTS (
-    SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.payload->'groupMembers')='array'
-      THEN d.payload->'groupMembers' ELSE '[]'::jsonb END) m
-    JOIN `+hiopsstore.LegacyTablePrefix+`deployment_doc j ON j.family=$3 AND j.payload->>'appId'=$1
-     AND coalesce(j.payload->>'parentId','')=''
-     AND (j.payload->>'groupId'=d.id OR (d.payload->>'jobName'<>'' AND j.payload->>'groupId'=d.payload->>'jobName'))
-     AND (j.id=m->>'jobId' OR (coalesce(m->>'jobId','')='' AND m->>'jobName'<>'' AND j.payload->>'jobName'=m->>'jobName'))
-    WHERE lower(j.payload->>'status') IN ('success','fail','stop','timeout')
-     AND coalesce(j.payload->>'stopScope','')<>'scheduler'
-     AND (lower(coalesce(m->>'status','')) NOT IN ('success','fail','stop','timeout')
-       OR (lower(m->>'status')=lower(j.payload->>'status') AND NOT EXISTS (
-        SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.payload->'groupMembers')='array'
-          THEN d.payload->'groupMembers' ELSE '[]'::jsonb END) other
-        WHERE lower(coalesce(other->>'status','')) NOT IN ('success','fail','stop','timeout')))))))
+ AND d.payload->>'executor'='unified-exec' AND d.payload->>'status'='running'
  ORDER BY coalesce(d.payload->>'workerCheckedAt',''),d.seq LIMIT 12
  FOR UPDATE OF d SKIP LOCKED
-), selected AS (
- UPDATE `+hiopsstore.LegacyTablePrefix+`deployment_doc d SET payload=jsonb_set(d.payload,'{workerCheckedAt}',to_jsonb($5::text))
- FROM ready WHERE ready.family=d.family AND ready.id=d.id
- RETURNING d.family,d.id,ready.actor,ready.executor,ready.stack
+), selected_logs AS (
+ UPDATE deploy_stack_logs d SET payload=jsonb_set(d.payload,'{workerCheckedAt}',to_jsonb($5::text))
+ FROM ready_logs r WHERE r.family=d.family AND r.id=d.id
+ RETURNING d.family,d.id,r.actor,r.executor,r.stack,r.checked_at,r.seq
+), ready_groups AS (
+ SELECT d.id,
+  coalesce(nullif(d.payload->>'lastUpdateBy',''),nullif(d.payload->>'createBy',''),nullif(d.payload->>'createdBy',''),d.payload->>'userId','') AS actor,
+  coalesce(d.payload->>'executor','') AS executor,coalesce(d.payload->>'stackId','') AS stack,
+  coalesce(d.payload->>'workerCheckedAt','') AS checked_at,d.seq
+ FROM deploy_run_group_stacks d
+ WHERE coalesce(nullif(d.payload->>'appId',''),d.payload->>'appid')=$1
+ AND (d.payload->>'workerCheckedAt' IS NULL OR d.payload->>'workerCheckedAt'<$6)
+ AND lower(d.payload->>'status') IN ('create','running')
+ AND coalesce(d.payload->>'stopScope','')<>'scheduler' AND EXISTS (
+  SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.payload->'groupMembers')='array'
+    THEN d.payload->'groupMembers' ELSE '[]'::jsonb END) m
+  JOIN deploy_stacks j ON j.family=$3 AND j.payload->>'appId'=$1
+   AND coalesce(j.payload->>'parentId','')=''
+   AND (j.payload->>'groupId'=d.id OR (d.payload->>'jobName'<>'' AND j.payload->>'groupId'=d.payload->>'jobName'))
+   AND (j.id=m->>'jobId' OR (coalesce(m->>'jobId','')='' AND m->>'jobName'<>'' AND j.payload->>'jobName'=m->>'jobName'))
+  WHERE lower(j.payload->>'status') IN ('success','fail','stop','timeout')
+   AND coalesce(j.payload->>'stopScope','')<>'scheduler'
+   AND (lower(coalesce(m->>'status','')) NOT IN ('success','fail','stop','timeout')
+     OR (lower(m->>'status')=lower(j.payload->>'status') AND NOT EXISTS (
+      SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.payload->'groupMembers')='array'
+        THEN d.payload->'groupMembers' ELSE '[]'::jsonb END) other
+      WHERE lower(coalesce(other->>'status','')) NOT IN ('success','fail','stop','timeout')))))
+ ORDER BY coalesce(d.payload->>'workerCheckedAt',''),d.seq LIMIT 12
+ FOR UPDATE OF d SKIP LOCKED
+), selected_groups AS (
+ UPDATE deploy_run_group_stacks d SET payload=jsonb_set(d.payload,'{workerCheckedAt}',to_jsonb($5::text))
+ FROM ready_groups r WHERE r.id=d.id
+ RETURNING $2::text AS family,d.id,r.actor,r.executor,r.stack,r.checked_at,r.seq
+), combined AS (
+ SELECT family,id,actor,executor,stack,checked_at,seq FROM selected_logs
+ UNION ALL
+ SELECT family,id,actor,executor,stack,checked_at,seq FROM selected_groups
 )
-SELECT family,id,actor,executor,stack FROM selected`,
+SELECT family,id,actor,executor,stack FROM combined ORDER BY checked_at,seq LIMIT 12`,
 		app, contract.ModelGroupJobFamily, contract.ModelJobFamily, contract.StackLogFamily, claimAt, contract.WorkerTimestamp(now.Add(-5*time.Second)), configured)
 	if err != nil {
 		return nil, err

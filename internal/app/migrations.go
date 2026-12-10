@@ -187,6 +187,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 135, Name: "迁移旧软件发布记录并删除无用环境历史表", DDL: dropLegacyEnvDeadTablesSchema, PerEnvironment: true},
 		{Version: 136, Name: "配置中心多类 JSONB 共表拆分为五张独立表", DDL: configcenter.SplitSchema, PerEnvironment: true},
 		{Version: 137, Name: "资产管理多类 JSONB 共表拆分为十二张独立表", DDL: cmdb.SplitSchema, PerEnvironment: true},
+		{Version: 138, Name: "应用部署多类 JSONB 共表拆分为十一张独立表", DDL: deploy.SplitSchema, PerEnvironment: true},
 	}
 }
 

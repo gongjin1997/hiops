@@ -376,18 +376,32 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if selectedTypes[ExecTypeDeployStack] {
-			rows, err := envDB.QueryContext(ctx, `SELECT id, family,
- coalesce(payload->>'jobName', payload->>'amName', payload->>'groupName', id),
- coalesce(payload->>'amName', payload->>'groupName', payload->>'appId', ''),
- coalesce(payload->>'targetEnvironment', ''),
- coalesce(payload->>'status', ''),
- coalesce(payload->>'createBy', ''),
- coalesce(payload->>'createDate', payload->>'createTime', ''),
- coalesce(payload->>'endDate', payload->>'endTime', ''),
- coalesce(payload->>'changePlanId', '')
- FROM `+store.LegacyTablePrefix+`deployment_doc
- WHERE family IN ('dp_appmodel_job_t', 'dp_appmodel_group_job_t')
- ORDER BY seq DESC LIMIT 500`)
+			rows, err := envDB.QueryContext(ctx, `SELECT id, family, name, obj, target_env, status, actor, start_str, end_str, change_id FROM (
+ SELECT id, family,
+  coalesce(payload->>'jobName', payload->>'amName', payload->>'groupName', id) AS name,
+  coalesce(payload->>'amName', payload->>'groupName', payload->>'appId', '') AS obj,
+  coalesce(payload->>'targetEnvironment', '') AS target_env,
+  coalesce(payload->>'status', '') AS status,
+  coalesce(payload->>'createBy', '') AS actor,
+  coalesce(payload->>'createDate', payload->>'createTime', '') AS start_str,
+  coalesce(payload->>'endDate', payload->>'endTime', '') AS end_str,
+  coalesce(payload->>'changePlanId', '') AS change_id,
+  seq
+ FROM deploy_stacks
+ WHERE family = 'dp_appmodel_job_t'
+ UNION ALL
+ SELECT id, 'dp_appmodelgroupjob_t' AS family,
+  coalesce(payload->>'jobName', payload->>'amName', payload->>'groupName', id) AS name,
+  coalesce(payload->>'amName', payload->>'groupName', payload->>'appId', '') AS obj,
+  coalesce(payload->>'targetEnvironment', '') AS target_env,
+  coalesce(payload->>'status', '') AS status,
+  coalesce(payload->>'createBy', '') AS actor,
+  coalesce(payload->>'createDate', payload->>'createTime', '') AS start_str,
+  coalesce(payload->>'endDate', payload->>'endTime', '') AS end_str,
+  coalesce(payload->>'changePlanId', '') AS change_id,
+  seq
+ FROM deploy_run_group_stacks
+) t ORDER BY seq DESC LIMIT 500`)
 			if err != nil {
 				httpx.InternalError(w, err)
 				return
@@ -408,7 +422,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 					fin = &t
 				}
 				summary := "单模板堆栈"
-				if family == "dp_appmodel_group_job_t" {
+				if family == "dp_appmodelgroupjob_t" {
 					summary = "运行组堆栈"
 				}
 				if changeID != "" {
@@ -656,7 +670,11 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 		defer cleanup()
 		var family string
 		var raw json.RawMessage
-		err = envDB.QueryRowContext(ctx, `SELECT family, payload FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family IN ('dp_appmodel_job_t','dp_appmodel_group_job_t') AND id=$1`, id).Scan(&family, &raw)
+		err = envDB.QueryRowContext(ctx, `SELECT family, payload FROM (
+ SELECT family, payload FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1
+ UNION ALL
+ SELECT 'dp_appmodelgroupjob_t' AS family, payload FROM deploy_run_group_stacks WHERE id=$1
+) t LIMIT 1`, id).Scan(&family, &raw)
 		if errors.Is(err, sql.ErrNoRows) {
 			httpx.Fail(w, http.StatusNotFound, "部署堆栈执行记录不存在")
 			return

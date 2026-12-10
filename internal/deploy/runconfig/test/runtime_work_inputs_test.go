@@ -15,7 +15,7 @@ import (
 
 func TestRuntimeWorkInputsSealedAndScoped(t *testing.T) {
 	db := modelDB(t)
-	if _, err := db.Exec(runconfig.RuntimeWorkSchema + `
+	if _, err := db.Exec(runconfig.RuntimeWorkSplitSchema + `
  CREATE TABLE ` + store.LegacyTablePrefix + `engineering_snapshot_key(singleton boolean PRIMARY KEY, material bytea NOT NULL);
  INSERT INTO ` + store.LegacyTablePrefix + `engineering_snapshot_key VALUES(true,decode(repeat('56',32),'hex'));`); err != nil {
 		t.Fatal(err)
@@ -53,7 +53,7 @@ func TestRuntimeWorkInputsSealedAndScoped(t *testing.T) {
 	}
 	var stored, public []byte
 	if err := tx.QueryRowContext(ctx, `SELECT w.sealed_inputs,d.payload FROM `+store.LegacyTablePrefix+`appmodel_runtime_work w
- JOIN `+store.LegacyTablePrefix+`deployment_doc d ON (d.family,d.id)=(w.family,w.job_id) WHERE w.job_id=$1`, work.JobID).Scan(&stored, &public); err != nil {
+ JOIN deploy_stacks d ON (d.family,d.id)=(w.family,w.job_id) WHERE w.job_id=$1`, work.JobID).Scan(&stored, &public); err != nil {
 		t.Fatal(err)
 	}
 	if len(stored) < 2 || stored[0] != 2 || bytes.Contains(stored, []byte(private)) || bytes.Contains(public, []byte(private)) {
@@ -118,7 +118,7 @@ func TestRuntimeWorkInputsSealedAndScoped(t *testing.T) {
 	if err := tx.QueryRowContext(ctx, `SELECT sealed_inputs FROM `+store.LegacyTablePrefix+`appmodel_runtime_work WHERE job_id=$1`, work.JobID).Scan(&stored); err != nil || len(stored) == 0 || stored[0] != 1 {
 		t.Fatal("configured installation key did not take precedence on a new seal", err)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2`, contract.ModelJobFamily, work.JobID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM deploy_stacks WHERE family=$1 AND id=$2`, contract.ModelJobFamily, work.JobID); err != nil {
 		t.Fatal(err)
 	}
 	if _, found, err := svc.ReadRuntimeWork(ctx, tx, work.JobID, work.AppID); err != nil || found {

@@ -369,8 +369,9 @@ func TestEngineeringImportedGroupDeployAndRetry(t *testing.T) {
 	h := s.Handler(nil)
 	admin := loginProjectionUser(t, h, "admin")
 	if _, err = db.Exec(`INSERT INTO legacy_deploy_project(id,name,version) VALUES ('group-eng','原运行组工程','1');
- INSERT INTO ` + store.LegacyTablePrefix + `deployment_doc(family,id,payload) VALUES
- ('dp_appmodel_t','group-member','{"amId":"group-member","amName":"组内控制步骤","appId":"main","steps":[{"stepType":"startStep","stepName":"开始"}]}'),
+ INSERT INTO deploy_templates(family,id,payload) VALUES
+ ('dp_appmodel_t','group-member','{"amId":"group-member","amName":"组内控制步骤","appId":"main","steps":[{"stepType":"startStep","stepName":"开始"}]}');
+ INSERT INTO deploy_run_groups(family,id,payload) VALUES
  ('dp_appmodelgroup_t','deployment-group','{"id":"deployment-group","groupName":"运行组","appId":"main","amMembers":[{"amId":"group-member","aliaName":"first"}]}');
  INSERT INTO legacy_deploy_service_log(id,project_id,app_id,service_id,service_name,deploy_type,deploy_level,batch_id,stage,status,deploy_parameter)
  VALUES ('group-row','group-eng','main','registry-row-id','运行组','appDeploy','M2',1,'deploy','suspend',
@@ -389,7 +390,7 @@ func TestEngineeringImportedGroupDeployAndRetry(t *testing.T) {
 		}
 		var id, state, child string
 		err = db.QueryRow(`SELECT d.id,l.status,d.payload#>>'{groupMembers,0,jobId}' FROM legacy_deploy_service_log l
- JOIN `+store.LegacyTablePrefix+`deployment_doc d ON d.id=l.callback_parameter::jsonb->>'id' AND d.family='dp_appmodelgroupjob_t'
+ JOIN deploy_run_group_stacks d ON d.id=l.callback_parameter::jsonb->>'id'
  WHERE l.id='group-row' AND l.callback_parameter::jsonb->>'templateType'='groupModel' AND d.payload->>'appId'='main'`).Scan(&id, &state, &child)
 		if err != nil || state != "success" || child == "" || id == first {
 			t.Fatal(id, state, child, err)
@@ -536,7 +537,7 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 				t.Fatalf("engineering worker did not admit its own approved work: %v", err)
 			}
 			var state, savedAction, savedActor, app string
-			err = s.DB.QueryRowContext(ctx, "SELECT i.state,w.action,w.actor,w.app_id FROM "+store.LegacyTablePrefix+"engineering_items i JOIN "+store.LegacyTablePrefix+"appmodel_runtime_work w ON w.job_id=i.receipt->>'jobId' OR EXISTS(SELECT 1 FROM "+store.LegacyTablePrefix+"deployment_doc d WHERE d.family='dp_appmodel_job_t' AND d.id=w.job_id AND d.payload->>'groupId'=i.receipt->>'id') WHERE i.run_id=$1 AND i.service='approved'", run).
+			err = s.DB.QueryRowContext(ctx, "SELECT i.state,w.action,w.actor,w.app_id FROM "+store.LegacyTablePrefix+"engineering_items i JOIN "+store.LegacyTablePrefix+"appmodel_runtime_work w ON w.job_id=i.receipt->>'jobId' OR EXISTS(SELECT 1 FROM deploy_stacks d WHERE d.family='dp_appmodel_job_t' AND d.id=w.job_id AND d.payload->>'groupId'=i.receipt->>'id') WHERE i.run_id=$1 AND i.service='approved'", run).
 				Scan(&state, &savedAction, &savedActor, &app)
 			if err != nil || state != "watch" || savedAction != action || savedActor != actor.ID || app != "main" {
 				var detail string
@@ -1231,7 +1232,7 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 			}
 			var modelJob, engineeringState, modelState, origin, ownerID, workApp, binding string
 			err = s.DB.QueryRow(`SELECT d.id,i.state,d.payload->>'status',w.action,w.actor,w.app_id,w.binding
- FROM `+store.LegacyTablePrefix+`engineering_items i JOIN `+store.LegacyTablePrefix+`deployment_doc d ON d.id=i.receipt->>'jobId' AND d.family='dp_appmodel_job_t'
+ FROM `+store.LegacyTablePrefix+`engineering_items i JOIN deploy_stacks d ON d.id=i.receipt->>'jobId' AND d.family='dp_appmodel_job_t'
  JOIN `+store.LegacyTablePrefix+`appmodel_runtime_work w ON w.job_id=d.id WHERE i.service='install-service'`).
 				Scan(&modelJob, &engineeringState, &modelState, &origin, &ownerID, &workApp, &binding)
 			if err != nil || engineeringState != "watch" || modelState != "create" || origin != action || ownerID != actor.ID || workApp != app || binding == "" {
@@ -1264,14 +1265,14 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 					t.Fatal("graph admitted a native installation after permission revocation")
 				}
 				var state string
-				if err := s.DB.QueryRow(`SELECT payload->>'status' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_task_t' AND payload->>'jobId'=$1 AND payload->>'taskType'='installMinion'`, modelJob).Scan(&state); err != nil || state != "fail" {
+				if err := s.DB.QueryRow(`SELECT payload->>'status' FROM deploy_stack_tasks WHERE family='dp_appmodel_task_t' AND payload->>'jobId'=$1 AND payload->>'taskType'='installMinion'`, modelJob).Scan(&state); err != nil || state != "fail" {
 					t.Fatalf("install task did not record the revoked admission: %s %v", state, err)
 				}
 				return
 			}
 			var target, targetProject, targetApp, parentAction, parentActor, nativeJob, modelTask, queueState string
 			err = s.DB.QueryRow(`SELECT c.id,p.payload->>'project',p.payload->>'appid',p.payload->>'modelAction',p.payload->>'createdBy',p.id,p.payload->>'modelTask',q.status
- FROM `+store.LegacyTablePrefix+`deployment_doc p JOIN `+store.LegacyTablePrefix+`deployment_doc c ON c.family='iac_sub_job_t' AND c.payload->>'parentJobId'=p.id
+ FROM deploy_stacks p JOIN deploy_stack_tasks c ON c.family='iac_sub_job_t' AND c.payload->>'parentJobId'=p.id
  JOIN relay_node_agent_installs q ON q.id=c.id
  JOIN `+store.LegacyTablePrefix+`appmodel_runtime_work w ON w.job_id=p.payload->>'modelJob' AND w.pending_task=p.payload->>'modelTask' AND w.pending_request IS NOT NULL
  WHERE p.family='iac_job_t' AND p.payload->>'modelJob'=$1 AND p.payload->>'executor'=$2`, modelJob, deploy.IACInstallMinionExecutor).
@@ -1392,7 +1393,7 @@ VALUES($1,'catalog-engineering',$2,$1,'Fixture model',$3,'appDeploy','M3',1,'sus
 			}
 			var jobID, state, origin, admittedActor, admittedApp, binding string
 			err = s.DB.QueryRowContext(ctx, `SELECT d.id,i.state,w.action,w.actor,w.app_id,w.binding
-FROM `+store.LegacyTablePrefix+`engineering_items i JOIN `+store.LegacyTablePrefix+`deployment_doc d ON d.id=i.receipt->>'jobId' AND d.family='dp_appmodel_job_t'
+FROM `+store.LegacyTablePrefix+`engineering_items i JOIN deploy_stacks d ON d.id=i.receipt->>'jobId' AND d.family='dp_appmodel_job_t'
 JOIN `+store.LegacyTablePrefix+`appmodel_runtime_work w ON w.job_id=d.id WHERE i.service=$1`, serviceID).
 				Scan(&jobID, &state, &origin, &admittedActor, &admittedApp, &binding)
 			if err != nil || jobID == "" || state != "watch" || origin != action ||
@@ -1405,9 +1406,9 @@ JOIN `+store.LegacyTablePrefix+`appmodel_runtime_work w ON w.job_id=d.id WHERE i
 			checkWrites := func(want int) {
 				t.Helper()
 				var count int
-				if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc
-WHERE (family='dp_stack_group_t' AND (payload->>'modelJobId'=$1 OR payload->>'groupName'=$2))
- OR (family='dp_stack_data_t' AND (payload->>'modelJobId'=$1 OR payload->>'hostName'=$3))`,
+				if err := s.DB.QueryRowContext(ctx, `SELECT
+ (SELECT count(*) FROM deploy_stack_groups WHERE payload->>'modelJobId'=$1 OR payload->>'groupName'=$2)
+ +(SELECT count(*) FROM deploy_stack_entries WHERE payload->>'modelJobId'=$1 OR payload->>'hostName'=$3)`,
 					jobID, groupName, host).Scan(&count); err != nil || count != want {
 					t.Fatalf("catalog writes=%d, want %d: %v", count, want, err)
 				}
@@ -1428,7 +1429,7 @@ WHERE (family='dp_stack_group_t' AND (payload->>'modelJobId'=$1 OR payload->>'gr
 			checkWrites(0)
 			var taskID, stepState, successor string
 			err = s.DB.QueryRowContext(ctx, `SELECT t.id,t.payload->>'status',n.payload->>'status'
-FROM `+store.LegacyTablePrefix+`deployment_doc t JOIN `+store.LegacyTablePrefix+`deployment_doc n ON n.family=t.family
+FROM deploy_stack_tasks t JOIN deploy_stack_tasks n ON n.family=t.family
  AND n.payload->>'jobId'=t.payload->>'jobId' AND n.payload->>'taskType'='startStep'
 WHERE t.family='dp_appmodel_task_t' AND t.payload->>'jobId'=$1 AND t.payload->>'taskType'='createStack'`, jobID).
 				Scan(&taskID, &stepState, &successor)
@@ -1437,7 +1438,7 @@ WHERE t.family='dp_appmodel_task_t' AND t.payload->>'jobId'=$1 AND t.payload->>'
 			}
 			setCatalogGrants("")
 			for range 4 {
-				exec(`UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=payload-'controlCheckedAt' WHERE family='dp_appmodel_job_t' AND id=$1`, jobID)
+				exec(`UPDATE deploy_stacks SET payload=payload-'controlCheckedAt' WHERE family='dp_appmodel_job_t' AND id=$1`, jobID)
 				if err := s.ReconcileLegacyAppDeploy(ctx); err != nil {
 					t.Fatal(err)
 				}
@@ -1447,11 +1448,11 @@ WHERE t.family='dp_appmodel_task_t' AND t.payload->>'jobId'=$1 AND t.payload->>'
 			err = s.DB.QueryRowContext(ctx, `SELECT g.id,m.id,g.payload->'appStackId'->>0,g.payload->>'appModelId',
  m.payload->>'hostName',m.payload->>'hostIp',m.payload->>'port',l.payload->>'stackId',l.payload->>'status',
  m.payload->'command'->0->>'script'
-FROM `+store.LegacyTablePrefix+`deployment_doc g
-JOIN `+store.LegacyTablePrefix+`deployment_doc m ON m.family='dp_stack_data_t' AND m.payload->>'groupId'=g.id AND m.payload->>'appId'=$2
-JOIN `+store.LegacyTablePrefix+`deployment_doc l ON l.family='dp_appmodel_tasklog_t' AND l.id=m.payload->>'modelHostLogId'
+FROM deploy_stack_groups g
+JOIN deploy_stack_entries m ON m.payload->>'groupId'=g.id AND m.payload->>'appId'=$2
+JOIN deploy_stack_logs l ON l.family='dp_appmodel_tasklog_t' AND l.id=m.payload->>'modelHostLogId'
  AND l.payload->>'jobId'=$1 AND l.payload->>'taskId'=$3 AND l.payload->>'appId'=$2
-WHERE g.family='dp_stack_group_t' AND g.payload->>'modelJobId'=$1 AND g.payload->>'appId'=$2
+WHERE g.payload->>'modelJobId'=$1 AND g.payload->>'appId'=$2
  AND g.payload->>'modelTaskId'=$3 AND g.payload->>'createBy'=$4 AND g.payload->>'groupName'=$5`, jobID, app, taskID, actor.ID, groupName).
 				Scan(&gid, &child, &jobLink, &templateLink, &hostName, &ip, &portText, &loggedStack, &loggedState, &command)
 			if err != nil || gid == "" || child == "" || jobLink != jobID || templateLink != modelID || hostName != host || ip != address ||
@@ -1468,7 +1469,7 @@ WHERE g.family='dp_stack_group_t' AND g.payload->>'modelJobId'=$1 AND g.payload-
 			err = s.DB.QueryRowContext(ctx, `SELECT i.receipt->>'jobId',i.state,r.state,l.status,n.payload->>'status'
 FROM `+store.LegacyTablePrefix+`engineering_items i JOIN `+store.LegacyTablePrefix+`engineering_runs r ON r.id=i.run_id
 JOIN legacy_deploy_service_log l ON l.id=i.service
-JOIN `+store.LegacyTablePrefix+`deployment_doc n ON n.family='dp_appmodel_task_t' AND n.payload->>'taskType'='startStep'
+JOIN deploy_stack_tasks n ON n.family='dp_appmodel_task_t' AND n.payload->>'taskType'='startStep'
  AND n.payload->>'jobId'=i.receipt->>'jobId' WHERE i.service=$1`, serviceID).
 				Scan(&jobLinkFinal, &itemState, &runState, &serviceState, &successorState)
 			if err != nil || jobLinkFinal != jobID || itemState != "success" || runState != "success" ||
@@ -1638,7 +1639,7 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 				step := func(job, typ string) string {
 					t.Helper()
 					var state string
-					if err := s.DB.QueryRowContext(ctx, "SELECT payload->>'status' FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family='dp_appmodel_task_t' AND payload->>'jobId'=$1 AND payload->>'taskType'=$2", job, typ).Scan(&state); err != nil {
+					if err := s.DB.QueryRowContext(ctx, "SELECT payload->>'status' FROM deploy_stack_tasks WHERE family='dp_appmodel_task_t' AND payload->>'jobId'=$1 AND payload->>'taskType'=$2", job, typ).Scan(&state); err != nil {
 						t.Fatal(err)
 					}
 					return state
@@ -1646,7 +1647,7 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 				reconcile := func(job, expected string) {
 					t.Helper()
 					for range 10 {
-						exec("UPDATE "+store.LegacyTablePrefix+"deployment_doc SET payload=payload-'controlCheckedAt' WHERE family='dp_appmodel_job_t' AND id=$1", job)
+						exec("UPDATE deploy_stacks SET payload=payload-'controlCheckedAt' WHERE family='dp_appmodel_job_t' AND id=$1", job)
 						if err := s.ReconcileLegacyAppDeploy(ctx); err != nil {
 							t.Fatal(err)
 						}
@@ -1761,7 +1762,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, amID, string(raw)); err != nil {
+		if _, err := s.DB.Exec(`INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, amID, string(raw)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1801,7 +1802,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 	driveAll := func(n int) {
 		t.Helper()
 		for range n {
-			_, _ = s.DB.Exec(`UPDATE ` + store.LegacyTablePrefix + `deployment_doc SET payload=payload - 'controlCheckedAt' WHERE family='dp_appmodel_job_t'`)
+			_, _ = s.DB.Exec(`UPDATE deploy_stacks SET payload=payload - 'controlCheckedAt' WHERE family='dp_appmodel_job_t'`)
 			if err := s.ReconcileLegacyAppDeploy(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -1827,7 +1828,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 	driveAll(5)
 
 	var status string
-	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&status); err != nil || status != "success" {
+	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&status); err != nil || status != "success" {
 		t.Fatalf("model-script-api status=%q err=%v", status, err)
 	}
 	apiMu.Lock()
@@ -1837,10 +1838,10 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 	}
 	apiMu.Unlock()
 
-	// Ensure credentials are never persisted in deployment_doc logs or runtime_work pending_request.
+	// Ensure credentials are never persisted in deployment logs or runtime_work pending_request.
 	var leakedCount int
-	if err := s.DB.QueryRow(`SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc WHERE payload::text LIKE $1`, "%"+ruleSecret+"%").Scan(&leakedCount); err != nil || leakedCount != 0 {
-		t.Fatalf("sendAPI secret leaked into deployment_doc: count=%d err=%v", leakedCount, err)
+	if err := s.DB.QueryRow(`SELECT (SELECT count(*) FROM deploy_stacks WHERE payload::text LIKE $1)+(SELECT count(*) FROM deploy_stack_tasks WHERE payload::text LIKE $1)+(SELECT count(*) FROM deploy_stack_logs WHERE payload::text LIKE $1)`, "%"+ruleSecret+"%").Scan(&leakedCount); err != nil || leakedCount != 0 {
+		t.Fatalf("sendAPI secret leaked into deployment tables: count=%d err=%v", leakedCount, err)
 	}
 
 	// 1b. Migrated legacy signed step ("需重新配置认证") must fail execution without hitting upstream.
@@ -1850,7 +1851,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 	}, admin, 200, &migOut)
 	migJob := migOut["jobId"].(string)
 	driveAll(3)
-	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1`, migJob).Scan(&status); err != nil || status != "fail" {
+	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, migJob).Scan(&status); err != nil || status != "fail" {
 		t.Fatalf("migrated sendAPI status=%q want fail err=%v", status, err)
 	}
 
@@ -1861,7 +1862,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 	}, admin, 200, &blockedOut)
 	blockedJob := blockedOut["jobId"].(string)
 	driveAll(3)
-	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1`, blockedJob).Scan(&status); err != nil || status != "fail" {
+	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, blockedJob).Scan(&status); err != nil || status != "fail" {
 		t.Fatalf("blocked sendAPI status=%q want fail err=%v", status, err)
 	}
 	apiMu.Lock()
@@ -1900,7 +1901,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 		t.Fatalf("modifyJobStatus running failed: %+v", resumeOut)
 	}
 	driveAll(5)
-	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1`, pauseJob).Scan(&status); err != nil || status != "success" {
+	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, pauseJob).Scan(&status); err != nil || status != "success" {
 		t.Fatalf("resumed job status=%q want success err=%v", status, err)
 	}
 	apiMu.Lock()
@@ -1926,7 +1927,7 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 
 	// Seed a dialing AppModel with a built-in Salt script check ("uname -s").
 	dialModel := `{"amId":"dial-script-m","amName":"dial-script-m","amVersion":"1.0","amType":"app","appId":"` + app + `","steps":[{"stepName":"check-os","stepType":"script","scriptType":"sh","execUser":"root","script":"uname -s","hosts":["eng-salt-1"]}]}`
-	if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES('dp_appmodel_t','dial-script-m',$1::jsonb)`, dialModel); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','dial-script-m',$1::jsonb)`, dialModel); err != nil {
 		t.Fatal(err)
 	}
 	// Seed engineering project & service for dialingtest!
@@ -1950,7 +1951,7 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 		if _, err := s.ProcessEngineering(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		_, _ = s.DB.Exec(`UPDATE ` + store.LegacyTablePrefix + `deployment_doc SET payload=payload - 'controlCheckedAt' WHERE family='dp_appmodel_job_t'`)
+		_, _ = s.DB.Exec(`UPDATE deploy_stacks SET payload=payload - 'controlCheckedAt' WHERE family='dp_appmodel_job_t'`)
 		if err := s.ReconcileLegacyAppDeploy(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -1968,7 +1969,7 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 
 	// 2. Batch cancel propagates to in-flight local appDeploy job!
 	const cancelJob = "local-eng-inflight-job"
-	if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES
+	if _, err := s.DB.Exec(`INSERT INTO deploy_stacks(family,id,payload) VALUES
  ('dp_appmodel_job_t',$1,jsonb_build_object('jobId',$1::text,'appId',$2::text,'status','running','pluginType','local-model-script','createBy','initial-admin','taskList','[]'::jsonb))`, cancelJob, app); err != nil {
 		t.Fatal(err)
 	}
@@ -1990,7 +1991,7 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 		t.Fatalf("engineering batch cancel failed: %+v", cancelOut)
 	}
 	var jobStatus string
-	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1`, cancelJob).Scan(&jobStatus); err != nil || jobStatus != "stop" {
+	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, cancelJob).Scan(&jobStatus); err != nil || jobStatus != "stop" {
 		t.Fatalf("in-flight local appDeploy job was not stopped by batch cancel: status=%q err=%v", jobStatus, err)
 	}
 	// Reconcile engineering item so it reaches 'cancel' cleanly.
@@ -2272,7 +2273,7 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	agent(http.MethodPost, work.ID+"/result", "", work.Lease, stackResult(work, "0640"), 200)
 	// The result transaction has already published the original log before a reader polls it.
 	var status string
-	err = s.DB.QueryRowContext(ctx, "SELECT payload->>'status' FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family='dp_stack_log_t' AND id=$1", id).Scan(&status)
+	err = s.DB.QueryRowContext(ctx, "SELECT payload->>'status' FROM deploy_stack_logs WHERE family='dp_stack_log_t' AND id=$1", id).Scan(&status)
 	if err != nil || status != "success" {
 		t.Fatalf("original log did not enter the same terminal transaction: %v %s", err, status)
 	}

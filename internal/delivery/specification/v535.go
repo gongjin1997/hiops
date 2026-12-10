@@ -16,7 +16,6 @@ import (
 	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 )
 
 const (
@@ -554,16 +553,22 @@ func (s service) queryExpansionIACTemplates(w http.ResponseWriter, r *http.Reque
 			}
 			rows.Close()
 		}
-		// 2. Match against IaC / component templates stored in deployment document table when present.
+		// 2. Match against IaC / component templates stored in deployment template tables when present.
 		var hasDocTable bool
-		_ = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='`+store.LegacyTablePrefix+`deployment_doc')`).Scan(&hasDocTable)
+		_ = tx.QueryRowContext(ctx, `SELECT to_regclass('deploy_templates') IS NOT NULL AND to_regclass('deploy_template_versions') IS NOT NULL`).Scan(&hasDocTable)
 		if hasDocTable {
-			docRows, err := tx.QueryContext(ctx, `SELECT coalesce(payload->>'name', payload->>'amName', id), coalesce(payload->>'appId',''), family
- FROM `+store.LegacyTablePrefix+`deployment_doc
- WHERE family IN ('ops_component_template_t','dp_appmodel_new_t')
+			docRows, err := tx.QueryContext(ctx, `SELECT name, app_id, fam FROM (
+ SELECT coalesce(payload->>'name', payload->>'amName', id) AS name, coalesce(payload->>'appId','') AS app_id, family AS fam, seq
+ FROM deploy_templates
+ WHERE family = 'ops_component_template_t'
    AND coalesce(payload->>'status','') <> '已停用'
    AND coalesce((payload->>'disabled')::boolean, false) = false
- ORDER BY seq DESC LIMIT 200`)
+ UNION ALL
+ SELECT coalesce(payload->>'name', payload->>'amName', id) AS name, coalesce(payload->>'appId','') AS app_id, 'dp_appmodel_new_t' AS fam, seq
+ FROM deploy_template_versions
+ WHERE coalesce(payload->>'status','') <> '已停用'
+   AND coalesce((payload->>'disabled')::boolean, false) = false
+) t ORDER BY seq DESC LIMIT 200`)
 			if err == nil {
 				for docRows.Next() {
 					var name, appID, fam string

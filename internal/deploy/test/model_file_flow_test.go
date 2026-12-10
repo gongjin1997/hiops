@@ -41,7 +41,7 @@ const fileFlowContents = "application settings for two registered test nodes\n"
 func newModelFileFlow(t *testing.T) *modelFileFlow {
 	t.Helper()
 	db := modelDB(t)
-	if _, err := db.Exec(runconfig.RuntimeWorkSchema + configcenter.DictionarySchema + configcenter.UnifiedDictionarySchema); err != nil {
+	if _, err := db.Exec(runconfig.RuntimeWorkSplitSchema + configcenter.DictionarySchema + configcenter.UnifiedDictionarySchema); err != nil {
 		t.Fatal(err)
 	}
 	f := &modelFileFlow{catalogFlowFixture: &catalogFlowFixture{runtimeStepFixture: &runtimeStepFixture{t: t}}, allow: true, observed: map[string]contract.ModelFileObservation{}}
@@ -185,10 +185,10 @@ func TestModelFileOriginalGraphEntriesPostgres(t *testing.T) {
 			if f.queues != 1 || f.state(tail) != "success" || group != "" && f.state(group) != "success" {
 				t.Fatal("final graph or retry", kind)
 			}
-			if f.count("SELECT count(*) FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND payload->>'taskId'=$2 AND payload->>'status'='success' AND payload->>'fileMode'='0640' AND payload->>'jid'<>''", contract.TaskLogFamily, task) != 2 {
+			if f.count("SELECT count(*) FROM deploy_stack_logs WHERE family=$1 AND payload->>'taskId'=$2 AND payload->>'status'='success' AND payload->>'fileMode'='0640' AND payload->>'jid'<>''", contract.TaskLogFamily, task) != 2 {
 				t.Fatal("missing both verified host receipts")
 			}
-			if f.count("SELECT count(*) FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family IN ($1,$2,$3) AND strpos(payload::text,'private fixture property')>0", contract.ModelJobFamily, contract.TaskFamily, contract.TaskLogFamily) != 0 {
+			if f.count("SELECT (SELECT count(*) FROM deploy_stacks WHERE family=$1 AND strpos(payload::text,'private fixture property')>0)+(SELECT count(*) FROM deploy_stack_tasks WHERE family=$2 AND strpos(payload::text,'private fixture property')>0)+(SELECT count(*) FROM deploy_stack_logs WHERE family=$3 AND strpos(payload::text,'private fixture property')>0)", contract.ModelJobFamily, contract.TaskFamily, contract.TaskLogFamily) != 0 {
 				t.Fatal("private host data escaped step projection")
 			}
 		})
@@ -235,7 +235,7 @@ func TestModelFileStopOwnershipAndFailurePostgres(t *testing.T) {
 	if f.state(task) != "fail" || f.state(tail) == "success" || f.queues != 1 || f.cancels != 1 {
 		t.Fatal("partial failure was lost or redelivered", f.queues, f.cancels)
 	}
-	if f.count("SELECT count(*) FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND payload->>'taskId'=$2 AND payload->>'hostName'='one' AND payload->>'status'='success'", contract.TaskLogFamily, task) != 1 {
+	if f.count("SELECT count(*) FROM deploy_stack_logs WHERE family=$1 AND payload->>'taskId'=$2 AND payload->>'hostName'='one' AND payload->>'status'='success'", contract.TaskLogFamily, task) != 1 {
 		t.Fatal("verified peer receipt lost")
 	}
 }
@@ -276,7 +276,7 @@ func TestModelFileAdmittedDefinitionsAndFunctionsPostgres(t *testing.T) {
 	steps[0]["filePath"] = "{Fn::envVal(fileName)}"
 	root := f.submit(f.model("scoped dictionary", steps), "dictionary", fileFlowHosts(), "200")
 	fileID := f.task(root, "publish settings")
-	if _, err := f.s.DB.Exec(`UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=payload||'{"status":"success","execBody":{"disable":true}}'::jsonb WHERE family=$1 AND id=$2`, contract.TaskFamily, fileID); err != nil {
+	if _, err := f.s.DB.Exec(`UPDATE deploy_stack_tasks SET payload=payload||'{"status":"success","execBody":{"disable":true}}'::jsonb WHERE family=$1 AND id=$2`, contract.TaskFamily, fileID); err != nil {
 		t.Fatal(err)
 	}
 	f.until(func() bool { return f.queues == 1 })

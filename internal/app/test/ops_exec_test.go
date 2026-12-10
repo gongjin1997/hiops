@@ -1385,7 +1385,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
  VALUES('exec-ops-1','巡检脚本作业','main','runscript','success','{}',60,0,'initial-admin','initial-admin',$1,$1,$1)`, tOld)
 	execSQL(`INSERT INTO ops_job_log_t(id,job_oid,running_log,created_date,created_by)
  VALUES('exec-ops-1','exec-ops-1','[{"taskType":"done","message":"ok"}]',$1,'initial-admin')`, tOld)
-	execSQL(`INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload)
+	execSQL(`INSERT INTO deploy_stacks(family,id,payload)
  VALUES('dp_appmodel_job_t','exec-stack-1',jsonb_build_object(
   'jobId','exec-stack-1','jobName','支付堆栈部署','amName','pay-template','appId','main',
   'targetEnvironment','staging','status','fail','createBy','initial-admin','createDate',$1::text
@@ -1774,8 +1774,8 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 			"commandName": "reload-svc", "scriptId": "p409-script-1", "execUser": "root", "timeoutSeconds": 60,
 		}},
 	}, admin, 200, nil)
-	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload)
- VALUES('dp_stack_data_t','p409-stack-1',jsonb_build_object(
+	if _, err := db.Exec(`INSERT INTO deploy_stack_entries(id,payload)
+ VALUES('p409-stack-1',jsonb_build_object(
   'stackId','p409-stack-1','appId','main','appModelId',$1::text,'hostName','stg-host-01','hostIp','10.49.0.20','runUser','root'
  ))`, scriptTplID); err != nil {
 		t.Fatal(err)

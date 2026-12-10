@@ -193,15 +193,15 @@ func TestEngineeringTemplateNativeValidationLifecycle(t *testing.T) {
 	exec(db, `INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,parameter_type,version_tag,appid,version_time,mapping) VALUES
 	 ('app-global','some.arg','global','global','last','main',1,NULL),
 	 ('app-empty','empty',' null ','global','last','main',1,NULL)`)
-	const docTable = store.LegacyTablePrefix + "deployment_doc"
-	exec(db, `INSERT INTO `+docTable+`(family,id,payload) VALUES
+	exec(db, `INSERT INTO deploy_templates(family,id,payload) VALUES
 	 ('dp_appmodel_t','model','{"appId":"main","stepParams":[{"name":"some_arg"}]}'),
-	 ('dp_appmodelgroup_t','group','{"appId":"main","amMembers":[{"amId":"group-member"}],"stepParams":[]}'),
-	 ('dp_appmodelgroup_t','valid-group','{"appId":"main","amMembers":[{"amId":"model"}]}'),
 	 ('dp_appmodel_t','group-member','{"appId":"main","stepParams":[{"name":"missing"}]}'),
 	 ('dp_appmodel_t','warn','{"appId":"main","stepParams":[{"name":"empty"}]}'),
-	 ('dp_appmodel_t','absent','{"appId":"foreign","stepParams":[]}')`)
-	exec(otherScope.DB, `INSERT INTO `+docTable+`(family,id,payload) VALUES
+	 ('dp_appmodel_t','absent','{"appId":"foreign","stepParams":[]}');
+	 INSERT INTO deploy_run_groups(family,id,payload) VALUES
+	 ('dp_appmodelgroup_t','group','{"appId":"main","amMembers":[{"amId":"group-member"}],"stepParams":[]}'),
+	 ('dp_appmodelgroup_t','valid-group','{"appId":"main","amMembers":[{"amId":"model"}]}')`)
+	exec(otherScope.DB, `INSERT INTO deploy_templates(family,id,payload) VALUES
 	 ('dp_appmodel_t','scoped',jsonb_build_object('appId',$1::text,'stepParams',jsonb_build_array(jsonb_build_object('name','foreignMissing'))))`, other.ID)
 
 	call := func(h http.Handler, ids []string, want string) {
@@ -341,7 +341,7 @@ func TestEngineeringTemplatesSelectAndImportVersionedFiles(t *testing.T) {
 		t.Fatal(imported)
 	}
 	var n int
-	if e = db.QueryRow("SELECT count(*) FROM " + store.LegacyTablePrefix + "deployment_doc WHERE id IN ('cache','worker') AND payload->>'appId'='main'").Scan(&n); e != nil || n != 2 {
+	if e = db.QueryRow("SELECT count(*) FROM deploy_templates WHERE id IN ('cache','worker') AND payload->>'appId'='main'").Scan(&n); e != nil || n != 2 {
 		t.Fatal("models were not imported", n, e)
 	}
 
@@ -536,13 +536,14 @@ func TestEngineeringTemplatePlatformValidationStepsAndScripts(t *testing.T) {
 	exec(`INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,parameter_type,version_tag,appid,version_time,mapping) VALUES
  ('service','limit','service-value','service','last','main',1,'custom'),
  ('shared','limit','global-value','global','last','main',1,NULL)`)
-	exec(`INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES
+	exec(`INSERT INTO deploy_templates(family,id,payload) VALUES
  ('dp_appmodel_t','local','{"appId":"main","stepParams":[{"name":"limit"}]}'),
- ('dp_appmodelgroup_t','group','{"appId":"main","stepParams":[{"name":"missing"}]}'),
  ('dp_appmodel_t','retired-step','{"appId":"main","steps":[{"stepType":"createCloudCluster","stepName":"旧云步骤"}]}'),
  ('dp_appmodel_t','bad-step','{"appId":"main","steps":[{"stepType":"sqlTool","stepName":"缺连接串SQL","username":"pg","password":"pwd"}]}'),
  ('dp_appmodel_t','script-step',$1)`,
 		`{"appId":"main","steps":[{"stepType":"script","stepName":"初始化脚本","scriptType":"sh","execUser":"root","script":"#!/bin/sh\necho hiops-ok\n","hostInfos":"${limit}"}]}`)
+	exec(`INSERT INTO deploy_run_groups(family,id,payload) VALUES
+ ('dp_appmodelgroup_t','group','{"appId":"main","stepParams":[{"name":"missing"}]}')`)
 	project, e := s.EngineeringService().TemplateProject(t.Context(), "upgrade")
 	if e != nil {
 		t.Fatal(e)
@@ -635,7 +636,7 @@ func TestEngineeringValidationApplicationOverlayAndLease(t *testing.T) {
 INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('timing','{"8":{"templateList":[
  {"id":"application","name":"Application","appid":"main","deployType":"appDeploy","mapping":"M","status":"inImport","note":"private-selection-note"},
  {"id":"second","name":"Second","appid":"main","deployType":"appDeploy","mapping":"M","status":"success"}]}}');
-INSERT INTO ` + store.LegacyTablePrefix + `deployment_doc(family,id,payload) VALUES ('dp_appmodel_t','application',
+INSERT INTO deploy_templates(family,id,payload) VALUES ('dp_appmodel_t','application',
  '{"appId":"main","stepParams":[{"name":"removed"},{"name":"overlaid"},{"name":"new_arg"},{"name":"secret"}]}');
 INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,mapping,parameter_type,appid,version_tag,version_time) VALUES
  ('removed','removed','accepted-before-delete','M','service','main','last',1),
@@ -779,7 +780,7 @@ func TestEngineeringValidationReadsGlobalsAndRechecksPermission(t *testing.T) {
 	session := loginProjectionUser(t, h, operator.Username)
 	_, err = db.Exec(`INSERT INTO legacy_deploy_project(id,name,version,type) VALUES('local-job','local','v1','deploy');
  INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('local-job','{"8":{"templateList":[{"id":"native-tpl","name":"local","appid":"main","deployType":"appDeploy","templateType":"model","mapping":"site"}]}}');
- INSERT INTO ` + store.LegacyTablePrefix + `deployment_doc(family,id,payload) VALUES('dp_appmodel_t','native-tpl','{"appId":"main","stepParams":[{"name":"region"},{"name":"edition"}]}');
+ INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','native-tpl','{"appId":"main","stepParams":[{"name":"region"},{"name":"edition"}]}');
  INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,version_tag,parameter_type,appid,mapping,version_time)
  VALUES('live','region','live-region','last','global','main',NULL,1),('captured','edition','at-acceptance','last','service','main','site',1)`)
 	if err != nil {
@@ -1093,7 +1094,11 @@ func TestModelInstallPlatformClaimDeniesUnboundJobPostgres(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if _, err := tx.ExecContext(ctx, "INSERT INTO "+store.LegacyTablePrefix+"deployment_doc(family,id,payload) VALUES($1,$2,$3)",
+					tbl := "deploy_stacks"
+					if kind == "iac_sub_job_t" {
+						tbl = "deploy_stack_tasks"
+					}
+					if _, err := tx.ExecContext(ctx, "INSERT INTO "+tbl+"(family,id,payload) VALUES($1,$2,$3)",
 						kind, doc["id"], raw); err != nil {
 						t.Fatal(err)
 					}

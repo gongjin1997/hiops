@@ -963,7 +963,7 @@ func TestDeploymentBackgroundResumesAfterProcessRestart(t *testing.T) {
 			{"amId": "bg-validate", "appId": app, "stepParams": []portalInput{{"name": parameter}}},
 			{"amId": "bg-check", "appId": app, "steps": []portalInput{{"stepType": "startStep", "stepName": "检查"}}},
 		} {
-			if _, err := db.Exec("INSERT INTO "+store.LegacyTablePrefix+"deployment_doc(family,id,payload) VALUES('dp_appmodel_t',$1,$2)", model["amId"], marshalEngineering(model)); err != nil {
+			if _, err := db.Exec("INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2)", model["amId"], marshalEngineering(model)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -1006,7 +1006,7 @@ func TestDeploymentBackgroundResumesAfterProcessRestart(t *testing.T) {
 	verify := func(db *sql.DB, templateStatus string, jobs int) error {
 		var state, raw, preparation string
 		var count int
-		err := db.QueryRow(`SELECT state,result::text,(SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_job_t'),
+		err := db.QueryRow(`SELECT state,result::text,(SELECT count(*) FROM deploy_stacks WHERE family='dp_appmodel_job_t'),
  (SELECT deploy_preparation FROM legacy_deploy_progress WHERE id='bg-project')
  FROM `+store.LegacyTablePrefix+`engineering_template_work WHERE entry_key='bg-validate' AND result IS NOT NULL`).Scan(&state, &raw, &count, &preparation)
 		var result portalInput

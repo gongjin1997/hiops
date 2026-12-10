@@ -42,6 +42,7 @@ const (
 	IACInstallMinionIDPrefix   = contract.IACInstallMinionIDPrefix
 	ModelInstallIDPrefix       = contract.ModelInstallIDPrefix
 	Schema                     = contract.Schema
+	SplitSchema                = contract.SplitSchema
 	RuntimeWorkSchema          = runconfig.RuntimeWorkSchema
 	StackOpsSchema             = stack.StackOpsSchema
 )

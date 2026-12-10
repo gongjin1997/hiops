@@ -23,7 +23,7 @@ import (
 // their existing provider. No message is dispatched from this reconciler.
 func (s Service) ReconcileLocalControls(ctx context.Context, app string, authorized func(context.Context, string) (bool, error)) error {
 	const candidates = `SELECT d.id,coalesce(d.payload->>'createBy','')
- FROM ` + store.LegacyTablePrefix + `deployment_doc d WHERE d.family=$1 AND d.payload->>'appId'=$2
+ FROM deploy_stacks d WHERE d.family=$1 AND d.payload->>'appId'=$2
  AND (lower(d.payload->>'status') IN ('create','running') OR
    (d.payload->>'status'='stop' AND d.payload->>'runtimeGlobalWork'='true' AND (d.payload->>'modelFileCheckAt'<=$3 OR d.payload->>'modelScriptCheckAt'<=$3)) OR
    (d.payload->>'status'='stop' AND d.payload->>'runtimeGlobalWork'='true' AND d.payload->>'runtimeAwaitingReceipt'='true'))

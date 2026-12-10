@@ -95,7 +95,7 @@ func (s Service) FinishModelResourceCall(ctx context.Context, call contract.Depl
 
 func ReadResourceJobTask(ctx context.Context, tx *sql.Tx, app, jobID, taskID string) (contract.Document, error) {
 	var raw []byte
-	err := tx.QueryRowContext(ctx, `SELECT payload FROM `+store.LegacyTablePrefix+`deployment_doc
+	err := tx.QueryRowContext(ctx, `SELECT payload FROM deploy_stack_tasks
 WHERE family='dp_appmodel_task_t' AND id=$1 AND payload->>'jobId'=$2
  AND (payload->>'appId' IS NULL OR payload->>'appId'=$3)`, taskID, jobID, app).Scan(&raw)
 	if err != nil {

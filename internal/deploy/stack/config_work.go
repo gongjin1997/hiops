@@ -123,10 +123,10 @@ func stackConfigCurrent(ctx context.Context, tx *sql.Tx, order contract.ModelFil
 		return false, nil
 	}
 	var valid bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc g, `+store.LegacyTablePrefix+`config_file f
- JOIN `+store.LegacyTablePrefix+`config_revision r ON r.file_id=f.id AND r.revision=$5
- WHERE g.family=$1 AND g.id=$2 AND g.payload->>'appId'=$3 AND f.id=$4 AND f.appid=$3)`,
-		contract.StackGroupFamily, o.GroupID, order.App, o.ConfigID, o.Revision).Scan(&valid)
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deploy_stack_groups g, `+store.LegacyTablePrefix+`config_file f
+ JOIN `+store.LegacyTablePrefix+`config_revision r ON r.file_id=f.id AND r.revision=$4
+ WHERE g.id=$1 AND g.payload->>'appId'=$2 AND f.id=$3 AND f.appid=$2)`,
+		o.GroupID, order.App, o.ConfigID, o.Revision).Scan(&valid)
 	return valid, err
 }
 

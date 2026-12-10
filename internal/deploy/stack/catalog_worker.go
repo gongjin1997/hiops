@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"hiops/internal/store"
 	"strconv"
 	"time"
 
@@ -141,7 +140,7 @@ func saveCatalogHostLog(ctx context.Context, tx *sql.Tx, origin ModelStackOrigin
 	}
 	// Imported records can supply their own document IDs. A collision cannot
 	// replace a log belonging to another application, task or model job.
-	result, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`deployment_doc AS d(family,id,payload)
+	result, err := tx.ExecContext(ctx, `INSERT INTO deploy_stack_logs AS d(family,id,payload)
 VALUES($1,$2,$3) ON CONFLICT(family,id) DO UPDATE SET payload=EXCLUDED.payload
 WHERE d.payload->>'appId'=$4 AND d.payload->>'jobId'=$5 AND d.payload->>'taskId'=$6`,
 		contract.TaskLogFamily, host.LogID, raw, origin.App, origin.Job, origin.Task)

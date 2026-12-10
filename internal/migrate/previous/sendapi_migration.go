@@ -6,14 +6,13 @@ import (
 	"encoding/json"
 
 	"hiops/internal/deploy/apicall"
-	"hiops/internal/store"
 )
 
 // MigrateLegacySendAPIStepsTx scans deployment template documents and marks any
 // sendAPI step that previously enabled legacy gateway signing (apigSign=true)
 // with authMigrationStatus="需重新配置认证", removing the retired fields.
 func MigrateLegacySendAPIStepsTx(ctx context.Context, tx *sql.Tx) (migratedTemplates int, migratedSteps int, err error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id, payload FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_t'`)
+	rows, err := tx.QueryContext(ctx, `SELECT id, payload FROM deploy_templates WHERE family='dp_appmodel_t'`)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -49,7 +48,7 @@ func MigrateLegacySendAPIStepsTx(ctx context.Context, tx *sql.Tx) (migratedTempl
 		if err != nil {
 			return migratedTemplates, migratedSteps, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=$2::jsonb WHERE family='dp_appmodel_t' AND id=$1`, it.id, string(updated)); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE deploy_templates SET payload=$2::jsonb WHERE family='dp_appmodel_t' AND id=$1`, it.id, string(updated)); err != nil {
 			return migratedTemplates, migratedSteps, err
 		}
 		migratedTemplates++

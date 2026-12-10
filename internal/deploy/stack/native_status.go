@@ -10,7 +10,6 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy/contract"
-	"hiops/internal/store"
 )
 
 const stackStatusExecutor = "go-stack-status"
@@ -106,11 +105,11 @@ func (s Service) deployStackStatus(r *http.Request, app, actor, stack string) (c
 	if err := contract.SaveDocument(ctx, tx, contract.StackLogFamily, request.ID, log); err != nil {
 		return contract.Reply{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=payload||jsonb_build_object(
- 'runningStatus','running','stackStatusPendingId',$4::text,
+	if _, err := tx.ExecContext(ctx, `UPDATE deploy_stack_entries SET payload=payload||jsonb_build_object(
+ 'runningStatus','running','stackStatusPendingId',$3::text,
  'stackStatusPrevious',coalesce(payload->>'stackStatusPrevious',payload->>'runningStatus','create'))
- WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`,
-		contract.StackDataFamily, stack, app, request.ID); err != nil {
+ WHERE id=$1 AND payload->>'appId'=$2`,
+		stack, app, request.ID); err != nil {
 		return contract.Reply{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -130,7 +129,7 @@ func (s Service) refreshStackStatus(ctx context.Context, app, stack, id string) 
 	}
 	defer tx.Rollback()
 	var key string
-	err = tx.QueryRowContext(ctx, `SELECT id FROM `+store.LegacyTablePrefix+`deployment_doc
+	err = tx.QueryRowContext(ctx, `SELECT id FROM deploy_stack_logs
 WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'stackId'=$3 AND ($4='' OR id=$4)
  AND payload->>'executor'=$5 AND payload->>'status'='running' ORDER BY seq LIMIT 1`,
 		contract.StackLogFamily, app, stack, id, stackStatusExecutor).Scan(&key)
@@ -181,12 +180,12 @@ func PublishStackStatus(ctx context.Context, tx *sql.Tx, app, id, state string, 
 	if err := contract.SaveDocument(ctx, tx, contract.StackLogFamily, id, row); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`deployment_doc member
+	_, err = tx.ExecContext(ctx, `UPDATE deploy_stack_entries member
  SET payload=(member.payload-'stackStatusPendingId'-'stackStatusPrevious')||
- CASE WHEN $4 THEN jsonb_build_object('runningStatus',$5::text,'serviceStatus',$6::text)
+ CASE WHEN $3 THEN jsonb_build_object('runningStatus',$4::text,'serviceStatus',$5::text)
  ELSE jsonb_build_object('runningStatus',coalesce(member.payload->>'stackStatusPrevious','create')) END
- WHERE member.family=$1 AND member.id=$2 AND member.payload->>'appId'=$3
- AND member.payload->>'stackStatusPendingId'=$7`,
-		contract.StackDataFamily, row.String("stackId"), app, observed && !timedOut, row.String("status"), state, id)
+ WHERE member.id=$1 AND member.payload->>'appId'=$2
+ AND member.payload->>'stackStatusPendingId'=$6`,
+		row.String("stackId"), app, observed && !timedOut, row.String("status"), state, id)
 	return err
 }

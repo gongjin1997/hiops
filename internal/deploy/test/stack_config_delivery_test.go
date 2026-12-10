@@ -40,7 +40,7 @@ type stackConfigFixture struct {
 func newStackConfigFixture(t *testing.T, pin string) *stackConfigFixture {
 	t.Helper()
 	db := modelDB(t)
-	if _, err := db.Exec(configcenter.ConfigSchema + configcenter.ConfigConvergenceEnvSchema + runconfig.RuntimeWorkSchema + configcenter.DictionarySchema + configcenter.UnifiedDictionarySchema + `CREATE TABLE fixture_stack_transfers(job text PRIMARY KEY, lease text NOT NULL, body jsonb NOT NULL, cancelled boolean DEFAULT false)`); err != nil {
+	if _, err := db.Exec(configcenter.ConfigSchema + configcenter.ConfigConvergenceEnvSchema + runconfig.RuntimeWorkSplitSchema + configcenter.DictionarySchema + configcenter.UnifiedDictionarySchema + `CREATE TABLE fixture_stack_transfers(job text PRIMARY KEY, lease text NOT NULL, body jsonb NOT NULL, cancelled boolean DEFAULT false)`); err != nil {
 		t.Fatal(err)
 	}
 	f := &stackConfigFixture{t: t, allowed: true, viewContent: true, result: contract.ModelFileObservation{State: "queued"}}
@@ -228,7 +228,7 @@ func TestStackConfigSelectorVersionsAndNativeReceiptPostgres(t *testing.T) {
 	}
 	f.deploy("201")
 	// A public status edit cannot consume the admission or mint a parallel one.
-	if _, err := f.s.DB.Exec(`UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=payload||'{"status":"success"}'::jsonb WHERE family=$1 AND id=$2`, contract.StackLogFamily, id); err != nil {
+	if _, err := f.s.DB.Exec(`UPDATE deploy_stack_logs SET payload=payload||'{"status":"success"}'::jsonb WHERE family=$1 AND id=$2`, contract.StackLogFamily, id); err != nil {
 		t.Fatal(err)
 	}
 	f.deploy("201")
@@ -254,7 +254,7 @@ func TestStackConfigSelectorVersionsAndNativeReceiptPostgres(t *testing.T) {
 		t.Fatal("explicit operation-log ID returned another publication")
 	}
 	var health string
-	if err := f.s.DB.QueryRow("SELECT payload->>'runningStatus' FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND id=$2", contract.StackDataFamily, f.stack).Scan(&health); err != nil || health != "create" {
+	if err := f.s.DB.QueryRow("SELECT payload->>'runningStatus' FROM deploy_stack_entries WHERE id=$1", f.stack).Scan(&health); err != nil || health != "create" {
 		t.Fatal("configuration publication altered service health", health, err)
 	}
 }
@@ -271,7 +271,7 @@ func TestStackConfigMutationRevocationAndAtomicityPostgres(t *testing.T) {
 			if kind == "missing lease" || kind == "wrong digest" {
 				f.deploy("201")
 				var count int
-				if err := f.s.DB.QueryRow("SELECT (SELECT count(*) FROM fixture_stack_transfers)+(SELECT count(*) FROM "+store.LegacyTablePrefix+"deployment_doc WHERE family IN ($1,$2))", contract.StackConfigWorkFamily, contract.StackLogFamily).Scan(&count); err != nil || count != 0 {
+				if err := f.s.DB.QueryRow("SELECT (SELECT count(*) FROM fixture_stack_transfers)+(SELECT count(*) FROM deploy_stack_config_works)+(SELECT count(*) FROM deploy_stack_logs WHERE family=$1)", contract.StackLogFamily).Scan(&count); err != nil || count != 0 {
 					t.Fatal("failed admission left a target or log", count, err)
 				}
 				return

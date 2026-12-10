@@ -118,7 +118,7 @@ func TestModelFileSourcesUploadedAndImportedAttachmentsPostgres(t *testing.T) {
 	call := appDeployFixture(t, mux)
 	call(http.MethodPost, contract.FilePrefix+"/upLoadAppModel/json", "owner", `{"jsonPath":"owner/source.json"}`, "200")
 	var fromImport string
-	if err := db.QueryRow("SELECT payload#>>'{steps,0,filePath}' FROM "+hiopsstore.LegacyTablePrefix+"deployment_doc WHERE family=$1 AND id=$2", contract.ModelFamily, model).Scan(&fromImport); err != nil ||
+	if err := db.QueryRow("SELECT payload#>>'{steps,0,filePath}' FROM deploy_templates WHERE family=$1 AND id=$2", contract.ModelFamily, model).Scan(&fromImport); err != nil ||
 		!strings.HasPrefix(fromImport, httpx.LegacyFileScheme) || fromImport == upload.String("data") {
 		t.Fatalf("object import did not materialize a distinct application-owned attachment: %q %v", fromImport, err)
 	}

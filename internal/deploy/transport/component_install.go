@@ -261,7 +261,7 @@ func (s *Service) authorizeIACInstallClaim(ctx context.Context, tx *sql.Tx, agen
 		err = tx.QueryRowContext(ctx, `SELECT p.payload->>'createdBy',p.payload->>'masterIp',p.payload->>'masterBinding',p.payload->>'deadline',
  c.payload->>'host',c.payload->>'hostIp',c.payload->>'assetId',
  coalesce(p.payload->>'modelAction',''),coalesce(p.payload->>'modelJob',''),coalesce(p.payload->>'modelTask','')
- FROM `+store.LegacyTablePrefix+`deployment_doc c JOIN `+store.LegacyTablePrefix+`deployment_doc p ON p.family='iac_job_t' AND p.id=c.payload->>'parentJobId'
+ FROM deploy_stack_tasks c JOIN deploy_stacks p ON p.family='iac_job_t' AND p.id=c.payload->>'parentJobId'
  WHERE c.family='iac_sub_job_t' AND c.id=$1 AND c.payload->>'project'=$2 AND c.payload->>'appid'=$3
  AND c.payload->>'type'='installMinion' AND c.payload->>'status'='running' AND p.payload->>'project'=$2 AND p.payload->>'appid'=$3
  AND p.payload->>'executor'=$4`, id, order.Project, order.App, deploy.IACInstallMinionExecutor).

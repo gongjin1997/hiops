@@ -14,7 +14,6 @@ import (
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/observe"
-	"hiops/internal/store"
 )
 
 // StackOpsSchema defines per-environment database tables for deployment template
@@ -476,14 +475,14 @@ func UpdateStackCheckResultTx(ctx context.Context, tx *sql.Tx, app, stackID, ver
 		runningStatus = "unknown"
 	}
 	now := time.Now().Format(contract.TimeFormat)
-	_, err = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`deployment_doc
+	_, err = tx.ExecContext(ctx, `UPDATE deploy_stack_entries
  SET payload = payload || jsonb_build_object(
-  'runningStatus', $4::text,
-  'serviceStatus', $5::text,
-  'lastStatusCheckAt', $6::text,
-  'statusCheckResults', $7::jsonb
+  'runningStatus', $3::text,
+  'serviceStatus', $4::text,
+  'lastStatusCheckAt', $5::text,
+  'statusCheckResults', $6::jsonb
  )
- WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`,
-		contract.StackDataFamily, stackID, app, runningStatus, serviceStatus, now, string(rawResults))
+ WHERE id=$1 AND payload->>'appId'=$2`,
+		stackID, app, runningStatus, serviceStatus, now, string(rawResults))
 	return err
 }

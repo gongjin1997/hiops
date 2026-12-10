@@ -12,7 +12,6 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/deploy/contract"
-	"hiops/internal/store"
 )
 
 func ReadDeploymentInputs(in contract.Document) (map[string]contract.Document, error) {
@@ -38,16 +37,16 @@ func FindRunForMember(ctx context.Context, tx *sql.Tx, app string, job contract.
 	var id string
 	var raw []byte
 	err := tx.QueryRowContext(ctx, `WITH candidates AS (
- SELECT id,payload,id=$3 AS exact FROM `+store.LegacyTablePrefix+`deployment_doc
- WHERE family=$1 AND payload->>'appId'=$2 AND (id=$3 OR payload->>'jobName'=$3)
+ SELECT id,payload,id=$2 AS exact FROM deploy_run_group_stacks
+ WHERE payload->>'appId'=$1 AND (id=$2 OR payload->>'jobName'=$2)
  AND EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(payload->'groupMembers')='array'
    THEN payload->'groupMembers' ELSE '[]'::jsonb END) AS member
-  WHERE member->>'jobId'=$4 OR (coalesce(member->>'jobId','')='' AND $5<>'' AND member->>'jobName'=$5))
+  WHERE member->>'jobId'=$3 OR (coalesce(member->>'jobId','')='' AND $4<>'' AND member->>'jobName'=$4))
 ), resolved AS (
  SELECT id,payload,exact,count(*) OVER () AS matches FROM candidates
 )
 SELECT id,payload FROM resolved WHERE exact OR matches=1 ORDER BY exact DESC LIMIT 1`,
-		contract.ModelGroupJobFamily, app, group, job.String("jobId"), job.String("jobName")).Scan(&id, &raw)
+		app, group, job.String("jobId"), job.String("jobName")).Scan(&id, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -193,7 +192,7 @@ func (s Service) OwnedControlJobs(ctx context.Context, tx *sql.Tx, app string, r
 	if alias := run.String("jobName"); alias != "" && alias != groupIDs[0] {
 		groupIDs = append(groupIDs, alias)
 	}
-	const query = `SELECT id,payload FROM ` + store.LegacyTablePrefix + `deployment_doc
+	const query = `SELECT id,payload FROM deploy_stacks
  WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'groupId'=ANY($3) AND payload->>'amId'=ANY($4)
  ORDER BY payload->>'createDate' DESC NULLS LAST,seq LIMIT 1001`
 	rows, err := tx.QueryContext(ctx, query, contract.ModelJobFamily, app, pq.Array(groupIDs), pq.Array(models))
@@ -245,7 +244,7 @@ func FinishControlStep(ctx context.Context, tx *sql.Tx, app, id string, task con
 	if err := contract.SaveDocument(ctx, tx, contract.TaskFamily, id, task); err != nil {
 		return "", err
 	}
-	const previous = `SELECT id,payload FROM ` + store.LegacyTablePrefix + `deployment_doc
+	const previous = `SELECT id,payload FROM deploy_stack_logs
  WHERE family=$1 AND payload->>'taskId'=$2 AND coalesce(payload->>'appId',$3)=$3
  ORDER BY seq`
 	rows, err := tx.QueryContext(ctx, previous, contract.TaskLogFamily, id, app)

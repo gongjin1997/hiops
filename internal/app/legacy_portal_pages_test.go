@@ -3,8 +3,8 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 	"hiops/internal/web"
 	"io"
 	"net/http"
@@ -115,7 +115,13 @@ func TestReleasedPortalReadsAndWrites(t *testing.T) {
 		{"dp_appmodel_job_t", "job", map[string]any{"jobId": "job", "appId": "main", "jobName": "发布", "createDate": now, "taskList": []any{map[string]any{"taskType": "script", "taskId": "t"}}}},
 		{"dp_appmodel_job_t", "other", map[string]any{"jobId": "other", "appId": "foreign", "createDate": now}}, {"dp_appmodel_task_t", "t", map[string]any{"taskId": "t", "appId": "main", "execBody": `{"pwd":"example"}`}}} {
 		data, _ := json.Marshal(row.obj)
-		if _, e = db.Exec("INSERT INTO "+store.LegacyTablePrefix+"deployment_doc(family,id,payload) VALUES($1,$2,$3)", row.family, row.id, data); e != nil {
+		table, hasFamily := contract.TableForFamily(row.family)
+		if hasFamily {
+			_, e = db.Exec("INSERT INTO "+table+"(family,id,payload) VALUES($1,$2,$3)", row.family, row.id, data)
+		} else {
+			_, e = db.Exec("INSERT INTO "+table+"(id,payload) VALUES($1,$2)", row.id, data)
+		}
+		if e != nil {
 			t.Fatal(e)
 		}
 	}

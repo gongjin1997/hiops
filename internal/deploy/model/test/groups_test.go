@@ -2,7 +2,6 @@ package model_test
 
 import (
 	"fmt"
-	"hiops/internal/store"
 	"net/http"
 	"strings"
 	"testing"
@@ -46,10 +45,13 @@ func TestAppModelGroupLifecycle(t *testing.T) {
 	if out.Objects("data")[0].String("groupName") != "新名称" || len(out.Objects("data")[0].Objects("stepParams")) != 1 {
 		t.Fatal(out)
 	}
-	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES
-('dp_appmodelgroupjob_t','batch',jsonb_build_object('appId','owner','groupId',$1::text,'groupMembers','[{"jobId":"owned"},{"jobId":"foreign"}]'::jsonb)),
+	if _, err := db.Exec(`INSERT INTO deploy_run_group_stacks(id,payload) VALUES
+('batch',jsonb_build_object('appId','owner','groupId',$1::text,'groupMembers','[{"jobId":"owned"},{"jobId":"foreign"}]'::jsonb))`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO deploy_stacks(family,id,payload) VALUES
 ('dp_appmodel_job_t','owned','{"appId":"owner","status":"success"}'),
-('dp_appmodel_job_t','foreign','{"appId":"foreign","status":"fail"}')`, id); err != nil {
+('dp_appmodel_job_t','foreign','{"appId":"foreign","status":"fail"}')`); err != nil {
 		t.Fatal(err)
 	}
 	out = call("POST", contract.GroupPrefix+"/jobStack", owner, `{"id":"batch"}`, "200")

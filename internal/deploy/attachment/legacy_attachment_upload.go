@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 	"io"
 	"net/http"
 	"regexp"
@@ -148,7 +147,7 @@ func (s Service) storeLegacyAttachment(r *http.Request, name, original string, c
 }
 
 func cleanupUploadSessions(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND (payload->>'created')::bigint < $2`,
+	_, err := tx.ExecContext(ctx, `DELETE FROM deploy_templates WHERE family=$1 AND (payload->>'created')::bigint < $2`,
 		uploadFamily, time.Now().Add(-24*time.Hour).Unix())
 	return err
 }

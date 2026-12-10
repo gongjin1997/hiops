@@ -2,7 +2,6 @@ package group_test
 
 import (
 	"context"
-	"hiops/internal/store"
 	"testing"
 
 	"hiops/internal/deploy/contract"
@@ -18,19 +17,22 @@ func TestControlWaitRetainsGroupDecisionAfterRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO ` + store.LegacyTablePrefix + `deployment_doc(family,id,payload) VALUES
- ('dp_appmodel_t','consumer-model','{"appId":"owner","assAmIds":["source"]}'),
- ('dp_appmodelgroupjob_t','run','{"appId":"owner","jobName":"old-run-name","status":"running","groupMembers":[{"jobId":"consumer"},{"jobId":"producer"}]}'),
+	exec(`INSERT INTO deploy_templates(family,id,payload) VALUES
+ ('dp_appmodel_t','consumer-model','{"appId":"owner","assAmIds":["source"]}');
+INSERT INTO deploy_run_group_stacks(id,payload) VALUES
+ ('run','{"appId":"owner","jobName":"old-run-name","status":"running","groupMembers":[{"jobId":"consumer"},{"jobId":"producer"}]}');
+INSERT INTO deploy_stacks(family,id,payload) VALUES
  ('dp_appmodel_job_t','consumer','{"appId":"owner","amId":"consumer-model","groupId":"run","createBy":"operator","status":"running","inputParams":[{"key":"source.flag","type":"string","value":"true"}],"taskList":[{"taskType":"sleepStep","taskId":"wait"}]}'),
- ('dp_appmodel_task_t','wait','{"appId":"owner","jobId":"consumer","taskName":"wait","taskType":"sleepStep","status":"create","execBody":{"skip":"${source.flag}","startAmId":"source","startName":"ready"}}'),
  ('dp_appmodel_job_t','producer','{"appId":"owner","amId":"source","groupId":"old-run-name","status":"running","inputParams":[{"key":"flag","type":"string","value":"private-false-value"}],"taskList":[{"taskType":"startStep","taskId":"signal"}]}'),
- ('dp_appmodel_task_t','signal','{"appId":"owner","jobId":"producer","taskName":"ready","taskType":"startStep","status":"create"}'),
  ('dp_appmodel_job_t','unlisted','{"appId":"owner","amId":"source","groupId":"run","inputParams":[{"key":"flag","value":"true"}]}'),
  ('dp_appmodel_job_t','outside','{"appId":"foreign","amId":"source","groupId":"run","inputParams":[{"key":"flag","value":"true"}]}'),
- ('dp_appmodel_job_t','other-run','{"appId":"owner","amId":"source","groupId":"elsewhere","inputParams":[{"key":"flag","value":"true"}]}')`)
+ ('dp_appmodel_job_t','other-run','{"appId":"owner","amId":"source","groupId":"elsewhere","inputParams":[{"key":"flag","value":"true"}]}');
+INSERT INTO deploy_stack_tasks(family,id,payload) VALUES
+ ('dp_appmodel_task_t','wait','{"appId":"owner","jobId":"consumer","taskName":"wait","taskType":"sleepStep","status":"create","execBody":{"skip":"${source.flag}","startAmId":"source","startName":"ready"}}'),
+ ('dp_appmodel_task_t','signal','{"appId":"owner","jobId":"producer","taskName":"ready","taskType":"startStep","status":"create"}')`)
 	tick := func(wantState string) {
 		t.Helper()
-		exec(`UPDATE ` + store.LegacyTablePrefix + `deployment_doc SET payload=payload-'controlCheckedAt' WHERE id='consumer'`)
+		exec(`UPDATE deploy_stacks SET payload=payload-'controlCheckedAt' WHERE id='consumer'`)
 		restarted := group.New(contract.Service{DB: db})
 		err := restarted.ReconcileLocalControls(t.Context(), "owner", func(_ context.Context, actor string) (bool, error) {
 			return actor == "operator", nil
@@ -40,19 +42,19 @@ func TestControlWaitRetainsGroupDecisionAfterRestart(t *testing.T) {
 		}
 		var state, decision, own string
 		err = db.QueryRow(`SELECT t.payload->>'status',t.payload#>>'{execBody,skip}',j.payload#>>'{inputParams,0,value}'
- FROM `+store.LegacyTablePrefix+`deployment_doc t JOIN `+store.LegacyTablePrefix+`deployment_doc j ON j.id='consumer' AND j.family=$1
+ FROM deploy_stack_tasks t JOIN deploy_stacks j ON j.id='consumer' AND j.family=$1
  WHERE t.family=$2 AND t.id='wait'`, contract.ModelJobFamily, contract.TaskFamily).Scan(&state, &decision, &own)
 		if err != nil || state != wantState || decision != "false" || own != "true" {
 			t.Fatalf("status=%q decision=%q own input retained=%v (%v)", state, decision, own == "true", err)
 		}
 	}
 	tick("running")
-	exec(`UPDATE ` + store.LegacyTablePrefix + `deployment_doc SET payload=jsonb_set(payload,'{inputParams,0,value}','"true"') WHERE id='producer'`)
+	exec(`UPDATE deploy_stacks SET payload=jsonb_set(payload,'{inputParams,0,value}','"true"') WHERE id='producer'`)
 	tick("running")
-	exec(`UPDATE ` + store.LegacyTablePrefix + `deployment_doc SET payload=jsonb_set(payload,'{status}','"success"') WHERE id='signal'`)
+	exec(`UPDATE deploy_stack_tasks SET payload=jsonb_set(payload,'{status}','"success"') WHERE id='signal'`)
 	tick("success")
 	var logs int
-	err := db.QueryRow(`SELECT jsonb_array_length(payload->'execResult') FROM `+store.LegacyTablePrefix+`deployment_doc
+	err := db.QueryRow(`SELECT jsonb_array_length(payload->'execResult') FROM deploy_stack_logs
  WHERE family=$1 AND payload->>'taskId'='wait'`, contract.TaskLogFamily).Scan(&logs)
 	if err != nil || logs != 2 {
 		t.Fatalf("expected one waiting and one terminal log, got %d (%v)", logs, err)

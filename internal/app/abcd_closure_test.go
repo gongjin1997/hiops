@@ -18,7 +18,6 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 	"hiops/internal/outbound"
-	"hiops/internal/store"
 )
 
 func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPostgres(t *testing.T) {
@@ -117,7 +116,7 @@ func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPo
 	}
 	// Verify the deployed job recorded amVersion="v1.0.0" and taskName="from-v1" (NOT v2!).
 	var jobVer, taskName string
-	if err := s.DB.QueryRow(`SELECT payload->>'amVersion', payload#>>'{taskList,0,taskName}' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&jobVer, &taskName); err != nil {
+	if err := s.DB.QueryRow(`SELECT payload->>'amVersion', payload#>>'{taskList,0,taskName}' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&jobVer, &taskName); err != nil {
 		t.Fatalf("query deployed job failed: %v", err)
 	}
 	if jobVer != "v1.0.0" || taskName != "from-v1" {

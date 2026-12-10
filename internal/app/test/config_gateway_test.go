@@ -230,8 +230,8 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 	}
 	attRef := attOut["data"].(string)
 	var docAttCount int
-	if err := db.QueryRow(`SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='appdeploy_attachment' AND id=$1`, attRef).Scan(&docAttCount); err != nil || docAttCount != 0 {
-		t.Fatalf("template attachment should not be stored in deployment_doc: count=%d err=%v", docAttCount, err)
+	if err := db.QueryRow(`SELECT count(*) FROM deploy_templates WHERE family='appdeploy_attachment' AND id=$1`, attRef).Scan(&docAttCount); err != nil || docAttCount != 0 {
+		t.Fatalf("template attachment should not be stored in deploy_templates: count=%d err=%v", docAttCount, err)
 	}
 
 	// 6. Producer 4: Kitting/repository artifact via /api/v1 + software version link delete protection.

@@ -431,7 +431,12 @@ func (s *Service) engineeringReceipt(ctx context.Context, tx *sql.Tx, receipt po
 			family = "dp_appmodelgroupjob_t"
 			id = historicalText(receipt, "id", "jobId")
 		}
-		e := tx.QueryRowContext(ctx, `SELECT coalesce(payload->>'status','') FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, family, id, app).Scan(&status)
+		var e error
+		if family == "dp_appmodelgroupjob_t" {
+			e = tx.QueryRowContext(ctx, `SELECT coalesce(payload->>'status','') FROM deploy_run_group_stacks WHERE id=$1 AND payload->>'appId'=$2`, id, app).Scan(&status)
+		} else {
+			e = tx.QueryRowContext(ctx, `SELECT coalesce(payload->>'status','') FROM deploy_stacks WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, family, id, app).Scan(&status)
+		}
 		if e != nil {
 			return "", "", e
 		}

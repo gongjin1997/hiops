@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hiops/internal/store"
 	"net/http"
 	"strings"
 	"sync"
@@ -24,7 +23,7 @@ func modelStackFixtureOrigin(t *testing.T, db *sql.DB, app string) stack.ModelSt
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES($1,$2,$3)`, contract.ModelJobFamily, o.Job, job); err != nil {
+	if _, err := db.Exec(`INSERT INTO deploy_stacks(family,id,payload) VALUES($1,$2,$3)`, contract.ModelJobFamily, o.Job, job); err != nil {
 		t.Fatal(err)
 	}
 	return o
@@ -95,9 +94,8 @@ func TestCreateStackRecordsPartialAndRepeatedPostgres(t *testing.T) {
 	}
 	var hosts, groups int
 	if err := db.QueryRow(`SELECT
-count(*) FILTER (WHERE family=$1 AND payload->>'appId'='owner'),
-count(*) FILTER (WHERE family=$2 AND payload->>'appId'='owner')
-FROM `+store.LegacyTablePrefix+`deployment_doc`, contract.StackDataFamily, contract.StackGroupFamily).Scan(&hosts, &groups); err != nil || hosts != 4 || groups != 2 {
+(SELECT count(*) FROM deploy_stack_entries WHERE payload->>'appId'='owner'),
+(SELECT count(*) FROM deploy_stack_groups WHERE payload->>'appId'='owner')`).Scan(&hosts, &groups); err != nil || hosts != 4 || groups != 2 {
 		t.Fatalf("wrong number of committed records: %d %d %v", hosts, groups, err)
 	}
 	mux := http.NewServeMux()
@@ -179,12 +177,12 @@ func TestCreateStackRecordsSerializeAndRollbackPostgres(t *testing.T) {
 		t.Fatalf("concurrent retry duplicated its original records: %v / %v", left.err, right.err)
 	}
 	if _, err := db.Exec(`CREATE FUNCTION fail_model_stack_host() RETURNS trigger AS $$BEGIN
- IF NEW.family='dp_stack_data_t' AND NEW.payload->>'hostName'='db-error' THEN
+ IF NEW.payload->>'hostName'='db-error' THEN
  RAISE EXCEPTION 'fixture database failure';
  END IF;
  RETURN NEW;
  END$$ LANGUAGE plpgsql;
-CREATE TRIGGER fail_model_stack_host BEFORE INSERT ON ` + store.LegacyTablePrefix + `deployment_doc FOR EACH ROW EXECUTE FUNCTION fail_model_stack_host()`); err != nil {
+CREATE TRIGGER fail_model_stack_host BEFORE INSERT ON deploy_stack_entries FOR EACH ROW EXECUTE FUNCTION fail_model_stack_host()`); err != nil {
 		t.Fatal(err)
 	}
 	other := modelStackFixtureOrigin(t, db, "owner")
@@ -210,8 +208,7 @@ CREATE TRIGGER fail_model_stack_host BEFORE INSERT ON ` + store.LegacyTablePrefi
 		t.Fatal(err)
 	}
 	var count int
-	if err := db.QueryRow(`SELECT count(*) FROM `+store.LegacyTablePrefix+`deployment_doc
- WHERE family IN ($1,$2) AND payload->>'modelJobId'=$3`, contract.StackGroupFamily, contract.StackDataFamily, other.Job).Scan(&count); err != nil || count != 0 {
+	if err := db.QueryRow(`SELECT (SELECT count(*) FROM deploy_stack_groups WHERE payload->>'modelJobId'=$1)+(SELECT count(*) FROM deploy_stack_entries WHERE payload->>'modelJobId'=$1)`, other.Job).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("a group or earlier host survived transaction rollback: %d %v", count, err)
 	}
 }
@@ -220,10 +217,14 @@ func TestImportedModelStackGroupKeepsJobReferencePostgres(t *testing.T) {
 	db := modelDB(t)
 	origin := modelStackFixtureOrigin(t, db, "owner")
 	group, member := contract.UUID(), contract.UUID()
-	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload)
- VALUES ($1,$2,jsonb_build_object('appId','owner','appModelId',$3::text,'groupName','old literal group','appStackId',jsonb_build_array($4::text))),
- ($5,$6,jsonb_build_object('appId','owner','groupId',$2::text,'hostName','legacy','hostIp','default','port','4312'))`,
-		contract.StackGroupFamily, group, origin.Model, origin.Job, contract.StackDataFamily, member); err != nil {
+	if _, err := db.Exec(`INSERT INTO deploy_stack_groups(id,payload)
+ VALUES ($1,jsonb_build_object('appId','owner','appModelId',$2::text,'groupName','old literal group','appStackId',jsonb_build_array($3::text)))`,
+		group, origin.Model, origin.Job); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO deploy_stack_entries(id,payload)
+ VALUES ($1,jsonb_build_object('appId','owner','groupId',$2::text,'hostName','legacy','hostIp','default','port','4312'))`,
+		member, group); err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()

@@ -14,7 +14,6 @@ import (
 
 	"gopkg.in/yaml.v3"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 
 	"hiops/internal/deploy/contract"
 )
@@ -104,7 +103,7 @@ func normalizeComponentTemplateForRead(doc contract.Document) contract.Document 
 // the converged "通用" type (JSON/YAML) and marks retired external types/TF
 // templates as "已停用" (viewable and deletable, but not editable or usable).
 func MigrateComponentTemplatesTx(ctx context.Context, tx *sql.Tx) (int, error) {
-	table := store.LegacyTablePrefix + "deployment_doc"
+	const table = "deploy_templates"
 	var exists bool
 	if err := tx.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists); err != nil {
 		return 0, err
@@ -225,7 +224,7 @@ func validComponentTemplateContent(contentType, content string) bool {
 
 func loadAllComponentTemplates(ctx *http.Request, tx *sql.Tx) ([]contract.Document, error) {
 	rows, err := tx.QueryContext(ctx.Context(),
-		`SELECT payload FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 ORDER BY seq DESC`, componentTemplateFamily)
+		`SELECT payload FROM deploy_templates WHERE family=$1 ORDER BY seq DESC`, componentTemplateFamily)
 	if err != nil {
 		return nil, err
 	}
@@ -470,7 +469,7 @@ func (s Service) deleteComponentTemplate(r *http.Request, _ contract.Document) (
 	defer tx.Rollback()
 
 	res, err := tx.ExecContext(r.Context(),
-		`DELETE FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family=$1 AND id=$2`, componentTemplateFamily, id)
+		`DELETE FROM deploy_templates WHERE family=$1 AND id=$2`, componentTemplateFamily, id)
 	if err != nil {
 		return contract.Reply{}, err
 	}

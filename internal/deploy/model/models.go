@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/lib/pq"
-	hiopsstore "hiops/internal/store"
 
 	"hiops/internal/deploy/contract"
 )
@@ -54,7 +53,7 @@ func (s Service) query(r *http.Request, in contract.Document) (contract.Reply, e
 		return contract.Reply{}, err
 	}
 	app := contract.AppID(r)
-	where := ` FROM ` + hiopsstore.LegacyTablePrefix + `deployment_doc
+	where := ` FROM deploy_templates
 WHERE family='dp_appmodel_t' AND (payload->>'appId'=$1 OR upper(payload->>'share')='Y')
   AND (cardinality($2::text[])=0 OR id=ANY($2) OR payload->>'amId'=ANY($2))
   AND ($3='' OR payload->>'amType'=$3)
@@ -206,7 +205,7 @@ func PersistModelFields(ctx context.Context, tx *sql.Tx, app, actor, id string, 
 	}
 
 	var duplicate bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS ( SELECT 1 FROM `+hiopsstore.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_t'
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS ( SELECT 1 FROM deploy_templates WHERE family='dp_appmodel_t'
  AND payload->>'appId'=$1 AND payload->>'amName'=$2 AND payload->>'amVersion'=$3 AND id<>$4)`,
 		app, model.String("amName"), model.String("amVersion"), id).Scan(&duplicate)
 	if err != nil {
@@ -253,7 +252,7 @@ func RefreshDependents(ctx context.Context, tx *sql.Tx, app, id string, params a
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `
-UPDATE `+hiopsstore.LegacyTablePrefix+`deployment_doc d SET payload=jsonb_set(payload,'{steps}',(
+UPDATE deploy_templates d SET payload=jsonb_set(payload,'{steps}',(
  SELECT jsonb_agg(CASE WHEN step->>'amId'=$2 THEN jsonb_set(step,'{stepParams}',$3::jsonb) ELSE step END ORDER BY ord)
  FROM jsonb_array_elements(d.payload->'steps') WITH ORDINALITY AS items(step,ord)))
 WHERE family='dp_appmodel_t' AND payload->>'appId'=$1 AND payload->'steps' @> jsonb_build_array(jsonb_build_object('amId',$2::text))`, app, id, raw)
@@ -264,15 +263,15 @@ func InvalidateGroupPackages(ctx context.Context, tx *sql.Tx, app string, ids []
 	_, err := tx.ExecContext(ctx, `
 WITH RECURSIVE affected(id) AS (
  SELECT unnest($2::text[]) UNION
- SELECT d.id FROM `+hiopsstore.LegacyTablePrefix+`deployment_doc d JOIN affected a ON
+ SELECT d.id FROM deploy_templates d JOIN affected a ON
   d.payload->'steps' @> jsonb_build_array(jsonb_build_object('amId',a.id))
   OR d.payload->'steps' @> jsonb_build_array(jsonb_build_object('startAmId',a.id))
  WHERE d.family='dp_appmodel_t' AND d.payload->>'appId'=$1
-), invalidated AS (UPDATE `+hiopsstore.LegacyTablePrefix+`deployment_doc SET payload=payload-'packageFile' 
+), invalidated AS (UPDATE deploy_run_groups SET payload=payload-'packageFile' 
 WHERE family='dp_appmodelgroup_t' AND payload->>'appId'=$1 AND payload ? 'packageFile'
  AND EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(payload->'amMembers')='array'
    THEN payload->'amMembers' ELSE '[]'::jsonb END) m WHERE m->>'amId' IN (SELECT id FROM affected)) RETURNING id)
-DELETE FROM `+hiopsstore.LegacyTablePrefix+`deployment_doc WHERE family='appdeploy_group_archive' AND payload->>'appId'=$1 AND id IN (SELECT id FROM invalidated)`, app, pq.Array(ids))
+DELETE FROM deploy_run_groups WHERE family='appdeploy_group_archive' AND payload->>'appId'=$1 AND id IN (SELECT id FROM invalidated)`, app, pq.Array(ids))
 	return err
 }
 
@@ -293,7 +292,7 @@ func (s Service) delete(r *http.Request, in contract.Document) (contract.Reply, 
 	}
 	defer tx.Rollback()
 	var foreign bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+hiopsstore.LegacyTablePrefix+`deployment_doc
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deploy_templates
 	WHERE family='dp_appmodel_t' AND id=ANY($1) AND payload->>'appId' IS DISTINCT FROM $2)`, pq.Array(ids), app).Scan(&foreign)
 	if err != nil {
 		return contract.Reply{}, err
@@ -301,7 +300,7 @@ func (s Service) delete(r *http.Request, in contract.Document) (contract.Reply, 
 	if foreign {
 		return contract.Reply{}, contract.ModelError("模板不存在或不可删除")
 	}
-	rows, err := tx.QueryContext(ctx, `DELETE FROM `+hiopsstore.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_t' AND payload->>'appId'=$1 AND id=ANY($2) RETURNING id,payload`, app, pq.Array(ids))
+	rows, err := tx.QueryContext(ctx, `DELETE FROM deploy_templates WHERE family='dp_appmodel_t' AND payload->>'appId'=$1 AND id=ANY($2) RETURNING id,payload`, app, pq.Array(ids))
 	if err != nil {
 		return contract.Reply{}, err
 	}
