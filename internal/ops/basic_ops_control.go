@@ -302,9 +302,9 @@ func (s *Service) basicWorkParameters(ctx context.Context, tx *sql.Tx, app, user
 				return "", nil
 			}
 		}
-		var scriptName string
+		var scriptName, storedSha string
 		var rawStatus sql.NullString
-		e := tx.QueryRowContext(ctx, "SELECT coalesce(script_name,''), script_status FROM ops_script_t WHERE appid=$1 AND lower(type)=$2 AND content=$3 ORDER BY created_date DESC NULLS LAST LIMIT 1", app, kind, p.Script).Scan(&scriptName, &rawStatus)
+		e := tx.QueryRowContext(ctx, "SELECT coalesce(script_name,''), script_status, coalesce(sha256,'') FROM ops_script_t WHERE appid=$1 AND lower(type)=$2 AND content=$3 ORDER BY created_date DESC NULLS LAST LIMIT 1", app, kind, p.Script).Scan(&scriptName, &rawStatus, &storedSha)
 		if errors.Is(e, sql.ErrNoRows) {
 			return "", basicInvalid("当前环境的脚本仓库未登记该脚本，请前往「运维作业 › 脚本仓库」新建并提交批准后再试")
 		}
@@ -314,8 +314,12 @@ func (s *Service) basicWorkParameters(ctx context.Context, tx *sql.Tx, app, user
 		if st := NormalizeScriptStatus(rawStatus.String); st != ScriptStatusApproved {
 			return "", basicInvalid("脚本「" + scriptName + "」当前状态为「" + ScriptStatusLabel(st) + "」，尚未批准，请前往「运维作业 › 脚本仓库」提交并完成批准后再试")
 		}
+		scriptDigest := releaseHash([]byte(p.Script))
+		if !strings.EqualFold(strings.TrimSpace(storedSha), scriptDigest) {
+			return "", basicInvalid("脚本「" + scriptName + "」内容与批准时不一致，已禁止执行，请前往「运维作业 › 脚本仓库」重新审阅并批准后再试")
+		}
 		work.ScriptType = kind
-		work.ScriptDigest = releaseHash([]byte(p.Script))
+		work.ScriptDigest = scriptDigest
 		work.Parameters = make(map[string]string, len(p.Parameters))
 		for _, v := range p.Parameters {
 			if len(v.Key) > 64 || !basicIdentity.MatchString(v.Key) || len(v.Value) == 0 || len(v.Value) > 2048 || strings.ContainsRune(v.Value, '\x00') {

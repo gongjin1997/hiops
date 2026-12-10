@@ -578,12 +578,12 @@ func (s *Server) buildServiceCheckWork(ctx context.Context, tx *sql.Tx, app stri
 		TimeoutSeconds:     def.TimeoutSeconds,
 	}
 	if def.CheckType == observe.CheckTypeScript && (work.ScriptDigest == "" || work.ScriptType == "") {
-		var scriptType, content string
+		var scriptType, content, rawStatus, storedDigest string
 		var err error
 		if def.Config.ScriptID != "" {
-			err = tx.QueryRowContext(ctx, `SELECT lower(type), content FROM ops_script_t WHERE appid=$1 AND id=$2`, app, def.Config.ScriptID).Scan(&scriptType, &content)
+			err = tx.QueryRowContext(ctx, `SELECT lower(type), content, coalesce(script_status,''), coalesce(sha256,'') FROM ops_script_t WHERE appid=$1 AND id=$2`, app, def.Config.ScriptID).Scan(&scriptType, &content, &rawStatus, &storedDigest)
 		} else if def.Config.ScriptName != "" {
-			err = tx.QueryRowContext(ctx, `SELECT lower(type), content FROM ops_script_t WHERE appid=$1 AND script_name=$2 ORDER BY created_date DESC LIMIT 1`, app, def.Config.ScriptName).Scan(&scriptType, &content)
+			err = tx.QueryRowContext(ctx, `SELECT lower(type), content, coalesce(script_status,''), coalesce(sha256,'') FROM ops_script_t WHERE appid=$1 AND script_name=$2 ORDER BY created_date DESC LIMIT 1`, app, def.Config.ScriptName).Scan(&scriptType, &content, &rawStatus, &storedDigest)
 		} else {
 			err = sql.ErrNoRows
 		}
@@ -593,9 +593,16 @@ func (s *Server) buildServiceCheckWork(ctx context.Context, tx *sql.Tx, app stri
 		if err != nil {
 			return nil, err
 		}
+		if ops.NormalizeScriptStatus(rawStatus) != ops.ScriptStatusApproved {
+			return nil, fmt.Errorf("检查脚本当前状态为「%s」，尚未批准", ops.ScriptStatusLabel(rawStatus))
+		}
 		sum := sha256.Sum256([]byte(content))
+		computedDigest := hex.EncodeToString(sum[:])
+		if !strings.EqualFold(strings.TrimSpace(storedDigest), computedDigest) {
+			return nil, errors.New("检查脚本内容与批准时不一致")
+		}
 		work.ScriptType = scriptType
-		work.ScriptDigest = hex.EncodeToString(sum[:])
+		work.ScriptDigest = computedDigest
 	}
 	if !work.Valid() {
 		return nil, errors.New("节点侧检查参数校验未通过")

@@ -11,9 +11,11 @@ import (
 	"regexp"
 	"strings"
 
+	"hiops/internal/agentproto"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 )
 
 const BasicLogSchema = `CREATE TABLE ops_job_log_t(id text PRIMARY KEY, job_oid text NOT NULL REFERENCES ops_job_t(job_oid) ON DELETE CASCADE,running_log text,created_date timestamp,created_by text);
@@ -27,26 +29,40 @@ CREATE INDEX ops_task_log_task ON ops_task_log_t(task_oid,id);
 CREATE INDEX ops_script_lookup ON ops_script_t(appid,script_name,id);`
 
 const scriptProjection = `jsonb_strip_nulls(jsonb_build_object('id',id,'appid',appid,'scriptName',script_name,'scriptDesc',script_desc,'type',type,'content',content,
- 'parameters',parameters,'grade',grade,'createdBy',created_by,'createdDate',to_char(created_date,'YYYY-MM-DD HH24:MI:SS'),'lastUpdatedBy',last_updated_by,'lastUpdatedDate',to_char(last_updated_date,'YYYY-MM-DD HH24:MI:SS')))`
+ 'parameters',parameters,'grade',grade,'scriptStatus',coalesce(nullif(script_status,''),'unconfirmed'),'sha256',coalesce(sha256,''),'createdBy',created_by,'createdDate',to_char(created_date,'YYYY-MM-DD HH24:MI:SS'),'lastUpdatedBy',last_updated_by,'lastUpdatedDate',to_char(last_updated_date,'YYYY-MM-DD HH24:MI:SS')))`
 
 type opsService struct {
 	db        *sql.DB
 	authorize httpx.PortalAuthorize
+	routes    *httpx.RouteRegistry
 	configKey string
 	sm4Key    []byte
 	useSM4    bool
 }
 
-func RegisterLegacyOps(mux *http.ServeMux, db *sql.DB, authorize httpx.PortalAuthorize, opts httpx.CipherOptions) {
-	s := opsService{db: db, authorize: authorize, configKey: opts.ConfigKey, sm4Key: append([]byte(nil), opts.SM4Key...), useSM4: opts.UseSM4}
+func RegisterLegacyOps(mux *http.ServeMux, db *sql.DB, authorize httpx.PortalAuthorize, opts httpx.CipherOptions, routes *httpx.RouteRegistry) {
+	s := opsService{db: db, authorize: authorize, routes: routes, configKey: opts.ConfigKey, sm4Key: append([]byte(nil), opts.SM4Key...), useSM4: opts.UseSM4}
 	s.registerBasicOperations(mux)
 	s.registerDashboard(mux)
 	s.registerTextChecks(mux)
 }
 
 func (s opsService) registerBasicOperations(mux *http.ServeMux) {
-	for _, method := range []string{"GET", "POST", "PUT", "DELETE"} {
-		mux.HandleFunc(method+" "+BasicPrefix+"/script", s.scriptLibrary)
+	httpx.RegisterLegacy(mux, s.routes, httpx.RouteSpec{
+		Method:          "GET",
+		Pattern:         BasicPrefix + "/script",
+		Permission:      iam.PermOpsRecordRead,
+		Scope:           httpx.ScopeEnvironment,
+		LegacyActiveEnv: true,
+	}, s.scriptLibrary)
+	for _, method := range []string{"POST", "PUT", "DELETE"} {
+		httpx.RegisterLegacy(mux, s.routes, httpx.RouteSpec{
+			Method:          method,
+			Pattern:         BasicPrefix + "/script",
+			Permission:      iam.PermOpsScriptWrite,
+			Scope:           httpx.ScopeEnvironment,
+			LegacyActiveEnv: true,
+		}, s.scriptLibrary)
 	}
 	mux.HandleFunc("GET "+BasicPrefix+"/job/log", s.jobDetails)
 	mux.HandleFunc("POST "+BasicPrefix+"/job/getProdConfig", s.productDictionary)
@@ -190,6 +206,11 @@ func (s opsService) mutateScript(w http.ResponseWriter, r *http.Request, v httpx
 				return httpx.Failed("数据不存在"), nil
 			}
 		}
+		if len(ids) > 0 {
+			if _, err = bumpScriptRegistryRevisionTx(ctx, tx, v.App); err != nil {
+				return nil, err
+			}
+		}
 		target = strings.Join(ids, ",")
 	} else {
 		var duplicate bool
@@ -203,23 +224,60 @@ func (s opsService) mutateScript(w http.ResponseWriter, r *http.Request, v httpx
 		if err != nil {
 			return nil, err
 		}
+		digest := agentproto.ScriptContentDigest(row.Content)
 		if r.Method == "POST" {
+			// Legacy script creation enters the same draft approval workflow (never approved).
 			var id [16]byte
 			if _, err = rand.Read(id[:]); err != nil {
 				return nil, err
 			}
 			row.ID = hex.EncodeToString(id[:])
 			data = row.ID
-			_, err = tx.ExecContext(ctx, `INSERT INTO ops_script_t(id,appid,script_name,script_desc,type,content,parameters,grade,created_by,created_date) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,now())`, row.ID, v.App, row.Name, row.Description, row.Type, row.Content, string(params), row.Grade, v.ID)
+			rev, rerr := currentScriptRegistryRevisionTx(ctx, tx, v.App)
+			if rerr != nil {
+				return nil, rerr
+			}
+			_, err = tx.ExecContext(ctx, `INSERT INTO ops_script_t(id,appid,script_name,script_desc,type,content,sha256,parameters,grade,script_status,registry_revision,created_by,created_date,last_updated_by,last_updated_date)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now(),$12,now())`,
+				row.ID, v.App, row.Name, row.Description, row.Type, row.Content, digest, string(params), row.Grade, ScriptStatusDraft, rev, v.ID)
 		} else {
-			var result sql.Result
-			result, err = tx.ExecContext(ctx, `UPDATE ops_script_t SET script_name=$3,script_desc=coalesce($4,script_desc),type=$5,content=$6,parameters=$7,grade=$8,last_updated_by=$9,last_updated_date=now() WHERE id=$1 AND appid=$2`, row.ID, v.App, row.Name, row.Description, row.Type, row.Content, string(params), row.Grade, v.ID)
-			if err == nil {
-				var n int64
-				n, err = result.RowsAffected()
-				if n == 0 && err == nil {
-					return httpx.Failed("脚本不存在"), nil
+			// Legacy script edits go through the same approval reset guard as the /api/v1 draft flow:
+			// modifying content, type, or parameters resets an approved/pending/revoked/unconfirmed
+			// script back to draft, clears approval metadata, and bumps registry_revision.
+			var oldType, oldContent, oldParams, oldDigest string
+			var oldStatus sql.NullString
+			var oldRev int64
+			err = tx.QueryRowContext(ctx, `SELECT coalesce(type,''), coalesce(content,''), coalesce(parameters,''), coalesce(sha256,''), script_status, coalesce(registry_revision,1)
+ FROM ops_script_t WHERE id=$1 AND appid=$2`, row.ID, v.App).Scan(&oldType, &oldContent, &oldParams, &oldDigest, &oldStatus, &oldRev)
+			if errors.Is(err, sql.ErrNoRows) {
+				return httpx.Failed("脚本不存在"), nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			curStatus := NormalizeScriptStatus(oldStatus.String)
+			securityChanged := oldContent != row.Content || !strings.EqualFold(oldType, row.Type) || oldParams != string(params) || !strings.EqualFold(strings.TrimSpace(oldDigest), digest)
+			nextStatus := curStatus
+			nextRev := oldRev
+			clearApproval := false
+			if securityChanged && (curStatus == ScriptStatusApproved || curStatus == ScriptStatusPendingApproval || curStatus == ScriptStatusRevoked || curStatus == ScriptStatusUnconfirmed) {
+				nextStatus = ScriptStatusDraft
+				clearApproval = true
+				nextRev, err = bumpScriptRegistryRevisionTx(ctx, tx, v.App)
+				if err != nil {
+					return nil, err
 				}
+			}
+			if clearApproval {
+				_, err = tx.ExecContext(ctx, `UPDATE ops_script_t
+ SET script_name=$3,script_desc=coalesce($4,script_desc),type=$5,content=$6,sha256=$7,parameters=$8,grade=$9,
+     script_status=$10,approved_by='',approved_at=NULL,registry_revision=$11,last_updated_by=$12,last_updated_date=now()
+ WHERE id=$1 AND appid=$2`, row.ID, v.App, row.Name, row.Description, row.Type, row.Content, digest, string(params), row.Grade, nextStatus, nextRev, v.ID)
+			} else {
+				_, err = tx.ExecContext(ctx, `UPDATE ops_script_t
+ SET script_name=$3,script_desc=coalesce($4,script_desc),type=$5,content=$6,sha256=$7,parameters=$8,grade=$9,
+     script_status=$10,registry_revision=$11,last_updated_by=$12,last_updated_date=now()
+ WHERE id=$1 AND appid=$2`, row.ID, v.App, row.Name, row.Description, row.Type, row.Content, digest, string(params), row.Grade, nextStatus, nextRev, v.ID)
 			}
 		}
 		if err != nil {

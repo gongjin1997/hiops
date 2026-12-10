@@ -21,11 +21,67 @@ import (
 )
 
 const (
+	ScriptStatusUnconfirmed     = "unconfirmed"
 	ScriptStatusDraft           = "draft"
 	ScriptStatusPendingApproval = "pending_approval"
 	ScriptStatusApproved        = "approved"
 	ScriptStatusRevoked         = "revoked"
 )
+
+// ScriptApprovalGuardSchema (Migration v126, PerEnvironment: true) enforces database-level
+// script approval integrity (Issue 7c/d): any UPDATE modifying execution-relevant fields of an
+// approved script automatically resets script_status to 'draft' and clears approval metadata,
+// and a CHECK constraint forbids storing an 'approved' row without a valid 64-hex SHA-256 digest.
+const ScriptApprovalGuardSchema = `
+UPDATE ops_script_t
+SET script_status = 'draft', approved_by = '', approved_at = NULL
+WHERE lower(coalesce(script_status, '')) = 'approved'
+  AND lower(coalesce(sha256, '')) !~ '^[0-9a-f]{64}$';
+
+DO $$
+BEGIN
+ IF NOT EXISTS (
+  SELECT 1 FROM pg_constraint
+  WHERE conrelid = 'ops_script_t'::regclass
+    AND conname = 'ops_script_approved_digest_chk'
+ ) THEN
+  ALTER TABLE ops_script_t
+   ADD CONSTRAINT ops_script_approved_digest_chk
+   CHECK (lower(coalesce(script_status, '')) <> 'approved' OR lower(coalesce(sha256, '')) ~ '^[0-9a-f]{64}$');
+ END IF;
+END $$;
+
+CREATE OR REPLACE FUNCTION ops_script_reset_approval() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF lower(coalesce(OLD.script_status, '')) = 'approved'
+    AND (
+      coalesce(NEW.content, ''),
+      lower(coalesce(NEW.type, '')),
+      coalesce(NEW.execute_user, ''),
+      coalesce(NEW.param_rules, '{}'::jsonb),
+      coalesce(NEW.outputs, '[]'::jsonb),
+      coalesce(NEW.parameters, ''),
+      lower(coalesce(NEW.sha256, ''))
+    ) IS DISTINCT FROM (
+      coalesce(OLD.content, ''),
+      lower(coalesce(OLD.type, '')),
+      coalesce(OLD.execute_user, ''),
+      coalesce(OLD.param_rules, '{}'::jsonb),
+      coalesce(OLD.outputs, '[]'::jsonb),
+      coalesce(OLD.parameters, ''),
+      lower(coalesce(OLD.sha256, ''))
+    ) THEN
+  NEW.script_status := 'draft';
+  NEW.approved_by := '';
+  NEW.approved_at := NULL;
+ END IF;
+ RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS ops_script_reset_approval ON ops_script_t;
+CREATE TRIGGER ops_script_reset_approval BEFORE UPDATE ON ops_script_t
+ FOR EACH ROW EXECUTE FUNCTION ops_script_reset_approval();
+`
 
 // ScriptRegistrySchema extends ops_script_t with approval lifecycle metadata,
 // parameter validation rules, and tracks per-node signed registry sync state (P3-07, 方案 3.7).
@@ -73,6 +129,10 @@ type ScriptRecord struct {
 	ParamRules      map[string]string `json:"paramRules"`
 	Outputs         []string          `json:"outputs"`
 	Status          string            `json:"status"`
+	StatusLabel     string            `json:"statusLabel"`
+	ApprovedDigest  string            `json:"approvedSha256,omitempty"`
+	DigestMismatch  bool              `json:"digestMismatch,omitempty"`
+	Warning         string            `json:"warning,omitempty"`
 	SubmittedBy     string            `json:"submittedBy,omitempty"`
 	SubmittedAt     string            `json:"submittedAt,omitempty"`
 	ApprovedBy      string            `json:"approvedBy,omitempty"`
@@ -124,17 +184,21 @@ type LegacyImportResult struct {
 	Scripts  []ScriptRecord `json:"scripts"`
 }
 
-// NormalizeScriptStatus maps legacy blank status to approved so existing data remains usable.
+// NormalizeScriptStatus enforces a single status semantics across listing, prechecks,
+// job admission, and bundle signing: blank/NULL/legacy values are NEVER treated as approved;
+// they are classified as "unconfirmed" ("待确认（升级前登记）") and must be submitted and approved.
 func NormalizeScriptStatus(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case ScriptStatusDraft:
 		return ScriptStatusDraft
 	case ScriptStatusPendingApproval:
 		return ScriptStatusPendingApproval
+	case ScriptStatusApproved:
+		return ScriptStatusApproved
 	case ScriptStatusRevoked, "disabled":
 		return ScriptStatusRevoked
 	default:
-		return ScriptStatusApproved
+		return ScriptStatusUnconfirmed
 	}
 }
 
@@ -144,10 +208,12 @@ func ScriptStatusLabel(status string) string {
 		return "草稿"
 	case ScriptStatusPendingApproval:
 		return "待批准"
+	case ScriptStatusApproved:
+		return "已批准"
 	case ScriptStatusRevoked:
 		return "已撤销"
 	default:
-		return "已批准"
+		return "待确认（升级前登记）"
 	}
 }
 
@@ -230,9 +296,10 @@ func scanScriptRecord(scan func(dest ...any) error) (ScriptRecord, error) {
 	var rec ScriptRecord
 	var rawRules, rawOutputs []byte
 	var rawStatus sql.NullString
+	var storedDigest string
 	var submittedAt, approvedAt, revokedAt, createdAt, updatedAt sql.NullTime
 	if err := scan(
-		&rec.ID, &rec.AppID, &rec.Name, &rec.Description, &rec.Type, &rec.Content, &rec.Digest,
+		&rec.ID, &rec.AppID, &rec.Name, &rec.Description, &rec.Type, &rec.Content, &storedDigest,
 		&rec.ExecuteUser, &rec.Grade, &rawRules, &rawOutputs, &rawStatus,
 		&rec.SubmittedBy, &submittedAt, &rec.ApprovedBy, &approvedAt, &rec.RevokedBy, &revokedAt,
 		&rec.ApprovalComment, &rec.Revision, &rec.CreatedBy, &createdAt, &rec.UpdatedBy, &updatedAt,
@@ -240,8 +307,16 @@ func scanScriptRecord(scan func(dest ...any) error) (ScriptRecord, error) {
 		return rec, err
 	}
 	rec.Status = NormalizeScriptStatus(rawStatus.String)
-	if rec.Digest == "" {
-		rec.Digest = agentproto.ScriptContentDigest(rec.Content)
+	rec.StatusLabel = ScriptStatusLabel(rec.Status)
+	actualDigest := agentproto.ScriptContentDigest(rec.Content)
+	storedDigest = strings.ToLower(strings.TrimSpace(storedDigest))
+	rec.Digest = actualDigest
+	if rec.Status == ScriptStatusApproved {
+		rec.ApprovedDigest = storedDigest
+		if storedDigest == "" || storedDigest != actualDigest {
+			rec.DigestMismatch = true
+			rec.Warning = "内容与批准时不一致"
+		}
 	}
 	rec.ParamRules = map[string]string{}
 	if len(rawRules) > 0 {
@@ -377,20 +452,33 @@ func UpdateScriptTx(ctx context.Context, tx *sql.Tx, app, id, actor string, in S
 		string(oldRulesJSON) != string(rulesJSON) || string(oldOutputsJSON) != string(outputsJSON)
 	nextStatus := existing.Status
 	rev := existing.Revision
-	if securityChanged && (existing.Status == ScriptStatusApproved || existing.Status == ScriptStatusPendingApproval || existing.Status == ScriptStatusRevoked) {
+	clearApproval := false
+	if securityChanged && (existing.Status == ScriptStatusApproved || existing.Status == ScriptStatusPendingApproval || existing.Status == ScriptStatusRevoked || existing.Status == ScriptStatusUnconfirmed) {
 		nextStatus = ScriptStatusDraft
+		clearApproval = true
 		rev, err = bumpScriptRegistryRevisionTx(ctx, tx, app)
 		if err != nil {
 			return ScriptRecord{}, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE ops_script_t
+	if clearApproval {
+		_, err = tx.ExecContext(ctx, `UPDATE ops_script_t
+ SET script_name=$3, script_desc=$4, type=$5, content=$6, sha256=$7, execute_user=$8,
+     parameters=$9, param_rules=$10::jsonb, outputs=$11::jsonb, grade=$12,
+     script_status=$13, approved_by='', approved_at=NULL, registry_revision=$14, last_updated_by=$15, last_updated_date=now()
+ WHERE appid=$1 AND id=$2`,
+			app, id, in.Name, in.Description, in.Type, in.Content, digest, in.ExecuteUser,
+			legacyParams, string(rulesJSON), string(outputsJSON), in.Grade, nextStatus, rev, actor)
+	} else {
+		_, err = tx.ExecContext(ctx, `UPDATE ops_script_t
  SET script_name=$3, script_desc=$4, type=$5, content=$6, sha256=$7, execute_user=$8,
      parameters=$9, param_rules=$10::jsonb, outputs=$11::jsonb, grade=$12,
      script_status=$13, registry_revision=$14, last_updated_by=$15, last_updated_date=now()
  WHERE appid=$1 AND id=$2`,
-		app, id, in.Name, in.Description, in.Type, in.Content, digest, in.ExecuteUser,
-		legacyParams, string(rulesJSON), string(outputsJSON), in.Grade, nextStatus, rev, actor); err != nil {
+			app, id, in.Name, in.Description, in.Type, in.Content, digest, in.ExecuteUser,
+			legacyParams, string(rulesJSON), string(outputsJSON), in.Grade, nextStatus, rev, actor)
+	}
+	if err != nil {
 		return ScriptRecord{}, err
 	}
 	return GetScriptTx(ctx, tx, app, id)
@@ -401,8 +489,8 @@ func SubmitScriptTx(ctx context.Context, tx *sql.Tx, app, id, actor, comment str
 	if err != nil {
 		return ScriptRecord{}, err
 	}
-	if rec.Status != ScriptStatusDraft && rec.Status != ScriptStatusRevoked {
-		return ScriptRecord{}, basicInvalid("仅草稿或已撤销状态的脚本可提交批准（当前状态：" + ScriptStatusLabel(rec.Status) + "）")
+	if rec.Status != ScriptStatusDraft && rec.Status != ScriptStatusRevoked && rec.Status != ScriptStatusUnconfirmed {
+		return ScriptRecord{}, basicInvalid("仅草稿、待确认或已撤销状态的脚本可提交批准（当前状态：" + ScriptStatusLabel(rec.Status) + "）")
 	}
 	if err := checkBasicScriptRules(ctx, tx, rec.Content); err != nil {
 		return ScriptRecord{}, err
@@ -418,6 +506,12 @@ func SubmitScriptTx(ctx context.Context, tx *sql.Tx, app, id, actor, comment str
 }
 
 func ApproveScriptTx(ctx context.Context, tx *sql.Tx, app, id, actor, comment string) (ScriptRecord, error) {
+	return ApproveScriptWithDigestTx(ctx, tx, app, id, actor, comment, "")
+}
+
+// ApproveScriptWithDigestTx approves a pending script and binds approval to the content digest.
+// If reviewedDigest is non-empty and differs from the current content digest, approval is rejected.
+func ApproveScriptWithDigestTx(ctx context.Context, tx *sql.Tx, app, id, actor, comment, reviewedDigest string) (ScriptRecord, error) {
 	rec, err := GetScriptTx(ctx, tx, app, id)
 	if err != nil {
 		return ScriptRecord{}, err
@@ -428,11 +522,14 @@ func ApproveScriptTx(ctx context.Context, tx *sql.Tx, app, id, actor, comment st
 	if err := checkBasicScriptRules(ctx, tx, rec.Content); err != nil {
 		return ScriptRecord{}, err
 	}
+	digest := agentproto.ScriptContentDigest(rec.Content)
+	if want := strings.ToLower(strings.TrimSpace(reviewedDigest)); want != "" && want != digest {
+		return ScriptRecord{}, &releaseError{Status: 409, Message: "脚本内容在审阅后有变化，请重新审阅"}
+	}
 	rev, err := bumpScriptRegistryRevisionTx(ctx, tx, app)
 	if err != nil {
 		return ScriptRecord{}, err
 	}
-	digest := agentproto.ScriptContentDigest(rec.Content)
 	if _, err := tx.ExecContext(ctx, `UPDATE ops_script_t
  SET script_status=$3, sha256=$4, approved_by=$5::text, approved_at=now(), revoked_by='', revoked_at=NULL,
      approval_comment=$6, registry_revision=$7, last_updated_by=$5::text, last_updated_date=now()
@@ -499,10 +596,13 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, project, app, 
 			}
 			continue
 		}
-		// Only explicitly approved scripts (approved via workflow or import-legacy) are
-		// signed and distributed to nodes; legacy rows with blank/NULL script_status are
-		// not implicitly approved.
+		// Only explicitly approved scripts whose current content SHA-256 matches the
+		// approved sha256 stored at approval time are signed and distributed to nodes (Issue 7b).
 		if !strings.EqualFold(strings.TrimSpace(status), ScriptStatusApproved) || strings.TrimSpace(content) == "" {
+			continue
+		}
+		digest := agentproto.ScriptContentDigest(content)
+		if !strings.EqualFold(strings.TrimSpace(storedDigest), digest) {
 			continue
 		}
 		st := agentproto.CanonicalScriptType(kind)
@@ -517,7 +617,6 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, project, app, 
 		if len(rawOutputs) > 0 {
 			_ = json.Unmarshal(rawOutputs, &outputs)
 		}
-		digest := agentproto.ScriptContentDigest(content)
 		approvedDigests[digest] = true
 		entries = append(entries, agentproto.SignedScriptEntry{
 			ScriptID:    id,
@@ -649,6 +748,12 @@ func PrecheckScriptTargetsTx(ctx context.Context, tx *sql.Tx, project, app, scri
 		res.Ready = false
 		res.Reason = fmt.Sprintf("脚本「%s」当前状态为「%s」，尚未批准", rec.Name, ScriptStatusLabel(rec.Status))
 		res.ActionHint = "请前往「运维作业 › 脚本仓库」提交并完成批准后再试"
+		return res, nil
+	}
+	if rec.DigestMismatch {
+		res.Ready = false
+		res.Reason = fmt.Sprintf("脚本「%s」内容与批准时不一致，已禁止执行", rec.Name)
+		res.ActionHint = "请前往「运维作业 › 脚本仓库」重新审阅并批准后再试"
 		return res, nil
 	}
 
@@ -786,22 +891,24 @@ func ImportLegacyNodeScriptRegistryTx(ctx context.Context, tx *sql.Tx, app, acto
 		if entry.Digest != "" && !strings.EqualFold(entry.Digest, computed) {
 			return out, basicInvalid(fmt.Sprintf("第 %d 条登记脚本内容与声明摘要不符", idx+1))
 		}
-		var existingID string
-		err := tx.QueryRowContext(ctx, `SELECT id FROM ops_script_t WHERE appid=$1 AND lower(type)=$2 AND (sha256=$3 OR content=$4) LIMIT 1`,
-			app, st, computed, content).Scan(&existingID)
+		var existingID, existingStatus, existingDigest string
+		err := tx.QueryRowContext(ctx, `SELECT id, coalesce(script_status,''), coalesce(sha256,'') FROM ops_script_t WHERE appid=$1 AND lower(type)=$2 AND (sha256=$3 OR content=$4) LIMIT 1`,
+			app, st, computed, content).Scan(&existingID, &existingStatus, &existingDigest)
 		if err == nil && existingID != "" {
-			// Idempotently ensure existing matching script is marked approved with metadata populated.
-			rulesJSON, _ := json.Marshal(nonNilMap(entry.Parameters))
-			outputsJSON, _ := json.Marshal(nonNilSlice(entry.Outputs))
-			_, uerr := tx.ExecContext(ctx, `UPDATE ops_script_t
+			// If already approved with matching digest, skip mutating security fields (idempotent & preserves trigger guard).
+			if NormalizeScriptStatus(existingStatus) != ScriptStatusApproved || !strings.EqualFold(strings.TrimSpace(existingDigest), computed) {
+				rulesJSON, _ := json.Marshal(nonNilMap(entry.Parameters))
+				outputsJSON, _ := json.Marshal(nonNilSlice(entry.Outputs))
+				_, uerr := tx.ExecContext(ctx, `UPDATE ops_script_t
  SET sha256=$3, execute_user=CASE WHEN coalesce(execute_user,'')='' THEN $4 ELSE execute_user END,
      param_rules=CASE WHEN param_rules='{}'::jsonb THEN $5::jsonb ELSE param_rules END,
      outputs=CASE WHEN outputs='[]'::jsonb THEN $6::jsonb ELSE outputs END,
      script_status='approved', approved_by=CASE WHEN coalesce(approved_by,'')='' THEN $7::text ELSE approved_by END,
      approved_at=coalesce(approved_at,now()), registry_revision=$8, last_updated_by=$7::text, last_updated_date=now()
  WHERE appid=$1 AND id=$2`, app, existingID, computed, strings.TrimSpace(entry.ExecuteUser), string(rulesJSON), string(outputsJSON), actor, rev)
-			if uerr != nil {
-				return out, uerr
+				if uerr != nil {
+					return out, uerr
+				}
 			}
 			rec, gerr := GetScriptTx(ctx, tx, app, existingID)
 			if gerr != nil {
@@ -889,10 +996,11 @@ func verifyAgentTargetsScriptSyncedTx(ctx context.Context, tx *sql.Tx, app, dige
 		return err
 	}
 	var (
-		found        bool
-		scriptName   string
-		scriptStatus string
-		hasApproved  bool
+		found          bool
+		scriptName     string
+		scriptStatus   string
+		hasApproved    bool
+		digestMismatch bool
 	)
 	for rows.Next() {
 		var name, st, sha, body string
@@ -901,11 +1009,13 @@ func verifyAgentTargetsScriptSyncedTx(ctx context.Context, tx *sql.Tx, app, dige
 			rows.Close()
 			return err
 		}
-		if sha == digest || agentproto.ScriptContentDigest(body) == digest {
+		actual := agentproto.ScriptContentDigest(body)
+		if actual == digest || strings.EqualFold(strings.TrimSpace(sha), digest) {
 			found = true
 			scriptName = name
 			scriptStatus = NormalizeScriptStatus(st)
 			hasApproved = approvedFlag
+			digestMismatch = scriptStatus == ScriptStatusApproved && (!strings.EqualFold(strings.TrimSpace(sha), actual) || actual != digest)
 			break
 		}
 	}
@@ -919,6 +1029,9 @@ func verifyAgentTargetsScriptSyncedTx(ctx context.Context, tx *sql.Tx, app, dige
 	}
 	if scriptStatus != ScriptStatusApproved {
 		return basicInvalid(fmt.Sprintf("脚本「%s」当前状态为「%s」，尚未批准，请前往「运维作业 › 脚本仓库」提交并完成批准后再试", scriptName, ScriptStatusLabel(scriptStatus)))
+	}
+	if digestMismatch {
+		return basicInvalid(fmt.Sprintf("脚本「%s」内容与批准时不一致，已禁止执行，请前往「运维作业 › 脚本仓库」重新审阅并批准后再试", scriptName))
 	}
 	var hasSyncTable bool
 	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('ops_node_script_sync') IS NOT NULL`).Scan(&hasSyncTable); err != nil || !hasSyncTable {

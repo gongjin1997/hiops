@@ -245,12 +245,14 @@ func lookupStackScriptStatusTx(ctx context.Context, tx *sql.Tx, app, scriptID st
 		return "", "", err
 	}
 	switch strings.ToLower(strings.TrimSpace(rawStatus.String)) {
+	case "approved":
+		return "approved", name, nil
 	case "revoked", "disabled":
 		return "revoked", name, nil
 	case "draft", "pending_approval":
 		return strings.ToLower(strings.TrimSpace(rawStatus.String)), name, nil
 	default:
-		return "approved", name, nil
+		return "unconfirmed", name, nil
 	}
 }
 
@@ -442,7 +444,7 @@ func ResolveStackTemplateIdentityTx(ctx context.Context, tx *sql.Tx, app string,
 }
 
 // ResolveStackOpsForStackTx loads the stack's pinned template version ops config
-// (falling back to template_version='' when unversioned) and flags whether a
+// (falling back to template_version=” when unversioned) and flags whether a
 // newer template version has updated ops config.
 func ResolveStackOpsForStackTx(ctx context.Context, tx *sql.Tx, app, stackID string) (document, StackOpsConfig, error) {
 	stack, err := findDocument(ctx, tx, stackDataFamily, stackID, "stackId", app, false)
@@ -513,12 +515,13 @@ func resolveApprovedScriptTx(ctx context.Context, tx *sql.Tx, app, scriptID, fal
 		return "", "", "", "", modelError("脚本仓库尚未初始化")
 	}
 	var rawStatus sql.NullString
+	var storedDigest sql.NullString
 	if scriptID != "" {
-		err = tx.QueryRowContext(ctx, `SELECT id, lower(coalesce(type,'shell')), coalesce(content,''), script_status FROM ops_script_t WHERE appid=$1 AND id=$2`, app, scriptID).
-			Scan(&id, &scriptType, &content, &rawStatus)
+		err = tx.QueryRowContext(ctx, `SELECT id, lower(coalesce(type,'shell')), coalesce(content,''), script_status, coalesce(sha256,'') FROM ops_script_t WHERE appid=$1 AND id=$2`, app, scriptID).
+			Scan(&id, &scriptType, &content, &rawStatus, &storedDigest)
 	} else if fallbackContent != "" {
-		err = tx.QueryRowContext(ctx, `SELECT id, lower(coalesce(type,'shell')), coalesce(content,''), script_status FROM ops_script_t WHERE appid=$1 AND content=$2 ORDER BY created_date DESC LIMIT 1`, app, fallbackContent).
-			Scan(&id, &scriptType, &content, &rawStatus)
+		err = tx.QueryRowContext(ctx, `SELECT id, lower(coalesce(type,'shell')), coalesce(content,''), script_status, coalesce(sha256,'') FROM ops_script_t WHERE appid=$1 AND content=$2 ORDER BY created_date DESC LIMIT 1`, app, fallbackContent).
+			Scan(&id, &scriptType, &content, &rawStatus, &storedDigest)
 	} else {
 		return "", "", "", "", modelError("未指定要执行的已批准脚本")
 	}
@@ -528,15 +531,18 @@ func resolveApprovedScriptTx(ctx context.Context, tx *sql.Tx, app, scriptID, fal
 	if err != nil {
 		return "", "", "", "", err
 	}
-	st := strings.ToLower(strings.TrimSpace(rawStatus.String))
-	if st == "revoked" || st == "disabled" || st == "draft" || st == "pending_approval" {
+	if strings.ToLower(strings.TrimSpace(rawStatus.String)) != "approved" {
 		return "", "", "", "", modelError("命令绑定的脚本未处于已批准状态，已禁止执行")
 	}
 	if scriptType == "" {
 		scriptType = "shell"
 	}
 	sum := sha256.Sum256([]byte(content))
-	return id, scriptType, content, hex.EncodeToString(sum[:]), nil
+	digest = hex.EncodeToString(sum[:])
+	if !strings.EqualFold(strings.TrimSpace(storedDigest.String), digest) {
+		return "", "", "", "", modelError("命令绑定的脚本内容与批准时不一致，已禁止执行")
+	}
+	return id, scriptType, content, digest, nil
 }
 
 // UpdateStackCheckResultTx persists the latest DB-configured stack status check result.

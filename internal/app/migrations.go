@@ -171,6 +171,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 123, Name: "审批 Webhook 签名密钥与异步投递记录表", DDL: approval.WebhookDeliverySchema, PerEnvironment: false},
 		{Version: 124, Name: "双因素认证防重放时间步记录", DDL: iam.MFASecurityHardeningSchema, PerEnvironment: false},
 		{Version: 125, Name: "统一审计表按月分区与到期保留清理", DDL: auditpkg.PartitionRetentionSchema, PerEnvironment: false},
+		{Version: 126, Name: "已批准脚本修改退回草稿触发器与摘要约束", DDL: ops.ScriptApprovalGuardSchema, PerEnvironment: true},
 	}
 }
 

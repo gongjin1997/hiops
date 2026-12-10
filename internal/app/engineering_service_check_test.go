@@ -98,8 +98,8 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := db.Exec(`INSERT INTO ops_script_t(id,appid,script_name,script_desc,type,content,parameters,grade,created_by,created_date)
- VALUES('chk-script-1','main','checkout-smoke','调测脚本','shell',$1,'[{"key":"TARGET","desc":"目标"}]','ordinary','initial-admin',now())`, scriptContent); err != nil {
+	if _, err := db.Exec(`INSERT INTO ops_script_t(id,appid,script_name,script_desc,type,content,sha256,execute_user,param_rules,script_status,parameters,grade,created_by,created_date,approved_by,approved_at)
+ VALUES('chk-script-1','main','checkout-smoke','调测脚本','shell',$1,$2,$3,'{"TARGET":"[a-z0-9-]+"}'::jsonb,'approved','[{"key":"TARGET","desc":"目标"}]','ordinary','initial-admin',now(),'initial-admin',now())`, scriptContent, scriptDigest, curUser.Username); err != nil {
 		t.Fatal(err)
 	}
 
@@ -290,7 +290,7 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 		}
 		deadline := time.Now().Add(10 * time.Second)
 		for time.Now().Before(deadline) {
-			_, _ = db.Exec(`UPDATE `+store.LegacyTablePrefix+`engineering_items SET due=clock_timestamp() WHERE service='p302-svc-1' AND state IN ('waiting','watch')`)
+			_, _ = db.Exec(`UPDATE ` + store.LegacyTablePrefix + `engineering_items SET due=clock_timestamp() WHERE service='p302-svc-1' AND state IN ('waiting','watch')`)
 			_, err := s.processEngineering(ctx)
 			if err != nil {
 				t.Fatalf("processEngineering(%s): %v", stage, err)

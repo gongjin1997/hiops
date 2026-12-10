@@ -154,7 +154,42 @@ func (s *Server) submitOpsScript(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) approveOpsScript(w http.ResponseWriter, r *http.Request) {
-	s.runOpsScriptTransition(w, r, "admin", "ops.script.approve", ops.ApproveScriptTx)
+	actor, ok := s.project(w, r, "admin")
+	if !ok {
+		return
+	}
+	project := r.PathValue("project")
+	scriptID := strings.TrimSpace(r.PathValue("scriptId"))
+	var body struct {
+		Comment string `json:"comment"`
+		Digest  string `json:"sha256"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body)
+	}
+	scoped, cleanup, err := s.openStackOpsScope(r.Context(), project)
+	if err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	defer cleanup()
+	tx, err := scoped.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "脚本状态变更失败")
+		return
+	}
+	defer tx.Rollback()
+	rec, err := ops.ApproveScriptWithDigestTx(r.Context(), tx, scoped.legacyAppID(), scriptID, actor.ID, body.Comment, body.Digest)
+	if err != nil {
+		respondReleaseError(w, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		fail(w, http.StatusInternalServerError, "提交脚本状态变更失败")
+		return
+	}
+	_ = s.auditPlatformEvent(r.Context(), project, actor.ID, "ops.script.approve", rec.ID)
+	writeJSON(w, http.StatusOK, rec)
 }
 
 func (s *Server) revokeOpsScript(w http.ResponseWriter, r *http.Request) {

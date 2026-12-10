@@ -34,8 +34,12 @@ func (s *Server) portalAccess(w http.ResponseWriter, r *http.Request, admin bool
 			} else if errors.Is(err, sql.ErrNoRows) && a.IsAdmin && strings.HasPrefix(r.URL.Path, iam.MenuPrefix) {
 				a.Role = "admin"
 			} else if errors.Is(err, sql.ErrNoRows) {
-				fail(w, 403, "没有该环境的访问权限")
-				ok = false
+				if iamRole, hasIAM := iam.AuthorizedEnvRole(r.Context(), s.legacyProject()); hasIAM {
+					a.Role = iamRole
+				} else {
+					fail(w, 403, "没有该环境的访问权限")
+					ok = false
+				}
 			} else {
 				internalError(w, err)
 				ok = false
@@ -62,7 +66,7 @@ func (s *Server) registerOriginalPortal(mux *http.ServeMux) {
 	iam.RegisterMenus(mux, s.DB, s.portalAccess)
 	configcenter.RegisterSystemConfig(mux, s.DB, s.portalAccess, cipherOpts.ConfigKey)
 	auditpkg.RegisterOperationLogs(mux, s.DB, s.portalAccess, cipherOpts.ConfigKey)
-	ops.RegisterLegacyOps(mux, s.DB, s.portalAccess, cipherOpts)
+	ops.RegisterLegacyOps(mux, s.DB, s.portalAccess, cipherOpts, s.legacyRouteRegistry())
 	salt.RegisterSalt(mux, s.DB, s.portalAccess, cipherOpts.ConfigKey)
 	s.registerAccountDirectory(mux)
 	s.upgradeService().RegisterRoutes(mux)

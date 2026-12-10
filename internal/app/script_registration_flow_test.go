@@ -499,3 +499,314 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 		t.Fatalf("expected LegacyImported=true after import-legacy, got %+v", impBundle)
 	}
 }
+
+// TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus covers Audit Issues 7 and 12:
+//   - Issue 7a/c: environment operator editing an approved script via legacy PUT resets status to
+//     draft, removes it from the signed node bundle, and node rejects execution.
+//   - Issue 7b/c: DB trigger resets approval on direct UPDATE; simulated trigger-bypass tamper is
+//     skipped by bundle signing and flagged "内容与批准时不一致" in the script list.
+//   - Issue 12: blank/NULL script_status shows "待确认（升级前登记）", fails template save & job
+//     precheck with "尚未批准" (distinct from node-sync), can be submitted directly, approved
+//     (with reviewed digest binding), synced, and executed on a real Go Agent.
+func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
+	ctx := context.Background()
+	currentUser, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	credKey := strings.Repeat("7c", 32)
+	s, h := projectionServer(t, Options{
+		AdminPassword: testEnvironmentPassword,
+		Delivery:      delivery.Options{CredentialKey: credKey},
+	})
+	admin := loginProjectionUser(t, h, "admin")
+	opUser := grantProjectionUser(t, h, admin, "main", "script-op-guard", "operator")
+	opCookie := loginProjectionUser(t, h, opUser.Username)
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+
+	const (
+		nodeID    = "node-guard-1"
+		hostName  = "agent-guard-1"
+		hostIP    = "192.0.2.155"
+		nodeToken = "agent-guard-secret-token-1234"
+	)
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO nodes(id,project_id,name,environment,address,token_hash)
+ VALUES($1,'main',$2,'staging',$3,$4)`, nodeID, hostName, hostIP, tokenDigest(nodeToken)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Start a real Go Agent so signing key claim + bundle sync + execution are verified end-to-end.
+	agentCtx, stopAgent := context.WithCancel(ctx)
+	agentDone := make(chan error, 1)
+	go func() {
+		agentDone <- agent.Run(agentCtx, agent.Options{
+			Root:         t.TempDir(),
+			ServerURL:    ts.URL,
+			NodeID:       nodeID,
+			Token:        nodeToken,
+			PollInterval: 20 * time.Millisecond,
+		})
+	}()
+	defer func() {
+		stopAgent()
+		select {
+		case err := <-agentDone:
+			if err != nil {
+				t.Errorf("agent exited with error: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("agent did not stop")
+		}
+	}()
+
+	// Wait until node has claimed its per-node signing key.
+	waitKey := time.Now().Add(6 * time.Second)
+	for {
+		var claimed bool
+		if err := s.DB.QueryRowContext(ctx, `SELECT script_signing_key_delivered_at IS NOT NULL FROM nodes WHERE id=$1`, nodeID).Scan(&claimed); err != nil {
+			t.Fatalf("query node signing key claim state: %v", err)
+		}
+		if claimed {
+			break
+		}
+		if time.Now().After(waitKey) {
+			t.Fatal("timed out waiting for agent to claim script signing key")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	fetchBundle := func() agentproto.SignedScriptRegistry {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+agentproto.ScriptRegistryPath, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+nodeToken)
+		req.Header.Set("X-Node-ID", nodeID)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("bundle status=%d", resp.StatusCode)
+		}
+		var b agentproto.SignedScriptRegistry
+		if err := json.NewDecoder(resp.Body).Decode(&b); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+
+	// --- Issue 7a/c: Operator cannot approve via /api/v1 and cannot bypass via legacy PUT ---
+	origBody := "#!/bin/sh\necho approved-original\n"
+	var created ops.ScriptRecord
+	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/ops/scripts", map[string]any{
+		"scriptName":  "guard-demo",
+		"type":        "shell",
+		"content":     origBody,
+		"executeUser": currentUser.Username,
+		"grade":       "ordinary",
+	}, opCookie, http.StatusCreated, &created)
+	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/ops/scripts/%s/actions/submit", created.ID), map[string]any{"comment": "submit"}, opCookie, http.StatusOK, nil)
+	// Operator has no approve permission -> 403.
+	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/ops/scripts/%s/actions/approve", created.ID), map[string]any{"comment": "self-approve"}, opCookie, http.StatusForbidden, nil)
+	// Admin approves.
+	var approved ops.ScriptRecord
+	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/ops/scripts/%s/actions/approve", created.ID), map[string]any{"comment": "ok", "sha256": created.Digest}, admin, http.StatusOK, &approved)
+	if approved.Status != ops.ScriptStatusApproved {
+		t.Fatalf("expected approved, got %+v", approved)
+	}
+
+	// Now operator edits the approved script via LEGACY PUT /hiops/foundation/api/basicom/script.
+	tamperedBody := "#!/bin/sh\necho operator-changed-approved-script\n"
+	var legResp portalInput
+	identityRequest(t, h, http.MethodPut, ops.BasicPrefix+"/script", map[string]any{
+		"id":            created.ID,
+		"scriptName":    "guard-demo",
+		"type":          "shell",
+		"content":       tamperedBody,
+		"grade":         "ordinary",
+		"parameterList": []any{},
+	}, opCookie, http.StatusOK, &legResp)
+	if legResp["code"] != "200" {
+		t.Fatalf("legacy PUT failed unexpectedly: %+v", legResp)
+	}
+	// Status MUST have dropped back to draft and revision MUST have bumped.
+	var afterLegacy ops.ScriptRecord
+	identityRequest(t, h, http.MethodGet, "/api/v1/environments/main/ops/scripts/"+created.ID, nil, admin, http.StatusOK, &afterLegacy)
+	if afterLegacy.Status != ops.ScriptStatusDraft || afterLegacy.ApprovedBy != "" || afterLegacy.ApprovedAt != "" {
+		t.Fatalf("expected legacy PUT to reset approved script to draft, got %+v", afterLegacy)
+	}
+	if afterLegacy.Revision <= approved.Revision {
+		t.Fatalf("expected legacy PUT to bump registry_revision: before=%d after=%d", approved.Revision, afterLegacy.Revision)
+	}
+	// Signed bundle MUST NOT contain either original or tampered script.
+	bAfterLegacy := fetchBundle()
+	for _, e := range bAfterLegacy.Scripts {
+		if e.ScriptID == created.ID {
+			t.Fatalf("edited script must not appear in signed bundle: %+v", e)
+		}
+	}
+	// Submitting a runscript job for the tampered body MUST fail with draft status.
+	mode := 0
+	var runResp portalInput
+	identityRequest(t, h, http.MethodPost, ops.BasicPrefix+"/runscript/start", portalInput{
+		"jobName": "guard-tampered-run", "taskExeType": "runscript", "jobType": mode, "timeout": 120,
+		"executeUser": currentUser.Username, "agentTag": 0,
+		"serverList":    []portalInput{{"hostName": hostName, "ip1": hostIP}},
+		"jobParameters": portalInput{"scriptType": "shell", "script": tamperedBody},
+	}, admin, http.StatusOK, &runResp)
+	if runResp["code"] != "201" || !strings.Contains(portalText(runResp, "message")+portalText(runResp, "msg"), "草稿") {
+		t.Fatalf("expected tampered draft script execution rejected, got %+v", runResp)
+	}
+
+	// --- Issue 7b/c: DB trigger guards direct SQL AND signing skips trigger-bypassed tamper ---
+	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/ops/scripts/%s/actions/submit", created.ID), map[string]any{}, admin, http.StatusOK, nil)
+	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/ops/scripts/%s/actions/approve", created.ID), map[string]any{}, admin, http.StatusOK, nil)
+
+	// Direct SQL UPDATE on content must trigger ops_script_reset_approval -> draft.
+	if _, err := s.DB.ExecContext(ctx, `UPDATE ops_script_t SET content=$2 WHERE id=$1`, created.ID, "#!/bin/sh\necho direct-sql-edit\n"); err != nil {
+		t.Fatal(err)
+	}
+	var afterSQL ops.ScriptRecord
+	identityRequest(t, h, http.MethodGet, "/api/v1/environments/main/ops/scripts/"+created.ID, nil, admin, http.StatusOK, &afterSQL)
+	if afterSQL.Status != ops.ScriptStatusDraft {
+		t.Fatalf("expected DB trigger to reset approved script to draft on direct UPDATE, got %+v", afterSQL)
+	}
+
+	// Re-approve, then simulate a trigger-bypassed DB tamper to verify second-line signing defense.
+	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/ops/scripts/%s/actions/submit", created.ID), map[string]any{}, admin, http.StatusOK, nil)
+	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/ops/scripts/%s/actions/approve", created.ID), map[string]any{}, admin, http.StatusOK, nil)
+	bypassedBody := "#!/bin/sh\necho bypassed-trigger-tamper\n"
+	for _, stmt := range []string{
+		`ALTER TABLE ops_script_t DISABLE TRIGGER ops_script_reset_approval`,
+		`UPDATE ops_script_t SET content=$2 WHERE id=$1`,
+		`ALTER TABLE ops_script_t ENABLE TRIGGER ops_script_reset_approval`,
+	} {
+		if strings.Contains(stmt, "$1") {
+			if _, err := s.DB.ExecContext(ctx, stmt, created.ID, bypassedBody); err != nil {
+				t.Fatal(err)
+			}
+		} else if _, err := s.DB.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var listResp struct {
+		Items []ops.ScriptRecord `json:"items"`
+	}
+	identityRequest(t, h, http.MethodGet, "/api/v1/environments/main/ops/scripts", nil, admin, http.StatusOK, &listResp)
+	var flagged bool
+	for _, item := range listResp.Items {
+		if item.ID == created.ID {
+			if !item.DigestMismatch || item.Warning != "内容与批准时不一致" {
+				t.Fatalf("expected tampered script flagged with 内容与批准时不一致, got %+v", item)
+			}
+			flagged = true
+		}
+	}
+	if !flagged {
+		t.Fatalf("expected tampered script in list, got %+v", listResp.Items)
+	}
+	bBypass := fetchBundle()
+	for _, e := range bBypass.Scripts {
+		if e.ScriptID == created.ID {
+			t.Fatalf("signing MUST skip approved script whose content digest mismatches sha256: %+v", e)
+		}
+	}
+
+	// --- Issue 12: Blank/NULL script_status -> "unconfirmed" ("待确认（升级前登记）") everywhere ---
+	legacyBody := "#!/bin/sh\necho legacy-unconfirmed-ok\n"
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO ops_script_t(id,appid,script_name,type,content,execute_user,parameters,grade,created_by,created_date)
+ VALUES('legacy-blank-1','main','legacy-blank','shell',$1,$2,'[]','ordinary','initial-admin',now())`, legacyBody, currentUser.Username); err != nil {
+		t.Fatal(err)
+	}
+	var blankRec ops.ScriptRecord
+	identityRequest(t, h, http.MethodGet, "/api/v1/environments/main/ops/scripts/legacy-blank-1", nil, admin, http.StatusOK, &blankRec)
+	if blankRec.Status != ops.ScriptStatusUnconfirmed || blankRec.StatusLabel != "待确认（升级前登记）" {
+		t.Fatalf("expected blank script_status -> unconfirmed / 待确认（升级前登记）, got %+v", blankRec)
+	}
+	// Saving a template referencing the unconfirmed script fails with "尚未批准".
+	var tplBlankResp portalInput
+	identityRequest(t, h, http.MethodPost, deploy.Prefix+"/save", portalInput{
+		"amName": "空状态脚本模板", "amVersion": "1.0.0", "amType": "app", "share": "N",
+		"steps": []portalInput{
+			{"stepType": "startStep", "stepName": "开始"},
+			{"stepType": "script", "stepName": "执行脚本", "scriptType": "shell", "execUser": currentUser.Username, "script": legacyBody, "hosts": []string{hostName}},
+		},
+	}, admin, http.StatusOK, &tplBlankResp)
+	if tplBlankResp["code"] != "201" || !strings.Contains(portalText(tplBlankResp, "msg"), "尚未批准") {
+		t.Fatalf("expected unconfirmed script template save rejection with 尚未批准, got %+v", tplBlankResp)
+	}
+	// Submitting a command for the unconfirmed script fails with "尚未批准" (NOT node-sync error!).
+	var blankRunResp portalInput
+	identityRequest(t, h, http.MethodPost, ops.BasicPrefix+"/runscript/start", portalInput{
+		"jobName": "blank-status-run", "taskExeType": "runscript", "jobType": mode, "timeout": 120,
+		"executeUser": currentUser.Username, "agentTag": 0,
+		"serverList":    []portalInput{{"hostName": hostName, "ip1": hostIP}},
+		"jobParameters": portalInput{"scriptType": "shell", "script": legacyBody},
+	}, admin, http.StatusOK, &blankRunResp)
+	blankMsg := portalText(blankRunResp, "message") + portalText(blankRunResp, "msg")
+	if blankRunResp["code"] != "201" || !strings.Contains(blankMsg, "尚未批准") || strings.Contains(blankMsg, "尚未同步") {
+		t.Fatalf("expected unconfirmed script rejected with 尚未批准 (not 尚未同步), got %+v", blankRunResp)
+	}
+	// Direct submit on unconfirmed script succeeds (no revoke workaround needed!).
+	var subBlank ops.ScriptRecord
+	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/ops/scripts/legacy-blank-1/actions/submit", map[string]any{"comment": "确认升级前脚本"}, admin, http.StatusOK, &subBlank)
+	if subBlank.Status != ops.ScriptStatusPendingApproval {
+		t.Fatalf("expected pending_approval after direct submit on unconfirmed script, got %+v", subBlank)
+	}
+	// Approval with mismatched reviewed sha256 is refused (409).
+	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/ops/scripts/legacy-blank-1/actions/approve", map[string]any{
+		"comment": "wrong digest",
+		"sha256":  strings.Repeat("0", 64),
+	}, admin, http.StatusConflict, nil)
+	// Approval with matching sha256 succeeds -> agent syncs -> real execution succeeds!
+	var appBlank ops.ScriptRecord
+	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/ops/scripts/legacy-blank-1/actions/approve", map[string]any{
+		"comment": "approved",
+		"sha256":  subBlank.Digest,
+	}, admin, http.StatusOK, &appBlank)
+	if appBlank.Status != ops.ScriptStatusApproved {
+		t.Fatalf("expected approved after review, got %+v", appBlank)
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		var synced bool
+		_ = s.DB.QueryRowContext(ctx, `SELECT synced_digests ? $1 FROM ops_node_script_sync WHERE node_id=$2`, appBlank.Digest, nodeID).Scan(&synced)
+		if synced {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for agent to sync newly approved legacy-blank-1 script")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	var okRunResp portalInput
+	identityRequest(t, h, http.MethodPost, ops.BasicPrefix+"/runscript/start", portalInput{
+		"jobName": "blank-approved-run", "taskExeType": "runscript", "jobType": mode, "timeout": 120,
+		"executeUser": currentUser.Username, "agentTag": 0,
+		"serverList":    []portalInput{{"hostName": hostName, "ip1": hostIP}},
+		"jobParameters": portalInput{"scriptType": "shell", "script": legacyBody},
+	}, admin, http.StatusOK, &okRunResp)
+	if okRunResp["code"] != "200" {
+		t.Fatalf("expected approved legacy-blank-1 runscript to succeed, got %+v", okRunResp)
+	}
+	jobOid, _ := okRunResp["data"].(string)
+	runDeadline := time.Now().Add(10 * time.Second)
+	for {
+		var detailResp portalInput
+		identityRequest(t, h, http.MethodGet, ops.BasicPrefix+"/job/log?jobOid="+jobOid, nil, admin, http.StatusOK, &detailResp)
+		data, _ := detailResp["data"].(map[string]any)
+		if st, _ := data["status"].(string); st == "success" {
+			break
+		} else if st == "fail" {
+			t.Fatalf("approved legacy-blank-1 job failed on node: %+v", data)
+		}
+		if time.Now().After(runDeadline) {
+			t.Fatalf("timed out waiting for approved legacy-blank-1 job: %+v", data)
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+}

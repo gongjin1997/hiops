@@ -261,7 +261,7 @@ func TestEngineeringTemplatePlatformValidationStepsAndScripts(t *testing.T) {
 	exec(`INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,parameter_type,version_tag,appid,version_time,mapping) VALUES
  ('service','limit','service-value','service','last','main',1,'custom'),
  ('shared','limit','global-value','global','last','main',1,NULL)`)
-	exec(`INSERT INTO ` + store.LegacyTablePrefix + `deployment_doc(family,id,payload) VALUES
+	exec(`INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES
  ('dp_appmodel_t','local','{"appId":"main","stepParams":[{"name":"limit"}]}'),
  ('dp_appmodelgroup_t','group','{"appId":"main","stepParams":[{"name":"missing"}]}'),
  ('dp_appmodel_t','retired-step','{"appId":"main","steps":[{"stepType":"createCloudCluster","stepName":"旧云步骤"}]}'),
@@ -321,13 +321,18 @@ func TestEngineeringTemplatePlatformValidationStepsAndScripts(t *testing.T) {
 		t.Fatalf("expected stepErrors for missing apiUrl, got: %+v", badStep)
 	}
 
-	// Unregistered script step warns; after registering in ops_script_t it passes cleanly.
+	// Unregistered or unconfirmed (blank status) script step warns; only approved script with matching sha256 passes.
 	scriptRow := portalInput{"id": "script-step", "deployType": "appDeploy", "templateType": "model", "appid": "main"}
 	warnOut := check(scriptRow, "warn")
 	if warns, _ := mapField(warnOut, "result")["stepWarnings"].([]any); len(warns) != 1 {
 		t.Fatalf("expected 1 script precheck warning, got: %+v", warnOut)
 	}
 	exec(`INSERT INTO ops_script_t(id,appid,script_name,type,content,parameters) VALUES('scr-1','main','init','shell',$1,'[]')`, scriptBody)
+	warnBlank := check(scriptRow, "warn")
+	if warns, _ := mapField(warnBlank, "result")["stepWarnings"].([]any); len(warns) != 1 {
+		t.Fatalf("expected unconfirmed blank-status script to still warn, got: %+v", warnBlank)
+	}
+	exec(`UPDATE ops_script_t SET script_status='approved', sha256=$1, approved_by='initial-admin', approved_at=now() WHERE id='scr-1'`, releaseHash([]byte(scriptBody)))
 	okOut := check(scriptRow, "success")
 	if prechecks, _ := mapField(okOut, "result")["scriptPrecheck"].([]any); len(prechecks) != 1 || prechecks[0].(map[string]any)["registered"] != true {
 		t.Fatalf("expected registered script precheck, got: %+v", okOut)

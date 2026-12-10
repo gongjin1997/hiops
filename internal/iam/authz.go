@@ -65,6 +65,19 @@ func RequestSubjectType(ctx context.Context) string {
 	return SubjectUser
 }
 
+// AuthorizedEnvRole returns the compatibility environment role ("admin"/"operator"/"auditor"/"viewer")
+// granted by AuthorizeMiddleware for envID, if present in ctx.
+func AuthorizedEnvRole(ctx context.Context, envID string) (string, bool) {
+	ac, ok := authorizedFromContext(ctx)
+	if !ok || !ac.decision.Allowed {
+		return "", false
+	}
+	if envID != "" && ac.envID != "" && ac.envID != envID {
+		return "", false
+	}
+	return EffectiveRoleLabel(ac.decision.MatchedRoleCode, ac.decision.IsEnvAdmin), true
+}
+
 // EffectiveRoleLabel converts an IAM role code to the compatibility role string used by handlers.
 func EffectiveRoleLabel(roleCode string, isEnvAdmin bool) string {
 	if isEnvAdmin || roleCode == RoleEnvAdmin {
@@ -771,6 +784,9 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 		if envID == "" {
 			envID = r.PathValue("env")
 		}
+		if envID == "" && spec.LegacyActiveEnv && s.LegacyProject != nil {
+			envID = s.LegacyProject()
+		}
 		if envID == "" {
 			fail(w, http.StatusNotFound, "环境不存在")
 			return
@@ -1006,9 +1022,9 @@ func MigrateCMDBRolesToResourceBindingsTx(ctx context.Context, tx *sql.Tx, envID
 	created := 0
 	for _, raw := range payloads {
 		var doc struct {
-			Enabled       string   `json:"enabled"`
-			Accounts      []string `json:"w3AccountList"`
-			ModelConfig   []struct {
+			Enabled     string   `json:"enabled"`
+			Accounts    []string `json:"w3AccountList"`
+			ModelConfig []struct {
 				ModelPermList []struct {
 					UniqueID   string   `json:"uniqueId"`
 					Operations []string `json:"operations"`

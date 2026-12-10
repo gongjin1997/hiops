@@ -54,9 +54,12 @@ func TestUnifiedExecMixedAgentAndSaltBatchAndStackOpsPostgres(t *testing.T) {
  VALUES($1,'main',$2,$3,'staging',$4)`, agentNodeID, agentHost, agentIP, tokenDigest(agentToken))
 	seedSaltHostFixture(t, s, credKey, "https://127.0.0.1:8000", "main", saltAssetID, saltHost, saltIP, saltHost)
 
-	// Seed an approved script in ops_script_t.
-	execSQL(`INSERT INTO ops_script_t(id,appid,script_name,script_desc,type,content,parameters,grade,script_status,created_by,created_date)
- VALUES($1,'main','统一重启脚本','测试','shell',$2,'[]','1','approved','initial-admin',now())`, scriptID, scriptBody)
+	// Seed an approved script in ops_script_t with matching SHA-256 digest and synced node cache.
+	scriptDigest := releaseHash([]byte(scriptBody))
+	execSQL(`INSERT INTO ops_script_t(id,appid,script_name,script_desc,type,content,sha256,parameters,grade,script_status,created_by,created_date,approved_by,approved_at)
+ VALUES($1,'main','统一重启脚本','测试','shell',$2,$3,'[]','1','approved','initial-admin',now(),'initial-admin',now())`, scriptID, scriptBody, scriptDigest)
+	execSQL(`INSERT INTO ops_node_script_sync(node_id,project_id,node_name,synced_revision,synced_digests)
+ VALUES($1,'main',$2,1,jsonb_build_array($3::text))`, agentNodeID, agentHost, scriptDigest)
 
 	// 2. Submit ONE ops runscript job targeting BOTH the Go Agent host AND the Salt host!
 	mode := 0

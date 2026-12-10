@@ -30,6 +30,7 @@ type RouteSpec struct {
 	EnvParam           string    // Path value name for environment ID (defaults to "project" for env/app/resource scopes)
 	ScopeParam         string    // Path value name for application slug or resource ID
 	DenyStatus         int       // Optional HTTP status when denied (defaults to 403)
+	LegacyActiveEnv    bool      // True for legacy routes whose environment scope comes from the active session scope
 }
 
 // EffectivePermissions returns all permission codes declared on the route.
@@ -57,6 +58,7 @@ type RouteRegistry struct {
 	legacyPrefix string
 	authorizer   RouteAuthorizer
 	specs        []RouteSpec
+	legacySpecs  []RouteSpec
 }
 
 // NewRouteRegistry creates a per-server route registry with optional legacy /api/v1 alias prefix
@@ -120,6 +122,25 @@ func RegisterEnvAPI(m *http.ServeMux, reg *RouteRegistry, legacyPrefix string, s
 	HandleAPI(m, legacyPrefix, alias.Method, alias.Pattern, wrapped)
 }
 
+// RegisterLegacy mounts a legacy route directly on spec.Pattern with unified IAM authorization
+// and records its declared RouteSpec for permission matrix verification.
+func RegisterLegacy(m *http.ServeMux, reg *RouteRegistry, spec RouteSpec, h http.HandlerFunc) {
+	spec.Method = strings.ToUpper(strings.TrimSpace(spec.Method))
+	if reg != nil {
+		if spec.Scope != ScopePublic && spec.Scope != ScopeAuthenticated &&
+			spec.Permission == "" && len(spec.AnyOf) == 0 && spec.PlatformPermission == "" {
+			panic(fmt.Sprintf("legacy route %s %s missing declared permission", spec.Method, spec.Pattern))
+		}
+		reg.mu.Lock()
+		reg.legacySpecs = append(reg.legacySpecs, spec)
+		reg.mu.Unlock()
+		if reg.authorizer != nil {
+			h = reg.authorizer(spec, h)
+		}
+	}
+	m.HandleFunc(spec.Method+" "+spec.Pattern, h)
+}
+
 // Specs returns a snapshot of all declared canonical /api/v1 routes.
 func (r *RouteRegistry) Specs() []RouteSpec {
 	if r == nil {
@@ -129,6 +150,18 @@ func (r *RouteRegistry) Specs() []RouteSpec {
 	defer r.mu.Unlock()
 	out := make([]RouteSpec, len(r.specs))
 	copy(out, r.specs)
+	return out
+}
+
+// LegacySpecs returns a snapshot of all declared legacy routes with IAM authorization specs.
+func (r *RouteRegistry) LegacySpecs() []RouteSpec {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]RouteSpec, len(r.legacySpecs))
+	copy(out, r.legacySpecs)
 	return out
 }
 

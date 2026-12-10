@@ -210,6 +210,24 @@ func (s *Server) RegisteredAPIRoutes() []httpx.RouteSpec {
 	return s.routes.Specs()
 }
 
+// RegisteredLegacyRoutes returns all declared legacy routes registered with IAM authorization.
+func (s *Server) RegisteredLegacyRoutes() []httpx.RouteSpec {
+	if s.routes == nil {
+		return nil
+	}
+	return s.routes.LegacySpecs()
+}
+
+func (s *Server) legacyRouteRegistry() *httpx.RouteRegistry {
+	if s.routes != nil {
+		return s.routes
+	}
+	root := s.platformServer()
+	authSvc := root.iamService().WithScope(root.DB, s.options.SecureCookie, s.legacyProject, s.legacyAppID)
+	s.routes = httpx.NewRouteRegistry(legacyAPIV1Prefix, authSvc.AuthorizeMiddleware)
+	return s.routes
+}
+
 func handleAgentRoute(m *http.ServeMux, method, agentPath string, h http.HandlerFunc) {
 	httpx.HandleAgentRoute(m, legacyAgentPrefix, method, agentPath, h)
 }
@@ -525,18 +543,18 @@ func registerEnvironmentAlias(m *http.ServeMux, method, suffix string, h http.Ha
 func (s *Server) environmentService() *environment.Service {
 	root := s.platformServer()
 	return &environment.Service{
-		DB:                  s.DB,
-		IAM:                 s.iamService(),
-		Routes:              s.routes,
-		LegacyAPIV1Prefix:   legacyAPIV1Prefix,
-		EnvironmentDSN:      s.options.EnvironmentDSN,
-		Delivery:            s.options.Delivery,
-		Maintenance:         s.options.Maintenance,
-		ConfigWorkKeyLen:    len(s.options.ConfigCenter.WorkKey),
-		IsRoot:              s.legacyRoot == nil,
-		LegacyProject:       s.legacyProject,
-		LegacyAppID:         s.legacyAppID,
-		RootLegacyProject:   func() string { return root.legacyProject() },
+		DB:                s.DB,
+		IAM:               s.iamService(),
+		Routes:            s.routes,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		EnvironmentDSN:    s.options.EnvironmentDSN,
+		Delivery:          s.options.Delivery,
+		Maintenance:       s.options.Maintenance,
+		ConfigWorkKeyLen:  len(s.options.ConfigCenter.WorkKey),
+		IsRoot:            s.legacyRoot == nil,
+		LegacyProject:     s.legacyProject,
+		LegacyAppID:       s.legacyAppID,
+		RootLegacyProject: func() string { return root.legacyProject() },
 		RootDeliveryOptions: func() delivery.Options {
 			return root.options.Delivery
 		},

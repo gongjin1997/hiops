@@ -248,6 +248,49 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 		}
 	}
 
+	// 2b. Verify declared legacy write/read routes (e.g., BasicPrefix+"/script") obey the exact same IAM matrix.
+	legacySpecs := s.RegisteredLegacyRoutes()
+	if len(legacySpecs) < 4 {
+		t.Fatalf("expected declared legacy routes (GET/POST/PUT/DELETE basicom/script), got %d", len(legacySpecs))
+	}
+	for _, spec := range legacySpecs {
+		target := substituteMatrixPath(spec.Pattern)
+		for _, a := range actors {
+			wantAllow := expectedMatrixAllow(spec, a.roleCode, a.isMember)
+			var body []byte
+			if spec.Method == http.MethodPost || spec.Method == http.MethodPut || spec.Method == http.MethodPatch {
+				body = []byte(`{}`)
+			} else if spec.Method == http.MethodDelete {
+				body = []byte(`[]`)
+			}
+			req := httptest.NewRequest(spec.Method, target, bytes.NewReader(body))
+			if body != nil {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			if a.cookie != nil {
+				req.AddCookie(a.cookie)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			code := rec.Code
+			if !wantAllow {
+				if a.cookie == nil {
+					if code != http.StatusUnauthorized {
+						t.Errorf("LEGACY MATRIX DENY (unauth) %s %s: got %d, want 401 (body=%s)", spec.Method, spec.Pattern, code, rec.Body.String())
+					}
+					continue
+				}
+				if code != http.StatusForbidden && code != http.StatusNotFound {
+					t.Errorf("LEGACY MATRIX DENY (%s) %s %s: got %d, want 403/404 (body=%s)", a.label, spec.Method, spec.Pattern, code, rec.Body.String())
+				}
+				continue
+			}
+			if code == http.StatusUnauthorized || code == http.StatusForbidden || code >= 500 {
+				t.Errorf("LEGACY MATRIX ALLOW (%s) %s %s: got %d (body=%s)", a.label, spec.Method, spec.Pattern, code, rec.Body.String())
+			}
+		}
+	}
+
 	// Verify platform_admin without environment binding CANNOT read/write environment business routes.
 	pAdmin := actors[2].cookie
 	for _, envRoute := range []string{

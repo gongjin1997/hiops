@@ -14,6 +14,7 @@ import (
 
 	"hiops/internal/agent"
 	"hiops/internal/agentproto"
+	"hiops/internal/delivery"
 	"hiops/internal/httpx"
 	"hiops/internal/software"
 	"hiops/internal/store"
@@ -21,7 +22,11 @@ import (
 
 func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	db := environmentTestDB(t)
-	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")})
+	s, e := New(t.Context(), db, Options{
+		AdminPassword:  testEnvironmentPassword,
+		EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"),
+		Delivery:       delivery.Options{CredentialKey: strings.Repeat("4b", 32)},
+	})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -238,7 +243,33 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	in.User = current
 	in.Parameters = basicParameters{ScriptType: "shell", Script: source, Parameters: []basicScriptParameter{{Key: "label", Value: "service-name"}}}
 	call("runscript", "missing-library", in, "201")
+	// Blank/NULL script_status ("unconfirmed") must NOT be treated as approved (Issue 12).
 	exec("INSERT INTO ops_script_t(id,appid,script_name,type,content,parameters) VALUES('inspection','main','巡检','shell',$1,'[]')", source)
+	call("runscript", "unconfirmed-library", in, "201")
+	// Configure parameter rule & execute user, submit and approve via workflow, then wait for node sync.
+	identityRequest(t, h, "PUT", "/api/v1/environments/main/ops/scripts/inspection", map[string]any{
+		"scriptName":  "巡检",
+		"type":        "shell",
+		"content":     source,
+		"executeUser": current,
+		"grade":       "ordinary",
+		"paramRules":  map[string]string{"label": "[A-Za-z0-9-]{1,20}"},
+	}, admin, 200, nil)
+	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts/inspection/actions/submit", map[string]any{"comment": "提交审批"}, admin, 200, nil)
+	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts/inspection/actions/approve", map[string]any{"comment": "审批通过"}, admin, 200, nil)
+	wantDigest := releaseHash([]byte(source))
+	syncDeadline := time.Now().Add(8 * time.Second)
+	for {
+		var synced bool
+		_ = db.QueryRow(`SELECT synced_digests ? $1 FROM ops_node_script_sync WHERE node_id=$2`, wantDigest, nodes[0]).Scan(&synced)
+		if synced {
+			break
+		}
+		if time.Now().After(syncDeadline) {
+			t.Fatal("timed out waiting for enrolled-1 to sync approved inspection script")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 	job = call("runscript", "registered", in, "200")
 	detail = wait(job, "success")
 	logs = detail["taskList"].([]any)[0].(map[string]any)["taskLogList"].([]any)
@@ -248,10 +279,9 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	in.Parameters.Parameters[0].Value = "invalid value!"
 	wait(call("runscript", "bad-param", in, "200"), "fail")
 	in.Parameters.Parameters[0].Value = "valid"
-	if e = os.WriteFile(script, []byte("updated unapproved file"), 0600); e != nil {
-		t.Fatal(e)
-	}
-	wait(call("runscript", "changed-source", in, "200"), "fail")
+	// Modifying the approved script resets its approval back to draft, rejecting execution.
+	exec("UPDATE ops_script_t SET content='echo updated unapproved script' WHERE id='inspection'")
+	call("runscript", "changed-source", in, "201")
 	exec("INSERT INTO config_dictionaries(id,namespace,code,parent_code,name,ext_value1) VALUES('d_no_check','platform','no-observation','script_risk_patterns','巡检暂时停用','registered observation')")
 	call("runscript", "risk-rule", in, "201")
 	in.Type = "pushfile"

@@ -23,12 +23,13 @@ CREATE TABLE IF NOT EXISTS ops_script_t (
  script_name text NOT NULL DEFAULT '',
  type text NOT NULL DEFAULT 'shell',
  content text NOT NULL DEFAULT '',
+ sha256 text NOT NULL DEFAULT '',
  script_status text DEFAULT 'approved',
  created_date timestamptz DEFAULT now()
 );
-INSERT INTO ops_script_t(id, appid, script_name, type, content, script_status) VALUES
- ('scr-restart', 'owner', '重启服务', 'shell', E'#!/bin/sh\necho restart $PORT\n', 'approved'),
- ('scr-revoked', 'owner', '已撤销脚本', 'shell', E'#!/bin/sh\necho revoked\n', 'revoked');`); err != nil {
+INSERT INTO ops_script_t(id, appid, script_name, type, content, sha256, script_status) VALUES
+ ('scr-restart', 'owner', '重启服务', 'shell', E'#!/bin/sh\necho restart $PORT\n', encode(sha256(convert_to(E'#!/bin/sh\necho restart $PORT\n','UTF8')),'hex'), 'approved'),
+ ('scr-revoked', 'owner', '已撤销脚本', 'shell', E'#!/bin/sh\necho revoked\n', encode(sha256(convert_to(E'#!/bin/sh\necho revoked\n','UTF8')),'hex'), 'revoked');`); err != nil {
 		t.Fatal(err)
 	}
 

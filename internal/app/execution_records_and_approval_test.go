@@ -360,8 +360,11 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
  VALUES('p409-file','main','main','repository','demo.cfg','demo.cfg','main/demo.cfg','S3File')`)
 	execSQL(`INSERT INTO ` + store.LegacyTablePrefix + `transfer_file(appid,pathname,contents,sha256,owner_id)
  VALUES('main','/main/demo.cfg',convert_to('cfg=1','UTF8'),sha256(convert_to('cfg=1','UTF8')),'initial-admin')`)
-	execSQL(`INSERT INTO ops_script_t(id,appid,script_name,type,content,script_status,created_by,created_date)
- VALUES('p409-script-1','main','p409-ok','shell',$1,'approved','initial-admin',now())`, approvedScript)
+	approvedDigest := releaseHash([]byte(approvedScript))
+	execSQL(`INSERT INTO ops_script_t(id,appid,script_name,type,content,sha256,script_status,created_by,created_date,approved_by,approved_at)
+ VALUES('p409-script-1','main','p409-ok','shell',$1,$2,'approved','initial-admin',now(),'initial-admin',now())`, approvedScript, approvedDigest)
+	execSQL(`INSERT INTO ops_node_script_sync(node_id,project_id,node_name,synced_revision,synced_digests)
+ SELECT id, project_id, name, 1, jsonb_build_array($1::text) FROM nodes WHERE project_id='main'`, approvedDigest)
 
 	// Path 4a: file.dispatch (sendfile)
 	setPolicy("file.dispatch", true)

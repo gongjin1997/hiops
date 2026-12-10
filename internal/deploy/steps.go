@@ -361,15 +361,16 @@ func validateScriptStepRegistrationTx(ctx context.Context, tx *sql.Tx, app strin
 )`).Scan(&hasApprovalCols)
 
 	var (
-		name        string
-		rawStatus   sql.NullString
-		hasApproved bool
-		err         error
+		name         string
+		rawStatus    sql.NullString
+		storedDigest string
+		hasApproved  bool
+		err          error
 	)
 	if hasApprovalCols {
 		err = tx.QueryRowContext(ctx,
-			`SELECT coalesce(script_name,''), script_status, approved_at IS NOT NULL FROM ops_script_t WHERE appid=$1 AND lower(type)=ANY($2) AND content=$3 ORDER BY created_date DESC NULLS LAST LIMIT 1`,
-			app, pq.Array(types), script).Scan(&name, &rawStatus, &hasApproved)
+			`SELECT coalesce(script_name,''), script_status, coalesce(sha256,''), approved_at IS NOT NULL FROM ops_script_t WHERE appid=$1 AND lower(type)=ANY($2) AND content=$3 ORDER BY created_date DESC NULLS LAST LIMIT 1`,
+			app, pq.Array(types), script).Scan(&name, &rawStatus, &storedDigest, &hasApproved)
 	} else {
 		err = tx.QueryRowContext(ctx,
 			`SELECT coalesce(script_name,''), script_status FROM ops_script_t WHERE appid=$1 AND lower(type)=ANY($2) AND content=$3 ORDER BY created_date DESC NULLS LAST LIMIT 1`,
@@ -382,8 +383,17 @@ func validateScriptStepRegistrationTx(ctx context.Context, tx *sql.Tx, app strin
 		return err
 	}
 	status := strings.ToLower(strings.TrimSpace(rawStatus.String))
-	if status != "" && status != "approved" {
-		return modelError("步骤脚本「" + name + "」尚未批准(" + status + ")，请前往「运维作业 › 脚本仓库」提交并完成批准")
+	if status != "approved" {
+		label := status
+		if label == "" {
+			label = "待确认（升级前登记）"
+		}
+		return modelError("步骤脚本「" + name + "」当前状态为「" + label + "」，尚未批准，请前往「运维作业 › 脚本仓库」提交并完成批准")
+	}
+	sum := sha256.Sum256([]byte(script))
+	digest := hex.EncodeToString(sum[:])
+	if hasApprovalCols && !strings.EqualFold(strings.TrimSpace(storedDigest), digest) {
+		return modelError("步骤脚本「" + name + "」内容与批准时不一致，已禁止保存，请前往「运维作业 › 脚本仓库」重新审阅并批准")
 	}
 	if len(staticHosts) == 0 {
 		return nil
@@ -393,8 +403,6 @@ func validateScriptStepRegistrationTx(ctx context.Context, tx *sql.Tx, app strin
 	if !hasSyncTable || !hasNodesTable {
 		return nil
 	}
-	sum := sha256.Sum256([]byte(script))
-	digest := hex.EncodeToString(sum[:])
 	var missing []string
 	for _, host := range staticHosts {
 		var nodeID string

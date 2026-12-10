@@ -17,6 +17,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/observe"
+	"hiops/internal/ops"
 	"hiops/internal/store"
 )
 
@@ -202,19 +203,28 @@ func (s *Server) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, "模板堆栈运维配置中不存在命令: "+commandName)
 		return
 	}
-	if chosen.ScriptStatus != "" && chosen.ScriptStatus != "approved" {
-		fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本已被撤销或未批准("+chosen.ScriptStatus+")，无法执行")
+	if chosen.ScriptStatus != "approved" {
+		fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本未处于已批准状态("+chosen.ScriptStatus+")，无法执行")
 		return
 	}
-	var scriptType, scriptContent string
-	err = tx.QueryRowContext(r.Context(), `SELECT lower(coalesce(type,'shell')), coalesce(content,'') FROM ops_script_t WHERE appid=$1 AND id=$2`, app, chosen.ScriptID).
-		Scan(&scriptType, &scriptContent)
+	var scriptType, scriptContent, scriptStatus, storedDigest string
+	err = tx.QueryRowContext(r.Context(), `SELECT lower(coalesce(type,'shell')), coalesce(content,''), coalesce(script_status,''), coalesce(sha256,'') FROM ops_script_t WHERE appid=$1 AND id=$2`, app, chosen.ScriptID).
+		Scan(&scriptType, &scriptContent, &scriptStatus, &storedDigest)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本不存在")
 		return
 	}
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "查询命令脚本失败")
+		return
+	}
+	if ops.NormalizeScriptStatus(scriptStatus) != ops.ScriptStatusApproved {
+		fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本尚未批准，无法执行")
+		return
+	}
+	actualDigest := releaseHash([]byte(scriptContent))
+	if !strings.EqualFold(strings.TrimSpace(storedDigest), actualDigest) {
+		fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本内容与批准时不一致，无法执行")
 		return
 	}
 	user, _ := stack["runUser"].(string)

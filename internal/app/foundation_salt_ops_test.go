@@ -256,10 +256,10 @@ func TestFoundationSaltScriptAndPushEndToEndPostgres(t *testing.T) {
 	admin := loginProjectionUser(t, h, "admin")
 	seedSaltHostFixture(t, s, credKey, mock.server.URL, app, "salt-asset-1", "salt-host-1", "192.0.2.81", "salt-minion-1")
 
-	// Register a script in ops_script_t.
+	// Register an approved script in ops_script_t.
 	scriptBody := "echo ENV=$APP_ENV\n"
-	if _, err := s.DB.Exec(`INSERT INTO ops_script_t(id,appid,script_name,type,content,created_by,created_date,last_updated_by,last_updated_date)
- VALUES('scr-1',$1,'deploy-check','shell',$2,'initial-admin',now(),'initial-admin',now())`, app, scriptBody); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO ops_script_t(id,appid,script_name,type,content,sha256,script_status,created_by,created_date,last_updated_by,last_updated_date,approved_by,approved_at)
+ VALUES('scr-1',$1,'deploy-check','shell',$2,$3,'approved','initial-admin',now(),'initial-admin',now(),'initial-admin',now())`, app, scriptBody, releaseHash([]byte(scriptBody))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -378,8 +378,8 @@ func TestOriginalSaltOpsAndHistoricalJIDPostgres(t *testing.T) {
 	scriptBody := "#!/bin/sh\necho ok\n"
 	sum := sha256.Sum256([]byte(scriptBody))
 	scriptDigest := hex.EncodeToString(sum[:])
-	if _, err := s.DB.Exec(`INSERT INTO ops_script_t(id,appid,script_name,type,content,created_by,created_date,last_updated_by,last_updated_date)
- VALUES('scr-api-1',$1,'api-script','sh',$2,'initial-admin',now(),'initial-admin',now())`, app, scriptBody); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO ops_script_t(id,appid,script_name,type,content,sha256,script_status,created_by,created_date,last_updated_by,last_updated_date,approved_by,approved_at)
+ VALUES('scr-api-1',$1,'api-script','sh',$2,$3,'approved','initial-admin',now(),'initial-admin',now(),'initial-admin',now())`, app, scriptBody, scriptDigest); err != nil {
 		t.Fatal(err)
 	}
 	const scriptSrc = "salt://script/ops/run.sh"

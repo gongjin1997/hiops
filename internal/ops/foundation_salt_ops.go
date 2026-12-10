@@ -391,8 +391,10 @@ func (s *Service) runFoundationSaltScript(ctx context.Context, w foundationSaltO
 				return err
 			}
 			err := tx.QueryRowContext(ctx, `SELECT content FROM ops_script_t
- WHERE appid=$1 AND lower(type)=$2 AND encode(sha256(convert_to(content,'UTF8')),'hex')=$3 LIMIT 1`,
-				w.app, strings.ToLower(w.requested.ScriptType), w.requested.ScriptDigest).Scan(&content)
+ WHERE appid=$1 AND lower(type)=$2 AND lower(coalesce(script_status,''))='approved'
+   AND lower(coalesce(sha256,''))=$3
+   AND encode(sha256(convert_to(content,'UTF8')),'hex')=$3 LIMIT 1`,
+				w.app, strings.ToLower(w.requested.ScriptType), strings.ToLower(w.requested.ScriptDigest)).Scan(&content)
 			if errors.Is(err, sql.ErrNoRows) {
 				return &releaseError{Status: 403, Message: "当前环境的脚本库已不再包含该脚本内容"}
 			}
