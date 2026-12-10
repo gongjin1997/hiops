@@ -21,6 +21,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/observe"
+	"hiops/internal/retention"
 	"hiops/internal/scheduler"
 	"hiops/internal/software"
 	"hiops/internal/store"
@@ -543,11 +544,12 @@ ORDER BY r.project_id LIMIT 100`)
 
 func (s *Server) runMaintenanceSweep(ctx context.Context, dir *envDirectoryCache) error {
 	var errs []error
+	now := time.Now().UTC()
 	// 1. Pre-create upcoming monthly audit partitions (current month + next 3 months >= 2 ahead).
-	if err := auditpkg.EnsureUpcomingAuditPartitions(ctx, s.DB, time.Now().UTC()); err != nil {
+	if err := auditpkg.EnsureUpcomingAuditPartitions(ctx, s.DB, now); err != nil {
 		errs = append(errs, fmt.Errorf("审计分区预建: %w", err))
 	}
-	// 2. Run per-environment maintenance windows (operation-log, audit partition purge, parameter archives).
+	// 2. Run per-environment maintenance windows (operation-log & parameter archives).
 	var envs []string
 	if dir != nil {
 		envs = dir.list(ctx)
@@ -568,11 +570,54 @@ func (s *Server) runMaintenanceSweep(ctx context.Context, dir *envDirectoryCache
 			errs = append(errs, err)
 		}
 	}
-	// 3. Trim old completed scheduler_tasks rows in small batches.
+	// 3. Enforce configurable data retention policies across control-plane and all environments (方案 3.6, P4-17).
+	if _, err := s.runRetentionPurge(ctx, envs, now, retention.DefaultPurgeBatchSize); err != nil {
+		errs = append(errs, fmt.Errorf("数据保留清理: %w", err))
+	}
+	// 4. Trim old completed scheduler_tasks rows in small batches.
 	if _, err := scheduler.CleanupDoneTasks(ctx, s.DB, 7*24*time.Hour, 500); err != nil {
 		errs = append(errs, fmt.Errorf("清理已完成调度任务: %w", err))
 	}
 	return errors.Join(errs...)
+}
+
+// RunRetentionPurgeOnce executes one full control-plane and per-environment data retention
+// purge cycle using the active retention policy in system_settings (方案 3.6, P4-17).
+func (s *Server) RunRetentionPurgeOnce(ctx context.Context, now time.Time, batchSize int) (retention.PurgeReport, error) {
+	envs, err := s.initializedEnvironmentIDs(ctx)
+	if err != nil {
+		envs = []string{s.legacyProject()}
+	}
+	return s.runRetentionPurge(ctx, envs, now, batchSize)
+}
+
+func (s *Server) runRetentionPurge(ctx context.Context, envs []string, now time.Time, batchSize int) (retention.PurgeReport, error) {
+	policy, err := retention.LoadPolicy(ctx, s.DB)
+	if err != nil {
+		return retention.PurgeReport{}, err
+	}
+	report, pErr := retention.PurgePlatform(ctx, s.DB, policy, now, batchSize)
+	var errs []error
+	if pErr != nil {
+		errs = append(errs, pErr)
+	}
+	for _, envID := range envs {
+		if ctx.Err() != nil {
+			errs = append(errs, ctx.Err())
+			break
+		}
+		target, err := s.targetEnvironment(ctx, envID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		recs, envErr := retention.PurgeEnvironment(ctx, s.DB, target.DB, envID, policy, now, batchSize)
+		report.Records = append(report.Records, recs...)
+		if envErr != nil {
+			errs = append(errs, envErr)
+		}
+	}
+	return report, errors.Join(errs...)
 }
 
 // runEnvironmentQueues executes custom environment queues on the unified scheduler

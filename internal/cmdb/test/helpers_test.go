@@ -7,30 +7,31 @@ import (
 )
 
 const (
-	Prefix                  = cmdb.Prefix
-	Schema                  = cmdb.Schema
-	RolePath                = cmdb.RolePath
-	HostListPath            = cmdb.HostListPath
-	groups                  = cmdb.GroupsKind
-	models                  = cmdb.ModelsKind
-	columns                 = cmdb.ColumnsKind
-	types                   = cmdb.TypesKind
-	associations            = cmdb.AssociationsKind
-	topology                = cmdb.TopologyKind
-	hostKind                = cmdb.HostKind
-	systemUser              = cmdb.SystemUserKind
-	systemUserHost          = cmdb.SystemUserHostKind
-	processCatalog          = cmdb.ProcessCatalog
-	hostProcessCatalog      = cmdb.HostProcessCatalog
-	bizCatalog              = cmdb.BizCatalog
-	tableViewCatalog        = cmdb.TableViewCatalog
-	headerCatalog           = cmdb.HeaderCatalog
-	assetMigrationFlag      = cmdb.AssetMigrationFlag
-	assetScanJobCatalog     = cmdb.AssetScanJobCatalog
-	cmdbAuditCatalog        = cmdb.AuditCatalog
-	nodeAssetInventory      = cmdb.NodeAssetInventoryKind
-	deploymentHostAssetKind = cmdb.DeploymentHostAsset
-	deploymentHostJobKind   = cmdb.DeploymentHostJob
+	Prefix                   = cmdb.Prefix
+	Schema                   = cmdb.Schema
+	InventoryRetentionSchema = cmdb.InventoryRetentionSchema
+	RolePath                 = cmdb.RolePath
+	HostListPath             = cmdb.HostListPath
+	groups                   = cmdb.GroupsKind
+	models                   = cmdb.ModelsKind
+	columns                  = cmdb.ColumnsKind
+	types                    = cmdb.TypesKind
+	associations             = cmdb.AssociationsKind
+	topology                 = cmdb.TopologyKind
+	hostKind                 = cmdb.HostKind
+	systemUser               = cmdb.SystemUserKind
+	systemUserHost           = cmdb.SystemUserHostKind
+	processCatalog           = cmdb.ProcessCatalog
+	hostProcessCatalog       = cmdb.HostProcessCatalog
+	bizCatalog               = cmdb.BizCatalog
+	tableViewCatalog         = cmdb.TableViewCatalog
+	headerCatalog            = cmdb.HeaderCatalog
+	assetMigrationFlag       = cmdb.AssetMigrationFlag
+	assetScanJobCatalog      = cmdb.AssetScanJobCatalog
+	cmdbAuditCatalog         = cmdb.AuditCatalog
+	nodeAssetInventory       = cmdb.NodeAssetInventoryKind
+	deploymentHostAssetKind  = cmdb.DeploymentHostAsset
+	deploymentHostJobKind    = cmdb.DeploymentHostJob
 )
 
 var (

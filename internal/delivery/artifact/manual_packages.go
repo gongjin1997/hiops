@@ -40,6 +40,15 @@ BEGIN
 END $$;
 CREATE TRIGGER ` + store.LegacyTablePrefix + `removed_manual_object AFTER DELETE ON ops_file_t FOR EACH ROW EXECUTE FUNCTION ` + store.LegacyTablePrefix + `clean_manual_upload();`
 
+// ManualUploadRetentionSchema adds upload session timestamps and an index for
+// cleaning up abandoned incomplete chunk sessions after timeout (Migration v130, PerEnvironment: true).
+const ManualUploadRetentionSchema = `
+ALTER TABLE ` + store.LegacyTablePrefix + `manual_upload ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE ` + store.LegacyTablePrefix + `manual_upload ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+CREATE INDEX IF NOT EXISTS ` + store.LegacyTablePrefix + `manual_upload_incomplete_idx
+ ON ` + store.LegacyTablePrefix + `manual_upload (updated_at) WHERE record_id IS NULL;
+`
+
 const manualUploadPath = wire.FoundationAPI + "file/upLoadFileToS3"
 
 type manualPart struct {
@@ -248,6 +257,9 @@ func (s service) acceptManualPart(r *http.Request, opts wire.Options, p manualPa
 		if !bytes.Equal(digest, p.hash) {
 			return nil, wire.RuleArgumentError("重复分片内容不一致")
 		}
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`manual_upload SET updated_at=clock_timestamp() WHERE (app,actor,token)=($1,$2,$3)`, app, user, p.token); e != nil {
+		return nil, e
 	}
 	if p.name == "" {
 		return wire.Object{"code": "200"}, tx.Commit()

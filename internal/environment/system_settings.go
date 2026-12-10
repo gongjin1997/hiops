@@ -14,6 +14,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/outbound"
+	"hiops/internal/retention"
 )
 
 // SystemSettingsSchema (Migration v121, PerEnvironment: false) persists platform-level
@@ -56,6 +57,8 @@ func (s *Service) registerSystemSettings(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings", Permission: iam.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readAllSystemSettings)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/security", Permission: iam.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readSecuritySettings)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/security", Permission: iam.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.updateSecuritySettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/retention", Permission: iam.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readRetentionSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/retention", Permission: iam.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.updateRetentionSettings)
 }
 
 // OutboundPolicyCache caches the last successfully read DB outbound SSRF policy with a
@@ -266,8 +269,14 @@ func (s *Service) readAllSystemSettings(w http.ResponseWriter, r *http.Request) 
 		internalError(w, err)
 		return
 	}
+	ret, err := retention.LoadPolicy(r.Context(), s.DB)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
 	writeJSON(w, 200, map[string]any{
-		"security": sec,
+		"security":  sec,
+		"retention": ret,
 	})
 }
 
@@ -397,6 +406,69 @@ ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.update
 	_, _ = s.DB.ExecContext(r.Context(), `SELECT pg_notify('hiops_security_settings', 'updated')`)
 
 	updated, err := s.loadSecuritySettingsView(r.Context())
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, 200, updated)
+}
+
+func (s *Service) readRetentionSettings(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.actor(w, r); !ok {
+		return
+	}
+	policy, err := retention.LoadPolicy(r.Context(), s.DB)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, 200, policy)
+}
+
+func (s *Service) updateRetentionSettings(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.actor(w, r)
+	if !ok {
+		return
+	}
+	var patch retention.PolicyPatch
+	if !decode(w, r, &patch) {
+		return
+	}
+	cur, err := retention.LoadPolicy(r.Context(), s.DB)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	next, err := retention.ApplyPatch(cur, patch)
+	if err != nil {
+		var ve *retention.ValidationError
+		if errors.As(err, &ve) {
+			fail(w, 422, ve.Error())
+			return
+		}
+		internalError(w, err)
+		return
+	}
+	tx, err := s.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if err := retention.SavePolicyTx(r.Context(), tx, actor.ID, actor.Name, next); err != nil {
+		var ve *retention.ValidationError
+		if errors.As(err, &ve) {
+			fail(w, 422, ve.Error())
+			return
+		}
+		internalError(w, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		internalError(w, err)
+		return
+	}
+	updated, err := retention.LoadPolicy(r.Context(), s.DB)
 	if err != nil {
 		internalError(w, err)
 		return

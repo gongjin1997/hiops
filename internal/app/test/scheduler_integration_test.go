@@ -12,11 +12,15 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/app"
 	"hiops/internal/approval"
+	"hiops/internal/audit"
+	"hiops/internal/cmdb"
 	"hiops/internal/delivery"
 	"hiops/internal/delivery/engineering"
 	"hiops/internal/observe"
+	"hiops/internal/retention"
 	"hiops/internal/scheduler"
 	"hiops/internal/store"
 )
@@ -523,6 +527,422 @@ VALUES ('awhd-pre-129', 'up-env', 'ch-1', 'operation_risk', 'ord-1', 'approval.s
 		var exists bool
 		if err := upDB.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, tbl).Scan(&exists); err != nil || !exists {
 			t.Fatalf("table %s missing after upgrade to v129: exists=%v err=%v", tbl, exists, err)
+		}
+	}
+}
+
+func TestRetentionSettingsAndPurgeAllCategoriesPostgres(t *testing.T) {
+	ctx := t.Context()
+	signer, err := audit.ParseAuditSigner("p417-retention-audit-hmac-key-0123456789", false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	audit.SetActiveAuditSigner(signer)
+	t.Cleanup(func() { audit.SetActiveAuditSigner(nil) })
+
+	db := openTestDB(t)
+	s, err := app.New(ctx, db, app.Options{
+		AdminPassword: "Retain-Admin!2026",
+		Delivery:      delivery.Options{CredentialKey: strings.Repeat("62", 32)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	// Authenticate as admin.
+	h := s.Handler(nil)
+	cookies := identityCookie(identityRequest(t, h, http.MethodPost, "/api/v1/login", map[string]string{
+		"username": "admin", "password": "Retain-Admin!2026",
+	}, nil, http.StatusOK, nil))
+
+	// 1. Verify default retention settings on both dedicated endpoint and /system/settings.
+	var defPolicy retention.Policy
+	identityRequest(t, h, http.MethodGet, "/api/v1/system/settings/retention", nil, cookies, http.StatusOK, &defPolicy)
+	if defPolicy.AuditRetentionDays != 180 || defPolicy.ExecutionLogDays != 90 || defPolicy.GatewayCallDays != 30 ||
+		defPolicy.CheckRunDays != 30 || defPolicy.WebhookDeliveryDays != 30 || defPolicy.InventorySnapshotDays != 30 ||
+		defPolicy.ManualUploadTimeoutHours != 24 || defPolicy.NotificationDays != 90 {
+		t.Fatalf("unexpected default retention policy: %+v", defPolicy)
+	}
+	var allSettings map[string]any
+	identityRequest(t, h, http.MethodGet, "/api/v1/system/settings", nil, cookies, http.StatusOK, &allSettings)
+	if _, ok := allSettings["retention"]; !ok {
+		t.Fatalf("GET /system/settings missing retention block: %+v", allSettings)
+	}
+
+	// 2. Saving auditRetentionDays < 180 must be rejected with HTTP 422.
+	identityRequest(t, h, http.MethodPut, "/api/v1/system/settings/retention", map[string]any{
+		"auditRetentionDays": 179,
+	}, cookies, http.StatusUnprocessableEntity, nil)
+
+	// 3. Persist custom valid retention policy and confirm platform audit recorded.
+	var saved retention.Policy
+	identityRequest(t, h, http.MethodPut, "/api/v1/system/settings/retention", map[string]any{
+		"auditRetentionDays":       180,
+		"executionLogDays":         14,
+		"gatewayCallDays":          10,
+		"checkRunDays":             7,
+		"webhookDeliveryDays":      5,
+		"inventorySnapshotDays":    15,
+		"manualUploadTimeoutHours": 12,
+		"notificationDays":         20,
+	}, cookies, http.StatusOK, &saved)
+	if saved.ExecutionLogDays != 14 || saved.GatewayCallDays != 10 || saved.CheckRunDays != 7 ||
+		saved.WebhookDeliveryDays != 5 || saved.InventorySnapshotDays != 15 || saved.ManualUploadTimeoutHours != 12 || saved.NotificationDays != 20 {
+		t.Fatalf("saved policy mismatch: %+v", saved)
+	}
+
+	now := time.Now().UTC()
+	// 4. Seed all 8 growing data categories with expired + fresh rows.
+	// 4a. Unified audit monthly partitions > 180 days ago.
+	oldMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -8, 0)
+	if err := audit.EnsureAuditMonthPartition(ctx, db, "audit_platform_logs", oldMonth); err != nil {
+		t.Fatalf("ensure old platform audit partition: %v", err)
+	}
+	if err := audit.EnsureAuditMonthPartition(ctx, db, "audit_env_events", oldMonth); err != nil {
+		t.Fatalf("ensure old env audit partition: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO audit_platform_logs (occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id, outcome)
+VALUES ($1, 'system', 'sys', 'sys', 'retention.test.old', 'test', 'old-1', 'success')`, oldMonth.Add(24*time.Hour)); err != nil {
+		t.Fatalf("seed old platform audit row: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO audit_env_events (project_id, occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id, outcome)
+VALUES ('main', $1, 'system', 'sys', 'sys', 'retention.test.env.old', 'test', 'old-1', 'success')`, oldMonth.Add(24*time.Hour)); err != nil {
+		t.Fatalf("seed old env audit row: %v", err)
+	}
+
+	// 4b. Execution logs (ops_job_log_t + ops_task_log_t): 5 expired (multi-batch w/ batchSize=2) + 1 fresh.
+	if _, err := db.ExecContext(ctx, `INSERT INTO ops_job_t (job_oid, job_name, appid, status, timeout, apply_type) VALUES ('job-ret-1', 'ret-job', 'main', 'SUCCESS', 60, 0)`); err != nil {
+		t.Fatalf("seed ops_job_t: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO ops_task_t (id, job_oid, status, task_type, created_date) VALUES ('task-ret-1', 'job-ret-1', 'SUCCESS', 'SCRIPT', now())`); err != nil {
+		t.Fatalf("seed ops_task_t: %v", err)
+	}
+	for i := 1; i <= 5; i++ {
+		if _, err := db.ExecContext(ctx, `INSERT INTO ops_job_log_t (id, job_oid, running_log, created_date, created_by)
+VALUES ($1, 'job-ret-1', 'old log', now() - interval '30 days', 'tester')`, fmt.Sprintf("jlog-old-%d", i)); err != nil {
+			t.Fatalf("seed old ops_job_log_t: %v", err)
+		}
+		if _, err := db.ExecContext(ctx, `INSERT INTO ops_task_log_t (task_oid, executed_result, status, server_name, created_date)
+VALUES ('task-ret-1', 'old task log', 'SUCCESS', 'node-1', now() - interval '30 days')`); err != nil {
+			t.Fatalf("seed old ops_task_log_t: %v", err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO ops_job_log_t (id, job_oid, running_log, created_date, created_by)
+VALUES ('jlog-fresh', 'job-ret-1', 'fresh log', now() - interval '2 days', 'tester')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO ops_task_log_t (task_oid, executed_result, status, server_name, created_date)
+VALUES ('task-ret-1', 'fresh task log', 'SUCCESS', 'node-1', now() - interval '2 days')`); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4c. Gateway calls: 3 expired + 1 fresh.
+	for i := 1; i <= 3; i++ {
+		if _, err := db.ExecContext(ctx, `INSERT INTO gateway_calls (id, project_id, rule_id, rule_name, caller_id, method, request_path, created_at)
+VALUES ($1, 'main', 'r1', 'rule-1', 'u1', 'GET', '/v1/test', now() - interval '20 days')`, fmt.Sprintf("gw-old-%d", i)); err != nil {
+			t.Fatalf("seed old gateway_calls: %v", err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO gateway_calls (id, project_id, rule_id, rule_name, caller_id, method, request_path, created_at)
+VALUES ('gw-fresh', 'main', 'r1', 'rule-1', 'u1', 'GET', '/v1/test', now() - interval '2 days')`); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4d. Service check runs (cascades to observe_check_results) + observe_check_minute_stats.
+	if _, err := db.ExecContext(ctx, `INSERT INTO observe_check_runs (id, project_id, trigger_type, status, total_items, passed_items, pass_rate, started_at, finished_at)
+VALUES ('chk-old-1', 'main', 'periodic', 'passed', 2, 2, 100, now() - interval '20 days', now() - interval '20 days'),
+       ('chk-fresh-1', 'main', 'periodic', 'passed', 1, 1, 100, now() - interval '1 day', now() - interval '1 day')`); err != nil {
+		t.Fatalf("seed observe_check_runs: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO observe_check_results (run_id, check_name, check_type, verdict, checked_at)
+VALUES ('chk-old-1', 'http-1', 'http', 'passed', now() - interval '20 days'),
+       ('chk-old-1', 'http-2', 'http', 'passed', now() - interval '20 days'),
+       ('chk-fresh-1', 'http-1', 'http', 'passed', now() - interval '1 day')`); err != nil {
+		t.Fatalf("seed observe_check_results: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO observe_check_minute_stats (project_id, check_id, minute, runs, passed, failed, total_duration_ms)
+VALUES ('main', 'c-ret', date_trunc('minute', now() - interval '20 days'), 1, 1, 0, 10),
+       ('main', 'c-ret', date_trunc('minute', now() - interval '1 day'), 1, 1, 0, 12)`); err != nil {
+		t.Fatalf("seed observe_check_minute_stats: %v", err)
+	}
+
+	// 4e. Approval webhook deliveries: expired delivered & failed purged; expired pending & fresh delivered preserved.
+	if _, err := db.ExecContext(ctx, `INSERT INTO approval_webhook_deliveries (id, project_id, approval_type, approval_id, event, target_url, status, created_at, updated_at)
+VALUES ('wh-old-del', 'main', 'change', 'ch-1', 'created', 'https://example.invalid/hook', 'delivered', now() - interval '10 days', now() - interval '10 days'),
+       ('wh-old-fail', 'main', 'change', 'ch-2', 'created', 'https://example.invalid/hook', 'failed', now() - interval '10 days', now() - interval '10 days'),
+       ('wh-old-pend', 'main', 'change', 'ch-3', 'created', 'https://example.invalid/hook', 'pending', now() - interval '10 days', now() - interval '10 days'),
+       ('wh-fresh-del', 'main', 'change', 'ch-4', 'created', 'https://example.invalid/hook', 'delivered', now() - interval '1 day', now() - interval '1 day')`); err != nil {
+		t.Fatalf("seed approval_webhook_deliveries: %v", err)
+	}
+
+	// 4f. Asset collection snapshots: verify content-digest dedup + latest-per-node retention + host lookup index.
+	snap1 := agentproto.InventorySnapshot{Hostname: "host-a", OS: "linux", Arch: "amd64", CPUCount: 4, MemoryBytes: 8 << 30}
+	snap2 := agentproto.InventorySnapshot{Hostname: "host-a", OS: "linux", Arch: "amd64", CPUCount: 8, MemoryBytes: 16 << 30}
+	snapB := agentproto.InventorySnapshot{Hostname: "host-b", OS: "linux", Arch: "amd64", CPUCount: 2, MemoryBytes: 4 << 30}
+	recordSnap := func(nodeID, host, addr string, snap agentproto.InventorySnapshot) {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmdb.RecordNodeInventory(ctx, tx, "main", nodeID, host, addr, snap); err != nil {
+			tx.Rollback()
+			t.Fatalf("RecordNodeInventory(%s): %v", nodeID, err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recordSnap("node-a", "host-a", "10.0.0.1", snap1)
+	var obs1 string
+	if err := db.QueryRowContext(ctx, `SELECT payload->>'observedAt' FROM legacy_cmdb_documents WHERE kind=$1 AND id='node-a'`, cmdb.NodeAssetInventoryKind).Scan(&obs1); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	// Identical snapshot must NOT create a second history row, but MUST refresh observedAt.
+	recordSnap("node-a", "host-a", "10.0.0.1", snap1)
+	var snapCountA int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM cmdb_inventory_snapshots WHERE node_id='node-a'`).Scan(&snapCountA); err != nil || snapCountA != 1 {
+		t.Fatalf("unchanged snapshot should not write duplicate row: count=%d err=%v", snapCountA, err)
+	}
+	var obs2 string
+	if err := db.QueryRowContext(ctx, `SELECT payload->>'observedAt' FROM legacy_cmdb_documents WHERE kind=$1 AND id='node-a'`, cmdb.NodeAssetInventoryKind).Scan(&obs2); err != nil || obs2 == obs1 {
+		t.Fatalf("unchanged snapshot should refresh observedAt: obs1=%q obs2=%q err=%v", obs1, obs2, err)
+	}
+	// Changed snapshot MUST append a new history row.
+	recordSnap("node-a", "host-a", "10.0.0.1", snap2)
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM cmdb_inventory_snapshots WHERE node_id='node-a'`).Scan(&snapCountA); err != nil || snapCountA != 2 {
+		t.Fatalf("changed snapshot should append row: count=%d err=%v", snapCountA, err)
+	}
+	recordSnap("node-b", "host-b", "10.0.0.2", snapB)
+	// Backdate all snapshots past 15-day retention; purge must keep latest for node-a AND sole snapshot for node-b.
+	if _, err := db.ExecContext(ctx, `UPDATE cmdb_inventory_snapshots SET observed_at = now() - interval '30 days' WHERE node_id='node-b'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE cmdb_inventory_snapshots SET observed_at = now() - interval '40 days'
+WHERE id = (SELECT min(id) FROM cmdb_inventory_snapshots WHERE node_id='node-a')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE cmdb_inventory_snapshots SET observed_at = now() - interval '25 days'
+WHERE id = (SELECT max(id) FROM cmdb_inventory_snapshots WHERE node_id='node-a')`); err != nil {
+		t.Fatal(err)
+	}
+	// Verify legacy_cmdb_host_lookup_idx exists (P3-03 review note).
+	var hostIdxExists bool
+	if err := db.QueryRowContext(ctx, `SELECT to_regclass('legacy_cmdb_host_lookup_idx') IS NOT NULL`).Scan(&hostIdxExists); err != nil || !hostIdxExists {
+		t.Fatalf("legacy_cmdb_host_lookup_idx missing: exists=%v err=%v", hostIdxExists, err)
+	}
+
+	// 4g. Abandoned incomplete manual upload sessions (+ parts cascade).
+	manualTbl := retention.ManualUploadTable()
+	manualPartTbl := store.LegacyTablePrefix + "manual_part"
+	if _, err := db.ExecContext(ctx, `INSERT INTO `+manualTbl+` (app, actor, token, version, indexed, origin, record_id, created_at, updated_at)
+VALUES ('main', 'u1', 'tok-abandoned', '1.0', false, '', NULL, now() - interval '24 hours', now() - interval '24 hours'),
+       ('main', 'u1', 'tok-completed', '1.0', false, 'ok.tar', 'rec-1', now() - interval '24 hours', now() - interval '24 hours'),
+       ('main', 'u1', 'tok-active', '1.0', false, '', NULL, now() - interval '1 hour', now() - interval '1 hour')`); err != nil {
+		t.Fatalf("seed manual_upload: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO `+manualPartTbl+` (app, actor, token, part_key, sha, contents)
+VALUES ('main', 'u1', 'tok-abandoned', 'p1', decode('00','hex'), decode('01','hex')),
+       ('main', 'u1', 'tok-active', 'p1', decode('00','hex'), decode('02','hex'))`); err != nil {
+		t.Fatalf("seed manual_part: %v", err)
+	}
+
+	// 4h. Notifications: control-plane (approval_notifications) + per-env (foundation_notify_message).
+	if _, err := db.ExecContext(ctx, `INSERT INTO approval_notifications (id, project_id, approval_type, approval_id, recipient_id, event, title, created_at)
+VALUES ('an-old-1', 'main', 'change', 'ch-1', 'u1', 'created', 'old', now() - interval '40 days'),
+       ('an-fresh-1', 'main', 'change', 'ch-2', 'u1', 'created', 'fresh', now() - interval '2 days')`); err != nil {
+		t.Fatalf("seed approval_notifications: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO foundation_notify_message (id, title, content, created_time, created_date)
+VALUES ('fn-old-1', 'old', 'msg', now() - interval '40 days', now() - interval '40 days'),
+       ('fn-fresh-1', 'fresh', 'msg', now() - interval '2 days', now() - interval '2 days')`); err != nil {
+		t.Fatalf("seed foundation_notify_message: %v", err)
+	}
+
+	// 5. Execute retention purge with small batchSize=2 to exercise non-blocking batched loops.
+	report, err := s.RunRetentionPurgeOnce(ctx, now, 2)
+	if err != nil {
+		t.Fatalf("RunRetentionPurgeOnce failed: %v", err)
+	}
+	if len(report.Records) < 10 {
+		t.Fatalf("expected purge records across all categories, got %d: %+v", len(report.Records), report.Records)
+	}
+
+	// Verify exact surviving counts across every single category.
+	assertCount := func(query string, want int) {
+		t.Helper()
+		var got int
+		if err := db.QueryRowContext(ctx, query).Scan(&got); err != nil {
+			t.Fatalf("count query %q failed: %v", query, err)
+		}
+		if got != want {
+			t.Fatalf("query %q: got %d, want %d", query, got, want)
+		}
+	}
+	// Old audit partitions dropped.
+	oldPlatPart := fmt.Sprintf("audit_platform_logs_y%04dm%02d", oldMonth.Year(), int(oldMonth.Month()))
+	oldEnvPart := fmt.Sprintf("audit_env_events_y%04dm%02d", oldMonth.Year(), int(oldMonth.Month()))
+	for _, p := range []string{oldPlatPart, oldEnvPart} {
+		var exists bool
+		if err := db.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, p).Scan(&exists); err != nil || exists {
+			t.Fatalf("expired audit partition %s should have been dropped: exists=%v err=%v", p, exists, err)
+		}
+	}
+	assertCount(`SELECT count(*) FROM ops_job_log_t`, 1)
+	assertCount(`SELECT count(*) FROM ops_task_log_t`, 1)
+	assertCount(`SELECT count(*) FROM gateway_calls`, 1)
+	assertCount(`SELECT count(*) FROM observe_check_runs`, 1)
+	assertCount(`SELECT count(*) FROM observe_check_results`, 1)
+	assertCount(`SELECT count(*) FROM observe_check_minute_stats`, 1)
+	assertCount(`SELECT count(*) FROM approval_webhook_deliveries`, 2) // pending + fresh delivered
+	assertCount(`SELECT count(*) FROM cmdb_inventory_snapshots WHERE node_id='node-a'`, 1)
+	assertCount(`SELECT count(*) FROM cmdb_inventory_snapshots WHERE node_id='node-b'`, 1)
+	assertCount(`SELECT count(*) FROM `+manualTbl, 2) // completed + active
+	assertCount(`SELECT count(*) FROM `+manualPartTbl, 1)
+	assertCount(`SELECT count(*) FROM approval_notifications`, 1)
+	assertCount(`SELECT count(*) FROM foundation_notify_message`, 1)
+
+	// 6. Verify signed platform audit entries for retention settings update, audit partition purges, and batched purges.
+	var settingsAudits, partPurgeAudits, batchPurgeAudits int
+	if err := db.QueryRowContext(ctx, `SELECT
+  count(*) FILTER (WHERE action='system.settings.retention.update'),
+  count(*) FILTER (WHERE action='audit.partition.purge'),
+  count(*) FILTER (WHERE action='retention.purge' AND (detail->>'rows')::bigint > 0 AND length(coalesce(detail->>'digest','')) = 64)
+FROM audit_platform_logs`).Scan(&settingsAudits, &partPurgeAudits, &batchPurgeAudits); err != nil {
+		t.Fatal(err)
+	}
+	if settingsAudits < 1 || partPurgeAudits < 2 || batchPurgeAudits < 8 {
+		t.Fatalf("missing retention audit entries: settings=%d partPurge=%d batchPurge=%d", settingsAudits, partPurgeAudits, batchPurgeAudits)
+	}
+	// Verify every purge audit row passes signature verification.
+	var auditResp struct {
+		Items []struct {
+			Action             string `json:"action"`
+			Verified           bool   `json:"verified"`
+			VerificationStatus string `json:"verificationStatus"`
+		} `json:"items"`
+	}
+	identityRequest(t, h, http.MethodGet, "/api/v1/system/audit-logs?action=retention.purge&limit=50", nil, cookies, http.StatusOK, &auditResp)
+	if len(auditResp.Items) < 8 {
+		t.Fatalf("expected >=8 retention.purge audit items via API, got %d", len(auditResp.Items))
+	}
+	for _, it := range auditResp.Items {
+		if !it.Verified || it.VerificationStatus != audit.VerifyStatusVerified {
+			t.Fatalf("retention.purge audit entry failed HMAC signature verification: %+v", it)
+		}
+	}
+
+	// 7. Confirm system.maintenance scheduler worker runs retention purge cleanly end-to-end.
+	if _, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
+		Kind:      "system.maintenance",
+		Env:       scheduler.PlatformEnv,
+		DedupeKey: "ret-maint-e2e",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SchedulerRunner().DrainKind(ctx, "system.maintenance", 1); err != nil {
+		t.Fatalf("system.maintenance drain failed: %v", err)
+	}
+}
+
+func TestMigrationsV130AndV131FreshReplayAndUpgrade(t *testing.T) {
+	ctx := t.Context()
+	all := app.SchemaMigrations()
+	var pre130 []store.Migration
+	var v130And131 []store.Migration
+	for _, m := range all {
+		if m.Version < 130 {
+			pre130 = append(pre130, m)
+		} else {
+			v130And131 = append(v130And131, m)
+		}
+	}
+	if len(v130And131) < 2 {
+		t.Fatalf("expected migrations v130 and v131, found %d", len(v130And131))
+	}
+
+	// 1. Fresh install + idempotent DDL replay.
+	freshDB := openTestDB(t)
+	tx, err := freshDB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyMigrations(ctx, tx, all); err != nil {
+		tx.Rollback()
+		t.Fatalf("fresh install failed: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range v130And131 {
+		rTx, err := freshDB.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rTx.ExecContext(ctx, m.DDL); err != nil {
+			rTx.Rollback()
+			t.Fatalf("idempotent replay of v%d failed: %v", m.Version, err)
+		}
+		if err := rTx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 2. Step upgrade v129 -> v131 with pre-existing manual_upload & CMDB host rows.
+	upDB := openTestDB(t)
+	uTx, err := upDB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyMigrations(ctx, uTx, pre130); err != nil {
+		uTx.Rollback()
+		t.Fatalf("apply pre130 failed: %v", err)
+	}
+	manualTbl := retention.ManualUploadTable()
+	if _, err := uTx.ExecContext(ctx, `INSERT INTO `+manualTbl+` (app, actor, token, version, indexed)
+VALUES ('main', 'u1', 'tok-pre-130', '1.0', false)`); err != nil {
+		uTx.Rollback()
+		t.Fatalf("seed pre130 manual_upload: %v", err)
+	}
+	if _, err := uTx.ExecContext(ctx, `INSERT INTO legacy_cmdb_documents (kind, id, payload)
+VALUES ('cmdb_host_t', 'h-pre-130', '{"id":"h-pre-130","appid":"main","host_name":"srv-1","host_innerip":"10.1.1.1"}'::jsonb)`); err != nil {
+		uTx.Rollback()
+		t.Fatalf("seed pre130 cmdb host: %v", err)
+	}
+	if err := uTx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	uTx2, err := upDB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyMigrations(ctx, uTx2, all); err != nil {
+		uTx2.Rollback()
+		t.Fatalf("upgrade v129->v131 failed: %v", err)
+	}
+	if err := uTx2.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	var createdAt, updatedAt time.Time
+	if err := upDB.QueryRowContext(ctx, `SELECT created_at, updated_at FROM `+manualTbl+` WHERE token='tok-pre-130'`).Scan(&createdAt, &updatedAt); err != nil || createdAt.IsZero() || updatedAt.IsZero() {
+		t.Fatalf("v130 manual_upload timestamp backfill failed: created=%v updated=%v err=%v", createdAt, updatedAt, err)
+	}
+	for _, obj := range []string{
+		"cmdb_inventory_snapshots",
+		"legacy_cmdb_host_lookup_idx",
+		"ops_job_log_created_idx",
+		"ops_task_log_created_idx",
+		"foundation_notify_created_idx",
+		"observe_check_runs_finished_idx",
+		"approval_webhook_deliveries_retention_idx",
+		"approval_notifications_retention_idx",
+	} {
+		var exists bool
+		if err := upDB.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, obj).Scan(&exists); err != nil || !exists {
+			t.Fatalf("schema object %s missing after upgrade to v131: exists=%v err=%v", obj, exists, err)
 		}
 	}
 }

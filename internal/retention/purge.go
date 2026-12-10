@@ -1,0 +1,406 @@
+package retention
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"time"
+
+	auditpkg "hiops/internal/audit"
+)
+
+// PurgeRecord summarizes one completed retention purge operation.
+type PurgeRecord struct {
+	Scope     string    `json:"scope"`
+	Env       string    `json:"env,omitempty"`
+	Table     string    `json:"table"`
+	Partition string    `json:"partition,omitempty"`
+	Cutoff    time.Time `json:"cutoff"`
+	Rows      int64     `json:"rows"`
+	Batches   int       `json:"batches"`
+	Digest    string    `json:"digest,omitempty"`
+}
+
+// PurgeReport collects all retention purge records produced during one run.
+type PurgeReport struct {
+	ExecutedAt time.Time     `json:"executedAt"`
+	Records    []PurgeRecord `json:"records"`
+}
+
+// PurgePlatform enforces retention across control-plane tables:
+//   - unified audit partitions (audit_platform_logs, audit_env_events, >=180 days)
+//   - service check runs & results (observe_check_runs cascades to observe_check_results) + observe_check_minute_stats
+//   - terminal approval webhook deliveries (approval_webhook_deliveries)
+//   - control-plane in-app notifications (approval_notifications)
+//
+// Every non-empty purge runs in short non-blocking batches (FOR UPDATE SKIP LOCKED)
+// or per-partition drop transactions and leaves a signed platform audit record.
+func PurgePlatform(ctx context.Context, db *sql.DB, policy Policy, now time.Time, batchSize int) (PurgeReport, error) {
+	if err := Validate(policy); err != nil {
+		return PurgeReport{}, err
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+	if batchSize <= 0 || batchSize > 5000 {
+		batchSize = DefaultPurgeBatchSize
+	}
+
+	report := PurgeReport{ExecutedAt: now, Records: []PurgeRecord{}}
+	var errs []error
+
+	// 1. Monthly partitioned unified audit logs (each dropped partition audits itself atomically).
+	auditRes, err := auditpkg.PurgeExpiredAuditPartitions(ctx, db, policy.AuditRetentionDays, now)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("审计分区清理: %w", err))
+	} else {
+		cutoff := now.AddDate(0, 0, -policy.AuditRetentionDays)
+		for _, part := range auditRes.Records {
+			report.Records = append(report.Records, PurgeRecord{
+				Scope:     "platform",
+				Table:     part.Table,
+				Partition: part.Partition,
+				Cutoff:    cutoff,
+				Rows:      part.RowCount,
+				Batches:   1,
+				Digest:    part.Digest,
+			})
+		}
+	}
+
+	// 2. Service check runs (cascades to observe_check_results) & minute metrics.
+	checkCutoff := now.AddDate(0, 0, -policy.CheckRunDays)
+	if rec, err := purgeBatchedControl(ctx, db, "observe_check_runs", checkCutoff, batchSize,
+		`DELETE FROM observe_check_runs t WHERE ctid IN (
+  SELECT ctid FROM observe_check_runs
+  WHERE finished_at IS NOT NULL AND finished_at < $1
+  ORDER BY finished_at ASC, id ASC
+  LIMIT $2 FOR UPDATE SKIP LOCKED
+) RETURNING row_to_json(t)::text`); err != nil {
+		errs = append(errs, fmt.Errorf("服务检查运行记录清理: %w", err))
+	} else if rec.Rows > 0 {
+		report.Records = append(report.Records, rec)
+	}
+	if rec, err := purgeBatchedControl(ctx, db, "observe_check_minute_stats", checkCutoff, batchSize,
+		`DELETE FROM observe_check_minute_stats t WHERE ctid IN (
+  SELECT ctid FROM observe_check_minute_stats
+  WHERE minute < $1
+  ORDER BY minute ASC
+  LIMIT $2 FOR UPDATE SKIP LOCKED
+) RETURNING row_to_json(t)::text`); err != nil {
+		errs = append(errs, fmt.Errorf("服务检查指标清理: %w", err))
+	} else if rec.Rows > 0 {
+		report.Records = append(report.Records, rec)
+	}
+
+	// 3. Approval webhook deliveries (only settled deliveries; pending retries are preserved).
+	webhookCutoff := now.AddDate(0, 0, -policy.WebhookDeliveryDays)
+	if rec, err := purgeBatchedControl(ctx, db, "approval_webhook_deliveries", webhookCutoff, batchSize,
+		`DELETE FROM approval_webhook_deliveries t WHERE ctid IN (
+  SELECT ctid FROM approval_webhook_deliveries
+  WHERE status IN ('delivered', 'failed', 'reconcile') AND updated_at < $1
+  ORDER BY updated_at ASC, id ASC
+  LIMIT $2 FOR UPDATE SKIP LOCKED
+) RETURNING row_to_json(t)::text`); err != nil {
+		errs = append(errs, fmt.Errorf("审批 Webhook 投递记录清理: %w", err))
+	} else if rec.Rows > 0 {
+		report.Records = append(report.Records, rec)
+	}
+
+	// 4. Control-plane in-app notifications.
+	notifCutoff := now.AddDate(0, 0, -policy.NotificationDays)
+	if rec, err := purgeBatchedControl(ctx, db, "approval_notifications", notifCutoff, batchSize,
+		`DELETE FROM approval_notifications t WHERE ctid IN (
+  SELECT ctid FROM approval_notifications
+  WHERE created_at < $1
+  ORDER BY created_at ASC, id ASC
+  LIMIT $2 FOR UPDATE SKIP LOCKED
+) RETURNING row_to_json(t)::text`); err != nil {
+		errs = append(errs, fmt.Errorf("审批站内通知清理: %w", err))
+	} else if rec.Rows > 0 {
+		report.Records = append(report.Records, rec)
+	}
+
+	return report, errors.Join(errs...)
+}
+
+// PurgeEnvironment enforces retention across one business environment's schema:
+//   - execution logs (ops_job_log_t, ops_task_log_t)
+//   - API gateway call logs (gateway_calls)
+//   - asset collection snapshots (cmdb_inventory_snapshots, preserving each node's latest snapshot)
+//   - abandoned incomplete manual upload sessions (manual upload table, cascades to parts)
+//   - environment notifications (foundation_notify_message)
+//
+// Each non-empty batch runs in a short transaction and writes a signed platform
+// audit record to controlDB recording the scope, environment, table, row count, and digest.
+func PurgeEnvironment(ctx context.Context, controlDB, envDB *sql.DB, envID string, policy Policy, now time.Time, batchSize int) ([]PurgeRecord, error) {
+	if err := Validate(policy); err != nil {
+		return nil, err
+	}
+	if controlDB == nil || envDB == nil {
+		return nil, errors.New("数据库连接为空")
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+	if batchSize <= 0 || batchSize > 5000 {
+		batchSize = DefaultPurgeBatchSize
+	}
+
+	var records []PurgeRecord
+	var errs []error
+	manualTable := ManualUploadTable()
+
+	targets := []struct {
+		label  string
+		table  string
+		cutoff time.Time
+		query  string
+	}{
+		{
+			label:  "作业执行日志清理",
+			table:  "ops_job_log_t",
+			cutoff: now.AddDate(0, 0, -policy.ExecutionLogDays),
+			query: `DELETE FROM ops_job_log_t t WHERE ctid IN (
+  SELECT ctid FROM ops_job_log_t
+  WHERE created_date IS NOT NULL AND created_date < ($1::timestamptz AT TIME ZONE current_setting('TIMEZONE'))
+  ORDER BY created_date ASC, id ASC
+  LIMIT $2 FOR UPDATE SKIP LOCKED
+) RETURNING row_to_json(t)::text`,
+		},
+		{
+			label:  "任务执行日志清理",
+			table:  "ops_task_log_t",
+			cutoff: now.AddDate(0, 0, -policy.ExecutionLogDays),
+			query: `DELETE FROM ops_task_log_t t WHERE ctid IN (
+  SELECT ctid FROM ops_task_log_t
+  WHERE created_date IS NOT NULL AND created_date < ($1::timestamptz AT TIME ZONE current_setting('TIMEZONE'))
+  ORDER BY created_date ASC, id ASC
+  LIMIT $2 FOR UPDATE SKIP LOCKED
+) RETURNING row_to_json(t)::text`,
+		},
+		{
+			label:  "接口调用记录清理",
+			table:  "gateway_calls",
+			cutoff: now.AddDate(0, 0, -policy.GatewayCallDays),
+			query: `DELETE FROM gateway_calls t WHERE ctid IN (
+  SELECT ctid FROM gateway_calls
+  WHERE created_at < $1
+  ORDER BY created_at ASC, id ASC
+  LIMIT $2 FOR UPDATE SKIP LOCKED
+) RETURNING row_to_json(t)::text`,
+		},
+		{
+			label:  "资产采集快照清理",
+			table:  "cmdb_inventory_snapshots",
+			cutoff: now.AddDate(0, 0, -policy.InventorySnapshotDays),
+			query: `DELETE FROM cmdb_inventory_snapshots t WHERE ctid IN (
+  SELECT s.ctid FROM cmdb_inventory_snapshots s
+  WHERE s.observed_at < $1
+    AND EXISTS (
+      SELECT 1 FROM cmdb_inventory_snapshots newer
+      WHERE newer.node_id = s.node_id
+        AND (newer.observed_at > s.observed_at OR (newer.observed_at = s.observed_at AND newer.id > s.id))
+    )
+  ORDER BY s.observed_at ASC, s.id ASC
+  LIMIT $2 FOR UPDATE SKIP LOCKED
+) RETURNING row_to_json(t)::text`,
+		},
+		{
+			label:  "未完成手工上传分片清理",
+			table:  manualTable,
+			cutoff: now.Add(-time.Duration(policy.ManualUploadTimeoutHours) * time.Hour),
+			query: `DELETE FROM ` + manualTable + ` t WHERE ctid IN (
+  SELECT ctid FROM ` + manualTable + `
+  WHERE record_id IS NULL AND updated_at < $1
+  ORDER BY updated_at ASC
+  LIMIT $2 FOR UPDATE SKIP LOCKED
+) RETURNING row_to_json(t)::text`,
+		},
+		{
+			label:  "环境站内通知清理",
+			table:  "foundation_notify_message",
+			cutoff: now.AddDate(0, 0, -policy.NotificationDays),
+			query: `DELETE FROM foundation_notify_message t WHERE ctid IN (
+  SELECT ctid FROM foundation_notify_message
+  WHERE COALESCE(created_date, created_time) < ($1::timestamptz AT TIME ZONE current_setting('TIMEZONE'))
+  ORDER BY COALESCE(created_date, created_time) ASC, id ASC
+  LIMIT $2 FOR UPDATE SKIP LOCKED
+) RETURNING row_to_json(t)::text`,
+		},
+	}
+
+	for _, tgt := range targets {
+		if ctx.Err() != nil {
+			errs = append(errs, ctx.Err())
+			break
+		}
+		rec, err := purgeBatchedEnv(ctx, controlDB, envDB, envID, tgt.table, tgt.cutoff, batchSize, tgt.query)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s(%s): %w", tgt.label, envID, err))
+			continue
+		}
+		if rec.Rows > 0 {
+			records = append(records, rec)
+		}
+	}
+	return records, errors.Join(errs...)
+}
+
+func purgeBatchedControl(ctx context.Context, db *sql.DB, table string, cutoff time.Time, batch int, query string) (PurgeRecord, error) {
+	rec := PurgeRecord{Scope: "platform", Table: table, Cutoff: cutoff}
+	overall := sha256.New()
+	for {
+		if ctx.Err() != nil {
+			return rec, ctx.Err()
+		}
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			return rec, err
+		}
+		n, digest, err := streamDeleteDigest(ctx, tx, query, cutoff, batch)
+		if err != nil {
+			_ = tx.Rollback()
+			return rec, err
+		}
+		if n == 0 {
+			_ = tx.Rollback()
+			break
+		}
+		rec.Batches++
+		rec.Rows += n
+		overall.Write([]byte(digest))
+		overall.Write([]byte{'\n'})
+		if err := recordPurgeAuditTx(ctx, tx, "platform", "", table, cutoff, n, rec.Batches, digest); err != nil {
+			_ = tx.Rollback()
+			return rec, err
+		}
+		if err := tx.Commit(); err != nil {
+			return rec, err
+		}
+		if n < int64(batch) {
+			break
+		}
+	}
+	if rec.Rows > 0 {
+		rec.Digest = hex.EncodeToString(overall.Sum(nil))
+	}
+	return rec, nil
+}
+
+func purgeBatchedEnv(ctx context.Context, controlDB, envDB *sql.DB, envID, table string, cutoff time.Time, batch int, query string) (PurgeRecord, error) {
+	rec := PurgeRecord{Scope: "environment", Env: envID, Table: table, Cutoff: cutoff}
+	overall := sha256.New()
+	sameDB := controlDB == envDB
+	for {
+		if ctx.Err() != nil {
+			return rec, ctx.Err()
+		}
+		tx, err := envDB.BeginTx(ctx, nil)
+		if err != nil {
+			return rec, err
+		}
+		n, digest, err := streamDeleteDigest(ctx, tx, query, cutoff, batch)
+		if err != nil {
+			_ = tx.Rollback()
+			return rec, err
+		}
+		if n == 0 {
+			_ = tx.Rollback()
+			break
+		}
+		rec.Batches++
+		rec.Rows += n
+		overall.Write([]byte(digest))
+		overall.Write([]byte{'\n'})
+		if sameDB {
+			if err := recordPurgeAuditTx(ctx, tx, "environment", envID, table, cutoff, n, rec.Batches, digest); err != nil {
+				_ = tx.Rollback()
+				return rec, err
+			}
+			if err := tx.Commit(); err != nil {
+				return rec, err
+			}
+		} else {
+			if err := tx.Commit(); err != nil {
+				return rec, err
+			}
+			aTx, err := controlDB.BeginTx(ctx, nil)
+			if err != nil {
+				return rec, err
+			}
+			if err := recordPurgeAuditTx(ctx, aTx, "environment", envID, table, cutoff, n, rec.Batches, digest); err != nil {
+				_ = aTx.Rollback()
+				return rec, err
+			}
+			if err := aTx.Commit(); err != nil {
+				return rec, err
+			}
+		}
+		if n < int64(batch) {
+			break
+		}
+	}
+	if rec.Rows > 0 {
+		rec.Digest = hex.EncodeToString(overall.Sum(nil))
+	}
+	return rec, nil
+}
+
+func streamDeleteDigest(ctx context.Context, tx *sql.Tx, query string, cutoff time.Time, batch int) (int64, string, error) {
+	rows, err := tx.QueryContext(ctx, query, cutoff, batch)
+	if err != nil {
+		return 0, "", err
+	}
+	defer rows.Close()
+	h := sha256.New()
+	var n int64
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			return 0, "", err
+		}
+		h.Write([]byte(line))
+		h.Write([]byte{'\n'})
+		n++
+	}
+	if err := rows.Err(); err != nil {
+		return 0, "", err
+	}
+	return n, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func recordPurgeAuditTx(ctx context.Context, tx *sql.Tx, scope, envID, table string, cutoff time.Time, rows int64, batchNum int, digest string) error {
+	resID := table
+	if envID != "" {
+		resID = envID + ":" + table
+	}
+	detail := map[string]any{
+		"scope":   scope,
+		"table":   table,
+		"cutoff":  cutoff.UTC().Format(time.RFC3339),
+		"rows":    rows,
+		"batchNo": batchNum,
+		"digest":  digest,
+	}
+	if envID != "" {
+		detail["environment"] = envID
+	}
+	return auditpkg.RecordPlatform(ctx, tx, auditpkg.Event{
+		ActorType:    "system",
+		ActorID:      "system",
+		ActorName:    "retention-worker",
+		Action:       "retention.purge",
+		ResourceType: "retention",
+		ResourceID:   resID,
+		Outcome:      "success",
+		Detail:       detail,
+	})
+}

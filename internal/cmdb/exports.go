@@ -17,6 +17,7 @@ const (
 	RegionRuleSchema             = catalog.RegionRuleSchema
 	HostAggregationControlSchema = host.HostAggregationControlSchema
 	HostAggregationEnvSchema     = host.HostAggregationEnvSchema
+	InventoryRetentionSchema     = collect.InventoryRetentionSchema
 
 	HostLifecyclePlanned     = catalog.HostLifecyclePlanned
 	HostLifecycleActive      = catalog.HostLifecycleActive

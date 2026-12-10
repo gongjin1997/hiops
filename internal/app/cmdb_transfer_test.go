@@ -54,7 +54,7 @@ func TestCMDBTransferTargetsAuthorizedEnvironmentPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { target.Close() })
-	if _, err := source.Exec(cmdb.Schema + `
+	if _, err := source.Exec(cmdb.Schema + "\n" + cmdb.InventoryRetentionSchema + `
 CREATE TABLE memberships (project_id text NOT NULL,user_id text NOT NULL,role text NOT NULL,
  PRIMARY KEY(project_id,user_id));
 INSERT INTO memberships VALUES ('destination','transfer-admin','admin'),('destination','transfer-viewer','viewer'),
@@ -71,7 +71,7 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload)
  VALUES('target-node','destination','asset-a','192.0.2.28','staging',$1)`, releaseHash([]byte("fixture-target-secret"))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := target.Exec(cmdb.Schema); err != nil {
+	if _, err := target.Exec(cmdb.Schema + "\n" + cmdb.InventoryRetentionSchema); err != nil {
 		t.Fatal(err)
 	}
 

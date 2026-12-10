@@ -2,7 +2,9 @@ package collect
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -14,6 +16,28 @@ import (
 )
 
 const nodeAssetInventory = store.LegacyTablePrefix + "node_asset_inventory"
+
+// InventoryRetentionSchema creates the deduplicated node asset snapshot history table
+// and the host-lookup expression index for fast inventory projection (Migration v130, PerEnvironment: true).
+const InventoryRetentionSchema = `
+CREATE TABLE IF NOT EXISTS cmdb_inventory_snapshots (
+ id bigserial PRIMARY KEY,
+ node_id text NOT NULL,
+ app_id text NOT NULL DEFAULT '',
+ registered_name text NOT NULL DEFAULT '',
+ registered_address text NOT NULL DEFAULT '',
+ content_digest text NOT NULL,
+ snapshot jsonb NOT NULL,
+ observed_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS cmdb_inventory_snapshots_node_time_idx
+ ON cmdb_inventory_snapshots (node_id, observed_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS cmdb_inventory_snapshots_time_idx
+ ON cmdb_inventory_snapshots (observed_at, id);
+CREATE INDEX IF NOT EXISTS legacy_cmdb_host_lookup_idx
+ ON legacy_cmdb_documents (kind, (payload->>'appid'), (payload->>'host_name'), (payload->>'host_innerip'))
+ WHERE kind = 'cmdb_host_t';
+`
 
 func RecordNodeInventory(ctx context.Context, tx *sql.Tx, scope, id, name, address string, snapshot agentproto.InventorySnapshot) error {
 	if scope == "" || id == "" || !inventoryText(snapshot.Hostname, 253) ||
@@ -62,10 +86,43 @@ func RecordNodeInventory(ctx context.Context, tx *sql.Tx, scope, id, name, addre
 	if err != nil {
 		return err
 	}
-	return persist(ctx, tx, nodeAssetInventory, doc{
+	h := sha256.New()
+	h.Write([]byte(scope))
+	h.Write([]byte{0})
+	h.Write([]byte(name))
+	h.Write([]byte{0})
+	h.Write([]byte(address))
+	h.Write([]byte{0})
+	h.Write(snapshotJSON)
+	digest := hex.EncodeToString(h.Sum(nil))
+
+	now := time.Now().UTC()
+	nowStr := now.Format(time.RFC3339Nano)
+	var prevDigest string
+	prevErr := tx.QueryRowContext(ctx, `SELECT coalesce(payload->>'snapshotDigest', '')
+FROM legacy_cmdb_documents WHERE kind=$1 AND id=$2 FOR UPDATE`, nodeAssetInventory, id).Scan(&prevDigest)
+	if prevErr != nil && !errors.Is(prevErr, sql.ErrNoRows) {
+		return prevErr
+	}
+	if prevErr == nil && prevDigest != "" && prevDigest == digest {
+		// Snapshot content is unchanged: refresh observedAt for freshness checks without
+		// rewriting the full JSON payload or appending a duplicate history snapshot (P4-17).
+		_, err = tx.ExecContext(ctx, `UPDATE legacy_cmdb_documents
+SET payload = jsonb_set(payload, '{observedAt}', to_jsonb($3::text), true)
+WHERE kind=$1 AND id=$2`, nodeAssetInventory, id, nowStr)
+		return err
+	}
+	if err := persist(ctx, tx, nodeAssetInventory, doc{
 		"id": id, "appid": scope, "registeredName": name, "registeredAddress": address,
-		"observedAt": time.Now().UTC().Format(time.RFC3339Nano), "snapshot": json.RawMessage(snapshotJSON),
-	}, true)
+		"observedAt": nowStr, "snapshotDigest": digest, "snapshot": json.RawMessage(snapshotJSON),
+	}, true); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO cmdb_inventory_snapshots
+(node_id, app_id, registered_name, registered_address, content_digest, snapshot, observed_at)
+VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)`,
+		id, scope, name, address, digest, snapshotJSON, now)
+	return err
 }
 
 // ProjectNodeInventory applies a freshly authenticated inventory report to

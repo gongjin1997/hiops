@@ -48,6 +48,9 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	if _, err := db.Exec(Schema); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec(InventoryRetentionSchema); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec(configcenter.Schema); err != nil {
 		t.Fatal(err)
 	}

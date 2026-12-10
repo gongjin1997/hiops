@@ -20,6 +20,7 @@ import (
 	"hiops/internal/observe"
 	"hiops/internal/ops"
 	"hiops/internal/release"
+	"hiops/internal/retention"
 	"hiops/internal/scheduler"
 	"hiops/internal/software"
 	"hiops/internal/store"
@@ -178,6 +179,8 @@ func schemaMigrations() []schemaMigration {
 		{Version: 127, Name: "统一审计表签名密钥编号列", DDL: auditpkg.SignKeyIDSchema, PerEnvironment: false},
 		{Version: 128, Name: "加密配置文件版本支持密钥轮换重加密", DDL: configcenter.ConfigRevisionKeyRotateSchema, PerEnvironment: true},
 		{Version: 129, Name: "统一调度器任务表、服务检查指标与审批投递待核对状态", DDL: scheduler.Schema + "\n" + observe.CheckMetricsSchema + "\n" + approval.WebhookReconcileSchema, PerEnvironment: false},
+		{Version: 130, Name: "资产快照去重表、主机查询索引与环境数据保留清理索引", DDL: cmdb.InventoryRetentionSchema + "\n" + delivery.ManualUploadRetentionSchema + "\n" + retention.EnvRetentionIndexesSchema, PerEnvironment: true},
+		{Version: 131, Name: "控制面数据保留清理索引", DDL: retention.ControlRetentionIndexesSchema, PerEnvironment: false},
 	}
 }
 

@@ -698,7 +698,7 @@ func TestRegisteredNodeInventoryAndCMDBRescanPostgres(t *testing.T) {
 		t.Skip("HIOPS_TEST_DATABASE_URL is unset")
 	}
 	db := freshIntegrationDB(t, dsn)
-	if _, err := db.Exec(cmdb.Schema + `
+	if _, err := db.Exec(cmdb.Schema + "\n" + cmdb.InventoryRetentionSchema + `
 CREATE TABLE nodes (
  id text PRIMARY KEY,project_id text NOT NULL,name text NOT NULL,address text,environment text NOT NULL,
  token_hash text NOT NULL,disabled_at timestamptz,last_seen timestamptz);
