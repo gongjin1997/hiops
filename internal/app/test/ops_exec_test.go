@@ -459,7 +459,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, err := mainEnvDB(t, s).BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -676,7 +676,8 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/ops/scripts/%s/actions/approve", created.ID), map[string]any{}, admin, http.StatusOK, nil)
 
 	// Direct SQL UPDATE on content must trigger ops_script_reset_approval -> draft.
-	if _, err := s.DB.ExecContext(ctx, `UPDATE ops_scripts SET content=$2 WHERE id=$1`, created.ID, "#!/bin/sh\necho direct-sql-edit\n"); err != nil {
+	envDB := mainEnvDB(t, s)
+	if _, err := envDB.ExecContext(ctx, `UPDATE ops_scripts SET content=$2 WHERE id=$1`, created.ID, "#!/bin/sh\necho direct-sql-edit\n"); err != nil {
 		t.Fatal(err)
 	}
 	var afterSQL ops.ScriptRecord
@@ -691,10 +692,10 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 	bypassedBody := "#!/bin/sh\necho bypassed-trigger-tamper\n"
 	for _, stmt := range []string{`ALTER TABLE ops_scripts DISABLE TRIGGER ops_script_reset_approval`, `UPDATE ops_scripts SET content=$2 WHERE id=$1`, `ALTER TABLE ops_scripts ENABLE TRIGGER ops_script_reset_approval`} {
 		if strings.Contains(stmt, "$1") {
-			if _, err := s.DB.ExecContext(ctx, stmt, created.ID, bypassedBody); err != nil {
+			if _, err := envDB.ExecContext(ctx, stmt, created.ID, bypassedBody); err != nil {
 				t.Fatal(err)
 			}
-		} else if _, err := s.DB.ExecContext(ctx, stmt); err != nil {
+		} else if _, err := envDB.ExecContext(ctx, stmt); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -723,7 +724,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 
 	// --- Issue 12: Blank/NULL script_status -> "unconfirmed" ("待确认（升级前登记）") everywhere ---
 	legacyBody := "#!/bin/sh\necho legacy-unconfirmed-ok\n"
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO ops_scripts(id,appid,script_name,type,content,execute_user,parameters,grade,created_by,created_date)
+	if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_scripts(id,appid,script_name,type,content,execute_user,parameters,grade,created_by,created_date)
  VALUES('legacy-blank-1','main','legacy-blank','shell',$1,$2,'[]','ordinary','initial-admin',now())`, legacyBody, currentUser.Username); err != nil {
 		t.Fatal(err)
 	}
@@ -779,7 +780,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 	deadline := time.Now().Add(8 * time.Second)
 	for {
 		var synced bool
-		_ = s.DB.QueryRowContext(ctx, `SELECT synced_digests ? $1 FROM ops_node_script_sync WHERE node_id=$2`, appBlank.Digest, nodeID).Scan(&synced)
+		_ = envDB.QueryRowContext(ctx, `SELECT synced_digests ? $1 FROM ops_node_script_sync WHERE node_id=$2`, appBlank.Digest, nodeID).Scan(&synced)
 		if synced {
 			break
 		}
@@ -839,9 +840,10 @@ func TestUnifiedExecMixedAgentAndSaltBatchAndStackOpsPostgres(t *testing.T) {
 		scriptBody  = "#!/bin/sh\necho unified-ok\n"
 	)
 
+	envDB := mainEnvDB(t, s)
 	execSQL := func(q string, args ...any) {
 		t.Helper()
-		if _, err := s.DB.ExecContext(ctx, q, args...); err != nil {
+		if _, err := envDB.ExecContext(ctx, q, args...); err != nil {
 			t.Fatalf("SQL failed (%s): %v", q, err)
 		}
 	}
@@ -882,7 +884,7 @@ func TestUnifiedExecMixedAgentAndSaltBatchAndStackOpsPostgres(t *testing.T) {
 	}
 	mixedJobID := portalText(jobOut, "data")
 	var agentTargets, saltTargets int
-	if err := s.DB.QueryRowContext(ctx, `SELECT
+	if err := envDB.QueryRowContext(ctx, `SELECT
  count(*) FILTER (WHERE transport='agent' AND node_name=$2),
  count(*) FILTER (WHERE transport='salt' AND node_name=$3)
  FROM ops_basic_targets WHERE job=$1`, mixedJobID, agentHost, saltHost).Scan(&agentTargets, &saltTargets); err != nil {
@@ -1024,9 +1026,10 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	h := s.Handler(nil)
 	defer closeProjectionScopes(s)
 	admin := loginProjectionUser(t, h, "admin")
+	envDB := mainEnvDB(t, s)
 	exec := func(q string, args ...any) {
 		t.Helper()
-		if _, e := db.Exec(q, args...); e != nil {
+		if _, e := envDB.Exec(q, args...); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -1131,7 +1134,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	bad.Servers = append([]basicServer{targets[0]}, basicServer{HostName: "foreign", Address: "192.0.2.100"})
 	call("sendfile", "broken", bad, "201")
 	var count int
-	if e = db.QueryRow("SELECT count(*) FROM ops_jobs WHERE job_name=$1", in.Name).Scan(&count); e != nil || count != 0 {
+	if e = envDB.QueryRow("SELECT count(*) FROM ops_jobs WHERE job_name=$1", in.Name).Scan(&count); e != nil || count != 0 {
 		t.Fatal("partial job escaped rollback", count, e)
 	}
 	job := call("sendfile", "install", in, "200")
@@ -1252,7 +1255,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	syncDeadline := time.Now().Add(8 * time.Second)
 	for {
 		var synced bool
-		_ = db.QueryRow(`SELECT synced_digests ? $1 FROM ops_node_script_sync WHERE node_id=$2`, wantDigest, nodes[0]).Scan(&synced)
+		_ = envDB.QueryRow(`SELECT synced_digests ? $1 FROM ops_node_script_sync WHERE node_id=$2`, wantDigest, nodes[0]).Scan(&synced)
 		if synced {
 			break
 		}
@@ -1370,9 +1373,10 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	tNew := now.Add(-10 * time.Minute)
 
 	// Seed one record in each of the 5 execution tables/domains.
+	envDB := mainEnvDB(t, s)
 	execSQL := func(q string, args ...any) {
 		t.Helper()
-		if _, err := db.Exec(q, args...); err != nil {
+		if _, err := envDB.Exec(q, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1562,7 +1566,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	}
 
 	// Path 3 (Delivery Engineering Service Deploy): template deploy targeting protected "production".
-	if _, err := db.Exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
+	if _, err := envDB.Exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
  VALUES('p409-svc-prod','exec-proj-1',$1,'prod-svc','protected-tpl','main','appDeploy','M1',1,'suspend',$2)`, tplID, `{"id":"`+tplID+`","appid":"main","deployMode":"template","targetEnvironment":"production"}`); err != nil {
 		t.Fatal(err)
 	}
@@ -1582,7 +1586,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	// =========================================================================
 	// 3. Delivery Service Deploy Mode ("template" vs "release") (方案 6.7)
 	// =========================================================================
-	if _, err := db.Exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
+	if _, err := envDB.Exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
  VALUES('p409-svc-mode','exec-proj-1',$1,'mode-svc','protected-tpl','main','appDeploy','M1',1,'suspend','{"id":"`+tplID+`","appid":"main"}')`, tplID); err != nil {
 		t.Fatal(err)
 	}
@@ -1768,7 +1772,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 			"commandName": "reload-svc", "scriptId": "p409-script-1", "execUser": "root", "timeoutSeconds": 60,
 		}},
 	}, admin, 200, nil)
-	if _, err := db.Exec(`INSERT INTO deploy_stack_entries(id,payload)
+	if _, err := envDB.Exec(`INSERT INTO deploy_stack_entries(id,payload)
  VALUES('p409-stack-1',jsonb_build_object(
   'stackId','p409-stack-1','appId','main','appModelId',$1::text,'hostName','stg-host-01','hostIp','10.49.0.20','runUser','root'
  ))`, scriptTplID); err != nil {
@@ -1862,12 +1866,14 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 		h.ServeHTTP(rec, req)
 		return rec
 	}
+	envDB := mainEnvDB(t, s)
 	execSQL := func(q string, args ...any) {
 		t.Helper()
-		if _, err := db.Exec(q, args...); err != nil {
+		if _, err := envDB.Exec(q, args...); err != nil {
 			t.Fatalf("exec %q: %v", q, err)
 		}
 	}
+	_ = db
 
 	// Ensure environment main has unprotected default target "staging", change_approval_required=false,
 	// and protected target "production".

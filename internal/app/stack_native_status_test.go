@@ -66,8 +66,9 @@ func TestStackStatusReceiptProjectionPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	envDB := mainEnvDB(t, s)
 	var group, stack string
-	if err := s.DB.QueryRowContext(ctx, `SELECT payload->>'groupId',id FROM deploy_stack_entries WHERE payload->>'appId'=$1`, app).Scan(&group, &stack); err != nil {
+	if err := envDB.QueryRowContext(ctx, `SELECT payload->>'groupId',id FROM deploy_stack_entries WHERE payload->>'appId'=$1`, app).Scan(&group, &stack); err != nil {
 		t.Fatal(err)
 	}
 	directory := func(status string, state any) {
@@ -166,7 +167,9 @@ func TestStackStatusReceiptProjectionPostgres(t *testing.T) {
 	log(stopped, "fail", "stopped")
 
 	expired := click("200")
-	exec("UPDATE ops_basic_jobs SET deadline=clock_timestamp()-interval '1 second' WHERE job=$1", expired)
+	if _, err := envDB.ExecContext(ctx, "UPDATE ops_basic_jobs SET deadline=clock_timestamp()-interval '1 second' WHERE job=$1", expired); err != nil {
+		t.Fatal(err)
+	}
 	if worked, err := s.expireBasicJob(ctx); !worked || err != nil {
 		t.Fatalf("expiry did not close the status check: %t %v", worked, err)
 	}

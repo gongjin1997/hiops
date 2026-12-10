@@ -7,6 +7,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -29,10 +30,11 @@ func TestCertificateValidityWorkbookAndParameterSync(t *testing.T) {
 	}))
 	defer repository.Close()
 	key := strings.Repeat("a1", 32)
-	srv, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: delivery.Options{CredentialKey: key, Storage: objectstore.ObjectStore{Endpoint: repository.URL, DefaultBucket: "imports", AccessKey: "sample", SecretKey: "fixture-secret"}}})
+	srv, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), Delivery: delivery.Options{CredentialKey: key, Storage: objectstore.ObjectStore{Endpoint: repository.URL, DefaultBucket: "imports", AccessKey: "sample", SecretKey: "fixture-secret"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeProjectionScopes(srv) })
 	h := srv.Handler(nil)
 	auth := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	call := func(m, path string, in any, status int) map[string]any {
@@ -132,10 +134,11 @@ func TestTextChecksAndOpaqueConfigValue(t *testing.T) {
 	for i := range key {
 		key[i] = 0x21
 	}
-	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: delivery.Options{CredentialKey: strings.Repeat("21", 32)}})
+	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), Delivery: delivery.Options{CredentialKey: strings.Repeat("21", 32)}})
 	if e != nil {
 		t.Fatal(e)
 	}
+	t.Cleanup(func() { closeProjectionScopes(s) })
 	h := s.Handler(nil)
 	cookie := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	call := func(path string, body any) map[string]any {

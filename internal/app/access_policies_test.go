@@ -20,6 +20,7 @@ func TestEnvironmentBusinessAccessPolicies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeProjectionScopes(s) })
 	h := s.Handler(nil)
 	login := func(name string) *http.Cookie {
 		return identityRequest(t, h, "POST", testNativeAPI+"/login", portalInput{"username": name, "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]

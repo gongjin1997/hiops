@@ -347,15 +347,18 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 			break
 		}
 		if !held {
-			basicTable := "ops_basic_targets"
-			if tableExistsIn(ctx, tx, basicTable) {
-				e = tx.QueryRowContext(ctx, `SELECT EXISTS(
+			e = store.WithEnvironmentTablesIfScoped(ctx, tx, p, func() error {
+				basicTable := "ops_basic_targets"
+				if !tableExistsIn(ctx, tx, basicTable) {
+					return nil
+				}
+				return tx.QueryRowContext(ctx, `SELECT EXISTS(
 					SELECT 1 FROM cmdb_inventory_assets a JOIN `+basicTable+` t ON t.node_id=a.node_id
 					WHERE a.project_id=$1 AND a.id=$2 AND t.status IN('queued','running')
 				)`, p, id).Scan(&held)
-				if e != nil {
-					break
-				}
+			})
+			if e != nil {
+				break
 			}
 		}
 		if held {

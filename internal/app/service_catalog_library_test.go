@@ -22,6 +22,7 @@ func TestServiceConfigurationUsesEnvironmentLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeProjectionScopes(s) })
 	h := s.Handler(nil)
 	cookie := loginProjectionUser(t, h, "admin")
 	call := func(method, path string, body any, want string) map[string]any {

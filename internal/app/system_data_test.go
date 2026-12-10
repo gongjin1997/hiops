@@ -21,6 +21,7 @@ func TestSystemDataDictionaryAndOperationHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeProjectionScopes(srv) })
 	handler := srv.Handler(nil)
 	admin := identityRequest(t, handler, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	call := func(method, path string, body any, cookie *http.Cookie, status int) map[string]any {
@@ -108,6 +109,8 @@ func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeProjectionScopes(srv) })
+	envDB := mainEnvDB(t, srv)
 	h := srv.Handler(nil)
 	admin := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	hit := func(verb, path string, body any, status int) map[string]any {
@@ -139,7 +142,7 @@ func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 	if create["code"] != "200" {
 		t.Fatal(create)
 	}
-	if _, err = db.Exec("INSERT INTO delivery_services(id,service_name,template_match,app_id,deploy_type,test_type) VALUES('param-template','服务','service','svc','iac','0')"); err != nil {
+	if _, err = envDB.Exec("INSERT INTO delivery_services(id,service_name,template_match,app_id,deploy_type,test_type) VALUES('param-template','服务','service','svc','iac','0')"); err != nil {
 		t.Fatal(err)
 	}
 	step := map[string]any{"templateList": []map[string]string{{"id": "install", "name": "服务", "appid": "svc", "deployType": "iac", "serviceName": "服务", "mapping": "service"}}}
@@ -148,7 +151,7 @@ func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 		t.Fatal(prepared)
 	}
 	var count int
-	if err = db.QueryRow(`SELECT count(*) FROM delivery_parameter_versions WHERE version_tag='project' AND parameter_type='global' AND batch_id=$1 AND key_name='env.token' AND encrypt_tag='1' AND key_value LIKE '`+httpx.LegacySecretPrefix+`%'`, create["data"]).Scan(&count); err != nil || count != 1 {
+	if err = envDB.QueryRow(`SELECT count(*) FROM delivery_parameter_versions WHERE version_tag='project' AND parameter_type='global' AND batch_id=$1 AND key_name='env.token' AND encrypt_tag='1' AND key_value LIKE '`+httpx.LegacySecretPrefix+`%'`, create["data"]).Scan(&count); err != nil || count != 1 {
 		t.Fatal("frozen encrypted snapshot", count, err)
 	}
 	secret["value"] = "********"
@@ -170,17 +173,19 @@ func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 	if len(hit("GET", param+"?extAppids=svc&key=env.token", nil, 200)["data"].([]any)) != 0 {
 		t.Fatal("still current")
 	}
-	if err = db.QueryRow(`SELECT count(*) FROM delivery_parameter_versions WHERE version_tag='project' AND batch_id=$1 AND key_name='env.token'`, create["data"]).Scan(&count); err != nil || count != 1 {
+	if err = envDB.QueryRow(`SELECT count(*) FROM delivery_parameter_versions WHERE version_tag='project' AND batch_id=$1 AND key_name='env.token'`, create["data"]).Scan(&count); err != nil || count != 1 {
 		t.Fatal("removed fixed history", err)
 	}
 }
 
 func TestBasicScriptLibraryAndJobLogs(t *testing.T) {
 	db := environmentTestDB(t)
-	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword})
+	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeProjectionScopes(s) })
+	envDB := mainEnvDB(t, s)
 	h := s.Handler(nil)
 	actor := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	call := func(method, path string, body any) map[string]any {
@@ -223,7 +228,7 @@ func TestBasicScriptLibraryAndJobLogs(t *testing.T) {
 	if data := ok(call("GET", prefix+"/script?pageNum=1&pageSize=10", nil)).(map[string]any); data["total"] != float64(0) {
 		t.Fatal(data)
 	}
-	_, err = db.Exec(`INSERT INTO ops_jobs(job_oid,appid,job_name,status,timeout,apply_type) VALUES('j','main','交付','fail',20,0),('other','foreign','其他','running',20,0);
+	_, err = envDB.Exec(`INSERT INTO ops_jobs(job_oid,appid,job_name,status,timeout,apply_type) VALUES('j','main','交付','fail',20,0),('other','foreign','其他','running',20,0);
  INSERT INTO ops_job_logs(id,job_oid,running_log) VALUES ('log','j','["开始"]');
  INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task) VALUES('task','j','running','deploy',2),('start','j','succeeded','start',1);
  INSERT INTO ops_task_hosts(task_oid,host_name) VALUES('task','node-1');
@@ -252,10 +257,11 @@ func TestBasicScriptLibraryAndJobLogs(t *testing.T) {
 
 func TestSoftwareArchitectureAndReleaseRank(t *testing.T) {
 	db := environmentTestDB(t)
-	srv, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword})
+	srv, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeProjectionScopes(srv) })
 	h := srv.Handler(nil)
 	cookie := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	req := func(method, path string, body any, status int) map[string]any {
@@ -267,7 +273,7 @@ func TestSoftwareArchitectureAndReleaseRank(t *testing.T) {
 	// application_architecture_t and ops_softversion_release_operarecord_t were dropped in P4-12;
 	// softwareVersionView/top now returns an empty list while preserving role authorization.
 	var legacyExists bool
-	if err = db.QueryRow(`SELECT to_regclass('application_architecture_t') IS NOT NULL OR to_regclass('ops_softversion_release_operarecord_t') IS NOT NULL`).Scan(&legacyExists); err != nil || legacyExists {
+	if err = mainEnvDB(t, srv).QueryRow(`SELECT to_regclass('application_architecture_t') IS NOT NULL OR to_regclass('ops_softversion_release_operarecord_t') IS NOT NULL`).Scan(&legacyExists); err != nil || legacyExists {
 		t.Fatalf("expected retired software tables to be dropped, exists=%v err=%v", legacyExists, err)
 	}
 	rank := req("GET", software.SoftwareRankPath+"?top=1&nameCn=业务", nil, 200)["data"].([]any)
@@ -285,7 +291,7 @@ func TestSoftwareArchitectureAndReleaseRank(t *testing.T) {
 func TestReleasedSoftwareFileRepository(t *testing.T) {
 	db := environmentTestDB(t)
 	var removals int
-	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Software: software.Options{AllowManualUpload: true, DeleteObject: func(ctx context.Context, app, key string) error {
+	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), Software: software.Options{AllowManualUpload: true, DeleteObject: func(ctx context.Context, app, key string) error {
 		if app != "main" || key != "main/ops/one.tgz" {
 			t.Errorf("unexpected delete: %s", key)
 		}
@@ -295,6 +301,8 @@ func TestReleasedSoftwareFileRepository(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeProjectionScopes(s) })
+	envDB := mainEnvDB(t, s)
 	h := s.Handler(nil)
 	cookie := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	hit := func(method, path string, in any, status int) map[string]any {
@@ -303,7 +311,7 @@ func TestReleasedSoftwareFileRepository(t *testing.T) {
 		identityRequest(t, h, method, path, in, cookie, status, &out)
 		return out
 	}
-	if _, err = db.Exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,filename,storage_location,size_bytes,file_type,source,metadata,created_at) VALUES
+	if _, err = envDB.Exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,filename,storage_location,size_bytes,file_type,source,metadata,created_at) VALUES
  ('x','main','main','repository','应用甲','应用甲','main/ops/one.tgz',2048,'archive','ops','{}'::jsonb,now()),
  ('y','main','main','repository','应用乙','应用乙','main/ops/used.tgz',120,'archive','ops','{"externalRefs":["version"]}'::jsonb,now()),
  ('z','other','other','repository','其他应用','其他应用','other/ops/other.tgz',1,'archive','ops','{}'::jsonb,now())`); err != nil {
@@ -324,7 +332,7 @@ func TestReleasedSoftwareFileRepository(t *testing.T) {
 		t.Fatal(del)
 	}
 	var preserved int64
-	if e := db.QueryRow("SELECT count(*) FROM software_artifacts WHERE id IN ('y','z')").Scan(&preserved); e != nil || preserved != 2 {
+	if e := envDB.QueryRow("SELECT count(*) FROM software_artifacts WHERE id IN ('y','z')").Scan(&preserved); e != nil || preserved != 2 {
 		t.Fatal(e, preserved)
 	}
 }

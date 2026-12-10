@@ -142,13 +142,14 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 		{"id": "legacy-iac", "code": "legacy-iac", "name": "Legacy IAC", "type": "IAC", "contentType": "YAML", "content": "a: 1\n", "lastUpdatedDate": "2026-01-01 00:00:00"},
 		{"id": "legacy-ext", "code": "legacy-ext", "name": "Legacy Ext TF", "type": httpx.LegacyComponentTypeExternal, "contentType": "TF", "content": "resource {}", "lastUpdatedDate": "2026-01-01 00:00:00"},
 	}
+	envDB := mainEnvDB(t, s)
 	for _, row := range legacyRows {
 		raw, _ := json.Marshal(row)
-		if _, err := s.DB.Exec(`INSERT INTO deploy_templates(family,id,payload) VALUES('ops_component_template_t',$1,$2)`, row["id"], string(raw)); err != nil {
+		if _, err := envDB.Exec(`INSERT INTO deploy_templates(family,id,payload) VALUES('ops_component_template_t',$1,$2)`, row["id"], string(raw)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	tx, err := s.DB.BeginTx(t.Context(), nil)
+	tx, err := envDB.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,6 +423,7 @@ END $$;
 	}
 	jdbcURL := fmt.Sprintf("jdbc:postgresql://%s%s?currentSchema=%s&sslmode=disable", parsed.Host, parsed.Path, url.QueryEscape(currentSchema))
 
+	envDB := mainEnvDB(t, s)
 	runModel := func(amID, jobName string, steps []portalInput) (string, string) {
 		var saveOut portalInput
 		identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/save", portalInput{
@@ -444,13 +446,13 @@ END $$;
 		}
 		jobID, _ := dep["jobId"].(string)
 		for i := 0; i < 10; i++ {
-			_, _ = s.DB.Exec(`UPDATE deploy_stacks SET payload=payload - 'controlCheckedAt' WHERE family='dp_appmodel_job_t'`)
+			_, _ = envDB.Exec(`UPDATE deploy_stacks SET payload=payload - 'controlCheckedAt' WHERE family='dp_appmodel_job_t'`)
 			if err := s.ReconcileLegacyAppDeploy(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 		}
 		var status, detail string
-		if err := s.DB.QueryRow(`SELECT payload->>'status', coalesce(payload->>'errMsg','') FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&status, &detail); err != nil {
+		if err := envDB.QueryRow(`SELECT payload->>'status', coalesce(payload->>'errMsg','') FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&status, &detail); err != nil {
 			t.Fatal(err)
 		}
 		return status, detail
@@ -578,10 +580,10 @@ END $$;
 		t.Fatalf("expected omitted sslmode to default to verify-full and fail against non-TLS PG, got status=%q", stNoTLS)
 	}
 	var warnModelID string
-	if err := s.DB.QueryRow(`SELECT id FROM deploy_templates WHERE family='dp_appmodel_t' AND payload->>'amName'='sqltool-v1' LIMIT 1`).Scan(&warnModelID); err != nil {
+	if err := envDB.QueryRow(`SELECT id FROM deploy_templates WHERE family='dp_appmodel_t' AND payload->>'amName'='sqltool-v1' LIMIT 1`).Scan(&warnModelID); err != nil {
 		t.Fatal(err)
 	}
-	txVal, err := s.DB.BeginTx(t.Context(), nil)
+	txVal, err := envDB.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

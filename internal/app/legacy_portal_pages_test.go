@@ -22,10 +22,12 @@ func TestReleasedPortalReadsAndWrites(t *testing.T) {
 		t.Skip("set HIOPS_TEST_DATABASE_URL")
 	}
 	db := freshIntegrationDB(t, dsn)
-	s, e := New(context.Background(), db, Options{AdminPassword: "fixture-password-42"})
+	s, e := New(context.Background(), db, Options{AdminPassword: "fixture-password-42", EnvironmentDSN: dsn})
 	if e != nil {
 		t.Fatal(e)
 	}
+	t.Cleanup(func() { closeProjectionScopes(s) })
+	envDB := mainEnvDB(t, s)
 	server := httptest.NewServer(s.Handler(web.Handler()))
 	defer server.Close()
 	jar, _ := cookiejar.New(nil)
@@ -99,7 +101,7 @@ func TestReleasedPortalReadsAndWrites(t *testing.T) {
 	}
 	del, _ := json.Marshal(map[string]any{"id": id})
 	call("DELETE", httpx.LegacyPrefix+"/system/api/menu", string(del), 200)
-	if _, e = db.Exec(`INSERT INTO ops_jobs(job_oid,job_name,appid,status,timeout,apply_type,created_date) VALUES('j1','交付校验','main','success',15,1,now()),('j2','另一个应用','other','fail',15,1,now()); INSERT INTO ops_scripts(id,appid,authority) VALUES('s1','main',1),('s2','other',0),('s3','other',1);
+	if _, e = envDB.Exec(`INSERT INTO ops_jobs(job_oid,job_name,appid,status,timeout,apply_type,created_date) VALUES('j1','交付校验','main','success',15,1,now()),('j2','另一个应用','other','fail',15,1,now()); INSERT INTO ops_scripts(id,appid,authority) VALUES('s1','main',1),('s2','other',0),('s3','other',1);
  INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,filename,storage_location,source) VALUES('f1','main','main','repository','file','file','main/file','S3File');`); e != nil {
 		t.Fatal(e)
 	}
@@ -117,9 +119,9 @@ func TestReleasedPortalReadsAndWrites(t *testing.T) {
 		data, _ := json.Marshal(row.obj)
 		table, hasFamily := contract.TableForFamily(row.family)
 		if hasFamily {
-			_, e = db.Exec("INSERT INTO "+table+"(family,id,payload) VALUES($1,$2,$3)", row.family, row.id, data)
+			_, e = envDB.Exec("INSERT INTO "+table+"(family,id,payload) VALUES($1,$2,$3)", row.family, row.id, data)
 		} else {
-			_, e = db.Exec("INSERT INTO "+table+"(id,payload) VALUES($1,$2)", row.id, data)
+			_, e = envDB.Exec("INSERT INTO "+table+"(id,payload) VALUES($1,$2)", row.id, data)
 		}
 		if e != nil {
 			t.Fatal(e)

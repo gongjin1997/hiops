@@ -41,49 +41,56 @@ type envScope struct {
 	schema string
 }
 
-func discoverEnvScopes(ctx context.Context, db *sql.DB, installedEnv string) ([]envScope, error) {
+func discoverEnvScopes(ctx context.Context, db *sql.DB, installedEnv string) (string, []envScope, error) {
 	if strings.TrimSpace(installedEnv) == "" {
 		installedEnv = "main"
 	}
 	var rootSchema string
 	if err := db.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&rootSchema); err != nil {
-		return nil, err
+		return "", nil, err
 	}
-	scopes := []envScope{{envID: installedEnv, schema: rootSchema}}
-	seen := map[string]bool{rootSchema: true}
+	var scopes []envScope
+	seenNS := map[string]bool{}
+	hasInstalled := false
 
 	envTable := "env_storages"
 	if ok, err := tableExists(ctx, db, envTable); err != nil {
-		return nil, err
+		return "", nil, err
 	} else if ok {
 		rows, err := db.QueryContext(ctx, `SELECT environment_id, namespace FROM `+envTable+` ORDER BY environment_id`)
 		if err != nil {
-			return nil, err
+			return "", nil, err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var envID, ns string
 			if err := rows.Scan(&envID, &ns); err != nil {
-				return nil, err
+				return "", nil, err
 			}
-			if ns == "" || seen[ns] {
+			if ns == "" || seenNS[ns] {
 				continue
 			}
 			var nsExists bool
 			if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname=$1)`, ns).Scan(&nsExists); err != nil {
-				return nil, err
+				return "", nil, err
 			}
 			if !nsExists {
 				continue
 			}
-			seen[ns] = true
+			seenNS[ns] = true
+			if envID == installedEnv {
+				hasInstalled = true
+			}
 			scopes = append(scopes, envScope{envID: envID, schema: ns})
 		}
 		if err := rows.Err(); err != nil {
-			return nil, err
+			return "", nil, err
 		}
 	}
-	return scopes, nil
+	if !hasInstalled && !seenNS[rootSchema] {
+		scopes = append([]envScope{{envID: installedEnv, schema: rootSchema}}, scopes...)
+	}
+	return rootSchema, scopes, nil
 }
 
 func tableExists(ctx context.Context, q interface {
@@ -146,12 +153,11 @@ func RotateAll(ctx context.Context, db *sql.DB, kr *keyring.Keyring, installedEn
 	if batchSize <= 0 {
 		batchSize = DefaultBatchSize
 	}
-	scopes, err := discoverEnvScopes(ctx, db, installedEnv)
+	rootSchema, scopes, err := discoverEnvScopes(ctx, db, installedEnv)
 	if err != nil {
 		return RotateReport{}, err
 	}
 	report := RotateReport{ActiveKeyID: kr.Active()}
-	rootSchema := scopes[0].schema
 
 	addCount := func(scopeName, storeName string, n int64) {
 		report.TotalRotated += n

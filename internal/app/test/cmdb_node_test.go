@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"hiops/internal/agent"
-	"hiops/internal/app"
 	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
@@ -33,6 +32,8 @@ func TestHostAssetAggregationMasterDataMigrationAndRetireGuards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer s.Close()
+	envDB := mainEnvDB(t, s)
 	rawHandler := s.Handler(nil)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Content-Type") == "" {
@@ -88,7 +89,7 @@ func TestHostAssetAggregationMasterDataMigrationAndRetireGuards(t *testing.T) {
 		t.Fatalf("expected sourcemanager to return 1 enterprise directly from master data, got %+v", srcTree)
 	}
 	var cmdbCopies int
-	if err := db.QueryRow(`SELECT count(*) FROM cmdb_instances WHERE kind IN ('cmdb_m_tenant_t','cmdb_m_region_t','cmdb_m_security_area_t')`).Scan(&cmdbCopies); err != nil || cmdbCopies != 0 {
+	if err := envDB.QueryRow(`SELECT count(*) FROM cmdb_instances WHERE kind IN ('cmdb_m_tenant_t','cmdb_m_region_t','cmdb_m_security_area_t')`).Scan(&cmdbCopies); err != nil || cmdbCopies != 0 {
 		t.Fatalf("expected 0 CMDB master-data copies, got %d (%v)", cmdbCopies, err)
 	}
 	// Direct mutation of m_tenant via CMDB modelinstance is rejected.
@@ -139,7 +140,7 @@ func TestHostAssetAggregationMasterDataMigrationAndRetireGuards(t *testing.T) {
 	}
 
 	// Test MigrateCMDBMasterDataCopiesToConfigCenterTx with an extra legacy CMDB copy.
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := envDB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,11 +161,11 @@ func TestHostAssetAggregationMasterDataMigrationAndRetireGuards(t *testing.T) {
 	if len(mdReport.AddedMasterNodes) != 2 || mdReport.UpdatedHosts < 1 || mdReport.DeletedCMDBCopies != 3 {
 		t.Fatalf("unexpected master data migration report: %+v", mdReport)
 	}
-	if err := db.QueryRow(`SELECT count(*) FROM cmdb_instances WHERE kind IN ('cmdb_m_tenant_t','cmdb_m_region_t','cmdb_m_security_area_t')`).Scan(&cmdbCopies); err != nil || cmdbCopies != 0 {
+	if err := envDB.QueryRow(`SELECT count(*) FROM cmdb_instances WHERE kind IN ('cmdb_m_tenant_t','cmdb_m_region_t','cmdb_m_security_area_t')`).Scan(&cmdbCopies); err != nil || cmdbCopies != 0 {
 		t.Fatalf("expected 0 CMDB master-data copies after migration, got %d (%v)", cmdbCopies, err)
 	}
 	var migratedHostRegion, migratedHostZone string
-	if err := db.QueryRow(`SELECT coalesce(payload->>'region_id',''), coalesce(payload->>'security_area_id','') FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='legacy-copy-host'`).Scan(&migratedHostRegion, &migratedHostZone); err != nil {
+	if err := envDB.QueryRow(`SELECT coalesce(payload->>'region_id',''), coalesce(payload->>'security_area_id','') FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='legacy-copy-host'`).Scan(&migratedHostRegion, &migratedHostZone); err != nil {
 		t.Fatal(err)
 	}
 	if migratedHostRegion != "old-r-extra" || migratedHostZone != "old-z-extra" {
@@ -212,15 +213,15 @@ INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision)
 		"address":  "10.88.3.30",
 	}, admin, 201, &saltHostView)
 	var masterID int64
-	if err := db.QueryRow(`INSERT INTO node_salt_masters(address,endpoint,username,secret,properties,creator,updater)
+	if err := envDB.QueryRow(`INSERT INTO node_salt_masters(address,endpoint,username,secret,properties,creator,updater)
 		VALUES('10.88.3.1'::inet,'https://salt.internal:8000','salt','\x00'::bytea,'{}'::jsonb,'initial-admin','initial-admin') RETURNING id`).Scan(&masterID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`UPDATE cmdb_instances SET payload = payload || jsonb_build_object('pip',$2::text) WHERE kind='cmdb_host_t' AND id=$1`,
+	if _, err := envDB.Exec(`UPDATE cmdb_instances SET payload = payload || jsonb_build_object('pip',$2::text) WHERE kind='cmdb_host_t' AND id=$1`,
 		saltHostView.ID, strconv.FormatInt(masterID, 10)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO node_salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
+	if _, err := envDB.Exec(`INSERT INTO node_salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
 		VALUES('main',$1,'salt-app-01','10.88.3.30',$2,'minion-salt-01','initial-admin')`, saltHostView.ID, masterID); err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +229,7 @@ INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision)
 	// Run native inventory migration TWICE to verify full idempotency.
 	runMig := func() *cmdb.NativeInventoryMigrationReport {
 		t.Helper()
-		migTx, err := db.BeginTx(ctx, nil)
+		migTx, err := envDB.BeginTx(ctx, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -358,13 +359,16 @@ INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision)
 	}
 
 	// Guard 3: Cannot retire while an in-flight release task exists on its Go node.
-	if _, err := db.Exec(`
+	if _, err := envDB.Exec(`
 INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body)
  VALUES('art-p404','main','main','release','pay-svc','1.0.0','pay.bin','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',3,'inline','inline://art-p404','Release','abc'::bytea);
 INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version)
  VALUES('cfg-p404','main','main','staging','staging','pay-cfg','release',1);
 INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
- VALUES('cfg-p404',1,'cfgv-p404',convert_to('k=v','UTF8'),'utf8');
+ VALUES('cfg-p404',1,'cfgv-p404',convert_to('k=v','UTF8'),'utf8');`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
 INSERT INTO release_records(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,operation,requested_by,request_hash)
  VALUES('rel-p404','main','r1','pay-svc','staging','art-p404','pay-svc','1.0.0','pay.bin','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',3,'cfgv-p404','k=v','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','deploy','initial-admin','hash1');
 INSERT INTO release_tasks(id,release_id,node_id,node_name,status)
@@ -379,7 +383,7 @@ INSERT INTO release_tasks(id,release_id,node_id,node_name,status)
 	}
 
 	// Guard 4: Cannot retire while an in-flight ops job target exists.
-	if _, err := db.Exec(`
+	if _, err := envDB.Exec(`
 INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by)
  VALUES('job-p404','check','main','runscript','running','{}',300,0,'initial-admin','initial-admin');
 INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second)
@@ -393,7 +397,7 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
 		"status": "retired", "reason": "尝试在运维作业运行中退役",
 	}, admin, 409, nil)
-	if _, err := db.Exec(`UPDATE ops_basic_targets SET status='success' WHERE id='bt-p404'`); err != nil {
+	if _, err := envDB.Exec(`UPDATE ops_basic_targets SET status='success' WHERE id='bt-p404'`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -452,7 +456,7 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 	}
 
 	// 4c. Unified exec.ResolveHostChannelsTx rejects retired host with exec.ErrHostRetired.
-	checkTx, err := db.BeginTx(ctx, nil)
+	checkTx, err := envDB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -476,7 +480,7 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 		t.Fatalf("expected retired host to be excluded from deploy IAC nodes, got %+v err=%v", iacNodes, err)
 	}
 	var controlSchema string
-	if err := checkTx.QueryRow(`SELECT current_schema()`).Scan(&controlSchema); err != nil {
+	if err := db.QueryRow(`SELECT current_schema()`).Scan(&controlSchema); err != nil {
 		t.Fatal(err)
 	}
 	saltTargets, err := salt.SaltTargets(ctx, checkTx, controlSchema, "main", "main", "salt-app-01")
@@ -487,7 +491,7 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 
 	// Clean up rule & host references and verify deleting unreferenced master data succeeds once references are removed.
 	identityRequest(t, h, "DELETE", "/api/v1/environments/main/region-rules/"+ruleID, nil, admin, 200, nil)
-	if _, err := db.Exec(`DELETE FROM cmdb_instances WHERE kind='cmdb_host_t'`); err != nil {
+	if _, err := envDB.Exec(`DELETE FROM cmdb_instances WHERE kind='cmdb_host_t'`); err != nil {
 		t.Fatal(err)
 	}
 	var delOK map[string]any
@@ -528,6 +532,8 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer s.Close()
+	envDB := mainEnvDB(t, s)
 	h := s.Handler(nil)
 	api := httptest.NewServer(h)
 	defer api.Close()
@@ -603,7 +609,7 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 	loadHost := func(id string) map[string]any {
 		t.Helper()
 		var raw []byte
-		if err := db.QueryRow(`SELECT payload FROM cmdb_instances WHERE kind='cmdb_host_t' AND id=$1`, id).Scan(&raw); err != nil {
+		if err := envDB.QueryRow(`SELECT payload FROM cmdb_instances WHERE kind='cmdb_host_t' AND id=$1`, id).Scan(&raw); err != nil {
 			t.Fatal(err)
 		}
 		var doc map[string]any
@@ -700,30 +706,37 @@ func TestRegisteredNodeInventoryAndCMDBRescanPostgres(t *testing.T) {
 		t.Skip("HIOPS_TEST_DATABASE_URL is unset")
 	}
 	db := freshIntegrationDB(t, dsn)
-	if _, err := db.Exec(cmdb.Schema + "\n" + cmdb.InventoryRetentionSchema + "\n" + cmdb.SplitSchema + `
-CREATE TABLE node_agents (
- id text PRIMARY KEY,project_id text NOT NULL,name text NOT NULL,address text,environment text NOT NULL,
- token_hash text NOT NULL,disabled_at timestamptz,last_seen timestamptz);
-INSERT INTO cmdb_instances(kind,id,payload)
- VALUES('cmdb_host_t','asset','{"id":"asset","appid":"asset-app","host_name":"asset-a","host_innerip":"192.0.2.32"}');
-`); err != nil {
+	s, err := New(t.Context(), db, Options{
+		AdminPassword: testEnvironmentPassword,
+		LegacyProject: "asset-env",
+		LegacyAppID:   "asset-app",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := db.Exec(`INSERT INTO env_environments(id,name) VALUES('asset-env','asset-env') ON CONFLICT DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	envDB := mainEnvDB(t, s)
+	if _, err := envDB.Exec(`INSERT INTO cmdb_instances(kind,id,payload)
+ VALUES('cmdb_host_t','asset','{"id":"asset","appid":"asset-app","host_name":"asset-a","host_innerip":"192.0.2.32"}')`); err != nil {
 		t.Fatal(err)
 	}
 	for _, node := range []struct {
-		id, secret string
-		disabled   bool
-	}{{"registered-node", "fixture-node-secret", false}, {"disabled-node", "fixture-disabled-secret", true}} {
+		id, name, secret string
+		disabled         bool
+	}{{"registered-node", "asset-a", "fixture-node-secret", false}, {"disabled-node", "asset-disabled", "fixture-disabled-secret", true}} {
 		_, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,disabled_at)
- VALUES($1,'asset-env','asset-a','192.0.2.32','staging',$2,CASE WHEN $3 THEN now() END)`, node.id, releaseHash([]byte(node.secret)), node.disabled)
+ VALUES($1,'asset-env',$2,'192.0.2.32','staging',$3,CASE WHEN $4 THEN now() END)`, node.id, node.name, releaseHash([]byte(node.secret)), node.disabled)
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	s := app.NewWithDB(db, Options{LegacyProject: "asset-env", LegacyAppID: "asset-app"})
 	mux := http.NewServeMux()
 	s.RegisterReleases(mux)
-	cmdb.Register(mux, db, func(next http.Handler) http.Handler {
+	cmdb.Register(mux, envDB, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			r.Header.Set("ops-appid", "asset-app")
 			r.Header.Set("userid", "fixture-operator")
@@ -748,7 +761,7 @@ INSERT INTO cmdb_instances(kind,id,payload)
 	report("disabled-node", "fixture-disabled-secret", inventory, http.StatusUnauthorized)
 	report("registered-node", "fixture-node-secret", `{"hostname":"asset-a","os":"linux","arch":"arm64","cpuCount":0}`, http.StatusBadRequest)
 	var count int
-	if err := db.QueryRow("SELECT count(*) FROM cmdb_instances WHERE kind='node_asset_inventory'").Scan(&count); err != nil || count != 0 {
+	if err := envDB.QueryRow("SELECT count(*) FROM cmdb_instances WHERE kind='node_asset_inventory'").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("invalid reports wrote %d records (%v)", count, err)
 	}
 	var lastSeen sql.NullTime
@@ -772,12 +785,14 @@ INSERT INTO cmdb_instances(kind,id,payload)
 	callRescan("asset-a", 200)
 
 	var arch, memory, application string
-	if err := db.QueryRow("SELECT payload->>'uname',payload->>'memory_size',payload->>'appid' FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='asset'").
+	if err := envDB.QueryRow("SELECT payload->>'uname',payload->>'memory_size',payload->>'appid' FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='asset'").
 		Scan(&arch, &memory, &application); err != nil || arch != "arm64" || memory != "1048576" || application != "asset-app" {
 		t.Fatalf("scanned asset: architecture=%q memory=%q application=%q (%v)", arch, memory, application, err)
 	}
-	if _, err := db.Exec(`UPDATE node_agents SET name='asset-b',address='192.0.2.33' WHERE id='registered-node';
-INSERT INTO cmdb_instances(kind,id,payload)
+	if _, err := db.Exec(`UPDATE node_agents SET name='asset-b',address='192.0.2.33' WHERE id='registered-node'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := envDB.Exec(`INSERT INTO cmdb_instances(kind,id,payload)
 VALUES('cmdb_host_t','asset-b','{"id":"asset-b","appid":"asset-app","host_name":"asset-b","host_innerip":"192.0.2.33"}')`); err != nil {
 		t.Fatal(err)
 	}

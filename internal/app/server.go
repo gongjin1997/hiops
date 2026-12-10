@@ -75,6 +75,7 @@ type Options struct {
 type Server struct {
 	saltState              node.SaltState
 	legacyRoot             *Server
+	autoBoundDelivery      bool
 	scopeMu                sync.Mutex
 	scopesClosed           bool
 	scopes                 map[string]*legacyEnvironment
@@ -130,7 +131,7 @@ func (s *Server) scanCMDBSaltHosts(ctx context.Context, project, app, actor stri
 		ValidSaltSelector: validSaltSelector,
 		OpenTargetScope: func(ctx context.Context, project string) (saltscan.TargetScope, error) {
 			targetSrv := root
-			if project != root.legacyProject() {
+			if root.options.EnvironmentDSN != "" || project != root.legacyProject() {
 				scope, err := root.legacyEnvironment(ctx, project)
 				if err != nil {
 					return saltscan.TargetScope{}, err
@@ -242,6 +243,9 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(785821901648)"); err != nil {
 		return nil, err
 	}
+	if _, err = tx.ExecContext(ctx, "SELECT set_config('hiops.installed_environment',$1,true)", installed); err != nil {
+		return nil, err
+	}
 	if err = applySchema(ctx, tx); err != nil {
 		return nil, fmt.Errorf("initialize schema: %w", err)
 	}
@@ -273,14 +277,32 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	if err = iam.SeedBuiltinRolesTx(ctx, tx); err != nil {
 		return nil, fmt.Errorf("seed builtin iam roles: %w", err)
 	}
-	if _, err = iam.MigrateCMDBRolesToResourceBindingsTx(ctx, tx, installed, "system"); err != nil {
-		return nil, fmt.Errorf("migrate cmdb roles to iam bindings: %w", err)
+	if err = upgradeRegisteredEnvironmentStoragesTx(ctx, tx); err != nil {
+		return nil, fmt.Errorf("upgrade environment storages: %w", err)
 	}
-	if _, err = observe.MigrateLegacyServiceChecksTx(ctx, tx, installed, "system"); err != nil {
-		return nil, fmt.Errorf("migrate legacy service checks: %w", err)
+	var hasInstalledEnv bool
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1)", installed).Scan(&hasInstalledEnv); err != nil {
+		return nil, err
 	}
-	if _, err = deploy.MigrateComponentTemplatesTx(ctx, tx); err != nil {
-		return nil, fmt.Errorf("migrate component templates: %w", err)
+	if hasInstalledEnv {
+		_, instNS, err := prepareEnvironmentStorage(ctx, tx, installed)
+		if err != nil {
+			return nil, fmt.Errorf("prepare installed environment storage: %w", err)
+		}
+		if err = store.WithEnvironmentScope(ctx, tx, instNS, func() error {
+			if _, err := iam.MigrateCMDBRolesToResourceBindingsTx(ctx, tx, installed, "system"); err != nil {
+				return fmt.Errorf("migrate cmdb roles to iam bindings: %w", err)
+			}
+			if _, err := observe.MigrateLegacyServiceChecksTx(ctx, tx, installed, "system"); err != nil {
+				return fmt.Errorf("migrate legacy service checks: %w", err)
+			}
+			if _, err := deploy.MigrateComponentTemplatesTx(ctx, tx); err != nil {
+				return fmt.Errorf("migrate component templates: %w", err)
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
@@ -315,6 +337,7 @@ func (s *Server) bindDeliveryLibrary() {
 		o.Storage = (objectstore.ObjectStore{}).WithResolver(resolver)
 		return
 	}
+	s.autoBoundDelivery = true
 	o.Storage = objectstore.Native(s.DB, s.legacyAppID()).WithResolver(resolver)
 	o.VersionSourceBucket = o.Storage.DefaultBucket
 }
@@ -482,7 +505,7 @@ func (s *Server) nodeService() *node.Service {
 		LegacyProject:           s.legacyProject,
 		LegacyAppID:             s.legacyAppID,
 		OpenScopedDB: func(ctx context.Context, env string) (*sql.DB, error) {
-			scoped, err := s.legacyEnvironment(ctx, env)
+			scoped, err := root.legacyEnvironment(ctx, env)
 			if err != nil {
 				return nil, err
 			}
@@ -515,7 +538,7 @@ func (s *Server) opsService() *ops.Service {
 		LegacyAppID:       s.legacyAppID,
 		LegacyAccess:      s.legacyAccess,
 		OpenScopedEnv: func(ctx context.Context, env string) (*sql.DB, string, error) {
-			scoped, err := s.legacyEnvironment(ctx, env)
+			scoped, err := root.legacyEnvironment(ctx, env)
 			if err != nil {
 				return nil, "", err
 			}
@@ -565,25 +588,53 @@ func (s *Server) withSaltFileTables(ctx context.Context, tx *sql.Tx, action func
 	return s.nodeService().WithSaltFileTables(ctx, tx, action)
 }
 func (s *Server) processSaltFileJob(ctx context.Context) (bool, error) {
-	return s.nodeService().ProcessSaltFiles(ctx)
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return false, err
+	}
+	return target.nodeService().ProcessSaltFiles(ctx)
 }
 func (s *Server) processOriginalSaltOp(ctx context.Context) (bool, error) {
-	return s.nodeService().ProcessOriginalSaltOps(ctx)
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return false, err
+	}
+	return target.nodeService().ProcessOriginalSaltOps(ctx)
 }
 func (s *Server) claimSaltFile(ctx context.Context) (node.SaltFileWork, error) {
-	return s.nodeService().ClaimSaltFile(ctx)
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return node.SaltFileWork{}, err
+	}
+	return target.nodeService().ClaimSaltFile(ctx)
 }
 func (s *Server) currentSaltFileAuthority(ctx context.Context, w node.SaltFileWork) (node.RegisteredSaltFile, error) {
-	return s.nodeService().CurrentSaltFileAuthority(ctx, w)
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return node.RegisteredSaltFile{}, err
+	}
+	return target.nodeService().CurrentSaltFileAuthority(ctx, w)
 }
 func (s *Server) runSaltFileWork(ctx context.Context, w node.SaltFileWork) node.SaltFileOutcome {
-	return s.nodeService().RunSaltFileWork(ctx, w)
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return s.nodeService().RunSaltFileWork(ctx, w)
+	}
+	return target.nodeService().RunSaltFileWork(ctx, w)
 }
 func (s *Server) finishSaltFile(ctx context.Context, w node.SaltFileWork, out node.SaltFileOutcome) error {
-	return s.nodeService().FinishSaltFile(ctx, w, out)
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return err
+	}
+	return target.nodeService().FinishSaltFile(ctx, w, out)
 }
 func (s *Server) finishSaltBackup(ctx context.Context, asset, version, claim, state string) error {
-	return s.nodeService().FinishSaltBackup(ctx, asset, version, claim, state)
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return err
+	}
+	return target.nodeService().FinishSaltBackup(ctx, asset, version, claim, state)
 }
 func (s *Server) newOriginalAgentAPI() originalAgentAPI { return s.nodeService().NewOriginalAgentAPI() }
 
@@ -599,19 +650,39 @@ func (s *Server) resolveBasicSaltOps(ctx context.Context, tx *sql.Tx, actor, kin
 	return s.opsService().ResolveBasicSaltOps(ctx, tx, actor, kind, work, targets)
 }
 func (s *Server) processFoundationSaltJob(ctx context.Context) (bool, error) {
-	return s.opsService().ProcessFoundationSalt(ctx)
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return false, err
+	}
+	return target.opsService().ProcessFoundationSalt(ctx)
 }
 func (s *Server) processFoundationSaltOp(ctx context.Context) (bool, error) {
-	return s.opsService().ProcessFoundationSaltOp(ctx)
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return false, err
+	}
+	return target.opsService().ProcessFoundationSaltOp(ctx)
 }
 func (s *Server) claimFoundationSalt(ctx context.Context) (foundationSaltWork, error) {
-	return s.opsService().ClaimFoundationSalt(ctx)
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return foundationSaltWork{}, err
+	}
+	return target.opsService().ClaimFoundationSalt(ctx)
 }
 func (s *Server) foundationSaltDelivery(ctx context.Context, w foundationSaltWork) error {
-	return s.opsService().FoundationSaltDelivery(ctx, w)
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return err
+	}
+	return target.opsService().FoundationSaltDelivery(ctx, w)
 }
 func (s *Server) expireBasicJob(ctx context.Context) (bool, error) {
-	return s.opsService().ExpireBasicJob(ctx)
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return false, err
+	}
+	return target.opsService().ExpireBasicJob(ctx)
 }
 
 func nodeLifecycleInFlight(ctx context.Context, tx *sql.Tx, nodeID string) (bool, error) {
@@ -687,7 +758,7 @@ func (s *Server) environmentService() *environment.Service {
 			return root.options.Delivery
 		},
 		OpenScopedDelivery: func(ctx context.Context, env string) (*sql.DB, string, delivery.Options, error) {
-			scoped, err := s.legacyEnvironment(ctx, env)
+			scoped, err := root.legacyEnvironment(ctx, env)
 			if err != nil {
 				return nil, "", delivery.Options{}, err
 			}
@@ -843,10 +914,14 @@ func (s *Server) registerInventory(m *http.ServeMux) {
 		ProjectAuth:       s.project,
 		LegacyAppID:       s.legacyAppID,
 		OpenScopedAppDB: func(ctx context.Context, project string) (*sql.DB, string, error) {
-			if project == s.legacyProject() {
-				return s.DB, s.legacyAppID(), nil
+			root := s.platformServer()
+			if project == "" {
+				project = root.legacyProject()
 			}
-			scoped, err := s.legacyEnvironment(ctx, project)
+			if root.options.EnvironmentDSN == "" && project == root.legacyProject() {
+				return root.DB, root.legacyAppID(), nil
+			}
+			scoped, err := root.legacyEnvironment(ctx, project)
 			if err != nil {
 				return nil, "", err
 			}
@@ -991,34 +1066,71 @@ func (s *Server) registerDeliveryServiceDeployModeRoute(m *http.ServeMux) {
 	s.engineeringService().RegisterDeliveryServiceDeployModeRoute(m)
 }
 func (s *Server) processEngineering(ctx context.Context) (bool, error) {
-	return s.engineeringService().ProcessEngineering(ctx)
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return false, err
+	}
+	return target.engineeringService().ProcessEngineering(ctx)
 }
 func (s *Server) processEngineeringTemplates(ctx context.Context) (bool, error) {
-	return s.engineeringService().ProcessEngineeringTemplates(ctx)
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return false, err
+	}
+	return target.engineeringService().ProcessEngineeringTemplates(ctx)
 }
 func (s *Server) runNodeServiceCheck(ctx context.Context, project, actor string, def observe.CheckDefinition, targetHosts []string, triggerType, triggerRef string) (observe.CheckRun, error) {
-	return s.engineeringService().RunNodeServiceCheck(ctx, project, actor, def, targetHosts, triggerType, triggerRef)
+	target, cleanup, err := s.openStackOpsScope(ctx, project)
+	if err != nil {
+		return observe.CheckRun{}, err
+	}
+	defer cleanup()
+	return target.engineeringService().RunNodeServiceCheck(ctx, project, actor, def, targetHosts, triggerType, triggerRef)
 }
 func (s *Server) buildServiceCheckWork(ctx context.Context, tx *sql.Tx, app string, def observe.CheckDefinition) (*agentproto.ServiceCheckWork, string, error) {
 	return s.engineeringService().BuildServiceCheckWork(ctx, tx, app, def)
 }
 func (s *Server) templateProject(ctx context.Context, id string) (engineering.ProjectTemplate, error) {
-	return s.engineeringService().TemplateProject(ctx, id)
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return engineering.ProjectTemplate{}, err
+	}
+	return target.engineeringService().TemplateProject(ctx, id)
 }
 func (s *Server) validateEngineeringTemplate(ctx context.Context, proj engineering.ProjectTemplate, row portalInput, captured wire.TemplateServiceSnapshot) (portalInput, error) {
-	return s.engineeringService().ValidateEngineeringTemplate(ctx, proj, row, captured)
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return target.engineeringService().ValidateEngineeringTemplate(ctx, proj, row, captured)
 }
 func (s *Server) capturedValidationInputs(ctx context.Context, job engineering.TemplateWork) (wire.TemplateServiceSnapshot, error) {
-	return s.engineeringService().CapturedValidationInputs(ctx, job)
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return wire.TemplateServiceSnapshot{}, err
+	}
+	return target.engineeringService().CapturedValidationInputs(ctx, job)
 }
 func (s *Server) queueEngineeringTemplateValidations(ctx context.Context, proj engineering.ProjectTemplate, actor string, ids []string) (int, error) {
-	return s.engineeringService().QueueEngineeringTemplateValidations(ctx, proj, actor, ids)
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return target.engineeringService().QueueEngineeringTemplateValidations(ctx, proj, actor, ids)
 }
 func (s *Server) finishEngineeringTemplate(ctx context.Context, job engineering.TemplateWork, state string, out portalInput) (bool, error) {
-	return s.engineeringService().FinishEngineeringTemplate(ctx, job, state, out)
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return false, err
+	}
+	return target.engineeringService().FinishEngineeringTemplate(ctx, job, state, out)
 }
 func (s *Server) clearEngineeringTemplateValidation(ctx context.Context, proj engineering.ProjectTemplate, actor string) error {
-	return s.engineeringService().ClearEngineeringTemplateValidation(ctx, proj, actor)
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return err
+	}
+	return target.engineeringService().ClearEngineeringTemplateValidation(ctx, proj, actor)
 }
 func (s *Server) resolveNodeCheckTargets(ctx context.Context, tx *sql.Tx, project string, targetHosts []string, engineeringConfig portalInput) ([]execpkg.Target, error) {
 	return s.engineeringService().ResolveNodeCheckTargets(ctx, tx, project, targetHosts, engineeringConfig)
@@ -1028,14 +1140,18 @@ func (s *Server) dispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, pro
 }
 
 func (s *Server) openStackOpsScope(ctx context.Context, project string) (*Server, func(), error) {
-	if project == s.legacyProject() {
-		return s, func() {}, nil
+	root := s.platformServer()
+	if project == "" {
+		project = root.legacyProject()
 	}
-	scoped, err := s.legacyEnvironment(ctx, project)
+	if root.options.EnvironmentDSN == "" && project == root.legacyProject() {
+		return root, func() {}, nil
+	}
+	scoped, err := root.legacyEnvironment(ctx, project)
 	if err != nil {
 		return nil, nil, err
 	}
-	return scoped.server, func() { _ = scoped.db.Close() }, nil
+	return scoped.server, func() {}, nil
 }
 
 func (s *Server) auditPlatformEvent(ctx context.Context, project, actor, action, target string) error {
@@ -1206,7 +1322,11 @@ func (s *Server) stackCommandBackend() deploy.StackCommandBackend {
 	return s.stackOpsService().StackCommandBackend()
 }
 func (s *Server) runStackOpsChecks(ctx context.Context, app, actor, stackID, hostName, address string, checks []deploy.StackOpsCheck) ([]observe.CheckResult, string, error) {
-	return s.stackOpsService().RunStackOpsChecks(ctx, app, actor, stackID, hostName, address, checks)
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	return target.stackOpsService().RunStackOpsChecks(ctx, app, actor, stackID, hostName, address, checks)
 }
 func (s *Server) allowStackStatus(ctx context.Context, tx *sql.Tx, a basicNodeIdentity, job, fp string, work *agentproto.StackStatusWork) (bool, error) {
 	return s.stackOpsService().AllowStackStatus(ctx, tx, a, job, fp, work)
@@ -1348,8 +1468,12 @@ func (s *Server) gatewayService() *gateway.NativeService {
 		},
 		ProjectAuth: s.project,
 		WithEnvTx: func(ctx context.Context, tx *sql.Tx, environment string, createIfMissing bool, fn func(appID string) error) error {
-			if environment == "" || environment == s.legacyProject() {
-				return fn(s.legacyAppID())
+			if environment == "" {
+				environment = root.legacyProject()
+			}
+			appID := environment
+			if environment == root.legacyProject() {
+				appID = root.legacyAppID()
 			}
 			var namespace string
 			err := tx.QueryRowContext(ctx, "SELECT namespace FROM env_storages WHERE environment_id=$1", environment).Scan(&namespace)
@@ -1364,7 +1488,7 @@ func (s *Server) gatewayService() *gateway.NativeService {
 			} else if err != nil {
 				return err
 			}
-			return withEnvironmentTables(ctx, tx, namespace, func() error { return fn(environment) })
+			return store.WithEnvironmentScope(ctx, tx, namespace, func() error { return fn(appID) })
 		},
 	}
 }
@@ -1428,20 +1552,41 @@ func MigrateSchema(ctx context.Context, db *sql.DB, installedEnv string) error {
 	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(785821901648)"); err != nil {
 		return err
 	}
+	if _, err = tx.ExecContext(ctx, "SELECT set_config('hiops.installed_environment',$1,true)", installedEnv); err != nil {
+		return err
+	}
 	if err = applySchema(ctx, tx); err != nil {
 		return fmt.Errorf("initialize schema: %w", err)
 	}
 	if err = iam.SeedBuiltinRolesTx(ctx, tx); err != nil {
 		return fmt.Errorf("seed builtin iam roles: %w", err)
 	}
-	if _, err = iam.MigrateCMDBRolesToResourceBindingsTx(ctx, tx, installedEnv, "system"); err != nil {
-		return fmt.Errorf("migrate cmdb roles to iam bindings: %w", err)
+	if err = upgradeRegisteredEnvironmentStoragesTx(ctx, tx); err != nil {
+		return fmt.Errorf("upgrade environment storages: %w", err)
 	}
-	if _, err = observe.MigrateLegacyServiceChecksTx(ctx, tx, installedEnv, "system"); err != nil {
-		return fmt.Errorf("migrate legacy service checks: %w", err)
+	var hasInstalledEnv bool
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1)", installedEnv).Scan(&hasInstalledEnv); err != nil {
+		return err
 	}
-	if _, err = deploy.MigrateComponentTemplatesTx(ctx, tx); err != nil {
-		return fmt.Errorf("migrate component templates: %w", err)
+	if hasInstalledEnv {
+		_, instNS, err := prepareEnvironmentStorage(ctx, tx, installedEnv)
+		if err != nil {
+			return fmt.Errorf("prepare installed environment storage: %w", err)
+		}
+		if err = store.WithEnvironmentScope(ctx, tx, instNS, func() error {
+			if _, err := iam.MigrateCMDBRolesToResourceBindingsTx(ctx, tx, installedEnv, "system"); err != nil {
+				return fmt.Errorf("migrate cmdb roles to iam bindings: %w", err)
+			}
+			if _, err := observe.MigrateLegacyServiceChecksTx(ctx, tx, installedEnv, "system"); err != nil {
+				return fmt.Errorf("migrate legacy service checks: %w", err)
+			}
+			if _, err := deploy.MigrateComponentTemplatesTx(ctx, tx); err != nil {
+				return fmt.Errorf("migrate component templates: %w", err)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return err
@@ -1469,7 +1614,11 @@ func (s *Server) ProcessEngineering(ctx context.Context) (bool, error) {
 	return s.processEngineering(ctx)
 }
 func (s *Server) ProcessEngineeringCheck(ctx context.Context) (bool, error) {
-	return s.engineeringService().ProcessEngineeringCheck(ctx)
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return false, err
+	}
+	return target.engineeringService().ProcessEngineeringCheck(ctx)
 }
 func (s *Server) ProcessPeriodicChecks(ctx context.Context) (int, error) {
 	return s.SchedulerRunner().DrainKind(ctx, observe.KindPeriodicCheck, 100)

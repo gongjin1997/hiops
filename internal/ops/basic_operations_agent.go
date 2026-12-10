@@ -137,7 +137,7 @@ func (s *Service) basicAgentTx(r *http.Request) (*sql.Tx, basicNodeIdentity, err
 	}
 	db := s.DB
 	a.app = s.legacyAppID()
-	if a.project != s.legacyProject() {
+	if s.OpenScopedEnv != nil {
 		scopedDB, scopedApp, e := s.OpenScopedEnv(ctx, a.project)
 		if e != nil {
 			return nil, a, e

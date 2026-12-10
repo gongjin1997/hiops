@@ -604,3 +604,170 @@ END $body$;
  END LOOP;
 END $$;
 `
+
+// UnifyEnvSchemasDDL renames legacy-prefixed per-environment schemas to env_*
+// and moves all 94 per-environment tables and 8 per-environment trigger functions for
+// the installed environment out of the control schema into its own env_<hash> schema
+// (or drops empty per-env tables from the control schema on fresh installs so the
+// control schema strictly holds only control-plane objects). (P4-12, Migration v141).
+const UnifyEnvSchemasDDL = `
+DO $$
+DECLARE
+ env_tables text[] := ARRAY[
+  'cmdb_account_hosts','cmdb_accounts','cmdb_association_types','cmdb_associations',
+  'cmdb_dynamic_groups','cmdb_instances','cmdb_inventory_snapshots','cmdb_model_columns',
+  'cmdb_model_groups','cmdb_models','cmdb_processes','cmdb_topology_levels','cmdb_topology_nodes',
+  'config_client_credits','config_client_keys','config_dictionaries','config_file_revisions',
+  'config_files','config_item_histories','config_items','config_label_groups','config_labels',
+  'config_master_data','config_monitor_views',
+  'delivery_artifact_rules','delivery_artifact_rulesets','delivery_cert_parameters',
+  'delivery_engineering_items','delivery_engineering_runs','delivery_engineering_schedules',
+  'delivery_manual_parts','delivery_manual_uploads','delivery_object_stores',
+  'delivery_package_items','delivery_package_versions','delivery_package_works',
+  'delivery_parameter_import_works','delivery_parameter_imports','delivery_parameter_versions',
+  'delivery_project_categories','delivery_project_progresses','delivery_project_schedules',
+  'delivery_projects','delivery_service_histories','delivery_service_logs',
+  'delivery_service_specifications','delivery_services','delivery_snapshot_keys',
+  'delivery_specification_histories','delivery_template_works','delivery_third_party_packages',
+  'deploy_run_group_stacks','deploy_run_group_versions','deploy_run_groups','deploy_runtime_works',
+  'deploy_stack_config_works','deploy_stack_entries','deploy_stack_groups','deploy_stack_logs',
+  'deploy_stack_tasks','deploy_stacks','deploy_template_stack_checks','deploy_template_stack_commands',
+  'deploy_template_versions','deploy_templates',
+  'env_api_call_rules',
+  'gateway_calls','gateway_rate_counters','gateway_rules','gateway_upstreams',
+  'node_basic_salt_ops','node_basic_salt_targets','node_salt_file_backups','node_salt_file_jobs',
+  'node_salt_file_rules','node_salt_file_targets','node_salt_masters','node_salt_minion_bindings',
+  'node_salt_op_jobs','node_salt_op_targets',
+  'ops_basic_jobs','ops_basic_targets','ops_job_logs','ops_jobs','ops_node_script_sync',
+  'ops_script_registry_meta','ops_scripts','ops_task_hosts','ops_task_logs','ops_tasks',
+  'software_artifacts','software_transfer_batches','software_transfer_chunks','software_transfer_files'
+ ];
+ env_funcs text[] := ARRAY[
+  'clean_manual_artifact_upload',
+  'deny_immutable_release_artifact',
+  'hiops_bridge_parameter_import',
+  'hiops_deny_config_history_overwrite',
+  'hiops_deny_config_revision_update',
+  'hiops_engineering_keep_active',
+  'hiops_refresh_parameter_import_heads',
+  'ops_script_reset_approval'
+ ];
+ cur_schema text := current_schema();
+ legacy_prefix text := '` + LegacyEnvSchemaPrefix + `';
+ rec record;
+ fn_rec record;
+ new_ns text;
+ inst_env text;
+ inst_ns text;
+ tbl text;
+ fn text;
+ has_inst_env boolean;
+ has_inst_storage boolean;
+BEGIN
+ -- 1. Rename existing legacy-prefixed environment schemas registered in env_storages.
+ IF EXISTS(
+  SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+  WHERE n.nspname=cur_schema AND c.relname='env_storages' AND c.relkind='r'
+ ) THEN
+  FOR rec IN
+   EXECUTE format('SELECT environment_id, namespace FROM %I.env_storages WHERE starts_with(namespace, $1) ORDER BY environment_id', cur_schema)
+   USING legacy_prefix
+  LOOP
+   new_ns := '` + EnvSchemaPrefix + `' || substr(rec.namespace, length(legacy_prefix) + 1);
+   IF EXISTS(SELECT 1 FROM pg_namespace WHERE nspname = rec.namespace)
+      AND NOT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname = new_ns) THEN
+    EXECUTE format('ALTER SCHEMA %I RENAME TO %I', rec.namespace, new_ns);
+   END IF;
+   EXECUTE format('UPDATE %I.env_storages SET namespace = $1 WHERE environment_id = $2', cur_schema)
+    USING new_ns, rec.environment_id;
+   FOR fn_rec IN
+    SELECT p.proname, pg_catalog.pg_get_function_identity_arguments(p.oid) AS args
+    FROM pg_catalog.pg_proc p
+    JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = new_ns AND p.proconfig IS NOT NULL
+      AND EXISTS (SELECT 1 FROM unnest(p.proconfig) cfg WHERE cfg LIKE 'search_path=%')
+   LOOP
+    EXECUTE format('ALTER FUNCTION %I.%I(%s) SET search_path TO %I, pg_catalog', new_ns, fn_rec.proname, fn_rec.args, new_ns);
+   END LOOP;
+  END LOOP;
+ END IF;
+
+ -- 2. Move the installed environment's per-environment tables out of cur_schema into env_<hash>,
+ --    or drop empty per-environment tables on a fresh database so cur_schema holds only control tables.
+ inst_env := coalesce(nullif(current_setting('hiops.installed_environment', true), ''), 'main');
+ inst_ns := '` + EnvSchemaPrefix + `' || substr(encode(sha256(convert_to(cur_schema, 'UTF8') || decode('00', 'hex') || convert_to(inst_env, 'UTF8')), 'hex'), 1, 32);
+
+ SELECT EXISTS(
+  SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+  WHERE n.nspname=cur_schema AND c.relname='env_environments' AND c.relkind='r'
+ ) INTO has_inst_env;
+ IF has_inst_env THEN
+  EXECUTE format('SELECT EXISTS(SELECT 1 FROM %I.env_environments WHERE id = $1)', cur_schema)
+   INTO has_inst_env USING inst_env;
+ END IF;
+
+ SELECT EXISTS(
+  SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+  WHERE n.nspname=cur_schema AND c.relname='env_storages' AND c.relkind='r'
+ ) INTO has_inst_storage;
+ IF has_inst_storage THEN
+  EXECUTE format('SELECT EXISTS(SELECT 1 FROM %I.env_storages WHERE environment_id = $1)', cur_schema)
+   INTO has_inst_storage USING inst_env;
+ END IF;
+
+ IF has_inst_env AND NOT has_inst_storage THEN
+  EXECUTE format('CREATE SCHEMA IF NOT EXISTS %I', inst_ns);
+  FOREACH tbl IN ARRAY env_tables LOOP
+   IF EXISTS(
+    SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname=cur_schema AND c.relname=tbl AND c.relkind IN ('r','p')
+   ) AND NOT EXISTS(
+    SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname=inst_ns AND c.relname=tbl AND c.relkind IN ('r','p')
+   ) THEN
+    EXECUTE format('ALTER TABLE %I.%I SET SCHEMA %I', cur_schema, tbl, inst_ns);
+   END IF;
+  END LOOP;
+  FOREACH fn IN ARRAY env_funcs LOOP
+   IF EXISTS(
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+    WHERE n.nspname=cur_schema AND p.proname=fn
+   ) AND NOT EXISTS(
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+    WHERE n.nspname=inst_ns AND p.proname=fn
+   ) THEN
+    EXECUTE format('ALTER FUNCTION %I.%I() SET SCHEMA %I', cur_schema, fn, inst_ns);
+   END IF;
+  END LOOP;
+  FOR fn_rec IN
+   SELECT p.proname, pg_catalog.pg_get_function_identity_arguments(p.oid) AS args
+   FROM pg_catalog.pg_proc p
+   JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+   WHERE n.nspname = inst_ns AND p.proconfig IS NOT NULL
+     AND EXISTS (SELECT 1 FROM unnest(p.proconfig) cfg WHERE cfg LIKE 'search_path=%')
+  LOOP
+   EXECUTE format('ALTER FUNCTION %I.%I(%s) SET search_path TO %I, pg_catalog', inst_ns, fn_rec.proname, fn_rec.args, inst_ns);
+  END LOOP;
+  EXECUTE format('INSERT INTO %I.env_storages(environment_id, namespace, schema_version) VALUES($1, $2, 141) ON CONFLICT (environment_id) DO UPDATE SET namespace = EXCLUDED.namespace, schema_version = GREATEST(env_storages.schema_version, EXCLUDED.schema_version)', cur_schema)
+   USING inst_env, inst_ns;
+ ELSE
+  -- Fresh DB or already-migrated DB: ensure no per-environment tables or functions remain in cur_schema.
+  FOREACH tbl IN ARRAY env_tables LOOP
+   IF EXISTS(
+    SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname=cur_schema AND c.relname=tbl AND c.relkind IN ('r','p')
+   ) THEN
+    EXECUTE format('DROP TABLE %I.%I CASCADE', cur_schema, tbl);
+   END IF;
+  END LOOP;
+  FOREACH fn IN ARRAY env_funcs LOOP
+   IF EXISTS(
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+    WHERE n.nspname=cur_schema AND p.proname=fn
+   ) THEN
+    EXECUTE format('DROP FUNCTION %I.%I() CASCADE', cur_schema, fn);
+   END IF;
+  END LOOP;
+ END IF;
+END $$;
+`

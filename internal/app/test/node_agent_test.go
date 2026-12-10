@@ -43,12 +43,14 @@ func TestNodeSupervisorInstallsUpgradesRollsBackPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer s.Close()
+	envDB := mainEnvDB(t, s)
 	const secret = "provision-fixture-node-token"
 	if _, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash)
  VALUES('provision-fixture','main','provision-node','staging','127.0.0.8',$1)`, releaseHash([]byte(secret))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO cmdb_instances(kind,id,payload)
+	if _, err := envDB.Exec(`INSERT INTO cmdb_instances(kind,id,payload)
 VALUES ('cmdb_host_t','provision-asset','{"id":"provision-asset","appid":"main","host_name":"provision-node","host_innerip":"127.0.0.8"}')`); err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +224,7 @@ VALUES ('cmdb_host_t','provision-asset','{"id":"provision-asset","appid":"main",
 	awaitReceipt(install.Data.RequestID, "succeeded", "1.0.0")
 	wait("local inventory from installed Go Agent", func() bool {
 		var state string
-		return db.QueryRowContext(ctx, `SELECT coalesce(payload->>'agent_status','')
+		return envDB.QueryRowContext(ctx, `SELECT coalesce(payload->>'agent_status','')
 FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='provision-asset'`).Scan(&state) == nil && state == "true"
 	})
 	var installed agentInstallResponse
@@ -442,9 +444,16 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	delegate := loginProjectionUser(t, h, delegated.Username)
 	foreign := createProjectionEnvironment(t, h, admin, "主机服务隔离环境")
 
+	envDB := mainEnvDB(t, s)
 	exec := func(query string, args ...any) {
 		t.Helper()
 		if _, err := s.DB.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	envExec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := envDB.Exec(query, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -455,7 +464,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 		exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash)
  VALUES($1,'main',$1,'staging','192.0.2.20',$2)`, node, releaseHash([]byte(token)))
 	}
-	exec(`INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('svc-config','main','main','staging','staging','config','release',1);
+	envExec(`INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('svc-config','main','main','staging','staging','config','release',1);
  INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
  VALUES('svc-config',1,'svc-config-v1',convert_to('node.name: managed','UTF8'),'utf8')`)
 	manifest := []byte(`{"kind":"elasticsearch","version":"8.19.25","sha512":"` + strings.Repeat("a", 128) + `"}`)
@@ -467,7 +476,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 		{"search-v2", "8.19.26", []byte(strings.ReplaceAll(string(manifest), "8.19.25", "8.19.26"))},
 		{"elf-fixture", "1.1", []byte("\x7fELF test release fixture")},
 	} {
-		exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES ($1,'main','main','release',$1,$2,'package',$3,octet_length($4::bytea),'inline','inline://'||$1,'Release',$4::bytea)`,
+		envExec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES ($1,'main','main','release',$1,$2,'package',$3,octet_length($4::bytea),'inline','inline://'||$1,'Release',$4::bytea)`,
 			artifact.ID, artifact.Version, releaseHash(artifact.Body), artifact.Body)
 	}
 	release := func(node, app, artifact, format string) releaseRecord {
@@ -976,14 +985,15 @@ func TestCMDBExistingHostEnrollmentPostgres(t *testing.T) {
 			t.Fatalf("wrong CMDB projection for %s: state=%q remark=%q error=%v", id, state, remarks, err)
 		}
 	}
-	createAsset(s.DB, "unrelated-app", "foreign-asset")
+	mainDB := mainEnvDB(t, s)
+	createAsset(mainDB, "unrelated-app", "foreign-asset")
 	in := map[string]string{"hostName": name, "hostIp": address, "environment": "staging"}
 	identityRequest(t, h, "POST", install, in, admin, 200, &related)
 	if related.Code != 201 || related.Data.Token != "" {
 		t.Fatal("issued a CMDB ticket without an asset in the selected application")
 	}
-	createAsset(s.DB, "enrollment-installed-app", "base-asset")
-	if _, err := s.DB.Exec(`INSERT INTO node_salt_masters(endpoint,address,username,secret,properties,creator,updater) VALUES('https://master.invalid','192.0.2.81','fixture','unused','{}','tester','tester')`); err != nil {
+	createAsset(mainDB, "enrollment-installed-app", "base-asset")
+	if _, err := mainDB.Exec(`INSERT INTO node_salt_masters(endpoint,address,username,secret,properties,creator,updater) VALUES('https://master.invalid','192.0.2.81','fixture','unused','{}','tester','tester')`); err != nil {
 		t.Fatal(err)
 	}
 	missingMaster := identityRequest(t, h, "POST", install, map[string]any{"hostName": name, "hostIp": address, "environment": "staging", "masterId": 9999, "masterIp": "192.0.2.81"}, admin, 200, &related)
@@ -1001,8 +1011,8 @@ func TestCMDBExistingHostEnrollmentPostgres(t *testing.T) {
 	if related.Code != 200 || base.Status != "issued" || base.Token == "" || !strings.Contains(first.Header().Get("Cache-Control"), "no-store") {
 		t.Fatal("missing CMDB first-time host enrollment")
 	}
-	assertAsset(s.DB, "base-asset", "false")
-	assertAsset(s.DB, "foreign-asset", "false")
+	assertAsset(mainDB, "base-asset", "false")
+	assertAsset(mainDB, "foreign-asset", "false")
 	nextEnv := createProjectionEnvironment(t, h, admin, "CMDB 首次入网第二环境")
 	otherDB, err := s.OpenEnvironmentDB(t.Context(), nextEnv)
 	if err != nil {
@@ -1018,10 +1028,10 @@ func TestCMDBExistingHostEnrollmentPostgres(t *testing.T) {
 	}
 	const baseSecret = "base-host-credential-generated-locally"
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", base.Token, enrollmentClaim(base, digest, baseSecret)), 200)
-	assertAsset(s.DB, "base-asset", "false")
+	assertAsset(mainDB, "base-asset", "false")
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, base.NodeID, baseSecret, enrollmentObservation(base, digest)), 200)
-	assertAsset(s.DB, "base-asset", "true")
-	assertAsset(s.DB, "foreign-asset", "false")
+	assertAsset(mainDB, "base-asset", "true")
+	assertAsset(mainDB, "foreign-asset", "false")
 	assertAsset(otherDB, "isolated-asset", "false")
 
 	const otherSecret = "other-host-credential-generated-locally"
@@ -1343,7 +1353,7 @@ func TestCatalogPostgresConstraints(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	for _, statement := range []string{"CREATE TABLE env_environments (id text PRIMARY KEY, name text)", "CREATE TABLE node_agents (id text PRIMARY KEY, project_id text, name text, environment text, address text, token_hash text, last_seen timestamptz)", "CREATE TABLE artifacts (id text PRIMARY KEY, project_id text, name text, version text, filename text, sha256 text, body bytea)",
+	for _, statement := range []string{"CREATE TABLE projects (id text PRIMARY KEY, name text)", "CREATE TABLE nodes (id text PRIMARY KEY, project_id text, name text, environment text, address text, token_hash text, last_seen timestamptz)", "CREATE TABLE artifacts (id text PRIMARY KEY, project_id text, name text, version text, filename text, sha256 text, body bytea)",
 		"CREATE TABLE config_sets (id text PRIMARY KEY, project_id text, name text, environment text, current_version integer, UNIQUE(project_id,environment,name))",
 		"CREATE TABLE config_versions (id text PRIMARY KEY, project_id text, config_id text, name text, version integer, content text, environment text)",
 	} {

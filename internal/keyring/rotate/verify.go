@@ -17,12 +17,11 @@ func VerifyAll(ctx context.Context, db *sql.DB, kr *keyring.Keyring, installedEn
 	if kr == nil {
 		return VerifyReport{}, keyring.ErrNoKey
 	}
-	scopes, err := discoverEnvScopes(ctx, db, installedEnv)
+	rootSchema, scopes, err := discoverEnvScopes(ctx, db, installedEnv)
 	if err != nil {
 		return VerifyReport{}, err
 	}
 	report := VerifyReport{ActiveKeyID: kr.Active()}
-	rootSchema := scopes[0].schema
 
 	record := func(scopeName, storeName string, checked, active, legacy int64, fails []VerifyFailure) {
 		report.TotalChecked += checked

@@ -313,7 +313,7 @@ func (s *Service) revalidateEnrollment(ctx context.Context, tx *sql.Tx, record s
 		return enrollmentNode{}, &releaseError{Status: 409, Message: "节点已经变更或建立其他有效连接"}
 	}
 	if node.credential != "" {
-		if err = ensureEnrollmentNodeIdle(ctx, tx, node); err != nil {
+		if err = ensureEnrollmentNodeIdle(ctx, tx, binding.project, node); err != nil {
 			return enrollmentNode{}, err
 		}
 	}

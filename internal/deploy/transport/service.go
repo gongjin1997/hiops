@@ -165,7 +165,7 @@ func lockReleaseProject(ctx context.Context, tx *sql.Tx, project string) error {
 	return store.LockReleaseProject(ctx, tx, project)
 }
 func withEnvironmentTables(ctx context.Context, tx *sql.Tx, namespace string, action func() error) error {
-	return store.WithEnvironmentTables(ctx, tx, namespace, action)
+	return store.WithEnvironmentScope(ctx, tx, namespace, action)
 }
 func allowDeploy(ctx context.Context, tx *sql.Tx, project, app, actor string) error {
 	return iam.AllowDeploy(ctx, tx, project, app, actor)

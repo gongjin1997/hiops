@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"hiops/internal/app"
+	auditpkg "hiops/internal/audit"
 	"hiops/internal/delivery"
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/keyring"
 	"hiops/internal/keyring/rotate"
 	"hiops/internal/node/salt"
@@ -261,7 +263,8 @@ func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testin
 			"apiUrl": rebindBase + "/v1/deploy", "successCode": "200",
 		}},
 	})
-	if _, err := s.DB.Exec(`INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','model-rebind-api',$1::jsonb)`, string(modelRaw)); err != nil {
+	envDB := mainEnvDB(t, s)
+	if _, err := envDB.Exec(`INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','model-rebind-api',$1::jsonb)`, string(modelRaw)); err != nil {
 		t.Fatal(err)
 	}
 	var deployOut portalInput
@@ -278,10 +281,10 @@ func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testin
 		}
 	}
 	var jobStatus, taskLogPayload string
-	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&jobStatus); err != nil {
+	if err := envDB.QueryRow(`SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&jobStatus); err != nil {
 		t.Fatal(err)
 	}
-	_ = s.DB.QueryRow(`SELECT l.payload::text
+	_ = envDB.QueryRow(`SELECT l.payload::text
 		FROM deploy_stack_logs l
 		JOIN deploy_stack_tasks t ON t.family='dp_appmodel_task_t' AND t.id=l.payload->>'taskId'
 		WHERE l.family='dp_appmodel_tasklog_t' AND t.payload->>'jobId'=$1
@@ -486,8 +489,14 @@ func TestMigrationsReplayAndFrozenRows(t *testing.T) {
 	if e := db.QueryRow("select count(*) from store_schema_versions").Scan(&b); e != nil || a != b || b < 10 {
 		t.Fatalf("migration replay %d/%d %v", a, b, e)
 	}
+	if _, e := db.Exec("UPDATE audit_platform_logs SET resource_id='rewrite' WHERE action='environment.create'"); e == nil {
+		t.Fatal("platform audit overwritten")
+	}
+	if err := auditpkg.RecordEnvSimple(ctx, db, "main", "initial-admin", "deploy.stack.create", "stk-freeze"); err != nil {
+		t.Fatal(err)
+	}
 	if _, e := db.Exec("UPDATE audit_env_events SET resource_id='rewrite' WHERE project_id='main'"); e == nil {
-		t.Fatal("audit overwritten")
+		t.Fatal("env audit overwritten")
 	}
 	if _, e := db.Exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('x','main','x','missing','test','x')"); e == nil {
 		t.Fatal("unknown environment accepted")
@@ -522,28 +531,32 @@ func TestFreshInstallExcludesDemoAndRetiredMenus(t *testing.T) {
 
 func TestBuiltInSeedDataIntegrity(t *testing.T) {
 	db := environmentTestDB(t)
-	if _, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword}); err != nil {
+	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword})
+	if err != nil {
 		t.Fatal(err)
 	}
+	defer s.Close()
+	envDB := mainEnvDB(t, s)
 
-	// 1. Built-in menu & i18n tables must start empty (menus come from navigation definitions).
-	var menuRows, menuI18nRows int
-	if err := db.QueryRow(`SELECT (SELECT count(*) FROM iam_menu_overrides), (SELECT count(*) FROM `+store.LegacyTablePrefix+`menu_i18n)`).Scan(&menuRows, &menuI18nRows); err != nil {
+	// 1. Built-in menu overrides start empty and retired menu_i18n table is dropped.
+	var menuRows int
+	var hasMenuI18n bool
+	if err := db.QueryRow(`SELECT (SELECT count(*) FROM iam_menu_overrides), to_regclass($1) IS NOT NULL`, store.LegacyTablePrefix+"menu_i18n").Scan(&menuRows, &hasMenuI18n); err != nil {
 		t.Fatal(err)
 	}
-	if menuRows != 0 || menuI18nRows != 0 {
-		t.Fatalf("fresh install must not seed menu tables: items=%d i18n=%d", menuRows, menuI18nRows)
+	if menuRows != 0 || hasMenuI18n {
+		t.Fatalf("fresh install must not seed menu tables or keep menu_i18n: items=%d hasMenuI18n=%t", menuRows, hasMenuI18n)
 	}
 
 	// 2. Built-in dictionary: single config_dictionaries table only (legacy tables dropped), exact row count, unique codes, referential integrity, neutral labels, no retired product catalog.
 	var oldPlatExists, oldDelivExists bool
-	if err := db.QueryRow(`SELECT to_regclass('sys_data_dictionary_t') IS NOT NULL, to_regclass('legacy_deploy_config') IS NOT NULL`).Scan(&oldPlatExists, &oldDelivExists); err != nil {
+	if err := envDB.QueryRow(`SELECT to_regclass('sys_data_dictionary_t') IS NOT NULL, to_regclass('legacy_deploy_config') IS NOT NULL`).Scan(&oldPlatExists, &oldDelivExists); err != nil {
 		t.Fatal(err)
 	}
 	if oldPlatExists || oldDelivExists {
 		t.Fatalf("legacy dictionary tables must be dropped after v112: sys_data_dictionary_t=%t legacy_deploy_config=%t", oldPlatExists, oldDelivExists)
 	}
-	dictRows, err := db.Query(`SELECT code, name, parent_code, coalesce(description,''), coalesce(ext_value1,'') FROM config_dictionaries WHERE namespace='platform' ORDER BY dic_id`)
+	dictRows, err := envDB.Query(`SELECT code, name, parent_code, coalesce(description,''), coalesce(ext_value1,'') FROM config_dictionaries WHERE namespace='platform' ORDER BY dic_id`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -600,10 +613,10 @@ func TestBuiltInSeedDataIntegrity(t *testing.T) {
 	// 3. Built-in artifact path rules: single unified delivery_artifact_rulesets / delivery_artifact_rules tables
 	// (legacy path_ruleset / path_rule tables dropped), one neutral example ruleset "通用交付" with 6 valid rules.
 	var hasLegacySets, hasLegacyRules bool
-	if err := db.QueryRow(`SELECT to_regclass('`+store.LegacyTablePrefix+`path_ruleset') IS NOT NULL, to_regclass('`+store.LegacyTablePrefix+`path_rule') IS NOT NULL`).Scan(&hasLegacySets, &hasLegacyRules); err != nil || hasLegacySets || hasLegacyRules {
+	if err := envDB.QueryRow(`SELECT to_regclass('`+store.LegacyTablePrefix+`path_ruleset') IS NOT NULL, to_regclass('`+store.LegacyTablePrefix+`path_rule') IS NOT NULL`).Scan(&hasLegacySets, &hasLegacyRules); err != nil || hasLegacySets || hasLegacyRules {
 		t.Fatalf("legacy artifact rule tables still exist: sets=%t rules=%t err=%v", hasLegacySets, hasLegacyRules, err)
 	}
-	setRows, err := db.Query(`SELECT id, name FROM delivery_artifact_rulesets ORDER BY id`)
+	setRows, err := envDB.Query(`SELECT id, name FROM delivery_artifact_rulesets ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -626,7 +639,7 @@ func TestBuiltInSeedDataIntegrity(t *testing.T) {
 		t.Fatalf("expected single neutral example ruleset, got %v", sets)
 	}
 
-	ruleRows, err := db.Query(`SELECT id, ruleset_id, name, coalesce(name_cn,''), coalesce(storage_rule,''), variables::text FROM delivery_artifact_rules ORDER BY id`)
+	ruleRows, err := envDB.Query(`SELECT id, ruleset_id, name, coalesce(name_cn,''), coalesce(storage_rule,''), variables::text FROM delivery_artifact_rules ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -916,7 +929,8 @@ func TestEnvironmentDeliveryFilesDoNotUseNativeForExternalStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := objectstore.Native(db, s.LegacyAppID()).Put(t.Context(), "", "local.txt", "", []byte("local data")); err != nil {
+	defer s.Close()
+	if err := objectstore.Native(mainEnvDB(t, s), s.LegacyAppID()).Put(t.Context(), "", "local.txt", "", []byte("local data")); err != nil {
 		t.Fatal(err)
 	}
 	router := s.Handler(nil)
@@ -1341,16 +1355,45 @@ func TestP413MigrationsV132AndV133FreshReplayUpgradeAndStagedPurge(t *testing.T)
 		t.Fatalf("expected schema migrations >= 133")
 	}
 
-	// 1. Step-upgrade from v131 with historical empty signature_version in ops_obsconfig_t.
+	// 1. Step-upgrade from v131 with historical empty signature_version in legacy object store table.
+	var pre132, upTo133, v132And133 []store.Migration
+	for _, m := range all {
+		if m.Version <= 131 {
+			pre132 = append(pre132, m)
+		}
+		if m.Version <= 133 {
+			upTo133 = append(upTo133, m)
+		}
+		if m.Version == 132 || m.Version == 133 {
+			v132And133 = append(v132And133, m)
+		}
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ApplyMigrations(ctx, tx, all[:len(all)-2]); err != nil {
+	if err := store.ApplyMigrations(ctx, tx, pre132); err != nil {
 		_ = tx.Rollback()
 		t.Fatalf("apply migrations up to v131: %v", err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_object_stores(id,name,host,access_keyid,secret_accesskey,cache_path,created_by,signature_version)
+	adminHash, err := iam.HashAccountPassword(testEnvironmentPassword)
+	if err != nil {
+		_ = tx.Rollback()
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO projects(id,name) VALUES('main','默认环境') ON CONFLICT DO NOTHING`); err != nil {
+		_ = tx.Rollback()
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO users(id,username,name,password_hash,is_admin) VALUES('initial-admin','admin','平台管理员',$1,true) ON CONFLICT DO NOTHING`, adminHash); err != nil {
+		_ = tx.Rollback()
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO memberships(project_id,user_id,role) VALUES('main','initial-admin','admin') ON CONFLICT DO NOTHING`); err != nil {
+		_ = tx.Rollback()
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTableObjectStoreConfig+`(id,name,host,access_keyid,secret_accesskey,cache_path,created_by,signature_version)
 VALUES('store-legacy-v2','legacy-store','https://s3.example.internal','\x01'::bytea,'\x02'::bytea,'/tmp','tester','')`); err != nil {
 		_ = tx.Rollback()
 		t.Fatalf("seed legacy empty signature_version row: %v", err)
@@ -1364,7 +1407,7 @@ VALUES('store-legacy-v2','legacy-store','https://s3.example.internal','\x01'::by
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ApplyMigrations(ctx, tx2, all); err != nil {
+	if err := store.ApplyMigrations(ctx, tx2, upTo133); err != nil {
 		_ = tx2.Rollback()
 		t.Fatalf("upgrade to v132/v133 failed: %v", err)
 	}
@@ -1373,16 +1416,16 @@ VALUES('store-legacy-v2','legacy-store','https://s3.example.internal','\x01'::by
 	}
 
 	var sigVer string
-	if err := db.QueryRowContext(ctx, `SELECT signature_version FROM delivery_object_stores WHERE id='store-legacy-v2'`).Scan(&sigVer); err != nil || sigVer != "v2" {
+	if err := db.QueryRowContext(ctx, `SELECT signature_version FROM `+store.LegacyTableObjectStoreConfig+` WHERE id='store-legacy-v2'`).Scan(&sigVer); err != nil || sigVer != "v2" {
 		t.Fatalf("expected v132 backfill signature_version='v2', got %q err=%v", sigVer, err)
 	}
 
-	// 2. Replay v132 and v133 directly on latest schema (idempotency check).
+	// 2. Replay v132 and v133 directly on v133 schema (idempotency check), then upgrade all the way to latest.
 	tx3, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range all[len(all)-2:] {
+	for _, m := range v132And133 {
 		if _, err := tx3.ExecContext(ctx, m.DDL); err != nil {
 			_ = tx3.Rollback()
 			t.Fatalf("replay migration v%d failed: %v", m.Version, err)
@@ -1402,6 +1445,10 @@ VALUES('store-legacy-v2','legacy-store','https://s3.example.internal','\x01'::by
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
+	envDB := mainEnvDB(t, srv)
+	if err := envDB.QueryRowContext(ctx, `SELECT signature_version FROM delivery_object_stores WHERE id='store-legacy-v2'`).Scan(&sigVer); err != nil || sigVer != "v2" {
+		t.Fatalf("expected store-legacy-v2 preserved in env schema with signature_version='v2', got %q err=%v", sigVer, err)
+	}
 	h := srv.Handler(nil)
 	admin := loginProjectionUser(t, h, "admin")
 
@@ -1426,7 +1473,7 @@ VALUES('store-legacy-v2','legacy-store','https://s3.example.internal','\x01'::by
 
 	var partContentsLen int
 	var stagePath string
-	if err := db.QueryRowContext(ctx, `SELECT octet_length(contents), stage_path FROM delivery_manual_parts WHERE token='1234567890123'`).Scan(&partContentsLen, &stagePath); err != nil {
+	if err := envDB.QueryRowContext(ctx, `SELECT octet_length(contents), stage_path FROM delivery_manual_parts WHERE token='1234567890123'`).Scan(&partContentsLen, &stagePath); err != nil {
 		t.Fatal(err)
 	}
 	if partContentsLen != 0 || stagePath == "" {
@@ -1438,15 +1485,15 @@ VALUES('store-legacy-v2','legacy-store','https://s3.example.internal','\x01'::by
 	}
 
 	// Age session past timeout and run retention purge -> removes DB row AND staged disk file!
-	if _, err := db.ExecContext(ctx, `UPDATE delivery_manual_uploads SET updated_at = now() - interval '48 hours' WHERE token='1234567890123'`); err != nil {
+	if _, err := envDB.ExecContext(ctx, `UPDATE delivery_manual_uploads SET updated_at = now() - interval '48 hours' WHERE token='1234567890123'`); err != nil {
 		t.Fatal(err)
 	}
 	pol := retention.DefaultPolicy()
-	if _, err := retention.PurgeEnvironment(ctx, db, db, "main", pol, time.Now().UTC(), 50); err != nil {
+	if _, err := retention.PurgeEnvironment(ctx, db, envDB, "main", pol, time.Now().UTC(), 50); err != nil {
 		t.Fatalf("retention PurgeEnvironment failed: %v", err)
 	}
 	var remaining int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM delivery_manual_uploads WHERE token='1234567890123'`).Scan(&remaining); err != nil || remaining != 0 {
+	if err := envDB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_manual_uploads WHERE token='1234567890123'`).Scan(&remaining); err != nil || remaining != 0 {
 		t.Fatalf("expected abandoned upload purged, remaining=%d err=%v", remaining, err)
 	}
 	if _, err := os.Stat(diskFile); !os.IsNotExist(err) {

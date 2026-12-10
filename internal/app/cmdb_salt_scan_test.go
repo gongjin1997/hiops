@@ -1,6 +1,7 @@
 package app
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -67,9 +68,10 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 	admin := loginProjectionUser(t, h, "admin")
 	seedSaltHostFixture(t, s, credKey, saltSrv.URL, app, "cmdb-salt-asset-1", "cmdb-salt-1", "192.0.2.91", "salt-cmdb-minion-1")
 
-	queryHost := func(targetServer *Server, targetApp, name string) (osInfo, uname string, cpu int, mem, disk int64) {
+	envDB := mainEnvDB(t, s)
+	queryHost := func(targetDB *sql.DB, targetApp, name string) (osInfo, uname string, cpu int, mem, disk int64) {
 		t.Helper()
-		if err := targetServer.DB.QueryRow(`SELECT coalesce(payload->>'os_info',''), coalesce(payload->>'uname',''),
+		if err := targetDB.QueryRow(`SELECT coalesce(payload->>'os_info',''), coalesce(payload->>'uname',''),
  coalesce((payload->>'cpu')::int,0), coalesce((payload->>'memory_size')::bigint,0), coalesce((payload->>'disk_size')::bigint,0)
  FROM cmdb_instances WHERE kind='cmdb_host_t' AND payload->>'appid'=$1 AND payload->>'host_name'=$2`,
 			targetApp, name).Scan(&osInfo, &uname, &cpu, &mem, &disk); err != nil {
@@ -94,7 +96,7 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 	if err := s.DB.QueryRow(`SELECT count(*) FROM node_agents WHERE name='cmdb-salt-1'`).Scan(&nodeCount); err != nil || nodeCount != 0 {
 		t.Fatalf("Salt short-circuit must not create Go Agent node row: count=%d err=%v", nodeCount, err)
 	}
-	osInfo, uname, cpu, mem, disk := queryHost(s, app, "cmdb-salt-1")
+	osInfo, uname, cpu, mem, disk := queryHost(envDB, app, "cmdb-salt-1")
 	if osInfo != "Ubuntu 24.04" || !strings.Contains(uname, "6.8.0-salt") || cpu != 8 || mem != 16384*1024*1024 || disk != 200 {
 		t.Fatalf("installAgent Salt inventory mismatch: os=%q uname=%q cpu=%d mem=%d disk=%d", osInfo, uname, cpu, mem, disk)
 	}
@@ -102,7 +104,7 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 	// 2. Clear fields & verify POST CMDB API /host/report + /host/rescan + /migrationhost/push refresh Salt inventory
 	clearInventory := func() {
 		t.Helper()
-		if _, err := s.DB.Exec(`UPDATE cmdb_instances SET payload=payload - 'os_info' - 'uname' - 'cpu' - 'memory_size' - 'disk_size'
+		if _, err := envDB.Exec(`UPDATE cmdb_instances SET payload=payload - 'os_info' - 'uname' - 'cpu' - 'memory_size' - 'disk_size'
  WHERE kind='cmdb_host_t' AND id='cmdb-salt-asset-1'`); err != nil {
 			t.Fatal(err)
 		}
@@ -116,7 +118,7 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 	if reportOut["status"] != float64(200) {
 		t.Fatalf("host/report: %+v", reportOut)
 	}
-	osInfo, _, cpu, _, disk = queryHost(s, app, "cmdb-salt-1")
+	osInfo, _, cpu, _, disk = queryHost(envDB, app, "cmdb-salt-1")
 	if osInfo != "Ubuntu 24.04" || cpu != 8 || disk != 200 {
 		t.Fatalf("host/report Salt refresh failed: os=%q cpu=%d disk=%d", osInfo, cpu, disk)
 	}
@@ -127,7 +129,7 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 	if rescanOut["status"] != float64(200) {
 		t.Fatalf("host/rescan: %+v", rescanOut)
 	}
-	osInfo, _, cpu, _, disk = queryHost(s, app, "cmdb-salt-1")
+	osInfo, _, cpu, _, disk = queryHost(envDB, app, "cmdb-salt-1")
 	if osInfo != "Ubuntu 24.04" || cpu != 8 || disk != 200 {
 		t.Fatalf("host/rescan Salt refresh failed: os=%q cpu=%d disk=%d", osInfo, cpu, disk)
 	}
@@ -140,7 +142,7 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 	if pushOut["status"] != float64(200) {
 		t.Fatalf("migrationhost/push: %+v", pushOut)
 	}
-	osInfo, _, cpu, _, disk = queryHost(s, app, "cmdb-salt-1")
+	osInfo, _, cpu, _, disk = queryHost(envDB, app, "cmdb-salt-1")
 	if osInfo != "Ubuntu 24.04" || cpu != 8 || disk != 200 {
 		t.Fatalf("migrationhost/push Salt refresh failed: os=%q cpu=%d disk=%d", osInfo, cpu, disk)
 	}
@@ -159,7 +161,7 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	osInfo, uname, cpu, mem, disk = queryHost(childScope.server, childEnv, "cmdb-salt-1")
+	osInfo, uname, cpu, mem, disk = queryHost(childScope.db, childEnv, "cmdb-salt-1")
 	if osInfo != "Ubuntu 24.04" || !strings.Contains(uname, "6.8.0-salt") || cpu != 8 || mem != 16384*1024*1024 || disk != 200 {
 		t.Fatalf("transferhost Salt inventory in child env mismatch: os=%q uname=%q cpu=%d mem=%d disk=%d", osInfo, uname, cpu, mem, disk)
 	}

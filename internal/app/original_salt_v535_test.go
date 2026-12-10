@@ -158,21 +158,22 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 	})
 	admin := loginProjectionUser(t, h, "admin")
 
+	envDB := mainEnvDB(t, s)
 	seedMasterHost := func(masterID int, endpoint, asset, host, ip, minion string) {
 		t.Helper()
 		secret, err := keyring.SealCredential(credKey, "master/main/"+strings.TrimSpace(string(rune('0'+masterID/100))+string(rune('0'+(masterID/10)%10))+string(rune('0'+masterID%10))), "salt-pass")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.DB.Exec(`INSERT INTO node_salt_masters(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
+		if _, err := envDB.Exec(`INSERT INTO node_salt_masters(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
  VALUES($1,$2,'127.0.0.1','saltuser',$3,'{"eauth":"pam"}','initial-admin','initial-admin') ON CONFLICT (id) DO NOTHING`, masterID, endpoint, secret); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.DB.Exec(`INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t',$1,jsonb_build_object(
+		if _, err := envDB.Exec(`INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t',$1,jsonb_build_object(
  'id',$1::text,'appid',$2::text,'host_name',$3::text,'host_innerip',$4::text,'pip',$5::text))`, asset, app, host, ip, masterID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.DB.Exec(`INSERT INTO node_salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
+		if _, err := envDB.Exec(`INSERT INTO node_salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
  VALUES($1,$2,$3,$4,$5,$6,'initial-admin')`, app, asset, host, ip, masterID, minion); err != nil {
 			t.Fatal(err)
 		}

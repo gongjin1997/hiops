@@ -2,6 +2,7 @@ package environment
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -438,26 +439,34 @@ ORDER BY updated_at DESC, id DESC LIMIT 1`).Scan(&status, &errMsg, &updatedAt)
 
 func (s *Service) listSanitizedObjectStoreRepos(ctx context.Context) []objectStoreRepoSummary {
 	out := []objectStoreRepoSummary{}
-	var hasProto bool
-	_ = s.DB.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM information_schema.columns
- WHERE table_schema=current_schema() AND table_name='delivery_object_stores' AND column_name='signature_version'
-)`).Scan(&hasProto)
-	query := `SELECT id,name,host,cache_path,'v2','' FROM delivery_object_stores ORDER BY created_date,id LIMIT 100`
-	if hasProto {
-		query = `SELECT id,name,host,cache_path,coalesce(nullif(trim(signature_version),''),'v2'),coalesce(region,'') FROM delivery_object_stores ORDER BY created_date,id LIMIT 100`
-	}
-	rows, err := s.DB.QueryContext(ctx, query)
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return out
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var item objectStoreRepoSummary
-		if rows.Scan(&item.ID, &item.Name, &item.Host, &item.CachePath, &item.SignatureVersion, &item.Region) == nil {
-			out = append(out, item)
+	defer tx.Rollback()
+	_ = s.withEnvTables(ctx, tx, s.legacyProject(), false, func() error {
+		var hasProto bool
+		_ = tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM information_schema.columns
+ WHERE table_schema=current_schema() AND table_name='delivery_object_stores' AND column_name='signature_version'
+)`).Scan(&hasProto)
+		query := `SELECT id,name,host,cache_path,'v2','' FROM delivery_object_stores ORDER BY created_date,id LIMIT 100`
+		if hasProto {
+			query = `SELECT id,name,host,cache_path,coalesce(nullif(trim(signature_version),''),'v2'),coalesce(region,'') FROM delivery_object_stores ORDER BY created_date,id LIMIT 100`
 		}
-	}
+		rows, qErr := tx.QueryContext(ctx, query)
+		if qErr != nil {
+			return qErr
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var item objectStoreRepoSummary
+			if rows.Scan(&item.ID, &item.Name, &item.Host, &item.CachePath, &item.SignatureVersion, &item.Region) == nil {
+				out = append(out, item)
+			}
+		}
+		return rows.Err()
+	})
 	return out
 }
 

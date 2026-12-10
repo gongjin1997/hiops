@@ -789,13 +789,16 @@ func TestQueuesReadOneSharedEnvironmentDirectory(t *testing.T) {
 	if _, err := s.DB.Exec("INSERT INTO env_environments(id,name) VALUES($1,$1)", other); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.OpenEnvironment(t.Context(), "main"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.OpenEnvironment(t.Context(), other); err != nil {
 		t.Fatal(err)
 	}
 	// Count executions in PostgreSQL instead of inferring them from Go timers.
 	_, err := s.DB.Exec(`CREATE SEQUENCE env_directory_reads;
 ALTER TABLE env_storages RENAME TO directory_entries;
-CREATE VIEW env_storages AS SELECT * FROM directory_entries WHERE nextval('env_directory_reads') > 0`)
+CREATE VIEW env_storages AS WITH tick AS MATERIALIZED (SELECT nextval('env_directory_reads') AS n) SELECT d.* FROM directory_entries d CROSS JOIN tick WHERE tick.n > 0`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -972,9 +975,10 @@ func TestDeploymentBackgroundResumesAfterProcessRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	seed(server.DB, "main", "provided")
+	mainDB := mainEnvDB(t, server)
+	seed(mainDB, "main", "provided")
 	seed(other.DB, peer, "absent")
-	if _, err = server.DB.Exec(`INSERT INTO delivery_parameter_versions(id,key_name,key_value,parameter_type,version_tag,appid,version_time)
+	if _, err = mainDB.Exec(`INSERT INTO delivery_parameter_versions(id,key_name,key_value,parameter_type,version_tag,appid,version_time)
  VALUES('bg-param','provided','present','global','last','main',1)`); err != nil {
 		t.Fatal(err)
 	}
@@ -995,7 +999,7 @@ func TestDeploymentBackgroundResumesAfterProcessRestart(t *testing.T) {
 	}
 	queue("main", true)
 	queue(peer, false)
-	if _, err = server.DB.Exec("UPDATE delivery_template_works SET state=CASE WHEN validation_inputs IS NULL THEN 'running' ELSE 'snapshot_running' END,lease='previous-process',expires=clock_timestamp()-interval '1 second'"); err != nil {
+	if _, err = mainDB.Exec("UPDATE delivery_template_works SET state=CASE WHEN validation_inputs IS NULL THEN 'running' ELSE 'snapshot_running' END,lease='previous-process',expires=clock_timestamp()-interval '1 second'"); err != nil {
 		t.Fatal(err)
 	}
 	var schema string
@@ -1054,24 +1058,24 @@ func TestDeploymentBackgroundResumesAfterProcessRestart(t *testing.T) {
 	}
 	first := start()
 	defer first()
-	wait("reclaimed expired validation lease", func() error { return verify(server.DB, "success", 0) })
+	wait("reclaimed expired validation lease", func() error { return verify(mainDB, "success", 0) })
 	wait("second environment produced its own failed validation", func() error { return verify(other.DB, "fail", 0) })
 	first()
 	var pending bool
-	if err = server.DB.QueryRow("SELECT state='waiting' AND due>clock_timestamp() FROM delivery_engineering_items WHERE service='bg-service'").Scan(&pending); err != nil || !pending {
+	if err = mainDB.QueryRow("SELECT state='waiting' AND due>clock_timestamp() FROM delivery_engineering_items WHERE service='bg-service'").Scan(&pending); err != nil || !pending {
 		t.Fatal(pending, err)
 	}
-	if _, err = server.DB.Exec("UPDATE delivery_engineering_items SET due=clock_timestamp() WHERE service='bg-service'"); err != nil {
+	if _, err = mainDB.Exec("UPDATE delivery_engineering_items SET due=clock_timestamp() WHERE service='bg-service'"); err != nil {
 		t.Fatal(err)
 	}
 	second := start()
 	defer second()
 	wait("registered worker resumed delayed script test and committed receipt", func() error {
-		if err := verify(server.DB, "success", 1); err != nil {
+		if err := verify(mainDB, "success", 1); err != nil {
 			return err
 		}
 		var phase string
-		if err := server.DB.QueryRow("SELECT stage||'/'||status FROM delivery_service_logs WHERE id='bg-service'").Scan(&phase); err != nil {
+		if err := mainDB.QueryRow("SELECT stage||'/'||status FROM delivery_service_logs WHERE id='bg-service'").Scan(&phase); err != nil {
 			return err
 		}
 		if phase != "test/success" {
@@ -1113,12 +1117,16 @@ func runDeploymentSchedulerProcess(t *testing.T, schema string) {
 func TestParameterImportUsesTheAcceptedEnvironment(t *testing.T) {
 	s, handler := projectionServer(t, Options{LegacyAppID: "installed-app"})
 	admin := loginProjectionUser(t, handler, "admin")
+	mainScope, err := s.OpenEnvironment(t.Context(), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
 	childID := createProjectionEnvironment(t, handler, admin, "Parameter files")
 	child, err := s.OpenEnvironment(t.Context(), childID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, target := range []*Server{s, child} {
+	for _, target := range []*Server{mainScope, child} {
 		if _, err := target.DB.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES('same-project','fixture','v1');
  INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('same-project','{"6":{"keep":true}}')`); err != nil {
 			t.Fatal(err)
@@ -1152,7 +1160,7 @@ func TestParameterImportUsesTheAcceptedEnvironment(t *testing.T) {
 	if did, err := child.ProcessParameterImports(t.Context()); !did || err != nil {
 		t.Fatal("child environment made no progress", did, err)
 	}
-	for _, target := range []*Server{s, child} {
+	for _, target := range []*Server{mainScope, child} {
 		var app, value string
 		if err := target.DB.QueryRow(`SELECT appid,key_value FROM delivery_parameter_versions WHERE key_name='same-key'`).Scan(&app, &value); err != nil ||
 			app != target.LegacyAppID() || value != target.LegacyProject() {
@@ -1174,8 +1182,11 @@ func TestParameterImportRechecksApplicationGrantAndRoute(t *testing.T) {
 	admin := loginProjectionUser(t, handler, "admin")
 	operator := grantProjectionUser(t, handler, admin, "main", "import-operator", "operator")
 	user := loginProjectionUser(t, handler, operator.Username)
-	if _, err := s.DB.Exec(`INSERT INTO env_apps(project_id,slug,name) VALUES('main','bound-app','fixture');
- INSERT INTO delivery_projects(id,name,version) VALUES('permissions','fixture','v1');
+	mainDB := mainEnvDB(t, s)
+	if _, err := s.DB.Exec(`INSERT INTO env_apps(project_id,slug,name) VALUES('main','bound-app','fixture')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mainDB.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES('permissions','fixture','v1');
  INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('permissions','{}')`); err != nil {
 		t.Fatal(err)
 	}
@@ -1221,7 +1232,7 @@ func TestParameterImportRechecksApplicationGrantAndRoute(t *testing.T) {
 		t.Fatal("permitted object read did not complete exactly once", did, err, calls.Load())
 	}
 	var actor string
-	if err := s.DB.QueryRow(`SELECT created_by FROM delivery_parameter_versions WHERE key_name='allowed'`).Scan(&actor); err != nil || actor != operator.ID {
+	if err := mainDB.QueryRow(`SELECT created_by FROM delivery_parameter_versions WHERE key_name='allowed'`).Scan(&actor); err != nil || actor != operator.ID {
 		t.Fatal("row audit actor differs from original authenticated writer", err)
 	}
 }

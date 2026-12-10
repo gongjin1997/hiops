@@ -14,6 +14,7 @@ import (
 	"hiops/internal/cmdb"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
+	"hiops/internal/store"
 )
 
 const enrollmentPath = "/environments/{project}/node-enrollments"
@@ -267,22 +268,36 @@ func reissueEnrollmentNode(ctx context.Context, tx *sql.Tx, binding enrollmentBi
 	if binding.app != "" || in.NodeID != node.id || !in.ReplaceCredential {
 		return &releaseError{Status: 409, Message: "接入已登记节点需要指定 nodeId 并明确同意更换节点凭据"}
 	}
-	return ensureEnrollmentNodeIdle(ctx, tx, node)
+	return ensureEnrollmentNodeIdle(ctx, tx, binding.project, node)
 }
 
-func ensureEnrollmentNodeIdle(ctx context.Context, tx *sql.Tx, node enrollmentNode) error {
+func ensureEnrollmentNodeIdle(ctx context.Context, tx *sql.Tx, project string, node enrollmentNode) error {
 	var blocked bool
 	err := tx.QueryRowContext(ctx, `SELECT
  EXISTS (SELECT 1 FROM release_tasks WHERE node_id=$1 AND status IN ('queued','running'))
  OR EXISTS (SELECT 1 FROM node_service_operations WHERE node_id=$1 AND status IN ('queued','leased'))
  OR EXISTS (SELECT 1 FROM node_agent_installs WHERE node_id=$1 AND status IN ('queued','leased'))
  OR EXISTS (SELECT 1 FROM node_agent_candidates WHERE node_id=$1 AND token_hash=$2)
- OR EXISTS (SELECT 1 FROM node_agent_boot_observations WHERE node_id=$1)
- OR EXISTS (SELECT 1 FROM ops_basic_targets WHERE node_id=$1 AND status IN ('queued','running'))`, node.id, node.credential).Scan(&blocked)
-	if err == nil && blocked {
+ OR EXISTS (SELECT 1 FROM node_agent_boot_observations WHERE node_id=$1)`, node.id, node.credential).Scan(&blocked)
+	if err != nil {
+		return err
+	}
+	if !blocked {
+		err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
+			var hasBasic bool
+			if err := tx.QueryRowContext(ctx, `SELECT to_regclass('ops_basic_targets') IS NOT NULL`).Scan(&hasBasic); err != nil || !hasBasic {
+				return err
+			}
+			return tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM ops_basic_targets WHERE node_id=$1 AND status IN ('queued','running'))`, node.id).Scan(&blocked)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	if blocked {
 		return &releaseError{Status: 409, Message: "节点已有安装、任务、运行证据或停用资产"}
 	}
-	return err
+	return nil
 }
 
 func resolveEnrollmentEnvironment(ctx context.Context, tx *sql.Tx, project, target string) (string, int, int, error) {

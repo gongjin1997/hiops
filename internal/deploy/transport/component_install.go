@@ -311,15 +311,10 @@ func (s *Service) authorizeIACInstallClaim(ctx context.Context, tx *sql.Tx, agen
 		}
 		return nil
 	}
-	var err error
-	if agent.Project == s.legacyProject() {
-		err = load()
-	} else {
-		var namespace string
-		err = tx.QueryRowContext(ctx, "SELECT namespace FROM env_storages WHERE environment_id=$1", agent.Project).Scan(&namespace)
-		if err == nil {
-			err = withEnvironmentTables(ctx, tx, namespace, load)
-		}
+	var namespace string
+	err := tx.QueryRowContext(ctx, "SELECT namespace FROM env_storages WHERE environment_id=$1", agent.Project).Scan(&namespace)
+	if err == nil {
+		err = withEnvironmentTables(ctx, tx, namespace, load)
 	}
 	if errors.Is(err, errIACInstallClaimExpired) {
 		return false, true, nil

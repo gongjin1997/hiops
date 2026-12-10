@@ -1614,21 +1614,22 @@ func TestServiceAccountsAndConfigReadKeyMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO config_files(id,appid,group_name,file_name,current_version) VALUES('cfg-file-1','main','order-svc','app.properties',1)`); err != nil {
+	envDB := mainEnvDB(t, s)
+	if _, err := envDB.Exec(`INSERT INTO config_files(id,appid,group_name,file_name,current_version) VALUES('cfg-file-1','main','order-svc','app.properties',1)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO config_file_revisions(file_id,revision,contents) VALUES('cfg-file-1',1,$1)`, sealedFile); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,contents) VALUES('cfg-file-1',1,$1)`, sealedFile); err != nil {
 		t.Fatal(err)
 	}
 	sealedClient, err := keyring.SealCredential(credKey, "config-client/legacy-reader-1", "old-secret-value")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO config_client_keys(user_id,api_secret) VALUES('legacy-reader-1',$1)`, sealedClient); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO config_client_keys(user_id,api_secret) VALUES('legacy-reader-1',$1)`, sealedClient); err != nil {
 		t.Fatal(err)
 	}
 
-	tx, err := db.BeginTx(context.Background(), nil)
+	tx, err := envDB.BeginTx(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1645,7 +1646,7 @@ func TestServiceAccountsAndConfigReadKeyMigration(t *testing.T) {
 	}
 	// Legacy config_client row removed after migration.
 	var remainingLegacy int
-	if err := db.QueryRow(`SELECT count(*) FROM config_client_keys`).Scan(&remainingLegacy); err != nil || remainingLegacy != 0 {
+	if err := envDB.QueryRow(`SELECT count(*) FROM config_client_keys`).Scan(&remainingLegacy); err != nil || remainingLegacy != 0 {
 		t.Fatalf("expected legacy config_client cleared, got count=%d err=%v", remainingLegacy, err)
 	}
 
@@ -2190,10 +2191,11 @@ func TestIAMCMDBResourceScopeAndMigration(t *testing.T) {
 			}},
 		}},
 	})
-	if _, err := db.Exec(`INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_role','legacy-role-1',$1)`, legacyRoleDoc); err != nil {
+	envDB := mainEnvDB(t, s)
+	if _, err := envDB.Exec(`INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_role','legacy-role-1',$1)`, legacyRoleDoc); err != nil {
 		t.Fatal(err)
 	}
-	tx, err := db.BeginTx(context.Background(), nil)
+	tx, err := envDB.BeginTx(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

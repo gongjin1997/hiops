@@ -71,7 +71,8 @@ func TestLegacyLocalControlWorkerRestartAndIsolation(t *testing.T) {
 			put(db, "dp_appmodel_task_t", task.id, doc{"appId": env, "jobId": task.job, "taskType": task.kind, "taskName": task.name, "status": "create", "execBody": task.body})
 		}
 	}
-	seed(s.DB, "main", "initial-admin", "")
+	mainDB := mainEnvDB(t, s)
+	seed(mainDB, "main", "initial-admin", "")
 	seed(scope.db, other, worker.ID, "")
 	state := func(db *sql.DB, id, want string) {
 		t.Helper()
@@ -127,14 +128,14 @@ func TestLegacyLocalControlWorkerRestartAndIsolation(t *testing.T) {
 		}
 	}
 	process("1")
-	state(s.DB, "await", "running")
-	state(s.DB, "nested", "create")
-	state(s.DB, "tail", "create")
+	state(mainDB, "await", "running")
+	state(mainDB, "nested", "create")
+	state(mainDB, "tail", "create")
 	state(scope.db, "await", "create")
 	advance(scope.server, scope.db, 2)
 	state(scope.db, "await", "running")
 	state(scope.db, "upstream", "create")
-	if _, err := s.DB.Exec("UPDATE deploy_stack_tasks SET payload=jsonb_set(payload,'{status}','\"success\"') WHERE id='upstream'"); err != nil {
+	if _, err := mainDB.Exec("UPDATE deploy_stack_tasks SET payload=jsonb_set(payload,'{status}','\"success\"') WHERE id='upstream'"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -148,16 +149,16 @@ func TestLegacyLocalControlWorkerRestartAndIsolation(t *testing.T) {
 	t.Cleanup(func() { closeProjectionScopes(restarted) })
 	process("7")
 	for _, id := range []string{"await", "ready", "nested", "child", "tail", "root", "source", "run"} {
-		state(s.DB, id, "success")
+		state(mainDB, id, "success")
 	}
 	state(scope.db, "await", "running")
 	state(scope.db, "tail", "create")
 	var applied string
-	if err := s.DB.QueryRow("SELECT payload#>>'{inputParams,0,value}' FROM deploy_stacks WHERE id='root'").Scan(&applied); err != nil || applied != "main" {
+	if err := mainDB.QueryRow("SELECT payload#>>'{inputParams,0,value}' FROM deploy_stacks WHERE id='root'").Scan(&applied); err != nil || applied != "main" {
 		t.Fatalf("owned source parameters not used: %q: %v", applied, err)
 	}
 	var rows, entries int
-	if err := s.DB.QueryRow("SELECT count(*),max(jsonb_array_length(payload->'execResult')) FROM deploy_stack_logs WHERE family='dp_appmodel_tasklog_t' AND payload->>'taskId'='await'").Scan(&rows, &entries); err != nil || rows != 1 || entries != 2 {
+	if err := mainDB.QueryRow("SELECT count(*),max(jsonb_array_length(payload->'execResult')) FROM deploy_stack_logs WHERE family='dp_appmodel_tasklog_t' AND payload->>'taskId'='await'").Scan(&rows, &entries); err != nil || rows != 1 || entries != 2 {
 		t.Fatalf("waiting/success log replay count %d/%d: %v", rows, entries, err)
 	}
 	otherRestarted, err := restarted.legacyEnvironment(t.Context(), other)
@@ -180,18 +181,18 @@ func TestLegacyLocalControlWorkerRestartAndIsolation(t *testing.T) {
 	state(scope.db, "root", "stop")
 	state(scope.db, "run", "fail")
 	state(scope.db, "tail", "create")
-	state(s.DB, "run", "success")
+	state(mainDB, "run", "success")
 
 	// A waiting control task keeps its original timer and blocks later steps.
 	now := time.Now()
-	put(s.DB, "dp_appmodel_job_t", "expired-job", doc{"appId": "main", "createBy": "initial-admin", "status": "running", "taskList": []doc{ref("expired-task", "sleepStep"), ref("never", "startStep")}})
-	put(s.DB, "dp_appmodel_task_t", "expired-task", doc{"appId": "main", "jobId": "expired-job", "taskType": "sleepStep", "taskName": "expired", "status": "running",
+	put(mainDB, "dp_appmodel_job_t", "expired-job", doc{"appId": "main", "createBy": "initial-admin", "status": "running", "taskList": []doc{ref("expired-task", "sleepStep"), ref("never", "startStep")}})
+	put(mainDB, "dp_appmodel_task_t", "expired-task", doc{"appId": "main", "jobId": "expired-job", "taskType": "sleepStep", "taskName": "expired", "status": "running",
 		"startDate": now.Add(-time.Minute).Format("2006-01-02 15:04:05"), "timeOut": "3", "execBody": doc{"skip": "${unresolved}"}})
-	put(s.DB, "dp_appmodel_task_t", "never", doc{"appId": "main", "jobId": "expired-job", "taskType": "startStep", "status": "create"})
-	advance(restarted, s.DB, 2)
-	state(s.DB, "expired-task", "timeout")
-	state(s.DB, "expired-job", "fail")
-	state(s.DB, "never", "create")
+	put(mainDB, "dp_appmodel_task_t", "never", doc{"appId": "main", "jobId": "expired-job", "taskType": "startStep", "status": "create"})
+	advance(restarted, mainDB, 2)
+	state(mainDB, "expired-task", "timeout")
+	state(mainDB, "expired-job", "fail")
+	state(mainDB, "never", "create")
 }
 
 func TestOriginalCommonYAMLUsesOwnedChildJobs(t *testing.T) {
@@ -216,8 +217,9 @@ func TestOriginalCommonYAMLUsesOwnedChildJobs(t *testing.T) {
 		return call(deploy.DeployPrefix+"/deployApp", map[string]string{"jobName": name, "amId": id, "regions": "fixture", "timeOut": "8"}, code)
 	}
 	run := deploy(model, "共同作业", "200")["jobId"].(string)
+	envDB := mainEnvDB(t, s)
 	var all, jobs, tasks, children int
-	err := s.DB.QueryRow(`SELECT
+	err := envDB.QueryRow(`SELECT
  (SELECT count(*) FROM deploy_stacks WHERE family='dp_appmodel_job_t'),
  (SELECT count(*) FROM deploy_stack_tasks WHERE family='dp_appmodel_task_t'),
  (SELECT count(*) FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND payload->>'parentId'=$1),
@@ -227,7 +229,7 @@ func TestOriginalCommonYAMLUsesOwnedChildJobs(t *testing.T) {
 	}
 	bad := template("含独立提供方组合", "steps:\n  - stepName: preset\n    stepType: installMinion\n")
 	deploy(bad, "不能凭空通过", "201")
-	if err := s.DB.QueryRow("SELECT count(*) FROM deploy_stacks WHERE family='dp_appmodel_job_t'").Scan(&jobs); err != nil || jobs != 3 {
+	if err := envDB.QueryRow("SELECT count(*) FROM deploy_stacks WHERE family='dp_appmodel_job_t'").Scan(&jobs); err != nil || jobs != 3 {
 		t.Fatalf("unsupported provider left jobs %d: %v", jobs, err)
 	}
 }
@@ -252,12 +254,14 @@ func runControlWorkerProcess(t *testing.T, schema string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer closeProjectionScopes(worker)
+	workerEnvDB := mainEnvDB(t, worker)
 	rounds := 1
 	if os.Getenv("HIOPS_TEST_CONTROL_ROUNDS") == "7" {
 		rounds = 7
 	}
 	for range rounds {
-		if _, err = db.ExecContext(ctx, "UPDATE deploy_stacks SET payload=payload-'controlCheckedAt' WHERE payload ? 'controlCheckedAt'"); err != nil {
+		if _, err = workerEnvDB.ExecContext(ctx, "UPDATE deploy_stacks SET payload=payload-'controlCheckedAt' WHERE payload ? 'controlCheckedAt'"); err != nil {
 			t.Fatal(err)
 		}
 		if err = worker.ReconcileLegacyAppDeploy(ctx); err != nil {

@@ -7,6 +7,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -34,10 +35,12 @@ func TestReleasedRouterCallsAndMonitor(t *testing.T) {
 	}))
 	defer receiver.Close()
 	db := environmentTestDB(t)
-	srv, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Upstreams: `{"edge":"` + receiver.URL + `/known"}`})
+	srv, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), Upstreams: `{"edge":"` + receiver.URL + `/known"}`})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeProjectionScopes(srv) })
+	envDB := mainEnvDB(t, srv)
 	h := srv.Handler(nil)
 	cookie := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	save := func(id, method, target string, limit bool) {
@@ -46,7 +49,7 @@ func TestReleasedRouterCallsAndMonitor(t *testing.T) {
 		name, value, typ, location := "X-Service-App", "prototype", "config", "header"
 		window := int32(1)
 		row := gateway.LimitConfig{ID: id, AppID: &app, AppKey: &key, Method: &method, URL: &target, Parameters: &[]gateway.Parameter{{Type: &typ, Target: &location, Name: &name, Value: &value}}, IsLimit: &limit, Limit: &map[string]*int32{"MINUTES": &window}, NeedAuthorize: new(true)}
-		if e := gateway.NewStore(db).SaveLimitConfig(t.Context(), row); e != nil {
+		if e := gateway.NewStore(envDB).SaveLimitConfig(t.Context(), row); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -99,7 +102,7 @@ func TestReleasedRouterCallsAndMonitor(t *testing.T) {
 	}
 	var monitors, samples int
 	var leaked bool
-	if e := db.QueryRow(`SELECT (SELECT count(*) FROM gateway_calls WHERE has_monitor),(SELECT count(*) FROM gateway_calls WHERE has_preview),EXISTS(SELECT 1 FROM gateway_calls WHERE preview_payload::text LIKE '%client-only%' OR preview_payload::text LIKE '%execution%')`).Scan(&monitors, &samples, &leaked); e != nil || monitors < 5 || samples != 3 || leaked {
+	if e := envDB.QueryRow(`SELECT (SELECT count(*) FROM gateway_calls WHERE has_monitor),(SELECT count(*) FROM gateway_calls WHERE has_preview),EXISTS(SELECT 1 FROM gateway_calls WHERE preview_payload::text LIKE '%client-only%' OR preview_payload::text LIKE '%execution%')`).Scan(&monitors, &samples, &leaked); e != nil || monitors < 5 || samples != 3 || leaked {
 		t.Fatalf("monitor %d samples %d leaked %v error %v", monitors, samples, leaked, e)
 	}
 	if _, e := db.Exec("UPDATE iam_memberships SET role='viewer' WHERE user_id='initial-admin' AND project_id='main'"); e != nil {
@@ -120,10 +123,11 @@ func TestReleasedRouterCallsAndMonitor(t *testing.T) {
 
 func TestOriginalFileTransferReassemblesAndSurvivesRetry(t *testing.T) {
 	db := environmentTestDB(t)
-	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword})
+	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")})
 	if e != nil {
 		t.Fatal(e)
 	}
+	t.Cleanup(func() { closeProjectionScopes(s) })
 	h := s.Handler(nil)
 	cookie := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	up := func(id, part, value string) string {

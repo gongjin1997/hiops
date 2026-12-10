@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -42,10 +43,12 @@ func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: delivery.Options{CredentialKey: key}})
+	s, err := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), Delivery: delivery.Options{CredentialKey: key}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeProjectionScopes(s) })
+	envDB := mainEnvDB(t, s)
 	handler := s.Handler(nil)
 	admin := loginProjectionUser(t, handler, "admin")
 	otherSession := loginProjectionUser(t, handler, "admin")
@@ -60,11 +63,11 @@ func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`INSERT INTO node_salt_masters(id,endpoint,address,username,secret,properties,creator,updater)
+	if _, err = envDB.Exec(`INSERT INTO node_salt_masters(id,endpoint,address,username,secret,properties,creator,updater)
  OVERRIDING SYSTEM VALUE VALUES(1,$1,$2::inet,$3,$4,'{}','fixture','fixture')`, master.URL, ip, account, encrypted); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`INSERT INTO cmdb_instances(kind,id,payload) VALUES
+	if _, err = envDB.Exec(`INSERT INTO cmdb_instances(kind,id,payload) VALUES
  ('node_asset_inventory','compat-node-a',jsonb_build_object(
  'id','compat-node-a','appid','main','registeredName','node-a','registeredAddress','192.0.2.221','observedAt',clock_timestamp(),
  'snapshot','{"managedFiles":[{"application":"main","environment":"staging","status":"present","artifactBytes":19}]}'::jsonb))`); err != nil {
@@ -149,7 +152,7 @@ func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
 	if masterCalls.Load() != 1 || out["data"].([]any)[0].(map[string]any)["targetResult"].([]any)[0].(map[string]any)["code"] != float64(0) {
 		t.Fatal("registered master did not receive native probe", out, masterCalls.Load())
 	}
-	if err := db.QueryRow(`SELECT running FROM node_salt_masters WHERE id=1`).Scan(&state); err != nil || state != "ok" {
+	if err := envDB.QueryRow(`SELECT running FROM node_salt_masters WHERE id=1`).Scan(&state); err != nil || state != "ok" {
 		t.Fatal("master receipt was not persisted", state, err)
 	}
 }

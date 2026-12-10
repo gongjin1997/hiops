@@ -7,6 +7,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 		Delivery:    delivery.Options{CredentialKey: strings.Repeat("38", 32)},
 	})
 	db := server.DB
+	envDB := mainEnvDB(t, server)
 	admin := loginProjectionUser(t, handler, "admin")
 	approver := loginProjectionUser(t, handler, grantProjectionUser(t, handler, admin, "main", "foundation-approver", "admin").Username)
 	operator := loginProjectionUser(t, handler, grantProjectionUser(t, handler, admin, "main", "foundation-operator", "operator").Username)
@@ -273,9 +275,9 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	in.AgentTag = 1
 	checkRejected("old-special-agent-tag", notRegistered, in)
 	in.AgentTag = 0
-	control(db, `UPDATE software_transfer_files SET sha256=decode(repeat('a',64),'hex') WHERE appid=$1 AND pathname=$2`, mainApp, object)
+	control(envDB, `UPDATE software_transfer_files SET sha256=decode(repeat('a',64),'hex') WHERE appid=$1 AND pathname=$2`, mainApp, object)
 	checkRejected("forged-upload-digest", "当前环境的源文件摘要与实际上传字节不符", in)
-	control(db, `UPDATE software_transfer_files SET sha256=sha256(contents) WHERE appid=$1 AND pathname=$2`, mainApp, object)
+	control(envDB, `UPDATE software_transfer_files SET sha256=sha256(contents) WHERE appid=$1 AND pathname=$2`, mainApp, object)
 	control(db, `WITH permission AS (
  INSERT INTO iam_policy_permissions(env,code,name,creator,updater) VALUES('main','fixture.salt','Fixture Salt','initial-admin','initial-admin') RETURNING id
  ) INSERT INTO iam_policy_rules(env,method,uri,perm_id,creator,updater) SELECT 'main','POST',$1,id,'initial-admin','initial-admin' FROM permission`, originalSaltAPI)
@@ -287,7 +289,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 
 	var count int
 	var consumed bool
-	err = db.QueryRow(`SELECT (SELECT count(*) FROM ops_jobs) + (SELECT count(*) FROM ops_basic_targets) +
+	err = envDB.QueryRow(`SELECT (SELECT count(*) FROM ops_jobs) + (SELECT count(*) FROM ops_basic_targets) +
  (SELECT count(*) FROM node_basic_salt_targets) + (SELECT count(*) FROM audit_env_events WHERE action='basicom.sendfile'),
  EXISTS(SELECT 1 FROM approval_risk_orders WHERE id IN ($1,$2) AND consumed_at IS NOT NULL)`, order, operatorOrder).
 		Scan(&count, &consumed)
@@ -329,7 +331,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 		ordinal                                                              int
 		started, noNativeIdentity                                            bool
 	)
-	err = db.QueryRow(`SELECT t.id,b.app_id,b.asset_id,b.grant_id::text,b.master_id,b.master_revision,b.minion_id,b.rule_version::text,
+	err = envDB.QueryRow(`SELECT t.id,b.app_id,b.asset_id,b.grant_id::text,b.master_id,b.master_revision,b.minion_id,b.rule_version::text,
  b.source,b.destination,b.sha256,b.backup_path,b.phase,b.attributes_started,b.attributes_step,t.ordinal,t.environment,
  t.node_id IS NULL AND t.credential_hash IS NULL AND b.salt_job IS NULL AND b.claim_id IS NULL AND b.claim_until IS NULL
  AND b.effective_owner IS NULL AND b.effective_group IS NULL
@@ -343,7 +345,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 		t.Fatalf("queued snapshot differs: target=%s app=%s asset=%s grant=%s master=%d revision=%d minion=%s rule=%s source=%s targetPath=%s digest=%s backup=%s phase=%s attributesStarted=%t step=%s ordinal=%d environment=%s noNativeIdentity=%t: %v",
 			saltTargetID, app, asset, binding, master, revision, minion, pinnedRule, source, targetPath, calculated, backupPath, phase, started, attributesStep, ordinal, environment, noNativeIdentity, err)
 	}
-	err = db.QueryRow(`SELECT t.ordinal,t.environment FROM ops_basic_targets t
+	err = envDB.QueryRow(`SELECT t.ordinal,t.environment FROM ops_basic_targets t
  JOIN ops_tasks native ON native.id=t.task JOIN ops_basic_targets salt ON salt.id=$2 AND salt.task=native.parent_oid
  WHERE t.job=$1 AND t.transport='agent' AND t.node_id=$3 AND t.credential_hash=$4`, job, saltTargetID, node.ID, tokenDigest(node.Token)).
 		Scan(&ordinal, &environment)
@@ -402,13 +404,13 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 			t.Fatalf("parallel mixed job not accepted: HTTP %d %s", result.Code, result.Body)
 		}
 	}
-	err = db.QueryRow(`SELECT count(*) FROM node_basic_salt_targets b JOIN ops_basic_targets t ON t.id=b.target
+	err = envDB.QueryRow(`SELECT count(*) FROM node_basic_salt_targets b JOIN ops_basic_targets t ON t.id=b.target
  JOIN ops_basic_targets n ON n.job=t.job AND n.task=t.task AND n.ordinal=t.ordinal AND n.transport='agent'
  WHERE b.asset_id=$1 AND b.backup_path<>$2`, salt.asset, backupPath).Scan(&count)
 	if err != nil || count != 2 {
 		t.Fatalf("parallel targets did not share tasks or reserve distinct backup versions: %d %v", count, err)
 	}
-	control(db, "UPDATE node_salt_masters SET revision=revision+1 WHERE id=$1", mainMaster)
+	control(envDB, "UPDATE node_salt_masters SET revision=revision+1 WHERE id=$1", mainMaster)
 	w = request(admin, nil, "", "main", route, "master-rotated", in)
 	if w.Code != 200 || decode(w)["message"] != noMatchingRule {
 		t.Fatalf("old rule survived a master revision change: HTTP %d %s", w.Code, w.Body)
@@ -452,7 +454,17 @@ func TestFoundationSaltMigrationPreservesNativeRowsPostgres(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
+	adminHash, err := hashAccountPassword(testEnvironmentPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO users(id,username,name,password_hash,is_admin,account_status)
+ VALUES('initial-admin','admin','平台管理员',$1,true,'active') ON CONFLICT DO NOTHING`, adminHash); err != nil {
+		t.Fatal(err)
+	}
 	_, err = db.Exec(`
+ INSERT INTO projects(id,name) VALUES('main','默认环境') ON CONFLICT DO NOTHING;
+ INSERT INTO memberships(project_id,user_id,role) VALUES('main','initial-admin','admin') ON CONFLICT DO NOTHING;
  DELETE FROM sys_data_dictionary_t WHERE dic_parent_code='filePermission' AND dic_code IN ('0600','0644','0640');
  INSERT INTO sys_data_dictionary_t(dic_code,dic_name,dic_parent_code,dic_order_num,created_by,last_updated_by)
  VALUES('0640','existing-mode-label','filePermission',65,'initial-admin','initial-admin');
@@ -466,20 +478,21 @@ func TestFoundationSaltMigrationPreservesNativeRowsPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	upgraded, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword})
+	upgraded, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer closeProjectionScopes(upgraded)
+	envDB := mainEnvDB(t, upgraded)
 	var preserved bool
-	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM ops_basic_targets WHERE id='historical-target'
+	err = envDB.QueryRow(`SELECT EXISTS(SELECT 1 FROM ops_basic_targets WHERE id='historical-target'
  AND transport='agent' AND node_id='known-node' AND credential_hash='known-hash' AND lease_hash='old-lease'
  AND receipt='{"message":"keep"}' AND status='running') AND NOT EXISTS(SELECT 1 FROM node_basic_salt_targets)`).Scan(&preserved)
 	if err != nil || !preserved {
 		t.Fatalf("v94 changed native identity or in-flight receipt: %t %v", preserved, err)
 	}
 	var modes bool
-	err = db.QueryRow(`SELECT count(*)=3 AND bool_and(CASE code
+	err = envDB.QueryRow(`SELECT count(*)=3 AND bool_and(CASE code
  WHEN '0640' THEN name='existing-mode-label' AND order_num=65
  WHEN '0600' THEN name='-rw-------' WHEN '0644' THEN name='-rw-r--r--' END)
  FROM config_dictionaries WHERE namespace='platform' AND parent_code='filePermission' AND code IN ('0600','0640','0644')`).Scan(&modes)

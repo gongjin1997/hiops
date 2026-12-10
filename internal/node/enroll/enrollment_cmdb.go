@@ -30,9 +30,6 @@ func (s *Service) withEnrollmentAsset(ctx context.Context, tx *sql.Tx, binding *
 		}
 		return nil
 	}
-	if binding.project == s.legacyProject() {
-		return check()
-	}
 	var namespace string
 	if err := tx.QueryRowContext(ctx, "SELECT namespace FROM env_storages WHERE environment_id=$1", binding.project).Scan(&namespace); err != nil {
 		return err

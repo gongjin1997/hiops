@@ -77,9 +77,16 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 		}
 		return result
 	}
+	envDB := mainEnvDB(t, s)
 	exec := func(q string, args ...any) {
 		t.Helper()
 		if _, err := s.DB.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	execEnv := func(q string, args ...any) {
+		t.Helper()
+		if _, err := envDB.ExecContext(ctx, q, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -104,8 +111,8 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec("INSERT INTO config_files(id,appid,group_name,file_name,current_version) VALUES($1,'another-application','fixture', $2,0)", sameSchemaForeign, name)
-	exec("INSERT INTO config_file_revisions(file_id,revision,contents) VALUES($1,0,$2)", sameSchemaForeign, foreignContents)
+	execEnv("INSERT INTO config_files(id,appid,group_name,file_name,current_version) VALUES($1,'another-application','fixture', $2,0)", sameSchemaForeign, name)
+	execEnv("INSERT INTO config_file_revisions(file_id,revision,contents) VALUES($1,0,$2)", sameSchemaForeign, foreignContents)
 
 	raw, err := json.Marshal([]deploypkg.IACFileRule{
 		{Environment: env, App: app, User: "fixture", Source: "stack-config", Reference: conf, Destination: dir + "/" + name, Mode: "0640"},
@@ -221,7 +228,7 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	assertJobs := func(n int) {
 		t.Helper()
 		var queue, work, logs int
-		if err := s.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM ops_basic_jobs WHERE starts_with(fingerprint,$1)),
+		if err := envDB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM ops_basic_jobs WHERE starts_with(fingerprint,$1)),
  (SELECT count(*) FROM deploy_stack_config_works),
  (SELECT count(*) FROM deploy_stack_logs WHERE family='dp_stack_log_t')`, stackConfigFileFingerprintPrefix).Scan(&queue, &work, &logs); err != nil ||
 			queue != n || work != n || logs != n {
@@ -279,13 +286,13 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	}
 	// Fail after consuming the request grant and inserting its native queue,
 	// but before persisting the private work row. All changes must roll back.
-	exec(`CREATE FUNCTION fixture_reject_stack_work() RETURNS trigger LANGUAGE plpgsql AS $$
+	execEnv(`CREATE FUNCTION fixture_reject_stack_work() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN RAISE EXCEPTION 'fixture work row rejection'; END $$;
  CREATE TRIGGER fixture_reject_stack_work BEFORE INSERT ON deploy_stack_config_works FOR EACH ROW EXECUTE FUNCTION fixture_reject_stack_work()`)
 	submit(target, authenticated, headers, 200, "201")
 	assertJobs(0)
 	assertConsumed(false)
-	exec("DROP TRIGGER fixture_reject_stack_work ON deploy_stack_config_works")
+	execEnv("DROP TRIGGER fixture_reject_stack_work ON deploy_stack_config_works")
 	id := portalText(submit(target, authenticated, headers, 200, "200"), "jobId")
 	if id == "" {
 		t.Fatal("original approved request did not return a stack log identifier")

@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 
+	"github.com/lib/pq"
 	"hiops/internal/httpx"
 )
 
@@ -41,6 +43,23 @@ func FreshDB(t testing.TB, dsn string) *sql.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		// Drop any isolated environment schemas registered by this test's control schema.
+		for _, tbl := range []string{"env_storages"} {
+			rows, qErr := admin.Query(`SELECT namespace FROM ` + pq.QuoteIdentifier(schema) + `.` + tbl)
+			if qErr == nil {
+				var namespaces []string
+				for rows.Next() {
+					var ns string
+					if rows.Scan(&ns) == nil && (strings.HasPrefix(ns, "env_") || strings.Contains(ns, "_env_")) {
+						namespaces = append(namespaces, ns)
+					}
+				}
+				_ = rows.Close()
+				for _, ns := range namespaces {
+					_, _ = admin.Exec("DROP SCHEMA IF EXISTS " + pq.QuoteIdentifier(ns) + " CASCADE")
+				}
+			}
+		}
 		if _, e := admin.Exec("DROP SCHEMA " + schema + " CASCADE"); e != nil {
 			t.Errorf("cleanup test schema: %v", e)
 		}

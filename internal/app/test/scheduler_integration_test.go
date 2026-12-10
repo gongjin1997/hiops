@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -28,7 +29,7 @@ import (
 func TestPeriodicServiceCheckExecutionMetricsAndIncidentAlertPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openTestDB(t)
-	s, err := app.New(ctx, db, app.Options{
+	s, err := New(ctx, db, app.Options{
 		AdminPassword: "Sched-Periodic!2026",
 		Delivery:      delivery.Options{CredentialKey: strings.Repeat("51", 32)},
 	})
@@ -151,7 +152,7 @@ func TestPeriodicServiceCheckExecutionMetricsAndIncidentAlertPostgres(t *testing
 func TestEngineeringCheckDelayAttemptsIntervalAndNonBlockingQueuePostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openTestDB(t)
-	s, err := app.New(ctx, db, app.Options{
+	s, err := New(ctx, db, app.Options{
 		AdminPassword: "Sched-Eng!2026",
 		Delivery:      delivery.Options{CredentialKey: strings.Repeat("52", 32)},
 	})
@@ -191,7 +192,8 @@ func TestEngineeringCheckDelayAttemptsIntervalAndNonBlockingQueuePostgres(t *tes
 	}, admin, http.StatusOK, nil)
 
 	// Seed two separate engineering projects in the SAME environment ("main").
-	if _, err := db.ExecContext(ctx, `
+	envDB := mainEnvDB(t, s)
+	if _, err := envDB.ExecContext(ctx, `
 INSERT INTO delivery_projects(id, name, version) VALUES
  ('eng-slow-p', '慢检查工程', '1.0.0'),
  ('eng-fast-p', '快推进工程', '1.0.0');
@@ -276,8 +278,8 @@ INSERT INTO delivery_service_logs(id, project_id, app_id, service_id, service_na
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		var fastStatus, slowStatus string
-		_ = db.QueryRowContext(ctx, `SELECT status FROM delivery_service_logs WHERE id='svc-fast'`).Scan(&fastStatus)
-		_ = db.QueryRowContext(ctx, `SELECT status FROM delivery_service_logs WHERE id='svc-slow'`).Scan(&slowStatus)
+		_ = envDB.QueryRowContext(ctx, `SELECT status FROM delivery_service_logs WHERE id='svc-fast'`).Scan(&fastStatus)
+		_ = envDB.QueryRowContext(ctx, `SELECT status FROM delivery_service_logs WHERE id='svc-slow'`).Scan(&slowStatus)
 		if fastFinishedAt.IsZero() && fastStatus == "success" {
 			fastFinishedAt = time.Now()
 		}
@@ -291,7 +293,7 @@ INSERT INTO delivery_service_logs(id, project_id, app_id, service_id, service_na
 	}
 
 	var slowStatus, slowDoc string
-	if err := db.QueryRowContext(ctx, `SELECT status, start_result FROM delivery_service_logs WHERE id='svc-slow'`).Scan(&slowStatus, &slowDoc); err != nil {
+	if err := envDB.QueryRowContext(ctx, `SELECT status, start_result FROM delivery_service_logs WHERE id='svc-slow'`).Scan(&slowStatus, &slowDoc); err != nil {
 		t.Fatal(err)
 	}
 	if slowStatus != "success" {
@@ -324,7 +326,7 @@ func TestWebhookCrashReconcileMaintenancePartitionsAndStatusAPIPostgres(t *testi
 	ctx := t.Context()
 	db := openTestDB(t)
 	credKey := strings.Repeat("53", 32)
-	s, err := app.New(ctx, db, app.Options{
+	s, err := New(ctx, db, app.Options{
 		AdminPassword: "Sched-Ops!2026",
 		Delivery:      delivery.Options{CredentialKey: credKey},
 	})
@@ -493,7 +495,7 @@ func TestMigrationV129FreshReplayAndUpgradePostgres(t *testing.T) {
 		uTx.Rollback()
 		t.Fatalf("apply up to v128 failed: %v", err)
 	}
-	if _, err := uTx.ExecContext(ctx, `INSERT INTO env_environments(id, name) VALUES('up-env', '升级环境')`); err != nil {
+	if _, err := uTx.ExecContext(ctx, `INSERT INTO projects(id, name) VALUES('up-env', '升级环境')`); err != nil {
 		uTx.Rollback()
 		t.Fatal(err)
 	}
@@ -541,7 +543,7 @@ func TestRetentionSettingsAndPurgeAllCategoriesPostgres(t *testing.T) {
 	t.Cleanup(func() { audit.SetActiveAuditSigner(nil) })
 
 	db := openTestDB(t)
-	s, err := app.New(ctx, db, app.Options{
+	s, err := New(ctx, db, app.Options{
 		AdminPassword: "Retain-Admin!2026",
 		Delivery:      delivery.Options{CredentialKey: strings.Repeat("62", 32)},
 	})
@@ -611,40 +613,41 @@ VALUES ('main', $1, 'system', 'sys', 'sys', 'retention.test.env.old', 'test', 'o
 		t.Fatalf("seed old env audit row: %v", err)
 	}
 
-	// 4b. Execution logs (ops_job_log_t + ops_task_log_t): 5 expired (multi-batch w/ batchSize=2) + 1 fresh.
-	if _, err := db.ExecContext(ctx, `INSERT INTO ops_jobs (job_oid, job_name, appid, status, timeout, apply_type) VALUES ('job-ret-1', 'ret-job', 'main', 'SUCCESS', 60, 0)`); err != nil {
-		t.Fatalf("seed ops_job_t: %v", err)
+	// 4b. Execution logs (ops_job_logs + ops_task_logs): 5 expired (multi-batch w/ batchSize=2) + 1 fresh.
+	envDB := mainEnvDB(t, s)
+	if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_jobs (job_oid, job_name, appid, status, timeout, apply_type) VALUES ('job-ret-1', 'ret-job', 'main', 'SUCCESS', 60, 0)`); err != nil {
+		t.Fatalf("seed ops_jobs: %v", err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO ops_tasks (id, job_oid, status, task_type, created_date) VALUES ('task-ret-1', 'job-ret-1', 'SUCCESS', 'SCRIPT', now())`); err != nil {
-		t.Fatalf("seed ops_task_t: %v", err)
+	if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_tasks (id, job_oid, status, task_type, created_date) VALUES ('task-ret-1', 'job-ret-1', 'SUCCESS', 'SCRIPT', now())`); err != nil {
+		t.Fatalf("seed ops_tasks: %v", err)
 	}
 	for i := 1; i <= 5; i++ {
-		if _, err := db.ExecContext(ctx, `INSERT INTO ops_job_logs (id, job_oid, running_log, created_date, created_by)
+		if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_job_logs (id, job_oid, running_log, created_date, created_by)
 VALUES ($1, 'job-ret-1', 'old log', now() - interval '30 days', 'tester')`, fmt.Sprintf("jlog-old-%d", i)); err != nil {
-			t.Fatalf("seed old ops_job_log_t: %v", err)
+			t.Fatalf("seed old ops_job_logs: %v", err)
 		}
-		if _, err := db.ExecContext(ctx, `INSERT INTO ops_task_logs (task_oid, executed_result, status, server_name, created_date)
+		if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_task_logs (task_oid, executed_result, status, server_name, created_date)
 VALUES ('task-ret-1', 'old task log', 'SUCCESS', 'node-1', now() - interval '30 days')`); err != nil {
-			t.Fatalf("seed old ops_task_log_t: %v", err)
+			t.Fatalf("seed old ops_task_logs: %v", err)
 		}
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO ops_job_logs (id, job_oid, running_log, created_date, created_by)
+	if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_job_logs (id, job_oid, running_log, created_date, created_by)
 VALUES ('jlog-fresh', 'job-ret-1', 'fresh log', now() - interval '2 days', 'tester')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO ops_task_logs (task_oid, executed_result, status, server_name, created_date)
+	if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_task_logs (task_oid, executed_result, status, server_name, created_date)
 VALUES ('task-ret-1', 'fresh task log', 'SUCCESS', 'node-1', now() - interval '2 days')`); err != nil {
 		t.Fatal(err)
 	}
 
 	// 4c. Gateway calls: 3 expired + 1 fresh.
 	for i := 1; i <= 3; i++ {
-		if _, err := db.ExecContext(ctx, `INSERT INTO gateway_calls (id, project_id, rule_id, rule_name, caller_id, method, request_path, created_at)
+		if _, err := envDB.ExecContext(ctx, `INSERT INTO gateway_calls (id, project_id, rule_id, rule_name, caller_id, method, request_path, created_at)
 VALUES ($1, 'main', 'r1', 'rule-1', 'u1', 'GET', '/v1/test', now() - interval '20 days')`, fmt.Sprintf("gw-old-%d", i)); err != nil {
 			t.Fatalf("seed old gateway_calls: %v", err)
 		}
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO gateway_calls (id, project_id, rule_id, rule_name, caller_id, method, request_path, created_at)
+	if _, err := envDB.ExecContext(ctx, `INSERT INTO gateway_calls (id, project_id, rule_id, rule_name, caller_id, method, request_path, created_at)
 VALUES ('gw-fresh', 'main', 'r1', 'rule-1', 'u1', 'GET', '/v1/test', now() - interval '2 days')`); err != nil {
 		t.Fatal(err)
 	}
@@ -681,7 +684,7 @@ VALUES ('wh-old-del', 'main', 'change', 'ch-1', 'created', 'https://example.inva
 	snap2 := agentproto.InventorySnapshot{Hostname: "host-a", OS: "linux", Arch: "amd64", CPUCount: 8, MemoryBytes: 16 << 30}
 	snapB := agentproto.InventorySnapshot{Hostname: "host-b", OS: "linux", Arch: "amd64", CPUCount: 2, MemoryBytes: 4 << 30}
 	recordSnap := func(nodeID, host, addr string, snap agentproto.InventorySnapshot) {
-		tx, err := db.BeginTx(ctx, nil)
+		tx, err := envDB.BeginTx(ctx, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -695,54 +698,54 @@ VALUES ('wh-old-del', 'main', 'change', 'ch-1', 'created', 'https://example.inva
 	}
 	recordSnap("node-a", "host-a", "10.0.0.1", snap1)
 	var obs1 string
-	if err := db.QueryRowContext(ctx, `SELECT payload->>'observedAt' FROM cmdb_instances WHERE kind=$1 AND id='node-a'`, cmdb.NodeAssetInventoryKind).Scan(&obs1); err != nil {
+	if err := envDB.QueryRowContext(ctx, `SELECT payload->>'observedAt' FROM cmdb_instances WHERE kind=$1 AND id='node-a'`, cmdb.NodeAssetInventoryKind).Scan(&obs1); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(2 * time.Millisecond)
 	// Identical snapshot must NOT create a second history row, but MUST refresh observedAt.
 	recordSnap("node-a", "host-a", "10.0.0.1", snap1)
 	var snapCountA int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM cmdb_inventory_snapshots WHERE node_id='node-a'`).Scan(&snapCountA); err != nil || snapCountA != 1 {
+	if err := envDB.QueryRowContext(ctx, `SELECT count(*) FROM cmdb_inventory_snapshots WHERE node_id='node-a'`).Scan(&snapCountA); err != nil || snapCountA != 1 {
 		t.Fatalf("unchanged snapshot should not write duplicate row: count=%d err=%v", snapCountA, err)
 	}
 	var obs2 string
-	if err := db.QueryRowContext(ctx, `SELECT payload->>'observedAt' FROM cmdb_instances WHERE kind=$1 AND id='node-a'`, cmdb.NodeAssetInventoryKind).Scan(&obs2); err != nil || obs2 == obs1 {
+	if err := envDB.QueryRowContext(ctx, `SELECT payload->>'observedAt' FROM cmdb_instances WHERE kind=$1 AND id='node-a'`, cmdb.NodeAssetInventoryKind).Scan(&obs2); err != nil || obs2 == obs1 {
 		t.Fatalf("unchanged snapshot should refresh observedAt: obs1=%q obs2=%q err=%v", obs1, obs2, err)
 	}
 	// Changed snapshot MUST append a new history row.
 	recordSnap("node-a", "host-a", "10.0.0.1", snap2)
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM cmdb_inventory_snapshots WHERE node_id='node-a'`).Scan(&snapCountA); err != nil || snapCountA != 2 {
+	if err := envDB.QueryRowContext(ctx, `SELECT count(*) FROM cmdb_inventory_snapshots WHERE node_id='node-a'`).Scan(&snapCountA); err != nil || snapCountA != 2 {
 		t.Fatalf("changed snapshot should append row: count=%d err=%v", snapCountA, err)
 	}
 	recordSnap("node-b", "host-b", "10.0.0.2", snapB)
 	// Backdate all snapshots past 15-day retention; purge must keep latest for node-a AND sole snapshot for node-b.
-	if _, err := db.ExecContext(ctx, `UPDATE cmdb_inventory_snapshots SET observed_at = now() - interval '30 days' WHERE node_id='node-b'`); err != nil {
+	if _, err := envDB.ExecContext(ctx, `UPDATE cmdb_inventory_snapshots SET observed_at = now() - interval '30 days' WHERE node_id='node-b'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE cmdb_inventory_snapshots SET observed_at = now() - interval '40 days'
+	if _, err := envDB.ExecContext(ctx, `UPDATE cmdb_inventory_snapshots SET observed_at = now() - interval '40 days'
 WHERE id = (SELECT min(id) FROM cmdb_inventory_snapshots WHERE node_id='node-a')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE cmdb_inventory_snapshots SET observed_at = now() - interval '25 days'
+	if _, err := envDB.ExecContext(ctx, `UPDATE cmdb_inventory_snapshots SET observed_at = now() - interval '25 days'
 WHERE id = (SELECT max(id) FROM cmdb_inventory_snapshots WHERE node_id='node-a')`); err != nil {
 		t.Fatal(err)
 	}
 	// Verify cmdb_instances_host_lookup_idx exists (replaces legacy_cmdb_host_lookup_idx after v137).
 	var hostIdxExists bool
-	if err := db.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances_host_lookup_idx') IS NOT NULL`).Scan(&hostIdxExists); err != nil || !hostIdxExists {
+	if err := envDB.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances_host_lookup_idx') IS NOT NULL`).Scan(&hostIdxExists); err != nil || !hostIdxExists {
 		t.Fatalf("cmdb_instances_host_lookup_idx missing: exists=%v err=%v", hostIdxExists, err)
 	}
 
 	// 4g. Abandoned incomplete manual upload sessions (+ parts cascade).
 	manualTbl := retention.ManualUploadTable()
 	manualPartTbl := "delivery_manual_parts"
-	if _, err := db.ExecContext(ctx, `INSERT INTO `+manualTbl+` (app, actor, token, version, indexed, origin, record_id, created_at, updated_at)
+	if _, err := envDB.ExecContext(ctx, `INSERT INTO `+manualTbl+` (app, actor, token, version, indexed, origin, record_id, created_at, updated_at)
 VALUES ('main', 'u1', 'tok-abandoned', '1.0', false, '', NULL, now() - interval '24 hours', now() - interval '24 hours'),
        ('main', 'u1', 'tok-completed', '1.0', false, 'ok.tar', 'rec-1', now() - interval '24 hours', now() - interval '24 hours'),
        ('main', 'u1', 'tok-active', '1.0', false, '', NULL, now() - interval '1 hour', now() - interval '1 hour')`); err != nil {
 		t.Fatalf("seed manual_upload: %v", err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO `+manualPartTbl+` (app, actor, token, part_key, sha, contents)
+	if _, err := envDB.ExecContext(ctx, `INSERT INTO `+manualPartTbl+` (app, actor, token, part_key, sha, contents)
 VALUES ('main', 'u1', 'tok-abandoned', 'p1', decode('00','hex'), decode('01','hex')),
        ('main', 'u1', 'tok-active', 'p1', decode('00','hex'), decode('02','hex'))`); err != nil {
 		t.Fatalf("seed manual_part: %v", err)
@@ -765,10 +768,10 @@ VALUES ('an-old-1', 'main', 'change', 'ch-1', 'u1', 'created', 'old', now() - in
 	}
 
 	// Verify exact surviving counts across every single category.
-	assertCount := func(query string, want int) {
+	assertCountDB := func(q *sql.DB, query string, want int) {
 		t.Helper()
 		var got int
-		if err := db.QueryRowContext(ctx, query).Scan(&got); err != nil {
+		if err := q.QueryRowContext(ctx, query).Scan(&got); err != nil {
 			t.Fatalf("count query %q failed: %v", query, err)
 		}
 		if got != want {
@@ -784,18 +787,18 @@ VALUES ('an-old-1', 'main', 'change', 'ch-1', 'u1', 'created', 'old', now() - in
 			t.Fatalf("expired audit partition %s should have been dropped: exists=%v err=%v", p, exists, err)
 		}
 	}
-	assertCount(`SELECT count(*) FROM ops_job_logs`, 1)
-	assertCount(`SELECT count(*) FROM ops_task_logs`, 1)
-	assertCount(`SELECT count(*) FROM gateway_calls`, 1)
-	assertCount(`SELECT count(*) FROM observe_check_runs`, 1)
-	assertCount(`SELECT count(*) FROM observe_check_results`, 1)
-	assertCount(`SELECT count(*) FROM observe_check_minute_stats`, 1)
-	assertCount(`SELECT count(*) FROM approval_webhook_deliveries`, 2) // pending + fresh delivered
-	assertCount(`SELECT count(*) FROM cmdb_inventory_snapshots WHERE node_id='node-a'`, 1)
-	assertCount(`SELECT count(*) FROM cmdb_inventory_snapshots WHERE node_id='node-b'`, 1)
-	assertCount(`SELECT count(*) FROM `+manualTbl, 2) // completed + active
-	assertCount(`SELECT count(*) FROM `+manualPartTbl, 1)
-	assertCount(`SELECT count(*) FROM approval_notifications`, 1)
+	assertCountDB(envDB, `SELECT count(*) FROM ops_job_logs`, 1)
+	assertCountDB(envDB, `SELECT count(*) FROM ops_task_logs`, 1)
+	assertCountDB(envDB, `SELECT count(*) FROM gateway_calls`, 1)
+	assertCountDB(db, `SELECT count(*) FROM observe_check_runs`, 1)
+	assertCountDB(db, `SELECT count(*) FROM observe_check_results`, 1)
+	assertCountDB(db, `SELECT count(*) FROM observe_check_minute_stats`, 1)
+	assertCountDB(db, `SELECT count(*) FROM approval_webhook_deliveries`, 2) // pending + fresh delivered
+	assertCountDB(envDB, `SELECT count(*) FROM cmdb_inventory_snapshots WHERE node_id='node-a'`, 1)
+	assertCountDB(envDB, `SELECT count(*) FROM cmdb_inventory_snapshots WHERE node_id='node-b'`, 1)
+	assertCountDB(envDB, `SELECT count(*) FROM `+manualTbl, 2) // completed + active
+	assertCountDB(envDB, `SELECT count(*) FROM `+manualPartTbl, 1)
+	assertCountDB(db, `SELECT count(*) FROM approval_notifications`, 1)
 
 	// 6. Verify signed platform audit entries for retention settings update, audit partition purges, and batched purges.
 	var settingsAudits, partPurgeAudits, batchPurgeAudits int
@@ -843,12 +846,15 @@ FROM audit_platform_logs`).Scan(&settingsAudits, &partPurgeAudits, &batchPurgeAu
 func TestMigrationsV130AndV131FreshReplayAndUpgrade(t *testing.T) {
 	ctx := t.Context()
 	all := app.SchemaMigrations()
-	var pre130 []store.Migration
-	var v130And131 []store.Migration
+	var pre130, upTo131, v130And131 []store.Migration
 	for _, m := range all {
 		if m.Version < 130 {
 			pre130 = append(pre130, m)
-		} else {
+		}
+		if m.Version <= 131 {
+			upTo131 = append(upTo131, m)
+		}
+		if m.Version == 130 || m.Version == 131 {
 			v130And131 = append(v130And131, m)
 		}
 	}
@@ -856,13 +862,13 @@ func TestMigrationsV130AndV131FreshReplayAndUpgrade(t *testing.T) {
 		t.Fatalf("expected migrations v130 and v131, found %d", len(v130And131))
 	}
 
-	// 1. Fresh install + idempotent DDL replay.
+	// 1. Fresh install up to v131 + idempotent DDL replay + upgrade to latest.
 	freshDB := openTestDB(t)
 	tx, err := freshDB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ApplyMigrations(ctx, tx, all); err != nil {
+	if err := store.ApplyMigrations(ctx, tx, upTo131); err != nil {
 		tx.Rollback()
 		t.Fatalf("fresh install failed: %v", err)
 	}
@@ -882,8 +888,19 @@ func TestMigrationsV130AndV131FreshReplayAndUpgrade(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	txLatest, err := freshDB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyMigrations(ctx, txLatest, all); err != nil {
+		txLatest.Rollback()
+		t.Fatalf("upgrade to latest failed: %v", err)
+	}
+	if err := txLatest.Commit(); err != nil {
+		t.Fatal(err)
+	}
 
-	// 2. Step upgrade v129 -> v131 with pre-existing manual_upload & CMDB host rows.
+	// 2. Step upgrade v129 -> latest with pre-existing manual_upload & CMDB host rows.
 	upDB := openTestDB(t)
 	uTx, err := upDB.BeginTx(ctx, nil)
 	if err != nil {
@@ -893,8 +910,13 @@ func TestMigrationsV130AndV131FreshReplayAndUpgrade(t *testing.T) {
 		uTx.Rollback()
 		t.Fatalf("apply pre130 failed: %v", err)
 	}
+	if _, err := uTx.ExecContext(ctx, `INSERT INTO projects(id, name) VALUES('main', '默认环境') ON CONFLICT DO NOTHING`); err != nil {
+		uTx.Rollback()
+		t.Fatal(err)
+	}
+	legacyManualTbl := store.LegacyTablePrefix + "manual_upload"
 	manualTbl := retention.ManualUploadTable()
-	if _, err := uTx.ExecContext(ctx, `INSERT INTO `+manualTbl+` (app, actor, token, version, indexed)
+	if _, err := uTx.ExecContext(ctx, `INSERT INTO `+legacyManualTbl+` (app, actor, token, version, indexed)
 VALUES ('main', 'u1', 'tok-pre-130', '1.0', false)`); err != nil {
 		uTx.Rollback()
 		t.Fatalf("seed pre130 manual_upload: %v", err)
@@ -914,36 +936,50 @@ VALUES ('cmdb_host_t', 'h-pre-130', '{"id":"h-pre-130","appid":"main","host_name
 	}
 	if err := store.ApplyMigrations(ctx, uTx2, all); err != nil {
 		uTx2.Rollback()
-		t.Fatalf("upgrade v129->v131 failed: %v", err)
+		t.Fatalf("upgrade v129->latest failed: %v", err)
 	}
 	if err := uTx2.Commit(); err != nil {
 		t.Fatal(err)
 	}
 
-	var createdAt, updatedAt time.Time
-	if err := upDB.QueryRowContext(ctx, `SELECT created_at, updated_at FROM `+manualTbl+` WHERE token='tok-pre-130'`).Scan(&createdAt, &updatedAt); err != nil || createdAt.IsZero() || updatedAt.IsZero() {
-		t.Fatalf("v130 manual_upload timestamp backfill failed: created=%v updated=%v err=%v", createdAt, updatedAt, err)
+	var mainNS string
+	if err := upDB.QueryRowContext(ctx, `SELECT namespace FROM env_storages WHERE environment_id='main'`).Scan(&mainNS); err != nil || !strings.HasPrefix(mainNS, store.EnvSchemaPrefix) {
+		t.Fatalf("expected main migrated into env_<hash>, got %q err=%v", mainNS, err)
 	}
-	for _, obj := range []string{
-		"cmdb_inventory_snapshots",
-		"cmdb_instances_host_lookup_idx",
-		"ops_job_log_created_idx",
-		"ops_task_log_created_idx",
-		"observe_check_runs_finished_idx",
-		"approval_webhook_deliveries_retention_idx",
-		"approval_notifications_retention_idx",
-	} {
-		var exists bool
-		if err := upDB.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, obj).Scan(&exists); err != nil || !exists {
-			t.Fatalf("schema object %s missing after upgrade to latest: exists=%v err=%v", obj, exists, err)
+	vTx, err := upDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vTx.Rollback()
+	if err := store.WithEnvironmentScope(ctx, vTx, mainNS, func() error {
+		var createdAt, updatedAt time.Time
+		if err := vTx.QueryRowContext(ctx, `SELECT created_at, updated_at FROM `+manualTbl+` WHERE token='tok-pre-130'`).Scan(&createdAt, &updatedAt); err != nil || createdAt.IsZero() || updatedAt.IsZero() {
+			t.Fatalf("v130 manual_upload timestamp backfill failed: created=%v updated=%v err=%v", createdAt, updatedAt, err)
 		}
-	}
-	var migratedHost string
-	if err := upDB.QueryRowContext(ctx, `SELECT payload->>'host_name' FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='h-pre-130'`).Scan(&migratedHost); err != nil || migratedHost != "srv-1" {
-		t.Fatalf("pre-130 host did not migrate into cmdb_instances: %q (%v)", migratedHost, err)
-	}
-	var legacyExists bool
-	if err := upDB.QueryRowContext(ctx, `SELECT to_regclass('legacy_cmdb_documents') IS NOT NULL`).Scan(&legacyExists); err != nil || legacyExists {
-		t.Fatalf("legacy_cmdb_documents should be dropped after v137: exists=%v err=%v", legacyExists, err)
+		for _, obj := range []string{
+			"cmdb_inventory_snapshots",
+			"cmdb_instances_host_lookup_idx",
+			"ops_job_log_created_idx",
+			"ops_task_log_created_idx",
+			"observe_check_runs_finished_idx",
+			"approval_webhook_deliveries_retention_idx",
+			"approval_notifications_retention_idx",
+		} {
+			var exists bool
+			if err := vTx.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, obj).Scan(&exists); err != nil || !exists {
+				t.Fatalf("schema object %s missing after upgrade to latest: exists=%v err=%v", obj, exists, err)
+			}
+		}
+		var migratedHost string
+		if err := vTx.QueryRowContext(ctx, `SELECT payload->>'host_name' FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='h-pre-130'`).Scan(&migratedHost); err != nil || migratedHost != "srv-1" {
+			t.Fatalf("pre-130 host did not migrate into cmdb_instances: %q (%v)", migratedHost, err)
+		}
+		var legacyExists bool
+		if err := vTx.QueryRowContext(ctx, `SELECT to_regclass('legacy_cmdb_documents') IS NOT NULL`).Scan(&legacyExists); err != nil || legacyExists {
+			t.Fatalf("legacy_cmdb_documents should be dropped after v137: exists=%v err=%v", legacyExists, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

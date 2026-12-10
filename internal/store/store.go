@@ -77,14 +77,49 @@ func LockReleaseProject(ctx context.Context, tx *sql.Tx, project string) error {
 	return err
 }
 
+// EnvSchemaPrefix is the canonical schema name prefix for isolated environment schemas (P4-12, 方案 3.6).
+const EnvSchemaPrefix = "env_"
+
 // WithEnvironmentTables restricts unqualified SQL to the requested schema
-// namespace during action and restores the previous search_path afterwards.
+// namespace during action (for PerEnvironment DDL migrations) and restores the previous search_path afterwards.
 func WithEnvironmentTables(ctx context.Context, tx *sql.Tx, namespace string, action func() error) error {
 	var prior string
 	if err := tx.QueryRowContext(ctx, "SHOW search_path").Scan(&prior); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "SET LOCAL search_path TO "+pq.QuoteIdentifier(namespace)+",pg_catalog"); err != nil {
+		return err
+	}
+	err := action()
+	_, restoreErr := tx.ExecContext(ctx, "SELECT pg_catalog.set_config('search_path',$1,true)", prior)
+	if err != nil {
+		return err
+	}
+	return restoreErr
+}
+
+// WithEnvironmentScope switches tx's search_path to <namespace>,<control_schema>,pg_catalog
+// for runtime queries so both environment tables and control-plane tables are visible,
+// then restores the previous search_path on return.
+func WithEnvironmentScope(ctx context.Context, tx *sql.Tx, namespace string, action func() error) error {
+	var prior, base string
+	if err := tx.QueryRowContext(ctx, "SELECT current_setting('search_path'), current_schema()").Scan(&prior, &base); err != nil {
+		return err
+	}
+	if base == namespace {
+		return action()
+	}
+	var control string
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT n.nspname FROM pg_catalog.pg_class c
+ JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+ WHERE c.oid=to_regclass('env_storages')), current_schema())`).Scan(&control); err != nil {
+		return err
+	}
+	path := pq.QuoteIdentifier(namespace) + ",pg_catalog"
+	if control != "" && control != namespace {
+		path = pq.QuoteIdentifier(namespace) + "," + pq.QuoteIdentifier(control) + ",pg_catalog"
+	}
+	if _, err := tx.ExecContext(ctx, "SET LOCAL search_path TO "+path); err != nil {
 		return err
 	}
 	err := action()
@@ -116,7 +151,7 @@ func WithEnvironmentTablesIfScoped(ctx context.Context, tx *sql.Tx, project stri
 	if err != nil {
 		return err
 	}
-	return WithEnvironmentTables(ctx, tx, namespace, action)
+	return WithEnvironmentScope(ctx, tx, namespace, action)
 }
 
 // AuthorizeChange locks the environment row and verifies that user id holds at least requested role.

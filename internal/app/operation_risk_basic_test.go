@@ -8,15 +8,18 @@ import (
 
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 )
 
 func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 	db := environmentTestDB(t)
-	s, err := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword, LegacyAppID: "risk-app"})
+	s, err := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), LegacyAppID: "risk-app"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeProjectionScopes(s) })
+	envDB := mainEnvDB(t, s)
 	h := s.Handler(nil)
 	operator := loginProjectionUser(t, h, "admin")
 	approvedBy := grantProjectionUser(t, h, operator, "main", "basic-approver", "admin")
@@ -104,12 +107,12 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 	request("POST", basicAPI+"pushfile/start", in, cookies, headers, 403)
 	var used bool
 	var count int
-	if err = db.QueryRow(`SELECT consumed_at IS NOT NULL,(SELECT count(*) FROM ops_basic_targets WHERE node_id='risk-node')
+	if err = envDB.QueryRow(`SELECT consumed_at IS NOT NULL,(SELECT count(*) FROM ops_basic_targets WHERE node_id='risk-node')
  FROM approval_risk_orders WHERE id=$1`, order).Scan(&used, &count); err != nil || !used || count != 1 {
 		t.Fatalf("consumed=%v target rows=%d err=%v", used, count, err)
 	}
 
-	if _, err = db.Exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,filename,storage_location,source)
+	if _, err = envDB.Exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,filename,storage_location,source)
  VALUES('risk-file','risk-app','risk-app','repository','sample.txt','sample.txt','risk/sample.txt','` + httpx.LegacyStoreType + `');
  INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id)
  VALUES('risk-app','/risk/sample.txt',decode('74657374','hex'),decode(repeat('a',64),'hex'),'admin');`); err != nil {
@@ -167,7 +170,7 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 				t.Fatal(result)
 			}
 			request("POST", url, input, auth, headers, 403)
-			if err := db.QueryRow(`SELECT o.consumed_at IS NOT NULL,(
+			if err := envDB.QueryRow(`SELECT o.consumed_at IS NOT NULL,(
  SELECT count(*) FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
  WHERE t.node_id='risk-node' AND j.kind=$2) FROM approval_risk_orders o WHERE o.id=$1`, process, item.kind).
 				Scan(&used, &count); err != nil || !used || count != 1 {

@@ -48,7 +48,7 @@ func TestFoundationSaltRecoveryAndDestinationOrderPostgres(t *testing.T) {
 	}
 	// A separate system settings request is admitted while the ordinary
 	// operation owns the destination. It must not preempt or deadlock its child.
-	api := s.newOriginalAgentAPI()
+	api := f.envServer().newOriginalAgentAPI()
 	other, err := api.SubmitSaltFile(f.browser(), saltScope{External: map[string]int64{first.Grant(): 1}},
 		saltActionInput{Client: "local_async", Args: []string{source, destination}, Targets: json.RawMessage(`["queue-site-host"]`)})
 	if err != nil {
@@ -79,8 +79,9 @@ func TestFoundationSaltRecoveryAndDestinationOrderPostgres(t *testing.T) {
 	if _, err := s.currentSaltFileAuthority(ctx, child); err != nil {
 		t.Fatal("current parent didn't authorize its child", err)
 	}
+	envDB := mainEnvDB(t, s)
 	var count int
-	if err := s.DB.QueryRow("SELECT count(*) FROM node_salt_file_jobs").Scan(&count); err != nil || count != 2 {
+	if err := envDB.QueryRow("SELECT count(*) FROM node_salt_file_jobs").Scan(&count); err != nil || count != 2 {
 		t.Fatal("unexpected job count", count, err)
 	}
 	// Expire the parent after its child has been claimed but before the
@@ -93,7 +94,7 @@ func TestFoundationSaltRecoveryAndDestinationOrderPostgres(t *testing.T) {
 		t.Fatal("parent expiration", err)
 	}
 	var status, phase string
-	if err := s.DB.QueryRow(`SELECT t.status,p.phase FROM ops_basic_targets t JOIN node_basic_salt_targets p ON p.target=t.id WHERE t.id=$1`, first.ID()).Scan(&status, &phase); err != nil || status != "fail" || phase != "finished" {
+	if err := envDB.QueryRow(`SELECT t.status,p.phase FROM ops_basic_targets t JOIN node_basic_salt_targets p ON p.target=t.id WHERE t.id=$1`, first.ID()).Scan(&status, &phase); err != nil || status != "fail" || phase != "finished" {
 		t.Fatal("expired target retained an active phase", status, phase, err)
 	}
 }

@@ -25,9 +25,16 @@ func TestLegacyMaintenanceUsesCalendarAndPreservesCurrentRows(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer closeProjectionScopes(s)
+	envDB := mainEnvDB(t, s)
 	exec := func(q string, args ...any) {
 		t.Helper()
 		if _, e := db.Exec(q, args...); e != nil {
+			t.Fatal(e)
+		}
+	}
+	execEnv := func(q string, args ...any) {
+		t.Helper()
+		if _, e := envDB.Exec(q, args...); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -35,6 +42,13 @@ func TestLegacyMaintenanceUsesCalendarAndPreservesCurrentRows(t *testing.T) {
 		t.Helper()
 		var n int
 		if e = db.QueryRow(q).Scan(&n); e != nil || n != want {
+			t.Fatal(q, n, want, e)
+		}
+	}
+	countEnv := func(q string, want int) {
+		t.Helper()
+		var n int
+		if e = envDB.QueryRow(q).Scan(&n); e != nil || n != want {
 			t.Fatal(q, n, want, e)
 		}
 	}
@@ -50,9 +64,9 @@ func TestLegacyMaintenanceUsesCalendarAndPreservesCurrentRows(t *testing.T) {
 	exec("INSERT INTO audit_platform_logs(occurred_at,actor_id,action,resource_id) VALUES($1,'initial-admin','retention.old','old'),($2,'initial-admin','retention.fresh','fresh')", oldMonth, freshMonth)
 	const archives = `INSERT INTO delivery_parameter_versions(id,key_name,parameter_type,version_tag,version_time,appid) VALUES($1,$1,'service',$2,$3,'main')`
 	limit := time.Date(2023, 5, 1, 1, 0, 0, 0, config.Zone).UnixMilli()
-	exec(archives, "old", "project", limit-1)
-	exec(archives, "edge", "project", limit)
-	exec(archives, "last", "last", limit-1)
+	execEnv(archives, "old", "project", limit-1)
+	execEnv(archives, "edge", "project", limit)
+	execEnv(archives, "last", "last", limit-1)
 	if _, e = s.maintainLegacyDataAt(t.Context(), now.Add(-time.Minute)); e != nil {
 		t.Fatal(e)
 	}
@@ -62,7 +76,7 @@ func TestLegacyMaintenanceUsesCalendarAndPreservesCurrentRows(t *testing.T) {
 	}
 	count("SELECT count(*) FROM audit_platform_logs WHERE action='retention.old'", 0)
 	count("SELECT count(*) FROM audit_platform_logs WHERE action='retention.fresh'", 1)
-	count("SELECT count(*) FROM delivery_parameter_versions", 3)
+	countEnv("SELECT count(*) FROM delivery_parameter_versions", 3)
 	s.options.Maintenance.ArchiveMonths = 12
 	var wg sync.WaitGroup
 	out := make(chan bool, 2)
@@ -86,8 +100,8 @@ func TestLegacyMaintenanceUsesCalendarAndPreservesCurrentRows(t *testing.T) {
 	if claimed != 1 {
 		t.Fatal("monthly window claimed", claimed)
 	}
-	count("SELECT count(*) FROM delivery_parameter_versions WHERE id IN ('edge','last')", 2)
-	count("SELECT count(*) FROM delivery_parameter_versions WHERE id='old'", 0)
+	countEnv("SELECT count(*) FROM delivery_parameter_versions WHERE id IN ('edge','last')", 2)
+	countEnv("SELECT count(*) FROM delivery_parameter_versions WHERE id='old'", 0)
 	count("SELECT count(*) FROM env_maintenance_windows WHERE removed=1", 2)
 	if did, e := s.maintainLegacyDataAt(context.Background(), now.AddDate(0, -1, 0)); e != nil || did {
 		t.Fatal("clock regression replay", did, e)
@@ -100,7 +114,7 @@ func TestLegacyMaintenanceUsesCalendarAndPreservesCurrentRows(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	exec(archives, "parent-pending", "project", limit-1)
+	execEnv(archives, "parent-pending", "project", limit-1)
 	if _, e = child.db.Exec(archives, "child-old", "project", limit-1); e != nil {
 		t.Fatal(e)
 	}
@@ -111,5 +125,5 @@ func TestLegacyMaintenanceUsesCalendarAndPreservesCurrentRows(t *testing.T) {
 	if e = child.db.QueryRow("SELECT count(*) FROM delivery_parameter_versions WHERE id='child-old'").Scan(&remaining); e != nil || remaining != 0 {
 		t.Fatal(remaining, e)
 	}
-	count("SELECT count(*) FROM delivery_parameter_versions WHERE id='parent-pending'", 1)
+	countEnv("SELECT count(*) FROM delivery_parameter_versions WHERE id='parent-pending'", 1)
 }

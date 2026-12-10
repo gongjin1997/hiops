@@ -27,10 +27,10 @@ func TestSaltFileBackupClaimScopeAndWorkerPostgres(t *testing.T) {
 	f.exec(`INSERT INTO node_salt_file_rules(app_id,asset_id,source,destination,sha256,grant_id,master_revision,actor)
  SELECT app_id,asset_id,$3,$4,$5,grant_id,1,$6 FROM node_salt_minion_bindings WHERE app_id=$1 AND asset_id=$2`, app, asset, source, origin, strings.Repeat("a", 64), f.actor)
 	var grant string
-	if err := f.server.DB.QueryRow("SELECT grant_id::text FROM node_salt_minion_bindings WHERE asset_id=$1", asset).Scan(&grant); err != nil {
+	if err := mainEnvDB(t, f.server).QueryRow("SELECT grant_id::text FROM node_salt_minion_bindings WHERE asset_id=$1", asset).Scan(&grant); err != nil {
 		t.Fatal(err)
 	}
-	api := f.server.newOriginalAgentAPI()
+	api := f.envServer().newOriginalAgentAPI()
 	scope := saltScope{External: map[string]int64{grant: 1}}
 	files, err := api.ReadSaltFilePresence(f.browser(), scope, []saltPresenceTarget{node.NewSaltPresenceTarget(host)}, origin)
 	if err != nil || len(files) != 1 {

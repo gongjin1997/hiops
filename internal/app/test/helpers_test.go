@@ -129,7 +129,28 @@ type (
 type catalogItems[T any] = release.CatalogItems[T]
 
 func New(ctx context.Context, db *sql.DB, opts Options) (*Server, error) {
+	if opts.EnvironmentDSN == "" {
+		opts.EnvironmentDSN = os.Getenv("HIOPS_TEST_DATABASE_URL")
+	}
 	return app.New(ctx, db, opts)
+}
+
+func mainEnvDB(t *testing.T, s *Server) *sql.DB {
+	t.Helper()
+	db, err := s.OpenEnvironmentDB(t.Context(), s.LegacyProject())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+func mainEnvServer(t *testing.T, s *Server) *Server {
+	t.Helper()
+	envSrv, err := s.OpenEnvironment(t.Context(), s.LegacyProject())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return envSrv
 }
 func schemaMigrations() []schemaMigration { return app.SchemaMigrations() }
 func applySchema(ctx context.Context, tx *sql.Tx) error {
@@ -194,7 +215,7 @@ func environmentTestDB(t *testing.T) *sql.DB {
 }
 
 func environmentNamespace(base, id string) string {
-	return store.LegacyEnvSchemaPrefix + store.TokenDigest(base + "\x00" + id)[:32]
+	return store.EnvSchemaPrefix + store.TokenDigest(base + "\x00" + id)[:32]
 }
 
 func closeProjectionScopes(s *Server) { _ = s.Close() }
@@ -233,7 +254,7 @@ func projectionServer(t *testing.T, options Options) (*Server, http.Handler) {
 			t.Error(err)
 		}
 		for _, name := range names {
-			if _, err := db.Exec("DROP SCHEMA " + pq.QuoteIdentifier(name) + " CASCADE"); err != nil {
+			if _, err := db.Exec("DROP SCHEMA IF EXISTS " + pq.QuoteIdentifier(name) + " CASCADE"); err != nil {
 				t.Error(err)
 			}
 		}
@@ -521,6 +542,7 @@ func seedSaltHostFixture(t *testing.T, s *Server, key, endpoint, appID, asset, h
 	if err != nil {
 		t.Fatal(err)
 	}
+	envDB := mainEnvDB(t, s)
 	for _, stmt := range []struct {
 		q    string
 		args []any
@@ -532,12 +554,12 @@ func seedSaltHostFixture(t *testing.T, s *Server, key, endpoint, appID, asset, h
 		{`INSERT INTO node_salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
  VALUES($1,$2,$3,$4,701,$5,'initial-admin')`, []any{appID, asset, host, ip, minion}},
 	} {
-		if _, err := s.DB.Exec(stmt.q, stmt.args...); err != nil {
+		if _, err := envDB.Exec(stmt.q, stmt.args...); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var grant string
-	if err := s.DB.QueryRow(`SELECT grant_id::text FROM node_salt_minion_bindings WHERE app_id=$1 AND asset_id=$2`, appID, asset).Scan(&grant); err != nil {
+	if err := envDB.QueryRow(`SELECT grant_id::text FROM node_salt_minion_bindings WHERE app_id=$1 AND asset_id=$2`, appID, asset).Scan(&grant); err != nil {
 		t.Fatal(err)
 	}
 	return grant

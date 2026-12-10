@@ -8,15 +8,17 @@ import (
 
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 )
 
 func TestLegacyRiskApprovalProtectsInstallationHistory(t *testing.T) {
 	db := environmentTestDB(t)
-	s, err := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword})
+	s, err := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeProjectionScopes(s) })
 	h := s.Handler(nil)
 	admin := loginProjectionUser(t, h, "admin")
 	approverUser := grantProjectionUser(t, h, admin, "main", "risk-approver", "admin")

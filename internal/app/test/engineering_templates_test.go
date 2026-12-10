@@ -37,7 +37,9 @@ func claimTemplateForTest(ctx context.Context, db interface {
 
 func TestEngineeringTemplateClaimOrderAndSingleLock(t *testing.T) {
 	s, _ := projectionServer(t, Options{})
-	_, err := s.DB.Exec(`INSERT INTO delivery_projects(id,name,version,type) VALUES('claim-order','claim order','v1','deploy');
+	mainSrv := mainEnvServer(t, s)
+	envDB := mainSrv.DB
+	_, err := envDB.Exec(`INSERT INTO delivery_projects(id,name,version,type) VALUES('claim-order','claim order','v1','deploy');
  INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('claim-order','{"8":{"templateList":[]}}');
  INSERT INTO delivery_template_works(project,operation,entry_key,signature,requested,actor,state,lease,expires,created,validation_inputs) VALUES
  ('claim-order','validate','future','future','{}','initial-admin','snapshot_running','future-lease',now()+interval '1 hour','2025-01-01',decode('42','hex')),
@@ -53,7 +55,7 @@ func TestEngineeringTemplateClaimOrderAndSingleLock(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	first, err := s.DB.BeginTx(ctx, nil)
+	first, err := envDB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +66,7 @@ func TestEngineeringTemplateClaimOrderAndSingleLock(t *testing.T) {
 	}
 	// The first transaction still owns its claim. The waiting branch's head
 	// must stay available to a different claimant.
-	next, err := claimTemplateForTest(ctx, s.DB, "second-claim")
+	next, err := claimTemplateForTest(ctx, envDB, "second-claim")
 	if err != nil || next.Key() != "a-snapshot" || next.Stale() || len(next.Snapshot()) != 1 {
 		t.Fatalf("concurrent claim = %q, stale %t, err %v", next.Key(), next.Stale(), err)
 	}
@@ -72,31 +74,32 @@ func TestEngineeringTemplateClaimOrderAndSingleLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := job.WithOperationAndLease(job.Operation(), "expired-lease")
-	if finished, err := s.EngineeringService().FinishEngineeringTemplate(ctx, old, "unknown", portalInput{"status": "fail"}); err != nil || finished {
+	if finished, err := mainSrv.EngineeringService().FinishEngineeringTemplate(ctx, old, "unknown", portalInput{"status": "fail"}); err != nil || finished {
 		t.Fatalf("the pre-reclaim lease finished the import: %t, %v", finished, err)
 	}
-	legacy, err := claimTemplateForTest(ctx, s.DB, "third-claim")
+	legacy, err := claimTemplateForTest(ctx, envDB, "third-claim")
 	if err != nil || legacy.Key() != "z-legacy" || legacy.Stale() || legacy.Snapshot() != nil {
 		t.Fatalf("next legacy job = %q, stale %t, err %v", legacy.Key(), legacy.Stale(), err)
 	}
-	snapshot, err := claimTemplateForTest(ctx, s.DB, "fourth-claim")
+	snapshot, err := claimTemplateForTest(ctx, envDB, "fourth-claim")
 	if err != nil || snapshot.Key() != "expired-snapshot" || !snapshot.Stale() || len(snapshot.Snapshot()) != 1 {
 		t.Fatalf("expired snapshot job = %q, stale %t, err %v", snapshot.Key(), snapshot.Stale(), err)
 	}
-	if _, err := claimTemplateForTest(ctx, s.DB, "empty-claim"); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := claimTemplateForTest(ctx, envDB, "empty-claim"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("only live, missing-expiry or terminal rows should remain: %v", err)
 	}
 }
 
 func TestEngineeringTemplateClaimConcurrentWorkers(t *testing.T) {
 	s, _ := projectionServer(t, Options{})
+	envDB := mainEnvDB(t, s)
 	const workCount = 24
-	_, err := s.DB.Exec(`INSERT INTO delivery_projects(id,name,version,type) VALUES('claim-race','claim race','v1','deploy');
+	_, err := envDB.Exec(`INSERT INTO delivery_projects(id,name,version,type) VALUES('claim-race','claim race','v1','deploy');
  INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('claim-race','{}')`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.DB.Exec(`INSERT INTO delivery_template_works(project,operation,entry_key,signature,requested,actor,state,lease,expires,created,validation_inputs)
+	_, err = envDB.Exec(`INSERT INTO delivery_template_works(project,operation,entry_key,signature,requested,actor,state,lease,expires,created,validation_inputs)
  SELECT 'claim-race',CASE WHEN i%2=0 THEN 'import' ELSE 'validate' END,'key-'||i,'sig-'||i,'{}','initial-admin',
   (CASE WHEN i%2=0 THEN '' ELSE 'snapshot_' END)||(CASE WHEN i%3=0 THEN 'running' ELSE 'queued' END),
   CASE WHEN i%3=0 THEN 'previous-worker' END, CASE WHEN i%3=0 THEN now()-interval '2 minutes' END,
@@ -116,7 +119,7 @@ func TestEngineeringTemplateClaimConcurrentWorkers(t *testing.T) {
 	for range workCount {
 		go func() {
 			<-start
-			job, err := claimTemplateForTest(ctx, s.DB, uid())
+			job, err := claimTemplateForTest(ctx, envDB, uid())
 			results <- result{job, err}
 		}()
 	}
@@ -130,7 +133,7 @@ func TestEngineeringTemplateClaimConcurrentWorkers(t *testing.T) {
 		byKey[out.job.Key()] = true
 	}
 	var claimed int
-	err = s.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_template_works
+	err = envDB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_template_works
  WHERE project='claim-race' AND expires>clock_timestamp() AND lease<>'previous-worker'
  AND ((operation='import' AND state='running' AND validation_inputs IS NULL)
    OR (operation='validate' AND state='snapshot_running' AND validation_inputs IS NOT NULL))`).Scan(&claimed)
@@ -152,6 +155,8 @@ func TestEngineeringTemplateNativeValidationLifecycle(t *testing.T) {
 		return server
 	}
 	s := newServer()
+	defer s.Close()
+	mainDB := mainEnvDB(t, s)
 	h := s.Handler(nil)
 	session := loginProjectionUser(t, h, "admin")
 	var other systemEnvironmentView
@@ -188,12 +193,12 @@ func TestEngineeringTemplateNativeValidationLifecycle(t *testing.T) {
 		app("model", "model"), app("group", "GroupMODEL"),
 		app("absent", "model"), app("warn", "model"), app("valid-group", "groupModel"),
 	}
-	seedProject(db, rows)
+	seedProject(mainDB, rows)
 	seedProject(otherScope.DB, []portalInput{otherApp("scoped", "model")})
-	exec(db, `INSERT INTO delivery_parameter_versions(id,key_name,key_value,parameter_type,version_tag,appid,version_time,mapping) VALUES
+	exec(mainDB, `INSERT INTO delivery_parameter_versions(id,key_name,key_value,parameter_type,version_tag,appid,version_time,mapping) VALUES
 	 ('app-global','some.arg','global','global','last','main',1,NULL),
 	 ('app-empty','empty',' null ','global','last','main',1,NULL)`)
-	exec(db, `INSERT INTO deploy_templates(family,id,payload) VALUES
+	exec(mainDB, `INSERT INTO deploy_templates(family,id,payload) VALUES
 	 ('dp_appmodel_t','model','{"appId":"main","stepParams":[{"name":"some_arg"}]}'),
 	 ('dp_appmodel_t','group-member','{"appId":"main","stepParams":[{"name":"missing"}]}'),
 	 ('dp_appmodel_t','warn','{"appId":"main","stepParams":[{"name":"empty"}]}'),
@@ -228,13 +233,14 @@ func TestEngineeringTemplateNativeValidationLifecycle(t *testing.T) {
 	call(h, append(append([]string{}, ids...), "not-listed", "model"), "异步校验5个")
 	call(h, ids, "异步校验0个")
 	for _, id := range ids {
-		if out := mapField(progress(db), id); out["status"] != "run" {
+		if out := mapField(progress(mainDB), id); out["status"] != "run" {
 			t.Fatalf("%s not pending: %v", id, out)
 		}
 	}
-	exec(db, `UPDATE delivery_template_works SET state='snapshot_running',lease='interrupted',expires=now()-interval '1 minute'
+	exec(mainDB, `UPDATE delivery_template_works SET state='snapshot_running',lease='interrupted',expires=now()-interval '1 minute'
 	 WHERE project='grammar' AND entry_key='model'`)
 	restarted := newServer()
+	defer restarted.Close()
 	h = restarted.Handler(nil)
 	work := func(s *Server, expect bool) {
 		t.Helper()
@@ -246,14 +252,14 @@ func TestEngineeringTemplateNativeValidationLifecycle(t *testing.T) {
 		work(restarted, true)
 	}
 	work(restarted, false)
-	stage := progress(db)
+	stage := progress(mainDB)
 	statuses := map[string]string{"absent": "error", "group": "fail", "model": "success", "valid-group": "success", "warn": "warn"}
 	for id, want := range statuses {
 		if result := mapField(stage, id); result["status"] != want {
 			t.Errorf("%s = %v; want %s", id, result, want)
 		}
 		var persisted bool
-		err := db.QueryRow(`SELECT state='done' AND lease IS NULL AND result->>'status'=$2 FROM delivery_template_works
+		err := mainDB.QueryRow(`SELECT state='done' AND lease IS NULL AND result->>'status'=$2 FROM delivery_template_works
 		 WHERE project='grammar' AND operation='validate' AND entry_key=$1`, id, want).Scan(&persisted)
 		if err != nil || !persisted {
 			t.Errorf("%s receipt = %v, %v", id, persisted, err)
@@ -270,11 +276,11 @@ func TestEngineeringTemplateNativeValidationLifecycle(t *testing.T) {
 	work(restarted, false)
 	work(restartedScope, true)
 	work(restartedScope, false)
-	if mapField(progress(otherScope.DB), "scoped")["status"] != "fail" || mapField(progress(db), "model")["status"] != "success" {
+	if mapField(progress(otherScope.DB), "scoped")["status"] != "fail" || mapField(progress(mainDB), "model")["status"] != "success" {
 		t.Fatal("same project/template ID crossed environments")
 	}
 	call(h, []string{}, "校验清理完成")
-	if len(progress(otherScope.DB)) != 0 || len(progress(db)) != len(ids) {
+	if len(progress(otherScope.DB)) != 0 || len(progress(mainDB)) != len(ids) {
 		t.Fatal("clear crossed environments")
 	}
 	call(h, []string{"scoped"}, "异步校验1个")
@@ -314,7 +320,9 @@ func TestEngineeringTemplatesSelectAndImportVersionedFiles(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = db.Exec("INSERT INTO delivery_projects(id,name,version,description) VALUES('project-tpl','模板工程','7.0','工程说明')"); e != nil {
+	defer s.Close()
+	envDB := mainEnvDB(t, s)
+	if _, e = envDB.Exec("INSERT INTO delivery_projects(id,name,version,description) VALUES('project-tpl','模板工程','7.0','工程说明')"); e != nil {
 		t.Fatal(e)
 	}
 	h := s.Handler(nil)
@@ -341,7 +349,7 @@ func TestEngineeringTemplatesSelectAndImportVersionedFiles(t *testing.T) {
 		t.Fatal(imported)
 	}
 	var n int
-	if e = db.QueryRow("SELECT count(*) FROM deploy_templates WHERE id IN ('cache','worker') AND payload->>'appId'='main'").Scan(&n); e != nil || n != 2 {
+	if e = envDB.QueryRow("SELECT count(*) FROM deploy_templates WHERE id IN ('cache','worker') AND payload->>'appId'='main'").Scan(&n); e != nil || n != 2 {
 		t.Fatal("models were not imported", n, e)
 	}
 
@@ -410,9 +418,11 @@ func TestEngineeringTemplateQueueAndStageValidation(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	defer s.Close()
+	envDB := mainEnvDB(t, s)
 	exec := func(q string, args ...any) {
 		t.Helper()
-		if _, e := db.Exec(q, args...); e != nil {
+		if _, e := envDB.Exec(q, args...); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -435,7 +445,7 @@ func TestEngineeringTemplateQueueAndStageValidation(t *testing.T) {
 	progress := func() portalInput {
 		t.Helper()
 		var raw string
-		if e = db.QueryRow("SELECT deploy_preparation FROM delivery_project_progresses WHERE id='batch'").Scan(&raw); e != nil {
+		if e = envDB.QueryRow("SELECT deploy_preparation FROM delivery_project_progresses WHERE id='batch'").Scan(&raw); e != nil {
 			t.Fatal(e)
 		}
 		var value portalInput
@@ -525,9 +535,12 @@ func TestEngineeringTemplatePlatformValidationStepsAndScripts(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	defer s.Close()
+	mainSrv := mainEnvServer(t, s)
+	envDB := mainSrv.DB
 	exec := func(q string, args ...any) {
 		t.Helper()
-		if _, e := db.Exec(q, args...); e != nil {
+		if _, e := envDB.Exec(q, args...); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -544,14 +557,14 @@ func TestEngineeringTemplatePlatformValidationStepsAndScripts(t *testing.T) {
 		`{"appId":"main","steps":[{"stepType":"script","stepName":"初始化脚本","scriptType":"sh","execUser":"root","script":"#!/bin/sh\necho hiops-ok\n","hostInfos":"${limit}"}]}`)
 	exec(`INSERT INTO deploy_run_groups(family,id,payload) VALUES
  ('dp_appmodelgroup_t','group','{"appId":"main","stepParams":[{"name":"missing"}]}')`)
-	project, e := s.EngineeringService().TemplateProject(t.Context(), "upgrade")
+	project, e := mainSrv.EngineeringService().TemplateProject(t.Context(), "upgrade")
 	if e != nil {
 		t.Fatal(e)
 	}
 
 	check := func(row portalInput, want string) portalInput {
 		t.Helper()
-		out, e := s.EngineeringService().ValidateEngineeringTemplate(t.Context(), project, row, nil)
+		out, e := mainSrv.EngineeringService().ValidateEngineeringTemplate(t.Context(), project, row, nil)
 		if e != nil || out["status"] != want {
 			t.Fatal(out, e)
 		}
@@ -571,7 +584,7 @@ func TestEngineeringTemplatePlatformValidationStepsAndScripts(t *testing.T) {
 	}
 
 	// External IaC validation is rejected cleanly.
-	if _, e = s.EngineeringService().ValidateEngineeringTemplate(t.Context(), project, portalInput{"id": "remote", "name": "ordered", "version": "v1.0.0", "deployType": "iac", "mapping": "CUSTOM"}, nil); e == nil {
+	if _, e = mainSrv.EngineeringService().ValidateEngineeringTemplate(t.Context(), project, portalInput{"id": "remote", "name": "ordered", "version": "v1.0.0", "deployType": "iac", "mapping": "CUSTOM"}, nil); e == nil {
 		t.Fatal("expected external IaC validation to be rejected")
 	}
 
@@ -616,7 +629,7 @@ func TestEngineeringTemplatePlatformValidationStepsAndScripts(t *testing.T) {
 
 	// Foreign application is rejected.
 	row["appid"] = "unrelated"
-	if _, e = s.EngineeringService().ValidateEngineeringTemplate(t.Context(), project, row, nil); e == nil {
+	if _, e = mainSrv.EngineeringService().ValidateEngineeringTemplate(t.Context(), project, row, nil); e == nil {
 		t.Fatal("accepted foreign application")
 	}
 }
@@ -625,10 +638,12 @@ func TestEngineeringTemplatePlatformValidationStepsAndScripts(t *testing.T) {
 func TestEngineeringValidationApplicationOverlayAndLease(t *testing.T) {
 	key := strings.Repeat("49", 32)
 	s, handler := projectionServer(t, Options{Delivery: delivery.Options{CredentialKey: key}})
+	mainSrv := mainEnvServer(t, s)
+	envDB := mainSrv.DB
 	admin := loginProjectionUser(t, handler, "admin")
 	exec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := s.DB.Exec(query, args...); err != nil {
+		if _, err := envDB.Exec(query, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -658,7 +673,7 @@ INSERT INTO delivery_parameter_versions(id,key_name,key_value,mapping,parameter_
 	var jobProject, jobKey, jobSig, jobActor string
 	var jobSnapshot []byte
 	var meta string
-	err := s.DB.QueryRow(`SELECT project,entry_key,signature,actor,validation_inputs,requested::text FROM delivery_template_works
+	err := envDB.QueryRow(`SELECT project,entry_key,signature,actor,validation_inputs,requested::text FROM delivery_template_works
  WHERE entry_key='application' AND state='snapshot_queued'`).Scan(&jobProject, &jobKey, &jobSig, &jobActor, &jobSnapshot, &meta)
 	job := engineering.NewTemplateWork(jobProject, "", jobKey, jobSig, "", jobActor, nil, jobSnapshot)
 	if err != nil || len(job.Snapshot()) < 2 || job.Snapshot()[0] != validationInstallationKey || bytes.Contains(job.Snapshot(), []byte("accepted-before-delete")) ||
@@ -666,7 +681,7 @@ INSERT INTO delivery_parameter_versions(id,key_name,key_value,mapping,parameter_
 		t.Fatal("queue should have an authenticated snapshot and only the validation fields", err)
 	}
 	changed := job.WithKey("second")
-	if _, err := s.EngineeringService().CapturedValidationInputs(t.Context(), changed); err == nil {
+	if _, err := mainSrv.EngineeringService().CapturedValidationInputs(t.Context(), changed); err == nil {
 		t.Fatal("a different template opened the stored inputs")
 	}
 	exec(`UPDATE delivery_parameter_versions SET key_value='live-owner-value' WHERE id='overlaid';
@@ -681,7 +696,7 @@ INSERT INTO delivery_parameter_versions(id,key_name,key_value,mapping,parameter_
  WHERE entry_key='application'`)
 	// A stale worker cannot erase the new owner's encrypted inputs or receipt.
 	old := job.WithOperationAndLease("validate", "another-lease")
-	if done, e := s.EngineeringService().FinishEngineeringTemplate(t.Context(), old, "done", portalInput{"status": "error"}); done || e != nil {
+	if done, e := mainSrv.EngineeringService().FinishEngineeringTemplate(t.Context(), old, "done", portalInput{"status": "error"}); done || e != nil {
 		t.Fatal("stale completion changed the queue", e)
 	}
 	for range 2 {
@@ -691,7 +706,7 @@ INSERT INTO delivery_parameter_versions(id,key_name,key_value,mapping,parameter_
 	}
 	var raw []byte
 	var cleared bool
-	err = s.DB.QueryRow(`SELECT result,validation_inputs IS NULL FROM delivery_template_works WHERE entry_key='application' AND state='done'`).Scan(&raw, &cleared)
+	err = envDB.QueryRow(`SELECT result,validation_inputs IS NULL FROM delivery_template_works WHERE entry_key='application' AND state='done'`).Scan(&raw, &cleared)
 	var result portalInput
 	if err != nil || !cleared || json.Unmarshal(raw, &result) != nil || result["status"] != "success" || bytes.Contains(raw, []byte("private-input-value")) {
 		t.Fatalf("invalid terminal application receipt or snapshot not cleared: status=%v, cleared=%v, err=%v", result["status"], cleared, err)
@@ -705,7 +720,7 @@ INSERT INTO delivery_parameter_versions(id,key_name,key_value,mapping,parameter_
 	counts, errs := make([]int, 4), make([]error, 4)
 	for i := range counts {
 		wg.Go(func() {
-			counts[i], errs[i] = s.EngineeringService().QueueEngineeringTemplateValidations(t.Context(), engineering.NewProjectTemplate("timing", "", ""), "initial-admin", []string{"application"})
+			counts[i], errs[i] = mainSrv.EngineeringService().QueueEngineeringTemplateValidations(t.Context(), engineering.NewProjectTemplate("timing", "", ""), "initial-admin", []string{"application"})
 		})
 	}
 	wg.Wait()
@@ -725,11 +740,12 @@ INSERT INTO delivery_parameter_versions(id,key_name,key_value,mapping,parameter_
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer restarted.Close()
 	if done, err := restarted.ProcessEngineeringTemplates(t.Context()); !done || err != nil {
 		t.Fatal("key mismatch did not produce a terminal receipt", done, err)
 	}
 	var failure string
-	if err := s.DB.QueryRow(`SELECT result->>'message' FROM delivery_template_works
+	if err := envDB.QueryRow(`SELECT result->>'message' FROM delivery_template_works
  WHERE entry_key='application' AND result->>'status'='error' AND validation_inputs IS NULL`).Scan(&failure); err != nil || !strings.Contains(failure, "参数快照") {
 		t.Fatal("a changed deployment key substituted fresh values", err)
 	}
@@ -737,7 +753,9 @@ INSERT INTO delivery_parameter_versions(id,key_name,key_value,mapping,parameter_
 
 func TestEngineeringValidationBatchPreservesLegacyRows(t *testing.T) {
 	s, _ := projectionServer(t, Options{})
-	_, err := s.DB.Exec(`INSERT INTO delivery_projects(id,name,version,type) VALUES('batch','批量','1','deploy');
+	mainSrv := mainEnvServer(t, s)
+	envDB := mainSrv.DB
+	_, err := envDB.Exec(`INSERT INTO delivery_projects(id,name,version,type) VALUES('batch','批量','1','deploy');
  INSERT INTO delivery_project_progresses(id,deploy_preparation)
  SELECT 'batch',jsonb_build_object('8',jsonb_build_object('templateList',
    jsonb_agg(jsonb_build_object('id',i::text,'deployType','appDeploy','templateType','model','mapping','empty'))))::text
@@ -752,18 +770,18 @@ func TestEngineeringValidationBatchPreservesLegacyRows(t *testing.T) {
 		ids = append(ids, strconv.Itoa(i))
 	}
 	project := engineering.NewProjectTemplate("batch", "", "")
-	n, err := s.EngineeringService().QueueEngineeringTemplateValidations(t.Context(), project, "initial-admin", ids)
+	n, err := mainSrv.EngineeringService().QueueEngineeringTemplateValidations(t.Context(), project, "initial-admin", ids)
 	if err != nil || n != 129 {
 		t.Fatalf("bulk accepted %d (%v)", n, err)
 	}
 	var modern, old, unique int
-	err = s.DB.QueryRow(`SELECT count(*) FILTER(WHERE state='snapshot_queued' AND validation_inputs IS NOT NULL),
+	err = envDB.QueryRow(`SELECT count(*) FILTER(WHERE state='snapshot_queued' AND validation_inputs IS NOT NULL),
  count(*) FILTER(WHERE state='queued' AND signature='old-signature' AND validation_inputs IS NULL),
  count(DISTINCT validation_inputs) FROM delivery_template_works WHERE project='batch'`).Scan(&modern, &old, &unique)
 	if err != nil || modern != 129 || unique != 129 || old != 1 {
 		t.Fatalf("new=%d legacy=%d distinct=%d (%v)", modern, old, unique, err)
 	}
-	if err := s.EngineeringService().ClearEngineeringTemplateValidation(t.Context(), project, "initial-admin"); err != nil {
+	if err := mainSrv.EngineeringService().ClearEngineeringTemplateValidation(t.Context(), project, "initial-admin"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -774,11 +792,14 @@ func TestEngineeringValidationReadsGlobalsAndRechecksPermission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer s.Close()
+	mainSrv := mainEnvServer(t, s)
+	envDB := mainSrv.DB
 	h := s.Handler(nil)
 	admin := loginProjectionUser(t, h, "admin")
 	operator := grantProjectionUser(t, h, admin, "main", "template-operator", "operator")
 	session := loginProjectionUser(t, h, operator.Username)
-	_, err = db.Exec(`INSERT INTO delivery_projects(id,name,version,type) VALUES('local-job','local','v1','deploy');
+	_, err = envDB.Exec(`INSERT INTO delivery_projects(id,name,version,type) VALUES('local-job','local','v1','deploy');
  INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('local-job','{"8":{"templateList":[{"id":"native-tpl","name":"local","appid":"main","deployType":"appDeploy","templateType":"model","mapping":"site"}]}}');
  INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','native-tpl','{"appId":"main","stepParams":[{"name":"region"},{"name":"edition"}]}');
  INSERT INTO delivery_parameter_versions(id,key_name,key_value,version_tag,parameter_type,appid,mapping,version_time)
@@ -801,7 +822,7 @@ func TestEngineeringValidationReadsGlobalsAndRechecksPermission(t *testing.T) {
 			t.Fatal(done, err)
 		}
 		var raw []byte
-		if err := db.QueryRow(`SELECT result FROM delivery_template_works WHERE entry_key='native-tpl'
+		if err := envDB.QueryRow(`SELECT result FROM delivery_template_works WHERE entry_key='native-tpl'
  AND state='done' AND validation_inputs IS NULL`).Scan(&raw); err != nil {
 			t.Fatal(err)
 		}
@@ -812,7 +833,7 @@ func TestEngineeringValidationReadsGlobalsAndRechecksPermission(t *testing.T) {
 		return out
 	}
 	submit()
-	if _, err := db.Exec("DELETE FROM delivery_parameter_versions WHERE id='captured'"); err != nil {
+	if _, err := envDB.Exec("DELETE FROM delivery_parameter_versions WHERE id='captured'"); err != nil {
 		t.Fatal(err)
 	}
 	first := receipt()
@@ -830,7 +851,7 @@ func TestEngineeringValidationReadsGlobalsAndRechecksPermission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`UPDATE delivery_template_works SET validation_inputs=decode('00','hex') WHERE entry_key='native-tpl'`); err != nil {
+	if _, err := envDB.Exec(`UPDATE delivery_template_works SET validation_inputs=decode('00','hex') WHERE entry_key='native-tpl'`); err != nil {
 		t.Fatal(err)
 	}
 	denied := receipt()
@@ -838,10 +859,10 @@ func TestEngineeringValidationReadsGlobalsAndRechecksPermission(t *testing.T) {
 		t.Fatal("revoked action did not abort before reading snapshot", denied["status"], denied["message"])
 	}
 	// A former worker can finish after deletion of the project and its queue.
-	if _, err = db.Exec("DELETE FROM delivery_project_progresses WHERE id='local-job'"); err != nil {
+	if _, err = envDB.Exec("DELETE FROM delivery_project_progresses WHERE id='local-job'"); err != nil {
 		t.Fatal(err)
 	}
-	done, err := s.EngineeringService().FinishEngineeringTemplate(t.Context(), engineering.NewTemplateWork("local-job", "validate", "native-tpl", "", "stale", "", nil, nil), "done", portalInput{"status": "success"})
+	done, err := mainSrv.EngineeringService().FinishEngineeringTemplate(t.Context(), engineering.NewTemplateWork("local-job", "validate", "native-tpl", "", "stale", "", nil, nil), "done", portalInput{"status": "success"})
 	if done || err != nil {
 		t.Fatalf("late receipt after deletion: %v %v", done, err)
 	}
@@ -869,13 +890,15 @@ func TestModelFileAtomicTransportAndCancelPostgres(t *testing.T) {
 	binding := tokenDigest(strings.Join([]string{"iac-file-registration-v1", rule.Environment, rule.App, rule.User,
 		rule.Source, rule.Reference, rule.LocalFile, rule.Bucket, rule.Destination, rule.Mode, rule.SHA256}, "\x00"))
 	s, h := projectionServer(t, Options{IACFileRules: rules})
+	mainSrv := mainEnvServer(t, s)
+	envDB := mainSrv.DB
 	admin := loginProjectionUser(t, h, "admin")
 	actor := grantProjectionUser(t, h, admin, "main", "model-file-fixture-actor", "operator")
 	const membershipPath = testSystemEnvironments + "/main/members/"
 	const action = deploy.DeployPrefix + "/deployApp"
 	exec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := s.DB.ExecContext(ctx, query, args...); err != nil {
+		if _, err := envDB.ExecContext(ctx, query, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -886,14 +909,14 @@ func TestModelFileAtomicTransportAndCancelPostgres(t *testing.T) {
 	}
 	start := func() *sql.Tx {
 		t.Helper()
-		tx, err := s.DB.BeginTx(ctx, nil)
+		tx, err := envDB.BeginTx(ctx, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = tx.Rollback() })
 		return tx
 	}
-	backend := s.IACAgentBackend().ModelFiles
+	backend := mainSrv.IACAgentBackend().ModelFiles
 	tx := start()
 	bindings, err := backend.Bind(ctx, tx, rule.Environment, rule.App, actor.ID, action, hosts)
 	_ = tx.Rollback()
@@ -922,7 +945,7 @@ func TestModelFileAtomicTransportAndCancelPostgres(t *testing.T) {
 	assertCount := func(query string, count int) {
 		t.Helper()
 		var actual int
-		if err := s.DB.QueryRowContext(ctx, query, order.ID).Scan(&actual); err != nil || actual != count {
+		if err := envDB.QueryRowContext(ctx, query, order.ID).Scan(&actual); err != nil || actual != count {
 			t.Fatalf("visible queue count %d, want %d: %v", actual, count, err)
 		}
 	}

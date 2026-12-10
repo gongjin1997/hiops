@@ -20,10 +20,12 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 		t.Skip("set HIOPS_TEST_DATABASE_URL")
 	}
 	db := freshIntegrationDB(t, dsn)
-	s, err := New(context.Background(), db, Options{AdminPassword: "test-legacy-password", LegacyAppID: "trusted-app"})
+	s, err := New(context.Background(), db, Options{AdminPassword: "test-legacy-password", EnvironmentDSN: dsn, LegacyAppID: "trusted-app"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeProjectionScopes(s) })
+	envDB := mainEnvDB(t, s)
 	srv := httptest.NewServer(s.Handler(nil))
 	defer srv.Close()
 	jar, _ := cookiejar.New(nil)
@@ -66,7 +68,7 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 		t.Fatalf("create %v", created)
 	}
 	var owner, version string
-	e := db.QueryRow("SELECT created_by,version FROM delivery_projects WHERE name='fixture'").Scan(&owner, &version)
+	e := envDB.QueryRow("SELECT created_by,version FROM delivery_projects WHERE name='fixture'").Scan(&owner, &version)
 	if e != nil || owner != "initial-admin" || version != "1.0" {
 		t.Fatalf("unexpected project metadata %q %q %v", owner, version, e)
 	}
@@ -105,7 +107,7 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 		}
 	}
 	var pushTableExists bool
-	if e := db.QueryRow("SELECT to_regclass('legacy_cmdb_push') IS NOT NULL").Scan(&pushTableExists); e != nil || pushTableExists {
+	if e := envDB.QueryRow("SELECT to_regclass('legacy_cmdb_push') IS NOT NULL").Scan(&pushTableExists); e != nil || pushTableExists {
 		t.Fatalf("expected legacy_cmdb_push to be dropped in P4-04, exists=%v err=%v", pushTableExists, e)
 	}
 	provisionEnvironmentMember(t, request, "main", "old-viewer", "只读", "Legacy-Viewer-01", "viewer")

@@ -59,32 +59,43 @@ func TestSchedulePostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer s.Close()
+	envDB := mainEnvDB(t, s)
 	exec := func(query string, args ...any) {
 		t.Helper()
 		if _, err := db.ExecContext(ctx, query, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
+	envExec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := envDB.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, user := range []string{"initial-admin", "operator-a", "operator-b", "viewer"} {
 		if user != "initial-admin" {
 			role := "operator"
+			roleCode := "env_operator"
 			if user == "viewer" {
 				role = user
+				roleCode = "env_viewer"
 			}
 			exec(`INSERT INTO iam_users(id,username,name,password_hash) VALUES($1,$1,$1,'fixture')`, user)
 			exec(`INSERT INTO iam_memberships(project_id,user_id,role) VALUES('main',$1,$2)`, user, role)
+			exec(`INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by) SELECT 'bind-env-main-'||$1,'user',$1,id,'environment','main','','test' FROM iam_roles WHERE code=$2`, user, roleCode)
 		}
 		exec(`INSERT INTO iam_sessions(token_hash,user_id,expires_at) VALUES($1,$2,clock_timestamp()+interval '1 hour')`, tokenDigest("schedule-fixture-"+user), user)
 	}
 	for i := 1; i <= 2; i++ {
 		suffix := fmt.Sprint(i)
 		body := []byte("fixture payload " + suffix)
-		exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES($1,'main','main','release','package',$2,'fixture',$3,octet_length($4::bytea),'inline','inline://'||$1,'Release',$4::bytea)`, "artifact-"+suffix, suffix, releaseHash(body), body)
+		envExec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES($1,'main','main','release','package',$2,'fixture',$3,octet_length($4::bytea),'inline','inline://'||$1,'Release',$4::bytea)`, "artifact-"+suffix, suffix, releaseHash(body), body)
 		exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES($1,'main',$1,'staging','fixture',$2)`, "node-"+suffix, tokenDigest(suffix))
 	}
-	exec(`INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('settings','main','main','staging','staging','options','release',2)`)
+	envExec(`INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('settings','main','main','staging','staging','options','release',2)`)
 	for i := 1; i <= 2; i++ {
-		exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('settings',$2,$1,convert_to($3,'UTF8'),'utf8')`, fmt.Sprint("config-", i), i, fmt.Sprint("x=", i))
+		envExec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('settings',$2,$1,convert_to($3,'UTF8'),'utf8')`, fmt.Sprint("config-", i), i, fmt.Sprint("x=", i))
 	}
 	exec(`INSERT INTO flow_templates(project_id,id,name,revision) VALUES('main','fixture','workflow fixture',2)`)
 	spec := flowSpec{Name: "workflow fixture", Steps: []flowNode{{Key: "deploy", Kind: "deploy", After: []string{}, Release: &releaseInput{
@@ -213,6 +224,7 @@ func TestSchedulePostgres(t *testing.T) {
 	var revoked scheduleRecord
 	a.request("POST", "/schedules", "operator-a", "", in, 201, &revoked)
 	exec(`DELETE FROM iam_memberships WHERE project_id='main' AND user_id='operator-a'`)
+	exec(`DELETE FROM iam_bindings WHERE subject_type='user' AND subject_id='operator-a' AND scope_env_id='main'`)
 	if err := s.ExecuteDueSchedule(ctx, "main", revoked.ID, start.Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -224,6 +236,7 @@ func TestSchedulePostgres(t *testing.T) {
 	blocked := revokedPath + "/runs/" + detail.Occurrences[0].ID + "/replay"
 	a.request("POST", blocked, "initial-admin", "", nil, 403, nil)
 	exec(`INSERT INTO iam_memberships(project_id,user_id,role) VALUES('main','operator-a','operator')`)
+	exec(`INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by) SELECT 'bind-env-main-operator-a-restore','user','operator-a',id,'environment','main','','test' FROM iam_roles WHERE code='env_operator'`)
 	exec(`UPDATE env_apps SET restricted=true WHERE project_id='main' AND slug='demo'`)
 	a.request("POST", blocked, "initial-admin", "", nil, 403, nil)
 	exec(`INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by) SELECT 'bind-app-main-demo-op','user','operator-a',id,'application','main','demo','test' FROM iam_roles WHERE code='env_operator'`)
@@ -302,13 +315,18 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, e = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('n','main','fixture','staging','local','test');
- INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('cfg','main','main','staging','staging','settings','release',1);
+	defer s.Close()
+	envDB := mainEnvDB(t, s)
+	_, e = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('n','main','fixture','staging','local','test')`)
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, e = envDB.Exec(`INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('cfg','main','main','staging','staging','settings','release',1);
  INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('cfg',1,'v1',convert_to('old','UTF8'),'utf8')`)
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, e = db.Exec("INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES('art','main','main','release','software','1','file',$1,octet_length($2::bytea),'inline','inline://art','Release',$2::bytea)", tokenDigest("bytes"), []byte("bytes"))
+	_, e = envDB.Exec("INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES('art','main','main','release','software','1','file',$1,octet_length($2::bytea),'inline','inline://art','Release',$2::bytea)", tokenDigest("bytes"), []byte("bytes"))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -394,7 +412,7 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 		t.Fatalf("version arbitration: %v", counts)
 	}
 	var versions, taskCount int
-	if e = db.QueryRow("SELECT (SELECT count(*) FROM config_file_revisions WHERE file_id='cfg'),(SELECT count(*) FROM release_tasks)").Scan(&versions, &taskCount); e != nil || versions != 2 || taskCount != 1 {
+	if e = envDB.QueryRow("SELECT (SELECT count(*) FROM config_file_revisions WHERE file_id='cfg'),(SELECT count(*) FROM release_tasks)").Scan(&versions, &taskCount); e != nil || versions != 2 || taskCount != 1 {
 		t.Fatalf("versions=%d tasks=%d: %v", versions, taskCount, e)
 	}
 }

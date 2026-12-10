@@ -55,6 +55,8 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	defer s.Close()
+	envDB := mainEnvDB(t, s)
 	h := s.Handler(nil)
 	admin := loginProjectionUser(t, h, "admin")
 	// Explicitly allowlist local test fixture IP for user-supplied HTTP service checks (P4-15).
@@ -72,7 +74,7 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	}
 	exec := func(q string, args ...any) {
 		t.Helper()
-		if _, e := db.Exec(q, args...); e != nil {
+		if _, e := envDB.Exec(q, args...); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -135,7 +137,7 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	work(s, true)
 	work(s, false)
 	var first, second, receipt string
-	e = db.QueryRow(`SELECT (SELECT status FROM delivery_service_logs WHERE id='one'),(SELECT status FROM delivery_service_logs WHERE id='two'),callback_parameter::jsonb->>'jobId' FROM delivery_service_logs WHERE id='one'`).Scan(&first, &second, &receipt)
+	e = envDB.QueryRow(`SELECT (SELECT status FROM delivery_service_logs WHERE id='one'),(SELECT status FROM delivery_service_logs WHERE id='two'),callback_parameter::jsonb->>'jobId' FROM delivery_service_logs WHERE id='one'`).Scan(&first, &second, &receipt)
 	if e != nil || first != "success" || second != "create" || receipt == "" {
 		t.Fatal("pause did not preserve untouched service", first, second, receipt, e)
 	}
@@ -143,6 +145,7 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	defer again.Close()
 	work(again, false)
 	call("POST", "/skip/deploy/stop?"+project+"&id=one", nil, admin, true)
 	work(again, true)
@@ -159,7 +162,7 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	call("POST", single, nil, admin, true)
 	work(again, true)
 	var iacStatus string
-	if e = db.QueryRow("SELECT status FROM delivery_service_logs WHERE id='iac'").Scan(&iacStatus); e != nil || iacStatus != "fail" {
+	if e = envDB.QueryRow("SELECT status FROM delivery_service_logs WHERE id='iac'").Scan(&iacStatus); e != nil || iacStatus != "fail" {
 		t.Fatalf("retired iac deploy must fail closed, got %q (%v)", iacStatus, e)
 	}
 	// Native self-hosted service checks execute via the unified engineering.check worker with zero external providers.
@@ -175,10 +178,10 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	call("POST", "/cancel/batch?"+project, nil, admin, true)
 	work(again, false)
 	var records int
-	if e = db.QueryRow("SELECT count(*) FROM delivery_engineering_runs WHERE ended IS NOT NULL").Scan(&records); e != nil || records != 5 {
+	if e = envDB.QueryRow("SELECT count(*) FROM delivery_engineering_runs WHERE ended IS NOT NULL").Scan(&records); e != nil || records != 5 {
 		t.Fatal("durable receipts", records, e)
 	}
-	if e = db.QueryRow("SELECT start_result FROM delivery_service_logs WHERE id='one'").Scan(&receipt); e != nil || !strings.Contains(receipt, "service_check") {
+	if e = envDB.QueryRow("SELECT start_result FROM delivery_service_logs WHERE id='one'").Scan(&receipt); e != nil || !strings.Contains(receipt, "service_check") {
 		t.Fatalf("missing start service_check receipt %v %v", receipt, e)
 	}
 	if data := call("GET", "/taskid/list", nil, viewer, true); fmt.Sprint(data) != "[]" {
@@ -203,7 +206,7 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 		t.Fatal("overlapping test-all accepted")
 	}
 	var running int
-	if e = db.QueryRow("SELECT count(*) FROM delivery_engineering_runs WHERE ended IS NULL").Scan(&running); e != nil || running != 1 {
+	if e = envDB.QueryRow("SELECT count(*) FROM delivery_engineering_runs WHERE ended IS NULL").Scan(&running); e != nil || running != 1 {
 		t.Fatal("non-atomic test-all", running, e)
 	}
 	call("POST", "/cancel/single?"+project+"&id=iac", nil, admin, true)
@@ -218,11 +221,13 @@ func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	defer s.Close()
+	envDB := mainEnvDB(t, s)
 	h := s.Handler(nil)
 	admin := loginProjectionUser(t, h, "admin")
 	exec := func(q string, args ...any) {
 		t.Helper()
-		if _, e := db.Exec(q, args...); e != nil {
+		if _, e := envDB.Exec(q, args...); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -258,7 +263,7 @@ func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 	scheduleAndDrain()
 	scheduleAndDrain()
 	var release string
-	if e = db.QueryRow("SELECT callback_parameter::jsonb->>'releaseId' FROM delivery_service_logs WHERE id='service'").Scan(&release); e != nil || release == "" {
+	if e = envDB.QueryRow("SELECT callback_parameter::jsonb->>'releaseId' FROM delivery_service_logs WHERE id='service'").Scan(&release); e != nil || release == "" {
 		t.Fatal(release, e)
 	}
 	call("retry?id=service", nil, false)
@@ -273,17 +278,17 @@ func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 	}
 	call("goon?id=service", nil, true)
 	var serviceState string
-	if e = db.QueryRow("SELECT status FROM delivery_service_logs WHERE id='service'").Scan(&serviceState); e != nil || serviceState != "cancel" {
+	if e = envDB.QueryRow("SELECT status FROM delivery_service_logs WHERE id='service'").Scan(&serviceState); e != nil || serviceState != "cancel" {
 		t.Fatal("engineering cancel did not preserve the native receipt", serviceState, e)
 	}
 	cancelledRelease := release
 	call("retry?id=service", nil, true)
 	scheduleAndDrain()
-	if e = db.QueryRow("SELECT callback_parameter::jsonb->>'releaseId' FROM delivery_service_logs WHERE id='service'").Scan(&release); e != nil ||
+	if e = envDB.QueryRow("SELECT callback_parameter::jsonb->>'releaseId' FROM delivery_service_logs WHERE id='service'").Scan(&release); e != nil ||
 		release == "" || release == cancelledRelease {
 		t.Fatal("permitted retry did not create a distinct deployment", release, e)
 	}
-	if _, err := db.Exec("DELETE FROM delivery_service_logs WHERE id='service'"); err == nil {
+	if _, err := envDB.Exec("DELETE FROM delivery_service_logs WHERE id='service'"); err == nil {
 		t.Fatal("running engineering evidence was deleted")
 	}
 	api := httptest.NewServer(h)
@@ -353,7 +358,7 @@ func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 	scheduleAndDrain()
 	call("retry/batch", []string{"service", "missing-service"}, false)
 	var n int
-	if e = db.QueryRow("SELECT count(*) FROM delivery_engineering_runs WHERE ended IS NULL").Scan(&n); e != nil || n != 1 {
+	if e = envDB.QueryRow("SELECT count(*) FROM delivery_engineering_runs WHERE ended IS NULL").Scan(&n); e != nil || n != 1 {
 		t.Fatal("valid retry should be durable", n, e)
 	}
 	call("schedule", nil, true)
@@ -366,9 +371,11 @@ func TestEngineeringImportedGroupDeployAndRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer s.Close()
+	envDB := mainEnvDB(t, s)
 	h := s.Handler(nil)
 	admin := loginProjectionUser(t, h, "admin")
-	if _, err = db.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES ('group-eng','原运行组工程','1');
+	if _, err = envDB.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES ('group-eng','原运行组工程','1');
  INSERT INTO deploy_templates(family,id,payload) VALUES
  ('dp_appmodel_t','group-member','{"amId":"group-member","amName":"组内控制步骤","appId":"main","steps":[{"stepType":"startStep","stepName":"开始"}]}');
  INSERT INTO deploy_run_groups(family,id,payload) VALUES
@@ -389,7 +396,7 @@ func TestEngineeringImportedGroupDeployAndRetry(t *testing.T) {
 			t.Fatal(done, err)
 		}
 		var id, state, child string
-		err = db.QueryRow(`SELECT d.id,l.status,d.payload#>>'{groupMembers,0,jobId}' FROM delivery_service_logs l
+		err = envDB.QueryRow(`SELECT d.id,l.status,d.payload#>>'{groupMembers,0,jobId}' FROM delivery_service_logs l
  JOIN deploy_run_group_stacks d ON d.id=l.callback_parameter::jsonb->>'id'
  WHERE l.id='group-row' AND l.callback_parameter::jsonb->>'templateType'='groupModel' AND d.payload->>'appId'='main'`).Scan(&id, &state, &child)
 		if err != nil || state != "success" || child == "" || id == first {
@@ -419,6 +426,8 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			s, h := projectionServer(t, Options{IACFileRules: rules, Delivery: delivery.Options{CredentialKey: strings.Repeat("71", 32)}})
+			mainSrv := mainEnvServer(t, s)
+			envDB := mainSrv.DB
 			admin := loginProjectionUser(t, h, "admin")
 			actor := grantProjectionUser(t, h, admin, "main", "engineering-file-fixture", "operator")
 			owner := loginProjectionUser(t, h, actor.Username)
@@ -450,7 +459,7 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 			}
 			exec := func(q string, args ...any) {
 				t.Helper()
-				if _, err := s.DB.ExecContext(ctx, q, args...); err != nil {
+				if _, err := envDB.ExecContext(ctx, q, args...); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -511,7 +520,7 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 			submit("approved", headers, "200")
 			var run, snapshot string
 			var consumed bool
-			err = s.DB.QueryRowContext(ctx, "SELECT i.run_id,i.inputs,o.consumed_at IS NOT NULL FROM delivery_engineering_items i JOIN approval_risk_orders o ON o.id=$1 WHERE i.service='approved'", number).
+			err = envDB.QueryRowContext(ctx, "SELECT i.run_id,i.inputs,o.consumed_at IS NOT NULL FROM delivery_engineering_items i JOIN approval_risk_orders o ON o.id=$1 WHERE i.service='approved'", number).
 				Scan(&run, &snapshot, &consumed)
 			if err != nil || !consumed || strings.Contains(snapshot, forged) || strings.Contains(snapshot, number) || strings.Contains(snapshot, headers[httpx.LegacyRiskTokenHeader]) {
 				t.Fatalf("approval was not consumed and sealed: %v", err)
@@ -521,11 +530,11 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 				if err := json.Unmarshal([]byte(snapshot), &config); err != nil {
 					t.Fatal(err)
 				}
-				tx, err := s.DB.BeginTx(ctx, nil)
+				tx, err := envDB.BeginTx(ctx, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
-				value, err := s.EngineeringService().OpenEngineeringFileApproval(ctx, tx, run, service, actor.ID, config)
+				value, err := mainSrv.EngineeringService().OpenEngineeringFileApproval(ctx, tx, run, service, actor.ID, config)
 				_ = tx.Rollback()
 				if service == "approved" && (err != nil || value != number) || service == "copy" && (err == nil || value != "") {
 					t.Fatalf("approval's work binding was lost: %s %v", service, err)
@@ -536,17 +545,17 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 				t.Fatalf("engineering worker did not admit its own approved work: %v", err)
 			}
 			var state, savedAction, savedActor, app string
-			err = s.DB.QueryRowContext(ctx, "SELECT i.state,w.action,w.actor,w.app_id FROM delivery_engineering_items i JOIN deploy_runtime_works w ON w.job_id=i.receipt->>'jobId' OR EXISTS(SELECT 1 FROM deploy_stacks d WHERE d.family='dp_appmodel_job_t' AND d.id=w.job_id AND d.payload->>'groupId'=i.receipt->>'id') WHERE i.run_id=$1 AND i.service='approved'", run).
+			err = envDB.QueryRowContext(ctx, "SELECT i.state,w.action,w.actor,w.app_id FROM delivery_engineering_items i JOIN deploy_runtime_works w ON w.job_id=i.receipt->>'jobId' OR EXISTS(SELECT 1 FROM deploy_stacks d WHERE d.family='dp_appmodel_job_t' AND d.id=w.job_id AND d.payload->>'groupId'=i.receipt->>'id') WHERE i.run_id=$1 AND i.service='approved'", run).
 				Scan(&state, &savedAction, &savedActor, &app)
 			if err != nil || state != "watch" || savedAction != action || savedActor != actor.ID || app != "main" {
 				var detail string
-				_ = s.DB.QueryRowContext(ctx, "SELECT detail FROM delivery_engineering_items WHERE run_id=$1 AND service='approved'", run).Scan(&detail)
+				_ = envDB.QueryRowContext(ctx, "SELECT detail FROM delivery_engineering_items WHERE run_id=$1 AND service='approved'", run).Scan(&detail)
 				t.Fatalf("engineering worker lost its app model's origin: %s %s %v", state, detail, err)
 			}
 			setRisk(false)
 			submit("no-risk", nil, "200")
 			var hasProof bool
-			err = s.DB.QueryRowContext(ctx, "SELECT jsonb_exists(inputs,'sealedModelFileApproval') FROM delivery_engineering_items WHERE service='no-risk'").Scan(&hasProof)
+			err = envDB.QueryRowContext(ctx, "SELECT jsonb_exists(inputs,'sealedModelFileApproval') FROM delivery_engineering_items WHERE service='no-risk'").Scan(&hasProof)
 			if err != nil || hasProof {
 				t.Fatalf("disabled risk left an unexpected claim: %v", err)
 			}
@@ -596,6 +605,8 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer s.Close()
+	envDB := mainEnvDB(t, s)
 	h := s.Handler(nil)
 	api := httptest.NewServer(h)
 	defer api.Close()
@@ -633,7 +644,7 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := db.Exec(`INSERT INTO ops_scripts(id,appid,script_name,script_desc,type,content,sha256,execute_user,param_rules,script_status,parameters,grade,created_by,created_date,approved_by,approved_at)
+	if _, err := envDB.Exec(`INSERT INTO ops_scripts(id,appid,script_name,script_desc,type,content,sha256,execute_user,param_rules,script_status,parameters,grade,created_by,created_date,approved_by,approved_at)
  VALUES('chk-script-1','main','checkout-smoke','调测脚本','shell',$1,$2,$3,'{"TARGET":"[a-z0-9-]+"}'::jsonb,'approved','[{"key":"TARGET","desc":"目标"}]','ordinary','initial-admin',now(),'initial-admin',now())`, scriptContent, scriptDigest, curUser.Username); err != nil {
 		t.Fatal(err)
 	}
@@ -708,7 +719,7 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 	}
 
 	// Seed delivery project and service log row.
-	if _, err := db.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES('p302-proj','服务检查工程','1.0.0');
+	if _, err := envDB.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES('p302-proj','服务检查工程','1.0.0');
  INSERT INTO delivery_service_logs(id,project_id,app_id,service_id,service_name,deploy_type,deploy_level,batch_id,stage,status,start_result,dialing_test)
  VALUES('p302-svc-1','p302-proj','main','checkout-tpl','checkout','appDeploy','M2',1,'deploy','success',
  '{"delay":0,"interval":1,"timeout":30,"config":{}}',
@@ -726,7 +737,7 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 		t.Fatalf("processEngineering pending_config: did=%v err=%v", did, err)
 	}
 	var svcStatus, startJSON string
-	if err := db.QueryRow(`SELECT status, start_result FROM delivery_service_logs WHERE id='p302-svc-1'`).Scan(&svcStatus, &startJSON); err != nil {
+	if err := envDB.QueryRow(`SELECT status, start_result FROM delivery_service_logs WHERE id='p302-svc-1'`).Scan(&svcStatus, &startJSON); err != nil {
 		t.Fatal(err)
 	}
 	if svcStatus != "suspend" {
@@ -830,7 +841,7 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 		}
 		deadline := time.Now().Add(10 * time.Second)
 		for time.Now().Before(deadline) {
-			_, _ = db.Exec(`UPDATE delivery_engineering_items SET due=clock_timestamp() WHERE service='p302-svc-1' AND state IN ('waiting','watch')`)
+			_, _ = envDB.Exec(`UPDATE delivery_engineering_items SET due=clock_timestamp() WHERE service='p302-svc-1' AND state IN ('waiting','watch')`)
 			_, err := s.ProcessEngineering(ctx)
 			if err != nil {
 				t.Fatalf("processEngineering(%s): %v", stage, err)
@@ -843,7 +854,7 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 			if stage == "test" {
 				col = "dialing_test"
 			}
-			if err := db.QueryRow(`SELECT status, `+col+` FROM delivery_service_logs WHERE id='p302-svc-1'`).Scan(&st, &doc); err != nil {
+			if err := envDB.QueryRow(`SELECT status, `+col+` FROM delivery_service_logs WHERE id='p302-svc-1'`).Scan(&st, &doc); err != nil {
 				t.Fatal(err)
 			}
 			if st == "success" || st == "fail" || st == "suspend" {
@@ -990,6 +1001,9 @@ func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer s.Close()
+	mainSrv := mainEnvServer(t, s)
+	envDB := mainSrv.DB
 	h := s.Handler(nil)
 	api := httptest.NewServer(h)
 	defer api.Close()
@@ -1076,10 +1090,10 @@ func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) 
 
 	// 2. Node check without explicit targetHosts in an engineering service having
 	//    params named "description", "script", "zip" must produce pending_config (NOT failed).
-	if _, err := db.Exec(`INSERT INTO delivery_projects(id,name,version,status) VALUES('mix-eng-proj','混合检查工程','1.0','running') ON CONFLICT DO NOTHING`); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO delivery_projects(id,name,version,status) VALUES('mix-eng-proj','混合检查工程','1.0','running') ON CONFLICT DO NOTHING`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO delivery_project_schedules(project_id,run_type) VALUES('mix-eng-proj','runBatch') ON CONFLICT DO NOTHING`); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO delivery_project_schedules(project_id,run_type) VALUES('mix-eng-proj','runBatch') ON CONFLICT DO NOTHING`); err != nil {
 		t.Fatal(err)
 	}
 	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/checks", map[string]any{
@@ -1100,7 +1114,7 @@ func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) 
 			{"name": "zip", "value": "archive.zip"},
 		},
 	})
-	if _, err := db.Exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
+	if _, err := envDB.Exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
  VALUES('mix-nohost-svc','mix-eng-proj','mix-nohost-svc','mix-nohost-svc','tpl','main','appDeploy','M1',1,'suspend',$1)`, string(deployParam)); err != nil {
 		t.Fatal(err)
 	}
@@ -1113,7 +1127,7 @@ func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) 
 		}
 	}
 	var startResultJSON string
-	if err := db.QueryRow(`SELECT coalesce(start_result,'') FROM delivery_service_logs WHERE id='mix-nohost-svc'`).Scan(&startResultJSON); err != nil {
+	if err := envDB.QueryRow(`SELECT coalesce(start_result,'') FROM delivery_service_logs WHERE id='mix-nohost-svc'`).Scan(&startResultJSON); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(startResultJSON, observe.VerdictPendingConfig) {
@@ -1123,11 +1137,11 @@ func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) 
 	// 3. Mixed Go Agent + Salt approved script check dispatches BOTH transport='agent' and transport='salt' via DispatchTx!
 	scriptBody := "#!/bin/sh\necho mix-script-ok\n"
 	scriptDigest := releaseHash([]byte(scriptBody))
-	if _, err := db.Exec(`INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,execute_user,script_status,approved_by,approved_at)
+	if _, err := envDB.Exec(`INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,execute_user,script_status,approved_by,approved_at)
  VALUES('mix-chk-script','main','混合检查脚本','shell',$1,$2,'root','approved','initial-admin',now())`, scriptBody, scriptDigest); err != nil {
 		t.Fatal(err)
 	}
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := envDB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1137,15 +1151,15 @@ func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) 
 		ID: "chk-mix-script", Name: "混合脚本检查", CheckType: observe.CheckTypeScript, Executor: observe.ExecutorNode, TimeoutSeconds: 15,
 		Config: observe.CheckConfig{ScriptID: "mix-chk-script", ExecuteUser: "root", ExpectExitCode: &zero, TargetHosts: []string{agentHost, saltHost}},
 	}
-	targets, err := s.EngineeringService().ResolveNodeCheckTargets(ctx, tx, "main", scriptDef.Config.TargetHosts, nil)
+	targets, err := mainSrv.EngineeringService().ResolveNodeCheckTargets(ctx, tx, "main", scriptDef.Config.TargetHosts, nil)
 	if err != nil {
 		t.Fatalf("resolveNodeCheckTargets mixed agent+salt failed: %v", err)
 	}
-	spec, content, err := s.EngineeringService().BuildServiceCheckWork(ctx, tx, "main", scriptDef)
+	spec, content, err := mainSrv.EngineeringService().BuildServiceCheckWork(ctx, tx, "main", scriptDef)
 	if err != nil {
 		t.Fatalf("buildServiceCheckWork failed: %v", err)
 	}
-	dispatched, immediate, err := s.EngineeringService().DispatchNodeServiceCheckTx(ctx, tx, "main", "main", "initial-admin", "run-mix-script", scriptDef, spec, content, targets, 1)
+	dispatched, immediate, err := mainSrv.EngineeringService().DispatchNodeServiceCheckTx(ctx, tx, "main", "main", "initial-admin", "run-mix-script", scriptDef, spec, content, targets, 1)
 	if err != nil {
 		t.Fatalf("dispatchNodeServiceCheckTx mixed script failed: %v", err)
 	}
@@ -1170,6 +1184,7 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 		t.Run(outcome, func(t *testing.T) {
 			const project, app = "main", "engineering-minion-app"
 			s, h := projectionServer(t, Options{LegacyAppID: app, Delivery: delivery.Options{CredentialKey: strings.Repeat("49", 32)}})
+			envDB := mainEnvDB(t, s)
 			admin := loginProjectionUser(t, h, "admin")
 			actor := grantProjectionUser(t, h, admin, project, "minion-engineering-owner", "admin")
 			owner := loginProjectionUser(t, h, actor.Username)
@@ -1177,7 +1192,7 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 			const token = "engineering-install-local-node-fixture"
 			exec := func(command string, args ...any) {
 				t.Helper()
-				if _, err := s.DB.ExecContext(t.Context(), command, args...); err != nil {
+				if _, err := envDB.ExecContext(t.Context(), command, args...); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -1230,7 +1245,7 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 				t.Fatalf("engineering worker did not admit install model: %t %v", worked, err)
 			}
 			var modelJob, engineeringState, modelState, origin, ownerID, workApp, binding string
-			err = s.DB.QueryRow(`SELECT d.id,i.state,d.payload->>'status',w.action,w.actor,w.app_id,w.binding
+			err = envDB.QueryRow(`SELECT d.id,i.state,d.payload->>'status',w.action,w.actor,w.app_id,w.binding
  FROM delivery_engineering_items i JOIN deploy_stacks d ON d.id=i.receipt->>'jobId' AND d.family='dp_appmodel_job_t'
  JOIN deploy_runtime_works w ON w.job_id=d.id WHERE i.service='install-service'`).
 				Scan(&modelJob, &engineeringState, &modelState, &origin, &ownerID, &workApp, &binding)
@@ -1264,13 +1279,13 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 					t.Fatal("graph admitted a native installation after permission revocation")
 				}
 				var state string
-				if err := s.DB.QueryRow(`SELECT payload->>'status' FROM deploy_stack_tasks WHERE family='dp_appmodel_task_t' AND payload->>'jobId'=$1 AND payload->>'taskType'='installMinion'`, modelJob).Scan(&state); err != nil || state != "fail" {
+				if err := envDB.QueryRow(`SELECT payload->>'status' FROM deploy_stack_tasks WHERE family='dp_appmodel_task_t' AND payload->>'jobId'=$1 AND payload->>'taskType'='installMinion'`, modelJob).Scan(&state); err != nil || state != "fail" {
 					t.Fatalf("install task did not record the revoked admission: %s %v", state, err)
 				}
 				return
 			}
 			var target, targetProject, targetApp, parentAction, parentActor, nativeJob, modelTask, queueState string
-			err = s.DB.QueryRow(`SELECT c.id,p.payload->>'project',p.payload->>'appid',p.payload->>'modelAction',p.payload->>'createdBy',p.id,p.payload->>'modelTask',q.status
+			err = envDB.QueryRow(`SELECT c.id,p.payload->>'project',p.payload->>'appid',p.payload->>'modelAction',p.payload->>'createdBy',p.id,p.payload->>'modelTask',q.status
  FROM deploy_stacks p JOIN deploy_stack_tasks c ON c.family='iac_sub_job_t' AND c.payload->>'parentJobId'=p.id
  JOIN node_agent_installs q ON q.id=c.id
  JOIN deploy_runtime_works w ON w.job_id=p.payload->>'modelJob' AND w.pending_task=p.payload->>'modelTask' AND w.pending_request IS NOT NULL
@@ -1346,9 +1361,10 @@ func TestModelStackCatalogEngineeringPermissionPostgres(t *testing.T) {
 	}
 	setCatalogGrants("")
 	adminPolicy("userrolemanager", portalInput{"roleId": role, "userId": actor.ID})
+	envDB := mainEnvDB(t, s)
 	exec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := s.DB.ExecContext(ctx, query, args...); err != nil {
+		if _, err := envDB.ExecContext(ctx, query, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1391,21 +1407,21 @@ VALUES($1,'catalog-engineering',$2,$1,'Fixture model',$3,'appDeploy','M3',1,'sus
 				t.Fatalf("engineering worker did not admit the catalog model: %t %v", worked, err)
 			}
 			var jobID, state, origin, admittedActor, admittedApp, binding string
-			err = s.DB.QueryRowContext(ctx, `SELECT d.id,i.state,w.action,w.actor,w.app_id,w.binding
+			err = envDB.QueryRowContext(ctx, `SELECT d.id,i.state,w.action,w.actor,w.app_id,w.binding
 FROM delivery_engineering_items i JOIN deploy_stacks d ON d.id=i.receipt->>'jobId' AND d.family='dp_appmodel_job_t'
 JOIN deploy_runtime_works w ON w.job_id=d.id WHERE i.service=$1`, serviceID).
 				Scan(&jobID, &state, &origin, &admittedActor, &admittedApp, &binding)
 			if err != nil || jobID == "" || state != "watch" || origin != action ||
 				admittedActor != actor.ID || admittedApp != app || !strings.HasPrefix(binding, "stack-catalog:") {
 				var detail string
-				_ = s.DB.QueryRowContext(ctx, "SELECT detail FROM delivery_engineering_items WHERE service=$1", serviceID).Scan(&detail)
+				_ = envDB.QueryRowContext(ctx, "SELECT detail FROM delivery_engineering_items WHERE service=$1", serviceID).Scan(&detail)
 				t.Fatalf("engineering lost the original job identity or failed admission: state=%q origin=%q detail=%q err=%v", state, origin, detail, err)
 			}
 
 			checkWrites := func(want int) {
 				t.Helper()
 				var count int
-				if err := s.DB.QueryRowContext(ctx, `SELECT
+				if err := envDB.QueryRowContext(ctx, `SELECT
  (SELECT count(*) FROM deploy_stack_groups WHERE payload->>'modelJobId'=$1 OR payload->>'groupName'=$2)
  +(SELECT count(*) FROM deploy_stack_entries WHERE payload->>'modelJobId'=$1 OR payload->>'hostName'=$3)`,
 					jobID, groupName, host).Scan(&count); err != nil || count != want {
@@ -1427,7 +1443,7 @@ JOIN deploy_runtime_works w ON w.job_id=d.id WHERE i.service=$1`, serviceID).
 			}
 			checkWrites(0)
 			var taskID, stepState, successor string
-			err = s.DB.QueryRowContext(ctx, `SELECT t.id,t.payload->>'status',n.payload->>'status'
+			err = envDB.QueryRowContext(ctx, `SELECT t.id,t.payload->>'status',n.payload->>'status'
 FROM deploy_stack_tasks t JOIN deploy_stack_tasks n ON n.family=t.family
  AND n.payload->>'jobId'=t.payload->>'jobId' AND n.payload->>'taskType'='startStep'
 WHERE t.family='dp_appmodel_task_t' AND t.payload->>'jobId'=$1 AND t.payload->>'taskType'='createStack'`, jobID).
@@ -1444,7 +1460,7 @@ WHERE t.family='dp_appmodel_task_t' AND t.payload->>'jobId'=$1 AND t.payload->>'
 			}
 			checkWrites(2)
 			var gid, child, jobLink, templateLink, hostName, ip, portText, loggedStack, loggedState, command string
-			err = s.DB.QueryRowContext(ctx, `SELECT g.id,m.id,g.payload->'appStackId'->>0,g.payload->>'appModelId',
+			err = envDB.QueryRowContext(ctx, `SELECT g.id,m.id,g.payload->'appStackId'->>0,g.payload->>'appModelId',
  m.payload->>'hostName',m.payload->>'hostIp',m.payload->>'port',l.payload->>'stackId',l.payload->>'status',
  m.payload->'command'->0->>'script'
 FROM deploy_stack_groups g
@@ -1465,7 +1481,7 @@ WHERE g.payload->>'modelJobId'=$1 AND g.payload->>'appId'=$2
 				t.Fatalf("engineering did not see the restored job's terminal receipt: %t %v", worked, err)
 			}
 			var jobLinkFinal, itemState, runState, serviceState, successorState string
-			err = s.DB.QueryRowContext(ctx, `SELECT i.receipt->>'jobId',i.state,r.state,l.status,n.payload->>'status'
+			err = envDB.QueryRowContext(ctx, `SELECT i.receipt->>'jobId',i.state,r.state,l.status,n.payload->>'status'
 FROM delivery_engineering_items i JOIN delivery_engineering_runs r ON r.id=i.run_id
 JOIN delivery_service_logs l ON l.id=i.service
 JOIN deploy_stack_tasks n ON n.family='dp_appmodel_task_t' AND n.payload->>'taskType'='startStep'
@@ -1503,6 +1519,7 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 				ctx := t.Context()
 				const app = "main"
 				s, h := projectionServer(t, Options{Delivery: delivery.Options{CredentialKey: strings.Repeat("71", 32)}})
+				envDB := mainEnvDB(t, s)
 				admin := loginProjectionUser(t, h, "admin")
 				actor := grantProjectionUser(t, h, admin, "main", "update-config-fixture-operator", "operator")
 				owner := loginProjectionUser(t, h, actor.Username)
@@ -1565,14 +1582,14 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 					},
 				}, admin)
 				var pid string
-				err := s.DB.QueryRowContext(ctx, "SELECT p.id FROM config_items p JOIN config_labels l ON l.id=p.payload->>'confId' WHERE l.payload->>'labelName'=$1", labelName).Scan(&pid)
+				err := envDB.QueryRowContext(ctx, "SELECT p.id FROM config_items p JOIN config_labels l ON l.id=p.payload->>'confId' WHERE l.payload->>'labelName'=$1", labelName).Scan(&pid)
 				if err != nil || pid == "" {
 					t.Fatalf("no owned fixture setting: %v", err)
 				}
 				assertValue := func(value string) {
 					t.Helper()
 					var stored string
-					if err := s.DB.QueryRowContext(ctx, "SELECT payload->>'value' FROM config_items WHERE id=$1", pid).Scan(&stored); err != nil || stored != value {
+					if err := envDB.QueryRowContext(ctx, "SELECT payload->>'value' FROM config_items WHERE id=$1", pid).Scan(&stored); err != nil || stored != value {
 						t.Fatalf("fixture config was not %q: got %q, %v", value, stored, err)
 					}
 				}
@@ -1589,7 +1606,7 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 				group := ""
 				exec := func(q string, args ...any) {
 					t.Helper()
-					if _, err := s.DB.ExecContext(ctx, q, args...); err != nil {
+					if _, err := envDB.ExecContext(ctx, q, args...); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -1616,10 +1633,10 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 						if done, err := s.ProcessEngineering(ctx); !done || err != nil {
 							t.Fatalf("engine worker: %t %v", done, err)
 						}
-						err := s.DB.QueryRowContext(ctx, "SELECT receipt->>'jobId' FROM delivery_engineering_items WHERE service=$1 AND state='watch'", name).Scan(&id)
+						err := envDB.QueryRowContext(ctx, "SELECT receipt->>'jobId' FROM delivery_engineering_items WHERE service=$1 AND state='watch'", name).Scan(&id)
 						if err != nil {
 							var detail string
-							_ = s.DB.QueryRowContext(ctx, "SELECT detail FROM delivery_engineering_items WHERE service=$1", name).Scan(&detail)
+							_ = envDB.QueryRowContext(ctx, "SELECT detail FROM delivery_engineering_items WHERE service=$1", name).Scan(&detail)
 							t.Fatalf("engine did not admit private job: %v %s", err, detail)
 						}
 					} else {
@@ -1628,7 +1645,7 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 						id = portalText(children[0].(map[string]any), "jobId")
 					}
 					var actualActor, actualApp, actualAction, binding string
-					err := s.DB.QueryRowContext(ctx, "SELECT actor,app_id,action,binding FROM deploy_runtime_works WHERE job_id=$1", id).Scan(&actualActor, &actualApp, &actualAction, &binding)
+					err := envDB.QueryRowContext(ctx, "SELECT actor,app_id,action,binding FROM deploy_runtime_works WHERE job_id=$1", id).Scan(&actualActor, &actualApp, &actualAction, &binding)
 					if err != nil || actualActor != actor.ID || actualApp != app || actualAction != action || !strings.HasPrefix(binding, "model-update-config:") {
 						t.Fatalf("private job has wrong request identity: %v %s %s", err, actualAction, binding)
 					}
@@ -1637,7 +1654,7 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 				step := func(job, typ string) string {
 					t.Helper()
 					var state string
-					if err := s.DB.QueryRowContext(ctx, "SELECT payload->>'status' FROM deploy_stack_tasks WHERE family='dp_appmodel_task_t' AND payload->>'jobId'=$1 AND payload->>'taskType'=$2", job, typ).Scan(&state); err != nil {
+					if err := envDB.QueryRowContext(ctx, "SELECT payload->>'status' FROM deploy_stack_tasks WHERE family='dp_appmodel_task_t' AND payload->>'jobId'=$1 AND payload->>'taskType'=$2", job, typ).Scan(&state); err != nil {
 						t.Fatal(err)
 					}
 					return state
@@ -1729,6 +1746,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 		Delivery:       delivery.Options{CredentialKey: credKey},
 		IACScriptRules: scriptRules,
 	})
+	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 	// Explicitly allowlist local test fixture IP for user-supplied sendAPI target (P4-15).
 	identityRequest(t, h, http.MethodPut, "/api/v1/system/settings/security", map[string]any{
@@ -1760,7 +1778,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.DB.Exec(`INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, amID, string(raw)); err != nil {
+		if _, err := envDB.Exec(`INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, amID, string(raw)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1800,11 +1818,11 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 	driveAll := func(n int) {
 		t.Helper()
 		for range n {
-			_, _ = s.DB.Exec(`UPDATE deploy_stacks SET payload=payload - 'controlCheckedAt' WHERE family='dp_appmodel_job_t'`)
+			_, _ = envDB.Exec(`UPDATE deploy_stacks SET payload=payload - 'controlCheckedAt' WHERE family='dp_appmodel_job_t'`)
 			if err := s.ReconcileLegacyAppDeploy(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			_, _ = s.DB.Exec(`UPDATE node_basic_salt_ops SET next_attempt=clock_timestamp()-interval '1 second' WHERE phase<>'finished'`)
+			_, _ = envDB.Exec(`UPDATE node_basic_salt_ops SET next_attempt=clock_timestamp()-interval '1 second' WHERE phase<>'finished'`)
 			for range 3 {
 				if _, err := s.ProcessFoundationSaltOp(t.Context()); err != nil {
 					t.Fatal(err)
@@ -1826,7 +1844,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 	driveAll(5)
 
 	var status string
-	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&status); err != nil || status != "success" {
+	if err := envDB.QueryRow(`SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&status); err != nil || status != "success" {
 		t.Fatalf("model-script-api status=%q err=%v", status, err)
 	}
 	apiMu.Lock()
@@ -1838,7 +1856,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 
 	// Ensure credentials are never persisted in deployment logs or runtime_work pending_request.
 	var leakedCount int
-	if err := s.DB.QueryRow(`SELECT (SELECT count(*) FROM deploy_stacks WHERE payload::text LIKE $1)+(SELECT count(*) FROM deploy_stack_tasks WHERE payload::text LIKE $1)+(SELECT count(*) FROM deploy_stack_logs WHERE payload::text LIKE $1)`, "%"+ruleSecret+"%").Scan(&leakedCount); err != nil || leakedCount != 0 {
+	if err := envDB.QueryRow(`SELECT (SELECT count(*) FROM deploy_stacks WHERE payload::text LIKE $1)+(SELECT count(*) FROM deploy_stack_tasks WHERE payload::text LIKE $1)+(SELECT count(*) FROM deploy_stack_logs WHERE payload::text LIKE $1)`, "%"+ruleSecret+"%").Scan(&leakedCount); err != nil || leakedCount != 0 {
 		t.Fatalf("sendAPI secret leaked into deployment tables: count=%d err=%v", leakedCount, err)
 	}
 
@@ -1849,7 +1867,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 	}, admin, 200, &migOut)
 	migJob := migOut["jobId"].(string)
 	driveAll(3)
-	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, migJob).Scan(&status); err != nil || status != "fail" {
+	if err := envDB.QueryRow(`SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, migJob).Scan(&status); err != nil || status != "fail" {
 		t.Fatalf("migrated sendAPI status=%q want fail err=%v", status, err)
 	}
 
@@ -1860,7 +1878,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 	}, admin, 200, &blockedOut)
 	blockedJob := blockedOut["jobId"].(string)
 	driveAll(3)
-	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, blockedJob).Scan(&status); err != nil || status != "fail" {
+	if err := envDB.QueryRow(`SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, blockedJob).Scan(&status); err != nil || status != "fail" {
 		t.Fatalf("blocked sendAPI status=%q want fail err=%v", status, err)
 	}
 	apiMu.Lock()
@@ -1899,7 +1917,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 		t.Fatalf("modifyJobStatus running failed: %+v", resumeOut)
 	}
 	driveAll(5)
-	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, pauseJob).Scan(&status); err != nil || status != "success" {
+	if err := envDB.QueryRow(`SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, pauseJob).Scan(&status); err != nil || status != "success" {
 		t.Fatalf("resumed job status=%q want success err=%v", status, err)
 	}
 	apiMu.Lock()
@@ -1920,20 +1938,21 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 		LegacyAppID: app,
 		Delivery:    delivery.Options{CredentialKey: credKey},
 	})
+	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 	seedSaltHostFixture(t, s, credKey, mockSalt.server.URL, app, "eng-asset-1", "eng-salt-1", "192.0.2.96", "eng-salt-minion-1")
 
 	// Seed a dialing AppModel with a built-in Salt script check ("uname -s").
 	dialModel := `{"amId":"dial-script-m","amName":"dial-script-m","amVersion":"1.0","amType":"app","appId":"` + app + `","steps":[{"stepName":"check-os","stepType":"script","scriptType":"sh","execUser":"root","script":"uname -s","hosts":["eng-salt-1"]}]}`
-	if _, err := s.DB.Exec(`INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','dial-script-m',$1::jsonb)`, dialModel); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','dial-script-m',$1::jsonb)`, dialModel); err != nil {
 		t.Fatal(err)
 	}
 	// Seed engineering project & service for dialingtest!
-	if _, err := s.DB.Exec(`INSERT INTO delivery_projects(id,name,version,status) VALUES('eng-proj-1','Dialing Proj','v1','running')`); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO delivery_projects(id,name,version,status) VALUES('eng-proj-1','Dialing Proj','v1','running')`); err != nil {
 		t.Fatal(err)
 	}
 	dialCfg := `{"config":{"scriptTestConfig":"require","scriptTest":{"appId":"` + app + `","testScriptId":"dial-script-m","serviceConfig":[]}}}`
-	if _, err := s.DB.Exec(`INSERT INTO delivery_service_logs(id,project_id,app_id,service_id,service_name,deploy_type,deploy_level,batch_id,stage,status,dialing_test)
+	if _, err := envDB.Exec(`INSERT INTO delivery_service_logs(id,project_id,app_id,service_id,service_name,deploy_type,deploy_level,batch_id,stage,status,dialing_test)
  VALUES('eng-svc-1','eng-proj-1',$1,'dial-script-m','SvcDial','appDeploy','M2',1,'deploy','success',$2::jsonb)`, app, dialCfg); err != nil {
 		t.Fatal(err)
 	}
@@ -1945,15 +1964,15 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 		t.Fatalf("dialingtest admission failed: %+v", dialOut)
 	}
 	for range 8 {
-		_, _ = s.DB.Exec(`UPDATE delivery_engineering_items SET due=clock_timestamp()-interval '1 second' WHERE state IN ('waiting','watch')`)
+		_, _ = envDB.Exec(`UPDATE delivery_engineering_items SET due=clock_timestamp()-interval '1 second' WHERE state IN ('waiting','watch')`)
 		if _, err := s.ProcessEngineering(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		_, _ = s.DB.Exec(`UPDATE deploy_stacks SET payload=payload - 'controlCheckedAt' WHERE family='dp_appmodel_job_t'`)
+		_, _ = envDB.Exec(`UPDATE deploy_stacks SET payload=payload - 'controlCheckedAt' WHERE family='dp_appmodel_job_t'`)
 		if err := s.ReconcileLegacyAppDeploy(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		_, _ = s.DB.Exec(`UPDATE node_basic_salt_ops SET next_attempt=clock_timestamp()-interval '1 second' WHERE phase<>'finished'`)
+		_, _ = envDB.Exec(`UPDATE node_basic_salt_ops SET next_attempt=clock_timestamp()-interval '1 second' WHERE phase<>'finished'`)
 		for range 3 {
 			if _, err := s.ProcessFoundationSaltOp(t.Context()); err != nil {
 				t.Fatal(err)
@@ -1961,25 +1980,25 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 		}
 	}
 	var svcStage, svcStatus string
-	if err := s.DB.QueryRow(`SELECT stage,status FROM delivery_service_logs WHERE id='eng-svc-1'`).Scan(&svcStage, &svcStatus); err != nil || svcStage != "test" || svcStatus != "success" {
+	if err := envDB.QueryRow(`SELECT stage,status FROM delivery_service_logs WHERE id='eng-svc-1'`).Scan(&svcStage, &svcStatus); err != nil || svcStage != "test" || svcStatus != "success" {
 		t.Fatalf("dialingtest with real local script step: stage=%q status=%q err=%v", svcStage, svcStatus, err)
 	}
 
 	// 2. Batch cancel propagates to in-flight local appDeploy job!
 	const cancelJob = "local-eng-inflight-job"
-	if _, err := s.DB.Exec(`INSERT INTO deploy_stacks(family,id,payload) VALUES
+	if _, err := envDB.Exec(`INSERT INTO deploy_stacks(family,id,payload) VALUES
  ('dp_appmodel_job_t',$1,jsonb_build_object('jobId',$1::text,'appId',$2::text,'status','running','pluginType','local-model-script','createBy','initial-admin','taskList','[]'::jsonb))`, cancelJob, app); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO delivery_service_logs(id,project_id,app_id,service_id,service_name,deploy_type,deploy_level,batch_id,stage,status)
+	if _, err := envDB.Exec(`INSERT INTO delivery_service_logs(id,project_id,app_id,service_id,service_name,deploy_type,deploy_level,batch_id,stage,status)
  VALUES('eng-svc-2','eng-proj-1',$1,'svc-cancel','SvcCancel','appDeploy','M2',2,'deploy','run')`, app); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO delivery_engineering_runs(id,project,task_key,stage,level,actor,state)
+	if _, err := envDB.Exec(`INSERT INTO delivery_engineering_runs(id,project,task_key,stage,level,actor,state)
  VALUES('eng-run-cancel','eng-proj-1',$1,'deploy','M2','initial-admin','running')`, engineeringKey("batch", "eng-proj-1", "")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO delivery_engineering_items(run_id,service,position,state,inputs,receipt,due)
+	if _, err := envDB.Exec(`INSERT INTO delivery_engineering_items(run_id,service,position,state,inputs,receipt,due)
  VALUES('eng-run-cancel','eng-svc-2',1,'watch','{}'::jsonb,jsonb_build_object('provider','appDeploy','jobId',$1::text,'appId',$2::text),clock_timestamp()+interval '1 minute')`, cancelJob, app); err != nil {
 		t.Fatal(err)
 	}
@@ -1989,7 +2008,7 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 		t.Fatalf("engineering batch cancel failed: %+v", cancelOut)
 	}
 	var jobStatus string
-	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, cancelJob).Scan(&jobStatus); err != nil || jobStatus != "stop" {
+	if err := envDB.QueryRow(`SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, cancelJob).Scan(&jobStatus); err != nil || jobStatus != "stop" {
 		t.Fatalf("in-flight local appDeploy job was not stopped by batch cancel: status=%q err=%v", jobStatus, err)
 	}
 	// Reconcile engineering item so it reaches 'cancel' cleanly.
@@ -1997,7 +2016,7 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 		t.Fatal(err)
 	}
 	var itemState, runState string
-	if err := s.DB.QueryRow(`SELECT i.state, r.state FROM delivery_engineering_items i JOIN delivery_engineering_runs r ON r.id=i.run_id WHERE i.run_id='eng-run-cancel'`).Scan(&itemState, &runState); err != nil || itemState != "cancel" || runState != "cancel" {
+	if err := envDB.QueryRow(`SELECT i.state, r.state FROM delivery_engineering_items i JOIN delivery_engineering_runs r ON r.id=i.run_id WHERE i.run_id='eng-run-cancel'`).Scan(&itemState, &runState); err != nil || itemState != "cancel" || runState != "cancel" {
 		t.Fatalf("batch cancel engineering item/run state mismatch: item=%q run=%q err=%v", itemState, runState, err)
 	}
 }
@@ -2071,12 +2090,13 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	key := strings.Repeat("71", 32)
 	rules := deploy.IACFileRegistry{}
 	s, h := projectionServer(t, Options{IACFileRules: rules, Delivery: delivery.Options{CredentialKey: key}})
+	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 	account := grantProjectionUser(t, h, admin, env, "stack-file-operator", "operator")
 	actor := loginProjectionUser(t, h, account.Username)
 	exec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := s.DB.ExecContext(ctx, query, args...); err != nil {
+		if _, err := envDB.ExecContext(ctx, query, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -2210,7 +2230,7 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	var fingerprint, params, exposed, digest string
 	var sealed []byte
 	var size int64
-	err = s.DB.QueryRowContext(ctx, `SELECT j.fingerprint,j.parameters,o.content,j.payload,j.digest,j.size_bytes
+	err = envDB.QueryRowContext(ctx, `SELECT j.fingerprint,j.parameters,o.content,j.payload,j.digest,j.size_bytes
  FROM ops_basic_jobs j JOIN ops_jobs o ON o.job_oid=j.job WHERE j.job=$1`, transport).
 		Scan(&fingerprint, &params, &exposed, &sealed, &digest, &size)
 	if err != nil || !strings.HasPrefix(fingerprint, stackConfigFileFingerprintPrefix) || bytes.Contains(sealed, []byte(firstText)) ||
@@ -2270,7 +2290,7 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	agent(http.MethodPost, work.ID+"/result", "", work.Lease, stackResult(work, "0640"), 200)
 	// The result transaction has already published the original log before a reader polls it.
 	var status string
-	err = s.DB.QueryRowContext(ctx, "SELECT payload->>'status' FROM deploy_stack_logs WHERE family='dp_stack_log_t' AND id=$1", id).Scan(&status)
+	err = envDB.QueryRowContext(ctx, "SELECT payload->>'status' FROM deploy_stack_logs WHERE family='dp_stack_log_t' AND id=$1", id).Scan(&status)
 	if err != nil || status != "success" {
 		t.Fatalf("original log did not enter the same terminal transaction: %v %s", err, status)
 	}
@@ -2288,7 +2308,7 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	agent(http.MethodPost, leased.ID+"/result", "", leased.Lease, stackResult(leased, "0640"), 403)
 	log(deniedID, "fail")
 	var purged bool
-	err = s.DB.QueryRowContext(ctx, `SELECT j.payload IS NULL AND t.status='canceled' FROM ops_basic_jobs j
+	err = envDB.QueryRowContext(ctx, `SELECT j.payload IS NULL AND t.status='canceled' FROM ops_basic_jobs j
  JOIN ops_basic_targets t ON t.job=j.job WHERE j.job=$1 AND t.id=$2`, transport, leased.ID).Scan(&purged)
 	if err != nil || !purged {
 		t.Fatalf("revocation did not close and clear the pending snapshot: %v", err)

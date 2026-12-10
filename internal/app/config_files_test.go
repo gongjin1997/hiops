@@ -22,6 +22,8 @@ func TestLocalConfigRevisionsAndOneTimeFetch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeProjectionScopes(s) })
+	envDB := mainEnvDB(t, s)
 	h := s.Handler(nil)
 	cookie := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	call := func(method, path string, in any, status int) map[string]any {
@@ -66,7 +68,7 @@ func TestLocalConfigRevisionsAndOneTimeFetch(t *testing.T) {
 		t.Fatal(files)
 	}
 	var exposed bool
-	if err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM config_file_revisions WHERE position(convert_to('production','UTF8') in contents)>0)").Scan(&exposed); err != nil || exposed {
+	if err = envDB.QueryRow("SELECT EXISTS(SELECT 1 FROM config_file_revisions WHERE position(convert_to('production','UTF8') in contents)>0)").Scan(&exposed); err != nil || exposed {
 		t.Fatal("stored plain text", err)
 	}
 	if call("POST", configcenter.SecretPath, map[string]string{"userid": "other", "option": "reset"}, 200)["code"] == "200" {
@@ -121,7 +123,7 @@ func TestLocalConfigRevisionsAndOneTimeFetch(t *testing.T) {
 		t.Fatal(del)
 	}
 	var count int
-	if err = db.QueryRow("SELECT count(*) FROM config_file_revisions").Scan(&count); err != nil || count != 0 {
+	if err = envDB.QueryRow("SELECT count(*) FROM config_file_revisions").Scan(&count); err != nil || count != 0 {
 		t.Fatal("orphan revision", count, err)
 	}
 	if _, err = db.Exec("UPDATE iam_memberships SET role='viewer' WHERE user_id='initial-admin'"); err != nil {
@@ -133,10 +135,11 @@ func TestLocalConfigRevisionsAndOneTimeFetch(t *testing.T) {
 
 func TestPublishedAccountDirectoryUsesLocalLifecycle(t *testing.T) {
 	db := environmentTestDB(t)
-	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword})
+	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeProjectionScopes(s) })
 	h := s.Handler(nil)
 	admin := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	call := func(method, path string, body any, status int) map[string]any {

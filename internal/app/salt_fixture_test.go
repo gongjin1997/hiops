@@ -28,9 +28,18 @@ func newLifecycleDBFixture(t *testing.T) *lifecycleDBFixture {
 
 func (f *lifecycleDBFixture) exec(query string, args ...any) {
 	f.t.Helper()
-	if _, err := f.server.DB.ExecContext(f.t.Context(), query, args...); err != nil {
+	if _, err := mainEnvDB(f.t, f.server).ExecContext(f.t.Context(), query, args...); err != nil {
 		f.t.Fatal(err)
 	}
+}
+
+func (f *lifecycleDBFixture) envServer() *Server {
+	f.t.Helper()
+	scope, err := f.server.legacyEnvironment(f.t.Context(), f.server.LegacyProject())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return scope.server
 }
 
 func (f *lifecycleDBFixture) browser() *http.Request {

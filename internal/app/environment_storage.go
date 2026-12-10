@@ -17,6 +17,7 @@ import (
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
+	"hiops/internal/objectstore"
 	"hiops/internal/software"
 	"hiops/internal/store"
 	"hiops/internal/upgrade"
@@ -96,10 +97,6 @@ func (s *Server) serveLegacyEnvironment(w http.ResponseWriter, r *http.Request, 
 	}
 	removePageSelector(r)
 	// Administrative routes still re-check the member's current rights in their handler.
-	if env.ID == s.legacyProject() {
-		installed.ServeHTTP(w, r)
-		return
-	}
 	scope, err := s.legacyEnvironment(r.Context(), env.ID)
 	if err != nil {
 		internalError(w, err)
@@ -209,13 +206,41 @@ func (s *Server) openLegacyEnvironment(ctx context.Context, id string) (*legacyE
 	if err != nil {
 		return nil, err
 	}
-	child := &Server{DB: db, options: s.environmentOptions(id), upstreams: s.upstreams, legacyRoot: s}
+	child := &Server{
+		DB:                  db,
+		options:             s.environmentOptions(id),
+		upstreams:           s.upstreams,
+		legacyRoot:          s,
+		approvalWebhookHTTP: s.approvalWebhookHTTP,
+	}
 	child.bindDeliveryLibrary()
 	return &legacyEnvironment{db: db, server: child}, nil
 }
 
-// Bind external capabilities only to the additional environment that owns them.
+// installedServer resolves the scoped *Server for the installed environment when
+// a per-environment operation is invoked directly on the root control-plane Server.
+func (s *Server) installedServer(ctx context.Context) (*Server, error) {
+	if s.legacyRoot != nil || s.options.EnvironmentDSN == "" {
+		return s, nil
+	}
+	scope, err := s.legacyEnvironment(ctx, s.legacyProject())
+	if err != nil {
+		return nil, err
+	}
+	return scope.server, nil
+}
+
+// Bind external capabilities only to the environment that owns them.
 func (s *Server) environmentOptions(id string) Options {
+	if id == s.legacyProject() {
+		opts := s.options
+		opts.LegacyProject = id
+		if s.autoBoundDelivery {
+			opts.Delivery.Storage = objectstore.ObjectStore{}
+			opts.Delivery.VersionSourceBucket = ""
+		}
+		return opts
+	}
 	opts := s.options
 	opts.LegacyProject = id
 	opts.LegacyAppID = id
@@ -256,7 +281,38 @@ func prepareEnvironmentStorage(ctx context.Context, tx *sql.Tx, id string) (stri
 }
 
 func environmentNamespace(base, id string) string {
-	return store.LegacyEnvSchemaPrefix + tokenDigest(base + "\x00" + id)[:32]
+	return store.EnvSchemaPrefix + tokenDigest(base + "\x00" + id)[:32]
+}
+
+func upgradeRegisteredEnvironmentStoragesTx(ctx context.Context, tx *sql.Tx) error {
+	migrations := schemaMigrations()
+	latest := migrations[len(migrations)-1].Version
+	rows, err := tx.QueryContext(ctx, "SELECT environment_id, namespace FROM env_storages WHERE schema_version < $1 ORDER BY environment_id", latest)
+	if err != nil {
+		return err
+	}
+	type entry struct{ id, ns string }
+	var pending []entry
+	for rows.Next() {
+		var e entry
+		if err := rows.Scan(&e.id, &e.ns); err != nil {
+			rows.Close()
+			return err
+		}
+		pending = append(pending, e)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, e := range pending {
+		if err := ensureEnvironmentStorageTx(ctx, tx, e.id, e.ns); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func environmentStorageVersion(ctx context.Context, tx *sql.Tx, id, namespace string) (int, error) {
@@ -321,20 +377,20 @@ func withEnvironmentTables(ctx context.Context, tx *sql.Tx, namespace string, ac
 
 func (s *Server) roleEnvironmentSQL(ctx context.Context, tx *sql.Tx, project string, fn func() error) error {
 	root := s.platformServer()
-	if root.legacyProject() == project {
-		return fn()
+	if project == "" {
+		project = root.legacyProject()
 	}
 	var namespace string
 	if err := tx.QueryRowContext(ctx, "SELECT namespace FROM env_storages WHERE environment_id=$1", project).Scan(&namespace); err != nil {
 		return err
 	}
-	return withEnvironmentTables(ctx, tx, namespace, fn)
+	return store.WithEnvironmentScope(ctx, tx, namespace, fn)
 }
 
 func (s *Server) withEnvTablesTx(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error {
 	root := s.platformServer()
-	if project == "" || project == root.legacyProject() {
-		return fn()
+	if project == "" {
+		project = root.legacyProject()
 	}
 	var namespace string
 	err := tx.QueryRowContext(ctx, "SELECT namespace FROM env_storages WHERE environment_id=$1", project).Scan(&namespace)
@@ -349,7 +405,7 @@ func (s *Server) withEnvTablesTx(ctx context.Context, tx *sql.Tx, project string
 	} else if err != nil {
 		return err
 	}
-	return withEnvironmentTables(ctx, tx, namespace, fn)
+	return store.WithEnvironmentScope(ctx, tx, namespace, fn)
 }
 
 func (s *Server) cmdbTransferTarget(ctx context.Context, r *http.Request, requested string, copyHosts func(*sql.Tx, string, string) error) error {
@@ -368,14 +424,11 @@ func (s *Server) cmdbTransferTarget(ctx context.Context, r *http.Request, reques
 WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active'`, environment, actor).Scan(&role); err != nil || role != "admin" {
 		return errors.New("当前账号无权写入目标环境")
 	}
-	db := root.DB
-	if environment != root.legacyProject() {
-		scope, err := root.legacyEnvironment(ctx, environment)
-		if err != nil {
-			return err
-		}
-		db = scope.db
+	scope, err := root.legacyEnvironment(ctx, environment)
+	if err != nil {
+		return err
 	}
+	db := scope.db
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

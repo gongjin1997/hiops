@@ -26,7 +26,7 @@ func TestSaltFileRulesHTTPVersionAndScopePostgres(t *testing.T) {
  VALUES($1,$2,$3,$4,971,$5,$6)`, app, asset, host, address, minion, f.actor)
 
 	var binding string
-	if err := f.server.DB.QueryRow(`SELECT grant_id::text FROM node_salt_minion_bindings WHERE app_id=$1 AND asset_id=$2`, app, asset).Scan(&binding); err != nil {
+	if err := mainEnvDB(t, f.server).QueryRow(`SELECT grant_id::text FROM node_salt_minion_bindings WHERE app_id=$1 AND asset_id=$2`, app, asset).Scan(&binding); err != nil {
 		t.Fatal(err)
 	}
 	type reply struct {

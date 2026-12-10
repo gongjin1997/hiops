@@ -32,6 +32,7 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 		Delivery: delivery.Options{CredentialKey: strings.Repeat("48", 32)},
 	})
 	db := s.DB
+	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 	viewer := grantProjectionUser(t, h, admin, "main", "p408-viewer", "viewer")
 	viewerCookie := loginProjectionUser(t, h, viewer.Username)
@@ -39,7 +40,7 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 	// 1. Verify single unified tables exist and all legacy tables are dropped.
 	var hasUnifiedArtifacts, hasUnifiedSets, hasUnifiedRules bool
 	var hasOldArt, hasOldFile, hasOldVer, hasOldRel, hasOldSets, hasOldRules bool
-	if err := db.QueryRow(`SELECT
+	if err := envDB.QueryRow(`SELECT
  to_regclass('software_artifacts') IS NOT NULL,
  to_regclass('delivery_artifact_rulesets') IS NOT NULL,
  to_regclass('delivery_artifact_rules') IS NOT NULL,
@@ -167,10 +168,10 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 	}
 
 	// Published release artifact is immutable in DB trigger and via API.
-	if _, err := db.Exec(`UPDATE software_artifacts SET name='tampered' WHERE id=$1`, relArtID); err == nil {
+	if _, err := envDB.Exec(`UPDATE software_artifacts SET name='tampered' WHERE id=$1`, relArtID); err == nil {
 		t.Fatal("expected UPDATE on published release artifact to be rejected by immutability trigger")
 	}
-	if _, err := db.Exec(`DELETE FROM software_artifacts WHERE id=$1`, relArtID); err == nil {
+	if _, err := envDB.Exec(`DELETE FROM software_artifacts WHERE id=$1`, relArtID); err == nil {
 		t.Fatal("expected DELETE on published release artifact to be rejected by immutability trigger")
 	}
 	identityRequest(t, h, "DELETE", "/api/v1/environments/main/software-artifacts/"+relArtID, nil, admin, 409, nil)
@@ -180,7 +181,7 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 	otherArt := uploadReleaseArtifact(otherEnv, "billing-api", "2.1.0", "other.sh", []byte("sibling-bytes"))
 	otherArtID := otherArt["id"].(string)
 	var mainSeesOther int
-	if err := db.QueryRow(`SELECT count(*) FROM software_artifacts WHERE id=$1`, otherArtID).Scan(&mainSeesOther); err != nil || mainSeesOther != 0 {
+	if err := envDB.QueryRow(`SELECT count(*) FROM software_artifacts WHERE id=$1`, otherArtID).Scan(&mainSeesOther); err != nil || mainSeesOther != 0 {
 		t.Fatalf("sibling env artifact leaked into main schema: count=%d err=%v", mainSeesOther, err)
 	}
 	otherDL := identityRequest(t, h, "GET", "/api/v1/environments/"+otherEnv+"/artifacts/"+otherArtID+"/download", nil, admin, 200, nil)
@@ -230,7 +231,7 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 	}
 	attRef := attOut["data"].(string)
 	var docAttCount int
-	if err := db.QueryRow(`SELECT count(*) FROM deploy_templates WHERE family='appdeploy_attachment' AND id=$1`, attRef).Scan(&docAttCount); err != nil || docAttCount != 0 {
+	if err := envDB.QueryRow(`SELECT count(*) FROM deploy_templates WHERE family='appdeploy_attachment' AND id=$1`, attRef).Scan(&docAttCount); err != nil || docAttCount != 0 {
 		t.Fatalf("template attachment should not be stored in deploy_templates: count=%d err=%v", docAttCount, err)
 	}
 
@@ -295,7 +296,8 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 	}
 
 	// 7. Verify idempotent legacy migration helpers (conflict reporting + delivery wins + 4-source artifact merge).
-	tx, err := db.BeginTx(t.Context(), nil)
+	_ = db
+	tx, err := envDB.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,6 +398,8 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer s.Close()
+	envDB := mainEnvDB(t, s)
 	rawH := s.Handler(nil)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Content-Type") == "" {
@@ -462,7 +466,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 	// Confirm Config Center label & items exist directly in split tables config_labels & config_items.
 	confID := configcenter.ParameterSetLabelID("main", "staging", "payments")
 	var labelCount, itemCount int
-	if err := db.QueryRow(`SELECT
+	if err := envDB.QueryRow(`SELECT
  (SELECT count(*) FROM config_labels WHERE id=$1),
  (SELECT count(*) FROM config_items WHERE payload->>'confId'=$1)`, confID).Scan(&labelCount, &itemCount); err != nil {
 		t.Fatal(err)
@@ -485,7 +489,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 		t.Fatalf("unexpected parameter history: %+v", history)
 	}
 	// History must be immutable.
-	if _, err := db.Exec(`DELETE FROM config_item_histories WHERE conf_id=$1`, confID); err == nil {
+	if _, err := envDB.Exec(`DELETE FROM config_item_histories WHERE conf_id=$1`, confID); err == nil {
 		t.Fatal("expected config_item_histories DELETE to be blocked by immutability trigger")
 	}
 
@@ -503,7 +507,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 		t.Fatalf("expected materialized version id, got %+v", matRes)
 	}
 	var srcKind, srcRef string
-	if err := db.QueryRow(`SELECT source_kind, source_ref FROM config_file_revisions WHERE version_id=$1`, matVersionID).Scan(&srcKind, &srcRef); err != nil {
+	if err := envDB.QueryRow(`SELECT source_kind, source_ref FROM config_file_revisions WHERE version_id=$1`, matVersionID).Scan(&srcKind, &srcRef); err != nil {
 		t.Fatal(err)
 	}
 	if srcKind != "materialize" || srcRef != "staging/payments@2" {
@@ -521,7 +525,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 		t.Fatalf("expected promoted version id, got %+v", promRes)
 	}
 	// Config revision must be immutable against UPDATE.
-	if _, err := db.Exec(`UPDATE config_file_revisions SET contents='tampered'::bytea WHERE version_id=$1`, matVersionID); err == nil {
+	if _, err := envDB.Exec(`UPDATE config_file_revisions SET contents='tampered'::bytea WHERE version_id=$1`, matVersionID); err == nil {
 		t.Fatal("expected config_file_revisions UPDATE to be blocked by immutability trigger")
 	}
 
@@ -531,7 +535,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('p407-node','main','converge-node','staging','10.47.0.10',$1)`, releaseHash([]byte(nodeTok))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES('p407-art','main','main','release','pay-app','1.0.0','pay.sh',$1,octet_length($2::bytea),'inline','inline://p407-art','Release',$2::bytea)`, releaseHash(body), body); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES('p407-art','main','main','release','pay-app','1.0.0','pay.sh',$1,octet_length($2::bytea),'inline','inline://p407-art','Release',$2::bytea)`, releaseHash(body), body); err != nil {
 		t.Fatal(err)
 	}
 
@@ -620,7 +624,7 @@ INSERT INTO config_origins VALUES('mig-ver-1','main','materialize','development/
 	}
 	runMig := func() (int64, int64, int64, int64) {
 		t.Helper()
-		tx, err := db.BeginTx(ctx, nil)
+		tx, err := envDB.BeginTx(ctx, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -658,6 +662,8 @@ func TestDictionaryConsolidationNamespacesAndMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer s.Close()
+	envDB := mainEnvDB(t, s)
 	rawH := s.Handler(nil)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Content-Type") == "" {
@@ -669,7 +675,7 @@ func TestDictionaryConsolidationNamespacesAndMigration(t *testing.T) {
 
 	// 1. Verify only ONE dictionary table (config_dictionaries) exists in PostgreSQL.
 	var hasUnified, hasOldPlat, hasOldDeliv bool
-	if err := db.QueryRow(`SELECT
+	if err := envDB.QueryRow(`SELECT
  to_regclass('config_dictionaries') IS NOT NULL,
  to_regclass('sys_data_dictionary_t') IS NOT NULL,
  to_regclass('legacy_deploy_config') IS NOT NULL`).Scan(&hasUnified, &hasOldPlat, &hasOldDeliv); err != nil {
@@ -747,7 +753,7 @@ func TestDictionaryConsolidationNamespacesAndMigration(t *testing.T) {
 	identityRequest(t, h, "POST", "/api/v1/environments/main/dictionaries", map[string]any{
 		"namespace": "delivery", "parentCode": "script_risk_patterns", "code": "delivery_unrelated", "name": "交付无关项", "value": `echo\s+safe`,
 	}, admin, 201, nil)
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := envDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -814,7 +820,7 @@ INSERT INTO legacy_deploy_config(id,pid,type,key_name,value,description) VALUES(
 	}
 	runMig := func() *configcenter.DictionaryMigrationReport {
 		t.Helper()
-		mtx, err := db.BeginTx(ctx, nil)
+		mtx, err := envDB.BeginTx(ctx, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -837,7 +843,7 @@ INSERT INTO legacy_deploy_config(id,pid,type,key_name,value,description) VALUES(
 		t.Fatalf("expected second run idempotent, got %+v", r2)
 	}
 	var migratedName, migratedVal string
-	if err := db.QueryRow(`SELECT name, value FROM config_dictionaries WHERE namespace='delivery' AND code='mig_dial_tag'`).Scan(&migratedName, &migratedVal); err != nil {
+	if err := envDB.QueryRow(`SELECT name, value FROM config_dictionaries WHERE namespace='delivery' AND code='mig_dial_tag'`).Scan(&migratedName, &migratedVal); err != nil {
 		t.Fatal(err)
 	}
 	if migratedName != "旧检查标签" || migratedVal != "检查标签值" {
@@ -878,12 +884,13 @@ func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 
 	// Start with ZERO env-var upstreams; all upstreams are registered in DB via API.
 	s, h := projectionServer(t, Options{Upstreams: ""})
+	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 
 	// 1. Verify unified schema: only the 4 target gateway tables exist, zero legacy tables remain.
 	for _, tbl := range []string{"gateway_upstreams", "gateway_rules", "gateway_calls", "gateway_rate_counters"} {
 		var exists bool
-		if err := s.DB.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, tbl).Scan(&exists); err != nil || !exists {
+		if err := envDB.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, tbl).Scan(&exists); err != nil || !exists {
 			t.Fatalf("expected unified table %s to exist: %v", tbl, err)
 		}
 	}
@@ -894,7 +901,7 @@ func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 		"_p410_old_gateway_rules", "_p410_old_gateway_defaults", "_p410_old_gateway_counts", "_p410_old_gateway_calls",
 	} {
 		var exists bool
-		if err := s.DB.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, dropped).Scan(&exists); err != nil || exists {
+		if err := envDB.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, dropped).Scan(&exists); err != nil || exists {
 			t.Fatalf("expected old table %s to be dropped (exists=%v err=%v)", dropped, exists, err)
 		}
 	}
@@ -984,7 +991,7 @@ func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 	}, admin, 200, nil)
 
 	// 3. Migrate legacy rules + router via idempotent MigrateLegacyGatewayTx and verify identical forwarding.
-	tx, err := s.DB.BeginTx(t.Context(), nil)
+	tx, err := envDB.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1259,6 +1266,8 @@ func TestGatewayRulesAndQuota(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	defer s.Close()
+	envDB := mainEnvDB(t, s)
 	api := httptest.NewServer(s.Handler(nil))
 	defer api.Close()
 	jar, _ := cookiejar.New(nil)
@@ -1296,17 +1305,17 @@ func TestGatewayRulesAndQuota(t *testing.T) {
 		t.Fatal("redirect was followed")
 	}
 	var count int
-	e = db.QueryRow("SELECT count(*) FROM gateway_calls WHERE ended_at IS NOT NULL AND caller_id='initial-admin'").Scan(&count)
+	e = envDB.QueryRow("SELECT count(*) FROM gateway_calls WHERE ended_at IS NOT NULL AND caller_id='initial-admin'").Scan(&count)
 	if e != nil || count != 2 {
 		t.Fatalf("calls=%d %v", count, e)
 	}
 	var details, samples, rules int
-	e = db.QueryRow("SELECT (SELECT count(*) FROM gateway_calls WHERE has_preview),(SELECT count(*) FROM gateway_calls WHERE has_monitor),(SELECT count(*) FROM gateway_rules WHERE rule_kind='api')").Scan(&details, &samples, &rules)
+	e = envDB.QueryRow("SELECT (SELECT count(*) FROM gateway_calls WHERE has_preview),(SELECT count(*) FROM gateway_calls WHERE has_monitor),(SELECT count(*) FROM gateway_rules WHERE rule_kind='api')").Scan(&details, &samples, &rules)
 	if e != nil || details != 2 || samples != 2 || rules != 2 {
 		t.Fatalf("unified gateway records details=%d samples=%d rules=%d err=%v", details, samples, rules, e)
 	}
 	var successDay string
-	e = db.QueryRow("SELECT monitor_day FROM gateway_calls WHERE has_monitor AND rule_id=$1 AND outcome='success'", id).Scan(&successDay)
+	e = envDB.QueryRow("SELECT monitor_day FROM gateway_calls WHERE has_monitor AND rule_id=$1 AND outcome='success'", id).Scan(&successDay)
 	if e != nil || len(successDay) != 8 {
 		t.Fatalf("missing day for real upstream dispatch: %q %v", successDay, e)
 	}
@@ -1345,9 +1354,9 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 		return created
 	}
 	mainRule, blueRule, greenRule := saveRule("main"), saveRule(blue), saveRule(green)
-	blueSchema, greenSchema := projectionSchema(t, s, blue), projectionSchema(t, s, green)
+	mainSchema, blueSchema, greenSchema := projectionSchema(t, s, "main"), projectionSchema(t, s, blue), projectionSchema(t, s, green)
 	for _, test := range []struct{ app, id, table string }{
-		{"installed-app", mainRule.ID, "gateway_rules"},
+		{"installed-app", mainRule.ID, mainSchema + ".gateway_rules"},
 		{blue, blueRule.ID, blueSchema + ".gateway_rules"},
 		{green, greenRule.ID, greenSchema + ".gateway_rules"},
 	} {
@@ -1364,7 +1373,7 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 	call := identityRequest(t, h, "GET", gatewayPath(blue)+"/invoke/"+blueRule.ID, nil, admin, 200, nil).Header().Get("X-Relay-Call")
 	var isolated bool
 	err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+blueSchema+`.gateway_calls WHERE id=$1 AND project_id=$2 AND rule_id=$3 AND status=200 AND ended_at IS NOT NULL AND has_preview AND has_monitor AND outcome='success')
- AND NOT EXISTS(SELECT 1 FROM gateway_calls WHERE id=$1)
+ AND NOT EXISTS(SELECT 1 FROM `+mainSchema+`.gateway_calls WHERE id=$1)
  AND NOT EXISTS(SELECT 1 FROM `+greenSchema+`.gateway_calls WHERE id=$1)
  AND EXISTS(SELECT 1 FROM audit_env_events WHERE project_id=$2 AND action='gateway.rule' AND resource_id=$3)`,
 		call, blue, blueRule.ID).Scan(&isolated)
@@ -1389,7 +1398,7 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 	update.ID, update.Revision, update.Name = blueRule.ID, blueRule.Revision, "未提交的修改"
 	identityRequest(t, h, "POST", gatewayPath(blue)+"/rules", update, admin, 500, nil)
 	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+blueSchema+`.missing_projection_fixture WHERE id=$1 AND revision=1 AND name=$2)
- AND NOT EXISTS(SELECT 1 FROM gateway_rules WHERE id=$1)`, blueRule.ID, rule.Name).Scan(&isolated)
+ AND NOT EXISTS(SELECT 1 FROM `+mainSchema+`.gateway_rules WHERE id=$1)`, blueRule.ID, rule.Name).Scan(&isolated)
 	if err != nil || !isolated {
 		t.Fatalf("missing scoped table altered a rule or wrote to the installation: %v", err)
 	}
@@ -1445,11 +1454,12 @@ func TestNativeCMDBQueuePreservesEnvironmentAndMemberRights(t *testing.T) {
 	if greenSources["total"] != float64(0) {
 		t.Fatalf("expected green sourcemanager to be isolated from blue master data, got %v", greenSources)
 	}
-	blueSchema, greenSchema := projectionSchema(t, s, blue), projectionSchema(t, s, green)
+	_ = mainEnvDB(t, s)
+	mainSchema, blueSchema, greenSchema := projectionSchema(t, s, "main"), projectionSchema(t, s, blue), projectionSchema(t, s, green)
 	var owned bool
 	err := s.DB.QueryRow(`SELECT
 		EXISTS(SELECT 1 FROM `+blueSchema+`.config_master_data WHERE payload->'sourceObj'->>'data'='scoped-tenant' AND payload->>'appId'=$1)
-		AND NOT EXISTS(SELECT 1 FROM config_master_data WHERE payload->'sourceObj'->>'data'='scoped-tenant')
+		AND NOT EXISTS(SELECT 1 FROM `+mainSchema+`.config_master_data WHERE payload->'sourceObj'->>'data'='scoped-tenant')
 		AND NOT EXISTS(SELECT 1 FROM `+greenSchema+`.config_master_data WHERE payload->'sourceObj'->>'data'='scoped-tenant')
 		AND NOT EXISTS(SELECT 1 FROM `+blueSchema+`.cmdb_instances WHERE kind='cmdb_m_tenant_t')`, blue).Scan(&owned)
 	if err != nil || !owned {

@@ -148,7 +148,7 @@ func lockReleaseProject(ctx context.Context, tx *sql.Tx, project string) error {
 	return store.LockReleaseProject(ctx, tx, project)
 }
 func withEnvironmentTables(ctx context.Context, tx *sql.Tx, namespace string, action func() error) error {
-	return store.WithEnvironmentTables(ctx, tx, namespace, action)
+	return store.WithEnvironmentScope(ctx, tx, namespace, action)
 }
 func audit(ctx context.Context, tx *sql.Tx, project, actor, action, target string) error {
 	return auditpkg.Record(ctx, tx, project, actor, action, target)

@@ -116,7 +116,7 @@ func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPo
 	}
 	// Verify the deployed job recorded amVersion="v1.0.0" and taskName="from-v1" (NOT v2!).
 	var jobVer, taskName string
-	if err := s.DB.QueryRow(`SELECT payload->>'amVersion', payload#>>'{taskList,0,taskName}' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&jobVer, &taskName); err != nil {
+	if err := mainEnvDB(t, s).QueryRow(`SELECT payload->>'amVersion', payload#>>'{taskList,0,taskName}' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&jobVer, &taskName); err != nil {
 		t.Fatalf("query deployed job failed: %v", err)
 	}
 	if jobVer != "v1.0.0" || taskName != "from-v1" {
@@ -221,8 +221,9 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 	if sp2["code"] != "200" || sp2ID == "" {
 		t.Fatalf("create spec2 failed: %+v", sp2)
 	}
+	envDB := mainEnvDB(t, s)
 	var clonedCount int
-	if err := s.DB.QueryRow(`SELECT count(*) FROM delivery_service_specifications WHERE template_match='stack-pay' AND parameter_name='PayWorker' AND specification_type='高可用规格' AND enable_tag='0'`).Scan(&clonedCount); err != nil || clonedCount != 1 {
+	if err := envDB.QueryRow(`SELECT count(*) FROM delivery_service_specifications WHERE template_match='stack-pay' AND parameter_name='PayWorker' AND specification_type='高可用规格' AND enable_tag='0'`).Scan(&clonedCount); err != nil || clonedCount != 1 {
 		t.Fatalf("expected noticeCreate to clone PayWorker into 高可用规格 with enable_tag=0, got count=%d err=%v", clonedCount, err)
 	}
 
@@ -233,7 +234,7 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 		t.Fatalf("delete spec2 failed: %+v", del2)
 	}
 	var remainingWorker int
-	if err := s.DB.QueryRow(`SELECT count(*) FROM delivery_service_specifications WHERE template_match='stack-pay' AND parameter_name='PayWorker'`).Scan(&remainingWorker); err != nil || remainingWorker != 0 {
+	if err := envDB.QueryRow(`SELECT count(*) FROM delivery_service_specifications WHERE template_match='stack-pay' AND parameter_name='PayWorker'`).Scan(&remainingWorker); err != nil || remainingWorker != 0 {
 		t.Fatalf("expected deleteNotice to remove PayWorker across all spec types, remaining=%d err=%v", remainingWorker, err)
 	}
 
@@ -270,7 +271,7 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 		t.Fatalf("spec import failed: %d %s", impRec.Code, impRec.Body.String())
 	}
 	var importHistCount int
-	if err := s.DB.QueryRow(`SELECT count(*) FROM delivery_specification_histories WHERE template_match='stack-pay' AND history_type='import'`).Scan(&importHistCount); err != nil || importHistCount == 0 {
+	if err := envDB.QueryRow(`SELECT count(*) FROM delivery_specification_histories WHERE template_match='stack-pay' AND history_type='import'`).Scan(&importHistCount); err != nil || importHistCount == 0 {
 		t.Fatalf("expected import history recorded in deploy_specification_history, got count=%d err=%v", importHistCount, err)
 	}
 

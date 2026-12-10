@@ -81,7 +81,7 @@ func (s *Service) maintainLegacyDataAt(ctx context.Context, now time.Time) (bool
 	now = now.In(zone)
 	done := false
 	// The old system's daily cutoff compares calendar dates, not 24-hour intervals.
-	if s.IsRoot {
+	if s.IsRoot || (s.RootLegacyProject != nil && s.legacyProject() == s.RootLegacyProject()) {
 		date := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, zone)
 		trigger := time.Date(now.Year(), now.Month(), now.Day(), 2, 59, 0, 0, zone)
 		if now.Before(trigger) {
@@ -157,7 +157,12 @@ func (s *Service) executeMaintenanceWindow(ctx context.Context, task string, win
 	if e != nil {
 		return false, e
 	}
-	result, e := tx.ExecContext(ctx, query, cutoff)
+	var result sql.Result
+	e = s.withEnvTables(ctx, tx, scope, false, func() error {
+		var execErr error
+		result, execErr = tx.ExecContext(ctx, query, cutoff)
+		return execErr
+	})
 	if e != nil {
 		return false, e
 	}

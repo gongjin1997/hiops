@@ -33,13 +33,16 @@ func (s *Service) readManagedNodeFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) managedNodeFiles(ctx context.Context, project, node string) ([]agentproto.ManagedFiles, error) {
-	database, application := s.DB, s.legacyAppID()
-	if project != s.legacyProject() {
+	database, application := s.DB, project
+	if project == s.legacyProject() {
+		application = s.legacyAppID()
+	}
+	if s.OpenScopedDB != nil {
 		scopedDB, err := s.OpenScopedDB(ctx, project)
 		if err != nil {
 			return nil, err
 		}
-		database, application = scopedDB, project
+		database = scopedDB
 	}
 	var snapshot []byte
 	err := database.QueryRowContext(ctx, `SELECT coalesce((SELECT jsonb_agg(entry ORDER BY entry->>'application',entry->>'environment')

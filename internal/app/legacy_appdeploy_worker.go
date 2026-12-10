@@ -15,6 +15,13 @@ import (
 // ReconcileLegacyAppDeploy advances the durable application deployment work
 // for this server's legacy environment.
 func (s *Server) ReconcileLegacyAppDeploy(ctx context.Context) error {
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return err
+	}
+	if target != s {
+		return target.ReconcileLegacyAppDeploy(ctx)
+	}
 	app, project := s.legacyAppID(), s.legacyProject()
 	return deploy.ReconcileEnvironment(ctx, s.DB, project, app, s.options.AppDeploy, deploy.StorageSources{
 		Objects: s.options.Delivery.Storage, KittingKitRoot: s.options.Delivery.VersionSourceDir, KittingBucket: s.options.Delivery.VersionSourceBucket,

@@ -50,6 +50,7 @@ func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 
 	const source, destination = "salt://file/service.conf", "/opt/hiops/files/service.conf"
 	srv, h := projectionServer(t, Options{Delivery: delivery.Options{CredentialKey: strings.Repeat("ab", 32)}})
+	envDB := mainEnvDB(t, srv)
 	cookie := loginProjectionUser(t, h, "admin")
 	var actions atomic.Int32
 	var changeRule atomic.Bool
@@ -79,7 +80,7 @@ func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 		case call.Fun == "file.stats" && path == destination && minion == "salt-present":
 			value = portalInput{"type": "file", "target": path, "mode": "0644"}
 			if changeRule.Swap(false) {
-				if _, err := srv.DB.Exec("UPDATE node_salt_file_rules SET rule_version=gen_random_uuid() WHERE destination=$1 AND asset_id=(SELECT asset_id FROM node_salt_minion_bindings WHERE minion_id=$2)", destination, minion); err != nil {
+				if _, err := envDB.Exec("UPDATE node_salt_file_rules SET rule_version=gen_random_uuid() WHERE destination=$1 AND asset_id=(SELECT asset_id FROM node_salt_minion_bindings WHERE minion_id=$2)", destination, minion); err != nil {
 					t.Error(err)
 				}
 			}

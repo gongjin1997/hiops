@@ -10,6 +10,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,7 +30,7 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 	for _, remote := range []bool{false, true} {
 		t.Run(strconv.FormatBool(remote), func(t *testing.T) {
 			db := environmentTestDB(t)
-			opts := Options{AdminPassword: testEnvironmentPassword}
+			opts := Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")}
 			var mu sync.Mutex
 			objects := map[string][]byte{}
 			truncated := false
@@ -77,6 +78,8 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
+			t.Cleanup(func() { closeProjectionScopes(s) })
+			envDB := mainEnvDB(t, s)
 			h := s.Handler(nil)
 			admin := loginProjectionUser(t, h, "admin")
 			version := "2.0"
@@ -125,7 +128,7 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 			part("4444444444444", 0, []byte("bad overwrite"), name, false)
 			if remote {
 				var dupRows int
-				if err := db.QueryRow("SELECT count(*) FROM software_transfer_files WHERE pathname=$1", "/"+record["fileUrl"].(string)).Scan(&dupRows); err != nil || dupRows != 0 {
+				if err := envDB.QueryRow("SELECT count(*) FROM software_transfer_files WHERE pathname=$1", "/"+record["fileUrl"].(string)).Scan(&dupRows); err != nil || dupRows != 0 {
 					t.Fatalf("remote object store upload must not duplicate into transfer_file, got rows=%d err=%v", dupRows, err)
 				}
 				mu.Lock()
@@ -142,10 +145,10 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 				mu.Unlock()
 				part(retryToken, -1, []byte("retry bytes"), retryName, false)
 				var reservations int
-				if err := db.QueryRow("SELECT version FROM delivery_manual_uploads WHERE token=$1 AND record_id IS NULL", retryToken).Scan(&version); err != nil {
+				if err := envDB.QueryRow("SELECT version FROM delivery_manual_uploads WHERE token=$1 AND record_id IS NULL", retryToken).Scan(&version); err != nil {
 					t.Fatal(err)
 				}
-				if err := db.QueryRow("SELECT count(*) FROM software_artifacts WHERE filename=$1", retryName).Scan(&reservations); err != nil || reservations != 0 {
+				if err := envDB.QueryRow("SELECT count(*) FROM software_artifacts WHERE filename=$1", retryName).Scan(&reservations); err != nil || reservations != 0 {
 					t.Fatal("unacknowledged publication", reservations, err)
 				}
 				part("9999999999999", -1, []byte("another session"), retryName, false)
@@ -186,13 +189,13 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 				t.Fatal("old intact bytes lost", res.Body.Len())
 			}
 			var total int
-			if e := db.QueryRow("SELECT count(*) FROM software_artifacts WHERE storage_location=$1", record["fileUrl"]).Scan(&total); e != nil || total != 1 {
+			if e := envDB.QueryRow("SELECT count(*) FROM software_artifacts WHERE storage_location=$1", record["fileUrl"]).Scan(&total); e != nil || total != 1 {
 				t.Fatal(total, e)
 			}
-			if _, e = db.Exec("DELETE FROM software_artifacts WHERE id=$1", record["id"]); e != nil {
+			if _, e = envDB.Exec("DELETE FROM software_artifacts WHERE id=$1", record["id"]); e != nil {
 				t.Fatal(e)
 			}
-			if e = db.QueryRow("SELECT count(*) FROM software_transfer_files WHERE pathname=$1", "/"+record["fileUrl"].(string)).Scan(&total); e != nil || total != 0 {
+			if e = envDB.QueryRow("SELECT count(*) FROM software_transfer_files WHERE pathname=$1", "/"+record["fileUrl"].(string)).Scan(&total); e != nil || total != 0 {
 				t.Fatal("deleted package still published", total, e)
 			}
 			// A downloaded local copy is independent of the source catalog.

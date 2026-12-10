@@ -190,6 +190,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 138, Name: "应用部署多类 JSONB 共表拆分为十一张独立表", DDL: deploy.SplitSchema, PerEnvironment: true},
 		{Version: 139, Name: "环境表、对象存储列、触发器与索引统一改名", DDL: store.EnvTableRenamesDDL, PerEnvironment: true},
 		{Version: 140, Name: "控制面表、视图、触发器与索引统一改名并收敛遗留表", DDL: store.ControlTableRenamesDDL, PerEnvironment: false},
+		{Version: 141, Name: "环境 schema 统一为 env_ 前缀并迁出安装环境业务表", DDL: store.UnifyEnvSchemasDDL, PerEnvironment: false},
 	}
 }
 

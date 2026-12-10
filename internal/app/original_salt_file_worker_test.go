@@ -69,7 +69,12 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 	saved := configure("PUT", salt.SaltMinionFilesPath, rule)
 	version := saved["data"].(map[string]any)["ruleVersion"].(string)
 	scope := saltScope{External: map[string]int64{grant: 1, other: 1}}
-	a := srv.newOriginalAgentAPI()
+	mainScope, err := srv.legacyEnvironment(t.Context(), srv.LegacyProject())
+	if err != nil {
+		t.Fatal(err)
+	}
+	envDB := mainScope.db
+	a := mainScope.server.newOriginalAgentAPI()
 	input := saltActionInput{Client: "local_async", Function: "cp.get_file", Args: []string{source, destination}, Targets: json.RawMessage(`["worker-a","worker-b"]`)}
 	if _, err := a.SubmitSaltFile(request("mixed"), scope, input); err == nil {
 		t.Fatal("admitted a mixed set without a file rule for worker-b")
@@ -77,7 +82,7 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 	countJobs := func(want int) {
 		t.Helper()
 		var n int
-		if err := srv.DB.QueryRow("SELECT count(*) FROM node_salt_file_jobs").Scan(&n); err != nil || n != want {
+		if err := envDB.QueryRow("SELECT count(*) FROM node_salt_file_jobs").Scan(&n); err != nil || n != want {
 			t.Fatalf("jobs=%d want=%d err=%v", n, want, err)
 		}
 	}
@@ -157,7 +162,7 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 	if _, e = srv.claimSaltFile(t.Context()); !errors.Is(e, sql.ErrNoRows) {
 		t.Fatalf("overlap on same destination: %v", e)
 	}
-	if _, e = srv.DB.Exec("UPDATE node_salt_file_targets SET next_attempt=$1 WHERE job=$2", time.Now().Add(-time.Minute), jid); e != nil {
+	if _, e = envDB.Exec("UPDATE node_salt_file_targets SET next_attempt=$1 WHERE job=$2", time.Now().Add(-time.Minute), jid); e != nil {
 		t.Fatal(e)
 	}
 	recovered, e := srv.claimSaltFile(t.Context())

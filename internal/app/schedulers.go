@@ -119,7 +119,10 @@ func (s *Server) initializedEnvironmentIDs(ctx context.Context) ([]string, error
 }
 
 func (s *Server) targetEnvironment(ctx context.Context, envID string) (*Server, error) {
-	if envID == "" || envID == scheduler.PlatformEnv || envID == s.legacyProject() {
+	if envID == "" || envID == scheduler.PlatformEnv {
+		return s, nil
+	}
+	if envID == s.legacyProject() && s.options.EnvironmentDSN == "" {
 		return s, nil
 	}
 	scope, err := s.legacyEnvironment(ctx, envID)
@@ -762,6 +765,13 @@ func hasPendingDeployReconcileWork(env *Server, ctx context.Context) bool {
 }
 
 func (s *Server) processParameterImports(ctx context.Context) (bool, error) {
+	target, err := s.installedServer(ctx)
+	if err != nil {
+		return false, err
+	}
+	if target != s {
+		return target.processParameterImports(ctx)
+	}
 	opts := s.options.Delivery
 	opts.ParameterImport = s.parameterImportScope()
 	return delivery.ProcessParameterImport(ctx, s.DB, opts)

@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -73,10 +74,10 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 		t.Helper()
 		post(handler, testNativeAPI+"/session/environment", portalInput{"environmentId": id}, 200)
 	}
-	ciphertext := func(s *Server, label string) (string, string) {
+	ciphertext := func(db *sql.DB, label string) (string, string) {
 		t.Helper()
 		var id, sealed string
-		err := s.DB.QueryRowContext(ctx, `SELECT p.id,p.payload->>'value'
+		err := db.QueryRowContext(ctx, `SELECT p.id,p.payload->>'value'
  FROM config_items p JOIN config_labels l ON l.id=p.payload->>'confId'
  WHERE l.payload->>'labelName'=$1`, label).Scan(&id, &sealed)
 		if err != nil || !strings.HasPrefix(sealed, keyring.AESValuePrefix) {
@@ -89,7 +90,7 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 	selectEnv(h, "main")
 	makeLabel(h, "InstalledFixture", mainValue, true)
 	readLabel(h, "InstalledFixture", mainValue, true)
-	_, installedCipher := ciphertext(boot, "InstalledFixture")
+	_, installedCipher := ciphertext(mainEnvDB(t, boot), "InstalledFixture")
 	if v, err := keyring.DecryptValue(installedCipher, []byte(installedKey)); err != nil || v != mainValue {
 		t.Fatal("legacy installation key could not read the original ciphertext")
 	}
@@ -126,7 +127,7 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 		if len(scope.server.options.ConfigEnvironmentWorkKeys) != 0 {
 			t.Fatal("child inherited the installation's key map")
 		}
-		pid, _ := ciphertext(scope.server, label)
+		pid, _ := ciphertext(scope.db, label)
 		definition := post(h, deploy.Prefix+"/save", portalInput{"amName": "Configuration fixture", "amVersion": "1", "amType": "app", "share": "N",
 			"steps": []portalInput{{"stepType": "updateConfig", "stepName": "Update fixture password", "configs": []portalInput{
 				{"pid": pid, "key": "fixtureSecret", "name": "Fixture Secret", "type": "string", "value": outValue},
@@ -165,7 +166,7 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 			!strings.Contains(receiptText, `"status":"success"`) || strings.Contains(receiptText, outValue) {
 			t.Fatal("authorized application did not get its own sanitized update receipt")
 		}
-		_, sealed := ciphertext(scope.server, label)
+		_, sealed := ciphertext(scope.db, label)
 		if v, err := keyring.DecryptValue(sealed, []byte(tc.own)); err != nil || v != outValue {
 			t.Fatal("selected environment's key could not decrypt its own update")
 		}

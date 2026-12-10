@@ -26,15 +26,18 @@ func TestKittingMigratesProtectedParametersThroughLocalSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword,
-		Delivery: delivery.Options{VersionSourceDir: root, CredentialKey: strings.Repeat("94", 32)}})
+		EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"),
+		Delivery:       delivery.Options{VersionSourceDir: root, CredentialKey: strings.Repeat("94", 32)}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeProjectionScopes(s) })
+	envDB := mainEnvDB(t, s)
 	h := s.Handler(nil)
 	admin := loginProjectionUser(t, h, "admin")
 	viewer := grantProjectionUser(t, h, admin, "main", "protected-parameter-viewer", "viewer")
 	readOnly := loginProjectionUser(t, h, viewer.Username)
-	_, err = db.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES('protected-parameter-project','fixture','1.0');
+	_, err = envDB.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES('protected-parameter-project','fixture','1.0');
  INSERT INTO config_dictionaries(id,namespace,item_type,code,name,value) VALUES('kitting-source-fixture','delivery','String','` + httpx.LegacyStoreConfigFromKey + `','` + httpx.LegacyStoreConfigFromKey + `','iac');
  INSERT INTO delivery_artifact_rulesets(id,name,creator,updater) VALUES('scoped-rules','测试路径','fixture','fixture');
  INSERT INTO delivery_artifact_rules(id,ruleset_id,name,storage_rule,variables,creator,updater)
@@ -84,7 +87,7 @@ func TestKittingMigratesProtectedParametersThroughLocalSession(t *testing.T) {
 	}
 	put("envConfig_ruleSetId", "scoped-rules", true)
 	var ciphertext, tag string
-	if err = db.QueryRow("SELECT key_value,encrypt_tag FROM delivery_parameter_versions WHERE id='legacy-cipher'").Scan(&ciphertext, &tag); err != nil ||
+	if err = envDB.QueryRow("SELECT key_value,encrypt_tag FROM delivery_parameter_versions WHERE id='legacy-cipher'").Scan(&ciphertext, &tag); err != nil ||
 		!strings.HasPrefix(ciphertext, httpx.LegacySecretPrefix) || strings.Contains(ciphertext, "scoped-rules") || tag != "1" {
 		t.Fatalf("local replacement was not stored as protected data (%v)", err)
 	}
@@ -92,7 +95,7 @@ func TestKittingMigratesProtectedParametersThroughLocalSession(t *testing.T) {
 		t.Fatal(out)
 	}
 	var destination string
-	if err = db.QueryRow(`SELECT metadata->>'currpath' FROM delivery_package_items
+	if err = envDB.QueryRow(`SELECT metadata->>'currpath' FROM delivery_package_items
  WHERE version_id='protected-parameter-project' AND sequence_no=2`).Scan(&destination); err != nil || destination != "selected/fixture-namespace/readme.txt" {
 		t.Fatalf("protected parameter resolve returned %s (%v)", destination, err)
 	}

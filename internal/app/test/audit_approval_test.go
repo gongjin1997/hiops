@@ -2,8 +2,10 @@ package app_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/lib/pq"
 	"hiops/internal/approval"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb"
@@ -609,6 +611,7 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer s.Close()
 	rawH := s.Handler(nil)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Content-Type") == "" {
@@ -916,7 +919,50 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 	if err := db.QueryRow(`SELECT password_hash FROM iam_users WHERE id='initial-admin'`).Scan(&adminHash); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := legacyDB.Exec(`INSERT INTO projects(id,name) VALUES('main','默认环境') ON CONFLICT DO NOTHING`); err != nil {
+	if _, err := legacyDB.Exec(`INSERT INTO projects(id,name) VALUES('main','默认环境'),('sec-env','次要环境') ON CONFLICT DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	var legacyBase string
+	if err := legacyDB.QueryRow(`SELECT current_schema()`).Scan(&legacyBase); err != nil {
+		t.Fatal(err)
+	}
+	wantMainNS := environmentNamespace(legacyBase, "main")
+	legacySecNS := store.LegacyEnvSchemaPrefix + store.TokenDigest(legacyBase+"\x00sec-env")[:32]
+	wantSecNS := environmentNamespace(legacyBase, "sec-env")
+	t.Cleanup(func() {
+		for _, ns := range []string{wantMainNS, legacySecNS, wantSecNS} {
+			_, _ = legacyDB.Exec("DROP SCHEMA IF EXISTS " + pq.QuoteIdentifier(ns) + " CASCADE")
+		}
+	})
+	txSec, err := legacyDB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := txSec.ExecContext(ctx, "CREATE SCHEMA "+pq.QuoteIdentifier(legacySecNS)); err != nil {
+		_ = txSec.Rollback()
+		t.Fatal(err)
+	}
+	if err := store.WithEnvironmentTables(ctx, txSec, legacySecNS, func() error {
+		for _, m := range upTo133 {
+			if !m.PerEnvironment {
+				continue
+			}
+			if _, err := txSec.ExecContext(ctx, m.DDL); err != nil {
+				return fmt.Errorf("seed sec-env v%d: %w", m.Version, err)
+			}
+		}
+		_, err := txSec.ExecContext(ctx, `INSERT INTO legacy_cmdb_documents(kind,id,payload)
+ VALUES('cmdb_host_t','sec-h-v137','{"id":"sec-h-v137","appid":"sec-env","host_name":"sec-host","host_innerip":"192.0.2.88"}')`)
+		return err
+	}); err != nil {
+		_ = txSec.Rollback()
+		t.Fatal(err)
+	}
+	if _, err := txSec.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`environment_storage(environment_id,namespace,schema_version) VALUES('sec-env',$1,133)`, legacySecNS); err != nil {
+		_ = txSec.Rollback()
+		t.Fatal(err)
+	}
+	if err := txSec.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := legacyDB.Exec(`INSERT INTO users(id,username,name,password_hash,is_admin) VALUES('initial-admin','admin','初始管理员',$1,true) ON CONFLICT DO NOTHING`, adminHash); err != nil {
@@ -1012,10 +1058,11 @@ INSERT INTO ops_project_category_t(projectcode,name,` + store.LegacyColSourceSto
 	if err != nil {
 		t.Fatalf("upgrade v133 -> latest failed: %v", err)
 	}
+	defer legacySrv.Close()
 	legacyH := legacySrv.Handler(nil)
 	legacyAdmin := loginProjectionUser(t, legacyH, "admin")
 
-	// All retired legacy audit, dead historical, pre-split, and merged tables must be dropped after v134..v140.
+	// All retired legacy audit, dead historical, pre-split, and merged tables must be dropped after v134..v141.
 	for _, retired := range []string{
 		"audit_events", "sys_operationlog_t", "account_events", "inventory_history",
 		"external_identities", "legacy_portal_identity_key", store.LegacyTablePrefix + "menu_i18n",
@@ -1031,7 +1078,7 @@ INSERT INTO ops_project_category_t(projectcode,name,` + store.LegacyColSourceSto
 			t.Fatalf("expected retired table %s to be dropped, exists=%v err=%v", retired, exists, err)
 		}
 	}
-	// Assert ZERO tables/views/indexes/sequences/functions/triggers with legacy prefixes or _t suffix remain in schema.
+	// Assert ZERO tables/views/indexes/sequences/functions/triggers with legacy prefixes or _t suffix remain in control schema.
 	var legacyObjCount int
 	if err := legacyDB.QueryRow(`SELECT
  (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -1042,9 +1089,106 @@ INSERT INTO ops_project_category_t(projectcode,name,` + store.LegacyColSourceSto
  + (SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE n.nspname=current_schema() AND NOT t.tgisinternal AND NOT c.relispartition
       AND t.tgname ~ '^(` + store.LegacyTablePrefix + `|legacy_|relay_)')`).Scan(&legacyObjCount); err != nil || legacyObjCount != 0 {
-		t.Fatalf("expected 0 remaining legacy DB objects after v140, got %d err=%v", legacyObjCount, err)
+		t.Fatalf("expected 0 remaining legacy DB objects after v141, got %d err=%v", legacyObjCount, err)
 	}
-	// Verify migrated records (including v134/v135/v137 stragglers, inventory_history, external_identities, and all 12 CMDB tables) survived intact.
+
+	// (a) Verify control schema contains ZERO of the 94 per-env tables and ZERO of the 8 per-env functions
+	//     on BOTH the fresh-install DB and the v133->v141 step-upgraded DB.
+	perEnvTables := []string{
+		"cmdb_account_hosts", "cmdb_accounts", "cmdb_association_types", "cmdb_associations",
+		"cmdb_dynamic_groups", "cmdb_instances", "cmdb_inventory_snapshots", "cmdb_model_columns",
+		"cmdb_model_groups", "cmdb_models", "cmdb_processes", "cmdb_topology_levels", "cmdb_topology_nodes",
+		"config_client_credits", "config_client_keys", "config_dictionaries", "config_file_revisions",
+		"config_files", "config_item_histories", "config_items", "config_label_groups", "config_labels",
+		"config_master_data", "config_monitor_views",
+		"delivery_artifact_rules", "delivery_artifact_rulesets", "delivery_cert_parameters",
+		"delivery_engineering_items", "delivery_engineering_runs", "delivery_engineering_schedules",
+		"delivery_manual_parts", "delivery_manual_uploads", "delivery_object_stores",
+		"delivery_package_items", "delivery_package_versions", "delivery_package_works",
+		"delivery_parameter_import_works", "delivery_parameter_imports", "delivery_parameter_versions",
+		"delivery_project_categories", "delivery_project_progresses", "delivery_project_schedules",
+		"delivery_projects", "delivery_service_histories", "delivery_service_logs",
+		"delivery_service_specifications", "delivery_services", "delivery_snapshot_keys",
+		"delivery_specification_histories", "delivery_template_works", "delivery_third_party_packages",
+		"deploy_run_group_stacks", "deploy_run_group_versions", "deploy_run_groups", "deploy_runtime_works",
+		"deploy_stack_config_works", "deploy_stack_entries", "deploy_stack_groups", "deploy_stack_logs",
+		"deploy_stack_tasks", "deploy_stacks", "deploy_template_stack_checks", "deploy_template_stack_commands",
+		"deploy_template_versions", "deploy_templates",
+		"env_api_call_rules",
+		"gateway_calls", "gateway_rate_counters", "gateway_rules", "gateway_upstreams",
+		"node_basic_salt_ops", "node_basic_salt_targets", "node_salt_file_backups", "node_salt_file_jobs",
+		"node_salt_file_rules", "node_salt_file_targets", "node_salt_masters", "node_salt_minion_bindings",
+		"node_salt_op_jobs", "node_salt_op_targets",
+		"ops_basic_jobs", "ops_basic_targets", "ops_job_logs", "ops_jobs", "ops_node_script_sync",
+		"ops_script_registry_meta", "ops_scripts", "ops_task_hosts", "ops_task_logs", "ops_tasks",
+		"software_artifacts", "software_transfer_batches", "software_transfer_chunks", "software_transfer_files",
+	}
+	perEnvFuncs := []string{
+		"clean_manual_artifact_upload",
+		"deny_immutable_release_artifact",
+		"hiops_bridge_parameter_import",
+		"hiops_deny_config_history_overwrite",
+		"hiops_deny_config_revision_update",
+		"hiops_engineering_keep_active",
+		"hiops_refresh_parameter_import_heads",
+		"ops_script_reset_approval",
+	}
+	assertControlClean := func(label string, targetDB *sql.DB) {
+		t.Helper()
+		var leftoverTables, leftoverFuncs int
+		if err := targetDB.QueryRow(`SELECT
+ (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+  WHERE n.nspname=current_schema() AND c.relkind IN ('r','p') AND c.relname = ANY($1)),
+ (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+  WHERE n.nspname=current_schema() AND p.proname = ANY($2))`,
+			pq.Array(perEnvTables), pq.Array(perEnvFuncs)).Scan(&leftoverTables, &leftoverFuncs); err != nil || leftoverTables != 0 || leftoverFuncs != 0 {
+			t.Fatalf("%s control schema still contains per-env objects: tables=%d funcs=%d err=%v", label, leftoverTables, leftoverFuncs, err)
+		}
+	}
+	assertControlClean("fresh-install", db)
+	assertControlClean("step-upgrade-v133-to-v141", legacyDB)
+
+	// (b) Verify main moved into env_<hash> in env_storages with all 94 tables and 8 functions intact.
+	var mainNS string
+	var mainVer int
+	if err := legacyDB.QueryRow(`SELECT namespace, schema_version FROM env_storages WHERE environment_id='main'`).Scan(&mainNS, &mainVer); err != nil ||
+		mainNS != wantMainNS || !strings.HasPrefix(mainNS, store.EnvSchemaPrefix) || mainVer < 141 {
+		t.Fatalf("expected main migrated to %s (v>=141), got ns=%q ver=%d err=%v", wantMainNS, mainNS, mainVer, err)
+	}
+	var movedTables, movedFuncs int
+	if err := legacyDB.QueryRow(`SELECT
+ (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+  WHERE n.nspname=$1 AND c.relkind IN ('r','p') AND c.relname = ANY($2)),
+ (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+  WHERE n.nspname=$1 AND p.proname = ANY($3))`,
+		mainNS, pq.Array(perEnvTables), pq.Array(perEnvFuncs)).Scan(&movedTables, &movedFuncs); err != nil || movedTables != len(perEnvTables) || movedFuncs != len(perEnvFuncs) {
+		t.Fatalf("expected all %d per-env tables and %d functions in main schema %s, got tables=%d funcs=%d err=%v",
+			len(perEnvTables), len(perEnvFuncs), mainNS, movedTables, movedFuncs, err)
+	}
+
+	// (c) Verify secondary legacy-prefixed schema was renamed to env_<hash> and upgraded cleanly.
+	var secNS string
+	var secVer int
+	if err := legacyDB.QueryRow(`SELECT namespace, schema_version FROM env_storages WHERE environment_id='sec-env'`).Scan(&secNS, &secVer); err != nil ||
+		secNS != wantSecNS || !strings.HasPrefix(secNS, store.EnvSchemaPrefix) || secVer < 141 {
+		t.Fatalf("expected sec-env renamed to %s (v>=141), got ns=%q ver=%d err=%v", wantSecNS, secNS, secVer, err)
+	}
+	var oldSecExists, newSecExists bool
+	if err := legacyDB.QueryRow(`SELECT
+ EXISTS(SELECT 1 FROM pg_namespace WHERE nspname=$1),
+ EXISTS(SELECT 1 FROM pg_namespace WHERE nspname=$2)`, legacySecNS, wantSecNS).Scan(&oldSecExists, &newSecExists); err != nil || oldSecExists || !newSecExists {
+		t.Fatalf("expected legacy secondary schema %s renamed to %s: oldExists=%v newExists=%v err=%v", legacySecNS, wantSecNS, oldSecExists, newSecExists, err)
+	}
+	secEnvDB, err := legacySrv.OpenEnvironmentDB(ctx, "sec-env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var secHostName string
+	if err := secEnvDB.QueryRow(`SELECT payload->>'host_name' FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='sec-h-v137'`).Scan(&secHostName); err != nil || secHostName != "sec-host" {
+		t.Fatalf("secondary env host did not survive schema rename + v137 split: got %q err=%v", secHostName, err)
+	}
+
+	// Verify migrated records (including v134/v135/v137 stragglers, inventory_history, external_identities, and all 12 CMDB tables) survived intact in main's env_<hash> schema.
 	var migSW auditSearchResp
 	identityRequest(t, legacyH, "GET", "/api/v1/environments/main/audit-logs?object=billing-svc:v1.0.9", nil, legacyAdmin, 200, &migSW)
 	if len(migSW.Items) != 1 || !migSW.Items[0].Verified {
@@ -1055,8 +1199,9 @@ INSERT INTO ops_project_category_t(projectcode,name,` + store.LegacyColSourceSto
 	if len(migCMDB.Items) != 1 || !migCMDB.Items[0].Verified {
 		t.Fatalf("expected migrated verified cmdb.saveHost record, got %+v", migCMDB.Items)
 	}
+	legacyMainDB := mainEnvDB(t, legacySrv)
 	var stragglerCheck bool
-	if err := legacyDB.QueryRow(`SELECT
+	if err := legacyMainDB.QueryRow(`SELECT
  EXISTS(SELECT 1 FROM audit_env_events WHERE project_id='main' AND action='v134.straggler.env' AND resource_id='obj-straggler')
  AND EXISTS(SELECT 1 FROM audit_env_events WHERE project_id='main' AND resource_id='legacy-inv-1')
  AND EXISTS(SELECT 1 FROM audit_env_events WHERE project_id='main' AND resource_id='order-svc:v2.0.0')
@@ -1094,8 +1239,41 @@ INSERT INTO ops_project_category_t(projectcode,name,` + store.LegacyColSourceSto
  AND EXISTS(SELECT 1 FROM iam_users WHERE id='initial-admin' AND account_number>0 AND department='基础运维部' AND description='系统管理员')
  AND EXISTS(SELECT 1 FROM iam_bindings WHERE scope_type='application' AND scope_env_id='main' AND scope_id='v140-app' AND subject_id='initial-admin')
  AND EXISTS(SELECT 1 FROM delivery_project_categories WHERE projectcode='cat-v139' AND source_store='store-v139' AND target_store='store-v139')
- AND EXISTS(SELECT 1 FROM store_schema_versions WHERE version=140)`).Scan(&stragglerCheck); err != nil || !stragglerCheck {
-		t.Fatalf("v134..v140 straggler/split/rename preservation check failed: %v", err)
+ AND EXISTS(SELECT 1 FROM store_schema_versions WHERE version=141)`).Scan(&stragglerCheck); err != nil || !stragglerCheck {
+		t.Fatalf("v134..v141 straggler/split/rename preservation check failed: %v", err)
+	}
+
+	// (d) Verify idempotent replay of v141 DDL on BOTH fresh-install DB and step-upgraded DB.
+	var v141DDL string
+	for _, m := range schemaMigrations() {
+		if m.Version == 141 {
+			v141DDL = m.DDL
+			break
+		}
+	}
+	if v141DDL == "" {
+		t.Fatal("missing migration v141")
+	}
+	for label, targetDB := range map[string]*sql.DB{"fresh-install": db, "step-upgrade": legacyDB} {
+		rTx, err := targetDB.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rTx.ExecContext(ctx, v141DDL); err != nil {
+			_ = rTx.Rollback()
+			t.Fatalf("idempotent replay of v141 on %s failed: %v", label, err)
+		}
+		if err := rTx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		assertControlClean(label+"-after-v141-replay", targetDB)
+	}
+	var afterReplayHost string
+	if err := legacyMainDB.QueryRow(`SELECT payload->>'host_name' FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='h-v137'`).Scan(&afterReplayHost); err != nil || afterReplayHost != "h1" {
+		t.Fatalf("v141 replay lost main env data: got %q err=%v", afterReplayHost, err)
+	}
+	if err := secEnvDB.QueryRow(`SELECT payload->>'host_name' FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='sec-h-v137'`).Scan(&secHostName); err != nil || secHostName != "sec-host" {
+		t.Fatalf("v141 replay lost secondary env data: got %q err=%v", secHostName, err)
 	}
 }
 

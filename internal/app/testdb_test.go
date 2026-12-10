@@ -44,6 +44,15 @@ func environmentTestDB(t *testing.T) *sql.DB {
 	return freshIntegrationDB(t, dsn)
 }
 
+func mainEnvDB(t *testing.T, s *Server) *sql.DB {
+	t.Helper()
+	db, err := s.OpenEnvironmentDB(t.Context(), s.LegacyProject())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
 func closeProjectionScopes(s *Server) {
 	_ = s.Close()
 }
@@ -82,7 +91,7 @@ func projectionServer(t *testing.T, options Options) (*Server, http.Handler) {
 			t.Error(err)
 		}
 		for _, name := range names {
-			if _, err := db.Exec("DROP SCHEMA " + pq.QuoteIdentifier(name) + " CASCADE"); err != nil {
+			if _, err := db.Exec("DROP SCHEMA IF EXISTS " + pq.QuoteIdentifier(name) + " CASCADE"); err != nil {
 				t.Error(err)
 			}
 		}

@@ -79,10 +79,11 @@ func (s *Service) deliveryFileLocation(w http.ResponseWriter, r *http.Request, a
 	}
 	options := s.Delivery
 	scope.db, scope.app = s.DB, s.legacyAppID()
-	if env != s.legacyProject() {
-		if s.EnvironmentDSN == "" {
+	if s.EnvironmentDSN == "" {
+		if env != s.legacyProject() {
 			return scope, checkBusinessPolicy(w, ctx, s.DB, env, role, actor.ID, s.deliveryPathAliases(env, r.Method, strings.HasSuffix(r.URL.Path, "/content")), true)
 		}
+	} else {
 		scopedDB, scopedApp, scopedOpts, err := s.OpenScopedDelivery(ctx, env)
 		if err != nil {
 			internalError(w, err)

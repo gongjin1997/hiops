@@ -12,7 +12,8 @@ import (
 func TestProtectedDeploymentDefaultsByEnvironmentAndWorker(t *testing.T) {
 	const private = "synthetic-protected-default-fixture-value"
 	s, h := projectionServer(t, Options{Delivery: delivery.Options{CredentialKey: strings.Repeat("5d", 32)}})
-	if _, err := s.DB.Exec(`INSERT INTO config_labels(id,payload) VALUES
+	envDB := mainEnvDB(t, s)
+	if _, err := envDB.Exec(`INSERT INTO config_labels(id,payload) VALUES
  ('lbl-default','{"confId":"lbl-default","labelName":"lbl-default","appId":"main","attribute":"fixture"}'::jsonb);
 INSERT INTO config_items(id,payload) VALUES
  ('param-default','{"paramsId":"param-default","confId":"lbl-default","key":"derived","name":"Derived","type":"string","value":"old","createdBy":"fixture","lastUpdatedBy":"fixture","version":1}'::jsonb)`); err != nil {
@@ -61,14 +62,14 @@ INSERT INTO config_items(id,payload) VALUES
 	status := func(id any) string {
 		t.Helper()
 		var value string
-		if err := s.DB.QueryRow("SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1", id).Scan(&value); err != nil {
+		if err := envDB.QueryRow("SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1", id).Scan(&value); err != nil {
 			t.Fatal(err)
 		}
 		return value
 	}
 	advance := func() {
 		t.Helper()
-		if _, err := s.DB.Exec("UPDATE deploy_stacks SET payload=payload-'controlCheckedAt' WHERE family='dp_appmodel_job_t'"); err != nil {
+		if _, err := envDB.Exec("UPDATE deploy_stacks SET payload=payload-'controlCheckedAt' WHERE family='dp_appmodel_job_t'"); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.ReconcileLegacyAppDeploy(t.Context()); err != nil {
@@ -89,7 +90,7 @@ INSERT INTO config_items(id,payload) VALUES
 		t.Fatal("restored environment administrator could not continue the admitted job")
 	}
 	var leaked bool
-	if err := s.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM deploy_stacks WHERE strpos(payload::text,$1)>0)
+	if err := envDB.QueryRow(`SELECT EXISTS(SELECT 1 FROM deploy_stacks WHERE strpos(payload::text,$1)>0)
  OR EXISTS(SELECT 1 FROM deploy_stack_tasks WHERE strpos(payload::text,$1)>0)
  OR EXISTS(SELECT 1 FROM deploy_stack_logs WHERE strpos(payload::text,$1)>0)
  OR EXISTS(SELECT 1 FROM deploy_templates WHERE strpos(payload::text,$1)>0)
