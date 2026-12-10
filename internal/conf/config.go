@@ -207,6 +207,15 @@ type Secrets struct {
 	KittingRegistryCACertPEM     string
 }
 
+// SecretDirectHints returns a copy of direct-secret env vars and their required *_FILE hints.
+func SecretDirectHints() map[string]string {
+	out := make(map[string]string, len(secretDirectHints))
+	for k, v := range secretDirectHints {
+		out[k] = v
+	}
+	return out
+}
+
 var secretDirectHints = map[string]string{
 	"HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD":             "HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE",
 	"HIOPS_SECURITY_CREDENTIAL_KEY":                     "HIOPS_SECURITY_CREDENTIAL_KEY_FILE",

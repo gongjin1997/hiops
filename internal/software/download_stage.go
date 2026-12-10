@@ -19,11 +19,19 @@ import (
 )
 
 const (
+	StagePrefix = stagePrefix
+	StageMarker = stageMarker
+	Retention   = retention
 	stagePrefix = "transfer-"
 	stageMarker = ".hiops-download-stage-v1"
 	retention   = 24 * time.Hour
 	sweepPeriod = 15 * time.Minute
 )
+
+func NewStage(base string) (string, func(), error) { return newStage(base) }
+func SweepStageDir(ctx context.Context, base string, cutoff time.Time) (int, error) {
+	return sweep(ctx, base, cutoff)
+}
 
 var (
 	stageDirMu     sync.RWMutex

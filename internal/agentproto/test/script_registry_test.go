@@ -1,0 +1,178 @@
+package agentproto_test
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"hiops/internal/agentproto"
+	"testing"
+	"time"
+)
+
+func randomTestSigningKey(t *testing.T) []byte {
+	t.Helper()
+	key := make([]byte, agentproto.ScriptSigningKeyBytes)
+	if _, err := rand.Read(key); err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+func TestSignAndVerifyScriptRegistry(t *testing.T) {
+	keyV1 := randomTestSigningKey(t)
+	keyV2 := randomTestSigningKey(t)
+	revokedDigest := agentproto.ScriptContentDigest("echo revoked\n")
+	reg := &agentproto.SignedScriptRegistry{
+		Version:        agentproto.ScriptRegistryVersion,
+		NodeID:         "node-1",
+		ProjectID:      "main",
+		KeyVersion:     1,
+		Revision:       3,
+		IssuedAt:       time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC),
+		RevokedDigests: []string{revokedDigest},
+		Scripts: []agentproto.SignedScriptEntry{
+			{
+				ScriptID:    "s1",
+				ScriptName:  "health-check",
+				Application: "main",
+				ScriptType:  "shell",
+				Content:     "echo ok\n",
+				Parameters:  map[string]string{"TARGET": `^[a-z0-9-]+$`},
+			},
+		},
+	}
+	if err := agentproto.SignScriptRegistry(reg, keyV1); err != nil {
+		t.Fatalf("sign failed: %v", err)
+	}
+	if reg.Signature == "" {
+		t.Fatal("expected non-empty signature")
+	}
+	if err := agentproto.VerifyScriptRegistry(reg, "node-1", keyV1, 1); err != nil {
+		t.Fatalf("verify valid registry failed: %v", err)
+	}
+
+	// Reject wrong node ID.
+	if err := agentproto.VerifyScriptRegistry(reg, "node-2", keyV1, 1); err == nil {
+		t.Fatal("expected node ID mismatch to fail")
+	}
+	// Reject wrong signing key.
+	if err := agentproto.VerifyScriptRegistry(reg, "node-1", keyV2, 1); err == nil {
+		t.Fatal("expected wrong signing key to fail")
+	}
+	// Reject bundle whose KeyVersion is older than node's rotated key version.
+	if err := agentproto.VerifyScriptRegistry(reg, "node-1", keyV1, 2); err == nil {
+		t.Fatal("expected stale key version to fail")
+	}
+	// Reject legacy v1 bundle format.
+	v1Bundle := *reg
+	v1Bundle.Version = "1"
+	if err := agentproto.VerifyScriptRegistry(&v1Bundle, "node-1", keyV1, 1); err == nil {
+		t.Fatal("expected legacy v1 bundle to be rejected")
+	}
+	// Reject bundle forged from database nodes.token_hash (legacy derivation or raw token_hash bytes).
+	tokenHash := agentproto.TokenHashHex("node-secret-token")
+	legacyMac := hmac.New(sha256.New, []byte("hiops-script-registry-v1"))
+	_, _ = legacyMac.Write([]byte(tokenHash))
+	legacyDerivedKey := legacyMac.Sum(nil)
+	forgedFromTokenHash := *reg
+	if err := agentproto.SignScriptRegistry(&forgedFromTokenHash, legacyDerivedKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := agentproto.VerifyScriptRegistry(&forgedFromTokenHash, "node-1", keyV1, 1); err == nil {
+		t.Fatal("expected bundle forged from nodes.token_hash derivation to fail")
+	}
+	rawTokenHashBytes, _ := hex.DecodeString(tokenHash)
+	forgedFromRawHash := *reg
+	if err := agentproto.SignScriptRegistry(&forgedFromRawHash, rawTokenHashBytes); err != nil {
+		t.Fatal(err)
+	}
+	if err := agentproto.VerifyScriptRegistry(&forgedFromRawHash, "node-1", keyV1, 1); err == nil {
+		t.Fatal("expected bundle forged from raw token_hash bytes to fail")
+	}
+
+	// Reject missing signature.
+	unsigned := *reg
+	unsigned.Signature = ""
+	if err := agentproto.VerifyScriptRegistry(&unsigned, "node-1", keyV1, 1); err == nil {
+		t.Fatal("expected unsigned registry to fail")
+	}
+	// Reject tampered script content even if digest unchanged.
+	tampered := *reg
+	tampered.Scripts = append([]agentproto.SignedScriptEntry(nil), reg.Scripts...)
+	tampered.Scripts[0].Content = "rm -rf /\n"
+	if err := agentproto.VerifyScriptRegistry(&tampered, "node-1", keyV1, 1); err == nil {
+		t.Fatal("expected tampered script content to fail")
+	}
+	// Reject tampered parameter regex.
+	tamperedParam := *reg
+	tamperedParam.Scripts = append([]agentproto.SignedScriptEntry(nil), reg.Scripts...)
+	tamperedParam.Scripts[0].Parameters = map[string]string{"TARGET": ".*"}
+	if err := agentproto.VerifyScriptRegistry(&tamperedParam, "node-1", keyV1, 1); err == nil {
+		t.Fatal("expected tampered param rule to fail")
+	}
+	// Reject tampered LegacyImported or RevokedDigests.
+	tamperedImported := *reg
+	tamperedImported.LegacyImported = true
+	if err := agentproto.VerifyScriptRegistry(&tamperedImported, "node-1", keyV1, 1); err == nil {
+		t.Fatal("expected tampered legacyImported flag to fail")
+	}
+	tamperedRevoked := *reg
+	tamperedRevoked.RevokedDigests = nil
+	if err := agentproto.VerifyScriptRegistry(&tamperedRevoked, "node-1", keyV1, 1); err == nil {
+		t.Fatal("expected stripped revokedDigests to fail")
+	}
+}
+
+func TestVerifyScriptKeyProvisionAndRotationChain(t *testing.T) {
+	keyV1 := randomTestSigningKey(t)
+	keyV2 := randomTestSigningKey(t)
+	rogueKey := randomTestSigningKey(t)
+
+	// Initial provision (currentVersion == 0) does not require PrevKeySignature.
+	p1 := &agentproto.ScriptSigningKeyProvision{
+		NodeID:     "node-1",
+		KeyVersion: 1,
+		KeyHex:     hex.EncodeToString(keyV1),
+		IssuedAt:   time.Now().UTC(),
+	}
+	got1, err := agentproto.VerifyScriptKeyProvision(p1, "node-1", nil, 0)
+	if err != nil || hex.EncodeToString(got1) != p1.KeyHex {
+		t.Fatalf("initial provision failed: %v", err)
+	}
+
+	// Valid rotation from v1 -> v2 signed by v1.
+	sig, err := agentproto.SignScriptKeyRotation("node-1", 2, keyV2, keyV1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2 := &agentproto.ScriptSigningKeyProvision{
+		NodeID:           "node-1",
+		KeyVersion:       2,
+		KeyHex:           hex.EncodeToString(keyV2),
+		IssuedAt:         time.Now().UTC(),
+		PrevKeySignature: sig,
+	}
+	got2, err := agentproto.VerifyScriptKeyProvision(p2, "node-1", keyV1, 1)
+	if err != nil || hex.EncodeToString(got2) != p2.KeyHex {
+		t.Fatalf("valid key rotation failed: %v", err)
+	}
+
+	// Rotation signed with wrong previous key (e.g. attacker without v1) must be rejected.
+	badSig, _ := agentproto.SignScriptKeyRotation("node-1", 2, rogueKey, rogueKey)
+	rogue := &agentproto.ScriptSigningKeyProvision{
+		NodeID:           "node-1",
+		KeyVersion:       2,
+		KeyHex:           hex.EncodeToString(rogueKey),
+		IssuedAt:         time.Now().UTC(),
+		PrevKeySignature: badSig,
+	}
+	if _, err := agentproto.VerifyScriptKeyProvision(rogue, "node-1", keyV1, 1); err == nil {
+		t.Fatal("expected unauthenticated key rotation to be rejected")
+	}
+
+	// Downgrade or replay of version 1 must be rejected once node is at version 2.
+	if _, err := agentproto.VerifyScriptKeyProvision(p1, "node-1", keyV2, 2); err == nil {
+		t.Fatal("expected key version downgrade to be rejected")
+	}
+}

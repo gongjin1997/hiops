@@ -187,7 +187,15 @@ func withWrite(db *sql.DB, s *request, handle func(*request) document) document 
 }
 
 const configTableLockID = "('legacy_config_center_docs'::regclass::oid::bigint-2147483648)::integer"
-const configCompatibilityLock = "785821901659"
+
+func LockConfigCenterWrites(ctx context.Context, tx *sql.Tx) error {
+	return lockConfigCenterWrites(ctx, tx)
+}
+
+const (
+	ConfigCompatibilityLock = configCompatibilityLock
+	configCompatibilityLock = "785821901659"
+)
 const configLockNamespace = "659"
 
 func lockConfigCenterWrites(ctx context.Context, tx *sql.Tx) error {

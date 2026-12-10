@@ -136,6 +136,29 @@ func merge(base, patch document) {
 	}
 }
 
+type (
+	Document   = document
+	Collection = collection
+	DBRunner   = dbRunner
+)
+
+var (
+	LabelsCollection   = labels
+	ConfigsCollection  = configs
+	GroupsCollection   = groups
+	ViewsCollection    = views
+	MetadataCollection = metadata
+)
+
+func (c collection) Index() string { return c.index }
+
+func GetDocument(ctx context.Context, db dbRunner, kind collection, id string) (document, error) {
+	return get(ctx, db, kind, id)
+}
+func InsertDocument(ctx context.Context, db dbRunner, kind collection, row document) error {
+	return insert(ctx, db, kind, row)
+}
+
 func get(ctx context.Context, db dbRunner, kind collection, id string) (document, error) {
 	var raw []byte
 	err := db.QueryRowContext(ctx, `SELECT payload FROM legacy_config_center_docs WHERE kind=$1 AND id=$2`, kind.index, id).Scan(&raw)

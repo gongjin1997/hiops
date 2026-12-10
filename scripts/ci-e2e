@@ -29,7 +29,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 echo "==> [CI-E2E] 1/3 脱敏迁移样本恢复校验"
-sample_sql="$root/internal/migrate/previous/testdata/previous-sanitized.sql"
+sample_sql="$root/internal/migrate/previous/test/testdata/previous-sanitized.sql"
 if [[ -f "$sample_sql" ]]; then
   mig_dir="$(mktemp -d -t hiops-mig-check.XXXXXXXX)"
   mig_pg="hiops-mig-pg-$(basename "$mig_dir" | cut -d'.' -f2)"

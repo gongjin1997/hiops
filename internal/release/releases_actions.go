@@ -236,6 +236,10 @@ FROM relay_releases r LEFT JOIN relay_release_tasks t ON t.release_id=r.id WHERE
 	return nil
 }
 
+func ReleaseAggregate(current string, cancel bool, total, queued, running, succeeded, failed, cancelled int) string {
+	return releaseAggregate(current, cancel, total, queued, running, succeeded, failed, cancelled)
+}
+
 func releaseAggregate(current string, cancel bool, total, queued, running, succeeded, failed, cancelled int) string {
 	switch {
 	case total == 0:

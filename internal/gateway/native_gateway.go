@@ -84,32 +84,32 @@ CREATE INDEX gateway_calls_recent ON gateway_calls(project_id,created_at DESC);
 
 // NativeRuleInput is the request payload for creating/updating a unified gateway rule.
 type NativeRuleInput struct {
-	ID                  string                `json:"id"`
-	Name                string                `json:"name"`
-	Service             string                `json:"service"`
-	UpstreamAlias       string                `json:"upstreamAlias"`
-	RouterID            string                `json:"routerId"`
-	RouterURL           string                `json:"routerUrl"`
-	AppID               string                `json:"appId"`
-	AppKey              string                `json:"appKey"`
-	Method              string                `json:"method"`
-	Path                string                `json:"path"`
-	TargetURL           string                `json:"targetUrl"`
-	QueryKeys           []string              `json:"queryKeys"`
-	StrictQueryKeys     *bool                 `json:"strictQueryKeys"`
-	URIVariables        map[string]any        `json:"uriVariables"`
-	Parameters          []Parameter           `json:"parameters"`
-	Description         string                `json:"description"`
-	IsLimit             *bool                 `json:"isLimit"`
-	PerMinute           int                   `json:"perMinute"`
-	PerHour             int                   `json:"perHour"`
-	PerDay              int                   `json:"perDay"`
-	NeedAuthorize       bool                  `json:"needAuthorize"`
-	AuthAppIDs          []map[string]*string  `json:"authAppIds"`
-	AuthServiceAccounts []string              `json:"authServiceAccounts"`
-	Enabled             bool                  `json:"enabled"`
-	Default             bool                  `json:"default"`
-	Revision            int                   `json:"revision"`
+	ID                  string               `json:"id"`
+	Name                string               `json:"name"`
+	Service             string               `json:"service"`
+	UpstreamAlias       string               `json:"upstreamAlias"`
+	RouterID            string               `json:"routerId"`
+	RouterURL           string               `json:"routerUrl"`
+	AppID               string               `json:"appId"`
+	AppKey              string               `json:"appKey"`
+	Method              string               `json:"method"`
+	Path                string               `json:"path"`
+	TargetURL           string               `json:"targetUrl"`
+	QueryKeys           []string             `json:"queryKeys"`
+	StrictQueryKeys     *bool                `json:"strictQueryKeys"`
+	URIVariables        map[string]any       `json:"uriVariables"`
+	Parameters          []Parameter          `json:"parameters"`
+	Description         string               `json:"description"`
+	IsLimit             *bool                `json:"isLimit"`
+	PerMinute           int                  `json:"perMinute"`
+	PerHour             int                  `json:"perHour"`
+	PerDay              int                  `json:"perDay"`
+	NeedAuthorize       bool                 `json:"needAuthorize"`
+	AuthAppIDs          []map[string]*string `json:"authAppIds"`
+	AuthServiceAccounts []string             `json:"authServiceAccounts"`
+	Enabled             bool                 `json:"enabled"`
+	Default             bool                 `json:"default"`
+	Revision            int                  `json:"revision"`
 }
 
 // UnifiedRuleView is the unified JSON representation of a gateway API rule.

@@ -154,6 +154,7 @@ func (r *ServiceCheckResult) ValidFor(w *ServiceCheckWork, success bool) bool {
 		return false
 	}
 }
+
 const (
 	StackRunning = "running"
 	StackStopped = "stopped"

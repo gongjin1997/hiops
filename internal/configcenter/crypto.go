@@ -2,7 +2,13 @@ package configcenter
 
 import "hiops/internal/keyring"
 
-const encryptedPrefix = keyring.AESValuePrefix
+const (
+	EncryptedPrefix = encryptedPrefix
+	encryptedPrefix = keyring.AESValuePrefix
+)
+
+func EncryptPassword(value, key string) any { return encryptPassword(value, key) }
+func DecryptPassword(value, key string) any { return decryptPassword(value, key) }
 
 func encryptPassword(value, key string) any {
 	out, err := keyring.EncryptValue(value, []byte(key))

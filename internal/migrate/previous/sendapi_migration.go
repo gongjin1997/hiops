@@ -58,6 +58,10 @@ func MigrateLegacySendAPIStepsTx(ctx context.Context, tx *sql.Tx) (migratedTempl
 	return migratedTemplates, migratedSteps, nil
 }
 
+func MigrateLegacySendAPIInSteps(raw any) (changed bool, flagged int) {
+	return migrateLegacySendAPIInSteps(raw)
+}
+
 func migrateLegacySendAPIInSteps(raw any) (changed bool, flagged int) {
 	steps, ok := raw.([]any)
 	if !ok {
