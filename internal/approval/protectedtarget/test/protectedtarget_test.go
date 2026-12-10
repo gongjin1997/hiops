@@ -141,4 +141,50 @@ func TestDecideEmptyHostsBehavior(t *testing.T) {
 	}, nil); err != nil || d.NeedsChange {
 		t.Fatalf("expected hostless template under unprotected default to pass, got d=%+v err=%v", d, err)
 	}
+
+	// Issue 10b: When environment DefaultTarget is protected, a hostless template declaring
+	// an unprotected target ("staging") MUST STILL require an approved change for the stricter target!
+	prodDefaultEnv := sampleEnv("production", true, false)
+	if _, err := protectedtarget.Decide(prodDefaultEnv, protectedtarget.Request{
+		DeclaredTarget:  "staging",
+		AllowEmptyHosts: true,
+	}, nil); !errors.Is(err, protectedtarget.ErrChangeRequired) {
+		t.Fatalf("hostless template declaring staging under protected default must require change, got %v", err)
+	}
+	d, err := protectedtarget.Decide(prodDefaultEnv, protectedtarget.Request{
+		DeclaredTarget:  "staging",
+		AllowEmptyHosts: true,
+		ChangeID:        "chg-prod-hostless",
+	}, func(cid string, reqTargets []string) bool {
+		return cid == "chg-prod-hostless" && slices.Equal(reqTargets, []string{"production"})
+	})
+	if err != nil || !d.NeedsChange || !slices.Equal(d.ProtectedTargets, []string{"production"}) {
+		t.Fatalf("hostless template with approved production change should succeed, got d=%+v err=%v", d, err)
+	}
+
+	// Issue 10a: Dynamic runtime-resolved host step (HasDynamicHosts=true) in an environment with
+	// a protected target MUST require an approved change at submission time, even when earlier
+	// static steps target staging or when no static hosts are resolved.
+	if _, err := protectedtarget.Decide(env, protectedtarget.Request{
+		DeclaredTarget:  "staging",
+		Hosts:           []protectedtarget.Host{{ID: "stg-1", Target: "staging"}},
+		HasDynamicHosts: true,
+	}, nil); !errors.Is(err, protectedtarget.ErrChangeRequired) {
+		t.Fatalf("dynamic host step with static staging host in env with protected target must require change, got %v", err)
+	}
+	if _, err := protectedtarget.Decide(env, protectedtarget.Request{
+		AllowEmptyHosts: true,
+		HasDynamicHosts: true,
+	}, nil); !errors.Is(err, protectedtarget.ErrChangeRequired) {
+		t.Fatalf("dynamic host step with no static hosts in env with protected target must require change, got %v", err)
+	}
+	d, err = protectedtarget.Decide(env, protectedtarget.Request{
+		HasDynamicHosts: true,
+		ChangeID:        "chg-dyn-prod",
+	}, func(cid string, reqTargets []string) bool {
+		return cid == "chg-dyn-prod" && slices.Equal(reqTargets, []string{"production"})
+	})
+	if err != nil || !d.NeedsChange || !slices.Equal(d.ProtectedTargets, []string{"production"}) {
+		t.Fatalf("dynamic host step with approved production change should succeed, got d=%+v err=%v", d, err)
+	}
 }

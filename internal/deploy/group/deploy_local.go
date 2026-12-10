@@ -56,8 +56,8 @@ func (s Service) deployApp(r *http.Request, in contract.Document) (contract.Repl
 		}
 		resolvedTarget, verifiedChange := targetEnv, changePlanID
 		if s.AuthorizeProtectedTarget != nil {
-			hosts, hasHostSteps := CollectPlanDeploymentHosts([]*contract.DeploymentJob{plan})
-			resolvedTarget, verifiedChange, err = s.AuthorizeProtectedTarget(ctx, tx, targetEnv, changePlanID, hosts, !hasHostSteps)
+			hosts, hasHostSteps, hasDynamicHosts := CollectPlanDeploymentHosts([]*contract.DeploymentJob{plan})
+			resolvedTarget, verifiedChange, err = s.AuthorizeProtectedTarget(ctx, tx, targetEnv, changePlanID, hosts, !hasHostSteps, hasDynamicHosts)
 			if err != nil {
 				return nil, contract.ModelError(err.Error())
 			}
@@ -603,9 +603,10 @@ WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, contract.ModelFamily, plan.
 // collectPlanDeploymentHosts walks every active step in plans (recursing into
 // nested app and commonSteps children) and resolves the concrete host names/IPs
 // using the same parameter resolution logic as step execution. hasHostSteps is
-// true whenever at least one active step targets hosts directly (not purely via
-// a dynamic outParam created by an earlier step).
-func CollectPlanDeploymentHosts(plans []*contract.DeploymentJob) ([]string, bool) {
+// true whenever at least one active step targets hosts; hasDynamicHosts is true
+// whenever a host-targeting step resolves its hosts dynamically from a prior
+// step's runtime outParam (方案 6.7 / 问题 10a).
+func CollectPlanDeploymentHosts(plans []*contract.DeploymentJob) ([]string, bool, bool) {
 	peers := make(map[string][]*contract.DeploymentJob, len(plans))
 	for _, p := range plans {
 		if p == nil {
@@ -618,6 +619,7 @@ func CollectPlanDeploymentHosts(plans []*contract.DeploymentJob) ([]string, bool
 	seen := make(map[string]bool)
 	var hosts []string
 	var hasHostSteps bool
+	var hasDynamicHosts bool
 	addHost := func(ref string) {
 		ref = strings.TrimSpace(ref)
 		if ref == "" || ref == "default" || seen[ref] {
@@ -650,15 +652,16 @@ func CollectPlanDeploymentHosts(plans []*contract.DeploymentJob) ([]string, bool
 				continue
 			}
 			kind := step.String("stepType")
-			if out := strings.TrimSpace(step.String("outParam")); out != "" {
-				outParams[out] = true
-			}
 			stepTargetsHost := isHostTargetingStep(kind, step)
 			before := len(hosts)
 			refersDynamicOut := extractHostsFromStep(step, v, outParams, addHost)
-			if len(hosts) > before {
+			if out := strings.TrimSpace(step.String("outParam")); out != "" {
+				outParams[out] = true
+			}
+			if stepTargetsHost && refersDynamicOut {
+				hasDynamicHosts = true
 				hasHostSteps = true
-			} else if stepTargetsHost && !refersDynamicOut {
+			} else if len(hosts) > before || stepTargetsHost {
 				hasHostSteps = true
 			}
 		}
@@ -666,7 +669,7 @@ func CollectPlanDeploymentHosts(plans []*contract.DeploymentJob) ([]string, bool
 	for _, p := range plans {
 		visit(p, map[string]bool{})
 	}
-	return hosts, hasHostSteps
+	return hosts, hasHostSteps, hasDynamicHosts
 }
 
 func isHostTargetingStep(kind string, step contract.Document) bool {
@@ -685,9 +688,29 @@ func isHostTargetingStep(kind string, step contract.Document) bool {
 func extractHostsFromStep(step contract.Document, v runconfig.DeploymentFieldValues, outParams map[string]bool, addHost func(string)) bool {
 	refersOutParam := false
 	if rawHosts := step["hosts"]; rawHosts != nil {
+		switch typed := rawHosts.(type) {
+		case string:
+			for _, tok := range runconfig.ELBHostToken.FindAllStringSubmatch(typed, -1) {
+				if outParams[tok[1]] {
+					refersOutParam = true
+				}
+			}
+		case []any:
+			for _, item := range typed {
+				if s, ok := item.(string); ok {
+					for _, tok := range runconfig.ELBHostToken.FindAllStringSubmatch(s, -1) {
+						if outParams[tok[1]] {
+							refersOutParam = true
+						}
+					}
+				}
+			}
+		}
 		if list, err := contract.ReadIACHosts(rawHosts); err == nil {
 			for _, h := range list {
-				addHost(h)
+				if !strings.Contains(h, "${") {
+					addHost(h)
+				}
 			}
 		}
 	}
@@ -809,7 +832,7 @@ func CheckSameTargetActiveDeploymentTx(ctx context.Context, tx *sql.Tx, app stri
 
 	batchSeen := make(map[string]map[string]string) // amId -> lowerHost -> jobName
 	for _, p := range checkList {
-		hosts, _ := CollectPlanDeploymentHosts([]*contract.DeploymentJob{p})
+		hosts, _, _ := CollectPlanDeploymentHosts([]*contract.DeploymentJob{p})
 		if len(hosts) == 0 {
 			continue
 		}

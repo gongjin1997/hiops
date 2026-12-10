@@ -49,6 +49,7 @@ type Request struct {
 	Hosts           []Host
 	ChangeID        string
 	AllowEmptyHosts bool // true only for control-plane templates without host-targeting steps
+	HasDynamicHosts bool // true when a host-targeting step resolves target hosts from runtime step outputs
 }
 
 // Decision records the resolved targets and protected hits for job metadata and audit.
@@ -57,6 +58,26 @@ type Decision struct {
 	ProtectedTargets []string // distinct protected targets touched, sorted
 	NeedsChange      bool
 	ProtectedHits    []string // host IDs belonging to protected targets
+}
+
+func appendUniqueTarget(list []string, name string) []string {
+	if name == "" || slices.Contains(list, name) {
+		return list
+	}
+	return append(list, name)
+}
+
+func collectAllEnvProtectedTargets(env Environment, d *Decision) {
+	defaultTarget := strings.TrimSpace(env.DefaultTarget)
+	for name, t := range env.Targets {
+		if t.Protected || (name == defaultTarget && env.DefaultProtected) {
+			d.Targets = appendUniqueTarget(d.Targets, name)
+			d.ProtectedTargets = appendUniqueTarget(d.ProtectedTargets, name)
+		}
+	}
+	if env.DefaultProtected {
+		d.NeedsChange = true
+	}
 }
 
 // Decide evaluates a deployment against env. When a change is required, approved
@@ -71,27 +92,40 @@ func Decide(env Environment, req Request, approved func(changeID string, require
 			return d, fmt.Errorf("%w：%s", ErrUnknownTarget, declared)
 		}
 	}
+	defaultTarget := strings.TrimSpace(env.DefaultTarget)
 
 	if len(req.Hosts) == 0 {
-		if !req.AllowEmptyHosts {
+		if !req.AllowEmptyHosts && !req.HasDynamicHosts {
 			return d, ErrNoHosts
 		}
-		effective := declared
-		if effective == "" {
-			effective = strings.TrimSpace(env.DefaultTarget)
-		}
-		if effective != "" {
-			target, ok := env.Targets[effective]
+		// Evaluate BOTH env.DefaultTarget and req.DeclaredTarget and take the stricter
+		// result: caller-declared target can only tighten protection, never loosen it (问题 10b).
+		if defaultTarget != "" {
+			target, ok := env.Targets[defaultTarget]
 			if !ok {
-				return d, fmt.Errorf("%w：%s", ErrUnknownTarget, effective)
+				return d, fmt.Errorf("%w：%s", ErrUnknownTarget, defaultTarget)
 			}
-			d.Targets = []string{effective}
-			if target.Protected || (effective == strings.TrimSpace(env.DefaultTarget) && env.DefaultProtected) {
-				d.ProtectedTargets = []string{effective}
+			d.Targets = appendUniqueTarget(d.Targets, defaultTarget)
+			if target.Protected || env.DefaultProtected {
+				d.ProtectedTargets = appendUniqueTarget(d.ProtectedTargets, defaultTarget)
 			}
 		} else if env.DefaultProtected {
 			d.NeedsChange = true
 		}
+		if declared != "" {
+			target := env.Targets[declared]
+			d.Targets = appendUniqueTarget(d.Targets, declared)
+			if target.Protected || (declared == defaultTarget && env.DefaultProtected) {
+				d.ProtectedTargets = appendUniqueTarget(d.ProtectedTargets, declared)
+			}
+		}
+		if req.HasDynamicHosts {
+			// A runtime-resolved host step may reach any protected target in the environment (问题 10a).
+			collectAllEnvProtectedTargets(env, &d)
+		}
+		slices.Sort(d.Targets)
+		slices.Sort(d.ProtectedTargets)
+
 		d.NeedsChange = d.NeedsChange || env.ChangeApprovalRequired || len(d.ProtectedTargets) > 0
 		if d.NeedsChange {
 			requiredTargets := d.ProtectedTargets
@@ -106,7 +140,6 @@ func Decide(env Environment, req Request, approved func(changeID string, require
 		return d, nil
 	}
 
-	defaultTarget := strings.TrimSpace(env.DefaultTarget)
 	for _, h := range req.Hosts {
 		name := strings.TrimSpace(h.Target)
 		if name == "" {
@@ -119,20 +152,21 @@ func Decide(env Environment, req Request, approved func(changeID string, require
 		if declared != "" && name != declared {
 			return d, fmt.Errorf("%w：请求写的是 %s，主机 %s 属于 %s", ErrTargetMismatch, declared, h.ID, name)
 		}
-		if !slices.Contains(d.Targets, name) {
-			d.Targets = append(d.Targets, name)
-		}
+		d.Targets = appendUniqueTarget(d.Targets, name)
 		if target.Protected || (name == defaultTarget && env.DefaultProtected) {
 			d.ProtectedHits = append(d.ProtectedHits, h.ID)
-			if !slices.Contains(d.ProtectedTargets, name) {
-				d.ProtectedTargets = append(d.ProtectedTargets, name)
-			}
+			d.ProtectedTargets = appendUniqueTarget(d.ProtectedTargets, name)
 		}
+	}
+	if req.HasDynamicHosts {
+		// Even when earlier steps target non-protected hosts, a dynamic runtime-resolved
+		// host step may reach protected targets and therefore requires an approved change (问题 10a).
+		collectAllEnvProtectedTargets(env, &d)
 	}
 	slices.Sort(d.Targets)
 	slices.Sort(d.ProtectedTargets)
 
-	d.NeedsChange = env.ChangeApprovalRequired || len(d.ProtectedHits) > 0
+	d.NeedsChange = d.NeedsChange || env.ChangeApprovalRequired || len(d.ProtectedHits) > 0 || len(d.ProtectedTargets) > 0
 	if d.NeedsChange {
 		requiredTargets := d.ProtectedTargets
 		if len(requiredTargets) == 0 {

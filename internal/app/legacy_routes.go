@@ -171,8 +171,8 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 		AuthorizeDeploymentDictionary:       s.authorizeDeploymentDictionary,
 		AuthorizeProtectedParameterDefaults: s.authorizeProtectedParameterDefaults, AuthorizeStackDeploy: s.authorizeDeploymentAction,
 		AuthorizeLibraryModel: s.authorizeLibraryModel, AuthorizeLibraryRead: s.authorizeLibraryObjectRead,
-		AuthorizeProtectedTarget: func(ctx context.Context, _ *sql.Tx, declaredTarget, changePlanID string, hosts []string, allowEmptyHosts bool) (string, string, error) {
-			return approval.EnforceProtectedTargetHosts(ctx, s.platformServer().DB, s.legacyProject(), declaredTarget, changePlanID, hosts, allowEmptyHosts)
+		AuthorizeProtectedTarget: func(ctx context.Context, _ *sql.Tx, declaredTarget, changePlanID string, hosts []string, allowEmptyHosts, hasDynamicHosts bool) (string, string, error) {
+			return approval.EnforceProtectedTargetHosts(ctx, s.platformServer().DB, s.legacyProject(), declaredTarget, changePlanID, hosts, allowEmptyHosts, hasDynamicHosts)
 		},
 	}
 	deploy.RegisterWithStorageSources(mux, s.DB, s.legacyAccess, modelAudit, s.options.AppDeploy, modelSources)

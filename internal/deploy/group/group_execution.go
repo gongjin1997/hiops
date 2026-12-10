@@ -54,8 +54,8 @@ func (s Service) deployGroup(r *http.Request, in contract.Document) (contract.Re
 		}
 		resolvedTarget, verifiedChange := targetEnv, changePlanID
 		if s.AuthorizeProtectedTarget != nil {
-			hosts, hasHostSteps := CollectPlanDeploymentHosts(jobs)
-			resolvedTarget, verifiedChange, err = s.AuthorizeProtectedTarget(ctx, tx, targetEnv, changePlanID, hosts, !hasHostSteps)
+			hosts, hasHostSteps, hasDynamicHosts := CollectPlanDeploymentHosts(jobs)
+			resolvedTarget, verifiedChange, err = s.AuthorizeProtectedTarget(ctx, tx, targetEnv, changePlanID, hosts, !hasHostSteps, hasDynamicHosts)
 			if err != nil {
 				return nil, contract.ModelError(err.Error())
 			}

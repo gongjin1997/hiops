@@ -2187,4 +2187,112 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 			t.Fatalf("expected schedule trigger hitting moved production node to be blocked, got HTTP %d %s", trigSched.Code, trigSched.Body.String())
 		}
 	}
+
+	// Register API-call rules so sendAPI templates save cleanly.
+	for _, rc := range []struct{ name, prefix string }{
+		{"p10-cmdb-rule", "https://cmdb.invalid/"},
+		{"p10-api-rule", "https://api.invalid/"},
+	} {
+		rRec := doJSON("POST", "/api/v1/environments/main/api-call-rules", map[string]any{
+			"name": rc.name, "httpsPrefix": rc.prefix, "authType": "none",
+		}, admin, nil)
+		if rRec.Code != 201 {
+			t.Fatalf("create api-call-rule %s failed: HTTP %d %s", rc.name, rRec.Code, rRec.Body.String())
+		}
+	}
+
+	// 9. Issue 10a: Dynamic runtime-resolved host step (step 1 produces outParam="dynProdHosts",
+	// step 2 deploys script to "${dynProdHosts}") MUST require an approved change at submission
+	// whenever the environment has a protected target!
+	saveDynTpl := doJSON("POST", deploy.Prefix+"/save", map[string]any{
+		"amName": "p10-dynamic-host-tpl", "amVersion": "1.0", "amType": "app", "share": "N",
+		"steps": []map[string]any{
+			{
+				"stepType": "sendAPI", "stepName": "拉取目标主机", "execMachine": "local",
+				"apiUrl": "https://cmdb.invalid/hosts", "apiType": "GET",
+				"successCode": "200", "outParam": "dynProdHosts",
+			},
+			{
+				"stepType": "script", "stepName": "动态主机执行", "scriptType": "sh",
+				"scriptId": "p10-script-1", "script": scriptBody, "execUser": "root",
+				"hostInfos": "${dynProdHosts}",
+			},
+		},
+	}, admin, nil)
+	var saveDynOut map[string]any
+	_ = json.Unmarshal(saveDynTpl.Body.Bytes(), &saveDynOut)
+	if saveDynOut["code"] != "200" {
+		t.Fatalf("save dynamic-host template failed: %s", saveDynTpl.Body.String())
+	}
+	dynTplID := saveDynOut["data"].(string)
+
+	// Without approved change -> REJECTED!
+	rec = doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+		"jobName": "dyn-no-change", "amId": dynTplID, "regions": "global", "timeOut": "60",
+		"targetEnvironment": "staging",
+	}, admin, nil)
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out["code"] == "200" || !strings.Contains(portalText(out, "msg"), "受保护") {
+		t.Fatalf("expected dynamic-host deploy without approved change to fail, got %s", rec.Body.String())
+	}
+	// With approved production change -> SUCCEEDS!
+	rec = doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+		"jobName": "dyn-with-change", "amId": dynTplID, "regions": "global", "timeOut": "60",
+		"changePlanId": createdChange.ID,
+	}, admin, nil)
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out["code"] != "200" {
+		t.Fatalf("expected dynamic-host deploy with approved production change to succeed, got %s", rec.Body.String())
+	}
+
+	// 10. Issue 10b: Hostless API-only template in an environment whose DefaultTarget is protected
+	// ("production"), when the request declares an unprotected target ("staging"), MUST require
+	// an approved production change (declared target can only tighten, never loosen)!
+	saveAPIOnly := doJSON("POST", deploy.Prefix+"/save", map[string]any{
+		"amName": "p10-api-only-tpl", "amVersion": "1.0", "amType": "app", "share": "N",
+		"steps": []map[string]any{{
+			"stepType": "sendAPI", "stepName": "仅接口调用", "execMachine": "local",
+			"apiUrl": "https://api.invalid/notify", "apiType": "POST",
+			"successCode": "200", "outParam": "notifyRes",
+		}},
+	}, admin, nil)
+	var saveAPIOnlyOut map[string]any
+	_ = json.Unmarshal(saveAPIOnly.Body.Bytes(), &saveAPIOnlyOut)
+	if saveAPIOnlyOut["code"] != "200" {
+		t.Fatalf("save api-only template failed: %s", saveAPIOnly.Body.String())
+	}
+	apiOnlyTplID := saveAPIOnlyOut["data"].(string)
+
+	execSQL(`UPDATE env_environments SET environment_default_target='production', default_target_protected=true WHERE id='main'`)
+	rec = doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+		"jobName": "api-only-lie-staging", "amId": apiOnlyTplID, "regions": "global", "timeOut": "60",
+		"targetEnvironment": "staging",
+	}, admin, nil)
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out["code"] == "200" || !strings.Contains(portalText(out, "msg"), "受保护") {
+		t.Fatalf("expected hostless API-only template declaring staging under protected default to require change, got %s", rec.Body.String())
+	}
+	// With approved production change -> SUCCEEDS!
+	rec = doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+		"jobName": "api-only-approved", "amId": apiOnlyTplID, "regions": "global", "timeOut": "60",
+		"targetEnvironment": "staging", "changePlanId": createdChange.ID,
+	}, admin, nil)
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out["code"] != "200" {
+		t.Fatalf("expected hostless API-only template with approved production change to succeed, got %s", rec.Body.String())
+	}
+
+	// 11. Issue 10c: Engineering precheck MUST return an error (NOT silently fall back to hostless)
+	// when ResolveDeliveryPlanHosts fails (e.g., referencing a nonexistent template ID)!
+	execSQL(`UPDATE env_environments SET environment_default_target='staging', default_target_protected=false WHERE id='main'`)
+	engParamMissingModel, _ := json.Marshal(map[string]any{
+		"id": "nonexistent-model-id", "appid": "main", "deployMode": "template",
+	})
+	execSQL(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
+	 VALUES('p10-eng-bad-model','p10-proj','nonexistent-model-id','broken-svc','missing-tpl','main','appDeploy','M1',1,'suspend',$1)`, string(engParamMissingModel))
+	rec = doJSON("POST", engineeringAPI+"/start/deploy/single?projectId=p10-proj&deployLevel=M1&id=p10-eng-bad-model", nil, admin, nil)
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out["code"] == "200" {
+		t.Fatalf("expected engineering precheck to fail when ResolveDeliveryPlanHosts errors, got %s", rec.Body.String())
+	}
 }

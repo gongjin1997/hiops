@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lib/pq"
 	"hiops/internal/approval/protectedtarget"
 	"hiops/internal/httpx"
 )
@@ -21,7 +22,8 @@ type dbQuerier interface {
 // requires an approved change plan by inspecting the actual deployment target of
 // every resolved host rather than trusting the caller-declared target name
 // (方案 6.7 / ISS-11).
-func EnforceProtectedTargetHosts(ctx context.Context, db dbQuerier, project, declaredTarget, changePlanID string, hostRefs []string, allowEmptyHosts bool) (resolvedTarget string, verifiedChangeID string, err error) {
+func EnforceProtectedTargetHosts(ctx context.Context, db dbQuerier, project, declaredTarget, changePlanID string, hostRefs []string, allowEmptyHosts bool, dynamicHosts ...bool) (resolvedTarget string, verifiedChangeID string, err error) {
+	hasDynamicHosts := len(dynamicHosts) > 0 && dynamicHosts[0]
 	project = strings.TrimSpace(project)
 	declaredTarget = strings.TrimSpace(declaredTarget)
 	changePlanID = strings.TrimSpace(changePlanID)
@@ -64,22 +66,30 @@ func EnforceProtectedTargetHosts(ctx context.Context, db dbQuerier, project, dec
 		Hosts:           hosts,
 		ChangeID:        changePlanID,
 		AllowEmptyHosts: allowEmptyHosts,
+		HasDynamicHosts: hasDynamicHosts,
 	}
 
 	var dbErr error
 	var matchedID string
 	decision, decideErr := protectedtarget.Decide(env, req, func(cid string, requiredTargets []string) bool {
-		if len(requiredTargets) > 1 {
+		if len(requiredTargets) > 1 && !hasDynamicHosts {
 			return false
 		}
-		targetFilter := ""
-		if len(requiredTargets) == 1 {
-			targetFilter = requiredTargets[0]
-		}
 		var found string
-		qErr := db.QueryRowContext(ctx, `SELECT id FROM release_change_plans
+		var qErr error
+		if len(requiredTargets) > 1 {
+			qErr = db.QueryRowContext(ctx, `SELECT id FROM release_change_plans
+ WHERE project_id=$1 AND id=$2 AND state IN ('approved','running','paused')
+   AND spec->>'environment' = ANY($3)`, project, cid, pq.Array(requiredTargets)).Scan(&found)
+		} else {
+			targetFilter := ""
+			if len(requiredTargets) == 1 {
+				targetFilter = requiredTargets[0]
+			}
+			qErr = db.QueryRowContext(ctx, `SELECT id FROM release_change_plans
  WHERE project_id=$1 AND id=$2 AND state IN ('approved','running','paused')
    AND ($3='' OR spec->>'environment'=$3)`, project, cid, targetFilter).Scan(&found)
+		}
 		if errors.Is(qErr, sql.ErrNoRows) {
 			return false
 		}

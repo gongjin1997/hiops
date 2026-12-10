@@ -336,8 +336,8 @@ func (s *Service) executeEngineeringItem(ctx context.Context, tx *sql.Tx, item e
 		runtime.DeclaredTarget = targetEnv
 		runtime.ChangePlanID = changePlanID
 		runtime.DeployTimeoutSeconds = engineeringDeployTimeoutSeconds(item.config)
-		runtime.AuthorizeProtectedTarget = func(callCtx context.Context, _ *sql.Tx, declaredTarget, cid string, hosts []string, allowEmptyHosts bool) (string, string, error) {
-			return approval.EnforceProtectedTargetHosts(callCtx, s.controlDB(), s.legacyProject(), declaredTarget, cid, hosts, allowEmptyHosts)
+		runtime.AuthorizeProtectedTarget = func(callCtx context.Context, _ *sql.Tx, declaredTarget, cid string, hosts []string, allowEmptyHosts, hasDynamicHosts bool) (string, string, error) {
+			return approval.EnforceProtectedTargetHosts(callCtx, s.controlDB(), s.legacyProject(), declaredTarget, cid, hosts, allowEmptyHosts, hasDynamicHosts)
 		}
 		if runtime.Action != "" {
 			runtime.ModelFileApproval, err = s.openEngineeringFileApproval(ctx, tx, item)

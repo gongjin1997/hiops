@@ -54,9 +54,9 @@ func deliveryGroupService(scope DeliveryRuntimeScope) group.Service {
 // ResolveDeliveryPlanHosts builds the deployment plan(s) for a delivery
 // template or group without persisting anything and returns the actual target
 // hosts resolved from the template and its parameters (方案 6.7 / ISS-11).
-func ResolveDeliveryPlanHosts(ctx context.Context, tx *sql.Tx, app, actor, id string, isGroup bool, values []map[string]any, scope DeliveryRuntimeScope) ([]string, bool, error) {
+func ResolveDeliveryPlanHosts(ctx context.Context, tx *sql.Tx, app, actor, id string, isGroup bool, values []map[string]any, scope DeliveryRuntimeScope) ([]string, bool, bool, error) {
 	if app == "" || id == "" {
-		return nil, false, nil
+		return nil, false, false, nil
 	}
 	s := deliveryGroupService(scope)
 	defaults := s.LocalDeploymentDefaults(app, actor, scope.Action)
@@ -65,14 +65,14 @@ func ResolveDeliveryPlanHosts(ctx context.Context, tx *sql.Tx, app, actor, id st
 		setup := contract.Document{"amId": id, "jobName": "preview", "regions": "global", "timeOut": "3600"}
 		plan, err := group.BuildDeploymentJob(ctx, tx, app, actor, setup, id, "", "", input, map[string]bool{}, new(int), true, defaults)
 		if err != nil {
-			return nil, false, err
+			return nil, false, false, err
 		}
-		hosts, hasHostSteps := group.CollectPlanDeploymentHosts([]*contract.DeploymentJob{plan})
-		return hosts, hasHostSteps, nil
+		hosts, hasHostSteps, hasDynamicHosts := group.CollectPlanDeploymentHosts([]*contract.DeploymentJob{plan})
+		return hosts, hasHostSteps, hasDynamicHosts, nil
 	}
 	grpDoc, err := model.FindGroupForDeployment(ctx, tx, app, id, "")
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	configuration := grpDoc.String("defaultFlageId")
 	var baseValues map[string]contract.Document
@@ -96,12 +96,12 @@ func ResolveDeliveryPlanHosts(ctx context.Context, tx *sql.Tx, app, actor, id st
 		params := group.MergeDeploymentInputs(baseValues, input)
 		plan, err := group.BuildDeploymentJob(ctx, tx, app, actor, jobArgs, member.String("amId"), "", "preview", params, map[string]bool{}, &size, true, defaults)
 		if err != nil {
-			return nil, false, err
+			return nil, false, false, err
 		}
 		jobs = append(jobs, plan)
 	}
-	hosts, hasHostSteps := group.CollectPlanDeploymentHosts(jobs)
-	return hosts, hasHostSteps, nil
+	hosts, hasHostSteps, hasDynamicHosts := group.CollectPlanDeploymentHosts(jobs)
+	return hosts, hasHostSteps, hasDynamicHosts, nil
 }
 
 // RunDeliveryModel runs the same template interpreter and persists the same
@@ -126,8 +126,8 @@ func RunDeliveryModelWithRuntime(ctx context.Context, tx *sql.Tx, app, actor, mo
 		return "", "", err
 	}
 	if scope.AuthorizeProtectedTarget != nil {
-		hosts, hasHostSteps := group.CollectPlanDeploymentHosts([]*contract.DeploymentJob{plan})
-		resolvedTarget, verifiedChange, err := scope.AuthorizeProtectedTarget(ctx, tx, scope.DeclaredTarget, scope.ChangePlanID, hosts, !hasHostSteps)
+		hosts, hasHostSteps, hasDynamicHosts := group.CollectPlanDeploymentHosts([]*contract.DeploymentJob{plan})
+		resolvedTarget, verifiedChange, err := scope.AuthorizeProtectedTarget(ctx, tx, scope.DeclaredTarget, scope.ChangePlanID, hosts, !hasHostSteps, hasDynamicHosts)
 		if err != nil {
 			return "", "", contract.ModelError(err.Error())
 		}
@@ -167,8 +167,8 @@ func RunDeliveryGroupWithRuntime(ctx context.Context, tx *sql.Tx, app, actor, gr
 		return "", "", err
 	}
 	if scope.AuthorizeProtectedTarget != nil {
-		hosts, hasHostSteps := group.CollectPlanDeploymentHosts(jobs)
-		resolvedTarget, verifiedChange, err := scope.AuthorizeProtectedTarget(ctx, tx, scope.DeclaredTarget, scope.ChangePlanID, hosts, !hasHostSteps)
+		hosts, hasHostSteps, hasDynamicHosts := group.CollectPlanDeploymentHosts(jobs)
+		resolvedTarget, verifiedChange, err := scope.AuthorizeProtectedTarget(ctx, tx, scope.DeclaredTarget, scope.ChangePlanID, hosts, !hasHostSteps, hasDynamicHosts)
 		if err != nil {
 			return "", "", contract.ModelError(err.Error())
 		}

@@ -308,7 +308,7 @@ type Provider struct{}
 // ProtectedTargetAuthorizer checks whether a deployment reaching actual hosts
 // requires an approved change plan and verifies any caller-declared target
 // against those hosts (方案 6.7 / ISS-11).
-type ProtectedTargetAuthorizer func(ctx context.Context, tx *sql.Tx, declaredTarget, changePlanID string, hosts []string, allowEmptyHosts bool) (resolvedTarget string, verifiedChangeID string, err error)
+type ProtectedTargetAuthorizer func(ctx context.Context, tx *sql.Tx, declaredTarget, changePlanID string, hosts []string, allowEmptyHosts, hasDynamicHosts bool) (resolvedTarget string, verifiedChangeID string, err error)
 
 type IACAgentOperations struct {
 	Authorize    func(context.Context, *sql.Tx, string) (bool, error)

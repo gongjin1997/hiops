@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -292,7 +293,7 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 					}
 				}
 				var hosts []string
-				var hasHostSteps bool
+				var hasHostSteps, hasDynamicHosts bool
 				if strings.EqualFold(portalText(snapshot, "kind"), "appdeploy") {
 					modelApp := historicalText(params, "appid", "appId")
 					if modelApp == "" {
@@ -305,13 +306,14 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 					if modelID != "" {
 						isGroup := strings.EqualFold(portalText(params, "templateType"), "groupModel")
 						previewScope := s.runtimeDeliveryScope(engineeringItem{stage: in.stage, config: snapshot})
-						h, hasSteps, hErr := deploy.ResolveDeliveryPlanHosts(ctx, tx, modelApp, actor, modelID, isGroup, splitEngineeringInput(params["serviceConfig"]), previewScope)
-						if hErr == nil {
-							hosts, hasHostSteps = h, hasSteps
+						h, hasSteps, dynHosts, hErr := deploy.ResolveDeliveryPlanHosts(ctx, tx, modelApp, actor, modelID, isGroup, splitEngineeringInput(params["serviceConfig"]), previewScope)
+						if hErr != nil {
+							return "", fmt.Errorf("解析部署计划主机失败: %w", hErr)
 						}
+						hosts, hasHostSteps, hasDynamicHosts = h, hasSteps, dynHosts
 					}
 				}
-				resolvedTarget, verifiedChange, err := approval.EnforceProtectedTargetHosts(ctx, s.controlDB(), s.legacyProject(), targetEnv, changePlanID, hosts, !hasHostSteps)
+				resolvedTarget, verifiedChange, err := approval.EnforceProtectedTargetHosts(ctx, s.controlDB(), s.legacyProject(), targetEnv, changePlanID, hosts, !hasHostSteps, hasDynamicHosts)
 				if err != nil {
 					return "", err
 				}
