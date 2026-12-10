@@ -1,4 +1,4 @@
-package node
+package enroll
 
 // NodeAgentInstallSchema records candidates that a local supervisor has
 // verified and durable requests bound to the current registered node.

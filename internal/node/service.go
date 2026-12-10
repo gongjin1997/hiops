@@ -3,40 +3,42 @@ package node
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"hiops/internal/node/salt"
 	"net/http"
-	"sync"
 
 	"hiops/internal/agentproto"
 	"hiops/internal/approval"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
+	"hiops/internal/node/enroll"
+	"hiops/internal/node/peerprobe"
+	"hiops/internal/node/salt"
+	"hiops/internal/node/saltjob"
 	"hiops/internal/release"
 	"hiops/internal/store"
 )
 
 const (
-	NodeEnrollmentSchema = nodeEnrollmentSchema
-	NodeLifecycleSchema  = nodeLifecycleSchema
-	EnrollmentPath       = enrollmentPath
-	NodeProvisionPath    = nodeProvisionPath
-	PeerProbePermitPath  = peerProbePermitPath
-	PeerProbeStatusPath  = peerProbeStatusPath
-	OriginalSaltAPI      = originalSaltAPI
-	OriginalFileCommand  = originalFileCommand
-	OriginalConnection   = originalConnection
-	SaltFileSchema       = saltFileSchema
-
-	activeLocalAccount = iam.ActiveLocalAccount
-	sessionCookieName  = iam.SessionCookieName
+	NodeEnrollmentSchema   = enroll.NodeEnrollmentSchema
+	NodeAgentInstallSchema = enroll.NodeAgentInstallSchema
+	NodePeerProbeSchema    = peerprobe.NodePeerProbeSchema
+	NodeLifecycleSchema    = nodeLifecycleSchema
+	EnrollmentPath         = enroll.EnrollmentPath
+	NodeProvisionPath      = enroll.NodeProvisionPath
+	PeerProbePermitPath    = peerprobe.PermitPath
+	PeerProbeStatusPath    = peerprobe.StatusPath
+	OriginalSaltAPI        = saltjob.OriginalSaltAPI
+	OriginalFileCommand    = originalFileCommand
+	OriginalConnection     = originalConnection
+	SaltFileSchema         = saltjob.SaltFileSchema
+	activeLocalAccount     = iam.ActiveLocalAccount
+	provisionInFlight      = enroll.ProvisionInFlightClause
 )
 
 var (
 	applicationSlug           = release.ApplicationSlug
-	ErrIACInstallClaimBusy    = errors.New("IaC 节点安装等待应用目录或模型工单")
-	ErrIACInstallClaimExpired = errors.New("IaC 节点安装工单已过截止时间")
+	ErrIACInstallClaimBusy    = enroll.ErrIACInstallClaimBusy
+	ErrIACInstallClaimExpired = enroll.ErrIACInstallClaimExpired
 )
 
 type (
@@ -45,19 +47,15 @@ type (
 	portalInput          = httpx.PortalInput
 	catalogScanner       = release.CatalogScanner
 	releaseAgentIdentity = release.ReleaseAgentIdentity
-	NodeEnrollmentInput  = nodeEnrollmentInput
+	NodeEnrollmentInput  = enroll.NodeEnrollmentInput
 	OriginalAgentAPI     = originalAgentAPI
-	AgentTarget          = agentTarget
-	SaltFileWork         = saltFileWork
-	SaltOpWork           = saltOpWork
+	AgentTarget          = saltjob.AgentTarget
+	SaltFileWork         = saltjob.SaltFileWork
+	SaltOpWork           = saltjob.SaltOpWork
+	SaltState            = saltjob.SaltState
 )
 
 type catalogItems[T any] = release.CatalogItems[T]
-
-type SaltState struct {
-	Once    sync.Once
-	Backend *salt.SaltBackend
-}
 
 type Service struct {
 	DB                       *sql.DB
@@ -103,8 +101,50 @@ func (s *Service) rootService() *Service {
 	return &cp
 }
 
-func (s *Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
+func (s *Service) peerProbeService() *peerprobe.Service {
+	return &peerprobe.Service{
+		DB:                s.DB,
+		RootDB:            s.controlDB(),
+		IAM:               s.IAM,
+		Routes:            s.Routes,
+		Release:           s.Release,
+		LegacyAPIV1Prefix: s.LegacyAPIV1Prefix,
+		LegacyAgentPrefix: s.LegacyAgentPrefix,
+	}
+}
+
+func (s *Service) enrollService() *enroll.Service {
+	return &enroll.Service{
+		DB:                       s.DB,
+		RootDB:                   s.controlDB(),
+		IAM:                      s.IAM,
+		Routes:                   s.Routes,
+		Release:                  s.Release,
+		LegacyAPIV1Prefix:        s.LegacyAPIV1Prefix,
+		LegacyAgentPrefix:        s.LegacyAgentPrefix,
+		EnrollmentAgentBinary:    s.EnrollmentAgentBinary,
+		LegacyProject:            s.LegacyProject,
+		LegacyAppID:              s.LegacyAppID,
+		OpenScopedDB:             s.OpenScopedDB,
+		IsIACInstallProvision:    s.IsIACInstallProvision,
+		AuthorizeIACInstallClaim: s.AuthorizeIACInstallClaim,
+	}
+}
+
+func (s *Service) saltJobService() *saltjob.Service {
+	return &saltjob.Service{
+		DB:                      s.DB,
+		RootDB:                  s.controlDB(),
+		SaltState:               s.SaltState,
+		CredentialKey:           s.CredentialKey,
+		FoundationSendFileRoute: s.FoundationSendFileRoute,
+		LegacyProject:           s.LegacyProject,
+		LegacyAppID:             s.LegacyAppID,
+		RoleEnvironmentSQL:      s.RoleEnvironmentSQL,
+		RecordLegacyAudit:       s.RecordLegacyAudit,
+		AuthorizeIACRoute:       s.AuthorizeIACRoute,
+		CheckBasicScriptRules:   s.CheckBasicScriptRules,
+	}
 }
 
 func (s *Service) handleAgentRoute(m *http.ServeMux, method, path string, h http.HandlerFunc) {
@@ -129,33 +169,18 @@ func (s *Service) legacyAppID() string   { return s.LegacyAppID() }
 func (s *Service) releaseAgentTransaction(ctx context.Context, r *http.Request) (*sql.Tx, releaseAgentIdentity, error) {
 	return s.Release.ReleaseAgentTransaction(ctx, r)
 }
-func (s *Service) roleEnvironmentSQL(ctx context.Context, tx *sql.Tx, project string, fn func() error) error {
-	return s.RoleEnvironmentSQL(ctx, tx, project, fn)
-}
 func (s *Service) legacyAccess(h http.Handler) http.Handler {
 	return s.LegacyAccess(h)
 }
 func (s *Service) recordLegacyAudit(r *http.Request, action, target string) {
 	s.RecordLegacyAudit(r, action, target)
 }
-func (s *Service) authorizeIACRoute(ctx context.Context, tx *sql.Tx, actor, route string) (bool, error) {
-	return s.AuthorizeIACRoute(ctx, tx, actor, route)
-}
-func (s *Service) isIACInstallProvision(id string) bool {
-	return s.IsIACInstallProvision != nil && s.IsIACInstallProvision(id)
-}
-func (s *Service) checkBasicScriptRules(ctx context.Context, tx *sql.Tx, script string) error {
-	if s.CheckBasicScriptRules == nil {
-		return nil
-	}
-	return s.CheckBasicScriptRules(ctx, tx, script)
-}
 
 // Exported route registration and service methods.
-func (s *Service) RegisterNodeEnrollment(m *http.ServeMux) { s.registerNodeEnrollment(m) }
-func (s *Service) RegisterNodeProvision(m *http.ServeMux)  { s.registerNodeProvision(m) }
+func (s *Service) RegisterNodeEnrollment(m *http.ServeMux) { s.enrollService().RegisterEnrollment(m) }
+func (s *Service) RegisterNodeProvision(m *http.ServeMux)  { s.enrollService().RegisterProvision(m) }
 func (s *Service) RegisterNodeLifecycle(m *http.ServeMux)  { s.registerNodeLifecycle(m) }
-func (s *Service) RegisterPeerProbeAPI(m *http.ServeMux)   { s.registerPeerProbeAPI(m) }
+func (s *Service) RegisterPeerProbeAPI(m *http.ServeMux)   { s.peerProbeService().RegisterAPI(m) }
 func (s *Service) RegisterOriginalAgentAPI(m *http.ServeMux) {
 	s.registerOriginalAgentAPI(m)
 }
@@ -163,10 +188,10 @@ func (s *Service) RecordReleaseAgentInventory(w http.ResponseWriter, r *http.Req
 	s.recordReleaseAgentInventory(w, r)
 }
 func (s *Service) IssueLegacyNodeEnrollment(r *http.Request, name, address, environment string) (agentproto.EnrollRecord, error) {
-	return s.issueLegacyNodeEnrollment(r, name, address, environment)
+	return s.enrollService().IssueLegacyEnrollment(r, name, address, environment)
 }
 func (s *Service) QueueNodeProvisionTx(ctx context.Context, tx *sql.Tx, project, actor, key, nodeID, version, correlation string) (string, error) {
-	return s.queueNodeProvisionTx(ctx, tx, project, actor, key, nodeID, version, correlation)
+	return s.enrollService().QueueProvisionTx(ctx, tx, project, actor, key, nodeID, version, correlation)
 }
 func (s *Service) QueueNodeAction(r *http.Request, action, hostname, address, nodeID string) (string, bool, error) {
 	return s.queueNodeAction(r, action, hostname, address, nodeID)
@@ -177,33 +202,33 @@ func (s *Service) QueueCorrelatedNodeAction(r *http.Request, action, hostname, a
 func (s *Service) QueueLegacyNodeAction(r *http.Request, action, hostname, address string) (string, bool, error) {
 	return s.queueLegacyNodeAction(r, action, hostname, address)
 }
-func (s *Service) RegisteredSalt() *salt.SaltBackend { return s.registeredSalt() }
+func (s *Service) RegisteredSalt() *salt.SaltBackend { return s.saltJobService().RegisteredSalt() }
 func (s *Service) WithSaltFileTables(ctx context.Context, tx *sql.Tx, action func(control string) error) error {
-	return s.withSaltFileTables(ctx, tx, action)
+	return s.saltJobService().WithSaltFileTables(ctx, tx, action)
 }
 func (s *Service) ProcessSaltFiles(ctx context.Context) (bool, error) {
-	return s.processSaltFileJob(ctx)
+	return s.saltJobService().ProcessSaltFiles(ctx)
 }
 func (s *Service) ProcessOriginalSaltOps(ctx context.Context) (bool, error) {
-	return s.processOriginalSaltOp(ctx)
+	return s.saltJobService().ProcessOriginalSaltOps(ctx)
 }
 func (s *Service) NewOriginalAgentAPI() OriginalAgentAPI {
-	return originalAgentAPI{server: s, salt: s.registeredSalt()}
+	return originalAgentAPI{server: s, API: s.saltJobService().NewAPI()}
 }
 
 func NodeLifecycleInFlight(ctx context.Context, tx *sql.Tx, nodeID string) (bool, error) {
 	return nodeLifecycleInFlight(ctx, tx, nodeID)
 }
 func NodeProvisionInFlight(ctx context.Context, tx *sql.Tx, nodeID string) (bool, error) {
-	return nodeProvisionInFlight(ctx, tx, nodeID)
+	return enroll.ProvisionInFlight(ctx, tx, nodeID)
 }
 func LookupOriginalAgent(r *http.Request, tx *sql.Tx, project, target string) (AgentTarget, error) {
-	return lookupOriginalAgent(r, tx, project, target)
+	return saltjob.LookupOriginalAgent(r, tx, project, target)
 }
 func ResolveOriginalAgent(r *http.Request, tx *sql.Tx, project, target string) (AgentTarget, error) {
-	return resolveOriginalAgent(r, tx, project, target)
+	return saltjob.ResolveOriginalAgent(r, tx, project, target)
 }
-func OriginalSaltFileSchema() string { return saltFileSchema }
+func OriginalSaltFileSchema() string { return saltjob.SaltFileSchema }
 
 // Package-local shims to shared foundation packages.
 func writeJSON(w http.ResponseWriter, code int, v any)          { httpx.WriteJSON(w, code, v) }
@@ -221,40 +246,30 @@ func changeHTTP(w http.ResponseWriter, err error)          { httpx.ChangeHTTP(w,
 func changeBad(msg string) error                           { return httpx.ChangeBad(msg) }
 func releaseConflict(msg string) error                     { return httpx.ReleaseConflict(msg) }
 func validReleaseText(v string, limit int) bool            { return release.ValidReleaseText(v, limit) }
-func validReleaseEnvironment(v string) bool                { return release.ValidReleaseEnvironment(v) }
 func releaseHash(b []byte) string                          { return release.ReleaseHash(b) }
 func releaseRequestKey(r *http.Request) (string, error)    { return release.ReleaseRequestKey(r) }
 func releaseConflictIfMissing(err error, msg string) error {
 	return release.ReleaseConflictIfMissing(err, msg)
 }
-func randomReleaseLease() (string, error)          { return release.RandomReleaseLease() }
-func agentHeader(r *http.Request) (string, string) { return release.AgentHeader(r) }
+func randomReleaseLease() (string, error) { return release.RandomReleaseLease() }
 func recoverReleaseTasks(ctx context.Context, tx *sql.Tx, project, node string) error {
 	return release.RecoverReleaseTasks(ctx, tx, project, node)
 }
 func touchReleaseAgent(ctx context.Context, tx *sql.Tx, agent releaseAgentIdentity) error {
 	return release.TouchReleaseAgent(ctx, tx, agent)
 }
-func catalogConflict(err error) bool { return release.CatalogConflict(err) }
-func uid() string                    { return store.UID() }
-func tokenDigest(raw string) string  { return store.TokenDigest(raw) }
+func uid() string { return store.UID() }
 func lockReleaseProject(ctx context.Context, tx *sql.Tx, project string) error {
 	return store.LockReleaseProject(ctx, tx, project)
-}
-func withEnvironmentTables(ctx context.Context, tx *sql.Tx, namespace string, action func() error) error {
-	return store.WithEnvironmentTables(ctx, tx, namespace, action)
-}
-func authorizeChange(ctx context.Context, tx *sql.Tx, project, id, requested string) error {
-	return release.AuthorizeChange(ctx, tx, project, id, requested)
 }
 func audit(ctx context.Context, tx *sql.Tx, project, actor, action, target string) error {
 	return auditpkg.Record(ctx, tx, project, actor, action, target)
 }
-func lockLocalSession(r *http.Request, tx *sql.Tx, actorID string, write bool) (string, bool, error) {
-	return iam.LockLocalSession(r, tx, actorID, write)
-}
 func riskProjectSession(r *http.Request, tx *sql.Tx, actor, project, minRole string) (string, error) {
 	return approval.RiskProjectSession(r, tx, iam.LockLocalSession, actor, project, minRole)
+}
+func lockLocalSession(r *http.Request, tx *sql.Tx, actorID string, write bool) (string, bool, error) {
+	return iam.LockLocalSession(r, tx, actorID, write)
 }
 func checkOperationRisk(r *http.Request, tx *sql.Tx, actor, project, operation, resource string) error {
 	return approval.CheckOperationRisk(r, tx, actor, project, operation, resource)

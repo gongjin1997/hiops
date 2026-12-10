@@ -362,7 +362,7 @@ func takeInstalledServiceOperation(ctx context.Context, tx *sql.Tx, agent releas
 	if err != nil || installing {
 		return nil, err
 	}
-	updating, err := nodeProvisionInFlight(ctx, tx, agent.ID)
+	updating, err := NodeProvisionInFlight(ctx, tx, agent.ID)
 	if err != nil || updating {
 		return nil, err
 	}

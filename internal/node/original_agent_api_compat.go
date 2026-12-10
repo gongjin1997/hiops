@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"hiops/internal/node/salt"
+	"hiops/internal/node/saltjob"
 	"hiops/internal/store"
 	"net"
 	"net/http"
@@ -24,7 +25,7 @@ func (a originalAgentAPI) fileCommand(w http.ResponseWriter, r *http.Request) {
 		Sync      *bool  `json:"sync"`
 		Timeout   int    `json:"timeOut"`
 	}
-	if !originalAgentRequest(w, r, &in) {
+	if !saltjob.OriginalAgentRequest(w, r, &in) {
 		return
 	}
 	operation := in.Operation
@@ -33,30 +34,30 @@ func (a originalAgentAPI) fileCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Command != "" && in.Command != operation || (in.Type != "" && in.Type != "ssh" && in.Type != "local") ||
 		(operation != "status" && operation != "managed-files" && operation != "service-status") || in.Timeout < 0 || in.Timeout > 120 {
-		originalAgentResult(w, 422, nil, "文件 API 仅支持已登记的状态和托管文件检查")
+		saltjob.OriginalAgentResult(w, 422, nil, "文件 API 仅支持已登记的状态和托管文件检查")
 		return
 	}
-	tx, err := a.originalAgentTx(r)
+	tx, err := a.OriginalAgentTx(r)
 	if err != nil {
-		originalAgentFailure(w, err)
+		saltjob.OriginalAgentFailure(w, err)
 		return
 	}
 	defer tx.Rollback()
 	if _, err = riskProjectSession(r, tx, r.Header.Get("userid"), r.PathValue("project"), "admin"); err != nil {
-		originalAgentFailure(w, err)
+		saltjob.OriginalAgentFailure(w, err)
 		return
 	}
 	target := in.Node
 	if target == "" {
 		target = in.IP
 	}
-	node, err := resolveOriginalAgent(r, tx, r.PathValue("project"), target)
+	node, err := saltjob.ResolveOriginalAgent(r, tx, r.PathValue("project"), target)
 	if err != nil {
-		originalAgentFailure(w, err)
+		saltjob.OriginalAgentFailure(w, err)
 		return
 	}
 	if in.IP != "" && in.IP != node.Address {
-		originalAgentResult(w, 422, nil, "节点地址与当前登记不匹配")
+		saltjob.OriginalAgentResult(w, 422, nil, "节点地址与当前登记不匹配")
 		return
 	}
 	if err = tx.Commit(); err != nil {
@@ -64,31 +65,31 @@ func (a originalAgentAPI) fileCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if operation == "status" {
-		originalAgentResult(w, 200, portalInput{"nodeId": node.ID, "online": node.Online}, "success")
+		saltjob.OriginalAgentResult(w, 200, portalInput{"nodeId": node.ID, "online": node.Online}, "success")
 		a.server.recordLegacyAudit(r, "legacy.file.status", node.ID)
 		return
 	}
 	if operation == "service-status" {
 		id, ok, err := a.server.queueNodeAction(r, "status", "", "", node.ID)
 		if err != nil || !ok {
-			originalAgentResult(w, 409, nil, "节点服务状态动作提交失败")
+			saltjob.OriginalAgentResult(w, 409, nil, "节点服务状态动作提交失败")
 			return
 		}
-		originalAgentResult(w, 200, portalInput{"id": id, "status": "queued", "node": node.ID}, "操作已提交")
+		saltjob.OriginalAgentResult(w, 200, portalInput{"id": id, "status": "queued", "node": node.ID}, "操作已提交")
 		a.server.recordLegacyAudit(r, "legacy.file.service-status", node.ID)
 		return
 	}
 	root := a.server.rootService()
 	files, err := root.managedNodeFiles(r.Context(), r.PathValue("project"), node.ID)
 	if errors.Is(err, sql.ErrNoRows) {
-		originalAgentResult(w, 404, nil, "当前环境没有该节点的近期文件状态")
+		saltjob.OriginalAgentResult(w, 404, nil, "当前环境没有该节点的近期文件状态")
 		return
 	}
 	if err != nil {
 		internalError(w, err)
 		return
 	}
-	originalAgentResult(w, 200, portalInput{"nodeId": node.ID, "managedFiles": files}, "success")
+	saltjob.OriginalAgentResult(w, 200, portalInput{"nodeId": node.ID, "managedFiles": files}, "success")
 	a.server.recordLegacyAudit(r, "legacy.file.managed-files", node.ID)
 }
 
@@ -132,7 +133,7 @@ func (a originalAgentAPI) checkConnection(w http.ResponseWriter, r *http.Request
 		Sources []string          `json:"sourceIp"`
 		Targets []json.RawMessage `json:"targetIp"`
 	}
-	if !originalAgentRequest(w, r, &in) {
+	if !saltjob.OriginalAgentRequest(w, r, &in) {
 		return
 	}
 	a.checkConnectionPairs(w, r, in.Sources, in.Targets, true, nil)
@@ -144,30 +145,30 @@ func (a originalAgentAPI) saltRemoteConnection(w http.ResponseWriter, r *http.Re
 
 func (a originalAgentAPI) checkConnectionPairs(w http.ResponseWriter, r *http.Request, sourceIDs []string, targetEntries []json.RawMessage, allowPlatform bool, allowed map[string]bool) {
 	if len(sourceIDs) == 0 || len(sourceIDs) > 16 {
-		originalAgentResult(w, 422, nil, "连通性来源数量无效")
+		saltjob.OriginalAgentResult(w, 422, nil, "连通性来源数量无效")
 		return
 	}
 	targets, err := originalConnectionTargets(targetEntries)
 	if err != nil {
-		originalAgentFailure(w, err)
+		saltjob.OriginalAgentFailure(w, err)
 		return
 	}
-	tx, err := a.originalAgentTx(r)
+	tx, err := a.OriginalAgentTx(r)
 	if err != nil {
-		originalAgentFailure(w, err)
+		saltjob.OriginalAgentFailure(w, err)
 		return
 	}
 	defer tx.Rollback()
 	if _, err = riskProjectSession(r, tx, r.Header.Get("userid"), r.PathValue("project"), "admin"); err != nil {
-		originalAgentFailure(w, err)
+		saltjob.OriginalAgentFailure(w, err)
 		return
 	}
 	seen := map[string]bool{}
-	var sources []agentTarget
+	var sources []AgentTarget
 	platform := false
 	for _, source := range sourceIDs {
 		if seen[source] {
-			originalAgentResult(w, 422, nil, "连通性来源重复")
+			saltjob.OriginalAgentResult(w, 422, nil, "连通性来源重复")
 			return
 		}
 		seen[source] = true
@@ -176,16 +177,16 @@ func (a originalAgentAPI) checkConnectionPairs(w http.ResponseWriter, r *http.Re
 			continue
 		}
 		if allowPlatform && net.ParseIP(source) == nil {
-			originalAgentResult(w, 422, nil, "来源须为已登记节点地址")
+			saltjob.OriginalAgentResult(w, 422, nil, "来源须为已登记节点地址")
 			return
 		}
-		node, err := resolveOriginalAgent(r, tx, r.PathValue("project"), source)
+		node, err := saltjob.ResolveOriginalAgent(r, tx, r.PathValue("project"), source)
 		if err != nil {
-			originalAgentFailure(w, err)
+			saltjob.OriginalAgentFailure(w, err)
 			return
 		}
 		if len(allowed) != 0 && !allowed[node.ID] {
-			originalAgentResult(w, 403, nil, "来源不属于此令牌的节点范围")
+			saltjob.OriginalAgentResult(w, 403, nil, "来源不属于此令牌的节点范围")
 			return
 		}
 		sources = append(sources, node)
@@ -199,15 +200,16 @@ func (a originalAgentAPI) checkConnectionPairs(w http.ResponseWriter, r *http.Re
 		for i, target := range targets {
 			bound[i], err = a.registeredMaster(r.Context(), target)
 			if err != nil {
-				originalAgentFailure(w, err)
+				saltjob.OriginalAgentFailure(w, err)
 				return
 			}
 		}
 	}
 	if len(sources)*len(targets) > 8 {
-		originalAgentResult(w, 422, nil, "单次请求最多检查八条登记节点连接")
+		saltjob.OriginalAgentResult(w, 422, nil, "单次请求最多检查八条登记节点连接")
 		return
 	}
+	probeSvc := a.server.peerProbeService()
 	results := []portalInput{}
 	ids := []string{}
 	pending := map[string]portalInput{}
@@ -215,9 +217,9 @@ func (a originalAgentAPI) checkConnectionPairs(w http.ResponseWriter, r *http.Re
 		targetResults := make([]portalInput, 0, len(targets))
 		for _, target := range targets {
 			item := portalInput{"targetIp": target.IP, "port": target.Port, "code": 3, "msg": "无该节点到目标的登记探测回执"}
-			id, err := a.queueOriginalPeerProbe(r, node, target)
+			id, err := probeSvc.QueueOriginalProbe(r, node.ID, node.Address, node.Online, target.IP, target.Port)
 			if err != nil {
-				originalAgentFailure(w, err)
+				saltjob.OriginalAgentFailure(w, err)
 				return
 			}
 			if id != "" {
@@ -230,9 +232,9 @@ func (a originalAgentAPI) checkConnectionPairs(w http.ResponseWriter, r *http.Re
 		results = append(results, portalInput{"sourceIp": node.Address, "code": 3,
 			"msg": "节点连接结果", "targetResult": targetResults})
 	}
-	observedPeers, err := a.waitOriginalPeerProbes(r, ids)
+	observedPeers, err := probeSvc.WaitOriginalProbes(r, ids)
 	if err != nil {
-		originalAgentFailure(w, err)
+		saltjob.OriginalAgentFailure(w, err)
 		return
 	}
 	for id, status := range observedPeers {
@@ -265,11 +267,11 @@ func (a originalAgentAPI) checkConnectionPairs(w http.ResponseWriter, r *http.Re
 		for i, master := range bound {
 			ok, err := salt.ProbeRegisteredMaster(ctx, a.server.DB, r.PathValue("project"), a.server.CredentialKey, master.id, master.revision)
 			if errors.Is(err, sql.ErrNoRows) {
-				originalAgentResult(w, 409, nil, "当前主节点登记已变更")
+				saltjob.OriginalAgentResult(w, 409, nil, "当前主节点登记已变更")
 				return
 			}
 			if err != nil {
-				originalAgentFailure(w, err)
+				saltjob.OriginalAgentFailure(w, err)
 				return
 			}
 			code, message := 1, "已登记主节点连接失败"
@@ -292,7 +294,7 @@ func (a originalAgentAPI) checkConnectionPairs(w http.ResponseWriter, r *http.Re
 			output = append(output, item)
 		}
 	}
-	originalAgentResult(w, 200, output, "success")
+	saltjob.OriginalAgentResult(w, 200, output, "success")
 	a.server.recordLegacyAudit(r, "legacy.connection.registered", strconv.Itoa(len(targets)))
 }
 

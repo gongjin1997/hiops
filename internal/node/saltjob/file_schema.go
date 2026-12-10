@@ -1,4 +1,4 @@
-package node
+package saltjob
 
 import (
 	"hiops/internal/store"

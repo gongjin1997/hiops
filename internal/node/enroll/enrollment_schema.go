@@ -1,4 +1,4 @@
-package node
+package enroll
 
 const nodeEnrollmentSchema = `
 CREATE TABLE relay_node_enrollments (

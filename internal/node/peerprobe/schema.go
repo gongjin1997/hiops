@@ -1,4 +1,4 @@
-package node
+package peerprobe
 
 // NodePeerProbeSchema is applied in the control database with node identities.
 const NodePeerProbeSchema = `

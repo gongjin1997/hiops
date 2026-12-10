@@ -7,7 +7,6 @@ dir internal/agent 24
 dir internal/cmdb 37
 dir internal/delivery 59
 dir internal/deploy 78
-dir internal/node 25
 dir ui/src 25
 test cmd/hiops/lan_test.go
 test cmd/hiops/main_test.go

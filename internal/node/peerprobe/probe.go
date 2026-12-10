@@ -1,4 +1,4 @@
-package node
+package peerprobe
 
 import (
 	"database/sql"
@@ -205,12 +205,12 @@ func (s *Service) reportPeerProbe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, portalInput{"ok": true})
 }
 
-func (a originalAgentAPI) queueOriginalPeerProbe(r *http.Request, source agentTarget, target originalConnectionTarget) (string, error) {
-	if !source.Online || net.ParseIP(source.Address) == nil {
+func (s *Service) QueueOriginalProbe(r *http.Request, sourceID, sourceAddress string, sourceOnline bool, targetIP string, targetPort int) (string, error) {
+	if !sourceOnline || net.ParseIP(sourceAddress) == nil {
 		return "", nil
 	}
 	ctx := r.Context()
-	tx, err := a.originalAgentTx(r)
+	tx, err := s.controlDB().BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
 	}
@@ -225,7 +225,7 @@ func (a originalAgentAPI) queueOriginalPeerProbe(r *http.Request, source agentTa
 	var pending int
 	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM relay_node_peer_probes WHERE project_id=$1 AND source_node=$2
  AND ((status='queued' AND created_at>clock_timestamp()-interval '30 seconds') OR
- (status='leased' AND lease_until>=clock_timestamp()))`, project, source.ID).Scan(&pending)
+ (status='leased' AND lease_until>=clock_timestamp()))`, project, sourceID).Scan(&pending)
 	if err != nil {
 		return "", err
 	}
@@ -240,7 +240,7 @@ func (a originalAgentAPI) queueOriginalPeerProbe(r *http.Request, source agentTa
  JOIN nodes dst ON dst.id=p.target_node AND dst.project_id=p.project_id
  WHERE src.project_id=$3 AND src.id=$4 AND src.disabled_at IS NULL AND dst.disabled_at IS NULL
  AND src.address=$5 AND dst.address=host(p.target_address) AND p.target_address=$6::inet AND p.target_port=$7`,
-		id, actor, project, source.ID, source.Address, target.IP, target.Port)
+		id, actor, project, sourceID, sourceAddress, targetIP, targetPort)
 	if err != nil {
 		return "", err
 	}
@@ -257,7 +257,7 @@ func (a originalAgentAPI) queueOriginalPeerProbe(r *http.Request, source agentTa
 	return id, nil
 }
 
-func (a originalAgentAPI) waitOriginalPeerProbes(r *http.Request, ids []string) (map[string]string, error) {
+func (s *Service) WaitOriginalProbes(r *http.Request, ids []string) (map[string]string, error) {
 	results := map[string]string{}
 	if len(ids) == 0 {
 		return results, nil
@@ -273,7 +273,7 @@ func (a originalAgentAPI) waitOriginalPeerProbes(r *http.Request, ids []string) 
 			if st != "" && st != "queued" && st != "leased" {
 				continue
 			}
-			err := a.server.agentControlDB().QueryRowContext(r.Context(), `SELECT status FROM relay_node_peer_probes
+			err := s.controlDB().QueryRowContext(r.Context(), `SELECT status FROM relay_node_peer_probes
  WHERE id=$1 AND project_id=$2`, id, r.PathValue("project")).Scan(&st)
 			if err != nil {
 				return nil, err
