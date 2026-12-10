@@ -44,6 +44,7 @@ type catalogItems[T any] = release.CatalogItems[T]
 type Service struct {
 	DB                       *sql.DB
 	RootDB                   *sql.DB
+	Root                     *Service
 	IAM                      *iam.Service
 	Routes                   *httpx.RouteRegistry
 	Release                  *release.Service
@@ -65,6 +66,9 @@ func (s *Service) controlDB() *sql.DB {
 }
 
 func (s *Service) rootService() *Service {
+	if s.Root != nil {
+		return s.Root
+	}
 	if s.RootDB == nil || s.RootDB == s.DB {
 		return s
 	}

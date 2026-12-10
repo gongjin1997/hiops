@@ -114,9 +114,14 @@ func (s *Service) peerProbeService() *peerprobe.Service {
 }
 
 func (s *Service) enrollService() *enroll.Service {
+	var rootEnroll *enroll.Service
+	if s.Root != nil {
+		rootEnroll = s.Root.enrollService()
+	}
 	return &enroll.Service{
 		DB:                       s.DB,
 		RootDB:                   s.controlDB(),
+		Root:                     rootEnroll,
 		IAM:                      s.IAM,
 		Routes:                   s.Routes,
 		Release:                  s.Release,
