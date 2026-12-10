@@ -1,0 +1,1000 @@
+package app_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"hiops/internal/delivery"
+	"hiops/internal/deploy/apicall"
+	"hiops/internal/environment"
+	"hiops/internal/httpx"
+	"hiops/internal/objectstore"
+	"hiops/internal/observe"
+	"hiops/internal/outbound"
+	"hiops/internal/store"
+	"hiops/internal/web"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// --- from outbound_policy_live_test.go ---
+func TestOutboundSecuritySettingsLiveToggleWithoutRestart(t *testing.T) {
+	t.Cleanup(func() { outbound.SetOutboundPolicyProvider(nil) })
+
+	localTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer localTarget.Close()
+
+	s, h := projectionServer(t, Options{})
+	admin := loginProjectionUser(t, h, "admin")
+
+	// 1. Create a platform-side HTTP service check pointing at loopback 127.0.0.1.
+	var createdCheck struct {
+		ID string `json:"id"`
+	}
+	identityRequest(t, h, "POST", testNativeAPI+"/environments/main/checks", map[string]any{
+		"name":           "live-outbound-loopback-check",
+		"scopeType":      "periodic",
+		"checkType":      "http",
+		"executor":       "platform",
+		"timeoutSeconds": 3,
+		"config": map[string]any{
+			"url":             localTarget.URL,
+			"method":          "GET",
+			"expectStatusMin": 200,
+			"expectStatusMax": 200,
+		},
+	}, admin, 201, &createdCheck)
+
+	runCheck := func() (string, string) {
+		t.Helper()
+		var runResp struct {
+			Status  string `json:"status"`
+			Results []struct {
+				Verdict string `json:"verdict"`
+				Message string `json:"message"`
+			} `json:"results"`
+		}
+		identityRequest(t, h, "POST", testNativeAPI+"/environments/main/checks/"+createdCheck.ID+"/run", map[string]any{}, admin, 200, &runResp)
+		msg := ""
+		if len(runResp.Results) > 0 {
+			msg = runResp.Results[0].Message
+		}
+		return runResp.Status, msg
+	}
+
+	// Default non-strict mode: loopback check passes and integrations/status reports strictMode=false.
+	if verdict, msg := runCheck(); verdict != "passed" {
+		t.Fatalf("expected loopback check passed in default mode, got %s (%s)", verdict, msg)
+	}
+	var statusResp map[string]any
+	identityRequest(t, h, "GET", testNativeAPI+"/system/integrations/status", nil, admin, 200, &statusResp)
+	if sec, _ := statusResp["outboundSecurity"].(map[string]any); sec["strictMode"] != false {
+		t.Fatalf("expected integrations status strictMode=false, got %v", sec)
+	}
+
+	// Invalid allowlist entry (cloud metadata IP or bad CIDR) is rejected with 422.
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/security", map[string]any{
+		"outboundStrict":    true,
+		"outboundAllowlist": []string{"169.254.169.254"},
+	}, admin, 422, nil)
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/security", map[string]any{
+		"outboundStrict":    true,
+		"outboundAllowlist": []string{"not-an-ip"},
+	}, admin, 422, nil)
+
+	// 2. Enable strict mode via DB system settings -> IMMEDIATELY blocks 127.0.0.1 without restart!
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/security", map[string]any{
+		"outboundStrict":    true,
+		"outboundAllowlist": []string{},
+	}, admin, 200, nil)
+
+	if verdict, msg := runCheck(); verdict != "failed" || !strings.Contains(msg, "出站地址防护") {
+		t.Fatalf("expected loopback check immediately blocked after enabling strictMode, got %s (%s)", verdict, msg)
+	}
+	statusResp = nil
+	identityRequest(t, h, "GET", testNativeAPI+"/system/integrations/status", nil, admin, 200, &statusResp)
+	if sec, _ := statusResp["outboundSecurity"].(map[string]any); sec["strictMode"] != true {
+		t.Fatalf("expected integrations status strictMode=true, got %v", sec)
+	}
+
+	// Platform audit log must record the security settings update.
+	var auditCount int
+	if err := s.DB.QueryRow(`SELECT count(*) FROM audit_platform_logs WHERE action='system.settings.security.update'`).Scan(&auditCount); err != nil || auditCount < 1 {
+		t.Fatalf("expected platform audit log for security settings update, got count=%d err=%v", auditCount, err)
+	}
+
+	// 3. Disable strict mode via DB system settings -> IMMEDIATELY restores access without restart!
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/security", map[string]any{
+		"outboundStrict":    false,
+		"outboundAllowlist": []string{},
+	}, admin, 200, nil)
+
+	if verdict, msg := runCheck(); verdict != "passed" {
+		t.Fatalf("expected loopback check restored immediately after disabling strictMode, got %s (%s)", verdict, msg)
+	}
+}
+
+// TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding covers Audit Issue 9:
+//   - A DB read failure NEVER relaxes strict mode: a fresh cache fails closed (strict=true),
+//     and a cached strict policy stays strict when subsequent DB reads fail (blocking both
+//     platform checks and API call steps against 127.0.0.1).
+//   - An API call step (sendAPI) whose target hostname resolves to a public IP on precheck
+//     and rebinds to 127.0.0.1 at dial time is blocked by SafeOutboundClient with 0 hits.
+func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testing.T) {
+	t.Cleanup(func() {
+		outbound.SetOutboundPolicyProvider(nil)
+		outbound.SetOutboundLookupHost(nil)
+	})
+
+	// 1. Fresh cache whose DB load fails immediately MUST fail closed (strict=true, empty allowlist).
+	var dbBroken atomic.Bool
+	dbBroken.Store(true)
+	freshCache := environment.NewOutboundPolicyCache(func(ctx context.Context) (outbound.OutboundPolicy, error) {
+		if dbBroken.Load() {
+			return outbound.OutboundPolicy{}, errors.New("simulated db outage")
+		}
+		return outbound.OutboundPolicy{Strict: true}, nil
+	}, 5*time.Millisecond)
+	if p := freshCache.Policy(t.Context()); !p.Strict || len(p.Allowlist) != 0 {
+		t.Fatalf("expected unloaded cache on DB failure to fail closed (strict=true), got %+v", p)
+	}
+
+	// 2. Enable strict mode via DB, then break DB reads -> platform check AND sendAPI MUST stay blocked!
+	var hits atomic.Int32
+	localTarget := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"code":"200","msg":"should-not-reach"}`))
+	}))
+	defer localTarget.Close()
+
+	s, h := projectionServer(t, Options{})
+	admin := loginProjectionUser(t, h, "admin")
+
+	// Enable strict mode via live API.
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/security", map[string]any{
+		"outboundStrict":    true,
+		"outboundAllowlist": []string{},
+	}, admin, 200, nil)
+	if !outbound.CurrentOutboundPolicy(t.Context()).Strict {
+		t.Fatal("expected strict mode enabled after PUT /system/settings/security")
+	}
+
+	// Now simulate DB read outage on the outbound policy provider (keeping last-known strict policy).
+	cache := environment.NewOutboundPolicyCache(func(ctx context.Context) (outbound.OutboundPolicy, error) {
+		if dbBroken.Load() {
+			return outbound.OutboundPolicy{}, errors.New("simulated pool exhaustion")
+		}
+		return environment.ReadOutboundPolicyStrict(ctx, s.DB)
+	}, time.Millisecond)
+	dbBroken.Store(false)
+	if p := cache.Policy(t.Context()); !p.Strict {
+		t.Fatalf("expected loaded strict policy, got %+v", p)
+	}
+	dbBroken.Store(true)
+	cache.Invalidate()
+	outbound.SetOutboundPolicyProvider(cache.Policy)
+
+	// Platform-side HTTP check to 127.0.0.1 MUST still be rejected despite DB read error!
+	runner := observe.DefaultPlatformRunner()
+	chkRes := runner.ExecuteAttempt(t.Context(), observe.CheckDefinition{
+		CheckType:      observe.CheckTypeHTTP,
+		Executor:       observe.ExecutorPlatform,
+		TimeoutSeconds: 3,
+		Config:         observe.CheckConfig{URL: localTarget.URL, ExpectStatusMin: 200, ExpectStatusMax: 299},
+	}, 1)
+	if chkRes.Verdict != observe.VerdictFailed || !strings.Contains(chkRes.Message, "出站地址防护") {
+		t.Fatalf("expected platform HTTP check to remain blocked during DB outage, got %+v", chkRes)
+	}
+
+	// 3. API call step (sendAPI) with DNS rebinding: 1st lookup returns public IP (93.184.216.34),
+	//    2nd lookup at dial time returns 127.0.0.1 -> SafeOutboundClient MUST reject with 0 hits!
+	u, err := url.Parse(localTarget.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, err := net.SplitHostPort(u.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rebindHost := "rebind.example.test"
+	rebindBase := "https://" + net.JoinHostPort(rebindHost, port)
+
+	var lookups atomic.Int32
+	outbound.SetOutboundLookupHost(func(ctx context.Context, host string) ([]net.IP, error) {
+		if strings.EqualFold(host, rebindHost) {
+			if lookups.Add(1) == 1 {
+				return []net.IP{net.ParseIP("93.184.216.34")}, nil
+			}
+			return []net.IP{net.ParseIP("127.0.0.1")}, nil
+		}
+		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]net.IP, 0, len(addrs))
+		for _, a := range addrs {
+			out = append(out, a.IP)
+		}
+		return out, nil
+	})
+
+	// Register API call rule for https://rebind.example.test:<port>/v1 and save a sendAPI model.
+	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/api-call-rules", map[string]any{
+		"name":        "rebind-rule",
+		"httpsPrefix": rebindBase + "/v1",
+		"authType":    apicall.AuthTypeNone,
+	}, admin, http.StatusCreated, nil)
+
+	modelRaw, _ := json.Marshal(portalInput{
+		"amId": "model-rebind-api", "amName": "DNS重绑定测试", "amVersion": "1.0", "amType": "app", "appId": "main",
+		"steps": []portalInput{{
+			"stepName": "rebind-call", "stepType": "sendAPI", "apiType": "GET",
+			"apiUrl": rebindBase + "/v1/deploy", "successCode": "200",
+		}},
+	})
+	if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`deployment_doc(family,id,payload) VALUES('dp_appmodel_t','model-rebind-api',$1::jsonb)`, string(modelRaw)); err != nil {
+		t.Fatal(err)
+	}
+	var deployOut portalInput
+	identityRequest(t, h, http.MethodPost, httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", portalInput{
+		"jobName": "rebind-job", "amId": "model-rebind-api", "regions": "global", "timeOut": "60",
+	}, admin, http.StatusOK, &deployOut)
+	if deployOut["code"] != "200" {
+		t.Fatalf("deployApp failed: %+v", deployOut)
+	}
+	jobID := deployOut["jobId"].(string)
+	for range 3 {
+		if err := s.ReconcileLegacyAppDeploy(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var jobStatus, taskLogPayload string
+	if err := s.DB.QueryRow(`SELECT payload->>'status' FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&jobStatus); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.DB.QueryRow(`SELECT l.payload::text
+		FROM `+store.LegacyTablePrefix+`deployment_doc l
+		JOIN `+store.LegacyTablePrefix+`deployment_doc t ON t.family='dp_appmodel_task_t' AND t.id=l.payload->>'taskId'
+		WHERE l.family='dp_appmodel_tasklog_t' AND t.payload->>'jobId'=$1
+		LIMIT 1`, jobID).Scan(&taskLogPayload)
+	if jobStatus != "fail" || hits.Load() != 0 {
+		t.Fatalf("expected DNS rebinding sendAPI step to fail with 0 hits, got status=%q hits=%d log=%s", jobStatus, hits.Load(), taskLogPayload)
+	}
+	if lookups.Load() < 2 {
+		t.Fatalf("expected >=2 DNS lookups (precheck + dial-time), got %d", lookups.Load())
+	}
+	if !strings.Contains(taskLogPayload, "不允许访问内网地址") && !strings.Contains(taskLogPayload, "出站安全校验") {
+		t.Fatalf("expected outbound SSRF denial message in task log payload, got %s", taskLogPayload)
+	}
+}
+
+// --- from routes_prefix_test.go ---
+func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set HIOPS_TEST_DATABASE_URL to run PostgreSQL integration")
+	}
+	db := freshIntegrationDB(t, dsn)
+	const password = "hiops-route-prefix-fixture-pw"
+	s, err := New(context.Background(), db, Options{AdminPassword: password})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := s.Handler(web.Handler())
+
+	// 1. Canonical page and static asset prefixes.
+	for _, p := range []string{"/login", "/activate", "/account", "/console", "/console/overview", "/assets/login-illustration.png"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: status=%d want=200", p, rec.Code)
+		}
+	}
+
+	// 2. Canonical /api/v1/ authentication & core route table.
+	var bootstrap map[string]any
+	identityRequest(t, h, http.MethodGet, "/api/v1/bootstrap", nil, nil, http.StatusOK, &bootstrap)
+	if bootstrap["user"] != nil {
+		t.Fatalf("unexpected anonymous bootstrap: %v", bootstrap)
+	}
+
+	loginRes := identityRequest(t, h, http.MethodPost, "/api/v1/login", map[string]string{"username": "admin", "password": password}, nil, http.StatusOK, nil)
+	if len(loginRes.Result().Cookies()) == 0 {
+		t.Fatal("POST /api/v1/login did not issue session cookie")
+	}
+	cookie := loginRes.Result().Cookies()[0]
+
+	canonicalAPIGets := []string{
+		"/api/v1/session",
+		"/api/v1/accounts",
+		"/api/v1/environments",
+		"/api/v1/system/environments",
+		"/api/v1/system/integrations/status",
+		"/api/v1/environments/main/overview",
+		"/api/v1/environments/main/audit",
+		"/api/v1/environments/main/members",
+		"/api/v1/environments/main/nodes",
+		"/api/v1/environments/main/configs",
+		"/api/v1/environments/main/artifacts",
+		"/api/v1/environments/main/releases",
+		"/api/v1/environments/main/changes",
+		"/api/v1/environments/main/inventory",
+		"/api/v1/environments/main/operations",
+		"/api/v1/environments/main/settings",
+		"/api/v1/environments/main/workflows",
+		"/api/v1/environments/main/schedules",
+		"/api/v1/environments/main/telemetry",
+		"/api/v1/environments/main/incidents",
+		"/api/v1/environments/main/gateway",
+		"/api/v1/environments/main/node-enrollments",
+		"/api/v1/environments/main/host-services",
+	}
+	for _, p := range canonicalAPIGets {
+		rec := identityRequest(t, h, http.MethodGet, p, nil, cookie, http.StatusOK, nil)
+		if rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("GET %s: Cache-Control=%q want=no-store", p, rec.Header().Get("Cache-Control"))
+		}
+		// Legacy /api/v1 alias must keep serving identically during transition.
+		alias := legacyAPIV1Prefix + strings.TrimPrefix(p, apiV1Prefix)
+		identityRequest(t, h, http.MethodGet, alias, nil, cookie, http.StatusOK, nil)
+	}
+
+	// Unknown /api/ and /agent/ paths must return JSON 404 with no-store.
+	for _, unknown := range []string{"/api/v1/does-not-exist", "/agent/v1/does-not-exist", legacyAPIV1Prefix + "/does-not-exist"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, unknown, nil))
+		if rec.Code != http.StatusNotFound || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("GET %s: status=%d cache=%q", unknown, rec.Code, rec.Header().Get("Cache-Control"))
+		}
+	}
+
+	// 3. Register a node via /api/v1 and verify BOTH /agent/v1/... and legacy node aliases work.
+	var created struct {
+		ID    string `json:"id"`
+		Token string `json:"token"`
+	}
+	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/nodes", map[string]string{
+		"name":        "prefix-node-01",
+		"environment": "development",
+		"address":     "10.10.0.11",
+	}, cookie, http.StatusCreated, &created)
+	if created.ID == "" || created.Token == "" {
+		t.Fatalf("expected created node id and token, got %+v", created)
+	}
+
+	callAgent := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("X-Node-ID", created.ID)
+		req.Header.Set("Authorization", "Bearer "+created.Token)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Every polling endpoint must succeed on both canonical /agent/v1/... and legacy prefix.
+	agentPollCases := []struct {
+		suffix string
+		body   string
+	}{
+		{"/claim", ""},
+		{"/operations/claim", ""},
+		{"/provision/claim", ""},
+		{"/lifecycle/claim", ""},
+		{"/installed-services/claim", ""},
+		{"/peer-probes/claim", ""},
+	}
+	for _, tc := range agentPollCases {
+		for _, prefix := range []string{agentAPIPrefix, legacyAgentPrefix} {
+			rec := callAgent(http.MethodPost, prefix+tc.suffix, tc.body)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("POST %s%s: status=%d body=%s", prefix, tc.suffix, rec.Code, rec.Body.String())
+			}
+			if rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("POST %s%s: Cache-Control=%q want=no-store", prefix, tc.suffix, rec.Header().Get("Cache-Control"))
+			}
+		}
+	}
+
+	// Verify inventory submission on both canonical and legacy node paths.
+	invBody := `{"hostname":"prefix-node-01","os":"linux","arch":"amd64","cpuCount":2}`
+	for _, prefix := range []string{agentAPIPrefix, legacyAgentPrefix} {
+		rec := callAgent(http.MethodPost, prefix+"/inventory", invBody)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("POST %s/inventory: status=%d body=%s", prefix, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Verify enrollment and task routes are bound (not generic 404) on both canonical and legacy paths.
+	boundChecks := []struct {
+		method string
+		suffix string
+	}{
+		{http.MethodPost, "/enrollment/claim"},
+		{http.MethodPost, "/enrollment/observe"},
+		{http.MethodPost, "/provision/candidate"},
+		{http.MethodPost, "/provision/boot"},
+		{http.MethodPost, "/provision/result/nonexistent"},
+		{http.MethodPost, "/lifecycle/result/nonexistent"},
+		{http.MethodPost, "/peer-probes/result/nonexistent"},
+		{http.MethodPost, "/operations/nonexistent/result"},
+		{http.MethodGet, "/operations/nonexistent/file"},
+		{http.MethodGet, "/tasks/nonexistent/artifact"},
+		{http.MethodGet, "/tasks/nonexistent/software-package"},
+		{http.MethodPost, "/tasks/nonexistent/report"},
+	}
+	for _, tc := range boundChecks {
+		for _, prefix := range []string{agentAPIPrefix, legacyAgentPrefix} {
+			rec := callAgent(tc.method, prefix+tc.suffix, `{}`)
+			if rec.Code == http.StatusNotFound && strings.Contains(rec.Body.String(), "接口不存在") {
+				t.Fatalf("%s %s%s fell through to 404 fallback", tc.method, prefix, tc.suffix)
+			}
+		}
+	}
+}
+
+// --- from migrations_test.go ---
+func TestMigrationsReplayAndFrozenRows(t *testing.T) {
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set HIOPS_TEST_DATABASE_URL")
+	}
+	db := freshIntegrationDB(t, dsn)
+	ctx := context.Background()
+	opts := Options{AdminPassword: "generated-integration-password"}
+	if _, e := New(ctx, db, opts); e != nil {
+		t.Fatal(e)
+	}
+	var a, b int
+	if e := db.QueryRow("select count(*) from relay_schema_versions").Scan(&a); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := New(ctx, db, opts); e != nil {
+		t.Fatal(e)
+	}
+	if e := db.QueryRow("select count(*) from relay_schema_versions").Scan(&b); e != nil || a != b || b < 10 {
+		t.Fatalf("migration replay %d/%d %v", a, b, e)
+	}
+	if _, e := db.Exec("UPDATE audit_events SET target='rewrite' WHERE project_id='main'"); e == nil {
+		t.Fatal("audit overwritten")
+	}
+	if _, e := db.Exec("INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES('x','main','x','missing','test','x')"); e == nil {
+		t.Fatal("unknown environment accepted")
+	}
+	if _, e := db.Exec("UPDATE relay_schema_versions SET checksum='wrong' WHERE version=1"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := New(ctx, db, opts); e == nil {
+		t.Fatal("mismatching schema hash accepted")
+	}
+}
+
+func TestFreshInstallExcludesDemoAndRetiredMenus(t *testing.T) {
+	db := environmentTestDB(t)
+	if _, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword}); err != nil {
+		t.Fatal(err)
+	}
+	var demoProjects, demoNodes, retiredMenus int
+	var hasBootstrapKeys bool
+	if err := db.QueryRow(`SELECT
+ (SELECT count(*) FROM projects WHERE id='demo' OR name='演示环境'),
+ (SELECT count(*) FROM nodes WHERE id='demo-local'),
+ (SELECT count(*) FROM `+store.LegacyTablePrefix+`menu_item WHERE menu_item_id IN (103,220,291,349) OR url LIKE '%workspace%'),
+ to_regclass('bootstrap_keys') IS NOT NULL`).Scan(&demoProjects, &demoNodes, &retiredMenus, &hasBootstrapKeys); err != nil {
+		t.Fatal(err)
+	}
+	if demoProjects != 0 || demoNodes != 0 || retiredMenus != 0 || hasBootstrapKeys {
+		t.Fatalf("fresh install leaked retired artifacts: demoProjects=%d demoNodes=%d retiredMenus=%d bootstrapKeys=%t",
+			demoProjects, demoNodes, retiredMenus, hasBootstrapKeys)
+	}
+}
+
+func TestBuiltInSeedDataIntegrity(t *testing.T) {
+	db := environmentTestDB(t)
+	if _, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Built-in menu & i18n tables must start empty (menus come from navigation definitions).
+	var menuRows, menuI18nRows int
+	if err := db.QueryRow(`SELECT (SELECT count(*) FROM `+store.LegacyTablePrefix+`menu_item), (SELECT count(*) FROM `+store.LegacyTablePrefix+`menu_i18n)`).Scan(&menuRows, &menuI18nRows); err != nil {
+		t.Fatal(err)
+	}
+	if menuRows != 0 || menuI18nRows != 0 {
+		t.Fatalf("fresh install must not seed menu tables: items=%d i18n=%d", menuRows, menuI18nRows)
+	}
+
+	// 2. Built-in dictionary: single config_dictionaries table only (legacy tables dropped), exact row count, unique codes, referential integrity, neutral labels, no retired product catalog.
+	var oldPlatExists, oldDelivExists bool
+	if err := db.QueryRow(`SELECT to_regclass('sys_data_dictionary_t') IS NOT NULL, to_regclass('legacy_deploy_config') IS NOT NULL`).Scan(&oldPlatExists, &oldDelivExists); err != nil {
+		t.Fatal(err)
+	}
+	if oldPlatExists || oldDelivExists {
+		t.Fatalf("legacy dictionary tables must be dropped after v112: sys_data_dictionary_t=%t legacy_deploy_config=%t", oldPlatExists, oldDelivExists)
+	}
+	dictRows, err := db.Query(`SELECT code, name, parent_code, coalesce(description,''), coalesce(ext_value1,'') FROM config_dictionaries WHERE namespace='platform' ORDER BY dic_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dictRows.Close()
+	type dictEntry struct {
+		code, name, parent, desc, ext1 string
+	}
+	entries := map[string]dictEntry{}
+	totalDict := 0
+	for dictRows.Next() {
+		var e dictEntry
+		if err := dictRows.Scan(&e.code, &e.name, &e.parent, &e.desc, &e.ext1); err != nil {
+			t.Fatal(err)
+		}
+		if _, dup := entries[e.code]; dup {
+			t.Fatalf("duplicate dictionary code %q", e.code)
+		}
+		entries[e.code] = e
+		totalDict++
+	}
+	if err := dictRows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	// 52 rows from dictionary.sql + 3 filePermission modes (0600, 0640, 0644) from basic Salt migration.
+	if totalDict != 55 {
+		t.Fatalf("expected 55 built-in dictionary rows, got %d", totalDict)
+	}
+	if _, hasRetiredGroup := entries["PROD_CONFIG"]; hasRetiredGroup {
+		t.Fatal("retired product catalog group must not be seeded")
+	}
+	wantRoots := map[string]bool{
+		"filePermission": true, "taskStatus": true, "task": true, "shellType": true,
+		"serviceType": true, "instructionType": true, "scriptType": true, "hostStatus": true,
+		"FileTypeWhiteListGroup": true,
+	}
+	for code, e := range entries {
+		if e.parent == "0" {
+			if !wantRoots[code] {
+				t.Fatalf("unexpected built-in dictionary root %q (%q)", code, e.name)
+			}
+			continue
+		}
+		if _, ok := entries[e.parent]; !ok {
+			t.Fatalf("dictionary code %q references missing parent %q", code, e.parent)
+		}
+	}
+	if e := entries["0102"]; e.name != "执行通道异常" || e.desc != "执行通道异常" || e.ext1 != "channelErrorJob" {
+		t.Fatalf("serviceType 0102 not neutralized: %+v", e)
+	}
+	if e := entries["0104"]; e.name != "执行超时" || e.desc != "执行通道超时" || e.ext1 != "timeOutJob" {
+		t.Fatalf("serviceType 0104 not neutralized: %+v", e)
+	}
+
+	// 3. Built-in artifact path rules: single unified delivery_artifact_rulesets / delivery_artifact_rules tables
+	// (legacy path_ruleset / path_rule tables dropped), one neutral example ruleset "通用交付" with 6 valid rules.
+	var hasLegacySets, hasLegacyRules bool
+	if err := db.QueryRow(`SELECT to_regclass('`+store.LegacyTablePrefix+`path_ruleset') IS NOT NULL, to_regclass('`+store.LegacyTablePrefix+`path_rule') IS NOT NULL`).Scan(&hasLegacySets, &hasLegacyRules); err != nil || hasLegacySets || hasLegacyRules {
+		t.Fatalf("legacy artifact rule tables still exist: sets=%t rules=%t err=%v", hasLegacySets, hasLegacyRules, err)
+	}
+	setRows, err := db.Query(`SELECT id, name FROM delivery_artifact_rulesets ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer setRows.Close()
+	sets := map[string]string{}
+	for setRows.Next() {
+		var id, name string
+		if err := setRows.Scan(&id, &name); err != nil {
+			t.Fatal(err)
+		}
+		if _, dup := sets[id]; dup {
+			t.Fatalf("duplicate path ruleset key %q", id)
+		}
+		sets[id] = name
+	}
+	if err := setRows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(sets) != 1 || sets["general-delivery-default"] != "通用交付" {
+		t.Fatalf("expected single neutral example ruleset, got %v", sets)
+	}
+
+	ruleRows, err := db.Query(`SELECT id, ruleset_id, name, coalesce(name_cn,''), coalesce(storage_rule,''), variables::text FROM delivery_artifact_rules ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ruleRows.Close()
+	ruleIDs := map[string]bool{}
+	ruleNames := map[string]bool{}
+	gotCN := map[string]bool{}
+	for ruleRows.Next() {
+		var id, rulesetID, name, nameCN, storeRule, varsRaw string
+		if err := ruleRows.Scan(&id, &rulesetID, &name, &nameCN, &storeRule, &varsRaw); err != nil {
+			t.Fatal(err)
+		}
+		if ruleIDs[id] {
+			t.Fatalf("duplicate path rule id %q", id)
+		}
+		ruleIDs[id] = true
+		if ruleNames[name] {
+			t.Fatalf("duplicate path rule name %q", name)
+		}
+		ruleNames[name] = true
+		if _, ok := sets[rulesetID]; !ok {
+			t.Fatalf("path rule %q references missing ruleset %s", id, rulesetID)
+		}
+		if storeRule == "" {
+			t.Fatalf("path rule %q has empty object store rule", id)
+		}
+		var vars []map[string]string
+		if err := json.Unmarshal([]byte(varsRaw), &vars); err != nil || len(vars) == 0 {
+			t.Fatalf("path rule %q has invalid variables %s: %v", id, varsRaw, err)
+		}
+		for _, v := range vars {
+			if v["varname"] == "" || v["scope"] == "" || v["mapfield"] == "" {
+				t.Fatalf("path rule %q variable incomplete: %v", id, v)
+			}
+		}
+		gotCN[nameCN] = true
+	}
+	if err := ruleRows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	wantCN := []string{"镜像", "基础镜像", "交付清单", "部署模板", "部署包", "环境参数"}
+	if len(ruleIDs) != len(wantCN) {
+		t.Fatalf("expected %d built-in path rules, got %d (%v)", len(wantCN), len(ruleIDs), gotCN)
+	}
+	for _, label := range wantCN {
+		if !gotCN[label] {
+			t.Fatalf("missing built-in path rule %q in %v", label, gotCN)
+		}
+	}
+}
+
+// --- from environment_alias_test.go ---
+func TestNativeEnvironmentOperationAliases(t *testing.T) {
+	_, h := projectionServer(t, Options{})
+	admin := loginProjectionUser(t, h, "admin")
+	reader := grantProjectionUser(t, h, admin, "main", "env-alias-reader", "viewer")
+	viewer := loginProjectionUser(t, h, reader.Username)
+	other := createProjectionEnvironment(t, h, admin, "独立验收环境")
+	operations := []struct{ method, path string }{
+		{"GET", "/operation-risk"}, {"POST", "/operation-risk"},
+		{"PUT", "/operation-risk/policy/basicom.sendfile"}, {"POST", "/operation-risk/order/decision"},
+		{"POST", "/node-lifecycle"}, {"GET", "/node-lifecycle/request"},
+		{"GET", "/nodes/node/managed-files"}, {"POST", "/nodes/node/provision"},
+		{"GET", "/nodes/node/provision/request"}, {"PUT", "/nodes/node/peer-permits"},
+		{"DELETE", "/nodes/node/peer-permits"}, {"GET", "/peer-probes/request"},
+	}
+	for _, scope := range []string{"environments", "projects"} {
+		prefix := testNativeAPI + "/" + scope + "/"
+		for _, op := range operations {
+			identityRequest(t, h, op.method, prefix+"main"+op.path, nil, nil, 401, nil)
+			identityRequest(t, h, op.method, prefix+"main"+op.path, nil, viewer, 403, nil)
+			identityRequest(t, h, op.method, prefix+other+op.path, nil, viewer, 404, nil)
+		}
+	}
+	request := riskOrderInput{Operation: riskSendFile, Resource: "alias-artifact", Reason: "测试审批单归属"}
+	var receipt struct{ ProcessNumber string }
+	identityRequest(t, h, "POST", testNativeAPI+"/environments/main/operation-risk", request, admin, 201, &receipt)
+	if receipt.ProcessNumber == "" {
+		t.Fatal("missing order id")
+	}
+	var list struct {
+		Orders []struct{ ProcessNumber string }
+	}
+	identityRequest(t, h, "GET", testNativeAPI+"/projects/main/operation-risk", nil, admin, 200, &list)
+	if len(list.Orders) != 1 || list.Orders[0].ProcessNumber != receipt.ProcessNumber {
+		t.Fatal("expected the same environment order through the historical URL", list)
+	}
+}
+
+// --- from delivery_files_test.go ---
+func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
+	db := environmentTestDB(t)
+	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := s.Handler(nil)
+	admin := loginProjectionUser(t, handler, "admin")
+	adminAdd := func(name string) string {
+		t.Helper()
+		var environment systemEnvironmentView
+		identityRequest(t, handler, "POST", testSystemEnvironments, map[string]string{"name": name, "class": "custom"}, admin, 201, &environment)
+		return environment.ID
+	}
+	first, second := adminAdd("文件库第一环境"), adminAdd("文件库第二环境")
+	writerUser := grantProjectionUser(t, handler, admin, first, "files-writer", "operator")
+	viewerUser := grantProjectionUser(t, handler, admin, first, "files-viewer", "viewer")
+	writer, viewer := loginProjectionUser(t, handler, writerUser.Username), loginProjectionUser(t, handler, viewerUser.Username)
+	var session environmentView
+	identityRequest(t, handler, "POST", testNativeAPI+"/session/environment", map[string]string{"environmentId": second}, admin, 200, &session)
+	firstPath := testSystemEnvironments + "/" + first + "/delivery-files"
+	secondPath := testSystemEnvironments + "/" + second + "/delivery-files"
+	if session.ID != second {
+		t.Fatal("current session fixture did not change environments")
+	}
+	server := httptest.NewTLSServer(handler)
+	defer server.Close()
+	call := func(method, endpoint string, cookie *http.Cookie, body []byte, match, none string) (int, []byte, http.Header) {
+		req, err := http.NewRequestWithContext(t.Context(), method, server.URL+endpoint, bytes.NewReader(body))
+		if err != nil {
+			t.Error(err)
+			return 0, nil, nil
+		}
+		req.AddCookie(cookie)
+		if match != "" {
+			req.Header.Set("If-Match", match)
+		}
+		if none != "" {
+			req.Header.Set("If-None-Match", none)
+		}
+		resp, err := server.Client().Do(req)
+		if err != nil {
+			t.Error(err)
+			return 0, nil, nil
+		}
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		return resp.StatusCode, raw, resp.Header
+	}
+	expect := func(method, endpoint string, cookie *http.Cookie, body []byte, match, none string, want int) ([]byte, http.Header) {
+		t.Helper()
+		status, raw, headers := call(method, endpoint, cookie, body, match, none)
+		if status != want {
+			t.Fatalf("%s = %d, want %d (%s)", method, status, want, raw)
+		}
+		return raw, headers
+	}
+	item := func(base, key string) string { return base + "/content?" + url.Values{"key": {key}}.Encode() }
+	const key = "阶段 1/应用 %+.tar"
+	file, peerFile := item(firstPath, key), item(secondPath, key)
+	initial := []byte{0, 5, 255, 3}
+	expect("GET", secondPath, viewer, nil, "", "", 404)
+	expect("GET", secondPath, writer, nil, "", "", 404)
+	expect("PUT", file, viewer, initial, "", "*", 403)
+	expect("PUT", file, writer, initial, "", "", 428)
+	expect("PUT", item(firstPath, "../escape"), writer, initial, "", "*", 422)
+	expect("PUT", peerFile, admin, []byte("second environment"), "", "*", 204)
+	expect("PUT", file, writer, initial, "", "*", 204)
+	expect("PUT", file, writer, []byte("overwrite refused"), "", "*", 412)
+	raw, headers := expect("GET", file, viewer, nil, "", "", 200)
+	sum := sha256.Sum256(initial)
+	firstVersion := `"` + hex.EncodeToString(sum[:]) + `"`
+	if !bytes.Equal(raw, initial) || headers.Get("ETag") != firstVersion || !strings.Contains(headers.Get("Content-Disposition"), "filename*=") {
+		t.Fatal("download did not match the selected binary and version")
+	}
+	raw, _ = expect("GET", firstPath, viewer, nil, "", "", 200)
+	var directory struct {
+		CanWrite bool
+		Entries  []deliveryFileEntry
+	}
+	if err := json.Unmarshal(raw, &directory); err != nil || directory.CanWrite || len(directory.Entries) != 1 ||
+		directory.Entries[0].Key != "阶段 1/" || !directory.Entries[0].Folder {
+		t.Fatalf("viewer directory %s (%v)", raw, err)
+	}
+	raw, _ = expect("GET", firstPath+"?prefix="+url.QueryEscape("阶段 1/"), writer, nil, "", "", 200)
+	if err := json.Unmarshal(raw, &directory); err != nil || !directory.CanWrite || len(directory.Entries) != 1 ||
+		directory.Entries[0].Key != key || directory.Entries[0].Size != int64(len(initial)) ||
+		directory.Entries[0].SHA256 != strings.Trim(firstVersion, `"`) {
+		t.Fatalf("operator directory %s (%v)", raw, err)
+	}
+	r, w := io.Pipe()
+	started := make(chan struct{})
+	blocked := &pausedDeliveryReader{Reader: r, started: started}
+	response := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		req := httptest.NewRequest("PUT", file, blocked)
+		req.Header.Set("If-Match", firstVersion)
+		req.ContentLength = 9
+		req.AddCookie(writer)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		response <- rec
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		_ = w.Close()
+		t.Fatal("upload did not reach the byte stream")
+	}
+	if _, err := db.Exec("UPDATE memberships SET role='viewer' WHERE project_id=$1 AND user_id=$2", first, writerUser.ID); err != nil {
+		_ = w.Close()
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("new bytes")); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+	if reply := <-response; reply.Code != 403 {
+		t.Fatalf("revoked upload completed %d: %s", reply.Code, reply.Body)
+	}
+	if _, err := db.Exec("UPDATE memberships SET role='operator' WHERE project_id=$1 AND user_id=$2", first, writerUser.ID); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("PUT", file, strings.NewReader("truncated"))
+	req.Header.Set("If-Match", firstVersion)
+	req.ContentLength = 99
+	req.AddCookie(writer)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != 400 {
+		t.Fatal("interrupted upload accepted", rec.Code, rec.Body)
+	}
+	raw, _ = expect("GET", file, viewer, nil, "", "", 200)
+	if !bytes.Equal(raw, initial) {
+		t.Fatal("failed writes damaged original bytes")
+	}
+	result := make(chan int, 2)
+	go func() {
+		status, _, _ := call("PUT", file, writer, []byte("version a"), firstVersion, "")
+		result <- status
+	}()
+	go func() {
+		status, _, _ := call("PUT", file, writer, []byte("version b"), firstVersion, "")
+		result <- status
+	}()
+	one, two := <-result, <-result
+	if one+two != 204+412 || one == two {
+		t.Fatal("concurrent replacement statuses", one, two)
+	}
+	expect("DELETE", file, writer, nil, firstVersion, "", 412)
+	got, latest := expect("GET", file, viewer, nil, "", "", 200)
+	_, head := expect("HEAD", file, viewer, nil, "", "", 200)
+	if string(got) != "version a" && string(got) != "version b" || latest.Get("ETag") == firstVersion ||
+		head.Get("ETag") != latest.Get("ETag") || head.Get("Content-Length") != strconv.Itoa(len(got)) {
+		t.Fatal("replacement is missing its own exact bytes or version")
+	}
+	expect("DELETE", file, viewer, nil, latest.Get("ETag"), "", 403)
+	expect("DELETE", file, writer, nil, latest.Get("ETag"), "", 204)
+	expect("GET", file, viewer, nil, "", "", 404)
+	raw, _ = expect("GET", peerFile, admin, nil, "", "", 200)
+	if string(raw) != "second environment" {
+		t.Fatal("file affected another environment")
+	}
+	var auditCount int
+	if err := db.QueryRow("SELECT count(*) FROM audit_events WHERE project_id=$1 AND action LIKE 'delivery.file.%'", first).Scan(&auditCount); err != nil || auditCount != 3 {
+		t.Fatal("unexpected audit count", auditCount, err)
+	}
+	if _, err := db.Exec("DELETE FROM memberships WHERE project_id=$1 AND user_id=(SELECT id FROM users WHERE username='admin')", second); err != nil {
+		t.Fatal(err)
+	}
+	expect("GET", secondPath, admin, nil, "", "", 404)
+}
+
+type pausedDeliveryReader struct {
+	io.Reader
+	started chan struct{}
+}
+
+func (r *pausedDeliveryReader) Read(p []byte) (int, error) {
+	select {
+	case <-r.started:
+	default:
+		close(r.started)
+	}
+	return r.Reader.Read(p)
+}
+
+func TestEnvironmentDeliveryFilesDoNotUseNativeForExternalStore(t *testing.T) {
+	db := environmentTestDB(t)
+	config := Options{AdminPassword: testEnvironmentPassword, Delivery: delivery.Options{
+		Storage: objectstore.ObjectStore{Endpoint: "https://example.invalid/fixture", DefaultBucket: "external"},
+	}}
+	s, err := New(t.Context(), db, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := objectstore.Native(db, s.LegacyAppID()).Put(t.Context(), "", "local.txt", "", []byte("local data")); err != nil {
+		t.Fatal(err)
+	}
+	router := s.Handler(nil)
+	admin := loginProjectionUser(t, router, "admin")
+	target := testSystemEnvironments + "/main/delivery-files"
+	var view portalInput
+	identityRequest(t, router, "GET", target, nil, admin, 200, &view)
+	if view["mode"] != "external" || view["source"] != httpx.LegacyStoreTypeUpper || view["canWrite"] != false || view["entries"] != nil {
+		t.Fatal(view)
+	}
+	identityRequest(t, router, "GET", target+"/content?key=local.txt", nil, admin, 409, nil)
+}
+
+// --- from platform_installations_test.go ---
+func TestInstalledBinaryHistoryAndPublishedPage(t *testing.T) {
+	ctx := context.Background()
+	db := environmentTestDB(t)
+	s, e := New(ctx, db, Options{AdminPassword: testEnvironmentPassword})
+	if e != nil {
+		t.Fatal(e)
+	}
+	h := s.Handler(nil)
+	admin := loginProjectionUser(t, h, "admin")
+	user := grantProjectionUser(t, h, admin, "main", "release-viewer", "viewer")
+	viewer := loginProjectionUser(t, h, user.Username)
+	if e = s.RecordRunningInstallation(ctx); e != nil {
+		t.Fatal(e)
+	}
+	var actual string
+	if e = db.QueryRow("SELECT digest FROM " + store.LegacyTablePrefix + "platform_installs").Scan(&actual); e != nil || len(actual) != 64 {
+		t.Fatal(actual, e)
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, 3)
+	for range 3 {
+		wg.Add(1)
+		go func() { defer wg.Done(); errs <- s.RecordInstallDigest(ctx, actual) }()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := strings.Repeat("a", 64)
+	if e = s.RecordInstallDigest(ctx, other); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.RecordInstallDigest(ctx, actual); e != nil {
+		t.Fatal(e)
+	}
+	get := func(method, path string, cookie *http.Cookie, status int) portalInput {
+		t.Helper()
+		var out portalInput
+		identityRequest(t, h, method, installationAPI+path, nil, cookie, status, &out)
+		return out
+	}
+	res := get("GET", "/updateLog?pageNum=1&pageSize=2", admin, 200)
+	page := res["data"].(map[string]any)
+	if page["total"] != float64(3) || page["totalPage"] != float64(2) {
+		t.Fatal(page)
+	}
+	rows := page["list"].([]any)
+	latest := rows[0].(map[string]any)
+	prior := rows[1].(map[string]any)
+	if latest["binarySha256"] != actual || prior["binarySha256"] != other {
+		t.Fatal("actual installed images not ordered")
+	}
+	id := prior["id"].(string)
+	if v := get("GET", "/projectLog/"+id, admin, 200)["data"].(map[string]any); len(v["logs"].([]any)) != 1 || !strings.Contains(v["logs"].([]any)[0].(map[string]any)["logText"].(string), other) {
+		t.Fatal(v)
+	}
+	for _, path := range []string{"/serviceList", "/getDeoloyServiceList/" + id} {
+		list := get("GET", path, admin, 200)["data"].([]any)
+		if len(list) != 1 || list[0].(map[string]any)["healthyUrl"] != "/readyz" {
+			t.Fatal(list)
+		}
+	}
+	get("DELETE", "/clear/"+id, viewer, 403)
+	if out := get("DELETE", "/clear/"+id, admin, 200); out["code"] != "200" {
+		t.Fatal(out)
+	}
+	if out := get("GET", "/projectLog/"+id, admin, 200); out["code"] == "200" {
+		t.Fatal(out)
+	}
+	if out := get("GET", "/updateLog?status=failed", admin, 200); out["data"].(map[string]any)["total"] != float64(0) {
+		t.Fatal(out)
+	}
+	if out := get("GET", "/updateLog", admin, 200); out["data"].(map[string]any)["total"] != float64(2) {
+		t.Fatal(out)
+	}
+}

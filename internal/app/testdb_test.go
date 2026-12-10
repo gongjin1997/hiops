@@ -1,59 +1,173 @@
 package app
 
 import (
+	"bytes"
+	"context"
 	"database/sql"
+	"encoding/json"
 	"net/http"
-	"net/url"
+	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/lib/pq"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
+	"hiops/internal/testkit"
 )
 
+const (
+	testNativeAPI           = httpx.LegacyPrefix + "/api/v1"
+	testSystemEnvironments  = testNativeAPI + "/system/environments"
+	testEnvironmentPassword = "Isolated-Env-Test-Pass-01"
+)
+
+type testJSONRequest func(method, path, raw string, status int) map[string]any
+
 func attachTestCSRF(client *http.Client, req *http.Request) {
-	if client == nil || client.Jar == nil || req == nil || req.URL == nil {
-		return
-	}
-	for _, c := range client.Jar.Cookies(req.URL) {
-		if c.Name == httpx.CSRFCookieName && c.Value != "" {
-			req.Header.Set("X-CSRF-Token", c.Value)
-			return
-		}
-	}
+	testkit.AttachCSRF(client, req)
 }
 
 func freshIntegrationDB(t *testing.T, dsn string) *sql.DB {
 	t.Helper()
-	admin, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatal(err)
+	return testkit.FreshDB(t, dsn)
+}
+
+func environmentTestDB(t *testing.T) *sql.DB {
+	t.Helper()
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set HIOPS_TEST_DATABASE_URL")
 	}
-	t.Cleanup(func() { admin.Close() })
-	schema := "relay_it_" + uid()
-	if _, err = admin.Exec("CREATE SCHEMA " + schema); err != nil {
+	return freshIntegrationDB(t, dsn)
+}
+
+func closeProjectionScopes(s *Server) {
+	_ = s.Close()
+}
+
+func projectionServer(t *testing.T, options Options) (*Server, http.Handler) {
+	t.Helper()
+	db := environmentTestDB(t)
+	options.AdminPassword = testEnvironmentPassword
+	options.EnvironmentDSN = os.Getenv("HIOPS_TEST_DATABASE_URL")
+	if strings.TrimSpace(options.Delivery.CredentialKey) == "" {
+		options.Delivery.CredentialKey = strings.Repeat("5c", 32)
+	}
+	s, err := New(t.Context(), db, options)
+	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if _, e := admin.Exec("DROP SCHEMA " + schema + " CASCADE"); e != nil {
-			t.Errorf("cleanup test schema: %v", e)
+		closeProjectionScopes(s)
+		rows, err := db.Query("SELECT current_schema(),environment_id,namespace FROM " + store.LegacyTablePrefix + "environment_storage")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		var names []string
+		for rows.Next() {
+			var central, environment, namespace string
+			if err = rows.Scan(&central, &environment, &namespace); err != nil {
+				t.Error(err)
+				break
+			}
+			if namespace == environmentNamespace(central, environment) {
+				names = append(names, namespace)
+			}
+		}
+		if err = rows.Close(); err != nil {
+			t.Error(err)
+		}
+		for _, name := range names {
+			if _, err := db.Exec("DROP SCHEMA " + pq.QuoteIdentifier(name) + " CASCADE"); err != nil {
+				t.Error(err)
+			}
 		}
 	})
-	u, err := url.Parse(dsn)
+	mux := s.Handler(nil)
+	return s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		defer cancel()
+		mux.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func identityRequest(t *testing.T, h http.Handler, method, path string, body any, cookie *http.Cookie, status int, result any) *httptest.ResponseRecorder {
+	t.Helper()
+	raw, err := json.Marshal(body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var scoped string
-	if u.Scheme == "postgres" || u.Scheme == "postgresql" {
-		params := u.Query()
-		params.Set("search_path", schema)
-		u.RawQuery = params.Encode()
-		scoped = u.String()
-	} else {
-		scoped = dsn + " search_path=" + schema
+	req := httptest.NewRequest(method, "https:/"+httpx.LegacyPrefix+".invalid"+path, bytes.NewReader(raw))
+	if cookie != nil {
+		req.AddCookie(cookie)
 	}
-	db, err := sql.Open("postgres", scoped)
-	if err != nil {
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != status {
+		t.Fatalf("%s %s got HTTP %d, want %d: %s", method, path, w.Code, status, w.Body.String())
+	}
+	if result != nil {
+		if err = json.Unmarshal(w.Body.Bytes(), result); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return w
+}
+
+func loginProjectionUser(t *testing.T, h http.Handler, user string) *http.Cookie {
+	t.Helper()
+	login := identityRequest(t, h, "POST", testNativeAPI+"/login",
+		map[string]string{"username": user, "password": testEnvironmentPassword}, nil, 200, nil)
+	return login.Result().Cookies()[0]
+}
+
+func createProjectionEnvironment(t *testing.T, h http.Handler, admin *http.Cookie, name string) string {
+	t.Helper()
+	var env environmentView
+	identityRequest(t, h, "POST", testSystemEnvironments, map[string]string{"name": name, "class": "staging"}, admin, 201, &env)
+	return env.ID
+}
+
+func grantProjectionUser(t *testing.T, h http.Handler, admin *http.Cookie, environment, user, role string) nativeAccount {
+	t.Helper()
+	var credential accountCredential
+	identityRequest(t, h, "POST", testNativeAPI+"/accounts", map[string]string{"username": user, "name": user}, admin, 201, &credential)
+	identityRequest(t, h, "POST", testNativeAPI+"/account/activate", map[string]string{"code": credential.Code, "password": testEnvironmentPassword}, nil, 200, nil)
+	identityRequest(t, h, "PUT", testSystemEnvironments+"/"+environment+"/members/"+credential.Account.ID, map[string]string{"role": role}, admin, 200, nil)
+	return credential.Account
+}
+
+func projectionSchema(t *testing.T, s *Server, environment string) string {
+	t.Helper()
+	var namespace string
+	if err := s.DB.QueryRow("SELECT namespace FROM "+store.LegacyTablePrefix+"environment_storage WHERE environment_id=$1", environment).Scan(&namespace); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
-	return db
+	return pq.QuoteIdentifier(namespace)
+}
+
+func provisionEnvironmentMember(t *testing.T, request testJSONRequest, environment, username, name, password, role string) string {
+	t.Helper()
+	post := func(method, path string, body map[string]string, status int) map[string]any {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return request(method, testNativeAPI+path, string(raw), status)
+	}
+	credential := post("POST", "/accounts", map[string]string{"username": username, "name": name}, 201)
+	account, _ := credential["account"].(map[string]any)
+	id, _ := account["id"].(string)
+	code, _ := credential["code"].(string)
+	if id == "" || len(code) != 64 {
+		t.Fatal("account provisioning did not return an ID and activation code")
+	}
+	post("POST", "/account/activate", map[string]string{"code": code, "password": password}, 200)
+	post("PUT", "/system/environments/"+environment+"/members/"+id, map[string]string{"role": role}, 200)
+	return id
 }

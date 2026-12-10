@@ -68,6 +68,7 @@ type Options struct {
 	AdminPassword             string
 	SecureCookie              bool
 	StrictCSRF                bool
+	ApprovalWebhookHTTP       *approval.WebhookHTTPConfig
 }
 
 type Server struct {
@@ -187,7 +188,7 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	outbound.SetOutboundPolicyProvider(func(c context.Context) outbound.OutboundPolicy {
 		return environment.ReadOutboundPolicy(c, db)
 	})
-	s := &Server{DB: db, options: options}
+	s := &Server{DB: db, options: options, approvalWebhookHTTP: options.ApprovalWebhookHTTP}
 	iamSvc, err := iam.NewService(db, options.SecureCookie, legacyAPIV1Prefix, originalSystem, s.legacyProject, s.legacyAppID)
 	if err != nil {
 		return nil, err
@@ -1349,6 +1350,107 @@ func (s *Server) RunObservations(ctx context.Context) {
 func (s *Server) syncIncidents(ctx context.Context, p string) error {
 	return s.observeService().SyncIncidents(ctx, p)
 }
+
+// Exported platform & worker entrypoints for black-box integration tests and callers.
+func SchemaMigrations() []store.Migration { return schemaMigrations() }
+func ApplySchema(ctx context.Context, tx *sql.Tx) error {
+	return applySchema(ctx, tx)
+}
+
+type EnvironmentQueue = environmentQueue
+
+func NewChildWithRoot(root *Server, options Options) *Server {
+	return &Server{legacyRoot: root, options: options, approvalWebhookHTTP: options.ApprovalWebhookHTTP}
+}
+func (s *Server) LegacyAppID() string           { return s.legacyAppID() }
+func (s *Server) LegacyProject() string         { return s.legacyProject() }
+func (s *Server) SetApprovalWebhookHTTP(cfg *approval.WebhookHTTPConfig) {
+	s.platformServer().approvalWebhookHTTP = cfg
+}
+func (s *Server) ExpireBasicJobs(ctx context.Context) (bool, error) {
+	return s.expireBasicJob(ctx)
+}
+func (s *Server) ProcessEngineering(ctx context.Context) (bool, error) {
+	return s.processEngineering(ctx)
+}
+func (s *Server) ProcessEngineeringTemplates(ctx context.Context) (bool, error) {
+	return s.processEngineeringTemplates(ctx)
+}
+func (s *Server) AdvanceFlow(ctx context.Context, project, id string) error {
+	return s.advanceFlow(ctx, project, id)
+}
+func (s *Server) ExecuteDueSchedule(ctx context.Context, project, id string, at time.Time) error {
+	return s.executeDueSchedule(ctx, project, id, at)
+}
+func (s *Server) SyncIncidents(ctx context.Context, project string) error {
+	return s.syncIncidents(ctx, project)
+}
+func (s *Server) CreateReleaseTransaction(ctx context.Context, project, actor, key, fingerprint string, input release.ReleaseInput) (string, bool, error) {
+	return s.createReleaseTransaction(ctx, project, actor, key, fingerprint, input)
+}
+func (s *Server) QueueNodeAction(r *http.Request, action, hostname, address, nodeID string) (string, bool, error) {
+	return s.queueNodeAction(r, action, hostname, address, nodeID)
+}
+func (s *Server) QueueLegacyNodeAction(r *http.Request, action, hostname, address string) (string, bool, error) {
+	return s.queueLegacyNodeAction(r, action, hostname, address)
+}
+func (s *Server) RecordInstallDigest(ctx context.Context, digest string) error {
+	return s.recordInstallDigest(ctx, digest)
+}
+func (s *Server) OpenEnvironmentDB(ctx context.Context, envID string) (*sql.DB, error) {
+	scope, err := s.legacyEnvironment(ctx, envID)
+	if err != nil {
+		return nil, err
+	}
+	return scope.db, nil
+}
+func (s *Server) OpenEnvironment(ctx context.Context, envID string) (*Server, error) {
+	scope, err := s.legacyEnvironment(ctx, envID)
+	if err != nil {
+		return nil, err
+	}
+	return scope.server, nil
+}
+func (s *Server) ServerOptions() Options { return s.options }
+func (s *Server) ActiveEnvironment(r *http.Request, actorID string) (environment.EnvironmentView, error) {
+	return s.activeEnvironment(r, actorID)
+}
+func (s *Server) InstalledRegistry(env string) environment.RegistrySettingsView {
+	return s.installedRegistry(env)
+}
+func (s *Server) RegistryDeliveryOptions() delivery.Options {
+	return s.registryDeliveryOptions()
+}
+func (s *Server) ProcessFoundationSaltOp(ctx context.Context) (bool, error) {
+	return s.processFoundationSaltOp(ctx)
+}
+func (s *Server) ProcessParameterImports(ctx context.Context) (bool, error) {
+	return s.processParameterImports(ctx)
+}
+func (s *Server) ReleaseService() *release.Service {
+	return s.releaseService()
+}
+func (s *Server) EngineeringService() *engineering.Service {
+	return s.engineeringService()
+}
+func (s *Server) IACAgentBackend() deploy.IACAgentOperations {
+	return s.iacAgentBackend()
+}
+func (s *Server) IACInstallMinionBackend() deploy.IACInstallMinionBackend {
+	return s.iacInstallMinionBackend()
+}
+func NewEnvironmentQueue(interval time.Duration, run func(*Server, context.Context) (bool, error)) environmentQueue {
+	return environmentQueue{interval: interval, run: run}
+}
+func (s *Server) RunEnvironmentQueues(ctx context.Context, queues ...environmentQueue) {
+	s.runEnvironmentQueues(ctx, queues...)
+}
+func NewWithDB(db *sql.DB, options Options) *Server {
+	return &Server{DB: db, options: options, approvalWebhookHTTP: options.ApprovalWebhookHTTP}
+}
+func (s *Server) RegisterReleases(m *http.ServeMux)      { s.registerReleases(m) }
+func (s *Server) RegisterNodeLifecycle(m *http.ServeMux) { s.registerNodeLifecycle(m) }
+func (s *Server) RegisterCatalog(m *http.ServeMux)       { s.registerCatalog(m) }
 
 func (s *Server) Handler(site http.Handler) http.Handler {
 	m := http.NewServeMux()

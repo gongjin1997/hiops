@@ -1,20 +1,31 @@
-package app
+package app_test
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
-	"net/http"
-	"strconv"
-	"testing"
-
+	"hiops/internal/agent"
+	"hiops/internal/app"
 	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
+	"hiops/internal/delivery"
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/node/salt"
 	"hiops/internal/store"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
 )
 
+// --- from host_asset_aggregation_test.go ---
 func TestHostAssetAggregationMasterDataMigrationAndRetireGuards(t *testing.T) {
 	ctx := context.Background()
 	db := environmentTestDB(t)
@@ -199,7 +210,7 @@ INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision)
 		"address":  "10.88.3.30",
 	}, admin, 201, &saltHostView)
 	var masterID int64
-	if err := db.QueryRow(`INSERT INTO `+store.LegacyTablePrefix+`master_configs(address,endpoint,username,secret,properties,creator,updater)
+	if err := db.QueryRow(`INSERT INTO ` + store.LegacyTablePrefix + `master_configs(address,endpoint,username,secret,properties,creator,updater)
 		VALUES('10.88.3.1'::inet,'https://salt.internal:8000','salt','\x00'::bytea,'{}'::jsonb,'initial-admin','initial-admin') RETURNING id`).Scan(&masterID); err != nil {
 		t.Fatal(err)
 	}
@@ -371,16 +382,16 @@ INSERT INTO ops_job_t(job_oid,job_name,appid,job_group,status,content,timeout,ap
  VALUES('job-p404','check','main','runscript','running','{}',300,0,'initial-admin','initial-admin');
 INSERT INTO ops_task_t(id,job_oid,status,task_type,order_by_task,timeout_second)
  VALUES('task-p404','job-p404','running','runscript',1,300);
-INSERT INTO `+store.LegacyTablePrefix+`basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
+INSERT INTO ` + store.LegacyTablePrefix + `basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
  VALUES('job-p404','runscript','{}','initial-admin','fp-p404',now()+interval '5 minutes');
-INSERT INTO `+store.LegacyTablePrefix+`basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
+INSERT INTO ` + store.LegacyTablePrefix + `basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
  VALUES('bt-p404','job-p404','task-p404','node-p404-host','core-app-01','10.88.1.10','staging','h',1,'running','agent');`); err != nil {
 		t.Fatal(err)
 	}
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
 		"status": "retired", "reason": "尝试在运维作业运行中退役",
 	}, admin, 409, nil)
-	if _, err := db.Exec(`UPDATE `+store.LegacyTablePrefix+`basic_targets SET status='success' WHERE id='bt-p404'`); err != nil {
+	if _, err := db.Exec(`UPDATE ` + store.LegacyTablePrefix + `basic_targets SET status='success' WHERE id='bt-p404'`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -501,4 +512,326 @@ func containsAll(s string, subs ...string) bool {
 		}
 	}
 	return true
+}
+
+// --- from cmdb_collection_region_rules_test.go ---
+func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
+	db := environmentTestDB(t)
+	ctx := context.Background()
+
+	s, err := New(ctx, db, Options{
+		AdminPassword: testEnvironmentPassword,
+		Delivery:      delivery.Options{CredentialKey: strings.Repeat("8a", 32)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := s.Handler(nil)
+	api := httptest.NewServer(h)
+	defer api.Close()
+
+	admin := loginProjectionUser(t, h, "admin")
+
+	// 1. Create ordered region rules in main environment.
+	var rule1 map[string]any
+	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules", map[string]any{
+		"name":               "华东Web接入区",
+		"priority":           10,
+		"cidrs":              []string{"10.20.0.0/16"},
+		"hostnamePatterns":   []string{"web-*"},
+		"targetRegion":       "cn-east-1",
+		"targetSecurityZone": "dmz",
+		"targetTopologyNode": "topo-web",
+	}, admin, 201, &rule1)
+	rule1ID, _ := rule1["id"].(string)
+	if rule1ID == "" {
+		t.Fatalf("expected created rule id, got %+v", rule1)
+	}
+
+	var rule2 map[string]any
+	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules", map[string]any{
+		"name":               "华东应用区兜底",
+		"priority":           20,
+		"cidrs":              []string{"10.20.0.0/16"},
+		"targetRegion":       "cn-east-1",
+		"targetSecurityZone": "app",
+		"targetTopologyNode": "topo-app",
+	}, admin, 201, &rule2)
+
+	// 2. Create two hosts in CMDB without region fields -> rule matching auto-classifies on creation.
+	var hostCreateResp portalInput
+	identityRequest(t, h, "POST", cmdb.Prefix+"/host", portalInput{
+		"host_name":    "web-01",
+		"host_innerip": "10.20.1.15",
+	}, admin, 200, &hostCreateResp)
+	host1Obj := mapField(hostCreateResp, "data")
+	host1ID := portalText(host1Obj, "id")
+	if host1ID == "" || portalText(host1Obj, "region_code") != "cn-east-1" || portalText(host1Obj, "security_area") != "dmz" || portalText(host1Obj, "topology_node") != "topo-web" {
+		t.Fatalf("expected automatic region classification on create, got %+v", hostCreateResp)
+	}
+
+	// 3. Enroll web-01 as a Go Agent node and run agent WITHOUT HIOPS_AGENT_REPORT_INVENTORY env var (default ON).
+	nodeToken := "p303-inventory-agent-token-0123456789"
+	if _, err := db.Exec(`INSERT INTO nodes(id,project_id,name,address,environment,token_hash)
+ VALUES('p303-node-1','main','web-01','10.20.1.15','staging',$1)`, tokenDigest(nodeToken)); err != nil {
+		t.Fatal(err)
+	}
+	agentRoot := t.TempDir()
+	if err := os.Chmod(agentRoot, 0700); err != nil {
+		t.Fatal(err)
+	}
+	agentCtx, stopAgent := context.WithCancel(ctx)
+	agentDone := make(chan error, 1)
+	go func() {
+		agentDone <- agent.Run(agentCtx, agent.Options{
+			Root:              agentRoot,
+			ServerURL:         api.URL,
+			NodeID:            "p303-node-1",
+			Token:             nodeToken,
+			PollInterval:      30 * time.Millisecond,
+			InventoryInterval: 100 * time.Millisecond,
+		})
+	}()
+	shutdownAgent := sync.OnceFunc(func() {
+		stopAgent()
+		<-agentDone
+	})
+	defer shutdownAgent()
+
+	loadHost := func(id string) map[string]any {
+		t.Helper()
+		var raw []byte
+		if err := db.QueryRow(`SELECT payload FROM legacy_cmdb_documents WHERE kind='cmdb_host_t' AND id=$1`, id).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+
+	// Wait for default-on agent inventory collection (well within 5 minutes).
+	deadline := time.Now().Add(8 * time.Second)
+	var collected map[string]any
+	for time.Now().Before(deadline) {
+		doc := loadHost(host1ID)
+		if doc["uname"] == runtime.GOARCH && doc["os_info"] == runtime.GOOS && doc["cpu"] != nil {
+			collected = doc
+			break
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	if collected == nil {
+		t.Fatalf("default-on agent did not populate system info in time; latest doc=%+v", loadHost(host1ID))
+	}
+	if engineeringInt(collected["memory_size"]) <= 0 {
+		t.Fatalf("expected collected memory_size > 0, got %+v", collected["memory_size"])
+	}
+	sources, _ := collected["_field_sources"].(map[string]any)
+	if mapField(sources, "os_info")["source"] != cmdb.FieldSourceCollected || mapField(sources, "region_code")["source"] != cmdb.FieldSourceCollected {
+		t.Fatalf("expected collected provenance on os_info and region_code, got %+v", sources)
+	}
+
+	// 4. Manually override os_info and region_code via CMDB PUT /host -> wait for another collection cycle -> verify manual values are NOT overwritten!
+	var putResp portalInput
+	identityRequest(t, h, "PUT", cmdb.Prefix+"/host", portalInput{
+		"id":          host1ID,
+		"os_info":     "Manual-OS-Enterprise",
+		"region_code": "cn-manual-zone",
+	}, admin, 200, &putResp)
+	if putResp["status"] != float64(200) {
+		t.Fatalf("manual host update failed: %+v", putResp)
+	}
+	// Let agent send at least 2 more inventory reports (InventoryInterval=100ms).
+	time.Sleep(350 * time.Millisecond)
+	afterManual := loadHost(host1ID)
+	if afterManual["os_info"] != "Manual-OS-Enterprise" || afterManual["region_code"] != "cn-manual-zone" {
+		t.Fatalf("agent collection overwrote manual host fields: os_info=%v region_code=%v", afterManual["os_info"], afterManual["region_code"])
+	}
+	// Stop the 100ms background inventory loop before mutating region rules so
+	// an asynchronous collection report cannot race with the preview-only assertion.
+	shutdownAgent()
+
+	// 5. Update rule1 targetRegion & targetSecurityZone -> preview reclassify -> apply reclassify.
+	var updatedRule map[string]any
+	identityRequest(t, h, "PUT", "/api/v1/environments/main/region-rules/"+rule1ID, map[string]any{
+		"name":               "华东Web接入区",
+		"priority":           10,
+		"cidrs":              []string{"10.20.0.0/16"},
+		"hostnamePatterns":   []string{"web-*"},
+		"targetRegion":       "cn-south-1",
+		"targetSecurityZone": "edge-dmz",
+		"targetTopologyNode": "topo-edge-web",
+	}, admin, 200, &updatedRule)
+
+	var preview cmdb.ReclassifyReport
+	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules/reclassify/preview", map[string]any{}, admin, 200, &preview)
+	if !preview.Preview || preview.MatchedHosts != 1 || preview.UpdatedHosts != 1 || len(preview.Items) != 1 {
+		t.Fatalf("unexpected reclassify preview: %+v", preview)
+	}
+	if preview.Items[0].After["region_code"] != "cn-manual-zone" || preview.Items[0].After["security_area"] != "edge-dmz" || preview.Items[0].After["topology_node"] != "topo-edge-web" {
+		t.Fatalf("unexpected preview diff: %+v", preview.Items[0])
+	}
+	// Preview must NOT write DB
+	beforeApply := loadHost(host1ID)
+	if beforeApply["security_area"] != "dmz" {
+		t.Fatalf("reclassify preview mutated DB: %v", beforeApply["security_area"])
+	}
+
+	// Apply reclassify -> updates non-manual security_area/topology_node, preserves manual region_code!
+	var applied cmdb.ReclassifyReport
+	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules/reclassify/apply", map[string]any{}, admin, 200, &applied)
+	if applied.Preview || applied.UpdatedHosts != 1 {
+		t.Fatalf("unexpected reclassify apply result: %+v", applied)
+	}
+	afterApply := loadHost(host1ID)
+	if afterApply["region_code"] != "cn-manual-zone" || afterApply["security_area"] != "edge-dmz" || afterApply["topology_node"] != "topo-edge-web" {
+		t.Fatalf("reclassify apply did not match expectations: %+v", afterApply)
+	}
+}
+
+// --- from assets_agent_test.go ---
+func TestRegisteredNodeInventoryAndCMDBRescanPostgres(t *testing.T) {
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("HIOPS_TEST_DATABASE_URL is unset")
+	}
+	db := freshIntegrationDB(t, dsn)
+	if _, err := db.Exec(cmdb.Schema + `
+CREATE TABLE nodes (
+ id text PRIMARY KEY,project_id text NOT NULL,name text NOT NULL,address text,environment text NOT NULL,
+ token_hash text NOT NULL,disabled_at timestamptz,last_seen timestamptz);
+INSERT INTO legacy_cmdb_documents(kind,id,payload)
+ VALUES('cmdb_host_t','asset','{"id":"asset","appid":"asset-app","host_name":"asset-a","host_innerip":"192.0.2.32"}');
+`); err != nil {
+		t.Fatal(err)
+	}
+	for _, node := range []struct {
+		id, secret string
+		disabled   bool
+	}{{"registered-node", "fixture-node-secret", false}, {"disabled-node", "fixture-disabled-secret", true}} {
+		_, err := db.Exec(`INSERT INTO nodes(id,project_id,name,address,environment,token_hash,disabled_at)
+ VALUES($1,'asset-env','asset-a','192.0.2.32','staging',$2,CASE WHEN $3 THEN now() END)`,
+			node.id, releaseHash([]byte(node.secret)), node.disabled)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s := app.NewWithDB(db, Options{LegacyProject: "asset-env", LegacyAppID: "asset-app"})
+	mux := http.NewServeMux()
+	s.RegisterReleases(mux)
+	cmdb.Register(mux, db, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set("ops-appid", "asset-app")
+			r.Header.Set("userid", "fixture-operator")
+			r.SetPathValue("project", "asset-env")
+			next.ServeHTTP(w, r)
+		})
+	})
+	inventory := `{"hostname":"asset-a","os":"linux","arch":"arm64","cpuCount":4,"memoryBytes":1048576,
+ "processes":["fixture-process"],"accounts":[{"name":"fixture","uid":1200,"gid":1200,"home":"/home/fixture"}]}`
+	report := func(node, token, payload string, status int) {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodPost, httpx.LegacyPrefix+"/api/v1/agent/inventory", strings.NewReader(payload))
+		request.Header.Set("X-Node-ID", node)
+		request.Header.Set("Authorization", "Bearer "+token)
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		if response.Code != status {
+			t.Fatalf("inventory report for %s returned %d: %s", node, response.Code, response.Body.String())
+		}
+	}
+	report("registered-node", "incorrect-token", inventory, http.StatusUnauthorized)
+	report("disabled-node", "fixture-disabled-secret", inventory, http.StatusUnauthorized)
+	report("registered-node", "fixture-node-secret", `{"hostname":"asset-a","os":"linux","arch":"arm64","cpuCount":0}`, http.StatusBadRequest)
+	var count int
+	if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind='" + store.LegacyTablePrefix + "node_asset_inventory'").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("invalid reports wrote %d records (%v)", count, err)
+	}
+	var lastSeen sql.NullTime
+	if err := db.QueryRow("SELECT last_seen FROM nodes WHERE id='registered-node'").Scan(&lastSeen); err != nil || lastSeen.Valid {
+		t.Fatalf("invalid report changed heartbeat: %v (%v)", lastSeen, err)
+	}
+
+	report("registered-node", "fixture-node-secret", inventory, http.StatusOK)
+	callRescan := func(name string, want int) {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodPost, cmdb.Prefix+"/host/rescan", strings.NewReader(`["`+name+`"]`))
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		var result struct {
+			Status int `json:"status"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || response.Code != http.StatusOK || result.Status != want {
+			t.Fatalf("asset rescan returned %d %s (%v), want %d", response.Code, response.Body.String(), err, want)
+		}
+	}
+	callRescan("asset-a", 200)
+
+	var arch, memory, application string
+	if err := db.QueryRow("SELECT payload->>'uname',payload->>'memory_size',payload->>'appid' FROM legacy_cmdb_documents WHERE kind='cmdb_host_t' AND id='asset'").
+		Scan(&arch, &memory, &application); err != nil || arch != "arm64" || memory != "1048576" || application != "asset-app" {
+		t.Fatalf("scanned asset: architecture=%q memory=%q application=%q (%v)", arch, memory, application, err)
+	}
+	if _, err := db.Exec(`UPDATE nodes SET name='asset-b',address='192.0.2.33' WHERE id='registered-node';
+INSERT INTO legacy_cmdb_documents(kind,id,payload)
+VALUES('cmdb_host_t','asset-b','{"id":"asset-b","appid":"asset-app","host_name":"asset-b","host_innerip":"192.0.2.33"}')`); err != nil {
+		t.Fatal(err)
+	}
+	callRescan("asset-b", -1)
+	report("registered-node", "fixture-node-secret", inventory, http.StatusOK)
+	callRescan("asset-b", 200)
+
+}
+
+// --- from telemetry_test.go ---
+func TestIncidentEpisodeAndIsolation(t *testing.T) {
+	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set HIOPS_TEST_DATABASE_URL")
+	}
+	db := freshIntegrationDB(t, dsn)
+	ctx := context.Background()
+	s, e := New(ctx, db, Options{AdminPassword: "fixture-admin-password"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, e = db.ExecContext(ctx, "INSERT INTO nodes(id,project_id,name,environment,address,token_hash,last_seen) VALUES ('n1','main','local','staging','loopback','unused',now()-interval '10 minutes')")
+	if e != nil {
+		t.Fatal(e)
+	}
+	check := func(count int) {
+		t.Helper()
+		if e := s.SyncIncidents(ctx, "main"); e != nil {
+			t.Fatal(e)
+		}
+		var actual int
+		if e := db.QueryRow("SELECT count(*) FROM ops_incidents WHERE project_id='main'").Scan(&actual); e != nil || actual != count {
+			t.Fatalf("incidents %d want %d err %v", actual, count, e)
+		}
+	}
+	check(1)
+	check(1)
+	if _, e = db.Exec("UPDATE ops_incidents SET state='closed' WHERE project_id='main'"); e != nil {
+		t.Fatal(e)
+	}
+	check(1)
+	if _, e = db.Exec("UPDATE nodes SET last_seen=now() WHERE id='n1'"); e != nil {
+		t.Fatal(e)
+	}
+	check(1)
+	var at sql.NullTime
+	if e = db.QueryRow("SELECT source_resolved_at FROM ops_incidents").Scan(&at); e != nil || !at.Valid {
+		t.Fatal("missing resolution")
+	}
+	if _, e = db.Exec("UPDATE nodes SET last_seen=now()-interval '5 minutes' WHERE id='n1'"); e != nil {
+		t.Fatal(e)
+	}
+	check(2)
+	var wrong int
+	if e = db.QueryRow("SELECT count(*) FROM ops_incidents WHERE project_id='other'").Scan(&wrong); e != nil || wrong != 0 {
+		t.Fatal("scope mix")
+	}
 }

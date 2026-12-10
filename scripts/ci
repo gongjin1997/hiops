@@ -66,7 +66,7 @@ end_step "frontend lint & build"
 
 # 4. Go 编译、vet 与静态检查
 # gofmt 强制范围：工具、代码样例，以及已按目录规范整理过的目录（整理一个加一个）。
-gofmt_dirs=(./tools ./examples ./internal/node ./internal/agent ./internal/audit ./internal/deploy/urlrule ./internal/approval/protectedtarget ./internal/delivery/manifestdigest ./internal/deploy/sqlstep ./internal/objectstore ./internal/outbound ./internal/keyring ./internal/deploy/apicall ./internal/ops/executions ./internal/cmdb/saltscan ./internal/delivery/wire ./internal/delivery/engineering ./internal/deploy/contract ./internal/deploy/transport ./internal/deploy/stackops ./internal/iam)
+gofmt_dirs=(./cmd/hiops ./tools ./examples ./internal/agentproto ./internal/app/test ./internal/approval/protectedtarget ./internal/audit ./internal/cmdb ./internal/conf ./internal/configcenter ./internal/delivery ./internal/deploy/apicall ./internal/deploy/contract ./internal/deploy/sqlstep ./internal/deploy/stackops ./internal/deploy/transport ./internal/deploy/urlrule ./internal/exec ./internal/flow ./internal/gateway ./internal/httpx ./internal/iam ./internal/keyring ./internal/migrate/previous ./internal/node ./internal/agent ./internal/objectstore ./internal/observe ./internal/ops/executions ./internal/outbound ./internal/release ./internal/software ./internal/testkit ./internal/upgrade)
 begin_step "go build & vet & static checks"
 go build ./...
 go vet ./...
@@ -157,7 +157,8 @@ export HIOPS_TEST_RELEASE_DSN="$test_dsn"
 export HIOPS_TEST_OCI_REGISTRY="http://$reg_addr"
 export HIOPS_TEST_AGENT_BIN="$ci_dir/agent-bin"
 
-go test -count=1 -timeout=20m ./...
+# 多个测试包共享同一临时数据库但部分业务 advisory lock 为库级，按包串行避免跨测试 schema 争锁与偶发死锁。
+go test -p 1 -count=1 -timeout=20m ./...
 end_step "go unit & integration tests (isolated PostgreSQL)"
 
 echo "PASS scripts/ci (all checks passed)"

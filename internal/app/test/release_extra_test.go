@@ -1,0 +1,279 @@
+package app_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha512"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	_ "github.com/lib/pq"
+	"hiops/internal/store"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// --- from host_software_packages_test.go ---
+func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	s, h := projectionServer(t, Options{SoftwarePackageRoot: root})
+	admin := loginProjectionUser(t, h, "admin")
+	grantProjectionUser(t, h, admin, "main", "software-viewer", "viewer")
+	viewer := loginProjectionUser(t, h, "software-viewer")
+	bundle := []byte("synthetic software repository content for transfer verification")
+	sum := sha512.Sum512(bundle)
+	digest := hex.EncodeToString(sum[:])
+	put := func(scope, hash string, body []byte, user *http.Cookie, want int) {
+		t.Helper()
+		req := httptest.NewRequest("PUT", testNativeAPI+"/environments/"+scope+"/software-packages/"+hash, bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/gzip")
+		if user != nil {
+			req.AddCookie(user)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("upload returned %d, want %d: %s", rec.Code, want, rec.Body.String())
+		}
+	}
+	put("main", digest, bundle, viewer, 403)
+	put("unregistered", digest, bundle, admin, 404)
+	put("main", digest, []byte("wrong bytes"), admin, 422)
+	put("main", digest, bundle, admin, 200)
+	put("main", digest, bundle, admin, 200)
+	dir, err := s.ReleaseService().HostSoftwareDirectory("main", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 1 || files[0].Name() != digest+".tar.gz" {
+		t.Fatal("partial or duplicate software package", err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := s.DB.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	token := "isolated-owner-node"
+	exec("INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES ('sw-node','main','host','staging','127.0.0.1',$1)", releaseHash([]byte(token)))
+	exec("INSERT INTO " + store.LegacyTablePrefix + "config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES ('sw-config','main','main','staging','staging','config','release',1)")
+	exec("INSERT INTO " + store.LegacyTablePrefix + "config_revision(file_id,revision,version_id,contents,content_encoding) VALUES('sw-config',1,'sw-conf-v1',convert_to('node.name: host','UTF8'),'utf8')")
+	body, _ := json.Marshal(map[string]string{"kind": "elasticsearch", "version": "8.19.25", "sha512": digest})
+	exec("INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES ('sw-manifest','main','main','release','search','1','package.json',$1,octet_length($2::bytea),'inline','inline://sw-manifest','Release',$2::bytea)", releaseHash(body), body)
+	input := releaseInput{Name: "host installation", Application: "search", Environment: "staging", ArtifactID: "sw-manifest", ConfigVersionID: "sw-conf-v1", NodeIDs: []string{"sw-node"}, PackageFormat: "elasticsearch-tar"}
+	job, fresh, err := s.CreateReleaseTransaction(t.Context(), "main", "initial-admin", "software-fixture", "software", input)
+	if err != nil || !fresh {
+		t.Fatal("typed installation was not admitted", err)
+	}
+	actual, err := s.ReleaseService().ReadReleaseDetail(t.Context(), "main", job)
+	if err != nil || actual.PackageFormat != input.PackageFormat || len(actual.Nodes) != 1 {
+		t.Fatal("release lost required package format", err)
+	}
+	claim := func(support bool) *releaseWork {
+		t.Helper()
+		req := httptest.NewRequest("POST", testNativeAPI+"/agent/claim", nil)
+		req.Header.Set("X-Node-ID", "sw-node")
+		req.Header.Set("Authorization", "Bearer "+token)
+		if support {
+			req.Header.Set("X-HiOPS-Software-Install", "1")
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		var reply struct {
+			Work *releaseWork `json:"work"`
+		}
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &reply) != nil {
+			t.Fatalf("claim: %d %s", rec.Code, rec.Body.String())
+		}
+		return reply.Work
+	}
+	if claim(false) != nil {
+		t.Fatal("old agent was offered software install as ordinary file delivery")
+	}
+	current := claim(true)
+	if current == nil || current.PackageFormat != "elasticsearch-tar" {
+		t.Fatal("software capable node was not offered required installation")
+	}
+	download := func(lease, credential string, want int) {
+		t.Helper()
+		req := httptest.NewRequest("GET", testNativeAPI+"/agent/tasks/"+current.TaskID+"/software-package", nil)
+		req.Header.Set("Authorization", "Bearer "+credential)
+		req.Header.Set("X-Node-ID", "sw-node")
+		req.Header.Set("X-Lease-Token", lease)
+		resp := httptest.NewRecorder()
+		h.ServeHTTP(resp, req)
+		if resp.Code != want {
+			t.Errorf("download = %d, want %d", resp.Code, want)
+		}
+		if resp.Code == 200 {
+			received, err := io.ReadAll(resp.Body)
+			if err != nil || !bytes.Equal(received, bundle) {
+				t.Fatal("downloaded bytes did not match immutable content")
+			}
+		}
+	}
+	download(strings.Repeat("0", 64), token, 409)
+	download(current.LeaseToken, "wrong-node-key", 401)
+	download(current.LeaseToken, token, 200)
+	exec("UPDATE relay_releases SET cancel_requested=true WHERE id=$1", job)
+	download(current.LeaseToken, token, 409)
+	if _, err := os.Stat(filepath.Join(root, releaseHash([]byte("unregistered")))); !os.IsNotExist(err) {
+		t.Fatal("outside-environment archive created")
+	}
+}
+
+// --- from releases_integration_test.go ---
+// Each run uses an isolated schema in the test database.
+func TestReleaseTransactionsPostgres(t *testing.T) {
+	dsn := os.Getenv("HIOPS_TEST_RELEASE_DSN")
+	if dsn == "" {
+		t.Skip("HIOPS_TEST_RELEASE_DSN not set")
+	}
+	db := freshIntegrationDB(t, dsn)
+	ctx := context.Background()
+	s, err := New(ctx, db, Options{AdminPassword: "release-fixture-password"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES ('r-n1','main','node one','staging','fixture',$1),('r-n2','main','node two','staging','fixture',$2)`, releaseHash([]byte("n1")), releaseHash([]byte("n2")))
+	exec(`INSERT INTO ` + store.LegacyTablePrefix + `config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES ('r-cfg','main','main','staging','staging','settings','release',1)`)
+	exec(`INSERT INTO ` + store.LegacyTablePrefix + `config_revision(file_id,revision,version_id,contents,content_encoding) VALUES ('r-cfg',1,'r-config',convert_to('x=1','UTF8'),'utf8')`)
+	for _, version := range []string{"one", "two"} {
+		body := []byte("test payload " + version)
+		exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES ($1,'main','main','release','fixture artifact',$2,'fixture',$3,octet_length($4::bytea),'inline','inline://'||$1,'Release',$4::bytea)`, "r-"+version, version, releaseHash(body), body)
+	}
+	agent := releaseAgentIdentity{ID: "r-n1", Project: "main", Environment: "staging"}
+	create := func(version, key string) (string, bool) {
+		t.Helper()
+		input := releaseInput{Name: "fixture", Application: "demo", Environment: "staging", ArtifactID: "r-" + version, ConfigVersionID: "r-config", NodeIDs: []string{agent.ID}}
+		id, fresh, err := s.CreateReleaseTransaction(ctx, agent.Project, "initial-admin", key, version, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id, fresh
+	}
+	claim := func() *releaseWork {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if err := lockReleaseProject(ctx, tx, agent.Project); err != nil {
+			t.Fatal(err)
+		}
+		w, err := s.ReleaseService().TakeReleaseTask(ctx, tx, agent, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	report := func(identity releaseAgentIdentity, work *releaseWork, status string, progress int) error {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if err := lockReleaseProject(ctx, tx, identity.Project); err != nil {
+			t.Fatal(err)
+		}
+		result, err := updateReleaseReport(ctx, tx, identity, work.TaskID, releaseTaskReport{LeaseToken: work.LeaseToken, Status: status, Progress: progress, Message: "fixture"})
+		if err != nil {
+			return err
+		}
+		if !result.Accepted {
+			t.Fatal("valid report rejected")
+		}
+		return tx.Commit()
+	}
+	requireReport := func(w *releaseWork, state string, percent int) {
+		t.Helper()
+		if err := report(agent, w, state, percent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expectConflict := func(err error) {
+		t.Helper()
+		var result *releaseError
+		if !errors.As(err, &result) || result.Status != 409 {
+			t.Fatalf("wanted conflict, got %v", err)
+		}
+	}
+
+	first, fresh := create("one", "k-one")
+	repeated, repeatedFresh := create("one", "k-one")
+	if !fresh || repeatedFresh || first != repeated {
+		t.Fatalf("inconsistent idempotent submission %s / %s", first, repeated)
+	}
+	a := claim()
+	if a == nil || a.ReleaseID != first || claim() != nil {
+		t.Fatal("node obtained unexpected work")
+	}
+	expectConflict(report(releaseAgentIdentity{ID: "r-n2", Project: "main", Environment: "staging"}, a, "succeeded", 100))
+	requireReport(a, "running", 90)
+	requireReport(a, "succeeded", 100)
+	requireReport(a, "succeeded", 100)
+	view, err := s.ReleaseService().ReadReleaseDetail(ctx, "main", first)
+	if err != nil || view.Status != "succeeded" || view.ArtifactName != "fixture artifact" || view.ArtifactVersion != "one" || view.NodeCount != 1 || view.Nodes[0].NodeName != "node one" {
+		t.Fatalf("unexpected detail: %+v, %v", view, err)
+	}
+
+	second, _ := create("two", "k-two")
+	b := claim()
+	if b == nil || b.ReleaseID != second {
+		t.Fatal("second release not available")
+	}
+	requireReport(b, "running", 90)
+	exec(`UPDATE relay_release_tasks SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1`, b.TaskID)
+	if err := s.ReleaseService().SweepReleaseProject(ctx, "main"); err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE relay_release_tasks SET available_at=clock_timestamp()-interval '1 second' WHERE id=$1`, b.TaskID)
+	if err := s.ReleaseService().CancelReleaseTransaction(ctx, "main", second, "initial-admin"); err != nil {
+		t.Fatal(err)
+	}
+	recovered := claim()
+	if recovered == nil || recovered.TaskID != b.TaskID || recovered.Attempt != b.Attempt+1 || !recovered.Cancel || !recovered.Reconcile {
+		t.Fatalf("wrong recovered work: %+v", recovered)
+	}
+	expectConflict(report(agent, b, "succeeded", 100))
+	requireReport(recovered, "succeeded", 100)
+
+	back, fresh, err := s.ReleaseService().DeriveReleaseTransaction(ctx, "main", second, "initial-admin", "rollback", "k-back")
+	if err != nil || !fresh {
+		t.Fatalf("rollback failed: %s %v", back, err)
+	}
+	rb := claim()
+	if rb == nil || rb.ReleaseID != back || rb.ArtifactID != "r-one" {
+		t.Fatalf("rollback did not restore previous artifact: %+v", rb)
+	}
+	requireReport(rb, "failed", 90)
+	retry, fresh, err := s.ReleaseService().DeriveReleaseTransaction(ctx, "main", back, "initial-admin", "retry", "k-retry")
+	if err != nil || !fresh {
+		t.Fatalf("retry failed: %s %v", retry, err)
+	}
+	rt := claim()
+	if rt == nil || rt.ReleaseID != retry || rt.ArtifactID != "r-one" {
+		t.Fatalf("retry did not preserve artifact: %+v", rt)
+	}
+	requireReport(rt, "succeeded", 100)
+}
