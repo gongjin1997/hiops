@@ -133,8 +133,11 @@ CREATE TABLE ops_softversion_package_relations_t (
 		}
 	}
 	// The root and environment schemas must both represent the same old release.
-	// At v72 the root-only node queue still used its original v61 layout and v13 gateway tables.
+	// At v72 the root-only node queue still used its original v61 layout and v13 gateway tables,
+	// and unified audit tables (v111 / v125 partitioned) did not exist yet.
 	_, err = s.DB.Exec(`DROP TABLE relay_node_enrollments, relay_node_lifecycle;` + nodeLifecycleSchema + gateway.NativeSchema + `
+DROP TABLE IF EXISTS audit_platform_logs, audit_env_events CASCADE;
+DROP FUNCTION IF EXISTS hiops_ensure_audit_month_partition(text, timestamptz);
 ALTER TABLE relay_releases DROP COLUMN package_format;
 ALTER TABLE projects DROP COLUMN local_deployment_parameters;
 DELETE FROM relay_schema_versions WHERE version>72`)

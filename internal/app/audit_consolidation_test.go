@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
 	"hiops/internal/software"
+	"hiops/internal/store"
 )
 
 func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
@@ -104,8 +106,8 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 
 	type auditSearchResp struct {
 		Items   []auditpkg.UnifiedAuditEntry `json:"items"`
-		HasMore bool                      `json:"hasMore"`
-		Total   int64                     `json:"total"`
+		HasMore bool                         `json:"hasMore"`
+		Total   int64                        `json:"total"`
 	}
 
 	// 3. Verify platform audit search filters (actor, action, outcome, resourceType, time range) & HMAC verification.
@@ -213,9 +215,27 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 		t.Fatal("expected audit_env_events UPDATE to be blocked by immutability trigger")
 	}
 
-	// 5b. Verify monthly partition retention drops expired months cleanly while preserving recent
-	// rows and keeping row-level UPDATE/DELETE immutability triggers enforced.
-	oldMonth := time.Now().UTC().AddDate(0, -6, 0).Truncate(time.Microsecond)
+	// 5b. Verify security settings enforce >= 180-day audit retention (reject 90, accept 180),
+	// and monthly partition retention drops expired months (>180 days) while writing signed
+	// platform audit records (partition, rangeFrom, rangeTo, rowCount, digest), preserving
+	// recent rows and keeping row-level UPDATE/DELETE immutability triggers enforced.
+	identityRequest(t, h, "PUT", "/api/v1/system/settings/security", map[string]any{
+		"auditRetentionDays": 90,
+	}, admin, 422, nil)
+	var secView struct {
+		AuditRetentionDays int `json:"auditRetentionDays"`
+	}
+	identityRequest(t, h, "PUT", "/api/v1/system/settings/security", map[string]any{
+		"auditRetentionDays": 180,
+	}, admin, 200, &secView)
+	if secView.AuditRetentionDays != 180 {
+		t.Fatalf("expected auditRetentionDays=180, got %+v", secView)
+	}
+	if _, err := auditpkg.PurgeExpiredAuditPartitions(ctx, db, 90, time.Now().UTC()); err == nil {
+		t.Fatal("expected PurgeExpiredAuditPartitions to reject retentionDays=90 (< 180)")
+	}
+
+	oldMonth := time.Now().UTC().AddDate(0, -8, 0).Truncate(time.Microsecond)
 	if err := auditpkg.RecordPlatform(ctx, db, auditpkg.Event{
 		OccurredAt:   oldMonth,
 		ActorID:      "initial-admin",
@@ -244,12 +264,29 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE action='audit.retention.expired_env'`).Scan(&oldEnvBefore); err != nil || oldEnvBefore != 1 {
 		t.Fatalf("expected 1 old env audit row before purge, got %d err=%v", oldEnvBefore, err)
 	}
-	purgeRes, err := auditpkg.PurgeExpiredAuditPartitions(ctx, db, 90, time.Now().UTC())
+	purgeRes, err := auditpkg.PurgeExpiredAuditPartitions(ctx, db, 180, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("PurgeExpiredAuditPartitions failed: %v", err)
 	}
-	if len(purgeRes.DroppedPartitions) < 2 {
-		t.Fatalf("expected >=2 expired monthly partitions dropped, got %+v", purgeRes)
+	if len(purgeRes.DroppedPartitions) < 2 || len(purgeRes.Records) != len(purgeRes.DroppedPartitions) {
+		t.Fatalf("expected >=2 expired monthly partitions dropped with audit records, got %+v", purgeRes)
+	}
+	// Every dropped partition must have left a signed platform audit record with matching row count & digest.
+	for _, rec := range purgeRes.Records {
+		if rec.Digest == "" || rec.RangeFrom.IsZero() || !rec.RangeTo.After(rec.RangeFrom) {
+			t.Fatalf("incomplete purged partition record: %+v", rec)
+		}
+		var purgeSearch auditSearchResp
+		identityRequest(t, h, "GET", "/api/v1/system/audit-logs?action=audit.partition.purge&object="+url.QueryEscape(rec.Partition), nil, admin, 200, &purgeSearch)
+		if len(purgeSearch.Items) != 1 || !purgeSearch.Items[0].Verified {
+			t.Fatalf("expected 1 verified audit.partition.purge record for %s, got %+v", rec.Partition, purgeSearch.Items)
+		}
+		gotCount, _ := purgeSearch.Items[0].Detail["rowCount"].(float64)
+		gotDigest, _ := purgeSearch.Items[0].Detail["digest"].(string)
+		if int64(gotCount) != rec.RowCount || gotDigest != rec.Digest {
+			t.Fatalf("purge audit detail mismatch for %s: got count=%v digest=%q want count=%d digest=%q",
+				rec.Partition, gotCount, gotDigest, rec.RowCount, rec.Digest)
+		}
 	}
 	var oldPlatAfter, oldEnvAfter, recentPlatAfter, recentEnvAfter int
 	_ = db.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE action='audit.retention.expired_platform'`).Scan(&oldPlatAfter)
@@ -323,5 +360,166 @@ INSERT INTO ops_softversion_release_operarecord_t(id,appid,micro_service,version
 	identityRequest(t, h, "GET", "/api/v1/environments/main/audit-logs?action=cmdb.saveHost", nil, admin, 200, &migCMDB)
 	if len(migCMDB.Items) != 1 || !migCMDB.Items[0].Verified {
 		t.Fatalf("expected migrated verified cmdb.saveHost record, got %+v", migCMDB.Items)
+	}
+}
+
+// TestAuditMigrationV124ToLatestPreservesDataAndTriggers verifies Issue 13:
+// upgrading a real v124 database containing multi-month platform & environment audit data
+// through v125 (monthly partitioning) to the latest schema preserves all rows and IDs,
+// keeps sequence nextval strictly above max(id), preserves row-level immutability triggers,
+// and succeeds idempotently on subsequent migration replay.
+func TestAuditMigrationV124ToLatestPreservesDataAndTriggers(t *testing.T) {
+	ctx := t.Context()
+	db := environmentTestDB(t)
+
+	allMigs := schemaMigrations()
+	var upTo124 []schemaMigration
+	for _, m := range allMigs {
+		if m.Version <= 124 {
+			upTo124 = append(upTo124, m)
+		}
+	}
+	tx124, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyMigrations(ctx, tx124, upTo124); err != nil {
+		_ = tx124.Rollback()
+		t.Fatalf("apply migrations up to v124: %v", err)
+	}
+	if err := tx124.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Confirm tables are still regular (non-partitioned) at v124.
+	var platKind, envKind string
+	if err := db.QueryRowContext(ctx, `SELECT
+ (SELECT relkind::text FROM pg_class WHERE oid = to_regclass('audit_platform_logs')),
+ (SELECT relkind::text FROM pg_class WHERE oid = to_regclass('audit_env_events'))`).Scan(&platKind, &envKind); err != nil {
+		t.Fatal(err)
+	}
+	if platKind != "r" || envKind != "r" {
+		t.Fatalf("expected regular tables at v124, got platform=%q env=%q", platKind, envKind)
+	}
+	if err := auditpkg.RefreshPartitionState(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed multi-month audit rows at v124 (including historical months > 12 months ago).
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	months := []time.Time{
+		now.AddDate(-1, -4, 0),
+		now.AddDate(0, -3, 0),
+		now,
+	}
+	for i, ts := range months {
+		if err := auditpkg.RecordPlatform(ctx, db, auditpkg.Event{
+			OccurredAt:   ts,
+			ActorID:      "v124-admin",
+			Action:       "v124.upgrade.platform",
+			ResourceType: "platform",
+			ResourceID:   fmt.Sprintf("plat-%d", i),
+			Outcome:      "success",
+		}); err != nil {
+			t.Fatalf("insert v124 platform audit %d: %v", i, err)
+		}
+		if err := auditpkg.RecordEnv(ctx, db, auditpkg.Event{
+			OccurredAt:   ts,
+			ProjectID:    "main",
+			ActorID:      "v124-admin",
+			Action:       "v124.upgrade.env",
+			ResourceType: "deploy",
+			ResourceID:   fmt.Sprintf("env-%d", i),
+			Outcome:      "success",
+		}); err != nil {
+			t.Fatalf("insert v124 env audit %d: %v", i, err)
+		}
+	}
+
+	var maxPlatBefore, maxEnvBefore int64
+	if err := db.QueryRowContext(ctx, `SELECT max(id) FROM audit_platform_logs`).Scan(&maxPlatBefore); err != nil || maxPlatBefore < 3 {
+		t.Fatalf("unexpected v124 platform max(id)=%d err=%v", maxPlatBefore, err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT max(id) FROM audit_env_events`).Scan(&maxEnvBefore); err != nil || maxEnvBefore < 3 {
+		t.Fatalf("unexpected v124 env max(id)=%d err=%v", maxEnvBefore, err)
+	}
+
+	// Upgrade v124 -> latest via real app.New startup path.
+	s, err := New(ctx, db, Options{AdminPassword: testEnvironmentPassword})
+	if err != nil {
+		t.Fatalf("upgrade from v124 to latest failed: %v", err)
+	}
+	defer closeProjectionScopes(s)
+
+	// Verify tables are now partitioned and all v124 rows + original IDs are intact.
+	if err := db.QueryRowContext(ctx, `SELECT
+ (SELECT relkind::text FROM pg_class WHERE oid = to_regclass('audit_platform_logs')),
+ (SELECT relkind::text FROM pg_class WHERE oid = to_regclass('audit_env_events'))`).Scan(&platKind, &envKind); err != nil {
+		t.Fatal(err)
+	}
+	if platKind != "p" || envKind != "p" {
+		t.Fatalf("expected partitioned tables after upgrade, got platform=%q env=%q", platKind, envKind)
+	}
+	var platCount, envCount int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE action='v124.upgrade.platform'`).Scan(&platCount); err != nil || platCount != 3 {
+		t.Fatalf("expected 3 preserved v124 platform audit rows, got %d err=%v", platCount, err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE action='v124.upgrade.env'`).Scan(&envCount); err != nil || envCount != 3 {
+		t.Fatalf("expected 3 preserved v124 env audit rows, got %d err=%v", envCount, err)
+	}
+
+	// Verify sequence values advance strictly beyond max(id) on new inserts.
+	if err := auditpkg.RecordPlatform(ctx, db, auditpkg.Event{
+		ActorID:      "v125-admin",
+		Action:       "v125.post_upgrade.platform",
+		ResourceType: "platform",
+		ResourceID:   "post-plat",
+		Outcome:      "success",
+	}); err != nil {
+		t.Fatalf("post-upgrade platform insert failed: %v", err)
+	}
+	if err := auditpkg.RecordEnv(ctx, db, auditpkg.Event{
+		ProjectID:    "main",
+		ActorID:      "v125-admin",
+		Action:       "v125.post_upgrade.env",
+		ResourceType: "deploy",
+		ResourceID:   "post-env",
+		Outcome:      "success",
+	}); err != nil {
+		t.Fatalf("post-upgrade env insert failed: %v", err)
+	}
+	var newPlatID, newEnvID int64
+	if err := db.QueryRowContext(ctx, `SELECT id FROM audit_platform_logs WHERE action='v125.post_upgrade.platform'`).Scan(&newPlatID); err != nil || newPlatID <= maxPlatBefore {
+		t.Fatalf("expected post-upgrade platform id > %d, got %d err=%v", maxPlatBefore, newPlatID, err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT id FROM audit_env_events WHERE action='v125.post_upgrade.env'`).Scan(&newEnvID); err != nil || newEnvID <= maxEnvBefore {
+		t.Fatalf("expected post-upgrade env id > %d, got %d err=%v", maxEnvBefore, newEnvID, err)
+	}
+
+	// Verify immutability triggers remain enforced on migrated and newly inserted rows.
+	if _, err := db.ExecContext(ctx, `UPDATE audit_platform_logs SET action='tampered' WHERE id=$1`, maxPlatBefore); err == nil {
+		t.Fatal("expected UPDATE on migrated audit_platform_logs row to be blocked by trigger")
+	}
+	if _, err := db.ExecContext(ctx, `DELETE FROM audit_platform_logs WHERE id=$1`, newPlatID); err == nil {
+		t.Fatal("expected DELETE on post-upgrade audit_platform_logs row to be blocked by trigger")
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE audit_env_events SET action='tampered' WHERE id=$1`, maxEnvBefore); err == nil {
+		t.Fatal("expected UPDATE on migrated audit_env_events row to be blocked by trigger")
+	}
+	if _, err := db.ExecContext(ctx, `DELETE FROM audit_env_events WHERE id=$1`, newEnvID); err == nil {
+		t.Fatal("expected DELETE on post-upgrade audit_env_events row to be blocked by trigger")
+	}
+
+	// Verify re-running migrations on the upgraded database is an idempotent no-op.
+	txReplay, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applySchema(ctx, txReplay); err != nil {
+		_ = txReplay.Rollback()
+		t.Fatalf("idempotent schema replay failed: %v", err)
+	}
+	if err := txReplay.Commit(); err != nil {
+		t.Fatal(err)
 	}
 }

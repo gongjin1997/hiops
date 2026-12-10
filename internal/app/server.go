@@ -169,6 +169,9 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
+	if err = auditpkg.InitAuditStorage(ctx, db); err != nil {
+		return nil, fmt.Errorf("initialize audit partitions: %w", err)
+	}
 	return s, nil
 }
 

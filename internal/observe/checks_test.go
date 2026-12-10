@@ -16,6 +16,7 @@ import (
 	"time"
 
 	_ "github.com/lib/pq"
+	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"hiops/internal/store"
@@ -406,10 +407,14 @@ func TestServiceCheckPostgresAndIncidentIntegration(t *testing.T) {
 	if _, err := db.Exec("SET search_path TO " + schema + ", public"); err != nil {
 		t.Fatal(err)
 	}
-	for _, ddl := range []string{store.BaseSchema, TelemetrySchema, ServiceCheckSchema} {
+	const frozenFn = `CREATE OR REPLACE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'frozen'; END $$;`
+	for _, ddl := range []string{store.BaseSchema, frozenFn, auditpkg.UnifiedAuditSchema, TelemetrySchema, ServiceCheckSchema} {
 		if _, err := db.Exec(ddl); err != nil {
 			t.Fatalf("apply schema: %v", err)
 		}
+	}
+	if err := auditpkg.RefreshPartitionState(t.Context(), db); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO projects(id,name) VALUES('env-check','检查测试环境')`); err != nil {
 		t.Fatal(err)

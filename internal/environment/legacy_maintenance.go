@@ -78,7 +78,8 @@ func (s *Service) maintainLegacyDataAt(ctx context.Context, now time.Time) (bool
 			return false, e
 		}
 		if ok {
-			if _, pErr := auditpkg.PurgeExpiredAuditPartitions(ctx, s.DB, days, now); pErr != nil {
+			auditDays := ReadAuditRetentionDays(ctx, s.DB)
+			if _, pErr := auditpkg.PurgeExpiredAuditPartitions(ctx, s.DB, auditDays, now); pErr != nil {
 				return false, pErr
 			}
 		}

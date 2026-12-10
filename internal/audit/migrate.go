@@ -23,6 +23,11 @@ type AuditMigrationReport struct {
 // into audit_platform_logs and audit_env_events with cryptographic signatures.
 func MigrateLegacyAuditsTx(ctx context.Context, controlTx, envTx *sql.Tx, project string) (*AuditMigrationReport, error) {
 	report := &AuditMigrationReport{}
+	if controlTx != nil {
+		if err := RefreshPartitionState(ctx, controlTx); err != nil {
+			return nil, err
+		}
+	}
 
 	// 1. sys_operationlog_t -> audit_platform_logs
 	if controlTx != nil && auditTableExists(ctx, controlTx, "sys_operationlog_t") {
@@ -32,9 +37,9 @@ func MigrateLegacyAuditsTx(ctx context.Context, controlTx, envTx *sql.Tx, projec
 			return nil, err
 		}
 		type opRow struct {
-			id                                                   int64
+			id                                                 int64
 			username, operation, method, params, ip, createdBy string
-			createdDate                                          time.Time
+			createdDate                                        time.Time
 		}
 		var list []opRow
 		for rows.Next() {
@@ -158,9 +163,9 @@ func MigrateLegacyAuditsTx(ctx context.Context, controlTx, envTx *sql.Tx, projec
 			return nil, err
 		}
 		type evRow struct {
-			id                                       int64
+			id                                     int64
 			proj, actor, actorName, action, target string
-			at                                       time.Time
+			at                                     time.Time
 		}
 		var list []evRow
 		for rows.Next() {

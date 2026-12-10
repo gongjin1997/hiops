@@ -294,8 +294,8 @@ func IsPlatformAction(action string) bool {
 		"auth.", "account.", "credential.", "session.",
 		"iam.role.", "iam.group.", "iam.service_account.", "iam.token.", "iam.sso.", "iam.mfa.", "iam.auth.",
 		"system.role.", "system.group.", "system.sso.", "system.auth.",
-		"system.environment.", "system.user.", "system.menu.", "legacy.system.menu.", "system.integration.",
-		"upgrade.", "platform.", "oplog.",
+		"system.environment.", "system.user.", "system.menu.", "legacy.system.menu.", "system.integration.", "system.settings.",
+		"audit.partition.", "upgrade.", "platform.", "oplog.",
 	} {
 		if strings.HasPrefix(a, prefix) {
 			return true
@@ -455,26 +455,32 @@ func auditTableExists(ctx context.Context, db DBExec, table string) bool {
 }
 
 // RecordPlatform writes a signed event to audit_platform_logs.
+// Unlike the previous silent-skip behavior, if audit_platform_logs is missing the INSERT
+// returns an explicit database error. Live writes in the pre-created partition window perform
+// zero catalog lookups (partition status is cached once at startup by InitAuditStorage).
 func RecordPlatform(ctx context.Context, db DBExec, ev Event) error {
-	if db == nil || !auditTableExists(ctx, db, "audit_platform_logs") {
+	if db == nil {
 		return nil
 	}
 	ev.ProjectID = ""
 	ev, detailRaw, sig, alg := prepareEvent(ctx, "platform", ev)
-	if err := ensureAuditMonthPartition(ctx, db, "audit_platform_logs", ev.OccurredAt); err != nil {
-		return err
+	if !withinPrecreatedMonthWindow(ev.OccurredAt, time.Now().UTC()) {
+		if err := EnsureAuditMonthPartition(ctx, db, "audit_platform_logs", ev.OccurredAt); err != nil {
+			return err
+		}
 	}
-	var isPartitioned bool
-	_ = db.QueryRowContext(ctx, `SELECT COALESCE((SELECT relkind = 'p' FROM pg_class WHERE oid = to_regclass('audit_platform_logs')), false)`).Scan(&isPartitioned)
-	conflictClause := `ON CONFLICT (legacy_ref) WHERE legacy_ref <> '' DO NOTHING`
-	if isPartitioned {
-		conflictClause = `ON CONFLICT (legacy_ref, occurred_at) WHERE legacy_ref <> '' DO NOTHING`
+	conflictClause := ""
+	if ev.LegacyRef != "" {
+		if isAuditTablePartitioned("audit_platform_logs") {
+			conflictClause = ` ON CONFLICT (legacy_ref, occurred_at) WHERE legacy_ref <> '' DO NOTHING`
+		} else {
+			conflictClause = ` ON CONFLICT (legacy_ref) WHERE legacy_ref <> '' DO NOTHING`
+		}
 	}
 	_, err := db.ExecContext(ctx, `INSERT INTO audit_platform_logs(
  occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id,
  outcome, source_ip, request_id, detail, signature, sign_algorithm, legacy_ref
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13,$14)
-`+conflictClause,
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13,$14)`+conflictClause,
 		ev.OccurredAt, ev.ActorType, ev.ActorID, ev.ActorName, ev.Action, ev.ResourceType, ev.ResourceID,
 		ev.Outcome, ev.SourceIP, ev.RequestID, string(detailRaw), sig, alg, ev.LegacyRef)
 	if err == nil {
@@ -486,6 +492,7 @@ func RecordPlatform(ctx context.Context, db DBExec, ev Event) error {
 }
 
 // RecordEnv writes a signed event to audit_env_events (or routes platform-only actions to audit_platform_logs).
+// Missing audit tables return an error instead of silently skipping.
 func RecordEnv(ctx context.Context, db DBExec, ev Event) error {
 	if db == nil {
 		return nil
@@ -493,24 +500,24 @@ func RecordEnv(ctx context.Context, db DBExec, ev Event) error {
 	if ev.ProjectID == "" || IsPlatformAction(ev.Action) {
 		return RecordPlatform(ctx, db, ev)
 	}
-	if !auditTableExists(ctx, db, "audit_env_events") {
-		return nil
-	}
 	ev, detailRaw, sig, alg := prepareEvent(ctx, "environment", ev)
-	if err := ensureAuditMonthPartition(ctx, db, "audit_env_events", ev.OccurredAt); err != nil {
-		return err
+	if !withinPrecreatedMonthWindow(ev.OccurredAt, time.Now().UTC()) {
+		if err := EnsureAuditMonthPartition(ctx, db, "audit_env_events", ev.OccurredAt); err != nil {
+			return err
+		}
 	}
-	var isPartitioned bool
-	_ = db.QueryRowContext(ctx, `SELECT COALESCE((SELECT relkind = 'p' FROM pg_class WHERE oid = to_regclass('audit_env_events')), false)`).Scan(&isPartitioned)
-	conflictClause := `ON CONFLICT (project_id, legacy_ref) WHERE legacy_ref <> '' DO NOTHING`
-	if isPartitioned {
-		conflictClause = `ON CONFLICT (project_id, legacy_ref, occurred_at) WHERE legacy_ref <> '' DO NOTHING`
+	conflictClause := ""
+	if ev.LegacyRef != "" {
+		if isAuditTablePartitioned("audit_env_events") {
+			conflictClause = ` ON CONFLICT (project_id, legacy_ref, occurred_at) WHERE legacy_ref <> '' DO NOTHING`
+		} else {
+			conflictClause = ` ON CONFLICT (project_id, legacy_ref) WHERE legacy_ref <> '' DO NOTHING`
+		}
 	}
 	_, err := db.ExecContext(ctx, `INSERT INTO audit_env_events(
  project_id, occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id,
  outcome, source_ip, request_id, detail, signature, sign_algorithm, legacy_ref
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15)
-`+conflictClause,
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15)`+conflictClause,
 		ev.ProjectID, ev.OccurredAt, ev.ActorType, ev.ActorID, ev.ActorName, ev.Action, ev.ResourceType, ev.ResourceID,
 		ev.Outcome, ev.SourceIP, ev.RequestID, string(detailRaw), sig, alg, ev.LegacyRef)
 	if err == nil {
@@ -527,7 +534,7 @@ func RecordEnvSimple(ctx context.Context, db DBExec, projectID, actorID, action,
 	if db == nil {
 		return nil
 	}
-	if auditTableExists(ctx, db, "audit_events") && projectID != "" {
+	if legacyAuditEventsPresent.Load() && projectID != "" {
 		if _, err := db.ExecContext(ctx, "INSERT INTO audit_events(project_id,actor,action,target) VALUES ($1,$2,$3,$4)", projectID, actorID, action, target); err != nil {
 			return err
 		}
@@ -547,7 +554,7 @@ func RecordAccountEventDB(ctx context.Context, db DBExec, actor, subject, action
 	if db == nil {
 		return nil
 	}
-	if auditTableExists(ctx, db, "account_events") {
+	if legacyAccountEventsExists.Load() {
 		if _, err := db.ExecContext(ctx, "INSERT INTO account_events(actor,subject,action) VALUES($1,$2,$3)", actor, subject, action); err != nil {
 			return err
 		}

@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	auditpkg "hiops/internal/audit"
+	"log"
 	"sync"
 	"time"
 )
@@ -31,5 +33,27 @@ func (s *Server) RunSchedulers(ctx context.Context) {
 	}
 	workers.Go(func() { s.runWorkflowReconciliation(ctx) })
 	workers.Go(func() { s.approvalService().RunWebhookDeliveries(ctx) })
+	workers.Go(func() { s.runAuditPartitionMaintenance(ctx) })
 	workers.Wait()
+}
+
+// runAuditPartitionMaintenance independently pre-creates monthly audit partitions
+// (current month + next 3 months) on a periodic schedule decoupled from retention purging.
+func (s *Server) runAuditPartitionMaintenance(ctx context.Context) {
+	ensure := func() {
+		if err := auditpkg.EnsureUpcomingAuditPartitions(ctx, s.DB, time.Now().UTC()); err != nil && ctx.Err() == nil {
+			log.Printf("audit partition pre-creation failed: %v", err)
+		}
+	}
+	ensure()
+	ticker := time.NewTicker(6 * time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			ensure()
+		}
+	}
 }

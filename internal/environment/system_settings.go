@@ -28,23 +28,26 @@ CREATE INDEX IF NOT EXISTS system_settings_category_idx ON system_settings(categ
 `
 
 const (
-	SettingOutboundStrict    = "security.outbound_strict"
-	SettingOutboundAllowlist = "security.outbound_allowlist"
+	SettingOutboundStrict     = "security.outbound_strict"
+	SettingOutboundAllowlist  = "security.outbound_allowlist"
+	SettingAuditRetentionDays = "security.audit_retention_days"
 )
 
 // SecuritySettingsView describes the live security system settings maintained in DB.
 type SecuritySettingsView struct {
-	OutboundStrict    bool       `json:"outboundStrict"`
-	OutboundAllowlist []string   `json:"outboundAllowlist"`
-	UpdatedBy         string     `json:"updatedBy,omitempty"`
-	UpdatedAt         *time.Time `json:"updatedAt,omitempty"`
+	OutboundStrict     bool       `json:"outboundStrict"`
+	OutboundAllowlist  []string   `json:"outboundAllowlist"`
+	AuditRetentionDays int        `json:"auditRetentionDays"`
+	UpdatedBy          string     `json:"updatedBy,omitempty"`
+	UpdatedAt          *time.Time `json:"updatedAt,omitempty"`
 }
 
 // SecuritySettingsInput is the request payload for PUT /api/v1/system/settings/security.
 type SecuritySettingsInput struct {
-	OutboundStrict    *bool    `json:"outboundStrict"`
-	OutboundAllowlist []string `json:"outboundAllowlist"`
-	AllowlistText     *string  `json:"allowlistText,omitempty"`
+	OutboundStrict     *bool    `json:"outboundStrict"`
+	OutboundAllowlist  []string `json:"outboundAllowlist"`
+	AllowlistText      *string  `json:"allowlistText,omitempty"`
+	AuditRetentionDays *int     `json:"auditRetentionDays,omitempty"`
 }
 
 func (s *Service) registerSystemSettings(m *http.ServeMux) {
@@ -92,8 +95,31 @@ func ReadOutboundPolicy(ctx context.Context, db *sql.DB) objectstore.OutboundPol
 	return policy
 }
 
+// ReadAuditRetentionDays reads the configured unified audit retention window (in days) from
+// system_settings, always enforcing the compliance minimum (audit.MinAuditRetentionDays = 180).
+func ReadAuditRetentionDays(ctx context.Context, db *sql.DB) int {
+	if db == nil {
+		return auditpkg.DefaultAuditRetentionDays
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var raw []byte
+	if err := db.QueryRowContext(ctx, `SELECT value FROM system_settings WHERE key = $1`, SettingAuditRetentionDays).Scan(&raw); err != nil {
+		return auditpkg.DefaultAuditRetentionDays
+	}
+	var days int
+	if json.Unmarshal(raw, &days) != nil || auditpkg.ValidateAuditRetentionDays(days) != nil {
+		return auditpkg.DefaultAuditRetentionDays
+	}
+	return days
+}
+
 func (s *Service) loadSecuritySettingsView(ctx context.Context) (SecuritySettingsView, error) {
-	view := SecuritySettingsView{OutboundAllowlist: []string{}}
+	view := SecuritySettingsView{
+		OutboundAllowlist:  []string{},
+		AuditRetentionDays: auditpkg.DefaultAuditRetentionDays,
+	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT key, value, updated_by, updated_at FROM system_settings WHERE category = 'security' ORDER BY key`)
 	if err != nil {
 		return view, err
@@ -113,6 +139,11 @@ func (s *Service) loadSecuritySettingsView(ctx context.Context) (SecuritySetting
 			var list []string
 			if json.Unmarshal(raw, &list) == nil && list != nil {
 				view.OutboundAllowlist = list
+			}
+		case SettingAuditRetentionDays:
+			var days int
+			if json.Unmarshal(raw, &days) == nil && days >= auditpkg.MinAuditRetentionDays {
+				view.AuditRetentionDays = days
 			}
 		}
 		if view.UpdatedAt == nil || at.After(*view.UpdatedAt) {
@@ -198,9 +229,21 @@ func (s *Service) updateSecuritySettings(w http.ResponseWriter, r *http.Request)
 	if allowlist == nil {
 		allowlist = []string{}
 	}
+	auditDays := cur.AuditRetentionDays
+	if auditDays < auditpkg.MinAuditRetentionDays {
+		auditDays = auditpkg.DefaultAuditRetentionDays
+	}
+	if in.AuditRetentionDays != nil {
+		if err := auditpkg.ValidateAuditRetentionDays(*in.AuditRetentionDays); err != nil {
+			fail(w, 422, err.Error())
+			return
+		}
+		auditDays = *in.AuditRetentionDays
+	}
 
 	strictRaw, _ := json.Marshal(strict)
 	allowRaw, _ := json.Marshal(allowlist)
+	auditDaysRaw, _ := json.Marshal(auditDays)
 
 	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
@@ -215,6 +258,7 @@ func (s *Service) updateSecuritySettings(w http.ResponseWriter, r *http.Request)
 	}{
 		{SettingOutboundStrict, strictRaw},
 		{SettingOutboundAllowlist, allowRaw},
+		{SettingAuditRetentionDays, auditDaysRaw},
 	} {
 		if _, err := tx.ExecContext(r.Context(), `
 INSERT INTO system_settings (key, category, value, updated_by, updated_at)
@@ -235,8 +279,9 @@ ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.update
 		ResourceID:   "security",
 		Outcome:      "success",
 		Detail: map[string]any{
-			"outboundStrict":    strict,
-			"outboundAllowlist": allowlist,
+			"outboundStrict":     strict,
+			"outboundAllowlist":  allowlist,
+			"auditRetentionDays": auditDays,
 		},
 	}); err != nil {
 		internalError(w, err)

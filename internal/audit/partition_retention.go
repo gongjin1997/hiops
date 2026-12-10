@@ -2,13 +2,39 @@ package audit
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
+	"sync/atomic"
 	"time"
 )
+
+const (
+	// MinAuditRetentionDays is the legal compliance floor (Cybersecurity Law Art. 21: >= 6 months).
+	MinAuditRetentionDays = 180
+	// DefaultAuditRetentionDays is the default retention window when unset in system_settings.
+	DefaultAuditRetentionDays = 180
+	// MaxAuditRetentionDays caps configured retention days to a sane upper bound.
+	MaxAuditRetentionDays = 36500
+)
+
+// ErrAuditRetentionTooShort is returned when configured audit retention is below MinAuditRetentionDays.
+var ErrAuditRetentionTooShort = fmt.Errorf("审计日志保留天数不能少于 %d 天（《网络安全法》第二十一条要求网络日志留存不少于六个月）", MinAuditRetentionDays)
+
+// ValidateAuditRetentionDays enforces the legal compliance lower bound and sanity upper bound.
+func ValidateAuditRetentionDays(days int) error {
+	if days < MinAuditRetentionDays {
+		return ErrAuditRetentionTooShort
+	}
+	if days > MaxAuditRetentionDays {
+		return fmt.Errorf("审计日志保留天数不能超过 %d 天", MaxAuditRetentionDays)
+	}
+	return nil
+}
 
 // PartitionRetentionSchema converts audit_platform_logs and audit_env_events into
 // monthly range-partitioned tables (PARTITION BY RANGE (occurred_at)) while preserving
@@ -166,14 +192,85 @@ BEGIN
 END $$;
 `
 
-var auditPartitionNamePattern = regexp.MustCompile(`^(audit_platform_logs|audit_env_events)_y(\d{4})m(\d{2})$`)
+var (
+	auditPartitionNamePattern = regexp.MustCompile(`^(audit_platform_logs|audit_env_events)_y(\d{4})m(\d{2})$`)
 
-func ensureAuditMonthPartition(ctx context.Context, db DBExec, parentTable string, occurredAt time.Time) error {
+	// Startup-cached table structure flags so live audit writes do not query pg_class per event.
+	// Defaults assume current (post-v125) schema; InitAuditStorage / RefreshPartitionState refreshes them.
+	platformTablePartitioned  atomic.Bool
+	envTablePartitioned       atomic.Bool
+	legacyAuditEventsPresent  atomic.Bool
+	legacyAccountEventsExists atomic.Bool
+)
+
+func init() {
+	platformTablePartitioned.Store(true)
+	envTablePartitioned.Store(true)
+	legacyAuditEventsPresent.Store(true)
+	legacyAccountEventsExists.Store(true)
+}
+
+// RefreshPartitionState queries PostgreSQL catalog metadata once to record whether the
+// unified audit tables are partitioned and whether legacy dual-write tables still exist.
+func RefreshPartitionState(ctx context.Context, db DBExec) error {
 	if db == nil {
 		return nil
 	}
-	var isPartitioned bool
-	if err := db.QueryRowContext(ctx, `SELECT COALESCE((SELECT relkind = 'p' FROM pg_class WHERE oid = to_regclass($1)), false)`, parentTable).Scan(&isPartitioned); err != nil || !isPartitioned {
+	var platPart, envPart, legacyAudit, legacyAcct bool
+	if err := db.QueryRowContext(ctx, `SELECT
+ COALESCE((SELECT relkind = 'p' FROM pg_class WHERE oid = to_regclass('audit_platform_logs')), false),
+ COALESCE((SELECT relkind = 'p' FROM pg_class WHERE oid = to_regclass('audit_env_events')), false),
+ to_regclass('audit_events') IS NOT NULL,
+ to_regclass('account_events') IS NOT NULL`).Scan(&platPart, &envPart, &legacyAudit, &legacyAcct); err != nil {
+		return err
+	}
+	platformTablePartitioned.Store(platPart)
+	envTablePartitioned.Store(envPart)
+	legacyAuditEventsPresent.Store(legacyAudit)
+	legacyAccountEventsExists.Store(legacyAcct)
+	return nil
+}
+
+// InitAuditStorage initializes cached partition metadata once at startup and pre-creates
+// monthly partitions for the current month and upcoming months independently of purging.
+func InitAuditStorage(ctx context.Context, db *sql.DB) error {
+	if db == nil {
+		return nil
+	}
+	if err := RefreshPartitionState(ctx, db); err != nil {
+		return err
+	}
+	return EnsureUpcomingAuditPartitions(ctx, db, time.Now().UTC())
+}
+
+func isAuditTablePartitioned(table string) bool {
+	switch table {
+	case "audit_platform_logs":
+		return platformTablePartitioned.Load()
+	case "audit_env_events":
+		return envTablePartitioned.Load()
+	default:
+		return false
+	}
+}
+
+func withinPrecreatedMonthWindow(occurredAt, now time.Time) bool {
+	base := time.Date(now.UTC().Year(), now.UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
+	end := base.AddDate(0, 3, 0)
+	ts := occurredAt.UTC()
+	return !ts.Before(base) && ts.Before(end)
+}
+
+// EnsureAuditMonthPartition creates the monthly child partition covering occurredAt when
+// the target unified audit table is partitioned.
+func EnsureAuditMonthPartition(ctx context.Context, db DBExec, parentTable string, occurredAt time.Time) error {
+	if db == nil {
+		return nil
+	}
+	if parentTable != "audit_platform_logs" && parentTable != "audit_env_events" {
+		return fmt.Errorf("不支持的审计表：%s", parentTable)
+	}
+	if !isAuditTablePartitioned(parentTable) {
 		return nil
 	}
 	var partName string
@@ -181,15 +278,23 @@ func ensureAuditMonthPartition(ctx context.Context, db DBExec, parentTable strin
 }
 
 // EnsureUpcomingAuditPartitions pre-creates monthly partitions for the current month
-// and the next 3 months for both unified audit tables.
+// and the next 3 months (covering >= current + next 2 months) for both unified audit tables.
+// This runs independently on startup and in a dedicated periodic maintenance task.
 func EnsureUpcomingAuditPartitions(ctx context.Context, db *sql.DB, now time.Time) error {
 	if db == nil {
 		return nil
 	}
+	if err := RefreshPartitionState(ctx, db); err != nil {
+		return err
+	}
 	base := time.Date(now.UTC().Year(), now.UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
 	for _, parent := range []string{"audit_platform_logs", "audit_env_events"} {
+		if !isAuditTablePartitioned(parent) {
+			continue
+		}
 		for offset := 0; offset <= 3; offset++ {
-			if err := ensureAuditMonthPartition(ctx, db, parent, base.AddDate(0, offset, 0)); err != nil {
+			var partName string
+			if err := db.QueryRowContext(ctx, `SELECT hiops_ensure_audit_month_partition($1, $2)`, parent, base.AddDate(0, offset, 0)).Scan(&partName); err != nil {
 				return err
 			}
 		}
@@ -197,29 +302,45 @@ func EnsureUpcomingAuditPartitions(ctx context.Context, db *sql.DB, now time.Tim
 	return nil
 }
 
+// PurgedPartitionRecord records the exact scope and digest of one dropped audit partition.
+type PurgedPartitionRecord struct {
+	Table     string    `json:"table"`
+	Partition string    `json:"partition"`
+	RangeFrom time.Time `json:"rangeFrom"`
+	RangeTo   time.Time `json:"rangeTo"`
+	RowCount  int64     `json:"rowCount"`
+	Digest    string    `json:"digest"`
+}
+
 // AuditRetentionResult summarizes monthly audit partitions dropped during retention maintenance.
 type AuditRetentionResult struct {
-	DroppedPartitions []string
-	Cutoff            time.Time
+	DroppedPartitions []string                `json:"droppedPartitions"`
+	Records           []PurgedPartitionRecord `json:"records"`
+	Cutoff            time.Time               `json:"cutoff"`
 }
 
 // PurgeExpiredAuditPartitions drops monthly child partitions of audit_platform_logs and
 // audit_env_events whose entire calendar month ended on or before (now - retentionDays).
-// Non-expired partitions are never touched, and row-level UPDATE/DELETE triggers remain
-// enforced on all retained partitions. When retentionDays <= 0, no partitions are dropped.
+// retentionDays must satisfy ValidateAuditRetentionDays (>= 180 days).
+// Each expired partition is dropped in its own transaction that locks the partition in
+// SHARE MODE, computes exact row count and SHA-256 digest of all rows, writes a signed
+// platform audit record ("audit.partition.purge"), and drops the partition.
 func PurgeExpiredAuditPartitions(ctx context.Context, db *sql.DB, retentionDays int, now time.Time) (AuditRetentionResult, error) {
-	res := AuditRetentionResult{DroppedPartitions: []string{}}
-	if db == nil || retentionDays <= 0 {
+	res := AuditRetentionResult{
+		DroppedPartitions: []string{},
+		Records:           []PurgedPartitionRecord{},
+	}
+	if db == nil {
 		return res, nil
 	}
-	if err := EnsureUpcomingAuditPartitions(ctx, db, now); err != nil {
+	if err := ValidateAuditRetentionDays(retentionDays); err != nil {
 		return res, err
 	}
 	cutoff := now.UTC().AddDate(0, 0, -retentionDays)
 	res.Cutoff = cutoff
 
 	rows, err := db.QueryContext(ctx, `
-SELECT c.relname
+SELECT p.relname, c.relname
 FROM pg_inherits i
 JOIN pg_class p ON p.oid = i.inhparent
 JOIN pg_class c ON c.oid = i.inhrelid
@@ -229,24 +350,15 @@ ORDER BY c.relname`)
 	if err != nil {
 		return res, err
 	}
-	var candidates []string
+	var due []PurgedPartitionRecord
 	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
+		var parent, name string
+		if err := rows.Scan(&parent, &name); err != nil {
 			rows.Close()
 			return res, err
 		}
-		candidates = append(candidates, name)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return res, err
-	}
-	rows.Close()
-
-	for _, name := range candidates {
 		m := auditPartitionNamePattern.FindStringSubmatch(name)
-		if len(m) != 4 {
+		if len(m) != 4 || m[1] != parent {
 			continue
 		}
 		year, err1 := strconv.Atoi(m[2])
@@ -254,15 +366,108 @@ ORDER BY c.relname`)
 		if err1 != nil || err2 != nil || month < 1 || month > 12 {
 			continue
 		}
-		// Partition covers [year-month-01 00:00Z, nextMonthStart). Drop ONLY if entire month <= cutoff.
-		nextMonthStart := time.Date(year, time.Month(month), 1, 0, 0, 0, 0, time.UTC).AddDate(0, 1, 0)
-		if !nextMonthStart.After(cutoff) {
-			if _, err := db.ExecContext(ctx, fmt.Sprintf(`DROP TABLE IF EXISTS %s`, name)); err != nil {
-				return res, err
-			}
-			res.DroppedPartitions = append(res.DroppedPartitions, name)
+		rangeFrom := time.Date(year, time.Month(month), 1, 0, 0, 0, 0, time.UTC)
+		rangeTo := rangeFrom.AddDate(0, 1, 0)
+		// Drop ONLY if the entire calendar month ended on or before cutoff.
+		if !rangeTo.After(cutoff) {
+			due = append(due, PurgedPartitionRecord{
+				Table:     parent,
+				Partition: name,
+				RangeFrom: rangeFrom,
+				RangeTo:   rangeTo,
+			})
 		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return res, err
+	}
+	rows.Close()
+
+	sort.Slice(due, func(i, j int) bool {
+		if !due[i].RangeFrom.Equal(due[j].RangeFrom) {
+			return due[i].RangeFrom.Before(due[j].RangeFrom)
+		}
+		return due[i].Partition < due[j].Partition
+	})
+
+	for i := range due {
+		if err := purgeOneAuditPartition(ctx, db, retentionDays, &due[i]); err != nil {
+			return res, err
+		}
+		res.DroppedPartitions = append(res.DroppedPartitions, due[i].Partition)
+		res.Records = append(res.Records, due[i])
 	}
 	sort.Strings(res.DroppedPartitions)
 	return res, nil
+}
+
+func purgeOneAuditPartition(ctx context.Context, db *sql.DB, retentionDays int, rec *PurgedPartitionRecord) error {
+	if !auditPartitionNamePattern.MatchString(rec.Partition) {
+		return fmt.Errorf("非法审计分区名：%q", rec.Partition)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	// Lock only the expired child partition in SHARE MODE while counting & digesting rows.
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE `+rec.Partition+` IN SHARE MODE`); err != nil {
+		return err
+	}
+	rowCount, digest, err := digestAuditPartitionRows(ctx, tx, rec.Partition)
+	if err != nil {
+		return err
+	}
+	rec.RowCount = rowCount
+	rec.Digest = digest
+
+	if err := RecordPlatform(ctx, tx, Event{
+		ActorType:    "system",
+		ActorID:      "system",
+		ActorName:    "system",
+		Action:       "audit.partition.purge",
+		ResourceType: "audit",
+		ResourceID:   rec.Partition,
+		Outcome:      "success",
+		Detail: map[string]any{
+			"table":         rec.Table,
+			"partition":     rec.Partition,
+			"rangeFrom":     rec.RangeFrom.UTC().Format(time.RFC3339),
+			"rangeTo":       rec.RangeTo.UTC().Format(time.RFC3339),
+			"rowCount":      rec.RowCount,
+			"digest":        rec.Digest,
+			"retentionDays": retentionDays,
+		},
+	}); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DROP TABLE `+rec.Partition); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func digestAuditPartitionRows(ctx context.Context, tx *sql.Tx, partition string) (int64, string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT row_to_json(p)::text FROM `+partition+` p ORDER BY id`)
+	if err != nil {
+		return 0, "", err
+	}
+	defer rows.Close()
+	h := sha256.New()
+	var count int64
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			return 0, "", err
+		}
+		h.Write([]byte(line))
+		h.Write([]byte{'\n'})
+		count++
+	}
+	if err := rows.Err(); err != nil {
+		return 0, "", err
+	}
+	return count, hex.EncodeToString(h.Sum(nil)), nil
 }
