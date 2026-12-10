@@ -1,7 +1,6 @@
 package kitting_test
 
 import (
-	"hiops/internal/store"
 	"archive/tar"
 	"archive/zip"
 	"bytes"
@@ -11,6 +10,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"hiops/internal/store"
 	"net/http"
 	"net/http/httptest"
 	"os"

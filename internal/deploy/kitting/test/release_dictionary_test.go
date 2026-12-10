@@ -1,10 +1,10 @@
 package kitting_test
 
 import (
-	"hiops/internal/store"
 	"encoding/base64"
 	"fmt"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 	"io"
 	"net/http"
 	"net/http/httptest"

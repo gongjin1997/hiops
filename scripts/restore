@@ -89,22 +89,30 @@ if [[ "$(sql postgres "SELECT EXISTS(SELECT FROM public.hiops_restore_receipts W
  docker exec "$db" dropdb --if-exists -U hiops hiops_restore_candidate
  docker exec "$db" createdb -U hiops --template=template0 hiops_restore_candidate
  docker exec -i "$db" pg_restore --exit-on-error --no-owner -U hiops -d hiops_restore_candidate < "$backup/database.dump"
- sql hiops_restore_candidate 'TRUNCATE public.sessions'
- if [[ "$(sql hiops_restore_candidate "SELECT to_regclass('public.relay_node_enrollments') IS NOT NULL")" == t ]];then
-  # A live one-time invitation must not be redeemable again on an independent restored instance.
-  sql hiops_restore_candidate "UPDATE public.relay_node_enrollments SET status='revoked',revoked_at=clock_timestamp(),credential_hash=NULL WHERE status IN ('issued','claimed')"
- fi
+ for session_table in iam_sessions sessions;do
+  if [[ "$(sql hiops_restore_candidate "SELECT to_regclass('public.$session_table') IS NOT NULL")" == t ]];then
+   sql hiops_restore_candidate "TRUNCATE public.$session_table"
+  fi
+ done
+ for enroll_table in node_enrollments relay_node_enrollments;do
+  if [[ "$(sql hiops_restore_candidate "SELECT to_regclass('public.$enroll_table') IS NOT NULL")" == t ]];then
+   # A live one-time invitation must not be redeemable again on an independent restored instance.
+   sql hiops_restore_candidate "UPDATE public.$enroll_table SET status='revoked',revoked_at=clock_timestamp(),credential_hash=NULL WHERE status IN ('issued','claimed')"
+  fi
+ done
  # Jobs copied to a separate instance cannot establish what ran on the original host.
- if [[ "$(sql hiops_restore_candidate "SELECT EXISTS(SELECT FROM information_schema.columns WHERE table_schema='public' AND table_name='relay_node_lifecycle' AND column_name='installed_task_id')")" == t ]];then
-  sql hiops_restore_candidate "UPDATE public.relay_node_lifecycle
-   SET status=CASE WHEN status='queued' THEN 'expired' ELSE 'unknown' END,
-       observed_health=CASE WHEN status='leased' THEN 'unknown' END,
-       result_reason=CASE WHEN status='leased' THEN 'action-unconfirmed' END,
-       finished_at=clock_timestamp(), lease_hash=NULL, lease_until=NULL
-   WHERE installed_task_id IS NOT NULL AND status IN ('queued','leased')"
- fi
+ for lifecycle_table in node_service_operations relay_node_lifecycle;do
+  if [[ "$(sql hiops_restore_candidate "SELECT EXISTS(SELECT FROM information_schema.columns WHERE table_schema='public' AND table_name='$lifecycle_table' AND column_name='installed_task_id')")" == t ]];then
+   sql hiops_restore_candidate "UPDATE public.$lifecycle_table
+    SET status=CASE WHEN status='queued' THEN 'expired' ELSE 'unknown' END,
+        observed_health=CASE WHEN status='leased' THEN 'unknown' END,
+        result_reason=CASE WHEN status='leased' THEN 'action-unconfirmed' END,
+        finished_at=clock_timestamp(), lease_hash=NULL, lease_until=NULL
+    WHERE installed_task_id IS NOT NULL AND status IN ('queued','leased')"
+  fi
+ done
  docker exec -i "$db" psql -Xq -v ON_ERROR_STOP=1 -U hiops -d hiops_restore_candidate < "$root/scripts/restore-foundation-salt.sql"
- for optional_table in oidc_pending account_credentials;do
+ for optional_table in iam_oidc_states iam_account_credentials oidc_pending account_credentials;do
   if [[ "$(sql hiops_restore_candidate "SELECT to_regclass('public.$optional_table') IS NOT NULL")" == t ]];then
    sql hiops_restore_candidate "TRUNCATE public.$optional_table"
   fi

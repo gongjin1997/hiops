@@ -927,7 +927,7 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantMainNS := environmentNamespace(legacyBase, "main")
-	legacySecNS := store.LegacyEnvSchemaPrefix + store.TokenDigest(legacyBase+"\x00sec-env")[:32]
+	legacySecNS := store.LegacyEnvSchemaPrefix + store.TokenDigest(legacyBase + "\x00sec-env")[:32]
 	wantSecNS := environmentNamespace(legacyBase, "sec-env")
 	t.Cleanup(func() {
 		for _, ns := range []string{wantMainNS, legacySecNS, wantSecNS} {

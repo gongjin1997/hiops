@@ -1,10 +1,10 @@
 package deploy_test
 
 import (
-	"hiops/internal/store"
 	"context"
 	"database/sql"
 	"fmt"
+	"hiops/internal/store"
 	"net/http"
 	"strings"
 	"testing"

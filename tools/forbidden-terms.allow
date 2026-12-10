@@ -10,16 +10,15 @@ internal/migrate/previous/** * # 一次性升级包与脱敏迁移样本，P8-04
 licenses/openjdk8-service-keys/UBUNTU-COPYRIGHT.txt 1 # 上游 OpenJDK 8 第三方版权声明原文，不可篡改
 ui/package-lock.json 7,19,21 # npm 锁文件随机 SHA-512 完整性摘要巧合命中，无实际词义
 
-# 过渡期旧数据库表名、列名、索引与环境 schema（P4-12 表改名与环境 schema 统一后删除）
-internal/store/legacy_tables.go 15,17,18,31 # 集中存放旧表名、旧列名与旧环境 schema 前缀常量，P4-12 删除
-internal/delivery/engineering/runs.sql 31 # 过渡期旧表名 DDL，P4-12 删除
-internal/delivery/engineering/template_queue_indexes.sql 31 # 过渡期旧表名索引 DDL，P4-12 删除
-internal/delivery/artifact/path_rules_data.sql 17,18,31 # 过渡期旧表名与旧列名种子 DML，P4-12 删除
-internal/delivery/parameter/service_parameter_import_work.sql 31 # 过渡期旧表名与触发器 DDL，P4-12 删除
-internal/iam/access_policies.sql 31 # 过渡期旧表名 DDL，P4-12 删除
-internal/ops/basic_operations.sql 31 # 过渡期旧表名 DDL，P4-12 删除
-internal/ops/dashboard.sql 31 # 过渡期旧表名 DDL，P4-12 删除
-scripts/restore-foundation-salt.sql 31 # 过渡期旧表名恢复校验 SQL，P4-12 删除
+# 冻结的历史迁移 DDL（保持历史迁移校验和不变，禁止改动；由 v134–v141 迁移改名/删除，P8-04 整理基线快照后删除）
+internal/store/legacy_tables.go 15,17,18,31 # 集中存放冻结历史迁移 DDL 与迁移重命名使用的旧表名、旧列名与旧环境 schema 前缀常量（AST 守卫禁止业务运行时引用），P8-04 删除
+internal/delivery/engineering/runs.sql 31 # 冻结历史迁移 DDL（v77，校验和不可变），表已由 v139 更名为 delivery_engineering_*
+internal/delivery/engineering/template_queue_indexes.sql 31 # 冻结历史迁移 DDL（v81，校验和不可变），表已由 v139 更名为 delivery_template_works
+internal/delivery/artifact/path_rules_data.sql 17,18,31 # 冻结历史迁移种子 DML（v29，校验和不可变），表与列已由 v115/v139 合并更名
+internal/delivery/parameter/service_parameter_import_work.sql 31 # 冻结历史迁移 DDL（v60，校验和不可变），表与触发器已由 v139 更名为 delivery_parameter_import_works/hiops_*
+internal/iam/access_policies.sql 31 # 冻结历史迁移 DDL（v32，校验和不可变），表已由 v140 更名为 iam_policy_*
+internal/ops/basic_operations.sql 31 # 冻结历史迁移 DDL（v56，校验和不可变），表已由 v139 更名为 ops_basic_*
+internal/ops/dashboard.sql 31 # 冻结历史迁移 DDL（v31，校验和不可变），表已由 v139 更名为 ops_*
 
 # 集中存放的过渡期旧地址前缀、旧请求头与原版契约兼容常量（P4-14 / P8-01 逐步清理并于 P8-01 删除）
 internal/httpx/compat_paths.go 1,3,5,6,10,12,14,17,18,19,20,21,25,27,31 # 过渡期旧接口前缀、旧请求头、旧节点兼容头与原版协议契约常量，P8-01 删除
@@ -57,10 +56,10 @@ scripts/check-app-models.cjs 31 # 过渡期验证原版应用部署页，P6-16 �
 scripts/check-basic-operations.cjs 31 # 过渡期验证原版基础运维页，P6-16 删除
 scripts/check-business-environment.cjs 31 # 过渡期验证原版业务环境页，P6-16 删除
 scripts/check-console-menu.cjs 22,31 # 过渡期验证原版菜单与入口页，P6-16 删除
-scripts/check-kitting-image 31 # 过渡期验证原版齐套镜像接口与旧表，P4-12/P8-01 删除
+scripts/check-kitting-image 31 # 过渡期验证原版齐套镜像旧地址前缀（数据库表已切为 delivery_package_* 与 env_*），P8-01 删除
 scripts/check-local-accounts.cjs 3,31 # 过渡期验证原版门户与退役单点登录地址，P6-16 删除
-scripts/check-platform-upgrade 31 # 过渡期验证原版升级接口与旧表，P4-12/P8-01 删除
+scripts/check-platform-upgrade 31 # 过渡期验证原版升级接口旧地址前缀（数据库表已切为 store_schema_versions），P8-01 删除
 scripts/check-service-catalog.cjs 31 # 过渡期验证原版服务目录页，P6-16 删除
 scripts/check-system-admin.cjs 22,31 # 过渡期验证原版系统管理页，P6-16 删除
-scripts/verify 31 # 过渡期验证旧表名与旧环境 schema，P4-12 删除
-scripts/verify-foundation-salt-restore 31 # 过渡期验证旧 Salt 表恢复与原版接口，P4-12/P8-01 删除
+scripts/verify 31 # 过渡期验证原版交付接口旧地址前缀（数据库表已全部切为新表名与 env_* schema），P8-01 删除
+scripts/verify-foundation-salt-restore 31 # 过渡期验证原版基础运维接口与旧请求头（数据库表已全部切为新表名与 env_* schema），P8-01 删除

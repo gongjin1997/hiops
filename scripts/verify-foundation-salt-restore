@@ -81,13 +81,15 @@ def sql(state, command):
 
 
 def scopes(state):
+    main_schema = sql(state, "SELECT namespace FROM public.env_storages WHERE environment_id='main'")
+    require(main_schema and main_schema.startswith("env_"), "the installed environment needs its own env_ schema")
     row = sql(state, """SELECT json_build_array(p.id,s.namespace)
- FROM public.projects p JOIN public.liveops_environment_storage s ON s.environment_id=p.id
+ FROM public.env_environments p JOIN public.env_storages s ON s.environment_id=p.id
  WHERE p.name='备份验收环境'""")
     require(row, "the secondary environment needs its own initialized storage")
     project, schema = json.loads(row)
-    require(project != "main" and schema != "public", "secondary storage overlaps the installed environment")
-    return {"public": "main", schema: project}
+    require(project != "main" and schema != "public" and schema != main_schema, "secondary storage overlaps the installed environment")
+    return {main_schema: "main", schema: project}
 
 
 def child_row(schema, app, parent, asset, host, address, grant, rule, state, job=None):
@@ -96,9 +98,9 @@ def child_row(schema, app, parent, asset, host, address, grant, rule, state, job
     claim = literal("retained-child-claim") if state in ("submitting", "checking") else "NULL"
     proof = literal(digest("salt-fixture-proof")) if upstream != "NULL" else "NULL"
     return f"""
-INSERT INTO {schema}.liveops_salt_file_jobs(id,app_id,actor,source,destination,fingerprint,deadline,make_dirs)
+INSERT INTO {schema}.node_salt_file_jobs(id,app_id,actor,source,destination,fingerprint,deadline,make_dirs)
  VALUES({literal(job)},{literal(app)},'{ACTOR}','{SOURCE}','{DEST}','{SHA}',{PENDING},true);
-INSERT INTO {schema}.liveops_salt_file_targets(job,ordinal,asset_id,host_name,host_ip,master_id,grant_id,master_revision,minion_id,sha256,
+INSERT INTO {schema}.node_salt_file_targets(job,ordinal,asset_id,host_name,host_ip,master_id,grant_id,master_revision,minion_id,sha256,
  rule_version,state,next_attempt,upstream_jid,upstream_proof,claim_id,reason)
  VALUES({literal(job)},0,{literal(asset)},{literal(host)},{literal(address)},1,{literal(grant)},1,{literal(host)},'{SHA}',{literal(rule)},
  {literal(state)},{PENDING},{upstream},{proof},{claim},'previous child history');
@@ -106,7 +108,7 @@ INSERT INTO {schema}.liveops_salt_file_targets(job,ordinal,asset_id,host_name,ho
 
 
 def backup_row(schema, app, asset, grant, rule, status):
-    return f"""INSERT INTO {schema}.liveops_salt_file_backups(app_id,asset_id,original_path,version_path,grant_id,master_revision,
+    return f"""INSERT INTO {schema}.node_salt_file_backups(app_id,asset_id,original_path,version_path,grant_id,master_revision,
  rule_version,actor,source_sha256,claim_id,state,deadline)
  VALUES({literal(app)},{literal(asset)},'{DEST}','{BACKUP_PATH}',{literal(grant)},1,{literal(rule)},'{ACTOR}',
  '{digest("previous bytes")}',{literal(asset+"-version")},{literal(status)},{PENDING});
@@ -118,7 +120,7 @@ def seed(state):
     for schema, app in scopes(state).items():
         namespace = '"' + schema.replace('"', '""') + '"'
         project = literal(app)
-        deployment = sql(state, f"SELECT slug FROM public.project_environments WHERE project_id={project} ORDER BY protected,slug LIMIT 1")
+        deployment = sql(state, f"SELECT slug FROM public.env_targets WHERE project_id={project} ORDER BY protected,slug LIMIT 1")
         require(deployment, "environment needs one deployment target")
         for job_no, (name, members) in enumerate(CASES.items(), 1):
             job = PREFIX + name
@@ -129,14 +131,14 @@ def seed(state):
             if done:
                 initial_log.append({"taskType": "end", "message": "prior terminal receipt"})
             statements.append(f"""
-INSERT INTO {namespace}.ops_job_t(job_oid,job_name,appid,job_group,status,timeout,apply_type,created_by)
+INSERT INTO {namespace}.ops_jobs(job_oid,job_name,appid,job_group,status,timeout,apply_type,created_by)
  VALUES('{job}','{job}',{project},'file','{status}',300,0,'{ACTOR}');
-INSERT INTO {namespace}.liveops_basic_jobs(job,kind,parameters,payload,digest,size_bytes,requester,fingerprint,deadline)
+INSERT INTO {namespace}.ops_basic_jobs(job,kind,parameters,payload,digest,size_bytes,requester,fingerprint,deadline)
  VALUES('{job}','sendfile',jsonb_build_object('path','{DEST}','mode',416),{("NULL" if done else f"decode('{BODY.hex()}','hex')")},'{SHA}',
  {len(BODY)},'{ACTOR}','{SHA}',{PENDING});
-INSERT INTO {namespace}.ops_job_log_t(id,job_oid,running_log,created_date,created_by)
+INSERT INTO {namespace}.ops_job_logs(id,job_oid,running_log,created_date,created_by)
  VALUES('{job}','{job}',{json_literal(initial_log)},{HISTORY},'{ACTOR}');
-INSERT INTO {namespace}.ops_task_t(id,job_oid,task_type,status,order_by_task)
+INSERT INTO {namespace}.ops_tasks(id,job_oid,task_type,status,order_by_task)
  VALUES('{start}','{job}','start','success',0);
 """)
             task_ids = []
@@ -155,22 +157,22 @@ INSERT INTO {namespace}.ops_task_t(id,job_oid,task_type,status,order_by_task)
                         task_state = "running" if "running" in parallel_states else (
                             "queued" if "queued" in parallel_states else "success" if all(v=="success" for v in parallel_states) else "fail"
                         )
-                    statements.append(f"""INSERT INTO {namespace}.ops_task_t(id,job_oid,task_type,status,order_by_task,parent_oid)
+                    statements.append(f"""INSERT INTO {namespace}.ops_tasks(id,job_oid,task_type,status,order_by_task,parent_oid)
  VALUES('{task}','{job}','file',{literal("new" if task_state=="queued" else task_state)},{ordinal},'{previous}');""")
                     previous = task
-                statements.append(f"""INSERT INTO {namespace}.ops_task_host_t(task_oid,host_name) VALUES('{task}','{host}');""")
+                statements.append(f"""INSERT INTO {namespace}.ops_task_hosts(task_oid,host_name) VALUES('{task}','{host}');""")
                 node, credential, env = "NULL", "NULL", project
                 if transport == "agent":
                     node, credential, env = literal(app+"-"+target), literal(digest(fixture_token(target))), literal(deployment)
-                    statements.append(f"""INSERT INTO public.nodes(id,project_id,name,address,environment,token_hash)
+                    statements.append(f"""INSERT INTO public.node_agents(id,project_id,name,address,environment,token_hash)
  VALUES({node},{project},'{host}','{address}',{env},{credential});""")
                 lease = literal(digest(fixture_lease(target))) if transport == "agent" and stage == "running" else "NULL"
                 receipt = json_literal({"message": "prior host receipt", "success": stage=="success", "sha256": SHA}) if stage in TERMINAL else None
-                statements.append(f"""INSERT INTO {namespace}.liveops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,
+                statements.append(f"""INSERT INTO {namespace}.ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,
  ordinal,status,transport,lease_hash,finished_at,receipt) VALUES('{target}','{job}','{task}',{node},'{host}','{address}',{env},
  {credential},{ordinal},'{stage}','{transport}',{lease},{HISTORY if stage in TERMINAL else "NULL"},{receipt or "NULL"});""")
                 if stage in TERMINAL or stage == "running":
-                    statements.append(f"""INSERT INTO {namespace}.ops_task_log_t(task_oid,type,source,status,server_name,executed_result)
+                    statements.append(f"""INSERT INTO {namespace}.ops_task_logs(task_oid,type,source,status,server_name,executed_result)
  VALUES('{task}','fixture','previous', '{stage}', '{host}', '[{{"message":"prior evidence"}}]');""")
                 if transport == "salt":
                     asset, claim = target+"-asset", literal("old-foundation-claim") if stage=="running" else "NULL"
@@ -182,12 +184,12 @@ INSERT INTO {namespace}.ops_task_t(id,job_oid,task_type,status,order_by_task)
                     if backup:
                         statements.append(backup_row(namespace, app, asset, grant, rule, backup))
                     statements.append(f"""
-INSERT INTO {namespace}.liveops_basic_salt_targets(target,app_id,asset_id,grant_id,master_id,master_revision,minion_id,rule_version,
+INSERT INTO {namespace}.node_basic_salt_targets(target,app_id,asset_id,grant_id,master_id,master_revision,minion_id,rule_version,
  source,destination,sha256,backup_path,salt_job,phase,attributes_started,effective_owner,effective_group,claim_id,claim_until,next_attempt)
  VALUES('{target}',{project},'{asset}','{grant}',1,1,'{host}','{rule}','{SOURCE}','{DEST}','{SHA}',{literal(BACKUP_PATH if backup else None)},
  {literal(child_job)},'{phase}',{str(phase=="attributes").lower()},{literal("nobody" if phase=="attributes" else None)},
  {literal("nogroup" if phase=="attributes" else None)},{claim},{PENDING if stage=="running" else "NULL"},{PENDING});""")
-            statements.append(f"""INSERT INTO {namespace}.ops_task_t(id,job_oid,task_type,status,order_by_task,parent_oid)
+            statements.append(f"""INSERT INTO {namespace}.ops_tasks(id,job_oid,task_type,status,order_by_task,parent_oid)
  VALUES('{end}','{job}','end',{literal(status if done else "new")},{ordinal+1},'{previous}');""")
         # Independent v92/v93 callers share the same tables. Their work and
         # timestamped backup must be byte-for-byte equal after the v94 scrub.
@@ -205,16 +207,16 @@ def snapshot(state, schema):
     return json.loads(sql(state, f"""
 SELECT json_build_object(
  'job',(SELECT jsonb_object_agg(o.job_oid,to_jsonb(o)||jsonb_build_object('work',to_jsonb(j),'end',e.status,'log',l.running_log::jsonb))
-    FROM {namespace}.ops_job_t o JOIN {namespace}.liveops_basic_jobs j ON j.job=o.job_oid
-    JOIN {namespace}.ops_job_log_t l ON l.id=o.job_oid JOIN {namespace}.ops_task_t e ON e.job_oid=o.job_oid AND e.task_type='end'
+    FROM {namespace}.ops_jobs o JOIN {namespace}.ops_basic_jobs j ON j.job=o.job_oid
+    JOIN {namespace}.ops_job_logs l ON l.id=o.job_oid JOIN {namespace}.ops_tasks e ON e.job_oid=o.job_oid AND e.task_type='end'
     WHERE o.job_oid LIKE '{PREFIX}%'),
  'target',(SELECT jsonb_object_agg(t.id,to_jsonb(t)||jsonb_build_object('salt',to_jsonb(p),'taskStatus',k.status))
-    FROM {namespace}.liveops_basic_targets t JOIN {namespace}.ops_task_t k ON k.id=t.task
-    LEFT JOIN {namespace}.liveops_basic_salt_targets p ON p.target=t.id WHERE t.job LIKE '{PREFIX}%'),
- 'taskLog',(SELECT jsonb_agg(to_jsonb(l) ORDER BY l.id) FROM {namespace}.ops_task_log_t l WHERE l.task_oid LIKE '{PREFIX}%'),
+    FROM {namespace}.ops_basic_targets t JOIN {namespace}.ops_tasks k ON k.id=t.task
+    LEFT JOIN {namespace}.node_basic_salt_targets p ON p.target=t.id WHERE t.job LIKE '{PREFIX}%'),
+ 'taskLog',(SELECT jsonb_agg(to_jsonb(l) ORDER BY l.id) FROM {namespace}.ops_task_logs l WHERE l.task_oid LIKE '{PREFIX}%'),
  'child',(SELECT jsonb_object_agg(t.job,to_jsonb(t)||jsonb_build_object('work',to_jsonb(j)))
-    FROM {namespace}.liveops_salt_file_targets t JOIN {namespace}.liveops_salt_file_jobs j ON j.id=t.job WHERE t.job LIKE '{PREFIX}%'),
- 'backup',(SELECT jsonb_object_agg(asset_id,to_jsonb(b)) FROM {namespace}.liveops_salt_file_backups b WHERE b.asset_id LIKE '{PREFIX}%')
+    FROM {namespace}.node_salt_file_targets t JOIN {namespace}.node_salt_file_jobs j ON j.id=t.job WHERE t.job LIKE '{PREFIX}%'),
+ 'backup',(SELECT jsonb_object_agg(asset_id,to_jsonb(b)) FROM {namespace}.node_salt_file_backups b WHERE b.asset_id LIKE '{PREFIX}%')
 );"""))
 
 

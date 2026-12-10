@@ -1,8 +1,8 @@
 package artifact_test
 
 import (
-	"hiops/internal/store"
 	"encoding/json"
+	"hiops/internal/store"
 	"net/http"
 	"net/http/httptest"
 	"os"

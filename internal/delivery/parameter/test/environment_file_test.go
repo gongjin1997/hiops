@@ -1,9 +1,9 @@
 package parameter_test
 
 import (
-	"hiops/internal/store"
 	"bytes"
 	"encoding/json"
+	"hiops/internal/store"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"

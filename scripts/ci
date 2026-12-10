@@ -66,7 +66,7 @@ end_step "frontend lint & build"
 
 # 4. Go 编译、vet 与静态检查
 # gofmt 强制范围：工具、代码样例，以及已按目录规范整理过的目录（整理一个加一个）。
-gofmt_dirs=(./cmd/hiops ./tools ./examples ./internal/agentproto ./internal/app/test ./internal/approval/protectedtarget ./internal/audit ./internal/cmdb ./internal/conf ./internal/configcenter ./internal/delivery ./internal/deploy ./internal/exec ./internal/flow ./internal/gateway ./internal/httpx ./internal/iam ./internal/keyring ./internal/migrate/previous ./internal/node ./internal/agent ./internal/objectstore ./internal/observe ./internal/ops/executions ./internal/outbound ./internal/release ./internal/retention ./internal/scheduler ./internal/software ./internal/testkit ./internal/upgrade)
+gofmt_dirs=(./cmd/hiops ./tools ./examples ./internal/agentproto ./internal/app/test ./internal/approval/protectedtarget ./internal/audit ./internal/cmdb ./internal/conf ./internal/configcenter ./internal/delivery ./internal/deploy ./internal/exec ./internal/flow ./internal/gateway ./internal/httpx ./internal/iam ./internal/keyring ./internal/migrate/previous ./internal/node ./internal/agent ./internal/objectstore ./internal/observe ./internal/ops/executions ./internal/outbound ./internal/release ./internal/retention ./internal/scheduler ./internal/software ./internal/store ./internal/testkit ./internal/upgrade)
 begin_step "go build & vet & static checks"
 go build ./...
 go vet ./...

@@ -580,7 +580,7 @@ func TestMigrationV127AndV128FreshReplayAndUpgradePostgres(t *testing.T) {
  VALUES('up-1','main','default','app.yml',1,'initial-admin','initial-admin')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO ` + store.LegacyTablePrefix + `config_revision(file_id,revision,version_id,contents,content_encoding,created_by)
+	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`config_revision(file_id,revision,version_id,contents,content_encoding,created_by)
  VALUES('up-1',1,'up-1:v1',$1,'sealed','initial-admin')`, revSealed); err != nil {
 		t.Fatal(err)
 	}

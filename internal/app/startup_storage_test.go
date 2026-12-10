@@ -155,7 +155,7 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	const other = "v72-other-env"
-	legacyNamespace := store.LegacyEnvSchemaPrefix + tokenDigest(baseSchemaName+"\x00"+other)[:32]
+	legacyNamespace := store.LegacyEnvSchemaPrefix + tokenDigest(baseSchemaName + "\x00" + other)[:32]
 	namespace := environmentNamespace(baseSchemaName, other)
 	mainNamespace := environmentNamespace(baseSchemaName, "main")
 	t.Cleanup(func() {

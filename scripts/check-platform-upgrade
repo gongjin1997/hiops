@@ -59,7 +59,7 @@ for _ in {1..120}; do
  kill -0 "$supervisor" || { sed -n '1,10p' "$work/supervisor.log" >&2; exit 1; }
  sleep .25
 done
-schema_version="$(docker exec "$name" psql -X -U hiops -d hiops -Atqc 'SELECT max(version) FROM relay_schema_versions')"
+schema_version="$(docker exec "$name" psql -X -U hiops -d hiops -Atqc 'SELECT max(version) FROM store_schema_versions')"
 ADMIN_PASS="$admin_password" SCHEMA_VERSION="$schema_version" CANDIDATE_DIGEST="$candidate_digest" INITIAL_DIGEST="$initial_digest" python3 - <<'PY'
 import hashlib
 import http.cookiejar

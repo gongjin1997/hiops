@@ -147,7 +147,7 @@ delivery="/liveops/model/api/deploy/project"
 request(api+"/login", {"username":"admin","password":os.environ["HIOPS_ADMIN_PASSWORD"]})
 original=next(environment for environment in request(api+"/environments") if environment["selected"])
 first=create_delivery()
-isolated=request(api+"/system/environments", {"name":"备份验收环境","class":"development","settings":{"fixture":True}})
+isolated=request(api+"/system/environments", {"name":"备份验收环境","class":"development"})
 request(api+"/session/environment", {"environmentId":isolated["id"]})
 assert not found(first)
 second=create_delivery()
@@ -173,12 +173,12 @@ source_db="hiops-db-$(printf '%s' "$HIOPS_STATE_DIR" | sha256sum | cut -c1-12)"
 docker exec -i "$source_db" psql -Xq -v ON_ERROR_STOP=1 -U hiops -d hiops <<'SQL'
 WITH targets AS (
  SELECT DISTINCT ON (n.id) n.*,i.release_id,i.task_id,i.application,r.config_sha256,r.artifact_sha256
- FROM relay_release_installations i JOIN nodes n ON n.id=i.node_id JOIN relay_releases r ON r.id=i.release_id
+ FROM release_installations i JOIN node_agents n ON n.id=i.node_id JOIN release_records r ON r.id=i.release_id
  ORDER BY n.id,i.queue_seq DESC LIMIT 2
 ), fixture AS (
  SELECT *,CASE row_number() OVER (ORDER BY id) WHEN 1 THEN 'queued' ELSE 'leased' END AS phase FROM targets
 )
-INSERT INTO relay_node_lifecycle(id,project_id,node_id,application,environment,target_name,target_address,target_token_hash,actor,action,status,
+INSERT INTO node_service_operations(id,project_id,node_id,application,environment,target_name,target_address,target_token_hash,actor,action,status,
  installed_task_id,installed_release_id,installed_artifact_sha256,installed_config_sha256,installed_package_format,installed_authority,request_key,lease_hash,lease_until)
  SELECT 'restore-service-'||phase,project_id,id,application,environment,name,address,token_hash,'restore-test','restart',phase,
  task_id,release_id,artifact_sha256,config_sha256,'executable','restore-test',phase,
@@ -203,7 +203,7 @@ for _ in {1..240};do
 done
 if wait "$first_restore" || [[ "$terminated" != t ]];then echo '未复现独立实例恢复中断' >&2;exit 1;fi
 [[ -f "$verify_dir/restored/.restore-pending" ]]
-[[ "$(docker exec "$restore_db" psql -XAtq -U hiops -d hiops -c "SELECT to_regclass('public.users') IS NULL")" == t ]]
+[[ "$(docker exec "$restore_db" psql -XAtq -U hiops -d hiops -c "SELECT to_regclass('public.iam_users') IS NULL")" == t ]]
 if HIOPS_STATE_DIR="$verify_dir/restored" "$root/scripts/local" start >/dev/null 2>&1;then echo '未完成的恢复实例被意外启动' >&2;exit 1;fi
 # Make only the service startup step fail after SQL promotion. The retry must
 # keep the promoted database and all writes subsequent to the promotion.
@@ -244,51 +244,55 @@ base=pathlib.Path(sys.argv[1]);src=base/'source';dst=base/'restored'
 def read(d,sql):
  n='hiops-db-'+hashlib.sha256(str(d).encode()).hexdigest()[:12]
  return subprocess.check_output(['docker','exec',n,'psql','-X','-U','hiops','-d','hiops','-Atqc',sql],text=True).strip()
-for table in ['projects','project_environments','memberships','liveops_environment_storage','liveops_environment_registry','artifacts','config_versions','parameter_history','inventory_assets','inventory_requests','change_plans','change_batches','flow_runs','flow_steps','flow_events','relay_releases','relay_release_tasks','audit_events','relay_schema_versions']:
+for table in ['env_environments','env_targets','iam_memberships','env_storages','env_registries','cmdb_inventory_assets','approval_resource_requests','release_change_plans','release_change_batches','flow_runs','flow_steps','flow_events','release_records','release_tasks','audit_platform_logs','audit_env_events','store_schema_versions']:
  q='select count(*) from '+table
  assert read(src,q)==read(dst,q), table
-enroll=" FROM relay_node_enrollments e JOIN nodes n ON (n.project_id,n.id)=(e.project_id,e.node_id) WHERE e.node_name='restore-enrollment-fixture' AND n.token_hash=''"
+enroll=" FROM node_enrollments e JOIN node_agents n ON (n.project_id,n.id)=(e.project_id,e.node_id) WHERE e.node_name='restore-enrollment-fixture' AND n.token_hash=''"
 assert read(src,"SELECT e.status"+enroll)=="issued"
 assert read(dst,"SELECT e.status"+enroll)=="revoked" and read(dst,"SELECT e.credential_hash IS NULL"+enroll)=="t"
 print("PASS restored instance invalidated unclaimed host enrollment and kept identity inactive")
-ops="SELECT id,status,coalesce(result_reason,''),lease_hash IS NULL FROM relay_node_lifecycle WHERE id LIKE 'restore-service-%' ORDER BY id"
+ops="SELECT id,status,coalesce(result_reason,''),lease_hash IS NULL FROM node_service_operations WHERE id LIKE 'restore-service-%' ORDER BY id"
 assert read(src,ops).splitlines()==["restore-service-leased|leased||f","restore-service-queued|queued||t"]
 assert read(dst,ops).splitlines()==["restore-service-leased|unknown|action-unconfirmed|t","restore-service-queued|expired||t"]
 print("PASS restored installed service actions cannot run again and preserve unknown or unclaimed outcomes")
-assert int(read(dst,"select count(*) from change_plans where state='accepted'"))>0
+assert int(read(dst,"select count(*) from release_change_plans where state='accepted'"))>0
 assert int(read(dst,"select count(*) from flow_runs where state='succeeded'"))>0
-q="SELECT md5(string_agg(to_jsonb(p)::text,'|' ORDER BY id)) FROM projects p"
+q="SELECT md5(string_agg(to_jsonb(p)::text,'|' ORDER BY id)) FROM env_environments p"
 assert read(src,q)==read(dst,q), "environment settings"
-q="SELECT md5(string_agg(to_jsonb(r)::text,'|' ORDER BY environment_id)) FROM liveops_environment_registry r"
+q="SELECT md5(string_agg(to_jsonb(r)::text,'|' ORDER BY environment_id)) FROM env_registries r"
 assert read(src,q)==read(dst,q), "registry settings and scoped ciphertext"
-query="SELECT namespace FROM liveops_environment_storage ORDER BY namespace"
+query="SELECT namespace FROM env_storages ORDER BY namespace"
 namespaces=read(src,query).splitlines()
-assert namespaces and namespaces==read(dst,query).splitlines(), "environment namespaces"
-assert all(re.fullmatch(r'liveops_env_[0-9a-f]{32}',name) for name in namespaces)
-for table in ("legacy_deploy_project","legacy_deploy_progress"):
+assert len(namespaces)>=2 and namespaces==read(dst,query).splitlines(), "environment namespaces"
+assert all(re.fullmatch(r'env_[0-9a-f]{32}',name) for name in namespaces)
+for table in ("delivery_projects","delivery_project_progresses"):
+ assert read(src,f"SELECT to_regclass('public.{table}') IS NULL")=='t', f"public.{table} must not exist"
  q="SELECT md5(string_agg(to_jsonb(t)::text,'|' ORDER BY id)) FROM "
- assert read(src,q+table+" t")==read(dst,q+table+" t") and read(src,"SELECT count(*) FROM "+table)!='0', table
+ non_empty=0
  for namespace in namespaces:
   qualified=namespace+"."+table
   assert read(src,q+qualified+" t")==read(dst,q+qualified+" t"), qualified
- assert any(read(dst,"SELECT count(*) FROM "+name+"."+table)!='0' for name in namespaces), table
+  if read(dst,"SELECT count(*) FROM "+qualified)!='0':
+   non_empty+=1
+ assert non_empty>=2, table
 if sys.argv[2]=="1":
  found=False
  for namespace in namespaces:
   file_query=f"""SELECT string_agg(f.pathname||':'||encode(sha256(f.contents),'hex'),'|' ORDER BY f.pathname)
-  FROM {namespace}.liveops_transfer_file f
+  FROM {namespace}.software_transfer_files f
   WHERE f.pathname LIKE '/delivery/monitor-%.json' AND sha256(f.contents)=f.sha256"""
   svc_query=f"""SELECT string_agg(s.service_name||':'||coalesce(s.template_match,''),'|' ORDER BY s.service_name)
-  FROM {namespace}.legacy_deploy_service_list s
+  FROM {namespace}.delivery_services s
   WHERE s.service_name LIKE '服务-%'"""
   before_files,before_svcs=read(src,file_query),read(src,svc_query)
   assert before_files==read(dst,file_query), "environment delivery file bytes"
   assert before_svcs==read(dst,svc_query), "environment service catalog records"
   found=found or (bool(before_files) and bool(before_svcs))
  assert found,"expected a restored 13 MiB upload and service catalog record"
-assert read(dst,"select count(*) from sessions")=='0'
-q="select string_agg(id||':'||sha256,',' order by id) from artifacts"
-assert read(src,q)==read(dst,q)
+assert read(dst,"select count(*) from iam_sessions")=='0'
+for namespace in namespaces:
+ q=f"select coalesce(string_agg(id||':'||digest,',' order by id),'') from {namespace}.software_artifacts"
+ assert read(src,q)==read(dst,q), namespace+".software_artifacts"
 pointers=list((src/'node').rglob('current'));assert pointers
 for a in pointers:
  b=dst/'node'/a.relative_to(src/'node')

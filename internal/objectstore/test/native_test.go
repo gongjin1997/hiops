@@ -1,7 +1,6 @@
 package objectstore_test
 
 import (
-	"hiops/internal/store"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -11,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 	"io"
 	"mime/multipart"
 	"net/http"

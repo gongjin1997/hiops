@@ -74,17 +74,19 @@ def sql(statement):
         input=statement, text=True).strip()
 
 
+main_schema = sql("SELECT namespace FROM public.env_storages WHERE environment_id='main';")
+assert main_schema.startswith('env_'), 'unexpected main schema: ' + main_schema
 # Existing installations may already contain resolved item rows. Replay that
 # supported input and exercise the real claim, storage, digest and HTTP receipt.
-sql("""BEGIN;
-INSERT INTO liveops_package_versions(id,metadata) VALUES(:'project',jsonb_build_object('projectId',:'project'));
-INSERT INTO liveops_package_items(id,version_id,metadata,sequence_no) VALUES(:'item',:'project',jsonb_build_object(
+sql(f"""BEGIN;
+INSERT INTO "{main_schema}".delivery_package_versions(id,metadata) VALUES(:'project',jsonb_build_object('projectId',:'project'));
+INSERT INTO "{main_schema}".delivery_package_items(id,version_id,metadata,sequence_no) VALUES(:'item',:'project',jsonb_build_object(
  'type','docker-image','origpath',:'item'||'.tar','currpath',:'target','packcate','K8S AMD Image'),1);
 COMMIT;""")
 sent = request('/liveops/foundation/api/project/uploadImage', {'versionId': project, 'data': [{'id': case}]})
 assert sent.get('code') == '200' and sent.get('count') == 1, sent.get('message')
 for _ in range(120):
-    status = sql("SELECT metadata->>'iscurrpackexist' FROM liveops_package_items WHERE id=:'item';")
+    status = sql(f"""SELECT metadata->>'iscurrpackexist' FROM "{main_schema}".delivery_package_items WHERE id=:'item';""")
     if status in ('0', '1'):
         break
     time.sleep(.25)

@@ -1,9 +1,9 @@
 package kitting_test
 
 import (
-	"hiops/internal/store"
 	"context"
 	"encoding/json"
+	"hiops/internal/store"
 	"io"
 	"net/http"
 	"net/http/httptest"
