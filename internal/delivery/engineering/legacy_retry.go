@@ -13,8 +13,7 @@ func resetEngineeringDeployChecks(ctx context.Context, tx *sql.Tx, id string, sn
 			delete(document, field)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE legacy_deploy_service_log SET deploy_result='{}',start_result=$2,dialing_test=$3 WHERE id=$1`,
-		id, marshalEngineering(snapshot["start"]), marshalEngineering(snapshot["test"])); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE delivery_service_logs SET deploy_result='{}',start_result=$2,dialing_test=$3 WHERE id=$1`, id, marshalEngineering(snapshot["start"]), marshalEngineering(snapshot["test"])); err != nil {
 		return err
 	}
 	return nil

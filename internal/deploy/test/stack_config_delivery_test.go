@@ -1,6 +1,7 @@
 package deploy_test
 
 import (
+	"hiops/internal/store"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -15,7 +16,6 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/configcenter"
 	"hiops/internal/keyring"
-	"hiops/internal/store"
 
 	"hiops/internal/deploy"
 	"hiops/internal/deploy/contract"
@@ -40,7 +40,7 @@ type stackConfigFixture struct {
 func newStackConfigFixture(t *testing.T, pin string) *stackConfigFixture {
 	t.Helper()
 	db := modelDB(t)
-	if _, err := db.Exec(configcenter.ConfigSchema + configcenter.ConfigConvergenceEnvSchema + runconfig.RuntimeWorkSplitSchema + configcenter.DictionarySchema + configcenter.UnifiedDictionarySchema + `CREATE TABLE fixture_stack_transfers(job text PRIMARY KEY, lease text NOT NULL, body jsonb NOT NULL, cancelled boolean DEFAULT false)`); err != nil {
+	if _, err := db.Exec(configcenter.ConfigSchema + configcenter.ConfigConvergenceEnvSchema + store.EnvTableRenamesDDL + runconfig.RuntimeWorkSplitSchema + configcenter.DictionarySchema + configcenter.UnifiedDictionarySchema + `CREATE TABLE fixture_stack_transfers(job text PRIMARY KEY, lease text NOT NULL, body jsonb NOT NULL, cancelled boolean DEFAULT false)`); err != nil {
 		t.Fatal(err)
 	}
 	f := &stackConfigFixture{t: t, allowed: true, viewContent: true, result: contract.ModelFileObservation{State: "queued"}}
@@ -104,7 +104,7 @@ func newStackConfigFixture(t *testing.T, pin string) *stackConfigFixture {
 	mux := http.NewServeMux()
 	deploy.RegisterWithStorageSources(mux, db, func(h http.Handler) http.Handler { return h }, nil, nil, contract.StorageSources{CredentialKey: key, ParameterEnvironment: stackConfigEnv, ParameterApp: stackConfigApp, IACAgent: ops, AuthorizeStackDeploy: grant, AuthorizeStackConfigText: canRead})
 	f.call = appDeployFixture(t, mux)
-	if _, err = db.Exec("INSERT INTO "+store.LegacyTablePrefix+"config_file(id,appid,group_name,file_name,current_version) VALUES($1,$2,'Delivery','feature.yaml',0)", rule.Reference, stackConfigApp); err != nil {
+	if _, err = db.Exec("INSERT INTO config_files(id,appid,group_name,file_name,current_version) VALUES($1,$2,'Delivery','feature.yaml',0)", rule.Reference, stackConfigApp); err != nil {
 		t.Fatal(err)
 	}
 	f.version(0, "feature: zero\n")
@@ -133,10 +133,10 @@ func (f *stackConfigFixture) version(revision int, contents string) {
 		f.t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec("INSERT INTO "+store.LegacyTablePrefix+"config_revision(file_id,revision,contents) VALUES('file-id',$1,$2)", revision, sealed); err != nil {
+	if _, err = tx.Exec("INSERT INTO config_file_revisions(file_id,revision,contents) VALUES('file-id',$1,$2)", revision, sealed); err != nil {
 		f.t.Fatal(err)
 	}
-	if _, err = tx.Exec("UPDATE "+store.LegacyTablePrefix+"config_file SET current_version=$1 WHERE id='file-id'", revision); err != nil {
+	if _, err = tx.Exec("UPDATE config_files SET current_version=$1 WHERE id='file-id'", revision); err != nil {
 		f.t.Fatal(err)
 	}
 	if err = tx.Commit(); err != nil {
@@ -287,7 +287,7 @@ func TestStackConfigMutationRevocationAndAtomicityPostgres(t *testing.T) {
 			case "delete member":
 				f.post(contract.StackPrefix+"/delStack", stackConfigApp, contract.Document{"ids": []string{f.stack}}, "200")
 			case "remove source":
-				if _, err := f.s.DB.Exec("DELETE FROM " + store.LegacyTablePrefix + "config_file WHERE id='file-id'"); err != nil {
+				if _, err := f.s.DB.Exec("DELETE FROM config_files WHERE id='file-id'"); err != nil {
 					t.Fatal(err)
 				}
 			case "revoke actor":

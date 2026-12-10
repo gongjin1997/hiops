@@ -24,7 +24,6 @@ import (
 	"hiops/internal/retention"
 	"hiops/internal/scheduler"
 	"hiops/internal/software"
-	"hiops/internal/store"
 )
 
 const (
@@ -101,7 +100,7 @@ func (c *envDirectoryCache) list(ctx context.Context) []string {
 }
 
 func (s *Server) initializedEnvironmentIDs(ctx context.Context) ([]string, error) {
-	rows, err := s.DB.QueryContext(ctx, "SELECT environment_id FROM "+store.LegacyTablePrefix+"environment_storage ORDER BY environment_id")
+	rows, err := s.DB.QueryContext(ctx, "SELECT environment_id FROM env_storages ORDER BY environment_id")
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +285,7 @@ func (s *Server) newSchedulerRunner(owner string) *scheduler.Runner {
 			Workers:      2,
 		},
 		Produce: func(ctx context.Context, db *sql.DB) error {
-			rows, err := db.QueryContext(ctx, `SELECT project_id, id FROM project_schedules
+			rows, err := db.QueryContext(ctx, `SELECT project_id, id FROM flow_schedules
 WHERE state='active' AND next_run_at <= clock_timestamp()
 ORDER BY next_run_at ASC, project_id ASC, id ASC LIMIT 200`)
 			if err != nil {
@@ -397,9 +396,9 @@ WHERE state IN ('running', 'cancelling') ORDER BY project_id, id LIMIT 200`)
 		},
 		Produce: func(ctx context.Context, db *sql.DB) error {
 			rows, err := db.QueryContext(ctx, `SELECT DISTINCT r.project_id
-FROM relay_release_tasks t
-JOIN relay_releases r ON r.id=t.release_id
-JOIN nodes n ON n.id=t.node_id
+FROM release_tasks t
+JOIN release_records r ON r.id=t.release_id
+JOIN node_agents n ON n.id=t.node_id
 WHERE (t.status='running' AND t.lease_until <= clock_timestamp())
    OR (t.status='queued' AND ((NOT t.result_uncertain AND t.expires_at <= clock_timestamp()) OR n.environment <> r.environment))
 ORDER BY r.project_id LIMIT 100`)
@@ -715,41 +714,41 @@ func queryExists(ctx context.Context, db *sql.DB, q string, args ...any) bool {
 }
 
 func hasPendingEngineeringWork(env *Server, ctx context.Context) bool {
-	return queryExists(ctx, env.DB, `SELECT 1 FROM `+store.LegacyTablePrefix+`engineering_items i
-JOIN `+store.LegacyTablePrefix+`engineering_runs r ON r.id=i.run_id
+	return queryExists(ctx, env.DB, `SELECT 1 FROM delivery_engineering_items i
+JOIN delivery_engineering_runs r ON r.id=i.run_id
 WHERE r.ended IS NULL AND i.state IN ('waiting','dispatch','watch') AND i.due <= clock_timestamp()`) ||
-		queryExists(ctx, env.DB, `SELECT 1 FROM `+store.LegacyTablePrefix+`engineering_schedules`)
+		queryExists(ctx, env.DB, `SELECT 1 FROM delivery_engineering_schedules`)
 }
 
 func hasPendingTemplateWork(env *Server, ctx context.Context) bool {
-	return queryExists(ctx, env.DB, `SELECT 1 FROM `+store.LegacyTablePrefix+`engineering_template_work
+	return queryExists(ctx, env.DB, `SELECT 1 FROM delivery_template_works
 WHERE state IN ('queued','snapshot_queued','running','snapshot_running')`)
 }
 
 func hasPendingPackageWork(env *Server, ctx context.Context) bool {
-	return queryExists(ctx, env.DB, `SELECT 1 FROM `+store.LegacyTablePrefix+`package_work`)
+	return queryExists(ctx, env.DB, `SELECT 1 FROM delivery_package_works`)
 }
 
 func hasPendingParamImportWork(env *Server, ctx context.Context) bool {
-	return queryExists(ctx, env.DB, `SELECT 1 FROM `+store.LegacyTablePrefix+`service_parameter_import_work
+	return queryExists(ctx, env.DB, `SELECT 1 FROM delivery_parameter_import_works
 WHERE is_head AND (lease IS NULL OR expires <= clock_timestamp())`)
 }
 
 func hasPendingSaltFileWork(env *Server, ctx context.Context) bool {
-	return queryExists(ctx, env.DB, `SELECT 1 FROM `+store.LegacyTablePrefix+`salt_file_targets
+	return queryExists(ctx, env.DB, `SELECT 1 FROM node_salt_file_targets
 WHERE state IN ('ready','submitting','accepted','checking') AND next_attempt <= clock_timestamp()`)
 }
 
 func hasPendingOpsSaltJobWork(env *Server, ctx context.Context) bool {
-	return queryExists(ctx, env.DB, `SELECT 1 FROM `+store.LegacyTablePrefix+`basic_salt_jobs WHERE phase <> 'finished'`)
+	return queryExists(ctx, env.DB, `SELECT 1 FROM node_basic_salt_targets WHERE phase <> 'finished'`)
 }
 
 func hasPendingOpsSaltOpWork(env *Server, ctx context.Context) bool {
-	return queryExists(ctx, env.DB, `SELECT 1 FROM `+store.LegacyTablePrefix+`basic_salt_ops WHERE phase <> 'finished'`)
+	return queryExists(ctx, env.DB, `SELECT 1 FROM node_basic_salt_ops WHERE phase <> 'finished'`)
 }
 
 func hasPendingOriginalSaltOpWork(env *Server, ctx context.Context) bool {
-	return queryExists(ctx, env.DB, `SELECT 1 FROM `+store.LegacyTablePrefix+`salt_op_targets
+	return queryExists(ctx, env.DB, `SELECT 1 FROM node_salt_op_targets
 WHERE state IN ('ready','submitting','accepted') AND next_attempt <= clock_timestamp()`)
 }
 

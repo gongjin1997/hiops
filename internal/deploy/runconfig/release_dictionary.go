@@ -39,7 +39,7 @@ func (s Service) ReleaseSetting(ctx context.Context, source ReleaseSettingsReade
 		return "", contract.ModelError("发布字典的全局配置引用无效")
 	}
 	var tag string
-	err = source.QueryRowContext(ctx, `SELECT coalesce(key_value,''),coalesce(encrypt_tag,'') FROM legacy_deploy_parameter_version
+	err = source.QueryRowContext(ctx, `SELECT coalesce(key_value,''),coalesce(encrypt_tag,'') FROM delivery_parameter_versions
 WHERE parameter_type='global' AND version_tag='last' AND appid='ALL' AND key_name=$1
 ORDER BY last_updated_time DESC NULLS LAST,id LIMIT 1`, key).Scan(&value, &tag)
 	if errors.Is(err, sql.ErrNoRows) {

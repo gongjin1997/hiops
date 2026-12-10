@@ -82,7 +82,7 @@ type APICallRuleInput struct {
 
 func apiCallRulesTableExists(ctx context.Context, tx *sql.Tx) bool {
 	var ok bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('deploy_api_call_rules') IS NOT NULL`).Scan(&ok); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('env_api_call_rules') IS NOT NULL`).Scan(&ok); err != nil {
 		return false
 	}
 	return ok
@@ -184,7 +184,7 @@ func ListAPICallRulesTx(ctx context.Context, tx *sql.Tx, app string) ([]APICallR
 		return []APICallRule{}, nil
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, app_id, name, https_prefix, auth_type, credentials_encrypted<>'', created_by, created_at, updated_by, updated_at
- FROM deploy_api_call_rules WHERE app_id=$1 ORDER BY name, id`, app)
+ FROM env_api_call_rules WHERE app_id=$1 ORDER BY name, id`, app)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +207,7 @@ func GetAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID string) (APIC
 	var r APICallRule
 	var createdAt, updatedAt time.Time
 	err := tx.QueryRowContext(ctx, `SELECT id, app_id, name, https_prefix, auth_type, credentials_encrypted<>'', created_by, created_at, updated_by, updated_at
- FROM deploy_api_call_rules WHERE app_id=$1 AND id=$2`, app, ruleID).
+ FROM env_api_call_rules WHERE app_id=$1 AND id=$2`, app, ruleID).
 		Scan(&r.ID, &r.AppID, &r.Name, &r.HTTPSPrefix, &r.AuthType, &r.HasCredentials, &r.CreatedBy, &createdAt, &r.UpdatedBy, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, errors.New("接口调用规则不存在")
@@ -228,7 +228,7 @@ func CreateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, actor, credential
 		return APICallRule{}, err
 	}
 	var duplicate bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deploy_api_call_rules WHERE app_id=$1 AND name=$2)`, app, in.Name).Scan(&duplicate); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_api_call_rules WHERE app_id=$1 AND name=$2)`, app, in.Name).Scan(&duplicate); err != nil {
 		return APICallRule{}, err
 	}
 	if duplicate {
@@ -239,7 +239,7 @@ func CreateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, actor, credential
 	if err != nil {
 		return APICallRule{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO deploy_api_call_rules
+	if _, err := tx.ExecContext(ctx, `INSERT INTO env_api_call_rules
  (id, app_id, name, https_prefix, auth_type, credentials_encrypted, created_by, updated_by)
  VALUES($1,$2,$3,$4,$5,$6,$7,$7)`, id, app, in.Name, in.HTTPSPrefix, in.AuthType, sealed, actor); err != nil {
 		return APICallRule{}, err
@@ -252,7 +252,7 @@ func UpdateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID, actor, cr
 		return APICallRule{}, errors.New("接口调用规则表尚未初始化")
 	}
 	var existingAuth, existingEnc string
-	err := tx.QueryRowContext(ctx, `SELECT auth_type, credentials_encrypted FROM deploy_api_call_rules WHERE app_id=$1 AND id=$2`, app, ruleID).
+	err := tx.QueryRowContext(ctx, `SELECT auth_type, credentials_encrypted FROM env_api_call_rules WHERE app_id=$1 AND id=$2`, app, ruleID).
 		Scan(&existingAuth, &existingEnc)
 	if errors.Is(err, sql.ErrNoRows) {
 		return APICallRule{}, errors.New("接口调用规则不存在")
@@ -266,7 +266,7 @@ func UpdateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID, actor, cr
 		return APICallRule{}, err
 	}
 	var duplicate bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deploy_api_call_rules WHERE app_id=$1 AND name=$2 AND id<>$3)`, app, in.Name, ruleID).Scan(&duplicate); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_api_call_rules WHERE app_id=$1 AND name=$2 AND id<>$3)`, app, in.Name, ruleID).Scan(&duplicate); err != nil {
 		return APICallRule{}, err
 	}
 	if duplicate {
@@ -281,7 +281,7 @@ func UpdateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID, actor, cr
 			return APICallRule{}, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE deploy_api_call_rules
+	if _, err := tx.ExecContext(ctx, `UPDATE env_api_call_rules
  SET name=$3, https_prefix=$4, auth_type=$5, credentials_encrypted=$6, updated_by=$7, updated_at=now()
  WHERE app_id=$1 AND id=$2`, app, ruleID, in.Name, in.HTTPSPrefix, in.AuthType, sealed, actor); err != nil {
 		return APICallRule{}, err
@@ -293,7 +293,7 @@ func DeleteAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID string) er
 	if !apiCallRulesTableExists(ctx, tx) {
 		return errors.New("接口调用规则表尚未初始化")
 	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM deploy_api_call_rules WHERE app_id=$1 AND id=$2`, app, ruleID)
+	res, err := tx.ExecContext(ctx, `DELETE FROM env_api_call_rules WHERE app_id=$1 AND id=$2`, app, ruleID)
 	if err != nil {
 		return err
 	}
@@ -370,7 +370,7 @@ func ValidateSendAPIStepRuleAtSaveTx(ctx context.Context, tx *sql.Tx, app, apiUR
 // LoadAPICallRuleAuthTx fetches and decrypts a rule's credentials strictly in memory.
 func LoadAPICallRuleAuthTx(ctx context.Context, tx *sql.Tx, app, ruleID, credentialKey string) (authType string, creds APICallCredentials, err error) {
 	var enc string
-	err = tx.QueryRowContext(ctx, `SELECT auth_type, credentials_encrypted FROM deploy_api_call_rules WHERE app_id=$1 AND id=$2`, app, ruleID).
+	err = tx.QueryRowContext(ctx, `SELECT auth_type, credentials_encrypted FROM env_api_call_rules WHERE app_id=$1 AND id=$2`, app, ruleID).
 		Scan(&authType, &enc)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", APICallCredentials{}, errors.New("接口调用规则不存在或已被删除")

@@ -11,7 +11,6 @@ import (
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/runconfig"
-	"hiops/internal/store"
 )
 
 func ModelFileGraphBinding(job contract.Document, steps []contract.Document) string {
@@ -349,7 +348,7 @@ func (s Service) SendModelFileStage(ctx context.Context, call contract.Deploymen
 			e = StageVerifiedIACFile(active, tx, source, length, order.SHA256)
 			closeErr := source.Close()
 			if e == nil && size < 0 {
-				e = tx.QueryRowContext(active, "SELECT coalesce(sum(octet_length(contents)),0) FROM pg_temp."+store.LegacyTablePrefix+"incoming_parts").Scan(&size)
+				e = tx.QueryRowContext(active, "SELECT coalesce(sum(octet_length(contents)),0) FROM pg_temp.hiops_incoming_parts").Scan(&size)
 			}
 			if e == nil && closeErr != nil {
 				e = contract.ModelError("读取登记文件时中断")

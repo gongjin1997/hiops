@@ -31,7 +31,7 @@ func (s *Service) listNodeEnrollments(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.project(w, r, "admin"); !ok {
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+enrollmentRecordColumns+` FROM relay_node_enrollments
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+enrollmentRecordColumns+` FROM node_enrollments
  WHERE project_id=$1 ORDER BY created_at DESC,id LIMIT 200`, r.PathValue("project"))
 	if err != nil {
 		respondReleaseError(w, err)
@@ -59,7 +59,7 @@ func (s *Service) getNodeEnrollment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	record, err := scanEnrollmentRecord(s.DB.QueryRowContext(r.Context(), `SELECT `+enrollmentRecordColumns+`
- FROM relay_node_enrollments WHERE project_id=$1 AND id=$2`, r.PathValue("project"), r.PathValue("id")))
+ FROM node_enrollments WHERE project_id=$1 AND id=$2`, r.PathValue("project"), r.PathValue("id")))
 	if errors.Is(err, sql.ErrNoRows) {
 		err = &releaseError{Status: 404, Message: "当前环境不存在该首次接入票据"}
 	}
@@ -97,7 +97,7 @@ func (s *Service) revokeEnrollment(r *http.Request, actor string) (agentproto.En
 		return agentproto.EnrollRecord{}, err
 	}
 	record, err := scanEnrollmentRecord(tx.QueryRowContext(ctx, `SELECT `+enrollmentRecordColumns+`
- FROM relay_node_enrollments WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id))
+ FROM node_enrollments WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return record, &releaseError{Status: 404, Message: "当前环境不存在该首次接入票据"}
 	}
@@ -110,7 +110,7 @@ func (s *Service) revokeEnrollment(r *http.Request, actor string) (agentproto.En
 	case "revoked", "expired":
 		return record, nil
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE relay_node_enrollments
+	_, err = tx.ExecContext(ctx, `UPDATE node_enrollments
  SET status='revoked',credential_hash=NULL,revoked_at=clock_timestamp() WHERE id=$1`, id)
 	if err == nil {
 		err = audit(ctx, tx, project, actor, "node.enrollment.revoke", id)
@@ -174,7 +174,7 @@ func (s *Service) completeEnrollment(r *http.Request, id, name, address, agentSH
 	var project, actor, nodeID, expected string
 	err := s.DB.QueryRowContext(ctx, `SELECT project_id,actor,node_id,
  CASE WHEN $2 THEN coalesce(credential_hash,'') ELSE token_hash END
- FROM relay_node_enrollments WHERE id=$1`, id, observe).Scan(&project, &actor, &nodeID, &expected)
+ FROM node_enrollments WHERE id=$1`, id, observe).Scan(&project, &actor, &nodeID, &expected)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (!enrollmentHashEqual(expected, token) || observe && presentedNode != nodeID) {
 		return agentproto.EnrollRecord{}, denied
 	}
@@ -188,7 +188,7 @@ func (s *Service) completeEnrollment(r *http.Request, id, name, address, agentSH
 	defer tx.Rollback()
 	// User first, then environment, as with local administrative writes.
 	var accountVersion string
-	err = tx.QueryRowContext(ctx, `SELECT u.xmin::text FROM users u WHERE u.id=$1 AND `+activeLocalAccount+` FOR SHARE`, actor).Scan(&accountVersion)
+	err = tx.QueryRowContext(ctx, `SELECT u.xmin::text FROM iam_users u WHERE u.id=$1 AND `+activeLocalAccount+` FOR SHARE`, actor).Scan(&accountVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return agentproto.EnrollRecord{}, &releaseError{Status: 403, Message: "签发账号已停用"}
 	}
@@ -226,7 +226,7 @@ func (s *Service) completeEnrollment(r *http.Request, id, name, address, agentSH
 	}
 	if !observe || record.Status != "online" {
 		var expired bool
-		err = tx.QueryRowContext(ctx, "SELECT expires_at<=clock_timestamp() FROM relay_node_enrollments WHERE id=$1", id).Scan(&expired)
+		err = tx.QueryRowContext(ctx, "SELECT expires_at<=clock_timestamp() FROM node_enrollments WHERE id=$1", id).Scan(&expired)
 		if err != nil {
 			return agentproto.EnrollRecord{}, err
 		}
@@ -241,7 +241,7 @@ func (s *Service) completeEnrollment(r *http.Request, id, name, address, agentSH
 		err = s.activateEnrollment(ctx, tx, record, node)
 		record.Status = "online"
 	default:
-		err = advanceEnrollment(ctx, tx, `UPDATE relay_node_enrollments SET status='claimed',credential_hash=$2,claimed_at=clock_timestamp()
+		err = advanceEnrollment(ctx, tx, `UPDATE node_enrollments SET status='claimed',credential_hash=$2,claimed_at=clock_timestamp()
  WHERE id=$1 AND status='issued' AND expires_at>clock_timestamp()`, id, credential)
 		record.Status = "claimed"
 	}
@@ -260,7 +260,7 @@ func loadLockedEnrollment(ctx context.Context, tx *sql.Tx, project, id string) (
 	err := tx.QueryRowContext(ctx, `SELECT id,node_id,node_name,node_address,node_environment,status,expires_at,
  actor,actor_version,membership_version,project_revision,target_revision,node_version,cmdb_app,cmdb_asset,
  token_hash,agent_sha256,coalesce(credential_hash,''),expires_at<=clock_timestamp()
- FROM relay_node_enrollments WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id).
+ FROM node_enrollments WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id).
 		Scan(&record.ID, &record.NodeID, &record.Name, &record.Address, &record.Environment, &record.Status, &record.ExpiresAt,
 			&record.binding.actor, &record.binding.actorVersion, &record.binding.membershipVersion, &record.binding.projectRevision,
 			&record.binding.targetRevision, &record.binding.nodeVersion, &record.binding.app, &record.binding.asset, &record.tokenHash,
@@ -328,11 +328,11 @@ func (s *Service) activateEnrollment(ctx context.Context, tx *sql.Tx, record sto
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET token_hash=$2,last_seen=clock_timestamp(),
+	if _, err := tx.ExecContext(ctx, `UPDATE node_agents SET token_hash=$2,last_seen=clock_timestamp(),
  host_asset_id=CASE WHEN $3<>'' THEN $3 ELSE host_asset_id END WHERE id=$1`, node.id, record.credential, record.binding.asset); err != nil {
 		return err
 	}
-	return advanceEnrollment(ctx, tx, `UPDATE relay_node_enrollments SET status='online',observed_at=clock_timestamp()
+	return advanceEnrollment(ctx, tx, `UPDATE node_enrollments SET status='online',observed_at=clock_timestamp()
  WHERE id=$1 AND status='claimed' AND expires_at>clock_timestamp()`, record.ID)
 }
 

@@ -37,7 +37,7 @@ func TestLegacyEnvironmentWriteLockIsolation(t *testing.T) {
 		body                      func(string) portalInput
 		ok                        func(portalInput) bool
 	}{
-		{"configcenter", "config_labels", httpx.LegacyPrefix + "/config/api/metasource/save",
+		{"configcenter", "config_master_data", httpx.LegacyPrefix + "/config/api/metasource/save",
 			"payload->>'sourceName'", 785821901659,
 			func(name string) portalInput {
 				return portalInput{"sourceName": name, "sourceType": "enterprise", "sourceObj": portalInput{"data": name}, "parentId": "default", "parentCode": "default", "isUsed": "yes"}

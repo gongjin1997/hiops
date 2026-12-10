@@ -13,7 +13,6 @@ import (
 	deploypkg "hiops/internal/deploy"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
-	"hiops/internal/store"
 )
 
 func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
@@ -105,8 +104,8 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec("INSERT INTO "+store.LegacyTablePrefix+"config_file(id,appid,group_name,file_name,current_version) VALUES($1,'another-application','fixture', $2,0)", sameSchemaForeign, name)
-	exec("INSERT INTO "+store.LegacyTablePrefix+"config_revision(file_id,revision,contents) VALUES($1,0,$2)", sameSchemaForeign, foreignContents)
+	exec("INSERT INTO config_files(id,appid,group_name,file_name,current_version) VALUES($1,'another-application','fixture', $2,0)", sameSchemaForeign, name)
+	exec("INSERT INTO config_file_revisions(file_id,revision,contents) VALUES($1,0,$2)", sameSchemaForeign, foreignContents)
 
 	raw, err := json.Marshal([]deploypkg.IACFileRule{
 		{Environment: env, App: app, User: "fixture", Source: "stack-config", Reference: conf, Destination: dir + "/" + name, Mode: "0640"},
@@ -196,8 +195,7 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	}
 	call(http.MethodHead, source+"?confId="+conf, nil, readers, nil, 403)
 
-	exec("INSERT INTO nodes(id,project_id,name,environment,address,token_hash,last_seen) VALUES($1,$2,$3,'staging',$4,$5,clock_timestamp())",
-		"test-config-node", env, host, address, releaseHash([]byte("private-local-fixture-node-token")))
+	exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen) VALUES($1,$2,$3,'staging',$4,$5,clock_timestamp())", "test-config-node", env, host, address, releaseHash([]byte("private-local-fixture-node-token")))
 	model := ok(http.MethodPost, deploypkg.Prefix+"/save", portalInput{"amName": "Fixture config publication", "amVersion": "1",
 		"amType": "app", "share": "N", "steps": []portalInput{{"stepType": "startStep", "stepName": "Start"}}}, owners)["data"]
 	group := ok(http.MethodPost, deploypkg.StackPrefix+"/addGroup", portalInput{"groupName": "StackAccessFixture",
@@ -223,7 +221,7 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	assertJobs := func(n int) {
 		t.Helper()
 		var queue, work, logs int
-		if err := s.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM `+store.LegacyTablePrefix+`basic_jobs WHERE starts_with(fingerprint,$1)),
+		if err := s.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM ops_basic_jobs WHERE starts_with(fingerprint,$1)),
  (SELECT count(*) FROM deploy_stack_config_works),
  (SELECT count(*) FROM deploy_stack_logs WHERE family='dp_stack_log_t')`, stackConfigFileFingerprintPrefix).Scan(&queue, &work, &logs); err != nil ||
 			queue != n || work != n || logs != n {
@@ -275,7 +273,7 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	assertConsumed := func(expected bool) {
 		t.Helper()
 		var used bool
-		if err := s.DB.QueryRowContext(ctx, "SELECT consumed_at IS NOT NULL FROM "+store.LegacyTablePrefix+"operation_risk_orders WHERE id=$1", number).Scan(&used); err != nil || used != expected {
+		if err := s.DB.QueryRowContext(ctx, "SELECT consumed_at IS NOT NULL FROM approval_risk_orders WHERE id=$1", number).Scan(&used); err != nil || used != expected {
 			t.Fatalf("unexpected one-time permit state: %t %v", used, err)
 		}
 	}

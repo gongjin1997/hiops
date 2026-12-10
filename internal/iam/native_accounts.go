@@ -92,7 +92,7 @@ func (s *Service) listNativeAccounts(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.accountAdmin(w, r); !ok {
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), "SELECT "+accountColumns+" FROM users WHERE id<>'demo-user' ORDER BY username")
+	rows, err := s.DB.QueryContext(r.Context(), "SELECT "+accountColumns+" FROM iam_users WHERE id<>'demo-user' ORDER BY username")
 	if err != nil {
 		internalError(w, err)
 		return
@@ -156,7 +156,7 @@ func issueAccountCode(ctx context.Context, tx *sql.Tx, a nativeAccount, purpose 
 		validity = "1 hour"
 	}
 	result := accountCredential{Account: a, Code: code}
-	err := tx.QueryRowContext(ctx, `INSERT INTO account_credentials(user_id,digest,purpose,expires_at) VALUES($1,$2,$3,clock_timestamp()+$4::interval)
+	err := tx.QueryRowContext(ctx, `INSERT INTO iam_account_credentials(user_id,digest,purpose,expires_at) VALUES($1,$2,$3,clock_timestamp()+$4::interval)
 	ON CONFLICT(user_id) DO UPDATE SET digest=EXCLUDED.digest,purpose=EXCLUDED.purpose,expires_at=EXCLUDED.expires_at RETURNING expires_at`, a.ID, tokenDigest(code), purpose, validity).Scan(&result.ExpiresAt)
 	return result, err
 }
@@ -216,7 +216,7 @@ func provisionLocalAccount(ctx context.Context, tx *sql.Tx, actor, username, nam
 	if !usernamePattern.MatchString(username) || !validLabel(name) || username == "demo" {
 		return accountCredential{}, &releaseError{Status: 422, Message: "请输入有效的本地账号和姓名"}
 	}
-	a, err := readAccount(tx.QueryRowContext(ctx, `INSERT INTO users(id,username,name,password_hash,is_admin,account_status) VALUES ($1,$2,$3,'pending-activation',$4,'pending') ON CONFLICT(username) DO NOTHING RETURNING `+accountColumns, uid(), username, name, isAdmin))
+	a, err := readAccount(tx.QueryRowContext(ctx, `INSERT INTO iam_users(id,username,name,password_hash,is_admin,account_status) VALUES ($1,$2,$3,'pending-activation',$4,'pending') ON CONFLICT(username) DO NOTHING RETURNING `+accountColumns, uid(), username, name, isAdmin))
 	if errors.Is(err, sql.ErrNoRows) {
 		return accountCredential{}, &releaseError{Status: 409, Message: "登录名已存在"}
 	}
@@ -245,7 +245,7 @@ func provisionLocalAccountWithPassword(ctx context.Context, tx *sql.Tx, actor, u
 		return accountCredential{}, err
 	}
 	a, err := readAccount(tx.QueryRowContext(ctx, `
-INSERT INTO users(id,username,name,email,password_hash,is_admin,account_status,password_updated_at,must_change_password)
+INSERT INTO iam_users(id,username,name,email,password_hash,is_admin,account_status,password_updated_at,must_change_password)
 VALUES ($1,$2,$3,$4,$5,$6,'active',clock_timestamp(),$7)
 ON CONFLICT(username) DO NOTHING RETURNING `+accountColumns, uid(), username, name, email, hash, isAdmin, mustChange))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -272,7 +272,7 @@ func retainAccountAdmin(ctx context.Context, tx *sql.Tx, actor string, a nativeA
 		return nil
 	}
 	var another bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users u WHERE u.id<>$1 AND u.is_admin AND `+activeLocalAccount+`)`, a.ID).Scan(&another)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM iam_users u WHERE u.id<>$1 AND u.is_admin AND `+activeLocalAccount+`)`, a.ID).Scan(&another)
 	if err == nil && !another {
 		return &releaseError{Status: 409, Message: "需保留一名可登录的本地平台管理员"}
 	}
@@ -290,7 +290,7 @@ func (s *Service) modifyNativeAccount(w http.ResponseWriter, r *http.Request, up
 	}
 	defer tx.Rollback()
 	ctx := r.Context()
-	a, err := readAccount(tx.QueryRowContext(ctx, "SELECT "+accountColumns+" FROM users WHERE id=$1 AND id<>'demo-user' FOR NO KEY UPDATE", r.PathValue("account")))
+	a, err := readAccount(tx.QueryRowContext(ctx, "SELECT "+accountColumns+" FROM iam_users WHERE id=$1 AND id<>'demo-user' FOR NO KEY UPDATE", r.PathValue("account")))
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 404, "账号不存在")
 		return
@@ -311,7 +311,7 @@ func (s *Service) modifyNativeAccount(w http.ResponseWriter, r *http.Request, up
 			return
 		}
 		var current string
-		err = tx.QueryRowContext(ctx, "SELECT password_hash FROM users WHERE id=$1", a.ID).Scan(&current)
+		err = tx.QueryRowContext(ctx, "SELECT password_hash FROM iam_users WHERE id=$1", a.ID).Scan(&current)
 		if err != nil {
 			internalError(w, err)
 			return
@@ -326,9 +326,9 @@ func (s *Service) modifyNativeAccount(w http.ResponseWriter, r *http.Request, up
 			}
 		}
 		a.Status = "pending"
-		_, err = tx.ExecContext(ctx, "UPDATE users SET password_hash=$2,account_status='pending',must_change_password=false,locked_until=NULL WHERE id=$1", a.ID, marker)
+		_, err = tx.ExecContext(ctx, "UPDATE iam_users SET password_hash=$2,account_status='pending',must_change_password=false,locked_until=NULL WHERE id=$1", a.ID, marker)
 		if err == nil {
-			_, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE user_id=$1", a.ID)
+			_, err = tx.ExecContext(ctx, "DELETE FROM iam_sessions WHERE user_id=$1", a.ID)
 		}
 		if err == nil {
 			result, err = issueAccountCode(ctx, tx, a, purpose)
@@ -375,16 +375,16 @@ func updateLocalAccount(ctx context.Context, tx *sql.Tx, actor string, a nativeA
 	if update.Enabled != nil && !*update.Enabled {
 		a.Status = "disabled"
 		action = "account.disable"
-		_, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE user_id=$1", a.ID)
+		_, err = tx.ExecContext(ctx, "DELETE FROM iam_sessions WHERE user_id=$1", a.ID)
 		if err == nil {
-			_, err = tx.ExecContext(ctx, "DELETE FROM account_credentials WHERE user_id=$1", a.ID)
+			_, err = tx.ExecContext(ctx, "DELETE FROM iam_account_credentials WHERE user_id=$1", a.ID)
 		}
 	} else if update.Enabled != nil && *update.Enabled && a.Status == "disabled" {
-		err = tx.QueryRowContext(ctx, "SELECT CASE WHEN password_hash IN ('pending-reset','pending-activation') THEN 'pending' ELSE 'active' END FROM users WHERE id=$1", a.ID).Scan(&a.Status)
+		err = tx.QueryRowContext(ctx, "SELECT CASE WHEN password_hash IN ('pending-reset','pending-activation') THEN 'pending' ELSE 'active' END FROM iam_users WHERE id=$1", a.ID).Scan(&a.Status)
 		action = "account.enable"
 	}
 	if err == nil {
-		_, err = tx.ExecContext(ctx, "UPDATE users SET name=$2,is_admin=$3,account_status=$4 WHERE id=$1", a.ID, a.Name, a.IsAdmin, a.Status)
+		_, err = tx.ExecContext(ctx, "UPDATE iam_users SET name=$2,is_admin=$3,account_status=$4 WHERE id=$1", a.ID, a.Name, a.IsAdmin, a.Status)
 	}
 	if err == nil && update.IsAdmin != nil {
 		err = SyncLegacyPlatformAdminBindingTx(ctx, tx, a.ID, a.IsAdmin, actor)
@@ -429,7 +429,7 @@ func (s *Service) activateNativeAccount(w http.ResponseWriter, r *http.Request) 
 	ctx := r.Context()
 	digest := tokenDigest(in.Code)
 	var id string
-	err := s.DB.QueryRowContext(ctx, "SELECT user_id FROM account_credentials WHERE digest=$1 AND expires_at>now()", digest).Scan(&id)
+	err := s.DB.QueryRowContext(ctx, "SELECT user_id FROM iam_account_credentials WHERE digest=$1 AND expires_at>now()", digest).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		invalid()
 		return
@@ -450,7 +450,7 @@ func (s *Service) activateNativeAccount(w http.ResponseWriter, r *http.Request) 
 	}
 	defer tx.Rollback()
 	var status string
-	err = tx.QueryRowContext(ctx, "SELECT account_status FROM users WHERE id=$1 FOR NO KEY UPDATE", id).Scan(&status)
+	err = tx.QueryRowContext(ctx, "SELECT account_status FROM iam_users WHERE id=$1 FOR NO KEY UPDATE", id).Scan(&status)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -460,7 +460,7 @@ func (s *Service) activateNativeAccount(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var purpose string
-	err = tx.QueryRowContext(ctx, "DELETE FROM account_credentials WHERE user_id=$1 AND digest=$2 AND expires_at>clock_timestamp() RETURNING purpose", id, digest).Scan(&purpose)
+	err = tx.QueryRowContext(ctx, "DELETE FROM iam_account_credentials WHERE user_id=$1 AND digest=$2 AND expires_at>clock_timestamp() RETURNING purpose", id, digest).Scan(&purpose)
 	if errors.Is(err, sql.ErrNoRows) {
 		invalid()
 		return
@@ -473,7 +473,7 @@ func (s *Service) activateNativeAccount(w http.ResponseWriter, r *http.Request) 
 		changeHTTP(w, err)
 		return
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE users SET password_hash=$2,account_status='active',password_updated_at=clock_timestamp(),must_change_password=false,locked_until=NULL WHERE id=$1", id, hash)
+	_, err = tx.ExecContext(ctx, "UPDATE iam_users SET password_hash=$2,account_status='active',password_updated_at=clock_timestamp(),must_change_password=false,locked_until=NULL WHERE id=$1", id, hash)
 	if err == nil {
 		err = accountEvent(ctx, tx, id, id, "credential.consume."+purpose)
 	}
@@ -503,7 +503,7 @@ func (s *Service) revokeSessions(w http.ResponseWriter, r *http.Request) {
 		changeHTTP(w, err)
 		return
 	}
-	_, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE user_id=$1", actor.ID)
+	_, err = tx.ExecContext(ctx, "DELETE FROM iam_sessions WHERE user_id=$1", actor.ID)
 	if err == nil {
 		err = accountEvent(ctx, tx, actor.ID, actor.ID, "session.revoke_all")
 	}
@@ -537,7 +537,7 @@ func (s *Service) changePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var previous string
-	err := s.DB.QueryRowContext(ctx, "SELECT u.password_hash FROM users u WHERE u.id=$1 AND "+activeLocalAccount, actor.ID).Scan(&previous)
+	err := s.DB.QueryRowContext(ctx, "SELECT u.password_hash FROM iam_users u WHERE u.id=$1 AND "+activeLocalAccount, actor.ID).Scan(&previous)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 401, "会话已结束，请重新登录")
 		return
@@ -578,9 +578,9 @@ func (s *Service) changePassword(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE users SET password_hash=$2, password_updated_at=clock_timestamp(), must_change_password=false WHERE id=$1", actor.ID, next)
+	_, err = tx.ExecContext(ctx, "UPDATE iam_users SET password_hash=$2, password_updated_at=clock_timestamp(), must_change_password=false WHERE id=$1", actor.ID, next)
 	if err == nil {
-		_, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE user_id=$1", actor.ID)
+		_, err = tx.ExecContext(ctx, "DELETE FROM iam_sessions WHERE user_id=$1", actor.ID)
 	}
 	if err == nil {
 		err = accountEvent(ctx, tx, actor.ID, actor.ID, "credential.change")

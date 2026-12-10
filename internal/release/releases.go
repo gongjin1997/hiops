@@ -252,7 +252,7 @@ func loadReleaseNodes(ctx context.Context, tx *sql.Tx, releases []ReleaseRecord)
 		return nil
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT t.release_id,t.id,t.node_id,t.node_name,t.status,t.attempt,t.progress,t.message,t.result_uncertain,t.updated_at
-FROM relay_release_tasks t JOIN relay_releases r ON r.id=t.release_id
+FROM release_tasks t JOIN release_records r ON r.id=t.release_id
 WHERE r.project_id=$1 AND t.release_id=ANY($2) ORDER BY t.queue_seq`, releases[0].ProjectID, pq.Array(releaseIDs(releases)))
 	if err != nil {
 		return err
@@ -282,7 +282,7 @@ func releaseIDs(releases []ReleaseRecord) []string {
 
 func loadReleaseEvents(ctx context.Context, tx *sql.Tx, release *ReleaseRecord) error {
 	rows, err := tx.QueryContext(ctx, `SELECT seq,COALESCE(task_id,''),COALESCE(node_id,''),kind,status,progress,message,created_at
-FROM (SELECT * FROM relay_release_events WHERE release_id=$1 ORDER BY seq DESC LIMIT 500) e ORDER BY seq`, release.ID)
+FROM (SELECT * FROM release_events WHERE release_id=$1 ORDER BY seq DESC LIMIT 500) e ORDER BY seq`, release.ID)
 	if err != nil {
 		return err
 	}
@@ -303,7 +303,7 @@ func (s *Service) readReleaseDetail(ctx context.Context, project, id string) (Re
 		return ReleaseRecord{}, err
 	}
 	defer tx.Rollback()
-	release, err := readRelease(tx.QueryRowContext(ctx, `SELECT `+releaseColumns+` FROM relay_releases WHERE project_id=$1 AND id=$2`, project, id))
+	release, err := readRelease(tx.QueryRowContext(ctx, `SELECT `+releaseColumns+` FROM release_records WHERE project_id=$1 AND id=$2`, project, id))
 	if err != nil {
 		return release, err
 	}
@@ -436,7 +436,7 @@ func findReleaseRequest(ctx context.Context, tx *sql.Tx, project, actor, key, fi
 		return "", nil
 	}
 	var id, existing string
-	err := tx.QueryRowContext(ctx, `SELECT id,request_hash FROM relay_releases WHERE project_id=$1 AND requested_by=$2 AND idempotency_key=$3`, project, actor, key).Scan(&id, &existing)
+	err := tx.QueryRowContext(ctx, `SELECT id,request_hash FROM release_records WHERE project_id=$1 AND requested_by=$2 AND idempotency_key=$3`, project, actor, key).Scan(&id, &existing)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -498,8 +498,8 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 	var rawConfig []byte
 	err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
 		return tx.QueryRowContext(ctx, `SELECT f.id, r.contents, r.content_encoding
- FROM `+store.LegacyTablePrefix+`config_revision r
- JOIN `+store.LegacyTablePrefix+`config_file f ON f.id = r.file_id
+ FROM config_file_revisions r
+ JOIN config_files f ON f.id = r.file_id
  WHERE r.version_id = $1
    AND (
      (f.file_kind = 'release' AND f.project_id = $2 AND f.environment = $3)
@@ -527,7 +527,7 @@ func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project, environment st
 	targets := make([]ReleaseTarget, 0, len(ids))
 	for _, id := range ids {
 		target := ReleaseTarget{ID: id}
-		err := tx.QueryRowContext(ctx, `SELECT name FROM nodes WHERE project_id=$1 AND id=$2 AND environment=$3 AND disabled_at IS NULL AND retired_at IS NULL AND NOT EXISTS(SELECT 1 FROM inventory_assets a WHERE a.project_id=$1 AND a.node_id=$2 AND a.retired_at IS NOT NULL)`, project, id, environment).Scan(&target.Name)
+		err := tx.QueryRowContext(ctx, `SELECT name FROM node_agents WHERE project_id=$1 AND id=$2 AND environment=$3 AND disabled_at IS NULL AND retired_at IS NULL AND NOT EXISTS(SELECT 1 FROM cmdb_inventory_assets a WHERE a.project_id=$1 AND a.node_id=$2 AND a.retired_at IS NOT NULL)`, project, id, environment).Scan(&target.Name)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "所选节点必须属于当前环境和部署目标"}
 		}
@@ -547,16 +547,15 @@ func (s *Service) InsertRelease(ctx context.Context, tx *sql.Tx, project, actor,
 		return "", err
 	}
 	id := store.UID()
-	_, err := tx.ExecContext(ctx, `INSERT INTO relay_releases
+	_, err := tx.ExecContext(ctx, `INSERT INTO release_records
 (id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,operation,source_release_id,requested_by,idempotency_key,request_hash,package_format)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NULLIF($16,''),$17,NULLIF($18,''),$19,$20)`,
-		id, project, input.Name, input.Application, input.Environment, payload.ArtifactID, payload.ArtifactName, payload.ArtifactVersion, payload.Filename, payload.SHA256,
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NULLIF($16,''),$17,NULLIF($18,''),$19,$20)`, id, project, input.Name, input.Application, input.Environment, payload.ArtifactID, payload.ArtifactName, payload.ArtifactVersion, payload.Filename, payload.SHA256,
 		payload.Size, payload.ConfigVersionID, payload.Config, payload.ConfigSHA256, operation, source, actor, key, fingerprint, payload.PackageFormat)
 	if err != nil {
 		return "", err
 	}
 	for _, target := range targets {
-		_, err := tx.ExecContext(ctx, `INSERT INTO relay_release_tasks(id,release_id,node_id,node_name,expected_task_id) VALUES ($1,$2,$3,$4,NULLIF($5,''))`, store.UID(), id, target.ID, target.Name, target.ExpectedTask)
+		_, err := tx.ExecContext(ctx, `INSERT INTO release_tasks(id,release_id,node_id,node_name,expected_task_id) VALUES ($1,$2,$3,$4,NULLIF($5,''))`, store.UID(), id, target.ID, target.Name, target.ExpectedTask)
 		if err != nil {
 			return "", err
 		}
@@ -653,7 +652,7 @@ func (s *Service) reserveRelease(ctx context.Context, tx *sql.Tx, project, actor
 }
 
 func addReleaseEvent(ctx context.Context, tx *sql.Tx, release, task, node, kind, status string, progress int, message string) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO relay_release_events(release_id,task_id,node_id,kind,status,progress,message)
+	_, err := tx.ExecContext(ctx, `INSERT INTO release_events(release_id,task_id,node_id,kind,status,progress,message)
 VALUES ($1,NULLIF($2,''),NULLIF($3,''),$4,$5,$6,$7)`, release, task, node, kind, status, progress, message)
 	return err
 }

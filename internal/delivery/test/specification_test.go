@@ -37,9 +37,6 @@ func copySpecification(row wire.Object, field string, value any) wire.Object {
 func TestSpecificationParity(t *testing.T) {
 	db, srv := provisionPreparation(t)
 	seedPreparation(t, db)
-	if _, err := db.Exec(delivery.SpecificationSchema); err != nil {
-		t.Fatal(err)
-	}
 	p := preparationSuite{t: t, clients: []preparationClient{{srv.URL, map[string]string{}}}}
 	path := delivery.SpecificationPrefix
 	first := specificationFixture("Capacity")
@@ -298,7 +295,7 @@ func TestSpecificationUsesCatalogTransactionLock(t *testing.T) {
 	if err := preparation.LockCatalog(t.Context(), tx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(`DELETE FROM legacy_deploy_service_list WHERE id='service-A'`); err != nil {
+	if _, err := tx.Exec(`DELETE FROM delivery_services WHERE id='service-A'`); err != nil {
 		t.Fatal(err)
 	}
 	input, _ := json.Marshal(specificationFixture("RemovedCatalog"))
@@ -347,7 +344,7 @@ func TestSpecificationUsesCatalogTransactionLock(t *testing.T) {
 		t.Fatalf("expected committed catalog deletion to prevent the specification write, got %+v", got)
 	}
 	var rows int
-	if err := db.QueryRow(`SELECT count(*) FROM legacy_deploy_service_specification WHERE parameter_name='RemovedCatalog'`).Scan(&rows); err != nil || rows != 0 {
+	if err := db.QueryRow(`SELECT count(*) FROM delivery_service_specifications WHERE parameter_name='RemovedCatalog'`).Scan(&rows); err != nil || rows != 0 {
 		t.Fatalf("specification referenced a deleted catalog key: %d, %v", rows, err)
 	}
 }

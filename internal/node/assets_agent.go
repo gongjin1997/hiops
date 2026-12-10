@@ -28,7 +28,7 @@ func (s *Service) recordReleaseAgentInventory(w http.ResponseWriter, r *http.Req
 	}
 	defer tx.Rollback()
 	var name, address string
-	if err := tx.QueryRowContext(ctx, "SELECT name,coalesce(address,'') FROM nodes WHERE id=$1 AND project_id=$2", agent.ID, agent.Project).Scan(&name, &address); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT name,coalesce(address,'') FROM node_agents WHERE id=$1 AND project_id=$2", agent.ID, agent.Project).Scan(&name, &address); err != nil {
 		respondReleaseError(w, err)
 		return
 	}

@@ -97,10 +97,15 @@ func MigrateLegacyAuditsTx(ctx context.Context, controlTx, envTx *sql.Tx, projec
 		}
 	}
 
+	usersTable := "iam_users"
+	if controlTx != nil && !auditTableExists(ctx, controlTx, "iam_users") && auditTableExists(ctx, controlTx, "users") {
+		usersTable = "users"
+	}
+
 	// 2. account_events -> audit_platform_logs
 	if controlTx != nil && auditTableExists(ctx, controlTx, "account_events") {
 		rows, err := controlTx.QueryContext(ctx, `SELECT e.id, e.actor, coalesce(u.name, e.actor), e.subject, e.action, e.at
-			FROM account_events e LEFT JOIN users u ON u.id=e.actor ORDER BY e.id ASC`)
+			FROM account_events e LEFT JOIN `+usersTable+` u ON u.id=e.actor ORDER BY e.id ASC`)
 		if err != nil {
 			return nil, err
 		}
@@ -151,7 +156,7 @@ func MigrateLegacyAuditsTx(ctx context.Context, controlTx, envTx *sql.Tx, projec
 	// 3. audit_events -> audit_env_events (or audit_platform_logs for platform actions)
 	if controlTx != nil && auditTableExists(ctx, controlTx, "audit_events") {
 		q := `SELECT e.id, e.project_id, e.actor, coalesce(u.name, e.actor), e.action, e.target, e.created_at
-			FROM audit_events e LEFT JOIN users u ON u.id=e.actor`
+			FROM audit_events e LEFT JOIN ` + usersTable + ` u ON u.id=e.actor`
 		args := []any{}
 		if project != "" {
 			q += ` WHERE e.project_id=$1`

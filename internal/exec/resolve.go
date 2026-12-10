@@ -36,9 +36,9 @@ func ResolveHostChannelsTx(ctx context.Context, tx *sql.Tx, project string, targ
 		}
 		var nodeRetired bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
-			SELECT 1 FROM nodes n
+			SELECT 1 FROM node_agents n
 			WHERE n.project_id=$1 AND n.name=$2 AND ($3='' OR n.address=$3)
-			  AND (n.retired_at IS NOT NULL OR EXISTS(SELECT 1 FROM inventory_assets a WHERE a.project_id=$1 AND a.node_id=n.id AND a.retired_at IS NOT NULL))
+			  AND (n.retired_at IS NOT NULL OR EXISTS(SELECT 1 FROM cmdb_inventory_assets a WHERE a.project_id=$1 AND a.node_id=n.id AND a.retired_at IS NOT NULL))
 		)`, project, resolved.HostName, resolved.Address).Scan(&nodeRetired); err != nil {
 			return nil, err
 		}
@@ -49,9 +49,8 @@ func ResolveHostChannelsTx(ctx context.Context, tx *sql.Tx, project string, targ
 			out[i] = resolved
 			continue
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id,environment,token_hash FROM nodes
- WHERE project_id=$1 AND name=$2 AND ($3='' OR address=$3) AND disabled_at IS NULL AND retired_at IS NULL LIMIT 2 FOR SHARE`,
-			project, resolved.HostName, resolved.Address)
+		rows, err := tx.QueryContext(ctx, `SELECT id,environment,token_hash FROM node_agents
+ WHERE project_id=$1 AND name=$2 AND ($3='' OR address=$3) AND disabled_at IS NULL AND retired_at IS NULL LIMIT 2 FOR SHARE`, project, resolved.HostName, resolved.Address)
 		if err != nil {
 			return nil, err
 		}

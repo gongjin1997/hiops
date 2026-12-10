@@ -338,7 +338,7 @@ func (s *Service) readFlow(w http.ResponseWriter, r *http.Request) {
 		httpx.InventoryError(w, e)
 		return
 	}
-	events, e := store.ProjectRows(ctx, tx, "SELECT f.seq,f.step,f.action,COALESCE(u.name,f.actor) AS actor,f.reason,f.at FROM flow_events f LEFT JOIN users u ON u.id=f.actor WHERE f.project_id=$1 AND f.run_id=$2 ORDER BY f.seq", p, id)
+	events, e := store.ProjectRows(ctx, tx, "SELECT f.seq,f.step,f.action,COALESCE(u.name,f.actor) AS actor,f.reason,f.at FROM flow_events f LEFT JOIN iam_users u ON u.id=f.actor WHERE f.project_id=$1 AND f.run_id=$2 ORDER BY f.seq", p, id)
 	if e != nil {
 		httpx.InventoryError(w, e)
 		return
@@ -448,7 +448,7 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 	if e = json.Unmarshal(raw, &spec); e != nil {
 		return e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT s.key,s.state,COALESCE(r.status,''),COALESCE(c.state,'') FROM flow_steps s LEFT JOIN relay_releases r ON r.id=s.release_id LEFT JOIN change_plans c ON c.id=s.change_id WHERE s.project_id=$1 AND s.run_id=$2`, p, id)
+	rows, e := tx.QueryContext(ctx, `SELECT s.key,s.state,COALESCE(r.status,''),COALESCE(c.state,'') FROM flow_steps s LEFT JOIN release_records r ON r.id=s.release_id LEFT JOIN release_change_plans c ON c.id=s.change_id WHERE s.project_id=$1 AND s.run_id=$2`, p, id)
 	if e != nil {
 		return e
 	}

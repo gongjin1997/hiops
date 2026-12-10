@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/lib/pq"
-	"hiops/internal/store"
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/install"
@@ -36,7 +35,7 @@ func (s Service) ReconcileLocalControls(ctx context.Context, app string, authori
       THEN d.payload->'taskList' ELSE '[]'::jsonb END) ref
     WHERE lower(ref->>'taskType') IN ('startstep','sleepstep','app','common'))`
 	const privateWork = ` OR (d.payload->>'runtimeGlobalWork'='true' AND EXISTS (
-    SELECT 1 FROM ` + store.LegacyTablePrefix + `appmodel_runtime_work w
+    SELECT 1 FROM deploy_runtime_works w
     WHERE w.job_id=d.id AND w.app_id=$2 AND w.actor=d.payload->>'createBy'))`
 	const order = `) ORDER BY coalesce(d.payload->>'controlCheckedAt',''),d.seq LIMIT 12`
 	cutoff := contract.WorkerTimestamp(time.Now().Add(-contract.ControlPollDelay))
@@ -177,7 +176,7 @@ func (s Service) AdvanceLocalControl(ctx context.Context, app, id, actor string,
 		// Stopped jobs may observe an already dispatched item. They never
 		// advance to another task or issue a new write.
 		var id string
-		err = tx.QueryRowContext(ctx, `SELECT pending_task FROM `+store.LegacyTablePrefix+`appmodel_runtime_work
+		err = tx.QueryRowContext(ctx, `SELECT pending_task FROM deploy_runtime_works
  WHERE job_id=$1 AND app_id=$2 AND actor=$3 AND pending_task IS NOT NULL`, job.String("jobId"), app, actor).Scan(&id)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):

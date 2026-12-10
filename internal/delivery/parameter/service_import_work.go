@@ -15,7 +15,6 @@ import (
 	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 )
 
 //go:embed service_parameter_import_work.sql
@@ -90,7 +89,7 @@ func claimParameterImport(ctx context.Context, db *sql.DB, opts wire.Options) (p
 	defer tx.Rollback()
 	err = tx.QueryRowContext(ctx, `SELECT q.id,q.project,q.version,q.file_path,q.actor,
  COALESCE(q.environment,''),COALESCE(q.application,''),COALESCE(q.source_binding,'')
- FROM `+store.LegacyTablePrefix+`service_parameter_import_work q
+ FROM delivery_parameter_import_works q
  WHERE q.is_head AND (q.lease IS NULL OR (q.lease IS NOT NULL AND q.expires<=statement_timestamp()))
  ORDER BY q.id LIMIT 1 FOR UPDATE OF q SKIP LOCKED`).Scan(
 		&job.id, &job.project, &job.version, &job.file, &job.user, &job.environment, &job.app, &job.source)
@@ -107,15 +106,15 @@ func claimParameterImport(ctx context.Context, db *sql.DB, opts wire.Options) (p
 		job.environment, job.app, job.source = opts.ParameterImport.Environment, opts.ParameterImport.Application, parameterSourceBinding(opts)
 	}
 	job.lease = rand.Text()
-	_, err = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`service_parameter_import_work
+	_, err = tx.ExecContext(ctx, `UPDATE delivery_parameter_import_works
  SET environment=$2,application=$3,source_binding=$4,lease=$5,expires=clock_timestamp()+$6*interval '1 millisecond'
  WHERE id=$1`, job.id, job.environment, job.app, job.source, job.lease, parameterImportLease.Milliseconds())
 	if err != nil {
 		return job, nil, err
 	}
 	var actual, prep string
-	err = tx.QueryRowContext(ctx, `SELECT p.version,COALESCE(d.deploy_preparation,'') FROM legacy_deploy_project p
- LEFT JOIN legacy_deploy_progress d ON d.id=p.id WHERE p.id=$1`, job.project).Scan(&actual, &prep)
+	err = tx.QueryRowContext(ctx, `SELECT p.version,COALESCE(d.deploy_preparation,'') FROM delivery_projects p
+ LEFT JOIN delivery_project_progresses d ON d.id=p.id WHERE p.id=$1`, job.project).Scan(&actual, &prep)
 	if err != nil {
 		return job, nil, err
 	}
@@ -186,7 +185,7 @@ func finishParameterImport(ctx context.Context, db *sql.DB, opts wire.Options, j
 		return false, err
 	}
 	var version string
-	err = tx.QueryRowContext(ctx, "SELECT version FROM legacy_deploy_project WHERE id=$1 FOR SHARE", job.project).Scan(&version)
+	err = tx.QueryRowContext(ctx, "SELECT version FROM delivery_projects WHERE id=$1 FOR SHARE", job.project).Scan(&version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -199,7 +198,7 @@ func finishParameterImport(ctx context.Context, db *sql.DB, opts wire.Options, j
 	}
 	// Delete under the exact unexpired lease. The transaction restores the row
 	// if parameter writes or the stage receipt cannot commit.
-	deleted, err := tx.ExecContext(ctx, `DELETE FROM `+store.LegacyTablePrefix+`service_parameter_import_work
+	deleted, err := tx.ExecContext(ctx, `DELETE FROM delivery_parameter_import_works
  WHERE id=$1 AND project=$2 AND version=$3 AND file_path=$4 AND actor=$5 AND environment=$6 AND application=$7 AND source_binding=$8
  AND is_head AND lease=$9 AND expires>clock_timestamp()`, job.id, job.project, job.version, job.file, job.user, job.environment, job.app, job.source, job.lease)
 	if err != nil {

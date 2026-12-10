@@ -88,7 +88,7 @@ func (s *Service) sessionActor(r *http.Request) (Actor, error) {
 	var a Actor
 	var lastSeen time.Time
 	err = s.DB.QueryRowContext(r.Context(), `SELECT u.id,u.name,u.username,u.is_admin,s.last_seen_at
- FROM sessions s JOIN users u ON u.id=s.user_id
+ FROM iam_sessions s JOIN iam_users u ON u.id=s.user_id
  WHERE s.token_hash=$1 AND s.expires_at>clock_timestamp()
    AND s.last_seen_at > clock_timestamp() - ($2 * interval '1 minute')
    AND `+activeLocalAccount, tokHash, cfg.IdleTimeoutMinutes).
@@ -97,7 +97,7 @@ func (s *Service) sessionActor(r *http.Request) (Actor, error) {
 		return Actor{}, err
 	}
 	if time.Since(lastSeen) >= time.Minute {
-		_, _ = s.DB.ExecContext(r.Context(), `UPDATE sessions SET last_seen_at=clock_timestamp() WHERE token_hash=$1`, tokHash)
+		_, _ = s.DB.ExecContext(r.Context(), `UPDATE iam_sessions SET last_seen_at=clock_timestamp() WHERE token_hash=$1`, tokHash)
 	}
 	return a, nil
 }
@@ -133,7 +133,7 @@ func lockLocalSession(r *http.Request, tx *sql.Tx, actorID string, write bool) (
 	ctx := r.Context()
 	var hash string
 	var admin bool
-	err = tx.QueryRowContext(ctx, "SELECT u.password_hash,u.is_admin FROM users u WHERE u.id=$1 AND "+activeLocalAccount+lock, actorID).
+	err = tx.QueryRowContext(ctx, "SELECT u.password_hash,u.is_admin FROM iam_users u WHERE u.id=$1 AND "+activeLocalAccount+lock, actorID).
 		Scan(&hash, &admin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, &releaseError{Status: 401, Message: "会话已结束，请重新登录"}
@@ -143,11 +143,10 @@ func lockLocalSession(r *http.Request, tx *sql.Tx, actorID string, write bool) (
 	}
 	var valid bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM sessions
+ SELECT 1 FROM iam_sessions
  WHERE token_hash=$1 AND user_id=$2 AND expires_at>clock_timestamp()
    AND last_seen_at > clock_timestamp() - (COALESCE((SELECT idle_timeout_minutes FROM iam_auth_settings WHERE id='default'), 30) * interval '1 minute')
-)`,
-		tokenDigest(cookie.Value), actorID).Scan(&valid)
+)`, tokenDigest(cookie.Value), actorID).Scan(&valid)
 	if err != nil {
 		return "", false, err
 	}
@@ -183,7 +182,7 @@ func (s *Service) project(w http.ResponseWriter, r *http.Request, minRole string
 	if !ok {
 		return a, false
 	}
-	err := s.DB.QueryRowContext(r.Context(), "SELECT role FROM memberships WHERE project_id=$1 AND user_id=$2", project, a.ID).Scan(&a.Role)
+	err := s.DB.QueryRowContext(r.Context(), "SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2", project, a.ID).Scan(&a.Role)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Fall back to IAM bindings (direct or group) when no legacy memberships row exists.
 		groups, gErr := subjectGroups(r.Context(), s.DB, SubjectUser, a.ID)
@@ -242,7 +241,7 @@ func (s *Service) issueSession(w http.ResponseWriter, r *http.Request, actorID, 
 	defer tx.Rollback()
 	cfg := s.loadAuthSettings(ctx, tx)
 	var actor Actor
-	err = tx.QueryRowContext(ctx, `SELECT u.id,u.name,u.username,u.is_admin FROM users u WHERE u.id=$1
+	err = tx.QueryRowContext(ctx, `SELECT u.id,u.name,u.username,u.is_admin FROM iam_users u WHERE u.id=$1
 		AND u.password_hash=$2 AND `+activeLocalAccount+` FOR SHARE`, actorID, verifiedHash).
 		Scan(&actor.ID, &actor.Name, &actor.Username, &actor.IsAdmin)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -252,11 +251,11 @@ func (s *Service) issueSession(w http.ResponseWriter, r *http.Request, actorID, 
 		return Actor{}, err
 	}
 
-	if _, err = tx.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at<=clock_timestamp() OR last_seen_at <= clock_timestamp() - ($1 * interval '1 minute')`, cfg.IdleTimeoutMinutes); err != nil {
+	if _, err = tx.ExecContext(ctx, `DELETE FROM iam_sessions WHERE expires_at<=clock_timestamp() OR last_seen_at <= clock_timestamp() - ($1 * interval '1 minute')`, cfg.IdleTimeoutMinutes); err != nil {
 		return Actor{}, err
 	}
 	if c, e := r.Cookie(sessionCookieName); e == nil {
-		if _, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE token_hash=$1", tokenDigest(c.Value)); err != nil {
+		if _, err = tx.ExecContext(ctx, "DELETE FROM iam_sessions WHERE token_hash=$1", tokenDigest(c.Value)); err != nil {
 			return Actor{}, err
 		}
 	}
@@ -265,16 +264,15 @@ func (s *Service) issueSession(w http.ResponseWriter, r *http.Request, actorID, 
 		ua = ua[:256]
 	}
 	if _, err = tx.ExecContext(ctx, `
-INSERT INTO sessions(token_hash,user_id,expires_at,id,created_at,last_seen_at,ip_address,user_agent,csrf_token)
-VALUES ($1,$2,clock_timestamp()+($3 * interval '1 hour'),$4,clock_timestamp(),clock_timestamp(),$5,$6,$7)`,
-		tokenDigest(tok), actor.ID, cfg.AbsoluteTimeoutHours, sid, clientIP(r), ua, csrf); err != nil {
+INSERT INTO iam_sessions(token_hash,user_id,expires_at,id,created_at,last_seen_at,ip_address,user_agent,csrf_token)
+VALUES ($1,$2,clock_timestamp()+($3 * interval '1 hour'),$4,clock_timestamp(),clock_timestamp(),$5,$6,$7)`, tokenDigest(tok), actor.ID, cfg.AbsoluteTimeoutHours, sid, clientIP(r), ua, csrf); err != nil {
 		return Actor{}, err
 	}
 	// Enforce max concurrent sessions per user (方案 7.2: default 5), evicting oldest sessions.
 	if _, err = tx.ExecContext(ctx, `
-DELETE FROM sessions
+DELETE FROM iam_sessions
 WHERE user_id=$1 AND token_hash NOT IN (
- SELECT token_hash FROM sessions WHERE user_id=$1 ORDER BY created_at DESC, token_hash DESC LIMIT $2
+ SELECT token_hash FROM iam_sessions WHERE user_id=$1 ORDER BY created_at DESC, token_hash DESC LIMIT $2
 )`, actor.ID, cfg.MaxConcurrentSessions); err != nil {
 		return Actor{}, err
 	}
@@ -357,13 +355,13 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 	// Transparently upgrade legacy bcrypt/PBKDF2 hashes to Argon2id on successful login.
 	if needsPasswordRehash(hash) {
 		if upgraded, hErr := hashAccountPassword(in.Password); hErr == nil {
-			if _, uErr := s.DB.ExecContext(r.Context(), `UPDATE users SET password_hash=$2 WHERE id=$1 AND password_hash=$3`, id, upgraded, hash); uErr == nil {
+			if _, uErr := s.DB.ExecContext(r.Context(), `UPDATE iam_users SET password_hash=$2 WHERE id=$1 AND password_hash=$3`, id, upgraded, hash); uErr == nil {
 				hash = upgraded
 			}
 		}
 	}
 	s.recordLoginAttempt(r.Context(), normUser, ip, true)
-	_, _ = s.DB.ExecContext(r.Context(), `UPDATE users SET locked_until=NULL WHERE id=$1 AND locked_until IS NOT NULL`, id)
+	_, _ = s.DB.ExecContext(r.Context(), `UPDATE iam_users SET locked_until=NULL WHERE id=$1 AND locked_until IS NOT NULL`, id)
 	actor, err := s.issueSession(w, r, id, hash)
 	if err != nil {
 		changeHTTP(w, err)
@@ -419,7 +417,7 @@ func (s *Service) verifyAccountPassword(ctx context.Context, username, password 
 	var lockedUntil sql.NullTime
 	username = strings.ToLower(strings.TrimSpace(username))
 	if usernamePattern.MatchString(username) {
-		err := s.DB.QueryRowContext(ctx, "SELECT u.id,u.password_hash,u.locked_until FROM users u WHERE u.username=$1 AND "+activeLocalAccount, username).
+		err := s.DB.QueryRowContext(ctx, "SELECT u.id,u.password_hash,u.locked_until FROM iam_users u WHERE u.username=$1 AND "+activeLocalAccount, username).
 			Scan(&id, &hash, &lockedUntil)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return "", "", err
@@ -459,7 +457,7 @@ func (s *Service) logout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) endSession(w http.ResponseWriter, r *http.Request) error {
 	if c, err := r.Cookie(sessionCookieName); err == nil {
-		if _, err = s.DB.ExecContext(r.Context(), "DELETE FROM sessions WHERE token_hash=$1", tokenDigest(c.Value)); err != nil {
+		if _, err = s.DB.ExecContext(r.Context(), "DELETE FROM iam_sessions WHERE token_hash=$1", tokenDigest(c.Value)); err != nil {
 			return err
 		}
 	}
@@ -471,7 +469,7 @@ func (s *Service) listMembers(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.project(w, r, "viewer"); !ok {
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,m.role FROM memberships m JOIN users u ON m.user_id=u.id WHERE m.project_id=$1 ORDER BY u.name`, r.PathValue("project"))
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,m.role FROM iam_memberships m JOIN iam_users u ON m.user_id=u.id WHERE m.project_id=$1 ORDER BY u.name`, r.PathValue("project"))
 	if err != nil {
 		internalError(w, err)
 		return
@@ -498,14 +496,14 @@ func lockMembershipAdmin(r *http.Request, tx *sql.Tx, p, actorID string) (bool, 
 		return false, err
 	}
 	var id, role string
-	if err := tx.QueryRowContext(ctx, "SELECT id FROM projects WHERE id=$1 FOR UPDATE", p).Scan(&id); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM env_environments WHERE id=$1 FOR UPDATE", p).Scan(&id); err != nil {
 		return false, err
 	}
 	_, admin, err := lockLocalSession(r, tx, actorID, false)
 	if err != nil {
 		return false, err
 	}
-	err = tx.QueryRowContext(ctx, "SELECT role FROM memberships WHERE project_id=$1 AND user_id=$2", p, actorID).Scan(&role)
+	err = tx.QueryRowContext(ctx, "SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2", p, actorID).Scan(&role)
 	if errors.Is(err, sql.ErrNoRows) {
 		var hasEnvAdmin bool
 		if bErr := tx.QueryRowContext(ctx, `
@@ -531,7 +529,7 @@ func (s *Service) listAudit(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.project(w, r, "viewer"); !ok {
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT e.id,COALESCE(u.name,nullif(e.actor_name,''),e.actor_id),e.action,e.resource_id,e.occurred_at FROM audit_env_events e LEFT JOIN users u ON u.id=e.actor_id WHERE e.project_id=$1 ORDER BY e.id DESC LIMIT 300`, r.PathValue("project"))
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT e.id,COALESCE(u.name,nullif(e.actor_name,''),e.actor_id),e.action,e.resource_id,e.occurred_at FROM audit_env_events e LEFT JOIN iam_users u ON u.id=e.actor_id WHERE e.project_id=$1 ORDER BY e.id DESC LIMIT 300`, r.PathValue("project"))
 	if err != nil {
 		internalError(w, err)
 		return

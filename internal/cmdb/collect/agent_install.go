@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/store"
 )
 
 // HostAgentProvision submits a trusted installation for an already registered
@@ -76,10 +75,10 @@ func (s service) prepareHostAgent(w http.ResponseWriter, r *http.Request) {
 					return result{}, invalid("master不存在")
 				}
 				expectedMasterID = id
-				err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+store.LegacyTablePrefix+"master_configs WHERE id=$1)", id).Scan(&bound)
+				err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM node_salt_masters WHERE id=$1)", id).Scan(&bound)
 			} else if ip := net.ParseIP(in.MasterIP); ip != nil {
 				expectedMasterIP = ip.String()
-				err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+store.LegacyTablePrefix+"master_configs WHERE address=$1::inet)", ip.String()).Scan(&bound)
+				err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM node_salt_masters WHERE address=$1::inet)", ip.String()).Scan(&bound)
 			}
 			if err != nil {
 				return result{}, err
@@ -90,7 +89,7 @@ func (s service) prepareHostAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT id, coalesce(last_seen >= statement_timestamp()-interval '2 minutes',false),
  n.token_hash=''
- FROM nodes n WHERE project_id=$1 AND name=$2 AND address=$3 AND disabled_at IS NULL
+ FROM node_agents n WHERE project_id=$1 AND name=$2 AND address=$3 AND disabled_at IS NULL
  ORDER BY id LIMIT 2 FOR SHARE`, project, in.Name, in.IP)
 		if err != nil {
 			return result{}, err

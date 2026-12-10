@@ -141,7 +141,7 @@ func lockTransferredNodes(ctx context.Context, tx *sql.Tx, project string, hosts
 		names = append(names, host.Str("host_name"))
 		addresses = append(addresses, host.Str("host_innerip"))
 	}
-	_, err := tx.ExecContext(ctx, `SELECT id FROM nodes n
+	_, err := tx.ExecContext(ctx, `SELECT id FROM node_agents n
 WHERE n.project_id=$1 AND n.disabled_at IS NULL AND EXISTS
  (SELECT 1 FROM unnest($2::text[],$3::text[]) AS host(name,address)
  WHERE n.name=host.name AND n.address=host.address)

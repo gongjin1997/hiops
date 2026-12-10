@@ -17,7 +17,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 	"hiops/internal/observe"
-	"hiops/internal/store"
+
 	"io"
 	"io/fs"
 	"net"
@@ -76,8 +76,8 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	exec(`INSERT INTO legacy_deploy_project(id,name,version) VALUES('engineering','delivery','1'),('other','second','1')`)
-	exec(`INSERT INTO legacy_deploy_service_list(id,service_name,app_id,template_match) VALUES('svc-one','one','main','one'),('svc-two','two','main','two')`)
+	exec(`INSERT INTO delivery_projects(id,name,version) VALUES('engineering','delivery','1'),('other','second','1')`)
+	exec(`INSERT INTO delivery_services(id,service_name,app_id,template_match) VALUES('svc-one','one','main','one'),('svc-two','two','main','two')`)
 	// Configure native self-hosted platform HTTP service checks (P3-01/P3-02 replacing external dialing).
 	for _, svcID := range []string{"svc-one", "svc-two"} {
 		for _, stage := range []string{"start", "test"} {
@@ -101,7 +101,7 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 		params                          portalInput
 	}{{"one", "engineering", "M2", "appDeploy", model, portalInput{}}, {"two", "engineering", "M2", "appDeploy", model, portalInput{}}, {"iac", "engineering", "M3", "iac", "external", portalInput{"version": "3"}}, {"foreign", "other", "M2", "appDeploy", model, portalInput{}}} {
 		raw, _ := json.Marshal(v.params)
-		exec(`INSERT INTO legacy_deploy_service_log(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,stage,deploy_parameter,start_result,dialing_test)
+		exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,stage,deploy_parameter,start_result,dialing_test)
  VALUES($1,$2,$3,$1,$1,'main',$4,$5,1,'suspend','',$6,'{"config":{}}','{"config":{"scriptTestConfig":"skip"}}')`, v.id, v.project, v.model, v.kind, v.level, string(raw))
 	}
 	call := func(method, path string, body any, cookie *http.Cookie, success bool) any {
@@ -135,7 +135,7 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	work(s, true)
 	work(s, false)
 	var first, second, receipt string
-	e = db.QueryRow(`SELECT (SELECT status FROM legacy_deploy_service_log WHERE id='one'),(SELECT status FROM legacy_deploy_service_log WHERE id='two'),callback_parameter::jsonb->>'jobId' FROM legacy_deploy_service_log WHERE id='one'`).Scan(&first, &second, &receipt)
+	e = db.QueryRow(`SELECT (SELECT status FROM delivery_service_logs WHERE id='one'),(SELECT status FROM delivery_service_logs WHERE id='two'),callback_parameter::jsonb->>'jobId' FROM delivery_service_logs WHERE id='one'`).Scan(&first, &second, &receipt)
 	if e != nil || first != "success" || second != "create" || receipt == "" {
 		t.Fatal("pause did not preserve untouched service", first, second, receipt, e)
 	}
@@ -159,7 +159,7 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	call("POST", single, nil, admin, true)
 	work(again, true)
 	var iacStatus string
-	if e = db.QueryRow("SELECT status FROM legacy_deploy_service_log WHERE id='iac'").Scan(&iacStatus); e != nil || iacStatus != "fail" {
+	if e = db.QueryRow("SELECT status FROM delivery_service_logs WHERE id='iac'").Scan(&iacStatus); e != nil || iacStatus != "fail" {
 		t.Fatalf("retired iac deploy must fail closed, got %q (%v)", iacStatus, e)
 	}
 	// Native self-hosted service checks execute via the unified engineering.check worker with zero external providers.
@@ -175,10 +175,10 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	call("POST", "/cancel/batch?"+project, nil, admin, true)
 	work(again, false)
 	var records int
-	if e = db.QueryRow("SELECT count(*) FROM " + store.LegacyTablePrefix + "engineering_runs WHERE ended IS NOT NULL").Scan(&records); e != nil || records != 5 {
+	if e = db.QueryRow("SELECT count(*) FROM delivery_engineering_runs WHERE ended IS NOT NULL").Scan(&records); e != nil || records != 5 {
 		t.Fatal("durable receipts", records, e)
 	}
-	if e = db.QueryRow("SELECT start_result FROM legacy_deploy_service_log WHERE id='one'").Scan(&receipt); e != nil || !strings.Contains(receipt, "service_check") {
+	if e = db.QueryRow("SELECT start_result FROM delivery_service_logs WHERE id='one'").Scan(&receipt); e != nil || !strings.Contains(receipt, "service_check") {
 		t.Fatalf("missing start service_check receipt %v %v", receipt, e)
 	}
 	if data := call("GET", "/taskid/list", nil, viewer, true); fmt.Sprint(data) != "[]" {
@@ -203,7 +203,7 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 		t.Fatal("overlapping test-all accepted")
 	}
 	var running int
-	if e = db.QueryRow("SELECT count(*) FROM " + store.LegacyTablePrefix + "engineering_runs WHERE ended IS NULL").Scan(&running); e != nil || running != 1 {
+	if e = db.QueryRow("SELECT count(*) FROM delivery_engineering_runs WHERE ended IS NULL").Scan(&running); e != nil || running != 1 {
 		t.Fatal("non-atomic test-all", running, e)
 	}
 	call("POST", "/cancel/single?"+project+"&id=iac", nil, admin, true)
@@ -229,14 +229,14 @@ func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 	artifact := []byte("verified native engineering artifact\n")
 	config := "priority=engineering\n"
 	nodeToken := strings.Repeat("25", 32)
-	exec("INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES('engineering-node','main','原工程目标','staging','fixture',$1)", releaseHash([]byte(nodeToken)))
-	exec("INSERT INTO " + store.LegacyTablePrefix + "config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('eng-key','main','main','staging','staging','Engineering settings','release',1)")
-	exec("INSERT INTO "+store.LegacyTablePrefix+"config_revision(file_id,revision,version_id,contents,content_encoding) VALUES('eng-key',1,'eng-config',convert_to($1,'UTF8'),'utf8')", config)
+	exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('engineering-node','main','原工程目标','staging','fixture',$1)", releaseHash([]byte(nodeToken)))
+	exec("INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('eng-key','main','main','staging','staging','Engineering settings','release',1)")
+	exec("INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('eng-key',1,'eng-config',convert_to($1,'UTF8'),'utf8')", config)
 	exec("INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES('eng-artifact','main','main','release','engineering','1','payload',$1,octet_length($2::bytea),'inline','inline://eng-artifact','Release',$2::bytea)", releaseHash(artifact), artifact)
-	exec("INSERT INTO legacy_deploy_project(id,name,version) VALUES('eng','工程','1')")
+	exec("INSERT INTO delivery_projects(id,name,version) VALUES('eng','工程','1')")
 	binding := portalInput{"goRelease": portalInput{"name": "rollout", "application": "demo", "environment": "staging", "artifactId": "eng-artifact", "configVersionId": "eng-config", "nodeIds": []string{"engineering-node"}}}
 	raw, _ := json.Marshal(binding)
-	exec(`INSERT INTO legacy_deploy_service_log(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
+	exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
  VALUES('service','eng','tpl','应用','应用','demo','iac','M1',1,'suspend',$1)`, string(raw))
 	call := func(op string, body any, wanted bool) portalInput {
 		t.Helper()
@@ -258,7 +258,7 @@ func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 	scheduleAndDrain()
 	scheduleAndDrain()
 	var release string
-	if e = db.QueryRow("SELECT callback_parameter::jsonb->>'releaseId' FROM legacy_deploy_service_log WHERE id='service'").Scan(&release); e != nil || release == "" {
+	if e = db.QueryRow("SELECT callback_parameter::jsonb->>'releaseId' FROM delivery_service_logs WHERE id='service'").Scan(&release); e != nil || release == "" {
 		t.Fatal(release, e)
 	}
 	call("retry?id=service", nil, false)
@@ -268,22 +268,22 @@ func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 		t.Fatal(cancelled)
 	}
 	var releaseState string
-	if e = db.QueryRow("SELECT status FROM relay_releases WHERE id=$1", release).Scan(&releaseState); e != nil || releaseState != "cancelled" {
+	if e = db.QueryRow("SELECT status FROM release_records WHERE id=$1", release).Scan(&releaseState); e != nil || releaseState != "cancelled" {
 		t.Fatal("engineering cancel did not reach the native release", releaseState, e)
 	}
 	call("goon?id=service", nil, true)
 	var serviceState string
-	if e = db.QueryRow("SELECT status FROM legacy_deploy_service_log WHERE id='service'").Scan(&serviceState); e != nil || serviceState != "cancel" {
+	if e = db.QueryRow("SELECT status FROM delivery_service_logs WHERE id='service'").Scan(&serviceState); e != nil || serviceState != "cancel" {
 		t.Fatal("engineering cancel did not preserve the native receipt", serviceState, e)
 	}
 	cancelledRelease := release
 	call("retry?id=service", nil, true)
 	scheduleAndDrain()
-	if e = db.QueryRow("SELECT callback_parameter::jsonb->>'releaseId' FROM legacy_deploy_service_log WHERE id='service'").Scan(&release); e != nil ||
+	if e = db.QueryRow("SELECT callback_parameter::jsonb->>'releaseId' FROM delivery_service_logs WHERE id='service'").Scan(&release); e != nil ||
 		release == "" || release == cancelledRelease {
 		t.Fatal("permitted retry did not create a distinct deployment", release, e)
 	}
-	if _, err := db.Exec("DELETE FROM legacy_deploy_service_log WHERE id='service'"); err == nil {
+	if _, err := db.Exec("DELETE FROM delivery_service_logs WHERE id='service'"); err == nil {
 		t.Fatal("running engineering evidence was deleted")
 	}
 	api := httptest.NewServer(h)
@@ -308,7 +308,7 @@ func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 	deadline := time.Now().Add(18 * time.Second)
 	state := ""
 	for time.Now().Before(deadline) {
-		if e = db.QueryRow("SELECT status FROM relay_releases WHERE id=$1", release).Scan(&state); e != nil {
+		if e = db.QueryRow("SELECT status FROM release_records WHERE id=$1", release).Scan(&state); e != nil {
 			t.Fatal(e)
 		}
 		if state == "succeeded" || state == "failed" {
@@ -353,7 +353,7 @@ func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 	scheduleAndDrain()
 	call("retry/batch", []string{"service", "missing-service"}, false)
 	var n int
-	if e = db.QueryRow("SELECT count(*) FROM " + store.LegacyTablePrefix + "engineering_runs WHERE ended IS NULL").Scan(&n); e != nil || n != 1 {
+	if e = db.QueryRow("SELECT count(*) FROM delivery_engineering_runs WHERE ended IS NULL").Scan(&n); e != nil || n != 1 {
 		t.Fatal("valid retry should be durable", n, e)
 	}
 	call("schedule", nil, true)
@@ -368,12 +368,12 @@ func TestEngineeringImportedGroupDeployAndRetry(t *testing.T) {
 	}
 	h := s.Handler(nil)
 	admin := loginProjectionUser(t, h, "admin")
-	if _, err = db.Exec(`INSERT INTO legacy_deploy_project(id,name,version) VALUES ('group-eng','原运行组工程','1');
+	if _, err = db.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES ('group-eng','原运行组工程','1');
  INSERT INTO deploy_templates(family,id,payload) VALUES
  ('dp_appmodel_t','group-member','{"amId":"group-member","amName":"组内控制步骤","appId":"main","steps":[{"stepType":"startStep","stepName":"开始"}]}');
  INSERT INTO deploy_run_groups(family,id,payload) VALUES
  ('dp_appmodelgroup_t','deployment-group','{"id":"deployment-group","groupName":"运行组","appId":"main","amMembers":[{"amId":"group-member","aliaName":"first"}]}');
- INSERT INTO legacy_deploy_service_log(id,project_id,app_id,service_id,service_name,deploy_type,deploy_level,batch_id,stage,status,deploy_parameter)
+ INSERT INTO delivery_service_logs(id,project_id,app_id,service_id,service_name,deploy_type,deploy_level,batch_id,stage,status,deploy_parameter)
  VALUES ('group-row','group-eng','main','registry-row-id','运行组','appDeploy','M2',1,'deploy','suspend',
  '{"templateType":"groupModel","appid":"main","id":"deployment-group","serviceConfig":[]}');`); err != nil {
 		t.Fatal(err)
@@ -389,7 +389,7 @@ func TestEngineeringImportedGroupDeployAndRetry(t *testing.T) {
 			t.Fatal(done, err)
 		}
 		var id, state, child string
-		err = db.QueryRow(`SELECT d.id,l.status,d.payload#>>'{groupMembers,0,jobId}' FROM legacy_deploy_service_log l
+		err = db.QueryRow(`SELECT d.id,l.status,d.payload#>>'{groupMembers,0,jobId}' FROM delivery_service_logs l
  JOIN deploy_run_group_stacks d ON d.id=l.callback_parameter::jsonb->>'id'
  WHERE l.id='group-row' AND l.callback_parameter::jsonb->>'templateType'='groupModel' AND d.payload->>'appId'='main'`).Scan(&id, &state, &child)
 		if err != nil || state != "success" || child == "" || id == first {
@@ -466,14 +466,13 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 				t.Fatal("model or group ID missing")
 			}
 			for _, service := range []string{"approved", "copy", "no-risk"} {
-				exec("INSERT INTO legacy_deploy_project(id,name,version) VALUES($1,'Fixture','1')", "engineering-file-"+service)
+				exec("INSERT INTO delivery_projects(id,name,version) VALUES($1,'Fixture','1')", "engineering-file-"+service)
 				params := portalInput{"id": template, "appid": "main", "modelFileApproval": forged, engineeringFileApprovalField: forged,
 					"serviceConfig": []portalInput{{"key": "targets", "type": "hosts", "value": []portalInput{{"hostName": "fixture", "ip": "192.0.2.67"}}}}}
 				if kind == "batch" {
 					params["templateType"] = "groupModel"
 				}
-				exec("INSERT INTO legacy_deploy_service_log(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter) VALUES($1,$2,$3,$1,$1,'main','appDeploy','M3',1,'suspend',$4)",
-					service, "engineering-file-"+service, template, marshalEngineering(params))
+				exec("INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter) VALUES($1,$2,$3,$1,$1,'main','appDeploy','M3',1,'suspend',$4)", service, "engineering-file-"+service, template, marshalEngineering(params))
 			}
 			submit := func(service string, headers map[string]string, want string) {
 				t.Helper()
@@ -512,7 +511,7 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 			submit("approved", headers, "200")
 			var run, snapshot string
 			var consumed bool
-			err = s.DB.QueryRowContext(ctx, "SELECT i.run_id,i.inputs,o.consumed_at IS NOT NULL FROM "+store.LegacyTablePrefix+"engineering_items i JOIN "+store.LegacyTablePrefix+"operation_risk_orders o ON o.id=$1 WHERE i.service='approved'", number).
+			err = s.DB.QueryRowContext(ctx, "SELECT i.run_id,i.inputs,o.consumed_at IS NOT NULL FROM delivery_engineering_items i JOIN approval_risk_orders o ON o.id=$1 WHERE i.service='approved'", number).
 				Scan(&run, &snapshot, &consumed)
 			if err != nil || !consumed || strings.Contains(snapshot, forged) || strings.Contains(snapshot, number) || strings.Contains(snapshot, headers[httpx.LegacyRiskTokenHeader]) {
 				t.Fatalf("approval was not consumed and sealed: %v", err)
@@ -537,17 +536,17 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 				t.Fatalf("engineering worker did not admit its own approved work: %v", err)
 			}
 			var state, savedAction, savedActor, app string
-			err = s.DB.QueryRowContext(ctx, "SELECT i.state,w.action,w.actor,w.app_id FROM "+store.LegacyTablePrefix+"engineering_items i JOIN "+store.LegacyTablePrefix+"appmodel_runtime_work w ON w.job_id=i.receipt->>'jobId' OR EXISTS(SELECT 1 FROM deploy_stacks d WHERE d.family='dp_appmodel_job_t' AND d.id=w.job_id AND d.payload->>'groupId'=i.receipt->>'id') WHERE i.run_id=$1 AND i.service='approved'", run).
+			err = s.DB.QueryRowContext(ctx, "SELECT i.state,w.action,w.actor,w.app_id FROM delivery_engineering_items i JOIN deploy_runtime_works w ON w.job_id=i.receipt->>'jobId' OR EXISTS(SELECT 1 FROM deploy_stacks d WHERE d.family='dp_appmodel_job_t' AND d.id=w.job_id AND d.payload->>'groupId'=i.receipt->>'id') WHERE i.run_id=$1 AND i.service='approved'", run).
 				Scan(&state, &savedAction, &savedActor, &app)
 			if err != nil || state != "watch" || savedAction != action || savedActor != actor.ID || app != "main" {
 				var detail string
-				_ = s.DB.QueryRowContext(ctx, "SELECT detail FROM "+store.LegacyTablePrefix+"engineering_items WHERE run_id=$1 AND service='approved'", run).Scan(&detail)
+				_ = s.DB.QueryRowContext(ctx, "SELECT detail FROM delivery_engineering_items WHERE run_id=$1 AND service='approved'", run).Scan(&detail)
 				t.Fatalf("engineering worker lost its app model's origin: %s %s %v", state, detail, err)
 			}
 			setRisk(false)
 			submit("no-risk", nil, "200")
 			var hasProof bool
-			err = s.DB.QueryRowContext(ctx, "SELECT jsonb_exists(inputs,'sealedModelFileApproval') FROM "+store.LegacyTablePrefix+"engineering_items WHERE service='no-risk'").Scan(&hasProof)
+			err = s.DB.QueryRowContext(ctx, "SELECT jsonb_exists(inputs,'sealedModelFileApproval') FROM delivery_engineering_items WHERE service='no-risk'").Scan(&hasProof)
 			if err != nil || hasProof {
 				t.Fatalf("disabled risk left an unexpected claim: %v", err)
 			}
@@ -634,14 +633,14 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := db.Exec(`INSERT INTO ops_script_t(id,appid,script_name,script_desc,type,content,sha256,execute_user,param_rules,script_status,parameters,grade,created_by,created_date,approved_by,approved_at)
+	if _, err := db.Exec(`INSERT INTO ops_scripts(id,appid,script_name,script_desc,type,content,sha256,execute_user,param_rules,script_status,parameters,grade,created_by,created_date,approved_by,approved_at)
  VALUES('chk-script-1','main','checkout-smoke','调测脚本','shell',$1,$2,$3,'{"TARGET":"[a-z0-9-]+"}'::jsonb,'approved','[{"key":"TARGET","desc":"目标"}]','ordinary','initial-admin',now(),'initial-admin',now())`, scriptContent, scriptDigest, curUser.Username); err != nil {
 		t.Fatal(err)
 	}
 
 	// Enroll a real Go Agent node.
 	nodeToken := "svc-check-agent-token-0123456789abcdef"
-	if _, err := db.Exec(`INSERT INTO nodes(id,project_id,name,address,environment,token_hash)
+	if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
  VALUES('check-node-1','main','app-node-1','127.0.0.1','staging',$1)`, tokenDigest(nodeToken)); err != nil {
 		t.Fatal(err)
 	}
@@ -709,8 +708,8 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 	}
 
 	// Seed delivery project and service log row.
-	if _, err := db.Exec(`INSERT INTO legacy_deploy_project(id,name,version) VALUES('p302-proj','服务检查工程','1.0.0');
- INSERT INTO legacy_deploy_service_log(id,project_id,app_id,service_id,service_name,deploy_type,deploy_level,batch_id,stage,status,start_result,dialing_test)
+	if _, err := db.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES('p302-proj','服务检查工程','1.0.0');
+ INSERT INTO delivery_service_logs(id,project_id,app_id,service_id,service_name,deploy_type,deploy_level,batch_id,stage,status,start_result,dialing_test)
  VALUES('p302-svc-1','p302-proj','main','checkout-tpl','checkout','appDeploy','M2',1,'deploy','success',
  '{"delay":0,"interval":1,"timeout":30,"config":{}}',
  '{"delay":0,"interval":1,"maxtime":2,"config":{}}')`); err != nil {
@@ -727,7 +726,7 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 		t.Fatalf("processEngineering pending_config: did=%v err=%v", did, err)
 	}
 	var svcStatus, startJSON string
-	if err := db.QueryRow(`SELECT status, start_result FROM legacy_deploy_service_log WHERE id='p302-svc-1'`).Scan(&svcStatus, &startJSON); err != nil {
+	if err := db.QueryRow(`SELECT status, start_result FROM delivery_service_logs WHERE id='p302-svc-1'`).Scan(&svcStatus, &startJSON); err != nil {
 		t.Fatal(err)
 	}
 	if svcStatus != "suspend" {
@@ -831,7 +830,7 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 		}
 		deadline := time.Now().Add(10 * time.Second)
 		for time.Now().Before(deadline) {
-			_, _ = db.Exec(`UPDATE ` + store.LegacyTablePrefix + `engineering_items SET due=clock_timestamp() WHERE service='p302-svc-1' AND state IN ('waiting','watch')`)
+			_, _ = db.Exec(`UPDATE delivery_engineering_items SET due=clock_timestamp() WHERE service='p302-svc-1' AND state IN ('waiting','watch')`)
 			_, err := s.ProcessEngineering(ctx)
 			if err != nil {
 				t.Fatalf("processEngineering(%s): %v", stage, err)
@@ -844,7 +843,7 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 			if stage == "test" {
 				col = "dialing_test"
 			}
-			if err := db.QueryRow(`SELECT status, `+col+` FROM legacy_deploy_service_log WHERE id='p302-svc-1'`).Scan(&st, &doc); err != nil {
+			if err := db.QueryRow(`SELECT status, `+col+` FROM delivery_service_logs WHERE id='p302-svc-1'`).Scan(&st, &doc); err != nil {
 				t.Fatal(err)
 			}
 			if st == "success" || st == "fail" || st == "suspend" {
@@ -1005,7 +1004,7 @@ func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) 
 		saltIP      = "10.33.0.20"
 		saltAssetID = "asset-mix-chk-salt-1"
 	)
-	if _, err := db.Exec(`INSERT INTO nodes(id,project_id,name,address,environment,token_hash)
+	if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
  VALUES($1,'main',$2,'127.0.0.1','staging',$3)`, agentNodeID, agentHost, tokenDigest(agentToken)); err != nil {
 		t.Fatal(err)
 	}
@@ -1077,10 +1076,10 @@ func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) 
 
 	// 2. Node check without explicit targetHosts in an engineering service having
 	//    params named "description", "script", "zip" must produce pending_config (NOT failed).
-	if _, err := db.Exec(`INSERT INTO legacy_deploy_project(id,name,version,status) VALUES('mix-eng-proj','混合检查工程','1.0','running') ON CONFLICT DO NOTHING`); err != nil {
+	if _, err := db.Exec(`INSERT INTO delivery_projects(id,name,version,status) VALUES('mix-eng-proj','混合检查工程','1.0','running') ON CONFLICT DO NOTHING`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO legacy_deploy_schedule(project_id,run_type) VALUES('mix-eng-proj','runBatch') ON CONFLICT DO NOTHING`); err != nil {
+	if _, err := db.Exec(`INSERT INTO delivery_project_schedules(project_id,run_type) VALUES('mix-eng-proj','runBatch') ON CONFLICT DO NOTHING`); err != nil {
 		t.Fatal(err)
 	}
 	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/checks", map[string]any{
@@ -1101,7 +1100,7 @@ func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) 
 			{"name": "zip", "value": "archive.zip"},
 		},
 	})
-	if _, err := db.Exec(`INSERT INTO legacy_deploy_service_log(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
+	if _, err := db.Exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
  VALUES('mix-nohost-svc','mix-eng-proj','mix-nohost-svc','mix-nohost-svc','tpl','main','appDeploy','M1',1,'suspend',$1)`, string(deployParam)); err != nil {
 		t.Fatal(err)
 	}
@@ -1114,7 +1113,7 @@ func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) 
 		}
 	}
 	var startResultJSON string
-	if err := db.QueryRow(`SELECT coalesce(start_result,'') FROM legacy_deploy_service_log WHERE id='mix-nohost-svc'`).Scan(&startResultJSON); err != nil {
+	if err := db.QueryRow(`SELECT coalesce(start_result,'') FROM delivery_service_logs WHERE id='mix-nohost-svc'`).Scan(&startResultJSON); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(startResultJSON, observe.VerdictPendingConfig) {
@@ -1124,7 +1123,7 @@ func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) 
 	// 3. Mixed Go Agent + Salt approved script check dispatches BOTH transport='agent' and transport='salt' via DispatchTx!
 	scriptBody := "#!/bin/sh\necho mix-script-ok\n"
 	scriptDigest := releaseHash([]byte(scriptBody))
-	if _, err := db.Exec(`INSERT INTO ops_script_t(id,appid,script_name,type,content,sha256,execute_user,script_status,approved_by,approved_at)
+	if _, err := db.Exec(`INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,execute_user,script_status,approved_by,approved_at)
  VALUES('mix-chk-script','main','混合检查脚本','shell',$1,$2,'root','approved','initial-admin',now())`, scriptBody, scriptDigest); err != nil {
 		t.Fatal(err)
 	}
@@ -1157,7 +1156,7 @@ func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) 
 	if err := tx.QueryRow(`SELECT
  count(*) FILTER (WHERE transport='agent' AND node_name=$1),
  count(*) FILTER (WHERE transport='salt' AND node_name=$2)
- FROM `+store.LegacyTablePrefix+`basic_targets WHERE job IN ($3,$4)`, agentHost, saltHost, dispatched[0].JobID, dispatched[1].JobID).Scan(&agentRows, &saltRows); err != nil {
+ FROM ops_basic_targets WHERE job IN ($3,$4)`, agentHost, saltHost, dispatched[0].JobID, dispatched[1].JobID).Scan(&agentRows, &saltRows); err != nil {
 		t.Fatal(err)
 	}
 	if agentRows != 1 || saltRows != 1 {
@@ -1182,8 +1181,8 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			exec(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES($1,$2,$3,'staging',$4,$5)`, node, project, host, address, releaseHash([]byte(token)))
-			exec(`INSERT INTO `+store.LegacyTablePrefix+`master_configs(endpoint,address,username,secret,properties,creator,updater)
+			exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES($1,$2,$3,'staging',$4,$5)`, node, project, host, address, releaseHash([]byte(token)))
+			exec(`INSERT INTO node_salt_masters(endpoint,address,username,secret,properties,creator,updater)
  VALUES('https://192.0.2.72',$1,'fixture','unused'::bytea,'{}','fixture','fixture')`, master)
 			postAgent := func(path string, body any) portalInput {
 				t.Helper()
@@ -1214,12 +1213,12 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 			if !recSuccess(model) || modelID == "" {
 				t.Fatalf("could not save engineering install model: %+v", model)
 			}
-			exec(`INSERT INTO legacy_deploy_project(id,name,version) VALUES('minion-engineering','工程','1')`)
+			exec(`INSERT INTO delivery_projects(id,name,version) VALUES('minion-engineering','工程','1')`)
 			payload, err := json.Marshal(portalInput{"id": modelID, "appid": app, "serviceConfig": []portalInput{}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			exec(`INSERT INTO legacy_deploy_service_log(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
+			exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
  VALUES('install-service','minion-engineering',$1,'应用','应用',$2,'appDeploy','M3',1,'suspend',$3)`, modelID, app, string(payload))
 			const action = engineeringAPI + "/start/deploy/single"
 			var accepted portalInput
@@ -1232,8 +1231,8 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 			}
 			var modelJob, engineeringState, modelState, origin, ownerID, workApp, binding string
 			err = s.DB.QueryRow(`SELECT d.id,i.state,d.payload->>'status',w.action,w.actor,w.app_id,w.binding
- FROM `+store.LegacyTablePrefix+`engineering_items i JOIN deploy_stacks d ON d.id=i.receipt->>'jobId' AND d.family='dp_appmodel_job_t'
- JOIN `+store.LegacyTablePrefix+`appmodel_runtime_work w ON w.job_id=d.id WHERE i.service='install-service'`).
+ FROM delivery_engineering_items i JOIN deploy_stacks d ON d.id=i.receipt->>'jobId' AND d.family='dp_appmodel_job_t'
+ JOIN deploy_runtime_works w ON w.job_id=d.id WHERE i.service='install-service'`).
 				Scan(&modelJob, &engineeringState, &modelState, &origin, &ownerID, &workApp, &binding)
 			if err != nil || engineeringState != "watch" || modelState != "create" || origin != action || ownerID != actor.ID || workApp != app || binding == "" {
 				t.Fatalf("engineering did not persist the correct private admission: job=%s item=%s state=%s action=%s actor=%s app=%s binding=%t: %v",
@@ -1242,7 +1241,7 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 			nativeCount := func() int {
 				t.Helper()
 				var count int
-				if err := s.DB.QueryRow(`SELECT count(*) FROM relay_node_agent_installs WHERE node_id=$1`, node).Scan(&count); err != nil {
+				if err := s.DB.QueryRow(`SELECT count(*) FROM node_agent_installs WHERE node_id=$1`, node).Scan(&count); err != nil {
 					t.Fatal(err)
 				}
 				return count
@@ -1273,8 +1272,8 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 			var target, targetProject, targetApp, parentAction, parentActor, nativeJob, modelTask, queueState string
 			err = s.DB.QueryRow(`SELECT c.id,p.payload->>'project',p.payload->>'appid',p.payload->>'modelAction',p.payload->>'createdBy',p.id,p.payload->>'modelTask',q.status
  FROM deploy_stacks p JOIN deploy_stack_tasks c ON c.family='iac_sub_job_t' AND c.payload->>'parentJobId'=p.id
- JOIN relay_node_agent_installs q ON q.id=c.id
- JOIN `+store.LegacyTablePrefix+`appmodel_runtime_work w ON w.job_id=p.payload->>'modelJob' AND w.pending_task=p.payload->>'modelTask' AND w.pending_request IS NOT NULL
+ JOIN node_agent_installs q ON q.id=c.id
+ JOIN deploy_runtime_works w ON w.job_id=p.payload->>'modelJob' AND w.pending_task=p.payload->>'modelTask' AND w.pending_request IS NOT NULL
  WHERE p.family='iac_job_t' AND p.payload->>'modelJob'=$1 AND p.payload->>'executor'=$2`, modelJob, deploy.IACInstallMinionExecutor).
 				Scan(&target, &targetProject, &targetApp, &parentAction, &parentActor, &nativeJob, &modelTask, &queueState)
 			if err != nil || targetProject != project || targetApp != app || parentAction != origin || parentActor != ownerID || queueState != "queued" ||
@@ -1290,7 +1289,7 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 					t.Fatal("supervisor received installation after original source authority was revoked")
 				}
 				var leased bool
-				if err := s.DB.QueryRow(`SELECT lease_hash IS NOT NULL FROM relay_node_agent_installs WHERE id=$1`, target).Scan(&leased); err != nil || leased {
+				if err := s.DB.QueryRow(`SELECT lease_hash IS NOT NULL FROM node_agent_installs WHERE id=$1`, target).Scan(&leased); err != nil || leased {
 					t.Fatalf("revoked supervisor work obtained a lease: %t %v", leased, err)
 				}
 				return
@@ -1353,7 +1352,7 @@ func TestModelStackCatalogEngineeringPermissionPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO legacy_deploy_project(id,name,version) VALUES('catalog-engineering','Fixture engineering','1')`)
+	exec(`INSERT INTO delivery_projects(id,name,version) VALUES('catalog-engineering','Fixture engineering','1')`)
 
 	var groupIDs []string
 	for idx, revoked := range []string{"addGroup", "addStack"} {
@@ -1381,7 +1380,7 @@ func TestModelStackCatalogEngineeringPermissionPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			exec(`INSERT INTO legacy_deploy_service_log
+			exec(`INSERT INTO delivery_service_logs
 (id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
 VALUES($1,'catalog-engineering',$2,$1,'Fixture model',$3,'appDeploy','M3',1,'suspend',$4)`, serviceID, modelID, app, string(parameters))
 			start := post(action+"?projectId=catalog-engineering&deployLevel=M3&id="+serviceID, nil, owner, 200)
@@ -1393,13 +1392,13 @@ VALUES($1,'catalog-engineering',$2,$1,'Fixture model',$3,'appDeploy','M3',1,'sus
 			}
 			var jobID, state, origin, admittedActor, admittedApp, binding string
 			err = s.DB.QueryRowContext(ctx, `SELECT d.id,i.state,w.action,w.actor,w.app_id,w.binding
-FROM `+store.LegacyTablePrefix+`engineering_items i JOIN deploy_stacks d ON d.id=i.receipt->>'jobId' AND d.family='dp_appmodel_job_t'
-JOIN `+store.LegacyTablePrefix+`appmodel_runtime_work w ON w.job_id=d.id WHERE i.service=$1`, serviceID).
+FROM delivery_engineering_items i JOIN deploy_stacks d ON d.id=i.receipt->>'jobId' AND d.family='dp_appmodel_job_t'
+JOIN deploy_runtime_works w ON w.job_id=d.id WHERE i.service=$1`, serviceID).
 				Scan(&jobID, &state, &origin, &admittedActor, &admittedApp, &binding)
 			if err != nil || jobID == "" || state != "watch" || origin != action ||
 				admittedActor != actor.ID || admittedApp != app || !strings.HasPrefix(binding, "stack-catalog:") {
 				var detail string
-				_ = s.DB.QueryRowContext(ctx, "SELECT detail FROM "+store.LegacyTablePrefix+"engineering_items WHERE service=$1", serviceID).Scan(&detail)
+				_ = s.DB.QueryRowContext(ctx, "SELECT detail FROM delivery_engineering_items WHERE service=$1", serviceID).Scan(&detail)
 				t.Fatalf("engineering lost the original job identity or failed admission: state=%q origin=%q detail=%q err=%v", state, origin, detail, err)
 			}
 
@@ -1461,14 +1460,14 @@ WHERE g.payload->>'modelJobId'=$1 AND g.payload->>'appId'=$2
 			}
 			groupIDs = append(groupIDs, gid)
 
-			exec("UPDATE "+store.LegacyTablePrefix+"engineering_items SET due=clock_timestamp() WHERE service=$1", serviceID)
+			exec("UPDATE delivery_engineering_items SET due=clock_timestamp() WHERE service=$1", serviceID)
 			if worked, err := s.ProcessEngineering(ctx); !worked || err != nil {
 				t.Fatalf("engineering did not see the restored job's terminal receipt: %t %v", worked, err)
 			}
 			var jobLinkFinal, itemState, runState, serviceState, successorState string
 			err = s.DB.QueryRowContext(ctx, `SELECT i.receipt->>'jobId',i.state,r.state,l.status,n.payload->>'status'
-FROM `+store.LegacyTablePrefix+`engineering_items i JOIN `+store.LegacyTablePrefix+`engineering_runs r ON r.id=i.run_id
-JOIN legacy_deploy_service_log l ON l.id=i.service
+FROM delivery_engineering_items i JOIN delivery_engineering_runs r ON r.id=i.run_id
+JOIN delivery_service_logs l ON l.id=i.service
 JOIN deploy_stack_tasks n ON n.family='dp_appmodel_task_t' AND n.payload->>'taskType'='startStep'
  AND n.payload->>'jobId'=i.receipt->>'jobId' WHERE i.service=$1`, serviceID).
 				Scan(&jobLinkFinal, &itemState, &runState, &serviceState, &successorState)
@@ -1595,7 +1594,7 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 					}
 				}
 				if isEngineering {
-					exec("INSERT INTO legacy_deploy_project(id,name,version) VALUES('update-config-fixture','Fixture','1')")
+					exec("INSERT INTO delivery_projects(id,name,version) VALUES('update-config-fixture','Fixture','1')")
 				} else {
 					cfg := success(deploy.GroupPrefix+"/save", portalInput{
 						"groupName": "Fixture update group", "groupVersion": "1", "serviceName": "Fixture", "microService": "Fixture",
@@ -1612,16 +1611,15 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 					name := fmt.Sprintf("fixture-update-%d", n)
 					var id string
 					if isEngineering {
-						exec("INSERT INTO legacy_deploy_service_log(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter) VALUES($1,'update-config-fixture',$2,$1,$1,$3,'appDeploy','M3',1,'suspend',$4)",
-							name, template, app, marshalEngineering(portalInput{"id": template, "appid": app}))
+						exec("INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter) VALUES($1,'update-config-fixture',$2,$1,$1,$3,'appDeploy','M3',1,'suspend',$4)", name, template, app, marshalEngineering(portalInput{"id": template, "appid": app}))
 						success(action+"?projectId=update-config-fixture&deployLevel=M3&id="+name, nil, owner)
 						if done, err := s.ProcessEngineering(ctx); !done || err != nil {
 							t.Fatalf("engine worker: %t %v", done, err)
 						}
-						err := s.DB.QueryRowContext(ctx, "SELECT receipt->>'jobId' FROM "+store.LegacyTablePrefix+"engineering_items WHERE service=$1 AND state='watch'", name).Scan(&id)
+						err := s.DB.QueryRowContext(ctx, "SELECT receipt->>'jobId' FROM delivery_engineering_items WHERE service=$1 AND state='watch'", name).Scan(&id)
 						if err != nil {
 							var detail string
-							_ = s.DB.QueryRowContext(ctx, "SELECT detail FROM "+store.LegacyTablePrefix+"engineering_items WHERE service=$1", name).Scan(&detail)
+							_ = s.DB.QueryRowContext(ctx, "SELECT detail FROM delivery_engineering_items WHERE service=$1", name).Scan(&detail)
 							t.Fatalf("engine did not admit private job: %v %s", err, detail)
 						}
 					} else {
@@ -1630,7 +1628,7 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 						id = portalText(children[0].(map[string]any), "jobId")
 					}
 					var actualActor, actualApp, actualAction, binding string
-					err := s.DB.QueryRowContext(ctx, "SELECT actor,app_id,action,binding FROM "+store.LegacyTablePrefix+"appmodel_runtime_work WHERE job_id=$1", id).Scan(&actualActor, &actualApp, &actualAction, &binding)
+					err := s.DB.QueryRowContext(ctx, "SELECT actor,app_id,action,binding FROM deploy_runtime_works WHERE job_id=$1", id).Scan(&actualActor, &actualApp, &actualAction, &binding)
 					if err != nil || actualActor != actor.ID || actualApp != app || actualAction != action || !strings.HasPrefix(binding, "model-update-config:") {
 						t.Fatalf("private job has wrong request identity: %v %s %s", err, actualAction, binding)
 					}
@@ -1806,7 +1804,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 			if err := s.ReconcileLegacyAppDeploy(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			_, _ = s.DB.Exec(`UPDATE ` + store.LegacyTablePrefix + `basic_salt_ops SET next_attempt=clock_timestamp()-interval '1 second' WHERE phase<>'finished'`)
+			_, _ = s.DB.Exec(`UPDATE node_basic_salt_ops SET next_attempt=clock_timestamp()-interval '1 second' WHERE phase<>'finished'`)
 			for range 3 {
 				if _, err := s.ProcessFoundationSaltOp(t.Context()); err != nil {
 					t.Fatal(err)
@@ -1931,11 +1929,11 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 		t.Fatal(err)
 	}
 	// Seed engineering project & service for dialingtest!
-	if _, err := s.DB.Exec(`INSERT INTO legacy_deploy_project(id,name,version,status) VALUES('eng-proj-1','Dialing Proj','v1','running')`); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO delivery_projects(id,name,version,status) VALUES('eng-proj-1','Dialing Proj','v1','running')`); err != nil {
 		t.Fatal(err)
 	}
 	dialCfg := `{"config":{"scriptTestConfig":"require","scriptTest":{"appId":"` + app + `","testScriptId":"dial-script-m","serviceConfig":[]}}}`
-	if _, err := s.DB.Exec(`INSERT INTO legacy_deploy_service_log(id,project_id,app_id,service_id,service_name,deploy_type,deploy_level,batch_id,stage,status,dialing_test)
+	if _, err := s.DB.Exec(`INSERT INTO delivery_service_logs(id,project_id,app_id,service_id,service_name,deploy_type,deploy_level,batch_id,stage,status,dialing_test)
  VALUES('eng-svc-1','eng-proj-1',$1,'dial-script-m','SvcDial','appDeploy','M2',1,'deploy','success',$2::jsonb)`, app, dialCfg); err != nil {
 		t.Fatal(err)
 	}
@@ -1947,7 +1945,7 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 		t.Fatalf("dialingtest admission failed: %+v", dialOut)
 	}
 	for range 8 {
-		_, _ = s.DB.Exec(`UPDATE ` + store.LegacyTablePrefix + `engineering_items SET due=clock_timestamp()-interval '1 second' WHERE state IN ('waiting','watch')`)
+		_, _ = s.DB.Exec(`UPDATE delivery_engineering_items SET due=clock_timestamp()-interval '1 second' WHERE state IN ('waiting','watch')`)
 		if _, err := s.ProcessEngineering(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -1955,7 +1953,7 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 		if err := s.ReconcileLegacyAppDeploy(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		_, _ = s.DB.Exec(`UPDATE ` + store.LegacyTablePrefix + `basic_salt_ops SET next_attempt=clock_timestamp()-interval '1 second' WHERE phase<>'finished'`)
+		_, _ = s.DB.Exec(`UPDATE node_basic_salt_ops SET next_attempt=clock_timestamp()-interval '1 second' WHERE phase<>'finished'`)
 		for range 3 {
 			if _, err := s.ProcessFoundationSaltOp(t.Context()); err != nil {
 				t.Fatal(err)
@@ -1963,7 +1961,7 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 		}
 	}
 	var svcStage, svcStatus string
-	if err := s.DB.QueryRow(`SELECT stage,status FROM legacy_deploy_service_log WHERE id='eng-svc-1'`).Scan(&svcStage, &svcStatus); err != nil || svcStage != "test" || svcStatus != "success" {
+	if err := s.DB.QueryRow(`SELECT stage,status FROM delivery_service_logs WHERE id='eng-svc-1'`).Scan(&svcStage, &svcStatus); err != nil || svcStage != "test" || svcStatus != "success" {
 		t.Fatalf("dialingtest with real local script step: stage=%q status=%q err=%v", svcStage, svcStatus, err)
 	}
 
@@ -1973,15 +1971,15 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
  ('dp_appmodel_job_t',$1,jsonb_build_object('jobId',$1::text,'appId',$2::text,'status','running','pluginType','local-model-script','createBy','initial-admin','taskList','[]'::jsonb))`, cancelJob, app); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO legacy_deploy_service_log(id,project_id,app_id,service_id,service_name,deploy_type,deploy_level,batch_id,stage,status)
+	if _, err := s.DB.Exec(`INSERT INTO delivery_service_logs(id,project_id,app_id,service_id,service_name,deploy_type,deploy_level,batch_id,stage,status)
  VALUES('eng-svc-2','eng-proj-1',$1,'svc-cancel','SvcCancel','appDeploy','M2',2,'deploy','run')`, app); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`engineering_runs(id,project,task_key,stage,level,actor,state)
+	if _, err := s.DB.Exec(`INSERT INTO delivery_engineering_runs(id,project,task_key,stage,level,actor,state)
  VALUES('eng-run-cancel','eng-proj-1',$1,'deploy','M2','initial-admin','running')`, engineeringKey("batch", "eng-proj-1", "")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`engineering_items(run_id,service,position,state,inputs,receipt,due)
+	if _, err := s.DB.Exec(`INSERT INTO delivery_engineering_items(run_id,service,position,state,inputs,receipt,due)
  VALUES('eng-run-cancel','eng-svc-2',1,'watch','{}'::jsonb,jsonb_build_object('provider','appDeploy','jobId',$1::text,'appId',$2::text),clock_timestamp()+interval '1 minute')`, cancelJob, app); err != nil {
 		t.Fatal(err)
 	}
@@ -1999,7 +1997,7 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 		t.Fatal(err)
 	}
 	var itemState, runState string
-	if err := s.DB.QueryRow(`SELECT i.state, r.state FROM `+store.LegacyTablePrefix+`engineering_items i JOIN `+store.LegacyTablePrefix+`engineering_runs r ON r.id=i.run_id WHERE i.run_id='eng-run-cancel'`).Scan(&itemState, &runState); err != nil || itemState != "cancel" || runState != "cancel" {
+	if err := s.DB.QueryRow(`SELECT i.state, r.state FROM delivery_engineering_items i JOIN delivery_engineering_runs r ON r.id=i.run_id WHERE i.run_id='eng-run-cancel'`).Scan(&itemState, &runState); err != nil || itemState != "cancel" || runState != "cancel" {
 		t.Fatalf("batch cancel engineering item/run state mismatch: item=%q run=%q err=%v", itemState, runState, err)
 	}
 }
@@ -2082,8 +2080,7 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec("INSERT INTO nodes(id,project_id,name,environment,address,token_hash,last_seen) VALUES($1,$2,$3,'staging',$4,$5,clock_timestamp())",
-		nodeID, env, host, address, releaseHash([]byte(token)))
+	exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen) VALUES($1,$2,$3,'staging',$4,$5,clock_timestamp())", nodeID, env, host, address, releaseHash([]byte(token)))
 	post := func(route string, body portalInput, cookie *http.Cookie, code string) portalInput {
 		t.Helper()
 		encoded, err := json.Marshal(body)
@@ -2214,7 +2211,7 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	var sealed []byte
 	var size int64
 	err = s.DB.QueryRowContext(ctx, `SELECT j.fingerprint,j.parameters,o.content,j.payload,j.digest,j.size_bytes
- FROM `+store.LegacyTablePrefix+`basic_jobs j JOIN ops_job_t o ON o.job_oid=j.job WHERE j.job=$1`, transport).
+ FROM ops_basic_jobs j JOIN ops_jobs o ON o.job_oid=j.job WHERE j.job=$1`, transport).
 		Scan(&fingerprint, &params, &exposed, &sealed, &digest, &size)
 	if err != nil || !strings.HasPrefix(fingerprint, stackConfigFileFingerprintPrefix) || bytes.Contains(sealed, []byte(firstText)) ||
 		size != int64(len(firstText)) || digest != releaseHash([]byte(firstText)) ||
@@ -2260,10 +2257,10 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 		agent(http.MethodPost, work.ID+"/result", "", work.Lease, stackResult(work, "0640"), http.StatusServiceUnavailable)
 	}()
 	agent(http.MethodPost, work.ID+"/result", "", work.Lease, stackResult(work, "0640"), 422)
-	exec("UPDATE "+store.LegacyTablePrefix+"basic_jobs SET payload=$2 WHERE job=$1", transport, []byte("fixture-invalid-seal"))
+	exec("UPDATE ops_basic_jobs SET payload=$2 WHERE job=$1", transport, []byte("fixture-invalid-seal"))
 	agent(http.MethodGet, work.ID+"/file", "", work.Lease, nil, 409)
 	agent(http.MethodPost, work.ID+"/result", "", work.Lease, stackResult(work, "0640"), 422)
-	exec("UPDATE "+store.LegacyTablePrefix+"basic_jobs SET payload=$2 WHERE job=$1", transport, sealed)
+	exec("UPDATE ops_basic_jobs SET payload=$2 WHERE job=$1", transport, sealed)
 	got := agent(http.MethodGet, work.ID+"/file", "", work.Lease, nil, 200)
 	if got.Body.String() != firstText || got.Header().Get("Content-Length") != "21" {
 		t.Fatalf("authorized download did not retain the admitted revision")
@@ -2291,8 +2288,8 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	agent(http.MethodPost, leased.ID+"/result", "", leased.Lease, stackResult(leased, "0640"), 403)
 	log(deniedID, "fail")
 	var purged bool
-	err = s.DB.QueryRowContext(ctx, `SELECT j.payload IS NULL AND t.status='canceled' FROM `+store.LegacyTablePrefix+`basic_jobs j
- JOIN `+store.LegacyTablePrefix+`basic_targets t ON t.job=j.job WHERE j.job=$1 AND t.id=$2`, transport, leased.ID).Scan(&purged)
+	err = s.DB.QueryRowContext(ctx, `SELECT j.payload IS NULL AND t.status='canceled' FROM ops_basic_jobs j
+ JOIN ops_basic_targets t ON t.job=j.job WHERE j.job=$1 AND t.id=$2`, transport, leased.ID).Scan(&purged)
 	if err != nil || !purged {
 		t.Fatalf("revocation did not close and clear the pending snapshot: %v", err)
 	}

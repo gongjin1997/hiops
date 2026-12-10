@@ -23,7 +23,7 @@ import (
 var CatalogSchema string
 
 const CatalogPrefix = httpx.LegacyPrefix + "/model/api/deploy/service/list"
-const CatalogTable = "legacy_deploy_service_list"
+const CatalogTable = "delivery_services"
 
 var serviceCols = []wire.Column{
 	{Key: "serviceName", SQL: "service_name", Title: "服务名称", Width: 20},

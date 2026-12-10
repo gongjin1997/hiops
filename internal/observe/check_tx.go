@@ -414,7 +414,7 @@ RETURNING consecutive_failures`,
 // SCRIPT rows become node script checks referencing test_script_id.
 func MigrateLegacyServiceChecksTx(ctx context.Context, tx *sql.Tx, project, actor string) (int, error) {
 	var hasCatalog, hasChecks bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('legacy_deploy_service_list') IS NOT NULL, to_regclass('observe_checks') IS NOT NULL`).Scan(&hasCatalog, &hasChecks); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('delivery_services') IS NOT NULL, to_regclass('observe_checks') IS NOT NULL`).Scan(&hasCatalog, &hasChecks); err != nil {
 		return 0, err
 	}
 	if !hasCatalog || !hasChecks {
@@ -423,7 +423,7 @@ func MigrateLegacyServiceChecksTx(ctx context.Context, tx *sql.Tx, project, acto
 	rows, err := tx.QueryContext(ctx, `SELECT id, service_name, coalesce(test_type,''), coalesce(test_script_id,''),
  coalesce(start_delay,0), coalesce(start_interval,5), coalesce(start_timeout,10),
  coalesce(test_delay,0), coalesce(test_interval,5), coalesce(test_maxtime,1)
- FROM legacy_deploy_service_list WHERE coalesce(test_type,'') <> '' ORDER BY id ASC`)
+ FROM delivery_services WHERE coalesce(test_type,'') <> '' ORDER BY id ASC`)
 	if err != nil {
 		return 0, err
 	}

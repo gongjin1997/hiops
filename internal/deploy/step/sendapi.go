@@ -15,7 +15,6 @@ import (
 
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/outbound"
-	"hiops/internal/store"
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/modelfile"
@@ -176,7 +175,7 @@ func (s Service) AdvanceModelSendAPI(ctx context.Context, tx *sql.Tx, job, task,
 			if checkAfter := task.String("configCheckAfter"); checkAfter != "" && contract.WorkerTimestamp(now) < checkAfter {
 				return "running", nil, nil
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`appmodel_runtime_work
+			if _, err := tx.ExecContext(ctx, `UPDATE deploy_runtime_works
  SET pending_task=NULL,pending_item=NULL,pending_attempt=NULL,pending_request=NULL
  WHERE job_id=$1 AND app_id=$2 AND actor=$3 AND pending_task=$4`, work.JobID, app, work.Actor, id); err != nil {
 				return "", nil, err
@@ -362,7 +361,7 @@ func (s Service) permitModelSendAPIWrite(ctx context.Context, call contract.Depl
 	}
 	defer tx.Rollback()
 	var action string
-	err = tx.QueryRowContext(ctx, "SELECT action FROM "+store.LegacyTablePrefix+"appmodel_runtime_work"+runconfig.RuntimeAttemptOwner, call.OwnerArgs()...).Scan(&action)
+	err = tx.QueryRowContext(ctx, "SELECT action FROM deploy_runtime_works"+runconfig.RuntimeAttemptOwner, call.OwnerArgs()...).Scan(&action)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -400,7 +399,7 @@ func (s Service) finishModelSendAPI(ctx context.Context, call contract.Deploymen
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"appmodel_runtime_work SET pending_task=NULL,pending_item=NULL,pending_attempt=NULL,pending_request=NULL"+runconfig.RuntimeAttemptOwner, call.OwnerArgs()...)
+	res, err := tx.ExecContext(ctx, "UPDATE deploy_runtime_works SET pending_task=NULL,pending_item=NULL,pending_attempt=NULL,pending_request=NULL"+runconfig.RuntimeAttemptOwner, call.OwnerArgs()...)
 	if err != nil {
 		return err
 	}

@@ -15,7 +15,6 @@ import (
 
 	"hiops/internal/delivery"
 	"hiops/internal/keyring"
-	"hiops/internal/store"
 )
 
 func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
@@ -52,17 +51,16 @@ func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
 	otherSession := loginProjectionUser(t, handler, "admin")
 	operator := grantProjectionUser(t, handler, admin, "main", "compat-operator", "operator")
 	operatorSession := loginProjectionUser(t, handler, operator.Username)
-	if _, err = db.Exec(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash,last_seen)
+	if _, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen)
  VALUES ('compat-node-a','main','node-a','staging','192.0.2.221',$1,clock_timestamp()),
- ('compat-node-b','main','node-b','staging','192.0.2.222',$1,NULL)`,
-		releaseHash([]byte("local-test-agent-token"))); err != nil {
+ ('compat-node-b','main','node-b','staging','192.0.2.222',$1,NULL)`, releaseHash([]byte("local-test-agent-token"))); err != nil {
 		t.Fatal(err)
 	}
 	encrypted, err := keyring.SealCredential(key, "master/main/1", secret)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`master_configs(id,endpoint,address,username,secret,properties,creator,updater)
+	if _, err = db.Exec(`INSERT INTO node_salt_masters(id,endpoint,address,username,secret,properties,creator,updater)
  OVERRIDING SYSTEM VALUE VALUES(1,$1,$2::inet,$3,$4,'{}','fixture','fixture')`, master.URL, ip, account, encrypted); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +116,7 @@ func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
 		t.Fatal(out)
 	}
 	var action, bound, state string
-	if err := db.QueryRow(`SELECT action,node_id,status FROM relay_node_lifecycle WHERE id=$1`, id).Scan(&action, &bound, &state); err != nil ||
+	if err := db.QueryRow(`SELECT action,node_id,status FROM node_service_operations WHERE id=$1`, id).Scan(&action, &bound, &state); err != nil ||
 		action != "status" || bound != "compat-node-a" || state != "queued" {
 		t.Fatal(action, bound, state, err)
 	}
@@ -151,7 +149,7 @@ func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
 	if masterCalls.Load() != 1 || out["data"].([]any)[0].(map[string]any)["targetResult"].([]any)[0].(map[string]any)["code"] != float64(0) {
 		t.Fatal("registered master did not receive native probe", out, masterCalls.Load())
 	}
-	if err := db.QueryRow(`SELECT running FROM ` + store.LegacyTablePrefix + `master_configs WHERE id=1`).Scan(&state); err != nil || state != "ok" {
+	if err := db.QueryRow(`SELECT running FROM node_salt_masters WHERE id=1`).Scan(&state); err != nil || state != "ok" {
 		t.Fatal("master receipt was not persisted", state, err)
 	}
 }

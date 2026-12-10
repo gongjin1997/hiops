@@ -63,7 +63,7 @@ func lookupOriginalAgent(r *http.Request, tx *sql.Tx, project, target string) (a
 		return agentTarget{}, &releaseError{Status: 422, Message: "节点必须是确切登记编号、主机名或地址"}
 	}
 	rows, err := tx.QueryContext(r.Context(), `SELECT id,name,coalesce(address,''),disabled_at IS NULL,
- coalesce(last_seen>clock_timestamp()-interval '2 minutes',false) FROM nodes
+ coalesce(last_seen>clock_timestamp()-interval '2 minutes',false) FROM node_agents
  WHERE project_id=$1 AND (id=$2 OR name=$2 OR address=$2) ORDER BY id LIMIT 2 FOR SHARE`, project, target)
 	if err != nil {
 		return agentTarget{}, err

@@ -1,6 +1,7 @@
 package artifact_test
 
 import (
+	"hiops/internal/store"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -16,10 +17,10 @@ import (
 
 func TestPackageCatalogVersionItemsAndStatistics(t *testing.T) {
 	db := isolatedDB(t)
-	if _, e := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + artifact.PackageSchema + artifact.PackageWorkSchema); e != nil {
+	if _, e := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + artifact.PackageSchema + artifact.PackageWorkSchema + store.EnvTableRenamesDDL); e != nil {
 		t.Fatal(e)
 	}
-	_, e := db.Exec("INSERT INTO ops_project_category_t(projectcode,name) VALUES('retail','零售')")
+	_, e := db.Exec("INSERT INTO delivery_project_categories(projectcode,name) VALUES('retail','零售')")
 	if e != nil {
 		t.Fatal(e)
 	}

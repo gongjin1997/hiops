@@ -246,7 +246,7 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 		return nil, fmt.Errorf("initialize schema: %w", err)
 	}
 	var exists bool
-	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE is_admin)").Scan(&exists); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM iam_users WHERE is_admin)").Scan(&exists); err != nil {
 		return nil, err
 	}
 	if !exists {
@@ -257,13 +257,13 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err = tx.ExecContext(ctx, "INSERT INTO users(id,username,name,password_hash,is_admin) VALUES ('initial-admin','admin','平台管理员',$1,true)", hash); err != nil {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES ('initial-admin','admin','平台管理员',$1,true)", hash); err != nil {
 			return nil, err
 		}
-		if _, err = tx.ExecContext(ctx, "INSERT INTO projects(id,name) VALUES ('main','默认环境')"); err != nil {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO env_environments(id,name) VALUES ('main','默认环境')"); err != nil {
 			return nil, err
 		}
-		if _, err = tx.ExecContext(ctx, "INSERT INTO memberships VALUES ('main','initial-admin','admin')"); err != nil {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO iam_memberships VALUES ('main','initial-admin','admin')"); err != nil {
 			return nil, err
 		}
 		if err = audit(ctx, tx, "main", "initial-admin", "environment.create", "默认环境"); err != nil {
@@ -1352,7 +1352,7 @@ func (s *Server) gatewayService() *gateway.NativeService {
 				return fn(s.legacyAppID())
 			}
 			var namespace string
-			err := tx.QueryRowContext(ctx, "SELECT namespace FROM "+store.LegacyTablePrefix+"environment_storage WHERE environment_id=$1", environment).Scan(&namespace)
+			err := tx.QueryRowContext(ctx, "SELECT namespace FROM env_storages WHERE environment_id=$1", environment).Scan(&namespace)
 			if errors.Is(err, sql.ErrNoRows) {
 				if !createIfMissing {
 					return gateway.ErrEnvNotInitialized

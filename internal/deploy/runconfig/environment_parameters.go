@@ -29,7 +29,7 @@ func (s Service) EnvironmentParameters(ctx context.Context, tx *sql.Tx, app stri
 		return "", nil
 	}
 	var enabled bool
-	err := tx.QueryRowContext(ctx, "SELECT local_deployment_parameters FROM projects WHERE id=$1", s.ParameterEnvironment).Scan(&enabled)
+	err := tx.QueryRowContext(ctx, "SELECT local_deployment_parameters FROM env_environments WHERE id=$1", s.ParameterEnvironment).Scan(&enabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", contract.ModelError("找不到部署参数所属的环境")
 	}

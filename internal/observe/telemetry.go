@@ -88,9 +88,9 @@ func (s *Service) Instrument(m *http.ServeMux) http.Handler {
 		micros := time.Since(start).Microseconds()
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 1500*time.Millisecond)
 		defer cancel()
-		_, err := s.DB.ExecContext(ctx, `INSERT INTO api_minute_stats VALUES($1,date_trunc('minute',now()),$2,1,$3,$4,$5,$5)
- ON CONFLICT(project_id,minute,route) DO UPDATE SET calls=api_minute_stats.calls+1,client_errors=api_minute_stats.client_errors+EXCLUDED.client_errors,
- server_errors=api_minute_stats.server_errors+EXCLUDED.server_errors,elapsed_us=api_minute_stats.elapsed_us+EXCLUDED.elapsed_us,max_us=GREATEST(api_minute_stats.max_us,EXCLUDED.max_us)`, scope.Project, route, bad, server, micros)
+		_, err := s.DB.ExecContext(ctx, `INSERT INTO observe_api_minute_stats VALUES($1,date_trunc('minute',now()),$2,1,$3,$4,$5,$5)
+ ON CONFLICT(project_id,minute,route) DO UPDATE SET calls=observe_api_minute_stats.calls+1,client_errors=observe_api_minute_stats.client_errors+EXCLUDED.client_errors,
+ server_errors=observe_api_minute_stats.server_errors+EXCLUDED.server_errors,elapsed_us=observe_api_minute_stats.elapsed_us+EXCLUDED.elapsed_us,max_us=GREATEST(observe_api_minute_stats.max_us,EXCLUDED.max_us)`, scope.Project, route, bad, server, micros)
 		if err != nil {
 			log.Printf("API observation: %v", err)
 		}
@@ -127,12 +127,12 @@ func (s *Service) readTelemetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	routes, e := store.ProjectRows(ctx, tx, `SELECT route,SUM(calls) AS calls,SUM(client_errors) AS "clientErrors",SUM(server_errors) AS "serverErrors",round(SUM(elapsed_us)::numeric/GREATEST(SUM(calls),1)/1000,2) AS "averageMs",round(MAX(max_us)::numeric/1000,2) AS "maxMs" FROM api_minute_stats WHERE project_id=$1 AND minute>=date_trunc('minute',now())-($2::integer * interval '1 hour') GROUP BY route ORDER BY SUM(calls) DESC,route`, r.PathValue("project"), hours)
+	routes, e := store.ProjectRows(ctx, tx, `SELECT route,SUM(calls) AS calls,SUM(client_errors) AS "clientErrors",SUM(server_errors) AS "serverErrors",round(SUM(elapsed_us)::numeric/GREATEST(SUM(calls),1)/1000,2) AS "averageMs",round(MAX(max_us)::numeric/1000,2) AS "maxMs" FROM observe_api_minute_stats WHERE project_id=$1 AND minute>=date_trunc('minute',now())-($2::integer * interval '1 hour') GROUP BY route ORDER BY SUM(calls) DESC,route`, r.PathValue("project"), hours)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
 	}
-	timeline, e := store.ProjectRows(ctx, tx, `SELECT date_trunc('hour',minute) AS hour,SUM(calls) AS calls,SUM(server_errors) AS errors FROM api_minute_stats WHERE project_id=$1 AND minute>=date_trunc('minute',now())-($2::integer * interval '1 hour') GROUP BY 1 ORDER BY 1`, r.PathValue("project"), hours)
+	timeline, e := store.ProjectRows(ctx, tx, `SELECT date_trunc('hour',minute) AS hour,SUM(calls) AS calls,SUM(server_errors) AS errors FROM observe_api_minute_stats WHERE project_id=$1 AND minute>=date_trunc('minute',now())-($2::integer * interval '1 hour') GROUP BY 1 ORDER BY 1`, r.PathValue("project"), hours)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
@@ -146,20 +146,20 @@ func (s *Service) readTelemetry(w http.ResponseWriter, r *http.Request) {
 
 // The same snapshot determines both newly detected and recovered source episodes.
 const incidentSources = `WITH sources AS MATERIALIZED (
- SELECT 'node' AS kind,id AS source_id,name FROM nodes WHERE project_id=$1 AND disabled_at IS NULL AND last_seen<now()-interval '2 minutes'
- UNION ALL SELECT 'release',id,name FROM relay_releases WHERE project_id=$1 AND status='failed' AND updated_at>=now()-interval '7 days'
- UNION ALL SELECT 'uncertain',t.id,n.name FROM relay_release_tasks t JOIN relay_releases r ON r.id=t.release_id JOIN nodes n ON n.id=t.node_id WHERE r.project_id=$1 AND t.result_uncertain
+ SELECT 'node' AS kind,id AS source_id,name FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND last_seen<now()-interval '2 minutes'
+ UNION ALL SELECT 'release',id,name FROM release_records WHERE project_id=$1 AND status='failed' AND updated_at>=now()-interval '7 days'
+ UNION ALL SELECT 'uncertain',t.id,n.name FROM release_tasks t JOIN release_records r ON r.id=t.release_id JOIN node_agents n ON n.id=t.node_id WHERE r.project_id=$1 AND t.result_uncertain
  UNION ALL SELECT 'workflow',r.id,t.name FROM flow_runs r JOIN flow_templates t ON(t.project_id,t.id)=(r.project_id,r.template) WHERE r.project_id=$1 AND r.state='failed' AND r.ended_at>=now()-interval '7 days'
- UNION ALL SELECT 'api',route,route FROM api_minute_stats WHERE project_id=$1 AND minute>=now()-interval '5 minutes' GROUP BY route HAVING SUM(server_errors)>=3
+ UNION ALL SELECT 'api',route,route FROM observe_api_minute_stats WHERE project_id=$1 AND minute>=now()-interval '5 minutes' GROUP BY route HAVING SUM(server_errors)>=3
  UNION ALL SELECT 'service_check',id,'服务检查连续失败：'||name FROM observe_checks WHERE project_id=$1 AND status='active' AND consecutive_failures>=alert_after_failures
  ), detected AS (
- INSERT INTO ops_incidents(project_id,kind,source_id,name) SELECT $1,kind,source_id,name FROM sources
+ INSERT INTO observe_incidents(project_id,kind,source_id,name) SELECT $1,kind,source_id,name FROM sources
  ON CONFLICT(project_id,kind,source_id) WHERE source_resolved_at IS NULL DO UPDATE SET last_seen=now(),name=EXCLUDED.name
  ), recovered AS (
- UPDATE ops_incidents i SET source_resolved_at=now(),state=CASE WHEN i.state='closed' THEN 'closed' ELSE 'resolved' END,revision=i.revision+1
+ UPDATE observe_incidents i SET source_resolved_at=now(),state=CASE WHEN i.state='closed' THEN 'closed' ELSE 'resolved' END,revision=i.revision+1
  WHERE i.project_id=$1 AND i.source_resolved_at IS NULL AND NOT EXISTS(SELECT 1 FROM sources s WHERE s.kind=i.kind AND s.source_id=i.source_id)
  RETURNING i.id,i.revision)
- INSERT INTO incident_history(incident,revision,actor,action,reason) SELECT id,revision,'worker','resolve','本轮观测已无该异常' FROM recovered`
+ INSERT INTO observe_incident_histories(incident,revision,actor,action,reason) SELECT id,revision,'worker','resolve','本轮观测已无该异常' FROM recovered`
 
 func (s *Service) SyncIncidents(ctx context.Context, p string) error {
 	tx, e := s.DB.BeginTx(ctx, nil)
@@ -183,7 +183,7 @@ func (s *Service) SweepIncidents(ctx context.Context) error {
 }
 
 func (s *Service) sweepIncidents(ctx context.Context) error {
-	rows, e := s.DB.QueryContext(ctx, "SELECT id FROM projects ORDER BY id")
+	rows, e := s.DB.QueryContext(ctx, "SELECT id FROM env_environments ORDER BY id")
 	if e != nil {
 		return e
 	}
@@ -211,7 +211,7 @@ func (s *Service) sweepIncidents(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
-	_, e = s.DB.ExecContext(ctx, "DELETE FROM api_minute_stats WHERE minute<now()-interval '8 days'")
+	_, e = s.DB.ExecContext(ctx, "DELETE FROM observe_api_minute_stats WHERE minute<now()-interval '8 days'")
 	return e
 }
 func (s *Service) RunObservations(ctx context.Context) {
@@ -229,7 +229,7 @@ func (s *Service) RunObservations(ctx context.Context) {
 	}
 }
 
-const incidentSelect = `SELECT i.id,i.kind,i.source_id AS "sourceId",i.name,i.state,i.first_seen AS "firstSeen",i.last_seen AS "lastSeen",i.source_resolved_at AS "sourceResolvedAt",i.revision FROM ops_incidents i WHERE i.project_id=$1 `
+const incidentSelect = `SELECT i.id,i.kind,i.source_id AS "sourceId",i.name,i.state,i.first_seen AS "firstSeen",i.last_seen AS "lastSeen",i.source_resolved_at AS "sourceResolvedAt",i.revision FROM observe_incidents i WHERE i.project_id=$1 `
 
 func (s *Service) readIncidents(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
@@ -278,7 +278,7 @@ func (s *Service) incidentDetail(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 404, "告警不存在")
 		return
 	}
-	h, e := store.ProjectRows(ctx, tx, `SELECT h.revision,h.action,h.reason,h.at,COALESCE(u.name,h.actor) AS actor FROM incident_history h LEFT JOIN users u ON u.id=h.actor WHERE h.incident=$1 ORDER BY h.revision`, id)
+	h, e := store.ProjectRows(ctx, tx, `SELECT h.revision,h.action,h.reason,h.at,COALESCE(u.name,h.actor) AS actor FROM observe_incident_histories h LEFT JOIN iam_users u ON u.id=h.actor WHERE h.incident=$1 ORDER BY h.revision`, id)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
@@ -322,13 +322,13 @@ func (s *Service) handleIncident(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var rev int
-	e = tx.QueryRowContext(ctx, "UPDATE ops_incidents SET state=$3,revision=revision+1 WHERE project_id=$1 AND id=$2 AND revision=$4 AND (state='open' OR (state='acknowledged' AND $3='closed')) RETURNING revision", p, id, next, in.Revision).Scan(&rev)
+	e = tx.QueryRowContext(ctx, "UPDATE observe_incidents SET state=$3,revision=revision+1 WHERE project_id=$1 AND id=$2 AND revision=$4 AND (state='open' OR (state='acknowledged' AND $3='closed')) RETURNING revision", p, id, next, in.Revision).Scan(&rev)
 	if errors.Is(e, sql.ErrNoRows) {
 		httpx.Fail(w, 409, "告警已变更，或无待处置的事项")
 		return
 	}
 	if e == nil {
-		_, e = tx.ExecContext(ctx, "INSERT INTO incident_history(incident,revision,actor,action,reason) VALUES($1,$2,$3,$4,$5)", id, rev, a.ID, in.Action, in.Reason)
+		_, e = tx.ExecContext(ctx, "INSERT INTO observe_incident_histories(incident,revision,actor,action,reason) VALUES($1,$2,$3,$4,$5)", id, rev, a.ID, in.Action, in.Reason)
 	}
 	if e == nil {
 		e = audit.Record(ctx, tx, p, a.ID, "incident."+in.Action, r.PathValue("incident"))

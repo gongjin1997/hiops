@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
+
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -21,7 +21,7 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 	operator := loginProjectionUser(t, h, "admin")
 	approvedBy := grantProjectionUser(t, h, operator, "main", "basic-approver", "admin")
 	approver := loginProjectionUser(t, h, approvedBy.Username)
-	if _, err = db.Exec(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash)
+	if _, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash)
  VALUES('risk-node','main','risk-node','staging','192.0.2.219',$1)`, releaseHash([]byte("isolated-node-token"))); err != nil {
 		t.Fatal(err)
 	}
@@ -104,14 +104,14 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 	request("POST", basicAPI+"pushfile/start", in, cookies, headers, 403)
 	var used bool
 	var count int
-	if err = db.QueryRow(`SELECT consumed_at IS NOT NULL,(SELECT count(*) FROM `+store.LegacyTablePrefix+`basic_targets WHERE node_id='risk-node')
- FROM `+store.LegacyTablePrefix+`operation_risk_orders WHERE id=$1`, order).Scan(&used, &count); err != nil || !used || count != 1 {
+	if err = db.QueryRow(`SELECT consumed_at IS NOT NULL,(SELECT count(*) FROM ops_basic_targets WHERE node_id='risk-node')
+ FROM approval_risk_orders WHERE id=$1`, order).Scan(&used, &count); err != nil || !used || count != 1 {
 		t.Fatalf("consumed=%v target rows=%d err=%v", used, count, err)
 	}
 
 	if _, err = db.Exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,filename,storage_location,source)
  VALUES('risk-file','risk-app','risk-app','repository','sample.txt','sample.txt','risk/sample.txt','` + httpx.LegacyStoreType + `');
- INSERT INTO ` + store.LegacyTablePrefix + `transfer_file(appid,pathname,contents,sha256,owner_id)
+ INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id)
  VALUES('risk-app','/risk/sample.txt',decode('74657374','hex'),decode(repeat('a',64),'hex'),'admin');`); err != nil {
 		t.Fatal(err)
 	}
@@ -168,8 +168,8 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 			}
 			request("POST", url, input, auth, headers, 403)
 			if err := db.QueryRow(`SELECT o.consumed_at IS NOT NULL,(
- SELECT count(*) FROM `+store.LegacyTablePrefix+`basic_targets t JOIN `+store.LegacyTablePrefix+`basic_jobs j ON j.job=t.job
- WHERE t.node_id='risk-node' AND j.kind=$2) FROM `+store.LegacyTablePrefix+`operation_risk_orders o WHERE o.id=$1`, process, item.kind).
+ SELECT count(*) FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
+ WHERE t.node_id='risk-node' AND j.kind=$2) FROM approval_risk_orders o WHERE o.id=$1`, process, item.kind).
 				Scan(&used, &count); err != nil || !used || count != 1 {
 				t.Fatalf("consumed=%v target rows=%d err=%v", used, count, err)
 			}

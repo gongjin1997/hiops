@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"hiops/internal/delivery/wire"
-	"hiops/internal/store"
 )
 
 type middleImageCopy struct {
@@ -49,11 +48,11 @@ func queueMiddleImageCopy(ctx context.Context, tx *sql.Tx, item, source, target,
 		return false, wire.RuleArgumentError("镜像中间制品的源或目标路径无效")
 	}
 	res, err := tx.ExecContext(ctx, `WITH queued AS (
- INSERT INTO `+store.LegacyTablePrefix+`package_work(item,field,kind,source_path,target_path)
+ INSERT INTO delivery_package_works(item,field,kind,source_path,target_path)
  SELECT $1,'ismidpackexist','copy',$2,$3
- WHERE NOT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`package_work WHERE item=$1 AND field='ismidpackexist')
+ WHERE NOT EXISTS(SELECT 1 FROM delivery_package_works WHERE item=$1 AND field='ismidpackexist')
  ON CONFLICT(item,field) DO NOTHING RETURNING item)
- UPDATE `+store.LegacyTablePrefix+`package_items i SET metadata=metadata||jsonb_build_object('ismidpackexist','3','_middleImageCopy',$4::jsonb)
+ UPDATE delivery_package_items i SET metadata=metadata||jsonb_build_object('ismidpackexist','3','_middleImageCopy',$4::jsonb)
  FROM queued WHERE i.id=queued.item`, item, source, target, wire.Document(middleImageCopy{Binding: binding}))
 	if err != nil {
 		return false, err
@@ -64,7 +63,7 @@ func queueMiddleImageCopy(ctx context.Context, tx *sql.Tx, item, source, target,
 
 func loadMiddleImageCopy(ctx context.Context, tx *sql.Tx, job packageJob) (*middleImageCopy, error) {
 	var raw []byte
-	err := tx.QueryRowContext(ctx, "SELECT metadata->'_middleImageCopy' FROM "+store.LegacyTablePrefix+"package_items WHERE id=$1", job.item).Scan(&raw)
+	err := tx.QueryRowContext(ctx, "SELECT metadata->'_middleImageCopy' FROM delivery_package_items WHERE id=$1", job.item).Scan(&raw)
 	if err != nil || raw == nil {
 		return nil, err
 	}
@@ -111,11 +110,10 @@ func (j packageJob) executeMiddleImageCopy(ctx context.Context, db *sql.DB) erro
 			expected.Digest, expected.Size, expected.Prior = snapshot, size, &target
 		}
 		result, err := db.ExecContext(ctx, `WITH leased AS (
-  SELECT item FROM `+store.LegacyTablePrefix+`package_work WHERE item=$1 AND field=$2
+  SELECT item FROM delivery_package_works WHERE item=$1 AND field=$2
   AND claim=$3 AND expires>clock_timestamp() FOR UPDATE)
- UPDATE `+store.LegacyTablePrefix+`package_items i SET metadata=jsonb_set(i.metadata,'{_middleImageCopy}',$4::jsonb)
- FROM leased WHERE i.id=leased.item AND i.metadata->'_middleImageCopy'->>'binding'=$5`,
-			j.item, j.field, j.token, wire.Document(expected), expected.Binding)
+ UPDATE delivery_package_items i SET metadata=jsonb_set(i.metadata,'{_middleImageCopy}',$4::jsonb)
+ FROM leased WHERE i.id=leased.item AND i.metadata->'_middleImageCopy'->>'binding'=$5`, j.item, j.field, j.token, wire.Document(expected), expected.Binding)
 		if err != nil {
 			return errors.New("镜像中间制品校验数据未能保存")
 		}

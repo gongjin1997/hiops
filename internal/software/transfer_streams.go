@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"hiops/internal/store"
 	"io"
 )
 
@@ -26,8 +25,8 @@ func SaveStream(ctx context.Context, tx *sql.Tx, app, user, filename string, rea
 	if err := StageStream(ctx, tx, reader, length); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`transfer_file(appid,pathname,contents,sha256,owner_id)
- SELECT $1,$2,body,sha256(body),$3 FROM (SELECT coalesce(string_agg(contents,''::bytea ORDER BY n),''::bytea) body FROM pg_temp.`+store.LegacyTablePrefix+`incoming_parts) payload
+	_, err = tx.ExecContext(ctx, `INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id)
+ SELECT $1,$2,body,sha256(body),$3 FROM (SELECT coalesce(string_agg(contents,''::bytea ORDER BY n),''::bytea) body FROM pg_temp.hiops_incoming_parts) payload
  ON CONFLICT(appid,pathname) DO UPDATE SET contents=excluded.contents,sha256=excluded.sha256,owner_id=excluded.owner_id,updated_at=now()`, app, name, user)
 	return err
 }
@@ -39,10 +38,10 @@ func StageStream(ctx context.Context, tx *sql.Tx, reader io.Reader, length int64
 	if length > MaxFileBytes {
 		return ErrFileTooLarge
 	}
-	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS `+store.LegacyTablePrefix+`incoming_parts(n integer PRIMARY KEY,contents bytea NOT NULL) ON COMMIT DROP`); err != nil {
+	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS hiops_incoming_parts(n integer PRIMARY KEY,contents bytea NOT NULL) ON COMMIT DROP`); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "TRUNCATE pg_temp."+store.LegacyTablePrefix+"incoming_parts"); err != nil {
+	if _, err := tx.ExecContext(ctx, "TRUNCATE pg_temp.hiops_incoming_parts"); err != nil {
 		return err
 	}
 	buf := make([]byte, 512<<10)
@@ -54,7 +53,7 @@ func StageStream(ctx context.Context, tx *sql.Tx, reader io.Reader, length int64
 			return ErrFileTooLarge
 		}
 		if n > 0 {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO pg_temp."+store.LegacyTablePrefix+"incoming_parts VALUES($1,$2)", index, buf[:n]); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO pg_temp.hiops_incoming_parts VALUES($1,$2)", index, buf[:n]); err != nil {
 				return err
 			}
 		}

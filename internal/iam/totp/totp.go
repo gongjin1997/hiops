@@ -371,7 +371,7 @@ func (s Service) HandleDisableMyMFA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var storedHash string
-	if err := s.DB.QueryRowContext(r.Context(), `SELECT password_hash FROM users WHERE id=$1`, actor.ID).Scan(&storedHash); err != nil {
+	if err := s.DB.QueryRowContext(r.Context(), `SELECT password_hash FROM iam_users WHERE id=$1`, actor.ID).Scan(&storedHash); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
@@ -422,7 +422,7 @@ func (s Service) HandleAdminResetMFA(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	var exists bool
-	if err := tx.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1)`, userID).Scan(&exists); err != nil {
+	if err := tx.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM iam_users WHERE id=$1)`, userID).Scan(&exists); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
@@ -434,7 +434,7 @@ func (s Service) HandleAdminResetMFA(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	if _, err := tx.ExecContext(r.Context(), `DELETE FROM sessions WHERE user_id=$1`, userID); err != nil {
+	if _, err := tx.ExecContext(r.Context(), `DELETE FROM iam_sessions WHERE user_id=$1`, userID); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}

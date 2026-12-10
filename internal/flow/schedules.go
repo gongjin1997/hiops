@@ -105,7 +105,7 @@ func (s *Service) RegisterSchedules(m *http.ServeMux) {
 const scheduleFields = `s.id,s.project_id,s.owner_id,s.name,s.template_id,t.name,s.revision,s.kind,s.timezone,s.local_start,s.missed_policy,
 s.state,s.next_run_at,s.bindings,s.execution_spec,s.fingerprint,s.created_at,s.updated_at`
 
-const scheduleJoin = ` FROM project_schedules s JOIN flow_templates t ON (t.project_id,t.id)=(s.project_id,s.template_id)`
+const scheduleJoin = ` FROM flow_schedules s JOIN flow_templates t ON (t.project_id,t.id)=(s.project_id,s.template_id)`
 
 const occurrenceFields = `id,schedule_id,requested_by,trigger_kind,scheduled_at,skipped_through,state,COALESCE(workflow_run_id,''),reason,blocked_reason,created_at,updated_at`
 
@@ -181,7 +181,7 @@ func (s *Service) getSchedule(w http.ResponseWriter, r *http.Request) {
 }
 
 func listScheduleOccurrences(ctx context.Context, tx *sql.Tx, project, id string) ([]scheduleOccurrence, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT `+occurrenceFields+` FROM schedule_occurrences WHERE project_id=$1 AND schedule_id=$2 ORDER BY created_at DESC,id DESC LIMIT 200`, project, id)
+	rows, err := tx.QueryContext(ctx, `SELECT `+occurrenceFields+` FROM flow_schedule_occurrences WHERE project_id=$1 AND schedule_id=$2 ORDER BY created_at DESC,id DESC LIMIT 200`, project, id)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +225,7 @@ func lockScheduleProject(ctx context.Context, tx *sql.Tx, project string) error 
 		return err
 	}
 	var id string
-	return tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE id=$1 FOR KEY SHARE`, project).Scan(&id)
+	return tx.QueryRowContext(ctx, `SELECT id FROM env_environments WHERE id=$1 FOR KEY SHARE`, project).Scan(&id)
 }
 
 func (s *Service) createSchedule(w http.ResponseWriter, r *http.Request) {
@@ -308,7 +308,7 @@ func (s *Service) CreateScheduleInProject(ctx context.Context, project, actor, k
 	binding, _ := json.Marshal(in.Bindings)
 	frozen, _ := json.Marshal(spec)
 	id := store.UID()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO project_schedules(project_id,id,name,owner_id,template_id,revision,bindings,execution_spec,kind,timezone,local_start,missed_policy,state,next_run_at,request_key,fingerprint)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO flow_schedules(project_id,id,name,owner_id,template_id,revision,bindings,execution_spec,kind,timezone,local_start,missed_policy,state,next_run_at,request_key,fingerprint)
 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'active',$13,NULLIF($14,''),$15)`, project, id, in.Name, actor, in.TemplateID, in.Revision,
 		string(binding), string(frozen), in.Kind, in.Timezone, in.LocalStart, in.MissedPolicy, next, key, fingerprint); err != nil {
 		return empty, false, err
@@ -329,7 +329,7 @@ func lockSchedule(ctx context.Context, tx *sql.Tx, project, id string) (Schedule
 
 func authorizeScheduleManager(ctx context.Context, tx *sql.Tx, schedule ScheduleRecord, actor string) error {
 	var role string
-	err := tx.QueryRowContext(ctx, `SELECT role FROM memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE`, schedule.ProjectID, actor).Scan(&role)
+	err := tx.QueryRowContext(ctx, `SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE`, schedule.ProjectID, actor).Scan(&role)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (store.RoleRanks[role] < store.RoleRanks["operator"] || actor != schedule.OwnerID && role != "admin") {
 		return &httpx.ReleaseError{Status: 403, Message: "需要计划所有人或环境管理员权限"}
 	}

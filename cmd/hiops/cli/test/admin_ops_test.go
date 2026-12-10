@@ -187,7 +187,7 @@ func TestAdminInitAndResetPasswordEndToEndPostgres(t *testing.T) {
 		t.Fatalf("login with initialized password failed: code=%d body=%s", w.Code, w.Body.String())
 	}
 	var sessionCount int
-	if err := db.QueryRow(`SELECT count(*) FROM sessions WHERE user_id='initial-admin'`).Scan(&sessionCount); err != nil || sessionCount != 1 {
+	if err := db.QueryRow(`SELECT count(*) FROM iam_sessions WHERE user_id='initial-admin'`).Scan(&sessionCount); err != nil || sessionCount != 1 {
 		t.Fatalf("expected 1 active session before reset, got %d err=%v", sessionCount, err)
 	}
 
@@ -208,7 +208,7 @@ func TestAdminInitAndResetPasswordEndToEndPostgres(t *testing.T) {
 	if strings.Contains(out.String(), resetPw) {
 		t.Fatal("hiops admin reset-password leaked password to stdout")
 	}
-	if err := db.QueryRow(`SELECT count(*) FROM sessions WHERE user_id='initial-admin'`).Scan(&sessionCount); err != nil || sessionCount != 0 {
+	if err := db.QueryRow(`SELECT count(*) FROM iam_sessions WHERE user_id='initial-admin'`).Scan(&sessionCount); err != nil || sessionCount != 0 {
 		t.Fatalf("expected sessions revoked after reset, got %d err=%v", sessionCount, err)
 	}
 
@@ -277,7 +277,7 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	// 1. Object store (ops_obsconfig_t) — legacy headerless ciphertext
 	storeAK := legacySealWithAAD(t, k1, "repo-1/accessKeyId", []byte("ak-store-secret"))
 	storeSK := legacySealWithAAD(t, k1, "repo-1/secretAccesskey", []byte("sk-store-secret"))
-	if _, err := db.Exec(`INSERT INTO ops_obsconfig_t(id,name,host,access_keyid,secret_accesskey,cache_path,created_by)
+	if _, err := db.Exec(`INSERT INTO delivery_object_stores(id,name,host,access_keyid,secret_accesskey,cache_path,created_by)
  VALUES('repo-1','minio-main','https://minio.invalid',$1,$2,'/tmp','initial-admin')`, storeAK, storeSK); err != nil {
 		t.Fatalf("seed repo: %v", err)
 	}
@@ -288,7 +288,7 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`environment_registry(environment_id,registry_url,registry_namespace,token_realm,auth_mode,sealed_credentials,revision)
+	if _, err := db.Exec(`INSERT INTO env_registries(environment_id,registry_url,registry_namespace,token_realm,auth_mode,sealed_credentials,revision)
  VALUES('main','https://reg.invalid','hiops','','basic',$1,1)`, regSealed); err != nil {
 		t.Fatalf("seed registry: %v", err)
 	}
@@ -296,7 +296,7 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	// 3. API call rules (deploy_api_call_rules) — legacy headerless base64 ciphertext
 	apiRuleOwner := "hiops-api-call-rule-v1:main:rule-1"
 	apiRuleSealed := base64.StdEncoding.EncodeToString(legacySealWithAAD(t, k1, apiRuleOwner, []byte(`{"token":"api-bearer-secret"}`)))
-	if _, err := db.Exec(`INSERT INTO deploy_api_call_rules(id,app_id,name,https_prefix,auth_type,credentials_encrypted,created_by,updated_by)
+	if _, err := db.Exec(`INSERT INTO env_api_call_rules(id,app_id,name,https_prefix,auth_type,credentials_encrypted,created_by,updated_by)
  VALUES('rule-1','main','billing','https://api.invalid/v1','bearer',$1,'initial-admin','initial-admin')`, apiRuleSealed); err != nil {
 		t.Fatalf("seed api call rule: %v", err)
 	}
@@ -317,38 +317,38 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 
 	// 6. Certificates, sensitive parameters (global & service), and sealed config revision
 	certSealed := legacySealWithAAD(t, k1, "certificate/cert-1", []byte("-----BEGIN PRIVATE KEY-----\nSECRET\n-----END PRIVATE KEY-----"))
-	if _, err := db.Exec(`INSERT INTO deploy_cert_parameter(id,cert_name,cert_value,created_by,last_updated_by)
+	if _, err := db.Exec(`INSERT INTO delivery_cert_parameters(id,cert_name,cert_value,created_by,last_updated_by)
  VALUES('cert-1','tls-key',$1,'initial-admin','initial-admin')`, certSealed); err != nil {
 		t.Fatalf("seed cert: %v", err)
 	}
 	gParamSealed := httpx.LegacySecretPrefix + base64.RawStdEncoding.EncodeToString(legacySealWithAAD(t, k1, "main/db.pass", []byte("global-db-pass")))
 	sParamSealed := httpx.LegacySecretPrefix + base64.RawStdEncoding.EncodeToString(legacySealWithAAD(t, k1, "service/orders/api.key", []byte("svc-api-key")))
-	if _, err := db.Exec(`INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,encrypt_tag,parameter_type,appid,mapping,version_tag,version_time)
+	if _, err := db.Exec(`INSERT INTO delivery_parameter_versions(id,key_name,key_value,encrypt_tag,parameter_type,appid,mapping,version_tag,version_time)
  VALUES('gp-1','db.pass',$1,'1','global','main','','last',1),
        ('sp-1','api.key',$2,'1','service','main','orders','last',1)`, gParamSealed, sParamSealed); err != nil {
 		t.Fatalf("seed params: %v", err)
 	}
 	cfgRevSealed := legacySealWithAAD(t, k1, "config/cfg-1", []byte("secret-app-config=true"))
-	if _, err := db.Exec(`INSERT INTO ` + store.LegacyTablePrefix + `config_file(id,appid,group_name,file_name,current_version,created_by,updated_by)
+	if _, err := db.Exec(`INSERT INTO config_files(id,appid,group_name,file_name,current_version,created_by,updated_by)
  VALUES('cfg-1','main','default','app.properties',1,'initial-admin','initial-admin')`); err != nil {
 		t.Fatalf("seed config file: %v", err)
 	}
-	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`config_revision(file_id,revision,version_id,contents,content_encoding,created_by)
+	if _, err := db.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding,created_by)
  VALUES('cfg-1',1,'cfg-1:v1',$1,'sealed','initial-admin')`, cfgRevSealed); err != nil {
 		t.Fatalf("seed config revision: %v", err)
 	}
 	// Verify normal UPDATE on config_revision is STILL blocked by the immutability trigger!
-	if _, err := db.Exec(`UPDATE `+store.LegacyTablePrefix+`config_revision SET contents=$1 WHERE file_id='cfg-1' AND revision=1`, []byte("tampered")); err == nil {
+	if _, err := db.Exec(`UPDATE config_file_revisions SET contents=$1 WHERE file_id='cfg-1' AND revision=1`, []byte("tampered")); err == nil {
 		t.Fatal("expected normal UPDATE on sealed config_revision to be blocked by immutability trigger")
 	}
 
 	// 7. Node script signing keys (current + previous)
 	nodeCurKey, _ := keyring.SealCredential(k1, "node-script-signing-key:node-rot-1", strings.Repeat("9a", 32))
 	nodePrevKey := legacySealWithAAD(t, k1, "node-script-signing-key-prev:node-rot-1", []byte(strings.Repeat("8b", 32)))
-	if _, err := db.Exec(`INSERT INTO project_environments(project_id,slug,name,protected,revision) VALUES('main','staging','预发',false,1) ON CONFLICT DO NOTHING`); err != nil {
+	if _, err := db.Exec(`INSERT INTO env_targets(project_id,slug,name,protected,revision) VALUES('main','staging','预发',false,1) ON CONFLICT DO NOTHING`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO nodes(id,project_id,name,address,environment,token_hash,script_signing_key_enc,script_signing_key_prev_enc,script_signing_key_version)
+	if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,script_signing_key_enc,script_signing_key_prev_enc,script_signing_key_version)
  VALUES('node-rot-1','main','rot-host','192.0.2.50','staging','hash-1',$1,$2,2)`, nodeCurKey, nodePrevKey); err != nil {
 		t.Fatalf("seed node script keys: %v", err)
 	}
@@ -366,7 +366,7 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 
 	// 9. Salt master password
 	saltSealed := legacySealWithAAD(t, k1, "master/main/701", []byte("salt-master-pass"))
-	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`master_configs(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
+	if _, err := db.Exec(`INSERT INTO node_salt_masters(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
  VALUES(701,'https://salt.invalid','192.0.2.70','saltuser',$1,'{}'::jsonb,'initial-admin','initial-admin')`, saltSealed); err != nil {
 		t.Fatalf("seed salt master: %v", err)
 	}
@@ -396,7 +396,7 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`UPDATE ops_obsconfig_t SET access_keyid=$2 WHERE id=$1`, "repo-1", krDual.Seal("repo-1/accessKeyId", []byte("ak-store-secret"))); err != nil {
+	if _, err := db.Exec(`UPDATE delivery_object_stores SET access_keyid=$2 WHERE id=$1`, "repo-1", krDual.Seal("repo-1/accessKeyId", []byte("ak-store-secret"))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -453,13 +453,13 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	}
 	var akB, skB, regB, ssoB, mfaB, certB, nCurB, nPrevB, whB, awhdB, saltB, revB []byte
 	var apiRuleEnc, gpVal, spVal string
-	if err := db.QueryRow(`SELECT access_keyid, secret_accesskey FROM ops_obsconfig_t WHERE id='repo-1'`).Scan(&akB, &skB); err != nil {
+	if err := db.QueryRow(`SELECT access_keyid, secret_accesskey FROM delivery_object_stores WHERE id='repo-1'`).Scan(&akB, &skB); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow(`SELECT sealed_credentials FROM ` + store.LegacyTablePrefix + `environment_registry WHERE environment_id='main'`).Scan(&regB); err != nil {
+	if err := db.QueryRow(`SELECT sealed_credentials FROM env_registries WHERE environment_id='main'`).Scan(&regB); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow(`SELECT credentials_encrypted FROM deploy_api_call_rules WHERE id='rule-1'`).Scan(&apiRuleEnc); err != nil {
+	if err := db.QueryRow(`SELECT credentials_encrypted FROM env_api_call_rules WHERE id='rule-1'`).Scan(&apiRuleEnc); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.QueryRow(`SELECT secret_ciphertext FROM iam_sso_providers WHERE kind='oidc'`).Scan(&ssoB); err != nil {
@@ -468,19 +468,19 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	if err := db.QueryRow(`SELECT secret_ciphertext FROM iam_mfa WHERE user_id='initial-admin'`).Scan(&mfaB); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow(`SELECT cert_value FROM deploy_cert_parameter WHERE id='cert-1'`).Scan(&certB); err != nil {
+	if err := db.QueryRow(`SELECT cert_value FROM delivery_cert_parameters WHERE id='cert-1'`).Scan(&certB); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow(`SELECT key_value FROM legacy_deploy_parameter_version WHERE id='gp-1'`).Scan(&gpVal); err != nil {
+	if err := db.QueryRow(`SELECT key_value FROM delivery_parameter_versions WHERE id='gp-1'`).Scan(&gpVal); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow(`SELECT key_value FROM legacy_deploy_parameter_version WHERE id='sp-1'`).Scan(&spVal); err != nil {
+	if err := db.QueryRow(`SELECT key_value FROM delivery_parameter_versions WHERE id='sp-1'`).Scan(&spVal); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow(`SELECT contents FROM ` + store.LegacyTablePrefix + `config_revision WHERE file_id='cfg-1' AND revision=1`).Scan(&revB); err != nil {
+	if err := db.QueryRow(`SELECT contents FROM config_file_revisions WHERE file_id='cfg-1' AND revision=1`).Scan(&revB); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow(`SELECT script_signing_key_enc, script_signing_key_prev_enc FROM nodes WHERE id='node-rot-1'`).Scan(&nCurB, &nPrevB); err != nil {
+	if err := db.QueryRow(`SELECT script_signing_key_enc, script_signing_key_prev_enc FROM node_agents WHERE id='node-rot-1'`).Scan(&nCurB, &nPrevB); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.QueryRow(`SELECT secret_enc FROM approval_notification_channels WHERE id='wh-1'`).Scan(&whB); err != nil {
@@ -489,7 +489,7 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	if err := db.QueryRow(`SELECT secret_enc FROM approval_webhook_deliveries WHERE id='awhd-1'`).Scan(&awhdB); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow(`SELECT secret FROM ` + store.LegacyTablePrefix + `master_configs WHERE id=701`).Scan(&saltB); err != nil {
+	if err := db.QueryRow(`SELECT secret FROM node_salt_masters WHERE id=701`).Scan(&saltB); err != nil {
 		t.Fatal(err)
 	}
 
@@ -522,14 +522,14 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	assertOpen("salt_master", "master/main/701", saltB, "salt-master-pass")
 
 	// Verify stopping on unopenable row: corrupt one row and confirm RotateAll stops and names it.
-	if _, err := db.Exec(`UPDATE ops_obsconfig_t SET secret_accesskey=$1 WHERE id='repo-1'`, []byte("corrupted-bytes")); err != nil {
+	if _, err := db.Exec(`UPDATE delivery_object_stores SET secret_accesskey=$1 WHERE id='repo-1'`, []byte("corrupted-bytes")); err != nil {
 		t.Fatal(err)
 	}
 	krK3, err := keyring.New("k3", map[string]string{"k2": k2, "k3": strings.Repeat("33", 32)}, "k2")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rotate.RotateAll(t.Context(), db, krK3, "main", 2); err == nil || !strings.Contains(err.Error(), "ops_obsconfig_t") || !strings.Contains(err.Error(), "repo-1") {
+	if _, err := rotate.RotateAll(t.Context(), db, krK3, "main", 2); err == nil || !strings.Contains(err.Error(), "delivery_object_stores") || !strings.Contains(err.Error(), "repo-1") {
 		t.Fatalf("expected rotate to fail naming ops_obsconfig_t/repo-1, got %v", err)
 	}
 	// Verify admin verify also returns non-zero when a row cannot be opened.
@@ -576,7 +576,7 @@ func TestMigrationV127AndV128FreshReplayAndUpgradePostgres(t *testing.T) {
  VALUES('up-1','main','default','app.yml',1,'initial-admin','initial-admin')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`config_revision(file_id,revision,version_id,contents,content_encoding,created_by)
+	if _, err := db.Exec(`INSERT INTO ` + store.LegacyTablePrefix + `config_revision(file_id,revision,version_id,contents,content_encoding,created_by)
  VALUES('up-1',1,'up-1:v1',$1,'sealed','initial-admin')`, revSealed); err != nil {
 		t.Fatal(err)
 	}

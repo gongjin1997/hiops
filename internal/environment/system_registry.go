@@ -75,7 +75,7 @@ func readRegisteredRegistry(scanner interface{ Scan(...any) error }) (registryRo
 }
 
 const selectEnvironmentRegistry = `SELECT registry_url,registry_namespace,token_realm,auth_mode,ca_cert_pem,allow_insecure_http,revision,sealed_credentials
-FROM ` + store.LegacyTablePrefix + `environment_registry WHERE environment_id=$1`
+FROM env_registries WHERE environment_id=$1`
 
 func registrySecretBinding(env string, cfg registryConfiguration) string {
 	parts := []string{httpx.LegacyRegistryAADPrefix, env, cfg.URL, cfg.Namespace, cfg.TokenRealm, cfg.Mode}
@@ -209,7 +209,7 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 	// Hold the membership while a scoped admin changes repository settings.
 	if !admin {
 		var role string
-		err = tx.QueryRowContext(ctx, `SELECT role FROM memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE`, env, actor.ID).Scan(&role)
+		err = tx.QueryRowContext(ctx, `SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE`, env, actor.ID).Scan(&role)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && role != "admin" {
 			fail(w, 404, "环境不存在或尚未授权管理")
 			return
@@ -250,11 +250,10 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	revision := old.Revision + 1
-	_, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`environment_registry (environment_id,registry_url,registry_namespace,token_realm,auth_mode,ca_cert_pem,allow_insecure_http,sealed_credentials,revision)
+	_, err = tx.ExecContext(ctx, `INSERT INTO env_registries (environment_id,registry_url,registry_namespace,token_realm,auth_mode,ca_cert_pem,allow_insecure_http,sealed_credentials,revision)
 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (environment_id) DO UPDATE SET registry_url=excluded.registry_url,
 registry_namespace=excluded.registry_namespace,token_realm=excluded.token_realm,auth_mode=excluded.auth_mode,ca_cert_pem=excluded.ca_cert_pem,
-allow_insecure_http=excluded.allow_insecure_http,sealed_credentials=excluded.sealed_credentials,revision=excluded.revision`,
-		env, in.URL, in.Namespace, in.TokenRealm, in.Mode, in.CACertPEM, in.AllowInsecureHTTP, nullableRegistryCiphertext(sealed), revision)
+allow_insecure_http=excluded.allow_insecure_http,sealed_credentials=excluded.sealed_credentials,revision=excluded.revision`, env, in.URL, in.Namespace, in.TokenRealm, in.Mode, in.CACertPEM, in.AllowInsecureHTTP, nullableRegistryCiphertext(sealed), revision)
 	if err == nil {
 		err = audit(ctx, tx, env, actor.ID, "environment.registry.update", env)
 	}

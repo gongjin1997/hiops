@@ -473,10 +473,9 @@ func MigrateConfigSnapshotsToConfigFilesTx(ctx context.Context, controlTx, envTx
 		}
 		rows.Close()
 		for _, r := range list {
-			res, err := envTx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`config_file(
+			res, err := envTx.ExecContext(ctx, `INSERT INTO config_files(
  id, appid, project_id, group_name, environment, file_name, file_kind, description, current_version, created_by, updated_by
-) VALUES($1,$2,$2,$3,$3,$4,'release','',$5,'migration','migration') ON CONFLICT(id) DO NOTHING`,
-				r.id, r.proj, r.env, r.name, r.ver)
+) VALUES($1,$2,$2,$3,$3,$4,'release','',$5,'migration','migration') ON CONFLICT(id) DO NOTHING`, r.id, r.proj, r.env, r.name, r.ver)
 			if err != nil {
 				return filesCount, revsCount, err
 			}
@@ -524,16 +523,14 @@ func MigrateConfigSnapshotsToConfigFilesTx(ctx context.Context, controlTx, envTx
 		rows.Close()
 		for _, r := range list {
 			// Ensure parent config_file exists even when fixture omitted config_sets.
-			if _, err := envTx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`config_file(
+			if _, err := envTx.ExecContext(ctx, `INSERT INTO config_files(
  id, appid, project_id, group_name, environment, file_name, file_kind, description, current_version, created_by, updated_by
-) VALUES($1,$2,$2,$3,$3,$4,'release','',$5,'migration','migration') ON CONFLICT(id) DO NOTHING`,
-				r.cid, r.proj, r.env, r.name, r.ver); err != nil {
+) VALUES($1,$2,$2,$3,$3,$4,'release','',$5,'migration','migration') ON CONFLICT(id) DO NOTHING`, r.cid, r.proj, r.env, r.name, r.ver); err != nil {
 				return filesCount, revsCount, err
 			}
-			res, err := envTx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`config_revision(
+			res, err := envTx.ExecContext(ctx, `INSERT INTO config_file_revisions(
  file_id, revision, version_id, contents, content_encoding, source_kind, source_ref, created_by
-) VALUES($1,$2,$3,$4,'utf8',$5,$6,'migration') ON CONFLICT(file_id, revision) DO NOTHING`,
-				r.cid, r.ver, r.vid, []byte(r.content), r.srcKind, r.srcRef)
+) VALUES($1,$2,$3,$4,'utf8',$5,$6,'migration') ON CONFLICT(file_id, revision) DO NOTHING`, r.cid, r.ver, r.vid, []byte(r.content), r.srcKind, r.srcRef)
 			if err != nil {
 				return filesCount, revsCount, err
 			}

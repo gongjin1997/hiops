@@ -11,7 +11,6 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/observe"
 	"hiops/internal/scheduler"
-	"hiops/internal/store"
 )
 
 const (
@@ -106,8 +105,8 @@ func (s *Service) loadEngineeringCheckContext(ctx context.Context, payload Engin
 	var ended sql.NullTime
 	err = tx.QueryRowContext(ctx, `SELECT r.id, r.project, r.actor, r.stage, r.level, r.state, r.ended,
  i.service, i.state, i.stop_after, i.inputs, i.receipt
-FROM `+store.LegacyTablePrefix+`engineering_runs r
-JOIN `+store.LegacyTablePrefix+`engineering_items i ON i.run_id=r.id
+FROM delivery_engineering_runs r
+JOIN delivery_engineering_items i ON i.run_id=r.id
 WHERE r.id=$1 AND i.service=$2`, payload.RunID, payload.Service).Scan(
 		&item.run, &item.project, &item.actor, &item.stage, &item.level, &item.runState, &ended,
 		&item.service, &item.state, &item.stop, &inputs, &receipt)
@@ -137,8 +136,8 @@ func (s *Service) isEngineeringCheckItemActive(ctx context.Context, runID, servi
 	var state, runState string
 	var ended sql.NullTime
 	err := s.DB.QueryRowContext(ctx, `SELECT i.state, r.state, r.ended
-FROM `+store.LegacyTablePrefix+`engineering_items i
-JOIN `+store.LegacyTablePrefix+`engineering_runs r ON r.id=i.run_id
+FROM delivery_engineering_items i
+JOIN delivery_engineering_runs r ON r.id=i.run_id
 WHERE r.id=$1 AND i.service=$2`, runID, service).Scan(&state, &runState, &ended)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -394,8 +393,8 @@ func (s *Service) finalizeEngineeringCheckTask(ctx context.Context, task *schedu
 	var ended sql.NullTime
 	err = tx.QueryRowContext(ctx, `SELECT r.id, r.project, r.actor, r.stage, r.level, r.state, r.ended,
  i.service, i.state, i.stop_after, i.inputs, i.receipt
-FROM `+store.LegacyTablePrefix+`engineering_runs r
-JOIN `+store.LegacyTablePrefix+`engineering_items i ON i.run_id=r.id
+FROM delivery_engineering_runs r
+JOIN delivery_engineering_items i ON i.run_id=r.id
 WHERE r.id=$1 AND i.service=$2
 FOR UPDATE OF r, i`, payload.RunID, payload.Service).Scan(
 		&item.run, &item.project, &item.actor, &item.stage, &item.level, &item.runState, &ended,

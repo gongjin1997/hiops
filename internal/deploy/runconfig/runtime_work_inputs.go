@@ -35,7 +35,7 @@ const RuntimeWorkSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `appmodel_
 );`
 
 // RuntimeWorkSplitSchema creates the runtime work table referencing the split deploy_stacks table (P4-12).
-const RuntimeWorkSplitSchema = `CREATE TABLE IF NOT EXISTS ` + store.LegacyTablePrefix + `appmodel_runtime_work (
+const RuntimeWorkSplitSchema = `CREATE TABLE IF NOT EXISTS deploy_runtime_works (
  job_id text PRIMARY KEY,
  family text NOT NULL DEFAULT 'dp_appmodel_job_t' CHECK (family='dp_appmodel_job_t'),
  app_id text NOT NULL, actor text NOT NULL, binding text NOT NULL, action text NOT NULL,
@@ -118,10 +118,9 @@ func (s Service) CreateRuntimeWork(ctx context.Context, tx *sql.Tx, work Runtime
 	if err != nil {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`appmodel_runtime_work(job_id,app_id,actor,binding,action,sealed_inputs)
+	res, err := tx.ExecContext(ctx, `INSERT INTO deploy_runtime_works(job_id,app_id,actor,binding,action,sealed_inputs)
  SELECT d.id,$2,$3,$4,$5,$6 FROM deploy_stacks d
- WHERE d.family='dp_appmodel_job_t' AND d.id=$1 AND d.payload->>'appId'=$2 AND d.payload->>'createBy'=$3`,
-		work.JobID, work.AppID, work.Actor, work.Binding, work.Action, sealed)
+ WHERE d.family='dp_appmodel_job_t' AND d.id=$1 AND d.payload->>'appId'=$2 AND d.payload->>'createBy'=$3`, work.JobID, work.AppID, work.Actor, work.Binding, work.Action, sealed)
 	return RequireRuntimeWorkRow(res, err)
 }
 
@@ -131,7 +130,7 @@ func (s Service) ReadRuntimeWork(ctx context.Context, tx *sql.Tx, jobID, appID s
 	work := RuntimeWork{JobID: jobID}
 	var sealed []byte
 	err := tx.QueryRowContext(ctx, `SELECT app_id,actor,binding,action,sealed_inputs,pending_task,pending_item,pending_attempt,pending_request
- FROM `+store.LegacyTablePrefix+`appmodel_runtime_work WHERE job_id=$1`, jobID).Scan(&work.AppID, &work.Actor, &work.Binding, &work.Action,
+ FROM deploy_runtime_works WHERE job_id=$1`, jobID).Scan(&work.AppID, &work.Actor, &work.Binding, &work.Action,
 		&sealed, &work.PendingTask, &work.PendingItem, &work.PendingAttempt, &work.PendingRequest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RuntimeWork{}, false, nil
@@ -208,9 +207,8 @@ func (s Service) UpdateRuntimeWorkInputs(ctx context.Context, tx *sql.Tx, work R
 	if err != nil {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`appmodel_runtime_work SET sealed_inputs=$6
- WHERE job_id=$1 AND app_id=$2 AND actor=$3 AND binding=$4 AND action=$5`,
-		work.JobID, work.AppID, work.Actor, work.Binding, work.Action, sealed)
+	res, err := tx.ExecContext(ctx, `UPDATE deploy_runtime_works SET sealed_inputs=$6
+ WHERE job_id=$1 AND app_id=$2 AND actor=$3 AND binding=$4 AND action=$5`, work.JobID, work.AppID, work.Actor, work.Binding, work.Action, sealed)
 	return RequireRuntimeWorkRow(res, err)
 }
 

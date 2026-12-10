@@ -88,11 +88,11 @@ type environmentMember struct {
 // Keep historical deployment targets attached to their existing scopes. The
 // fallback gives a stable choice to environments that predate an explicit target.
 const environmentColumns = `p.id,p.name,p.environment_class,
- COALESCE(p.environment_default_target,(SELECT e.slug FROM project_environments e WHERE e.project_id=p.id
+ COALESCE(p.environment_default_target,(SELECT e.slug FROM env_targets e WHERE e.project_id=p.id
  ORDER BY CASE e.slug WHEN 'staging' THEN 0 WHEN 'development' THEN 1 WHEN 'production' THEN 3 ELSE 2 END,e.slug LIMIT 1),'')`
 
 const accessibleEnvironments = `WITH user_env_roles AS (
- SELECT project_id, role FROM memberships WHERE user_id=$1
+ SELECT project_id, role FROM iam_memberships WHERE user_id=$1
  UNION ALL
  SELECT b.scope_env_id AS project_id,
   CASE WHEN b.scope_type='environment' THEN
@@ -110,9 +110,9 @@ effective_envs AS (
  ORDER BY project_id, CASE role WHEN 'admin' THEN 3 WHEN 'operator' THEN 2 WHEN 'auditor' THEN 1 ELSE 0 END DESC
 )
 SELECT ` + environmentColumns + `,m.role
- FROM effective_envs m JOIN projects p ON p.id=m.project_id
- JOIN users u ON u.id=$1
- LEFT JOIN sessions current_session ON current_session.token_hash=$2
+ FROM effective_envs m JOIN env_environments p ON p.id=m.project_id
+ JOIN iam_users u ON u.id=$1
+ LEFT JOIN iam_sessions current_session ON current_session.token_hash=$2
  AND current_session.user_id=u.id AND current_session.expires_at>clock_timestamp()
  WHERE ` + activeLocalAccount + `
  ORDER BY (p.id=current_session.environment_id) DESC NULLS LAST, (p.id=$3) DESC, p.name,p.id`
@@ -236,7 +236,7 @@ func (s *Service) selectEnvironment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	row := tx.QueryRowContext(ctx, `WITH user_env_roles AS (
- SELECT project_id, role FROM memberships WHERE project_id=$1 AND user_id=$2
+ SELECT project_id, role FROM iam_memberships WHERE project_id=$1 AND user_id=$2
  UNION ALL
  SELECT b.scope_env_id AS project_id,
   CASE WHEN b.scope_type='environment' THEN
@@ -251,7 +251,7 @@ func (s *Service) selectEnvironment(w http.ResponseWriter, r *http.Request) {
 SELECT `+environmentColumns+`,m.role FROM (
  SELECT project_id, role FROM user_env_roles
  ORDER BY CASE role WHEN 'admin' THEN 3 WHEN 'operator' THEN 2 WHEN 'auditor' THEN 1 ELSE 0 END DESC LIMIT 1
-) m JOIN projects p ON p.id=m.project_id`, in.EnvironmentID, actor.ID)
+) m JOIN env_environments p ON p.id=m.project_id`, in.EnvironmentID, actor.ID)
 	v, err := s.scanEnvironment(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 404, "环境不存在或尚未授权")
@@ -262,9 +262,8 @@ SELECT `+environmentColumns+`,m.role FROM (
 		return
 	}
 	var selected string
-	err = tx.QueryRowContext(ctx, `UPDATE sessions SET environment_id=$1, last_seen_at=clock_timestamp()
- WHERE token_hash=$2 AND user_id=$3 AND expires_at>clock_timestamp() RETURNING environment_id`,
-		v.ID, environmentSessionKey(r), actor.ID).Scan(&selected)
+	err = tx.QueryRowContext(ctx, `UPDATE iam_sessions SET environment_id=$1, last_seen_at=clock_timestamp()
+ WHERE token_hash=$2 AND user_id=$3 AND expires_at>clock_timestamp() RETURNING environment_id`, v.ID, environmentSessionKey(r), actor.ID).Scan(&selected)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 401, "会话已结束，请重新登录")
 		return
@@ -297,8 +296,8 @@ func (s *Service) readSystemEnvironments(w http.ResponseWriter, r *http.Request)
 			canReadAll = true
 		}
 	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+systemEnvironmentColumns+` FROM projects p
- LEFT JOIN memberships m ON m.project_id=p.id AND m.user_id=$1
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+systemEnvironmentColumns+` FROM env_environments p
+ LEFT JOIN iam_memberships m ON m.project_id=p.id AND m.user_id=$1
  WHERE ($2 OR m.role='admin' OR EXISTS(
   SELECT 1 FROM iam_bindings b JOIN iam_roles r ON r.id=b.role_id
   WHERE b.scope_env_id=p.id AND b.scope_type='environment' AND b.subject_type='user' AND b.subject_id=$1 AND r.code=$4
@@ -441,13 +440,13 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `INSERT INTO projects(id,name,environment_class,environment_description,default_target_protected,maintenance_readonly,change_approval_required,environment_default_target,local_deployment_parameters)
+	_, err = tx.ExecContext(ctx, `INSERT INTO env_environments(id,name,environment_class,environment_description,default_target_protected,maintenance_readonly,change_approval_required,environment_default_target,local_deployment_parameters)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, v.ID, v.Name, v.Class, v.Description, v.Protected, v.MaintenanceReadOnly, v.ChangeApprovalRequired, v.DefaultTarget, v.LocalDeploymentParameters)
 	if err == nil && v.Protected {
-		_, err = tx.ExecContext(ctx, `UPDATE project_environments SET protected=true WHERE project_id=$1 AND slug=$2`, v.ID, v.DefaultTarget)
+		_, err = tx.ExecContext(ctx, `UPDATE env_targets SET protected=true WHERE project_id=$1 AND slug=$2`, v.ID, v.DefaultTarget)
 	}
 	if err == nil {
-		_, err = tx.ExecContext(ctx, `INSERT INTO memberships(project_id,user_id,role) VALUES($1,$2,'admin')`, v.ID, actor.ID)
+		_, err = tx.ExecContext(ctx, `INSERT INTO iam_memberships(project_id,user_id,role) VALUES($1,$2,'admin')`, v.ID, actor.ID)
 	}
 	if err == nil {
 		err = iam.SyncLegacyMembershipBindingTx(ctx, tx, v.ID, actor.ID, "admin", actor.ID)
@@ -490,8 +489,8 @@ func (s *Service) updateSystemEnvironment(w http.ResponseWriter, r *http.Request
 		internalError(w, err)
 		return
 	}
-	row := tx.QueryRowContext(ctx, `SELECT `+systemEnvironmentColumns+` FROM projects p
- LEFT JOIN memberships m ON m.project_id=p.id AND m.user_id=$1 WHERE p.id=$2 FOR NO KEY UPDATE OF p`, actor.ID, id)
+	row := tx.QueryRowContext(ctx, `SELECT `+systemEnvironmentColumns+` FROM env_environments p
+ LEFT JOIN iam_memberships m ON m.project_id=p.id AND m.user_id=$1 WHERE p.id=$2 FOR NO KEY UPDATE OF p`, actor.ID, id)
 	v, err := s.scanSystemEnvironment(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 404, "环境不存在")
@@ -515,12 +514,11 @@ func (s *Service) updateSystemEnvironment(w http.ResponseWriter, r *http.Request
 		fail(w, 409, "生产环境须保留受保护审批策略")
 		return
 	}
-	err = tx.QueryRowContext(ctx, `UPDATE projects SET name=$2,environment_class=$3,environment_description=$4,
+	err = tx.QueryRowContext(ctx, `UPDATE env_environments SET name=$2,environment_class=$3,environment_description=$4,
  default_target_protected=$5,maintenance_readonly=$6,change_approval_required=$7,environment_default_target=$8,
- local_deployment_parameters=$9,environment_revision=environment_revision+1 WHERE id=$1 RETURNING environment_revision`,
-		id, v.Name, v.Class, v.Description, v.Protected, v.MaintenanceReadOnly, v.ChangeApprovalRequired, v.DefaultTarget, v.LocalDeploymentParameters).Scan(&v.Revision)
+ local_deployment_parameters=$9,environment_revision=environment_revision+1 WHERE id=$1 RETURNING environment_revision`, id, v.Name, v.Class, v.Description, v.Protected, v.MaintenanceReadOnly, v.ChangeApprovalRequired, v.DefaultTarget, v.LocalDeploymentParameters).Scan(&v.Revision)
 	if err == nil && ((v.Class == "production" && previousClass != v.Class) || (v.Protected && !previousProtected)) {
-		_, err = tx.ExecContext(ctx, `UPDATE project_environments SET protected=true,revision=revision+1
+		_, err = tx.ExecContext(ctx, `UPDATE env_targets SET protected=true,revision=revision+1
  WHERE project_id=$1 AND slug=$2 AND NOT protected`, id, v.DefaultTarget)
 	}
 	if err == nil {
@@ -564,7 +562,7 @@ func (s *Service) readSystemEnvironmentMembers(w http.ResponseWriter, r *http.Re
 		return
 	}
 	rows, err := s.DB.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,m.role,u.account_status
- FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.project_id=$1 ORDER BY u.username`, r.PathValue("env"))
+ FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id WHERE m.project_id=$1 ORDER BY u.username`, r.PathValue("env"))
 	if err != nil {
 		internalError(w, err)
 		return
@@ -597,7 +595,7 @@ func (s *Service) lookupSystemEnvironmentMember(w http.ResponseWriter, r *http.R
 	}
 	var member environmentMember
 	err := s.DB.QueryRowContext(r.Context(), `SELECT u.id,u.username,u.name,u.account_status
- FROM users u WHERE u.username=$1 AND `+grantableLocalAccount, username).
+ FROM iam_users u WHERE u.username=$1 AND `+grantableLocalAccount, username).
 		Scan(&member.ID, &member.Username, &member.Name, &member.Status)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 404, "没有可授权的本地账号")
@@ -667,7 +665,7 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 	var member environmentMember
 	var grantable bool
 	err = tx.QueryRowContext(ctx, `SELECT u.id,u.username,u.name,COALESCE(m.role,''),u.account_status,`+grantableLocalAccount+`
- FROM users u LEFT JOIN memberships m ON m.user_id=u.id AND m.project_id=$1
+ FROM iam_users u LEFT JOIN iam_memberships m ON m.user_id=u.id AND m.project_id=$1
  WHERE u.id=$2 AND u.id<>'demo-user' FOR SHARE OF u`, environment, target).
 		Scan(&member.ID, &member.Username, &member.Name, &member.Role, &member.Status, &grantable)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -688,7 +686,7 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 	}
 	if member.Role == "admin" && in.Role != "admin" {
 		var another bool
-		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
  WHERE m.project_id=$1 AND m.role='admin' AND u.id<>$2 AND `+activeLocalAccount+`)`, environment, target).Scan(&another)
 		if err != nil {
 			internalError(w, err)
@@ -700,7 +698,7 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 		}
 	}
 	if remove {
-		_, err = tx.ExecContext(ctx, `DELETE FROM memberships WHERE project_id=$1 AND user_id=$2`, environment, target)
+		_, err = tx.ExecContext(ctx, `DELETE FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, environment, target)
 		if err == nil {
 			err = iam.SyncLegacyMembershipBindingTx(ctx, tx, environment, target, "", actor.ID)
 		}
@@ -712,7 +710,7 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 		}
 	} else if member.Role != in.Role {
 		prevRole := member.Role
-		_, err = tx.ExecContext(ctx, `INSERT INTO memberships(project_id,user_id,role) VALUES($1,$2,$3)
+		_, err = tx.ExecContext(ctx, `INSERT INTO iam_memberships(project_id,user_id,role) VALUES($1,$2,$3)
  ON CONFLICT(project_id,user_id) DO UPDATE SET role=EXCLUDED.role`, environment, target, in.Role)
 		if err == nil {
 			err = iam.SyncLegacyMembershipBindingTx(ctx, tx, environment, target, in.Role, actor.ID)

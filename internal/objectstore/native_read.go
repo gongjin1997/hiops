@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"hiops/internal/store"
+
 	"io"
 	"strconv"
 	"strings"
@@ -47,7 +47,7 @@ func (o ObjectStore) nativeOpen(ctx context.Context, bucket, key string, maxSize
  SELECT total, CASE WHEN total <= $4 THEN substring(contents FROM position FOR $3::integer) ELSE ''::bytea END
  FROM (
   SELECT f.contents, octet_length(f.contents) AS total, chunk.position
-  FROM `+store.LegacyTablePrefix+`transfer_file f
+  FROM software_transfer_files f
   CROSS JOIN LATERAL generate_series(1,
    CASE WHEN octet_length(f.contents) <= $4 THEN greatest(1,octet_length(f.contents)) ELSE 1 END,
    $3::integer) AS chunk(position)
@@ -132,7 +132,7 @@ func (o ObjectStore) nativeDirectory(ctx context.Context, bucket, prefix string)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := o.native.queries().QueryContext(ctx, `SELECT pathname,updated_at FROM `+store.LegacyTablePrefix+`transfer_file
+	rows, err := o.native.queries().QueryContext(ctx, `SELECT pathname,updated_at FROM software_transfer_files
  WHERE appid=$1 AND starts_with(pathname,$2) ORDER BY pathname COLLATE "C"`, o.native.app, pathname)
 	if err != nil {
 		return nil, err

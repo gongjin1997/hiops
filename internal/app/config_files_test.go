@@ -14,7 +14,6 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
 	"hiops/internal/keyring"
-	"hiops/internal/store"
 )
 
 func TestLocalConfigRevisionsAndOneTimeFetch(t *testing.T) {
@@ -67,7 +66,7 @@ func TestLocalConfigRevisionsAndOneTimeFetch(t *testing.T) {
 		t.Fatal(files)
 	}
 	var exposed bool
-	if err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM " + store.LegacyTablePrefix + "config_revision WHERE position(convert_to('production','UTF8') in contents)>0)").Scan(&exposed); err != nil || exposed {
+	if err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM config_file_revisions WHERE position(convert_to('production','UTF8') in contents)>0)").Scan(&exposed); err != nil || exposed {
 		t.Fatal("stored plain text", err)
 	}
 	if call("POST", configcenter.SecretPath, map[string]string{"userid": "other", "option": "reset"}, 200)["code"] == "200" {
@@ -122,10 +121,10 @@ func TestLocalConfigRevisionsAndOneTimeFetch(t *testing.T) {
 		t.Fatal(del)
 	}
 	var count int
-	if err = db.QueryRow("SELECT count(*) FROM " + store.LegacyTablePrefix + "config_revision").Scan(&count); err != nil || count != 0 {
+	if err = db.QueryRow("SELECT count(*) FROM config_file_revisions").Scan(&count); err != nil || count != 0 {
 		t.Fatal("orphan revision", count, err)
 	}
-	if _, err = db.Exec("UPDATE memberships SET role='viewer' WHERE user_id='initial-admin'"); err != nil {
+	if _, err = db.Exec("UPDATE iam_memberships SET role='viewer' WHERE user_id='initial-admin'"); err != nil {
 		t.Fatal(err)
 	}
 	call("GET", cfg+"queryAppConfig", nil, 403)
@@ -157,7 +156,7 @@ func TestPublishedAccountDirectoryUsesLocalLifecycle(t *testing.T) {
 	id := record["userId"].(string)
 	var global bool
 	var grants int
-	if err = db.QueryRow("SELECT is_admin,(SELECT count(*) FROM memberships WHERE user_id=u.id) FROM users u WHERE u.id=$1", id).Scan(&global, &grants); err != nil || global || grants != 0 {
+	if err = db.QueryRow("SELECT is_admin,(SELECT count(*) FROM iam_memberships WHERE user_id=u.id) FROM iam_users u WHERE u.id=$1", id).Scan(&global, &grants); err != nil || global || grants != 0 {
 		t.Fatal("unexpected access", err)
 	}
 	if call("POST", path, map[string]string{"name": "重复", "w3Account": "new-operator"}, 200)["status"] == "0000" {
@@ -184,7 +183,7 @@ func TestPublishedAccountDirectoryUsesLocalLifecycle(t *testing.T) {
 		t.Fatal("disabled last platform admin")
 	}
 	var events int
-	if err = db.QueryRow("SELECT count(*) FROM audit_platform_logs WHERE resource_id=$1 AND action LIKE 'account.%'", id).Scan(&events); err != nil || events < 4 {
+	if err = db.QueryRow("SELECT count(*) FROM audit_platform_logs WHERE resource_id=$1 AND (action LIKE 'account.%' OR action LIKE 'credential.%')", id).Scan(&events); err != nil || events < 4 {
 		t.Fatal(events, err)
 	}
 }

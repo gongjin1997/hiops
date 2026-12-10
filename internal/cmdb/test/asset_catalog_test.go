@@ -64,7 +64,7 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	if err := audit.RefreshPartitionState(t.Context(), db); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`CREATE TABLE nodes (
+	if _, err := db.Exec(`CREATE TABLE node_agents (
  id text PRIMARY KEY, project_id text NOT NULL, name text NOT NULL, address text, disabled_at timestamptz,last_seen timestamptz,
  token_hash text NOT NULL DEFAULT 'fixture');`); err != nil {
 		t.Fatal(err)
@@ -553,7 +553,7 @@ func TestAssetCatalogPostgres(t *testing.T) {
 		t.Fatalf("authorized transfer should retain source and add one destination record: %d (%v)", copies, err)
 	}
 	// asset inventory fixture PostgreSQL
-	if _, err := db.Exec(` INSERT INTO nodes(id,project_id,name,address,disabled_at) VALUES
+	if _, err := db.Exec(` INSERT INTO node_agents(id,project_id,name,address,disabled_at) VALUES
  ('registered-node','fixture-environment','reported','192.0.2.60',NULL),
  ('disabled-node','fixture-environment','migration-new','192.0.2.71',now()),
  ('foreign-node','foreign-environment','migration-new','192.0.2.71',NULL);`); err != nil {
@@ -587,7 +587,7 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	if strings.Contains(javaValue(out), "unused-fixture-value") {
 		t.Fatal("installation status exposed a legacy request credential")
 	}
-	if _, err := db.Exec("UPDATE nodes SET last_seen=now() WHERE id='registered-node'"); err != nil {
+	if _, err := db.Exec("UPDATE node_agents SET last_seen=now() WHERE id='registered-node'"); err != nil {
 		t.Fatal(err)
 	}
 	status := object(req("POST", "/host/installAgent", installation))

@@ -100,7 +100,7 @@ func (s *Service) maintainLegacyDataAt(ctx context.Context, now time.Time) (bool
 			window = window.AddDate(0, -1, 0)
 		}
 		cutoff := window.AddDate(0, -config.ArchiveMonths, 0).UnixMilli()
-		ok, e := s.executeMaintenanceWindow(ctx, "parameter-archives", window, `DELETE FROM legacy_deploy_parameter_version WHERE version_tag='project' AND version_time<$1`, cutoff)
+		ok, e := s.executeMaintenanceWindow(ctx, "parameter-archives", window, `DELETE FROM delivery_parameter_versions WHERE version_tag='project' AND version_time<$1`, cutoff)
 		if e != nil {
 			return done, e
 		}
@@ -117,8 +117,8 @@ func (s *Service) claimDailyAuditRetentionWindow(ctx context.Context, window, no
 	defer tx.Rollback()
 	scope, date := s.legacyProject(), window.Format("2006-01-02")
 	var claimed string
-	e = tx.QueryRowContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`maintenance_windows(environment_id,job,last_window) VALUES($1,$2,$3)
- ON CONFLICT(environment_id,job) DO UPDATE SET last_window=excluded.last_window WHERE `+store.LegacyTablePrefix+`maintenance_windows.last_window<excluded.last_window RETURNING job`, scope, "operation-log", date).Scan(&claimed)
+	e = tx.QueryRowContext(ctx, `INSERT INTO env_maintenance_windows(environment_id,job,last_window) VALUES($1,$2,$3)
+ ON CONFLICT(environment_id,job) DO UPDATE SET last_window=excluded.last_window WHERE env_maintenance_windows.last_window<excluded.last_window RETURNING job`, scope, "operation-log", date).Scan(&claimed)
 	if errors.Is(e, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -137,7 +137,7 @@ func (s *Service) claimDailyAuditRetentionWindow(ctx context.Context, window, no
 	for _, rec := range purged.Records {
 		removed += rec.RowCount
 	}
-	_, _ = s.DB.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"maintenance_windows SET removed=$3,completed_at=clock_timestamp() WHERE environment_id=$1 AND job=$2", scope, "operation-log", removed)
+	_, _ = s.DB.ExecContext(ctx, "UPDATE env_maintenance_windows SET removed=$3,completed_at=clock_timestamp() WHERE environment_id=$1 AND job=$2", scope, "operation-log", removed)
 	return true, nil
 }
 
@@ -149,8 +149,8 @@ func (s *Service) executeMaintenanceWindow(ctx context.Context, task string, win
 	defer tx.Rollback()
 	scope, date := s.legacyProject(), window.Format("2006-01-02")
 	var claimed string
-	e = tx.QueryRowContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`maintenance_windows(environment_id,job,last_window) VALUES($1,$2,$3)
- ON CONFLICT(environment_id,job) DO UPDATE SET last_window=excluded.last_window WHERE `+store.LegacyTablePrefix+`maintenance_windows.last_window<excluded.last_window RETURNING job`, scope, task, date).Scan(&claimed)
+	e = tx.QueryRowContext(ctx, `INSERT INTO env_maintenance_windows(environment_id,job,last_window) VALUES($1,$2,$3)
+ ON CONFLICT(environment_id,job) DO UPDATE SET last_window=excluded.last_window WHERE env_maintenance_windows.last_window<excluded.last_window RETURNING job`, scope, task, date).Scan(&claimed)
 	if errors.Is(e, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -165,7 +165,7 @@ func (s *Service) executeMaintenanceWindow(ctx context.Context, task string, win
 	if e != nil {
 		return false, e
 	}
-	if _, e = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"maintenance_windows SET removed=$3,completed_at=clock_timestamp() WHERE environment_id=$1 AND job=$2", scope, task, n); e != nil {
+	if _, e = tx.ExecContext(ctx, "UPDATE env_maintenance_windows SET removed=$3,completed_at=clock_timestamp() WHERE environment_id=$1 AND job=$2", scope, task, n); e != nil {
 		return false, e
 	}
 	return true, tx.Commit()

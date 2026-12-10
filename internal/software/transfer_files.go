@@ -157,14 +157,14 @@ func (s transferStore) addPart(ctx context.Context, r *http.Request, id, filenam
 		}
 	}
 	app := r.Header.Get("appid")
-	_, e = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`transfer_batch(appid,file_id,pathname,size) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, app, id, filename, size)
+	_, e = tx.ExecContext(ctx, `INSERT INTO software_transfer_batches(appid,file_id,pathname,size) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, app, id, filename, size)
 	if e != nil {
 		return "", e
 	}
 	var saved string
 	var original int64
 	var done bool
-	e = tx.QueryRowContext(ctx, "SELECT pathname,size,complete FROM "+store.LegacyTablePrefix+"transfer_batch WHERE appid=$1 AND file_id=$2 FOR UPDATE", app, id).Scan(&saved, &original, &done)
+	e = tx.QueryRowContext(ctx, "SELECT pathname,size,complete FROM software_transfer_batches WHERE appid=$1 AND file_id=$2 FOR UPDATE", app, id).Scan(&saved, &original, &done)
 	if e != nil {
 		return "", e
 	}
@@ -173,7 +173,7 @@ func (s transferStore) addPart(ctx context.Context, r *http.Request, id, filenam
 	}
 	hash := sha256.Sum256(data)
 	var prior []byte
-	e = tx.QueryRowContext(ctx, "SELECT sha256 FROM "+store.LegacyTablePrefix+"transfer_chunk WHERE appid=$1 AND file_id=$2 AND part=$3", app, id, part).Scan(&prior)
+	e = tx.QueryRowContext(ctx, "SELECT sha256 FROM software_transfer_chunks WHERE appid=$1 AND file_id=$2 AND part=$3", app, id, part).Scan(&prior)
 	if e == nil {
 		if !bytes.Equal(hash[:], prior) {
 			return "", transferIssue("分片内容与已保存的同编号切片冲突")
@@ -186,13 +186,13 @@ func (s transferStore) addPart(ctx context.Context, r *http.Request, id, filenam
 		if done {
 			return "", transferIssue("该文件编号已经完成")
 		}
-		_, e = tx.ExecContext(ctx, "INSERT INTO "+store.LegacyTablePrefix+"transfer_chunk(appid,file_id,part,sha256,contents) VALUES($1,$2,$3,$4,$5)", app, id, part, hash[:], data)
+		_, e = tx.ExecContext(ctx, "INSERT INTO software_transfer_chunks(appid,file_id,part,sha256,contents) VALUES($1,$2,$3,$4,$5)", app, id, part, hash[:], data)
 	}
 	if e != nil {
 		return "", e
 	}
 	var have int64
-	e = tx.QueryRowContext(ctx, "SELECT coalesce(sum(octet_length(contents)),0) FROM "+store.LegacyTablePrefix+"transfer_chunk WHERE appid=$1 AND file_id=$2", app, id).Scan(&have)
+	e = tx.QueryRowContext(ctx, "SELECT coalesce(sum(octet_length(contents)),0) FROM software_transfer_chunks WHERE appid=$1 AND file_id=$2", app, id).Scan(&have)
 	if e != nil {
 		return "", e
 	}
@@ -204,17 +204,17 @@ func (s transferStore) addPart(ctx context.Context, r *http.Request, id, filenam
 	}
 	// Concatenate inside PostgreSQL to keep completed payloads out of Go memory
 	// during assembly. The file becomes visible together with the completion mark.
-	_, e = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`transfer_file(appid,pathname,contents,sha256,owner_id)
- SELECT $1,$3,body,sha256(body),$4 FROM (SELECT string_agg(contents,''::bytea ORDER BY part) AS body FROM `+store.LegacyTablePrefix+`transfer_chunk WHERE appid=$1 AND file_id=$2) p
+	_, e = tx.ExecContext(ctx, `INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id)
+ SELECT $1,$3,body,sha256(body),$4 FROM (SELECT string_agg(contents,''::bytea ORDER BY part) AS body FROM software_transfer_chunks WHERE appid=$1 AND file_id=$2) p
  ON CONFLICT(appid,pathname) DO UPDATE SET contents=excluded.contents,sha256=excluded.sha256,owner_id=excluded.owner_id,updated_at=now()`, app, id, filename, r.Header.Get("userid"))
 	if e != nil {
 		return "", e
 	}
-	_, e = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"transfer_batch SET complete=true WHERE appid=$1 AND file_id=$2", app, id)
+	_, e = tx.ExecContext(ctx, "UPDATE software_transfer_batches SET complete=true WHERE appid=$1 AND file_id=$2", app, id)
 	if e != nil {
 		return "", e
 	}
-	_, e = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"transfer_chunk SET contents=NULL WHERE appid=$1 AND file_id=$2", app, id)
+	_, e = tx.ExecContext(ctx, "UPDATE software_transfer_chunks SET contents=NULL WHERE appid=$1 AND file_id=$2", app, id)
 	if e != nil {
 		return "", e
 	}
@@ -266,7 +266,7 @@ func ServeFile(w http.ResponseWriter, r *http.Request, db *sql.DB, pathname stri
 	var size int
 	var hash string
 	app := r.Header.Get("appid")
-	e = tx.QueryRowContext(ctx, "SELECT octet_length(contents),encode(sha256,'hex') FROM "+store.LegacyTablePrefix+"transfer_file WHERE appid=$1 AND pathname=$2", app, name).Scan(&size, &hash)
+	e = tx.QueryRowContext(ctx, "SELECT octet_length(contents),encode(sha256,'hex') FROM software_transfer_files WHERE appid=$1 AND pathname=$2", app, name).Scan(&size, &hash)
 	if errors.Is(e, sql.ErrNoRows) {
 		transferFail(w, transferIssue("对应文件不存在!"))
 		return
@@ -282,7 +282,7 @@ func ServeFile(w http.ResponseWriter, r *http.Request, db *sql.DB, pathname stri
 	w.Header().Set("Cache-Control", "private, no-store")
 	for start := 0; start < size; start += 1 << 20 {
 		var chunk []byte
-		e = tx.QueryRowContext(ctx, "SELECT substring(contents FROM $3::integer FOR $4::integer) FROM "+store.LegacyTablePrefix+"transfer_file WHERE appid=$1 AND pathname=$2", app, name, start+1, 1<<20).Scan(&chunk)
+		e = tx.QueryRowContext(ctx, "SELECT substring(contents FROM $3::integer FOR $4::integer) FROM software_transfer_files WHERE appid=$1 AND pathname=$2", app, name, start+1, 1<<20).Scan(&chunk)
 		if e != nil {
 			return
 		}

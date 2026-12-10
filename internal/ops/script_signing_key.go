@@ -100,7 +100,7 @@ func EnsureNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, 
 	)
 	err = tx.QueryRowContext(ctx, `SELECT script_signing_key_enc, coalesce(script_signing_key_version,0),
  script_signing_key_delivered_at, coalesce(script_legacy_imported,false)
- FROM nodes WHERE id=$1 AND project_id=$2 AND disabled_at IS NULL FOR UPDATE`, nodeID, project).
+ FROM node_agents WHERE id=$1 AND project_id=$2 AND disabled_at IS NULL FOR UPDATE`, nodeID, project).
 		Scan(&enc, &version, &deliveredAt, &nodeLegacyDone)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, &releaseError{Status: 404, Message: "节点不存在或已停用"}
@@ -123,7 +123,7 @@ func EnsureNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, 
 		}
 		version = 1
 		pending = true
-		if _, err := tx.ExecContext(ctx, `UPDATE nodes
+		if _, err := tx.ExecContext(ctx, `UPDATE node_agents
  SET script_signing_key_enc=$2, script_signing_key_prev_enc=NULL, script_signing_key_version=1,
      script_signing_key_delivered_at=NULL, script_signing_key_rotated_at=now(), script_signing_key_rotate_sig=''
  WHERE id=$1`, nodeID, sealed); err != nil {
@@ -181,8 +181,7 @@ func ClaimNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, p
 	)
 	err = tx.QueryRowContext(ctx, `SELECT script_signing_key_enc, coalesce(script_signing_key_version,0),
  script_signing_key_delivered_at, script_signing_key_rotated_at, coalesce(script_signing_key_rotate_sig,'')
- FROM nodes WHERE id=$1 AND project_id=$2 AND token_hash=$3 AND disabled_at IS NULL FOR UPDATE`,
-		nodeID, project, tokenHash).Scan(&enc, &version, &deliveredAt, &rotatedAt, &rotateSig)
+ FROM node_agents WHERE id=$1 AND project_id=$2 AND token_hash=$3 AND disabled_at IS NULL FOR UPDATE`, nodeID, project, tokenHash).Scan(&enc, &version, &deliveredAt, &rotatedAt, &rotateSig)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, &releaseError{Status: 401, Message: "节点身份无效"}
 	}
@@ -203,7 +202,7 @@ func ClaimNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, p
 		}
 		version = 1
 		rotateSig = ""
-		if _, err := tx.ExecContext(ctx, `UPDATE nodes
+		if _, err := tx.ExecContext(ctx, `UPDATE node_agents
  SET script_signing_key_enc=$2, script_signing_key_prev_enc=NULL, script_signing_key_version=1,
      script_signing_key_delivered_at=now(), script_signing_key_rotated_at=now(), script_signing_key_rotate_sig=''
  WHERE id=$1`, nodeID, sealed); err != nil {
@@ -221,7 +220,7 @@ func ClaimNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, p
 		if decErr != nil || len(decoded) != agentproto.ScriptSigningKeyBytes {
 			return out, errors.New("节点脚本签名密钥内容无效")
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE nodes
+		if _, err := tx.ExecContext(ctx, `UPDATE node_agents
  SET script_signing_key_delivered_at=now(), script_signing_key_rotate_sig='', script_signing_key_prev_enc=NULL
  WHERE id=$1`, nodeID); err != nil {
 			return out, err
@@ -265,7 +264,7 @@ func RotateNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, 
 	)
 	err = tx.QueryRowContext(ctx, `SELECT script_signing_key_enc, script_signing_key_prev_enc,
  coalesce(script_signing_key_version,0), script_signing_key_delivered_at
- FROM nodes WHERE id=$1 AND project_id=$2 AND disabled_at IS NULL FOR UPDATE`, nodeID, project).
+ FROM node_agents WHERE id=$1 AND project_id=$2 AND disabled_at IS NULL FOR UPDATE`, nodeID, project).
 		Scan(&enc, &prevEnc, &version, &deliveredAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, &releaseError{Status: 404, Message: "节点不存在或已停用"}
@@ -329,11 +328,10 @@ func RotateNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, 
 		}
 	}
 	var rotatedAt time.Time
-	if err := tx.QueryRowContext(ctx, `UPDATE nodes
+	if err := tx.QueryRowContext(ctx, `UPDATE node_agents
  SET script_signing_key_enc=$2, script_signing_key_prev_enc=$3, script_signing_key_version=$4,
      script_signing_key_delivered_at=NULL, script_signing_key_rotated_at=now(), script_signing_key_rotate_sig=$5
- WHERE id=$1 RETURNING script_signing_key_rotated_at`,
-		nodeID, newEnc, nextPrevEnc, nextVersion, rotateSig).Scan(&rotatedAt); err != nil {
+ WHERE id=$1 RETURNING script_signing_key_rotated_at`, nodeID, newEnc, nextPrevEnc, nextVersion, rotateSig).Scan(&rotatedAt); err != nil {
 		return out, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -363,7 +361,7 @@ func MarkLegacyScriptsImportedTx(ctx context.Context, tx *sql.Tx, project string
  ON CONFLICT (project_id) DO UPDATE SET legacy_imported=true, legacy_imported_at=now()`, project); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE nodes SET script_legacy_imported=true WHERE project_id=$1`, project)
+	_, err := tx.ExecContext(ctx, `UPDATE node_agents SET script_legacy_imported=true WHERE project_id=$1`, project)
 	return err
 }
 

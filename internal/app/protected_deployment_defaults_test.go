@@ -7,7 +7,6 @@ import (
 
 	"hiops/internal/delivery"
 	"hiops/internal/deploy"
-	"hiops/internal/store"
 )
 
 func TestProtectedDeploymentDefaultsByEnvironmentAndWorker(t *testing.T) {
@@ -94,7 +93,7 @@ INSERT INTO config_items(id,payload) VALUES
  OR EXISTS(SELECT 1 FROM deploy_stack_tasks WHERE strpos(payload::text,$1)>0)
  OR EXISTS(SELECT 1 FROM deploy_stack_logs WHERE strpos(payload::text,$1)>0)
  OR EXISTS(SELECT 1 FROM deploy_templates WHERE strpos(payload::text,$1)>0)
- OR EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`appmodel_runtime_work WHERE strpos(encode(sealed_inputs,'escape'),$1)>0)`, private).Scan(&leaked); err != nil || leaked {
+ OR EXISTS(SELECT 1 FROM deploy_runtime_works WHERE strpos(encode(sealed_inputs,'escape'),$1)>0)`, private).Scan(&leaked); err != nil || leaked {
 		t.Fatal("protected default escaped its encrypted snapshot", err)
 	}
 }

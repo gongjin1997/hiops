@@ -116,7 +116,7 @@ func TestPeriodicServiceCheckExecutionMetricsAndIncidentAlertPostgres(t *testing
 		t.Fatal(err)
 	}
 	var incState string
-	if err := db.QueryRowContext(ctx, `SELECT state FROM ops_incidents WHERE project_id='main' AND kind='service_check' AND source_id=$1`, created.ID).Scan(&incState); err != nil || incState != "open" {
+	if err := db.QueryRowContext(ctx, `SELECT state FROM observe_incidents WHERE project_id='main' AND kind='service_check' AND source_id=$1`, created.ID).Scan(&incState); err != nil || incState != "open" {
 		t.Fatalf("expected open service_check incident after 2 consecutive failures, got state=%q err=%v", incState, err)
 	}
 
@@ -139,7 +139,7 @@ func TestPeriodicServiceCheckExecutionMetricsAndIncidentAlertPostgres(t *testing
 	if err := db.QueryRowContext(ctx, `SELECT consecutive_failures, last_verdict FROM observe_checks WHERE id=$1`, created.ID).Scan(&consec, &lastVerdict); err != nil || consec != 0 || lastVerdict != observe.VerdictPassed {
 		t.Fatalf("after recovery: consec=%d verdict=%q err=%v", consec, lastVerdict, err)
 	}
-	if err := db.QueryRowContext(ctx, `SELECT state FROM ops_incidents WHERE project_id='main' AND kind='service_check' AND source_id=$1`, created.ID).Scan(&incState); err != nil || incState != "resolved" {
+	if err := db.QueryRowContext(ctx, `SELECT state FROM observe_incidents WHERE project_id='main' AND kind='service_check' AND source_id=$1`, created.ID).Scan(&incState); err != nil || incState != "resolved" {
 		t.Fatalf("expected service_check incident resolved after recovery, got state=%q err=%v", incState, err)
 	}
 	identityRequest(t, h, http.MethodGet, "/api/v1/environments/main/check-metrics?hours=24&checkId="+created.ID, nil, admin, http.StatusOK, &metrics)
@@ -192,10 +192,10 @@ func TestEngineeringCheckDelayAttemptsIntervalAndNonBlockingQueuePostgres(t *tes
 
 	// Seed two separate engineering projects in the SAME environment ("main").
 	if _, err := db.ExecContext(ctx, `
-INSERT INTO legacy_deploy_project(id, name, version) VALUES
+INSERT INTO delivery_projects(id, name, version) VALUES
  ('eng-slow-p', '慢检查工程', '1.0.0'),
  ('eng-fast-p', '快推进工程', '1.0.0');
-INSERT INTO legacy_deploy_service_log(id, project_id, app_id, service_id, service_name, deploy_type, deploy_level, batch_id, stage, status, start_result, dialing_test) VALUES
+INSERT INTO delivery_service_logs(id, project_id, app_id, service_id, service_name, deploy_type, deploy_level, batch_id, stage, status, start_result, dialing_test) VALUES
  ('svc-slow', 'eng-slow-p', 'main', 'tpl-slow', 'slowsvc', 'appDeploy', 'M2', 1, 'deploy', 'success', '{"delay":0,"interval":1,"timeout":2,"config":{}}', '{"config":{}}'),
  ('svc-fast', 'eng-fast-p', 'main', 'tpl-fast', 'fastsvc', 'appDeploy', 'M2', 1, 'deploy', 'success', '{"delay":0,"interval":1,"timeout":2,"config":{}}', '{"config":{}}');`); err != nil {
 		t.Fatal(err)
@@ -276,8 +276,8 @@ INSERT INTO legacy_deploy_service_log(id, project_id, app_id, service_id, servic
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		var fastStatus, slowStatus string
-		_ = db.QueryRowContext(ctx, `SELECT status FROM legacy_deploy_service_log WHERE id='svc-fast'`).Scan(&fastStatus)
-		_ = db.QueryRowContext(ctx, `SELECT status FROM legacy_deploy_service_log WHERE id='svc-slow'`).Scan(&slowStatus)
+		_ = db.QueryRowContext(ctx, `SELECT status FROM delivery_service_logs WHERE id='svc-fast'`).Scan(&fastStatus)
+		_ = db.QueryRowContext(ctx, `SELECT status FROM delivery_service_logs WHERE id='svc-slow'`).Scan(&slowStatus)
 		if fastFinishedAt.IsZero() && fastStatus == "success" {
 			fastFinishedAt = time.Now()
 		}
@@ -291,7 +291,7 @@ INSERT INTO legacy_deploy_service_log(id, project_id, app_id, service_id, servic
 	}
 
 	var slowStatus, slowDoc string
-	if err := db.QueryRowContext(ctx, `SELECT status, start_result FROM legacy_deploy_service_log WHERE id='svc-slow'`).Scan(&slowStatus, &slowDoc); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT status, start_result FROM delivery_service_logs WHERE id='svc-slow'`).Scan(&slowStatus, &slowDoc); err != nil {
 		t.Fatal(err)
 	}
 	if slowStatus != "success" {
@@ -493,7 +493,7 @@ func TestMigrationV129FreshReplayAndUpgradePostgres(t *testing.T) {
 		uTx.Rollback()
 		t.Fatalf("apply up to v128 failed: %v", err)
 	}
-	if _, err := uTx.ExecContext(ctx, `INSERT INTO projects(id, name) VALUES('up-env', '升级环境')`); err != nil {
+	if _, err := uTx.ExecContext(ctx, `INSERT INTO env_environments(id, name) VALUES('up-env', '升级环境')`); err != nil {
 		uTx.Rollback()
 		t.Fatal(err)
 	}
@@ -612,27 +612,27 @@ VALUES ('main', $1, 'system', 'sys', 'sys', 'retention.test.env.old', 'test', 'o
 	}
 
 	// 4b. Execution logs (ops_job_log_t + ops_task_log_t): 5 expired (multi-batch w/ batchSize=2) + 1 fresh.
-	if _, err := db.ExecContext(ctx, `INSERT INTO ops_job_t (job_oid, job_name, appid, status, timeout, apply_type) VALUES ('job-ret-1', 'ret-job', 'main', 'SUCCESS', 60, 0)`); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO ops_jobs (job_oid, job_name, appid, status, timeout, apply_type) VALUES ('job-ret-1', 'ret-job', 'main', 'SUCCESS', 60, 0)`); err != nil {
 		t.Fatalf("seed ops_job_t: %v", err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO ops_task_t (id, job_oid, status, task_type, created_date) VALUES ('task-ret-1', 'job-ret-1', 'SUCCESS', 'SCRIPT', now())`); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO ops_tasks (id, job_oid, status, task_type, created_date) VALUES ('task-ret-1', 'job-ret-1', 'SUCCESS', 'SCRIPT', now())`); err != nil {
 		t.Fatalf("seed ops_task_t: %v", err)
 	}
 	for i := 1; i <= 5; i++ {
-		if _, err := db.ExecContext(ctx, `INSERT INTO ops_job_log_t (id, job_oid, running_log, created_date, created_by)
+		if _, err := db.ExecContext(ctx, `INSERT INTO ops_job_logs (id, job_oid, running_log, created_date, created_by)
 VALUES ($1, 'job-ret-1', 'old log', now() - interval '30 days', 'tester')`, fmt.Sprintf("jlog-old-%d", i)); err != nil {
 			t.Fatalf("seed old ops_job_log_t: %v", err)
 		}
-		if _, err := db.ExecContext(ctx, `INSERT INTO ops_task_log_t (task_oid, executed_result, status, server_name, created_date)
+		if _, err := db.ExecContext(ctx, `INSERT INTO ops_task_logs (task_oid, executed_result, status, server_name, created_date)
 VALUES ('task-ret-1', 'old task log', 'SUCCESS', 'node-1', now() - interval '30 days')`); err != nil {
 			t.Fatalf("seed old ops_task_log_t: %v", err)
 		}
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO ops_job_log_t (id, job_oid, running_log, created_date, created_by)
+	if _, err := db.ExecContext(ctx, `INSERT INTO ops_job_logs (id, job_oid, running_log, created_date, created_by)
 VALUES ('jlog-fresh', 'job-ret-1', 'fresh log', now() - interval '2 days', 'tester')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO ops_task_log_t (task_oid, executed_result, status, server_name, created_date)
+	if _, err := db.ExecContext(ctx, `INSERT INTO ops_task_logs (task_oid, executed_result, status, server_name, created_date)
 VALUES ('task-ret-1', 'fresh task log', 'SUCCESS', 'node-1', now() - interval '2 days')`); err != nil {
 		t.Fatal(err)
 	}
@@ -735,7 +735,7 @@ WHERE id = (SELECT max(id) FROM cmdb_inventory_snapshots WHERE node_id='node-a')
 
 	// 4g. Abandoned incomplete manual upload sessions (+ parts cascade).
 	manualTbl := retention.ManualUploadTable()
-	manualPartTbl := store.LegacyTablePrefix + "manual_part"
+	manualPartTbl := "delivery_manual_parts"
 	if _, err := db.ExecContext(ctx, `INSERT INTO `+manualTbl+` (app, actor, token, version, indexed, origin, record_id, created_at, updated_at)
 VALUES ('main', 'u1', 'tok-abandoned', '1.0', false, '', NULL, now() - interval '24 hours', now() - interval '24 hours'),
        ('main', 'u1', 'tok-completed', '1.0', false, 'ok.tar', 'rec-1', now() - interval '24 hours', now() - interval '24 hours'),
@@ -784,8 +784,8 @@ VALUES ('an-old-1', 'main', 'change', 'ch-1', 'u1', 'created', 'old', now() - in
 			t.Fatalf("expired audit partition %s should have been dropped: exists=%v err=%v", p, exists, err)
 		}
 	}
-	assertCount(`SELECT count(*) FROM ops_job_log_t`, 1)
-	assertCount(`SELECT count(*) FROM ops_task_log_t`, 1)
+	assertCount(`SELECT count(*) FROM ops_job_logs`, 1)
+	assertCount(`SELECT count(*) FROM ops_task_logs`, 1)
 	assertCount(`SELECT count(*) FROM gateway_calls`, 1)
 	assertCount(`SELECT count(*) FROM observe_check_runs`, 1)
 	assertCount(`SELECT count(*) FROM observe_check_results`, 1)

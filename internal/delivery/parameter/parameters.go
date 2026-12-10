@@ -19,7 +19,7 @@ import (
 )
 
 const ParameterPrefix = httpx.LegacyPrefix + "/model/api/deploy/parameter/version"
-const parameterTable = "legacy_deploy_parameter_version"
+const parameterTable = "delivery_parameter_versions"
 const parameterSort = " ORDER BY last_updated_time DESC,id"
 
 type service struct {
@@ -189,7 +189,7 @@ func parameterIDs(ctx context.Context, tx *sql.Tx, kind, scope, key string) ([]s
 	if kind == "global" {
 		column = "appid"
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT id FROM legacy_deploy_parameter_version WHERE parameter_type=$1 AND version_tag='last' AND "+column+"=$2 AND key_name=$3 ORDER BY last_updated_time DESC,id LIMIT 2", kind, scope, key)
+	rows, err := tx.QueryContext(ctx, "SELECT id FROM delivery_parameter_versions WHERE parameter_type=$1 AND version_tag='last' AND "+column+"=$2 AND key_name=$3 ORDER BY last_updated_time DESC,id LIMIT 2", kind, scope, key)
 	if err != nil {
 		return nil, err
 	}
@@ -261,13 +261,13 @@ func putParameter(ctx context.Context, tx *sql.Tx, kind, id string, in wire.Obje
 	args := []any{id, wire.Str(in["keyName"]), preparation.Text(in["keyValue"]), kind, preparation.Text(in["appid"]), preparation.Text(in["mapping"]),
 		now, batchID, tag, user, preparation.Text(in["description"])}
 	if update {
-		_, err := tx.ExecContext(ctx, `UPDATE legacy_deploy_parameter_version SET key_name=$2,key_value=coalesce($3,key_value),
+		_, err := tx.ExecContext(ctx, `UPDATE delivery_parameter_versions SET key_name=$2,key_value=coalesce($3,key_value),
 appid=coalesce(nullif($5,''),appid),mapping=coalesce(nullif($6,''),mapping),version_time=$7,batch_id=coalesce($8,batch_id),
 encrypt_tag=coalesce($9,encrypt_tag),last_updated_by=coalesce(nullif($10,''),last_updated_by),last_updated_time=clock_timestamp(),
 description=coalesce($11,description) WHERE id=$1 AND parameter_type=$4 AND version_tag='last'`, args...)
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,parameter_type,appid,mapping,version_tag,
+	_, err := tx.ExecContext(ctx, `INSERT INTO delivery_parameter_versions(id,key_name,key_value,parameter_type,appid,mapping,version_tag,
 version_time,batch_id,encrypt_tag,created_by,created_time,last_updated_by,last_updated_time,description)
 VALUES($1,$2,$3,$4,$5,$6,'last',$7,$8,$9,$10,clock_timestamp(),$10,clock_timestamp(),$11)`, args...)
 	return err
@@ -287,7 +287,7 @@ func (s service) deleteServiceParameter(tx *sql.Tx, r *http.Request, in wire.Obj
 	if err != nil || len(ids) == 0 {
 		return wire.PreparationMessage("删除成功"), err
 	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM legacy_deploy_parameter_version WHERE id=$1`, ids[0])
+	_, err = tx.ExecContext(ctx, `DELETE FROM delivery_parameter_versions WHERE id=$1`, ids[0])
 	return wire.PreparationMessage("删除成功"), err
 }
 
@@ -336,7 +336,7 @@ func (s service) saveParametersChanged(tx *sql.Tx, r *http.Request, kind string,
 		}
 		if len(ids) == 1 {
 			var val, desc, appid, mapping *string
-			if err := tx.QueryRowContext(ctx, `SELECT key_value,description,appid,mapping FROM legacy_deploy_parameter_version WHERE id=$1`, id).Scan(&val, &desc, &appid, &mapping); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT key_value,description,appid,mapping FROM delivery_parameter_versions WHERE id=$1`, id).Scan(&val, &desc, &appid, &mapping); err != nil {
 				return 0, "", err
 			}
 			if sameParameterText(row["keyValue"], val) && sameParameterText(row["description"], desc) && sameParameterText(row["appid"], appid) && sameParameterText(row["mapping"], mapping) {
@@ -389,7 +389,7 @@ func parameterRequiresCipher(rule, key string) bool {
 }
 
 func SnapshotDeliveryParameters(ctx context.Context, tx *sql.Tx, project string) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM legacy_deploy_parameter_version WHERE version_tag='project' AND batch_id=$1 AND parameter_type IN ('global','service')`, project); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM delivery_parameter_versions WHERE version_tag='project' AND batch_id=$1 AND parameter_type IN ('global','service')`, project); err != nil {
 		return err
 	}
 	rows, err := preparation.Rows(ctx, tx, []wire.PreparationField{{Column: "id", Key: "id"}}, parameterTable, " WHERE version_tag='last' AND parameter_type IN ('global','service') ORDER BY id")
@@ -402,10 +402,10 @@ func SnapshotDeliveryParameters(ctx context.Context, tx *sql.Tx, project string)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,encrypt_tag,parameter_type,appid,mapping,version_tag,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_parameter_versions(id,key_name,key_value,encrypt_tag,parameter_type,appid,mapping,version_tag,
 version_time,batch_id,created_by,created_time,last_updated_by,last_updated_time,description)
 SELECT $1,key_name,key_value,encrypt_tag,parameter_type,appid,mapping,'project',$2,$3,created_by,created_time,last_updated_by,last_updated_time,description
-FROM legacy_deploy_parameter_version WHERE id=$4`, id, now, project, row["id"]); err != nil {
+FROM delivery_parameter_versions WHERE id=$4`, id, now, project, row["id"]); err != nil {
 			return err
 		}
 	}
@@ -522,7 +522,7 @@ func (s service) protectParameter(ctx context.Context, tx *sql.Tx, kind, id, rul
 	required := parameterRequiresCipher(rule, wire.Str(row["keyName"]))
 	var prior, key, appid, mapping string
 	if id != "" {
-		err := tx.QueryRowContext(ctx, "SELECT coalesce(key_value,''),key_name,coalesce(appid,''),coalesce(mapping,'') FROM legacy_deploy_parameter_version WHERE id=$1 AND parameter_type=$2 AND version_tag='last'", id, kind).Scan(&prior, &key, &appid, &mapping)
+		err := tx.QueryRowContext(ctx, "SELECT coalesce(key_value,''),key_name,coalesce(appid,''),coalesce(mapping,'') FROM delivery_parameter_versions WHERE id=$1 AND parameter_type=$2 AND version_tag='last'", id, kind).Scan(&prior, &key, &appid, &mapping)
 		if err != nil && err != sql.ErrNoRows {
 			return "", err
 		}

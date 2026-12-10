@@ -25,7 +25,7 @@ func insertFlowRun(ctx context.Context, tx *sql.Tx, p, owner, template string, r
 			return "", httpx.ChangeBad("变更步骤须关联本环境中独立的有效变更单")
 		}
 		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM change_plans
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM release_change_plans
 WHERE project_id=$1 AND id=$2 AND state NOT IN ('cancelled','failed','rejected'))`, p, id).Scan(&exists); err != nil {
 			return "", err
 		}
@@ -112,7 +112,7 @@ func (s *Service) validateScheduledTarget(ctx context.Context, tx *sql.Tx, proje
 			return err
 		}
 		var archived bool
-		err := tx.QueryRowContext(ctx, `SELECT archived FROM project_apps WHERE project_id=$1 AND slug=$2`, project, input.Application).Scan(&archived)
+		err := tx.QueryRowContext(ctx, `SELECT archived FROM env_apps WHERE project_id=$1 AND slug=$2`, project, input.Application).Scan(&archived)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}

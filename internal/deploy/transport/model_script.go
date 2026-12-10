@@ -17,7 +17,6 @@ import (
 	"hiops/internal/approval"
 	deploy "hiops/internal/deploy/contract"
 	"hiops/internal/ops"
-	"hiops/internal/store"
 )
 
 const modelScriptFingerprintPrefix = "model-script-v1/"
@@ -89,12 +88,11 @@ func modelScriptRiskAllowed(ctx context.Context, tx *sql.Tx, order deploy.ModelS
 		return false, nil
 	}
 	var matched bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`operation_risk_orders
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM approval_risk_orders
  WHERE id=$1 AND project_id=$2 AND requester=$3
    AND operation IN ($4, 'command.run', $5)
    AND ($6='' OR resource=$6) AND status='approved'
-   AND consumed_at IS NOT NULL AND consumed_at<expires_at)`,
-		order.RiskApproval, order.Environment, order.Actor, approval.RiskTemplateScript, riskRunScript, order.App).Scan(&matched)
+   AND consumed_at IS NOT NULL AND consumed_at<expires_at)`, order.RiskApproval, order.Environment, order.Actor, approval.RiskTemplateScript, riskRunScript, order.App).Scan(&matched)
 	return matched, err
 }
 
@@ -165,11 +163,10 @@ func (s *Service) authorizeModelScriptContent(ctx context.Context, tx *sql.Tx, o
 	}
 	// 2. Check environment's approved ops_script_t script library with matching digest.
 	var registered bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_script_t
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts
  WHERE appid=$1 AND lower(type)=$2 AND content=$3
    AND lower(coalesce(script_status,''))='approved'
-   AND lower(coalesce(sha256,''))=$4)`,
-		order.App, strings.ToLower(order.ScriptType), order.Script, strings.ToLower(strings.TrimSpace(order.Digest))).Scan(&registered)
+   AND lower(coalesce(sha256,''))=$4)`, order.App, strings.ToLower(order.ScriptType), order.Script, strings.ToLower(strings.TrimSpace(order.Digest))).Scan(&registered)
 	return registered, err
 }
 
@@ -241,14 +238,12 @@ func (s *Service) queueModelScript(ctx context.Context, tx *sql.Tx, order deploy
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_t(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES($1,'模型脚本执行',$2,'runscript','running',$3,$4,0,$5,$5,clock_timestamp(),clock_timestamp(),clock_timestamp())`,
-		order.ID, order.App, string(wire), order.Timeout, order.Actor); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
+ VALUES($1,'模型脚本执行',$2,'runscript','running',$3,$4,0,$5,$5,clock_timestamp(),clock_timestamp(),clock_timestamp())`, order.ID, order.App, string(wire), order.Timeout, order.Actor); err != nil {
 		return nil, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`basic_jobs(job,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
- VALUES($1,'runscript',$2::jsonb||jsonb_build_object('modelScript',$8::jsonb),$3,$4,$5,$6,$7,$9)`,
-		order.ID, string(wire), []byte(order.Script), len(order.Script), order.Digest, order.Actor, fp, string(raw), order.Deadline); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
+ VALUES($1,'runscript',$2::jsonb||jsonb_build_object('modelScript',$8::jsonb),$3,$4,$5,$6,$7,$9)`, order.ID, string(wire), []byte(order.Script), len(order.Script), order.Digest, order.Actor, fp, string(raw), order.Deadline); err != nil {
 		return nil, err
 	}
 	mode := 0
@@ -264,9 +259,8 @@ func (s *Service) queueModelScript(ctx context.Context, tx *sql.Tx, order deploy
 		}
 		return nil, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_log_t(id,job_oid,running_log,created_date,created_by)
- VALUES($1,$1,jsonb_build_array(jsonb_build_object('taskType','start','message','已核验模型脚本，等待节点执行'))::text,clock_timestamp(),$2)`,
-		order.ID, order.Actor); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_logs(id,job_oid,running_log,created_date,created_by)
+ VALUES($1,$1,jsonb_build_array(jsonb_build_object('taskType','start','message','已核验模型脚本，等待节点执行'))::text,clock_timestamp(),$2)`, order.ID, order.Actor); err != nil {
 		return nil, err
 	}
 	targets := make(map[string]string, len(receipts))
@@ -289,9 +283,9 @@ func (s *Service) observeModelScript(ctx context.Context, tx *sql.Tx, order depl
 		return nil, deploy.IACScriptRejection("模型脚本审批或部署授权已无效")
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.node_name,t.status,t.receipt,t.finished_at,t.transport,coalesce(t.node_id,''),t.address,t.environment,coalesce(t.credential_hash,''),
- EXISTS(SELECT 1 FROM nodes n WHERE n.id=t.node_id AND n.project_id=$2 AND n.name=t.node_name AND n.address=t.address
+ EXISTS(SELECT 1 FROM node_agents n WHERE n.id=t.node_id AND n.project_id=$2 AND n.name=t.node_name AND n.address=t.address
  AND n.environment=t.environment AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL)
- FROM `+store.LegacyTablePrefix+`basic_targets t WHERE t.job=$1`, order.ID, order.Environment)
+ FROM ops_basic_targets t WHERE t.job=$1`, order.ID, order.Environment)
 	if err != nil {
 		return nil, err
 	}
@@ -372,7 +366,7 @@ func (s *Service) cancelModelScript(ctx context.Context, tx *sql.Tx, order deplo
 	if !validModelScriptOrder(order) || order.Environment != s.legacyProject() || order.App != s.legacyAppID() {
 		return deploy.IACScriptRejection("模型脚本取消范围无效")
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_targets SET status='canceled',finished_at=clock_timestamp()
+	res, err := tx.ExecContext(ctx, `UPDATE ops_basic_targets SET status='canceled',finished_at=clock_timestamp()
  WHERE job=$1 AND status IN ('queued','running')`, order.ID)
 	if err != nil {
 		return err

@@ -443,7 +443,7 @@ func (s *Service) projectExists(ctx context.Context, project string) bool {
 		return false
 	}
 	var ok bool
-	_ = s.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects WHERE id=$1)`, project).Scan(&ok)
+	_ = s.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1)`, project).Scan(&ok)
 	return ok
 }
 

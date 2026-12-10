@@ -22,7 +22,6 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/objectstore"
 	"hiops/internal/software"
-	hiopsstore "hiops/internal/store"
 )
 
 const deliveryFileRoot = "/" + objectstore.NativeBucket + "/"
@@ -54,7 +53,7 @@ func deliveryMemberRole(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, env, user, lock string) (string, error) {
 	var role string
-	err := db.QueryRowContext(ctx, `SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
+	err := db.QueryRowContext(ctx, `SELECT m.role FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
  WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active'`+lock, env, user).Scan(&role)
 	return role, err
 }
@@ -217,7 +216,7 @@ func deliveryFileDetails(ctx context.Context, tx *sql.Tx, app string, items []ob
 		return out, nil
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT pathname,octet_length(contents),encode(sha256,'hex')
- FROM `+hiopsstore.LegacyTablePrefix+`transfer_file WHERE appid=$1 AND pathname=ANY($2)`, app, pq.Array(keys))
+ FROM software_transfer_files WHERE appid=$1 AND pathname=ANY($2)`, app, pq.Array(keys))
 	if err != nil {
 		return nil, err
 	}
@@ -262,7 +261,7 @@ func (s *Service) downloadDeliveryFile(w http.ResponseWriter, r *http.Request) {
 	var digest string
 	var length int64
 	err = tx.QueryRowContext(ctx, `SELECT encode(sha256,'hex'),octet_length(contents)
- FROM `+hiopsstore.LegacyTablePrefix+`transfer_file WHERE appid=$1 AND pathname=$2`, library.app, deliveryFileRoot+key).Scan(&digest, &length)
+ FROM software_transfer_files WHERE appid=$1 AND pathname=$2`, library.app, deliveryFileRoot+key).Scan(&digest, &length)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, http.StatusNotFound, "文件不存在")
 		return
@@ -435,7 +434,7 @@ func lockDeliveryFileVersion(ctx context.Context, tx *sql.Tx, app, actor, name, 
 	if create {
 		// A placeholder and its replacement are committed together. Conflict on
 		// the actual object row also serializes legacy uploads for the same key.
-		result, err := tx.ExecContext(ctx, `INSERT INTO `+hiopsstore.LegacyTablePrefix+`transfer_file(appid,pathname,contents,sha256,owner_id)
+		result, err := tx.ExecContext(ctx, `INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id)
  VALUES($1,$2,''::bytea,sha256(''::bytea),$3) ON CONFLICT DO NOTHING`, app, name, actor)
 		if err != nil {
 			return false, err
@@ -444,7 +443,7 @@ func lockDeliveryFileVersion(ctx context.Context, tx *sql.Tx, app, actor, name, 
 		return rows == 1, err
 	}
 	var actual string
-	err := tx.QueryRowContext(ctx, `SELECT encode(sha256,'hex') FROM `+hiopsstore.LegacyTablePrefix+`transfer_file
+	err := tx.QueryRowContext(ctx, `SELECT encode(sha256,'hex') FROM software_transfer_files
  WHERE appid=$1 AND pathname=$2 FOR UPDATE`, app, name).Scan(&actual)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil

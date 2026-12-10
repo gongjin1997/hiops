@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"hiops/internal/configcenter"
-	"hiops/internal/store"
 
 	"hiops/internal/deploy"
 	"hiops/internal/deploy/contract"
@@ -81,7 +80,7 @@ func newModelFileFlow(t *testing.T) *modelFileFlow {
 		},
 		Queue: func(ctx context.Context, tx *sql.Tx, order contract.ModelFileOrder) (map[string]string, error) {
 			var actual []byte
-			if err := tx.QueryRowContext(ctx, "SELECT string_agg(contents,''::bytea ORDER BY n) FROM pg_temp."+store.LegacyTablePrefix+"incoming_parts").Scan(&actual); err != nil {
+			if err := tx.QueryRowContext(ctx, "SELECT string_agg(contents,''::bytea ORDER BY n) FROM pg_temp.hiops_incoming_parts").Scan(&actual); err != nil {
 				return nil, err
 			}
 			if string(actual) != fileFlowContents || order.RiskApproval != "bound-risk-order" {

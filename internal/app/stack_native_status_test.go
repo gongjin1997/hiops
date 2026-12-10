@@ -11,7 +11,6 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/delivery"
 	"hiops/internal/deploy"
-	"hiops/internal/store"
 )
 
 func TestStackStatusReceiptProjectionPostgres(t *testing.T) {
@@ -32,8 +31,7 @@ func TestStackStatusReceiptProjectionPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec("INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES($1,'main',$2,'staging',$3,$4)",
-		node, host, address, releaseHash([]byte(token)))
+	exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES($1,'main',$2,'staging',$3,$4)", node, host, address, releaseHash([]byte(token)))
 	post := func(path string, input portalInput, want string) portalInput {
 		t.Helper()
 		var out portalInput
@@ -168,7 +166,7 @@ func TestStackStatusReceiptProjectionPostgres(t *testing.T) {
 	log(stopped, "fail", "stopped")
 
 	expired := click("200")
-	exec("UPDATE "+store.LegacyTablePrefix+"basic_jobs SET deadline=clock_timestamp()-interval '1 second' WHERE job=$1", expired)
+	exec("UPDATE ops_basic_jobs SET deadline=clock_timestamp()-interval '1 second' WHERE job=$1", expired)
 	if worked, err := s.expireBasicJob(ctx); !worked || err != nil {
 		t.Fatalf("expiry did not close the status check: %t %v", worked, err)
 	}

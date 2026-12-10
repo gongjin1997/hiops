@@ -1,6 +1,7 @@
 package kitting_test
 
 import (
+	"hiops/internal/store"
 	"database/sql"
 	"encoding/json"
 	"io"
@@ -18,7 +19,6 @@ import (
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
-	"hiops/internal/store"
 )
 
 func TestSameStoreCopyEmptyListing(t *testing.T) {
@@ -38,7 +38,7 @@ func TestSameStoreCopyEmptyListing(t *testing.T) {
 		return
 	}
 	db := isolatedDB(t)
-	if _, err := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + artifact.PackageSchema + kitting.PackageWorkSchema + kitting.KittingWorkSchema); err != nil {
+	if _, err := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + artifact.PackageSchema + kitting.PackageWorkSchema + kitting.KittingWorkSchema + store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}
 	var put, unexpected atomic.Int32
@@ -95,21 +95,21 @@ func TestSameStoreCopyEmptyListing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("INSERT INTO ops_obsconfig_t(id,name,host,access_keyid,secret_accesskey,cache_path,created_by) VALUES('fixture','fixture',$1,$2,$3,'','fixture')", server.URL, access, secret); err != nil {
+	if _, err := db.Exec("INSERT INTO delivery_object_stores(id,name,host,access_keyid,secret_accesskey,cache_path,created_by) VALUES('fixture','fixture',$1,$2,$3,'','fixture')", server.URL, access, secret); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("INSERT INTO ops_project_category_t(projectcode,name,source_bucket,target_bucket," + store.LegacyColSourceStore + "," + store.LegacyColTargetStore + ") VALUES('fixture','fixture','origin','target','fixture','fixture')"); err != nil {
+	if _, err := db.Exec("INSERT INTO delivery_project_categories(projectcode,name,source_bucket,target_bucket,source_store,target_store) VALUES('fixture','fixture','origin','target','fixture','fixture')"); err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
 	registerKittingMux(mux, db, nil, opts)
 	queue := func(id string) {
 		t.Helper()
-		if _, err := db.Exec("INSERT INTO "+store.LegacyTablePrefix+"package_versions(id,metadata) VALUES($1,'{\"projectcode\":\"fixture\",\"operateType\":\"nuzip\"}')", id); err != nil {
+		if _, err := db.Exec("INSERT INTO delivery_package_versions(id,metadata) VALUES($1,'{\"projectcode\":\"fixture\",\"operateType\":\"nuzip\"}')", id); err != nil {
 			t.Fatal(err)
 		}
 		row := wire.Object{"type": "package", "origpath": id + "/", "currpath": id + "/", "iszippack": "1", "isorigpackexist": "1"}
-		if _, err := db.Exec("INSERT INTO "+store.LegacyTablePrefix+"package_items(id,version_id,metadata,sequence_no) VALUES($1,$1,$2,1)", id, wire.Document(row)); err != nil {
+		if _, err := db.Exec("INSERT INTO delivery_package_items(id,version_id,metadata,sequence_no) VALUES($1,$1,$2,1)", id, wire.Document(row)); err != nil {
 			t.Fatal(err)
 		}
 		req := httptest.NewRequest("POST", wire.RuleFoundationPrefix+"autoMove", strings.NewReader(wire.Document(wire.Object{"id": id})))
@@ -124,7 +124,7 @@ func TestSameStoreCopyEmptyListing(t *testing.T) {
 	status := func(id, want string) {
 		t.Helper()
 		var got, source string
-		if err := db.QueryRow("SELECT metadata->>'iscurrpackexist',metadata->>'isorigpackexist' FROM "+store.LegacyTablePrefix+"package_items WHERE id=$1", id).Scan(&got, &source); err != nil || got != want || source != "1" {
+		if err := db.QueryRow("SELECT metadata->>'iscurrpackexist',metadata->>'isorigpackexist' FROM delivery_package_items WHERE id=$1", id).Scan(&got, &source); err != nil || got != want || source != "1" {
 			t.Fatalf("%s receipt %q source %q, want %q and source 1: %v", id, got, source, want, err)
 		}
 	}
@@ -137,14 +137,14 @@ func TestSameStoreCopyEmptyListing(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stored string
-	if err := db.QueryRow("SELECT metadata#>>'{" + httpx.LegacySameStoreCurrentField + ",files}' FROM " + store.LegacyTablePrefix + "package_items WHERE id='empty'").Scan(&stored); err != nil || stored != "[]" {
+	if err := db.QueryRow("SELECT metadata#>>'{" + httpx.LegacySameStoreCurrentField + ",files}' FROM delivery_package_items WHERE id='empty'").Scan(&stored); err != nil || stored != "[]" {
 		t.Fatalf("complete empty prefix checkpoint %q: %v", stored, err)
 	}
 	status("empty", "2")
 	// The first worker has finished enumeration and exited before committing
 	// its status. The restart should observe the empty plan, not the late key.
 	late.Store(true)
-	if _, err := db.Exec("UPDATE " + store.LegacyTablePrefix + "package_work SET expires=clock_timestamp()-interval '1 second' WHERE item='empty'"); err != nil {
+	if _, err := db.Exec("UPDATE delivery_package_works SET expires=clock_timestamp()-interval '1 second' WHERE item='empty'"); err != nil {
 		t.Fatal(err)
 	}
 	var schema string

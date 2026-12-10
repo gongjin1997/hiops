@@ -19,7 +19,6 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"hiops/internal/software"
-	"hiops/internal/store"
 )
 
 func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
@@ -126,7 +125,7 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 			part("4444444444444", 0, []byte("bad overwrite"), name, false)
 			if remote {
 				var dupRows int
-				if err := db.QueryRow("SELECT count(*) FROM "+store.LegacyTablePrefix+"transfer_file WHERE pathname=$1", "/"+record["fileUrl"].(string)).Scan(&dupRows); err != nil || dupRows != 0 {
+				if err := db.QueryRow("SELECT count(*) FROM software_transfer_files WHERE pathname=$1", "/"+record["fileUrl"].(string)).Scan(&dupRows); err != nil || dupRows != 0 {
 					t.Fatalf("remote object store upload must not duplicate into transfer_file, got rows=%d err=%v", dupRows, err)
 				}
 				mu.Lock()
@@ -143,7 +142,7 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 				mu.Unlock()
 				part(retryToken, -1, []byte("retry bytes"), retryName, false)
 				var reservations int
-				if err := db.QueryRow("SELECT version FROM "+store.LegacyTablePrefix+"manual_upload WHERE token=$1 AND record_id IS NULL", retryToken).Scan(&version); err != nil {
+				if err := db.QueryRow("SELECT version FROM delivery_manual_uploads WHERE token=$1 AND record_id IS NULL", retryToken).Scan(&version); err != nil {
 					t.Fatal(err)
 				}
 				if err := db.QueryRow("SELECT count(*) FROM software_artifacts WHERE filename=$1", retryName).Scan(&reservations); err != nil || reservations != 0 {
@@ -193,7 +192,7 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 			if _, e = db.Exec("DELETE FROM software_artifacts WHERE id=$1", record["id"]); e != nil {
 				t.Fatal(e)
 			}
-			if e = db.QueryRow("SELECT count(*) FROM "+store.LegacyTablePrefix+"transfer_file WHERE pathname=$1", "/"+record["fileUrl"].(string)).Scan(&total); e != nil || total != 0 {
+			if e = db.QueryRow("SELECT count(*) FROM software_transfer_files WHERE pathname=$1", "/"+record["fileUrl"].(string)).Scan(&total); e != nil || total != 0 {
 				t.Fatal("deleted package still published", total, e)
 			}
 			// A downloaded local copy is independent of the source catalog.

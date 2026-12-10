@@ -560,10 +560,10 @@ func TestTransitionConfigInstalledEnvironmentAndAppIDThroughYAML(t *testing.T) {
 	_, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, extraYAML)
 
 	// Register the non-default installed environment and grant admin membership.
-	if _, err := db.Exec(`INSERT INTO projects(id,name) VALUES('custom-prod','定制生产环境')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO env_environments(id,name) VALUES('custom-prod','定制生产环境')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO memberships(project_id,user_id,role) VALUES('custom-prod','initial-admin','admin')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO iam_memberships(project_id,user_id,role) VALUES('custom-prod','initial-admin','admin')`); err != nil {
 		t.Fatal(err)
 	}
 	// Select custom-prod as active environment.

@@ -8,7 +8,6 @@ import (
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/keyring"
-	"hiops/internal/store"
 )
 
 const (
@@ -35,7 +34,7 @@ func (s Service) PrepareDeploymentAttempt(ctx context.Context, tx *sql.Tx, work 
 	if err != nil {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`appmodel_runtime_work SET pending_task=$2,pending_item=$3,pending_attempt=$4,pending_request=$5
+	res, err := tx.ExecContext(ctx, `UPDATE deploy_runtime_works SET pending_task=$2,pending_item=$3,pending_attempt=$4,pending_request=$5
  WHERE job_id=$1 AND app_id=$6 AND actor=$7 AND binding=$8 AND pending_task IS NULL`, call.Job, call.Task, call.Item, call.Attempt, sealed, call.App, call.Actor, call.Binding)
 	if err = RequireRuntimeWorkRow(res, err); err != nil {
 		return err
@@ -50,7 +49,7 @@ func (s Service) FinishModelResourceCall(ctx context.Context, call contract.Depl
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"appmodel_runtime_work SET pending_task=NULL,pending_item=NULL,pending_attempt=NULL,pending_request=NULL"+RuntimeAttemptOwner, call.OwnerArgs()...)
+	res, err := tx.ExecContext(ctx, "UPDATE deploy_runtime_works SET pending_task=NULL,pending_item=NULL,pending_attempt=NULL,pending_request=NULL"+RuntimeAttemptOwner, call.OwnerArgs()...)
 	if err != nil {
 		return err
 	}

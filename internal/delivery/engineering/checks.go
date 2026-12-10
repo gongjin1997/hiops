@@ -18,7 +18,6 @@ import (
 	"hiops/internal/observe"
 	"hiops/internal/ops"
 	"hiops/internal/scheduler"
-	"hiops/internal/store"
 )
 
 const (
@@ -59,7 +58,7 @@ func (s *Service) resolveEngineeringServiceChecks(ctx context.Context, tx *sql.T
 	}
 	appID := portalText(i.config, "app")
 	if serviceName != "" {
-		rows, err := tx.QueryContext(ctx, `SELECT id FROM legacy_deploy_service_list WHERE service_name=$1 AND ($2='' OR app_id=$2) ORDER BY id ASC`, serviceName, appID)
+		rows, err := tx.QueryContext(ctx, `SELECT id FROM delivery_services WHERE service_name=$1 AND ($2='' OR app_id=$2) ORDER BY id ASC`, serviceName, appID)
 		if err != nil {
 			return nil, err
 		}
@@ -182,18 +181,17 @@ func (s *Service) suspendEngineeringPendingChecks(ctx context.Context, tx *sql.T
 	receipt := portalInput{}
 	populateServiceCheckReceipt(receipt, run)
 
-	if _, err = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"engineering_items SET state='cancel',detail=$3,receipt=$4 WHERE run_id=$1 AND service=$2",
-		i.run, i.service, message, marshalEngineering(receipt)); err != nil {
+	if _, err = tx.ExecContext(ctx, "UPDATE delivery_engineering_items SET state='cancel',detail=$3,receipt=$4 WHERE run_id=$1 AND service=$2", i.run, i.service, message, marshalEngineering(receipt)); err != nil {
 		return false, err
 	}
 	if err = writeEngineeringLog(ctx, tx, i.service, i.stage, "suspend", message, i.actor, receipt); err != nil {
 		return false, err
 	}
-	if _, err = tx.ExecContext(ctx, "UPDATE legacy_deploy_schedule SET run_type='paused/runBatch' WHERE project_id=$1 AND run_type='runBatch'", i.project); err != nil {
+	if _, err = tx.ExecContext(ctx, "UPDATE delivery_project_schedules SET run_type='paused/runBatch' WHERE project_id=$1 AND run_type='runBatch'", i.project); err != nil {
 		return false, err
 	}
 	if i.level != "M3" {
-		rows, err := tx.QueryContext(ctx, "UPDATE "+store.LegacyTablePrefix+"engineering_items SET state='cancel',detail='前置服务存在待配置检查项' WHERE run_id=$1 AND state='waiting' RETURNING service", i.run)
+		rows, err := tx.QueryContext(ctx, "UPDATE delivery_engineering_items SET state='cancel',detail='前置服务存在待配置检查项' WHERE run_id=$1 AND state='waiting' RETURNING service", i.run)
 		if err != nil {
 			return false, err
 		}
@@ -282,14 +280,13 @@ func (s *Service) runEngineeringServiceChecks(ctx context.Context, tx *sql.Tx, i
 		"attempt":        engineeringInt(i.receipt["attempt"]) + 1,
 	}
 	const watchMessage = "已提交服务检查任务，正在后台执行"
-	if _, err = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`engineering_items
+	if _, err = tx.ExecContext(ctx, `UPDATE delivery_engineering_items
 SET state='watch',
     due=clock_timestamp()+make_interval(secs=>$5::double precision),
     deadline=NULL,
     receipt=$3,
     detail=$4
-WHERE run_id=$1 AND service=$2`,
-		i.run, i.service, marshalEngineering(receipt), watchMessage, engineeringPollSeconds(i)); err != nil {
+WHERE run_id=$1 AND service=$2`, i.run, i.service, marshalEngineering(receipt), watchMessage, engineeringPollSeconds(i)); err != nil {
 		return false, err
 	}
 	if err = writeEngineeringLog(ctx, tx, i.service, i.stage, "run", watchMessage, i.actor, receipt); err != nil {
@@ -474,7 +471,7 @@ func (s *Service) resolveNodeCheckTargets(ctx context.Context, tx *sql.Tx, proje
 
 func resolveCheckHostAssetTx(ctx context.Context, tx *sql.Tx, project, cand string, hasCMDB, hasSaltBindings bool) (execpkg.Target, error) {
 	// 1. Enrolled Go Agent nodes
-	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,'') FROM nodes
+	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,'') FROM node_agents
  WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND (id=$2 OR name=$2 OR address=$2)
  ORDER BY id ASC LIMIT 2`, project, cand)
 	if err != nil {
@@ -503,7 +500,7 @@ func resolveCheckHostAssetTx(ctx context.Context, tx *sql.Tx, project, cand stri
 	}
 
 	// 2. Native host assets (inventory_assets, covering Salt and un-enrolled managed hosts)
-	assetRows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(attrs->>'ip', attrs->>'address', '') FROM inventory_assets
+	assetRows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(attrs->>'ip', attrs->>'address', '') FROM cmdb_inventory_assets
  WHERE project_id=$1 AND retired_at IS NULL
    AND (id=$2 OR name=$2 OR external_key=$2 OR coalesce(attrs->>'ip','')=$2 OR coalesce(attrs->>'address','')=$2)
  ORDER BY id ASC LIMIT 2`, project, cand)
@@ -613,11 +610,11 @@ func (s *Service) buildServiceCheckWork(ctx context.Context, tx *sql.Tx, app str
 		var scriptType, content, rawStatus, storedDigest string
 		var err error
 		if def.Config.ScriptID != "" {
-			err = tx.QueryRowContext(ctx, `SELECT lower(type), content, coalesce(script_status,''), coalesce(sha256,'') FROM ops_script_t WHERE appid=$1 AND id=$2`, app, def.Config.ScriptID).Scan(&scriptType, &content, &rawStatus, &storedDigest)
+			err = tx.QueryRowContext(ctx, `SELECT lower(type), content, coalesce(script_status,''), coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND id=$2`, app, def.Config.ScriptID).Scan(&scriptType, &content, &rawStatus, &storedDigest)
 		} else if def.Config.ScriptName != "" {
-			err = tx.QueryRowContext(ctx, `SELECT lower(type), content, coalesce(script_status,''), coalesce(sha256,'') FROM ops_script_t WHERE appid=$1 AND script_name=$2 ORDER BY created_date DESC LIMIT 1`, app, def.Config.ScriptName).Scan(&scriptType, &content, &rawStatus, &storedDigest)
+			err = tx.QueryRowContext(ctx, `SELECT lower(type), content, coalesce(script_status,''), coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND script_name=$2 ORDER BY created_date DESC LIMIT 1`, app, def.Config.ScriptName).Scan(&scriptType, &content, &rawStatus, &storedDigest)
 		} else if work.ScriptDigest != "" {
-			err = tx.QueryRowContext(ctx, `SELECT lower(type), content, coalesce(script_status,''), coalesce(sha256,'') FROM ops_script_t WHERE appid=$1 AND lower(coalesce(sha256,''))=$2 ORDER BY created_date DESC LIMIT 1`, app, strings.ToLower(strings.TrimSpace(work.ScriptDigest))).Scan(&scriptType, &content, &rawStatus, &storedDigest)
+			err = tx.QueryRowContext(ctx, `SELECT lower(type), content, coalesce(script_status,''), coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND lower(coalesce(sha256,''))=$2 ORDER BY created_date DESC LIMIT 1`, app, strings.ToLower(strings.TrimSpace(work.ScriptDigest))).Scan(&scriptType, &content, &rawStatus, &storedDigest)
 		} else {
 			err = sql.ErrNoRows
 		}
@@ -797,7 +794,7 @@ func (s *Service) readNodeServiceCheckJob(ctx context.Context, tx *sql.Tx, jobID
 		attempt = 1
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT t.node_name, t.status, coalesce(t.transport,'agent'), coalesce(t.receipt,'{}'::jsonb), j.deadline <= clock_timestamp()
- FROM `+store.LegacyTablePrefix+`basic_targets t JOIN `+store.LegacyTablePrefix+`basic_jobs j ON j.job=t.job
+ FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
  WHERE t.job=$1 ORDER BY t.ordinal ASC, t.id ASC`, jobID)
 	if err != nil {
 		return false, nil, err
@@ -1147,7 +1144,7 @@ func (s *Service) advanceEngineeringCheck(ctx context.Context, tx *sql.Tx, i eng
 		return s.completeEngineering(ctx, tx, i, state, message, i.receipt)
 	}
 	const summary = "检查结果失败，等待下一次检查"
-	_, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`engineering_items SET
+	_, err := tx.ExecContext(ctx, `UPDATE delivery_engineering_items SET
  state='waiting',due=clock_timestamp()+make_interval(secs=>$3::double precision),deadline=NULL,detail=$4
  WHERE run_id=$1 AND service=$2`, i.run, i.service, engineeringPollSeconds(i), summary)
 	if err != nil {

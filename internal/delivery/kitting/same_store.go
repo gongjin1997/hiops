@@ -15,7 +15,6 @@ import (
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
-	"hiops/internal/store"
 )
 
 type sameStoreCopy struct {
@@ -53,9 +52,9 @@ func queueSameStoreCopy(ctx context.Context, tx *sql.Tx, item, field, source, ta
 		return false, wire.RuleArgumentError("同仓库搬运路径无效")
 	}
 	res, err := tx.ExecContext(ctx, `WITH queued AS (
-INSERT INTO `+store.LegacyTablePrefix+`package_work(item,field,kind,source_path,target_path)
+INSERT INTO delivery_package_works(item,field,kind,source_path,target_path)
 VALUES($1,$2,'copy',$3,$4) ON CONFLICT(item,field) DO NOTHING RETURNING item)
-UPDATE `+store.LegacyTablePrefix+`package_items i SET metadata=metadata||jsonb_build_object($2::text,'3',$5::text,$6::jsonb)
+UPDATE delivery_package_items i SET metadata=metadata||jsonb_build_object($2::text,'3',$5::text,$6::jsonb)
 FROM queued WHERE i.id=queued.item`, item, field, source, target, sameStoreWorkField(field), wire.Document(sameStoreCopy{Binding: binding}))
 	if err != nil {
 		return false, err
@@ -66,7 +65,7 @@ FROM queued WHERE i.id=queued.item`, item, field, source, target, sameStoreWorkF
 
 func loadSameStoreCopy(ctx context.Context, tx *sql.Tx, j packageJob) (*sameStoreCopy, error) {
 	var raw []byte
-	if err := tx.QueryRowContext(ctx, "SELECT metadata->$2 FROM "+store.LegacyTablePrefix+"package_items WHERE id=$1", j.item, sameStoreWorkField(j.field)).Scan(&raw); err != nil || raw == nil {
+	if err := tx.QueryRowContext(ctx, "SELECT metadata->$2 FROM delivery_package_items WHERE id=$1", j.item, sameStoreWorkField(j.field)).Scan(&raw); err != nil || raw == nil {
 		return nil, err
 	}
 	var work sameStoreCopy
@@ -79,10 +78,9 @@ func loadSameStoreCopy(ctx context.Context, tx *sql.Tx, j packageJob) (*sameStor
 
 func (j packageJob) saveSameStoreWork(ctx context.Context, db *sql.DB) error {
 	result, err := db.ExecContext(ctx, `WITH leased AS (
-SELECT item FROM `+store.LegacyTablePrefix+`package_work WHERE item=$1 AND field=$2 AND claim=$3 AND expires>clock_timestamp() FOR UPDATE)
-UPDATE `+store.LegacyTablePrefix+`package_items i SET metadata=jsonb_set(i.metadata,ARRAY[$4::text],$5::jsonb)
-FROM leased WHERE i.id=leased.item AND i.metadata->$4->>'binding'=$6`,
-		j.item, j.field, j.token, sameStoreWorkField(j.field), wire.Document(j.sameStore), j.sameStore.Binding)
+SELECT item FROM delivery_package_works WHERE item=$1 AND field=$2 AND claim=$3 AND expires>clock_timestamp() FOR UPDATE)
+UPDATE delivery_package_items i SET metadata=jsonb_set(i.metadata,ARRAY[$4::text],$5::jsonb)
+FROM leased WHERE i.id=leased.item AND i.metadata->$4->>'binding'=$6`, j.item, j.field, j.token, sameStoreWorkField(j.field), wire.Document(j.sameStore), j.sameStore.Binding)
 	if err != nil {
 		return err
 	}

@@ -10,7 +10,6 @@ import (
 
 	"hiops/internal/approval"
 	"hiops/internal/deploy"
-	"hiops/internal/store"
 )
 
 type engineeringItem struct {
@@ -23,9 +22,9 @@ func readEngineeringItem(ctx context.Context, tx *sql.Tx) (engineeringItem, erro
 	var i engineeringItem
 	var inputs, receipt []byte
 	err := tx.QueryRowContext(ctx, `SELECT r.id,r.project,r.actor,r.stage,r.level,r.state,i.service,i.state,i.stop_after,i.inputs,i.receipt,coalesce(i.deadline<=clock_timestamp(),false)
- FROM `+store.LegacyTablePrefix+`engineering_runs r JOIN `+store.LegacyTablePrefix+`engineering_items i ON i.run_id=r.id WHERE r.ended IS NULL AND i.state IN ('waiting','dispatch','watch') AND i.due<=clock_timestamp()
- AND (i.state<>'waiting' OR NOT EXISTS(SELECT 1 FROM legacy_deploy_schedule sched WHERE sched.project_id=r.project AND sched.run_type LIKE 'paused/%'))
- AND (r.level='M3' OR NOT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`engineering_items p WHERE p.run_id=r.id AND p.position<i.position AND p.state NOT IN ('success','cancel','fail')))
+ FROM delivery_engineering_runs r JOIN delivery_engineering_items i ON i.run_id=r.id WHERE r.ended IS NULL AND i.state IN ('waiting','dispatch','watch') AND i.due<=clock_timestamp()
+ AND (i.state<>'waiting' OR NOT EXISTS(SELECT 1 FROM delivery_project_schedules sched WHERE sched.project_id=r.project AND sched.run_type LIKE 'paused/%'))
+ AND (r.level='M3' OR NOT EXISTS(SELECT 1 FROM delivery_engineering_items p WHERE p.run_id=r.id AND p.position<i.position AND p.state NOT IN ('success','cancel','fail')))
  ORDER BY i.due,r.started,i.position LIMIT 1 FOR UPDATE OF r,i SKIP LOCKED`).Scan(&i.run, &i.project, &i.actor, &i.stage, &i.level, &i.runState, &i.service, &i.state, &i.stop, &inputs, &receipt, &i.expired)
 	if err == nil {
 		err = json.Unmarshal(inputs, &i.config)
@@ -77,7 +76,7 @@ func (s *Service) processEngineering(ctx context.Context) (bool, error) {
 	}
 	if item.state == "waiting" {
 		var serviceState string
-		if err = tx.QueryRowContext(ctx, "SELECT status FROM legacy_deploy_service_log WHERE id=$1 FOR UPDATE", item.service).Scan(&serviceState); err != nil {
+		if err = tx.QueryRowContext(ctx, "SELECT status FROM delivery_service_logs WHERE id=$1 FOR UPDATE", item.service).Scan(&serviceState); err != nil {
 			return false, err
 		}
 		if serviceState == "cancel" {
@@ -247,7 +246,7 @@ func (s *Service) scheduleEngineeringWatch(ctx context.Context, tx *sql.Tx, i en
 	if timeout < 1 || timeout > 604800 {
 		timeout = 3600
 	}
-	_, e := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`engineering_items SET state='watch',due=clock_timestamp()+make_interval(secs=>$6::double precision),
+	_, e := tx.ExecContext(ctx, `UPDATE delivery_engineering_items SET state='watch',due=clock_timestamp()+make_interval(secs=>$6::double precision),
  deadline=coalesce(deadline,clock_timestamp()+make_interval(secs=>$5::double precision)),receipt=$3,detail=$4 WHERE run_id=$1 AND service=$2`, i.run, i.service, marshalEngineering(receipt), message, timeout, interval)
 	if e != nil {
 		return e
@@ -258,7 +257,7 @@ func (s *Service) completeEngineering(ctx context.Context, tx *sql.Tx, i enginee
 	out := state
 	if state == "success" && i.stop && i.level != "M3" && i.runState != "cancelling" {
 		var next bool
-		if e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`engineering_items WHERE run_id=$1 AND service<>$2 AND state='waiting')`, i.run, i.service).Scan(&next); e != nil {
+		if e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_engineering_items WHERE run_id=$1 AND service<>$2 AND state='waiting')`, i.run, i.service).Scan(&next); e != nil {
 			return e
 		}
 		if next {
@@ -268,19 +267,19 @@ func (s *Service) completeEngineering(ctx context.Context, tx *sql.Tx, i enginee
 	if receipt == nil {
 		receipt = portalInput{}
 	}
-	if _, e := tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"engineering_items SET state=$3,detail=$4,receipt=$5 WHERE run_id=$1 AND service=$2", i.run, i.service, out, message, marshalEngineering(receipt)); e != nil {
+	if _, e := tx.ExecContext(ctx, "UPDATE delivery_engineering_items SET state=$3,detail=$4,receipt=$5 WHERE run_id=$1 AND service=$2", i.run, i.service, out, message, marshalEngineering(receipt)); e != nil {
 		return e
 	}
 	if e := writeEngineeringLog(ctx, tx, i.service, i.stage, state, message, i.actor, receipt); e != nil {
 		return e
 	}
 	if out == "fail" {
-		if _, e := tx.ExecContext(ctx, "UPDATE legacy_deploy_schedule SET run_type='paused/runBatch' WHERE project_id=$1 AND run_type='runBatch'", i.project); e != nil {
+		if _, e := tx.ExecContext(ctx, "UPDATE delivery_project_schedules SET run_type='paused/runBatch' WHERE project_id=$1 AND run_type='runBatch'", i.project); e != nil {
 			return e
 		}
 	}
 	if out == "fail" && i.level != "M3" {
-		rows, e := tx.QueryContext(ctx, "UPDATE "+store.LegacyTablePrefix+"engineering_items SET state='cancel',detail='前置服务失败' WHERE run_id=$1 AND state='waiting' RETURNING service", i.run)
+		rows, e := tx.QueryContext(ctx, "UPDATE delivery_engineering_items SET state='cancel',detail='前置服务失败' WHERE run_id=$1 AND state='waiting' RETURNING service", i.run)
 		if e != nil {
 			return e
 		}
@@ -326,7 +325,7 @@ func (s *Service) watchEngineering(ctx context.Context, tx *sql.Tx, i engineerin
 		if i.expired && !isScheduledServiceCheckReceipt(i.receipt) {
 			return s.expireEngineeringWatch(ctx, tx, i)
 		}
-		_, e = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"engineering_items SET due=clock_timestamp()+interval '10 seconds',detail=$3 WHERE run_id=$1 AND service=$2", i.run, i.service, "等待提供方回执")
+		_, e = tx.ExecContext(ctx, "UPDATE delivery_engineering_items SET due=clock_timestamp()+interval '10 seconds',detail=$3 WHERE run_id=$1 AND service=$2", i.run, i.service, "等待提供方回执")
 		if e != nil {
 			return false, e
 		}
@@ -336,7 +335,7 @@ func (s *Service) watchEngineering(ctx context.Context, tx *sql.Tx, i engineerin
 		if i.expired && !isScheduledServiceCheckReceipt(i.receipt) {
 			return s.expireEngineeringWatch(ctx, tx, i)
 		}
-		_, e = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"engineering_items SET due=clock_timestamp()+make_interval(secs=>$3::double precision) WHERE run_id=$1 AND service=$2", i.run, i.service, engineeringPollSeconds(i))
+		_, e = tx.ExecContext(ctx, "UPDATE delivery_engineering_items SET due=clock_timestamp()+make_interval(secs=>$3::double precision) WHERE run_id=$1 AND service=$2", i.run, i.service, engineeringPollSeconds(i))
 		if e != nil {
 			return false, e
 		}
@@ -417,7 +416,7 @@ func (s *Service) engineeringReceipt(ctx context.Context, tx *sql.Tx, receipt po
 		}
 		return "success", "全部检查已完成", nil
 	case httpx.LegacyWatchProvider:
-		e := tx.QueryRowContext(ctx, "SELECT status FROM relay_releases WHERE id=$1 AND project_id=$2", portalText(receipt, "releaseId"), s.legacyProject()).Scan(&status)
+		e := tx.QueryRowContext(ctx, "SELECT status FROM release_records WHERE id=$1 AND project_id=$2", portalText(receipt, "releaseId"), s.legacyProject()).Scan(&status)
 		if e != nil {
 			return "", "", e
 		}

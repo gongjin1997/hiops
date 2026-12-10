@@ -14,7 +14,6 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/release"
-	"hiops/internal/store"
 )
 
 // Service provides unified execution record listing and detail views across all five execution engines (方案 6.7).
@@ -234,7 +233,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	if selectedTypes[ExecTypeRelease] {
 		rows, err := s.DB.QueryContext(ctx, `SELECT id, name, application, artifact_version, environment, status, operation, requested_by, created_at,
  CASE WHEN status IN ('succeeded','failed','cancelled') THEN updated_at ELSE NULL END
- FROM relay_releases WHERE project_id=$1 ORDER BY created_at DESC, id DESC LIMIT 500`, project)
+ FROM release_records WHERE project_id=$1 ORDER BY created_at DESC, id DESC LIMIT 500`, project)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
@@ -330,7 +329,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 		if selectedTypes[ExecTypeOpsJob] {
 			rows, err := envDB.QueryContext(ctx, `SELECT job_oid, coalesce(job_name,''), coalesce(appid,''), coalesce(job_group,''), coalesce(status,''), coalesce(created_by,''), coalesce(start_time, created_date, now()),
  CASE WHEN lower(coalesce(status,'')) IN ('success','succeeded','fail','failed','cancel','cancelled') THEN last_updated_date ELSE NULL END
- FROM ops_job_t ORDER BY coalesce(start_time, created_date) DESC NULLS LAST, job_oid DESC LIMIT 500`)
+ FROM ops_jobs ORDER BY coalesce(start_time, created_date) DESC NULLS LAST, job_oid DESC LIMIT 500`)
 			if err != nil {
 				httpx.InternalError(w, err)
 				return
@@ -449,8 +448,8 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 
 		if selectedTypes[ExecTypeEngineeringRun] {
 			rows, err := envDB.QueryContext(ctx, `SELECT r.id, r.project, coalesce(p.name, r.project), r.stage, r.level, r.state, r.actor, r.started, r.ended
- FROM `+store.LegacyTablePrefix+`engineering_runs r
- LEFT JOIN legacy_deploy_project p ON p.id=r.project
+ FROM delivery_engineering_runs r
+ LEFT JOIN delivery_projects p ON p.id=r.project
  ORDER BY r.started DESC, r.id DESC LIMIT 500`)
 			if err != nil {
 				httpx.InternalError(w, err)
@@ -642,7 +641,7 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 		var ended sql.NullTime
 		err = envDB.QueryRowContext(ctx, `SELECT coalesce(job_name,''), coalesce(appid,''), coalesce(job_group,''), coalesce(status,''), coalesce(created_by,''), coalesce(content,''), coalesce(start_time, created_date, now()),
  CASE WHEN lower(coalesce(status,'')) IN ('success','succeeded','fail','failed','cancel','cancelled') THEN last_updated_date ELSE NULL END
- FROM ops_job_t WHERE job_oid=$1`, id).
+ FROM ops_jobs WHERE job_oid=$1`, id).
 			Scan(&name, &appID, &group, &rawStatus, &actor, &content, &started, &ended)
 		if errors.Is(err, sql.ErrNoRows) {
 			httpx.Fail(w, http.StatusNotFound, "运维作业记录不存在")
@@ -653,7 +652,7 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		var runLog string
-		_ = envDB.QueryRowContext(ctx, `SELECT coalesce(running_log,'') FROM ops_job_log_t WHERE job_oid=$1 ORDER BY created_date DESC LIMIT 1`, id).Scan(&runLog)
+		_ = envDB.QueryRowContext(ctx, `SELECT coalesce(running_log,'') FROM ops_job_logs WHERE job_oid=$1 ORDER BY created_date DESC LIMIT 1`, id).Scan(&runLog)
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"type": ExecTypeOpsJob, "id": id, "status": NormalizeExecutionStatus(rawStatus), "rawStatus": rawStatus,
 			"detail": map[string]any{
@@ -700,7 +699,7 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 		var projID, stage, level, rawStatus, actor string
 		var started time.Time
 		var ended sql.NullTime
-		err = envDB.QueryRowContext(ctx, `SELECT project, stage, level, state, actor, started, ended FROM `+store.LegacyTablePrefix+`engineering_runs WHERE id=$1`, id).
+		err = envDB.QueryRowContext(ctx, `SELECT project, stage, level, state, actor, started, ended FROM delivery_engineering_runs WHERE id=$1`, id).
 			Scan(&projID, &stage, &level, &rawStatus, &actor, &started, &ended)
 		if errors.Is(err, sql.ErrNoRows) {
 			httpx.Fail(w, http.StatusNotFound, "交付工程执行记录不存在")
@@ -710,7 +709,7 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 			httpx.InternalError(w, err)
 			return
 		}
-		rows, err := envDB.QueryContext(ctx, `SELECT service, position, state, detail, receipt FROM `+store.LegacyTablePrefix+`engineering_items WHERE run_id=$1 ORDER BY position`, id)
+		rows, err := envDB.QueryContext(ctx, `SELECT service, position, state, detail, receipt FROM delivery_engineering_items WHERE run_id=$1 ORDER BY position`, id)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return

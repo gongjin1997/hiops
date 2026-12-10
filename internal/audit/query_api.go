@@ -164,7 +164,7 @@ func queryAuditTable(ctx context.Context, db *sql.DB, scope, projectID string, f
 
 	whereSQL := strings.Join(conds, " AND ")
 	var total int64
-	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM "+table+" e LEFT JOIN users u ON u.id=e.actor_id WHERE "+whereSQL, args...).Scan(&total); err != nil {
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM "+table+" e LEFT JOIN iam_users u ON u.id=e.actor_id WHERE "+whereSQL, args...).Scan(&total); err != nil {
 		return nil, false, 0, err
 	}
 
@@ -175,8 +175,7 @@ func queryAuditTable(ctx context.Context, db *sql.DB, scope, projectID string, f
 		pageConds = append(pageConds, fmt.Sprintf("e.id < $%d", len(pageArgs)))
 	}
 	pageArgs = append(pageArgs, f.Limit+1)
-	query := fmt.Sprintf("SELECT %s FROM %s e LEFT JOIN users u ON u.id=e.actor_id WHERE %s ORDER BY e.occurred_at DESC, e.id DESC LIMIT $%d",
-		selectCols, table, strings.Join(pageConds, " AND "), len(pageArgs))
+	query := fmt.Sprintf("SELECT %s FROM %s e LEFT JOIN iam_users u ON u.id=e.actor_id WHERE %s ORDER BY e.occurred_at DESC, e.id DESC LIMIT $%d", selectCols, table, strings.Join(pageConds, " AND "), len(pageArgs))
 	rows, err := db.QueryContext(ctx, query, pageArgs...)
 	if err != nil {
 		return nil, false, 0, err

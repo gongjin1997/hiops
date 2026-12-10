@@ -60,8 +60,8 @@ func TokenDigest(v string) string {
 }
 
 // RoleRanks defines the ordered RBAC precedence for environment roles.
-const EnvironmentAdministrationQuery = `SELECT EXISTS(SELECT 1 FROM projects p
- LEFT JOIN memberships m ON m.project_id=p.id AND m.user_id=$2
+const EnvironmentAdministrationQuery = `SELECT EXISTS(SELECT 1 FROM env_environments p
+ LEFT JOIN iam_memberships m ON m.project_id=p.id AND m.user_id=$2
  WHERE p.id=$1 AND ($3 OR m.role='admin' OR EXISTS(
   SELECT 1 FROM iam_bindings b JOIN iam_roles r ON r.id=b.role_id
   WHERE b.scope_env_id=p.id AND b.scope_type='environment' AND r.code='env_admin'
@@ -102,14 +102,14 @@ func WithEnvironmentTablesIfScoped(ctx context.Context, tx *sql.Tx, project stri
 		return action()
 	}
 	var hasRegistry bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('`+LegacyTablePrefix+`environment_storage') IS NOT NULL`).Scan(&hasRegistry); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('env_storages') IS NOT NULL`).Scan(&hasRegistry); err != nil {
 		return err
 	}
 	if !hasRegistry {
 		return action()
 	}
 	var namespace string
-	err := tx.QueryRowContext(ctx, `SELECT namespace FROM `+LegacyTablePrefix+`environment_storage WHERE environment_id=$1`, project).Scan(&namespace)
+	err := tx.QueryRowContext(ctx, `SELECT namespace FROM env_storages WHERE environment_id=$1`, project).Scan(&namespace)
 	if errors.Is(err, sql.ErrNoRows) {
 		return action()
 	}
@@ -125,13 +125,13 @@ func AuthorizeChange(ctx context.Context, tx *sql.Tx, project, id, requested str
 		return err
 	}
 	var scope string
-	if err := tx.QueryRowContext(ctx, "SELECT id FROM projects WHERE id=$1 FOR KEY SHARE", project).Scan(&scope); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM env_environments WHERE id=$1 FOR KEY SHARE", project).Scan(&scope); err != nil {
 		return err
 	}
 	var role string
 	err := tx.QueryRowContext(ctx, `
 WITH combined_roles AS (
- SELECT role FROM memberships WHERE project_id=$1 AND user_id=$2
+ SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2
  UNION ALL
  SELECT CASE WHEN b.scope_type='environment' THEN
    CASE r.code WHEN 'env_admin' THEN 'admin' WHEN 'env_operator' THEN 'operator' WHEN 'env_auditor' THEN 'auditor' ELSE 'viewer' END
@@ -174,11 +174,23 @@ func ProjectRows(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]
 
 // ApplyMigrations applies ordered DDL migrations inside tx and verifies recorded checksums.
 func ApplyMigrations(ctx context.Context, tx *sql.Tx, migrations []Migration) error {
-	if _, err := tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS relay_schema_versions(version integer PRIMARY KEY,name text NOT NULL,checksum text NOT NULL,applied_at timestamptz NOT NULL DEFAULT now())"); err != nil {
+	versionTable := "store_schema_versions"
+	var hasNew, hasOld bool
+	if err := tx.QueryRowContext(ctx, `
+SELECT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname='store_schema_versions' AND c.relkind='r'),
+       EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname='store_schema_versions' AND c.relkind='r')`).
+		Scan(&hasNew, &hasOld); err != nil {
 		return err
 	}
+	if !hasNew && hasOld {
+		versionTable = "store_schema_versions"
+	} else if !hasNew {
+		if _, err := tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS store_schema_versions(version integer PRIMARY KEY,name text NOT NULL,checksum text NOT NULL,applied_at timestamptz NOT NULL DEFAULT now())"); err != nil {
+			return err
+		}
+	}
 	var newest int
-	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(max(version),0) FROM relay_schema_versions").Scan(&newest); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(max(version),0) FROM "+versionTable).Scan(&newest); err != nil {
 		return err
 	}
 	if len(migrations) > 0 && newest > migrations[len(migrations)-1].Version {
@@ -187,7 +199,7 @@ func ApplyMigrations(ctx context.Context, tx *sql.Tx, migrations []Migration) er
 	for _, m := range migrations {
 		sum := TokenDigest(m.DDL)
 		var previous string
-		err := tx.QueryRowContext(ctx, "SELECT checksum FROM relay_schema_versions WHERE version=$1", m.Version).Scan(&previous)
+		err := tx.QueryRowContext(ctx, "SELECT checksum FROM "+versionTable+" WHERE version=$1", m.Version).Scan(&previous)
 		if err == nil {
 			if previous != sum {
 				return fmt.Errorf("数据库迁移 %d 的校验值与已应用记录不符", m.Version)
@@ -200,7 +212,16 @@ func ApplyMigrations(ctx context.Context, tx *sql.Tx, migrations []Migration) er
 		if _, err = tx.ExecContext(ctx, m.DDL); err != nil {
 			return fmt.Errorf("应用数据库迁移 %d (%s): %w", m.Version, m.Name, err)
 		}
-		if _, err = tx.ExecContext(ctx, "INSERT INTO relay_schema_versions(version,name,checksum) VALUES($1,$2,$3)", m.Version, m.Name, sum); err != nil {
+		if versionTable == "relay_schema_versions" {
+			var renamed bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname='store_schema_versions' AND c.relkind='r')`).Scan(&renamed); err != nil {
+				return err
+			}
+			if renamed {
+				versionTable = "store_schema_versions"
+			}
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO "+versionTable+"(version,name,checksum) VALUES($1,$2,$3)", m.Version, m.Name, sum); err != nil {
 			return err
 		}
 	}

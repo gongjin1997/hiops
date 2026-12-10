@@ -49,7 +49,7 @@ func TestAuthArgon2idRehashAndPasswordPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`UPDATE users SET password_hash=$1 WHERE id='initial-admin'`, string(bcryptRaw)); err != nil {
+	if _, err := db.Exec(`UPDATE iam_users SET password_hash=$1 WHERE id='initial-admin'`, string(bcryptRaw)); err != nil {
 		t.Fatal(err)
 	}
 	loginRec := identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
@@ -57,7 +57,7 @@ func TestAuthArgon2idRehashAndPasswordPolicy(t *testing.T) {
 	}, nil, 200, nil)
 	adminCookie := identityCookie(loginRec)
 	var upgradedHash string
-	if err := db.QueryRow(`SELECT password_hash FROM users WHERE id='initial-admin'`).Scan(&upgradedHash); err != nil {
+	if err := db.QueryRow(`SELECT password_hash FROM iam_users WHERE id='initial-admin'`).Scan(&upgradedHash); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(upgradedHash, "$argon2id$v=19$") {
@@ -130,7 +130,7 @@ func TestAuthArgon2idRehashAndPasswordPolicy(t *testing.T) {
 	}, curCookie, 200, nil)
 
 	// 4. 90-day expiry warning (within 7 days) & expiry enforcement (>90 days).
-	if _, err := db.Exec(`UPDATE users SET password_updated_at = now() - interval '86 days' WHERE id=$1`, firstUser.Account.ID); err != nil {
+	if _, err := db.Exec(`UPDATE iam_users SET password_updated_at = now() - interval '86 days' WHERE id=$1`, firstUser.Account.ID); err != nil {
 		t.Fatal(err)
 	}
 	var warnLogin struct {
@@ -146,7 +146,7 @@ func TestAuthArgon2idRehashAndPasswordPolicy(t *testing.T) {
 	}
 	identityRequest(t, h, "GET", "/api/v1/environments/main/overview", nil, identityCookie(warnRec), 200, nil)
 
-	if _, err := db.Exec(`UPDATE users SET password_updated_at = now() - interval '91 days' WHERE id=$1`, firstUser.Account.ID); err != nil {
+	if _, err := db.Exec(`UPDATE iam_users SET password_updated_at = now() - interval '91 days' WHERE id=$1`, firstUser.Account.ID); err != nil {
 		t.Fatal(err)
 	}
 	var expLogin struct {
@@ -516,7 +516,7 @@ func TestAuthSessionPolicyAndStrictCSRF(t *testing.T) {
 	}
 
 	// 3. Idle timeout (30 min): backdating last_seen_at by 31 min invalidates session[1].
-	if _, err := db.Exec(`UPDATE sessions SET last_seen_at = clock_timestamp() - interval '31 minutes' WHERE token_hash=$1`, tokenDigest(sessions[1].Value)); err != nil {
+	if _, err := db.Exec(`UPDATE iam_sessions SET last_seen_at = clock_timestamp() - interval '31 minutes' WHERE token_hash=$1`, tokenDigest(sessions[1].Value)); err != nil {
 		t.Fatal(err)
 	}
 	if code := checkSession(sessions[1]); code != 401 {
@@ -1010,7 +1010,7 @@ func TestSampleProjectRequiresLocalAccount(t *testing.T) {
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/environments/main/nodes", nil, login.Result().Cookies()[0], 200, nil)
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/environments/demo/nodes", nil, login.Result().Cookies()[0], 404, nil)
 	var actorCount, demoCount, nodeCount int
-	err = db.QueryRow("SELECT (SELECT count(*) FROM users WHERE id='demo-user'), (SELECT count(*) FROM projects WHERE id='demo' OR name='演示环境'), (SELECT count(*) FROM nodes WHERE id='demo-local')").
+	err = db.QueryRow("SELECT (SELECT count(*) FROM iam_users WHERE id='demo-user'), (SELECT count(*) FROM env_environments WHERE id='demo' OR name='演示环境'), (SELECT count(*) FROM node_agents WHERE id='demo-local')").
 		Scan(&actorCount, &demoCount, &nodeCount)
 	if err != nil || actorCount != 0 || demoCount != 0 || nodeCount != 0 {
 		t.Fatalf("unexpected demo artifacts users=%d projects=%d nodes=%d: %v", actorCount, demoCount, nodeCount, err)
@@ -1080,7 +1080,7 @@ func TestLegacyIdentityMigration(t *testing.T) {
 	for _, token := range []string{"old-admin-token", "old-external-token", "old-demo-token"} {
 		identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/session", nil, &http.Cookie{Name: sessionCookieName, Value: token}, 401, nil)
 	}
-	for _, table := range []string{"sessions", "oidc_pending", "account_credentials"} {
+	for _, table := range []string{"iam_sessions", "iam_oidc_states", "iam_account_credentials"} {
 		var count int
 		if err = db.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("retired records in %s: %d, %v", table, count, err)
@@ -1093,12 +1093,12 @@ func TestLegacyIdentityMigration(t *testing.T) {
 		AND to_regclass('audit_events') IS NULL
 		AND to_regclass('account_events') IS NULL
 		AND EXISTS(SELECT 1 FROM audit_env_events WHERE actor_id='demo-user' AND action='fixture.old')
-		AND EXISTS(SELECT 1 FROM users WHERE id='demo-user' AND account_status='disabled')
-		AND NOT EXISTS(SELECT 1 FROM memberships WHERE user_id='demo-user')
+		AND EXISTS(SELECT 1 FROM iam_users WHERE id='demo-user' AND account_status='disabled')
+		AND NOT EXISTS(SELECT 1 FROM iam_memberships WHERE user_id='demo-user')
 		AND EXISTS(SELECT 1 FROM audit_platform_logs WHERE resource_id='external-actor' AND action='account.import')
-		AND EXISTS(SELECT 1 FROM users WHERE id='external-disabled' AND account_status='disabled')
-		AND EXISTS(SELECT 1 FROM users WHERE id='external-actor' AND account_status='pending')
-		AND EXISTS(SELECT 1 FROM users WHERE id='local-pending' AND account_status='pending')`).Scan(&preserved)
+		AND EXISTS(SELECT 1 FROM iam_users WHERE id='external-disabled' AND account_status='disabled')
+		AND EXISTS(SELECT 1 FROM iam_users WHERE id='external-actor' AND account_status='pending')
+		AND EXISTS(SELECT 1 FROM iam_users WHERE id='local-pending' AND account_status='pending')`).Scan(&preserved)
 	if err != nil || !preserved {
 		t.Fatalf("formerly registered accounts and history were not preserved: %v", err)
 	}
@@ -1315,7 +1315,7 @@ func TestNativeAccountLifecycle(t *testing.T) {
 		t.Fatal("new credential")
 	}
 	var stored string
-	if e := db.QueryRow("SELECT digest FROM account_credentials WHERE user_id=$1", first.Account.ID).Scan(&stored); e != nil || stored != tokenDigest(next.Code) {
+	if e := db.QueryRow("SELECT digest FROM iam_account_credentials WHERE user_id=$1", first.Account.ID).Scan(&stored); e != nil || stored != tokenDigest(next.Code) {
 		t.Fatal("stored verifier")
 	}
 	password := "DeployEnv-92!" + strings.Repeat("部署环境", 19)
@@ -1365,7 +1365,7 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	read(do("PATCH", httpx.LegacyPrefix+"/api/v1/accounts/initial-admin", map[string]bool{"enabled": false}, admin), 409, nil)
 	read(do("PATCH", httpx.LegacyPrefix+"/api/v1/accounts/initial-admin", map[string]bool{"isAdmin": false}, admin), 409, nil)
 	var events int
-	if e := db.QueryRow("SELECT count(*) FROM audit_platform_logs WHERE resource_id=$1 AND action LIKE 'account.%'", first.Account.ID).Scan(&events); e != nil || events < 7 {
+	if e := db.QueryRow("SELECT count(*) FROM audit_platform_logs WHERE resource_id=$1 AND (action LIKE 'account.%' OR action LIKE 'credential.%')", first.Account.ID).Scan(&events); e != nil || events < 7 {
 		t.Fatal("account audit", events)
 	}
 }
@@ -1614,17 +1614,17 @@ func TestServiceAccountsAndConfigReadKeyMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO ` + store.LegacyTablePrefix + `config_file(id,appid,group_name,file_name,current_version) VALUES('cfg-file-1','main','order-svc','app.properties',1)`); err != nil {
+	if _, err := db.Exec(`INSERT INTO config_files(id,appid,group_name,file_name,current_version) VALUES('cfg-file-1','main','order-svc','app.properties',1)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`config_revision(file_id,revision,contents) VALUES('cfg-file-1',1,$1)`, sealedFile); err != nil {
+	if _, err := db.Exec(`INSERT INTO config_file_revisions(file_id,revision,contents) VALUES('cfg-file-1',1,$1)`, sealedFile); err != nil {
 		t.Fatal(err)
 	}
 	sealedClient, err := keyring.SealCredential(credKey, "config-client/legacy-reader-1", "old-secret-value")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`config_client(user_id,api_secret) VALUES('legacy-reader-1',$1)`, sealedClient); err != nil {
+	if _, err := db.Exec(`INSERT INTO config_client_keys(user_id,api_secret) VALUES('legacy-reader-1',$1)`, sealedClient); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1645,7 +1645,7 @@ func TestServiceAccountsAndConfigReadKeyMigration(t *testing.T) {
 	}
 	// Legacy config_client row removed after migration.
 	var remainingLegacy int
-	if err := db.QueryRow(`SELECT count(*) FROM ` + store.LegacyTablePrefix + `config_client`).Scan(&remainingLegacy); err != nil || remainingLegacy != 0 {
+	if err := db.QueryRow(`SELECT count(*) FROM config_client_keys`).Scan(&remainingLegacy); err != nil || remainingLegacy != 0 {
 		t.Fatalf("expected legacy config_client cleared, got count=%d err=%v", remainingLegacy, err)
 	}
 

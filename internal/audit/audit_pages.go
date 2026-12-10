@@ -46,7 +46,7 @@ func (s PageService) ProjectAudit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	rows, e := store.ProjectRows(ctx, tx, `SELECT e.id,COALESCE(u.name,nullif(e.actor_name,''),e.actor_id) AS actor,e.action,e.resource_id AS target,e.occurred_at AS "createdAt" FROM audit_env_events e LEFT JOIN users u ON u.id=e.actor_id WHERE e.project_id=$1 AND ($2::bigint=0 OR e.id<$2) AND ($3='' OR strpos(lower(e.action||' '||e.resource_id||' '||COALESCE(u.name,nullif(e.actor_name,''),e.actor_id)),lower($3))>0) ORDER BY e.id DESC LIMIT $4`, r.PathValue("project"), before, term, limit+1)
+	rows, e := store.ProjectRows(ctx, tx, `SELECT e.id,COALESCE(u.name,nullif(e.actor_name,''),e.actor_id) AS actor,e.action,e.resource_id AS target,e.occurred_at AS "createdAt" FROM audit_env_events e LEFT JOIN iam_users u ON u.id=e.actor_id WHERE e.project_id=$1 AND ($2::bigint=0 OR e.id<$2) AND ($3='' OR strpos(lower(e.action||' '||e.resource_id||' '||COALESCE(u.name,nullif(e.actor_name,''),e.actor_id)),lower($3))>0) ORDER BY e.id DESC LIMIT $4`, r.PathValue("project"), before, term, limit+1)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return

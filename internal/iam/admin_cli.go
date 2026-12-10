@@ -100,14 +100,14 @@ func AdminInitAccount(ctx context.Context, db *sql.DB, username, displayName, in
 		return AdminInitResult{}, err
 	}
 	var existingAdmins int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM users WHERE is_admin=true AND id<>'demo-user'`).Scan(&existingAdmins); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM iam_users WHERE is_admin=true AND id<>'demo-user'`).Scan(&existingAdmins); err != nil {
 		return AdminInitResult{}, err
 	}
 	if existingAdmins > 0 {
 		return AdminInitResult{}, errors.New("平台管理员账号已存在，如需重置口令请使用 hiops admin reset-password")
 	}
 	var usernameTaken bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE lower(username)=lower($1))`, username).Scan(&usernameTaken); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM iam_users WHERE lower(username)=lower($1))`, username).Scan(&usernameTaken); err != nil {
 		return AdminInitResult{}, err
 	}
 	if usernameTaken {
@@ -116,15 +116,14 @@ func AdminInitAccount(ctx context.Context, db *sql.DB, username, displayName, in
 
 	const adminID = "initial-admin"
 	if _, err := tx.ExecContext(ctx, `
-INSERT INTO users(id, username, name, password_hash, is_admin, account_status, must_change_password, password_updated_at)
-VALUES($1, $2, $3, $4, true, 'active', true, now())`,
-		adminID, username, displayName, hash); err != nil {
+INSERT INTO iam_users(id, username, name, password_hash, is_admin, account_status, must_change_password, password_updated_at)
+VALUES($1, $2, $3, $4, true, 'active', true, now())`, adminID, username, displayName, hash); err != nil {
 		return AdminInitResult{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO projects(id, name) VALUES($1, '默认环境') ON CONFLICT(id) DO NOTHING`, installedProject); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO env_environments(id, name) VALUES($1, '默认环境') ON CONFLICT(id) DO NOTHING`, installedProject); err != nil {
 		return AdminInitResult{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO memberships(project_id, user_id, role) VALUES($1, $2, 'admin') ON CONFLICT DO NOTHING`, installedProject, adminID); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO iam_memberships(project_id, user_id, role) VALUES($1, $2, 'admin') ON CONFLICT DO NOTHING`, installedProject, adminID); err != nil {
 		return AdminInitResult{}, err
 	}
 	if err := SeedBuiltinRolesTx(ctx, tx); err != nil {
@@ -186,7 +185,7 @@ func AdminResetPassword(ctx context.Context, db *sql.DB, username string) (Admin
 		return AdminResetPasswordResult{}, err
 	}
 	var userID, actualUsername, status string
-	err = tx.QueryRowContext(ctx, `SELECT id, username, account_status FROM users WHERE lower(username)=lower($1) AND id<>'demo-user' FOR UPDATE`, username).
+	err = tx.QueryRowContext(ctx, `SELECT id, username, account_status FROM iam_users WHERE lower(username)=lower($1) AND id<>'demo-user' FOR UPDATE`, username).
 		Scan(&userID, &actualUsername, &status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AdminResetPasswordResult{}, fmt.Errorf("未找到账号 %q", username)
@@ -198,7 +197,7 @@ func AdminResetPassword(ctx context.Context, db *sql.DB, username string) (Admin
 		return AdminResetPasswordResult{}, fmt.Errorf("账号 %q 已停用，请先启用后再重置口令", actualUsername)
 	}
 	if _, err := tx.ExecContext(ctx, `
-UPDATE users
+UPDATE iam_users
 SET password_hash=$2,
     account_status='active',
     must_change_password=true,
@@ -207,12 +206,12 @@ SET password_hash=$2,
 WHERE id=$1`, userID, hash); err != nil {
 		return AdminResetPasswordResult{}, err
 	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id=$1`, userID)
+	res, err := tx.ExecContext(ctx, `DELETE FROM iam_sessions WHERE user_id=$1`, userID)
 	if err != nil {
 		return AdminResetPasswordResult{}, err
 	}
 	revoked, _ := res.RowsAffected()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM account_credentials WHERE user_id=$1`, userID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM iam_account_credentials WHERE user_id=$1`, userID); err != nil {
 		return AdminResetPasswordResult{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO iam_password_history(id, user_id, password_hash) VALUES($1, $2, $3)`, uid(), userID, hash); err != nil {

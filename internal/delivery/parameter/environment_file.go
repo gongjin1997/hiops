@@ -46,7 +46,7 @@ func ExportEnvironmentParameters(ctx context.Context, db *sql.DB, app string, op
 		return nil, errors.New("应用标识不能为空")
 	}
 	rows, err := db.QueryContext(ctx, `SELECT coalesce(appid,''),key_name,coalesce(key_value,''),coalesce(description,''),coalesce(encrypt_tag,'')
- FROM legacy_deploy_parameter_version
+ FROM delivery_parameter_versions
  WHERE parameter_type='global' AND version_tag='last' AND appid IN ($1,'ALL')
  ORDER BY appid,key_name,id`, app)
 	if err != nil {

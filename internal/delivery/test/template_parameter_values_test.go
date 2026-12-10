@@ -1,6 +1,7 @@
 package delivery_test
 
 import (
+	"hiops/internal/store"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -18,7 +19,7 @@ import (
 
 func TestEngineeringTemplateParameterSources(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(delivery.PreparationSchema + configcenter.UnifiedDictionarySchema); err != nil {
+	if _, err := db.Exec(delivery.PreparationSchema + configcenter.UnifiedDictionarySchema + store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}
 	seedPreparation(t, db)
@@ -30,14 +31,14 @@ func TestEngineeringTemplateParameterSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	protected := wire.ProtectedGlobalPrefix + base64.RawStdEncoding.EncodeToString(sealed)
-	if _, err := db.Exec(`INSERT INTO legacy_deploy_service_specification
+	if _, err := db.Exec(`INSERT INTO delivery_service_specifications
  (id,service_name,app_id,template_match,parameter_name,cpu_apply,cpu_limit,memory_apply,memory_limit,node_apply) VALUES
  ('other-spec','A','another-app','stack-a','Resource','9','9','1Gi','1Gi',9);
- UPDATE legacy_deploy_progress SET deploy_preparation=jsonb_set(deploy_preparation::jsonb,'{9,templateList,1,appid}','"another-app"')::text
+ UPDATE delivery_project_progresses SET deploy_preparation=jsonb_set(deploy_preparation::jsonb,'{9,templateList,1,appid}','"another-app"')::text
  WHERE id='prep-fixture'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO legacy_deploy_parameter_version
+	if _, err := db.Exec(`INSERT INTO delivery_parameter_versions
  (id,key_name,key_value,parameter_type,appid,mapping,version_tag,version_time,last_updated_time,encrypt_tag) VALUES
  ('spec-shadow','spec@resourcereplicas','obsolete','service','app-fixture','STACK-A','last',1,'2025-01-06','1'),
  ('port-old','port','old','service','app-fixture','stack-a','last',1,'2025-01-03',NULL),
@@ -112,7 +113,7 @@ func TestEngineeringTemplateParameterSources(t *testing.T) {
 		t.Fatal("deployment preparation failed", err)
 	}
 	var deploy, dialing string
-	if err := db.QueryRow(`SELECT deploy_parameter,dialing_test FROM legacy_deploy_service_log WHERE id='prep-a'`).Scan(&deploy, &dialing); err != nil {
+	if err := db.QueryRow(`SELECT deploy_parameter,dialing_test FROM delivery_service_logs WHERE id='prep-a'`).Scan(&deploy, &dialing); err != nil {
 		t.Fatal(err)
 	}
 	var params struct{ ServiceConfig []wire.Object }
@@ -172,11 +173,11 @@ func TestEngineeringTemplateParameterKeysShareNamespace(t *testing.T) {
 	post(delivery.ParameterPrefix+"/save/project/service"+project, []wire.Object{
 		{"appid": app, "mapping": "stack-a", "keyName": "api_spec@ResourceCPU", "keyValue": "shadowed by other mapping's specification"},
 	})
-	if _, err := db.Exec(`UPDATE legacy_deploy_parameter_version
+	if _, err := db.Exec(`UPDATE delivery_parameter_versions
  SET last_updated_time = CASE key_name WHEN 'cpu' THEN '2025-02-04'::timestamp ELSE '2025-02-01'::timestamp END,
      encrypt_tag = CASE WHEN key_name='cpu' THEN '1' ELSE encrypt_tag END
  WHERE parameter_type='service' AND key_name IN ('api_cpu','cpu','foreign_cpu','api_spec@ResourceCPU');
- INSERT INTO legacy_deploy_parameter_version
+ INSERT INTO delivery_parameter_versions
  (id,key_name,key_value,parameter_type,appid,mapping,version_tag,version_time,last_updated_time) VALUES
  ('global-collision','api_cpu','global','global','app-fixture',NULL,'last',1,'2025-02-05'),
  ('missing-mapping','legacy','untargeted','service','app-fixture',NULL,'last',1,'2025-02-05'),
@@ -210,7 +211,7 @@ func TestEngineeringTemplateParameterKeysShareNamespace(t *testing.T) {
 
 	post(delivery.ServicePrefix+"/init"+project, nil)
 	var deploy, dialing string
-	if err := db.QueryRow(`SELECT deploy_parameter,dialing_test FROM legacy_deploy_service_log WHERE id='prep-a'`).Scan(&deploy, &dialing); err != nil {
+	if err := db.QueryRow(`SELECT deploy_parameter,dialing_test FROM delivery_service_logs WHERE id='prep-a'`).Scan(&deploy, &dialing); err != nil {
 		t.Fatal(err)
 	}
 	var params struct{ ServiceConfig []wire.Object }

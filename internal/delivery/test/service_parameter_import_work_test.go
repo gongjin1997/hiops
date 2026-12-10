@@ -1,6 +1,7 @@
 package delivery_test
 
 import (
+	"hiops/internal/store"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -21,14 +22,13 @@ import (
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/objectstore"
-	"hiops/internal/store"
 )
 
 func TestParameterImportLeaseProjectOrderAndReplacement(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(delivery.PreparationSchema + configcenter.UnifiedDictionarySchema + delivery.ParameterImportSchema + delivery.ParameterImportWorkSchema + `
-INSERT INTO legacy_deploy_project(id,name,version) VALUES('serial','fixture','v1'),('other','fixture','v1');
-INSERT INTO legacy_deploy_progress(id,deploy_preparation)
+	if _, err := db.Exec(delivery.PreparationSchema + configcenter.UnifiedDictionarySchema + delivery.ParameterImportSchema + delivery.ParameterImportWorkSchema + store.EnvTableRenamesDDL + `
+INSERT INTO delivery_projects(id,name,version) VALUES('serial','fixture','v1'),('other','fixture','v1');
+INSERT INTO delivery_project_progresses(id,deploy_preparation)
  VALUES('serial','{"8":{"retained":true}}'),('other','{"8":{"retained":true}}');`); err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ INSERT INTO legacy_deploy_progress(id,deploy_preparation)
 	other := claim("/another.json")
 	claim("") // The second file of serial is blocked by its live first lease.
 	finish(other, "other", true)
-	if _, err := db.Exec(`UPDATE `+store.LegacyTablePrefix+`service_parameter_import_work SET expires=clock_timestamp()-interval '1 second' WHERE id=$1`, old.ID()); err != nil {
+	if _, err := db.Exec(`UPDATE delivery_parameter_import_works SET expires=clock_timestamp()-interval '1 second' WHERE id=$1`, old.ID()); err != nil {
 		t.Fatal(err)
 	}
 	racing := make(chan parameter.ParameterImportWork, 2)
@@ -97,7 +97,7 @@ INSERT INTO legacy_deploy_progress(id,deploy_preparation)
 	finish(first, "renewed", true)
 	finish(first, "repeated", false)
 	stale := claim("/next.json")
-	if _, err := db.Exec(`DELETE FROM `+store.LegacyTablePrefix+`service_parameter_import_work WHERE id=$1`, stale.ID()); err != nil {
+	if _, err := db.Exec(`DELETE FROM delivery_parameter_import_works WHERE id=$1`, stale.ID()); err != nil {
 		t.Fatal(err)
 	}
 	request("serial", "new-user", "1", "next")
@@ -109,10 +109,10 @@ INSERT INTO legacy_deploy_progress(id,deploy_preparation)
 	finish(replaced, "replacement", true)
 	claim("")
 	var output, progress string
-	if err := db.QueryRow(`SELECT key_value FROM legacy_deploy_parameter_version WHERE mapping='serial'`).Scan(&output); err != nil || output != "replacement" {
+	if err := db.QueryRow(`SELECT key_value FROM delivery_parameter_versions WHERE mapping='serial'`).Scan(&output); err != nil || output != "replacement" {
 		t.Fatal("lease winner did not supply the final parameter", err)
 	}
-	if err := db.QueryRow(`SELECT deploy_preparation FROM legacy_deploy_progress WHERE id='serial'`).Scan(&progress); err != nil {
+	if err := db.QueryRow(`SELECT deploy_preparation FROM delivery_project_progresses WHERE id='serial'`).Scan(&progress); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Count(progress, `"status":"success"`) != 2 || !strings.Contains(progress, `"8":{"retained":true}`) ||
@@ -123,9 +123,9 @@ INSERT INTO legacy_deploy_progress(id,deploy_preparation)
 
 func TestParameterImportRefusesChangedBindingBeforeGETAndVersionAfterGET(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(delivery.PreparationSchema + configcenter.UnifiedDictionarySchema + delivery.ParameterImportSchema + delivery.ParameterImportWorkSchema + `
-INSERT INTO legacy_deploy_project(id,name,version) VALUES('binding','fixture','v1');
-INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('binding','{"8":{"retained":true}}');`); err != nil {
+	if _, err := db.Exec(delivery.PreparationSchema + configcenter.UnifiedDictionarySchema + delivery.ParameterImportSchema + delivery.ParameterImportWorkSchema + store.EnvTableRenamesDDL + `
+INSERT INTO delivery_projects(id,name,version) VALUES('binding','fixture','v1');
+INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('binding','{"8":{"retained":true}}');`); err != nil {
 		t.Fatal(err)
 	}
 	started, release := make(chan struct{}, 1), make(chan struct{})
@@ -181,7 +181,7 @@ INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('binding','{"8"
 	case <-time.After(4 * time.Second):
 		t.Fatal("read did not start")
 	}
-	if _, err := db.Exec(`UPDATE legacy_deploy_project SET version='v2' WHERE id='binding'`); err != nil {
+	if _, err := db.Exec(`UPDATE delivery_projects SET version='v2' WHERE id='binding'`); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
@@ -191,7 +191,7 @@ INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('binding','{"8"
 	}
 	var count int
 	var progress string
-	if err := db.QueryRow(`SELECT (SELECT count(*) FROM legacy_deploy_parameter_version),deploy_preparation FROM legacy_deploy_progress WHERE id='binding'`).Scan(&count, &progress); err != nil || count != 0 ||
+	if err := db.QueryRow(`SELECT (SELECT count(*) FROM delivery_parameter_versions),deploy_preparation FROM delivery_project_progresses WHERE id='binding'`).Scan(&count, &progress); err != nil || count != 0 ||
 		strings.Count(progress, "环境、应用或文件源已变更") != 2 || !strings.Contains(progress, "工程版本已变更") ||
 		strings.Contains(progress, "source-a") || strings.Contains(progress, "source-b") {
 		t.Fatal("version or source rebound into a successful file import", err)
@@ -204,7 +204,7 @@ func TestParameterImportHeadAcrossConcurrentAdmissionAndLostCommit(t *testing.T)
 INSERT INTO legacy_deploy_project(id,name,version) VALUES('serial','fixture','v1'),('legacy','fixture','v1');
 INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('serial','{}'),('legacy','{}');
 INSERT INTO ` + store.LegacyTablePrefix + `service_parameter_import(project,file_path,version,actor) VALUES
- ('legacy','v1/service_config/legacy1.json','v1','old-user'),('legacy','v1/service_config/legacy2.json','v1','old-user');` + delivery.ParameterImportWorkSchema); err != nil {
+ ('legacy','v1/service_config/legacy1.json','v1','old-user'),('legacy','v1/service_config/legacy2.json','v1','old-user');` + delivery.ParameterImportWorkSchema + store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}
 	head := func(project, file string, total int) {
@@ -212,20 +212,20 @@ INSERT INTO ` + store.LegacyTablePrefix + `service_parameter_import(project,file
 		var got *string
 		var count, heads int
 		err := db.QueryRow(`SELECT count(*),count(*) FILTER (WHERE is_head),min(file_path) FILTER (WHERE is_head AND id=(
- SELECT min(id) FROM `+store.LegacyTablePrefix+`service_parameter_import_work WHERE project=$1))
- FROM `+store.LegacyTablePrefix+`service_parameter_import_work WHERE project=$1`, project).Scan(&count, &heads, &got)
+ SELECT min(id) FROM delivery_parameter_import_works WHERE project=$1))
+ FROM delivery_parameter_import_works WHERE project=$1`, project).Scan(&count, &heads, &got)
 		if count != total || err != nil || (total != 0 && (heads != 1 || got == nil || *got != "v1/service_config/"+file)) ||
 			(total == 0 && heads != 0) {
 			t.Fatalf("queue head invariant failed for %s (rows=%d heads=%d db=%v)", project, count, heads, err)
 		}
 	}
 	head("legacy", "legacy1.json", 2)
-	if _, err := db.Exec(`DELETE FROM ` + store.LegacyTablePrefix + `service_parameter_import_work WHERE project='legacy' AND is_head`); err != nil {
+	if _, err := db.Exec(`DELETE FROM delivery_parameter_import_works WHERE project='legacy' AND is_head`); err != nil {
 		t.Fatal(err)
 	}
 	head("legacy", "legacy2.json", 1)
 	for _, want := range []int64{1, 0} {
-		res, err := db.Exec(`INSERT INTO ` + store.LegacyTablePrefix + `service_parameter_import(project,file_path,version,actor)
+		res, err := db.Exec(`INSERT INTO delivery_parameter_imports(project,file_path,version,actor)
  VALUES('legacy','v1/service_config/bridged.json','v1','old-user') ON CONFLICT(project,file_path) DO NOTHING`)
 		if err != nil {
 			t.Fatal(err)
@@ -237,7 +237,7 @@ INSERT INTO ` + store.LegacyTablePrefix + `service_parameter_import(project,file
 	}
 	head("legacy", "legacy2.json", 2)
 	var oldCount int
-	if err := db.QueryRow(`SELECT count(*) FROM ` + store.LegacyTablePrefix + `service_parameter_import`).Scan(&oldCount); err != nil || oldCount != 0 {
+	if err := db.QueryRow(`SELECT count(*) FROM delivery_parameter_imports`).Scan(&oldCount); err != nil || oldCount != 0 {
 		t.Fatal("bridge exposed a work row to v80", oldCount, err)
 	}
 
@@ -310,8 +310,8 @@ INSERT INTO ` + store.LegacyTablePrefix + `service_parameter_import(project,file
 	head("serial", "", 0)
 	var writes int
 	var stage string
-	if err := db.QueryRow(`SELECT (SELECT count(*) FROM legacy_deploy_parameter_version), deploy_preparation
- FROM legacy_deploy_progress WHERE id='serial'`).Scan(&writes, &stage); err != nil || writes != 2 ||
+	if err := db.QueryRow(`SELECT (SELECT count(*) FROM delivery_parameter_versions), deploy_preparation
+ FROM delivery_project_progresses WHERE id='serial'`).Scan(&writes, &stage); err != nil || writes != 2 ||
 		strings.Count(stage, `"status":"success"`) != 2 || strings.Contains(stage, "duplicate") {
 		t.Fatal("storage or phase-six receipts did not commit once per file", writes, err)
 	}

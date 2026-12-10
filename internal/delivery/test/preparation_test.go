@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/store"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -13,7 +14,6 @@ import (
 	"net/url"
 	"os"
 	"reflect"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -40,7 +40,7 @@ type preparationSuite struct {
 func provisionPreparation(t *testing.T) (*sql.DB, *httptest.Server) {
 	t.Helper()
 	db := isolatedDB(t)
-	if _, err := db.Exec(delivery.PreparationSchema + configcenter.UnifiedDictionarySchema); err != nil {
+	if _, err := db.Exec(delivery.PreparationSchema + delivery.SpecificationSchema + configcenter.UnifiedDictionarySchema + store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
@@ -60,8 +60,16 @@ func seedPreparation(t *testing.T, db *sql.DB) {
 	sqlText := strings.ReplaceAll(string(fixture),
 		"INSERT INTO deploy_config(id,pid,type,key_name,value) VALUES\n('fixture-prefix','0','text','test.script.version.prefix','test-'),('fixture-label','0','text','M1.Template-A.start.label','青,CORE');",
 		"INSERT INTO config_dictionaries(id,namespace,parent_id,parent_code,item_type,code,name,value) VALUES\n('fixture-prefix','delivery','0','0','text','test.script.version.prefix','test.script.version.prefix','test-'),('fixture-label','delivery','0','0','text','M1.Template-A.start.label','M1.Template-A.start.label','青,CORE');")
-	names := regexp.MustCompile(`\bdeploy_(project|progress|service_log|service_history|service_list|config|parameter_version|service_specification)\b`)
-	if _, err := db.Exec(names.ReplaceAllString(sqlText, "legacy_deploy_${1}")); err != nil {
+	repl := strings.NewReplacer(
+		"INSERT INTO deploy_project(", "INSERT INTO delivery_projects(",
+		"INSERT INTO deploy_progress(", "INSERT INTO delivery_project_progresses(",
+		"INSERT INTO deploy_service_log(", "INSERT INTO delivery_service_logs(",
+		"INSERT INTO deploy_service_history(", "INSERT INTO delivery_service_histories(",
+		"INSERT INTO deploy_service_list(", "INSERT INTO delivery_services(",
+		"INSERT INTO deploy_parameter_version(", "INSERT INTO delivery_parameter_versions(",
+		"INSERT INTO deploy_service_specification(", "INSERT INTO delivery_service_specifications(",
+	)
+	if _, err := db.Exec(repl.Replace(sqlText)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -327,9 +335,9 @@ func TestPreparationParity(t *testing.T) {
 	p.compare("GET", params+page+"&keyName=capacity&versionTag=project", nil, "", "200")
 	p.compare("DELETE", delivery.Prefix+"?id=prep-fixture", nil, "", "200")
 	p.compare("GET", logs+q, nil, "", "200")
-	assertPrepCount(t, db, `SELECT count(*) FROM legacy_deploy_parameter_version WHERE batch_id='prep-fixture' AND version_tag='project'`, 0)
-	assertPrepCount(t, db, `SELECT count(*) FROM legacy_deploy_service_history WHERE project_id='prep-fixture'`, 0)
-	assertPrepCount(t, db, `SELECT count(*) FROM legacy_deploy_schedule WHERE project_id='prep-fixture'`, 0)
+	assertPrepCount(t, db, `SELECT count(*) FROM delivery_parameter_versions WHERE batch_id='prep-fixture' AND version_tag='project'`, 0)
+	assertPrepCount(t, db, `SELECT count(*) FROM delivery_service_histories WHERE project_id='prep-fixture'`, 0)
+	assertPrepCount(t, db, `SELECT count(*) FROM delivery_project_schedules WHERE project_id='prep-fixture'`, 0)
 	t.Logf("%d HTTP comparisons across %d independently running implementations", p.checks, len(p.clients))
 }
 
@@ -365,7 +373,7 @@ func TestPreparationAtomicCleanup(t *testing.T) {
 	original := client.json(t, "GET", delivery.ServicePrefix+"/log?projectId=prep-fixture", nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	if _, err := db.ExecContext(ctx, `UPDATE legacy_deploy_progress SET deploy_preparation = replace(deploy_preparation,'stack-b','missing') WHERE id='prep-fixture'`); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE delivery_project_progresses SET deploy_preparation = replace(deploy_preparation,'stack-b','missing') WHERE id='prep-fixture'`); err != nil {
 		t.Fatal(err)
 	}
 	fail := client.json(t, "POST", delivery.ServicePrefix+"/init?projectId=prep-fixture", nil)
@@ -375,9 +383,9 @@ func TestPreparationAtomicCleanup(t *testing.T) {
 	if after := client.json(t, "GET", delivery.ServicePrefix+"/log?projectId=prep-fixture", nil); !reflect.DeepEqual(after, original) {
 		t.Fatal("failed preparation changed log")
 	}
-	assertPrepCount(t, db, `SELECT count(*) FROM legacy_deploy_service_list WHERE test_script_id='script-a'`, 0)
-	assertPrepCount(t, db, `SELECT count(*) FROM legacy_deploy_parameter_version WHERE batch_id='prep-fixture'`, 0)
-	if _, err := db.ExecContext(ctx, `UPDATE legacy_deploy_progress SET deploy_preparation = replace(deploy_preparation,'missing','stack-b') WHERE id='prep-fixture'`); err != nil {
+	assertPrepCount(t, db, `SELECT count(*) FROM delivery_services WHERE test_script_id='script-a'`, 0)
+	assertPrepCount(t, db, `SELECT count(*) FROM delivery_parameter_versions WHERE batch_id='prep-fixture'`, 0)
+	if _, err := db.ExecContext(ctx, `UPDATE delivery_project_progresses SET deploy_preparation = replace(deploy_preparation,'missing','stack-b') WHERE id='prep-fixture'`); err != nil {
 		t.Fatal(err)
 	}
 	var group sync.WaitGroup
@@ -402,9 +410,9 @@ func TestPreparationAtomicCleanup(t *testing.T) {
 			t.Fatalf("concurrent operation failed at database level: %s, %v", res.Body, err)
 		}
 	}
-	for _, table := range []string{"legacy_deploy_service_log", "legacy_deploy_service_history", "legacy_deploy_schedule"} {
+	for _, table := range []string{"delivery_service_logs", "delivery_service_histories", "delivery_project_schedules"} {
 		assertPrepCount(t, db, "SELECT count(*) FROM "+table+" WHERE project_id='prep-fixture'", 0)
 	}
-	assertPrepCount(t, db, `SELECT count(*) FROM legacy_deploy_parameter_version WHERE batch_id='prep-fixture'`, 0)
-	assertPrepCount(t, db, `SELECT count(*) FROM legacy_deploy_service_log WHERE project_id='prep-other'`, 1)
+	assertPrepCount(t, db, `SELECT count(*) FROM delivery_parameter_versions WHERE batch_id='prep-fixture'`, 0)
+	assertPrepCount(t, db, `SELECT count(*) FROM delivery_service_logs WHERE project_id='prep-other'`, 1)
 }

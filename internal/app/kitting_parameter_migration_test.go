@@ -12,7 +12,6 @@ import (
 
 	"hiops/internal/delivery"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 )
 
 func TestKittingMigratesProtectedParametersThroughLocalSession(t *testing.T) {
@@ -35,12 +34,12 @@ func TestKittingMigratesProtectedParametersThroughLocalSession(t *testing.T) {
 	admin := loginProjectionUser(t, h, "admin")
 	viewer := grantProjectionUser(t, h, admin, "main", "protected-parameter-viewer", "viewer")
 	readOnly := loginProjectionUser(t, h, viewer.Username)
-	_, err = db.Exec(`INSERT INTO legacy_deploy_project(id,name,version) VALUES('protected-parameter-project','fixture','1.0');
+	_, err = db.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES('protected-parameter-project','fixture','1.0');
  INSERT INTO config_dictionaries(id,namespace,item_type,code,name,value) VALUES('kitting-source-fixture','delivery','String','` + httpx.LegacyStoreConfigFromKey + `','` + httpx.LegacyStoreConfigFromKey + `','iac');
  INSERT INTO delivery_artifact_rulesets(id,name,creator,updater) VALUES('scoped-rules','测试路径','fixture','fixture');
  INSERT INTO delivery_artifact_rules(id,ruleset_id,name,storage_rule,variables,creator,updater)
  VALUES('scoped-rule','scoped-rules','Metadata','selected/{name}/','[{"scope":"project","mapfield":"imageOrga","varname":"name"}]','fixture','fixture');
- INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,encrypt_tag,parameter_type,appid,version_tag,version_time) VALUES
+ INSERT INTO delivery_parameter_versions(id,key_name,key_value,encrypt_tag,parameter_type,appid,version_tag,version_time) VALUES
  ('legacy-cipher','envConfig_ruleSetId','opaque-synthetic-legacy-cipher','1','global','main','last',1),
  ('foreign-cipher','envConfig_ruleSetId','foreign-unused','1','global','foreign','last',2)`)
 	if err != nil {
@@ -85,7 +84,7 @@ func TestKittingMigratesProtectedParametersThroughLocalSession(t *testing.T) {
 	}
 	put("envConfig_ruleSetId", "scoped-rules", true)
 	var ciphertext, tag string
-	if err = db.QueryRow("SELECT key_value,encrypt_tag FROM legacy_deploy_parameter_version WHERE id='legacy-cipher'").Scan(&ciphertext, &tag); err != nil ||
+	if err = db.QueryRow("SELECT key_value,encrypt_tag FROM delivery_parameter_versions WHERE id='legacy-cipher'").Scan(&ciphertext, &tag); err != nil ||
 		!strings.HasPrefix(ciphertext, httpx.LegacySecretPrefix) || strings.Contains(ciphertext, "scoped-rules") || tag != "1" {
 		t.Fatalf("local replacement was not stored as protected data (%v)", err)
 	}
@@ -93,7 +92,7 @@ func TestKittingMigratesProtectedParametersThroughLocalSession(t *testing.T) {
 		t.Fatal(out)
 	}
 	var destination string
-	if err = db.QueryRow(`SELECT metadata->>'currpath' FROM ` + store.LegacyTablePrefix + `package_items
+	if err = db.QueryRow(`SELECT metadata->>'currpath' FROM delivery_package_items
  WHERE version_id='protected-parameter-project' AND sequence_no=2`).Scan(&destination); err != nil || destination != "selected/fixture-namespace/readme.txt" {
 		t.Fatalf("protected parameter resolve returned %s (%v)", destination, err)
 	}

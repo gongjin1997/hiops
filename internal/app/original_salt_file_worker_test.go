@@ -16,7 +16,6 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/node"
 	"hiops/internal/node/salt"
-	"hiops/internal/store"
 )
 
 func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
@@ -78,7 +77,7 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 	countJobs := func(want int) {
 		t.Helper()
 		var n int
-		if err := srv.DB.QueryRow("SELECT count(*) FROM " + store.LegacyTablePrefix + "salt_file_jobs").Scan(&n); err != nil || n != want {
+		if err := srv.DB.QueryRow("SELECT count(*) FROM node_salt_file_jobs").Scan(&n); err != nil || n != want {
 			t.Fatalf("jobs=%d want=%d err=%v", n, want, err)
 		}
 	}
@@ -158,7 +157,7 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 	if _, e = srv.claimSaltFile(t.Context()); !errors.Is(e, sql.ErrNoRows) {
 		t.Fatalf("overlap on same destination: %v", e)
 	}
-	if _, e = srv.DB.Exec("UPDATE "+store.LegacyTablePrefix+"salt_file_targets SET next_attempt=$1 WHERE job=$2", time.Now().Add(-time.Minute), jid); e != nil {
+	if _, e = srv.DB.Exec("UPDATE node_salt_file_targets SET next_attempt=$1 WHERE job=$2", time.Now().Add(-time.Minute), jid); e != nil {
 		t.Fatal(e)
 	}
 	recovered, e := srv.claimSaltFile(t.Context())

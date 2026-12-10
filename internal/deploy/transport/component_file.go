@@ -12,7 +12,6 @@ import (
 
 	"hiops/internal/agentproto"
 	deploy "hiops/internal/deploy/contract"
-	"hiops/internal/store"
 )
 
 func (s *Service) nativeIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string) (map[string]deploy.IACNode, error) {
@@ -31,10 +30,10 @@ func (s *Service) registeredIACNodes(ctx context.Context, tx *sql.Tx, env, app, 
 }
 
 func readRegisteredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string, native bool) (map[string]deploy.IACNode, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,''),environment,token_hash FROM nodes WHERE project_id=$1 AND name=ANY($2)
- AND disabled_at IS NULL AND retired_at IS NULL AND token_hash<>'' AND ($3 OR EXISTS(SELECT 1 FROM memberships WHERE project_id=$1 AND user_id=$4 AND role='admin'))
- AND NOT EXISTS(SELECT 1 FROM inventory_assets a WHERE a.project_id=$1 AND a.node_id=nodes.id AND a.retired_at IS NOT NULL)
- AND NOT EXISTS(SELECT 1 FROM cmdb_instances h WHERE h.kind='cmdb_host_t' AND h.payload->>'appid'=$5 AND h.payload->>'host_name'=nodes.name AND (coalesce(h.payload->>'lifecycle_status','')='retired' OR coalesce(h.payload->>'retired_at','')<>''))
+	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,''),environment,token_hash FROM node_agents WHERE project_id=$1 AND name=ANY($2)
+ AND disabled_at IS NULL AND retired_at IS NULL AND token_hash<>'' AND ($3 OR EXISTS(SELECT 1 FROM iam_memberships WHERE project_id=$1 AND user_id=$4 AND role='admin'))
+ AND NOT EXISTS(SELECT 1 FROM cmdb_inventory_assets a WHERE a.project_id=$1 AND a.node_id=node_agents.id AND a.retired_at IS NOT NULL)
+ AND NOT EXISTS(SELECT 1 FROM cmdb_instances h WHERE h.kind='cmdb_host_t' AND h.payload->>'appid'=$5 AND h.payload->>'host_name'=node_agents.name AND (coalesce(h.payload->>'lifecycle_status','')='retired' OR coalesce(h.payload->>'retired_at','')<>''))
  AND (NOT $3 OR last_seen>=clock_timestamp()-interval '2 minutes') ORDER BY id FOR SHARE`, env, pq.Array(names), native, actor, app)
 	if err != nil {
 		return nil, err
@@ -61,8 +60,8 @@ func readRegisteredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor str
 }
 
 func storeStagedIACFile(ctx context.Context, tx *sql.Tx, id, digest string) error {
-	result, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_jobs SET payload=src.body,digest=$2,size_bytes=octet_length(src.body)
- FROM (SELECT coalesce(string_agg(contents,''::bytea ORDER BY n),''::bytea) AS body FROM pg_temp.`+store.LegacyTablePrefix+`incoming_parts) src
+	result, err := tx.ExecContext(ctx, `UPDATE ops_basic_jobs SET payload=src.body,digest=$2,size_bytes=octet_length(src.body)
+ FROM (SELECT coalesce(string_agg(contents,''::bytea ORDER BY n),''::bytea) AS body FROM pg_temp.hiops_incoming_parts) src
  WHERE job=$1 AND encode(sha256(src.body),'hex')=$2`, id, digest)
 	if err != nil {
 		return err
@@ -82,7 +81,7 @@ func queueIACBasicJob(ctx context.Context, tx *sql.Tx, plan deploy.IACAgentBatch
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_t(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
  VALUES($1,$6,$2,$7,'running',$3,$4,0,$5,$5,clock_timestamp(),clock_timestamp(),clock_timestamp())`, plan.ID, plan.App, string(wire), plan.Timeout, plan.Actor, name, kind); err != nil {
 		return nil, err
 	}
@@ -90,7 +89,7 @@ func queueIACBasicJob(ctx context.Context, tx *sql.Tx, plan deploy.IACAgentBatch
 	if len(absoluteDeadline) != 0 {
 		deadline = absoluteDeadline[0]
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
  VALUES($1,$2,$3,$4,$5,coalesce($7::timestamptz,clock_timestamp()+make_interval(secs=>$6)))`, plan.ID, kind, string(wire), plan.Actor, fingerprint, plan.Timeout, deadline); err != nil {
 		return nil, err
 	}
@@ -102,7 +101,7 @@ func queueIACBasicJob(ctx context.Context, tx *sql.Tx, plan deploy.IACAgentBatch
 	if err = insertBasicTargets(ctx, tx, plan.Environment, plan.ID, in); err != nil {
 		return nil, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_log_t(id,job_oid,running_log,created_date,created_by)
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_logs(id,job_oid,running_log,created_date,created_by)
  VALUES($1,$1,jsonb_build_array(jsonb_build_object('taskType','start','message',$3::text))::text,clock_timestamp(),$2)`, plan.ID, plan.Actor, message); err != nil {
 		return nil, err
 	}
@@ -110,7 +109,7 @@ func queueIACBasicJob(ctx context.Context, tx *sql.Tx, plan deploy.IACAgentBatch
 }
 
 func readIACBasicTargets(ctx context.Context, tx *sql.Tx, job string, count int) (map[string]string, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT node_name,id FROM "+store.LegacyTablePrefix+"basic_targets WHERE job=$1", job)
+	rows, err := tx.QueryContext(ctx, "SELECT node_name,id FROM ops_basic_targets WHERE job=$1", job)
 	if err != nil {
 		return nil, err
 	}
@@ -135,6 +134,6 @@ func (s *Service) authorizeIACRoute(ctx context.Context, tx *sql.Tx, actor, rout
 	if err != nil || !allowed {
 		return false, err
 	}
-	err = tx.QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT 1 FROM "+store.LegacyTablePrefix+"environment_bindings WHERE env=$1 AND NOT enabled)", s.legacyProject()).Scan(&allowed)
+	err = tx.QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT 1 FROM iam_policy_env_bindings WHERE env=$1 AND NOT enabled)", s.legacyProject()).Scan(&allowed)
 	return allowed, err
 }

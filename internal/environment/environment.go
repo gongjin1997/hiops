@@ -8,7 +8,7 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
-	"hiops/internal/store"
+
 	"net/http"
 	"strconv"
 	"strings"
@@ -35,19 +35,19 @@ CREATE TABLE IF NOT EXISTS config_origins(version_id text PRIMARY KEY REFERENCES
 
 func requireEnvironment(ctx context.Context, tx *sql.Tx, p, env string) (bool, error) {
 	var protected bool
-	e := tx.QueryRowContext(ctx, "SELECT protected FROM project_environments WHERE project_id=$1 AND slug=$2", p, env).Scan(&protected)
+	e := tx.QueryRowContext(ctx, "SELECT protected FROM env_targets WHERE project_id=$1 AND slug=$2", p, env).Scan(&protected)
 	if errors.Is(e, sql.ErrNoRows) {
 		return false, changeBad("请先在本环境登记目标环境")
 	}
 	return protected, e
 }
 func bindApplication(ctx context.Context, tx *sql.Tx, p, app string) error {
-	_, e := tx.ExecContext(ctx, "INSERT INTO project_apps(project_id,slug,name) VALUES($1,$2,$2) ON CONFLICT DO NOTHING", p, app)
+	_, e := tx.ExecContext(ctx, "INSERT INTO env_apps(project_id,slug,name) VALUES($1,$2,$2) ON CONFLICT DO NOTHING", p, app)
 	if e != nil {
 		return e
 	}
 	var archived bool
-	e = tx.QueryRowContext(ctx, "SELECT archived FROM project_apps WHERE project_id=$1 AND slug=$2 FOR SHARE", p, app).Scan(&archived)
+	e = tx.QueryRowContext(ctx, "SELECT archived FROM env_apps WHERE project_id=$1 AND slug=$2 FOR SHARE", p, app).Scan(&archived)
 	if e == nil && archived {
 		return releaseConflict("该应用已归档")
 	}
@@ -72,8 +72,8 @@ func (s *Service) settingsRead(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	out := map[string]any{}
 	for _, item := range []struct{ k, q string }{
-		{"environments", "SELECT slug,name,protected,revision FROM project_environments WHERE project_id=$1 ORDER BY slug"},
-		{"applications", "SELECT slug,name,description,archived,restricted,revision FROM project_apps WHERE project_id=$1 ORDER BY slug"},
+		{"environments", "SELECT slug,name,protected,revision FROM env_targets WHERE project_id=$1 ORDER BY slug"},
+		{"applications", "SELECT slug,name,description,archived,restricted,revision FROM env_apps WHERE project_id=$1 ORDER BY slug"},
 	} {
 		out[item.k], e = projectRows(ctx, tx, item.q, p)
 		if e != nil {
@@ -128,7 +128,7 @@ func (s *Service) settingsHistory(w http.ResponseWriter, r *http.Request) {
 	for i := range rows {
 		if rows[i].ActorID != "" {
 			var name string
-			if err := tx.QueryRowContext(ctx, `SELECT name FROM users WHERE id=$1`, rows[i].ActorID).Scan(&name); err == nil && name != "" {
+			if err := tx.QueryRowContext(ctx, `SELECT name FROM iam_users WHERE id=$1`, rows[i].ActorID).Scan(&name); err == nil && name != "" {
 				rows[i].ActorName = name
 			}
 		}
@@ -204,7 +204,7 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 	fp := releaseHash(raw)
 	key = "settings:" + key
 	var old, id string
-	e = tx.QueryRowContext(ctx, "SELECT fingerprint,result FROM inventory_commands WHERE project_id=$1 AND actor=$2 AND intent_key=$3", p, a.ID, key).Scan(&old, &id)
+	e = tx.QueryRowContext(ctx, "SELECT fingerprint,result FROM cmdb_command_keys WHERE project_id=$1 AND actor=$2 AND intent_key=$3", p, a.ID, key).Scan(&old, &id)
 	if e == nil {
 		if old != fp {
 			fail(w, 409, "同一请求键对应不同操作")
@@ -232,15 +232,15 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if in.Revision == 0 {
-				_, e = tx.ExecContext(ctx, "INSERT INTO project_environments(project_id,slug,name,protected) VALUES($1,$2,$3,$4)", p, id, in.Name, in.Protected)
+				_, e = tx.ExecContext(ctx, "INSERT INTO env_targets(project_id,slug,name,protected) VALUES($1,$2,$3,$4)", p, id, in.Name, in.Protected)
 			} else {
 				var r int
-				e = tx.QueryRowContext(ctx, "UPDATE project_environments SET name=$3,protected=$4,revision=revision+1 WHERE project_id=$1 AND slug=$2 AND revision=$5 AND (NOT protected OR $4) RETURNING revision", p, id, in.Name, in.Protected, in.Revision).Scan(&r)
+				e = tx.QueryRowContext(ctx, "UPDATE env_targets SET name=$3,protected=$4,revision=revision+1 WHERE project_id=$1 AND slug=$2 AND revision=$5 AND (NOT protected OR $4) RETURNING revision", p, id, in.Name, in.Protected, in.Revision).Scan(&r)
 			}
 		} else {
 			if in.Archived {
 				var active bool
-				e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM relay_releases WHERE project_id=$1 AND application=$2 AND status IN ('queued','running')) OR EXISTS(SELECT 1 FROM change_plans WHERE project_id=$1 AND spec->>'application'=$2 AND state IN('submitted','approved','running','paused','review'))", p, id).Scan(&active)
+				e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM release_records WHERE project_id=$1 AND application=$2 AND status IN ('queued','running')) OR EXISTS(SELECT 1 FROM release_change_plans WHERE project_id=$1 AND spec->>'application'=$2 AND state IN('submitted','approved','running','paused','review'))", p, id).Scan(&active)
 				if e != nil {
 					break
 				}
@@ -250,10 +250,10 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if in.Revision == 0 {
-				_, e = tx.ExecContext(ctx, "INSERT INTO project_apps(project_id,slug,name,description,archived) VALUES($1,$2,$3,$4,$5)", p, id, in.Name, in.Description, in.Archived)
+				_, e = tx.ExecContext(ctx, "INSERT INTO env_apps(project_id,slug,name,description,archived) VALUES($1,$2,$3,$4,$5)", p, id, in.Name, in.Description, in.Archived)
 			} else {
 				var rev int
-				e = tx.QueryRowContext(ctx, "UPDATE project_apps SET name=$3,description=$4,archived=$5,revision=revision+1 WHERE project_id=$1 AND slug=$2 AND revision=$6 RETURNING revision", p, id, in.Name, in.Description, in.Archived, in.Revision).Scan(&rev)
+				e = tx.QueryRowContext(ctx, "UPDATE env_apps SET name=$3,description=$4,archived=$5,revision=revision+1 WHERE project_id=$1 AND slug=$2 AND revision=$6 RETURNING revision", p, id, in.Name, in.Description, in.Archived, in.Revision).Scan(&rev)
 			}
 		}
 	case "parameters":
@@ -292,8 +292,8 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 				var fileID, enc string
 				var rawContent []byte
 				if err := tx.QueryRowContext(ctx, `SELECT f.id, r.contents, r.content_encoding
- FROM `+store.LegacyTablePrefix+`config_revision r
- JOIN `+store.LegacyTablePrefix+`config_file f ON f.id=r.file_id
+ FROM config_file_revisions r
+ JOIN config_files f ON f.id=r.file_id
  WHERE r.version_id=$1 AND (f.project_id=$2 OR f.appid=$2)`, in.SourceVersion, p).Scan(&fileID, &rawContent, &enc); err != nil {
 					return err
 				}
@@ -313,20 +313,20 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 			}
 			cfg.Content = content
 			if in.Revision == 0 {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`config_file(
+				if _, err := tx.ExecContext(ctx, `INSERT INTO config_files(
  id, appid, project_id, group_name, environment, file_name, file_kind, description, current_version, created_by, updated_by
 ) VALUES($1,$2,$2,$3,$3,$4,'release','',1,$5,$5)`, cfg.ID, p, cfg.Environment, cfg.Name, a.ID); err != nil {
 					return err
 				}
 			} else {
-				if err := tx.QueryRowContext(ctx, `UPDATE `+store.LegacyTablePrefix+`config_file
+				if err := tx.QueryRowContext(ctx, `UPDATE config_files
  SET current_version=current_version+1, updated_by=$5, updated_at=now()
  WHERE file_kind='release' AND project_id=$1 AND file_name=$2 AND environment=$3 AND current_version=$4
  RETURNING id, current_version`, p, cfg.Name, cfg.Environment, in.Revision, a.ID).Scan(&cfg.ID, &cfg.Version); err != nil {
 					return err
 				}
 			}
-			_, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`config_revision(
+			_, err := tx.ExecContext(ctx, `INSERT INTO config_file_revisions(
  file_id, revision, version_id, contents, content_encoding, source_kind, source_ref, created_by
 ) VALUES($1,$2,$3,$4,'utf8',$5,$6,$7)`, cfg.ID, cfg.Version, cfg.VersionID, []byte(cfg.Content), in.Action, src, a.ID)
 			return err
@@ -337,7 +337,7 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 		e = releaseConflict("引用不存在、修订已变化，或保护约束不允许该修改")
 	}
 	if e == nil {
-		_, e = tx.ExecContext(ctx, "INSERT INTO inventory_commands VALUES($1,$2,$3,$4,$5)", p, a.ID, key, fp, id)
+		_, e = tx.ExecContext(ctx, "INSERT INTO cmdb_command_keys VALUES($1,$2,$3,$4,$5)", p, a.ID, key, fp, id)
 	}
 	if e == nil {
 		e = audit(ctx, tx, p, a.ID, "settings."+in.Action, id)

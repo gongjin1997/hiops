@@ -17,10 +17,14 @@ import (
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 )
 
 func TestServiceCatalogContract(t *testing.T) {
 	db := isolatedDB(t)
+	if _, err := db.Exec(store.EnvTableRenamesDDL); err != nil {
+		t.Fatal(err)
+	}
 	options := delivery.Options{Storage: objectstore.ObjectStore{DefaultBucket: "projects", AccessKey: "fixture-id", SecretKey: "fixture-secret"}}
 	mux := http.NewServeMux()
 	delivery.Register(mux, db, nil, options)

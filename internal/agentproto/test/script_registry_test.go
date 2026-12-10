@@ -80,7 +80,7 @@ func TestSignAndVerifyScriptRegistry(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := agentproto.VerifyScriptRegistry(&forgedFromTokenHash, "node-1", keyV1, 1); err == nil {
-		t.Fatal("expected bundle forged from nodes.token_hash derivation to fail")
+		t.Fatal("expected bundle forged from node_agents.token_hash derivation to fail")
 	}
 	rawTokenHashBytes, _ := hex.DecodeString(tokenHash)
 	forgedFromRawHash := *reg

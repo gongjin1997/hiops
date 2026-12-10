@@ -7,7 +7,7 @@ import (
 	"errors"
 	"hiops/internal/node/salt"
 	"hiops/internal/node/saltjob"
-	"hiops/internal/store"
+
 	"net"
 	"net/http"
 	"net/url"
@@ -301,7 +301,7 @@ func (a originalAgentAPI) checkConnectionPairs(w http.ResponseWriter, r *http.Re
 type registeredAgentMaster struct{ id, revision int64 }
 
 func (a originalAgentAPI) registeredMaster(ctx context.Context, target originalConnectionTarget) (registeredAgentMaster, error) {
-	rows, err := a.server.DB.QueryContext(ctx, `SELECT id,revision,endpoint FROM `+store.LegacyTablePrefix+`master_configs
+	rows, err := a.server.DB.QueryContext(ctx, `SELECT id,revision,endpoint FROM node_salt_masters
  WHERE address=$1::inet ORDER BY id LIMIT 32`, target.IP)
 	if err != nil {
 		return registeredAgentMaster{}, err

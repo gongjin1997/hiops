@@ -2,7 +2,7 @@ package app
 
 import (
 	"context"
-	"hiops/internal/store"
+
 	"os"
 	"sync"
 	"testing"
@@ -48,7 +48,7 @@ func TestLegacyMaintenanceUsesCalendarAndPreservesCurrentRows(t *testing.T) {
 	exec("SELECT hiops_ensure_audit_month_partition('audit_platform_logs', $1)", oldMonth)
 	exec("SELECT hiops_ensure_audit_month_partition('audit_platform_logs', $1)", freshMonth)
 	exec("INSERT INTO audit_platform_logs(occurred_at,actor_id,action,resource_id) VALUES($1,'initial-admin','retention.old','old'),($2,'initial-admin','retention.fresh','fresh')", oldMonth, freshMonth)
-	const archives = `INSERT INTO legacy_deploy_parameter_version(id,key_name,parameter_type,version_tag,version_time,appid) VALUES($1,$1,'service',$2,$3,'main')`
+	const archives = `INSERT INTO delivery_parameter_versions(id,key_name,parameter_type,version_tag,version_time,appid) VALUES($1,$1,'service',$2,$3,'main')`
 	limit := time.Date(2023, 5, 1, 1, 0, 0, 0, config.Zone).UnixMilli()
 	exec(archives, "old", "project", limit-1)
 	exec(archives, "edge", "project", limit)
@@ -62,7 +62,7 @@ func TestLegacyMaintenanceUsesCalendarAndPreservesCurrentRows(t *testing.T) {
 	}
 	count("SELECT count(*) FROM audit_platform_logs WHERE action='retention.old'", 0)
 	count("SELECT count(*) FROM audit_platform_logs WHERE action='retention.fresh'", 1)
-	count("SELECT count(*) FROM legacy_deploy_parameter_version", 3)
+	count("SELECT count(*) FROM delivery_parameter_versions", 3)
 	s.options.Maintenance.ArchiveMonths = 12
 	var wg sync.WaitGroup
 	out := make(chan bool, 2)
@@ -86,9 +86,9 @@ func TestLegacyMaintenanceUsesCalendarAndPreservesCurrentRows(t *testing.T) {
 	if claimed != 1 {
 		t.Fatal("monthly window claimed", claimed)
 	}
-	count("SELECT count(*) FROM legacy_deploy_parameter_version WHERE id IN ('edge','last')", 2)
-	count("SELECT count(*) FROM legacy_deploy_parameter_version WHERE id='old'", 0)
-	count("SELECT count(*) FROM "+store.LegacyTablePrefix+"maintenance_windows WHERE removed=1", 2)
+	count("SELECT count(*) FROM delivery_parameter_versions WHERE id IN ('edge','last')", 2)
+	count("SELECT count(*) FROM delivery_parameter_versions WHERE id='old'", 0)
+	count("SELECT count(*) FROM env_maintenance_windows WHERE removed=1", 2)
 	if did, e := s.maintainLegacyDataAt(context.Background(), now.AddDate(0, -1, 0)); e != nil || did {
 		t.Fatal("clock regression replay", did, e)
 	}
@@ -108,8 +108,8 @@ func TestLegacyMaintenanceUsesCalendarAndPreservesCurrentRows(t *testing.T) {
 		t.Fatal(did, e)
 	}
 	var remaining int
-	if e = child.db.QueryRow("SELECT count(*) FROM legacy_deploy_parameter_version WHERE id='child-old'").Scan(&remaining); e != nil || remaining != 0 {
+	if e = child.db.QueryRow("SELECT count(*) FROM delivery_parameter_versions WHERE id='child-old'").Scan(&remaining); e != nil || remaining != 0 {
 		t.Fatal(remaining, e)
 	}
-	count("SELECT count(*) FROM legacy_deploy_parameter_version WHERE id='parent-pending'", 1)
+	count("SELECT count(*) FROM delivery_parameter_versions WHERE id='parent-pending'", 1)
 }

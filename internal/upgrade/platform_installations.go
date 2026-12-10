@@ -60,9 +60,9 @@ func (s *Service) RecordInstallDigest(ctx context.Context, digest string) error 
 	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(785821901672)"); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `WITH schema_head AS (SELECT max(version) AS version FROM relay_schema_versions),
- last_install AS (SELECT digest,schema_version FROM `+store.LegacyTablePrefix+`platform_installs ORDER BY seq DESC LIMIT 1)
- INSERT INTO `+store.LegacyTablePrefix+`platform_installs(id,digest,schema_version,build_version)
+	_, err = tx.ExecContext(ctx, `WITH schema_head AS (SELECT max(version) AS version FROM store_schema_versions),
+ last_install AS (SELECT digest,schema_version FROM upgrade_platform_installs ORDER BY seq DESC LIMIT 1)
+ INSERT INTO upgrade_platform_installs(id,digest,schema_version,build_version)
  SELECT replace(gen_random_uuid()::text,'-',''),$1,version,format('Go %s+%s',version,left($1,12)) FROM schema_head
  WHERE NOT EXISTS(SELECT 1 FROM last_install WHERE digest=$1 AND schema_version=version)`, digest)
 	if err != nil {
@@ -122,7 +122,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 					err = e
 					break
 				}
-				res, e := tx.ExecContext(r.Context(), "UPDATE "+store.LegacyTablePrefix+"platform_installs SET hidden=true WHERE id=$1 AND NOT hidden", r.PathValue("projectId"))
+				res, e := tx.ExecContext(r.Context(), "UPDATE upgrade_platform_installs SET hidden=true WHERE id=$1 AND NOT hidden", r.PathValue("projectId"))
 				if e != nil {
 					err = e
 					break
@@ -140,7 +140,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 				err = s.AccountEvent(r.Context(), tx, a.ID, a.ID, "platform.installation.clear."+r.PathValue("projectId"))
 			default:
 				var info json.RawMessage
-				err = tx.QueryRowContext(r.Context(), "SELECT row_to_json(t) FROM (SELECT "+installFields+" FROM "+store.LegacyTablePrefix+"platform_installs WHERE id=$1 AND NOT hidden) t", r.PathValue("projectId")).Scan(&info)
+				err = tx.QueryRowContext(r.Context(), "SELECT row_to_json(t) FROM (SELECT "+installFields+" FROM upgrade_platform_installs WHERE id=$1 AND NOT hidden) t", r.PathValue("projectId")).Scan(&info)
 				if errors.Is(err, sql.ErrNoRows) {
 					data, err = platformUpgradeDetail(tx, r, r.PathValue("projectId"), op.path == "/getDeoloyServiceList/{projectId}")
 				} else if err == nil {
@@ -150,7 +150,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 						var logs []json.RawMessage
 						logs, err = store.ProjectRows(r.Context(), tx, `SELECT i.id AS "projectId",i.seq AS id,'end' AS stage,15 AS "stageNum",'success' AS status,
  format('Go 服务就绪，数据库版本 %s，发行文件 SHA-256 %s',i.schema_version,i.digest) AS "logText",'system' AS userid,i.registered AS "createTime",i.registered AS "updateTime"
- FROM `+store.LegacyTablePrefix+`platform_installs i WHERE i.id=$1`, r.PathValue("projectId"))
+ FROM upgrade_platform_installs i WHERE i.id=$1`, r.PathValue("projectId"))
 						data = httpx.PortalInput{"info": info, "logs": logs}
 					}
 				}

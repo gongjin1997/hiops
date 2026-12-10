@@ -1,6 +1,7 @@
 package kitting_test
 
 import (
+	"hiops/internal/store"
 	"archive/tar"
 	"archive/zip"
 	"bytes"
@@ -23,16 +24,15 @@ import (
 	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/objectstore"
-	"hiops/internal/store"
 )
 
 func TestKittingStructureAndModelResolve(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + artifact.PackageSchema + kitting.PackageWorkSchema + kitting.KittingWorkSchema); err != nil {
+	if _, err := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + artifact.PackageSchema + kitting.PackageWorkSchema + kitting.KittingWorkSchema + store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO ops_project_category_t(projectcode,name) VALUES('retail','零售');
- INSERT INTO legacy_deploy_project(id,name,version) VALUES ('engineering','工程','1.2.3.4'),
+	if _, err := db.Exec(`INSERT INTO delivery_project_categories(projectcode,name) VALUES('retail','零售');
+ INSERT INTO delivery_projects(id,name,version) VALUES ('engineering','工程','1.2.3.4'),
  ('engineering-vendor-solution','旧三级方案清单','1.2.3.4'),
  ('engineering-vendor-product','旧三级产品清单','1.2.3.4'),
  ('engineering-vendor-service','旧三级服务清单','1.2.3.4'),
@@ -94,7 +94,7 @@ func TestKittingStructureAndModelResolve(t *testing.T) {
 	call(foundation, input, "200")
 	call(foundation, input, "200")
 	var first, second string
-	query := `SELECT min(metadata->>'byname'),max(metadata->>'byname') FROM ` + store.LegacyTablePrefix + `package_versions WHERE metadata->>'projectcode'='retail'`
+	query := `SELECT min(metadata->>'byname'),max(metadata->>'byname') FROM delivery_package_versions WHERE metadata->>'projectcode'='retail'`
 	if err := db.QueryRow(query).Scan(&first, &second); err != nil || first != "1.2.3.4(retail)" || second != "1.2.3.4(retail1)" {
 		t.Fatalf("generated names %q %q (%v)", first, second, err)
 	}
@@ -117,7 +117,7 @@ func TestKittingStructureAndModelResolve(t *testing.T) {
 	var count int
 	var artifactPath string
 	if err := db.QueryRow(`SELECT count(*),max(metadata->>'origpath') FILTER(WHERE metadata->>'type'<>'json')
- FROM `+store.LegacyTablePrefix+`package_items WHERE version_id='engineering'`).Scan(&count, &artifactPath); err != nil || count != 2 || artifactPath != "1.2.3.4/retail/build/api/3.1/api.zip" {
+ FROM delivery_package_items WHERE version_id='engineering'`).Scan(&count, &artifactPath); err != nil || count != 2 || artifactPath != "1.2.3.4/retail/build/api/3.1/api.zip" {
 		t.Fatalf("platform projection: %d %q (%v)", count, artifactPath, err)
 	}
 
@@ -137,7 +137,7 @@ func TestKittingStructureAndModelResolve(t *testing.T) {
 		if wire.Str(out["message"]) != "不支持的清单格式" {
 			t.Fatalf("%s: expected message '不支持的清单格式', got %+v", tc.jsonPath, out)
 		}
-		if err := db.QueryRow(`SELECT count(*) FROM `+store.LegacyTablePrefix+`package_versions WHERE id=$1`, tc.id).Scan(&count); err != nil || count != 0 {
+		if err := db.QueryRow(`SELECT count(*) FROM delivery_package_versions WHERE id=$1`, tc.id).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("%s: rejected manifest wrote %d records (%v)", tc.jsonPath, count, err)
 		}
 	}
@@ -257,10 +257,10 @@ func TestKittingDocExamplesImportCheckAndTransfer(t *testing.T) {
 	slimRootFSList := extractDocJSONExample(t, docPath, "slim-rootfs-list")
 
 	db := isolatedDB(t)
-	if _, err := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + artifact.PackageSchema + kitting.PackageWorkSchema + kitting.KittingWorkSchema + preparation.PreparationSchema); err != nil {
+	if _, err := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + artifact.PackageSchema + kitting.PackageWorkSchema + kitting.KittingWorkSchema + preparation.PreparationSchema + store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO legacy_deploy_project(id,name,version) VALUES
+	if _, err := db.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES
  ('doc-standard','文档标准示例工程','1.2.0'),
  ('doc-slim','文档精简示例工程','1.2.0')`); err != nil {
 		t.Fatal(err)
@@ -426,7 +426,7 @@ func TestKittingDocExamplesImportCheckAndTransfer(t *testing.T) {
 	call(http.MethodPost, "check", stdReq, "200")
 	drain(5)
 	var checked int
-	if err := db.QueryRow(`SELECT count(*) FROM ` + store.LegacyTablePrefix + `package_items
+	if err := db.QueryRow(`SELECT count(*) FROM delivery_package_items
  WHERE version_id='doc-standard' AND metadata->>'isorigpackexist'='1'`).Scan(&checked); err != nil || checked != 5 {
 		t.Fatalf("standard source check: expected 5 verified items, got %d (%v)", checked, err)
 	}
@@ -463,7 +463,7 @@ func TestKittingDocExamplesImportCheckAndTransfer(t *testing.T) {
 	}
 	call(http.MethodPost, "check", slimReq, "200")
 	drain(5)
-	if err := db.QueryRow(`SELECT count(*) FROM ` + store.LegacyTablePrefix + `package_items
+	if err := db.QueryRow(`SELECT count(*) FROM delivery_package_items
  WHERE version_id='doc-slim' AND metadata->>'isorigpackexist'='1'`).Scan(&checked); err != nil || checked != 5 {
 		t.Fatalf("slim source check: expected 5 verified items, got %d (%v)", checked, err)
 	}
@@ -491,7 +491,7 @@ func TestKittingDocExamplesImportCheckAndTransfer(t *testing.T) {
 
 	// 3. Tampering with a file after import must fail source check with "摘要不一致",
 	// block push, and reject fresh resolve (audit 2026-12-09 problem 15).
-	if _, err := db.Exec(`INSERT INTO legacy_deploy_project(id, name, version, status) VALUES('doc-tampered', '篡改校验工程', '1.2.0', 'suspend')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO delivery_projects(id, name, version, status) VALUES('doc-tampered', '篡改校验工程', '1.2.0', 'suspend')`); err != nil {
 		t.Fatal(err)
 	}
 	tamperReq := wire.Object{"projectId": "doc-tampered", "version": "1.2.0", "jsonPath": "1.2.0/retail/package.json"}
@@ -504,7 +504,7 @@ func TestKittingDocExamplesImportCheckAndTransfer(t *testing.T) {
 	call(http.MethodPost, "check", tamperReq, "200")
 	drain(5)
 	var tamperState, tamperLog string
-	if err := db.QueryRow(`SELECT metadata->>'isorigpackexist', coalesce(metadata->>'log','') FROM `+store.LegacyTablePrefix+`package_items
+	if err := db.QueryRow(`SELECT metadata->>'isorigpackexist', coalesce(metadata->>'log','') FROM delivery_package_items
  WHERE version_id='doc-tampered' AND metadata->>'name'='orders-deploy.json'`).Scan(&tamperState, &tamperLog); err != nil {
 		t.Fatal(err)
 	}
@@ -518,7 +518,7 @@ func TestKittingDocExamplesImportCheckAndTransfer(t *testing.T) {
 		t.Fatalf("expected push of tampered kit to be rejected, got %+v", pushBlocked)
 	}
 	var queuedWork int
-	if err := db.QueryRow(`SELECT count(*) FROM ` + store.LegacyTablePrefix + `package_work w JOIN ` + store.LegacyTablePrefix + `package_items i ON i.id=w.item WHERE i.version_id='doc-tampered'`).Scan(&queuedWork); err != nil || queuedWork != 0 {
+	if err := db.QueryRow(`SELECT count(*) FROM delivery_package_works w JOIN delivery_package_items i ON i.id=w.item WHERE i.version_id='doc-tampered'`).Scan(&queuedWork); err != nil || queuedWork != 0 {
 		t.Fatalf("expected 0 queued push work after tamper rejection, got %d (%v)", queuedWork, err)
 	}
 

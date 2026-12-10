@@ -32,7 +32,7 @@ func (s *Server) ReconcileLegacyAppDeploy(ctx context.Context) error {
 func (s *Server) legacyAppDeployActorAllowed(ctx context.Context, actor string) (bool, error) {
 	root := s.platformServer()
 	var matched bool
-	err := root.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id
+	err := root.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
 WHERE m.project_id=$1 AND m.user_id=$2 AND m.role IN ('operator','admin') AND u.account_status='active')`, s.legacyProject(), actor).Scan(&matched)
 	return matched, err
 }
@@ -42,7 +42,7 @@ WHERE m.project_id=$1 AND m.user_id=$2 AND m.role IN ('operator','admin') AND u.
 func (s *Server) parameterDeploymentRole(ctx context.Context, tx *sql.Tx, actor string) (string, error) {
 	var role string
 	env := s.legacyProject()
-	err := tx.QueryRowContext(ctx, `SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
+	err := tx.QueryRowContext(ctx, `SELECT m.role FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
  WHERE m.project_id=$1 AND m.user_id=$2 AND m.role IN ('admin','operator') AND u.account_status='active'`, env, actor).Scan(&role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil

@@ -94,7 +94,7 @@ INSERT INTO audit_platform_logs(id,occurred_at,actor_id,actor_name,action,resour
 		t.Fatal(projects)
 	}
 	call("GET", logs, nil, nil, 401)
-	if _, err = db.Exec("UPDATE users SET is_admin=false WHERE id='initial-admin'; UPDATE memberships SET role='viewer' WHERE user_id='initial-admin'"); err != nil {
+	if _, err = db.Exec("UPDATE iam_users SET is_admin=false WHERE id='initial-admin'; UPDATE iam_memberships SET role='viewer' WHERE user_id='initial-admin'"); err != nil {
 		t.Fatal(err)
 	}
 	call("GET", lookup, nil, admin, 200)
@@ -139,7 +139,7 @@ func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 	if create["code"] != "200" {
 		t.Fatal(create)
 	}
-	if _, err = db.Exec("INSERT INTO legacy_deploy_service_list(id,service_name,template_match,app_id,deploy_type,test_type) VALUES('param-template','服务','service','svc','iac','0')"); err != nil {
+	if _, err = db.Exec("INSERT INTO delivery_services(id,service_name,template_match,app_id,deploy_type,test_type) VALUES('param-template','服务','service','svc','iac','0')"); err != nil {
 		t.Fatal(err)
 	}
 	step := map[string]any{"templateList": []map[string]string{{"id": "install", "name": "服务", "appid": "svc", "deployType": "iac", "serviceName": "服务", "mapping": "service"}}}
@@ -148,7 +148,7 @@ func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 		t.Fatal(prepared)
 	}
 	var count int
-	if err = db.QueryRow(`SELECT count(*) FROM legacy_deploy_parameter_version WHERE version_tag='project' AND parameter_type='global' AND batch_id=$1 AND key_name='env.token' AND encrypt_tag='1' AND key_value LIKE '`+httpx.LegacySecretPrefix+`%'`, create["data"]).Scan(&count); err != nil || count != 1 {
+	if err = db.QueryRow(`SELECT count(*) FROM delivery_parameter_versions WHERE version_tag='project' AND parameter_type='global' AND batch_id=$1 AND key_name='env.token' AND encrypt_tag='1' AND key_value LIKE '`+httpx.LegacySecretPrefix+`%'`, create["data"]).Scan(&count); err != nil || count != 1 {
 		t.Fatal("frozen encrypted snapshot", count, err)
 	}
 	secret["value"] = "********"
@@ -156,12 +156,12 @@ func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 	if v := hit("GET", param+"?extAppids=svc&key=env.token&decrypt=true", nil, 200)["data"].([]any)[0].(map[string]any)["value"]; v != "synthetic-parameter-secret" {
 		t.Fatal("decrypt after masked edit")
 	}
-	if _, err = db.Exec("UPDATE memberships SET role='viewer' WHERE project_id='main' AND user_id='initial-admin'"); err != nil {
+	if _, err = db.Exec("UPDATE iam_memberships SET role='viewer' WHERE project_id='main' AND user_id='initial-admin'"); err != nil {
 		t.Fatal(err)
 	}
 	hit("GET", param+"?extAppids=svc&decrypt=true", nil, 403)
 	hit("PUT", param, entry, 403)
-	if _, err = db.Exec("UPDATE memberships SET role='admin' WHERE project_id='main' AND user_id='initial-admin'"); err != nil {
+	if _, err = db.Exec("UPDATE iam_memberships SET role='admin' WHERE project_id='main' AND user_id='initial-admin'"); err != nil {
 		t.Fatal(err)
 	}
 	if hit("DELETE", param, secret, 200)["code"] != "200" {
@@ -170,7 +170,7 @@ func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 	if len(hit("GET", param+"?extAppids=svc&key=env.token", nil, 200)["data"].([]any)) != 0 {
 		t.Fatal("still current")
 	}
-	if err = db.QueryRow(`SELECT count(*) FROM legacy_deploy_parameter_version WHERE version_tag='project' AND batch_id=$1 AND key_name='env.token'`, create["data"]).Scan(&count); err != nil || count != 1 {
+	if err = db.QueryRow(`SELECT count(*) FROM delivery_parameter_versions WHERE version_tag='project' AND batch_id=$1 AND key_name='env.token'`, create["data"]).Scan(&count); err != nil || count != 1 {
 		t.Fatal("removed fixed history", err)
 	}
 }
@@ -223,11 +223,11 @@ func TestBasicScriptLibraryAndJobLogs(t *testing.T) {
 	if data := ok(call("GET", prefix+"/script?pageNum=1&pageSize=10", nil)).(map[string]any); data["total"] != float64(0) {
 		t.Fatal(data)
 	}
-	_, err = db.Exec(`INSERT INTO ops_job_t(job_oid,appid,job_name,status,timeout,apply_type) VALUES('j','main','交付','fail',20,0),('other','foreign','其他','running',20,0);
- INSERT INTO ops_job_log_t(id,job_oid,running_log) VALUES ('log','j','["开始"]');
- INSERT INTO ops_task_t(id,job_oid,status,task_type,order_by_task) VALUES('task','j','running','deploy',2),('start','j','succeeded','start',1);
- INSERT INTO ops_task_host_t(task_oid,host_name) VALUES('task','node-1');
- INSERT INTO ops_task_log_t(task_oid,status,executed_result) VALUES('task','running','["回执"]')`)
+	_, err = db.Exec(`INSERT INTO ops_jobs(job_oid,appid,job_name,status,timeout,apply_type) VALUES('j','main','交付','fail',20,0),('other','foreign','其他','running',20,0);
+ INSERT INTO ops_job_logs(id,job_oid,running_log) VALUES ('log','j','["开始"]');
+ INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task) VALUES('task','j','running','deploy',2),('start','j','succeeded','start',1);
+ INSERT INTO ops_task_hosts(task_oid,host_name) VALUES('task','node-1');
+ INSERT INTO ops_task_logs(task_oid,status,executed_result) VALUES('task','running','["回执"]')`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestBasicScriptLibraryAndJobLogs(t *testing.T) {
 	if call("GET", prefix+"/job/log?jobOid=other", nil)["code"] == "200" {
 		t.Fatal("foreign job leaked")
 	}
-	if _, err = db.Exec("UPDATE memberships SET role='viewer' WHERE project_id='main' AND user_id='initial-admin'"); err != nil {
+	if _, err = db.Exec("UPDATE iam_memberships SET role='viewer' WHERE project_id='main' AND user_id='initial-admin'"); err != nil {
 		t.Fatal(err)
 	}
 	identityRequest(t, h, "POST", prefix+"/script", entry, actor, 403, nil)
@@ -276,7 +276,7 @@ func TestSoftwareArchitectureAndReleaseRank(t *testing.T) {
 	}
 	// External microservice registry routes (applicationInfo/*) are removed in P3-08.
 	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/foundation/api/applicationInfo/queryMicroServices", map[string]string{"appid": "app-a"}, cookie, 404, nil)
-	if _, err = db.Exec("UPDATE memberships SET role='viewer' WHERE project_id='main' AND user_id='initial-admin'"); err != nil {
+	if _, err = db.Exec("UPDATE iam_memberships SET role='viewer' WHERE project_id='main' AND user_id='initial-admin'"); err != nil {
 		t.Fatal(err)
 	}
 	req("GET", software.SoftwareRankPath, nil, 403)

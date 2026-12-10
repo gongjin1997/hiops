@@ -60,7 +60,7 @@ func Rows(ctx context.Context, tx *sql.Tx, fields []wire.PreparationField, table
 			case time.Time:
 				item[f.Key] = wire.Date(&v)
 			case nil:
-				if strings.HasSuffix(f.Column, "_time") || strings.HasSuffix(f.Column, "_at") || f.Column == "batch_id" && table == "legacy_deploy_service_log" {
+				if strings.HasSuffix(f.Column, "_time") || strings.HasSuffix(f.Column, "_at") || f.Column == "batch_id" && table == "delivery_service_logs" {
 					item[f.Key] = nil
 				} else {
 					item[f.Key] = ""

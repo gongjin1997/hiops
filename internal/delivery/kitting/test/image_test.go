@@ -1,6 +1,7 @@
 package kitting_test
 
 import (
+	"hiops/internal/store"
 	"archive/tar"
 	"archive/zip"
 	"bytes"
@@ -22,7 +23,6 @@ import (
 	"hiops/internal/delivery/kitting"
 	"hiops/internal/delivery/kitting/oci"
 	"hiops/internal/delivery/wire"
-	"hiops/internal/store"
 )
 
 func TestKittingImageUploadReceivesRegistryDigest(t *testing.T) {
@@ -31,7 +31,7 @@ func TestKittingImageUploadReceivesRegistryDigest(t *testing.T) {
 		t.Skip("HIOPS_TEST_OCI_REGISTRY is unset")
 	}
 	db := isolatedDB(t)
-	if _, err := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + artifact.PackageSchema + kitting.PackageWorkSchema + kitting.KittingWorkSchema); err != nil {
+	if _, err := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + artifact.PackageSchema + kitting.PackageWorkSchema + kitting.KittingWorkSchema + store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
@@ -64,14 +64,13 @@ func TestKittingImageUploadReceivesRegistryDigest(t *testing.T) {
 	}
 	ref := strings.TrimPrefix(registry, "http://") + "/fixture/application:verified"
 	ociRef := strings.TrimPrefix(registry, "http://") + "/fixture/application:oci"
-	if _, err := db.Exec(`INSERT INTO legacy_deploy_project(id,name,version) VALUES('image-project','验证镜像','1.2.3.4');
- INSERT INTO ` + store.LegacyTablePrefix + `package_versions(id,metadata) VALUES('image-project','{"projectId":"image-project","version":"1.2.3.4"}');`); err != nil {
+	if _, err := db.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES('image-project','验证镜像','1.2.3.4');
+ INSERT INTO delivery_package_versions(id,metadata) VALUES('image-project','{"projectId":"image-project","version":"1.2.3.4"}');`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`package_items(id,version_id,metadata,sequence_no)
+	if _, err := db.Exec(`INSERT INTO delivery_package_items(id,version_id,metadata,sequence_no)
  VALUES('native-image','image-project',$1::jsonb,1),('wrong-image','image-project',$2::jsonb,2),
- ('oci-image','image-project',$3::jsonb,3)`,
-		wire.Document(wire.Object{"type": "docker-image", "origpath": "image.zip", "currpath": ref, "packcate": "K8S AMD Image"}),
+ ('oci-image','image-project',$3::jsonb,3)`, wire.Document(wire.Object{"type": "docker-image", "origpath": "image.zip", "currpath": ref, "packcate": "K8S AMD Image"}),
 		wire.Document(wire.Object{"type": "docker-image", "origpath": "image.zip", "currpath": ref, "packcate": "K8S ARM Image"}),
 		wire.Document(wire.Object{"type": "docker-image", "origpath": "full-image.tar.gz", "currpath": ociRef, "packcate": "K8S AMD Image"})); err != nil {
 		t.Fatal(err)
@@ -123,7 +122,7 @@ func TestKittingImageUploadReceivesRegistryDigest(t *testing.T) {
 	}
 	var success, rejected, ociState string
 	if err := db.QueryRow(`SELECT max(metadata->>'iscurrpackexist') FILTER(WHERE id='native-image'),
- max(metadata->>'iscurrpackexist') FILTER(WHERE id='wrong-image'),max(metadata->>'iscurrpackexist') FILTER(WHERE id='oci-image') FROM `+store.LegacyTablePrefix+`package_items`).Scan(&success, &rejected, &ociState); err != nil || success != "1" || rejected != "0" || ociState != "1" {
+ max(metadata->>'iscurrpackexist') FILTER(WHERE id='wrong-image'),max(metadata->>'iscurrpackexist') FILTER(WHERE id='oci-image') FROM delivery_package_items`).Scan(&success, &rejected, &ociState); err != nil || success != "1" || rejected != "0" || ociState != "1" {
 		t.Fatalf("image release receipts %q %q %q (%v)", success, rejected, ociState, err)
 	}
 	for _, tag := range []string{"verified", "oci"} {

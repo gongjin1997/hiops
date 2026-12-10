@@ -40,7 +40,7 @@ func (s *Service) CancelReleaseTransaction(ctx context.Context, project, id, act
 	var status string
 	var already bool
 	var application string
-	if err := tx.QueryRowContext(ctx, `SELECT status,cancel_requested,application FROM relay_releases WHERE id=$1 AND project_id=$2`, id, project).Scan(&status, &already, &application); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT status,cancel_requested,application FROM release_records WHERE id=$1 AND project_id=$2`, id, project).Scan(&status, &already, &application); err != nil {
 		return err
 	}
 	if err := s.AllowDeploy(ctx, tx, project, application, actor); err != nil {
@@ -52,15 +52,15 @@ func (s *Service) CancelReleaseTransaction(ctx context.Context, project, id, act
 	if status != "queued" && status != "running" {
 		return httpx.ReleaseConflict("发布已结束")
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE relay_releases SET cancel_requested=true,updated_at=clock_timestamp() WHERE id=$1`, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE release_records SET cancel_requested=true,updated_at=clock_timestamp() WHERE id=$1`, id); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
 WITH changed AS (
-	UPDATE relay_release_tasks SET status='cancelled',message='尚未安装，已取消',updated_at=clock_timestamp()
+	UPDATE release_tasks SET status='cancelled',message='尚未安装，已取消',updated_at=clock_timestamp()
 	WHERE release_id=$1 AND status='queued' AND NOT result_uncertain
 	RETURNING id,node_id,progress,message
-) INSERT INTO relay_release_events(release_id,task_id,node_id,kind,status,progress,message)
+) INSERT INTO release_events(release_id,task_id,node_id,kind,status,progress,message)
 SELECT $1,id,node_id,'task.cancelled','cancelled',progress,message FROM changed`, id); err != nil {
 		return err
 	}
@@ -123,7 +123,7 @@ func (s *Service) DeriveReleaseTransaction(ctx context.Context, project, source,
 	if existing, err := findReleaseRequest(ctx, tx, project, actor, key, fingerprint); err != nil || existing != "" {
 		return existing, false, err
 	}
-	parent, err := readRelease(tx.QueryRowContext(ctx, `SELECT `+releaseColumns+` FROM relay_releases WHERE project_id=$1 AND id=$2`, project, source))
+	parent, err := readRelease(tx.QueryRowContext(ctx, `SELECT `+releaseColumns+` FROM release_records WHERE project_id=$1 AND id=$2`, project, source))
 	if err != nil {
 		return "", false, err
 	}
@@ -161,17 +161,17 @@ func (s *Service) DeriveReleaseTransaction(ctx context.Context, project, source,
 func storedReleasePayload(ctx context.Context, tx *sql.Tx, project, id string) (ReleasePayload, error) {
 	var p ReleasePayload
 	err := tx.QueryRowContext(ctx, `SELECT artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,package_format
-FROM relay_releases WHERE project_id=$1 AND id=$2`, project, id).Scan(&p.ArtifactID, &p.ArtifactName, &p.ArtifactVersion, &p.Filename, &p.SHA256, &p.Size, &p.ConfigVersionID, &p.Config, &p.ConfigSHA256, &p.PackageFormat)
+FROM release_records WHERE project_id=$1 AND id=$2`, project, id).Scan(&p.ArtifactID, &p.ArtifactName, &p.ArtifactVersion, &p.Filename, &p.SHA256, &p.Size, &p.ConfigVersionID, &p.Config, &p.ConfigSHA256, &p.PackageFormat)
 	return p, err
 }
 
 func deriveTargets(ctx context.Context, tx *sql.Tx, source ReleaseRecord, operation string) ([]ReleaseTarget, string, error) {
 	rows, err := tx.QueryContext(ctx, `
 SELECT t.node_id,n.name,t.id,t.status,COALESCE(t.previous_release_id,''),COALESCE(i.task_id,''),n.environment,
-       EXISTS(SELECT 1 FROM relay_release_tasks q JOIN relay_releases qr ON qr.id=q.release_id
+       EXISTS(SELECT 1 FROM release_tasks q JOIN release_records qr ON qr.id=q.release_id
           WHERE q.node_id=t.node_id AND q.queue_seq>t.queue_seq AND qr.application=$2 AND qr.environment=$3)
-FROM relay_release_tasks t JOIN nodes n ON n.id=t.node_id AND n.project_id=$4
-LEFT JOIN relay_release_installations i ON i.node_id=t.node_id AND i.application=$2 AND i.environment=$3
+FROM release_tasks t JOIN node_agents n ON n.id=t.node_id AND n.project_id=$4
+LEFT JOIN release_installations i ON i.node_id=t.node_id AND i.application=$2 AND i.environment=$3
 WHERE t.release_id=$1 ORDER BY t.queue_seq`, source.ID, source.Application, source.Environment, source.ProjectID)
 	if err != nil {
 		return nil, "", err
@@ -222,12 +222,12 @@ func refreshRelease(ctx context.Context, tx *sql.Tx, id string) error {
 	if err := tx.QueryRowContext(ctx, `
 SELECT r.status,r.cancel_requested,count(t.id),count(*) FILTER(WHERE t.status='queued'),count(*) FILTER(WHERE t.status='running'),
 count(*) FILTER(WHERE t.status='succeeded'),count(*) FILTER(WHERE t.status='failed'),count(*) FILTER(WHERE t.status='cancelled')
-FROM relay_releases r LEFT JOIN relay_release_tasks t ON t.release_id=r.id WHERE r.id=$1 GROUP BY r.id`, id).
+FROM release_records r LEFT JOIN release_tasks t ON t.release_id=r.id WHERE r.id=$1 GROUP BY r.id`, id).
 		Scan(&current, &cancel, &total, &queued, &running, &succeeded, &failed, &cancelled); err != nil {
 		return err
 	}
 	next := releaseAggregate(current, cancel, total, queued, running, succeeded, failed, cancelled)
-	if _, err := tx.ExecContext(ctx, `UPDATE relay_releases SET status=$2,updated_at=clock_timestamp() WHERE id=$1`, id, next); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE release_records SET status=$2,updated_at=clock_timestamp() WHERE id=$1`, id, next); err != nil {
 		return err
 	}
 	if next != current {

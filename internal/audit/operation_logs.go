@@ -67,7 +67,7 @@ func (s operationLogService) operationLogs(w http.ResponseWriter, r *http.Reques
   CASE
     WHEN e.action='legacy.system.menu.POST' AND e.resource_id='` + httpx.LegacyPrefix + `/system/api/menu' THEN 'MenuItemServiceImpl'
   END AS legacy_method
- FROM audit_platform_logs e LEFT JOIN users u ON u.id=e.actor_id
+ FROM audit_platform_logs e LEFT JOIN iam_users u ON u.id=e.actor_id
  UNION ALL SELECT -2*e.id AS id,
   coalesce(u.username, nullif(e.actor_name,''), e.actor_id) AS username,
   e.action AS operation,
@@ -91,7 +91,7 @@ func (s operationLogService) operationLogs(w http.ResponseWriter, r *http.Reques
     WHEN e.action LIKE 'component.template.%' THEN 'ComponentTemplateController'
     WHEN e.action LIKE 'legacy.salt.%' THEN 'SaltController'
   END AS legacy_method
- FROM audit_env_events e LEFT JOIN users u ON u.id=e.actor_id
+ FROM audit_env_events e LEFT JOIN iam_users u ON u.id=e.actor_id
  ) t WHERE ($1='' OR operation=$1 OR ($1='add' AND legacy_method IS NOT NULL))
  AND (nullif($2,'')::timestamptz IS NULL OR created_date>=nullif($2,'')::timestamptz)
  AND (nullif($3,'')::timestamptz IS NULL OR created_date<=nullif($3,'')::timestamptz)`

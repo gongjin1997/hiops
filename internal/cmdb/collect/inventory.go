@@ -133,9 +133,8 @@ func ProjectNodeInventory(ctx context.Context, tx *sql.Tx, project, scope, id, n
 		return nil
 	}
 	var uniqueNode bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE id=$1 AND project_id=$2 AND disabled_at IS NULL AND name=$3 AND address=$4)
- AND NOT EXISTS(SELECT 1 FROM nodes WHERE id<>$1 AND project_id=$2 AND disabled_at IS NULL AND name=$3 AND address=$4)`,
-		id, project, name, address).Scan(&uniqueNode); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agents WHERE id=$1 AND project_id=$2 AND disabled_at IS NULL AND name=$3 AND address=$4)
+ AND NOT EXISTS(SELECT 1 FROM node_agents WHERE id<>$1 AND project_id=$2 AND disabled_at IS NULL AND name=$3 AND address=$4)`, id, project, name, address).Scan(&uniqueNode); err != nil {
 		return err
 	}
 	if !uniqueNode {

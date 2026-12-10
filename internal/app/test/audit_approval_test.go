@@ -226,7 +226,7 @@ func TestApprovalCenterAllFourTypesSoDPoliciesAndNotifications(t *testing.T) {
 	// 2. Changes: approve, reject, and accept (with SoD)!
 	// =========================================================================
 	if _, err := db.Exec(`
-INSERT INTO change_plans(id,project_id,requester,intent_key,fingerprint,spec,state,revision)
+INSERT INTO release_change_plans(id,project_id,requester,intent_key,fingerprint,spec,state,revision)
 VALUES
  ('chg-appr-1','main','initial-admin','ik-1','fp-1','{"name":"生产变更一","application":"order","environment":"production","rationale":"发布新版本"}','submitted',1),
  ('chg-appr-2','main','initial-admin','ik-2','fp-2','{"name":"生产变更二","application":"order","environment":"production","rationale":"待驳回"}','submitted',1)`); err != nil {
@@ -241,7 +241,7 @@ VALUES
 	identityRequest(t, h, "POST", "/api/v1/environments/main/approvals/change/chg-appr-2/decision", map[string]any{
 		"action": "reject", "reason": "缺少回滚预案", "revision": 1,
 	}, admin2, 200, nil)
-	if _, err := db.Exec(`UPDATE change_plans SET state='review' WHERE id='chg-appr-1'`); err != nil {
+	if _, err := db.Exec(`UPDATE release_change_plans SET state='review' WHERE id='chg-appr-1'`); err != nil {
 		t.Fatal(err)
 	}
 	identityRequest(t, h, "POST", "/api/v1/environments/main/approvals/change/chg-appr-1/decision", map[string]any{
@@ -279,12 +279,12 @@ INSERT INTO flow_steps(project_id,run_id,key,kind,state,reason) VALUES
 	// 4. Resource requests: approve, reject, and revoke (with SoD)!
 	// =========================================================================
 	if _, err := db.Exec(`
-INSERT INTO inventory_groups(project_id,id,tree,name) VALUES('main','bg-1','business','核心业务'),('main','rg-1','resource','生产池');
-INSERT INTO inventory_models(project_id,id,name,fields) VALUES('main','mod-host','主机','[]');
-INSERT INTO inventory_assets(project_id,id,model_id,name,external_key,environment,business_group,resource_group,attrs) VALUES
+INSERT INTO cmdb_inventory_groups(project_id,id,tree,name) VALUES('main','bg-1','business','核心业务'),('main','rg-1','resource','生产池');
+INSERT INTO cmdb_inventory_models(project_id,id,name,fields) VALUES('main','mod-host','主机','[]');
+INSERT INTO cmdb_inventory_assets(project_id,id,model_id,name,external_key,environment,business_group,resource_group,attrs) VALUES
  ('main','asset-1','mod-host','app-node-01','ext-1','production','bg-1','rg-1','{}'),
  ('main','asset-2','mod-host','app-node-02','ext-2','production','bg-1','rg-1','{}');
-INSERT INTO inventory_requests(project_id,id,asset_id,requester,purpose,state,actor,reason) VALUES
+INSERT INTO approval_resource_requests(project_id,id,asset_id,requester,purpose,state,actor,reason) VALUES
  ('main','req-1','asset-1','initial-admin','扩容使用','requested','initial-admin','扩容使用'),
  ('main','req-2','asset-2','initial-admin','测试申请','requested','initial-admin','测试申请');`); err != nil {
 		t.Fatal(err)
@@ -913,7 +913,7 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	var adminHash string
-	if err := db.QueryRow(`SELECT password_hash FROM users WHERE id='initial-admin'`).Scan(&adminHash); err != nil {
+	if err := db.QueryRow(`SELECT password_hash FROM iam_users WHERE id='initial-admin'`).Scan(&adminHash); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := legacyDB.Exec(`INSERT INTO projects(id,name) VALUES('main','默认环境') ON CONFLICT DO NOTHING`); err != nil {
@@ -996,6 +996,15 @@ INSERT INTO ` + store.LegacyTablePrefix + `deployment_doc(family,id,payload) VAL
  ('` + store.LegacyTablePrefix + `stack_config_work','cw-v138','{"id":"cw-v138","appId":"main","state":"done"}');
 INSERT INTO ` + store.LegacyTablePrefix + `appmodel_runtime_work(job_id,app_id,actor,binding,action,sealed_inputs)
  VALUES('st-v138','main','initial-admin','b1','deploy','\x01'::bytea);
+INSERT INTO ` + store.LegacyTablePrefix + `operation_risk_policies(project_id,operation,enabled,updated_by)
+ VALUES('main','ops.basic.sendfile',true,'initial-admin') ON CONFLICT DO NOTHING;
+UPDATE ` + store.LegacyTablePrefix + `account_directory SET department='基础运维部',description='系统管理员' WHERE user_id='initial-admin';
+INSERT INTO project_apps(project_id,slug,name,restricted) VALUES('main','v140-app','V140应用',true) ON CONFLICT DO NOTHING;
+INSERT INTO app_deploy_grants(project_id,application,user_id) VALUES('main','v140-app','initial-admin') ON CONFLICT DO NOTHING;
+INSERT INTO ` + store.LegacyTableObjectStoreConfig + `(id,name,host,cache_path,access_keyid,secret_accesskey,created_by)
+ VALUES('store-v139','源存储','https://store.example.invalid','/tmp','\x01'::bytea,'\x02'::bytea,'initial-admin') ON CONFLICT DO NOTHING;
+INSERT INTO ops_project_category_t(projectcode,name,` + store.LegacyColSourceStore + `,` + store.LegacyColTargetStore + `)
+ VALUES('cat-v139','分类V139','store-v139','store-v139') ON CONFLICT DO NOTHING;
 `); err != nil {
 		t.Fatal(err)
 	}
@@ -1006,7 +1015,7 @@ INSERT INTO ` + store.LegacyTablePrefix + `appmodel_runtime_work(job_id,app_id,a
 	legacyH := legacySrv.Handler(nil)
 	legacyAdmin := loginProjectionUser(t, legacyH, "admin")
 
-	// All retired legacy audit, dead historical, and pre-split CMDB tables must be dropped after v134/v135/v137.
+	// All retired legacy audit, dead historical, pre-split, and merged tables must be dropped after v134..v140.
 	for _, retired := range []string{
 		"audit_events", "sys_operationlog_t", "account_events", "inventory_history",
 		"external_identities", "legacy_portal_identity_key", store.LegacyTablePrefix + "menu_i18n",
@@ -1014,11 +1023,26 @@ INSERT INTO ` + store.LegacyTablePrefix + `appmodel_runtime_work(job_id,app_id,a
 		"foundation_notify_message", "project_service_config", "project_service_config_history",
 		"project_service_parameter", "project_third_party_dltask", "hiops_sql_versions",
 		"legacy_cmdb_documents", "legacy_config_center_docs", store.LegacyTablePrefix + "deployment_doc",
+		store.LegacyTablePrefix + "operation_risk_policies", store.LegacyTablePrefix + "account_directory",
+		"app_deploy_grants", "relay_schema_versions",
 	} {
 		var exists bool
 		if err := legacyDB.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, retired).Scan(&exists); err != nil || exists {
 			t.Fatalf("expected retired table %s to be dropped, exists=%v err=%v", retired, exists, err)
 		}
+	}
+	// Assert ZERO tables/views/indexes/sequences/functions/triggers with legacy prefixes or _t suffix remain in schema.
+	var legacyObjCount int
+	if err := legacyDB.QueryRow(`SELECT
+ (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+  WHERE n.nspname=current_schema() AND NOT c.relispartition
+    AND (c.relname ~ '^(` + store.LegacyTablePrefix + `|legacy_|relay_)' OR c.relname ~ '_t$'))
+ + (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+    WHERE n.nspname=current_schema() AND p.proname ~ '^(` + store.LegacyTablePrefix + `|legacy_|relay_)')
+ + (SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname=current_schema() AND NOT t.tgisinternal AND NOT c.relispartition
+      AND t.tgname ~ '^(` + store.LegacyTablePrefix + `|legacy_|relay_)')`).Scan(&legacyObjCount); err != nil || legacyObjCount != 0 {
+		t.Fatalf("expected 0 remaining legacy DB objects after v140, got %d err=%v", legacyObjCount, err)
 	}
 	// Verify migrated records (including v134/v135/v137 stragglers, inventory_history, external_identities, and all 12 CMDB tables) survived intact.
 	var migSW auditSearchResp
@@ -1064,8 +1088,14 @@ INSERT INTO ` + store.LegacyTablePrefix + `appmodel_runtime_work(job_id,app_id,a
  AND EXISTS(SELECT 1 FROM deploy_stack_groups WHERE id='sg-v138')
  AND EXISTS(SELECT 1 FROM deploy_stack_entries WHERE id='se-v138')
  AND EXISTS(SELECT 1 FROM deploy_stack_config_works WHERE id='cw-v138')
- AND EXISTS(SELECT 1 FROM pg_constraint WHERE conname='deploy_runtime_works_stack_fkey')`).Scan(&stragglerCheck); err != nil || !stragglerCheck {
-		t.Fatalf("v134/v135/v137 straggler/split preservation check failed: %v", err)
+ AND EXISTS(SELECT 1 FROM deploy_runtime_works WHERE job_id='st-v138')
+ AND EXISTS(SELECT 1 FROM pg_constraint WHERE conname='deploy_runtime_works_stack_fkey')
+ AND EXISTS(SELECT 1 FROM approval_policies WHERE project_id='main' AND operation='file.dispatch' AND enabled)
+ AND EXISTS(SELECT 1 FROM iam_users WHERE id='initial-admin' AND account_number>0 AND department='基础运维部' AND description='系统管理员')
+ AND EXISTS(SELECT 1 FROM iam_bindings WHERE scope_type='application' AND scope_env_id='main' AND scope_id='v140-app' AND subject_id='initial-admin')
+ AND EXISTS(SELECT 1 FROM delivery_project_categories WHERE projectcode='cat-v139' AND source_store='store-v139' AND target_store='store-v139')
+ AND EXISTS(SELECT 1 FROM store_schema_versions WHERE version=140)`).Scan(&stragglerCheck); err != nil || !stragglerCheck {
+		t.Fatalf("v134..v140 straggler/split/rename preservation check failed: %v", err)
 	}
 }
 

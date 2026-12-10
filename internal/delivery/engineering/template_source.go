@@ -65,7 +65,7 @@ type engineeringProjectTemplate struct{ id, version, description string }
 
 func (s *Service) templateProject(ctx context.Context, id string) (engineeringProjectTemplate, error) {
 	var info engineeringProjectTemplate
-	e := s.DB.QueryRowContext(ctx, `SELECT id,coalesce(version,''),coalesce(description,'') FROM legacy_deploy_project WHERE id=$1`, id).Scan(&info.id, &info.version, &info.description)
+	e := s.DB.QueryRowContext(ctx, `SELECT id,coalesce(version,''),coalesce(description,'') FROM delivery_projects WHERE id=$1`, id).Scan(&info.id, &info.version, &info.description)
 	if errors.Is(e, sql.ErrNoRows) {
 		return info, basicInvalid("工程不存在")
 	}

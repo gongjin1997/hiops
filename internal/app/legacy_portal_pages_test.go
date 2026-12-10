@@ -99,7 +99,7 @@ func TestReleasedPortalReadsAndWrites(t *testing.T) {
 	}
 	del, _ := json.Marshal(map[string]any{"id": id})
 	call("DELETE", httpx.LegacyPrefix+"/system/api/menu", string(del), 200)
-	if _, e = db.Exec(`INSERT INTO ops_job_t(job_oid,job_name,appid,status,timeout,apply_type,created_date) VALUES('j1','交付校验','main','success',15,1,now()),('j2','另一个应用','other','fail',15,1,now()); INSERT INTO ops_script_t(id,appid,authority) VALUES('s1','main',1),('s2','other',0),('s3','other',1);
+	if _, e = db.Exec(`INSERT INTO ops_jobs(job_oid,job_name,appid,status,timeout,apply_type,created_date) VALUES('j1','交付校验','main','success',15,1,now()),('j2','另一个应用','other','fail',15,1,now()); INSERT INTO ops_scripts(id,appid,authority) VALUES('s1','main',1),('s2','other',0),('s3','other',1);
  INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,filename,storage_location,source) VALUES('f1','main','main','repository','file','file','main/file','S3File');`); e != nil {
 		t.Fatal(e)
 	}

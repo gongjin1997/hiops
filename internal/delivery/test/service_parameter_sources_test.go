@@ -1,6 +1,7 @@
 package delivery_test
 
 import (
+	"hiops/internal/store"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -28,13 +29,13 @@ func parameterImportFixtureScope() delivery.ParameterImportScope {
 
 func TestServiceParameterSourcesAndApplicationResolution(t *testing.T) {
 	db := isolatedDB(t)
-	if _, e := db.Exec(delivery.PreparationSchema + delivery.SpecificationSchema + delivery.ParameterImportSchema + delivery.ParameterImportWorkSchema + configcenter.UnifiedDictionarySchema); e != nil {
+	if _, e := db.Exec(delivery.PreparationSchema + delivery.SpecificationSchema + delivery.ParameterImportSchema + delivery.ParameterImportWorkSchema + configcenter.UnifiedDictionarySchema + store.EnvTableRenamesDDL); e != nil {
 		t.Fatal(e)
 	}
-	_, e := db.Exec(`INSERT INTO legacy_deploy_project(id,name,version) VALUES('delivery','test','5.2');
- INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('delivery','{"9":{"preserved":true}}');
+	_, e := db.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES('delivery','test','5.2');
+ INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('delivery','{"9":{"preserved":true}}');
  INSERT INTO config_dictionaries(id,namespace,item_type,code,name,value) VALUES('rule','delivery','data','parameter.version.encrypt.keyword','parameter.version.encrypt.keyword','password');
- INSERT INTO legacy_deploy_service_specification(id,service_name,app_id,template_match,parameter_name,cpu_apply,cpu_limit,memory_apply,memory_limit,node_apply)
+ INSERT INTO delivery_service_specifications(id,service_name,app_id,template_match,parameter_name,cpu_apply,cpu_limit,memory_apply,memory_limit,node_apply)
  VALUES('spec','api','app','x','Web','100m','500m','200Mi','500Mi',2)`)
 	if e != nil {
 		t.Fatal(e)
@@ -96,16 +97,16 @@ func TestServiceParameterSourcesAndApplicationResolution(t *testing.T) {
 	}
 	var raw, stored string
 	var count int
-	if e := db.QueryRow("SELECT deploy_preparation FROM legacy_deploy_progress WHERE id='delivery'").Scan(&raw); e != nil {
+	if e := db.QueryRow("SELECT deploy_preparation FROM delivery_project_progresses WHERE id='delivery'").Scan(&raw); e != nil {
 		t.Fatal(e)
 	}
 	if !strings.Contains(raw, "preserved") || strings.Count(raw, `"status":"success"`) != 2 || !strings.Contains(raw, `"status":"fail"`) || strings.Contains(raw, "fixture-private-value") || !strings.Contains(raw, "serviceParameterUpdate") {
 		t.Fatal("invalid job result: retained history, success/failure receipts or secret masking")
 	}
-	if e := db.QueryRow("SELECT key_value FROM legacy_deploy_parameter_version WHERE key_name='password'").Scan(&stored); e != nil || !strings.HasPrefix(stored, wire.ProtectedGlobalPrefix) {
+	if e := db.QueryRow("SELECT key_value FROM delivery_parameter_versions WHERE key_name='password'").Scan(&stored); e != nil || !strings.HasPrefix(stored, wire.ProtectedGlobalPrefix) {
 		t.Fatal("expected protected storage", e)
 	}
-	if e := db.QueryRow("SELECT count(*) FROM legacy_deploy_parameter_version").Scan(&count); e != nil || count != 4 {
+	if e := db.QueryRow("SELECT count(*) FROM delivery_parameter_versions").Scan(&count); e != nil || count != 4 {
 		t.Fatal("dedup", count, e)
 	}
 	messages := hit("POST", parameter.IntegrationParamFilesPath, []string{base + "nested/a.json", "", base + "nested/b.xlsx"}, "operator", true)["data"].([]any)

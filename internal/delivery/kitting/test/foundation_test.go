@@ -1,6 +1,7 @@
 package kitting_test
 
 import (
+	"hiops/internal/store"
 	"archive/zip"
 	"bytes"
 	"context"
@@ -22,12 +23,11 @@ import (
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
-	"hiops/internal/store"
 )
 
 func TestKittingFoundationStructureStagesAndMovesZIP(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + artifact.PackageSchema + kitting.PackageWorkSchema + kitting.KittingWorkSchema); err != nil {
+	if _, err := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + artifact.PackageSchema + kitting.PackageWorkSchema + kitting.KittingWorkSchema + store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}
 	var zipBuffer bytes.Buffer
@@ -147,7 +147,7 @@ func TestKittingFoundationStructureStagesAndMovesZIP(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		if _, e = db.Exec(`INSERT INTO ops_obsconfig_t(id,name,host,access_keyid,secret_accesskey,cache_path,created_by)
+		if _, e = db.Exec(`INSERT INTO delivery_object_stores(id,name,host,access_keyid,secret_accesskey,cache_path,created_by)
  VALUES($1,$1,$2,$3,$4,'','fixture')`, id, s3.URL, access, secret); e != nil {
 			t.Fatal(e)
 		}
@@ -158,7 +158,7 @@ func TestKittingFoundationStructureStagesAndMovesZIP(t *testing.T) {
  VALUES('notes-rule','release-set','Release Notes','signed/{deploy_version}/{service}/',
  '[{"scope":"version","mapfield":"version","varname":"deploy_version"},
  {"scope":"package","mapfield":"path","splitrule":"/,0","varname":"service"}]'::jsonb,'fixture','fixture');
- INSERT INTO ops_project_category_t(projectcode,name,source_bucket,target_bucket,` + store.LegacyColSourceStore + `,` + store.LegacyColTargetStore + `,rulesetid)
+ INSERT INTO delivery_project_categories(projectcode,name,source_bucket,target_bucket,source_store,target_store,rulesetid)
  VALUES('kitting','制品工程','origin','target','kitting-source','kitting-target','release-set');`); err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestKittingFoundationStructureStagesAndMovesZIP(t *testing.T) {
 	sourceZIP := string(files["/origin/source/api/1/bundle/nested/archive.txt"])
 	mu.Unlock()
 	var sourceState string
-	if err := db.QueryRow(`SELECT metadata->>'isorigpackexist' FROM `+store.LegacyTablePrefix+`package_items
+	if err := db.QueryRow(`SELECT metadata->>'isorigpackexist' FROM delivery_package_items
  WHERE version_id=$1 AND metadata->>'iszippack'='1'`, id).Scan(&sourceState); err != nil ||
 		sourceState != "1" || sourceZIP != "foundation-archive-data" {
 		t.Fatalf("source archive result %q %q (%v)", sourceState, sourceZIP, err)
@@ -223,7 +223,7 @@ func TestKittingFoundationStructureStagesAndMovesZIP(t *testing.T) {
 	var state string
 	checkStatus := func(want string) {
 		t.Helper()
-		err := db.QueryRow("SELECT metadata->>'iscurrpackexist' FROM "+store.LegacyTablePrefix+"package_items WHERE version_id=$1 AND metadata->>'origpath'='source/api/1/notes.txt'", id).Scan(&state)
+		err := db.QueryRow("SELECT metadata->>'iscurrpackexist' FROM delivery_package_items WHERE version_id=$1 AND metadata->>'origpath'='source/api/1/notes.txt'", id).Scan(&state)
 		if err != nil || state != want {
 			t.Fatalf("notes status %q, want %q: %v", state, want, err)
 		}
@@ -234,7 +234,7 @@ func TestKittingFoundationStructureStagesAndMovesZIP(t *testing.T) {
 	hideTarget = false
 	delete(files, "/origin/source/api/1/notes.txt")
 	mu.Unlock()
-	if _, err := db.Exec("UPDATE " + store.LegacyTablePrefix + "package_work SET expires=clock_timestamp()-interval '1 second'"); err != nil {
+	if _, err := db.Exec("UPDATE delivery_package_works SET expires=clock_timestamp()-interval '1 second'"); err != nil {
 		t.Fatal(err)
 	}
 	drain(1)

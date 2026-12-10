@@ -11,7 +11,6 @@ import (
 	"hiops/internal/delivery"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
-	"hiops/internal/store"
 )
 
 func TestV535SpecificationsHistorySwitchExpansionAndOpLogPostgres(t *testing.T) {
@@ -43,7 +42,7 @@ func TestV535SpecificationsHistorySwitchExpansionAndOpLogPostgres(t *testing.T) 
 	}
 
 	// Seed a service catalog record so specification validation succeeds.
-	if _, err := s.DB.Exec(`INSERT INTO legacy_deploy_service_list(id,service_name,app_id,template_match,created_by,last_updated_by,created_time,last_updated_time)
+	if _, err := s.DB.Exec(`INSERT INTO delivery_services(id,service_name,app_id,template_match,created_by,last_updated_by,created_time,last_updated_time)
  VALUES('cat-v535-1','订单服务',$1,'stack-order','admin','admin',now(),now())`, app); err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +259,7 @@ func TestV535ThirdPartyKittingMinIOSigV4AndEnvRegistryPrivateTLSPostgres(t *test
 	admin := loginProjectionUser(t, h, "admin")
 
 	// Seed a deployment project for resolveModelKitting.
-	if _, err := s.DB.Exec(`INSERT INTO legacy_deploy_project(id,name,"version",created_by,last_updated_by,created_time,last_updated_time)
+	if _, err := s.DB.Exec(`INSERT INTO delivery_projects(id,name,"version",created_by,last_updated_by,created_time,last_updated_time)
  VALUES('proj-v535-1','V535 Kit',$1,'admin','admin',now(),now())`, version); err != nil {
 		t.Fatal(err)
 	}
@@ -280,12 +279,12 @@ func TestV535ThirdPartyKittingMinIOSigV4AndEnvRegistryPrivateTLSPostgres(t *test
 	}
 
 	var tpItemCount int
-	if err := s.DB.QueryRow(`SELECT count(*) FROM ` + store.LegacyTablePrefix + `package_items WHERE version_id='proj-v535-1' AND metadata->>'thirdParty'='true'`).Scan(&tpItemCount); err != nil || tpItemCount != 2 {
-		t.Fatalf("expected 2 third-party items in "+store.LegacyTablePrefix+"package_items, got count=%d err=%v", tpItemCount, err)
+	if err := s.DB.QueryRow(`SELECT count(*) FROM delivery_package_items WHERE version_id='proj-v535-1' AND metadata->>'thirdParty'='true'`).Scan(&tpItemCount); err != nil || tpItemCount != 2 {
+		t.Fatalf("expected 2 third-party items in delivery_package_items, got count=%d err=%v", tpItemCount, err)
 	}
 
 	var tpCount int
-	if err := s.DB.QueryRow(`SELECT count(*) FROM project_third_party WHERE version=$1`, version).Scan(&tpCount); err != nil || tpCount != 2 {
+	if err := s.DB.QueryRow(`SELECT count(*) FROM delivery_third_party_packages WHERE version=$1`, version).Scan(&tpCount); err != nil || tpCount != 2 {
 		t.Fatalf("expected 2 project_third_party rows, got count=%d err=%v", tpCount, err)
 	}
 

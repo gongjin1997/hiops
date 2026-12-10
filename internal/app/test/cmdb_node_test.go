@@ -13,7 +13,7 @@ import (
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/node/salt"
-	"hiops/internal/store"
+
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -176,26 +176,26 @@ func TestHostAssetAggregationMasterDataMigrationAndRetireGuards(t *testing.T) {
 	// =========================================================================
 	// Seed a Go Agent node, Salt master + minion binding, and full native inventory records.
 	goToken := "p404-node-token-0123456789abcdef"
-	if _, err := db.Exec(`INSERT INTO nodes(id,project_id,name,address,environment,token_hash,last_seen) VALUES
+	if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,last_seen) VALUES
  ('node-p404-host','main','core-app-01','10.88.1.10','staging',$1,now()),
  ('node-p404-native','main','native-host-01','10.88.2.20','staging',$1,now())`, tokenDigest(goToken)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`
-INSERT INTO inventory_groups(project_id,id,tree,parent_id,name) VALUES
+INSERT INTO cmdb_inventory_groups(project_id,id,tree,parent_id,name) VALUES
  ('main','inv-biz-root','business',NULL,'支付业务'),
  ('main','inv-biz-set','business','inv-biz-root','清算集群'),
  ('main','inv-biz-mod','business','inv-biz-set','网关模块'),
  ('main','inv-res-ent','resource',NULL,'原生企业'),
  ('main','inv-res-reg','resource','inv-res-ent','原生区域'),
  ('main','inv-res-zone','resource','inv-res-reg','原生安全域');
-INSERT INTO inventory_models(project_id,id,name,fields) VALUES
+INSERT INTO cmdb_inventory_models(project_id,id,name,fields) VALUES
  ('main','mod-host','服务器主机','[{"key":"rack","type":"text","required":true},{"key":"cores","type":"number","required":false}]'),
  ('main','mod-switch','网络交换机','[{"key":"vendor","type":"text","required":true},{"key":"ports","type":"number","required":true},{"key":"managed","type":"boolean","required":true}]');
-INSERT INTO inventory_assets(project_id,id,model_id,name,external_key,environment,business_group,resource_group,node_id,attrs,revision) VALUES
+INSERT INTO cmdb_inventory_assets(project_id,id,model_id,name,external_key,environment,business_group,resource_group,node_id,attrs,revision) VALUES
  ('main','inv-asset-host-1','mod-host','native-host-01','ext-host-1','staging','inv-biz-mod','inv-res-zone','node-p404-native','{"rack":"R01","cores":16}',2),
  ('main','inv-asset-sw-1','mod-switch','core-sw-01','ext-sw-1','staging','inv-biz-mod','inv-res-zone',NULL,'{"vendor":"H3C","ports":48,"managed":true}',1);
-INSERT INTO inventory_assets(project_id,id,model_id,name,external_key,environment,business_group,resource_group,node_id,attrs,revision,retired_at) VALUES
+INSERT INTO cmdb_inventory_assets(project_id,id,model_id,name,external_key,environment,business_group,resource_group,node_id,attrs,revision,retired_at) VALUES
  ('main','inv-asset-host-retired','mod-host','retired-native-01','ext-host-ret','staging','inv-biz-mod','inv-res-zone',NULL,'{"rack":"R99","ip":"10.88.2.99"}',3,now());
 CREATE TABLE IF NOT EXISTS inventory_history(seq bigserial PRIMARY KEY,project_id text NOT NULL,object_id text NOT NULL,actor text NOT NULL,action text NOT NULL,reason text NOT NULL,revision integer NOT NULL,at timestamptz NOT NULL DEFAULT now());
 INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision) VALUES
@@ -212,7 +212,7 @@ INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision)
 		"address":  "10.88.3.30",
 	}, admin, 201, &saltHostView)
 	var masterID int64
-	if err := db.QueryRow(`INSERT INTO ` + store.LegacyTablePrefix + `master_configs(address,endpoint,username,secret,properties,creator,updater)
+	if err := db.QueryRow(`INSERT INTO node_salt_masters(address,endpoint,username,secret,properties,creator,updater)
 		VALUES('10.88.3.1'::inet,'https://salt.internal:8000','salt','\x00'::bytea,'{}'::jsonb,'initial-admin','initial-admin') RETURNING id`).Scan(&masterID); err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision)
 		saltHostView.ID, strconv.FormatInt(masterID, 10)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
+	if _, err := db.Exec(`INSERT INTO node_salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
 		VALUES('main',$1,'salt-app-01','10.88.3.30',$2,'minion-salt-01','initial-admin')`, saltHostView.ID, masterID); err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +353,7 @@ INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision)
 	}, admin, 409, nil)
 
 	// Return the resource request so no active request remains.
-	if _, err := db.Exec(`UPDATE inventory_requests SET state='returned', revision=revision+1 WHERE id=$1`, reqView.ID); err != nil {
+	if _, err := db.Exec(`UPDATE approval_resource_requests SET state='returned', revision=revision+1 WHERE id=$1`, reqView.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -361,39 +361,39 @@ INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision)
 	if _, err := db.Exec(`
 INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body)
  VALUES('art-p404','main','main','release','pay-svc','1.0.0','pay.bin','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',3,'inline','inline://art-p404','Release','abc'::bytea);
-INSERT INTO ` + store.LegacyTablePrefix + `config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version)
+INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version)
  VALUES('cfg-p404','main','main','staging','staging','pay-cfg','release',1);
-INSERT INTO ` + store.LegacyTablePrefix + `config_revision(file_id,revision,version_id,contents,content_encoding)
+INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
  VALUES('cfg-p404',1,'cfgv-p404',convert_to('k=v','UTF8'),'utf8');
-INSERT INTO relay_releases(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,operation,requested_by,request_hash)
+INSERT INTO release_records(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,operation,requested_by,request_hash)
  VALUES('rel-p404','main','r1','pay-svc','staging','art-p404','pay-svc','1.0.0','pay.bin','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',3,'cfgv-p404','k=v','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','deploy','initial-admin','hash1');
-INSERT INTO relay_release_tasks(id,release_id,node_id,node_name,status)
+INSERT INTO release_tasks(id,release_id,node_id,node_name,status)
  VALUES('relt-p404','rel-p404','node-p404-host','core-app-01','running');`); err != nil {
 		t.Fatal(err)
 	}
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
 		"status": "retired", "reason": "尝试在发布任务运行中退役",
 	}, admin, 409, nil)
-	if _, err := db.Exec(`UPDATE relay_release_tasks SET status='succeeded' WHERE id='relt-p404'`); err != nil {
+	if _, err := db.Exec(`UPDATE release_tasks SET status='succeeded' WHERE id='relt-p404'`); err != nil {
 		t.Fatal(err)
 	}
 
 	// Guard 4: Cannot retire while an in-flight ops job target exists.
 	if _, err := db.Exec(`
-INSERT INTO ops_job_t(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by)
+INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by)
  VALUES('job-p404','check','main','runscript','running','{}',300,0,'initial-admin','initial-admin');
-INSERT INTO ops_task_t(id,job_oid,status,task_type,order_by_task,timeout_second)
+INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second)
  VALUES('task-p404','job-p404','running','runscript',1,300);
-INSERT INTO ` + store.LegacyTablePrefix + `basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
+INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
  VALUES('job-p404','runscript','{}','initial-admin','fp-p404',now()+interval '5 minutes');
-INSERT INTO ` + store.LegacyTablePrefix + `basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
+INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
  VALUES('bt-p404','job-p404','task-p404','node-p404-host','core-app-01','10.88.1.10','staging','h',1,'running','agent');`); err != nil {
 		t.Fatal(err)
 	}
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
 		"status": "retired", "reason": "尝试在运维作业运行中退役",
 	}, admin, 409, nil)
-	if _, err := db.Exec(`UPDATE ` + store.LegacyTablePrefix + `basic_targets SET status='success' WHERE id='bt-p404'`); err != nil {
+	if _, err := db.Exec(`UPDATE ops_basic_targets SET status='success' WHERE id='bt-p404'`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -574,7 +574,7 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 
 	// 3. Enroll web-01 as a Go Agent node and run agent WITHOUT HIOPS_AGENT_REPORT_INVENTORY env var (default ON).
 	nodeToken := "p303-inventory-agent-token-0123456789"
-	if _, err := db.Exec(`INSERT INTO nodes(id,project_id,name,address,environment,token_hash)
+	if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
  VALUES('p303-node-1','main','web-01','10.20.1.15','staging',$1)`, tokenDigest(nodeToken)); err != nil {
 		t.Fatal(err)
 	}
@@ -701,7 +701,7 @@ func TestRegisteredNodeInventoryAndCMDBRescanPostgres(t *testing.T) {
 	}
 	db := freshIntegrationDB(t, dsn)
 	if _, err := db.Exec(cmdb.Schema + "\n" + cmdb.InventoryRetentionSchema + "\n" + cmdb.SplitSchema + `
-CREATE TABLE nodes (
+CREATE TABLE node_agents (
  id text PRIMARY KEY,project_id text NOT NULL,name text NOT NULL,address text,environment text NOT NULL,
  token_hash text NOT NULL,disabled_at timestamptz,last_seen timestamptz);
 INSERT INTO cmdb_instances(kind,id,payload)
@@ -713,9 +713,8 @@ INSERT INTO cmdb_instances(kind,id,payload)
 		id, secret string
 		disabled   bool
 	}{{"registered-node", "fixture-node-secret", false}, {"disabled-node", "fixture-disabled-secret", true}} {
-		_, err := db.Exec(`INSERT INTO nodes(id,project_id,name,address,environment,token_hash,disabled_at)
- VALUES($1,'asset-env','asset-a','192.0.2.32','staging',$2,CASE WHEN $3 THEN now() END)`,
-			node.id, releaseHash([]byte(node.secret)), node.disabled)
+		_, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,disabled_at)
+ VALUES($1,'asset-env','asset-a','192.0.2.32','staging',$2,CASE WHEN $3 THEN now() END)`, node.id, releaseHash([]byte(node.secret)), node.disabled)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -753,7 +752,7 @@ INSERT INTO cmdb_instances(kind,id,payload)
 		t.Fatalf("invalid reports wrote %d records (%v)", count, err)
 	}
 	var lastSeen sql.NullTime
-	if err := db.QueryRow("SELECT last_seen FROM nodes WHERE id='registered-node'").Scan(&lastSeen); err != nil || lastSeen.Valid {
+	if err := db.QueryRow("SELECT last_seen FROM node_agents WHERE id='registered-node'").Scan(&lastSeen); err != nil || lastSeen.Valid {
 		t.Fatalf("invalid report changed heartbeat: %v (%v)", lastSeen, err)
 	}
 
@@ -777,7 +776,7 @@ INSERT INTO cmdb_instances(kind,id,payload)
 		Scan(&arch, &memory, &application); err != nil || arch != "arm64" || memory != "1048576" || application != "asset-app" {
 		t.Fatalf("scanned asset: architecture=%q memory=%q application=%q (%v)", arch, memory, application, err)
 	}
-	if _, err := db.Exec(`UPDATE nodes SET name='asset-b',address='192.0.2.33' WHERE id='registered-node';
+	if _, err := db.Exec(`UPDATE node_agents SET name='asset-b',address='192.0.2.33' WHERE id='registered-node';
 INSERT INTO cmdb_instances(kind,id,payload)
 VALUES('cmdb_host_t','asset-b','{"id":"asset-b","appid":"asset-app","host_name":"asset-b","host_innerip":"192.0.2.33"}')`); err != nil {
 		t.Fatal(err)
@@ -800,7 +799,7 @@ func TestIncidentEpisodeAndIsolation(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, e = db.ExecContext(ctx, "INSERT INTO nodes(id,project_id,name,environment,address,token_hash,last_seen) VALUES ('n1','main','local','staging','loopback','unused',now()-interval '10 minutes')")
+	_, e = db.ExecContext(ctx, "INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen) VALUES ('n1','main','local','staging','loopback','unused',now()-interval '10 minutes')")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -810,30 +809,30 @@ func TestIncidentEpisodeAndIsolation(t *testing.T) {
 			t.Fatal(e)
 		}
 		var actual int
-		if e := db.QueryRow("SELECT count(*) FROM ops_incidents WHERE project_id='main'").Scan(&actual); e != nil || actual != count {
+		if e := db.QueryRow("SELECT count(*) FROM observe_incidents WHERE project_id='main'").Scan(&actual); e != nil || actual != count {
 			t.Fatalf("incidents %d want %d err %v", actual, count, e)
 		}
 	}
 	check(1)
 	check(1)
-	if _, e = db.Exec("UPDATE ops_incidents SET state='closed' WHERE project_id='main'"); e != nil {
+	if _, e = db.Exec("UPDATE observe_incidents SET state='closed' WHERE project_id='main'"); e != nil {
 		t.Fatal(e)
 	}
 	check(1)
-	if _, e = db.Exec("UPDATE nodes SET last_seen=now() WHERE id='n1'"); e != nil {
+	if _, e = db.Exec("UPDATE node_agents SET last_seen=now() WHERE id='n1'"); e != nil {
 		t.Fatal(e)
 	}
 	check(1)
 	var at sql.NullTime
-	if e = db.QueryRow("SELECT source_resolved_at FROM ops_incidents").Scan(&at); e != nil || !at.Valid {
+	if e = db.QueryRow("SELECT source_resolved_at FROM observe_incidents").Scan(&at); e != nil || !at.Valid {
 		t.Fatal("missing resolution")
 	}
-	if _, e = db.Exec("UPDATE nodes SET last_seen=now()-interval '5 minutes' WHERE id='n1'"); e != nil {
+	if _, e = db.Exec("UPDATE node_agents SET last_seen=now()-interval '5 minutes' WHERE id='n1'"); e != nil {
 		t.Fatal(e)
 	}
 	check(2)
 	var wrong int
-	if e = db.QueryRow("SELECT count(*) FROM ops_incidents WHERE project_id='other'").Scan(&wrong); e != nil || wrong != 0 {
+	if e = db.QueryRow("SELECT count(*) FROM observe_incidents WHERE project_id='other'").Scan(&wrong); e != nil || wrong != 0 {
 		t.Fatal("scope mix")
 	}
 }

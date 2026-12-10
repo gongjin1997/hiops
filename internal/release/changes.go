@@ -89,7 +89,7 @@ type changeBatch struct {
 	State     string `json:"state"`
 }
 
-const changeQuery = `SELECT p.id,p.requester,u.name,p.state,p.revision,p.next_batch,COALESCE(p.active_release,''),COALESCE(r.status,''),p.spec,p.created_at FROM change_plans p JOIN users u ON u.id=p.requester LEFT JOIN relay_releases r ON r.id=p.active_release `
+const changeQuery = `SELECT p.id,p.requester,u.name,p.state,p.revision,p.next_batch,COALESCE(p.active_release,''),COALESCE(r.status,''),p.spec,p.created_at FROM release_change_plans p JOIN iam_users u ON u.id=p.requester LEFT JOIN release_records r ON r.id=p.active_release `
 
 func scanChange(row interface{ Scan(...any) error }) (changePlan, error) {
 	var p changePlan
@@ -158,7 +158,7 @@ func (s *Service) changesDetail(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, e)
 		return
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT d.action,COALESCE(u.name,d.actor),d.reason,d.revision,d.created_at FROM change_decisions d LEFT JOIN users u ON u.id=d.actor WHERE d.plan_id=$1 ORDER BY d.revision`, p.ID)
+	rows, e := tx.QueryContext(ctx, `SELECT d.action,COALESCE(u.name,d.actor),d.reason,d.revision,d.created_at FROM release_change_decisions d LEFT JOIN iam_users u ON u.id=d.actor WHERE d.plan_id=$1 ORDER BY d.revision`, p.ID)
 	if e != nil {
 		httpx.ChangeHTTP(w, e)
 		return
@@ -179,7 +179,7 @@ func (s *Service) changesDetail(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, e)
 		return
 	}
-	rows, e = tx.QueryContext(ctx, "SELECT b.batch,b.release_id,r.status FROM change_batches b JOIN relay_releases r ON r.id=b.release_id WHERE b.plan_id=$1 ORDER BY b.batch", p.ID)
+	rows, e = tx.QueryContext(ctx, "SELECT b.batch,b.release_id,r.status FROM release_change_batches b JOIN release_records r ON r.id=b.release_id WHERE b.plan_id=$1 ORDER BY b.batch", p.ID)
 	if e != nil {
 		httpx.ChangeHTTP(w, e)
 		return
@@ -209,7 +209,7 @@ func AuthorizeChange(ctx context.Context, tx *sql.Tx, project, id, requested str
 	return store.AuthorizeChange(ctx, tx, project, id, requested, &httpx.ReleaseError{Status: 403, Message: "无权执行当前变更操作"})
 }
 func recordDecision(ctx context.Context, tx *sql.Tx, p changePlan, project, actor, action, reason string) error {
-	_, e := tx.ExecContext(ctx, "INSERT INTO change_decisions(plan_id,actor,action,reason,revision) VALUES($1,$2,$3,$4,$5)", p.ID, actor, action, reason, p.Revision)
+	_, e := tx.ExecContext(ctx, "INSERT INTO release_change_decisions(plan_id,actor,action,reason,revision) VALUES($1,$2,$3,$4,$5)", p.ID, actor, action, reason, p.Revision)
 	if e != nil {
 		return e
 	}
@@ -270,7 +270,7 @@ func (s *Service) changesCreate(w http.ResponseWriter, r *http.Request) {
 	spec, _ := json.Marshal(c)
 	fp := ReleaseHash(spec)
 	var existing, prior string
-	e = tx.QueryRowContext(ctx, "SELECT id,fingerprint FROM change_plans WHERE project_id=$1 AND requester=$2 AND intent_key=$3", project, a.ID, k).Scan(&existing, &prior)
+	e = tx.QueryRowContext(ctx, "SELECT id,fingerprint FROM release_change_plans WHERE project_id=$1 AND requester=$2 AND intent_key=$3", project, a.ID, k).Scan(&existing, &prior)
 	if e == nil {
 		if fp != prior {
 			httpx.Fail(w, 409, "同一请求键已用于其他变更内容")
@@ -303,7 +303,7 @@ func (s *Service) changesCreate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	p := changePlan{ID: store.UID(), State: "submitted", Revision: 1}
-	_, e = tx.ExecContext(ctx, "INSERT INTO change_plans(id,project_id,requester,intent_key,fingerprint,spec,state) VALUES($1,$2,$3,$4,$5,$6,'submitted')", p.ID, project, a.ID, k, fp, string(spec))
+	_, e = tx.ExecContext(ctx, "INSERT INTO release_change_plans(id,project_id,requester,intent_key,fingerprint,spec,state) VALUES($1,$2,$3,$4,$5,$6,'submitted')", p.ID, project, a.ID, k, fp, string(spec))
 	if e == nil {
 		e = recordDecision(ctx, tx, p, project, a.ID, "submit", c.Rationale)
 	}
@@ -363,7 +363,7 @@ func (s *Service) changesAct(w http.ResponseWriter, r *http.Request) {
 	raw, _ := json.Marshal(cmd)
 	fp := ReleaseHash(raw)
 	var old string
-	e = tx.QueryRowContext(ctx, "SELECT fingerprint FROM change_command_keys WHERE plan_id=$1 AND actor=$2 AND key=$3", id, a.ID, k).Scan(&old)
+	e = tx.QueryRowContext(ctx, "SELECT fingerprint FROM release_change_command_keys WHERE plan_id=$1 AND actor=$2 AND key=$3", id, a.ID, k).Scan(&old)
 	if e == nil {
 		if old != fp {
 			httpx.Fail(w, 409, "重复的请求键包含不同指令")
@@ -415,7 +415,7 @@ func (s *Service) changesAct(w http.ResponseWriter, r *http.Request) {
 			httpx.ChangeHTTP(w, e)
 			return
 		}
-		if _, e = tx.ExecContext(ctx, "SELECT set_config('relay.change_plan',$1,true)", id); e != nil {
+		if _, e = tx.ExecContext(ctx, "SELECT set_config('hiops.change_plan',$1,true)", id); e != nil {
 			httpx.ChangeHTTP(w, e)
 			return
 		}
@@ -424,7 +424,7 @@ func (s *Service) changesAct(w http.ResponseWriter, r *http.Request) {
 			httpx.ChangeHTTP(w, e)
 			return
 		}
-		if _, e = tx.ExecContext(ctx, "INSERT INTO change_batches VALUES($1,$2,$3)", id, p.Next, release); e != nil {
+		if _, e = tx.ExecContext(ctx, "INSERT INTO release_change_batches VALUES($1,$2,$3)", id, p.Next, release); e != nil {
 			httpx.ChangeHTTP(w, e)
 			return
 		}
@@ -470,9 +470,9 @@ func (s *Service) changesAct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.Revision++
-	_, e = tx.ExecContext(ctx, "UPDATE change_plans SET revision=$2,state=$3,next_batch=$4,active_release=NULLIF($5,''),updated_at=now() WHERE id=$1", id, p.Revision, p.State, p.Next, p.Active)
+	_, e = tx.ExecContext(ctx, "UPDATE release_change_plans SET revision=$2,state=$3,next_batch=$4,active_release=NULLIF($5,''),updated_at=now() WHERE id=$1", id, p.Revision, p.State, p.Next, p.Active)
 	if e == nil {
-		_, e = tx.ExecContext(ctx, "INSERT INTO change_command_keys VALUES($1,$2,$3,$4)", id, a.ID, k, fp)
+		_, e = tx.ExecContext(ctx, "INSERT INTO release_change_command_keys VALUES($1,$2,$3,$4)", id, a.ID, k, fp)
 	}
 	if e == nil {
 		e = recordDecision(ctx, tx, p, project, a.ID, cmd.Action, cmd.Reason)

@@ -6,7 +6,6 @@ import (
 	"strconv"
 
 	"hiops/internal/keyring"
-	"hiops/internal/store"
 )
 
 // ProbeRegisteredMaster reads the selected environment's stored master.
@@ -14,7 +13,7 @@ import (
 func ProbeRegisteredMaster(ctx context.Context, db *sql.DB, environment, key string, id, revision int64) (bool, error) {
 	var m masterProbe
 	err := db.QueryRowContext(ctx, `SELECT id,revision,endpoint,host(address),username,
- coalesce(properties->>'authmodule','pam'),secret FROM `+store.LegacyTablePrefix+`master_configs WHERE id=$1 AND revision=$2`, id, revision).
+ coalesce(properties->>'authmodule','pam'),secret FROM node_salt_masters WHERE id=$1 AND revision=$2`, id, revision).
 		Scan(&m.id, &m.revision, &m.endpoint, &m.ip, &m.user, &m.module, &m.secret)
 	if err != nil {
 		return false, err
@@ -31,7 +30,7 @@ func ProbeRegisteredMaster(ctx context.Context, db *sql.DB, environment, key str
 	if ok {
 		state = "ok"
 	}
-	res, err := db.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"master_configs SET state=$3,running=$3 WHERE id=$1 AND revision=$2", m.id, m.revision, state)
+	res, err := db.ExecContext(ctx, "UPDATE node_salt_masters SET state=$3,running=$3 WHERE id=$1 AND revision=$2", m.id, m.revision, state)
 	if err != nil {
 		return false, err
 	}

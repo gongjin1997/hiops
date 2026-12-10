@@ -37,7 +37,7 @@ func RegisterSources(m *http.ServeMux, base wire.Service, wrap func(http.Handler
 	wire.MountExact(m, wrap, "POST", serviceParameterSelect, func(w http.ResponseWriter, r *http.Request) {
 		project := r.URL.Query().Get("projectId")
 		var version string
-		if err := s.DB.QueryRowContext(r.Context(), "SELECT version FROM legacy_deploy_project WHERE id=$1", project).Scan(&version); err != nil {
+		if err := s.DB.QueryRowContext(r.Context(), "SELECT version FROM delivery_projects WHERE id=$1", project).Scan(&version); err != nil {
 			wire.Write(w, r, wire.Bad("交付工程不存在"))
 			return
 		}
@@ -255,7 +255,7 @@ func StoreFileParameters(base wire.Service, tx *sql.Tx, r *http.Request, rows []
 
 func ParameterStage(tx *sql.Tx, ctx context.Context, id string) (wire.Object, wire.Object, error) {
 	var raw string
-	err := tx.QueryRowContext(ctx, "SELECT coalesce(deploy_preparation,'{}') FROM legacy_deploy_progress WHERE id=$1 FOR UPDATE", id).Scan(&raw)
+	err := tx.QueryRowContext(ctx, "SELECT coalesce(deploy_preparation,'{}') FROM delivery_project_progresses WHERE id=$1 FOR UPDATE", id).Scan(&raw)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -278,7 +278,7 @@ func decodeParameterStage(raw string) (wire.Object, wire.Object, error) {
 }
 
 func WriteParameterStage(tx *sql.Tx, ctx context.Context, project, user string, prep wire.Object) error {
-	_, err := tx.ExecContext(ctx, `UPDATE legacy_deploy_progress SET deploy_preparation=$2,last_updated_by=$3,last_updated_time=clock_timestamp() WHERE id=$1`, project, wire.Document(prep), user)
+	_, err := tx.ExecContext(ctx, `UPDATE delivery_project_progresses SET deploy_preparation=$2,last_updated_by=$3,last_updated_time=clock_timestamp() WHERE id=$1`, project, wire.Document(prep), user)
 	return err
 }
 
@@ -299,7 +299,7 @@ func queueParameterFiles(tx *sql.Tx, r *http.Request, opts wire.Options, files [
 		return wire.Result{}, err
 	}
 	var version string
-	err = tx.QueryRowContext(ctx, "SELECT version FROM legacy_deploy_project WHERE id=$1 FOR SHARE", project).Scan(&version)
+	err = tx.QueryRowContext(ctx, "SELECT version FROM delivery_projects WHERE id=$1 FOR SHARE", project).Scan(&version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return wire.Bad("交付工程不存在"), nil
 	}
@@ -345,7 +345,7 @@ func queueParameterFiles(tx *sql.Tx, r *http.Request, opts wire.Options, files [
 		if status != "" && !strings.EqualFold(status, "noImport") {
 			continue
 		}
-		res, e := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`service_parameter_import_work(project,file_path,version,actor,environment,application,source_binding)
+		res, e := tx.ExecContext(ctx, `INSERT INTO delivery_parameter_import_works(project,file_path,version,actor,environment,application,source_binding)
  VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(project,file_path) DO NOTHING`, project, f, version, user, scope.Environment, scope.Application, binding)
 		if e != nil {
 			return wire.Result{}, e

@@ -37,9 +37,8 @@ func applySaltHostObservation(ctx context.Context, tx *sql.Tx, project, app, act
 		return false, nil
 	}
 	var nativeExists bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes
- WHERE project_id=$1 AND disabled_at IS NULL AND (lower(name)=lower($2) OR address=$3))`,
-		project, observation.HostName, observation.HostIP).Scan(&nativeExists); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agents
+ WHERE project_id=$1 AND disabled_at IS NULL AND (lower(name)=lower($2) OR address=$3))`, project, observation.HostName, observation.HostIP).Scan(&nativeExists); err != nil {
 		return false, err
 	}
 	if nativeExists {

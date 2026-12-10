@@ -1,6 +1,7 @@
 package kitting_test
 
 import (
+	"hiops/internal/store"
 	"archive/tar"
 	"bytes"
 	"crypto/sha256"
@@ -18,7 +19,6 @@ import (
 	"hiops/internal/delivery/kitting"
 	"hiops/internal/delivery/kitting/oci"
 	"hiops/internal/delivery/wire"
-	"hiops/internal/store"
 )
 
 func testImageParts(t *testing.T, raw []byte) map[string][]byte {
@@ -48,7 +48,7 @@ func TestKittingRestoresOnlyDeclaredLayersAndPublishesOriginalManifest(t *testin
 		t.Skip("HIOPS_TEST_OCI_REGISTRY is unset")
 	}
 	db := isolatedDB(t)
-	if _, e := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + artifact.PackageSchema + kitting.PackageWorkSchema + kitting.KittingWorkSchema); e != nil {
+	if _, e := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + artifact.PackageSchema + kitting.PackageWorkSchema + kitting.KittingWorkSchema + store.EnvTableRenamesDDL); e != nil {
 		t.Fatal(e)
 	}
 	root := t.TempDir()
@@ -73,7 +73,7 @@ func TestKittingRestoresOnlyDeclaredLayersAndPublishesOriginalManifest(t *testin
 	targetHost := strings.TrimPrefix(registry, "http://")
 	addItem := func(version, id string, fields wire.Object) {
 		t.Helper()
-		exec("INSERT INTO "+store.LegacyTablePrefix+"package_items(id,version_id,metadata,sequence_no) VALUES($1,$2,$3,1)", id, version, wire.Document(fields))
+		exec("INSERT INTO delivery_package_items(id,version_id,metadata,sequence_no) VALUES($1,$2,$3,1)", id, version, wire.Document(fields))
 	}
 	fetch := func(tag string) ([]byte, string, int) {
 		t.Helper()
@@ -110,13 +110,13 @@ func TestKittingRestoresOnlyDeclaredLayersAndPublishesOriginalManifest(t *testin
 			t.Fatal(worked, e)
 		}
 		var state string
-		if e := db.QueryRow("SELECT metadata->>'iscurrpackexist' FROM "+store.LegacyTablePrefix+"package_items WHERE id=$1", id).Scan(&state); e != nil || (state == "1") != want {
+		if e := db.QueryRow("SELECT metadata->>'iscurrpackexist' FROM delivery_package_items WHERE id=$1", id).Scan(&state); e != nil || (state == "1") != want {
 			t.Fatal(state, e)
 		}
 	}
 	for _, v := range []string{"nobase", "withbase"} {
-		exec("INSERT INTO legacy_deploy_project(id,name,version) VALUES($1,$1,'1')", v)
-		exec(`INSERT INTO `+store.LegacyTablePrefix+`package_versions(id,metadata) VALUES($1,jsonb_build_object('projectId',$1::text,'operateType','revert','version','1'))`, v)
+		exec("INSERT INTO delivery_projects(id,name,version) VALUES($1,$1,'1')", v)
+		exec(`INSERT INTO delivery_package_versions(id,metadata) VALUES($1,jsonb_build_object('projectId',$1::text,'operateType','revert','version','1'))`, v)
 	}
 	base := ociImageFixture(t)
 	write("base.tar", base)

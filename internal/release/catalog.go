@@ -182,7 +182,7 @@ func (s *Service) catalogListNodes(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+CatalogNodeColumns+` FROM nodes
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+CatalogNodeColumns+` FROM node_agents
 		WHERE project_id=$1 AND ($2='' OR environment=$2)
 		ORDER BY environment, name, id`, r.PathValue("project"), strings.TrimSpace(r.URL.Query().Get("environment")))
 	if err != nil {
@@ -242,10 +242,9 @@ func (s *Service) catalogCreateNode(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `INSERT INTO nodes
+	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `INSERT INTO node_agents
 		(id,project_id,name,environment,address,token_hash)
-		VALUES ($1,$2,$3,$4,$5,$6) RETURNING `+CatalogNodeColumns,
-		store.UID(), projectID, input.Name, input.Environment, input.Address, hash))
+		VALUES ($1,$2,$3,$4,$5,$6) RETURNING `+CatalogNodeColumns, store.UID(), projectID, input.Name, input.Environment, input.Address, hash))
 	if catalogConflict(err) {
 		httpx.Fail(w, http.StatusConflict, "此环境已有同名节点")
 		return
@@ -279,7 +278,7 @@ func (s *Service) catalogOfflineNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var active bool
-	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM relay_release_tasks t JOIN relay_releases r ON r.id=t.release_id WHERE r.project_id=$1 AND t.node_id=$2 AND t.status IN ('running','queued'))", projectID, id).Scan(&active); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM release_tasks t JOIN release_records r ON r.id=t.release_id WHERE r.project_id=$1 AND t.node_id=$2 AND t.status IN ('running','queued'))", projectID, id).Scan(&active); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
@@ -287,7 +286,7 @@ func (s *Service) catalogOfflineNode(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 409, "节点仍有在途任务，请先处理任务再停用")
 		return
 	}
-	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `UPDATE nodes
+	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `UPDATE node_agents
 		SET disabled_at=COALESCE(disabled_at,now())
 		WHERE project_id=$1 AND id=$2 RETURNING `+CatalogNodeColumns, projectID, id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -322,7 +321,7 @@ func (s *Service) catalogRotateNode(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `UPDATE nodes SET token_hash=$3,disabled_at=NULL,last_seen=NULL
+	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `UPDATE node_agents SET token_hash=$3,disabled_at=NULL,last_seen=NULL
 		WHERE project_id=$1 AND id=$2 RETURNING `+CatalogNodeColumns, projectID, id, hash))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "节点不存在")
@@ -381,8 +380,8 @@ func (s *Service) catalogListConfigs(w http.ResponseWriter, r *http.Request) {
 	items := make([]catalogConfig, 0)
 	err = s.withEnvTables(ctx, tx, projectID, false, func() error {
 		rows, err := tx.QueryContext(ctx, `SELECT f.id, f.file_name, f.environment, r.revision, r.version_id, r.contents, r.content_encoding
- FROM `+store.LegacyTablePrefix+`config_file f
- JOIN `+store.LegacyTablePrefix+`config_revision r ON r.file_id=f.id AND r.revision=f.current_version
+ FROM config_files f
+ JOIN config_file_revisions r ON r.file_id=f.id AND r.revision=f.current_version
  WHERE f.file_kind='release' AND f.project_id=$1 AND ($2='' OR f.environment=$2)
  ORDER BY f.environment, f.file_name, f.id`, projectID, envFilter)
 		if err != nil {
@@ -425,8 +424,8 @@ func (s *Service) catalogConfigHistory(w http.ResponseWriter, r *http.Request) {
 	items := make([]catalogConfig, 0)
 	err = s.withEnvTables(ctx, tx, projectID, false, func() error {
 		rows, err := tx.QueryContext(ctx, `SELECT f.id, f.file_name, f.environment, r.revision, r.version_id, r.contents, r.content_encoding
- FROM `+store.LegacyTablePrefix+`config_file f
- JOIN `+store.LegacyTablePrefix+`config_revision r ON r.file_id=f.id
+ FROM config_files f
+ JOIN config_file_revisions r ON r.file_id=f.id
  WHERE f.file_kind='release' AND f.project_id=$1 AND f.id=$2
  ORDER BY r.revision DESC`, projectID, cfgID)
 		if err != nil {
@@ -465,10 +464,9 @@ func catalogContentValid(content *string) bool {
 }
 
 func insertCatalogConfig(ctx context.Context, tx *sql.Tx, projectID string, config catalogConfig) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`config_revision
+	_, err := tx.ExecContext(ctx, `INSERT INTO config_file_revisions
 		(file_id,revision,version_id,contents,content_encoding,created_by)
-		VALUES ($1,$2,$3,$4,'utf8','')`,
-		config.ID, config.Version, config.VersionID, []byte(config.Content))
+		VALUES ($1,$2,$3,$4,'utf8','')`, config.ID, config.Version, config.VersionID, []byte(config.Content))
 	return err
 }
 
@@ -508,11 +506,10 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 		VersionID: store.UID(), Content: *input.Content}
 	var conflict bool
 	err = s.withEnvTables(ctx, tx, projectID, true, func() error {
-		row, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`config_file
+		row, err := tx.ExecContext(ctx, `INSERT INTO config_files
 			(id,appid,project_id,group_name,environment,file_name,file_kind,description,current_version,created_by,updated_by)
 			SELECT $1,$2,$2,$3,$3,$4,'release','',1,$5,$5 WHERE NOT EXISTS
-			(SELECT 1 FROM `+store.LegacyTablePrefix+`config_file WHERE appid=$2 AND group_name=$3 AND file_name=$4)`,
-			config.ID, projectID, config.Environment, config.Name, actor.ID)
+			(SELECT 1 FROM config_files WHERE appid=$2 AND group_name=$3 AND file_name=$4)`, config.ID, projectID, config.Environment, config.Name, actor.ID)
 		if catalogConflict(err) {
 			conflict = true
 			return nil
@@ -528,10 +525,9 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 			conflict = true
 			return nil
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`config_revision
+		_, err = tx.ExecContext(ctx, `INSERT INTO config_file_revisions
 			(file_id,revision,version_id,contents,content_encoding,created_by)
-			VALUES ($1,1,$2,$3,'utf8',$4)`,
-			config.ID, config.VersionID, []byte(config.Content), actor.ID)
+			VALUES ($1,1,$2,$3,'utf8',$4)`, config.ID, config.VersionID, []byte(config.Content), actor.ID)
 		return err
 	})
 	if conflict {
@@ -576,15 +572,13 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	statusCode := 0
 	statusMsg := ""
 	err = s.withEnvTables(ctx, tx, projectID, true, func() error {
-		err := tx.QueryRowContext(ctx, `UPDATE `+store.LegacyTablePrefix+`config_file
+		err := tx.QueryRowContext(ctx, `UPDATE config_files
 			SET current_version=current_version+1, updated_by=$4, updated_at=now()
 			WHERE file_kind='release' AND project_id=$1 AND id=$2 AND current_version=$3
-			RETURNING file_name,environment,current_version`,
-			projectID, id, input.ExpectedVersion, actor.ID).Scan(&config.Name, &config.Environment, &config.Version)
+			RETURNING file_name,environment,current_version`, projectID, id, input.ExpectedVersion, actor.ID).Scan(&config.Name, &config.Environment, &config.Version)
 		if errors.Is(err, sql.ErrNoRows) {
 			var current int
-			err = tx.QueryRowContext(ctx, "SELECT current_version FROM "+store.LegacyTablePrefix+"config_file WHERE file_kind='release' AND project_id=$1 AND id=$2",
-				projectID, id).Scan(&current)
+			err = tx.QueryRowContext(ctx, "SELECT current_version FROM config_files WHERE file_kind='release' AND project_id=$1 AND id=$2", projectID, id).Scan(&current)
 			if errors.Is(err, sql.ErrNoRows) {
 				statusCode = http.StatusNotFound
 				statusMsg = "配置不存在"
@@ -600,10 +594,9 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`config_revision
+		_, err = tx.ExecContext(ctx, `INSERT INTO config_file_revisions
 			(file_id,revision,version_id,contents,content_encoding,created_by)
-			VALUES ($1,$2,$3,$4,'utf8',$5)`,
-			config.ID, config.Version, config.VersionID, []byte(config.Content), actor.ID)
+			VALUES ($1,$2,$3,$4,'utf8',$5)`, config.ID, config.Version, config.VersionID, []byte(config.Content), actor.ID)
 		return err
 	})
 	if statusCode != 0 {

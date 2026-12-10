@@ -39,7 +39,7 @@ func loadReleasePage(ctx context.Context, tx *sql.Tx, p string, limit int, befor
 	if !before.Time.IsZero() {
 		at = before.Time
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT `+releaseColumns+` FROM relay_releases WHERE project_id=$1 AND ($2='' OR status=$2)
+	rows, e := tx.QueryContext(ctx, `SELECT `+releaseColumns+` FROM release_records WHERE project_id=$1 AND ($2='' OR status=$2)
  AND ($3='' OR strpos(lower(name||' '||application||' '||artifact_name||' '||environment),lower($3))>0)
  AND ($4::timestamptz IS NULL OR (created_at,id)<($4::timestamptz,$5::text))
  ORDER BY created_at DESC,id DESC LIMIT $6`, p, status, term, at, before.ID, limit+1)

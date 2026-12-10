@@ -14,13 +14,13 @@ func TestLegacyAppDeployManagedTargetsPostgres(t *testing.T) {
 	}
 	db := freshIntegrationDB(t, dsn)
 	_, err := db.Exec(`
-CREATE TABLE nodes(id text PRIMARY KEY, project_id text, name text, token_hash text, disabled_at timestamptz);
-CREATE TABLE memberships(project_id text, user_id text, role text, PRIMARY KEY(project_id,user_id));
-INSERT INTO nodes VALUES ('a','current','node-a','enrolled',NULL),
+CREATE TABLE node_agents(id text PRIMARY KEY, project_id text, name text, token_hash text, disabled_at timestamptz);
+CREATE TABLE iam_memberships(project_id text, user_id text, role text, PRIMARY KEY(project_id,user_id));
+INSERT INTO node_agents VALUES ('a','current','node-a','enrolled',NULL),
  ('disabled','current','node-disabled','enrolled',now()),
  ('unenrolled','current','node-unenrolled','',NULL),
  ('foreign','other','node-foreign','enrolled',NULL);
-INSERT INTO memberships VALUES ('current','admin','admin'), ('current','operator','operator'), ('other','foreign','admin');
+INSERT INTO iam_memberships VALUES ('current','admin','admin'), ('current','operator','operator'), ('other','foreign','admin');
 `)
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +48,7 @@ INSERT INTO memberships VALUES ('current','admin','admin'), ('current','operator
 		check("current", "admin", "operator", "node-a") {
 		t.Fatal("target check did not enforce enrolled nodes and current membership")
 	}
-	if _, err := db.Exec("INSERT INTO nodes VALUES ('duplicate','current','node-a','enrolled',NULL)"); err != nil {
+	if _, err := db.Exec("INSERT INTO node_agents VALUES ('duplicate','current','node-a','enrolled',NULL)"); err != nil {
 		t.Fatal(err)
 	}
 	if check("current", "admin", "admin", "node-a") {

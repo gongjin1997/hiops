@@ -1,6 +1,7 @@
 package kitting_test
 
 import (
+	"hiops/internal/store"
 	"archive/zip"
 	"context"
 	"encoding/json"
@@ -24,10 +25,10 @@ import (
 
 func TestKittingPushRetryWritesRealObjects(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + artifact.PackageSchema + kitting.PackageWorkSchema + kitting.KittingWorkSchema + preparation.PreparationSchema + configcenter.UnifiedDictionarySchema); err != nil {
+	if _, err := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + artifact.PackageSchema + kitting.PackageWorkSchema + kitting.KittingWorkSchema + preparation.PreparationSchema + configcenter.UnifiedDictionarySchema + store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO legacy_deploy_project(id,name,version) VALUES('move-project','施工','1.2.3.4')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES('move-project','施工','1.2.3.4')`); err != nil {
 		t.Fatal(err)
 	}
 	var writes = map[string]string{}
@@ -147,7 +148,7 @@ func TestKittingPushRetryWritesRealObjects(t *testing.T) {
 	params = wire.Object{"name": "new-product", "version": "1.2.3.4", "serviceConfigs": []string{"missing.json"}}
 	call("POST", "service/push", "201")
 	var count int
-	if err := db.QueryRow("SELECT count(*) FROM legacy_deploy_project WHERE name LIKE 'new-product%'").Scan(&count); err != nil || count != 0 {
+	if err := db.QueryRow("SELECT count(*) FROM delivery_projects WHERE name LIKE 'new-product%'").Scan(&count); err != nil || count != 0 {
 		t.Fatal(count, err)
 	}
 	dir := filepath.Join(root, "1.2.3.4", "service_config")
@@ -165,11 +166,11 @@ func TestKittingPushRetryWritesRealObjects(t *testing.T) {
 		t.Fatal(out)
 	}
 	var progress string
-	if err := db.QueryRow(`SELECT deploy_preparation::jsonb#>>'{2,envConfig,jsonPath}' FROM legacy_deploy_progress WHERE id=$1`, project).Scan(&progress); err != nil ||
+	if err := db.QueryRow(`SELECT deploy_preparation::jsonb#>>'{2,envConfig,jsonPath}' FROM delivery_project_progresses WHERE id=$1`, project).Scan(&progress); err != nil ||
 		progress != "1.2.3.4/product/package.json" {
 		t.Fatal(progress, err)
 	}
-	if err := db.QueryRow(`SELECT count(*) FROM legacy_deploy_parameter_version WHERE parameter_type='service' AND key_name='url' AND mapping='Sample'`).Scan(&count); err != nil || count != 1 {
+	if err := db.QueryRow(`SELECT count(*) FROM delivery_parameter_versions WHERE parameter_type='service' AND key_name='url' AND mapping='Sample'`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("service parameter was not committed: %d (%v)", count, err)
 	}
 	drain(3)

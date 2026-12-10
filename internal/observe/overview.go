@@ -40,19 +40,19 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	var total, active, online, nodes, configs, artifacts int64
-	e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM relay_releases WHERE project_id=$1),(SELECT count(*) FROM relay_releases WHERE project_id=$1 AND status IN('queued','running')),
- (SELECT count(*) FROM nodes WHERE project_id=$1 AND disabled_at IS NULL AND last_seen>=now()-interval '2 minutes'),(SELECT count(*) FROM nodes WHERE project_id=$1)`, p).Scan(&total, &active, &online, &nodes)
+	e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM release_records WHERE project_id=$1),(SELECT count(*) FROM release_records WHERE project_id=$1 AND status IN('queued','running')),
+ (SELECT count(*) FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND last_seen>=now()-interval '2 minutes'),(SELECT count(*) FROM node_agents WHERE project_id=$1)`, p).Scan(&total, &active, &online, &nodes)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
 	}
 	e = store.WithEnvironmentTablesIfScoped(ctx, tx, p, func() error {
 		var hasConfigTable, hasArtifactsTable bool
-		if err := tx.QueryRowContext(ctx, `SELECT to_regclass('`+store.LegacyTablePrefix+`config_file') IS NOT NULL, to_regclass('software_artifacts') IS NOT NULL`).Scan(&hasConfigTable, &hasArtifactsTable); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT to_regclass('config_files') IS NOT NULL, to_regclass('software_artifacts') IS NOT NULL`).Scan(&hasConfigTable, &hasArtifactsTable); err != nil {
 			return err
 		}
 		if hasConfigTable {
-			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM `+store.LegacyTablePrefix+`config_file WHERE project_id=$1 OR (project_id='' AND appid=$1)`, p).Scan(&configs); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM config_files WHERE project_id=$1 OR (project_id='' AND appid=$1)`, p).Scan(&configs); err != nil {
 				return err
 			}
 		}
@@ -67,7 +67,7 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, e)
 		return
 	}
-	daysData, e := store.ProjectRows(ctx, tx, `WITH counts AS(SELECT (created_at AT TIME ZONE $2)::date AS day,count(*) AS total,count(*) FILTER(WHERE status='succeeded') AS done FROM relay_releases WHERE project_id=$1 AND created_at>=((((CURRENT_TIMESTAMP AT TIME ZONE $2)::date-($3::int-1))::timestamp) AT TIME ZONE $2) GROUP BY 1)
+	daysData, e := store.ProjectRows(ctx, tx, `WITH counts AS(SELECT (created_at AT TIME ZONE $2)::date AS day,count(*) AS total,count(*) FILTER(WHERE status='succeeded') AS done FROM release_records WHERE project_id=$1 AND created_at>=((((CURRENT_TIMESTAMP AT TIME ZONE $2)::date-($3::int-1))::timestamp) AT TIME ZONE $2) GROUP BY 1)
  SELECT to_char(d.day,'YYYY-MM-DD') AS day,COALESCE(c.total,0) AS total,COALESCE(c.done,0) AS done FROM generate_series((CURRENT_TIMESTAMP AT TIME ZONE $2)::date-($3::int-1),(CURRENT_TIMESTAMP AT TIME ZONE $2)::date,interval '1 day') d(day) LEFT JOIN counts c ON c.day=d.day::date ORDER BY d.day`, p, zone, days)
 	if e != nil {
 		httpx.InternalError(w, e)

@@ -26,9 +26,9 @@ func (s *Service) registerAccountDirectory(mux *http.ServeMux) {
 	}
 }
 
-const directoryProjection = `jsonb_build_object('userInfoId',d.number,'userUuid',u.id,'userId',u.id,'userRoleId',d.number,'w3Account',u.username,'name',u.name,'enabled',u.account_status<>'disabled',
- 'department',d.department,'description',d.description,'status',u.account_status,'createdDate',to_char(d.created_at,'YYYY-MM-DD HH24:MI:SS'),'lastUpdatedDate',to_char(d.updated_at,'YYYY-MM-DD HH24:MI:SS'))`
-const directorySource = " FROM users u JOIN " + store.LegacyTablePrefix + "account_directory d ON d.user_id=u.id WHERE u.id<>'demo-user'"
+const directoryProjection = `jsonb_build_object('userInfoId',u.account_number,'userUuid',u.id,'userId',u.id,'userRoleId',u.account_number,'w3Account',u.username,'name',u.name,'enabled',u.account_status<>'disabled',
+ 'department',u.department,'description',u.description,'status',u.account_status,'createdDate',to_char(u.created_at,'YYYY-MM-DD HH24:MI:SS'),'lastUpdatedDate',to_char(u.updated_at,'YYYY-MM-DD HH24:MI:SS'))`
+const directorySource = " FROM iam_users u WHERE u.id<>'demo-user'"
 
 type portalInput = map[string]any
 
@@ -120,7 +120,7 @@ func (s *Service) accountDirectoryList(r *http.Request) (portalInput, error) {
 	if err = tx.QueryRowContext(r.Context(), "SELECT count(*)"+src, q).Scan(&total); err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(r.Context(), "SELECT "+directoryProjection+src+" ORDER BY d.created_at DESC,d.number DESC LIMIT $2 OFFSET $3", q, size, (page-1)*size)
+	rows, err := tx.QueryContext(r.Context(), "SELECT "+directoryProjection+src+" ORDER BY u.created_at DESC,u.account_number DESC LIMIT $2 OFFSET $3", q, size, (page-1)*size)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +139,7 @@ func (s *Service) accountDirectoryList(r *http.Request) (portalInput, error) {
 	return portalInput{"status": "0000", "list": items, "total": total, "pageSize": size, "pageNum": page}, nil
 }
 func accountDirectoryKey(in portalInput) (string, string) {
-	for _, field := range []struct{ key, column string }{{"userInfoId", "d.number::text"}, {"userUuid", "u.id"}, {"userId", "u.id"}, {"userRoleId", "d.number::text"}, {"w3Account", "u.username"}} {
+	for _, field := range []struct{ key, column string }{{"userInfoId", "u.account_number::text"}, {"userUuid", "u.id"}, {"userId", "u.id"}, {"userRoleId", "u.account_number::text"}, {"w3Account", "u.username"}} {
 		if value := portalText(in, field.key); value != "" {
 			return field.column, value
 		}
@@ -197,7 +197,7 @@ func (s *Service) changeDirectoryAccount(tx *sql.Tx, r *http.Request, actor Acto
 		}
 	}
 	if r.Method != "DELETE" {
-		if _, err := tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"account_directory SET department=$2,description=$3,updated_at=now() WHERE user_id=$1", id, department, desc); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE iam_users SET department=$2,description=$3,updated_at=now() WHERE id=$1", id, department, desc); err != nil {
 			return nil, err
 		}
 	}

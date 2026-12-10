@@ -14,7 +14,6 @@ import (
 
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/software"
-	"hiops/internal/store"
 )
 
 // PurgeRecord summarizes one completed retention purge operation.
@@ -171,10 +170,10 @@ func PurgeEnvironment(ctx context.Context, controlDB, envDB *sql.DB, envID strin
 	}{
 		{
 			label:  "作业执行日志清理",
-			table:  "ops_job_log_t",
+			table:  "ops_job_logs",
 			cutoff: now.AddDate(0, 0, -policy.ExecutionLogDays),
-			query: `DELETE FROM ops_job_log_t t WHERE ctid IN (
-  SELECT ctid FROM ops_job_log_t
+			query: `DELETE FROM ops_job_logs t WHERE ctid IN (
+  SELECT ctid FROM ops_job_logs
   WHERE created_date IS NOT NULL AND created_date < ($1::timestamptz AT TIME ZONE current_setting('TIMEZONE'))
   ORDER BY created_date ASC, id ASC
   LIMIT $2 FOR UPDATE SKIP LOCKED
@@ -182,10 +181,10 @@ func PurgeEnvironment(ctx context.Context, controlDB, envDB *sql.DB, envID strin
 		},
 		{
 			label:  "任务执行日志清理",
-			table:  "ops_task_log_t",
+			table:  "ops_task_logs",
 			cutoff: now.AddDate(0, 0, -policy.ExecutionLogDays),
-			query: `DELETE FROM ops_task_log_t t WHERE ctid IN (
-  SELECT ctid FROM ops_task_log_t
+			query: `DELETE FROM ops_task_logs t WHERE ctid IN (
+  SELECT ctid FROM ops_task_logs
   WHERE created_date IS NOT NULL AND created_date < ($1::timestamptz AT TIME ZONE current_setting('TIMEZONE'))
   ORDER BY created_date ASC, id ASC
   LIMIT $2 FOR UPDATE SKIP LOCKED
@@ -358,7 +357,7 @@ func purgeBatchedManualUploads(ctx context.Context, controlDB, envDB *sql.DB, en
 	rec := PurgeRecord{Scope: "environment", Env: envID, Table: table, Cutoff: cutoff}
 	overall := sha256.New()
 	sameDB := controlDB == envDB
-	partTable := store.LegacyTablePrefix + "manual_part"
+	partTable := "delivery_manual_parts"
 
 	var hasStagePath bool
 	_ = envDB.QueryRowContext(ctx, `SELECT EXISTS(

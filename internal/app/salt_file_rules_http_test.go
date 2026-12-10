@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"hiops/internal/node/salt"
-	"hiops/internal/store"
 )
 
 func TestSaltFileRulesHTTPVersionAndScopePostgres(t *testing.T) {
@@ -18,16 +17,16 @@ func TestSaltFileRulesHTTPVersionAndScopePostgres(t *testing.T) {
 	app := f.server.legacyAppID()
 	const asset, host, address, minion = "file-rules-asset", "file-rules-host", "192.0.2.213", "file-rules-minion"
 	const source, dest = "salt://file/settings.yaml", "/opt/hiops/files/settings.yaml"
-	f.exec(`INSERT INTO ` + store.LegacyTablePrefix + `master_configs(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
+	f.exec(`INSERT INTO node_salt_masters(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
  VALUES(971,'https://127.0.0.1:443','192.0.2.214','fixture',decode('0011','hex'),'{}','fixture','fixture');
- INSERT INTO projects(id,name) VALUES('file-rules-foreign','File Rule Foreign Environment')`)
+ INSERT INTO env_environments(id,name) VALUES('file-rules-foreign','File Rule Foreign Environment')`)
 	f.exec(`INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t',$1,jsonb_build_object(
  'id',$1::text,'appid',$2::text,'host_name',$3::text,'host_innerip',$4::text,'pip','971'))`, asset, app, host, address)
-	f.exec(`INSERT INTO `+store.LegacyTablePrefix+`salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
+	f.exec(`INSERT INTO node_salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
  VALUES($1,$2,$3,$4,971,$5,$6)`, app, asset, host, address, minion, f.actor)
 
 	var binding string
-	if err := f.server.DB.QueryRow(`SELECT grant_id::text FROM `+store.LegacyTablePrefix+`salt_minion_bindings WHERE app_id=$1 AND asset_id=$2`, app, asset).Scan(&binding); err != nil {
+	if err := f.server.DB.QueryRow(`SELECT grant_id::text FROM node_salt_minion_bindings WHERE app_id=$1 AND asset_id=$2`, app, asset).Scan(&binding); err != nil {
 		t.Fatal(err)
 	}
 	type reply struct {
@@ -130,11 +129,11 @@ func TestSaltFileRulesHTTPVersionAndScopePostgres(t *testing.T) {
 	if got := request("DELETE", "", "main", deleteInput); got.Code != "201" {
 		t.Fatal("stale deletion moved the current rule", got)
 	}
-	f.exec("UPDATE " + store.LegacyTablePrefix + "master_configs SET revision=revision+1 WHERE id=971")
+	f.exec("UPDATE node_salt_masters SET revision=revision+1 WHERE id=971")
 	if got := list(); got.Code != "200" || len(got.Data.List) != 1 || got.Data.List[0].Current {
 		t.Fatal("changed master revision kept the rule current", got)
 	}
-	f.exec(`UPDATE `+store.LegacyTablePrefix+`salt_minion_bindings SET grant_id=gen_random_uuid() WHERE app_id=$1 AND asset_id=$2`, app, asset)
+	f.exec(`UPDATE node_salt_minion_bindings SET grant_id=gen_random_uuid() WHERE app_id=$1 AND asset_id=$2`, app, asset)
 	if got := put("a", latest); got.Code != "201" {
 		t.Fatal("stale binding authorized a new rule", got)
 	}

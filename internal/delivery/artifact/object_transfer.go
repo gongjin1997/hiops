@@ -8,7 +8,6 @@ import (
 
 	"hiops/internal/delivery/wire"
 	"hiops/internal/software"
-	"hiops/internal/store"
 )
 
 const downloadS3Local = wire.FoundationAPI + "file/downLoadS3FileToLocal"
@@ -41,7 +40,7 @@ func (s service) downloadObjectLocally(tx *sql.Tx, r *http.Request, in wire.Obje
 		if e != nil {
 			return nil, e
 		}
-		res, e := tx.ExecContext(r.Context(), `INSERT INTO `+store.LegacyTablePrefix+`transfer_file(appid,pathname,contents,sha256,owner_id) SELECT appid,$3,contents,sha256,$4 FROM `+store.LegacyTablePrefix+`transfer_file WHERE appid=$1 AND pathname=$2
+		res, e := tx.ExecContext(r.Context(), `INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id) SELECT appid,$3,contents,sha256,$4 FROM software_transfer_files WHERE appid=$1 AND pathname=$2
 		ON CONFLICT(appid,pathname) DO UPDATE SET contents=excluded.contents,sha256=excluded.sha256,owner_id=excluded.owner_id,updated_at=now()`, app, "/"+key, name, wire.Actor(r))
 		if e != nil {
 			return nil, e

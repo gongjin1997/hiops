@@ -56,7 +56,7 @@ func (s Scanner) ScanHosts(ctx context.Context, project, app, actor string, name
 		return nil, nil
 	}
 	var role string
-	if err := s.RootDB.QueryRowContext(ctx, `SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
+	if err := s.RootDB.QueryRowContext(ctx, `SELECT m.role FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
  WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active'`, project, actor).Scan(&role); err != nil || store.RoleRanks[role] < store.RoleRanks["operator"] {
 		return nil, nil
 	}

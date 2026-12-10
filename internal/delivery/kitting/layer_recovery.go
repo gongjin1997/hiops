@@ -9,13 +9,12 @@ import (
 	"hiops/internal/delivery/kitting/catalog"
 	"hiops/internal/delivery/kitting/oci"
 	"hiops/internal/delivery/wire"
-	"hiops/internal/store"
 )
 
 var errMissingKittingLayer = errors.New("已登记的基础镜像中未找到与目标清单和文件系统摘要相符的内容层")
 
 func kittingBaseArchives(ctx context.Context, tx *sql.Tx, version, target string) ([]string, error) {
-	rows, e := tx.QueryContext(ctx, `SELECT DISTINCT metadata->>'origpath' AS source FROM `+store.LegacyTablePrefix+`package_items
+	rows, e := tx.QueryContext(ctx, `SELECT DISTINCT metadata->>'origpath' AS source FROM delivery_package_items
  WHERE version_id=$1 AND id<>$2 AND coalesce(metadata->>'origpath','')<>'' AND
  (metadata->>'restoreRole'='base-image' OR metadata->>'packcate'='Base Image' OR metadata->>'type' IN ('base-image','baseimage'))
  ORDER BY source LIMIT $3`, version, target, catalog.MaxKittingArtifacts+1)

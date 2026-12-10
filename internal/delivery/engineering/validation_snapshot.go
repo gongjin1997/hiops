@@ -104,7 +104,7 @@ func (s *Service) captureValidationWork(ctx context.Context, tx *sql.Tx, project
 			}
 			ids[i], acceptances[i], metadata[i], sealed[i] = id, acceptance, string(requested), input
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`engineering_template_work
+		_, err = tx.ExecContext(ctx, `INSERT INTO delivery_template_works
  (project,operation,entry_key,signature,requested,actor,state,validation_inputs)
  SELECT $1,'validate',x.id,x.signature,x.requested::jsonb,$2,'snapshot_queued',x.sealed
  FROM unnest($3::text[],$4::text[],$5::text[],$6::bytea[]) AS x(id,signature,requested,sealed)

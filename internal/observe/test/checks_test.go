@@ -428,7 +428,7 @@ func TestServiceCheckPostgresAndIncidentIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	const frozenFn = `CREATE OR REPLACE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'frozen'; END $$;`
-	for _, ddl := range []string{store.BaseSchema, frozenFn, auditpkg.UnifiedAuditSchema, observe.TelemetrySchema, observe.ServiceCheckSchema, observe.CheckMetricsSchema} {
+	for _, ddl := range []string{store.BaseSchema, frozenFn, auditpkg.UnifiedAuditSchema, observe.TelemetrySchema, observe.ServiceCheckSchema, observe.CheckMetricsSchema, store.ControlTableRenamesDDL} {
 		if _, err := db.Exec(ddl); err != nil {
 			t.Fatalf("apply schema: %v", err)
 		}
@@ -436,7 +436,7 @@ func TestServiceCheckPostgresAndIncidentIntegration(t *testing.T) {
 	if err := auditpkg.RefreshPartitionState(t.Context(), db); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO projects(id,name) VALUES('env-check','检查测试环境')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO env_environments(id,name) VALUES('env-check','检查测试环境')`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -543,7 +543,7 @@ func TestServiceCheckPostgresAndIncidentIntegration(t *testing.T) {
 	// 3. Run HTTP check twice while unhealthy -> consecutive failures reach 2 -> auto-opens ops_incidents!
 	callAPI("POST", "/api/v1/environments/env-check/checks/"+httpDef.ID+"/run", nil, 200)
 	var openIncidents int
-	if err := db.QueryRow(`SELECT count(*) FROM ops_incidents WHERE project_id='env-check' AND kind='service_check' AND source_id=$1 AND state='open'`, httpDef.ID).Scan(&openIncidents); err != nil || openIncidents != 0 {
+	if err := db.QueryRow(`SELECT count(*) FROM observe_incidents WHERE project_id='env-check' AND kind='service_check' AND source_id=$1 AND state='open'`, httpDef.ID).Scan(&openIncidents); err != nil || openIncidents != 0 {
 		t.Fatalf("incident should not open after 1 failure: count=%d err=%v", openIncidents, err)
 	}
 	rawFail2 := callAPI("POST", "/api/v1/environments/env-check/checks/"+httpDef.ID+"/run", nil, 200)
@@ -551,7 +551,7 @@ func TestServiceCheckPostgresAndIncidentIntegration(t *testing.T) {
 	if err := json.Unmarshal(rawFail2, &failRun2); err != nil || failRun2.Status != observe.VerdictFailed {
 		t.Fatalf("expected 2nd HTTP run fail, got %s", string(rawFail2))
 	}
-	if err := db.QueryRow(`SELECT count(*) FROM ops_incidents WHERE project_id='env-check' AND kind='service_check' AND source_id=$1 AND state='open'`, httpDef.ID).Scan(&openIncidents); err != nil || openIncidents != 1 {
+	if err := db.QueryRow(`SELECT count(*) FROM observe_incidents WHERE project_id='env-check' AND kind='service_check' AND source_id=$1 AND state='open'`, httpDef.ID).Scan(&openIncidents); err != nil || openIncidents != 1 {
 		t.Fatalf("expected incident to open after 2 consecutive failures: count=%d err=%v", openIncidents, err)
 	}
 
@@ -563,7 +563,7 @@ func TestServiceCheckPostgresAndIncidentIntegration(t *testing.T) {
 		t.Fatalf("expected recovered HTTP run pass, got %s", string(rawPass))
 	}
 	var resolvedIncidents int
-	if err := db.QueryRow(`SELECT count(*) FROM ops_incidents WHERE project_id='env-check' AND kind='service_check' AND source_id=$1 AND state='resolved'`, httpDef.ID).Scan(&resolvedIncidents); err != nil || resolvedIncidents != 1 {
+	if err := db.QueryRow(`SELECT count(*) FROM observe_incidents WHERE project_id='env-check' AND kind='service_check' AND source_id=$1 AND state='resolved'`, httpDef.ID).Scan(&resolvedIncidents); err != nil || resolvedIncidents != 1 {
 		t.Fatalf("expected incident to resolve on recovery: count=%d err=%v", resolvedIncidents, err)
 	}
 

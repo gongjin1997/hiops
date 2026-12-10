@@ -66,7 +66,7 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 		t.Fatalf("create %v", created)
 	}
 	var owner, version string
-	e := db.QueryRow("SELECT created_by,version FROM legacy_deploy_project WHERE name='fixture'").Scan(&owner, &version)
+	e := db.QueryRow("SELECT created_by,version FROM delivery_projects WHERE name='fixture'").Scan(&owner, &version)
 	if e != nil || owner != "initial-admin" || version != "1.0" {
 		t.Fatalf("unexpected project metadata %q %q %v", owner, version, e)
 	}

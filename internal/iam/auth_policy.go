@@ -203,9 +203,8 @@ WHERE username=$1 AND NOT succeeded
 	}
 	var userID string
 	err = s.DB.QueryRowContext(ctx, `
-UPDATE users SET locked_until = clock_timestamp() + ($2 * interval '1 second')
-WHERE username=$1 AND account_status='active' RETURNING id`,
-		username, int(lockoutDuration.Seconds())).Scan(&userID)
+UPDATE iam_users SET locked_until = clock_timestamp() + ($2 * interval '1 second')
+WHERE username=$1 AND account_status='active' RETURNING id`, username, int(lockoutDuration.Seconds())).Scan(&userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -224,13 +223,13 @@ func RevokeOtherSessionsTx(ctx context.Context, tx *sql.Tx, userID, keepTokenHas
 		return nil
 	}
 	if keepTokenHash != "" {
-		_, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2`, userID, keepTokenHash)
+		_, err := tx.ExecContext(ctx, `DELETE FROM iam_sessions WHERE user_id=$1 AND token_hash<>$2`, userID, keepTokenHash)
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `
-DELETE FROM sessions
+DELETE FROM iam_sessions
 WHERE user_id=$1 AND token_hash NOT IN (
- SELECT token_hash FROM sessions WHERE user_id=$1 ORDER BY last_seen_at DESC, created_at DESC LIMIT 1
+ SELECT token_hash FROM iam_sessions WHERE user_id=$1 ORDER BY last_seen_at DESC, created_at DESC LIMIT 1
 )`, userID)
 	return err
 }
@@ -240,7 +239,7 @@ func (s *Service) passwordStatus(ctx context.Context, userID string) (PasswordSt
 	var updatedAt time.Time
 	var mustChange bool
 	var passHash string
-	err := s.DB.QueryRowContext(ctx, `SELECT password_hash, password_updated_at, must_change_password FROM users WHERE id=$1`, userID).
+	err := s.DB.QueryRowContext(ctx, `SELECT password_hash, password_updated_at, must_change_password FROM iam_users WHERE id=$1`, userID).
 		Scan(&passHash, &updatedAt, &mustChange)
 	if err != nil {
 		return PasswordStatus{}, err
@@ -278,7 +277,7 @@ func (s *Service) passwordStatus(ctx context.Context, userID string) (PasswordSt
 func (s *Service) isPlatformAdminUser(ctx context.Context, userID string) (bool, error) {
 	var ok bool
 	err := s.DB.QueryRowContext(ctx, `
-SELECT COALESCE((SELECT is_admin FROM users WHERE id=$1), false)
+SELECT COALESCE((SELECT is_admin FROM iam_users WHERE id=$1), false)
  OR EXISTS(
   SELECT 1 FROM iam_bindings b JOIN iam_roles r ON r.id=b.role_id
   WHERE b.scope_type='platform' AND r.code=$2
@@ -334,7 +333,7 @@ func (s *Service) EnforceCSRF(next http.Handler) http.Handler {
 		}
 		// Verify token also matches the active session's bound CSRF token in DB.
 		var stored string
-		err := s.DB.QueryRowContext(r.Context(), `SELECT csrf_token FROM sessions WHERE token_hash=$1`, tokenDigest(sessCookie.Value)).Scan(&stored)
+		err := s.DB.QueryRowContext(r.Context(), `SELECT csrf_token FROM iam_sessions WHERE token_hash=$1`, tokenDigest(sessCookie.Value)).Scan(&stored)
 		if err == nil && stored != "" && subtle.ConstantTimeCompare([]byte(stored), []byte(headerToken)) != 1 {
 			fail(w, http.StatusForbidden, "CSRF 校验失败")
 			return
@@ -407,7 +406,7 @@ func (s *Service) writeSessionsList(w http.ResponseWriter, r *http.Request, user
 	cfg := s.loadAuthSettings(r.Context(), s.DB)
 	rows, err := s.DB.QueryContext(r.Context(), `
 SELECT id, token_hash, created_at, last_seen_at, expires_at, ip_address, user_agent
-FROM sessions
+FROM iam_sessions
 WHERE user_id=$1 AND expires_at > clock_timestamp()
   AND last_seen_at > clock_timestamp() - ($2 * interval '1 minute')
 ORDER BY last_seen_at DESC, created_at DESC`, userID, cfg.IdleTimeoutMinutes)
@@ -440,7 +439,7 @@ func (s *Service) handleRevokeMySession(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	sid := strings.TrimSpace(r.PathValue("session"))
-	res, err := s.DB.ExecContext(r.Context(), `DELETE FROM sessions WHERE id=$1 AND user_id=$2`, sid, actor.ID)
+	res, err := s.DB.ExecContext(r.Context(), `DELETE FROM iam_sessions WHERE id=$1 AND user_id=$2`, sid, actor.ID)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -460,7 +459,7 @@ func (s *Service) handleAdminRevokeSession(w http.ResponseWriter, r *http.Reques
 	}
 	userID := strings.TrimSpace(r.PathValue("account"))
 	sid := strings.TrimSpace(r.PathValue("session"))
-	res, err := s.DB.ExecContext(r.Context(), `DELETE FROM sessions WHERE id=$1 AND user_id=$2`, sid, userID)
+	res, err := s.DB.ExecContext(r.Context(), `DELETE FROM iam_sessions WHERE id=$1 AND user_id=$2`, sid, userID)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -479,7 +478,7 @@ func (s *Service) handleAdminRevokeAllSessions(w http.ResponseWriter, r *http.Re
 		return
 	}
 	userID := strings.TrimSpace(r.PathValue("account"))
-	if _, err := s.DB.ExecContext(r.Context(), `DELETE FROM sessions WHERE user_id=$1`, userID); err != nil {
+	if _, err := s.DB.ExecContext(r.Context(), `DELETE FROM iam_sessions WHERE user_id=$1`, userID); err != nil {
 		internalError(w, err)
 		return
 	}
@@ -500,7 +499,7 @@ func (s *Service) handleUnlockAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	var username string
-	err = tx.QueryRowContext(r.Context(), `UPDATE users SET locked_until=NULL WHERE id=$1 RETURNING username`, userID).Scan(&username)
+	err = tx.QueryRowContext(r.Context(), `UPDATE iam_users SET locked_until=NULL WHERE id=$1 RETURNING username`, userID).Scan(&username)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, http.StatusNotFound, "账号不存在")
 		return

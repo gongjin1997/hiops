@@ -79,7 +79,7 @@ func (s service) readGlobalParameters(tx *sql.Tx, r *http.Request, in wire.Objec
 	// filter names applications inside that environment, including the ALL view.
 	const query = `SELECT key_name,coalesce(key_value,''),coalesce(appid,''),coalesce(description,''),coalesce(encrypt_tag,''),
  coalesce((extract(epoch from created_time)*1000)::bigint,version_time),coalesce((extract(epoch from last_updated_time)*1000)::bigint,version_time)
- FROM legacy_deploy_parameter_version WHERE parameter_type='global' AND version_tag='last' AND ($1='' OR key_name=$1)
+ FROM delivery_parameter_versions WHERE parameter_type='global' AND version_tag='last' AND ($1='' OR key_name=$1)
  AND ($2 OR appid=ANY($3)) ORDER BY appid,key_name,id`
 	apps := strings.Split(appids, ",")
 	for i := range apps {
@@ -143,7 +143,7 @@ func mutateGlobalParameter(ctx context.Context, tx *sql.Tx, method, env, user st
 	if err := preparation.Lock(ctx, tx, "parameters"); err != nil {
 		return wire.Result{}, err
 	}
-	const current = ` FROM legacy_deploy_parameter_version WHERE parameter_type='global' AND version_tag='last' AND appid=$1 AND key_name=$2`
+	const current = ` FROM delivery_parameter_versions WHERE parameter_type='global' AND version_tag='last' AND appid=$1 AND key_name=$2`
 	if method == http.MethodDelete {
 		if _, err := tx.ExecContext(ctx, "DELETE"+current, app, key); err != nil {
 			return wire.Result{}, err
@@ -200,7 +200,7 @@ func mutateGlobalParameter(ctx context.Context, tx *sql.Tx, method, env, user st
 		if protected {
 			tag = "1"
 		}
-		if _, err = tx.ExecContext(ctx, "UPDATE legacy_deploy_parameter_version SET encrypt_tag=$2 WHERE id=$1", id, tag); err != nil {
+		if _, err = tx.ExecContext(ctx, "UPDATE delivery_parameter_versions SET encrypt_tag=$2 WHERE id=$1", id, tag); err != nil {
 			return wire.Result{}, err
 		}
 	}

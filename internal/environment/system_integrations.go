@@ -11,7 +11,6 @@ import (
 
 	"hiops/internal/outbound"
 	"hiops/internal/retention"
-	"hiops/internal/store"
 )
 
 func (s *Service) registerSystemIntegrations(m *http.ServeMux) {
@@ -70,7 +69,7 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	ctx := r.Context()
 
 	schemaVersion := 0
-	_ = s.DB.QueryRowContext(ctx, `SELECT coalesce(max(version),0) FROM relay_schema_versions`).Scan(&schemaVersion)
+	_ = s.DB.QueryRowContext(ctx, `SELECT coalesce(max(version),0) FROM store_schema_versions`).Scan(&schemaVersion)
 
 	repos := s.listSanitizedObjectStoreRepos(ctx)
 	envRegistries := s.listSanitizedEnvRegistries(ctx)
@@ -442,11 +441,11 @@ func (s *Service) listSanitizedObjectStoreRepos(ctx context.Context) []objectSto
 	var hasProto bool
 	_ = s.DB.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM information_schema.columns
- WHERE table_schema=current_schema() AND table_name='ops_obsconfig_t' AND column_name='signature_version'
+ WHERE table_schema=current_schema() AND table_name='delivery_object_stores' AND column_name='signature_version'
 )`).Scan(&hasProto)
-	query := `SELECT id,name,host,cache_path,'v2','' FROM ops_obsconfig_t ORDER BY created_date,id LIMIT 100`
+	query := `SELECT id,name,host,cache_path,'v2','' FROM delivery_object_stores ORDER BY created_date,id LIMIT 100`
 	if hasProto {
-		query = `SELECT id,name,host,cache_path,coalesce(nullif(trim(signature_version),''),'v2'),coalesce(region,'') FROM ops_obsconfig_t ORDER BY created_date,id LIMIT 100`
+		query = `SELECT id,name,host,cache_path,coalesce(nullif(trim(signature_version),''),'v2'),coalesce(region,'') FROM delivery_object_stores ORDER BY created_date,id LIMIT 100`
 	}
 	rows, err := s.DB.QueryContext(ctx, query)
 	if err != nil {
@@ -464,7 +463,7 @@ func (s *Service) listSanitizedObjectStoreRepos(ctx context.Context) []objectSto
 
 func (s *Service) listSanitizedEnvRegistries(ctx context.Context) []map[string]any {
 	out := []map[string]any{}
-	rows, err := s.DB.QueryContext(ctx, `SELECT environment_id,registry_url,registry_namespace,auth_mode,ca_cert_pem<>'',allow_insecure_http,revision FROM `+store.LegacyTablePrefix+`environment_registry ORDER BY environment_id LIMIT 100`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT environment_id,registry_url,registry_namespace,auth_mode,ca_cert_pem<>'',allow_insecure_http,revision FROM env_registries ORDER BY environment_id LIMIT 100`)
 	if err != nil {
 		return out
 	}

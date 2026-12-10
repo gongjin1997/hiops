@@ -30,7 +30,7 @@ func (s service) list(tx *sql.Tx, r *http.Request, _ wire.Object) (wire.Result, 
 		}
 	}
 	var total int64
-	if err := tx.QueryRowContext(r.Context(), "SELECT count(*) FROM legacy_deploy_project"+where, args...).Scan(&total); err != nil {
+	if err := tx.QueryRowContext(r.Context(), "SELECT count(*) FROM delivery_projects"+where, args...).Scan(&total); err != nil {
 		return wire.Result{}, err
 	}
 	pages := (total + size - 1) / size
@@ -66,7 +66,7 @@ func (s service) yearStatistic(tx *sql.Tx, r *http.Request, _ wire.Object) (wire
 	}
 	begin := time.Date(year, 1, 1, 0, 0, 0, 0, time.Local)
 	end := begin.AddDate(1, 0, 0)
-	rows, err := tx.QueryContext(r.Context(), `SELECT service_name,count(project_id) FROM (SELECT DISTINCT project_id,service_name FROM legacy_deploy_service_log WHERE created_time >= $1 AND created_time < $2) t GROUP BY service_name`, begin, end)
+	rows, err := tx.QueryContext(r.Context(), `SELECT service_name,count(project_id) FROM (SELECT DISTINCT project_id,service_name FROM delivery_service_logs WHERE created_time >= $1 AND created_time < $2) t GROUP BY service_name`, begin, end)
 	if err != nil {
 		return wire.Result{}, err
 	}

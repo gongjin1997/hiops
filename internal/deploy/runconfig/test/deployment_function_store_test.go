@@ -1,6 +1,7 @@
 package runconfig_test
 
 import (
+	"hiops/internal/store"
 	"context"
 	"database/sql"
 	"errors"
@@ -16,9 +17,9 @@ import (
 
 func TestDeploymentFunctionEnvironmentReadsPostgres(t *testing.T) {
 	db := modelDB(t)
-	_, err := db.Exec(configcenter.DictionarySchema + configcenter.UnifiedDictionarySchema + delivery.Schema + delivery.PreparationSchema + `
-CREATE TABLE projects(id text PRIMARY KEY,local_deployment_parameters boolean NOT NULL);
-INSERT INTO projects VALUES ('env-a',true);
+	_, err := db.Exec(configcenter.DictionarySchema + configcenter.UnifiedDictionarySchema + delivery.Schema + delivery.PreparationSchema + store.EnvTableRenamesDDL + `
+CREATE TABLE env_environments(id text PRIMARY KEY,local_deployment_parameters boolean NOT NULL);
+INSERT INTO env_environments VALUES ('env-a',true);
 INSERT INTO config_dictionaries(id,namespace,code,name,ext_value1) VALUES
  ('d1','platform','label','label','  abc  '),('d2','platform','blank','blank',''),('d3','platform','unset','unset',NULL),
  ('d4','platform','ref','ref','IAC_PARAM(label)'),('d5','platform','emptyRef','emptyRef','IAC_PARAM(noSuchKey)'),
@@ -26,7 +27,7 @@ INSERT INTO config_dictionaries(id,namespace,code,name,ext_value1) VALUES
  ('d8','platform','sealed','sealed','` + httpx.LegacySecretPrefix + `fixture');
 INSERT INTO config_dictionaries(id,namespace,code,name,ext_value1,created_at)
  VALUES ('d9','platform','newest','newest','newest row',now()+interval '1 hour');
-INSERT INTO legacy_deploy_parameter_version
+INSERT INTO delivery_parameter_versions
  (id,key_name,key_value,appid,parameter_type,version_tag,version_time,last_updated_time,encrypt_tag) VALUES
  ('a','label','other app','owner','global','last',1,now(),NULL),
  ('b','label','first','ALL','global','last',1,now()-interval '2 days',NULL),
@@ -88,7 +89,7 @@ INSERT INTO legacy_deploy_parameter_version
 	check(scope, "{Fn::envVal(label)}", "  abc  ", nil)
 	check(scope, "{Fn::envVal(ref)}", "", runconfig.ErrDeploymentFunctionCapability)
 	globalAllowed = true
-	if _, err := tx.Exec(`UPDATE projects SET local_deployment_parameters=false WHERE id='env-a'`); err != nil {
+	if _, err := tx.Exec(`UPDATE env_environments SET local_deployment_parameters=false WHERE id='env-a'`); err != nil {
 		t.Fatal(err)
 	}
 	check(scope, "{Fn::envVal(ref)}", "", runconfig.ErrDeploymentFunctionCapability)

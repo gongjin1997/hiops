@@ -270,7 +270,7 @@ func validateScriptStepRegistrationTx(ctx context.Context, tx *sql.Tx, app strin
 	var hasApprovalCols bool
 	_ = tx.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM information_schema.columns
- WHERE table_schema = ANY(current_schemas(false)) AND table_name='ops_script_t' AND column_name='approved_at'
+ WHERE table_schema = ANY(current_schemas(false)) AND table_name='ops_scripts' AND column_name='approved_at'
 )`).Scan(&hasApprovalCols)
 
 	var (
@@ -281,13 +281,9 @@ func validateScriptStepRegistrationTx(ctx context.Context, tx *sql.Tx, app strin
 		err          error
 	)
 	if hasApprovalCols {
-		err = tx.QueryRowContext(ctx,
-			`SELECT coalesce(script_name,''), script_status, coalesce(sha256,''), approved_at IS NOT NULL FROM ops_script_t WHERE appid=$1 AND lower(type)=ANY($2) AND content=$3 ORDER BY created_date DESC NULLS LAST LIMIT 1`,
-			app, pq.Array(types), script).Scan(&name, &rawStatus, &storedDigest, &hasApproved)
+		err = tx.QueryRowContext(ctx, `SELECT coalesce(script_name,''), script_status, coalesce(sha256,''), approved_at IS NOT NULL FROM ops_scripts WHERE appid=$1 AND lower(type)=ANY($2) AND content=$3 ORDER BY created_date DESC NULLS LAST LIMIT 1`, app, pq.Array(types), script).Scan(&name, &rawStatus, &storedDigest, &hasApproved)
 	} else {
-		err = tx.QueryRowContext(ctx,
-			`SELECT coalesce(script_name,''), script_status FROM ops_script_t WHERE appid=$1 AND lower(type)=ANY($2) AND content=$3 ORDER BY created_date DESC NULLS LAST LIMIT 1`,
-			app, pq.Array(types), script).Scan(&name, &rawStatus)
+		err = tx.QueryRowContext(ctx, `SELECT coalesce(script_name,''), script_status FROM ops_scripts WHERE appid=$1 AND lower(type)=ANY($2) AND content=$3 ORDER BY created_date DESC NULLS LAST LIMIT 1`, app, pq.Array(types), script).Scan(&name, &rawStatus)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return contract.ModelError("步骤脚本未在脚本仓库中登记，请前往「运维作业 › 脚本仓库」新建并提交批准")
@@ -312,14 +308,14 @@ func validateScriptStepRegistrationTx(ctx context.Context, tx *sql.Tx, app strin
 		return nil
 	}
 	var hasSyncTable, hasNodesTable bool
-	_ = tx.QueryRowContext(ctx, `SELECT to_regclass('ops_node_script_sync') IS NOT NULL, to_regclass('nodes') IS NOT NULL`).Scan(&hasSyncTable, &hasNodesTable)
+	_ = tx.QueryRowContext(ctx, `SELECT to_regclass('ops_node_script_sync') IS NOT NULL, to_regclass('node_agents') IS NOT NULL`).Scan(&hasSyncTable, &hasNodesTable)
 	if !hasSyncTable || !hasNodesTable {
 		return nil
 	}
 	var missing []string
 	for _, host := range staticHosts {
 		var nodeID string
-		nerr := tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE name=$1 AND disabled_at IS NULL ORDER BY id LIMIT 1`, host).Scan(&nodeID)
+		nerr := tx.QueryRowContext(ctx, `SELECT id FROM node_agents WHERE name=$1 AND disabled_at IS NULL ORDER BY id LIMIT 1`, host).Scan(&nodeID)
 		if errors.Is(nerr, sql.ErrNoRows) {
 			continue
 		}

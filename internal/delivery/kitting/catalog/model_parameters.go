@@ -26,7 +26,7 @@ func resolveKittingRuleProject(ctx context.Context, tx *sql.Tx, opts wire.Option
 	}
 
 	var available bool
-	if err := tx.QueryRowContext(ctx, "SELECT to_regclass('config_dictionaries') IS NOT NULL AND to_regclass('legacy_deploy_parameter_version') IS NOT NULL").Scan(&available); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT to_regclass('config_dictionaries') IS NOT NULL AND to_regclass('delivery_parameter_versions') IS NOT NULL").Scan(&available); err != nil {
 		return nil, "", err
 	}
 	ruleset := DefaultModelKittingRuleset
@@ -43,7 +43,7 @@ func resolveKittingRuleProject(ctx context.Context, tx *sql.Tx, opts wire.Option
 	var err error
 	if from == "" || strings.EqualFold(from, "iac") {
 		rows, err = tx.QueryContext(ctx, `SELECT DISTINCT ON (lower(key_name)) lower(key_name),key_name,coalesce(key_value,''),coalesce(encrypt_tag,''),appid
- FROM legacy_deploy_parameter_version WHERE parameter_type='global' AND version_tag='last' AND appid IN ($1,'ALL')
+ FROM delivery_parameter_versions WHERE parameter_type='global' AND version_tag='last' AND appid IN ($1,'ALL')
  AND lower(key_name)=ANY($2::text[])
  ORDER BY lower(key_name),(appid=$1) DESC,last_updated_time DESC NULLS LAST,version_time DESC,id`, app, pq.Array(keys))
 	} else {

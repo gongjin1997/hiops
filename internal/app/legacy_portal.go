@@ -28,7 +28,7 @@ func (s *Server) portalAccess(w http.ResponseWriter, r *http.Request, admin bool
 		a, ok = s.actor(w, r)
 		if ok {
 			var role string
-			err := s.DB.QueryRowContext(r.Context(), "SELECT role FROM memberships WHERE project_id=$1 AND user_id=$2", s.legacyProject(), a.ID).Scan(&role)
+			err := s.DB.QueryRowContext(r.Context(), "SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2", s.legacyProject(), a.ID).Scan(&role)
 			if err == nil {
 				a.Role = role
 			} else if errors.Is(err, sql.ErrNoRows) && a.IsAdmin && strings.HasPrefix(r.URL.Path, iam.MenuPrefix) {

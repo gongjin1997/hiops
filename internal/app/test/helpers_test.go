@@ -213,7 +213,7 @@ func projectionServer(t *testing.T, options Options) (*Server, http.Handler) {
 	}
 	t.Cleanup(func() {
 		closeProjectionScopes(s)
-		rows, err := db.Query("SELECT current_schema(),environment_id,namespace FROM " + store.LegacyTablePrefix + "environment_storage")
+		rows, err := db.Query("SELECT current_schema(),environment_id,namespace FROM env_storages")
 		if err != nil {
 			t.Error(err)
 			return
@@ -295,7 +295,7 @@ func grantProjectionUser(t *testing.T, h http.Handler, admin *http.Cookie, envID
 func projectionSchema(t *testing.T, s *Server, envID string) string {
 	t.Helper()
 	var namespace string
-	if err := s.DB.QueryRow("SELECT namespace FROM "+store.LegacyTablePrefix+"environment_storage WHERE environment_id=$1", envID).Scan(&namespace); err != nil {
+	if err := s.DB.QueryRow("SELECT namespace FROM env_storages WHERE environment_id=$1", envID).Scan(&namespace); err != nil {
 		t.Fatal(err)
 	}
 	return pq.QuoteIdentifier(namespace)
@@ -525,11 +525,11 @@ func seedSaltHostFixture(t *testing.T, s *Server, key, endpoint, appID, asset, h
 		q    string
 		args []any
 	}{
-		{`INSERT INTO ` + store.LegacyTablePrefix + `master_configs(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
+		{`INSERT INTO node_salt_masters(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
  VALUES(701,$1,'127.0.0.1','saltuser',$2,'{"eauth":"pam"}','initial-admin','initial-admin')`, []any{endpoint, secret}},
 		{`INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t',$1,jsonb_build_object(
  'id',$1::text,'appid',$2::text,'host_name',$3::text,'host_innerip',$4::text,'pip','701'))`, []any{asset, appID, host, ip}},
-		{`INSERT INTO ` + store.LegacyTablePrefix + `salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
+		{`INSERT INTO node_salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
  VALUES($1,$2,$3,$4,701,$5,'initial-admin')`, []any{appID, asset, host, ip, minion}},
 	} {
 		if _, err := s.DB.Exec(stmt.q, stmt.args...); err != nil {
@@ -537,7 +537,7 @@ func seedSaltHostFixture(t *testing.T, s *Server, key, endpoint, appID, asset, h
 		}
 	}
 	var grant string
-	if err := s.DB.QueryRow(`SELECT grant_id::text FROM `+store.LegacyTablePrefix+`salt_minion_bindings WHERE app_id=$1 AND asset_id=$2`, appID, asset).Scan(&grant); err != nil {
+	if err := s.DB.QueryRow(`SELECT grant_id::text FROM node_salt_minion_bindings WHERE app_id=$1 AND asset_id=$2`, appID, asset).Scan(&grant); err != nil {
 		t.Fatal(err)
 	}
 	return grant

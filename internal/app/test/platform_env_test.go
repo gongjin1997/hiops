@@ -11,7 +11,6 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"hiops/internal/store"
-	hiopsstore "hiops/internal/store"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -103,7 +102,7 @@ func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 	}
 	var targets int
 	var protection bool
-	err = db.QueryRow("SELECT count(*),bool_and(slug='production' AND protected) FROM project_environments WHERE project_id=$1", production.ID).
+	err = db.QueryRow("SELECT count(*),bool_and(slug='production' AND protected) FROM env_targets WHERE project_id=$1", production.ID).
 		Scan(&targets, &protection)
 	if err != nil || targets != 1 || !protection {
 		t.Fatalf("production environment has %d automatically created targets, protected=%v: %v", targets, protection, err)
@@ -169,7 +168,7 @@ func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 		t.Fatalf("environment selection did not fall back after revocation: %+v", accessible)
 	}
 	var stored sql.NullString
-	err = db.QueryRow("SELECT environment_id FROM sessions WHERE token_hash=$1", tokenDigest(operator.Value)).Scan(&stored)
+	err = db.QueryRow("SELECT environment_id FROM iam_sessions WHERE token_hash=$1", tokenDigest(operator.Value)).Scan(&stored)
 	if err != nil || stored.Valid {
 		t.Fatalf("revoked environment persisted in the session: %v, %v", stored, err)
 	}
@@ -238,7 +237,7 @@ func TestConcurrentEnvironmentDemotionsKeepOneAdministrator(t *testing.T) {
 	}
 	var lastAdmin string
 	var administratorCount int
-	err = db.QueryRow(`SELECT count(*),COALESCE(min(user_id),'') FROM memberships WHERE project_id='main' AND role='admin'`).Scan(&administratorCount, &lastAdmin)
+	err = db.QueryRow(`SELECT count(*),COALESCE(min(user_id),'') FROM iam_memberships WHERE project_id='main' AND role='admin'`).Scan(&administratorCount, &lastAdmin)
 	if err != nil || administratorCount != 1 || lastAdmin == "" {
 		t.Fatalf("expected exactly one environment administrator, got %d: %v", administratorCount, err)
 	}
@@ -416,7 +415,7 @@ func prepareEnvironmentSessionProbes(t *testing.T, n int) (*Server, []environmen
 	probes := make([]environmentSessionProbe, 0, n)
 	for i := 0; i < n; i++ {
 		id := fmt.Sprintf("connection-probe-%02d", i)
-		if _, err := s.DB.ExecContext(ctx, "INSERT INTO projects(id,name) VALUES($1,$1)", id); err != nil {
+		if _, err := s.DB.ExecContext(ctx, "INSERT INTO env_environments(id,name) VALUES($1,$1)", id); err != nil {
 			t.Fatal(err)
 		}
 		scope, err := s.OpenEnvironment(ctx, id)
@@ -718,7 +717,7 @@ func TestSlowEnvironmentDoesNotHoldOtherArtifactQueues(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"slow-env", "healthy-env"} {
-		if _, err = db.Exec("INSERT INTO projects(id,name) VALUES($1,$1)", id); err != nil {
+		if _, err = db.Exec("INSERT INTO env_environments(id,name) VALUES($1,$1)", id); err != nil {
 			t.Fatal(err)
 		}
 		if _, err = s.OpenEnvironment(t.Context(), id); err != nil {
@@ -787,7 +786,7 @@ func TestSlowEnvironmentDoesNotHoldOtherArtifactQueues(t *testing.T) {
 func TestQueuesReadOneSharedEnvironmentDirectory(t *testing.T) {
 	s, _ := projectionServer(t, Options{})
 	const other = "shared-directory-fixture"
-	if _, err := s.DB.Exec("INSERT INTO projects(id,name) VALUES($1,$1)", other); err != nil {
+	if _, err := s.DB.Exec("INSERT INTO env_environments(id,name) VALUES($1,$1)", other); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.OpenEnvironment(t.Context(), other); err != nil {
@@ -795,13 +794,13 @@ func TestQueuesReadOneSharedEnvironmentDirectory(t *testing.T) {
 	}
 	// Count executions in PostgreSQL instead of inferring them from Go timers.
 	_, err := s.DB.Exec(`CREATE SEQUENCE env_directory_reads;
-ALTER TABLE ` + store.LegacyTablePrefix + `environment_storage RENAME TO directory_entries;
-CREATE VIEW ` + store.LegacyTablePrefix + `environment_storage AS SELECT * FROM directory_entries WHERE nextval('env_directory_reads') > 0`)
+ALTER TABLE env_storages RENAME TO directory_entries;
+CREATE VIEW env_storages AS SELECT * FROM directory_entries WHERE nextval('env_directory_reads') > 0`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if _, err := s.DB.Exec("DROP VIEW " + store.LegacyTablePrefix + "environment_storage; ALTER TABLE directory_entries RENAME TO " + store.LegacyTablePrefix + "environment_storage"); err != nil {
+		if _, err := s.DB.Exec("DROP VIEW env_storages; ALTER TABLE directory_entries RENAME TO env_storages"); err != nil {
 			t.Error(err)
 		}
 	})
@@ -838,7 +837,7 @@ func TestColdEnvironmentDoesNotExhaustOtherScopeConnections(t *testing.T) {
 	s, _ := projectionServer(t, Options{})
 	s.DB.SetMaxOpenConns(3)
 	const slow, healthy = "scope-open-wait", "scope-open-other"
-	if _, err := s.DB.Exec("INSERT INTO projects(id,name) VALUES($1,$1),($2,$2)", slow, healthy); err != nil {
+	if _, err := s.DB.Exec("INSERT INTO env_environments(id,name) VALUES($1,$1),($2,$2)", slow, healthy); err != nil {
 		t.Fatal(err)
 	}
 	block, err := s.DB.BeginTx(t.Context(), nil)
@@ -948,7 +947,7 @@ func TestDeploymentBackgroundResumesAfterProcessRestart(t *testing.T) {
 	const fixture = "bg-project"
 	seed := func(db *sql.DB, app, parameter string) {
 		t.Helper()
-		if _, err := db.Exec(`INSERT INTO legacy_deploy_project(id,name,version,type)
+		if _, err := db.Exec(`INSERT INTO delivery_projects(id,name,version,type)
  VALUES ('bg-project','测试工程','1','upgrade')`); err != nil {
 			t.Fatal(err)
 		}
@@ -956,7 +955,7 @@ func TestDeploymentBackgroundResumesAfterProcessRestart(t *testing.T) {
 			"6": portalInput{"keep": true},
 			"8": portalInput{"templateList": []portalInput{{"id": "bg-validate", "appid": app, "deployType": "appDeploy", "templateType": "model", "status": "success"}}},
 		}
-		if _, err := db.Exec("INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES($1,$2)", fixture, marshalEngineering(progress)); err != nil {
+		if _, err := db.Exec("INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES($1,$2)", fixture, marshalEngineering(progress)); err != nil {
 			t.Fatal(err)
 		}
 		for _, model := range []portalInput{
@@ -967,7 +966,7 @@ func TestDeploymentBackgroundResumesAfterProcessRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, err := db.Exec(`INSERT INTO legacy_deploy_service_log(id,project_id,app_id,service_id,service_name,deploy_type,deploy_level,batch_id,stage,status,dialing_test)
+		if _, err := db.Exec(`INSERT INTO delivery_service_logs(id,project_id,app_id,service_id,service_name,deploy_type,deploy_level,batch_id,stage,status,dialing_test)
  VALUES ('bg-service',$1,$2,'bg-check','安全本地检查','appDeploy','M2',1,'test','fail',
  '{"delay":60,"config":{"scriptTestConfig":"require","scriptTest":{"testScriptId":"bg-check"}}}')`, fixture, app); err != nil {
 			t.Fatal(err)
@@ -975,7 +974,7 @@ func TestDeploymentBackgroundResumesAfterProcessRestart(t *testing.T) {
 	}
 	seed(server.DB, "main", "provided")
 	seed(other.DB, peer, "absent")
-	if _, err = server.DB.Exec(`INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,parameter_type,version_tag,appid,version_time)
+	if _, err = server.DB.Exec(`INSERT INTO delivery_parameter_versions(id,key_name,key_value,parameter_type,version_tag,appid,version_time)
  VALUES('bg-param','provided','present','global','last','main',1)`); err != nil {
 		t.Fatal(err)
 	}
@@ -996,7 +995,7 @@ func TestDeploymentBackgroundResumesAfterProcessRestart(t *testing.T) {
 	}
 	queue("main", true)
 	queue(peer, false)
-	if _, err = server.DB.Exec("UPDATE " + store.LegacyTablePrefix + "engineering_template_work SET state=CASE WHEN validation_inputs IS NULL THEN 'running' ELSE 'snapshot_running' END,lease='previous-process',expires=clock_timestamp()-interval '1 second'"); err != nil {
+	if _, err = server.DB.Exec("UPDATE delivery_template_works SET state=CASE WHEN validation_inputs IS NULL THEN 'running' ELSE 'snapshot_running' END,lease='previous-process',expires=clock_timestamp()-interval '1 second'"); err != nil {
 		t.Fatal(err)
 	}
 	var schema string
@@ -1007,8 +1006,8 @@ func TestDeploymentBackgroundResumesAfterProcessRestart(t *testing.T) {
 		var state, raw, preparation string
 		var count int
 		err := db.QueryRow(`SELECT state,result::text,(SELECT count(*) FROM deploy_stacks WHERE family='dp_appmodel_job_t'),
- (SELECT deploy_preparation FROM legacy_deploy_progress WHERE id='bg-project')
- FROM `+store.LegacyTablePrefix+`engineering_template_work WHERE entry_key='bg-validate' AND result IS NOT NULL`).Scan(&state, &raw, &count, &preparation)
+ (SELECT deploy_preparation FROM delivery_project_progresses WHERE id='bg-project')
+ FROM delivery_template_works WHERE entry_key='bg-validate' AND result IS NOT NULL`).Scan(&state, &raw, &count, &preparation)
 		var result portalInput
 		if err != nil || json.Unmarshal([]byte(raw), &result) != nil || state != "done" || portalText(result, "status") != templateStatus || count != jobs {
 			return fmt.Errorf("template status=%s jobs=%d (%v)", raw, count, err)
@@ -1059,10 +1058,10 @@ func TestDeploymentBackgroundResumesAfterProcessRestart(t *testing.T) {
 	wait("second environment produced its own failed validation", func() error { return verify(other.DB, "fail", 0) })
 	first()
 	var pending bool
-	if err = server.DB.QueryRow("SELECT state='waiting' AND due>clock_timestamp() FROM " + store.LegacyTablePrefix + "engineering_items WHERE service='bg-service'").Scan(&pending); err != nil || !pending {
+	if err = server.DB.QueryRow("SELECT state='waiting' AND due>clock_timestamp() FROM delivery_engineering_items WHERE service='bg-service'").Scan(&pending); err != nil || !pending {
 		t.Fatal(pending, err)
 	}
-	if _, err = server.DB.Exec("UPDATE " + store.LegacyTablePrefix + "engineering_items SET due=clock_timestamp() WHERE service='bg-service'"); err != nil {
+	if _, err = server.DB.Exec("UPDATE delivery_engineering_items SET due=clock_timestamp() WHERE service='bg-service'"); err != nil {
 		t.Fatal(err)
 	}
 	second := start()
@@ -1072,7 +1071,7 @@ func TestDeploymentBackgroundResumesAfterProcessRestart(t *testing.T) {
 			return err
 		}
 		var phase string
-		if err := server.DB.QueryRow("SELECT stage||'/'||status FROM legacy_deploy_service_log WHERE id='bg-service'").Scan(&phase); err != nil {
+		if err := server.DB.QueryRow("SELECT stage||'/'||status FROM delivery_service_logs WHERE id='bg-service'").Scan(&phase); err != nil {
 			return err
 		}
 		if phase != "test/success" {
@@ -1120,8 +1119,8 @@ func TestParameterImportUsesTheAcceptedEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, target := range []*Server{s, child} {
-		if _, err := target.DB.Exec(`INSERT INTO legacy_deploy_project(id,name,version) VALUES('same-project','fixture','v1');
- INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('same-project','{"6":{"keep":true}}')`); err != nil {
+		if _, err := target.DB.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES('same-project','fixture','v1');
+ INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('same-project','{"6":{"keep":true}}')`); err != nil {
 			t.Fatal(err)
 		}
 		body := fmt.Sprintf(`[{"mapping":"same-stack","name":"same-key","appid":%q,"value":%q}]`, target.LegacyAppID(), target.LegacyProject())
@@ -1136,7 +1135,7 @@ func TestParameterImportUsesTheAcceptedEnvironment(t *testing.T) {
 			t.Fatal("import was not accepted in its requested environment")
 		}
 		var environment, app, actor string
-		if err := target.DB.QueryRow(`SELECT environment,application,actor FROM `+hiopsstore.LegacyTablePrefix+`service_parameter_import_work WHERE project='same-project'`).Scan(&environment, &app, &actor); err != nil ||
+		if err := target.DB.QueryRow(`SELECT environment,application,actor FROM delivery_parameter_import_works WHERE project='same-project'`).Scan(&environment, &app, &actor); err != nil ||
 			environment != target.LegacyProject() || app != target.LegacyAppID() || actor != "initial-admin" {
 			t.Fatal("queue scope was not taken from the authenticated environment", err)
 		}
@@ -1146,8 +1145,8 @@ func TestParameterImportUsesTheAcceptedEnvironment(t *testing.T) {
 		t.Fatal("root environment made no progress", did, err)
 	}
 	var pending, written int
-	if err := child.DB.QueryRow(`SELECT (SELECT count(*) FROM `+hiopsstore.LegacyTablePrefix+`service_parameter_import_work),
- (SELECT count(*) FROM legacy_deploy_parameter_version WHERE key_name='same-key')`).Scan(&pending, &written); err != nil || pending != 1 || written != 0 {
+	if err := child.DB.QueryRow(`SELECT (SELECT count(*) FROM delivery_parameter_import_works),
+ (SELECT count(*) FROM delivery_parameter_versions WHERE key_name='same-key')`).Scan(&pending, &written); err != nil || pending != 1 || written != 0 {
 		t.Fatal("root worker touched the child environment", pending, written, err)
 	}
 	if did, err := child.ProcessParameterImports(t.Context()); !did || err != nil {
@@ -1155,7 +1154,7 @@ func TestParameterImportUsesTheAcceptedEnvironment(t *testing.T) {
 	}
 	for _, target := range []*Server{s, child} {
 		var app, value string
-		if err := target.DB.QueryRow(`SELECT appid,key_value FROM legacy_deploy_parameter_version WHERE key_name='same-key'`).Scan(&app, &value); err != nil ||
+		if err := target.DB.QueryRow(`SELECT appid,key_value FROM delivery_parameter_versions WHERE key_name='same-key'`).Scan(&app, &value); err != nil ||
 			app != target.LegacyAppID() || value != target.LegacyProject() {
 			t.Fatal("native file or parameters crossed environment identity", err)
 		}
@@ -1175,9 +1174,9 @@ func TestParameterImportRechecksApplicationGrantAndRoute(t *testing.T) {
 	admin := loginProjectionUser(t, handler, "admin")
 	operator := grantProjectionUser(t, handler, admin, "main", "import-operator", "operator")
 	user := loginProjectionUser(t, handler, operator.Username)
-	if _, err := s.DB.Exec(`INSERT INTO project_apps(project_id,slug,name) VALUES('main','bound-app','fixture');
- INSERT INTO legacy_deploy_project(id,name,version) VALUES('permissions','fixture','v1');
- INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('permissions','{}')`); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO env_apps(project_id,slug,name) VALUES('main','bound-app','fixture');
+ INSERT INTO delivery_projects(id,name,version) VALUES('permissions','fixture','v1');
+ INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('permissions','{}')`); err != nil {
 		t.Fatal(err)
 	}
 	path := delivery.ServiceParameterImportPath + "?projectId=permissions"
@@ -1204,14 +1203,14 @@ func TestParameterImportRechecksApplicationGrantAndRoute(t *testing.T) {
 	if accepted["data"] != "成功导入1个文件" {
 		t.Fatal("restored application grant did not admit")
 	}
-	if _, err := s.DB.Exec(`INSERT INTO ` + hiopsstore.LegacyTablePrefix + `environment_bindings(env,source,source_name,name,enabled,creator,updater)
+	if _, err := s.DB.Exec(`INSERT INTO iam_policy_env_bindings(env,source,source_name,name,enabled,creator,updater)
  VALUES('main','protected-test','fixture','fixture',false,'initial-admin','initial-admin')`); err != nil {
 		t.Fatal(err)
 	}
 	if did, err := s.ProcessParameterImports(t.Context()); !did || err != nil || calls.Load() != 0 {
 		t.Fatal("disabled runtime route policy allowed an object read", did, err, calls.Load())
 	}
-	if _, err := s.DB.Exec(`UPDATE ` + hiopsstore.LegacyTablePrefix + `environment_bindings SET enabled=true WHERE env='main' AND source='protected-test'`); err != nil {
+	if _, err := s.DB.Exec(`UPDATE iam_policy_env_bindings SET enabled=true WHERE env='main' AND source='protected-test'`); err != nil {
 		t.Fatal(err)
 	}
 	identityRequest(t, handler, "POST", path, file, user, 200, &accepted)
@@ -1222,7 +1221,7 @@ func TestParameterImportRechecksApplicationGrantAndRoute(t *testing.T) {
 		t.Fatal("permitted object read did not complete exactly once", did, err, calls.Load())
 	}
 	var actor string
-	if err := s.DB.QueryRow(`SELECT created_by FROM legacy_deploy_parameter_version WHERE key_name='allowed'`).Scan(&actor); err != nil || actor != operator.ID {
+	if err := s.DB.QueryRow(`SELECT created_by FROM delivery_parameter_versions WHERE key_name='allowed'`).Scan(&actor); err != nil || actor != operator.ID {
 		t.Fatal("row audit actor differs from original authenticated writer", err)
 	}
 }

@@ -50,7 +50,7 @@ func objectStoreRepoProtocolEnabled(ctx context.Context, db RepositoryReader) bo
 	var ok bool
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM information_schema.columns
- WHERE table_schema=current_schema() AND table_name='ops_obsconfig_t' AND column_name='signature_version'
+ WHERE table_schema=current_schema() AND table_name='delivery_object_stores' AND column_name='signature_version'
 )`).Scan(&ok); err != nil {
 		return false
 	}
@@ -90,7 +90,7 @@ func (s service) queryStorage(tx *sql.Tx, r *http.Request, in wire.Object) (wire
 	if objectStoreRepoProtocolEnabled(r.Context(), tx) {
 		proj = storeProjectionProtocol
 	}
-	return wire.FoundationList(tx, r, in, proj, "FROM ops_obsconfig_t", "created_date,id",
+	return wire.FoundationList(tx, r, in, proj, "FROM delivery_object_stores", "created_date,id",
 		[]wire.PreparationField{
 			{Column: "id", Key: "id"}, {Column: "name", Key: "name"}, {Column: "host", Key: "host"},
 			{Column: "created_by", Key: "createdBy"}, {Column: "cache_path", Key: "cachePath"},
@@ -128,7 +128,7 @@ func (s service) writeStorage(tx *sql.Tx, r *http.Request, in wire.Object, opts 
 		if id == "" {
 			return nil, wire.RuleArgumentError("缺少对象存储编号")
 		}
-		res, e := tx.ExecContext(ctx, "DELETE FROM ops_obsconfig_t WHERE id=$1", id)
+		res, e := tx.ExecContext(ctx, "DELETE FROM delivery_object_stores WHERE id=$1", id)
 		if e != nil {
 			return nil, e
 		}
@@ -161,7 +161,7 @@ func (s service) writeStorage(tx *sql.Tx, r *http.Request, in wire.Object, opts 
 	}
 	var access, secret []byte
 	if op == "update" {
-		err = tx.QueryRowContext(ctx, "SELECT access_keyid,secret_accesskey FROM ops_obsconfig_t WHERE id=$1 FOR UPDATE", id).Scan(&access, &secret)
+		err = tx.QueryRowContext(ctx, "SELECT access_keyid,secret_accesskey FROM delivery_object_stores WHERE id=$1 FOR UPDATE", id).Scan(&access, &secret)
 	} else {
 		id, err = (artifactRules{family: "foundation"}).newID()
 	}
@@ -187,15 +187,15 @@ func (s service) writeStorage(tx *sql.Tx, r *http.Request, in wire.Object, opts 
 	var raw json.RawMessage
 	if objectStoreRepoProtocolEnabled(ctx, tx) {
 		if op == "update" {
-			err = tx.QueryRowContext(ctx, `UPDATE ops_obsconfig_t SET name=$2,host=$3,cache_path=$4,access_keyid=$5,secret_accesskey=$6,signature_version=$7,region=$8 WHERE id=$1 RETURNING `+storeProjectionProtocol, id, name, host, path, access, secret, sigVersion, region).Scan(&raw)
+			err = tx.QueryRowContext(ctx, `UPDATE delivery_object_stores SET name=$2,host=$3,cache_path=$4,access_keyid=$5,secret_accesskey=$6,signature_version=$7,region=$8 WHERE id=$1 RETURNING `+storeProjectionProtocol, id, name, host, path, access, secret, sigVersion, region).Scan(&raw)
 		} else {
-			err = tx.QueryRowContext(ctx, `INSERT INTO ops_obsconfig_t(id,name,host,cache_path,access_keyid,secret_accesskey,created_by,signature_version,region) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING `+storeProjectionProtocol, id, name, host, path, access, secret, wire.Actor(r), sigVersion, region).Scan(&raw)
+			err = tx.QueryRowContext(ctx, `INSERT INTO delivery_object_stores(id,name,host,cache_path,access_keyid,secret_accesskey,created_by,signature_version,region) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING `+storeProjectionProtocol, id, name, host, path, access, secret, wire.Actor(r), sigVersion, region).Scan(&raw)
 		}
 	} else {
 		if op == "update" {
-			err = tx.QueryRowContext(ctx, `UPDATE ops_obsconfig_t SET name=$2,host=$3,cache_path=$4,access_keyid=$5,secret_accesskey=$6 WHERE id=$1 RETURNING `+storeProjection, id, name, host, path, access, secret).Scan(&raw)
+			err = tx.QueryRowContext(ctx, `UPDATE delivery_object_stores SET name=$2,host=$3,cache_path=$4,access_keyid=$5,secret_accesskey=$6 WHERE id=$1 RETURNING `+storeProjection, id, name, host, path, access, secret).Scan(&raw)
 		} else {
-			err = tx.QueryRowContext(ctx, `INSERT INTO ops_obsconfig_t(id,name,host,cache_path,access_keyid,secret_accesskey,created_by) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING `+storeProjection, id, name, host, path, access, secret, wire.Actor(r)).Scan(&raw)
+			err = tx.QueryRowContext(ctx, `INSERT INTO delivery_object_stores(id,name,host,cache_path,access_keyid,secret_accesskey,created_by) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING `+storeProjection, id, name, host, path, access, secret, wire.Actor(r)).Scan(&raw)
 		}
 	}
 	return wire.Object{"data": raw}, err
@@ -216,9 +216,9 @@ func LoadRepository(ctx context.Context, db RepositoryReader, key, id string) (S
 	var access, secret []byte
 	var err error
 	if objectStoreRepoProtocolEnabled(ctx, db) {
-		err = db.QueryRowContext(ctx, "SELECT host,access_keyid,secret_accesskey,cache_path,coalesce(signature_version,''),coalesce(region,'') FROM ops_obsconfig_t WHERE id=$1", id).Scan(&host, &access, &secret, &config.Cache, &sigVer, &region)
+		err = db.QueryRowContext(ctx, "SELECT host,access_keyid,secret_accesskey,cache_path,coalesce(signature_version,''),coalesce(region,'') FROM delivery_object_stores WHERE id=$1", id).Scan(&host, &access, &secret, &config.Cache, &sigVer, &region)
 	} else {
-		err = db.QueryRowContext(ctx, "SELECT host,access_keyid,secret_accesskey,cache_path FROM ops_obsconfig_t WHERE id=$1", id).Scan(&host, &access, &secret, &config.Cache)
+		err = db.QueryRowContext(ctx, "SELECT host,access_keyid,secret_accesskey,cache_path FROM delivery_object_stores WHERE id=$1", id).Scan(&host, &access, &secret, &config.Cache)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return config, wire.RuleArgumentError("对象存储配置不存在")
@@ -253,11 +253,11 @@ func InheritObjectStoreProtocol(dst *objectstore.ObjectStore, base objectstore.O
 }
 
 const categoryData = `jsonb_strip_nulls(jsonb_build_object('projectcode',c.projectcode,'name',c.name,'description',c.description,
- 'imageRepo',c.image_repo,'imageOrga',c.image_orga,'status',c.status,'sourceBucket',c.source_bucket,'targetBucket',c.target_bucket,'` + httpx.LegacyFieldSourceStore + `',c.` + hiopsstore.LegacyColSourceStore + `,
- '` + httpx.LegacyFieldTargetStore + `',c.` + hiopsstore.LegacyColTargetStore + `,'rulesetid',c.rulesetid,'createdBy',c.created_by,'createdDate',(extract(epoch from c.created_date)*1000)::bigint,
+ 'imageRepo',c.image_repo,'imageOrga',c.image_orga,'status',c.status,'sourceBucket',c.source_bucket,'targetBucket',c.target_bucket,'` + httpx.LegacyFieldSourceStore + `',c.source_store,
+ '` + httpx.LegacyFieldTargetStore + `',c.target_store,'rulesetid',c.rulesetid,'createdBy',c.created_by,'createdDate',(extract(epoch from c.created_date)*1000)::bigint,
  '` + httpx.LegacyFieldSourceStoreName + `',src.name,'` + httpx.LegacyFieldTargetStoreName + `',dst.name,'rulesetName',rules.name))`
-const categorySource = `FROM ops_project_category_t c LEFT JOIN ops_obsconfig_t src ON src.id=c.` + hiopsstore.LegacyColSourceStore + `
- LEFT JOIN ops_obsconfig_t dst ON dst.id=c.` + hiopsstore.LegacyColTargetStore + ` LEFT JOIN delivery_artifact_rulesets rules ON rules.id=c.rulesetid`
+const categorySource = `FROM delivery_project_categories c LEFT JOIN delivery_object_stores src ON src.id=c.source_store
+ LEFT JOIN delivery_object_stores dst ON dst.id=c.target_store LEFT JOIN delivery_artifact_rulesets rules ON rules.id=c.rulesetid`
 
 func (s service) queryCategories(tx *sql.Tx, r *http.Request, in wire.Object) (wire.Object, error) {
 	return wire.FoundationList(tx, r, in, categoryData, categorySource, "c.created_date DESC,c.projectcode", []wire.PreparationField{
@@ -266,8 +266,8 @@ func (s service) queryCategories(tx *sql.Tx, r *http.Request, in wire.Object) (w
 		{Column: "c.image_orga", Key: "imageOrga"}, {Column: "c.status", Key: "status"},
 		{Column: "c.created_by", Key: "createdBy"}, {Column: "c.source_bucket", Key: "sourceBucket"},
 		{Column: "c.target_bucket", Key: "targetBucket"},
-		{Column: "c." + hiopsstore.LegacyColSourceStore, Key: httpx.LegacyFieldSourceStore},
-		{Column: "c." + hiopsstore.LegacyColTargetStore, Key: httpx.LegacyFieldTargetStore},
+		{Column: "c.source_store", Key: httpx.LegacyFieldSourceStore},
+		{Column: "c.target_store", Key: httpx.LegacyFieldTargetStore},
 		{Column: "c.rulesetid", Key: "rulesetid"},
 	}, false)
 }
@@ -280,7 +280,7 @@ func (s service) writeCategory(tx *sql.Tx, r *http.Request, in wire.Object, op s
 		if id == "" {
 			return nil, wire.RuleArgumentError("缺少分类编号")
 		}
-		row, e := tx.ExecContext(ctx, "DELETE FROM ops_project_category_t WHERE projectcode=$1", id)
+		row, e := tx.ExecContext(ctx, "DELETE FROM delivery_project_categories WHERE projectcode=$1", id)
 		if e != nil {
 			return nil, e
 		}
@@ -300,13 +300,13 @@ func (s service) writeCategory(tx *sql.Tx, r *http.Request, in wire.Object, op s
 	}
 	var query string
 	if op == "update" {
-		query = `UPDATE ops_project_category_t SET name=$2,description=$3,image_repo=$4,image_orga=$5,status=$6,source_bucket=$7,target_bucket=$8,` + hiopsstore.LegacyColSourceStore + `=$9,` + hiopsstore.LegacyColTargetStore + `=$10,rulesetid=$11 WHERE projectcode=$1`
+		query = `UPDATE delivery_project_categories SET name=$2,description=$3,image_repo=$4,image_orga=$5,status=$6,source_bucket=$7,target_bucket=$8,source_store=$9,target_store=$10,rulesetid=$11 WHERE projectcode=$1`
 	} else {
 		id, err = (artifactRules{family: "foundation"}).newID()
 		if err != nil {
 			return nil, err
 		}
-		query = `INSERT INTO ops_project_category_t(projectcode,name,description,image_repo,image_orga,status,source_bucket,target_bucket,` + hiopsstore.LegacyColSourceStore + `,` + hiopsstore.LegacyColTargetStore + `,rulesetid,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`
+		query = `INSERT INTO delivery_project_categories(projectcode,name,description,image_repo,image_orga,status,source_bucket,target_bucket,source_store,target_store,rulesetid,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`
 	}
 	args := []any{id, wire.Str(in["name"]), in["description"], in["imageRepo"], in["imageOrga"], in["status"], in["sourceBucket"], in["targetBucket"], in[httpx.LegacyFieldSourceStore], in[httpx.LegacyFieldTargetStore], in["rulesetid"]}
 	if op == "save" {

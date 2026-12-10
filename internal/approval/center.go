@@ -201,8 +201,7 @@ func normalizeHighRiskOp(op string) (canonical, legacy string) {
 	}
 }
 
-// HighRiskApprovalRequiredTx reports whether operation requires approval in project,
-// checking both approval_policies and legacy_operation_risk_policies (方案 7.3).
+// HighRiskApprovalRequiredTx reports whether operation requires approval in project (方案 7.3).
 func HighRiskApprovalRequiredTx(ctx context.Context, tx *sql.Tx, project, operation string) (bool, int, error) {
 	canon, leg := normalizeHighRiskOp(operation)
 	if canon == "" {
@@ -214,20 +213,13 @@ func HighRiskApprovalRequiredTx(ctx context.Context, tx *sql.Tx, project, operat
 SELECT enabled, ttl_hours FROM approval_policies
 WHERE project_id=$1 AND operation IN ($2,$3)
 ORDER BY (operation=$2) DESC LIMIT 1`, project, canon, leg).Scan(&enabled, &ttl)
-	if err == nil {
-		return enabled, ttl, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return false, 24, err
-	}
-	err = tx.QueryRowContext(ctx, `
-SELECT enabled FROM `+store.LegacyTablePrefix+`operation_risk_policies
-WHERE project_id=$1 AND operation IN ($2,$3)
-ORDER BY (operation=$2) DESC LIMIT 1`, project, leg, canon).Scan(&enabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, 24, nil
 	}
-	return enabled, 24, err
+	if err != nil {
+		return false, 24, err
+	}
+	return enabled, ttl, nil
 }
 
 // CheckAndConsumeHighRiskOrderTx verifies high-risk policy for operation in project; if enabled,
@@ -247,7 +239,7 @@ func CheckAndConsumeHighRiskOrderTx(ctx context.Context, tx *sql.Tx, project, ac
 	}
 	var consumed string
 	err = tx.QueryRowContext(ctx, `
-UPDATE `+store.LegacyTablePrefix+`operation_risk_orders
+UPDATE approval_risk_orders
 SET consumed_at=clock_timestamp()
 WHERE project_id=$1 AND id=$2 AND requester=$3
   AND operation IN ($4,$5)
@@ -291,8 +283,8 @@ func (s *Service) loadAllApprovals(ctx context.Context, project, actorID string,
 SELECT o.id, o.operation, o.resource, o.requester, COALESCE(u.name, o.requester), o.reason,
  o.status, COALESCE(o.decided_by,''), COALESCE(o.decision_reason,''), o.decided_at,
  o.expires_at, o.consumed_at, o.created_at
-FROM `+store.LegacyTablePrefix+`operation_risk_orders o
-LEFT JOIN users u ON u.id=o.requester
+FROM approval_risk_orders o
+LEFT JOIN iam_users u ON u.id=o.requester
 WHERE o.project_id=$1
 ORDER BY o.created_at DESC, o.id LIMIT 300`, project)
 	if err != nil {
@@ -363,11 +355,11 @@ ORDER BY o.created_at DESC, o.id LIMIT 300`, project)
 SELECT p.id, p.requester, COALESCE(u.name, p.requester), p.state, p.revision,
  COALESCE(p.spec->>'name',''), COALESCE(p.spec->>'application',''), COALESCE(p.spec->>'environment',''),
  COALESCE(p.spec->>'rationale',''), p.created_at, p.updated_at,
- COALESCE((SELECT actor FROM change_decisions d WHERE d.plan_id=p.id AND d.action IN ('approve','reject','accept') ORDER BY d.revision DESC LIMIT 1),''),
- COALESCE((SELECT reason FROM change_decisions d WHERE d.plan_id=p.id AND d.action IN ('approve','reject','accept') ORDER BY d.revision DESC LIMIT 1),''),
- (SELECT created_at FROM change_decisions d WHERE d.plan_id=p.id AND d.action IN ('approve','reject','accept') ORDER BY d.revision DESC LIMIT 1)
-FROM change_plans p
-LEFT JOIN users u ON u.id=p.requester
+ COALESCE((SELECT actor FROM release_change_decisions d WHERE d.plan_id=p.id AND d.action IN ('approve','reject','accept') ORDER BY d.revision DESC LIMIT 1),''),
+ COALESCE((SELECT reason FROM release_change_decisions d WHERE d.plan_id=p.id AND d.action IN ('approve','reject','accept') ORDER BY d.revision DESC LIMIT 1),''),
+ (SELECT created_at FROM release_change_decisions d WHERE d.plan_id=p.id AND d.action IN ('approve','reject','accept') ORDER BY d.revision DESC LIMIT 1)
+FROM release_change_plans p
+LEFT JOIN iam_users u ON u.id=p.requester
 WHERE p.project_id=$1
 ORDER BY p.updated_at DESC, p.id LIMIT 300`, project)
 	if err != nil {
@@ -426,7 +418,7 @@ SELECT s.run_id, s.key, s.state, s.reason, r.owner_id, COALESCE(u.name, r.owner_
 FROM flow_steps s
 JOIN flow_runs r ON (r.project_id, r.id) = (s.project_id, s.run_id)
 LEFT JOIN flow_templates t ON (t.project_id, t.id) = (r.project_id, r.template)
-LEFT JOIN users u ON u.id=r.owner_id
+LEFT JOIN iam_users u ON u.id=r.owner_id
 WHERE s.project_id=$1 AND s.kind='checkpoint' AND s.state IN ('waiting','succeeded','failed')
 ORDER BY r.created_at DESC, s.run_id, s.key LIMIT 300`, project)
 	if err != nil {
@@ -481,9 +473,9 @@ ORDER BY r.created_at DESC, s.run_id, s.key LIMIT 300`, project)
 	iRows, err := s.DB.QueryContext(ctx, `
 SELECT r.id, r.asset_id, COALESCE(NULLIF(r.asset_name,''), a.name, r.asset_id), r.requester, COALESCE(u.name, r.requester),
  r.purpose, r.state, r.revision, r.actor, r.reason, r.created_at, r.updated_at
-FROM inventory_requests r
-LEFT JOIN inventory_assets a ON (a.project_id, a.id) = (r.project_id, r.asset_id)
-LEFT JOIN users u ON u.id=r.requester
+FROM approval_resource_requests r
+LEFT JOIN cmdb_inventory_assets a ON (a.project_id, a.id) = (r.project_id, r.asset_id)
+LEFT JOIN iam_users u ON u.id=r.requester
 WHERE r.project_id=$1
 ORDER BY r.updated_at DESC, r.id LIMIT 300`, project)
 	if err != nil {
@@ -718,11 +710,10 @@ func (s *Service) handleCreateRiskApproval(w http.ResponseWriter, r *http.Reques
 	id := store.UID()
 	var expiresAt time.Time
 	err = tx.QueryRowContext(r.Context(), `
-INSERT INTO `+store.LegacyTablePrefix+`operation_risk_orders
+INSERT INTO approval_risk_orders
  (id,project_id,requester,operation,resource,rule_id,reason,expires_at)
 VALUES ($1,$2,$3,$4,$5,$6,$7,clock_timestamp()+($8 * interval '1 hour'))
-RETURNING expires_at`,
-		id, project, actor.ID, canon, in.Resource, in.RuleID, in.Reason, ttl).Scan(&expiresAt)
+RETURNING expires_at`, id, project, actor.ID, canon, in.Resource, in.RuleID, in.Reason, ttl).Scan(&expiresAt)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -860,7 +851,7 @@ func (s *Service) decideRiskInTx(ctx context.Context, tx *sql.Tx, project, id, a
 	var consumedAt sql.NullTime
 	err := tx.QueryRowContext(ctx, `
 SELECT requester, status, expires_at, consumed_at
-FROM `+store.LegacyTablePrefix+`operation_risk_orders
+FROM approval_risk_orders
 WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id).Scan(&requester, &curStatus, &expiresAt, &consumedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", &httpx.ReleaseError{Status: http.StatusNotFound, Message: "高危操作审批单不存在"}
@@ -899,7 +890,7 @@ WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id).Scan(&requester, &curSta
 		return "", "", &httpx.ReleaseError{Status: http.StatusUnprocessableEntity, Message: "高危操作不支持此决定动作"}
 	}
 	if _, err := tx.ExecContext(ctx, `
-UPDATE `+store.LegacyTablePrefix+`operation_risk_orders
+UPDATE approval_risk_orders
 SET status=$1, decided_by=$2, decision_reason=$3, decided_at=clock_timestamp()
 WHERE project_id=$4 AND id=$5`, targetStatus, actorID, reason, project, id); err != nil {
 		return "", "", err
@@ -916,7 +907,7 @@ func (s *Service) decideChangeInTx(ctx context.Context, tx *sql.Tx, project, id,
 	}
 	var requester, state string
 	var rev int
-	err := tx.QueryRowContext(ctx, `SELECT requester, state, revision FROM change_plans WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id).
+	err := tx.QueryRowContext(ctx, `SELECT requester, state, revision FROM release_change_plans WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id).
 		Scan(&requester, &state, &rev)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", &httpx.ReleaseError{Status: http.StatusNotFound, Message: "变更单不存在"}
@@ -951,12 +942,10 @@ func (s *Service) decideChangeInTx(ctx context.Context, tx *sql.Tx, project, id,
 		return "", "", err
 	}
 	nextRev := rev + 1
-	if _, err := tx.ExecContext(ctx, `UPDATE change_plans SET state=$3, revision=$4, updated_at=now() WHERE project_id=$1 AND id=$2`,
-		project, id, nextState, nextRev); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE release_change_plans SET state=$3, revision=$4, updated_at=now() WHERE project_id=$1 AND id=$2`, project, id, nextState, nextRev); err != nil {
 		return "", "", err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO change_decisions(plan_id,actor,action,reason,revision) VALUES($1,$2,$3,$4,$5)`,
-		id, actorID, action, reason, nextRev); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO release_change_decisions(plan_id,actor,action,reason,revision) VALUES($1,$2,$3,$4,$5)`, id, actorID, action, reason, nextRev); err != nil {
 		return "", "", err
 	}
 	if err := audit.Record(ctx, tx, project, actorID, "change."+action, id); err != nil {
@@ -1026,7 +1015,7 @@ func (s *Service) decideResourceRequestInTx(ctx context.Context, tx *sql.Tx, pro
 	}
 	var oldState, requester string
 	var rev int
-	err := tx.QueryRowContext(ctx, `SELECT state, requester, revision FROM inventory_requests WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id).
+	err := tx.QueryRowContext(ctx, `SELECT state, requester, revision FROM approval_resource_requests WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id).
 		Scan(&oldState, &requester, &rev)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", &httpx.ReleaseError{Status: http.StatusNotFound, Message: "资源申请单不存在"}
@@ -1066,8 +1055,7 @@ func (s *Service) decideResourceRequestInTx(ctx context.Context, tx *sql.Tx, pro
 		return "", "", &httpx.ReleaseError{Status: http.StatusUnprocessableEntity, Message: "资源申请不支持此决定动作"}
 	}
 	nextRev := rev + 1
-	if _, err := tx.ExecContext(ctx, `UPDATE inventory_requests SET state=$3, actor=$4, reason=$5, revision=$6, updated_at=now() WHERE project_id=$1 AND id=$2`,
-		project, id, nextState, actorID, reason, nextRev); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE approval_resource_requests SET state=$3, actor=$4, reason=$5, revision=$6, updated_at=now() WHERE project_id=$1 AND id=$2`, project, id, nextState, actorID, reason, nextRev); err != nil {
 		return "", "", err
 	}
 	if err := audit.RecordEnv(ctx, tx, audit.Event{
@@ -1114,26 +1102,6 @@ func (s *Service) handleListApprovalPolicies(w http.ResponseWriter, r *http.Requ
 	}
 	rows.Close()
 
-	// Merge legacy policy toggles if not overridden in approval_policies.
-	lRows, err := s.DB.QueryContext(r.Context(), `SELECT operation, enabled, updated_by, updated_at FROM `+store.LegacyTablePrefix+`operation_risk_policies WHERE project_id=$1`, project)
-	if err == nil {
-		for lRows.Next() {
-			var op, by string
-			var en bool
-			var at time.Time
-			if err := lRows.Scan(&op, &en, &by, &at); err == nil {
-				canon, _ := normalizeHighRiskOp(op)
-				if canon != "" {
-					if _, exists := existing[canon]; !exists {
-						ts := at
-						existing[canon] = ApprovalPolicyView{Operation: canon, Enabled: en, TTLHours: 24, UpdatedBy: by, UpdatedAt: &ts}
-					}
-				}
-			}
-		}
-		lRows.Close()
-	}
-
 	out := make([]ApprovalPolicyView, 0, len(AllHighRiskOperations))
 	for _, def := range AllHighRiskOperations {
 		item := ApprovalPolicyView{
@@ -1161,7 +1129,7 @@ func (s *Service) handleUpdateApprovalPolicy(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	project := r.PathValue("project")
-	canon, leg := normalizeHighRiskOp(r.PathValue("operation"))
+	canon, _ := normalizeHighRiskOp(r.PathValue("operation"))
 	if canon == "" {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "未知高危操作类型")
 		return
@@ -1193,18 +1161,6 @@ ON CONFLICT(project_id,operation) DO UPDATE SET enabled=EXCLUDED.enabled, ttl_ho
 		project, canon, in.Enabled, in.TTLHours, actor.ID); err != nil {
 		httpx.InternalError(w, err)
 		return
-	}
-	if leg != "" {
-		// Mirror toggle into legacy_operation_risk_policies when actor is a real user.
-		var isUser bool
-		_ = tx.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1)`, actor.ID).Scan(&isUser)
-		if isUser {
-			_, _ = tx.ExecContext(r.Context(), `
-INSERT INTO `+store.LegacyTablePrefix+`operation_risk_policies(project_id,operation,enabled,updated_by)
-VALUES($1,$2,$3,$4)
-ON CONFLICT(project_id,operation) DO UPDATE SET enabled=EXCLUDED.enabled, updated_by=EXCLUDED.updated_by, updated_at=clock_timestamp()`,
-				project, leg, in.Enabled, actor.ID)
-		}
 	}
 	if err := audit.Record(r.Context(), tx, project, actor.ID, "approval.policy.update", canon); err != nil {
 		httpx.InternalError(w, err)
@@ -1446,7 +1402,7 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
 func (s *Service) notifyApproversTx(ctx context.Context, tx *sql.Tx, project, aType, aID, requesterID, event, title, message string) error {
 	rows, err := tx.QueryContext(ctx, `
 SELECT DISTINCT uid FROM (
- SELECT user_id AS uid FROM memberships WHERE project_id=$1 AND role='admin'
+ SELECT user_id AS uid FROM iam_memberships WHERE project_id=$1 AND role='admin'
  UNION
  SELECT b.subject_id AS uid FROM iam_bindings b JOIN iam_role_permissions rp ON rp.role_id=b.role_id
  WHERE b.scope_env_id=$1 AND b.subject_type='user' AND rp.permission=$2

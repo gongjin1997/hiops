@@ -19,7 +19,6 @@ import (
 	"hiops/internal/deploy"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
-	"hiops/internal/store"
 )
 
 //go:embed runs.sql
@@ -81,7 +80,7 @@ func engineeringKey(kind, project, id string) string {
 }
 func (s *Service) engineeringRunStatus(w http.ResponseWriter, r *http.Request) {
 	if strings.HasSuffix(r.URL.Path, "/list") {
-		rows, err := s.DB.QueryContext(r.Context(), "SELECT task_key FROM "+store.LegacyTablePrefix+"engineering_runs WHERE ended IS NULL ORDER BY started,task_key")
+		rows, err := s.DB.QueryContext(r.Context(), "SELECT task_key FROM delivery_engineering_runs WHERE ended IS NULL ORDER BY started,task_key")
 		if err != nil {
 			engineeringResult(w, r, nil, err)
 			return
@@ -109,7 +108,7 @@ func (s *Service) engineeringRunStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var exists bool
-	err := s.DB.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM "+store.LegacyTablePrefix+"engineering_runs WHERE project=$1 AND task_key=$2 AND ended IS NULL)", q.Get("projectId"), engineeringKey(kind, q.Get("projectId"), q.Get("id"))).Scan(&exists)
+	err := s.DB.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM delivery_engineering_runs WHERE project=$1 AND task_key=$2 AND ended IS NULL)", q.Get("projectId"), engineeringKey(kind, q.Get("projectId"), q.Get("id"))).Scan(&exists)
 	engineeringResult(w, r, exists, err)
 }
 func (s *Service) submitEngineeringRun(w http.ResponseWriter, r *http.Request) {
@@ -185,7 +184,7 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 	}
 	if in.scheduled {
 		var active bool
-		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM legacy_deploy_schedule WHERE project_id=$1 AND run_type='runBatch')", in.project).Scan(&active); err != nil {
+		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM delivery_project_schedules WHERE project_id=$1 AND run_type='runBatch')", in.project).Scan(&active); err != nil {
 			return "", err
 		}
 		if !active {
@@ -193,12 +192,12 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 		}
 	}
 	var project string
-	if err = tx.QueryRowContext(ctx, "SELECT id FROM legacy_deploy_project WHERE id=$1 FOR UPDATE", in.project).Scan(&project); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT id FROM delivery_projects WHERE id=$1 FOR UPDATE", in.project).Scan(&project); err != nil {
 		return "", err
 	}
 	run := uid()
 	key := engineeringKey(in.kind, in.project, in.services[0])
-	if _, err = tx.ExecContext(ctx, "INSERT INTO "+store.LegacyTablePrefix+"engineering_runs(id,project,task_key,stage,level,actor) VALUES($1,$2,$3,$4,$5,$6)", run, in.project, key, in.stage, in.level, actor); err != nil {
+	if _, err = tx.ExecContext(ctx, "INSERT INTO delivery_engineering_runs(id,project,task_key,stage,level,actor) VALUES($1,$2,$3,$4,$5,$6)", run, in.project, key, in.stage, in.level, actor); err != nil {
 		return "", err
 	}
 	for idx, id := range in.services {
@@ -206,7 +205,7 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 		var inputs []byte
 		err = tx.QueryRowContext(ctx, `SELECT status,coalesce(deploy_level,''),app_id,coalesce(nullif(stage,''),'deploy'),jsonb_build_object('kind',deploy_type,'model',service_id,'app',app_id,'serviceName',service_name,'name',coalesce(template_name,service_name),
  'params',coalesce(nullif(deploy_parameter,''),'{}')::jsonb,'start',coalesce(nullif(start_result,''),'{}')::jsonb,'test',coalesce(nullif(dialing_test,''),'{}')::jsonb,
- 'previous',coalesce(nullif(callback_parameter,''),'{}')::jsonb) FROM legacy_deploy_service_log WHERE id=$1 AND project_id=$2 FOR UPDATE`, id, in.project).Scan(&status, &level, &app, &currentStage, &inputs)
+ 'previous',coalesce(nullif(callback_parameter,''),'{}')::jsonb) FROM delivery_service_logs WHERE id=$1 AND project_id=$2 FOR UPDATE`, id, in.project).Scan(&status, &level, &app, &currentStage, &inputs)
 		if err != nil {
 			return "", err
 		}
@@ -328,7 +327,7 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 		if delay < 0 || delay > 604800 {
 			return "", policyError("检测延迟无效")
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`engineering_items(run_id,service,position,stop_after,inputs,due,receipt)
+		if _, err = tx.ExecContext(ctx, `INSERT INTO delivery_engineering_items(run_id,service,position,stop_after,inputs,due,receipt)
  VALUES($1,$2,$3,$4,$5,clock_timestamp()+make_interval(secs=>$6::double precision),'{}')`, run, id, idx, stop[id], inputs, delay); err != nil {
 			return "", err
 		}
@@ -381,7 +380,7 @@ func writeEngineeringLog(ctx context.Context, tx *sql.Tx, id, stage, state, mess
 	if extraJSON == "" {
 		extraJSON = "{}"
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE legacy_deploy_service_log SET stage=$2::text,status=$3::text,last_updated_by=$5::text,last_updated_time=clock_timestamp(),
+	_, err := tx.ExecContext(ctx, `UPDATE delivery_service_logs SET stage=$2::text,status=$3::text,last_updated_by=$5::text,last_updated_time=clock_timestamp(),
  begin_time=CASE WHEN $3='run' AND begin_time IS NULL AND status NOT IN ('run','running') THEN clock_timestamp() WHEN $3='create' AND $2='deploy' THEN NULL ELSE begin_time END,
  end_time=CASE WHEN $3 IN ('success','fail','cancel') THEN clock_timestamp() ELSE NULL END,
  callback_parameter=CASE WHEN $2='deploy' THEN coalesce($6,callback_parameter) ELSE callback_parameter END,`+col+`=(coalesce(nullif(`+col+`,''),'{}')::jsonb||jsonb_build_object('status',$3::text,'message',$4::text)||CASE WHEN $2<>'deploy' AND $6 IS NOT NULL THEN jsonb_build_object('result',$6::text::jsonb) ELSE '{}'::jsonb END||$7::text::jsonb)::text WHERE id=$1`, id, stage, state, message, user, callback, extraJSON)
@@ -411,10 +410,10 @@ func (s *Service) manageEngineeringRun(w http.ResponseWriter, r *http.Request) {
 		kind = "single"
 	}
 	var run, stage string
-	err = tx.QueryRowContext(r.Context(), "SELECT id,stage FROM "+store.LegacyTablePrefix+"engineering_runs WHERE project=$1 AND task_key=$2 AND ended IS NULL FOR UPDATE", project, engineeringKey(kind, project, id)).Scan(&run, &stage)
+	err = tx.QueryRowContext(r.Context(), "SELECT id,stage FROM delivery_engineering_runs WHERE project=$1 AND task_key=$2 AND ended IS NULL FOR UPDATE", project, engineeringKey(kind, project, id)).Scan(&run, &stage)
 	if errors.Is(err, sql.ErrNoRows) && single && !skip {
 		var status string
-		err = tx.QueryRowContext(r.Context(), "SELECT status,coalesce(nullif(stage,''),'deploy') FROM legacy_deploy_service_log WHERE project_id=$1 AND id=$2 FOR UPDATE", project, id).Scan(&status, &stage)
+		err = tx.QueryRowContext(r.Context(), "SELECT status,coalesce(nullif(stage,''),'deploy') FROM delivery_service_logs WHERE project_id=$1 AND id=$2 FOR UPDATE", project, id).Scan(&status, &stage)
 		if err == nil && stage == "deploy" && (status == "run" || status == "running") {
 			err = policyError("部署正在进行中")
 		}
@@ -422,7 +421,7 @@ func (s *Service) manageEngineeringRun(w http.ResponseWriter, r *http.Request) {
 			err = writeEngineeringLog(r.Context(), tx, id, stage, "cancel", "已取消", r.Header.Get("userid"), nil)
 		}
 	} else if err == nil && skip {
-		res, e := tx.ExecContext(r.Context(), `UPDATE `+store.LegacyTablePrefix+`engineering_items SET stop_after=false,state=CASE WHEN state='held' THEN 'success' ELSE state END
+		res, e := tx.ExecContext(r.Context(), `UPDATE delivery_engineering_items SET stop_after=false,state=CASE WHEN state='held' THEN 'success' ELSE state END
  WHERE run_id=$1 AND service=$2 AND stop_after`, run, id)
 		err = e
 		if err == nil {
@@ -435,19 +434,19 @@ func (s *Service) manageEngineeringRun(w http.ResponseWriter, r *http.Request) {
 	} else if err == nil {
 		if single {
 			var processing bool
-			err = tx.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM "+store.LegacyTablePrefix+"engineering_items WHERE run_id=$1 AND state IN('dispatch','watch'))", run).Scan(&processing)
+			err = tx.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM delivery_engineering_items WHERE run_id=$1 AND state IN('dispatch','watch'))", run).Scan(&processing)
 			if err == nil && processing {
 				err = policyError("任务处于部署运行中状态，不能取消")
 			}
 		}
 		if err == nil {
-			_, err = tx.ExecContext(r.Context(), "UPDATE "+store.LegacyTablePrefix+"engineering_runs SET state='cancelling' WHERE id=$1", run)
+			_, err = tx.ExecContext(r.Context(), "UPDATE delivery_engineering_runs SET state='cancelling' WHERE id=$1", run)
 		}
 		if err == nil && !single {
 			err = s.cancelEngineeringNativeReleases(r.Context(), tx, run, r.Header.Get("userid"))
 		}
 		if err == nil {
-			rows, e := tx.QueryContext(r.Context(), "UPDATE "+store.LegacyTablePrefix+"engineering_items SET state='cancel',stop_after=false WHERE run_id=$1 AND state IN ('waiting','held') RETURNING service", run)
+			rows, e := tx.QueryContext(r.Context(), "UPDATE delivery_engineering_items SET state='cancel',stop_after=false WHERE run_id=$1 AND state IN ('waiting','held') RETURNING service", run)
 			err = e
 			if e == nil {
 				ids := []string{}
@@ -483,9 +482,9 @@ func (s *Service) manageEngineeringRun(w http.ResponseWriter, r *http.Request) {
 	engineeringResult(w, r, nil, err)
 }
 func finishEngineeringRun(ctx context.Context, tx *sql.Tx, run string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`engineering_runs r SET ended=clock_timestamp(),
- state=CASE WHEN r.state='cancelling' THEN 'cancel' WHEN EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`engineering_items WHERE run_id=r.id AND state='fail') THEN 'fail' WHEN EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`engineering_items WHERE run_id=r.id AND state='cancel') THEN 'cancel' ELSE 'success' END
- WHERE id=$1 AND ended IS NULL AND NOT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`engineering_items WHERE run_id=r.id AND state IN('waiting','dispatch','watch','held'))`, run)
+	_, err := tx.ExecContext(ctx, `UPDATE delivery_engineering_runs r SET ended=clock_timestamp(),
+ state=CASE WHEN r.state='cancelling' THEN 'cancel' WHEN EXISTS(SELECT 1 FROM delivery_engineering_items WHERE run_id=r.id AND state='fail') THEN 'fail' WHEN EXISTS(SELECT 1 FROM delivery_engineering_items WHERE run_id=r.id AND state='cancel') THEN 'cancel' ELSE 'success' END
+ WHERE id=$1 AND ended IS NULL AND NOT EXISTS(SELECT 1 FROM delivery_engineering_items WHERE run_id=r.id AND state IN('waiting','dispatch','watch','held'))`, run)
 	return err
 }
 func splitEngineeringInput(v any) []map[string]any {
@@ -586,7 +585,7 @@ func (s *Service) updateDeliveryServiceDeployMode(w http.ResponseWriter, r *http
 	defer tx.Rollback()
 
 	var rawParam string
-	err = tx.QueryRowContext(r.Context(), `SELECT coalesce(deploy_parameter, '{}') FROM legacy_deploy_service_log WHERE id=$1 AND project_id=$2 FOR UPDATE`, serviceID, deliveryProjectID).Scan(&rawParam)
+	err = tx.QueryRowContext(r.Context(), `SELECT coalesce(deploy_parameter, '{}') FROM delivery_service_logs WHERE id=$1 AND project_id=$2 FOR UPDATE`, serviceID, deliveryProjectID).Scan(&rawParam)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, http.StatusNotFound, "交付工程服务记录不存在")
 		return
@@ -616,8 +615,7 @@ func (s *Service) updateDeliveryServiceDeployMode(w http.ResponseWriter, r *http
 		httpx.InternalError(w, err)
 		return
 	}
-	if _, err := tx.ExecContext(r.Context(), `UPDATE legacy_deploy_service_log SET deploy_parameter=$1, last_updated_by=$2, last_updated_time=now() WHERE id=$3 AND project_id=$4`,
-		string(updatedRaw), actor.ID, serviceID, deliveryProjectID); err != nil {
+	if _, err := tx.ExecContext(r.Context(), `UPDATE delivery_service_logs SET deploy_parameter=$1, last_updated_by=$2, last_updated_time=now() WHERE id=$3 AND project_id=$4`, string(updatedRaw), actor.ID, serviceID, deliveryProjectID); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}

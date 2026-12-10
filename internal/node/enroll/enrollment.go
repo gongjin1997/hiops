@@ -14,7 +14,6 @@ import (
 	"hiops/internal/cmdb"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
-	"hiops/internal/store"
 )
 
 const enrollmentPath = "/environments/{project}/node-enrollments"
@@ -167,7 +166,7 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input nodeE
 		node.id = uid()
 		// The normal node API compares a SHA-256 digest. An empty stored value
 		// cannot authenticate, including when the submitted bearer is empty.
-		err = tx.QueryRowContext(ctx, `INSERT INTO nodes(id,project_id,name,address,environment,token_hash,host_asset_id)
+		err = tx.QueryRowContext(ctx, `INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,host_asset_id)
  VALUES($1,$2,$3,$4,$5,'',$6) RETURNING xmin::text`, node.id, binding.project, input.Name, input.Address, input.Environment, binding.asset).Scan(&node.version)
 		if catalogConflict(err) {
 			return agentproto.EnrollRecord{}, &releaseError{Status: 409, Message: "当前部署目标已登记同名节点"}
@@ -179,11 +178,10 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input nodeE
 	binding.nodeVersion = node.version
 	record := agentproto.EnrollRecord{ID: uid(), NodeID: node.id, Name: input.Name, Address: input.Address,
 		Environment: input.Environment, Status: "issued", Token: token}
-	err = tx.QueryRowContext(ctx, `INSERT INTO relay_node_enrollments
+	err = tx.QueryRowContext(ctx, `INSERT INTO node_enrollments
  (id,project_id,node_id,actor,actor_version,membership_version,project_revision,target_revision,node_version,
  node_name,node_address,node_environment,cmdb_app,cmdb_asset,token_hash,agent_sha256)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING expires_at`,
-		record.ID, binding.project, record.NodeID, binding.actor, binding.actorVersion, binding.membershipVersion,
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING expires_at`, record.ID, binding.project, record.NodeID, binding.actor, binding.actorVersion, binding.membershipVersion,
 		binding.projectRevision, binding.targetRevision, binding.nodeVersion, record.Name, record.Address,
 		record.Environment, binding.app, binding.asset, tokenDigest(token), artifactDigest).Scan(&record.ExpiresAt)
 	if err == nil {
@@ -199,8 +197,8 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input nodeE
 }
 
 func readEnrollmentAuthority(ctx context.Context, tx *sql.Tx, binding *enrollmentBinding) error {
-	err := tx.QueryRowContext(ctx, `SELECT u.xmin::text,m.xmin::text FROM users u
- JOIN memberships m ON m.user_id=u.id AND m.project_id=$1 AND m.role='admin'
+	err := tx.QueryRowContext(ctx, `SELECT u.xmin::text,m.xmin::text FROM iam_users u
+ JOIN iam_memberships m ON m.user_id=u.id AND m.project_id=$1 AND m.role='admin'
  WHERE u.id=$2 AND `+activeLocalAccount+` FOR SHARE OF u,m`, binding.project, binding.actor).
 		Scan(&binding.actorVersion, &binding.membershipVersion)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -211,7 +209,7 @@ func readEnrollmentAuthority(ctx context.Context, tx *sql.Tx, binding *enrollmen
 	}
 	var bindings, enabled int
 	err = tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE enabled)
- FROM (SELECT enabled FROM `+store.LegacyTablePrefix+`environment_bindings WHERE env=$1 FOR SHARE) b`, binding.project).Scan(&bindings, &enabled)
+ FROM (SELECT enabled FROM iam_policy_env_bindings WHERE env=$1 FOR SHARE) b`, binding.project).Scan(&bindings, &enabled)
 	if err == nil && bindings > 0 && enabled == 0 {
 		return &releaseError{Status: 403, Message: "当前环境已暂停"}
 	}
@@ -220,8 +218,8 @@ func readEnrollmentAuthority(ctx context.Context, tx *sql.Tx, binding *enrollmen
 
 func matchingEnrollmentNodes(ctx context.Context, tx *sql.Tx, project, name, address string) ([]enrollmentNode, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,''),environment,xmin::text,token_hash,
- (n.disabled_at IS NOT NULL OR n.retired_at IS NOT NULL OR EXISTS (SELECT 1 FROM inventory_assets a WHERE a.node_id=n.id AND a.retired_at IS NOT NULL)),
- n.last_seen IS NOT NULL FROM nodes n
+ (n.disabled_at IS NOT NULL OR n.retired_at IS NOT NULL OR EXISTS (SELECT 1 FROM cmdb_inventory_assets a WHERE a.node_id=n.id AND a.retired_at IS NOT NULL)),
+ n.last_seen IS NOT NULL FROM node_agents n
  WHERE n.project_id=$1 AND (lower(n.name)=lower($2) OR n.address=$3 OR strpos(n.address,':')>0)
  ORDER BY id FOR NO KEY UPDATE`, project, name, address)
 	if err != nil {
@@ -243,13 +241,13 @@ func matchingEnrollmentNodes(ctx context.Context, tx *sql.Tx, project, name, add
 }
 
 func reissueEnrollmentNode(ctx context.Context, tx *sql.Tx, binding enrollmentBinding, node enrollmentNode, in nodeEnrollmentInput) error {
-	_, err := tx.ExecContext(ctx, `UPDATE relay_node_enrollments SET status='expired',credential_hash=NULL
+	_, err := tx.ExecContext(ctx, `UPDATE node_enrollments SET status='expired',credential_hash=NULL
  WHERE node_id=$1 AND status IN ('issued','claimed') AND expires_at<=clock_timestamp()`, node.id)
 	if err != nil {
 		return err
 	}
 	var active bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_node_enrollments
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_enrollments
  WHERE node_id=$1 AND status IN ('issued','claimed'))`, node.id).Scan(&active)
 	if err != nil {
 		return err
@@ -259,7 +257,7 @@ func reissueEnrollmentNode(ctx context.Context, tx *sql.Tx, binding enrollmentBi
 	}
 	if node.credential == "" {
 		var previousApp, previousAsset string
-		err = tx.QueryRowContext(ctx, `SELECT cmdb_app,cmdb_asset FROM relay_node_enrollments
+		err = tx.QueryRowContext(ctx, `SELECT cmdb_app,cmdb_asset FROM node_enrollments
  WHERE node_id=$1 ORDER BY created_at DESC,id LIMIT 1`, node.id).Scan(&previousApp, &previousAsset)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && (previousApp != binding.app || previousAsset != binding.asset) {
 			return &releaseError{Status: 409, Message: "请从原资产所属入口为此节点重新签发"}
@@ -275,12 +273,12 @@ func reissueEnrollmentNode(ctx context.Context, tx *sql.Tx, binding enrollmentBi
 func ensureEnrollmentNodeIdle(ctx context.Context, tx *sql.Tx, node enrollmentNode) error {
 	var blocked bool
 	err := tx.QueryRowContext(ctx, `SELECT
- EXISTS (SELECT 1 FROM relay_release_tasks WHERE node_id=$1 AND status IN ('queued','running'))
- OR EXISTS (SELECT 1 FROM relay_node_lifecycle WHERE node_id=$1 AND status IN ('queued','leased'))
- OR EXISTS (SELECT 1 FROM relay_node_agent_installs WHERE node_id=$1 AND status IN ('queued','leased'))
- OR EXISTS (SELECT 1 FROM relay_node_agent_candidates WHERE node_id=$1 AND token_hash=$2)
- OR EXISTS (SELECT 1 FROM relay_node_agent_boot_observations WHERE node_id=$1)
- OR EXISTS (SELECT 1 FROM `+store.LegacyTablePrefix+`basic_targets WHERE node_id=$1 AND status IN ('queued','running'))`, node.id, node.credential).Scan(&blocked)
+ EXISTS (SELECT 1 FROM release_tasks WHERE node_id=$1 AND status IN ('queued','running'))
+ OR EXISTS (SELECT 1 FROM node_service_operations WHERE node_id=$1 AND status IN ('queued','leased'))
+ OR EXISTS (SELECT 1 FROM node_agent_installs WHERE node_id=$1 AND status IN ('queued','leased'))
+ OR EXISTS (SELECT 1 FROM node_agent_candidates WHERE node_id=$1 AND token_hash=$2)
+ OR EXISTS (SELECT 1 FROM node_agent_boot_observations WHERE node_id=$1)
+ OR EXISTS (SELECT 1 FROM ops_basic_targets WHERE node_id=$1 AND status IN ('queued','running'))`, node.id, node.credential).Scan(&blocked)
 	if err == nil && blocked {
 		return &releaseError{Status: 409, Message: "节点已有安装、任务、运行证据或停用资产"}
 	}
@@ -290,14 +288,14 @@ func ensureEnrollmentNodeIdle(ctx context.Context, tx *sql.Tx, node enrollmentNo
 func resolveEnrollmentEnvironment(ctx context.Context, tx *sql.Tx, project, target string) (string, int, int, error) {
 	if target == "" {
 		err := tx.QueryRowContext(ctx, `WITH deployed AS (
- SELECT DISTINCT n.environment AS slug FROM nodes n JOIN project_environments e
+ SELECT DISTINCT n.environment AS slug FROM node_agents n JOIN env_targets e
  ON (e.project_id,e.slug)=(n.project_id,n.environment)
  WHERE n.project_id=$1 AND n.disabled_at IS NULL AND n.token_hash<>''
  ), available AS (
- SELECT slug FROM deployed UNION ALL SELECT slug FROM project_environments WHERE project_id=$1
+ SELECT slug FROM deployed UNION ALL SELECT slug FROM env_targets WHERE project_id=$1
  AND NOT EXISTS (SELECT 1 FROM deployed)
  )
- SELECT min(a.slug) FROM available a JOIN project_environments e ON (e.project_id,e.slug)=($1,a.slug)
+ SELECT min(a.slug) FROM available a JOIN env_targets e ON (e.project_id,e.slug)=($1,a.slug)
  HAVING count(*)=1 AND NOT bool_or(e.protected OR lower(e.slug)='production')`, project).Scan(&target)
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", 0, 0, &releaseError{Status: 422, Message: "请明确选择此主机的部署目标"}
@@ -307,9 +305,8 @@ func resolveEnrollmentEnvironment(ctx context.Context, tx *sql.Tx, project, targ
 		}
 	}
 	var projectRevision, targetRevision int
-	err := tx.QueryRowContext(ctx, `SELECT p.environment_revision,e.revision FROM projects p
- JOIN project_environments e ON e.project_id=p.id AND e.slug=$2 WHERE p.id=$1 FOR SHARE OF p,e`,
-		project, target).Scan(&projectRevision, &targetRevision)
+	err := tx.QueryRowContext(ctx, `SELECT p.environment_revision,e.revision FROM env_environments p
+ JOIN env_targets e ON e.project_id=p.id AND e.slug=$2 WHERE p.id=$1 FOR SHARE OF p,e`, project, target).Scan(&projectRevision, &targetRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", 0, 0, &releaseError{Status: 422, Message: "部署目标未登记在当前环境"}
 	}

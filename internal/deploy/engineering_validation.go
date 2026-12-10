@@ -116,7 +116,7 @@ func ValidateEngineeringTemplateTx(ctx context.Context, tx *sql.Tx, app, id stri
 			return *hasScriptTable
 		}
 		var ok bool
-		if err := tx.QueryRowContext(ctx, `SELECT to_regclass('ops_script_t') IS NOT NULL`).Scan(&ok); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT to_regclass('ops_scripts') IS NOT NULL`).Scan(&ok); err != nil {
 			ok = false
 		}
 		hasScriptTable = &ok
@@ -211,8 +211,6 @@ func isEngineeringScriptRegistered(ctx context.Context, tx *sql.Tx, hasScriptTab
 		types = []string{"python", "python3"}
 	}
 	var registered bool
-	err := tx.QueryRowContext(ctx,
-		`SELECT EXISTS(SELECT 1 FROM ops_script_t WHERE appid=$1 AND lower(type)=ANY($2) AND content=$3 AND lower(coalesce(script_status,''))='approved' AND lower(coalesce(sha256,''))=$4)`,
-		app, pq.Array(types), script, strings.ToLower(strings.TrimSpace(digest))).Scan(&registered)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE appid=$1 AND lower(type)=ANY($2) AND content=$3 AND lower(coalesce(script_status,''))='approved' AND lower(coalesce(sha256,''))=$4)`, app, pq.Array(types), script, strings.ToLower(strings.TrimSpace(digest))).Scan(&registered)
 	return registered, err
 }

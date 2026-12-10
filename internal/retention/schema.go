@@ -3,7 +3,7 @@
 // specified in 方案 3.6 and P4-17.
 package retention
 
-import "hiops/internal/store"
+import ()
 
 // EnvRetentionIndexesSchema adds per-environment indexes needed for batched
 // non-blocking retention purges without full-table scans (Migration v130, PerEnvironment: true).
@@ -26,5 +26,5 @@ CREATE INDEX IF NOT EXISTS approval_notifications_retention_idx
 
 // ManualUploadTable returns the current manual upload session table name.
 func ManualUploadTable() string {
-	return store.LegacyTablePrefix + "manual_upload"
+	return "delivery_manual_uploads"
 }

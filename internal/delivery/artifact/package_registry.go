@@ -97,7 +97,7 @@ func (s service) importPackage(tx *sql.Tx, r *http.Request, in wire.Object) (wir
 		meta["createdDate"] = time.Now().UnixMilli()
 	}
 	var id string
-	if err := tx.QueryRowContext(ctx, "INSERT INTO "+store.LegacyTablePrefix+"package_versions(metadata) VALUES($1) RETURNING id", wire.Document(meta)).Scan(&id); err != nil {
+	if err := tx.QueryRowContext(ctx, "INSERT INTO delivery_package_versions(metadata) VALUES($1) RETURNING id", wire.Document(meta)).Scan(&id); err != nil {
 		return nil, err
 	}
 	items := make([]wire.Object, 0, len(list))
@@ -118,7 +118,7 @@ func (s service) importPackage(tx *sql.Tx, r *http.Request, in wire.Object) (wir
 		}
 		items = append(items, row)
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`package_items(version_id,metadata,sequence_no)
+	_, err := tx.ExecContext(ctx, `INSERT INTO delivery_package_items(version_id,metadata,sequence_no)
  SELECT $1,item,position FROM jsonb_array_elements($2::jsonb) WITH ORDINALITY v(item,position)`, id, wire.Document(items))
 	return wire.Object{"id": id, "msg": "success！"}, err
 }
@@ -129,7 +129,7 @@ func (s service) listPackageVersions(tx *sql.Tx, r *http.Request, in wire.Object
 
 func queryPackageVersions(tx *sql.Tx, ctx context.Context, in wire.Object, paged bool) (wire.Object, error) {
 	filters := packageMetadata(in, versionKeys)
-	from := `FROM ` + store.LegacyTablePrefix + `package_versions WHERE metadata @> $1::jsonb AND ($2='' OR id=$2)`
+	from := `FROM delivery_package_versions WHERE metadata @> $1::jsonb AND ($2='' OR id=$2)`
 	return packagePage(ctx, tx, in, versionDTO, from, "created DESC,id", []any{wire.Document(filters), wire.Str(in["id"])}, paged)
 }
 
@@ -173,7 +173,7 @@ func (s service) packageJSON(tx *sql.Tx, r *http.Request, in wire.Object) (wire.
 	params := wire.Object{}
 	if name != "" || version != "" || tags != nil {
 		var id string
-		err := tx.QueryRowContext(r.Context(), `SELECT id FROM `+store.LegacyTablePrefix+`package_versions WHERE ($1='' OR metadata->>'name'=$1) AND ($2='' OR metadata->>'version'=$2) ORDER BY created DESC,id LIMIT 1`, name, version).Scan(&id)
+		err := tx.QueryRowContext(r.Context(), `SELECT id FROM delivery_package_versions WHERE ($1='' OR metadata->>'name'=$1) AND ($2='' OR metadata->>'version'=$2) ORDER BY created DESC,id LIMIT 1`, name, version).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, wire.RuleArgumentError("项目版本不存在！")
 		}
@@ -202,7 +202,7 @@ func queryPackageItems(tx *sql.Tx, ctx context.Context, in wire.Object, tags []s
 	if project == "" {
 		project = wire.Str(in["projectId"])
 	}
-	from := `FROM ` + store.LegacyTablePrefix + `package_items WHERE metadata @> $1::jsonb AND ($2='' OR id=$2) AND ($3='' OR version_id=$3)
+	from := `FROM delivery_package_items WHERE metadata @> $1::jsonb AND ($2='' OR id=$2) AND ($3='' OR version_id=$3)
  AND ($4='' OR concat(metadata->>'origpath',',',metadata->>'currpath') ~ $4)
  AND ($5::jsonb='null'::jsonb OR $5::jsonb ? (metadata->>'packcate'))`
 	order := "metadata->>'serialNumber' DESC NULLS LAST,sequence_no DESC,id"
@@ -246,7 +246,7 @@ func (s service) updatePackageVersion(tx *sql.Tx, r *http.Request, in wire.Objec
 		return nil, wire.RuleArgumentError("版本编号、版本号或说明无效")
 	}
 	var prior string
-	if err := tx.QueryRowContext(ctx, "SELECT coalesce(metadata->>'pathPrefix','') FROM "+store.LegacyTablePrefix+"package_versions WHERE id=$1 FOR UPDATE", id).Scan(&prior); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT coalesce(metadata->>'pathPrefix','') FROM delivery_package_versions WHERE id=$1 FOR UPDATE", id).Scan(&prior); err != nil {
 		return nil, err
 	}
 	meta := packageMetadata(in, versionKeys)
@@ -262,22 +262,22 @@ func (s service) updatePackageVersion(tx *sql.Tx, r *http.Request, in wire.Objec
 		if prefix != prior {
 			// Do not change the source of an artifact that an independent worker is checking or copying.
 			var pending bool
-			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+store.LegacyTablePrefix+"package_items i JOIN "+store.LegacyTablePrefix+"package_work w ON w.item=i.id WHERE i.version_id=$1)", id).Scan(&pending); err != nil {
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM delivery_package_items i JOIN delivery_package_works w ON w.item=i.id WHERE i.version_id=$1)", id).Scan(&pending); err != nil {
 				return nil, err
 			}
 			if pending {
 				return nil, wire.RuleArgumentError("此版本正在处理制品，完成后可修改路径")
 			}
 			_, err := tx.ExecContext(ctx, `WITH revised AS (SELECT id,CASE WHEN starts_with(coalesce(metadata->>'origpath',''),$2::text)
- THEN $3::text||substring(coalesce(metadata->>'origpath','') FROM char_length($2::text)+1) ELSE metadata->>'origpath' END AS new_path FROM `+store.LegacyTablePrefix+`package_items WHERE version_id=$1)
- UPDATE `+store.LegacyTablePrefix+`package_items i SET metadata=jsonb_strip_nulls(i.metadata||jsonb_build_object('origpath',revised.new_path,'isorigpackexist','-1','createdDate',$4::bigint)
+ THEN $3::text||substring(coalesce(metadata->>'origpath','') FROM char_length($2::text)+1) ELSE metadata->>'origpath' END AS new_path FROM delivery_package_items WHERE version_id=$1)
+ UPDATE delivery_package_items i SET metadata=jsonb_strip_nulls(i.metadata||jsonb_build_object('origpath',revised.new_path,'isorigpackexist','-1','createdDate',$4::bigint)
  ||CASE WHEN i.metadata->>'packcate'='-1' THEN jsonb_build_object('currpath',revised.new_path,'iscurrpackexist','-1') ELSE '{}'::jsonb END) FROM revised WHERE revised.id=i.id`, id, prior, prefix, time.Now().UnixMilli())
 			if err != nil {
 				return nil, err
 			}
 		}
 	}
-	_, err := tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"package_versions SET metadata=metadata||$2::jsonb WHERE id=$1", id, wire.Document(meta))
+	_, err := tx.ExecContext(ctx, "UPDATE delivery_package_versions SET metadata=metadata||$2::jsonb WHERE id=$1", id, wire.Document(meta))
 	return wire.Object{"id": id}, err
 }
 
@@ -287,18 +287,18 @@ func (s service) deletePackageVersion(tx *sql.Tx, r *http.Request, in wire.Objec
 		return nil, wire.RuleArgumentError("项目版本id不能为空！")
 	}
 	var locked string
-	err := tx.QueryRowContext(r.Context(), "SELECT id FROM "+store.LegacyTablePrefix+"package_versions WHERE id=$1 FOR UPDATE", id).Scan(&locked)
+	err := tx.QueryRowContext(r.Context(), "SELECT id FROM delivery_package_versions WHERE id=$1 FOR UPDATE", id).Scan(&locked)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	var busy bool
-	if err = tx.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM "+store.LegacyTablePrefix+"package_items i JOIN "+store.LegacyTablePrefix+"package_work w ON w.item=i.id WHERE i.version_id=$1)", id).Scan(&busy); err != nil {
+	if err = tx.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM delivery_package_items i JOIN delivery_package_works w ON w.item=i.id WHERE i.version_id=$1)", id).Scan(&busy); err != nil {
 		return nil, err
 	}
 	if busy {
 		return nil, wire.RuleArgumentError("此版本正在处理制品，完成后可删除")
 	}
-	_, err = tx.ExecContext(r.Context(), "DELETE FROM "+store.LegacyTablePrefix+"package_versions WHERE id=$1", id)
+	_, err = tx.ExecContext(r.Context(), "DELETE FROM delivery_package_versions WHERE id=$1", id)
 	return wire.Object{"id": id, "msg": "delete sucess."}, err
 }
 
@@ -331,7 +331,7 @@ func (s service) packageStatistics(tx *sql.Tx, r *http.Request, _ wire.Object) (
 	}
 	rows, err := wire.FoundationRows(r.Context(), tx, `SELECT jsonb_build_object('total',count(*),'unexist',count(*) FILTER(WHERE state='0'),'exist',count(*) FILTER(WHERE state='1'),
  'moving',count(*) FILTER(WHERE state='2'),'waiting',count(*) FILTER(WHERE state='3'),'uncheck',count(*) FILTER(WHERE state NOT IN ('0','1','2','3')),
- 'noPackcate',count(*) FILTER(WHERE cat='-1')) FROM (SELECT coalesce(metadata->>$2,'') AS state,metadata->>'packcate' cat FROM `+store.LegacyTablePrefix+`package_items WHERE ($1='' OR version_id=$1)) items`, r.URL.Query().Get("projectId"), field)
+ 'noPackcate',count(*) FILTER(WHERE cat='-1')) FROM (SELECT coalesce(metadata->>$2,'') AS state,metadata->>'packcate' cat FROM delivery_package_items WHERE ($1='' OR version_id=$1)) items`, r.URL.Query().Get("projectId"), field)
 	if err != nil {
 		return wire.DBError(), err
 	}

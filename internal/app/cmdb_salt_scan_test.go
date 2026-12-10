@@ -91,7 +91,7 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 		t.Fatalf("unexpected installAgent Salt payload: %+v", data)
 	}
 	var nodeCount int
-	if err := s.DB.QueryRow(`SELECT count(*) FROM nodes WHERE name='cmdb-salt-1'`).Scan(&nodeCount); err != nil || nodeCount != 0 {
+	if err := s.DB.QueryRow(`SELECT count(*) FROM node_agents WHERE name='cmdb-salt-1'`).Scan(&nodeCount); err != nil || nodeCount != 0 {
 		t.Fatalf("Salt short-circuit must not create Go Agent node row: count=%d err=%v", nodeCount, err)
 	}
 	osInfo, uname, cpu, mem, disk := queryHost(s, app, "cmdb-salt-1")

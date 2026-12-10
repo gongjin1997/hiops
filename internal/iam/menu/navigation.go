@@ -292,7 +292,7 @@ func (s NavService) HandleMeNavigation(w http.ResponseWriter, r *http.Request) {
 	if envID == "" {
 		if c, err := r.Cookie(s.SessionCookieName); err == nil {
 			var selected sql.NullString
-			if err := s.DB.QueryRowContext(r.Context(), `SELECT environment_id FROM sessions WHERE token_hash=$1`, store.TokenDigest(c.Value)).Scan(&selected); err == nil && selected.Valid {
+			if err := s.DB.QueryRowContext(r.Context(), `SELECT environment_id FROM iam_sessions WHERE token_hash=$1`, store.TokenDigest(c.Value)).Scan(&selected); err == nil && selected.Valid {
 				envID = selected.String
 			}
 		}

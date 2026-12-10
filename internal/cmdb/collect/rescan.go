@@ -25,11 +25,11 @@ func assetScanTargets(ctx context.Context, tx *sql.Tx, project, app string, name
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT h.payload,n.id,i.payload->'snapshot'
  FROM cmdb_instances h JOIN cmdb_instances i ON i.kind=$1 AND i.payload->>'appid'=$2
- JOIN nodes n ON n.id=i.id AND n.project_id=$3 AND n.disabled_at IS NULL
+ JOIN node_agents n ON n.id=i.id AND n.project_id=$3 AND n.disabled_at IS NULL
  WHERE h.kind=$4 AND h.payload->>'appid'=$2
    AND (coalesce(cardinality($5::text[]),0)=0 OR h.payload->>'host_name'=ANY($5::text[]))
    AND n.name=h.payload->>'host_name' AND n.address=h.payload->>'host_innerip'
-   AND NOT EXISTS (SELECT 1 FROM nodes other WHERE other.id<>n.id AND other.project_id=n.project_id
+   AND NOT EXISTS (SELECT 1 FROM node_agents other WHERE other.id<>n.id AND other.project_id=n.project_id
         AND other.disabled_at IS NULL AND other.name=n.name AND other.address=n.address)
    AND i.payload->>'registeredName'=n.name AND coalesce(i.payload->>'registeredAddress','')=coalesce(n.address,'')
    AND (i.payload->>'observedAt')::timestamptz >= now() - interval '5 minutes'

@@ -90,7 +90,7 @@ type saltBindingView struct {
 }
 
 const saltBindingColumns = `b.asset_id,b.host_name,b.host_ip,b.master_id,b.minion_id,b.grant_id::text,host(m.address)
- FROM ` + store.LegacyTablePrefix + `salt_minion_bindings b JOIN ` + store.LegacyTablePrefix + `master_configs m ON m.id=b.master_id`
+ FROM node_salt_minion_bindings b JOIN node_salt_masters m ON m.id=b.master_id`
 
 const saltHostColumns = `id,coalesce(payload->>'host_name',''),coalesce(payload->>'host_innerip',''),coalesce(payload->>'pip',''),
  (coalesce(payload->>'lifecycle_status','')='retired' OR coalesce(payload->>'retired_at','')<>'')`
@@ -165,7 +165,7 @@ func (s saltService) saltBindingOperation(w http.ResponseWriter, r *http.Request
 	}
 	defer tx.Rollback()
 	var role string
-	err = tx.QueryRowContext(ctx, `SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
+	err = tx.QueryRowContext(ctx, `SELECT m.role FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
  WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active' FOR SHARE OF m,u`, v.Environment, v.ID).Scan(&role)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && role != "admin" {
 		return nil, configError("需要当前环境管理员")
@@ -195,7 +195,7 @@ func (s saltService) saltBindingOperation(w http.ResponseWriter, r *http.Request
 				return nil, err
 			}
 			var id string
-			err = tx.QueryRowContext(ctx, `DELETE FROM `+store.LegacyTablePrefix+`salt_minion_bindings WHERE app_id=$1 AND asset_id=$2 RETURNING asset_id`, v.App, in.AssetID).Scan(&id)
+			err = tx.QueryRowContext(ctx, `DELETE FROM node_salt_minion_bindings WHERE app_id=$1 AND asset_id=$2 RETURNING asset_id`, v.App, in.AssetID).Scan(&id)
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, configError("当前应用没有此 Salt 绑定")
 			}
@@ -271,7 +271,7 @@ func readSaltBindingView(ctx context.Context, tx *sql.Tx, v httpx.PortalViewer, 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,host(address),endpoint FROM `+store.LegacyTablePrefix+`master_configs
+	rows, err := tx.QueryContext(ctx, `SELECT id,host(address),endpoint FROM node_salt_masters
  WHERE id::text=ANY(regexp_split_to_array(btrim($1),'\s*,\s*')) ORDER BY id`, host.pip)
 	if err != nil {
 		return nil, err
@@ -345,18 +345,18 @@ func writeSaltBinding(ctx context.Context, tx *sql.Tx, v httpx.PortalViewer, in 
 		return out, configError(reason)
 	}
 	var endpoint string
-	err = tx.QueryRowContext(ctx, `SELECT endpoint FROM `+store.LegacyTablePrefix+`master_configs WHERE id=$1 FOR SHARE`, in.MasterID).Scan(&endpoint)
+	err = tx.QueryRowContext(ctx, `SELECT endpoint FROM node_salt_masters WHERE id=$1 FOR SHARE`, in.MasterID).Scan(&endpoint)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && !usableSaltEndpoint(endpoint) {
 		return out, configError("当前环境未登记该 HTTPS Salt 主控")
 	}
 	if err != nil {
 		return out, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
+	_, err = tx.ExecContext(ctx, `INSERT INTO node_salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
  VALUES($1,$2,$3,$4,$5,$6,$7)
  ON CONFLICT(app_id,asset_id) DO UPDATE SET host_name=excluded.host_name,host_ip=excluded.host_ip,
  master_id=excluded.master_id,minion_id=excluded.minion_id,grant_id=gen_random_uuid(),actor=excluded.actor,updated_at=clock_timestamp()
- WHERE (`+store.LegacyTablePrefix+`salt_minion_bindings.host_name,`+store.LegacyTablePrefix+`salt_minion_bindings.host_ip,`+store.LegacyTablePrefix+`salt_minion_bindings.master_id,`+store.LegacyTablePrefix+`salt_minion_bindings.minion_id)
+ WHERE (node_salt_minion_bindings.host_name,node_salt_minion_bindings.host_ip,node_salt_minion_bindings.master_id,node_salt_minion_bindings.minion_id)
  IS DISTINCT FROM (excluded.host_name,excluded.host_ip,excluded.master_id,excluded.minion_id)`, v.App, h.id, h.name, h.ip, in.MasterID, in.MinionID, v.ID)
 	if err != nil {
 		var conflict interface{ SQLState() string }
@@ -388,7 +388,7 @@ func lockSaltBinding(ctx context.Context, tx *sql.Tx, app, asset string, expecte
 		return nil
 	}
 	var current string
-	err := tx.QueryRowContext(ctx, `SELECT grant_id::text FROM `+store.LegacyTablePrefix+`salt_minion_bindings WHERE app_id=$1 AND asset_id=$2`, app, asset).Scan(&current)
+	err := tx.QueryRowContext(ctx, `SELECT grant_id::text FROM node_salt_minion_bindings WHERE app_id=$1 AND asset_id=$2`, app, asset).Scan(&current)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -403,7 +403,7 @@ func saltHostConflict(ctx context.Context, tx *sql.Tx, v httpx.PortalViewer, h s
 		return "此主机已退役", nil
 	}
 	var native, duplicate bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE project_id=$1 AND (lower(name)=lower($2) OR address=$3)),
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agents WHERE project_id=$1 AND (lower(name)=lower($2) OR address=$3)),
  EXISTS(SELECT 1 FROM cmdb_instances WHERE kind='cmdb_host_t' AND payload->>'appid'=$4 AND id<>$5
  AND (lower(payload->>'host_name')=lower($2) OR payload->>'host_innerip'=$3))`, v.Environment, h.name, h.ip, v.App, h.id).Scan(&native, &duplicate)
 	if err != nil {
@@ -423,15 +423,15 @@ func saltHostConflict(ctx context.Context, tx *sql.Tx, v httpx.PortalViewer, h s
 func SaltTargets(ctx context.Context, tx *sql.Tx, controlSchema, project, app, target string) ([]SaltTarget, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT b.asset_id,b.host_name,b.host_ip,b.minion_id,b.grant_id::text,
  m.id,m.revision,m.endpoint,host(m.address),m.username,coalesce(m.properties->>'authmodule','pam'),m.secret
- FROM `+store.LegacyTablePrefix+`salt_minion_bindings b
+ FROM node_salt_minion_bindings b
  JOIN cmdb_instances h ON h.kind='cmdb_host_t' AND h.id=b.asset_id AND h.payload->>'appid'=b.app_id
   AND h.payload->>'host_name'=b.host_name AND h.payload->>'host_innerip'=b.host_ip
   AND coalesce(h.payload->>'lifecycle_status','')<>'retired' AND coalesce(h.payload->>'retired_at','')=''
- JOIN `+store.LegacyTablePrefix+`master_configs m ON m.id=b.master_id
+ JOIN node_salt_masters m ON m.id=b.master_id
  WHERE b.app_id=$1 AND ($2='' OR b.host_name=$2 OR b.host_ip=$2)
  AND m.id::text=ANY(regexp_split_to_array(btrim(coalesce(h.payload->>'pip','')),'\s*,\s*'))
  AND lower(left(m.endpoint,8))='https://'
- AND NOT EXISTS(SELECT 1 FROM `+pq.QuoteIdentifier(controlSchema)+`.nodes n
+ AND NOT EXISTS(SELECT 1 FROM `+pq.QuoteIdentifier(controlSchema)+`.node_agents n
   WHERE n.project_id=$3 AND (lower(n.name)=lower(b.host_name) OR n.address=b.host_ip))
  AND NOT EXISTS(SELECT 1 FROM cmdb_instances x WHERE x.kind='cmdb_host_t' AND x.payload->>'appid'=b.app_id AND x.id<>b.asset_id
   AND (lower(x.payload->>'host_name')=lower(b.host_name) OR x.payload->>'host_innerip'=b.host_ip))

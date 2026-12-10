@@ -55,21 +55,19 @@ func (s *Service) changePeerProbePermit(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if r.Method == http.MethodDelete {
-		_, err = tx.ExecContext(ctx, "DELETE FROM relay_node_peer_permits WHERE project_id=$1 AND source_node=$2 AND target_node=$3 AND target_port=$4", project, source, input.Target, input.Port)
+		_, err = tx.ExecContext(ctx, "DELETE FROM node_peer_permits WHERE project_id=$1 AND source_node=$2 AND target_node=$3 AND target_port=$4", project, source, input.Target, input.Port)
 	} else {
 		var address string
-		err = tx.QueryRowContext(ctx, `SELECT coalesce(t.address,'') FROM nodes s JOIN nodes t ON t.project_id=s.project_id
- WHERE s.project_id=$1 AND s.id=$2 AND t.id=$3 AND s.disabled_at IS NULL AND t.disabled_at IS NULL FOR SHARE OF s,t`,
-			project, source, input.Target).Scan(&address)
+		err = tx.QueryRowContext(ctx, `SELECT coalesce(t.address,'') FROM node_agents s JOIN node_agents t ON t.project_id=s.project_id
+ WHERE s.project_id=$1 AND s.id=$2 AND t.id=$3 AND s.disabled_at IS NULL AND t.disabled_at IS NULL FOR SHARE OF s,t`, project, source, input.Target).Scan(&address)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && net.ParseIP(address) == nil {
 			fail(w, 404, "当前环境没有两个已登记且可用的节点")
 			return
 		}
 		if err == nil {
-			_, err = tx.ExecContext(ctx, `INSERT INTO relay_node_peer_permits(project_id,source_node,target_node,target_port,target_address,created_by)
+			_, err = tx.ExecContext(ctx, `INSERT INTO node_peer_permits(project_id,source_node,target_node,target_port,target_address,created_by)
  VALUES($1,$2,$3,$4,$5::inet,$6) ON CONFLICT(project_id,source_node,target_node,target_port)
- DO UPDATE SET target_address=excluded.target_address,created_by=excluded.created_by,created_at=clock_timestamp()`,
-				project, source, input.Target, input.Port, address, actor.ID)
+ DO UPDATE SET target_address=excluded.target_address,created_by=excluded.created_by,created_at=clock_timestamp()`, project, source, input.Target, input.Port, address, actor.ID)
 		}
 	}
 	if err == nil {
@@ -98,7 +96,7 @@ func (s *Service) readPeerProbe(w http.ResponseWriter, r *http.Request) {
 	err := s.DB.QueryRowContext(r.Context(), `SELECT source_node,target_node,target_port,
  CASE WHEN (status='queued' AND created_at<clock_timestamp()-interval '30 seconds') OR
  (status='leased' AND lease_until<clock_timestamp()) THEN 'expired' ELSE status END
- FROM relay_node_peer_probes WHERE id=$1 AND project_id=$2`, r.PathValue("id"), r.PathValue("project")).
+ FROM node_peer_probes WHERE id=$1 AND project_id=$2`, r.PathValue("id"), r.PathValue("project")).
 		Scan(&result.Source, &result.Target, &result.Port, &result.Status)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 404, "当前环境不存在此连接回执")
@@ -112,9 +110,9 @@ func (s *Service) readPeerProbe(w http.ResponseWriter, r *http.Request) {
 }
 
 const validPeerProbeTargets = `
- EXISTS(SELECT 1 FROM nodes src JOIN nodes dst ON dst.project_id=src.project_id
- JOIN relay_node_peer_permits p ON p.project_id=src.project_id AND p.source_node=src.id AND p.target_node=dst.id
- JOIN memberships m ON m.project_id=src.project_id AND m.user_id=q.actor AND m.role='admin'
+ EXISTS(SELECT 1 FROM node_agents src JOIN node_agents dst ON dst.project_id=src.project_id
+ JOIN node_peer_permits p ON p.project_id=src.project_id AND p.source_node=src.id AND p.target_node=dst.id
+ JOIN iam_memberships m ON m.project_id=src.project_id AND m.user_id=q.actor AND m.role='admin'
  WHERE src.id=q.source_node AND dst.id=q.target_node AND src.project_id=q.project_id
  AND src.disabled_at IS NULL AND dst.disabled_at IS NULL
  AND src.token_hash=q.source_token_hash AND src.address=host(q.source_address) AND src.environment=q.source_environment
@@ -128,7 +126,7 @@ func (s *Service) claimPeerProbe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, `UPDATE relay_node_peer_probes SET status='expired',finished_at=clock_timestamp()
+	if _, err = tx.ExecContext(ctx, `UPDATE node_peer_probes SET status='expired',finished_at=clock_timestamp()
  WHERE source_node=$1 AND ((status='queued' AND created_at<clock_timestamp()-interval '30 seconds')
  OR (status='leased' AND lease_until<clock_timestamp()))`, agent.ID); err != nil {
 		respondReleaseError(w, err)
@@ -140,13 +138,12 @@ func (s *Service) claimPeerProbe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var job agentproto.PeerProbeWork
-	err = tx.QueryRowContext(ctx, `WITH next AS (SELECT q.id FROM relay_node_peer_probes q
+	err = tx.QueryRowContext(ctx, `WITH next AS (SELECT q.id FROM node_peer_probes q
  WHERE q.source_node=$1 AND q.project_id=$2 AND q.status='queued' AND `+validPeerProbeTargets+`
- AND NOT EXISTS(SELECT 1 FROM relay_node_agent_installs u WHERE u.node_id=q.source_node AND u.status='leased' AND u.lease_until>=clock_timestamp())
+ AND NOT EXISTS(SELECT 1 FROM node_agent_installs u WHERE u.node_id=q.source_node AND u.status='leased' AND u.lease_until>=clock_timestamp())
  ORDER BY q.created_at,q.id LIMIT 1 FOR UPDATE SKIP LOCKED)
- UPDATE relay_node_peer_probes p SET status='leased',lease_hash=$3,lease_until=clock_timestamp()+interval '10 seconds'
- FROM next WHERE p.id=next.id RETURNING p.id,p.target_node,host(p.target_address),p.target_port`,
-		agent.ID, agent.Project, releaseHash([]byte(lease))).Scan(&job.ID, &job.TargetNode, &job.Address, &job.Port)
+ UPDATE node_peer_probes p SET status='leased',lease_hash=$3,lease_until=clock_timestamp()+interval '10 seconds'
+ FROM next WHERE p.id=next.id RETURNING p.id,p.target_node,host(p.target_address),p.target_port`, agent.ID, agent.Project, releaseHash([]byte(lease))).Scan(&job.ID, &job.TargetNode, &job.Address, &job.Port)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		respondReleaseError(w, err)
 		return
@@ -181,10 +178,9 @@ func (s *Service) reportPeerProbe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `UPDATE relay_node_peer_probes q SET status=$5,finished_at=clock_timestamp(),lease_hash=NULL
+	res, err := tx.ExecContext(ctx, `UPDATE node_peer_probes q SET status=$5,finished_at=clock_timestamp(),lease_hash=NULL
  WHERE q.id=$1 AND q.source_node=$2 AND q.project_id=$3 AND q.status='leased'
- AND q.lease_hash=$4 AND q.lease_until>=clock_timestamp() AND `+validPeerProbeTargets,
-		r.PathValue("id"), agent.ID, agent.Project, releaseHash([]byte(input.Lease)), input.Status)
+ AND q.lease_hash=$4 AND q.lease_until>=clock_timestamp() AND `+validPeerProbeTargets, r.PathValue("id"), agent.ID, agent.Project, releaseHash([]byte(input.Lease)), input.Status)
 	if err != nil {
 		respondReleaseError(w, err)
 		return
@@ -223,7 +219,7 @@ func (s *Service) QueueOriginalProbe(r *http.Request, sourceID, sourceAddress st
 		return "", err
 	}
 	var pending int
-	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM relay_node_peer_probes WHERE project_id=$1 AND source_node=$2
+	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM node_peer_probes WHERE project_id=$1 AND source_node=$2
  AND ((status='queued' AND created_at>clock_timestamp()-interval '30 seconds') OR
  (status='leased' AND lease_until>=clock_timestamp()))`, project, sourceID).Scan(&pending)
 	if err != nil {
@@ -233,14 +229,13 @@ func (s *Service) QueueOriginalProbe(r *http.Request, sourceID, sourceAddress st
 		return "", &releaseError{Status: 409, Message: "节点连通性任务队列已满"}
 	}
 	id := uid()
-	res, err := tx.ExecContext(ctx, `INSERT INTO relay_node_peer_probes
+	res, err := tx.ExecContext(ctx, `INSERT INTO node_peer_probes
  (id,project_id,actor,source_node,source_token_hash,source_address,source_environment,target_node,target_address,target_port,status)
  SELECT $1,src.project_id,$2,src.id,src.token_hash,src.address::inet,src.environment,dst.id,p.target_address,p.target_port,'queued'
- FROM nodes src JOIN relay_node_peer_permits p ON p.project_id=src.project_id AND p.source_node=src.id
- JOIN nodes dst ON dst.id=p.target_node AND dst.project_id=p.project_id
+ FROM node_agents src JOIN node_peer_permits p ON p.project_id=src.project_id AND p.source_node=src.id
+ JOIN node_agents dst ON dst.id=p.target_node AND dst.project_id=p.project_id
  WHERE src.project_id=$3 AND src.id=$4 AND src.disabled_at IS NULL AND dst.disabled_at IS NULL
- AND src.address=$5 AND dst.address=host(p.target_address) AND p.target_address=$6::inet AND p.target_port=$7`,
-		id, actor, project, sourceID, sourceAddress, targetIP, targetPort)
+ AND src.address=$5 AND dst.address=host(p.target_address) AND p.target_address=$6::inet AND p.target_port=$7`, id, actor, project, sourceID, sourceAddress, targetIP, targetPort)
 	if err != nil {
 		return "", err
 	}
@@ -273,7 +268,7 @@ func (s *Service) WaitOriginalProbes(r *http.Request, ids []string) (map[string]
 			if st != "" && st != "queued" && st != "leased" {
 				continue
 			}
-			err := s.controlDB().QueryRowContext(r.Context(), `SELECT status FROM relay_node_peer_probes
+			err := s.controlDB().QueryRowContext(r.Context(), `SELECT status FROM node_peer_probes
  WHERE id=$1 AND project_id=$2`, id, r.PathValue("project")).Scan(&st)
 			if err != nil {
 				return nil, err

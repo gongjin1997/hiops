@@ -87,10 +87,10 @@ func (s *Service) registerInstalledServices(mux *http.ServeMux) {
 // A release becomes a service target only after its successful node task
 // became the current installation for the registered node's environment.
 const installedServiceSources = `
- FROM nodes n
- JOIN relay_release_installations i ON i.node_id=n.id AND i.environment=n.environment
- JOIN relay_releases r ON r.id=i.release_id AND r.project_id=n.project_id AND r.environment=i.environment AND r.application=i.application
- JOIN relay_release_tasks t ON t.id=i.task_id AND t.release_id=i.release_id AND t.node_id=n.id AND t.queue_seq=i.queue_seq
+ FROM node_agents n
+ JOIN release_installations i ON i.node_id=n.id AND i.environment=n.environment
+ JOIN release_records r ON r.id=i.release_id AND r.project_id=n.project_id AND r.environment=i.environment AND r.application=i.application
+ JOIN release_tasks t ON t.id=i.task_id AND t.release_id=i.release_id AND t.node_id=n.id AND t.queue_seq=i.queue_seq
  WHERE n.disabled_at IS NULL AND n.token_hash<>''
    AND t.status='succeeded' AND NOT t.result_uncertain
    AND r.package_format IN ('executable','elasticsearch-tar')
@@ -135,7 +135,7 @@ func (s *Service) listInstalledServiceOperations(w http.ResponseWriter, r *http.
 		return
 	}
 	var exists bool
-	if err := s.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM nodes WHERE project_id=$1 AND id=$2)", project, node).Scan(&exists); err != nil {
+	if err := s.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM node_agents WHERE project_id=$1 AND id=$2)", project, node).Scan(&exists); err != nil {
 		respondReleaseError(w, err)
 		return
 	}
@@ -153,7 +153,7 @@ func (s *Service) listInstalledServiceOperations(w http.ResponseWriter, r *http.
  created_at,CASE WHEN status='leased' AND lease_until<statement_timestamp() THEN lease_until
      WHEN status='queued' AND created_at<statement_timestamp()-interval '5 minutes' THEN created_at+interval '5 minutes'
      ELSE finished_at END
- FROM relay_node_lifecycle
+ FROM node_service_operations
  WHERE project_id=$1 AND node_id=$2 AND application=$3 AND installed_task_id IS NOT NULL
  ORDER BY created_at DESC,id DESC`, project, node, app)
 	if err != nil {
@@ -213,7 +213,7 @@ func (s *Service) submitInstalledServiceOperation(w http.ResponseWriter, r *http
 func readInstalledServiceAuthority(ctx context.Context, tx *sql.Tx, project, actor string) (string, error) {
 	var version string
 	err := tx.QueryRowContext(ctx, `SELECT m.xmin::text||':'||u.xmin::text
- FROM memberships m JOIN users u ON u.id=m.user_id
+ FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
  WHERE m.project_id=$1 AND m.user_id=$2 AND m.role='admin' AND `+activeLocalAccount+` FOR SHARE OF m,u`, project, actor).Scan(&version)
 	return version, err
 }
@@ -238,7 +238,7 @@ func (s *Service) queueInstalledServiceOperation(r *http.Request, project, node,
 	var id, savedNode string
 	var saved installedServiceInput
 	err = tx.QueryRowContext(ctx, `SELECT id,node_id,application,installed_release_id,installed_task_id,action
- FROM relay_node_lifecycle WHERE project_id=$1 AND actor=$2 AND request_key=$3 AND installed_task_id IS NOT NULL`, project, actor, key).
+ FROM node_service_operations WHERE project_id=$1 AND actor=$2 AND request_key=$3 AND installed_task_id IS NOT NULL`, project, actor, key).
 		Scan(&id, &savedNode, &saved.Application, &saved.ReleaseID, &saved.TaskID, &saved.Action)
 	if err == nil {
 		if saved != input || savedNode != node {
@@ -251,7 +251,7 @@ func (s *Service) queueInstalledServiceOperation(r *http.Request, project, node,
 	}
 
 	var environment, name, address, tokenHash string
-	err = tx.QueryRowContext(ctx, `SELECT environment,name,coalesce(address,''),token_hash FROM nodes
+	err = tx.QueryRowContext(ctx, `SELECT environment,name,coalesce(address,''),token_hash FROM node_agents
  WHERE project_id=$1 AND id=$2 AND disabled_at IS NULL AND token_hash<>'' FOR NO KEY UPDATE`, project, node).
 		Scan(&environment, &name, &address, &tokenHash)
 	if err != nil {
@@ -269,7 +269,7 @@ func (s *Service) queueInstalledServiceOperation(r *http.Request, project, node,
 		return "", err
 	}
 	var busy bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_node_lifecycle WHERE node_id=$1 AND status IN ('queued','leased'))`, node).Scan(&busy)
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_service_operations WHERE node_id=$1 AND status IN ('queued','leased'))`, node).Scan(&busy)
 	if err != nil {
 		return "", err
 	}
@@ -278,11 +278,10 @@ func (s *Service) queueInstalledServiceOperation(r *http.Request, project, node,
 	}
 	id = uid()
 	_, err = tx.ExecContext(ctx, `
- INSERT INTO relay_node_lifecycle
+ INSERT INTO node_service_operations
  (id,project_id,node_id,application,environment,target_name,target_address,target_token_hash,actor,action,status,
   installed_task_id,installed_release_id,installed_artifact_sha256,installed_config_sha256,installed_package_format,installed_authority,request_key)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'queued',$11,$12,$13,$14,$15,$16,$17)`,
-		id, project, node, input.Application, environment, name, address, tokenHash, actor, input.Action,
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'queued',$11,$12,$13,$14,$15,$16,$17)`, id, project, node, input.Application, environment, name, address, tokenHash, actor, input.Action,
 		input.TaskID, input.ReleaseID, artifact, config, format, authority, key)
 	if err != nil {
 		return "", err
@@ -331,7 +330,7 @@ func takeInstalledServiceOperation(ctx context.Context, tx *sql.Tx, agent releas
 	err := tx.QueryRowContext(ctx, `SELECT d.id,d.action,d.application,d.environment,d.actor,d.installed_authority,
  d.installed_task_id,d.installed_release_id,d.installed_artifact_sha256,d.installed_config_sha256,d.installed_package_format,
  EXISTS(SELECT 1`+currentInstalledServiceBinding+`)
- FROM relay_node_lifecycle d
+ FROM node_service_operations d
  WHERE d.node_id=$1 AND d.project_id=$2 AND d.status='queued' AND d.installed_task_id IS NOT NULL`, agent.ID, agent.Project).
 		Scan(&item.ID, &item.Action, &item.Application, &item.Environment, &actor, &authority,
 			&item.Installed.TaskID, &item.Installed.ReleaseID, &item.Installed.ArtifactSHA256, &item.Installed.ConfigSHA256,
@@ -357,7 +356,7 @@ func takeInstalledServiceOperation(ctx context.Context, tx *sql.Tx, agent releas
 		return nil, err
 	}
 	var installing bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_release_tasks
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM release_tasks
  WHERE node_id=$1 AND status IN ('queued','running') AND (status='running' OR result_uncertain))`, agent.ID).Scan(&installing)
 	if err != nil || installing {
 		return nil, err
@@ -371,9 +370,8 @@ func takeInstalledServiceOperation(ctx context.Context, tx *sql.Tx, agent releas
 	if err != nil {
 		return nil, err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE relay_node_lifecycle
- SET status='leased',lease_hash=$2,lease_until=clock_timestamp()+($3*interval '1 second') WHERE id=$1`,
-		item.ID, releaseHash([]byte(item.Lease)), installedServiceLeaseSeconds)
+	_, err = tx.ExecContext(ctx, `UPDATE node_service_operations
+ SET status='leased',lease_hash=$2,lease_until=clock_timestamp()+($3*interval '1 second') WHERE id=$1`, item.ID, releaseHash([]byte(item.Lease)), installedServiceLeaseSeconds)
 	if err != nil {
 		return nil, err
 	}
@@ -381,7 +379,7 @@ func takeInstalledServiceOperation(ctx context.Context, tx *sql.Tx, agent releas
 }
 
 func rejectQueuedInstalledService(ctx context.Context, tx *sql.Tx, id, reason string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE relay_node_lifecycle
+	_, err := tx.ExecContext(ctx, `UPDATE node_service_operations
  SET status='failed',observed_health='unknown',result_reason=nullif($2,''),finished_at=clock_timestamp() WHERE id=$1`, id, reason)
 	return err
 }
@@ -390,7 +388,7 @@ func finishInstalledService(ctx context.Context, tx *sql.Tx, id, action, status 
 	var project, actor, authority, previousReceipt string
 	var current bool
 	err := tx.QueryRowContext(ctx, `SELECT d.project_id,d.actor,d.installed_authority,coalesce(d.receipt_hash,''),
- EXISTS(SELECT 1`+currentInstalledServiceBinding+`) FROM relay_node_lifecycle d WHERE d.id=$1`, id).
+ EXISTS(SELECT 1`+currentInstalledServiceBinding+`) FROM node_service_operations d WHERE d.id=$1`, id).
 		Scan(&project, &actor, &authority, &previousReceipt, &current)
 	if err != nil {
 		return err
@@ -421,10 +419,9 @@ func finishInstalledService(ctx context.Context, tx *sql.Tx, id, action, status 
 		}
 		return releaseConflict("已安装软件的服务动作已结束")
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE relay_node_lifecycle
+	result, err := tx.ExecContext(ctx, `UPDATE node_service_operations
  SET status=$2,observed_state=nullif($3,''),observed_health=$4,result_reason=nullif($5,''),
- receipt_hash=$6,finished_at=clock_timestamp() WHERE id=$1 AND lease_until>=clock_timestamp()`,
-		id, outcome, report.State, report.Health, report.Reason, hash)
+ receipt_hash=$6,finished_at=clock_timestamp() WHERE id=$1 AND lease_until>=clock_timestamp()`, id, outcome, report.State, report.Health, report.Reason, hash)
 	if err != nil {
 		return err
 	}

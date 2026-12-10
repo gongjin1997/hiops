@@ -1,6 +1,7 @@
 package kitting_test
 
 import (
+	"hiops/internal/store"
 	"encoding/base64"
 	"fmt"
 	"hiops/internal/httpx"
@@ -28,10 +29,10 @@ func TestAppModelReleaseDictionaryAndPortableGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(configcenter.DictionarySchema + delivery.Schema + delivery.PreparationSchema + configcenter.UnifiedDictionarySchema + configcenter.SplitSchema); err != nil {
+	if _, err = db.Exec(configcenter.DictionarySchema + delivery.Schema + delivery.PreparationSchema + configcenter.UnifiedDictionarySchema + configcenter.SplitSchema + store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,encrypt_tag,parameter_type,appid,version_tag,version_time) VALUES
+	if _, err = db.Exec(`INSERT INTO delivery_parameter_versions(id,key_name,key_value,encrypt_tag,parameter_type,appid,version_tag,version_time) VALUES
  ('p','ops-release',$1,'1','global','ALL','last',1),('foreign','ops-release','wrong','0','global','other','last',2)`, httpx.LegacySecretPrefix+base64.RawStdEncoding.EncodeToString(sealed)); err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,7 @@
 package kitting_test
 
 import (
+	"hiops/internal/store"
 	"context"
 	"encoding/json"
 	"io"
@@ -16,15 +17,14 @@ import (
 	"hiops/internal/delivery/kitting"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/objectstore"
-	hiopsstore "hiops/internal/store"
 )
 
 func TestKittingSlimRecoveryAttachmentsMoveWithoutFalseImageReceipt(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + artifact.PackageSchema + kitting.PackageWorkSchema + kitting.KittingWorkSchema); err != nil {
+	if _, err := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + artifact.PackageSchema + kitting.PackageWorkSchema + kitting.KittingWorkSchema + store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO legacy_deploy_project(id,name,version)
+	if _, err := db.Exec(`INSERT INTO delivery_projects(id,name,version)
  VALUES('slim-project','精简工程','1.2.3.4'),('bad-slim-project','缺少恢复附件','1.2.3.4')`); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestKittingSlimRecoveryAttachmentsMoveWithoutFalseImageReceipt(t *testing.T
 	var original, state string
 	var attachments int
 	if err := db.QueryRow(`SELECT count(*) FILTER(WHERE metadata ? 'restoreRole'),max(metadata->>'origpath') FILTER(WHERE metadata->>'requiresRestore'='1')
- FROM `+hiopsstore.LegacyTablePrefix+`package_items WHERE version_id='slim-project'`).Scan(&attachments, &original); err != nil || attachments != 3 ||
+ FROM delivery_package_items WHERE version_id='slim-project'`).Scan(&attachments, &original); err != nil || attachments != 3 ||
 		original != "1.2.3.4/slim/reduce/target/images/api.tar" {
 		t.Fatal(attachments, original, err)
 	}
@@ -111,12 +111,12 @@ func TestKittingSlimRecoveryAttachmentsMoveWithoutFalseImageReceipt(t *testing.T
 			t.Fatal(i, worked, err)
 		}
 	}
-	if err := db.QueryRow(`SELECT metadata->>'iscurrpackexist' FROM ` + hiopsstore.LegacyTablePrefix + `package_items
+	if err := db.QueryRow(`SELECT metadata->>'iscurrpackexist' FROM delivery_package_items
  WHERE version_id='slim-project' AND metadata->>'requiresRestore'='1'`).Scan(&state); err != nil || state != "-1" {
 		t.Fatal("unrestored image received a publication state", state, err)
 	}
 	var rootFSKey string
-	if err := db.QueryRow(`SELECT metadata->>'currpath' FROM ` + hiopsstore.LegacyTablePrefix + `package_items
+	if err := db.QueryRow(`SELECT metadata->>'currpath' FROM delivery_package_items
  WHERE version_id='slim-project' AND metadata->>'restoreRole'='rootfs'`).Scan(&rootFSKey); err != nil ||
 		!strings.HasPrefix(rootFSKey, "1.2.3.4/") || !strings.HasSuffix(rootFSKey, "default-rootfs-list.json") {
 		t.Fatal(rootFSKey, err)

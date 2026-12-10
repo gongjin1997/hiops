@@ -122,7 +122,7 @@ func (s service) update(tx *sql.Tx, r *http.Request, in wire.Object) (wire.Resul
 	if found {
 		return wire.Domain("项目名重复"), nil
 	}
-	_, err = tx.ExecContext(r.Context(), `UPDATE legacy_deploy_project SET name=$2,version=coalesce(nullif($3,''),version),type=$4,env_config_path=coalesce(nullif($5,''),env_config_path),description=coalesce(nullif($6,''),description),last_updated_by=$7,last_updated_time=clock_timestamp() WHERE id=$1`, id, wire.Str(in["name"]), wire.Str(in["version"]), wire.Str(in["type"]), wire.Str(in["envConfigPath"]), wire.Str(in["description"]), wire.Actor(r))
+	_, err = tx.ExecContext(r.Context(), `UPDATE delivery_projects SET name=$2,version=coalesce(nullif($3,''),version),type=$4,env_config_path=coalesce(nullif($5,''),env_config_path),description=coalesce(nullif($6,''),description),last_updated_by=$7,last_updated_time=clock_timestamp() WHERE id=$1`, id, wire.Str(in["name"]), wire.Str(in["version"]), wire.Str(in["type"]), wire.Str(in["envConfigPath"]), wire.Str(in["description"]), wire.Actor(r))
 	return wire.Success(nil), err
 }
 
@@ -139,7 +139,7 @@ func (s service) importProject(tx *sql.Tx, r *http.Request, in wire.Object) (wir
 	}
 	if found {
 		var count int
-		if err = tx.QueryRowContext(r.Context(), "SELECT count(*) FROM legacy_deploy_project WHERE name ~ $1", name).Scan(&count); err != nil {
+		if err = tx.QueryRowContext(r.Context(), "SELECT count(*) FROM delivery_projects WHERE name ~ $1", name).Scan(&count); err != nil {
 			return wire.Result{}, err
 		}
 		in["name"] = name + strconv.Itoa(count)
@@ -157,7 +157,7 @@ func (s service) remove(tx *sql.Tx, r *http.Request, in wire.Object) (wire.Resul
 	if id == "" {
 		return wire.MissingID(), nil
 	}
-	for _, table := range []struct{ name, key string }{{"legacy_deploy_service_history", "project_id"}, {"legacy_deploy_service_log", "project_id"}, {"legacy_deploy_progress", "id"}, {"legacy_deploy_project", "id"}, {"legacy_deploy_schedule", "project_id"}} {
+	for _, table := range []struct{ name, key string }{{"delivery_service_histories", "project_id"}, {"delivery_service_logs", "project_id"}, {"delivery_project_progresses", "id"}, {"delivery_projects", "id"}, {"delivery_project_schedules", "project_id"}} {
 		if _, err := tx.ExecContext(r.Context(), "DELETE FROM "+table.name+" WHERE "+table.key+"=$1", id); err != nil {
 			return wire.Result{}, err
 		}
@@ -169,7 +169,7 @@ func (s service) updateStage(tx *sql.Tx, r *http.Request, in wire.Object) (wire.
 	if message := wire.ValidateStage(in, false); message != "" {
 		return wire.Bad(message), nil
 	}
-	_, err := tx.ExecContext(r.Context(), `UPDATE legacy_deploy_project SET stage=$2,stage_status=coalesce(nullif($3,''),stage_status),last_updated_by=$4,last_updated_time=clock_timestamp() WHERE id=$1`, wire.Str(in["id"]), wire.Str(in["stage"]), wire.Str(in["stageStatus"]), wire.Actor(r))
+	_, err := tx.ExecContext(r.Context(), `UPDATE delivery_projects SET stage=$2,stage_status=coalesce(nullif($3,''),stage_status),last_updated_by=$4,last_updated_time=clock_timestamp() WHERE id=$1`, wire.Str(in["id"]), wire.Str(in["stage"]), wire.Str(in["stageStatus"]), wire.Actor(r))
 	return wire.Result{Code: "200", Data: []any{}, Message: "Success"}, err
 }
 
@@ -180,7 +180,7 @@ func (s service) export(tx *sql.Tx, r *http.Request, in wire.Object) (wire.Resul
 	}
 	var name, version string
 	var kind, desc, progressID, track *string
-	err := tx.QueryRowContext(r.Context(), `SELECT p.name,p.version,p.type,p.description,d.id,d.deploy_option_track FROM legacy_deploy_project p LEFT JOIN legacy_deploy_progress d ON d.id=p.id WHERE p.id=$1`, id).Scan(&name, &version, &kind, &desc, &progressID, &track)
+	err := tx.QueryRowContext(r.Context(), `SELECT p.name,p.version,p.type,p.description,d.id,d.deploy_option_track FROM delivery_projects p LEFT JOIN delivery_project_progresses d ON d.id=p.id WHERE p.id=$1`, id).Scan(&name, &version, &kind, &desc, &progressID, &track)
 	if errors.Is(err, sql.ErrNoRows) {
 		return wire.Domain("项目不存在"), nil
 	}
@@ -220,7 +220,7 @@ func (p project) finished() bool {
 	return wire.StageFinished(p.stage)
 }
 
-const projectSelect = `SELECT id,name,version,coalesce(type,''),coalesce(env_config_path,''),coalesce(stage,''),coalesce(stage_status,''),coalesce(status,''),coalesce(created_by,''),coalesce(description,''),created_time,begin_time,end_time FROM legacy_deploy_project`
+const projectSelect = `SELECT id,name,version,coalesce(type,''),coalesce(env_config_path,''),coalesce(stage,''),coalesce(stage_status,''),coalesce(status,''),coalesce(created_by,''),coalesce(description,''),created_time,begin_time,end_time FROM delivery_projects`
 
 func (p *project) scan(row interface{ Scan(...any) error }) error {
 	return row.Scan(&p.id, &p.name, &p.version, &p.kind, &p.env, &p.stage, &p.stageStatus, &p.status, &p.user, &p.description, &p.created, &p.begin, &p.end)
@@ -251,7 +251,7 @@ func (s service) view(tx *sql.Tx, r *http.Request, in wire.Object) (wire.Result,
 	data := p.view()
 	var from, to, prep, state, check, track, history, createdBy, desc string
 	var created *time.Time
-	err = tx.QueryRowContext(r.Context(), `SELECT coalesce(global_param_from,''),coalesce(global_param_to,''),coalesce(deploy_preparation,''),coalesce(deploy_state,''),coalesce(deploy_check,''),coalesce(deploy_option_track,''),coalesce(operate_history,''),coalesce(created_by,''),coalesce(description,''),created_time FROM legacy_deploy_progress WHERE id=$1`, id).Scan(&from, &to, &prep, &state, &check, &track, &history, &createdBy, &desc, &created)
+	err = tx.QueryRowContext(r.Context(), `SELECT coalesce(global_param_from,''),coalesce(global_param_to,''),coalesce(deploy_preparation,''),coalesce(deploy_state,''),coalesce(deploy_check,''),coalesce(deploy_option_track,''),coalesce(operate_history,''),coalesce(created_by,''),coalesce(description,''),created_time FROM delivery_project_progresses WHERE id=$1`, id).Scan(&from, &to, &prep, &state, &check, &track, &history, &createdBy, &desc, &created)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return wire.Result{}, err
 	}
@@ -280,12 +280,12 @@ func (s service) advance(tx *sql.Tx, r *http.Request, in wire.Object, phase stri
 	}
 	col := map[string]string{"preparation": "deploy_preparation", "deploy": "deploy_state", "check": "deploy_check", "preparation/globalparam/from": "global_param_from", "preparation/globalparam/to": "global_param_to"}[phase]
 	state := strings.Split(phase, "/")[0]
-	_, err = tx.ExecContext(ctx, "UPDATE legacy_deploy_project SET status=$2,stage=$3,stage_status=$4,last_updated_by=$5,last_updated_time=clock_timestamp() WHERE id=$1", id, state, stage, wire.Str(in["stageStatus"]), wire.Actor(r))
+	_, err = tx.ExecContext(ctx, "UPDATE delivery_projects SET status=$2,stage=$3,stage_status=$4,last_updated_by=$5,last_updated_time=clock_timestamp() WHERE id=$1", id, state, stage, wire.Str(in["stageStatus"]), wire.Actor(r))
 	if err != nil {
 		return wire.Result{}, err
 	}
 	var old, track string
-	err = tx.QueryRowContext(ctx, "SELECT coalesce("+col+",''),coalesce(deploy_option_track,'') FROM legacy_deploy_progress WHERE id=$1 FOR UPDATE", id).Scan(&old, &track)
+	err = tx.QueryRowContext(ctx, "SELECT coalesce("+col+",''),coalesce(deploy_option_track,'') FROM delivery_project_progresses WHERE id=$1 FOR UPDATE", id).Scan(&old, &track)
 	options := wire.AsObject(in["optionTrackProperties"])
 	if errors.Is(err, sql.ErrNoRows) {
 		if strings.Contains(phase, "globalparam/") && len(options) == 0 {
@@ -333,13 +333,13 @@ func (s service) advance(tx *sql.Tx, r *http.Request, in wire.Object, phase stri
 		update += ",deploy_option_track=$3"
 		args = append(args, wire.Document(obj))
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE legacy_deploy_progress SET "+update+" WHERE id=$1", args...)
+	_, err = tx.ExecContext(ctx, "UPDATE delivery_project_progresses SET "+update+" WHERE id=$1", args...)
 	return wire.Success(id), err
 }
 
 func appendHistory(ctx context.Context, tx *sql.Tx, id string, item wire.Object) (bool, error) {
 	var raw string
-	err := tx.QueryRowContext(ctx, "SELECT operate_history FROM legacy_deploy_progress WHERE id=$1 FOR UPDATE", id).Scan(&raw)
+	err := tx.QueryRowContext(ctx, "SELECT operate_history FROM delivery_project_progresses WHERE id=$1 FOR UPDATE", id).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -359,7 +359,7 @@ func appendHistory(ctx context.Context, tx *sql.Tx, id string, item wire.Object)
 	if err != nil {
 		return false, err
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE legacy_deploy_progress SET operate_history=$2 WHERE id=$1", id, string(rawItems))
+	_, err = tx.ExecContext(ctx, "UPDATE delivery_project_progresses SET operate_history=$2 WHERE id=$1", id, string(rawItems))
 	return true, err
 }
 
@@ -407,13 +407,13 @@ func (s service) finish(tx *sql.Tx, r *http.Request, action string) (wire.Result
 	case "cancel":
 		first, detail, second = "取消", "取消部署", "取消部署调度"
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE legacy_deploy_project SET status=$2,end_time=clock_timestamp(),last_updated_time=clock_timestamp(),last_updated_by=$3 WHERE id=$1", id, status, wire.Actor(r))
+	_, err = tx.ExecContext(ctx, "UPDATE delivery_projects SET status=$2,end_time=clock_timestamp(),last_updated_time=clock_timestamp(),last_updated_by=$3 WHERE id=$1", id, status, wire.Actor(r))
 	if err != nil {
 		return wire.Result{}, err
 	}
 	for i, label := range []string{first, second} {
 		if i == 1 {
-			if _, err = tx.ExecContext(ctx, "DELETE FROM legacy_deploy_schedule WHERE project_id=$1", id); err != nil {
+			if _, err = tx.ExecContext(ctx, "DELETE FROM delivery_project_schedules WHERE project_id=$1", id); err != nil {
 				return wire.Result{}, err
 			}
 			detail = ""

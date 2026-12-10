@@ -15,7 +15,6 @@ import (
 	"github.com/lib/pq"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
-	"hiops/internal/store"
 )
 
 const DefaultBatchSize = 100
@@ -53,7 +52,7 @@ func discoverEnvScopes(ctx context.Context, db *sql.DB, installedEnv string) ([]
 	scopes := []envScope{{envID: installedEnv, schema: rootSchema}}
 	seen := map[string]bool{rootSchema: true}
 
-	envTable := store.LegacyTablePrefix + "environment_storage"
+	envTable := "env_storages"
 	if ok, err := tableExists(ctx, db, envTable); err != nil {
 		return nil, err
 	} else if ok {
@@ -186,10 +185,10 @@ func RotateAll(ctx context.Context, db *sql.DB, kr *keyring.Keyring, installedEn
 			name string
 			fn   func(context.Context, *sql.DB, envScope, *keyring.Keyring, int) (int64, error)
 		}{
-			{"ops_obsconfig_t", rotateObjectStores},
-			{"deploy_api_call_rules", rotateAPICallRules},
-			{"deploy_cert_parameter", rotateCertificates},
-			{"legacy_deploy_parameter_version", rotateDeployParameters},
+			{"delivery_object_stores", rotateObjectStores},
+			{"env_api_call_rules", rotateAPICallRules},
+			{"delivery_cert_parameters", rotateCertificates},
+			{"delivery_parameter_versions", rotateDeployParameters},
 			{"master_configs", rotateSaltMasters},
 			{"config_revision", rotateConfigRevisions},
 			{"config_client", rotateConfigClients},
@@ -220,7 +219,7 @@ func runBatches(ctx context.Context, fn func() (int, error)) (int64, error) {
 }
 
 func rotateEnvironmentRegistry(ctx context.Context, db *sql.DB, schema string, kr *keyring.Keyring, batch int) (int64, error) {
-	table := store.LegacyTablePrefix + "environment_registry"
+	table := "env_registries"
 	hdr := keyring.Header(kr.Active())
 	return runBatches(ctx, func() (int, error) {
 		tx, err := beginScopedTx(ctx, db, schema, false)
@@ -379,10 +378,10 @@ func rotateNodeScriptKeys(ctx context.Context, db *sql.DB, schema string, kr *ke
 		}
 		defer tx.Rollback()
 		var hasCol bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='nodes' AND column_name='script_signing_key_enc')`).Scan(&hasCol); err != nil || !hasCol {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='node_agents' AND column_name='script_signing_key_enc')`).Scan(&hasCol); err != nil || !hasCol {
 			return 0, err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, script_signing_key_enc, script_signing_key_prev_enc FROM nodes
+		rows, err := tx.QueryContext(ctx, `SELECT id, script_signing_key_enc, script_signing_key_prev_enc FROM node_agents
 WHERE (script_signing_key_enc IS NOT NULL AND octet_length(script_signing_key_enc) > 0 AND substring(script_signing_key_enc FROM 1 FOR $1) IS DISTINCT FROM $2)
    OR (script_signing_key_prev_enc IS NOT NULL AND octet_length(script_signing_key_prev_enc) > 0 AND substring(script_signing_key_prev_enc FROM 1 FOR $1) IS DISTINCT FROM $2)
 ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
@@ -413,7 +412,7 @@ ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
 				owner := "node-script-signing-key:" + it.id
 				plain, err := kr.Open(owner, it.curEnc)
 				if err != nil {
-					return 0, fmt.Errorf("表 %s.nodes 记录 id=%s（%s）脚本签名密钥无法解开，轮换已停止: %w", schema, it.id, owner, err)
+					return 0, fmt.Errorf("表 %s.node_agents 记录 id=%s（%s）脚本签名密钥无法解开，轮换已停止: %w", schema, it.id, owner, err)
 				}
 				nextCur = kr.Seal(owner, plain)
 			}
@@ -422,11 +421,11 @@ ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
 				owner := "node-script-signing-key-prev:" + it.id
 				plain, err := kr.Open(owner, it.prevEnc)
 				if err != nil {
-					return 0, fmt.Errorf("表 %s.nodes 记录 id=%s（%s）旧脚本签名密钥无法解开，轮换已停止: %w", schema, it.id, owner, err)
+					return 0, fmt.Errorf("表 %s.node_agents 记录 id=%s（%s）旧脚本签名密钥无法解开，轮换已停止: %w", schema, it.id, owner, err)
 				}
 				nextPrev = kr.Seal(owner, plain)
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE nodes SET script_signing_key_enc=$2, script_signing_key_prev_enc=$3 WHERE id=$1`, it.id, nextCur, nextPrev); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE node_agents SET script_signing_key_enc=$2, script_signing_key_prev_enc=$3 WHERE id=$1`, it.id, nextCur, nextPrev); err != nil {
 				return 0, err
 			}
 		}
@@ -589,10 +588,10 @@ func rotateObjectStores(ctx context.Context, db *sql.DB, sc envScope, kr *keyrin
 			return 0, err
 		}
 		defer tx.Rollback()
-		if ok, err := tableExists(ctx, tx, "ops_obsconfig_t"); err != nil || !ok {
+		if ok, err := tableExists(ctx, tx, "delivery_object_stores"); err != nil || !ok {
 			return 0, err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, access_keyid, secret_accesskey FROM ops_obsconfig_t
+		rows, err := tx.QueryContext(ctx, `SELECT id, access_keyid, secret_accesskey FROM delivery_object_stores
 WHERE (octet_length(access_keyid) > 0 AND substring(access_keyid FROM 1 FOR $1) IS DISTINCT FROM $2)
    OR (octet_length(secret_accesskey) > 0 AND substring(secret_accesskey FROM 1 FOR $1) IS DISTINCT FROM $2)
 ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
@@ -622,7 +621,7 @@ ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
 				owner := it.id + "/accessKeyId"
 				plain, err := kr.Open(owner, it.ak)
 				if err != nil {
-					return 0, fmt.Errorf("表 %s.ops_obsconfig_t 记录 id=%s（%s）无法解开，轮换已停止: %w", sc.schema, it.id, owner, err)
+					return 0, fmt.Errorf("表 %s.delivery_object_stores 记录 id=%s（%s）无法解开，轮换已停止: %w", sc.schema, it.id, owner, err)
 				}
 				nextAK = kr.Seal(owner, plain)
 			}
@@ -631,11 +630,11 @@ ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
 				owner := it.id + "/secretAccesskey"
 				plain, err := kr.Open(owner, it.sk)
 				if err != nil {
-					return 0, fmt.Errorf("表 %s.ops_obsconfig_t 记录 id=%s（%s）无法解开，轮换已停止: %w", sc.schema, it.id, owner, err)
+					return 0, fmt.Errorf("表 %s.delivery_object_stores 记录 id=%s（%s）无法解开，轮换已停止: %w", sc.schema, it.id, owner, err)
 				}
 				nextSK = kr.Seal(owner, plain)
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE ops_obsconfig_t SET access_keyid=$2, secret_accesskey=$3 WHERE id=$1`, it.id, nextAK, nextSK); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE delivery_object_stores SET access_keyid=$2, secret_accesskey=$3 WHERE id=$1`, it.id, nextAK, nextSK); err != nil {
 				return 0, err
 			}
 		}
@@ -654,12 +653,12 @@ func rotateAPICallRules(ctx context.Context, db *sql.DB, sc envScope, kr *keyrin
 		if err != nil {
 			return total, err
 		}
-		ok, err := tableExists(ctx, tx, "deploy_api_call_rules")
+		ok, err := tableExists(ctx, tx, "env_api_call_rules")
 		if err != nil || !ok {
 			_ = tx.Rollback()
 			return total, err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, app_id, credentials_encrypted FROM deploy_api_call_rules
+		rows, err := tx.QueryContext(ctx, `SELECT id, app_id, credentials_encrypted FROM env_api_call_rules
 WHERE auth_type <> 'none' AND credentials_encrypted <> '' AND id > $1
 ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED`, cursor, batch)
 		if err != nil {
@@ -692,7 +691,7 @@ ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED`, cursor, batch)
 			raw, err := base64.StdEncoding.DecodeString(it.enc)
 			if err != nil {
 				_ = tx.Rollback()
-				return total, fmt.Errorf("表 %s.deploy_api_call_rules 记录 id=%s 密文 Base64 损坏，轮换已停止: %w", sc.schema, it.id, err)
+				return total, fmt.Errorf("表 %s.env_api_call_rules 记录 id=%s 密文 Base64 损坏，轮换已停止: %w", sc.schema, it.id, err)
 			}
 			if kr.HasActiveHeader(raw) {
 				continue
@@ -701,10 +700,10 @@ ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED`, cursor, batch)
 			plain, err := kr.Open(owner, raw)
 			if err != nil {
 				_ = tx.Rollback()
-				return total, fmt.Errorf("表 %s.deploy_api_call_rules 记录 id=%s（%s）无法解开，轮换已停止: %w", sc.schema, it.id, owner, err)
+				return total, fmt.Errorf("表 %s.env_api_call_rules 记录 id=%s（%s）无法解开，轮换已停止: %w", sc.schema, it.id, owner, err)
 			}
 			rewrapped := base64.StdEncoding.EncodeToString(kr.Seal(owner, plain))
-			if _, err := tx.ExecContext(ctx, `UPDATE deploy_api_call_rules SET credentials_encrypted=$2 WHERE id=$1`, it.id, rewrapped); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE env_api_call_rules SET credentials_encrypted=$2 WHERE id=$1`, it.id, rewrapped); err != nil {
 				_ = tx.Rollback()
 				return total, err
 			}
@@ -728,10 +727,10 @@ func rotateCertificates(ctx context.Context, db *sql.DB, sc envScope, kr *keyrin
 			return 0, err
 		}
 		defer tx.Rollback()
-		if ok, err := tableExists(ctx, tx, "deploy_cert_parameter"); err != nil || !ok {
+		if ok, err := tableExists(ctx, tx, "delivery_cert_parameters"); err != nil || !ok {
 			return 0, err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, cert_value FROM deploy_cert_parameter
+		rows, err := tx.QueryContext(ctx, `SELECT id, cert_value FROM delivery_cert_parameters
 WHERE octet_length(cert_value) > 0 AND substring(cert_value FROM 1 FOR $1) IS DISTINCT FROM $2
 ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
 		if err != nil {
@@ -758,9 +757,9 @@ ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
 			owner := "certificate/" + it.id
 			plain, err := kr.Open(owner, it.sealed)
 			if err != nil {
-				return 0, fmt.Errorf("表 %s.deploy_cert_parameter 记录 id=%s（%s）无法解开，轮换已停止: %w", sc.schema, it.id, owner, err)
+				return 0, fmt.Errorf("表 %s.delivery_cert_parameters 记录 id=%s（%s）无法解开，轮换已停止: %w", sc.schema, it.id, owner, err)
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE deploy_cert_parameter SET cert_value=$2 WHERE id=$1`, it.id, kr.Seal(owner, plain)); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE delivery_cert_parameters SET cert_value=$2 WHERE id=$1`, it.id, kr.Seal(owner, plain)); err != nil {
 				return 0, err
 			}
 		}
@@ -780,13 +779,13 @@ func rotateDeployParameters(ctx context.Context, db *sql.DB, sc envScope, kr *ke
 		if err != nil {
 			return total, err
 		}
-		ok, err := tableExists(ctx, tx, "legacy_deploy_parameter_version")
+		ok, err := tableExists(ctx, tx, "delivery_parameter_versions")
 		if err != nil || !ok {
 			_ = tx.Rollback()
 			return total, err
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT id, parameter_type, coalesce(appid,''), coalesce(mapping,''), key_name, key_value
-FROM legacy_deploy_parameter_version
+FROM delivery_parameter_versions
 WHERE key_value IS NOT NULL AND left(key_value, $1) = $2 AND id > $3
 ORDER BY id LIMIT $4 FOR UPDATE SKIP LOCKED`, len(prefix), prefix, cursor, batch)
 		if err != nil {
@@ -820,7 +819,7 @@ ORDER BY id LIMIT $4 FOR UPDATE SKIP LOCKED`, len(prefix), prefix, cursor, batch
 			raw, err := base64.RawStdEncoding.DecodeString(encoded)
 			if err != nil {
 				_ = tx.Rollback()
-				return total, fmt.Errorf("表 %s.legacy_deploy_parameter_version 记录 id=%s 密文 Base64 损坏，轮换已停止: %w", sc.schema, it.id, err)
+				return total, fmt.Errorf("表 %s.delivery_parameter_versions 记录 id=%s 密文 Base64 损坏，轮换已停止: %w", sc.schema, it.id, err)
 			}
 			if kr.HasActiveHeader(raw) {
 				continue
@@ -829,10 +828,10 @@ ORDER BY id LIMIT $4 FOR UPDATE SKIP LOCKED`, len(prefix), prefix, cursor, batch
 			plain, err := kr.Open(owner, raw)
 			if err != nil {
 				_ = tx.Rollback()
-				return total, fmt.Errorf("表 %s.legacy_deploy_parameter_version 记录 id=%s（%s）无法解开，轮换已停止: %w", sc.schema, it.id, owner, err)
+				return total, fmt.Errorf("表 %s.delivery_parameter_versions 记录 id=%s（%s）无法解开，轮换已停止: %w", sc.schema, it.id, owner, err)
 			}
 			rewrapped := prefix + base64.RawStdEncoding.EncodeToString(kr.Seal(owner, plain))
-			if _, err := tx.ExecContext(ctx, `UPDATE legacy_deploy_parameter_version SET key_value=$2 WHERE id=$1`, it.id, rewrapped); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE delivery_parameter_versions SET key_value=$2 WHERE id=$1`, it.id, rewrapped); err != nil {
 				_ = tx.Rollback()
 				return total, err
 			}
@@ -849,7 +848,7 @@ ORDER BY id LIMIT $4 FOR UPDATE SKIP LOCKED`, len(prefix), prefix, cursor, batch
 }
 
 func rotateSaltMasters(ctx context.Context, db *sql.DB, sc envScope, kr *keyring.Keyring, batch int) (int64, error) {
-	table := store.LegacyTablePrefix + "master_configs"
+	table := "node_salt_masters"
 	hdr := keyring.Header(kr.Active())
 	return runBatches(ctx, func() (int, error) {
 		tx, err := beginScopedTx(ctx, db, sc.schema, false)
@@ -898,7 +897,7 @@ ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
 }
 
 func rotateConfigRevisions(ctx context.Context, db *sql.DB, sc envScope, kr *keyring.Keyring, batch int) (int64, error) {
-	table := store.LegacyTablePrefix + "config_revision"
+	table := "config_file_revisions"
 	hdr := keyring.Header(kr.Active())
 	return runBatches(ctx, func() (int, error) {
 		tx, err := beginScopedTx(ctx, db, sc.schema, false)
@@ -962,7 +961,7 @@ ORDER BY file_id, revision LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batc
 }
 
 func rotateConfigClients(ctx context.Context, db *sql.DB, sc envScope, kr *keyring.Keyring, batch int) (int64, error) {
-	table := store.LegacyTablePrefix + "config_client"
+	table := "config_client_keys"
 	hdr := keyring.Header(kr.Active())
 	return runBatches(ctx, func() (int, error) {
 		tx, err := beginScopedTx(ctx, db, sc.schema, false)

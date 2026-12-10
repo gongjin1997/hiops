@@ -1,6 +1,7 @@
 package kitting_test
 
 import (
+	"hiops/internal/store"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -18,13 +19,12 @@ import (
 	"hiops/internal/delivery/kitting"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/keyring"
-	"hiops/internal/store"
 )
 
 func TestDurablePackageChecksAndBoundRepositoryCopy(t *testing.T) {
 	ctx := context.Background()
 	db := isolatedDB(t)
-	if _, err := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + artifact.PackageSchema + kitting.PackageWorkSchema); err != nil {
+	if _, err := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + artifact.PackageSchema + kitting.PackageWorkSchema + store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
@@ -79,11 +79,11 @@ func TestDurablePackageChecksAndBoundRepositoryCopy(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		if _, e = db.Exec(`INSERT INTO ops_obsconfig_t(id,name,host,access_keyid,secret_accesskey,cache_path,created_by) VALUES($1,$1,$2,$3,$4,'','fixture')`, r, provider.URL, a, b); e != nil {
+		if _, e = db.Exec(`INSERT INTO delivery_object_stores(id,name,host,access_keyid,secret_accesskey,cache_path,created_by) VALUES($1,$1,$2,$3,$4,'','fixture')`, r, provider.URL, a, b); e != nil {
 			t.Fatal(e)
 		}
 	}
-	if _, err := db.Exec(`INSERT INTO ops_project_category_t(projectcode,name,source_bucket,target_bucket,` + store.LegacyColSourceStore + `,` + store.LegacyColTargetStore + `) VALUES('suite','Suite','origin','target','from','to')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO delivery_project_categories(projectcode,name,source_bucket,target_bucket,source_store,target_store) VALUES('suite','Suite','origin','target','from','to')`); err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
@@ -132,7 +132,7 @@ func TestDurablePackageChecksAndBoundRepositoryCopy(t *testing.T) {
 	if ok, e := kitting.ProcessPackageWork(ctx, db, opts); e != nil || ok {
 		t.Fatal("worker stole live lease", ok, e)
 	}
-	if _, err = db.Exec("UPDATE "+store.LegacyTablePrefix+"package_work SET expires=clock_timestamp()-interval '1 second' WHERE item=$1", id); err != nil {
+	if _, err = db.Exec("UPDATE delivery_package_works SET expires=clock_timestamp()-interval '1 second' WHERE item=$1", id); err != nil {
 		t.Fatal(err)
 	}
 	work := func() bool {

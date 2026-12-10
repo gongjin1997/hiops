@@ -1,6 +1,7 @@
 package parameter_test
 
 import (
+	"hiops/internal/store"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -66,7 +67,7 @@ func TestResolveTemplateServiceSnapshot(t *testing.T) {
 
 func TestEngineeringTemplateParameterSnapshotsAndLiveValues(t *testing.T) {
 	db := testkit.Postgres(t)
-	if _, err := db.Exec(wire.ProjectSchema + preparation.CatalogSchema + wire.LogSchema + preparation.PreparationSchema); err != nil {
+	if _, err := db.Exec(wire.ProjectSchema + preparation.CatalogSchema + wire.LogSchema + preparation.PreparationSchema + store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}
 	const app = "fixture-app"
@@ -75,13 +76,13 @@ func TestEngineeringTemplateParameterSnapshotsAndLiveValues(t *testing.T) {
 	credential := strings.Repeat("35", 32)
 	sealedService := templateParameterCiphertext(t, credential, "service/STACK-A/Token", token)
 	sealedGlobal := templateParameterCiphertext(t, credential, app+"/GlobalToken", globalToken)
-	if _, err := db.Exec(`INSERT INTO legacy_deploy_service_specification
+	if _, err := db.Exec(`INSERT INTO delivery_service_specifications
  (id,service_name,app_id,template_match,parameter_name,cpu_apply,cpu_limit,memory_apply,memory_limit,node_apply) VALUES
  ('spec-local','b','fixture-app','stack-a','Web','100m','500m','200Mi','500Mi',2),
  ('spec-other','a','other-app','stack-a','Web','3','4','4Gi','5Gi',5)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO legacy_deploy_parameter_version
+	if _, err := db.Exec(`INSERT INTO delivery_parameter_versions
  (id,key_name,key_value,parameter_type,appid,mapping,version_tag,version_time,last_updated_time,encrypt_tag) VALUES
  ('spec-shadow','spec@WebCPU','old format','service','fixture-app','STACK-A','last',1,'2025-01-08','1'),
  ('token','Token',$1,'service','fixture-app','STACK-A','last',1,'2025-01-06','1'),
@@ -130,10 +131,10 @@ func TestEngineeringTemplateParameterSnapshotsAndLiveValues(t *testing.T) {
 	if entry.Mapping != "STACK-A" || entry.EncryptTag == nil || *entry.EncryptTag != "1" || entry.StoredValue != sealedService || captured["StAcK-A"][0].EncryptTag != nil {
 		t.Fatal("capture failed to preserve the stored representation")
 	}
-	if _, err := db.Exec(`UPDATE legacy_deploy_service_specification SET cpu_apply='200m' WHERE id='spec-local';
- UPDATE legacy_deploy_parameter_version SET key_value='worker-b' WHERE id='port-b';
- UPDATE legacy_deploy_parameter_version SET key_value='worker-global' WHERE id='global-alias';
- DELETE FROM legacy_deploy_parameter_version WHERE id='token'`); err != nil {
+	if _, err := db.Exec(`UPDATE delivery_service_specifications SET cpu_apply='200m' WHERE id='spec-local';
+ UPDATE delivery_parameter_versions SET key_value='worker-b' WHERE id='port-b';
+ UPDATE delivery_parameter_versions SET key_value='worker-global' WHERE id='global-alias';
+ DELETE FROM delivery_parameter_versions WHERE id='token'`); err != nil {
 		t.Fatal(err)
 	}
 	service, err := parameter.ResolveTemplateServiceParameters(captured["stack-a"], credential)

@@ -169,7 +169,7 @@ func masterPredicates(in httpx.JSONMap) (string, []any, error) {
 			conditions = append(conditions, "id=ANY($"+strconv.Itoa(len(args))+")")
 		}
 	}
-	return " FROM " + store.LegacyTablePrefix + "master_configs WHERE " + strings.Join(conditions, " AND "), args, nil
+	return " FROM node_salt_masters WHERE " + strings.Join(conditions, " AND "), args, nil
 }
 func (s saltService) masterOperation(r *http.Request, v httpx.PortalViewer, in httpx.JSONMap, op string) (httpx.JSONMap, error) {
 	if op == "/search" || op == "/scanMaster" {
@@ -208,7 +208,7 @@ func (s saltService) masterOperation(r *http.Request, v httpx.PortalViewer, in h
 	id := int64(httpx.IntVal(in["id"]))
 	var out httpx.JSONMap
 	if op == "" {
-		res, err := tx.ExecContext(r.Context(), "DELETE FROM "+store.LegacyTablePrefix+"master_configs WHERE id=$1", id)
+		res, err := tx.ExecContext(r.Context(), "DELETE FROM node_salt_masters WHERE id=$1", id)
 		if err != nil {
 			return nil, err
 		}
@@ -241,7 +241,7 @@ func (s saltService) saveMaster(r *http.Request, tx *sql.Tx, v httpx.PortalViewe
 	props := httpx.JSONMap{"authmodule": "pam"}
 	state := "fail"
 	if edit {
-		err := tx.QueryRowContext(ctx, "SELECT endpoint,host(address),username,secret,properties,state FROM "+store.LegacyTablePrefix+"master_configs WHERE id=$1 FOR UPDATE", id).Scan(&oldAPI, &oldIP, &oldUser, &secret, &raw, &state)
+		err := tx.QueryRowContext(ctx, "SELECT endpoint,host(address),username,secret,properties,state FROM node_salt_masters WHERE id=$1 FOR UPDATE", id).Scan(&oldAPI, &oldIP, &oldUser, &secret, &raw, &state)
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, nil, configError("主节点不存在")
 		}
@@ -252,7 +252,7 @@ func (s saltService) saveMaster(r *http.Request, tx *sql.Tx, v httpx.PortalViewe
 			return 0, nil, err
 		}
 	} else {
-		if err := tx.QueryRowContext(ctx, "SELECT nextval(pg_get_serial_sequence('"+store.LegacyTablePrefix+"master_configs','id'))").Scan(&id); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT nextval(pg_get_serial_sequence('node_salt_masters','id'))").Scan(&id); err != nil {
 			return 0, nil, err
 		}
 	}
@@ -315,9 +315,9 @@ func (s saltService) saveMaster(r *http.Request, tx *sql.Tx, v httpx.PortalViewe
 		if oldIP != ip || oldAPI != api || oldUser != user || (pass != "" && pass != "********") {
 			state = "fail"
 		}
-		e = tx.QueryRowContext(ctx, `UPDATE `+store.LegacyTablePrefix+`master_configs SET endpoint=$2,address=$3,username=$4,secret=$5,properties=$6,state=$7,running=$7,revision=revision+1,updater=$8,updated=now() WHERE id=$1 RETURNING `+masterProjection, id, api, ip, user, secret, encoded, state, v.ID).Scan(&record)
+		e = tx.QueryRowContext(ctx, `UPDATE node_salt_masters SET endpoint=$2,address=$3,username=$4,secret=$5,properties=$6,state=$7,running=$7,revision=revision+1,updater=$8,updated=now() WHERE id=$1 RETURNING `+masterProjection, id, api, ip, user, secret, encoded, state, v.ID).Scan(&record)
 	} else {
-		e = tx.QueryRowContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`master_configs(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE VALUES($1,$2,$3,$4,$5,$6,$7,$7) RETURNING `+masterProjection, id, api, ip, user, secret, encoded, v.ID).Scan(&record)
+		e = tx.QueryRowContext(ctx, `INSERT INTO node_salt_masters(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE VALUES($1,$2,$3,$4,$5,$6,$7,$7) RETURNING `+masterProjection, id, api, ip, user, secret, encoded, v.ID).Scan(&record)
 	}
 	return id, record, e
 }
@@ -357,7 +357,7 @@ func (s saltService) probeMasters(ctx context.Context, environment string, sourc
 			return e
 		}
 		// An old response must never overwrite a replacement connection's status.
-		_, e = s.db.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"master_configs SET state=$3,running=$3 WHERE id=$1 AND revision=$2", x.id, x.revision, state)
+		_, e = s.db.ExecContext(ctx, "UPDATE node_salt_masters SET state=$3,running=$3 WHERE id=$1 AND revision=$2", x.id, x.revision, state)
 		if e != nil {
 			return e
 		}

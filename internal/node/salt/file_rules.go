@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
+
 	"io"
 	"net/http"
 	"strings"
@@ -75,7 +75,7 @@ func (s saltService) saltFileRuleOperation(w http.ResponseWriter, r *http.Reques
 	}
 	defer tx.Rollback()
 	var role string
-	err = tx.QueryRowContext(ctx, `SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
+	err = tx.QueryRowContext(ctx, `SELECT m.role FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
 	WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active' FOR SHARE OF m,u`, v.Environment, v.ID).Scan(&role)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && role != "admin" {
 		return nil, configError("需要当前环境管理员")
@@ -118,9 +118,8 @@ func (s saltService) saltFileRuleOperation(w http.ResponseWriter, r *http.Reques
 			return nil, configError("删除规则需要完整路径与当前规则版本")
 		}
 		var result sql.Result
-		result, err = tx.ExecContext(ctx, `DELETE FROM `+store.LegacyTablePrefix+`salt_file_rules
-		 WHERE app_id=$1 AND asset_id=$2 AND source=$3 AND destination=$4 AND rule_version::text=$5`,
-			v.App, in.AssetID, in.Source, in.Destination, in.ExpectedVersion)
+		result, err = tx.ExecContext(ctx, `DELETE FROM node_salt_file_rules
+		 WHERE app_id=$1 AND asset_id=$2 AND source=$3 AND destination=$4 AND rule_version::text=$5`, v.App, in.AssetID, in.Source, in.Destination, in.ExpectedVersion)
 		if err == nil {
 			var n int64
 			n, err = result.RowsAffected()
@@ -152,9 +151,8 @@ func currentSaltFileBinding(ctx context.Context, tx *sql.Tx, v httpx.PortalViewe
 	var grant, endpoint, minion string
 	var id, revision int64
 	err = tx.QueryRowContext(ctx, `SELECT b.grant_id::text,m.id,m.revision,m.endpoint,b.minion_id
- FROM `+store.LegacyTablePrefix+`salt_minion_bindings b JOIN `+store.LegacyTablePrefix+`master_configs m ON m.id=b.master_id
- WHERE b.app_id=$1 AND b.asset_id=$2 AND b.host_name=$3 AND b.host_ip=$4 FOR SHARE OF b,m`,
-		v.App, h.id, h.name, h.ip).Scan(&grant, &id, &revision, &endpoint, &minion)
+ FROM node_salt_minion_bindings b JOIN node_salt_masters m ON m.id=b.master_id
+ WHERE b.app_id=$1 AND b.asset_id=$2 AND b.host_name=$3 AND b.host_ip=$4 FOR SHARE OF b,m`, v.App, h.id, h.name, h.ip).Scan(&grant, &id, &revision, &endpoint, &minion)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (!h.canUse(id) || !usableSaltEndpoint(endpoint) || !exactSaltMinion.MatchString(minion)) {
 		return "", 0, nil
 	}
@@ -170,8 +168,8 @@ func scanSaltFileRule(row interface{ Scan(...any) error }) (saltFileRuleView, er
 }
 
 func listSaltFileRules(ctx context.Context, tx *sql.Tx, app, asset, grant string, revision int64) (httpx.JSONMap, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT "+saltFileRuleFields+
-		" FROM "+store.LegacyTablePrefix+"salt_file_rules WHERE app_id=$1 AND asset_id=$2 ORDER BY source,destination", app, asset)
+	rows, err := tx.QueryContext(ctx, "SELECT "+saltFileRuleFields+" FROM node_salt_file_rules WHERE app_id=$1 AND asset_id=$2 ORDER BY source,destination",
+		app, asset)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +189,7 @@ func listSaltFileRules(ctx context.Context, tx *sql.Tx, app, asset, grant string
 	history := []httpx.JSONMap{}
 	if grant != "" {
 		jobs, err := tx.QueryContext(ctx, `SELECT j.id,j.destination,j.created_at
- FROM `+store.LegacyTablePrefix+`salt_file_targets t JOIN `+store.LegacyTablePrefix+`salt_file_jobs j ON j.id=t.job
+ FROM node_salt_file_targets t JOIN node_salt_file_jobs j ON j.id=t.job
  WHERE j.app_id=$1 AND t.asset_id=$2 AND t.grant_id=$3 AND t.master_revision=$4
  ORDER BY t.updated_at DESC,t.job DESC LIMIT 20`, app, asset, grant, revision)
 		if err != nil {
@@ -214,7 +212,7 @@ func listSaltFileRules(ctx context.Context, tx *sql.Tx, app, asset, grant string
 	if grant != "" {
 		versions, err := tx.QueryContext(ctx, `SELECT b.original_path,b.version_path,b.rule_version::text,b.updated_at,
  CASE WHEN b.state='copying' AND b.deadline<=clock_timestamp() THEN 'unknown' ELSE b.state END
- FROM `+store.LegacyTablePrefix+`salt_file_backups b JOIN `+store.LegacyTablePrefix+`salt_file_rules r ON r.rule_version=b.rule_version AND r.grant_id=b.grant_id
+ FROM node_salt_file_backups b JOIN node_salt_file_rules r ON r.rule_version=b.rule_version AND r.grant_id=b.grant_id
  WHERE b.app_id=$1 AND b.asset_id=$2 AND b.grant_id=$3 AND b.master_revision=$4
  ORDER BY b.updated_at DESC,b.version_path LIMIT 20`, app, asset, grant, revision)
 		if err != nil {
@@ -238,8 +236,8 @@ func listSaltFileRules(ctx context.Context, tx *sql.Tx, app, asset, grant string
 
 func saveSaltFileRule(ctx context.Context, tx *sql.Tx, v httpx.PortalViewer, in saltFileRuleInput, grant string, revision int64) (saltFileRuleView, bool, error) {
 	var reserved bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`salt_file_backups
- WHERE app_id=$1 AND asset_id=$2 AND version_path=$3) OR EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`basic_salt_targets
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_salt_file_backups
+ WHERE app_id=$1 AND asset_id=$2 AND version_path=$3) OR EXISTS(SELECT 1 FROM node_basic_salt_targets
  WHERE app_id=$1 AND asset_id=$2 AND backup_path=$3)`, v.App, in.AssetID, in.Destination).Scan(&reserved)
 	if err != nil {
 		return saltFileRuleView{}, false, err
@@ -249,7 +247,7 @@ func saveSaltFileRule(ctx context.Context, tx *sql.Tx, v httpx.PortalViewer, in 
 	}
 	base := ` WHERE app_id=$1 AND asset_id=$2 AND source=$3 AND destination=$4`
 	keys := []any{v.App, in.AssetID, in.Source, in.Destination}
-	existing, err := scanSaltFileRule(tx.QueryRowContext(ctx, "SELECT "+saltFileRuleFields+" FROM "+store.LegacyTablePrefix+"salt_file_rules"+base+" FOR UPDATE", keys...))
+	existing, err := scanSaltFileRule(tx.QueryRowContext(ctx, "SELECT "+saltFileRuleFields+" FROM node_salt_file_rules"+base+" FOR UPDATE", keys...))
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return existing, false, err
 	}
@@ -260,11 +258,11 @@ func saveSaltFileRule(ctx context.Context, tx *sql.Tx, v httpx.PortalViewer, in 
 	if in.ExpectedVersion != existing.RuleVersion {
 		return existing, false, configError("配置文件规则已变更，请刷新后再试")
 	}
-	query := `INSERT INTO ` + store.LegacyTablePrefix + `salt_file_rules(app_id,asset_id,source,destination,sha256,grant_id,master_revision,actor,rule_version,updated_at)
+	query := `INSERT INTO node_salt_file_rules(app_id,asset_id,source,destination,sha256,grant_id,master_revision,actor,rule_version,updated_at)
  VALUES($1,$2,$3,$4,$5,$6::uuid,$7,$8,gen_random_uuid(),clock_timestamp())`
 	args := append(keys, in.SHA256, grant, revision, v.ID)
 	if existing.RuleVersion != "" {
-		query = `UPDATE ` + store.LegacyTablePrefix + `salt_file_rules SET sha256=$5,grant_id=$6::uuid,master_revision=$7,
+		query = `UPDATE node_salt_file_rules SET sha256=$5,grant_id=$6::uuid,master_revision=$7,
  actor=$8,rule_version=gen_random_uuid(),updated_at=clock_timestamp()` + base + " AND rule_version::text=$9"
 		args = append(args, in.ExpectedVersion)
 	}

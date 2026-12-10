@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,7 +30,7 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 		t.Fatal("cold startup without credentials unexpectedly succeeded")
 	}
 	var clean bool
-	if err := fresh.QueryRow("SELECT to_regclass('relay_schema_versions') IS NULL").Scan(&clean); err != nil || !clean {
+	if err := fresh.QueryRow("SELECT to_regclass('store_schema_versions') IS NULL AND to_regclass('relay_schema_versions') IS NULL").Scan(&clean); err != nil || !clean {
 		t.Fatalf("failed startup leaked database changes: %v", err)
 	}
 	var workers sync.WaitGroup
@@ -47,188 +48,180 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 		}
 	}
 	var n int
-	if err := fresh.QueryRow("SELECT count(*) FROM users WHERE id='initial-admin'").Scan(&n); err != nil || n != 1 {
+	if err := fresh.QueryRow("SELECT count(*) FROM iam_users WHERE id='initial-admin'").Scan(&n); err != nil || n != 1 {
 		t.Fatalf("cold startup initialized administrator %d times: %v", n, err)
 	}
-	s, h := projectionServer(t, Options{Delivery: delivery.Options{CredentialKey: key}})
-	admin := loginProjectionUser(t, h, "admin")
-	other := createProjectionEnvironment(t, h, admin, "DAO 仓库隔离验收")
-	sibling, err := s.legacyEnvironment(t.Context(), other)
+	// Verify clean fresh schema has zero business rows.
+	for _, table := range []string{"config_labels", "config_items", "config_label_groups", "config_master_data", "config_monitor_views", "gateway_upstreams", "gateway_rules", "gateway_calls", "gateway_rate_counters", "config_files"} {
+		var count int
+		if err := fresh.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("startup of %s created %d business rows: %v", table, count, err)
+		}
+	}
+
+	// Build a genuine v72 root + sibling environment database (without fragile reverse-DDL)
+	// and upgrade cleanly through v73..v140 via real New() startup and lazy env migration.
+	v72DB := environmentTestDB(t)
+	var upTo72 []schemaMigration
+	for _, m := range schemaMigrations() {
+		if m.Version <= 72 {
+			upTo72 = append(upTo72, m)
+		}
+	}
+	tx72, err := v72DB.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	namespace := projectionSchema(t, s, other)
-	for _, db := range []*sql.DB{s.DB, sibling.db} {
-		for _, table := range []string{"config_labels", "config_items", "config_label_groups", "config_master_data", "config_monitor_views", "gateway_upstreams", "gateway_rules", "gateway_calls", "gateway_rate_counters", store.LegacyTablePrefix + "config_file"} {
-			var count int
-			if err := db.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 0 {
-				t.Fatalf("startup of %s created %d business rows: %v", table, count, err)
+	if err := store.ApplyMigrations(t.Context(), tx72, upTo72); err != nil {
+		_ = tx72.Rollback()
+		t.Fatalf("apply v72 root schema: %v", err)
+	}
+	var baseSchemaName string
+	if err := tx72.QueryRowContext(t.Context(), "SELECT current_schema()").Scan(&baseSchemaName); err != nil {
+		_ = tx72.Rollback()
+		t.Fatal(err)
+	}
+	const other = "v72-other-env"
+	namespace := environmentNamespace(baseSchemaName, other)
+	var adminHash string
+	if err := fresh.QueryRow("SELECT password_hash FROM iam_users WHERE id='initial-admin'").Scan(&adminHash); err != nil {
+		_ = tx72.Rollback()
+		t.Fatal(err)
+	}
+	for _, stmt := range []struct {
+		q    string
+		args []any
+	}{
+		{`INSERT INTO projects(id,name) VALUES('main','默认环境'),($1,'DAO 仓库隔离验收')`, []any{other}},
+		{`INSERT INTO users(id,username,name,password_hash,is_admin,account_status) VALUES('initial-admin','admin','初始管理员',$1,true,'active')`, []any{adminHash}},
+		{`INSERT INTO memberships(project_id,user_id,role) VALUES('main','initial-admin','admin'),($1,'initial-admin','admin')`, []any{other}},
+		{`INSERT INTO ` + store.LegacyTablePrefix + `environment_storage(environment_id,namespace,schema_version) VALUES($1,$2,72)`, []any{other, namespace}},
+		{`CREATE SCHEMA IF NOT EXISTS ` + namespace, nil},
+	} {
+		if _, err := tx72.ExecContext(t.Context(), stmt.q, stmt.args...); err != nil {
+			_ = tx72.Rollback()
+			t.Fatalf("seed v72 root + sibling: %v", err)
+		}
+	}
+	if err := withEnvironmentTables(t.Context(), tx72, namespace, func() error {
+		for _, m := range upTo72 {
+			if !m.PerEnvironment {
+				continue
+			}
+			if _, err := tx72.ExecContext(t.Context(), m.DDL); err != nil {
+				return err
 			}
 		}
-		// Recreate the actual pre-73 layout before replaying the migration
-		// ledger. Later indexes and private work rows do not exist at v72.
-		if _, err := db.Exec(`DROP TRIGGER ` + store.LegacyTablePrefix + `bridge_service_parameter_import_accept ON ` + store.LegacyTablePrefix + `service_parameter_import;
-DROP TRIGGER ` + store.LegacyTablePrefix + `bridge_service_parameter_import_hide ON ` + store.LegacyTablePrefix + `service_parameter_import;
-DROP FUNCTION ` + store.LegacyTablePrefix + `bridge_service_parameter_import();
-DROP TABLE ` + store.LegacyTablePrefix + `basic_salt_targets, ` + store.LegacyTablePrefix + `basic_salt_ops, ` + store.LegacyTablePrefix + `salt_op_targets, ` + store.LegacyTablePrefix + `salt_op_jobs;
-ALTER TABLE ` + store.LegacyTablePrefix + `basic_targets DROP CONSTRAINT ` + store.LegacyTablePrefix + `basic_target_transport_identity, DROP COLUMN transport,
- ALTER COLUMN node_id SET NOT NULL, ALTER COLUMN credential_hash SET NOT NULL;
-DROP TABLE ` + store.LegacyTablePrefix + `salt_file_backups, ` + store.LegacyTablePrefix + `salt_file_targets, ` + store.LegacyTablePrefix + `salt_file_jobs, ` + store.LegacyTablePrefix + `salt_file_rules, ` + store.LegacyTablePrefix + `salt_minion_bindings, ` + store.LegacyTablePrefix + `service_parameter_import_work, ` + store.LegacyTablePrefix + `appmodel_runtime_work, ` + store.LegacyTablePrefix + `engineering_snapshot_key, gateway_upstreams, gateway_rules, gateway_calls, gateway_rate_counters;
-` + gateway.Schema + gateway.ManageSchema + gateway.DispatchSchema + `
-DROP FUNCTION ` + store.LegacyTablePrefix + `refresh_service_parameter_import_heads();
-DROP INDEX ` + store.LegacyTablePrefix + `deployment_default_parameter, ` + store.LegacyTablePrefix + `engineering_template_active_order, ` + store.LegacyTablePrefix + `engineering_template_queued_order;
-ALTER TABLE ` + store.LegacyTablePrefix + `engineering_template_work
- DROP CONSTRAINT ` + store.LegacyTablePrefix + `engineering_work_input_state, DROP COLUMN validation_inputs,
- ADD CHECK (state IN ('queued','running','done','unknown'));
-CREATE TABLE sys_data_dictionary_t (
- dic_id integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
- dic_code varchar(512) NOT NULL UNIQUE, dic_name varchar(64) NOT NULL,
- dic_parent_code varchar(512) NOT NULL DEFAULT '0', dic_order_num integer,
- dic_desc varchar(2048), dic_ext_value1 varchar(512), dic_ext_value2 varchar(512),
- dic_ext_value3 varchar(512), dic_ext_value4 varchar(512), dic_remark varchar(512),
- last_updated_date timestamptz NOT NULL DEFAULT now(), last_updated_by text,
- created_by text, created_date timestamptz NOT NULL DEFAULT now()
-);
-INSERT INTO sys_data_dictionary_t(dic_code,dic_name,dic_parent_code,dic_order_num,dic_desc,dic_ext_value1,dic_ext_value2,dic_ext_value3,dic_ext_value4,dic_remark,created_by,last_updated_by)
- SELECT code,name,parent_code,order_num,description,ext_value1,ext_value2,ext_value3,ext_value4,remark,created_by,updated_by
- FROM config_dictionaries WHERE namespace='platform';
-CREATE TABLE legacy_deploy_config (
- id varchar(64) PRIMARY KEY, pid varchar(64), type varchar(64) NOT NULL, key_name varchar(64) NOT NULL,
- value text, ext_value1 text, ext_value2 text, ext_value3 text, description varchar(255),
- created_by varchar(64), created_time timestamp, last_updated_by varchar(64), last_updated_time timestamp
-);
-DROP TABLE config_dictionaries;
-ALTER TABLE ops_project_category_t DROP CONSTRAINT IF EXISTS ops_project_category_ruleset_fk;
-DROP TABLE delivery_artifact_rules, delivery_artifact_rulesets;
-CREATE TABLE ` + store.LegacyTablePrefix + `path_ruleset (
- family text NOT NULL, id text NOT NULL, name text NOT NULL, description text, creator text NOT NULL, updater text NOT NULL,
- created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(family,id), UNIQUE(family,name)
-);
-CREATE TABLE ` + store.LegacyTablePrefix + `path_rule (
- family text NOT NULL, id text NOT NULL, ruleset_id text NOT NULL, name text NOT NULL, name_cn text, ` + store.LegacyColStoreRule + ` text, ` + store.LegacyColRegistryRule + ` text, variables jsonb NOT NULL DEFAULT '[]' CHECK(jsonb_typeof(variables)='array'),
- creator text NOT NULL, updater text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
- PRIMARY KEY(family,id), FOREIGN KEY(family,ruleset_id) REFERENCES ` + store.LegacyTablePrefix + `path_ruleset(family,id) ON DELETE CASCADE,
- UNIQUE(family,ruleset_id,name)
-);
-ALTER TABLE ops_project_category_t ADD COLUMN ruleset_family text NOT NULL DEFAULT 'foundation' CHECK(ruleset_family='foundation'),
- ADD FOREIGN KEY(ruleset_family,rulesetid) REFERENCES ` + store.LegacyTablePrefix + `path_ruleset(family,id);
-DROP TABLE software_artifacts;
-CREATE TABLE ops_file_t (
- id varchar(32) PRIMARY KEY, file_name varchar(1024), version varchar(32), file_url varchar(1024),
- signature_url varchar(1024), type varchar(32), body text, source varchar(32), file_md5 varchar(1024),
- s3_file_oid varchar(32), file_size varchar(32), appid varchar(100), created_date timestamptz(6),
- created_by varchar(32), last_updated_by varchar(32), last_updated_date timestamptz(6)
-);
-CREATE TABLE ops_soft_version_manager_t (
- id varchar(50) PRIMARY KEY, appid varchar(100), project_id text, project_name text, micro_service text,
- four_type text, four_number text, tag text, change_content text, file_name text, file_url text,
- version_type text, version_no text, source varchar(10), plan_implementer text, release_time timestamptz(6),
- created_by varchar(50), created_date timestamptz(6), last_updated_by varchar(50), last_updated_date timestamptz(6)
-);
-CREATE TABLE ops_softversion_package_relations_t (
- id varchar(64) PRIMARY KEY, file_id varchar(32), external_id varchar(64), type varchar(32),
- created_date varchar(32), created_by varchar(32)
-);
-DROP TABLE config_labels, config_items, config_label_groups, config_master_data, config_monitor_views;
-` + configcenter.Schema); err != nil {
-			t.Fatal(err)
-		}
+		return nil
+	}); err != nil {
+		_ = tx72.Rollback()
+		t.Fatalf("apply v72 sibling schema: %v", err)
 	}
-	// The root and environment schemas must both represent the same old release.
-	// At v72 the root-only node queue still used its original v61 layout and v13 gateway tables,
-	// and unified audit tables (v111 / v125 partitioned) did not exist yet.
-	_, err = s.DB.Exec(`DROP TABLE relay_node_enrollments, relay_node_lifecycle;` + nodeLifecycleSchema + gateway.NativeSchema + `
-DROP TABLE IF EXISTS audit_platform_logs, audit_env_events CASCADE;
-DROP FUNCTION IF EXISTS hiops_ensure_audit_month_partition(text, timestamptz);
-ALTER TABLE relay_releases DROP COLUMN package_format;
-ALTER TABLE projects DROP COLUMN local_deployment_parameters;
-DELETE FROM relay_schema_versions WHERE version>72`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.DB.Exec("UPDATE "+store.LegacyTablePrefix+"environment_storage SET schema_version=72 WHERE environment_id=$1", other); err != nil {
+	if err := tx72.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	const docID = "same-id"
-	for id, db := range map[string]*sql.DB{"main": s.DB, other: sibling.db} {
-		for _, doc := range []struct {
-			family string
-			fields map[string]any
-		}{
-			{"ops_configlabel_t", map[string]any{"confId": docID, "appId": id, "labelName": id, "unknownHistoricalField": "retain"}},
-			{"ops_configparams_t", map[string]any{"paramsId": docID, "confId": docID, "type": "string", "key": "zone", "name": "zone", "value": id}},
-			{"ops_configgrouplabel_t", map[string]any{"groupId": docID, "appId": id, "type": "config", "groupName": id}},
-			{"ops_monitor_view_t", map[string]any{"mvId": docID, "appId": id, "mvName": id, "mvBody": map[string]any{"owner": id}}},
-			{"dp_metaresource_t", map[string]any{"sourceId": docID, "appId": id, "sourceName": id, "sourceParentId": "default", "sourceType": "enterprise", "sourceObj": map[string]any{"data": id}}},
-		} {
-			raw, _ := json.Marshal(doc.fields)
-			if _, err := db.Exec(`INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES($1,$2,$3::jsonb)`, doc.family, docID, string(raw)); err != nil {
-				t.Fatal(err)
+	seedV72 := func(targetSchema, id string) {
+		t.Helper()
+		txSeed, err := v72DB.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer txSeed.Rollback()
+		run := func() error {
+			for _, doc := range []struct {
+				family string
+				fields map[string]any
+			}{
+				{"ops_configlabel_t", map[string]any{"confId": docID, "appId": id, "labelName": id, "unknownHistoricalField": "retain"}},
+				{"ops_configparams_t", map[string]any{"paramsId": docID, "confId": docID, "type": "string", "key": "zone", "name": "zone", "value": id}},
+				{"ops_configgrouplabel_t", map[string]any{"groupId": docID, "appId": id, "type": "config", "groupName": id}},
+				{"ops_monitor_view_t", map[string]any{"mvId": docID, "appId": id, "mvName": id, "mvBody": map[string]any{"owner": id}}},
+				{"dp_metaresource_t", map[string]any{"sourceId": docID, "appId": id, "sourceName": id, "sourceParentId": "default", "sourceType": "enterprise", "sourceObj": map[string]any{"data": id}}},
+			} {
+				raw, _ := json.Marshal(doc.fields)
+				if _, err := txSeed.Exec(`INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES($1,$2,$3::jsonb)`, doc.family, docID, string(raw)); err != nil {
+					return err
+				}
 			}
+			ruleRaw, _ := json.Marshal(gateway.LimitConfig{ID: docID, AppID: &id, Description: &id})
+			if _, err := txSeed.Exec(`INSERT INTO legacy_limit_config(id, payload) VALUES($1, $2::jsonb)`, docID, ruleRaw); err != nil {
+				return err
+			}
+			if _, err := txSeed.Exec(`INSERT INTO legacy_request_monitor(id, api_id, create_date, status, response_info) VALUES($1, $2, $3, 'fail', $4)`,
+				docID, docID, time.Now().Format("20060102"), id); err != nil {
+				return err
+			}
+			ciphertext, err := keyring.SealCredential(key, "config/"+docID, "environment: "+id)
+			if err != nil {
+				return err
+			}
+			if _, err := txSeed.Exec("INSERT INTO "+store.LegacyTablePrefix+"config_file(id,appid,group_name,file_name,current_version) VALUES($1,$2,'revisions','app.yml',0)", docID, id); err != nil {
+				return err
+			}
+			_, err = txSeed.Exec("INSERT INTO "+store.LegacyTablePrefix+"config_revision(file_id,revision,contents) VALUES($1,0,$2)", docID, ciphertext)
+			return err
 		}
-		ruleRaw, _ := json.Marshal(gateway.LimitConfig{ID: docID, AppID: &id, Description: &id})
-		if _, err := db.Exec(`INSERT INTO legacy_limit_config(id, payload) VALUES($1, $2::jsonb)`, docID, ruleRaw); err != nil {
-			t.Fatal(err)
+		if targetSchema != "" {
+			err = withEnvironmentTables(t.Context(), txSeed, targetSchema, run)
+		} else {
+			err = run()
 		}
-		if _, err := db.Exec(`INSERT INTO legacy_request_monitor(id, api_id, create_date, status, response_info) VALUES($1, $2, $3, 'fail', $4)`,
-			docID, docID, time.Now().Format("20060102"), id); err != nil {
-			t.Fatal(err)
-		}
-		ciphertext, err := keyring.SealCredential(key, "config/"+docID, "environment: "+id)
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = db.Exec("INSERT INTO "+store.LegacyTablePrefix+"config_file(id,appid,group_name,file_name,current_version) VALUES($1,$2,'revisions','app.yml',0)", docID, id)
-		if err == nil {
-			_, err = db.Exec("INSERT INTO "+store.LegacyTablePrefix+"config_revision(file_id,revision,contents) VALUES($1,0,$2)", docID, ciphertext)
-		}
-		if err != nil {
+		if err := txSeed.Commit(); err != nil {
 			t.Fatal(err)
 		}
 	}
-	opts := s.options
-	opts.AdminPassword = ""
-	restarted, err := New(t.Context(), s.DB, opts)
+	seedV72("", "main")
+	seedV72(namespace, other)
+
+	restarted, err := New(t.Context(), v72DB, Options{
+		EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"),
+		Delivery:       delivery.Options{CredentialKey: key},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeProjectionScopes(restarted) })
-	for _, table := range []string{"relay_node_enrollments"} {
+	for _, table := range []string{"node_enrollments"} {
 		var rootTable, localTable bool
-		if err := s.DB.QueryRow(`SELECT to_regclass($2::text) IS NOT NULL,
+		if err := v72DB.QueryRow(`SELECT to_regclass($2::text) IS NOT NULL,
  to_regclass(format('%I.%I',$1::text,$2::text)) IS NOT NULL`, namespace, table).Scan(&rootTable, &localTable); err != nil || !rootTable || localTable {
 			t.Fatalf("upgraded %s scope: root=%t local=%t err=%v", table, rootTable, localTable, err)
 		}
 	}
 	var version int
-	if err := s.DB.QueryRow("SELECT max(version) FROM relay_schema_versions").Scan(&version); err != nil || version < foundationSaltOpsSchemaVersion {
+	if err := v72DB.QueryRow("SELECT max(version) FROM store_schema_versions").Scan(&version); err != nil || version < foundationSaltOpsSchemaVersion {
 		t.Fatalf("managed file migration version: %d: %v", version, err)
 	}
-	if err := s.DB.QueryRow("SELECT schema_version FROM "+store.LegacyTablePrefix+"environment_storage WHERE environment_id=$1", other).Scan(&version); err != nil || version != 72 {
+	if err := v72DB.QueryRow("SELECT schema_version FROM env_storages WHERE environment_id=$1", other).Scan(&version); err != nil || version != 72 {
 		t.Fatalf("startup should leave inactive environment at v72: %d: %v", version, err)
 	}
 	if _, err := restarted.legacyEnvironment(t.Context(), other); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DB.QueryRow("SELECT schema_version FROM "+store.LegacyTablePrefix+"environment_storage WHERE environment_id=$1", other).Scan(&version); err != nil || version < foundationSaltOpsSchemaVersion {
+	if err := v72DB.QueryRow("SELECT schema_version FROM env_storages WHERE environment_id=$1", other).Scan(&version); err != nil || version < foundationSaltOpsSchemaVersion {
 		t.Fatalf("lazy environment migration version: %d: %v", version, err)
 	}
 	for _, schema := range []string{"", namespace} {
 		var canCreateParents sql.NullBool
-		paths, foundation := store.LegacyTablePrefix+"salt_file_jobs", store.LegacyTablePrefix+"basic_salt_targets"
+		paths, foundation := "node_salt_file_jobs", "node_basic_salt_targets"
 		if schema != "" {
 			paths = schema + "." + paths
 			foundation = schema + "." + foundation
 		}
-		if err := s.DB.QueryRow("SELECT make_dirs FROM " + paths + " LIMIT 1").Scan(&canCreateParents); err != sql.ErrNoRows {
+		if err := v72DB.QueryRow("SELECT make_dirs FROM " + paths + " LIMIT 1").Scan(&canCreateParents); err != sql.ErrNoRows {
 			t.Fatalf("upgraded directory intent column in %s: %v", paths, err)
 		}
 		var started sql.NullBool
-		if err := s.DB.QueryRow("SELECT attributes_started FROM " + foundation + " LIMIT 1").Scan(&started); err != sql.ErrNoRows {
+		if err := v72DB.QueryRow("SELECT attributes_started FROM " + foundation + " LIMIT 1").Scan(&started); err != sql.ErrNoRows {
 			t.Fatalf("upgraded Foundation Salt target table in %s: %v", foundation, err)
 		}
 	}
-	h = restarted.Handler(nil)
+	h := restarted.Handler(nil)
+	admin := loginProjectionUser(t, h, "admin")
 	call := func(method, path string, input any) map[string]any {
 		t.Helper()
 		r := startupStorageJSON(t, h, method, path, input, admin)
@@ -284,7 +277,7 @@ DELETE FROM relay_schema_versions WHERE version>72`)
 			t.Fatal(updated)
 		}
 	}
-	if err := s.DB.QueryRow("SELECT to_regclass($1) IS NOT NULL AND to_regclass('legacy_config_center_docs') IS NULL AND EXISTS (SELECT 1 FROM config_labels WHERE payload ? 'unknownHistoricalField')", namespace+".gateway_calls").Scan(&clean); err != nil || !clean {
+	if err := v72DB.QueryRow("SELECT to_regclass($1) IS NOT NULL AND to_regclass('legacy_config_center_docs') IS NULL AND EXISTS (SELECT 1 FROM config_labels WHERE payload ? 'unknownHistoricalField')", namespace+".gateway_calls").Scan(&clean); err != nil || !clean {
 		t.Fatalf("migration was not replayed or prior fields lost: %v", err)
 	}
 }

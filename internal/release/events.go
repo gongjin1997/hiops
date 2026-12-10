@@ -21,7 +21,7 @@ func (s *Service) ReleaseFeed(ctx context.Context, project, release, session str
 	}
 	defer tx.Rollback()
 	var view bool
-	e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sessions t JOIN memberships m ON m.user_id=t.user_id WHERE t.token_hash=$1 AND t.expires_at>now() AND m.project_id=$2)", session, project).Scan(&view)
+	e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM iam_sessions t JOIN iam_memberships m ON m.user_id=t.user_id WHERE t.token_hash=$1 AND t.expires_at>now() AND m.project_id=$2)", session, project).Scan(&view)
 	if e != nil {
 		return nil, 0, e
 	}
@@ -29,7 +29,7 @@ func (s *Service) ReleaseFeed(ctx context.Context, project, release, session str
 		return nil, 0, &httpx.ReleaseError{Status: 403, Message: "发布事件授权已失效"}
 	}
 	var latest int64
-	e = tx.QueryRowContext(ctx, "SELECT COALESCE((SELECT max(seq) FROM relay_release_events WHERE release_id=r.id),0) FROM relay_releases r WHERE r.project_id=$1 AND r.id=$2", project, release).Scan(&latest)
+	e = tx.QueryRowContext(ctx, "SELECT COALESCE((SELECT max(seq) FROM release_events WHERE release_id=r.id),0) FROM release_records r WHERE r.project_id=$1 AND r.id=$2", project, release).Scan(&latest)
 	if e != nil {
 		return nil, 0, e
 	}
@@ -38,14 +38,14 @@ func (s *Service) ReleaseFeed(ctx context.Context, project, release, session str
 	}
 	if after != 0 {
 		var belongs bool
-		if e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM relay_release_events WHERE release_id=$1 AND seq=$2)", release, after).Scan(&belongs); e != nil {
+		if e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM release_events WHERE release_id=$1 AND seq=$2)", release, after).Scan(&belongs); e != nil {
 			return nil, latest, e
 		}
 		if !belongs {
 			return nil, latest, httpx.ReleaseConflict("事件游标不属于此发布")
 		}
 	}
-	rows, e := tx.QueryContext(ctx, "SELECT seq,COALESCE(task_id,''),COALESCE(node_id,''),kind,status,progress,message,created_at FROM relay_release_events WHERE release_id=$1 AND seq>$2 ORDER BY seq LIMIT 100", release, after)
+	rows, e := tx.QueryContext(ctx, "SELECT seq,COALESCE(task_id,''),COALESCE(node_id,''),kind,status,progress,message,created_at FROM release_events WHERE release_id=$1 AND seq>$2 ORDER BY seq LIMIT 100", release, after)
 	if e != nil {
 		return nil, 0, e
 	}

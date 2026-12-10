@@ -204,7 +204,7 @@ WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, 
 	var actor Actor
 	switch ownerType {
 	case perm.SubjectUser:
-		err = s.DB.QueryRowContext(ctx, `SELECT u.id, u.name, u.username, u.is_admin FROM users u WHERE u.id=$1 AND `+s.ActiveLocalAccount, ownerID).
+		err = s.DB.QueryRowContext(ctx, `SELECT u.id, u.name, u.username, u.is_admin FROM iam_users u WHERE u.id=$1 AND `+s.ActiveLocalAccount, ownerID).
 			Scan(&actor.ID, &actor.Name, &actor.Username, &actor.IsAdmin)
 		if err != nil {
 			return nil, sql.ErrNoRows
@@ -392,7 +392,7 @@ func (s Service) validatePATPermissionsWithinOwner(ctx context.Context, userID s
 	if len(envPool) == 0 {
 		rows, err := s.DB.QueryContext(ctx, `
 SELECT DISTINCT env_id FROM (
- SELECT project_id AS env_id FROM memberships WHERE user_id=$1
+ SELECT project_id AS env_id FROM iam_memberships WHERE user_id=$1
  UNION
  SELECT scope_env_id AS env_id FROM iam_bindings
  WHERE scope_env_id<>'' AND ((subject_type='user' AND subject_id=$1)
@@ -818,12 +818,20 @@ type MigratedConfigClientToken struct {
 // MigrateConfigClientKeysToServiceAccountsTx converts legacy per-user config-read client secrets
 // (legacy_config_client) into service accounts bound with config.file:read and 1-year service account tokens.
 func MigrateConfigClientKeysToServiceAccountsTx(ctx context.Context, tx *sql.Tx, envID, actor string) ([]MigratedConfigClientToken, error) {
-	clientTable := store.LegacyTablePrefix + "config_client"
-	creditTable := store.LegacyTablePrefix + "config_credit"
-	var hasClient, hasSA bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL, to_regclass('iam_service_accounts') IS NOT NULL`, clientTable).
-		Scan(&hasClient, &hasSA); err != nil || !hasClient || !hasSA {
+	clientTable := "config_client_keys"
+	creditTable := "config_client_credits"
+	var hasClient, hasLegacyClient, hasSA bool
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('config_client_keys') IS NOT NULL, to_regclass($1) IS NOT NULL, to_regclass('iam_service_accounts') IS NOT NULL`, store.LegacyTablePrefix+"config_client").
+		Scan(&hasClient, &hasLegacyClient, &hasSA); err != nil || !hasSA {
 		return nil, err
+	}
+	if !hasClient && hasLegacyClient {
+		clientTable = store.LegacyTablePrefix + "config_client"
+		creditTable = store.LegacyTablePrefix + "config_credit"
+		hasClient = true
+	}
+	if !hasClient {
+		return nil, nil
 	}
 
 	rows, err := tx.QueryContext(ctx, `SELECT user_id FROM `+clientTable+` ORDER BY user_id`)

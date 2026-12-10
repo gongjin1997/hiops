@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	_ "github.com/lib/pq"
-	"hiops/internal/store"
+
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -64,9 +64,9 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 		}
 	}
 	token := "isolated-owner-node"
-	exec("INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES ('sw-node','main','host','staging','127.0.0.1',$1)", releaseHash([]byte(token)))
-	exec("INSERT INTO " + store.LegacyTablePrefix + "config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES ('sw-config','main','main','staging','staging','config','release',1)")
-	exec("INSERT INTO " + store.LegacyTablePrefix + "config_revision(file_id,revision,version_id,contents,content_encoding) VALUES('sw-config',1,'sw-conf-v1',convert_to('node.name: host','UTF8'),'utf8')")
+	exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES ('sw-node','main','host','staging','127.0.0.1',$1)", releaseHash([]byte(token)))
+	exec("INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES ('sw-config','main','main','staging','staging','config','release',1)")
+	exec("INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('sw-config',1,'sw-conf-v1',convert_to('node.name: host','UTF8'),'utf8')")
 	body, _ := json.Marshal(map[string]string{"kind": "elasticsearch", "version": "8.19.25", "sha512": digest})
 	exec("INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES ('sw-manifest','main','main','release','search','1','package.json',$1,octet_length($2::bytea),'inline','inline://sw-manifest','Release',$2::bytea)", releaseHash(body), body)
 	input := releaseInput{Name: "host installation", Application: "search", Environment: "staging", ArtifactID: "sw-manifest", ConfigVersionID: "sw-conf-v1", NodeIDs: []string{"sw-node"}, PackageFormat: "elasticsearch-tar"}
@@ -124,7 +124,7 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	download(strings.Repeat("0", 64), token, 409)
 	download(current.LeaseToken, "wrong-node-key", 401)
 	download(current.LeaseToken, token, 200)
-	exec("UPDATE relay_releases SET cancel_requested=true WHERE id=$1", job)
+	exec("UPDATE release_records SET cancel_requested=true WHERE id=$1", job)
 	download(current.LeaseToken, token, 409)
 	if _, err := os.Stat(filepath.Join(root, releaseHash([]byte("unregistered")))); !os.IsNotExist(err) {
 		t.Fatal("outside-environment archive created")
@@ -150,9 +150,9 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES ('r-n1','main','node one','staging','fixture',$1),('r-n2','main','node two','staging','fixture',$2)`, releaseHash([]byte("n1")), releaseHash([]byte("n2")))
-	exec(`INSERT INTO ` + store.LegacyTablePrefix + `config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES ('r-cfg','main','main','staging','staging','settings','release',1)`)
-	exec(`INSERT INTO ` + store.LegacyTablePrefix + `config_revision(file_id,revision,version_id,contents,content_encoding) VALUES ('r-cfg',1,'r-config',convert_to('x=1','UTF8'),'utf8')`)
+	exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES ('r-n1','main','node one','staging','fixture',$1),('r-n2','main','node two','staging','fixture',$2)`, releaseHash([]byte("n1")), releaseHash([]byte("n2")))
+	exec(`INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES ('r-cfg','main','main','staging','staging','settings','release',1)`)
+	exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES ('r-cfg',1,'r-config',convert_to('x=1','UTF8'),'utf8')`)
 	for _, version := range []string{"one", "two"} {
 		body := []byte("test payload " + version)
 		exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES ($1,'main','main','release','fixture artifact',$2,'fixture',$3,octet_length($4::bytea),'inline','inline://'||$1,'Release',$4::bytea)`, "r-"+version, version, releaseHash(body), body)
@@ -243,11 +243,11 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 		t.Fatal("second release not available")
 	}
 	requireReport(b, "running", 90)
-	exec(`UPDATE relay_release_tasks SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1`, b.TaskID)
+	exec(`UPDATE release_tasks SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1`, b.TaskID)
 	if err := s.ReleaseService().SweepReleaseProject(ctx, "main"); err != nil {
 		t.Fatal(err)
 	}
-	exec(`UPDATE relay_release_tasks SET available_at=clock_timestamp()-interval '1 second' WHERE id=$1`, b.TaskID)
+	exec(`UPDATE release_tasks SET available_at=clock_timestamp()-interval '1 second' WHERE id=$1`, b.TaskID)
 	if err := s.ReleaseService().CancelReleaseTransaction(ctx, "main", second, "initial-admin"); err != nil {
 		t.Fatal(err)
 	}

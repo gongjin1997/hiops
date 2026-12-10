@@ -11,7 +11,6 @@ import (
 	"hiops/internal/delivery/kitting/oci"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/software"
-	"hiops/internal/store"
 )
 
 func RegisterImagePublication(m *http.ServeMux, base wire.Service, wrap func(http.Handler) http.Handler, opts wire.Options) {
@@ -77,7 +76,7 @@ func imageRegistryForVersion(ctx context.Context, tx *sql.Tx, opts wire.Options,
 	var repo, namespace, pinnedURL, pinnedNamespace string
 	err := tx.QueryRowContext(ctx, `SELECT coalesce(c.image_repo,''),coalesce(c.image_orga,''),
  coalesce(v.metadata->>'registryURL',''),coalesce(v.metadata->>'registryNamespace','')
- FROM `+store.LegacyTablePrefix+`package_versions v LEFT JOIN ops_project_category_t c ON c.projectcode=v.metadata->>'projectcode'
+ FROM delivery_package_versions v LEFT JOIN delivery_project_categories c ON c.projectcode=v.metadata->>'projectcode'
  WHERE v.id=$1`, version).Scan(&repo, &namespace, &pinnedURL, &pinnedNamespace)
 	if err != nil {
 		return nil, err

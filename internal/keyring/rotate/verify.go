@@ -9,7 +9,6 @@ import (
 
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
-	"hiops/internal/store"
 )
 
 // VerifyAll verifies that every encrypted credential across all control-plane
@@ -72,7 +71,7 @@ func VerifyAll(ctx context.Context, db *sql.DB, kr *keyring.Keyring, installedEn
 		defer tx.Rollback()
 
 		// 1. environment_registry
-		regTable := store.LegacyTablePrefix + "environment_registry"
+		regTable := "env_registries"
 		if ok, err := tableExists(ctx, tx, regTable); err != nil {
 			return report, err
 		} else if ok {
@@ -158,13 +157,13 @@ WHERE secret_ciphertext IS NOT NULL AND octet_length(secret_ciphertext) > 0 ORDE
 
 		// 4. nodes.script_signing_keys
 		var hasNodeKeyCol bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='nodes' AND column_name='script_signing_key_enc')`).Scan(&hasNodeKeyCol); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='node_agents' AND column_name='script_signing_key_enc')`).Scan(&hasNodeKeyCol); err != nil {
 			return report, err
 		}
 		if hasNodeKeyCol {
 			var c, a, l int64
 			var fails []VerifyFailure
-			rows, err := tx.QueryContext(ctx, `SELECT id, script_signing_key_enc, script_signing_key_prev_enc FROM nodes
+			rows, err := tx.QueryContext(ctx, `SELECT id, script_signing_key_enc, script_signing_key_prev_enc FROM node_agents
 WHERE (script_signing_key_enc IS NOT NULL AND octet_length(script_signing_key_enc) > 0)
    OR (script_signing_key_prev_enc IS NOT NULL AND octet_length(script_signing_key_prev_enc) > 0)
 ORDER BY id`)
@@ -285,14 +284,14 @@ WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0 ORDER BY scope, ki
 			return report, err
 		}
 
-		// 7. ops_obsconfig_t
-		if ok, err := tableExists(ctx, tx, "ops_obsconfig_t"); err != nil {
+		// 7. delivery_object_stores
+		if ok, err := tableExists(ctx, tx, "delivery_object_stores"); err != nil {
 			_ = tx.Rollback()
 			return report, err
 		} else if ok {
 			var c, a, l int64
 			var fails []VerifyFailure
-			rows, err := tx.QueryContext(ctx, `SELECT id, access_keyid, secret_accesskey FROM ops_obsconfig_t ORDER BY id`)
+			rows, err := tx.QueryContext(ctx, `SELECT id, access_keyid, secret_accesskey FROM delivery_object_stores ORDER BY id`)
 			if err != nil {
 				_ = tx.Rollback()
 				return report, err
@@ -306,10 +305,10 @@ WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0 ORDER BY scope, ki
 					return report, err
 				}
 				if len(ak) > 0 {
-					checkOne(scopeName, "ops_obsconfig_t", id+":ak", id+"/accessKeyId", ak, false, &c, &a, &l, &fails)
+					checkOne(scopeName, "delivery_object_stores", id+":ak", id+"/accessKeyId", ak, false, &c, &a, &l, &fails)
 				}
 				if len(sk) > 0 {
-					checkOne(scopeName, "ops_obsconfig_t", id+":sk", id+"/secretAccesskey", sk, false, &c, &a, &l, &fails)
+					checkOne(scopeName, "delivery_object_stores", id+":sk", id+"/secretAccesskey", sk, false, &c, &a, &l, &fails)
 				}
 			}
 			rows.Close()
@@ -317,17 +316,17 @@ WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0 ORDER BY scope, ki
 				_ = tx.Rollback()
 				return report, err
 			}
-			record(scopeName, "ops_obsconfig_t", c, a, l, fails)
+			record(scopeName, "delivery_object_stores", c, a, l, fails)
 		}
 
 		// 8. deploy_api_call_rules
-		if ok, err := tableExists(ctx, tx, "deploy_api_call_rules"); err != nil {
+		if ok, err := tableExists(ctx, tx, "env_api_call_rules"); err != nil {
 			_ = tx.Rollback()
 			return report, err
 		} else if ok {
 			var c, a, l int64
 			var fails []VerifyFailure
-			rows, err := tx.QueryContext(ctx, `SELECT id, app_id, credentials_encrypted FROM deploy_api_call_rules
+			rows, err := tx.QueryContext(ctx, `SELECT id, app_id, credentials_encrypted FROM env_api_call_rules
 WHERE auth_type <> 'none' AND credentials_encrypted <> '' ORDER BY id`)
 			if err != nil {
 				_ = tx.Rollback()
@@ -343,27 +342,27 @@ WHERE auth_type <> 'none' AND credentials_encrypted <> '' ORDER BY id`)
 				raw, decErr := base64.StdEncoding.DecodeString(enc)
 				if decErr != nil {
 					c++
-					fails = append(fails, VerifyFailure{Scope: scopeName, Store: "deploy_api_call_rules", RowID: id, Owner: apiCallRuleOwner(appID, id), Error: "base64 decode failed"})
+					fails = append(fails, VerifyFailure{Scope: scopeName, Store: "env_api_call_rules", RowID: id, Owner: apiCallRuleOwner(appID, id), Error: "base64 decode failed"})
 					continue
 				}
-				checkOne(scopeName, "deploy_api_call_rules", id, apiCallRuleOwner(appID, id), raw, false, &c, &a, &l, &fails)
+				checkOne(scopeName, "env_api_call_rules", id, apiCallRuleOwner(appID, id), raw, false, &c, &a, &l, &fails)
 			}
 			rows.Close()
 			if err := rows.Err(); err != nil {
 				_ = tx.Rollback()
 				return report, err
 			}
-			record(scopeName, "deploy_api_call_rules", c, a, l, fails)
+			record(scopeName, "env_api_call_rules", c, a, l, fails)
 		}
 
 		// 9. deploy_cert_parameter
-		if ok, err := tableExists(ctx, tx, "deploy_cert_parameter"); err != nil {
+		if ok, err := tableExists(ctx, tx, "delivery_cert_parameters"); err != nil {
 			_ = tx.Rollback()
 			return report, err
 		} else if ok {
 			var c, a, l int64
 			var fails []VerifyFailure
-			rows, err := tx.QueryContext(ctx, `SELECT id, cert_value FROM deploy_cert_parameter WHERE octet_length(cert_value) > 0 ORDER BY id`)
+			rows, err := tx.QueryContext(ctx, `SELECT id, cert_value FROM delivery_cert_parameters WHERE octet_length(cert_value) > 0 ORDER BY id`)
 			if err != nil {
 				_ = tx.Rollback()
 				return report, err
@@ -376,25 +375,25 @@ WHERE auth_type <> 'none' AND credentials_encrypted <> '' ORDER BY id`)
 					_ = tx.Rollback()
 					return report, err
 				}
-				checkOne(scopeName, "deploy_cert_parameter", id, "certificate/"+id, sealed, false, &c, &a, &l, &fails)
+				checkOne(scopeName, "delivery_cert_parameters", id, "certificate/"+id, sealed, false, &c, &a, &l, &fails)
 			}
 			rows.Close()
 			if err := rows.Err(); err != nil {
 				_ = tx.Rollback()
 				return report, err
 			}
-			record(scopeName, "deploy_cert_parameter", c, a, l, fails)
+			record(scopeName, "delivery_cert_parameters", c, a, l, fails)
 		}
 
 		// 10. legacy_deploy_parameter_version
-		if ok, err := tableExists(ctx, tx, "legacy_deploy_parameter_version"); err != nil {
+		if ok, err := tableExists(ctx, tx, "delivery_parameter_versions"); err != nil {
 			_ = tx.Rollback()
 			return report, err
 		} else if ok {
 			var c, a, l int64
 			var fails []VerifyFailure
 			rows, err := tx.QueryContext(ctx, `SELECT id, parameter_type, coalesce(appid,''), coalesce(mapping,''), key_name, key_value
-FROM legacy_deploy_parameter_version
+FROM delivery_parameter_versions
 WHERE key_value IS NOT NULL AND left(key_value, $1) = $2 ORDER BY id`, len(prefix), prefix)
 			if err != nil {
 				_ = tx.Rollback()
@@ -411,21 +410,21 @@ WHERE key_value IS NOT NULL AND left(key_value, $1) = $2 ORDER BY id`, len(prefi
 				raw, decErr := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(val, prefix))
 				if decErr != nil {
 					c++
-					fails = append(fails, VerifyFailure{Scope: scopeName, Store: "legacy_deploy_parameter_version", RowID: id, Owner: owner, Error: "base64 decode failed"})
+					fails = append(fails, VerifyFailure{Scope: scopeName, Store: "delivery_parameter_versions", RowID: id, Owner: owner, Error: "base64 decode failed"})
 					continue
 				}
-				checkOne(scopeName, "legacy_deploy_parameter_version", id, owner, raw, false, &c, &a, &l, &fails)
+				checkOne(scopeName, "delivery_parameter_versions", id, owner, raw, false, &c, &a, &l, &fails)
 			}
 			rows.Close()
 			if err := rows.Err(); err != nil {
 				_ = tx.Rollback()
 				return report, err
 			}
-			record(scopeName, "legacy_deploy_parameter_version", c, a, l, fails)
+			record(scopeName, "delivery_parameter_versions", c, a, l, fails)
 		}
 
 		// 11. master_configs
-		masterTable := store.LegacyTablePrefix + "master_configs"
+		masterTable := "node_salt_masters"
 		if ok, err := tableExists(ctx, tx, masterTable); err != nil {
 			_ = tx.Rollback()
 			return report, err
@@ -457,7 +456,7 @@ WHERE key_value IS NOT NULL AND left(key_value, $1) = $2 ORDER BY id`, len(prefi
 		}
 
 		// 12. config_revision
-		revTable := store.LegacyTablePrefix + "config_revision"
+		revTable := "config_file_revisions"
 		if ok, err := tableExists(ctx, tx, revTable); err != nil {
 			_ = tx.Rollback()
 			return report, err
@@ -498,7 +497,7 @@ WHERE key_value IS NOT NULL AND left(key_value, $1) = $2 ORDER BY id`, len(prefi
 		}
 
 		// 13. config_client
-		clientTable := store.LegacyTablePrefix + "config_client"
+		clientTable := "config_client_keys"
 		if ok, err := tableExists(ctx, tx, clientTable); err != nil {
 			_ = tx.Rollback()
 			return report, err

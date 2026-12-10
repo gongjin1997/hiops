@@ -21,7 +21,6 @@ import (
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/software"
-	"hiops/internal/store"
 )
 
 //go:embed basic_operations.sql
@@ -135,14 +134,14 @@ func (s *Service) downloadBasicObservation(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var location string
-	err := s.DB.QueryRowContext(r.Context(), `SELECT t.receipt->>'message' FROM `+store.LegacyTablePrefix+`basic_targets t JOIN `+store.LegacyTablePrefix+`basic_jobs j ON j.job=t.job
+	err := s.DB.QueryRowContext(r.Context(), `SELECT t.receipt->>'message' FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
  WHERE t.node_name=$2 AND j.kind='pushfile' AND j.parameters->>'path'=$3 AND t.status='success' AND (
-  (t.transport='agent' AND EXISTS(SELECT 1 FROM nodes n WHERE n.id=t.node_id AND n.project_id=$1
+  (t.transport='agent' AND EXISTS(SELECT 1 FROM node_agents n WHERE n.id=t.node_id AND n.project_id=$1
    AND n.name=t.node_name AND n.address=t.address AND n.environment=t.environment AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL))
   OR
-  (t.transport='salt' AND EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`basic_salt_ops o
-   JOIN `+store.LegacyTablePrefix+`salt_minion_bindings b ON b.app_id=o.app_id AND b.asset_id=o.asset_id AND b.grant_id=o.grant_id AND b.master_id=o.master_id
-   JOIN `+store.LegacyTablePrefix+`master_configs m ON m.id=b.master_id AND m.revision=o.master_revision
+  (t.transport='salt' AND EXISTS(SELECT 1 FROM node_basic_salt_ops o
+   JOIN node_salt_minion_bindings b ON b.app_id=o.app_id AND b.asset_id=o.asset_id AND b.grant_id=o.grant_id AND b.master_id=o.master_id
+   JOIN node_salt_masters m ON m.id=b.master_id AND m.revision=o.master_revision
    WHERE o.target=t.id AND o.app_id=$4 AND o.kind='pushfile'))
  )
  ORDER BY t.finished_at DESC,t.id LIMIT 1`, s.legacyProject(), host, filename, s.legacyAppID()).Scan(&location)
@@ -204,7 +203,7 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
 		return "", e
 	}
 	var role string
-	e = tx.QueryRowContext(ctx, "SELECT role FROM memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE", project, actor).Scan(&role)
+	e = tx.QueryRowContext(ctx, "SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE", project, actor).Scan(&role)
 	if errors.Is(e, sql.ErrNoRows) || e == nil && ranks[role] < ranks["operator"] {
 		return "", &releaseError{Status: 403, Message: "需要当前环境的操作权限"}
 	}
@@ -214,7 +213,7 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
 	if key != "" {
 		var prior, priorFingerprint, priorApp string
 		e = tx.QueryRowContext(ctx, `SELECT j.job,j.fingerprint,coalesce(o.appid,'')
- FROM `+store.LegacyTablePrefix+`basic_jobs j JOIN ops_job_t o ON o.job_oid=j.job WHERE j.requester=$1 AND j.request_key=$2`, actor, key).
+ FROM ops_basic_jobs j JOIN ops_jobs o ON o.job_oid=j.job WHERE j.requester=$1 AND j.request_key=$2`, actor, key).
 			Scan(&prior, &priorFingerprint, &priorApp)
 		if e == nil {
 			if priorFingerprint != fingerprint || kind == "sendfile" && priorApp != app {
@@ -231,7 +230,7 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
 		return "", e
 	}
 	id := uid()
-	if _, e = tx.ExecContext(ctx, `INSERT INTO ops_job_t(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
+	if _, e = tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
  VALUES($1,$2,$3,$4,'running',$5,$6,$7,$8,$9,$9,clock_timestamp(),clock_timestamp(),clock_timestamp())`, id, in.Name, app, in.Type, string(payload), in.Timeout, in.ApplyType, in.Reference, actor); e != nil {
 		return "", e
 	}
@@ -246,13 +245,13 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
 	if e != nil {
 		return "", e
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`basic_jobs(job,kind,parameters,requester,request_key,fingerprint,deadline)
+	if _, e = tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,requester,request_key,fingerprint,deadline)
  VALUES($1,$2,$3,$4,nullif($5,''),$6,clock_timestamp()+make_interval(secs=>$7))`, id, kind, string(params), actor, key, fingerprint, in.Timeout); e != nil {
 		return "", e
 	}
 	if blobPath != "" {
-		result, e := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_jobs j SET payload=f.contents,size_bytes=octet_length(f.contents),digest=encode(f.sha256,'hex')
- FROM `+store.LegacyTablePrefix+`transfer_file f JOIN software_artifacts catalog ON catalog.id=$4 AND catalog.artifact_type <> 'software_version' AND catalog.app_id=f.appid
+		result, e := tx.ExecContext(ctx, `UPDATE ops_basic_jobs j SET payload=f.contents,size_bytes=octet_length(f.contents),digest=encode(f.sha256,'hex')
+ FROM software_transfer_files f JOIN software_artifacts catalog ON catalog.id=$4 AND catalog.artifact_type <> 'software_version' AND catalog.app_id=f.appid
  WHERE j.job=$1 AND f.appid=$2 AND f.pathname=$3
  AND (coalesce(catalog.digest,'')='' OR lower(catalog.digest)=md5(f.contents) OR lower(catalog.digest)=encode(sha256(f.contents),'hex'))
  AND (catalog.size_bytes <= 0 OR catalog.size_bytes=octet_length(f.contents))`, id, app, blobPath, in.Parameters.Package)
@@ -270,7 +269,7 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
 	if _, e = s.DispatchBasicJobTx(ctx, tx, project, app, actor, id, kind, in, work, in.AgentTag == 0); e != nil {
 		return "", e
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO ops_job_log_t(id,job_oid,running_log,created_date,created_by)
+	if _, e = tx.ExecContext(ctx, `INSERT INTO ops_job_logs(id,job_oid,running_log,created_date,created_by)
  VALUES($1,$1,jsonb_build_array(jsonb_build_object('taskType','start','message','作业已登记','time',to_char(clock_timestamp(),'YYYY-MM-DD HH24:MI:SS')))::text,clock_timestamp(),$2)`, id, actor); e != nil {
 		return "", e
 	}
@@ -304,7 +303,7 @@ func (s *Service) basicWorkParameters(ctx context.Context, tx *sql.Tx, app, user
 		}
 		var scriptName, storedSha string
 		var rawStatus sql.NullString
-		e := tx.QueryRowContext(ctx, "SELECT coalesce(script_name,''), script_status, coalesce(sha256,'') FROM ops_script_t WHERE appid=$1 AND lower(type)=$2 AND content=$3 ORDER BY created_date DESC NULLS LAST LIMIT 1", app, kind, p.Script).Scan(&scriptName, &rawStatus, &storedSha)
+		e := tx.QueryRowContext(ctx, "SELECT coalesce(script_name,''), script_status, coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND lower(type)=$2 AND content=$3 ORDER BY created_date DESC NULLS LAST LIMIT 1", app, kind, p.Script).Scan(&scriptName, &rawStatus, &storedSha)
 		if errors.Is(e, sql.ErrNoRows) {
 			return "", basicInvalid("当前环境的脚本仓库未登记该脚本，请前往「运维作业 › 脚本仓库」新建并提交批准后再试")
 		}
@@ -365,7 +364,7 @@ func (s *Service) basicWorkParameters(ctx context.Context, tx *sql.Tx, app, user
 			return "", basicInvalid("源存储路径无效")
 		}
 		var exists bool
-		if e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+store.LegacyTablePrefix+"transfer_file WHERE appid=$1 AND pathname=$2)", app, logical).Scan(&exists); e != nil {
+		if e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM software_transfer_files WHERE appid=$1 AND pathname=$2)", app, logical).Scan(&exists); e != nil {
 			return "", e
 		}
 		if exists {
@@ -466,7 +465,7 @@ func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, a
 	}
 	parent := uid()
 	createTask := func(id, previous, taskType, state string, order int) error {
-		_, e := tx.ExecContext(ctx, `INSERT INTO ops_task_t(id,job_oid,status,task_type,order_by_task,parent_oid,timeout_second,created_date)
+		_, e := tx.ExecContext(ctx, `INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,parent_oid,timeout_second,created_date)
  VALUES($1,$2,$3,$4,$5,nullif($6,''),$7,clock_timestamp())`, id, job, state, taskType, order, previous, in.Timeout)
 		return e
 	}
@@ -519,14 +518,13 @@ func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, a
 			for i, tgt := range tgts {
 				taskID := tgt.Metadata["task_id"]
 				ord, _ := strconv.Atoi(tgt.Metadata["ordinal"])
-				if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_host_t(task_oid,host_name) VALUES($1,$2)", taskID, tgt.HostName); err != nil {
+				if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)", taskID, tgt.HostName); err != nil {
 					return nil, err
 				}
 				targetID := uid()
-				if _, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`basic_targets
+				if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets
  (id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued','agent')`,
-					targetID, w.ID, taskID, tgt.NodeID, tgt.HostName, tgt.Address, tgt.NodeEnvironment, tgt.CredentialHash, ord); err != nil {
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued','agent')`, targetID, w.ID, taskID, tgt.NodeID, tgt.HostName, tgt.Address, tgt.NodeEnvironment, tgt.CredentialHash, ord); err != nil {
 					return nil, err
 				}
 				receipts[i] = exec.Receipt{
@@ -563,14 +561,13 @@ func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, a
 			for i, tgt := range tgts {
 				taskID := tgt.Metadata["task_id"]
 				ord, _ := strconv.Atoi(tgt.Metadata["ordinal"])
-				if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_host_t(task_oid,host_name) VALUES($1,$2)", taskID, tgt.HostName); err != nil {
+				if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)", taskID, tgt.HostName); err != nil {
 					return nil, err
 				}
 				targetID := uid()
-				if _, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`basic_targets
+				if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets
  (id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
- VALUES($1,$2,$3,NULL,$4,$5,$6,NULL,$7,'queued','salt')`,
-					targetID, w.ID, taskID, tgt.HostName, tgt.Address, tgt.NodeEnvironment, ord); err != nil {
+ VALUES($1,$2,$3,NULL,$4,$5,$6,NULL,$7,'queued','salt')`, targetID, w.ID, taskID, tgt.HostName, tgt.Address, tgt.NodeEnvironment, ord); err != nil {
 					return nil, err
 				}
 				if kind == "sendfile" {
@@ -634,7 +631,7 @@ func insertBasicTargets(ctx context.Context, tx *sql.Tx, project, job string, in
 func insertResolvedBasicTargets(ctx context.Context, tx *sql.Tx, job, kind string, in basicJobInput, targets []basicTargetPlan) error {
 	parent := uid()
 	create := func(id, previous, kind, state string, order int) error {
-		_, e := tx.ExecContext(ctx, `INSERT INTO ops_task_t(id,job_oid,status,task_type,order_by_task,parent_oid,timeout_second,created_date)
+		_, e := tx.ExecContext(ctx, `INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,parent_oid,timeout_second,created_date)
  VALUES($1,$2,$3,$4,$5,nullif($6,''),$7,clock_timestamp())`, id, job, state, kind, order, previous, in.Timeout)
 		return e
 	}
@@ -652,7 +649,7 @@ func insertResolvedBasicTargets(ctx context.Context, tx *sql.Tx, job, kind strin
 			parent = next
 		}
 		server := target.server
-		if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_host_t(task_oid,host_name) VALUES($1,$2)", parent, server.HostName); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)", parent, server.HostName); err != nil {
 			return err
 		}
 		targetID := uid()
@@ -660,10 +657,9 @@ func insertResolvedBasicTargets(ctx context.Context, tx *sql.Tx, job, kind strin
 		if target.transport == "agent" {
 			node, credential = target.nodeID, target.credentialHash
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`basic_targets
+		if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets
  (id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',$10)`,
-			targetID, job, parent, node, server.HostName, server.Address, target.environment, credential, order, target.transport); err != nil {
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',$10)`, targetID, job, parent, node, server.HostName, server.Address, target.environment, credential, order, target.transport); err != nil {
 			return err
 		}
 		if target.transport == "salt" {
@@ -714,14 +710,12 @@ func (s *Service) QueueSaltServiceCheckScriptTx(ctx context.Context, tx *sql.Tx,
 	if err != nil {
 		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_job_t(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES($1,$2,$3,'runscript','run',$4,$5,0,$6,$6,clock_timestamp(),clock_timestamp(),clock_timestamp())`,
-		jobID, jobName, app, string(paramsRaw), work.Timeout, actor); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
+ VALUES($1,$2,$3,'runscript','run',$4,$5,0,$6,$6,clock_timestamp(),clock_timestamp(),clock_timestamp())`, jobID, jobName, app, string(paramsRaw), work.Timeout, actor); err != nil {
 		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`basic_jobs(job,kind,requester,fingerprint,parameters,deadline)
- VALUES($1,'runscript',$2,$3,$4::jsonb,clock_timestamp()+make_interval(secs=>$5::double precision))`,
-		jobID, actor, fingerprint, string(paramsRaw), work.Timeout); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,requester,fingerprint,parameters,deadline)
+ VALUES($1,'runscript',$2,$3,$4::jsonb,clock_timestamp()+make_interval(secs=>$5::double precision))`, jobID, actor, fingerprint, string(paramsRaw), work.Timeout); err != nil {
 		return nil, err
 	}
 	if err := insertResolvedBasicTargets(ctx, tx, jobID, "runscript", in, plans); err != nil {

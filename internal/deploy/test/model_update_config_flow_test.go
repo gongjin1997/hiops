@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"hiops/internal/configcenter"
-	"hiops/internal/store"
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/group"
@@ -194,7 +193,7 @@ func TestModelUpdateConfigInlineGroupAndNestedPostgres(t *testing.T) {
 			if v, _ := readModelConfigValue(t, f.s.DB, "param-a"); v != want || f.state(root) != "success" || group != "" && f.state(group) != "success" {
 				t.Fatal("entry did not apply its environment value and complete its graph", kind, f.state(root))
 			}
-			if f.count("SELECT count(*) FROM "+store.LegacyTablePrefix+"appmodel_runtime_work WHERE action=$1 AND actor=$2 AND app_id='owner'", origin, catalogFixtureActor) < 1 {
+			if f.count("SELECT count(*) FROM deploy_runtime_works WHERE action=$1 AND actor=$2 AND app_id='owner'", origin, catalogFixtureActor) < 1 {
 				t.Fatal("the original entry was not recorded")
 			}
 		})
@@ -265,7 +264,7 @@ func TestModelUpdateConfigContentionExpiryAndRollbackPostgres(t *testing.T) {
 				}
 			case "receipt write failed":
 				if _, err := f.s.DB.Exec(`CREATE FUNCTION abort_update_receipt() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture lost receipt'; END $$;
-CREATE TRIGGER abort_config_receipt BEFORE UPDATE ON ` + store.LegacyTablePrefix + `appmodel_runtime_work FOR EACH ROW EXECUTE FUNCTION abort_update_receipt();`); err != nil {
+CREATE TRIGGER abort_config_receipt BEFORE UPDATE ON deploy_runtime_works FOR EACH ROW EXECUTE FUNCTION abort_update_receipt();`); err != nil {
 					t.Fatal(err)
 				}
 				if err := f.tick(); err == nil || !strings.Contains(err.Error(), "fixture lost receipt") {
@@ -274,7 +273,7 @@ CREATE TRIGGER abort_config_receipt BEFORE UPDATE ON ` + store.LegacyTablePrefix
 				if value, _ := readModelConfigValue(t, f.s.DB, "param-a"); value != "old" {
 					t.Fatal("config escaped rolled back receipt transaction")
 				}
-				if _, err := f.s.DB.Exec("DROP TRIGGER abort_config_receipt ON " + store.LegacyTablePrefix + "appmodel_runtime_work"); err != nil {
+				if _, err := f.s.DB.Exec("DROP TRIGGER abort_config_receipt ON deploy_runtime_works"); err != nil {
 					t.Fatal(err)
 				}
 				if err := f.tick(); err != nil || f.state(id) != "success" {

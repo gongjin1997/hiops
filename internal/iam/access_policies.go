@@ -14,7 +14,6 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 )
 
 //go:embed access_policies.sql
@@ -201,7 +200,7 @@ const roleFields = `id AS "roleId",id::text AS key,code AS "roleCode",name AS "r
 
 func (p policyRequest) roles() (portalInput, error) {
 	q := p.r.URL.Query()
-	return p.page("SELECT "+roleFields+` FROM `+store.LegacyTablePrefix+`access_roles WHERE env=$1 AND ($2='' OR strpos(lower(code),lower($2))>0) AND ($3='' OR strpos(lower(name||' '||code),lower($3))>0) AND ($4='' OR strpos(lower(name),lower($4))>0) ORDER BY id DESC`, p.env, q.Get("roleCode"), q.Get("keyword"), q.Get("roleName"))
+	return p.page("SELECT "+roleFields+` FROM iam_policy_roles WHERE env=$1 AND ($2='' OR strpos(lower(code),lower($2))>0) AND ($3='' OR strpos(lower(name||' '||code),lower($3))>0) AND ($4='' OR strpos(lower(name),lower($4))>0) ORDER BY id DESC`, p.env, q.Get("roleCode"), q.Get("keyword"), q.Get("roleName"))
 }
 func (p policyRequest) role() (portalInput, error) {
 	id, err := p.number("roleId", "id")
@@ -210,7 +209,7 @@ func (p policyRequest) role() (portalInput, error) {
 		if err != nil {
 			return nil, err
 		}
-		res, e := p.tx.ExecContext(p.ctx, "DELETE FROM "+store.LegacyTablePrefix+"access_roles WHERE env=$1 AND id=$2", p.env, id)
+		res, e := p.tx.ExecContext(p.ctx, "DELETE FROM iam_policy_roles WHERE env=$1 AND id=$2", p.env, id)
 		return p.applied(res, e, id)
 	}
 	if def := p.str("isDefault"); (def != "" && def != "0" && def != "false") || p.str("iamRole") != "" {
@@ -221,19 +220,19 @@ func (p policyRequest) role() (portalInput, error) {
 		if err = validateAccessLabel(code, name); err != nil {
 			return nil, err
 		}
-		err = p.tx.QueryRowContext(p.ctx, `INSERT INTO `+store.LegacyTablePrefix+`access_roles(env,code,name,description,enabled,creator,updater)
+		err = p.tx.QueryRowContext(p.ctx, `INSERT INTO iam_policy_roles(env,code,name,description,enabled,creator,updater)
  VALUES($1,$2,$3,coalesce($4::jsonb->>'description',''),coalesce(($4::jsonb->>'enabled')::boolean,true),$5,$5) RETURNING id`, p.env, code, name, p.body(), p.actor).Scan(&id)
 	} else if err == nil {
 		if _, ok := p.in["roleName"]; ok && (name == "" || utf8.RuneCountInString(name) > 32) {
 			return nil, policyError("权限组名称无效")
 		}
-		err = p.tx.QueryRowContext(p.ctx, `UPDATE `+store.LegacyTablePrefix+`access_roles SET name=coalesce($3::jsonb->>'roleName',name),description=coalesce($3::jsonb->>'description',description),
+		err = p.tx.QueryRowContext(p.ctx, `UPDATE iam_policy_roles SET name=coalesce($3::jsonb->>'roleName',name),description=coalesce($3::jsonb->>'description',description),
  enabled=coalesce(($3::jsonb->>'enabled')::boolean,enabled),updater=$4,updated=now() WHERE env=$1 AND id=$2 AND ($5='' OR code=$5) RETURNING id`, p.env, id, p.body(), p.actor, code).Scan(&id)
 	}
 	if err != nil {
 		return nil, err
 	}
-	out, err := p.record("SELECT "+roleFields+" FROM "+store.LegacyTablePrefix+"access_roles WHERE env=$1 AND id=$2", p.env, id)
+	out, err := p.record("SELECT "+roleFields+" FROM iam_policy_roles WHERE env=$1 AND id=$2", p.env, id)
 	if err == nil {
 		out["id"] = id
 	}
@@ -244,7 +243,7 @@ const permFields = `id AS "permId",code AS "permCode",name AS "permName",url AS 
 
 func (p policyRequest) permissions() (portalInput, error) {
 	q := p.r.URL.Query()
-	return p.page("SELECT "+permFields+` FROM `+store.LegacyTablePrefix+`access_permissions WHERE env=$1 AND ($2='' OR code=$2) AND ($3='' OR strpos(lower(name||' '||code),lower($3))>0) ORDER BY id`, p.env, q.Get("permCode"), q.Get("keyword"))
+	return p.page("SELECT "+permFields+` FROM iam_policy_permissions WHERE env=$1 AND ($2='' OR code=$2) AND ($3='' OR strpos(lower(name||' '||code),lower($3))>0) ORDER BY id`, p.env, q.Get("permCode"), q.Get("keyword"))
 }
 func (p policyRequest) permission() (portalInput, error) {
 	id, err := p.number("permId", "id")
@@ -253,7 +252,7 @@ func (p policyRequest) permission() (portalInput, error) {
 		if err != nil {
 			return nil, err
 		}
-		res, e := p.tx.ExecContext(p.ctx, "DELETE FROM "+store.LegacyTablePrefix+"access_permissions WHERE env=$1 AND id=$2", p.env, id)
+		res, e := p.tx.ExecContext(p.ctx, "DELETE FROM iam_policy_permissions WHERE env=$1 AND id=$2", p.env, id)
 		return p.applied(res, e, id)
 	}
 	if method == "PUT" && err != nil {
@@ -262,7 +261,7 @@ func (p policyRequest) permission() (portalInput, error) {
 	code, name := p.str("permCode"), p.str("permName")
 	if method == "PUT" {
 		var oldCode, oldName string
-		if err = p.tx.QueryRowContext(p.ctx, "SELECT code,name FROM "+store.LegacyTablePrefix+"access_permissions WHERE env=$1 AND id=$2", p.env, id).Scan(&oldCode, &oldName); err != nil {
+		if err = p.tx.QueryRowContext(p.ctx, "SELECT code,name FROM iam_policy_permissions WHERE env=$1 AND id=$2", p.env, id).Scan(&oldCode, &oldName); err != nil {
 			return nil, err
 		}
 		if _, specified := p.in["permCode"]; !specified {
@@ -276,17 +275,17 @@ func (p policyRequest) permission() (portalInput, error) {
 		return nil, err
 	}
 	if method == "POST" {
-		err = p.tx.QueryRowContext(p.ctx, `INSERT INTO `+store.LegacyTablePrefix+`access_permissions(env,code,name,description,url,kind,controlled,creator,updater)
+		err = p.tx.QueryRowContext(p.ctx, `INSERT INTO iam_policy_permissions(env,code,name,description,url,kind,controlled,creator,updater)
  VALUES($1,$2,$3,coalesce($4::jsonb->>'description',''),coalesce($4::jsonb->>'permUrl',''),coalesce($4::jsonb->>'permType',''),coalesce(($4::jsonb->>'isNeedPermControl')::boolean,true),$5,$5) RETURNING id`, p.env, code, name, p.body(), p.actor).Scan(&id)
 	} else {
-		err = p.tx.QueryRowContext(p.ctx, `UPDATE `+store.LegacyTablePrefix+`access_permissions SET code=$3,name=$4,description=coalesce($5::jsonb->>'description',description),
+		err = p.tx.QueryRowContext(p.ctx, `UPDATE iam_policy_permissions SET code=$3,name=$4,description=coalesce($5::jsonb->>'description',description),
  url=coalesce($5::jsonb->>'permUrl',url),kind=coalesce($5::jsonb->>'permType',kind),controlled=coalesce(($5::jsonb->>'isNeedPermControl')::boolean,controlled),
  updater=$6,updated=now() WHERE env=$1 AND id=$2 RETURNING id`, p.env, id, code, name, p.body(), p.actor).Scan(&id)
 	}
 	if err != nil {
 		return nil, err
 	}
-	out, err := p.record("SELECT "+permFields+" FROM "+store.LegacyTablePrefix+"access_permissions WHERE env=$1 AND id=$2", p.env, id)
+	out, err := p.record("SELECT "+permFields+" FROM iam_policy_permissions WHERE env=$1 AND id=$2", p.env, id)
 	if err == nil {
 		out["id"] = id
 	}

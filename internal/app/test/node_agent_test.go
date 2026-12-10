@@ -12,7 +12,7 @@ import (
 	"hiops/internal/app"
 	"hiops/internal/delivery"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
+
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -44,7 +44,7 @@ func TestNodeSupervisorInstallsUpgradesRollsBackPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	const secret = "provision-fixture-node-token"
-	if _, err = db.Exec(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash)
+	if _, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash)
  VALUES('provision-fixture','main','provision-node','staging','127.0.0.8',$1)`, releaseHash([]byte(secret))); err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ VALUES ('cmdb_host_t','provision-asset','{"id":"provision-asset","appid":"main",
 		t.Helper()
 		wait("candidate "+version, func() bool {
 			var actual string
-			return db.QueryRowContext(ctx, `SELECT digest FROM relay_node_agent_candidates WHERE node_id='provision-fixture' AND version=$1`, version).Scan(&actual) == nil &&
+			return db.QueryRowContext(ctx, `SELECT digest FROM node_agent_candidates WHERE node_id='provision-fixture' AND version=$1`, version).Scan(&actual) == nil &&
 				actual == trust[version]
 		})
 	}
@@ -260,7 +260,7 @@ FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='provision-asset'`).Scan(&st
 		t.Fatal("real Agent was not reinstalled")
 	}
 	var observations int
-	if err = db.QueryRowContext(ctx, `SELECT count(*) FROM relay_node_agent_boot_observations WHERE node_id='provision-fixture'`).Scan(&observations); err != nil || observations != 4 {
+	if err = db.QueryRowContext(ctx, `SELECT count(*) FROM node_agent_boot_observations WHERE node_id='provision-fixture'`).Scan(&observations); err != nil || observations != 4 {
 		t.Fatal("not all four real process starts were observed", observations, err)
 	}
 }
@@ -279,10 +279,9 @@ func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
 	}
 	const sourceToken = "controlled-source-node-token"
 	const targetToken = "controlled-target-node-token"
-	if _, err = db.Exec(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash)
+	if _, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash)
  VALUES ('peer-source','main','source','staging','127.0.0.2',$1),
- ('peer-target','main','target','staging','127.0.0.1',$2)`,
-		releaseHash([]byte(sourceToken)), releaseHash([]byte(targetToken))); err != nil {
+ ('peer-target','main','target','staging','127.0.0.1',$2)`, releaseHash([]byte(sourceToken)), releaseHash([]byte(targetToken))); err != nil {
 		t.Fatal(err)
 	}
 	h := s.Handler(nil)
@@ -349,7 +348,7 @@ func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
 	defer tick.Stop()
 	for {
 		var alive int
-		if err = db.QueryRowContext(ctx, `SELECT count(*) FROM nodes WHERE project_id='main' AND id IN ('peer-source','peer-target') AND last_seen IS NOT NULL`).Scan(&alive); err != nil {
+		if err = db.QueryRowContext(ctx, `SELECT count(*) FROM node_agents WHERE project_id='main' AND id IN ('peer-source','peer-target') AND last_seen IS NOT NULL`).Scan(&alive); err != nil {
 			t.Fatal(err)
 		}
 		if alive == 2 {
@@ -423,7 +422,7 @@ func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
 		t.Fatal(unreachable)
 	}
 	var receipts int
-	if err = db.QueryRow(`SELECT count(*) FROM relay_node_peer_probes WHERE project_id='main'
+	if err = db.QueryRow(`SELECT count(*) FROM node_peer_probes WHERE project_id='main'
  AND source_node='peer-source' AND target_node='peer-target' AND finished_at IS NOT NULL`).Scan(&receipts); err != nil || receipts != 4 {
 		t.Fatal(receipts, err)
 	}
@@ -453,11 +452,11 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	const spare = "spare-install-node"
 	const token = "test-installed-service-node-credential"
 	for _, node := range []string{host, spare} {
-		exec(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash)
+		exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash)
  VALUES($1,'main',$1,'staging','192.0.2.20',$2)`, node, releaseHash([]byte(token)))
 	}
-	exec(`INSERT INTO ` + store.LegacyTablePrefix + `config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('svc-config','main','main','staging','staging','config','release',1);
- INSERT INTO ` + store.LegacyTablePrefix + `config_revision(file_id,revision,version_id,contents,content_encoding)
+	exec(`INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('svc-config','main','main','staging','staging','config','release',1);
+ INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
  VALUES('svc-config',1,'svc-config-v1',convert_to('node.name: managed','UTF8'),'utf8')`)
 	manifest := []byte(`{"kind":"elasticsearch","version":"8.19.25","sha512":"` + strings.Repeat("a", 128) + `"}`)
 	for _, artifact := range []struct {
@@ -624,7 +623,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	}
 	assertLatest(id, "leased", "", "", "")
 	var leaseRoom bool
-	if err := s.DB.QueryRow(`SELECT lease_until>clock_timestamp()+interval '90 seconds' FROM relay_node_lifecycle WHERE id=$1`, id).Scan(&leaseRoom); err != nil || !leaseRoom {
+	if err := s.DB.QueryRow(`SELECT lease_until>clock_timestamp()+interval '90 seconds' FROM node_service_operations WHERE id=$1`, id).Scan(&leaseRoom); err != nil || !leaseRoom {
 		t.Fatalf("service lease insufficient for two 30-second operations: %t (%v)", leaseRoom, err)
 	}
 	receipt := agentproto.LifecycleResult{Success: true, State: "active", Health: "unhealthy", Reason: "health-check-failed"}
@@ -670,7 +669,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	if installClaim(host) != nil {
 		t.Fatal("release was leased during a service operation")
 	}
-	exec("UPDATE relay_node_lifecycle SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", lost)
+	exec("UPDATE node_service_operations SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", lost)
 	assertLatest(lost, "unknown", "", "unknown", "action-unconfirmed")
 	report(host, current, agentproto.LifecycleResult{Success: true, State: "active", Health: "healthy"}, 409)
 	installFinish(host, v3, installClaim(host))
@@ -688,13 +687,13 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	// Model a head change outside the normal release queue, which honors the service lease.
 	setHead := func(task string) {
 		t.Helper()
-		exec(`UPDATE relay_release_installations i SET release_id=t.release_id,task_id=t.id,queue_seq=t.queue_seq
- FROM relay_release_tasks t WHERE i.node_id=$1 AND i.application='search' AND t.id=$2`, host, task)
+		exec(`UPDATE release_installations i SET release_id=t.release_id,task_id=t.id,queue_seq=t.queue_seq
+ FROM release_tasks t WHERE i.node_id=$1 AND i.application='search' AND t.id=$2`, host, task)
 	}
 	setHead(v2.Nodes[0].ID)
 	report(host, current, agentproto.LifecycleResult{Success: true, State: "active", Health: "healthy"}, 409)
 	assertLatest(drift, "leased", "", "", "")
-	exec("UPDATE relay_node_lifecycle SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", drift)
+	exec("UPDATE node_service_operations SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", drift)
 	setHead(v3.Nodes[0].ID)
 	assertLatest(drift, "unknown", "", "unknown", "action-unconfirmed")
 
@@ -719,7 +718,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	revoke("viewer")
 	report(host, current, agentproto.LifecycleResult{Success: true, State: "inactive", Health: "not-running"}, 409)
 	expectEnrollmentCode(t, request(servicePath, "while-may-still-be-running", input, admin), 409)
-	exec("UPDATE relay_node_lifecycle SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", revokedAfterClaim)
+	exec("UPDATE node_service_operations SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", revokedAfterClaim)
 	assertLatest(revokedAfterClaim, "unknown", "", "unknown", "action-unconfirmed")
 
 	last := operationID(request(servicePath, "valid-stop", input, admin))
@@ -793,7 +792,7 @@ func assertEnrollmentNodeState(t *testing.T, db *sql.DB, node, digest string, on
 	t.Helper()
 	var hash string
 	var heartbeat bool
-	if err := db.QueryRow("SELECT token_hash,last_seen IS NOT NULL FROM nodes WHERE id=$1", node).Scan(&hash, &heartbeat); err != nil {
+	if err := db.QueryRow("SELECT token_hash,last_seen IS NOT NULL FROM node_agents WHERE id=$1", node).Scan(&hash, &heartbeat); err != nil {
 		t.Fatal(err)
 	}
 	if hash != digest || heartbeat != online {
@@ -862,7 +861,7 @@ func TestExistingHostNativeEnrollmentPostgres(t *testing.T) {
 	state := enrollmentAgentCall(t, h, agentproto.EnrollObservePath, record.NodeID, secret, observation)
 	expectEnrollmentCode(t, state, 200)
 	assertEnrollmentNodeState(t, s.DB, record.NodeID, tokenDigest(secret), true)
-	if _, err := s.DB.Exec("UPDATE relay_node_enrollments SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", record.ID); err != nil {
+	if _, err := s.DB.Exec("UPDATE node_enrollments SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", record.ID); err != nil {
 		t.Fatal(err)
 	}
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", record.Token, in), 410)
@@ -920,7 +919,7 @@ func TestHostEnrollmentRejectsChangedAuthorityAndTargetPostgres(t *testing.T) {
 		t.Fatal("reissuing the same reservation changed its node or reused a bearer")
 	}
 	claim(reissued, 200)
-	exec("UPDATE relay_node_enrollments SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", reissued.ID)
+	exec("UPDATE node_enrollments SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", reissued.ID)
 	claim(reissued, 410)
 	observe(reissued, 410)
 	identityRequest(t, h, "GET", enrollmentTestPath+"/"+reissued.ID, nil, admin, 200, &reply)
@@ -938,15 +937,15 @@ func TestHostEnrollmentRejectsChangedAuthorityAndTargetPostgres(t *testing.T) {
 
 	targetChanged := issue("target-node", "192.0.2.87", admin)
 	claim(targetChanged, 200)
-	exec("UPDATE project_environments SET revision=revision+1 WHERE project_id='main' AND slug='staging'")
+	exec("UPDATE env_targets SET revision=revision+1 WHERE project_id='main' AND slug='staging'")
 	observe(targetChanged, 409)
 	identityChanged := issue("identity-node", "192.0.2.88", admin)
 	claim(identityChanged, 200)
-	exec("UPDATE nodes SET address='192.0.2.89' WHERE id=$1", identityChanged.NodeID)
+	exec("UPDATE node_agents SET address='192.0.2.89' WHERE id=$1", identityChanged.NodeID)
 	observe(identityChanged, 409)
 	paused := issue("paused-node", "192.0.2.91", admin)
 	claim(paused, 200)
-	exec(`INSERT INTO ` + store.LegacyTablePrefix + `environment_bindings(env,source,source_name,name,enabled,creator,updater)
+	exec(`INSERT INTO iam_policy_env_bindings(env,source,source_name,name,enabled,creator,updater)
  VALUES('main','fixture','fixture','fixture',false,'fixture','fixture')`)
 	observe(paused, 403)
 	assertEnrollmentNodeState(t, s.DB, paused.NodeID, "", false)
@@ -984,7 +983,7 @@ func TestCMDBExistingHostEnrollmentPostgres(t *testing.T) {
 		t.Fatal("issued a CMDB ticket without an asset in the selected application")
 	}
 	createAsset(s.DB, "enrollment-installed-app", "base-asset")
-	if _, err := s.DB.Exec(`INSERT INTO ` + store.LegacyTablePrefix + `master_configs(endpoint,address,username,secret,properties,creator,updater) VALUES('https://master.invalid','192.0.2.81','fixture','unused','{}','tester','tester')`); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO node_salt_masters(endpoint,address,username,secret,properties,creator,updater) VALUES('https://master.invalid','192.0.2.81','fixture','unused','{}','tester','tester')`); err != nil {
 		t.Fatal(err)
 	}
 	missingMaster := identityRequest(t, h, "POST", install, map[string]any{"hostName": name, "hostIp": address, "environment": "staging", "masterId": 9999, "masterIp": "192.0.2.81"}, admin, 200, &related)
@@ -1049,7 +1048,7 @@ func TestCMDBExistingHostEnrollmentPostgres(t *testing.T) {
 func TestEnrollmentKeepsExistingNodeCredentialsAndCandidatePostgres(t *testing.T) {
 	s, h, admin, digest := enrollmentFixture(t)
 	const oldNode, oldSecret = "historical-node", "already-configured-agent-credential"
-	if _, err := s.DB.Exec(`INSERT INTO nodes(id,project_id,name,address,environment,token_hash)
+	if _, err := s.DB.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
  VALUES($1,'main','preexisting-host','192.0.2.107','staging',$2)`, oldNode, tokenDigest(oldSecret)); err != nil {
 		t.Fatal(err)
 	}
@@ -1058,12 +1057,12 @@ func TestEnrollmentKeepsExistingNodeCredentialsAndCandidatePostgres(t *testing.T
 	input.NodeID = oldNode
 	identityRequest(t, h, "POST", enrollmentTestPath, input, admin, 409, nil)
 	input.ReplaceCredential = true
-	if _, err := s.DB.Exec(`INSERT INTO relay_node_agent_candidates(node_id,project_id,token_hash,version,digest)
+	if _, err := s.DB.Exec(`INSERT INTO node_agent_candidates(node_id,project_id,token_hash,version,digest)
  VALUES($1,'main',$2,'1.0.0',$3)`, oldNode, tokenDigest(oldSecret), digest); err != nil {
 		t.Fatal(err)
 	}
 	identityRequest(t, h, "POST", enrollmentTestPath, input, admin, 409, nil)
-	if _, err := s.DB.Exec("DELETE FROM relay_node_agent_candidates WHERE node_id=$1", oldNode); err != nil {
+	if _, err := s.DB.Exec("DELETE FROM node_agent_candidates WHERE node_id=$1", oldNode); err != nil {
 		t.Fatal(err)
 	}
 	record := issueEnrollmentFixture(t, h, enrollmentTestPath, admin, input)
@@ -1094,12 +1093,12 @@ func TestNodeLifecycleLeasesPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	var installed bool
-	if err := tx.QueryRow("SELECT to_regclass('relay_node_lifecycle') IS NOT NULL").Scan(&installed); err != nil || !installed {
+	if err := tx.QueryRow("SELECT to_regclass('node_service_operations') IS NOT NULL").Scan(&installed); err != nil || !installed {
 		t.Fatalf("migration 61 did not create the lifecycle queue: installed=%t, error=%v", installed, err)
 	}
-	if _, err := tx.Exec(`INSERT INTO projects(id,name) VALUES('managed','Managed'),('outside','Outside');
-INSERT INTO users(id,username,name,password_hash,is_admin) VALUES('actor','lifecycle-test','Lifecycle test','fixture',false);
-INSERT INTO memberships(project_id,user_id,role) VALUES('managed','actor','admin');`); err != nil {
+	if _, err := tx.Exec(`INSERT INTO env_environments(id,name) VALUES('managed','Managed'),('outside','Outside');
+INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','lifecycle-test','Lifecycle test','fixture',false);
+INSERT INTO iam_memberships(project_id,user_id,role) VALUES('managed','actor','admin');`); err != nil {
 		t.Fatal(err)
 	}
 	for _, node := range []struct{ id, project, name, address string }{
@@ -1107,7 +1106,7 @@ INSERT INTO memberships(project_id,user_id,role) VALUES('managed','actor','admin
 		{"node-b", "managed", "different-name", "192.0.2.22"},
 		{"node-outside", "outside", "managed-name", "192.0.2.21"},
 	} {
-		if _, err := tx.Exec(`INSERT INTO nodes(id,project_id,name,address,environment,token_hash)
+		if _, err := tx.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
  VALUES($1,$2,$3,$4,'staging',$5)`, node.id, node.project, node.name, node.address, releaseHash([]byte("fixture-node-token"))); err != nil {
 			t.Fatal(err)
 		}
@@ -1198,7 +1197,7 @@ INSERT INTO memberships(project_id,user_id,role) VALUES('managed','actor','admin
 	}
 	call("node-b", agentproto.LifecycleResultPath+unknownID, string(unknownReceipt), http.StatusOK)
 	var unknownStatus string
-	if err := db.QueryRow("SELECT status FROM relay_node_lifecycle WHERE id=$1 AND observed_state IS NULL AND finished_at IS NOT NULL", unknownID).Scan(&unknownStatus); err != nil || unknownStatus != "unknown" {
+	if err := db.QueryRow("SELECT status FROM node_service_operations WHERE id=$1 AND observed_state IS NULL AND finished_at IS NOT NULL", unknownID).Scan(&unknownStatus); err != nil || unknownStatus != "unknown" {
 		t.Fatalf("reported uncertainty was not recorded: %q (%v)", unknownStatus, err)
 	}
 
@@ -1240,7 +1239,7 @@ INSERT INTO memberships(project_id,user_id,role) VALUES('managed','actor','admin
 	finish("node-a", "active", http.StatusConflict)
 	checkReleaseGuard(false)
 	var status, state string
-	if err := db.QueryRow("SELECT status,observed_state FROM relay_node_lifecycle WHERE id=$1", id).Scan(&status, &state); err != nil || status != "succeeded" || state != "active" {
+	if err := db.QueryRow("SELECT status,observed_state FROM node_service_operations WHERE id=$1", id).Scan(&status, &state); err != nil || status != "succeeded" || state != "active" {
 		t.Fatalf("persisted lifecycle result: %q/%q (%v)", status, state, err)
 	}
 	pending, matched, err := queue("stop")
@@ -1255,15 +1254,15 @@ INSERT INTO memberships(project_id,user_id,role) VALUES('managed','actor','admin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("UPDATE nodes SET address='192.0.2.24' WHERE id='node-a'"); err != nil {
+	if _, err := db.Exec("UPDATE node_agents SET address='192.0.2.24' WHERE id='node-a'"); err != nil {
 		t.Fatal(err)
 	}
 	call("node-a", agentproto.LifecycleResultPath+pending, string(stopReceipt), http.StatusConflict)
-	if _, err := db.Exec("UPDATE relay_node_lifecycle SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", pending); err != nil {
+	if _, err := db.Exec("UPDATE node_service_operations SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", pending); err != nil {
 		t.Fatal(err)
 	}
 	call("node-a", agentproto.LifecycleClaimPath, "", http.StatusOK)
-	if err := db.QueryRow("SELECT status FROM relay_node_lifecycle WHERE id=$1", pending).Scan(&status); err != nil || status != "unknown" {
+	if err := db.QueryRow("SELECT status FROM node_service_operations WHERE id=$1", pending).Scan(&status); err != nil || status != "unknown" {
 		t.Fatalf("expired stale operation: %q (%v)", status, err)
 	}
 	// The unknown or finished lease must allow release processing.
@@ -1271,7 +1270,7 @@ INSERT INTO memberships(project_id,user_id,role) VALUES('managed','actor','admin
 	if _, matched, err := queueByID("stop", "node-a"); err != nil || !matched {
 		t.Fatalf("new request for updated registration: matched=%t (%v)", matched, err)
 	}
-	if _, err := db.Exec("UPDATE memberships SET role='viewer' WHERE user_id='actor' AND project_id='managed'"); err != nil {
+	if _, err := db.Exec("UPDATE iam_memberships SET role='viewer' WHERE user_id='actor' AND project_id='managed'"); err != nil {
 		t.Fatal(err)
 	}
 	if out := call("node-a", agentproto.LifecycleClaimPath, "", 200); !strings.Contains(out.Body.String(), `"work":null`) {
@@ -1344,10 +1343,7 @@ func TestCatalogPostgresConstraints(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	for _, statement := range []string{
-		"CREATE TABLE projects (id text PRIMARY KEY, name text)",
-		"CREATE TABLE nodes (id text PRIMARY KEY, project_id text, name text, environment text, address text, token_hash text, last_seen timestamptz)",
-		"CREATE TABLE artifacts (id text PRIMARY KEY, project_id text, name text, version text, filename text, sha256 text, body bytea)",
+	for _, statement := range []string{"CREATE TABLE env_environments (id text PRIMARY KEY, name text)", "CREATE TABLE node_agents (id text PRIMARY KEY, project_id text, name text, environment text, address text, token_hash text, last_seen timestamptz)", "CREATE TABLE artifacts (id text PRIMARY KEY, project_id text, name text, version text, filename text, sha256 text, body bytea)",
 		"CREATE TABLE config_sets (id text PRIMARY KEY, project_id text, name text, environment text, current_version integer, UNIQUE(project_id,environment,name))",
 		"CREATE TABLE config_versions (id text PRIMARY KEY, project_id text, config_id text, name text, version integer, content text, environment text)",
 	} {

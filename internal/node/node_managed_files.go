@@ -45,7 +45,7 @@ func (s *Service) managedNodeFiles(ctx context.Context, project, node string) ([
 	err := database.QueryRowContext(ctx, `SELECT coalesce((SELECT jsonb_agg(entry ORDER BY entry->>'application',entry->>'environment')
  FROM jsonb_array_elements(coalesce(p.payload->'snapshot'->'managedFiles','[]'::jsonb)) files(entry)
  WHERE entry->>'application'=$3 AND entry->>'environment'=n.environment),'[]'::jsonb)
- FROM nodes n JOIN cmdb_instances p ON p.id=n.id AND p.kind='node_asset_inventory'
+ FROM node_agents n JOIN cmdb_instances p ON p.id=n.id AND p.kind='node_asset_inventory'
  WHERE n.id=$1 AND n.project_id=$2 AND n.disabled_at IS NULL AND p.payload->>'appid'=$3
  AND p.payload->>'registeredName'=n.name AND coalesce(p.payload->>'registeredAddress','')=coalesce(n.address,'')
  AND (p.payload->>'observedAt')::timestamptz >= now()-interval '5 minutes'`, node, project, application).Scan(&snapshot)

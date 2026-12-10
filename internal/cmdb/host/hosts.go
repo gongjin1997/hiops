@@ -288,7 +288,7 @@ func projectObservedHostAgents(ctx context.Context, q reader, project string, ho
 	}
 	rows, err := q.QueryContext(ctx, `SELECT n.name,n.address,
  bool_or(n.disabled_at IS NULL AND n.last_seen >= statement_timestamp()-interval '2 minutes')
- FROM nodes n JOIN (SELECT DISTINCT name,address FROM unnest($2::text[],$3::text[]) AS wanted(name,address)) w
+ FROM node_agents n JOIN (SELECT DISTINCT name,address FROM unnest($2::text[],$3::text[]) AS wanted(name,address)) w
  ON w.name=n.name AND w.address=n.address
  WHERE n.project_id=$1 GROUP BY n.name,n.address
  HAVING count(*)=1 AND bool_or(n.last_seen IS NOT NULL)`, project, pq.Array(names), pq.Array(addresses))

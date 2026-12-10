@@ -123,7 +123,7 @@ func recordThirdPartyItems(ctx context.Context, tx *sql.Tx, app, operator string
 	var exists bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM information_schema.tables
- WHERE table_schema=current_schema() AND table_name='project_third_party'
+ WHERE table_schema=current_schema() AND table_name='delivery_third_party_packages'
 )`).Scan(&exists); err != nil || !exists {
 		return nil
 	}
@@ -135,10 +135,9 @@ func recordThirdPartyItems(ctx context.Context, tx *sql.Tx, app, operator string
 		if id == "" {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO project_third_party(id,name,version,appid,path,description,created_by,last_updated_by,created_time,last_updated_time)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_third_party_packages(id,name,version,appid,path,description,created_by,last_updated_by,created_time,last_updated_time)
  VALUES($1,$2,$3,$4,$5,$6,$7,$7,clock_timestamp(),clock_timestamp())
- ON CONFLICT (id) DO UPDATE SET name=excluded.name,version=excluded.version,path=excluded.path,last_updated_by=excluded.last_updated_by,last_updated_time=clock_timestamp()`,
-			id, wire.Str(item["name"]), wire.Str(item["version"]), app, wire.Str(item["origpath"]), wire.Str(item["tag_info"]), operator); err != nil {
+ ON CONFLICT (id) DO UPDATE SET name=excluded.name,version=excluded.version,path=excluded.path,last_updated_by=excluded.last_updated_by,last_updated_time=clock_timestamp()`, id, wire.Str(item["name"]), wire.Str(item["version"]), app, wire.Str(item["origpath"]), wire.Str(item["tag_info"]), operator); err != nil {
 			return err
 		}
 	}

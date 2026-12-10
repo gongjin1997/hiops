@@ -11,7 +11,6 @@ import (
 	"hiops/internal/deploy/runconfig"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
-	"hiops/internal/store"
 )
 
 // AdvanceModelInstall advances a model installMinion step within the graph transaction.
@@ -108,7 +107,7 @@ func (s Service) AdvanceModelInstall(ctx context.Context, tx *sql.Tx, app, id st
 	if err != nil {
 		return "", err
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`appmodel_runtime_work SET pending_task=$5,pending_item=0,pending_attempt=$6,pending_request=$7
+	result, err := tx.ExecContext(ctx, `UPDATE deploy_runtime_works SET pending_task=$5,pending_item=0,pending_attempt=$6,pending_request=$7
  WHERE job_id=$1 AND app_id=$2 AND actor=$3 AND binding=$4 AND pending_task IS NULL`, work.JobID, app, work.Actor, work.Binding, id, call.Attempt, sealed)
 	if err = runconfig.RequireRuntimeWorkRow(result, err); err != nil {
 		return "", err

@@ -148,7 +148,7 @@ func ValidLabel(v string) bool { return strings.TrimSpace(v) != "" && len(v) <= 
 // RequireEnvironment verifies that env is registered as a target environment under project p.
 func RequireEnvironment(ctx context.Context, tx *sql.Tx, p, env string) (bool, error) {
 	var protected bool
-	err := tx.QueryRowContext(ctx, "SELECT protected FROM project_environments WHERE project_id=$1 AND slug=$2", p, env).Scan(&protected)
+	err := tx.QueryRowContext(ctx, "SELECT protected FROM env_targets WHERE project_id=$1 AND slug=$2", p, env).Scan(&protected)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, ChangeBad("请先在本环境登记目标环境")
 	}
@@ -157,12 +157,12 @@ func RequireEnvironment(ctx context.Context, tx *sql.Tx, p, env string) (bool, e
 
 // BindApplication ensures an application slug exists under project p and is not archived.
 func BindApplication(ctx context.Context, tx *sql.Tx, p, app string) error {
-	_, err := tx.ExecContext(ctx, "INSERT INTO project_apps(project_id,slug,name) VALUES($1,$2,$2) ON CONFLICT DO NOTHING", p, app)
+	_, err := tx.ExecContext(ctx, "INSERT INTO env_apps(project_id,slug,name) VALUES($1,$2,$2) ON CONFLICT DO NOTHING", p, app)
 	if err != nil {
 		return err
 	}
 	var archived bool
-	err = tx.QueryRowContext(ctx, "SELECT archived FROM project_apps WHERE project_id=$1 AND slug=$2 FOR SHARE", p, app).Scan(&archived)
+	err = tx.QueryRowContext(ctx, "SELECT archived FROM env_apps WHERE project_id=$1 AND slug=$2 FOR SHARE", p, app).Scan(&archived)
 	if err == nil && archived {
 		return ReleaseConflict("该应用已归档")
 	}
@@ -177,7 +177,7 @@ func ChangeReason(s string) bool {
 // RespondReleaseError writes a standardized HTTP error for ReleaseError, sql.ErrNoRows, or production change gate errors.
 func RespondReleaseError(w http.ResponseWriter, err error) {
 	var gate *pq.Error
-	if errors.As(err, &gate) && gate.Constraint == "relay_production_change" {
+	if errors.As(err, &gate) && (gate.Constraint == "hiops_production_change" || gate.Constraint == "relay_production_change") {
 		Fail(w, http.StatusConflict, "生产环境需要先申请变更并由其他管理员批准")
 		return
 	}

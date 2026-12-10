@@ -10,7 +10,6 @@ import (
 
 	"hiops/internal/node"
 	"hiops/internal/node/salt"
-	"hiops/internal/store"
 )
 
 func TestSaltFileBackupClaimScopeAndWorkerPostgres(t *testing.T) {
@@ -19,17 +18,16 @@ func TestSaltFileBackupClaimScopeAndWorkerPostgres(t *testing.T) {
 	const host, asset = "backup-host", "asset-backup"
 	const origin, source = "/opt/hiops/files/worker.conf", "salt://file/worker.conf"
 	const version = origin + ".20260228102030"
-	f.exec(`INSERT INTO ` + store.LegacyTablePrefix + `master_configs(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
+	f.exec(`INSERT INTO node_salt_masters(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
  VALUES(972,'https://127.0.0.1:1','192.0.2.222','fixture',decode('0011','hex'),'{}','fixture','fixture')`)
 	f.exec(`INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t',$1,jsonb_build_object(
  'id',$1::text,'appid',$2::text,'host_name',$3::text,'host_innerip','192.0.2.223','pip','972'))`, asset, app, host)
-	f.exec(`INSERT INTO `+store.LegacyTablePrefix+`salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
+	f.exec(`INSERT INTO node_salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
  VALUES($1,$2,$3,'192.0.2.223',972,'backup-minion',$4)`, app, asset, host, f.actor)
-	f.exec(`INSERT INTO `+store.LegacyTablePrefix+`salt_file_rules(app_id,asset_id,source,destination,sha256,grant_id,master_revision,actor)
- SELECT app_id,asset_id,$3,$4,$5,grant_id,1,$6 FROM `+store.LegacyTablePrefix+`salt_minion_bindings WHERE app_id=$1 AND asset_id=$2`,
-		app, asset, source, origin, strings.Repeat("a", 64), f.actor)
+	f.exec(`INSERT INTO node_salt_file_rules(app_id,asset_id,source,destination,sha256,grant_id,master_revision,actor)
+ SELECT app_id,asset_id,$3,$4,$5,grant_id,1,$6 FROM node_salt_minion_bindings WHERE app_id=$1 AND asset_id=$2`, app, asset, source, origin, strings.Repeat("a", 64), f.actor)
 	var grant string
-	if err := f.server.DB.QueryRow("SELECT grant_id::text FROM "+store.LegacyTablePrefix+"salt_minion_bindings WHERE asset_id=$1", asset).Scan(&grant); err != nil {
+	if err := f.server.DB.QueryRow("SELECT grant_id::text FROM node_salt_minion_bindings WHERE asset_id=$1", asset).Scan(&grant); err != nil {
 		t.Fatal(err)
 	}
 	api := f.server.newOriginalAgentAPI()
@@ -121,7 +119,7 @@ func TestSaltFileBackupClaimScopeAndWorkerPostgres(t *testing.T) {
 	if recent := queryHistory(); len(recent) != 1 || recent[0].(map[string]any)["state"] != "unknown" {
 		t.Fatal(recent)
 	}
-	f.exec("UPDATE "+store.LegacyTablePrefix+"salt_minion_bindings SET grant_id=gen_random_uuid() WHERE asset_id=$1", asset)
+	f.exec("UPDATE node_salt_minion_bindings SET grant_id=gen_random_uuid() WHERE asset_id=$1", asset)
 	if _, err := api.ReserveSaltBackup(f.browser(), scope, file, origin, version, ""); !errors.As(err, &httpErr) || httpErr.Status != 403 {
 		t.Fatal("stale grant could inspect an old receipt", err)
 	}

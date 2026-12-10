@@ -12,7 +12,6 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/node"
 	"hiops/internal/node/salt"
-	"hiops/internal/store"
 )
 
 const foundationSendFileRoute = httpx.LegacyPrefix + "/foundation/api/basicom/sendfile/start"
@@ -43,11 +42,11 @@ func (s *Service) claimFoundationSalt(ctx context.Context) (foundationSaltWork, 
  p.app_id,p.asset_id,p.grant_id::text,p.master_id,p.master_revision,p.minion_id,p.rule_version::text,
  p.source,p.destination,p.sha256,p.backup_path,p.phase,coalesce(p.salt_job,''),p.attributes_step,p.attributes_started,
  coalesce(p.effective_owner,''),coalesce(p.effective_group,'')
- FROM `+store.LegacyTablePrefix+`basic_salt_targets p JOIN `+store.LegacyTablePrefix+`basic_targets t ON t.id=p.target JOIN `+store.LegacyTablePrefix+`basic_jobs j ON j.job=t.job
+ FROM node_basic_salt_targets p JOIN ops_basic_targets t ON t.id=p.target JOIN ops_basic_jobs j ON j.job=t.job
  WHERE p.app_id=$1 AND t.environment=$2 AND t.transport='salt' AND t.status IN ('queued','running')
  AND j.kind='sendfile' AND j.deadline>clock_timestamp() AND p.phase<>'finished' AND p.next_attempt<=clock_timestamp()
  AND (p.claim_until IS NULL OR p.claim_until<=clock_timestamp())
- AND NOT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`basic_targets prev WHERE prev.job=t.job AND prev.ordinal<t.ordinal AND prev.status<>'success')
+ AND NOT EXISTS(SELECT 1 FROM ops_basic_targets prev WHERE prev.job=t.job AND prev.ordinal<t.ordinal AND prev.status<>'success')
  ORDER BY p.next_attempt,t.ordinal,t.id LIMIT 1 FOR UPDATE OF j,p SKIP LOCKED`, s.legacyAppID(), s.legacyProject()).Scan(
 		&w.id, &w.job, &w.task, &w.name, &w.address, &w.actor, &w.deadline, &parameters,
 		&w.app, &w.asset, &w.grant, &w.master, &w.revision, &w.minion, &w.rule,
@@ -63,18 +62,18 @@ func (s *Service) claimFoundationSalt(ctx context.Context) (foundationSaltWork, 
 			return w, err
 		}
 		var occupied bool
-		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`basic_salt_targets p JOIN `+store.LegacyTablePrefix+`basic_targets t ON t.id=p.target
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_basic_salt_targets p JOIN ops_basic_targets t ON t.id=p.target
  WHERE p.app_id=$1 AND p.asset_id=$2 AND p.destination=$3 AND p.target<>$4 AND t.status='running' AND p.phase IN ('backup','delivery','attributes'))
- OR EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`salt_file_targets t JOIN `+store.LegacyTablePrefix+`salt_file_jobs j ON j.id=t.job WHERE j.app_id=$1 AND t.asset_id=$2
+ OR EXISTS(SELECT 1 FROM node_salt_file_targets t JOIN node_salt_file_jobs j ON j.id=t.job WHERE j.app_id=$1 AND t.asset_id=$2
  AND j.destination=$3 AND (t.state IN ('submitting','accepted','checking') OR
- (t.state='ready' AND j.created_at<=(SELECT created_date FROM ops_job_t WHERE job_oid=$5))))
- OR EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`salt_file_backups WHERE app_id=$1 AND asset_id=$2 AND original_path=$3
+ (t.state='ready' AND j.created_at<=(SELECT created_date FROM ops_jobs WHERE job_oid=$5))))
+ OR EXISTS(SELECT 1 FROM node_salt_file_backups WHERE app_id=$1 AND asset_id=$2 AND original_path=$3
  AND state='copying' AND deadline>clock_timestamp())`, w.app, w.asset, w.destination, w.id, w.job).Scan(&occupied)
 		if err != nil {
 			return w, err
 		}
 		if occupied {
-			if _, err = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"basic_salt_targets SET next_attempt=clock_timestamp()+interval '1 second' WHERE target=$1", w.id); err != nil {
+			if _, err = tx.ExecContext(ctx, "UPDATE node_basic_salt_targets SET next_attempt=clock_timestamp()+interval '1 second' WHERE target=$1", w.id); err != nil {
 				return w, err
 			}
 			if err = tx.Commit(); err != nil {
@@ -86,15 +85,15 @@ func (s *Service) claimFoundationSalt(ctx context.Context) (foundationSaltWork, 
 		if w.backup.Valid {
 			w.phase = "backup"
 		}
-		if _, err = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"basic_targets SET status='running' WHERE id=$1", w.id); err != nil {
+		if _, err = tx.ExecContext(ctx, "UPDATE ops_basic_targets SET status='running' WHERE id=$1", w.id); err != nil {
 			return w, err
 		}
-		if _, err = tx.ExecContext(ctx, "UPDATE ops_task_t SET status='running' WHERE id=$1", w.task); err != nil {
+		if _, err = tx.ExecContext(ctx, "UPDATE ops_tasks SET status='running' WHERE id=$1", w.task); err != nil {
 			return w, err
 		}
 	}
 	w.claim = uid()
-	_, err = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_salt_targets SET phase=$2,claim_id=$3,claim_until=clock_timestamp()+interval '60 seconds'
+	_, err = tx.ExecContext(ctx, `UPDATE node_basic_salt_targets SET phase=$2,claim_id=$3,claim_until=clock_timestamp()+interval '60 seconds'
  WHERE target=$1`, w.id, w.phase, w.claim)
 	if err != nil {
 		return w, err
@@ -157,13 +156,12 @@ func (s *Service) withFoundationSalt(ctx context.Context, w foundationSaltWork, 
 
 func lockFoundationSaltClaim(ctx context.Context, tx *sql.Tx, w foundationSaltWork) error {
 	var id string
-	err := tx.QueryRowContext(ctx, `SELECT j.job FROM `+store.LegacyTablePrefix+`basic_jobs j JOIN `+store.LegacyTablePrefix+`basic_targets t ON t.job=j.job
- JOIN `+store.LegacyTablePrefix+`basic_salt_targets p ON p.target=t.id JOIN ops_job_t o ON o.job_oid=j.job
+	err := tx.QueryRowContext(ctx, `SELECT j.job FROM ops_basic_jobs j JOIN ops_basic_targets t ON t.job=j.job
+ JOIN node_basic_salt_targets p ON p.target=t.id JOIN ops_jobs o ON o.job_oid=j.job
  WHERE j.job=$1 AND t.id=$2 AND t.status='running' AND t.transport='salt' AND j.kind='sendfile'
  AND j.requester=$3 AND o.appid=$4 AND p.app_id=$4 AND p.claim_id=$5 AND p.phase=$6
  AND p.claim_until>clock_timestamp() AND j.deadline>clock_timestamp() AND o.status='running'
- AND j.digest=p.sha256 AND p.sha256=$7 AND coalesce(p.salt_job,'')=$8 AND p.attributes_step=$9 FOR UPDATE OF j,p`,
-		w.job, w.id, w.actor, w.app, w.claim, w.phase, w.digest, w.child, w.step).Scan(&id)
+ AND j.digest=p.sha256 AND p.sha256=$7 AND coalesce(p.salt_job,'')=$8 AND p.attributes_step=$9 FOR UPDATE OF j,p`, w.job, w.id, w.actor, w.app, w.claim, w.phase, w.digest, w.child, w.step).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errFoundationSaltClaimLost
 	}
@@ -180,20 +178,19 @@ func foundationSaltLog(ctx context.Context, tx *sql.Tx, w foundationSaltWork, st
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO ops_task_log_t(task_oid,source,type,status,server_name,executed_result,created_date)
- VALUES($1,'Salt',$2,$3,$4,jsonb_build_array($5::jsonb || jsonb_build_object('time',to_char(clock_timestamp(),'YYYY-MM-DD HH24:MI:SS')))::text,clock_timestamp())`,
-		w.task, step, state, w.name, string(data))
+	_, err = tx.ExecContext(ctx, `INSERT INTO ops_task_logs(task_oid,source,type,status,server_name,executed_result,created_date)
+ VALUES($1,'Salt',$2,$3,$4,jsonb_build_array($5::jsonb || jsonb_build_object('time',to_char(clock_timestamp(),'YYYY-MM-DD HH24:MI:SS')))::text,clock_timestamp())`, w.task, step, state, w.name, string(data))
 	return err
 }
 
 func (s *Service) releaseFoundationSalt(ctx context.Context, w foundationSaltWork) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_salt_targets SET claim_id=NULL,claim_until=NULL,next_attempt=clock_timestamp()+interval '2 seconds'
+	_, err := s.DB.ExecContext(ctx, `UPDATE node_basic_salt_targets SET claim_id=NULL,claim_until=NULL,next_attempt=clock_timestamp()+interval '2 seconds'
  WHERE target=$1 AND claim_id=$2`, w.id, w.claim)
 	return err
 }
 
 func finishFoundationSalt(ctx context.Context, tx *sql.Tx, w foundationSaltWork, out agentproto.OperationResult) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_salt_targets SET phase='finished',claim_id=NULL,claim_until=NULL
+	if _, err := tx.ExecContext(ctx, `UPDATE node_basic_salt_targets SET phase='finished',claim_id=NULL,claim_until=NULL
  WHERE target=$1 AND claim_id=$2`, w.id, w.claim); err != nil {
 		return err
 	}

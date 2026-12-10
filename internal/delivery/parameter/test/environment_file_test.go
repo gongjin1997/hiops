@@ -1,6 +1,7 @@
 package parameter_test
 
 import (
+	"hiops/internal/store"
 	"bytes"
 	"encoding/json"
 	"mime/multipart"
@@ -18,7 +19,7 @@ import (
 
 func TestEnvironmentParameterFileImportExportPostgres(t *testing.T) {
 	db := testkit.Postgres(t)
-	if _, err := db.Exec(wire.ProjectSchema + preparation.CatalogSchema + wire.LogSchema + preparation.PreparationSchema); err != nil {
+	if _, err := db.Exec(wire.ProjectSchema + preparation.CatalogSchema + wire.LogSchema + preparation.PreparationSchema + store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}
 	credKey := strings.Repeat("a5", 32)
@@ -63,7 +64,7 @@ func TestEnvironmentParameterFileImportExportPostgres(t *testing.T) {
 		t.Fatal("expected cross-app batch to fail")
 	}
 	var leaked int
-	if err := db.QueryRow(`SELECT count(*) FROM legacy_deploy_parameter_version WHERE key_name IN ('rollbackKey','forbidden')`).Scan(&leaked); err != nil || leaked != 0 {
+	if err := db.QueryRow(`SELECT count(*) FROM delivery_parameter_versions WHERE key_name IN ('rollbackKey','forbidden')`).Scan(&leaked); err != nil || leaked != 0 {
 		t.Fatalf("cross-app batch left %d rows: %v", leaked, err)
 	}
 

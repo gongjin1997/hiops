@@ -231,12 +231,12 @@ func (s *Service) RecordCheckRun(ctx context.Context, run CheckRun, checkDef *Ch
 func syncCheckIncident(ctx context.Context, tx *sql.Tx, def CheckDefinition, verdict string, consecutiveFailures int) error {
 	const kind = "service_check"
 	if verdict == VerdictPassed {
-		_, err := tx.ExecContext(ctx, `UPDATE ops_incidents SET state='resolved',source_resolved_at=now(),last_seen=now(),revision=revision+1
+		_, err := tx.ExecContext(ctx, `UPDATE observe_incidents SET state='resolved',source_resolved_at=now(),last_seen=now(),revision=revision+1
  WHERE project_id=$1 AND kind=$2 AND source_id=$3 AND source_resolved_at IS NULL`, def.ProjectID, kind, def.ID)
 		return err
 	}
 	if (verdict == VerdictFailed || verdict == VerdictTimeout) && consecutiveFailures >= def.AlertAfterFailures {
-		_, err := tx.ExecContext(ctx, `INSERT INTO ops_incidents(project_id,kind,source_id,name,state)
+		_, err := tx.ExecContext(ctx, `INSERT INTO observe_incidents(project_id,kind,source_id,name,state)
  VALUES($1,$2,$3,$4,'open')
  ON CONFLICT (project_id,kind,source_id) WHERE source_resolved_at IS NULL
  DO UPDATE SET last_seen=now(),name=EXCLUDED.name`, def.ProjectID, kind, def.ID, "服务检查连续失败："+def.Name)

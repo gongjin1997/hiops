@@ -20,7 +20,6 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/keyring"
-	"hiops/internal/store"
 )
 
 const nativeStackConfigExecutor = "go-stack-config"
@@ -123,10 +122,9 @@ func stackConfigCurrent(ctx context.Context, tx *sql.Tx, order contract.ModelFil
 		return false, nil
 	}
 	var valid bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deploy_stack_groups g, `+store.LegacyTablePrefix+`config_file f
- JOIN `+store.LegacyTablePrefix+`config_revision r ON r.file_id=f.id AND r.revision=$4
- WHERE g.id=$1 AND g.payload->>'appId'=$2 AND f.id=$3 AND f.appid=$2)`,
-		o.GroupID, order.App, o.ConfigID, o.Revision).Scan(&valid)
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deploy_stack_groups g, config_files f
+ JOIN config_file_revisions r ON r.file_id=f.id AND r.revision=$4
+ WHERE g.id=$1 AND g.payload->>'appId'=$2 AND f.id=$3 AND f.appid=$2)`, o.GroupID, order.App, o.ConfigID, o.Revision).Scan(&valid)
 	return valid, err
 }
 
@@ -188,8 +186,8 @@ type stackConfigVersion struct {
 func (s Service) stackConfigVersion(ctx context.Context, tx *sql.Tx, app, id string) (stackConfigVersion, error) {
 	var v stackConfigVersion
 	var encrypted []byte
-	err := tx.QueryRowContext(ctx, `SELECT f.file_name,f.group_name,f.current_version,r.contents FROM `+store.LegacyTablePrefix+`config_file f
- JOIN `+store.LegacyTablePrefix+`config_revision r ON r.file_id=f.id AND r.revision=f.current_version WHERE f.appid=$1 AND f.id=$2 AND octet_length(r.contents)<=$3 FOR SHARE OF f,r`, app, id, configcenter.MaxAppConfigBytes+64).Scan(&v.name, &v.group, &v.version, &encrypted)
+	err := tx.QueryRowContext(ctx, `SELECT f.file_name,f.group_name,f.current_version,r.contents FROM config_files f
+ JOIN config_file_revisions r ON r.file_id=f.id AND r.revision=f.current_version WHERE f.appid=$1 AND f.id=$2 AND octet_length(r.contents)<=$3 FOR SHARE OF f,r`, app, id, configcenter.MaxAppConfigBytes+64).Scan(&v.name, &v.group, &v.version, &encrypted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, contract.ModelError("当前应用的配置文件或修订不存在")
 	}

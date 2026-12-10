@@ -1,6 +1,7 @@
 package delivery_test
 
 import (
+	"hiops/internal/store"
 	"archive/zip"
 	"bytes"
 	"database/sql"
@@ -23,9 +24,9 @@ import (
 
 func TestLegacyJDK8ServiceParameterImportsAndSelection(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(delivery.PreparationSchema + configcenter.UnifiedDictionarySchema + delivery.SpecificationSchema + delivery.ParameterImportSchema + delivery.ParameterImportWorkSchema + `
-INSERT INTO legacy_deploy_project(id,name,version) VALUES('key-fixture','fixture','1.0');
-INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('key-fixture','{}');`); err != nil {
+	if _, err := db.Exec(delivery.PreparationSchema + configcenter.UnifiedDictionarySchema + delivery.SpecificationSchema + delivery.ParameterImportSchema + delivery.ParameterImportWorkSchema + store.EnvTableRenamesDDL + `
+INSERT INTO delivery_projects(id,name,version) VALUES('key-fixture','fixture','1.0');
+INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('key-fixture','{}');`); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
@@ -95,12 +96,12 @@ INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('key-fixture','
 		}
 	}
 	var count int
-	if err := db.QueryRow(`SELECT count(*) FROM legacy_deploy_parameter_version WHERE appid='app' AND parameter_type='service'`).Scan(&count); err != nil || count != len(expected) {
+	if err := db.QueryRow(`SELECT count(*) FROM delivery_parameter_versions WHERE appid='app' AND parameter_type='service'`).Scan(&count); err != nil || count != len(expected) {
 		t.Fatalf("stored %d rows, want %d original keys (%v)", count, len(expected), err)
 	}
 	for key, want := range expected {
 		var got string
-		if err := db.QueryRow(`SELECT key_value FROM legacy_deploy_parameter_version WHERE appid='app' AND mapping=$1 AND key_name=$2`, key[0], key[1]).Scan(&got); err != nil || got != want {
+		if err := db.QueryRow(`SELECT key_value FROM delivery_parameter_versions WHERE appid='app' AND mapping=$1 AND key_name=$2`, key[0], key[1]).Scan(&got); err != nil || got != want {
 			t.Fatalf("original row (%q,%q) lost its first value (%v)", key[0], key[1], err)
 		}
 	}
@@ -108,7 +109,7 @@ INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('key-fixture','
 		t.Helper()
 		var value string
 		if err := db.QueryRow(`SELECT jsonb_agg(jsonb_build_array(id,version_time,mapping,key_name) ORDER BY id)::text
-FROM legacy_deploy_parameter_version WHERE appid='app' AND parameter_type='service'`).Scan(&value); err != nil {
+FROM delivery_parameter_versions WHERE appid='app' AND parameter_type='service'`).Scan(&value); err != nil {
 			t.Fatal(err)
 		}
 		return value
@@ -126,9 +127,9 @@ FROM legacy_deploy_parameter_version WHERE appid='app' AND parameter_type='servi
 	if strings.Count(wire.Document(response["data"]), "总共导入7个服务参数，其中更改0个") != 2 || state() != before {
 		t.Fatal("matching retries did not preserve stored row IDs and versions")
 	}
-	if _, err := db.Exec(`INSERT INTO legacy_deploy_service_specification(id,service_name,app_id,template_match,parameter_name,cpu_apply,cpu_limit,memory_apply,memory_limit,node_apply)
+	if _, err := db.Exec(`INSERT INTO delivery_service_specifications(id,service_name,app_id,template_match,parameter_name,cpu_apply,cpu_limit,memory_apply,memory_limit,node_apply)
  VALUES('georgian-spec','fixture','app','same-stack','Ა','1','2','3','4',1);
- INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,parameter_type,appid,mapping,version_tag,version_time) VALUES
+ INSERT INTO delivery_parameter_versions(id,key_name,key_value,parameter_type,appid,mapping,version_tag,version_time) VALUES
  ('georgian-service','spec@აCPU','owned-service','service','app','same-stack','last',1),
  ('georgian-mapping','same-name','owned-upper','service','app','Ა','last',1),
  ('lower-mapping','same-name','owned-lower','service','app','ა','last',1),
@@ -169,9 +170,9 @@ FROM legacy_deploy_parameter_version WHERE appid='app' AND parameter_type='servi
 
 func TestServiceParameterImportWhitespace(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(delivery.PreparationSchema + configcenter.UnifiedDictionarySchema + delivery.ParameterImportSchema + delivery.ParameterImportWorkSchema + `
-INSERT INTO legacy_deploy_project(id,name,version) VALUES('whitespace','fixture','1.0');
-INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('whitespace','{}');`); err != nil {
+	if _, err := db.Exec(delivery.PreparationSchema + configcenter.UnifiedDictionarySchema + delivery.ParameterImportSchema + delivery.ParameterImportWorkSchema + store.EnvTableRenamesDDL + `
+INSERT INTO delivery_projects(id,name,version) VALUES('whitespace','fixture','1.0');
+INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('whitespace','{}');`); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
@@ -224,7 +225,7 @@ INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('whitespace','{
 		}
 		var state string
 		if err := db.QueryRow(`SELECT coalesce(jsonb_agg(jsonb_build_array(id,xmin::text) ORDER BY id)::text,'[]')
-FROM legacy_deploy_parameter_version WHERE parameter_type='service'`).Scan(&state); err != nil {
+FROM delivery_parameter_versions WHERE parameter_type='service'`).Scan(&state); err != nil {
 			t.Fatal(err)
 		}
 		return state
@@ -238,12 +239,12 @@ FROM legacy_deploy_parameter_version WHERE parameter_type='service'`).Scan(&stat
 		{"json-stack", " fallback ", "alias", "", "app"},
 	}
 	var count int
-	if err := db.QueryRow(`SELECT count(*) FROM legacy_deploy_parameter_version WHERE parameter_type='service'`).Scan(&count); count != len(want) || err != nil {
+	if err := db.QueryRow(`SELECT count(*) FROM delivery_parameter_versions WHERE parameter_type='service'`).Scan(&count); count != len(want) || err != nil {
 		t.Fatalf("stored %d file rows, want %d (%v)", count, len(want), err)
 	}
 	for _, row := range want {
 		var present bool
-		if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM legacy_deploy_parameter_version WHERE parameter_type='service'
+		if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM delivery_parameter_versions WHERE parameter_type='service'
 AND mapping=$1 AND key_name=$2 AND key_value=$3 AND coalesce(description,'')=$4 AND appid=$5)`, row[0], row[1], row[2], row[3], row[4]).Scan(&present); !present || err != nil {
 			t.Fatalf("file import lost field spelling for %q/%q (%v)", row[0], row[1], err)
 		}

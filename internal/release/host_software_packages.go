@@ -141,7 +141,7 @@ func (s *Service) downloadHostSoftwareArchive(w http.ResponseWriter, r *http.Req
 	}
 	defer tx.Rollback()
 	// Read only the small immutable manifest owned by this live release lease.
-	const query = `SELECT rel.artifact_id,rel.artifact_sha256 FROM relay_release_tasks t JOIN relay_releases rel ON rel.id=t.release_id
+	const query = `SELECT rel.artifact_id,rel.artifact_sha256 FROM release_tasks t JOIN release_records rel ON rel.id=t.release_id
  WHERE t.id=$1 AND t.node_id=$2 AND rel.project_id=$3 AND rel.environment=$4 AND rel.package_format='elasticsearch-tar'
  AND t.status='running' AND t.lease_hash=$5 AND t.lease_until>clock_timestamp() AND NOT rel.cancel_requested`
 	var artifactID, expected string

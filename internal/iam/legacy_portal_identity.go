@@ -92,8 +92,8 @@ func (s *Service) legacyPortalApps(w http.ResponseWriter, r *http.Request) {
 	const query = `
 WITH apps AS (
 	SELECT p.id, p.name, m.role, i.app_oid, CASE WHEN p.id=$2 THEN $3 ELSE p.id END AS app_id
-	FROM memberships m JOIN projects p ON p.id=m.project_id
-	JOIN legacy_portal_project_apps i ON i.project_id=p.id
+	FROM iam_memberships m JOIN env_environments p ON p.id=m.project_id
+	JOIN env_portal_app_oids i ON i.project_id=p.id
 	WHERE m.user_id=$1
 )
 SELECT id, name, app_id, role, app_oid FROM apps

@@ -12,7 +12,6 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
-	"hiops/internal/store"
 )
 
 func TestEnvironmentBusinessAccessPolicies(t *testing.T) {
@@ -101,7 +100,7 @@ func TestEnvironmentBusinessAccessPolicies(t *testing.T) {
 	if len(conditions["perms"].([]any)) != 1 || len(conditions["roles"].([]any)) != 2 {
 		t.Fatal(conditions)
 	}
-	if _, err = db.Exec(`INSERT INTO ` + store.LegacyTablePrefix + `menu_item(name,url,permission,parent_id,enabled) VALUES('权限组专栏','project-lookup','warehouse.review',0,1)`); err != nil {
+	if _, err = db.Exec(`INSERT INTO iam_menu_overrides(name,url,permission,parent_id,enabled) VALUES('权限组专栏','project-lookup','warehouse.review',0,1)`); err != nil {
 		t.Fatal(err)
 	}
 	hasMenu := func(want bool) {

@@ -1,6 +1,7 @@
 package artifact_test
 
 import (
+	"hiops/internal/store"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -18,7 +19,7 @@ import (
 // wire envelopes and object-source settings are independent.
 func TestArtifactRuleAndRepositoryLifecycle(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema); err != nil {
+	if _, err := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()

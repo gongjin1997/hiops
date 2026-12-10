@@ -132,7 +132,7 @@ func CheckHostRetirableTx(ctx context.Context, controlQ, envQ reader, project, a
 	// 1. Check pending or assigned resource requests in control DB.
 	var hasReq bool
 	if err := controlQ.QueryRowContext(ctx, `SELECT EXISTS(
-		SELECT 1 FROM inventory_requests
+		SELECT 1 FROM approval_resource_requests
 		WHERE project_id=$1 AND asset_id=ANY($2::text[]) AND state IN ('requested','assigned')
 	)`, project, pq.Array(assetIDs)).Scan(&hasReq); err != nil {
 		return "", err
@@ -148,7 +148,7 @@ func CheckHostRetirableTx(ctx context.Context, controlQ, envQ reader, project, a
 		nodeIDs = append(nodeIDs, nodeID)
 		seenNode[nodeID] = true
 	}
-	if rows, err := controlQ.QueryContext(ctx, `SELECT id FROM nodes
+	if rows, err := controlQ.QueryContext(ctx, `SELECT id FROM node_agents
 		WHERE project_id=$1 AND (
 			host_asset_id=$2
 			OR ($3<>'' AND name=$3 AND ($4='' OR address=$4))
@@ -167,10 +167,9 @@ func CheckHostRetirableTx(ctx context.Context, controlQ, envQ reader, project, a
 	if len(nodeIDs) > 0 {
 		var busyControl bool
 		err := controlQ.QueryRowContext(ctx, `SELECT
-			EXISTS(SELECT 1 FROM relay_release_tasks WHERE node_id=ANY($1::text[]) AND status IN ('queued','running'))
-			OR EXISTS(SELECT 1 FROM relay_node_lifecycle WHERE node_id=ANY($1::text[]) AND status IN ('queued','leased'))
-			OR EXISTS(SELECT 1 FROM relay_node_agent_installs WHERE node_id=ANY($1::text[]) AND status IN ('queued','leased'))`,
-			pq.Array(nodeIDs)).Scan(&busyControl)
+			EXISTS(SELECT 1 FROM release_tasks WHERE node_id=ANY($1::text[]) AND status IN ('queued','running'))
+			OR EXISTS(SELECT 1 FROM node_service_operations WHERE node_id=ANY($1::text[]) AND status IN ('queued','leased'))
+			OR EXISTS(SELECT 1 FROM node_agent_installs WHERE node_id=ANY($1::text[]) AND status IN ('queued','leased'))`, pq.Array(nodeIDs)).Scan(&busyControl)
 		if err != nil {
 			return "", err
 		}
@@ -181,7 +180,7 @@ func CheckHostRetirableTx(ctx context.Context, controlQ, envQ reader, project, a
 
 	// 3. Check in-flight basic ops jobs and Salt jobs in env DB.
 	if envQ != nil {
-		basicTable := store.LegacyTablePrefix + "basic_targets"
+		basicTable := "ops_basic_targets"
 		if tableExistsIn(ctx, envQ, basicTable) {
 			var busyBasic bool
 			err := envQ.QueryRowContext(ctx, `SELECT EXISTS(
@@ -203,8 +202,8 @@ func CheckHostRetirableTx(ctx context.Context, controlQ, envQ reader, project, a
 			table  string
 			states []string
 		}{
-			{store.LegacyTablePrefix + "salt_op_targets", []string{"ready", "submitting", "accepted"}},
-			{store.LegacyTablePrefix + "salt_file_targets", []string{"ready", "submitting", "accepted", "checking"}},
+			{"node_salt_op_targets", []string{"ready", "submitting", "accepted"}},
+			{"node_salt_file_targets", []string{"ready", "submitting", "accepted", "checking"}},
 		} {
 			if !tableExistsIn(ctx, envQ, saltCheck.table) {
 				continue
@@ -274,7 +273,7 @@ func TransitionHostLifecycleTx(ctx context.Context, controlTx, envTx *sql.Tx, pr
 		// Mark any linked Go Agent node as retired so releases, exec, and enrollment immediately block it.
 		nodeID := host.Str("go_node_id")
 		hostName, hostIP := host.Str("host_name"), host.Str("host_innerip")
-		if _, err = controlTx.ExecContext(ctx, `UPDATE nodes SET retired_at=COALESCE(retired_at, now())
+		if _, err = controlTx.ExecContext(ctx, `UPDATE node_agents SET retired_at=COALESCE(retired_at, now())
 			WHERE project_id=$1 AND (
 				($2<>'' AND id=$2)
 				OR host_asset_id=$3
@@ -284,7 +283,7 @@ func TransitionHostLifecycleTx(ctx context.Context, controlTx, envTx *sql.Tx, pr
 		}
 		// Keep legacy inventory_assets synchronized if a mirrored row exists.
 		nativeAssetID := host.Str("native_asset_id")
-		if _, err = controlTx.ExecContext(ctx, `UPDATE inventory_assets SET retired_at=COALESCE(retired_at, now()), revision=revision+1
+		if _, err = controlTx.ExecContext(ctx, `UPDATE cmdb_inventory_assets SET retired_at=COALESCE(retired_at, now()), revision=revision+1
 			WHERE project_id=$1 AND retired_at IS NULL AND (
 				id=$2 OR ($3<>'' AND id=$3) OR ($4<>'' AND node_id=$4)
 			)`, project, hostID, nativeAssetID, nodeID); err != nil {
@@ -348,9 +347,9 @@ func BackfillHostExecutionChannelsTx(ctx context.Context, controlTx, envTx *sql.
 
 	// Load latest enrollment asset binding per node_id.
 	enrollAssetByNode := map[string]string{}
-	if tableExistsIn(ctx, controlTx, "relay_node_enrollments") {
+	if tableExistsIn(ctx, controlTx, "node_enrollments") {
 		rows, err := controlTx.QueryContext(ctx, `SELECT DISTINCT ON (node_id) node_id, cmdb_asset
-			FROM relay_node_enrollments
+			FROM node_enrollments
 			WHERE project_id=$1 AND cmdb_asset<>''
 			ORDER BY node_id, created_at DESC, id DESC`, project)
 		if err != nil {
@@ -373,7 +372,7 @@ func BackfillHostExecutionChannelsTx(ctx context.Context, controlTx, envTx *sql.
 
 	// 1. Link Go Agent nodes 1:1 with CMDB host assets.
 	nodeRows, err := controlTx.QueryContext(ctx, `SELECT id, name, coalesce(address,''), environment, coalesce(host_asset_id,''), retired_at
-		FROM nodes WHERE project_id=$1 ORDER BY id`, project)
+		FROM node_agents WHERE project_id=$1 ORDER BY id`, project)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -435,19 +434,19 @@ func BackfillHostExecutionChannelsTx(ctx context.Context, controlTx, envTx *sql.
 			host["retired_at"] = nr.retiredAt.Time.UTC().Format(time.RFC3339)
 			dirty[hostID] = true
 		} else if IsHostDocRetired(host) && !nr.retiredAt.Valid {
-			if _, err = controlTx.ExecContext(ctx, `UPDATE nodes SET retired_at=now() WHERE id=$1`, nr.id); err != nil {
+			if _, err = controlTx.ExecContext(ctx, `UPDATE node_agents SET retired_at=now() WHERE id=$1`, nr.id); err != nil {
 				return 0, 0, err
 			}
 		}
 		if nr.hostAssetID != hostID {
-			if _, err = controlTx.ExecContext(ctx, `UPDATE nodes SET host_asset_id=$2 WHERE id=$1`, nr.id, hostID); err != nil {
+			if _, err = controlTx.ExecContext(ctx, `UPDATE node_agents SET host_asset_id=$2 WHERE id=$1`, nr.id, hostID); err != nil {
 				return 0, 0, err
 			}
 		}
 	}
 
 	// 2. Write Salt minion bindings onto CMDB host execution channel fields.
-	saltTable := store.LegacyTablePrefix + "salt_minion_bindings"
+	saltTable := "node_salt_minion_bindings"
 	if tableExistsIn(ctx, envTx, saltTable) {
 		sRows, err := envTx.QueryContext(ctx, `SELECT asset_id, master_id, minion_id FROM `+saltTable+` WHERE app_id=$1 ORDER BY asset_id`, app)
 		if err != nil {
@@ -560,7 +559,7 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 	// 1. Migrate inventory_models -> CMDB models + modelcolumns (preserving required + type).
 	modelUniqueByNativeID := map[string]string{}
 	modelNameByNativeID := map[string]string{}
-	mRows, err := controlTx.QueryContext(ctx, `SELECT id, name, fields FROM inventory_models WHERE project_id=$1 ORDER BY id`, project)
+	mRows, err := controlTx.QueryContext(ctx, `SELECT id, name, fields FROM cmdb_inventory_models WHERE project_id=$1 ORDER BY id`, project)
 	if err != nil {
 		return nil, err
 	}
@@ -665,7 +664,7 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 	}
 
 	// 2. Migrate inventory_groups -> CMDB business topology & master data resource groups.
-	gRows, err := controlTx.QueryContext(ctx, `SELECT id, tree, coalesce(parent_id,''), name, revision FROM inventory_groups WHERE project_id=$1 ORDER BY id`, project)
+	gRows, err := controlTx.QueryContext(ctx, `SELECT id, tree, coalesce(parent_id,''), name, revision FROM cmdb_inventory_groups WHERE project_id=$1 ORDER BY id`, project)
 	if err != nil {
 		return nil, err
 	}
@@ -834,8 +833,8 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 	aRows, err := controlTx.QueryContext(ctx, `SELECT a.id, a.model_id, a.name, a.external_key, a.environment,
 		a.business_group, a.resource_group, coalesce(a.node_id,''), a.attrs, a.revision, a.retired_at,
 		coalesce(n.name,''), coalesce(n.address,''), coalesce(n.environment,'')
-		FROM inventory_assets a
-		LEFT JOIN nodes n ON (n.project_id, n.id) = (a.project_id, a.node_id)
+		FROM cmdb_inventory_assets a
+		LEFT JOIN node_agents n ON (n.project_id, n.id) = (a.project_id, a.node_id)
 		WHERE a.project_id=$1 ORDER BY a.id`, project)
 	if err != nil {
 		return nil, err
@@ -871,8 +870,7 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 
 	for _, ar := range nativeAssets {
 		// Always backfill asset_name onto inventory_requests so Approval Center shows readable names.
-		if _, err = controlTx.ExecContext(ctx, `UPDATE inventory_requests SET asset_name=$3 WHERE project_id=$1 AND asset_id=$2 AND asset_name=''`,
-			project, ar.id, ar.name); err != nil {
+		if _, err = controlTx.ExecContext(ctx, `UPDATE approval_resource_requests SET asset_name=$3 WHERE project_id=$1 AND asset_id=$2 AND asset_name=''`, project, ar.id, ar.name); err != nil {
 			return nil, err
 		}
 
@@ -957,8 +955,7 @@ func MigrateNativeInventoryToCMDBTx(ctx context.Context, controlTx, envTx *sql.T
 				} else {
 					hostDoc["go_node_environment"] = ar.env
 				}
-				if _, err = controlTx.ExecContext(ctx, `UPDATE nodes SET host_asset_id=$2, retired_at=COALESCE(retired_at,$3) WHERE id=$1`,
-					ar.nodeID, hostDoc.Str("id"), ar.retiredAt); err != nil {
+				if _, err = controlTx.ExecContext(ctx, `UPDATE node_agents SET host_asset_id=$2, retired_at=COALESCE(retired_at,$3) WHERE id=$1`, ar.nodeID, hostDoc.Str("id"), ar.retiredAt); err != nil {
 					return nil, err
 				}
 			}
@@ -1175,7 +1172,7 @@ func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app st
 	if rows, err := s.DB.QueryContext(ctx, `SELECT id, name, coalesce(address,''), environment, coalesce(host_asset_id,''),
 		(disabled_at IS NULL AND retired_at IS NULL AND last_seen >= statement_timestamp() - interval '2 minutes'),
 		(retired_at IS NOT NULL)
-		FROM nodes WHERE project_id=$1`, project); err == nil {
+		FROM node_agents WHERE project_id=$1`, project); err == nil {
 		for rows.Next() {
 			var nl nodeLive
 			if err = rows.Scan(&nl.id, &nl.name, &nl.address, &nl.env, &nl.hostAssetID, &nl.online, &nl.retired); err == nil {
@@ -1195,7 +1192,7 @@ func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app st
 		minionID string
 	}
 	saltByAsset := map[string]saltLive{}
-	saltTable := store.LegacyTablePrefix + "salt_minion_bindings"
+	saltTable := "node_salt_minion_bindings"
 	if tableExistsIn(ctx, envQ, saltTable) {
 		if rows, err := envQ.QueryContext(ctx, `SELECT asset_id, master_id, minion_id FROM `+saltTable+` WHERE app_id=$1`, app); err == nil {
 			for rows.Next() {
@@ -1221,7 +1218,7 @@ func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app st
 	reqByAsset := map[string]*HostReqView{}
 	if rows, err := s.DB.QueryContext(ctx, `SELECT r.id, r.asset_id, COALESCE(NULLIF(r.asset_name,''), r.asset_id),
 		r.requester, COALESCE(u.name, r.requester), r.purpose, r.state, r.revision, r.reason, r.created_at, r.updated_at
-		FROM inventory_requests r LEFT JOIN users u ON u.id=r.requester
+		FROM approval_resource_requests r LEFT JOIN iam_users u ON u.id=r.requester
 		WHERE r.project_id=$1 AND r.state IN ('requested','assigned')
 		ORDER BY CASE r.state WHEN 'assigned' THEN 0 ELSE 1 END, r.updated_at DESC`, project); err == nil {
 		for rows.Next() {
@@ -1642,7 +1639,7 @@ func (s *NativeService) handleListHostRequests(w http.ResponseWriter, r *http.Re
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT r.id, r.asset_id, COALESCE(NULLIF(r.asset_name,''), $3),
 		r.requester, COALESCE(u.name, r.requester), r.purpose, r.state, r.revision, r.reason, r.created_at, r.updated_at
-		FROM inventory_requests r LEFT JOIN users u ON u.id=r.requester
+		FROM approval_resource_requests r LEFT JOIN iam_users u ON u.id=r.requester
 		WHERE r.project_id=$1 AND r.asset_id=ANY($2::text[])
 		ORDER BY r.updated_at DESC, r.id`, project, pq.Array(ids), host.Str("host_name"))
 	if err != nil {
@@ -1720,10 +1717,9 @@ func (s *NativeService) handleCreateHostRequest(w http.ResponseWriter, r *http.R
 	}
 	reqID := store.UID()
 	var rv HostReqView
-	err = tx.QueryRowContext(ctx, `INSERT INTO inventory_requests(project_id, id, asset_id, asset_name, requester, purpose, state, actor, reason)
+	err = tx.QueryRowContext(ctx, `INSERT INTO approval_resource_requests(project_id, id, asset_id, asset_name, requester, purpose, state, actor, reason)
 		VALUES($1,$2,$3,$4,$5,$6,'requested',$5,$6)
-		RETURNING id, asset_id, asset_name, requester, purpose, state, revision, reason, created_at, updated_at`,
-		project, reqID, hostID, host.Str("host_name"), actor.ID, purpose).Scan(
+		RETURNING id, asset_id, asset_name, requester, purpose, state, revision, reason, created_at, updated_at`, project, reqID, hostID, host.Str("host_name"), actor.ID, purpose).Scan(
 		&rv.ID, &rv.AssetID, &rv.AssetName, &rv.Requester, &rv.Purpose, &rv.State, &rv.Revision, &rv.Reason, &rv.CreatedAt, &rv.UpdatedAt)
 	if err != nil {
 		inventoryError(w, err)

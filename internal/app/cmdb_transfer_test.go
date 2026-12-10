@@ -55,19 +55,19 @@ func TestCMDBTransferTargetsAuthorizedEnvironmentPostgres(t *testing.T) {
 	}
 	t.Cleanup(func() { target.Close() })
 	if _, err := source.Exec(cmdb.Schema + "\n" + cmdb.InventoryRetentionSchema + "\n" + cmdb.SplitSchema + `
-CREATE TABLE memberships (project_id text NOT NULL,user_id text NOT NULL,role text NOT NULL,
+CREATE TABLE iam_memberships (project_id text NOT NULL,user_id text NOT NULL,role text NOT NULL,
  PRIMARY KEY(project_id,user_id));
-INSERT INTO memberships VALUES ('destination','transfer-admin','admin'),('destination','transfer-viewer','viewer'),
+INSERT INTO iam_memberships VALUES ('destination','transfer-admin','admin'),('destination','transfer-viewer','viewer'),
  ('destination','transfer-disabled','admin');
-CREATE TABLE users (id text PRIMARY KEY,account_status text NOT NULL);
-INSERT INTO users VALUES ('transfer-admin','active'),('transfer-viewer','active'),('transfer-disabled','disabled');
-CREATE TABLE nodes (id text PRIMARY KEY,project_id text NOT NULL,name text NOT NULL,address text,environment text NOT NULL,
+CREATE TABLE iam_users (id text PRIMARY KEY,account_status text NOT NULL);
+INSERT INTO iam_users VALUES ('transfer-admin','active'),('transfer-viewer','active'),('transfer-disabled','disabled');
+CREATE TABLE node_agents (id text PRIMARY KEY,project_id text NOT NULL,name text NOT NULL,address text,environment text NOT NULL,
  token_hash text NOT NULL,disabled_at timestamptz,last_seen timestamptz);
 INSERT INTO cmdb_instances(kind,id,payload)
  VALUES('cmdb_host_t','source-host','{"id":"source-host","appid":"source-app","host_name":"asset-a","host_innerip":"192.0.2.28"}');`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := source.Exec(`INSERT INTO nodes (id,project_id,name,address,environment,token_hash)
+	if _, err := source.Exec(`INSERT INTO node_agents (id,project_id,name,address,environment,token_hash)
  VALUES('target-node','destination','asset-a','192.0.2.28','staging',$1)`, releaseHash([]byte("fixture-target-secret"))); err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ INSERT INTO cmdb_instances(kind,id,payload)
 	assertRows(source, "destination", 0)
 	assertRows(source, "source-app", 1)
 	call("transfer-admin", "destination", -1)
-	if _, err := source.Exec("UPDATE memberships SET role='viewer' WHERE project_id='destination' AND user_id='transfer-admin'"); err != nil {
+	if _, err := source.Exec("UPDATE iam_memberships SET role='viewer' WHERE project_id='destination' AND user_id='transfer-admin'"); err != nil {
 		t.Fatal(err)
 	}
 	call("transfer-admin", "destination", -1)

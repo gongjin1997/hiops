@@ -15,7 +15,6 @@ import (
 	"hiops/internal/delivery"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
-	"hiops/internal/store"
 )
 
 func newMockSaltV535Master(t *testing.T, pingResults map[string]bool, wheelKeys map[string][]string) (*httptest.Server, *sync.Mutex, map[string][]byte) {
@@ -165,7 +164,7 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`master_configs(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
+		if _, err := s.DB.Exec(`INSERT INTO node_salt_masters(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
  VALUES($1,$2,'127.0.0.1','saltuser',$3,'{"eauth":"pam"}','initial-admin','initial-admin') ON CONFLICT (id) DO NOTHING`, masterID, endpoint, secret); err != nil {
 			t.Fatal(err)
 		}
@@ -173,7 +172,7 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
  'id',$1::text,'appid',$2::text,'host_name',$3::text,'host_innerip',$4::text,'pip',$5::text))`, asset, app, host, ip, masterID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
+		if _, err := s.DB.Exec(`INSERT INTO node_salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
  VALUES($1,$2,$3,$4,$5,$6,'initial-admin')`, app, asset, host, ip, masterID, minion); err != nil {
 			t.Fatal(err)
 		}

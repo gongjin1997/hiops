@@ -175,7 +175,7 @@ func evaluatePlatform(ctx context.Context, q authzQueryer, subjectType, subjectI
 	// Bridge legacy users.is_admin when no explicit platform binding was removed.
 	if subjectType == SubjectUser && len(roleIDs) == 0 {
 		var isAdmin bool
-		err := q.QueryRowContext(ctx, `SELECT u.is_admin FROM users u WHERE u.id=$1 AND `+activeLocalAccount, subjectID).Scan(&isAdmin)
+		err := q.QueryRowContext(ctx, `SELECT u.is_admin FROM iam_users u WHERE u.id=$1 AND `+activeLocalAccount, subjectID).Scan(&isAdmin)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return AuthzDecision{}, err
 		}
@@ -209,8 +209,7 @@ SELECT EXISTS(
  SELECT 1 FROM iam_bindings b JOIN iam_role_permissions rp ON rp.role_id=b.role_id
  WHERE b.scope_type='environment' AND rp.permission=ANY($1)
    AND ((b.subject_type=$2 AND b.subject_id=$3) OR (b.subject_type='group' AND b.subject_id=ANY($4)))
-) OR EXISTS(SELECT 1 FROM memberships WHERE user_id=$3 AND role='admin')`,
-				pq.Array(envPerms), subjectType, subjectID, pq.Array(groupIDs)).Scan(&hasAny)
+) OR EXISTS(SELECT 1 FROM iam_memberships WHERE user_id=$3 AND role='admin')`, pq.Array(envPerms), subjectType, subjectID, pq.Array(groupIDs)).Scan(&hasAny)
 			if err != nil {
 				return AuthzDecision{}, err
 			}
@@ -220,8 +219,7 @@ SELECT EXISTS(
  SELECT 1 FROM iam_bindings b JOIN iam_role_permissions rp ON rp.role_id=b.role_id
  WHERE b.scope_type='environment' AND rp.permission=ANY($1)
    AND b.subject_type=$2 AND b.subject_id=$3
-) OR ($2='user' AND EXISTS(SELECT 1 FROM memberships WHERE user_id=$3 AND role='admin'))`,
-				pq.Array(envPerms), subjectType, subjectID).Scan(&hasAny)
+) OR ($2='user' AND EXISTS(SELECT 1 FROM iam_memberships WHERE user_id=$3 AND role='admin'))`, pq.Array(envPerms), subjectType, subjectID).Scan(&hasAny)
 			if err != nil {
 				return AuthzDecision{}, err
 			}
@@ -267,7 +265,7 @@ func evaluateEnvironment(ctx context.Context, q authzQueryer, req AuthzRequest, 
 	// (e.g., direct SQL inserts in legacy fixtures).
 	if req.SubjectType == SubjectUser && !hasBinding {
 		var legacyRole string
-		err := q.QueryRowContext(ctx, `SELECT role FROM memberships WHERE project_id=$1 AND user_id=$2`, req.EnvID, req.SubjectID).Scan(&legacyRole)
+		err := q.QueryRowContext(ctx, `SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, req.EnvID, req.SubjectID).Scan(&legacyRole)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return AuthzDecision{}, err
 		}
@@ -320,7 +318,7 @@ func evaluateEnvironment(ctx context.Context, q authzQueryer, req AuthzRequest, 
 		}
 		if conds["environmentClass"] == "" {
 			var envClass string
-			if err := q.QueryRowContext(ctx, `SELECT coalesce(environment_class,'') FROM projects WHERE id=$1`, req.EnvID).Scan(&envClass); err == nil && envClass != "" {
+			if err := q.QueryRowContext(ctx, `SELECT coalesce(environment_class,'') FROM env_environments WHERE id=$1`, req.EnvID).Scan(&envClass); err == nil && envClass != "" {
 				conds["environmentClass"] = envClass
 			}
 		}
@@ -552,7 +550,7 @@ func (s *Service) EffectivePermissions(ctx context.Context, userID, envID string
 	}
 	if len(pIDs) == 0 {
 		var isAdmin bool
-		if qErr := s.DB.QueryRowContext(ctx, `SELECT is_admin FROM users WHERE id=$1 AND `+activeLocalAccount, userID).Scan(&isAdmin); qErr == nil && isAdmin {
+		if qErr := s.DB.QueryRowContext(ctx, `SELECT is_admin FROM iam_users WHERE id=$1 AND `+activeLocalAccount, userID).Scan(&isAdmin); qErr == nil && isAdmin {
 			if def, ok := BuiltinRoleByCode(RolePlatformAdmin); ok {
 				for _, p := range def.Permissions {
 					pMap[p] = true
@@ -577,7 +575,7 @@ func (s *Service) EffectivePermissions(ctx context.Context, userID, envID string
 		}
 		if !hasBinding {
 			var legacyRole string
-			if qErr := s.DB.QueryRowContext(ctx, `SELECT role FROM memberships WHERE project_id=$1 AND user_id=$2`, envID, userID).Scan(&legacyRole); qErr == nil {
+			if qErr := s.DB.QueryRowContext(ctx, `SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, envID, userID).Scan(&legacyRole); qErr == nil {
 				if code := LegacyMemberRoleToBuiltin(legacyRole); code != "" {
 					eCodes[code] = true
 					if def, ok := BuiltinRoleByCode(code); ok {
@@ -591,7 +589,7 @@ func (s *Service) EffectivePermissions(ctx context.Context, userID, envID string
 		}
 		isEnvAdmin := eCodes[RoleEnvAdmin]
 		var envClass string
-		_ = s.DB.QueryRowContext(ctx, `SELECT coalesce(environment_class,'') FROM projects WHERE id=$1`, envID).Scan(&envClass)
+		_ = s.DB.QueryRowContext(ctx, `SELECT coalesce(environment_class,'') FROM env_environments WHERE id=$1`, envID).Scan(&envClass)
 		baseConds := map[string]string{"environmentClass": envClass}
 		for p := range eMap {
 			if !isEnvAdmin {
@@ -1041,7 +1039,7 @@ func MigrateCMDBRolesToResourceBindingsTx(ctx context.Context, tx *sql.Tx, envID
 			}
 			// Resolve username or user id to users.id if present, otherwise bind by account string.
 			var userID string
-			if err := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE id=$1 OR lower(username)=lower($1) LIMIT 1`, acct).Scan(&userID); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT id FROM iam_users WHERE id=$1 OR lower(username)=lower($1) LIMIT 1`, acct).Scan(&userID); err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
 					userID = acct
 				} else {

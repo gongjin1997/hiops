@@ -15,7 +15,6 @@ import (
 	"hiops/internal/agentproto"
 	deploy "hiops/internal/deploy/contract"
 	execpkg "hiops/internal/exec"
-	"hiops/internal/store"
 )
 
 const stackStatusTimeout = 45
@@ -98,13 +97,13 @@ func (s *Service) queueStackStatus(ctx context.Context, tx *sql.Tx, req deploy.S
 		return deploy.IACScriptRejection("当前账号无权执行本环境的堆栈状态检查")
 	}
 	var node, zone string
-	err = tx.QueryRowContext(ctx, `SELECT id,environment FROM nodes WHERE project_id=$1 AND id=$2 AND name=$3
+	err = tx.QueryRowContext(ctx, `SELECT id,environment FROM node_agents WHERE project_id=$1 AND id=$2 AND name=$3
  AND address=$4 AND disabled_at IS NULL FOR SHARE`, env, rule.Node, rule.Host, rule.Address).Scan(&node, &zone)
 	isAgentNode := err == nil
 	if errors.Is(err, sql.ErrNoRows) {
 		var hasAsset bool
 		if assetErr := tx.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM inventory_assets WHERE project_id=$1 AND retired_at IS NULL
+ SELECT 1 FROM cmdb_inventory_assets WHERE project_id=$1 AND retired_at IS NULL
    AND (name=$2 OR id=$3 OR coalesce(attrs->>'ip','')=$4 OR coalesce(attrs->>'address','')=$4)
 )`, env, req.Host, rule.Node, req.Address).Scan(&hasAsset); assetErr != nil {
 			return assetErr
@@ -117,7 +116,7 @@ func (s *Service) queueStackStatus(ctx context.Context, tx *sql.Tx, req deploy.S
 	}
 	var busy bool
 	fp := stackStatusFingerprint + req.Stack
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`basic_jobs j JOIN `+store.LegacyTablePrefix+`basic_targets t ON t.job=j.job
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_basic_jobs j JOIN ops_basic_targets t ON t.job=j.job
  WHERE j.fingerprint=$1 AND j.deadline>clock_timestamp() AND t.status IN ('queued','running'))`, fp).Scan(&busy)
 	if err != nil {
 		return err
@@ -183,8 +182,7 @@ func (s *Service) queueStackStatus(ctx context.Context, tx *sql.Tx, req deploy.S
 	}
 	if isAgentNode {
 		var exact bool
-		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`basic_targets WHERE job=$1 AND node_id=$2 AND environment=$3)`,
-			req.ID, node, zone).Scan(&exact)
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_basic_targets WHERE job=$1 AND node_id=$2 AND environment=$3)`, req.ID, node, zone).Scan(&exact)
 		if err == nil && !exact {
 			return deploy.IACScriptRejection("堆栈状态检查节点身份已变更")
 		}
@@ -210,7 +208,7 @@ func (s *Service) allowStackStatus(ctx context.Context, tx *sql.Tx, a basicNodeI
 		return false, nil
 	}
 	var owner string
-	err = tx.QueryRowContext(ctx, `SELECT j.requester FROM `+store.LegacyTablePrefix+`basic_jobs j JOIN ops_job_t o ON o.job_oid=j.job
+	err = tx.QueryRowContext(ctx, `SELECT j.requester FROM ops_basic_jobs j JOIN ops_jobs o ON o.job_oid=j.job
  WHERE j.job=$1 AND j.fingerprint=$2 AND o.appid=$3 AND j.deadline>clock_timestamp()`, job, fp, a.App()).Scan(&owner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -232,7 +230,7 @@ func (s *Service) readStackStatus(ctx context.Context, tx *sql.Tx, id, app strin
 	var service agentproto.StackStatusWork
 	err := tx.QueryRowContext(ctx, `SELECT t.status,t.receipt,j.deadline<=clock_timestamp(),coalesce(t.finished_at<=j.deadline,false),
  j.parameters#>>'{stackStatus,environmentId}',j.parameters#>>'{stackStatus,serviceId}',j.parameters#>>'{stackStatus,selector}'
- FROM `+store.LegacyTablePrefix+`basic_targets t JOIN `+store.LegacyTablePrefix+`basic_jobs j ON j.job=t.job JOIN ops_job_t o ON o.job_oid=j.job
+ FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job JOIN ops_jobs o ON o.job_oid=j.job
  WHERE j.job=$1 AND o.appid=$2 AND starts_with(j.fingerprint,$3)`, id, app, stackStatusFingerprint).
 		Scan(&state, &receipt, &expired, &timely, &service.EnvironmentID, &service.ServiceID, &service.Selector)
 	if errors.Is(err, sql.ErrNoRows) {

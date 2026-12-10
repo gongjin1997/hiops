@@ -159,10 +159,10 @@ func (s *NativeService) inventoryRead(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	out := map[string][]json.RawMessage{}
 	for _, v := range []struct{ k, q string }{
-		{"groups", "SELECT id,tree,parent_id AS parent,name,revision FROM inventory_groups WHERE project_id=$1 ORDER BY tree,name,id"},
-		{"models", "SELECT id,name,fields FROM inventory_models WHERE project_id=$1 ORDER BY name,id"},
-		{"assets", `SELECT a.id,a.name,a.external_key AS key,a.model_id AS model,a.environment,a.business_group AS business,a.resource_group AS resource,a.node_id AS node,a.attrs,a.revision,(a.retired_at IS NOT NULL) AS retired,m.name AS "modelName" FROM inventory_assets a JOIN inventory_models m ON (m.project_id,m.id)=(a.project_id,a.model_id) WHERE a.project_id=$1 ORDER BY a.name,a.id`},
-		{"requests", `SELECT q.id,q.asset_id AS asset,a.name AS "assetName",q.requester,u.name AS "requesterName",q.purpose,q.state,q.revision,q.reason,q.updated_at AS "updatedAt" FROM inventory_requests q JOIN inventory_assets a ON (a.project_id,a.id)=(q.project_id,q.asset_id) JOIN users u ON u.id=q.requester WHERE q.project_id=$1 ORDER BY q.updated_at DESC,q.id`}} {
+		{"groups", "SELECT id,tree,parent_id AS parent,name,revision FROM cmdb_inventory_groups WHERE project_id=$1 ORDER BY tree,name,id"},
+		{"models", "SELECT id,name,fields FROM cmdb_inventory_models WHERE project_id=$1 ORDER BY name,id"},
+		{"assets", `SELECT a.id,a.name,a.external_key AS key,a.model_id AS model,a.environment,a.business_group AS business,a.resource_group AS resource,a.node_id AS node,a.attrs,a.revision,(a.retired_at IS NOT NULL) AS retired,m.name AS "modelName" FROM cmdb_inventory_assets a JOIN cmdb_inventory_models m ON (m.project_id,m.id)=(a.project_id,a.model_id) WHERE a.project_id=$1 ORDER BY a.name,a.id`},
+		{"requests", `SELECT q.id,q.asset_id AS asset,a.name AS "assetName",q.requester,u.name AS "requesterName",q.purpose,q.state,q.revision,q.reason,q.updated_at AS "updatedAt" FROM approval_resource_requests q JOIN cmdb_inventory_assets a ON (a.project_id,a.id)=(q.project_id,q.asset_id) JOIN iam_users u ON u.id=q.requester WHERE q.project_id=$1 ORDER BY q.updated_at DESC,q.id`}} {
 		out[v.k], e = store.ProjectRows(ctx, tx, v.q, r.PathValue("project"))
 		if e != nil {
 			inventoryError(w, e)
@@ -186,7 +186,7 @@ func (s *NativeService) inventoryHistory(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	defer tx.Rollback()
-	out, e := store.ProjectRows(ctx, tx, `SELECT e.id AS seq,e.action,COALESCE(e.detail->>'reason','') AS reason,COALESCE(NULLIF(e.detail->>'revision','')::int,1) AS revision,e.occurred_at AS at,COALESCE(u.name,NULLIF(e.actor_name,''),e.actor_id) AS actor FROM audit_env_events e LEFT JOIN users u ON u.id=e.actor_id WHERE e.project_id=$1 AND e.resource_id=$2 ORDER BY e.id`, r.PathValue("project"), r.PathValue("object"))
+	out, e := store.ProjectRows(ctx, tx, `SELECT e.id AS seq,e.action,COALESCE(e.detail->>'reason','') AS reason,COALESCE(NULLIF(e.detail->>'revision','')::int,1) AS revision,e.occurred_at AS at,COALESCE(u.name,NULLIF(e.actor_name,''),e.actor_id) AS actor FROM audit_env_events e LEFT JOIN iam_users u ON u.id=e.actor_id WHERE e.project_id=$1 AND e.resource_id=$2 ORDER BY e.id`, r.PathValue("project"), r.PathValue("object"))
 	if e != nil {
 		inventoryError(w, e)
 		return
@@ -241,7 +241,7 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 	raw, _ := json.Marshal(c)
 	fp := release.ReleaseHash(raw)
 	var prior, id string
-	e = tx.QueryRowContext(ctx, "SELECT fingerprint,result FROM inventory_commands WHERE project_id=$1 AND actor=$2 AND intent_key=$3", p, a.ID, key).Scan(&prior, &id)
+	e = tx.QueryRowContext(ctx, "SELECT fingerprint,result FROM cmdb_command_keys WHERE project_id=$1 AND actor=$2 AND intent_key=$3", p, a.ID, key).Scan(&prior, &id)
 	if e == nil {
 		if prior != fp {
 			httpx.Fail(w, 409, "同一请求键对应不同操作")
@@ -269,11 +269,11 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 			httpx.Fail(w, 422, "拓扑树类型无效")
 			return
 		}
-		_, e = tx.ExecContext(ctx, "INSERT INTO inventory_groups(project_id,id,tree,parent_id,name) VALUES($1,$2,$3,NULLIF($4,''),$5)", p, id, c.Tree, c.Parent, c.Name)
+		_, e = tx.ExecContext(ctx, "INSERT INTO cmdb_inventory_groups(project_id,id,tree,parent_id,name) VALUES($1,$2,$3,NULLIF($4,''),$5)", p, id, c.Tree, c.Parent, c.Name)
 	case "group.move":
 		id = c.ID
 		var cycle bool
-		e = tx.QueryRowContext(ctx, `WITH RECURSIVE below(id) AS (SELECT id FROM inventory_groups WHERE project_id=$1 AND id=$2 UNION SELECT g.id FROM inventory_groups g JOIN below b ON g.parent_id=b.id WHERE g.project_id=$1) SELECT EXISTS(SELECT 1 FROM below WHERE id=$3)`, p, id, c.Parent).Scan(&cycle)
+		e = tx.QueryRowContext(ctx, `WITH RECURSIVE below(id) AS (SELECT id FROM cmdb_inventory_groups WHERE project_id=$1 AND id=$2 UNION SELECT g.id FROM cmdb_inventory_groups g JOIN below b ON g.parent_id=b.id WHERE g.project_id=$1) SELECT EXISTS(SELECT 1 FROM below WHERE id=$3)`, p, id, c.Parent).Scan(&cycle)
 		if e != nil {
 			break
 		}
@@ -281,7 +281,7 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 			httpx.Fail(w, 409, "移动会形成拓扑环")
 			return
 		}
-		e = tx.QueryRowContext(ctx, "UPDATE inventory_groups SET parent_id=NULLIF($3,''),revision=revision+1 WHERE project_id=$1 AND id=$2 AND revision=$4 RETURNING revision", p, id, c.Parent, c.Revision).Scan(&rev)
+		e = tx.QueryRowContext(ctx, "UPDATE cmdb_inventory_groups SET parent_id=NULLIF($3,''),revision=revision+1 WHERE project_id=$1 AND id=$2 AND revision=$4 RETURNING revision", p, id, c.Parent, c.Revision).Scan(&rev)
 		if errors.Is(e, sql.ErrNoRows) {
 			e = httpx.ReleaseConflict("分组不存在或修订已变化")
 		}
@@ -293,10 +293,10 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 			c.Fields = []invField{}
 		}
 		b, _ := json.Marshal(c.Fields)
-		_, e = tx.ExecContext(ctx, "INSERT INTO inventory_models VALUES($1,$2,$3,$4)", p, id, c.Name, string(b))
+		_, e = tx.ExecContext(ctx, "INSERT INTO cmdb_inventory_models VALUES($1,$2,$3,$4)", p, id, c.Name, string(b))
 	case "asset.create", "asset.update":
 		var fields []byte
-		e = tx.QueryRowContext(ctx, "SELECT fields FROM inventory_models WHERE project_id=$1 AND id=$2", p, c.Model).Scan(&fields)
+		e = tx.QueryRowContext(ctx, "SELECT fields FROM cmdb_inventory_models WHERE project_id=$1 AND id=$2", p, c.Model).Scan(&fields)
 		if e != nil {
 			break
 		}
@@ -313,7 +313,7 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 		}
 		if c.Node != "" {
 			var b bool
-			e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM nodes WHERE project_id=$1 AND id=$2 AND environment=$3 AND disabled_at IS NULL)", p, c.Node, c.Environment).Scan(&b)
+			e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM node_agents WHERE project_id=$1 AND id=$2 AND environment=$3 AND disabled_at IS NULL)", p, c.Node, c.Environment).Scan(&b)
 			if e != nil {
 				break
 			}
@@ -327,10 +327,10 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 		}
 		b, _ := json.Marshal(c.Attrs)
 		if c.Action == "asset.create" {
-			_, e = tx.ExecContext(ctx, `INSERT INTO inventory_assets(project_id,id,model_id,name,external_key,environment,business_group,resource_group,node_id,attrs) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,''),$10)`, p, id, c.Model, c.Name, c.Key, c.Environment, c.Business, c.Resource, c.Node, string(b))
+			_, e = tx.ExecContext(ctx, `INSERT INTO cmdb_inventory_assets(project_id,id,model_id,name,external_key,environment,business_group,resource_group,node_id,attrs) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,''),$10)`, p, id, c.Model, c.Name, c.Key, c.Environment, c.Business, c.Resource, c.Node, string(b))
 		} else {
 			id = c.ID
-			e = tx.QueryRowContext(ctx, `UPDATE inventory_assets SET name=$4,business_group=$5,resource_group=$6,attrs=$7,revision=revision+1 WHERE project_id=$1 AND id=$2 AND revision=$3 AND retired_at IS NULL AND model_id=$8 AND external_key=$9 AND environment=$10 AND COALESCE(node_id,'')=$11 RETURNING revision`, p, id, c.Revision, c.Name, c.Business, c.Resource, string(b), c.Model, c.Key, c.Environment, c.Node).Scan(&rev)
+			e = tx.QueryRowContext(ctx, `UPDATE cmdb_inventory_assets SET name=$4,business_group=$5,resource_group=$6,attrs=$7,revision=revision+1 WHERE project_id=$1 AND id=$2 AND revision=$3 AND retired_at IS NULL AND model_id=$8 AND external_key=$9 AND environment=$10 AND COALESCE(node_id,'')=$11 RETURNING revision`, p, id, c.Revision, c.Name, c.Business, c.Resource, string(b), c.Model, c.Key, c.Environment, c.Node).Scan(&rev)
 			if errors.Is(e, sql.ErrNoRows) {
 				e = httpx.ReleaseConflict("资产修订或不可变标识不匹配")
 			}
@@ -339,18 +339,18 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 		id = c.ID
 		var held bool
 		e = tx.QueryRowContext(ctx, `SELECT
-			EXISTS(SELECT 1 FROM inventory_requests WHERE project_id=$1 AND asset_id=$2 AND state IN('requested','assigned'))
-			OR EXISTS(SELECT 1 FROM inventory_assets a JOIN relay_release_tasks t ON t.node_id=a.node_id WHERE a.project_id=$1 AND a.id=$2 AND t.status IN('queued','running'))
-			OR EXISTS(SELECT 1 FROM inventory_assets a JOIN relay_node_lifecycle l ON l.node_id=a.node_id WHERE a.project_id=$1 AND a.id=$2 AND l.status IN('queued','leased'))
-			OR EXISTS(SELECT 1 FROM inventory_assets a JOIN relay_node_agent_installs i ON i.node_id=a.node_id WHERE a.project_id=$1 AND a.id=$2 AND i.status IN('queued','leased'))`, p, id).Scan(&held)
+			EXISTS(SELECT 1 FROM approval_resource_requests WHERE project_id=$1 AND asset_id=$2 AND state IN('requested','assigned'))
+			OR EXISTS(SELECT 1 FROM cmdb_inventory_assets a JOIN release_tasks t ON t.node_id=a.node_id WHERE a.project_id=$1 AND a.id=$2 AND t.status IN('queued','running'))
+			OR EXISTS(SELECT 1 FROM cmdb_inventory_assets a JOIN node_service_operations l ON l.node_id=a.node_id WHERE a.project_id=$1 AND a.id=$2 AND l.status IN('queued','leased'))
+			OR EXISTS(SELECT 1 FROM cmdb_inventory_assets a JOIN node_agent_installs i ON i.node_id=a.node_id WHERE a.project_id=$1 AND a.id=$2 AND i.status IN('queued','leased'))`, p, id).Scan(&held)
 		if e != nil {
 			break
 		}
 		if !held {
-			basicTable := store.LegacyTablePrefix + "basic_targets"
+			basicTable := "ops_basic_targets"
 			if tableExistsIn(ctx, tx, basicTable) {
 				e = tx.QueryRowContext(ctx, `SELECT EXISTS(
-					SELECT 1 FROM inventory_assets a JOIN `+basicTable+` t ON t.node_id=a.node_id
+					SELECT 1 FROM cmdb_inventory_assets a JOIN `+basicTable+` t ON t.node_id=a.node_id
 					WHERE a.project_id=$1 AND a.id=$2 AND t.status IN('queued','running')
 				)`, p, id).Scan(&held)
 				if e != nil {
@@ -362,18 +362,18 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 			e = httpx.ReleaseConflict("资产仍有关联申请、分配或发布任务")
 			break
 		}
-		e = tx.QueryRowContext(ctx, "UPDATE inventory_assets SET retired_at=now(),revision=revision+1 WHERE project_id=$1 AND id=$2 AND revision=$3 AND retired_at IS NULL RETURNING revision", p, id, c.Revision).Scan(&rev)
+		e = tx.QueryRowContext(ctx, "UPDATE cmdb_inventory_assets SET retired_at=now(),revision=revision+1 WHERE project_id=$1 AND id=$2 AND revision=$3 AND retired_at IS NULL RETURNING revision", p, id, c.Revision).Scan(&rev)
 		if errors.Is(e, sql.ErrNoRows) {
 			e = httpx.ReleaseConflict("资产修订已变化或已退役")
 			break
 		}
 		if e == nil {
-			_, e = tx.ExecContext(ctx, `UPDATE nodes SET retired_at=COALESCE(retired_at,now())
-				WHERE project_id=$1 AND id=(SELECT node_id FROM inventory_assets WHERE project_id=$1 AND id=$2 AND node_id IS NOT NULL)`, p, id)
+			_, e = tx.ExecContext(ctx, `UPDATE node_agents SET retired_at=COALESCE(retired_at,now())
+				WHERE project_id=$1 AND id=(SELECT node_id FROM cmdb_inventory_assets WHERE project_id=$1 AND id=$2 AND node_id IS NOT NULL)`, p, id)
 		}
 	case "request.create":
 		var exists bool
-		e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM inventory_assets WHERE project_id=$1 AND id=$2 AND retired_at IS NULL)", p, c.Asset).Scan(&exists)
+		e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM cmdb_inventory_assets WHERE project_id=$1 AND id=$2 AND retired_at IS NULL)", p, c.Asset).Scan(&exists)
 		if e != nil {
 			break
 		}
@@ -381,12 +381,12 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 			e = httpx.ChangeBad("资产不可申请")
 			break
 		}
-		_, e = tx.ExecContext(ctx, `INSERT INTO inventory_requests(project_id,id,asset_id,requester,purpose,state,actor,reason) VALUES($1,$2,$3,$4,$5,'requested',$4,$5)`, p, id, c.Asset, a.ID, c.Reason)
+		_, e = tx.ExecContext(ctx, `INSERT INTO approval_resource_requests(project_id,id,asset_id,requester,purpose,state,actor,reason) VALUES($1,$2,$3,$4,$5,'requested',$4,$5)`, p, id, c.Asset, a.ID, c.Reason)
 	default:
 		id = c.ID
 		var old, requester string
 		var revision int
-		e = tx.QueryRowContext(ctx, "SELECT state,requester,revision FROM inventory_requests WHERE project_id=$1 AND id=$2 FOR UPDATE", p, id).Scan(&old, &requester, &revision)
+		e = tx.QueryRowContext(ctx, "SELECT state,requester,revision FROM approval_resource_requests WHERE project_id=$1 AND id=$2 FOR UPDATE", p, id).Scan(&old, &requester, &revision)
 		if e != nil {
 			break
 		}
@@ -426,10 +426,10 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 			e = httpx.ReleaseConflict("资源申请状态不允许此操作")
 			break
 		}
-		e = tx.QueryRowContext(ctx, "UPDATE inventory_requests SET state=$3,actor=$4,reason=$5,revision=revision+1,updated_at=now() WHERE project_id=$1 AND id=$2 RETURNING revision", p, id, next, a.ID, c.Reason).Scan(&rev)
+		e = tx.QueryRowContext(ctx, "UPDATE approval_resource_requests SET state=$3,actor=$4,reason=$5,revision=revision+1,updated_at=now() WHERE project_id=$1 AND id=$2 RETURNING revision", p, id, next, a.ID, c.Reason).Scan(&rev)
 	}
 	if e == nil {
-		_, e = tx.ExecContext(ctx, "INSERT INTO inventory_commands VALUES($1,$2,$3,$4,$5)", p, a.ID, key, fp, id)
+		_, e = tx.ExecContext(ctx, "INSERT INTO cmdb_command_keys VALUES($1,$2,$3,$4,$5)", p, a.ID, key, fp, id)
 	}
 	if e == nil {
 		e = audit.RecordEnv(ctx, tx, audit.Event{
@@ -467,10 +467,10 @@ func (s *NativeService) operationsRead(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	rows, e := s.DB.QueryContext(ctx, `
-SELECT 'node',id,name,'stale',last_seen FROM nodes WHERE project_id=$1 AND disabled_at IS NULL AND last_seen<now()-interval '2 minutes'
-UNION ALL SELECT 'release',id,name,status,updated_at FROM relay_releases WHERE project_id=$1 AND status='failed' AND updated_at>=now()-interval '7 days'
-UNION ALL SELECT 'task',t.id,n.name,'uncertain',t.updated_at FROM relay_release_tasks t JOIN relay_releases r ON r.id=t.release_id JOIN nodes n ON n.id=t.node_id WHERE r.project_id=$1 AND t.result_uncertain
-UNION ALL SELECT 'change',id,spec->>'name',state,updated_at FROM change_plans WHERE project_id=$1 AND state IN('failed','review','paused') ORDER BY 5 DESC LIMIT 300`, r.PathValue("project"))
+SELECT 'node',id,name,'stale',last_seen FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND last_seen<now()-interval '2 minutes'
+UNION ALL SELECT 'release',id,name,status,updated_at FROM release_records WHERE project_id=$1 AND status='failed' AND updated_at>=now()-interval '7 days'
+UNION ALL SELECT 'task',t.id,n.name,'uncertain',t.updated_at FROM release_tasks t JOIN release_records r ON r.id=t.release_id JOIN node_agents n ON n.id=t.node_id WHERE r.project_id=$1 AND t.result_uncertain
+UNION ALL SELECT 'change',id,spec->>'name',state,updated_at FROM release_change_plans WHERE project_id=$1 AND state IN('failed','review','paused') ORDER BY 5 DESC LIMIT 300`, r.PathValue("project"))
 	if e != nil {
 		inventoryError(w, e)
 		return

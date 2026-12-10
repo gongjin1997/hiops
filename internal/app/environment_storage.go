@@ -262,7 +262,7 @@ func environmentNamespace(base, id string) string {
 func environmentStorageVersion(ctx context.Context, tx *sql.Tx, id, namespace string) (int, error) {
 	var prior int
 	var registered string
-	err := tx.QueryRowContext(ctx, "SELECT namespace,schema_version FROM "+store.LegacyTablePrefix+"environment_storage WHERE environment_id=$1", id).
+	err := tx.QueryRowContext(ctx, "SELECT namespace,schema_version FROM env_storages WHERE environment_id=$1", id).
 		Scan(&registered, &prior)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
@@ -292,7 +292,7 @@ func ensureEnvironmentStorageTx(ctx context.Context, tx *sql.Tx, id, namespace s
 	}
 	schema := pq.QuoteIdentifier(namespace)
 	// Register in the central schema before changing the transaction search path.
-	_, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`environment_storage(environment_id,namespace,schema_version) VALUES($1,$2,$3)
+	_, err = tx.ExecContext(ctx, `INSERT INTO env_storages(environment_id,namespace,schema_version) VALUES($1,$2,$3)
 	 ON CONFLICT(environment_id) DO UPDATE SET schema_version=EXCLUDED.schema_version`, id, namespace, latest)
 	if err != nil {
 		return err
@@ -325,7 +325,7 @@ func (s *Server) roleEnvironmentSQL(ctx context.Context, tx *sql.Tx, project str
 		return fn()
 	}
 	var namespace string
-	if err := tx.QueryRowContext(ctx, "SELECT namespace FROM "+store.LegacyTablePrefix+"environment_storage WHERE environment_id=$1", project).Scan(&namespace); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT namespace FROM env_storages WHERE environment_id=$1", project).Scan(&namespace); err != nil {
 		return err
 	}
 	return withEnvironmentTables(ctx, tx, namespace, fn)
@@ -337,7 +337,7 @@ func (s *Server) withEnvTablesTx(ctx context.Context, tx *sql.Tx, project string
 		return fn()
 	}
 	var namespace string
-	err := tx.QueryRowContext(ctx, "SELECT namespace FROM "+store.LegacyTablePrefix+"environment_storage WHERE environment_id=$1", project).Scan(&namespace)
+	err := tx.QueryRowContext(ctx, "SELECT namespace FROM env_storages WHERE environment_id=$1", project).Scan(&namespace)
 	if errors.Is(err, sql.ErrNoRows) {
 		if !createIfMissing {
 			return fn()
@@ -364,7 +364,7 @@ func (s *Server) cmdbTransferTarget(ctx context.Context, r *http.Request, reques
 	}
 	// Require destination membership before opening or provisioning its data namespace.
 	var role string
-	if err := root.DB.QueryRowContext(ctx, `SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
+	if err := root.DB.QueryRowContext(ctx, `SELECT m.role FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
 WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active'`, environment, actor).Scan(&role); err != nil || role != "admin" {
 		return errors.New("当前账号无权写入目标环境")
 	}
@@ -381,7 +381,7 @@ WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active'`, environme
 		return err
 	}
 	defer tx.Rollback()
-	if err := tx.QueryRowContext(ctx, `SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
+	if err := tx.QueryRowContext(ctx, `SELECT m.role FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
 WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active' FOR SHARE OF m,u`, environment, actor).Scan(&role); err != nil || role != "admin" {
 		return errors.New("当前账号无权写入目标环境")
 	}

@@ -136,7 +136,7 @@ func removeStagedPartFile(relPath string) {
 
 func loadOrderedManualParts(ctx context.Context, tx *sql.Tx, app, user, token string) ([]stagedPartRef, int64, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT coalesce(stage_path,''), size_bytes, contents
-FROM `+store.LegacyTablePrefix+`manual_part
+FROM delivery_manual_parts
 WHERE (app,actor,token)=($1,$2,$3)
 ORDER BY part_index, seq`, app, user, token)
 	if err != nil {
@@ -387,7 +387,7 @@ func (s service) acceptManualPart(r *http.Request, opts wire.Options, p manualPa
 		}
 	}
 
-	_, e = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`manual_upload(app,actor,token,indexed,version) VALUES($1,$2,$3,$5,coalesce(nullif($4::text,''),to_char(clock_timestamp(),'YYYY-MM-DD_HH24MISSMS'))) ON CONFLICT DO NOTHING`, app, user, p.token, p.version, p.index != nil)
+	_, e = tx.ExecContext(ctx, `INSERT INTO delivery_manual_uploads(app,actor,token,indexed,version) VALUES($1,$2,$3,$5,coalesce(nullif($4::text,''),to_char(clock_timestamp(),'YYYY-MM-DD_HH24MISSMS'))) ON CONFLICT DO NOTHING`, app, user, p.token, p.version, p.index != nil)
 	if e != nil {
 		return nil, e
 	}
@@ -395,7 +395,7 @@ func (s service) acceptManualPart(r *http.Request, opts wire.Options, p manualPa
 	var indexed bool
 	var id sql.NullString
 	var finalHash []byte
-	e = tx.QueryRowContext(ctx, `SELECT version,origin,record_id,last_hash,indexed FROM `+store.LegacyTablePrefix+`manual_upload WHERE (app,actor,token)=($1,$2,$3) FOR UPDATE`, app, user, p.token).Scan(&version, &origin, &id, &finalHash, &indexed)
+	e = tx.QueryRowContext(ctx, `SELECT version,origin,record_id,last_hash,indexed FROM delivery_manual_uploads WHERE (app,actor,token)=($1,$2,$3) FOR UPDATE`, app, user, p.token).Scan(&version, &origin, &id, &finalHash, &indexed)
 	if e != nil {
 		return nil, e
 	}
@@ -427,8 +427,7 @@ func (s service) acceptManualPart(r *http.Request, opts wire.Options, p manualPa
 	if p.partKey != "" {
 		key = p.partKey
 	}
-	res, e := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`manual_part(app,actor,token,part_key,sha,contents,part_index,size_bytes,stage_path) VALUES($1,$2,$3,$4,$5,''::bytea,$6,$7,$8) ON CONFLICT(app,actor,token,part_key) DO NOTHING`,
-		app, user, p.token, key, p.hash, p.index, int64(len(p.bytes)), stagePath)
+	res, e := tx.ExecContext(ctx, `INSERT INTO delivery_manual_parts(app,actor,token,part_key,sha,contents,part_index,size_bytes,stage_path) VALUES($1,$2,$3,$4,$5,''::bytea,$6,$7,$8) ON CONFLICT(app,actor,token,part_key) DO NOTHING`, app, user, p.token, key, p.hash, p.index, int64(len(p.bytes)), stagePath)
 	if e != nil {
 		return nil, e
 	}
@@ -437,14 +436,14 @@ func (s service) acceptManualPart(r *http.Request, opts wire.Options, p manualPa
 		removeStagedPartFile(stagePath)
 		stagedFileToCleanup = ""
 		var digest []byte
-		if e = tx.QueryRowContext(ctx, "SELECT sha FROM "+store.LegacyTablePrefix+"manual_part WHERE (app,actor,token,part_key)=($1,$2,$3,$4)", app, user, p.token, p.partKey).Scan(&digest); e != nil {
+		if e = tx.QueryRowContext(ctx, "SELECT sha FROM delivery_manual_parts WHERE (app,actor,token,part_key)=($1,$2,$3,$4)", app, user, p.token, p.partKey).Scan(&digest); e != nil {
 			return nil, e
 		}
 		if !bytes.Equal(digest, p.hash) {
 			return nil, wire.RuleArgumentError("重复分片内容不一致")
 		}
 	}
-	if _, e = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`manual_upload SET updated_at=clock_timestamp() WHERE (app,actor,token)=($1,$2,$3)`, app, user, p.token); e != nil {
+	if _, e = tx.ExecContext(ctx, `UPDATE delivery_manual_uploads SET updated_at=clock_timestamp() WHERE (app,actor,token)=($1,$2,$3)`, app, user, p.token); e != nil {
 		return nil, e
 	}
 	if p.name == "" {
@@ -456,7 +455,7 @@ func (s service) acceptManualPart(r *http.Request, opts wire.Options, p manualPa
 	}
 	if indexed {
 		var contiguous bool
-		if e = tx.QueryRowContext(ctx, "SELECT min(part_index) IN (0,1) AND max(part_index)=$4 AND max(part_index)-min(part_index)+1=count(*) FROM "+store.LegacyTablePrefix+"manual_part WHERE (app,actor,token)=($1,$2,$3)", app, user, p.token, *p.index).Scan(&contiguous); e != nil {
+		if e = tx.QueryRowContext(ctx, "SELECT min(part_index) IN (0,1) AND max(part_index)=$4 AND max(part_index)-min(part_index)+1=count(*) FROM delivery_manual_parts WHERE (app,actor,token)=($1,$2,$3)", app, user, p.token, *p.index).Scan(&contiguous); e != nil {
 			return nil, e
 		}
 		if !contiguous {
@@ -469,7 +468,7 @@ func (s service) acceptManualPart(r *http.Request, opts wire.Options, p manualPa
 		return nil, e
 	}
 	var occupied bool
-	e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`manual_upload WHERE app=$1 AND version=$4 AND origin=$5 AND record_id IS NULL AND (actor,token)<>($2,$3))`, app, user, p.token, version, p.name).Scan(&occupied)
+	e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_manual_uploads WHERE app=$1 AND version=$4 AND origin=$5 AND record_id IS NULL AND (actor,token)<>($2,$3))`, app, user, p.token, version, p.name).Scan(&occupied)
 	if e != nil {
 		return nil, e
 	}
@@ -502,7 +501,7 @@ func (s service) acceptManualPart(r *http.Request, opts wire.Options, p manualPa
 	}
 	// Freeze the complete byte sequence and generated version before contacting storage.
 	// A missing acknowledgement leaves the same signed object key available for retry.
-	if _, e = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"manual_upload SET origin=$4,last_hash=$5 WHERE (app,actor,token)=($1,$2,$3)", app, user, p.token, p.name, p.hash); e != nil {
+	if _, e = tx.ExecContext(ctx, "UPDATE delivery_manual_uploads SET origin=$4,last_hash=$5 WHERE (app,actor,token)=($1,$2,$3)", app, user, p.token, p.name, p.hash); e != nil {
 		return nil, e
 	}
 	if e = tx.Commit(); e != nil {
@@ -527,7 +526,7 @@ func (s service) publishManualPart(r *http.Request, opts wire.Options, p manualP
 	}
 	defer tx.Rollback()
 	var id sql.NullString
-	e = tx.QueryRowContext(ctx, `SELECT record_id FROM `+store.LegacyTablePrefix+`manual_upload WHERE (app,actor,token,version,origin,last_hash)=($1,$2,$3,$4,$5,$6) FOR UPDATE`, app, user, p.token, version, p.name, p.hash).Scan(&id)
+	e = tx.QueryRowContext(ctx, `SELECT record_id FROM delivery_manual_uploads WHERE (app,actor,token,version,origin,last_hash)=($1,$2,$3,$4,$5,$6) FOR UPDATE`, app, user, p.token, version, p.name, p.hash).Scan(&id)
 	if e != nil {
 		return nil, e
 	}
@@ -608,10 +607,10 @@ func (s service) publishManualPart(r *http.Request, opts wire.Options, p manualP
 			return nil, e
 		}
 	}
-	if _, e = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"manual_upload SET record_id=$4 WHERE (app,actor,token)=($1,$2,$3)", app, user, p.token, newID); e != nil {
+	if _, e = tx.ExecContext(ctx, "UPDATE delivery_manual_uploads SET record_id=$4 WHERE (app,actor,token)=($1,$2,$3)", app, user, p.token, newID); e != nil {
 		return nil, e
 	}
-	if _, e = tx.ExecContext(ctx, "DELETE FROM "+store.LegacyTablePrefix+"manual_part WHERE (app,actor,token)=($1,$2,$3)", app, user, p.token); e != nil {
+	if _, e = tx.ExecContext(ctx, "DELETE FROM delivery_manual_parts WHERE (app,actor,token)=($1,$2,$3)", app, user, p.token); e != nil {
 		return nil, e
 	}
 	if r.PathValue("project") != "" {

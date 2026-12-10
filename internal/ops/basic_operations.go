@@ -114,7 +114,7 @@ func (s opsService) scriptLibrary(w http.ResponseWriter, r *http.Request) {
 			basicResponse(w, httpx.Failed("分页或脚本查询参数错误"), nil)
 			return
 		}
-		obj, err := httpx.SystemList(r.Context(), s.db, pg, scriptProjection, `FROM ops_script_t WHERE appid=$1 AND ($2='' OR id=$2) AND ($3='' OR position($3 in script_name)>0)`, "created_date DESC NULLS LAST,id", v.App, q.Get("id"), name)
+		obj, err := httpx.SystemList(r.Context(), s.db, pg, scriptProjection, `FROM ops_scripts WHERE appid=$1 AND ($2='' OR id=$2) AND ($3='' OR position($3 in script_name)>0)`, "created_date DESC NULLS LAST,id", v.App, q.Get("id"), name)
 		if err == nil {
 			delete(obj, "status")
 			total := obj["total"].(int64)
@@ -194,7 +194,7 @@ func (s opsService) mutateScript(w http.ResponseWriter, r *http.Request, v httpx
 			if id == "" {
 				return httpx.Failed("id不能为空"), nil
 			}
-			result, err := tx.ExecContext(ctx, "DELETE FROM ops_script_t WHERE appid=$1 AND id=$2", v.App, id)
+			result, err := tx.ExecContext(ctx, "DELETE FROM ops_scripts WHERE appid=$1 AND id=$2", v.App, id)
 			if err != nil {
 				return nil, err
 			}
@@ -214,7 +214,7 @@ func (s opsService) mutateScript(w http.ResponseWriter, r *http.Request, v httpx
 		target = strings.Join(ids, ",")
 	} else {
 		var duplicate bool
-		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM ops_script_t WHERE appid=$1 AND script_name=$2 AND id<>$3)", v.App, row.Name, row.ID).Scan(&duplicate); err != nil {
+		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE appid=$1 AND script_name=$2 AND id<>$3)", v.App, row.Name, row.ID).Scan(&duplicate); err != nil {
 			return nil, err
 		}
 		if duplicate {
@@ -237,9 +237,8 @@ func (s opsService) mutateScript(w http.ResponseWriter, r *http.Request, v httpx
 			if rerr != nil {
 				return nil, rerr
 			}
-			_, err = tx.ExecContext(ctx, `INSERT INTO ops_script_t(id,appid,script_name,script_desc,type,content,sha256,parameters,grade,script_status,registry_revision,created_by,created_date,last_updated_by,last_updated_date)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now(),$12,now())`,
-				row.ID, v.App, row.Name, row.Description, row.Type, row.Content, digest, string(params), row.Grade, ScriptStatusDraft, rev, v.ID)
+			_, err = tx.ExecContext(ctx, `INSERT INTO ops_scripts(id,appid,script_name,script_desc,type,content,sha256,parameters,grade,script_status,registry_revision,created_by,created_date,last_updated_by,last_updated_date)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now(),$12,now())`, row.ID, v.App, row.Name, row.Description, row.Type, row.Content, digest, string(params), row.Grade, ScriptStatusDraft, rev, v.ID)
 		} else {
 			// Legacy script edits go through the same approval reset guard as the /api/v1 draft flow:
 			// modifying content, type, or parameters resets an approved/pending/revoked/unconfirmed
@@ -248,7 +247,7 @@ func (s opsService) mutateScript(w http.ResponseWriter, r *http.Request, v httpx
 			var oldStatus sql.NullString
 			var oldRev int64
 			err = tx.QueryRowContext(ctx, `SELECT coalesce(type,''), coalesce(content,''), coalesce(parameters,''), coalesce(sha256,''), script_status, coalesce(registry_revision,1)
- FROM ops_script_t WHERE id=$1 AND appid=$2`, row.ID, v.App).Scan(&oldType, &oldContent, &oldParams, &oldDigest, &oldStatus, &oldRev)
+ FROM ops_scripts WHERE id=$1 AND appid=$2`, row.ID, v.App).Scan(&oldType, &oldContent, &oldParams, &oldDigest, &oldStatus, &oldRev)
 			if errors.Is(err, sql.ErrNoRows) {
 				return httpx.Failed("脚本不存在"), nil
 			}
@@ -269,12 +268,12 @@ func (s opsService) mutateScript(w http.ResponseWriter, r *http.Request, v httpx
 				}
 			}
 			if clearApproval {
-				_, err = tx.ExecContext(ctx, `UPDATE ops_script_t
+				_, err = tx.ExecContext(ctx, `UPDATE ops_scripts
  SET script_name=$3,script_desc=coalesce($4,script_desc),type=$5,content=$6,sha256=$7,parameters=$8,grade=$9,
      script_status=$10,approved_by='',approved_at=NULL,registry_revision=$11,last_updated_by=$12,last_updated_date=now()
  WHERE id=$1 AND appid=$2`, row.ID, v.App, row.Name, row.Description, row.Type, row.Content, digest, string(params), row.Grade, nextStatus, nextRev, v.ID)
 			} else {
-				_, err = tx.ExecContext(ctx, `UPDATE ops_script_t
+				_, err = tx.ExecContext(ctx, `UPDATE ops_scripts
  SET script_name=$3,script_desc=coalesce($4,script_desc),type=$5,content=$6,sha256=$7,parameters=$8,grade=$9,
      script_status=$10,registry_revision=$11,last_updated_by=$12,last_updated_date=now()
  WHERE id=$1 AND appid=$2`, row.ID, v.App, row.Name, row.Description, row.Type, row.Content, digest, string(params), row.Grade, nextStatus, nextRev, v.ID)
@@ -300,15 +299,15 @@ func (s opsService) jobDetails(w http.ResponseWriter, r *http.Request) {
 	const jobQuery = `SELECT jsonb_strip_nulls(jsonb_build_object('jobOid',j.job_oid,'jobName',j.job_name,'appid',j.appid,'jobGroup',j.job_group,'status',j.status,
  'exceApp',j.exce_app,'content',j.content,'timeout',j.timeout,'startTime',j.start_time,'createdBy',j.created_by,'createdDate',j.created_date,
  'lastUpdatedBy',j.last_updated_by,'lastUpdatedDate',j.last_updated_date,'nodes',j.nodes,'edges',j.edges,'globalParams',j.global_params,
- 'applyType',j.apply_type,'fourName',j.four_name,'runningLog',coalesce((SELECT nullif(running_log,'')::jsonb FROM ops_job_log_t WHERE job_oid=j.job_oid ORDER BY created_date DESC NULLS LAST,id LIMIT 1),'[]'::jsonb),
+ 'applyType',j.apply_type,'fourName',j.four_name,'runningLog',coalesce((SELECT nullif(running_log,'')::jsonb FROM ops_job_logs WHERE job_oid=j.job_oid ORDER BY created_date DESC NULLS LAST,id LIMIT 1),'[]'::jsonb),
  'taskList',coalesce((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id',t.id,'jobOid',t.job_oid,'taskType',t.task_type,'orderByTask',t.order_by_task,
  'status',CASE WHEN lower(j.status)='fail' AND lower(t.status)='running' THEN 'fail' ELSE t.status END,
  'parentOid',t.parent_oid,'timeoutSecond',t.timeout_second,'taskParams',t.task_params,'createdDate',t.created_date,'taskHostList',
- coalesce((SELECT jsonb_agg(jsonb_build_object('id',h.id,'hostName',h.host_name,'taskOid',h.task_oid) ORDER BY h.id) FROM ops_task_host_t h WHERE h.task_oid=t.id),'[]'::jsonb),
+ coalesce((SELECT jsonb_agg(jsonb_build_object('id',h.id,'hostName',h.host_name,'taskOid',h.task_oid) ORDER BY h.id) FROM ops_task_hosts h WHERE h.task_oid=t.id),'[]'::jsonb),
  'taskLogList',coalesce((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id',l.id,'taskOid',l.task_oid,'jobExeLogOid',l.job_exe_log_oid,'type',l.type,
  'saltJobOid',l.salt_job_oid,'source',l.source,'status',CASE WHEN lower(j.status)='fail' AND lower(l.status)='running' THEN 'fail' ELSE l.status END,
- 'executedResult',nullif(l.executed_result,'')::jsonb,'serverName',l.server_name,'createdDate',l.created_date)) ORDER BY l.id) FROM ops_task_log_t l WHERE l.task_oid=t.id),'[]'::jsonb))) ORDER BY t.order_by_task,t.id)
- FROM ops_task_t t WHERE t.job_oid=j.job_oid AND lower(t.task_type) NOT IN ('start','end')),'[]'::jsonb))) FROM ops_job_t j WHERE j.job_oid=$1 AND j.appid=$2`
+ 'executedResult',nullif(l.executed_result,'')::jsonb,'serverName',l.server_name,'createdDate',l.created_date)) ORDER BY l.id) FROM ops_task_logs l WHERE l.task_oid=t.id),'[]'::jsonb))) ORDER BY t.order_by_task,t.id)
+ FROM ops_tasks t WHERE t.job_oid=j.job_oid AND lower(t.task_type) NOT IN ('start','end')),'[]'::jsonb))) FROM ops_jobs j WHERE j.job_oid=$1 AND j.appid=$2`
 	var raw json.RawMessage
 	err := s.db.QueryRowContext(r.Context(), jobQuery, r.URL.Query().Get("jobOid"), v.App).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {

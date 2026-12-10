@@ -8,7 +8,6 @@ import (
 
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
-	"hiops/internal/store"
 )
 
 // BearerFetchScope holds the scoped database, app ID, and credential key needed to serve config file fetches.
@@ -65,8 +64,8 @@ func (a BearerFetchAPI) handleFetchConfigFiles(w http.ResponseWriter, r *http.Re
 	}
 	defer tx.Rollback()
 
-	fileTable := store.LegacyTablePrefix + "config_file"
-	revTable := store.LegacyTablePrefix + "config_revision"
+	fileTable := "config_files"
+	revTable := "config_file_revisions"
 	rows, err := tx.QueryContext(r.Context(), `
 SELECT f.id, f.file_name, f.current_version, rev.contents
 FROM `+fileTable+` f

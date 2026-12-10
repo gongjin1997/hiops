@@ -151,7 +151,7 @@ func GetTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, tem
 
 func lookupStackScriptStatusTx(ctx context.Context, tx *sql.Tx, app, scriptID string) (status string, name string, err error) {
 	var rawStatus sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT coalesce(script_name,''), script_status FROM ops_script_t WHERE appid=$1 AND id=$2`, app, scriptID).Scan(&name, &rawStatus)
+	err = tx.QueryRowContext(ctx, `SELECT coalesce(script_name,''), script_status FROM ops_scripts WHERE appid=$1 AND id=$2`, app, scriptID).Scan(&name, &rawStatus)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "missing", "", nil
 	}
@@ -431,10 +431,10 @@ func resolveApprovedScriptTx(ctx context.Context, tx *sql.Tx, app, scriptID, fal
 	var rawStatus sql.NullString
 	var storedDigest sql.NullString
 	if scriptID != "" {
-		err = tx.QueryRowContext(ctx, `SELECT id, lower(coalesce(type,'shell')), coalesce(content,''), script_status, coalesce(sha256,'') FROM ops_script_t WHERE appid=$1 AND id=$2`, app, scriptID).
+		err = tx.QueryRowContext(ctx, `SELECT id, lower(coalesce(type,'shell')), coalesce(content,''), script_status, coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND id=$2`, app, scriptID).
 			Scan(&id, &scriptType, &content, &rawStatus, &storedDigest)
 	} else if fallbackContent != "" {
-		err = tx.QueryRowContext(ctx, `SELECT id, lower(coalesce(type,'shell')), coalesce(content,''), script_status, coalesce(sha256,'') FROM ops_script_t WHERE appid=$1 AND content=$2 ORDER BY created_date DESC LIMIT 1`, app, fallbackContent).
+		err = tx.QueryRowContext(ctx, `SELECT id, lower(coalesce(type,'shell')), coalesce(content,''), script_status, coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND content=$2 ORDER BY created_date DESC LIMIT 1`, app, fallbackContent).
 			Scan(&id, &scriptType, &content, &rawStatus, &storedDigest)
 	} else {
 		return "", "", "", "", contract.ModelError("未指定要执行的已批准脚本")

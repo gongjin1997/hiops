@@ -20,7 +20,6 @@ import (
 	deploy "hiops/internal/deploy/contract"
 	"hiops/internal/keyring"
 	"hiops/internal/ops"
-	"hiops/internal/store"
 )
 
 const stackConfigFileAction = deploy.StackStatusDeployPath
@@ -152,7 +151,7 @@ func modelFileRiskAllowed(ctx context.Context, tx *sql.Tx, order deploy.ModelFil
 		return false, nil
 	}
 	var matched bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`operation_risk_orders
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM approval_risk_orders
  WHERE id=$1 AND project_id=$2 AND requester=$3 AND operation IN ($4, 'file.dispatch') AND ($5='' OR resource=$5) AND status='approved'
  AND consumed_at IS NOT NULL AND consumed_at<expires_at)`, order.RiskApproval, order.Environment, order.Actor, riskSendFile, order.App).Scan(&matched)
 	return matched, err
@@ -253,7 +252,7 @@ func (s *Service) queueModelFile(ctx context.Context, tx *sql.Tx, order deploy.M
 		return readIACBasicTargets(ctx, tx, order.ID, len(order.Hosts))
 	}
 	var exists bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM ops_job_t WHERE job_oid=$1)", order.ID).Scan(&exists); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM ops_jobs WHERE job_oid=$1)", order.ID).Scan(&exists); err != nil {
 		return nil, err
 	}
 	if exists {
@@ -273,16 +272,16 @@ func (s *Service) queueModelFile(ctx context.Context, tx *sql.Tx, order deploy.M
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_t(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
  VALUES($1,$6,$2,'sendfile','running',$3,$4,0,$5,$5,clock_timestamp(),clock_timestamp(),clock_timestamp())`, order.ID, order.App, string(wire), order.Timeout, order.Actor, name); err != nil {
 		return nil, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
  VALUES($1,'sendfile',$2::jsonb||jsonb_build_object('modelFile',$6::jsonb),$3,$4,$5)`, order.ID, string(wire), order.Actor, fingerprint, order.Deadline, string(raw)); err != nil {
 		return nil, err
 	}
 	if order.StackConfig != nil {
-		_, err = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"basic_jobs SET payload=$2,digest=$3,size_bytes=$4 WHERE job=$1", order.ID, sealed, order.SHA256, order.StackConfig.Size)
+		_, err = tx.ExecContext(ctx, "UPDATE ops_basic_jobs SET payload=$2,digest=$3,size_bytes=$4 WHERE job=$1", order.ID, sealed, order.SHA256, order.StackConfig.Size)
 	} else {
 		err = storeStagedIACFile(ctx, tx, order.ID, order.SHA256)
 	}
@@ -305,7 +304,7 @@ func (s *Service) queueModelFile(ctx context.Context, tx *sql.Tx, order deploy.M
 	if len(receipts) != len(order.Hosts) {
 		return nil, denied
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_log_t(id,job_oid,running_log,created_date,created_by)
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_logs(id,job_oid,running_log,created_date,created_by)
  VALUES($1,$1,jsonb_build_array(jsonb_build_object('taskType','start','message',$3::text))::text,clock_timestamp(),$2)`, order.ID, order.Actor, message); err != nil {
 		return nil, err
 	}
@@ -317,7 +316,7 @@ func (s *Service) queueModelFile(ctx context.Context, tx *sql.Tx, order deploy.M
 }
 
 func modelFileJob(ctx context.Context, tx *sql.Tx, order deploy.ModelFileOrder, fp string, lock bool) (bool, error) {
-	query := `SELECT true FROM ` + store.LegacyTablePrefix + `basic_jobs j JOIN ops_job_t o ON o.job_oid=j.job
+	query := `SELECT true FROM ops_basic_jobs j JOIN ops_jobs o ON o.job_oid=j.job
  WHERE j.job=$1 AND j.fingerprint=$2 AND j.requester=$3 AND o.appid=$4 AND j.kind='sendfile'
  AND j.parameters#>>'{modelFile,Environment}'=$5 AND j.parameters#>>'{modelFile,ModelJob}'=$6
  AND j.parameters#>>'{modelFile,ModelTask}'=$7`
@@ -356,9 +355,9 @@ func (s *Service) observeModelFile(ctx context.Context, tx *sql.Tx, order deploy
 		return nil, denied
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.node_name,t.status,t.receipt,t.finished_at,t.transport,coalesce(t.node_id,''),t.address,t.environment,coalesce(t.credential_hash,''),
- EXISTS(SELECT 1 FROM nodes n WHERE n.id=t.node_id AND n.project_id=$2 AND n.name=t.node_name AND n.address=t.address
+ EXISTS(SELECT 1 FROM node_agents n WHERE n.id=t.node_id AND n.project_id=$2 AND n.name=t.node_name AND n.address=t.address
  AND n.environment=t.environment AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL)
- FROM `+store.LegacyTablePrefix+`basic_targets t WHERE t.job=$1`, order.ID, order.Environment)
+ FROM ops_basic_targets t WHERE t.job=$1`, order.ID, order.Environment)
 	if err != nil {
 		return nil, err
 	}
@@ -441,7 +440,7 @@ func (s *Service) cancelModelFile(ctx context.Context, tx *sql.Tx, order deploy.
 	if err != nil || !owned {
 		return err
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_targets SET status='canceled',finished_at=clock_timestamp()
+	result, err := tx.ExecContext(ctx, `UPDATE ops_basic_targets SET status='canceled',finished_at=clock_timestamp()
  WHERE job=$1 AND status IN ('queued','running')`, order.ID)
 	if err != nil {
 		return err
@@ -465,7 +464,7 @@ func readModelFileOrder(ctx context.Context, tx *sql.Tx, node basicNodeIdentity,
 		return order, false, nil
 	}
 	var raw []byte
-	err := tx.QueryRowContext(ctx, `SELECT j.parameters->'modelFile' FROM `+store.LegacyTablePrefix+`basic_jobs j JOIN ops_job_t o ON o.job_oid=j.job
+	err := tx.QueryRowContext(ctx, `SELECT j.parameters->'modelFile' FROM ops_basic_jobs j JOIN ops_jobs o ON o.job_oid=j.job
  WHERE j.job=$1 AND j.fingerprint=$2 AND o.appid=$3 AND j.kind='sendfile' AND j.deadline>clock_timestamp()
  AND j.requester=j.parameters#>>'{modelFile,Actor}' AND j.digest=j.parameters#>>'{modelFile,SHA256}' AND j.payload IS NOT NULL`, job, fp, node.App()).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -516,8 +515,8 @@ func sealStackConfigSnapshot(ctx context.Context, tx *sql.Tx, order deploy.Model
 	origin := order.StackConfig
 	denied := deploy.IACScriptRejection("堆栈配置修订、长度或摘要与已受理配置不符")
 	var ciphertext []byte
-	err := tx.QueryRowContext(ctx, `SELECT r.contents FROM `+store.LegacyTablePrefix+`config_revision r
- JOIN `+store.LegacyTablePrefix+`config_file f ON f.id=r.file_id AND f.current_version=r.revision
+	err := tx.QueryRowContext(ctx, `SELECT r.contents FROM config_file_revisions r
+ JOIN config_files f ON f.id=r.file_id AND f.current_version=r.revision
  WHERE f.id=$1 AND f.appid=$2 AND r.revision=$3 AND octet_length(r.contents)<=$4
  FOR SHARE OF f,r`, origin.ConfigID, order.App, origin.Revision, configcenter.MaxAppConfigBytes+64).Scan(&ciphertext)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -553,9 +552,9 @@ func openStackConfigSnapshot(ctx context.Context, tx *sql.Tx, order deploy.Model
 	var sealed []byte
 	// Protect the historical revision while checking the queue seal. A new
 	// current version does not replace the version frozen at acceptance.
-	err := tx.QueryRowContext(ctx, `SELECT j.payload FROM `+store.LegacyTablePrefix+`basic_jobs j
- JOIN `+store.LegacyTablePrefix+`config_file f ON f.id=$2 AND f.appid=$3
- JOIN `+store.LegacyTablePrefix+`config_revision r ON r.file_id=f.id AND r.revision=$4
+	err := tx.QueryRowContext(ctx, `SELECT j.payload FROM ops_basic_jobs j
+ JOIN config_files f ON f.id=$2 AND f.appid=$3
+ JOIN config_file_revisions r ON r.file_id=f.id AND r.revision=$4
  WHERE j.job=$1 AND j.deadline>clock_timestamp() AND j.payload IS NOT NULL AND octet_length(j.payload)<=$5
  FOR SHARE OF f,r`, order.ID, order.StackConfig.ConfigID, order.App, order.StackConfig.Revision, configcenter.MaxAppConfigBytes+64).Scan(&sealed)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -599,7 +598,7 @@ func (s *Service) sendModelFile(w http.ResponseWriter, r *http.Request, tx *sql.
 			return
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_targets SET receipt='{"downloadAllowed":true}' WHERE id=$1 AND status='running'`, claim.ID()); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE ops_basic_targets SET receipt='{"downloadAllowed":true}' WHERE id=$1 AND status='running'`, claim.ID()); err != nil {
 		internalError(w, err)
 		return
 	}
@@ -673,7 +672,7 @@ func (s *Service) readModelFileChunk(r *http.Request, original basicClaim, offse
 		return nil, releaseConflict("堆栈配置快照须使用单块下载")
 	}
 	var chunk []byte
-	err = tx.QueryRowContext(ctx, `SELECT substring(payload FROM $2::integer FOR $3::integer) FROM `+store.LegacyTablePrefix+`basic_jobs
+	err = tx.QueryRowContext(ctx, `SELECT substring(payload FROM $2::integer FOR $3::integer) FROM ops_basic_jobs
  WHERE job=$1 AND deadline>clock_timestamp() AND payload IS NOT NULL`, claim.Job(), offset+1, modelFileChunkSize).Scan(&chunk)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, releaseConflict("模型文件快照已关闭")

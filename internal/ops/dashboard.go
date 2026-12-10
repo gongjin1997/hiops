@@ -55,7 +55,7 @@ func (s opsService) jobs(r *http.Request, v httpx.PortalViewer) (httpx.JSONMap, 
 	if e != nil || e2 != nil || page < 1 || size < 1 {
 		return httpx.Failed("分页参数异常"), nil
 	}
-	where := " FROM ops_job_t WHERE appid=$1"
+	where := " FROM ops_jobs WHERE appid=$1"
 	args := []any{v.App}
 	for _, f := range []struct {
 		k, where string

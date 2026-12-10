@@ -19,7 +19,6 @@ import (
 	"testing"
 
 	"hiops/internal/objectstore"
-	hiopsstore "hiops/internal/store"
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/modelfile"
@@ -59,7 +58,7 @@ func checkModelSourceStage(t *testing.T, s contract.Service, rule contract.IACFi
 		return err
 	}
 	var staged []byte
-	if err := tx.QueryRow("SELECT string_agg(contents,''::bytea ORDER BY n) FROM pg_temp." + hiopsstore.LegacyTablePrefix + "incoming_parts").Scan(&staged); err != nil || string(staged) != content {
+	if err := tx.QueryRow("SELECT string_agg(contents,''::bytea ORDER BY n) FROM pg_temp.hiops_incoming_parts").Scan(&staged); err != nil || string(staged) != content {
 		t.Fatalf("staged bytes differed from the live source: %v", err)
 	}
 	return nil

@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"hiops/internal/keyring"
-	"hiops/internal/store"
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/runconfig"
@@ -16,8 +15,8 @@ import (
 func TestRuntimeWorkInputsSealedAndScoped(t *testing.T) {
 	db := modelDB(t)
 	if _, err := db.Exec(runconfig.RuntimeWorkSplitSchema + `
- CREATE TABLE ` + store.LegacyTablePrefix + `engineering_snapshot_key(singleton boolean PRIMARY KEY, material bytea NOT NULL);
- INSERT INTO ` + store.LegacyTablePrefix + `engineering_snapshot_key VALUES(true,decode(repeat('56',32),'hex'));`); err != nil {
+ CREATE TABLE delivery_snapshot_keys(singleton boolean PRIMARY KEY, material bytea NOT NULL);
+ INSERT INTO delivery_snapshot_keys VALUES(true,decode(repeat('56',32),'hex'));`); err != nil {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
@@ -52,7 +51,7 @@ func TestRuntimeWorkInputsSealedAndScoped(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stored, public []byte
-	if err := tx.QueryRowContext(ctx, `SELECT w.sealed_inputs,d.payload FROM `+store.LegacyTablePrefix+`appmodel_runtime_work w
+	if err := tx.QueryRowContext(ctx, `SELECT w.sealed_inputs,d.payload FROM deploy_runtime_works w
  JOIN deploy_stacks d ON (d.family,d.id)=(w.family,w.job_id) WHERE w.job_id=$1`, work.JobID).Scan(&stored, &public); err != nil {
 		t.Fatal(err)
 	}
@@ -98,8 +97,7 @@ func TestRuntimeWorkInputsSealedAndScoped(t *testing.T) {
 			t.Fatal("pending request could be opened under a different task, item, attempt or domain")
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`appmodel_runtime_work SET pending_task='task',pending_item=0,pending_attempt='attempt',pending_request=$2 WHERE job_id=$1`,
-		work.JobID, pending); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE deploy_runtime_works SET pending_task='task',pending_item=0,pending_attempt='attempt',pending_request=$2 WHERE job_id=$1`, work.JobID, pending); err != nil {
 		t.Fatal(err)
 	}
 	svc.CredentialKey = strings.Repeat("78", 32)
@@ -115,7 +113,7 @@ func TestRuntimeWorkInputsSealedAndScoped(t *testing.T) {
 		updated.PendingItem.Int64 != 0 || updated.PendingAttempt.String != "attempt" || !bytes.Equal(updated.PendingRequest, pending) {
 		t.Fatal("updating work inputs changed the separate pending request", err)
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT sealed_inputs FROM `+store.LegacyTablePrefix+`appmodel_runtime_work WHERE job_id=$1`, work.JobID).Scan(&stored); err != nil || len(stored) == 0 || stored[0] != 1 {
+	if err := tx.QueryRowContext(ctx, `SELECT sealed_inputs FROM deploy_runtime_works WHERE job_id=$1`, work.JobID).Scan(&stored); err != nil || len(stored) == 0 || stored[0] != 1 {
 		t.Fatal("configured installation key did not take precedence on a new seal", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM deploy_stacks WHERE family=$1 AND id=$2`, contract.ModelJobFamily, work.JobID); err != nil {

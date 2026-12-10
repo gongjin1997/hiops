@@ -14,7 +14,6 @@ import (
 	"hiops/internal/delivery"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
-	"hiops/internal/store"
 )
 
 func TestKittingPublishRequiresCurrentDirectoryAndAccess(t *testing.T) {
@@ -84,7 +83,7 @@ func TestKittingPublishRequiresCurrentDirectoryAndAccess(t *testing.T) {
 	checkPath := func(t *testing.T, id string) {
 		t.Helper()
 		var path string
-		if err := srv.DB.QueryRowContext(t.Context(), "SELECT metadata->>'origpath' FROM "+store.LegacyTablePrefix+"package_items WHERE version_id=$1 AND metadata->>'type'<>'json'", id).Scan(&path); err != nil || path != "1.0/fixture/fresh.txt" {
+		if err := srv.DB.QueryRowContext(t.Context(), "SELECT metadata->>'origpath' FROM delivery_package_items WHERE version_id=$1 AND metadata->>'type'<>'json'", id).Scan(&path); err != nil || path != "1.0/fixture/fresh.txt" {
 			t.Fatalf("accepted source path %q: %v", path, err)
 		}
 	}

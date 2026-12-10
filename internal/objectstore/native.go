@@ -13,7 +13,6 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/software"
-	"hiops/internal/store"
 )
 
 const NativeBucket = "delivery"
@@ -180,7 +179,7 @@ func (o ObjectStore) nativeExists(ctx context.Context, bucket, key string) (bool
 	}
 	var exists bool
 	err = o.native.queries().QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM `+store.LegacyTablePrefix+`transfer_file WHERE appid=$1 AND pathname=$2)`, o.native.app, pathname).Scan(&exists)
+ SELECT 1 FROM software_transfer_files WHERE appid=$1 AND pathname=$2)`, o.native.app, pathname).Scan(&exists)
 	return exists, err
 }
 
@@ -191,7 +190,7 @@ func (o ObjectStore) nativeBuckets(ctx context.Context) ([]string, error) {
 	}
 	var hasFiles bool
 	err = o.native.queries().QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM `+store.LegacyTablePrefix+`transfer_file WHERE appid=$1 AND starts_with(pathname,$2))`, o.native.app, pathname).Scan(&hasFiles)
+ SELECT 1 FROM software_transfer_files WHERE appid=$1 AND starts_with(pathname,$2))`, o.native.app, pathname).Scan(&hasFiles)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +219,7 @@ func (o ObjectStore) DeleteObject(ctx context.Context, bucket, key string) (bool
 	if err != nil {
 		return false, err
 	}
-	result, err := o.native.queries().ExecContext(ctx, `DELETE FROM `+store.LegacyTablePrefix+`transfer_file
+	result, err := o.native.queries().ExecContext(ctx, `DELETE FROM software_transfer_files
  WHERE appid=$1 AND pathname=$2`, o.native.app, pathname)
 	if err != nil {
 		return false, err

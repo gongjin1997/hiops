@@ -50,7 +50,7 @@ func (a originalAgentAPI) readSaltObservation(r *http.Request, targets []string,
 	// Resolve the control relation before the business search path is isolated.
 	var controlSchema string
 	if err := tx.QueryRowContext(ctx, `SELECT n.nspname FROM pg_catalog.pg_class c
- JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE c.oid='nodes'::pg_catalog.regclass`).Scan(&controlSchema); err != nil {
+ JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE c.oid='node_agents'::pg_catalog.regclass`).Scan(&controlSchema); err != nil {
 		return result, err
 	}
 	load := func(value string) ([]salt.SaltTarget, error) {

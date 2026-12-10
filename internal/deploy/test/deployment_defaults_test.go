@@ -1,6 +1,7 @@
 package deploy_test
 
 import (
+	"hiops/internal/store"
 	"context"
 	"database/sql"
 	"fmt"
@@ -18,9 +19,9 @@ import (
 
 func TestAppModelLocalDeploymentDefaultsAcrossEntrypoints(t *testing.T) {
 	db := modelDB(t)
-	if _, err := db.Exec(runconfig.RuntimeWorkSplitSchema + configcenter.SplitSchema + delivery.Schema + delivery.PreparationSchema + `
-CREATE TABLE projects(id text PRIMARY KEY,local_deployment_parameters boolean NOT NULL);
-INSERT INTO projects VALUES('local-scope',true);`); err != nil {
+	if _, err := db.Exec(runconfig.RuntimeWorkSplitSchema + configcenter.SplitSchema + delivery.Schema + delivery.PreparationSchema + store.EnvTableRenamesDDL + `
+CREATE TABLE env_environments(id text PRIMARY KEY,local_deployment_parameters boolean NOT NULL);
+INSERT INTO env_environments VALUES('local-scope',true);`); err != nil {
 		t.Fatal(err)
 	}
 	ctx := t.Context()

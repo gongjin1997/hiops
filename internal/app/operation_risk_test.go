@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
+
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -26,7 +26,7 @@ func TestLegacyRiskApprovalProtectsInstallationHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	var install string
-	if err = db.QueryRow("SELECT id FROM " + store.LegacyTablePrefix + "platform_installs").Scan(&install); err != nil {
+	if err = db.QueryRow("SELECT id FROM upgrade_platform_installs").Scan(&install); err != nil {
 		t.Fatal(err)
 	}
 	api := httpx.LegacyPrefix + "/api/v1/environments/main/operation-risk"
@@ -116,7 +116,7 @@ func TestLegacyRiskApprovalProtectsInstallationHistory(t *testing.T) {
 	request("DELETE", clear, nil, cookies, proofs, 403)
 	var hidden, used, tokenHashed bool
 	err = db.QueryRow(`SELECT i.hidden,o.consumed_at IS NOT NULL,g.token_hash<>$1
- FROM `+store.LegacyTablePrefix+`platform_installs i,`+store.LegacyTablePrefix+`operation_risk_orders o JOIN `+store.LegacyTablePrefix+`operation_risk_grants g ON g.order_id=o.id
+ FROM upgrade_platform_installs i,approval_risk_orders o JOIN approval_risk_grants g ON g.order_id=o.id
  WHERE i.id=$2 AND o.id=$3`, token, install, order).Scan(&hidden, &used, &tokenHashed)
 	if err != nil || !hidden || !used || !tokenHashed {
 		t.Fatalf("install hidden=%v order consumed=%v grant hashed=%v err=%v", hidden, used, tokenHashed, err)

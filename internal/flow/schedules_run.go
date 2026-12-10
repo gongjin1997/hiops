@@ -62,7 +62,7 @@ func (s *Service) ChangeScheduleState(ctx context.Context, project, id, actor, s
 			return schedule, err
 		}
 	}
-	err = tx.QueryRowContext(ctx, `UPDATE project_schedules SET state=$3,updated_at=clock_timestamp()
+	err = tx.QueryRowContext(ctx, `UPDATE flow_schedules SET state=$3,updated_at=clock_timestamp()
 WHERE project_id=$1 AND id=$2 RETURNING updated_at`, project, id, state).Scan(&schedule.UpdatedAt)
 	if err != nil {
 		return schedule, err
@@ -113,7 +113,7 @@ func (s *Service) RunScheduleManually(ctx context.Context, project, id, actor, r
 	if err := authorizeScheduleManager(ctx, tx, schedule, actor); err != nil {
 		return empty, false, err
 	}
-	prior, err := scanScheduleOccurrence(tx.QueryRowContext(ctx, `SELECT `+occurrenceFields+` FROM schedule_occurrences
+	prior, err := scanScheduleOccurrence(tx.QueryRowContext(ctx, `SELECT `+occurrenceFields+` FROM flow_schedule_occurrences
 WHERE project_id=$1 AND schedule_id=$2 AND requested_by=$3 AND request_key=$4`, project, id, actor, requestKey))
 	if err == nil {
 		return prior, false, tx.Commit()
@@ -161,7 +161,7 @@ func (s *Service) ReplayScheduleOccurrence(ctx context.Context, project, id, occ
 	if err := authorizeScheduleManager(ctx, tx, schedule, actor); err != nil {
 		return empty, err
 	}
-	x, err := scanScheduleOccurrence(tx.QueryRowContext(ctx, `SELECT `+occurrenceFields+` FROM schedule_occurrences WHERE project_id=$1 AND schedule_id=$2 AND id=$3 FOR UPDATE`, project, id, occurrence))
+	x, err := scanScheduleOccurrence(tx.QueryRowContext(ctx, `SELECT `+occurrenceFields+` FROM flow_schedule_occurrences WHERE project_id=$1 AND schedule_id=$2 AND id=$3 FOR UPDATE`, project, id, occurrence))
 	if err != nil {
 		return empty, err
 	}
@@ -176,7 +176,7 @@ func (s *Service) ReplayScheduleOccurrence(ctx context.Context, project, id, occ
 		return x, err
 	}
 	x.State, x.WorkflowRunID, x.Reason = "started", run, "已重新核验并受理编排"
-	if err := tx.QueryRowContext(ctx, `UPDATE schedule_occurrences SET state=$3,workflow_run_id=$4,reason=$5,updated_at=clock_timestamp()
+	if err := tx.QueryRowContext(ctx, `UPDATE flow_schedule_occurrences SET state=$3,workflow_run_id=$4,reason=$5,updated_at=clock_timestamp()
 WHERE project_id=$1 AND id=$2 RETURNING updated_at`, project, x.ID, x.State, x.WorkflowRunID, x.Reason).Scan(&x.UpdatedAt); err != nil {
 		return x, err
 	}
@@ -201,7 +201,7 @@ func (s *Service) launchScheduleOccurrence(ctx context.Context, tx *sql.Tx, sche
 }
 
 func insertScheduleOccurrence(ctx context.Context, tx *sql.Tx, project string, x *scheduleOccurrence, key string) error {
-	err := tx.QueryRowContext(ctx, `INSERT INTO schedule_occurrences(project_id,id,schedule_id,requested_by,trigger_kind,scheduled_at,skipped_through,request_key,state,workflow_run_id,reason,blocked_reason)
+	err := tx.QueryRowContext(ctx, `INSERT INTO flow_schedule_occurrences(project_id,id,schedule_id,requested_by,trigger_kind,scheduled_at,skipped_through,request_key,state,workflow_run_id,reason,blocked_reason)
 VALUES($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,NULLIF($10,''),$11,$12) RETURNING created_at,updated_at`, project, x.ID, x.ScheduleID,
 		x.RequestedBy, x.Trigger, x.ScheduledAt, x.SkippedThrough, key, x.State, x.WorkflowRunID, x.Reason, x.BlockedReason).Scan(&x.CreatedAt, &x.UpdatedAt)
 	if err != nil {
@@ -226,7 +226,7 @@ func (s *Service) RunSchedules(ctx context.Context) {
 }
 
 func (s *Service) pollSchedules(ctx context.Context) error {
-	rows, err := s.DB.QueryContext(ctx, `SELECT project_id,id FROM project_schedules
+	rows, err := s.DB.QueryContext(ctx, `SELECT project_id,id FROM flow_schedules
 WHERE state='active' AND next_run_at<=clock_timestamp() ORDER BY next_run_at,project_id,id LIMIT 200`)
 	if err != nil {
 		return err
@@ -308,7 +308,7 @@ func (s *Service) ExecuteDueSchedule(ctx context.Context, project, id string, no
 	} else {
 		next = &decision.next
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE project_schedules SET state=$3,next_run_at=$4,updated_at=clock_timestamp() WHERE project_id=$1 AND id=$2`, project, id, state, next); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE flow_schedules SET state=$3,next_run_at=$4,updated_at=clock_timestamp() WHERE project_id=$1 AND id=$2`, project, id, state, next); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -320,7 +320,7 @@ func scheduledOccurrence(schedule ScheduleRecord, at time.Time) scheduleOccurren
 
 func (s *Service) saveScheduledSlot(ctx context.Context, tx *sql.Tx, schedule ScheduleRecord, x *scheduleOccurrence) (string, error) {
 	var existing string
-	err := tx.QueryRowContext(ctx, `SELECT state FROM schedule_occurrences WHERE project_id=$1 AND schedule_id=$2 AND scheduled_at=$3`, schedule.ProjectID, schedule.ID, x.ScheduledAt).Scan(&existing)
+	err := tx.QueryRowContext(ctx, `SELECT state FROM flow_schedule_occurrences WHERE project_id=$1 AND schedule_id=$2 AND scheduled_at=$3`, schedule.ProjectID, schedule.ID, x.ScheduledAt).Scan(&existing)
 	if err == nil {
 		return existing, nil
 	}

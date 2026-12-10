@@ -477,22 +477,22 @@ func TestMigrationsReplayAndFrozenRows(t *testing.T) {
 		t.Fatal(e)
 	}
 	var a, b int
-	if e := db.QueryRow("select count(*) from relay_schema_versions").Scan(&a); e != nil {
+	if e := db.QueryRow("select count(*) from store_schema_versions").Scan(&a); e != nil {
 		t.Fatal(e)
 	}
 	if _, e := New(ctx, db, opts); e != nil {
 		t.Fatal(e)
 	}
-	if e := db.QueryRow("select count(*) from relay_schema_versions").Scan(&b); e != nil || a != b || b < 10 {
+	if e := db.QueryRow("select count(*) from store_schema_versions").Scan(&b); e != nil || a != b || b < 10 {
 		t.Fatalf("migration replay %d/%d %v", a, b, e)
 	}
 	if _, e := db.Exec("UPDATE audit_env_events SET resource_id='rewrite' WHERE project_id='main'"); e == nil {
 		t.Fatal("audit overwritten")
 	}
-	if _, e := db.Exec("INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES('x','main','x','missing','test','x')"); e == nil {
+	if _, e := db.Exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('x','main','x','missing','test','x')"); e == nil {
 		t.Fatal("unknown environment accepted")
 	}
-	if _, e := db.Exec("UPDATE relay_schema_versions SET checksum='wrong' WHERE version=1"); e != nil {
+	if _, e := db.Exec("UPDATE store_schema_versions SET checksum='wrong' WHERE version=1"); e != nil {
 		t.Fatal(e)
 	}
 	if _, e := New(ctx, db, opts); e == nil {
@@ -508,9 +508,9 @@ func TestFreshInstallExcludesDemoAndRetiredMenus(t *testing.T) {
 	var demoProjects, demoNodes, retiredMenus int
 	var hasBootstrapKeys bool
 	if err := db.QueryRow(`SELECT
- (SELECT count(*) FROM projects WHERE id='demo' OR name='演示环境'),
- (SELECT count(*) FROM nodes WHERE id='demo-local'),
- (SELECT count(*) FROM `+store.LegacyTablePrefix+`menu_item WHERE menu_item_id IN (103,220,291,349) OR url LIKE '%workspace%'),
+ (SELECT count(*) FROM env_environments WHERE id='demo' OR name='演示环境'),
+ (SELECT count(*) FROM node_agents WHERE id='demo-local'),
+ (SELECT count(*) FROM iam_menu_overrides WHERE menu_item_id IN (103,220,291,349) OR url LIKE '%workspace%'),
  to_regclass('bootstrap_keys') IS NOT NULL`).Scan(&demoProjects, &demoNodes, &retiredMenus, &hasBootstrapKeys); err != nil {
 		t.Fatal(err)
 	}
@@ -528,7 +528,7 @@ func TestBuiltInSeedDataIntegrity(t *testing.T) {
 
 	// 1. Built-in menu & i18n tables must start empty (menus come from navigation definitions).
 	var menuRows, menuI18nRows int
-	if err := db.QueryRow(`SELECT (SELECT count(*) FROM `+store.LegacyTablePrefix+`menu_item), (SELECT count(*) FROM `+store.LegacyTablePrefix+`menu_i18n)`).Scan(&menuRows, &menuI18nRows); err != nil {
+	if err := db.QueryRow(`SELECT (SELECT count(*) FROM iam_menu_overrides), (SELECT count(*) FROM `+store.LegacyTablePrefix+`menu_i18n)`).Scan(&menuRows, &menuI18nRows); err != nil {
 		t.Fatal(err)
 	}
 	if menuRows != 0 || menuI18nRows != 0 {
@@ -829,7 +829,7 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 		_ = w.Close()
 		t.Fatal("upload did not reach the byte stream")
 	}
-	if _, err := db.Exec("UPDATE memberships SET role='viewer' WHERE project_id=$1 AND user_id=$2", first, writerUser.ID); err != nil {
+	if _, err := db.Exec("UPDATE iam_memberships SET role='viewer' WHERE project_id=$1 AND user_id=$2", first, writerUser.ID); err != nil {
 		_ = w.Close()
 		t.Fatal(err)
 	}
@@ -840,7 +840,7 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 	if reply := <-response; reply.Code != 403 {
 		t.Fatalf("revoked upload completed %d: %s", reply.Code, reply.Body)
 	}
-	if _, err := db.Exec("UPDATE memberships SET role='operator' WHERE project_id=$1 AND user_id=$2", first, writerUser.ID); err != nil {
+	if _, err := db.Exec("UPDATE iam_memberships SET role='operator' WHERE project_id=$1 AND user_id=$2", first, writerUser.ID); err != nil {
 		t.Fatal(err)
 	}
 	req := httptest.NewRequest("PUT", file, strings.NewReader("truncated"))
@@ -887,7 +887,7 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 	if err := db.QueryRow("SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action LIKE 'delivery.file.%'", first).Scan(&auditCount); err != nil || auditCount != 3 {
 		t.Fatal("unexpected audit count", auditCount, err)
 	}
-	if _, err := db.Exec("DELETE FROM memberships WHERE project_id=$1 AND user_id=(SELECT id FROM users WHERE username='admin')", second); err != nil {
+	if _, err := db.Exec("DELETE FROM iam_memberships WHERE project_id=$1 AND user_id=(SELECT id FROM iam_users WHERE username='admin')", second); err != nil {
 		t.Fatal(err)
 	}
 	expect("GET", secondPath, admin, nil, "", "", 404)
@@ -946,7 +946,7 @@ func TestInstalledBinaryHistoryAndPublishedPage(t *testing.T) {
 		t.Fatal(e)
 	}
 	var actual string
-	if e = db.QueryRow("SELECT digest FROM " + store.LegacyTablePrefix + "platform_installs").Scan(&actual); e != nil || len(actual) != 64 {
+	if e = db.QueryRow("SELECT digest FROM upgrade_platform_installs").Scan(&actual); e != nil || len(actual) != 64 {
 		t.Fatal(actual, e)
 	}
 	var wg sync.WaitGroup
@@ -1350,7 +1350,7 @@ func TestP413MigrationsV132AndV133FreshReplayUpgradeAndStagedPurge(t *testing.T)
 		_ = tx.Rollback()
 		t.Fatalf("apply migrations up to v131: %v", err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_obsconfig_t(id,name,host,access_keyid,secret_accesskey,cache_path,created_by,signature_version)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_object_stores(id,name,host,access_keyid,secret_accesskey,cache_path,created_by,signature_version)
 VALUES('store-legacy-v2','legacy-store','https://s3.example.internal','\x01'::bytea,'\x02'::bytea,'/tmp','tester','')`); err != nil {
 		_ = tx.Rollback()
 		t.Fatalf("seed legacy empty signature_version row: %v", err)
@@ -1373,7 +1373,7 @@ VALUES('store-legacy-v2','legacy-store','https://s3.example.internal','\x01'::by
 	}
 
 	var sigVer string
-	if err := db.QueryRowContext(ctx, `SELECT signature_version FROM ops_obsconfig_t WHERE id='store-legacy-v2'`).Scan(&sigVer); err != nil || sigVer != "v2" {
+	if err := db.QueryRowContext(ctx, `SELECT signature_version FROM delivery_object_stores WHERE id='store-legacy-v2'`).Scan(&sigVer); err != nil || sigVer != "v2" {
 		t.Fatalf("expected v132 backfill signature_version='v2', got %q err=%v", sigVer, err)
 	}
 
@@ -1426,7 +1426,7 @@ VALUES('store-legacy-v2','legacy-store','https://s3.example.internal','\x01'::by
 
 	var partContentsLen int
 	var stagePath string
-	if err := db.QueryRowContext(ctx, `SELECT octet_length(contents), stage_path FROM `+store.LegacyTablePrefix+`manual_part WHERE token='1234567890123'`).Scan(&partContentsLen, &stagePath); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT octet_length(contents), stage_path FROM delivery_manual_parts WHERE token='1234567890123'`).Scan(&partContentsLen, &stagePath); err != nil {
 		t.Fatal(err)
 	}
 	if partContentsLen != 0 || stagePath == "" {
@@ -1438,7 +1438,7 @@ VALUES('store-legacy-v2','legacy-store','https://s3.example.internal','\x01'::by
 	}
 
 	// Age session past timeout and run retention purge -> removes DB row AND staged disk file!
-	if _, err := db.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`manual_upload SET updated_at = now() - interval '48 hours' WHERE token='1234567890123'`); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE delivery_manual_uploads SET updated_at = now() - interval '48 hours' WHERE token='1234567890123'`); err != nil {
 		t.Fatal(err)
 	}
 	pol := retention.DefaultPolicy()
@@ -1446,7 +1446,7 @@ VALUES('store-legacy-v2','legacy-store','https://s3.example.internal','\x01'::by
 		t.Fatalf("retention PurgeEnvironment failed: %v", err)
 	}
 	var remaining int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM `+store.LegacyTablePrefix+`manual_upload WHERE token='1234567890123'`).Scan(&remaining); err != nil || remaining != 0 {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM delivery_manual_uploads WHERE token='1234567890123'`).Scan(&remaining); err != nil || remaining != 0 {
 		t.Fatalf("expected abandoned upload purged, remaining=%d err=%v", remaining, err)
 	}
 	if _, err := os.Stat(diskFile); !os.IsNotExist(err) {

@@ -21,7 +21,7 @@ import (
 	_ "github.com/lib/pq"
 
 	"hiops/internal/conf"
-	"hiops/internal/store"
+
 	"hiops/internal/upgrade"
 )
 
@@ -176,7 +176,7 @@ func (s *supervisor) stop() {
 
 func (s *supervisor) schema(ctx context.Context) (int, error) {
 	var version int
-	err := s.db.QueryRowContext(ctx, "SELECT max(version) FROM relay_schema_versions").Scan(&version)
+	err := s.db.QueryRowContext(ctx, "SELECT max(version) FROM store_schema_versions").Scan(&version)
 	return version, err
 }
 
@@ -228,7 +228,7 @@ func (s *supervisor) install(ctx context.Context, expected upgrade.Release) erro
 	if err == nil {
 		var actual string
 		var schemaVersion int
-		err = s.db.QueryRowContext(ctx, "SELECT digest,schema_version FROM "+store.LegacyTablePrefix+"platform_installs ORDER BY seq DESC LIMIT 1").Scan(&actual, &schemaVersion)
+		err = s.db.QueryRowContext(ctx, "SELECT digest,schema_version FROM upgrade_platform_installs ORDER BY seq DESC LIMIT 1").Scan(&actual, &schemaVersion)
 		if err == nil && (actual != expected.BinaryDigest || schemaVersion != expected.SchemaVersion) {
 			err = errors.New("启动回执的二进制或数据库版本与人工确认不一致")
 		}

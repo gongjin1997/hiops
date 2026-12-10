@@ -3,7 +3,7 @@ package app_test
 import (
 	"bytes"
 	"encoding/json"
-	"hiops/internal/store"
+
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -365,13 +365,13 @@ func TestKeyFlowReleaseAndRollbackHTTPPostgres(t *testing.T) {
 	admin := loginProjectionUser(t, h, "admin")
 
 	nodeToken := strings.Repeat("c3", 24)
-	if _, err := s.DB.Exec(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES('kf-n1','main','staging-node-1','staging','192.0.2.51',$1)`, releaseHash([]byte(nodeToken))); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('kf-n1','main','staging-node-1','staging','192.0.2.51',$1)`, releaseHash([]byte(nodeToken))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO ` + store.LegacyTablePrefix + `config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('kf-cfg','main','main','staging','staging','app-cfg','release',1)`); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('kf-cfg','main','main','staging','staging','app-cfg','release',1)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO ` + store.LegacyTablePrefix + `config_revision(file_id,revision,version_id,contents,content_encoding) VALUES('kf-cfg',1,'kf-cfg-v1',convert_to('PORT=8080','UTF8'),'utf8')`); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('kf-cfg',1,'kf-cfg-v1',convert_to('PORT=8080','UTF8'),'utf8')`); err != nil {
 		t.Fatal(err)
 	}
 	for _, ver := range []string{"1.0.0", "2.0.0"} {
@@ -447,20 +447,20 @@ func TestKeyFlowProtectedTargetChangeLifecyclePostgres(t *testing.T) {
 	reviewer := loginProjectionUser(t, h, "kf-reviewer")
 
 	// 确保 production 目标处于受保护状态并准备两个生产节点、制品与配置
-	if _, err := s.DB.Exec(`INSERT INTO project_environments(project_id,slug,name,protected) VALUES($1,'production','生产',true)
+	if _, err := s.DB.Exec(`INSERT INTO env_targets(project_id,slug,name,protected) VALUES($1,'production','生产',true)
 ON CONFLICT (project_id,slug) DO UPDATE SET protected=true`, envID); err != nil {
 		t.Fatal(err)
 	}
 	tok1, tok2 := strings.Repeat("d1", 24), strings.Repeat("d2", 24)
-	if _, err := s.DB.Exec(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES
+	if _, err := s.DB.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES
 ('kf-prod-1',$1,'prod-node-1','production','192.0.2.61',$2),
 ('kf-prod-2',$1,'prod-node-2','production','192.0.2.62',$3)`, envID, releaseHash([]byte(tok1)), releaseHash([]byte(tok2))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO `+store.LegacyTablePrefix+`config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('kf-prod-cfg',$1,$1,'production','production','prod-cfg','release',1)`, envID); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('kf-prod-cfg',$1,$1,'production','production','prod-cfg','release',1)`, envID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`INSERT INTO ` + store.LegacyTablePrefix + `config_revision(file_id,revision,version_id,contents,content_encoding) VALUES('kf-prod-cfg',1,'kf-prod-cfg-1',convert_to('ENV=prod','UTF8'),'utf8')`); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('kf-prod-cfg',1,'kf-prod-cfg-1',convert_to('ENV=prod','UTF8'),'utf8')`); err != nil {
 		t.Fatal(err)
 	}
 	body := []byte("production-binary-v1")

@@ -721,7 +721,7 @@ func SetGroupFields(ctx context.Context, tx *sql.Tx, app string, group, in Docum
 
 func ScriptTableExists(ctx context.Context, tx *sql.Tx) bool {
 	var ok bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('ops_script_t') IS NOT NULL`).Scan(&ok); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('ops_scripts') IS NOT NULL`).Scan(&ok); err != nil {
 		return false
 	}
 	return ok

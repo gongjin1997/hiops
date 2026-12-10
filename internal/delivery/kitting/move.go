@@ -14,7 +14,6 @@ import (
 	"hiops/internal/delivery/kitting/catalog"
 	"hiops/internal/delivery/manifestdigest"
 	"hiops/internal/delivery/wire"
-	"hiops/internal/store"
 )
 
 type kittingMoveSelection struct {
@@ -74,7 +73,7 @@ func queueKittingMove(tx *sql.Tx, r *http.Request, opts wire.Options, id, catego
 	if (category != "" && category != wire.Str(meta["projectcode"])) || (version != "" && version != wire.Str(meta["version"])) {
 		return nil, wire.RuleArgumentError("工程版本或分类与已登记制品不匹配")
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,metadata FROM `+store.LegacyTablePrefix+`package_items
+	rows, err := tx.QueryContext(ctx, `SELECT id,metadata FROM delivery_package_items
  WHERE version_id=$1 ORDER BY sequence_no,id LIMIT 1025 FOR UPDATE`, id)
 	if err != nil {
 		return nil, err
@@ -232,7 +231,7 @@ func queueKittingMove(tx *sql.Tx, r *http.Request, opts wire.Options, id, catego
 
 func lockKittingVersion(ctx context.Context, tx *sql.Tx, id string) (wire.Object, error) {
 	var raw []byte
-	err := tx.QueryRowContext(ctx, "SELECT metadata FROM "+store.LegacyTablePrefix+"package_versions WHERE id=$1 FOR UPDATE", id).Scan(&raw)
+	err := tx.QueryRowContext(ctx, "SELECT metadata FROM delivery_package_versions WHERE id=$1 FOR UPDATE", id).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, wire.RuleArgumentError("没有项目版本信息！")
 	}
@@ -291,7 +290,7 @@ func openKittingMoveStores(ctx context.Context, tx *sql.Tx, version string, opts
 	// The model resolver links the version to a real environment project.
 	// Its only permitted repositories are those configured for that environment.
 	var modelProject bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`package_versions v JOIN legacy_deploy_project p
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_package_versions v JOIN delivery_projects p
  ON p.id=v.id WHERE v.id=$1 AND v.metadata->>'projectId'=p.id AND coalesce(v.metadata->>'projectcode','')='')`, version).Scan(&modelProject)
 	if err != nil {
 		return stores, "", err

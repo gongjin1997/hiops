@@ -13,7 +13,6 @@ import (
 
 	"hiops/internal/delivery"
 	"hiops/internal/node/salt"
-	"hiops/internal/store"
 )
 
 func TestRegisteredMasterSearchCredentialsAndStatus(t *testing.T) {
@@ -94,7 +93,7 @@ func TestRegisteredMasterSearchCredentialsAndStatus(t *testing.T) {
 		t.Fatal(result)
 	}
 	var encrypted []byte
-	if e := db.QueryRow("SELECT secret FROM "+store.LegacyTablePrefix+"master_configs WHERE id=$1", id).Scan(&encrypted); e != nil || len(encrypted) == 0 || bytes.Contains(encrypted, []byte("fixture-master-password")) {
+	if e := db.QueryRow("SELECT secret FROM node_salt_masters WHERE id=$1", id).Scan(&encrypted); e != nil || len(encrypted) == 0 || bytes.Contains(encrypted, []byte("fixture-master-password")) {
 		t.Fatal("credential stored incorrectly", e)
 	}
 	other := createProjectionEnvironment(t, h, admin, "独立主节点环境")

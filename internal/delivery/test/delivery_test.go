@@ -16,6 +16,7 @@ import (
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
+	"hiops/internal/store"
 	"hiops/internal/testkit"
 )
 
@@ -106,10 +107,13 @@ func canonical(t *testing.T, v any, id string) any {
 }
 func TestProjectLifecycle(t *testing.T) {
 	db := isolatedDB(t)
+	if _, err := db.Exec(store.EnvTableRenamesDDL); err != nil {
+		t.Fatal(err)
+	}
 	mux := http.NewServeMux()
 	objects := objectstore.ObjectStore{AccessKey: "fixture-id", SecretKey: "fixture-secret", DefaultBucket: "projects"}
 	delivery.Register(mux, db, nil, delivery.Options{Storage: objects})
-	_, err := db.Exec(`INSERT INTO legacy_deploy_service_log(id,project_id,service_id,app_id,deploy_type,batch_id,status,service_name,created_time)
+	_, err := db.Exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,app_id,deploy_type,batch_id,status,service_name,created_time)
  VALUES ('l1','p1','s1','app','deploy',1,'success','网关','2025-01-01'),('l2','p1','s2','app','deploy',2,'success','网关','2025-05-01'),('l3','p2','s1','app','deploy',1,'fail','网关','2025-12-31'),('l4','p1','s4','app','deploy',1,'success','外部','2026-01-01')`)
 	if err != nil {
 		t.Fatal(err)
@@ -172,7 +176,7 @@ func TestProjectLifecycle(t *testing.T) {
 	stage("deploy", "exec", wire.Object{"v": 2}, nil)
 	stage("check", "verify", wire.Object{"pass": true}, nil)
 	call("POST", "/progress/history", wire.Object{"id": "$id", "stage": "验收", "operateType": "确认", "operateResult": "完成", "description": "manual"}, false, true)
-	if _, err := db.Exec("INSERT INTO legacy_deploy_schedule VALUES($1,'batch')", ends[0].id); err != nil {
+	if _, err := db.Exec("INSERT INTO delivery_project_schedules VALUES($1,'batch')", ends[0].id); err != nil {
 		t.Fatal(err)
 	}
 	call("POST", "/progress/success?id=$id", nil, false, true)
@@ -185,7 +189,7 @@ func TestProjectLifecycle(t *testing.T) {
 		t.Fatal(progress)
 	}
 	var n int
-	if err := db.QueryRow("SELECT count(*) FROM legacy_deploy_schedule WHERE project_id=$1", ends[0].id).Scan(&n); err != nil || n != 0 {
+	if err := db.QueryRow("SELECT count(*) FROM delivery_project_schedules WHERE project_id=$1", ends[0].id).Scan(&n); err != nil || n != 0 {
 		t.Fatal(n, err)
 	}
 	call("POST", "/progress/cancel?id=$id", nil, false, false)
@@ -218,10 +222,10 @@ func TestProjectLifecycle(t *testing.T) {
 		call("POST", "/import/"+httpx.LegacyStoreType, wire.Object{"filePath": "missing.json"}, false, false)
 	}
 	var remain int
-	if err := db.QueryRowContext(context.Background(), "SELECT count(*) FROM legacy_deploy_progress").Scan(&remain); err != nil || remain != 0 {
+	if err := db.QueryRowContext(context.Background(), "SELECT count(*) FROM delivery_project_progresses").Scan(&remain); err != nil || remain != 0 {
 		t.Fatal(remain, err)
 	}
-	if _, e := db.Exec(`INSERT INTO legacy_deploy_project(id,name,version) VALUES('historical-null','旧工程','1'); INSERT INTO legacy_deploy_progress(id) VALUES('historical-null')`); e != nil {
+	if _, e := db.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES('historical-null','旧工程','1'); INSERT INTO delivery_project_progresses(id) VALUES('historical-null')`); e != nil {
 		t.Fatal(e)
 	}
 	migrated := call("GET", "/export?id=historical-null", nil, false, true)["data"].(map[string]any)

@@ -32,7 +32,7 @@ func EnforceProtectedTargetHosts(ctx context.Context, db dbQuerier, project, dec
 	var defaultTarget string
 	var defaultProtected, changeRequired bool
 	err = db.QueryRowContext(ctx, `SELECT coalesce(environment_default_target, ''), coalesce(default_target_protected, false), coalesce(change_approval_required, false)
- FROM projects WHERE id=$1`, project).Scan(&defaultTarget, &defaultProtected, &changeRequired)
+ FROM env_environments WHERE id=$1`, project).Scan(&defaultTarget, &defaultProtected, &changeRequired)
 	if errors.Is(err, sql.ErrNoRows) {
 		return declaredTarget, changePlanID, nil
 	}
@@ -77,7 +77,7 @@ func EnforceProtectedTargetHosts(ctx context.Context, db dbQuerier, project, dec
 			targetFilter = requiredTargets[0]
 		}
 		var found string
-		qErr := db.QueryRowContext(ctx, `SELECT id FROM change_plans
+		qErr := db.QueryRowContext(ctx, `SELECT id FROM release_change_plans
  WHERE project_id=$1 AND id=$2 AND state IN ('approved','running','paused')
    AND ($3='' OR spec->>'environment'=$3)`, project, cid, targetFilter).Scan(&found)
 		if errors.Is(qErr, sql.ErrNoRows) {
@@ -139,7 +139,7 @@ func EnforceProtectedTargetChange(ctx context.Context, db dbQuerier, project, ta
 }
 
 func loadEnvironmentTargets(ctx context.Context, db dbQuerier, project string) (map[string]protectedtarget.Target, error) {
-	rows, err := db.QueryContext(ctx, `SELECT slug, protected FROM project_environments WHERE project_id=$1 ORDER BY slug`, project)
+	rows, err := db.QueryContext(ctx, `SELECT slug, protected FROM env_targets WHERE project_id=$1 ORDER BY slug`, project)
 	if err != nil {
 		return nil, err
 	}
@@ -192,11 +192,11 @@ func resolveHostTargets(ctx context.Context, db dbQuerier, project string, hostR
 		}
 		seen[ref] = true
 		var target string
-		err := db.QueryRowContext(ctx, `SELECT environment FROM nodes
+		err := db.QueryRowContext(ctx, `SELECT environment FROM node_agents
  WHERE project_id=$1 AND retired_at IS NULL AND (id=$2 OR name=$2 OR address=$2)
  ORDER BY CASE WHEN id=$2 THEN 0 WHEN name=$2 THEN 1 ELSE 2 END, id LIMIT 1`, project, ref).Scan(&target)
 		if errors.Is(err, sql.ErrNoRows) {
-			err = db.QueryRowContext(ctx, `SELECT environment FROM inventory_assets
+			err = db.QueryRowContext(ctx, `SELECT environment FROM cmdb_inventory_assets
  WHERE project_id=$1 AND retired_at IS NULL
    AND (id=$2 OR name=$2 OR external_key=$2 OR node_id=$2 OR coalesce(attrs->>'ip','')=$2 OR coalesce(attrs->>'address','')=$2)
  ORDER BY CASE WHEN id=$2 THEN 0 WHEN name=$2 THEN 1 ELSE 2 END, id LIMIT 1`, project, ref).Scan(&target)

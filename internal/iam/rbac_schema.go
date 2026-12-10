@@ -122,11 +122,11 @@ ON CONFLICT(code) DO UPDATE SET
 		}
 	}
 
-	// Backfill platform_admin bindings for existing platform admins (users.is_admin=true).
+	// Backfill platform_admin bindings for existing platform admins (iam_users.is_admin=true).
 	if _, err := tx.ExecContext(ctx, `
 INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by)
 SELECT 'bind-pa-'||u.id,'user',u.id,r.id,'platform','','','system'
-FROM users u CROSS JOIN iam_roles r
+FROM iam_users u CROSS JOIN iam_roles r
 WHERE u.is_admin AND u.id<>'demo-user' AND r.code=$1
 ON CONFLICT(subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id) DO NOTHING`, RolePlatformAdmin); err != nil {
 		return fmt.Errorf("backfill platform_admin bindings: %w", err)
@@ -136,7 +136,7 @@ ON CONFLICT(subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id) DO
 	if _, err := tx.ExecContext(ctx, `
 INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by)
 SELECT 'bind-env-'||m.project_id||'-'||m.user_id||'-'||r.code,'user',m.user_id,r.id,'environment',m.project_id,'','system'
-FROM memberships m
+FROM iam_memberships m
 JOIN iam_roles r ON r.code = CASE m.role
  WHEN 'admin' THEN $1
  WHEN 'operator' THEN $2
@@ -172,7 +172,8 @@ WHERE b.role_id=r.id AND b.subject_type='user' AND b.subject_id=$1
 	}
 	code := LegacyMemberRoleToBuiltin(legacyRole)
 	if code == "" {
-		return nil
+		_, err := tx.ExecContext(ctx, `DELETE FROM iam_bindings WHERE subject_type='user' AND subject_id=$1 AND scope_type='application' AND scope_env_id=$2`, userID, envID)
+		return err
 	}
 	var roleID string
 	if err := tx.QueryRowContext(ctx, `SELECT id FROM iam_roles WHERE code=$1`, code).Scan(&roleID); err != nil {

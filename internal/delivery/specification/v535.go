@@ -21,7 +21,7 @@ import (
 const (
 	SpecificationHistoryPrefix = httpx.LegacyPrefix + "/model/api/deploy/specification/history"
 	ExpansionPrefix            = httpx.LegacyPrefix + "/model/api/deploy/expansion"
-	HistoryTable               = "deploy_specification_history"
+	HistoryTable               = "delivery_specification_histories"
 	defaultSpecificationType   = "默认规格"
 )
 

@@ -499,11 +499,10 @@ func (s Service) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	_, _ = s.DB.ExecContext(r.Context(), `DELETE FROM oidc_pending WHERE expires_at <= now()`)
+	_, _ = s.DB.ExecContext(r.Context(), `DELETE FROM iam_oidc_states WHERE expires_at <= now()`)
 	if _, err := s.DB.ExecContext(r.Context(), `
-INSERT INTO oidc_pending(state_hash, nonce, verifier, browser_hash, expires_at)
-VALUES($1,$2,$3,$4,clock_timestamp()+interval '5 minutes')`,
-		tokenDigest(state), nonce, verifier, tokenDigest(browserSecret)); err != nil {
+INSERT INTO iam_oidc_states(state_hash, nonce, verifier, browser_hash, expires_at)
+VALUES($1,$2,$3,$4,clock_timestamp()+interval '5 minutes')`, tokenDigest(state), nonce, verifier, tokenDigest(browserSecret)); err != nil {
 		internalError(w, err)
 		return
 	}
@@ -567,7 +566,7 @@ func (s Service) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 
 	var nonce, verifier, browserHash string
 	err = s.DB.QueryRowContext(r.Context(), `
-DELETE FROM oidc_pending WHERE state_hash=$1 AND expires_at>clock_timestamp()
+DELETE FROM iam_oidc_states WHERE state_hash=$1 AND expires_at>clock_timestamp()
 RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &verifier, &browserHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, http.StatusForbidden, "OIDC 登录状态无效或已过期")
@@ -675,12 +674,12 @@ func (s Service) completeSSOLogin(w http.ResponseWriter, r *http.Request, rec *s
 	var userID, status, passHash string
 	err = tx.QueryRowContext(ctx, `
 SELECT u.id, u.account_status, u.password_hash
-FROM iam_user_identities ui JOIN users u ON u.id=ui.user_id
+FROM iam_user_identities ui JOIN iam_users u ON u.id=ui.user_id
 WHERE ui.provider_id=$1 AND ui.external_subject=$2`, rec.ID, ext.Subject).Scan(&userID, &status, &passHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Check pre-provisioned local account by username or email.
 		err = tx.QueryRowContext(ctx, `
-SELECT id, account_status, password_hash FROM users
+SELECT id, account_status, password_hash FROM iam_users
 WHERE id<>'demo-user' AND (lower(username)=$1 OR ($2<>'' AND lower(email)=lower($2)))
 LIMIT 1`, ext.Username, ext.Email).Scan(&userID, &status, &passHash)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -692,7 +691,7 @@ LIMIT 1`, ext.Username, ext.Email).Scan(&userID, &status, &passHash)
 			username := sanitizeSSOUsername(ext.Username)
 			// Avoid username collision
 			var collision bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE lower(username)=lower($1))`, username).Scan(&collision); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM iam_users WHERE lower(username)=lower($1))`, username).Scan(&collision); err != nil {
 				return Actor{}, err
 			}
 			if collision {
@@ -705,7 +704,7 @@ LIMIT 1`, ext.Username, ext.Email).Scan(&userID, &status, &passHash)
 			passHash = "sso-managed"
 			status = "active"
 			if _, err := tx.ExecContext(ctx, `
-INSERT INTO users(id,username,name,email,password_hash,is_admin,account_status)
+INSERT INTO iam_users(id,username,name,email,password_hash,is_admin,account_status)
 VALUES($1,$2,$3,$4,$5,false,'active')`, userID, username, displayName, ext.Email, passHash); err != nil {
 				return Actor{}, err
 			}
@@ -713,8 +712,8 @@ VALUES($1,$2,$3,$4,$5,false,'active')`, userID, username, displayName, ext.Email
 			defEnv := s.LegacyProject()
 			if defEnv != "" {
 				var envExists bool
-				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects WHERE id=$1)`, defEnv).Scan(&envExists); err == nil && envExists {
-					_, _ = tx.ExecContext(ctx, `INSERT INTO memberships(project_id,user_id,role) VALUES($1,$2,'viewer') ON CONFLICT DO NOTHING`, defEnv, userID)
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1)`, defEnv).Scan(&envExists); err == nil && envExists {
+					_, _ = tx.ExecContext(ctx, `INSERT INTO iam_memberships(project_id,user_id,role) VALUES($1,$2,'viewer') ON CONFLICT DO NOTHING`, defEnv, userID)
 					_ = s.SyncLegacyMembershipBindingTx(ctx, tx, defEnv, userID, "viewer", "sso:"+rec.Kind)
 				}
 			}
@@ -730,7 +729,7 @@ VALUES($1,$2,$3,$4,$5,false,'active')`, userID, username, displayName, ext.Email
 		if status == "pending" {
 			// Activating a pre-provisioned SSO user on first SSO login.
 			passHash = "sso-managed"
-			if _, err := tx.ExecContext(ctx, `UPDATE users SET account_status='active', password_hash=$2 WHERE id=$1`, userID, passHash); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE iam_users SET account_status='active', password_hash=$2 WHERE id=$1`, userID, passHash); err != nil {
 				return Actor{}, err
 			}
 			status = "active"

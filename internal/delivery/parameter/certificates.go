@@ -71,7 +71,7 @@ func RegisterCertificates(mux *http.ServeMux, base wire.Service, wrap func(http.
 func (c certificates) rows(ctx context.Context, tx *sql.Tx, show bool, tail string, args ...any) ([]wire.Object, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id,cert_name,cert_value,to_char(begin_time,'YYYY-MM-DD HH24:MI:SS'),to_char(end_time,'YYYY-MM-DD HH24:MI:SS'),
  coalesce(description,''),coalesce(created_by,''),to_char(created_time,'YYYY-MM-DD HH24:MI:SS'),coalesce(last_updated_by,''),to_char(last_updated_time,'YYYY-MM-DD HH24:MI:SS')
- FROM deploy_cert_parameter `+tail, args...)
+ FROM delivery_cert_parameters `+tail, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +105,7 @@ func (c certificates) list(tx *sql.Tx, r *http.Request, _ wire.Object) (wire.Res
 	const filter = ` WHERE ($1='' OR id=$1) AND ($2='' OR cert_name=$2) AND ($3='' OR cert_name ~ $3)`
 	a := []any{q.Get("id"), q.Get("certName"), q.Get("keyword")}
 	var total int64
-	if e := tx.QueryRowContext(r.Context(), "SELECT count(*) FROM deploy_cert_parameter"+filter, a...).Scan(&total); e != nil {
+	if e := tx.QueryRowContext(r.Context(), "SELECT count(*) FROM delivery_cert_parameters"+filter, a...).Scan(&total); e != nil {
 		return wire.Result{}, e
 	}
 	list, e := c.rows(r.Context(), tx, r.Header.Get("X-HiOPS-Role") == "admin", filter+" ORDER BY last_updated_time DESC,id LIMIT $4 OFFSET $5", append(a, size, (page-1)*size)...)
@@ -161,9 +161,9 @@ func (c certificates) put(tx *sql.Tx, r *http.Request, in wire.Object, id string
 	}
 	var sqlText string
 	if update {
-		sqlText = `UPDATE deploy_cert_parameter SET cert_name=$2,cert_value=$3,begin_time=$4,end_time=$5,description=$6,last_updated_by=$7,last_updated_time=now() WHERE id=$1`
+		sqlText = `UPDATE delivery_cert_parameters SET cert_name=$2,cert_value=$3,begin_time=$4,end_time=$5,description=$6,last_updated_by=$7,last_updated_time=now() WHERE id=$1`
 	} else {
-		sqlText = `INSERT INTO deploy_cert_parameter(id,cert_name,cert_value,begin_time,end_time,description,created_by,last_updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,$7)`
+		sqlText = `INSERT INTO delivery_cert_parameters(id,cert_name,cert_value,begin_time,end_time,description,created_by,last_updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,$7)`
 	}
 	res, e := tx.ExecContext(ctx, sqlText, id, name, raw, begin, end, in["description"], wire.Actor(r))
 	var conflict *pq.Error
@@ -198,7 +198,7 @@ func (c certificates) remove(tx *sql.Tx, r *http.Request, _ wire.Object) (wire.R
 	if target == "" {
 		return wire.Bad("id不能为空"), nil
 	}
-	res, e := tx.ExecContext(r.Context(), "DELETE FROM deploy_cert_parameter WHERE id=$1", target)
+	res, e := tx.ExecContext(r.Context(), "DELETE FROM delivery_cert_parameters WHERE id=$1", target)
 	if e != nil {
 		return wire.Result{}, e
 	}
@@ -248,7 +248,7 @@ func (c certificates) importRows(tx *sql.Tx, r *http.Request, records []wire.Obj
 	}
 	for _, item := range records {
 		var id string
-		e := tx.QueryRowContext(r.Context(), "SELECT id FROM deploy_cert_parameter WHERE cert_name=$1", wire.Str(item["certName"])).Scan(&id)
+		e := tx.QueryRowContext(r.Context(), "SELECT id FROM delivery_cert_parameters WHERE cert_name=$1", wire.Str(item["certName"])).Scan(&id)
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return wire.Result{}, e
 		}
@@ -287,7 +287,7 @@ func (c certificates) sync(tx *sql.Tx, r *http.Request, ids []string, check bool
 			continue
 		}
 		var prior string
-		e = tx.QueryRowContext(ctx, `SELECT coalesce(key_value,'') FROM legacy_deploy_parameter_version WHERE parameter_type='global' AND version_tag='last' AND key_name=$1 AND appid='ALL' ORDER BY last_updated_time DESC NULLS LAST,id LIMIT 1`, key).Scan(&prior)
+		e = tx.QueryRowContext(ctx, `SELECT coalesce(key_value,'') FROM delivery_parameter_versions WHERE parameter_type='global' AND version_tag='last' AND key_name=$1 AND appid='ALL' ORDER BY last_updated_time DESC NULLS LAST,id LIMIT 1`, key).Scan(&prior)
 		state := "create"
 		if e == nil {
 			if strings.HasPrefix(prior, wire.ProtectedGlobalPrefix) {

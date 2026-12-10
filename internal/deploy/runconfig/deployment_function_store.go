@@ -60,7 +60,7 @@ WHERE namespace='platform' AND ($1='' OR code=$1) ORDER BY created_at DESC,dic_i
 			if err := authorize(ctx, scope, true); err != nil {
 				return nil, err
 			}
-			const query = `SELECT key_value,coalesce(encrypt_tag,'') FROM legacy_deploy_parameter_version
+			const query = `SELECT key_value,coalesce(encrypt_tag,'') FROM delivery_parameter_versions
 WHERE parameter_type='global' AND version_tag='last' AND appid='ALL' AND key_name=$1
 ORDER BY last_updated_time DESC NULLS LAST,id LIMIT 1`
 			var value sql.NullString

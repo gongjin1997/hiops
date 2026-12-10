@@ -18,7 +18,7 @@ import (
 	"hiops/internal/ops"
 	"hiops/internal/ops/executions"
 	"hiops/internal/software"
-	"hiops/internal/store"
+
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -54,7 +54,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 		hostIP    = "192.0.2.151"
 		nodeToken = "agent-reg-flow-secret-token"
 	)
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO nodes(id,project_id,name,environment,address,token_hash)
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash)
  VALUES($1,'main',$2,'staging',$3,$4)`, nodeID, hostName, hostIP, tokenDigest(nodeToken)); err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +258,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 	}
 	var dbKeyEnc []byte
 	var dbKeyVer int
-	if err := s.DB.QueryRowContext(ctx, `SELECT script_signing_key_enc, script_signing_key_version FROM nodes WHERE id=$1`, nodeID).Scan(&dbKeyEnc, &dbKeyVer); err != nil {
+	if err := s.DB.QueryRowContext(ctx, `SELECT script_signing_key_enc, script_signing_key_version FROM node_agents WHERE id=$1`, nodeID).Scan(&dbKeyEnc, &dbKeyVer); err != nil {
 		t.Fatal(err)
 	}
 	if dbKeyVer != 1 || len(dbKeyEnc) == 0 || strings.Contains(string(dbKeyEnc), keyFileV1.KeyHex) {
@@ -540,7 +540,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 		hostIP    = "192.0.2.155"
 		nodeToken = "agent-guard-secret-token-1234"
 	)
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO nodes(id,project_id,name,environment,address,token_hash)
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash)
  VALUES($1,'main',$2,'staging',$3,$4)`, nodeID, hostName, hostIP, tokenDigest(nodeToken)); err != nil {
 		t.Fatal(err)
 	}
@@ -573,7 +573,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 	waitKey := time.Now().Add(6 * time.Second)
 	for {
 		var claimed bool
-		if err := s.DB.QueryRowContext(ctx, `SELECT script_signing_key_delivered_at IS NOT NULL FROM nodes WHERE id=$1`, nodeID).Scan(&claimed); err != nil {
+		if err := s.DB.QueryRowContext(ctx, `SELECT script_signing_key_delivered_at IS NOT NULL FROM node_agents WHERE id=$1`, nodeID).Scan(&claimed); err != nil {
 			t.Fatalf("query node signing key claim state: %v", err)
 		}
 		if claimed {
@@ -676,7 +676,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/ops/scripts/%s/actions/approve", created.ID), map[string]any{}, admin, http.StatusOK, nil)
 
 	// Direct SQL UPDATE on content must trigger ops_script_reset_approval -> draft.
-	if _, err := s.DB.ExecContext(ctx, `UPDATE ops_script_t SET content=$2 WHERE id=$1`, created.ID, "#!/bin/sh\necho direct-sql-edit\n"); err != nil {
+	if _, err := s.DB.ExecContext(ctx, `UPDATE ops_scripts SET content=$2 WHERE id=$1`, created.ID, "#!/bin/sh\necho direct-sql-edit\n"); err != nil {
 		t.Fatal(err)
 	}
 	var afterSQL ops.ScriptRecord
@@ -689,11 +689,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/ops/scripts/%s/actions/submit", created.ID), map[string]any{}, admin, http.StatusOK, nil)
 	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/ops/scripts/%s/actions/approve", created.ID), map[string]any{}, admin, http.StatusOK, nil)
 	bypassedBody := "#!/bin/sh\necho bypassed-trigger-tamper\n"
-	for _, stmt := range []string{
-		`ALTER TABLE ops_script_t DISABLE TRIGGER ops_script_reset_approval`,
-		`UPDATE ops_script_t SET content=$2 WHERE id=$1`,
-		`ALTER TABLE ops_script_t ENABLE TRIGGER ops_script_reset_approval`,
-	} {
+	for _, stmt := range []string{`ALTER TABLE ops_scripts DISABLE TRIGGER ops_script_reset_approval`, `UPDATE ops_scripts SET content=$2 WHERE id=$1`, `ALTER TABLE ops_scripts ENABLE TRIGGER ops_script_reset_approval`} {
 		if strings.Contains(stmt, "$1") {
 			if _, err := s.DB.ExecContext(ctx, stmt, created.ID, bypassedBody); err != nil {
 				t.Fatal(err)
@@ -727,7 +723,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 
 	// --- Issue 12: Blank/NULL script_status -> "unconfirmed" ("待确认（升级前登记）") everywhere ---
 	legacyBody := "#!/bin/sh\necho legacy-unconfirmed-ok\n"
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO ops_script_t(id,appid,script_name,type,content,execute_user,parameters,grade,created_by,created_date)
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO ops_scripts(id,appid,script_name,type,content,execute_user,parameters,grade,created_by,created_date)
  VALUES('legacy-blank-1','main','legacy-blank','shell',$1,$2,'[]','ordinary','initial-admin',now())`, legacyBody, currentUser.Username); err != nil {
 		t.Fatal(err)
 	}
@@ -851,13 +847,13 @@ func TestUnifiedExecMixedAgentAndSaltBatchAndStackOpsPostgres(t *testing.T) {
 	}
 
 	// 1. Seed one Go Agent host and one Salt-bound host in the same environment.
-	execSQL(`INSERT INTO nodes(id,project_id,name,address,environment,token_hash)
+	execSQL(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
  VALUES($1,'main',$2,$3,'staging',$4)`, agentNodeID, agentHost, agentIP, tokenDigest(agentToken))
 	seedSaltHostFixture(t, s, credKey, "https://127.0.0.1:8000", "main", saltAssetID, saltHost, saltIP, saltHost)
 
 	// Seed an approved script in ops_script_t with matching SHA-256 digest and synced node cache.
 	scriptDigest := releaseHash([]byte(scriptBody))
-	execSQL(`INSERT INTO ops_script_t(id,appid,script_name,script_desc,type,content,sha256,parameters,grade,script_status,created_by,created_date,approved_by,approved_at)
+	execSQL(`INSERT INTO ops_scripts(id,appid,script_name,script_desc,type,content,sha256,parameters,grade,script_status,created_by,created_date,approved_by,approved_at)
  VALUES($1,'main','统一重启脚本','测试','shell',$2,$3,'[]','1','approved','initial-admin',now(),'initial-admin',now())`, scriptID, scriptBody, scriptDigest)
 	execSQL(`INSERT INTO ops_node_script_sync(node_id,project_id,node_name,synced_revision,synced_digests)
  VALUES($1,'main',$2,1,jsonb_build_array($3::text))`, agentNodeID, agentHost, scriptDigest)
@@ -889,7 +885,7 @@ func TestUnifiedExecMixedAgentAndSaltBatchAndStackOpsPostgres(t *testing.T) {
 	if err := s.DB.QueryRowContext(ctx, `SELECT
  count(*) FILTER (WHERE transport='agent' AND node_name=$2),
  count(*) FILTER (WHERE transport='salt' AND node_name=$3)
- FROM `+store.LegacyTablePrefix+`basic_targets WHERE job=$1`, mixedJobID, agentHost, saltHost).Scan(&agentTargets, &saltTargets); err != nil {
+ FROM ops_basic_targets WHERE job=$1`, mixedJobID, agentHost, saltHost).Scan(&agentTargets, &saltTargets); err != nil {
 		t.Fatal(err)
 	}
 	if agentTargets != 1 || saltTargets != 1 {
@@ -979,7 +975,7 @@ func TestUnifiedExecMixedAgentAndSaltBatchAndStackOpsPostgres(t *testing.T) {
 
 	// 5. Run a real Go Agent and verify DB-configured stack status check executes on the node and updates stack status!
 	// Complete any queued runscript target on agentHost first so the real Agent picks up our check immediately.
-	execSQL(`UPDATE `+store.LegacyTablePrefix+`basic_targets SET status='success',finished_at=now() WHERE node_name=$1`, agentHost)
+	execSQL(`UPDATE ops_basic_targets SET status='success',finished_at=now() WHERE node_name=$1`, agentHost)
 	agentDir := t.TempDir()
 	agentRoot := filepath.Join(agentDir, "state")
 	if err := os.MkdirAll(agentRoot, 0700); err != nil {
@@ -1036,7 +1032,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	}
 	contents := bytes.Repeat([]byte("actual exchange file\n"), 110000)
 	exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,filename,storage_location,version,source) VALUES('input','main','main','manual_upload','service.cfg','service.cfg','main/ManualUpload/9/service.cfg','9','ManualUpload')`)
-	exec(`INSERT INTO `+store.LegacyTablePrefix+`transfer_file(appid,pathname,contents,sha256,owner_id) VALUES('main','/main/ManualUpload/9/service.cfg',$1,sha256($1),'initial-admin')`, contents)
+	exec(`INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id) VALUES('main','/main/ManualUpload/9/service.cfg',$1,sha256($1),'initial-admin')`, contents)
 	targets := []basicServer{{HostName: "edge1", Address: "192.0.2.31"}, {HostName: "edge2", Address: "节点收发地址"}}
 	nodes := []string{"enrolled-1", "enrolled-2"}
 	tokens := []string{strings.Repeat("a1", 24), strings.Repeat("2b", 24)}
@@ -1053,7 +1049,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 		t.Fatal(e)
 	}
 	for i, host := range targets {
-		exec("INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES($1,'main',$2,'staging',$3,$4)", nodes[i], host.HostName, host.Address, releaseHash([]byte(tokens[i])))
+		exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES($1,'main',$2,'staging',$3,$4)", nodes[i], host.HostName, host.Address, releaseHash([]byte(tokens[i])))
 	}
 	api := httptest.NewServer(h)
 	defer api.Close()
@@ -1135,7 +1131,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	bad.Servers = append([]basicServer{targets[0]}, basicServer{HostName: "foreign", Address: "192.0.2.100"})
 	call("sendfile", "broken", bad, "201")
 	var count int
-	if e = db.QueryRow("SELECT count(*) FROM ops_job_t WHERE job_name=$1", in.Name).Scan(&count); e != nil || count != 0 {
+	if e = db.QueryRow("SELECT count(*) FROM ops_jobs WHERE job_name=$1", in.Name).Scan(&count); e != nil || count != 0 {
 		t.Fatal("partial job escaped rollback", count, e)
 	}
 	job := call("sendfile", "install", in, "200")
@@ -1239,7 +1235,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	in.Parameters = basicParameters{ScriptType: "shell", Script: source, Parameters: []basicScriptParameter{{Key: "label", Value: "service-name"}}}
 	call("runscript", "missing-library", in, "201")
 	// Blank/NULL script_status ("unconfirmed") must NOT be treated as approved (Issue 12).
-	exec("INSERT INTO ops_script_t(id,appid,script_name,type,content,parameters) VALUES('inspection','main','巡检','shell',$1,'[]')", source)
+	exec("INSERT INTO ops_scripts(id,appid,script_name,type,content,parameters) VALUES('inspection','main','巡检','shell',$1,'[]')", source)
 	call("runscript", "unconfirmed-library", in, "201")
 	// Configure parameter rule & execute user, submit and approve via workflow, then wait for node sync.
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/ops/scripts/inspection", map[string]any{
@@ -1275,7 +1271,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	wait(call("runscript", "bad-param", in, "200"), "fail")
 	in.Parameters.Parameters[0].Value = "valid"
 	// Modifying the approved script resets its approval back to draft, rejecting execution.
-	exec("UPDATE ops_script_t SET content='echo updated unapproved script' WHERE id='inspection'")
+	exec("UPDATE ops_scripts SET content='echo updated unapproved script' WHERE id='inspection'")
 	call("runscript", "changed-source", in, "201")
 	exec("INSERT INTO config_dictionaries(id,namespace,code,parent_code,name,ext_value1) VALUES('d_no_check','platform','no-observation','script_risk_patterns','巡检暂时停用','registered observation')")
 	call("runscript", "risk-rule", in, "201")
@@ -1284,10 +1280,10 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	wait(call("pushfile", "outside", in, "200"), "fail")
 	in.Parameters.Path = "/opt/hiops/files/config/service.cfg"
 	// A target that never sends a receipt must acquire a terminal failure after timeout.
-	exec("INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES('offline','main','offline','staging','192.0.2.99','offline')")
+	exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('offline','main','offline','staging','192.0.2.99','offline')")
 	in.Servers = []basicServer{{HostName: "offline", Address: "192.0.2.99"}}
 	job = call("pushfile", "lost", in, "200")
-	exec("UPDATE "+store.LegacyTablePrefix+"basic_jobs SET deadline=clock_timestamp()-interval '1 second' WHERE job=$1", job)
+	exec("UPDATE ops_basic_jobs SET deadline=clock_timestamp()-interval '1 second' WHERE job=$1", job)
 	if work, e := s.ExpireBasicJobs(t.Context()); !work || e != nil {
 		t.Fatal(work, e)
 	}
@@ -1381,9 +1377,9 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		}
 	}
 	bodyBytes := []byte("exec-view-payload")
-	execSQL(`INSERT INTO ops_job_t(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
+	execSQL(`INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
  VALUES('exec-ops-1','巡检脚本作业','main','runscript','success','{}',60,0,'initial-admin','initial-admin',$1,$1,$1)`, tOld)
-	execSQL(`INSERT INTO ops_job_log_t(id,job_oid,running_log,created_date,created_by)
+	execSQL(`INSERT INTO ops_job_logs(id,job_oid,running_log,created_date,created_by)
  VALUES('exec-ops-1','exec-ops-1','[{"taskType":"done","message":"ok"}]',$1,'initial-admin')`, tOld)
 	execSQL(`INSERT INTO deploy_stacks(family,id,payload)
  VALUES('dp_appmodel_job_t','exec-stack-1',jsonb_build_object(
@@ -1392,16 +1388,16 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
  ))`, tMid.Format("2006-01-02 15:04:05"))
 	execSQL(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body)
  VALUES('exec-art-1','main','main','release','billing-svc','1.2.3','billing.bin',$1,octet_length($2::bytea),'inline','inline://exec-art-1','Release',$2::bytea)`, releaseHash(bodyBytes), bodyBytes)
-	execSQL(`INSERT INTO ` + store.LegacyTablePrefix + `config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version)
+	execSQL(`INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version)
  VALUES('exec-cfg-1','main','main','staging','staging','billing.conf','release',1),
        ('exec-cfg-prod','main','main','production','production','billing-prod.conf','release',1)`)
-	execSQL(`INSERT INTO ` + store.LegacyTablePrefix + `config_revision(file_id,revision,version_id,contents,content_encoding)
+	execSQL(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
  VALUES('exec-cfg-1',1,'exec-cfgv-1',convert_to('PORT=8080','UTF8'),'utf8'),
        ('exec-cfg-prod',1,'exec-cfgv-prod',convert_to('PORT=8443','UTF8'),'utf8')`)
-	execSQL(`INSERT INTO relay_releases(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,operation,requested_by,request_hash,created_at)
+	execSQL(`INSERT INTO release_records(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,operation,requested_by,request_hash,created_at)
  VALUES('exec-rel-1','main','账单灰度发布','billing-svc','staging','exec-art-1','billing-svc','1.2.3','billing.bin',$1,octet_length($2::bytea),'exec-cfgv-1','PORT=8080',$1,'running','deploy','initial-admin','exec-rel-hash',$3)`, releaseHash(bodyBytes), bodyBytes, tNew)
-	execSQL(`INSERT INTO legacy_deploy_project(id,name,version) VALUES('exec-proj-1','核心交付工程','2.0.0')`)
-	execSQL(`INSERT INTO `+store.LegacyTablePrefix+`engineering_runs(id,project,task_key,stage,level,actor,state,started)
+	execSQL(`INSERT INTO delivery_projects(id,name,version) VALUES('exec-proj-1','核心交付工程','2.0.0')`)
+	execSQL(`INSERT INTO delivery_engineering_runs(id,project,task_key,stage,level,actor,state,started)
  VALUES('exec-eng-1','exec-proj-1','singleTaskId_exec-svc-1','deploy','M1','initial-admin','fail',$1)`, tNew)
 	execSQL(`INSERT INTO flow_templates(project_id,id,name,revision) VALUES('main','exec-flow-tpl','夜间编排',1)`)
 	execSQL(`INSERT INTO flow_versions(project_id,template,revision,spec) VALUES('main','exec-flow-tpl',1,'{"name":"夜间编排","steps":[]}'::jsonb)`)
@@ -1481,12 +1477,11 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	// =========================================================================
 	// 2. Protected Target Change Policy Across ALL 3 Deploy Paths (方案 6.7)
 	// =========================================================================
-	execSQL(`INSERT INTO project_environments(project_id,slug,name,protected) VALUES('main','production','生产',true)
+	execSQL(`INSERT INTO env_targets(project_id,slug,name,protected) VALUES('main','production','生产',true)
  ON CONFLICT(project_id,slug) DO UPDATE SET protected=true`)
-	execSQL(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash,last_seen) VALUES
+	execSQL(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen) VALUES
   ('p409-prod-node','main','prod-host-01','production','10.49.0.10',$1,now()),
-  ('p409-stg-node','main','stg-host-01','staging','10.49.0.20',$2,now())`,
-		releaseHash([]byte("tok-prod-p409")), releaseHash([]byte("tok-stg-p409")))
+  ('p409-stg-node','main','stg-host-01','staging','10.49.0.20',$2,now())`, releaseHash([]byte("tok-prod-p409")), releaseHash([]byte("tok-stg-p409")))
 
 	// Path 1 (Release): direct release to protected target "production" is rejected.
 	relDeny := doJSON("POST", "/api/v1/environments/main/releases", map[string]any{
@@ -1567,9 +1562,8 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	}
 
 	// Path 3 (Delivery Engineering Service Deploy): template deploy targeting protected "production".
-	if _, err := db.Exec(`INSERT INTO legacy_deploy_service_log(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
- VALUES('p409-svc-prod','exec-proj-1',$1,'prod-svc','protected-tpl','main','appDeploy','M1',1,'suspend',$2)`,
-		tplID, `{"id":"`+tplID+`","appid":"main","deployMode":"template","targetEnvironment":"production"}`); err != nil {
+	if _, err := db.Exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
+ VALUES('p409-svc-prod','exec-proj-1',$1,'prod-svc','protected-tpl','main','appDeploy','M1',1,'suspend',$2)`, tplID, `{"id":"`+tplID+`","appid":"main","deployMode":"template","targetEnvironment":"production"}`); err != nil {
 		t.Fatal(err)
 	}
 	engDeny := doJSON("POST", engineeringAPI+"/start/deploy/single?projectId=exec-proj-1&deployLevel=M1&id=p409-svc-prod", nil, admin, nil)
@@ -1588,7 +1582,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	// =========================================================================
 	// 3. Delivery Service Deploy Mode ("template" vs "release") (方案 6.7)
 	// =========================================================================
-	if _, err := db.Exec(`INSERT INTO legacy_deploy_service_log(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
+	if _, err := db.Exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
  VALUES('p409-svc-mode','exec-proj-1',$1,'mode-svc','protected-tpl','main','appDeploy','M1',1,'suspend','{"id":"`+tplID+`","appid":"main"}')`, tplID); err != nil {
 		t.Fatal(err)
 	}
@@ -1630,7 +1624,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		}
 	}
 	var createdRelCount int
-	if err := db.QueryRow(`SELECT count(*) FROM relay_releases WHERE name='delivery-go-release' AND project_id='main'`).Scan(&createdRelCount); err != nil || createdRelCount != 1 {
+	if err := db.QueryRow(`SELECT count(*) FROM release_records WHERE name='delivery-go-release' AND project_id='main'`).Scan(&createdRelCount); err != nil || createdRelCount != 1 {
 		t.Fatalf("expected engineering release-mode deploy to create relay_releases row, count=%d err=%v", createdRelCount, err)
 	}
 	// Switch back to template mode cleanly.
@@ -1668,13 +1662,13 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	const approvedScript = "echo p409-approved-ok"
 	execSQL(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,filename,storage_location,source)
  VALUES('p409-file','main','main','repository','demo.cfg','demo.cfg','main/demo.cfg','S3File')`)
-	execSQL(`INSERT INTO ` + store.LegacyTablePrefix + `transfer_file(appid,pathname,contents,sha256,owner_id)
+	execSQL(`INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id)
  VALUES('main','/main/demo.cfg',convert_to('cfg=1','UTF8'),sha256(convert_to('cfg=1','UTF8')),'initial-admin')`)
 	approvedDigest := releaseHash([]byte(approvedScript))
-	execSQL(`INSERT INTO ops_script_t(id,appid,script_name,type,content,sha256,script_status,created_by,created_date,approved_by,approved_at)
+	execSQL(`INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,created_by,created_date,approved_by,approved_at)
  VALUES('p409-script-1','main','p409-ok','shell',$1,$2,'approved','initial-admin',now(),'initial-admin',now())`, approvedScript, approvedDigest)
 	execSQL(`INSERT INTO ops_node_script_sync(node_id,project_id,node_name,synced_revision,synced_digests)
- SELECT id, project_id, name, 1, jsonb_build_array($1::text) FROM nodes WHERE project_id='main'`, approvedDigest)
+ SELECT id, project_id, name, 1, jsonb_build_array($1::text) FROM node_agents WHERE project_id='main'`, approvedDigest)
 
 	// Path 4a: file.dispatch (sendfile)
 	setPolicy("file.dispatch", true)
@@ -1877,31 +1871,29 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 
 	// Ensure environment main has unprotected default target "staging", change_approval_required=false,
 	// and protected target "production".
-	execSQL(`UPDATE projects SET environment_default_target='staging', default_target_protected=false, change_approval_required=false WHERE id='main'`)
-	execSQL(`INSERT INTO project_environments(project_id,slug,name,protected) VALUES
+	execSQL(`UPDATE env_environments SET environment_default_target='staging', default_target_protected=false, change_approval_required=false WHERE id='main'`)
+	execSQL(`INSERT INTO env_targets(project_id,slug,name,protected) VALUES
 	  ('main','staging','预发布',false),
 	  ('main','production','生产',true)
 	 ON CONFLICT(project_id,slug) DO UPDATE SET protected=excluded.protected`)
-	execSQL(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash,last_seen) VALUES
+	execSQL(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen) VALUES
 	  ('p10-prod-node','main','prod-srv-1','production','10.10.1.10',$1,now()),
-	  ('p10-stg-node','main','stg-srv-1','staging','10.10.1.20',$2,now())`,
-		releaseHash([]byte("p10-tok-prod")), releaseHash([]byte("p10-tok-stg")))
-	execSQL(`INSERT INTO project_apps(project_id,slug,name) VALUES('main','pay-svc','支付服务') ON CONFLICT DO NOTHING`)
+	  ('p10-stg-node','main','stg-srv-1','staging','10.10.1.20',$2,now())`, releaseHash([]byte("p10-tok-prod")), releaseHash([]byte("p10-tok-stg")))
+	execSQL(`INSERT INTO env_apps(project_id,slug,name) VALUES('main','pay-svc','支付服务') ON CONFLICT DO NOTHING`)
 	execSQL(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body)
 	 VALUES('p10-art-1','main','main','release','pay-svc','1.0.0','pay.bin',$1,12,'inline','inline://p10-art-1','Release','pay-binary-1')`,
 		releaseHash([]byte("pay-binary-1")))
-	execSQL(`INSERT INTO ` + store.LegacyTablePrefix + `config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES
+	execSQL(`INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES
 	  ('p10-cfg-stg','main','main','staging','staging','app.env','release',1),
 	  ('p10-cfg-prod','main','main','production','production','app.env','release',1)`)
-	execSQL(`INSERT INTO ` + store.LegacyTablePrefix + `config_revision(file_id,revision,version_id,contents,content_encoding) VALUES
+	execSQL(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES
 	  ('p10-cfg-stg',1,'p10-cfgv-stg',convert_to('ENV=staging','UTF8'),'utf8'),
 	  ('p10-cfg-prod',1,'p10-cfgv-prod',convert_to('ENV=production','UTF8'),'utf8')`)
 
 	// Register an approved script for deploy template script steps.
 	scriptBody := "#!/bin/sh\necho deploy-ok\n"
-	execSQL(`INSERT INTO ops_script_t(id,appid,script_name,type,content,sha256,execute_user,script_status,approved_by,approved_at)
-	 VALUES('p10-script-1','main','p10-deploy-script','sh',$1,$2,'root','approved','admin',now())`,
-		scriptBody, releaseHash([]byte(scriptBody)))
+	execSQL(`INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,execute_user,script_status,approved_by,approved_at)
+	 VALUES('p10-script-1','main','p10-deploy-script','sh',$1,$2,'root','approved','admin',now())`, scriptBody, releaseHash([]byte(scriptBody)))
 
 	// Create a deploy template targeting prod-srv-1 (belongs to protected production).
 	saveTpl := doJSON("POST", deploy.Prefix+"/save", map[string]any{
@@ -1990,14 +1982,14 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 	}
 
 	// 5. Engineering template deploy: host in production, declared staging / unknown / omitted -> REJECTED!
-	execSQL(`INSERT INTO legacy_deploy_project(id,name,version) VALUES('p10-proj','P10 工程','1.0.0') ON CONFLICT DO NOTHING`)
-	execSQL(`INSERT INTO legacy_deploy_schedule(project_id,run_type) VALUES('p10-proj','suspend') ON CONFLICT DO NOTHING`)
+	execSQL(`INSERT INTO delivery_projects(id,name,version) VALUES('p10-proj','P10 工程','1.0.0') ON CONFLICT DO NOTHING`)
+	execSQL(`INSERT INTO delivery_project_schedules(project_id,run_type) VALUES('p10-proj','suspend') ON CONFLICT DO NOTHING`)
 	engParamLie, _ := json.Marshal(map[string]any{
 		"id": prodTplID, "appid": "main", "deployMode": "template",
 		"targetEnvironment": "staging",
 		"serviceConfig":     prodHostInputs,
 	})
-	execSQL(`INSERT INTO legacy_deploy_service_log(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
+	execSQL(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
 	 VALUES('p10-eng-lie','p10-proj',$1,'pay-svc','p10-prod-script-tpl','main','appDeploy','M1',1,'suspend',$2)`, prodTplID, string(engParamLie))
 	rec = doJSON("POST", engineeringAPI+"/start/deploy/single?projectId=p10-proj&deployLevel=M1&id=p10-eng-lie", nil, admin, nil)
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
@@ -2009,7 +2001,7 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 		"id": prodTplID, "appid": "main", "deployMode": "template",
 		"serviceConfig": prodHostInputs,
 	})
-	execSQL(`INSERT INTO legacy_deploy_service_log(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
+	execSQL(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
 	 VALUES('p10-eng-omit','p10-proj',$1,'pay-svc','p10-prod-script-tpl','main','appDeploy','M1',1,'suspend',$2)`, prodTplID, string(engParamOmit))
 	rec = doJSON("POST", engineeringAPI+"/start/deploy/single?projectId=p10-proj&deployLevel=M1&id=p10-eng-omit", nil, admin, nil)
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
@@ -2121,7 +2113,7 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 	_ = json.Unmarshal(okSched.Body.Bytes(), &goodSched)
 
 	// Reassign p10-stg-node to protected production target!
-	execSQL(`UPDATE nodes SET environment='production' WHERE id='p10-stg-node'`)
+	execSQL(`UPDATE node_agents SET environment='production' WHERE id='p10-stg-node'`)
 
 	// Workflow run must fail the step without creating any release.
 	var wfCreated struct {
@@ -2156,7 +2148,7 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 		t.Fatalf("expected workflow run hitting reassigned production node to fail, got %s", readWF.Body.String())
 	}
 	var releaseCount int
-	if err := db.QueryRow(`SELECT count(*) FROM relay_releases WHERE project_id='main'`).Scan(&releaseCount); err != nil {
+	if err := db.QueryRow(`SELECT count(*) FROM release_records WHERE project_id='main'`).Scan(&releaseCount); err != nil {
 		t.Fatal(err)
 	}
 	if releaseCount != 0 {

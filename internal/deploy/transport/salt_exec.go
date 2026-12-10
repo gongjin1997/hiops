@@ -25,7 +25,7 @@ func (s *Service) saltIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor 
 	}
 	var control string
 	if err := tx.QueryRowContext(ctx, `SELECT n.nspname FROM pg_catalog.pg_class c
- JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE c.oid='nodes'::pg_catalog.regclass`).Scan(&control); err != nil {
+ JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE c.oid='node_agents'::pg_catalog.regclass`).Scan(&control); err != nil {
 		return nil, err
 	}
 	matched := make(map[string]deploy.IACNode, len(names))

@@ -12,7 +12,6 @@ import (
 	"hiops/internal/cmdb"
 	deploy "hiops/internal/deploy/contract"
 	"hiops/internal/node"
-	"hiops/internal/store"
 )
 
 func (s *Service) iacInstallMinionBackend() deploy.IACInstallMinionBackend {
@@ -65,9 +64,9 @@ func (s *Service) authorizeIACInstallActor(ctx context.Context, tx *sql.Tx, orde
 	} else {
 		routes = append(routes, businessRoute{Method: http.MethodPost, Path: deploy.DeployPrefix + "/deployApp"})
 	}
-	query := `SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
+	query := `SELECT m.role FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
  WHERE m.project_id=$1 AND m.user_id=$2 AND m.role='admin' AND ` + activeLocalAccount + `
- AND NOT EXISTS(SELECT 1 FROM ` + store.LegacyTablePrefix + `environment_bindings WHERE env=$1 AND NOT enabled)`
+ AND NOT EXISTS(SELECT 1 FROM iam_policy_env_bindings WHERE env=$1 AND NOT enabled)`
 	if stable {
 		query += " FOR SHARE OF m,u"
 	}
@@ -181,7 +180,7 @@ func iacInstallMaster(ctx context.Context, tx *sql.Tx, address string) (string, 
 	if address == "" {
 		return "", nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,revision FROM `+store.LegacyTablePrefix+`master_configs
+	rows, err := tx.QueryContext(ctx, `SELECT id,revision FROM node_salt_masters
  WHERE address=$1::inet ORDER BY id LIMIT 2 FOR SHARE`, address)
 	if err != nil {
 		return "", err
@@ -201,7 +200,7 @@ func iacInstallMaster(ctx context.Context, tx *sql.Tx, address string) (string, 
 }
 
 func iacInstallNode(ctx context.Context, tx *sql.Tx, project string, target deploy.IACInstallTarget) (string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,name,address,token_hash FROM nodes WHERE project_id=$1 AND disabled_at IS NULL
+	rows, err := tx.QueryContext(ctx, `SELECT id,name,address,token_hash FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL
  AND (name=$2 OR address=$3) ORDER BY id LIMIT 2 FOR SHARE`, project, target.Name, target.Address)
 	if err != nil {
 		return "", err
@@ -317,7 +316,7 @@ func (s *Service) authorizeIACInstallClaim(ctx context.Context, tx *sql.Tx, agen
 		err = load()
 	} else {
 		var namespace string
-		err = tx.QueryRowContext(ctx, "SELECT namespace FROM "+store.LegacyTablePrefix+"environment_storage WHERE environment_id=$1", agent.Project).Scan(&namespace)
+		err = tx.QueryRowContext(ctx, "SELECT namespace FROM env_storages WHERE environment_id=$1", agent.Project).Scan(&namespace)
 		if err == nil {
 			err = withEnvironmentTables(ctx, tx, namespace, load)
 		}
@@ -334,7 +333,7 @@ func (s *Service) authorizeIACInstallClaim(ctx context.Context, tx *sql.Tx, agen
 	var expired, sameWork bool
 	err = tx.QueryRowContext(ctx, `SELECT clock_timestamp()>=$2,
  actor=$3 AND project_id=$4 AND node_id=$5 AND action='install'
- FROM relay_node_agent_installs WHERE id=$1`, id, order.Deadline, order.Actor, agent.Project, agent.ID).Scan(&expired, &sameWork)
+ FROM node_agent_installs WHERE id=$1`, id, order.Deadline, order.Actor, agent.Project, agent.ID).Scan(&expired, &sameWork)
 	if err != nil || expired || !sameWork {
 		return false, expired, err
 	}
@@ -391,11 +390,11 @@ func (s *Service) observeIACInstallMinion(ctx context.Context, tx *sql.Tx, order
  (q.status='queued' AND q.created_at<clock_timestamp()-interval '15 minutes') OR
  (q.status='leased' AND q.lease_until<clock_timestamp()), q.status='succeeded'
  AND q.digest=q.observed_digest AND q.finished_at<=$4 AND EXISTS(
- SELECT 1 FROM relay_node_agent_boot_observations b JOIN nodes n ON n.id=b.node_id
+ SELECT 1 FROM node_agent_boot_observations b JOIN node_agents n ON n.id=b.node_id
  WHERE b.node_id=q.node_id AND b.project_id=q.project_id AND b.token_hash=q.node_token_hash
  AND b.digest=q.digest AND b.observed_at>=q.claimed_at
  AND n.last_seen>=b.observed_at AND n.last_seen<=$4 AND n.last_seen>=clock_timestamp()-interval '2 minutes')
- FROM relay_node_agent_installs q WHERE q.id=$1 AND q.project_id=$2 AND q.actor=$3 AND q.node_id=$5
+ FROM node_agent_installs q WHERE q.id=$1 AND q.project_id=$2 AND q.actor=$3 AND q.node_id=$5
  AND q.action='install'`, target.ID, order.Project, order.Actor, order.Deadline, node).
 		Scan(&state, &current, &expired, &healthy)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -433,8 +432,7 @@ func (s *Service) observeIACInstallMinion(ctx context.Context, tx *sql.Tx, order
 }
 
 func expireQueuedIACInstall(ctx context.Context, tx *sql.Tx, order deploy.IACInstallOrder, target deploy.IACInstallTarget) error {
-	_, err := tx.ExecContext(ctx, `UPDATE relay_node_agent_installs SET status='expired',finished_at=clock_timestamp()
- WHERE id=$1 AND project_id=$2 AND actor=$3 AND action='install' AND status='queued'`,
-		target.ID, order.Project, order.Actor)
+	_, err := tx.ExecContext(ctx, `UPDATE node_agent_installs SET status='expired',finished_at=clock_timestamp()
+ WHERE id=$1 AND project_id=$2 AND actor=$3 AND action='install' AND status='queued'`, target.ID, order.Project, order.Actor)
 	return err
 }

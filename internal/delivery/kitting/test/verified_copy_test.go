@@ -1,6 +1,7 @@
 package kitting_test
 
 import (
+	"hiops/internal/store"
 	"archive/zip"
 	"bytes"
 	"context"
@@ -28,15 +29,14 @@ import (
 	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/objectstore"
-	"hiops/internal/store"
 )
 
 func TestKittingVerifiedTargetAfterDisconnectAndParallelClaims(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + artifact.PackageSchema + kitting.PackageWorkSchema + kitting.KittingWorkSchema + preparation.PreparationSchema); err != nil {
+	if _, err := db.Exec(artifact.RulesSchema + artifact.RepositorySchema + artifact.UnifiedArtifactRulesSchema + artifact.PackageSchema + kitting.PackageWorkSchema + kitting.KittingWorkSchema + preparation.PreparationSchema + store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO legacy_deploy_project(id,name,version) VALUES('verified-project','施工','1.2.3.4')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES('verified-project','施工','1.2.3.4')`); err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
@@ -126,7 +126,7 @@ func TestKittingVerifiedTargetAfterDisconnectAndParallelClaims(t *testing.T) {
 	}
 	call("resolve")
 	targets := map[string]string{}
-	rows, err := db.Query(`SELECT metadata->>'origpath',metadata->>'currpath' FROM ` + store.LegacyTablePrefix + `package_items WHERE version_id='verified-project'`)
+	rows, err := db.Query(`SELECT metadata->>'origpath',metadata->>'currpath' FROM delivery_package_items WHERE version_id='verified-project'`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestKittingVerifiedTargetAfterDisconnectAndParallelClaims(t *testing.T) {
 	call("push")
 	assertStated := func(want map[string]string) {
 		t.Helper()
-		rows, err := db.Query(`SELECT metadata->>'origpath',metadata->>'iscurrpackexist' FROM ` + store.LegacyTablePrefix + `package_items WHERE version_id='verified-project'`)
+		rows, err := db.Query(`SELECT metadata->>'origpath',metadata->>'iscurrpackexist' FROM delivery_package_items WHERE version_id='verified-project'`)
 		if err != nil {
 			t.Fatal(err)
 		}

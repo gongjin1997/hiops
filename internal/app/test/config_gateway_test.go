@@ -503,7 +503,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 		t.Fatalf("expected materialized version id, got %+v", matRes)
 	}
 	var srcKind, srcRef string
-	if err := db.QueryRow(`SELECT source_kind, source_ref FROM `+store.LegacyTablePrefix+`config_revision WHERE version_id=$1`, matVersionID).Scan(&srcKind, &srcRef); err != nil {
+	if err := db.QueryRow(`SELECT source_kind, source_ref FROM config_file_revisions WHERE version_id=$1`, matVersionID).Scan(&srcKind, &srcRef); err != nil {
 		t.Fatal(err)
 	}
 	if srcKind != "materialize" || srcRef != "staging/payments@2" {
@@ -521,14 +521,14 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 		t.Fatalf("expected promoted version id, got %+v", promRes)
 	}
 	// Config revision must be immutable against UPDATE.
-	if _, err := db.Exec(`UPDATE `+store.LegacyTablePrefix+`config_revision SET contents='tampered'::bytea WHERE version_id=$1`, matVersionID); err == nil {
-		t.Fatal("expected config_revision UPDATE to be blocked by immutability trigger")
+	if _, err := db.Exec(`UPDATE config_file_revisions SET contents='tampered'::bytea WHERE version_id=$1`, matVersionID); err == nil {
+		t.Fatal("expected config_file_revisions UPDATE to be blocked by immutability trigger")
 	}
 
 	// 3. Releases reference unified config file versions (BOTH release configs AND encrypted appcfg config files!).
 	nodeTok := strings.Repeat("77", 16)
 	body := []byte("#!/bin/sh\necho converged-release\n")
-	if _, err := db.Exec(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES('p407-node','main','converge-node','staging','10.47.0.10',$1)`, releaseHash([]byte(nodeTok))); err != nil {
+	if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('p407-node','main','converge-node','staging','10.47.0.10',$1)`, releaseHash([]byte(nodeTok))); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES('p407-art','main','main','release','pay-app','1.0.0','pay.sh',$1,octet_length($2::bytea),'inline','inline://p407-art','Release',$2::bytea)`, releaseHash(body), body); err != nil {
@@ -565,7 +565,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 		"artifactId": "p407-art", "configVersionId": appCfgVersionID, "nodeIds": []string{"p407-node"},
 	}, admin, 201, &rel2)
 	var deliveredCfg string
-	if err := db.QueryRow(`SELECT config_content FROM relay_releases WHERE id=$1`, rel2["id"]).Scan(&deliveredCfg); err != nil {
+	if err := db.QueryRow(`SELECT config_content FROM release_records WHERE id=$1`, rel2["id"]).Scan(&deliveredCfg); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(deliveredCfg, "server.port=9090") || !strings.Contains(deliveredCfg, "pay.mode=live") {

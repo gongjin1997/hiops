@@ -11,7 +11,6 @@ import (
 	"github.com/lib/pq"
 	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
 )
 
 var sourceCode = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
@@ -64,14 +63,13 @@ func evaluateBusinessPolicy(ctx context.Context, db businessPolicyQuery, env, ro
 	}
 	var permitted bool
 	err := db.QueryRowContext(ctx, `WITH matched AS (
- SELECT request.n,EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`effective_permissions e WHERE (e.env,e.user_id,e.perm_id)=(a.env,$2,a.perm_id)) allowed
+ SELECT request.n,EXISTS(SELECT 1 FROM iam_policy_effective_permissions e WHERE (e.env,e.user_id,e.perm_id)=(a.env,$2,a.perm_id)) allowed
  FROM unnest($3::text[],$4::text[]) WITH ORDINALITY AS request(method,path,n)
- JOIN `+store.LegacyTablePrefix+`access_rules a ON a.env=$1 AND a.method=request.method
+ JOIN iam_policy_rules a ON a.env=$1 AND a.method=request.method
  AND request.path LIKE '%' || replace(replace(replace(uri,'_','!_'),'%','!%'),'*','%') ESCAPE '!')
- SELECT (NOT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`environment_bindings WHERE env=$1) OR EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`environment_bindings WHERE env=$1 AND enabled))
+ SELECT (NOT EXISTS(SELECT 1 FROM iam_policy_env_bindings WHERE env=$1) OR EXISTS(SELECT 1 FROM iam_policy_env_bindings WHERE env=$1 AND enabled))
  AND COALESCE(CASE WHEN $5 THEN (SELECT bool_and(allowed) FROM (SELECT bool_or(allowed) allowed FROM matched GROUP BY n) aliases)
- ELSE (SELECT bool_or(allowed) FROM matched) END,true)`,
-		env, user, pq.Array(methods), pq.Array(paths), requireAllAliases).Scan(&permitted)
+ ELSE (SELECT bool_or(allowed) FROM matched) END,true)`, env, user, pq.Array(methods), pq.Array(paths), requireAllAliases).Scan(&permitted)
 	return permitted, err
 }
 
@@ -93,6 +91,6 @@ func (s *Service) enforceBusinessPolicy(w http.ResponseWriter, r *http.Request, 
 }
 func (s *Service) effectiveMenuPermissions(r *http.Request, user string) ([]string, error) {
 	var codes []string
-	err := s.DB.QueryRowContext(r.Context(), "SELECT COALESCE(array_agg(code ORDER BY code),'{}') FROM "+store.LegacyTablePrefix+"effective_permissions WHERE env=$1 AND user_id=$2", s.LegacyProject(), user).Scan(pq.Array(&codes))
+	err := s.DB.QueryRowContext(r.Context(), "SELECT COALESCE(array_agg(code ORDER BY code),'{}') FROM iam_policy_effective_permissions WHERE env=$1 AND user_id=$2", s.LegacyProject(), user).Scan(pq.Array(&codes))
 	return codes, err
 }

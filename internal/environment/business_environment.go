@@ -91,7 +91,7 @@ func (s *Service) businessEnvironment(r *http.Request, actor string) (environmen
 		return environmentView{}, sql.ErrNoRows
 	}
 	row := s.DB.QueryRowContext(r.Context(), `SELECT `+environmentColumns+`,m.role
- FROM memberships m JOIN projects p ON p.id=m.project_id JOIN users u ON u.id=m.user_id
+ FROM iam_memberships m JOIN env_environments p ON p.id=m.project_id JOIN iam_users u ON u.id=m.user_id
  WHERE m.user_id=$1 AND p.id=$2 AND `+activeLocalAccount, actor, id)
 	return s.scanEnvironment(row)
 }

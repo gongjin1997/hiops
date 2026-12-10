@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/lib/pq"
-	"hiops/internal/store"
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/runconfig"
@@ -118,7 +117,7 @@ func checkRuntimeDeploymentDeletion(ctx context.Context, tx *sql.Tx, app string,
  AND EXISTS (SELECT 1 FROM jsonb_array_elements(members.refs) member WHERE member->>'jobId'=a.id)
 )
 SELECT
- EXISTS (SELECT 1 FROM related r JOIN `+store.LegacyTablePrefix+`appmodel_runtime_work work ON work.job_id=r.id
+ EXISTS (SELECT 1 FROM related r JOIN deploy_runtime_works work ON work.job_id=r.id
    WHERE work.app_id=$1 AND (work.pending_task IS NOT NULL OR r.payload->>'modelFileQueued'=r.payload->>'modelFilePending')),
  EXISTS (SELECT 1 FROM ancestors a WHERE NOT EXISTS (SELECT 1 FROM related r WHERE r.id=a.id)
    AND lower(coalesce(a.payload->>'status','')) NOT IN ('success','fail','timeout'))
@@ -221,7 +220,7 @@ func terminateJobGraph(ctx context.Context, tx *sql.Tx, app string, job contract
 		if job["runtimeGlobalWork"] == true {
 			// Stop and the pre-send fence both hold the model write lock.
 			// Only this exact unsent attempt may be released without a readback.
-			if _, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`appmodel_runtime_work w
+			if _, err := tx.ExecContext(ctx, `UPDATE deploy_runtime_works w
  SET pending_task=NULL,pending_item=NULL,pending_attempt=NULL,pending_request=NULL
  FROM deploy_stack_tasks t
  WHERE w.job_id=$1 AND w.app_id=$2 AND w.actor=$3

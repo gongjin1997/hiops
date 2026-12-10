@@ -266,7 +266,7 @@ func ReadDeploymentGlobalDefaults(ctx context.Context, tx *sql.Tx, app string, n
 	}
 	const read = `SELECT DISTINCT ON (translate(key_name,'.-','__') COLLATE "C")
  key_name,key_value,coalesce(encrypt_tag,'')
- FROM legacy_deploy_parameter_version
+ FROM delivery_parameter_versions
  WHERE parameter_type='global' AND version_tag='last' AND appid=$1 AND key_value IS NOT NULL
  AND translate(key_name,'.-','__') COLLATE "C" =ANY($2::text[])
  ORDER BY translate(key_name,'.-','__') COLLATE "C",key_name COLLATE "C",last_updated_time DESC NULLS LAST,id`

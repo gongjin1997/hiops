@@ -222,7 +222,7 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 		t.Fatalf("create spec2 failed: %+v", sp2)
 	}
 	var clonedCount int
-	if err := s.DB.QueryRow(`SELECT count(*) FROM legacy_deploy_service_specification WHERE template_match='stack-pay' AND parameter_name='PayWorker' AND specification_type='高可用规格' AND enable_tag='0'`).Scan(&clonedCount); err != nil || clonedCount != 1 {
+	if err := s.DB.QueryRow(`SELECT count(*) FROM delivery_service_specifications WHERE template_match='stack-pay' AND parameter_name='PayWorker' AND specification_type='高可用规格' AND enable_tag='0'`).Scan(&clonedCount); err != nil || clonedCount != 1 {
 		t.Fatalf("expected noticeCreate to clone PayWorker into 高可用规格 with enable_tag=0, got count=%d err=%v", clonedCount, err)
 	}
 
@@ -233,7 +233,7 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 		t.Fatalf("delete spec2 failed: %+v", del2)
 	}
 	var remainingWorker int
-	if err := s.DB.QueryRow(`SELECT count(*) FROM legacy_deploy_service_specification WHERE template_match='stack-pay' AND parameter_name='PayWorker'`).Scan(&remainingWorker); err != nil || remainingWorker != 0 {
+	if err := s.DB.QueryRow(`SELECT count(*) FROM delivery_service_specifications WHERE template_match='stack-pay' AND parameter_name='PayWorker'`).Scan(&remainingWorker); err != nil || remainingWorker != 0 {
 		t.Fatalf("expected deleteNotice to remove PayWorker across all spec types, remaining=%d err=%v", remainingWorker, err)
 	}
 
@@ -270,7 +270,7 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 		t.Fatalf("spec import failed: %d %s", impRec.Code, impRec.Body.String())
 	}
 	var importHistCount int
-	if err := s.DB.QueryRow(`SELECT count(*) FROM deploy_specification_history WHERE template_match='stack-pay' AND history_type='import'`).Scan(&importHistCount); err != nil || importHistCount == 0 {
+	if err := s.DB.QueryRow(`SELECT count(*) FROM delivery_specification_histories WHERE template_match='stack-pay' AND history_type='import'`).Scan(&importHistCount); err != nil || importHistCount == 0 {
 		t.Fatalf("expected import history recorded in deploy_specification_history, got count=%d err=%v", importHistCount, err)
 	}
 

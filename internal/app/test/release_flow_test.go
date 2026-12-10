@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hiops/internal/httpx"
-	"hiops/internal/store"
+
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -71,20 +71,20 @@ func TestSchedulePostgres(t *testing.T) {
 			if user == "viewer" {
 				role = user
 			}
-			exec(`INSERT INTO users(id,username,name,password_hash) VALUES($1,$1,$1,'fixture')`, user)
-			exec(`INSERT INTO memberships(project_id,user_id,role) VALUES('main',$1,$2)`, user, role)
+			exec(`INSERT INTO iam_users(id,username,name,password_hash) VALUES($1,$1,$1,'fixture')`, user)
+			exec(`INSERT INTO iam_memberships(project_id,user_id,role) VALUES('main',$1,$2)`, user, role)
 		}
-		exec(`INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,clock_timestamp()+interval '1 hour')`, tokenDigest("schedule-fixture-"+user), user)
+		exec(`INSERT INTO iam_sessions(token_hash,user_id,expires_at) VALUES($1,$2,clock_timestamp()+interval '1 hour')`, tokenDigest("schedule-fixture-"+user), user)
 	}
 	for i := 1; i <= 2; i++ {
 		suffix := fmt.Sprint(i)
 		body := []byte("fixture payload " + suffix)
 		exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES($1,'main','main','release','package',$2,'fixture',$3,octet_length($4::bytea),'inline','inline://'||$1,'Release',$4::bytea)`, "artifact-"+suffix, suffix, releaseHash(body), body)
-		exec(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES($1,'main',$1,'staging','fixture',$2)`, "node-"+suffix, tokenDigest(suffix))
+		exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES($1,'main',$1,'staging','fixture',$2)`, "node-"+suffix, tokenDigest(suffix))
 	}
-	exec(`INSERT INTO ` + store.LegacyTablePrefix + `config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('settings','main','main','staging','staging','options','release',2)`)
+	exec(`INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('settings','main','main','staging','staging','options','release',2)`)
 	for i := 1; i <= 2; i++ {
-		exec(`INSERT INTO `+store.LegacyTablePrefix+`config_revision(file_id,revision,version_id,contents,content_encoding) VALUES('settings',$2,$1,convert_to($3,'UTF8'),'utf8')`, fmt.Sprint("config-", i), i, fmt.Sprint("x=", i))
+		exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('settings',$2,$1,convert_to($3,'UTF8'),'utf8')`, fmt.Sprint("config-", i), i, fmt.Sprint("x=", i))
 	}
 	exec(`INSERT INTO flow_templates(project_id,id,name,revision) VALUES('main','fixture','workflow fixture',2)`)
 	spec := flowSpec{Name: "workflow fixture", Steps: []flowNode{{Key: "deploy", Kind: "deploy", After: []string{}, Release: &releaseInput{
@@ -170,7 +170,7 @@ func TestSchedulePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	var actualArtifact, actualConfig, actualNode string
-	if err := db.QueryRowContext(ctx, `SELECT r.artifact_id,r.config_version_id,t.node_id FROM flow_steps s JOIN relay_releases r ON r.id=s.release_id JOIN relay_release_tasks t ON t.release_id=r.id WHERE s.project_id='main' AND s.run_id=$1`, first.WorkflowRunID).Scan(&actualArtifact, &actualConfig, &actualNode); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT r.artifact_id,r.config_version_id,t.node_id FROM flow_steps s JOIN release_records r ON r.id=s.release_id JOIN release_tasks t ON t.release_id=r.id WHERE s.project_id='main' AND s.run_id=$1`, first.WorkflowRunID).Scan(&actualArtifact, &actualConfig, &actualNode); err != nil {
 		t.Fatal(err)
 	}
 	if actualArtifact != artifact || actualConfig != config || actualNode != "node-2" {
@@ -212,7 +212,7 @@ func TestSchedulePostgres(t *testing.T) {
 	in.Name, in.MissedPolicy = "revoked", "latest"
 	var revoked scheduleRecord
 	a.request("POST", "/schedules", "operator-a", "", in, 201, &revoked)
-	exec(`DELETE FROM memberships WHERE project_id='main' AND user_id='operator-a'`)
+	exec(`DELETE FROM iam_memberships WHERE project_id='main' AND user_id='operator-a'`)
 	if err := s.ExecuteDueSchedule(ctx, "main", revoked.ID, start.Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -223,10 +223,10 @@ func TestSchedulePostgres(t *testing.T) {
 	}
 	blocked := revokedPath + "/runs/" + detail.Occurrences[0].ID + "/replay"
 	a.request("POST", blocked, "initial-admin", "", nil, 403, nil)
-	exec(`INSERT INTO memberships(project_id,user_id,role) VALUES('main','operator-a','operator')`)
-	exec(`UPDATE project_apps SET restricted=true WHERE project_id='main' AND slug='demo'`)
+	exec(`INSERT INTO iam_memberships(project_id,user_id,role) VALUES('main','operator-a','operator')`)
+	exec(`UPDATE env_apps SET restricted=true WHERE project_id='main' AND slug='demo'`)
 	a.request("POST", blocked, "initial-admin", "", nil, 403, nil)
-	exec(`INSERT INTO app_deploy_grants(project_id,application,user_id) VALUES('main','demo','operator-a')`)
+	exec(`INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by) SELECT 'bind-app-main-demo-op','user','operator-a',id,'application','main','demo','test' FROM iam_roles WHERE code='env_operator'`)
 	a.request("POST", blocked, "initial-admin", "", nil, 200, &replay)
 	if replay.State != "started" || replay.WorkflowRunID == "" || !strings.Contains(replay.BlockedReason, "不属于") {
 		t.Fatalf("missing replay or previous blocker: %+v", replay)
@@ -263,9 +263,9 @@ func TestSchedulePostgres(t *testing.T) {
 	// A frozen historical fixture lets the real polling loop consume a due slot
 	// without advancing the wall clock of the test container.
 	dueSlot := now.UTC().Add(-2 * time.Minute).Truncate(time.Minute)
-	exec(`INSERT INTO project_schedules(project_id,id,name,owner_id,template_id,revision,bindings,execution_spec,kind,timezone,local_start,missed_policy,state,next_run_at,fingerprint)
+	exec(`INSERT INTO flow_schedules(project_id,id,name,owner_id,template_id,revision,bindings,execution_spec,kind,timezone,local_start,missed_policy,state,next_run_at,fingerprint)
 SELECT project_id,'actual-poller','actual poller',owner_id,template_id,revision,bindings,execution_spec,'once','UTC',$2,'latest','active',$3,fingerprint
-FROM project_schedules WHERE project_id='main' AND id=$1`, atomic.ID, dueSlot.Format(scheduleLocalLayout), dueSlot)
+FROM flow_schedules WHERE project_id='main' AND id=$1`, atomic.ID, dueSlot.Format(scheduleLocalLayout), dueSlot)
 	pollCtx, stopPoll := context.WithTimeout(ctx, 5*time.Second)
 	defer stopPoll()
 	for i := 0; i < 2; i++ {
@@ -274,7 +274,7 @@ FROM project_schedules WHERE project_id='main' AND id=$1`, atomic.ID, dueSlot.Fo
 	}
 	var polled string
 	for pollCtx.Err() == nil {
-		if err := db.QueryRowContext(pollCtx, `SELECT state FROM project_schedules WHERE project_id='main' AND id='actual-poller'`).Scan(&polled); err != nil || polled == "completed" {
+		if err := db.QueryRowContext(pollCtx, `SELECT state FROM flow_schedules WHERE project_id='main' AND id='actual-poller'`).Scan(&polled); err != nil || polled == "completed" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -302,9 +302,9 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, e = db.Exec(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES('n','main','fixture','staging','local','test');
- INSERT INTO ` + store.LegacyTablePrefix + `config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('cfg','main','main','staging','staging','settings','release',1);
- INSERT INTO ` + store.LegacyTablePrefix + `config_revision(file_id,revision,version_id,contents,content_encoding) VALUES('cfg',1,'v1',convert_to('old','UTF8'),'utf8')`)
+	_, e = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('n','main','fixture','staging','local','test');
+ INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('cfg','main','main','staging','staging','settings','release',1);
+ INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('cfg',1,'v1',convert_to('old','UTF8'),'utf8')`)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -394,7 +394,7 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 		t.Fatalf("version arbitration: %v", counts)
 	}
 	var versions, taskCount int
-	if e = db.QueryRow("SELECT (SELECT count(*) FROM "+store.LegacyTablePrefix+"config_revision WHERE file_id='cfg'),(SELECT count(*) FROM relay_release_tasks)").Scan(&versions, &taskCount); e != nil || versions != 2 || taskCount != 1 {
+	if e = db.QueryRow("SELECT (SELECT count(*) FROM config_file_revisions WHERE file_id='cfg'),(SELECT count(*) FROM release_tasks)").Scan(&versions, &taskCount); e != nil || versions != 2 || taskCount != 1 {
 		t.Fatalf("versions=%d tasks=%d: %v", versions, taskCount, e)
 	}
 }

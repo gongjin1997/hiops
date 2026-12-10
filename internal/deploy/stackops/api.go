@@ -17,7 +17,6 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
-	"hiops/internal/store"
 )
 
 const stackCommandFingerprintPrefix = "stack-cmd-v1/"
@@ -196,7 +195,7 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var scriptType, scriptContent, scriptStatus, storedDigest string
-	err = tx.QueryRowContext(r.Context(), `SELECT lower(coalesce(type,'shell')), coalesce(content,''), coalesce(script_status,''), coalesce(sha256,'') FROM ops_script_t WHERE appid=$1 AND id=$2`, app, chosen.ScriptID).
+	err = tx.QueryRowContext(r.Context(), `SELECT lower(coalesce(type,'shell')), coalesce(content,''), coalesce(script_status,''), coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND id=$2`, app, chosen.ScriptID).
 		Scan(&scriptType, &scriptContent, &scriptStatus, &storedDigest)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本不存在")
@@ -401,14 +400,12 @@ func (s *Service) queueStackCommandTx(ctx context.Context, tx *sql.Tx, req deplo
 	}
 	fp := stackCommandFingerprintPrefix + req.StackID + "/" + req.JobID
 	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_t(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES($1,$2,$3,'runscript','running',$4,$5,0,$6,$6,clock_timestamp(),clock_timestamp(),clock_timestamp())`,
-		req.JobID, "堆栈运维:"+req.CommandName, req.App, string(wire), timeout, req.Actor); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
+ VALUES($1,$2,$3,'runscript','running',$4,$5,0,$6,$6,clock_timestamp(),clock_timestamp(),clock_timestamp())`, req.JobID, "堆栈运维:"+req.CommandName, req.App, string(wire), timeout, req.Actor); err != nil {
 		return exec.Receipt{}, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`basic_jobs(job,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
- VALUES($1,'runscript',$2,$3,$4,$5,$6,$7,$8)`,
-		req.JobID, string(wire), []byte(req.Script), len(req.Script), req.Digest, req.Actor, fp, deadline); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
+ VALUES($1,'runscript',$2,$3,$4,$5,$6,$7,$8)`, req.JobID, string(wire), []byte(req.Script), len(req.Script), req.Digest, req.Actor, fp, deadline); err != nil {
 		return exec.Receipt{}, err
 	}
 	mode := 0
@@ -429,9 +426,8 @@ func (s *Service) queueStackCommandTx(ctx context.Context, tx *sql.Tx, req deplo
 	if len(receipts) != 1 {
 		return exec.Receipt{}, deploy.IACScriptRejection("堆栈运维命令未返回有效主机回执")
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_log_t(id,job_oid,running_log,created_date,created_by)
- VALUES($1,$1,jsonb_build_array(jsonb_build_object('taskType','start','message','已通过统一执行通道登记堆栈运维命令'))::text,clock_timestamp(),$2)`,
-		req.JobID, req.Actor); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_logs(id,job_oid,running_log,created_date,created_by)
+ VALUES($1,$1,jsonb_build_array(jsonb_build_object('taskType','start','message','已通过统一执行通道登记堆栈运维命令'))::text,clock_timestamp(),$2)`, req.JobID, req.Actor); err != nil {
 		return exec.Receipt{}, err
 	}
 	return receipts[0], nil
@@ -442,9 +438,9 @@ func (s *Service) readStackCommandStateTx(ctx context.Context, tx *sql.Tx, jobID
 	var receipt []byte
 	var expired bool
 	err := tx.QueryRowContext(ctx, `SELECT t.status, t.transport, coalesce(t.receipt,'{}'::jsonb), j.deadline <= clock_timestamp()
- FROM `+store.LegacyTablePrefix+`basic_targets t
- JOIN `+store.LegacyTablePrefix+`basic_jobs j ON j.job=t.job
- JOIN ops_job_t o ON o.job_oid=j.job
+ FROM ops_basic_targets t
+ JOIN ops_basic_jobs j ON j.job=t.job
+ JOIN ops_jobs o ON o.job_oid=j.job
  WHERE j.job=$1 AND o.appid=$2 AND starts_with(j.fingerprint,$3)
  ORDER BY t.ordinal LIMIT 1`, jobID, app, stackCommandFingerprintPrefix).Scan(&status, &transport, &receipt, &expired)
 	if errors.Is(err, sql.ErrNoRows) {

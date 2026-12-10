@@ -9,7 +9,6 @@ import (
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/runconfig"
-	"hiops/internal/store"
 )
 
 type modelInstallReceipt struct {
@@ -80,7 +79,7 @@ func ModelInstallClaimAllowed(ctx context.Context, tx *sql.Tx, app, actor, actio
 		return false, false, nil
 	}
 	var owned bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`appmodel_runtime_work
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deploy_runtime_works
  WHERE job_id=$1 AND app_id=$2 AND actor=$3 AND action=$4 AND pending_task=$5 AND pending_item=0 AND pending_attempt=$6 AND pending_request IS NOT NULL)`, modelJob, app, actor, action, modelTask, receipt.fingerprint()).Scan(&owned)
 	if err != nil || !owned {
 		return false, false, err

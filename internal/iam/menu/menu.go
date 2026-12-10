@@ -96,7 +96,7 @@ func menuList(ctx context.Context, db queryer, conditions string, args []any, la
 	// The legacy menu i18n table was retired and dropped in P4-12; preserve $1 placeholder
 	// binding so existing condition strings ($2, $3, ...) remain unchanged.
 	query := `SELECT m.menu_item_id,m.name,m.url,m.url_type,m.i18n_key,m.parent_id,m.permission,m.enabled,m.show_order,m.description,m.created_by,m.last_updated_by,m.created_date,m.last_updated_date
- FROM ` + store.LegacyTablePrefix + `menu_item m WHERE ($1::text IS NOT NULL OR true) AND (` + conditions + `)` + tail
+ FROM iam_menu_overrides m WHERE ($1::text IS NOT NULL OR true) AND (` + conditions + `)` + tail
 	rows, err := db.QueryContext(ctx, query, append([]any{lang}, args...)...)
 	if err != nil {
 		return nil, err
@@ -254,7 +254,7 @@ func (s menuService) writeMenu(r *http.Request, v httpx.PortalViewer, in jsonMap
 	ctx := r.Context()
 	var changed sql.Result
 	if r.Method == "DELETE" {
-		changed, err = tx.ExecContext(ctx, "DELETE FROM "+store.LegacyTablePrefix+"menu_item WHERE menu_item_id=$1", iValue(in["id"]))
+		changed, err = tx.ExecContext(ctx, "DELETE FROM iam_menu_overrides WHERE menu_item_id=$1", iValue(in["id"]))
 	} else {
 		item, ok := in["menuItem"].(map[string]any)
 		if !ok {
@@ -266,9 +266,9 @@ func (s menuService) writeMenu(r *http.Request, v httpx.PortalViewer, in jsonMap
 		// ISS-18 (方案 7.5): menu management only edits order, enabled, and display name;
 		// visibility/permission is no longer configurable in menu management.
 		if r.Method == "POST" {
-			changed, err = tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`menu_item(name,url,url_type,i18n_key,parent_id,permission,enabled,show_order,description,last_updated_date,last_updated_by,created_by,created_date) VALUES($1,$2,$3,$4,$5,'', $6,$7,$8,now(),$9,$9,now())`, item["name"], item["url"], item["urlType"], item["i18nKey"], item["parentId"], item["enabled"], item["showOrder"], item["description"], v.Username)
+			changed, err = tx.ExecContext(ctx, `INSERT INTO iam_menu_overrides(name,url,url_type,i18n_key,parent_id,permission,enabled,show_order,description,last_updated_date,last_updated_by,created_by,created_date) VALUES($1,$2,$3,$4,$5,'', $6,$7,$8,now(),$9,$9,now())`, item["name"], item["url"], item["urlType"], item["i18nKey"], item["parentId"], item["enabled"], item["showOrder"], item["description"], v.Username)
 		} else {
-			changed, err = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`menu_item SET name=$1,url=$2,url_type=$3,parent_id=$4,enabled=$5,show_order=$6,description=$7,last_updated_date=now(),last_updated_by=$8 WHERE menu_item_id=$9`, item["name"], item["url"], item["urlType"], item["parentId"], item["enabled"], item["showOrder"], item["description"], v.Username, iValue(item["menuItemId"]))
+			changed, err = tx.ExecContext(ctx, `UPDATE iam_menu_overrides SET name=$1,url=$2,url_type=$3,parent_id=$4,enabled=$5,show_order=$6,description=$7,last_updated_date=now(),last_updated_by=$8 WHERE menu_item_id=$9`, item["name"], item["url"], item["urlType"], item["parentId"], item["enabled"], item["showOrder"], item["description"], v.Username, iValue(item["menuItemId"]))
 		}
 	}
 	if err != nil {
