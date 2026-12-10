@@ -17,7 +17,7 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy"
 	"hiops/internal/httpx"
-	"hiops/internal/node"
+	"hiops/internal/node/salt"
 	"hiops/internal/software"
 	"hiops/internal/store"
 )
@@ -113,7 +113,7 @@ func (s *Service) resolveBasicSaltOps(ctx context.Context, tx *sql.Tx, actor, ki
 	if !allowed {
 		return &releaseError{Status: 403, Message: "当前账号没有此环境应用的 Salt 运维执行权限"}
 	}
-	if kind == "pushfile" && !node.ValidSaltCollectPath(work.Path) {
+	if kind == "pushfile" && !salt.ValidSaltCollectPath(work.Path) {
 		return basicInvalid("Salt 收集文件路径无效")
 	}
 	return s.withSaltFileTables(ctx, tx, func(control string) error {
@@ -126,8 +126,8 @@ func (s *Service) resolveBasicSaltOps(ctx context.Context, tx *sql.Tx, actor, ki
 			if !validSaltSelector(server.HostName) {
 				return basicInvalid("目标主机未唯一登记在当前环境")
 			}
-			found, err := node.SaltTargets(ctx, tx, control, s.legacyProject(), app, server.HostName)
-			if errors.Is(err, node.ErrSaltTargetAmbiguous) {
+			found, err := salt.SaltTargets(ctx, tx, control, s.legacyProject(), app, server.HostName)
+			if errors.Is(err, salt.ErrSaltTargetAmbiguous) {
 				return basicInvalid("目标主机未唯一登记在当前环境")
 			}
 			if err != nil {
@@ -213,7 +213,7 @@ func (s *Service) claimFoundationSaltOp(ctx context.Context) (foundationSaltOpWo
 	return w, tx.Commit()
 }
 
-func (s *Service) withFoundationSaltOp(ctx context.Context, w foundationSaltOpWork, action func(*sql.Tx, node.SaltTarget) error) error {
+func (s *Service) withFoundationSaltOp(ctx context.Context, w foundationSaltOpWork, action func(*sql.Tx, salt.SaltTarget) error) error {
 	tx, err := s.controlDB().BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -251,7 +251,7 @@ func (s *Service) withFoundationSaltOp(ctx context.Context, w foundationSaltOpWo
 		if err := lockFoundationSaltOpClaim(ctx, tx, w); err != nil {
 			return err
 		}
-		items, err := node.SaltTargets(ctx, tx, control, s.legacyProject(), w.app, w.name)
+		items, err := salt.SaltTargets(ctx, tx, control, s.legacyProject(), w.app, w.name)
 		if err != nil {
 			return err
 		}
@@ -350,12 +350,12 @@ func (s *Service) runFoundationSaltScript(ctx context.Context, w foundationSaltO
 	}
 	backend := s.registeredSalt()
 	if w.phase == "queued" {
-		var target node.SaltTarget
-		var req node.SaltScriptRequest
+		var target salt.SaltTarget
+		var req salt.SaltScriptRequest
 		req.RunAs = w.requested.User
 		req.Timeout = w.requested.Timeout
 		req.Env = w.requested.Parameters
-		if err := s.withFoundationSaltOp(ctx, w, func(tx *sql.Tx, active node.SaltTarget) error {
+		if err := s.withFoundationSaltOp(ctx, w, func(tx *sql.Tx, active salt.SaltTarget) error {
 			target = active
 			if w.requested.Check != "" {
 				req.BuiltinCheck = w.requested.Check
@@ -410,7 +410,7 @@ func (s *Service) runFoundationSaltScript(ctx context.Context, w foundationSaltO
 			return err
 		}
 		before := func(c context.Context) error {
-			return s.withFoundationSaltOp(c, w, func(tx *sql.Tx, _ node.SaltTarget) error {
+			return s.withFoundationSaltOp(c, w, func(tx *sql.Tx, _ salt.SaltTarget) error {
 				_, err := tx.ExecContext(c, "UPDATE "+store.LegacyTablePrefix+"basic_salt_ops SET phase='submitting' WHERE target=$1", w.id)
 				return err
 			})
@@ -423,13 +423,13 @@ func (s *Service) runFoundationSaltScript(ctx context.Context, w foundationSaltO
 		if err != nil {
 			w.phase = "submitting"
 			msg := "Salt 脚本提交失败"
-			if errors.Is(err, node.ErrSaltFileUnconfirmed) {
+			if errors.Is(err, salt.ErrSaltFileUnconfirmed) {
 				msg = "Salt 脚本受理未确认"
 			}
 			return s.failFoundationSaltOp(ctx, w, msg)
 		}
 		w.phase = "submitting"
-		return s.withFoundationSaltOp(ctx, w, func(tx *sql.Tx, _ node.SaltTarget) error {
+		return s.withFoundationSaltOp(ctx, w, func(tx *sql.Tx, _ salt.SaltTarget) error {
 			if _, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_salt_ops SET phase='running',salt_jid=$2,salt_proof=$3 WHERE target=$1`,
 				w.id, job.JID, job.Proof); err != nil {
 				return err
@@ -441,16 +441,16 @@ func (s *Service) runFoundationSaltScript(ctx context.Context, w foundationSaltO
 		})
 	}
 	// phase == "running"
-	var target node.SaltTarget
-	if err := s.withFoundationSaltOp(ctx, w, func(_ *sql.Tx, active node.SaltTarget) error {
+	var target salt.SaltTarget
+	if err := s.withFoundationSaltOp(ctx, w, func(_ *sql.Tx, active salt.SaltTarget) error {
 		target = active
 		return nil
 	}); err != nil {
 		return err
 	}
-	res, err := backend.LookupRegisteredScript(ctx, target, node.SaltFileJob{JID: w.saltJID, Proof: w.saltProof}, w.scopeKey())
+	res, err := backend.LookupRegisteredScript(ctx, target, salt.SaltFileJob{JID: w.saltJID, Proof: w.saltProof}, w.scopeKey())
 	if err != nil {
-		if errors.Is(err, node.ErrSaltFileInvalid) {
+		if errors.Is(err, salt.ErrSaltFileInvalid) {
 			return s.failFoundationSaltOp(ctx, w, "Salt 脚本回执凭据无效")
 		}
 		return nil
@@ -464,11 +464,11 @@ func (s *Service) runFoundationSaltScript(ctx context.Context, w foundationSaltO
 		}
 	}
 	switch res.State {
-	case node.SaltFilePending:
+	case salt.SaltFilePending:
 		return nil
-	case node.SaltFileSucceeded:
+	case salt.SaltFileSucceeded:
 		if w.requested.IACScript != nil {
-			return s.withFoundationSaltOp(ctx, w, func(tx *sql.Tx, _ node.SaltTarget) error {
+			return s.withFoundationSaltOp(ctx, w, func(tx *sql.Tx, _ salt.SaltTarget) error {
 				names, err := saltScriptOutputNames(ctx, tx, w)
 				if err != nil {
 					return err
@@ -505,7 +505,7 @@ func (s *Service) runFoundationSaltScript(ctx context.Context, w foundationSaltO
 		if combined == "" {
 			combined = "Salt 脚本执行完成"
 		}
-		return s.withFoundationSaltOp(ctx, w, func(tx *sql.Tx, _ node.SaltTarget) error {
+		return s.withFoundationSaltOp(ctx, w, func(tx *sql.Tx, _ salt.SaltTarget) error {
 			return finishFoundationSaltOp(ctx, tx, w, agentproto.OperationResult{
 				Success: true, Message: combined,
 			})
@@ -514,7 +514,7 @@ func (s *Service) runFoundationSaltScript(ctx context.Context, w foundationSaltO
 		if combined == "" {
 			combined = fmt.Sprintf("Salt 脚本执行失败（退出码 %d）", res.RetCode)
 		}
-		return s.withFoundationSaltOp(ctx, w, func(tx *sql.Tx, _ node.SaltTarget) error {
+		return s.withFoundationSaltOp(ctx, w, func(tx *sql.Tx, _ salt.SaltTarget) error {
 			out := agentproto.OperationResult{Success: false, Message: combined}
 			if w.requested.IACScript != nil {
 				rc := res.RetCode
@@ -546,15 +546,15 @@ func (s *Service) runFoundationSaltPush(ctx context.Context, w foundationSaltOpW
 	if w.phase == "submitting" {
 		return s.failFoundationSaltOp(ctx, w, "Salt 文件收集已中断，请重新发起")
 	}
-	var target node.SaltTarget
-	if err := s.withFoundationSaltOp(ctx, w, func(_ *sql.Tx, active node.SaltTarget) error {
+	var target salt.SaltTarget
+	if err := s.withFoundationSaltOp(ctx, w, func(_ *sql.Tx, active salt.SaltTarget) error {
 		target = active
 		return nil
 	}); err != nil {
 		return err
 	}
 	before := func(c context.Context) error {
-		return s.withFoundationSaltOp(c, w, func(tx *sql.Tx, _ node.SaltTarget) error {
+		return s.withFoundationSaltOp(c, w, func(tx *sql.Tx, _ salt.SaltTarget) error {
 			_, err := tx.ExecContext(c, "UPDATE "+store.LegacyTablePrefix+"basic_salt_ops SET phase='submitting' WHERE target=$1", w.id)
 			return err
 		})
@@ -575,7 +575,7 @@ func (s *Service) runFoundationSaltPush(ctx context.Context, w foundationSaltOpW
 	}
 	w.phase = "submitting"
 	logicalPath := "/basic-collected/" + w.job + "/" + w.id + "/" + path.Base(w.sourcePath.String)
-	return s.withFoundationSaltOp(ctx, w, func(tx *sql.Tx, _ node.SaltTarget) error {
+	return s.withFoundationSaltOp(ctx, w, func(tx *sql.Tx, _ salt.SaltTarget) error {
 		if err := software.SaveStream(ctx, tx, w.app, w.actor, logicalPath, bytes.NewReader(data), int64(len(data))); err != nil {
 			return err
 		}

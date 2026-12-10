@@ -15,6 +15,7 @@ import (
 	"hiops/internal/delivery"
 	"hiops/internal/httpx"
 	"hiops/internal/node"
+	"hiops/internal/node/salt"
 	"hiops/internal/store"
 )
 
@@ -53,12 +54,12 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 		}
 		return result
 	}
-	master := configure("POST", node.MasterConfigPath+"/saveSaltMaster", portalInput{"masterApi": "https://127.0.0.1:1", "masterIp": "127.0.0.1", "username": "site-proof", "password": "fixture-private"})
+	master := configure("POST", salt.MasterConfigPath+"/saveSaltMaster", portalInput{"masterApi": "https://127.0.0.1:1", "masterIp": "127.0.0.1", "username": "site-proof", "password": "fixture-private"})
 	id := master["data"].(map[string]any)["id"]
 	create := func(name, address string) (string, string) {
 		env := configure("POST", httpx.LegacyPrefix+"/cmdb/api/host/report", portalInput{"host_name": name, "host_innerip": address, "pip": "1"})
 		asset := env["data"].([]any)[0].(map[string]any)["id"].(string)
-		grant := configure("PUT", node.SaltMinionBindingPath, portalInput{"assetId": asset, "masterId": id, "minionId": name, "expectedVersion": ""})
+		grant := configure("PUT", salt.SaltMinionBindingPath, portalInput{"assetId": asset, "masterId": id, "minionId": name, "expectedVersion": ""})
 		return asset, grant["data"].(map[string]any)["bindingVersion"].(string)
 	}
 	first, grant := create("worker-a", "192.0.2.76")
@@ -66,7 +67,7 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 	const source = "salt://file/application/worker.conf"
 	const destination = "/opt/hiops/files/application/worker.conf"
 	rule := portalInput{"assetId": first, "bindingVersion": grant, "source": source, "destination": destination, "sha256": strings.Repeat("a", 64), "expectedVersion": ""}
-	saved := configure("PUT", node.SaltMinionFilesPath, rule)
+	saved := configure("PUT", salt.SaltMinionFilesPath, rule)
 	version := saved["data"].(map[string]any)["ruleVersion"].(string)
 	scope := saltScope{External: map[string]int64{grant: 1, other: 1}}
 	a := srv.newOriginalAgentAPI()
@@ -186,7 +187,7 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 	}
 	rule["expectedVersion"] = version
 	rule["sha256"] = strings.Repeat("b", 64)
-	configure("PUT", node.SaltMinionFilesPath, rule)
+	configure("PUT", salt.SaltMinionFilesPath, rule)
 	if _, e = srv.currentSaltFileAuthority(t.Context(), second); e == nil {
 		t.Fatal("old worker still authorized after file rule changed")
 	}
@@ -210,7 +211,7 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 		t.Fatal("same key rebound to a new authorized file revision")
 	}
 	countJobs(2)
-	configure("PUT", node.SaltMinionFilesPath, portalInput{
+	configure("PUT", salt.SaltMinionFilesPath, portalInput{
 		"assetId": secondAsset, "bindingVersion": other, "source": source, "destination": destination,
 		"sha256": strings.Repeat("a", 64), "expectedVersion": "",
 	})
@@ -220,7 +221,7 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	batchID := batch["return"].([]portalInput)[0]["jid"].(string)
-	history := configure("GET", node.SaltMinionFilesPath+"?assetId="+secondAsset, nil)
+	history := configure("GET", salt.SaltMinionFilesPath+"?assetId="+secondAsset, nil)
 	recent := history["data"].(map[string]any)["recentJobs"].([]any)
 	if len(recent) != 1 || recent[0].(map[string]any)["jid"] != batchID {
 		t.Fatalf("scoped history did not recover batch ID: %v", recent)

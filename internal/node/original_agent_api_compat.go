@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/node/salt"
 	"hiops/internal/store"
 	"net"
 	"net/http"
@@ -262,7 +263,7 @@ func (a originalAgentAPI) checkConnectionPairs(w http.ResponseWriter, r *http.Re
 		defer cancel()
 		observed := []portalInput{}
 		for i, master := range bound {
-			ok, err := ProbeRegisteredMaster(ctx, a.server.DB, r.PathValue("project"), a.server.CredentialKey, master.id, master.revision)
+			ok, err := salt.ProbeRegisteredMaster(ctx, a.server.DB, r.PathValue("project"), a.server.CredentialKey, master.id, master.revision)
 			if errors.Is(err, sql.ErrNoRows) {
 				originalAgentResult(w, 409, nil, "当前主节点登记已变更")
 				return

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"hiops/internal/httpx"
+	"hiops/internal/node/salt"
 	"io"
 	"net/http"
 	"slices"
@@ -25,7 +26,7 @@ const originalConnection = httpx.LegacyPrefix + "/foundation/api/test/connection
 type originalAgentAPI struct {
 	server *Service
 	key    [32]byte
-	salt   *SaltBackend
+	salt   *salt.SaltBackend
 }
 
 func (s *Service) registerOriginalAgentAPI(mux *http.ServeMux) {
@@ -155,7 +156,7 @@ func (a originalAgentAPI) saltTokenTargets(r *http.Request, token string) (saltS
 	default:
 		return scope, false
 	}
-	return scope, err == nil && len(scope.Native)+len(scope.External) <= MaxSaltTargets
+	return scope, err == nil && len(scope.Native)+len(scope.External) <= salt.MaxSaltTargets
 }
 
 func (a originalAgentAPI) originalAgentTx(r *http.Request) (*sql.Tx, error) {

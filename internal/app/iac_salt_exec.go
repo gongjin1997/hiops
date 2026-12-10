@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"hiops/internal/deploy"
-	"hiops/internal/node"
+	"hiops/internal/node/salt"
 )
 
 func (s *Server) saltIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string) (map[string]deploy.IACNode, error) {
@@ -33,8 +33,8 @@ func (s *Server) saltIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor s
 		if !validSaltSelector(name) {
 			return nil, nil
 		}
-		found, err := node.SaltTargets(ctx, tx, control, env, app, name)
-		if errors.Is(err, node.ErrSaltTargetAmbiguous) {
+		found, err := salt.SaltTargets(ctx, tx, control, env, app, name)
+		if errors.Is(err, salt.ErrSaltTargetAmbiguous) {
 			return nil, nil
 		}
 		if err != nil {

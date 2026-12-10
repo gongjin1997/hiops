@@ -18,7 +18,7 @@ import (
 
 	"hiops/internal/delivery"
 	"hiops/internal/httpx"
-	"hiops/internal/node"
+	"hiops/internal/node/salt"
 	"hiops/internal/store"
 )
 
@@ -129,7 +129,7 @@ func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 		}
 		return res
 	}
-	master := save("POST", node.MasterConfigPath+"/saveSaltMaster", portalInput{"masterApi": tls.URL, "masterIp": "127.0.0.1", "username": "presence-user", "password": "presence-fixture"})
+	master := save("POST", salt.MasterConfigPath+"/saveSaltMaster", portalInput{"masterApi": tls.URL, "masterIp": "127.0.0.1", "username": "presence-user", "password": "presence-fixture"})
 	id := master["data"].(map[string]any)["id"]
 	names := []string{"present", "missing", "denied", "no-rule"}
 	versions := map[string]string{}
@@ -137,10 +137,10 @@ func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 	for i, name := range names {
 		host := save("POST", httpx.LegacyPrefix+"/cmdb/api/host/report", portalInput{"host_name": name, "host_innerip": fmt.Sprintf("192.0.2.%d", i+210), "pip": fmt.Sprint(id)})
 		asset := host["data"].([]any)[0].(map[string]any)["id"]
-		bind := save("PUT", node.SaltMinionBindingPath, portalInput{"assetId": asset, "masterId": id, "minionId": "salt-" + name, "expectedVersion": ""})
+		bind := save("PUT", salt.SaltMinionBindingPath, portalInput{"assetId": asset, "masterId": id, "minionId": "salt-" + name, "expectedVersion": ""})
 		grants[name] = bind["data"].(map[string]any)["bindingVersion"].(string)
 		if name != "no-rule" {
-			rule := save("PUT", node.SaltMinionFilesPath, portalInput{"assetId": asset, "source": source, "destination": destination, "sha256": strings.Repeat("a", 64), "bindingVersion": grants[name], "expectedVersion": ""})
+			rule := save("PUT", salt.SaltMinionFilesPath, portalInput{"assetId": asset, "source": source, "destination": destination, "sha256": strings.Repeat("a", 64), "bindingVersion": grants[name], "expectedVersion": ""})
 			versions[name] = rule["data"].(map[string]any)["ruleVersion"].(string)
 		}
 	}

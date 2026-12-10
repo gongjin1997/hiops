@@ -11,6 +11,7 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
 	"hiops/internal/node"
+	"hiops/internal/node/salt"
 	"hiops/internal/store"
 )
 
@@ -58,7 +59,7 @@ func (s *Service) claimFoundationSalt(ctx context.Context) (foundationSaltWork, 
 		return w, err
 	}
 	if w.phase == "queued" {
-		if err := node.LockSaltAsset(ctx, tx, w.app, w.asset); err != nil {
+		if err := salt.LockSaltAsset(ctx, tx, w.app, w.asset); err != nil {
 			return w, err
 		}
 		var occupied bool
@@ -135,7 +136,7 @@ func (s *Service) withFoundationSalt(ctx context.Context, w foundationSaltWork, 
 		if err := lockFoundationSaltClaim(ctx, tx, w); err != nil {
 			return err
 		}
-		if err := node.LockSaltAsset(ctx, tx, w.app, w.asset); err != nil {
+		if err := salt.LockSaltAsset(ctx, tx, w.app, w.asset); err != nil {
 			return err
 		}
 		active, err := s.registeredSaltFile(ctx, tx, control, w.name, w.source, w.destination)

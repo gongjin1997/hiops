@@ -11,7 +11,7 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
-	"hiops/internal/node"
+	"hiops/internal/node/salt"
 	"hiops/internal/store"
 )
 
@@ -466,7 +466,7 @@ INSERT INTO `+store.LegacyTablePrefix+`basic_targets(id,job,task,node_id,node_na
 	if err := checkTx.QueryRow(`SELECT current_schema()`).Scan(&controlSchema); err != nil {
 		t.Fatal(err)
 	}
-	saltTargets, err := node.SaltTargets(ctx, checkTx, controlSchema, "main", "main", "salt-app-01")
+	saltTargets, err := salt.SaltTargets(ctx, checkTx, controlSchema, "main", "main", "salt-app-01")
 	if err != nil || len(saltTargets) != 0 {
 		t.Fatalf("expected retired host to be excluded from SaltTargets, got %+v err=%v", saltTargets, err)
 	}

@@ -14,6 +14,7 @@ import (
 	"hiops/internal/gateway"
 	"hiops/internal/iam"
 	"hiops/internal/node"
+	"hiops/internal/node/salt"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
 	"hiops/internal/release"
@@ -110,7 +111,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 54, Name: "工程版本和制品明细", DDL: delivery.PackageSchema, PerEnvironment: true},
 		{Version: 55, Name: "制品检查与传送回执队列", DDL: delivery.PackageWorkSchema, PerEnvironment: true},
 		{Version: 56, Name: "交付工程服务参数文件导入", DDL: delivery.ParameterImportSchema, PerEnvironment: true},
-		{Version: 57, Name: "环境执行主节点连接登记", DDL: node.MasterConfigSchema, PerEnvironment: true},
+		{Version: 57, Name: "环境执行主节点连接登记", DDL: salt.MasterConfigSchema, PerEnvironment: true},
 		{Version: 58, Name: "Go 平台发行与就绪记录", DDL: upgrade.InstallationSchema, PerEnvironment: false},
 		{Version: 60, Name: "工程服务执行队列和人工暂停点", DDL: engineeringRunSchema, PerEnvironment: true},
 		{Version: 61, Name: "登记节点的托管服务动作与回执", DDL: node.NodeLifecycleSchema, PerEnvironment: false},
@@ -136,7 +137,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 85, Name: "已有主机的软件安装格式", DDL: `ALTER TABLE relay_releases ADD COLUMN package_format text NOT NULL DEFAULT '' CHECK (package_format IN ('','executable','elasticsearch-tar'))`, PerEnvironment: false},
 		{Version: 86, Name: "已有主机首次接入凭据与回执", DDL: node.NodeEnrollmentSchema, PerEnvironment: false},
 		{Version: 87, Name: "已安装主机软件的服务生命周期和回执", DDL: node.InstalledServicesSchema, PerEnvironment: false},
-		{Version: 91, Name: "已登记 Salt 主控和 Minion 的授权范围", DDL: node.SaltMinionBindingSchema, PerEnvironment: true},
+		{Version: 91, Name: "已登记 Salt 主控和 Minion 的授权范围", DDL: salt.SaltMinionBindingSchema, PerEnvironment: true},
 		{Version: 92, Name: "环境 Salt 文件分发及逐主机作业回执", DDL: node.SaltFileSchema, PerEnvironment: true},
 		{Version: 93, Name: "环境 Salt 文件分发的目录创建和版本备份回执", DDL: node.SaltFileCreateParentsSchema, PerEnvironment: true},
 		{Version: ops.FoundationSaltJobSchemaVersion, Name: "基础文件分发的已登记 Salt 目标与原作业关联", DDL: ops.FoundationSaltJobSchema, PerEnvironment: true},

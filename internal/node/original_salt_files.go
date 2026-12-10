@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hiops/internal/node/salt"
 	"net/http"
 	"slices"
 	"strings"
@@ -19,12 +20,12 @@ func originalSaltType(kind string) bool {
 	return kind == "" || strings.EqualFold(kind, "salt") || strings.EqualFold(kind, "saltstack")
 }
 
-func (s *Service) registeredSalt() *SaltBackend {
+func (s *Service) registeredSalt() *salt.SaltBackend {
 	if s.SaltState == nil {
-		return NewSaltBackend(s.legacyProject(), s.CredentialKey)
+		return salt.NewSaltBackend(s.legacyProject(), s.CredentialKey)
 	}
 	s.SaltState.Once.Do(func() {
-		s.SaltState.Backend = NewSaltBackend(s.legacyProject(), s.CredentialKey)
+		s.SaltState.Backend = salt.NewSaltBackend(s.legacyProject(), s.CredentialKey)
 	})
 	return s.SaltState.Backend
 }
@@ -41,13 +42,13 @@ func (s *Service) withSaltFileTables(ctx context.Context, tx *sql.Tx, action fun
 }
 
 type registeredSaltFile struct {
-	SaltTarget
+	salt.SaltTarget
 	digest, rule string
 }
 
 func (s *Service) registeredSaltFile(ctx context.Context, tx *sql.Tx, control, selector, source, destination string) (registeredSaltFile, error) {
 	var out registeredSaltFile
-	items, err := SaltTargets(ctx, tx, control, s.legacyProject(), s.legacyAppID(), selector)
+	items, err := salt.SaltTargets(ctx, tx, control, s.legacyProject(), s.legacyAppID(), selector)
 	if err != nil {
 		return out, err
 	}
@@ -58,7 +59,7 @@ func (s *Service) registeredSaltFile(ctx context.Context, tx *sql.Tx, control, s
 	err = tx.QueryRowContext(ctx, `SELECT rule_version::text,sha256 FROM `+store.LegacyTablePrefix+`salt_file_rules
  WHERE app_id=$1 AND asset_id=$2 AND source=$3 AND destination=$4 AND grant_id=$5 AND master_revision=$6 FOR SHARE`,
 		s.legacyAppID(), out.AssetID, source, destination, out.Grant, out.Master.Revision).Scan(&out.rule, &out.digest)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !ValidSaltFileRule(source, destination, out.digest) {
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !salt.ValidSaltFileRule(source, destination, out.digest) {
 		return out, &releaseError{Status: 403, Message: "当前主机未批准这组 Salt 文件、目标和摘要"}
 	}
 	return out, err
@@ -352,7 +353,7 @@ func (a originalAgentAPI) lookupSaltFile(r *http.Request, scope saltScope, in sa
 			if rev, ok := scope.External[t.grant]; !ok || rev != t.revision {
 				return &releaseError{Status: 403, Message: "当前票据未授权此作业的所有主机"}
 			}
-			active, err := SaltTargets(ctx, tx, control, a.server.legacyProject(), a.server.legacyAppID(), t.name)
+			active, err := salt.SaltTargets(ctx, tx, control, a.server.legacyProject(), a.server.legacyAppID(), t.name)
 			if err != nil {
 				return err
 			}

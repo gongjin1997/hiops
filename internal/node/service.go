@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/node/salt"
 	"net/http"
 	"sync"
 
@@ -55,7 +56,7 @@ type catalogItems[T any] = release.CatalogItems[T]
 
 type SaltState struct {
 	Once    sync.Once
-	Backend *SaltBackend
+	Backend *salt.SaltBackend
 }
 
 type Service struct {
@@ -180,7 +181,7 @@ func (s *Service) QueueCorrelatedNodeAction(r *http.Request, action, hostname, a
 func (s *Service) QueueLegacyNodeAction(r *http.Request, action, hostname, address string) (string, bool, error) {
 	return s.queueLegacyNodeAction(r, action, hostname, address)
 }
-func (s *Service) RegisteredSalt() *SaltBackend { return s.registeredSalt() }
+func (s *Service) RegisteredSalt() *salt.SaltBackend { return s.registeredSalt() }
 func (s *Service) WithSaltFileTables(ctx context.Context, tx *sql.Tx, action func(control string) error) error {
 	return s.withSaltFileTables(ctx, tx, action)
 }

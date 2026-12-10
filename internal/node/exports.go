@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"database/sql"
+	"hiops/internal/node/salt"
 	"net/http"
 )
 
@@ -76,7 +77,7 @@ func (s *Service) RegisteredSaltFile(ctx context.Context, tx *sql.Tx, control, s
 	return s.registeredSaltFile(ctx, tx, control, selector, source, destination)
 }
 
-func (s *Service) RunRegisteredBackup(ctx context.Context, backend *SaltBackend, file RegisteredSaltFile, original, version string, verifyOnly bool, reserve func(context.Context, string) (SaltBackupReceipt, error)) (SaltFileResult, error) {
+func (s *Service) RunRegisteredBackup(ctx context.Context, backend *salt.SaltBackend, file RegisteredSaltFile, original, version string, verifyOnly bool, reserve func(context.Context, string) (SaltBackupReceipt, error)) (salt.SaltFileResult, error) {
 	return s.runRegisteredBackup(ctx, backend, file, original, version, verifyOnly, reserve)
 }
 
@@ -120,7 +121,7 @@ func (a OriginalAgentAPI) SaltAction(w http.ResponseWriter, r *http.Request) {
 	a.saltAction(w, r)
 }
 
-func (a OriginalAgentAPI) BackupSaltTarget(r *http.Request, scope SaltScope, file RegisteredSaltFile, original, version string, verifyOnly bool) (SaltFileResult, error) {
+func (a OriginalAgentAPI) BackupSaltTarget(r *http.Request, scope SaltScope, file RegisteredSaltFile, original, version string, verifyOnly bool) (salt.SaltFileResult, error) {
 	return a.backupSaltTarget(r, scope, file, original, version, verifyOnly)
 }
 

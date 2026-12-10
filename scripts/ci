@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hand Infra OPS 统一 CI 门禁脚本（本地与将来 CI 服务器共用）。
 # 用法：
-#   ./scripts/ci           执行完整提交门禁（禁用词、前端检查与构建、Go 编译/vet/静态检查、单元与临时 PG 集成测试）
+#   ./scripts/ci           执行完整提交门禁（禁用词、目录规范、前端检查与构建、Go 编译/vet/静态检查、单元与临时 PG 集成测试）
 #   ./scripts/ci --quick   跳过临时 PostgreSQL 集成测试（仅用于快速本地预检，提交前须跑完整 ./scripts/ci）
 #   ./scripts/ci --e2e     转调 ./scripts/ci-e2e 执行端到端与迁移样本验证
 set -euo pipefail
@@ -50,7 +50,12 @@ begin_step "forbidden-terms check"
 go run ./tools/forbiddenterms
 end_step "forbidden-terms check"
 
-# 2. 前端 lint / test / build
+# 2. 目录规范检查（目录文件数上限、测试放 test/ 目录；存量违规见 tools/layout.baseline，只能缩减）
+begin_step "layout check"
+go run ./tools/layoutcheck
+end_step "layout check"
+
+# 3. 前端 lint / test / build
 begin_step "frontend lint & build"
 npm run lint --prefix ui
 if node -e 'const p = require("./ui/package.json"); process.exit(p.scripts && p.scripts.test ? 0 : 1)'; then
@@ -59,18 +64,20 @@ fi
 npm run build --prefix ui
 end_step "frontend lint & build"
 
-# 3. Go 编译、vet 与静态检查
+# 4. Go 编译、vet 与静态检查
+# gofmt 强制范围：工具、代码样例，以及已按目录规范整理过的目录（整理一个加一个）。
+gofmt_dirs=(./tools ./examples ./internal/node/salt)
 begin_step "go build & vet & static checks"
 go build ./...
 go vet ./...
-unformatted="$(gofmt -l ./tools)"
+unformatted="$(gofmt -l "${gofmt_dirs[@]}")"
 if [[ -n "$unformatted" ]]; then
   echo "以下文件未通过 gofmt 检查：" >&2
   echo "$unformatted" >&2
   exit 1
 fi
 if command -v staticcheck >/dev/null 2>&1; then
-  staticcheck ./tools/...
+  staticcheck ./tools/... ./examples/...
 fi
 end_step "go build & vet & static checks"
 
@@ -82,7 +89,7 @@ if [[ "$quick" == 1 ]]; then
   exit 0
 fi
 
-# 4. 启动隔离的临时 PostgreSQL 16、回环 OCI Registry 与临时构建产物（绝不触碰正式实例 .local/ 或 15452/17880）
+# 5. 启动隔离的临时 PostgreSQL 16、回环 OCI Registry 与临时构建产物（绝不触碰正式实例 .local/ 或 15452/17880）
 ci_dir="$(mktemp -d -t hiops-ci.XXXXXXXX)"
 pg_name="hiops-ci-pg-$(basename "$ci_dir" | cut -d'.' -f2)"
 reg_name="hiops-ci-reg-$(basename "$ci_dir" | cut -d'.' -f2)"
@@ -141,7 +148,7 @@ curl --noproxy '*' -fsS --max-time 2 "http://$reg_addr/v2/" >/dev/null
 go build -o "$ci_dir/agent-bin" ./cmd/hiops-agent
 end_step "start isolated temp PostgreSQL & OCI registry"
 
-# 5. 运行全部 Go 单元与集成测试（临时 PostgreSQL + 回环 Registry）
+# 6. 运行全部 Go 单元与集成测试（临时 PostgreSQL + 回环 Registry）
 begin_step "go unit & integration tests (isolated PostgreSQL)"
 test_dsn="postgres://hiops_ci:${db_pass}@${pg_addr}/hiops_ci?sslmode=disable"
 export HIOPS_TEST_DATABASE_URL="$test_dsn"

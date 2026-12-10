@@ -10,7 +10,7 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
 	"hiops/internal/gateway"
-	"hiops/internal/node"
+	"hiops/internal/node/salt"
 	"hiops/internal/objectstore"
 	"hiops/internal/software"
 	"hiops/internal/upgrade"
@@ -30,7 +30,7 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) 
 	if err != nil {
 		return app.Options{}, err
 	}
-	node.ConfigureSaltErrorKeywords(cfg.Exec.SaltErrorKeywords)
+	salt.ConfigureSaltErrorKeywords(cfg.Exec.SaltErrorKeywords)
 
 	logDays := ""
 	if cfg.Audit.OperationLogDays > 0 {

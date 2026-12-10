@@ -8,7 +8,7 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
-	"hiops/internal/node"
+	"hiops/internal/node/salt"
 	"hiops/internal/ops"
 	"io"
 	"net/http"
@@ -63,7 +63,7 @@ func (s *Server) registerOriginalPortal(mux *http.ServeMux) {
 	configcenter.RegisterSystemConfig(mux, s.DB, s.portalAccess, cipherOpts.ConfigKey)
 	auditpkg.RegisterOperationLogs(mux, s.DB, s.portalAccess, cipherOpts.ConfigKey)
 	ops.RegisterLegacyOps(mux, s.DB, s.portalAccess, cipherOpts)
-	node.RegisterSalt(mux, s.DB, s.portalAccess, cipherOpts.ConfigKey)
+	salt.RegisterSalt(mux, s.DB, s.portalAccess, cipherOpts.ConfigKey)
 	s.registerAccountDirectory(mux)
 	s.upgradeService().RegisterRoutes(mux)
 	s.registerAccessPolicies(mux, false)

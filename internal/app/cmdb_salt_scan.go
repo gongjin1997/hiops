@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"hiops/internal/cmdb"
-	"hiops/internal/node"
+	"hiops/internal/node/salt"
 )
 
 const maxCMDBSaltScanTargets = 64
@@ -42,7 +42,7 @@ func (s *Server) scanCMDBSaltHosts(ctx context.Context, project, app, actor stri
 	if err != nil {
 		return nil, err
 	}
-	var targets []node.SaltTarget
+	var targets []salt.SaltTarget
 	seen := make(map[string]bool, len(names))
 	err = targetSrv.withSaltFileTables(ctx, tx, func(control string) error {
 		for _, raw := range names {
@@ -54,8 +54,8 @@ func (s *Server) scanCMDBSaltHosts(ctx context.Context, project, app, actor stri
 			if len(targets) >= maxCMDBSaltScanTargets {
 				break
 			}
-			found, e := node.SaltTargets(ctx, tx, control, project, app, name)
-			if errors.Is(e, node.ErrSaltTargetAmbiguous) {
+			found, e := salt.SaltTargets(ctx, tx, control, project, app, name)
+			if errors.Is(e, salt.ErrSaltTargetAmbiguous) {
 				continue
 			}
 			if e != nil {

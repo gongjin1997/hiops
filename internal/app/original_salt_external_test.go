@@ -11,7 +11,7 @@ import (
 
 	"hiops/internal/delivery"
 	"hiops/internal/httpx"
-	"hiops/internal/node"
+	"hiops/internal/node/salt"
 )
 
 func TestSaltMinionBindingSeparateControlSchemaPostgres(t *testing.T) {
@@ -51,13 +51,13 @@ func TestSaltMinionBindingSeparateControlSchemaPostgres(t *testing.T) {
 	const hostIP = "192.0.2.82"
 	nodePayload := portalInput{"name": "salt-record", "environment": "staging", "address": hostIP}
 	identityRequest(t, handler, "POST", testNativeAPI+"/environments/main/nodes", nodePayload, admin, 201, nil)
-	saved := call("POST", node.MasterConfigPath+"/saveSaltMaster", child,
+	saved := call("POST", salt.MasterConfigPath+"/saveSaltMaster", child,
 		portalInput{"masterApi": fixture.URL, "masterIp": "127.0.0.1", "username": "fixture", "password": "sealed-fixture"}, 200)
 	id := int64(saved["data"].(map[string]any)["id"].(float64))
 	asset := call("POST", httpx.LegacyPrefix+"/cmdb/api/host/report", child,
 		portalInput{"host_name": "salt-record", "host_innerip": hostIP, "pip": strconv.FormatInt(id, 10)}, 200)
 	assetID := asset["data"].([]any)[0].(map[string]any)["id"].(string)
-	bind := call("PUT", node.SaltMinionBindingPath, child,
+	bind := call("PUT", salt.SaltMinionBindingPath, child,
 		portalInput{"assetId": assetID, "masterId": id, "minionId": "fixture-minion", "expectedVersion": ""}, 200)
 	if bind["status"] != "0000" {
 		t.Fatal(bind)

@@ -9,7 +9,7 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
 	"hiops/internal/deploy"
-	"hiops/internal/node"
+	"hiops/internal/node/salt"
 )
 
 // ReconcileLegacyAppDeploy advances the durable application deployment work
@@ -100,6 +100,6 @@ func (s *Server) authorizeDeploymentMasterReport(ctx context.Context, tx *sql.Tx
 		return false, err
 	}
 	return evaluateBusinessPolicy(ctx, tx, s.legacyProject(), role, actor, []businessRoute{
-		{Method: http.MethodPost, Path: action}, {Method: http.MethodPost, Path: node.MasterConfigPath + "/saveSaltMaster"}, {Method: http.MethodPost, Path: node.MasterConfigPath + "/search"},
+		{Method: http.MethodPost, Path: action}, {Method: http.MethodPost, Path: salt.MasterConfigPath + "/saveSaltMaster"}, {Method: http.MethodPost, Path: salt.MasterConfigPath + "/search"},
 	}, true)
 }

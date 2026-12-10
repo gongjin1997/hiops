@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"hiops/internal/delivery"
-	"hiops/internal/node"
+	"hiops/internal/node/salt"
 	"hiops/internal/store"
 )
 
@@ -44,7 +44,7 @@ func TestRegisteredMasterSearchCredentialsAndStatus(t *testing.T) {
 		w.WriteHeader(200)
 	}))
 	defer server.Close()
-	const prefix = node.MasterConfigPath
+	const prefix = salt.MasterConfigPath
 	hit := func(method, path string, body any, cookie *http.Cookie, want int) map[string]any {
 		t.Helper()
 		var result map[string]any

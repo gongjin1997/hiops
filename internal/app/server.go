@@ -20,6 +20,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/node"
+	"hiops/internal/node/salt"
 	"hiops/internal/objectstore"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
@@ -407,7 +408,7 @@ func (s *Server) queueNodeAction(r *http.Request, action, hostname, address, nod
 func (s *Server) queueLegacyNodeAction(r *http.Request, action, hostname, address string) (string, bool, error) {
 	return s.nodeService().QueueLegacyNodeAction(r, action, hostname, address)
 }
-func (s *Server) registeredSalt() *node.SaltBackend { return s.nodeService().RegisteredSalt() }
+func (s *Server) registeredSalt() *salt.SaltBackend { return s.nodeService().RegisteredSalt() }
 func (s *Server) withSaltFileTables(ctx context.Context, tx *sql.Tx, action func(control string) error) error {
 	return s.nodeService().WithSaltFileTables(ctx, tx, action)
 }

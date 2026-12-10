@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	nodesalt "hiops/internal/node/salt"
+	"hiops/internal/node/salt"
 	"hiops/internal/store"
 )
 
@@ -20,7 +20,7 @@ const saltRemoteCopyDocFamily = "salt_remote_copy_t"
 const saltRemoteCopyDocTable = store.LegacyTablePrefix + "deployment_doc"
 
 func validSaltSelector(value string) bool {
-	return nodesalt.ValidTargetSelector(value)
+	return salt.ValidTargetSelector(value)
 }
 
 type saltRemoteCopyRecord struct {
@@ -68,15 +68,15 @@ func (a originalAgentAPI) saltCheckAction(w http.ResponseWriter, r *http.Request
 
 	ctx, env, app := r.Context(), a.server.legacyProject(), a.server.legacyAppID()
 	allowedLocal := scope.local()
-	var externalTargets []SaltTarget
-	externalByName := map[string]SaltTarget{}
+	var externalTargets []salt.SaltTarget
+	externalByName := map[string]salt.SaltTarget{}
 	if len(scope.External) > 0 {
 		err = a.server.withSaltFileTables(ctx, tx, func(control string) error {
 			for _, name := range names {
 				if !validSaltSelector(name) {
 					return &releaseError{Status: 422, Message: "目标主机格式无效"}
 				}
-				found, e := SaltTargets(ctx, tx, control, env, app, name)
+				found, e := salt.SaltTargets(ctx, tx, control, env, app, name)
 				if e != nil {
 					return e
 				}
@@ -127,7 +127,7 @@ func (a originalAgentAPI) saltCheckAction(w http.ResponseWriter, r *http.Request
 	for _, target := range externalTargets {
 		masterKey := fmt.Sprintf("master-%d", target.Master.ID)
 		status, _ := a.salt.CheckMinionStatus(probeCtx, target)
-		status = nodesalt.NormalizeCheckStatus(status)
+		status = salt.NormalizeCheckStatus(status)
 		for _, name := range names {
 			if matched, ok := externalByName[name]; ok && matched.AssetID == target.AssetID {
 				if hm, ok := result[name].(portalInput); ok {
@@ -149,7 +149,7 @@ func (a originalAgentAPI) saltFileCheckHashAction(w http.ResponseWriter, r *http
 	}
 	filePath := strings.TrimSpace(in.Args[0])
 	expectedHash := strings.TrimSpace(in.Args[1])
-	if !ValidSaltManagedPath(filePath) || !nodesalt.ValidHashDigest(expectedHash) {
+	if !salt.ValidSaltManagedPath(filePath) || !salt.ValidHashDigest(expectedHash) {
 		originalAgentResult(w, 422, nil, "file.check_hash 仅允许校验 /opt/hiops/files/ 下文件的合法摘要")
 		return
 	}
@@ -171,7 +171,7 @@ func (a originalAgentAPI) saltFileCheckHashAction(w http.ResponseWriter, r *http
 	defer tx.Rollback()
 
 	ctx, env, app := r.Context(), a.server.legacyProject(), a.server.legacyAppID()
-	targets := make([]SaltTarget, 0, len(names))
+	targets := make([]salt.SaltTarget, 0, len(names))
 	nameByAsset := map[string]string{}
 	err = a.server.withSaltFileTables(ctx, tx, func(control string) error {
 		seen := map[string]bool{}
@@ -179,7 +179,7 @@ func (a originalAgentAPI) saltFileCheckHashAction(w http.ResponseWriter, r *http
 			if !validSaltSelector(name) {
 				return &releaseError{Status: 422, Message: "目标主机格式无效"}
 			}
-			found, e := SaltTargets(ctx, tx, control, env, app, name)
+			found, e := salt.SaltTargets(ctx, tx, control, env, app, name)
 			if e != nil {
 				return e
 			}
@@ -226,7 +226,7 @@ func (a originalAgentAPI) saltRemoteCopyAction(w http.ResponseWriter, r *http.Re
 		originalAgentResult(w, 422, nil, "file.remote_copy 缺少合法源主机 src")
 		return
 	}
-	if !ValidSaltManagedPath(srcPath) || !ValidSaltManagedPath(tgtPath) {
+	if !salt.ValidSaltManagedPath(srcPath) || !salt.ValidSaltManagedPath(tgtPath) {
 		originalAgentResult(w, 422, nil, "file.remote_copy 源路径和目标路径均须位于 /opt/hiops/files/ 下")
 		return
 	}
@@ -248,12 +248,12 @@ func (a originalAgentAPI) saltRemoteCopyAction(w http.ResponseWriter, r *http.Re
 	defer tx.Rollback()
 
 	ctx, env, app, actor := r.Context(), a.server.legacyProject(), a.server.legacyAppID(), r.Header.Get("userid")
-	var srcTarget SaltTarget
-	dstTargets := make([]SaltTarget, 0, len(targetNames))
-	dstByName := make(map[string]SaltTarget, len(targetNames))
+	var srcTarget salt.SaltTarget
+	dstTargets := make([]salt.SaltTarget, 0, len(targetNames))
+	dstByName := make(map[string]salt.SaltTarget, len(targetNames))
 
 	err = a.server.withSaltFileTables(ctx, tx, func(control string) error {
-		srcFound, e := SaltTargets(ctx, tx, control, env, app, srcName)
+		srcFound, e := salt.SaltTargets(ctx, tx, control, env, app, srcName)
 		if e != nil {
 			return e
 		}
@@ -270,7 +270,7 @@ func (a originalAgentAPI) saltRemoteCopyAction(w http.ResponseWriter, r *http.Re
 			if !validSaltSelector(name) {
 				return &releaseError{Status: 422, Message: "目标主机格式无效"}
 			}
-			found, e := SaltTargets(ctx, tx, control, env, app, name)
+			found, e := salt.SaltTargets(ctx, tx, control, env, app, name)
 			if e != nil {
 				return e
 			}
@@ -323,7 +323,7 @@ func (a originalAgentAPI) saltRemoteCopyAction(w http.ResponseWriter, r *http.Re
 	// Execute real cross-master verified copy asynchronously and persist terminal status to PG.
 	backend := a.salt
 	db := a.server.DB
-	go func(record saltRemoteCopyRecord, src SaltTarget, dsts []SaltTarget, names []string) {
+	go func(record saltRemoteCopyRecord, src salt.SaltTarget, dsts []salt.SaltTarget, names []string) {
 		bgCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		setAllFail := func(msg string) {

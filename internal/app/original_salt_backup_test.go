@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"hiops/internal/node"
+	"hiops/internal/node/salt"
 	"hiops/internal/store"
 )
 
@@ -78,7 +79,7 @@ func TestSaltFileBackupClaimScopeAndWorkerPostgres(t *testing.T) {
 	ruleHTTP := func(method, path string, body portalInput) portalInput {
 		t.Helper()
 		raw, _ := json.Marshal(body)
-		r := httptest.NewRequest(method, node.SaltMinionFilesPath+path, bytes.NewReader(raw))
+		r := httptest.NewRequest(method, salt.SaltMinionFilesPath+path, bytes.NewReader(raw))
 		r.Header.Set("X-HiOPS-Environment", "main")
 		r.AddCookie(f.cookie)
 		w := httptest.NewRecorder()

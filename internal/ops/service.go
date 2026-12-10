@@ -15,6 +15,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/node"
+	"hiops/internal/node/salt"
 	"hiops/internal/objectstore"
 	"hiops/internal/release"
 	"hiops/internal/store"
@@ -169,14 +170,14 @@ func (s *Service) authorizeIACRoute(ctx context.Context, tx *sql.Tx, actor, rout
 func (s *Service) authorizeIACComponent(ctx context.Context, tx *sql.Tx, actor string) (bool, error) {
 	return s.AuthorizeIACComponent(ctx, tx, actor)
 }
-func (s *Service) registeredSalt() *node.SaltBackend { return s.Node.RegisteredSalt() }
+func (s *Service) registeredSalt() *salt.SaltBackend { return s.Node.RegisteredSalt() }
 func (s *Service) withSaltFileTables(ctx context.Context, tx *sql.Tx, action func(control string) error) error {
 	return s.Node.WithSaltFileTables(ctx, tx, action)
 }
 func (s *Service) registeredSaltFile(ctx context.Context, tx *sql.Tx, control, selector, source, destination string) (node.RegisteredSaltFile, error) {
 	return s.Node.RegisteredSaltFile(ctx, tx, control, selector, source, destination)
 }
-func (s *Service) runRegisteredBackup(ctx context.Context, backend *node.SaltBackend, file node.RegisteredSaltFile, original, version string, verifyOnly bool, reserve func(context.Context, string) (node.SaltBackupReceipt, error)) (node.SaltFileResult, error) {
+func (s *Service) runRegisteredBackup(ctx context.Context, backend *salt.SaltBackend, file node.RegisteredSaltFile, original, version string, verifyOnly bool, reserve func(context.Context, string) (node.SaltBackupReceipt, error)) (salt.SaltFileResult, error) {
 	return s.Node.RunRegisteredBackup(ctx, backend, file, original, version, verifyOnly, reserve)
 }
 func (s *Service) checkBasicScriptRules(ctx context.Context, tx *sql.Tx, script string) error {

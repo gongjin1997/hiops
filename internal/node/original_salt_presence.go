@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/node/salt"
 	"hiops/internal/store"
 	"net/http"
 	"strconv"
@@ -49,8 +50,8 @@ func (s *Service) resolveSaltFileDestination(ctx context.Context, tx *sql.Tx, co
 	if !validSaltSelector(request.selector) {
 		return registeredSaltFile{}, &releaseError{Status: 422, Message: "操作需要确切的已登记主机"}
 	}
-	items, err := SaltTargets(ctx, tx, control, s.legacyProject(), s.legacyAppID(), request.selector)
-	if errors.Is(err, ErrSaltTargetAmbiguous) {
+	items, err := salt.SaltTargets(ctx, tx, control, s.legacyProject(), s.legacyAppID(), request.selector)
+	if errors.Is(err, salt.ErrSaltTargetAmbiguous) {
 		return registeredSaltFile{}, &releaseError{Status: 409, Message: "主机的 Salt 归属不唯一"}
 	}
 	if err != nil {
@@ -69,7 +70,7 @@ func (s *Service) resolveSaltFileDestination(ctx context.Context, tx *sql.Tx, co
 	return saltPresenceRule(ctx, tx, s.legacyAppID(), target, destination, request.rule)
 }
 
-func saltPresenceRule(ctx context.Context, tx *sql.Tx, app string, target SaltTarget, destination string, expected *string) (registeredSaltFile, error) {
+func saltPresenceRule(ctx context.Context, tx *sql.Tx, app string, target salt.SaltTarget, destination string, expected *string) (registeredSaltFile, error) {
 	file := registeredSaltFile{SaltTarget: target}
 	var source string
 	err := tx.QueryRowContext(ctx, `SELECT source,sha256,rule_version::text FROM `+store.LegacyTablePrefix+`salt_file_rules
@@ -85,7 +86,7 @@ func saltPresenceRule(ctx context.Context, tx *sql.Tx, app string, target SaltTa
 	if err != nil {
 		return file, err
 	}
-	if !ValidSaltFileRule(source, destination, file.digest) {
+	if !salt.ValidSaltFileRule(source, destination, file.digest) {
 		return file, &releaseError{Status: 403, Message: "当前登记的文件目标无效"}
 	}
 	return file, nil

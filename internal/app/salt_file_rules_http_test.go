@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"hiops/internal/node"
+	"hiops/internal/node/salt"
 	"hiops/internal/store"
 )
 
@@ -46,7 +46,7 @@ func TestSaltFileRulesHTTPVersionAndScopePostgres(t *testing.T) {
 		if err != nil {
 			return 0, reply{}, err
 		}
-		req := httptest.NewRequest(method, node.SaltMinionFilesPath+path, bytes.NewReader(payload))
+		req := httptest.NewRequest(method, salt.SaltMinionFilesPath+path, bytes.NewReader(payload))
 		req.Header.Set("Content-Type", "application/json")
 		if environment != "" {
 			req.Header.Set("X-HiOPS-Environment", environment)

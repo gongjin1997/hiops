@@ -9,6 +9,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/node"
+	"hiops/internal/node/salt"
 	"hiops/internal/store"
 )
 
@@ -54,9 +55,9 @@ func (s *Service) foundationSaltBackup(ctx context.Context, w foundationSaltWork
 			}
 		}
 		switch {
-		case out == node.SaltFileSucceeded && err == nil:
+		case out == salt.SaltFileSucceeded && err == nil:
 			message = "已确认原文件的版本备份"
-		case out == node.SaltFileFailed:
+		case out == salt.SaltFileFailed:
 			message, level = "原文件备份失败，继续分发", "fail"
 		default:
 			message, level = "原文件备份结果未确认，继续分发", "fail"
@@ -119,12 +120,12 @@ func (s *Service) foundationSaltAttributes(ctx context.Context, w foundationSalt
 		return err
 	}
 	backend := s.registeredSalt()
-	inspect := func() (node.SaltFileAttributes, error) {
+	inspect := func() (salt.SaltFileAttributes, error) {
 		return backend.InspectRegisteredFileAttributes(ctx, file.SaltTarget, w.destination, w.digest)
 	}
 	actual, err := inspect()
 	if err != nil {
-		if errors.Is(err, node.ErrSaltFileSourceMismatch) || errors.Is(err, node.ErrSaltFileInvalid) {
+		if errors.Is(err, salt.ErrSaltFileSourceMismatch) || errors.Is(err, salt.ErrSaltFileInvalid) {
 			return s.failFoundationSalt(ctx, w, "主机上的文件内容或类型已变化，无法确认文件属性")
 		}
 		return err
@@ -142,7 +143,7 @@ func (s *Service) foundationSaltAttributes(ctx context.Context, w foundationSalt
 			return err
 		})
 	}
-	want := node.SaltFileAttributes{Owner: w.effectiveOwner, Group: w.effectiveGroup, Mode: fmt.Sprintf("%04o", w.requested.Mode)}
+	want := salt.SaltFileAttributes{Owner: w.effectiveOwner, Group: w.effectiveGroup, Mode: fmt.Sprintf("%04o", w.requested.Mode)}
 	ownersMatch := actual.Owner == want.Owner && actual.Group == want.Group
 	if w.step == "mode" && !ownersMatch {
 		return s.failFoundationSalt(ctx, w, "已确认的文件属主或组发生变化，权限设置未完成")
@@ -153,9 +154,9 @@ func (s *Service) foundationSaltAttributes(ctx context.Context, w foundationSalt
 			// expired worker. Future attempts only observe it until the deadline.
 			return nil
 		}
-		request := node.SaltFileAttributes{Owner: want.Owner, Group: want.Group}
+		request := salt.SaltFileAttributes{Owner: want.Owner, Group: want.Group}
 		if w.step == "mode" {
-			request = node.SaltFileAttributes{Mode: want.Mode}
+			request = salt.SaltFileAttributes{Mode: want.Mode}
 		}
 		before := func(check context.Context) error {
 			return s.withFoundationSalt(check, w, func(tx *sql.Tx, _ node.RegisteredSaltFile) error {
@@ -169,9 +170,9 @@ func (s *Service) foundationSaltAttributes(ctx context.Context, w foundationSalt
 			return err
 		}
 		switch result {
-		case node.SaltFileFailed, node.SaltFileDigestMismatch:
+		case salt.SaltFileFailed, salt.SaltFileDigestMismatch:
 			return s.failFoundationSalt(ctx, w, "未能确认主机上的文件属主、模式或批准的摘要")
-		case node.SaltFileSucceeded:
+		case salt.SaltFileSucceeded:
 			// The adapter verifies each operation. Observe the final complete
 			// set, including any attributes this step was meant to preserve.
 			actual, err = inspect()
