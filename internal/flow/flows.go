@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/approval"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -197,13 +198,8 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, n := range in.Spec.Steps {
 		if n.Release != nil {
-			protected, er := httpx.RequireEnvironment(ctx, tx, p, n.Release.Environment)
-			if er != nil {
+			if _, _, er := approval.EnforceProtectedTargetHosts(ctx, tx, p, n.Release.Environment, "", n.Release.NodeIDs, false); er != nil {
 				httpx.InventoryError(w, er)
-				return
-			}
-			if protected {
-				httpx.Fail(w, 422, "受保护环境须使用变更验收步骤")
 				return
 			}
 			if _, e = release.ReadReleasePayload(ctx, tx, p, *n.Release); e != nil {
@@ -533,13 +529,13 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 			continue
 		}
 		input := *n.Release
-		protected, err := httpx.RequireEnvironment(ctx, tx, p, input.Environment)
-		if err != nil {
-			return err
-		}
-		if protected {
+		if _, _, err := approval.EnforceProtectedTargetHosts(ctx, tx, p, input.Environment, "", input.NodeIDs, false); err != nil {
+			var business *httpx.ReleaseError
+			if !errors.As(err, &business) {
+				return err
+			}
 			failed = true
-			if e = set(n.Key, "failed", "", "目标环境已受保护，请通过变更单执行"); e != nil {
+			if e = set(n.Key, "failed", "", business.Message); e != nil {
 				return e
 			}
 			continue

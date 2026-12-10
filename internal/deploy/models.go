@@ -64,9 +64,14 @@ type service struct {
 	authorizeStackDeploy                func(context.Context, *sql.Tx, string, string, bool) (bool, error)
 	authorizeRuntimeWrite               func(context.Context, *sql.Tx, string, string) (bool, error)
 	authorizeLibraryModel               func(*http.Request, *sql.Tx, bool) (bool, error)
-	authorizeLibraryRead                func(*http.Request, *sql.Tx) (bool, error)
-	authorizeProtectedTarget            func(*http.Request, string, string) (string, string, error)
+	authorizeLibraryRead     func(*http.Request, *sql.Tx) (bool, error)
+	authorizeProtectedTarget ProtectedTargetAuthorizer
 }
+
+// ProtectedTargetAuthorizer checks whether a deployment reaching actual hosts
+// requires an approved change plan and verifies any caller-declared target
+// against those hosts (方案 6.7 / ISS-11).
+type ProtectedTargetAuthorizer func(ctx context.Context, tx *sql.Tx, declaredTarget, changePlanID string, hosts []string, allowEmptyHosts bool) (resolvedTarget string, verifiedChangeID string, err error)
 
 type modelError string
 

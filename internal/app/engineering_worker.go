@@ -146,9 +146,6 @@ func (s *Server) processEngineering(ctx context.Context) (bool, error) {
 		targetEnv = strings.TrimSpace(portalText(params, "environment"))
 	}
 	changePlanID := strings.TrimSpace(portalText(params, "changePlanId"))
-	if _, _, err := approval.EnforceProtectedTargetChange(ctx, s.platformServer().DB, s.legacyProject(), targetEnv, changePlanID); err != nil {
-		return s.failEngineering(ctx, tx, item, err.Error())
-	}
 	switch strings.ToLower(portalText(item.config, "kind")) {
 	case "appdeploy":
 		values := splitEngineeringInput(params["serviceConfig"])
@@ -175,6 +172,11 @@ func (s *Server) processEngineering(ctx context.Context) (bool, error) {
 		var e error
 		provider, templateType := "appDeploy", "model"
 		runtime := s.runtimeDeliveryScope(item)
+		runtime.DeclaredTarget = targetEnv
+		runtime.ChangePlanID = changePlanID
+		runtime.AuthorizeProtectedTarget = func(callCtx context.Context, _ *sql.Tx, declaredTarget, cid string, hosts []string, allowEmptyHosts bool) (string, string, error) {
+			return approval.EnforceProtectedTargetHosts(callCtx, s.platformServer().DB, s.legacyProject(), declaredTarget, cid, hosts, allowEmptyHosts)
+		}
 		if runtime.Action != "" {
 			runtime.ModelFileApproval, err = s.openEngineeringFileApproval(ctx, tx, item)
 			if errors.Is(err, errEngineeringFileGraphBusy) {

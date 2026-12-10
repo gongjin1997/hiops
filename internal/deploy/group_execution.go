@@ -36,13 +36,6 @@ func (s service) deployGroup(r *http.Request, in document) (reply, error) {
 	if changePlanID == "" {
 		changePlanID = strings.TrimSpace(r.Header.Get("X-Change-Plan-Id"))
 	}
-	if s.authorizeProtectedTarget != nil {
-		resolvedTarget, verifiedChange, err := s.authorizeProtectedTarget(r, targetEnv, changePlanID)
-		if err != nil {
-			return reply{}, modelError(err.Error())
-		}
-		targetEnv, changePlanID = resolvedTarget, verifiedChange
-	}
 	input, err := readDeploymentInputs(in)
 	if err != nil {
 		return reply{}, err
@@ -50,16 +43,24 @@ func (s service) deployGroup(r *http.Request, in document) (reply, error) {
 	groupVersion := strings.TrimSpace(in.string("groupVersion"))
 	ctx, app, actor := modelDeploymentContext(r), appID(r), r.Header.Get("userid")
 	run, err := s.admitWithDeploymentDefaults(ctx, app, actor, func(tx *sql.Tx, defaults *deploymentDefaultInputs) (document, error) {
-		doc, err := s.submitDeploymentGroupVersionWithDefaults(ctx, tx, app, actor, GroupPrefix+"/deploy", id, groupVersion, name, timeout, input, nil, defaults)
+		doc, jobs, err := s.submitDeploymentGroupVersionWithDefaultsAndJobs(ctx, tx, app, actor, GroupPrefix+"/deploy", id, groupVersion, name, timeout, input, nil, defaults)
 		if err != nil {
 			return nil, err
 		}
-		if targetEnv != "" || changePlanID != "" {
-			if targetEnv != "" {
-				doc["targetEnvironment"] = targetEnv
+		resolvedTarget, verifiedChange := targetEnv, changePlanID
+		if s.authorizeProtectedTarget != nil {
+			hosts, hasHostSteps := collectPlanDeploymentHosts(jobs)
+			resolvedTarget, verifiedChange, err = s.authorizeProtectedTarget(ctx, tx, targetEnv, changePlanID, hosts, !hasHostSteps)
+			if err != nil {
+				return nil, modelError(err.Error())
 			}
-			if changePlanID != "" {
-				doc["changePlanId"] = changePlanID
+		}
+		if resolvedTarget != "" || verifiedChange != "" {
+			if resolvedTarget != "" {
+				doc["targetEnvironment"] = resolvedTarget
+			}
+			if verifiedChange != "" {
+				doc["changePlanId"] = verifiedChange
 			}
 			if err := saveDocument(ctx, tx, modelGroupJobFamily, doc.string("id"), doc); err != nil {
 				return nil, err
@@ -91,37 +92,43 @@ func (s service) submitDeploymentGroupWithDefaults(ctx context.Context, tx *sql.
 
 func (s service) submitDeploymentGroupVersionWithDefaults(ctx context.Context, tx *sql.Tx, app, actor, action, id, groupVersion, name string, timeout int,
 	input map[string]document, memberInputs map[string]map[string]document, defaults *deploymentDefaultInputs) (document, error) {
+	run, _, err := s.submitDeploymentGroupVersionWithDefaultsAndJobs(ctx, tx, app, actor, action, id, groupVersion, name, timeout, input, memberInputs, defaults)
+	return run, err
+}
+
+func (s service) submitDeploymentGroupVersionWithDefaultsAndJobs(ctx context.Context, tx *sql.Tx, app, actor, action, id, groupVersion, name string, timeout int,
+	input map[string]document, memberInputs map[string]map[string]document, defaults *deploymentDefaultInputs) (document, []*deploymentJob, error) {
 	group, err := findGroupForDeployment(ctx, tx, app, id, groupVersion)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, modelError("运行组不存在或不可部署")
+		return nil, nil, modelError("运行组不存在或不可部署")
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var duplicate bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc
 WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'jobName'=$3)`, modelGroupJobFamily, app, name).Scan(&duplicate); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if duplicate {
-		return nil, modelError("运行组任务重复")
+		return nil, nil, modelError("运行组任务重复")
 	}
 	configuration := group.string("defaultFlageId")
 	var values map[string]document
 	if defaults != nil && configuration == "global" {
 		requirements, err := groupParameters(ctx, tx, app, group)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		values, err = defaults.globalInputs(ctx, tx, requirements, input)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	} else {
 		values, err = groupConfigurationInputs(ctx, tx, app, configuration)
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	runID, now := uuid(), time.Now().Format(timeFormat)
 	run := document{"id": runID, "groupId": id, "groupName": group["groupName"], "groupVersion": group.string("groupVersion"), "serviceName": group["serviceName"],
@@ -149,29 +156,29 @@ WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'jobName'=$3)`, modelGrou
 		parameters = mergeDeploymentInputs(values, parameters)
 		plan, err := buildDeploymentJob(ctx, tx, app, actor, jobArgs, modelID, "", runID, parameters, map[string]bool{}, &size, action != "", defaults)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		jobs = append(jobs, plan)
 		members = append(members, document{"amId": modelID, "amName": plan.model["amName"], "amVersion": plan.model.string("amVersion"), "jobId": plan.job["jobId"],
 			"jobName": jobName, "status": "success", "startTime": now, "endTime": now})
 	}
 	if len(jobs) == 0 {
-		return nil, modelError("运行组成员缺失")
+		return nil, nil, modelError("运行组成员缺失")
 	}
 	binding, err := s.deploymentRuntimeBinding(ctx, tx, app, actor, action, jobs)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if binding == "" {
 		if err := resolveGroupSignals(jobs); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	} else {
 		run["runtimeGlobalWork"], run["status"] = true, "create"
 		delete(run, "endTime")
 		for i, job := range jobs {
 			if err := job.applyInputDefaults(true); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			job.seedRuntimeGroupChildren()
 			members[i]["status"] = "create"
@@ -184,22 +191,22 @@ WHERE family=$1 AND payload->>'appId'=$2 AND payload->>'jobName'=$3)`, modelGrou
 			job.protectedDefaults = true
 		}
 		if err := s.saveDeploymentPlan(ctx, tx, app, job, binding, action); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	run["groupMembers"] = members
 	if err := saveDocument(ctx, tx, modelGroupJobFamily, runID, run); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`deployment_doc SET payload=jsonb_set(payload,'{deployNum}',
  to_jsonb(CASE WHEN (payload->>'deployNum') ~ '^[0-9]{1,18}$' THEN (payload->>'deployNum')::bigint+1 ELSE 1 END))
 WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, modelGroupFamily, id, app); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := incrementVersionedGroupDeployNum(ctx, tx, app, id, group.string("groupVersion")); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return run, nil
+	return run, jobs, nil
 }
 
 // An installed label belongs to this application. The original global branch

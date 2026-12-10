@@ -21,6 +21,75 @@ type DeliveryRuntimeScope struct {
 	AuthorizeProtectedDefaults    func(context.Context, *sql.Tx, string) (bool, error)
 	CredentialKey                 string
 	Authorize                     func(context.Context, *sql.Tx, string, string) (bool, error)
+	DeclaredTarget                string
+	ChangePlanID                  string
+	AuthorizeProtectedTarget      ProtectedTargetAuthorizer
+}
+
+// ResolveDeliveryPlanHosts builds the deployment plan(s) for a delivery
+// template or group without persisting anything and returns the actual target
+// hosts resolved from the template and its parameters (方案 6.7 / ISS-11).
+func ResolveDeliveryPlanHosts(ctx context.Context, tx *sql.Tx, app, actor, id string, isGroup bool, values []map[string]any, scope DeliveryRuntimeScope) ([]string, bool, error) {
+	if app == "" || id == "" {
+		return nil, false, nil
+	}
+	s := service{
+		iacInstallMinion:                    scope.IACInstallMinion,
+		provider:                            scope.Provider,
+		credentialKey:                       scope.CredentialKey,
+		authorizeRuntimeWrite:               scope.Authorize,
+		parameterEnvironment:                scope.Environment,
+		parameterApp:                        scope.EnvironmentApp,
+		authorizeParameterDefaults:          scope.AuthorizeDefaults,
+		authorizeProtectedParameterDefaults: scope.AuthorizeProtectedDefaults,
+		authorizeDeploymentDictionary:       scope.AuthorizeDeploymentDictionary,
+		authorizeStackDeploy:                scope.AuthorizeStackDeploy,
+		iacAgent:                            scope.IACAgent,
+		modelFileApproval:                   scope.ModelFileApproval,
+	}
+	defaults := s.localDeploymentDefaults(app, actor, scope.Action)
+	input := deliveryInputs(values)
+	if !isGroup {
+		setup := document{"amId": id, "jobName": "preview", "regions": "global", "timeOut": "3600"}
+		plan, err := buildDeploymentJob(ctx, tx, app, actor, setup, id, "", "", input, map[string]bool{}, new(int), true, defaults)
+		if err != nil {
+			return nil, false, err
+		}
+		hosts, hasHostSteps := collectPlanDeploymentHosts([]*deploymentJob{plan})
+		return hosts, hasHostSteps, nil
+	}
+	group, err := findGroupForDeployment(ctx, tx, app, id, "")
+	if err != nil {
+		return nil, false, err
+	}
+	configuration := group.string("defaultFlageId")
+	var baseValues map[string]document
+	if defaults != nil && configuration == "global" {
+		if reqs, rerr := groupParameters(ctx, tx, app, group); rerr == nil {
+			baseValues, _ = defaults.globalInputs(ctx, tx, reqs, input)
+		}
+	} else {
+		baseValues, _ = groupConfigurationInputs(ctx, tx, app, configuration)
+	}
+	var jobs []*deploymentJob
+	var size int
+	for _, member := range group.objects("amMembers") {
+		jobArgs := document{"jobName": "preview_" + member.string("aliaName"), "timeOut": "3600", "regions": configuration}
+		if mVer := strings.TrimSpace(member.string("amVersion")); mVer != "" {
+			jobArgs["amVersion"] = mVer
+		}
+		if jobArgs.string("regions") == "" {
+			jobArgs["regions"] = "global"
+		}
+		params := mergeDeploymentInputs(baseValues, input)
+		plan, err := buildDeploymentJob(ctx, tx, app, actor, jobArgs, member.string("amId"), "", "preview", params, map[string]bool{}, &size, true, defaults)
+		if err != nil {
+			return nil, false, err
+		}
+		jobs = append(jobs, plan)
+	}
+	hosts, hasHostSteps := collectPlanDeploymentHosts(jobs)
+	return hosts, hasHostSteps, nil
 }
 
 // RunDeliveryModel runs the same template interpreter and persists the same
@@ -47,6 +116,24 @@ func RunDeliveryModelWithRuntime(ctx context.Context, tx *sql.Tx, app, actor, mo
 	if err != nil {
 		return "", "", err
 	}
+	if scope.AuthorizeProtectedTarget != nil {
+		hosts, hasHostSteps := collectPlanDeploymentHosts([]*deploymentJob{plan})
+		resolvedTarget, verifiedChange, err := scope.AuthorizeProtectedTarget(ctx, tx, scope.DeclaredTarget, scope.ChangePlanID, hosts, !hasHostSteps)
+		if err != nil {
+			return "", "", modelError(err.Error())
+		}
+		if resolvedTarget != "" || verifiedChange != "" {
+			if resolvedTarget != "" {
+				plan.job["targetEnvironment"] = resolvedTarget
+			}
+			if verifiedChange != "" {
+				plan.job["changePlanId"] = verifiedChange
+			}
+			if err := saveDocument(ctx, tx, modelJobFamily, plan.job.string("jobId"), plan.job); err != nil {
+				return "", "", err
+			}
+		}
+	}
 	return plan.job.string("jobId"), plan.job.string("status"), nil
 }
 
@@ -68,9 +155,28 @@ func RunDeliveryGroupWithRuntime(ctx context.Context, tx *sql.Tx, app, actor, gr
 	s.authorizeDeploymentDictionary = scope.AuthorizeDeploymentDictionary
 	s.authorizeStackDeploy = scope.AuthorizeStackDeploy
 	s.iacAgent, s.modelFileApproval = scope.IACAgent, scope.ModelFileApproval
-	run, err := s.submitDeploymentGroup(ctx, tx, app, actor, scope.Action, group, name, 3600, deliveryInputs(values), nil)
+	defaults := s.localDeploymentDefaults(app, actor, scope.Action)
+	run, jobs, err := s.submitDeploymentGroupVersionWithDefaultsAndJobs(ctx, tx, app, actor, scope.Action, group, "", name, 3600, deliveryInputs(values), nil, defaults)
 	if err != nil {
 		return "", "", err
+	}
+	if scope.AuthorizeProtectedTarget != nil {
+		hosts, hasHostSteps := collectPlanDeploymentHosts(jobs)
+		resolvedTarget, verifiedChange, err := scope.AuthorizeProtectedTarget(ctx, tx, scope.DeclaredTarget, scope.ChangePlanID, hosts, !hasHostSteps)
+		if err != nil {
+			return "", "", modelError(err.Error())
+		}
+		if resolvedTarget != "" || verifiedChange != "" {
+			if resolvedTarget != "" {
+				run["targetEnvironment"] = resolvedTarget
+			}
+			if verifiedChange != "" {
+				run["changePlanId"] = verifiedChange
+			}
+			if err := saveDocument(ctx, tx, modelGroupJobFamily, run.string("id"), run); err != nil {
+				return "", "", err
+			}
+		}
 	}
 	return run.string("id"), run.string("status"), nil
 }

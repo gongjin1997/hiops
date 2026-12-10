@@ -231,7 +231,7 @@ type StorageSources struct {
 	AuthorizeRuntimeWrite               func(context.Context, *sql.Tx, string, string) (bool, error)
 	AuthorizeLibraryModel               func(*http.Request, *sql.Tx, bool) (bool, error)
 	AuthorizeLibraryRead                func(*http.Request, *sql.Tx) (bool, error)
-	AuthorizeProtectedTarget            func(*http.Request, string, string) (string, string, error)
+	AuthorizeProtectedTarget            ProtectedTargetAuthorizer
 }
 
 func RegisterWithStorage(m *http.ServeMux, db *sql.DB, access func(http.Handler) http.Handler, audit func(*http.Request, string, string), provider *Provider, store objectstore.ObjectStore, key ...string) {

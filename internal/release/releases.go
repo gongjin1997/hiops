@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"hiops/internal/agentproto"
+	"hiops/internal/approval"
 	"hiops/internal/audit"
 	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
@@ -628,6 +629,13 @@ func (s *Service) reserveRelease(ctx context.Context, tx *sql.Tx, project, actor
 	}
 	if existing, err := findReleaseRequest(ctx, tx, project, actor, key, fingerprint); err != nil || existing != "" {
 		return existing, false, err
+	}
+	if _, _, err := approval.EnforceProtectedTargetHosts(ctx, tx, project, input.Environment, "", input.NodeIDs, false); err != nil {
+		var relErr *httpx.ReleaseError
+		if errors.As(err, &relErr) && relErr.Status == http.StatusForbidden {
+			return "", false, httpx.ReleaseConflict(relErr.Message)
+		}
+		return "", false, err
 	}
 	payload, err := ReadReleasePayloadWithKey(ctx, tx, project, input, s.CredentialKey)
 	if err != nil {

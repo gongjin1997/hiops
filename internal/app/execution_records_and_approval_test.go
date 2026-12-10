@@ -524,3 +524,346 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	}
 	setPolicy(approval.RiskClearInstallation, false)
 }
+
+func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) {
+	s, h := projectionServer(t, Options{
+		Delivery: delivery.Options{CredentialKey: strings.Repeat("51", 32)},
+	})
+	db := s.DB
+	admin := loginProjectionUser(t, h, "admin")
+	opUser := grantProjectionUser(t, h, admin, "main", "p10-op", "operator")
+	opCookie := loginProjectionUser(t, h, opUser.Username)
+
+	doJSON := func(method, path string, body any, cookie *http.Cookie, headers map[string]string) *httptest.ResponseRecorder {
+		t.Helper()
+		var raw []byte
+		if body != nil {
+			var err error
+			raw, err = json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		req := httptest.NewRequest(method, path, bytes.NewReader(raw))
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	execSQL := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatalf("exec %q: %v", q, err)
+		}
+	}
+
+	// Ensure environment main has unprotected default target "staging", change_approval_required=false,
+	// and protected target "production".
+	execSQL(`UPDATE projects SET environment_default_target='staging', default_target_protected=false, change_approval_required=false WHERE id='main'`)
+	execSQL(`INSERT INTO project_environments(project_id,slug,name,protected) VALUES
+	  ('main','staging','预发布',false),
+	  ('main','production','生产',true)
+	 ON CONFLICT(project_id,slug) DO UPDATE SET protected=excluded.protected`)
+	execSQL(`INSERT INTO nodes(id,project_id,name,environment,address,token_hash,last_seen) VALUES
+	  ('p10-prod-node','main','prod-srv-1','production','10.10.1.10',$1,now()),
+	  ('p10-stg-node','main','stg-srv-1','staging','10.10.1.20',$2,now())`,
+		releaseHash([]byte("p10-tok-prod")), releaseHash([]byte("p10-tok-stg")))
+	execSQL(`INSERT INTO project_apps(project_id,slug,name) VALUES('main','pay-svc','支付服务') ON CONFLICT DO NOTHING`)
+	execSQL(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body)
+	 VALUES('p10-art-1','main','main','release','pay-svc','1.0.0','pay.bin',$1,12,'inline','inline://p10-art-1','Release','pay-binary-1')`,
+		releaseHash([]byte("pay-binary-1")))
+	execSQL(`INSERT INTO `+store.LegacyTablePrefix+`config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES
+	  ('p10-cfg-stg','main','main','staging','staging','app.env','release',1),
+	  ('p10-cfg-prod','main','main','production','production','app.env','release',1)`)
+	execSQL(`INSERT INTO `+store.LegacyTablePrefix+`config_revision(file_id,revision,version_id,contents,content_encoding) VALUES
+	  ('p10-cfg-stg',1,'p10-cfgv-stg',convert_to('ENV=staging','UTF8'),'utf8'),
+	  ('p10-cfg-prod',1,'p10-cfgv-prod',convert_to('ENV=production','UTF8'),'utf8')`)
+
+	// Register an approved script for deploy template script steps.
+	scriptBody := "#!/bin/sh\necho deploy-ok\n"
+	execSQL(`INSERT INTO ops_script_t(id,appid,script_name,type,content,sha256,execute_user,script_status,approved_by,approved_at)
+	 VALUES('p10-script-1','main','p10-deploy-script','sh',$1,$2,'root','approved','admin',now())`,
+		scriptBody, releaseHash([]byte(scriptBody)))
+
+	// Create a deploy template targeting prod-srv-1 (belongs to protected production).
+	saveTpl := doJSON("POST", deploy.Prefix+"/save", map[string]any{
+		"amName": "p10-prod-script-tpl", "amVersion": "1.0", "amType": "app", "share": "N",
+		"steps": []map[string]any{{
+			"stepType": "script", "stepName": "执行部署脚本", "scriptType": "sh",
+			"scriptId": "p10-script-1", "script": scriptBody, "execUser": "root", "hostInfos": "${targets}",
+		}},
+	}, admin, nil)
+	var saveTplOut map[string]any
+	_ = json.Unmarshal(saveTpl.Body.Bytes(), &saveTplOut)
+	if saveTplOut["code"] != "200" {
+		t.Fatalf("save prod template failed: %s", saveTpl.Body.String())
+	}
+	prodTplID := saveTplOut["data"].(string)
+
+	prodHostInputs := []map[string]any{{
+		"key": "targets", "type": "hosts",
+		"value": []map[string]any{{"hostName": "prod-srv-1", "ip": "10.10.1.10"}},
+	}}
+
+	// 1. deployApp: host is production, request lies "staging" -> REJECTED!
+	rec := doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+		"jobName": "lie-staging", "amId": prodTplID, "regions": "global", "timeOut": "60",
+		"targetEnvironment": "staging", "inputParams": prodHostInputs,
+	}, admin, nil)
+	var out map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out["code"] == "200" || !strings.Contains(portalText(out, "msg"), "不符") {
+		t.Fatalf("expected deployApp declaring staging for production host to fail with mismatch, got %s", rec.Body.String())
+	}
+
+	// 2. deployApp: host is production, request declares nonexistent target -> REJECTED!
+	rec = doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+		"jobName": "lie-ghost", "amId": prodTplID, "regions": "global", "timeOut": "60",
+		"targetEnvironment": "nonexistent-target", "inputParams": prodHostInputs,
+	}, admin, nil)
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out["code"] == "200" || !strings.Contains(portalText(out, "msg"), "部署目标不存在") {
+		t.Fatalf("expected deployApp declaring unknown target to fail, got %s", rec.Body.String())
+	}
+
+	// 3. deployApp: target omitted, default target is unprotected "staging", host is production -> REJECTED!
+	rec = doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+		"jobName": "omit-target-prod-host", "amId": prodTplID, "regions": "global", "timeOut": "60",
+		"inputParams": prodHostInputs,
+	}, admin, nil)
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out["code"] == "200" || !strings.Contains(portalText(out, "msg"), "受保护") {
+		t.Fatalf("expected deployApp omitting target for production host to require change, got %s", rec.Body.String())
+	}
+
+	// 4. deployGroup: run group containing prodTplID targeting production host, lying "staging" or omitting target -> REJECTED!
+	saveGrp := doJSON("POST", deploy.GroupPrefix+"/save", map[string]any{
+		"groupName": "p10-prod-group", "groupVersion": "1.0", "serviceName": "pay-svc", "microService": "pay-svc", "defaultFlageId": "global",
+		"amMembers": []map[string]any{{"amId": prodTplID, "aliaName": "m1"}},
+	}, admin, nil)
+	var saveGrpOut map[string]any
+	_ = json.Unmarshal(saveGrp.Body.Bytes(), &saveGrpOut)
+	if saveGrpOut["code"] != "200" {
+		t.Fatalf("save group failed: %s", saveGrp.Body.String())
+	}
+	queryGrp := doJSON("POST", deploy.GroupPrefix+"/query", map[string]any{"groupName": "p10-prod-group"}, admin, nil)
+	var queryGrpOut map[string]any
+	_ = json.Unmarshal(queryGrp.Body.Bytes(), &queryGrpOut)
+	grpList, _ := queryGrpOut["data"].([]any)
+	if len(grpList) == 0 {
+		t.Fatalf("query group failed: %s", queryGrp.Body.String())
+	}
+	groupID := grpList[0].(map[string]any)["id"].(string)
+	rec = doJSON("POST", deploy.GroupPrefix+"/deploy", map[string]any{
+		"groupId": groupID, "jobName": "group-lie-staging", "timeout": "60",
+		"targetEnvironment": "staging", "inputParams": prodHostInputs,
+	}, admin, nil)
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out["code"] == "200" || !strings.Contains(portalText(out, "msg"), "不符") {
+		t.Fatalf("expected deployGroup declaring staging for production host to fail, got %s", rec.Body.String())
+	}
+	rec = doJSON("POST", deploy.GroupPrefix+"/deploy", map[string]any{
+		"groupId": groupID, "jobName": "group-omit-target", "timeout": "60",
+		"inputParams": prodHostInputs,
+	}, admin, nil)
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out["code"] == "200" || !strings.Contains(portalText(out, "msg"), "受保护") {
+		t.Fatalf("expected deployGroup omitting target for production host to fail, got %s", rec.Body.String())
+	}
+
+	// 5. Engineering template deploy: host in production, declared staging / unknown / omitted -> REJECTED!
+	execSQL(`INSERT INTO legacy_deploy_project(id,name,version) VALUES('p10-proj','P10 工程','1.0.0') ON CONFLICT DO NOTHING`)
+	execSQL(`INSERT INTO legacy_deploy_schedule(project_id,run_type) VALUES('p10-proj','suspend') ON CONFLICT DO NOTHING`)
+	engParamLie, _ := json.Marshal(map[string]any{
+		"id": prodTplID, "appid": "main", "deployMode": "template",
+		"targetEnvironment": "staging",
+		"serviceConfig":     prodHostInputs,
+	})
+	execSQL(`INSERT INTO legacy_deploy_service_log(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
+	 VALUES('p10-eng-lie','p10-proj',$1,'pay-svc','p10-prod-script-tpl','main','appDeploy','M1',1,'suspend',$2)`, prodTplID, string(engParamLie))
+	rec = doJSON("POST", engineeringAPI+"/start/deploy/single?projectId=p10-proj&deployLevel=M1&id=p10-eng-lie", nil, admin, nil)
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out["code"] == "200" {
+		t.Fatalf("expected engineering template deploy lying staging for production host to fail, got %s", rec.Body.String())
+	}
+
+	engParamOmit, _ := json.Marshal(map[string]any{
+		"id": prodTplID, "appid": "main", "deployMode": "template",
+		"serviceConfig": prodHostInputs,
+	})
+	execSQL(`INSERT INTO legacy_deploy_service_log(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
+	 VALUES('p10-eng-omit','p10-proj',$1,'pay-svc','p10-prod-script-tpl','main','appDeploy','M1',1,'suspend',$2)`, prodTplID, string(engParamOmit))
+	rec = doJSON("POST", engineeringAPI+"/start/deploy/single?projectId=p10-proj&deployLevel=M1&id=p10-eng-omit", nil, admin, nil)
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out["code"] == "200" {
+		t.Fatalf("expected engineering template deploy omitting target for production host to fail, got %s", rec.Body.String())
+	}
+
+	// 6. Approved production change plan unlocks deployApp for production host (when omitted or declared production).
+	var createdChange struct {
+		ID string `json:"id"`
+	}
+	chgRec := doJSON("POST", "/api/v1/environments/main/changes", changeSpec{
+		Name: "P10 生产主机变更单", Application: "pay-svc", Environment: "production",
+		ArtifactID: "p10-art-1", ConfigVersionID: "p10-cfgv-prod",
+		Rationale: "验证实际主机受保护目标判定", Acceptance: "脚本已下发",
+		Batches: [][]string{{"p10-prod-node"}},
+	}, opCookie, map[string]string{"Idempotency-Key": "p10-chg-1"})
+	if chgRec.Code != 201 {
+		t.Fatalf("create change plan failed: HTTP %d %s", chgRec.Code, chgRec.Body.String())
+	}
+	_ = json.Unmarshal(chgRec.Body.Bytes(), &createdChange)
+	approveRec := doJSON("POST", "/api/v1/environments/main/changes/"+createdChange.ID+"/actions", map[string]any{
+		"action": "approve", "reason": "独立审批放行", "revision": 1,
+	}, admin, map[string]string{"Idempotency-Key": "p10-chg-approve"})
+	if approveRec.Code != 200 {
+		t.Fatalf("approve change plan failed: HTTP %d %s", approveRec.Code, approveRec.Body.String())
+	}
+
+	// Even with approved change plan, lying "staging" MUST still be rejected!
+	rec = doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+		"jobName": "lie-staging-with-chg", "amId": prodTplID, "regions": "global", "timeOut": "60",
+		"targetEnvironment": "staging", "changePlanId": createdChange.ID, "inputParams": prodHostInputs,
+	}, admin, nil)
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out["code"] == "200" {
+		t.Fatalf("expected mismatched declared target to fail even with change plan: %s", rec.Body.String())
+	}
+	// With omitted target + approved production change plan -> succeeds and records targetEnvironment=production!
+	rec = doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+		"jobName": "prod-host-approved", "amId": prodTplID, "regions": "global", "timeOut": "60",
+		"changePlanId": createdChange.ID, "inputParams": prodHostInputs,
+	}, admin, nil)
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out["code"] != "200" {
+		t.Fatalf("expected deployApp with approved production change plan to succeed: %s", rec.Body.String())
+	}
+
+	// 7. Workflows: saving a workflow declaring "staging" with production node -> REJECTED!
+	badFlow := doJSON("POST", "/api/v1/environments/main/workflows/templates", map[string]any{
+		"expectedRevision": 0,
+		"spec": map[string]any{
+			"name": "lie-staging-flow",
+			"steps": []map[string]any{{
+				"key": "deploy", "kind": "deploy", "after": []string{},
+				"release": map[string]any{
+					"name": "wf-deploy", "application": "pay-svc", "environment": "staging",
+					"artifactId": "p10-art-1", "configVersionId": "p10-cfgv-stg", "nodeIds": []string{"p10-prod-node"},
+				},
+			}},
+		},
+	}, opCookie, nil)
+	if badFlow.Code != 403 {
+		t.Fatalf("expected workflow template declaring staging with production node to be rejected (403), got HTTP %d: %s", badFlow.Code, badFlow.Body.String())
+	}
+
+	// Save valid workflow targeting staging node, then move that node to production -> workflow run FAILS before queuing release!
+	var savedFlow struct {
+		ID       string `json:"id"`
+		Revision int    `json:"revision"`
+	}
+	okFlow := doJSON("POST", "/api/v1/environments/main/workflows/templates", map[string]any{
+		"expectedRevision": 0,
+		"spec": map[string]any{
+			"name": "valid-staging-flow",
+			"steps": []map[string]any{{
+				"key": "deploy", "kind": "deploy", "after": []string{},
+				"release": map[string]any{
+					"name": "wf-deploy", "application": "pay-svc", "environment": "staging",
+					"artifactId": "p10-art-1", "configVersionId": "p10-cfgv-stg", "nodeIds": []string{"p10-stg-node"},
+				},
+			}},
+		},
+	}, opCookie, nil)
+	if okFlow.Code != 200 && okFlow.Code != 201 {
+		t.Fatalf("expected valid staging workflow template to save, got HTTP %d: %s", okFlow.Code, okFlow.Body.String())
+	}
+	_ = json.Unmarshal(okFlow.Body.Bytes(), &savedFlow)
+
+	// 8. Schedules: creating a schedule binding production node to staging workflow -> REJECTED!
+	start := time.Now().UTC().Add(time.Hour).Truncate(time.Minute)
+	badSched := doJSON("POST", "/api/v1/environments/main/schedules", scheduleInput{
+		Name: "sched-prod-node-in-staging", TemplateID: savedFlow.ID, Revision: savedFlow.Revision,
+		Kind: "once", Timezone: "UTC", LocalStart: start.Format(scheduleLocalLayout), MissedPolicy: "latest",
+		Bindings: map[string]scheduleBinding{"deploy": {NodeIDs: []string{"p10-prod-node"}}},
+	}, opCookie, map[string]string{"Idempotency-Key": "p10-sched-bad"})
+	if badSched.Code != 403 {
+		t.Fatalf("expected schedule binding production node into staging flow to be rejected (403), got HTTP %d: %s", badSched.Code, badSched.Body.String())
+	}
+
+	// Create valid schedule while node is in staging, then move node to production -> BOTH workflow run AND schedule trigger are rejected!
+	var goodSched scheduleRecord
+	okSched := doJSON("POST", "/api/v1/environments/main/schedules", scheduleInput{
+		Name: "sched-becomes-prod", TemplateID: savedFlow.ID, Revision: savedFlow.Revision,
+		Kind: "once", Timezone: "UTC", LocalStart: start.Format(scheduleLocalLayout), MissedPolicy: "latest",
+	}, opCookie, map[string]string{"Idempotency-Key": "p10-sched-good"})
+	if okSched.Code != 201 {
+		t.Fatalf("expected valid staging schedule to save, got HTTP %d: %s", okSched.Code, okSched.Body.String())
+	}
+	_ = json.Unmarshal(okSched.Body.Bytes(), &goodSched)
+
+	// Reassign p10-stg-node to protected production target!
+	execSQL(`UPDATE nodes SET environment='production' WHERE id='p10-stg-node'`)
+
+	// Workflow run must fail the step without creating any release.
+	var wfCreated struct {
+		ID string `json:"id"`
+	}
+	runWF := doJSON("POST", "/api/v1/environments/main/workflows/runs", map[string]any{
+		"template": savedFlow.ID, "revision": savedFlow.Revision,
+	}, opCookie, map[string]string{"Idempotency-Key": "p10-wf-run-moved"})
+	if runWF.Code != 201 && runWF.Code != 200 {
+		t.Fatalf("start workflow run unexpected HTTP %d: %s", runWF.Code, runWF.Body.String())
+	}
+	_ = json.Unmarshal(runWF.Body.Bytes(), &wfCreated)
+	if err := s.advanceFlow(t.Context(), "main", wfCreated.ID); err != nil {
+		t.Fatalf("advanceFlow failed: %v", err)
+	}
+	readWF := doJSON("GET", "/api/v1/environments/main/workflows/runs/"+wfCreated.ID, nil, opCookie, nil)
+	if readWF.Code != 200 {
+		t.Fatalf("read workflow run failed: HTTP %d %s", readWF.Code, readWF.Body.String())
+	}
+	var wfDetail struct {
+		Run struct {
+			State string `json:"state"`
+		} `json:"run"`
+		Steps []struct {
+			Key    string `json:"key"`
+			State  string `json:"state"`
+			Reason string `json:"reason"`
+		} `json:"steps"`
+	}
+	_ = json.Unmarshal(readWF.Body.Bytes(), &wfDetail)
+	if wfDetail.Run.State != "failed" || len(wfDetail.Steps) == 0 || wfDetail.Steps[0].State != "failed" {
+		t.Fatalf("expected workflow run hitting reassigned production node to fail, got %s", readWF.Body.String())
+	}
+	var releaseCount int
+	if err := db.QueryRow(`SELECT count(*) FROM relay_releases WHERE project_id='main'`).Scan(&releaseCount); err != nil {
+		t.Fatal(err)
+	}
+	if releaseCount != 0 {
+		t.Fatalf("expected 0 releases queued after protected target rejection, got %d", releaseCount)
+	}
+
+	// Scheduled trigger must also reject execution when node moved to production!
+	trigSched := doJSON("POST", "/api/v1/environments/main/schedules/"+goodSched.ID+"/runs", nil, opCookie, map[string]string{"Idempotency-Key": "p10-sched-trig"})
+	if trigSched.Code == 200 || trigSched.Code == 201 {
+		// If schedule recorded a failed occurrence, verify no workflow run was started.
+		var occ struct {
+			State         string `json:"state"`
+			WorkflowRunID string `json:"workflowRunId"`
+		}
+		_ = json.Unmarshal(trigSched.Body.Bytes(), &occ)
+		if occ.WorkflowRunID != "" || occ.State == "started" || occ.State == "succeeded" {
+			t.Fatalf("expected schedule trigger hitting moved production node to be blocked, got HTTP %d %s", trigSched.Code, trigSched.Body.String())
+		}
+	}
+}

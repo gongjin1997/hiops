@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/approval"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/release"
@@ -104,18 +105,14 @@ func (s *Service) validateScheduledTarget(ctx context.Context, tx *sql.Tx, proje
 			continue
 		}
 		input := *node.Release
-		protected, err := httpx.RequireEnvironment(ctx, tx, project, input.Environment)
-		if err != nil {
+		if _, _, err := approval.EnforceProtectedTargetHosts(ctx, tx, project, input.Environment, "", input.NodeIDs, false); err != nil {
 			return err
-		}
-		if protected {
-			return httpx.ChangeBad("目标环境受保护，应通过变更工作流执行")
 		}
 		if err := s.Releases.AllowDeploy(ctx, tx, project, input.Application, actor); err != nil {
 			return err
 		}
 		var archived bool
-		err = tx.QueryRowContext(ctx, `SELECT archived FROM project_apps WHERE project_id=$1 AND slug=$2`, project, input.Application).Scan(&archived)
+		err := tx.QueryRowContext(ctx, `SELECT archived FROM project_apps WHERE project_id=$1 AND slug=$2`, project, input.Application).Scan(&archived)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}

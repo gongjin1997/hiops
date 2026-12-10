@@ -15,6 +15,7 @@ import (
 	"github.com/lib/pq"
 	"hiops/internal/approval"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/deploy"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
@@ -245,7 +246,21 @@ func (s *Server) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in engineer
 			if deployMode == "" && mapField(params, "goRelease") != nil {
 				deployMode = "release"
 			}
-			if deployMode != "release" {
+			if deployMode == "release" {
+				goRel := mapField(params, "goRelease")
+				declaredTarget := strings.TrimSpace(portalText(goRel, "environment"))
+				var nodeIDs []string
+				if rawIDs, ok := goRel["nodeIds"].([]any); ok {
+					for _, item := range rawIDs {
+						if nid, ok := item.(string); ok && strings.TrimSpace(nid) != "" {
+							nodeIDs = append(nodeIDs, strings.TrimSpace(nid))
+						}
+					}
+				}
+				if _, _, err := approval.EnforceProtectedTargetHosts(ctx, s.platformServer().DB, s.legacyProject(), declaredTarget, "", nodeIDs, false); err != nil {
+					return "", err
+				}
+			} else {
 				targetEnv := strings.TrimSpace(portalText(params, "targetEnvironment"))
 				if targetEnv == "" {
 					targetEnv = strings.TrimSpace(portalText(params, "environment"))
@@ -265,7 +280,27 @@ func (s *Server) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in engineer
 						changePlanID = strings.TrimSpace(in.request.Header.Get("X-Change-Plan-Id"))
 					}
 				}
-				resolvedTarget, verifiedChange, err := approval.EnforceProtectedTargetChange(ctx, s.platformServer().DB, s.legacyProject(), targetEnv, changePlanID)
+				var hosts []string
+				var hasHostSteps bool
+				if strings.EqualFold(portalText(snapshot, "kind"), "appdeploy") {
+					modelApp := historicalText(params, "appid", "appId")
+					if modelApp == "" {
+						modelApp = s.legacyAppID()
+					}
+					modelID := portalText(params, "id")
+					if modelID == "" {
+						modelID = portalText(snapshot, "model")
+					}
+					if modelID != "" {
+						isGroup := strings.EqualFold(portalText(params, "templateType"), "groupModel")
+						previewScope := s.runtimeDeliveryScope(engineeringItem{stage: in.stage, config: snapshot})
+						h, hasSteps, hErr := deploy.ResolveDeliveryPlanHosts(ctx, tx, modelApp, actor, modelID, isGroup, splitEngineeringInput(params["serviceConfig"]), previewScope)
+						if hErr == nil {
+							hosts, hasHostSteps = h, hasSteps
+						}
+					}
+				}
+				resolvedTarget, verifiedChange, err := approval.EnforceProtectedTargetHosts(ctx, s.platformServer().DB, s.legacyProject(), targetEnv, changePlanID, hosts, !hasHostSteps)
 				if err != nil {
 					return "", err
 				}

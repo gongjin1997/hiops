@@ -73,13 +73,6 @@ func (s service) deployApp(r *http.Request, in document) (reply, error) {
 	if changePlanID == "" {
 		changePlanID = strings.TrimSpace(r.Header.Get("X-Change-Plan-Id"))
 	}
-	if s.authorizeProtectedTarget != nil {
-		resolvedTarget, verifiedChange, err := s.authorizeProtectedTarget(r, targetEnv, changePlanID)
-		if err != nil {
-			return reply{}, modelError(err.Error())
-		}
-		targetEnv, changePlanID = resolvedTarget, verifiedChange
-	}
 	input, err := readDeploymentInputs(in)
 	if err != nil {
 		return reply{}, err
@@ -90,12 +83,20 @@ func (s service) deployApp(r *http.Request, in document) (reply, error) {
 		if err != nil {
 			return nil, err
 		}
-		if targetEnv != "" || changePlanID != "" {
-			if targetEnv != "" {
-				plan.job["targetEnvironment"] = targetEnv
+		resolvedTarget, verifiedChange := targetEnv, changePlanID
+		if s.authorizeProtectedTarget != nil {
+			hosts, hasHostSteps := collectPlanDeploymentHosts([]*deploymentJob{plan})
+			resolvedTarget, verifiedChange, err = s.authorizeProtectedTarget(ctx, tx, targetEnv, changePlanID, hosts, !hasHostSteps)
+			if err != nil {
+				return nil, modelError(err.Error())
 			}
-			if changePlanID != "" {
-				plan.job["changePlanId"] = changePlanID
+		}
+		if resolvedTarget != "" || verifiedChange != "" {
+			if resolvedTarget != "" {
+				plan.job["targetEnvironment"] = resolvedTarget
+			}
+			if verifiedChange != "" {
+				plan.job["changePlanId"] = verifiedChange
 			}
 			if err := saveDocument(ctx, tx, modelJobFamily, plan.job.string("jobId"), plan.job); err != nil {
 				return nil, err
@@ -666,4 +667,182 @@ WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`, modelFamily, plan.model.str
 		return err
 	}
 	return incrementVersionedModelDeployNum(ctx, tx, app, plan.model.string("amId"), plan.model.string("amVersion"))
+}
+
+// collectPlanDeploymentHosts walks every active step in plans (recursing into
+// nested app and commonSteps children) and resolves the concrete host names/IPs
+// using the same parameter resolution logic as step execution. hasHostSteps is
+// true whenever at least one active step targets hosts directly (not purely via
+// a dynamic outParam created by an earlier step).
+func collectPlanDeploymentHosts(plans []*deploymentJob) ([]string, bool) {
+	peers := make(map[string][]*deploymentJob, len(plans))
+	for _, p := range plans {
+		if p == nil {
+			continue
+		}
+		if amID := p.model.string("amId"); amID != "" {
+			peers[amID] = append(peers[amID], p)
+		}
+	}
+	seen := make(map[string]bool)
+	var hosts []string
+	var hasHostSteps bool
+	addHost := func(ref string) {
+		ref = strings.TrimSpace(ref)
+		if ref == "" || ref == "default" || seen[ref] {
+			return
+		}
+		seen[ref] = true
+		hosts = append(hosts, ref)
+	}
+	var visit func(p *deploymentJob, outParams map[string]bool)
+	visit = func(p *deploymentJob, outParams map[string]bool) {
+		if p == nil {
+			return
+		}
+		var related []string
+		if raw, ok := p.model["assAmIds"].([]any); ok {
+			for _, item := range raw {
+				if id, ok := item.(string); ok && id != "" {
+					related = append(related, id)
+				}
+			}
+		}
+		v := deploymentFieldValues{own: p.inputs, related: related, peers: peers}
+		for _, st := range p.steps {
+			step := st.point
+			if step == nil || step["disable"] == true {
+				continue
+			}
+			if st.child != nil {
+				visit(st.child, outParams)
+				continue
+			}
+			kind := step.string("stepType")
+			if out := strings.TrimSpace(step.string("outParam")); out != "" {
+				outParams[out] = true
+			}
+			stepTargetsHost := isHostTargetingStep(kind, step)
+			before := len(hosts)
+			refersDynamicOut := extractHostsFromStep(step, v, outParams, addHost)
+			if len(hosts) > before {
+				hasHostSteps = true
+			} else if stepTargetsHost && !refersDynamicOut {
+				hasHostSteps = true
+			}
+		}
+	}
+	for _, p := range plans {
+		visit(p, map[string]bool{})
+	}
+	return hosts, hasHostSteps
+}
+
+func isHostTargetingStep(kind string, step document) bool {
+	switch kind {
+	case "script", "sendFile", "addGroup", "delGroup", "addUser", "delUser", "updateUser",
+		"copyFile", "deleteFile", "sedProfile", "uncompress", "updatePermissions",
+		catalogStepType, "installMinion":
+		return true
+	case "sendAPI":
+		return isRemoteSendAPIStep(step)
+	default:
+		return false
+	}
+}
+
+func extractHostsFromStep(step document, v deploymentFieldValues, outParams map[string]bool, addHost func(string)) bool {
+	refersOutParam := false
+	if rawHosts := step["hosts"]; rawHosts != nil {
+		if list, err := readIACHosts(rawHosts); err == nil {
+			for _, h := range list {
+				addHost(h)
+			}
+		}
+	}
+	if raw := step["hostInfos"]; raw != nil {
+		switch typed := raw.(type) {
+		case []any:
+			for _, item := range typed {
+				if row, ok := cloudELBObject(item); ok {
+					addHostObject(row, addHost)
+				} else if s, ok := item.(string); ok {
+					addHost(s)
+				}
+			}
+		case []document:
+			for _, row := range typed {
+				addHostObject(row, addHost)
+			}
+		case string:
+			trimmed := strings.TrimSpace(typed)
+			if trimmed != "" {
+				if tokens := elbHostToken.FindAllStringSubmatch(trimmed, -1); len(tokens) > 0 {
+					for _, tok := range tokens {
+						if outParams[tok[1]] {
+							refersOutParam = true
+						}
+					}
+					if rows, err := v.resourceHosts(tokens); err == nil && len(rows) > 0 {
+						for _, row := range rows {
+							addHostObject(row, addHost)
+						}
+					} else if resolved, err := v.text(trimmed, 16384); err == nil && strings.TrimSpace(resolved) != "" {
+						parseRawHostString(resolved, addHost)
+					}
+				} else {
+					parseRawHostString(trimmed, addHost)
+				}
+			}
+		}
+	}
+	if step.string("stepType") == "installMinion" {
+		if name, err := v.text(step.string("minionHostName"), 512); err == nil && strings.TrimSpace(name) != "" {
+			addHost(name)
+		} else if ip, err := v.text(step.string("minionIp"), 512); err == nil && strings.TrimSpace(ip) != "" {
+			addHost(ip)
+		} else {
+			refersOutParam = true
+		}
+	}
+	return refersOutParam
+}
+
+func addHostObject(row document, addHost func(string)) {
+	hn := strings.TrimSpace(row.string("hostName"))
+	ip := strings.TrimSpace(row.string("ip"))
+	if hn == "default" && (ip == "" || ip == "default") {
+		return
+	}
+	if hn != "" {
+		addHost(hn)
+	} else if ip != "" {
+		addHost(ip)
+	}
+}
+
+func parseRawHostString(raw string, addHost func(string)) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return
+	}
+	if strings.HasPrefix(raw, "[") {
+		var rows []document
+		if json.Unmarshal([]byte(raw), &rows) == nil {
+			for _, row := range rows {
+				addHostObject(row, addHost)
+			}
+			return
+		}
+		var names []string
+		if json.Unmarshal([]byte(raw), &names) == nil {
+			for _, n := range names {
+				addHost(n)
+			}
+			return
+		}
+	}
+	for _, part := range strings.Split(raw, ",") {
+		addHost(part)
+	}
 }
