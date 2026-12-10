@@ -156,7 +156,7 @@ func (s service) listRoles(r *http.Request, in doc) (result, error) {
 	}
 	pg.Start = (pg.PageNumber - 1) * pg.PageSize
 	p := roleFilter(in)
-	if err := s.DB.QueryRowContext(r.Context(), "SELECT least(count(*),9999) FROM legacy_cmdb_documents WHERE "+p.sql(), p.Args...).Scan(&pg.TotalSize); err != nil {
+	if err := s.DB.QueryRowContext(r.Context(), "SELECT least(count(*),9999) FROM "+p.Table+" WHERE "+p.sql(), p.Args...).Scan(&pg.TotalSize); err != nil {
 		return result{}, err
 	}
 	rows, err := many(r.Context(), s.DB, p, "seq", pg.PageSize, pg.Start)

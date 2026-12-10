@@ -450,7 +450,7 @@ func (s *Service) resolveNodeCheckTargets(ctx context.Context, tx *sql.Tx, proje
 	}
 
 	var hasCMDB, hasSaltBindings bool
-	_ = tx.QueryRowContext(ctx, `SELECT to_regclass('legacy_cmdb_documents') IS NOT NULL`).Scan(&hasCMDB)
+	_ = tx.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL`).Scan(&hasCMDB)
 	_ = tx.QueryRowContext(ctx, `SELECT to_regclass('salt_minion_bindings') IS NOT NULL`).Scan(&hasSaltBindings)
 
 	resolved := make([]execpkg.Target, 0, len(candidates))
@@ -535,7 +535,7 @@ func resolveCheckHostAssetTx(ctx context.Context, tx *sql.Tx, project, cand stri
 	// 3. CMDB host assets (cmdb_host_t)
 	if hasCMDB {
 		cmdbRows, err := tx.QueryContext(ctx, `SELECT id, coalesce(payload->>'host_name',''), coalesce(payload->>'host_innerip','')
- FROM legacy_cmdb_documents
+ FROM cmdb_instances
  WHERE kind='cmdb_host_t'
    AND coalesce(payload->>'lifecycle_status','')<>'retired'
    AND coalesce(payload->>'retired_at','')=''

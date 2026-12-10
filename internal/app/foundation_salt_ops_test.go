@@ -226,7 +226,7 @@ func seedSaltHostFixture(t *testing.T, s *Server, key, endpoint, app, asset, hos
 	}{
 		{`INSERT INTO ` + store.LegacyTablePrefix + `master_configs(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
  VALUES(701,$1,'127.0.0.1','saltuser',$2,'{"eauth":"pam"}','initial-admin','initial-admin')`, []any{endpoint, secret}},
-		{`INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES('cmdb_host_t',$1,jsonb_build_object(
+		{`INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t',$1,jsonb_build_object(
  'id',$1::text,'appid',$2::text,'host_name',$3::text,'host_innerip',$4::text,'pip','701'))`, []any{asset, app, host, ip}},
 		{`INSERT INTO ` + store.LegacyTablePrefix + `salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
  VALUES($1,$2,$3,$4,701,$5,'initial-admin')`, []any{app, asset, host, ip, minion}},

@@ -21,7 +21,7 @@ func TestSaltFileRulesHTTPVersionAndScopePostgres(t *testing.T) {
 	f.exec(`INSERT INTO ` + store.LegacyTablePrefix + `master_configs(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
  VALUES(971,'https://127.0.0.1:443','192.0.2.214','fixture',decode('0011','hex'),'{}','fixture','fixture');
  INSERT INTO projects(id,name) VALUES('file-rules-foreign','File Rule Foreign Environment')`)
-	f.exec(`INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES('cmdb_host_t',$1,jsonb_build_object(
+	f.exec(`INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t',$1,jsonb_build_object(
  'id',$1::text,'appid',$2::text,'host_name',$3::text,'host_innerip',$4::text,'pip','971'))`, asset, app, host, address)
 	f.exec(`INSERT INTO `+store.LegacyTablePrefix+`salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
  VALUES($1,$2,$3,$4,971,$5,$6)`, app, asset, host, address, minion, f.actor)

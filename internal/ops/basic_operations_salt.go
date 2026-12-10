@@ -117,7 +117,7 @@ func (s *Service) resolveBasicSaltTarget(ctx context.Context, tx *sql.Tx, contro
 	if backup {
 		// Match a prospective asset without taking row locks first. Registration
 		// and version backup also acquire the asset lock before locking records.
-		err := tx.QueryRowContext(ctx, `SELECT id FROM legacy_cmdb_documents
+		err := tx.QueryRowContext(ctx, `SELECT id FROM cmdb_instances
  WHERE kind='cmdb_host_t' AND payload->>'appid'=$1 AND payload->>'host_name'=$2 AND payload->>'host_innerip'=$3
  ORDER BY id LIMIT 1`, plan.app, server.HostName, server.Address).Scan(&lockedAsset)
 		if errors.Is(err, sql.ErrNoRows) {

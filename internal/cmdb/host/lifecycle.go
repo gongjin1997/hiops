@@ -50,7 +50,7 @@ func SyncHostAgentChannelTx(ctx context.Context, envTx *sql.Tx, app, hostID, nod
 		return nil
 	}
 	var raw []byte
-	err := envTx.QueryRowContext(ctx, `SELECT payload FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'appid'=$2 AND id=$3 FOR UPDATE`,
+	err := envTx.QueryRowContext(ctx, `SELECT payload FROM cmdb_instances WHERE kind=$1 AND payload->>'appid'=$2 AND id=$3 FOR UPDATE`,
 		hostKind, app, hostID).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -83,7 +83,7 @@ func SyncHostSaltChannelTx(ctx context.Context, envTx *sql.Tx, app, hostID strin
 		return nil
 	}
 	var raw []byte
-	err := envTx.QueryRowContext(ctx, `SELECT payload FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'appid'=$2 AND id=$3 FOR UPDATE`,
+	err := envTx.QueryRowContext(ctx, `SELECT payload FROM cmdb_instances WHERE kind=$1 AND payload->>'appid'=$2 AND id=$3 FOR UPDATE`,
 		hostKind, app, hostID).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -233,7 +233,7 @@ func TransitionHostLifecycleTx(ctx context.Context, controlTx, envTx *sql.Tx, pr
 		return nil, &httpx.ReleaseError{Status: 422, Message: "无效的主机生命周期状态，可选 planned、active、maintenance 或 retired"}
 	}
 	var raw []byte
-	err := envTx.QueryRowContext(ctx, `SELECT payload FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'appid'=$2 AND id=$3 FOR UPDATE`,
+	err := envTx.QueryRowContext(ctx, `SELECT payload FROM cmdb_instances WHERE kind=$1 AND payload->>'appid'=$2 AND id=$3 FOR UPDATE`,
 		hostKind, app, hostID).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, &httpx.ReleaseError{Status: 404, Message: "主机资产不存在"}

@@ -960,11 +960,28 @@ INSERT INTO external_identities(issuer,subject,user_id) VALUES('https://legacy-s
 		m2.CMDBLogsMigrated != 0 || m2.SoftwareRecsMigrated != 0 {
 		t.Fatalf("expected second audit migration run to be idempotent, got %+v", m2)
 	}
-	// Seed one extra unmigrated row in each legacy table to verify v134/v135 SQL migration captures stragglers before drop.
+	// Seed one extra unmigrated row in each legacy table plus all 12 CMDB document kinds to verify
+	// v134/v135/v137 SQL migrations capture stragglers and split CMDB cleanly before drop.
 	if _, err := legacyDB.Exec(`
 INSERT INTO audit_events(project_id,actor,action,target) VALUES('main','initial-admin','v134.straggler.env','obj-straggler');
 INSERT INTO sys_operationlog_t(username,operation,method,params,ip,created_by) VALUES('legacy-op','v134_straggler','Straggler.run','{}','10.0.0.2','legacy-op');
 INSERT INTO ops_softversion_release_operarecord_t(id,appid,micro_service,version_no,release_status,implementor,change_content,status_update_time) VALUES('legacy-sw-rec-2','main','order-svc','v2.0.0',1,'a123456','补充记录','2026-01-04 04:05:06+00');
+INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES
+ ('cmdb_log','legacy-cmdb-log-2','{"id":"legacy-cmdb-log-2","opsAppid":"main","w3Account":"initial-admin","operationType":"PUT","methodName":"updateHost","resourcePath":"` + cmdb.Prefix + `/host","status":"success","createdDate":"2026-01-05 06:07:08","data":"secret-body","ipAddress":"10.0.0.9"}'),
+ ('model','m-v137','{"id":"m-v137","uniqueId":"m_v137","appid":"main"}'),
+ ('modelgroup','mg-v137','{"id":"mg-v137","uniqueId":"g_v137","appid":"main"}'),
+ ('modelcolumns','mc-v137','{"id":"mc-v137","uniqueId":"m_v137","propertyId":"p1","appid":"main"}'),
+ ('association','at-v137','{"id":"at-v137","appId":"main","asstId":"runs"}'),
+ ('modelassociation','ma-v137','{"id":"ma-v137","appId":"main","srcModel":"m_v137","destModel":"m_host"}'),
+ ('businessmodel','tl-v137','{"id":"tl-v137","appId":"main","objId":"m_biz"}'),
+ ('cmdb_biz_group_t','tn-v137','{"id":"tn-v137","appid":"main","name":"node1"}'),
+ ('cmdb_dynamic_group_t','dg-v137','{"id":"dg-v137","appid":"main","name":"dyn1"}'),
+ ('cmdb_process_t','pr-v137','{"id":"pr-v137","appid":"main","name":"proc1"}'),
+ ('cmdb_host_process_t','hp-v137','{"id":"hp-v137","appid":"main","host_name":"h1","process_id":"pr-v137"}'),
+ ('cmdb_system_user_t','ac-v137','{"id":"ac-v137","appid":"main","name":"ops"}'),
+ ('cmdb_system_user_host_t','ah-v137','{"id":"ah-v137","appid":"main","host_name":"h1"}'),
+ ('cmdb_host_t','h-v137','{"id":"h-v137","appid":"main","host_name":"h1","host_innerip":"192.0.2.99"}'),
+ ('` + store.LegacyTablePrefix + `node_asset_inventory','inv-v137','{"id":"inv-v137","appid":"main","registeredName":"h1"}');
 `); err != nil {
 		t.Fatal(err)
 	}
@@ -975,20 +992,21 @@ INSERT INTO ops_softversion_release_operarecord_t(id,appid,micro_service,version
 	legacyH := legacySrv.Handler(nil)
 	legacyAdmin := loginProjectionUser(t, legacyH, "admin")
 
-	// All retired legacy audit and dead historical tables must be dropped after v134/v135.
+	// All retired legacy audit, dead historical, and pre-split CMDB tables must be dropped after v134/v135/v137.
 	for _, retired := range []string{
 		"audit_events", "sys_operationlog_t", "account_events", "inventory_history",
 		"external_identities", "legacy_portal_identity_key", store.LegacyTablePrefix + "menu_i18n",
 		"ops_softversion_release_operarecord_t", "application_architecture_t",
 		"foundation_notify_message", "project_service_config", "project_service_config_history",
 		"project_service_parameter", "project_third_party_dltask", "hiops_sql_versions",
+		"legacy_cmdb_documents", "legacy_config_center_docs",
 	} {
 		var exists bool
 		if err := legacyDB.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, retired).Scan(&exists); err != nil || exists {
 			t.Fatalf("expected retired table %s to be dropped, exists=%v err=%v", retired, exists, err)
 		}
 	}
-	// Verify migrated records (including v134/v135 stragglers, inventory_history, external_identities) survived intact.
+	// Verify migrated records (including v134/v135/v137 stragglers, inventory_history, external_identities, and all 12 CMDB tables) survived intact.
 	var migSW auditSearchResp
 	identityRequest(t, legacyH, "GET", "/api/v1/environments/main/audit-logs?object=billing-svc:v1.0.9", nil, legacyAdmin, 200, &migSW)
 	if len(migSW.Items) != 1 || !migSW.Items[0].Verified {
@@ -1004,9 +1022,24 @@ INSERT INTO ops_softversion_release_operarecord_t(id,appid,micro_service,version
  EXISTS(SELECT 1 FROM audit_env_events WHERE project_id='main' AND action='v134.straggler.env' AND resource_id='obj-straggler')
  AND EXISTS(SELECT 1 FROM audit_env_events WHERE project_id='main' AND resource_id='legacy-inv-1')
  AND EXISTS(SELECT 1 FROM audit_env_events WHERE project_id='main' AND resource_id='order-svc:v2.0.0')
+ AND EXISTS(SELECT 1 FROM audit_env_events WHERE project_id='main' AND legacy_ref='cmdb_log:legacy-cmdb-log-2' AND NOT (detail ? 'data') AND NOT (detail ? 'ipAddress'))
  AND EXISTS(SELECT 1 FROM audit_platform_logs WHERE action='oplog.v134_straggler')
- AND EXISTS(SELECT 1 FROM iam_user_identities WHERE provider_id='https://legacy-sso.invalid' AND external_subject='sub-1')`).Scan(&stragglerCheck); err != nil || !stragglerCheck {
-		t.Fatalf("v134/v135 straggler/identity preservation check failed: %v", err)
+ AND EXISTS(SELECT 1 FROM iam_user_identities WHERE provider_id='https://legacy-sso.invalid' AND external_subject='sub-1')
+ AND EXISTS(SELECT 1 FROM cmdb_models WHERE id='m-v137')
+ AND EXISTS(SELECT 1 FROM cmdb_model_groups WHERE id='mg-v137')
+ AND EXISTS(SELECT 1 FROM cmdb_model_columns WHERE id='mc-v137')
+ AND EXISTS(SELECT 1 FROM cmdb_association_types WHERE id='at-v137')
+ AND EXISTS(SELECT 1 FROM cmdb_associations WHERE id='ma-v137')
+ AND EXISTS(SELECT 1 FROM cmdb_topology_levels WHERE id='tl-v137')
+ AND EXISTS(SELECT 1 FROM cmdb_topology_nodes WHERE id='tn-v137')
+ AND EXISTS(SELECT 1 FROM cmdb_dynamic_groups WHERE id='dg-v137')
+ AND EXISTS(SELECT 1 FROM cmdb_processes WHERE kind='cmdb_process_t' AND id='pr-v137')
+ AND EXISTS(SELECT 1 FROM cmdb_processes WHERE kind='cmdb_host_process_t' AND id='hp-v137')
+ AND EXISTS(SELECT 1 FROM cmdb_accounts WHERE id='ac-v137')
+ AND EXISTS(SELECT 1 FROM cmdb_account_hosts WHERE id='ah-v137')
+ AND EXISTS(SELECT 1 FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='h-v137')
+ AND EXISTS(SELECT 1 FROM cmdb_instances WHERE kind='node_asset_inventory' AND id='inv-v137')`).Scan(&stragglerCheck); err != nil || !stragglerCheck {
+		t.Fatalf("v134/v135/v137 straggler/split preservation check failed: %v", err)
 	}
 }
 

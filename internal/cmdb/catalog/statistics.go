@@ -18,7 +18,7 @@ func (s service) businessStatistics(w http.ResponseWriter, r *http.Request) {
 			data := doc{}
 			for i, name := range dimensionOutputs {
 				field := "payload->>'" + dimensions[i] + "'"
-				rows, err := s.DB.QueryContext(ctx, "SELECT "+field+" FROM legacy_cmdb_documents WHERE "+p.sql()+
+				rows, err := s.DB.QueryContext(ctx, "SELECT "+field+" FROM "+p.Table+" WHERE "+p.sql()+
 					" AND nullif(btrim("+field+"),'') IS NOT NULL GROUP BY 1 ORDER BY count(*) DESC,1 LIMIT 999", p.Args...)
 				if err != nil {
 					return result{}, err
@@ -48,8 +48,8 @@ func (s service) businessStatistics(w http.ResponseWriter, r *http.Request) {
 			fields[i] = "payload->>'" + name + "'"
 		}
 		rows, err := s.DB.QueryContext(ctx, fmt.Sprintf(`SELECT %s,%s,%s,%s,count(*)
- FROM legacy_cmdb_documents WHERE %s GROUP BY 1,2,3,4
- ORDER BY 1,2,3,count(*) DESC,4`, fields[0], fields[1], fields[2], fields[3], p.sql()), p.Args...)
+ FROM %s WHERE %s GROUP BY 1,2,3,4
+ ORDER BY 1,2,3,count(*) DESC,4`, fields[0], fields[1], fields[2], fields[3], p.Table, p.sql()), p.Args...)
 		if err != nil {
 			return result{}, err
 		}

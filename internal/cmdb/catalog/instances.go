@@ -204,9 +204,11 @@ func (s service) readInstances(r *http.Request, in doc, detail bool) (result, er
 			p.Conditions = append(p.Conditions, fmt.Sprintf("(payload->>'account_id' LIKE $%[1]d OR payload->>'obj_name' LIKE $%[1]d)", len(p.Args)))
 		}
 	}
-	if err := s.DB.QueryRowContext(r.Context(), "SELECT count(*) FROM legacy_cmdb_documents WHERE "+p.sql(), p.Args...).Scan(&page.TotalSize); err != nil {
+	total, err := countRows(r.Context(), s.DB, p)
+	if err != nil {
 		return result{}, err
 	}
+	page.TotalSize = total
 	records, err := many(r.Context(), s.DB, p, "seq", page.PageSize, (page.PageNumber-1)*page.PageSize)
 	out := success(records)
 	out.PageInfo = &page
@@ -391,11 +393,11 @@ func deleteInstance(ctx context.Context, tx *sql.Tx, in doc) error {
 	}
 	grand := map[string]string{"m_biz": "m_module"}[model]
 	if grand != "" {
-		_, err = tx.ExecContext(ctx, `DELETE FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'belong' IN (SELECT payload->>'inst_id' FROM legacy_cmdb_documents WHERE kind=$2 AND payload->>'belong'=$3 ORDER BY seq LIMIT 9999)`, instanceKind(grand), instanceKind(child), row.str("inst_id"))
+		_, err = tx.ExecContext(ctx, `DELETE FROM cmdb_instances WHERE kind=$1 AND payload->>'belong' IN (SELECT payload->>'inst_id' FROM cmdb_instances WHERE kind=$2 AND payload->>'belong'=$3 ORDER BY seq LIMIT 9999)`, instanceKind(grand), instanceKind(child), row.str("inst_id"))
 		if err != nil {
 			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx, "DELETE FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'belong'=$2", instanceKind(child), row.str("inst_id"))
+	_, err = tx.ExecContext(ctx, "DELETE FROM cmdb_instances WHERE kind=$1 AND payload->>'belong'=$2", instanceKind(child), row.str("inst_id"))
 	return err
 }

@@ -94,7 +94,7 @@ const saltBindingColumns = `b.asset_id,b.host_name,b.host_ip,b.master_id,b.minio
 
 const saltHostColumns = `id,coalesce(payload->>'host_name',''),coalesce(payload->>'host_innerip',''),coalesce(payload->>'pip',''),
  (coalesce(payload->>'lifecycle_status','')='retired' OR coalesce(payload->>'retired_at','')<>'')`
-const saltHostScope = ` FROM legacy_cmdb_documents WHERE kind='cmdb_host_t' AND payload->>'appid'=$1`
+const saltHostScope = ` FROM cmdb_instances WHERE kind='cmdb_host_t' AND payload->>'appid'=$1`
 
 func readSaltHost(ctx context.Context, tx *sql.Tx, app, value string, byID bool) (saltHost, error) {
 	match := ` AND (payload->>'host_name'=$2 OR payload->>'host_innerip'=$2)`
@@ -404,7 +404,7 @@ func saltHostConflict(ctx context.Context, tx *sql.Tx, v httpx.PortalViewer, h s
 	}
 	var native, duplicate bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE project_id=$1 AND (lower(name)=lower($2) OR address=$3)),
- EXISTS(SELECT 1 FROM legacy_cmdb_documents WHERE kind='cmdb_host_t' AND payload->>'appid'=$4 AND id<>$5
+ EXISTS(SELECT 1 FROM cmdb_instances WHERE kind='cmdb_host_t' AND payload->>'appid'=$4 AND id<>$5
  AND (lower(payload->>'host_name')=lower($2) OR payload->>'host_innerip'=$3))`, v.Environment, h.name, h.ip, v.App, h.id).Scan(&native, &duplicate)
 	if err != nil {
 		return "", err
@@ -424,7 +424,7 @@ func SaltTargets(ctx context.Context, tx *sql.Tx, controlSchema, project, app, t
 	rows, err := tx.QueryContext(ctx, `SELECT b.asset_id,b.host_name,b.host_ip,b.minion_id,b.grant_id::text,
  m.id,m.revision,m.endpoint,host(m.address),m.username,coalesce(m.properties->>'authmodule','pam'),m.secret
  FROM `+store.LegacyTablePrefix+`salt_minion_bindings b
- JOIN legacy_cmdb_documents h ON h.kind='cmdb_host_t' AND h.id=b.asset_id AND h.payload->>'appid'=b.app_id
+ JOIN cmdb_instances h ON h.kind='cmdb_host_t' AND h.id=b.asset_id AND h.payload->>'appid'=b.app_id
   AND h.payload->>'host_name'=b.host_name AND h.payload->>'host_innerip'=b.host_ip
   AND coalesce(h.payload->>'lifecycle_status','')<>'retired' AND coalesce(h.payload->>'retired_at','')=''
  JOIN `+store.LegacyTablePrefix+`master_configs m ON m.id=b.master_id
@@ -433,7 +433,7 @@ func SaltTargets(ctx context.Context, tx *sql.Tx, controlSchema, project, app, t
  AND lower(left(m.endpoint,8))='https://'
  AND NOT EXISTS(SELECT 1 FROM `+pq.QuoteIdentifier(controlSchema)+`.nodes n
   WHERE n.project_id=$3 AND (lower(n.name)=lower(b.host_name) OR n.address=b.host_ip))
- AND NOT EXISTS(SELECT 1 FROM legacy_cmdb_documents x WHERE x.kind='cmdb_host_t' AND x.payload->>'appid'=b.app_id AND x.id<>b.asset_id
+ AND NOT EXISTS(SELECT 1 FROM cmdb_instances x WHERE x.kind='cmdb_host_t' AND x.payload->>'appid'=b.app_id AND x.id<>b.asset_id
   AND (lower(x.payload->>'host_name')=lower(b.host_name) OR x.payload->>'host_innerip'=b.host_ip))
  ORDER BY b.asset_id LIMIT 33 FOR SHARE OF b,h,m`, app, target, project)
 	if err != nil {

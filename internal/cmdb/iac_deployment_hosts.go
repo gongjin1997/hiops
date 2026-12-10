@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/store"
 )
 
 // DeploymentHost identifies the enrolled node selected at job admission.
@@ -24,8 +23,8 @@ type DeploymentHost struct {
 }
 
 const (
-	deploymentHostJobKind   = store.LegacyTablePrefix + "iac_deployment_host_job"
-	deploymentHostAssetKind = store.LegacyTablePrefix + "iac_deployment_host_asset"
+	deploymentHostJobKind   = "iac_deployment_host_job"
+	deploymentHostAssetKind = "iac_deployment_host_asset"
 )
 
 type deploymentHostLease struct {
@@ -121,7 +120,7 @@ func reserveDeploymentHost(ctx context.Context, tx *sql.Tx, environment, app, jo
 			return deploymentHostLease{}, err
 		}
 		original = row
-		if err := tx.QueryRowContext(ctx, "SELECT seq FROM legacy_cmdb_documents WHERE kind=$1 AND id=$2", hostKind, row.Str("id")).Scan(&sequence); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT seq FROM cmdb_instances WHERE kind=$1 AND id=$2", hostKind, row.Str("id")).Scan(&sequence); err != nil {
 			return deploymentHostLease{}, err
 		}
 	}
@@ -242,7 +241,7 @@ func matchingDeploymentHost(ctx context.Context, tx *sql.Tx, app string, host De
 		return nil, err
 	}
 	// pg_input_is_valid protects this comparison from malformed legacy rows.
-	rows, err := tx.QueryContext(ctx, `SELECT payload FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'appid'=$2
+	rows, err := tx.QueryContext(ctx, `SELECT payload FROM cmdb_instances WHERE kind=$1 AND payload->>'appid'=$2
 		AND lower(payload->>'host_name') IS DISTINCT FROM $3
 		AND CASE WHEN pg_input_is_valid(payload->>'host_innerip','inet')
 			THEN host((payload->>'host_innerip')::inet)::inet IN ($4::inet,$5::inet) ELSE false END
@@ -280,7 +279,7 @@ func deleteUnchangedDeploymentHost(ctx context.Context, tx *sql.Tx, app string, 
 	lease := asset.Lease
 	var seq int64
 	var raw []byte
-	err := tx.QueryRowContext(ctx, "SELECT seq,payload FROM legacy_cmdb_documents WHERE kind=$1 AND id=$2 FOR UPDATE",
+	err := tx.QueryRowContext(ctx, "SELECT seq,payload FROM cmdb_instances WHERE kind=$1 AND id=$2 FOR UPDATE",
 		hostKind, lease.Asset).Scan(&seq, &raw)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && seq != asset.Sequence {
 		return nil
@@ -310,8 +309,16 @@ func deleteUnchangedDeploymentHost(ctx context.Context, tx *sql.Tx, app string, 
 		return err
 	}
 	var attached bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM legacy_cmdb_documents WHERE kind NOT IN ($1,$2,$3,$4)
-		AND (coalesce(payload->>'appid',payload->>'appId')=$5 OR
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM (
+			SELECT payload FROM cmdb_account_hosts
+			UNION ALL SELECT payload FROM cmdb_processes
+			UNION ALL SELECT payload FROM cmdb_topology_nodes
+			UNION ALL SELECT payload FROM cmdb_dynamic_groups
+			UNION ALL SELECT payload FROM cmdb_associations
+			UNION ALL SELECT payload FROM cmdb_instances WHERE kind NOT IN ($1,$2,$3,$4)
+		) docs
+		WHERE (coalesce(payload->>'appid',payload->>'appId')=$5 OR
 		     coalesce(payload->>'appid',payload->>'appId') IS NULL)
 		AND (payload->>'host_name'=$6 OR payload->>'hostName'=$6 OR payload->>'host_id'=$7 OR
 		     payload->>'hostId'=$7 OR payload->>'host_innerip'=$8))`,
@@ -392,7 +399,7 @@ func deploymentHostMutation(ctx context.Context, tx *sql.Tx, app string, mutate 
 
 func loadDeploymentHostRecord(ctx context.Context, tx *sql.Tx, kind, id string, output any) (bool, error) {
 	var raw []byte
-	err := tx.QueryRowContext(ctx, "SELECT payload FROM legacy_cmdb_documents WHERE kind=$1 AND id=$2", kind, id).Scan(&raw)
+	err := tx.QueryRowContext(ctx, "SELECT payload FROM cmdb_instances WHERE kind=$1 AND id=$2", kind, id).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -409,7 +416,7 @@ func saveDeploymentHostRecord(ctx context.Context, tx *sql.Tx, kind, id string, 
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES($1,$2,$3::jsonb || jsonb_build_object('id',$2::text))
+	_, err = tx.ExecContext(ctx, `INSERT INTO cmdb_instances(kind,id,payload) VALUES($1,$2,$3::jsonb || jsonb_build_object('id',$2::text))
 		ON CONFLICT(kind,id) DO UPDATE SET payload=EXCLUDED.payload`, kind, id, string(raw))
 	return err
 }

@@ -169,7 +169,7 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
  VALUES($1,$2,'127.0.0.1','saltuser',$3,'{"eauth":"pam"}','initial-admin','initial-admin') ON CONFLICT (id) DO NOTHING`, masterID, endpoint, secret); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.DB.Exec(`INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES('cmdb_host_t',$1,jsonb_build_object(
+		if _, err := s.DB.Exec(`INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t',$1,jsonb_build_object(
  'id',$1::text,'appid',$2::text,'host_name',$3::text,'host_innerip',$4::text,'pip',$5::text))`, asset, app, host, ip, masterID); err != nil {
 			t.Fatal(err)
 		}

@@ -54,7 +54,7 @@ func TestCMDBTransferTargetsAuthorizedEnvironmentPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { target.Close() })
-	if _, err := source.Exec(cmdb.Schema + "\n" + cmdb.InventoryRetentionSchema + `
+	if _, err := source.Exec(cmdb.Schema + "\n" + cmdb.InventoryRetentionSchema + "\n" + cmdb.SplitSchema + `
 CREATE TABLE memberships (project_id text NOT NULL,user_id text NOT NULL,role text NOT NULL,
  PRIMARY KEY(project_id,user_id));
 INSERT INTO memberships VALUES ('destination','transfer-admin','admin'),('destination','transfer-viewer','viewer'),
@@ -63,7 +63,7 @@ CREATE TABLE users (id text PRIMARY KEY,account_status text NOT NULL);
 INSERT INTO users VALUES ('transfer-admin','active'),('transfer-viewer','active'),('transfer-disabled','disabled');
 CREATE TABLE nodes (id text PRIMARY KEY,project_id text NOT NULL,name text NOT NULL,address text,environment text NOT NULL,
  token_hash text NOT NULL,disabled_at timestamptz,last_seen timestamptz);
-INSERT INTO legacy_cmdb_documents(kind,id,payload)
+INSERT INTO cmdb_instances(kind,id,payload)
  VALUES('cmdb_host_t','source-host','{"id":"source-host","appid":"source-app","host_name":"asset-a","host_innerip":"192.0.2.28"}');`); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload)
  VALUES('target-node','destination','asset-a','192.0.2.28','staging',$1)`, releaseHash([]byte("fixture-target-secret"))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := target.Exec(cmdb.Schema + "\n" + cmdb.InventoryRetentionSchema); err != nil {
+	if _, err := target.Exec(cmdb.Schema + "\n" + cmdb.InventoryRetentionSchema + "\n" + cmdb.SplitSchema); err != nil {
 		t.Fatal(err)
 	}
 
@@ -105,7 +105,7 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload)
 	assertRows := func(db *sql.DB, app string, want int) {
 		t.Helper()
 		var count int
-		err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind='cmdb_host_t' AND payload->>'appid'=$1 AND payload->>'host_name'='asset-a'", app).Scan(&count)
+		err := db.QueryRow("SELECT count(*) FROM cmdb_instances WHERE kind='cmdb_host_t' AND payload->>'appid'=$1 AND payload->>'host_name'='asset-a'", app).Scan(&count)
 		if err != nil || count != want {
 			t.Fatalf("host rows for %s: %d (%v), expected %d", app, count, err, want)
 		}
@@ -116,8 +116,8 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload)
 	assertRows(target, "destination", 0)
 	call("transfer-admin", "destination", 200)
 	assertRows(target, "destination", 1)
-	if _, err := target.Exec(`UPDATE legacy_cmdb_documents SET payload=payload||'{"group_id":"kept"}'::jsonb WHERE kind='cmdb_host_t';
- INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES
+	if _, err := target.Exec(`UPDATE cmdb_instances SET payload=payload||'{"group_id":"kept"}'::jsonb WHERE kind='cmdb_host_t';
+ INSERT INTO cmdb_instances(kind,id,payload) VALUES
  ('cmdb_host_t','different-address','{"id":"different-address","appid":"destination","host_name":"asset-a","host_innerip":"192.0.2.29"}'),
  ('cmdb_host_t','different-app','{"id":"different-app","appid":"other","host_name":"asset-a","host_innerip":"192.0.2.28"}');`); err != nil {
 		t.Fatal(err)
@@ -126,7 +126,7 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload)
 	readAsset := func() {
 		t.Helper()
 		if err := target.QueryRow(`SELECT coalesce(payload->>'uname',''),payload->>'group_id'
- FROM legacy_cmdb_documents WHERE kind='cmdb_host_t' AND payload->>'appid'='destination' AND payload->>'host_innerip'='192.0.2.28'`).Scan(&arch, &group); err != nil {
+ FROM cmdb_instances WHERE kind='cmdb_host_t' AND payload->>'appid'='destination' AND payload->>'host_innerip'='192.0.2.28'`).Scan(&arch, &group); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -169,16 +169,16 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload)
 	}
 	readAsset()
 	var providerStatus string
-	if err := target.QueryRow(`SELECT payload->>'agent_status' FROM legacy_cmdb_documents
+	if err := target.QueryRow(`SELECT payload->>'agent_status' FROM cmdb_instances
  WHERE kind='cmdb_host_t' AND payload->>'appid'='destination' AND payload->>'host_innerip'='192.0.2.28'`).Scan(&providerStatus); err != nil ||
 		providerStatus != "true" || arch != runtime.GOARCH || group != "kept" {
 		t.Fatal(providerStatus, arch, group, err)
 	}
 	var unrelated int
-	if err := target.QueryRow(`SELECT count(*) FROM legacy_cmdb_documents WHERE id IN ('different-address','different-app') AND jsonb_exists(payload,'uname')`).Scan(&unrelated); err != nil || unrelated != 0 {
+	if err := target.QueryRow(`SELECT count(*) FROM cmdb_instances WHERE id IN ('different-address','different-app') AND jsonb_exists(payload,'uname')`).Scan(&unrelated); err != nil || unrelated != 0 {
 		t.Fatal(unrelated, err)
 	}
-	if _, err := target.Exec(`DELETE FROM legacy_cmdb_documents WHERE id IN ('different-address','different-app')`); err != nil {
+	if _, err := target.Exec(`DELETE FROM cmdb_instances WHERE id IN ('different-address','different-app')`); err != nil {
 		t.Fatal(err)
 	}
 

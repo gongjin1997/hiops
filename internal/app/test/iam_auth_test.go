@@ -2190,7 +2190,7 @@ func TestIAMCMDBResourceScopeAndMigration(t *testing.T) {
 			}},
 		}},
 	})
-	if _, err := db.Exec(`INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES('cmdb_role','legacy-role-1',$1)`, legacyRoleDoc); err != nil {
+	if _, err := db.Exec(`INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_role','legacy-role-1',$1)`, legacyRoleDoc); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := db.BeginTx(context.Background(), nil)

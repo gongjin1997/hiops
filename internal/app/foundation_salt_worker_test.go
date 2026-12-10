@@ -18,7 +18,7 @@ func TestFoundationSaltRecoveryAndDestinationOrderPostgres(t *testing.T) {
 	digest := strings.Repeat("b", 64)
 	f.exec(`INSERT INTO ` + store.LegacyTablePrefix + `master_configs(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
  VALUES(782,'https://127.0.0.1:1','192.0.2.241','fixture',decode('0011','hex'),'{}','fixture','fixture')`)
-	f.exec(`INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES('cmdb_host_t',$1,jsonb_build_object(
+	f.exec(`INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t',$1,jsonb_build_object(
  'id',$1::text,'appid',$2::text,'host_name',$3::text,'host_innerip',$4::text,'pip','782'))`, asset, app, host, address)
 	f.exec(`INSERT INTO `+store.LegacyTablePrefix+`salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
  VALUES($1,$2,$3,$4,782,'orders-minion',$5)`, app, asset, host, address, f.actor)

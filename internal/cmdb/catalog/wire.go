@@ -460,6 +460,9 @@ func (p *predicate) Match(key, value string)    { p.match(key, value) }
 func (p *predicate) Optional(key, value string) { p.optional(key, value) }
 func (p predicate) SQL() string                 { return p.sql() }
 
+func Count(ctx context.Context, q reader, p predicate) (int64, error) {
+	return countRows(ctx, q, p)
+}
 func Many(ctx context.Context, q reader, p predicate, sort string, limit, offset int) ([]doc, error) {
 	return many(ctx, q, p, sort, limit, offset)
 }

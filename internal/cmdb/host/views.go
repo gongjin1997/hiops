@@ -132,7 +132,7 @@ func (s service) businessModelAdd(w http.ResponseWriter, r *http.Request) {
 }
 
 func rebuildMainline(ctx context.Context, tx *sql.Tx, app string) error {
-	if _, err := tx.ExecContext(ctx, "DELETE FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'appId'=$2 AND payload->>'asstType'='bk_mainline'", associations, app); err != nil {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM cmdb_associations WHERE payload->>'appId'=$1 AND payload->>'asstType'='bk_mainline'", app); err != nil {
 		return err
 	}
 	nodes, err := many(ctx, tx, topologyScope(app), "seq", searchLimit, 0)
@@ -234,7 +234,9 @@ func (s service) modelTopology(w http.ResponseWriter, r *http.Request) {
 				return result{}, err
 			}
 			if len(edges) == 0 && app != systemApp {
-				p.Args[1] = systemApp
+				p = where(associations)
+				p.Match("appId", systemApp)
+				p.Match("srcModel", row.Str("uniqueId"))
 				edges, err = many(ctx, s.DB, p, "seq", searchLimit, 0)
 				if err != nil {
 					return result{}, err

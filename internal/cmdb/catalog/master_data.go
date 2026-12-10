@@ -12,7 +12,7 @@ import (
 const masterDataKind = "dp_metaresource_t"
 
 // MasterDataNode represents a normalized enterprise/region/security_domain node read
-// directly from the single master-data store (legacy_config_center_docs kind='dp_metaresource_t').
+// directly from the single master-data store (config_master_data).
 type MasterDataNode struct {
 	SourceID     string
 	SourceName   string
@@ -767,7 +767,7 @@ func MigrateCMDBMasterDataCopiesToConfigCenterTx(ctx context.Context, tx *sql.Tx
 	}
 
 	// Delete all CMDB master-data copies so master data is the sole source of truth.
-	res, err := tx.ExecContext(ctx, `DELETE FROM legacy_cmdb_documents WHERE kind IN ($1,$2,$3)`,
+	res, err := tx.ExecContext(ctx, `DELETE FROM cmdb_instances WHERE kind IN ($1,$2,$3)`,
 		instanceKind("m_tenant"), instanceKind("m_region"), instanceKind("m_security_area"))
 	if err != nil {
 		return nil, err

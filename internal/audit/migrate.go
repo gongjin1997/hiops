@@ -283,10 +283,21 @@ func MigrateLegacyAuditsTx(ctx context.Context, controlTx, envTx *sql.Tx, projec
 					at = parsed.UTC()
 				}
 			}
-			detail := map[string]any{
-				"operation":   strField("operation"),
-				"description": strField("businessDesc", "business_desc"),
-				"message":     strField("message"),
+			detail := map[string]any{}
+			for k, v := range doc {
+				if k == "data" || k == "ipAddress" || k == "ip_address" {
+					continue
+				}
+				detail[k] = v
+			}
+			if _, ok := detail["operation"]; !ok {
+				detail["operation"] = strField("operation")
+			}
+			if _, ok := detail["description"]; !ok {
+				detail["description"] = strField("businessDesc", "business_desc")
+			}
+			if _, ok := detail["message"]; !ok {
+				detail["message"] = strField("message")
 			}
 			if err = RecordEnv(ctx, controlTx, Event{
 				OccurredAt:   at,

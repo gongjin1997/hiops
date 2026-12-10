@@ -985,10 +985,10 @@ func (s *Service) AuthorizeResourceScope(ctx context.Context, r *http.Request, e
 }
 
 // MigrateCMDBRolesToResourceBindingsTx converts legacy CMDB instance permission roles
-// (legacy_cmdb_documents WHERE kind='cmdb_role') into IAM resource-scope bindings (ISS-17, 方案 7.8).
+// (cmdb_instances WHERE kind='cmdb_role') into IAM resource-scope bindings (ISS-17, 方案 7.8).
 func MigrateCMDBRolesToResourceBindingsTx(ctx context.Context, tx *sql.Tx, envID, actor string) (int, error) {
 	var hasCMDB, hasIAM bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('legacy_cmdb_documents') IS NOT NULL, to_regclass('iam_bindings') IS NOT NULL`).Scan(&hasCMDB, &hasIAM); err != nil || !hasCMDB || !hasIAM {
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL, to_regclass('iam_bindings') IS NOT NULL`).Scan(&hasCMDB, &hasIAM); err != nil || !hasCMDB || !hasIAM {
 		return 0, err
 	}
 	// Ensure a custom/built-in role exists for resource-level asset write & read.
@@ -999,7 +999,7 @@ func MigrateCMDBRolesToResourceBindingsTx(ctx context.Context, tx *sql.Tx, envID
 	if err := tx.QueryRowContext(ctx, `SELECT id FROM iam_roles WHERE code=$1`, RoleEnvViewer).Scan(&viewRoleID); err != nil {
 		return 0, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT payload FROM legacy_cmdb_documents WHERE kind='cmdb_role'`)
+	rows, err := tx.QueryContext(ctx, `SELECT payload FROM cmdb_instances WHERE kind='cmdb_role'`)
 	if err != nil {
 		return 0, err
 	}

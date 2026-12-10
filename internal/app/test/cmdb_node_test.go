@@ -88,7 +88,7 @@ func TestHostAssetAggregationMasterDataMigrationAndRetireGuards(t *testing.T) {
 		t.Fatalf("expected sourcemanager to return 1 enterprise directly from master data, got %+v", srcTree)
 	}
 	var cmdbCopies int
-	if err := db.QueryRow(`SELECT count(*) FROM legacy_cmdb_documents WHERE kind IN ('cmdb_m_tenant_t','cmdb_m_region_t','cmdb_m_security_area_t')`).Scan(&cmdbCopies); err != nil || cmdbCopies != 0 {
+	if err := db.QueryRow(`SELECT count(*) FROM cmdb_instances WHERE kind IN ('cmdb_m_tenant_t','cmdb_m_region_t','cmdb_m_security_area_t')`).Scan(&cmdbCopies); err != nil || cmdbCopies != 0 {
 		t.Fatalf("expected 0 CMDB master-data copies, got %d (%v)", cmdbCopies, err)
 	}
 	// Direct mutation of m_tenant via CMDB modelinstance is rejected.
@@ -143,7 +143,7 @@ func TestHostAssetAggregationMasterDataMigrationAndRetireGuards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES
+	if _, err := tx.ExecContext(ctx, `INSERT INTO cmdb_instances(kind,id,payload) VALUES
 		('cmdb_m_tenant_t','old-t1','{"id":"old-t1","inst_id":"old-t1","appid":"main","obj_name":"汉得集团","account_id":"hand-ent"}'),
 		('cmdb_m_region_t','old-r-extra','{"id":"old-r-extra","inst_id":"old-r-extra","appid":"main","obj_name":"华北备区","account_id":"cn-north-1","belong":"old-t1"}'),
 		('cmdb_m_security_area_t','old-z-extra','{"id":"old-z-extra","inst_id":"old-z-extra","appid":"main","obj_name":"灾备域","account_id":"dr-zone","belong":"old-r-extra"}'),
@@ -160,11 +160,11 @@ func TestHostAssetAggregationMasterDataMigrationAndRetireGuards(t *testing.T) {
 	if len(mdReport.AddedMasterNodes) != 2 || mdReport.UpdatedHosts < 1 || mdReport.DeletedCMDBCopies != 3 {
 		t.Fatalf("unexpected master data migration report: %+v", mdReport)
 	}
-	if err := db.QueryRow(`SELECT count(*) FROM legacy_cmdb_documents WHERE kind IN ('cmdb_m_tenant_t','cmdb_m_region_t','cmdb_m_security_area_t')`).Scan(&cmdbCopies); err != nil || cmdbCopies != 0 {
+	if err := db.QueryRow(`SELECT count(*) FROM cmdb_instances WHERE kind IN ('cmdb_m_tenant_t','cmdb_m_region_t','cmdb_m_security_area_t')`).Scan(&cmdbCopies); err != nil || cmdbCopies != 0 {
 		t.Fatalf("expected 0 CMDB master-data copies after migration, got %d (%v)", cmdbCopies, err)
 	}
 	var migratedHostRegion, migratedHostZone string
-	if err := db.QueryRow(`SELECT coalesce(payload->>'region_id',''), coalesce(payload->>'security_area_id','') FROM legacy_cmdb_documents WHERE kind='cmdb_host_t' AND id='legacy-copy-host'`).Scan(&migratedHostRegion, &migratedHostZone); err != nil {
+	if err := db.QueryRow(`SELECT coalesce(payload->>'region_id',''), coalesce(payload->>'security_area_id','') FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='legacy-copy-host'`).Scan(&migratedHostRegion, &migratedHostZone); err != nil {
 		t.Fatal(err)
 	}
 	if migratedHostRegion != "old-r-extra" || migratedHostZone != "old-z-extra" {
@@ -216,7 +216,7 @@ INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision)
 		VALUES('10.88.3.1'::inet,'https://salt.internal:8000','salt','\x00'::bytea,'{}'::jsonb,'initial-admin','initial-admin') RETURNING id`).Scan(&masterID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`UPDATE legacy_cmdb_documents SET payload = payload || jsonb_build_object('pip',$2::text) WHERE kind='cmdb_host_t' AND id=$1`,
+	if _, err := db.Exec(`UPDATE cmdb_instances SET payload = payload || jsonb_build_object('pip',$2::text) WHERE kind='cmdb_host_t' AND id=$1`,
 		saltHostView.ID, strconv.FormatInt(masterID, 10)); err != nil {
 		t.Fatal(err)
 	}
@@ -487,7 +487,7 @@ INSERT INTO ` + store.LegacyTablePrefix + `basic_targets(id,job,task,node_id,nod
 
 	// Clean up rule & host references and verify deleting unreferenced master data succeeds once references are removed.
 	identityRequest(t, h, "DELETE", "/api/v1/environments/main/region-rules/"+ruleID, nil, admin, 200, nil)
-	if _, err := db.Exec(`DELETE FROM legacy_cmdb_documents WHERE kind='cmdb_host_t'`); err != nil {
+	if _, err := db.Exec(`DELETE FROM cmdb_instances WHERE kind='cmdb_host_t'`); err != nil {
 		t.Fatal(err)
 	}
 	var delOK map[string]any
@@ -603,7 +603,7 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 	loadHost := func(id string) map[string]any {
 		t.Helper()
 		var raw []byte
-		if err := db.QueryRow(`SELECT payload FROM legacy_cmdb_documents WHERE kind='cmdb_host_t' AND id=$1`, id).Scan(&raw); err != nil {
+		if err := db.QueryRow(`SELECT payload FROM cmdb_instances WHERE kind='cmdb_host_t' AND id=$1`, id).Scan(&raw); err != nil {
 			t.Fatal(err)
 		}
 		var doc map[string]any
@@ -700,11 +700,11 @@ func TestRegisteredNodeInventoryAndCMDBRescanPostgres(t *testing.T) {
 		t.Skip("HIOPS_TEST_DATABASE_URL is unset")
 	}
 	db := freshIntegrationDB(t, dsn)
-	if _, err := db.Exec(cmdb.Schema + "\n" + cmdb.InventoryRetentionSchema + `
+	if _, err := db.Exec(cmdb.Schema + "\n" + cmdb.InventoryRetentionSchema + "\n" + cmdb.SplitSchema + `
 CREATE TABLE nodes (
  id text PRIMARY KEY,project_id text NOT NULL,name text NOT NULL,address text,environment text NOT NULL,
  token_hash text NOT NULL,disabled_at timestamptz,last_seen timestamptz);
-INSERT INTO legacy_cmdb_documents(kind,id,payload)
+INSERT INTO cmdb_instances(kind,id,payload)
  VALUES('cmdb_host_t','asset','{"id":"asset","appid":"asset-app","host_name":"asset-a","host_innerip":"192.0.2.32"}');
 `); err != nil {
 		t.Fatal(err)
@@ -749,7 +749,7 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload)
 	report("disabled-node", "fixture-disabled-secret", inventory, http.StatusUnauthorized)
 	report("registered-node", "fixture-node-secret", `{"hostname":"asset-a","os":"linux","arch":"arm64","cpuCount":0}`, http.StatusBadRequest)
 	var count int
-	if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind='" + store.LegacyTablePrefix + "node_asset_inventory'").Scan(&count); err != nil || count != 0 {
+	if err := db.QueryRow("SELECT count(*) FROM cmdb_instances WHERE kind='node_asset_inventory'").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("invalid reports wrote %d records (%v)", count, err)
 	}
 	var lastSeen sql.NullTime
@@ -773,12 +773,12 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload)
 	callRescan("asset-a", 200)
 
 	var arch, memory, application string
-	if err := db.QueryRow("SELECT payload->>'uname',payload->>'memory_size',payload->>'appid' FROM legacy_cmdb_documents WHERE kind='cmdb_host_t' AND id='asset'").
+	if err := db.QueryRow("SELECT payload->>'uname',payload->>'memory_size',payload->>'appid' FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='asset'").
 		Scan(&arch, &memory, &application); err != nil || arch != "arm64" || memory != "1048576" || application != "asset-app" {
 		t.Fatalf("scanned asset: architecture=%q memory=%q application=%q (%v)", arch, memory, application, err)
 	}
 	if _, err := db.Exec(`UPDATE nodes SET name='asset-b',address='192.0.2.33' WHERE id='registered-node';
-INSERT INTO legacy_cmdb_documents(kind,id,payload)
+INSERT INTO cmdb_instances(kind,id,payload)
 VALUES('cmdb_host_t','asset-b','{"id":"asset-b","appid":"asset-app","host_name":"asset-b","host_innerip":"192.0.2.33"}')`); err != nil {
 		t.Fatal(err)
 	}

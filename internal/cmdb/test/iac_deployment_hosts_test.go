@@ -37,7 +37,7 @@ func deploymentHostTestDB(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	if _, err := db.Exec(Schema); err != nil {
+	if _, err := db.Exec(SplitSchema); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -73,7 +73,7 @@ func TestIACDeploymentHostLeases(t *testing.T) {
 	count := func(name string, wanted int) {
 		t.Helper()
 		var n int
-		must(db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'appid'=$2 AND payload->>'host_name'=$3",
+		must(db.QueryRow("SELECT count(*) FROM cmdb_instances WHERE kind=$1 AND payload->>'appid'=$2 AND payload->>'host_name'=$3",
 			hostKind, app, name).Scan(&n))
 		if n != wanted {
 			t.Fatalf("%s host count=%d want=%d", name, n, wanted)
@@ -155,7 +155,7 @@ func TestIACDeploymentHostLeases(t *testing.T) {
 	if err := reserve("duplicate-node", DeploymentHost{Name: fresh.Name, Address: fresh.Address, NodeBinding: "other", Cleanup: true}); err == nil {
 		t.Fatal("different node for active host accepted")
 	}
-	_, err := db.Exec("UPDATE legacy_cmdb_documents SET payload=payload||jsonb_build_object('host_innerip','192.0.2.15') WHERE kind=$1 AND payload->>'host_name'=$2", hostKind, fresh.Name)
+	_, err := db.Exec("UPDATE cmdb_instances SET payload=payload||jsonb_build_object('host_innerip','192.0.2.15') WHERE kind=$1 AND payload->>'host_name'=$2", hostKind, fresh.Name)
 	must(err)
 	binding("protected", fresh, false)
 	must(release("protected"))
@@ -163,7 +163,7 @@ func TestIACDeploymentHostLeases(t *testing.T) {
 
 	manual := DeploymentHost{Name: "manual", Address: "192.0.2.16", NodeBinding: "node-16", Cleanup: true}
 	must(reserve("manual-job", manual))
-	_, err = db.Exec("UPDATE legacy_cmdb_documents SET payload=payload||jsonb_build_object('description','manual edit') WHERE kind=$1 AND payload->>'host_name'=$2", hostKind, manual.Name)
+	_, err = db.Exec("UPDATE cmdb_instances SET payload=payload||jsonb_build_object('description','manual edit') WHERE kind=$1 AND payload->>'host_name'=$2", hostKind, manual.Name)
 	must(err)
 	must(release("manual-job"))
 	count(manual.Name, 1)
@@ -177,7 +177,7 @@ func TestIACDeploymentHostLeases(t *testing.T) {
 	count(attached.Name, 1)
 
 	var private int
-	must(db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind IN ($1,$2)", deploymentHostAssetKind, deploymentHostJobKind).Scan(&private))
+	must(db.QueryRow("SELECT count(*) FROM cmdb_instances WHERE kind IN ($1,$2)", deploymentHostAssetKind, deploymentHostJobKind).Scan(&private))
 	if private != 0 {
 		t.Fatalf("released deployment leaves %d private records", private)
 	}
@@ -204,7 +204,7 @@ func TestIACDeploymentHostAllowsOnlyVerifiedInventoryChanges(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE legacy_cmdb_documents SET payload=payload||
+		_, err = tx.ExecContext(ctx, `UPDATE cmdb_instances SET payload=payload||
 		  '{"status":true,"agent":true,"agent_status":"true","os_info":"linux","uname":"amd64","cpu":4,"memory_size":100}'::jsonb
 		  WHERE kind=$1 AND payload->>'host_name'=$2`, hostKind, name)
 		if err != nil {
@@ -214,7 +214,7 @@ func TestIACDeploymentHostAllowsOnlyVerifiedInventoryChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 		var exists bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'host_name'=$2)", hostKind, name).Scan(&exists); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM cmdb_instances WHERE kind=$1 AND payload->>'host_name'=$2)", hostKind, name).Scan(&exists); err != nil {
 			t.Fatal(err)
 		}
 		if exists == verified {

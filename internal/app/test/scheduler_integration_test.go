@@ -695,7 +695,7 @@ VALUES ('wh-old-del', 'main', 'change', 'ch-1', 'created', 'https://example.inva
 	}
 	recordSnap("node-a", "host-a", "10.0.0.1", snap1)
 	var obs1 string
-	if err := db.QueryRowContext(ctx, `SELECT payload->>'observedAt' FROM legacy_cmdb_documents WHERE kind=$1 AND id='node-a'`, cmdb.NodeAssetInventoryKind).Scan(&obs1); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT payload->>'observedAt' FROM cmdb_instances WHERE kind=$1 AND id='node-a'`, cmdb.NodeAssetInventoryKind).Scan(&obs1); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(2 * time.Millisecond)
@@ -706,7 +706,7 @@ VALUES ('wh-old-del', 'main', 'change', 'ch-1', 'created', 'https://example.inva
 		t.Fatalf("unchanged snapshot should not write duplicate row: count=%d err=%v", snapCountA, err)
 	}
 	var obs2 string
-	if err := db.QueryRowContext(ctx, `SELECT payload->>'observedAt' FROM legacy_cmdb_documents WHERE kind=$1 AND id='node-a'`, cmdb.NodeAssetInventoryKind).Scan(&obs2); err != nil || obs2 == obs1 {
+	if err := db.QueryRowContext(ctx, `SELECT payload->>'observedAt' FROM cmdb_instances WHERE kind=$1 AND id='node-a'`, cmdb.NodeAssetInventoryKind).Scan(&obs2); err != nil || obs2 == obs1 {
 		t.Fatalf("unchanged snapshot should refresh observedAt: obs1=%q obs2=%q err=%v", obs1, obs2, err)
 	}
 	// Changed snapshot MUST append a new history row.
@@ -727,10 +727,10 @@ WHERE id = (SELECT min(id) FROM cmdb_inventory_snapshots WHERE node_id='node-a')
 WHERE id = (SELECT max(id) FROM cmdb_inventory_snapshots WHERE node_id='node-a')`); err != nil {
 		t.Fatal(err)
 	}
-	// Verify legacy_cmdb_host_lookup_idx exists (P3-03 review note).
+	// Verify cmdb_instances_host_lookup_idx exists (replaces legacy_cmdb_host_lookup_idx after v137).
 	var hostIdxExists bool
-	if err := db.QueryRowContext(ctx, `SELECT to_regclass('legacy_cmdb_host_lookup_idx') IS NOT NULL`).Scan(&hostIdxExists); err != nil || !hostIdxExists {
-		t.Fatalf("legacy_cmdb_host_lookup_idx missing: exists=%v err=%v", hostIdxExists, err)
+	if err := db.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances_host_lookup_idx') IS NOT NULL`).Scan(&hostIdxExists); err != nil || !hostIdxExists {
+		t.Fatalf("cmdb_instances_host_lookup_idx missing: exists=%v err=%v", hostIdxExists, err)
 	}
 
 	// 4g. Abandoned incomplete manual upload sessions (+ parts cascade).
@@ -926,17 +926,24 @@ VALUES ('cmdb_host_t', 'h-pre-130', '{"id":"h-pre-130","appid":"main","host_name
 	}
 	for _, obj := range []string{
 		"cmdb_inventory_snapshots",
-		"legacy_cmdb_host_lookup_idx",
+		"cmdb_instances_host_lookup_idx",
 		"ops_job_log_created_idx",
 		"ops_task_log_created_idx",
-		"foundation_notify_created_idx",
 		"observe_check_runs_finished_idx",
 		"approval_webhook_deliveries_retention_idx",
 		"approval_notifications_retention_idx",
 	} {
 		var exists bool
 		if err := upDB.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, obj).Scan(&exists); err != nil || !exists {
-			t.Fatalf("schema object %s missing after upgrade to v131: exists=%v err=%v", obj, exists, err)
+			t.Fatalf("schema object %s missing after upgrade to latest: exists=%v err=%v", obj, exists, err)
 		}
+	}
+	var migratedHost string
+	if err := upDB.QueryRowContext(ctx, `SELECT payload->>'host_name' FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='h-pre-130'`).Scan(&migratedHost); err != nil || migratedHost != "srv-1" {
+		t.Fatalf("pre-130 host did not migrate into cmdb_instances: %q (%v)", migratedHost, err)
+	}
+	var legacyExists bool
+	if err := upDB.QueryRowContext(ctx, `SELECT to_regclass('legacy_cmdb_documents') IS NOT NULL`).Scan(&legacyExists); err != nil || legacyExists {
+		t.Fatalf("legacy_cmdb_documents should be dropped after v137: exists=%v err=%v", legacyExists, err)
 	}
 }

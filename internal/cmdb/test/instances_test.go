@@ -101,7 +101,7 @@ func TestInstanceAndMasterDataContract(t *testing.T) {
 	call("GET", root+"/detail?model_id=m_region&association_type=m_security_area_bk_mainline_m_region&inst_id=$region-inst_id", nil, "security", true)
 	call("GET", root+"/list?model_id=m_security_area&belong=$region-inst_id", nil, "", true)
 	var count int
-	if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind IN ('cmdb_m_region_t','cmdb_m_security_area_t','cmdb_m_tenant_t')").Scan(&count); err != nil || count != 0 {
+	if err := db.QueryRow("SELECT count(*) FROM cmdb_instances WHERE kind IN ('cmdb_m_region_t','cmdb_m_security_area_t','cmdb_m_tenant_t')").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("expected zero CMDB master data copies, got %d (%v)", count, err)
 	}
 	call("POST", "/model", map[string]any{"uniqueId": "m_grant_placeholder", "modelName": "测试模型", "appid": "cm-app", "scope": 1}, "unrelated", true)
@@ -110,7 +110,7 @@ func TestInstanceAndMasterDataContract(t *testing.T) {
 		t.Fatalf("wrong-model grant: %v", denied)
 	}
 	// Mutating m_tenant directly via CMDB modelinstance is rejected in favor of master data.
-	if _, err := db.Exec(`INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES('model','cm-tenant-builtin','{"id":"cm-tenant-builtin","uniqueId":"m_tenant","appid":"cmdb_system"}')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO cmdb_models(id,payload) VALUES('cm-tenant-builtin','{"id":"cm-tenant-builtin","uniqueId":"m_tenant","appid":"cmdb_system"}')`); err != nil {
 		t.Fatal(err)
 	}
 	call("PUT", roles+"/updatePerm", map[string]any{"id": "$role-id", "modelConfig": []any{map[string]any{"uniqueId": "g_perm", "modelPermList": []any{map[string]any{"uniqueId": "instance_native", "operations": []string{"save", "update", "delete"}}, map[string]any{"uniqueId": "m_tenant", "operations": []string{"delete"}}}}}}, "", true)
@@ -119,7 +119,7 @@ func TestInstanceAndMasterDataContract(t *testing.T) {
 	call("DELETE", root+"?model_id=instance_native&id=$asset-id", nil, "", false)
 	call("DELETE", "/modelcolumns?id=$field-id", nil, "", true)
 	call("DELETE", "/model?id=$model-id", nil, "", true)
-	if e := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind LIKE 'cmdb_%_t'").Scan(&count); e != nil || count != 0 {
+	if e := db.QueryRow("SELECT count(*) FROM cmdb_instances WHERE kind LIKE 'cmdb_%_t'").Scan(&count); e != nil || count != 0 {
 		t.Fatal(count, e)
 	}
 	call("DELETE", roles+"?id=$role-id", nil, "", true)

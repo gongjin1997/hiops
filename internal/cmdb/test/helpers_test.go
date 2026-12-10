@@ -1,6 +1,8 @@
 package cmdb_test
 
 import (
+	"database/sql"
+
 	"hiops/internal/cmdb"
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/host"
@@ -9,6 +11,7 @@ import (
 const (
 	Prefix                   = cmdb.Prefix
 	Schema                   = cmdb.Schema
+	SplitSchema              = cmdb.SplitSchema
 	InventoryRetentionSchema = cmdb.InventoryRetentionSchema
 	RolePath                 = cmdb.RolePath
 	HostListPath             = cmdb.HostListPath
@@ -58,9 +61,36 @@ var (
 	many                   = catalog.Many
 	remove                 = catalog.Remove
 	byID                   = catalog.ByID
+	tableForKind           = catalog.TableForKind
 	readHosts              = host.ReadHosts
 	saveManagedHost        = host.SaveManagedHost
 )
+
+func countCMDBKind(db *sql.DB, kind string) (int, error) {
+	table, hasKind := tableForKind(kind)
+	var n int
+	if hasKind {
+		return n, db.QueryRow("SELECT count(*) FROM "+table+" WHERE kind=$1", kind).Scan(&n)
+	}
+	return n, db.QueryRow("SELECT count(*) FROM " + table).Scan(&n)
+}
+
+func countAllCMDBRows(db *sql.DB) (int, error) {
+	var total int
+	for _, table := range []string{
+		"cmdb_models", "cmdb_model_groups", "cmdb_model_columns",
+		"cmdb_association_types", "cmdb_associations", "cmdb_topology_levels",
+		"cmdb_topology_nodes", "cmdb_dynamic_groups", "cmdb_processes",
+		"cmdb_accounts", "cmdb_account_hosts", "cmdb_instances",
+	} {
+		var n int
+		if err := db.QueryRow("SELECT count(*) FROM " + table).Scan(&n); err != nil {
+			return 0, err
+		}
+		total += n
+	}
+	return total, nil
+}
 
 type (
 	Options             = cmdb.Options

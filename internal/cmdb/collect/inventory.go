@@ -12,10 +12,9 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/store"
 )
 
-const nodeAssetInventory = store.LegacyTablePrefix + "node_asset_inventory"
+const nodeAssetInventory = "node_asset_inventory"
 
 // InventoryRetentionSchema creates the deduplicated node asset snapshot history table
 // and the host-lookup expression index for fast inventory projection (Migration v130, PerEnvironment: true).
@@ -100,14 +99,14 @@ func RecordNodeInventory(ctx context.Context, tx *sql.Tx, scope, id, name, addre
 	nowStr := now.Format(time.RFC3339Nano)
 	var prevDigest string
 	prevErr := tx.QueryRowContext(ctx, `SELECT coalesce(payload->>'snapshotDigest', '')
-FROM legacy_cmdb_documents WHERE kind=$1 AND id=$2 FOR UPDATE`, nodeAssetInventory, id).Scan(&prevDigest)
+FROM cmdb_instances WHERE kind=$1 AND id=$2 FOR UPDATE`, nodeAssetInventory, id).Scan(&prevDigest)
 	if prevErr != nil && !errors.Is(prevErr, sql.ErrNoRows) {
 		return prevErr
 	}
 	if prevErr == nil && prevDigest != "" && prevDigest == digest {
 		// Snapshot content is unchanged: refresh observedAt for freshness checks without
 		// rewriting the full JSON payload or appending a duplicate history snapshot (P4-17).
-		_, err = tx.ExecContext(ctx, `UPDATE legacy_cmdb_documents
+		_, err = tx.ExecContext(ctx, `UPDATE cmdb_instances
 SET payload = jsonb_set(payload, '{observedAt}', to_jsonb($3::text), true)
 WHERE kind=$1 AND id=$2`, nodeAssetInventory, id, nowStr)
 		return err
@@ -142,7 +141,7 @@ func ProjectNodeInventory(ctx context.Context, tx *sql.Tx, project, scope, id, n
 	if !uniqueNode {
 		return nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT payload FROM legacy_cmdb_documents
+	rows, err := tx.QueryContext(ctx, `SELECT payload FROM cmdb_instances
  WHERE kind=$1 AND payload->>'appid'=$2 AND payload->>'host_name'=$3 AND payload->>'host_innerip'=$4
  ORDER BY id FOR UPDATE`, hostKind, scope, name, address)
 	if err != nil {

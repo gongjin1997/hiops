@@ -320,12 +320,12 @@ func findMetadataReferences(s *request, sourceIDs, codes []string) ([]string, er
 	}
 	// 1. Check CMDB hosts referencing any node in the subtree.
 	var cmdbExists bool
-	if err := s.db.QueryRowContext(s.ctx, `SELECT to_regclass('legacy_cmdb_documents') IS NOT NULL`).Scan(&cmdbExists); err != nil {
+	if err := s.db.QueryRowContext(s.ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL`).Scan(&cmdbExists); err != nil {
 		return nil, err
 	}
 	if cmdbExists {
 		rows, err := s.db.QueryContext(s.ctx, `SELECT coalesce(payload->>'host_name', id), coalesce(payload->>'host_innerip', '')
- FROM legacy_cmdb_documents
+ FROM cmdb_instances
  WHERE kind='cmdb_host_t'
    AND (
      payload->>'group_id' = ANY($1::text[])

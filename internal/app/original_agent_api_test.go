@@ -66,8 +66,8 @@ func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
  OVERRIDING SYSTEM VALUE VALUES(1,$1,$2::inet,$3,$4,'{}','fixture','fixture')`, master.URL, ip, account, encrypted); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES
- ('` + store.LegacyTablePrefix + `node_asset_inventory','compat-node-a',jsonb_build_object(
+	if _, err = db.Exec(`INSERT INTO cmdb_instances(kind,id,payload) VALUES
+ ('node_asset_inventory','compat-node-a',jsonb_build_object(
  'id','compat-node-a','appid','main','registeredName','node-a','registeredAddress','192.0.2.221','observedAt',clock_timestamp(),
  'snapshot','{"managedFiles":[{"application":"main","environment":"staging","status":"present","artifactBytes":19}]}'::jsonb))`); err != nil {
 		t.Fatal(err)

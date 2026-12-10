@@ -24,7 +24,7 @@ func assetScanTargets(ctx context.Context, tx *sql.Tx, project, app string, name
 		return nil, invalid("缺少当前环境")
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT h.payload,n.id,i.payload->'snapshot'
- FROM legacy_cmdb_documents h JOIN legacy_cmdb_documents i ON i.kind=$1 AND i.payload->>'appid'=$2
+ FROM cmdb_instances h JOIN cmdb_instances i ON i.kind=$1 AND i.payload->>'appid'=$2
  JOIN nodes n ON n.id=i.id AND n.project_id=$3 AND n.disabled_at IS NULL
  WHERE h.kind=$4 AND h.payload->>'appid'=$2
    AND (coalesce(cardinality($5::text[]),0)=0 OR h.payload->>'host_name'=ANY($5::text[]))

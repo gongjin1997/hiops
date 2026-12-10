@@ -28,7 +28,7 @@ func BindHostEnrollmentAsset(ctx context.Context, tx *sql.Tx, app, name, address
 
 func exactHostIdentity(ctx context.Context, tx *sql.Tx, app, name, address string) (string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id,payload->>'host_name',coalesce(payload->>'host_innerip',''),coalesce(payload->>'lifecycle_status',''),coalesce(payload->>'retired_at','')
- FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'appid'=$2
+ FROM cmdb_instances WHERE kind=$1 AND payload->>'appid'=$2
  AND (lower(payload->>'host_name')=lower($3) OR payload->>'host_innerip'=$4 OR strpos(payload->>'host_innerip',':')>0)
  ORDER BY id FOR NO KEY UPDATE`, hostKind, app, name, address)
 	if err != nil {
@@ -71,7 +71,7 @@ func MarkHostEnrollmentObservedInProject(ctx context.Context, tx *sql.Tx, projec
 
 func MarkHostEnrollmentObservedWithNode(ctx context.Context, tx *sql.Tx, project, app, id, nodeID, nodeEnv, actor string) error {
 	var raw []byte
-	err := tx.QueryRowContext(ctx, `SELECT payload FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'appid'=$2 AND id=$3 FOR UPDATE`,
+	err := tx.QueryRowContext(ctx, `SELECT payload FROM cmdb_instances WHERE kind=$1 AND payload->>'appid'=$2 AND id=$3 FOR UPDATE`,
 		hostKind, app, id).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil

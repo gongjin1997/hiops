@@ -157,6 +157,9 @@ func HostRecord(ctx context.Context, q reader, app, id string) (doc, error) {
 
 // Shims to cmdb/catalog & cmdb/collect.
 func where(kind string) predicate { return catalog.Where(kind) }
+func countRows(ctx context.Context, q reader, p predicate) (int64, error) {
+	return catalog.Count(ctx, q, p)
+}
 func many(ctx context.Context, q reader, p predicate, sort string, limit, offset int) ([]doc, error) {
 	return catalog.Many(ctx, q, p, sort, limit, offset)
 }

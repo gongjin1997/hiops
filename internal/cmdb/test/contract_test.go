@@ -46,7 +46,7 @@ func modelDB(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	if _, err = conn.Exec(Schema); err != nil {
+	if _, err = conn.Exec(SplitSchema); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = conn.Exec(configcenter.SplitSchema); err != nil {
@@ -209,13 +209,13 @@ func TestReleasedModelingRoutes(t *testing.T) {
 	assoc["modelAssociationDesc"] = "读写"
 	call("PUT", "/modelassociation", assoc, "", true)
 	for key, want := range map[string]int{"modelgroup": 1, "model": 2, "modelcolumns": 1, "association": 1, "modelassociation": 1} {
-		var got int
-		if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind=$1", key).Scan(&got); err != nil || got != want {
+		got, err := countCMDBKind(db, key)
+		if err != nil || got != want {
 			t.Fatalf("%s=%d err=%v", key, got, err)
 		}
 	}
 	var order int
-	if err := db.QueryRow("SELECT (payload->>'order')::int FROM legacy_cmdb_documents WHERE kind='modelcolumns' AND id=$1", ends[0].ids["c"]).Scan(&order); err != nil || order != 2 {
+	if err := db.QueryRow("SELECT (payload->>'order')::int FROM cmdb_model_columns WHERE id=$1", ends[0].ids["c"]).Scan(&order); err != nil || order != 2 {
 		t.Fatal(order, err)
 	}
 	for _, rec := range []struct{ k, id string }{{"modelassociation", "a"}, {"association", "t"}, {"modelcolumns", "c"}, {"model", "m"}, {"model", "p"}, {"modelgroup", "g"}} {
@@ -227,8 +227,7 @@ func TestReleasedModelingRoutes(t *testing.T) {
 	if len(covered) != 21 {
 		t.Fatal("unexpected route count", len(covered))
 	}
-	var n int
-	if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents").Scan(&n); err != nil || n != 0 {
+	if n, err := countAllCMDBRows(db); err != nil || n != 0 {
 		t.Fatal(n, err)
 	}
 	t.Logf("%d CMDB HTTP scenarios on %d released operations, %d independent implementations", count, len(covered), len(ends))

@@ -34,7 +34,7 @@ func readRegisteredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor str
 	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,''),environment,token_hash FROM nodes WHERE project_id=$1 AND name=ANY($2)
  AND disabled_at IS NULL AND retired_at IS NULL AND token_hash<>'' AND ($3 OR EXISTS(SELECT 1 FROM memberships WHERE project_id=$1 AND user_id=$4 AND role='admin'))
  AND NOT EXISTS(SELECT 1 FROM inventory_assets a WHERE a.project_id=$1 AND a.node_id=nodes.id AND a.retired_at IS NOT NULL)
- AND NOT EXISTS(SELECT 1 FROM legacy_cmdb_documents h WHERE h.kind='cmdb_host_t' AND h.payload->>'appid'=$5 AND h.payload->>'host_name'=nodes.name AND (coalesce(h.payload->>'lifecycle_status','')='retired' OR coalesce(h.payload->>'retired_at','')<>''))
+ AND NOT EXISTS(SELECT 1 FROM cmdb_instances h WHERE h.kind='cmdb_host_t' AND h.payload->>'appid'=$5 AND h.payload->>'host_name'=nodes.name AND (coalesce(h.payload->>'lifecycle_status','')='retired' OR coalesce(h.payload->>'retired_at','')<>''))
  AND (NOT $3 OR last_seen>=clock_timestamp()-interval '2 minutes') ORDER BY id FOR SHARE`, env, pq.Array(names), native, actor, app)
 	if err != nil {
 		return nil, err

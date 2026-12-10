@@ -3,7 +3,7 @@ package cmdb
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"fmt"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"net/http"
@@ -36,67 +36,56 @@ func (s service) recordAssetAudit(r *http.Request, route auditRoute, outcome aud
 	if strings.HasPrefix(r.Pattern, Prefix+"/dynamicmenu/") {
 		path = strings.TrimSuffix(r.Pattern, "/{$}")
 	}
-	row := doc{
+	detail := map[string]any{
 		"id": id, "logId": newID(false), "businessId": newID(false),
-		"operation": auditOperations[r.Method], "operationType": r.Method, "resourcePath": path,
-		"opsAppid": app, "userAppid": app, "w3Account": actor, "createdBy": actor,
+		"operation": auditOperations[r.Method], "operationType": r.Method, "method": r.Method,
+		"resourcePath": path, "opsAppid": app, "userAppid": app,
+		"w3Account": actor, "createdBy": actor,
 		"className": httpx.LegacyAuditControllerPrefix + route.class, "methodName": route.method,
 		"status": status, "resultStatus": outcome.Status, "message": outcome.Message,
 		"createdDate": now.Format(auditDateFormat), "timestamp": strconv.FormatInt(now.UnixMilli(), 10),
 	}
 	if route.description != "" {
-		row["businessDesc"] = route.description
-	}
-	raw, err := json.Marshal(row)
-	if err != nil {
-		return err
+		detail["businessDesc"] = route.description
+		detail["description"] = route.description
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Second)
 	defer cancel()
-	_, err = s.db.ExecContext(ctx, "INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES($1,$2,$3)", cmdbAuditCatalog, id, string(raw))
-	if err == nil {
-		project := r.PathValue("project")
-		if project == "" {
-			project = app
-		}
-		evOutcome := "success"
-		if status != "success" {
-			evOutcome = "failure"
-		}
-		_ = audit.RecordEnv(ctx, s.db, audit.Event{
-			OccurredAt:   now.UTC(),
-			ProjectID:    project,
-			ActorID:      actor,
-			Action:       "cmdb." + route.method,
-			ResourceType: "cmdb." + route.class,
-			ResourceID:   path,
-			Outcome:      evOutcome,
-			Detail: map[string]any{
-				"operation":   auditOperations[r.Method],
-				"method":      r.Method,
-				"description": route.description,
-				"message":     outcome.Message,
-			},
-			LegacyRef: "cmdb_log:" + id,
-		})
+	project := r.PathValue("project")
+	if project == "" {
+		project = app
 	}
-	return err
+	evOutcome := "success"
+	if status != "success" {
+		evOutcome = "failure"
+	}
+	return audit.RecordEnv(ctx, s.db, audit.Event{
+		OccurredAt:   now.UTC(),
+		ProjectID:    project,
+		ActorID:      actor,
+		Action:       "cmdb." + route.method,
+		ResourceType: "cmdb." + route.class,
+		ResourceID:   path,
+		Outcome:      evOutcome,
+		Detail:       detail,
+		LegacyRef:    "cmdb_log:" + id,
+	})
 }
 
 const (
-	auditApp          = "coalesce(nullif(payload->>'opsAppid',''),nullif(payload->>'ops_appid',''))"
-	auditActor        = "coalesce(payload->>'w3Account',payload->>'w3_account')"
-	auditUserApp      = "coalesce(payload->>'userAppid',payload->>'X_USER_APPID')"
-	oldAuditOperation = "(payload->>'operation' LIKE '" + httpx.LegacyPrefix + "/cmdb/api/%')"
-	auditPath         = "(CASE WHEN " + oldAuditOperation + " THEN payload->>'operation' ELSE payload->>'resourcePath' END)"
-	auditOperation    = "(CASE WHEN " + oldAuditOperation + " THEN CASE coalesce(payload->>'operationType',payload->>'operation_type') WHEN 'POST' THEN '创建' WHEN 'PUT' THEN '修改' WHEN 'DELETE' THEN '删除' ELSE payload->>'operation' END ELSE payload->>'operation' END)"
-	auditStatus       = "(CASE WHEN payload->>'status'='200' THEN 'success' WHEN payload->>'status' ~ '^-?[0-9]+$' THEN 'fail' ELSE payload->>'status' END)"
-	auditResultStatus = "(CASE WHEN jsonb_exists(payload,'resultStatus') THEN payload->>'resultStatus' WHEN payload->>'status'='success' THEN '200' ELSE payload->>'status' END)"
-	auditDate         = "coalesce(payload->>'createdDate',payload->>'created_date', CASE WHEN length(payload->>'timestamp')=19 THEN payload->>'timestamp' END)"
+	auditApp          = "coalesce(nullif(detail->>'opsAppid',''),nullif(detail->>'ops_appid',''))"
+	auditActor        = "coalesce(detail->>'w3Account',detail->>'w3_account')"
+	auditUserApp      = "coalesce(detail->>'userAppid',detail->>'X_USER_APPID')"
+	oldAuditOperation = "(detail->>'operation' LIKE '" + httpx.LegacyPrefix + "/cmdb/api/%')"
+	auditPath         = "(CASE WHEN " + oldAuditOperation + " THEN detail->>'operation' ELSE detail->>'resourcePath' END)"
+	auditOperation    = "(CASE WHEN " + oldAuditOperation + " THEN CASE coalesce(detail->>'operationType',detail->>'operation_type') WHEN 'POST' THEN '创建' WHEN 'PUT' THEN '修改' WHEN 'DELETE' THEN '删除' ELSE detail->>'operation' END ELSE detail->>'operation' END)"
+	auditStatus       = "(CASE WHEN detail->>'status'='200' THEN 'success' WHEN detail->>'status' ~ '^-?[0-9]+$' THEN 'fail' ELSE detail->>'status' END)"
+	auditResultStatus = "(CASE WHEN jsonb_exists(detail,'resultStatus') THEN detail->>'resultStatus' WHEN detail->>'status'='success' THEN '200' ELSE detail->>'status' END)"
+	auditDate         = "coalesce(detail->>'createdDate',detail->>'created_date', CASE WHEN length(detail->>'timestamp')=19 THEN detail->>'timestamp' END)"
 )
 
 func auditScope(app string) predicate {
-	p := where(cmdbAuditCatalog)
+	p := predicate{Table: "audit_env_events", Conditions: []string{"legacy_ref LIKE 'cmdb_log:%'"}}
 	p.Add(auditApp+"=?", app)
 	return p
 }
@@ -104,14 +93,14 @@ func auditScope(app string) predicate {
 func auditPredicate(app string, in url.Values) predicate {
 	p := auditScope(app)
 	for _, field := range []struct{ key, expr string }{
-		{"id", "id"}, {"message", "payload->>'message'"},
-		{"operationType", "coalesce(payload->>'operationType',payload->>'operation_type')"},
+		{"id", "coalesce(nullif(detail->>'id',''),substr(legacy_ref,10))"}, {"message", "detail->>'message'"},
+		{"operationType", "coalesce(detail->>'operationType',detail->>'operation_type')"},
 		{"resourcePath", auditPath}, {"resultStatus", auditResultStatus},
-		{"className", "coalesce(payload->>'className',payload->>'class_name')"},
-		{"methodName", "coalesce(payload->>'methodName',payload->>'method_name')"},
-		{"businessId", "coalesce(payload->>'businessId',payload->>'business_id')"},
-		{"logId", "coalesce(payload->>'logId',payload->>'log_id')"},
-		{"businessDesc", "coalesce(payload->>'businessDesc',payload->>'business_desc')"},
+		{"className", "coalesce(detail->>'className',detail->>'class_name')"},
+		{"methodName", "coalesce(detail->>'methodName',detail->>'method_name')"},
+		{"businessId", "coalesce(detail->>'businessId',detail->>'business_id')"},
+		{"logId", "coalesce(detail->>'logId',detail->>'log_id')"},
+		{"businessDesc", "coalesce(detail->>'businessDesc',detail->>'business_desc')"},
 	} {
 		if value := in.Get(field.key); hasText(value) {
 			p.Add(field.expr+"=?", value)
@@ -268,32 +257,44 @@ func (s service) auditLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	out, err := assetList(ctx, tx, auditPredicate(requestApp(r), in),
-		auditDate+" DESC NULLS LAST,(payload->>'timestamp') DESC NULLS LAST,seq DESC", &page)
+	p := auditPredicate(requestApp(r), in)
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM audit_env_events WHERE "+p.SQL(), p.Args...).Scan(&page.TotalSize); err != nil {
+		writeJSON(w, r, failure(invalid("查找失败")))
+		return
+	}
+	p.Args = append(p.Args, page.PageSize, page.Start)
+	query := fmt.Sprintf("SELECT detail FROM audit_env_events WHERE %s ORDER BY %s LIMIT $%d OFFSET $%d",
+		p.SQL(), auditDate+" DESC NULLS LAST,(detail->>'timestamp') DESC NULLS LAST,id DESC",
+		len(p.Args)-1, len(p.Args))
+	sqlRows, err := tx.QueryContext(ctx, query, p.Args...)
 	if err != nil {
 		writeJSON(w, r, failure(invalid("查找失败")))
 		return
 	}
-	rows := out.Data.([]doc)
-	for index, row := range rows {
-		rows[index] = wireAudit(row)
+	defer sqlRows.Close()
+	rows := make([]doc, 0)
+	for sqlRows.Next() {
+		d, scanErr := scanDocument(sqlRows)
+		if scanErr != nil {
+			writeJSON(w, r, failure(invalid("查找失败")))
+			return
+		}
+		rows = append(rows, wireAudit(d))
 	}
+	if err := sqlRows.Err(); err != nil {
+		writeJSON(w, r, failure(invalid("查找失败")))
+		return
+	}
+	out := success(rows)
+	out.PageInfo = &page
 	out.Total = page.TotalSize
 	writeJSON(w, r, out)
 }
 
-func (s service) deleteAuditLog(r *http.Request, id string) (result, error) {
+func (s service) deleteAuditLog(_ *http.Request, id string) (result, error) {
 	if !hasText(id) {
 		return result{}, invalid("required params id is blank")
 	}
-	p := auditScope(requestApp(r))
-	p.Add("id=?", id)
-	deleted, err := s.db.ExecContext(r.Context(), "DELETE FROM legacy_cmdb_documents WHERE "+p.SQL(), p.Args...)
-	if err != nil {
-		return result{}, invalid("删除失败")
-	}
-	if rows, err := deleted.RowsAffected(); err != nil || rows != 1 {
-		return result{}, invalid("删除失败")
-	}
-	return success(nil), nil
+	// Unified audit records in audit_env_events are append-only and tamper-evident (P4-05/P4-12).
+	return result{}, invalid("删除失败")
 }

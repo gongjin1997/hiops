@@ -138,9 +138,14 @@ func dropManagedHost(ctx context.Context, tx *sql.Tx, app string, row doc) error
 	}
 	hostname := row.Str("host_name")
 	if hostname != "" {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM legacy_cmdb_documents
-			WHERE kind IN ($1,$2) AND payload->>'appid'=$3 AND payload->>'host_name'=$4`,
-			systemUserHost, hostProcessCatalog, app, hostname); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM cmdb_account_hosts
+			WHERE payload->>'appid'=$1 AND payload->>'host_name'=$2`,
+			app, hostname); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM cmdb_processes
+			WHERE kind=$1 AND payload->>'appid'=$2 AND payload->>'host_name'=$3`,
+			hostProcessCatalog, app, hostname); err != nil {
 			return err
 		}
 	}

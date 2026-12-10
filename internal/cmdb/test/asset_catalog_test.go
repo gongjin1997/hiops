@@ -15,6 +15,7 @@ import (
 
 	"github.com/jamesdrando/xlsgo"
 	"hiops/internal/agentproto"
+	"hiops/internal/audit"
 	"hiops/internal/configcenter"
 )
 
@@ -51,7 +52,16 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	if _, err := db.Exec(InventoryRetentionSchema); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec(SplitSchema); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec(configcenter.SplitSchema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE OR REPLACE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'frozen'; END $$;` + "\n" + audit.UnifiedAuditSchema + "\n" + audit.SignKeyIDSchema); err != nil {
+		t.Fatal(err)
+	}
+	if err := audit.RefreshPartitionState(t.Context(), db); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`CREATE TABLE nodes (
@@ -120,7 +130,21 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	req := func(method, path, body string) doc { return request(method, path, body, "app", "admin", 200) }
 	seed := func(kind, id, payload string) {
 		t.Helper()
-		if _, err := db.Exec("INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES($1,$2,$3)", kind, id, payload); err != nil {
+		if kind == cmdbAuditCatalog {
+			if _, err := db.Exec(`INSERT INTO audit_env_events(project_id,actor_type,actor_id,actor_name,action,resource_type,resource_id,outcome,detail,legacy_ref)
+ VALUES('fixture-environment','user','tester','tester','cmdb.seed','cmdb','/seed','success',$1::jsonb,'cmdb_log:'||$2)`, payload, id); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		table, hasKind := tableForKind(kind)
+		var err error
+		if hasKind {
+			_, err = db.Exec("INSERT INTO "+table+"(kind,id,payload) VALUES($1,$2,$3)", kind, id, payload)
+		} else {
+			_, err = db.Exec("INSERT INTO "+table+"(id,payload) VALUES($1,$2)", id, payload)
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -265,13 +289,13 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	req("PUT", "/host", `{"id":"`+hid+`","description":"one"}`)
 	request("POST", "/host/batchUpdate", `[{"id":"`+hid+`","description":"rolled-back"},{"id":"absent"}]`, "app", "operator", -1)
 	var description string
-	if err := db.QueryRow("SELECT payload->>'description' FROM legacy_cmdb_documents WHERE kind=$1 AND id=$2", hostKind, hid).Scan(&description); err != nil || description != "one" {
+	if err := db.QueryRow("SELECT payload->>'description' FROM cmdb_instances WHERE kind=$1 AND id=$2", hostKind, hid).Scan(&description); err != nil || description != "one" {
 		t.Fatalf("batch rollback: %q %v", description, err)
 	}
 	req("POST", "/host/batchUpdate", `[{"id":"`+hid+`","description":"two"}]`)
 	req("POST", "/host/serviceBind", `[{"id":"`+hid+`","service_group":[{"appid":"app","group_id":"module"}]}]`)
 	var groupID string
-	if err := db.QueryRow("SELECT payload->'service_group'->0->>'group_id' FROM legacy_cmdb_documents WHERE kind=$1 AND id=$2", hostKind, hid).Scan(&groupID); err != nil || groupID != "module" {
+	if err := db.QueryRow("SELECT payload->'service_group'->0->>'group_id' FROM cmdb_instances WHERE kind=$1 AND id=$2", hostKind, hid).Scan(&groupID); err != nil || groupID != "module" {
 		t.Fatalf("binding: %q %v", groupID, err)
 	}
 	req("POST", "/host/deleteByIpAndHostname", `{"host_name":"alpha","host_innerip":"192.0.2.25"}`)
@@ -370,11 +394,11 @@ func TestAssetCatalogPostgres(t *testing.T) {
 		t.Fatalf("import workbook: %s", importRes.Body.String())
 	}
 	var imports int
-	if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'host_name'='from-workbook'", hostKind).Scan(&imports); err != nil || imports != 1 {
+	if err := db.QueryRow("SELECT count(*) FROM cmdb_instances WHERE kind=$1 AND payload->>'host_name'='from-workbook'", hostKind).Scan(&imports); err != nil || imports != 1 {
 		t.Fatalf("import count %d: %v", imports, err)
 	}
 	var importedDescription string
-	if err := db.QueryRow("SELECT payload->>'description' FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'host_name'='from-workbook'", hostKind).Scan(&importedDescription); err != nil || importedDescription != "北京服务" {
+	if err := db.QueryRow("SELECT payload->>'description' FROM cmdb_instances WHERE kind=$1 AND payload->>'host_name'='from-workbook'", hostKind).Scan(&importedDescription); err != nil || importedDescription != "北京服务" {
 		t.Fatalf("imported text %q: %v", importedDescription, err)
 	}
 	_ = bookRequest("GET", "/host/download?appid=app&columnNames=host_name-host_innerip-description", "")
@@ -394,7 +418,7 @@ func TestAssetCatalogPostgres(t *testing.T) {
 		t.Fatalf("reported hosts: %v", reported)
 	}
 	request("POST", "/host/report", `[{"host_name":"rollback-report","host_innerip":"192.0.2.61"},{"host_name":"invalid"}]`, "app", "operator", -1)
-	if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'host_name'='rollback-report'", hostKind).Scan(&imports); err != nil || imports != 0 {
+	if err := db.QueryRow("SELECT count(*) FROM cmdb_instances WHERE kind=$1 AND payload->>'host_name'='rollback-report'", hostKind).Scan(&imports); err != nil || imports != 0 {
 		t.Fatalf("report rollback count %d: %v", imports, err)
 	}
 	migrationBody := `[
@@ -408,7 +432,7 @@ func TestAssetCatalogPostgres(t *testing.T) {
 		t.Fatalf("migration response %v", migrationResponse)
 	}
 	var synced string
-	if err := db.QueryRow("SELECT payload->>'description' FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'host_name'='reported' AND payload->>'appid'='app'", hostKind).Scan(&synced); err != nil || synced != "已同步" {
+	if err := db.QueryRow("SELECT payload->>'description' FROM cmdb_instances WHERE kind=$1 AND payload->>'host_name'='reported' AND payload->>'appid'='app'", hostKind).Scan(&synced); err != nil || synced != "已同步" {
 		t.Fatalf("migrated host description %q, %v", synced, err)
 	}
 	if err := db.QueryRow("SELECT payload->'sourceObj'->>'description' FROM config_master_data WHERE id='area'").Scan(&synced); err != nil || synced != "区域属性" {
@@ -419,24 +443,24 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	seed(assetMigrationFlag, "foreign-init-flag", `{"id":"foreign-init-flag","appid":"other","sync_status":1}`)
 	request("GET", "/init/resetsyncstatus", "", "app", "operator", 403)
 	var flags int
-	if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind=$1", assetMigrationFlag).Scan(&flags); err != nil || flags != 3 {
+	if err := db.QueryRow("SELECT count(*) FROM cmdb_instances WHERE kind=$1", assetMigrationFlag).Scan(&flags); err != nil || flags != 3 {
 		t.Fatalf("unauthorized reset initialization flags: %d (%v)", flags, err)
 	}
 	req("GET", "/init/resetsyncstatus", "")
 	req("GET", "/init/resetsyncstatus", "")
 	for id, expected := range map[string]string{"legacy-init-flag": "0", "app-init-flag": "0", "foreign-init-flag": "1"} {
 		var actual string
-		err := db.QueryRow("SELECT payload->>'sync_status' FROM legacy_cmdb_documents WHERE kind=$1 AND id=$2", assetMigrationFlag, id).Scan(&actual)
+		err := db.QueryRow("SELECT payload->>'sync_status' FROM cmdb_instances WHERE kind=$1 AND id=$2", assetMigrationFlag, id).Scan(&actual)
 		if err != nil || actual != expected {
 			t.Fatalf("reset initialization flag %s: %q (%v), expected %s", id, actual, err, expected)
 		}
 	}
 
 	var compat, updated string
-	if err := db.QueryRow("SELECT payload->>'syncStatus',payload->>'last_updated_date' FROM legacy_cmdb_documents WHERE kind=$1 AND id='app-init-flag'", assetMigrationFlag).Scan(&compat, &updated); err != nil || compat != "0" || updated == "" {
+	if err := db.QueryRow("SELECT payload->>'syncStatus',payload->>'last_updated_date' FROM cmdb_instances WHERE kind=$1 AND id='app-init-flag'", assetMigrationFlag).Scan(&compat, &updated); err != nil || compat != "0" || updated == "" {
 		t.Fatalf("reset prior Go flag %q, changed at %q (%v)", compat, updated, err)
 	}
-	if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind=$1", hostKind).Scan(&flags); err != nil || flags < 1 {
+	if err := db.QueryRow("SELECT count(*) FROM cmdb_instances WHERE kind=$1", hostKind).Scan(&flags); err != nil || flags < 1 {
 		t.Fatalf("reset removed unrelated host state: %d (%v)", flags, err)
 	}
 	request("GET", "/init", "", "", "admin", -1)
@@ -463,8 +487,8 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	}{
 		{models, 8}, {groups, 6}, {columns, 81}, {types, 6}, {associations, 5}, {topology, 4}, {headerCatalog, 1}, {assetScanJobCatalog, 8},
 	} {
-		var size int
-		if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind=$1", reference.kind).Scan(&size); err != nil || size < reference.minimum {
+		size, err := countCMDBKind(db, reference.kind)
+		if err != nil || size < reference.minimum {
 			t.Fatalf("verified initial models kind=%s size=%d: %v", reference.kind, size, err)
 		}
 	}
@@ -472,28 +496,29 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	if err := db.QueryRow("SELECT payload->>'sourceId' FROM config_master_data WHERE payload->'sourceObj'->>'data'='free_group'").Scan(&idle); err != nil || idle == "" {
 		t.Fatalf("initial idle group: %q (%v)", idle, err)
 	}
-	if err := db.QueryRow("SELECT coalesce(payload->>'system_user_oid','') FROM legacy_cmdb_documents WHERE kind=$1 AND id='legacy-init-user'", systemUser).Scan(&username); err != nil || username == "" {
+	if err := db.QueryRow("SELECT coalesce(payload->>'system_user_oid','') FROM cmdb_accounts WHERE id='legacy-init-user'").Scan(&username); err != nil || username == "" {
 		t.Fatalf("prior account ID migration: %q (%v)", username, err)
 	}
 	var restoredOID string
-	if err := db.QueryRow("SELECT payload->>'system_user_oid' FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'name'='sql-imported-user'", systemUser).Scan(&restoredOID); err != nil || restoredOID != "sql-user-oid" {
+	if err := db.QueryRow("SELECT payload->>'system_user_oid' FROM cmdb_accounts WHERE payload->>'name'='sql-imported-user'").Scan(&restoredOID); err != nil || restoredOID != "sql-user-oid" {
 		t.Fatalf("restored original SQL account: %q (%v)", restoredOID, err)
 	}
-	if err := db.QueryRow("SELECT payload->>'system_user_oid' FROM legacy_cmdb_documents WHERE kind=$1 AND id='sql-host-link'", systemUserHost).Scan(&restoredOID); err != nil || restoredOID != "sql-user-oid" {
+	if err := db.QueryRow("SELECT payload->>'system_user_oid' FROM cmdb_account_hosts WHERE id='sql-host-link'").Scan(&restoredOID); err != nil || restoredOID != "sql-user-oid" {
 		t.Fatalf("restored original SQL account link: %q (%v)", restoredOID, err)
 	}
 	var foreignRestores int
-	if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE id='other-host-link' OR payload->>'system_user_oid'='other-user-oid'").Scan(&foreignRestores); err != nil || foreignRestores != 0 {
+	if err := db.QueryRow("SELECT (SELECT count(*) FROM cmdb_accounts WHERE payload->>'system_user_oid'='other-user-oid') + (SELECT count(*) FROM cmdb_account_hosts WHERE id='other-host-link' OR payload->>'system_user_oid'='other-user-oid')").Scan(&foreignRestores); err != nil || foreignRestores != 0 {
 		t.Fatalf("foreign SQL account records imported: %d (%v)", foreignRestores, err)
 	}
-	var beforeRows, afterRows int
-	if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents").Scan(&beforeRows); err != nil {
+	beforeRows, err := countAllCMDBRows(db)
+	if err != nil {
 		t.Fatal(err)
 	}
 	req("GET", "/init", "")
 	req("GET", "/init/resetsyncstatus", "")
 	req("GET", "/init", "")
-	if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents").Scan(&afterRows); err != nil || afterRows != beforeRows {
+	afterRows, err := countAllCMDBRows(db)
+	if err != nil || afterRows != beforeRows {
 		t.Fatalf("reinitialization changed document count: %d -> %d (%v)", beforeRows, afterRows, err)
 	}
 	pushBody := `{"data":[
@@ -509,12 +534,12 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	req("POST", "/migrationhost/push", pushBody)
 	for host, description := range map[string]string{"reported": "属性更新", "migration-new": "新增"} {
 		var actual, parent string
-		if err := db.QueryRow("SELECT payload->>'description',payload->>'group_id' FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'host_name'=$2 AND payload->>'appid'='app'", hostKind, host).Scan(&actual, &parent); err != nil || actual != description || parent != "area" {
+		if err := db.QueryRow("SELECT payload->>'description',payload->>'group_id' FROM cmdb_instances WHERE kind=$1 AND payload->>'host_name'=$2 AND payload->>'appid'='app'", hostKind, host).Scan(&actual, &parent); err != nil || actual != description || parent != "area" {
 			t.Fatalf("pushed host %s description %q group %q (%v)", host, actual, parent, err)
 		}
 	}
 	var filteredCount int
-	if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'host_name' IN ('migration-new','migration-foreign','invalid-area')", hostKind).Scan(&filteredCount); err != nil || filteredCount != 1 {
+	if err := db.QueryRow("SELECT count(*) FROM cmdb_instances WHERE kind=$1 AND payload->>'host_name' IN ('migration-new','migration-foreign','invalid-area')", hostKind).Scan(&filteredCount); err != nil || filteredCount != 1 {
 		t.Fatalf("push isolation and repetition %d (%v)", filteredCount, err)
 	}
 	transferBody := `{"appids":["destination"],"hosts":[{"hostName":"reported","hostInnerip":"192.0.2.60"}]}`
@@ -524,7 +549,7 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	req("POST", "/transferhost", transferBody)
 	request("POST", "/transferhost", transferBody, "app", "admin", -1)
 	var copies int
-	if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'host_name'='reported' AND payload->>'appid' IN ('app','destination')", hostKind).Scan(&copies); err != nil || copies != 2 {
+	if err := db.QueryRow("SELECT count(*) FROM cmdb_instances WHERE kind=$1 AND payload->>'host_name'='reported' AND payload->>'appid' IN ('app','destination')", hostKind).Scan(&copies); err != nil || copies != 2 {
 		t.Fatalf("authorized transfer should retain source and add one destination record: %d (%v)", copies, err)
 	}
 	// asset inventory fixture PostgreSQL
@@ -573,23 +598,23 @@ func TestAssetCatalogPostgres(t *testing.T) {
 
 	req("POST", "/migrationhost/push", pushBody)
 	var fromMigration string
-	if err := db.QueryRow("SELECT payload->>'uname' FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'appid'='app' AND payload->>'host_name'='reported'", hostKind).Scan(&fromMigration); err != nil || fromMigration != "amd64" {
+	if err := db.QueryRow("SELECT payload->>'uname' FROM cmdb_instances WHERE kind=$1 AND payload->>'appid'='app' AND payload->>'host_name'='reported'", hostKind).Scan(&fromMigration); err != nil || fromMigration != "amd64" {
 		t.Fatalf("migration push did not refresh current node snapshot: %q (%v)", fromMigration, err)
 	}
 
 	req("POST", "/host/report", `[{"host_name":"reported","host_innerip":"192.0.2.60"}]`)
 	var fromReport string
-	if err := db.QueryRow("SELECT payload->>'uname' FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'appid'='app' AND payload->>'host_name'='reported'", hostKind).Scan(&fromReport); err != nil || fromReport != "amd64" {
+	if err := db.QueryRow("SELECT payload->>'uname' FROM cmdb_instances WHERE kind=$1 AND payload->>'appid'='app' AND payload->>'host_name'='reported'", hostKind).Scan(&fromReport); err != nil || fromReport != "amd64" {
 		t.Fatalf("host report did not refresh current node snapshot: %q (%v)", fromReport, err)
 	}
 
 	req("POST", "/host/rescan", `["reported","migration-new"]`)
 	var cpu, arch string
-	if err := db.QueryRow("SELECT payload->>'cpu',payload->>'uname' FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'host_name'='reported' AND payload->>'appid'='app'", hostKind).Scan(&cpu, &arch); err != nil || cpu != "4" || arch != "amd64" {
+	if err := db.QueryRow("SELECT payload->>'cpu',payload->>'uname' FROM cmdb_instances WHERE kind=$1 AND payload->>'host_name'='reported' AND payload->>'appid'='app'", hostKind).Scan(&cpu, &arch); err != nil || cpu != "4" || arch != "amd64" {
 		t.Fatalf("host inventory update: %q %q (%v)", cpu, arch, err)
 	}
 	var untouched int
-	if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'host_name'='migration-new' AND payload ? 'cpu'", hostKind).Scan(&untouched); err != nil || untouched != 0 {
+	if err := db.QueryRow("SELECT count(*) FROM cmdb_instances WHERE kind=$1 AND payload->>'host_name'='migration-new' AND payload ? 'cpu'", hostKind).Scan(&untouched); err != nil || untouched != 0 {
 		t.Fatalf("disabled or foreign node inventory applied: %d (%v)", untouched, err)
 	}
 	proc := object(req("POST", "/process", `{"name":"fixture","processRule":"collect-worker"}`))
@@ -599,7 +624,7 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	assertProcessCount := func(want int) {
 		t.Helper()
 		var count int
-		err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'process_id'=$2 AND payload->>'host_name'='reported'", hostProcessCatalog, processID).Scan(&count)
+		err := db.QueryRow("SELECT count(*) FROM cmdb_processes WHERE kind=$1 AND payload->>'process_id'=$2 AND payload->>'host_name'='reported'", hostProcessCatalog, processID).Scan(&count)
 		if err != nil || count != want {
 			t.Fatalf("process observation count %d, expected %d (%v)", count, want, err)
 		}
@@ -621,7 +646,7 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	req("GET", "/systemuserhost/scan?appid=app&ids=collected-oid", "")
 	var observedUID, observedGID int
 	var home string
-	if err := db.QueryRow("SELECT (payload->>'uid')::integer,(payload->>'gid')::integer,payload->>'home_dir' FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'system_user_oid'='collected-oid' AND payload->>'host_name'='reported'", systemUserHost).Scan(&observedUID, &observedGID, &home); err != nil || observedUID != 1011 || observedGID != 1012 || home != "/home/opsuser" {
+	if err := db.QueryRow("SELECT (payload->>'uid')::integer,(payload->>'gid')::integer,payload->>'home_dir' FROM cmdb_account_hosts WHERE payload->>'system_user_oid'='collected-oid' AND payload->>'host_name'='reported'").Scan(&observedUID, &observedGID, &home); err != nil || observedUID != 1011 || observedGID != 1012 || home != "/home/opsuser" {
 		t.Fatalf("observed account relation: %d %d %q (%v)", observedUID, observedGID, home, err)
 	}
 	seed(hostKind, "fixture-region-sync", `{"id":"fixture-region-sync","appid":"app","host_name":"region-sync","host_innerip":"192.0.2.85","enterprise_id":"tenant","region_code":"region","security_area":"area"}`)
@@ -630,11 +655,11 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	request("POST", "/migrationhost/regionSync", `["region-sync"]`, "other", "admin", -1)
 	req("POST", "/migrationhost/regionSync", `["region-sync","region-sync"]`)
 	var assigned string
-	if err := db.QueryRow("SELECT payload->>'group_id' FROM legacy_cmdb_documents WHERE kind=$1 AND id='fixture-region-sync'", hostKind).Scan(&assigned); err != nil || assigned != "area" {
+	if err := db.QueryRow("SELECT payload->>'group_id' FROM cmdb_instances WHERE kind=$1 AND id='fixture-region-sync'", hostKind).Scan(&assigned); err != nil || assigned != "area" {
 		t.Fatalf("region assignment %q (%v)", assigned, err)
 	}
 	var crossScope int
-	if err := db.QueryRow("SELECT count(*) FROM legacy_cmdb_documents WHERE kind=$1 AND id='fixture-foreign-region-sync' AND payload ? 'group_id'", hostKind).Scan(&crossScope); err != nil || crossScope != 0 {
+	if err := db.QueryRow("SELECT count(*) FROM cmdb_instances WHERE kind=$1 AND id='fixture-foreign-region-sync' AND payload ? 'group_id'", hostKind).Scan(&crossScope); err != nil || crossScope != 0 {
 		t.Fatalf("region sync changed another application's asset: %d (%v)", crossScope, err)
 	}
 	seed(cmdbAuditCatalog, "audit", `{"id":"audit","opsAppid":"app","message":"record"}`)
@@ -642,9 +667,9 @@ func TestAssetCatalogPostgres(t *testing.T) {
 		t.Fatal("log record missing")
 	}
 	request("DELETE", "/log?id=audit", "", "app", "operator", 403)
-	req("DELETE", "/log?id=audit", "")
-	if len(rows(req("GET", "/log", ""))) != 0 {
-		t.Fatal("log record remains")
+	request("DELETE", "/log?id=audit", "", "app", "admin", -1)
+	if len(rows(req("GET", "/log", ""))) != 1 {
+		t.Fatal("immutable audit log record must not be deleted")
 	}
 
 	// The real registration emits a scoped CMDB log entry for mutations.

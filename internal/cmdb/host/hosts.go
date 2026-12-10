@@ -96,9 +96,11 @@ func readHosts(ctx context.Context, q reader, app string, input doc, pg *pageInf
 		}
 	}
 
-	if err := q.QueryRowContext(ctx, "SELECT count(*) FROM legacy_cmdb_documents WHERE "+p.SQL(), p.Args...).Scan(&pg.TotalSize); err != nil {
+	total, err := countRows(ctx, q, p)
+	if err != nil {
 		return nil, err
 	}
+	pg.TotalSize = total
 	offset := int64(pg.PageNumber-1) * int64(pg.PageSize)
 	if offset+int64(pg.PageSize) > 10000 {
 		return nil, invalid("Result window is too large, from + size must be less than or equal to: [10000].")

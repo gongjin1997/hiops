@@ -37,7 +37,7 @@ func deleteTopologyNode(ctx context.Context, tx *sql.Tx, model doc) error {
 	if err = remove(ctx, tx, topology, node.str("id")); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'appId'=$2 AND payload->>'asstType'='bk_mainline'", associations, app); err != nil {
+	if _, err = tx.ExecContext(ctx, "DELETE FROM cmdb_associations WHERE payload->>'appId'=$1 AND payload->>'asstType'='bk_mainline'", app); err != nil {
 		return err
 	}
 	active := where(topology)

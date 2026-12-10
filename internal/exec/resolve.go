@@ -12,7 +12,7 @@ import (
 // it is routed to ChannelSalt so the Salt backend can validate its binding and master.
 func ResolveHostChannelsTx(ctx context.Context, tx *sql.Tx, project string, targets []Target, allowSalt bool) ([]Target, error) {
 	var hasCMDB bool
-	_ = tx.QueryRowContext(ctx, `SELECT to_regclass('legacy_cmdb_documents') IS NOT NULL`).Scan(&hasCMDB)
+	_ = tx.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL`).Scan(&hasCMDB)
 	out := make([]Target, len(targets))
 	for i, target := range targets {
 		resolved := target
@@ -22,7 +22,7 @@ func ResolveHostChannelsTx(ctx context.Context, tx *sql.Tx, project string, targ
 		if hasCMDB && resolved.HostName != "" {
 			var cmdbRetired bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
-				SELECT 1 FROM legacy_cmdb_documents
+				SELECT 1 FROM cmdb_instances
 				WHERE kind='cmdb_host_t'
 				  AND payload->>'host_name'=$1
 				  AND ($2='' OR payload->>'host_innerip'=$2)

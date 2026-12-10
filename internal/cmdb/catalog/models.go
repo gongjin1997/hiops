@@ -92,7 +92,8 @@ func (s service) list(kind string, d doc, r *http.Request) (result, error) {
 		}
 		defer tx.Rollback()
 		q = tx
-		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM legacy_cmdb_documents WHERE "+p.sql(), p.Args...).Scan(&page.TotalSize); err != nil {
+		page.TotalSize, err = countRows(ctx, tx, p)
+		if err != nil {
 			return result{}, err
 		}
 	}
@@ -221,7 +222,7 @@ func create(ctx context.Context, tx *sql.Tx, kind string, d doc, app, actor stri
 				return invalid("value cannot be null")
 			}
 			p.Args = append(p.Args, unique, d.str("groupName"))
-			p.Conditions = append(p.Conditions, "(payload->>'uniqueId'=$3 OR payload->>'groupName'=$4)")
+			p.Conditions = append(p.Conditions, fmt.Sprintf("(payload->>'uniqueId'=$%d OR payload->>'groupName'=$%d)", len(p.Args)-1, len(p.Args)))
 		} else {
 			p.match("uniqueId", unique)
 		}

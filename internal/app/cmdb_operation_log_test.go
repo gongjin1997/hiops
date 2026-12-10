@@ -46,7 +46,8 @@ func TestCMDBOperationLogPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.Exec("INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES('cmdb_log',$1,$2)", id, string(payload)); err != nil {
+		if _, err := db.Exec(`INSERT INTO audit_env_events(project_id,occurred_at,actor_type,actor_id,actor_name,action,resource_type,resource_id,outcome,detail,legacy_ref)
+ VALUES('main',now(),'user','legacy','legacy','cmdb.fixture','cmdb','/fixture','success',$1::jsonb,'cmdb_log:'||$2)`, string(payload), id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -173,7 +174,7 @@ func TestCMDBOperationLogPostgres(t *testing.T) {
 	list(admin, nil, 9)
 
 	var rawRows string
-	if err := db.QueryRow(`SELECT coalesce(string_agg(payload::text, ' '),'') FROM legacy_cmdb_documents WHERE kind='cmdb_log' AND payload ? 'resultStatus'`).Scan(&rawRows); err != nil {
+	if err := db.QueryRow(`SELECT coalesce(string_agg(detail::text, ' '),'') FROM audit_env_events WHERE legacy_ref LIKE 'cmdb_log:%' AND detail ? 'resultStatus'`).Scan(&rawRows); err != nil {
 		t.Fatal(err)
 	}
 	for _, token := range []string{"private-new-process", "private-command", "private-search", "private-spoof", `"data"`, `"ipAddress"`} {
@@ -201,11 +202,11 @@ func TestCMDBOperationLogPostgres(t *testing.T) {
 	if r := original.call(admin, "DELETE", "/log?id=other-app", "", 200); r.Status != -1 || r.Message != "删除失败" {
 		t.Fatal("could delete outside authorized application")
 	}
-	if r := original.call(admin, "DELETE", "/log?id=imported-ok", "", 200); r.Status != 200 {
-		t.Fatal("administrator could not remove imported log")
+	if r := original.call(admin, "DELETE", "/log?id=imported-ok", "", 200); r.Status != -1 || r.Message != "删除失败" {
+		t.Fatal("unified audit log deletion must be rejected to preserve immutability")
 	}
-	list(admin, url.Values{"id": {"imported-ok"}}, 0)
-	list(admin, url.Values{"operation": {"删除"}, "status": {"success"}, "methodName": {"delete"}, "resourcePath": {cmdb.Prefix + "/log"}}, 1)
+	list(admin, url.Values{"id": {"imported-ok"}}, 1, "imported-ok")
+	list(admin, url.Values{"operation": {"删除"}, "status": {"fail"}, "methodName": {"delete"}, "resourcePath": {cmdb.Prefix + "/log"}}, 2)
 	if r := original.call(admin, "DELETE", "/log?id=", "", 200); r.Status != -1 || r.Message != "required params id is blank" {
 		t.Fatal("blank log deletion must return the original message")
 	}

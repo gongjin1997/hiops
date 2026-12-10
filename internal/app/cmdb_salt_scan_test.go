@@ -71,7 +71,7 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 		t.Helper()
 		if err := targetServer.DB.QueryRow(`SELECT coalesce(payload->>'os_info',''), coalesce(payload->>'uname',''),
  coalesce((payload->>'cpu')::int,0), coalesce((payload->>'memory_size')::bigint,0), coalesce((payload->>'disk_size')::bigint,0)
- FROM legacy_cmdb_documents WHERE kind='cmdb_host_t' AND payload->>'appid'=$1 AND payload->>'host_name'=$2`,
+ FROM cmdb_instances WHERE kind='cmdb_host_t' AND payload->>'appid'=$1 AND payload->>'host_name'=$2`,
 			targetApp, name).Scan(&osInfo, &uname, &cpu, &mem, &disk); err != nil {
 			t.Fatal(err)
 		}
@@ -102,7 +102,7 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 	// 2. Clear fields & verify POST CMDB API /host/report + /host/rescan + /migrationhost/push refresh Salt inventory
 	clearInventory := func() {
 		t.Helper()
-		if _, err := s.DB.Exec(`UPDATE legacy_cmdb_documents SET payload=payload - 'os_info' - 'uname' - 'cpu' - 'memory_size' - 'disk_size'
+		if _, err := s.DB.Exec(`UPDATE cmdb_instances SET payload=payload - 'os_info' - 'uname' - 'cpu' - 'memory_size' - 'disk_size'
  WHERE kind='cmdb_host_t' AND id='cmdb-salt-asset-1'`); err != nil {
 			t.Fatal(err)
 		}

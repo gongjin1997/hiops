@@ -1451,7 +1451,7 @@ func TestNativeCMDBQueuePreservesEnvironmentAndMemberRights(t *testing.T) {
 		EXISTS(SELECT 1 FROM `+blueSchema+`.config_master_data WHERE payload->'sourceObj'->>'data'='scoped-tenant' AND payload->>'appId'=$1)
 		AND NOT EXISTS(SELECT 1 FROM config_master_data WHERE payload->'sourceObj'->>'data'='scoped-tenant')
 		AND NOT EXISTS(SELECT 1 FROM `+greenSchema+`.config_master_data WHERE payload->'sourceObj'->>'data'='scoped-tenant')
-		AND NOT EXISTS(SELECT 1 FROM `+blueSchema+`.legacy_cmdb_documents WHERE kind='cmdb_m_tenant_t')`, blue).Scan(&owned)
+		AND NOT EXISTS(SELECT 1 FROM `+blueSchema+`.cmdb_instances WHERE kind='cmdb_m_tenant_t')`, blue).Scan(&owned)
 	if err != nil || !owned {
 		t.Fatalf("master data was not isolated or still created CMDB copy: %v", err)
 	}

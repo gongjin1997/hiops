@@ -19,7 +19,7 @@ func (s service) resetAssetInitialization(w http.ResponseWriter, r *http.Request
 	out, err := assetWrite(s, r, func(ctx context.Context, tx *sql.Tx, app, _ string) (result, error) {
 		// Keep the published status document and its other fields so the
 		// initialization route can run again with its original identity.
-		if _, err := tx.ExecContext(ctx, `UPDATE legacy_cmdb_documents
+		if _, err := tx.ExecContext(ctx, `UPDATE cmdb_instances
  SET payload=CASE WHEN jsonb_exists(payload,'syncStatus')
  THEN (payload - 'lastUpdatedDate') || jsonb_build_object('syncStatus',0)
  ELSE payload END || jsonb_build_object('sync_status',0,'last_updated_date',$3::text)

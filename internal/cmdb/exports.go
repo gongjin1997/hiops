@@ -12,6 +12,7 @@ import (
 
 const (
 	Schema                       = catalog.Schema
+	SplitSchema                  = catalog.SplitSchema
 	RolePath                     = catalog.RolePath
 	HostListPath                 = catalog.HostListPath
 	RegionRuleSchema             = catalog.RegionRuleSchema

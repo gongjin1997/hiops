@@ -48,7 +48,7 @@ func TestNodeSupervisorInstallsUpgradesRollsBackPostgres(t *testing.T) {
  VALUES('provision-fixture','main','provision-node','staging','127.0.0.8',$1)`, releaseHash([]byte(secret))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO legacy_cmdb_documents(kind,id,payload)
+	if _, err := db.Exec(`INSERT INTO cmdb_instances(kind,id,payload)
 VALUES ('cmdb_host_t','provision-asset','{"id":"provision-asset","appid":"main","host_name":"provision-node","host_innerip":"127.0.0.8"}')`); err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ VALUES ('cmdb_host_t','provision-asset','{"id":"provision-asset","appid":"main",
 	wait("local inventory from installed Go Agent", func() bool {
 		var state string
 		return db.QueryRowContext(ctx, `SELECT coalesce(payload->>'agent_status','')
-FROM legacy_cmdb_documents WHERE kind='cmdb_host_t' AND id='provision-asset'`).Scan(&state) == nil && state == "true"
+FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='provision-asset'`).Scan(&state) == nil && state == "true"
 	})
 	var installed agentInstallResponse
 	identityRequest(t, router, "POST", hostInstall, body, admin, 200, &installed)
@@ -962,7 +962,7 @@ func TestCMDBExistingHostEnrollmentPostgres(t *testing.T) {
 	}
 	createAsset := func(db *sql.DB, app, id string) {
 		t.Helper()
-		_, err := db.Exec(`INSERT INTO legacy_cmdb_documents(kind,id,payload)
+		_, err := db.Exec(`INSERT INTO cmdb_instances(kind,id,payload)
  VALUES('cmdb_host_t',$1,jsonb_build_object('id',$1::text,'appid',$2::text,'host_name',$3::text,'host_innerip',$4::text,
  'agent',false,'agent_status','false','status',false,'remark','retain manually managed field'))`, id, app, name, address)
 		if err != nil {
@@ -973,7 +973,7 @@ func TestCMDBExistingHostEnrollmentPostgres(t *testing.T) {
 		t.Helper()
 		var state, remarks string
 		if err := db.QueryRow(`SELECT payload->>'agent_status',payload->>'remark'
- FROM legacy_cmdb_documents WHERE id=$1 AND kind='cmdb_host_t'`, id).Scan(&state, &remarks); err != nil || state != wanted || remarks != "retain manually managed field" {
+ FROM cmdb_instances WHERE id=$1 AND kind='cmdb_host_t'`, id).Scan(&state, &remarks); err != nil || state != wanted || remarks != "retain manually managed field" {
 			t.Fatalf("wrong CMDB projection for %s: state=%q remark=%q error=%v", id, state, remarks, err)
 		}
 	}
@@ -1027,7 +1027,7 @@ func TestCMDBExistingHostEnrollmentPostgres(t *testing.T) {
 
 	const otherSecret = "other-host-credential-generated-locally"
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", isolated.Token, enrollmentClaim(isolated, digest, otherSecret)), 200)
-	if _, err := otherDB.Exec("DELETE FROM legacy_cmdb_documents WHERE kind='cmdb_host_t' AND id='isolated-asset'"); err != nil {
+	if _, err := otherDB.Exec("DELETE FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='isolated-asset'"); err != nil {
 		t.Fatal(err)
 	}
 	createAsset(otherDB, nextEnv, "replacement-asset")

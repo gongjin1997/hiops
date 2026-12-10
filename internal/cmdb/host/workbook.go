@@ -30,7 +30,8 @@ func hostHeaders(ctx context.Context, q reader, app string) (doc, error) {
 		return row, err
 	}
 	if app != systemApp {
-		p.Args[1] = systemApp
+		p = where(headerCatalog)
+		p.Match("appid", systemApp)
 		return first(ctx, q, p)
 	}
 	return nil, nil

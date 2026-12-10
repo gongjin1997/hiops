@@ -84,9 +84,11 @@ func assetPredicate(c assetCatalog, app string, params doc) predicate {
 func assetList(ctx context.Context, q reader, p predicate, order string, pg *pageInfo) (result, error) {
 	limit, offset := searchLimit, 0
 	if pg != nil {
-		if err := q.QueryRowContext(ctx, "SELECT count(*) FROM legacy_cmdb_documents WHERE "+p.sql(), p.Args...).Scan(&pg.TotalSize); err != nil {
+		total, err := countRows(ctx, q, p)
+		if err != nil {
 			return result{}, err
 		}
+		pg.TotalSize = total
 		limit, offset = pg.PageSize, pg.Start
 		if limit > 10000 || offset > 10000-limit {
 			return result{}, invalid("Result window is too large, from + size must be less than or equal to: [10000].")
@@ -267,7 +269,7 @@ func (s service) namedAsset(c assetCatalog, w http.ResponseWriter, r *http.Reque
 						return result{}, invalid(stored.str("name") + " exist user host,please delete it first. ")
 					}
 				} else {
-					if _, err := tx.ExecContext(ctx, "DELETE FROM legacy_cmdb_documents WHERE kind=$1 AND payload->>'appid'=$2 AND payload->>'process_id'=$3", hostProcessCatalog, app, stored.str("process_id")); err != nil {
+					if _, err := tx.ExecContext(ctx, "DELETE FROM cmdb_processes WHERE kind=$1 AND payload->>'appid'=$2 AND payload->>'process_id'=$3", hostProcessCatalog, app, stored.str("process_id")); err != nil {
 						return result{}, err
 					}
 				}
