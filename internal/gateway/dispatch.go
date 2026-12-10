@@ -18,6 +18,7 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/outbound"
 )
 
@@ -180,7 +181,12 @@ func (d dispatcher) serve(w http.ResponseWriter, r *http.Request, mode string) {
 		} else {
 			req.Header = call.headers
 			if mode != "checkOut" {
-				if e = NewStore(d.db).beginRequestInfo(r.Context(), id, r.PathValue("project"), r.Header.Get("appid"), "user", r.Header.Get("userid"), call.id, call.ruleName, call.method, reqPath, start); e != nil {
+				callerType := dispatchCallerType(r)
+				appToRecord := r.Header.Get("appid")
+				if callerType == iam.SubjectServiceAccount {
+					appToRecord = ""
+				}
+				if e = NewStore(d.db).beginRequestInfo(r.Context(), id, r.PathValue("project"), appToRecord, callerType, r.Header.Get("userid"), call.id, call.ruleName, call.method, reqPath, start); e != nil {
 					http.Error(w, "无法登记调用，未请求上游", http.StatusServiceUnavailable)
 					return
 				}
@@ -540,10 +546,20 @@ ORDER BY id LIMIT 1`, rule.RouterID).Scan(&prefix, &domain)
 	return address, nil
 }
 
+func dispatchCallerType(r *http.Request) string {
+	if r.Header.Get("X-HiOPS-Subject-Type") == iam.SubjectServiceAccount {
+		return iam.SubjectServiceAccount
+	}
+	return iam.SubjectUser
+}
+
 func (d dispatcher) rule(r *http.Request, key string) (resolvedRule, string, error) {
 	ctx := r.Context()
 	appID := r.Header.Get("appid")
 	userID := r.Header.Get("userid")
+	callerType := dispatchCallerType(r)
+	saName := r.Header.Get("X-HiOPS-SA-Name")
+	claimedCallerApp := strings.TrimSpace(r.Header.Get("X-Caller-App"))
 	var row resolvedRule
 	var queryKeysRaw, uriVarsRaw, paramsRaw, authAppsRaw, authSAsRaw []byte
 	const find = `
@@ -553,12 +569,8 @@ SELECT id, name, app_id, upstream_alias, router_id, router_url, method, target_u
 FROM gateway_rules
 WHERE rule_kind = 'api'
   AND (app_key = $1 OR (id = $1 AND app_key = '') OR (name = $1 AND name <> ''))
-  AND (NOT need_authorize
-       OR app_id = $2
-       OR auth_app_ids @> jsonb_build_array(jsonb_build_object('appid', $2::text))
-       OR ($3 <> '' AND auth_service_accounts @> to_jsonb($3::text)))
 ORDER BY (app_id = $2) DESC NULLS LAST, id LIMIT 1`
-	e := d.db.QueryRowContext(ctx, find, key, appID, userID).Scan(
+	e := d.db.QueryRowContext(ctx, find, key, appID).Scan(
 		&row.ID, &row.Name, &row.AppID, &row.UpstreamAlias, &row.RouterID, &row.RouterURL,
 		&row.Method, &row.TargetURL, &row.FixedPath,
 		&queryKeysRaw, &row.StrictQueryKeys, &uriVarsRaw, &paramsRaw,
@@ -579,6 +591,17 @@ ORDER BY (app_id = $2) DESC NULLS LAST, id LIMIT 1`
 	_ = json.Unmarshal(paramsRaw, &row.Parameters)
 	_ = json.Unmarshal(authAppsRaw, &row.AuthAppIDs)
 	_ = json.Unmarshal(authSAsRaw, &row.AuthServiceAccounts)
+	actor := httpx.Actor{ID: userID}
+	if callerType == iam.SubjectServiceAccount && saName != "" {
+		actor.Username = "sa:" + saName
+	}
+	if err := authorizeExternalCaller(row, callerType, actor, appID, claimedCallerApp); err != nil {
+		var re *httpx.ReleaseError
+		if errors.As(err, &re) {
+			return row, "", dispatchError{re.Status, re.Message}
+		}
+		return row, "", dispatchError{403, err.Error()}
+	}
 	address, err := resolveRuleAddress(ctx, d.db, row)
 	if err != nil {
 		return row, "", err
@@ -605,8 +628,13 @@ func (d dispatcher) reserve(ctx context.Context, app, ruleID string, perMin, per
 func (d dispatcher) record(r *http.Request, call dispatchRequest, id string, start time.Time, status, upstreamStatus int, keepData, router, logRequest bool) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 4*time.Second)
 	defer cancel()
+	callerType := dispatchCallerType(r)
+	appToRecord := r.Header.Get("appid")
+	if callerType == iam.SubjectServiceAccount {
+		appToRecord = ""
+	}
 	for {
-		err := d.recordOnce(ctx, r.PathValue("project"), r.Header.Get("appid"), r.Header.Get("userid"), call, id, start, status, upstreamStatus, keepData, router, logRequest)
+		err := d.recordOnce(ctx, r.PathValue("project"), appToRecord, callerType, r.Header.Get("userid"), call, id, start, status, upstreamStatus, keepData, router, logRequest)
 		var pg *pq.Error
 		if !errors.As(err, &pg) || pg.Code != "40001" && pg.Code != "40P01" {
 			return err
@@ -619,7 +647,7 @@ func (d dispatcher) record(r *http.Request, call dispatchRequest, id string, sta
 	}
 }
 
-func (d dispatcher) recordOnce(ctx context.Context, project, app, userID string, call dispatchRequest, id string, start time.Time, status, upstreamStatus int, keepData, router, logRequest bool) error {
+func (d dispatcher) recordOnce(ctx context.Context, project, app, callerType, userID string, call dispatchRequest, id string, start time.Time, status, upstreamStatus int, keepData, router, logRequest bool) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -637,7 +665,7 @@ func (d dispatcher) recordOnce(ctx context.Context, project, app, userID string,
 	}
 	s := WithTx(tx)
 	if logRequest {
-		if err = s.recordRequestInfo(ctx, id, project, app, "user", userID, call.id, call.ruleName, call.method, dest, status, upstreamStatus, &elapsed, start, call.limit); err != nil {
+		if err = s.recordRequestInfo(ctx, id, project, app, callerType, userID, call.id, call.ruleName, call.method, dest, status, upstreamStatus, &elapsed, start, call.limit); err != nil {
 			return err
 		}
 	}

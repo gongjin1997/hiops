@@ -178,21 +178,49 @@ func (s *Service) project(w http.ResponseWriter, r *http.Request, minRole string
 		}
 		return a, true
 	}
-	a, ok := s.actor(w, r)
-	if !ok {
-		return a, false
+	var a Actor
+	subjectType := SubjectUser
+	if _, ok := IsIAMBearerToken(r.Header.Get("Authorization")); ok {
+		bt, err := s.authenticateBearerToken(r)
+		if errors.Is(err, sql.ErrNoRows) {
+			fail(w, 401, "访问令牌无效或已过期")
+			return Actor{}, false
+		}
+		if err != nil {
+			internalError(w, err)
+			return Actor{}, false
+		}
+		a = bt.Actor
+		if bt.OwnerType != "" {
+			subjectType = bt.OwnerType
+		}
+	} else {
+		var ok bool
+		a, ok = s.actor(w, r)
+		if !ok {
+			return a, false
+		}
 	}
-	err := s.DB.QueryRowContext(r.Context(), "SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2", project, a.ID).Scan(&a.Role)
+	var err error
+	if subjectType == SubjectUser {
+		err = s.DB.QueryRowContext(r.Context(), "SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2", project, a.ID).Scan(&a.Role)
+	} else {
+		err = sql.ErrNoRows
+	}
 	if errors.Is(err, sql.ErrNoRows) {
-		// Fall back to IAM bindings (direct or group) when no legacy memberships row exists.
-		groups, gErr := subjectGroups(r.Context(), s.DB, SubjectUser, a.ID)
+		// Fall back to IAM bindings (direct or group) for custom roles or service accounts.
+		var groups []string
+		var gErr error
+		if subjectType == SubjectUser {
+			groups, gErr = subjectGroups(r.Context(), s.DB, SubjectUser, a.ID)
+		}
 		if gErr == nil {
-			envCodes, bErr := loadEnvScopeRoles(r.Context(), s.DB, SubjectUser, a.ID, groups, project)
+			envCodes, bErr := loadEnvScopeRoles(r.Context(), s.DB, subjectType, a.ID, groups, project)
 			if bErr == nil && len(envCodes) > 0 {
 				a.Role = EffectiveRoleLabel(highestRoleCode(envCodes), envCodes[RoleEnvAdmin])
 				err = nil
 			} else if bErr == nil {
-				if hasAny, hErr := subjectHasAnyEnvBinding(r.Context(), s.DB, SubjectUser, a.ID, groups, project); hErr == nil && hasAny {
+				if hasAny, hErr := subjectHasAnyEnvBinding(r.Context(), s.DB, subjectType, a.ID, groups, project); hErr == nil && hasAny {
 					// Application-only or resource-only bindings grant base entry as viewer;
 					// application/resource handlers verify exact target scope.
 					a.Role = "viewer"

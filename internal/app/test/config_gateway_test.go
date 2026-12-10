@@ -1061,7 +1061,6 @@ CREATE TEMP TABLE legacy_runtime_rate (app_id text NOT NULL, api_id text NOT NUL
 	var viaNative map[string]any
 	reqNat := httptest.NewRequest("GET", gwBase+"/invoke/migrated-legacy-rule?page=2", nil)
 	reqNat.AddCookie(admin)
-	reqNat.Header.Set("X-Caller-App", "partner-app")
 	recNat := httptest.NewRecorder()
 	h.ServeHTTP(recNat, reqNat)
 	if recNat.Code != 200 {
@@ -1087,20 +1086,22 @@ CREATE TEMP TABLE legacy_runtime_rate (app_id text NOT NULL, api_id text NOT NUL
 		t.Fatalf("forwarding mismatch between native (%v) and legacy (%v)", viaNative, viaLegacy)
 	}
 
-	// Verify unauthorized external caller app is rejected (403) on migrated rule.
-	reqBadApp := httptest.NewRequest("GET", gwBase+"/invoke/migrated-legacy-rule", nil)
-	reqBadApp.AddCookie(admin)
-	reqBadApp.Header.Set("X-Caller-App", "unauthorized-partner")
-	recBadApp := httptest.NewRecorder()
-	h.ServeHTTP(recBadApp, reqBadApp)
-	if recBadApp.Code != 403 {
-		t.Fatalf("expected 403 for unauthorized external app, got %d: %s", recBadApp.Code, recBadApp.Body.String())
+	// Verify spoofed X-Caller-App mismatched with platform-determined app is rejected (403).
+	for _, spoof := range []string{"partner-app", "unauthorized-partner"} {
+		reqBadApp := httptest.NewRequest("GET", gwBase+"/invoke/migrated-legacy-rule", nil)
+		reqBadApp.AddCookie(admin)
+		reqBadApp.Header.Set("X-Caller-App", spoof)
+		recBadApp := httptest.NewRecorder()
+		h.ServeHTTP(recBadApp, reqBadApp)
+		if recBadApp.Code != 403 {
+			t.Fatalf("expected 403 for spoofed X-Caller-App=%q, got %d: %s", spoof, recBadApp.Code, recBadApp.Body.String())
+		}
 	}
 
 	// Verify unified rate limit (perMinute=2) triggers 429 on 3rd call by same actor.
 	reqNat2 := httptest.NewRequest("GET", gwBase+"/invoke/migrated-legacy-rule?page=3", nil)
 	reqNat2.AddCookie(admin)
-	reqNat2.Header.Set("X-Caller-App", "partner-app")
+	reqNat2.Header.Set("X-Caller-App", "main")
 	recNat2 := httptest.NewRecorder()
 	h.ServeHTTP(recNat2, reqNat2)
 	if recNat2.Code != 200 {
@@ -1108,7 +1109,6 @@ CREATE TEMP TABLE legacy_runtime_rate (app_id text NOT NULL, api_id text NOT NUL
 	}
 	reqNat3 := httptest.NewRequest("GET", gwBase+"/invoke/migrated-legacy-rule?page=4", nil)
 	reqNat3.AddCookie(admin)
-	reqNat3.Header.Set("X-Caller-App", "partner-app")
 	recNat3 := httptest.NewRecorder()
 	h.ServeHTTP(recNat3, reqNat3)
 	if recNat3.Code != 429 {
@@ -1467,4 +1467,174 @@ func TestNativeCMDBQueuePreservesEnvironmentAndMemberRights(t *testing.T) {
 	}
 	// Push endpoint is permanently removed.
 	identityRequest(t, legacy, "POST", metadata+"/pushCmdb", map[string]string{"sourceId": source.Data}, workerCookie, 404, nil)
+}
+
+func TestGatewayExternalCallerAuthAndLegacyParityPostgres(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "path": r.URL.Path})
+	}))
+	defer upstream.Close()
+
+	s, h := projectionServer(t, Options{})
+	admin := loginProjectionUser(t, h, "admin")
+	envDB := mainEnvDB(t, s)
+	gwBase := testNativeAPI + "/environments/main/gateway"
+
+	identityRequest(t, h, "POST", gwBase+"/upstreams", map[string]any{
+		"alias": "billing-svc", "name": "计费上游", "baseUrl": upstream.URL,
+	}, admin, 201, nil)
+
+	createSA := func(name string) (string, string) {
+		t.Helper()
+		var sa struct {
+			ID string `json:"id"`
+		}
+		identityRequest(t, h, "POST", testNativeAPI+"/system/service-accounts", map[string]any{
+			"name": name, "description": "issue 18 parity",
+		}, admin, 201, &sa)
+		identityRequest(t, h, "POST", testNativeAPI+"/environments/main/bindings", map[string]any{
+			"subjectType": "service_account", "subjectId": sa.ID,
+			"role": "env_operator", "scopeType": "environment",
+		}, admin, 201, nil)
+		var tok struct {
+			Token string `json:"token"`
+		}
+		identityRequest(t, h, "POST", testNativeAPI+"/system/service-accounts/"+sa.ID+"/tokens", map[string]any{
+			"name": "tok", "expiresInDays": 7,
+		}, admin, 201, &tok)
+		return sa.ID, tok.Token
+	}
+	saAllowedID, saAllowedTok := createSA("gw-parity-allowed")
+	_, saDeniedTok := createSA("gw-parity-denied")
+
+	saveRule := func(id, appKey, ownerApp string, needAuth bool, authApps, authSAs []string) {
+		t.Helper()
+		authAppObjs := make([]map[string]*string, 0, len(authApps))
+		for _, a := range authApps {
+			v := a
+			authAppObjs = append(authAppObjs, map[string]*string{"appid": &v})
+		}
+		authAppsJSON, _ := json.Marshal(authAppObjs)
+		authSAsJSON, _ := json.Marshal(authSAs)
+		if _, err := envDB.Exec(`
+INSERT INTO gateway_rules(
+ id, rule_kind, app_id, app_key, name, upstream_alias, method, target_url, fixed_path,
+ need_authorize, auth_app_ids, auth_service_accounts, enabled
+) VALUES($1,'api',$2,$3,$1,'billing-svc','GET','svc://billing-svc/v1/echo','/v1/echo',$4,$5::jsonb,$6::jsonb,true)`,
+			id, ownerApp, appKey, needAuth, string(authAppsJSON), string(authSAsJSON)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 5 rules covering open, owner-app match, foreign owner-app without/with authApp/authSA.
+	saveRule("r-open", "k-open", "billing", false, nil, nil)
+	saveRule("r-main-owner", "k-main-owner", "main", true, nil, nil)
+	saveRule("r-billing-only", "k-billing-only", "billing", true, []string{"partner"}, nil)
+	saveRule("r-billing-auth-main", "k-billing-auth-main", "billing", true, []string{"main"}, nil)
+	saveRule("r-billing-auth-sa", "k-billing-auth-sa", "billing", true, []string{"partner"}, []string{saAllowedID})
+
+	invokeNative := func(ruleID string, cookie *http.Cookie, token, callerHeader string) int {
+		req := httptest.NewRequest("GET", gwBase+"/invoke/"+ruleID, nil)
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if callerHeader != "" {
+			req.Header.Set("X-Caller-App", callerHeader)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	invokeLegacy := func(appKey string, cookie *http.Cookie, token, callerHeader string) int {
+		req := httptest.NewRequest("GET", gateway.DispatchPrefix+"v1/echo", nil)
+		req.Header.Set("appkey", appKey)
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if callerHeader != "" {
+			req.Header.Set("X-Caller-App", callerHeader)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	type testCase struct {
+		name         string
+		ruleID       string
+		appKey       string
+		cookie       *http.Cookie
+		token        string
+		callerHeader string
+		wantStatus   int
+	}
+	cases := []testCase{
+		// 1. Open rule (needAuthorize=false): allowed without spoofed header, rejected if header mismatches platform app.
+		{"open/user/no-header", "r-open", "k-open", admin, "", "", 200},
+		{"open/user/matching-header", "r-open", "k-open", admin, "", "main", 200},
+		{"open/user/spoofed-header", "r-open", "k-open", admin, "", "billing", 403},
+		{"open/sa-allowed/no-header", "r-open", "k-open", nil, saAllowedTok, "", 200},
+		{"open/sa-denied/no-header", "r-open", "k-open", nil, saDeniedTok, "", 200},
+		{"open/sa-denied/spoofed-header", "r-open", "k-open", nil, saDeniedTok, "billing", 403},
+
+		// 2. needAuthorize=true, owner=main, no SA list: user allowed, SA denied even with X-Caller-App: main!
+		{"main-owner/user/no-header", "r-main-owner", "k-main-owner", admin, "", "", 200},
+		{"main-owner/sa-denied/no-header", "r-main-owner", "k-main-owner", nil, saDeniedTok, "", 403},
+		{"main-owner/sa-denied/spoof-main", "r-main-owner", "k-main-owner", nil, saDeniedTok, "main", 403},
+		{"main-owner/sa-allowed/no-header", "r-main-owner", "k-main-owner", nil, saAllowedTok, "", 403},
+
+		// 3. needAuthorize=true, owner=billing, authApps=[partner]: user in env=main MUST be rejected even with no header or spoofed billing!
+		{"billing-only/user/no-header", "r-billing-only", "k-billing-only", admin, "", "", 403},
+		{"billing-only/user/spoof-billing", "r-billing-only", "k-billing-only", admin, "", "billing", 403},
+		{"billing-only/user/spoof-partner", "r-billing-only", "k-billing-only", admin, "", "partner", 403},
+		{"billing-only/sa-denied/spoof-billing", "r-billing-only", "k-billing-only", nil, saDeniedTok, "billing", 403},
+		{"billing-only/sa-allowed/spoof-partner", "r-billing-only", "k-billing-only", nil, saAllowedTok, "partner", 403},
+
+		// 4. needAuthorize=true, owner=billing, authApps=[main]: user in env=main allowed with no header, SA still denied!
+		{"billing-auth-main/user/no-header", "r-billing-auth-main", "k-billing-auth-main", admin, "", "", 200},
+		{"billing-auth-main/user/spoof-billing", "r-billing-auth-main", "k-billing-auth-main", admin, "", "billing", 403},
+		{"billing-auth-main/sa-denied/no-header", "r-billing-auth-main", "k-billing-auth-main", nil, saDeniedTok, "", 403},
+		{"billing-auth-main/sa-denied/spoof-main", "r-billing-auth-main", "k-billing-auth-main", nil, saDeniedTok, "main", 403},
+
+		// 5. needAuthorize=true, owner=billing, authSAs=[saAllowed]: saAllowed allowed with no header, saDenied and user denied!
+		{"billing-auth-sa/sa-allowed/no-header", "r-billing-auth-sa", "k-billing-auth-sa", nil, saAllowedTok, "", 200},
+		{"billing-auth-sa/sa-allowed/spoof-billing", "r-billing-auth-sa", "k-billing-auth-sa", nil, saAllowedTok, "billing", 403},
+		{"billing-auth-sa/sa-denied/no-header", "r-billing-auth-sa", "k-billing-auth-sa", nil, saDeniedTok, "", 403},
+		{"billing-auth-sa/sa-denied/spoof-partner", "r-billing-auth-sa", "k-billing-auth-sa", nil, saDeniedTok, "partner", 403},
+		{"billing-auth-sa/user/no-header", "r-billing-auth-sa", "k-billing-auth-sa", admin, "", "", 403},
+	}
+
+	for _, tc := range cases {
+		gotNative := invokeNative(tc.ruleID, tc.cookie, tc.token, tc.callerHeader)
+		gotLegacy := invokeLegacy(tc.appKey, tc.cookie, tc.token, tc.callerHeader)
+		if gotNative != tc.wantStatus {
+			t.Errorf("%s: native invoke got %d, want %d", tc.name, gotNative, tc.wantStatus)
+		}
+		if gotLegacy != tc.wantStatus {
+			t.Errorf("%s: legacy dispatch got %d, want %d", tc.name, gotLegacy, tc.wantStatus)
+		}
+		if gotNative != gotLegacy {
+			t.Errorf("%s: parity mismatch native=%d legacy=%d", tc.name, gotNative, gotLegacy)
+		}
+	}
+
+	// Verify gateway_calls records platform-determined app_id & caller_type (never spoofed header values).
+	var userApp, saApp string
+	var userCalls, saCalls, badAppCalls int
+	if err := envDB.QueryRow(`SELECT count(*), coalesce(min(app_id),'') FROM gateway_calls WHERE rule_id='r-billing-auth-main' AND caller_type='user'`).Scan(&userCalls, &userApp); err != nil || userCalls != 2 || userApp != "main" {
+		t.Fatalf("expected 2 user calls with app_id='main', got count=%d app=%q err=%v", userCalls, userApp, err)
+	}
+	if err := envDB.QueryRow(`SELECT count(*), coalesce(min(app_id),'') FROM gateway_calls WHERE rule_id='r-billing-auth-sa' AND caller_type='service_account' AND caller_id=$1`, saAllowedID).Scan(&saCalls, &saApp); err != nil || saCalls != 2 || saApp != "" {
+		t.Fatalf("expected 2 service_account calls with app_id='', got count=%d app=%q err=%v", saCalls, saApp, err)
+	}
+	if err := envDB.QueryRow(`SELECT count(*) FROM gateway_calls WHERE app_id IN ('billing','partner')`).Scan(&badAppCalls); err != nil || badAppCalls != 0 {
+		t.Fatalf("spoofed X-Caller-App leaked into gateway_calls: count=%d err=%v", badAppCalls, err)
+	}
 }

@@ -92,7 +92,16 @@ func (s *Server) legacyAccess(next http.Handler) http.Handler {
 			fail(w, 403, "管理证书或导出内容需要环境管理员权限")
 			return
 		}
+		r.Header.Del("X-HiOPS-Role")
+		r.Header.Del("X-HiOPS-Subject-Type")
+		r.Header.Del("X-HiOPS-SA-Name")
 		r.Header.Set("X-HiOPS-Role", a.Role)
+		if strings.HasPrefix(a.Username, "sa:") {
+			r.Header.Set("X-HiOPS-Subject-Type", iam.SubjectServiceAccount)
+			r.Header.Set("X-HiOPS-SA-Name", strings.TrimPrefix(a.Username, "sa:"))
+		} else {
+			r.Header.Set("X-HiOPS-Subject-Type", iam.SubjectUser)
+		}
 		r.Header.Del("X-USER-APPID")
 		r.Header.Del("X-USER-APPNAME")
 		r.Header.Set("appid", s.legacyAppID())

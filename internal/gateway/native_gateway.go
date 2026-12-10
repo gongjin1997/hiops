@@ -1461,38 +1461,43 @@ func (s *NativeService) getCallAPI(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, item)
 }
 
-func authorizeExternalCaller(rule resolvedRule, subjectType string, actor httpx.Actor, callerApp string) error {
-	if !rule.NeedAuthorize {
-		return nil
-	}
-	appAuthorized := func(app string) bool {
-		if app == "" {
-			return false
-		}
-		if rule.AppID != "" && app == rule.AppID {
-			return true
-		}
-		for _, entry := range rule.AuthAppIDs {
-			if entry != nil && entry["appid"] != nil && *entry["appid"] == app {
-				return true
-			}
-		}
-		return false
-	}
+func authorizeExternalCaller(rule resolvedRule, subjectType string, actor httpx.Actor, envAppID, claimedCallerApp string) error {
+	claimedCallerApp = strings.TrimSpace(claimedCallerApp)
 	if subjectType == iam.SubjectServiceAccount {
+		// Service accounts do not have a platform-registered app binding; never accept
+		// client-supplied X-Caller-App to grant or spoof app identity (方案 6.9 / 问题 18).
+		if claimedCallerApp != "" {
+			return &httpx.ReleaseError{Status: 403, Message: "服务账号调用不允许通过请求头声明应用"}
+		}
+		if !rule.NeedAuthorize {
+			return nil
+		}
 		saName := strings.TrimPrefix(actor.Username, "sa:")
 		if slices.Contains(rule.AuthServiceAccounts, actor.ID) || (saName != "" && slices.Contains(rule.AuthServiceAccounts, saName)) {
 			return nil
 		}
-		if callerApp != "" && appAuthorized(callerApp) {
-			return nil
-		}
 		return &httpx.ReleaseError{Status: 403, Message: "当前服务账号未获该对外接口调用授权"}
 	}
-	if callerApp != "" && !appAuthorized(callerApp) {
+	// User session caller app is ALWAYS the platform-determined environment app.
+	// If X-Caller-App is supplied for compatibility, it must match the platform-determined app.
+	if claimedCallerApp != "" && claimedCallerApp != envAppID {
+		return &httpx.ReleaseError{Status: 403, Message: "请求头声明的调用方应用与当前环境应用不符"}
+	}
+	if !rule.NeedAuthorize {
+		return nil
+	}
+	if envAppID == "" {
 		return &httpx.ReleaseError{Status: 403, Message: "当前应用未获该对外接口调用授权"}
 	}
-	return nil
+	if rule.AppID != "" && envAppID == rule.AppID {
+		return nil
+	}
+	for _, entry := range rule.AuthAppIDs {
+		if entry != nil && entry["appid"] != nil && *entry["appid"] == envAppID {
+			return nil
+		}
+	}
+	return &httpx.ReleaseError{Status: 403, Message: "当前应用未获该对外接口调用授权"}
 }
 
 func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
@@ -1581,7 +1586,7 @@ ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
 			httpErr = &httpx.ReleaseError{Status: 409, Message: "接口规则已停用"}
 			return nil
 		}
-		if err := authorizeExternalCaller(rule, callerType, a, callerApp); err != nil {
+		if err := authorizeExternalCaller(rule, callerType, a, envAppID, callerApp); err != nil {
 			httpErr = err
 			return nil
 		}
@@ -1671,9 +1676,9 @@ ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
 			}
 		}
 		callID = store.UID()
-		appToRecord := callerApp
-		if appToRecord == "" {
-			appToRecord = envAppID
+		appToRecord := envAppID
+		if callerType == iam.SubjectServiceAccount {
+			appToRecord = ""
 		}
 		return WithTx(tx).beginRequestInfo(ctx, callID, p, appToRecord, callerType, a.ID, rule.ID, rule.Name, r.Method, dest.EscapedPath(), time.Now())
 	})

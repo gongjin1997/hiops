@@ -91,9 +91,7 @@ const environmentColumns = `p.id,p.name,p.environment_class,
  COALESCE(p.environment_default_target,(SELECT e.slug FROM env_targets e WHERE e.project_id=p.id
  ORDER BY CASE e.slug WHEN 'staging' THEN 0 WHEN 'development' THEN 1 WHEN 'production' THEN 3 ELSE 2 END,e.slug LIMIT 1),'')`
 
-const accessibleEnvironments = `WITH user_env_roles AS (
- SELECT project_id, role FROM iam_memberships WHERE user_id=$1
- UNION ALL
+const accessibleEnvironments = `WITH subject_env_roles AS (
  SELECT b.scope_env_id AS project_id,
   CASE WHEN b.scope_type='environment' THEN
    CASE r.code WHEN 'env_admin' THEN 'admin' WHEN 'env_operator' THEN 'operator' WHEN 'env_auditor' THEN 'auditor' ELSE 'viewer' END
@@ -101,20 +99,23 @@ const accessibleEnvironments = `WITH user_env_roles AS (
  FROM iam_bindings b
  JOIN iam_roles r ON r.id=b.role_id
  WHERE b.scope_type IN ('environment','application','resource') AND b.scope_env_id<>''
-   AND ((b.subject_type='user' AND b.subject_id=$1)
-     OR (b.subject_type='group' AND b.subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id=$1)))
+   AND (
+     (EXISTS(SELECT 1 FROM iam_users u WHERE u.id=$1 AND ` + activeLocalAccount + `)
+       AND ((b.subject_type='user' AND b.subject_id=$1)
+         OR (b.subject_type='group' AND b.subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id=$1))))
+     OR (EXISTS(SELECT 1 FROM iam_service_accounts sa WHERE sa.id=$1 AND sa.enabled=true)
+       AND b.subject_type='service_account' AND b.subject_id=$1)
+   )
 ),
 effective_envs AS (
  SELECT DISTINCT ON (project_id) project_id, role
- FROM user_env_roles
+ FROM subject_env_roles
  ORDER BY project_id, CASE role WHEN 'admin' THEN 3 WHEN 'operator' THEN 2 WHEN 'auditor' THEN 1 ELSE 0 END DESC
 )
 SELECT ` + environmentColumns + `,m.role
  FROM effective_envs m JOIN env_environments p ON p.id=m.project_id
- JOIN iam_users u ON u.id=$1
  LEFT JOIN iam_sessions current_session ON current_session.token_hash=$2
- AND current_session.user_id=u.id AND current_session.expires_at>clock_timestamp()
- WHERE ` + activeLocalAccount + `
+ AND current_session.user_id=$1 AND current_session.expires_at>clock_timestamp()
  ORDER BY (p.id=current_session.environment_id) DESC NULLS LAST, (p.id=$3) DESC, p.name,p.id`
 
 const systemEnvironmentColumns = environmentColumns + `,COALESCE(m.role,''),p.environment_description,p.default_target_protected,p.maintenance_readonly,p.change_approval_required,p.environment_revision,p.local_deployment_parameters`

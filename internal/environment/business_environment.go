@@ -90,9 +90,27 @@ func (s *Service) businessEnvironment(r *http.Request, actor string) (environmen
 	if id == "" {
 		return environmentView{}, sql.ErrNoRows
 	}
-	row := s.DB.QueryRowContext(r.Context(), `SELECT `+environmentColumns+`,m.role
- FROM iam_memberships m JOIN env_environments p ON p.id=m.project_id JOIN iam_users u ON u.id=m.user_id
- WHERE m.user_id=$1 AND p.id=$2 AND `+activeLocalAccount, actor, id)
+	row := s.DB.QueryRowContext(r.Context(), `WITH subject_roles AS (
+ SELECT CASE WHEN b.scope_type='environment' THEN
+   CASE r.code WHEN 'env_admin' THEN 'admin' WHEN 'env_operator' THEN 'operator' WHEN 'env_auditor' THEN 'auditor' ELSE 'viewer' END
+  ELSE 'viewer' END AS role
+ FROM iam_bindings b
+ JOIN iam_roles r ON r.id=b.role_id
+ WHERE b.scope_env_id=$2 AND b.scope_type IN ('environment','application','resource')
+   AND (
+     (EXISTS(SELECT 1 FROM iam_users u WHERE u.id=$1 AND `+activeLocalAccount+`)
+       AND ((b.subject_type='user' AND b.subject_id=$1)
+         OR (b.subject_type='group' AND b.subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id=$1))))
+     OR (EXISTS(SELECT 1 FROM iam_service_accounts sa WHERE sa.id=$1 AND sa.enabled=true)
+       AND b.subject_type='service_account' AND b.subject_id=$1)
+   )
+ ORDER BY CASE WHEN b.scope_type='environment' THEN
+   CASE r.code WHEN 'env_admin' THEN 3 WHEN 'env_operator' THEN 2 WHEN 'env_auditor' THEN 1 ELSE 0 END
+  ELSE 0 END DESC LIMIT 1
+)
+SELECT `+environmentColumns+`,sr.role
+ FROM env_environments p CROSS JOIN subject_roles sr
+ WHERE p.id=$2`, actor, id)
 	return s.scanEnvironment(row)
 }
 
