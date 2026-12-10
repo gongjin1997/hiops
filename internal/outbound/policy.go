@@ -32,10 +32,12 @@ var StrictDefault = Policy{Strict: true}
 
 var (
 	alwaysDeniedAddrs = []netip.Addr{
-		netip.MustParseAddr("169.254.169.254"),
-		netip.MustParseAddr("169.254.170.2"),
-		netip.MustParseAddr("fd00:ec2::254"),
-		netip.MustParseAddr("255.255.255.255"),
+		netip.MustParseAddr("169.254.169.254"), // AWS / GCP / Azure / OpenStack 实例元数据服务
+		netip.MustParseAddr("169.254.170.2"),   // AWS ECS 任务元数据服务
+		netip.MustParseAddr("100.100.100.200"), // 阿里云实例元数据服务（问题 24）
+		netip.MustParseAddr("169.254.0.23"),    // 腾讯云实例元数据服务（问题 24）
+		netip.MustParseAddr("fd00:ec2::254"),   // AWS IPv6 实例元数据服务
+		netip.MustParseAddr("255.255.255.255"), // 受限广播地址
 	}
 	internalAddrRanges = []netip.Prefix{
 		netip.MustParsePrefix("0.0.0.0/8"),
@@ -47,7 +49,35 @@ var (
 
 	defaultCacheMu sync.RWMutex
 	defaultCache   *Cache
+
+	platformRegisteredMu       sync.RWMutex
+	platformRegisteredProvider func(ctx context.Context, purpose string) []string
 )
+
+// SetPlatformRegisteredProvider installs the process-wide lookup for platform-level
+// registered infrastructure endpoints (方案 3.9 / 问题 24: only platform-level configs
+// count as "registered"; environment-level configs never self-register).
+func SetPlatformRegisteredProvider(fn func(ctx context.Context, purpose string) []string) {
+	platformRegisteredMu.Lock()
+	platformRegisteredProvider = fn
+	platformRegisteredMu.Unlock()
+}
+
+func platformRegisteredEndpoints(ctx context.Context, purpose string) []string {
+	if purpose == "" {
+		return nil
+	}
+	platformRegisteredMu.RLock()
+	fn := platformRegisteredProvider
+	platformRegisteredMu.RUnlock()
+	if fn == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return fn(ctx, purpose)
+}
 
 // SetDefaultCache installs the process-wide fail-closed outbound policy cache.
 func SetDefaultCache(c *Cache) {
@@ -151,7 +181,8 @@ type Loader func(context.Context) (Policy, error)
 
 // Cache holds the live outbound policy with TTL refresh and fail-closed error handling:
 // a failed read NEVER relaxes strictness (retains the last loaded policy, or StrictDefault
-// if no policy has ever been loaded).
+// if no policy has ever been loaded). Refreshing runs outside the mutex so slow DB reads
+// never block concurrent outbound checks (建议 5).
 type Cache struct {
 	load Loader
 	ttl  time.Duration
@@ -162,6 +193,9 @@ type Cache struct {
 	loaded  bool
 	checked time.Time
 	stale   bool
+	loading bool
+	waitCh  chan struct{}
+	gen     uint64
 }
 
 // NewCache creates a fail-closed policy cache backed by load.
@@ -179,30 +213,85 @@ func (c *Cache) SetClock(now func() time.Time) {
 	c.mu.Unlock()
 }
 
-// Policy returns the active policy to enforce right now.
-func (c *Cache) Policy(ctx context.Context) Policy {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if now := c.now(); c.stale || now.Sub(c.checked) >= c.ttl {
-		c.checked, c.stale = now, false
-		if c.load != nil {
-			if ctx == nil {
-				ctx = context.Background()
-			}
-			if policy, err := c.load(ctx); err == nil {
-				if len(policy.Allowlist) > 0 {
-					policy.Strict = true
-				}
-				c.policy, c.loaded = policy, true
-			}
-		}
-	}
-	if !c.loaded {
-		return StrictDefault
-	}
+func clonePolicy(p Policy) Policy {
 	return Policy{
-		Strict:    c.policy.Strict,
-		Allowlist: append([]netip.Prefix(nil), c.policy.Allowlist...),
+		Strict:    p.Strict,
+		Allowlist: append([]netip.Prefix(nil), p.Allowlist...),
+	}
+}
+
+// Policy returns the active policy to enforce right now without holding c.mu across DB I/O.
+func (c *Cache) Policy(ctx context.Context) Policy {
+	for {
+		c.mu.Lock()
+		now := c.now()
+		needRefresh := c.stale || now.Sub(c.checked) >= c.ttl
+		if !needRefresh || c.load == nil {
+			loaded, pol := c.loaded, clonePolicy(c.policy)
+			c.mu.Unlock()
+			if !loaded {
+				return StrictDefault
+			}
+			return pol
+		}
+		if c.loading {
+			if c.loaded {
+				// Return last known good policy immediately without blocking on slow DB I/O.
+				pol := clonePolicy(c.policy)
+				c.mu.Unlock()
+				return pol
+			}
+			ch := c.waitCh
+			c.mu.Unlock()
+			if ch == nil {
+				return StrictDefault
+			}
+			if ctx == nil {
+				<-ch
+			} else {
+				select {
+				case <-ch:
+				case <-ctx.Done():
+					return StrictDefault
+				}
+			}
+			continue
+		}
+		c.loading = true
+		ch := make(chan struct{})
+		c.waitCh = ch
+		gen := c.gen
+		load := c.load
+		c.mu.Unlock()
+
+		loadCtx := ctx
+		if loadCtx == nil {
+			loadCtx = context.Background()
+		}
+		loadCtx, cancel := context.WithTimeout(loadCtx, 3*time.Second)
+		policy, err := load(loadCtx)
+		cancel()
+
+		c.mu.Lock()
+		c.loading = false
+		c.waitCh = nil
+		c.checked = c.now()
+		if c.gen == gen {
+			c.stale = false
+		}
+		if err == nil {
+			if len(policy.Allowlist) > 0 {
+				policy.Strict = true
+			}
+			c.policy, c.loaded = policy, true
+		}
+		loaded, out := c.loaded, clonePolicy(c.policy)
+		close(ch)
+		c.mu.Unlock()
+		if !loaded {
+			return StrictDefault
+		}
+		return out
 	}
 }
 
@@ -210,6 +299,7 @@ func (c *Cache) Policy(ctx context.Context) Policy {
 func (c *Cache) Invalidate() {
 	c.mu.Lock()
 	c.stale = true
+	c.gen++
 	c.mu.Unlock()
 }
 

@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -48,29 +49,15 @@ func val(s *string) string {
 	return *s
 }
 
-// RegisteredUpstreamEndpoints collects all host:port endpoints registered as
-// gateway upstreams in db (gateway_upstreams) and static origins so only the
-// gateway-upstream outbound client may reach them.
-func RegisteredUpstreamEndpoints(ctx context.Context, db *sql.DB, origins map[string]*url.URL) []string {
-	out := make([]string, 0, len(origins)+8)
+// RegisteredUpstreamEndpoints collects host:port endpoints from platform/startup
+// origins ONLY (方案 3.9 / 问题 24: environment-level gateway_upstreams rows are
+// never treated as platform-registered endpoints).
+func RegisteredUpstreamEndpoints(_ context.Context, _ *sql.DB, origins map[string]*url.URL) []string {
+	out := make([]string, 0, len(origins))
 	for _, u := range origins {
 		if u != nil {
 			if ep := outbound.EndpointFromURL(u.String()); ep != "" {
 				out = append(out, ep)
-			}
-		}
-	}
-	if db != nil {
-		rows, err := db.QueryContext(ctx, `SELECT base_url FROM gateway_upstreams WHERE enabled = true`)
-		if err == nil {
-			defer rows.Close()
-			for rows.Next() {
-				var baseURL string
-				if rows.Scan(&baseURL) == nil {
-					if ep := outbound.EndpointFromURL(baseURL); ep != "" {
-						out = append(out, ep)
-					}
-				}
 			}
 		}
 	}
@@ -96,20 +83,26 @@ func mergeFallbackUpstreams(static map[string]*url.URL, dynamic map[string]*url.
 }
 
 func RegisterDispatch(mux *http.ServeMux, db *sql.DB, origins map[string]*url.URL, wrap func(http.Handler) http.Handler, dynamicDefaults ...func(context.Context) map[string]*url.URL) {
+	RegisterDispatchWithTLS(mux, db, origins, wrap, nil, dynamicDefaults...)
+}
+
+// RegisterDispatchWithTLS registers the legacy /runtime/api dispatcher with an optional TLS config (used by TLS tests).
+func RegisterDispatchWithTLS(mux *http.ServeMux, db *sql.DB, origins map[string]*url.URL, wrap func(http.Handler) http.Handler, tlsCfg *tls.Config, dynamicDefaults ...func(context.Context) map[string]*url.URL) {
 	var defaultsFn func(context.Context) map[string]*url.URL
 	if len(dynamicDefaults) > 0 {
 		defaultsFn = dynamicDefaults[0]
 	}
+	opts := []outbound.ClientOption{outbound.WithUseLastResponse()}
+	if tlsCfg != nil {
+		opts = append(opts, outbound.WithTLSConfig(tlsCfg))
+	}
 	client := outbound.NewClient(nil, outbound.Purpose{
-		Name: "gateway-upstream",
+		Name:            "gateway-upstream",
+		PlatformPurpose: "gateway_upstream",
 		RegisteredFunc: func(ctx context.Context) []string {
-			eff := origins
-			if defaultsFn != nil {
-				eff = mergeFallbackUpstreams(origins, defaultsFn(ctx))
-			}
-			return RegisteredUpstreamEndpoints(ctx, db, eff)
+			return RegisteredUpstreamEndpoints(ctx, nil, origins)
 		},
-	}, 5*time.Minute, outbound.WithUseLastResponse())
+	}, 5*time.Minute, opts...)
 	d := dispatcher{db: db, origins: origins, defaults: defaultsFn, client: client}
 	for _, route := range []string{"checkOut", "routerCheckOut", "{resource...}"} {
 		var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { d.serve(w, r, route) })

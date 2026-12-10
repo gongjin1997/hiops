@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -70,6 +71,7 @@ type Options struct {
 	SecureCookie              bool
 	StrictCSRF                bool
 	ApprovalWebhookHTTP       *approval.WebhookHTTPConfig
+	GatewayUpstreamTLS        *tls.Config
 }
 
 type Server struct {
@@ -235,6 +237,26 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	startupPlatformEndpoints := map[string][]string{}
+	if ep := strings.TrimSpace(options.Delivery.Storage.Endpoint); ep != "" {
+		startupPlatformEndpoints["object_store"] = append(startupPlatformEndpoints["object_store"], ep)
+	}
+	if options.SoftwareRepository != nil {
+		if ep := strings.TrimSpace(options.SoftwareRepository.Store.Endpoint); ep != "" {
+			startupPlatformEndpoints["object_store"] = append(startupPlatformEndpoints["object_store"], ep)
+		}
+	}
+	if ep := strings.TrimSpace(options.Delivery.KittingRegistryURL); ep != "" {
+		startupPlatformEndpoints["oci_registry"] = append(startupPlatformEndpoints["oci_registry"], ep)
+	}
+	for _, u := range s.upstreams {
+		if u != nil {
+			startupPlatformEndpoints["gateway_upstream"] = append(startupPlatformEndpoints["gateway_upstream"], u.String())
+		}
+	}
+	outbound.SetPlatformRegisteredProvider(func(c context.Context, purpose string) []string {
+		return environment.PlatformRegisteredEndpoints(c, db, purpose, startupPlatformEndpoints)
+	})
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -1466,6 +1488,7 @@ func (s *Server) gatewayService() *gateway.NativeService {
 		LegacyAPIV1Prefix: legacyAPIV1Prefix,
 		Routes:            s.routes,
 		Upstreams:         s.upstreams,
+		TLSConfig:         root.options.GatewayUpstreamTLS,
 		DefaultUpstreams: func(ctx context.Context, envID string) map[string]*url.URL {
 			return environment.ResolveUpstreamDefaults(ctx, root.DB, envID)
 		},

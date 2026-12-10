@@ -221,7 +221,7 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 	configcenter.Register(mux, s.DB, s.legacyAccess, opts)
 	root := s.platformServer()
 	envID := s.legacyProject()
-	gateway.RegisterDispatch(mux, s.DB, s.upstreams, s.legacyAccess, func(ctx context.Context) map[string]*url.URL {
+	gateway.RegisterDispatchWithTLS(mux, s.DB, s.upstreams, s.legacyAccess, root.options.GatewayUpstreamTLS, func(ctx context.Context) map[string]*url.URL {
 		return environment.ResolveUpstreamDefaults(ctx, root.DB, envID)
 	})
 	gateway.Register(mux, s.DB, s.legacyAccess, gateway.Options{AuditManage: func(r *http.Request, operation string, status int) {

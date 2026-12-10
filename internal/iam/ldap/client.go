@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"hiops/internal/httpx"
+	"hiops/internal/outbound"
 )
 
 // Identity carries normalized user attributes from an external identity provider.
@@ -535,15 +536,24 @@ func dialLDAP(ctx context.Context, rawURL string, insecureTLS bool) (net.Conn, e
 			host = net.JoinHostPort(host, "389")
 		}
 	}
-	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	dialCtx := outbound.DialContext(nil, outbound.Purpose{
+		Name:            "ldap",
+		PlatformPurpose: "ldap",
+	}, 5*time.Second)
+	rawConn, err := dialCtx(ctx, "tcp", host)
+	if err != nil {
+		return nil, err
+	}
 	if u.Scheme == "ldaps" {
 		serverName, _, _ := net.SplitHostPort(host)
-		return (&tls.Dialer{
-			NetDialer: dialer,
-			Config:    &tls.Config{ServerName: serverName, InsecureSkipVerify: insecureTLS, MinVersion: tls.VersionTLS12},
-		}).DialContext(ctx, "tcp", host)
+		tlsConn := tls.Client(rawConn, &tls.Config{ServerName: serverName, InsecureSkipVerify: insecureTLS, MinVersion: tls.VersionTLS12})
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			_ = rawConn.Close()
+			return nil, err
+		}
+		return tlsConn, nil
 	}
-	return dialer.DialContext(ctx, "tcp", host)
+	return rawConn, nil
 }
 
 // --- Minimal RFC 4511 BER encoding / decoding ---

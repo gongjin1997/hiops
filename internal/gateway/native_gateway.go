@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -62,6 +63,7 @@ type NativeService struct {
 	LegacyAPIV1Prefix string
 	Upstreams         map[string]*url.URL
 	DefaultUpstreams  func(ctx context.Context, envID string) map[string]*url.URL
+	TLSConfig         *tls.Config
 	Client            *http.Client
 	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 	WithEnvTx         func(ctx context.Context, tx *sql.Tx, environment string, createIfMissing bool, fn func(appID string) error) error
@@ -213,18 +215,29 @@ func ParseUpstreams(raw string) (map[string]*url.URL, error) {
 	}
 	for k, v := range entries {
 		u, e := url.Parse(v)
-		if e != nil || !gatewaySlug.MatchString(k) || !validUpstreamURL(u) || u.RawQuery != "" || u.RawPath != "" || strings.Contains(u.Path, "..") {
-			return nil, errors.New("上游服务需要有效别名与固定 HTTPS 地址，本机支持回环 HTTP")
+		if e != nil || !gatewaySlug.MatchString(k) || !validPlatformUpstreamURL(u) || u.RawQuery != "" || u.RawPath != "" || strings.Contains(u.Path, "..") {
+			return nil, errors.New("上游服务需要有效别名与固定 HTTPS 地址，平台级支持本机回环 HTTP")
 		}
 		out[k] = u
 	}
 	return out, nil
 }
-func validUpstreamURL(u *url.URL) bool {
+
+// validPlatformUpstreamURL allows HTTPS and loopback HTTP solely for platform-level
+// upstream registrations (startup options and system integrations).
+func validPlatformUpstreamURL(u *url.URL) bool {
 	if u.User != nil || u.Host == "" || u.Fragment != "" {
 		return false
 	}
 	return u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1")
+}
+
+// validEnvUpstreamURL restricts environment-level gateway upstreams strictly to HTTPS (问题 24c).
+func validEnvUpstreamURL(u *url.URL) bool {
+	if u.User != nil || u.Host == "" || u.Fragment != "" {
+		return false
+	}
+	return u.Scheme == "https"
 }
 func validFixedPath(v string) bool {
 	if !strings.HasPrefix(v, "/") || len(v) > 400 || strings.Contains(v, "//") {
@@ -475,7 +488,7 @@ func (s *NativeService) createUpstream(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
-	if _, _, err := validateUpstreamInput(in, true); err != nil {
+	if _, _, err := validateUpstreamInput(r.Context(), in, true); err != nil {
 		httpx.Fail(w, 422, err.Error())
 		return
 	}
@@ -1803,10 +1816,17 @@ func (s *NativeService) callGateway(ctx context.Context, method, dest, call stri
 		if effTimeout <= 0 {
 			effTimeout = 8 * time.Second
 		}
+		opts := []outbound.ClientOption{outbound.WithUseLastResponse()}
+		if s.TLSConfig != nil {
+			opts = append(opts, outbound.WithTLSConfig(s.TLSConfig))
+		}
 		client = outbound.NewClient(nil, outbound.Purpose{
-			Name:       "gateway-upstream",
-			Registered: []string{dest},
-		}, effTimeout, outbound.WithUseLastResponse())
+			Name:            "gateway-upstream",
+			PlatformPurpose: "gateway_upstream",
+			RegisteredFunc: func(c context.Context) []string {
+				return RegisteredUpstreamEndpoints(c, nil, s.Upstreams)
+			},
+		}, effTimeout, opts...)
 	}
 	res, e := client.Do(req)
 	if e != nil {

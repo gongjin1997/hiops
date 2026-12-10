@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,6 +16,7 @@ import (
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
+	"hiops/internal/iam/ldap"
 	"hiops/internal/keyring"
 	"hiops/internal/keyring/rotate"
 	"hiops/internal/node/salt"
@@ -45,6 +48,7 @@ func TestOutboundSecuritySettingsLiveToggleWithoutRestart(t *testing.T) {
 	t.Cleanup(func() {
 		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetDefaultCache(nil)
+		outbound.SetPlatformRegisteredProvider(nil)
 	})
 
 	localTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1160,6 +1164,7 @@ func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *t
 	t.Cleanup(func() {
 		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetDefaultCache(nil)
+		outbound.SetPlatformRegisteredProvider(nil)
 	})
 
 	k1 := strings.Repeat("1a", 32)
@@ -1495,5 +1500,247 @@ VALUES('store-legacy-v2','legacy-store','https://s3.example.internal','\x01'::by
 	}
 	if _, err := os.Stat(diskFile); !os.IsNotExist(err) {
 		t.Fatalf("expected staged disk file %s to be cleaned up by retention purge, err=%v", diskFile, err)
+	}
+}
+
+func TestIssue24PlatformOnlyRegisteredOutboundAndCredentialReentryPostgres(t *testing.T) {
+	t.Cleanup(func() {
+		outbound.SetOutboundPolicyProvider(nil)
+		outbound.SetDefaultCache(nil)
+		outbound.SetPlatformRegisteredProvider(nil)
+	})
+
+	var s3Hits, gwHits atomic.Int32
+	const s3AK, s3SK = "i24-ak", "i24-sk-secret"
+	s3Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s3Hits.Add(1)
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential="+s3AK+"/") {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = io.WriteString(w, `<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>`)
+	}))
+	defer s3Srv.Close()
+
+	const regUser, regPass = "i24-reg-user", "i24-reg-pass"
+	regSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u, p, ok := r.BasicAuth()
+		if !ok || u != regUser || p != regPass {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer regSrv.Close()
+
+	gwTLS := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gwHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	defer gwTLS.Close()
+	caPool := x509.NewCertPool()
+	caPool.AddCert(gwTLS.Certificate())
+
+	s, h := projectionServer(t, Options{
+		Delivery:           delivery.Options{CredentialKey: strings.Repeat("6f", 32)},
+		GatewayUpstreamTLS: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12},
+	})
+	admin := loginProjectionUser(t, h, "admin")
+	envAdminAcc := grantProjectionUser(t, h, admin, "main", "i24-env-admin", "admin")
+	envAdmin := loginProjectionUser(t, h, envAdminAcc.Username)
+	envOpAcc := grantProjectionUser(t, h, admin, "main", "i24-env-op", "operator")
+	envOp := loginProjectionUser(t, h, envOpAcc.Username)
+
+	// Enable strict mode with EMPTY allowlist.
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/security", map[string]any{
+		"outboundStrict":     true,
+		"outboundAllowlist":  []string{},
+		"auditRetentionDays": 180,
+	}, admin, 200, nil)
+
+	// Acceptance 1: Strict mode + empty allowlist -> env admin saving loopback or private object_store MUST return 422!
+	for _, badEndpoint := range []string{s3Srv.URL, "https://10.20.30.40:9000", "http://127.0.0.1:9000"} {
+		identityRequest(t, h, "PUT", testNativeAPI+"/environments/main/integrations/object_store", map[string]any{
+			"enabled": true,
+			"config": map[string]any{
+				"endpoint":         badEndpoint,
+				"bucket":           "env-bucket",
+				"signatureVersion": "v4",
+			},
+			"credentials": map[string]any{"accessKey": s3AK, "secretKey": s3SK},
+		}, envAdmin, 422, nil)
+	}
+	// Legacy object-store endpoint also rejects private/loopback in strict mode!
+	var legacyStoreResp map[string]any
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/foundation/api/obsconfig/save", map[string]any{
+		"name": "非法回环存储", "host": s3Srv.URL, "signatureVersion": "v4",
+		"accessKeyId": s3AK, "secretAccesskey": s3SK,
+	}, envAdmin, 200, &legacyStoreResp)
+	if legacyStoreResp["code"] == "200" {
+		t.Fatalf("expected legacy object-store save to reject loopback in strict mode, got: %+v", legacyStoreResp)
+	}
+
+	// Direct DB injection of env-level loopback object_store MUST STILL be refused at dial time (0 hits)!
+	sealedS3, err := keyring.SealCredential(strings.Repeat("6f", 32), "integration/main/object_store", `{"accessKey":"`+s3AK+`","secretKey":"`+s3SK+`"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(`
+INSERT INTO env_integrations(scope,kind,enabled,config,secret_enc,updated_by)
+VALUES('main','object_store',true,$1::jsonb,$2,'tamper')
+ON CONFLICT(scope,kind) DO UPDATE SET enabled=true, config=excluded.config, secret_enc=excluded.secret_enc`,
+		`{"endpoint":"`+s3Srv.URL+`","bucket":"env-bucket","signatureVersion":"v4"}`, sealedS3); err != nil {
+		t.Fatal(err)
+	}
+	st, ok := environment.ResolveObjectStore(t.Context(), s.DB, strings.Repeat("6f", 32), "main")
+	if !ok {
+		t.Fatal("expected tampered env object store to resolve")
+	}
+	if probeErr := st.Probe(t.Context()); !errors.Is(probeErr, outbound.ErrDenied) {
+		t.Fatalf("expected direct-DB env loopback object_store to be denied at dial, got: %v", probeErr)
+	}
+	if s3Hits.Load() != 0 {
+		t.Fatalf("tampered env object_store reached loopback server: hits=%d", s3Hits.Load())
+	}
+	identityRequest(t, h, "DELETE", testNativeAPI+"/environments/main/integrations/object_store", nil, envAdmin, 200, nil)
+
+	// Acceptance 2: Env operator registering http://127.0.0.1 upstream MUST return 422 (even in non-strict mode);
+	// registering private https upstream in strict mode is rejected on save AND on dial until platform admin allowlists it!
+	gwBase := testNativeAPI + "/environments/main/gateway"
+	identityRequest(t, h, "POST", gwBase+"/upstreams", map[string]any{
+		"alias": "bad-http-loop", "name": "非法回环HTTP", "baseUrl": s3Srv.URL,
+	}, envOp, 422, nil)
+	identityRequest(t, h, "POST", gwBase+"/upstreams", map[string]any{
+		"alias": "tls-priv", "name": "内网HTTPS上游", "baseUrl": gwTLS.URL,
+	}, envOp, 422, nil)
+
+	// Temporarily turn off strict mode so env operator can save https://127.0.0.1, then re-enable strict mode
+	// to verify forwarding is rejected at dial time, and succeeds once platform admin adds 127.0.0.1/32 to allowlist!
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/security", map[string]any{
+		"outboundStrict": false, "outboundAllowlist": []string{}, "auditRetentionDays": 180,
+	}, admin, 200, nil)
+	// Even in non-strict mode, env http://127.0.0.1 MUST still return 422!
+	identityRequest(t, h, "POST", gwBase+"/upstreams", map[string]any{
+		"alias": "bad-http-loop-lax", "name": "宽松模式下也拒HTTP回环", "baseUrl": s3Srv.URL,
+	}, envOp, 422, nil)
+	identityRequest(t, h, "POST", gwBase+"/upstreams", map[string]any{
+		"alias": "tls-priv", "name": "内网HTTPS上游", "baseUrl": gwTLS.URL,
+	}, envOp, 201, nil)
+	var ruleResp map[string]any
+	identityRequest(t, h, "POST", gwBase+"/rules", map[string]any{
+		"name": "i24-rule", "service": "tls-priv", "method": "GET", "path": "/v1/ping", "perMinute": 10, "enabled": true,
+	}, envAdmin, 200, &ruleResp)
+	ruleID := ruleResp["id"].(string)
+
+	// Re-enable strict mode with empty allowlist -> forwarding MUST be refused (502, 0 hits)!
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/security", map[string]any{
+		"outboundStrict": true, "outboundAllowlist": []string{}, "auditRetentionDays": 180,
+	}, admin, 200, nil)
+	identityRequest(t, h, "GET", gwBase+"/invoke/"+ruleID, nil, envOp, 502, nil)
+	if gwHits.Load() != 0 {
+		t.Fatalf("strict mode failed to block env private HTTPS upstream: hits=%d", gwHits.Load())
+	}
+	// Platform admin allowlists 127.0.0.1/32 -> forwarding succeeds (200, 1 hit)!
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/security", map[string]any{
+		"outboundStrict": true, "outboundAllowlist": []string{"127.0.0.1/32"}, "auditRetentionDays": 180,
+	}, admin, 200, nil)
+	identityRequest(t, h, "GET", gwBase+"/invoke/"+ruleID, nil, envOp, 200, nil)
+	if gwHits.Load() != 1 {
+		t.Fatalf("allowlisted env private HTTPS upstream did not succeed: hits=%d", gwHits.Load())
+	}
+
+	// Acceptance 3: Reset allowlist to EMPTY (strict=true). Platform admin saves private/loopback object_store ->
+	// works normally under strict mode because it is platform-registered!
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/security", map[string]any{
+		"outboundStrict": true, "outboundAllowlist": []string{}, "auditRetentionDays": 180,
+	}, admin, 200, nil)
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/integrations/object_store", map[string]any{
+		"enabled": true,
+		"config": map[string]any{
+			"endpoint": s3Srv.URL, "bucket": "platform-bucket", "signatureVersion": "v4",
+		},
+		"credentials": map[string]any{"accessKey": s3AK, "secretKey": s3SK},
+	}, admin, 200, nil)
+	var platProbe map[string]any
+	identityRequest(t, h, "POST", testNativeAPI+"/system/integrations/object_store/test", nil, admin, 200, &platProbe)
+	if platProbe["ok"] != true || s3Hits.Load() == 0 {
+		t.Fatalf("platform-registered private object_store should succeed in strict mode: probe=%+v hits=%d", platProbe, s3Hits.Load())
+	}
+
+	// Acceptance 4: Changing OCI registry URL without credentials returns 422; changing ONLY namespace reuses credentials!
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/integrations/oci_registry", map[string]any{
+		"enabled": true,
+		"config": map[string]any{
+			"url": regSrv.URL, "namespace": "ns-one", "mode": "basic", "allowInsecureHttp": true,
+		},
+		"credentials": map[string]any{"username": regUser, "password": regPass},
+	}, admin, 200, nil)
+	// Namespace-only change without credentials -> 200 & credentials still work on probe!
+	var regUpdated environment.IntegrationView
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/integrations/oci_registry", map[string]any{
+		"enabled": true,
+		"config": map[string]any{
+			"url": regSrv.URL, "namespace": "ns-two", "mode": "basic", "allowInsecureHttp": true,
+		},
+	}, admin, 200, &regUpdated)
+	if !regUpdated.HasCredentials {
+		t.Fatalf("expected namespace-only update to preserve credentials: %+v", regUpdated)
+	}
+	var regProbe map[string]any
+	identityRequest(t, h, "POST", testNativeAPI+"/system/integrations/oci_registry/test", nil, admin, 200, &regProbe)
+	if regProbe["ok"] != true {
+		t.Fatalf("expected preserved credentials to pass probe: %+v", regProbe)
+	}
+	// URL change without credentials -> MUST return 422!
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/integrations/oci_registry", map[string]any{
+		"enabled": true,
+		"config": map[string]any{
+			"url": "https://attacker-registry.example.invalid", "namespace": "ns-two", "mode": "basic",
+		},
+	}, admin, 422, nil)
+	// TokenRealm change without credentials -> MUST return 422!
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/integrations/oci_registry", map[string]any{
+		"enabled": true,
+		"config": map[string]any{
+			"url": regSrv.URL, "namespace": "ns-two", "tokenRealm": "https://attacker-auth.example.invalid/token", "mode": "basic", "allowInsecureHttp": true,
+		},
+	}, admin, 422, nil)
+	// Object store endpoint change without credentials -> MUST return 422!
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/integrations/object_store", map[string]any{
+		"enabled": true,
+		"config": map[string]any{
+			"endpoint": "https://attacker-s3.example.invalid", "bucket": "platform-bucket", "signatureVersion": "v4",
+		},
+	}, admin, 422, nil)
+
+	// Acceptance 5: Aliyun 100.100.100.200 & Tencent 169.254.0.23 rejected even for platform admin & in non-strict mode!
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/security", map[string]any{
+		"outboundStrict": false, "outboundAllowlist": []string{}, "auditRetentionDays": 180,
+	}, admin, 200, nil)
+	for _, cloudMeta := range []string{"http://100.100.100.200", "http://169.254.0.23"} {
+		identityRequest(t, h, "PUT", testNativeAPI+"/system/integrations/object_store", map[string]any{
+			"enabled":     true,
+			"config":      map[string]any{"endpoint": cloudMeta, "bucket": "meta", "signatureVersion": "v4"},
+			"credentials": map[string]any{"accessKey": "ak", "secretKey": "sk"},
+		}, admin, 422, nil)
+	}
+
+	// Suggestion 4b: LDAP dialer enforces outbound policy in strict mode unless registered as platform LDAP provider.
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/security", map[string]any{
+		"outboundStrict": true, "outboundAllowlist": []string{}, "auditRetentionDays": 180,
+	}, admin, 200, nil)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	_, ldapErr := ldap.AuthenticateLDAP(t.Context(), ldap.LDAPConfig{
+		URL:    "ldap://" + ln.Addr().String(),
+		BaseDN: "dc=example,dc=com",
+	}, "alice", "pass")
+	if !errors.Is(ldapErr, outbound.ErrDenied) {
+		t.Fatalf("expected unregistered loopback LDAP dial to be denied in strict mode, got: %v", ldapErr)
 	}
 }

@@ -505,7 +505,7 @@ func (s *Service) serveIntegrationPut(w http.ResponseWriter, r *http.Request, ac
 		internalError(w, err)
 		return
 	}
-	cleanConfigJSON, sealedSecret, err := validateAndSealIntegration(ctx, scope, kind, enabled, in.Config, in.Credentials, existing.secretEnc, hasExisting, credKey)
+	cleanConfigJSON, sealedSecret, err := validateAndSealIntegration(ctx, scope, kind, enabled, in.Config, in.Credentials, existing.configRaw, existing.secretEnc, hasExisting, credKey)
 	if err != nil {
 		fail(w, 422, err.Error())
 		return
@@ -688,7 +688,7 @@ func validateAndSealIntegration(
 	scope, kind string,
 	enabled bool,
 	rawConfig, rawCreds map[string]any,
-	existingSecret []byte,
+	existingConfig, existingSecret []byte,
 	hasExisting bool,
 	credKey string,
 ) ([]byte, []byte, error) {
@@ -704,13 +704,13 @@ func validateAndSealIntegration(
 
 	switch kind {
 	case IntegrationKindObjectStore, IntegrationKindSoftwareObjectStore:
-		return validateObjectStoreIntegration(ctx, scope, kind, enabled, rawConfig, rawCreds, existingSecret, hasExisting, credKey)
+		return validateObjectStoreIntegration(ctx, scope, kind, enabled, rawConfig, rawCreds, existingConfig, existingSecret, hasExisting, credKey)
 	case IntegrationKindOCIRegistry:
-		return validateOCIRegistryIntegration(ctx, scope, kind, enabled, rawConfig, rawCreds, existingSecret, hasExisting, credKey)
+		return validateOCIRegistryIntegration(ctx, scope, kind, enabled, rawConfig, rawCreds, existingConfig, existingSecret, hasExisting, credKey)
 	case IntegrationKindDeliveryStorage:
 		return validateDeliveryStorageIntegration(rawConfig)
 	case IntegrationKindUpstreamDefaults:
-		return validateUpstreamDefaultsIntegration(ctx, rawConfig)
+		return validateUpstreamDefaultsIntegration(ctx, scope, rawConfig)
 	default:
 		return nil, nil, errors.New("不支持的集成配置类型")
 	}
@@ -728,7 +728,7 @@ func validateObjectStoreIntegration(
 	scope, kind string,
 	enabled bool,
 	rawConfig, rawCreds map[string]any,
-	existingSecret []byte,
+	existingConfig, existingSecret []byte,
 	hasExisting bool,
 	credKey string,
 ) ([]byte, []byte, error) {
@@ -777,7 +777,13 @@ func validateObjectStoreIntegration(
 		if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || u.RawQuery != "" || u.Fragment != "" {
 			return nil, nil, errors.New("对象存储端点地址无效（须为 http 或 https 地址）")
 		}
-		if err := outbound.CheckPurposeURLForSave(ctx, nil, outbound.Purpose{Name: "object-store", Registered: []string{cfg.Endpoint}}, cfg.Endpoint); err != nil {
+		purpose := outbound.Purpose{Name: "object-store", PlatformPurpose: "object_store"}
+		if scope == IntegrationScopePlatform {
+			// Platform-level registration itself becomes the trusted infrastructure endpoint
+			// (always-denied metadata addresses are still refused).
+			purpose.Registered = []string{cfg.Endpoint}
+		}
+		if err := outbound.CheckPurposeURLForSave(ctx, nil, purpose, cfg.Endpoint); err != nil {
 			return nil, nil, fmt.Errorf("对象存储端点未通过安全校验：%w", err)
 		}
 		if !validateBucketName(cfg.Bucket) {
@@ -807,6 +813,11 @@ func validateObjectStoreIntegration(
 			return nil, nil, errors.New("凭据加密密钥未配置，无法保存对象存储凭据")
 		}
 	} else if hasExisting && len(existingSecret) > 0 {
+		var oldCfg objectStoreIntegrationConfig
+		_ = json.Unmarshal(existingConfig, &oldCfg)
+		if strings.TrimRight(strings.TrimSpace(oldCfg.Endpoint), "/") != strings.TrimRight(cfg.Endpoint, "/") {
+			return nil, nil, errors.New("修改对象存储端点地址后，必须重新填写访问凭据")
+		}
 		sealed = existingSecret
 	} else if enabled {
 		return nil, nil, errors.New("启用对象存储时必须提供 accessKey 与 secretKey")
@@ -821,7 +832,7 @@ func validateOCIRegistryIntegration(
 	scope, kind string,
 	enabled bool,
 	rawConfig, rawCreds map[string]any,
-	existingSecret []byte,
+	existingConfig, existingSecret []byte,
 	hasExisting bool,
 	credKey string,
 ) ([]byte, []byte, error) {
@@ -849,7 +860,10 @@ func validateOCIRegistryIntegration(
 		if err != nil {
 			return nil, nil, err
 		}
-		purpose := outbound.Purpose{Name: "oci-registry", Registered: []string{target.URL, realm}}
+		purpose := outbound.Purpose{Name: "oci-registry", PlatformPurpose: "oci_registry"}
+		if scope == IntegrationScopePlatform {
+			purpose.Registered = []string{target.URL, realm}
+		}
 		if err := outbound.CheckPurposeURLForSave(ctx, nil, purpose, target.URL); err != nil {
 			return nil, nil, fmt.Errorf("镜像仓库地址未通过安全策略校验：%w", err)
 		}
@@ -884,6 +898,13 @@ func validateOCIRegistryIntegration(
 			return nil, nil, errors.New("凭据加密密钥未配置，无法保存镜像仓库凭据")
 		}
 	} else if hasExisting && len(existingSecret) > 0 {
+		var oldCfg registryConfiguration
+		_ = json.Unmarshal(existingConfig, &oldCfg)
+		if strings.TrimRight(strings.TrimSpace(oldCfg.URL), "/") != strings.TrimRight(cfg.URL, "/") ||
+			strings.TrimRight(strings.TrimSpace(oldCfg.TokenRealm), "/") != strings.TrimRight(cfg.TokenRealm, "/") ||
+			strings.TrimSpace(oldCfg.Mode) != cfg.Mode {
+			return nil, nil, errors.New("修改镜像仓库地址、令牌地址或认证方式后，必须重新填写认证凭据")
+		}
 		sealed = existingSecret
 	} else if enabled {
 		return nil, nil, errors.New("非匿名镜像仓库必须提供认证凭据")
@@ -930,7 +951,7 @@ func validateDeliveryStorageIntegration(rawConfig map[string]any) ([]byte, []byt
 	return outJSON, nil, err
 }
 
-func validateUpstreamDefaultsIntegration(ctx context.Context, rawConfig map[string]any) ([]byte, []byte, error) {
+func validateUpstreamDefaultsIntegration(ctx context.Context, scope string, rawConfig map[string]any) ([]byte, []byte, error) {
 	b, err := json.Marshal(rawConfig)
 	if err != nil {
 		return nil, nil, errors.New("上游服务模板格式无效")
@@ -966,10 +987,18 @@ func validateUpstreamDefaultsIntegration(ctx context.Context, rawConfig map[stri
 		}
 		ip := net.ParseIP(u.Hostname())
 		isLoopback := strings.EqualFold(u.Hostname(), "localhost") || (ip != nil && ip.IsLoopback())
-		if u.Scheme != "https" && !(u.Scheme == "http" && isLoopback) {
-			return nil, nil, fmt.Errorf("上游服务 %q 需要固定 HTTPS 地址，本机允许回环 HTTP", it.Alias)
+		if scope == IntegrationScopePlatform {
+			if u.Scheme != "https" && !(u.Scheme == "http" && isLoopback) {
+				return nil, nil, fmt.Errorf("上游服务 %q 需要固定 HTTPS 地址，平台级允许本机回环 HTTP", it.Alias)
+			}
+		} else if u.Scheme != "https" {
+			return nil, nil, fmt.Errorf("环境级上游服务 %q 仅允许固定 HTTPS 地址", it.Alias)
 		}
-		if err := outbound.CheckPurposeURLForSave(ctx, nil, outbound.Purpose{Name: "gateway-upstream", Registered: []string{it.BaseURL}}, it.BaseURL); err != nil {
+		purpose := outbound.Purpose{Name: "gateway-upstream", PlatformPurpose: "gateway_upstream"}
+		if scope == IntegrationScopePlatform {
+			purpose.Registered = []string{it.BaseURL}
+		}
+		if err := outbound.CheckPurposeURLForSave(ctx, nil, purpose, it.BaseURL); err != nil {
 			return nil, nil, fmt.Errorf("上游服务 %q 地址未通过安全策略校验：%w", it.Alias, err)
 		}
 		if it.TimeoutMs == 0 {
@@ -1063,8 +1092,8 @@ func (s *Service) runIntegrationProbe(ctx context.Context, row integrationRow) e
 				timeout = 5 * time.Second
 			}
 			client := outbound.NewClient(nil, outbound.Purpose{
-				Name:       "gateway-upstream",
-				Registered: []string{item.BaseURL},
+				Name:            "gateway-upstream",
+				PlatformPurpose: "gateway_upstream",
 			}, timeout, outbound.WithUseLastResponse())
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 			if err != nil {
@@ -1249,6 +1278,91 @@ func ResolveUpstreamDefaults(ctx context.Context, db IntegrationQuerier, envID s
 	apply(IntegrationScopePlatform)
 	if envID != "" && envID != IntegrationScopePlatform {
 		apply(envID)
+	}
+	return out
+}
+
+// PlatformRegisteredEndpoints returns ONLY platform-level registered infrastructure endpoints
+// (scope='platform' in env_integrations, enabled platform SSO/LDAP providers, and startup config
+// passed in extra) for the given purpose (方案 3.9 / 问题 24). Environment-scoped rows are NEVER included.
+func PlatformRegisteredEndpoints(ctx context.Context, db *sql.DB, purpose string, extra map[string][]string) []string {
+	var out []string
+	if extra != nil {
+		out = append(out, extra[purpose]...)
+	}
+	if db == nil {
+		return out
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	switch purpose {
+	case "object_store":
+		for _, kind := range []string{IntegrationKindObjectStore, IntegrationKindSoftwareObjectStore} {
+			row, ok, err := loadIntegrationRow(ctx, db, IntegrationScopePlatform, kind)
+			if err != nil || !ok || !row.enabled {
+				continue
+			}
+			var cfg objectStoreIntegrationConfig
+			if json.Unmarshal(row.configRaw, &cfg) == nil && strings.TrimSpace(cfg.Endpoint) != "" {
+				out = append(out, strings.TrimSpace(cfg.Endpoint))
+			}
+		}
+	case "oci_registry":
+		row, ok, err := loadIntegrationRow(ctx, db, IntegrationScopePlatform, IntegrationKindOCIRegistry)
+		if err == nil && ok && row.enabled {
+			var cfg registryConfiguration
+			if json.Unmarshal(row.configRaw, &cfg) == nil {
+				if strings.TrimSpace(cfg.URL) != "" {
+					out = append(out, strings.TrimSpace(cfg.URL))
+				}
+				if strings.TrimSpace(cfg.TokenRealm) != "" {
+					out = append(out, strings.TrimSpace(cfg.TokenRealm))
+				}
+			}
+		}
+	case "gateway_upstream":
+		row, ok, err := loadIntegrationRow(ctx, db, IntegrationScopePlatform, IntegrationKindUpstreamDefaults)
+		if err == nil && ok && row.enabled {
+			var cfg upstreamDefaultsIntegrationConfig
+			if json.Unmarshal(row.configRaw, &cfg) == nil {
+				for _, item := range cfg.Items {
+					if item.Enabled && strings.TrimSpace(item.BaseURL) != "" {
+						out = append(out, strings.TrimSpace(item.BaseURL))
+					}
+				}
+			}
+		}
+	case "ldap":
+		rows, err := db.QueryContext(ctx, `SELECT config_json FROM iam_sso_providers WHERE kind='ldap' AND enabled=true`)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var raw []byte
+				if rows.Scan(&raw) != nil {
+					continue
+				}
+				var cfg map[string]any
+				if json.Unmarshal(raw, &cfg) != nil {
+					continue
+				}
+				rawURL, _ := cfg["url"].(string)
+				if strings.TrimSpace(rawURL) == "" {
+					rawURL, _ = cfg["serverUrl"].(string)
+				}
+				if u, err := url.Parse(strings.TrimSpace(rawURL)); err == nil && u.Host != "" {
+					host := u.Host
+					if _, _, splitErr := net.SplitHostPort(host); splitErr != nil {
+						if u.Scheme == "ldaps" {
+							host = net.JoinHostPort(host, "636")
+						} else {
+							host = net.JoinHostPort(host, "389")
+						}
+					}
+					out = append(out, strings.ToLower(host))
+				}
+			}
+		}
 	}
 	return out
 }

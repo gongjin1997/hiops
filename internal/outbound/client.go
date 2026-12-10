@@ -13,16 +13,16 @@ import (
 	"time"
 )
 
-// Purpose identifies what one outbound HTTP client is used for.
-// Registered infrastructure endpoints (Salt master, object store, OCI registry,
-// gateway upstream, SSO provider) are allowed ONLY through their own purpose's
-// client. User-supplied targets (webhooks, API call steps, HTTP checks,
-// component file URLs) are ALWAYS enforced in strict mode.
+// Purpose identifies what one outbound client or dialer is used for.
+// Only platform-level registered infrastructure endpoints (queried via PlatformPurpose
+// from platform-scope configs or startup settings) are exempted from strict mode.
+// Environment-level configs and user-supplied targets NEVER self-register (方案 3.9 / 问题 24).
 type Purpose struct {
-	Name           string
-	Registered     []string
-	RegisteredFunc func(context.Context) []string
-	UserSupplied   bool
+	Name            string
+	PlatformPurpose string
+	Registered      []string
+	RegisteredFunc  func(context.Context) []string
+	UserSupplied    bool
 }
 
 type clientOptions struct {
@@ -84,7 +84,7 @@ func WithCustomTransport(tr http.RoundTripper) ClientOption {
 
 type registeredEndpointKey struct{}
 
-func isRegisteredEndpoint(ctx context.Context, staticSet map[string]bool, dynamicFn func(context.Context) []string, addr string) bool {
+func isRegisteredEndpoint(ctx context.Context, staticSet map[string]bool, purpose Purpose, addr string) bool {
 	norm := strings.ToLower(strings.TrimSpace(addr))
 	if norm == "" {
 		return false
@@ -92,8 +92,8 @@ func isRegisteredEndpoint(ctx context.Context, staticSet map[string]bool, dynami
 	if staticSet[norm] {
 		return true
 	}
-	if dynamicFn != nil {
-		for _, raw := range dynamicFn(ctx) {
+	matchRaw := func(raws []string) bool {
+		for _, raw := range raws {
 			ep := EndpointFromURL(raw)
 			if ep == "" {
 				ep = strings.ToLower(strings.TrimSpace(raw))
@@ -102,6 +102,13 @@ func isRegisteredEndpoint(ctx context.Context, staticSet map[string]bool, dynami
 				return true
 			}
 		}
+		return false
+	}
+	if purpose.RegisteredFunc != nil && matchRaw(purpose.RegisteredFunc(ctx)) {
+		return true
+	}
+	if purpose.PlatformPurpose != "" && matchRaw(platformRegisteredEndpoints(ctx, purpose.PlatformPurpose)) {
+		return true
 	}
 	return false
 }
@@ -169,7 +176,7 @@ func checkPurposeURL(ctx context.Context, cache *Cache, purpose Purpose, rawURL 
 	}
 	staticSet := buildRegisteredSet(purpose.Registered)
 	ep := EndpointFromURL(trimmed)
-	registered := isRegisteredEndpoint(ctx, staticSet, purpose.RegisteredFunc, ep)
+	registered := isRegisteredEndpoint(ctx, staticSet, purpose, ep)
 
 	var ips []net.IP
 	if parsed := net.ParseIP(host); parsed != nil {
@@ -177,7 +184,7 @@ func checkPurposeURL(ctx context.Context, cache *Cache, purpose Purpose, rawURL 
 	} else {
 		ips, err = resolveOutboundHost(ctx, host, nil)
 		if err != nil || len(ips) == 0 {
-			if allowUnresolvedHost && registered && !purpose.UserSupplied {
+			if allowUnresolvedHost && !purpose.UserSupplied {
 				return nil
 			}
 			return fmt.Errorf("%w：无法解析主机地址: %s", ErrDenied, host)
@@ -209,20 +216,13 @@ func buildRegisteredSet(entries []string) map[string]bool {
 	return out
 }
 
-// NewClient constructs a purpose-scoped outbound HTTP client (方案 3.9, P4-15).
-// It never uses HTTP proxies, never follows redirects unless explicitly enabled
-// with re-validation, and checks every resolved IP address at dial time.
-func NewClient(cache *Cache, purpose Purpose, timeout time.Duration, opts ...ClientOption) *http.Client {
+// DialContext builds a purpose-scoped dialer function enforcing the outbound
+// policy on every resolved IP address at dial time (used by HTTP clients, LDAP,
+// and SQL step database connectors).
+func DialContext(cache *Cache, purpose Purpose, timeout time.Duration) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
-	var cfg clientOptions
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&cfg)
-		}
-	}
-
 	staticSet := buildRegisteredSet(purpose.Registered)
 
 	dialer := &net.Dialer{
@@ -238,8 +238,8 @@ func NewClient(cache *Cache, purpose Purpose, timeout time.Duration, opts ...Cli
 		},
 	}
 
-	dialContext := func(ctx context.Context, network, addr string) (net.Conn, error) {
-		registered := isRegisteredEndpoint(ctx, staticSet, purpose.RegisteredFunc, addr)
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		registered := isRegisteredEndpoint(ctx, staticSet, purpose, addr)
 		if registered {
 			ctx = context.WithValue(ctx, registeredEndpointKey{}, true)
 		}
@@ -283,6 +283,23 @@ func NewClient(cache *Cache, purpose Purpose, timeout time.Duration, opts ...Cli
 		}
 		return dialer.DialContext(ctx, network, addr)
 	}
+}
+
+// NewClient constructs a purpose-scoped outbound HTTP client (方案 3.9, P4-15).
+// It never uses HTTP proxies, never follows redirects unless explicitly enabled
+// with re-validation, and checks every resolved IP address at dial time.
+func NewClient(cache *Cache, purpose Purpose, timeout time.Duration, opts ...ClientOption) *http.Client {
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	var cfg clientOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+
+	dialContext := DialContext(cache, purpose, timeout)
 
 	tlsCfg := cfg.tlsConfig
 	if tlsCfg == nil {

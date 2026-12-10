@@ -536,17 +536,33 @@ func TestDBIntegrationUpstreamsGatewayForwardLiveWithoutYAMLTransition(t *testin
 		t.Fatalf("expected 1 hit on platform default upstream, hits=%d resp=%+v", hitsA.Load(), invOut)
 	}
 
-	// 3. Register per-environment upstream override in gateway_upstreams -> immediately takes precedence.
+	// 3. Environment-level gateway_upstreams strictly requires HTTPS (rejects loopback HTTP with 422, 问题 24c),
+	// while updating platform-level upstream_defaults takes effect immediately without restart.
 	doJSON(t, client, http.MethodPost, httpSrv.URL+"/api/v1/environments/main/gateway/upstreams", map[string]any{
 		"alias":     "backend",
-		"name":      "环境覆写后端",
+		"name":      "非法HTTP回环覆写",
 		"baseUrl":   upstreamB.URL,
 		"timeoutMs": 5000,
 		"enabled":   true,
-	}, http.StatusCreated)
+	}, http.StatusUnprocessableEntity)
+	doJSON(t, client, http.MethodPut, httpSrv.URL+"/api/v1/system/integrations/upstream_defaults", map[string]any{
+		"enabled": true,
+		"config": map[string]any{
+			"items": []map[string]any{
+				{
+					"alias":           "backend",
+					"name":            "平台更新后端",
+					"baseUrl":         upstreamB.URL,
+					"timeoutMs":       5000,
+					"healthCheckPath": "/healthz",
+					"enabled":         true,
+				},
+			},
+		},
+	}, http.StatusOK)
 	invOut2 := doJSON(t, client, http.MethodGet, httpSrv.URL+"/api/v1/environments/main/gateway/invoke/default?env=prod", nil, http.StatusOK)
 	if hitsB.Load() != 1 || invOut2["upstream"] != "env-override" {
-		t.Fatalf("expected per-env upstream override hit, hitsB=%d resp=%+v", hitsB.Load(), invOut2)
+		t.Fatalf("expected updated platform upstream hit, hitsB=%d resp=%+v", hitsB.Load(), invOut2)
 	}
 }
 

@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"hiops/internal/outbound"
 )
 
 const (
@@ -64,7 +66,7 @@ type ResolvedUpstream struct {
 	Source          string
 }
 
-func validateUpstreamInput(in UpstreamInput, requireAlias bool) (UpstreamInput, *url.URL, error) {
+func validateUpstreamInput(ctx context.Context, in UpstreamInput, requireAlias bool) (UpstreamInput, *url.URL, error) {
 	in.Alias = strings.TrimSpace(in.Alias)
 	in.Name = strings.TrimSpace(in.Name)
 	in.BaseURL = strings.TrimSpace(in.BaseURL)
@@ -80,8 +82,14 @@ func validateUpstreamInput(in UpstreamInput, requireAlias bool) (UpstreamInput, 
 		return in, nil, fmt.Errorf("%w: 名称不能为空且不超过 150 字符", ErrUpstreamInvalid)
 	}
 	u, err := url.Parse(in.BaseURL)
-	if err != nil || !validUpstreamURL(u) || u.RawQuery != "" || u.RawPath != "" || strings.Contains(u.Path, "..") {
-		return in, nil, fmt.Errorf("%w: 需要固定 HTTPS 地址，本机允许回环 HTTP", ErrUpstreamInvalid)
+	if err != nil || !validEnvUpstreamURL(u) || u.RawQuery != "" || u.RawPath != "" || strings.Contains(u.Path, "..") {
+		return in, nil, fmt.Errorf("%w: 环境级上游服务仅支持固定 HTTPS 地址", ErrUpstreamInvalid)
+	}
+	if err := outbound.CheckPurposeURLForSave(ctx, nil, outbound.Purpose{
+		Name:            "gateway-upstream",
+		PlatformPurpose: "gateway_upstream",
+	}, in.BaseURL); err != nil {
+		return in, nil, fmt.Errorf("%w: %v", ErrUpstreamInvalid, err)
 	}
 	if in.TimeoutMs == 0 {
 		in.TimeoutMs = defaultUpstreamTimeoutMs
@@ -130,7 +138,7 @@ func ResolveUpstreams(ctx context.Context, db database, fallback map[string]*url
 			continue
 		}
 		u, err := url.Parse(baseURL)
-		if err != nil || !validUpstreamURL(u) {
+		if err != nil || !validEnvUpstreamURL(u) {
 			continue
 		}
 		if timeoutMs < minUpstreamTimeoutMs {
@@ -195,7 +203,7 @@ FROM gateway_upstreams ORDER BY alias, id`)
 
 // CreateUpstream inserts a new upstream service into gateway_upstreams.
 func (s *Store) CreateUpstream(ctx context.Context, projectID, actor string, in UpstreamInput) (Upstream, error) {
-	clean, _, err := validateUpstreamInput(in, true)
+	clean, _, err := validateUpstreamInput(ctx, in, true)
 	if err != nil {
 		return Upstream{}, err
 	}
@@ -238,7 +246,7 @@ func (s *Store) UpdateUpstream(ctx context.Context, id, actor string, in Upstrea
 	if in.TimeoutMs == 0 {
 		in.TimeoutMs = current.TimeoutMs
 	}
-	clean, _, err := validateUpstreamInput(in, true)
+	clean, _, err := validateUpstreamInput(ctx, in, true)
 	if err != nil {
 		return Upstream{}, err
 	}

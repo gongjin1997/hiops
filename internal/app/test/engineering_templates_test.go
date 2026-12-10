@@ -394,6 +394,8 @@ func TestEngineeringTemplateSelectionFromSignedTargetBucket(t *testing.T) {
 	}))
 	defer objects.Close()
 	outbound.SetOutboundPolicyProvider(nil)
+	outbound.SetDefaultCache(nil)
+	outbound.SetPlatformRegisteredProvider(nil)
 	s := app.NewWithDB(nil, Options{Delivery: delivery.Options{
 		TemplateTargetBucket: "templates",
 		Storage:              objectstore.ObjectStore{Endpoint: objects.URL, DefaultBucket: "other", AccessKey: "target", SecretKey: "fixture"},

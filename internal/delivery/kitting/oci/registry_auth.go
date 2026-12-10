@@ -106,8 +106,8 @@ func RegistryHTTPClient(caCertPEM string, registeredEndpoints ...string) (*http.
 		}))
 	}
 	return outbound.NewClient(nil, outbound.Purpose{
-		Name:       "oci-registry",
-		Registered: registeredEndpoints,
+		Name:            "oci-registry",
+		PlatformPurpose: "oci_registry",
 	}, 120*time.Second, opts...), nil
 }
 

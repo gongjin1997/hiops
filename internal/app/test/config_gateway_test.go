@@ -3,6 +3,8 @@ package app_test
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"encoding/json"
 	auditpkg "hiops/internal/audit"
@@ -854,7 +856,7 @@ INSERT INTO legacy_deploy_config(id,pid,type,key_name,value,description) VALUES(
 // --- from gateway_consolidation_test.go ---
 func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 	var hitsA, hitsB atomic.Int32
-	upstreamA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstreamA := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hitsA.Add(1)
 		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
 			t.Errorf("platform credentials leaked to upstream A")
@@ -870,7 +872,7 @@ func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 	}))
 	defer upstreamA.Close()
 
-	upstreamB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstreamB := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hitsB.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -882,8 +884,12 @@ func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 	}))
 	defer upstreamB.Close()
 
+	caPool := x509.NewCertPool()
+	caPool.AddCert(upstreamA.Certificate())
+	caPool.AddCert(upstreamB.Certificate())
+
 	// Start with ZERO env-var upstreams; all upstreams are registered in DB via API.
-	s, h := projectionServer(t, Options{Upstreams: ""})
+	s, h := projectionServer(t, Options{Upstreams: "", GatewayUpstreamTLS: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12}})
 	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 
@@ -1470,13 +1476,15 @@ func TestNativeCMDBQueuePreservesEnvironmentAndMemberRights(t *testing.T) {
 }
 
 func TestGatewayExternalCallerAuthAndLegacyParityPostgres(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "path": r.URL.Path})
 	}))
 	defer upstream.Close()
+	caPool := x509.NewCertPool()
+	caPool.AddCert(upstream.Certificate())
 
-	s, h := projectionServer(t, Options{})
+	s, h := projectionServer(t, Options{GatewayUpstreamTLS: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12}})
 	admin := loginProjectionUser(t, h, "admin")
 	envDB := mainEnvDB(t, s)
 	gwBase := testNativeAPI + "/environments/main/gateway"

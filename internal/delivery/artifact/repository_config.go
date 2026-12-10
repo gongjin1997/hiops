@@ -16,6 +16,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 	"hiops/internal/objectstore"
+	"hiops/internal/outbound"
 	hiopsstore "hiops/internal/store"
 )
 
@@ -150,8 +151,12 @@ func (s service) writeStorage(tx *sql.Tx, r *http.Request, in wire.Object, opts 
 	if !repoRegionExpr.MatchString(region) {
 		return nil, wire.RuleArgumentError("对象存储区域格式无效")
 	}
-	if _, err = normalizeStorageHostWithProtocol(host, sigVersion); err != nil {
+	normalizedEndpoint, err := normalizeStorageHostWithProtocol(host, sigVersion)
+	if err != nil {
 		return nil, err
+	}
+	if err := outbound.CheckPurposeURLForSave(ctx, nil, outbound.Purpose{Name: "object-store", PlatformPurpose: "object_store"}, normalizedEndpoint); err != nil {
+		return nil, wire.RuleArgumentError("对象存储地址未通过安全校验：" + err.Error())
 	}
 	if path == "" {
 		path = "/srv/salt/image/"
@@ -159,14 +164,23 @@ func (s service) writeStorage(tx *sql.Tx, r *http.Request, in wire.Object, opts 
 	if utf8.RuneCountInString(path) > 512 {
 		return nil, wire.RuleArgumentError("缓存目录过长")
 	}
+	var oldHost string
 	var access, secret []byte
 	if op == "update" {
-		err = tx.QueryRowContext(ctx, "SELECT access_keyid,secret_accesskey FROM delivery_object_stores WHERE id=$1 FOR UPDATE", id).Scan(&access, &secret)
+		err = tx.QueryRowContext(ctx, "SELECT host,access_keyid,secret_accesskey FROM delivery_object_stores WHERE id=$1 FOR UPDATE", id).Scan(&oldHost, &access, &secret)
 	} else {
 		id, err = (artifactRules{family: "foundation"}).newID()
 	}
 	if err != nil {
 		return nil, err
+	}
+	hostChanged := false
+	if op == "update" {
+		oldNorm, oldErr := normalizeStorageHostWithProtocol(oldHost, sigVersion)
+		if oldErr != nil {
+			oldNorm = strings.TrimRight(strings.TrimSpace(oldHost), "/")
+		}
+		hostChanged = strings.TrimRight(oldNorm, "/") != strings.TrimRight(normalizedEndpoint, "/")
 	}
 	for _, f := range []struct {
 		name  string
@@ -174,6 +188,9 @@ func (s service) writeStorage(tx *sql.Tx, r *http.Request, in wire.Object, opts 
 	}{{"accessKeyId", &access}, {"secretAccesskey", &secret}} {
 		value := wire.Str(in[f.name])
 		if op == "update" && (value == wire.MaskedStorageKey || value == "") {
+			if hostChanged {
+				return nil, wire.RuleArgumentError("修改对象存储地址后必须重新填写访问凭据")
+			}
 			continue
 		}
 		if value == "" || value == wire.MaskedStorageKey || len(value) > 512 {

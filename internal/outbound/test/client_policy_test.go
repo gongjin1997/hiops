@@ -208,6 +208,81 @@ func TestClientsByPurpose(t *testing.T) {
 	if tr := platform.Transport.(*http.Transport); tr.Proxy != nil {
 		t.Error("client transport must never configure a proxy")
 	}
+
+	// Cloud metadata addresses (AWS/GCP/Azure + Aliyun 100.100.100.200 + Tencent 169.254.0.23)
+	// MUST be denied in ALL modes and ALL purposes, even when allowlisted or platform-registered (问题 24e).
+	allMetaAllow, _ := outbound.ParseAllowlist([]string{"100.100.100.200/32", "169.254.0.23/32", "169.254.169.254/32"})
+	for _, meta := range []string{"100.100.100.200", "169.254.0.23", "169.254.169.254", "169.254.170.2", "fd00:ec2::254", "255.255.255.255"} {
+		addr := netip.MustParseAddr(meta)
+		for _, p := range []outbound.Policy{
+			{},
+			{Strict: true},
+			{Strict: true, Allowlist: allMetaAllow},
+		} {
+			if err := p.Check(addr); !errors.Is(err, outbound.ErrDenied) {
+				t.Errorf("always-denied addr %s with policy %+v: got %v, want ErrDenied", meta, p, err)
+			}
+		}
+		metaURL := "http://" + meta + "/latest/meta-data/"
+		if strings.Contains(meta, ":") {
+			metaURL = "http://[" + meta + "]/latest/meta-data/"
+		}
+		for _, purp := range []outbound.Purpose{
+			{Name: "object-store", Registered: []string{metaURL}},
+			{Name: "gateway-upstream", Registered: []string{metaURL}},
+			{Name: "webhook", UserSupplied: true},
+		} {
+			if err := outbound.CheckPurposeURLForSave(context.Background(), lax, purp, metaURL); !errors.Is(err, outbound.ErrDenied) {
+				t.Errorf("CheckPurposeURLForSave(%s, %+v): got %v, want ErrDenied", metaURL, purp, err)
+			}
+		}
+	}
+
+	// Suggestion 5: Cache.Policy MUST NOT hold its mutex across slow DB reloads so
+	// concurrent callers immediately receive the last loaded policy without blocking.
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var callNum int
+	var nowMu sync.Mutex
+	curNow := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	slowCache := outbound.NewCache(func(ctx context.Context) (outbound.Policy, error) {
+		callNum++
+		if callNum == 1 {
+			return outbound.Policy{Strict: true}, nil
+		}
+		close(started)
+		select {
+		case <-release:
+			return outbound.Policy{Strict: false}, nil
+		case <-ctx.Done():
+			return outbound.Policy{}, ctx.Err()
+		}
+	}, time.Second)
+	slowCache.SetClock(func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return curNow
+	})
+	if pol := slowCache.Policy(context.Background()); !pol.Strict {
+		t.Fatalf("expected initial strict=true, got %+v", pol)
+	}
+	nowMu.Lock()
+	curNow = curNow.Add(5 * time.Second)
+	nowMu.Unlock()
+	refreshDone := make(chan outbound.Policy, 1)
+	go func() {
+		refreshDone <- slowCache.Policy(context.Background())
+	}()
+	<-started
+	fastStart := time.Now()
+	fastPol := slowCache.Policy(context.Background())
+	if elapsed := time.Since(fastStart); elapsed > 200*time.Millisecond || !fastPol.Strict {
+		t.Fatalf("concurrent Cache.Policy blocked (%v) or returned wrong policy %+v", elapsed, fastPol)
+	}
+	close(release)
+	if refreshed := <-refreshDone; refreshed.Strict {
+		t.Fatalf("expected refreshed policy strict=false, got %+v", refreshed)
+	}
 }
 
 // TestNoDirectHTTPClientInPlatformCode enforces the P4-15 audit invariant:

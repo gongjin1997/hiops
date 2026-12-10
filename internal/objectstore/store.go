@@ -171,7 +171,7 @@ func (o ObjectStore) sendObjectRequest(ctx context.Context, method, path string,
 	if err != nil {
 		return nil, err
 	}
-	purpose := outbound.Purpose{Name: "object-store", Registered: []string{o.Endpoint}}
+	purpose := outbound.Purpose{Name: "object-store", PlatformPurpose: "object_store"}
 	if err := outbound.CheckPurposeURL(ctx, nil, purpose, u.String()); err != nil {
 		return nil, err
 	}
@@ -240,8 +240,8 @@ func (o ObjectStore) sendObjectRequest(ctx context.Context, method, path string,
 		req.Header.Set("Authorization", "AWS "+o.AccessKey+":"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
 	}
 	client := outbound.NewClient(nil, outbound.Purpose{
-		Name:       "object-store",
-		Registered: []string{o.Endpoint},
+		Name:            "object-store",
+		PlatformPurpose: "object_store",
 	}, 180*time.Second, outbound.WithUseLastResponse())
 	return client.Do(req)
 }

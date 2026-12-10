@@ -7,13 +7,16 @@ import (
 	"fmt"
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/httpx"
+	"hiops/internal/outbound"
 	"maps"
+	"net"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/lib/pq"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/modelfile"
 	"hiops/internal/deploy/runconfig"
@@ -385,6 +388,40 @@ func (s Service) loadSQLToolSource(ctx context.Context, tx *sql.Tx, app, sqlFile
 	return "", errors.New("未找到可读的 SQL 文件来源")
 }
 
+type sqlToolOutboundDialer struct {
+	ctx context.Context
+}
+
+func (d sqlToolOutboundDialer) Dial(network, address string) (net.Conn, error) {
+	return d.DialContext(d.ctx, network, address)
+}
+
+func (d sqlToolOutboundDialer) DialTimeout(network, address string, timeout time.Duration) (net.Conn, error) {
+	ctx := d.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	return d.DialContext(ctx, network, address)
+}
+
+func (d sqlToolOutboundDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	if ctx == nil {
+		ctx = d.ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	dialFn := outbound.DialContext(nil, outbound.Purpose{
+		Name: "deploy-sqltool",
+	}, 15*time.Second)
+	return dialFn(ctx, network, address)
+}
+
 func executeSQLTool(ctx context.Context, req *contract.SQLToolRequest) (string, error) {
 	if req == nil {
 		return "", errors.New("sqlTool 请求为空")
@@ -398,15 +435,20 @@ func executeSQLTool(ctx context.Context, req *contract.SQLToolRequest) (string, 
 		return "", errors.New("SQL 脚本内容为空")
 	}
 
-	db, err := sql.Open("postgres", dsn)
+	connector, err := pq.NewConnector(dsn)
 	if err != nil {
 		return "", errors.New("无法初始化目标数据库连接")
 	}
+	connector.Dialer(sqlToolOutboundDialer{ctx: ctx})
+	db := sql.OpenDB(connector)
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(0)
 
 	if err := db.PingContext(ctx); err != nil {
+		if errors.Is(err, outbound.ErrDenied) {
+			return "", fmt.Errorf("目标数据库连接被出站安全策略拒绝: %w", err)
+		}
 		return "", errors.New("无法连接目标数据库")
 	}
 
