@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	"hiops/internal/delivery/parameter"
+	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/wire"
 )
 
@@ -15,27 +17,34 @@ const serviceLogTable = "legacy_deploy_service_log"
 const serviceHistoryTable = "legacy_deploy_service_history"
 const serviceLogSort = " ORDER BY deploy_level,batch_id,template_name,id"
 
-var serviceLogFields = []preparationField{
-	{"id", "id"}, {"project_id", "projectId"}, {"service_id", "serviceId"}, {"service_name", "serviceName"},
-	{"template_name", "templateName"}, {"app_id", "appId"}, {"deploy_type", "deployType"}, {"deploy_parameter", "deployParameter"},
-	{"deploy_level", "deployLevel"}, {"batch_id", "batchId"}, {"stage", "stage"}, {"status", "status"},
-	{"callback_parameter", "callbackParameter"}, {"deploy_result", "deployResult"}, {"deploy_detail", "deployDetail"},
-	{"start_result", "startResult"}, {"dialing_test", "dialingTest"}, {"begin_time", "beginTime"}, {"end_time", "endTime"},
-	{"retry_time", "retryTime"}, {"description", "description"}, {"created_by", "createdBy"}, {"created_time", "createdTime"},
-	{"last_updated_by", "lastUpdatedBy"}, {"last_updated_time", "lastUpdatedTime"},
+var serviceLogFields = []wire.PreparationField{
+	{Column: "id", Key: "id"}, {Column: "project_id", Key: "projectId"}, {Column: "service_id", Key: "serviceId"},
+	{Column: "service_name", Key: "serviceName"}, {Column: "template_name", Key: "templateName"},
+	{Column: "app_id", Key: "appId"}, {Column: "deploy_type", Key: "deployType"},
+	{Column: "deploy_parameter", Key: "deployParameter"}, {Column: "deploy_level", Key: "deployLevel"},
+	{Column: "batch_id", Key: "batchId"}, {Column: "stage", Key: "stage"}, {Column: "status", Key: "status"},
+	{Column: "callback_parameter", Key: "callbackParameter"}, {Column: "deploy_result", Key: "deployResult"},
+	{Column: "deploy_detail", Key: "deployDetail"}, {Column: "start_result", Key: "startResult"},
+	{Column: "dialing_test", Key: "dialingTest"}, {Column: "begin_time", Key: "beginTime"},
+	{Column: "end_time", Key: "endTime"}, {Column: "retry_time", Key: "retryTime"},
+	{Column: "description", Key: "description"}, {Column: "created_by", Key: "createdBy"},
+	{Column: "created_time", Key: "createdTime"}, {Column: "last_updated_by", Key: "lastUpdatedBy"},
+	{Column: "last_updated_time", Key: "lastUpdatedTime"},
 }
 
-var serviceHistoryFields = []preparationField{
-	{"id", "id"}, {"project_id", "projectId"}, {"service_id", "serviceId"}, {"status", "status"},
-	{"deploy_history", "deployHistory"}, {"description", "description"}, {"created_by", "createdBy"}, {"created_time", "createdTime"},
-	{"last_updated_by", "lastUpdatedBy"}, {"last_updated_time", "lastUpdatedTime"},
+var serviceHistoryFields = []wire.PreparationField{
+	{Column: "id", Key: "id"}, {Column: "project_id", Key: "projectId"}, {Column: "service_id", Key: "serviceId"},
+	{Column: "status", Key: "status"}, {Column: "deploy_history", Key: "deployHistory"},
+	{Column: "description", Key: "description"}, {Column: "created_by", Key: "createdBy"},
+	{Column: "created_time", Key: "createdTime"}, {Column: "last_updated_by", Key: "lastUpdatedBy"},
+	{Column: "last_updated_time", Key: "lastUpdatedTime"},
 }
 
-func (s service) serviceLog(tx *sql.Tx, r *http.Request, _ object) (result, error) {
+func (s service) serviceLog(tx *sql.Tx, r *http.Request, _ wire.Object) (wire.Result, error) {
 	ctx, q := r.Context(), r.URL.Query()
 	projectID, id := q.Get("projectId"), q.Get("id")
 	if strings.TrimSpace(projectID) == "" {
-		return bad("projectId不能为空"), nil
+		return wire.Bad("projectId不能为空"), nil
 	}
 	where := " WHERE project_id=$1"
 	args := []any{projectID}
@@ -46,39 +55,39 @@ func (s service) serviceLog(tx *sql.Tx, r *http.Request, _ object) (result, erro
 		where += " AND deploy_level=$2"
 		args = append(args, level)
 	}
-	logs, err := prepRows(ctx, tx, serviceLogFields, serviceLogTable, where+serviceLogSort, args...)
+	logs, err := preparation.Rows(ctx, tx, serviceLogFields, serviceLogTable, where+serviceLogSort, args...)
 	if err != nil || len(logs) == 0 {
-		return success(logs), err
+		return wire.Success(logs), err
 	}
-	history, err := prepRows(ctx, tx, serviceHistoryFields, serviceHistoryTable, " WHERE project_id=$1 ORDER BY created_time DESC,id", projectID)
+	history, err := preparation.Rows(ctx, tx, serviceHistoryFields, serviceHistoryTable, " WHERE project_id=$1 ORDER BY created_time DESC,id", projectID)
 	if err != nil {
-		return result{}, err
+		return wire.Result{}, err
 	}
 	var scene string
 	if len(history) > 0 {
 		err = tx.QueryRowContext(ctx, `SELECT run_type FROM legacy_deploy_schedule WHERE project_id=$1`, projectID).Scan(&scene)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return result{}, err
+			return wire.Result{}, err
 		}
 		scene = strings.TrimPrefix(scene, "paused/")
 	}
-	byService := make(map[string][]object)
+	byService := make(map[string][]wire.Object)
 	for _, item := range history {
-		key := str(item["serviceId"])
+		key := wire.Str(item["serviceId"])
 		byService[key] = append(byService[key], item)
 	}
 	for _, log := range logs {
-		items := byService[str(log["id"])]
+		items := byService[wire.Str(log["id"])]
 		if items == nil {
-			items = []object{}
+			items = []wire.Object{}
 		}
 		log["serviceHostoryList"], log["deployScene"], log["iacStatus"], log["iacEndTime"] = items, scene, "", nil
 	}
-	return success(logs), nil
+	return wire.Success(logs), nil
 }
 
 func lockDeliveryProject(ctx context.Context, tx *sql.Tx, project string) (*string, error) {
-	if err := lockPreparation(ctx, tx, "service-project/"+project); err != nil {
+	if err := preparation.Lock(ctx, tx, "service-project/"+project); err != nil {
 		return nil, err
 	}
 	var kind *string
@@ -86,23 +95,23 @@ func lockDeliveryProject(ctx context.Context, tx *sql.Tx, project string) (*stri
 	return kind, err
 }
 
-func (s service) removeWithPreparationLock(tx *sql.Tx, r *http.Request, in object) (result, error) {
-	project := projectID(r)
+func (s service) removeWithPreparationLock(tx *sql.Tx, r *http.Request, in wire.Object) (wire.Result, error) {
+	project := wire.ProjectID(r)
 	if project == "" {
-		return missingID(), nil
+		return wire.MissingID(), nil
 	}
 	ctx := r.Context()
-	if err := lockPreparation(ctx, tx, "service-project/"+project); err != nil {
-		return result{}, err
+	if err := preparation.Lock(ctx, tx, "service-project/"+project); err != nil {
+		return wire.Result{}, err
 	}
 	// The original project handler is also exercised against pre-preparation schemas.
 	var parametersExist bool
 	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('legacy_deploy_parameter_version') IS NOT NULL`).Scan(&parametersExist); err != nil {
-		return result{}, err
+		return wire.Result{}, err
 	}
 	if parametersExist {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM legacy_deploy_parameter_version WHERE version_tag='project' AND batch_id=$1`, project); err != nil {
-			return result{}, err
+			return wire.Result{}, err
 		}
 	}
 	return s.remove(tx, r, in)
@@ -113,18 +122,18 @@ type serviceTemplate struct {
 	deployMode                                            string
 	level                                                 any
 	batch                                                 int64
-	goRelease                                             object
+	goRelease                                             wire.Object
 }
 
 func parseServiceTemplates(raw string) ([]serviceTemplate, string) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, "缺少部署服务配置信息"
 	}
-	preparation, err := decodeDoc(raw)
+	prep, err := wire.DecodeDoc(raw)
 	if err != nil {
 		return nil, "部署服务配置无法解析"
 	}
-	stage := asObject(preparation["9"])
+	stage := wire.AsObject(prep["9"])
 	if len(stage) == 0 {
 		return nil, "缺少部署服务配置信息"
 	}
@@ -135,11 +144,11 @@ func parseServiceTemplates(raw string) ([]serviceTemplate, string) {
 	out := make([]serviceTemplate, 0, len(rows))
 	ids := map[string]bool{}
 	for _, value := range rows {
-		item := asObject(value)
-		v := serviceTemplate{id: str(item["id"]), service: str(item["serviceName"]), name: str(item["name"]), app: str(item["appid"]),
-			mapping: str(item["mapping"]), kind: str(item["deployType"]), version: str(item["version"]), model: str(item["templateType"]),
-			level: preparationText(item["deployLevel"]), batch: 1, goRelease: asObject(item["goRelease"])}
-		rawMode := strings.TrimSpace(str(item["deployMode"]))
+		item := wire.AsObject(value)
+		v := serviceTemplate{id: wire.Str(item["id"]), service: wire.Str(item["serviceName"]), name: wire.Str(item["name"]), app: wire.Str(item["appid"]),
+			mapping: wire.Str(item["mapping"]), kind: wire.Str(item["deployType"]), version: wire.Str(item["version"]), model: wire.Str(item["templateType"]),
+			level: preparation.Text(item["deployLevel"]), batch: 1, goRelease: wire.AsObject(item["goRelease"])}
+		rawMode := strings.TrimSpace(wire.Str(item["deployMode"]))
 		switch strings.ToLower(rawMode) {
 		case "":
 			if len(v.goRelease) > 0 {
@@ -155,7 +164,7 @@ func parseServiceTemplates(raw string) ([]serviceTemplate, string) {
 			return nil, "服务部署方式仅支持 template（按模板部署）或 release（按发布部署）"
 		}
 		if v.deployMode == "release" {
-			if len(v.goRelease) == 0 || str(v.goRelease["artifactId"]) == "" || str(v.goRelease["configVersionId"]) == "" || str(v.goRelease["environment"]) == "" {
+			if len(v.goRelease) == 0 || wire.Str(v.goRelease["artifactId"]) == "" || wire.Str(v.goRelease["configVersionId"]) == "" || wire.Str(v.goRelease["environment"]) == "" {
 				return nil, "按发布部署的服务必须提供有效的 goRelease（制品、配置版本与部署目标）"
 			}
 		}
@@ -169,7 +178,7 @@ func parseServiceTemplates(raw string) ([]serviceTemplate, string) {
 			return nil, "部署模板标识、应用或部署类型无效或重复"
 		}
 		ids[v.id] = true
-		if b := str(item["batch"]); b != "" {
+		if b := wire.Str(item["batch"]); b != "" {
 			batch, err := strconv.ParseInt(b, 10, 32)
 			if err != nil {
 				return nil, "部署批次无效"
@@ -186,55 +195,55 @@ func (v serviceTemplate) scriptOnly(prefix string) bool {
 		strings.HasPrefix(strings.ToLower(v.version), strings.ToLower(prefix))
 }
 
-func (s service) initServiceLog(tx *sql.Tx, r *http.Request, _ object) (result, error) {
+func (s service) initServiceLog(tx *sql.Tx, r *http.Request, _ wire.Object) (wire.Result, error) {
 	project := r.URL.Query().Get("projectId")
 	if strings.TrimSpace(project) == "" {
-		return bad("projectId不能为空"), nil
+		return wire.Bad("projectId不能为空"), nil
 	}
 	ctx := r.Context()
 	projectType, err := lockDeliveryProject(ctx, tx, project)
 	if errors.Is(err, sql.ErrNoRows) {
-		return bad("工程不存在"), nil
+		return wire.Bad("工程不存在"), nil
 	}
 	if err != nil {
-		return result{}, err
+		return wire.Result{}, err
 	}
 	var raw string
 	err = tx.QueryRowContext(ctx, `SELECT coalesce(deploy_preparation,'') FROM legacy_deploy_progress WHERE id=$1`, project).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return bad("部署任务配置不存在"), nil
+		return wire.Bad("部署任务配置不存在"), nil
 	}
 	if err != nil {
-		return result{}, err
+		return wire.Result{}, err
 	}
 	templates, reason := parseServiceTemplates(raw)
 	if reason != "" {
-		return bad(reason), nil
+		return wire.Bad(reason), nil
 	}
-	if err := lockPreparation(ctx, tx, "parameters"); err != nil {
-		return result{}, err
+	if err := preparation.Lock(ctx, tx, "parameters"); err != nil {
+		return wire.Result{}, err
 	}
-	if err := lockCatalog(ctx, tx); err != nil {
-		return result{}, err
+	if err := preparation.LockCatalog(ctx, tx); err != nil {
+		return wire.Result{}, err
 	}
-	prefix, err := dictionaryLookup(ctx, tx, "test.script.version.prefix")
+	prefix, err := preparation.DictionaryLookup(ctx, tx, "test.script.version.prefix")
 	if err != nil {
-		return result{}, err
+		return wire.Result{}, err
 	}
 	if err := applyServiceScripts(ctx, tx, templates, prefix); err != nil {
-		return result{}, err
+		return wire.Result{}, err
 	}
-	existing, err := prepRows(ctx, tx, serviceLogFields, serviceLogTable, " WHERE project_id=$1"+serviceLogSort+" FOR UPDATE", project)
+	existing, err := preparation.Rows(ctx, tx, serviceLogFields, serviceLogTable, " WHERE project_id=$1"+serviceLogSort+" FOR UPDATE", project)
 	if err != nil {
-		return result{}, err
+		return wire.Result{}, err
 	}
-	byTemplate := make(map[string]object, len(existing))
+	byTemplate := make(map[string]wire.Object, len(existing))
 	for _, row := range existing {
-		byTemplate[str(row["serviceId"])] = row
+		byTemplate[wire.Str(row["serviceId"])] = row
 	}
 	// The platform sets appid to the authorized environment's application.
 	parameterApp := r.Header.Get("appid")
-	parameterIndexes := map[string]templateParameterIndex{}
+	parameterIndexes := map[string]parameter.TemplateParameterIndex{}
 	keep := map[string]bool{}
 	for _, template := range templates {
 		if template.scriptOnly(prefix) {
@@ -246,22 +255,22 @@ func (s service) initServiceLog(tx *sql.Tx, r *http.Request, _ object) (result, 
 		}
 		index, loaded := parameterIndexes[app]
 		if !loaded {
-			index, err = readTemplateParameterIndex(ctx, tx, app)
+			index, err = parameter.ReadTemplateParameterIndex(ctx, tx, app)
 			if err != nil {
-				return result{}, err
+				return wire.Result{}, err
 			}
 			parameterIndexes[app] = index
 		}
-		reason, err := savePreparedService(ctx, tx, project, projectType, template, byTemplate[template.id], actor(r), index)
+		reason, err := savePreparedService(ctx, tx, project, projectType, template, byTemplate[template.id], wire.Actor(r), index)
 		if err != nil || reason != "" {
-			return bad(reason), err
+			return wire.Bad(reason), err
 		}
 		keep[template.id] = true
 	}
 	for id, row := range byTemplate {
 		if !keep[id] {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM legacy_deploy_service_log WHERE project_id=$1 AND id=$2`, project, row["id"]); err != nil {
-				return result{}, err
+				return wire.Result{}, err
 			}
 		}
 	}
@@ -269,19 +278,19 @@ func (s service) initServiceLog(tx *sql.Tx, r *http.Request, _ object) (result, 
 	var lockedID string
 	if err := tx.QueryRowContext(ctx, `SELECT id FROM legacy_deploy_project WHERE id=$1 FOR UPDATE`, project).Scan(&lockedID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return bad("工程不存在"), nil
+			return wire.Bad("工程不存在"), nil
 		}
-		return result{}, err
+		return wire.Result{}, err
 	}
-	if err := snapshotDeliveryParameters(ctx, tx, project); err != nil {
-		return result{}, err
+	if err := parameter.SnapshotDeliveryParameters(ctx, tx, project); err != nil {
+		return wire.Result{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE legacy_deploy_project SET begin_time=clock_timestamp(),last_updated_by=coalesce(nullif($2,''),last_updated_by),last_updated_time=clock_timestamp()
-WHERE id=$1 AND begin_time IS NULL`, project, actor(r)); err != nil {
-		return result{}, err
+WHERE id=$1 AND begin_time IS NULL`, project, wire.Actor(r)); err != nil {
+		return wire.Result{}, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO legacy_deploy_schedule(project_id,run_type) VALUES($1,'runSingle') ON CONFLICT(project_id) DO UPDATE SET run_type=excluded.run_type`, project)
-	return success(nil), err
+	return wire.Success(nil), err
 }
 
 func applyServiceScripts(ctx context.Context, tx *sql.Tx, rows []serviceTemplate, prefix string) error {
@@ -297,11 +306,11 @@ func applyServiceScripts(ctx context.Context, tx *sql.Tx, rows []serviceTemplate
 	return nil
 }
 
-func savePreparedService(ctx context.Context, tx *sql.Tx, project string, projectType *string, v serviceTemplate, existing object, user string, index templateParameterIndex) (string, error) {
-	var catalog preparedChecks
+func savePreparedService(ctx context.Context, tx *sql.Tx, project string, projectType *string, v serviceTemplate, existing wire.Object, user string, index parameter.TemplateParameterIndex) (string, error) {
+	var cat preparedChecks
 	err := tx.QueryRowContext(ctx, `SELECT test_type,test_script_id,start_delay,start_interval,start_timeout,test_delay,test_interval,test_maxtime
 FROM legacy_deploy_service_list WHERE service_name=$1 AND template_match=$2 ORDER BY id LIMIT 1`, v.service, v.mapping).
-		Scan(&catalog.testType, &catalog.script, &catalog.startDelay, &catalog.startInterval, &catalog.startTimeout, &catalog.testDelay, &catalog.testInterval, &catalog.testMax)
+		Scan(&cat.testType, &cat.script, &cat.startDelay, &cat.startInterval, &cat.startTimeout, &cat.testDelay, &cat.testInterval, &cat.testMax)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "根据服务名和模板映射查询不到服务列表记录", nil
 	}
@@ -313,7 +322,7 @@ FROM legacy_deploy_service_list WHERE service_name=$1 AND template_match=$2 ORDE
 		return "", err
 	}
 	params := deployInput(v, inputs)
-	start, test, err := configuredChecks(ctx, tx, projectType, v, catalog, inputs)
+	start, test, err := configuredChecks(ctx, tx, projectType, v, cat, inputs)
 	if err != nil {
 		return "", err
 	}
@@ -322,7 +331,7 @@ FROM legacy_deploy_service_list WHERE service_name=$1 AND template_match=$2 ORDE
 		test = mergePreparedCheck(existing["dialingTest"], test)
 		_, err := tx.ExecContext(ctx, `UPDATE legacy_deploy_service_log SET service_name=$2,template_name=coalesce(nullif($3,''),template_name),app_id=$4,deploy_type=$5,
 deploy_level=coalesce($6,deploy_level),batch_id=$7,deploy_parameter=$8,start_result=$9,dialing_test=$10,last_updated_by=coalesce(nullif($11,''),last_updated_by),
-last_updated_time=clock_timestamp() WHERE id=$1`, existing["id"], v.service, v.name, v.app, v.kind, v.level, v.batch, document(params), document(start), document(test), user)
+last_updated_time=clock_timestamp() WHERE id=$1`, existing["id"], v.service, v.name, v.app, v.kind, v.level, v.batch, wire.Document(params), wire.Document(start), wire.Document(test), user)
 		return "", err
 	}
 	id, err := wire.NewID()
@@ -332,66 +341,66 @@ last_updated_time=clock_timestamp() WHERE id=$1`, existing["id"], v.service, v.n
 	_, err = tx.ExecContext(ctx, `INSERT INTO legacy_deploy_service_log(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,
 stage,status,deploy_parameter,callback_parameter,deploy_result,start_result,dialing_test,retry_time,created_by,created_time,last_updated_by,last_updated_time)
 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'','suspend',$10,'{}','{}',$11,$12,0,$13,clock_timestamp(),$13,clock_timestamp())`,
-		id, project, v.id, v.service, v.name, v.app, v.kind, v.level, v.batch, document(params), document(start), document(test), user)
+		id, project, v.id, v.service, v.name, v.app, v.kind, v.level, v.batch, wire.Document(params), wire.Document(start), wire.Document(test), user)
 	return "", err
 }
 
-func (s service) suspendServiceLog(tx *sql.Tx, r *http.Request, _ object) (result, error) {
+func (s service) suspendServiceLog(tx *sql.Tx, r *http.Request, _ wire.Object) (wire.Result, error) {
 	project := r.URL.Query().Get("projectId")
 	if strings.TrimSpace(project) == "" {
-		return bad("projectId不能为空"), nil
+		return wire.Bad("projectId不能为空"), nil
 	}
 	ctx := r.Context()
 	if _, err := lockDeliveryProject(ctx, tx, project); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return bad("工程不存在"), nil
+			return wire.Bad("工程不存在"), nil
 		}
-		return result{}, err
+		return wire.Result{}, err
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE legacy_deploy_service_log SET status='suspend',last_updated_by=coalesce(nullif($2,''),last_updated_by),last_updated_time=clock_timestamp()
-WHERE project_id=$1 AND lower(status) IN ('inplan','create')`, project, actor(r))
+WHERE project_id=$1 AND lower(status) IN ('inplan','create')`, project, wire.Actor(r))
 	if err == nil {
 		_, err = tx.ExecContext(ctx, `UPDATE legacy_deploy_schedule SET run_type='paused/'||run_type WHERE project_id=$1 AND run_type NOT LIKE 'paused/%'`, project)
 	}
-	return success(nil), err
+	return wire.Success(nil), err
 }
 
-func (s service) cancelServiceLog(tx *sql.Tx, r *http.Request, _ object) (result, error) {
+func (s service) cancelServiceLog(tx *sql.Tx, r *http.Request, _ wire.Object) (wire.Result, error) {
 	id := r.URL.Query().Get("id")
 	if strings.TrimSpace(id) == "" {
-		return bad("id不能为空"), nil
+		return wire.Bad("id不能为空"), nil
 	}
 	ctx := r.Context()
 	var project string
 	err := tx.QueryRowContext(ctx, `SELECT project_id FROM legacy_deploy_service_log WHERE id=$1`, id).Scan(&project)
 	if errors.Is(err, sql.ErrNoRows) {
-		return bad("部署任务不存在"), nil
+		return wire.Bad("部署任务不存在"), nil
 	}
 	if err != nil {
-		return result{}, err
+		return wire.Result{}, err
 	}
 	if _, err := lockDeliveryProject(ctx, tx, project); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return bad("部署任务不存在"), nil
+			return wire.Bad("部署任务不存在"), nil
 		}
-		return result{}, err
+		return wire.Result{}, err
 	}
-	logs, err := prepRows(ctx, tx, serviceLogFields, serviceLogTable, " WHERE id=$1 AND project_id=$2 FOR UPDATE", id, project)
+	logs, err := preparation.Rows(ctx, tx, serviceLogFields, serviceLogTable, " WHERE id=$1 AND project_id=$2 FOR UPDATE", id, project)
 	if err != nil {
-		return result{}, err
+		return wire.Result{}, err
 	}
 	if len(logs) == 0 {
-		return bad("部署任务不存在"), nil
+		return wire.Bad("部署任务不存在"), nil
 	}
 	log := logs[0]
-	stage, status := strings.ToLower(str(log["stage"])), strings.ToLower(str(log["status"]))
+	stage, status := strings.ToLower(wire.Str(log["stage"])), strings.ToLower(wire.Str(log["status"]))
 	switch {
 	case status == "success":
-		return bad("部署任务已执行成功，不能取消"), nil
+		return wire.Bad("部署任务已执行成功，不能取消"), nil
 	case status == "cancel":
-		return bad("部署任务已取消，不能再次取消"), nil
+		return wire.Bad("部署任务已取消，不能再次取消"), nil
 	case stage == "deploy" && (status == "create" || status == "run"):
-		return bad("任务处于部署运行中状态，不能取消"), nil
+		return wire.Bad("任务处于部署运行中状态，不能取消"), nil
 	}
 	var deploy, start, test any
 	for _, f := range []struct {
@@ -399,20 +408,20 @@ func (s service) cancelServiceLog(tx *sql.Tx, r *http.Request, _ object) (result
 		out        *any
 	}{{"deploy", "deployResult", &deploy}, {"start", "startResult", &start}, {"test", "dialingTest", &test}} {
 		if stage == f.stage {
-			var fields object
-			if str(log[f.key]) == "" {
-				fields = emptyObj()
+			var fields wire.Object
+			if wire.Str(log[f.key]) == "" {
+				fields = wire.EmptyObj()
 			} else {
-				fields, _ = decodeDoc(str(log[f.key]))
+				fields, _ = wire.DecodeDoc(wire.Str(log[f.key]))
 			}
 			if fields != nil {
 				fields["status"], fields["message"] = "cancel", "用户取消"
-				*f.out = document(fields)
+				*f.out = wire.Document(fields)
 			}
 		}
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE legacy_deploy_service_log SET status='cancel',begin_time=clock_timestamp(),last_updated_by=coalesce(nullif($2,''),last_updated_by),
 last_updated_time=clock_timestamp(),deploy_result=coalesce($3,deploy_result),start_result=coalesce($4,start_result),dialing_test=coalesce($5,dialing_test)
-WHERE id=$1`, id, actor(r), deploy, start, test)
-	return success(nil), err
+WHERE id=$1`, id, wire.Actor(r), deploy, start, test)
+	return wire.Success(nil), err
 }

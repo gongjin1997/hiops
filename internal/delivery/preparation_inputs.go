@@ -3,8 +3,12 @@ package delivery
 import (
 	"context"
 	"database/sql"
-	"hiops/internal/httpx"
 	"strings"
+
+	"hiops/internal/delivery/parameter"
+	"hiops/internal/delivery/preparation"
+	"hiops/internal/delivery/wire"
+	"hiops/internal/httpx"
 )
 
 type preparedChecks struct {
@@ -13,19 +17,19 @@ type preparedChecks struct {
 	testDelay, testInterval, testMax        *int64
 }
 
-func serviceParameterInputs(ctx context.Context, tx *sql.Tx, index templateParameterIndex, mapping string) ([]object, error) {
-	params, err := index.parameters(ctx, tx, mapping)
+func serviceParameterInputs(ctx context.Context, tx *sql.Tx, index parameter.TemplateParameterIndex, mapping string) ([]wire.Object, error) {
+	params, err := index.Parameters(ctx, tx, mapping)
 	if err != nil {
 		return nil, err
 	}
-	inputs := make([]object, 0, len(params))
+	inputs := make([]wire.Object, 0, len(params))
 	for _, row := range params {
-		inputs = append(inputs, object{"name": row["keyName"], "value": row["keyValue"], "appid": row["appid"], "mapping": row["mapping"]})
+		inputs = append(inputs, wire.Object{"name": row["keyName"], "value": row["keyValue"], "appid": row["appid"], "mapping": row["mapping"]})
 	}
 	return inputs, nil
 }
 
-func deployInput(row serviceTemplate, inputs []object) object {
+func deployInput(row serviceTemplate, inputs []wire.Object) wire.Object {
 	mode := row.deployMode
 	if mode == "" {
 		if len(row.goRelease) > 0 {
@@ -34,7 +38,7 @@ func deployInput(row serviceTemplate, inputs []object) object {
 			mode = "template"
 		}
 	}
-	x := object{"id": row.id, "appid": row.app, "deployType": row.kind, "deployMode": mode, "serviceConfig": inputs}
+	x := wire.Object{"id": row.id, "appid": row.app, "deployType": row.kind, "deployMode": mode, "serviceConfig": inputs}
 	if mode == "release" && row.goRelease != nil {
 		x["goRelease"] = row.goRelease
 	}
@@ -58,7 +62,7 @@ func timingValue(value *int64, fallback int64) int64 {
 	return *value
 }
 
-func attachCheckLabels(config object, label string) {
+func attachCheckLabels(config wire.Object, label string) {
 	if label == "" {
 		return
 	}
@@ -71,27 +75,27 @@ func attachCheckLabels(config object, label string) {
 	config["labels"] = names
 }
 
-func configuredChecks(ctx context.Context, tx *sql.Tx, projectType *string, v serviceTemplate, catalog preparedChecks, inputs []object) (object, object, error) {
+func configuredChecks(ctx context.Context, tx *sql.Tx, projectType *string, v serviceTemplate, cat preparedChecks, inputs []wire.Object) (wire.Object, wire.Object, error) {
 	level := "null"
 	if v.level != nil {
-		level = str(v.level)
+		level = wire.Str(v.level)
 	}
 	labelPrefix := level + "." + v.name
 	isDeploy := projectType != nil && strings.EqualFold(*projectType, "deploy")
 	var startLabel, testLabel string
 	var err error
 	if isDeploy {
-		startLabel, err = dictionaryLookup(ctx, tx, labelPrefix+".start.label")
+		startLabel, err = preparation.DictionaryLookup(ctx, tx, labelPrefix+".start.label")
 		if err != nil {
 			return nil, nil, err
 		}
-		testLabel, err = dictionaryLookup(ctx, tx, labelPrefix+".test.label")
+		testLabel, err = preparation.DictionaryLookup(ctx, tx, labelPrefix+".test.label")
 		if err != nil {
 			return nil, nil, err
 		}
 	}
 	if startLabel == "" {
-		startLabel, err = dictionaryLookup(ctx, tx, "schedule.start.label")
+		startLabel, err = preparation.DictionaryLookup(ctx, tx, "schedule.start.label")
 		if err != nil {
 			return nil, nil, err
 		}
@@ -99,39 +103,39 @@ func configuredChecks(ctx context.Context, tx *sql.Tx, projectType *string, v se
 			startLabel = "核心,CORE"
 		}
 	}
-	delay, interval, timeout := timingValue(catalog.startDelay, 30), timingValue(catalog.startInterval, 30), timingValue(catalog.startTimeout, 480)
-	startConfig := object{"testType": httpx.LegacyProbeType, "appId": v.app, "reportName": v.service + "启动", "delay": delay, "interval": interval, "timeout": timeout}
+	delay, interval, timeout := timingValue(cat.startDelay, 30), timingValue(cat.startInterval, 30), timingValue(cat.startTimeout, 480)
+	startConfig := wire.Object{"testType": httpx.LegacyProbeType, "appId": v.app, "reportName": v.service + "启动", "delay": delay, "interval": interval, "timeout": timeout}
 	attachCheckLabels(startConfig, startLabel)
-	start := object{"config": startConfig, "delay": delay, "interval": interval, "timeout": timeout, "call": emptyObj(), "result": emptyObj(), "startSummary": emptyObj()}
-	probe, script := emptyObj(), emptyObj()
-	testConfig := object{httpx.LegacyProbeTestConfigKey: "skip", "scriptTestConfig": "skip", httpx.LegacyProbeTestKey: probe, "scriptTest": script}
-	if catalog.testType != nil {
-		if strings.Contains(*catalog.testType, httpx.LegacyProbeType) {
+	start := wire.Object{"config": startConfig, "delay": delay, "interval": interval, "timeout": timeout, "call": wire.EmptyObj(), "result": wire.EmptyObj(), "startSummary": wire.EmptyObj()}
+	probe, script := wire.EmptyObj(), wire.EmptyObj()
+	testConfig := wire.Object{httpx.LegacyProbeTestConfigKey: "skip", "scriptTestConfig": "skip", httpx.LegacyProbeTestKey: probe, "scriptTest": script}
+	if cat.testType != nil {
+		if strings.Contains(*cat.testType, httpx.LegacyProbeType) {
 			testConfig[httpx.LegacyProbeTestConfigKey] = "require"
 			probe["testType"], probe["appId"], probe["reportName"] = httpx.LegacyProbeType, v.app, v.service+"测试"
 			attachCheckLabels(probe, testLabel)
 		}
-		if strings.Contains(*catalog.testType, "SCRIPT") {
+		if strings.Contains(*cat.testType, "SCRIPT") {
 			testConfig["scriptTestConfig"] = "require"
 			script["testType"], script["appId"], script["serviceConfig"] = "SCRIPT", v.app, inputs
-			if catalog.script != nil {
-				script["testScriptId"] = *catalog.script
+			if cat.script != nil {
+				script["testScriptId"] = *cat.script
 			}
 		}
 	}
-	test := object{
-		"config": testConfig, "delay": timingValue(catalog.testDelay, 30), "interval": timingValue(catalog.testInterval, 30), "maxtime": timingValue(catalog.testMax, 8),
-		"call": object{httpx.LegacyProbeTestKey: emptyObj(), "scriptTest": emptyObj()}, "result": object{httpx.LegacyProbeTestKey: emptyObj(), "scriptTest": emptyObj()},
-		"testSummary": emptyObj(), "successPercentage": 0,
+	test := wire.Object{
+		"config": testConfig, "delay": timingValue(cat.testDelay, 30), "interval": timingValue(cat.testInterval, 30), "maxtime": timingValue(cat.testMax, 8),
+		"call": wire.Object{httpx.LegacyProbeTestKey: wire.EmptyObj(), "scriptTest": wire.EmptyObj()}, "result": wire.Object{httpx.LegacyProbeTestKey: wire.EmptyObj(), "scriptTest": wire.EmptyObj()},
+		"testSummary": wire.EmptyObj(), "successPercentage": 0,
 	}
 	return start, test, nil
 }
 
-func mergePreparedCheck(raw any, latest object) object {
-	if str(raw) == "" {
+func mergePreparedCheck(raw any, latest wire.Object) wire.Object {
+	if wire.Str(raw) == "" {
 		return latest
 	}
-	old, err := decodeDoc(str(raw))
+	old, err := wire.DecodeDoc(wire.Str(raw))
 	if err != nil {
 		return latest
 	}
