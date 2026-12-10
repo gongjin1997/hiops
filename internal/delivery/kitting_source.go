@@ -22,22 +22,29 @@ type kittingManifest struct {
 }
 
 type kittingSource struct {
-	open  func(context.Context, string) (io.ReadCloser, int64, error)
-	list  func(context.Context, string) ([]kittingDirectoryEntry, error)
-	read  int
-	bytes int64
+	open          func(context.Context, string) (io.ReadCloser, int64, error)
+	list          func(context.Context, string) ([]kittingDirectoryEntry, error)
+	sourceDir     string
+	verifyDigests bool
+	read          int
+	bytes         int64
 }
 
 func modelKittingSource(opts Options) *kittingSource {
-	return &kittingSource{open: func(ctx context.Context, key string) (io.ReadCloser, int64, error) {
-		bucket := ""
-		if opts.VersionSourceDir == "" {
-			bucket = opts.VersionSourceBucket
-		}
-		return openProjectFile(ctx, opts, bucket, key)
-	}, list: func(ctx context.Context, key string) ([]kittingDirectoryEntry, error) {
-		return listKittingDirectory(ctx, opts, key)
-	}}
+	return &kittingSource{
+		sourceDir:     opts.VersionSourceDir,
+		verifyDigests: true,
+		open: func(ctx context.Context, key string) (io.ReadCloser, int64, error) {
+			bucket := ""
+			if opts.VersionSourceDir == "" {
+				bucket = opts.VersionSourceBucket
+			}
+			return openProjectFile(ctx, opts, bucket, key)
+		},
+		list: func(ctx context.Context, key string) ([]kittingDirectoryEntry, error) {
+			return listKittingDirectory(ctx, opts, key)
+		},
+	}
 }
 
 type kittingDirectoryEntry struct {

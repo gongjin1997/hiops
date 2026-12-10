@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+	"hiops/internal/deploy/sqlstep"
 )
 
 // ScriptPrecheckItem records one script step's registration precheck result.
@@ -177,6 +178,15 @@ func ValidateEngineeringTemplateTx(ctx context.Context, tx *sql.Tx, app, id stri
 			}
 			if step.string("stepType") == "sendAPI" && step.string("authMigrationStatus") == SendAPIAuthMigrationRequired {
 				report.StepWarnings = append(report.StepWarnings, fmt.Sprintf("步骤[%s]原启用了已移除的网关签名，需重新配置认证，请前往「环境管理 › 接口调用」配置接口调用规则", stepName))
+			}
+			if step.string("stepType") == sqlToolStepType {
+				if connURL := strings.TrimSpace(step.string("connectionUrl")); connURL != "" && !strings.Contains(connURL, "${") {
+					if _, warns, dsnErr := sqlstep.TargetDSN(connURL, step.string("username"), "", ""); dsnErr == nil {
+						for _, w := range warns {
+							report.StepWarnings = append(report.StepWarnings, fmt.Sprintf("步骤[%s]数据库连接安全提醒：%s", stepName, w))
+						}
+					}
+				}
 			}
 		}
 	}

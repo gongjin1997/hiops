@@ -2,16 +2,14 @@ package deploy
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
+	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/httpx"
 	"maps"
-	"net/url"
-	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -223,16 +221,17 @@ func (s service) sendModelResourceStep(ctx context.Context, call deploymentStepC
 }
 
 type sqlToolRequest struct {
-	ConnectionURL string `json:"connectionUrl"`
-	Username      string `json:"username"`
-	Password      string `json:"password"`
-	SQLFile       string `json:"sqlFile,omitempty"`
-	SQLContent    string `json:"sqlContent,omitempty"`
-	SQLVersion    string `json:"sqlVersion,omitempty"`
-	ForceExecute  bool   `json:"forceExecute,omitempty"`
+	ConnectionURL           string `json:"connectionUrl"`
+	Username                string `json:"username"`
+	Password                string `json:"password"`
+	CAFile                  string `json:"caFile,omitempty"`
+	SQLFile                 string `json:"sqlFile,omitempty"`
+	SQLContent              string `json:"sqlContent,omitempty"`
+	SQLVersion              string `json:"sqlVersion,omitempty"`
+	ForceExecute            bool   `json:"forceExecute,omitempty"`
+	LockTimeoutSeconds      int    `json:"lockTimeoutSeconds,omitempty"`
+	StatementTimeoutSeconds int    `json:"statementTimeoutSeconds,omitempty"`
 }
-
-var riskyJDBCProps = []string{"allowloadlocalinfile", "allowurlinlocalinfile", "socketfactory"}
 
 func validateSQLToolStep(point document) error {
 	for _, k := range []string{"username", "password", "connectionUrl"} {
@@ -269,60 +268,25 @@ func validateSQLToolStep(point document) error {
 	return nil
 }
 
-func deepURLDecode(input string) string {
-	decoded := input
-	for range 5 {
-		next, err := url.QueryUnescape(decoded)
-		if err != nil || next == decoded {
-			break
-		}
-		decoded = next
-	}
-	return decoded
+func buildSQLToolPostgresDSN(rawURL, username, password, caFile string) (string, error) {
+	dsn, _, err := sqlstep.TargetDSN(rawURL, username, password, caFile)
+	return dsn, err
 }
 
-func buildSQLToolPostgresDSN(rawURL, username, password string) (string, error) {
-	decoded := strings.TrimSpace(deepURLDecode(rawURL))
-	if decoded == "" {
-		return "", errors.New("连接串不能为空")
-	}
-	lower := strings.ToLower(decoded)
-	for _, prop := range riskyJDBCProps {
-		if strings.Contains(lower, prop) {
-			return "", errors.New("connectionUrl contains risk properties")
-		}
-	}
-	var pgURL string
-	switch {
-	case strings.HasPrefix(lower, "jdbc:postgresql://"):
-		pgURL = "postgres://" + decoded[len("jdbc:postgresql://"):]
-	case strings.HasPrefix(lower, "postgres://"), strings.HasPrefix(lower, "postgresql://"):
-		pgURL = decoded
+func parseStepDurationSeconds(v any) int {
+	switch t := v.(type) {
+	case int:
+		return t
+	case int64:
+		return int(t)
+	case float64:
+		return int(t)
+	case string:
+		n, _ := strconv.Atoi(strings.TrimSpace(t))
+		return n
 	default:
-		return "", errors.New("数据库源不支持")
+		return 0
 	}
-	u, err := url.Parse(pgURL)
-	if err != nil || u.Host == "" {
-		return "", errors.New("数据库连接串格式无效")
-	}
-	if u.User == nil || username != "" {
-		u.User = url.UserPassword(username, password)
-	}
-	q := u.Query()
-	if cs := strings.TrimSpace(q.Get("currentSchema")); cs != "" {
-		q.Del("currentSchema")
-		if q.Get("search_path") == "" {
-			q.Set("search_path", cs)
-		}
-	}
-	if q.Get("sslmode") == "" {
-		q.Set("sslmode", "disable")
-	}
-	if q.Get("connect_timeout") == "" {
-		q.Set("connect_timeout", "10")
-	}
-	u.RawQuery = q.Encode()
-	return u.String(), nil
 }
 
 func (s service) planSQLToolStep(ctx context.Context, tx *sql.Tx, work runtimeWork, job, task, run document, step *modelResourceStep,
@@ -385,17 +349,27 @@ func (s service) planSQLToolStep(ctx context.Context, tx *sql.Tx, work runtimeWo
 		forceExec = strings.EqualFold(strings.TrimSpace(v), "true")
 	}
 
+	caFile := strings.TrimSpace(step.Spec.string("sslRootCert"))
+	if caFile == "" {
+		caFile = strings.TrimSpace(step.Spec.string("caFile"))
+	}
+	lockTimeoutSec := parseStepDurationSeconds(step.Spec["lockTimeoutSeconds"])
+	stmtTimeoutSec := parseStepDurationSeconds(step.Spec["statementTimeoutSeconds"])
+
 	return dispatch(&pendingModelResource{
 		Kind:   sqlToolStepType,
 		Action: "execute",
 		SQLTool: &sqlToolRequest{
-			ConnectionURL: fields["connectionUrl"],
-			Username:      fields["username"],
-			Password:      plainPassword,
-			SQLFile:       sqlFile,
-			SQLContent:    rawContent,
-			SQLVersion:    strings.TrimSpace(fields["sqlVersion"]),
-			ForceExecute:  forceExec,
+			ConnectionURL:           fields["connectionUrl"],
+			Username:                fields["username"],
+			Password:                plainPassword,
+			CAFile:                  caFile,
+			SQLFile:                 sqlFile,
+			SQLContent:              rawContent,
+			SQLVersion:              strings.TrimSpace(fields["sqlVersion"]),
+			ForceExecute:            forceExec,
+			LockTimeoutSeconds:      lockTimeoutSec,
+			StatementTimeoutSeconds: stmtTimeoutSec,
 		},
 	})
 }
@@ -433,29 +407,20 @@ func (s service) loadSQLToolSource(ctx context.Context, tx *sql.Tx, app, sqlFile
 			return string(data), nil
 		}
 		if pathStr != "" && s.kittingKitRoot != "" {
-			clean := filepath.Clean(pathStr)
-			root := filepath.Clean(s.kittingKitRoot)
-			if strings.HasPrefix(clean, root+string(os.PathSeparator)) {
-				if rawData, readErr := os.ReadFile(clean); readErr == nil && len(rawData) <= 4<<20 {
+			if rel, relErr := filepath.Rel(filepath.Clean(s.kittingKitRoot), filepath.Clean(pathStr)); relErr == nil && !strings.HasPrefix(rel, "..") {
+				if rawData, readErr := sqlstep.ReadKitFile(s.kittingKitRoot, rel, 4<<20); readErr == nil {
 					return string(rawData), nil
 				}
 			}
 		}
 	}
-	// 3. Local kit mount file (strictly confined under s.kittingKitRoot)
+	// 3. Local kit mount file (strictly confined under s.kittingKitRoot via os.OpenRoot)
 	if s.kittingKitRoot != "" {
-		root := filepath.Clean(s.kittingKitRoot)
-		candidate := filepath.Clean(filepath.Join(root, strings.TrimPrefix(sqlFile, "/")))
-		if strings.HasPrefix(candidate, root+string(os.PathSeparator)) {
-			data, err := os.ReadFile(candidate)
-			if err != nil {
-				return "", errors.New("本地 SQL 文件不可读")
-			}
-			if len(data) > 4<<20 {
-				return "", errors.New("SQL 文件超过大小上限")
-			}
-			return string(data), nil
+		data, err := sqlstep.ReadKitFile(s.kittingKitRoot, sqlFile, 4<<20)
+		if err != nil {
+			return "", err
 		}
+		return string(data), nil
 	}
 	return "", errors.New("未找到可读的 SQL 文件来源")
 }
@@ -464,7 +429,7 @@ func executeSQLTool(ctx context.Context, req *sqlToolRequest) (string, error) {
 	if req == nil {
 		return "", errors.New("sqlTool 请求为空")
 	}
-	dsn, err := buildSQLToolPostgresDSN(req.ConnectionURL, req.Username, req.Password)
+	dsn, err := buildSQLToolPostgresDSN(req.ConnectionURL, req.Username, req.Password, req.CAFile)
 	if err != nil {
 		return "", err
 	}
@@ -472,8 +437,6 @@ func executeSQLTool(ctx context.Context, req *sqlToolRequest) (string, error) {
 	if len(stmts) == 0 {
 		return "", errors.New("SQL 脚本内容为空")
 	}
-	sum := sha256.Sum256([]byte(req.SQLContent))
-	shasum := hex.EncodeToString(sum[:])
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -487,74 +450,22 @@ func executeSQLTool(ctx context.Context, req *sqlToolRequest) (string, error) {
 		return "", errors.New("无法连接目标数据库")
 	}
 
-	const ensureVersionTable = `CREATE TABLE IF NOT EXISTS hiops_sql_versions (
- sql_version text PRIMARY KEY,
- file_name text NOT NULL DEFAULT '',
- shasum text NOT NULL DEFAULT '',
- execute_type text NOT NULL DEFAULT '',
- execute_date text NOT NULL DEFAULT ''
-)`
-	if _, err := db.ExecContext(ctx, ensureVersionTable); err != nil {
-		return "", errors.New("初始化 SQL 版本表失败: " + err.Error())
-	}
-
 	version := strings.TrimSpace(req.SQLVersion)
-	existing := false
-	if version != "" {
-		var prevSHA string
-		err := db.QueryRowContext(ctx, `SELECT shasum FROM hiops_sql_versions WHERE sql_version=$1`, version).Scan(&prevSHA)
-		if err == nil {
-			existing = true
-			if !req.ForceExecute {
-				if prevSHA == shasum {
-					return fmt.Sprintf("SQL 版本 %s 已执行（摘要一致），跳过重复执行", version), nil
-				}
-				return "", fmt.Errorf("SQL 版本 %s 已存在但摘要不一致（需开启 forceExecute 才可强制重跑）", version)
-			}
-		} else if errors.Is(err, sql.ErrNoRows) && !req.ForceExecute {
-			// Legacy 1.9.13.535 SqlCreator stores executed versions in table "sql_version".
-			// If taking over an existing DB created by Java 535, honor its history to avoid re-running.
-			var legacyTbl sql.NullString
-			if regErr := db.QueryRowContext(ctx, `SELECT to_regclass('sql_version')::text`).Scan(&legacyTbl); regErr == nil && legacyTbl.Valid && legacyTbl.String != "" {
-				var legacyFound int
-				if qErr := db.QueryRowContext(ctx, `SELECT 1 FROM sql_version WHERE version=$1 LIMIT 1`, version).Scan(&legacyFound); qErr == nil && legacyFound == 1 {
-					return fmt.Sprintf("SQL 版本 %s 已存在于历史 sql_version 表，跳过重复执行", version), nil
-				}
-			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return "", errors.New("查询 SQL 版本历史失败")
-		}
-	}
-
-	tx, err := db.BeginTx(ctx, nil)
+	outcome, shasum, err := sqlstep.Apply(ctx, db, sqlstep.Step{
+		Version:          version,
+		File:             req.SQLFile,
+		Script:           req.SQLContent,
+		Statements:       stmts,
+		Force:            req.ForceExecute,
+		LegacyReadTable:  "sql_version", // removed in P4-14 along with pending-renames setting
+		LockTimeout:      time.Duration(req.LockTimeoutSeconds) * time.Second,
+		StatementTimeout: time.Duration(req.StatementTimeoutSeconds) * time.Second,
+	})
 	if err != nil {
-		return "", errors.New("开启目标库事务失败")
+		return "", err
 	}
-	defer tx.Rollback()
-
-	for i, stmt := range stmts {
-		if _, err := tx.ExecContext(ctx, stmt); err != nil {
-			return "", fmt.Errorf("执行第 %d 条 SQL 失败: %v", i+1, err)
-		}
-	}
-
-	if version != "" {
-		now := time.Now().Format(timeFormat)
-		execType := "normal"
-		if req.ForceExecute && existing {
-			execType = "force"
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO hiops_sql_versions(sql_version,file_name,shasum,execute_type,execute_date)
-VALUES($1,$2,$3,$4,$5)
-ON CONFLICT (sql_version) DO UPDATE SET file_name=excluded.file_name,shasum=excluded.shasum,execute_type=excluded.execute_type,execute_date=excluded.execute_date`,
-			version, req.SQLFile, shasum, execType, now)
-		if err != nil {
-			return "", errors.New("写入 SQL 版本记录失败: " + err.Error())
-		}
-	}
-
-	if err := tx.Commit(); err != nil {
-		return "", errors.New("提交目标库事务失败: " + err.Error())
+	if outcome == sqlstep.AlreadyApplied {
+		return fmt.Sprintf("SQL 版本 %s 已执行（摘要一致），跳过重复执行", version), nil
 	}
 	if version != "" {
 		return fmt.Sprintf("sqlExecute 成功执行 %d 条语句（版本 %s，SHA256=%s）", len(stmts), version, shasum[:16]), nil

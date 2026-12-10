@@ -421,7 +421,7 @@ END $$;
 		pgUser = parsed.User.Username()
 		pgPass, _ = parsed.User.Password()
 	}
-	jdbcURL := fmt.Sprintf("jdbc:postgresql://%s%s?currentSchema=%s", parsed.Host, parsed.Path, url.QueryEscape(currentSchema))
+	jdbcURL := fmt.Sprintf("jdbc:postgresql://%s%s?currentSchema=%s&sslmode=disable", parsed.Host, parsed.Path, url.QueryEscape(currentSchema))
 
 	runModel := func(amID, jobName string, steps []portalInput) (string, string) {
 		var saveOut portalInput
@@ -562,6 +562,44 @@ END $$;
 	}, admin, 200, &saveRetired)
 	if saveRetired["code"] != "201" || !strings.Contains(fmt.Sprint(saveRetired["msg"]), "已停用的步骤类型") {
 		t.Fatalf("expected retired step rejection (code=201), got: %+v", saveRetired)
+	}
+
+	// 7. Omitting sslmode defaults to verify-full (fails on non-TLS local Postgres),
+	// while explicit sslmode=disable surfaces a security warning in template validation.
+	noTLSURL := fmt.Sprintf("jdbc:postgresql://%s%s?currentSchema=%s", parsed.Host, parsed.Path, url.QueryEscape(currentSchema))
+	stNoTLS, _ := runModel("sqltool-default-verify-full", "sqltool-run-no-tls", []portalInput{{
+		"stepName":      "apply-default-tls",
+		"stepType":      "sqlTool",
+		"connectionUrl": noTLSURL,
+		"username":      pgUser,
+		"password":      pgPass,
+		"sqlContent":    "SELECT 1;",
+	}})
+	if stNoTLS != "fail" {
+		t.Fatalf("expected omitted sslmode to default to verify-full and fail against non-TLS PG, got status=%q", stNoTLS)
+	}
+	var warnModelID string
+	if err := s.DB.QueryRow(`SELECT id FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_t' AND payload->>'amName'='sqltool-v1' LIMIT 1`).Scan(&warnModelID); err != nil {
+		t.Fatal(err)
+	}
+	txVal, err := s.DB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	valReport, ok, err := deploy.ValidateEngineeringTemplateTx(t.Context(), txVal, app, warnModelID, false, nil)
+	_ = txVal.Rollback()
+	if err != nil || !ok {
+		t.Fatalf("ValidateEngineeringTemplate failed: ok=%v err=%v", ok, err)
+	}
+	foundSSLWarn := false
+	for _, w := range valReport.StepWarnings {
+		if strings.Contains(w, "sslmode=disable") {
+			foundSSLWarn = true
+			break
+		}
+	}
+	if !foundSSLWarn {
+		t.Fatalf("expected template validation warning for explicit sslmode=disable, got %+v", valReport.StepWarnings)
 	}
 
 	mu.Lock()

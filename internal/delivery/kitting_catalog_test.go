@@ -304,10 +304,10 @@ func TestKittingDocExamplesImportCheckAndTransfer(t *testing.T) {
 		}
 	}
 
-	// Build a real ZIP bundle for the Deploy Package&UZ entry.
+	// Build a deterministic ZIP bundle matching the SHA-256 declared in docs/交付清单格式.md.
 	var zipBuf bytes.Buffer
 	zw := zip.NewWriter(&zipBuf)
-	zf, err := zw.Create("bin/app.sh")
+	zf, err := zw.CreateHeader(&zip.FileHeader{Name: "bin/app.sh", Method: zip.Store})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -482,5 +482,44 @@ func TestKittingDocExamplesImportCheckAndTransfer(t *testing.T) {
 	regMu.Unlock()
 	if !slimImagePushed {
 		t.Fatal("slim restored container image was not pushed to OCI registry")
+	}
+
+	// 3. Tampering with a file after import must fail source check with "摘要不一致",
+	// block push, and reject fresh resolve (audit 2026-12-09 problem 15).
+	if _, err := db.Exec(`INSERT INTO legacy_deploy_project(id, name, version, status) VALUES('doc-tampered', '篡改校验工程', '1.2.0', 'suspend')`); err != nil {
+		t.Fatal(err)
+	}
+	tamperReq := object{"projectId": "doc-tampered", "version": "1.2.0", "jsonPath": "1.2.0/retail/package.json"}
+	// Import while kit files match manifest digests.
+	call(http.MethodPost, "resolve", tamperReq, "200")
+	// Now tamper with orders-deploy.json in the kit directory!
+	writeBytes("1.2.0/retail/orders/1.2.0/orders-deploy.json", []byte(`{"steps":["tampered"]}`))
+
+	// Source check must mark orders-deploy.json as failed with "摘要不一致" and path.
+	call(http.MethodPost, "check", tamperReq, "200")
+	drain(5)
+	var tamperState, tamperLog string
+	if err := db.QueryRow(`SELECT metadata->>'isorigpackexist', coalesce(metadata->>'log','') FROM `+store.LegacyTablePrefix+`package_items
+ WHERE version_id='doc-tampered' AND metadata->>'name'='orders-deploy.json'`).Scan(&tamperState, &tamperLog); err != nil {
+		t.Fatal(err)
+	}
+	if tamperState != "0" || !strings.Contains(tamperLog, "摘要不一致") || !strings.Contains(tamperLog, "orders-deploy.json") {
+		t.Fatalf("expected tampered file check to fail with 摘要不一致 naming orders-deploy.json, got state=%q log=%s", tamperState, tamperLog)
+	}
+
+	// Push must be rejected and must not enqueue any work for tampered project.
+	pushBlocked := call(http.MethodPost, "push", tamperReq, "201")
+	if !strings.Contains(str(pushBlocked["message"]), "摘要不一致") && !strings.Contains(str(pushBlocked["message"]), "无法推送") {
+		t.Fatalf("expected push of tampered kit to be rejected, got %+v", pushBlocked)
+	}
+	var queuedWork int
+	if err := db.QueryRow(`SELECT count(*) FROM `+store.LegacyTablePrefix+`package_work w JOIN `+store.LegacyTablePrefix+`package_items i ON i.id=w.item WHERE i.version_id='doc-tampered'`).Scan(&queuedWork); err != nil || queuedWork != 0 {
+		t.Fatalf("expected 0 queued push work after tamper rejection, got %d (%v)", queuedWork, err)
+	}
+
+	// Fresh resolve against the tampered kit directory must also reject immediately with "摘要不一致".
+	resolveBlocked := call(http.MethodPost, "resolve", tamperReq, "201")
+	if !strings.Contains(str(resolveBlocked["message"]), "摘要不一致") || !strings.Contains(str(resolveBlocked["message"]), "orders-deploy.json") {
+		t.Fatalf("expected fresh resolve on tampered kit to fail with 摘要不一致 naming orders-deploy.json, got %+v", resolveBlocked)
 	}
 }

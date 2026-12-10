@@ -5,9 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/delivery/manifestdigest"
 	"hiops/internal/store"
 	"net/http"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 )
 
@@ -98,6 +101,35 @@ func queueKittingMove(tx *sql.Tx, r *http.Request, opts Options, id, category, v
 	}
 	if len(items) == 0 || len(items) > maxKittingArtifacts {
 		return nil, ruleArgumentError("没有可搬运的制品，或条目数量超过上限")
+	}
+	var declaredArtifacts []manifestdigest.Artifact
+	for _, item := range items {
+		_, src, _, _, eligible := kittingMoveItem(item.metadata, mode)
+		if !eligible {
+			continue
+		}
+		sha := strings.TrimSpace(str(item.metadata["checksumSha256"]))
+		if sha == "" {
+			continue
+		}
+		if str(item.metadata["isorigpackexist"]) == "0" {
+			return nil, ruleArgumentError("源制品检查未通过（摘要不一致或不可用），无法推送：" + src)
+		}
+		declaredArtifacts = append(declaredArtifacts, manifestdigest.Artifact{
+			Path:   filepath.FromSlash(src),
+			SHA256: sha,
+			MD5:    str(item.metadata["checksumMd5"]),
+		})
+	}
+	if len(declaredArtifacts) > 0 && opts.VersionSourceDir != "" {
+		root, err := os.OpenRoot(opts.VersionSourceDir)
+		if err != nil {
+			return nil, ruleArgumentError("无法打开齐套挂载目录以校验制品摘要")
+		}
+		defer root.Close()
+		if res := manifestdigest.Verify(root, declaredArtifacts); !res.OK() {
+			return nil, ruleArgumentError("制品摘要校验失败，无法推送：" + res.Problems[0].String())
+		}
 	}
 	var staged kittingMoveSelection
 	var middleBinding string

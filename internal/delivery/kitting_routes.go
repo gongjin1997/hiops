@@ -73,6 +73,7 @@ func structureKitting(tx *sql.Tx, r *http.Request, in object, opts Options) (obj
 		return nil, ruleArgumentError("工程路径前缀无效")
 	}
 	source := modelKittingSource(opts)
+	source.verifyDigests = importType == httpx.LegacyStoreType
 	manifest := kittingManifest{content: in}
 	if importType == httpx.LegacyStoreType || origin != "" && kittingNeedsRestore(in) {
 		repo, err := loadRepository(ctx, tx, opts.CredentialKey, origin)
@@ -83,9 +84,12 @@ func structureKitting(tx *sql.Tx, r *http.Request, in object, opts Options) (obj
 		if bucket == "" {
 			return nil, ruleArgumentError("工程分类未登记源存储桶")
 		}
-		source = &kittingSource{open: func(ctx context.Context, key string) (body io.ReadCloser, size int64, err error) {
-			return repo.store.OpenObject(ctx, bucket, key)
-		}}
+		source = &kittingSource{
+			verifyDigests: importType == httpx.LegacyStoreType,
+			open: func(ctx context.Context, key string) (body io.ReadCloser, size int64, err error) {
+				return repo.store.OpenObject(ctx, bucket, key)
+			},
+		}
 	}
 	if importType == httpx.LegacyStoreType {
 		manifest, err = source.readManifest(ctx, str(in[httpx.LegacyFieldJSONPathOnStore]))

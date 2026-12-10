@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/delivery/manifestdigest"
 	"hiops/internal/objectstore"
 	hiopsstore "hiops/internal/store"
 )
@@ -216,6 +217,7 @@ func (s service) queueSourceCheck(tx *sql.Tx, r *http.Request, in object) (resul
 
 type packageJob struct {
 	item, field, kind, src, dst, version, token string
+	expectedSHA256                              string
 	stores                                      packageStores
 	sourceDir                                   string
 	imageRegistry                               *kittingImageRegistry
@@ -240,7 +242,7 @@ func claimPackageWork(ctx context.Context, db *sql.DB, opts Options) (packageJob
  WHERE (q.expires IS NULL OR q.expires<clock_timestamp())
  ORDER BY q.created,q.item FOR UPDATE OF q SKIP LOCKED LIMIT 1)
  UPDATE `+hiopsstore.LegacyTablePrefix+`package_work w SET claim=gen_random_uuid()::text,expires=clock_timestamp()+interval '4 minutes' FROM next,`+hiopsstore.LegacyTablePrefix+`package_items i
- WHERE (w.item,w.field)=(next.item,next.field) AND i.id=w.item RETURNING w.item,w.field,w.kind,w.source_path,w.target_path,i.version_id,w.claim`).Scan(&j.item, &j.field, &j.kind, &j.src, &j.dst, &j.version, &j.token)
+ WHERE (w.item,w.field)=(next.item,next.field) AND i.id=w.item RETURNING w.item,w.field,w.kind,w.source_path,w.target_path,i.version_id,w.claim,coalesce(i.metadata->>'checksumSha256','')`).Scan(&j.item, &j.field, &j.kind, &j.src, &j.dst, &j.version, &j.token, &j.expectedSHA256)
 	if err != nil {
 		return j, err
 	}
@@ -287,11 +289,17 @@ func (j packageJob) execute(ctx context.Context) (bool, string) {
 		return false, "源制品路径无效"
 	}
 	if j.kind == "image" {
+		if ok, msg := j.verifyDeclaredDigest(ctx); !ok {
+			return false, msg
+		}
 		return j.executeKittingImage(ctx)
 	}
 	if j.kind == "copy" || j.kind == "extract" {
 		if !validTemplatePath(j.dst) {
 			return false, "目标制品路径无效"
+		}
+		if ok, msg := j.verifyDeclaredDigest(ctx); !ok {
+			return false, msg
 		}
 		if j.kind == "extract" {
 			return j.executeKittingZIP(ctx)
@@ -306,6 +314,15 @@ func (j packageJob) execute(ctx context.Context) (bool, string) {
 		defer root.Close()
 		info, err := root.Stat(filepath.FromSlash(j.src))
 		if err == nil && (info.IsDir() || info.Mode().IsRegular()) {
+			if j.expectedSHA256 != "" && info.Mode().IsRegular() {
+				res := manifestdigest.Verify(root, []manifestdigest.Artifact{{
+					Path:   filepath.FromSlash(j.src),
+					SHA256: j.expectedSHA256,
+				}})
+				if !res.OK() {
+					return false, res.Problems[0].String()
+				}
+			}
 			return true, "源制品存在"
 		}
 		return false, "源制品不可用"
@@ -317,7 +334,42 @@ func (j packageJob) execute(ctx context.Context) (bool, string) {
 	if !ok {
 		return false, "源制品不存在"
 	}
+	if j.expectedSHA256 != "" {
+		if ok, msg := j.verifyDeclaredDigest(ctx); !ok {
+			return false, msg
+		}
+	}
 	return true, "源制品存在"
+}
+
+func (j packageJob) verifyDeclaredDigest(ctx context.Context) (bool, string) {
+	if strings.TrimSpace(j.expectedSHA256) == "" {
+		return true, ""
+	}
+	if j.sourceDir != "" {
+		root, err := os.OpenRoot(j.sourceDir)
+		if err != nil {
+			return false, "无法读取文件源"
+		}
+		defer root.Close()
+		res := manifestdigest.Verify(root, []manifestdigest.Artifact{{
+			Path:   filepath.FromSlash(j.src),
+			SHA256: j.expectedSHA256,
+		}})
+		if !res.OK() {
+			return false, res.Problems[0].String()
+		}
+		return true, ""
+	}
+	body, _, err := j.stores.source.OpenObject(ctx, j.stores.from, j.src)
+	if err != nil {
+		return false, "无法读取源制品以校验摘要"
+	}
+	defer body.Close()
+	if err := manifestdigest.VerifyReader(body, j.src, j.expectedSHA256); err != nil {
+		return false, err.Error()
+	}
+	return true, ""
 }
 
 // ProcessPackageWork executes one committed item. The receipt and release of

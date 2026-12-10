@@ -2,10 +2,14 @@ package delivery
 
 import (
 	"context"
+	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"hiops/internal/delivery/manifestdigest"
 )
 
 type parsedKitting struct {
@@ -48,6 +52,9 @@ func buildKittingCatalog(ctx context.Context, source *kittingSource, manifest ki
 	}
 	if b.contract.version == "" && len(b.catalog.items) <= 1 {
 		return parsedKitting{}, ruleArgumentError("制品清单中没有可登记的制品")
+	}
+	if err = verifyKittingCatalogDigests(ctx, source, b.catalog.items); err != nil {
+		return parsedKitting{}, err
 	}
 	if b.contract.family == "foundation" {
 		prefix := strconv.FormatInt(b.now, 10)
@@ -209,13 +216,17 @@ func kittingArtifact(manifest kittingManifest, in object, service, targetBase st
 	if rawName := firstKittingValue(in, "name"); rawName != "" && validTemplatePath(rawName) && !strings.Contains(rawName, "/") {
 		displayName = rawName
 	}
+	declaredSHA, err := manifestdigest.ValidateDeclaredSHA256(firstKittingValue(in, "checksum_sha256", "sha256", "checksum"))
+	if err != nil {
+		return nil, ruleArgumentError(sourceKey + "：" + err.Error())
+	}
 	out := object{
 		"origpackid": firstKittingValue(in, "id", "ID", "ArtifactID"), "type": kindName, "tagInfo": tag,
 		"pathType": firstKittingValue(in, "path_type", "isOnline"), "origdirectory": dir, "origpath": sourceKey,
 		"pathname": firstKittingValue(in, "pathname", "path", "Path"), "currpath": path.Join(targetBase, sourceKey), "version": version,
 		"kittingPath": file,
 		"name":        displayName, "fullname": base, "serviceName": service, "packcate": category, "schematar": schema,
-		"checksumSha256": firstKittingValue(in, "checksum_sha256", "sha256", "checksum"),
+		"checksumSha256": declaredSHA,
 		"checksumMd5":    firstKittingValue(in, "checksum_md5", "md5"),
 	}
 	if kindName == "base-image" {
@@ -276,4 +287,63 @@ func firstKittingValue(row object, fields ...string) string {
 		}
 	}
 	return ""
+}
+
+func verifyKittingCatalogDigests(ctx context.Context, source *kittingSource, items []object) error {
+	if source == nil || !source.verifyDigests {
+		return nil
+	}
+	var artifacts []manifestdigest.Artifact
+	for _, item := range items {
+		sha := strings.TrimSpace(str(item["checksumSha256"]))
+		if sha == "" {
+			continue
+		}
+		origPath := str(item["origpath"])
+		if strings.HasSuffix(origPath, "/") && str(item["iszippack"]) == "1" {
+			origPath = strings.TrimSuffix(origPath, "/") + ".zip"
+		}
+		artifacts = append(artifacts, manifestdigest.Artifact{
+			Path:   origPath,
+			SHA256: sha,
+			MD5:    str(item["checksumMd5"]),
+		})
+	}
+	if len(artifacts) == 0 {
+		return nil
+	}
+	if source.sourceDir != "" {
+		root, err := os.OpenRoot(source.sourceDir)
+		if err != nil {
+			return ruleArgumentError("无法打开齐套挂载目录以校验制品摘要")
+		}
+		defer root.Close()
+		localArtifacts := make([]manifestdigest.Artifact, len(artifacts))
+		for i, a := range artifacts {
+			localArtifacts[i] = manifestdigest.Artifact{
+				Path:   filepath.FromSlash(a.Path),
+				SHA256: a.SHA256,
+				MD5:    a.MD5,
+			}
+		}
+		if res := manifestdigest.Verify(root, localArtifacts); !res.OK() {
+			return ruleArgumentError("制品摘要校验失败：" + res.Problems[0].String())
+		}
+		return nil
+	}
+	if source.open == nil {
+		return nil
+	}
+	for _, a := range artifacts {
+		body, _, err := source.open(ctx, a.Path)
+		if err != nil {
+			return ruleArgumentError("无法读取制品以校验摘要：" + a.Path)
+		}
+		err = manifestdigest.VerifyReader(body, a.Path, a.SHA256)
+		body.Close()
+		if err != nil {
+			return ruleArgumentError("制品摘要校验失败：" + err.Error())
+		}
+	}
+	return nil
 }
