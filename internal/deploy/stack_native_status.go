@@ -9,21 +9,17 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/store"
 )
 
-const StackStatusDeployPath = StackPrefix + "/deployStack"
+const StackStatusDeployPath = contract.StackStatusDeployPath
 const stackStatusExecutor = "go-stack-status"
 
-type StackStatusRequest struct {
-	ID, App, Actor, Stack, Host, Address, Port, Rule string
-	PendingID                                        string
-}
-
-type StackStatusBackend struct {
-	Queue func(context.Context, *sql.Tx, StackStatusRequest) error
-	State func(context.Context, *sql.Tx, string, string) (string, error)
-}
+type (
+	StackStatusRequest = contract.StackStatusRequest
+	StackStatusBackend = contract.StackStatusBackend
+)
 
 func IsStackStatusRejection(err error) bool {
 	var rejected modelError

@@ -1,4 +1,4 @@
-package app
+package transport
 
 import (
 	"context"
@@ -15,14 +15,14 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/approval"
-	"hiops/internal/deploy"
+	deploy "hiops/internal/deploy/contract"
 	"hiops/internal/ops"
 	"hiops/internal/store"
 )
 
 const modelScriptFingerprintPrefix = "model-script-v1/"
 
-func (s *Server) modelScriptTransport() deploy.ModelScriptTransport {
+func (s *Service) modelScriptTransport() deploy.ModelScriptTransport {
 	return deploy.ModelScriptTransport{
 		Bind:    s.bindModelScriptNodes,
 		Approve: s.approveModelScript,
@@ -32,7 +32,7 @@ func (s *Server) modelScriptTransport() deploy.ModelScriptTransport {
 	}
 }
 
-func (s *Server) bindModelScriptNodes(ctx context.Context, tx *sql.Tx, env, app, actor, action string, hosts []string) (map[string]deploy.IACNode, error) {
+func (s *Service) bindModelScriptNodes(ctx context.Context, tx *sql.Tx, env, app, actor, action string, hosts []string) (map[string]deploy.IACNode, error) {
 	allowed, err := s.allowedModelFileAction(ctx, tx, env, app, actor, action)
 	if err != nil || !allowed {
 		return nil, err
@@ -41,7 +41,7 @@ func (s *Server) bindModelScriptNodes(ctx context.Context, tx *sql.Tx, env, app,
 	return merged, err
 }
 
-func (s *Server) approveModelScript(r *http.Request, tx *sql.Tx, env, app, actor string) (string, error) {
+func (s *Service) approveModelScript(r *http.Request, tx *sql.Tx, env, app, actor string) (string, error) {
 	if env != s.legacyProject() || app != s.legacyAppID() || actor == "" {
 		return "", deploy.IACScriptRejection("原请求与模型脚本审批范围不符")
 	}
@@ -141,7 +141,7 @@ func modelScriptBuiltinCheck(order deploy.ModelScriptOrder) string {
 	return ""
 }
 
-func (s *Server) authorizeModelScriptContent(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder) (bool, error) {
+func (s *Service) authorizeModelScriptContent(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder) (bool, error) {
 	if err := checkBasicScriptRules(ctx, tx, order.Script); err != nil {
 		return false, deploy.IACScriptRejection(err.Error())
 	}
@@ -149,7 +149,7 @@ func (s *Server) authorizeModelScriptContent(ctx context.Context, tx *sql.Tx, or
 		return true, nil
 	}
 	// 1. Check strict IACScriptRules registry.
-	for _, rule := range s.platformServer().options.IACScriptRules {
+	for _, rule := range s.ScriptRules {
 		if rule.Environment == order.Environment && rule.App == order.App && rule.User == order.User && rule.Digest == order.Digest {
 			ok := true
 			for _, name := range order.Outputs {
@@ -173,7 +173,7 @@ func (s *Server) authorizeModelScriptContent(ctx context.Context, tx *sql.Tx, or
 	return registered, err
 }
 
-func (s *Server) verifyModelScript(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder) (bool, error) {
+func (s *Service) verifyModelScript(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder) (bool, error) {
 	allowed, err := s.allowedModelFileAction(ctx, tx, order.Environment, order.App, order.Actor, order.Action)
 	if err != nil || !allowed {
 		return false, err
@@ -196,7 +196,7 @@ func (s *Server) verifyModelScript(ctx context.Context, tx *sql.Tx, order deploy
 	return modelScriptRiskAllowed(ctx, tx, order)
 }
 
-func (s *Server) queueModelScript(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder) (map[string]string, error) {
+func (s *Service) queueModelScript(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder) (map[string]string, error) {
 	denied := deploy.IACScriptRejection("模型脚本登记、审批、节点或部署授权无效")
 	if !validModelScriptOrder(order) || !time.Now().Before(order.Deadline) {
 		return nil, denied
@@ -276,7 +276,7 @@ func (s *Server) queueModelScript(ctx context.Context, tx *sql.Tx, order deploy.
 	return targets, nil
 }
 
-func (s *Server) observeModelScript(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder, leases map[string]string) (map[string]deploy.ModelScriptObservation, error) {
+func (s *Service) observeModelScript(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder, leases map[string]string) (map[string]deploy.ModelScriptObservation, error) {
 	denied := deploy.IACScriptRejection("模型脚本回执归属或租约不符")
 	if !validModelScriptOrder(order) || order.Environment != s.legacyProject() || order.App != s.legacyAppID() || len(leases) != len(order.Hosts) {
 		return nil, denied
@@ -368,7 +368,7 @@ func (s *Server) observeModelScript(ctx context.Context, tx *sql.Tx, order deplo
 	return output, nil
 }
 
-func (s *Server) cancelModelScript(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder) error {
+func (s *Service) cancelModelScript(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder) error {
 	if !validModelScriptOrder(order) || order.Environment != s.legacyProject() || order.App != s.legacyAppID() {
 		return deploy.IACScriptRejection("模型脚本取消范围无效")
 	}

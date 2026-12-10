@@ -1,4 +1,4 @@
-package app
+package stackops
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 	"unicode"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/deploy"
+	deploy "hiops/internal/deploy/contract"
 	execpkg "hiops/internal/exec"
 	"hiops/internal/store"
 )
@@ -69,13 +69,13 @@ func (rule StackStatusRegistration) selector() string {
 	return agentproto.StackStatusSelector(strconv.Itoa(rule.Port), rule.Rule)
 }
 
-func (s *Server) stackStatusBackend() deploy.StackStatusBackend {
+func (s *Service) stackStatusBackend() deploy.StackStatusBackend {
 	return deploy.StackStatusBackend{Queue: s.queueStackStatus, State: s.readStackStatus}
 }
 
-func (s *Server) stackStatusRegistration(env string, req deploy.StackStatusRequest) (StackStatusRegistration, bool) {
+func (s *Service) stackStatusRegistration(env string, req deploy.StackStatusRequest) (StackStatusRegistration, bool) {
 	selector := agentproto.StackStatusSelector(req.Port, req.Rule)
-	for _, rule := range s.platformServer().options.StackStatusRules {
+	for _, rule := range s.StackStatusRules {
 		if rule.Environment == env && rule.App == req.App && rule.Host == req.Host &&
 			rule.Address == req.Address && rule.selector() == selector {
 			return rule, true
@@ -84,7 +84,7 @@ func (s *Server) stackStatusRegistration(env string, req deploy.StackStatusReque
 	return StackStatusRegistration{}, false
 }
 
-func (s *Server) queueStackStatus(ctx context.Context, tx *sql.Tx, req deploy.StackStatusRequest) error {
+func (s *Service) queueStackStatus(ctx context.Context, tx *sql.Tx, req deploy.StackStatusRequest) error {
 	env := s.legacyProject()
 	rule, ok := s.stackStatusRegistration(env, req)
 	if !ok || req.App != s.legacyAppID() {
@@ -142,7 +142,7 @@ func (s *Server) queueStackStatus(ctx context.Context, tx *sql.Tx, req deploy.St
 		Agent: func(ctx context.Context, tx *sql.Tx, tgts []execpkg.Target, w execpkg.Work) ([]execpkg.Receipt, error) {
 			plan := deploy.IACAgentBatch{ID: req.ID, Environment: env, App: req.App, Actor: req.Actor, Timeout: stackStatusTimeout,
 				Hosts: []string{req.Host}, Nodes: map[string]deploy.IACNode{req.Host: {Address: req.Address}}}
-			if _, qErr := queueIACBasicJob(ctx, tx, plan, work, "runscript", "堆栈状态检查", "固定只读堆栈状态检查已登记", fp); qErr != nil {
+			if _, qErr := s.QueueIACBasicJob(ctx, tx, plan, work, "runscript", "堆栈状态检查", "固定只读堆栈状态检查已登记", fp); qErr != nil {
 				return nil, qErr
 			}
 			return []execpkg.Receipt{{
@@ -192,13 +192,13 @@ func (s *Server) queueStackStatus(ctx context.Context, tx *sql.Tx, req deploy.St
 	return err
 }
 
-func (s *Server) allowStackStatus(ctx context.Context, tx *sql.Tx, a basicNodeIdentity, job, fp string, work *agentproto.StackStatusWork) (bool, error) {
+func (s *Service) allowStackStatus(ctx context.Context, tx *sql.Tx, a basicNodeIdentity, job, fp string, work *agentproto.StackStatusWork) (bool, error) {
 	stack, ok := strings.CutPrefix(fp, stackStatusFingerprint)
 	if !ok || !agentproto.ValidStackStatusID(stack) || work == nil || !work.Valid() || work.EnvironmentID != a.Project() {
 		return false, nil
 	}
-	req, err := deploy.ReadStackStatusTarget(ctx, tx, a.App(), stack)
-	if errors.Is(err, sql.ErrNoRows) || deploy.IsStackStatusRejection(err) {
+	req, err := s.ReadStackStatusTarget(ctx, tx, a.App(), stack)
+	if errors.Is(err, sql.ErrNoRows) || s.IsStackStatusRejection(err) {
 		return false, nil
 	}
 	if err != nil {
@@ -219,13 +219,13 @@ func (s *Server) allowStackStatus(ctx context.Context, tx *sql.Tx, a basicNodeId
 		return false, err
 	}
 	scope := s
-	if a.Project() != s.legacyProject() {
-		scope = &Server{options: s.environmentOptions(a.Project()), legacyRoot: s.platformServer()}
+	if a.Project() != s.legacyProject() && s.ScopeForEnv != nil {
+		scope = s.ScopeForEnv(a.Project())
 	}
 	return scope.authorizeIACRoute(ctx, tx, owner, deploy.StackStatusDeployPath)
 }
 
-func (s *Server) readStackStatus(ctx context.Context, tx *sql.Tx, id, app string) (string, error) {
+func (s *Service) readStackStatus(ctx context.Context, tx *sql.Tx, id, app string) (string, error) {
 	var state string
 	var receipt []byte
 	var expired, timely bool

@@ -3,22 +3,15 @@ package deploy
 import (
 	"context"
 	"database/sql"
+
+	"hiops/internal/deploy/contract"
 )
 
-type IACNode struct{ Address, Binding string }
-
-type IACAgentBatch struct {
-	ID, Environment, App, Actor string
-	Timeout                     int
-	Hosts                       []string
-	Nodes                       map[string]IACNode
-}
-
-type IACFileHandoff struct {
-	IACAgentBatch
-	Target, User, SHA256 string
-	Mode                 uint32
-}
+type (
+	IACNode        = contract.IACNode
+	IACAgentBatch  = contract.IACAgentBatch
+	IACFileHandoff = contract.IACFileHandoff
+)
 
 type IACAgentOperations struct {
 	Authorize    func(context.Context, *sql.Tx, string) (bool, error)

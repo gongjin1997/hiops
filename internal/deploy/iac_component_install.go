@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/store"
 	"net/netip"
 	"regexp"
@@ -10,8 +11,8 @@ import (
 )
 
 const (
-	IACInstallMinionExecutor = "native-install-minion"
-	IACInstallMinionIDPrefix = "iac-minion-"
+	IACInstallMinionExecutor = contract.IACInstallMinionExecutor
+	IACInstallMinionIDPrefix = contract.IACInstallMinionIDPrefix
 	iacInstallMinionExecutor = IACInstallMinionExecutor
 	iacJobFamily             = "iac_job_t"
 	iacSubJobFamily          = "iac_sub_job_t"
@@ -19,32 +20,13 @@ const (
 
 var installMinionHostName = regexp.MustCompile(`^[A-Za-z0-9_.\-\x{4e00}-\x{9fa5}]+$`)
 
-type IACInstallTarget struct {
-	ID, Name, Address, AssetID string
-}
-
-type IACInstallOrder struct {
-	Project, App, Actor, Agent, MasterIP, MasterBinding string
-	Action, ModelJob, ModelTask                         string
-	Deadline                                            time.Time
-}
-
-type IACInstallBinding struct {
-	Master string
-	Assets map[string]string
-}
-
-type IACInstallMinionBackend struct {
-	ExpireModel    func(context.Context, *sql.Tx, IACInstallOrder, IACInstallTarget) error
-	AuthorizeModel func(context.Context, *sql.Tx, string, string, string, string) (bool, error)
-	AdmitModel     func(context.Context, *sql.Tx, IACInstallOrder, []IACInstallTarget) (IACInstallBinding, error)
-	Observe        func(context.Context, *sql.Tx, IACInstallOrder, IACInstallTarget) (string, error)
-}
-
-// IACInstallRejection contains a caller-safe reason for a rejected native admission.
-type IACInstallRejection string
-
-func (e IACInstallRejection) Error() string { return string(e) }
+type (
+	IACInstallTarget        = contract.IACInstallTarget
+	IACInstallOrder         = contract.IACInstallOrder
+	IACInstallBinding       = contract.IACInstallBinding
+	IACInstallMinionBackend = contract.IACInstallMinionBackend
+	IACInstallRejection     = contract.IACInstallRejection
+)
 
 func saveIACInstallJobs(ctx context.Context, tx *sql.Tx, id, now string, timeout int, order IACInstallOrder, targets []IACInstallTarget, binding IACInstallBinding) error {
 	app, project, actor := order.App, order.Project, order.Actor

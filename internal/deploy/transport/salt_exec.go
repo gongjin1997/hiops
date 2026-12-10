@@ -1,4 +1,4 @@
-package app
+package transport
 
 import (
 	"context"
@@ -7,11 +7,11 @@ import (
 	"strconv"
 	"strings"
 
-	"hiops/internal/deploy"
+	deploy "hiops/internal/deploy/contract"
 	"hiops/internal/node/salt"
 )
 
-func (s *Server) saltIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string) (map[string]deploy.IACNode, error) {
+func (s *Service) saltIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string) (map[string]deploy.IACNode, error) {
 	if env != s.legacyProject() || app != s.legacyAppID() {
 		return nil, nil
 	}

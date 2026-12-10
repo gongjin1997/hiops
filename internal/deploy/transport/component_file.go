@@ -1,4 +1,4 @@
-package app
+package transport
 
 import (
 	"context"
@@ -11,23 +11,15 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/deploy"
+	deploy "hiops/internal/deploy/contract"
 	"hiops/internal/store"
 )
 
-func (s *Server) iacAgentBackend() deploy.IACAgentOperations {
-	return deploy.IACAgentOperations{
-		Authorize: s.authorizeIACComponent, Files: s.options.IACFileRules, ModelFiles: s.modelFileTransport(),
-		ModelScripts: s.modelScriptTransport(),
-		Scripts: s.options.IACScriptRules, Nodes: s.nativeIACNodes, SaltNodes: s.saltIACNodes,
-	}
-}
-
-func (s *Server) nativeIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string) (map[string]deploy.IACNode, error) {
+func (s *Service) nativeIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string) (map[string]deploy.IACNode, error) {
 	return s.registeredIACNodes(ctx, tx, env, app, actor, names, true)
 }
 
-func (s *Server) registeredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string, native bool) (map[string]deploy.IACNode, error) {
+func (s *Service) registeredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string, native bool) (map[string]deploy.IACNode, error) {
 	if env != s.legacyProject() || app != s.legacyAppID() {
 		return nil, nil
 	}
@@ -134,11 +126,11 @@ func readIACBasicTargets(ctx context.Context, tx *sql.Tx, job string, count int)
 	return targets, rows.Err()
 }
 
-func (s *Server) authorizeIACComponent(ctx context.Context, tx *sql.Tx, actor string) (bool, error) {
+func (s *Service) authorizeIACComponent(ctx context.Context, tx *sql.Tx, actor string) (bool, error) {
 	return s.authorizeIACRoute(ctx, tx, actor, deploy.DeployPrefix+"/deployApp")
 }
 
-func (s *Server) authorizeIACRoute(ctx context.Context, tx *sql.Tx, actor, route string) (bool, error) {
+func (s *Service) authorizeIACRoute(ctx context.Context, tx *sql.Tx, actor, route string) (bool, error) {
 	allowed, err := s.authorizeDeploymentAction(ctx, tx, actor, route, true)
 	if err != nil || !allowed {
 		return false, err

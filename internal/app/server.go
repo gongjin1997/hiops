@@ -17,6 +17,8 @@ import (
 	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy"
 	"hiops/internal/deploy/apicall"
+	"hiops/internal/deploy/stackops"
+	"hiops/internal/deploy/transport"
 	"hiops/internal/environment"
 	execpkg "hiops/internal/exec"
 	"hiops/internal/flow"
@@ -85,7 +87,14 @@ type Server struct {
 	approvalWebhookHTTP    *approval.WebhookHTTPConfig
 }
 
-type Actor = httpx.Actor
+type (
+	Actor                   = httpx.Actor
+	StackStatusRegistration = stackops.StackStatusRegistration
+)
+
+func ParseStackStatusRegistrations(raw string) ([]StackStatusRegistration, error) {
+	return stackops.ParseStackStatusRegistrations(raw)
+}
 
 const baseSchema = store.BaseSchema
 
@@ -469,7 +478,10 @@ func (s *Server) opsService() *ops.Service {
 		AllowStackStatus:      s.allowStackStatus,
 		SendModelFile:         s.sendModelFile,
 		ModelFileCredentialKey: func(project string) string {
-			return s.modelFileScope(project).options.Delivery.CredentialKey
+			if project == s.legacyProject() {
+				return s.options.Delivery.CredentialKey
+			}
+			return s.environmentOptions(project).Delivery.CredentialKey
 		},
 	}
 }
@@ -960,6 +972,195 @@ func (s *Server) resolveNodeCheckTargets(ctx context.Context, tx *sql.Tx, projec
 }
 func (s *Server) dispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, project, app, actor, runID string, def observe.CheckDefinition, spec *agentproto.ServiceCheckWork, scriptContent string, targets []execpkg.Target, attempt int) ([]engineering.DispatchedCheckJob, []observe.CheckResult, error) {
 	return s.engineeringService().DispatchNodeServiceCheckTx(ctx, tx, project, app, actor, runID, def, spec, scriptContent, targets, attempt)
+}
+
+func (s *Server) openStackOpsScope(ctx context.Context, project string) (*Server, func(), error) {
+	if project == s.legacyProject() {
+		return s, func() {}, nil
+	}
+	scoped, err := s.legacyEnvironment(ctx, project)
+	if err != nil {
+		return nil, nil, err
+	}
+	return scoped.server, func() { _ = scoped.db.Close() }, nil
+}
+
+func (s *Server) auditPlatformEvent(ctx context.Context, project, actor, action, target string) error {
+	return auditpkg.RecordEnvSimple(ctx, s.platformServer().DB, project, actor, action, target)
+}
+
+func (s *Server) deployTransport() *transport.Service {
+	root := s.platformServer()
+	scriptRules := make([]deploy.IACScriptRule, 0, len(root.options.IACScriptRules))
+	for _, r := range root.options.IACScriptRules {
+		scriptRules = append(scriptRules, r)
+	}
+	return &transport.Service{
+		DB:                s.DB,
+		CredentialKey:     s.options.Delivery.CredentialKey,
+		ScriptRules:       scriptRules,
+		AdmitsFile:        root.options.IACFileRules.AdmitsModelFile,
+		LegacyProject:     s.legacyProject,
+		LegacyAppID:       s.legacyAppID,
+		RootLegacyProject: root.legacyProject,
+		RootLegacyAppID:   root.legacyAppID,
+		OpsService:        s.opsService,
+		BasicAgentTx:      s.basicAgentTx,
+		QueueNodeProvisionTx: func(ctx context.Context, tx *sql.Tx, project, actor, nodeID, action, targetVersion, explicitID string) (string, error) {
+			return s.queueNodeProvisionTx(ctx, tx, project, actor, nodeID, action, targetVersion, explicitID)
+		},
+		ScopeForEnvironment: func(env string) *transport.Service {
+			if s.legacyProject() == env {
+				return s.deployTransport()
+			}
+			return (&Server{DB: s.DB, options: s.environmentOptions(env), legacyRoot: root}).deployTransport()
+		},
+		AuthorizeDeploymentAction:           s.authorizeDeploymentAction,
+		AuthorizeParameterDefaults:          s.authorizeParameterDefaults,
+		AuthorizeDeploymentDictionary:       s.authorizeDeploymentDictionary,
+		AuthorizeProtectedParameterDefaults: s.authorizeProtectedParameterDefaults,
+		StackConfigClaimAllowed:             deploy.StackConfigClaimAllowed,
+		ModelFileClaimAllowed: func(ctx context.Context, tx *sql.Tx, env string, order deploy.ModelFileOrder, host, target, credentialKey string, observation bool) (bool, bool, error) {
+			provider := s.options.AppDeploy
+			if env != s.legacyProject() {
+				provider = s.environmentOptions(env).AppDeploy
+			}
+			return deploy.ModelFileClaimAllowed(ctx, tx, order, host, target, provider, credentialKey, observation)
+		},
+		ModelInstallClaimAllowed: func(ctx context.Context, tx *sql.Tx, project, app, actor, action, modelJob, modelTask, targetID string) (bool, bool, error) {
+			provider := root.options.AppDeploy
+			if project != root.legacyProject() {
+				provider = root.environmentOptions(project).AppDeploy
+			}
+			return deploy.ModelInstallClaimAllowed(ctx, tx, app, actor, action, modelJob, modelTask, targetID, provider)
+		},
+	}
+}
+
+func (s *Server) iacAgentBackend() deploy.IACAgentOperations {
+	t := s.deployTransport()
+	return deploy.IACAgentOperations{
+		Authorize:    t.AuthorizeIACComponent,
+		Files:        s.options.IACFileRules,
+		ModelFiles:   t.ModelFileTransport(),
+		ModelScripts: t.ModelScriptTransport(),
+		Scripts:      s.options.IACScriptRules,
+		Nodes:        t.NativeIACNodes,
+		SaltNodes:    t.SaltIACNodes,
+	}
+}
+func (s *Server) authorizeIACComponent(ctx context.Context, tx *sql.Tx, actor string) (bool, error) {
+	return s.deployTransport().AuthorizeIACComponent(ctx, tx, actor)
+}
+func (s *Server) authorizeIACRoute(ctx context.Context, tx *sql.Tx, actor, route string) (bool, error) {
+	return s.deployTransport().AuthorizeIACRoute(ctx, tx, actor, route)
+}
+func (s *Server) approveModelFile(r *http.Request, tx *sql.Tx, env, app, actor string) (string, error) {
+	return s.deployTransport().ApproveModelFile(r, tx, env, app, actor)
+}
+func (s *Server) allowModelFileHandoff(ctx context.Context, tx *sql.Tx, node basicNodeIdentity, job, fp, kind, target string, observation bool) (deploy.ModelFileOrder, bool, bool, error) {
+	return s.deployTransport().AllowModelFileHandoff(ctx, tx, node, job, fp, kind, target, observation)
+}
+func (s *Server) sendModelFile(w http.ResponseWriter, r *http.Request, tx *sql.Tx, node basicNodeIdentity, claim basicClaim) {
+	s.deployTransport().SendModelFile(w, r, tx, node, claim)
+}
+func (s *Server) iacInstallMinionBackend() deploy.IACInstallMinionBackend {
+	return s.deployTransport().IACInstallMinionBackend()
+}
+func (s *Server) authorizeIACInstallClaim(ctx context.Context, tx *sql.Tx, agent releaseAgentIdentity, id string) (bool, bool, error) {
+	return s.deployTransport().AuthorizeIACInstallClaim(ctx, tx, agent, id)
+}
+func (s *Server) admitIACInstallMinion(r *http.Request, tx *sql.Tx, order deploy.IACInstallOrder, targets []deploy.IACInstallTarget) (deploy.IACInstallBinding, error) {
+	return s.deployTransport().AdmitIACInstallMinion(r, tx, order, targets)
+}
+func (s *Server) observeIACInstallMinion(ctx context.Context, tx *sql.Tx, order deploy.IACInstallOrder, target deploy.IACInstallTarget) (string, error) {
+	return s.deployTransport().ObserveIACInstallMinion(ctx, tx, order, target)
+}
+func queueIACBasicJob(ctx context.Context, tx *sql.Tx, plan deploy.IACAgentBatch, work agentproto.OperationWork, kind, name, message, fingerprint string, absoluteDeadline ...time.Time) (map[string]string, error) {
+	return transport.QueueIACBasicJob(ctx, tx, plan, work, kind, name, message, fingerprint, absoluteDeadline...)
+}
+func modelFileRiskAllowed(ctx context.Context, tx *sql.Tx, order deploy.ModelFileOrder) (bool, error) {
+	return transport.ModelFileRiskAllowed(ctx, tx, order)
+}
+func isIACInstallProvision(id string) bool      { return transport.IsIACInstallProvision(id) }
+func validModelIACInstallAction(a string) bool  { return transport.ValidModelIACInstallAction(a) }
+func readRegisteredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string, native bool) (map[string]deploy.IACNode, error) {
+	return transport.ReadRegisteredIACNodes(ctx, tx, env, app, actor, names, native)
+}
+func validModelFileOrder(order deploy.ModelFileOrder) bool { return transport.ValidModelFileOrder(order) }
+func stackConfigSnapshotOwner(order deploy.ModelFileOrder, fp string) string {
+	return transport.StackConfigSnapshotOwner(order, fp)
+}
+func validIACInstallOrigin(order deploy.IACInstallOrder, target string) bool {
+	return transport.ValidIACInstallOrigin(order, target)
+}
+
+func (s *Server) stackOpsService() *stackops.Service {
+	root := s.platformServer()
+	return &stackops.Service{
+		DB:                s.DB,
+		RootDB:            root.DB,
+		Routes:            s.routes,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		StackStatusRules:  root.options.StackStatusRules,
+		LegacyProject:     s.legacyProject,
+		LegacyAppID:       s.legacyAppID,
+		ProjectAuth:       s.project,
+		OpenEnvScope: func(ctx context.Context, project string) (stackops.EnvScope, func(), error) {
+			scoped, cleanup, err := s.openStackOpsScope(ctx, project)
+			if err != nil {
+				return stackops.EnvScope{}, nil, err
+			}
+			return stackops.EnvScope{
+				DB:      scoped.DB,
+				AppID:   scoped.legacyAppID(),
+				Service: scoped.stackOpsService(),
+			}, cleanup, nil
+		},
+		ScopeForEnv: func(env string) *stackops.Service {
+			if s.legacyProject() == env {
+				return s.stackOpsService()
+			}
+			return (&Server{options: s.environmentOptions(env), legacyRoot: root}).stackOpsService()
+		},
+		OpsService:          s.opsService,
+		AuthorizeIACRoute:   s.authorizeIACRoute,
+		QueueIACBasicJob:    queueIACBasicJob,
+		RunNodeServiceCheck: s.runNodeServiceCheck,
+		AuditPlatformEvent:  s.auditPlatformEvent,
+		GetTemplateStackOpsTx:    deploy.GetTemplateStackOpsTx,
+		SaveTemplateStackOpsTx:   deploy.SaveTemplateStackOpsTx,
+		ResolveStackOpsForStack: func(ctx context.Context, tx *sql.Tx, app, stackID string) (map[string]any, deploy.StackOpsConfig, error) {
+			doc, cfg, err := deploy.ResolveStackOpsForStackTx(ctx, tx, app, stackID)
+			return map[string]any(doc), cfg, err
+		},
+		ResolveStackParamMapping: func(stack map[string]any, mappings map[string]string) map[string]string {
+			return deploy.ResolveStackParamMappings(stack, mappings)
+		},
+		UpdateStackCheckResultTx: deploy.UpdateStackCheckResultTx,
+		ReadStackStatusTarget:    deploy.ReadStackStatusTarget,
+		IsStackStatusRejection:   deploy.IsStackStatusRejection,
+	}
+}
+
+func (s *Server) registerStackOpsRoutes(m *http.ServeMux) { s.stackOpsService().RegisterRoutes(m) }
+func (s *Server) stackStatusBackend() deploy.StackStatusBackend {
+	return s.stackOpsService().StackStatusBackend()
+}
+func (s *Server) stackCommandBackend() deploy.StackCommandBackend {
+	return s.stackOpsService().StackCommandBackend()
+}
+func (s *Server) runStackOpsChecks(ctx context.Context, app, actor, stackID, hostName, address string, checks []deploy.StackOpsCheck) ([]observe.CheckResult, string, error) {
+	return s.stackOpsService().RunStackOpsChecks(ctx, app, actor, stackID, hostName, address, checks)
+}
+func (s *Server) allowStackStatus(ctx context.Context, tx *sql.Tx, a basicNodeIdentity, job, fp string, work *agentproto.StackStatusWork) (bool, error) {
+	return s.stackOpsService().AllowStackStatus(ctx, tx, a, job, fp, work)
+}
+func (s *Server) queueStackStatus(ctx context.Context, tx *sql.Tx, req deploy.StackStatusRequest) error {
+	return s.stackOpsService().QueueStackStatus(ctx, tx, req)
+}
+func (s *Server) readStackStatus(ctx context.Context, tx *sql.Tx, id, app string) (string, error) {
+	return s.stackOpsService().ReadStackStatus(ctx, tx, id, app)
 }
 
 func (s *Server) releaseService() *release.Service {

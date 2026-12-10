@@ -9,42 +9,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
-	"time"
 
 	"github.com/lib/pq"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/software"
 )
 
-const ModelFileTransportPrefix = "model-file-"
+const ModelFileTransportPrefix = contract.ModelFileTransportPrefix
 
-type ModelFileOrder struct {
-	IACFileHandoff
-	StackConfig                                                      *StackConfigOrigin `json:"stackConfig,omitempty"`
-	Action, ModelJob, ModelTask, Registration, Binding, RiskApproval string
-	Deadline                                                         time.Time
-	Dictionary, Global, ProtectedDefaults                            bool
-}
-
-type ModelFileReceipt struct {
-	SHA256, Target, User, Mode string
-	OwnerPrimaryGroup          bool
-}
-
-type ModelFileObservation struct {
-	State   string
-	Receipt *ModelFileReceipt
-}
-
-type ModelFileTransport struct {
-	Bind    func(context.Context, *sql.Tx, string, string, string, string, []string) (map[string]IACNode, error)
-	Queue   func(context.Context, *sql.Tx, ModelFileOrder) (map[string]string, error)
-	Observe func(context.Context, *sql.Tx, ModelFileOrder, map[string]string) (map[string]ModelFileObservation, error)
-	Cancel  func(context.Context, *sql.Tx, ModelFileOrder) error
-	Approve func(*http.Request, *sql.Tx, string, string, string) (string, error)
-}
+type (
+	ModelFileOrder       = contract.ModelFileOrder
+	ModelFileReceipt     = contract.ModelFileReceipt
+	ModelFileObservation = contract.ModelFileObservation
+	ModelFileTransport   = contract.ModelFileTransport
+)
 
 // StageVerifiedIACFile writes to a transaction-local temporary table. Callers
 // hold no application or authorization locks while opening and reading the source.
@@ -83,9 +63,5 @@ func (rules IACFileRegistry) AdmitsModelFile(order ModelFileOrder) bool {
 // MatchIACFileReceipt verifies the registered file properties against the
 // node's receipt. It is shared by the original IaC and model transport paths.
 func MatchIACFileReceipt(out agentproto.OperationResult, target, user, digest, mode string) *ModelFileReceipt {
-	if !out.Success || !out.OwnerPrimaryGroup || out.SHA256 != digest || out.Message != target ||
-		out.FileUser != user || out.FileMode != mode || out.IACScript != nil || out.StackStatus != nil {
-		return nil
-	}
-	return &ModelFileReceipt{SHA256: digest, Target: target, User: user, Mode: mode, OwnerPrimaryGroup: true}
+	return contract.MatchIACFileReceipt(out, target, user, digest, mode)
 }

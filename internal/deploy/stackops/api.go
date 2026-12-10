@@ -1,4 +1,4 @@
-package app
+package stackops
 
 import (
 	"context"
@@ -11,8 +11,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/approval"
-	auditpkg "hiops/internal/audit"
-	"hiops/internal/deploy"
+	deploy "hiops/internal/deploy/contract"
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -23,7 +22,7 @@ import (
 
 const stackCommandFingerprintPrefix = "stack-cmd-v1/"
 
-func (s *Server) registerStackOpsRoutes(m *http.ServeMux) {
+func (s *Service) registerStackOpsRoutes(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/deploy/templates/{templateId}/stack-ops", Permission: iam.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getTemplateStackOps)
 	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{project}/deploy/templates/{templateId}/stack-ops", Permission: iam.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.saveTemplateStackOps)
 	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/deploy/stacks/{stackId}/ops", Permission: iam.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getStackOpsView)
@@ -31,18 +30,7 @@ func (s *Server) registerStackOpsRoutes(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/deploy/stacks/{stackId}/ops/status/check", Permission: iam.PermDeployStackOpsExec, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.triggerStackOpsStatusCheck)
 }
 
-func (s *Server) openStackOpsScope(ctx context.Context, project string) (*Server, func(), error) {
-	if project == s.legacyProject() {
-		return s, func() {}, nil
-	}
-	scoped, err := s.legacyEnvironment(ctx, project)
-	if err != nil {
-		return nil, nil, err
-	}
-	return scoped.server, func() { _ = scoped.db.Close() }, nil
-}
-
-func (s *Server) getTemplateStackOps(w http.ResponseWriter, r *http.Request) {
+func (s *Service) getTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.project(w, r, "viewer"); !ok {
 		return
 	}
@@ -53,7 +41,7 @@ func (s *Server) getTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnprocessableEntity, "部署模板标识不能为空")
 		return
 	}
-	scoped, cleanup, err := s.openStackOpsScope(r.Context(), project)
+	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		respondReleaseError(w, err)
 		return
@@ -65,7 +53,7 @@ func (s *Server) getTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	cfg, err := deploy.GetTemplateStackOpsTx(r.Context(), tx, scoped.legacyAppID(), templateID, version)
+	cfg, err := s.GetTemplateStackOpsTx(r.Context(), tx, scoped.AppID, templateID, version)
 	if err != nil {
 		fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -73,7 +61,7 @@ func (s *Server) getTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, cfg)
 }
 
-func (s *Server) saveTemplateStackOps(w http.ResponseWriter, r *http.Request) {
+func (s *Service) saveTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.project(w, r, "operator")
 	if !ok {
 		return
@@ -97,7 +85,7 @@ func (s *Server) saveTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 	if version == "" {
 		version = strings.TrimSpace(body.TemplateVersion)
 	}
-	scoped, cleanup, err := s.openStackOpsScope(r.Context(), project)
+	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		respondReleaseError(w, err)
 		return
@@ -109,7 +97,7 @@ func (s *Server) saveTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	saved, err := deploy.SaveTemplateStackOpsTx(r.Context(), tx, scoped.legacyAppID(), templateID, version, actor.ID, body.Commands, body.StatusChecks)
+	saved, err := s.SaveTemplateStackOpsTx(r.Context(), tx, scoped.AppID, templateID, version, actor.ID, body.Commands, body.StatusChecks)
 	if err != nil {
 		fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -122,13 +110,13 @@ func (s *Server) saveTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, saved)
 }
 
-func (s *Server) getStackOpsView(w http.ResponseWriter, r *http.Request) {
+func (s *Service) getStackOpsView(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.project(w, r, "viewer"); !ok {
 		return
 	}
 	project := r.PathValue("project")
 	stackID := strings.TrimSpace(r.PathValue("stackId"))
-	scoped, cleanup, err := s.openStackOpsScope(r.Context(), project)
+	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		respondReleaseError(w, err)
 		return
@@ -140,7 +128,7 @@ func (s *Server) getStackOpsView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	stack, cfg, err := deploy.ResolveStackOpsForStackTx(r.Context(), tx, scoped.legacyAppID(), stackID)
+	stack, cfg, err := s.ResolveStackOpsForStack(r.Context(), tx, scoped.AppID, stackID)
 	if err != nil {
 		fail(w, http.StatusNotFound, err.Error())
 		return
@@ -161,7 +149,7 @@ func (s *Server) getStackOpsView(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
+func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.project(w, r, "operator")
 	if !ok {
 		return
@@ -173,7 +161,7 @@ func (s *Server) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnprocessableEntity, "堆栈编号与命令名不能为空")
 		return
 	}
-	scoped, cleanup, err := s.openStackOpsScope(r.Context(), project)
+	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		respondReleaseError(w, err)
 		return
@@ -185,8 +173,8 @@ func (s *Server) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	app := scoped.legacyAppID()
-	stack, cfg, err := deploy.ResolveStackOpsForStackTx(r.Context(), tx, app, stackID)
+	app := scoped.AppID
+	stack, cfg, err := s.ResolveStackOpsForStack(r.Context(), tx, app, stackID)
 	if err != nil {
 		fail(w, http.StatusNotFound, err.Error())
 		return
@@ -251,11 +239,11 @@ func (s *Server) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		ScriptType:  scriptType,
 		Script:      scriptContent,
 		Digest:      releaseHash([]byte(scriptContent)),
-		Parameters:  deploy.ResolveStackParamMappings(stack, chosen.ParamMappings),
+		Parameters:  s.ResolveStackParamMapping(stack, chosen.ParamMappings),
 		TimeoutSec:  timeout,
 		Request:     r,
 	}
-	receipt, err := scoped.queueStackCommandTx(r.Context(), tx, req)
+	receipt, err := scoped.Service.queueStackCommandTx(r.Context(), tx, req)
 	if err != nil {
 		var rejected deploy.IACScriptRejection
 		if errors.As(err, &rejected) {
@@ -278,14 +266,14 @@ func (s *Server) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Request) {
+func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.project(w, r, "operator")
 	if !ok {
 		return
 	}
 	project := r.PathValue("project")
 	stackID := strings.TrimSpace(r.PathValue("stackId"))
-	scoped, cleanup, err := s.openStackOpsScope(r.Context(), project)
+	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		respondReleaseError(w, err)
 		return
@@ -296,8 +284,8 @@ func (s *Server) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Reque
 		fail(w, http.StatusInternalServerError, "读取堆栈状态检查配置失败")
 		return
 	}
-	app := scoped.legacyAppID()
-	stack, cfg, err := deploy.ResolveStackOpsForStackTx(r.Context(), rtx, app, stackID)
+	app := scoped.AppID
+	stack, cfg, err := s.ResolveStackOpsForStack(r.Context(), rtx, app, stackID)
 	_ = rtx.Rollback()
 	if err != nil {
 		fail(w, http.StatusNotFound, err.Error())
@@ -309,7 +297,7 @@ func (s *Server) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Reque
 	}
 	hostName, _ := stack["hostName"].(string)
 	hostIP, _ := stack["hostIp"].(string)
-	results, verdict, err := scoped.runStackOpsChecks(r.Context(), app, actor.ID, stackID, hostName, hostIP, cfg.StatusChecks)
+	results, verdict, err := scoped.Service.runStackOpsChecks(r.Context(), app, actor.ID, stackID, hostName, hostIP, cfg.StatusChecks)
 	if err != nil {
 		fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -320,7 +308,7 @@ func (s *Server) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	defer wtx.Rollback()
-	if err := deploy.UpdateStackCheckResultTx(r.Context(), wtx, app, stackID, verdict, results); err != nil {
+	if err := s.UpdateStackCheckResultTx(r.Context(), wtx, app, stackID, verdict, results); err != nil {
 		fail(w, http.StatusInternalServerError, "更新堆栈状态失败")
 		return
 	}
@@ -336,7 +324,7 @@ func (s *Server) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Reque
 	})
 }
 
-func (s *Server) stackCommandBackend() deploy.StackCommandBackend {
+func (s *Service) stackCommandBackend() deploy.StackCommandBackend {
 	return deploy.StackCommandBackend{
 		Queue: s.queueStackCommandTx,
 		State: s.readStackCommandStateTx,
@@ -345,7 +333,7 @@ func (s *Server) stackCommandBackend() deploy.StackCommandBackend {
 
 // queueStackCommandTx dispatches a stack ops command through internal/exec
 // (via opsService().DispatchBasicJobTx), transparently routing to Go Agent or Salt.
-func (s *Server) queueStackCommandTx(ctx context.Context, tx *sql.Tx, req deploy.StackCommandRequest) (exec.Receipt, error) {
+func (s *Service) queueStackCommandTx(ctx context.Context, tx *sql.Tx, req deploy.StackCommandRequest) (exec.Receipt, error) {
 	if err := checkBasicScriptRules(ctx, tx, req.Script); err != nil {
 		return exec.Receipt{}, deploy.IACScriptRejection(err.Error())
 	}
@@ -370,10 +358,10 @@ func (s *Server) queueStackCommandTx(ctx context.Context, tx *sql.Tx, req deploy
 			return err
 		}
 		var riskErr error
-		if s.legacyRoot == nil || s.DB == s.platformServer().DB {
+		if s.RootDB == nil || s.DB == s.controlDB() {
 			riskErr = consumeStackRisk(tx)
 		} else {
-			ctrlTx, beginErr := s.platformServer().DB.BeginTx(ctx, nil)
+			ctrlTx, beginErr := s.controlDB().BeginTx(ctx, nil)
 			if beginErr != nil {
 				return exec.Receipt{}, beginErr
 			}
@@ -449,7 +437,7 @@ func (s *Server) queueStackCommandTx(ctx context.Context, tx *sql.Tx, req deploy
 	return receipts[0], nil
 }
 
-func (s *Server) readStackCommandStateTx(ctx context.Context, tx *sql.Tx, jobID, app string) (deploy.StackCommandStatus, error) {
+func (s *Service) readStackCommandStateTx(ctx context.Context, tx *sql.Tx, jobID, app string) (deploy.StackCommandStatus, error) {
 	var status, transport string
 	var receipt []byte
 	var expired bool
@@ -491,9 +479,9 @@ func (s *Server) readStackCommandStateTx(ctx context.Context, tx *sql.Tx, jobID,
 	return out, nil
 }
 
-func (s *Server) runStackOpsChecks(ctx context.Context, app, actor, stackID, hostName, address string, checks []deploy.StackOpsCheck) ([]observe.CheckResult, string, error) {
+func (s *Service) runStackOpsChecks(ctx context.Context, app, actor, stackID, hostName, address string, checks []deploy.StackOpsCheck) ([]observe.CheckResult, string, error) {
 	env := s.legacyProject()
-	platformDB := s.platformServer().DB
+	platformDB := s.controlDB()
 	allResults := make([]observe.CheckResult, 0, len(checks))
 	verdicts := make([]string, 0, len(checks))
 	for _, chk := range checks {
@@ -543,8 +531,4 @@ func (s *Server) runStackOpsChecks(ctx context.Context, app, actor, stackID, hos
 	}
 	eval := observe.EvaluateRun(verdicts, 100)
 	return allResults, eval.Verdict, nil
-}
-
-func (s *Server) auditPlatformEvent(ctx context.Context, project, actor, action, target string) error {
-	return auditpkg.RecordEnvSimple(ctx, s.platformServer().DB, project, actor, action, target)
 }

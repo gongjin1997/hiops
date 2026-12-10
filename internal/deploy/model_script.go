@@ -14,51 +14,20 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/deploy/contract"
 )
 
 const (
 	modelScriptPlugin          = "local-model-script"
 	modelScriptPrefix          = "model-script:"
-	ModelScriptTransportPrefix = "modelscript-"
+	ModelScriptTransportPrefix = contract.ModelScriptTransportPrefix
 )
 
-// ModelScriptOrder carries a verified AppModel script step to the platform's
-// Go Agent / Salt 3008.6 execution transport.
-type ModelScriptOrder struct {
-	IACAgentBatch
-	Action            string
-	ModelJob          string
-	ModelTask         string
-	User              string
-	ScriptType        string
-	Script            string
-	Digest            string
-	Parameters        map[string]string `json:"parameters,omitempty"`
-	Outputs           []string
-	RiskApproval      string
-	Deadline          time.Time
-	Dictionary        bool
-	Global            bool
-	ProtectedDefaults bool
-}
-
-// ModelScriptObservation reports one host's observed script receipt.
-type ModelScriptObservation struct {
-	State    string            `json:"state"`
-	ExitCode int               `json:"exitCode,omitempty"`
-	Message  string            `json:"message,omitempty"`
-	Outputs  map[string]string `json:"outputs,omitempty"`
-}
-
-// ModelScriptTransport bridges AppModel "script" steps onto the platform's
-// native Go Agent and Salt 3008.6 queues.
-type ModelScriptTransport struct {
-	Bind    func(context.Context, *sql.Tx, string, string, string, string, []string) (map[string]IACNode, error)
-	Approve func(*http.Request, *sql.Tx, string, string, string) (string, error)
-	Queue   func(context.Context, *sql.Tx, ModelScriptOrder) (map[string]string, error)
-	Observe func(context.Context, *sql.Tx, ModelScriptOrder, map[string]string) (map[string]ModelScriptObservation, error)
-	Cancel  func(context.Context, *sql.Tx, ModelScriptOrder) error
-}
+type (
+	ModelScriptOrder       = contract.ModelScriptOrder
+	ModelScriptObservation = contract.ModelScriptObservation
+	ModelScriptTransport   = contract.ModelScriptTransport
+)
 
 type modelScriptExport struct {
 	Key   string `json:"key"`

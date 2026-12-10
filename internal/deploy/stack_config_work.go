@@ -18,6 +18,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/configcenter"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
@@ -26,11 +27,7 @@ const stackConfigSource = "stack-config"
 const nativeStackConfigExecutor = "go-stack-config"
 const stackConfigWorkFamily = store.LegacyTablePrefix + "stack_config_work"
 
-type StackConfigOrigin struct {
-	StackID, LogID, Command, ConfigID, GroupID, Host, Address, WorkPath, RunUser string
-	Revision                                                                     int
-	Size                                                                         int64
-}
+type StackConfigOrigin = contract.StackConfigOrigin
 
 type stackConfigWork struct {
 	Order                                                                 ModelFileOrder

@@ -11,20 +11,14 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/deploy/contract"
 )
 
 const scriptOutputMarker = "@hiops-output:"
 
 // IACScriptRule authorizes the digest of a registered script operation.
 // The node independently registers the same file, identity and outputs.
-type IACScriptRule struct {
-	Environment string   `json:"environment"`
-	App         string   `json:"appId"`
-	User        string   `json:"execUser"`
-	Type        string   `json:"scriptType"`
-	Digest      string   `json:"sha256"`
-	Outputs     []string `json:"outputs,omitempty"`
-}
+type IACScriptRule = contract.IACScriptRule
 
 type IACScriptRegistry map[string]IACScriptRule
 
@@ -32,13 +26,13 @@ func nativeIACScriptKey(env, app, user, digest string) string {
 	return resourceNetworkID("iac-agent-script", env, app, user, digest)
 }
 
-func (rule IACScriptRule) fingerprint() string {
+func iacScriptRuleFingerprint(rule IACScriptRule) string {
 	return resourceNetworkID(nativeIACScriptKey(rule.Environment, rule.App, rule.User, rule.Digest), rule.Type, iacScriptRegistrationOutputs(rule.Outputs))
 }
 
 func (rules IACScriptRegistry) Admits(env, app, user, digest, binding string, names []string) bool {
 	rule, ok := rules[nativeIACScriptKey(env, app, user, digest)]
-	if !ok || rule.fingerprint() != binding {
+	if !ok || iacScriptRuleFingerprint(rule) != binding {
 		return false
 	}
 	for _, name := range names {
@@ -79,9 +73,7 @@ func ParseIACScriptRegistry(raw string) (IACScriptRegistry, error) {
 	return rules, nil
 }
 
-type IACScriptRejection string
-
-func (e IACScriptRejection) Error() string { return string(e) }
+type IACScriptRejection = contract.IACScriptRejection
 
 // CompileIACScriptOutputs appends the deterministic output capture epilogue to
 // a shell script when output variable names are requested.

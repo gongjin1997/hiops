@@ -8,12 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"hiops/internal/exec"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/observe"
 	"hiops/internal/store"
 )
@@ -61,81 +60,15 @@ CREATE INDEX IF NOT EXISTS deploy_template_stack_checks_tpl_idx
  ON deploy_template_stack_checks(app_id, template_id, template_version);
 `
 
-// StackOpsCommand binds a logical command name on a deployment template to an
-// approved script in ops_script_t with parameter mappings and timeout.
-type StackOpsCommand struct {
-	ID              string            `json:"id"`
-	TemplateID      string            `json:"templateId"`
-	TemplateVersion string            `json:"templateVersion"`
-	CommandName     string            `json:"commandName"`
-	ScriptID        string            `json:"scriptId"`
-	ScriptName      string            `json:"scriptName"`
-	ScriptStatus    string            `json:"scriptStatus,omitempty"` // approved / pending / revoked / missing
-	ParamMappings   map[string]string `json:"paramMappings"`
-	TimeoutSeconds  int               `json:"timeoutSeconds"`
-	ExecUser        string            `json:"execUser,omitempty"`
-	UpdatedAt       string            `json:"updatedAt,omitempty"`
-}
-
-// StackOpsCheck configures one node-side status check for stacks deployed from
-// a template, reusing observe service check types (http, tcp, process, script).
-type StackOpsCheck struct {
-	ID              string              `json:"id"`
-	TemplateID      string              `json:"templateId"`
-	TemplateVersion string              `json:"templateVersion"`
-	Name            string              `json:"name"`
-	CheckType       string              `json:"checkType"`
-	Config          observe.CheckConfig `json:"config"`
-	TimeoutSeconds  int                 `json:"timeoutSeconds"`
-	UpdatedAt       string              `json:"updatedAt,omitempty"`
-}
-
-// StackOpsConfig represents the complete "堆栈运维" tab configuration of a template version.
-type StackOpsConfig struct {
-	TemplateID        string            `json:"templateId"`
-	TemplateVersion   string            `json:"templateVersion"`
-	Commands          []StackOpsCommand `json:"commands"`
-	StatusChecks      []StackOpsCheck   `json:"statusChecks"`
-	HasNewerOpsConfig bool              `json:"hasNewerOpsConfig,omitempty"`
-}
-
-// StackCommandRequest carries a resolved stack command to the unified execution channel.
-type StackCommandRequest struct {
-	JobID       string
-	App         string
-	Actor       string
-	StackID     string
-	CommandName string
-	HostName    string
-	Address     string
-	ExecUser    string
-	ScriptID    string
-	ScriptType  string
-	Script      string
-	Digest      string
-	Parameters  map[string]string
-	TimeoutSec  int
-	Request     *http.Request
-}
-
-// StackCommandStatus reports the current or terminal state of a unified stack command.
-type StackCommandStatus struct {
-	Status   string
-	Channel  exec.Channel
-	ExitCode *int
-	Message  string
-	Outputs  map[string]string
-}
-
-// StackCommandBackend routes stack ops commands onto internal/exec (Go Agent or Salt).
-type StackCommandBackend struct {
-	Queue func(ctx context.Context, tx *sql.Tx, req StackCommandRequest) (exec.Receipt, error)
-	State func(ctx context.Context, tx *sql.Tx, jobID, app string) (StackCommandStatus, error)
-}
-
-// StackCheckRunner executes DB-configured status checks on a stack host using
-// the observe service check runner (node-side HTTP/TCP/process/script).
-type StackCheckRunner func(ctx context.Context, app, actor, stackID, hostName, address string, checks []StackOpsCheck) ([]observe.CheckResult, string, error)
+type (
+	StackOpsCommand     = contract.StackOpsCommand
+	StackOpsCheck       = contract.StackOpsCheck
+	StackOpsConfig      = contract.StackOpsConfig
+	StackCommandRequest = contract.StackCommandRequest
+	StackCommandStatus  = contract.StackCommandStatus
+	StackCommandBackend = contract.StackCommandBackend
+	StackCheckRunner    = contract.StackCheckRunner
+)
 
 func stackOpsTablesExist(ctx context.Context, tx *sql.Tx) bool {
 	var ok bool
