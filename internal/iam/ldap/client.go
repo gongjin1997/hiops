@@ -1,4 +1,4 @@
-package iam
+package ldap
 
 import (
 	"bytes"
@@ -15,7 +15,20 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"hiops/internal/httpx"
 )
+
+// Identity carries normalized user attributes from an external identity provider.
+type Identity struct {
+	Subject  string
+	Username string
+	Name     string
+	Email    string
+	Groups   []string
+}
+
+type releaseError = httpx.ReleaseError
 
 // LDAPConfig holds connection and directory search settings for optional LDAP SSO (方案 7.2).
 type LDAPConfig struct {
@@ -72,14 +85,14 @@ func EscapeLDAPDN(s string) string {
 }
 
 // AuthenticateLDAP performs RFC 4511 LDAPv3 bind + optional search + user credential bind.
-func AuthenticateLDAP(ctx context.Context, cfg LDAPConfig, username, password string) (ssoIdentity, error) {
+func AuthenticateLDAP(ctx context.Context, cfg LDAPConfig, username, password string) (Identity, error) {
 	username = strings.TrimSpace(username)
 	if username == "" || password == "" {
-		return ssoIdentity{}, errors.New("账号或密码不能为空")
+		return Identity{}, errors.New("账号或密码不能为空")
 	}
 	conn, err := dialLDAP(ctx, cfg.URL, cfg.InsecureTLS)
 	if err != nil {
-		return ssoIdentity{}, err
+		return Identity{}, err
 	}
 	defer conn.Close()
 	if dl, ok := ctx.Deadline(); ok {
@@ -97,7 +110,7 @@ func AuthenticateLDAP(ctx context.Context, cfg LDAPConfig, username, password st
 	} else {
 		// Service bind (anonymous if BindDN == "") followed by user search.
 		if err := ldapSimpleBind(conn, msgID, cfg.BindDN, cfg.BindPassword); err != nil {
-			return ssoIdentity{}, fmt.Errorf("ldap service bind: %w", err)
+			return Identity{}, fmt.Errorf("ldap service bind: %w", err)
 		}
 		msgID++
 		filterAttr := strings.TrimSpace(cfg.UsernameAttr)
@@ -110,11 +123,11 @@ func AuthenticateLDAP(ctx context.Context, cfg LDAPConfig, username, password st
 		}
 		filterBER, err := EncodeLDAPFilterBER(filterTemplate, username)
 		if err != nil {
-			return ssoIdentity{}, fmt.Errorf("ldap user filter: %w", err)
+			return Identity{}, fmt.Errorf("ldap user filter: %w", err)
 		}
 		dn, foundAttrs, err := ldapSearchFilter(conn, msgID, cfg.BaseDN, filterBER)
 		if err != nil {
-			return ssoIdentity{}, err
+			return Identity{}, err
 		}
 		msgID++
 		userDN = dn
@@ -123,7 +136,7 @@ func AuthenticateLDAP(ctx context.Context, cfg LDAPConfig, username, password st
 
 	// Authenticate the end-user by binding as their resolved DN with submitted password.
 	if err := ldapSimpleBind(conn, msgID, userDN, password); err != nil {
-		return ssoIdentity{}, &releaseError{Status: http.StatusUnauthorized, Message: "LDAP 账号或密码有误"}
+		return Identity{}, &releaseError{Status: http.StatusUnauthorized, Message: "LDAP 账号或密码有误"}
 	}
 
 	firstAttr := func(name, fallback string) string {
@@ -166,7 +179,7 @@ func AuthenticateLDAP(ctx context.Context, cfg LDAPConfig, username, password st
 		gAttr = "memberOf"
 	}
 	resolvedUser := firstAttr(uAttr, username)
-	return ssoIdentity{
+	return Identity{
 		Subject:  userDN,
 		Username: resolvedUser,
 		Name:     firstAttr(nAttr, resolvedUser),
@@ -619,10 +632,10 @@ func berReadElement(r io.Reader) (byte, []byte, error) {
 
 func ldapSimpleBind(conn net.Conn, msgID int, dn, password string) error {
 	var body bytes.Buffer
-	body.Write(berInteger(3))                // LDAPv3
-	body.Write(berOctetString(dn))           // name
+	body.Write(berInteger(3))                   // LDAPv3
+	body.Write(berOctetString(dn))              // name
 	body.Write(berWrap(0x80, []byte(password))) // simple auth choice [0]
-	bindReq := berWrap(0x60, body.Bytes())   // BindRequest [APPLICATION 0]
+	bindReq := berWrap(0x60, body.Bytes())      // BindRequest [APPLICATION 0]
 	var msg bytes.Buffer
 	msg.Write(berInteger(msgID))
 	msg.Write(bindReq)
@@ -658,8 +671,8 @@ func ldapSimpleBind(conn net.Conn, msgID int, dn, password string) error {
 func ldapSearchFilter(conn net.Conn, msgID int, baseDN string, filter []byte) (string, map[string][]string, error) {
 	var body bytes.Buffer
 	body.Write(berOctetString(baseDN))
-	body.Write(berEnum(2))   // wholeSubtree
-	body.Write(berEnum(0))   // neverDerefAliases
+	body.Write(berEnum(2))    // wholeSubtree
+	body.Write(berEnum(0))    // neverDerefAliases
 	body.Write(berInteger(5)) // sizeLimit
 	body.Write(berInteger(5)) // timeLimit
 	body.Write(berBool(false))
@@ -746,55 +759,8 @@ func ldapSearchFilter(conn net.Conn, msgID int, baseDN string, filter []byte) (s
 	}
 }
 
-func (s *Service) handleLDAPLogin(w http.ResponseWriter, r *http.Request) {
-	if !s.allowPasswordAttempt(r) {
-		fail(w, http.StatusTooManyRequests, "登录次数过多，请稍后再试")
-		return
-	}
-	rec, err := s.loadSSOProvider(r.Context(), "ldap")
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	if rec == nil || !rec.Enabled {
-		fail(w, http.StatusNotFound, "LDAP 单点登录未启用")
-		return
-	}
-	var in struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-	}
-	if !decodeLimit(w, r, &in, 16<<10) {
-		return
-	}
-	insecureTLS, _ := rec.Config["insecureTls"].(bool)
-	cfg := LDAPConfig{
-		URL:            cfgString(rec.Config, "url", ""),
-		BindDN:         cfgString(rec.Config, "bindDn", ""),
-		BindPassword:   rec.Secret,
-		BaseDN:         cfgString(rec.Config, "baseDn", ""),
-		UserFilter:     cfgString(rec.Config, "userFilter", "(uid=%s)"),
-		UserDNTemplate: cfgString(rec.Config, "userDnTemplate", ""),
-		UsernameAttr:   cfgString(rec.Config, "usernameAttr", "uid"),
-		NameAttr:       cfgString(rec.Config, "nameAttr", "cn"),
-		EmailAttr:      cfgString(rec.Config, "emailAttr", "mail"),
-		GroupAttr:      cfgString(rec.Config, "groupAttr", "memberOf"),
-		InsecureTLS:    insecureTLS,
-	}
-	ext, err := AuthenticateLDAP(r.Context(), cfg, in.Username, in.Password)
-	if err != nil {
-		var re *releaseError
-		if errors.As(err, &re) {
-			changeHTTP(w, err)
-			return
-		}
-		fail(w, http.StatusBadGateway, "LDAP 认证服务不可用: "+err.Error())
-		return
-	}
-	actor, err := s.completeSSOLogin(w, r, rec, ext)
-	if err != nil {
-		changeHTTP(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, actor)
-}
+func BERReadElement(r io.Reader) (byte, []byte, error) { return berReadElement(r) }
+func BEREnum(v int) []byte                             { return berEnum(v) }
+func BEROctetString(s string) []byte                   { return berOctetString(s) }
+func BERInteger(v int) []byte                          { return berInteger(v) }
+func BERWrap(tag byte, payload []byte) []byte          { return berWrap(tag, payload) }

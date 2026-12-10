@@ -15,11 +15,10 @@ import (
 	"net/http"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/password"
 )
 
 const (
@@ -85,33 +84,7 @@ type PasswordStatus struct {
 // ValidPasswordPolicy enforces 方案 7.2: at least 12 characters (up to 128),
 // containing at least 3 of 4 character classes (uppercase, lowercase, digit, symbol/other).
 func ValidPasswordPolicy(v string) bool {
-	if !utf8.ValidString(v) {
-		return false
-	}
-	n := utf8.RuneCountInString(v)
-	if n < 12 || n > 128 || strings.TrimSpace(v) == "" {
-		return false
-	}
-	var hasUpper, hasLower, hasDigit, hasOther bool
-	for _, r := range v {
-		switch {
-		case unicode.IsUpper(r):
-			hasUpper = true
-		case unicode.IsLower(r):
-			hasLower = true
-		case unicode.IsDigit(r):
-			hasDigit = true
-		case !unicode.IsSpace(r):
-			hasOther = true
-		}
-	}
-	classes := 0
-	for _, ok := range []bool{hasUpper, hasLower, hasDigit, hasOther} {
-		if ok {
-			classes++
-		}
-	}
-	return classes >= 3
+	return password.ValidPolicy(v)
 }
 
 func (s *Service) loadAuthSettings(ctx context.Context, q authzQueryer) AuthSettings {

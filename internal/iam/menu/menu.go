@@ -1,5 +1,5 @@
 // Package iam implements accounts, roles, policies, and navigation overrides.
-package iam
+package menu
 
 import (
 	"context"

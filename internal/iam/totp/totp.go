@@ -1,4 +1,4 @@
-package iam
+package totp
 
 import (
 	"context"
@@ -16,7 +16,28 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	auditpkg "hiops/internal/audit"
+	"hiops/internal/httpx"
+	"hiops/internal/iam/password"
+	"hiops/internal/store"
 )
+
+type Service struct {
+	DB                 *sql.DB
+	ActorAuth          func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
+	SealSecret         func(plain []byte) ([]byte, error)
+	OpenSecret         func(ciphertext []byte) ([]byte, error)
+	IsAdminMFARequired func(ctx context.Context, userID string) bool
+}
+
+const RecoveryCodeCount = recoveryCodeCount
+
+func GenerateRecoveryCodes() ([]string, []string, error) { return generateRecoveryCodes() }
+func NormalizeRecoveryCode(code string) string           { return normalizeRecoveryCode(code) }
+func VerifyTOTPWithStep(secretBase32, code string, now time.Time) (int64, bool) {
+	return verifyTOTPWithStep(secretBase32, code, now)
+}
 
 const (
 	totpPeriodSeconds = 30
@@ -110,7 +131,7 @@ func generateRecoveryCodes() (plain []string, hashes []string, err error) {
 		code := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b[:])
 		formatted := code[:4] + "-" + code[4:]
 		plain = append(plain, formatted)
-		hashes = append(hashes, tokenDigest(normalizeRecoveryCode(formatted)))
+		hashes = append(hashes, store.TokenDigest(normalizeRecoveryCode(formatted)))
 	}
 	return plain, hashes, nil
 }
@@ -119,7 +140,7 @@ func normalizeRecoveryCode(code string) string {
 	return strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(code), "-", ""))
 }
 
-func (s *Service) verifyUserMFA(ctx context.Context, userID, totpCode, recoveryCode string) (enabled bool, ok bool, err error) {
+func (s Service) VerifyUserMFA(ctx context.Context, userID, totpCode, recoveryCode string) (enabled bool, ok bool, err error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return false, false, err
@@ -142,7 +163,7 @@ FROM iam_mfa WHERE user_id=$1 FOR UPDATE`, userID).
 		return false, false, err
 	}
 	if strings.TrimSpace(totpCode) != "" {
-		secretBytes, err := s.openSecret(ciphertext)
+		secretBytes, err := s.OpenSecret(ciphertext)
 		if err != nil {
 			return true, false, err
 		}
@@ -159,7 +180,7 @@ UPDATE iam_mfa SET last_used_step=$2, updated_at=now() WHERE user_id=$1`, userID
 		}
 	}
 	if strings.TrimSpace(recoveryCode) != "" {
-		digest := tokenDigest(normalizeRecoveryCode(recoveryCode))
+		digest := store.TokenDigest(normalizeRecoveryCode(recoveryCode))
 		var hashes []string
 		_ = json.Unmarshal(recRaw, &hashes)
 		matchedIdx := -1
@@ -177,7 +198,7 @@ UPDATE iam_mfa SET last_used_step=$2, updated_at=now() WHERE user_id=$1`, userID
 			if _, err := tx.ExecContext(ctx, `UPDATE iam_mfa SET recovery_hashes=$2, updated_at=now() WHERE user_id=$1`, userID, nextJSON); err != nil {
 				return true, false, err
 			}
-			if err := accountEvent(ctx, tx, userID, userID, "auth.mfa.recovery_used"); err != nil {
+			if err := auditpkg.RecordAccountEvent(ctx, tx, userID, userID, "auth.mfa.recovery_used"); err != nil {
 				return true, false, err
 			}
 			if err := tx.Commit(); err != nil {
@@ -189,31 +210,25 @@ UPDATE iam_mfa SET last_used_step=$2, updated_at=now() WHERE user_id=$1`, userID
 	return true, false, nil
 }
 
-func (s *Service) handleGetMyMFA(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+func (s Service) HandleGetMyMFA(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ActorAuth(w, r)
 	if !ok {
 		return
 	}
-	cfg := s.loadAuthSettings(r.Context(), s.DB)
-	required := false
-	if cfg.EnforceAdminMFA {
-		if isPA, err := s.isPlatformAdminUser(r.Context(), actor.ID); err == nil && isPA {
-			required = true
-		}
-	}
+	required := s.IsAdminMFARequired != nil && s.IsAdminMFARequired(r.Context(), actor.ID)
 	var enabled bool
 	var recRaw []byte
 	var verifiedAt sql.NullTime
 	err := s.DB.QueryRowContext(r.Context(), `SELECT enabled, recovery_hashes, verified_at FROM iam_mfa WHERE user_id=$1`, actor.ID).
 		Scan(&enabled, &recRaw, &verifiedAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		writeJSON(w, http.StatusOK, map[string]any{
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"enabled": false, "required": required, "recoveryRemaining": 0,
 		})
 		return
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	var hashes []string
@@ -226,27 +241,27 @@ func (s *Service) handleGetMyMFA(w http.ResponseWriter, r *http.Request) {
 	if verifiedAt.Valid {
 		resp["verifiedAt"] = verifiedAt.Time
 	}
-	writeJSON(w, http.StatusOK, resp)
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
-func (s *Service) handleSetupMyMFA(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+func (s Service) HandleSetupMyMFA(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ActorAuth(w, r)
 	if !ok {
 		return
 	}
 	var alreadyEnabled bool
 	if err := s.DB.QueryRowContext(r.Context(), `SELECT enabled FROM iam_mfa WHERE user_id=$1`, actor.ID).Scan(&alreadyEnabled); err == nil && alreadyEnabled {
-		fail(w, http.StatusConflict, "双因素认证已开启，如需重置请先停用")
+		httpx.Fail(w, http.StatusConflict, "双因素认证已开启，如需重置请先停用")
 		return
 	}
 	secret, err := GenerateTOTPSecret()
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	sealed, err := s.sealSecret([]byte(secret))
+	sealed, err := s.SealSecret([]byte(secret))
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if _, err := s.DB.ExecContext(r.Context(), `
@@ -254,10 +269,10 @@ INSERT INTO iam_mfa(user_id, secret_ciphertext, enabled, recovery_hashes, last_u
 VALUES($1,$2,false,'[]'::jsonb,0,now())
 ON CONFLICT(user_id) DO UPDATE SET secret_ciphertext=EXCLUDED.secret_ciphertext, enabled=false, last_used_step=0, updated_at=now()`,
 		actor.ID, sealed); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"secret":     secret,
 		"otpauthUri": BuildOTPAuthURI(actor.Username, secret),
 		"digits":     totpDigits,
@@ -265,15 +280,15 @@ ON CONFLICT(user_id) DO UPDATE SET secret_ciphertext=EXCLUDED.secret_ciphertext,
 	})
 }
 
-func (s *Service) handleEnableMyMFA(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+func (s Service) HandleEnableMyMFA(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ActorAuth(w, r)
 	if !ok {
 		return
 	}
 	var in struct {
 		Code string `json:"code"`
 	}
-	if !decodeLimit(w, r, &in, 4<<10) {
+	if !httpx.DecodeLimit(w, r, &in, 4<<10) {
 		return
 	}
 	var ciphertext []byte
@@ -281,154 +296,151 @@ func (s *Service) handleEnableMyMFA(w http.ResponseWriter, r *http.Request) {
 	err := s.DB.QueryRowContext(r.Context(), `SELECT secret_ciphertext, enabled FROM iam_mfa WHERE user_id=$1`, actor.ID).
 		Scan(&ciphertext, &enabled)
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, http.StatusUnprocessableEntity, "请先生成双因素认证密钥")
+		httpx.Fail(w, http.StatusUnprocessableEntity, "请先生成双因素认证密钥")
 		return
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if enabled {
-		fail(w, http.StatusConflict, "双因素认证已处于开启状态")
+		httpx.Fail(w, http.StatusConflict, "双因素认证已处于开启状态")
 		return
 	}
-	secretBytes, err := s.openSecret(ciphertext)
+	secretBytes, err := s.OpenSecret(ciphertext)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	matchedStep, valid := verifyTOTPWithStep(string(secretBytes), in.Code, time.Now())
 	if !valid {
-		fail(w, http.StatusUnprocessableEntity, "动态验证码无效或已过期")
+		httpx.Fail(w, http.StatusUnprocessableEntity, "动态验证码无效或已过期")
 		return
 	}
 	plainCodes, hashes, err := generateRecoveryCodes()
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	hashesJSON, _ := json.Marshal(hashes)
 	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(r.Context(), `
 UPDATE iam_mfa SET enabled=true, recovery_hashes=$2, last_used_step=$3, verified_at=now(), updated_at=now()
 WHERE user_id=$1`, actor.ID, hashesJSON, matchedStep); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	if err := accountEvent(r.Context(), tx, actor.ID, actor.ID, "auth.mfa.enable"); err != nil {
-		internalError(w, err)
+	if err := auditpkg.RecordAccountEvent(r.Context(), tx, actor.ID, actor.ID, "auth.mfa.enable"); err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"enabled":       true,
 		"recoveryCodes": plainCodes,
 	})
 }
 
-func (s *Service) handleDisableMyMFA(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+func (s Service) HandleDisableMyMFA(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ActorAuth(w, r)
 	if !ok {
 		return
 	}
-	cfg := s.loadAuthSettings(r.Context(), s.DB)
-	if cfg.EnforceAdminMFA {
-		if isPA, err := s.isPlatformAdminUser(r.Context(), actor.ID); err == nil && isPA {
-			fail(w, http.StatusForbidden, "当前平台策略要求平台管理员必须开启双因素认证")
-			return
-		}
+	if s.IsAdminMFARequired != nil && s.IsAdminMFARequired(r.Context(), actor.ID) {
+		httpx.Fail(w, http.StatusForbidden, "当前平台策略要求平台管理员必须开启双因素认证")
+		return
 	}
 	var in struct {
 		Password     string `json:"password"`
 		Code         string `json:"code"`
 		RecoveryCode string `json:"recoveryCode"`
 	}
-	if !decodeLimit(w, r, &in, 8<<10) {
+	if !httpx.DecodeLimit(w, r, &in, 8<<10) {
 		return
 	}
 	var storedHash string
 	if err := s.DB.QueryRowContext(r.Context(), `SELECT password_hash FROM users WHERE id=$1`, actor.ID).Scan(&storedHash); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	if storedHash != "sso-managed" && !matchesAccountPassword(storedHash, in.Password) {
-		fail(w, http.StatusForbidden, "当前密码不匹配")
+	if storedHash != "sso-managed" && !password.Matches(storedHash, in.Password) {
+		httpx.Fail(w, http.StatusForbidden, "当前密码不匹配")
 		return
 	}
-	enabled, verified, err := s.verifyUserMFA(r.Context(), actor.ID, in.Code, in.RecoveryCode)
+	enabled, verified, err := s.VerifyUserMFA(r.Context(), actor.ID, in.Code, in.RecoveryCode)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if enabled && !verified {
-		fail(w, http.StatusForbidden, "双因素动态验证码或恢复码无效")
+		httpx.Fail(w, http.StatusForbidden, "双因素动态验证码或恢复码无效")
 		return
 	}
 	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(r.Context(), `DELETE FROM iam_mfa WHERE user_id=$1`, actor.ID); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	if err := accountEvent(r.Context(), tx, actor.ID, actor.ID, "auth.mfa.disable"); err != nil {
-		internalError(w, err)
+	if err := auditpkg.RecordAccountEvent(r.Context(), tx, actor.ID, actor.ID, "auth.mfa.disable"); err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"enabled": false})
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"enabled": false})
 }
 
-func (s *Service) handleAdminResetMFA(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+func (s Service) HandleAdminResetMFA(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ActorAuth(w, r)
 	if !ok {
 		return
 	}
 	userID := strings.TrimSpace(r.PathValue("account"))
 	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
 	var exists bool
 	if err := tx.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1)`, userID).Scan(&exists); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if !exists {
-		fail(w, http.StatusNotFound, "账号不存在")
+		httpx.Fail(w, http.StatusNotFound, "账号不存在")
 		return
 	}
 	if _, err := tx.ExecContext(r.Context(), `DELETE FROM iam_mfa WHERE user_id=$1`, userID); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if _, err := tx.ExecContext(r.Context(), `DELETE FROM sessions WHERE user_id=$1`, userID); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	if err := accountEvent(r.Context(), tx, actor.ID, userID, "auth.mfa.admin_reset"); err != nil {
-		internalError(w, err)
+	if err := auditpkg.RecordAccountEvent(r.Context(), tx, actor.ID, userID, "auth.mfa.admin_reset"); err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"reset": true})
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"reset": true})
 }

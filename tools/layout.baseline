@@ -7,7 +7,6 @@ dir internal/agent 24
 dir internal/cmdb 37
 dir internal/delivery 59
 dir internal/deploy 78
-dir internal/iam 22
 dir internal/node 25
 dir ui/src 25
 test cmd/hiops/lan_test.go
@@ -229,9 +228,6 @@ test internal/gateway/contract_test.go
 test internal/gateway/manage_test.go
 test internal/httpx/compat_paths_test.go
 test internal/httpx/url_security_test.go
-test internal/iam/auth_enhanced_test.go
-test internal/iam/authz_test.go
-test internal/iam/tokens_test.go
 test internal/migrate/previous/sendapi_migration_test.go
 test internal/observe/checks_test.go
 test internal/release/releases_test.go

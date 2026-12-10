@@ -1,4 +1,4 @@
-package iam
+package iam_test
 
 import (
 	"bytes"
@@ -15,24 +15,31 @@ import (
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"hiops/internal/iam"
+	"hiops/internal/iam/ldap"
+	"hiops/internal/iam/password"
+	"hiops/internal/iam/sso"
+	"hiops/internal/iam/totp"
+	"hiops/internal/store"
 )
 
 func TestPasswordHashingArgon2idAndLegacyCompat(t *testing.T) {
 	const pass = "HiOPS-StrongPass!2026"
-	h, err := hashAccountPassword(pass)
+	h, err := password.Hash(pass)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(h, argon2Prefix) {
+	if !strings.HasPrefix(h, password.Argon2Prefix) {
 		t.Fatalf("expected argon2id hash prefix, got %q", h)
 	}
-	if needsPasswordRehash(h) {
+	if password.NeedsRehash(h) {
 		t.Fatal("fresh argon2id hash must not request rehash")
 	}
-	if !matchesAccountPassword(h, pass) {
+	if !password.Matches(h, pass) {
 		t.Fatal("argon2id hash failed to match original password")
 	}
-	if matchesAccountPassword(h, pass+"x") {
+	if password.Matches(h, pass+"x") {
 		t.Fatal("argon2id hash matched wrong password")
 	}
 
@@ -41,13 +48,13 @@ func TestPasswordHashingArgon2idAndLegacyCompat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !matchesAccountPassword(string(bcryptHash), pass) {
+	if !password.Matches(string(bcryptHash), pass) {
 		t.Fatal("legacy bcrypt hash failed verification")
 	}
-	if matchesAccountPassword(string(bcryptHash), "wrong-password") {
+	if password.Matches(string(bcryptHash), "wrong-password") {
 		t.Fatal("legacy bcrypt hash matched wrong password")
 	}
-	if !needsPasswordRehash(string(bcryptHash)) {
+	if !password.NeedsRehash(string(bcryptHash)) {
 		t.Fatal("legacy bcrypt hash must trigger rehash")
 	}
 
@@ -57,11 +64,11 @@ func TestPasswordHashingArgon2idAndLegacyCompat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pbkdf2Hash := legacyPBKDF2Prefix + base64.RawStdEncoding.EncodeToString(salt) + "$" + base64.RawStdEncoding.EncodeToString(key)
-	if !matchesAccountPassword(pbkdf2Hash, pass) {
+	pbkdf2Hash := password.LegacyPBKDF2Prefix + base64.RawStdEncoding.EncodeToString(salt) + "$" + base64.RawStdEncoding.EncodeToString(key)
+	if !password.Matches(pbkdf2Hash, pass) {
 		t.Fatal("legacy pbkdf2 hash failed verification")
 	}
-	if !needsPasswordRehash(pbkdf2Hash) {
+	if !password.NeedsRehash(pbkdf2Hash) {
 		t.Fatal("legacy pbkdf2 hash must trigger rehash")
 	}
 }
@@ -71,19 +78,19 @@ func TestValidPasswordPolicy(t *testing.T) {
 		pass string
 		want bool
 	}{
-		{"Short1!a", false},                   // < 12 chars
-		{"alllowercasepassword", false},       // 1 class
-		{"lowercase-with-dash", false},        // 2 classes
-		{"LowerUpperOnlyPass", false},         // 2 classes
-		{"LowerUpper12", true},                // 12 chars, 3 classes
-		{"lowercase-1234", true},              // 14 chars, 3 classes (lower, digit, symbol)
-		{"StrongPass!2026", true},             // 4 classes
-		{"            ", false},               // whitespace only
-		{strings.Repeat("Aa1!", 33), false},   // > 128 chars
-		{"中文安全密码Ab1234", true},               // Unicode + upper + lower + digit
+		{"Short1!a", false},                 // < 12 chars
+		{"alllowercasepassword", false},     // 1 class
+		{"lowercase-with-dash", false},      // 2 classes
+		{"LowerUpperOnlyPass", false},       // 2 classes
+		{"LowerUpper12", true},              // 12 chars, 3 classes
+		{"lowercase-1234", true},            // 14 chars, 3 classes (lower, digit, symbol)
+		{"StrongPass!2026", true},           // 4 classes
+		{"            ", false},             // whitespace only
+		{strings.Repeat("Aa1!", 33), false}, // > 128 chars
+		{"中文安全密码Ab1234", true},              // Unicode + upper + lower + digit
 	}
 	for _, tc := range cases {
-		if got := ValidPasswordPolicy(tc.pass); got != tc.want {
+		if got := iam.ValidPasswordPolicy(tc.pass); got != tc.want {
 			t.Errorf("ValidPasswordPolicy(%q) = %v, want %v", tc.pass, got, tc.want)
 		}
 	}
@@ -93,45 +100,45 @@ func TestTOTPRFC6238AndRecoveryCodes(t *testing.T) {
 	// RFC 6238 Appendix B SHA-1 test vector: secret "12345678901234567890", T=59 -> 94287082 (6 digits: 287082)
 	secret := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte("12345678901234567890"))
 	ts := time.Unix(59, 0).UTC()
-	code, err := ComputeTOTPAt(secret, ts)
+	code, err := iam.ComputeTOTPAt(secret, ts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if code != "287082" {
 		t.Fatalf("RFC 6238 vector at t=59: got %s, want 287082", code)
 	}
-	if !VerifyTOTPAt(secret, code, ts) {
+	if !iam.VerifyTOTPAt(secret, code, ts) {
 		t.Fatal("VerifyTOTPAt rejected exact time")
 	}
-	if !VerifyTOTPAt(secret, code, ts.Add(30*time.Second)) {
+	if !iam.VerifyTOTPAt(secret, code, ts.Add(30*time.Second)) {
 		t.Fatal("VerifyTOTPAt rejected +1 step skew")
 	}
-	if !VerifyTOTPAt(secret, code, ts.Add(-30*time.Second)) {
+	if !iam.VerifyTOTPAt(secret, code, ts.Add(-30*time.Second)) {
 		t.Fatal("VerifyTOTPAt rejected -1 step skew")
 	}
-	if VerifyTOTPAt(secret, code, ts.Add(90*time.Second)) {
+	if iam.VerifyTOTPAt(secret, code, ts.Add(90*time.Second)) {
 		t.Fatal("VerifyTOTPAt accepted code outside skew window")
 	}
 
-	uri := BuildOTPAuthURI("alice", secret)
+	uri := iam.BuildOTPAuthURI("alice", secret)
 	if !strings.HasPrefix(uri, "otpauth://totp/") || !strings.Contains(uri, "secret="+secret) {
 		t.Fatalf("unexpected otpauth URI: %s", uri)
 	}
 
-	plain, hashes, err := generateRecoveryCodes()
-	if err != nil || len(plain) != recoveryCodeCount || len(hashes) != recoveryCodeCount {
+	plain, hashes, err := totp.GenerateRecoveryCodes()
+	if err != nil || len(plain) != totp.RecoveryCodeCount || len(hashes) != totp.RecoveryCodeCount {
 		t.Fatalf("unexpected recovery codes: len=%d/%d err=%v", len(plain), len(hashes), err)
 	}
-	if tokenDigest(normalizeRecoveryCode(plain[0])) != hashes[0] {
+	if store.TokenDigest(totp.NormalizeRecoveryCode(plain[0])) != hashes[0] {
 		t.Fatal("recovery code digest mismatch")
 	}
 }
 
 func TestLDAPEscapingAndLoopbackAuth(t *testing.T) {
-	if got := EscapeLDAPFilter(`a*(b)\c`); got != `a\2a\28b\29\5cc` {
+	if got := iam.EscapeLDAPFilter(`a*(b)\c`); got != `a\2a\28b\29\5cc` {
 		t.Fatalf("unexpected escaped LDAP filter: %q", got)
 	}
-	if got := EscapeLDAPDN(`cn=a,b+c`); got != `cn\=a\,b\+c` {
+	if got := iam.EscapeLDAPDN(`cn=a,b+c`); got != `cn\=a\,b\+c` {
 		t.Fatalf("unexpected escaped LDAP DN: %q", got)
 	}
 
@@ -151,7 +158,7 @@ func TestLDAPEscapingAndLoopbackAuth(t *testing.T) {
 		},
 	}, "cn=bind,dc=hiops,dc=local", "BindSecret!2026")
 
-	cfg := LDAPConfig{
+	cfg := iam.LDAPConfig{
 		URL:          "ldap://" + ln.Addr().String(),
 		BindDN:       "cn=bind,dc=hiops,dc=local",
 		BindPassword: "BindSecret!2026",
@@ -162,14 +169,14 @@ func TestLDAPEscapingAndLoopbackAuth(t *testing.T) {
 		EmailAttr:    "mail",
 		GroupAttr:    "memberOf",
 	}
-	ident, err := AuthenticateLDAP(context.Background(), cfg, "ldap-alice", "LdapUserPass!2026")
+	ident, err := iam.AuthenticateLDAP(context.Background(), cfg, "ldap-alice", "LdapUserPass!2026")
 	if err != nil {
 		t.Fatalf("AuthenticateLDAP failed: %v", err)
 	}
 	if ident.Username != "ldap-alice" || ident.Name != "LDAP 爱丽丝" || ident.Email != "alice@hiops.local" || len(ident.Groups) != 1 {
 		t.Fatalf("unexpected LDAP identity: %+v", ident)
 	}
-	if _, err := AuthenticateLDAP(context.Background(), cfg, "ldap-alice", "wrong-pass"); err == nil {
+	if _, err := iam.AuthenticateLDAP(context.Background(), cfg, "ldap-alice", "wrong-pass"); err == nil {
 		t.Fatal("expected wrong LDAP password to fail")
 	}
 }
@@ -181,7 +188,7 @@ func TestLDAPCompoundFilterSpecialCharsAndValidation(t *testing.T) {
 		"(&(objectClass=person)(memberOf=cn=sre-team,ou=groups,dc=hiops,dc=local)(uid=%s))",
 		"(&(objectClass=*)(|(uid=%s)(mail=%s))(!(accountDisabled=true)))",
 	} {
-		if err := ValidateLDAPUserFilter(valid); err != nil {
+		if err := iam.ValidateLDAPUserFilter(valid); err != nil {
 			t.Fatalf("expected valid filter %q, got err=%v", valid, err)
 		}
 	}
@@ -194,7 +201,7 @@ func TestLDAPCompoundFilterSpecialCharsAndValidation(t *testing.T) {
 		"(()(uid=%s))",
 		"(! (uid=%s)(cn=a))",
 	} {
-		if err := ValidateLDAPUserFilter(invalid); err == nil {
+		if err := iam.ValidateLDAPUserFilter(invalid); err == nil {
 			t.Fatalf("expected invalid filter %q to be rejected", invalid)
 		}
 	}
@@ -233,7 +240,7 @@ func TestLDAPCompoundFilterSpecialCharsAndValidation(t *testing.T) {
 		},
 	}, "cn=bind,dc=hiops,dc=local", "BindSecret!2026")
 
-	cfg := LDAPConfig{
+	cfg := iam.LDAPConfig{
 		URL:          "ldap://" + ln.Addr().String(),
 		BindDN:       "cn=bind,dc=hiops,dc=local",
 		BindPassword: "BindSecret!2026",
@@ -246,21 +253,21 @@ func TestLDAPCompoundFilterSpecialCharsAndValidation(t *testing.T) {
 	}
 
 	// Member matching compound filter succeeds.
-	ident, err := AuthenticateLDAP(context.Background(), cfg, "ldap-alice", "LdapUserPass!2026")
+	ident, err := iam.AuthenticateLDAP(context.Background(), cfg, "ldap-alice", "LdapUserPass!2026")
 	if err != nil || ident.Username != "ldap-alice" {
 		t.Fatalf("expected compound filter match for ldap-alice, got ident=%+v err=%v", ident, err)
 	}
 	// Non-member rejected by compound group filter!
-	if _, err := AuthenticateLDAP(context.Background(), cfg, "ldap-outsider", "OutsiderPass!2026"); err == nil {
+	if _, err := iam.AuthenticateLDAP(context.Background(), cfg, "ldap-outsider", "OutsiderPass!2026"); err == nil {
 		t.Fatal("expected ldap-outsider to be excluded by compound memberOf filter")
 	}
 	// Username containing '*', '(', ')', '\' MUST authenticate cleanly via raw BER equality bytes!
-	specIdent, err := AuthenticateLDAP(context.Background(), cfg, specialUser, "SpecialUserPass!2026")
+	specIdent, err := iam.AuthenticateLDAP(context.Background(), cfg, specialUser, "SpecialUserPass!2026")
 	if err != nil || specIdent.Username != specialUser {
 		t.Fatalf("expected special-char username %q to authenticate via LDAP, got ident=%+v err=%v", specialUser, specIdent, err)
 	}
 	// Filter injection payload must NOT match ldap-alice!
-	if _, err := AuthenticateLDAP(context.Background(), cfg, "*)(uid=ldap-alice", "LdapUserPass!2026"); err == nil {
+	if _, err := iam.AuthenticateLDAP(context.Background(), cfg, "*)(uid=ldap-alice", "LdapUserPass!2026"); err == nil {
 		t.Fatal("expected LDAP filter injection payload to be rejected")
 	}
 }
@@ -288,20 +295,28 @@ func TestOIDCVerifyPinnedAlgorithmRejectsAlgConfusion(t *testing.T) {
 
 	// HS256 token signed with client_secret MUST be rejected when provider pins RS256!
 	hsToken := makeJWT("HS256", true)
-	if _, err := verifyOIDCIDToken(context.Background(), nil, hsToken, "https://idp.example.invalid", "hiops-client", "n1", "https://idp.example.invalid/jwks", secret, "RS256"); err == nil {
+	if _, err := sso.VerifyOIDCIDToken(context.Background(), nil, hsToken, "https://idp.example.invalid", "hiops-client", "n1", "https://idp.example.invalid/jwks", secret, "RS256"); err == nil {
 		t.Fatal("expected HS256 token to be rejected when OIDC provider pins RS256")
 	}
 	// alg=none MUST be rejected!
 	noneToken := makeJWT("none", false)
-	if _, err := verifyOIDCIDToken(context.Background(), nil, noneToken, "https://idp.example.invalid", "hiops-client", "n1", "", secret, "HS256"); err == nil {
+	if _, err := sso.VerifyOIDCIDToken(context.Background(), nil, noneToken, "https://idp.example.invalid", "hiops-client", "n1", "", secret, "HS256"); err == nil {
 		t.Fatal("expected alg=none token to be rejected")
 	}
 	// HS256 succeeds ONLY when provider explicitly pins HS256!
-	claims, err := verifyOIDCIDToken(context.Background(), nil, hsToken, "https://idp.example.invalid", "hiops-client", "n1", "", secret, "HS256")
+	claims, err := sso.VerifyOIDCIDToken(context.Background(), nil, hsToken, "https://idp.example.invalid", "hiops-client", "n1", "", secret, "HS256")
 	if err != nil || claims["sub"] != "attacker" {
 		t.Fatalf("expected HS256 token to pass when pinned to HS256, got claims=%v err=%v", claims, err)
 	}
 }
+
+var (
+	berReadElement = ldap.BERReadElement
+	berEnum        = ldap.BEREnum
+	berOctetString = ldap.BEROctetString
+	berInteger     = ldap.BERInteger
+	berWrap        = ldap.BERWrap
+)
 
 type mockLDAPUser struct {
 	DN, Password, Name, Email string

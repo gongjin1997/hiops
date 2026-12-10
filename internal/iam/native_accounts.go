@@ -486,3 +486,112 @@ func (s *Service) activateNativeAccount(w http.ResponseWriter, r *http.Request) 
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
+
+func (s *Service) revokeSessions(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.actor(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if _, _, err = lockLocalSession(r, tx, actor.ID, true); err != nil {
+		changeHTTP(w, err)
+		return
+	}
+	_, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE user_id=$1", actor.ID)
+	if err == nil {
+		err = accountEvent(ctx, tx, actor.ID, actor.ID, "session.revoke_all")
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	s.clearSessionCookies(w)
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Service) changePassword(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.actor(w, r)
+	if !ok {
+		return
+	}
+	var in struct{ Current, New string }
+	if !decodeLimit(w, r, &in, 16<<10) {
+		return
+	}
+	if !validNewAccountPassword(in.New) || in.Current == in.New {
+		fail(w, 422, "新密码须至少 12 位、包含至少三类字符，且不能与当前密码相同")
+		return
+	}
+	if !s.allowPasswordAttempt(r) {
+		fail(w, 429, "请求过多，请稍后再试")
+		return
+	}
+	ctx := r.Context()
+	var previous string
+	err := s.DB.QueryRowContext(ctx, "SELECT u.password_hash FROM users u WHERE u.id=$1 AND "+activeLocalAccount, actor.ID).Scan(&previous)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 401, "会话已结束，请重新登录")
+		return
+	}
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	if !matchesAccountPassword(previous, in.Current) {
+		fail(w, 403, "当前密码不匹配")
+		return
+	}
+	next, err := hashAccountPassword(in.New)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	current, _, err := lockLocalSession(r, tx, actor.ID, true)
+	if err != nil {
+		changeHTTP(w, err)
+		return
+	}
+	if current != previous {
+		fail(w, 401, "账号凭据已变更，请重新登录")
+		return
+	}
+	if err = checkPasswordHistoryTx(ctx, tx, actor.ID, previous, in.New); err != nil {
+		changeHTTP(w, err)
+		return
+	}
+	if err = recordPasswordHistoryTx(ctx, tx, actor.ID, previous); err != nil {
+		internalError(w, err)
+		return
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE users SET password_hash=$2, password_updated_at=clock_timestamp(), must_change_password=false WHERE id=$1", actor.ID, next)
+	if err == nil {
+		_, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE user_id=$1", actor.ID)
+	}
+	if err == nil {
+		err = accountEvent(ctx, tx, actor.ID, actor.ID, "credential.change")
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	s.clearSessionCookies(w)
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}

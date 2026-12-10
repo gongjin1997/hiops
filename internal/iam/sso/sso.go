@@ -1,4 +1,4 @@
-package iam
+package sso
 
 import (
 	"context"
@@ -22,8 +22,66 @@ import (
 	"strings"
 	"time"
 
+	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/ldap"
+	"hiops/internal/iam/perm"
+	"hiops/internal/store"
 )
+
+type (
+	Actor        = httpx.Actor
+	releaseError = httpx.ReleaseError
+	ssoIdentity  = ldap.Identity
+)
+
+type Service struct {
+	DB                            *sql.DB
+	Routes                        *httpx.RouteRegistry
+	LegacyAPIV1Prefix             string
+	SecureCookie                  bool
+	LegacyProject                 func() string
+	ActorAuth                     func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
+	AllowPasswordAttempt          func(r *http.Request) bool
+	SealSecret                    func(plain []byte) ([]byte, error)
+	OpenSecret                    func(ciphertext []byte) ([]byte, error)
+	IssueSession                  func(w http.ResponseWriter, r *http.Request, userID, passHash string) (httpx.Actor, error)
+	SyncLegacyMembershipBindingTx func(ctx context.Context, tx *sql.Tx, projectID, userID, role, actor string) error
+}
+
+func (s Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
+}
+func (s Service) actor(w http.ResponseWriter, r *http.Request) (Actor, bool) {
+	return s.ActorAuth(w, r)
+}
+func (s Service) allowPasswordAttempt(r *http.Request) bool    { return s.AllowPasswordAttempt(r) }
+func (s Service) sealSecret(plain []byte) ([]byte, error)      { return s.SealSecret(plain) }
+func (s Service) openSecret(ciphertext []byte) ([]byte, error) { return s.OpenSecret(ciphertext) }
+func (s Service) issueSession(w http.ResponseWriter, r *http.Request, userID, passHash string) (Actor, error) {
+	return s.IssueSession(w, r, userID, passHash)
+}
+func (s Service) RegisterRoutes(m *http.ServeMux) { s.registerSSORoutes(m) }
+
+func VerifyOIDCIDToken(ctx context.Context, client *http.Client, rawToken, issuer, clientID, expectedNonce, jwksURI, clientSecret, expectedAlg string) (map[string]any, error) {
+	return verifyOIDCIDToken(ctx, client, rawToken, issuer, clientID, expectedNonce, jwksURI, clientSecret, expectedAlg)
+}
+
+func uid() string                                      { return store.UID() }
+func tokenDigest(raw string) string                    { return store.TokenDigest(raw) }
+func writeJSON(w http.ResponseWriter, code int, v any) { httpx.WriteJSON(w, code, v) }
+func fail(w http.ResponseWriter, code int, msg string) { httpx.Fail(w, code, msg) }
+func internalError(w http.ResponseWriter, err error)   { httpx.InternalError(w, err) }
+func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	return httpx.DecodeLimit(w, r, v, limit)
+}
+func changeHTTP(w http.ResponseWriter, err error) { httpx.ChangeHTTP(w, err) }
+func audit(ctx context.Context, tx *sql.Tx, project, actor, action, target string) error {
+	return auditpkg.Record(ctx, tx, project, actor, action, target)
+}
+func accountEvent(ctx context.Context, tx *sql.Tx, actor, subject, action string) error {
+	return auditpkg.RecordAccountEvent(ctx, tx, actor, subject, action)
+}
 
 const ssoBindCookieName = "hiops_sso_bind"
 
@@ -52,16 +110,16 @@ type ssoProviderRecord struct {
 	UpdatedAt     time.Time
 }
 
-func (s *Service) registerSSORoutes(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/sso", Permission: PermSystemUserRead, Scope: httpx.ScopePlatform}, s.handleListSSOProviders)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/sso/{kind}", Permission: PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.handleUpsertSSOProvider)
+func (s Service) registerSSORoutes(m *http.ServeMux) {
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/sso", Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform}, s.handleListSSOProviders)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/sso/{kind}", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.handleUpsertSSOProvider)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/sso/providers", Scope: httpx.ScopePublic}, s.handlePublicSSOProviders)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/sso/oidc/start", Scope: httpx.ScopePublic}, s.handleOIDCStart)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/sso/oidc/callback", Scope: httpx.ScopePublic}, s.handleOIDCCallback)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/sso/ldap/login", Scope: httpx.ScopePublic}, s.handleLDAPLogin)
 }
 
-func (s *Service) loadSSOProvider(ctx context.Context, kind string) (*ssoProviderRecord, error) {
+func (s Service) loadSSOProvider(ctx context.Context, kind string) (*ssoProviderRecord, error) {
 	var rec ssoProviderRecord
 	var cfgRaw, mapRaw, secretCipher []byte
 	err := s.DB.QueryRowContext(ctx, `
@@ -88,7 +146,7 @@ FROM iam_sso_providers WHERE kind=$1`, kind).
 	return &rec, nil
 }
 
-func (s *Service) handleListSSOProviders(w http.ResponseWriter, r *http.Request) {
+func (s Service) handleListSSOProviders(w http.ResponseWriter, r *http.Request) {
 	out := []SSOProviderView{}
 	for _, kind := range []string{"oidc", "ldap"} {
 		rec, err := s.loadSSOProvider(r.Context(), kind)
@@ -113,7 +171,7 @@ func (s *Service) handleListSSOProviders(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }
 
-func (s *Service) handleUpsertSSOProvider(w http.ResponseWriter, r *http.Request) {
+func (s Service) handleUpsertSSOProvider(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.actor(w, r)
 	if !ok {
 		return
@@ -152,7 +210,7 @@ func (s *Service) handleUpsertSSOProvider(w http.ResponseWriter, r *http.Request
 	} else {
 		if kind == "ldap" {
 			if uf := cfgString(in.Config, "userFilter", ""); uf != "" {
-				if err := ValidateLDAPUserFilter(uf); err != nil {
+				if err := ldap.ValidateLDAPUserFilter(uf); err != nil {
 					fail(w, http.StatusUnprocessableEntity, "LDAP 用户过滤条件无效: "+err.Error())
 					return
 				}
@@ -267,7 +325,7 @@ func validateSSOConfig(kind string, cfg map[string]any) string {
 		return "LDAP 配置必须提供 baseDn 或 userDnTemplate"
 	}
 	if uf := str("userFilter"); uf != "" {
-		if err := ValidateLDAPUserFilter(uf); err != nil {
+		if err := ldap.ValidateLDAPUserFilter(uf); err != nil {
 			return "LDAP 用户过滤条件无效: " + err.Error()
 		}
 	}
@@ -290,7 +348,7 @@ func resolveConfiguredOIDCAlg(cfg map[string]any, defaultRS256 bool) string {
 	}
 }
 
-func (s *Service) handlePublicSSOProviders(w http.ResponseWriter, r *http.Request) {
+func (s Service) handlePublicSSOProviders(w http.ResponseWriter, r *http.Request) {
 	for _, kind := range []string{"oidc", "ldap"} {
 		rec, err := s.loadSSOProvider(r.Context(), kind)
 		if err != nil {
@@ -329,7 +387,7 @@ type oidcDiscoveryDoc struct {
 	JWKSURI               string `json:"jwks_uri"`
 }
 
-func (s *Service) resolveOIDCEndpoints(ctx context.Context, rec *ssoProviderRecord) (oidcDiscoveryDoc, error) {
+func (s Service) resolveOIDCEndpoints(ctx context.Context, rec *ssoProviderRecord) (oidcDiscoveryDoc, error) {
 	doc := oidcDiscoveryDoc{
 		Issuer:                cfgString(rec.Config, "issuer", ""),
 		AuthorizationEndpoint: cfgString(rec.Config, "authorizationEndpoint", ""),
@@ -381,7 +439,7 @@ func randomURLSafe(n int) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-func (s *Service) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
+func (s Service) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 	rec, err := s.loadSSOProvider(r.Context(), "oidc")
 	if err != nil {
 		internalError(w, err)
@@ -455,7 +513,7 @@ VALUES($1,$2,$3,$4,clock_timestamp()+interval '5 minutes')`,
 	http.Redirect(w, r, authURL.String(), http.StatusFound)
 }
 
-func (s *Service) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
+func (s Service) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	rec, err := s.loadSSOProvider(r.Context(), "oidc")
 	if err != nil {
 		internalError(w, err)
@@ -573,15 +631,7 @@ RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &veri
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
-type ssoIdentity struct {
-	Subject  string
-	Username string
-	Name     string
-	Email    string
-	Groups   []string
-}
-
-func (s *Service) completeSSOLogin(w http.ResponseWriter, r *http.Request, rec *ssoProviderRecord, ext ssoIdentity) (Actor, error) {
+func (s Service) completeSSOLogin(w http.ResponseWriter, r *http.Request, rec *ssoProviderRecord, ext ssoIdentity) (Actor, error) {
 	ctx := r.Context()
 	ext.Subject = strings.TrimSpace(ext.Subject)
 	ext.Username = strings.ToLower(strings.TrimSpace(ext.Username))
@@ -637,7 +687,7 @@ VALUES($1,$2,$3,$4,$5,false,'active')`, userID, username, displayName, ext.Email
 				var envExists bool
 				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects WHERE id=$1)`, defEnv).Scan(&envExists); err == nil && envExists {
 					_, _ = tx.ExecContext(ctx, `INSERT INTO memberships(project_id,user_id,role) VALUES($1,$2,'viewer') ON CONFLICT DO NOTHING`, defEnv, userID)
-					_ = SyncLegacyMembershipBindingTx(ctx, tx, defEnv, userID, "viewer", "sso:"+rec.Kind)
+					_ = s.SyncLegacyMembershipBindingTx(ctx, tx, defEnv, userID, "viewer", "sso:"+rec.Kind)
 				}
 			}
 			if err := accountEvent(ctx, tx, userID, userID, "sso.auto_provision."+rec.Kind); err != nil {
@@ -933,4 +983,57 @@ func verifyJWKS(ctx context.Context, client *http.Client, jwksURI, alg, kid stri
 		}
 	}
 	return errors.New("signature verification failed against jwks")
+}
+
+func (s Service) handleLDAPLogin(w http.ResponseWriter, r *http.Request) {
+	if !s.allowPasswordAttempt(r) {
+		fail(w, http.StatusTooManyRequests, "登录次数过多，请稍后再试")
+		return
+	}
+	rec, err := s.loadSSOProvider(r.Context(), "ldap")
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	if rec == nil || !rec.Enabled {
+		fail(w, http.StatusNotFound, "LDAP 单点登录未启用")
+		return
+	}
+	var in struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if !decodeLimit(w, r, &in, 16<<10) {
+		return
+	}
+	insecureTLS, _ := rec.Config["insecureTls"].(bool)
+	cfg := ldap.LDAPConfig{
+		URL:            cfgString(rec.Config, "url", ""),
+		BindDN:         cfgString(rec.Config, "bindDn", ""),
+		BindPassword:   rec.Secret,
+		BaseDN:         cfgString(rec.Config, "baseDn", ""),
+		UserFilter:     cfgString(rec.Config, "userFilter", "(uid=%s)"),
+		UserDNTemplate: cfgString(rec.Config, "userDnTemplate", ""),
+		UsernameAttr:   cfgString(rec.Config, "usernameAttr", "uid"),
+		NameAttr:       cfgString(rec.Config, "nameAttr", "cn"),
+		EmailAttr:      cfgString(rec.Config, "emailAttr", "mail"),
+		GroupAttr:      cfgString(rec.Config, "groupAttr", "memberOf"),
+		InsecureTLS:    insecureTLS,
+	}
+	ext, err := ldap.AuthenticateLDAP(r.Context(), cfg, in.Username, in.Password)
+	if err != nil {
+		var re *releaseError
+		if errors.As(err, &re) {
+			changeHTTP(w, err)
+			return
+		}
+		fail(w, http.StatusBadGateway, "LDAP 认证服务不可用: "+err.Error())
+		return
+	}
+	actor, err := s.completeSSOLogin(w, r, rec, ext)
+	if err != nil {
+		changeHTTP(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, actor)
 }

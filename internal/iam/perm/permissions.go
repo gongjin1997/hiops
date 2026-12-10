@@ -1,4 +1,4 @@
-package iam
+package perm
 
 import (
 	"slices"
@@ -25,18 +25,18 @@ type BuiltinRoleDefinition struct {
 
 const (
 	// Platform permissions (12)
-	PermSystemEnvironmentRead   = "system.environment:read"
-	PermSystemEnvironmentWrite  = "system.environment:write"
-	PermSystemUserRead          = "system.user:read"
-	PermSystemUserWrite         = "system.user:write"
-	PermSystemRoleRead          = "system.role:read"
-	PermSystemRoleWrite         = "system.role:write"
-	PermSystemServiceAcctWrite  = "system.service-account:write"
-	PermSystemMenuWrite         = "system.menu:write"
-	PermSystemIntegrationRead   = "system.integration:read"
-	PermSystemIntegrationWrite  = "system.integration:write"
-	PermSystemOpLogRead         = "system.oplog:read"
-	PermSystemUpgradeExecute    = "system.upgrade:execute"
+	PermSystemEnvironmentRead  = "system.environment:read"
+	PermSystemEnvironmentWrite = "system.environment:write"
+	PermSystemUserRead         = "system.user:read"
+	PermSystemUserWrite        = "system.user:write"
+	PermSystemRoleRead         = "system.role:read"
+	PermSystemRoleWrite        = "system.role:write"
+	PermSystemServiceAcctWrite = "system.service-account:write"
+	PermSystemMenuWrite        = "system.menu:write"
+	PermSystemIntegrationRead  = "system.integration:read"
+	PermSystemIntegrationWrite = "system.integration:write"
+	PermSystemOpLogRead        = "system.oplog:read"
+	PermSystemUpgradeExecute   = "system.upgrade:execute"
 
 	// Environment permissions (5)
 	PermEnvSettingsRead  = "env.settings:read"

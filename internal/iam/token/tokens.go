@@ -1,4 +1,4 @@
-package iam
+package token
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -14,8 +15,62 @@ import (
 
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 )
+
+type (
+	Actor        = httpx.Actor
+	releaseError = httpx.ReleaseError
+)
+
+type Service struct {
+	DB                   *sql.DB
+	Routes               *httpx.RouteRegistry
+	LegacyAPIV1Prefix    string
+	ActiveLocalAccount   string
+	LegacyProject        func() string
+	ActorAuth            func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
+	EffectivePermissions func(ctx context.Context, userID, envID string) ([]string, []string, error)
+}
+
+func (s Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
+}
+func (s Service) actor(w http.ResponseWriter, r *http.Request) (Actor, bool) {
+	return s.ActorAuth(w, r)
+}
+func uid() string                                      { return store.UID() }
+func tokenDigest(raw string) string                    { return store.TokenDigest(raw) }
+func writeJSON(w http.ResponseWriter, code int, v any) { httpx.WriteJSON(w, code, v) }
+func fail(w http.ResponseWriter, code int, msg string) { httpx.Fail(w, code, msg) }
+func internalError(w http.ResponseWriter, err error)   { httpx.InternalError(w, err) }
+func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	return httpx.DecodeLimit(w, r, v, limit)
+}
+func changeHTTP(w http.ResponseWriter, err error)     { httpx.ChangeHTTP(w, err) }
+func inventoryError(w http.ResponseWriter, err error) { httpx.InventoryError(w, err) }
+func audit(ctx context.Context, tx *sql.Tx, project, actor, action, target string) error {
+	return auditpkg.Record(ctx, tx, project, actor, action, target)
+}
+func validLabel(v string) bool { return strings.TrimSpace(v) != "" && len(v) <= 150 }
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err == nil && host != "" {
+		return host
+	}
+	return strings.TrimSpace(r.RemoteAddr)
+}
+
+type TokenCreateInput = tokenCreateInput
+type BearerTokenIdentity = bearerTokenIdentity
+
+func ParseTokenExpiry(in TokenCreateInput, now time.Time) (time.Time, string) {
+	return parseTokenExpiry(in, now)
+}
+func GenerateOpaqueToken(prefix string) (string, string, string, error) {
+	return generateOpaqueToken(prefix)
+}
 
 const (
 	PATTokenPrefix            = "hiops_pat_"
@@ -89,12 +144,12 @@ type TokenCreateResponse struct {
 }
 
 type bearerTokenIdentity struct {
-	TokenID     string
-	OwnerType   string
-	OwnerID     string
-	ScopeEnvs   []string
-	ScopePerms  []string
-	Actor       Actor
+	TokenID    string
+	OwnerType  string
+	OwnerID    string
+	ScopeEnvs  []string
+	ScopePerms []string
+	Actor      Actor
 }
 
 // IsIAMBearerToken reports whether the raw Authorization header carries a platform PAT or service-account token.
@@ -121,7 +176,7 @@ func generateOpaqueToken(prefix string) (raw string, shownPrefix string, digest 
 	return raw, shownPrefix, digest, nil
 }
 
-func (s *Service) authenticateBearerToken(r *http.Request) (*bearerTokenIdentity, error) {
+func (s Service) AuthenticateBearerToken(r *http.Request) (*bearerTokenIdentity, error) {
 	raw, ok := IsIAMBearerToken(r.Header.Get("Authorization"))
 	if !ok {
 		return nil, http.ErrNoCookie
@@ -148,13 +203,13 @@ WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, 
 
 	var actor Actor
 	switch ownerType {
-	case SubjectUser:
-		err = s.DB.QueryRowContext(ctx, `SELECT u.id, u.name, u.username, u.is_admin FROM users u WHERE u.id=$1 AND `+activeLocalAccount, ownerID).
+	case perm.SubjectUser:
+		err = s.DB.QueryRowContext(ctx, `SELECT u.id, u.name, u.username, u.is_admin FROM users u WHERE u.id=$1 AND `+s.ActiveLocalAccount, ownerID).
 			Scan(&actor.ID, &actor.Name, &actor.Username, &actor.IsAdmin)
 		if err != nil {
 			return nil, sql.ErrNoRows
 		}
-	case SubjectServiceAccount:
+	case perm.SubjectServiceAccount:
 		var saName string
 		err = s.DB.QueryRowContext(ctx, `SELECT id, name FROM iam_service_accounts WHERE id=$1 AND enabled=true`, ownerID).
 			Scan(&actor.ID, &saName)
@@ -190,24 +245,24 @@ WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, 
 }
 
 // RegisterTokens mounts PAT and Service Account management endpoints (方案 7.4/7.9).
-func (s *Service) RegisterTokens(m *http.ServeMux) {
+func (s Service) RegisterTokens(m *http.ServeMux) {
 	// Personal access tokens (PAT)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/me/tokens", Scope: httpx.ScopeAuthenticated}, s.handleListMyTokens)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/tokens", Scope: httpx.ScopeAuthenticated}, s.handleCreateMyToken)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/me/tokens/{token}", Scope: httpx.ScopeAuthenticated}, s.handleRevokeMyToken)
 
 	// Service accounts
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/service-accounts", Permission: PermSystemUserRead, AnyOf: []string{PermSystemServiceAcctWrite}, Scope: httpx.ScopePlatform}, s.handleListServiceAccounts)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/system/service-accounts", Permission: PermSystemServiceAcctWrite, Scope: httpx.ScopePlatform}, s.handleCreateServiceAccount)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PATCH", Pattern: "/system/service-accounts/{account}", Permission: PermSystemServiceAcctWrite, Scope: httpx.ScopePlatform}, s.handleUpdateServiceAccount)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/system/service-accounts/{account}", Permission: PermSystemServiceAcctWrite, Scope: httpx.ScopePlatform}, s.handleDeleteServiceAccount)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/service-accounts", Permission: perm.PermSystemUserRead, AnyOf: []string{perm.PermSystemServiceAcctWrite}, Scope: httpx.ScopePlatform}, s.handleListServiceAccounts)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/system/service-accounts", Permission: perm.PermSystemServiceAcctWrite, Scope: httpx.ScopePlatform}, s.handleCreateServiceAccount)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PATCH", Pattern: "/system/service-accounts/{account}", Permission: perm.PermSystemServiceAcctWrite, Scope: httpx.ScopePlatform}, s.handleUpdateServiceAccount)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/system/service-accounts/{account}", Permission: perm.PermSystemServiceAcctWrite, Scope: httpx.ScopePlatform}, s.handleDeleteServiceAccount)
 
 	// Service account tokens & platform token administration
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/service-accounts/{account}/tokens", Permission: PermSystemUserRead, AnyOf: []string{PermSystemServiceAcctWrite}, Scope: httpx.ScopePlatform}, s.handleListServiceAccountTokens)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/system/service-accounts/{account}/tokens", Permission: PermSystemServiceAcctWrite, Scope: httpx.ScopePlatform}, s.handleCreateServiceAccountToken)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/system/service-accounts/{account}/tokens/{token}", Permission: PermSystemServiceAcctWrite, Scope: httpx.ScopePlatform}, s.handleRevokeServiceAccountToken)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/tokens", Permission: PermSystemUserRead, AnyOf: []string{PermSystemServiceAcctWrite}, Scope: httpx.ScopePlatform}, s.handleListAllTokens)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/system/tokens/{token}", Permission: PermSystemServiceAcctWrite, Scope: httpx.ScopePlatform}, s.handleAdminRevokeToken)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/service-accounts/{account}/tokens", Permission: perm.PermSystemUserRead, AnyOf: []string{perm.PermSystemServiceAcctWrite}, Scope: httpx.ScopePlatform}, s.handleListServiceAccountTokens)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/system/service-accounts/{account}/tokens", Permission: perm.PermSystemServiceAcctWrite, Scope: httpx.ScopePlatform}, s.handleCreateServiceAccountToken)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/system/service-accounts/{account}/tokens/{token}", Permission: perm.PermSystemServiceAcctWrite, Scope: httpx.ScopePlatform}, s.handleRevokeServiceAccountToken)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/tokens", Permission: perm.PermSystemUserRead, AnyOf: []string{perm.PermSystemServiceAcctWrite}, Scope: httpx.ScopePlatform}, s.handleListAllTokens)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/system/tokens/{token}", Permission: perm.PermSystemServiceAcctWrite, Scope: httpx.ScopePlatform}, s.handleAdminRevokeToken)
 }
 
 type tokenCreateInput struct {
@@ -256,7 +311,7 @@ func normalizeTokenScopes(envs, perms []string) ([]string, []string, string) {
 		if p == "" {
 			continue
 		}
-		if !ValidPermission(p) {
+		if !perm.ValidPermission(p) {
 			return nil, nil, "包含未定义的权限项: " + p
 		}
 		if !slices.Contains(cleanPerms, p) {
@@ -268,7 +323,7 @@ func normalizeTokenScopes(envs, perms []string) ([]string, []string, string) {
 	return cleanEnvs, cleanPerms, ""
 }
 
-func (s *Service) handleListMyTokens(w http.ResponseWriter, r *http.Request) {
+func (s Service) handleListMyTokens(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.actor(w, r)
 	if !ok {
 		return
@@ -277,10 +332,10 @@ func (s *Service) handleListMyTokens(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusForbidden, "服务账号不能访问个人令牌接口")
 		return
 	}
-	s.writeTokenList(w, r, SubjectUser, actor.ID)
+	s.writeTokenList(w, r, perm.SubjectUser, actor.ID)
 }
 
-func (s *Service) handleCreateMyToken(w http.ResponseWriter, r *http.Request) {
+func (s Service) handleCreateMyToken(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.actor(w, r)
 	if !ok {
 		return
@@ -315,7 +370,7 @@ func (s *Service) handleCreateMyToken(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	resp, err := s.insertToken(r.Context(), actor.ID, SubjectUser, actor.ID, PATTokenPrefix, in.Name, cleanEnvs, cleanPerms, expiresAt)
+	resp, err := s.insertToken(r.Context(), actor.ID, perm.SubjectUser, actor.ID, PATTokenPrefix, in.Name, cleanEnvs, cleanPerms, expiresAt)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -323,7 +378,7 @@ func (s *Service) handleCreateMyToken(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, resp)
 }
 
-func (s *Service) validatePATPermissionsWithinOwner(ctx context.Context, userID string, envs, perms []string) error {
+func (s Service) validatePATPermissionsWithinOwner(ctx context.Context, userID string, envs, perms []string) error {
 	pPerms, _, err := s.EffectivePermissions(ctx, userID, "")
 	if err != nil {
 		return err
@@ -365,11 +420,11 @@ SELECT DISTINCT env_id FROM (
 		}
 	}
 	for _, want := range perms {
-		def, ok := LookupPermission(want)
+		def, ok := perm.LookupPermission(want)
 		if !ok {
 			return &releaseError{Status: http.StatusUnprocessableEntity, Message: "未知权限项: " + want}
 		}
-		if def.ScopeType == ScopePlatform {
+		if def.ScopeType == perm.ScopePlatform {
 			if !pSet[want] {
 				return &releaseError{Status: http.StatusForbidden, Message: "个人访问令牌权限不能超过本人权限: " + want}
 			}
@@ -382,16 +437,16 @@ SELECT DISTINCT env_id FROM (
 	return nil
 }
 
-func (s *Service) handleRevokeMyToken(w http.ResponseWriter, r *http.Request) {
+func (s Service) handleRevokeMyToken(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.actor(w, r)
 	if !ok {
 		return
 	}
 	tokID := strings.TrimSpace(r.PathValue("token"))
-	s.revokeToken(w, r, actor.ID, tokID, SubjectUser, actor.ID)
+	s.revokeToken(w, r, actor.ID, tokID, perm.SubjectUser, actor.ID)
 }
 
-func (s *Service) handleListServiceAccounts(w http.ResponseWriter, r *http.Request) {
+func (s Service) handleListServiceAccounts(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.DB.QueryContext(r.Context(), `
 SELECT id, name, description, enabled, created_by, created_at, updated_at
 FROM iam_service_accounts ORDER BY name`)
@@ -416,7 +471,7 @@ FROM iam_service_accounts ORDER BY name`)
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }
 
-func (s *Service) handleCreateServiceAccount(w http.ResponseWriter, r *http.Request) {
+func (s Service) handleCreateServiceAccount(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.actor(w, r)
 	if !ok {
 		return
@@ -463,7 +518,7 @@ VALUES($1,$2,$3,true,$4,$4) RETURNING created_at, updated_at`,
 	})
 }
 
-func (s *Service) handleUpdateServiceAccount(w http.ResponseWriter, r *http.Request) {
+func (s Service) handleUpdateServiceAccount(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.actor(w, r)
 	if !ok {
 		return
@@ -527,7 +582,7 @@ WHERE id=$1 RETURNING updated_at`, cur.ID, cur.Name, cur.Description, cur.Enable
 	writeJSON(w, http.StatusOK, cur)
 }
 
-func (s *Service) handleDeleteServiceAccount(w http.ResponseWriter, r *http.Request) {
+func (s Service) handleDeleteServiceAccount(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.actor(w, r)
 	if !ok {
 		return
@@ -567,12 +622,12 @@ func (s *Service) handleDeleteServiceAccount(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
-func (s *Service) handleListServiceAccountTokens(w http.ResponseWriter, r *http.Request) {
+func (s Service) handleListServiceAccountTokens(w http.ResponseWriter, r *http.Request) {
 	saID := strings.TrimSpace(r.PathValue("account"))
-	s.writeTokenList(w, r, SubjectServiceAccount, saID)
+	s.writeTokenList(w, r, perm.SubjectServiceAccount, saID)
 }
 
-func (s *Service) handleCreateServiceAccountToken(w http.ResponseWriter, r *http.Request) {
+func (s Service) handleCreateServiceAccountToken(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.actor(w, r)
 	if !ok {
 		return
@@ -611,7 +666,7 @@ func (s *Service) handleCreateServiceAccountToken(w http.ResponseWriter, r *http
 		fail(w, http.StatusUnprocessableEntity, scopeErr)
 		return
 	}
-	resp, err := s.insertToken(r.Context(), actor.ID, SubjectServiceAccount, saID, ServiceAccountTokenPrefix, in.Name, cleanEnvs, cleanPerms, expiresAt)
+	resp, err := s.insertToken(r.Context(), actor.ID, perm.SubjectServiceAccount, saID, ServiceAccountTokenPrefix, in.Name, cleanEnvs, cleanPerms, expiresAt)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -619,21 +674,21 @@ func (s *Service) handleCreateServiceAccountToken(w http.ResponseWriter, r *http
 	writeJSON(w, http.StatusCreated, resp)
 }
 
-func (s *Service) handleRevokeServiceAccountToken(w http.ResponseWriter, r *http.Request) {
+func (s Service) handleRevokeServiceAccountToken(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.actor(w, r)
 	if !ok {
 		return
 	}
 	saID := strings.TrimSpace(r.PathValue("account"))
 	tokID := strings.TrimSpace(r.PathValue("token"))
-	s.revokeToken(w, r, actor.ID, tokID, SubjectServiceAccount, saID)
+	s.revokeToken(w, r, actor.ID, tokID, perm.SubjectServiceAccount, saID)
 }
 
-func (s *Service) handleListAllTokens(w http.ResponseWriter, r *http.Request) {
+func (s Service) handleListAllTokens(w http.ResponseWriter, r *http.Request) {
 	s.writeTokenList(w, r, strings.TrimSpace(r.URL.Query().Get("ownerType")), strings.TrimSpace(r.URL.Query().Get("ownerId")))
 }
 
-func (s *Service) handleAdminRevokeToken(w http.ResponseWriter, r *http.Request) {
+func (s Service) handleAdminRevokeToken(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.actor(w, r)
 	if !ok {
 		return
@@ -642,7 +697,7 @@ func (s *Service) handleAdminRevokeToken(w http.ResponseWriter, r *http.Request)
 	s.revokeToken(w, r, actor.ID, tokID, "", "")
 }
 
-func (s *Service) insertToken(ctx context.Context, actorID, ownerType, ownerID, prefix, name string, envs, perms []string, expiresAt time.Time) (TokenCreateResponse, error) {
+func (s Service) insertToken(ctx context.Context, actorID, ownerType, ownerID, prefix, name string, envs, perms []string, expiresAt time.Time) (TokenCreateResponse, error) {
 	raw, shownPrefix, digest, err := generateOpaqueToken(prefix)
 	if err != nil {
 		return TokenCreateResponse{}, err
@@ -678,7 +733,7 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING created_at`,
 	}, nil
 }
 
-func (s *Service) writeTokenList(w http.ResponseWriter, r *http.Request, ownerType, ownerID string) {
+func (s Service) writeTokenList(w http.ResponseWriter, r *http.Request, ownerType, ownerID string) {
 	rows, err := s.DB.QueryContext(r.Context(), `
 SELECT id, name, owner_type, owner_id, token_prefix, scope_envs, scope_permissions,
  expires_at, last_used_at, last_used_ip, revoked_at, revoked_by, created_by, created_at
@@ -721,7 +776,7 @@ ORDER BY created_at DESC, id`, ownerType, ownerID)
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }
 
-func (s *Service) revokeToken(w http.ResponseWriter, r *http.Request, actorID, tokID, ownerType, ownerID string) {
+func (s Service) revokeToken(w http.ResponseWriter, r *http.Request, actorID, tokID, ownerType, ownerID string) {
 	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
 		internalError(w, err)
@@ -805,17 +860,17 @@ ON CONFLICT(code) DO NOTHING`, roleID, roleCode, actor); err != nil {
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO iam_role_permissions(role_id,permission) VALUES($1,$2) ON CONFLICT DO NOTHING`,
-		resolvedRoleID, PermConfigFileRead); err != nil {
+		resolvedRoleID, perm.PermConfigFileRead); err != nil {
 		return nil, err
 	}
 
 	out := make([]MigratedConfigClientToken, 0, len(userIDs))
 	expiresAt := time.Now().Add(time.Duration(maxTokenLifetimeDays) * 24 * time.Hour)
 	envsJSON, _ := json.Marshal([]string{envID})
-	permsJSON, _ := json.Marshal([]string{PermConfigFileRead})
+	permsJSON, _ := json.Marshal([]string{perm.PermConfigFileRead})
 
 	for _, uID := range userIDs {
-		saID := "sa-cfg-" + tokenDigest(envID+":"+uID)[:16]
+		saID := "sa-cfg-" + tokenDigest(envID + ":" + uID)[:16]
 		saName := "config-reader-" + uID
 		if _, err := tx.ExecContext(ctx, `
 INSERT INTO iam_service_accounts(id,name,description,enabled,created_by,updated_by)
