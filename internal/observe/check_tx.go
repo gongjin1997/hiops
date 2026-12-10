@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -220,7 +221,30 @@ func AppendCheckResultsTx(ctx context.Context, tx *sql.Tx, runID string, results
 	return nil
 }
 
-// RecordCheckRunTx persists a completed run and its results in an existing transaction and syncs check incidents.
+// AppendCheckResultsDedupTx inserts results that have not already been recorded
+// for the same (run_id, executor, check_id, target_host, attempt) tuple.
+func AppendCheckResultsDedupTx(ctx context.Context, tx *sql.Tx, runID string, results []CheckResult) error {
+	var toInsert []CheckResult
+	for _, r := range results {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM observe_check_results
+ WHERE run_id=$1 AND executor=$2 AND coalesce(check_id,'')=$3 AND target_host=$4 AND attempt=$5)`,
+			runID, r.Executor, r.CheckID, r.TargetHost, r.Attempt).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			toInsert = append(toInsert, r)
+		}
+	}
+	if len(toInsert) == 0 {
+		return nil
+	}
+	return AppendCheckResultsTx(ctx, tx, runID, toInsert)
+}
+
+// RecordCheckRunTx persists a completed run and its results in an existing transaction,
+// rolls up check metrics, atomically updates consecutive failures, and syncs check incidents.
 func RecordCheckRunTx(ctx context.Context, tx *sql.Tx, run CheckRun, defs []CheckDefinition) (CheckRun, error) {
 	if run.ID == "" {
 		run.ID = "run_" + store.UID()[:16]
@@ -236,6 +260,9 @@ func RecordCheckRunTx(ctx context.Context, tx *sql.Tx, run CheckRun, defs []Chec
 		return CheckRun{}, err
 	}
 	if err := AppendCheckResultsTx(ctx, tx, run.ID, run.Results); err != nil {
+		return CheckRun{}, err
+	}
+	if err := recordCheckRunMetricsTx(ctx, tx, run); err != nil {
 		return CheckRun{}, err
 	}
 	if err := updateChecksAfterRunTx(ctx, tx, run, defs); err != nil {
@@ -327,6 +354,9 @@ func FinalizeCheckRunTx(ctx context.Context, tx *sql.Tx, project, runID string, 
  WHERE project_id=$1 AND id=$2`, project, run.ID, run.Status, run.TotalItems, run.PassedItems, run.PassRate, run.Summary, now); err != nil {
 		return CheckRun{}, err
 	}
+	if err = recordCheckRunMetricsTx(ctx, tx, run); err != nil {
+		return CheckRun{}, err
+	}
 	if err = updateChecksAfterRunTx(ctx, tx, run, defs); err != nil {
 		return CheckRun{}, err
 	}
@@ -351,17 +381,24 @@ func updateChecksAfterRunTx(ctx context.Context, tx *sql.Tx, run CheckRun, defs 
 		if items := byCheck[def.ID]; len(items) > 0 {
 			verdict = EvaluateAttempts(items, def.PassThresholdPercent).Verdict
 		}
+		// Atomic SQL update avoids lost increments under concurrent check executions (Audit 5.1 #5).
 		var failures int
-		switch verdict {
-		case VerdictPassed:
-			failures = 0
-		case VerdictFailed, VerdictTimeout:
-			failures = def.ConsecutiveFailures + 1
-		default:
-			failures = def.ConsecutiveFailures
+		err := tx.QueryRowContext(ctx, `UPDATE observe_checks
+SET consecutive_failures = CASE
+      WHEN $3 = 'passed' THEN 0
+      WHEN $3 IN ('failed', 'timeout') THEN consecutive_failures + 1
+      ELSE consecutive_failures
+    END,
+    last_verdict = $3,
+    last_run_at = $4,
+    updated_at = now()
+WHERE project_id = $1 AND id = $2
+RETURNING consecutive_failures`,
+			run.ProjectID, def.ID, verdict, *run.FinishedAt).Scan(&failures)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE observe_checks SET consecutive_failures=$3,last_verdict=$4,last_run_at=$5,updated_at=now() WHERE project_id=$1 AND id=$2`,
-			run.ProjectID, def.ID, failures, verdict, *run.FinishedAt); err != nil {
+		if err != nil {
 			return err
 		}
 		if err := syncCheckIncident(ctx, tx, def, verdict, failures); err != nil {

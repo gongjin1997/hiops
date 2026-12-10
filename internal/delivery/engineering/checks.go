@@ -17,6 +17,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
+	"hiops/internal/scheduler"
 	"hiops/internal/store"
 )
 
@@ -235,7 +236,6 @@ func (s *Service) runEngineeringServiceChecks(ctx context.Context, tx *sql.Tx, i
 	}
 
 	project := s.legacyProject()
-	app := s.legacyAppID()
 	run, err := observe.CreateRunningCheckRunTx(ctx, tx, observe.CheckRun{
 		ProjectID:   project,
 		TriggerType: engineeringCheckTriggerType(i.stage),
@@ -249,176 +249,113 @@ func (s *Service) runEngineeringServiceChecks(ctx context.Context, tx *sql.Tx, i
 		return false, err
 	}
 
-	var platformDefs []observe.CheckDefinition
-	var nodeJobs []dispatchedNodeCheckJob
-	var immediateResults []observe.CheckResult
 	checkIDs := make([]string, 0, len(defs))
-
+	idsAny := make([]any, 0, len(defs))
 	for _, def := range defs {
 		checkIDs = append(checkIDs, def.ID)
-		if def.Executor == observe.ExecutorPlatform {
-			platformDefs = append(platformDefs, def)
-			continue
-		}
-		targets, resolveErr := s.resolveNodeCheckTargets(ctx, tx, project, def.Config.TargetHosts, i.config)
-		if resolveErr != nil || len(targets) == 0 {
-			msg := "未找到可用的节点侧检查目标主机"
-			if resolveErr != nil {
-				msg = resolveErr.Error()
-			}
-			immediateResults = append(immediateResults, observe.CheckResult{
-				CheckID:   def.ID,
-				CheckName: def.Name,
-				CheckType: def.CheckType,
-				Executor:  def.Executor,
-				Attempt:   1,
-				Verdict:   observe.VerdictFailed,
-				Message:   msg,
-				CheckedAt: time.Now(),
-			})
-			continue
-		}
-		work, scriptContent, workErr := s.buildServiceCheckWork(ctx, tx, app, def)
-		if workErr != nil {
-			immediateResults = append(immediateResults, observe.CheckResult{
-				CheckID:   def.ID,
-				CheckName: def.Name,
-				CheckType: def.CheckType,
-				Executor:  def.Executor,
-				Attempt:   1,
-				Verdict:   observe.VerdictFailed,
-				Message:   workErr.Error(),
-				CheckedAt: time.Now(),
-			})
-			continue
-		}
-		dispatched, channelImmediate, qErr := s.dispatchNodeServiceCheckTx(ctx, tx, project, app, i.actor, run.ID, def, work, scriptContent, targets, 1)
-		if qErr != nil {
-			immediateResults = append(immediateResults, observe.CheckResult{
-				CheckID:   def.ID,
-				CheckName: def.Name,
-				CheckType: def.CheckType,
-				Executor:  def.Executor,
-				Attempt:   1,
-				Verdict:   observe.VerdictFailed,
-				Message:   "派发节点检查作业失败：" + qErr.Error(),
-				CheckedAt: time.Now(),
-			})
-			continue
-		}
-		immediateResults = append(immediateResults, channelImmediate...)
-		nodeJobs = append(nodeJobs, dispatched...)
-	}
-	if len(immediateResults) > 0 {
-		if err = observe.AppendCheckResultsTx(ctx, tx, run.ID, immediateResults); err != nil {
-			return false, err
-		}
+		idsAny = append(idsAny, def.ID)
 	}
 
-	rawJobs, _ := json.Marshal(nodeJobs)
-	var jobsAny []any
-	_ = json.Unmarshal(rawJobs, &jobsAny)
-	idsAny := make([]any, len(checkIDs))
-	for idx, id := range checkIDs {
-		idsAny[idx] = id
+	taskID, _, err := scheduler.Enqueue(ctx, tx, scheduler.EnqueueInput{
+		Kind:      KindEngineeringCheck,
+		Env:       project,
+		DedupeKey: i.run + ":" + i.service + ":" + run.ID,
+		Payload: EngineeringCheckTaskPayload{
+			Project:    project,
+			RunID:      i.run,
+			Service:    i.service,
+			Stage:      i.stage,
+			CheckRunID: run.ID,
+			CheckIDs:   checkIDs,
+		},
+	})
+	if err != nil {
+		return false, err
 	}
+
 	receipt := portalInput{
-		"provider": "service_check",
-		"runId":    run.ID,
-		"checkIds": idsAny,
-		"nodeJobs": jobsAny,
-		"attempt":  engineeringInt(i.receipt["attempt"]) + 1,
+		"provider":       "service_check",
+		"runId":          run.ID,
+		"checkIds":       idsAny,
+		"scheduledCheck": true,
+		"schedulerTask":  taskID,
+		"attempt":        engineeringInt(i.receipt["attempt"]) + 1,
 	}
-
-	if len(platformDefs) == 0 {
-		if len(nodeJobs) == 0 {
-			finalRun, fErr := observe.FinalizeCheckRunTx(ctx, tx, project, run.ID, defs)
-			if fErr != nil {
-				return false, fErr
-			}
-			populateServiceCheckReceipt(receipt, finalRun)
-			state := "fail"
-			if finalRun.Status == observe.VerdictPassed {
-				state = "success"
-			}
-			i.receipt = receipt
-			if err = s.advanceEngineeringCheck(ctx, tx, i, state, finalRun.Summary); err != nil {
-				return false, err
-			}
-			return true, tx.Commit()
-		}
-		if err = s.scheduleEngineeringWatch(ctx, tx, i, receipt, "等待节点侧服务检查完成"); err != nil {
-			return false, err
-		}
-		return true, tx.Commit()
-	}
-
-	if _, err = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`engineering_items SET state='dispatch',due=clock_timestamp()+interval '3 minutes',receipt=$3 WHERE run_id=$1 AND service=$2`,
-		i.run, i.service, marshalEngineering(receipt)); err != nil {
+	const watchMessage = "已提交服务检查任务，正在后台执行"
+	if _, err = tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`engineering_items
+SET state='watch',
+    due=clock_timestamp()+make_interval(secs=>$5::double precision),
+    deadline=NULL,
+    receipt=$3,
+    detail=$4
+WHERE run_id=$1 AND service=$2`,
+		i.run, i.service, marshalEngineering(receipt), watchMessage, engineeringPollSeconds(i)); err != nil {
 		return false, err
 	}
-	if err = writeEngineeringLog(ctx, tx, i.service, i.stage, "run", "正在执行服务检查", i.actor, receipt); err != nil {
+	if err = writeEngineeringLog(ctx, tx, i.service, i.stage, "run", watchMessage, i.actor, receipt); err != nil {
 		return false, err
 	}
-	if err = tx.Commit(); err != nil {
-		return false, err
-	}
-
-	// Execute platform-side HTTP/TCP checks outside any DB transaction.
-	runner := observe.DefaultPlatformRunner()
-	var platformResults []observe.CheckResult
-	for _, def := range platformDefs {
-		_, results := runner.Execute(ctx, def)
-		platformResults = append(platformResults, results...)
-	}
-	if ctx.Err() != nil {
-		return false, ctx.Err()
-	}
-
-	finish, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer finish.Rollback()
-	var curState string
-	err = finish.QueryRowContext(ctx, `SELECT i.state FROM `+store.LegacyTablePrefix+`engineering_items i JOIN `+store.LegacyTablePrefix+`engineering_runs r ON r.id=i.run_id WHERE r.id=$1 AND i.service=$2 FOR UPDATE OF r,i`, i.run, i.service).Scan(&curState)
-	if err != nil {
-		return false, err
-	}
-	if curState != "dispatch" {
-		return false, nil
-	}
-	if len(platformResults) > 0 {
-		if err = observe.AppendCheckResultsTx(ctx, finish, run.ID, platformResults); err != nil {
-			return false, err
-		}
-	}
-	if len(nodeJobs) > 0 {
-		if err = s.scheduleEngineeringWatch(ctx, finish, i, receipt, "等待节点侧服务检查完成"); err != nil {
-			return false, err
-		}
-		return true, finish.Commit()
-	}
-	finalRun, err := observe.FinalizeCheckRunTx(ctx, finish, project, run.ID, defs)
-	if err != nil {
-		return false, err
-	}
-	populateServiceCheckReceipt(receipt, finalRun)
-	state := "fail"
-	if finalRun.Status == observe.VerdictPassed {
-		state = "success"
-	}
-	i.receipt = receipt
-	if err = s.advanceEngineeringCheck(ctx, finish, i, state, finalRun.Summary); err != nil {
-		return false, err
-	}
-	return true, finish.Commit()
+	return true, tx.Commit()
 }
 
 func (s *Service) watchEngineeringServiceChecks(ctx context.Context, tx *sql.Tx, receipt portalInput) (string, string, error) {
 	runID := portalText(receipt, "runId")
 	if runID == "" {
 		return "fail", "缺少服务检查运行编号", nil
+	}
+	if isScheduledServiceCheckReceipt(receipt) {
+		var runStatus, summary string
+		var totalItems, passedItems, passRate int
+		err := tx.QueryRowContext(ctx, `SELECT status, total_items, passed_items, pass_rate, summary
+FROM observe_check_runs WHERE project_id=$1 AND id=$2`, s.legacyProject(), runID).Scan(
+			&runStatus, &totalItems, &passedItems, &passRate, &summary)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "fail", "服务检查运行记录不存在", nil
+		}
+		if err != nil {
+			return "", "", err
+		}
+		if runStatus == "running" {
+			return "run", "服务检查正在后台执行", nil
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT id, run_id, check_id, check_name, check_type, executor, target_host,
+ attempt, verdict, duration_ms, status_code, message, detail, checked_at
+FROM observe_check_results WHERE run_id=$1 ORDER BY id ASC`, runID)
+		if err != nil {
+			return "", "", err
+		}
+		defer rows.Close()
+		var results []observe.CheckResult
+		for rows.Next() {
+			var res observe.CheckResult
+			var detailRaw []byte
+			if err := rows.Scan(&res.ID, &res.RunID, &res.CheckID, &res.CheckName, &res.CheckType, &res.Executor,
+				&res.TargetHost, &res.Attempt, &res.Verdict, &res.DurationMS, &res.StatusCode, &res.Message,
+				&detailRaw, &res.CheckedAt); err != nil {
+				return "", "", err
+			}
+			if len(detailRaw) > 0 {
+				_ = json.Unmarshal(detailRaw, &res.Detail)
+			}
+			results = append(results, res)
+		}
+		if err := rows.Err(); err != nil {
+			return "", "", err
+		}
+		populateServiceCheckReceipt(receipt, observe.CheckRun{
+			ID:          runID,
+			ProjectID:   s.legacyProject(),
+			Status:      runStatus,
+			TotalItems:  totalItems,
+			PassedItems: passedItems,
+			PassRate:    passRate,
+			Summary:     summary,
+			Results:     results,
+		})
+		if runStatus == observe.VerdictPassed {
+			return "success", summary, nil
+		}
+		return "fail", summary, nil
 	}
 	var jobs []dispatchedNodeCheckJob
 	if raw, ok := receipt["nodeJobs"]; ok && raw != nil {

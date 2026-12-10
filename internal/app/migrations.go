@@ -20,6 +20,7 @@ import (
 	"hiops/internal/observe"
 	"hiops/internal/ops"
 	"hiops/internal/release"
+	"hiops/internal/scheduler"
 	"hiops/internal/software"
 	"hiops/internal/store"
 	"hiops/internal/upgrade"
@@ -176,6 +177,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 126, Name: "已批准脚本修改退回草稿触发器与摘要约束", DDL: ops.ScriptApprovalGuardSchema, PerEnvironment: true},
 		{Version: 127, Name: "统一审计表签名密钥编号列", DDL: auditpkg.SignKeyIDSchema, PerEnvironment: false},
 		{Version: 128, Name: "加密配置文件版本支持密钥轮换重加密", DDL: configcenter.ConfigRevisionKeyRotateSchema, PerEnvironment: true},
+		{Version: 129, Name: "统一调度器任务表、服务检查指标与审批投递待核对状态", DDL: scheduler.Schema + "\n" + observe.CheckMetricsSchema + "\n" + approval.WebhookReconcileSchema, PerEnvironment: false},
 	}
 }
 

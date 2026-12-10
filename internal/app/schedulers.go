@@ -3,61 +3,716 @@ package app
 import (
 	"context"
 	"database/sql"
-	auditpkg "hiops/internal/audit"
-	"hiops/internal/delivery"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"log"
+	"net/http"
+	"os"
+	"strings"
 	"sync"
 	"time"
+
+	"hiops/internal/approval"
+	auditpkg "hiops/internal/audit"
+	"hiops/internal/delivery"
+	"hiops/internal/delivery/engineering"
+	"hiops/internal/deploy/contract"
+	"hiops/internal/httpx"
+	"hiops/internal/iam"
+	"hiops/internal/observe"
+	"hiops/internal/scheduler"
+	"hiops/internal/software"
+	"hiops/internal/store"
 )
 
-// RunSchedulers binds the native and compatibility workers to the lifetime of
-// one service. Each environment queue retains its own cadence and concurrency.
-func (s *Server) RunSchedulers(ctx context.Context) {
-	var workers sync.WaitGroup
-	workers.Go(func() {
-		s.runEnvironmentQueues(ctx,
-			environmentQueue{time.Minute, (*Server).processLegacyMaintenance},
-			environmentQueue{time.Second, (*Server).processEngineering},
-			environmentQueue{time.Second, (*Server).processEngineeringTemplates},
-			environmentQueue{time.Second, (*Server).processPackageWork},
-			environmentQueue{time.Second, (*Server).processSaltFileJob},
-			environmentQueue{time.Second, (*Server).processFoundationSaltJob},
-			environmentQueue{time.Second, (*Server).processFoundationSaltOp},
-			environmentQueue{time.Second, (*Server).processOriginalSaltOp},
-			environmentQueue{time.Second, (*Server).processParameterImports},
-			environmentQueue{time.Second, func(env *Server, ctx context.Context) (bool, error) {
-				return false, env.ReconcileLegacyAppDeploy(ctx)
-			}},
-		)
-	})
-	for _, run := range []func(context.Context){s.RunSchedules, s.RunObservations, s.RunWorker} {
-		workers.Go(func() { run(ctx) })
-	}
-	workers.Go(func() { s.runWorkflowReconciliation(ctx) })
-	workers.Go(func() { s.approvalService().RunWebhookDeliveries(ctx) })
-	workers.Go(func() { s.runAuditPartitionMaintenance(ctx) })
-	workers.Wait()
+const (
+	kindEngineeringTemplate = "engineering.template"
+	kindDeliveryPackage     = "delivery.package"
+	kindDeliveryParamImport = "delivery.param_import"
+	kindSaltFileJob         = "salt.file_job"
+	kindOpsSaltJob          = "ops.salt_job"
+	kindOpsSaltOp           = "ops.salt_op"
+	kindSaltOriginalOp      = "salt.original_op"
+	kindDeployReconcile     = "deploy.reconcile"
+	kindFlowSchedule        = "flow.schedule"
+	kindFlowReconcile       = "flow.reconcile"
+	kindReleaseSweep        = "release.sweep"
+	kindObserveIncidents    = "observe.incidents"
+	kindSystemMaintenance   = "system.maintenance"
+	kindStageCleanup        = "software.stage_cleanup"
+)
+
+type environmentQueue struct {
+	interval time.Duration
+	run      func(*Server, context.Context) (bool, error)
 }
 
-// runAuditPartitionMaintenance independently pre-creates monthly audit partitions
-// (current month + next 3 months) on a periodic schedule decoupled from retention purging.
-func (s *Server) runAuditPartitionMaintenance(ctx context.Context) {
-	ensure := func() {
-		if err := auditpkg.EnsureUpcomingAuditPartitions(ctx, s.DB, time.Now().UTC()); err != nil && ctx.Err() == nil {
-			log.Printf("audit partition pre-creation failed: %v", err)
+// envDirectoryCache shares one periodic lookup of initialized environment IDs
+// across all per-environment task producers so N queues perform 1 catalog read.
+type envDirectoryCache struct {
+	srv      *Server
+	interval time.Duration
+
+	mu      sync.Mutex
+	ids     []string
+	fetched time.Time
+}
+
+func newEnvDirectoryCache(srv *Server, interval time.Duration) *envDirectoryCache {
+	if interval <= 0 {
+		interval = time.Second
+	}
+	return &envDirectoryCache{
+		srv:      srv,
+		interval: interval,
+		ids:      []string{srv.legacyProject()},
+	}
+}
+
+func (c *envDirectoryCache) list(ctx context.Context) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	if !c.fetched.IsZero() && now.Sub(c.fetched) < c.interval {
+		return c.ids
+	}
+	if c.srv.options.EnvironmentDSN == "" {
+		c.ids = []string{c.srv.legacyProject()}
+		c.fetched = now
+		return c.ids
+	}
+	timeout := c.interval
+	if timeout < time.Second {
+		timeout = time.Second
+	}
+	if timeout > 5*time.Second {
+		timeout = 5 * time.Second
+	}
+	lookup, cancel := context.WithTimeout(ctx, timeout)
+	found, err := c.srv.initializedEnvironmentIDs(lookup)
+	cancel()
+	if err == nil && len(found) > 0 {
+		c.ids = found
+		c.fetched = now
+	}
+	return c.ids
+}
+
+func (s *Server) initializedEnvironmentIDs(ctx context.Context) ([]string, error) {
+	rows, err := s.DB.QueryContext(ctx, "SELECT environment_id FROM "+store.LegacyTablePrefix+"environment_storage ORDER BY environment_id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []string{s.legacyProject()}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		if id != ids[0] {
+			ids = append(ids, id)
 		}
 	}
-	ensure()
-	ticker := time.NewTicker(6 * time.Hour)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			ensure()
+	return ids, rows.Err()
+}
+
+func (s *Server) targetEnvironment(ctx context.Context, envID string) (*Server, error) {
+	if envID == "" || envID == scheduler.PlatformEnv || envID == s.legacyProject() {
+		return s, nil
+	}
+	scope, err := s.legacyEnvironment(ctx, envID)
+	if err != nil {
+		return nil, err
+	}
+	return scope.server, nil
+}
+
+// RunSchedulers starts the unified database-backed scheduler (方案 3.8, P4-16)
+// coordinating all background workers with lease renewal, per-environment
+// concurrency control, and crash recovery.
+func (s *Server) RunSchedulers(ctx context.Context) {
+	s.SchedulerRunner().Run(ctx)
+}
+
+// SchedulerRunner builds a unified scheduler runner with every platform and
+// per-environment background task kind registered.
+func (s *Server) SchedulerRunner() *scheduler.Runner {
+	return s.newSchedulerRunner("")
+}
+
+// SchedulerRunnerWithOwner builds a unified scheduler runner with an explicit
+// lease owner identifier (useful for multi-worker integration tests).
+func (s *Server) SchedulerRunnerWithOwner(owner string) *scheduler.Runner {
+	return s.newSchedulerRunner(owner)
+}
+
+func (s *Server) newSchedulerRunner(owner string) *scheduler.Runner {
+	r := scheduler.NewRunner(s.DB, owner)
+	dir := newEnvDirectoryCache(s, time.Second)
+
+	mustReg := func(reg scheduler.Registration) {
+		if err := r.Register(reg); err != nil {
+			log.Printf("scheduler register %s: %v", reg.Kind.Name, err)
 		}
 	}
+
+	// Register per-environment legacy & domain workers via shared directory scanner.
+	registerEnvQueue := func(name string, poll, lease time.Duration, hasWork func(*Server, context.Context) bool, run func(*Server, context.Context) (bool, error)) {
+		mustReg(scheduler.Registration{
+			Kind: scheduler.Kind{
+				Name:         name,
+				PollInterval: poll,
+				Lease:        lease,
+				PerEnv:       1,
+				Workers:      2,
+			},
+			Produce: func(ctx context.Context, db *sql.DB) error {
+				for _, envID := range dir.list(ctx) {
+					target, err := s.targetEnvironment(ctx, envID)
+					if err != nil {
+						continue
+					}
+					if hasWork != nil && !hasWork(target, ctx) {
+						continue
+					}
+					if _, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
+						Kind:      name,
+						Env:       envID,
+						DedupeKey: "poll:" + envID,
+					}); err != nil {
+						return err
+					}
+				}
+				return nil
+			},
+			Handle: func(ctx context.Context, task *scheduler.Task) error {
+				target, err := s.targetEnvironment(ctx, task.Env)
+				if err != nil {
+					return err
+				}
+				const maxBurst = 16
+				more := false
+				for i := 0; i < maxBurst; i++ {
+					if ctx.Err() != nil {
+						return ctx.Err()
+					}
+					did, err := run(target, ctx)
+					if err != nil {
+						return err
+					}
+					if !did {
+						more = false
+						break
+					}
+					more = true
+				}
+				if err := task.CompleteDB(ctx, s.DB); err != nil {
+					return err
+				}
+				if more {
+					_, _, _ = scheduler.Enqueue(ctx, s.DB, scheduler.EnqueueInput{
+						Kind:      name,
+						Env:       task.Env,
+						DedupeKey: "poll:" + task.Env,
+					})
+				}
+				return nil
+			},
+		})
+	}
+
+	registerEnvQueue(engineering.KindEngineeringRun, time.Second, 60*time.Second, hasPendingEngineeringWork, (*Server).processEngineering)
+	registerEnvQueue(kindEngineeringTemplate, time.Second, 60*time.Second, hasPendingTemplateWork, (*Server).processEngineeringTemplates)
+	registerEnvQueue(kindDeliveryPackage, time.Second, 120*time.Second, hasPendingPackageWork, (*Server).processPackageWork)
+	registerEnvQueue(kindDeliveryParamImport, time.Second, 60*time.Second, hasPendingParamImportWork, (*Server).processParameterImports)
+	registerEnvQueue(kindSaltFileJob, time.Second, 60*time.Second, hasPendingSaltFileWork, (*Server).processSaltFileJob)
+	registerEnvQueue(kindOpsSaltJob, time.Second, 60*time.Second, hasPendingOpsSaltJobWork, (*Server).processFoundationSaltJob)
+	registerEnvQueue(kindOpsSaltOp, time.Second, 60*time.Second, hasPendingOpsSaltOpWork, (*Server).processFoundationSaltOp)
+	registerEnvQueue(kindSaltOriginalOp, time.Second, 60*time.Second, hasPendingOriginalSaltOpWork, (*Server).processOriginalSaltOp)
+	registerEnvQueue(kindDeployReconcile, 2*time.Second, 60*time.Second, hasPendingDeployReconcileWork, func(env *Server, ctx context.Context) (bool, error) {
+		return false, env.ReconcileLegacyAppDeploy(ctx)
+	})
+
+	// New P4-16 worker 1: delivery engineering check runner (independent of engineering.run queue).
+	mustReg(scheduler.Registration{
+		Kind: scheduler.Kind{
+			Name:         engineering.KindEngineeringCheck,
+			PollInterval: 500 * time.Millisecond,
+			Lease:        60 * time.Second,
+			PerEnv:       8,
+			Workers:      4,
+		},
+		Handle: func(ctx context.Context, task *scheduler.Task) error {
+			target, err := s.targetEnvironment(ctx, task.Env)
+			if err != nil {
+				return err
+			}
+			return target.engineeringService().RunEngineeringCheckTask(ctx, task)
+		},
+	})
+
+	// New P4-16 worker 2: periodic service check runner (metrics + consecutive-failure incidents).
+	mustReg(scheduler.Registration{
+		Kind: scheduler.Kind{
+			Name:         observe.KindPeriodicCheck,
+			PollInterval: 5 * time.Second,
+			Lease:        120 * time.Second,
+			PerEnv:       4,
+			Workers:      4,
+		},
+		Produce: observe.ProduceDuePeriodicChecks,
+		Handle: func(ctx context.Context, task *scheduler.Task) error {
+			target, err := s.targetEnvironment(ctx, task.Env)
+			if err != nil {
+				return err
+			}
+			return target.observeService().ExecutePeriodicCheckTask(ctx, task)
+		},
+	})
+
+	// Scheduled workflow triggers.
+	type schedulePayload struct {
+		ScheduleID string `json:"scheduleId"`
+	}
+	mustReg(scheduler.Registration{
+		Kind: scheduler.Kind{
+			Name:         kindFlowSchedule,
+			PollInterval: time.Second,
+			Lease:        30 * time.Second,
+			PerEnv:       1,
+			Workers:      2,
+		},
+		Produce: func(ctx context.Context, db *sql.DB) error {
+			rows, err := db.QueryContext(ctx, `SELECT project_id, id FROM project_schedules
+WHERE state='active' AND next_run_at <= clock_timestamp()
+ORDER BY next_run_at ASC, project_id ASC, id ASC LIMIT 200`)
+			if err != nil {
+				return err
+			}
+			var due [][2]string
+			for rows.Next() {
+				var pair [2]string
+				if err := rows.Scan(&pair[0], &pair[1]); err != nil {
+					rows.Close()
+					return err
+				}
+				due = append(due, pair)
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			rows.Close()
+			for _, pair := range due {
+				if _, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
+					Kind:      kindFlowSchedule,
+					Env:       pair[0],
+					DedupeKey: "sched:" + pair[1],
+					Payload:   schedulePayload{ScheduleID: pair[1]},
+				}); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+		Handle: func(ctx context.Context, task *scheduler.Task) error {
+			var p schedulePayload
+			if err := json.Unmarshal(task.Payload, &p); err != nil || p.ScheduleID == "" {
+				return task.Fail(ctx, s.DB, errors.New("定时触发任务缺少计划编号"))
+			}
+			if err := s.flowService().ExecuteDueSchedule(ctx, task.Env, p.ScheduleID, time.Time{}); err != nil {
+				return err
+			}
+			return task.CompleteDB(ctx, s.DB)
+		},
+	})
+
+	// Workflow reconciliation.
+	type flowRunPayload struct {
+		RunID string `json:"runId"`
+	}
+	mustReg(scheduler.Registration{
+		Kind: scheduler.Kind{
+			Name:         kindFlowReconcile,
+			PollInterval: time.Second,
+			Lease:        30 * time.Second,
+			PerEnv:       2,
+			Workers:      2,
+		},
+		Produce: func(ctx context.Context, db *sql.DB) error {
+			rows, err := db.QueryContext(ctx, `SELECT project_id, id FROM flow_runs
+WHERE state IN ('running', 'cancelling') ORDER BY project_id, id LIMIT 200`)
+			if err != nil {
+				return err
+			}
+			var active [][2]string
+			for rows.Next() {
+				var pair [2]string
+				if err := rows.Scan(&pair[0], &pair[1]); err != nil {
+					rows.Close()
+					return err
+				}
+				active = append(active, pair)
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			rows.Close()
+			for _, pair := range active {
+				if _, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
+					Kind:      kindFlowReconcile,
+					Env:       pair[0],
+					DedupeKey: "flow:" + pair[1],
+					Payload:   flowRunPayload{RunID: pair[1]},
+				}); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+		Handle: func(ctx context.Context, task *scheduler.Task) error {
+			var p flowRunPayload
+			if err := json.Unmarshal(task.Payload, &p); err != nil || p.RunID == "" {
+				return task.Fail(ctx, s.DB, errors.New("编排推进任务缺少运行编号"))
+			}
+			if err := s.flowService().AdvanceFlow(ctx, task.Env, p.RunID); err != nil {
+				return err
+			}
+			return task.CompleteDB(ctx, s.DB)
+		},
+	})
+
+	// Release lease sweep.
+	mustReg(scheduler.Registration{
+		Kind: scheduler.Kind{
+			Name:         kindReleaseSweep,
+			PollInterval: 5 * time.Second,
+			Lease:        30 * time.Second,
+			PerEnv:       1,
+			Workers:      2,
+		},
+		Produce: func(ctx context.Context, db *sql.DB) error {
+			rows, err := db.QueryContext(ctx, `SELECT DISTINCT r.project_id
+FROM relay_release_tasks t
+JOIN relay_releases r ON r.id=t.release_id
+JOIN nodes n ON n.id=t.node_id
+WHERE (t.status='running' AND t.lease_until <= clock_timestamp())
+   OR (t.status='queued' AND ((NOT t.result_uncertain AND t.expires_at <= clock_timestamp()) OR n.environment <> r.environment))
+ORDER BY r.project_id LIMIT 100`)
+			if err != nil {
+				return err
+			}
+			var projects []string
+			for rows.Next() {
+				var p string
+				if err := rows.Scan(&p); err != nil {
+					rows.Close()
+					return err
+				}
+				projects = append(projects, p)
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			rows.Close()
+			for _, p := range projects {
+				if _, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
+					Kind:      kindReleaseSweep,
+					Env:       p,
+					DedupeKey: "release-sweep:" + p,
+				}); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+		Handle: func(ctx context.Context, task *scheduler.Task) error {
+			if err := s.releaseService().SweepReleaseProject(ctx, task.Env); err != nil {
+				return err
+			}
+			return task.CompleteDB(ctx, s.DB)
+		},
+	})
+
+	// Observation & incident sweep.
+	mustReg(scheduler.Registration{
+		Kind: scheduler.Kind{
+			Name:         kindObserveIncidents,
+			PollInterval: 45 * time.Second,
+			Lease:        60 * time.Second,
+			PerEnv:       1,
+			Workers:      1,
+		},
+		Produce: func(ctx context.Context, db *sql.DB) error {
+			_, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
+				Kind:      kindObserveIncidents,
+				Env:       scheduler.PlatformEnv,
+				DedupeKey: "incidents-sweep",
+			})
+			return err
+		},
+		Handle: func(ctx context.Context, task *scheduler.Task) error {
+			if err := s.observeService().SweepIncidents(ctx); err != nil {
+				return err
+			}
+			return task.CompleteDB(ctx, s.DB)
+		},
+	})
+
+	// Approval webhook deliveries (external requests with StartExternal + Reconcile).
+	mustReg(scheduler.Registration{
+		Kind: scheduler.Kind{
+			Name:         approval.KindApprovalWebhook,
+			PollInterval: time.Second,
+			Lease:        30 * time.Second,
+			PerEnv:       4,
+			Workers:      4,
+		},
+		Produce: approval.ProducePendingWebhookDeliveries,
+		Handle: func(ctx context.Context, task *scheduler.Task) error {
+			return s.approvalService().DeliverWebhookTask(ctx, task)
+		},
+	})
+
+	// New P4-16 worker 3: unified maintenance worker (audit monthly partition pre-creation,
+	// legacy maintenance windows & expired audit purge, and completed scheduler task trimming).
+	mustReg(scheduler.Registration{
+		Kind: scheduler.Kind{
+			Name:         kindSystemMaintenance,
+			PollInterval: time.Minute,
+			Lease:        120 * time.Second,
+			PerEnv:       1,
+			Workers:      1,
+		},
+		Produce: func(ctx context.Context, db *sql.DB) error {
+			_, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
+				Kind:      kindSystemMaintenance,
+				Env:       scheduler.PlatformEnv,
+				DedupeKey: "maintenance-tick",
+			})
+			return err
+		},
+		Handle: func(ctx context.Context, task *scheduler.Task) error {
+			if err := s.runMaintenanceSweep(ctx, dir); err != nil {
+				return err
+			}
+			return task.CompleteDB(ctx, s.DB)
+		},
+	})
+
+	// Download staging directory cleanup (host-scoped).
+	hostName, _ := os.Hostname()
+	if strings.TrimSpace(hostName) == "" {
+		hostName = "local"
+	}
+	hostEnv := "host:" + hostName
+	mustReg(scheduler.Registration{
+		Kind: scheduler.Kind{
+			Name:         kindStageCleanup,
+			PollInterval: 15 * time.Minute,
+			Lease:        60 * time.Second,
+			PerEnv:       1,
+			Workers:      1,
+		},
+		Produce: func(ctx context.Context, db *sql.DB) error {
+			_, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
+				Kind:      kindStageCleanup,
+				Env:       hostEnv,
+				DedupeKey: "stage-cleanup:" + hostEnv,
+			})
+			return err
+		},
+		Handle: func(ctx context.Context, task *scheduler.Task) error {
+			if task.Env != hostEnv {
+				// Leave other host's local staging task for that host or complete cleanly.
+				return task.CompleteDB(ctx, s.DB)
+			}
+			if _, err := software.SweepStageDir(ctx, software.StagingDirectory(), time.Now().Add(-software.Retention)); err != nil {
+				return err
+			}
+			return task.CompleteDB(ctx, s.DB)
+		},
+	})
+
+	return r
+}
+
+func (s *Server) runMaintenanceSweep(ctx context.Context, dir *envDirectoryCache) error {
+	var errs []error
+	// 1. Pre-create upcoming monthly audit partitions (current month + next 3 months >= 2 ahead).
+	if err := auditpkg.EnsureUpcomingAuditPartitions(ctx, s.DB, time.Now().UTC()); err != nil {
+		errs = append(errs, fmt.Errorf("审计分区预建: %w", err))
+	}
+	// 2. Run per-environment maintenance windows (operation-log, audit partition purge, parameter archives).
+	var envs []string
+	if dir != nil {
+		envs = dir.list(ctx)
+	} else {
+		envs = []string{s.legacyProject()}
+	}
+	for _, envID := range envs {
+		if ctx.Err() != nil {
+			errs = append(errs, ctx.Err())
+			break
+		}
+		target, err := s.targetEnvironment(ctx, envID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if _, err := target.processLegacyMaintenance(ctx); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	// 3. Trim old completed scheduler_tasks rows in small batches.
+	if _, err := scheduler.CleanupDoneTasks(ctx, s.DB, 7*24*time.Hour, 500); err != nil {
+		errs = append(errs, fmt.Errorf("清理已完成调度任务: %w", err))
+	}
+	return errors.Join(errs...)
+}
+
+// runEnvironmentQueues executes custom environment queues on the unified scheduler
+// using one shared environment directory cache.
+func (s *Server) runEnvironmentQueues(ctx context.Context, queues ...environmentQueue) {
+	if len(queues) == 0 {
+		return
+	}
+	minInterval := queues[0].interval
+	for _, q := range queues[1:] {
+		if q.interval > 0 && q.interval < minInterval {
+			minInterval = q.interval
+		}
+	}
+	if minInterval <= 0 {
+		minInterval = time.Second
+	}
+	dir := newEnvDirectoryCache(s, minInterval)
+	r := scheduler.NewRunner(s.DB, "")
+	for idx, q := range queues {
+		q := q
+		kindName := fmt.Sprintf("env.queue.%d", idx)
+		poll := q.interval
+		if poll <= 0 {
+			poll = time.Second
+		}
+		_ = r.Register(scheduler.Registration{
+			Kind: scheduler.Kind{
+				Name:         kindName,
+				PollInterval: poll,
+				Lease:        30 * time.Second,
+				PerEnv:       1,
+				Workers:      4,
+			},
+			Produce: func(ctx context.Context, db *sql.DB) error {
+				for _, envID := range dir.list(ctx) {
+					if _, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
+						Kind:      kindName,
+						Env:       envID,
+						DedupeKey: "tick:" + envID,
+					}); err != nil {
+						return err
+					}
+				}
+				return nil
+			},
+			Handle: func(ctx context.Context, task *scheduler.Task) error {
+				target, err := s.targetEnvironment(ctx, task.Env)
+				if err != nil {
+					return task.CompleteDB(ctx, s.DB)
+				}
+				more, runErr := q.run(target, ctx)
+				if err := task.CompleteDB(ctx, s.DB); err != nil {
+					return err
+				}
+				if more && runErr == nil && ctx.Err() == nil {
+					_, _, _ = scheduler.Enqueue(ctx, s.DB, scheduler.EnqueueInput{
+						Kind:      kindName,
+						Env:       task.Env,
+						DedupeKey: "tick:" + task.Env,
+					})
+				}
+				return nil
+			},
+		})
+	}
+	r.Run(ctx)
+}
+
+func (s *Server) registerSchedulerRoutes(m *http.ServeMux) {
+	s.registerDeclared(m, httpx.RouteSpec{
+		Method:     "GET",
+		Pattern:    "/system/scheduler/status",
+		Permission: iam.PermSystemIntegrationRead,
+		Scope:      httpx.ScopePlatform,
+	}, s.handleSchedulerStatus)
+}
+
+func (s *Server) handleSchedulerStatus(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.actor(w, r); !ok {
+		return
+	}
+	report, err := scheduler.QueryStatus(r.Context(), s.DB, s.SchedulerRunner().Kinds())
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, report)
+}
+
+// Lightweight pending-work checks prevent idle per-environment queues from churning scheduler_tasks.
+func queryExists(ctx context.Context, db *sql.DB, q string, args ...any) bool {
+	var ok bool
+	return db.QueryRowContext(ctx, "SELECT EXISTS("+q+")", args...).Scan(&ok) == nil && ok
+}
+
+func hasPendingEngineeringWork(env *Server, ctx context.Context) bool {
+	return queryExists(ctx, env.DB, `SELECT 1 FROM `+store.LegacyTablePrefix+`engineering_items i
+JOIN `+store.LegacyTablePrefix+`engineering_runs r ON r.id=i.run_id
+WHERE r.ended IS NULL AND i.state IN ('waiting','dispatch','watch') AND i.due <= clock_timestamp()`) ||
+		queryExists(ctx, env.DB, `SELECT 1 FROM `+store.LegacyTablePrefix+`engineering_schedules`)
+}
+
+func hasPendingTemplateWork(env *Server, ctx context.Context) bool {
+	return queryExists(ctx, env.DB, `SELECT 1 FROM `+store.LegacyTablePrefix+`engineering_template_work
+WHERE state IN ('queued','snapshot_queued','running','snapshot_running')`)
+}
+
+func hasPendingPackageWork(env *Server, ctx context.Context) bool {
+	return queryExists(ctx, env.DB, `SELECT 1 FROM `+store.LegacyTablePrefix+`package_work`)
+}
+
+func hasPendingParamImportWork(env *Server, ctx context.Context) bool {
+	return queryExists(ctx, env.DB, `SELECT 1 FROM `+store.LegacyTablePrefix+`service_parameter_import_work
+WHERE is_head AND (lease IS NULL OR expires <= clock_timestamp())`)
+}
+
+func hasPendingSaltFileWork(env *Server, ctx context.Context) bool {
+	return queryExists(ctx, env.DB, `SELECT 1 FROM `+store.LegacyTablePrefix+`salt_file_targets
+WHERE state IN ('ready','submitting','accepted','checking') AND next_attempt <= clock_timestamp()`)
+}
+
+func hasPendingOpsSaltJobWork(env *Server, ctx context.Context) bool {
+	return queryExists(ctx, env.DB, `SELECT 1 FROM `+store.LegacyTablePrefix+`basic_salt_jobs WHERE phase <> 'finished'`)
+}
+
+func hasPendingOpsSaltOpWork(env *Server, ctx context.Context) bool {
+	return queryExists(ctx, env.DB, `SELECT 1 FROM `+store.LegacyTablePrefix+`basic_salt_ops WHERE phase <> 'finished'`)
+}
+
+func hasPendingOriginalSaltOpWork(env *Server, ctx context.Context) bool {
+	return queryExists(ctx, env.DB, `SELECT 1 FROM `+store.LegacyTablePrefix+`salt_op_targets
+WHERE state IN ('ready','submitting','accepted') AND next_attempt <= clock_timestamp()`)
+}
+
+func hasPendingDeployReconcileWork(env *Server, ctx context.Context) bool {
+	return queryExists(ctx, env.DB, `SELECT 1 FROM `+store.LegacyTablePrefix+`deployment_doc
+WHERE family IN ($1,$2,$3,$4)
+  AND lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','stop','dispatching','unconfirmed')`,
+		contract.ModelJobFamily, contract.ModelGroupJobFamily, contract.StackLogFamily, contract.StackConfigWorkFamily)
 }
 
 func (s *Server) processParameterImports(ctx context.Context) (bool, error) {

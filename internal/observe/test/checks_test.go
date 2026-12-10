@@ -409,7 +409,7 @@ func TestServiceCheckPostgresAndIncidentIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	const frozenFn = `CREATE OR REPLACE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'frozen'; END $$;`
-	for _, ddl := range []string{store.BaseSchema, frozenFn, auditpkg.UnifiedAuditSchema, observe.TelemetrySchema, observe.ServiceCheckSchema} {
+	for _, ddl := range []string{store.BaseSchema, frozenFn, auditpkg.UnifiedAuditSchema, observe.TelemetrySchema, observe.ServiceCheckSchema, observe.CheckMetricsSchema} {
 		if _, err := db.Exec(ddl); err != nil {
 			t.Fatalf("apply schema: %v", err)
 		}

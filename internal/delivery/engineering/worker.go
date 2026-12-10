@@ -315,7 +315,7 @@ func (s *Service) watchEngineering(ctx context.Context, tx *sql.Tx, i engineerin
 	// A test's poll can be due at its deadline, including on the first
 	// observation of a single-attempt test. Give the accepted receipt one
 	// final read before treating it as unknown.
-	if i.expired && !hasAcceptedEngineeringTestReceipt(i) {
+	if i.expired && !hasAcceptedEngineeringTestReceipt(i) && !isScheduledServiceCheckReceipt(i.receipt) {
 		return s.expireEngineeringWatch(ctx, tx, i)
 	}
 	state, message, e = s.engineeringReceipt(ctx, tx, i.receipt)
@@ -323,7 +323,7 @@ func (s *Service) watchEngineering(ctx context.Context, tx *sql.Tx, i engineerin
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
-		if i.expired {
+		if i.expired && !isScheduledServiceCheckReceipt(i.receipt) {
 			return s.expireEngineeringWatch(ctx, tx, i)
 		}
 		_, e = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"engineering_items SET due=clock_timestamp()+interval '10 seconds',detail=$3 WHERE run_id=$1 AND service=$2", i.run, i.service, "等待提供方回执")
@@ -333,7 +333,7 @@ func (s *Service) watchEngineering(ctx context.Context, tx *sql.Tx, i engineerin
 		return false, tx.Commit()
 	}
 	if state == "run" {
-		if i.expired {
+		if i.expired && !isScheduledServiceCheckReceipt(i.receipt) {
 			return s.expireEngineeringWatch(ctx, tx, i)
 		}
 		_, e = tx.ExecContext(ctx, "UPDATE "+store.LegacyTablePrefix+"engineering_items SET due=clock_timestamp()+make_interval(secs=>$3::double precision) WHERE run_id=$1 AND service=$2", i.run, i.service, engineeringPollSeconds(i))

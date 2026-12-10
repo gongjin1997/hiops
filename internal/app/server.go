@@ -1413,6 +1413,15 @@ func (s *Server) ExpireBasicJobs(ctx context.Context) (bool, error) {
 func (s *Server) ProcessEngineering(ctx context.Context) (bool, error) {
 	return s.processEngineering(ctx)
 }
+func (s *Server) ProcessEngineeringCheck(ctx context.Context) (bool, error) {
+	return s.engineeringService().ProcessEngineeringCheck(ctx)
+}
+func (s *Server) ProcessPeriodicChecks(ctx context.Context) (int, error) {
+	return s.SchedulerRunner().DrainKind(ctx, observe.KindPeriodicCheck, 100)
+}
+func (s *Server) ProcessMaintenanceOnce(ctx context.Context) (bool, error) {
+	return s.SchedulerRunner().ProcessKindOnce(ctx, kindSystemMaintenance)
+}
 func (s *Server) ProcessEngineeringTemplates(ctx context.Context) (bool, error) {
 	return s.processEngineeringTemplates(ctx)
 }
@@ -1588,6 +1597,7 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	flowSvc.RegisterFlows(m)
 	flowSvc.RegisterSchedules(m)
 	s.observeService().RegisterRoutes(m)
+	s.registerSchedulerRoutes(m)
 	s.registerStackOpsRoutes(m)
 	executions.Service{
 		DB:                s.DB,

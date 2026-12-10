@@ -20,6 +20,7 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/keyring"
 	"hiops/internal/outbound"
+	"hiops/internal/scheduler"
 	"hiops/internal/store"
 )
 
@@ -27,10 +28,39 @@ const (
 	WebhookDeliveryPending   = "pending"
 	WebhookDeliveryDelivered = "delivered"
 	WebhookDeliveryFailed    = "failed"
+	WebhookDeliveryReconcile = "reconcile"
+
+	// KindApprovalWebhook is the unified scheduler kind for approval webhook deliveries (P4-16).
+	KindApprovalWebhook = "approval.webhook"
 
 	defaultWebhookMaxAttempts = 5
 	defaultWebhookTimeout     = 5 * time.Second
 )
+
+// WebhookReconcileSchema extends approval_webhook_deliveries.status to allow 'reconcile'
+// ("待核对") when a worker crashes after starting an outbound request (方案 3.8, P4-16).
+const WebhookReconcileSchema = `
+DO $$
+DECLARE
+  cname text;
+BEGIN
+  FOR cname IN
+    SELECT conname FROM pg_constraint
+    WHERE conrelid = to_regclass('approval_webhook_deliveries')
+      AND contype = 'c'
+      AND pg_get_constraintdef(oid) LIKE '%status%'
+  LOOP
+    EXECUTE format('ALTER TABLE approval_webhook_deliveries DROP CONSTRAINT IF EXISTS %I', cname);
+  END LOOP;
+END $$;
+ALTER TABLE approval_webhook_deliveries
+  ADD CONSTRAINT approval_webhook_deliveries_status_check
+  CHECK (status IN ('pending', 'delivered', 'failed', 'reconcile'));
+`
+
+type webhookTaskPayload struct {
+	DeliveryID string `json:"deliveryId"`
+}
 
 // WebhookDeliverySchema adds encrypted HMAC signing secret storage to approval
 // notification channels and creates a dedicated asynchronous delivery ledger
@@ -234,22 +264,82 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,0,$11,clock_timestamp())`,
 			WebhookDeliveryPending, defaultWebhookMaxAttempts); err != nil {
 			return err
 		}
+		if _, _, err := scheduler.Enqueue(ctx, tx, scheduler.EnqueueInput{
+			Kind:      KindApprovalWebhook,
+			Env:       project,
+			DedupeKey: deliveryID,
+			Payload:   webhookTaskPayload{DeliveryID: deliveryID},
+		}); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-// ProcessPendingWebhookDelivery claims one due approval webhook delivery, verifies
-// outbound SSRF policy again at send time, signs the HTTP request with HMAC-SHA256
-// per 方案 5.7, sends without following redirects, and records the result or retry backoff.
-func (s *Service) ProcessPendingWebhookDelivery(ctx context.Context) (bool, error) {
-	tx, err := s.DB.BeginTx(ctx, nil)
+// ProducePendingWebhookDeliveries scans due pending webhook rows and ensures
+// each has an active task in scheduler_tasks (covering direct DB rows or manual retries).
+func ProducePendingWebhookDeliveries(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, `SELECT id, project_id
+FROM approval_webhook_deliveries
+WHERE status=$1 AND next_attempt_at <= clock_timestamp()
+ORDER BY next_attempt_at ASC, id ASC
+LIMIT 200`, WebhookDeliveryPending)
 	if err != nil {
-		return false, err
+		return err
 	}
-	defer tx.Rollback()
+	type dueRow struct {
+		id      string
+		project string
+	}
+	var due []dueRow
+	for rows.Next() {
+		var r dueRow
+		if err := rows.Scan(&r.id, &r.project); err != nil {
+			rows.Close()
+			return err
+		}
+		due = append(due, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	for _, r := range due {
+		_, created, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
+			Kind:      KindApprovalWebhook,
+			Env:       r.project,
+			DedupeKey: r.id,
+			Payload:   webhookTaskPayload{DeliveryID: r.id},
+		})
+		if err != nil {
+			return err
+		}
+		if !created {
+			_, _ = db.ExecContext(ctx, `UPDATE scheduler_tasks
+SET run_after=clock_timestamp(), updated_at=clock_timestamp()
+WHERE kind=$1 AND env=$2 AND dedupe_key=$3 AND state='queued' AND run_after > clock_timestamp()`,
+				KindApprovalWebhook, r.project, r.id)
+		}
+	}
+	return nil
+}
+
+// DeliverWebhookTask executes one claimed approval.webhook scheduler task.
+// Before sending the outbound HTTP request it commits StartExternal; if an earlier
+// worker crashed after StartExternal without recording the result, this attempt
+// parks both the delivery and the scheduler task in "reconcile" ("待核对") without
+// sending a duplicate webhook request (方案 3.8, P4-16).
+func (s *Service) DeliverWebhookTask(ctx context.Context, task *scheduler.Task) error {
+	var tp webhookTaskPayload
+	if err := json.Unmarshal(task.Payload, &tp); err != nil || strings.TrimSpace(tp.DeliveryID) == "" {
+		return task.Fail(ctx, s.DB, errors.New("审批 Webhook 投递任务缺少投递编号"))
+	}
+	id := strings.TrimSpace(tp.DeliveryID)
 
 	var (
-		id          string
+		status      string
 		channelID   string
 		event       string
 		targetURL   string
@@ -258,91 +348,172 @@ func (s *Service) ProcessPendingWebhookDelivery(ctx context.Context) (bool, erro
 		attempts    int
 		maxAttempts int
 	)
-	err = tx.QueryRowContext(ctx, `
-SELECT id, channel_id, event, target_url, secret_enc, payload, attempts, max_attempts
+	err := s.DB.QueryRowContext(ctx, `
+SELECT status, channel_id, event, target_url, secret_enc, payload, attempts, max_attempts
 FROM approval_webhook_deliveries
-WHERE status=$1 AND next_attempt_at <= clock_timestamp()
-ORDER BY next_attempt_at, id
-LIMIT 1
-FOR UPDATE SKIP LOCKED`, WebhookDeliveryPending).
-		Scan(&id, &channelID, &event, &targetURL, &secretEnc, &payload, &attempts, &maxAttempts)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+WHERE id=$1`, id).Scan(&status, &channelID, &event, &targetURL, &secretEnc, &payload, &attempts, &maxAttempts)
+	if errors.Is(err, sql.ErrNoRows) || status != WebhookDeliveryPending {
+		return task.CompleteDB(ctx, s.DB)
 	}
 	if err != nil {
-		return false, err
-	}
-	nextAttemptNum := attempts + 1
-	// Hold a 60-second in-flight lease and release DB transaction before outbound network I/O.
-	if _, err := tx.ExecContext(ctx, `
-UPDATE approval_webhook_deliveries
-SET attempts=$2, next_attempt_at=clock_timestamp()+interval '60 seconds', updated_at=clock_timestamp()
-WHERE id=$1`, id, nextAttemptNum); err != nil {
-		return false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return false, err
+		return err
 	}
 
-	statusCode, deliverErr := s.deliverOneWebhook(ctx, id, channelID, event, targetURL, secretEnc, payload)
+	// An earlier worker recorded an outbound request reference and died before committing the outcome.
+	if task.ExternalRef != "" {
+		reason := "上次外部投递结果未知（" + task.ExternalRef + "），已转待核对且未重复发送"
+		tx, err := s.DB.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err := tx.ExecContext(ctx, `
+UPDATE approval_webhook_deliveries
+SET status=$2, last_error=$3, updated_at=clock_timestamp()
+WHERE id=$1 AND status=$4`, id, WebhookDeliveryReconcile, reason, WebhookDeliveryPending); err != nil {
+			return err
+		}
+		if err := task.Reconcile(ctx, tx, reason); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+
+	// Pre-send validation (SSRF check and secret decryption) happens BEFORE StartExternal,
+	// so local rejection never looks like an uncertain outbound request.
+	req, reqCancel, prepErr := s.prepareWebhookRequest(ctx, id, channelID, event, targetURL, secretEnc, payload)
+	if prepErr != nil {
+		return s.commitWebhookFailureTx(ctx, task, id, attempts, maxAttempts, 0, prepErr, false)
+	}
+	defer reqCancel()
+
+	ref := fmt.Sprintf("webhook:%s:try-%d", id, attempts+1)
+	if err := task.StartExternal(ctx, s.DB, ref); err != nil {
+		return err
+	}
+
+	statusCode, deliverErr := s.sendPreparedWebhook(req)
 	if deliverErr == nil {
-		_, err := s.DB.ExecContext(ctx, `
+		tx, err := s.DB.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err := tx.ExecContext(ctx, `
 UPDATE approval_webhook_deliveries
-SET status=$2, last_status_code=$3, last_error='', delivered_at=clock_timestamp(), updated_at=clock_timestamp()
-WHERE id=$1`, id, WebhookDeliveryDelivered, statusCode)
-		return true, err
+SET status=$2, attempts=$3, last_status_code=$4, last_error='', delivered_at=clock_timestamp(), updated_at=clock_timestamp()
+WHERE id=$1`, id, WebhookDeliveryDelivered, attempts+1, statusCode); err != nil {
+			return err
+		}
+		if err := task.Complete(ctx, tx); err != nil {
+			return err
+		}
+		return tx.Commit()
 	}
+	return s.commitWebhookFailureTx(ctx, task, id, attempts, maxAttempts, statusCode, deliverErr, true)
+}
 
-	errMsg := strings.TrimSpace(deliverErr.Error())
+func (s *Service) commitWebhookFailureTx(ctx context.Context, task *scheduler.Task, id string, attempts, maxAttempts, statusCode int, cause error, clearExternal bool) error {
+	nextAttemptNum := attempts + 1
+	errMsg := strings.TrimSpace(cause.Error())
 	if len(errMsg) > 500 {
 		errMsg = errMsg[:500]
 	}
-	if nextAttemptNum >= maxAttempts {
-		_, err := s.DB.ExecContext(ctx, `
-UPDATE approval_webhook_deliveries
-SET status=$2, last_status_code=$3, last_error=$4, updated_at=clock_timestamp()
-WHERE id=$1`, id, WebhookDeliveryFailed, statusCode, errMsg)
-		return true, err
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	backoffSec := int(webhookRetryBackoff(nextAttemptNum).Seconds())
-	_, err = s.DB.ExecContext(ctx, `
+	defer tx.Rollback()
+
+	if nextAttemptNum >= maxAttempts {
+		if _, err := tx.ExecContext(ctx, `
 UPDATE approval_webhook_deliveries
-SET status=$2, last_status_code=$3, last_error=$4,
-    next_attempt_at=clock_timestamp()+($5 * interval '1 second'),
+SET status=$2, attempts=$3, last_status_code=$4, last_error=$5, updated_at=clock_timestamp()
+WHERE id=$1`, id, WebhookDeliveryFailed, nextAttemptNum, statusCode, errMsg); err != nil {
+			return err
+		}
+		if err := task.Fail(ctx, tx, cause); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+
+	backoff := webhookRetryBackoff(nextAttemptNum)
+	backoffSec := int(backoff.Seconds())
+	if _, err := tx.ExecContext(ctx, `
+UPDATE approval_webhook_deliveries
+SET status=$2, attempts=$3, last_status_code=$4, last_error=$5,
+    next_attempt_at=clock_timestamp()+($6 * interval '1 second'),
     updated_at=clock_timestamp()
-WHERE id=$1`, id, WebhookDeliveryPending, statusCode, errMsg, backoffSec)
+WHERE id=$1`, id, WebhookDeliveryPending, nextAttemptNum, statusCode, errMsg, backoffSec); err != nil {
+		return err
+	}
+	if clearExternal {
+		if err := task.RetryClearExternal(ctx, tx, backoff, cause); err != nil {
+			return err
+		}
+	} else {
+		if err := task.Retry(ctx, tx, backoff, cause); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ProcessPendingWebhookDelivery synchronizes due webhook rows into the unified
+// scheduler and claims & executes one due approval.webhook task.
+func (s *Service) ProcessPendingWebhookDelivery(ctx context.Context) (bool, error) {
+	if err := ProducePendingWebhookDeliveries(ctx, s.DB); err != nil {
+		return false, err
+	}
+	kind := scheduler.Kind{
+		Name:         KindApprovalWebhook,
+		PollInterval: time.Second,
+		Lease:        30 * time.Second,
+		PerEnv:       4,
+	}
+	task, err := scheduler.Claim(ctx, s.DB, kind, "approval-webhook-direct")
+	if err != nil || task == nil {
+		return false, err
+	}
+	err = scheduler.Work(ctx, s.DB, task, s.DeliverWebhookTask)
 	return true, err
 }
 
-func (s *Service) deliverOneWebhook(ctx context.Context, deliveryID, channelID, event, targetURL string, secretEnc, payload []byte) (int, error) {
+func (s *Service) prepareWebhookRequest(ctx context.Context, deliveryID, channelID, event, targetURL string, secretEnc, payload []byte) (*http.Request, context.CancelFunc, error) {
 	if err := s.validateWebhookURL(ctx, targetURL); err != nil {
-		return 0, fmt.Errorf("Webhook 目标地址被出站安全策略拒绝: %w", err)
+		return nil, nil, fmt.Errorf("Webhook 目标地址被出站安全策略拒绝: %w", err)
 	}
 	masterKey, err := effectiveApprovalCredentialKey(s.CredentialKey)
 	if err != nil {
-		return 0, fmt.Errorf("审批 Webhook 凭据密钥配置无效: %w", err)
+		return nil, nil, fmt.Errorf("审批 Webhook 凭据密钥配置无效: %w", err)
 	}
 	if len(secretEnc) == 0 {
-		return 0, errors.New("审批 Webhook 缺少加密签名密钥")
+		return nil, nil, errors.New("审批 Webhook 缺少加密签名密钥")
 	}
 	secret, err := keyring.OpenCredential(masterKey, webhookChannelSecretOwner(channelID), secretEnc)
 	if err != nil || strings.TrimSpace(secret) == "" {
-		return 0, errors.New("无法解密审批 Webhook 签名密钥")
+		return nil, nil, errors.New("无法解密审批 Webhook 签名密钥")
 	}
 
 	reqCtx, cancel := context.WithTimeout(ctx, defaultWebhookTimeout)
-	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, targetURL, bytes.NewReader(payload))
 	if err != nil {
-		return 0, fmt.Errorf("构造 Webhook 请求失败: %w", err)
+		cancel()
+		return nil, nil, fmt.Errorf("构造 Webhook 请求失败: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Hiops-Event", event)
 	req.Header.Set("X-Hiops-Delivery", deliveryID)
+	req.Header.Set("X-Hiops-Idempotency-Key", deliveryID)
 	dateHdr, sigHex := httpx.SignHiopsHMACSHA256(req, payload, secret, time.Now())
 	req.Header.Set(httpx.HiopsDateHeader, dateHdr)
 	req.Header.Set(httpx.HiopsSignatureHeader, sigHex)
+	return req, cancel, nil
+}
 
+func (s *Service) sendPreparedWebhook(req *http.Request) (int, error) {
 	resp, err := s.webhookHTTPClient().Do(req)
 	if err != nil {
 		return 0, err

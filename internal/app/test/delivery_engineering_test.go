@@ -11,6 +11,7 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
+	"hiops/internal/delivery/engineering"
 	"hiops/internal/deploy"
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/httpx"
@@ -156,9 +157,12 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	if e = db.QueryRow("SELECT status FROM legacy_deploy_service_log WHERE id='iac'").Scan(&iacStatus); e != nil || iacStatus != "fail" {
 		t.Fatalf("retired iac deploy must fail closed, got %q (%v)", iacStatus, e)
 	}
-	// Native self-hosted service checks execute on start & test stages with zero external providers.
+	// Native self-hosted service checks execute via the unified engineering.check worker with zero external providers.
 	call("POST", "/start/start/single?"+project+"&deployLevel=M2&id=one", nil, admin, true)
 	work(again, true)
+	if didCheck, cerr := again.ProcessEngineeringCheck(ctx); cerr != nil || !didCheck {
+		t.Fatalf("expected engineering.check worker to execute start check: did=%v err=%v", didCheck, cerr)
+	}
 	if probes.Load() != 1 {
 		t.Fatal("missing native platform HTTP start check", probes.Load())
 	}
@@ -178,6 +182,9 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	call("POST", "/start/start/batch?"+project+"&deployLevel=M2", []string{"one", "two"}, admin, true)
 	for range 2 {
 		work(again, true)
+		if didCheck, cerr := again.ProcessEngineeringCheck(ctx); cerr != nil || !didCheck {
+			t.Fatalf("expected engineering.check worker to execute batch start check: did=%v err=%v", didCheck, cerr)
+		}
 	}
 	if probes.Load() != 3 {
 		t.Fatal("batch did not execute both startup service checks", probes.Load())
@@ -235,9 +242,16 @@ func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 		}
 		return out
 	}
+	scheduleAndDrain := func() {
+		t.Helper()
+		call("schedule", nil, true)
+		if _, err := s.SchedulerRunner().DrainKind(ctx, engineering.KindEngineeringRun, 4); err != nil {
+			t.Fatalf("drain engineering.run after async schedule: %v", err)
+		}
+	}
 	call("start?projectId=eng", nil, true)
-	call("schedule", nil, true)
-	call("schedule", nil, true)
+	scheduleAndDrain()
+	scheduleAndDrain()
 	var release string
 	if e = db.QueryRow("SELECT callback_parameter::jsonb->>'releaseId' FROM legacy_deploy_service_log WHERE id='service'").Scan(&release); e != nil || release == "" {
 		t.Fatal(release, e)
@@ -259,7 +273,7 @@ func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 	}
 	cancelledRelease := release
 	call("retry?id=service", nil, true)
-	call("schedule", nil, true)
+	scheduleAndDrain()
 	if e = db.QueryRow("SELECT callback_parameter::jsonb->>'releaseId' FROM legacy_deploy_service_log WHERE id='service'").Scan(&release); e != nil ||
 		release == "" || release == cancelledRelease {
 		t.Fatal("permitted retry did not create a distinct deployment", release, e)
@@ -327,11 +341,11 @@ func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 		t.Fatalf("node bytes %v %v %v", installedFile, installedConfig, e)
 	}
 	call("dialingtest?id=service", nil, true)
-	call("schedule", nil, true)
+	scheduleAndDrain()
 	call("dialingstart?id=service", nil, true)
-	call("schedule", nil, true)
+	scheduleAndDrain()
 	call("dialingtest/all?projectId=eng", nil, true)
-	call("schedule", nil, true)
+	scheduleAndDrain()
 	call("retry/batch", []string{"service", "missing-service"}, false)
 	var n int
 	if e = db.QueryRow("SELECT count(*) FROM " + store.LegacyTablePrefix + "engineering_runs WHERE ended IS NULL").Scan(&n); e != nil || n != 1 {
@@ -810,6 +824,9 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 			_, err := s.ProcessEngineering(ctx)
 			if err != nil {
 				t.Fatalf("processEngineering(%s): %v", stage, err)
+			}
+			if _, cerr := s.ProcessEngineeringCheck(ctx); cerr != nil {
+				t.Fatalf("processEngineeringCheck(%s): %v", stage, cerr)
 			}
 			var st, doc string
 			col := "start_result"

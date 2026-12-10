@@ -175,8 +175,10 @@ func Run(args []string, stdout io.Writer) error {
 func startServiceWorkers(parent context.Context, mode string, srv *app.Server) func() {
 	ctx, cancel := context.WithCancel(parent)
 	var workers sync.WaitGroup
-	workers.Go(func() { software.RunDownloadStageReaper(ctx) })
-	if mode != "api" {
+	if mode == "api" {
+		// In api-only mode DB schedulers are disabled, so keep the host-local stage reaper active.
+		workers.Go(func() { software.RunDownloadStageReaper(ctx) })
+	} else {
 		workers.Go(func() { srv.RunSchedulers(ctx) })
 	}
 	return func() { cancel(); workers.Wait() }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/httpx"
+	"hiops/internal/scheduler"
 	"hiops/internal/store"
 )
 
@@ -28,7 +29,16 @@ func (s *Service) registerEngineeringServices(m *http.ServeMux) {
 			case "start":
 				err = s.enableEngineeringSchedule(ctx, q.Get("projectId"), user)
 			case "schedule":
-				_, err = s.processEngineering(ctx)
+				var taskID int64
+				taskID, _, err = scheduler.Enqueue(ctx, s.DB, scheduler.EnqueueInput{
+					Kind:      KindEngineeringRun,
+					Env:       s.legacyProject(),
+					DedupeKey: "poll:" + s.legacyProject(),
+					Payload:   map[string]any{"trigger": "manual", "actor": user},
+				})
+				if err == nil {
+					out = map[string]any{"queued": true, "taskId": taskID}
+				}
 			case "dialingtest/all":
 				err = s.testAllEngineeringServices(ctx, q.Get("projectId"), user)
 			case "goon":

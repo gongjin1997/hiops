@@ -151,6 +151,7 @@ const incidentSources = `WITH sources AS MATERIALIZED (
  UNION ALL SELECT 'uncertain',t.id,n.name FROM relay_release_tasks t JOIN relay_releases r ON r.id=t.release_id JOIN nodes n ON n.id=t.node_id WHERE r.project_id=$1 AND t.result_uncertain
  UNION ALL SELECT 'workflow',r.id,t.name FROM flow_runs r JOIN flow_templates t ON(t.project_id,t.id)=(r.project_id,r.template) WHERE r.project_id=$1 AND r.state='failed' AND r.ended_at>=now()-interval '7 days'
  UNION ALL SELECT 'api',route,route FROM api_minute_stats WHERE project_id=$1 AND minute>=now()-interval '5 minutes' GROUP BY route HAVING SUM(server_errors)>=3
+ UNION ALL SELECT 'service_check',id,'服务检查连续失败：'||name FROM observe_checks WHERE project_id=$1 AND status='active' AND consecutive_failures>=alert_after_failures
  ), detected AS (
  INSERT INTO ops_incidents(project_id,kind,source_id,name) SELECT $1,kind,source_id,name FROM sources
  ON CONFLICT(project_id,kind,source_id) WHERE source_resolved_at IS NULL DO UPDATE SET last_seen=now(),name=EXCLUDED.name
@@ -174,6 +175,13 @@ func (s *Service) SyncIncidents(ctx context.Context, p string) error {
 	}
 	return tx.Commit()
 }
+
+// SweepIncidents synchronizes operational incidents across all environments and
+// trims short-lived rate and API telemetry counters.
+func (s *Service) SweepIncidents(ctx context.Context) error {
+	return s.sweepIncidents(ctx)
+}
+
 func (s *Service) sweepIncidents(ctx context.Context) error {
 	rows, e := s.DB.QueryContext(ctx, "SELECT id FROM projects ORDER BY id")
 	if e != nil {

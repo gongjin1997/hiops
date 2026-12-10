@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
@@ -210,73 +209,23 @@ func (s *Service) RunPlatformCheck(ctx context.Context, project, checkID, trigge
 }
 
 // RecordCheckRun persists a completed check run and its item results, optionally updating
-// the parent check's consecutive failure counter and incident state.
+// the parent check's consecutive failure counter, metrics, and incident state.
 func (s *Service) RecordCheckRun(ctx context.Context, run CheckRun, checkDef *CheckDefinition) (CheckRun, error) {
-	if run.ID == "" {
-		run.ID = "run_" + store.UID()[:16]
-	}
-	if run.StartedAt.IsZero() {
-		run.StartedAt = time.Now()
-	}
-	if run.FinishedAt == nil {
-		now := time.Now()
-		run.FinishedAt = &now
-	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return CheckRun{}, err
 	}
 	defer tx.Rollback()
 
-	var checkIDArg any
-	if run.CheckID != "" {
-		checkIDArg = run.CheckID
+	var defs []CheckDefinition
+	if checkDef != nil && checkDef.ID != "" {
+		defs = []CheckDefinition{*checkDef}
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO observe_check_runs(
- id,project_id,check_id,trigger_type,trigger_ref,status,total_items,passed_items,pass_rate,summary,started_by,started_at,finished_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-		run.ID, run.ProjectID, checkIDArg, run.TriggerType, run.TriggerRef, run.Status,
-		run.TotalItems, run.PassedItems, run.PassRate, run.Summary, run.StartedBy, run.StartedAt, run.FinishedAt); err != nil {
+	saved, err := RecordCheckRunTx(ctx, tx, run, defs)
+	if err != nil {
 		return CheckRun{}, err
 	}
-
-	for i := range run.Results {
-		res := &run.Results[i]
-		res.RunID = run.ID
-		if res.CheckedAt.IsZero() {
-			res.CheckedAt = *run.FinishedAt
-		}
-		detailRaw, err := json.Marshal(res.Detail)
-		if err != nil || len(res.Detail) == 0 {
-			detailRaw = []byte("{}")
-		}
-		if err = tx.QueryRowContext(ctx, `INSERT INTO observe_check_results(
- run_id,check_id,check_name,check_type,executor,target_host,attempt,verdict,duration_ms,status_code,message,detail,checked_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
-			run.ID, res.CheckID, res.CheckName, res.CheckType, res.Executor, res.TargetHost, res.Attempt,
-			res.Verdict, res.DurationMS, res.StatusCode, res.Message, detailRaw, res.CheckedAt).Scan(&res.ID); err != nil {
-			return CheckRun{}, err
-		}
-	}
-
-	if checkDef != nil && checkDef.ID != "" {
-		var failures int
-		if run.Status == VerdictPassed {
-			failures = 0
-		} else if run.Status == VerdictFailed || run.Status == VerdictTimeout {
-			failures = checkDef.ConsecutiveFailures + 1
-		} else {
-			failures = checkDef.ConsecutiveFailures
-		}
-		if _, err = tx.ExecContext(ctx, `UPDATE observe_checks SET consecutive_failures=$3,last_verdict=$4,last_run_at=$5,updated_at=now() WHERE project_id=$1 AND id=$2`,
-			run.ProjectID, checkDef.ID, failures, run.Status, *run.FinishedAt); err != nil {
-			return CheckRun{}, err
-		}
-		if err = syncCheckIncident(ctx, tx, *checkDef, run.Status, failures); err != nil {
-			return CheckRun{}, err
-		}
-	}
-	return run, tx.Commit()
+	return saved, tx.Commit()
 }
 
 func syncCheckIncident(ctx context.Context, tx *sql.Tx, def CheckDefinition, verdict string, consecutiveFailures int) error {
@@ -374,6 +323,7 @@ func (s *Service) registerCheckRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/checks/{checkId}/run", Permission: iam.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleRunCheck)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-runs", Permission: iam.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleListCheckRuns)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-runs/{runId}", Permission: iam.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleGetCheckRun)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-metrics", Permission: iam.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleReadCheckMetrics)
 }
 
 func (s *Service) handleListChecks(w http.ResponseWriter, r *http.Request) {
