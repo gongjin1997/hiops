@@ -15,6 +15,7 @@ import (
 	"hiops/internal/delivery"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
+	"hiops/internal/node/saltjob"
 )
 
 func newMockSaltV535Master(t *testing.T, pingResults map[string]bool, wheelKeys map[string][]string) (*httptest.Server, *sync.Mutex, map[string][]byte) {
@@ -258,25 +259,32 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 		t.Fatalf("expected 32-hex jid, got: %+v", copyOut)
 	}
 
-	// Poll jobs.lookup_jid until Success!
-	deadline := time.Now().Add(10 * time.Second)
-	status := ""
-	for time.Now().Before(deadline) {
-		var lookOut portalInput
-		identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", portalInput{
-			"type":   "salt",
-			"client": "runner",
-			"fun":    "jobs.lookup_jid",
-			"jid":    jid,
-			"token":  token,
-		}, admin, 200, &lookOut)
-		m := lookOut["return"].([]any)[0].(map[string]any)
-		if sVal, ok := m["host-b"].(string); ok && sVal != "Running" {
-			status = sVal
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
+	// Verify cross-master copy is durably queued in scheduler_tasks (stays Running
+	// until unified scheduler executes it, surviving restarts; Issue 20).
+	var pendingOut portalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", portalInput{
+		"type":   "salt",
+		"client": "runner",
+		"fun":    "jobs.lookup_jid",
+		"jid":    jid,
+		"token":  token,
+	}, admin, 200, &pendingOut)
+	if st, _ := pendingOut["return"].([]any)[0].(map[string]any)["host-b"].(string); st != "Running" {
+		t.Fatalf("expected remote copy to remain Running until scheduler claims task, got %q", st)
 	}
+	if worked, err := s.SchedulerRunner().ProcessKindOnce(t.Context(), saltjob.KindSaltRemoteCopy); err != nil || !worked {
+		t.Fatalf("scheduler failed to execute %s task: worked=%t err=%v", saltjob.KindSaltRemoteCopy, worked, err)
+	}
+
+	var lookOut portalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", portalInput{
+		"type":   "salt",
+		"client": "runner",
+		"fun":    "jobs.lookup_jid",
+		"jid":    jid,
+		"token":  token,
+	}, admin, 200, &lookOut)
+	status, _ := lookOut["return"].([]any)[0].(map[string]any)["host-b"].(string)
 	if status != "Success" {
 		t.Fatalf("expected remote copy status=Success on host-b, got %q", status)
 	}

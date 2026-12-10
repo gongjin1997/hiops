@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"runtime/debug"
 	"strings"
 	"time"
 )
@@ -15,12 +17,17 @@ import (
 var ErrLeaseLost = errors.New("任务租约已失效，结果不能写入")
 
 // Kind describes one registered class of background task.
+// DefaultMaxAttempts sets a default retry ceiling for per-object task kinds when
+// EnqueueInput.MaxAttempts is 0. Environment-wide polling kinds (poll:<env>) must
+// leave DefaultMaxAttempts at 0 so errors are isolated to individual business objects
+// instead of halting the environment queue (方案 3.8, 问题 20 & 27).
 type Kind struct {
-	Name         string
-	PollInterval time.Duration
-	Lease        time.Duration
-	PerEnv       int
-	Workers      int
+	Name               string
+	PollInterval       time.Duration
+	Lease              time.Duration
+	PerEnv             int
+	Workers            int
+	DefaultMaxAttempts int
 }
 
 func (k Kind) normalized() (Kind, error) {
@@ -213,6 +220,25 @@ func Claim(ctx context.Context, db *sql.DB, kind Kind, owner string) (*Task, err
 		k.Name); err != nil {
 		return nil, err
 	}
+	// Mark any per-object tasks that already exhausted max attempts (e.g. crashed
+	// on their final attempt) as permanently failed so they never re-claim and
+	// show up accurately in /api/v1/system/scheduler/status (问题 20 & 27).
+	res, err := tx.ExecContext(ctx, `UPDATE scheduler_tasks
+SET state='failed',
+    lease_owner=NULL,
+    lease_until=NULL,
+    finished_at=clock_timestamp(),
+    last_error=CASE WHEN last_error='' THEN '达到最大重试次数（需人工处理）' ELSE last_error END,
+    updated_at=clock_timestamp()
+WHERE kind=$1
+  AND (CASE WHEN max_attempts > 0 THEN max_attempts ELSE $2 END) > 0
+  AND attempts >= (CASE WHEN max_attempts > 0 THEN max_attempts ELSE $2 END)
+  AND (state='queued' OR (state='running' AND lease_until < clock_timestamp()))`,
+		k.Name, k.DefaultMaxAttempts)
+	if err != nil {
+		return nil, err
+	}
+	failedExhausted, _ := res.RowsAffected()
 	t := &Task{Kind: k.Name, kind: k}
 	var dedupe sql.NullString
 	err = tx.QueryRowContext(ctx, `UPDATE scheduler_tasks t
@@ -227,16 +253,23 @@ WHERE t.id = (
   WHERE c.kind=$1
     AND c.run_after <= clock_timestamp()
     AND (c.state='queued' OR (c.state='running' AND c.lease_until < clock_timestamp()))
+    AND ((CASE WHEN c.max_attempts > 0 THEN c.max_attempts ELSE $5 END) <= 0
+         OR c.attempts < (CASE WHEN c.max_attempts > 0 THEN c.max_attempts ELSE $5 END))
     AND (SELECT count(*) FROM scheduler_tasks r
          WHERE r.kind=c.kind AND r.env=c.env AND r.state='running' AND r.lease_until >= clock_timestamp()) < $4
   ORDER BY c.run_after ASC, c.id ASC
   LIMIT 1
   FOR UPDATE SKIP LOCKED
 )
-RETURNING t.id, t.env, t.dedupe_key, t.payload, t.attempts, t.max_attempts, COALESCE(t.external_ref, ''), t.last_error`,
-		k.Name, owner, millis(k.Lease), k.PerEnv).Scan(
+RETURNING t.id, t.env, t.dedupe_key, t.payload, t.attempts, CASE WHEN t.max_attempts > 0 THEN t.max_attempts ELSE $5 END, COALESCE(t.external_ref, ''), t.last_error`,
+		k.Name, owner, millis(k.Lease), k.PerEnv, k.DefaultMaxAttempts).Scan(
 		&t.ID, &t.Env, &dedupe, &t.Payload, &t.Attempt, &t.MaxAttempts, &t.ExternalRef, &t.LastError)
 	if errors.Is(err, sql.ErrNoRows) {
+		if failedExhausted > 0 {
+			if cErr := tx.Commit(); cErr != nil {
+				return nil, cErr
+			}
+		}
 		return nil, nil
 	}
 	if err != nil {
@@ -409,9 +442,20 @@ func Work(ctx context.Context, db *sql.DB, t *Task, handle func(context.Context,
 		}
 	}()
 
-	err := handle(workCtx, t)
-	close(done)
-	<-stopped
+	err := func() (runErr error) {
+		defer func() {
+			close(done)
+			<-stopped
+		}()
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.Printf("scheduler panic kind=%s env=%s task=%d attempt=%d panic=%v\n%s",
+					t.Kind, t.Env, t.ID, t.Attempt, rec, debug.Stack())
+				runErr = fmt.Errorf("任务执行 panic（task=%d kind=%s env=%s）: %v", t.ID, t.Kind, t.Env, rec)
+			}
+		}()
+		return handle(workCtx, t)
+	}()
 
 	if cause := context.Cause(workCtx); errors.Is(cause, ErrLeaseLost) {
 		return cause

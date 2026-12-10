@@ -13,7 +13,12 @@ import (
 	"time"
 
 	"hiops/internal/node/salt"
+	"hiops/internal/scheduler"
 )
+
+// KindSaltRemoteCopy is the unified scheduler task kind for cross-master verified
+// file.remote_copy jobs (方案 3.8, 问题 20).
+const KindSaltRemoteCopy = "node.salt_remote_copy"
 
 const saltRemoteCopyDocFamily = "salt_remote_copy_t"
 const saltRemoteCopyDocTable = "deploy_stack_tasks"
@@ -24,9 +29,11 @@ func validSaltSelector(value string) bool {
 
 type saltRemoteCopyRecord struct {
 	JID         string            `json:"jid"`
+	Env         string            `json:"env,omitempty"`
 	AppID       string            `json:"appId"`
 	Actor       string            `json:"actor"`
 	Src         string            `json:"src"`
+	SrcGrant    string            `json:"srcGrant,omitempty"`
 	SrcFileName string            `json:"srcFileName"`
 	TgtFileName string            `json:"tgtFileName"`
 	Targets     []string          `json:"targets"`
@@ -34,6 +41,11 @@ type saltRemoteCopyRecord struct {
 	Statuses    map[string]string `json:"statuses"`
 	CreatedAt   string            `json:"createdAt"`
 	UpdatedAt   string            `json:"updatedAt"`
+}
+
+type saltRemoteCopyPayload struct {
+	JID   string `json:"jid"`
+	AppID string `json:"appId"`
 }
 
 func randomSaltJIDHex() string {
@@ -299,9 +311,11 @@ func (a originalAgentAPI) saltRemoteCopyAction(w http.ResponseWriter, r *http.Re
 	now := time.Now().UTC().Format(time.RFC3339)
 	rec := saltRemoteCopyRecord{
 		JID:         jid,
+		Env:         env,
 		AppID:       app,
 		Actor:       actor,
 		Src:         srcName,
+		SrcGrant:    srcTarget.Grant,
 		SrcFileName: srcPath,
 		TgtFileName: tgtPath,
 		Targets:     append([]string(nil), targetNames...),
@@ -319,48 +333,145 @@ func (a originalAgentAPI) saltRemoteCopyAction(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	// Execute real cross-master verified copy asynchronously and persist terminal status to PG.
-	backend := a.salt
-	db := a.server.DB
-	go func(record saltRemoteCopyRecord, src salt.SaltTarget, dsts []salt.SaltTarget, names []string) {
-		bgCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		setAllFail := func(msg string) {
-			for _, n := range names {
-				record.Statuses[n] = msg
-			}
-			record.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-			_ = saveSaltRemoteCopyRecord(bgCtx, db, record)
-		}
-		exists, existsErr := backend.RegisteredFileExists(bgCtx, src, record.SrcFileName)
-		if existsErr != nil {
-			setAllFail("Fail:检查源文件是否存在," + existsErr.Error())
-			return
-		}
-		if !exists {
-			setAllFail("Fail:file.file_exists is false")
-			return
-		}
-		payload, digest, collectErr := backend.CollectRegisteredFileForRemoteCopy(bgCtx, src, record.SrcFileName)
-		if collectErr != nil {
-			setAllFail("Fail:源主机文件读取失败," + collectErr.Error())
-			return
-		}
-		for i, dst := range dsts {
-			name := names[i]
-			if writeErr := backend.WriteRegisteredFileBytes(bgCtx, dst, record.TgtFileName, payload, digest); writeErr != nil {
-				record.Statuses[name] = "Fail:目标主机写入失败," + writeErr.Error()
-			} else {
-				record.Statuses[name] = "Success"
-			}
-		}
-		record.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-		_ = saveSaltRemoteCopyRecord(bgCtx, db, record)
-	}(rec, srcTarget, dstTargets, append([]string(nil), targetNames...))
+	// Schedule durable cross-master verified copy on the unified scheduler so
+	// restarts never leave records orphaned in Running state (方案 3.8, 问题 20).
+	if _, _, err := scheduler.Enqueue(ctx, a.server.controlDB(), scheduler.EnqueueInput{
+		Kind:        KindSaltRemoteCopy,
+		Env:         env,
+		DedupeKey:   "remote-copy:" + jid,
+		Payload:     saltRemoteCopyPayload{JID: jid, AppID: app},
+		MaxAttempts: 5,
+	}); err != nil {
+		originalAgentFailure(w, err)
+		return
+	}
 
 	a.server.recordLegacyAudit(r, "legacy.salt.remote_copy", jid)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, portalInput{"return": []portalInput{{"jid": jid, "minions": targetNames}}})
+}
+
+// RunSaltRemoteCopyTask executes one scheduled cross-master verified file copy task.
+// Safe across restarts: reloads the durable record from PG, re-resolves Salt targets
+// from DB, skips targets already settled, and marks remaining targets failed if
+// max attempts are exhausted.
+func (s *Service) RunSaltRemoteCopyTask(ctx context.Context, task *scheduler.Task) error {
+	var p saltRemoteCopyPayload
+	if err := json.Unmarshal(task.Payload, &p); err != nil || strings.TrimSpace(p.JID) == "" {
+		return task.Fail(ctx, s.controlDB(), errors.New("跨主控复制任务缺少作业编号"))
+	}
+	app := strings.TrimSpace(p.AppID)
+	if app == "" {
+		app = s.legacyAppID()
+	}
+	var raw []byte
+	err := s.DB.QueryRowContext(ctx,
+		`SELECT payload FROM `+saltRemoteCopyDocTable+` WHERE family=$1 AND id=$2 AND payload->>'appId'=$3`,
+		saltRemoteCopyDocFamily, p.JID, app).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return task.CompleteDB(ctx, s.controlDB())
+	}
+	if err != nil {
+		return err
+	}
+	var record saltRemoteCopyRecord
+	if err := json.Unmarshal(raw, &record); err != nil {
+		return task.Fail(ctx, s.controlDB(), fmt.Errorf("跨主控复制记录格式无效（%s）：%w", p.JID, err))
+	}
+	pendingNames := make([]string, 0, len(record.Targets))
+	for _, n := range record.Targets {
+		if record.Statuses[n] == "" || record.Statuses[n] == "Running" {
+			pendingNames = append(pendingNames, n)
+		}
+	}
+	if len(pendingNames) == 0 {
+		return task.CompleteDB(ctx, s.controlDB())
+	}
+
+	setRemainingFail := func(msg string) error {
+		for _, n := range pendingNames {
+			if record.Statuses[n] == "" || record.Statuses[n] == "Running" {
+				record.Statuses[n] = msg
+			}
+		}
+		record.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		return saveSaltRemoteCopyRecord(ctx, s.DB, record)
+	}
+
+	env := strings.TrimSpace(record.Env)
+	if env == "" {
+		env = s.legacyProject()
+	}
+
+	var srcTarget salt.SaltTarget
+	dstTargets := make([]salt.SaltTarget, 0, len(pendingNames))
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	resolveErr := s.withSaltFileTables(ctx, tx, func(control string) error {
+		srcFound, e := salt.SaltTargets(ctx, tx, control, env, app, record.Src)
+		if e != nil {
+			return e
+		}
+		if len(srcFound) != 1 || (record.SrcGrant != "" && srcFound[0].Grant != record.SrcGrant) {
+			return errors.New("源主机归属已变化或不可用")
+		}
+		srcTarget = srcFound[0]
+		for _, name := range pendingNames {
+			found, e := salt.SaltTargets(ctx, tx, control, env, app, name)
+			if e != nil {
+				return e
+			}
+			if len(found) != 1 || (record.TargetGrant[name] != "" && found[0].Grant != record.TargetGrant[name]) {
+				return fmt.Errorf("目标主机 %s 归属已变化或不可用", name)
+			}
+			dstTargets = append(dstTargets, found[0])
+		}
+		return nil
+	})
+	_ = tx.Rollback()
+	if resolveErr != nil {
+		if task.MaxAttempts > 0 && task.Attempt >= task.MaxAttempts {
+			_ = setRemainingFail("Fail:" + resolveErr.Error())
+		}
+		return resolveErr
+	}
+
+	backend := s.RegisteredSalt()
+	exists, existsErr := backend.RegisteredFileExists(ctx, srcTarget, record.SrcFileName)
+	if existsErr != nil {
+		if task.MaxAttempts > 0 && task.Attempt >= task.MaxAttempts {
+			_ = setRemainingFail("Fail:检查源文件是否存在," + existsErr.Error())
+		}
+		return fmt.Errorf("跨主控复制 %s 检查源文件失败: %w", p.JID, existsErr)
+	}
+	if !exists {
+		if err := setRemainingFail("Fail:file.file_exists is false"); err != nil {
+			return err
+		}
+		return task.CompleteDB(ctx, s.controlDB())
+	}
+	payload, digest, collectErr := backend.CollectRegisteredFileForRemoteCopy(ctx, srcTarget, record.SrcFileName)
+	if collectErr != nil {
+		if task.MaxAttempts > 0 && task.Attempt >= task.MaxAttempts {
+			_ = setRemainingFail("Fail:源主机文件读取失败," + collectErr.Error())
+		}
+		return fmt.Errorf("跨主控复制 %s 读取源文件失败: %w", p.JID, collectErr)
+	}
+	for i, dst := range dstTargets {
+		name := pendingNames[i]
+		if writeErr := backend.WriteRegisteredFileBytes(ctx, dst, record.TgtFileName, payload, digest); writeErr != nil {
+			record.Statuses[name] = "Fail:目标主机写入失败," + writeErr.Error()
+		} else {
+			record.Statuses[name] = "Success"
+		}
+	}
+	record.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	if err := saveSaltRemoteCopyRecord(ctx, s.DB, record); err != nil {
+		return err
+	}
+	return task.CompleteDB(ctx, s.controlDB())
 }
 
 func saveSaltRemoteCopyRecord(ctx context.Context, db *sql.DB, rec saltRemoteCopyRecord) error {

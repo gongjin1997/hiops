@@ -20,6 +20,8 @@ import (
 	"hiops/internal/cmdb"
 	"hiops/internal/delivery"
 	"hiops/internal/delivery/engineering"
+	"hiops/internal/deploy"
+	"hiops/internal/httpx"
 	"hiops/internal/observe"
 	"hiops/internal/retention"
 	"hiops/internal/scheduler"
@@ -981,5 +983,196 @@ VALUES ('cmdb_host_t', 'h-pre-130', '{"id":"h-pre-130","appid":"main","host_name
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestBadJobIsolatedAndMarkedManualInterventionPostgres verifies Issue 27a/b/c:
+//   - One unreadable/corrupted deployment job does NOT fail the env-wide deploy.reconcile
+//     scheduler task and does NOT delay healthy jobs in the same environment.
+//   - After hitting the per-job error cap (5), the bad job transitions to failed +
+//     manualIntervention=true with its job ID in the reason, appears in /executions
+//     under status=manual_intervention, and is excluded from future polling.
+func TestBadJobIsolatedAndMarkedManualInterventionPostgres(t *testing.T) {
+	ctx := t.Context()
+	s, h := projectionServer(t, Options{
+		Delivery: delivery.Options{CredentialKey: strings.Repeat("61", 32)},
+	})
+	envDB := mainEnvDB(t, s)
+	admin := loginProjectionUser(t, h, "admin")
+	post := func(path string, body any) portalInput {
+		t.Helper()
+		var out portalInput
+		identityRequest(t, h, http.MethodPost, path, body, admin, 200, &out)
+		return out
+	}
+
+	saveModel := func(name, grp string) string {
+		res := post(deploy.Prefix+"/save", portalInput{
+			"amName": name, "amVersion": "1", "amType": "app", "share": "N",
+			"steps": []portalInput{
+				{
+					"stepType": "createStack", "stepName": "Catalog", "hostInfos": "$" + "{targetHosts}",
+					"groupId": "orig-" + grp, "groupName": grp, "port": 8089,
+					"processRule": "proc-" + grp, "runUser": "ops", "workPath": "/opt/hiops/" + grp, "logPath": "/opt/hiops/log",
+					"command": []portalInput{{"name": "Check", "script": "ok"}},
+				},
+				{"stepType": "startStep", "stepName": "Start"},
+			},
+		})
+		id := portalText(res, "data")
+		if !recSuccess(res) || id == "" {
+			t.Fatalf("save model %s failed: %+v", name, res)
+		}
+		return id
+	}
+
+	modelA := saveModel("BadJobModelA", "grp-bad-a")
+	modelB := saveModel("GoodJobModelB", "grp-good-b")
+
+	deployOne := func(modelID, jobName, host, ip string) string {
+		res := post(httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", portalInput{
+			"amId": modelID, "jobName": jobName, "regions": "global", "timeOut": "600",
+			"inputParams": []portalInput{{"key": "targetHosts", "type": "hosts", "value": []portalInput{{"hostName": host, "ip": ip}}}},
+		})
+		jid := portalText(res, "jobId")
+		if !recSuccess(res) || jid == "" {
+			t.Fatalf("deploy %s failed: %+v", jobName, res)
+		}
+		return jid
+	}
+
+	jobA := deployOne(modelA, "bad-job-a", "h27-a", "10.27.0.1")
+	jobB := deployOne(modelB, "good-job-b", "h27-b", "10.27.0.2")
+
+	// Corrupt jobA's sealed runtime work inputs so ReadRuntimeWork fails every time.
+	if _, err := envDB.ExecContext(ctx, `UPDATE deploy_runtime_works SET sealed_inputs=$2 WHERE job_id=$1`, jobA, []byte("corrupted-ciphertext")); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := s.SchedulerRunner()
+	// Round 1: deploy.reconcile scheduler task MUST succeed (state='done', no backoff)
+	// while jobB advances cleanly to 'success' and jobA records errorCount=1 with jobA ID!
+	if worked, err := runner.ProcessKindOnce(ctx, "deploy.reconcile"); err != nil || !worked {
+		t.Fatalf("deploy.reconcile round 1 should succeed with isolated jobA error: worked=%t err=%v", worked, err)
+	}
+	var taskState, taskErr string
+	if err := s.DB.QueryRowContext(ctx, `SELECT state, last_error FROM scheduler_tasks WHERE kind='deploy.reconcile' ORDER BY id DESC LIMIT 1`).Scan(&taskState, &taskErr); err != nil || taskState != "done" || taskErr != "" {
+		t.Fatalf("expected deploy.reconcile task done with empty error (no env backoff), got state=%q err=%q dbErr=%v", taskState, taskErr, err)
+	}
+	var statusB string
+	if err := envDB.QueryRowContext(ctx, `SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, jobB).Scan(&statusB); err != nil || statusB != "success" {
+		t.Fatalf("expected healthy jobB to advance to success despite jobA corruption, got %q err=%v", statusB, err)
+	}
+	var errCountA int
+	var lastErrA string
+	if err := envDB.QueryRowContext(ctx, `SELECT COALESCE((payload->>'reconcileErrorCount')::int, 0), COALESCE(payload->>'reconcileLastError', '') FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, jobA).Scan(&errCountA, &lastErrA); err != nil || errCountA != 1 || !strings.Contains(lastErrA, jobA) {
+		t.Fatalf("expected jobA errorCount=1 with jobA ID in lastError, got count=%d err=%q dbErr=%v", errCountA, lastErrA, err)
+	}
+
+	// Simulate 4 more poll rounds for jobA until it hits maxJobReconcileErrors (5).
+	for round := 2; round <= 5; round++ {
+		if _, err := envDB.ExecContext(ctx, `UPDATE deploy_stacks SET payload = payload - 'controlCheckedAt' - 'reconcileNextRetryAt' WHERE family='dp_appmodel_job_t' AND id=$1`, jobA); err != nil {
+			t.Fatal(err)
+		}
+		if worked, err := runner.ProcessKindOnce(ctx, "deploy.reconcile"); err != nil || !worked {
+			t.Fatalf("deploy.reconcile round %d failed: worked=%t err=%v", round, worked, err)
+		}
+	}
+
+	var statusA, reasonA string
+	var manualA bool
+	if err := envDB.QueryRowContext(ctx, `SELECT payload->>'status', COALESCE((payload->>'manualIntervention')::bool, false), COALESCE(payload->>'manualInterventionReason', '')
+ FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, jobA).Scan(&statusA, &manualA, &reasonA); err != nil {
+		t.Fatalf("query jobA after cap: %v", err)
+	}
+	if statusA != "fail" || !manualA || !strings.Contains(reasonA, jobA) || !strings.Contains(reasonA, "需人工处理") {
+		t.Fatalf("expected jobA marked fail + manualIntervention with jobA ID, got status=%q manual=%t reason=%q", statusA, manualA, reasonA)
+	}
+
+	// Unified executions endpoint must expose jobA under status=manual_intervention!
+	var execOut map[string]any
+	identityRequest(t, h, http.MethodGet, "/api/v1/environments/main/executions?type=deploy_stack&status=manual_intervention", nil, admin, 200, &execOut)
+	items, _ := execOut["items"].([]any)
+	foundA := false
+	for _, it := range items {
+		row, _ := it.(map[string]any)
+		if row["id"] == jobA {
+			foundA = true
+		}
+	}
+	if !foundA {
+		t.Fatalf("expected jobA in /executions?status=manual_intervention, got %+v", execOut)
+	}
+
+	// Next poll must NOT wake up or pick up jobA again.
+	if worked, err := runner.ProcessKindOnce(ctx, "deploy.reconcile"); err != nil || worked {
+		t.Fatalf("expected no further deploy.reconcile work after jobA parked for manual intervention, got worked=%t err=%v", worked, err)
+	}
+}
+
+// TestBadEngineeringItemDoesNotBlockSiblingItemPostgres verifies Issue 27d:
+// A failing engineering queue item records its error & backs off individually so
+// a sibling engineering item advances immediately in the same poll round, and
+// after hitting the retry cap the bad item transitions to "unconfirmed".
+func TestBadEngineeringItemDoesNotBlockSiblingItemPostgres(t *testing.T) {
+	ctx := t.Context()
+	s, h := projectionServer(t, Options{
+		Delivery: delivery.Options{CredentialKey: strings.Repeat("62", 32)},
+	})
+	envDB := mainEnvDB(t, s)
+	admin := loginProjectionUser(t, h, "admin")
+
+	if _, err := envDB.ExecContext(ctx, `INSERT INTO delivery_projects(id,name,version) VALUES('proj-27-iso','Proj 27 Isolation','1');
+INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','m27-ok','{"amId":"m27-ok","amName":"QuickStart","appId":"main","steps":[{"stepType":"startStep","stepName":"Start"}]}');
+INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
+VALUES('svc-27-bad','proj-27-iso','m27-ok','svc-bad','Bad','main','appDeploy','M3',1,'run','{}'),
+      ('svc-27-ok','proj-27-iso','m27-ok','svc-ok','Good','main','appDeploy','M3',1,'create','{"id":"m27-ok","appid":"main","serviceConfig":[]}');
+INSERT INTO delivery_engineering_runs(id,project,task_key,stage,level,actor,state)
+VALUES('run-27-bad','proj-27-iso','singleTaskId_svc-27-bad','deploy','M3','initial-admin','running'),
+      ('run-27-ok','proj-27-iso','singleTaskId_svc-27-ok','deploy','M3','initial-admin','running');
+INSERT INTO delivery_engineering_items(run_id,service,position,state,inputs,receipt,due)
+VALUES('run-27-bad','svc-27-bad',0,'waiting','"not-an-object"'::jsonb,'{}'::jsonb,clock_timestamp()-interval '10 seconds'),
+      ('run-27-ok','svc-27-ok',0,'waiting','{"kind":"appDeploy","model":"m27-ok","app":"main","serviceName":"svc-ok","name":"Good","params":{"id":"m27-ok","appid":"main","serviceConfig":[]}}'::jsonb,'{}'::jsonb,clock_timestamp()-interval '1 second')`); err != nil {
+		t.Fatal(err)
+	}
+	_ = admin
+
+	// One engineering.run scheduler poll must complete 'done', isolate svc-27-bad
+	// (error_count=1, due pushed into future), AND advance svc-27-ok to 'success' in the same burst!
+	runner := s.SchedulerRunner()
+	if worked, err := runner.ProcessKindOnce(ctx, engineering.KindEngineeringRun); err != nil || !worked {
+		t.Fatalf("engineering.run poll failed: worked=%t err=%v", worked, err)
+	}
+	var schedState, schedErr string
+	if err := s.DB.QueryRowContext(ctx, `SELECT state, last_error FROM scheduler_tasks WHERE kind=$1 ORDER BY id DESC LIMIT 1`, engineering.KindEngineeringRun).Scan(&schedState, &schedErr); err != nil || schedState != "done" || schedErr != "" {
+		t.Fatalf("expected engineering.run scheduler task done cleanly, got state=%q err=%q dbErr=%v", schedState, schedErr, err)
+	}
+	var okState string
+	if err := envDB.QueryRowContext(ctx, `SELECT state FROM delivery_engineering_items WHERE run_id='run-27-ok' AND service='svc-27-ok'`).Scan(&okState); err != nil || okState != "success" {
+		t.Fatalf("expected healthy sibling svc-27-ok to succeed immediately despite bad item ahead of it, got %q err=%v", okState, err)
+	}
+	var badState, badLastErr string
+	var badCount int
+	if err := envDB.QueryRowContext(ctx, `SELECT state, error_count, last_error FROM delivery_engineering_items WHERE run_id='run-27-bad' AND service='svc-27-bad'`).Scan(&badState, &badCount, &badLastErr); err != nil || badCount != 1 || !strings.Contains(badLastErr, "svc-27-bad") {
+		t.Fatalf("expected svc-27-bad error_count=1 with service ID, got state=%q count=%d err=%q dbErr=%v", badState, badCount, badLastErr, err)
+	}
+
+	// Hit the per-item error cap (5) -> transitions to 'unconfirmed' with IDs in detail!
+	for i := 2; i <= 5; i++ {
+		if _, err := envDB.ExecContext(ctx, `UPDATE delivery_engineering_items SET due=clock_timestamp()-interval '1 second' WHERE run_id='run-27-bad' AND service='svc-27-bad'`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.ProcessEngineering(ctx); err != nil {
+			t.Fatalf("ProcessEngineering iteration %d: %v", i, err)
+		}
+	}
+	var badDetail, badSvcStatus string
+	if err := envDB.QueryRowContext(ctx, `SELECT i.state, i.error_count, i.detail, l.status
+ FROM delivery_engineering_items i JOIN delivery_service_logs l ON l.id=i.service
+ WHERE i.run_id='run-27-bad' AND i.service='svc-27-bad'`).Scan(&badState, &badCount, &badDetail, &badSvcStatus); err != nil {
+		t.Fatal(err)
+	}
+	if badState != "unconfirmed" || badSvcStatus != "unconfirmed" || badCount != 5 || !strings.Contains(badDetail, "svc-27-bad") {
+		t.Fatalf("expected svc-27-bad parked in unconfirmed after 5 errors, got state=%q svc=%q count=%d detail=%q", badState, badSvcStatus, badCount, badDetail)
 	}
 }

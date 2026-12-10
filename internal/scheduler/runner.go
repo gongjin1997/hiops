@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"runtime/debug"
 	"sort"
 	"sync"
 	"time"
@@ -113,6 +114,11 @@ func (r *Runner) Run(ctx context.Context) {
 
 func (r *Runner) runProducer(ctx context.Context, reg Registration, wake chan struct{}) {
 	runOnce := func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.Printf("scheduler produce panic kind=%s panic=%v\n%s", reg.Kind.Name, rec, debug.Stack())
+			}
+		}()
 		if err := reg.Produce(ctx, r.db); err != nil {
 			if ctx.Err() == nil {
 				log.Printf("scheduler produce %s: %v", reg.Kind.Name, err)
@@ -237,8 +243,13 @@ func (r *Runner) claimAndExecute(ctx context.Context, reg Registration, workerID
 		// Process shutting down: let lease expire or retry cleanly without recording shutdown as failure.
 		return true, execErr
 	}
-	if task.MaxAttempts > 0 && task.Attempt >= task.MaxAttempts {
-		if err := task.Fail(ctx, r.db, execErr); err != nil && !errors.Is(err, ErrLeaseLost) {
+	effectiveMax := task.MaxAttempts
+	if effectiveMax <= 0 {
+		effectiveMax = reg.Kind.DefaultMaxAttempts
+	}
+	if effectiveMax > 0 && task.Attempt >= effectiveMax {
+		failErr := fmt.Errorf("任务（%d）连续失败达到上限（%d 次，需人工处理）：%w", task.ID, effectiveMax, execErr)
+		if err := task.Fail(ctx, r.db, failErr); err != nil && !errors.Is(err, ErrLeaseLost) {
 			return true, err
 		}
 		return true, execErr

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"time"
 
@@ -48,17 +49,69 @@ func ReconcileEnvironment(ctx context.Context, db *sql.DB, project, app string, 
 		}
 		permitted, err := authorized(ctx, item.actor)
 		if err != nil {
-			result = errors.Join(result, err)
+			if ctx.Err() != nil {
+				return errors.Join(result, ctx.Err())
+			}
+			log.Printf("deploy env-reconcile auth error app=%s family=%s id=%s actor=%s: %v", app, item.family, item.id, item.actor, err)
+			_ = s.recordEnvironmentItemFailure(ctx, app, item, err, time.Now())
 			continue
 		}
 		if !permitted {
 			continue
 		}
 		if err := s.reconcileEnvironmentItem(ctx, app, item); err != nil {
-			result = errors.Join(result, fmt.Errorf("应用部署后台对账 %s/%s: %w", item.family, item.id, err))
+			if ctx.Err() != nil {
+				return errors.Join(result, ctx.Err())
+			}
+			log.Printf("deploy env-reconcile error app=%s family=%s id=%s: %v", app, item.family, item.id, err)
+			_ = s.recordEnvironmentItemFailure(ctx, app, item, err, time.Now())
 		}
 	}
 	return result
+}
+
+func (s Service) recordEnvironmentItemFailure(ctx context.Context, app string, item environmentWork, cause error, now time.Time) error {
+	if item.family != contract.ModelGroupJobFamily && item.family != contract.StackLogFamily {
+		return nil
+	}
+	tx, err := s.LockWrites(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	keyField := "id"
+	if item.family == contract.StackLogFamily {
+		keyField = "logId"
+	}
+	doc, err := contract.FindDocument(ctx, tx, item.family, item.id, keyField, app, false)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if doc["manualIntervention"] == true {
+		return nil
+	}
+	count := docErrorCount(doc) + 1
+	doc["reconcileErrorCount"] = count
+	doc["reconcileLastError"] = fmt.Sprintf("对象 %s/%s 对账失败：%s", item.family, item.id, cause.Error())
+	if count >= maxJobReconcileErrors {
+		reason := fmt.Sprintf("对象 %s/%s 连续对账失败 %d 次（需人工处理）：%s", item.family, item.id, count, cause.Error())
+		doc["status"] = "fail"
+		doc["manualIntervention"] = true
+		doc["manualInterventionReason"] = reason
+		doc["message"] = reason
+		doc["endTime"] = now.Format(contract.TimeFormat)
+		delete(doc, "reconcileNextRetryAt")
+		log.Printf("deploy env-reconcile manual_intervention app=%s family=%s id=%s errors=%d reason=%s", app, item.family, item.id, count, reason)
+	} else {
+		doc["reconcileNextRetryAt"] = contract.WorkerTimestamp(now.Add(jobReconcileBackoff(count)))
+	}
+	if err := contract.SaveDocument(ctx, tx, item.family, item.id, doc); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 type environmentWork struct {
@@ -77,6 +130,8 @@ func (s Service) claimEnvironmentBatch(ctx context.Context, app, project string)
  FROM deploy_stack_logs d
  WHERE $7::boolean AND d.family=$4
  AND coalesce(nullif(d.payload->>'appId',''),d.payload->>'appid')=$1
+ AND coalesce(d.payload->>'manualIntervention','')<>'true'
+ AND (coalesce(d.payload->>'reconcileNextRetryAt','')='' OR d.payload->>'reconcileNextRetryAt'<=$5)
  AND (d.payload->>'workerCheckedAt' IS NULL OR d.payload->>'workerCheckedAt'<$6)
  AND d.payload->>'executor'='unified-exec' AND d.payload->>'status'='running'
  ORDER BY coalesce(d.payload->>'workerCheckedAt',''),d.seq LIMIT 12
@@ -92,6 +147,8 @@ func (s Service) claimEnvironmentBatch(ctx context.Context, app, project string)
   coalesce(d.payload->>'workerCheckedAt','') AS checked_at,d.seq
  FROM deploy_run_group_stacks d
  WHERE coalesce(nullif(d.payload->>'appId',''),d.payload->>'appid')=$1
+ AND coalesce(d.payload->>'manualIntervention','')<>'true'
+ AND (coalesce(d.payload->>'reconcileNextRetryAt','')='' OR d.payload->>'reconcileNextRetryAt'<=$5)
  AND (d.payload->>'workerCheckedAt' IS NULL OR d.payload->>'workerCheckedAt'<$6)
  AND lower(d.payload->>'status') IN ('create','running')
  AND coalesce(d.payload->>'stopScope','')<>'scheduler' AND EXISTS (

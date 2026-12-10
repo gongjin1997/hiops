@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"log"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,12 +20,50 @@ import (
 	"hiops/internal/deploy/step"
 )
 
+const maxJobReconcileErrors = 5
+
+func jobReconcileBackoff(errCount int) time.Duration {
+	if errCount < 1 {
+		errCount = 1
+	}
+	shift := errCount - 1
+	if shift > 4 {
+		shift = 4
+	}
+	d := contract.ControlPollDelay << uint(shift)
+	if d > time.Minute {
+		return time.Minute
+	}
+	return d
+}
+
+func docErrorCount(doc contract.Document) int {
+	switch v := doc["reconcileErrorCount"].(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case string:
+		n, _ := strconv.Atoi(strings.TrimSpace(v))
+		return n
+	default:
+		return 0
+	}
+}
+
 // reconcileLocalControls polls durable job graphs, the local counterpart to
 // initCheck plus the start/sleep listeners. External tasks remain driven by
 // their existing provider. No message is dispatched from this reconciler.
+// Per-job errors are isolated to the failing job (recorded with error count,
+// backoff, and manual-intervention cap) so one broken job never stalls or
+// triggers environment-wide scheduler backoff for healthy jobs (问题 27).
 func (s Service) ReconcileLocalControls(ctx context.Context, app string, authorized func(context.Context, string) (bool, error)) error {
 	const candidates = `SELECT d.id,coalesce(d.payload->>'createBy','')
  FROM deploy_stacks d WHERE d.family=$1 AND d.payload->>'appId'=$2
+ AND coalesce(d.payload->>'manualIntervention','')<>'true'
+ AND (coalesce(d.payload->>'reconcileNextRetryAt','')='' OR d.payload->>'reconcileNextRetryAt'<=$4)
  AND (lower(d.payload->>'status') IN ('create','running') OR
    (d.payload->>'status'='stop' AND d.payload->>'runtimeGlobalWork'='true' AND (d.payload->>'modelFileCheckAt'<=$3 OR d.payload->>'modelScriptCheckAt'<=$3)) OR
    (d.payload->>'status'='stop' AND d.payload->>'runtimeGlobalWork'='true' AND d.payload->>'runtimeAwaitingReceipt'='true'))
@@ -38,12 +79,14 @@ func (s Service) ReconcileLocalControls(ctx context.Context, app string, authori
     SELECT 1 FROM deploy_runtime_works w
     WHERE w.job_id=d.id AND w.app_id=$2 AND w.actor=d.payload->>'createBy'))`
 	const order = `) ORDER BY coalesce(d.payload->>'controlCheckedAt',''),d.seq LIMIT 12`
-	cutoff := contract.WorkerTimestamp(time.Now().Add(-contract.ControlPollDelay))
-	rows, err := s.DB.QueryContext(ctx, candidates+privateWork+order, contract.ModelJobFamily, app, cutoff)
+	now := time.Now()
+	cutoff := contract.WorkerTimestamp(now.Add(-contract.ControlPollDelay))
+	nowStamp := contract.WorkerTimestamp(now)
+	rows, err := s.DB.QueryContext(ctx, candidates+privateWork+order, contract.ModelJobFamily, app, cutoff, nowStamp)
 	var pgError *pq.Error
 	if errors.As(err, &pgError) && pgError.Code == "42P01" {
 		// Historical stores may contain only the original deployment documents.
-		rows, err = s.DB.QueryContext(ctx, candidates+order, contract.ModelJobFamily, app, cutoff)
+		rows, err = s.DB.QueryContext(ctx, candidates+order, contract.ModelJobFamily, app, cutoff, nowStamp)
 	}
 	if err != nil {
 		return err
@@ -64,18 +107,65 @@ func (s Service) ReconcileLocalControls(ctx context.Context, app string, authori
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	var result error
 	for _, item := range batch {
 		if err := ctx.Err(); err != nil {
-			return errors.Join(result, err)
+			return err
 		}
 		ok, err := authorized(ctx, item.actor)
 		if err == nil {
 			err = s.AdvanceLocalControl(ctx, app, item.id, item.actor, ok, time.Now())
 		}
-		result = errors.Join(result, err)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			log.Printf("deploy reconcile error app=%s job=%s actor=%s: %v", app, item.id, item.actor, err)
+			if recErr := s.recordJobReconcileFailure(ctx, app, item.id, err, time.Now()); recErr != nil {
+				log.Printf("deploy reconcile record-failure app=%s job=%s: %v", app, item.id, recErr)
+			}
+		}
 	}
-	return result
+	return nil
+}
+
+func (s Service) recordJobReconcileFailure(ctx context.Context, app, id string, cause error, now time.Time) error {
+	tx, err := s.LockWrites(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	job, err := contract.FindDocument(ctx, tx, contract.ModelJobFamily, id, "jobId", app, false)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if job["manualIntervention"] == true {
+		return nil
+	}
+	count := docErrorCount(job) + 1
+	job["reconcileErrorCount"] = count
+	job["reconcileLastError"] = fmt.Sprintf("作业 %s 对账失败：%s", id, cause.Error())
+	job["controlCheckedAt"] = contract.WorkerTimestamp(now)
+	if count >= maxJobReconcileErrors {
+		endStamp := now.Format(contract.TimeFormat)
+		reason := fmt.Sprintf("作业 %s 连续对账失败 %d 次（需人工处理）：%s", id, count, cause.Error())
+		job["status"] = "fail"
+		job["manualIntervention"] = true
+		job["manualInterventionReason"] = reason
+		job["message"] = reason
+		job["endDate"] = endStamp
+		delete(job, "reconcileNextRetryAt")
+		log.Printf("deploy reconcile manual_intervention app=%s job=%s errors=%d reason=%s", app, id, count, reason)
+		_, _ = runconfig.UpdateRunFromMember(ctx, tx, app, job, endStamp)
+	} else {
+		job["reconcileNextRetryAt"] = contract.WorkerTimestamp(now.Add(jobReconcileBackoff(count)))
+	}
+	if err := contract.SaveDocument(ctx, tx, contract.ModelJobFamily, id, job); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s Service) AdvanceLocalControl(ctx context.Context, app, id, actor string, permitted bool, now time.Time) error {
@@ -207,6 +297,9 @@ func (s Service) AdvanceLocalControl(ctx context.Context, app, id, actor string,
 			job["startDate"] = now.Format(contract.TimeFormat)
 		}
 	}
+	delete(job, "reconcileErrorCount")
+	delete(job, "reconcileLastError")
+	delete(job, "reconcileNextRetryAt")
 	if err = contract.SaveDocument(ctx, tx, contract.ModelJobFamily, id, job); err != nil {
 		return err
 	}

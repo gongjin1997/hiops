@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"hiops/internal/httpx"
+	"log"
 	"strings"
 
 	"hiops/internal/approval"
@@ -110,22 +112,127 @@ func (s *Service) runtimeDeliveryScope(item engineeringItem) deploy.DeliveryRunt
 		AuthorizeProtectedDefaults:    s.authorizeProtectedParameterDefaults, AuthorizeStackDeploy: s.authorizeDeploymentAction,
 	}
 }
+
+const maxEngineeringItemErrors = 5
+
+func engineeringItemBackoffSeconds(errCount int) int64 {
+	if errCount < 1 {
+		errCount = 1
+	}
+	shift := errCount - 1
+	if shift > 5 {
+		shift = 5
+	}
+	sec := int64(2) << uint(shift)
+	if sec > 60 {
+		return 60
+	}
+	return sec
+}
+
+func truncateEngineeringError(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= 1000 {
+		return s
+	}
+	return s[:997] + "..."
+}
+
 func (s *Service) processEngineering(ctx context.Context) (bool, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
-	item, err := readEngineeringItem(ctx, tx)
-	if errors.Is(err, sql.ErrNoRows) {
+	item, readErr := readEngineeringItem(ctx, tx)
+	if errors.Is(readErr, sql.ErrNoRows) {
 		if e := tx.Rollback(); e != nil {
 			return false, e
 		}
 		return s.scheduleNextEngineering(ctx)
 	}
-	if err != nil {
-		return false, err
+	if readErr != nil && item.run == "" {
+		return false, readErr
 	}
+	var worked bool
+	var procErr error
+	if readErr != nil {
+		procErr = fmt.Errorf("工程条目输入或回执 JSON 解析失败（运行 %s / 服务 %s）：%w", item.run, item.service, readErr)
+	} else {
+		worked, procErr = s.executeEngineeringItem(ctx, tx, item)
+	}
+	if procErr != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		_ = tx.Rollback()
+		log.Printf("engineering item error project=%s run=%s service=%s stage=%s state=%s: %v",
+			item.project, item.run, item.service, item.stage, item.state, procErr)
+		if recErr := s.recordEngineeringItemError(ctx, item, procErr); recErr != nil {
+			log.Printf("engineering item record-error project=%s run=%s service=%s: %v",
+				item.project, item.run, item.service, recErr)
+		}
+		// Isolate error to this item so sibling items advance immediately in the
+		// same poll round without triggering environment-wide scheduler backoff (问题 27).
+		return true, nil
+	}
+	return worked, nil
+}
+
+func (s *Service) recordEngineeringItemError(ctx context.Context, item engineeringItem, cause error) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var currentState string
+	var currentCount int
+	err = tx.QueryRowContext(ctx, `SELECT state, error_count FROM delivery_engineering_items
+ WHERE run_id=$1 AND service=$2 FOR UPDATE`, item.run, item.service).Scan(&currentState, &currentCount)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	newCount := currentCount + 1
+	errMsg := truncateEngineeringError(fmt.Sprintf("运行 %s / 服务 %s：%s", item.run, item.service, cause.Error()))
+	if newCount >= maxEngineeringItemErrors {
+		detail := truncateEngineeringError(fmt.Sprintf("工程条目（运行 %s / 服务 %s）连续处理失败 %d 次，已转待核对需人工处理：%s",
+			item.run, item.service, newCount, cause.Error()))
+		log.Printf("engineering item manual_intervention project=%s run=%s service=%s errors=%d detail=%s",
+			item.project, item.run, item.service, newCount, detail)
+		receipt := item.receipt
+		if receipt == nil {
+			receipt = portalInput{}
+		}
+		receipt["unconfirmed"] = true
+		receipt["manualIntervention"] = true
+		if _, err := tx.ExecContext(ctx, `UPDATE delivery_engineering_items
+ SET state='unconfirmed', error_count=$3, last_error=$4, detail=$5, receipt=$6,
+     due=clock_timestamp()+interval '1 hour'
+ WHERE run_id=$1 AND service=$2`, item.run, item.service, newCount, errMsg, detail, marshalEngineering(receipt)); err != nil {
+			return err
+		}
+		if item.stage != "" {
+			if err := writeEngineeringLog(ctx, tx, item.service, item.stage, "unconfirmed", detail, item.actor, receipt); err != nil {
+				return err
+			}
+		}
+		return tx.Commit()
+	}
+	backoff := engineeringItemBackoffSeconds(newCount)
+	if _, err := tx.ExecContext(ctx, `UPDATE delivery_engineering_items
+ SET error_count=$3, last_error=$4, due=clock_timestamp()+make_interval(secs=>$5::double precision)
+ WHERE run_id=$1 AND service=$2`, item.run, item.service, newCount, errMsg, backoff); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Service) executeEngineeringItem(ctx context.Context, tx *sql.Tx, item engineeringItem) (bool, error) {
+	var err error
 	if item.state == "dispatch" {
 		return s.reconcileEngineeringDispatch(ctx, tx, item)
 	}

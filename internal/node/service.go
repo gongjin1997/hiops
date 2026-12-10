@@ -15,6 +15,7 @@ import (
 	"hiops/internal/node/salt"
 	"hiops/internal/node/saltjob"
 	"hiops/internal/release"
+	"hiops/internal/scheduler"
 	"hiops/internal/store"
 )
 
@@ -216,6 +217,9 @@ func (s *Service) ProcessSaltFiles(ctx context.Context) (bool, error) {
 }
 func (s *Service) ProcessOriginalSaltOps(ctx context.Context) (bool, error) {
 	return s.saltJobService().ProcessOriginalSaltOps(ctx)
+}
+func (s *Service) RunSaltRemoteCopyTask(ctx context.Context, task *scheduler.Task) error {
+	return s.saltJobService().RunSaltRemoteCopyTask(ctx, task)
 }
 func (s *Service) NewOriginalAgentAPI() OriginalAgentAPI {
 	return originalAgentAPI{server: s, API: s.saltJobService().NewAPI()}

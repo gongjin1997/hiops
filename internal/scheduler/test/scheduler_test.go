@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -356,5 +357,103 @@ func TestQueryStatusAndCleanupDoneTasks(t *testing.T) {
 	removed, err := scheduler.CleanupDoneTasks(ctx, db, 7*24*time.Hour, 100)
 	if err != nil || removed != 1 {
 		t.Fatalf("CleanupDoneTasks removed=%d err=%v, want 1", removed, err)
+	}
+}
+
+// TestSchedulerPanicIsolationAndMaxAttemptsPostgres verifies Issue 20b & Issue 27d:
+//   - Handler panics are recovered and logged without exiting the process.
+//   - Sibling environments/tasks continue executing normally.
+//   - Per-object tasks stop being claimed once they hit DefaultMaxAttempts/MaxAttempts
+//     and appear as failed in QueryStatus.
+//   - Crashed tasks whose lease expired at max attempts transition to failed instead of reclaiming.
+func TestSchedulerPanicIsolationAndMaxAttemptsPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := setupSchedulerDB(t)
+
+	k := scheduler.Kind{
+		Name:               "test.panic_isolated",
+		PollInterval:       20 * time.Millisecond,
+		Lease:              2 * time.Second,
+		PerEnv:             1,
+		Workers:            1,
+		DefaultMaxAttempts: 3,
+	}
+	r := scheduler.NewRunner(db, "panic-runner")
+	var badAttempts, goodAttempts atomic.Int32
+	if err := r.Register(scheduler.Registration{
+		Kind: k,
+		Handle: func(ctx context.Context, task *scheduler.Task) error {
+			if task.Env == "env-bad" {
+				badAttempts.Add(1)
+				panic("simulated handler crash on bad payload")
+			}
+			goodAttempts.Add(1)
+			return task.CompleteDB(ctx, db)
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	badID, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{Kind: k.Name, Env: "env-bad", DedupeKey: "bad-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	goodID, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{Kind: k.Name, Env: "env-good", DedupeKey: "good-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Execute until both tasks are processed across 3 retries for badID.
+	for i := 0; i < 6; i++ {
+		if _, err := db.ExecContext(ctx, `UPDATE scheduler_tasks SET run_after=clock_timestamp()-interval '1 second' WHERE state='queued'`); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = r.ProcessKindOnce(ctx, k.Name)
+	}
+
+	if goodAttempts.Load() != 1 {
+		t.Fatalf("expected healthy env-good task to succeed once despite sibling panic, got %d", goodAttempts.Load())
+	}
+	if badAttempts.Load() != 3 {
+		t.Fatalf("expected panicking env-bad task to stop at DefaultMaxAttempts=3, got %d", badAttempts.Load())
+	}
+
+	var goodState, badState, badErr string
+	if err := db.QueryRowContext(ctx, `SELECT state FROM scheduler_tasks WHERE id=$1`, goodID).Scan(&goodState); err != nil || goodState != "done" {
+		t.Fatalf("expected good task done, got %q err=%v", goodState, err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT state, last_error FROM scheduler_tasks WHERE id=$1`, badID).Scan(&badState, &badErr); err != nil || badState != "failed" {
+		t.Fatalf("expected bad task permanently failed, got %q err=%v", badState, err)
+	}
+	if !strings.Contains(badErr, "panic") || !strings.Contains(badErr, "需人工处理") {
+		t.Fatalf("expected bad task last_error to record panic and manual intervention hint, got %q", badErr)
+	}
+
+	// Subsequent Claim must never re-claim the failed task.
+	extra, err := scheduler.Claim(ctx, db, k, "after-cap")
+	if err != nil || extra != nil {
+		t.Fatalf("expected nil claim after max attempts exhausted, got task=%+v err=%v", extra, err)
+	}
+
+	// Crashed task at attempts == max_attempts with expired lease transitions to failed on Claim.
+	crashedID, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{Kind: k.Name, Env: "env-crash", DedupeKey: "crash-1", MaxAttempts: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE scheduler_tasks SET state='running', attempts=2, lease_owner='dead', lease_until=clock_timestamp()-interval '5 seconds' WHERE id=$1`, crashedID); err != nil {
+		t.Fatal(err)
+	}
+	reclaimed, err := scheduler.Claim(ctx, db, k, "sweeper")
+	if err != nil || reclaimed != nil {
+		t.Fatalf("expected exhausted crashed task NOT to be reclaimed, got task=%+v err=%v", reclaimed, err)
+	}
+	var crashedState string
+	if err := db.QueryRowContext(ctx, `SELECT state FROM scheduler_tasks WHERE id=$1`, crashedID).Scan(&crashedState); err != nil || crashedState != "failed" {
+		t.Fatalf("expected exhausted crashed task marked failed, got %q err=%v", crashedState, err)
+	}
+
+	report, err := scheduler.QueryStatus(ctx, db, []scheduler.Kind{k})
+	if err != nil || len(report.Kinds) != 1 || report.Kinds[0].FailedCount24h != 2 {
+		t.Fatalf("expected QueryStatus to report 2 failed tasks, got %+v err=%v", report, err)
 	}
 }

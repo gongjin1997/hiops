@@ -139,11 +139,11 @@ func (s Service) ReadRuntimeWork(ctx context.Context, tx *sql.Tx, jobID, appID s
 		return RuntimeWork{}, false, err
 	}
 	if work.AppID != appID {
-		return RuntimeWork{}, true, contract.ModelError("运行作业输入不属于当前应用")
+		return RuntimeWork{}, true, contract.ModelError("运行作业输入不属于当前应用（作业 " + jobID + "）")
 	}
 	raw, err := keyring.OpenWorkInput(ctx, tx, s.CredentialKey, work.InputBinding(), sealed)
 	if err != nil {
-		return RuntimeWork{}, true, contract.ModelError("无法读取运行作业输入")
+		return RuntimeWork{}, true, contract.ModelError("无法读取运行作业输入（作业 " + jobID + "）")
 	}
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.UseNumber()
@@ -152,7 +152,7 @@ func (s Service) ReadRuntimeWork(ctx context.Context, tx *sql.Tx, jobID, appID s
 		decoder.UseNumber()
 		var envelope protectedRuntimeInputs
 		if err := decoder.Decode(&envelope); err != nil || !envelope.ProtectedDefaults && envelope.UpdateConfigBinding == "" && len(envelope.UpdateConfigSteps) == 0 && envelope.FileBinding == "" && len(envelope.FileSteps) == 0 && envelope.ScriptBinding == "" && len(envelope.ScriptSteps) == 0 && envelope.APIBinding == "" && len(envelope.APISteps) == 0 && envelope.ResourceBinding == "" && len(envelope.ResourceSteps) == 0 && envelope.MinionBinding == "" && envelope.CatalogBinding == "" && len(envelope.CatalogSteps) == 0 {
-			return RuntimeWork{}, true, contract.ModelError("运行作业输入格式无效")
+			return RuntimeWork{}, true, contract.ModelError("运行作业输入格式无效（作业 " + jobID + "）")
 		}
 		work.UpdateConfigBinding, work.UpdateConfigGraph, work.UpdateConfigSteps = envelope.UpdateConfigBinding, envelope.UpdateConfigGraph, envelope.UpdateConfigSteps
 		work.FileGraph = envelope.FileGraph

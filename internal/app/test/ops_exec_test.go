@@ -1415,8 +1415,8 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		StatusDictionary []executions.ExecutionStatusEntry `json:"statusDictionary"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/environments/main/executions", nil, viewerCookie, 200, &allExec)
-	if allExec.Total != 5 || len(allExec.StatusDictionary) != 6 {
-		t.Fatalf("expected 5 unified execution records across 5 types and 6 statuses, got total=%d counts=%+v", allExec.Total, allExec.CountsByType)
+	if allExec.Total != 5 || len(allExec.StatusDictionary) != 8 {
+		t.Fatalf("expected 5 unified execution records across 5 types and 8 statuses, got total=%d statuses=%d counts=%+v", allExec.Total, len(allExec.StatusDictionary), allExec.CountsByType)
 	}
 	for _, typ := range []string{executions.ExecTypeOpsJob, executions.ExecTypeDeployStack, executions.ExecTypeRelease, executions.ExecTypeEngineeringRun, executions.ExecTypeWorkflowRun} {
 		if allExec.CountsByType[typ] != 1 {
@@ -1631,7 +1631,20 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	if err := db.QueryRow(`SELECT count(*) FROM release_records WHERE name='delivery-go-release' AND project_id='main'`).Scan(&createdRelCount); err != nil || createdRelCount != 1 {
 		t.Fatalf("expected engineering release-mode deploy to create relay_releases row, count=%d err=%v", createdRelCount, err)
 	}
-	// Switch back to template mode cleanly.
+	// While the engineering release is still executing, changing deploy mode must be rejected (409).
+	identityRequest(t, h, "PUT", "/api/v1/environments/main/delivery/projects/exec-proj-1/services/p409-svc-mode/deploy-mode", map[string]any{
+		"deployMode": "template",
+	}, opCookie, 409, nil)
+	// Finish the release so the engineering item completes, then switch back to template mode cleanly.
+	if _, err := db.Exec(`UPDATE release_records SET status='succeeded' WHERE name='delivery-go-release' AND project_id='main'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := envDB.Exec(`UPDATE delivery_engineering_items SET due=clock_timestamp()-interval '1 second' WHERE service='p409-svc-mode'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ProcessEngineering(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/delivery/projects/exec-proj-1/services/p409-svc-mode/deploy-mode", map[string]any{
 		"deployMode": "template",
 	}, opCookie, 200, &modeOut)

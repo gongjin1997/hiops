@@ -20,6 +20,7 @@ import (
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
+	"hiops/internal/node/saltjob"
 	"hiops/internal/observe"
 	"hiops/internal/retention"
 	"hiops/internal/scheduler"
@@ -241,11 +242,12 @@ func (s *Server) newSchedulerRunner(owner string) *scheduler.Runner {
 	// New P4-16 worker 1: delivery engineering check runner (independent of engineering.run queue).
 	mustReg(scheduler.Registration{
 		Kind: scheduler.Kind{
-			Name:         engineering.KindEngineeringCheck,
-			PollInterval: 500 * time.Millisecond,
-			Lease:        60 * time.Second,
-			PerEnv:       8,
-			Workers:      4,
+			Name:               engineering.KindEngineeringCheck,
+			PollInterval:       500 * time.Millisecond,
+			Lease:              60 * time.Second,
+			PerEnv:             8,
+			Workers:            4,
+			DefaultMaxAttempts: 5,
 		},
 		Handle: func(ctx context.Context, task *scheduler.Task) error {
 			target, err := s.targetEnvironment(ctx, task.Env)
@@ -256,14 +258,34 @@ func (s *Server) newSchedulerRunner(owner string) *scheduler.Runner {
 		},
 	})
 
+	// Cross-master Salt remote copy worker (replaces raw background goroutine, 问题 20).
+	mustReg(scheduler.Registration{
+		Kind: scheduler.Kind{
+			Name:               saltjob.KindSaltRemoteCopy,
+			PollInterval:       500 * time.Millisecond,
+			Lease:              120 * time.Second,
+			PerEnv:             4,
+			Workers:            2,
+			DefaultMaxAttempts: 5,
+		},
+		Handle: func(ctx context.Context, task *scheduler.Task) error {
+			target, err := s.targetEnvironment(ctx, task.Env)
+			if err != nil {
+				return err
+			}
+			return target.nodeService().RunSaltRemoteCopyTask(ctx, task)
+		},
+	})
+
 	// New P4-16 worker 2: periodic service check runner (metrics + consecutive-failure incidents).
 	mustReg(scheduler.Registration{
 		Kind: scheduler.Kind{
-			Name:         observe.KindPeriodicCheck,
-			PollInterval: 5 * time.Second,
-			Lease:        120 * time.Second,
-			PerEnv:       4,
-			Workers:      4,
+			Name:               observe.KindPeriodicCheck,
+			PollInterval:       5 * time.Second,
+			Lease:              120 * time.Second,
+			PerEnv:             4,
+			Workers:            4,
+			DefaultMaxAttempts: 5,
 		},
 		Produce: observe.ProduceDuePeriodicChecks,
 		Handle: func(ctx context.Context, task *scheduler.Task) error {
@@ -281,11 +303,12 @@ func (s *Server) newSchedulerRunner(owner string) *scheduler.Runner {
 	}
 	mustReg(scheduler.Registration{
 		Kind: scheduler.Kind{
-			Name:         kindFlowSchedule,
-			PollInterval: time.Second,
-			Lease:        30 * time.Second,
-			PerEnv:       1,
-			Workers:      2,
+			Name:               kindFlowSchedule,
+			PollInterval:       time.Second,
+			Lease:              30 * time.Second,
+			PerEnv:             1,
+			Workers:            2,
+			DefaultMaxAttempts: 5,
 		},
 		Produce: func(ctx context.Context, db *sql.DB) error {
 			rows, err := db.QueryContext(ctx, `SELECT project_id, id FROM flow_schedules
@@ -469,11 +492,12 @@ ORDER BY r.project_id LIMIT 100`)
 	// Approval webhook deliveries (external requests with StartExternal + Reconcile).
 	mustReg(scheduler.Registration{
 		Kind: scheduler.Kind{
-			Name:         approval.KindApprovalWebhook,
-			PollInterval: time.Second,
-			Lease:        30 * time.Second,
-			PerEnv:       4,
-			Workers:      4,
+			Name:               approval.KindApprovalWebhook,
+			PollInterval:       time.Second,
+			Lease:              30 * time.Second,
+			PerEnv:             4,
+			Workers:            4,
+			DefaultMaxAttempts: 5,
 		},
 		Produce: approval.ProducePendingWebhookDeliveries,
 		Handle: func(ctx context.Context, task *scheduler.Task) error {
@@ -757,9 +781,9 @@ WHERE state IN ('ready','submitting','accepted') AND next_attempt <= clock_times
 
 func hasPendingDeployReconcileWork(env *Server, ctx context.Context) bool {
 	return queryExists(ctx, env.DB, `SELECT 1 WHERE
- EXISTS(SELECT 1 FROM deploy_stacks WHERE family=$1 AND lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','stop','dispatching','unconfirmed'))
- OR EXISTS(SELECT 1 FROM deploy_run_group_stacks WHERE lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','stop','dispatching','unconfirmed'))
- OR EXISTS(SELECT 1 FROM deploy_stack_logs WHERE family=$2 AND lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','stop','dispatching','unconfirmed'))
+ EXISTS(SELECT 1 FROM deploy_stacks WHERE family=$1 AND coalesce(payload->>'manualIntervention','')<>'true' AND lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','stop','dispatching','unconfirmed'))
+ OR EXISTS(SELECT 1 FROM deploy_run_group_stacks WHERE coalesce(payload->>'manualIntervention','')<>'true' AND lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','stop','dispatching','unconfirmed'))
+ OR EXISTS(SELECT 1 FROM deploy_stack_logs WHERE family=$2 AND coalesce(payload->>'manualIntervention','')<>'true' AND lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','stop','dispatching','unconfirmed'))
  OR EXISTS(SELECT 1 FROM deploy_stack_config_works WHERE lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','stop','dispatching','unconfirmed'))`,
 		contract.ModelJobFamily, contract.StackLogFamily)
 }

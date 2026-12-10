@@ -267,13 +267,24 @@ func TestModelUpdateConfigContentionExpiryAndRollbackPostgres(t *testing.T) {
 CREATE TRIGGER abort_config_receipt BEFORE UPDATE ON deploy_runtime_works FOR EACH ROW EXECUTE FUNCTION abort_update_receipt();`); err != nil {
 					t.Fatal(err)
 				}
-				if err := f.tick(); err == nil || !strings.Contains(err.Error(), "fixture lost receipt") {
-					t.Fatalf("unexpected write outcome %v", err)
+				if err := f.tick(); err != nil {
+					t.Fatalf("per-job reconcile failure must be isolated instead of failing the environment poll: %v", err)
+				}
+				var lastErr string
+				var errCount int
+				if err := f.s.DB.QueryRow(`SELECT coalesce((payload->>'reconcileErrorCount')::int,0), coalesce(payload->>'reconcileLastError','') FROM deploy_stacks WHERE family=$1 AND id=$2`, contract.ModelJobFamily, id).Scan(&errCount, &lastErr); err != nil {
+					t.Fatal(err)
+				}
+				if errCount != 1 || !strings.Contains(lastErr, "fixture lost receipt") || !strings.Contains(lastErr, id) {
+					t.Fatalf("expected isolated job error recorded with job id, got count=%d err=%q", errCount, lastErr)
 				}
 				if value, _ := readModelConfigValue(t, f.s.DB, "param-a"); value != "old" {
 					t.Fatal("config escaped rolled back receipt transaction")
 				}
 				if _, err := f.s.DB.Exec("DROP TRIGGER abort_config_receipt ON deploy_runtime_works"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.s.DB.Exec(`UPDATE deploy_stacks SET payload=payload-'reconcileNextRetryAt'-'controlCheckedAt' WHERE family=$1 AND id=$2`, contract.ModelJobFamily, id); err != nil {
 					t.Fatal(err)
 				}
 				if err := f.tick(); err != nil || f.state(id) != "success" {
