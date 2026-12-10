@@ -579,7 +579,7 @@ END $$;
 		t.Fatalf("expected omitted sslmode to default to verify-full and fail against non-TLS PG, got status=%q", stNoTLS)
 	}
 	var warnModelID string
-	if err := s.DB.QueryRow(`SELECT id FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family='dp_appmodel_t' AND payload->>'amName'='sqltool-v1' LIMIT 1`).Scan(&warnModelID); err != nil {
+	if err := s.DB.QueryRow(`SELECT id FROM ` + store.LegacyTablePrefix + `deployment_doc WHERE family='dp_appmodel_t' AND payload->>'amName'='sqltool-v1' LIMIT 1`).Scan(&warnModelID); err != nil {
 		t.Fatal(err)
 	}
 	txVal, err := s.DB.BeginTx(t.Context(), nil)

@@ -26,12 +26,16 @@ import (
 type Service struct {
 	DB                 *sql.DB
 	ActorAuth          func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
-	SealSecret         func(plain []byte) ([]byte, error)
-	OpenSecret         func(ciphertext []byte) ([]byte, error)
+	SealSecret         func(owner string, plain []byte) ([]byte, error)
+	OpenSecret         func(owner string, ciphertext []byte) ([]byte, error)
 	IsAdminMFARequired func(ctx context.Context, userID string) bool
 }
 
 const RecoveryCodeCount = recoveryCodeCount
+
+func totpSecretOwner(userID string) string {
+	return "iam-mfa-totp:" + userID
+}
 
 func GenerateRecoveryCodes() ([]string, []string, error) { return generateRecoveryCodes() }
 func NormalizeRecoveryCode(code string) string           { return normalizeRecoveryCode(code) }
@@ -163,7 +167,7 @@ FROM iam_mfa WHERE user_id=$1 FOR UPDATE`, userID).
 		return false, false, err
 	}
 	if strings.TrimSpace(totpCode) != "" {
-		secretBytes, err := s.OpenSecret(ciphertext)
+		secretBytes, err := s.OpenSecret(totpSecretOwner(userID), ciphertext)
 		if err != nil {
 			return true, false, err
 		}
@@ -259,7 +263,7 @@ func (s Service) HandleSetupMyMFA(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	sealed, err := s.SealSecret([]byte(secret))
+	sealed, err := s.SealSecret(totpSecretOwner(actor.ID), []byte(secret))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -307,7 +311,7 @@ func (s Service) HandleEnableMyMFA(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusConflict, "双因素认证已处于开启状态")
 		return
 	}
-	secretBytes, err := s.OpenSecret(ciphertext)
+	secretBytes, err := s.OpenSecret(totpSecretOwner(actor.ID), ciphertext)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

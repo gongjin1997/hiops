@@ -43,8 +43,8 @@ type Service struct {
 	LegacyProject                 func() string
 	ActorAuth                     func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
 	AllowPasswordAttempt          func(r *http.Request) bool
-	SealSecret                    func(plain []byte) ([]byte, error)
-	OpenSecret                    func(ciphertext []byte) ([]byte, error)
+	SealSecret                    func(owner string, plain []byte) ([]byte, error)
+	OpenSecret                    func(owner string, ciphertext []byte) ([]byte, error)
 	IssueSession                  func(w http.ResponseWriter, r *http.Request, userID, passHash string) (httpx.Actor, error)
 	SyncLegacyMembershipBindingTx func(ctx context.Context, tx *sql.Tx, projectID, userID, role, actor string) error
 }
@@ -55,9 +55,17 @@ func (s Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http
 func (s Service) actor(w http.ResponseWriter, r *http.Request) (Actor, bool) {
 	return s.ActorAuth(w, r)
 }
-func (s Service) allowPasswordAttempt(r *http.Request) bool    { return s.AllowPasswordAttempt(r) }
-func (s Service) sealSecret(plain []byte) ([]byte, error)      { return s.SealSecret(plain) }
-func (s Service) openSecret(ciphertext []byte) ([]byte, error) { return s.OpenSecret(ciphertext) }
+func (s Service) allowPasswordAttempt(r *http.Request) bool { return s.AllowPasswordAttempt(r) }
+func (s Service) sealSecret(owner string, plain []byte) ([]byte, error) {
+	return s.SealSecret(owner, plain)
+}
+func (s Service) openSecret(owner string, ciphertext []byte) ([]byte, error) {
+	return s.OpenSecret(owner, ciphertext)
+}
+
+func ssoSecretOwner(kind string) string {
+	return "iam-sso-provider:" + kind
+}
 func (s Service) issueSession(w http.ResponseWriter, r *http.Request, userID, passHash string) (Actor, error) {
 	return s.IssueSession(w, r, userID, passHash)
 }
@@ -137,7 +145,7 @@ FROM iam_sso_providers WHERE kind=$1`, kind).
 	rec.GroupMapping = map[string]string{}
 	_ = json.Unmarshal(mapRaw, &rec.GroupMapping)
 	if len(secretCipher) > 0 {
-		plain, err := s.openSecret(secretCipher)
+		plain, err := s.openSecret(ssoSecretOwner(kind), secretCipher)
 		if err != nil {
 			return nil, fmt.Errorf("decrypt sso secret: %w", err)
 		}
@@ -231,7 +239,7 @@ func (s Service) handleUpsertSSOProvider(w http.ResponseWriter, r *http.Request)
 		if *in.Secret == "" {
 			secretCipher = nil
 		} else {
-			sealed, err := s.sealSecret([]byte(*in.Secret))
+			sealed, err := s.sealSecret(ssoSecretOwner(kind), []byte(*in.Secret))
 			if err != nil {
 				internalError(w, err)
 				return

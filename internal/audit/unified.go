@@ -75,6 +75,13 @@ DO $$ BEGIN
 END $$;
 `
 
+// SignKeyIDSchema adds sign_key_id to both unified partitioned audit tables so
+// rotated HMAC signing keys verify both historical and newly signed records by key ID (P4-18, Migration v127).
+const SignKeyIDSchema = `
+ALTER TABLE audit_platform_logs ADD COLUMN IF NOT EXISTS sign_key_id text NOT NULL DEFAULT '';
+ALTER TABLE audit_env_events ADD COLUMN IF NOT EXISTS sign_key_id text NOT NULL DEFAULT '';
+`
+
 // DBExec is satisfied by both *sql.DB and *sql.Tx.
 type DBExec interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
@@ -180,6 +187,7 @@ type UnifiedAuditEntry struct {
 	Detail             map[string]any `json:"detail,omitempty"`
 	Signature          string         `json:"signature"`
 	SignAlgorithm      string         `json:"signAlgorithm"`
+	SignKeyID          string         `json:"signKeyId,omitempty"`
 	Verified           bool           `json:"verified"`
 	VerificationStatus string         `json:"verificationStatus"`
 }
@@ -295,7 +303,7 @@ func IsPlatformAction(action string) bool {
 		"iam.role.", "iam.group.", "iam.service_account.", "iam.token.", "iam.sso.", "iam.mfa.", "iam.auth.",
 		"system.role.", "system.group.", "system.sso.", "system.auth.",
 		"system.environment.", "system.user.", "system.menu.", "legacy.system.menu.", "system.integration.", "system.settings.",
-		"audit.partition.", "upgrade.", "platform.", "oplog.",
+		"audit.partition.", "admin.", "upgrade.", "platform.", "oplog.",
 	} {
 		if strings.HasPrefix(a, prefix) {
 			return true
@@ -350,19 +358,31 @@ func activeSigner() *AuditSigner {
 // SignCanonical signs a canonical audit payload using the active HMAC signer (HmacSHA256 or HmacSM3),
 // falling back to a deterministic SHA-256 content digest when no HMAC key is configured.
 func SignCanonical(payload string) (signature, algorithm string) {
+	sig, alg, _ := SignCanonicalWithKeyID(payload)
+	return sig, alg
+}
+
+// SignCanonicalWithKeyID signs a canonical audit payload and returns the signature,
+// algorithm, and active signing key ID (blank for unkeyed SHA-256 digests).
+func SignCanonicalWithKeyID(payload string) (signature, algorithm, keyID string) {
 	if signer := activeSigner(); signer != nil {
-		return signer.Sign(payload), signer.Algorithm()
+		return signer.Sign(payload), signer.Algorithm(), signer.ActiveKeyID()
 	}
 	sum := sha256.Sum256([]byte(payload))
-	return strings.ToUpper(hex.EncodeToString(sum[:])), "SHA256"
+	return strings.ToUpper(hex.EncodeToString(sum[:])), "SHA256", ""
 }
 
 // VerifyEntryStatus classifies an audit entry's signature verification result:
-//   - "verified": signed with an active HMAC key (HmacSHA256 / HmacSM3) and verified cleanly.
+//   - "verified": signed with an active or retained historical HMAC key (HmacSHA256 / HmacSM3) and verified cleanly.
 //   - "unsigned": written without an HMAC key (SHA256 content digest or blank algorithm);
 //     never reported as verified even when the plain SHA-256 digest matches.
 //   - "invalid": HMAC signature missing, wrong key/algorithm, or tampered fields.
 func VerifyEntryStatus(scope string, e UnifiedAuditEntry) string {
+	return VerifyEntryStatusWithSigner(scope, e, activeSigner())
+}
+
+// VerifyEntryStatusWithSigner classifies an audit entry using an explicit signer.
+func VerifyEntryStatusWithSigner(scope string, e UnifiedAuditEntry, signer *AuditSigner) string {
 	detailRaw, _ := json.Marshal(e.Detail)
 	if len(e.Detail) == 0 {
 		detailRaw = []byte("{}")
@@ -373,14 +393,10 @@ func VerifyEntryStatus(scope string, e UnifiedAuditEntry) string {
 	sig := strings.ToUpper(strings.TrimSpace(e.Signature))
 	switch alg {
 	case "HmacSHA256", "HmacSM3":
-		if sig == "" {
+		if sig == "" || signer == nil {
 			return VerifyStatusInvalid
 		}
-		signer := activeSigner()
-		if signer == nil || signer.Algorithm() != alg {
-			return VerifyStatusInvalid
-		}
-		if signer.Verify(canonical, sig) {
+		if signer.VerifyWithKeyID(canonical, alg, e.SignKeyID, sig) {
 			return VerifyStatusVerified
 		}
 		return VerifyStatusInvalid
@@ -398,7 +414,7 @@ func VerifyEntry(scope string, e UnifiedAuditEntry) bool {
 	return VerifyEntryStatus(scope, e) == VerifyStatusVerified
 }
 
-func prepareEvent(ctx context.Context, scope string, ev Event) (Event, []byte, string, string) {
+func prepareEvent(ctx context.Context, scope string, ev Event) (Event, []byte, string, string, string) {
 	meta := RequestMetaFromContext(ctx)
 	if ev.OccurredAt.IsZero() {
 		ev.OccurredAt = time.Now().UTC().Truncate(time.Microsecond)
@@ -428,6 +444,14 @@ func prepareEvent(ctx context.Context, scope string, ev Event) (Event, []byte, s
 	if len(ev.Detail) == 0 {
 		ev.Detail = map[string]any{}
 	} else {
+		// Normalize arbitrary Go structs/typed slices into generic JSON maps/slices
+		// before redaction and signing so canonical JSON matches jsonb read-back deterministically.
+		if raw, merr := json.Marshal(ev.Detail); merr == nil {
+			var generic map[string]any
+			if uerr := json.Unmarshal(raw, &generic); uerr == nil && generic != nil {
+				ev.Detail = generic
+			}
+		}
 		sanitized := redactSensitiveJSONValue(ev.Detail)
 		if m, ok := sanitized.(map[string]any); ok {
 			ev.Detail = m
@@ -439,8 +463,8 @@ func prepareEvent(ctx context.Context, scope string, ev Event) (Event, []byte, s
 	}
 	canonical := CanonicalAuditPayload(scope, ev.ProjectID, ev.OccurredAt, ev.ActorType, ev.ActorID,
 		ev.Action, ev.ResourceType, ev.ResourceID, ev.Outcome, ev.SourceIP, ev.RequestID, detailRaw)
-	sig, alg := SignCanonical(canonical)
-	return ev, detailRaw, sig, alg
+	sig, alg, keyID := SignCanonicalWithKeyID(canonical)
+	return ev, detailRaw, sig, alg, keyID
 }
 
 func auditTableExists(ctx context.Context, db DBExec, table string) bool {
@@ -463,7 +487,7 @@ func RecordPlatform(ctx context.Context, db DBExec, ev Event) error {
 		return nil
 	}
 	ev.ProjectID = ""
-	ev, detailRaw, sig, alg := prepareEvent(ctx, "platform", ev)
+	ev, detailRaw, sig, alg, keyID := prepareEvent(ctx, "platform", ev)
 	if !withinPrecreatedMonthWindow(ev.OccurredAt, time.Now().UTC()) {
 		if err := EnsureAuditMonthPartition(ctx, db, "audit_platform_logs", ev.OccurredAt); err != nil {
 			return err
@@ -477,12 +501,22 @@ func RecordPlatform(ctx context.Context, db DBExec, ev Event) error {
 			conflictClause = ` ON CONFLICT (legacy_ref) WHERE legacy_ref <> '' DO NOTHING`
 		}
 	}
-	_, err := db.ExecContext(ctx, `INSERT INTO audit_platform_logs(
+	var err error
+	if auditSignKeyIDColumnPresent.Load() {
+		_, err = db.ExecContext(ctx, `INSERT INTO audit_platform_logs(
+ occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id,
+ outcome, source_ip, request_id, detail, signature, sign_algorithm, sign_key_id, legacy_ref
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13,$14,$15)`+conflictClause,
+			ev.OccurredAt, ev.ActorType, ev.ActorID, ev.ActorName, ev.Action, ev.ResourceType, ev.ResourceID,
+			ev.Outcome, ev.SourceIP, ev.RequestID, string(detailRaw), sig, alg, keyID, ev.LegacyRef)
+	} else {
+		_, err = db.ExecContext(ctx, `INSERT INTO audit_platform_logs(
  occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id,
  outcome, source_ip, request_id, detail, signature, sign_algorithm, legacy_ref
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13,$14)`+conflictClause,
-		ev.OccurredAt, ev.ActorType, ev.ActorID, ev.ActorName, ev.Action, ev.ResourceType, ev.ResourceID,
-		ev.Outcome, ev.SourceIP, ev.RequestID, string(detailRaw), sig, alg, ev.LegacyRef)
+			ev.OccurredAt, ev.ActorType, ev.ActorID, ev.ActorName, ev.Action, ev.ResourceType, ev.ResourceID,
+			ev.Outcome, ev.SourceIP, ev.RequestID, string(detailRaw), sig, alg, ev.LegacyRef)
+	}
 	if err == nil {
 		if signer := activeSigner(); signer != nil {
 			log.Printf("security_audit %s", signer.FormatSignedAuditRecord(ev.OccurredAt, "platform", ev.ActorID, ev.Action, ev.ResourceID))
@@ -500,7 +534,7 @@ func RecordEnv(ctx context.Context, db DBExec, ev Event) error {
 	if ev.ProjectID == "" || IsPlatformAction(ev.Action) {
 		return RecordPlatform(ctx, db, ev)
 	}
-	ev, detailRaw, sig, alg := prepareEvent(ctx, "environment", ev)
+	ev, detailRaw, sig, alg, keyID := prepareEvent(ctx, "environment", ev)
 	if !withinPrecreatedMonthWindow(ev.OccurredAt, time.Now().UTC()) {
 		if err := EnsureAuditMonthPartition(ctx, db, "audit_env_events", ev.OccurredAt); err != nil {
 			return err
@@ -514,12 +548,22 @@ func RecordEnv(ctx context.Context, db DBExec, ev Event) error {
 			conflictClause = ` ON CONFLICT (project_id, legacy_ref) WHERE legacy_ref <> '' DO NOTHING`
 		}
 	}
-	_, err := db.ExecContext(ctx, `INSERT INTO audit_env_events(
+	var err error
+	if auditSignKeyIDColumnPresent.Load() {
+		_, err = db.ExecContext(ctx, `INSERT INTO audit_env_events(
+ project_id, occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id,
+ outcome, source_ip, request_id, detail, signature, sign_algorithm, sign_key_id, legacy_ref
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15,$16)`+conflictClause,
+			ev.ProjectID, ev.OccurredAt, ev.ActorType, ev.ActorID, ev.ActorName, ev.Action, ev.ResourceType, ev.ResourceID,
+			ev.Outcome, ev.SourceIP, ev.RequestID, string(detailRaw), sig, alg, keyID, ev.LegacyRef)
+	} else {
+		_, err = db.ExecContext(ctx, `INSERT INTO audit_env_events(
  project_id, occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id,
  outcome, source_ip, request_id, detail, signature, sign_algorithm, legacy_ref
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15)`+conflictClause,
-		ev.ProjectID, ev.OccurredAt, ev.ActorType, ev.ActorID, ev.ActorName, ev.Action, ev.ResourceType, ev.ResourceID,
-		ev.Outcome, ev.SourceIP, ev.RequestID, string(detailRaw), sig, alg, ev.LegacyRef)
+			ev.ProjectID, ev.OccurredAt, ev.ActorType, ev.ActorID, ev.ActorName, ev.Action, ev.ResourceType, ev.ResourceID,
+			ev.Outcome, ev.SourceIP, ev.RequestID, string(detailRaw), sig, alg, ev.LegacyRef)
+	}
 	if err == nil {
 		if signer := activeSigner(); signer != nil {
 			log.Printf("security_audit %s", signer.FormatSignedAuditRecord(ev.OccurredAt, ev.ProjectID, ev.ActorID, ev.Action, ev.ResourceID))

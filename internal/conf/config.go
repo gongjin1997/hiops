@@ -54,13 +54,16 @@ type DatabaseConfig struct {
 }
 
 type SecurityConfig struct {
-	InitialAdminPasswordFile string `yaml:"initial_admin_password_file"`
-	CredentialKeyFile        string `yaml:"credential_key_file"`
-	ConfigWorkKeyFile        string `yaml:"config_work_key_file"`
-	ConfigEnvWorkKeysFile    string `yaml:"config_env_work_keys_file"`
-	SM4WorkKeyFile           string `yaml:"sm4_work_key_file"`
-	EncryptAlgorithm         string `yaml:"encrypt_algorithm"`
-	SensitiveWords           string `yaml:"sensitive_words"`
+	InitialAdminPasswordFile  string `yaml:"initial_admin_password_file"`
+	CredentialKeyFile         string `yaml:"credential_key_file"`
+	CredentialKeyID           string `yaml:"credential_key_id"`
+	CredentialKeyPreviousFile string `yaml:"credential_key_previous_file"`
+	CredentialKeyPreviousID   string `yaml:"credential_key_previous_id"`
+	ConfigWorkKeyFile         string `yaml:"config_work_key_file"`
+	ConfigEnvWorkKeysFile     string `yaml:"config_env_work_keys_file"`
+	SM4WorkKeyFile            string `yaml:"sm4_work_key_file"`
+	EncryptAlgorithm          string `yaml:"encrypt_algorithm"`
+	SensitiveWords            string `yaml:"sensitive_words"`
 }
 
 type AgentConfig struct {
@@ -99,10 +102,14 @@ type ExecConfig struct {
 }
 
 type AuditConfig struct {
-	HMACKeyFile      string `yaml:"hmac_key_file"`
-	GMHMACEnabled    bool   `yaml:"gm_hmac_enabled"`
-	GMHMACKeyFile    string `yaml:"gm_hmac_key_file"`
-	OperationLogDays int    `yaml:"operation_log_days"`
+	HMACKeyFile           string `yaml:"hmac_key_file"`
+	HMACKeyID             string `yaml:"hmac_key_id"`
+	HMACKeyPreviousFile   string `yaml:"hmac_key_previous_file"`
+	HMACKeyPreviousID     string `yaml:"hmac_key_previous_id"`
+	GMHMACEnabled         bool   `yaml:"gm_hmac_enabled"`
+	GMHMACKeyFile         string `yaml:"gm_hmac_key_file"`
+	GMHMACKeyPreviousFile string `yaml:"gm_hmac_key_previous_file"`
+	OperationLogDays      int    `yaml:"operation_log_days"`
 }
 
 type MaintenanceConfig struct {
@@ -219,11 +226,14 @@ func SecretDirectHints() map[string]string {
 var secretDirectHints = map[string]string{
 	"HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD":             "HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE",
 	"HIOPS_SECURITY_CREDENTIAL_KEY":                     "HIOPS_SECURITY_CREDENTIAL_KEY_FILE",
+	"HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS":            "HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_FILE",
 	"HIOPS_SECURITY_CONFIG_WORK_KEY":                    "HIOPS_SECURITY_CONFIG_WORK_KEY_FILE",
 	"HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS":               "HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE",
 	"HIOPS_SECURITY_SM4_WORK_KEY":                       "HIOPS_SECURITY_SM4_WORK_KEY_FILE",
 	"HIOPS_AUDIT_HMAC_KEY":                              "HIOPS_AUDIT_HMAC_KEY_FILE",
+	"HIOPS_AUDIT_HMAC_KEY_PREVIOUS":                     "HIOPS_AUDIT_HMAC_KEY_PREVIOUS_FILE",
 	"HIOPS_AUDIT_GM_HMAC_KEY":                           "HIOPS_AUDIT_GM_HMAC_KEY_FILE",
+	"HIOPS_AUDIT_GM_HMAC_KEY_PREVIOUS":                  "HIOPS_AUDIT_GM_HMAC_KEY_PREVIOUS_FILE",
 	"HIOPS_AGENT_TOKEN":                                 "HIOPS_AGENT_TOKEN_FILE",
 	"HIOPS_TRANSITION_OBJECT_STORE_ACCESS_KEY":          "HIOPS_TRANSITION_OBJECT_STORE_ACCESS_KEY_FILE",
 	"HIOPS_TRANSITION_OBJECT_STORE_SECRET_KEY":          "HIOPS_TRANSITION_OBJECT_STORE_SECRET_KEY_FILE",
@@ -265,13 +275,16 @@ var knownEnvVars = map[string]bool{
 	"HIOPS_DATABASE_MAX_IDLE_CONNS": true,
 
 	// security
-	"HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE": true,
-	"HIOPS_SECURITY_CREDENTIAL_KEY_FILE":         true,
-	"HIOPS_SECURITY_CONFIG_WORK_KEY_FILE":        true,
-	"HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE":   true,
-	"HIOPS_SECURITY_SM4_WORK_KEY_FILE":           true,
-	"HIOPS_SECURITY_ENCRYPT_ALGORITHM":           true,
-	"HIOPS_SECURITY_SENSITIVE_WORDS":             true,
+	"HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE":  true,
+	"HIOPS_SECURITY_CREDENTIAL_KEY_FILE":          true,
+	"HIOPS_SECURITY_CREDENTIAL_KEY_ID":            true,
+	"HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_FILE": true,
+	"HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_ID":   true,
+	"HIOPS_SECURITY_CONFIG_WORK_KEY_FILE":         true,
+	"HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE":    true,
+	"HIOPS_SECURITY_SM4_WORK_KEY_FILE":            true,
+	"HIOPS_SECURITY_ENCRYPT_ALGORITHM":            true,
+	"HIOPS_SECURITY_SENSITIVE_WORDS":              true,
 
 	// agent
 	"HIOPS_AGENT_ALLOW_HTTP":           true,
@@ -308,10 +321,14 @@ var knownEnvVars = map[string]bool{
 	"HIOPS_EXEC_SALT_ERROR_KEYWORDS": true,
 
 	// audit
-	"HIOPS_AUDIT_GM_HMAC_ENABLED":    true,
-	"HIOPS_AUDIT_GM_HMAC_KEY_FILE":   true,
-	"HIOPS_AUDIT_HMAC_KEY_FILE":      true,
-	"HIOPS_AUDIT_OPERATION_LOG_DAYS": true,
+	"HIOPS_AUDIT_GM_HMAC_ENABLED":           true,
+	"HIOPS_AUDIT_GM_HMAC_KEY_FILE":          true,
+	"HIOPS_AUDIT_GM_HMAC_KEY_PREVIOUS_FILE": true,
+	"HIOPS_AUDIT_HMAC_KEY_FILE":             true,
+	"HIOPS_AUDIT_HMAC_KEY_ID":               true,
+	"HIOPS_AUDIT_HMAC_KEY_PREVIOUS_FILE":    true,
+	"HIOPS_AUDIT_HMAC_KEY_PREVIOUS_ID":      true,
+	"HIOPS_AUDIT_OPERATION_LOG_DAYS":        true,
 
 	// maintenance
 	"HIOPS_MAINTENANCE_TIMEZONE": true,
@@ -586,6 +603,9 @@ func applyEnvOverrides(cfg *Config, env map[string]string) error {
 	// security
 	setString("HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE", &cfg.Security.InitialAdminPasswordFile)
 	setString("HIOPS_SECURITY_CREDENTIAL_KEY_FILE", &cfg.Security.CredentialKeyFile)
+	setString("HIOPS_SECURITY_CREDENTIAL_KEY_ID", &cfg.Security.CredentialKeyID)
+	setString("HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_FILE", &cfg.Security.CredentialKeyPreviousFile)
+	setString("HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_ID", &cfg.Security.CredentialKeyPreviousID)
 	setString("HIOPS_SECURITY_CONFIG_WORK_KEY_FILE", &cfg.Security.ConfigWorkKeyFile)
 	setString("HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE", &cfg.Security.ConfigEnvWorkKeysFile)
 	setString("HIOPS_SECURITY_SM4_WORK_KEY_FILE", &cfg.Security.SM4WorkKeyFile)
@@ -633,10 +653,14 @@ func applyEnvOverrides(cfg *Config, env map[string]string) error {
 
 	// audit
 	setString("HIOPS_AUDIT_HMAC_KEY_FILE", &cfg.Audit.HMACKeyFile)
+	setString("HIOPS_AUDIT_HMAC_KEY_ID", &cfg.Audit.HMACKeyID)
+	setString("HIOPS_AUDIT_HMAC_KEY_PREVIOUS_FILE", &cfg.Audit.HMACKeyPreviousFile)
+	setString("HIOPS_AUDIT_HMAC_KEY_PREVIOUS_ID", &cfg.Audit.HMACKeyPreviousID)
 	if err := setBool("HIOPS_AUDIT_GM_HMAC_ENABLED", &cfg.Audit.GMHMACEnabled); err != nil {
 		return err
 	}
 	setString("HIOPS_AUDIT_GM_HMAC_KEY_FILE", &cfg.Audit.GMHMACKeyFile)
+	setString("HIOPS_AUDIT_GM_HMAC_KEY_PREVIOUS_FILE", &cfg.Audit.GMHMACKeyPreviousFile)
 	if err := setInt("HIOPS_AUDIT_OPERATION_LOG_DAYS", &cfg.Audit.OperationLogDays); err != nil {
 		return err
 	}
@@ -727,6 +751,7 @@ func loadSecrets(cfg Config) (Secrets, error) {
 			return Secrets{}, err
 		}
 	}
+	var credPrev, auditPrev, auditGMPrev string
 	for _, item := range []struct {
 		label string
 		path  string
@@ -734,11 +759,14 @@ func loadSecrets(cfg Config) (Secrets, error) {
 	}{
 		{"security.initial_admin_password_file", cfg.Security.InitialAdminPasswordFile, &s.InitialAdminPassword},
 		{"security.credential_key_file", cfg.Security.CredentialKeyFile, &s.CredentialKey},
+		{"security.credential_key_previous_file", cfg.Security.CredentialKeyPreviousFile, &credPrev},
 		{"security.config_work_key_file", cfg.Security.ConfigWorkKeyFile, &s.ConfigWorkKey},
 		{"security.config_env_work_keys_file", cfg.Security.ConfigEnvWorkKeysFile, &s.ConfigEnvWorkKeys},
 		{"security.sm4_work_key_file", cfg.Security.SM4WorkKeyFile, &s.SM4WorkKey},
 		{"audit.hmac_key_file", cfg.Audit.HMACKeyFile, &s.AuditHMACKey},
+		{"audit.hmac_key_previous_file", cfg.Audit.HMACKeyPreviousFile, &auditPrev},
 		{"audit.gm_hmac_key_file", cfg.Audit.GMHMACKeyFile, &s.AuditGMHMACKey},
+		{"audit.gm_hmac_key_previous_file", cfg.Audit.GMHMACKeyPreviousFile, &auditGMPrev},
 		{"agent.token_file", cfg.Agent.TokenFile, &s.AgentToken},
 		{"transition.object_store_access_key_file", cfg.Transition.ObjectStoreAccessKeyFile, &s.ObjectStoreAccessKey},
 		{"transition.object_store_secret_key_file", cfg.Transition.ObjectStoreSecretKeyFile, &s.ObjectStoreSecretKey},
@@ -752,6 +780,15 @@ func loadSecrets(cfg Config) (Secrets, error) {
 			return Secrets{}, err
 		}
 		*item.dest = val
+	}
+	if s.CredentialKey, err = composeCredentialKeySpec(s.CredentialKey, credPrev, cfg.Security.CredentialKeyID, cfg.Security.CredentialKeyPreviousID); err != nil {
+		return Secrets{}, err
+	}
+	if s.AuditHMACKey, err = composeAuditKeySpec("audit.hmac_key_file", s.AuditHMACKey, auditPrev, cfg.Audit.HMACKeyID, cfg.Audit.HMACKeyPreviousID); err != nil {
+		return Secrets{}, err
+	}
+	if s.AuditGMHMACKey, err = composeAuditKeySpec("audit.gm_hmac_key_file", s.AuditGMHMACKey, auditGMPrev, cfg.Audit.HMACKeyID, cfg.Audit.HMACKeyPreviousID); err != nil {
+		return Secrets{}, err
 	}
 	return s, nil
 }
@@ -815,10 +852,9 @@ func Validate(cfg Config, s Secrets) error {
 	if alg != "" && alg != "aes" && alg != "sm4" {
 		return errors.New("security.encrypt_algorithm 仅支持 aes 或 sm4")
 	}
-	if s.CredentialKey != "" {
-		raw, err := hex.DecodeString(strings.TrimSpace(s.CredentialKey))
-		if err != nil || len(raw) != 32 {
-			return errors.New("HIOPS_SECURITY_CREDENTIAL_KEY_FILE 内容必须为空或 64 位十六进制（32 字节）密钥")
+	if strings.TrimSpace(s.CredentialKey) != "" {
+		if _, err := composeCredentialKeySpec(s.CredentialKey, "", "", ""); err != nil {
+			return err
 		}
 	}
 	switch len(s.ConfigWorkKey) {
@@ -840,6 +876,16 @@ func Validate(cfg Config, s Secrets) error {
 		return errors.New("启用 SM4 加密算法时必须配置 HIOPS_SECURITY_SM4_WORK_KEY_FILE")
 	}
 
+	if strings.TrimSpace(s.AuditHMACKey) != "" && strings.HasPrefix(strings.TrimSpace(s.AuditHMACKey), "{") {
+		if err := validateAuditKeyringJSON("audit.hmac_key_file", s.AuditHMACKey); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(s.AuditGMHMACKey) != "" && strings.HasPrefix(strings.TrimSpace(s.AuditGMHMACKey), "{") {
+		if err := validateAuditKeyringJSON("audit.gm_hmac_key_file", s.AuditGMHMACKey); err != nil {
+			return err
+		}
+	}
 	if cfg.Audit.GMHMACEnabled && strings.TrimSpace(s.AuditGMHMACKey) == "" {
 		return errors.New("启用 HIOPS_AUDIT_GM_HMAC_ENABLED 时必须配置 HIOPS_AUDIT_GM_HMAC_KEY_FILE")
 	}
@@ -1048,7 +1094,7 @@ func (c Config) Summary(s Secrets) string {
 		RedactDSN(s.DatabaseURL), c.Database.MaxOpenConns, c.Database.MaxIdleConns)
 	fmt.Fprintf(&b, "  security.encrypt_algorithm=%s security.credential_key=%s security.config_work_key=%s security.config_env_work_keys=%s security.sm4_work_key=%s security.initial_admin_password=%s (出站地址防护见系统管理 › 集成配置 › 安全)\n",
 		alg,
-		fileStatus(c.Security.CredentialKeyFile, s.CredentialKey),
+		credentialKeySummary(c.Security.CredentialKeyFile, s.CredentialKey),
 		fileStatus(c.Security.ConfigWorkKeyFile, s.ConfigWorkKey),
 		fileStatus(c.Security.ConfigEnvWorkKeysFile, s.ConfigEnvWorkKeys),
 		fileStatus(c.Security.SM4WorkKeyFile, s.SM4WorkKey),
@@ -1059,7 +1105,7 @@ func (c Config) Summary(s Secrets) string {
 		textOrUnset(c.Software.PackageRoot), textOrUnset(c.Software.StageDir), c.Software.ManualUpload)
 	fmt.Fprintf(&b, "  exec.salt_error_keywords=%s\n", textOrUnset(c.Exec.SaltErrorKeywords))
 	fmt.Fprintf(&b, "  audit.hmac_key=%s audit.gm_hmac_enabled=%t audit.gm_hmac_key=%s audit.operation_log_days=%d\n",
-		fileStatus(c.Audit.HMACKeyFile, s.AuditHMACKey), c.Audit.GMHMACEnabled, fileStatus(c.Audit.GMHMACKeyFile, s.AuditGMHMACKey), c.Audit.OperationLogDays)
+		auditKeySummary(c.Audit.HMACKeyFile, s.AuditHMACKey), c.Audit.GMHMACEnabled, auditKeySummary(c.Audit.GMHMACKeyFile, s.AuditGMHMACKey), c.Audit.OperationLogDays)
 	fmt.Fprintf(&b, "  maintenance.timezone=%s\n", tz)
 	fmt.Fprintf(&b, "  upgrade.state_dir=%s upgrade.dir=%s upgrade.digest=%s\n",
 		textOrUnset(c.Upgrade.StateDir), textOrUnset(c.Upgrade.Dir), textOrUnset(c.Upgrade.Digest))

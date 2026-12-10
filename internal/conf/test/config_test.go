@@ -360,3 +360,75 @@ func TestLoadRejectsUnknownYAMLKeyAndBadValues(t *testing.T) {
 		})
 	}
 }
+
+func TestKeyringRotationConfigFilesAndSummary(t *testing.T) {
+	dir := t.TempDir()
+	k1 := strings.Repeat("a1", 32)
+	k2 := strings.Repeat("b2", 32)
+	k1File := filepath.Join(dir, "cred.k1")
+	k2File := filepath.Join(dir, "cred.k2")
+	ak1File := filepath.Join(dir, "audit.k1")
+	ak2File := filepath.Join(dir, "audit.k2")
+	for p, v := range map[string]string{
+		k1File:  k1,
+		k2File:  k2,
+		ak1File: "audit-secret-k1",
+		ak2File: "audit-secret-k2",
+	} {
+		if err := os.WriteFile(p, []byte(v+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cfg, sec, err := conf.Load("", []string{
+		"HIOPS_SECURITY_CREDENTIAL_KEY_FILE=" + k2File,
+		"HIOPS_SECURITY_CREDENTIAL_KEY_ID=k2",
+		"HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_FILE=" + k1File,
+		"HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_ID=k1",
+		"HIOPS_AUDIT_HMAC_KEY_FILE=" + ak2File,
+		"HIOPS_AUDIT_HMAC_KEY_ID=ak2",
+		"HIOPS_AUDIT_HMAC_KEY_PREVIOUS_FILE=" + ak1File,
+		"HIOPS_AUDIT_HMAC_KEY_PREVIOUS_ID=ak1",
+	})
+	if err != nil {
+		t.Fatalf("Load dual-key config: %v", err)
+	}
+	summary := cfg.Summary(sec)
+	if !strings.Contains(summary, "active=k2,keys=2") || !strings.Contains(summary, "active=ak2,keys=2") {
+		t.Fatalf("Summary missing keyring counts:\n%s", summary)
+	}
+	if strings.Contains(summary, k1) || strings.Contains(summary, k2) || strings.Contains(summary, "audit-secret") {
+		t.Fatalf("Summary leaked key material:\n%s", summary)
+	}
+
+	// Direct previous-key env vars must be rejected.
+	for _, envVar := range []string{
+		"HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS=" + k1,
+		"HIOPS_AUDIT_HMAC_KEY_PREVIOUS=secret",
+		"HIOPS_AUDIT_GM_HMAC_KEY_PREVIOUS=secret",
+	} {
+		if _, _, err := conf.Load("", []string{envVar}); err == nil {
+			t.Fatalf("expected error for direct secret env %s", envVar)
+		}
+	}
+
+	// Direct JSON keyring file in security.credential_key_file and audit.hmac_key_file.
+	jsonCred := filepath.Join(dir, "cred-ring.json")
+	jsonAudit := filepath.Join(dir, "audit-ring.json")
+	if err := os.WriteFile(jsonCred, []byte(`{"active":"k2","legacy":"k1","keys":{"k1":"`+k1+`","k2":"`+k2+`"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(jsonAudit, []byte(`{"active":"ak2","legacy":"ak1","keys":{"ak1":"audit-secret-k1","ak2":"audit-secret-k2"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg2, sec2, err := conf.Load("", []string{
+		"HIOPS_SECURITY_CREDENTIAL_KEY_FILE=" + jsonCred,
+		"HIOPS_AUDIT_HMAC_KEY_FILE=" + jsonAudit,
+	})
+	if err != nil {
+		t.Fatalf("Load JSON keyring files: %v", err)
+	}
+	if !strings.Contains(cfg2.Summary(sec2), "active=k2,keys=2") {
+		t.Fatalf("unexpected JSON keyring summary:\n%s", cfg2.Summary(sec2))
+	}
+}

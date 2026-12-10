@@ -1,0 +1,362 @@
+package cli
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"hiops/internal/app"
+	"hiops/internal/audit"
+	"hiops/internal/conf"
+	"hiops/internal/iam"
+	"hiops/internal/keyring"
+	"hiops/internal/keyring/rotate"
+)
+
+const adminUsage = "用法: hiops admin <config check|init|reset-password|key rotate|verify> [--config <配置文件>]"
+
+func runAdmin(args []string, stdout io.Writer) error {
+	if len(args) == 0 {
+		return errors.New(adminUsage)
+	}
+	switch {
+	case len(args) >= 2 && args[0] == "config" && args[1] == "check":
+		return runAdminConfigCheck(args[2:], stdout)
+	case args[0] == "init":
+		return runAdminInit(args[1:], stdout)
+	case args[0] == "reset-password":
+		return runAdminResetPassword(args[1:], stdout)
+	case len(args) >= 2 && args[0] == "key" && args[1] == "rotate":
+		return runAdminKeyRotate(args[2:], stdout)
+	case args[0] == "verify":
+		return runAdminVerify(args[1:], stdout)
+	default:
+		return errors.New(adminUsage)
+	}
+}
+
+func runAdminConfigCheck(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("hiops admin config check", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var configPath string
+	fs.StringVar(&configPath, "config", "", "hiops.yaml 配置文件路径")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("用法: hiops admin config check [--config <配置文件>]")
+	}
+	cfg, sec, err := conf.LoadDefault(configPath)
+	if err != nil {
+		return err
+	}
+	if err := conf.ValidateRequiredForRun(cfg, sec); err != nil {
+		return err
+	}
+	if _, err := configuredPlatform(cfg, sec); err != nil {
+		return err
+	}
+	_, err = io.WriteString(stdout, cfg.Summary(sec))
+	return err
+}
+
+func openAdminDB(cfg conf.Config, sec conf.Secrets) (*sql.DB, error) {
+	if strings.TrimSpace(sec.DatabaseURL) == "" {
+		return nil, errors.New("请配置 database.url_file / HIOPS_DATABASE_URL_FILE（或不含密码的 database.url / HIOPS_DATABASE_URL）")
+	}
+	db, err := sql.Open("postgres", sec.DatabaseURL)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(cfg.Database.MaxOpenConns)
+	db.SetMaxIdleConns(cfg.Database.MaxIdleConns)
+	db.SetConnMaxLifetime(30 * time.Minute)
+	return db, nil
+}
+
+func writeProtectedPasswordFile(path, password string) error {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return errors.New("请通过 --password-file 指定受保护的口令输出文件路径（不会在终端回显口令）")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return fmt.Errorf("创建口令文件目录失败: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	if err != nil {
+		return fmt.Errorf("写入受保护口令文件失败: %w", err)
+	}
+	if err := f.Chmod(0600); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("设置口令文件权限 0600 失败: %w", err)
+	}
+	_, writeErr := io.WriteString(f, password+"\n")
+	closeErr := f.Close()
+	if writeErr != nil {
+		return fmt.Errorf("写入受保护口令文件失败: %w", writeErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("关闭受保护口令文件失败: %w", closeErr)
+	}
+	return nil
+}
+
+func runAdminInit(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("hiops admin init", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var configPath, username, displayName, passwordFile string
+	fs.StringVar(&configPath, "config", "", "hiops.yaml 配置文件路径")
+	fs.StringVar(&username, "username", "admin", "初始平台管理员用户名")
+	fs.StringVar(&displayName, "name", "平台管理员", "初始平台管理员显示名称")
+	fs.StringVar(&passwordFile, "password-file", "", "受保护的初始口令输出文件路径（权限 0600）")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("用法: hiops admin init [--config <配置文件>] [--username admin] [--name 平台管理员] --password-file <路径>")
+	}
+	cfg, sec, err := conf.LoadDefault(configPath)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(passwordFile) == "" {
+		passwordFile = strings.TrimSpace(cfg.Security.InitialAdminPasswordFile)
+	}
+	if strings.TrimSpace(passwordFile) == "" {
+		return errors.New("请通过 --password-file 指定受保护的口令输出文件路径（不会在终端回显口令）")
+	}
+	auditSigner, err := audit.ParseAuditSigner(sec.AuditHMACKey, cfg.Audit.GMHMACEnabled, sec.AuditGMHMACKey)
+	if err != nil {
+		return err
+	}
+	db, err := openAdminDB(cfg, sec)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	if err := app.MigrateSchema(ctx, db, strings.TrimSpace(cfg.Transition.InstalledEnvironment)); err != nil {
+		return err
+	}
+	audit.SetActiveAuditSigner(auditSigner)
+	res, err := iam.AdminInitAccount(ctx, db, username, displayName, strings.TrimSpace(cfg.Transition.InstalledEnvironment))
+	if err != nil {
+		return err
+	}
+	if err := writeProtectedPasswordFile(passwordFile, res.Password); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "已初始化平台管理员账号 username=%s id=%s，随机初始口令已写入受保护文件 %s（0600，首次登录必须修改口令）\n",
+		res.Username, res.UserID, passwordFile)
+	return err
+}
+
+func runAdminResetPassword(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("hiops admin reset-password", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var configPath, username, passwordFile string
+	fs.StringVar(&configPath, "config", "", "hiops.yaml 配置文件路径")
+	fs.StringVar(&username, "username", "", "要重置口令的本地账号用户名")
+	fs.StringVar(&passwordFile, "password-file", "", "受保护的新口令输出文件路径（权限 0600）")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || strings.TrimSpace(username) == "" || strings.TrimSpace(passwordFile) == "" {
+		return errors.New("用法: hiops admin reset-password --username <用户名> --password-file <受保护文件路径> [--config <配置文件>]")
+	}
+	cfg, sec, err := conf.LoadDefault(configPath)
+	if err != nil {
+		return err
+	}
+	auditSigner, err := audit.ParseAuditSigner(sec.AuditHMACKey, cfg.Audit.GMHMACEnabled, sec.AuditGMHMACKey)
+	if err != nil {
+		return err
+	}
+	db, err := openAdminDB(cfg, sec)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	if err := audit.InitAuditStorage(ctx, db); err != nil {
+		return err
+	}
+	audit.SetActiveAuditSigner(auditSigner)
+	res, err := iam.AdminResetPassword(ctx, db, username)
+	if err != nil {
+		return err
+	}
+	if err := writeProtectedPasswordFile(passwordFile, res.Password); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "已重置账号 username=%s id=%s 的口令并吊销 %d 个会话，新口令已写入受保护文件 %s（0600，下次登录必须修改口令）\n",
+		res.Username, res.UserID, res.RevokedSessions, passwordFile)
+	return err
+}
+
+func runAdminKeyRotate(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("hiops admin key rotate", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var configPath string
+	var batchSize int
+	fs.StringVar(&configPath, "config", "", "hiops.yaml 配置文件路径")
+	fs.IntVar(&batchSize, "batch", rotate.DefaultBatchSize, "每事务批次大小（1-10000）")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("用法: hiops admin key rotate [--config <配置文件>] [--batch 100]")
+	}
+	if err := rotate.ValidateBatchSize(batchSize); err != nil {
+		return err
+	}
+	cfg, sec, err := conf.LoadDefault(configPath)
+	if err != nil {
+		return err
+	}
+	if err := conf.ValidateRequiredForRun(cfg, sec); err != nil {
+		return err
+	}
+	kr, err := keyring.ParseSpec(sec.CredentialKey)
+	if err != nil {
+		return err
+	}
+	auditSigner, err := audit.ParseAuditSigner(sec.AuditHMACKey, cfg.Audit.GMHMACEnabled, sec.AuditGMHMACKey)
+	if err != nil {
+		return err
+	}
+	db, err := openAdminDB(cfg, sec)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	if err := app.MigrateSchema(ctx, db, strings.TrimSpace(cfg.Transition.InstalledEnvironment)); err != nil {
+		return err
+	}
+	audit.SetActiveAuditSigner(auditSigner)
+
+	report, err := rotate.RotateAll(ctx, db, kr, strings.TrimSpace(cfg.Transition.InstalledEnvironment), batchSize)
+	if err != nil {
+		_ = audit.RecordPlatform(ctx, db, audit.Event{
+			ActorType:    "system",
+			ActorID:      "cli-admin",
+			ActorName:    "hiops admin key rotate",
+			Action:       "admin.key.rotate",
+			ResourceType: "keyring",
+			ResourceID:   kr.Active(),
+			Outcome:      "failure",
+			Detail: map[string]any{
+				"activeKeyId":  kr.Active(),
+				"rotatedSoFar": report.TotalRotated,
+				"error":        err.Error(),
+			},
+		})
+		return err
+	}
+	if err := audit.RecordPlatform(ctx, db, audit.Event{
+		ActorType:    "system",
+		ActorID:      "cli-admin",
+		ActorName:    "hiops admin key rotate",
+		Action:       "admin.key.rotate",
+		ResourceType: "keyring",
+		ResourceID:   report.ActiveKeyID,
+		Outcome:      "success",
+		Detail: map[string]any{
+			"activeKeyId":  report.ActiveKeyID,
+			"totalRotated": report.TotalRotated,
+			"stores":       report.Stores,
+		},
+	}); err != nil {
+		return fmt.Errorf("凭据轮换已完成（%d 条），但写入平台审计失败: %w", report.TotalRotated, err)
+	}
+	_, _ = fmt.Fprintf(stdout, "凭据密钥轮换完成：activeKeyId=%s totalRotated=%d\n", report.ActiveKeyID, report.TotalRotated)
+	for _, st := range report.Stores {
+		if st.Rotated > 0 {
+			_, _ = fmt.Fprintf(stdout, "  [%s] %s: rotated=%d\n", st.Scope, st.Store, st.Rotated)
+		}
+	}
+	return nil
+}
+
+func runAdminVerify(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("hiops admin verify", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var configPath string
+	fs.StringVar(&configPath, "config", "", "hiops.yaml 配置文件路径")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("用法: hiops admin verify [--config <配置文件>]")
+	}
+	cfg, sec, err := conf.LoadDefault(configPath)
+	if err != nil {
+		return err
+	}
+	if err := conf.ValidateRequiredForRun(cfg, sec); err != nil {
+		return err
+	}
+	kr, err := keyring.ParseSpec(sec.CredentialKey)
+	if err != nil {
+		return err
+	}
+	auditSigner, err := audit.ParseAuditSigner(sec.AuditHMACKey, cfg.Audit.GMHMACEnabled, sec.AuditGMHMACKey)
+	if err != nil {
+		return err
+	}
+	db, err := openAdminDB(cfg, sec)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+
+	credReport, err := rotate.VerifyAll(ctx, db, kr, strings.TrimSpace(cfg.Transition.InstalledEnvironment))
+	if err != nil {
+		return err
+	}
+	auditReport, err := audit.VerifyAllAuditTables(ctx, db, auditSigner)
+	if err != nil {
+		return err
+	}
+
+	_, _ = fmt.Fprintf(stdout, "Hand Infra OPS 数据校验报告:\n")
+	_, _ = fmt.Fprintf(stdout, "  凭据密文: activeKeyId=%s total=%d active=%d legacy=%d failed=%d\n",
+		credReport.ActiveKeyID, credReport.TotalChecked, credReport.ActiveCount, credReport.LegacyCount, credReport.FailedCount)
+	for _, f := range credReport.Failures {
+		_, _ = fmt.Fprintf(stdout, "    [失败] [%s] %s row=%s owner=%s: %s\n", f.Scope, f.Store, f.RowID, f.Owner, f.Error)
+	}
+	_, _ = fmt.Fprintf(stdout, "  平台审计 (audit_platform_logs): total=%d verified=%d unsigned=%d invalid=%d\n",
+		auditReport.Platform.Total, auditReport.Platform.Verified, auditReport.Platform.Unsigned, auditReport.Platform.Invalid)
+	if auditReport.Platform.FirstFailure != "" {
+		_, _ = fmt.Fprintf(stdout, "    [失败] 首个异常记录: %s\n", auditReport.Platform.FirstFailure)
+	}
+	_, _ = fmt.Fprintf(stdout, "  环境审计 (audit_env_events): total=%d verified=%d unsigned=%d invalid=%d\n",
+		auditReport.Env.Total, auditReport.Env.Verified, auditReport.Env.Unsigned, auditReport.Env.Invalid)
+	if auditReport.Env.FirstFailure != "" {
+		_, _ = fmt.Fprintf(stdout, "    [失败] 首个异常记录: %s\n", auditReport.Env.FirstFailure)
+	}
+
+	if !credReport.OK() || auditReport.HasInvalid() {
+		return fmt.Errorf("数据校验未通过：凭据解开失败 %d 条，审计签名无效 %d 条",
+			credReport.FailedCount, auditReport.Platform.Invalid+auditReport.Env.Invalid)
+	}
+	_, _ = fmt.Fprintln(stdout, "PASS 数据校验全部通过")
+	return nil
+}

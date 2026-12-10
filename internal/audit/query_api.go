@@ -108,11 +108,15 @@ func parseAuditFilter(w http.ResponseWriter, r *http.Request) (auditFilter, bool
 }
 
 func queryAuditTable(ctx context.Context, db *sql.DB, scope, projectID string, f auditFilter) ([]UnifiedAuditEntry, bool, int64, error) {
+	keyIDExpr := "''::text"
+	if auditSignKeyIDColumnPresent.Load() {
+		keyIDExpr = "coalesce(e.sign_key_id,'')"
+	}
 	table := "audit_platform_logs"
 	selectCols := `e.id, ''::text, e.occurred_at, e.actor_type, e.actor_id,
  COALESCE(NULLIF(e.actor_name,''), u.name, e.actor_id),
  e.action, e.resource_type, e.resource_id, e.outcome, e.source_ip, e.request_id,
- e.detail, e.signature, e.sign_algorithm`
+ e.detail, e.signature, e.sign_algorithm, ` + keyIDExpr
 	conds := []string{"true"}
 	args := []any{}
 	add := func(expr string, val any) {
@@ -124,7 +128,7 @@ func queryAuditTable(ctx context.Context, db *sql.DB, scope, projectID string, f
 		selectCols = `e.id, e.project_id, e.occurred_at, e.actor_type, e.actor_id,
  COALESCE(NULLIF(e.actor_name,''), u.name, e.actor_id),
  e.action, e.resource_type, e.resource_id, e.outcome, e.source_ip, e.request_id,
- e.detail, e.signature, e.sign_algorithm`
+ e.detail, e.signature, e.sign_algorithm, ` + keyIDExpr
 		add("e.project_id = ?", projectID)
 	}
 	if f.Actor != "" {
@@ -185,7 +189,7 @@ func queryAuditTable(ctx context.Context, db *sql.DB, scope, projectID string, f
 		var detailRaw []byte
 		if err = rows.Scan(&e.ID, &e.ProjectID, &e.OccurredAt, &e.ActorType, &e.ActorID, &e.ActorName,
 			&e.Action, &e.ResourceType, &e.ResourceID, &e.Outcome, &e.SourceIP, &e.RequestID,
-			&detailRaw, &e.Signature, &e.SignAlgorithm); err != nil {
+			&detailRaw, &e.Signature, &e.SignAlgorithm, &e.SignKeyID); err != nil {
 			return nil, false, 0, err
 		}
 		if len(detailRaw) > 0 {

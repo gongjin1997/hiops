@@ -71,6 +71,28 @@ CREATE TRIGGER config_item_histories_frozen
  FOR EACH ROW EXECUTE FUNCTION hiops_deny_config_history_overwrite();
 `
 
+// ConfigRevisionKeyRotateSchema refines hiops_deny_config_revision_update so
+// only transaction-local key rotation (hiops.key_rotate_rewrap='on') may rewrap
+// sealed ciphertext bytes while keeping every metadata column strictly immutable (P4-18, Migration v128).
+const ConfigRevisionKeyRotateSchema = `
+CREATE OR REPLACE FUNCTION hiops_deny_config_revision_update() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF current_setting('hiops.key_rotate_rewrap', true) = 'on'
+    AND NEW.file_id = OLD.file_id
+    AND NEW.revision = OLD.revision
+    AND NEW.version_id = OLD.version_id
+    AND NEW.content_encoding = OLD.content_encoding
+    AND NEW.content_encoding = 'sealed'
+    AND NEW.source_kind = OLD.source_kind
+    AND NEW.source_ref = OLD.source_ref
+    AND NEW.created_by = OLD.created_by
+    AND NEW.created_at = OLD.created_at THEN
+  RETURN NEW;
+ END IF;
+ RAISE EXCEPTION 'immutable config revision';
+END $$;
+`
+
 // ParameterSetLabelID builds the deterministic Config Center label confId for a converged parameter set.
 func ParameterSetLabelID(projectID, envSlug, tag string) string {
 	return "paramset:" + projectID + ":" + envSlug + ":" + tag

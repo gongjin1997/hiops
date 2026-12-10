@@ -877,7 +877,7 @@ func mapField(row portalInput, key string) portalInput {
 	v, _ := row[key].(map[string]any)
 	return v
 }
-func engineeringInt(v any) int64   { return engineering.Int(v) }
+func engineeringInt(v any) int64      { return engineering.Int(v) }
 func marshalEngineering(v any) string { return engineering.Marshal(v) }
 
 func (s *Server) engineeringService() *engineering.Service {
@@ -895,12 +895,12 @@ func (s *Server) engineeringService() *engineering.Service {
 			VersionSourceBucket:  s.options.Delivery.VersionSourceBucket,
 			Storage:              s.options.Delivery.Storage,
 		},
-		AppDeploy:                           s.options.AppDeploy,
-		IACScriptRules:                      root.options.IACScriptRules,
-		LegacyProject:                       s.legacyProject,
-		LegacyAppID:                         s.legacyAppID,
-		LegacyAccess:                        s.legacyAccess,
-		ProjectAuth:                         s.project,
+		AppDeploy:      s.options.AppDeploy,
+		IACScriptRules: root.options.IACScriptRules,
+		LegacyProject:  s.legacyProject,
+		LegacyAppID:    s.legacyAppID,
+		LegacyAccess:   s.legacyAccess,
+		ProjectAuth:    s.project,
 		OpenEnvDB: func(ctx context.Context, project string) (*sql.DB, func(), error) {
 			scoped, cleanup, err := s.openStackOpsScope(ctx, project)
 			if err != nil {
@@ -1083,12 +1083,14 @@ func queueIACBasicJob(ctx context.Context, tx *sql.Tx, plan deploy.IACAgentBatch
 func modelFileRiskAllowed(ctx context.Context, tx *sql.Tx, order deploy.ModelFileOrder) (bool, error) {
 	return transport.ModelFileRiskAllowed(ctx, tx, order)
 }
-func isIACInstallProvision(id string) bool      { return transport.IsIACInstallProvision(id) }
-func validModelIACInstallAction(a string) bool  { return transport.ValidModelIACInstallAction(a) }
+func isIACInstallProvision(id string) bool     { return transport.IsIACInstallProvision(id) }
+func validModelIACInstallAction(a string) bool { return transport.ValidModelIACInstallAction(a) }
 func readRegisteredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string, native bool) (map[string]deploy.IACNode, error) {
 	return transport.ReadRegisteredIACNodes(ctx, tx, env, app, actor, names, native)
 }
-func validModelFileOrder(order deploy.ModelFileOrder) bool { return transport.ValidModelFileOrder(order) }
+func validModelFileOrder(order deploy.ModelFileOrder) bool {
+	return transport.ValidModelFileOrder(order)
+}
 func stackConfigSnapshotOwner(order deploy.ModelFileOrder, fp string) string {
 	return transport.StackConfigSnapshotOwner(order, fp)
 }
@@ -1124,13 +1126,13 @@ func (s *Server) stackOpsService() *stackops.Service {
 			}
 			return (&Server{options: s.environmentOptions(env), legacyRoot: root}).stackOpsService()
 		},
-		OpsService:          s.opsService,
-		AuthorizeIACRoute:   s.authorizeIACRoute,
-		QueueIACBasicJob:    queueIACBasicJob,
-		RunNodeServiceCheck: s.runNodeServiceCheck,
-		AuditPlatformEvent:  s.auditPlatformEvent,
-		GetTemplateStackOpsTx:    deploy.GetTemplateStackOpsTx,
-		SaveTemplateStackOpsTx:   deploy.SaveTemplateStackOpsTx,
+		OpsService:             s.opsService,
+		AuthorizeIACRoute:      s.authorizeIACRoute,
+		QueueIACBasicJob:       queueIACBasicJob,
+		RunNodeServiceCheck:    s.runNodeServiceCheck,
+		AuditPlatformEvent:     s.auditPlatformEvent,
+		GetTemplateStackOpsTx:  deploy.GetTemplateStackOpsTx,
+		SaveTemplateStackOpsTx: deploy.SaveTemplateStackOpsTx,
 		ResolveStackOpsForStack: func(ctx context.Context, tx *sql.Tx, app, stackID string) (map[string]any, deploy.StackOpsConfig, error) {
 			doc, cfg, err := deploy.ResolveStackOpsForStackTx(ctx, tx, app, stackID)
 			return map[string]any(doc), cfg, err
@@ -1357,13 +1359,51 @@ func ApplySchema(ctx context.Context, tx *sql.Tx) error {
 	return applySchema(ctx, tx)
 }
 
+// MigrateSchema applies all schema migrations and seeds built-in roles and audit
+// partitions without requiring initial administrator credentials (方案 10.2).
+func MigrateSchema(ctx context.Context, db *sql.DB, installedEnv string) error {
+	if strings.TrimSpace(installedEnv) == "" {
+		installedEnv = defaultInstalledEnvironment
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(785821901648)"); err != nil {
+		return err
+	}
+	if err = applySchema(ctx, tx); err != nil {
+		return fmt.Errorf("initialize schema: %w", err)
+	}
+	if err = iam.SeedBuiltinRolesTx(ctx, tx); err != nil {
+		return fmt.Errorf("seed builtin iam roles: %w", err)
+	}
+	if _, err = iam.MigrateCMDBRolesToResourceBindingsTx(ctx, tx, installedEnv, "system"); err != nil {
+		return fmt.Errorf("migrate cmdb roles to iam bindings: %w", err)
+	}
+	if _, err = observe.MigrateLegacyServiceChecksTx(ctx, tx, installedEnv, "system"); err != nil {
+		return fmt.Errorf("migrate legacy service checks: %w", err)
+	}
+	if _, err = deploy.MigrateComponentTemplatesTx(ctx, tx); err != nil {
+		return fmt.Errorf("migrate component templates: %w", err)
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	if err = auditpkg.InitAuditStorage(ctx, db); err != nil {
+		return fmt.Errorf("initialize audit partitions: %w", err)
+	}
+	return nil
+}
+
 type EnvironmentQueue = environmentQueue
 
 func NewChildWithRoot(root *Server, options Options) *Server {
 	return &Server{legacyRoot: root, options: options, approvalWebhookHTTP: options.ApprovalWebhookHTTP}
 }
-func (s *Server) LegacyAppID() string           { return s.legacyAppID() }
-func (s *Server) LegacyProject() string         { return s.legacyProject() }
+func (s *Server) LegacyAppID() string   { return s.legacyAppID() }
+func (s *Server) LegacyProject() string { return s.legacyProject() }
 func (s *Server) SetApprovalWebhookHTTP(cfg *approval.WebhookHTTPConfig) {
 	s.platformServer().approvalWebhookHTTP = cfg
 }

@@ -102,17 +102,19 @@ func Run(args []string, stdout io.Writer) error {
 
 	startCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	if mode == "migrate" {
+		if err := app.MigrateSchema(startCtx, db, options.LegacyProject); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintln(stdout, "数据库迁移已完成")
+		return nil
+	}
 	options.StrictCSRF = true
 	srv, err := app.New(startCtx, db, options)
 	if err != nil {
 		return err
 	}
 	defer srv.Close()
-
-	if mode == "migrate" {
-		_, _ = fmt.Fprintln(stdout, "数据库迁移已完成")
-		return nil
-	}
 	if mode == "worker" {
 		stopWorkers := startServiceWorkers(ctx, mode, srv)
 		defer stopWorkers()
@@ -167,34 +169,6 @@ func Run(args []string, stdout io.Writer) error {
 		return err
 	}
 	return nil
-}
-
-func runAdmin(args []string, stdout io.Writer) error {
-	if len(args) >= 2 && args[0] == "config" && args[1] == "check" {
-		fs := flag.NewFlagSet("hiops admin config check", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
-		var configPath string
-		fs.StringVar(&configPath, "config", "", "hiops.yaml 配置文件路径")
-		if err := fs.Parse(args[2:]); err != nil {
-			return err
-		}
-		if fs.NArg() != 0 {
-			return errors.New("用法: hiops admin config check [--config <配置文件>]")
-		}
-		cfg, sec, err := conf.LoadDefault(configPath)
-		if err != nil {
-			return err
-		}
-		if err := conf.ValidateRequiredForRun(cfg, sec); err != nil {
-			return err
-		}
-		if _, err := configuredPlatform(cfg, sec); err != nil {
-			return err
-		}
-		_, err = io.WriteString(stdout, cfg.Summary(sec))
-		return err
-	}
-	return errors.New("用法: hiops admin config check [--config <配置文件>]")
 }
 
 // Stop every loop before releasing its database and temporary files.

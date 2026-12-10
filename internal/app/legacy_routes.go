@@ -149,9 +149,9 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 	modelSources := deploy.StorageSources{
 		StackStatus: s.stackStatusBackend(), StackCommandExec: s.stackCommandBackend(), StackCheckRunner: s.runStackOpsChecks,
 		AuthorizeStackConfigText: s.canReadStackConfigText,
-		IACAgent:      s.iacAgentBackend(),
-		ConfigWorkKey: s.options.ConfigCenter.WorkKey,
-		Objects:       s.options.Delivery.Storage, CredentialKey: s.options.Delivery.CredentialKey,
+		IACAgent:                 s.iacAgentBackend(),
+		ConfigWorkKey:            s.options.ConfigCenter.WorkKey,
+		Objects:                  s.options.Delivery.Storage, CredentialKey: s.options.Delivery.CredentialKey,
 		KittingKitRoot: s.options.Delivery.VersionSourceDir, KittingBucket: s.options.Delivery.VersionSourceBucket,
 		IACInstallMinion:    s.iacInstallMinionBackend(),
 		CheckManagedTargets: s.checkLegacyAppDeployTargets,

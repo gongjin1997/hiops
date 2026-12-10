@@ -8,13 +8,20 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"hash"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"hiops/internal/keyring"
 )
+
+const DefaultAuditKeyID = "k1"
+
+var auditKeyIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
 var activeAuditSignerMu struct {
 	sync.RWMutex
@@ -38,27 +45,121 @@ func Record(ctx context.Context, tx *sql.Tx, projectID, actorID, action, target 
 	return RecordEnvSimple(ctx, tx, projectID, actorID, action, target)
 }
 
-// AuditSigner reproduces legacy ops-common HMAC.setHmacKey (HmacSHA256) and
-// GMHMACAutoConfiguration.initialize (HmacSM3, fail-fast when guomi HMAC is
-// enabled without a key).
+// AuditKeyringSpec is the JSON serialization supported in audit HMAC key files
+// for multi-key signing rotation (P4-18).
+type AuditKeyringSpec struct {
+	Active string            `json:"active"`
+	Legacy string            `json:"legacy,omitempty"`
+	Keys   map[string]string `json:"keys"`
+}
+
+type auditSigningKey struct {
+	algorithm string
+	secret    []byte
+}
+
+// AuditSigner signs unified audit logs with the active HMAC key (HmacSHA256 or
+// HmacSM3) and verifies both active and retained historical keys by key ID (P4-18).
 type AuditSigner struct {
 	algorithm string
-	key       []byte
+	activeID  string
+	legacyID  string
+	keys      map[string]auditSigningKey
+}
+
+// EncodeAuditKeyringSpec serializes a multi-key audit HMAC keyring spec to JSON.
+func EncodeAuditKeyringSpec(active string, keys map[string]string, legacy string) (string, error) {
+	active = strings.TrimSpace(active)
+	legacy = strings.TrimSpace(legacy)
+	if active == "" || len(keys) == 0 {
+		return "", errors.New("审计签名密钥环缺少 active 或 keys 字段")
+	}
+	norm := make(map[string]string, len(keys))
+	for id, raw := range keys {
+		if !auditKeyIDPattern.MatchString(id) {
+			return "", fmt.Errorf("审计签名密钥编号 %q 只能用小写字母、数字和连字符，最长 32 个字符", id)
+		}
+		if strings.TrimSpace(raw) == "" {
+			return "", fmt.Errorf("审计签名密钥 %s 不能为空", id)
+		}
+		norm[id] = raw
+	}
+	if _, ok := norm[active]; !ok {
+		return "", fmt.Errorf("当前审计签名密钥 %s 不在密钥列表里", active)
+	}
+	if legacy != "" {
+		if _, ok := norm[legacy]; !ok {
+			return "", fmt.Errorf("旧审计签名密钥 %s 不在密钥列表里", legacy)
+		}
+	}
+	out, err := json.Marshal(AuditKeyringSpec{Active: active, Legacy: legacy, Keys: norm})
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
+}
+
+func parseAuditKeyMaterial(alg, raw string) (*AuditSigner, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	if strings.HasPrefix(trimmed, "{") {
+		var spec AuditKeyringSpec
+		dec := json.NewDecoder(strings.NewReader(trimmed))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&spec); err != nil {
+			return nil, errors.New("审计签名密钥环 JSON 格式无效（需包含 active 与 keys 字段）")
+		}
+		active := strings.TrimSpace(spec.Active)
+		legacy := strings.TrimSpace(spec.Legacy)
+		if active == "" || len(spec.Keys) == 0 {
+			return nil, errors.New("审计签名密钥环缺少 active 或 keys 字段")
+		}
+		keys := make(map[string]auditSigningKey, len(spec.Keys))
+		for id, secret := range spec.Keys {
+			if !auditKeyIDPattern.MatchString(id) {
+				return nil, fmt.Errorf("审计签名密钥编号 %q 只能用小写字母、数字和连字符，最长 32 个字符", id)
+			}
+			if strings.TrimSpace(secret) == "" {
+				return nil, fmt.Errorf("审计签名密钥 %s 不能为空", id)
+			}
+			keys[id] = auditSigningKey{algorithm: alg, secret: []byte(secret)}
+		}
+		if _, ok := keys[active]; !ok {
+			return nil, fmt.Errorf("当前审计签名密钥 %s 不在密钥列表里", active)
+		}
+		if legacy != "" {
+			if _, ok := keys[legacy]; !ok {
+				return nil, fmt.Errorf("旧审计签名密钥 %s 不在密钥列表里", legacy)
+			}
+		}
+		return &AuditSigner{algorithm: alg, activeID: active, legacyID: legacy, keys: keys}, nil
+	}
+	return &AuditSigner{
+		algorithm: alg,
+		activeID:  DefaultAuditKeyID,
+		legacyID:  DefaultAuditKeyID,
+		keys: map[string]auditSigningKey{
+			DefaultAuditKeyID: {algorithm: alg, secret: []byte(raw)},
+		},
+	}, nil
 }
 
 // ParseAuditSigner validates and constructs the optional security audit HMAC
-// signer at startup. Error messages never echo secret key material.
+// signer at startup. Accepts either a single secret string or a JSON AuditKeyringSpec.
+// Error messages never echo secret key material.
 func ParseAuditSigner(hmacKey string, gmEnabled bool, gmKey string) (*AuditSigner, error) {
 	if gmEnabled {
 		if strings.TrimSpace(gmKey) == "" {
 			return nil, errors.New("启用 HIOPS_AUDIT_GM_HMAC_ENABLED 时必须配置 HIOPS_AUDIT_GM_HMAC_KEY_FILE")
 		}
-		return &AuditSigner{algorithm: "HmacSM3", key: []byte(gmKey)}, nil
+		return parseAuditKeyMaterial("HmacSM3", gmKey)
 	}
 	if strings.TrimSpace(hmacKey) == "" {
 		return nil, nil
 	}
-	return &AuditSigner{algorithm: "HmacSHA256", key: []byte(hmacKey)}, nil
+	return parseAuditKeyMaterial("HmacSHA256", hmacKey)
 }
 
 func (s *AuditSigner) Algorithm() string {
@@ -68,31 +169,96 @@ func (s *AuditSigner) Algorithm() string {
 	return s.algorithm
 }
 
-func (s *AuditSigner) newHash() func() hash.Hash {
-	if s.algorithm == "HmacSM3" {
+// ActiveKeyID returns the key ID used when signing new audit records.
+func (s *AuditSigner) ActiveKeyID() string {
+	if s == nil {
+		return ""
+	}
+	return s.activeID
+}
+
+// KeyIDs returns all configured key IDs in sorted order.
+func (s *AuditSigner) KeyIDs() []string {
+	if s == nil {
+		return nil
+	}
+	ids := make([]string, 0, len(s.keys))
+	for id := range s.keys {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+func hashForAlgorithm(alg string) func() hash.Hash {
+	if alg == "HmacSM3" {
 		return keyring.NewSM3
 	}
 	return sha256.New
 }
 
-// Sign returns the uppercase hexadecimal HMAC digest of payload, or
-// "No HMAC_Material" when no signer is configured (matching legacy HMAC.java).
-func (s *AuditSigner) Sign(payload string) string {
-	if s == nil || len(s.key) == 0 {
-		return "No HMAC_Material"
-	}
-	mac := hmac.New(s.newHash(), s.key)
+func computeAuditMAC(k auditSigningKey, payload string) string {
+	mac := hmac.New(hashForAlgorithm(k.algorithm), k.secret)
 	_, _ = mac.Write([]byte(payload))
 	return strings.ToUpper(hex.EncodeToString(mac.Sum(nil)))
 }
 
-// Verify checks whether signature matches payload in constant time.
+// Sign returns the uppercase hexadecimal HMAC digest of payload using the active key,
+// or "No HMAC_Material" when no signer is configured.
+func (s *AuditSigner) Sign(payload string) string {
+	if s == nil {
+		return "No HMAC_Material"
+	}
+	k, ok := s.keys[s.activeID]
+	if !ok || len(k.secret) == 0 {
+		return "No HMAC_Material"
+	}
+	return computeAuditMAC(k, payload)
+}
+
+// Verify checks whether signature matches payload using the active key.
 func (s *AuditSigner) Verify(payload, signature string) bool {
-	if s == nil || len(s.key) == 0 {
+	if s == nil {
 		return false
 	}
-	expected := s.Sign(payload)
-	return hmac.Equal([]byte(expected), []byte(strings.ToUpper(strings.TrimSpace(signature))))
+	return s.VerifyWithKeyID(payload, s.algorithm, s.activeID, signature)
+}
+
+// VerifyWithKeyID verifies signature against payload using the specified key ID
+// (or legacy/active keys when keyID is empty for pre-P4-18 audit records).
+func (s *AuditSigner) VerifyWithKeyID(payload, algorithm, keyID, signature string) bool {
+	if s == nil {
+		return false
+	}
+	sig := strings.ToUpper(strings.TrimSpace(signature))
+	if sig == "" {
+		return false
+	}
+	keyID = strings.TrimSpace(keyID)
+	if keyID != "" {
+		k, ok := s.keys[keyID]
+		if !ok || len(k.secret) == 0 || k.algorithm != algorithm {
+			return false
+		}
+		return hmac.Equal([]byte(computeAuditMAC(k, payload)), []byte(sig))
+	}
+	// Legacy records written before sign_key_id existed: check legacy key first,
+	// then active key if different.
+	if s.legacyID != "" {
+		if k, ok := s.keys[s.legacyID]; ok && len(k.secret) > 0 && k.algorithm == algorithm {
+			if hmac.Equal([]byte(computeAuditMAC(k, payload)), []byte(sig)) {
+				return true
+			}
+		}
+	}
+	if s.activeID != "" && s.activeID != s.legacyID {
+		if k, ok := s.keys[s.activeID]; ok && len(k.secret) > 0 && k.algorithm == algorithm {
+			if hmac.Equal([]byte(computeAuditMAC(k, payload)), []byte(sig)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // FormatSignedAuditRecord emits a structured security audit JSON entry with a
@@ -119,6 +285,7 @@ func (s *AuditSigner) FormatSignedAuditRecord(at time.Time, projectID, actorID, 
 		Action    string `json:"action"`
 		Target    string `json:"target"`
 		Algorithm string `json:"algorithm"`
+		KeyID     string `json:"keyId,omitempty"`
 		Signature string `json:"signature"`
 	}
 	out, _ := json.Marshal(signed{
@@ -128,6 +295,7 @@ func (s *AuditSigner) FormatSignedAuditRecord(at time.Time, projectID, actorID, 
 		Action:    action,
 		Target:    target,
 		Algorithm: s.Algorithm(),
+		KeyID:     s.ActiveKeyID(),
 		Signature: s.Sign(string(core)),
 	})
 	return string(out)
