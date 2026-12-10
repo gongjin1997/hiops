@@ -16,7 +16,7 @@ internal/app/engineering_runs.sql 31 # 过渡期旧表名 DDL，P4-12 删除
 internal/app/engineering_template_queue_indexes.sql 31 # 过渡期旧表名索引 DDL，P4-12 删除
 internal/delivery/path_rules_data.sql 17,18,31 # 过渡期旧表名与旧列名种子 DML，P4-12 删除
 internal/delivery/service_parameter_import_work.sql 31 # 过渡期旧表名与触发器 DDL，P4-12 删除
-internal/delivery/testdata/preparation_fixture.sql 14,19 # 过渡期旧服务目录测试夹具，P3-02/P4-12 删除
+internal/delivery/testdata/preparation_fixture.sql 14,19 # 过渡期旧服务目录测试夹具，P4-12 删除
 internal/iam/access_policies.sql 31 # 过渡期旧表名 DDL，P4-12 删除
 internal/ops/basic_operations.sql 31 # 过渡期旧表名 DDL，P4-12 删除
 internal/ops/dashboard.sql 31 # 过渡期旧表名 DDL，P4-12 删除
@@ -27,7 +27,7 @@ internal/httpx/compat_paths.go 1,3,5,6,10,12,14,17,18,19,20,21,25,27,31 # 过渡
 
 # 原版前端包、页面适配与过渡期旧接口前端调用（P6-16 新前端上线并删除原版前端后删除）
 internal/web/releases/** * # 原版前端压缩包，P6-16 删除
-internal/businesspage/** * # 原版页面清单，P6-16 删除
+internal/businesspage/routes.json * # 原版页面清单，P6-16 删除
 internal/web/archive.go 3,4,31 # 原版前端压缩包路径映射，P6-16 删除
 internal/web/archive_test.go 31 # 原版前端压缩包映射测试，P6-16 删除
 internal/web/cmdb_enrollment.go 31 # 原版资产页主机接入适配，P6-16 删除

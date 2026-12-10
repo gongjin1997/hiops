@@ -14,6 +14,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy"
+	execpkg "hiops/internal/exec"
 	"hiops/internal/store"
 )
 
@@ -99,10 +100,19 @@ func (s *Server) queueStackStatus(ctx context.Context, tx *sql.Tx, req deploy.St
 	var node, zone string
 	err = tx.QueryRowContext(ctx, `SELECT id,environment FROM nodes WHERE project_id=$1 AND id=$2 AND name=$3
  AND address=$4 AND disabled_at IS NULL FOR SHARE`, env, rule.Node, rule.Host, rule.Address).Scan(&node, &zone)
+	isAgentNode := err == nil
 	if errors.Is(err, sql.ErrNoRows) {
-		return deploy.IACScriptRejection("堆栈状态检查节点未登记或已变更")
-	}
-	if err != nil {
+		var hasAsset bool
+		if assetErr := tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM inventory_assets WHERE project_id=$1 AND retired_at IS NULL
+   AND (name=$2 OR id=$3 OR coalesce(attrs->>'ip','')=$4 OR coalesce(attrs->>'address','')=$4)
+)`, env, req.Host, rule.Node, req.Address).Scan(&hasAsset); assetErr != nil {
+			return assetErr
+		}
+		if !hasAsset {
+			return deploy.IACScriptRejection("堆栈状态检查节点未登记或已变更")
+		}
+	} else if err != nil {
 		return err
 	}
 	var busy bool
@@ -115,12 +125,55 @@ func (s *Server) queueStackStatus(ctx context.Context, tx *sql.Tx, req deploy.St
 	if busy {
 		return deploy.IACScriptRejection("当前堆栈状态仍在检查")
 	}
-	plan := deploy.IACAgentBatch{ID: req.ID, Environment: env, App: req.App, Actor: req.Actor, Timeout: stackStatusTimeout,
-		Hosts: []string{req.Host}, Nodes: map[string]deploy.IACNode{req.Host: {Address: req.Address}}}
-	work := agentproto.OperationWork{Timeout: plan.Timeout, StackStatus: &agentproto.StackStatusWork{
+	work := agentproto.OperationWork{Timeout: stackStatusTimeout, StackStatus: &agentproto.StackStatusWork{
 		EnvironmentID: env, ServiceID: rule.ID, Selector: rule.selector(),
 	}}
-	_, err = queueIACBasicJob(ctx, tx, plan, work, "runscript", "堆栈状态检查", "固定只读堆栈状态检查已登记", fp)
+	router := execpkg.TxRouter{
+		Resolve: func(ctx context.Context, tx *sql.Tx, tgts []execpkg.Target, w execpkg.Work) ([]execpkg.Target, error) {
+			resolved, rErr := execpkg.ResolveHostChannelsTx(ctx, tx, w.Environment, tgts, w.AllowSalt)
+			if errors.Is(rErr, execpkg.ErrHostRetired) {
+				return nil, deploy.IACScriptRejection("目标主机已退役，不能执行堆栈状态检查")
+			}
+			if errors.Is(rErr, execpkg.ErrHostUnregistered) {
+				return nil, deploy.IACScriptRejection("堆栈状态检查节点未登记或已变更")
+			}
+			return resolved, rErr
+		},
+		Agent: func(ctx context.Context, tx *sql.Tx, tgts []execpkg.Target, w execpkg.Work) ([]execpkg.Receipt, error) {
+			plan := deploy.IACAgentBatch{ID: req.ID, Environment: env, App: req.App, Actor: req.Actor, Timeout: stackStatusTimeout,
+				Hosts: []string{req.Host}, Nodes: map[string]deploy.IACNode{req.Host: {Address: req.Address}}}
+			if _, qErr := queueIACBasicJob(ctx, tx, plan, work, "runscript", "堆栈状态检查", "固定只读堆栈状态检查已登记", fp); qErr != nil {
+				return nil, qErr
+			}
+			return []execpkg.Receipt{{
+				HostID:   tgts[0].NodeID,
+				HostName: tgts[0].HostName,
+				Address:  tgts[0].Address,
+				Channel:  execpkg.ChannelAgent,
+				JobID:    req.ID,
+				Status:   "queued",
+			}}, nil
+		},
+		Salt: func(ctx context.Context, tx *sql.Tx, tgts []execpkg.Target, w execpkg.Work) ([]execpkg.Receipt, error) {
+			return nil, deploy.IACScriptRejection(unsupportedCheckChannelMessage)
+		},
+	}
+	_, err = router.DispatchTx(ctx, tx, []execpkg.Target{{
+		HostID:      node,
+		HostName:    req.Host,
+		Address:     req.Address,
+		Environment: env,
+	}}, execpkg.Work{
+		ID:          req.ID,
+		Environment: env,
+		App:         req.App,
+		Actor:       req.Actor,
+		Kind:        execpkg.WorkCheck,
+		JobName:     "堆栈状态检查",
+		AllowSalt:   true,
+		TimeoutSec:  stackStatusTimeout,
+		Extra:       work.StackStatus,
+	})
 	var invalid *releaseError
 	if errors.As(err, &invalid) && invalid.Status == http.StatusUnprocessableEntity {
 		return deploy.IACScriptRejection(invalid.Message)
@@ -128,11 +181,13 @@ func (s *Server) queueStackStatus(ctx context.Context, tx *sql.Tx, req deploy.St
 	if err != nil {
 		return err
 	}
-	var exact bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`basic_targets WHERE job=$1 AND node_id=$2 AND environment=$3)`,
-		req.ID, node, zone).Scan(&exact)
-	if err == nil && !exact {
-		return deploy.IACScriptRejection("堆栈状态检查节点身份已变更")
+	if isAgentNode {
+		var exact bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`basic_targets WHERE job=$1 AND node_id=$2 AND environment=$3)`,
+			req.ID, node, zone).Scan(&exact)
+		if err == nil && !exact {
+			return deploy.IACScriptRejection("堆栈状态检查节点身份已变更")
+		}
 	}
 	return err
 }

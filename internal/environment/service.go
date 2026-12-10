@@ -77,10 +77,6 @@ func (s *Service) withEnvTables(ctx context.Context, tx *sql.Tx, project string,
 	return store.WithEnvironmentTablesIfScoped(ctx, tx, project, fn)
 }
 
-func (s *Service) handleAPI(m *http.ServeMux, method, path string, h http.HandlerFunc) {
-	httpx.HandleAPI(m, s.LegacyAPIV1Prefix, method, path, h)
-}
-
 func (s *Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
 }
@@ -102,9 +98,6 @@ func (s *Service) legacyAppID() string   { return s.LegacyAppID() }
 
 func (s *Service) RegisterEnvironment(m *http.ServeMux)        { s.registerEnvironment(m) }
 func (s *Service) RegisterSystemEnvironments(m *http.ServeMux) { s.registerSystemEnvironments(m) }
-func (s *Service) RegisterEnvironmentAlias(m *http.ServeMux, method, suffix string, h http.HandlerFunc) {
-	s.registerEnvironmentAlias(m, method, suffix, h)
-}
 func (s *Service) BusinessEnvironment(r *http.Request, actorID string) (EnvironmentView, error) {
 	return s.businessEnvironment(r, actorID)
 }

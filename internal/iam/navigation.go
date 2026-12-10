@@ -50,19 +50,19 @@ type SystemMenuSettingView struct {
 // CanonicalNavigationDefs returns the exact 12 top-level and 42 second-level menus from DESIGN.md §2.3.
 func CanonicalNavigationDefs() []NavigationItemDef {
 	return []NavigationItemDef{
-		// 12 top-level menus (all 4 Chinese chars)
-		{Key: "overview", DefaultName: "运维总览", Scope: ScopeEnvironment, Path: "/console/env/{env}/overview", AnyEnvRead: true, DefaultOrder: 10},
+		// 12 top-level menus (all 4 Chinese chars, paths per DESIGN.md §2.8)
+		{Key: "overview", DefaultName: "运维总览", Scope: ScopeEnvironment, Path: "/console/env/{env}/home", AnyEnvRead: true, DefaultOrder: 10},
 		{Key: "approvals", DefaultName: "审批中心", Scope: ScopeEnvironment, Path: "/console/env/{env}/approvals", RequiredAnyOf: []string{PermApprovalRequestCreate, PermApprovalRequestDecide}, DefaultOrder: 20},
 		{Key: "delivery", DefaultName: "交付管理", Scope: ScopeEnvironment, Path: "/console/env/{env}/delivery", DefaultOrder: 30},
 		{Key: "release", DefaultName: "发布管理", Scope: ScopeEnvironment, Path: "/console/env/{env}/release", DefaultOrder: 40},
-		{Key: "deploy", DefaultName: "应用部署", Scope: ScopeEnvironment, Path: "/console/env/{env}/deploy", DefaultOrder: 50},
+		{Key: "deploy", DefaultName: "应用部署", Scope: ScopeEnvironment, Path: "/console/env/{env}/apps", DefaultOrder: 50},
 		{Key: "assets", DefaultName: "资产管理", Scope: ScopeEnvironment, Path: "/console/env/{env}/assets", DefaultOrder: 60},
 		{Key: "config", DefaultName: "配置管理", Scope: ScopeEnvironment, Path: "/console/env/{env}/config", DefaultOrder: 70},
 		{Key: "ops", DefaultName: "运维作业", Scope: ScopeEnvironment, Path: "/console/env/{env}/ops", DefaultOrder: 80},
-		{Key: "gateway", DefaultName: "接口管理", Scope: ScopeEnvironment, Path: "/console/env/{env}/gateway", DefaultOrder: 90},
-		{Key: "observe", DefaultName: "监控告警", Scope: ScopeEnvironment, Path: "/console/env/{env}/observe", DefaultOrder: 100},
+		{Key: "gateway", DefaultName: "接口管理", Scope: ScopeEnvironment, Path: "/console/env/{env}/api", DefaultOrder: 90},
+		{Key: "observe", DefaultName: "监控告警", Scope: ScopeEnvironment, Path: "/console/env/{env}/monitor", DefaultOrder: 100},
 		{Key: "audit", DefaultName: "审计日志", Scope: ScopeEnvironment, Path: "/console/env/{env}/audit", RequiredAnyOf: []string{PermAuditLogRead}, DefaultOrder: 110},
-		{Key: "system", DefaultName: "系统管理", Scope: ScopePlatform, Path: "/console/system", DefaultOrder: 120},
+		{Key: "system", DefaultName: "系统管理", Scope: ScopePlatform, Path: "/console/admin", DefaultOrder: 120},
 
 		// 交付管理 (4)
 		{Key: "delivery.projects", ParentKey: "delivery", DefaultName: "交付工程", Scope: ScopeEnvironment, Path: "/console/env/{env}/delivery/projects", RequiredAnyOf: []string{PermDeliveryProjectRead}, DefaultOrder: 10},
@@ -77,9 +77,9 @@ func CanonicalNavigationDefs() []NavigationItemDef {
 		{Key: "release.schedules", ParentKey: "release", DefaultName: "定时任务", Scope: ScopeEnvironment, Path: "/console/env/{env}/release/schedules", RequiredAnyOf: []string{PermFlowWorkflowRead}, DefaultOrder: 40},
 
 		// 应用部署 (3)
-		{Key: "deploy.templates", ParentKey: "deploy", DefaultName: "部署模板", Scope: ScopeEnvironment, Path: "/console/env/{env}/deploy/templates", RequiredAnyOf: []string{PermDeployTemplateRead}, DefaultOrder: 10},
-		{Key: "deploy.components", ParentKey: "deploy", DefaultName: "组件模板", Scope: ScopeEnvironment, Path: "/console/env/{env}/deploy/components", RequiredAnyOf: []string{PermDeployTemplateRead}, DefaultOrder: 20},
-		{Key: "deploy.stacks", ParentKey: "deploy", DefaultName: "部署堆栈", Scope: ScopeEnvironment, Path: "/console/env/{env}/deploy/stacks", RequiredAnyOf: []string{PermDeployStackRead}, DefaultOrder: 30},
+		{Key: "deploy.templates", ParentKey: "deploy", DefaultName: "部署模板", Scope: ScopeEnvironment, Path: "/console/env/{env}/apps/templates", RequiredAnyOf: []string{PermDeployTemplateRead}, DefaultOrder: 10},
+		{Key: "deploy.components", ParentKey: "deploy", DefaultName: "组件模板", Scope: ScopeEnvironment, Path: "/console/env/{env}/apps/components", RequiredAnyOf: []string{PermDeployTemplateRead}, DefaultOrder: 20},
+		{Key: "deploy.stacks", ParentKey: "deploy", DefaultName: "部署堆栈", Scope: ScopeEnvironment, Path: "/console/env/{env}/apps/stacks", RequiredAnyOf: []string{PermDeployStackRead}, DefaultOrder: 30},
 
 		// 资产管理 (6)
 		{Key: "assets.hosts", ParentKey: "assets", DefaultName: "主机资产", Scope: ScopeEnvironment, Path: "/console/env/{env}/assets/hosts", RequiredAnyOf: []string{PermCMDBAssetRead}, DefaultOrder: 10},
@@ -105,24 +105,24 @@ func CanonicalNavigationDefs() []NavigationItemDef {
 		{Key: "ops.accounts", ParentKey: "ops", DefaultName: "执行账号", Scope: ScopeEnvironment, Path: "/console/env/{env}/ops/accounts", RequiredAnyOf: []string{PermOpsRecordRead}, DefaultOrder: 70},
 
 		// 接口管理 (3)
-		{Key: "gateway.apis", ParentKey: "gateway", DefaultName: "接口列表", Scope: ScopeEnvironment, Path: "/console/env/{env}/gateway/apis", RequiredAnyOf: []string{PermGatewayRuleRead}, DefaultOrder: 10},
-		{Key: "gateway.routes", ParentKey: "gateway", DefaultName: "接口路由", Scope: ScopeEnvironment, Path: "/console/env/{env}/gateway/routes", RequiredAnyOf: []string{PermGatewayRuleRead}, DefaultOrder: 20},
-		{Key: "gateway.calls", ParentKey: "gateway", DefaultName: "调用记录", Scope: ScopeEnvironment, Path: "/console/env/{env}/gateway/calls", RequiredAnyOf: []string{PermGatewayCallRead}, DefaultOrder: 30},
+		{Key: "gateway.apis", ParentKey: "gateway", DefaultName: "接口列表", Scope: ScopeEnvironment, Path: "/console/env/{env}/api/apis", RequiredAnyOf: []string{PermGatewayRuleRead}, DefaultOrder: 10},
+		{Key: "gateway.routes", ParentKey: "gateway", DefaultName: "接口路由", Scope: ScopeEnvironment, Path: "/console/env/{env}/api/routes", RequiredAnyOf: []string{PermGatewayRuleRead}, DefaultOrder: 20},
+		{Key: "gateway.calls", ParentKey: "gateway", DefaultName: "调用记录", Scope: ScopeEnvironment, Path: "/console/env/{env}/api/calls", RequiredAnyOf: []string{PermGatewayCallRead}, DefaultOrder: 30},
 
 		// 监控告警 (3)
-		{Key: "observe.alerts", ParentKey: "observe", DefaultName: "告警事件", Scope: ScopeEnvironment, Path: "/console/env/{env}/observe/alerts", RequiredAnyOf: []string{PermObserveMetricRead}, DefaultOrder: 10},
-		{Key: "observe.metrics", ParentKey: "observe", DefaultName: "运行指标", Scope: ScopeEnvironment, Path: "/console/env/{env}/observe/metrics", RequiredAnyOf: []string{PermObserveMetricRead}, DefaultOrder: 20},
-		{Key: "observe.checks", ParentKey: "observe", DefaultName: "服务检查", Scope: ScopeEnvironment, Path: "/console/env/{env}/observe/checks", RequiredAnyOf: []string{PermObserveMetricRead}, DefaultOrder: 30},
+		{Key: "observe.alerts", ParentKey: "observe", DefaultName: "告警事件", Scope: ScopeEnvironment, Path: "/console/env/{env}/monitor/alerts", RequiredAnyOf: []string{PermObserveMetricRead}, DefaultOrder: 10},
+		{Key: "observe.metrics", ParentKey: "observe", DefaultName: "运行指标", Scope: ScopeEnvironment, Path: "/console/env/{env}/monitor/metrics", RequiredAnyOf: []string{PermObserveMetricRead}, DefaultOrder: 20},
+		{Key: "observe.checks", ParentKey: "observe", DefaultName: "服务检查", Scope: ScopeEnvironment, Path: "/console/env/{env}/monitor/checks", RequiredAnyOf: []string{PermObserveMetricRead}, DefaultOrder: 30},
 
 		// 系统管理 (8)
-		{Key: "system.environments", ParentKey: "system", DefaultName: "环境管理", Scope: ScopePlatform, Path: "/console/system/environments", RequiredAnyOf: []string{PermSystemEnvironmentRead}, DefaultOrder: 10},
-		{Key: "system.users", ParentKey: "system", DefaultName: "用户管理", Scope: ScopePlatform, Path: "/console/system/users", RequiredAnyOf: []string{PermSystemUserRead}, DefaultOrder: 20},
-		{Key: "system.roles", ParentKey: "system", DefaultName: "角色权限", Scope: ScopePlatform, Path: "/console/system/roles", RequiredAnyOf: []string{PermSystemRoleRead}, DefaultOrder: 30},
-		{Key: "system.tokens", ParentKey: "system", DefaultName: "访问令牌", Scope: ScopePlatform, Path: "/console/system/tokens", RequiredAnyOf: []string{PermSystemUserRead}, DefaultOrder: 40},
-		{Key: "system.menus", ParentKey: "system", DefaultName: "菜单管理", Scope: ScopePlatform, Path: "/console/system/menus", RequiredAnyOf: []string{PermSystemMenuWrite}, DefaultOrder: 50},
-		{Key: "system.integrations", ParentKey: "system", DefaultName: "集成配置", Scope: ScopePlatform, Path: "/console/system/integrations", RequiredAnyOf: []string{PermSystemIntegrationRead}, DefaultOrder: 60},
-		{Key: "system.oplogs", ParentKey: "system", DefaultName: "操作日志", Scope: ScopePlatform, Path: "/console/system/oplogs", RequiredAnyOf: []string{PermSystemOpLogRead}, DefaultOrder: 70},
-		{Key: "system.upgrade", ParentKey: "system", DefaultName: "平台升级", Scope: ScopePlatform, Path: "/console/system/upgrade", RequiredAnyOf: []string{PermSystemUpgradeExecute}, DefaultOrder: 80},
+		{Key: "system.environments", ParentKey: "system", DefaultName: "环境管理", Scope: ScopePlatform, Path: "/console/admin/environments", RequiredAnyOf: []string{PermSystemEnvironmentRead}, DefaultOrder: 10},
+		{Key: "system.users", ParentKey: "system", DefaultName: "用户管理", Scope: ScopePlatform, Path: "/console/admin/users", RequiredAnyOf: []string{PermSystemUserRead}, DefaultOrder: 20},
+		{Key: "system.roles", ParentKey: "system", DefaultName: "角色权限", Scope: ScopePlatform, Path: "/console/admin/roles", RequiredAnyOf: []string{PermSystemRoleRead}, DefaultOrder: 30},
+		{Key: "system.tokens", ParentKey: "system", DefaultName: "访问令牌", Scope: ScopePlatform, Path: "/console/admin/tokens", RequiredAnyOf: []string{PermSystemUserRead}, DefaultOrder: 40},
+		{Key: "system.menus", ParentKey: "system", DefaultName: "菜单管理", Scope: ScopePlatform, Path: "/console/admin/menus", RequiredAnyOf: []string{PermSystemMenuWrite}, DefaultOrder: 50},
+		{Key: "system.integrations", ParentKey: "system", DefaultName: "集成配置", Scope: ScopePlatform, Path: "/console/admin/integrations", RequiredAnyOf: []string{PermSystemIntegrationRead}, DefaultOrder: 60},
+		{Key: "system.oplogs", ParentKey: "system", DefaultName: "操作日志", Scope: ScopePlatform, Path: "/console/admin/oplogs", RequiredAnyOf: []string{PermSystemOpLogRead}, DefaultOrder: 70},
+		{Key: "system.upgrade", ParentKey: "system", DefaultName: "平台升级", Scope: ScopePlatform, Path: "/console/admin/upgrade", RequiredAnyOf: []string{PermSystemUpgradeExecute}, DefaultOrder: 80},
 	}
 }
 

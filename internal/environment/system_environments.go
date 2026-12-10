@@ -122,13 +122,6 @@ const systemEnvironmentColumns = environmentColumns + `,COALESCE(m.role,''),p.en
 const grantableLocalAccount = `(` + activeLocalAccount + ` OR
  (u.account_status='pending' AND u.id<>'demo-user' AND u.password_hash IN ('pending-activation','pending-reset')))`
 
-// Older native clients named their environment scope "projects". Bind both
-// spellings directly to the same handler and its environment authorization.
-func (s *Service) registerEnvironmentAlias(mux *http.ServeMux, method, suffix string, handler http.HandlerFunc) {
-	s.handleAPI(mux, method, "/environments/{project}"+suffix, handler)
-	s.handleAPI(mux, method, "/projects/{project}"+suffix, handler)
-}
-
 func (s *Service) registerSystemEnvironments(mux *http.ServeMux) {
 	const system = "/system/environments"
 	s.registerRegistrySettings(mux)

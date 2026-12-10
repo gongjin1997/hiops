@@ -237,4 +237,29 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 	if overridden[0].Key != "audit" || overridden[0].Name != "安全审计" {
 		t.Fatalf("expected audit sorted first with renamed display name, got %+v", overridden[0])
 	}
+
+	// 8. Verify canonical route prefixes match DESIGN.md §2.8 (home/apps/api/monitor and /console/admin).
+	wantPaths := map[string]string{
+		"overview":            "/console/env/{env}/home",
+		"deploy":              "/console/env/{env}/apps",
+		"deploy.templates":    "/console/env/{env}/apps/templates",
+		"gateway":             "/console/env/{env}/api",
+		"gateway.routes":      "/console/env/{env}/api/routes",
+		"observe":             "/console/env/{env}/monitor",
+		"observe.checks":      "/console/env/{env}/monitor/checks",
+		"system":              "/console/admin",
+		"system.integrations": "/console/admin/integrations",
+	}
+	byKey := map[string]string{}
+	for _, d := range defs {
+		byKey[d.Key] = d.Path
+		if strings.HasPrefix(d.Path, "/console/system") {
+			t.Fatalf("menu %s must use /console/admin per DESIGN.md §2.8, got %s", d.Key, d.Path)
+		}
+	}
+	for k, want := range wantPaths {
+		if byKey[k] != want {
+			t.Fatalf("menu %s path = %q, want %q", k, byKey[k], want)
+		}
+	}
 }

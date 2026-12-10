@@ -69,7 +69,7 @@ func ReadScriptRules(ctx context.Context, tx *sql.Tx) (ScriptRules, error) {
 }
 
 func IsModelFileTransport(job, fp string) bool {
-	return strings.HasPrefix(job, deploy.ModelFileTransportPrefix) && isModelFileFingerprint(fp)
+	return strings.HasPrefix(job, deploy.ModelFileTransportPrefix) || isModelFileFingerprint(fp)
 }
 
 func isModelFileTransport(job, fp string) bool {

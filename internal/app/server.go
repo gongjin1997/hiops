@@ -194,10 +194,6 @@ const (
 	legacyAgentPrefix = httpx.LegacyPrefix + "/api/v1/agent"
 )
 
-func handleAPI(m *http.ServeMux, method, suffix string, h http.HandlerFunc) {
-	httpx.HandleAPI(m, legacyAPIV1Prefix, method, suffix, h)
-}
-
 func (s *Server) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
 	httpx.RegisterAPI(m, s.routes, legacyAPIV1Prefix, spec, h)
 }
@@ -534,10 +530,6 @@ func unavailableBusinessPage(w http.ResponseWriter, r *http.Request) {
 }
 func registryCredentialsWire(cfg registryConfiguration, secret registrySecret) (string, error) {
 	return environment.RegistryCredentialsWire(cfg, secret)
-}
-func registerEnvironmentAlias(m *http.ServeMux, method, suffix string, h http.HandlerFunc) {
-	handleAPI(m, method, "/environments/{project}"+suffix, h)
-	handleAPI(m, method, "/projects/{project}"+suffix, h)
 }
 
 func (s *Server) environmentService() *environment.Service {

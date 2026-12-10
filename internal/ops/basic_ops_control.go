@@ -680,3 +680,63 @@ func insertResolvedBasicTargets(ctx context.Context, tx *sql.Tx, job, kind strin
 	}
 	return create(uid(), parent, "end", "new", order+1)
 }
+
+// QueueSaltServiceCheckScriptTx enqueues a script-type node service check for
+// Salt-managed targets through the unified Salt operations queue.
+func (s *Service) QueueSaltServiceCheckScriptTx(ctx context.Context, tx *sql.Tx, project, app, actor, jobID, jobName, fingerprint string, work agentproto.OperationWork, targets []exec.Target) ([]exec.Receipt, error) {
+	if len(targets) == 0 {
+		return nil, exec.ErrEmptyTargets
+	}
+	plans := make([]basicTargetPlan, len(targets))
+	for i, tgt := range targets {
+		plans[i] = basicTargetPlan{
+			server:      basicServer{HostName: tgt.HostName, Address: tgt.Address},
+			environment: tgt.NodeEnvironment,
+			transport:   string(exec.ChannelSalt),
+		}
+	}
+	if err := s.resolveBasicSaltOps(ctx, tx, actor, "runscript", work, plans); err != nil {
+		return nil, err
+	}
+	mode := 0
+	in := basicJobInput{
+		Name:    jobName,
+		Type:    "runscript",
+		Mode:    &mode,
+		Timeout: work.Timeout,
+		User:    work.User,
+		Servers: make([]basicServer, len(targets)),
+	}
+	for i, tgt := range targets {
+		in.Servers[i] = basicServer{HostName: tgt.HostName, Address: tgt.Address}
+	}
+	paramsRaw, err := json.Marshal(work)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_job_t(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
+ VALUES($1,$2,$3,'runscript','run',$4,$5,0,$6,$6,clock_timestamp(),clock_timestamp(),clock_timestamp())`,
+		jobID, jobName, app, string(paramsRaw), work.Timeout, actor); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`basic_jobs(job,kind,requester,fingerprint,parameters,deadline)
+ VALUES($1,'runscript',$2,$3,$4::jsonb,clock_timestamp()+make_interval(secs=>$5::double precision))`,
+		jobID, actor, fingerprint, string(paramsRaw), work.Timeout); err != nil {
+		return nil, err
+	}
+	if err := insertResolvedBasicTargets(ctx, tx, jobID, "runscript", in, plans); err != nil {
+		return nil, err
+	}
+	receipts := make([]exec.Receipt, len(targets))
+	for i, tgt := range targets {
+		receipts[i] = exec.Receipt{
+			HostID:   plans[i].saltOp.asset,
+			HostName: tgt.HostName,
+			Address:  tgt.Address,
+			Channel:  exec.ChannelSalt,
+			JobID:    jobID,
+			Status:   "queued",
+		}
+	}
+	return receipts, nil
+}
