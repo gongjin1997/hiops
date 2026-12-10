@@ -10,9 +10,11 @@ import (
 	"hiops/internal/approval"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb"
+	"hiops/internal/cmdb/saltscan"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
 	"hiops/internal/deploy"
+	"hiops/internal/deploy/apicall"
 	"hiops/internal/environment"
 	execpkg "hiops/internal/exec"
 	"hiops/internal/flow"
@@ -22,9 +24,10 @@ import (
 	"hiops/internal/node"
 	"hiops/internal/node/salt"
 	"hiops/internal/objectstore"
-	"hiops/internal/outbound"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
+	"hiops/internal/ops/executions"
+	"hiops/internal/outbound"
 	"hiops/internal/release"
 	"hiops/internal/software"
 	"hiops/internal/store"
@@ -86,6 +89,74 @@ const baseSchema = store.BaseSchema
 
 func uid() string                 { return store.UID() }
 func tokenDigest(v string) string { return store.TokenDigest(v) }
+
+func (options *Options) ConfigureConfigEnvironmentWorkKeys(raw string) error {
+	keys, err := environment.ParseConfigEnvironmentWorkKeys(raw)
+	if err != nil {
+		return err
+	}
+	if keys != nil {
+		options.ConfigEnvironmentWorkKeys = keys
+	}
+	return options.bindInstalledConfigWorkKey()
+}
+
+func (options *Options) bindInstalledConfigWorkKey() error {
+	return environment.BindInstalledConfigWorkKey(options.LegacyProject, defaultInstalledEnvironment, &options.ConfigCenter.WorkKey, options.ConfigEnvironmentWorkKeys)
+}
+
+func (s *Server) environmentConfigWorkKey(id string) string {
+	root := s.platformServer()
+	return environment.ConfigWorkKeyForEnvironment(root.legacyProject(), id, root.options.ConfigCenter.WorkKey, root.options.ConfigEnvironmentWorkKeys)
+}
+
+func (s *Server) scanCMDBSaltHosts(ctx context.Context, project, app, actor string, names []string) ([]cmdb.SaltHostObservation, error) {
+	root := s.platformServer()
+	scanner := saltscan.Scanner{
+		RootDB:            root.DB,
+		CredentialKey:     root.options.Delivery.CredentialKey,
+		ValidSaltSelector: validSaltSelector,
+		OpenTargetScope: func(ctx context.Context, project string) (saltscan.TargetScope, error) {
+			targetSrv := root
+			if project != root.legacyProject() {
+				scope, err := root.legacyEnvironment(ctx, project)
+				if err != nil {
+					return saltscan.TargetScope{}, err
+				}
+				targetSrv = scope.server
+			}
+			return saltscan.TargetScope{
+				AppID:          targetSrv.legacyAppID(),
+				AgentControlDB: targetSrv.agentControlDB(),
+				WithSaltTables: targetSrv.withSaltFileTables,
+				Backend:        targetSrv.registeredSalt(),
+			}, nil
+		},
+	}
+	raw, err := scanner.ScanHosts(ctx, project, app, actor, names)
+	if err != nil || len(raw) == 0 {
+		return nil, err
+	}
+	out := make([]cmdb.SaltHostObservation, len(raw))
+	for i, o := range raw {
+		out[i] = cmdb.SaltHostObservation{
+			AssetID:     o.AssetID,
+			HostName:    o.HostName,
+			HostIP:      o.HostIP,
+			MinionID:    o.MinionID,
+			MasterID:    o.MasterID,
+			MasterIP:    o.MasterIP,
+			Online:      o.Online,
+			OSInfo:      o.OSInfo,
+			Uname:       o.Uname,
+			Arch:        o.Arch,
+			CPU:         o.CPU,
+			MemoryBytes: o.MemoryBytes,
+			DiskGB:      o.DiskGB,
+		}
+	}
+	return out, nil
+}
 
 func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	if err := options.bindInstalledConfigWorkKey(); err != nil {
@@ -1056,10 +1127,63 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	flowSvc.RegisterSchedules(m)
 	s.observeService().RegisterRoutes(m)
 	s.registerStackOpsRoutes(m)
-	s.registerExecutionRoutes(m)
-	s.registerScriptRegistryRoutes(m)
-	s.registerAPICallRulesRoutes(m)
-	s.registerConfigFilesFetchRoute(m)
+	executions.Service{
+		DB:                s.DB,
+		Routes:            s.routes,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		ProjectAuth:       s.project,
+		OpenEnvDB:         envDBOpener,
+		ReadReleaseDetail: s.readReleaseDetail,
+	}.RegisterRoutes(m)
+	s.registerDeliveryServiceDeployModeRoute(m)
+	ops.ScriptRegistryAPI{
+		Ops:               s.opsService(),
+		Routes:            s.routes,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		ProjectAuth:       s.project,
+		OpenEnvScope: func(ctx context.Context, project string) (*sql.DB, string, func(), error) {
+			scoped, cleanup, err := s.openStackOpsScope(ctx, project)
+			if err != nil {
+				return nil, "", nil, err
+			}
+			return scoped.DB, scoped.legacyAppID(), cleanup, nil
+		},
+		AuditPlatformEvent: s.auditPlatformEvent,
+	}.RegisterRoutes(m)
+	apicall.APIService{
+		Routes:            s.routes,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		ProjectAuth:       s.project,
+		OpenEnvScope: func(ctx context.Context, project string) (apicall.EnvScope, func(), error) {
+			scoped, cleanup, err := s.openStackOpsScope(ctx, project)
+			if err != nil {
+				return apicall.EnvScope{}, nil, err
+			}
+			return apicall.EnvScope{
+				DB:            scoped.DB,
+				AppID:         scoped.legacyAppID(),
+				CredentialKey: scoped.options.Delivery.CredentialKey,
+			}, cleanup, nil
+		},
+		AuditPlatformEvent: s.auditPlatformEvent,
+	}.RegisterRoutes(m)
+	configcenter.BearerFetchAPI{
+		Routes:            s.routes,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		ReadPermission:    iam.PermConfigFileRead,
+		ProjectAuth:       s.project,
+		OpenEnvScope: func(ctx context.Context, project string) (configcenter.BearerFetchScope, func(), error) {
+			scoped, cleanup, err := s.openStackOpsScope(ctx, project)
+			if err != nil {
+				return configcenter.BearerFetchScope{}, nil, err
+			}
+			return configcenter.BearerFetchScope{
+				DB:            scoped.DB,
+				AppID:         scoped.legacyAppID(),
+				CredentialKey: scoped.options.Delivery.CredentialKey,
+			}, cleanup, nil
+		},
+	}.RegisterRoutes(m)
 	s.gatewayService().RegisterNativeRoutes(m)
 	notFoundAPI := func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "接口不存在") }
 	m.HandleFunc("/api/", notFoundAPI)

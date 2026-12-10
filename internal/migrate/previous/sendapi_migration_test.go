@@ -3,7 +3,7 @@ package previous
 import (
 	"testing"
 
-	"hiops/internal/deploy"
+	"hiops/internal/deploy/apicall"
 )
 
 func TestMigrateLegacySendAPIInSteps(t *testing.T) {
@@ -27,8 +27,8 @@ func TestMigrateLegacySendAPIInSteps(t *testing.T) {
 		t.Fatalf("expected changed=true flagged=1, got changed=%v flagged=%d", changed, flagged)
 	}
 	first := steps[0].(map[string]any)
-	if first["authMigrationStatus"] != deploy.SendAPIAuthMigrationRequired {
-		t.Fatalf("expected authMigrationStatus=%q, got %+v", deploy.SendAPIAuthMigrationRequired, first)
+	if first["authMigrationStatus"] != apicall.SendAPIAuthMigrationRequired {
+		t.Fatalf("expected authMigrationStatus=%q, got %+v", apicall.SendAPIAuthMigrationRequired, first)
 	}
 	if _, exists := first["apigSign"]; exists {
 		t.Fatal("retired signing flag should be removed")

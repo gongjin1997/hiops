@@ -13,6 +13,7 @@ import (
 
 	"hiops/internal/delivery"
 	"hiops/internal/deploy"
+	"hiops/internal/deploy/apicall"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
@@ -32,8 +33,8 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		apiMu.Lock()
 		apiHits = append(apiHits, r.Method+" "+r.URL.Path)
-		lastSig = r.Header.Get(deploy.HiopsSignatureHeader)
-		lastHiopsDate = r.Header.Get(deploy.HiopsDateHeader)
+		lastSig = r.Header.Get(apicall.HiopsSignatureHeader)
+		lastHiopsDate = r.Header.Get(apicall.HiopsDateHeader)
 		lastBody = string(body)
 		apiMu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -63,11 +64,11 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 
 	// Register a DB-backed HMAC-SHA256 API call rule via /api/v1 (P3-09, 方案 5.7).
 	const ruleSecret = "hiops-sendapi-hmac-secret-key"
-	var createdRule deploy.APICallRule
+	var createdRule apicall.APICallRule
 	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/api-call-rules", map[string]any{
 		"name":        "deploy-v1-hmac",
 		"httpsPrefix": apiSrv.URL + "/v1/",
-		"authType":    deploy.AuthTypeHMACSHA256,
+		"authType":    apicall.AuthTypeHMACSHA256,
 		"credentials": map[string]any{"secret": ruleSecret},
 	}, admin, http.StatusCreated, &createdRule)
 	if !createdRule.HasCredentials {
@@ -117,7 +118,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 		{
 			"stepName": "migrated-api", "stepType": "sendAPI", "apiType": "POST",
 			"apiUrl": apiSrv.URL + "/v1/deploy", "successCode": "200",
-			"authMigrationStatus": deploy.SendAPIAuthMigrationRequired,
+			"authMigrationStatus": apicall.SendAPIAuthMigrationRequired,
 		},
 	})
 
@@ -334,11 +335,11 @@ func TestSendAPIStepRuleStructuralSaveValidation(t *testing.T) {
 	_ = s
 	admin := loginProjectionUser(t, h, "admin")
 
-	var rule deploy.APICallRule
+	var rule apicall.APICallRule
 	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/api-call-rules", map[string]any{
 		"name":        "example-host-rule",
 		"httpsPrefix": "HTTPS://API.Example.COM:443/",
-		"authType":    deploy.AuthTypeBearer,
+		"authType":    apicall.AuthTypeBearer,
 		"credentials": map[string]any{"token": "demo-bearer-token"},
 	}, admin, http.StatusCreated, &rule)
 	if rule.HTTPSPrefix != "https://api.example.com" {

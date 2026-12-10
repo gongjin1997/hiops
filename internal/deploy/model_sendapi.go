@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/deploy/apicall"
 	"hiops/internal/outbound"
 	"hiops/internal/store"
 )
@@ -134,7 +135,7 @@ func (s service) admitModelSendAPIPlans(ctx context.Context, tx *sql.Tx, app, ac
 	if s.parameterApp != app || s.parameterEnvironment == "" {
 		return "", modelError("当前环境和应用未绑定接口调用上下文")
 	}
-	rules, err := ListAPICallRulesTx(ctx, tx, app)
+	rules, err := apicall.ListAPICallRulesTx(ctx, tx, app)
 	if err != nil {
 		return "", err
 	}
@@ -286,10 +287,10 @@ func (s service) advanceModelSendAPI(ctx context.Context, tx *sql.Tx, job, task,
 	for i := range headers {
 		headers[i].Value = fnResolved.string(fmt.Sprintf("header_%d", i))
 	}
-	if step.AuthMigrationStatus == SendAPIAuthMigrationRequired {
+	if step.AuthMigrationStatus == apicall.SendAPIAuthMigrationRequired {
 		return finish("fail", "该接口调用步骤需重新配置认证，请前往「环境管理 › 接口调用」配置接口调用规则并更新模板")
 	}
-	rule, matched, err := MatchAPICallRuleTx(ctx, tx, app, targetURL)
+	rule, matched, err := apicall.MatchAPICallRuleTx(ctx, tx, app, targetURL)
 	if err != nil {
 		return "", nil, err
 	}
@@ -351,17 +352,17 @@ func (s service) sendModelAPI(ctx context.Context, call deploymentStepCall) erro
 	if reqSpec.Body != "" && httpReq.Header.Get("Content-Type") == "" {
 		httpReq.Header.Set("Content-Type", "application/json")
 	}
-	if reqSpec.RuleID != "" && reqSpec.AuthType != "" && reqSpec.AuthType != AuthTypeNone {
+	if reqSpec.RuleID != "" && reqSpec.AuthType != "" && reqSpec.AuthType != apicall.AuthTypeNone {
 		rtx, rerr := s.db.BeginTx(netCtx, &sql.TxOptions{ReadOnly: true})
 		if rerr != nil {
 			return s.finishModelSendAPI(context.WithoutCancel(ctx), call, "fail", "读取接口调用认证规则失败", nil)
 		}
-		authType, creds, lerr := LoadAPICallRuleAuthTx(netCtx, rtx, call.app, reqSpec.RuleID, s.credentialKey)
+		authType, creds, lerr := apicall.LoadAPICallRuleAuthTx(netCtx, rtx, call.app, reqSpec.RuleID, s.credentialKey)
 		_ = rtx.Rollback()
 		if lerr != nil {
 			return s.finishModelSendAPI(context.WithoutCancel(ctx), call, "fail", lerr.Error(), nil)
 		}
-		if aerr := ApplyAPICallAuth(httpReq, []byte(reqSpec.Body), authType, creds, time.Now().UTC()); aerr != nil {
+		if aerr := apicall.ApplyAPICallAuth(httpReq, []byte(reqSpec.Body), authType, creds, time.Now().UTC()); aerr != nil {
 			return s.finishModelSendAPI(context.WithoutCancel(ctx), call, "fail", "应用接口调用认证失败", nil)
 		}
 	}

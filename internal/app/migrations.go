@@ -9,6 +9,7 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
 	"hiops/internal/deploy"
+	"hiops/internal/deploy/apicall"
 	"hiops/internal/environment"
 	"hiops/internal/flow"
 	"hiops/internal/gateway"
@@ -149,7 +150,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 101, Name: "主机资产区域规则", DDL: cmdb.RegionRuleSchema, PerEnvironment: false},
 		{Version: 102, Name: "部署模板堆栈运维命令与状态检查配置", DDL: deploy.StackOpsSchema, PerEnvironment: true},
 		{Version: 103, Name: "脚本仓库审批流程与节点签名登记同步状态", DDL: ops.ScriptRegistrySchema, PerEnvironment: true},
-		{Version: 104, Name: "环境接口调用规则与加密凭据存储", DDL: deploy.APICallRuleSchema, PerEnvironment: true},
+		{Version: 104, Name: "环境接口调用规则与加密凭据存储", DDL: apicall.APICallRuleSchema, PerEnvironment: true},
 		{Version: 105, Name: "统一 IAM 角色、用户组、绑定、收窄策略与菜单配置", DDL: iam.AuthorizationSchema, PerEnvironment: false},
 		{Version: 106, Name: "认证增强（密码历史、失败锁定、TOTP 双因素、会话安全与可选 SSO）", DDL: iam.AuthSecuritySchema, PerEnvironment: false},
 		{Version: 107, Name: "个人访问令牌与服务账号", DDL: iam.TokensSchema, PerEnvironment: false},

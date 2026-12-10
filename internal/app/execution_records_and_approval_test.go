@@ -13,6 +13,7 @@ import (
 	"hiops/internal/delivery"
 	"hiops/internal/deploy"
 	"hiops/internal/httpx"
+	"hiops/internal/ops/executions"
 	"hiops/internal/store"
 )
 
@@ -99,16 +100,16 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
  VALUES('main','exec-flow-1','exec-flow-tpl',1,'initial-admin','succeeded','ik-exec-1','fp-exec-1',$1)`, tNew)
 
 	var allExec struct {
-		Items            []ExecutionRecordView  `json:"items"`
-		Total            int                    `json:"total"`
-		CountsByType     map[string]int         `json:"countsByType"`
-		StatusDictionary []ExecutionStatusEntry `json:"statusDictionary"`
+		Items            []executions.ExecutionRecordView  `json:"items"`
+		Total            int                               `json:"total"`
+		CountsByType     map[string]int                    `json:"countsByType"`
+		StatusDictionary []executions.ExecutionStatusEntry `json:"statusDictionary"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/environments/main/executions", nil, viewerCookie, 200, &allExec)
 	if allExec.Total != 5 || len(allExec.StatusDictionary) != 6 {
 		t.Fatalf("expected 5 unified execution records across 5 types and 6 statuses, got total=%d counts=%+v", allExec.Total, allExec.CountsByType)
 	}
-	for _, typ := range []string{ExecTypeOpsJob, ExecTypeDeployStack, ExecTypeRelease, ExecTypeEngineeringRun, ExecTypeWorkflowRun} {
+	for _, typ := range []string{executions.ExecTypeOpsJob, executions.ExecTypeDeployStack, executions.ExecTypeRelease, executions.ExecTypeEngineeringRun, executions.ExecTypeWorkflowRun} {
 		if allExec.CountsByType[typ] != 1 {
 			t.Fatalf("expected count=1 for type %s, got %+v", typ, allExec.CountsByType)
 		}
@@ -116,8 +117,8 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 
 	// Filter by type.
 	var byType struct {
-		Items []ExecutionRecordView `json:"items"`
-		Total int                   `json:"total"`
+		Items []executions.ExecutionRecordView `json:"items"`
+		Total int                              `json:"total"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/environments/main/executions?type=ops_job,release", nil, viewerCookie, 200, &byType)
 	if byType.Total != 2 {
@@ -126,8 +127,8 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 
 	// Filter by normalized status=failed (catches both deploy_stack 'fail' and engineering_run 'fail').
 	var byStatus struct {
-		Items []ExecutionRecordView `json:"items"`
-		Total int                   `json:"total"`
+		Items []executions.ExecutionRecordView `json:"items"`
+		Total int                              `json:"total"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/environments/main/executions?status=failed", nil, viewerCookie, 200, &byStatus)
 	if byStatus.Total != 2 {
@@ -145,8 +146,8 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 
 	// Filter by object.
 	var byObj struct {
-		Items []ExecutionRecordView `json:"items"`
-		Total int                   `json:"total"`
+		Items []executions.ExecutionRecordView `json:"items"`
+		Total int                              `json:"total"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/environments/main/executions?object=billing-svc", nil, viewerCookie, 200, &byObj)
 	if byObj.Total != 1 || byObj.Items[0].ID != "exec-rel-1" {
@@ -155,11 +156,11 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 
 	// Detail endpoint resolves every single type cleanly.
 	for _, probe := range []struct{ typ, id string }{
-		{ExecTypeOpsJob, "exec-ops-1"},
-		{ExecTypeDeployStack, "exec-stack-1"},
-		{ExecTypeRelease, "exec-rel-1"},
-		{ExecTypeEngineeringRun, "exec-eng-1"},
-		{ExecTypeWorkflowRun, "exec-flow-1"},
+		{executions.ExecTypeOpsJob, "exec-ops-1"},
+		{executions.ExecTypeDeployStack, "exec-stack-1"},
+		{executions.ExecTypeRelease, "exec-rel-1"},
+		{executions.ExecTypeEngineeringRun, "exec-eng-1"},
+		{executions.ExecTypeWorkflowRun, "exec-flow-1"},
 	} {
 		var det map[string]any
 		identityRequest(t, h, "GET", "/api/v1/environments/main/executions/"+probe.typ+"/"+probe.id, nil, viewerCookie, 200, &det)

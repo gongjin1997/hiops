@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/sqlstep"
 )
 
@@ -176,7 +177,7 @@ func ValidateEngineeringTemplateTx(ctx context.Context, tx *sql.Tx, app, id stri
 				}
 				report.ScriptPrechecks = append(report.ScriptPrechecks, item)
 			}
-			if step.string("stepType") == "sendAPI" && step.string("authMigrationStatus") == SendAPIAuthMigrationRequired {
+			if step.string("stepType") == "sendAPI" && step.string("authMigrationStatus") == apicall.SendAPIAuthMigrationRequired {
 				report.StepWarnings = append(report.StepWarnings, fmt.Sprintf("步骤[%s]原启用了已移除的网关签名，需重新配置认证，请前往「环境管理 › 接口调用」配置接口调用规则", stepName))
 			}
 			if step.string("stepType") == sqlToolStepType {

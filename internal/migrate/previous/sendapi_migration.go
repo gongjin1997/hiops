@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 
-	"hiops/internal/deploy"
+	"hiops/internal/deploy/apicall"
 	"hiops/internal/store"
 )
 
@@ -75,7 +75,7 @@ func migrateLegacySendAPIInSteps(raw any) (changed bool, flagged int) {
 				delete(step, "apigSign")
 				delete(step, "apigSignKey")
 				if enabled {
-					step["authMigrationStatus"] = deploy.SendAPIAuthMigrationRequired
+					step["authMigrationStatus"] = apicall.SendAPIAuthMigrationRequired
 					flagged++
 				}
 				changed = true

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/deploy"
+	"hiops/internal/deploy/apicall"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/outbound"
@@ -229,7 +229,7 @@ func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testin
 	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/api-call-rules", map[string]any{
 		"name":        "rebind-rule",
 		"httpsPrefix": rebindBase + "/v1",
-		"authType":    deploy.AuthTypeNone,
+		"authType":    apicall.AuthTypeNone,
 	}, admin, http.StatusCreated, nil)
 
 	modelRaw, _ := json.Marshal(portalInput{

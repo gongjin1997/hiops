@@ -1,6 +1,7 @@
-package app
+package executions
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -10,11 +11,21 @@ import (
 	"strings"
 	"time"
 
-	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
+	"hiops/internal/release"
 	"hiops/internal/store"
 )
+
+// Service provides unified execution record listing and detail views across all five execution engines (方案 6.7).
+type Service struct {
+	DB                *sql.DB
+	Routes            *httpx.RouteRegistry
+	LegacyAPIV1Prefix string
+	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	OpenEnvDB         func(ctx context.Context, project string) (*sql.DB, func(), error)
+	ReadReleaseDetail func(ctx context.Context, project, id string) (release.ReleaseRecord, error)
+}
 
 const (
 	ExecTypeOpsJob         = "ops_job"
@@ -112,32 +123,25 @@ func parseExecutionTime(raw string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func (s *Server) registerExecutionRoutes(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{
+func (s Service) RegisterRoutes(m *http.ServeMux) {
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/executions",
 		Permission: iam.PermOpsRecordRead,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
 	}, s.listUnifiedExecutions)
-	s.registerDeclared(m, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/executions/{type}/{id}",
 		Permission: iam.PermOpsRecordRead,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
 	}, s.getUnifiedExecutionDetail)
-	s.registerDeclared(m, httpx.RouteSpec{
-		Method:     http.MethodPut,
-		Pattern:    "/environments/{project}/delivery/projects/{projectId}/services/{serviceId}/deploy-mode",
-		Permission: iam.PermDeliveryProjectWrite,
-		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
-	}, s.updateDeliveryServiceDeployMode)
 }
 
-func (s *Server) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.project(w, r, "viewer"); !ok {
+func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
 	ctx := r.Context()
@@ -152,7 +156,7 @@ func (s *Server) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if _, ok := validExecutionTypes[tok]; !ok {
-				fail(w, http.StatusBadRequest, "不支持的执行记录类型："+tok)
+				httpx.Fail(w, http.StatusBadRequest, "不支持的执行记录类型："+tok)
 				return
 			}
 			selectedTypes[tok] = true
@@ -171,7 +175,7 @@ func (s *Server) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if !validExecutionStatuses[tok] {
-				fail(w, http.StatusBadRequest, "不支持的执行状态："+tok)
+				httpx.Fail(w, http.StatusBadRequest, "不支持的执行状态："+tok)
 				return
 			}
 			selectedStatuses[tok] = true
@@ -182,7 +186,7 @@ func (s *Server) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	if rawFrom := strings.TrimSpace(q.Get("from")); rawFrom != "" {
 		t, ok := parseExecutionTime(rawFrom)
 		if !ok {
-			fail(w, http.StatusBadRequest, "开始时间格式无效")
+			httpx.Fail(w, http.StatusBadRequest, "开始时间格式无效")
 			return
 		}
 		fromTime = &t
@@ -190,7 +194,7 @@ func (s *Server) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	if rawTo := strings.TrimSpace(q.Get("to")); rawTo != "" {
 		t, ok := parseExecutionTime(rawTo)
 		if !ok {
-			fail(w, http.StatusBadRequest, "结束时间格式无效")
+			httpx.Fail(w, http.StatusBadRequest, "结束时间格式无效")
 			return
 		}
 		if len(rawTo) == len("2006-01-02") {
@@ -209,7 +213,7 @@ func (s *Server) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
 		n, err := strconv.Atoi(rawLimit)
 		if err != nil || n < 1 || n > 200 {
-			fail(w, http.StatusBadRequest, "limit 须在 1 到 200 之间")
+			httpx.Fail(w, http.StatusBadRequest, "limit 须在 1 到 200 之间")
 			return
 		}
 		limit = n
@@ -218,7 +222,7 @@ func (s *Server) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	if rawOffset := strings.TrimSpace(q.Get("offset")); rawOffset != "" {
 		n, err := strconv.Atoi(rawOffset)
 		if err != nil || n < 0 {
-			fail(w, http.StatusBadRequest, "offset 不能为负数")
+			httpx.Fail(w, http.StatusBadRequest, "offset 不能为负数")
 			return
 		}
 		offset = n
@@ -316,13 +320,12 @@ func (s *Server) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 
 	// Environment-scoped sources: ops_job, deploy_stack, engineering_run.
 	if selectedTypes[ExecTypeOpsJob] || selectedTypes[ExecTypeDeployStack] || selectedTypes[ExecTypeEngineeringRun] {
-		envScope, cleanup, err := s.openStackOpsScope(ctx, project)
+		envDB, cleanup, err := s.OpenEnvDB(ctx, project)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
 		defer cleanup()
-		envDB := envScope.DB
 
 		if selectedTypes[ExecTypeOpsJob] {
 			rows, err := envDB.QueryContext(ctx, `SELECT job_oid, coalesce(job_name,''), coalesce(appid,''), coalesce(job_group,''), coalesce(status,''), coalesce(created_by,''), coalesce(start_time, created_date, now()),
@@ -530,7 +533,7 @@ func (s *Server) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	}
 	page := filtered[start:end]
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"items":            page,
 		"total":            total,
 		"limit":            limit,
@@ -540,8 +543,8 @@ func (s *Server) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.project(w, r, "viewer"); !ok {
+func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
 	ctx := r.Context()
@@ -549,26 +552,26 @@ func (s *Server) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 	execType := strings.TrimSpace(r.PathValue("type"))
 	id := strings.TrimSpace(r.PathValue("id"))
 	if _, ok := validExecutionTypes[execType]; !ok {
-		fail(w, http.StatusBadRequest, "不支持的执行记录类型")
+		httpx.Fail(w, http.StatusBadRequest, "不支持的执行记录类型")
 		return
 	}
 	if id == "" {
-		fail(w, http.StatusBadRequest, "缺少执行记录编号")
+		httpx.Fail(w, http.StatusBadRequest, "缺少执行记录编号")
 		return
 	}
 
 	switch execType {
 	case ExecTypeRelease:
-		detail, err := s.readReleaseDetail(ctx, project, id)
+		detail, err := s.ReadReleaseDetail(ctx, project, id)
 		if errors.Is(err, sql.ErrNoRows) {
-			fail(w, http.StatusNotFound, "发布执行记录不存在")
+			httpx.Fail(w, http.StatusNotFound, "发布执行记录不存在")
 			return
 		}
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"type":   ExecTypeRelease,
 			"id":     id,
 			"status": NormalizeExecutionStatus(detail.Status),
@@ -582,7 +585,7 @@ func (s *Server) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 		err := s.DB.QueryRowContext(ctx, `SELECT template, revision, state, owner_id, created_at, ended_at FROM flow_runs WHERE project_id=$1 AND id=$2`, project, id).
 			Scan(&tpl, &rev, &state, &owner, &started, &ended)
 		if errors.Is(err, sql.ErrNoRows) {
-			fail(w, http.StatusNotFound, "编排运行记录不存在")
+			httpx.Fail(w, http.StatusNotFound, "编排运行记录不存在")
 			return
 		}
 		if err != nil {
@@ -607,14 +610,14 @@ func (s *Server) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 				"releaseId": relID, "changeId": chID, "reason": reason,
 			})
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"type": ExecTypeWorkflowRun, "id": id, "status": NormalizeExecutionStatus(state), "rawStatus": state,
 			"detail": map[string]any{
 				"template": tpl, "revision": rev, "owner": owner, "startedAt": started, "endedAt": ended.Time, "steps": steps,
 			},
 		})
 	case ExecTypeOpsJob:
-		envScope, cleanup, err := s.openStackOpsScope(ctx, project)
+		envDB, cleanup, err := s.OpenEnvDB(ctx, project)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
@@ -623,12 +626,12 @@ func (s *Server) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 		var name, appID, group, rawStatus, actor, content string
 		var started time.Time
 		var ended sql.NullTime
-		err = envScope.DB.QueryRowContext(ctx, `SELECT coalesce(job_name,''), coalesce(appid,''), coalesce(job_group,''), coalesce(status,''), coalesce(created_by,''), coalesce(content,''), coalesce(start_time, created_date, now()),
+		err = envDB.QueryRowContext(ctx, `SELECT coalesce(job_name,''), coalesce(appid,''), coalesce(job_group,''), coalesce(status,''), coalesce(created_by,''), coalesce(content,''), coalesce(start_time, created_date, now()),
  CASE WHEN lower(coalesce(status,'')) IN ('success','succeeded','fail','failed','cancel','cancelled') THEN last_updated_date ELSE NULL END
  FROM ops_job_t WHERE job_oid=$1`, id).
 			Scan(&name, &appID, &group, &rawStatus, &actor, &content, &started, &ended)
 		if errors.Is(err, sql.ErrNoRows) {
-			fail(w, http.StatusNotFound, "运维作业记录不存在")
+			httpx.Fail(w, http.StatusNotFound, "运维作业记录不存在")
 			return
 		}
 		if err != nil {
@@ -636,8 +639,8 @@ func (s *Server) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		var runLog string
-		_ = envScope.DB.QueryRowContext(ctx, `SELECT coalesce(running_log,'') FROM ops_job_log_t WHERE job_oid=$1 ORDER BY created_date DESC LIMIT 1`, id).Scan(&runLog)
-		writeJSON(w, http.StatusOK, map[string]any{
+		_ = envDB.QueryRowContext(ctx, `SELECT coalesce(running_log,'') FROM ops_job_log_t WHERE job_oid=$1 ORDER BY created_date DESC LIMIT 1`, id).Scan(&runLog)
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"type": ExecTypeOpsJob, "id": id, "status": NormalizeExecutionStatus(rawStatus), "rawStatus": rawStatus,
 			"detail": map[string]any{
 				"name": name, "appId": appID, "jobGroup": group, "actor": actor,
@@ -645,7 +648,7 @@ func (s *Server) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 			},
 		})
 	case ExecTypeDeployStack:
-		envScope, cleanup, err := s.openStackOpsScope(ctx, project)
+		envDB, cleanup, err := s.OpenEnvDB(ctx, project)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
@@ -653,9 +656,9 @@ func (s *Server) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 		defer cleanup()
 		var family string
 		var raw json.RawMessage
-		err = envScope.DB.QueryRowContext(ctx, `SELECT family, payload FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family IN ('dp_appmodel_job_t','dp_appmodel_group_job_t') AND id=$1`, id).Scan(&family, &raw)
+		err = envDB.QueryRowContext(ctx, `SELECT family, payload FROM `+store.LegacyTablePrefix+`deployment_doc WHERE family IN ('dp_appmodel_job_t','dp_appmodel_group_job_t') AND id=$1`, id).Scan(&family, &raw)
 		if errors.Is(err, sql.ErrNoRows) {
-			fail(w, http.StatusNotFound, "部署堆栈执行记录不存在")
+			httpx.Fail(w, http.StatusNotFound, "部署堆栈执行记录不存在")
 			return
 		}
 		if err != nil {
@@ -665,12 +668,12 @@ func (s *Server) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 		var doc map[string]any
 		_ = json.Unmarshal(raw, &doc)
 		rawStatus, _ := doc["status"].(string)
-		writeJSON(w, http.StatusOK, map[string]any{
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"type": ExecTypeDeployStack, "id": id, "status": NormalizeExecutionStatus(rawStatus), "rawStatus": rawStatus,
 			"family": family, "detail": doc,
 		})
 	case ExecTypeEngineeringRun:
-		envScope, cleanup, err := s.openStackOpsScope(ctx, project)
+		envDB, cleanup, err := s.OpenEnvDB(ctx, project)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
@@ -679,17 +682,17 @@ func (s *Server) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 		var projID, stage, level, rawStatus, actor string
 		var started time.Time
 		var ended sql.NullTime
-		err = envScope.DB.QueryRowContext(ctx, `SELECT project, stage, level, state, actor, started, ended FROM `+store.LegacyTablePrefix+`engineering_runs WHERE id=$1`, id).
+		err = envDB.QueryRowContext(ctx, `SELECT project, stage, level, state, actor, started, ended FROM `+store.LegacyTablePrefix+`engineering_runs WHERE id=$1`, id).
 			Scan(&projID, &stage, &level, &rawStatus, &actor, &started, &ended)
 		if errors.Is(err, sql.ErrNoRows) {
-			fail(w, http.StatusNotFound, "交付工程执行记录不存在")
+			httpx.Fail(w, http.StatusNotFound, "交付工程执行记录不存在")
 			return
 		}
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
-		rows, err := envScope.DB.QueryContext(ctx, `SELECT service, position, state, detail, receipt FROM `+store.LegacyTablePrefix+`engineering_items WHERE run_id=$1 ORDER BY position`, id)
+		rows, err := envDB.QueryContext(ctx, `SELECT service, position, state, detail, receipt FROM `+store.LegacyTablePrefix+`engineering_items WHERE run_id=$1 ORDER BY position`, id)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
@@ -709,7 +712,7 @@ func (s *Server) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 				"detail": det, "receipt": receipt,
 			})
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"type": ExecTypeEngineeringRun, "id": id, "status": NormalizeExecutionStatus(rawStatus), "rawStatus": rawStatus,
 			"detail": map[string]any{
 				"projectId": projID, "stage": stage, "level": level, "actor": actor,
@@ -717,119 +720,4 @@ func (s *Server) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 			},
 		})
 	}
-}
-
-// updateDeliveryServiceDeployMode lets operators explicitly choose "template" (按模板部署)
-// or "release" (按发布部署) for a service inside a delivery project (方案 6.7).
-func (s *Server) updateDeliveryServiceDeployMode(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.project(w, r, "operator")
-	if !ok {
-		return
-	}
-	project := r.PathValue("project")
-	deliveryProjectID := strings.TrimSpace(r.PathValue("projectId"))
-	serviceID := strings.TrimSpace(r.PathValue("serviceId"))
-	var in struct {
-		DeployMode        string         `json:"deployMode"`
-		GoRelease         map[string]any `json:"goRelease,omitempty"`
-		TargetEnvironment string         `json:"targetEnvironment,omitempty"`
-		ChangePlanID      string         `json:"changePlanId,omitempty"`
-	}
-	if !httpx.Decode(w, r, &in) {
-		return
-	}
-	mode := strings.ToLower(strings.TrimSpace(in.DeployMode))
-	switch mode {
-	case "template", "按模板部署":
-		mode = "template"
-	case "release", "按发布部署":
-		mode = "release"
-	default:
-		fail(w, http.StatusBadRequest, "服务部署方式仅支持 template（按模板部署）或 release（按发布部署）")
-		return
-	}
-	if mode == "release" {
-		if len(in.GoRelease) == 0 ||
-			strings.TrimSpace(portalText(in.GoRelease, "artifactId")) == "" ||
-			strings.TrimSpace(portalText(in.GoRelease, "configVersionId")) == "" ||
-			strings.TrimSpace(portalText(in.GoRelease, "environment")) == "" {
-			fail(w, http.StatusBadRequest, "按发布部署必须提供有效的 goRelease（artifactId、configVersionId、environment 与 nodeIds）")
-			return
-		}
-		if nodes, ok := in.GoRelease["nodeIds"].([]any); !ok || len(nodes) == 0 {
-			fail(w, http.StatusBadRequest, "按发布部署必须提供至少一个目标节点 nodeIds")
-			return
-		}
-	}
-
-	envScope, cleanup, err := s.openStackOpsScope(r.Context(), project)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer cleanup()
-
-	tx, err := envScope.DB.BeginTx(r.Context(), nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-
-	var rawParam string
-	err = tx.QueryRowContext(r.Context(), `SELECT coalesce(deploy_parameter, '{}') FROM legacy_deploy_service_log WHERE id=$1 AND project_id=$2 FOR UPDATE`, serviceID, deliveryProjectID).Scan(&rawParam)
-	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, http.StatusNotFound, "交付工程服务记录不存在")
-		return
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	params := map[string]any{}
-	if strings.TrimSpace(rawParam) != "" {
-		_ = json.Unmarshal([]byte(rawParam), &params)
-	}
-	params["deployMode"] = mode
-	if mode == "release" {
-		params["goRelease"] = in.GoRelease
-	} else {
-		delete(params, "goRelease")
-	}
-	if strings.TrimSpace(in.TargetEnvironment) != "" {
-		params["targetEnvironment"] = strings.TrimSpace(in.TargetEnvironment)
-	}
-	if strings.TrimSpace(in.ChangePlanID) != "" {
-		params["changePlanId"] = strings.TrimSpace(in.ChangePlanID)
-	}
-	updatedRaw, err := json.Marshal(params)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if _, err := tx.ExecContext(r.Context(), `UPDATE legacy_deploy_service_log SET deploy_parameter=$1, last_updated_by=$2, last_updated_time=now() WHERE id=$3 AND project_id=$4`,
-		string(updatedRaw), actor.ID, serviceID, deliveryProjectID); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	_ = auditpkg.RecordEnv(r.Context(), s.DB, auditpkg.Event{
-		ProjectID:    project,
-		ActorID:      actor.ID,
-		ActorName:    actor.ID,
-		Action:       "delivery.service.deploy_mode.update",
-		ResourceType: "delivery.service",
-		ResourceID:   deliveryProjectID + "/" + serviceID,
-		Outcome:      "success",
-		Detail:       map[string]any{"deployMode": mode},
-	})
-	writeJSON(w, http.StatusOK, map[string]any{
-		"projectId":  deliveryProjectID,
-		"serviceId":  serviceID,
-		"deployMode": mode,
-		"params":     params,
-	})
 }

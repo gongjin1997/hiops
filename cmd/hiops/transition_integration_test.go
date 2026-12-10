@@ -28,6 +28,7 @@ import (
 	"hiops/internal/app"
 	"hiops/internal/conf"
 	"hiops/internal/deploy"
+	"hiops/internal/deploy/apicall"
 )
 
 func openIsolatedTestDB(t *testing.T) (*sql.DB, string) {
@@ -296,8 +297,8 @@ func TestDBAPICallRulesSendAPIThroughYAML(t *testing.T) {
 		hits.Add(1)
 		mu.Lock()
 		lastBody = string(body)
-		lastSig = r.Header.Get(deploy.HiopsSignatureHeader)
-		lastDate = r.Header.Get(deploy.HiopsDateHeader)
+		lastSig = r.Header.Get(apicall.HiopsSignatureHeader)
+		lastDate = r.Header.Get(apicall.HiopsDateHeader)
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"code":"200","msg":"db-rule-sendapi-ok"}`)
@@ -337,7 +338,7 @@ func TestDBAPICallRulesSendAPIThroughYAML(t *testing.T) {
 	createdRule := doJSON(t, client, http.MethodPost, httpSrv.URL+"/api/v1/environments/main/api-call-rules", map[string]any{
 		"name":        "deploy-notify",
 		"httpsPrefix": apiSrv.URL + "/v1/",
-		"authType":    deploy.AuthTypeHMACSHA256,
+		"authType":    apicall.AuthTypeHMACSHA256,
 		"credentials": map[string]any{"secret": hmacSecret},
 	}, http.StatusCreated)
 	if createdRule["hasCredentials"] != true || strings.Contains(fmt.Sprint(createdRule), hmacSecret) {

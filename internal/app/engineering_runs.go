@@ -14,9 +14,11 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/approval"
+	auditpkg "hiops/internal/audit"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/store"
 )
 
@@ -514,4 +516,129 @@ func historicalText(row portalInput, keys ...string) string {
 		}
 	}
 	return ""
+}
+
+func (s *Server) registerDeliveryServiceDeployModeRoute(m *http.ServeMux) {
+	s.registerDeclared(m, httpx.RouteSpec{
+		Method:     http.MethodPut,
+		Pattern:    "/environments/{project}/delivery/projects/{projectId}/services/{serviceId}/deploy-mode",
+		Permission: iam.PermDeliveryProjectWrite,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+	}, s.updateDeliveryServiceDeployMode)
+}
+
+// updateDeliveryServiceDeployMode lets operators explicitly choose "template" (按模板部署)
+// or "release" (按发布部署) for a service inside a delivery project (方案 6.7).
+func (s *Server) updateDeliveryServiceDeployMode(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.project(w, r, "operator")
+	if !ok {
+		return
+	}
+	project := r.PathValue("project")
+	deliveryProjectID := strings.TrimSpace(r.PathValue("projectId"))
+	serviceID := strings.TrimSpace(r.PathValue("serviceId"))
+	var in struct {
+		DeployMode        string         `json:"deployMode"`
+		GoRelease         map[string]any `json:"goRelease,omitempty"`
+		TargetEnvironment string         `json:"targetEnvironment,omitempty"`
+		ChangePlanID      string         `json:"changePlanId,omitempty"`
+	}
+	if !httpx.Decode(w, r, &in) {
+		return
+	}
+	mode := strings.ToLower(strings.TrimSpace(in.DeployMode))
+	switch mode {
+	case "template", "按模板部署":
+		mode = "template"
+	case "release", "按发布部署":
+		mode = "release"
+	default:
+		fail(w, http.StatusBadRequest, "服务部署方式仅支持 template（按模板部署）或 release（按发布部署）")
+		return
+	}
+	if mode == "release" {
+		if len(in.GoRelease) == 0 ||
+			strings.TrimSpace(portalText(in.GoRelease, "artifactId")) == "" ||
+			strings.TrimSpace(portalText(in.GoRelease, "configVersionId")) == "" ||
+			strings.TrimSpace(portalText(in.GoRelease, "environment")) == "" {
+			fail(w, http.StatusBadRequest, "按发布部署必须提供有效的 goRelease（artifactId、configVersionId、environment 与 nodeIds）")
+			return
+		}
+		if nodes, ok := in.GoRelease["nodeIds"].([]any); !ok || len(nodes) == 0 {
+			fail(w, http.StatusBadRequest, "按发布部署必须提供至少一个目标节点 nodeIds")
+			return
+		}
+	}
+
+	envScope, cleanup, err := s.openStackOpsScope(r.Context(), project)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer cleanup()
+
+	tx, err := envScope.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+
+	var rawParam string
+	err = tx.QueryRowContext(r.Context(), `SELECT coalesce(deploy_parameter, '{}') FROM legacy_deploy_service_log WHERE id=$1 AND project_id=$2 FOR UPDATE`, serviceID, deliveryProjectID).Scan(&rawParam)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, http.StatusNotFound, "交付工程服务记录不存在")
+		return
+	}
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	params := map[string]any{}
+	if strings.TrimSpace(rawParam) != "" {
+		_ = json.Unmarshal([]byte(rawParam), &params)
+	}
+	params["deployMode"] = mode
+	if mode == "release" {
+		params["goRelease"] = in.GoRelease
+	} else {
+		delete(params, "goRelease")
+	}
+	if strings.TrimSpace(in.TargetEnvironment) != "" {
+		params["targetEnvironment"] = strings.TrimSpace(in.TargetEnvironment)
+	}
+	if strings.TrimSpace(in.ChangePlanID) != "" {
+		params["changePlanId"] = strings.TrimSpace(in.ChangePlanID)
+	}
+	updatedRaw, err := json.Marshal(params)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(), `UPDATE legacy_deploy_service_log SET deploy_parameter=$1, last_updated_by=$2, last_updated_time=now() WHERE id=$3 AND project_id=$4`,
+		string(updatedRaw), actor.ID, serviceID, deliveryProjectID); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	_ = auditpkg.RecordEnv(r.Context(), s.DB, auditpkg.Event{
+		ProjectID:    project,
+		ActorID:      actor.ID,
+		ActorName:    actor.ID,
+		Action:       "delivery.service.deploy_mode.update",
+		ResourceType: "delivery.service",
+		ResourceID:   deliveryProjectID + "/" + serviceID,
+		Outcome:      "success",
+		Detail:       map[string]any{"deployMode": mode},
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"projectId":  deliveryProjectID,
+		"serviceId":  serviceID,
+		"deployMode": mode,
+		"params":     params,
+	})
 }

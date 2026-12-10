@@ -1,4 +1,4 @@
-package deploy
+package apicall
 
 import (
 	"context"
@@ -16,6 +16,7 @@ import (
 	"hiops/internal/deploy/urlrule"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
+	"hiops/internal/store"
 )
 
 const (
@@ -91,14 +92,15 @@ func apiCallRuleAAD(app, ruleID string) string {
 	return "hiops-api-call-rule-v1:" + app + ":" + ruleID
 }
 
-func normalizeAPICallRuleInput(in *APICallRuleInput, requireCreds bool) error {
+// NormalizeInput validates and normalizes an API call rule payload.
+func NormalizeInput(in *APICallRuleInput, requireCreds bool) error {
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" || utf8.RuneCountInString(in.Name) > 64 {
-		return modelError("接口调用规则名称不能为空且不超过 64 个字符")
+		return errors.New("接口调用规则名称不能为空且不超过 64 个字符")
 	}
 	prefix, err := urlrule.ParseHTTPSPrefix(in.HTTPSPrefix)
 	if err != nil {
-		return modelError("接口调用规则前缀无效：" + err.Error())
+		return errors.New("接口调用规则前缀无效：" + err.Error())
 	}
 	in.HTTPSPrefix = prefix.String()
 	in.AuthType = strings.ToLower(strings.TrimSpace(in.AuthType))
@@ -111,10 +113,10 @@ func normalizeAPICallRuleInput(in *APICallRuleInput, requireCreds bool) error {
 	case AuthTypeBearer:
 		in.Credentials = APICallCredentials{Token: strings.TrimSpace(in.Credentials.Token)}
 		if requireCreds && in.Credentials.Token == "" {
-			return modelError("Bearer 令牌认证必须提供有效令牌")
+			return errors.New("Bearer 令牌认证必须提供有效令牌")
 		}
 		if strings.ContainsAny(in.Credentials.Token, "\r\n\x00") {
-			return modelError("Bearer 令牌格式无效")
+			return errors.New("Bearer 令牌格式无效")
 		}
 	case AuthTypeBasic:
 		in.Credentials = APICallCredentials{
@@ -122,26 +124,27 @@ func normalizeAPICallRuleInput(in *APICallRuleInput, requireCreds bool) error {
 			Password: in.Credentials.Password,
 		}
 		if requireCreds && (in.Credentials.Username == "" || in.Credentials.Password == "") {
-			return modelError("基本认证必须提供账号与密码")
+			return errors.New("基本认证必须提供账号与密码")
 		}
 		if strings.ContainsAny(in.Credentials.Username+in.Credentials.Password, "\r\n\x00") {
-			return modelError("基本认证账号或密码包含非法字符")
+			return errors.New("基本认证账号或密码包含非法字符")
 		}
 	case AuthTypeHMACSHA256:
 		in.Credentials = APICallCredentials{Secret: in.Credentials.Secret}
 		if requireCreds && in.Credentials.Secret == "" {
-			return modelError("HMAC-SHA256 认证必须提供签名密钥")
+			return errors.New("HMAC-SHA256 认证必须提供签名密钥")
 		}
 		if strings.ContainsRune(in.Credentials.Secret, '\x00') {
-			return modelError("HMAC-SHA256 密钥格式无效")
+			return errors.New("HMAC-SHA256 密钥格式无效")
 		}
 	default:
-		return modelError("认证方式仅支持 none、bearer、basic、hmac_sha256")
+		return errors.New("认证方式仅支持 none、bearer、basic、hmac_sha256")
 	}
 	return nil
 }
 
-func sealAPICallCredentials(credentialKey, app, ruleID, authType string, creds APICallCredentials) (string, error) {
+// SealCredentials encrypts rule auth material with app+rule AAD.
+func SealCredentials(credentialKey, app, ruleID, authType string, creds APICallCredentials) (string, error) {
 	if authType == AuthTypeNone {
 		return "", nil
 	}
@@ -151,26 +154,27 @@ func sealAPICallCredentials(credentialKey, app, ruleID, authType string, creds A
 	}
 	sealed, err := keyring.SealCredential(credentialKey, apiCallRuleAAD(app, ruleID), string(raw))
 	if err != nil {
-		return "", modelError("凭据加密失败：请确认已配置有效的 64 位十六进制凭据加密密钥")
+		return "", errors.New("凭据加密失败：请确认已配置有效的 64 位十六进制凭据加密密钥")
 	}
 	return base64.StdEncoding.EncodeToString(sealed), nil
 }
 
-func openAPICallCredentials(credentialKey, app, ruleID, authType, encoded string) (APICallCredentials, error) {
+// OpenCredentials decrypts rule auth material strictly in memory.
+func OpenCredentials(credentialKey, app, ruleID, authType, encoded string) (APICallCredentials, error) {
 	var creds APICallCredentials
 	if authType == AuthTypeNone || strings.TrimSpace(encoded) == "" {
 		return creds, nil
 	}
 	rawSealed, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
-		return creds, modelError("接口调用规则凭据密文损坏")
+		return creds, errors.New("接口调用规则凭据密文损坏")
 	}
 	clearJSON, err := keyring.OpenCredential(credentialKey, apiCallRuleAAD(app, ruleID), rawSealed)
 	if err != nil {
-		return creds, modelError("无法解密接口调用规则凭据，请核对凭据加密密钥")
+		return creds, errors.New("无法解密接口调用规则凭据，请核对凭据加密密钥")
 	}
 	if err := json.Unmarshal([]byte(clearJSON), &creds); err != nil {
-		return creds, modelError("接口调用规则凭据结构无效")
+		return creds, errors.New("接口调用规则凭据结构无效")
 	}
 	return creds, nil
 }
@@ -206,7 +210,7 @@ func GetAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID string) (APIC
  FROM deploy_api_call_rules WHERE app_id=$1 AND id=$2`, app, ruleID).
 		Scan(&r.ID, &r.AppID, &r.Name, &r.HTTPSPrefix, &r.AuthType, &r.HasCredentials, &r.CreatedBy, &createdAt, &r.UpdatedBy, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return r, modelError("接口调用规则不存在")
+		return r, errors.New("接口调用规则不存在")
 	}
 	if err != nil {
 		return r, err
@@ -218,9 +222,9 @@ func GetAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID string) (APIC
 
 func CreateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, actor, credentialKey string, in APICallRuleInput) (APICallRule, error) {
 	if !apiCallRulesTableExists(ctx, tx) {
-		return APICallRule{}, modelError("接口调用规则表尚未初始化")
+		return APICallRule{}, errors.New("接口调用规则表尚未初始化")
 	}
-	if err := normalizeAPICallRuleInput(&in, true); err != nil {
+	if err := NormalizeInput(&in, true); err != nil {
 		return APICallRule{}, err
 	}
 	var duplicate bool
@@ -228,10 +232,10 @@ func CreateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, actor, credential
 		return APICallRule{}, err
 	}
 	if duplicate {
-		return APICallRule{}, modelError("同应用内接口调用规则名称已存在: " + in.Name)
+		return APICallRule{}, errors.New("同应用内接口调用规则名称已存在: " + in.Name)
 	}
-	id := uuid()
-	sealed, err := sealAPICallCredentials(credentialKey, app, id, in.AuthType, in.Credentials)
+	id := store.UID()
+	sealed, err := SealCredentials(credentialKey, app, id, in.AuthType, in.Credentials)
 	if err != nil {
 		return APICallRule{}, err
 	}
@@ -245,20 +249,20 @@ func CreateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, actor, credential
 
 func UpdateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID, actor, credentialKey string, in APICallRuleInput) (APICallRule, error) {
 	if !apiCallRulesTableExists(ctx, tx) {
-		return APICallRule{}, modelError("接口调用规则表尚未初始化")
+		return APICallRule{}, errors.New("接口调用规则表尚未初始化")
 	}
 	var existingAuth, existingEnc string
 	err := tx.QueryRowContext(ctx, `SELECT auth_type, credentials_encrypted FROM deploy_api_call_rules WHERE app_id=$1 AND id=$2`, app, ruleID).
 		Scan(&existingAuth, &existingEnc)
 	if errors.Is(err, sql.ErrNoRows) {
-		return APICallRule{}, modelError("接口调用规则不存在")
+		return APICallRule{}, errors.New("接口调用规则不存在")
 	}
 	if err != nil {
 		return APICallRule{}, err
 	}
 	hasNewCreds := in.Credentials.Token != "" || in.Credentials.Username != "" || in.Credentials.Password != "" || in.Credentials.Secret != ""
 	requireCreds := in.AuthType != AuthTypeNone && (existingAuth != in.AuthType || existingEnc == "" || hasNewCreds)
-	if err := normalizeAPICallRuleInput(&in, requireCreds); err != nil {
+	if err := NormalizeInput(&in, requireCreds); err != nil {
 		return APICallRule{}, err
 	}
 	var duplicate bool
@@ -266,13 +270,13 @@ func UpdateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID, actor, cr
 		return APICallRule{}, err
 	}
 	if duplicate {
-		return APICallRule{}, modelError("同应用内接口调用规则名称已存在: " + in.Name)
+		return APICallRule{}, errors.New("同应用内接口调用规则名称已存在: " + in.Name)
 	}
 	sealed := existingEnc
 	if in.AuthType == AuthTypeNone {
 		sealed = ""
 	} else if hasNewCreds || existingAuth != in.AuthType || existingEnc == "" {
-		sealed, err = sealAPICallCredentials(credentialKey, app, ruleID, in.AuthType, in.Credentials)
+		sealed, err = SealCredentials(credentialKey, app, ruleID, in.AuthType, in.Credentials)
 		if err != nil {
 			return APICallRule{}, err
 		}
@@ -287,7 +291,7 @@ func UpdateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID, actor, cr
 
 func DeleteAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID string) error {
 	if !apiCallRulesTableExists(ctx, tx) {
-		return modelError("接口调用规则表尚未初始化")
+		return errors.New("接口调用规则表尚未初始化")
 	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM deploy_api_call_rules WHERE app_id=$1 AND id=$2`, app, ruleID)
 	if err != nil {
@@ -298,7 +302,7 @@ func DeleteAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID string) er
 		return err
 	}
 	if n == 0 {
-		return modelError("接口调用规则不存在")
+		return errors.New("接口调用规则不存在")
 	}
 	return nil
 }
@@ -339,17 +343,17 @@ func ValidateSendAPIStepRuleAtSaveTx(ctx context.Context, tx *sql.Tx, app, apiUR
 	}
 	apiURL = strings.TrimSpace(apiURL)
 	if apiURL == "" {
-		return modelError("sendAPI 步骤缺少有效 apiUrl")
+		return errors.New("sendAPI 步骤缺少有效 apiUrl")
 	}
 	if err := urlrule.ValidateTemplateSyntax(apiURL, true); err != nil {
-		return modelError(err.Error())
+		return errors.New(err.Error())
 	}
 	rules, err := ListAPICallRulesTx(ctx, tx, app)
 	if err != nil {
 		return err
 	}
 	if len(rules) == 0 {
-		return modelError("当前环境尚未配置接口调用规则，请前往「环境管理 › 接口调用」配置规则后再保存")
+		return errors.New("当前环境尚未配置接口调用规则，请前往「环境管理 › 接口调用」配置规则后再保存")
 	}
 	for _, r := range rules {
 		prefix, perr := urlrule.ParseHTTPSPrefix(r.HTTPSPrefix)
@@ -360,7 +364,7 @@ func ValidateSendAPIStepRuleAtSaveTx(ctx context.Context, tx *sql.Tx, app, apiUR
 			return nil
 		}
 	}
-	return modelError("接口地址未匹配当前环境的任何接口调用规则，请前往「环境管理 › 接口调用」配置 HTTPS 规则后再保存")
+	return errors.New("接口地址未匹配当前环境的任何接口调用规则，请前往「环境管理 › 接口调用」配置 HTTPS 规则后再保存")
 }
 
 // LoadAPICallRuleAuthTx fetches and decrypts a rule's credentials strictly in memory.
@@ -369,12 +373,12 @@ func LoadAPICallRuleAuthTx(ctx context.Context, tx *sql.Tx, app, ruleID, credent
 	err = tx.QueryRowContext(ctx, `SELECT auth_type, credentials_encrypted FROM deploy_api_call_rules WHERE app_id=$1 AND id=$2`, app, ruleID).
 		Scan(&authType, &enc)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", APICallCredentials{}, modelError("接口调用规则不存在或已被删除")
+		return "", APICallCredentials{}, errors.New("接口调用规则不存在或已被删除")
 	}
 	if err != nil {
 		return "", APICallCredentials{}, err
 	}
-	creds, err = openAPICallCredentials(credentialKey, app, ruleID, authType, enc)
+	creds, err = OpenCredentials(credentialKey, app, ruleID, authType, enc)
 	return authType, creds, err
 }
 
