@@ -99,21 +99,32 @@ func (r *Runner) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 	for _, reg := range regs {
 		reg := reg
+		wake := make(chan struct{}, max(1, reg.Kind.Workers))
 		if reg.Produce != nil {
-			wg.Go(func() { r.runProducer(ctx, reg) })
+			wg.Go(func() { r.runProducer(ctx, reg, wake) })
 		}
 		for w := range reg.Kind.Workers {
 			workerID := fmt.Sprintf("%s/%s#%d", r.owner, reg.Kind.Name, w+1)
-			wg.Go(func() { r.runConsumer(ctx, reg, workerID) })
+			wg.Go(func() { r.runConsumer(ctx, reg, workerID, wake) })
 		}
 	}
 	wg.Wait()
 }
 
-func (r *Runner) runProducer(ctx context.Context, reg Registration) {
+func (r *Runner) runProducer(ctx context.Context, reg Registration, wake chan struct{}) {
 	runOnce := func() {
-		if err := reg.Produce(ctx, r.db); err != nil && ctx.Err() == nil {
-			log.Printf("scheduler produce %s: %v", reg.Kind.Name, err)
+		if err := reg.Produce(ctx, r.db); err != nil {
+			if ctx.Err() == nil {
+				log.Printf("scheduler produce %s: %v", reg.Kind.Name, err)
+			}
+			return
+		}
+		for i := 0; i < cap(wake); i++ {
+			select {
+			case wake <- struct{}{}:
+			default:
+				return
+			}
 		}
 	}
 	runOnce()
@@ -129,7 +140,7 @@ func (r *Runner) runProducer(ctx context.Context, reg Registration) {
 	}
 }
 
-func (r *Runner) runConsumer(ctx context.Context, reg Registration, workerID string) {
+func (r *Runner) runConsumer(ctx context.Context, reg Registration, workerID string, wake <-chan struct{}) {
 	timer := time.NewTimer(reg.Kind.PollInterval)
 	defer timer.Stop()
 	// Drain immediately at startup before waiting for the first tick.
@@ -151,6 +162,7 @@ func (r *Runner) runConsumer(ctx context.Context, reg Registration, workerID str
 		select {
 		case <-ctx.Done():
 			return
+		case <-wake:
 		case <-timer.C:
 		}
 	}

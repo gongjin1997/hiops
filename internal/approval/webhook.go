@@ -178,19 +178,24 @@ func generateWebhookSecret() (string, error) {
 	return hex.EncodeToString(buf[:]), nil
 }
 
+var approvalWebhookPurpose = outbound.Purpose{
+	Name:         "approval-webhook",
+	UserSupplied: true,
+}
+
 func (s *Service) validateWebhookURL(ctx context.Context, rawURL string) error {
 	if s.WebhookHTTP != nil && s.WebhookHTTP.ValidateURL != nil {
 		return s.WebhookHTTP.ValidateURL(ctx, rawURL)
 	}
-	return outbound.CheckStrictOutboundURLPolicy(ctx, rawURL)
+	return outbound.CheckPurposeURL(ctx, nil, approvalWebhookPurpose, rawURL)
 }
 
 func (s *Service) webhookHTTPClient() *http.Client {
 	if s.WebhookHTTP != nil && s.WebhookHTTP.Client != nil {
 		return s.WebhookHTTP.Client
 	}
-	// Strict SSRF dial-time IP validation (prevents DNS rebinding) and redirects disabled.
-	return outbound.NewSafeOutboundClient(defaultWebhookTimeout, true, false)
+	// Purpose-scoped strict outbound client (UserSupplied: always strict, dial-time IP check, no redirects).
+	return outbound.NewClient(nil, approvalWebhookPurpose, defaultWebhookTimeout, outbound.WithDisableKeepAlives(true))
 }
 
 func webhookRetryBackoff(attempts int) time.Duration {

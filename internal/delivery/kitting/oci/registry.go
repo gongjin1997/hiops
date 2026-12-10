@@ -52,7 +52,13 @@ func (r *ImageRegistry) Authenticate(credentials, caCert string) error {
 		r.allowInsecureHTTP = true
 	}
 	if caCert == "" && strings.TrimSpace(r.auth.CACertPEM) != "" {
-		client, err := RegistryHTTPClient(r.auth.CACertPEM)
+		client, err := RegistryHTTPClient(r.auth.CACertPEM, r.base.String(), r.auth.TokenRealm)
+		if err != nil {
+			return err
+		}
+		r.client = client
+	} else if r.auth.TokenRealm != "" {
+		client, err := RegistryHTTPClient(caCert, r.base.String(), r.auth.TokenRealm)
 		if err != nil {
 			return err
 		}
@@ -97,7 +103,7 @@ func OpenImageRegistryWithOptions(base, organization, reference, credentials, ca
 		organization == "" || !strings.HasPrefix(repo, organization+"/") {
 		return nil, errors.New("镜像目标命名空间或标签无效")
 	}
-	client, err := RegistryHTTPClient(effectiveCA)
+	client, err := RegistryHTTPClient(effectiveCA, endpoint.String(), auth.TokenRealm)
 	if err != nil {
 		return nil, err
 	}

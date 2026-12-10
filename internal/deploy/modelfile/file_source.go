@@ -66,7 +66,8 @@ func (s Service) OpenIACFile(ctx context.Context, rule contract.IACFileRule) (io
 		}
 		return f, size, nil
 	case "url":
-		if err := outbound.CheckOutboundURLPolicy(ctx, rule.Reference); err != nil {
+		componentPurpose := outbound.Purpose{Name: "component-file-url", UserSupplied: true}
+		if err := outbound.CheckPurposeURL(ctx, nil, componentPurpose, rule.Reference); err != nil {
 			return nil, 0, contract.ModelError("目标地址被出站安全策略拦截: " + err.Error())
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rule.Reference, nil)
@@ -74,9 +75,11 @@ func (s Service) OpenIACFile(ctx context.Context, rule contract.IACFileRule) (io
 			return nil, 0, unavailable
 		}
 		req.Header.Set("Accept-Encoding", "identity")
-		tr := outbound.NewSafeOutboundTransport(30*time.Second, false)
-		tr.DisableCompression = true
-		client := http.Client{Transport: tr, Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		client := outbound.NewClient(nil, componentPurpose, 5*time.Minute,
+			outbound.WithDisableCompression(true),
+			outbound.WithDisableKeepAlives(true),
+			outbound.WithUseLastResponse(),
+		)
 		res, err := client.Do(req)
 		if err != nil {
 			return nil, 0, unavailable

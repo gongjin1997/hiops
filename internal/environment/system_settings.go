@@ -33,6 +33,7 @@ CREATE INDEX IF NOT EXISTS system_settings_category_idx ON system_settings(categ
 const (
 	SettingOutboundStrict     = "security.outbound_strict"
 	SettingOutboundAllowlist  = "security.outbound_allowlist"
+	SettingSensitiveWords     = "security.sensitive_words"
 	SettingAuditRetentionDays = "security.audit_retention_days"
 )
 
@@ -40,6 +41,7 @@ const (
 type SecuritySettingsView struct {
 	OutboundStrict     bool       `json:"outboundStrict"`
 	OutboundAllowlist  []string   `json:"outboundAllowlist"`
+	SensitiveWords     []string   `json:"sensitiveWords"`
 	AuditRetentionDays int        `json:"auditRetentionDays"`
 	UpdatedBy          string     `json:"updatedBy,omitempty"`
 	UpdatedAt          *time.Time `json:"updatedAt,omitempty"`
@@ -50,6 +52,8 @@ type SecuritySettingsInput struct {
 	OutboundStrict     *bool    `json:"outboundStrict"`
 	OutboundAllowlist  []string `json:"outboundAllowlist"`
 	AllowlistText      *string  `json:"allowlistText,omitempty"`
+	SensitiveWords     []string `json:"sensitiveWords"`
+	SensitiveWordsText *string  `json:"sensitiveWordsText,omitempty"`
 	AuditRetentionDays *int     `json:"auditRetentionDays,omitempty"`
 }
 
@@ -57,6 +61,10 @@ func (s *Service) registerSystemSettings(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings", Permission: iam.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readAllSystemSettings)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/security", Permission: iam.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readSecuritySettings)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/security", Permission: iam.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.updateSecuritySettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/salt", Permission: iam.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readSaltSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/salt", Permission: iam.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.updateSaltSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/runtime", Permission: iam.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readRuntimeSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/runtime", Permission: iam.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.updateRuntimeSettings)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/retention", Permission: iam.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readRetentionSettings)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/retention", Permission: iam.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.updateRetentionSettings)
 }
@@ -79,7 +87,10 @@ type OutboundPolicyCache struct {
 
 const defaultOutboundPolicyCacheTTL = 5 * time.Second
 
-var outboundPolicyCaches sync.Map // map[*sql.DB]*OutboundPolicyCache
+var (
+	outboundPolicyCaches sync.Map // map[*sql.DB]*OutboundPolicyCache
+	outboundClientCaches sync.Map // map[*sql.DB]*outbound.Cache
+)
 
 // NewOutboundPolicyCache constructs a fail-closed outbound policy cache backed by loader.
 func NewOutboundPolicyCache(load func(context.Context) (outbound.OutboundPolicy, error), ttl time.Duration) *OutboundPolicyCache {
@@ -137,6 +148,29 @@ func outboundPolicyCacheForDB(db *sql.DB) *OutboundPolicyCache {
 	return actual.(*OutboundPolicyCache)
 }
 
+// DBOutboundCache returns the fail-closed outbound.Cache backed by db's system_settings.
+func DBOutboundCache(db *sql.DB) *outbound.Cache {
+	if v, ok := outboundClientCaches.Load(db); ok {
+		return v.(*outbound.Cache)
+	}
+	c := outbound.NewCache(func(ctx context.Context) (outbound.Policy, error) {
+		raw, err := ReadOutboundPolicyStrict(ctx, db)
+		if err != nil {
+			return outbound.StrictDefault, err
+		}
+		allow, err := outbound.ParseAllowlist(raw.Allowlist)
+		if err != nil {
+			return outbound.StrictDefault, err
+		}
+		return outbound.Policy{
+			Strict:    raw.Strict || len(allow) > 0,
+			Allowlist: allow,
+		}, nil
+	}, defaultOutboundPolicyCacheTTL)
+	actual, _ := outboundClientCaches.LoadOrStore(db, c)
+	return actual.(*outbound.Cache)
+}
+
 // InvalidateOutboundPolicyCache marks the cached outbound policy for db stale so the
 // next outbound check reloads immediately.
 func InvalidateOutboundPolicyCache(db *sql.DB) {
@@ -145,6 +179,9 @@ func InvalidateOutboundPolicyCache(db *sql.DB) {
 	}
 	if v, ok := outboundPolicyCaches.Load(db); ok {
 		v.(*OutboundPolicyCache).Invalidate()
+	}
+	if v, ok := outboundClientCaches.Load(db); ok {
+		v.(*outbound.Cache).Invalidate()
 	}
 }
 
@@ -223,6 +260,7 @@ func ReadAuditRetentionDays(ctx context.Context, db *sql.DB) int {
 func (s *Service) loadSecuritySettingsView(ctx context.Context) (SecuritySettingsView, error) {
 	view := SecuritySettingsView{
 		OutboundAllowlist:  []string{},
+		SensitiveWords:     append([]string(nil), httpx.DefaultSensitiveLogWords...),
 		AuditRetentionDays: auditpkg.DefaultAuditRetentionDays,
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT key, value, updated_by, updated_at FROM system_settings WHERE category = 'security' ORDER BY key`)
@@ -244,6 +282,11 @@ func (s *Service) loadSecuritySettingsView(ctx context.Context) (SecuritySetting
 			var list []string
 			if json.Unmarshal(raw, &list) == nil && list != nil {
 				view.OutboundAllowlist = list
+			}
+		case SettingSensitiveWords:
+			var words []string
+			if json.Unmarshal(raw, &words) == nil && len(words) > 0 {
+				view.SensitiveWords = normalizeKeywordList(words, false)
 			}
 		case SettingAuditRetentionDays:
 			var days int
@@ -269,6 +312,16 @@ func (s *Service) readAllSystemSettings(w http.ResponseWriter, r *http.Request) 
 		internalError(w, err)
 		return
 	}
+	saltView, err := s.loadSaltSettingsView(r.Context())
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	rtView, _, err := ReadRuntimeSettings(r.Context(), s.DB)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
 	ret, err := retention.LoadPolicy(r.Context(), s.DB)
 	if err != nil {
 		internalError(w, err)
@@ -276,6 +329,8 @@ func (s *Service) readAllSystemSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	writeJSON(w, 200, map[string]any{
 		"security":  sec,
+		"salt":      saltView,
+		"runtime":   rtView,
 		"retention": ret,
 	})
 }
@@ -340,6 +395,22 @@ func (s *Service) updateSecuritySettings(w http.ResponseWriter, r *http.Request)
 	if allowlist == nil {
 		allowlist = []string{}
 	}
+	sensitiveWords := cur.SensitiveWords
+	if in.SensitiveWordsText != nil {
+		sensitiveWords = normalizeKeywordList(strings.Split(*in.SensitiveWordsText, ","), false)
+	} else if in.SensitiveWords != nil {
+		sensitiveWords = normalizeKeywordList(in.SensitiveWords, false)
+	}
+	if len(sensitiveWords) == 0 {
+		sensitiveWords = append([]string(nil), httpx.DefaultSensitiveLogWords...)
+	}
+	for _, wItem := range sensitiveWords {
+		if len(wItem) > 64 {
+			fail(w, 422, "单条日志脱敏词长度不能超过 64 个字符")
+			return
+		}
+	}
+
 	auditDays := cur.AuditRetentionDays
 	if auditDays < auditpkg.MinAuditRetentionDays {
 		auditDays = auditpkg.DefaultAuditRetentionDays
@@ -354,6 +425,7 @@ func (s *Service) updateSecuritySettings(w http.ResponseWriter, r *http.Request)
 
 	strictRaw, _ := json.Marshal(strict)
 	allowRaw, _ := json.Marshal(allowlist)
+	sensitiveRaw, _ := json.Marshal(sensitiveWords)
 	auditDaysRaw, _ := json.Marshal(auditDays)
 
 	tx, err := s.DB.BeginTx(r.Context(), nil)
@@ -369,6 +441,7 @@ func (s *Service) updateSecuritySettings(w http.ResponseWriter, r *http.Request)
 	}{
 		{SettingOutboundStrict, strictRaw},
 		{SettingOutboundAllowlist, allowRaw},
+		{SettingSensitiveWords, sensitiveRaw},
 		{SettingAuditRetentionDays, auditDaysRaw},
 	} {
 		if _, err := tx.ExecContext(r.Context(), `
@@ -392,6 +465,7 @@ ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.update
 		Detail: map[string]any{
 			"outboundStrict":     strict,
 			"outboundAllowlist":  allowlist,
+			"sensitiveWords":     sensitiveWords,
 			"auditRetentionDays": auditDays,
 		},
 	}); err != nil {
@@ -403,6 +477,7 @@ ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.update
 		return
 	}
 	InvalidateOutboundPolicyCache(s.DB)
+	httpx.SetSensitiveLogWords(sensitiveWords)
 	_, _ = s.DB.ExecContext(r.Context(), `SELECT pg_notify('hiops_security_settings', 'updated')`)
 
 	updated, err := s.loadSecuritySettingsView(r.Context())

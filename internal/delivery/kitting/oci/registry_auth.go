@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hiops/internal/outbound"
 )
 
 type RegistryAuthentication struct {
@@ -87,35 +89,26 @@ func ValidateRegistryCACert(raw string) error {
 	return nil
 }
 
-func RegistryHTTPClient(caCertPEM string) (*http.Client, error) {
+func RegistryHTTPClient(caCertPEM string, registeredEndpoints ...string) (*http.Client, error) {
 	caCertPEM = strings.TrimSpace(caCertPEM)
-	client := &http.Client{
-		Timeout:       120 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	opts := []outbound.ClientOption{outbound.WithUseLastResponse()}
+	if caCertPEM != "" {
+		pool, err := x509.SystemCertPool()
+		if err != nil || pool == nil {
+			pool = x509.NewCertPool()
+		}
+		if !pool.AppendCertsFromPEM([]byte(caCertPEM)) {
+			return nil, errors.New("镜像仓库自签 CA 证书格式无效")
+		}
+		opts = append(opts, outbound.WithTLSConfig(&tls.Config{
+			RootCAs:    pool,
+			MinVersion: tls.VersionTLS12,
+		}))
 	}
-	if caCertPEM == "" {
-		return client, nil
-	}
-	pool, err := x509.SystemCertPool()
-	if err != nil || pool == nil {
-		pool = x509.NewCertPool()
-	}
-	if !pool.AppendCertsFromPEM([]byte(caCertPEM)) {
-		return nil, errors.New("镜像仓库自签 CA 证书格式无效")
-	}
-	base, ok := http.DefaultTransport.(*http.Transport)
-	var tr *http.Transport
-	if ok {
-		tr = base.Clone()
-	} else {
-		tr = &http.Transport{}
-	}
-	tr.TLSClientConfig = &tls.Config{
-		RootCAs:    pool,
-		MinVersion: tls.VersionTLS12,
-	}
-	client.Transport = tr
-	return client, nil
+	return outbound.NewClient(nil, outbound.Purpose{
+		Name:       "oci-registry",
+		Registered: registeredEndpoints,
+	}, 120*time.Second, opts...), nil
 }
 
 func validRegistryRealm(u *url.URL) bool {

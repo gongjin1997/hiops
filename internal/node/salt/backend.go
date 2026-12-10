@@ -64,7 +64,7 @@ func WithClock(now func() time.Time) BackendOption {
 }
 
 func NewSaltBackend(environment, key string, options ...BackendOption) *SaltBackend {
-	s := &SaltBackend{environment: environment, key: key, http: masterHTTP, cache: make(map[saltMasterKey]*saltToken), now: time.Now}
+	s := &SaltBackend{environment: environment, key: key, cache: make(map[saltMasterKey]*saltToken), now: time.Now}
 	for _, option := range options {
 		option(s)
 	}
@@ -250,7 +250,11 @@ func (s *SaltBackend) requestWithLimit(ctx context.Context, m SaltMaster, suffix
 	if token != "" {
 		req.Header.Set("X-Auth-Token", token)
 	}
-	resp, err := s.http.Do(req)
+	client := s.http
+	if client == nil {
+		client = saltMasterClient(m.endpoint)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0, ErrSaltUpstream
 	}

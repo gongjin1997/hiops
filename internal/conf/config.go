@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -25,22 +24,19 @@ import (
 const DefaultConfigPath = "/etc/hiops/hiops.yaml"
 
 type Config struct {
-	Server      ServerConfig      `yaml:"server"`
-	Database    DatabaseConfig    `yaml:"database"`
-	Security    SecurityConfig    `yaml:"security"`
-	Agent       AgentConfig       `yaml:"agent"`
-	Delivery    DeliveryConfig    `yaml:"delivery"`
-	Software    SoftwareConfig    `yaml:"software"`
-	Exec        ExecConfig        `yaml:"exec"`
-	Audit       AuditConfig       `yaml:"audit"`
-	Maintenance MaintenanceConfig `yaml:"maintenance"`
-	Upgrade     UpgradeConfig     `yaml:"upgrade"`
-	Transition  TransitionConfig  `yaml:"transition"`
+	Server     ServerConfig     `yaml:"server"`
+	Database   DatabaseConfig   `yaml:"database"`
+	Security   SecurityConfig   `yaml:"security"`
+	Agent      AgentConfig      `yaml:"agent"`
+	Delivery   DeliveryConfig   `yaml:"delivery"`
+	Software   SoftwareConfig   `yaml:"software"`
+	Audit      AuditConfig      `yaml:"audit"`
+	Upgrade    UpgradeConfig    `yaml:"upgrade"`
+	Transition TransitionConfig `yaml:"transition"`
 }
 
 type ServerConfig struct {
 	Listen       string `yaml:"listen"`
-	ExternalURL  string `yaml:"external_url"`
 	LANIP        string `yaml:"lan_ip"`
 	SecureCookie bool   `yaml:"secure_cookie"`
 	AgentBinary  string `yaml:"agent_binary"`
@@ -63,7 +59,6 @@ type SecurityConfig struct {
 	ConfigEnvWorkKeysFile     string `yaml:"config_env_work_keys_file"`
 	SM4WorkKeyFile            string `yaml:"sm4_work_key_file"`
 	EncryptAlgorithm          string `yaml:"encrypt_algorithm"`
-	SensitiveWords            string `yaml:"sensitive_words"`
 }
 
 type AgentConfig struct {
@@ -87,18 +82,12 @@ type AgentConfig struct {
 }
 
 type DeliveryConfig struct {
-	KitRoot                string `yaml:"kit_root"`
-	ParameterArchiveMonths int    `yaml:"parameter_archive_months"`
+	KitRoot string `yaml:"kit_root"`
 }
 
 type SoftwareConfig struct {
-	PackageRoot  string `yaml:"package_root"`
-	ManualUpload bool   `yaml:"manual_upload"`
-	StageDir     string `yaml:"stage_dir"`
-}
-
-type ExecConfig struct {
-	SaltErrorKeywords string `yaml:"salt_error_keywords"`
+	PackageRoot string `yaml:"package_root"`
+	StageDir    string `yaml:"stage_dir"`
 }
 
 type AuditConfig struct {
@@ -109,11 +98,6 @@ type AuditConfig struct {
 	GMHMACEnabled         bool   `yaml:"gm_hmac_enabled"`
 	GMHMACKeyFile         string `yaml:"gm_hmac_key_file"`
 	GMHMACKeyPreviousFile string `yaml:"gm_hmac_key_previous_file"`
-	OperationLogDays      int    `yaml:"operation_log_days"`
-}
-
-type MaintenanceConfig struct {
-	Timezone string `yaml:"timezone"`
 }
 
 type UpgradeConfig struct {
@@ -245,16 +229,42 @@ var secretDirectHints = map[string]string{
 // movedSystemSettingEnvHints lists environment variables that have been moved to
 // in-system database settings (方案 3.9, P4-15) or removed, with actionable guidance.
 var movedSystemSettingEnvHints = map[string]string{
-	"HIOPS_SECURITY_OUTBOUND_ALLOWLIST": "配置项 security.outbound_allowlist（HIOPS_SECURITY_OUTBOUND_ALLOWLIST）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
-	"HIOPS_SECURITY_OUTBOUND_STRICT":    "配置项 security.outbound_strict（HIOPS_SECURITY_OUTBOUND_STRICT）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
-	"HIOPS_SECURITY_SESSION_TTL":        "配置项 security.session_ttl（HIOPS_SECURITY_SESSION_TTL）已移除，会话策略请前往“系统管理 › 集成配置 › 安全”（认证策略）维护",
+	"HIOPS_SECURITY_OUTBOUND_ALLOWLIST":       "配置项 security.outbound_allowlist（HIOPS_SECURITY_OUTBOUND_ALLOWLIST）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
+	"HIOPS_SECURITY_OUTBOUND_STRICT":          "配置项 security.outbound_strict（HIOPS_SECURITY_OUTBOUND_STRICT）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
+	"HIOPS_SECURITY_SENSITIVE_WORDS":          "配置项 security.sensitive_words（HIOPS_SECURITY_SENSITIVE_WORDS）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
+	"HIOPS_SECURITY_SESSION_TTL":              "配置项 security.session_ttl（HIOPS_SECURITY_SESSION_TTL）已移除，会话策略请前往“系统管理 › 集成配置 › 安全”（认证策略）维护",
+	"HIOPS_EXEC_SALT_ERROR_KEYWORDS":          "配置项 exec.salt_error_keywords（HIOPS_EXEC_SALT_ERROR_KEYWORDS）已迁至系统内配置，请前往“系统管理 › 集成配置 › Salt”维护",
+	"HIOPS_SERVER_EXTERNAL_URL":               "配置项 server.external_url（HIOPS_SERVER_EXTERNAL_URL）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
+	"HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS": "配置项 delivery.parameter_archive_months（HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
+	"HIOPS_SOFTWARE_MANUAL_UPLOAD":            "配置项 software.manual_upload（HIOPS_SOFTWARE_MANUAL_UPLOAD）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
+	"HIOPS_MAINTENANCE_TIMEZONE":              "配置项 maintenance.timezone（HIOPS_MAINTENANCE_TIMEZONE）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
+	"HIOPS_AUDIT_OPERATION_LOG_DAYS":          "配置项 audit.operation_log_days（HIOPS_AUDIT_OPERATION_LOG_DAYS）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护（统一审计保留天数见“安全”页签，下限 180 天）",
 }
 
 var movedSystemSettingYAMLHints = map[string]map[string]string{
 	"security": {
 		"outbound_allowlist": "配置项 security.outbound_allowlist 已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
 		"outbound_strict":    "配置项 security.outbound_strict 已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
+		"sensitive_words":    "配置项 security.sensitive_words 已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
 		"session_ttl":        "配置项 security.session_ttl 已移除，会话策略请前往“系统管理 › 集成配置 › 安全”（认证策略）维护",
+	},
+	"exec": {
+		"salt_error_keywords": "配置项 exec.salt_error_keywords 已迁至系统内配置，请前往“系统管理 › 集成配置 › Salt”维护",
+	},
+	"server": {
+		"external_url": "配置项 server.external_url 已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
+	},
+	"delivery": {
+		"parameter_archive_months": "配置项 delivery.parameter_archive_months 已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
+	},
+	"software": {
+		"manual_upload": "配置项 software.manual_upload 已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
+	},
+	"maintenance": {
+		"timezone": "配置项 maintenance.timezone 已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
+	},
+	"audit": {
+		"operation_log_days": "配置项 audit.operation_log_days 已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护（统一审计保留天数见“安全”页签，下限 180 天）",
 	},
 }
 
@@ -263,7 +273,6 @@ var knownEnvVars = map[string]bool{
 
 	// server
 	"HIOPS_SERVER_LISTEN":        true,
-	"HIOPS_SERVER_EXTERNAL_URL":  true,
 	"HIOPS_SERVER_LAN_IP":        true,
 	"HIOPS_SERVER_SECURE_COOKIE": true,
 	"HIOPS_SERVER_AGENT_BINARY":  true,
@@ -284,7 +293,6 @@ var knownEnvVars = map[string]bool{
 	"HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE":    true,
 	"HIOPS_SECURITY_SM4_WORK_KEY_FILE":            true,
 	"HIOPS_SECURITY_ENCRYPT_ALGORITHM":            true,
-	"HIOPS_SECURITY_SENSITIVE_WORDS":              true,
 
 	// agent
 	"HIOPS_AGENT_ALLOW_HTTP":           true,
@@ -309,16 +317,11 @@ var knownEnvVars = map[string]bool{
 	"HIOPS_AGENT_TOKEN_FILE":           true,
 
 	// delivery
-	"HIOPS_DELIVERY_KIT_ROOT":                 true,
-	"HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS": true,
+	"HIOPS_DELIVERY_KIT_ROOT": true,
 
 	// software
-	"HIOPS_SOFTWARE_MANUAL_UPLOAD": true,
-	"HIOPS_SOFTWARE_PACKAGE_ROOT":  true,
-	"HIOPS_SOFTWARE_STAGE_DIR":     true,
-
-	// exec
-	"HIOPS_EXEC_SALT_ERROR_KEYWORDS": true,
+	"HIOPS_SOFTWARE_PACKAGE_ROOT": true,
+	"HIOPS_SOFTWARE_STAGE_DIR":    true,
 
 	// audit
 	"HIOPS_AUDIT_GM_HMAC_ENABLED":           true,
@@ -328,10 +331,6 @@ var knownEnvVars = map[string]bool{
 	"HIOPS_AUDIT_HMAC_KEY_ID":               true,
 	"HIOPS_AUDIT_HMAC_KEY_PREVIOUS_FILE":    true,
 	"HIOPS_AUDIT_HMAC_KEY_PREVIOUS_ID":      true,
-	"HIOPS_AUDIT_OPERATION_LOG_DAYS":        true,
-
-	// maintenance
-	"HIOPS_MAINTENANCE_TIMEZONE": true,
 
 	// upgrade
 	"HIOPS_UPGRADE_STATE_DIR": true,
@@ -583,7 +582,6 @@ func applyEnvOverrides(cfg *Config, env map[string]string) error {
 	if v, ok := env["HIOPS_SERVER_LISTEN"]; ok && strings.TrimSpace(v) != "" {
 		cfg.Server.Listen = strings.TrimSpace(v)
 	}
-	setString("HIOPS_SERVER_EXTERNAL_URL", &cfg.Server.ExternalURL)
 	setString("HIOPS_SERVER_LAN_IP", &cfg.Server.LANIP)
 	if err := setBool("HIOPS_SERVER_SECURE_COOKIE", &cfg.Server.SecureCookie); err != nil {
 		return err
@@ -610,7 +608,6 @@ func applyEnvOverrides(cfg *Config, env map[string]string) error {
 	setString("HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE", &cfg.Security.ConfigEnvWorkKeysFile)
 	setString("HIOPS_SECURITY_SM4_WORK_KEY_FILE", &cfg.Security.SM4WorkKeyFile)
 	setString("HIOPS_SECURITY_ENCRYPT_ALGORITHM", &cfg.Security.EncryptAlgorithm)
-	setString("HIOPS_SECURITY_SENSITIVE_WORDS", &cfg.Security.SensitiveWords)
 
 	// agent
 	setString("HIOPS_AGENT_SERVER", &cfg.Agent.Server)
@@ -637,19 +634,10 @@ func applyEnvOverrides(cfg *Config, env map[string]string) error {
 
 	// delivery
 	setString("HIOPS_DELIVERY_KIT_ROOT", &cfg.Delivery.KitRoot)
-	if err := setInt("HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS", &cfg.Delivery.ParameterArchiveMonths); err != nil {
-		return err
-	}
 
 	// software
 	setString("HIOPS_SOFTWARE_PACKAGE_ROOT", &cfg.Software.PackageRoot)
-	if err := setBool("HIOPS_SOFTWARE_MANUAL_UPLOAD", &cfg.Software.ManualUpload); err != nil {
-		return err
-	}
 	setString("HIOPS_SOFTWARE_STAGE_DIR", &cfg.Software.StageDir)
-
-	// exec
-	setString("HIOPS_EXEC_SALT_ERROR_KEYWORDS", &cfg.Exec.SaltErrorKeywords)
 
 	// audit
 	setString("HIOPS_AUDIT_HMAC_KEY_FILE", &cfg.Audit.HMACKeyFile)
@@ -661,12 +649,6 @@ func applyEnvOverrides(cfg *Config, env map[string]string) error {
 	}
 	setString("HIOPS_AUDIT_GM_HMAC_KEY_FILE", &cfg.Audit.GMHMACKeyFile)
 	setString("HIOPS_AUDIT_GM_HMAC_KEY_PREVIOUS_FILE", &cfg.Audit.GMHMACKeyPreviousFile)
-	if err := setInt("HIOPS_AUDIT_OPERATION_LOG_DAYS", &cfg.Audit.OperationLogDays); err != nil {
-		return err
-	}
-
-	// maintenance
-	setString("HIOPS_MAINTENANCE_TIMEZONE", &cfg.Maintenance.Timezone)
 
 	// upgrade
 	setString("HIOPS_UPGRADE_STATE_DIR", &cfg.Upgrade.StateDir)
@@ -832,12 +814,6 @@ func Validate(cfg Config, s Secrets) error {
 	if _, _, err := net.SplitHostPort(cfg.Server.Listen); err != nil {
 		return fmt.Errorf("server.listen 格式无效（须为 host:port）: %w", err)
 	}
-	if ext := strings.TrimSpace(cfg.Server.ExternalURL); ext != "" {
-		u, err := url.Parse(ext)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return errors.New("server.external_url 必须为合法的 http 或 https 地址")
-		}
-	}
 	if strings.TrimSpace(cfg.Database.URL) != "" && dsnHasPassword(cfg.Database.URL) {
 		return errors.New("database.url / HIOPS_DATABASE_URL 包含密码，请改用 database.url_file / HIOPS_DATABASE_URL_FILE 指定连接串文件")
 	}
@@ -888,17 +864,6 @@ func Validate(cfg Config, s Secrets) error {
 	}
 	if cfg.Audit.GMHMACEnabled && strings.TrimSpace(s.AuditGMHMACKey) == "" {
 		return errors.New("启用 HIOPS_AUDIT_GM_HMAC_ENABLED 时必须配置 HIOPS_AUDIT_GM_HMAC_KEY_FILE")
-	}
-	if cfg.Audit.OperationLogDays < 0 {
-		return errors.New("HIOPS_AUDIT_OPERATION_LOG_DAYS 必须为非负整数")
-	}
-	if cfg.Delivery.ParameterArchiveMonths < 0 {
-		return errors.New("HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS 必须为非负整数")
-	}
-	if tz := strings.TrimSpace(cfg.Maintenance.Timezone); tz != "" {
-		if _, err := time.LoadLocation(tz); err != nil {
-			return fmt.Errorf("HIOPS_MAINTENANCE_TIMEZONE 时区无效: %s", tz)
-		}
 	}
 	if scope := strings.TrimSpace(cfg.Agent.SystemdScope); scope != "" && scope != "system" && scope != "user" {
 		return errors.New("HIOPS_AGENT_SYSTEMD_SCOPE 仅支持 system 或 user")
@@ -1081,32 +1046,25 @@ func (c Config) Summary(s Secrets) string {
 	if alg == "" {
 		alg = "aes"
 	}
-	tz := strings.TrimSpace(c.Maintenance.Timezone)
-	if tz == "" {
-		tz = "系统默认"
-	}
 	t := c.Transition
 	var b strings.Builder
-	b.WriteString("Hand Infra OPS 配置摘要（不含密钥）:\n")
-	fmt.Fprintf(&b, "  server.listen=%s server.lan_ip=%s server.external_url=%s server.secure_cookie=%t server.agent_binary=%s\n",
-		c.Server.Listen, textOrUnset(c.Server.LANIP), textOrUnset(c.Server.ExternalURL), c.Server.SecureCookie, textOrUnset(c.Server.AgentBinary))
+	b.WriteString("Hand Infra OPS 启动配置摘要（不含密钥；运行设置见系统管理 › 集成配置）:\n")
+	fmt.Fprintf(&b, "  server.listen=%s server.lan_ip=%s server.secure_cookie=%t server.agent_binary=%s\n",
+		c.Server.Listen, textOrUnset(c.Server.LANIP), c.Server.SecureCookie, textOrUnset(c.Server.AgentBinary))
 	fmt.Fprintf(&b, "  database.url=%s database.max_open_conns=%d database.max_idle_conns=%d\n",
 		RedactDSN(s.DatabaseURL), c.Database.MaxOpenConns, c.Database.MaxIdleConns)
-	fmt.Fprintf(&b, "  security.encrypt_algorithm=%s security.credential_key=%s security.config_work_key=%s security.config_env_work_keys=%s security.sm4_work_key=%s security.initial_admin_password=%s (出站地址防护见系统管理 › 集成配置 › 安全)\n",
+	fmt.Fprintf(&b, "  security.encrypt_algorithm=%s security.credential_key=%s security.config_work_key=%s security.config_env_work_keys=%s security.sm4_work_key=%s security.initial_admin_password=%s\n",
 		alg,
 		credentialKeySummary(c.Security.CredentialKeyFile, s.CredentialKey),
 		fileStatus(c.Security.ConfigWorkKeyFile, s.ConfigWorkKey),
 		fileStatus(c.Security.ConfigEnvWorkKeysFile, s.ConfigEnvWorkKeys),
 		fileStatus(c.Security.SM4WorkKeyFile, s.SM4WorkKey),
 		fileStatus(c.Security.InitialAdminPasswordFile, s.InitialAdminPassword))
-	fmt.Fprintf(&b, "  delivery.kit_root=%s delivery.parameter_archive_months=%d\n",
-		textOrUnset(c.Delivery.KitRoot), c.Delivery.ParameterArchiveMonths)
-	fmt.Fprintf(&b, "  software.package_root=%s software.stage_dir=%s software.manual_upload=%t\n",
-		textOrUnset(c.Software.PackageRoot), textOrUnset(c.Software.StageDir), c.Software.ManualUpload)
-	fmt.Fprintf(&b, "  exec.salt_error_keywords=%s\n", textOrUnset(c.Exec.SaltErrorKeywords))
-	fmt.Fprintf(&b, "  audit.hmac_key=%s audit.gm_hmac_enabled=%t audit.gm_hmac_key=%s audit.operation_log_days=%d\n",
-		auditKeySummary(c.Audit.HMACKeyFile, s.AuditHMACKey), c.Audit.GMHMACEnabled, auditKeySummary(c.Audit.GMHMACKeyFile, s.AuditGMHMACKey), c.Audit.OperationLogDays)
-	fmt.Fprintf(&b, "  maintenance.timezone=%s\n", tz)
+	fmt.Fprintf(&b, "  delivery.kit_root=%s\n", textOrUnset(c.Delivery.KitRoot))
+	fmt.Fprintf(&b, "  software.package_root=%s software.stage_dir=%s\n",
+		textOrUnset(c.Software.PackageRoot), textOrUnset(c.Software.StageDir))
+	fmt.Fprintf(&b, "  audit.hmac_key=%s audit.gm_hmac_enabled=%t audit.gm_hmac_key=%s\n",
+		auditKeySummary(c.Audit.HMACKeyFile, s.AuditHMACKey), c.Audit.GMHMACEnabled, auditKeySummary(c.Audit.GMHMACKeyFile, s.AuditGMHMACKey))
 	fmt.Fprintf(&b, "  upgrade.state_dir=%s upgrade.dir=%s upgrade.digest=%s\n",
 		textOrUnset(c.Upgrade.StateDir), textOrUnset(c.Upgrade.Dir), textOrUnset(c.Upgrade.Digest))
 	fmt.Fprintf(&b, "  transition.object_store=%s transition.software_object_store=%s transition.software_sources=%s\n",

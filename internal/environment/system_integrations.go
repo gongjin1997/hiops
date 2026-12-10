@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"hiops/internal/outbound"
+	"hiops/internal/retention"
 	"hiops/internal/store"
 )
 
@@ -81,13 +82,28 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 		},
 	}
 
+	secView, _ := s.loadSecuritySettingsView(ctx)
+	saltView, _ := s.loadSaltSettingsView(ctx)
+	rtView, _, _ := ReadRuntimeSettings(ctx, s.DB)
+	retView, _ := retention.LoadPolicy(ctx, s.DB)
+
 	writeJSON(w, 200, map[string]any{
 		"schemaVersion": schemaVersion,
 		"outboundSecurity": map[string]any{
 			"strictMode":      strictSSRF,
 			"allowlist":       allowlist,
 			"metadataBlocked": true,
-			"guardWired":      []string{"sendAPI", "objectStore", "registry", "serviceCheck", "approvalWebhook", "componentURL", "fileSignature"},
+			"guardWired": []string{
+				"sendAPI", "objectStore", "registry", "serviceCheck",
+				"approvalWebhook", "componentURL", "fileSignature",
+				"saltMaster", "gatewayUpstream", "ssoOIDC",
+			},
+		},
+		"systemSettings": map[string]any{
+			"security":  secView,
+			"salt":      saltView,
+			"runtime":   rtView,
+			"retention": retView,
 		},
 		"objectStorage": map[string]any{
 			"defaultSignatureVersion": defaultSig,

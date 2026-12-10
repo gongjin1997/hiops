@@ -5,13 +5,11 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
-	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -21,18 +19,8 @@ import (
 	"hiops/internal/outbound"
 )
 
-var modelFileSignatureTransport = &http.Transport{
-	DialContext:            outbound.SafeOutboundDialContext(&net.Dialer{Timeout: contract.ModelFileSignatureTimeout}, false),
-	TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12},
-	TLSHandshakeTimeout:    contract.ModelFileSignatureTimeout,
-	ResponseHeaderTimeout:  contract.ModelFileSignatureTimeout,
-	MaxResponseHeaderBytes: 16 << 10,
-	DisableCompression:     true,
-	DisableKeepAlives:      true,
-}
-
 func CheckModelFileSignature(ctx context.Context, app, actor, s3FilePath, verifiedSHA string, policy *contract.ModelFileSignaturePolicy) (string, error) {
-	return CheckModelFileSignatureWithTransport(ctx, app, actor, s3FilePath, verifiedSHA, policy, modelFileSignatureTransport)
+	return CheckModelFileSignatureWithTransport(ctx, app, actor, s3FilePath, verifiedSHA, policy, nil)
 }
 
 // CheckModelFileSignatureWithTransport allows tests to trust their own loopback
@@ -76,8 +64,18 @@ func CheckModelFileSignatureWithTransport(ctx context.Context, app, actor, s3Fil
 	request.Header.Set("userid", actor)
 	request.Header.Set("appKey", policy.AppKey)
 	request.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Transport: transport, Timeout: contract.ModelFileSignatureTimeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	clientOpts := []outbound.ClientOption{
+		outbound.WithDisableCompression(true),
+		outbound.WithDisableKeepAlives(true),
+		outbound.WithUseLastResponse(),
+	}
+	if transport != nil {
+		clientOpts = append(clientOpts, outbound.WithCustomTransport(transport))
+	}
+	client := outbound.NewClient(nil, outbound.Purpose{
+		Name:       "model-file-signature",
+		Registered: []string{policy.Endpoint},
+	}, contract.ModelFileSignatureTimeout, clientOpts...)
 	response, err := client.Do(request)
 	if err != nil {
 		return "", contract.ModelError("文件签名服务请求失败")

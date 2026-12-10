@@ -49,6 +49,13 @@ func ConfigureSaltErrorKeywords(raw string) {
 	saltErrorMu.keywords = cleaned
 }
 
+// CurrentSaltErrorKeywords returns a copy of the active Salt error keywords.
+func CurrentSaltErrorKeywords() []string {
+	saltErrorMu.RLock()
+	defer saltErrorMu.RUnlock()
+	return append([]string(nil), saltErrorMu.keywords...)
+}
+
 // HasSaltErrorKeyword reports whether text contains any configured Salt error
 // phrase (case-insensitive), matching legacy SaltErrorsSetting.hasErrorKeyword.
 func HasSaltErrorKeyword(text string) bool {

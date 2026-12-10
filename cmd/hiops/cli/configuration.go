@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"strconv"
 	"strings"
 
 	"hiops/internal/app"
@@ -11,7 +10,6 @@ import (
 	"hiops/internal/delivery"
 	"hiops/internal/gateway"
 	"hiops/internal/keyring"
-	"hiops/internal/node/salt"
 	"hiops/internal/objectstore"
 	"hiops/internal/software"
 	"hiops/internal/upgrade"
@@ -32,20 +30,6 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) 
 	encryptAlg := strings.ToLower(strings.TrimSpace(cfg.Security.EncryptAlgorithm))
 	encryptUseSM4 := encryptAlg == "sm4"
 	auditSigner, err := audit.ParseAuditSigner(sec.AuditHMACKey, cfg.Audit.GMHMACEnabled, sec.AuditGMHMACKey)
-	if err != nil {
-		return app.Options{}, err
-	}
-	salt.ConfigureSaltErrorKeywords(cfg.Exec.SaltErrorKeywords)
-
-	logDays := ""
-	if cfg.Audit.OperationLogDays > 0 {
-		logDays = strconv.Itoa(cfg.Audit.OperationLogDays)
-	}
-	archiveMonths := ""
-	if cfg.Delivery.ParameterArchiveMonths > 0 {
-		archiveMonths = strconv.Itoa(cfg.Delivery.ParameterArchiveMonths)
-	}
-	maintenance, err := app.ParseMaintenanceOptions(cfg.Maintenance.Timezone, logDays, archiveMonths)
 	if err != nil {
 		return app.Options{}, err
 	}
@@ -84,7 +68,6 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) 
 		SoftwarePackageRoot:   cfg.Software.PackageRoot,
 		SoftwareStageDir:      strings.TrimSpace(cfg.Software.StageDir),
 		StackStatusRules:      stackStatusRules,
-		Maintenance:           maintenance,
 		Upgrade:               upgrade.Source{Directory: cfg.Upgrade.Dir, TrustedDigest: cfg.Upgrade.Digest},
 		EnvironmentDSN:        sec.DatabaseURL,
 		Delivery: delivery.Options{
@@ -113,7 +96,6 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) 
 		AdminPassword: sec.InitialAdminPassword,
 		SecureCookie:  cfg.Server.SecureCookie,
 	}
-	options.Software.AllowManualUpload = cfg.Software.ManualUpload
 	if t.SoftwareObjectStoreActive() {
 		softwareStore := objectstore.ObjectStore{
 			Endpoint:         strings.TrimSpace(t.SoftwareObjectStoreEndpoint),
@@ -127,11 +109,11 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) 
 			return app.Options{}, err
 		}
 		if softwareStore.Endpoint != "" {
-			repo := objectstore.Repository{Store: softwareStore, ManualUpload: cfg.Software.ManualUpload}
+			repo := objectstore.Repository{Store: softwareStore}
 			if sources := strings.TrimSpace(t.SoftwareSources); sources != "" {
 				repo.Sources = strings.Split(sources, ",")
 			}
-			options.Software.DeleteObject = repo.DeleteObject
+			options.SoftwareRepository = &repo
 		}
 	}
 	if err := options.ConfigureConfigEnvironmentWorkKeys(sec.ConfigEnvWorkKeys); err != nil {

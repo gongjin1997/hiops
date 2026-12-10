@@ -1,0 +1,507 @@
+package environment
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	auditpkg "hiops/internal/audit"
+	"hiops/internal/httpx"
+	"hiops/internal/node/salt"
+)
+
+const (
+	SettingSaltErrorKeywords      = "exec.salt_error_keywords"
+	SettingExternalURL            = "server.external_url"
+	SettingParameterArchiveMonths = "delivery.parameter_archive_months"
+	SettingManualUpload           = "software.manual_upload"
+	SettingMaintenanceTimezone    = "maintenance.timezone"
+	SettingOperationLogDays       = "audit.operation_log_days"
+
+	DefaultMaintenanceTimezone    = "Asia/Shanghai"
+	DefaultOperationLogDays       = 90
+	DefaultParameterArchiveMonths = 0
+	MaxOperationLogDays           = 36500
+	MaxParameterArchiveMonths     = 1200
+)
+
+// SaltSettingsView describes the live Salt runtime settings maintained in system_settings
+// (系统管理 › 集成配置 › Salt).
+type SaltSettingsView struct {
+	ErrorKeywords []string   `json:"errorKeywords"`
+	UpdatedBy     string     `json:"updatedBy,omitempty"`
+	UpdatedAt     *time.Time `json:"updatedAt,omitempty"`
+}
+
+// SaltSettingsInput is the request payload for PUT /api/v1/system/settings/salt.
+type SaltSettingsInput struct {
+	ErrorKeywords     []string `json:"errorKeywords"`
+	ErrorKeywordsText *string  `json:"errorKeywordsText,omitempty"`
+}
+
+// RuntimeSettingsView describes platform runtime settings maintained in system_settings
+// (系统管理 › 集成配置 › 运行与保留, DESIGN.md 7.10).
+type RuntimeSettingsView struct {
+	ExternalURL            string     `json:"externalUrl"`
+	ParameterArchiveMonths int        `json:"parameterArchiveMonths"`
+	ManualUpload           bool       `json:"manualUpload"`
+	MaintenanceTimezone    string     `json:"maintenanceTimezone"`
+	OperationLogDays       int        `json:"operationLogDays"`
+	UpdatedBy              string     `json:"updatedBy,omitempty"`
+	UpdatedAt              *time.Time `json:"updatedAt,omitempty"`
+}
+
+// RuntimeSettingsInput is the partial-update payload for PUT /api/v1/system/settings/runtime.
+type RuntimeSettingsInput struct {
+	ExternalURL            *string `json:"externalUrl,omitempty"`
+	ParameterArchiveMonths *int    `json:"parameterArchiveMonths,omitempty"`
+	ManualUpload           *bool   `json:"manualUpload,omitempty"`
+	MaintenanceTimezone    *string `json:"maintenanceTimezone,omitempty"`
+	OperationLogDays       *int    `json:"operationLogDays,omitempty"`
+}
+
+// RuntimeSettingsPresence tracks which runtime keys have explicit DB rows.
+type RuntimeSettingsPresence struct {
+	ExternalURL            bool
+	ParameterArchiveMonths bool
+	ManualUpload           bool
+	MaintenanceTimezone    bool
+	OperationLogDays       bool
+}
+
+func defaultRuntimeSettings() RuntimeSettingsView {
+	return RuntimeSettingsView{
+		ExternalURL:            "",
+		ParameterArchiveMonths: DefaultParameterArchiveMonths,
+		ManualUpload:           false,
+		MaintenanceTimezone:    DefaultMaintenanceTimezone,
+		OperationLogDays:       DefaultOperationLogDays,
+	}
+}
+
+// ReadSensitiveLogWords loads configured sensitive log words from system_settings,
+// falling back to httpx.DefaultSensitiveLogWords when unset.
+func ReadSensitiveLogWords(ctx context.Context, db *sql.DB) []string {
+	if db == nil {
+		return append([]string(nil), httpx.DefaultSensitiveLogWords...)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var raw []byte
+	if err := db.QueryRowContext(ctx, `SELECT value FROM system_settings WHERE key = $1`, SettingSensitiveWords).Scan(&raw); err != nil {
+		return append([]string(nil), httpx.DefaultSensitiveLogWords...)
+	}
+	var words []string
+	if json.Unmarshal(raw, &words) != nil || len(words) == 0 {
+		return append([]string(nil), httpx.DefaultSensitiveLogWords...)
+	}
+	return normalizeKeywordList(words, false)
+}
+
+// ReadSaltErrorKeywords loads configured Salt error keywords from system_settings,
+// falling back to salt.DefaultSaltErrorKeywords when unset.
+func ReadSaltErrorKeywords(ctx context.Context, db *sql.DB) []string {
+	if db == nil {
+		return append([]string(nil), salt.DefaultSaltErrorKeywords...)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var raw []byte
+	if err := db.QueryRowContext(ctx, `SELECT value FROM system_settings WHERE key = $1`, SettingSaltErrorKeywords).Scan(&raw); err != nil {
+		return append([]string(nil), salt.DefaultSaltErrorKeywords...)
+	}
+	var words []string
+	if json.Unmarshal(raw, &words) != nil || len(words) == 0 {
+		return append([]string(nil), salt.DefaultSaltErrorKeywords...)
+	}
+	return normalizeKeywordList(words, true)
+}
+
+// ReadRuntimeSettings loads runtime settings and key presence flags from system_settings.
+func ReadRuntimeSettings(ctx context.Context, db *sql.DB) (RuntimeSettingsView, RuntimeSettingsPresence, error) {
+	view := defaultRuntimeSettings()
+	var presence RuntimeSettingsPresence
+	if db == nil {
+		return view, presence, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	rows, err := db.QueryContext(ctx, `SELECT key, value, updated_by, updated_at
+FROM system_settings
+WHERE key IN ($1,$2,$3,$4,$5)
+ORDER BY key`,
+		SettingExternalURL,
+		SettingParameterArchiveMonths,
+		SettingManualUpload,
+		SettingMaintenanceTimezone,
+		SettingOperationLogDays,
+	)
+	if err != nil {
+		return view, presence, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key, by string
+		var raw []byte
+		var at time.Time
+		if err := rows.Scan(&key, &raw, &by, &at); err != nil {
+			return view, presence, err
+		}
+		switch key {
+		case SettingExternalURL:
+			var s string
+			if json.Unmarshal(raw, &s) == nil {
+				view.ExternalURL = strings.TrimSpace(s)
+				presence.ExternalURL = true
+			}
+		case SettingParameterArchiveMonths:
+			var n int
+			if json.Unmarshal(raw, &n) == nil && n >= 0 && n <= MaxParameterArchiveMonths {
+				view.ParameterArchiveMonths = n
+				presence.ParameterArchiveMonths = true
+			}
+		case SettingManualUpload:
+			var b bool
+			if json.Unmarshal(raw, &b) == nil {
+				view.ManualUpload = b
+				presence.ManualUpload = true
+			}
+		case SettingMaintenanceTimezone:
+			var tz string
+			if json.Unmarshal(raw, &tz) == nil {
+				tz = strings.TrimSpace(tz)
+				if tz != "" {
+					if _, err := time.LoadLocation(tz); err == nil {
+						view.MaintenanceTimezone = tz
+						presence.MaintenanceTimezone = true
+					}
+				}
+			}
+		case SettingOperationLogDays:
+			var n int
+			if json.Unmarshal(raw, &n) == nil && n >= 0 && n <= MaxOperationLogDays {
+				view.OperationLogDays = n
+				presence.OperationLogDays = true
+			}
+		}
+		if view.UpdatedAt == nil || at.After(*view.UpdatedAt) {
+			t := at
+			view.UpdatedAt = &t
+			view.UpdatedBy = by
+		}
+	}
+	return view, presence, rows.Err()
+}
+
+// ReadManualUploadEnabled returns the live software.manual_upload setting and whether it was
+// explicitly persisted in system_settings.
+func ReadManualUploadEnabled(ctx context.Context, db *sql.DB) (bool, bool) {
+	if db == nil {
+		return false, false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var raw []byte
+	if err := db.QueryRowContext(ctx, `SELECT value FROM system_settings WHERE key = $1`, SettingManualUpload).Scan(&raw); err != nil {
+		return false, false
+	}
+	var enabled bool
+	if json.Unmarshal(raw, &enabled) != nil {
+		return false, false
+	}
+	return enabled, true
+}
+
+// ReadExternalURL returns the live server.external_url setting from system_settings.
+func ReadExternalURL(ctx context.Context, db *sql.DB) string {
+	if db == nil {
+		return ""
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var raw []byte
+	if err := db.QueryRowContext(ctx, `SELECT value FROM system_settings WHERE key = $1`, SettingExternalURL).Scan(&raw); err != nil {
+		return ""
+	}
+	var ext string
+	if json.Unmarshal(raw, &ext) != nil {
+		return ""
+	}
+	return strings.TrimSpace(ext)
+}
+
+// SyncRuntimeSettingsFromDB synchronizes process-wide live settings (log redaction words
+// and Salt error keywords) from system_settings on startup.
+func SyncRuntimeSettingsFromDB(ctx context.Context, db *sql.DB) {
+	if db == nil {
+		return
+	}
+	words := ReadSensitiveLogWords(ctx, db)
+	httpx.SetSensitiveLogWords(words)
+	saltKeywords := ReadSaltErrorKeywords(ctx, db)
+	salt.ConfigureSaltErrorKeywords(strings.Join(saltKeywords, ","))
+}
+
+func (s *Service) loadSaltSettingsView(ctx context.Context) (SaltSettingsView, error) {
+	view := SaltSettingsView{
+		ErrorKeywords: append([]string(nil), salt.DefaultSaltErrorKeywords...),
+	}
+	var raw []byte
+	var by string
+	var at time.Time
+	err := s.DB.QueryRowContext(ctx, `SELECT value, updated_by, updated_at FROM system_settings WHERE key = $1`, SettingSaltErrorKeywords).Scan(&raw, &by, &at)
+	if err == sql.ErrNoRows {
+		return view, nil
+	}
+	if err != nil {
+		return view, err
+	}
+	var words []string
+	if json.Unmarshal(raw, &words) == nil && len(words) > 0 {
+		view.ErrorKeywords = normalizeKeywordList(words, true)
+	}
+	view.UpdatedBy = by
+	t := at
+	view.UpdatedAt = &t
+	return view, nil
+}
+
+func (s *Service) readSaltSettings(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.actor(w, r); !ok {
+		return
+	}
+	view, err := s.loadSaltSettingsView(r.Context())
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, 200, view)
+}
+
+func (s *Service) updateSaltSettings(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.actor(w, r)
+	if !ok {
+		return
+	}
+	var in SaltSettingsInput
+	if !decode(w, r, &in) {
+		return
+	}
+	var keywords []string
+	if in.ErrorKeywordsText != nil {
+		keywords = normalizeKeywordList(strings.Split(*in.ErrorKeywordsText, ","), true)
+	} else if in.ErrorKeywords != nil {
+		keywords = normalizeKeywordList(in.ErrorKeywords, true)
+	} else {
+		cur, err := s.loadSaltSettingsView(r.Context())
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		keywords = cur.ErrorKeywords
+	}
+	if len(keywords) == 0 {
+		keywords = append([]string(nil), salt.DefaultSaltErrorKeywords...)
+	}
+	for _, kw := range keywords {
+		if len(kw) > 128 {
+			fail(w, 422, "单条 Salt 错误关键字长度不能超过 128 个字符")
+			return
+		}
+	}
+	raw, _ := json.Marshal(keywords)
+	tx, err := s.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(r.Context(), `
+INSERT INTO system_settings (key, category, value, updated_by, updated_at)
+VALUES ($1, 'salt', $2::jsonb, $3, now())
+ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`,
+		SettingSaltErrorKeywords, raw, actor.ID); err != nil {
+		internalError(w, err)
+		return
+	}
+	if err := auditpkg.RecordPlatform(r.Context(), tx, auditpkg.Event{
+		ActorType:    "user",
+		ActorID:      actor.ID,
+		ActorName:    actor.Name,
+		Action:       "system.settings.salt.update",
+		ResourceType: "system_settings",
+		ResourceID:   "salt",
+		Outcome:      "success",
+		Detail: map[string]any{
+			"errorKeywords": keywords,
+		},
+	}); err != nil {
+		internalError(w, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		internalError(w, err)
+		return
+	}
+	salt.ConfigureSaltErrorKeywords(strings.Join(keywords, ","))
+	updated, err := s.loadSaltSettingsView(r.Context())
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, 200, updated)
+}
+
+func (s *Service) readRuntimeSettings(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.actor(w, r); !ok {
+		return
+	}
+	view, _, err := ReadRuntimeSettings(r.Context(), s.DB)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, 200, view)
+}
+
+func (s *Service) updateRuntimeSettings(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.actor(w, r)
+	if !ok {
+		return
+	}
+	var in RuntimeSettingsInput
+	if !decode(w, r, &in) {
+		return
+	}
+	cur, _, err := ReadRuntimeSettings(r.Context(), s.DB)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	next := cur
+	if in.ExternalURL != nil {
+		ext := strings.TrimSpace(*in.ExternalURL)
+		if ext != "" {
+			u, err := url.Parse(ext)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.TrimSpace(u.Host) == "" {
+				fail(w, 422, "平台对外地址必须为空或合法的 http/https 地址")
+				return
+			}
+		}
+		next.ExternalURL = ext
+	}
+	if in.ParameterArchiveMonths != nil {
+		if *in.ParameterArchiveMonths < 0 || *in.ParameterArchiveMonths > MaxParameterArchiveMonths {
+			fail(w, 422, "工程参数归档月数须介于 0 与 1200 之间")
+			return
+		}
+		next.ParameterArchiveMonths = *in.ParameterArchiveMonths
+	}
+	if in.ManualUpload != nil {
+		next.ManualUpload = *in.ManualUpload
+	}
+	if in.MaintenanceTimezone != nil {
+		tz := strings.TrimSpace(*in.MaintenanceTimezone)
+		if tz == "" {
+			tz = DefaultMaintenanceTimezone
+		}
+		if _, err := time.LoadLocation(tz); err != nil {
+			fail(w, 422, "定时维护时区无效："+tz)
+			return
+		}
+		next.MaintenanceTimezone = tz
+	}
+	if in.OperationLogDays != nil {
+		if *in.OperationLogDays < 0 || *in.OperationLogDays > MaxOperationLogDays {
+			fail(w, 422, "历史操作日志保留天数须介于 0 与 36500 之间")
+			return
+		}
+		next.OperationLogDays = *in.OperationLogDays
+	}
+
+	tx, err := s.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+
+	for _, kv := range []struct {
+		key string
+		val any
+	}{
+		{SettingExternalURL, next.ExternalURL},
+		{SettingParameterArchiveMonths, next.ParameterArchiveMonths},
+		{SettingManualUpload, next.ManualUpload},
+		{SettingMaintenanceTimezone, next.MaintenanceTimezone},
+		{SettingOperationLogDays, next.OperationLogDays},
+	} {
+		raw, _ := json.Marshal(kv.val)
+		if _, err := tx.ExecContext(r.Context(), `
+INSERT INTO system_settings (key, category, value, updated_by, updated_at)
+VALUES ($1, 'runtime', $2::jsonb, $3, now())
+ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`,
+			kv.key, raw, actor.ID); err != nil {
+			internalError(w, err)
+			return
+		}
+	}
+	if err := auditpkg.RecordPlatform(r.Context(), tx, auditpkg.Event{
+		ActorType:    "user",
+		ActorID:      actor.ID,
+		ActorName:    actor.Name,
+		Action:       "system.settings.runtime.update",
+		ResourceType: "system_settings",
+		ResourceID:   "runtime",
+		Outcome:      "success",
+		Detail: map[string]any{
+			"externalUrl":            next.ExternalURL,
+			"parameterArchiveMonths": next.ParameterArchiveMonths,
+			"manualUpload":           next.ManualUpload,
+			"maintenanceTimezone":    next.MaintenanceTimezone,
+			"operationLogDays":       next.OperationLogDays,
+		},
+	}); err != nil {
+		internalError(w, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		internalError(w, err)
+		return
+	}
+	updated, _, err := ReadRuntimeSettings(r.Context(), s.DB)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, 200, updated)
+}
+
+func normalizeKeywordList(items []string, lower bool) []string {
+	out := make([]string, 0, len(items))
+	seen := make(map[string]bool, len(items))
+	for _, raw := range items {
+		v := strings.TrimSpace(raw)
+		if v == "" {
+			continue
+		}
+		if lower {
+			v = strings.ToLower(v)
+		}
+		key := strings.ToLower(v)
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}

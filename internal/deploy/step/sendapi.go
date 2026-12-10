@@ -300,7 +300,8 @@ func (s Service) SendModelAPI(ctx context.Context, call contract.DeploymentStepC
 	}
 	netCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if err := outbound.CheckOutboundURLPolicy(netCtx, reqSpec.URL); err != nil {
+	sendAPIPurpose := outbound.Purpose{Name: "deploy-sendapi", UserSupplied: true}
+	if err := outbound.CheckPurposeURL(netCtx, nil, sendAPIPurpose, reqSpec.URL); err != nil {
 		return s.finishModelSendAPI(context.WithoutCancel(ctx), call, "fail", "目标接口地址未通过出站安全校验: "+err.Error(), nil)
 	}
 	var bodyReader io.Reader
@@ -331,13 +332,14 @@ func (s Service) SendModelAPI(ctx context.Context, call contract.DeploymentStepC
 			return s.finishModelSendAPI(context.WithoutCancel(ctx), call, "fail", "应用接口调用认证失败", nil)
 		}
 	}
-	// Issue 9b: enforce dial-time IP re-verification (prevents DNS rebinding) and block redirects.
-	client := outbound.NewSafeOutboundClient(timeout, false, false)
+	// Purpose-scoped outbound client (UserSupplied: always strict, dial-time IP check, no redirects).
+	client := outbound.NewClient(nil, sendAPIPurpose, timeout, outbound.WithDisableKeepAlives(true))
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		msg := "接口调用失败或网络超时"
 		errText := err.Error()
-		if strings.Contains(errText, "不允许访问") || strings.Contains(errText, "出站安全策略") || strings.Contains(errText, "重定向") {
+		if errors.Is(err, outbound.ErrDenied) || errors.Is(err, outbound.ErrRedirect) ||
+			strings.Contains(errText, "不允许访问") || strings.Contains(errText, "出站") || strings.Contains(errText, "重定向") {
 			msg = "目标接口地址未通过出站安全校验: " + errText
 		}
 		return s.finishModelSendAPI(context.WithoutCancel(ctx), call, "fail", msg, nil)

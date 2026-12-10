@@ -137,7 +137,13 @@ func (s service) readPackagePage(r *http.Request) (values, error) {
 		}
 	}
 	if upload == "" {
-		upload = strconv.FormatBool(s.AllowManualUpload)
+		enabled := s.AllowManualUpload
+		if s.ManualUploadEnabled != nil {
+			if dbEnabled, configured := s.ManualUploadEnabled(r.Context()); configured {
+				enabled = dbEnabled
+			}
+		}
+		upload = strconv.FormatBool(enabled)
 	}
 	pages := (total + size - 1) / size
 	first, last := int64(0), int64(0)

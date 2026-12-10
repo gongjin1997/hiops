@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"hiops/internal/httpx"
 	"io"
-	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -22,6 +21,7 @@ import (
 	"github.com/lib/pq"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/keyring"
+	"hiops/internal/outbound"
 	"hiops/internal/store"
 )
 
@@ -365,7 +365,16 @@ func (s saltService) probeMasters(ctx context.Context, environment string, sourc
 	return nil
 }
 
-var masterHTTP = &http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{DialContext: (&net.Dialer{Timeout: 2 * time.Second, KeepAlive: 30 * time.Second}).DialContext, IdleConnTimeout: 30 * time.Second, MaxIdleConnsPerHost: 2}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+func saltMasterClient(endpoint string) *http.Client {
+	return outbound.NewClient(nil, outbound.Purpose{
+		Name:       "salt-master",
+		Registered: []string{endpoint},
+	}, 4*time.Second,
+		outbound.WithUseLastResponse(),
+		outbound.WithIdleConnTimeout(30*time.Second),
+		outbound.WithMaxIdleConnsPerHost(2),
+	)
+}
 
 func masterOnline(ctx context.Context, m masterProbe, password string) bool {
 	data, _ := json.Marshal(map[string]string{"username": m.user, "password": password, "eauth": m.module})
@@ -375,7 +384,7 @@ func masterOnline(ctx context.Context, m masterProbe, password string) bool {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("requstIp", m.ip)
-	res, e := masterHTTP.Do(req)
+	res, e := saltMasterClient(m.endpoint).Do(req)
 	if e != nil {
 		return false
 	}

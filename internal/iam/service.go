@@ -226,6 +226,7 @@ type Service struct {
 	OriginalSystemPrefix string
 	CredentialKey        string
 	StrictCSRF           bool
+	ExternalURL          func(context.Context) string
 	LegacyProject        func() string
 	LegacyAppID          func() string
 	Routes               *httpx.RouteRegistry
@@ -264,6 +265,7 @@ func (s *Service) WithScope(db *sql.DB, secureCookie bool, legacyProject, legacy
 		OriginalSystemPrefix: s.OriginalSystemPrefix,
 		CredentialKey:        s.CredentialKey,
 		StrictCSRF:           s.StrictCSRF,
+		ExternalURL:          s.ExternalURL,
 		LegacyProject:        legacyProject,
 		LegacyAppID:          legacyAppID,
 		Routes:               s.Routes,
@@ -316,6 +318,7 @@ func (s *Service) ssoService() sso.Service {
 		Routes:                        s.Routes,
 		LegacyAPIV1Prefix:             s.LegacyAPIV1Prefix,
 		SecureCookie:                  s.SecureCookie,
+		ExternalURL:                   s.ExternalURL,
 		LegacyProject:                 s.LegacyProject,
 		ActorAuth:                     s.actor,
 		AllowPasswordAttempt:          s.allowPasswordAttempt,

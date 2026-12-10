@@ -30,7 +30,6 @@ func TestLoadYAMLAndEnvOverrides(t *testing.T) {
 	yamlBody := `
 server:
   listen: "127.0.0.1:18080"
-  external_url: "https://ops.example.internal"
   secure_cookie: true
 database:
   url_file: "` + dbURLFile + `"
@@ -44,19 +43,12 @@ security:
   encrypt_algorithm: "sm4"
 delivery:
   kit_root: "/srv/kits"
-  parameter_archive_months: 6
 software:
   package_root: "/srv/software"
   stage_dir: "/srv/stage"
-  manual_upload: true
-exec:
-  salt_error_keywords: "fatal,panic"
 audit:
   gm_hmac_enabled: true
   gm_hmac_key_file: "` + gmKeyFile + `"
-  operation_log_days: 90
-maintenance:
-  timezone: "Asia/Shanghai"
 `
 	if err := os.WriteFile(yamlPath, []byte(yamlBody), 0600); err != nil {
 		t.Fatal(err)
@@ -64,7 +56,7 @@ maintenance:
 
 	cfg, sec, err := conf.Load(yamlPath, []string{
 		"HIOPS_SERVER_LISTEN=127.0.0.1:19090",
-		"HIOPS_AUDIT_OPERATION_LOG_DAYS=180",
+		"HIOPS_DATABASE_MAX_OPEN_CONNS=40",
 	})
 	if err != nil {
 		t.Fatalf("Load failed: %v", err)
@@ -72,8 +64,8 @@ maintenance:
 	if cfg.Server.Listen != "127.0.0.1:19090" {
 		t.Fatalf("env override failed: listen=%q", cfg.Server.Listen)
 	}
-	if cfg.Audit.OperationLogDays != 180 || cfg.Delivery.ParameterArchiveMonths != 6 {
-		t.Fatalf("unexpected retention config: audit=%d archive=%d", cfg.Audit.OperationLogDays, cfg.Delivery.ParameterArchiveMonths)
+	if cfg.Database.MaxOpenConns != 40 || cfg.Delivery.KitRoot != "/srv/kits" {
+		t.Fatalf("unexpected startup config: maxOpen=%d kitRoot=%q", cfg.Database.MaxOpenConns, cfg.Delivery.KitRoot)
 	}
 	if sec.CredentialKey != strings.Repeat("a1", 32) || sec.SM4WorkKey != strings.Repeat("b2", 16) ||
 		sec.AuditGMHMACKey != "super-secret-gm-key" || sec.ConfigWorkKey != "0123456789abcdef" ||
@@ -94,33 +86,54 @@ maintenance:
 
 func TestMovedOutboundSettingsAndWarnings(t *testing.T) {
 	dir := t.TempDir()
-	// 1. hiops.yaml with moved security.outbound_strict must fail with UI guidance.
-	yamlStrict := filepath.Join(dir, "strict.yaml")
-	if err := os.WriteFile(yamlStrict, []byte("security:\n  outbound_strict: true\n"), 0600); err != nil {
-		t.Fatal(err)
+	// 1. All moved/removed keys in hiops.yaml MUST fail with actionable UI tab guidance (P4-15).
+	yamlMovedCases := []struct {
+		name     string
+		body     string
+		wantHint string
+	}{
+		{"outbound_strict", "security:\n  outbound_strict: true\n", "系统管理 › 集成配置 › 安全"},
+		{"outbound_allowlist", "security:\n  outbound_allowlist: \"10.0.0.0/8\"\n", "系统管理 › 集成配置 › 安全"},
+		{"sensitive_words", "security:\n  sensitive_words: \"mysecret\"\n", "系统管理 › 集成配置 › 安全"},
+		{"session_ttl", "security:\n  session_ttl: \"12h\"\n", "系统管理 › 集成配置 › 安全"},
+		{"salt_error_keywords", "exec:\n  salt_error_keywords: \"fatal\"\n", "系统管理 › 集成配置 › Salt"},
+		{"external_url", "server:\n  external_url: \"https://ops.example.internal\"\n", "系统管理 › 集成配置 › 运行与保留"},
+		{"parameter_archive_months", "delivery:\n  parameter_archive_months: 6\n", "系统管理 › 集成配置 › 运行与保留"},
+		{"manual_upload", "software:\n  manual_upload: true\n", "系统管理 › 集成配置 › 运行与保留"},
+		{"maintenance_timezone", "maintenance:\n  timezone: \"Asia/Shanghai\"\n", "系统管理 › 集成配置 › 运行与保留"},
+		{"operation_log_days", "audit:\n  operation_log_days: 90\n", "系统管理 › 集成配置 › 运行与保留"},
 	}
-	if _, _, err := conf.Load(yamlStrict, nil); err == nil || !strings.Contains(err.Error(), "系统管理 › 集成配置 › 安全") {
-		t.Fatalf("expected moved-key hint for security.outbound_strict, got %v", err)
-	}
-	// 2. hiops.yaml with moved security.outbound_allowlist must fail with UI guidance.
-	yamlAllow := filepath.Join(dir, "allow.yaml")
-	if err := os.WriteFile(yamlAllow, []byte("security:\n  outbound_allowlist: \"10.0.0.0/8\"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := conf.Load(yamlAllow, nil); err == nil || !strings.Contains(err.Error(), "系统管理 › 集成配置 › 安全") {
-		t.Fatalf("expected moved-key hint for security.outbound_allowlist, got %v", err)
-	}
-	// 3. Env vars for moved outbound keys & removed session_ttl must fail with UI guidance.
-	for _, kv := range []string{
-		"HIOPS_SECURITY_OUTBOUND_STRICT=true",
-		"HIOPS_SECURITY_OUTBOUND_ALLOWLIST=10.0.0.0/8",
-		"HIOPS_SECURITY_SESSION_TTL=12h",
-	} {
-		if _, _, err := conf.Load("", []string{kv}); err == nil || !strings.Contains(err.Error(), "系统管理 › 集成配置 › 安全") {
-			t.Fatalf("expected moved-key hint for %s, got %v", kv, err)
+	for _, tc := range yamlMovedCases {
+		p := filepath.Join(dir, tc.name+".yaml")
+		if err := os.WriteFile(p, []byte(tc.body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := conf.Load(p, nil); err == nil || !strings.Contains(err.Error(), tc.wantHint) {
+			t.Fatalf("YAML moved key %s: got %v, want hint containing %q", tc.name, err, tc.wantHint)
 		}
 	}
-	// 4. Missing audit HMAC key & configured transition.stack_ops_commands emit clear warnings.
+	// 2. All moved/removed env vars MUST fail with actionable UI tab guidance.
+	envMovedCases := []struct {
+		kv       string
+		wantHint string
+	}{
+		{"HIOPS_SECURITY_OUTBOUND_STRICT=true", "系统管理 › 集成配置 › 安全"},
+		{"HIOPS_SECURITY_OUTBOUND_ALLOWLIST=10.0.0.0/8", "系统管理 › 集成配置 › 安全"},
+		{"HIOPS_SECURITY_SENSITIVE_WORDS=secret", "系统管理 › 集成配置 › 安全"},
+		{"HIOPS_SECURITY_SESSION_TTL=12h", "系统管理 › 集成配置 › 安全"},
+		{"HIOPS_EXEC_SALT_ERROR_KEYWORDS=fatal", "系统管理 › 集成配置 › Salt"},
+		{"HIOPS_SERVER_EXTERNAL_URL=https://ops.example.internal", "系统管理 › 集成配置 › 运行与保留"},
+		{"HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS=6", "系统管理 › 集成配置 › 运行与保留"},
+		{"HIOPS_SOFTWARE_MANUAL_UPLOAD=true", "系统管理 › 集成配置 › 运行与保留"},
+		{"HIOPS_MAINTENANCE_TIMEZONE=Asia/Shanghai", "系统管理 › 集成配置 › 运行与保留"},
+		{"HIOPS_AUDIT_OPERATION_LOG_DAYS=90", "系统管理 › 集成配置 › 运行与保留"},
+	}
+	for _, tc := range envMovedCases {
+		if _, _, err := conf.Load("", []string{tc.kv}); err == nil || !strings.Contains(err.Error(), tc.wantHint) {
+			t.Fatalf("env moved key %s: got %v, want hint containing %q", tc.kv, err, tc.wantHint)
+		}
+	}
+	// 3. Missing audit HMAC key & configured transition.stack_ops_commands emit clear warnings.
 	yamlWarn := filepath.Join(dir, "warn.yaml")
 	if err := os.WriteFile(yamlWarn, []byte("transition:\n  stack_ops_commands: '[{\"name\":\"restart\"}]'\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -320,7 +333,6 @@ func TestLoadRejectsUnknownYAMLKeyAndBadValues(t *testing.T) {
 		secret string
 	}{
 		{"bad listen", []string{"HIOPS_SERVER_LISTEN=not-a-host-port"}, ""},
-		{"bad external url", []string{"HIOPS_SERVER_EXTERNAL_URL=ftp://example.test"}, ""},
 		{"bad credential key", []string{"HIOPS_SECURITY_CREDENTIAL_KEY_FILE=" + badCred}, "short-secret-value"},
 		{"bad config work key", []string{"HIOPS_SECURITY_CONFIG_WORK_KEY_FILE=" + badWork}, "short-work"},
 		{"bad env work keys", []string{"HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE=" + badEnvKeys}, "too-short"},
@@ -329,9 +341,6 @@ func TestLoadRejectsUnknownYAMLKeyAndBadValues(t *testing.T) {
 		{"unknown encrypt alg", []string{"HIOPS_SECURITY_ENCRYPT_ALGORITHM=des"}, ""},
 		{"gm hmac without key", []string{"HIOPS_AUDIT_GM_HMAC_ENABLED=true"}, ""},
 		{"bad bool", []string{"HIOPS_SERVER_SECURE_COOKIE=maybe"}, ""},
-		{"negative log days", []string{"HIOPS_AUDIT_OPERATION_LOG_DAYS=-5"}, ""},
-		{"negative archive months", []string{"HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS=-1"}, ""},
-		{"bad timezone", []string{"HIOPS_MAINTENANCE_TIMEZONE=Mars/Olympus"}, ""},
 		{"bad systemd scope", []string{"HIOPS_AGENT_SYSTEMD_SCOPE=global"}, ""},
 		{"bad upgrade digest", []string{"HIOPS_UPGRADE_DIGEST=not-hex"}, ""},
 		{"relative upgrade state dir", []string{"HIOPS_UPGRADE_STATE_DIR=relative/state"}, ""},

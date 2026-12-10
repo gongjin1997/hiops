@@ -26,6 +26,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam/ldap"
 	"hiops/internal/iam/perm"
+	"hiops/internal/outbound"
 	"hiops/internal/store"
 )
 
@@ -40,6 +41,7 @@ type Service struct {
 	Routes                        *httpx.RouteRegistry
 	LegacyAPIV1Prefix             string
 	SecureCookie                  bool
+	ExternalURL                   func(context.Context) string
 	LegacyProject                 func() string
 	ActorAuth                     func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
 	AllowPasswordAttempt          func(r *http.Request) bool
@@ -411,7 +413,10 @@ func (s Service) resolveOIDCEndpoints(ctx context.Context, rec *ssoProviderRecor
 	if err != nil {
 		return doc, err
 	}
-	client := &http.Client{Timeout: 8 * time.Second}
+	client := outbound.NewClient(nil, outbound.Purpose{
+		Name:       "sso-oidc",
+		Registered: []string{doc.Issuer, discURL},
+	}, 8*time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return doc, fmt.Errorf("fetch oidc discovery: %w", err)
@@ -437,6 +442,18 @@ func (s Service) resolveOIDCEndpoints(ctx context.Context, rec *ssoProviderRecor
 		doc.JWKSURI = fetched.JWKSURI
 	}
 	return doc, nil
+}
+
+func (s Service) oidcRedirectURI(ctx context.Context, cfg map[string]any) string {
+	if explicit := cfgString(cfg, "redirectUri", ""); explicit != "" {
+		return explicit
+	}
+	if s.ExternalURL != nil {
+		if base := strings.TrimRight(strings.TrimSpace(s.ExternalURL(ctx)), "/"); base != "" {
+			return base + "/api/v1/auth/sso/oidc/callback"
+		}
+	}
+	return ""
 }
 
 func randomURLSafe(n int) (string, error) {
@@ -506,7 +523,7 @@ VALUES($1,$2,$3,$4,clock_timestamp()+interval '5 minutes')`,
 	q := authURL.Query()
 	q.Set("response_type", "code")
 	q.Set("client_id", cfgString(rec.Config, "clientId", ""))
-	q.Set("redirect_uri", cfgString(rec.Config, "redirectUri", ""))
+	q.Set("redirect_uri", s.oidcRedirectURI(r.Context(), rec.Config))
 	q.Set("scope", cfgString(rec.Config, "scopes", "openid profile email groups"))
 	q.Set("state", state)
 	q.Set("nonce", nonce)
@@ -573,7 +590,7 @@ RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &veri
 	form := url.Values{}
 	form.Set("grant_type", "authorization_code")
 	form.Set("code", code)
-	form.Set("redirect_uri", cfgString(rec.Config, "redirectUri", ""))
+	form.Set("redirect_uri", s.oidcRedirectURI(r.Context(), rec.Config))
 	form.Set("client_id", cfgString(rec.Config, "clientId", ""))
 	form.Set("code_verifier", verifier)
 	if rec.Secret != "" {
@@ -585,7 +602,10 @@ RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &veri
 		return
 	}
 	tokenReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	client := &http.Client{Timeout: 8 * time.Second}
+	client := outbound.NewClient(nil, outbound.Purpose{
+		Name:       "sso-oidc",
+		Registered: []string{disc.Issuer, disc.TokenEndpoint, disc.JWKSURI, disc.UserinfoEndpoint},
+	}, 8*time.Second)
 	tokenResp, err := client.Do(tokenReq)
 	if err != nil {
 		fail(w, http.StatusBadGateway, "请求 OIDC 令牌端点失败")

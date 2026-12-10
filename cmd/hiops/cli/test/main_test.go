@@ -84,7 +84,7 @@ func TestAdminConfigCheckOutputsRedactedSummary(t *testing.T) {
 	s3AKFile := writeTempSecret(t, "s3.ak", "s3-ak-secret-val")
 	s3SKFile := writeTempSecret(t, "s3.sk", "s3-sk-secret-val")
 	yamlPath := filepath.Join(t.TempDir(), "hiops.yaml")
-	body := "server:\n  listen: \"127.0.0.1:18888\"\n  secure_cookie: true\ndatabase:\n  url_file: \"" + dbFile + "\"\nsecurity:\n  credential_key_file: \"" + credFile + "\"\n  sm4_work_key_file: \"" + sm4File + "\"\n  encrypt_algorithm: \"sm4\"\naudit:\n  gm_hmac_enabled: true\n  gm_hmac_key_file: \"" + gmFile + "\"\n  operation_log_days: 30\ntransition:\n  object_store_endpoint: \"http://127.0.0.1:9000\"\n  object_store_bucket: \"demo-bucket\"\n  object_store_access_key_file: \"" + s3AKFile + "\"\n  object_store_secret_key_file: \"" + s3SKFile + "\"\n  upstreams: '{\"svc\":\"http://127.0.0.1:19999\"}'\n"
+	body := "server:\n  listen: \"127.0.0.1:18888\"\n  secure_cookie: true\ndatabase:\n  url_file: \"" + dbFile + "\"\nsecurity:\n  credential_key_file: \"" + credFile + "\"\n  sm4_work_key_file: \"" + sm4File + "\"\n  encrypt_algorithm: \"sm4\"\naudit:\n  gm_hmac_enabled: true\n  gm_hmac_key_file: \"" + gmFile + "\"\ntransition:\n  object_store_endpoint: \"http://127.0.0.1:9000\"\n  object_store_bucket: \"demo-bucket\"\n  object_store_access_key_file: \"" + s3AKFile + "\"\n  object_store_secret_key_file: \"" + s3SKFile + "\"\n  upstreams: '{\"svc\":\"http://127.0.0.1:19999\"}'\n"
 	if err := os.WriteFile(yamlPath, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -94,9 +94,9 @@ func TestAdminConfigCheckOutputsRedactedSummary(t *testing.T) {
 	}
 	text := out.String()
 	for _, want := range []string{
-		"Hand Infra OPS 配置摘要",
+		"Hand Infra OPS 启动配置摘要",
 		"127.0.0.1:18888",
-		"audit.operation_log_days=30",
+		"audit.gm_hmac_enabled=true",
 		"transition.object_store=已配置",
 		"transition.upstreams=已配置",
 	} {

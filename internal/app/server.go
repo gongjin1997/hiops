@@ -52,6 +52,7 @@ type Options struct {
 	EnvironmentDSN            string
 	CMDB                      cmdb.Options
 	Software                  software.Options
+	SoftwareRepository        *objectstore.Repository
 	Delivery                  delivery.Options
 	ConfigCenter              configcenter.Options
 	ConfigEnvironmentWorkKeys map[string]string
@@ -80,7 +81,6 @@ type Server struct {
 	openingScopes          map[string]*environmentOpen
 	environmentConnections store.EnvironmentConnections
 	upstreams              map[string]*url.URL
-	gatewayClient          *http.Client
 	DB                     *sql.DB
 	options                Options
 	iamSvc                 *iam.Service
@@ -185,9 +185,23 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	if strings.TrimSpace(options.SoftwareStageDir) != "" {
 		software.SetStagingDirectory(options.SoftwareStageDir)
 	}
+	outbound.SetDefaultCache(environment.DBOutboundCache(db))
 	outbound.SetOutboundPolicyProvider(func(c context.Context) outbound.OutboundPolicy {
 		return environment.ReadOutboundPolicy(c, db)
 	})
+	if options.Software.ManualUploadEnabled == nil {
+		options.Software.ManualUploadEnabled = func(c context.Context) (bool, bool) {
+			return environment.ReadManualUploadEnabled(c, db)
+		}
+	}
+	if options.SoftwareRepository != nil && options.Software.DeleteObject == nil {
+		repo := *options.SoftwareRepository
+		repo.ManualUploadFunc = func(c context.Context) bool {
+			enabled, _ := environment.ReadManualUploadEnabled(c, db)
+			return enabled
+		}
+		options.Software.DeleteObject = repo.DeleteObject
+	}
 	s := &Server{DB: db, options: options, approvalWebhookHTTP: options.ApprovalWebhookHTTP}
 	iamSvc, err := iam.NewService(db, options.SecureCookie, legacyAPIV1Prefix, originalSystem, s.legacyProject, s.legacyAppID)
 	if err != nil {
@@ -195,13 +209,15 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	}
 	iamSvc.CredentialKey = options.Delivery.CredentialKey
 	iamSvc.StrictCSRF = options.StrictCSRF
+	iamSvc.ExternalURL = func(c context.Context) string {
+		return environment.ReadExternalURL(c, db)
+	}
 	s.iamSvc = iamSvc
 	s.bindDeliveryLibrary()
 	s.upstreams, err = gateway.ParseUpstreams(options.Upstreams)
 	if err != nil {
 		return nil, err
 	}
-	s.gatewayClient = &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -256,6 +272,7 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	if err = auditpkg.InitAuditStorage(ctx, db); err != nil {
 		return nil, fmt.Errorf("initialize audit partitions: %w", err)
 	}
+	environment.SyncRuntimeSettingsFromDB(ctx, db)
 	return s, nil
 }
 
@@ -1290,7 +1307,6 @@ func (s *Server) gatewayService() *gateway.NativeService {
 		LegacyAPIV1Prefix: legacyAPIV1Prefix,
 		Routes:            s.routes,
 		Upstreams:         s.upstreams,
-		Client:            s.gatewayClient,
 		ProjectAuth:       s.project,
 		WithEnvTx: func(ctx context.Context, tx *sql.Tx, environment string, createIfMissing bool, fn func(appID string) error) error {
 			if environment == "" || environment == s.legacyProject() {

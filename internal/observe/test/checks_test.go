@@ -195,6 +195,25 @@ func TestPlatformRunnerLocalHTTPAndTCP(t *testing.T) {
 	runner := observe.DefaultPlatformRunner()
 	runner.Sleep = func(context.Context, time.Duration) error { return nil }
 
+	t.Run("HTTP user-supplied target blocks loopback even in lax global mode", func(t *testing.T) {
+		outbound.SetStaticOutboundPolicy(outbound.OutboundPolicy{Strict: false, Allowlist: nil})
+		t.Cleanup(func() { outbound.SetOutboundPolicyProvider(nil) })
+		evalBlocked, resBlocked := runner.Execute(context.Background(), observe.CheckDefinition{
+			Name:           "未放行本机拦截",
+			CheckType:      observe.CheckTypeHTTP,
+			Executor:       observe.ExecutorPlatform,
+			Config:         observe.CheckConfig{URL: srv.URL + "/healthz"},
+			TimeoutSeconds: 2,
+		})
+		if evalBlocked.Verdict != observe.VerdictFailed || !strings.Contains(resBlocked[0].Message, "出站地址防护拦截") {
+			t.Fatalf("expected user-supplied loopback blocked even in lax mode, got eval=%+v res=%+v", evalBlocked, resBlocked)
+		}
+	})
+
+	// Explicitly allowlist 127.0.0.1 for local test fixture assertions below.
+	outbound.SetStaticOutboundPolicy(outbound.OutboundPolicy{Strict: true, Allowlist: []string{"127.0.0.1"}})
+	t.Cleanup(func() { outbound.SetOutboundPolicyProvider(nil) })
+
 	t.Run("HTTP pass with header and body match", func(t *testing.T) {
 		eval, results := runner.Execute(context.Background(), observe.CheckDefinition{
 			Name:      "本地 HTTP 通过",
@@ -450,6 +469,9 @@ func TestServiceCheckPostgresAndIncidentIntegration(t *testing.T) {
 	}()
 	tcpHost, tcpPortStr, _ := net.SplitHostPort(tcpLn.Addr().String())
 	tcpPort, _ := strconv.Atoi(tcpPortStr)
+
+	outbound.SetStaticOutboundPolicy(outbound.OutboundPolicy{Strict: true, Allowlist: []string{"127.0.0.1"}})
+	t.Cleanup(func() { outbound.SetOutboundPolicyProvider(nil) })
 
 	runner := observe.DefaultPlatformRunner()
 	runner.Sleep = func(context.Context, time.Duration) error { return nil }

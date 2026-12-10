@@ -57,6 +57,11 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	}
 	h := s.Handler(nil)
 	admin := loginProjectionUser(t, h, "admin")
+	// Explicitly allowlist local test fixture IP for user-supplied HTTP service checks (P4-15).
+	identityRequest(t, h, http.MethodPut, "/api/v1/system/settings/security", map[string]any{
+		"outboundStrict":    true,
+		"outboundAllowlist": []string{"127.0.0.1"},
+	}, admin, http.StatusOK, nil)
 	user := grantProjectionUser(t, h, admin, "main", "delivery-reader", "viewer")
 	viewer := loginProjectionUser(t, h, user.Username)
 	var created portalInput
@@ -740,6 +745,11 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 	selfComm := strings.TrimSpace(string(selfCommBytes))
 
 	zero := 0
+	// Explicitly allowlist local test fixture IP for platform HTTP/TCP service checks (P4-15).
+	identityRequest(t, h, http.MethodPut, "/api/v1/system/settings/security", map[string]any{
+		"outboundStrict":    true,
+		"outboundAllowlist": []string{"127.0.0.1"},
+	}, admin, http.StatusOK, nil)
 	var updateResp portalInput
 	identityRequest(t, h, "PUT", delivery.CatalogPrefix, portalInput{
 		"id":            serviceCatalogID,
@@ -1721,6 +1731,11 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 		IACScriptRules: scriptRules,
 	})
 	admin := loginProjectionUser(t, h, "admin")
+	// Explicitly allowlist local test fixture IP for user-supplied sendAPI target (P4-15).
+	identityRequest(t, h, http.MethodPut, "/api/v1/system/settings/security", map[string]any{
+		"outboundStrict":    true,
+		"outboundAllowlist": []string{"127.0.0.1"},
+	}, admin, http.StatusOK, nil)
 	seedSaltHostFixture(t, s, credKey, mockSalt.server.URL, app, "ms-asset-1", "ms-salt-1", "192.0.2.95", "ms-salt-minion-1")
 
 	// Register a DB-backed HMAC-SHA256 API call rule via /api/v1 (P3-09, 方案 5.7).

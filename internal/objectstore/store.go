@@ -177,7 +177,10 @@ func (o ObjectStore) sendObjectRequest(ctx context.Context, method, path string,
 		io.WriteString(mac, method+"\n\n"+contentType+"\n"+date+"\n"+canonicalHeaders.String()+resource)
 		req.Header.Set("Authorization", "AWS "+o.AccessKey+":"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
 	}
-	client := http.Client{Timeout: 180 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := outbound.NewClient(nil, outbound.Purpose{
+		Name:       "object-store",
+		Registered: []string{o.Endpoint},
+	}, 180*time.Second, outbound.WithUseLastResponse())
 	return client.Do(req)
 }
 
@@ -241,9 +244,10 @@ func (o ObjectStore) Put(ctx context.Context, bucket, key, contentType string, c
 
 // Repository limits software version cleanup to the application's configured sources.
 type Repository struct {
-	Store        ObjectStore
-	Sources      []string
-	ManualUpload bool
+	Store            ObjectStore
+	Sources          []string
+	ManualUpload     bool
+	ManualUploadFunc func(context.Context) bool
 }
 
 func (p Repository) DeleteObject(ctx context.Context, app, key string) error {
@@ -260,9 +264,13 @@ func (p Repository) DeleteObject(ctx context.Context, app, key string) error {
 	if len(sources) == 0 {
 		sources = []string{"ops", "tfs", "ManualUpload", "Local", "S3File"}
 	}
+	allowManual := p.ManualUpload
+	if p.ManualUploadFunc != nil {
+		allowManual = p.ManualUploadFunc(ctx)
+	}
 	eligible := false
 	for _, source := range sources {
-		if strings.TrimSpace(source) == parts[1] && (p.ManualUpload || !strings.EqualFold(parts[1], "ManualUpload")) {
+		if strings.TrimSpace(source) == parts[1] && (allowManual || !strings.EqualFold(parts[1], "ManualUpload")) {
 			eligible = true
 			break
 		}

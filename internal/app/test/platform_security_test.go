@@ -11,6 +11,7 @@ import (
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
+	"hiops/internal/node/salt"
 	"hiops/internal/objectstore"
 	"hiops/internal/observe"
 	"hiops/internal/outbound"
@@ -32,7 +33,10 @@ import (
 
 // --- from outbound_policy_live_test.go ---
 func TestOutboundSecuritySettingsLiveToggleWithoutRestart(t *testing.T) {
-	t.Cleanup(func() { outbound.SetOutboundPolicyProvider(nil) })
+	t.Cleanup(func() {
+		outbound.SetOutboundPolicyProvider(nil)
+		outbound.SetDefaultCache(nil)
+	})
 
 	localTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -78,9 +82,9 @@ func TestOutboundSecuritySettingsLiveToggleWithoutRestart(t *testing.T) {
 		return runResp.Status, msg
 	}
 
-	// Default non-strict mode: loopback check passes and integrations/status reports strictMode=false.
-	if verdict, msg := runCheck(); verdict != "passed" {
-		t.Fatalf("expected loopback check passed in default mode, got %s (%s)", verdict, msg)
+	// Default (empty allowlist, even with outboundStrict=false): user-supplied HTTP check to 127.0.0.1 is ALWAYS blocked (P4-15).
+	if verdict, msg := runCheck(); verdict != "failed" || !strings.Contains(msg, "出站地址防护") {
+		t.Fatalf("expected user-supplied loopback check blocked by default (even when global strictMode=false), got %s (%s)", verdict, msg)
 	}
 	var statusResp map[string]any
 	identityRequest(t, h, "GET", testNativeAPI+"/system/integrations/status", nil, admin, 200, &statusResp)
@@ -98,14 +102,14 @@ func TestOutboundSecuritySettingsLiveToggleWithoutRestart(t *testing.T) {
 		"outboundAllowlist": []string{"not-an-ip"},
 	}, admin, 422, nil)
 
-	// 2. Enable strict mode via DB system settings -> IMMEDIATELY blocks 127.0.0.1 without restart!
+	// 2. Allowlist 127.0.0.1 via DB system settings -> IMMEDIATELY permits check without restart!
 	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/security", map[string]any{
 		"outboundStrict":    true,
-		"outboundAllowlist": []string{},
+		"outboundAllowlist": []string{"127.0.0.1"},
 	}, admin, 200, nil)
 
-	if verdict, msg := runCheck(); verdict != "failed" || !strings.Contains(msg, "出站地址防护") {
-		t.Fatalf("expected loopback check immediately blocked after enabling strictMode, got %s (%s)", verdict, msg)
+	if verdict, msg := runCheck(); verdict != "passed" {
+		t.Fatalf("expected loopback check immediately allowed after adding 127.0.0.1 to allowlist, got %s (%s)", verdict, msg)
 	}
 	statusResp = nil
 	identityRequest(t, h, "GET", testNativeAPI+"/system/integrations/status", nil, admin, 200, &statusResp)
@@ -119,14 +123,14 @@ func TestOutboundSecuritySettingsLiveToggleWithoutRestart(t *testing.T) {
 		t.Fatalf("expected platform audit log for security settings update, got count=%d err=%v", auditCount, err)
 	}
 
-	// 3. Disable strict mode via DB system settings -> IMMEDIATELY restores access without restart!
+	// 3. Remove 127.0.0.1 from allowlist via DB system settings -> IMMEDIATELY blocks check again without restart!
 	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/security", map[string]any{
-		"outboundStrict":    false,
+		"outboundStrict":    true,
 		"outboundAllowlist": []string{},
 	}, admin, 200, nil)
 
-	if verdict, msg := runCheck(); verdict != "passed" {
-		t.Fatalf("expected loopback check restored immediately after disabling strictMode, got %s (%s)", verdict, msg)
+	if verdict, msg := runCheck(); verdict != "failed" || !strings.Contains(msg, "出站地址防护") {
+		t.Fatalf("expected loopback check immediately blocked after removing 127.0.0.1 from allowlist, got %s (%s)", verdict, msg)
 	}
 }
 
@@ -139,6 +143,7 @@ func TestOutboundSecuritySettingsLiveToggleWithoutRestart(t *testing.T) {
 func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testing.T) {
 	t.Cleanup(func() {
 		outbound.SetOutboundPolicyProvider(nil)
+		outbound.SetDefaultCache(nil)
 		outbound.SetOutboundLookupHost(nil)
 	})
 
@@ -996,5 +1001,139 @@ func TestInstalledBinaryHistoryAndPublishedPage(t *testing.T) {
 	}
 	if out := get("GET", "/updateLog", admin, 200); out["data"].(map[string]any)["total"] != float64(2) {
 		t.Fatal(out)
+	}
+}
+
+func TestSystemSettingsAllMovedKeysLiveEffectAndSingleSourceStatusPostgres(t *testing.T) {
+	t.Cleanup(func() {
+		outbound.SetOutboundPolicyProvider(nil)
+		outbound.SetDefaultCache(nil)
+		httpx.SetSensitiveLogWords(nil)
+		salt.ConfigureSaltErrorKeywords("")
+	})
+
+	s, h := projectionServer(t, Options{})
+	admin := loginProjectionUser(t, h, "admin")
+
+	// 1. GET /system/settings returns all 4 sections with built-in defaults.
+	var all map[string]any
+	identityRequest(t, h, "GET", testNativeAPI+"/system/settings", nil, admin, 200, &all)
+	for _, section := range []string{"security", "salt", "runtime", "retention"} {
+		if _, ok := all[section]; !ok {
+			t.Fatalf("GET /system/settings missing section %q: %+v", section, all)
+		}
+	}
+
+	// 2. Security tab: sensitiveWords takes effect immediately on live log redactor without restart.
+	var secResp environment.SecuritySettingsView
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/security", map[string]any{
+		"outboundStrict":     true,
+		"outboundAllowlist":  []string{},
+		"sensitiveWords":     []string{"password", "customRuntimeSecret"},
+		"auditRetentionDays": 180,
+	}, admin, 200, &secResp)
+	if len(secResp.SensitiveWords) != 2 {
+		t.Fatalf("unexpected sensitiveWords: %+v", secResp.SensitiveWords)
+	}
+	if redacted := httpx.RedactSensitiveText(`{"customRuntimeSecret":"topsecret-val"}`); strings.Contains(redacted, "topsecret-val") {
+		t.Fatalf("live log redactor did not mask updated sensitiveWords: %q", redacted)
+	}
+
+	// 3. Salt tab: errorKeywords takes effect immediately on salt.HasSaltErrorKeyword without restart.
+	var saltResp environment.SaltSettingsView
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/salt", map[string]any{
+		"errorKeywords": []string{"custom-fatal-marker", "error:"},
+	}, admin, 200, &saltResp)
+	if !salt.HasSaltErrorKeyword("job hit CUSTOM-FATAL-MARKER on host") {
+		t.Fatalf("live salt error keywords did not match updated custom keyword: %+v", saltResp.ErrorKeywords)
+	}
+
+	// 4. Runtime tab: validation rejects invalid URL/timezone/ranges with 422, valid save persists and audits.
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/runtime", map[string]any{
+		"externalUrl": "ftp://invalid.example",
+	}, admin, 422, nil)
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/runtime", map[string]any{
+		"maintenanceTimezone": "Mars/Olympus",
+	}, admin, 422, nil)
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/runtime", map[string]any{
+		"parameterArchiveMonths": -1,
+	}, admin, 422, nil)
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/runtime", map[string]any{
+		"operationLogDays": -5,
+	}, admin, 422, nil)
+
+	var rtResp environment.RuntimeSettingsView
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/runtime", map[string]any{
+		"externalUrl":            "https://ops.company.internal",
+		"parameterArchiveMonths": 6,
+		"manualUpload":           true,
+		"maintenanceTimezone":    "UTC",
+		"operationLogDays":       45,
+	}, admin, 200, &rtResp)
+	if rtResp.ExternalURL != "https://ops.company.internal" || rtResp.ParameterArchiveMonths != 6 ||
+		!rtResp.ManualUpload || rtResp.MaintenanceTimezone != "UTC" || rtResp.OperationLogDays != 45 {
+		t.Fatalf("unexpected runtime settings response: %+v", rtResp)
+	}
+	if ext := environment.ReadExternalURL(t.Context(), s.DB); ext != "https://ops.company.internal" {
+		t.Fatalf("ReadExternalURL mismatch: got %q", ext)
+	}
+	if enabled, ok := environment.ReadManualUploadEnabled(t.Context(), s.DB); !ok || !enabled {
+		t.Fatalf("ReadManualUploadEnabled mismatch: enabled=%v ok=%v", enabled, ok)
+	}
+
+	// 5. Integrations status page returns live DB settings from the exact same source of truth.
+	var integStatus struct {
+		OutboundSecurity struct {
+			StrictMode bool     `json:"strictMode"`
+			GuardWired []string `json:"guardWired"`
+		} `json:"outboundSecurity"`
+		SystemSettings struct {
+			Security environment.SecuritySettingsView `json:"security"`
+			Salt     environment.SaltSettingsView     `json:"salt"`
+			Runtime  environment.RuntimeSettingsView  `json:"runtime"`
+		} `json:"systemSettings"`
+	}
+	identityRequest(t, h, "GET", testNativeAPI+"/system/integrations/status", nil, admin, 200, &integStatus)
+	if !integStatus.OutboundSecurity.StrictMode ||
+		integStatus.SystemSettings.Runtime.ExternalURL != "https://ops.company.internal" ||
+		!integStatus.SystemSettings.Runtime.ManualUpload ||
+		integStatus.SystemSettings.Runtime.OperationLogDays != 45 ||
+		len(integStatus.SystemSettings.Salt.ErrorKeywords) != 2 {
+		t.Fatalf("integrations/status did not match live DB settings: %+v", integStatus)
+	}
+
+	// 6. Platform audit records all 3 setting updates.
+	var secAud, saltAud, rtAud int
+	if err := s.DB.QueryRow(`SELECT
+  count(*) FILTER (WHERE action='system.settings.security.update'),
+  count(*) FILTER (WHERE action='system.settings.salt.update'),
+  count(*) FILTER (WHERE action='system.settings.runtime.update')
+FROM audit_platform_logs`).Scan(&secAud, &saltAud, &rtAud); err != nil {
+		t.Fatal(err)
+	}
+	if secAud < 1 || saltAud < 1 || rtAud < 1 {
+		t.Fatalf("missing platform audit records for settings updates: sec=%d salt=%d rt=%d", secAud, saltAud, rtAud)
+	}
+
+	// 7. Purpose-scoped outbound isolation: registered infra target on 127.0.0.1 succeeds ONLY for its own purpose,
+	// while user-supplied clients (service-check, approval-webhook, deploy-sendapi) are denied!
+	infraSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer infraSrv.Close()
+	objClient := outbound.NewClient(nil, outbound.Purpose{Name: "object-store", Registered: []string{infraSrv.URL}}, 3*time.Second)
+	resp, err := objClient.Get(infraSrv.URL)
+	if err != nil {
+		t.Fatalf("registered object-store client denied its own endpoint: %v", err)
+	}
+	resp.Body.Close()
+	for _, purposeName := range []string{"approval-webhook", "deploy-sendapi", "service-check", "component-file-url"} {
+		userClient := outbound.NewClient(nil, outbound.Purpose{Name: purposeName, UserSupplied: true}, 3*time.Second)
+		if r2, err2 := userClient.Get(infraSrv.URL); err2 == nil {
+			r2.Body.Close()
+			t.Fatalf("user-supplied client %q unexpectedly reached registered object-store %s", purposeName, infraSrv.URL)
+		} else if !errors.Is(err2, outbound.ErrDenied) {
+			t.Fatalf("user-supplied client %q got non-ErrDenied error: %v", purposeName, err2)
+		}
 	}
 }

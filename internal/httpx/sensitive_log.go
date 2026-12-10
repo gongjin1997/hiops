@@ -79,17 +79,62 @@ func (r *SensitiveLogRedactor) Redact(text string) string {
 	return text
 }
 
-// RedactSensitiveText redacts using the default 13 shipped keywords.
-var defaultSensitiveRedactor = NewSensitiveLogRedactor(DefaultSensitiveLogWords)
+// Process-wide live sensitive log redactor updated immediately when
+// system_settings["security.sensitive_words"] changes (P4-15).
+var (
+	sensitiveRedactorMu      sync.RWMutex
+	defaultSensitiveWords    = append([]string(nil), DefaultSensitiveLogWords...)
+	defaultSensitiveRedactor = NewSensitiveLogRedactor(DefaultSensitiveLogWords)
+)
+
+// SetSensitiveLogWords updates the active process-wide sensitive log keyword list
+// immediately without restart. Empty lists revert to DefaultSensitiveLogWords.
+func SetSensitiveLogWords(words []string) {
+	cleaned := make([]string, 0, len(words))
+	seen := make(map[string]bool, len(words))
+	for _, w := range words {
+		w = strings.TrimSpace(w)
+		if w == "" {
+			continue
+		}
+		key := strings.ToLower(w)
+		if !seen[key] {
+			seen[key] = true
+			cleaned = append(cleaned, w)
+		}
+	}
+	if len(cleaned) == 0 {
+		cleaned = append([]string(nil), DefaultSensitiveLogWords...)
+	}
+	redactor := NewSensitiveLogRedactor(cleaned)
+	sensitiveRedactorMu.Lock()
+	defaultSensitiveWords = cleaned
+	defaultSensitiveRedactor = redactor
+	sensitiveRedactorMu.Unlock()
+}
+
+// CurrentSensitiveLogWords returns a copy of the active sensitive log keywords.
+func CurrentSensitiveLogWords() []string {
+	sensitiveRedactorMu.RLock()
+	defer sensitiveRedactorMu.RUnlock()
+	return append([]string(nil), defaultSensitiveWords...)
+}
+
+func activeSensitiveRedactor() *SensitiveLogRedactor {
+	sensitiveRedactorMu.RLock()
+	defer sensitiveRedactorMu.RUnlock()
+	return defaultSensitiveRedactor
+}
 
 func RedactSensitiveText(text string) string {
-	return defaultSensitiveRedactor.Redact(text)
+	return activeSensitiveRedactor().Redact(text)
 }
 
 type sensitiveLogWriter struct {
 	mu       sync.Mutex
 	dst      io.Writer
 	redactor *SensitiveLogRedactor
+	live     bool
 }
 
 // NewSensitiveLogWriter wraps dst so every log line written through standard
@@ -98,8 +143,18 @@ func NewSensitiveLogWriter(dst io.Writer, words []string) io.Writer {
 	return &sensitiveLogWriter{dst: dst, redactor: NewSensitiveLogRedactor(words)}
 }
 
+// NewLiveSensitiveLogWriter wraps dst using the process-wide live redactor
+// updated by SetSensitiveLogWords (used by cmd/hiops).
+func NewLiveSensitiveLogWriter(dst io.Writer) io.Writer {
+	return &sensitiveLogWriter{dst: dst, live: true}
+}
+
 func (w *sensitiveLogWriter) Write(p []byte) (int, error) {
-	redacted := w.redactor.Redact(string(p))
+	redactor := w.redactor
+	if w.live {
+		redactor = activeSensitiveRedactor()
+	}
+	redacted := redactor.Redact(string(p))
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if _, err := io.WriteString(w.dst, redacted); err != nil {

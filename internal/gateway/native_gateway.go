@@ -22,6 +22,7 @@ import (
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
+	"hiops/internal/outbound"
 	"hiops/internal/store"
 )
 
@@ -1779,7 +1780,18 @@ func (s *NativeService) callGateway(ctx context.Context, method, dest, call stri
 	if method == "POST" && req.Header.Get("Content-Type") == "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	res, e := s.Client.Do(req)
+	client := s.Client
+	if client == nil {
+		effTimeout := timeout
+		if effTimeout <= 0 {
+			effTimeout = 8 * time.Second
+		}
+		client = outbound.NewClient(nil, outbound.Purpose{
+			Name:       "gateway-upstream",
+			Registered: []string{dest},
+		}, effTimeout, outbound.WithUseLastResponse())
+	}
+	res, e := client.Do(req)
 	if e != nil {
 		return
 	}

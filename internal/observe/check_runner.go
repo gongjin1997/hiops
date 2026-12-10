@@ -31,12 +31,16 @@ type PlatformRunner struct {
 	Now func() time.Time
 }
 
-// DefaultPlatformRunner returns a PlatformRunner configured with production SSRF protection.
+var serviceCheckPurpose = outbound.Purpose{
+	Name:         "service-check",
+	UserSupplied: true,
+}
+
+// DefaultPlatformRunner returns a PlatformRunner configured with production strict user-supplied SSRF protection.
 func DefaultPlatformRunner() *PlatformRunner {
 	return &PlatformRunner{
-		PolicyCheck: outbound.CheckOutboundURLPolicy,
-		Sleep:       contextSleep,
-		Now:         time.Now,
+		Sleep: contextSleep,
+		Now:   time.Now,
 	}
 }
 
@@ -58,7 +62,7 @@ func (r *PlatformRunner) policyCheck(ctx context.Context, rawURL string) error {
 	if r != nil && r.PolicyCheck != nil {
 		return r.PolicyCheck(ctx, rawURL)
 	}
-	return outbound.CheckOutboundURLPolicy(ctx, rawURL)
+	return outbound.CheckPurposeURL(ctx, nil, serviceCheckPurpose, rawURL)
 }
 
 func (r *PlatformRunner) sleep(ctx context.Context, d time.Duration) error {
@@ -243,27 +247,22 @@ func (r *PlatformRunner) runHTTP(ctx context.Context, def CheckDefinition, attem
 		return res
 	}
 
-	transport := &http.Transport{
-		Proxy:               nil,
-		DialContext:         r.safeDialContext(timeout),
-		ForceAttemptHTTP2:   false,
-		DisableKeepAlives:   true,
-		TLSHandshakeTimeout: timeout,
-	}
-	defer transport.CloseIdleConnections()
-
-	client := &http.Client{
-		Transport: transport,
-		Timeout:   timeout,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= maxHTTPCheckRedirects {
-				return errors.New("HTTP 重定向次数过多")
-			}
-			if err := r.policyCheck(req.Context(), req.URL.String()); err != nil {
-				return fmt.Errorf("重定向目标被出站地址防护拦截: %w", err)
-			}
-			return nil
-		},
+	var client *http.Client
+	if r != nil && r.PolicyCheck != nil {
+		tr := &http.Transport{
+			Proxy:               nil,
+			DialContext:         r.safeDialContext(timeout),
+			ForceAttemptHTTP2:   false,
+			DisableKeepAlives:   true,
+			TLSHandshakeTimeout: timeout,
+		}
+		defer tr.CloseIdleConnections()
+		client = outbound.NewClient(nil, serviceCheckPurpose, timeout, outbound.WithCustomTransport(tr))
+	} else {
+		client = outbound.NewClient(nil, serviceCheckPurpose, timeout, outbound.WithDisableKeepAlives(true))
+		if tr, ok := client.Transport.(*http.Transport); ok {
+			defer tr.CloseIdleConnections()
+		}
 	}
 
 	req, err := http.NewRequestWithContext(ctx, def.Config.Method, def.Config.URL, nil)
@@ -284,7 +283,10 @@ func (r *PlatformRunner) runHTTP(ctx context.Context, def CheckDefinition, attem
 	res.DurationMS = time.Since(start).Milliseconds()
 	res.CheckedAt = r.now()
 	if err != nil {
-		if isTimeoutErr(ctx, err) {
+		if errors.Is(err, outbound.ErrDenied) || errors.Is(err, outbound.ErrRedirect) {
+			res.Verdict = VerdictFailed
+			res.Message = "出站地址防护拦截: " + err.Error()
+		} else if isTimeoutErr(ctx, err) {
 			res.Verdict = VerdictTimeout
 			res.Message = "HTTP 检查超时: " + err.Error()
 		} else {

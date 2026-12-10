@@ -20,7 +20,6 @@ import (
 	_ "github.com/lib/pq"
 	"hiops/internal/app"
 	"hiops/internal/conf"
-	"hiops/internal/httpx"
 	"hiops/internal/software"
 	"hiops/internal/web"
 )
@@ -54,7 +53,6 @@ func Run(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	log.SetOutput(httpx.NewSensitiveLogWriter(os.Stderr, httpx.ParseSensitiveLogWords(cfg.Security.SensitiveWords)))
 	software.SetStagingDirectory(cfg.Software.StageDir)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

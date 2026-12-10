@@ -57,8 +57,8 @@ func TestPeriodicServiceCheckExecutionMetricsAndIncidentAlertPostgres(t *testing
 	}, nil, http.StatusOK, nil))
 	// Allow local test server in outbound policy for this test.
 	identityRequest(t, h, http.MethodPut, "/api/v1/system/settings/security", map[string]any{
-		"outboundStrict":    false,
-		"outboundAllowlist": []string{},
+		"outboundStrict":    true,
+		"outboundAllowlist": []string{"127.0.0.1"},
 	}, admin, http.StatusOK, nil)
 
 	var created observe.CheckDefinition
@@ -186,8 +186,8 @@ func TestEngineeringCheckDelayAttemptsIntervalAndNonBlockingQueuePostgres(t *tes
 		"username": "admin", "password": "Sched-Eng!2026",
 	}, nil, http.StatusOK, nil))
 	identityRequest(t, h, http.MethodPut, "/api/v1/system/settings/security", map[string]any{
-		"outboundStrict":    false,
-		"outboundAllowlist": []string{},
+		"outboundStrict":    true,
+		"outboundAllowlist": []string{"127.0.0.1"},
 	}, admin, http.StatusOK, nil)
 
 	// Seed two separate engineering projects in the SAME environment ("main").

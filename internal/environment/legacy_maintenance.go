@@ -56,9 +56,27 @@ func (s *Service) processLegacyMaintenance(ctx context.Context) (bool, error) {
 
 func (s *Service) maintainLegacyDataAt(ctx context.Context, now time.Time) (bool, error) {
 	config := s.Maintenance
+	if rt, presence, err := ReadRuntimeSettings(ctx, s.DB); err == nil {
+		if presence.MaintenanceTimezone {
+			if loc, lErr := time.LoadLocation(rt.MaintenanceTimezone); lErr == nil {
+				config.Zone = loc
+			}
+		}
+		if presence.OperationLogDays {
+			config.LogDays = rt.OperationLogDays
+			config.LogDaysSet = true
+		}
+		if presence.ParameterArchiveMonths {
+			config.ArchiveMonths = rt.ParameterArchiveMonths
+		}
+	}
 	zone := config.Zone
 	if zone == nil {
-		zone = time.Local
+		if loc, err := time.LoadLocation(DefaultMaintenanceTimezone); err == nil {
+			zone = loc
+		} else {
+			zone = time.Local
+		}
 	}
 	now = now.In(zone)
 	done := false

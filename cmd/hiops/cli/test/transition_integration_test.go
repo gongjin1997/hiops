@@ -333,7 +333,12 @@ func TestDBAPICallRulesSendAPIThroughYAML(t *testing.T) {
 		t.Fatalf("expected save rejection when URL does not match any API call rule: %+v", unmatchedOut)
 	}
 
-	// 2. Register a DB-backed HMAC-SHA256 API call rule via /api/v1 (secret encrypted at rest).
+	// 2. Allowlist local test fixture IP (user-supplied sendAPI targets are always strict per P4-15)
+	//    and register a DB-backed HMAC-SHA256 API call rule via /api/v1 (secret encrypted at rest).
+	doJSON(t, client, http.MethodPut, httpSrv.URL+"/api/v1/system/settings/security", map[string]any{
+		"outboundStrict":    true,
+		"outboundAllowlist": []string{"127.0.0.1"},
+	}, http.StatusOK)
 	const hmacSecret = "hiops-db-rule-super-secret"
 	createdRule := doJSON(t, client, http.MethodPost, httpSrv.URL+"/api/v1/environments/main/api-call-rules", map[string]any{
 		"name":        "deploy-notify",
