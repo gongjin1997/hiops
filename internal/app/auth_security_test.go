@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
+	"hiops/internal/delivery"
 	"hiops/internal/iam"
 )
 
@@ -214,7 +215,7 @@ func TestAuthTOTPMFAAndAdminEnforcement(t *testing.T) {
 	db := openTestDB(t)
 	s, err := New(context.Background(), db, Options{
 		AdminPassword: "MFAAdmin-Pass!2026",
-		Delivery:      Options{}.Delivery,
+		Delivery:      delivery.Options{CredentialKey: strings.Repeat("6a", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -561,7 +562,10 @@ func TestAuthSessionPolicyAndStrictCSRF(t *testing.T) {
 
 func TestAuthOIDCSSOWithLocalMockIdP(t *testing.T) {
 	db := openTestDB(t)
-	s, err := New(context.Background(), db, Options{AdminPassword: "SSOAdmin-Pass!2026"})
+	s, err := New(context.Background(), db, Options{
+		AdminPassword: "SSOAdmin-Pass!2026",
+		Delivery:      delivery.Options{CredentialKey: strings.Repeat("6b", 32)},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -730,7 +734,10 @@ func TestAuthOIDCSSOWithLocalMockIdP(t *testing.T) {
 
 func TestAuthLDAPSSOWithLocalMockServer(t *testing.T) {
 	db := openTestDB(t)
-	s, err := New(context.Background(), db, Options{AdminPassword: "LDAPAdmin-Pass!2026"})
+	s, err := New(context.Background(), db, Options{
+		AdminPassword: "LDAPAdmin-Pass!2026",
+		Delivery:      delivery.Options{CredentialKey: strings.Repeat("6c", 32)},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

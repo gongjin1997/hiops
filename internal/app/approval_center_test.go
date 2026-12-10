@@ -18,6 +18,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/objectstore"
+	"hiops/internal/ops"
 )
 
 // simulatedPublicWebhookTarget maps a public documentation IP (93.184.216.34:<port>) to an
@@ -448,13 +449,51 @@ VALUES
 	publicURL, whCfg := simulatedPublicWebhookTarget(t, testSrv, 250*time.Millisecond)
 	s.approvalWebhookHTTP = whCfg
 
+	var saveAutoResp struct {
+		Items []approval.ApprovalChannelView `json:"items"`
+	}
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/approval-channels", map[string]any{
 		"items": []map[string]any{
-			{"id": "ch-redir-priv", "kind": "webhook", "name": "跳转内网", "target": publicURL + "/redirect-private", "enabled": true},
-			{"id": "ch-redir-loop", "kind": "webhook", "name": "跳转回环", "target": publicURL + "/redirect-loopback", "enabled": true},
-			{"id": "ch-hang", "kind": "webhook", "name": "挂起目标", "target": publicURL + "/hang", "enabled": true},
+			{"id": "ch-redir-priv", "kind": "webhook", "name": "跳转内网", "target": publicURL + "/redirect-private?access_token=top-secret-1", "enabled": true},
+			{"id": "ch-redir-loop", "kind": "webhook", "name": "跳转回环", "target": publicURL + "/redirect-loopback?access_token=top-secret-2", "enabled": true},
+			{"id": "ch-hang", "kind": "webhook", "name": "挂起目标", "target": publicURL + "/hang?access_token=top-secret-3", "enabled": true},
 		},
-	}, admin, 200, nil)
+	}, admin, 200, &saveAutoResp)
+	// Audit §4.1a: auto-generated webhook secrets are displayed ONCE on initial creation.
+	for _, ch := range saveAutoResp.Items {
+		if !ch.HasSecret || ch.Secret != "" || len(ch.GeneratedSecret) != 64 {
+			t.Fatalf("expected one-time 64-hex generatedSecret on auto-created webhook channel: %+v", ch)
+		}
+	}
+	// Subsequent GET must NEVER expose secret or generatedSecret.
+	var listAdminResp struct {
+		Items []approval.ApprovalChannelView `json:"items"`
+	}
+	identityRequest(t, h, "GET", "/api/v1/environments/main/approval-channels", nil, admin, 200, &listAdminResp)
+	for _, ch := range listAdminResp.Items {
+		if ch.Secret != "" || ch.GeneratedSecret != "" {
+			t.Fatalf("GET /approval-channels leaked secret: %+v", ch)
+		}
+		if !strings.Contains(ch.Target, "access_token=") {
+			t.Fatalf("env_admin should see full unmasked webhook target URL, got %+v", ch)
+		}
+	}
+	// Subsequent PUT without rotating secret preserves existing secret and does NOT emit generatedSecret.
+	var reSaveResp struct {
+		Items []approval.ApprovalChannelView `json:"items"`
+	}
+	identityRequest(t, h, "PUT", "/api/v1/environments/main/approval-channels", map[string]any{
+		"items": []map[string]any{
+			{"id": "ch-redir-priv", "kind": "webhook", "name": "跳转内网", "target": publicURL + "/redirect-private?access_token=top-secret-1", "enabled": true},
+			{"id": "ch-redir-loop", "kind": "webhook", "name": "跳转回环", "target": publicURL + "/redirect-loopback?access_token=top-secret-2", "enabled": true},
+			{"id": "ch-hang", "kind": "webhook", "name": "挂起目标", "target": publicURL + "/hang?access_token=top-secret-3", "enabled": true},
+		},
+	}, admin, 200, &reSaveResp)
+	for _, ch := range reSaveResp.Items {
+		if ch.GeneratedSecret != "" || ch.Secret != "" || !ch.HasSecret {
+			t.Fatalf("re-saving existing webhook channel must preserve secret without re-echoing: %+v", ch)
+		}
+	}
 
 	// Submit approval — MUST return immediately despite hanging webhook target!
 	start := time.Now()
@@ -494,5 +533,56 @@ VALUES
 		if (d.ChannelID == "ch-redir-priv" || d.ChannelID == "ch-redir-loop") && !strings.Contains(d.LastError, "重定向") {
 			t.Fatalf("expected redirect rejection error for %s, got %q", d.ChannelID, d.LastError)
 		}
+		if !strings.Contains(d.TargetURL, "access_token=") {
+			t.Fatalf("env_admin should see full delivery targetUrl, got %q", d.TargetURL)
+		}
 	}
+
+	// Audit §4.1b: read-only roles (env_viewer / env_operator without env.policy:write) MUST see masked URLs (query stripped).
+	viewer := grantProjectionUser(t, h, admin, "main", "wh-mask-viewer", "viewer")
+	viewerCookie := loginProjectionUser(t, h, viewer.Username)
+	var viewerChannels struct {
+		Items []approval.ApprovalChannelView `json:"items"`
+	}
+	identityRequest(t, h, "GET", "/api/v1/environments/main/approval-channels", nil, viewerCookie, 200, &viewerChannels)
+	for _, ch := range viewerChannels.Items {
+		if strings.Contains(ch.Target, "access_token") || strings.Contains(ch.Target, "?") {
+			t.Fatalf("env_viewer leaked webhook token query in channel target: %q", ch.Target)
+		}
+		if !strings.HasPrefix(ch.Target, publicURL+"/") {
+			t.Fatalf("masked webhook channel target lost scheme/host/path: %q", ch.Target)
+		}
+	}
+	var viewerDeliveries struct {
+		Items []approval.WebhookDeliveryView `json:"items"`
+	}
+	identityRequest(t, h, "GET", "/api/v1/environments/main/approval-channels/deliveries", nil, viewerCookie, 200, &viewerDeliveries)
+	if len(viewerDeliveries.Items) != 3 {
+		t.Fatalf("expected 3 viewer delivery records, got %d", len(viewerDeliveries.Items))
+	}
+	for _, d := range viewerDeliveries.Items {
+		if strings.Contains(d.TargetURL, "access_token") || strings.Contains(d.TargetURL, "?") {
+			t.Fatalf("env_viewer leaked webhook token query in delivery targetUrl: %q", d.TargetURL)
+		}
+		if !strings.HasPrefix(d.TargetURL, publicURL+"/") {
+			t.Fatalf("masked webhook delivery targetUrl lost scheme/host/path: %q", d.TargetURL)
+		}
+	}
+
+	// Issue 11: Empty CredentialKey MUST fail explicitly (never generate ephemeral master keys).
+	if _, err := ops.EnsureNodeScriptSigningKey(ctx, db, "", "main", "missing-node"); err == nil || !strings.Contains(err.Error(), "HIOPS_SECURITY_CREDENTIAL_KEY_FILE") {
+		t.Fatalf("expected EnsureNodeScriptSigningKey with empty CredentialKey to fail explicitly, got %v", err)
+	}
+	noKeySrv, err := New(ctx, openTestDB(t), Options{AdminPassword: "NoKey-Pass!2026"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	noKeySrv.approvalWebhookHTTP = whCfg
+	noKeyH := noKeySrv.Handler(nil)
+	noKeyAdmin := identityCookie(identityRequest(t, noKeyH, "POST", "/api/v1/login", map[string]string{
+		"username": "admin", "password": "NoKey-Pass!2026",
+	}, nil, 200, nil))
+	identityRequest(t, noKeyH, "PUT", "/api/v1/environments/main/approval-channels", map[string]any{
+		"items": []map[string]any{{"kind": "webhook", "name": "无密钥测试", "target": publicURL + "/nokey", "enabled": true}},
+	}, noKeyAdmin, 500, nil)
 }

@@ -10,20 +10,28 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"hiops/internal/agent"
 	"hiops/internal/agentproto"
+	"hiops/internal/delivery"
 	"hiops/internal/httpx"
 )
 
 func TestNodeSupervisorInstallsUpgradesRollsBackPostgres(t *testing.T) {
+	oldMask := syscall.Umask(0077)
+	t.Cleanup(func() { syscall.Umask(oldMask) })
 	db := environmentTestDB(t)
 	t.Setenv("HIOPS_AGENT_REPORT_INVENTORY", "1")
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	s, err := New(ctx, db, Options{AdminPassword: testEnvironmentPassword})
+	s, err := New(ctx, db, Options{
+		AdminPassword: testEnvironmentPassword,
+		Delivery:      delivery.Options{CredentialKey: strings.Repeat("7d", 32)},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

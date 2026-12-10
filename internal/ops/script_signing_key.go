@@ -6,9 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"hiops/internal/agentproto"
@@ -34,30 +32,18 @@ CREATE TABLE IF NOT EXISTS ops_env_script_registry_state(
 );
 `
 
-var (
-	ephemeralScriptCredKeyOnce sync.Once
-	ephemeralScriptCredKeyHex  string
-)
-
-// effectiveScriptCredentialKey returns the configured platform CredentialKey (32-byte hex),
-// or a process-ephemeral random 32-byte key strictly for isolated test processes that do not
-// set Delivery.CredentialKey. It NEVER derives key material from database contents.
+// effectiveScriptCredentialKey requires an explicitly configured 32-byte hex CredentialKey.
+// Ephemeral/random fallback master keys are forbidden because they make persisted per-node
+// signing keys permanently unreadable across restarts (Audit Issue 11).
 func effectiveScriptCredentialKey(configured string) (string, error) {
 	key := strings.TrimSpace(configured)
-	if key != "" {
-		if err := objectstore.ValidateCredentialKey(key); err != nil {
-			return "", err
-		}
-		return key, nil
+	if key == "" {
+		return "", errors.New("未配置凭据密钥，请配置 security.credential_key_file / HIOPS_SECURITY_CREDENTIAL_KEY_FILE（64 位十六进制）")
 	}
-	ephemeralScriptCredKeyOnce.Do(func() {
-		var buf [32]byte
-		if _, err := rand.Read(buf[:]); err != nil {
-			panic(fmt.Sprintf("hiops: failed to generate ephemeral script signing master key: %v", err))
-		}
-		ephemeralScriptCredKeyHex = hex.EncodeToString(buf[:])
-	})
-	return ephemeralScriptCredKeyHex, nil
+	if err := objectstore.ValidateCredentialKey(key); err != nil {
+		return "", err
+	}
+	return key, nil
 }
 
 func nodeScriptKeyOwner(nodeID string) string {

@@ -344,7 +344,7 @@ SELECT p.relname, c.relname
 FROM pg_inherits i
 JOIN pg_class p ON p.oid = i.inhparent
 JOIN pg_class c ON c.oid = i.inhrelid
-WHERE p.relname IN ('audit_platform_logs', 'audit_env_events')
+WHERE p.oid IN (to_regclass('audit_platform_logs'), to_regclass('audit_env_events'))
   AND p.relkind = 'p'
 ORDER BY c.relname`)
 	if err != nil {

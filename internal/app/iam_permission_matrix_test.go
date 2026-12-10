@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"hiops/internal/delivery"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 )
@@ -101,6 +102,7 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 	s, err := New(context.Background(), db, Options{
 		AdminPassword:         "matrix-admin-password-01",
 		EnrollmentAgentBinary: agentBin,
+		Delivery:              delivery.Options{CredentialKey: strings.Repeat("8d", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)

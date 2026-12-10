@@ -12,11 +12,12 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/objectstore"
 	"hiops/internal/store"
 )
@@ -89,27 +90,49 @@ type WebhookHTTPConfig struct {
 	Client      *http.Client
 }
 
-var (
-	ephemeralApprovalCredKeyOnce sync.Once
-	ephemeralApprovalCredKeyHex  string
-)
-
+// effectiveApprovalCredentialKey requires an explicitly configured 32-byte hex CredentialKey.
+// Ephemeral/random fallback master keys are forbidden (Audit Issue 11).
 func effectiveApprovalCredentialKey(configured string) (string, error) {
 	key := strings.TrimSpace(configured)
-	if key != "" {
-		if err := objectstore.ValidateCredentialKey(key); err != nil {
-			return "", err
-		}
-		return key, nil
+	if key == "" {
+		return "", errors.New("未配置凭据密钥，请配置 security.credential_key_file / HIOPS_SECURITY_CREDENTIAL_KEY_FILE（64 位十六进制）")
 	}
-	ephemeralApprovalCredKeyOnce.Do(func() {
-		var buf [32]byte
-		if _, err := rand.Read(buf[:]); err != nil {
-			panic(fmt.Sprintf("hiops: failed to generate ephemeral approval credential key: %v", err))
-		}
-		ephemeralApprovalCredKeyHex = hex.EncodeToString(buf[:])
+	if err := objectstore.ValidateCredentialKey(key); err != nil {
+		return "", err
+	}
+	return key, nil
+}
+
+// maskWebhookTargetURL strips query parameters, fragments, and userinfo from webhook URLs
+// so read-only roles cannot extract embedded webhook tokens (Audit §4.1b).
+func maskWebhookTargetURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return trimmed
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	return u.String()
+}
+
+func (s *Service) canReadUnmaskedWebhookTarget(r *http.Request, project string, actor httpx.Actor) bool {
+	if actor.Role == "admin" {
+		return true
+	}
+	dec, err := iam.Evaluate(r.Context(), s.DB, iam.AuthzRequest{
+		SubjectType: iam.RequestSubjectType(r.Context()),
+		SubjectID:   actor.ID,
+		Permission:  iam.PermEnvPolicyWrite,
+		ScopeType:   iam.ScopeEnvironment,
+		EnvID:       project,
 	})
-	return ephemeralApprovalCredKeyHex, nil
+	return err == nil && dec.Allowed
 }
 
 func webhookChannelSecretOwner(channelID string) string {
@@ -360,10 +383,12 @@ func (s *Service) RunWebhookDeliveries(ctx context.Context) {
 }
 
 func (s *Service) handleListWebhookDeliveries(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	actor, ok := s.ProjectAuth(w, r, "viewer")
+	if !ok {
 		return
 	}
 	project := r.PathValue("project")
+	unmasked := s.canReadUnmaskedWebhookTarget(r, project, actor)
 	statusFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("status")))
 	rows, err := s.DB.QueryContext(r.Context(), `
 SELECT id, channel_id, approval_type, approval_id, event, target_url, status,
@@ -387,6 +412,9 @@ LIMIT 100`, project, statusFilter)
 			&v.LastStatusCode, &v.LastError, &v.CreatedAt, &v.UpdatedAt, &deliveredAt); err != nil {
 			httpx.InternalError(w, err)
 			return
+		}
+		if !unmasked {
+			v.TargetURL = maskWebhookTargetURL(v.TargetURL)
 		}
 		if deliveredAt.Valid {
 			t := deliveredAt.Time

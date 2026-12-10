@@ -57,7 +57,10 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 	tcpPort := tcpLn.Addr().(*net.TCPAddr).Port
 
 	// Server configured with ZERO external providers (no Dialing, no IaCProvider).
-	s, err := New(ctx, db, Options{AdminPassword: testEnvironmentPassword})
+	s, err := New(ctx, db, Options{
+		AdminPassword: testEnvironmentPassword,
+		Delivery:      delivery.Options{CredentialKey: strings.Repeat("8c", 32)},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

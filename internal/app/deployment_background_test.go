@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/delivery"
 	"hiops/internal/store"
 	"net/url"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -182,7 +184,11 @@ func runDeploymentSchedulerProcess(t *testing.T, schema string) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	server, err := New(ctx, db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: dsn})
+	server, err := New(ctx, db, Options{
+		AdminPassword:  testEnvironmentPassword,
+		EnvironmentDSN: dsn,
+		Delivery:       delivery.Options{CredentialKey: strings.Repeat("5c", 32)},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

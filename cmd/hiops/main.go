@@ -83,8 +83,14 @@ func run(args []string, stdout io.Writer) error {
 		defer os.Unsetenv("TMPDIR")
 	}
 
-	if sec.DatabaseURL == "" {
-		return errors.New("请配置 database.url_file / HIOPS_DATABASE_URL_FILE（或不含密码的 database.url / HIOPS_DATABASE_URL）")
+	if mode == "migrate" {
+		if sec.DatabaseURL == "" {
+			return errors.New("请配置 database.url_file / HIOPS_DATABASE_URL_FILE（或不含密码的 database.url / HIOPS_DATABASE_URL）")
+		}
+	} else {
+		if err := conf.ValidateRequiredForRun(cfg, sec); err != nil {
+			return err
+		}
 	}
 	options, err := configuredPlatform(cfg, sec)
 	if err != nil {

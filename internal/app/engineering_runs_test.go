@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/delivery"
 	"hiops/internal/deploy"
 	"hiops/internal/observe"
 	"hiops/internal/store"
@@ -31,7 +32,11 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 		_, _ = w.Write([]byte("service-healthy"))
 	}))
 	defer healthSrv.Close()
-	opts := Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")}
+	opts := Options{
+		AdminPassword:  testEnvironmentPassword,
+		EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"),
+		Delivery:       delivery.Options{CredentialKey: strings.Repeat("8b", 32)},
+	}
 	s, e := New(ctx, db, opts)
 	if e != nil {
 		t.Fatal(e)
@@ -200,7 +205,7 @@ func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 	config := "priority=engineering\n"
 	nodeToken := strings.Repeat("25", 32)
 	exec("INSERT INTO nodes(id,project_id,name,environment,address,token_hash) VALUES('engineering-node','main','原工程目标','staging','fixture',$1)", releaseHash([]byte(nodeToken)))
-	exec("INSERT INTO "+store.LegacyTablePrefix+"config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('eng-key','main','main','staging','staging','Engineering settings','release',1)")
+	exec("INSERT INTO " + store.LegacyTablePrefix + "config_file(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('eng-key','main','main','staging','staging','Engineering settings','release',1)")
 	exec("INSERT INTO "+store.LegacyTablePrefix+"config_revision(file_id,revision,version_id,contents,content_encoding) VALUES('eng-key',1,'eng-config',convert_to($1,'UTF8'),'utf8')", config)
 	exec("INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES('eng-artifact','main','main','release','engineering','1','payload',$1,octet_length($2::bytea),'inline','inline://eng-artifact','Release',$2::bytea)", releaseHash(artifact), artifact)
 	exec("INSERT INTO legacy_deploy_project(id,name,version) VALUES('eng','工程','1')")

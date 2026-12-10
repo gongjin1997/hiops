@@ -153,13 +153,14 @@ type ApprovalNotificationView struct {
 }
 
 type ApprovalChannelView struct {
-	ID        string `json:"id"`
-	Kind      string `json:"kind"`
-	Name      string `json:"name"`
-	Target    string `json:"target"`
-	Enabled   bool   `json:"enabled"`
-	HasSecret bool   `json:"hasSecret,omitempty"`
-	Secret    string `json:"secret,omitempty"`
+	ID              string `json:"id"`
+	Kind            string `json:"kind"`
+	Name            string `json:"name"`
+	Target          string `json:"target"`
+	Enabled         bool   `json:"enabled"`
+	HasSecret       bool   `json:"hasSecret,omitempty"`
+	Secret          string `json:"secret,omitempty"`
+	GeneratedSecret string `json:"generatedSecret,omitempty"`
 }
 
 func (s *Service) registerApprovalCenterRoutes(m *http.ServeMux) {
@@ -1276,10 +1277,12 @@ WHERE project_id=$1 AND id=$2 AND recipient_id=$3`, project, id, actor.ID)
 }
 
 func (s *Service) handleListApprovalChannels(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	actor, ok := s.ProjectAuth(w, r, "viewer")
+	if !ok {
 		return
 	}
 	project := r.PathValue("project")
+	unmasked := s.canReadUnmaskedWebhookTarget(r, project, actor)
 	rows, err := s.DB.QueryContext(r.Context(), `
 SELECT id, kind, name, target, enabled, (secret_enc IS NOT NULL AND octet_length(secret_enc) > 0)
 FROM approval_notification_channels WHERE project_id=$1 ORDER BY kind, name`, project)
@@ -1294,6 +1297,9 @@ FROM approval_notification_channels WHERE project_id=$1 ORDER BY kind, name`, pr
 		if err := rows.Scan(&v.ID, &v.Kind, &v.Name, &v.Target, &v.Enabled, &v.HasSecret); err != nil {
 			httpx.InternalError(w, err)
 			return
+		}
+		if v.Kind == "webhook" && !unmasked {
+			v.Target = maskWebhookTargetURL(v.Target)
 		}
 		out = append(out, v)
 	}
@@ -1376,6 +1382,7 @@ func (s *Service) handleSaveApprovalChannels(w http.ResponseWriter, r *http.Requ
 	}
 	for i := range in.Items {
 		it := &in.Items[i]
+		it.GeneratedSecret = ""
 		var secretEnc []byte
 		if it.Kind == "webhook" {
 			if it.Secret != "" {
@@ -1397,6 +1404,8 @@ func (s *Service) handleSaveApprovalChannels(w http.ResponseWriter, r *http.Requ
 					httpx.InternalError(w, err)
 					return
 				}
+				// Display auto-generated secret ONCE in the creation response so the receiver can configure HMAC verification (Audit §4.1a).
+				it.GeneratedSecret = generated
 			}
 			it.HasSecret = len(secretEnc) > 0
 			it.Secret = ""

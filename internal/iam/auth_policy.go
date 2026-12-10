@@ -5,7 +5,6 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
@@ -147,7 +146,10 @@ FROM iam_auth_settings WHERE id='default'`).
 }
 
 func (s *Service) sealSecret(plaintext []byte) ([]byte, error) {
-	key := s.derivedSecretKey()
+	key, err := s.derivedSecretKey()
+	if err != nil {
+		return nil, err
+	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
@@ -164,7 +166,10 @@ func (s *Service) sealSecret(plaintext []byte) ([]byte, error) {
 }
 
 func (s *Service) openSecret(ciphertext []byte) ([]byte, error) {
-	key := s.derivedSecretKey()
+	key, err := s.derivedSecretKey()
+	if err != nil {
+		return nil, err
+	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
@@ -180,18 +185,15 @@ func (s *Service) openSecret(ciphertext []byte) ([]byte, error) {
 	return gcm.Open(nil, nonce, body, nil)
 }
 
-func (s *Service) derivedSecretKey() []byte {
+func (s *Service) derivedSecretKey() ([]byte, error) {
 	raw := strings.TrimSpace(s.CredentialKey)
-	if raw != "" {
-		if decoded, err := hex.DecodeString(raw); err == nil && len(decoded) == 32 {
-			return decoded
-		}
-		sum := sha256.Sum256([]byte("hiops:iam:secret:" + raw))
-		return sum[:]
+	if raw == "" {
+		return nil, errors.New("未配置凭据密钥，请配置 security.credential_key_file / HIOPS_SECURITY_CREDENTIAL_KEY_FILE（64 位十六进制）")
 	}
-	// Deterministic fallback only for isolated unit tests that don't configure CredentialKey.
-	sum := sha256.Sum256([]byte("hiops:iam:dev-ephemeral:" + s.LegacyProject()))
-	return sum[:]
+	if decoded, err := hex.DecodeString(raw); err == nil && len(decoded) == 32 {
+		return decoded, nil
+	}
+	return nil, errors.New("凭据密钥格式无效，需为 64 位十六进制（32 字节）密钥")
 }
 
 func clientIP(r *http.Request) string {

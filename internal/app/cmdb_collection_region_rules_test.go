@@ -6,19 +6,24 @@ import (
 	"net/http/httptest"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"hiops/internal/agent"
 	"hiops/internal/cmdb"
+	"hiops/internal/delivery"
 )
 
 func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 	db := environmentTestDB(t)
 	ctx := context.Background()
 
-	s, err := New(ctx, db, Options{AdminPassword: testEnvironmentPassword})
+	s, err := New(ctx, db, Options{
+		AdminPassword: testEnvironmentPassword,
+		Delivery:      delivery.Options{CredentialKey: strings.Repeat("8a", 32)},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

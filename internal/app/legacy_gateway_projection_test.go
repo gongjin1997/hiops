@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,6 +26,9 @@ func projectionServer(t *testing.T, options Options) (*Server, http.Handler) {
 	db := environmentTestDB(t)
 	options.AdminPassword = testEnvironmentPassword
 	options.EnvironmentDSN = os.Getenv("HIOPS_TEST_DATABASE_URL")
+	if strings.TrimSpace(options.Delivery.CredentialKey) == "" {
+		options.Delivery.CredentialKey = strings.Repeat("5c", 32)
+	}
 	s, err := New(t.Context(), db, options)
 	if err != nil {
 		t.Fatal(err)

@@ -9,11 +9,13 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"hiops/internal/agent"
+	"hiops/internal/delivery"
 	"hiops/internal/httpx"
 )
 
@@ -21,7 +23,10 @@ func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
 	db := environmentTestDB(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	s, err := New(ctx, db, Options{AdminPassword: testEnvironmentPassword})
+	s, err := New(ctx, db, Options{
+		AdminPassword: testEnvironmentPassword,
+		Delivery:      delivery.Options{CredentialKey: strings.Repeat("8e", 32)},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

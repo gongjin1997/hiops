@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"hiops/internal/conf"
@@ -21,6 +22,8 @@ func writeTempSecret(t *testing.T, name, value string) string {
 }
 
 func TestServiceConfigurationErrorReleasesStagingDirectory(t *testing.T) {
+	oldMask := syscall.Umask(0077)
+	t.Cleanup(func() { syscall.Umask(oldMask) })
 	dir := t.TempDir()
 	t.Setenv("HIOPS_SOFTWARE_STAGE_DIR", dir)
 	t.Setenv("TMPDIR", "")
@@ -129,6 +132,13 @@ func TestAdminConfigCheckFailsWhenRequiredFieldsMissing(t *testing.T) {
 	}
 	if err := run([]string{"admin", "config", "check", "--config", onlyDBYAML}, &out); err == nil || !strings.Contains(err.Error(), "HIOPS_SECURITY_CREDENTIAL_KEY_FILE") {
 		t.Fatalf("expected missing credential key error, got: %v", err)
+	}
+	// Issue 11: serve, api, and worker startup MUST also refuse to start without credential_key_file.
+	for _, mode := range []string{"serve", "api", "worker"} {
+		out.Reset()
+		if err := run([]string{mode, "--config", onlyDBYAML}, &out); err == nil || !strings.Contains(err.Error(), "HIOPS_SECURITY_CREDENTIAL_KEY_FILE") {
+			t.Fatalf("expected %s startup without credential key to fail with config hint, got: %v", mode, err)
+		}
 	}
 }
 
