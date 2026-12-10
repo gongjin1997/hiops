@@ -1,4 +1,4 @@
-package objectstore
+package objectstore_test
 
 import (
 	"crypto/hmac"
@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"hiops/internal/objectstore"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -20,11 +21,11 @@ func TestCopyObjectAtVersionSignedReceipts(t *testing.T) {
 		want   error
 	}{
 		{"proper XML", 200, "<CopyObjectResult><ETag>&quot;good&quot;</ETag></CopyObjectResult>", nil},
-		{"embedded error", 200, "<Error><Code>AccessDenied</Code><Message>private</Message></Error>", ErrObjectCopyRejected},
-		{"embedded conflict", 200, "<Error><Code>PreconditionFailed</Code></Error>", ErrObjectVersionChanged},
-		{"bad condition", 412, "", ErrObjectVersionChanged},
-		{"invalid receipt", 200, "", ErrObjectCopyUnconfirmed},
-		{"unsupported server", 501, "<Error><Code>NotImplemented</Code></Error>", ErrObjectConditionUnsupported},
+		{"embedded error", 200, "<Error><Code>AccessDenied</Code><Message>private</Message></Error>", objectstore.ErrObjectCopyRejected},
+		{"embedded conflict", 200, "<Error><Code>PreconditionFailed</Code></Error>", objectstore.ErrObjectVersionChanged},
+		{"bad condition", 412, "", objectstore.ErrObjectVersionChanged},
+		{"invalid receipt", 200, "", objectstore.ErrObjectCopyUnconfirmed},
+		{"unsupported server", 501, "<Error><Code>NotImplemented</Code></Error>", objectstore.ErrObjectConditionUnsupported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -42,8 +43,8 @@ func TestCopyObjectAtVersionSignedReceipts(t *testing.T) {
 				_, _ = fmt.Fprint(w, tc.xml)
 			}))
 			defer server.Close()
-			store := ObjectStore{Endpoint: server.URL, AccessKey: "fixture", SecretKey: "synthetic-secret"}
-			err := store.CopyObjectAtVersion(t.Context(), "src", "版本 +%/冲印.tar", "dst", "out/字 +%.tar", "\"source\"", ObjectVersion{Exists: true, ETag: "\"target\""})
+			store := objectstore.ObjectStore{Endpoint: server.URL, AccessKey: "fixture", SecretKey: "synthetic-secret"}
+			err := store.CopyObjectAtVersion(t.Context(), "src", "版本 +%/冲印.tar", "dst", "out/字 +%.tar", "\"source\"", objectstore.ObjectVersion{Exists: true, ETag: "\"target\""})
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("got %v want %v", err, tc.want)
 			}

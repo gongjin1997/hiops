@@ -17,7 +17,7 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
 	"hiops/internal/gateway"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -171,7 +171,7 @@ DELETE FROM relay_schema_versions WHERE version>72`)
 			docID, docID, time.Now().Format("20060102"), id); err != nil {
 			t.Fatal(err)
 		}
-		ciphertext, err := objectstore.SealCredential(key, "config/"+docID, "environment: "+id)
+		ciphertext, err := keyring.SealCredential(key, "config/"+docID, "environment: "+id)
 		if err != nil {
 			t.Fatal(err)
 		}

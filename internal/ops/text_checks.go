@@ -10,7 +10,7 @@ import (
 
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 )
 
 const EncryptPath = httpx.LegacyPrefix + "/model/api/common/encrypt"
@@ -39,15 +39,15 @@ func (s opsService) protectText(w http.ResponseWriter, r *http.Request) {
 	out := wire.Response{Code: "5000", Message: "message不能为空", Data: []any{}}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&in); err == nil && strings.TrimSpace(in.Message) != "" {
 		value := in.Message
-		if !strings.HasPrefix(value, objectstore.SM4ValuePrefix) && !strings.HasPrefix(value, objectstore.AESValuePrefix) {
+		if !strings.HasPrefix(value, keyring.SM4ValuePrefix) && !strings.HasPrefix(value, keyring.AESValuePrefix) {
 			var err error
 			if s.useSM4 {
-				value, err = objectstore.EncryptSM4Value(in.Message, s.sm4Key)
+				value, err = keyring.EncryptSM4Value(in.Message, s.sm4Key)
 			} else {
 				var key []byte
 				key, err = hex.DecodeString(s.configKey)
 				if err == nil {
-					value, err = objectstore.EncryptValue(in.Message, key)
+					value, err = keyring.EncryptValue(in.Message, key)
 				}
 			}
 			if err != nil {

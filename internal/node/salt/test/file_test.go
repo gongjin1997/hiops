@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"hiops/internal/node/salt"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 )
 
 const (
@@ -30,7 +30,7 @@ const (
 func fileTestTarget(t *testing.T, endpoint, username, password string, options ...salt.BackendOption) (*salt.SaltBackend, salt.SaltTarget) {
 	t.Helper()
 	key := strings.Repeat("39", 32)
-	sealed, err := objectstore.SealCredential(key, "master/main/12", password)
+	sealed, err := keyring.SealCredential(key, "master/main/12", password)
 	if err != nil {
 		t.Fatal(err)
 	}

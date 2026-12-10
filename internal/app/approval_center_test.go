@@ -17,12 +17,12 @@ import (
 	"hiops/internal/delivery"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
-	"hiops/internal/objectstore"
+	"hiops/internal/outbound"
 	"hiops/internal/ops"
 )
 
 // simulatedPublicWebhookTarget maps a public documentation IP (93.184.216.34:<port>) to an
-// in-process httptest.Server while keeping the REAL objectstore.NewSafeOutboundClient
+// in-process httptest.Server while keeping the REAL outbound.NewSafeOutboundClient
 // (real CheckRedirect blocking redirects and real SafeOutboundDialContext for all other IPs).
 func simulatedPublicWebhookTarget(t *testing.T, srv *httptest.Server, timeout time.Duration) (string, *approval.WebhookHTTPConfig) {
 	t.Helper()
@@ -35,7 +35,7 @@ func simulatedPublicWebhookTarget(t *testing.T, srv *httptest.Server, timeout ti
 		t.Fatal(err)
 	}
 	publicHostPort := net.JoinHostPort("93.184.216.34", port)
-	client := objectstore.NewSafeOutboundClient(timeout, true, false)
+	client := outbound.NewSafeOutboundClient(timeout, true, false)
 	realDial := client.Transport.(*http.Transport).DialContext
 	client.Transport.(*http.Transport).DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if addr == publicHostPort {
@@ -44,7 +44,7 @@ func simulatedPublicWebhookTarget(t *testing.T, srv *httptest.Server, timeout ti
 		return realDial(ctx, network, addr)
 	}
 	return "http://" + publicHostPort, &approval.WebhookHTTPConfig{
-		// Leave ValidateURL nil so REAL objectstore.CheckStrictOutboundURLPolicy always executes!
+		// Leave ValidateURL nil so REAL outbound.CheckStrictOutboundURLPolicy always executes!
 		Client: client,
 	}
 }

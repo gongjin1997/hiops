@@ -1,18 +1,18 @@
 package configcenter
 
-import "hiops/internal/objectstore"
+import "hiops/internal/keyring"
 
-const encryptedPrefix = objectstore.AESValuePrefix
+const encryptedPrefix = keyring.AESValuePrefix
 
 func encryptPassword(value, key string) any {
-	out, err := objectstore.EncryptValue(value, []byte(key))
+	out, err := keyring.EncryptValue(value, []byte(key))
 	if err != nil {
 		return nil
 	}
 	return out
 }
 func decryptPassword(value, key string) any {
-	out, err := objectstore.DecryptValue(value, []byte(key))
+	out, err := keyring.DecryptValue(value, []byte(key))
 	if err != nil {
 		return nil
 	}

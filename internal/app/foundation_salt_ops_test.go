@@ -21,7 +21,7 @@ import (
 
 	"hiops/internal/delivery"
 	"hiops/internal/httpx"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -216,7 +216,7 @@ func newMockSaltServer(t *testing.T) *mockSaltServer {
 
 func seedSaltHostFixture(t *testing.T, s *Server, key, endpoint, app, asset, host, ip, minion string) string {
 	t.Helper()
-	secret, err := objectstore.SealCredential(key, "master/main/701", "salt-pass")
+	secret, err := keyring.SealCredential(key, "master/main/701", "salt-pass")
 	if err != nil {
 		t.Fatal(err)
 	}

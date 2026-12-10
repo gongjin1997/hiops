@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -66,7 +66,7 @@ func TestRuntimeWorkInputsSealedAndScoped(t *testing.T) {
 		{jobID: work.jobID, appID: work.appID, actor: work.actor, binding: "other", action: work.action},
 		{jobID: work.jobID, appID: work.appID, actor: work.actor, binding: work.binding, action: "/other"},
 	} {
-		if _, err := objectstore.OpenWorkInput(ctx, tx, "", changed.inputBinding(), stored); err == nil {
+		if _, err := keyring.OpenWorkInput(ctx, tx, "", changed.inputBinding(), stored); err == nil {
 			t.Fatal("ciphertext could be opened with a different admission binding")
 		}
 	}
@@ -78,7 +78,7 @@ func TestRuntimeWorkInputsSealedAndScoped(t *testing.T) {
 	if err := svc.createRuntimeWork(ctx, tx, noJob); err == nil {
 		t.Fatal("a non-job document acquired a runtime work row")
 	}
-	key, err := objectstore.SelectWorkInputKey(ctx, tx, "")
+	key, err := keyring.SelectWorkInputKey(ctx, tx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,12 +86,12 @@ func TestRuntimeWorkInputsSealedAndScoped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if opened, err := objectstore.OpenWorkInput(ctx, tx, "", work.requestBinding("task", 0, "attempt"), pending); err != nil || opened != "synthetic-request" {
+	if opened, err := keyring.OpenWorkInput(ctx, tx, "", work.requestBinding("task", 0, "attempt"), pending); err != nil || opened != "synthetic-request" {
 		t.Fatal("pending request could not be opened under its own binding", err)
 	}
 	for _, wrong := range []string{work.inputBinding(), work.requestBinding("other", 0, "attempt"),
 		work.requestBinding("task", 1, "attempt"), work.requestBinding("task", 0, "other")} {
-		if _, err := objectstore.OpenWorkInput(ctx, tx, "", wrong, pending); err == nil {
+		if _, err := keyring.OpenWorkInput(ctx, tx, "", wrong, pending); err == nil {
 			t.Fatal("pending request could be opened under a different task, item, attempt or domain")
 		}
 	}

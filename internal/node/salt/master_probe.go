@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"strconv"
 
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -19,7 +19,7 @@ func ProbeRegisteredMaster(ctx context.Context, db *sql.DB, environment, key str
 	if err != nil {
 		return false, err
 	}
-	pass, err := objectstore.OpenCredential(key, "master/"+environment+"/"+strconv.FormatInt(m.id, 10), m.secret)
+	pass, err := keyring.OpenCredential(key, "master/"+environment+"/"+strconv.FormatInt(m.id, 10), m.secret)
 	if err != nil {
 		return false, err
 	}

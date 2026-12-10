@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 )
 
 // NodeScriptSigningKeySchema adds per-node encrypted random signing keys (protected by
@@ -40,7 +40,7 @@ func effectiveScriptCredentialKey(configured string) (string, error) {
 	if key == "" {
 		return "", errors.New("未配置凭据密钥，请配置 security.credential_key_file / HIOPS_SECURITY_CREDENTIAL_KEY_FILE（64 位十六进制）")
 	}
-	if err := objectstore.ValidateCredentialKey(key); err != nil {
+	if err := keyring.ValidateCredentialKey(key); err != nil {
 		return "", err
 	}
 	return key, nil
@@ -117,7 +117,7 @@ func EnsureNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, 
 		if err != nil {
 			return out, err
 		}
-		sealed, err := objectstore.SealCredential(masterKey, nodeScriptKeyOwner(nodeID), keyHex)
+		sealed, err := keyring.SealCredential(masterKey, nodeScriptKeyOwner(nodeID), keyHex)
 		if err != nil {
 			return out, err
 		}
@@ -130,7 +130,7 @@ func EnsureNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, 
 			return out, err
 		}
 	} else {
-		keyHex, err := objectstore.OpenCredential(masterKey, nodeScriptKeyOwner(nodeID), enc)
+		keyHex, err := keyring.OpenCredential(masterKey, nodeScriptKeyOwner(nodeID), enc)
 		if err != nil {
 			return out, err
 		}
@@ -197,7 +197,7 @@ func ClaimNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, p
 		if err != nil {
 			return out, err
 		}
-		sealed, err := objectstore.SealCredential(masterKey, nodeScriptKeyOwner(nodeID), keyHex)
+		sealed, err := keyring.SealCredential(masterKey, nodeScriptKeyOwner(nodeID), keyHex)
 		if err != nil {
 			return out, err
 		}
@@ -213,7 +213,7 @@ func ClaimNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, p
 		if deliveredAt.Valid {
 			return out, &releaseError{Status: 409, Message: "节点脚本签名密钥已下发，如需重新下发请先在平台执行密钥轮换"}
 		}
-		keyHex, err = objectstore.OpenCredential(masterKey, nodeScriptKeyOwner(nodeID), enc)
+		keyHex, err = keyring.OpenCredential(masterKey, nodeScriptKeyOwner(nodeID), enc)
 		if err != nil {
 			return out, err
 		}
@@ -279,7 +279,7 @@ func RotateNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, 
 	var anchorKey []byte
 	var nextPrevEnc []byte
 	if deliveredAt.Valid && len(enc) > 0 {
-		oldHex, oerr := objectstore.OpenCredential(masterKey, nodeScriptKeyOwner(nodeID), enc)
+		oldHex, oerr := keyring.OpenCredential(masterKey, nodeScriptKeyOwner(nodeID), enc)
 		if oerr != nil {
 			return out, oerr
 		}
@@ -288,13 +288,13 @@ func RotateNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, 
 			return out, errors.New("现有节点脚本签名密钥无效，无法轮换")
 		}
 		anchorKey = decoded
-		nextPrevEnc, err = objectstore.SealCredential(masterKey, nodeScriptPrevKeyOwner(nodeID), oldHex)
+		nextPrevEnc, err = keyring.SealCredential(masterKey, nodeScriptPrevKeyOwner(nodeID), oldHex)
 		if err != nil {
 			return out, err
 		}
 	} else if !deliveredAt.Valid && len(prevEnc) > 0 {
 		// Previous rotation was not yet claimed; node still holds prevEnc.
-		oldHex, oerr := objectstore.OpenCredential(masterKey, nodeScriptPrevKeyOwner(nodeID), prevEnc)
+		oldHex, oerr := keyring.OpenCredential(masterKey, nodeScriptPrevKeyOwner(nodeID), prevEnc)
 		if oerr != nil {
 			return out, oerr
 		}
@@ -310,7 +310,7 @@ func RotateNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, 
 	if err != nil {
 		return out, err
 	}
-	newEnc, err := objectstore.SealCredential(masterKey, nodeScriptKeyOwner(nodeID), newHex)
+	newEnc, err := keyring.SealCredential(masterKey, nodeScriptKeyOwner(nodeID), newHex)
 	if err != nil {
 		return out, err
 	}

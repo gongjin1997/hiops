@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"hiops/internal/deploy"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 )
 
 const engineeringFileApprovalField = "sealedModelFileApproval"
@@ -71,7 +71,7 @@ func (s *Server) sealEngineeringFileApproval(ctx context.Context, tx *sql.Tx, re
 		return "", err
 	}
 	owner := s.engineeringFileApprovalScope(run, id, actor, revision, config)
-	sealed, err := objectstore.SealCredential(s.options.Delivery.CredentialKey, owner, approval)
+	sealed, err := keyring.SealCredential(s.options.Delivery.CredentialKey, owner, approval)
 	if err != nil {
 		return "", policyError("工程模型文件审批无法绑定到当前任务")
 	}
@@ -107,7 +107,7 @@ func (s *Server) openEngineeringFileApproval(ctx context.Context, tx *sql.Tx, it
 		return "", policyError("工程模型文件审批归属无效")
 	}
 	owner := s.engineeringFileApprovalScope(item.run, item.service, item.actor, revision, item.config)
-	approval, err := objectstore.OpenCredential(s.options.Delivery.CredentialKey, owner, raw)
+	approval, err := keyring.OpenCredential(s.options.Delivery.CredentialKey, owner, raw)
 	if err != nil || approval == "" {
 		return "", policyError("工程模型文件审批归属无效")
 	}

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/objectstore"
+	"hiops/internal/outbound"
 )
 
 const (
@@ -23,7 +23,7 @@ const (
 // PlatformRunner executes platform-side HTTP and TCP service checks with outbound SSRF protection.
 type PlatformRunner struct {
 	// PolicyCheck validates outbound URLs (and synthetic http://host:port for TCP) against SSRF rules.
-	// Defaults to objectstore.CheckOutboundURLPolicy when nil.
+	// Defaults to outbound.CheckOutboundURLPolicy when nil.
 	PolicyCheck func(ctx context.Context, rawURL string) error
 	// Sleep waits for startup delay or retry interval; defaults to context-aware timer.
 	Sleep func(ctx context.Context, d time.Duration) error
@@ -34,7 +34,7 @@ type PlatformRunner struct {
 // DefaultPlatformRunner returns a PlatformRunner configured with production SSRF protection.
 func DefaultPlatformRunner() *PlatformRunner {
 	return &PlatformRunner{
-		PolicyCheck: objectstore.CheckOutboundURLPolicy,
+		PolicyCheck: outbound.CheckOutboundURLPolicy,
 		Sleep:       contextSleep,
 		Now:         time.Now,
 	}
@@ -58,7 +58,7 @@ func (r *PlatformRunner) policyCheck(ctx context.Context, rawURL string) error {
 	if r != nil && r.PolicyCheck != nil {
 		return r.PolicyCheck(ctx, rawURL)
 	}
-	return objectstore.CheckOutboundURLPolicy(ctx, rawURL)
+	return outbound.CheckOutboundURLPolicy(ctx, rawURL)
 }
 
 func (r *PlatformRunner) sleep(ctx context.Context, d time.Duration) error {

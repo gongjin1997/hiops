@@ -19,7 +19,7 @@ import (
 	"github.com/lib/pq"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -64,7 +64,7 @@ func configMsg(err error) string {
 	if errors.Is(err, sql.ErrNoRows) {
 		return "对应数据不存在"
 	}
-	if errors.Is(err, objectstore.ErrCredentialKey) {
+	if errors.Is(err, keyring.ErrCredentialKey) {
 		return "配置密钥无效"
 	}
 	return "配置操作失败"
@@ -255,7 +255,7 @@ func (s systemConfigService) saveConfigFile(tx *sql.Tx, r *http.Request, v httpx
 				return nil, configError("无效的回退版本")
 			}
 		} else {
-			prior, e := objectstore.OpenCredential(s.configKey, "config/"+id, current)
+			prior, e := keyring.OpenCredential(s.configKey, "config/"+id, current)
 			if e != nil {
 				return nil, e
 			}
@@ -273,7 +273,7 @@ func (s systemConfigService) saveConfigFile(tx *sql.Tx, r *http.Request, v httpx
 		}
 	}
 	if next {
-		blob, e := objectstore.SealCredential(s.configKey, "config/"+id, body)
+		blob, e := keyring.SealCredential(s.configKey, "config/"+id, body)
 		if e != nil {
 			return nil, e
 		}
@@ -349,7 +349,7 @@ func (s systemConfigService) rotateClientSecret(tx *sql.Tx, r *http.Request, v h
 		if err != nil {
 			return nil, err
 		}
-		raw, e := objectstore.SealCredential(s.configKey, "config-client/"+v.ID, secret)
+		raw, e := keyring.SealCredential(s.configKey, "config-client/"+v.ID, secret)
 		if e != nil {
 			return nil, e
 		}
@@ -365,7 +365,7 @@ func (s systemConfigService) clientKey(tx *sql.Tx, r *http.Request, v httpx.Port
 	if err != nil {
 		return "", configError("请先签发本人的配置读取密钥")
 	}
-	return objectstore.OpenCredential(s.configKey, "config-client/"+v.ID, raw)
+	return keyring.OpenCredential(s.configKey, "config-client/"+v.ID, raw)
 }
 func (s systemConfigService) issueConfigCredit(tx *sql.Tx, r *http.Request, v httpx.PortalViewer, in httpx.JSONMap) (any, error) {
 	group, auth := httpx.StringVal(in["groupName"]), httpx.StringVal(in["authkey"])
@@ -380,7 +380,7 @@ func (s systemConfigService) issueConfigCredit(tx *sql.Tx, r *http.Request, v ht
 	if err != nil {
 		return nil, configError("配置读取签名无效")
 	}
-	timestamp, err := objectstore.OpenCredential(key, "credit/"+v.App+"/"+group, raw)
+	timestamp, err := keyring.OpenCredential(key, "credit/"+v.App+"/"+group, raw)
 	if err != nil {
 		return nil, configError("配置读取签名无效")
 	}
@@ -468,6 +468,6 @@ func (s systemConfigService) fetchConfig(tx *sql.Tx, r *http.Request, v httpx.Po
 	if err != nil {
 		return nil, err
 	}
-	sealed, err := objectstore.SealCredential(key, "config/"+v.App+"/"+group, string(body))
+	sealed, err := keyring.SealCredential(key, "config/"+v.App+"/"+group, string(body))
 	return base64.RawURLEncoding.EncodeToString(sealed), err
 }

@@ -11,7 +11,7 @@ import (
 
 	"hiops/internal/delivery"
 	"hiops/internal/iam"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -254,7 +254,7 @@ func TestServiceAccountsAndConfigReadKeyMigration(t *testing.T) {
 	doBearer("GET", "/api/v1/environments/main/releases", saTok.Token, 200, nil)
 
 	// 2. Migrate legacy "配置读取密钥" (legacy_config_client) -> Service Account Token + config.file:read (方案 7.4/7.8).
-	sealedFile, err := objectstore.SealCredential(credKey, "config/cfg-file-1", "db.host=10.0.0.10\ndb.port=5432\n")
+	sealedFile, err := keyring.SealCredential(credKey, "config/cfg-file-1", "db.host=10.0.0.10\ndb.port=5432\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +264,7 @@ func TestServiceAccountsAndConfigReadKeyMigration(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`config_revision(file_id,revision,contents) VALUES('cfg-file-1',1,$1)`, sealedFile); err != nil {
 		t.Fatal(err)
 	}
-	sealedClient, err := objectstore.SealCredential(credKey, "config-client/legacy-reader-1", "old-secret-value")
+	sealedClient, err := keyring.SealCredential(credKey, "config-client/legacy-reader-1", "old-secret-value")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"hiops/internal/keyring"
 	"hiops/internal/objectstore"
 	hiopsstore "hiops/internal/store"
 )
@@ -166,7 +167,7 @@ func (s service) writeStorage(tx *sql.Tx, r *http.Request, in object, opts Optio
 		if value == "" || value == maskedStorageKey || len(value) > 512 {
 			return nil, ruleArgumentError("对象存储访问凭据无效")
 		}
-		*f.value, err = objectstore.SealCredential(opts.CredentialKey, id+"/"+f.name, value)
+		*f.value, err = keyring.SealCredential(opts.CredentialKey, id+"/"+f.name, value)
 		if err != nil {
 			return nil, ruleArgumentError(err.Error())
 		}
@@ -218,11 +219,11 @@ func loadRepository(ctx context.Context, db repositoryReader, key, id string) (s
 	if err != nil {
 		return config, err
 	}
-	config.store.AccessKey, err = objectstore.OpenCredential(key, id+"/accessKeyId", access)
+	config.store.AccessKey, err = keyring.OpenCredential(key, id+"/accessKeyId", access)
 	if err != nil {
 		return config, err
 	}
-	config.store.SecretKey, err = objectstore.OpenCredential(key, id+"/secretAccesskey", secret)
+	config.store.SecretKey, err = keyring.OpenCredential(key, id+"/secretAccesskey", secret)
 	return config, err
 }
 

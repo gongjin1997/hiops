@@ -12,7 +12,8 @@ import (
 	"hiops/internal/delivery"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
+	"hiops/internal/outbound"
 	"hiops/internal/store"
 )
 
@@ -158,12 +159,12 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 		fail(w, 422, err.Error())
 		return
 	}
-	if err := objectstore.CheckOutboundURLPolicy(r.Context(), target.URL); err != nil {
+	if err := outbound.CheckOutboundURLPolicy(r.Context(), target.URL); err != nil {
 		fail(w, 422, "镜像仓库地址未通过安全策略校验："+err.Error())
 		return
 	}
 	if realm != "" {
-		if err := objectstore.CheckOutboundURLPolicy(r.Context(), realm); err != nil {
+		if err := outbound.CheckOutboundURLPolicy(r.Context(), realm); err != nil {
 			fail(w, 422, "令牌地址未通过安全策略校验："+err.Error())
 			return
 		}
@@ -237,7 +238,7 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if in.Mode != "anonymous" {
-			sealed, err = objectstore.SealCredential(s.Delivery.CredentialKey, registrySecretBinding(env, in.registryConfiguration), wire)
+			sealed, err = keyring.SealCredential(s.Delivery.CredentialKey, registrySecretBinding(env, in.registryConfiguration), wire)
 			if err != nil {
 				fail(w, 422, "环境的加密密钥未配置")
 				return
@@ -351,7 +352,7 @@ func (s *Service) registryDeliveryOptions() delivery.Options {
 				if row.Mode == "anonymous" {
 					return registryCredentialsWire(row.registryConfiguration, registrySecret{})
 				}
-				clear, err := objectstore.OpenCredential(opts.CredentialKey, registrySecretBinding(env, row.registryConfiguration), row.sealed)
+				clear, err := keyring.OpenCredential(opts.CredentialKey, registrySecretBinding(env, row.registryConfiguration), row.sealed)
 				if err != nil {
 					return "", errors.New("无法解密当前环境镜像仓库凭据")
 				}

@@ -17,7 +17,7 @@ import (
 	"sync"
 	"testing"
 
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	hiopsstore "hiops/internal/store"
 )
 
@@ -142,11 +142,11 @@ func TestFoundationAutoMoveMiddleImageReceipt(t *testing.T) {
 	}
 	opts := Options{CredentialKey: credentialKey, KittingRegistryURL: registry, KittingRegistryNamespace: "fixture"}
 	for _, store := range []struct{ id, endpoint string }{{"source", source.URL}, {"target", target.URL}, {"spare", source.URL}} {
-		access, err := objectstore.SealCredential(opts.CredentialKey, store.id+"/accessKeyId", store.id+"-access")
+		access, err := keyring.SealCredential(opts.CredentialKey, store.id+"/accessKeyId", store.id+"-access")
 		if err != nil {
 			t.Fatal(err)
 		}
-		secret, err := objectstore.SealCredential(opts.CredentialKey, store.id+"/secretAccesskey", "fixture-secret-"+store.id)
+		secret, err := keyring.SealCredential(opts.CredentialKey, store.id+"/secretAccesskey", "fixture-secret-"+store.id)
 		if err != nil {
 			t.Fatal(err)
 		}

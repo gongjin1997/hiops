@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 )
 
 var activeAuditSignerMu struct {
@@ -70,7 +70,7 @@ func (s *AuditSigner) Algorithm() string {
 
 func (s *AuditSigner) newHash() func() hash.Hash {
 	if s.algorithm == "HmacSM3" {
-		return objectstore.NewSM3
+		return keyring.NewSM3
 	}
 	return sha256.New
 }

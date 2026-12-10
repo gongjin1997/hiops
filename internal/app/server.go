@@ -22,6 +22,7 @@ import (
 	"hiops/internal/node"
 	"hiops/internal/node/salt"
 	"hiops/internal/objectstore"
+	"hiops/internal/outbound"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
 	"hiops/internal/release"
@@ -101,7 +102,7 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	if strings.TrimSpace(options.SoftwareStageDir) != "" {
 		software.SetStagingDirectory(options.SoftwareStageDir)
 	}
-	objectstore.SetOutboundPolicyProvider(func(c context.Context) objectstore.OutboundPolicy {
+	outbound.SetOutboundPolicyProvider(func(c context.Context) outbound.OutboundPolicy {
 		return environment.ReadOutboundPolicy(c, db)
 	})
 	s := &Server{DB: db, options: options}

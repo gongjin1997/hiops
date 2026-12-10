@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"hiops/internal/node/salt"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 )
 
 func TestScopedSaltTokenConcurrencyExpiryAndRefresh(t *testing.T) {
@@ -71,7 +71,7 @@ func TestScopedSaltTokenConcurrencyExpiryAndRefresh(t *testing.T) {
 	}))
 	defer server.Close()
 	key := strings.Repeat("31", 32)
-	sealed, err := objectstore.SealCredential(key, "master/main/3", "credential-fixture")
+	sealed, err := keyring.SealCredential(key, "master/main/3", "credential-fixture")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestSaltTokenCacheEvictsEarliestCompletedToken(t *testing.T) {
 	client := salt.NewSaltBackend("main", key, salt.WithHTTPClient(server.Client()),
 		salt.WithClock(func() time.Time { return time.Unix(epoch, 0) }))
 	master := func(id int64) salt.SaltMaster {
-		sealed, err := objectstore.SealCredential(key, "master/main/"+strconv.FormatInt(id, 10), "credential-fixture")
+		sealed, err := keyring.SealCredential(key, "master/main/"+strconv.FormatInt(id, 10), "credential-fixture")
 		if err != nil {
 			t.Fatal(err)
 		}

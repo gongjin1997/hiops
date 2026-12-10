@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -68,11 +68,11 @@ func TestDurablePackageChecksAndBoundRepositoryCopy(t *testing.T) {
 	defer provider.Close()
 	opts := Options{VersionSourceDir: root, CredentialKey: strings.Repeat("13", 32)}
 	for _, r := range []string{"from", "to"} {
-		a, e := objectstore.SealCredential(opts.CredentialKey, r+"/accessKeyId", "package-test")
+		a, e := keyring.SealCredential(opts.CredentialKey, r+"/accessKeyId", "package-test")
 		if e != nil {
 			t.Fatal(e)
 		}
-		b, e := objectstore.SealCredential(opts.CredentialKey, r+"/secretAccesskey", "ephemeral-fixture")
+		b, e := keyring.SealCredential(opts.CredentialKey, r+"/secretAccesskey", "ephemeral-fixture")
 		if e != nil {
 			t.Fatal(e)
 		}

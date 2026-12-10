@@ -13,6 +13,7 @@ import (
 
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
+	"hiops/internal/keyring"
 	"hiops/internal/objectstore"
 )
 
@@ -20,7 +21,7 @@ func TestAppModelReleaseDictionaryAndPortableGroup(t *testing.T) {
 	db := modelDB(t)
 	const name = "settings"
 	key := strings.Repeat("39", 32)
-	sealed, err := objectstore.SealCredential(key, "ALL/ops-release", "r-secret")
+	sealed, err := keyring.SealCredential(key, "ALL/ops-release", "r-secret")
 	if err != nil {
 		t.Fatal(err)
 	}

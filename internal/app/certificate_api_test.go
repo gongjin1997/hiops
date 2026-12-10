@@ -12,6 +12,7 @@ import (
 
 	"github.com/xuri/excelize/v2"
 	"hiops/internal/delivery"
+	"hiops/internal/keyring"
 	"hiops/internal/objectstore"
 	"hiops/internal/ops"
 )
@@ -144,7 +145,7 @@ func TestTextChecksAndOpaqueConfigValue(t *testing.T) {
 		return out
 	}
 	cipher := call(ops.EncryptPath, map[string]string{"message": "fixture-value"})["data"].(string)
-	clear, e := objectstore.DecryptValue(cipher, key[:])
+	clear, e := keyring.DecryptValue(cipher, key[:])
 	if e != nil || clear != "fixture-value" {
 		t.Fatal("config cipher", e)
 	}

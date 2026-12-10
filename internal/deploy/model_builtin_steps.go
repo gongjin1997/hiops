@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 )
 
 var (
@@ -53,11 +53,11 @@ func decryptDeploymentSecret(raw, workKey string) (string, error) {
 	if strings.HasPrefix(v, "ENC(") && strings.HasSuffix(v, ")") {
 		v = strings.TrimSpace(v[4 : len(v)-1])
 	}
-	if strings.HasPrefix(v, objectstore.AESValuePrefix) || strings.HasPrefix(v, objectstore.SM4ValuePrefix) {
+	if strings.HasPrefix(v, keyring.AESValuePrefix) || strings.HasPrefix(v, keyring.SM4ValuePrefix) {
 		if strings.TrimSpace(workKey) == "" {
 			return "", modelError("配置工作密钥未配置，无法解密密文凭据")
 		}
-		plain, err := objectstore.DecryptValue(v, []byte(workKey))
+		plain, err := keyring.DecryptValue(v, []byte(workKey))
 		if err != nil {
 			return "", modelError("密文凭据解密失败")
 		}

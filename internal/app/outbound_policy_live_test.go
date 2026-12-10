@@ -16,13 +16,13 @@ import (
 	"hiops/internal/deploy"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
-	"hiops/internal/objectstore"
+	"hiops/internal/outbound"
 	"hiops/internal/observe"
 	"hiops/internal/store"
 )
 
 func TestOutboundSecuritySettingsLiveToggleWithoutRestart(t *testing.T) {
-	t.Cleanup(func() { objectstore.SetOutboundPolicyProvider(nil) })
+	t.Cleanup(func() { outbound.SetOutboundPolicyProvider(nil) })
 
 	localTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -128,18 +128,18 @@ func TestOutboundSecuritySettingsLiveToggleWithoutRestart(t *testing.T) {
 //     and rebinds to 127.0.0.1 at dial time is blocked by SafeOutboundClient with 0 hits.
 func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testing.T) {
 	t.Cleanup(func() {
-		objectstore.SetOutboundPolicyProvider(nil)
-		objectstore.SetOutboundLookupHost(nil)
+		outbound.SetOutboundPolicyProvider(nil)
+		outbound.SetOutboundLookupHost(nil)
 	})
 
 	// 1. Fresh cache whose DB load fails immediately MUST fail closed (strict=true, empty allowlist).
 	var dbBroken atomic.Bool
 	dbBroken.Store(true)
-	freshCache := environment.NewOutboundPolicyCache(func(ctx context.Context) (objectstore.OutboundPolicy, error) {
+	freshCache := environment.NewOutboundPolicyCache(func(ctx context.Context) (outbound.OutboundPolicy, error) {
 		if dbBroken.Load() {
-			return objectstore.OutboundPolicy{}, errors.New("simulated db outage")
+			return outbound.OutboundPolicy{}, errors.New("simulated db outage")
 		}
-		return objectstore.OutboundPolicy{Strict: true}, nil
+		return outbound.OutboundPolicy{Strict: true}, nil
 	}, 5*time.Millisecond)
 	if p := freshCache.Policy(t.Context()); !p.Strict || len(p.Allowlist) != 0 {
 		t.Fatalf("expected unloaded cache on DB failure to fail closed (strict=true), got %+v", p)
@@ -162,14 +162,14 @@ func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testin
 		"outboundStrict":    true,
 		"outboundAllowlist": []string{},
 	}, admin, 200, nil)
-	if !objectstore.CurrentOutboundPolicy(t.Context()).Strict {
+	if !outbound.CurrentOutboundPolicy(t.Context()).Strict {
 		t.Fatal("expected strict mode enabled after PUT /system/settings/security")
 	}
 
 	// Now simulate DB read outage on the outbound policy provider (keeping last-known strict policy).
-	cache := environment.NewOutboundPolicyCache(func(ctx context.Context) (objectstore.OutboundPolicy, error) {
+	cache := environment.NewOutboundPolicyCache(func(ctx context.Context) (outbound.OutboundPolicy, error) {
 		if dbBroken.Load() {
-			return objectstore.OutboundPolicy{}, errors.New("simulated pool exhaustion")
+			return outbound.OutboundPolicy{}, errors.New("simulated pool exhaustion")
 		}
 		return environment.ReadOutboundPolicyStrict(ctx, s.DB)
 	}, time.Millisecond)
@@ -179,7 +179,7 @@ func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testin
 	}
 	dbBroken.Store(true)
 	cache.Invalidate()
-	objectstore.SetOutboundPolicyProvider(cache.Policy)
+	outbound.SetOutboundPolicyProvider(cache.Policy)
 
 	// Platform-side HTTP check to 127.0.0.1 MUST still be rejected despite DB read error!
 	runner := observe.DefaultPlatformRunner()
@@ -207,7 +207,7 @@ func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testin
 	rebindBase := "https://" + net.JoinHostPort(rebindHost, port)
 
 	var lookups atomic.Int32
-	objectstore.SetOutboundLookupHost(func(ctx context.Context, host string) ([]net.IP, error) {
+	outbound.SetOutboundLookupHost(func(ctx context.Context, host string) ([]net.IP, error) {
 		if strings.EqualFold(host, rebindHost) {
 			if lookups.Add(1) == 1 {
 				return []net.IP{net.ParseIP("93.184.216.34")}, nil

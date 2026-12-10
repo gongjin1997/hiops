@@ -10,7 +10,6 @@ dir internal/delivery 59
 dir internal/deploy 79
 dir internal/iam 22
 dir internal/node 25
-dir internal/objectstore 17
 dir ui/src 25
 test cmd/hiops/lan_test.go
 test cmd/hiops/main_test.go
@@ -237,15 +236,6 @@ test internal/iam/auth_enhanced_test.go
 test internal/iam/authz_test.go
 test internal/iam/tokens_test.go
 test internal/migrate/previous/sendapi_migration_test.go
-test internal/objectstore/conditional_write_test.go
-test internal/objectstore/limited_test.go
-test internal/objectstore/native_test.go
-test internal/objectstore/object_copy_test.go
-test internal/objectstore/sigv4_test.go
-test internal/objectstore/sm3_test.go
-test internal/objectstore/sm4_test.go
-test internal/objectstore/store_test.go
-test internal/objectstore/work_input_cipher_test.go
 test internal/observe/checks_test.go
 test internal/release/releases_test.go
 test internal/software/contract_test.go

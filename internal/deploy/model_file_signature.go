@@ -11,7 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"hiops/internal/httpx"
-	"hiops/internal/objectstore"
+	"hiops/internal/outbound"
 	"io"
 	"net"
 	"net/http"
@@ -40,7 +40,7 @@ const (
 )
 
 var modelFileSignatureTransport = &http.Transport{
-	DialContext:            objectstore.SafeOutboundDialContext(&net.Dialer{Timeout: modelFileSignatureTimeout}, false),
+	DialContext:            outbound.SafeOutboundDialContext(&net.Dialer{Timeout: modelFileSignatureTimeout}, false),
 	TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12},
 	TLSHandshakeTimeout:    modelFileSignatureTimeout,
 	ResponseHeaderTimeout:  modelFileSignatureTimeout,

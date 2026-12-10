@@ -18,7 +18,7 @@ import (
 	_ "github.com/lib/pq"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
-	"hiops/internal/objectstore"
+	"hiops/internal/outbound"
 	"hiops/internal/store"
 )
 
@@ -325,8 +325,8 @@ func TestPlatformRunnerLocalHTTPAndTCP(t *testing.T) {
 	})
 
 	t.Run("TCP outbound SSRF strict mode blocks loopback and private unless allowlisted", func(t *testing.T) {
-		t.Cleanup(func() { objectstore.SetOutboundPolicyProvider(nil) })
-		objectstore.SetStaticOutboundPolicy(objectstore.OutboundPolicy{Strict: true})
+		t.Cleanup(func() { outbound.SetOutboundPolicyProvider(nil) })
+		outbound.SetStaticOutboundPolicy(outbound.OutboundPolicy{Strict: true})
 		evalBlocked, resBlocked := runner.Execute(context.Background(), CheckDefinition{
 			Name:           "严格模式拦截回环 TCP",
 			CheckType:      CheckTypeTCP,
@@ -359,7 +359,7 @@ func TestPlatformRunnerLocalHTTPAndTCP(t *testing.T) {
 			t.Fatalf("expected strict SSRF block for private IP, got eval=%+v res=%+v", evalLANBlocked, resLANBlocked)
 		}
 		// Metadata IP always blocked even with allowlist set.
-		objectstore.SetStaticOutboundPolicy(objectstore.OutboundPolicy{Strict: true, Allowlist: []string{"10.0.0.0/8"}})
+		outbound.SetStaticOutboundPolicy(outbound.OutboundPolicy{Strict: true, Allowlist: []string{"10.0.0.0/8"}})
 		evalMeta, resMeta := runner.Execute(context.Background(), CheckDefinition{
 			Name:           "白名单下仍拦截元数据地址",
 			CheckType:      CheckTypeTCP,

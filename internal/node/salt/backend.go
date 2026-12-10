@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 )
 
 var ErrSaltUpstream = errors.New("已登记 Salt 主控的认证或探测未确认")
@@ -148,7 +148,7 @@ func (s *SaltBackend) token(ctx context.Context, m SaltMaster, rejected *saltTok
 
 func (s *SaltBackend) fetch(ctx context.Context, m SaltMaster) (string, time.Time, error) {
 	var none time.Time
-	password, err := objectstore.OpenCredential(s.key, "master/"+s.environment+"/"+strconv.FormatInt(m.ID, 10), m.credential)
+	password, err := keyring.OpenCredential(s.key, "master/"+s.environment+"/"+strconv.FormatInt(m.ID, 10), m.credential)
 	if err != nil {
 		return "", none, ErrSaltUpstream
 	}

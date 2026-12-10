@@ -1,4 +1,4 @@
-// Package legacyobject implements the path-style S3 requests used by the release.
+// Package objectstore implements path-style S3 (SigV2 / SigV4) and native object storage.
 package objectstore
 
 import (
@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"hiops/internal/outbound"
 )
 
 // ObjectStore uses either the released S3-compatible object storage protocol (SigV2 or AWS SigV4 for
@@ -108,7 +110,7 @@ func (o ObjectStore) sendObjectRequest(ctx context.Context, method, path string,
 	if err != nil {
 		return nil, err
 	}
-	if err := CheckOutboundURLPolicy(ctx, u.String()); err != nil {
+	if err := outbound.CheckOutboundURLPolicy(ctx, u.String()); err != nil {
 		return nil, err
 	}
 	// Path is object data. Keep slashes, Unicode and literal percent signs intact under URL escaping.
@@ -167,7 +169,7 @@ func (o ObjectStore) sendObjectRequest(ctx context.Context, method, path string,
 		return nil, err
 	}
 	if sigVer == SignatureV4 {
-		o.signV4(req, query, time.Now().UTC())
+		o.SignV4(req, query, time.Now().UTC())
 	} else {
 		mac := hmac.New(sha1.New, []byte(o.SecretKey))
 		// Listing controls such as list-type and continuation-token are absent from

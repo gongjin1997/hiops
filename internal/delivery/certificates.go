@@ -16,7 +16,7 @@ import (
 	"github.com/lib/pq"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 )
 
 const CertPrefix = httpx.LegacyPrefix + "/model/api/deploy/cert/parameter"
@@ -72,7 +72,7 @@ func (c certificates) rows(ctx context.Context, tx *sql.Tx, show bool, tail stri
 		}
 		value := maskedStorageKey
 		if show {
-			value, err = objectstore.OpenCredential(c.CredentialKey, "certificate/"+id, raw)
+			value, err = keyring.OpenCredential(c.CredentialKey, "certificate/"+id, raw)
 			if err != nil {
 				return nil, err
 			}
@@ -137,7 +137,7 @@ func (c certificates) put(tx *sql.Tx, r *http.Request, in object, id string, upd
 	} else if id == "" {
 		return bad("id不能为空"), nil
 	}
-	raw, e := objectstore.SealCredential(c.CredentialKey, "certificate/"+id, value)
+	raw, e := keyring.SealCredential(c.CredentialKey, "certificate/"+id, value)
 	if e != nil {
 		return bad("保存证书需要本地凭据密钥"), nil
 	}
@@ -272,7 +272,7 @@ func (c certificates) sync(tx *sql.Tx, r *http.Request, ids []string, check bool
 				if err != nil {
 					return result{}, err
 				}
-				prior, err = objectstore.OpenCredential(c.CredentialKey, "ALL/"+key, raw)
+				prior, err = keyring.OpenCredential(c.CredentialKey, "ALL/"+key, raw)
 				if err != nil {
 					return result{}, err
 				}

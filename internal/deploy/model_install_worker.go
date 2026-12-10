@@ -8,7 +8,7 @@ import (
 	"hiops/internal/httpx"
 	"time"
 
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -158,7 +158,7 @@ func (s service) retireRevokedModelInstall(ctx context.Context, tx *sql.Tx, app 
 
 func (s service) observeModelInstall(ctx context.Context, tx *sql.Tx, work runtimeWork, id string, job, task document, step admittedInstallStep, now time.Time, revoked bool) (string, error) {
 	pending := work.pendingAttempt.String
-	raw, err := objectstore.OpenWorkInput(ctx, tx, s.credentialKey, work.requestBinding(id, 0, pending), work.pendingRequest)
+	raw, err := keyring.OpenWorkInput(ctx, tx, s.credentialKey, work.requestBinding(id, 0, pending), work.pendingRequest)
 	if err != nil {
 		return "", err
 	}

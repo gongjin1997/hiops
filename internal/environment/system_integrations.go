@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"strings"
 
-	"hiops/internal/objectstore"
+	"hiops/internal/outbound"
 	"hiops/internal/store"
 )
 
@@ -51,7 +51,7 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	repos := s.listSanitizedObjectStoreRepos(ctx)
 	envRegistries := s.listSanitizedEnvRegistries(ctx)
 
-	policy := objectstore.CurrentOutboundPolicy(ctx)
+	policy := outbound.CurrentOutboundPolicy(ctx)
 	allowlist := policy.Allowlist
 	if allowlist == nil {
 		allowlist = []string{}

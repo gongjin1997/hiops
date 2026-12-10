@@ -18,7 +18,8 @@ import (
 
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
+	"hiops/internal/outbound"
 	"hiops/internal/store"
 )
 
@@ -97,7 +98,7 @@ func effectiveApprovalCredentialKey(configured string) (string, error) {
 	if key == "" {
 		return "", errors.New("未配置凭据密钥，请配置 security.credential_key_file / HIOPS_SECURITY_CREDENTIAL_KEY_FILE（64 位十六进制）")
 	}
-	if err := objectstore.ValidateCredentialKey(key); err != nil {
+	if err := keyring.ValidateCredentialKey(key); err != nil {
 		return "", err
 	}
 	return key, nil
@@ -151,7 +152,7 @@ func (s *Service) validateWebhookURL(ctx context.Context, rawURL string) error {
 	if s.WebhookHTTP != nil && s.WebhookHTTP.ValidateURL != nil {
 		return s.WebhookHTTP.ValidateURL(ctx, rawURL)
 	}
-	return objectstore.CheckStrictOutboundURLPolicy(ctx, rawURL)
+	return outbound.CheckStrictOutboundURLPolicy(ctx, rawURL)
 }
 
 func (s *Service) webhookHTTPClient() *http.Client {
@@ -159,7 +160,7 @@ func (s *Service) webhookHTTPClient() *http.Client {
 		return s.WebhookHTTP.Client
 	}
 	// Strict SSRF dial-time IP validation (prevents DNS rebinding) and redirects disabled.
-	return objectstore.NewSafeOutboundClient(defaultWebhookTimeout, true, false)
+	return outbound.NewSafeOutboundClient(defaultWebhookTimeout, true, false)
 }
 
 func webhookRetryBackoff(attempts int) time.Duration {
@@ -324,7 +325,7 @@ func (s *Service) deliverOneWebhook(ctx context.Context, deliveryID, channelID, 
 	if len(secretEnc) == 0 {
 		return 0, errors.New("审批 Webhook 缺少加密签名密钥")
 	}
-	secret, err := objectstore.OpenCredential(masterKey, webhookChannelSecretOwner(channelID), secretEnc)
+	secret, err := keyring.OpenCredential(masterKey, webhookChannelSecretOwner(channelID), secretEnc)
 	if err != nil || strings.TrimSpace(secret) == "" {
 		return 0, errors.New("无法解密审批 Webhook 签名密钥")
 	}

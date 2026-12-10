@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 )
 
 func templateParameterCiphertext(t *testing.T, credential, scope, value string) string {
 	t.Helper()
-	sealed, err := objectstore.SealCredential(credential, scope, value)
+	sealed, err := keyring.SealCredential(credential, scope, value)
 	if err != nil {
 		t.Fatal(err)
 	}

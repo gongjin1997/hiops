@@ -13,7 +13,7 @@ import (
 
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -75,7 +75,7 @@ func TestLocalConfigRevisionsAndOneTimeFetch(t *testing.T) {
 	}
 	secret := get(call("POST", configcenter.SecretPath, map[string]string{"userid": "admin", "option": "reset"}, 200)).(string)
 	challenge := func(offset time.Duration) string {
-		sealed, e := objectstore.SealCredential(secret, "credit/main/stock", strconv.FormatInt(time.Now().Add(offset).UnixMilli(), 10))
+		sealed, e := keyring.SealCredential(secret, "credit/main/stock", strconv.FormatInt(time.Now().Add(offset).UnixMilli(), 10))
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -102,7 +102,7 @@ func TestLocalConfigRevisionsAndOneTimeFetch(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	clear, e := objectstore.OpenCredential(secret, "config/main/stock", raw)
+	clear, e := keyring.OpenCredential(secret, "config/main/stock", raw)
 	if e != nil {
 		t.Fatal(e)
 	}

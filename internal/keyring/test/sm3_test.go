@@ -1,8 +1,9 @@
-package objectstore
+package keyring_test
 
 import (
 	"crypto/hmac"
 	"encoding/hex"
+	"hiops/internal/keyring"
 	"testing"
 )
 
@@ -17,7 +18,7 @@ func TestSM3OfficialVectorsAndHMAC(t *testing.T) {
 		{"abcd16", "abcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcd", "debe9ff92275b8a138604889c18e5a4d6fdb70e5387e5765293dcba39c0c5732"},
 	}
 	for _, tc := range cases {
-		h := NewSM3()
+		h := keyring.NewSM3()
 		_, _ = h.Write([]byte(tc.in))
 		got := hex.EncodeToString(h.Sum(nil))
 		if got != tc.want {
@@ -37,10 +38,10 @@ func TestSM3OfficialVectorsAndHMAC(t *testing.T) {
 		}
 	}
 
-	m1 := hmac.New(NewSM3, []byte("audit-gm-key"))
+	m1 := hmac.New(keyring.NewSM3, []byte("audit-gm-key"))
 	_, _ = m1.Write([]byte("audit-event-payload"))
 	sig1 := m1.Sum(nil)
-	m2 := hmac.New(NewSM3, []byte("audit-gm-key"))
+	m2 := hmac.New(keyring.NewSM3, []byte("audit-gm-key"))
 	_, _ = m2.Write([]byte("audit-event-payload"))
 	if len(sig1) != 32 || !hmac.Equal(sig1, m2.Sum(nil)) {
 		t.Fatalf("HMAC-SM3 unstable or wrong length: %d", len(sig1))

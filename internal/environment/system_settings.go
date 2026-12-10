@@ -13,7 +13,7 @@ import (
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
-	"hiops/internal/objectstore"
+	"hiops/internal/outbound"
 )
 
 // SystemSettingsSchema (Migration v121, PerEnvironment: false) persists platform-level
@@ -63,12 +63,12 @@ func (s *Service) registerSystemSettings(m *http.ServeMux) {
 // it NEVER relaxes strictness: it retains the last successfully loaded policy, or fails
 // closed (strict mode, empty allowlist) if no policy has ever been loaded (Audit Issue 9).
 type OutboundPolicyCache struct {
-	load func(context.Context) (objectstore.OutboundPolicy, error)
+	load func(context.Context) (outbound.OutboundPolicy, error)
 	ttl  time.Duration
 	now  func() time.Time
 
 	mu      sync.Mutex
-	policy  objectstore.OutboundPolicy
+	policy  outbound.OutboundPolicy
 	loaded  bool
 	checked time.Time
 	stale   bool
@@ -79,7 +79,7 @@ const defaultOutboundPolicyCacheTTL = 5 * time.Second
 var outboundPolicyCaches sync.Map // map[*sql.DB]*OutboundPolicyCache
 
 // NewOutboundPolicyCache constructs a fail-closed outbound policy cache backed by loader.
-func NewOutboundPolicyCache(load func(context.Context) (objectstore.OutboundPolicy, error), ttl time.Duration) *OutboundPolicyCache {
+func NewOutboundPolicyCache(load func(context.Context) (outbound.OutboundPolicy, error), ttl time.Duration) *OutboundPolicyCache {
 	if ttl <= 0 {
 		ttl = defaultOutboundPolicyCacheTTL
 	}
@@ -93,7 +93,7 @@ func NewOutboundPolicyCache(load func(context.Context) (objectstore.OutboundPoli
 
 // Policy returns the active outbound SSRF policy. A failed DB read never relaxes the policy:
 // it reuses the last successfully read policy, or returns strict mode if none was ever read.
-func (c *OutboundPolicyCache) Policy(ctx context.Context) objectstore.OutboundPolicy {
+func (c *OutboundPolicyCache) Policy(ctx context.Context) outbound.OutboundPolicy {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
@@ -108,9 +108,9 @@ func (c *OutboundPolicyCache) Policy(ctx context.Context) objectstore.OutboundPo
 		}
 	}
 	if !c.loaded {
-		return objectstore.OutboundPolicy{Strict: true}
+		return outbound.OutboundPolicy{Strict: true}
 	}
-	return objectstore.OutboundPolicy{
+	return outbound.OutboundPolicy{
 		Strict:    c.policy.Strict,
 		Allowlist: append([]string(nil), c.policy.Allowlist...),
 	}
@@ -127,7 +127,7 @@ func outboundPolicyCacheForDB(db *sql.DB) *OutboundPolicyCache {
 	if v, ok := outboundPolicyCaches.Load(db); ok {
 		return v.(*OutboundPolicyCache)
 	}
-	c := NewOutboundPolicyCache(func(ctx context.Context) (objectstore.OutboundPolicy, error) {
+	c := NewOutboundPolicyCache(func(ctx context.Context) (outbound.OutboundPolicy, error) {
 		return ReadOutboundPolicyStrict(ctx, db)
 	}, defaultOutboundPolicyCacheTTL)
 	actual, _ := outboundPolicyCaches.LoadOrStore(db, c)
@@ -147,24 +147,24 @@ func InvalidateOutboundPolicyCache(db *sql.DB) {
 
 // ReadOutboundPolicyStrict loads outbound SSRF settings from system_settings, returning an
 // error on DB failure so callers can fail closed rather than silently relaxing strict mode.
-func ReadOutboundPolicyStrict(ctx context.Context, db *sql.DB) (objectstore.OutboundPolicy, error) {
+func ReadOutboundPolicyStrict(ctx context.Context, db *sql.DB) (outbound.OutboundPolicy, error) {
 	if db == nil {
-		return objectstore.OutboundPolicy{Strict: true}, errors.New("database handle is nil")
+		return outbound.OutboundPolicy{Strict: true}, errors.New("database handle is nil")
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	rows, err := db.QueryContext(ctx, `SELECT key, value FROM system_settings WHERE key IN ($1, $2)`, SettingOutboundStrict, SettingOutboundAllowlist)
 	if err != nil {
-		return objectstore.OutboundPolicy{Strict: true}, err
+		return outbound.OutboundPolicy{Strict: true}, err
 	}
 	defer rows.Close()
-	var policy objectstore.OutboundPolicy
+	var policy outbound.OutboundPolicy
 	for rows.Next() {
 		var key string
 		var raw []byte
 		if err := rows.Scan(&key, &raw); err != nil {
-			return objectstore.OutboundPolicy{Strict: true}, err
+			return outbound.OutboundPolicy{Strict: true}, err
 		}
 		switch key {
 		case SettingOutboundStrict:
@@ -180,7 +180,7 @@ func ReadOutboundPolicyStrict(ctx context.Context, db *sql.DB) (objectstore.Outb
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return objectstore.OutboundPolicy{Strict: true}, err
+		return outbound.OutboundPolicy{Strict: true}, err
 	}
 	if len(policy.Allowlist) > 0 {
 		policy.Strict = true
@@ -190,9 +190,9 @@ func ReadOutboundPolicyStrict(ctx context.Context, db *sql.DB) (objectstore.Outb
 
 // ReadOutboundPolicy loads the live outbound SSRF protection settings through a short-TTL
 // fail-closed cache backed by system_settings (Audit Issue 9).
-func ReadOutboundPolicy(ctx context.Context, db *sql.DB) objectstore.OutboundPolicy {
+func ReadOutboundPolicy(ctx context.Context, db *sql.DB) outbound.OutboundPolicy {
 	if db == nil {
-		return objectstore.OutboundPolicy{Strict: true}
+		return outbound.OutboundPolicy{Strict: true}
 	}
 	return outboundPolicyCacheForDB(db).Policy(ctx)
 }
@@ -303,7 +303,7 @@ func (s *Service) updateSecuritySettings(w http.ResponseWriter, r *http.Request)
 	}
 	allowlist := cur.OutboundAllowlist
 	if in.AllowlistText != nil {
-		parsed, err := objectstore.ParseOutboundAllowlist(*in.AllowlistText)
+		parsed, err := outbound.ParseOutboundAllowlist(*in.AllowlistText)
 		if err != nil {
 			fail(w, 422, err.Error())
 			return
@@ -317,7 +317,7 @@ func (s *Service) updateSecuritySettings(w http.ResponseWriter, r *http.Request)
 			if trimmed == "" {
 				continue
 			}
-			if err := objectstore.ValidateOutboundAllowlistEntry(trimmed); err != nil {
+			if err := outbound.ValidateOutboundAllowlistEntry(trimmed); err != nil {
 				fail(w, 422, err.Error())
 				return
 			}

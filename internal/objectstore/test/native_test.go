@@ -1,4 +1,4 @@
-package objectstore
+package objectstore_test
 
 import (
 	"bytes"
@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hiops/internal/objectstore"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -25,6 +26,8 @@ import (
 	"hiops/internal/software"
 	hiopsstore "hiops/internal/store"
 )
+
+const nativeChunk = 512 << 10
 
 func nativeTestDB(t *testing.T) *sql.DB {
 	t.Helper()
@@ -76,8 +79,8 @@ func nativeTestDB(t *testing.T) *sql.DB {
 func TestNativeLibrarySharesCompletedUploadsAndScopesPaths(t *testing.T) {
 	db := nativeTestDB(t)
 	ctx := t.Context()
-	store := Native(db, "app")
-	other := Native(db, "other")
+	store := objectstore.Native(db, "app")
+	other := objectstore.Native(db, "other")
 	mux := http.NewServeMux()
 	software.RegisterTransfer(mux, db, nil)
 	upload := func(id, app, folder, name string, part, total int, data []byte, want string) {
@@ -111,7 +114,7 @@ func TestNativeLibrarySharesCompletedUploadsAndScopesPaths(t *testing.T) {
 		}
 	}
 	buckets, err := store.ListBuckets(ctx)
-	if err != nil || !slices.Equal(buckets, []string{NativeBucket}) {
+	if err != nil || !slices.Equal(buckets, []string{objectstore.NativeBucket}) {
 		t.Fatal(buckets, err)
 	}
 	const key = "packages/版本 %20.tar"
@@ -128,24 +131,24 @@ func TestNativeLibrarySharesCompletedUploadsAndScopesPaths(t *testing.T) {
 	upload("batch", "other", "/delivery/foreign", "hidden", 0, 7, []byte("foreign"), "200")
 	upload("historic", "app", "/old-root", "historic", 0, 3, []byte("old"), "200")
 	want := append(first, last...)
-	got, err := store.GetLimited(ctx, NativeBucket, key, 6)
+	got, err := store.GetLimited(ctx, objectstore.NativeBucket, key, 6)
 	if err != nil || !bytes.Equal(got, want) {
 		t.Fatal("uploaded bytes differ", got, err)
 	}
-	if _, err = store.GetLimited(ctx, "", key, 5); !errors.Is(err, ErrObjectTooLarge) {
+	if _, err = store.GetLimited(ctx, "", key, 5); !errors.Is(err, objectstore.ErrObjectTooLarge) {
 		t.Fatal("byte limit", err)
 	}
-	if _, err = other.Get(ctx, "", key); !errors.Is(err, ErrObjectNotFound) {
+	if _, err = other.Get(ctx, "", key); !errors.Is(err, objectstore.ErrObjectNotFound) {
 		t.Fatal("other app read", err)
 	}
-	if _, err = store.Get(ctx, "", "foreign/hidden"); !errors.Is(err, ErrObjectNotFound) {
+	if _, err = store.Get(ctx, "", "foreign/hidden"); !errors.Is(err, objectstore.ErrObjectNotFound) {
 		t.Fatal("private object appears in local app", err)
 	}
-	if _, err = store.Get(ctx, "other-bucket", key); !errors.Is(err, ErrStoreConfiguration) {
+	if _, err = store.Get(ctx, "other-bucket", key); !errors.Is(err, objectstore.ErrStoreConfiguration) {
 		t.Fatal("other bucket read", err)
 	}
 	for _, wrong := range []string{"/delivery/" + key, "a/../b", "a//b", "a/./b", "a\\b", "a\x00b", "a/b/"} {
-		if _, err = store.Get(ctx, "", wrong); !errors.Is(err, ErrInvalidObjectKey) {
+		if _, err = store.Get(ctx, "", wrong); !errors.Is(err, objectstore.ErrInvalidObjectKey) {
 			t.Fatalf("%q accepted: %v", wrong, err)
 		}
 	}
@@ -197,7 +200,7 @@ func TestNativeLibrarySharesCompletedUploadsAndScopesPaths(t *testing.T) {
 	if deleted, err := store.DeleteObject(ctx, "", key); err != nil || deleted {
 		t.Fatal("repeat deletion", deleted, err)
 	}
-	if _, err := (ObjectStore{DefaultBucket: NativeBucket}).ListBuckets(ctx); !errors.Is(err, ErrStoreConfiguration) {
+	if _, err := (objectstore.ObjectStore{DefaultBucket: objectstore.NativeBucket}).ListBuckets(ctx); !errors.Is(err, objectstore.ErrStoreConfiguration) {
 		t.Fatal("unconfigured external storage appeared as a local source", err)
 	}
 }
@@ -205,7 +208,7 @@ func TestNativeLibrarySharesCompletedUploadsAndScopesPaths(t *testing.T) {
 func TestNativeLibraryRetainsVersionAndRollsBackFailedStream(t *testing.T) {
 	db := nativeTestDB(t)
 	ctx := t.Context()
-	store := Native(db, "app")
+	store := objectstore.Native(db, "app")
 	const key = "package"
 	old := bytes.Repeat([]byte{12, 0, 15, 255}, nativeChunk)
 	next := bytes.Repeat([]byte{4, 2, 0}, nativeChunk)
@@ -232,7 +235,7 @@ func TestNativeLibraryRetainsVersionAndRollsBackFailedStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, size := range []int64{3, 7} {
-		if err := store.PutStream(ctx, "", key, strings.NewReader("12345"), size); !errors.Is(err, ErrObjectSizeMismatch) {
+		if err := store.PutStream(ctx, "", key, strings.NewReader("12345"), size); !errors.Is(err, objectstore.ErrObjectSizeMismatch) {
 			t.Fatal("invalid stream accepted", err)
 		}
 	}
@@ -242,10 +245,10 @@ func TestNativeLibraryRetainsVersionAndRollsBackFailedStream(t *testing.T) {
 	if raw, err := store.GetLimited(ctx, "", "from-stream", 100); err != nil || string(raw) != "chunked content" {
 		t.Fatal("unframed stream was not stored intact", err)
 	}
-	if err := store.PutStream(ctx, "", key, strings.NewReader(""), NativeMaxSize+1); !errors.Is(err, ErrObjectTooLarge) {
+	if err := store.PutStream(ctx, "", key, strings.NewReader(""), objectstore.NativeMaxSize+1); !errors.Is(err, objectstore.ErrObjectTooLarge) {
 		t.Fatal("large stream accepted", err)
 	}
-	if err := store.PutStreamWithMetadata(ctx, "", key, strings.NewReader("not objectstore"), 7, map[string]string{"source": "tag"}); !errors.Is(err, ErrNativeMetadataUnsupported) {
+	if err := store.PutStreamWithMetadata(ctx, "", key, strings.NewReader("not objectstore"), 7, map[string]string{"source": "tag"}); !errors.Is(err, objectstore.ErrNativeMetadataUnsupported) {
 		t.Fatal("storage claimed to persist provider metadata", err)
 	}
 	if got, err := store.Get(ctx, "", key); err != nil || !bytes.Equal(got, next) {
@@ -282,7 +285,7 @@ func TestNativeLibraryBorrowsAllFourTransactions(t *testing.T) {
 	done := make(chan error, len(transactions))
 	for i, tx := range transactions {
 		go func() {
-			store := Native(db, "app").WithTx(tx).WithOwner("actor-" + strconv.Itoa(i))
+			store := objectstore.Native(db, "app").WithTx(tx).WithOwner("actor-" + strconv.Itoa(i))
 			source := "copy-" + strconv.Itoa(i) + "/src"
 			if err := store.Put(ctx, "", source, "", input); err != nil {
 				done <- err
@@ -302,7 +305,7 @@ func TestNativeLibraryBorrowsAllFourTransactions(t *testing.T) {
 				done <- err
 				return
 			}
-			if err := store.PutStream(ctx, "", source+"-copy", strings.NewReader("truncated"), 20); !errors.Is(err, ErrObjectSizeMismatch) {
+			if err := store.PutStream(ctx, "", source+"-copy", strings.NewReader("truncated"), 20); !errors.Is(err, objectstore.ErrObjectSizeMismatch) {
 				done <- errors.New("failed write did not roll back to its savepoint")
 				return
 			}
@@ -336,7 +339,7 @@ func TestNativeLibraryBorrowsAllFourTransactions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	store := Native(db, "app")
+	store := objectstore.Native(db, "app")
 	entries, err := store.ListRootPrefixes(ctx, "")
 	if err != nil || !slices.Equal(entries, []string{"copy-0/", "copy-2/"}) {
 		t.Fatal("rollback and commits did not preserve ownership of paths", entries, err)

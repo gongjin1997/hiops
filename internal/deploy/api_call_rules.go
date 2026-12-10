@@ -15,7 +15,7 @@ import (
 
 	"hiops/internal/deploy/urlrule"
 	"hiops/internal/httpx"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 )
 
 const (
@@ -149,7 +149,7 @@ func sealAPICallCredentials(credentialKey, app, ruleID, authType string, creds A
 	if err != nil {
 		return "", err
 	}
-	sealed, err := objectstore.SealCredential(credentialKey, apiCallRuleAAD(app, ruleID), string(raw))
+	sealed, err := keyring.SealCredential(credentialKey, apiCallRuleAAD(app, ruleID), string(raw))
 	if err != nil {
 		return "", modelError("凭据加密失败：请确认已配置有效的 64 位十六进制凭据加密密钥")
 	}
@@ -165,7 +165,7 @@ func openAPICallCredentials(credentialKey, app, ruleID, authType, encoded string
 	if err != nil {
 		return creds, modelError("接口调用规则凭据密文损坏")
 	}
-	clearJSON, err := objectstore.OpenCredential(credentialKey, apiCallRuleAAD(app, ruleID), rawSealed)
+	clearJSON, err := keyring.OpenCredential(credentialKey, apiCallRuleAAD(app, ruleID), rawSealed)
 	if err != nil {
 		return creds, modelError("无法解密接口调用规则凭据，请核对凭据加密密钥")
 	}

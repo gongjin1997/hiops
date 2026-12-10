@@ -13,7 +13,7 @@ import (
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -1386,7 +1386,7 @@ func (s *Service) handleSaveApprovalChannels(w http.ResponseWriter, r *http.Requ
 		var secretEnc []byte
 		if it.Kind == "webhook" {
 			if it.Secret != "" {
-				secretEnc, err = objectstore.SealCredential(masterKey, webhookChannelSecretOwner(it.ID), it.Secret)
+				secretEnc, err = keyring.SealCredential(masterKey, webhookChannelSecretOwner(it.ID), it.Secret)
 				if err != nil {
 					httpx.InternalError(w, err)
 					return
@@ -1399,7 +1399,7 @@ func (s *Service) handleSaveApprovalChannels(w http.ResponseWriter, r *http.Requ
 					httpx.InternalError(w, gerr)
 					return
 				}
-				secretEnc, err = objectstore.SealCredential(masterKey, webhookChannelSecretOwner(it.ID), generated)
+				secretEnc, err = keyring.SealCredential(masterKey, webhookChannelSecretOwner(it.ID), generated)
 				if err != nil {
 					httpx.InternalError(w, err)
 					return

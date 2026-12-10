@@ -11,7 +11,7 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/delivery"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -30,7 +30,7 @@ INSERT INTO ` + store.LegacyTablePrefix + `engineering_snapshot_key(singleton,ma
  sha256(uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid()))) ON CONFLICT(singleton) DO NOTHING;
 `
 
-const validationInstallationKey = objectstore.WorkInputInstallationKey
+const validationInstallationKey = keyring.WorkInputInstallationKey
 
 func (s *Server) validationBinding(project, template, acceptance, actor string) string {
 	return strings.Join([]string{"engineering-validation-v1", s.legacyProject(), s.legacyAppID(), project, template, acceptance, actor}, "\x00")
@@ -40,12 +40,12 @@ func (s *Server) capturedValidationInputs(ctx context.Context, job engineeringTe
 	if len(job.snapshot) == 0 {
 		return nil, errors.New("模板校验快照为空")
 	}
-	raw, err := objectstore.OpenWorkInput(ctx, s.DB, s.options.Delivery.CredentialKey,
+	raw, err := keyring.OpenWorkInput(ctx, s.DB, s.options.Delivery.CredentialKey,
 		s.validationBinding(job.project, job.key, job.signature, job.actor), job.snapshot)
-	if errors.Is(err, objectstore.ErrWorkInputEnvelope) {
+	if errors.Is(err, keyring.ErrWorkInputEnvelope) {
 		return nil, errors.New("不支持的模板校验快照格式")
 	}
-	if errors.Is(err, objectstore.ErrCredentialKey) {
+	if errors.Is(err, keyring.ErrCredentialKey) {
 		return nil, basicInvalid("无法读取本次校验的参数快照")
 	}
 	if err != nil {
@@ -69,7 +69,7 @@ func (s *Server) captureValidationWork(ctx context.Context, tx *sql.Tx, project,
 	if err != nil {
 		return err
 	}
-	key, err := objectstore.SelectWorkInputKey(ctx, tx, s.options.Delivery.CredentialKey)
+	key, err := keyring.SelectWorkInputKey(ctx, tx, s.options.Delivery.CredentialKey)
 	if err != nil {
 		return err
 	}

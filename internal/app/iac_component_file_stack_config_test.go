@@ -14,7 +14,7 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
 	"hiops/internal/deploy"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -189,13 +189,13 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	if validModelFileOrder(malformed) {
 		t.Fatal("the transport accepted a work path rejected by the stack command parser")
 	}
-	clear, err := objectstore.OpenCredential(key, stackConfigSnapshotOwner(metadata.ModelFile, fingerprint), sealed)
+	clear, err := keyring.OpenCredential(key, stackConfigSnapshotOwner(metadata.ModelFile, fingerprint), sealed)
 	if err != nil || clear != firstText {
 		t.Fatal("queue did not seal the actual original config bytes")
 	}
 	cross := metadata.ModelFile
 	cross.ID += "-copied"
-	if _, err := objectstore.OpenCredential(key, stackConfigSnapshotOwner(cross, fingerprint), sealed); err == nil {
+	if _, err := keyring.OpenCredential(key, stackConfigSnapshotOwner(cross, fingerprint), sealed); err == nil {
 		t.Fatal("a copied configuration ciphertext authenticated for a different transport")
 	}
 	claim("", false)

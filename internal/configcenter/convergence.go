@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -279,7 +279,7 @@ func DecodeConfigRevisionContent(fileID, encoding string, raw []byte, credential
 	if encoding == "utf8" {
 		return string(raw), nil
 	}
-	return objectstore.OpenCredential(credentialKey, "config/"+fileID, raw)
+	return keyring.OpenCredential(credentialKey, "config/"+fileID, raw)
 }
 
 // ConfigConvergenceMigrationReport summarizes idempotent P4-07 legacy data convergence.

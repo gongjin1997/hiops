@@ -1,9 +1,10 @@
-package objectstore
+package objectstore_test
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"hiops/internal/objectstore"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -22,12 +23,12 @@ func TestGetLimited(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	store := ObjectStore{Endpoint: server.URL, DefaultBucket: "bucket", AccessKey: "x", SecretKey: "y"}
+	store := objectstore.ObjectStore{Endpoint: server.URL, DefaultBucket: "bucket", AccessKey: "x", SecretKey: "y"}
 	for _, key := range []string{"full", "chunked"} {
 		if got, err := store.GetLimited(context.Background(), "", key, 5); err != nil || string(got) != "12345" {
 			t.Fatalf("%s: %q %v", key, got, err)
 		}
-		if _, err := store.GetLimited(context.Background(), "", key, 4); !errors.Is(err, ErrObjectTooLarge) {
+		if _, err := store.GetLimited(context.Background(), "", key, 4); !errors.Is(err, objectstore.ErrObjectTooLarge) {
 			t.Fatalf("%s: %v", key, err)
 		}
 	}

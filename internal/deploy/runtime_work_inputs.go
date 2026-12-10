@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -105,7 +105,7 @@ func (s service) readRuntimeWork(ctx context.Context, tx *sql.Tx, jobID, appID s
 	if work.appID != appID {
 		return runtimeWork{}, true, modelError("运行作业输入不属于当前应用")
 	}
-	raw, err := objectstore.OpenWorkInput(ctx, tx, s.credentialKey, work.inputBinding(), sealed)
+	raw, err := keyring.OpenWorkInput(ctx, tx, s.credentialKey, work.inputBinding(), sealed)
 	if err != nil {
 		return runtimeWork{}, true, modelError("无法读取运行作业输入")
 	}
@@ -197,7 +197,7 @@ func (s service) sealRuntimeWorkInputs(ctx context.Context, tx *sql.Tx, work run
 	if err != nil {
 		return nil, modelError("运行作业输入格式无效")
 	}
-	key, err := objectstore.SelectWorkInputKey(ctx, tx, s.credentialKey)
+	key, err := keyring.SelectWorkInputKey(ctx, tx, s.credentialKey)
 	if err != nil {
 		return nil, err
 	}

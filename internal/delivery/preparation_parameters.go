@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"fmt"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"io"
 	"net/http"
 	"strconv"
@@ -523,7 +523,7 @@ func (s service) protectParameter(ctx context.Context, tx *sql.Tx, kind, id, rul
 	if !known && (!required || incoming == "" || opaquePreparationValue(incoming)) {
 		return "", nil
 	}
-	raw, err := objectstore.SealCredential(s.credentialKey, scope, incoming)
+	raw, err := keyring.SealCredential(s.credentialKey, scope, incoming)
 	if err != nil {
 		return "加密参数需要本地凭据密钥", nil
 	}

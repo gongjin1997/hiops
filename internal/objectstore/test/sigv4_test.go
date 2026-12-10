@@ -1,15 +1,19 @@
-package objectstore
+package objectstore_test
 
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/xml"
 	"errors"
+	"hiops/internal/objectstore"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -18,13 +22,13 @@ import (
 
 // Official AWS S3 SigV4 GET Object test vector from AWS Documentation.
 func TestSigV4OfficialAWSVector(t *testing.T) {
-	store := ObjectStore{
+	store := objectstore.ObjectStore{
 		Endpoint:         "https://examplebucket.s3.amazonaws.com",
 		DefaultBucket:    "examplebucket",
 		AccessKey:        "AKIAIOSFODNN7EXAMPLE",
 		SecretKey:        "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
 		Region:           "us-east-1",
-		SignatureVersion: SignatureV4,
+		SignatureVersion: objectstore.SignatureV4,
 	}
 	req, err := http.NewRequest(http.MethodGet, "https://examplebucket.s3.amazonaws.com/test.txt", nil)
 	if err != nil {
@@ -33,10 +37,10 @@ func TestSigV4OfficialAWSVector(t *testing.T) {
 	req.Host = "examplebucket.s3.amazonaws.com"
 	req.Header.Set("Range", "bytes=0-9")
 	fixedTime := time.Date(2013, 5, 24, 0, 0, 0, 0, time.UTC)
-	store.signV4(req, nil, fixedTime)
+	store.SignV4(req, nil, fixedTime)
 
 	// Recompute expected signature with our signed headers (host;x-amz-content-sha256;x-amz-date).
-	wantKey := sigV4SigningKey(store.SecretKey, "20130524", "us-east-1", "s3")
+	wantKey := objectstore.SigV4SigningKey(store.SecretKey, "20130524", "us-east-1", "s3")
 	if got := hex.EncodeToString(wantKey); got != "dbb893acc010964918f1fd433add87c70e8b0db6be30c1fbeafefa5ec6ba8378" {
 		t.Fatalf("AWS SigV4 signing key mismatch: got %s", got)
 	}
@@ -44,7 +48,7 @@ func TestSigV4OfficialAWSVector(t *testing.T) {
 	if !strings.HasPrefix(auth, "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=") {
 		t.Fatalf("unexpected Authorization header: %s", auth)
 	}
-	if req.Header.Get("x-amz-content-sha256") != emptyPayloadHash {
+	if req.Header.Get("x-amz-content-sha256") != objectstore.EmptyPayloadHash {
 		t.Fatalf("expected empty payload hash, got %s", req.Header.Get("x-amz-content-sha256"))
 	}
 	if req.Header.Get("x-amz-date") != "20130524T000000Z" {
@@ -132,7 +136,7 @@ func (m *minioStrictS3) verifySigV4(r *http.Request) bool {
 	crSum := sha256.Sum256([]byte(cr))
 	scope := dateStamp + "/" + m.region + "/s3/aws4_request"
 	sts := strings.Join([]string{"AWS4-HMAC-SHA256", amzDate, scope, hex.EncodeToString(crSum[:])}, "\n")
-	key := sigV4SigningKey(m.sk, dateStamp, m.region, "s3")
+	key := objectstore.SigV4SigningKey(m.sk, dateStamp, m.region, "s3")
 	wantSig := hex.EncodeToString(hmacSHA256(key, sts))
 	if wantSig != parts["Signature"] {
 		return false
@@ -275,7 +279,7 @@ func TestMinIOSigV4FullCRUDCopyListAndSigV2Rejected(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. Legacy SigV2 MUST be rejected by MinIO-strict server.
-	v2Store := ObjectStore{
+	v2Store := objectstore.ObjectStore{
 		Endpoint:      srv.URL,
 		DefaultBucket: "hiops-test",
 		AccessKey:     "minioadmin",
@@ -289,13 +293,13 @@ func TestMinIOSigV4FullCRUDCopyListAndSigV2Rejected(t *testing.T) {
 	}
 
 	// 2. SigV4 MUST succeed for Put, Get, Exists, PutStreamWithMetadata, PutStreamAtVersion, CopyObjectAtVersion, ListDirectory, Delete.
-	v4Store := ObjectStore{
+	v4Store := objectstore.ObjectStore{
 		Endpoint:         srv.URL,
 		DefaultBucket:    "hiops-test",
 		AccessKey:        "minioadmin",
 		SecretKey:        "miniosecret123",
 		Region:           "cn-north-1",
-		SignatureVersion: SignatureV4,
+		SignatureVersion: objectstore.SignatureV4,
 	}
 	if err := v4Store.ValidateOptional("object_storage"); err != nil {
 		t.Fatalf("valid SigV4 store rejected: %v", err)
@@ -318,7 +322,7 @@ func TestMinIOSigV4FullCRUDCopyListAndSigV2Rejected(t *testing.T) {
 		t.Fatalf("metadata not preserved: %#v", backend.objects["hiops-test/releases/v1/meta.bin"].meta)
 	}
 	srcETag := backend.objects["hiops-test/releases/v1/meta.bin"].etag
-	if err := v4Store.CopyObjectAtVersion(ctx, "hiops-test", "releases/v1/meta.bin", "hiops-test", "releases/v2/meta-copy.bin", srcETag, ObjectVersion{}); err != nil {
+	if err := v4Store.CopyObjectAtVersion(ctx, "hiops-test", "releases/v1/meta.bin", "hiops-test", "releases/v2/meta-copy.bin", srcETag, objectstore.ObjectVersion{}); err != nil {
 		t.Fatalf("SigV4 CopyObjectAtVersion failed: %v", err)
 	}
 	copied, err := v4Store.Get(ctx, "hiops-test", "releases/v2/meta-copy.bin")
@@ -326,8 +330,8 @@ func TestMinIOSigV4FullCRUDCopyListAndSigV2Rejected(t *testing.T) {
 		t.Fatalf("SigV4 copied object mismatch: %q err=%v", string(copied), err)
 	}
 	// Conditional conflict check
-	if err := v4Store.PutStreamAtVersion(ctx, "hiops-test", "releases/v2/meta-copy.bin", bytes.NewReader([]byte("x")), 1, ObjectVersion{}); !errors.Is(err, ErrObjectVersionChanged) {
-		t.Fatalf("expected ErrObjectVersionChanged on existing object, got %v", err)
+	if err := v4Store.PutStreamAtVersion(ctx, "hiops-test", "releases/v2/meta-copy.bin", bytes.NewReader([]byte("x")), 1, objectstore.ObjectVersion{}); !errors.Is(err, objectstore.ErrObjectVersionChanged) {
+		t.Fatalf("expected objectstore.ErrObjectVersionChanged on existing object, got %v", err)
 	}
 	entries, err := v4Store.ListDirectory(ctx, "hiops-test", "releases/")
 	if err != nil || len(entries) < 2 {
@@ -351,4 +355,94 @@ func TestMinIOSigV4FullCRUDCopyListAndSigV2Rejected(t *testing.T) {
 	if err := badRegion.ValidateOptional("object_storage"); err == nil {
 		t.Fatal("expected invalid Region to fail")
 	}
+}
+
+func hmacSHA256(key []byte, data string) []byte {
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte(data))
+	return mac.Sum(nil)
+}
+
+func collapseSpaces(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	inSpace := false
+	for i := 0; i < len(s); i++ {
+		if s[i] == ' ' || s[i] == '\t' {
+			if !inSpace {
+				b.WriteByte(' ')
+				inSpace = true
+			}
+			continue
+		}
+		inSpace = false
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func sigV4CanonicalURI(p string) string {
+	if p == "" {
+		return "/"
+	}
+	parts := strings.Split(p, "/")
+	for i, seg := range parts {
+		parts[i] = awsPercentEncode(seg)
+	}
+	out := strings.Join(parts, "/")
+	if !strings.HasPrefix(out, "/") {
+		out = "/" + out
+	}
+	return out
+}
+
+func sigV4CanonicalQuery(q url.Values) string {
+	if len(q) == 0 {
+		return ""
+	}
+	type kv struct{ k, v string }
+	var pairs []kv
+	for k, vals := range q {
+		ek := awsPercentEncode(k)
+		if len(vals) == 0 {
+			pairs = append(pairs, kv{ek, ""})
+			continue
+		}
+		for _, v := range vals {
+			pairs = append(pairs, kv{ek, awsPercentEncode(v)})
+		}
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		if pairs[i].k != pairs[j].k {
+			return pairs[i].k < pairs[j].k
+		}
+		return pairs[i].v < pairs[j].v
+	})
+	var b strings.Builder
+	for i, p := range pairs {
+		if i > 0 {
+			b.WriteByte('&')
+		}
+		b.WriteString(p.k)
+		b.WriteByte('=')
+		b.WriteString(p.v)
+	}
+	return b.String()
+}
+
+func awsPercentEncode(s string) string {
+	const hexChars = "0123456789ABCDEF"
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('%')
+			b.WriteByte(hexChars[c>>4])
+			b.WriteByte(hexChars[c&0x0f])
+		}
+	}
+	return b.String()
 }

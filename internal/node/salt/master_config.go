@@ -21,7 +21,7 @@ import (
 
 	"github.com/lib/pq"
 	auditpkg "hiops/internal/audit"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -66,7 +66,7 @@ func configMsg(err error) string {
 	if errors.Is(err, sql.ErrNoRows) {
 		return "对应数据不存在"
 	}
-	if errors.Is(err, objectstore.ErrCredentialKey) {
+	if errors.Is(err, keyring.ErrCredentialKey) {
 		return "配置密钥无效"
 	}
 	return "配置操作失败"
@@ -287,7 +287,7 @@ func (s saltService) saveMaster(r *http.Request, tx *sql.Tx, v httpx.PortalViewe
 		if n < 6 || n > 30 {
 			return 0, nil, configError("密码长度应该在6-30")
 		}
-		secret, err = objectstore.SealCredential(s.configKey, "master/"+v.Environment+"/"+strconv.FormatInt(id, 10), pass)
+		secret, err = keyring.SealCredential(s.configKey, "master/"+v.Environment+"/"+strconv.FormatInt(id, 10), pass)
 		if err != nil {
 			return 0, nil, configError("需要安装实例凭据密钥")
 		}
@@ -345,7 +345,7 @@ func (s saltService) probeMasters(ctx context.Context, environment string, sourc
 		if e := ctx.Err(); e != nil {
 			return e
 		}
-		pass, e := objectstore.OpenCredential(s.configKey, "master/"+environment+"/"+strconv.FormatInt(x.id, 10), x.secret)
+		pass, e := keyring.OpenCredential(s.configKey, "master/"+environment+"/"+strconv.FormatInt(x.id, 10), x.secret)
 		if e != nil {
 			return configError("主节点凭据无法读取")
 		}

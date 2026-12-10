@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"hiops/internal/configcenter"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 )
 
 func TestEngineeringTemplateParameterSources(t *testing.T) {
@@ -23,7 +23,7 @@ func TestEngineeringTemplateParameterSources(t *testing.T) {
 	const app = "app-fixture"
 	const fixtureValue = "synthetic-template-parameter"
 	credential := strings.Repeat("12", 32)
-	sealed, err := objectstore.SealCredential(credential, "service/STACK-A/AccessKey", fixtureValue)
+	sealed, err := keyring.SealCredential(credential, "service/STACK-A/AccessKey", fixtureValue)
 	if err != nil {
 		t.Fatal(err)
 	}

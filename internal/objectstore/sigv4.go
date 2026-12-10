@@ -19,7 +19,7 @@ const (
 	SignatureV4 = "v4"
 
 	defaultS3Region  = "us-east-1"
-	emptyPayloadHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	EmptyPayloadHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 	unsignedPayload  = "UNSIGNED-PAYLOAD"
 )
 
@@ -58,13 +58,13 @@ func validS3Region(region string) bool {
 	return true
 }
 
-func (o ObjectStore) signV4(req *http.Request, query url.Values, now time.Time) {
+func (o ObjectStore) SignV4(req *http.Request, query url.Values, now time.Time) {
 	now = now.UTC()
 	amzDate := now.Format("20060102T150405Z")
 	dateStamp := now.Format("20060102")
 	region := o.effectiveRegion()
 
-	payloadHash := emptyPayloadHash
+	payloadHash := EmptyPayloadHash
 	if req.Body != nil && req.ContentLength != 0 {
 		payloadHash = unsignedPayload
 	}
@@ -99,7 +99,7 @@ func (o ObjectStore) signV4(req *http.Request, query url.Values, now time.Time) 
 		hex.EncodeToString(crSum[:]),
 	}, "\n")
 
-	signingKey := sigV4SigningKey(o.SecretKey, dateStamp, region, "s3")
+	signingKey := SigV4SigningKey(o.SecretKey, dateStamp, region, "s3")
 	signature := hex.EncodeToString(hmacSHA256(signingKey, stringToSign))
 
 	req.Header.Set("Authorization",
@@ -108,7 +108,7 @@ func (o ObjectStore) signV4(req *http.Request, query url.Values, now time.Time) 
 			", Signature="+signature)
 }
 
-func sigV4SigningKey(secretKey, dateStamp, region, service string) []byte {
+func SigV4SigningKey(secretKey, dateStamp, region, service string) []byte {
 	kDate := hmacSHA256([]byte("AWS4"+secretKey), dateStamp)
 	kRegion := hmacSHA256(kDate, region)
 	kService := hmacSHA256(kRegion, service)

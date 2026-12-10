@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -33,7 +33,7 @@ func (s service) sealDeploymentRequest(ctx context.Context, tx *sql.Tx, work run
 	if err != nil {
 		return nil, err
 	}
-	key, err := objectstore.SelectWorkInputKey(ctx, tx, s.credentialKey)
+	key, err := keyring.SelectWorkInputKey(ctx, tx, s.credentialKey)
 	if err != nil {
 		return nil, err
 	}

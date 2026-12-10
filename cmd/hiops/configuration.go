@@ -11,16 +11,17 @@ import (
 	"hiops/internal/delivery"
 	"hiops/internal/gateway"
 	"hiops/internal/node/salt"
+	"hiops/internal/keyring"
 	"hiops/internal/objectstore"
 	"hiops/internal/software"
 	"hiops/internal/upgrade"
 )
 
 func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) {
-	if err := objectstore.ValidateCredentialKey(sec.CredentialKey); err != nil {
+	if err := keyring.ValidateCredentialKey(sec.CredentialKey); err != nil {
 		return app.Options{}, err
 	}
-	sm4WorkKey, err := objectstore.ParseSM4WorkKey(sec.SM4WorkKey)
+	sm4WorkKey, err := keyring.ParseSM4WorkKey(sec.SM4WorkKey)
 	if err != nil {
 		return app.Options{}, err
 	}

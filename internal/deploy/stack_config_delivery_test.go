@@ -14,7 +14,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/configcenter"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -119,7 +119,7 @@ func (f *stackConfigFixture) post(path, app string, body document, expected stri
 }
 func (f *stackConfigFixture) version(revision int, contents string) {
 	f.t.Helper()
-	sealed, err := objectstore.SealCredential(f.s.credentialKey, "config/file-id", contents)
+	sealed, err := keyring.SealCredential(f.s.credentialKey, "config/file-id", contents)
 	if err != nil {
 		f.t.Fatal(err)
 	}

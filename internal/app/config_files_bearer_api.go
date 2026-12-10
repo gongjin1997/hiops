@@ -7,7 +7,7 @@ import (
 
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -79,7 +79,7 @@ ORDER BY f.file_name, f.id`, scoped.legacyAppID(), group, fileFilter)
 			internalError(w, err)
 			return
 		}
-		plain, err := objectstore.OpenCredential(scoped.options.Delivery.CredentialKey, "config/"+f.ID, sealed)
+		plain, err := keyring.OpenCredential(scoped.options.Delivery.CredentialKey, "config/"+f.ID, sealed)
 		if err != nil {
 			internalError(w, err)
 			return

@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"hiops/internal/httpx"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 )
 
 const appParametersPath = httpx.LegacyPrefix + "/model/api/deploy/parameter/appid/last"
@@ -128,7 +128,7 @@ func visibleParameterValue(value, tag, scope, credential string, reveal bool) (s
 	if err != nil {
 		return "", "参数密文格式无效"
 	}
-	plain, err := objectstore.OpenCredential(credential, scope, raw)
+	plain, err := keyring.OpenCredential(credential, scope, raw)
 	if err != nil {
 		return "", "无法读取加密参数"
 	}

@@ -18,7 +18,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/configcenter"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -76,7 +76,7 @@ func (s service) saveStackConfigWork(ctx context.Context, tx *sql.Tx, work stack
 	if err != nil {
 		return err
 	}
-	key, err := objectstore.SelectWorkInputKey(ctx, tx, s.credentialKey)
+	key, err := keyring.SelectWorkInputKey(ctx, tx, s.credentialKey)
 	if err != nil {
 		return err
 	}
@@ -97,7 +97,7 @@ func (s service) readStackConfigWork(ctx context.Context, tx *sql.Tx, env, app, 
 	if err != nil {
 		return work, modelError("堆栈配置工作单无法读取")
 	}
-	clear, err := objectstore.OpenWorkInput(ctx, tx, s.credentialKey, stackConfigSealBinding(env, app, id), raw)
+	clear, err := keyring.OpenWorkInput(ctx, tx, s.credentialKey, stackConfigSealBinding(env, app, id), raw)
 	if err != nil || json.Unmarshal([]byte(clear), &work) != nil || work.Order.StackConfig == nil || work.Order.StackConfig.LogID != id ||
 		work.Order.App != app || work.Order.Environment != env || work.Order.StackConfig.StackID != row.string("stackId") || work.Lease == "" {
 		return stackConfigWork{}, modelError("堆栈配置工作单身份不符")
@@ -203,7 +203,7 @@ func (s service) stackConfigVersion(ctx context.Context, tx *sql.Tx, app, id str
 	if err != nil {
 		return v, err
 	}
-	body, err := objectstore.OpenCredential(s.credentialKey, "config/"+id, encrypted)
+	body, err := keyring.OpenCredential(s.credentialKey, "config/"+id, encrypted)
 	if err != nil {
 		return v, modelError("当前环境无法解开配置文件修订")
 	}

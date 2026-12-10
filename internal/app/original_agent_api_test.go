@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	"hiops/internal/delivery"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -58,7 +58,7 @@ func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
 		releaseHash([]byte("local-test-agent-token"))); err != nil {
 		t.Fatal(err)
 	}
-	encrypted, err := objectstore.SealCredential(key, "master/main/1", secret)
+	encrypted, err := keyring.SealCredential(key, "master/main/1", secret)
 	if err != nil {
 		t.Fatal(err)
 	}

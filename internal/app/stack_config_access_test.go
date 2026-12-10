@@ -12,7 +12,7 @@ import (
 	"hiops/internal/delivery"
 	deploypkg "hiops/internal/deploy"
 	"hiops/internal/httpx"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -101,7 +101,7 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	foreign := newConfig("fixture-foreign", "fixture: foreign\n")
 	selectEnv(env)
 	const sameSchemaForeign = "foreign-app-fixture-config"
-	foreignContents, err := objectstore.SealCredential(fixtureKey, "config/"+sameSchemaForeign, "fixture: foreign-application\n")
+	foreignContents, err := keyring.SealCredential(fixtureKey, "config/"+sameSchemaForeign, "fixture: foreign-application\n")
 	if err != nil {
 		t.Fatal(err)
 	}

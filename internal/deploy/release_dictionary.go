@@ -8,7 +8,7 @@ import (
 	"hiops/internal/httpx"
 	"strings"
 
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 )
 
 // releaseSetting reuses the original system dictionary and environment-local
@@ -54,7 +54,7 @@ ORDER BY last_updated_time DESC NULLS LAST,id LIMIT 1`, key).Scan(&value, &tag)
 		if err != nil {
 			return "", modelError("无法读取发布字典配置")
 		}
-		clear, err := objectstore.OpenCredential(s.credentialKey, "ALL/"+key, raw)
+		clear, err := keyring.OpenCredential(s.credentialKey, "ALL/"+key, raw)
 		if err != nil {
 			return "", modelError("无法读取发布字典配置")
 		}

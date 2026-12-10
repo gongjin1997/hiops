@@ -18,7 +18,7 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/configcenter"
 	"hiops/internal/deploy"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/ops"
 	"hiops/internal/store"
 )
@@ -526,11 +526,11 @@ func sealStackConfigSnapshot(ctx context.Context, tx *sql.Tx, order deploy.Model
 	if err != nil {
 		return nil, err
 	}
-	clear, err := objectstore.OpenCredential(credentialKey, "config/"+origin.ConfigID, ciphertext)
+	clear, err := keyring.OpenCredential(credentialKey, "config/"+origin.ConfigID, ciphertext)
 	if err != nil || !verifyStackConfigBytes(order, clear) {
 		return nil, denied
 	}
-	sealed, err := objectstore.SealCredential(credentialKey, stackConfigSnapshotOwner(order, fingerprint), clear)
+	sealed, err := keyring.SealCredential(credentialKey, stackConfigSnapshotOwner(order, fingerprint), clear)
 	if err != nil {
 		return nil, deploy.IACScriptRejection("无法保护已受理的堆栈配置修订")
 	}
@@ -564,7 +564,7 @@ func openStackConfigSnapshot(ctx context.Context, tx *sql.Tx, order deploy.Model
 	if err != nil {
 		return "", err
 	}
-	clear, err := objectstore.OpenCredential(credentialKey, stackConfigSnapshotOwner(order, fingerprint), sealed)
+	clear, err := keyring.OpenCredential(credentialKey, stackConfigSnapshotOwner(order, fingerprint), sealed)
 	if err != nil || !verifyStackConfigBytes(order, clear) {
 		return "", releaseConflict("堆栈配置快照无法核验")
 	}

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/objectstore"
+	"hiops/internal/outbound"
 	"hiops/internal/store"
 )
 
@@ -334,7 +334,7 @@ func (s service) sendModelAPI(ctx context.Context, call deploymentStepCall) erro
 	}
 	netCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if err := objectstore.CheckOutboundURLPolicy(netCtx, reqSpec.URL); err != nil {
+	if err := outbound.CheckOutboundURLPolicy(netCtx, reqSpec.URL); err != nil {
 		return s.finishModelSendAPI(context.WithoutCancel(ctx), call, "fail", "目标接口地址未通过出站安全校验: "+err.Error(), nil)
 	}
 	var bodyReader io.Reader
@@ -366,7 +366,7 @@ func (s service) sendModelAPI(ctx context.Context, call deploymentStepCall) erro
 		}
 	}
 	// Issue 9b: enforce dial-time IP re-verification (prevents DNS rebinding) and block redirects.
-	client := objectstore.NewSafeOutboundClient(timeout, false, false)
+	client := outbound.NewSafeOutboundClient(timeout, false, false)
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		msg := "接口调用失败或网络超时"

@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"hiops/internal/httpx"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -87,8 +87,8 @@ func (s operationLogService) operationLogs(w http.ResponseWriter, r *http.Reques
 		if key := operationLogAESKey(s.configKey); len(key) > 0 {
 			if rows, ok := res["list"].([]httpx.JSONMap); ok {
 				for _, row := range rows {
-					if rawParams, ok := row["params"].(string); ok && strings.HasPrefix(rawParams, objectstore.AESValuePrefix) {
-						if plain, decErr := objectstore.DecryptValue(rawParams, key); decErr == nil {
+					if rawParams, ok := row["params"].(string); ok && strings.HasPrefix(rawParams, keyring.AESValuePrefix) {
+						if plain, decErr := keyring.DecryptValue(rawParams, key); decErr == nil {
 							row["params"] = plain
 						}
 					}
@@ -210,7 +210,7 @@ func (s operationLogService) addOperationLog(w http.ResponseWriter, r *http.Requ
 	storedParams := sanitizeOperationLogParams(in.Params)
 	if storedParams != "" {
 		if key := operationLogAESKey(s.configKey); len(key) > 0 {
-			if enc, encErr := objectstore.EncryptValue(storedParams, key); encErr == nil {
+			if enc, encErr := keyring.EncryptValue(storedParams, key); encErr == nil {
 				storedParams = enc
 			}
 		}

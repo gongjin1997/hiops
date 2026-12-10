@@ -13,7 +13,7 @@ import (
 	"hiops/internal/audit"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 )
 
 const GlobalParameterPath = httpx.LegacyPrefix + "/model/api/" + httpx.LegacyGlobalParamSegment + "/global/param"
@@ -178,7 +178,7 @@ func mutateGlobalParameter(ctx context.Context, tx *sql.Tx, method, env, user st
 			value = prior
 			protected = true
 		} else if protected {
-			raw, e := objectstore.SealCredential(opts.CredentialKey, app+"/"+key, value)
+			raw, e := keyring.SealCredential(opts.CredentialKey, app+"/"+key, value)
 			if e != nil {
 				return bad("加密参数需要本地凭据密钥"), nil
 			}

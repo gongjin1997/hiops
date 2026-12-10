@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -136,11 +136,11 @@ func TestKittingFoundationStructureStagesAndMovesZIP(t *testing.T) {
 	defer s3.Close()
 	opts := Options{CredentialKey: strings.Repeat("93", 32)}
 	for _, id := range []string{"kitting-source", "kitting-target"} {
-		access, e := objectstore.SealCredential(opts.CredentialKey, id+"/accessKeyId", "scoped-fixture")
+		access, e := keyring.SealCredential(opts.CredentialKey, id+"/accessKeyId", "scoped-fixture")
 		if e != nil {
 			t.Fatal(e)
 		}
-		secret, e := objectstore.SealCredential(opts.CredentialKey, id+"/secretAccesskey", "isolated-secret")
+		secret, e := keyring.SealCredential(opts.CredentialKey, id+"/secretAccesskey", "isolated-secret")
 		if e != nil {
 			t.Fatal(e)
 		}

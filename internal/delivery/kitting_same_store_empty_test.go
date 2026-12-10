@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -84,11 +84,11 @@ func TestSameStoreCopyEmptyListing(t *testing.T) {
 		_, _ = io.WriteString(w, "<ListBucketResult>"+body+"</ListBucketResult>")
 	}))
 	defer server.Close()
-	access, err := objectstore.SealCredential(credentialKey, "fixture/accessKeyId", "fixture-id")
+	access, err := keyring.SealCredential(credentialKey, "fixture/accessKeyId", "fixture-id")
 	if err != nil {
 		t.Fatal(err)
 	}
-	secret, err := objectstore.SealCredential(credentialKey, "fixture/secretAccesskey", "fixture-secret")
+	secret, err := keyring.SealCredential(credentialKey, "fixture/secretAccesskey", "fixture-secret")
 	if err != nil {
 		t.Fatal(err)
 	}

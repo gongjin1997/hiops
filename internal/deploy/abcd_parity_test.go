@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 )
 
 func TestABCDAllTenBuiltinStepsAndRemoteSendAPICompileAndSecurityGuards(t *testing.T) {
@@ -86,7 +86,7 @@ func TestABCDAllTenBuiltinStepsAndRemoteSendAPICompileAndSecurityGuards(t *testi
 
 	// A-03: decryptDeploymentSecret unwraps ENC(...) and decrypts AESGCM values.
 	workKey := "0123456789abcdef"
-	enc, err := objectstore.EncryptValue("pg-secret-pass", []byte(workKey))
+	enc, err := keyring.EncryptValue("pg-secret-pass", []byte(workKey))
 	if err != nil {
 		t.Fatalf("EncryptValue failed: %v", err)
 	}

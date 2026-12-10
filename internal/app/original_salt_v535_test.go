@@ -14,7 +14,7 @@ import (
 
 	"hiops/internal/delivery"
 	"hiops/internal/httpx"
-	"hiops/internal/objectstore"
+	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
 
@@ -161,7 +161,7 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 
 	seedMasterHost := func(masterID int, endpoint, asset, host, ip, minion string) {
 		t.Helper()
-		secret, err := objectstore.SealCredential(credKey, "master/main/"+strings.TrimSpace(string(rune('0'+masterID/100))+string(rune('0'+(masterID/10)%10))+string(rune('0'+masterID%10))), "salt-pass")
+		secret, err := keyring.SealCredential(credKey, "master/main/"+strings.TrimSpace(string(rune('0'+masterID/100))+string(rune('0'+(masterID/10)%10))+string(rune('0'+masterID%10))), "salt-pass")
 		if err != nil {
 			t.Fatal(err)
 		}
