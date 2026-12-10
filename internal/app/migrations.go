@@ -8,6 +8,7 @@ import (
 	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
+	"hiops/internal/delivery/engineering"
 	"hiops/internal/deploy"
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/environment"
@@ -114,21 +115,21 @@ func schemaMigrations() []schemaMigration {
 		{Version: 56, Name: "交付工程服务参数文件导入", DDL: delivery.ParameterImportSchema, PerEnvironment: true},
 		{Version: 57, Name: "环境执行主节点连接登记", DDL: salt.MasterConfigSchema, PerEnvironment: true},
 		{Version: 58, Name: "Go 平台发行与就绪记录", DDL: upgrade.InstallationSchema, PerEnvironment: false},
-		{Version: 60, Name: "工程服务执行队列和人工暂停点", DDL: engineeringRunSchema, PerEnvironment: true},
+		{Version: 60, Name: "工程服务执行队列和人工暂停点", DDL: engineering.RunSchema(), PerEnvironment: true},
 		{Version: 61, Name: "登记节点的托管服务动作与回执", DDL: node.NodeLifecycleSchema, PerEnvironment: false},
 		{Version: 62, Name: "软件制品上传分片与完成回执", DDL: delivery.ManualUploadSchema, PerEnvironment: true},
 		{Version: 63, Name: "环境高风险操作审批及一次性凭据", DDL: approval.Schema, PerEnvironment: false},
 		{Version: 64, Name: "平台发行候选、升级审批及安装回执", DDL: upgrade.PlatformUpgradeSchema, PerEnvironment: false},
 		{Version: 65, Name: "基础运维的文件快照及逐节点作业回执", DDL: ops.BasicNodeOperationsSchema(), PerEnvironment: true},
 		{Version: 66, Name: "制品解包和镜像任务状态", DDL: delivery.KittingWorkSchema, PerEnvironment: true},
-		{Version: 67, Name: "工程第八阶段模板导入与校验队列", DDL: engineeringTemplateQueueSchema, PerEnvironment: true},
+		{Version: 67, Name: "工程第八阶段模板导入与校验队列", DDL: engineering.EngineeringTemplateQueueSchema, PerEnvironment: true},
 		{Version: 68, Name: "登记节点间的连通性测试和回执", DDL: node.NodePeerProbeSchema, PerEnvironment: false},
 		{Version: 69, Name: "节点程序候选、安装请求和启动回执", DDL: node.NodeAgentInstallSchema, PerEnvironment: false},
 		{Version: 70, Name: "原操作日志和工程参数归档清理水位", DDL: legacyMaintenanceSchema, PerEnvironment: false},
 		{Version: 72, Name: "环境镜像仓库及加密凭据", DDL: environmentRegistrySchema, PerEnvironment: false},
 		{Version: 73, Name: "运行时原路由调用与限流日志", DDL: gateway.RequestInfoSchema, PerEnvironment: true},
-		{Version: 74, Name: "工程模板校验受理时保存环境参数", DDL: engineeringValidationSnapshotSchema, PerEnvironment: true},
-		{Version: 75, Name: "工程模板队列有序领取索引", DDL: engineeringTemplateQueueIndexesSchema, PerEnvironment: true},
+		{Version: 74, Name: "工程模板校验受理时保存环境参数", DDL: engineering.ValidationSnapshotSchema, PerEnvironment: true},
+		{Version: 75, Name: "工程模板队列有序领取索引", DDL: engineering.TemplateQueueIndexesSchema(), PerEnvironment: true},
 		{Version: 76, Name: "应用部署运行作业输入", DDL: deploy.RuntimeWorkSchema, PerEnvironment: true},
 		{Version: 77, Name: "环境内的部署全局参数目标", DDL: `ALTER TABLE projects ADD COLUMN IF NOT EXISTS local_deployment_parameters boolean NOT NULL DEFAULT false`, PerEnvironment: false},
 		{Version: 78, Name: "部署模板声明的环境参数索引", DDL: `CREATE INDEX IF NOT EXISTS ` + store.LegacyTablePrefix + `deployment_default_parameter ON legacy_deploy_parameter_version

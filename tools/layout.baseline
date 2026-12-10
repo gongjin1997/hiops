@@ -4,7 +4,7 @@
 # testdata <目录>：尚未迁入 test/ 目录的测试数据；迁移后删除该行。
 # 更新方式：go run ./tools/layoutcheck -write-baseline（只删除或调低条目）。规则见 docs/开发指南.md 第 5 节。
 dir internal/agent 24
-dir internal/app 30
+dir internal/app 17
 dir internal/cmdb 37
 dir internal/delivery 59
 dir internal/deploy 78
@@ -178,7 +178,6 @@ test internal/delivery/template_files_test.go
 test internal/delivery/template_parameter_snapshot_test.go
 test internal/delivery/template_parameter_values_test.go
 test internal/delivery/template_queries_test.go
-test internal/delivery/wire/ids_test.go
 test internal/deploy/abcd_parity_test.go
 test internal/deploy/archives_test.go
 test internal/deploy/browser_resource_queries_test.go

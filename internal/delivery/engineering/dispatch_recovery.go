@@ -1,4 +1,4 @@
-package app
+package engineering
 
 import (
 	"context"
@@ -6,12 +6,12 @@ import (
 	"errors"
 )
 
-func (s *Server) reconcileEngineeringDispatch(ctx context.Context, tx *sql.Tx, i engineeringItem) (bool, error) {
+func (s *Service) reconcileEngineeringDispatch(ctx context.Context, tx *sql.Tx, i engineeringItem) (bool, error) {
 	err := s.reconcileEngineeringDispatchResult(ctx, tx, i)
 	return err == nil, err
 }
 
-func (s *Server) reconcileEngineeringDispatchResult(ctx context.Context, tx *sql.Tx, i engineeringItem) error {
+func (s *Service) reconcileEngineeringDispatchResult(ctx context.Context, tx *sql.Tx, i engineeringItem) error {
 	receipt := i.receipt
 	if receipt == nil {
 		receipt = portalInput{}

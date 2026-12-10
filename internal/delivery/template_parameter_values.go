@@ -9,30 +9,16 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+	"hiops/internal/delivery/wire"
 )
 
-type TemplateValue struct {
-	Value     string
-	Sensitive bool
-}
-type TemplateValues struct{ Service, Global map[string]TemplateValue }
-
-// NamedTemplateValue retains a parameter's original name in an ordered list.
-type NamedTemplateValue struct {
-	Name string
-	TemplateValue
-}
-
-// TemplateServiceSnapshot is the selected mapping's serviceConfig in source order.
-// Seal it before persisting it in a worker's queue.
-type TemplateServiceSnapshot []TemplateServiceSnapshotEntry
-
-type TemplateServiceSnapshotEntry struct {
-	Name        string  `json:"name"`
-	Mapping     string  `json:"mapping"`
-	StoredValue string  `json:"storedValue"`
-	EncryptTag  *string `json:"encryptTag,omitempty"` // nil identifies a specification value.
-}
+type (
+	TemplateValue                = wire.TemplateValue
+	TemplateValues               = wire.TemplateValues
+	NamedTemplateValue           = wire.NamedTemplateValue
+	TemplateServiceSnapshot      = wire.TemplateServiceSnapshot
+	TemplateServiceSnapshotEntry = wire.TemplateServiceSnapshotEntry
+)
 
 const templateSpecificationOrder = " ORDER BY service_name,template_match,parameter_name,id"
 const templateServiceParametersWhere = " WHERE version_tag='last' AND parameter_type='service' AND appid=$1"

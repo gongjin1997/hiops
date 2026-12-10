@@ -1,4 +1,4 @@
-package app
+package engineering
 
 import (
 	"context"
@@ -6,12 +6,12 @@ import (
 	"sort"
 	"strings"
 
-	"hiops/internal/delivery"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy"
 )
 
-func (s *Server) validateQueuedEngineeringTemplate(ctx context.Context, project engineeringProjectTemplate, job engineeringTemplateWork) (portalInput, error) {
-	var captured delivery.TemplateServiceSnapshot
+func (s *Service) validateQueuedEngineeringTemplate(ctx context.Context, project engineeringProjectTemplate, job engineeringTemplateWork) (portalInput, error) {
+	var captured wire.TemplateServiceSnapshot
 	if job.snapshot != nil {
 		var err error
 		captured, err = s.capturedValidationInputs(ctx, job)
@@ -25,7 +25,7 @@ func (s *Server) validateQueuedEngineeringTemplate(ctx context.Context, project 
 // validateEngineeringTemplate performs platform-native template checks
 // (required parameters, ${...} references, step field rules, and registered
 // script prechecks). External IaC grammar checks are retired.
-func (s *Server) validateEngineeringTemplate(ctx context.Context, _ engineeringProjectTemplate, row portalInput, captured delivery.TemplateServiceSnapshot) (portalInput, error) {
+func (s *Service) validateEngineeringTemplate(ctx context.Context, _ engineeringProjectTemplate, row portalInput, captured wire.TemplateServiceSnapshot) (portalInput, error) {
 	app := s.legacyAppID()
 	kind := strings.ToLower(portalText(row, "deployType"))
 	if kind == "iac" {
@@ -42,9 +42,9 @@ func (s *Server) validateEngineeringTemplate(ctx context.Context, _ engineeringP
 		return nil, e
 	}
 	defer tx.Rollback()
-	var legacyValues delivery.TemplateValues
+	var legacyValues wire.TemplateValues
 	if captured == nil {
-		legacyValues, e = delivery.ReadTemplateValues(ctx, tx, app, portalText(row, "mapping"), s.options.Delivery.CredentialKey)
+		legacyValues, e = s.ReadTemplateValues(ctx, tx, app, portalText(row, "mapping"), s.Delivery.CredentialKey)
 		if e != nil {
 			return nil, e
 		}
@@ -52,12 +52,9 @@ func (s *Server) validateEngineeringTemplate(ctx context.Context, _ engineeringP
 	return s.checkApplicationTemplate(ctx, tx, app, row, captured, legacyValues)
 }
 
-func (s *Server) checkApplicationTemplate(ctx context.Context, tx *sql.Tx, app string, row portalInput, captured delivery.TemplateServiceSnapshot, legacyValues delivery.TemplateValues) (portalInput, error) {
+func (s *Service) checkApplicationTemplate(ctx context.Context, tx *sql.Tx, app string, row portalInput, captured wire.TemplateServiceSnapshot, legacyValues wire.TemplateValues) (portalInput, error) {
 	group := strings.EqualFold(portalText(row, "templateType"), "groupModel")
-	var scriptRules deploy.IACScriptRegistry
-	if root := s.platformServer(); root != nil {
-		scriptRules = root.options.IACScriptRules
-	}
+	scriptRules := s.IACScriptRules
 	report, found, err := deploy.ValidateEngineeringTemplateTx(ctx, tx, app, portalText(row, "id"), group, scriptRules)
 	if err != nil {
 		return nil, err
@@ -66,14 +63,14 @@ func (s *Server) checkApplicationTemplate(ctx context.Context, tx *sql.Tx, app s
 		return nil, basicInvalid("当前环境没有所选模板或运行组成员")
 	}
 	normalize := strings.NewReplacer(".", "_", "-", "_")
-	result := map[string]delivery.TemplateValue{}
+	result := map[string]wire.TemplateValue{}
 	if captured == nil {
 		for _, entry := range append(orderedValidationValues(legacyValues.Service), orderedValidationValues(legacyValues.Global)...) {
 			result[normalize.Replace(entry.Name)] = entry.TemplateValue
 		}
 		return buildTemplateValidationResult(report, result), nil
 	}
-	current, err := delivery.ReadTemplateApplicationValues(ctx, tx, app, s.options.Delivery.CredentialKey)
+	current, err := s.ReadTemplateApplicationValues(ctx, tx, app, s.Delivery.CredentialKey)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +90,7 @@ func (s *Server) checkApplicationTemplate(ctx context.Context, tx *sql.Tx, app s
 		if !required[name] {
 			continue
 		}
-		value, err := delivery.ResolveTemplateServiceParameters(captured[i:i+1], s.options.Delivery.CredentialKey)
+		value, err := s.ResolveTemplateServiceParameters(captured[i:i+1], s.Delivery.CredentialKey)
 		if err != nil {
 			return nil, err
 		}
@@ -103,20 +100,20 @@ func (s *Server) checkApplicationTemplate(ctx context.Context, tx *sql.Tx, app s
 	return buildTemplateValidationResult(report, result), nil
 }
 
-func orderedValidationValues(values map[string]delivery.TemplateValue) []delivery.NamedTemplateValue {
+func orderedValidationValues(values map[string]wire.TemplateValue) []wire.NamedTemplateValue {
 	keys := make([]string, 0, len(values))
 	for key := range values {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	out := make([]delivery.NamedTemplateValue, 0, len(keys))
+	out := make([]wire.NamedTemplateValue, 0, len(keys))
 	for _, key := range keys {
-		out = append(out, delivery.NamedTemplateValue{Name: key, TemplateValue: values[key]})
+		out = append(out, wire.NamedTemplateValue{Name: key, TemplateValue: values[key]})
 	}
 	return out
 }
 
-func buildTemplateValidationResult(report deploy.EngineeringTemplateReport, values map[string]delivery.TemplateValue) portalInput {
+func buildTemplateValidationResult(report deploy.EngineeringTemplateReport, values map[string]wire.TemplateValue) portalInput {
 	missing := []string{}
 	warn := map[string]string{}
 	normal := map[string]string{}

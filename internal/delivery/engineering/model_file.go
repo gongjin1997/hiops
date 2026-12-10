@@ -1,4 +1,4 @@
-package app
+package engineering
 
 import (
 	"context"
@@ -25,7 +25,7 @@ func stripEngineeringFileApproval(config portalInput) {
 	}
 }
 
-func (s *Server) engineeringModelFileRevision(ctx context.Context, tx *sql.Tx, config portalInput) (string, error) {
+func (s *Service) engineeringModelFileRevision(ctx context.Context, tx *sql.Tx, config portalInput) (string, error) {
 	if !strings.EqualFold(portalText(config, "kind"), "appDeploy") {
 		return "", nil
 	}
@@ -48,12 +48,12 @@ func (s *Server) engineeringModelFileRevision(ctx context.Context, tx *sql.Tx, c
 		strings.EqualFold(portalText(params, "templateType"), "groupModel"))
 }
 
-func (s *Server) engineeringFileApprovalScope(run, id, actor, revision string, config portalInput) string {
+func (s *Service) engineeringFileApprovalScope(run, id, actor, revision string, config portalInput) string {
 	return "engineering-file-risk-v1/" + tokenDigest(strings.Join([]string{s.legacyProject(), s.legacyAppID(), run, id, actor,
 		revision, marshalEngineering(config)}, "\x00"))
 }
 
-func (s *Server) sealEngineeringFileApproval(ctx context.Context, tx *sql.Tx, req *http.Request, run, id, actor string, config portalInput) (string, error) {
+func (s *Service) sealEngineeringFileApproval(ctx context.Context, tx *sql.Tx, req *http.Request, run, id, actor string, config portalInput) (string, error) {
 	enabled, err := readRiskPolicy(ctx, tx, s.legacyProject(), riskSendFile)
 	if err != nil || !enabled {
 		return "", err
@@ -71,21 +71,21 @@ func (s *Server) sealEngineeringFileApproval(ctx context.Context, tx *sql.Tx, re
 		return "", err
 	}
 	owner := s.engineeringFileApprovalScope(run, id, actor, revision, config)
-	sealed, err := keyring.SealCredential(s.options.Delivery.CredentialKey, owner, approval)
+	sealed, err := keyring.SealCredential(s.Delivery.CredentialKey, owner, approval)
 	if err != nil {
 		return "", policyError("工程模型文件审批无法绑定到当前任务")
 	}
 	return base64.RawStdEncoding.EncodeToString(sealed), nil
 }
 
-func (s *Server) openEngineeringFileApproval(ctx context.Context, tx *sql.Tx, item engineeringItem) (string, error) {
+func (s *Service) openEngineeringFileApproval(ctx context.Context, tx *sql.Tx, item engineeringItem) (string, error) {
 	sealed := portalText(item.config, engineeringFileApprovalField)
 	stripEngineeringFileApproval(item.config)
 	enabled, err := readRiskPolicy(ctx, tx, s.legacyProject(), riskSendFile)
 	if err != nil || !enabled && sealed == "" {
 		return "", err
 	}
-	locked, err := tryStackStatusWriteLock(ctx, tx)
+	locked, err := s.TryStackStatusWriteLock(ctx, tx)
 	if err != nil {
 		return "", err
 	}
@@ -107,11 +107,11 @@ func (s *Server) openEngineeringFileApproval(ctx context.Context, tx *sql.Tx, it
 		return "", policyError("工程模型文件审批归属无效")
 	}
 	owner := s.engineeringFileApprovalScope(item.run, item.service, item.actor, revision, item.config)
-	approval, err := keyring.OpenCredential(s.options.Delivery.CredentialKey, owner, raw)
+	approval, err := keyring.OpenCredential(s.Delivery.CredentialKey, owner, raw)
 	if err != nil || approval == "" {
 		return "", policyError("工程模型文件审批归属无效")
 	}
-	allowed, err := modelFileRiskAllowed(ctx, tx, deploy.ModelFileOrder{
+	allowed, err := s.ModelFileRiskAllowed(ctx, tx, deploy.ModelFileOrder{
 		IACFileHandoff: deploy.IACFileHandoff{IACAgentBatch: deploy.IACAgentBatch{Environment: s.legacyProject(), App: s.legacyAppID(), Actor: item.actor}},
 		RiskApproval:   approval,
 	})

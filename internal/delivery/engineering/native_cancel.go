@@ -1,4 +1,4 @@
-package app
+package engineering
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 	"hiops/internal/store"
 )
 
-func (s *Server) cancelEngineeringNativeReleases(ctx context.Context, tx *sql.Tx, run, actor string) error {
+func (s *Service) cancelEngineeringNativeReleases(ctx context.Context, tx *sql.Tx, run, actor string) error {
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT i.receipt->>'releaseId' FROM `+store.LegacyTablePrefix+`engineering_items i
  WHERE i.run_id=$1 AND i.state='watch' AND i.receipt->>'provider'='`+httpx.LegacyWatchProvider+`'
  AND nullif(i.receipt->>'releaseId','') IS NOT NULL`, run)
@@ -77,7 +77,7 @@ func (s *Server) cancelEngineeringNativeReleases(ctx context.Context, tx *sql.Tx
 	return s.cancelEngineeringLocalAppDeploy(ctx, tx, run, actor)
 }
 
-func (s *Server) cancelEngineeringLocalAppDeploy(ctx context.Context, tx *sql.Tx, run, actor string) error {
+func (s *Service) cancelEngineeringLocalAppDeploy(ctx context.Context, tx *sql.Tx, run, actor string) error {
 	rows, err := tx.QueryContext(ctx, `SELECT i.service, i.receipt FROM `+store.LegacyTablePrefix+`engineering_items i
  WHERE i.run_id=$1 AND i.state='watch' AND i.receipt->>'provider' IN ('appDeploy','appDeployGroup','checks')`, run)
 	if err != nil {

@@ -140,7 +140,7 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				value, err := s.openEngineeringFileApproval(ctx, tx, engineeringItem{run: run, service: service, actor: actor.ID, config: config})
+				value, err := s.engineeringService().OpenEngineeringFileApproval(ctx, tx, run, service, actor.ID, config)
 				_ = tx.Rollback()
 				if service == "approved" && (err != nil || value != number) || service == "copy" && (err == nil || value != "") {
 					t.Fatalf("approval's work binding was lost: %s %v", service, err)

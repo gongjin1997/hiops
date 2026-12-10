@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"hiops/internal/delivery"
+	"hiops/internal/delivery/engineering"
 	"hiops/internal/store"
 )
 
@@ -46,16 +47,17 @@ INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,mapping,parame
 	if accepted["code"] != "200" || !strings.Contains(portalText(accepted, "data"), "异步校验2个") {
 		t.Fatal(accepted)
 	}
-	var job engineeringTemplateWork
+	var jobProject, jobKey, jobSig, jobActor string
+	var jobSnapshot []byte
 	var meta string
 	err := s.DB.QueryRow(`SELECT project,entry_key,signature,actor,validation_inputs,requested::text FROM `+store.LegacyTablePrefix+`engineering_template_work
- WHERE entry_key='application' AND state='snapshot_queued'`).Scan(&job.project, &job.key, &job.signature, &job.actor, &job.snapshot, &meta)
-	if err != nil || len(job.snapshot) < 2 || job.snapshot[0] != validationInstallationKey || bytes.Contains(job.snapshot, []byte("accepted-before-delete")) ||
+ WHERE entry_key='application' AND state='snapshot_queued'`).Scan(&jobProject, &jobKey, &jobSig, &jobActor, &jobSnapshot, &meta)
+	job := engineering.NewTemplateWork(jobProject, "", jobKey, jobSig, "", jobActor, nil, jobSnapshot)
+	if err != nil || len(job.Snapshot()) < 2 || job.Snapshot()[0] != validationInstallationKey || bytes.Contains(job.Snapshot(), []byte("accepted-before-delete")) ||
 		strings.Contains(meta, "private-selection-note") || strings.Contains(meta, "private-input-value") {
 		t.Fatal("queue should have an authenticated snapshot and only the validation fields", err)
 	}
-	changed := job
-	changed.key = "second"
+	changed := job.WithKey("second")
 	if _, err := s.capturedValidationInputs(t.Context(), changed); err == nil {
 		t.Fatal("a different template opened the stored inputs")
 	}
@@ -70,8 +72,7 @@ INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,mapping,parame
 	exec(`UPDATE ` + store.LegacyTablePrefix + `engineering_template_work SET state='snapshot_running',lease='expired-worker',expires=now()-interval '2 seconds'
  WHERE entry_key='application'`)
 	// A stale worker cannot erase the new owner's encrypted inputs or receipt.
-	old := job
-	old.operation, old.lease = "validate", "another-lease"
+	old := job.WithOperationAndLease("validate", "another-lease")
 	if done, e := s.finishEngineeringTemplate(t.Context(), old, "done", portalInput{"status": "error"}); done || e != nil {
 		t.Fatal("stale completion changed the queue", e)
 	}
@@ -96,7 +97,7 @@ INSERT INTO legacy_deploy_parameter_version(id,key_name,key_value,mapping,parame
 	counts, errs := make([]int, 4), make([]error, 4)
 	for i := range counts {
 		wg.Go(func() {
-			counts[i], errs[i] = s.queueEngineeringTemplateValidations(t.Context(), engineeringProjectTemplate{id: "timing"}, "initial-admin", []string{"application"})
+			counts[i], errs[i] = s.queueEngineeringTemplateValidations(t.Context(), engineering.NewProjectTemplate("timing", "", ""), "initial-admin", []string{"application"})
 		})
 	}
 	wg.Wait()
@@ -142,7 +143,7 @@ func TestEngineeringValidationBatchPreservesLegacyRows(t *testing.T) {
 	for i := 1; i <= 130; i++ {
 		ids = append(ids, strconv.Itoa(i))
 	}
-	project := engineeringProjectTemplate{id: "batch"}
+	project := engineering.NewProjectTemplate("batch", "", "")
 	n, err := s.queueEngineeringTemplateValidations(t.Context(), project, "initial-admin", ids)
 	if err != nil || n != 129 {
 		t.Fatalf("bulk accepted %d (%v)", n, err)
@@ -232,7 +233,7 @@ func TestEngineeringValidationReadsGlobalsAndRechecksPermission(t *testing.T) {
 	if _, err = db.Exec("DELETE FROM legacy_deploy_progress WHERE id='local-job'"); err != nil {
 		t.Fatal(err)
 	}
-	done, err := s.finishEngineeringTemplate(t.Context(), engineeringTemplateWork{project: "local-job", operation: "validate", key: "native-tpl", lease: "stale"}, "done", portalInput{"status": "success"})
+	done, err := s.finishEngineeringTemplate(t.Context(), engineering.NewTemplateWork("local-job", "validate", "native-tpl", "", "stale", "", nil, nil), "done", portalInput{"status": "success"})
 	if done || err != nil {
 		t.Fatalf("late receipt after deletion: %v %v", done, err)
 	}

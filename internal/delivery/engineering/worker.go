@@ -1,4 +1,4 @@
-package app
+package engineering
 
 import (
 	"context"
@@ -37,7 +37,7 @@ func readEngineeringItem(ctx context.Context, tx *sql.Tx) (engineeringItem, erro
 }
 func mapField(row portalInput, key string) portalInput { v, _ := row[key].(map[string]any); return v }
 
-func (s *Server) runtimeDeliveryScope(item engineeringItem) deploy.DeliveryRuntimeScope {
+func (s *Service) runtimeDeliveryScope(item engineeringItem) deploy.DeliveryRuntimeScope {
 	action := portalText(item.config, "runtimeWriteAction")
 	path := engineeringAPI + "/start/" + item.stage
 	validAction := action == path+"/single" || action == path+"/batch" ||
@@ -50,13 +50,13 @@ func (s *Server) runtimeDeliveryScope(item engineeringItem) deploy.DeliveryRunti
 	return deploy.DeliveryRuntimeScope{
 		IACInstallMinion: s.iacInstallMinionBackend(),
 		IACAgent:         s.iacAgentBackend(),
-		Provider:         s.options.AppDeploy, Action: action, CredentialKey: s.options.Delivery.CredentialKey,
+		Provider:         s.AppDeploy, Action: action, CredentialKey: s.Delivery.CredentialKey,
 		Authorize: s.authorizeRuntimeGlobalWrite, Environment: s.legacyProject(), EnvironmentApp: s.legacyAppID(), AuthorizeDefaults: s.authorizeParameterDefaults,
 		AuthorizeDeploymentDictionary: s.authorizeDeploymentDictionary,
 		AuthorizeProtectedDefaults:    s.authorizeProtectedParameterDefaults, AuthorizeStackDeploy: s.authorizeDeploymentAction,
 	}
 }
-func (s *Server) processEngineering(ctx context.Context) (bool, error) {
+func (s *Service) processEngineering(ctx context.Context) (bool, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -175,7 +175,7 @@ func (s *Server) processEngineering(ctx context.Context) (bool, error) {
 		runtime.DeclaredTarget = targetEnv
 		runtime.ChangePlanID = changePlanID
 		runtime.AuthorizeProtectedTarget = func(callCtx context.Context, _ *sql.Tx, declaredTarget, cid string, hosts []string, allowEmptyHosts bool) (string, string, error) {
-			return approval.EnforceProtectedTargetHosts(callCtx, s.platformServer().DB, s.legacyProject(), declaredTarget, cid, hosts, allowEmptyHosts)
+			return approval.EnforceProtectedTargetHosts(callCtx, s.controlDB(), s.legacyProject(), declaredTarget, cid, hosts, allowEmptyHosts)
 		}
 		if runtime.Action != "" {
 			runtime.ModelFileApproval, err = s.openEngineeringFileApproval(ctx, tx, item)
@@ -229,13 +229,13 @@ func (s *Server) processEngineering(ctx context.Context) (bool, error) {
 	}
 }
 func marshalEngineering(v any) string { b, _ := json.Marshal(v); return string(b) }
-func (s *Server) failEngineering(ctx context.Context, tx *sql.Tx, i engineeringItem, message string) (bool, error) {
+func (s *Service) failEngineering(ctx context.Context, tx *sql.Tx, i engineeringItem, message string) (bool, error) {
 	if e := s.completeEngineering(ctx, tx, i, "fail", message, i.receipt); e != nil {
 		return false, e
 	}
 	return true, tx.Commit()
 }
-func (s *Server) scheduleEngineeringWatch(ctx context.Context, tx *sql.Tx, i engineeringItem, receipt portalInput, message string) error {
+func (s *Service) scheduleEngineeringWatch(ctx context.Context, tx *sql.Tx, i engineeringItem, receipt portalInput, message string) error {
 	interval := engineeringPollSeconds(i)
 	timeout := engineeringStageSeconds(i.config, i.stage, "timeout")
 	if i.stage == "test" {
@@ -254,7 +254,7 @@ func (s *Server) scheduleEngineeringWatch(ctx context.Context, tx *sql.Tx, i eng
 	}
 	return writeEngineeringLog(ctx, tx, i.service, i.stage, "run", message, i.actor, receipt)
 }
-func (s *Server) completeEngineering(ctx context.Context, tx *sql.Tx, i engineeringItem, state, message string, receipt portalInput) error {
+func (s *Service) completeEngineering(ctx context.Context, tx *sql.Tx, i engineeringItem, state, message string, receipt portalInput) error {
 	out := state
 	if state == "success" && i.stop && i.level != "M3" && i.runState != "cancelling" {
 		var next bool
@@ -309,7 +309,7 @@ func (s *Server) completeEngineering(ctx context.Context, tx *sql.Tx, i engineer
 	}
 	return nil
 }
-func (s *Server) watchEngineering(ctx context.Context, tx *sql.Tx, i engineeringItem) (bool, error) {
+func (s *Service) watchEngineering(ctx context.Context, tx *sql.Tx, i engineeringItem) (bool, error) {
 	var state, message string
 	var e error
 	// A test's poll can be due at its deadline, including on the first
@@ -384,14 +384,14 @@ func hasAcceptedEngineeringTestReceipt(i engineeringItem) bool {
 	return true
 }
 
-func (s *Server) expireEngineeringWatch(ctx context.Context, tx *sql.Tx, i engineeringItem) (bool, error) {
+func (s *Service) expireEngineeringWatch(ctx context.Context, tx *sql.Tx, i engineeringItem) (bool, error) {
 	if i.receipt == nil {
 		i.receipt = portalInput{}
 	}
 	i.receipt["unconfirmed"] = true
 	return s.failEngineering(ctx, tx, i, "等待执行方回执超时，请核对已登记任务")
 }
-func (s *Server) engineeringReceipt(ctx context.Context, tx *sql.Tx, receipt portalInput) (string, string, error) {
+func (s *Service) engineeringReceipt(ctx context.Context, tx *sql.Tx, receipt portalInput) (string, string, error) {
 	var status string
 	switch portalText(receipt, "provider") {
 	case "service_check":
@@ -449,7 +449,7 @@ func (s *Server) engineeringReceipt(ctx context.Context, tx *sql.Tx, receipt por
 		return "run", "执行方处理中", nil
 	}
 }
-func (s *Server) checkEngineering(ctx context.Context, tx *sql.Tx, i engineeringItem) (bool, error) {
+func (s *Service) checkEngineering(ctx context.Context, tx *sql.Tx, i engineeringItem) (bool, error) {
 	serviceChecks, err := s.resolveEngineeringServiceChecks(ctx, tx, i)
 	if err != nil {
 		return false, err

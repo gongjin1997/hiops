@@ -12,8 +12,8 @@ ui/package-lock.json 7,19,21 # npm 锁文件随机 SHA-512 完整性摘要巧合
 
 # 过渡期旧数据库表名、列名、索引与环境 schema（P4-12 表改名与环境 schema 统一后删除）
 internal/store/legacy_tables.go 15,17,18,31 # 集中存放旧表名、旧列名与旧环境 schema 前缀常量，P4-12 删除
-internal/app/engineering_runs.sql 31 # 过渡期旧表名 DDL，P4-12 删除
-internal/app/engineering_template_queue_indexes.sql 31 # 过渡期旧表名索引 DDL，P4-12 删除
+internal/delivery/engineering/runs.sql 31 # 过渡期旧表名 DDL，P4-12 删除
+internal/delivery/engineering/template_queue_indexes.sql 31 # 过渡期旧表名索引 DDL，P4-12 删除
 internal/delivery/path_rules_data.sql 17,18,31 # 过渡期旧表名与旧列名种子 DML，P4-12 删除
 internal/delivery/service_parameter_import_work.sql 31 # 过渡期旧表名与触发器 DDL，P4-12 删除
 internal/delivery/testdata/preparation_fixture.sql 14,19 # 过渡期旧服务目录测试夹具，P4-12 删除

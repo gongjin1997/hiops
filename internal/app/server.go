@@ -13,6 +13,8 @@ import (
 	"hiops/internal/cmdb/saltscan"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
+	"hiops/internal/delivery/engineering"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy"
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/environment"
@@ -841,6 +843,123 @@ func lockReleaseProject(ctx context.Context, tx *sql.Tx, project string) error {
 }
 func newScheduleCalendar(kind, tz, localStart string) (flow.ScheduleCalendar, error) {
 	return flow.NewScheduleCalendar(kind, tz, localStart)
+}
+
+const (
+	engineeringAPI                 = engineering.EngineeringAPI
+	engineeringServiceAPI          = engineering.EngineeringServiceAPI
+	engineeringTemplatePrefix      = engineering.EngineeringTemplatePrefix
+	unsupportedCheckChannelMessage = engineering.UnsupportedCheckChannelMessage
+	validationInstallationKey      = engineering.ValidationInstallationKey
+	engineeringFileApprovalField   = engineering.FileApprovalField
+)
+
+func ExtractExplicitCheckTargetHosts(explicit []string, goRelease map[string]any) []string {
+	return engineering.ExtractExplicitCheckTargetHosts(explicit, goRelease)
+}
+func engineeringKey(kind, project, id string) string {
+	return engineering.Key(kind, project, id)
+}
+func mapField(row portalInput, key string) portalInput {
+	v, _ := row[key].(map[string]any)
+	return v
+}
+func engineeringInt(v any) int64   { return engineering.Int(v) }
+func marshalEngineering(v any) string { return engineering.Marshal(v) }
+
+func (s *Server) engineeringService() *engineering.Service {
+	root := s.platformServer()
+	return &engineering.Service{
+		DB:                s.DB,
+		RootDB:            root.DB,
+		Routes:            s.routes,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		Delivery: engineering.DeliveryConfig{
+			CredentialKey:        s.options.Delivery.CredentialKey,
+			TemplateTargetDir:    s.options.Delivery.TemplateTargetDir,
+			TemplateTargetBucket: s.options.Delivery.TemplateTargetBucket,
+			VersionSourceDir:     s.options.Delivery.VersionSourceDir,
+			VersionSourceBucket:  s.options.Delivery.VersionSourceBucket,
+			Storage:              s.options.Delivery.Storage,
+		},
+		AppDeploy:                           s.options.AppDeploy,
+		IACScriptRules:                      root.options.IACScriptRules,
+		LegacyProject:                       s.legacyProject,
+		LegacyAppID:                         s.legacyAppID,
+		LegacyAccess:                        s.legacyAccess,
+		ProjectAuth:                         s.project,
+		OpenEnvDB: func(ctx context.Context, project string) (*sql.DB, func(), error) {
+			scoped, cleanup, err := s.openStackOpsScope(ctx, project)
+			if err != nil {
+				return nil, nil, err
+			}
+			return scoped.DB, cleanup, nil
+		},
+		ObserveService:                      s.observeService,
+		OpsService:                          s.opsService,
+		IACAgentBackend:                     s.iacAgentBackend,
+		IACInstallMinionBackend:             s.iacInstallMinionBackend,
+		ApproveModelFile:                    s.approveModelFile,
+		ModelFileRiskAllowed:                modelFileRiskAllowed,
+		QueueIACBasicJob:                    queueIACBasicJob,
+		TryStackStatusWriteLock:             tryStackStatusWriteLock,
+		ReserveRelease:                      s.reserveRelease,
+		AuthorizeDeploymentAction:           s.authorizeDeploymentAction,
+		AuthorizeRuntimeGlobalWrite:         s.authorizeRuntimeGlobalWrite,
+		AuthorizeParameterDefaults:          s.authorizeParameterDefaults,
+		AuthorizeDeploymentDictionary:       s.authorizeDeploymentDictionary,
+		AuthorizeProtectedParameterDefaults: s.authorizeProtectedParameterDefaults,
+		ReadTemplateValues:                  delivery.ReadTemplateValues,
+		ReadTemplateApplicationValues:       delivery.ReadTemplateApplicationValues,
+		ResolveTemplateServiceParameters:    delivery.ResolveTemplateServiceParameters,
+		CaptureTemplateServiceParameters:    delivery.CaptureTemplateServiceParameters,
+	}
+}
+
+func (s *Server) registerEngineeringRuns(m *http.ServeMux) {
+	s.engineeringService().RegisterEngineeringRuns(m)
+}
+func (s *Server) registerEngineeringTemplates(m *http.ServeMux) {
+	s.engineeringService().RegisterEngineeringTemplates(m)
+}
+func (s *Server) registerDeliveryServiceDeployModeRoute(m *http.ServeMux) {
+	s.engineeringService().RegisterDeliveryServiceDeployModeRoute(m)
+}
+func (s *Server) processEngineering(ctx context.Context) (bool, error) {
+	return s.engineeringService().ProcessEngineering(ctx)
+}
+func (s *Server) processEngineeringTemplates(ctx context.Context) (bool, error) {
+	return s.engineeringService().ProcessEngineeringTemplates(ctx)
+}
+func (s *Server) runNodeServiceCheck(ctx context.Context, project, actor string, def observe.CheckDefinition, targetHosts []string, triggerType, triggerRef string) (observe.CheckRun, error) {
+	return s.engineeringService().RunNodeServiceCheck(ctx, project, actor, def, targetHosts, triggerType, triggerRef)
+}
+func (s *Server) buildServiceCheckWork(ctx context.Context, tx *sql.Tx, app string, def observe.CheckDefinition) (*agentproto.ServiceCheckWork, string, error) {
+	return s.engineeringService().BuildServiceCheckWork(ctx, tx, app, def)
+}
+func (s *Server) templateProject(ctx context.Context, id string) (engineering.ProjectTemplate, error) {
+	return s.engineeringService().TemplateProject(ctx, id)
+}
+func (s *Server) validateEngineeringTemplate(ctx context.Context, proj engineering.ProjectTemplate, row portalInput, captured wire.TemplateServiceSnapshot) (portalInput, error) {
+	return s.engineeringService().ValidateEngineeringTemplate(ctx, proj, row, captured)
+}
+func (s *Server) capturedValidationInputs(ctx context.Context, job engineering.TemplateWork) (wire.TemplateServiceSnapshot, error) {
+	return s.engineeringService().CapturedValidationInputs(ctx, job)
+}
+func (s *Server) queueEngineeringTemplateValidations(ctx context.Context, proj engineering.ProjectTemplate, actor string, ids []string) (int, error) {
+	return s.engineeringService().QueueEngineeringTemplateValidations(ctx, proj, actor, ids)
+}
+func (s *Server) finishEngineeringTemplate(ctx context.Context, job engineering.TemplateWork, state string, out portalInput) (bool, error) {
+	return s.engineeringService().FinishEngineeringTemplate(ctx, job, state, out)
+}
+func (s *Server) clearEngineeringTemplateValidation(ctx context.Context, proj engineering.ProjectTemplate, actor string) error {
+	return s.engineeringService().ClearEngineeringTemplateValidation(ctx, proj, actor)
+}
+func (s *Server) resolveNodeCheckTargets(ctx context.Context, tx *sql.Tx, project string, targetHosts []string, engineeringConfig portalInput) ([]execpkg.Target, error) {
+	return s.engineeringService().ResolveNodeCheckTargets(ctx, tx, project, targetHosts, engineeringConfig)
+}
+func (s *Server) dispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, project, app, actor, runID string, def observe.CheckDefinition, spec *agentproto.ServiceCheckWork, scriptContent string, targets []execpkg.Target, attempt int) ([]engineering.DispatchedCheckJob, []observe.CheckResult, error) {
+	return s.engineeringService().DispatchNodeServiceCheckTx(ctx, tx, project, app, actor, runID, def, spec, scriptContent, targets, attempt)
 }
 
 func (s *Server) releaseService() *release.Service {

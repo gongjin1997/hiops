@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"hiops/internal/delivery/engineering"
 	"hiops/internal/store"
 )
 
@@ -154,7 +155,7 @@ func TestEngineeringTemplateNativeValidationLifecycle(t *testing.T) {
 	 WHERE project='grammar' AND entry_key='scoped'`)
 	call(h, []string{}, "校验清理完成")
 	finished, err := restartedScope.server.finishEngineeringTemplate(t.Context(),
-		engineeringTemplateWork{project: "grammar", operation: "validate", key: "scoped", lease: "previous-worker", actor: "initial-admin"},
+		engineering.NewTemplateWork("grammar", "validate", "scoped", "", "previous-worker", "initial-admin", nil, nil),
 		"done", portalInput{"status": "success"})
 	if err != nil || finished || len(progress(otherScope.db)) != 0 {
 		t.Fatalf("obsolete completion: %v %v", finished, err)

@@ -1,4 +1,4 @@
-package app
+package engineering
 
 import (
 	"context"
@@ -22,7 +22,7 @@ import (
 	"hiops/internal/store"
 )
 
-//go:embed engineering_runs.sql
+//go:embed runs.sql
 var engineeringRunSchema string
 
 const engineeringAPI = httpx.LegacyPrefix + "/model/api/deploy/project/allnew"
@@ -36,7 +36,7 @@ type engineeringRunInput struct {
 	services, stops             []string
 }
 
-func (s *Server) registerEngineeringRuns(m *http.ServeMux) {
+func (s *Service) registerEngineeringRuns(m *http.ServeMux) {
 	route := func(method, path string, fn http.HandlerFunc) {
 		m.Handle(method+" "+engineeringAPI+path, s.legacyAccess(fn))
 	}
@@ -79,7 +79,7 @@ func engineeringKey(kind, project, id string) string {
 	}
 	return "singleTaskId_" + id
 }
-func (s *Server) engineeringRunStatus(w http.ResponseWriter, r *http.Request) {
+func (s *Service) engineeringRunStatus(w http.ResponseWriter, r *http.Request) {
 	if strings.HasSuffix(r.URL.Path, "/list") {
 		rows, err := s.DB.QueryContext(r.Context(), "SELECT task_key FROM "+store.LegacyTablePrefix+"engineering_runs WHERE ended IS NULL ORDER BY started,task_key")
 		if err != nil {
@@ -112,7 +112,7 @@ func (s *Server) engineeringRunStatus(w http.ResponseWriter, r *http.Request) {
 	err := s.DB.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM "+store.LegacyTablePrefix+"engineering_runs WHERE project=$1 AND task_key=$2 AND ended IS NULL)", q.Get("projectId"), engineeringKey(kind, q.Get("projectId"), q.Get("id"))).Scan(&exists)
 	engineeringResult(w, r, exists, err)
 }
-func (s *Server) submitEngineeringRun(w http.ResponseWriter, r *http.Request) {
+func (s *Service) submitEngineeringRun(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, engineeringAPI+"/start/"), "/")
 	in := engineeringRunInput{project: q.Get("projectId"), level: q.Get("deployLevel"), stage: parts[0], kind: parts[1]}
@@ -138,7 +138,7 @@ func (s *Server) submitEngineeringRun(w http.ResponseWriter, r *http.Request) {
 	_, e := s.createEngineeringRun(r.Context(), in, r.Header.Get("userid"))
 	engineeringResult(w, r, nil, e)
 }
-func (s *Server) createEngineeringRun(ctx context.Context, in engineeringRunInput, actor string) (string, error) {
+func (s *Service) createEngineeringRun(ctx context.Context, in engineeringRunInput, actor string) (string, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
@@ -150,7 +150,7 @@ func (s *Server) createEngineeringRun(ctx context.Context, in engineeringRunInpu
 	}
 	return run, tx.Commit()
 }
-func (s *Server) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in engineeringRunInput, actor string) (string, error) {
+func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in engineeringRunInput, actor string) (string, error) {
 	var err error
 	if in.project == "" || len(in.services) == 0 {
 		return "", policyError("工程和服务不能为空")
@@ -259,7 +259,7 @@ func (s *Server) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in engineer
 						}
 					}
 				}
-				if _, _, err := approval.EnforceProtectedTargetHosts(ctx, s.platformServer().DB, s.legacyProject(), declaredTarget, "", nodeIDs, false); err != nil {
+				if _, _, err := approval.EnforceProtectedTargetHosts(ctx, s.controlDB(), s.legacyProject(), declaredTarget, "", nodeIDs, false); err != nil {
 					return "", err
 				}
 			} else {
@@ -302,7 +302,7 @@ func (s *Server) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in engineer
 						}
 					}
 				}
-				resolvedTarget, verifiedChange, err := approval.EnforceProtectedTargetHosts(ctx, s.platformServer().DB, s.legacyProject(), targetEnv, changePlanID, hosts, !hasHostSteps)
+				resolvedTarget, verifiedChange, err := approval.EnforceProtectedTargetHosts(ctx, s.controlDB(), s.legacyProject(), targetEnv, changePlanID, hosts, !hasHostSteps)
 				if err != nil {
 					return "", err
 				}
@@ -387,7 +387,7 @@ func writeEngineeringLog(ctx context.Context, tx *sql.Tx, id, stage, state, mess
  callback_parameter=CASE WHEN $2='deploy' THEN coalesce($6,callback_parameter) ELSE callback_parameter END,`+col+`=(coalesce(nullif(`+col+`,''),'{}')::jsonb||jsonb_build_object('status',$3::text,'message',$4::text)||CASE WHEN $2<>'deploy' AND $6 IS NOT NULL THEN jsonb_build_object('result',$6::text::jsonb) ELSE '{}'::jsonb END||$7::text::jsonb)::text WHERE id=$1`, id, stage, state, message, user, callback, extraJSON)
 	return err
 }
-func (s *Server) manageEngineeringRun(w http.ResponseWriter, r *http.Request) {
+func (s *Service) manageEngineeringRun(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	project, id := q.Get("projectId"), q.Get("id")
 	skip := strings.HasSuffix(r.URL.Path, "/stop")
@@ -518,7 +518,7 @@ func historicalText(row portalInput, keys ...string) string {
 	return ""
 }
 
-func (s *Server) registerDeliveryServiceDeployModeRoute(m *http.ServeMux) {
+func (s *Service) registerDeliveryServiceDeployModeRoute(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method:     http.MethodPut,
 		Pattern:    "/environments/{project}/delivery/projects/{projectId}/services/{serviceId}/deploy-mode",
@@ -530,7 +530,7 @@ func (s *Server) registerDeliveryServiceDeployModeRoute(m *http.ServeMux) {
 
 // updateDeliveryServiceDeployMode lets operators explicitly choose "template" (按模板部署)
 // or "release" (按发布部署) for a service inside a delivery project (方案 6.7).
-func (s *Server) updateDeliveryServiceDeployMode(w http.ResponseWriter, r *http.Request) {
+func (s *Service) updateDeliveryServiceDeployMode(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.project(w, r, "operator")
 	if !ok {
 		return
@@ -571,14 +571,14 @@ func (s *Server) updateDeliveryServiceDeployMode(w http.ResponseWriter, r *http.
 		}
 	}
 
-	envScope, cleanup, err := s.openStackOpsScope(r.Context(), project)
+	envDB, cleanup, err := s.OpenEnvDB(r.Context(), project)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 	defer cleanup()
 
-	tx, err := envScope.DB.BeginTx(r.Context(), nil)
+	tx, err := envDB.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

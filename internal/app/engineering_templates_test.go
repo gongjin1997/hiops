@@ -117,7 +117,7 @@ func TestEngineeringTemplateSelectionFromSignedTargetBucket(t *testing.T) {
 		TemplateTargetBucket: "templates",
 		Storage:              objectstore.ObjectStore{Endpoint: objects.URL, DefaultBucket: "other", AccessKey: "target", SecretKey: "fixture"},
 	}}}
-	items, e := s.engineeringTemplateSource().apps.List(t.Context(), "main", "6.0", httpx.LegacyStoreType)
+	items, e := s.engineeringService().ListTemplatesFromSource(t.Context(), "main", "6.0", httpx.LegacyStoreType)
 	if e != nil || len(items) != 1 || items[0].ID != "base-tpl" || items[0].Name != "object-template" || requests != 3 {
 		t.Fatal(items, e, requests)
 	}

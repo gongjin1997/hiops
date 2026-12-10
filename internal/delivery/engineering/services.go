@@ -1,4 +1,4 @@
-package app
+package engineering
 
 import (
 	"context"
@@ -16,7 +16,7 @@ import (
 
 const engineeringServiceAPI = httpx.LegacyPrefix + "/model/api/deploy/project/service"
 
-func (s *Server) registerEngineeringServices(m *http.ServeMux) {
+func (s *Service) registerEngineeringServices(m *http.ServeMux) {
 	for _, name := range []string{"retry", "retry/batch", "dialingstart", "dialingtest", "dialingtest/all", "goon", "start", "schedule"} {
 		m.Handle("POST "+engineeringServiceAPI+"/"+name, s.legacyAccess(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var out any
@@ -68,7 +68,7 @@ func (s *Server) registerEngineeringServices(m *http.ServeMux) {
 		})))
 	}
 }
-func (s *Server) retryEngineeringService(ctx context.Context, id, user, stage string) error {
+func (s *Service) retryEngineeringService(ctx context.Context, id, user, stage string) error {
 	if id == "" {
 		return policyError("服务编号不能为空")
 	}
@@ -106,7 +106,7 @@ func (s *Server) retryEngineeringService(ctx context.Context, id, user, stage st
 	_, err = s.createEngineeringRun(ctx, engineeringRunInput{project: project, stage: stage, level: level, kind: "single", services: []string{id}, action: action}, user)
 	return err
 }
-func (s *Server) testAllEngineeringServices(ctx context.Context, project, user string) error {
+func (s *Service) testAllEngineeringServices(ctx context.Context, project, user string) error {
 	if project == "" {
 		return policyError("工程编号不能为空")
 	}
@@ -148,7 +148,7 @@ func (s *Server) testAllEngineeringServices(ctx context.Context, project, user s
 	}
 	return tx.Commit()
 }
-func (s *Server) enableEngineeringSchedule(ctx context.Context, project, user string) error {
+func (s *Service) enableEngineeringSchedule(ctx context.Context, project, user string) error {
 	if project == "" {
 		return policyError("工程编号不能为空")
 	}
@@ -179,7 +179,7 @@ func (s *Server) enableEngineeringSchedule(ctx context.Context, project, user st
 	}
 	return tx.Commit()
 }
-func (s *Server) scheduleNextEngineering(ctx context.Context) (bool, error) {
+func (s *Service) scheduleNextEngineering(ctx context.Context) (bool, error) {
 	var project, actor, level, stage string
 	var ids []string
 	err := s.DB.QueryRowContext(ctx, `WITH candidates AS(
@@ -209,11 +209,11 @@ func (s *Server) scheduleNextEngineering(ctx context.Context) (bool, error) {
 	}
 	return err == nil, err
 }
-func (s *Server) refreshEngineeringService(ctx context.Context, id, actor string) (any, error) {
+func (s *Service) refreshEngineeringService(ctx context.Context, id, actor string) (any, error) {
 	return s.refreshEngineeringServiceMode(ctx, id, actor, false, false)
 }
 
-func (s *Server) refreshEngineeringServiceMode(ctx context.Context, id, actor string, manual, _ bool) (any, error) {
+func (s *Service) refreshEngineeringServiceMode(ctx context.Context, id, actor string, manual, _ bool) (any, error) {
 	if id == "" {
 		return nil, policyError("服务编号不能为空")
 	}

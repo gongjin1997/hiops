@@ -1,4 +1,4 @@
-package app
+package engineering
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 
 	"github.com/lib/pq"
 
-	"hiops/internal/delivery"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
@@ -32,15 +32,15 @@ INSERT INTO ` + store.LegacyTablePrefix + `engineering_snapshot_key(singleton,ma
 
 const validationInstallationKey = keyring.WorkInputInstallationKey
 
-func (s *Server) validationBinding(project, template, acceptance, actor string) string {
+func (s *Service) validationBinding(project, template, acceptance, actor string) string {
 	return strings.Join([]string{"engineering-validation-v1", s.legacyProject(), s.legacyAppID(), project, template, acceptance, actor}, "\x00")
 }
 
-func (s *Server) capturedValidationInputs(ctx context.Context, job engineeringTemplateWork) (delivery.TemplateServiceSnapshot, error) {
+func (s *Service) capturedValidationInputs(ctx context.Context, job engineeringTemplateWork) (wire.TemplateServiceSnapshot, error) {
 	if len(job.snapshot) == 0 {
 		return nil, errors.New("模板校验快照为空")
 	}
-	raw, err := keyring.OpenWorkInput(ctx, s.DB, s.options.Delivery.CredentialKey,
+	raw, err := keyring.OpenWorkInput(ctx, s.DB, s.Delivery.CredentialKey,
 		s.validationBinding(job.project, job.key, job.signature, job.actor), job.snapshot)
 	if errors.Is(err, keyring.ErrWorkInputEnvelope) {
 		return nil, errors.New("不支持的模板校验快照格式")
@@ -51,7 +51,7 @@ func (s *Server) capturedValidationInputs(ctx context.Context, job engineeringTe
 	if err != nil {
 		return nil, err
 	}
-	var inputs delivery.TemplateServiceSnapshot
+	var inputs wire.TemplateServiceSnapshot
 	if err := json.Unmarshal([]byte(raw), &inputs); err != nil || inputs == nil {
 		return nil, basicInvalid("本次校验的参数快照无效")
 	}
@@ -60,16 +60,16 @@ func (s *Server) capturedValidationInputs(ctx context.Context, job engineeringTe
 
 // The progress row is locked by the caller. A concurrent worker can claim a
 // pending row, but cannot publish a terminal receipt without that same lock.
-func (s *Server) captureValidationWork(ctx context.Context, tx *sql.Tx, project, actor string, rows []portalInput) error {
+func (s *Service) captureValidationWork(ctx context.Context, tx *sql.Tx, project, actor string, rows []portalInput) error {
 	mappings := make([]string, 0, len(rows))
 	for _, row := range rows {
 		mappings = append(mappings, portalText(row, "mapping"))
 	}
-	inputs, err := delivery.CaptureTemplateServiceParameters(ctx, tx, s.legacyAppID(), mappings)
+	inputs, err := s.CaptureTemplateServiceParameters(ctx, tx, s.legacyAppID(), mappings)
 	if err != nil {
 		return err
 	}
-	key, err := keyring.SelectWorkInputKey(ctx, tx, s.options.Delivery.CredentialKey)
+	key, err := keyring.SelectWorkInputKey(ctx, tx, s.Delivery.CredentialKey)
 	if err != nil {
 		return err
 	}

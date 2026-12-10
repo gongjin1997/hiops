@@ -1,4 +1,4 @@
-package app
+package engineering
 
 import (
 	"context"
@@ -25,7 +25,7 @@ const engineeringTemplateQueueSchema = `CREATE TABLE ` + store.LegacyTablePrefix
  PRIMARY KEY(project,operation,entry_key));
 CREATE INDEX ` + store.LegacyTablePrefix + `engineering_template_due ON ` + store.LegacyTablePrefix + `engineering_template_work(state,expires,created);`
 
-//go:embed engineering_template_queue_indexes.sql
+//go:embed template_queue_indexes.sql
 var engineeringTemplateQueueIndexesSchema string
 
 type templateProgress struct{ preparation, stage portalInput }
@@ -89,7 +89,7 @@ func templateRows(p templateProgress) []portalInput {
 	return rows
 }
 
-func (s *Server) submitTemplateImport(w http.ResponseWriter, r *http.Request) {
+func (s *Service) submitTemplateImport(w http.ResponseWriter, r *http.Request) {
 	var input []portalInput
 	if !readEngineeringTemplateList(w, r, &input) {
 		return
@@ -107,7 +107,7 @@ func (s *Server) submitTemplateImport(w http.ResponseWriter, r *http.Request) {
 	templateReply(w, r, fmt.Sprintf("异步导入%d个模板，请循环查看导入进度", count), "SUCCESS", err)
 }
 
-func (s *Server) queueEngineeringTemplateImports(ctx context.Context, project engineeringProjectTemplate, actor string, requested []portalInput) (int, error) {
+func (s *Service) queueEngineeringTemplateImports(ctx context.Context, project engineeringProjectTemplate, actor string, requested []portalInput) (int, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -202,7 +202,7 @@ func enqueueEngineeringTemplateImport(ctx context.Context, tx *sql.Tx, project, 
 	return "queued", nil, true, err
 }
 
-func (s *Server) submitTemplateValidation(w http.ResponseWriter, r *http.Request) {
+func (s *Service) submitTemplateValidation(w http.ResponseWriter, r *http.Request) {
 	var ids []string
 	if !readEngineeringTemplateList(w, r, &ids) {
 		return
@@ -225,7 +225,7 @@ func (s *Server) submitTemplateValidation(w http.ResponseWriter, r *http.Request
 	templateReply(w, r, fmt.Sprintf("异步校验%d个模板，请循环查看导入进度", count), "SUCCESS", err)
 }
 
-func (s *Server) clearEngineeringTemplateValidation(ctx context.Context, project engineeringProjectTemplate, actor string) error {
+func (s *Service) clearEngineeringTemplateValidation(ctx context.Context, project engineeringProjectTemplate, actor string) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -245,7 +245,7 @@ func (s *Server) clearEngineeringTemplateValidation(ctx context.Context, project
 	return tx.Commit()
 }
 
-func (s *Server) queueEngineeringTemplateValidations(ctx context.Context, project engineeringProjectTemplate, actor string, ids []string) (int, error) {
+func (s *Service) queueEngineeringTemplateValidations(ctx context.Context, project engineeringProjectTemplate, actor string, ids []string) (int, error) {
 	// A second submission waiting on the same progress row can lose its MVCC
 	// snapshot. Retry the whole acceptance; nothing external has been sent.
 	for attempt := 0; ; attempt++ {
@@ -257,7 +257,7 @@ func (s *Server) queueEngineeringTemplateValidations(ctx context.Context, projec
 	}
 }
 
-func (s *Server) acceptEngineeringValidations(ctx context.Context, project, actor string, ids []string) (int, error) {
+func (s *Service) acceptEngineeringValidations(ctx context.Context, project, actor string, ids []string) (int, error) {
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if e != nil {
 		return 0, e
@@ -351,7 +351,7 @@ const engineeringTemplateClaimSQL = `WITH oldest AS MATERIALIZED (
  WHERE (w.project,w.operation,w.entry_key)=(next.project,next.operation,next.entry_key)
  RETURNING w.project,w.operation,w.entry_key,w.actor,w.requested,w.signature,w.validation_inputs,(next.state IN ('running','snapshot_running'))`
 
-func (s *Server) processEngineeringTemplates(ctx context.Context) (bool, error) {
+func (s *Service) processEngineeringTemplates(ctx context.Context) (bool, error) {
 	var job engineeringTemplateWork
 	var data []byte
 	job.lease = uid()
@@ -409,8 +409,8 @@ func (s *Server) processEngineeringTemplates(ctx context.Context) (bool, error) 
 	return s.finishEngineeringTemplate(ctx, job, state, out)
 }
 
-func (s *Server) templateWorkerAllowed(ctx context.Context, actor, operation string) (bool, error) {
-	db, env := s.platformServer().DB, s.legacyProject()
+func (s *Service) templateWorkerAllowed(ctx context.Context, actor, operation string) (bool, error) {
+	db, env := s.controlDB(), s.legacyProject()
 	var role string
 	err := db.QueryRowContext(ctx, `SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
  WHERE m.project_id=$1 AND m.user_id=$2 AND m.role IN ('admin','operator') AND u.account_status='active'`, env, actor).Scan(&role)
@@ -427,7 +427,7 @@ func (s *Server) templateWorkerAllowed(ctx context.Context, actor, operation str
 	return evaluateBusinessPolicy(ctx, db, env, role, actor, []businessRoute{{Method: http.MethodPost, Path: path}}, false)
 }
 
-func (s *Server) finishEngineeringTemplate(ctx context.Context, job engineeringTemplateWork, state string, out portalInput) (bool, error) {
+func (s *Service) finishEngineeringTemplate(ctx context.Context, job engineeringTemplateWork, state string, out portalInput) (bool, error) {
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
 		return false, e

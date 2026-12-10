@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/delivery/engineering"
 	"hiops/internal/store"
 	"testing"
 	"time"
@@ -11,12 +12,8 @@ import (
 
 func claimTemplateForTest(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, lease string) (engineeringTemplateWork, error) {
-	job := engineeringTemplateWork{lease: lease}
-	var requested []byte
-	err := db.QueryRowContext(ctx, engineeringTemplateClaimSQL, lease).
-		Scan(&job.project, &job.operation, &job.key, &job.actor, &requested, &job.signature, &job.snapshot, &job.stale)
-	return job, err
+}, lease string) (engineering.TemplateWork, error) {
+	return engineering.ClaimTemplateWork(ctx, db, lease)
 }
 
 func TestEngineeringTemplateClaimOrderAndSingleLock(t *testing.T) {
@@ -43,30 +40,29 @@ func TestEngineeringTemplateClaimOrderAndSingleLock(t *testing.T) {
 	}
 	defer first.Rollback()
 	job, err := claimTemplateForTest(ctx, first, "first-claim")
-	if err != nil || job.key != "expired-import" || job.operation != "import" || !job.stale || job.snapshot != nil {
-		t.Fatalf("oldest expired import claim = %q, stale %t, err %v", job.key, job.stale, err)
+	if err != nil || job.Key() != "expired-import" || job.Operation() != "import" || !job.Stale() || job.Snapshot() != nil {
+		t.Fatalf("oldest expired import claim = %q, stale %t, err %v", job.Key(), job.Stale(), err)
 	}
 	// The first transaction still owns its claim. The waiting branch's head
 	// must stay available to a different claimant.
 	next, err := claimTemplateForTest(ctx, s.DB, "second-claim")
-	if err != nil || next.key != "a-snapshot" || next.stale || len(next.snapshot) != 1 {
-		t.Fatalf("concurrent claim = %q, stale %t, err %v", next.key, next.stale, err)
+	if err != nil || next.Key() != "a-snapshot" || next.Stale() || len(next.Snapshot()) != 1 {
+		t.Fatalf("concurrent claim = %q, stale %t, err %v", next.Key(), next.Stale(), err)
 	}
 	if err := first.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	old := job
-	old.lease = "expired-lease"
+	old := job.WithOperationAndLease(job.Operation(), "expired-lease")
 	if finished, err := s.finishEngineeringTemplate(ctx, old, "unknown", portalInput{"status": "fail"}); err != nil || finished {
 		t.Fatalf("the pre-reclaim lease finished the import: %t, %v", finished, err)
 	}
 	legacy, err := claimTemplateForTest(ctx, s.DB, "third-claim")
-	if err != nil || legacy.key != "z-legacy" || legacy.stale || legacy.snapshot != nil {
-		t.Fatalf("next legacy job = %q, stale %t, err %v", legacy.key, legacy.stale, err)
+	if err != nil || legacy.Key() != "z-legacy" || legacy.Stale() || legacy.Snapshot() != nil {
+		t.Fatalf("next legacy job = %q, stale %t, err %v", legacy.Key(), legacy.Stale(), err)
 	}
 	snapshot, err := claimTemplateForTest(ctx, s.DB, "fourth-claim")
-	if err != nil || snapshot.key != "expired-snapshot" || !snapshot.stale || len(snapshot.snapshot) != 1 {
-		t.Fatalf("expired snapshot job = %q, stale %t, err %v", snapshot.key, snapshot.stale, err)
+	if err != nil || snapshot.Key() != "expired-snapshot" || !snapshot.Stale() || len(snapshot.Snapshot()) != 1 {
+		t.Fatalf("expired snapshot job = %q, stale %t, err %v", snapshot.Key(), snapshot.Stale(), err)
 	}
 	if _, err := claimTemplateForTest(ctx, s.DB, "empty-claim"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("only live, missing-expiry or terminal rows should remain: %v", err)
@@ -94,7 +90,7 @@ func TestEngineeringTemplateClaimConcurrentWorkers(t *testing.T) {
 	defer cancel()
 	start := make(chan struct{})
 	type result struct {
-		job engineeringTemplateWork
+		job engineering.TemplateWork
 		err error
 	}
 	results := make(chan result, workCount)
@@ -109,10 +105,10 @@ func TestEngineeringTemplateClaimConcurrentWorkers(t *testing.T) {
 	byKey := make(map[string]bool, workCount)
 	for range workCount {
 		out := <-results
-		if out.err != nil || byKey[out.job.key] {
-			t.Errorf("concurrent claim = %q, duplicate %t, err %v", out.job.key, byKey[out.job.key], out.err)
+		if out.err != nil || byKey[out.job.Key()] {
+			t.Errorf("concurrent claim = %q, duplicate %t, err %v", out.job.Key(), byKey[out.job.Key()], out.err)
 		}
-		byKey[out.job.key] = true
+		byKey[out.job.Key()] = true
 	}
 	var claimed int
 	err = s.DB.QueryRowContext(ctx, `SELECT count(*) FROM `+store.LegacyTablePrefix+`engineering_template_work

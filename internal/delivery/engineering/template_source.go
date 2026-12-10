@@ -1,4 +1,4 @@
-package app
+package engineering
 
 import (
 	"context"
@@ -18,8 +18,8 @@ type engineeringTemplateSource struct {
 	apps        deploy.DeliveryKitting
 }
 
-func (s *Server) engineeringTemplateSource() engineeringTemplateSource {
-	options := s.options.Delivery
+func (s *Service) engineeringTemplateSource() engineeringTemplateSource {
+	options := s.Delivery
 	dir, bucket := options.TemplateTargetDir, options.TemplateTargetBucket
 	if dir == "" && bucket == "" {
 		dir = options.VersionSourceDir
@@ -43,7 +43,7 @@ func (src engineeringTemplateSource) mode() string {
 
 type engineeringProjectTemplate struct{ id, version, description string }
 
-func (s *Server) templateProject(ctx context.Context, id string) (engineeringProjectTemplate, error) {
+func (s *Service) templateProject(ctx context.Context, id string) (engineeringProjectTemplate, error) {
 	var info engineeringProjectTemplate
 	e := s.DB.QueryRowContext(ctx, `SELECT id,coalesce(version,''),coalesce(description,'') FROM legacy_deploy_project WHERE id=$1`, id).Scan(&info.id, &info.version, &info.description)
 	if errors.Is(e, sql.ErrNoRows) {

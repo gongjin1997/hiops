@@ -1,4 +1,4 @@
-package app
+package engineering
 
 import (
 	"context"
@@ -19,7 +19,7 @@ const engineeringTemplatePrefix = httpx.LegacyPrefix + "/model/api/deploy/templa
 
 var errTemplateImportUnconfirmed = errors.New("模板提交结果未确认")
 
-func (s *Server) registerEngineeringTemplates(m *http.ServeMux) {
+func (s *Service) registerEngineeringTemplates(m *http.ServeMux) {
 	for suffix, handler := range map[string]http.HandlerFunc{"/select/" + httpx.LegacyStoreType: s.selectEngineeringTemplates, "/import/" + httpx.LegacyStoreType: s.importEngineeringTemplates, "/import/" + httpx.LegacyStoreType + "/async": s.submitTemplateImport, "/validate/async": s.submitTemplateValidation} {
 		m.Handle("POST "+engineeringTemplatePrefix+suffix, s.legacyAccess(handler))
 		m.Handle("POST "+engineeringTemplatePrefix+suffix+"/{$}", s.legacyAccess(handler))
@@ -46,7 +46,7 @@ func deliveryKitRow(app string, item deploy.DeliveryKitItem) portalInput {
 	return row
 }
 
-func (s *Server) selectEngineeringTemplates(w http.ResponseWriter, r *http.Request) {
+func (s *Service) selectEngineeringTemplates(w http.ResponseWriter, r *http.Request) {
 	project, e := s.templateProject(r.Context(), r.URL.Query().Get("projectId"))
 	if e != nil {
 		templateReply(w, r, nil, "", e)
@@ -79,7 +79,7 @@ func readEngineeringTemplateList(w http.ResponseWriter, r *http.Request, list an
 	return true
 }
 
-func (s *Server) importEngineeringTemplates(w http.ResponseWriter, r *http.Request) {
+func (s *Service) importEngineeringTemplates(w http.ResponseWriter, r *http.Request) {
 	project, e := s.templateProject(r.Context(), r.URL.Query().Get("projectId"))
 	if e != nil {
 		templateReply(w, r, nil, "", e)
@@ -119,7 +119,7 @@ func templateProblem(e error) string {
 	return "模板来源、内容或导入回执无效"
 }
 
-func (s *Server) importEngineeringTemplate(ctx context.Context, project engineeringProjectTemplate, actor string, requested portalInput) (portalInput, error) {
+func (s *Service) importEngineeringTemplate(ctx context.Context, project engineeringProjectTemplate, actor string, requested portalInput) (portalInput, error) {
 	row := make(portalInput, len(requested)+5)
 	for k, v := range requested {
 		row[k] = v
