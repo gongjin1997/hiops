@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/node/salt"
 	"hiops/internal/keyring"
+	"hiops/internal/node/salt"
 )
 
 func TestScopedSaltTokenConcurrencyExpiryAndRefresh(t *testing.T) {
