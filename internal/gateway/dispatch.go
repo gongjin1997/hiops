@@ -29,9 +29,10 @@ const DispatchSchema = `CREATE TABLE legacy_runtime_rate(app_id text NOT NULL,ap
  PRIMARY KEY(app_id,api_id,unit));`
 
 type dispatcher struct {
-	db      *sql.DB
-	origins map[string]*url.URL
-	client  *http.Client
+	db       *sql.DB
+	origins  map[string]*url.URL
+	defaults func(context.Context) map[string]*url.URL
+	client   *http.Client
 }
 type dispatchError struct {
 	status  int
@@ -75,14 +76,40 @@ func RegisteredUpstreamEndpoints(ctx context.Context, db *sql.DB, origins map[st
 	return out
 }
 
-func RegisterDispatch(mux *http.ServeMux, db *sql.DB, origins map[string]*url.URL, wrap func(http.Handler) http.Handler) {
+func mergeFallbackUpstreams(static map[string]*url.URL, dynamic map[string]*url.URL) map[string]*url.URL {
+	if len(dynamic) == 0 {
+		return static
+	}
+	merged := make(map[string]*url.URL, len(static)+len(dynamic))
+	for k, v := range static {
+		if v != nil {
+			merged[k] = v
+		}
+	}
+	for k, v := range dynamic {
+		if v != nil {
+			merged[k] = v
+		}
+	}
+	return merged
+}
+
+func RegisterDispatch(mux *http.ServeMux, db *sql.DB, origins map[string]*url.URL, wrap func(http.Handler) http.Handler, dynamicDefaults ...func(context.Context) map[string]*url.URL) {
+	var defaultsFn func(context.Context) map[string]*url.URL
+	if len(dynamicDefaults) > 0 {
+		defaultsFn = dynamicDefaults[0]
+	}
 	client := outbound.NewClient(nil, outbound.Purpose{
 		Name: "gateway-upstream",
 		RegisteredFunc: func(ctx context.Context) []string {
-			return RegisteredUpstreamEndpoints(ctx, db, origins)
+			eff := origins
+			if defaultsFn != nil {
+				eff = mergeFallbackUpstreams(origins, defaultsFn(ctx))
+			}
+			return RegisteredUpstreamEndpoints(ctx, db, eff)
 		},
 	}, 5*time.Minute, outbound.WithUseLastResponse())
-	d := dispatcher{db: db, origins: origins, client: client}
+	d := dispatcher{db: db, origins: origins, defaults: defaultsFn, client: client}
 	for _, route := range []string{"checkOut", "routerCheckOut", "{resource...}"} {
 		var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { d.serve(w, r, route) })
 		if wrap != nil {
@@ -281,7 +308,11 @@ func (d dispatcher) prepare(r *http.Request, mode string) (dispatchRequest, erro
 	if (mode != "{resource...}" || out.method != "GET" && out.method != "HEAD") && r.Header.Get("X-HiOPS-Role") == "viewer" {
 		return out, dispatchError{403, "需要环境操作权限"}
 	}
-	u, timeout, err := resolveTargetURL(r.Context(), d.db, d.origins, target)
+	effOrigins := d.origins
+	if d.defaults != nil {
+		effOrigins = mergeFallbackUpstreams(d.origins, d.defaults(r.Context()))
+	}
+	u, timeout, err := resolveTargetURL(r.Context(), d.db, effOrigins, target)
 	if err != nil {
 		return out, err
 	}

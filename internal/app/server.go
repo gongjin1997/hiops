@@ -194,13 +194,29 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 			return environment.ReadManualUploadEnabled(c, db)
 		}
 	}
-	if options.SoftwareRepository != nil && options.Software.DeleteObject == nil {
-		repo := *options.SoftwareRepository
-		repo.ManualUploadFunc = func(c context.Context) bool {
-			enabled, _ := environment.ReadManualUploadEnabled(c, db)
-			return enabled
+	if options.Software.DeleteObject == nil {
+		credKey := options.Delivery.CredentialKey
+		envID := installed
+		staticRepo := options.SoftwareRepository
+		options.Software.DeleteObject = func(c context.Context, app, key string) error {
+			if staticRepo != nil {
+				repo := *staticRepo
+				repo.ManualUploadFunc = func(cc context.Context) bool {
+					enabled, _ := environment.ReadManualUploadEnabled(cc, db)
+					return enabled
+				}
+				return repo.DeleteObject(c, app, key)
+			}
+			repo, ok := environment.ResolveSoftwareRepository(c, db, credKey, envID)
+			if !ok {
+				return nil
+			}
+			repo.ManualUploadFunc = func(cc context.Context) bool {
+				enabled, _ := environment.ReadManualUploadEnabled(cc, db)
+				return enabled
+			}
+			return repo.DeleteObject(c, app, key)
 		}
-		options.Software.DeleteObject = repo.DeleteObject
 	}
 	s := &Server{DB: db, options: options, approvalWebhookHTTP: options.ApprovalWebhookHTTP}
 	iamSvc, err := iam.NewService(db, options.SecureCookie, legacyAPIV1Prefix, originalSystem, s.legacyProject, s.legacyAppID)
@@ -278,13 +294,28 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 
 func (s *Server) bindDeliveryLibrary() {
 	o := &s.options.Delivery
-	store := o.Storage
-	// An explicitly selected file or object source must report its own errors.
-	if store.IsNative() || store.Endpoint != "" || store.DefaultBucket != "" || store.AccessKey != "" || store.SecretKey != "" ||
-		o.VersionSourceDir != "" || o.VersionSourceBucket != "" || o.TemplateTargetDir != "" || o.TemplateTargetBucket != "" {
+	st := o.Storage
+	// An explicitly injected test object store must report its own errors.
+	if st.IsNative() || st.Endpoint != "" || st.DefaultBucket != "" || st.AccessKey != "" || st.SecretKey != "" {
 		return
 	}
-	o.Storage = objectstore.Native(s.DB, s.legacyAppID())
+	root := s.platformServer()
+	envID := s.legacyProject()
+	credKey := root.options.Delivery.CredentialKey
+	if credKey == "" {
+		credKey = o.CredentialKey
+	}
+	resolver := func(ctx context.Context, tx *sql.Tx) (objectstore.ObjectStore, bool) {
+		if tx != nil && s.DB == root.DB {
+			return environment.ResolveObjectStore(ctx, tx, credKey, envID)
+		}
+		return environment.ResolveObjectStore(ctx, root.DB, credKey, envID)
+	}
+	if o.VersionSourceDir != "" || o.VersionSourceBucket != "" || o.TemplateTargetDir != "" || o.TemplateTargetBucket != "" {
+		o.Storage = (objectstore.ObjectStore{}).WithResolver(resolver)
+		return
+	}
+	o.Storage = objectstore.Native(s.DB, s.legacyAppID()).WithResolver(resolver)
 	o.VersionSourceBucket = o.Storage.DefaultBucket
 }
 
@@ -640,6 +671,7 @@ func (s *Server) environmentService() *environment.Service {
 	root := s.platformServer()
 	return &environment.Service{
 		DB:                s.DB,
+		RootDB:            root.DB,
 		IAM:               s.iamService(),
 		Routes:            s.routes,
 		LegacyAPIV1Prefix: legacyAPIV1Prefix,
@@ -911,6 +943,9 @@ func (s *Server) engineeringService() *engineering.Service {
 			VersionSourceDir:     s.options.Delivery.VersionSourceDir,
 			VersionSourceBucket:  s.options.Delivery.VersionSourceBucket,
 			Storage:              s.options.Delivery.Storage,
+			ResolveDeliveryStorage: func(ctx context.Context) (wire.DeliveryStorageSettings, bool) {
+				return environment.ResolveDeliveryStorage(ctx, root.DB, s.legacyProject())
+			},
 		},
 		AppDeploy:      s.options.AppDeploy,
 		IACScriptRules: root.options.IACScriptRules,
@@ -1302,12 +1337,16 @@ func (s *Server) ProcessPendingApprovalWebhook(ctx context.Context) (bool, error
 }
 
 func (s *Server) gatewayService() *gateway.NativeService {
+	root := s.platformServer()
 	return &gateway.NativeService{
 		DB:                s.DB,
 		LegacyAPIV1Prefix: legacyAPIV1Prefix,
 		Routes:            s.routes,
 		Upstreams:         s.upstreams,
-		ProjectAuth:       s.project,
+		DefaultUpstreams: func(ctx context.Context, envID string) map[string]*url.URL {
+			return environment.ResolveUpstreamDefaults(ctx, root.DB, envID)
+		},
+		ProjectAuth: s.project,
 		WithEnvTx: func(ctx context.Context, tx *sql.Tx, environment string, createIfMissing bool, fn func(appID string) error) error {
 			if environment == "" || environment == s.legacyProject() {
 				return fn(s.legacyAppID())

@@ -274,3 +274,51 @@ func (r *ImageRegistry) Publish(ctx context.Context, image OCIImage) error {
 	}
 	return nil
 }
+
+// ProbeRegistry executes a live /v2/ ping (including bearer/basic authentication
+// handshake when configured) against the specified OCI registry endpoint.
+func ProbeRegistry(ctx context.Context, base, credentials, caCertPEM string, allowInsecureHTTP bool) error {
+	if !strings.Contains(base, "://") {
+		base = "https://" + base
+	}
+	endpoint, err := url.Parse(strings.TrimSpace(base))
+	if err != nil || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.RawQuery != "" ||
+		endpoint.Fragment != "" || (endpoint.Path != "" && endpoint.Path != "/") {
+		return errors.New("镜像仓库登记配置无效")
+	}
+	auth, err := RegistryLogin(endpoint.Host, credentials)
+	if err != nil {
+		return err
+	}
+	allowHTTP := allowInsecureHTTP || auth.AllowInsecureHTTP
+	effectiveCA := strings.TrimSpace(caCertPEM)
+	if effectiveCA == "" {
+		effectiveCA = strings.TrimSpace(auth.CACertPEM)
+	}
+	ip := net.ParseIP(endpoint.Hostname())
+	if endpoint.Scheme != "https" && !(endpoint.Scheme == "http" && (allowHTTP || endpoint.Hostname() == "localhost" || (ip != nil && ip.IsLoopback()))) {
+		return errors.New("镜像仓库需要 HTTPS 或本机 HTTP")
+	}
+	client, err := RegistryHTTPClient(effectiveCA, endpoint.String(), auth.TokenRealm)
+	if err != nil {
+		return err
+	}
+	reg := &ImageRegistry{
+		base:              endpoint,
+		auth:              auth,
+		allowInsecureHTTP: allowHTTP,
+		client:            client,
+	}
+	target := endpoint.ResolveReference(&url.URL{Path: "/v2/"})
+	status, _, err := reg.send(ctx, http.MethodGet, target, nil, 0, "")
+	if err != nil {
+		return err
+	}
+	if status == http.StatusOK {
+		return nil
+	}
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		return errors.New("镜像仓库认证失败（HTTP " + strconv.Itoa(status) + "）")
+	}
+	return errors.New("镜像仓库连通性测试失败（HTTP " + strconv.Itoa(status) + "）")
+}

@@ -19,19 +19,39 @@ type engineeringTemplateSource struct {
 }
 
 func (s *Service) engineeringTemplateSource() engineeringTemplateSource {
+	ctx := context.Background()
 	options := s.Delivery
+	wasNative := options.Storage.IsNative()
+	storage := options.Storage.Resolve(ctx)
 	dir, bucket := options.TemplateTargetDir, options.TemplateTargetBucket
+	versionBucket := options.VersionSourceBucket
+	if wasNative && !storage.IsNative() && (versionBucket == "" || versionBucket == objectstore.NativeBucket) {
+		versionBucket = storage.DefaultBucket
+	}
+	if options.ResolveDeliveryStorage != nil {
+		if ds, ok := options.ResolveDeliveryStorage(ctx); ok {
+			if ds.TemplateTargetDir != "" {
+				dir = ds.TemplateTargetDir
+			}
+			if ds.TemplateTargetBucket != "" {
+				bucket = ds.TemplateTargetBucket
+			}
+			if ds.SourceBucket != "" {
+				versionBucket = ds.SourceBucket
+			}
+		}
+	}
 	if dir == "" && bucket == "" {
 		dir = options.VersionSourceDir
 	}
 	if bucket == "" {
-		bucket = options.Storage.DefaultBucket
+		bucket = storage.DefaultBucket
 	}
 	if bucket == "" {
-		bucket = options.VersionSourceBucket
+		bucket = versionBucket
 	}
-	sources := deploy.StorageSources{Objects: options.Storage, CredentialKey: options.CredentialKey, KittingKitRoot: dir, KittingBucket: bucket}
-	return engineeringTemplateSource{dir: dir, bucket: bucket, objects: options.Storage, apps: deploy.DeliveryKitting{DB: s.DB, Sources: sources}}
+	sources := deploy.StorageSources{Objects: storage, CredentialKey: options.CredentialKey, KittingKitRoot: dir, KittingBucket: bucket}
+	return engineeringTemplateSource{dir: dir, bucket: bucket, objects: storage, apps: deploy.DeliveryKitting{DB: s.DB, Sources: sources}}
 }
 
 func (src engineeringTemplateSource) mode() string {

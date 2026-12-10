@@ -79,6 +79,7 @@ func RegisterProjectFiles(m *http.ServeMux, wrap func(http.Handler) http.Handler
 }
 
 func libraryFileOptions(w http.ResponseWriter, r *http.Request, opts wire.Options, bucket string, content bool) (wire.Options, func(), bool) {
+	opts = opts.Resolved(r.Context())
 	if opts.OpenLibraryRead == nil || opts.VersionSourceDir != "" || !opts.Storage.IsNative() ||
 		(bucket != "" && bucket != objectstore.NativeBucket) {
 		return opts, func() {}, true
@@ -96,6 +97,7 @@ func OpenProjectFile(ctx context.Context, opts wire.Options, bucket, key string)
 }
 
 func OpenProjectFileFrom(ctx context.Context, opts wire.Options, bucket, key, sourceID string) (io.ReadCloser, int64, error) {
+	opts = opts.Resolved(ctx)
 	if !wire.ValidTemplatePath(key) {
 		return nil, 0, errors.New("invalid file path")
 	}
@@ -147,6 +149,7 @@ func ProjectDefinitions(ctx context.Context, opts wire.Options) ([]TemplateFile,
 }
 
 func projectDefinitions(ctx context.Context, opts wire.Options) ([]templateFile, error) {
+	opts = opts.Resolved(ctx)
 	keyword := opts.ImportPathKeyword
 	if keyword == "" {
 		keyword = "deploy_project"

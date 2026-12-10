@@ -38,14 +38,15 @@ func ModelKittingSource(opts wire.Options) *KittingSource {
 		sourceDir:     opts.VersionSourceDir,
 		verifyDigests: true,
 		open: func(ctx context.Context, key string) (io.ReadCloser, int64, error) {
+			cur := opts.Resolved(ctx)
 			bucket := ""
-			if opts.VersionSourceDir == "" {
-				bucket = opts.VersionSourceBucket
+			if cur.VersionSourceDir == "" {
+				bucket = cur.VersionSourceBucket
 			}
-			return artifact.OpenProjectFile(ctx, opts, bucket, key)
+			return artifact.OpenProjectFile(ctx, cur, bucket, key)
 		},
 		list: func(ctx context.Context, key string) ([]kittingDirectoryEntry, error) {
-			return listKittingDirectory(ctx, opts, key)
+			return listKittingDirectory(ctx, opts.Resolved(ctx), key)
 		},
 	}
 }
@@ -56,6 +57,7 @@ type kittingDirectoryEntry struct {
 }
 
 func listKittingDirectory(ctx context.Context, opts wire.Options, key string) ([]kittingDirectoryEntry, error) {
+	opts = opts.Resolved(ctx)
 	if !wire.ValidTemplatePath(key) {
 		return nil, wire.RuleArgumentError("齐套目录路径无效")
 	}

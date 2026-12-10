@@ -12,6 +12,7 @@ var ErrObjectNotFound = errors.New("object does not exist")
 
 // GetLimited reads one object and rejects a download larger than maxBytes.
 func (o ObjectStore) GetLimited(ctx context.Context, bucket, key string, maxBytes int64) ([]byte, error) {
+	o = o.Resolve(ctx)
 	if maxBytes < 1 {
 		return nil, errors.New("object size limit must be positive")
 	}

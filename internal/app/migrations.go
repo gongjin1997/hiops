@@ -181,6 +181,8 @@ func schemaMigrations() []schemaMigration {
 		{Version: 129, Name: "统一调度器任务表、服务检查指标与审批投递待核对状态", DDL: scheduler.Schema + "\n" + observe.CheckMetricsSchema + "\n" + approval.WebhookReconcileSchema, PerEnvironment: false},
 		{Version: 130, Name: "资产快照去重表、主机查询索引与环境数据保留清理索引", DDL: cmdb.InventoryRetentionSchema + "\n" + delivery.ManualUploadRetentionSchema + "\n" + retention.EnvRetentionIndexesSchema, PerEnvironment: true},
 		{Version: 131, Name: "控制面数据保留清理索引", DDL: retention.ControlRetentionIndexesSchema, PerEnvironment: false},
+		{Version: 132, Name: "对象存储签名版本回填与手工分片上传磁盘暂存列", DDL: delivery.RepositorySignatureBackfillSchema + "\n" + delivery.ManualUploadDiskStageSchema, PerEnvironment: true},
+		{Version: 133, Name: "平台与环境连接集成配置表", DDL: environment.EnvIntegrationsSchema, PerEnvironment: false},
 	}
 }
 

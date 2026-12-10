@@ -51,12 +51,13 @@ type (
 
 // DeliveryConfig carries the delivery storage and credential settings needed by engineering workflows.
 type DeliveryConfig struct {
-	CredentialKey        string
-	TemplateTargetDir    string
-	TemplateTargetBucket string
-	VersionSourceDir     string
-	VersionSourceBucket  string
-	Storage              objectstore.ObjectStore
+	CredentialKey          string
+	TemplateTargetDir      string
+	TemplateTargetBucket   string
+	VersionSourceDir       string
+	VersionSourceBucket    string
+	Storage                objectstore.ObjectStore
+	ResolveDeliveryStorage func(context.Context) (wire.DeliveryStorageSettings, bool)
 }
 
 // Service owns delivery engineering runs, template validation/import queues, and engineering service checks.

@@ -283,6 +283,7 @@ func kittingNeedsObjectTarget(kind, field string) bool {
 }
 
 func openKittingMoveStores(ctx context.Context, tx *sql.Tx, version string, opts wire.Options, needObjectTarget bool) (packageStores, string, error) {
+	opts = opts.Resolved(ctx)
 	stores, err := storedPackageSources(ctx, tx, version, opts, needObjectTarget)
 	if !errors.Is(err, sql.ErrNoRows) {
 		return stores, "", err

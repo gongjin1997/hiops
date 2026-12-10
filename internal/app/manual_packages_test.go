@@ -3,6 +3,8 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"mime/multipart"
@@ -114,11 +116,19 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 			if record["fileSize"] != "16" || record["fileUrl"] != "main/ManualUpload/2.0/config.tar.gz" || record["createdBy"] != "initial-admin" {
 				t.Fatal(record)
 			}
+			wantSHA := sha256.Sum256([]byte("firstsecondthird"))
+			if record["fileMd5"] != hex.EncodeToString(wantSHA[:]) {
+				t.Fatalf("expected SHA-256 digest %s, got %v", hex.EncodeToString(wantSHA[:]), record["fileMd5"])
+			}
 			if v := part(token, 2, []byte("third"), name, true); v["data"].(map[string]any)["id"] != record["id"] {
 				t.Fatal("duplicate receipt")
 			}
 			part("4444444444444", 0, []byte("bad overwrite"), name, false)
 			if remote {
+				var dupRows int
+				if err := db.QueryRow("SELECT count(*) FROM "+store.LegacyTablePrefix+"transfer_file WHERE pathname=$1", "/"+record["fileUrl"].(string)).Scan(&dupRows); err != nil || dupRows != 0 {
+					t.Fatalf("remote object store upload must not duplicate into transfer_file, got rows=%d err=%v", dupRows, err)
+				}
 				mu.Lock()
 				same := bytes.Equal(objects[cloudObject], []byte("firstsecondthird"))
 				mu.Unlock()

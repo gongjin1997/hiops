@@ -30,7 +30,7 @@ async function objectStoreRequest(path, { environment, body, signal } = {}) {
 
 function ObjectStoreRepositoryModal({ item, environment, close, saved }) {
   const isEdit = Boolean(item?.id);
-  const [sigVer, setSigVer] = useState(item?.signatureVersion || "v4");
+  const [sigVer, setSigVer] = useState(isEdit ? (item?.signatureVersion || "v2") : "v4");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -69,7 +69,6 @@ function ObjectStoreRepositoryModal({ item, environment, close, saved }) {
         <select value={sigVer} onChange={e => setSigVer(e.target.value)}>
           <option value="v4">AWS SigV4（推荐：自建 MinIO / 现代 S3，支持局域网私有 IP HTTP）</option>
           <option value="v2">兼容对象存储 SigV2（要求 HTTPS）</option>
-          <option value="">跟随实例全局配置（对象存储签名版本）</option>
         </select>
       </Field>
       <Field label="端点地址（Endpoint）">
@@ -210,12 +209,12 @@ export function SystemIntegrationsWorkbench() {
         </thead>
         <tbody>
           {repos.loading ? <tr><td colSpan={4} className="sys-admin-empty">正在读取对象存储仓库…</td></tr> :
-            repos.items.length === 0 ? <tr><td colSpan={4} className="sys-admin-empty">当前环境尚未登记单仓库对象存储，点击「新建对象存储仓库」即可配置（或沿用全局环境变量）。</td></tr> :
+            repos.items.length === 0 ? <tr><td colSpan={4} className="sys-admin-empty">当前环境尚未登记单仓库对象存储，点击「新建对象存储仓库」即可配置（或沿用系统集成配置中的默认对象存储）。</td></tr> :
               repos.items.map(item => <tr key={item.id}>
                 <td><strong>{item.name}</strong></td>
                 <td>
                   <div>{item.host}</div>
-                  <div className="sys-admin-compact-detail">签名：{item.signatureVersion || "跟随全局"} · 区域：{item.region || "默认"}</div>
+                  <div className="sys-admin-compact-detail">签名：{item.signatureVersion || "v2"} · 区域：{item.region || "默认"}</div>
                 </td>
                 <td className="sys-admin-wide-cell">{item.region || "默认"} · {item.cachePath || "/srv/salt/image/"}</td>
                 <td className="sys-admin-actions">

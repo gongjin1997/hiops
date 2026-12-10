@@ -43,6 +43,7 @@ func (o ObjectStore) IsNative() bool { return o.native != nil }
 // WithTx borrows the caller's transaction on the same environment database.
 // Close any open object stream before committing or rolling back the transaction.
 func (o ObjectStore) WithTx(tx *sql.Tx) ObjectStore {
+	o.tx = tx
 	if o.IsNative() {
 		n := *o.native
 		n.tx = tx
@@ -200,6 +201,7 @@ func (o ObjectStore) nativeBuckets(ctx context.Context) ([]string, error) {
 // DeleteObject removes exactly one object. Native storage returns false when no
 // row existed. Object storage returns true for a successful delete acknowledgement.
 func (o ObjectStore) DeleteObject(ctx context.Context, bucket, key string) (bool, error) {
+	o = o.Resolve(ctx)
 	if !o.IsNative() {
 		resp, err := o.send(ctx, http.MethodDelete, bucket, key)
 		if err != nil {

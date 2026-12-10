@@ -4,13 +4,17 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -18,6 +22,7 @@ import (
 
 	"hiops/internal/audit"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/software"
 	"hiops/internal/store"
 )
 
@@ -49,6 +54,14 @@ CREATE INDEX IF NOT EXISTS ` + store.LegacyTablePrefix + `manual_upload_incomple
  ON ` + store.LegacyTablePrefix + `manual_upload (updated_at) WHERE record_id IS NULL;
 `
 
+// ManualUploadDiskStageSchema moves manual upload part payloads out of PostgreSQL bytea
+// into disk-staged files under software.StagingDirectory() (Migration v132, P3-05 audit 5.4 #2).
+const ManualUploadDiskStageSchema = `
+ALTER TABLE ` + store.LegacyTablePrefix + `manual_part ADD COLUMN IF NOT EXISTS size_bytes bigint NOT NULL DEFAULT 0;
+ALTER TABLE ` + store.LegacyTablePrefix + `manual_part ADD COLUMN IF NOT EXISTS stage_path text NOT NULL DEFAULT '';
+ALTER TABLE ` + store.LegacyTablePrefix + `manual_part ALTER COLUMN contents SET DEFAULT ''::bytea;
+`
+
 const manualUploadPath = wire.FoundationAPI + "file/upLoadFileToS3"
 
 type manualPart struct {
@@ -56,26 +69,179 @@ type manualPart struct {
 	index                                    *int64
 	bytes, hash                              []byte
 }
-type manualReader struct {
-	rows    *sql.Rows
-	pending *bytes.Reader
+
+type stagedPartRef struct {
+	stagePath string
+	sizeBytes int64
+	contents  []byte
 }
 
-func (r *manualReader) Read(target []byte) (int, error) {
-	for r.pending == nil || r.pending.Len() == 0 {
-		if !r.rows.Next() {
-			if e := r.rows.Err(); e != nil {
-				return 0, e
+func manualStageRoot() (string, error) {
+	root := filepath.Join(software.StagingDirectory(), "manual-uploads")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return "", err
+	}
+	return root, nil
+}
+
+func manualSessionDir(app, actor, token string) string {
+	h := sha256.Sum256([]byte(app + "\x00" + actor + "\x00" + token))
+	return hex.EncodeToString(h[:16])
+}
+
+func writeStagedPartFile(app, actor, token string, data []byte) (string, error) {
+	root, err := manualStageRoot()
+	if err != nil {
+		return "", err
+	}
+	sessDir := manualSessionDir(app, actor, token)
+	fullDir := filepath.Join(root, sessDir)
+	if err := os.MkdirAll(fullDir, 0700); err != nil {
+		return "", err
+	}
+	var rnd [16]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return "", err
+	}
+	fileName := "part-" + hex.EncodeToString(rnd[:])
+	tmpPath := filepath.Join(fullDir, fileName+".tmp")
+	finalPath := filepath.Join(fullDir, fileName)
+	if err := os.WriteFile(tmpPath, data, 0600); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmpPath, finalPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", err
+	}
+	return path.Join(sessDir, fileName), nil
+}
+
+func removeStagedPartFile(relPath string) {
+	relPath = strings.TrimSpace(relPath)
+	if relPath == "" {
+		return
+	}
+	clean := filepath.Clean(filepath.FromSlash(relPath))
+	if filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") {
+		return
+	}
+	root := filepath.Join(software.StagingDirectory(), "manual-uploads")
+	full := filepath.Join(root, clean)
+	_ = os.Remove(full)
+	dir := filepath.Dir(full)
+	if dir != root && strings.HasPrefix(dir, root+string(filepath.Separator)) {
+		_ = os.Remove(dir)
+	}
+}
+
+func loadOrderedManualParts(ctx context.Context, tx *sql.Tx, app, user, token string) ([]stagedPartRef, int64, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT coalesce(stage_path,''), size_bytes, contents
+FROM `+store.LegacyTablePrefix+`manual_part
+WHERE (app,actor,token)=($1,$2,$3)
+ORDER BY part_index, seq`, app, user, token)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var parts []stagedPartRef
+	var total int64
+	for rows.Next() {
+		var ref stagedPartRef
+		if err := rows.Scan(&ref.stagePath, &ref.sizeBytes, &ref.contents); err != nil {
+			return nil, 0, err
+		}
+		if ref.stagePath != "" {
+			total += ref.sizeBytes
+		} else {
+			ref.sizeBytes = int64(len(ref.contents))
+			total += ref.sizeBytes
+		}
+		parts = append(parts, ref)
+	}
+	return parts, total, rows.Err()
+}
+
+type stagedPartsReader struct {
+	root    *os.Root
+	parts   []stagedPartRef
+	idx     int
+	current io.ReadCloser
+}
+
+func openStagedPartsReader(parts []stagedPartRef) (*stagedPartsReader, error) {
+	needsDisk := false
+	for _, p := range parts {
+		if p.stagePath != "" {
+			needsDisk = true
+			break
+		}
+	}
+	var root *os.Root
+	if needsDisk {
+		dir, err := manualStageRoot()
+		if err != nil {
+			return nil, err
+		}
+		root, err = os.OpenRoot(dir)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &stagedPartsReader{root: root, parts: parts}, nil
+}
+
+func (r *stagedPartsReader) Read(p []byte) (int, error) {
+	for {
+		if r.current != nil {
+			n, err := r.current.Read(p)
+			if n > 0 || (err != nil && !errors.Is(err, io.EOF)) {
+				return n, err
 			}
+			_ = r.current.Close()
+			r.current = nil
+		}
+		if r.idx >= len(r.parts) {
 			return 0, io.EOF
 		}
-		var content []byte
-		if e := r.rows.Scan(&content); e != nil {
-			return 0, e
+		part := r.parts[r.idx]
+		r.idx++
+		if part.stagePath != "" {
+			f, err := r.root.Open(filepath.FromSlash(part.stagePath))
+			if err != nil {
+				return 0, wire.RuleArgumentError("上传暂存分片已失效，请重新上传")
+			}
+			r.current = f
+		} else {
+			r.current = io.NopCloser(bytes.NewReader(part.contents))
 		}
-		r.pending = bytes.NewReader(content)
 	}
-	return r.pending.Read(target)
+}
+
+func (r *stagedPartsReader) Close() error {
+	var err error
+	if r.current != nil {
+		err = errors.Join(err, r.current.Close())
+		r.current = nil
+	}
+	if r.root != nil {
+		err = errors.Join(err, r.root.Close())
+		r.root = nil
+	}
+	return err
+}
+
+func computeStagedPartsSHA256(parts []stagedPartRef) (string, int64, error) {
+	rdr, err := openStagedPartsReader(parts)
+	if err != nil {
+		return "", 0, err
+	}
+	defer rdr.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, rdr)
+	if err != nil {
+		return "", 0, err
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
 var manualVersion = regexp.MustCompile(`^[\p{L}0-9._-]{1,32}$`)
@@ -189,6 +355,7 @@ const manualDescriptor = `jsonb_build_object('id',id,'fileName',filename,'fileUr
 
 func (s service) acceptManualPart(r *http.Request, opts wire.Options, p manualPart) (wire.Object, error) {
 	ctx := r.Context()
+	opts = opts.Resolved(ctx)
 	app, user := r.Header.Get("ops-appid"), wire.Actor(r)
 	if app == "" || user == "" {
 		return nil, wire.RuleArgumentError("缺少所属环境或用户")
@@ -197,7 +364,16 @@ func (s service) acceptManualPart(r *http.Request, opts wire.Options, p manualPa
 	if e != nil {
 		return nil, e
 	}
-	defer tx.Rollback()
+	var stagedFileToCleanup string
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback()
+			if stagedFileToCleanup != "" {
+				removeStagedPartFile(stagedFileToCleanup)
+			}
+		}
+	}()
 	for _, name := range []string{p.temporary, p.name} {
 		if name == "" {
 			continue
@@ -239,17 +415,27 @@ func (s service) acceptManualPart(r *http.Request, opts wire.Options, p manualPa
 		if e = tx.Commit(); e != nil {
 			return nil, e
 		}
+		committed = true
 		return s.publishManualPart(r, opts, p, app, user, version)
 	}
+	stagePath, e := writeStagedPartFile(app, user, p.token, p.bytes)
+	if e != nil {
+		return nil, e
+	}
+	stagedFileToCleanup = stagePath
 	var key any
 	if p.partKey != "" {
 		key = p.partKey
 	}
-	res, e := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`manual_part(app,actor,token,part_key,sha,contents,part_index) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(app,actor,token,part_key) DO NOTHING`, app, user, p.token, key, p.hash, p.bytes, p.index)
+	res, e := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`manual_part(app,actor,token,part_key,sha,contents,part_index,size_bytes,stage_path) VALUES($1,$2,$3,$4,$5,''::bytea,$6,$7,$8) ON CONFLICT(app,actor,token,part_key) DO NOTHING`,
+		app, user, p.token, key, p.hash, p.index, int64(len(p.bytes)), stagePath)
 	if e != nil {
 		return nil, e
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
+		// Duplicate part_key retry: discard the newly staged duplicate file and verify SHA-256.
+		removeStagedPartFile(stagePath)
+		stagedFileToCleanup = ""
 		var digest []byte
 		if e = tx.QueryRowContext(ctx, "SELECT sha FROM "+store.LegacyTablePrefix+"manual_part WHERE (app,actor,token,part_key)=($1,$2,$3,$4)", app, user, p.token, p.partKey).Scan(&digest); e != nil {
 			return nil, e
@@ -262,7 +448,11 @@ func (s service) acceptManualPart(r *http.Request, opts wire.Options, p manualPa
 		return nil, e
 	}
 	if p.name == "" {
-		return wire.Object{"code": "200"}, tx.Commit()
+		if e = tx.Commit(); e != nil {
+			return nil, e
+		}
+		committed = true
+		return wire.Object{"code": "200"}, nil
 	}
 	if indexed {
 		var contiguous bool
@@ -278,22 +468,32 @@ func (s service) acceptManualPart(r *http.Request, opts wire.Options, p manualPa
 	if e != nil {
 		return nil, e
 	}
-	var size int64
 	var occupied bool
-	e = tx.QueryRowContext(ctx, `SELECT (SELECT sum(octet_length(contents)) FROM `+store.LegacyTablePrefix+`manual_part WHERE (app,actor,token)=($1,$2,$3)),
- EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`manual_upload WHERE app=$1 AND version=$4 AND origin=$5 AND record_id IS NULL AND (actor,token)<>($2,$3))`, app, user, p.token, version, p.name).Scan(&size, &occupied)
+	e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+store.LegacyTablePrefix+`manual_upload WHERE app=$1 AND version=$4 AND origin=$5 AND record_id IS NULL AND (actor,token)<>($2,$3))`, app, user, p.token, version, p.name).Scan(&occupied)
 	if e != nil {
 		return nil, e
 	}
 	if occupied {
 		return nil, wire.RuleArgumentError("该文件版本正在写入")
 	}
-	if size > (1<<30)-1 {
+	parts, size, e := loadOrderedManualParts(ctx, tx, app, user, p.token)
+	if e != nil {
+		return nil, e
+	}
+	// Local DB fallback is constrained by PostgreSQL varlena limit; external S3/MinIO streams without the 1 GiB cap.
+	if opts.Storage.Endpoint == "" && size > software.MaxFileBytes {
 		return nil, wire.RuleArgumentError("文件超过本地存储容量")
 	}
+	sha256Hex, verifiedSize, e := computeStagedPartsSHA256(parts)
+	if e != nil {
+		return nil, e
+	}
+	if verifiedSize != size {
+		return nil, wire.RuleArgumentError("上传暂存分片大小不一致")
+	}
 	var matches bool
-	e = tx.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM software_artifacts WHERE artifact_type <> 'software_version' AND app_id=$1 AND storage_location=$4 AND source='ManualUpload'
- AND digest IS DISTINCT FROM (SELECT md5(string_agg(contents,''::bytea ORDER BY part_index,seq)) FROM `+store.LegacyTablePrefix+`manual_part WHERE (app,actor,token)=($1,$2,$3)))`, app, user, p.token, objectKey).Scan(&matches)
+	e = tx.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM software_artifacts WHERE artifact_type <> 'software_version' AND app_id=$1 AND storage_location=$2 AND source='ManualUpload'
+ AND digest IS DISTINCT FROM $3)`, app, objectKey, sha256Hex).Scan(&matches)
 	if e != nil {
 		return nil, e
 	}
@@ -308,6 +508,7 @@ func (s service) acceptManualPart(r *http.Request, opts wire.Options, p manualPa
 	if e = tx.Commit(); e != nil {
 		return nil, e
 	}
+	committed = true
 	return s.publishManualPart(r, opts, p, app, user, version)
 }
 
@@ -319,6 +520,7 @@ func manualReceipt(ctx context.Context, tx *sql.Tx, app, id string) (wire.Object
 
 func (s service) publishManualPart(r *http.Request, opts wire.Options, p manualPart, app, user, version string) (wire.Object, error) {
 	ctx := r.Context()
+	opts = opts.Resolved(ctx)
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
 		return nil, e
@@ -339,31 +541,49 @@ func (s service) publishManualPart(r *http.Request, opts wire.Options, p manualP
 	if e != nil {
 		return nil, e
 	}
-	var md5sum string
-	var size int64
-	e = tx.QueryRowContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`transfer_file(appid,pathname,contents,sha256,owner_id)
- SELECT $1,$4,body,sha256(body),$2 FROM (SELECT string_agg(contents,''::bytea ORDER BY part_index,seq) body FROM `+store.LegacyTablePrefix+`manual_part WHERE (app,actor,token)=($1,$2,$3)) parts
-	 ON CONFLICT(appid,pathname) DO UPDATE SET contents=excluded.contents,sha256=excluded.sha256,owner_id=excluded.owner_id,updated_at=now() RETURNING md5(contents),octet_length(contents)`, app, user, p.token, logical).Scan(&md5sum, &size)
+	parts, size, e := loadOrderedManualParts(ctx, tx, app, user, p.token)
 	if e != nil {
 		return nil, e
+	}
+	sha256Hex, verifiedSize, e := computeStagedPartsSHA256(parts)
+	if e != nil {
+		return nil, e
+	}
+	if verifiedSize != size {
+		return nil, wire.RuleArgumentError("上传暂存分片大小不一致")
 	}
 	var existingID, existingDigest string
 	e = tx.QueryRowContext(ctx, "SELECT id,coalesce(digest,'') FROM software_artifacts WHERE artifact_type <> 'software_version' AND app_id=$1 AND storage_location=$2 AND source='ManualUpload' ORDER BY created_at DESC,id LIMIT 1", app, objectKey).Scan(&existingID, &existingDigest)
 	if e != nil && !errors.Is(e, sql.ErrNoRows) {
 		return nil, e
 	}
-	if existingID != "" && existingDigest != md5sum {
+	if existingID != "" && existingDigest != sha256Hex {
 		return nil, wire.RuleArgumentError("该文件版本已用于其他内容")
 	}
 	if opts.Storage.Endpoint != "" {
-		rows, e := tx.QueryContext(ctx, "SELECT contents FROM "+store.LegacyTablePrefix+"manual_part WHERE (app,actor,token)=($1,$2,$3) ORDER BY part_index,seq", app, user, p.token)
-		if e != nil {
-			return nil, e
+		// External S3/MinIO object store: stream directly from disk-staged parts without duplicating into transfer_file.
+		rdr, openErr := openStagedPartsReader(parts)
+		if openErr != nil {
+			return nil, openErr
 		}
-		e = opts.Storage.PutStream(ctx, opts.Storage.DefaultBucket, objectKey, bufio.NewReader(&manualReader{rows: rows}), size)
-		rows.Close()
+		e = opts.Storage.PutStream(ctx, opts.Storage.DefaultBucket, objectKey, bufio.NewReader(rdr), size)
+		_ = rdr.Close()
 		if e != nil {
 			return nil, wire.RuleArgumentError("目标对象存储未确认写入")
+		}
+	} else {
+		// Local DB fallback mode: persist assembled payload in transfer_file via SaveStream.
+		rdr, openErr := openStagedPartsReader(parts)
+		if openErr != nil {
+			return nil, openErr
+		}
+		e = software.SaveStream(ctx, tx, app, user, logical, rdr, size)
+		_ = rdr.Close()
+		if e != nil {
+			if errors.Is(e, software.ErrFileTooLarge) {
+				return nil, wire.RuleArgumentError("文件超过本地存储容量")
+			}
+			return nil, e
 		}
 	}
 	newID := existingID
@@ -383,7 +603,7 @@ func (s service) publishManualPart(r *http.Request, opts wire.Options, p manualP
  id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,
  storage_kind,storage_location,source,file_type,created_by,updated_by,created_at,updated_at
 ) VALUES($1,$6,$6,'manual_upload',$2,$5,$2,$8,$4,'object_store',$3,'ManualUpload',$7,$9,$9,now(),now()) RETURNING `+manualDescriptor,
-			newID, p.name, objectKey, size, version, app, strings.TrimPrefix(path.Ext(p.name), "."), md5sum, user).Scan(&data)
+			newID, p.name, objectKey, size, version, app, strings.TrimPrefix(path.Ext(p.name), "."), sha256Hex, user).Scan(&data)
 		if e != nil {
 			return nil, e
 		}
@@ -399,5 +619,11 @@ func (s service) publishManualPart(r *http.Request, opts wire.Options, p manualP
 			return nil, e
 		}
 	}
-	return wire.Object{"code": "200", "data": data}, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return nil, e
+	}
+	for _, part := range parts {
+		removeStagedPartFile(part.stagePath)
+	}
+	return wire.Object{"code": "200", "data": data}, nil
 }

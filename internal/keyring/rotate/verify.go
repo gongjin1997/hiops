@@ -245,6 +245,34 @@ WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0 ORDER BY id`)
 			}
 			record("platform", "approval_webhook_deliveries", c, a, l, fails)
 		}
+
+		// 6b. env_integrations
+		if ok, err := tableExists(ctx, tx, "env_integrations"); err != nil {
+			return report, err
+		} else if ok {
+			var c, a, l int64
+			var fails []VerifyFailure
+			rows, err := tx.QueryContext(ctx, `SELECT scope, kind, secret_enc FROM env_integrations
+WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0 ORDER BY scope, kind`)
+			if err != nil {
+				return report, err
+			}
+			for rows.Next() {
+				var scope, kind string
+				var sealed []byte
+				if err := rows.Scan(&scope, &kind, &sealed); err != nil {
+					rows.Close()
+					return report, err
+				}
+				owner := "integration/" + scope + "/" + kind
+				checkOne("platform", "env_integrations", scope+"/"+kind, owner, sealed, false, &c, &a, &l, &fails)
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return report, err
+			}
+			record("platform", "env_integrations", c, a, l, fails)
+		}
 		_ = tx.Rollback()
 	}
 

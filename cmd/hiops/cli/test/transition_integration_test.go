@@ -163,15 +163,16 @@ func doJSON(t *testing.T, client *http.Client, method, endpoint string, body any
 	return out
 }
 
-func TestTransitionConfigObjectStoreThroughYAML(t *testing.T) {
+func TestDBIntegrationObjectStoreLiveWithoutYAMLTransition(t *testing.T) {
 	db, scopedDSN := openIsolatedTestDB(t)
-	const payload = "transition-s3-fixture-content"
+	const payload = "db-integration-s3-fixture-content"
 	sum := md5.Sum([]byte(payload))
 	md5Hex := hex.EncodeToString(sum[:])
 
 	var mu sync.Mutex
 	var gotRequests []string
 	var putKeys []string
+	var failProbe atomic.Bool
 	s3Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		gotRequests = append(gotRequests, r.Method+" "+r.URL.Path)
@@ -180,8 +181,17 @@ func TestTransitionConfigObjectStoreThroughYAML(t *testing.T) {
 			http.Error(w, "missing signature", http.StatusForbidden)
 			return
 		}
+		if failProbe.Load() {
+			http.Error(w, "s3 down", http.StatusServiceUnavailable)
+			return
+		}
 		switch r.Method {
 		case http.MethodGet:
+			if r.URL.Path == "/deploy-bucket/" {
+				w.Header().Set("Content-Type", "application/xml")
+				_, _ = io.WriteString(w, `<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>`)
+				return
+			}
 			if r.URL.Path == "/deploy-bucket/main/files/sample.txt" {
 				_, _ = io.WriteString(w, payload)
 				return
@@ -199,21 +209,49 @@ func TestTransitionConfigObjectStoreThroughYAML(t *testing.T) {
 	}))
 	defer s3Srv.Close()
 
-	akFile := writeTempSecret(t, "s3.ak", "test-ak")
-	skFile := writeTempSecret(t, "s3.sk", "test-sk-secret")
-	extraYAML := fmt.Sprintf(`transition:
-  object_store_enabled: true
-  object_store_endpoint: %q
-  object_store_bucket: "deploy-bucket"
-  object_store_access_key_file: %q
-  object_store_secret_key_file: %q
-  object_store_signature: "v2"
-  installed_app_id: "main"
-`, s3Srv.URL, akFile, skFile)
+	// Boot with clean minimal hiops.yaml (ZERO transition.object_store_* keys).
+	_, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, "")
 
-	_, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, extraYAML)
+	// 1. Before DB configuration, integration status MUST show unconfigured.
+	status0 := doJSON(t, client, http.MethodGet, httpSrv.URL+"/api/v1/system/integrations/status", nil, http.StatusOK)
+	ints0 := status0["integrations"].(map[string]any)
+	if ints0["storage"].(map[string]any)["status"] != "unconfigured" {
+		t.Fatalf("expected unconfigured storage initially, got: %+v", ints0["storage"])
+	}
 
-	// 1. Download attachment from transition object store.
+	// 2. Configure object_store via DB API (no restart); verify secret never leaks in response.
+	const akVal, skVal = "test-ak", "test-sk-super-secret-99"
+	putOut := doJSON(t, client, http.MethodPut, httpSrv.URL+"/api/v1/system/integrations/object_store", map[string]any{
+		"enabled": true,
+		"config": map[string]any{
+			"endpoint":         s3Srv.URL,
+			"bucket":           "deploy-bucket",
+			"signatureVersion": "v2",
+		},
+		"credentials": map[string]any{
+			"accessKey": akVal,
+			"secretKey": skVal,
+		},
+	}, http.StatusOK)
+	if putOut["hasCredentials"] != true || putOut["status"] != "configured_untested" || strings.Contains(fmt.Sprint(putOut), skVal) {
+		t.Fatalf("unexpected PUT object_store response: %+v", putOut)
+	}
+	status1 := doJSON(t, client, http.MethodGet, httpSrv.URL+"/api/v1/system/integrations/status", nil, http.StatusOK)
+	if status1["integrations"].(map[string]any)["storage"].(map[string]any)["status"] != "configured_untested" {
+		t.Fatalf("expected configured_untested after PUT, got: %+v", status1["integrations"].(map[string]any)["storage"])
+	}
+
+	// 3. Live connectivity test -> configured_tested in /system/integrations/status.
+	testOut := doJSON(t, client, http.MethodPost, httpSrv.URL+"/api/v1/system/integrations/object_store/test", nil, http.StatusOK)
+	if testOut["ok"] != true || testOut["status"] != "configured_tested" {
+		t.Fatalf("expected live object_store test to pass, got: %+v", testOut)
+	}
+	status2 := doJSON(t, client, http.MethodGet, httpSrv.URL+"/api/v1/system/integrations/status", nil, http.StatusOK)
+	if status2["integrations"].(map[string]any)["storage"].(map[string]any)["status"] != "configured_tested" {
+		t.Fatalf("expected configured_tested after test pass, got: %+v", status2["integrations"].(map[string]any)["storage"])
+	}
+
+	// 4. Immediately download attachment & push template WITHOUT restarting server -> hits live S3!
 	sourceSpec := fmt.Sprintf("%d:%s:S3File:main/files/sample.txt", len(payload), md5Hex)
 	dlOut := doJSON(t, client, http.MethodPost, httpSrv.URL+deploy.FilePrefix+"/downLoadOpsManFiles", map[string]any{
 		"sourceFilePath": sourceSpec,
@@ -225,10 +263,8 @@ func TestTransitionConfigObjectStoreThroughYAML(t *testing.T) {
 	if targetRef == "" {
 		t.Fatalf("expected stored attachment ref, got: %+v", dlOut)
 	}
-
-	// 2. Save a template referencing the attachment and push it to the configured S3 bucket.
 	saveOut := doJSON(t, client, http.MethodPost, httpSrv.URL+deploy.Prefix+"/save", map[string]any{
-		"amName":    "TransitionS3Model",
+		"amName":    "DBLiveS3Model",
 		"amVersion": "1.0",
 		"amType":    "app",
 		"share":     "N",
@@ -249,9 +285,22 @@ func TestTransitionConfigObjectStoreThroughYAML(t *testing.T) {
 	}
 
 	mu.Lock()
-	defer mu.Unlock()
-	if len(putKeys) == 0 {
-		t.Fatalf("expected S3 PUT uploads from pushModels, requests=%v", gotRequests)
+	gotPuts := len(putKeys)
+	reqs := append([]string(nil), gotRequests...)
+	mu.Unlock()
+	if gotPuts == 0 {
+		t.Fatalf("expected live S3 PUT uploads from pushModels, requests=%v", reqs)
+	}
+
+	// 5. Simulate S3 outage -> connectivity test fails and status immediately flips to test_failed.
+	failProbe.Store(true)
+	failOut := doJSON(t, client, http.MethodPost, httpSrv.URL+"/api/v1/system/integrations/object_store/test", nil, http.StatusOK)
+	if failOut["ok"] != false || failOut["status"] != "test_failed" {
+		t.Fatalf("expected failed test result on S3 outage, got: %+v", failOut)
+	}
+	status3 := doJSON(t, client, http.MethodGet, httpSrv.URL+"/api/v1/system/integrations/status", nil, http.StatusOK)
+	if status3["integrations"].(map[string]any)["storage"].(map[string]any)["status"] != "test_failed" {
+		t.Fatalf("expected test_failed in status overview, got: %+v", status3["integrations"].(map[string]any)["storage"])
 	}
 }
 
@@ -414,25 +463,61 @@ func TestDBAPICallRulesSendAPIThroughYAML(t *testing.T) {
 	}
 }
 
-func TestTransitionConfigUpstreamsGatewayForwardThroughYAML(t *testing.T) {
+func TestDBIntegrationUpstreamsGatewayForwardLiveWithoutYAMLTransition(t *testing.T) {
 	db, scopedDSN := openIsolatedTestDB(t)
 
-	var hits atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
+	var hitsA, hitsB atomic.Int32
+	upstreamA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		hitsA.Add(1)
 		if r.URL.Path != "/ping" || r.URL.Query().Get("env") != "prod" {
 			http.Error(w, "unexpected request", http.StatusBadRequest)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"upstream":"reachable"}`)
+		_, _ = io.WriteString(w, `{"upstream":"platform-default"}`)
 	}))
-	defer upstream.Close()
+	defer upstreamA.Close()
 
-	upstreamsJSON, _ := json.Marshal(map[string]string{"backend": upstream.URL})
-	extraYAML := fmt.Sprintf("transition:\n  upstreams: %q\n", string(upstreamsJSON))
-	_, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, extraYAML)
+	upstreamB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hitsB.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"upstream":"env-override"}`)
+	}))
+	defer upstreamB.Close()
 
+	// Boot with clean minimal hiops.yaml (ZERO transition.upstreams).
+	_, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, "")
+
+	// 1. Register platform default upstream via /api/v1/system/integrations/upstream_defaults & probe it.
+	doJSON(t, client, http.MethodPut, httpSrv.URL+"/api/v1/system/integrations/upstream_defaults", map[string]any{
+		"enabled": true,
+		"config": map[string]any{
+			"items": []map[string]any{
+				{
+					"alias":           "backend",
+					"name":            "平台默认后端",
+					"baseUrl":         upstreamA.URL,
+					"timeoutMs":       5000,
+					"healthCheckPath": "/healthz",
+					"enabled":         true,
+				},
+			},
+		},
+	}, http.StatusOK)
+	probeOut := doJSON(t, client, http.MethodPost, httpSrv.URL+"/api/v1/system/integrations/upstream_defaults/test", nil, http.StatusOK)
+	if probeOut["ok"] != true || probeOut["status"] != "configured_tested" {
+		t.Fatalf("expected upstream_defaults test pass, got: %+v", probeOut)
+	}
+	statusOut := doJSON(t, client, http.MethodGet, httpSrv.URL+"/api/v1/system/integrations/status", nil, http.StatusOK)
+	if statusOut["integrations"].(map[string]any)["upstreams"].(map[string]any)["status"] != "configured_tested" {
+		t.Fatalf("expected upstreams status configured_tested, got: %+v", statusOut["integrations"].(map[string]any)["upstreams"])
+	}
+
+	// 2. Create gateway rule referencing platform default alias and invoke WITHOUT restarting server.
 	ruleOut := doJSON(t, client, http.MethodPost, httpSrv.URL+"/api/v1/environments/main/gateway/rules", map[string]any{
 		"name":      "ping-check",
 		"service":   "backend",
@@ -446,10 +531,22 @@ func TestTransitionConfigUpstreamsGatewayForwardThroughYAML(t *testing.T) {
 	if ruleOut["id"] == "" {
 		t.Fatalf("expected gateway rule id, got: %+v", ruleOut)
 	}
-
 	invOut := doJSON(t, client, http.MethodGet, httpSrv.URL+"/api/v1/environments/main/gateway/invoke/default?env=prod", nil, http.StatusOK)
-	if hits.Load() != 1 {
-		t.Fatalf("expected 1 upstream hit, got %d (resp=%+v)", hits.Load(), invOut)
+	if hitsA.Load() != 1 || invOut["upstream"] != "platform-default" {
+		t.Fatalf("expected 1 hit on platform default upstream, hits=%d resp=%+v", hitsA.Load(), invOut)
+	}
+
+	// 3. Register per-environment upstream override in gateway_upstreams -> immediately takes precedence.
+	doJSON(t, client, http.MethodPost, httpSrv.URL+"/api/v1/environments/main/gateway/upstreams", map[string]any{
+		"alias":     "backend",
+		"name":      "环境覆写后端",
+		"baseUrl":   upstreamB.URL,
+		"timeoutMs": 5000,
+		"enabled":   true,
+	}, http.StatusCreated)
+	invOut2 := doJSON(t, client, http.MethodGet, httpSrv.URL+"/api/v1/environments/main/gateway/invoke/default?env=prod", nil, http.StatusOK)
+	if hitsB.Load() != 1 || invOut2["upstream"] != "env-override" {
+		t.Fatalf("expected per-env upstream override hit, hitsB=%d resp=%+v", hitsB.Load(), invOut2)
 	}
 }
 

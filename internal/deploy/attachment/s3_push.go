@@ -54,8 +54,8 @@ type modelPush struct {
 }
 
 func (s Service) pushTemplateObjects(r *http.Request, in contract.Document, ids []string, groupID string) (contract.Reply, error) {
-	s.Store = s.Store.WithOwner(r.Header.Get("userid"))
 	ctx, app := r.Context(), contract.AppID(r)
+	s.Store = s.Store.Resolve(ctx).WithOwner(r.Header.Get("userid"))
 	if !s.Store.Configured() || s.Store.DefaultBucket == "" {
 		return contract.Reply{}, contract.ModelError("未配置应用部署对象存储")
 	}

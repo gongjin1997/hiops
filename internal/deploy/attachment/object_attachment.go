@@ -28,10 +28,11 @@ func (s Service) downloadObjectAttachment(r *http.Request, in contract.Document)
 	}
 	var content []byte
 	var err error
-	if !s.Store.Configured() || s.Store.DefaultBucket == "" {
+	store := s.Store.Resolve(r.Context())
+	if !store.Configured() || store.DefaultBucket == "" {
 		return contract.Reply{}, contract.ModelError("未配置应用部署对象存储")
 	}
-	content, err = s.Store.GetLimited(r.Context(), "", key, size)
+	content, err = store.GetLimited(r.Context(), "", key, size)
 	if err != nil {
 		return contract.Reply{}, contract.ModelError("制品读取失败或超过声明大小")
 	}

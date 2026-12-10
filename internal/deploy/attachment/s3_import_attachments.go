@@ -34,7 +34,8 @@ func (s Service) ResolveJSONBundleAttachments(ctx context.Context, app string, m
 		if !appAttachmentKey(app, key) {
 			return contract.ModelError("模板引用了当前应用范围外的对象存储附件")
 		}
-		if !s.Store.Configured() || s.Store.DefaultBucket == "" {
+		store := s.Store.Resolve(ctx)
+		if !store.Configured() || store.DefaultBucket == "" {
 			return contract.ModelError("未配置应用部署对象存储")
 		}
 		fingerprint := sha256.Sum256([]byte(ref))

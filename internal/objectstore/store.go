@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha1"
+	"database/sql"
 	"encoding/base64"
 	"errors"
 	"io"
@@ -25,6 +26,66 @@ type ObjectStore struct {
 	Endpoint, DefaultBucket, AccessKey, SecretKey string
 	Region, SignatureVersion                      string
 	native                                        *nativeStore
+	tx                                            *sql.Tx
+	resolve                                       func(context.Context, *sql.Tx) (ObjectStore, bool)
+}
+
+// WithResolver attaches a live lookup function (e.g. reading env_integrations from DB)
+// so that configured remote object storage takes effect immediately without restart,
+// falling back to o (such as native DB storage) when no external connection is active.
+func (o ObjectStore) WithResolver(fn func(context.Context, *sql.Tx) (ObjectStore, bool)) ObjectStore {
+	o.resolve = fn
+	return o
+}
+
+// Resolve returns the live external ObjectStore from the resolver if one is active,
+// otherwise returning o unchanged.
+func (o ObjectStore) Resolve(ctx context.Context) ObjectStore {
+	if o.resolve != nil {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		if live, ok := o.resolve(ctx, o.tx); ok && live.Configured() {
+			return live
+		}
+	}
+	return o
+}
+
+// Probe performs a live signed S3 connectivity check against the configured bucket.
+func (o ObjectStore) Probe(ctx context.Context) error {
+	o = o.Resolve(ctx)
+	if o.IsNative() {
+		_, err := o.nativeBuckets(ctx)
+		return err
+	}
+	if _, err := o.remoteEndpoint(); err != nil {
+		return err
+	}
+	bucket := strings.TrimSpace(o.DefaultBucket)
+	if bucket == "" {
+		resp, err := o.sendResource(ctx, http.MethodGet, "/", nil)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return errors.New("对象存储连接测试失败（HTTP " + http.StatusText(resp.StatusCode) + "）")
+		}
+		return nil
+	}
+	q := url.Values{"list-type": {"2"}, "max-keys": {"1"}}
+	resp, err := o.sendRequest(ctx, http.MethodGet, bucket, "", q)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return errors.New("对象存储连接测试失败（HTTP " + http.StatusText(resp.StatusCode) + "）")
+	}
+	return nil
 }
 
 func (o ObjectStore) Configured() bool {
@@ -110,7 +171,8 @@ func (o ObjectStore) sendObjectRequest(ctx context.Context, method, path string,
 	if err != nil {
 		return nil, err
 	}
-	if err := outbound.CheckOutboundURLPolicy(ctx, u.String()); err != nil {
+	purpose := outbound.Purpose{Name: "object-store", Registered: []string{o.Endpoint}}
+	if err := outbound.CheckPurposeURL(ctx, nil, purpose, u.String()); err != nil {
 		return nil, err
 	}
 	// Path is object data. Keep slashes, Unicode and literal percent signs intact under URL escaping.
@@ -190,6 +252,7 @@ func (o ObjectStore) Get(ctx context.Context, bucket, key string) ([]byte, error
 
 // GetWithLimit rejects responses larger than maxBytes. A zero limit is unlimited.
 func (o ObjectStore) GetWithLimit(ctx context.Context, bucket, key string, maxBytes int64) ([]byte, error) {
+	o = o.Resolve(ctx)
 	if o.IsNative() {
 		return o.nativeGet(ctx, bucket, key, maxBytes)
 	}
@@ -216,6 +279,7 @@ func (o ObjectStore) GetWithLimit(ctx context.Context, bucket, key string, maxBy
 
 // Put uploads an object to the configured path-style bucket with a signed request.
 func (o ObjectStore) Put(ctx context.Context, bucket, key, contentType string, contents []byte) error {
+	o = o.Resolve(ctx)
 	if o.IsNative() {
 		if strings.ContainsAny(contentType, "\r\n") {
 			return errors.New("object content type invalid")

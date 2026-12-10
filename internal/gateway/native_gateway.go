@@ -61,9 +61,17 @@ type NativeService struct {
 	Routes            *httpx.RouteRegistry
 	LegacyAPIV1Prefix string
 	Upstreams         map[string]*url.URL
+	DefaultUpstreams  func(ctx context.Context, envID string) map[string]*url.URL
 	Client            *http.Client
 	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 	WithEnvTx         func(ctx context.Context, tx *sql.Tx, environment string, createIfMissing bool, fn func(appID string) error) error
+}
+
+func (s *NativeService) fallbackUpstreams(ctx context.Context, envID string) map[string]*url.URL {
+	if s.DefaultUpstreams == nil {
+		return s.Upstreams
+	}
+	return mergeFallbackUpstreams(s.Upstreams, s.DefaultUpstreams(ctx, envID))
 }
 
 func validGatewayLabel(v string) bool { return strings.TrimSpace(v) != "" && len(v) <= 150 }
@@ -353,6 +361,7 @@ func (s *NativeService) gatewayRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, p := r.Context(), r.PathValue("project")
+	fallback := s.fallbackUpstreams(ctx, p)
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if e != nil {
 		httpx.InternalError(w, e)
@@ -374,13 +383,13 @@ func (s *NativeService) gatewayRead(w http.ResponseWriter, r *http.Request) {
 		if routersList, err = listUnifiedRoutersTx(ctx, tx); err != nil {
 			return err
 		}
-		if upstreamsList, err = WithTx(tx).ListUpstreams(ctx, s.Upstreams); err != nil {
+		if upstreamsList, err = WithTx(tx).ListUpstreams(ctx, fallback); err != nil {
 			return err
 		}
 		if calls, err = scanUnifiedCalls(ctx, tx, " ORDER BY c.created_at DESC, c.id DESC LIMIT 100"); err != nil {
 			return err
 		}
-		resolved, err := ResolveUpstreams(ctx, tx, s.Upstreams)
+		resolved, err := ResolveUpstreams(ctx, tx, fallback)
 		if err != nil {
 			return err
 		}
@@ -391,12 +400,12 @@ func (s *NativeService) gatewayRead(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if errors.Is(e, ErrEnvNotInitialized) {
-		for k, u := range s.Upstreams {
+		for k, u := range fallback {
 			if u != nil {
 				aliases = append(aliases, k)
 				upstreamsList = append(upstreamsList, Upstream{
-					ID: "transition:" + k, Alias: k, Name: k, BaseURL: u.String(),
-					TimeoutMs: defaultUpstreamTimeoutMs, Enabled: true, Source: "transition",
+					ID: "platform:" + k, Alias: k, Name: k, BaseURL: u.String(),
+					TimeoutMs: defaultUpstreamTimeoutMs, Enabled: true, Source: "platform",
 				})
 			}
 		}
@@ -421,6 +430,7 @@ func (s *NativeService) listUpstreams(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, p := r.Context(), r.PathValue("project")
+	fallback := s.fallbackUpstreams(ctx, p)
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if e != nil {
 		httpx.InternalError(w, e)
@@ -430,12 +440,12 @@ func (s *NativeService) listUpstreams(w http.ResponseWriter, r *http.Request) {
 	items := []Upstream{}
 	e = s.runEnvTx(ctx, tx, p, false, func(_ string) error {
 		var err error
-		items, err = WithTx(tx).ListUpstreams(ctx, s.Upstreams)
+		items, err = WithTx(tx).ListUpstreams(ctx, fallback)
 		return err
 	})
 	if errors.Is(e, ErrEnvNotInitialized) {
-		aliases := make([]string, 0, len(s.Upstreams))
-		for k, u := range s.Upstreams {
+		aliases := make([]string, 0, len(fallback))
+		for k, u := range fallback {
 			if u != nil {
 				aliases = append(aliases, k)
 			}
@@ -443,8 +453,8 @@ func (s *NativeService) listUpstreams(w http.ResponseWriter, r *http.Request) {
 		sort.Strings(aliases)
 		for _, k := range aliases {
 			items = append(items, Upstream{
-				ID: "transition:" + k, Alias: k, Name: k, BaseURL: s.Upstreams[k].String(),
-				TimeoutMs: defaultUpstreamTimeoutMs, Enabled: true, Source: "transition",
+				ID: "platform:" + k, Alias: k, Name: k, BaseURL: fallback[k].String(),
+				TimeoutMs: defaultUpstreamTimeoutMs, Enabled: true, Source: "platform",
 			})
 		}
 		e = nil
@@ -772,6 +782,7 @@ func (s *NativeService) saveUnifiedRule(w http.ResponseWriter, r *http.Request, 
 	authSAsJSON, _ := json.Marshal(in.AuthServiceAccounts)
 
 	ctx, p := r.Context(), r.PathValue("project")
+	fallback := s.fallbackUpstreams(ctx, p)
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
 		httpx.InternalError(w, e)
@@ -790,7 +801,7 @@ func (s *NativeService) saveUnifiedRule(w http.ResponseWriter, r *http.Request, 
 	var badInput error
 	var conflictErr error
 	e = s.runEnvTx(ctx, tx, p, true, func(appID string) error {
-		resolved, err := ResolveUpstreams(ctx, tx, s.Upstreams)
+		resolved, err := ResolveUpstreams(ctx, tx, fallback)
 		if err != nil {
 			return err
 		}
@@ -1505,6 +1516,7 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	fallback := s.fallbackUpstreams(ctx, p)
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
 		httpx.InternalError(w, e)
@@ -1587,7 +1599,7 @@ ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
 			}
 			return err
 		}
-		dest, timeout, err = resolveTargetURL(ctx, tx, s.Upstreams, addr)
+		dest, timeout, err = resolveTargetURL(ctx, tx, fallback, addr)
 		if err != nil {
 			var de dispatchError
 			if errors.As(err, &de) {

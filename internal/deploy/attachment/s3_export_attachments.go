@@ -43,7 +43,8 @@ func (s Service) prepareJSONExportAttachments(ctx context.Context, tx *sql.Tx, a
 					return nil, contract.ModelError("当前环境字典禁止上传第三方制品附件")
 				}
 				hasLocal = true
-				if !s.Store.Configured() || s.Store.DefaultBucket == "" {
+				store := s.Store.Resolve(ctx)
+				if !store.Configured() || store.DefaultBucket == "" {
 					return nil, contract.ModelError("含本地附件的 JSON 导出需要配置对象存储，可使用 ZIP 导出")
 				}
 				var err error

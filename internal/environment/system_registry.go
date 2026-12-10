@@ -91,6 +91,9 @@ func registrySecretBinding(env string, cfg registryConfiguration) string {
 }
 
 func (s *Service) installedRegistry(env string) registrySettingsView {
+	if _, view, ok := ResolveOCIRegistry(context.Background(), s.controlDB(), s.credentialKey(), env); ok {
+		return view
+	}
 	view := registrySettingsView{Source: "unset"}
 	if env != s.legacyProject() || s.Delivery.KittingRegistryURL == "" {
 		return view
@@ -159,12 +162,13 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 		fail(w, 422, err.Error())
 		return
 	}
-	if err := outbound.CheckOutboundURLPolicy(r.Context(), target.URL); err != nil {
+	regPurpose := outbound.Purpose{Name: "oci-registry", Registered: []string{target.URL, realm}}
+	if err := outbound.CheckPurposeURLForSave(r.Context(), nil, regPurpose, target.URL); err != nil {
 		fail(w, 422, "镜像仓库地址未通过安全策略校验："+err.Error())
 		return
 	}
 	if realm != "" {
-		if err := outbound.CheckOutboundURLPolicy(r.Context(), realm); err != nil {
+		if err := outbound.CheckPurposeURLForSave(r.Context(), nil, regPurpose, realm); err != nil {
 			fail(w, 422, "令牌地址未通过安全策略校验："+err.Error())
 			return
 		}
@@ -324,9 +328,15 @@ func (s *Service) registryDeliveryOptions() delivery.Options {
 	if s.RootDeliveryOptions != nil {
 		defaults = s.RootDeliveryOptions()
 	}
+	opts.ResolveDeliveryStorage = func(ctx context.Context, tx *sql.Tx) (delivery.DeliveryStorageSettings, bool) {
+		return ResolveDeliveryStorage(ctx, s.controlQuerier(tx), env)
+	}
 	opts.ResolveRegistry = func(ctx context.Context, tx *sql.Tx) (delivery.EnvironmentRegistry, error) {
 		row, err := readRegisteredRegistry(tx.QueryRowContext(ctx, selectEnvironmentRegistry, env))
 		if errors.Is(err, sql.ErrNoRows) {
+			if reg, _, ok := ResolveOCIRegistry(ctx, s.controlQuerier(tx), s.credentialKey(), env); ok {
+				return reg, nil
+			}
 			if rootEnv != env {
 				return delivery.EnvironmentRegistry{}, nil
 			}

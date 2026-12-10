@@ -106,96 +106,31 @@ type UpgradeConfig struct {
 	Digest   string `yaml:"digest"`
 }
 
-// TransitionConfig carries connection settings that move to database tables in
-// P4-13 and installation identity settings removed after P4-12/P4-14.
+// TransitionConfig carries remaining installation/stack-ops transition settings
+// removed after P4-12 and P4-14. All connection, registry, delivery-storage, and
+// upstream settings moved to database tables (env_integrations, gateway_upstreams,
+// environment_registry) in P4-13.
 type TransitionConfig struct {
-	// Default object storage connection (delivery / deployment)
-	ObjectStoreEnabled       *bool  `yaml:"object_store_enabled"`
-	ObjectStoreEndpoint      string `yaml:"object_store_endpoint"`
-	ObjectStoreBucket        string `yaml:"object_store_bucket"`
-	ObjectStoreAccessKeyFile string `yaml:"object_store_access_key_file"`
-	ObjectStoreSecretKeyFile string `yaml:"object_store_secret_key_file"`
-	ObjectStoreRegion        string `yaml:"object_store_region"`
-	ObjectStoreSignature     string `yaml:"object_store_signature"`
-
-	// Software repository object storage connection & sources
-	SoftwareObjectStoreEnabled       *bool  `yaml:"software_object_store_enabled"`
-	SoftwareObjectStoreEndpoint      string `yaml:"software_object_store_endpoint"`
-	SoftwareObjectStoreBucket        string `yaml:"software_object_store_bucket"`
-	SoftwareObjectStoreAccessKeyFile string `yaml:"software_object_store_access_key_file"`
-	SoftwareObjectStoreSecretKeyFile string `yaml:"software_object_store_secret_key_file"`
-	SoftwareObjectStoreRegion        string `yaml:"software_object_store_region"`
-	SoftwareObjectStoreSignature     string `yaml:"software_object_store_signature"`
-	SoftwareSources                  string `yaml:"software_sources"`
-
-	// Kitting OCI image registry
-	KittingRegistryURL               string `yaml:"kitting_registry_url"`
-	KittingRegistryNamespace         string `yaml:"kitting_registry_namespace"`
-	KittingRegistriesFile            string `yaml:"kitting_registries_file"`
-	KittingRegistryCACertFile        string `yaml:"kitting_registry_ca_cert_file"`
-	KittingRegistryAllowInsecureHTTP bool   `yaml:"kitting_registry_allow_insecure_http"`
-
-	// Delivery source/target buckets, template target dir & parameter source
-	DeliverySourceBucket         string `yaml:"delivery_source_bucket"`
-	DeliveryTemplateTargetDir    string `yaml:"delivery_template_target_dir"`
-	DeliveryTemplateTargetBucket string `yaml:"delivery_template_target_bucket"`
-	DeliveryParameterSourceID    string `yaml:"delivery_parameter_source_id"`
-
-	// Project import manifest scan filter
-	ImportPathKeyword string `yaml:"import_path_keyword"`
-	ImportDayCount    int    `yaml:"import_day_count"`
-
-	// Runtime/gateway upstreams
-	Upstreams string `yaml:"upstreams"`
-
-	// Stack status & stack ops command registrations (until P3-06/P3-07)
+	// Stack status & stack ops command registrations (imported & removed in P4-14)
 	StackStatusRegistrations string `yaml:"stack_status_registrations"`
 	StackOpsCommands         string `yaml:"stack_ops_commands"`
 
-	// Installed environment and application identifier (until P4-12/P4-14)
+	// Installed environment and application identifier (removed in P4-12/P4-14)
 	InstalledEnvironment string `yaml:"installed_environment"`
 	InstalledAppID       string `yaml:"installed_app_id"`
 }
 
-// ObjectStoreActive reports whether the default transition object store should be wired.
-func (t TransitionConfig) ObjectStoreActive() bool {
-	if t.ObjectStoreEnabled != nil {
-		return *t.ObjectStoreEnabled
-	}
-	return strings.TrimSpace(t.ObjectStoreEndpoint) != "" ||
-		strings.TrimSpace(t.ObjectStoreBucket) != "" ||
-		strings.TrimSpace(t.ObjectStoreAccessKeyFile) != "" ||
-		strings.TrimSpace(t.ObjectStoreSecretKeyFile) != ""
-}
-
-// SoftwareObjectStoreActive reports whether the software repository transition object store should be wired.
-func (t TransitionConfig) SoftwareObjectStoreActive() bool {
-	if t.SoftwareObjectStoreEnabled != nil {
-		return *t.SoftwareObjectStoreEnabled
-	}
-	return strings.TrimSpace(t.SoftwareObjectStoreEndpoint) != "" ||
-		strings.TrimSpace(t.SoftwareObjectStoreBucket) != "" ||
-		strings.TrimSpace(t.SoftwareObjectStoreAccessKeyFile) != "" ||
-		strings.TrimSpace(t.SoftwareObjectStoreSecretKeyFile) != ""
-}
-
 // Secrets holds secret values loaded exclusively from *_FILE paths.
 type Secrets struct {
-	DatabaseURL                  string
-	InitialAdminPassword         string
-	CredentialKey                string
-	ConfigWorkKey                string
-	ConfigEnvWorkKeys            string
-	SM4WorkKey                   string
-	AuditHMACKey                 string
-	AuditGMHMACKey               string
-	AgentToken                   string
-	ObjectStoreAccessKey         string
-	ObjectStoreSecretKey         string
-	SoftwareObjectStoreAccessKey string
-	SoftwareObjectStoreSecretKey string
-	KittingRegistries            string
-	KittingRegistryCACertPEM     string
+	DatabaseURL          string
+	InitialAdminPassword string
+	CredentialKey        string
+	ConfigWorkKey        string
+	ConfigEnvWorkKeys    string
+	SM4WorkKey           string
+	AuditHMACKey         string
+	AuditGMHMACKey       string
+	AgentToken           string
 }
 
 // SecretDirectHints returns a copy of direct-secret env vars and their required *_FILE hints.
@@ -208,37 +143,64 @@ func SecretDirectHints() map[string]string {
 }
 
 var secretDirectHints = map[string]string{
-	"HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD":             "HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE",
-	"HIOPS_SECURITY_CREDENTIAL_KEY":                     "HIOPS_SECURITY_CREDENTIAL_KEY_FILE",
-	"HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS":            "HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_FILE",
-	"HIOPS_SECURITY_CONFIG_WORK_KEY":                    "HIOPS_SECURITY_CONFIG_WORK_KEY_FILE",
-	"HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS":               "HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE",
-	"HIOPS_SECURITY_SM4_WORK_KEY":                       "HIOPS_SECURITY_SM4_WORK_KEY_FILE",
-	"HIOPS_AUDIT_HMAC_KEY":                              "HIOPS_AUDIT_HMAC_KEY_FILE",
-	"HIOPS_AUDIT_HMAC_KEY_PREVIOUS":                     "HIOPS_AUDIT_HMAC_KEY_PREVIOUS_FILE",
-	"HIOPS_AUDIT_GM_HMAC_KEY":                           "HIOPS_AUDIT_GM_HMAC_KEY_FILE",
-	"HIOPS_AUDIT_GM_HMAC_KEY_PREVIOUS":                  "HIOPS_AUDIT_GM_HMAC_KEY_PREVIOUS_FILE",
-	"HIOPS_AGENT_TOKEN":                                 "HIOPS_AGENT_TOKEN_FILE",
-	"HIOPS_TRANSITION_OBJECT_STORE_ACCESS_KEY":          "HIOPS_TRANSITION_OBJECT_STORE_ACCESS_KEY_FILE",
-	"HIOPS_TRANSITION_OBJECT_STORE_SECRET_KEY":          "HIOPS_TRANSITION_OBJECT_STORE_SECRET_KEY_FILE",
-	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ACCESS_KEY": "HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ACCESS_KEY_FILE",
-	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SECRET_KEY": "HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SECRET_KEY_FILE",
-	"HIOPS_TRANSITION_KITTING_REGISTRIES":               "HIOPS_TRANSITION_KITTING_REGISTRIES_FILE",
+	"HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD":  "HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE",
+	"HIOPS_SECURITY_CREDENTIAL_KEY":          "HIOPS_SECURITY_CREDENTIAL_KEY_FILE",
+	"HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS": "HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_FILE",
+	"HIOPS_SECURITY_CONFIG_WORK_KEY":         "HIOPS_SECURITY_CONFIG_WORK_KEY_FILE",
+	"HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS":    "HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE",
+	"HIOPS_SECURITY_SM4_WORK_KEY":            "HIOPS_SECURITY_SM4_WORK_KEY_FILE",
+	"HIOPS_AUDIT_HMAC_KEY":                   "HIOPS_AUDIT_HMAC_KEY_FILE",
+	"HIOPS_AUDIT_HMAC_KEY_PREVIOUS":          "HIOPS_AUDIT_HMAC_KEY_PREVIOUS_FILE",
+	"HIOPS_AUDIT_GM_HMAC_KEY":                "HIOPS_AUDIT_GM_HMAC_KEY_FILE",
+	"HIOPS_AUDIT_GM_HMAC_KEY_PREVIOUS":       "HIOPS_AUDIT_GM_HMAC_KEY_PREVIOUS_FILE",
+	"HIOPS_AGENT_TOKEN":                      "HIOPS_AGENT_TOKEN_FILE",
 }
 
 // movedSystemSettingEnvHints lists environment variables that have been moved to
-// in-system database settings (方案 3.9, P4-15) or removed, with actionable guidance.
+// in-system database settings (方案 3.9, P4-13/P4-15) or removed, with actionable guidance.
 var movedSystemSettingEnvHints = map[string]string{
-	"HIOPS_SECURITY_OUTBOUND_ALLOWLIST":       "配置项 security.outbound_allowlist（HIOPS_SECURITY_OUTBOUND_ALLOWLIST）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
-	"HIOPS_SECURITY_OUTBOUND_STRICT":          "配置项 security.outbound_strict（HIOPS_SECURITY_OUTBOUND_STRICT）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
-	"HIOPS_SECURITY_SENSITIVE_WORDS":          "配置项 security.sensitive_words（HIOPS_SECURITY_SENSITIVE_WORDS）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
-	"HIOPS_SECURITY_SESSION_TTL":              "配置项 security.session_ttl（HIOPS_SECURITY_SESSION_TTL）已移除，会话策略请前往“系统管理 › 集成配置 › 安全”（认证策略）维护",
-	"HIOPS_EXEC_SALT_ERROR_KEYWORDS":          "配置项 exec.salt_error_keywords（HIOPS_EXEC_SALT_ERROR_KEYWORDS）已迁至系统内配置，请前往“系统管理 › 集成配置 › Salt”维护",
-	"HIOPS_SERVER_EXTERNAL_URL":               "配置项 server.external_url（HIOPS_SERVER_EXTERNAL_URL）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
-	"HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS": "配置项 delivery.parameter_archive_months（HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
-	"HIOPS_SOFTWARE_MANUAL_UPLOAD":            "配置项 software.manual_upload（HIOPS_SOFTWARE_MANUAL_UPLOAD）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
-	"HIOPS_MAINTENANCE_TIMEZONE":              "配置项 maintenance.timezone（HIOPS_MAINTENANCE_TIMEZONE）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
-	"HIOPS_AUDIT_OPERATION_LOG_DAYS":          "配置项 audit.operation_log_days（HIOPS_AUDIT_OPERATION_LOG_DAYS）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护（统一审计保留天数见“安全”页签，下限 180 天）",
+	"HIOPS_SECURITY_OUTBOUND_ALLOWLIST":                      "配置项 security.outbound_allowlist（HIOPS_SECURITY_OUTBOUND_ALLOWLIST）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
+	"HIOPS_SECURITY_OUTBOUND_STRICT":                         "配置项 security.outbound_strict（HIOPS_SECURITY_OUTBOUND_STRICT）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
+	"HIOPS_SECURITY_SENSITIVE_WORDS":                         "配置项 security.sensitive_words（HIOPS_SECURITY_SENSITIVE_WORDS）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
+	"HIOPS_SECURITY_SESSION_TTL":                             "配置项 security.session_ttl（HIOPS_SECURITY_SESSION_TTL）已移除，会话策略请前往“系统管理 › 集成配置 › 安全”（认证策略）维护",
+	"HIOPS_EXEC_SALT_ERROR_KEYWORDS":                         "配置项 exec.salt_error_keywords（HIOPS_EXEC_SALT_ERROR_KEYWORDS）已迁至系统内配置，请前往“系统管理 › 集成配置 › Salt”维护",
+	"HIOPS_SERVER_EXTERNAL_URL":                              "配置项 server.external_url（HIOPS_SERVER_EXTERNAL_URL）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
+	"HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS":                "配置项 delivery.parameter_archive_months（HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
+	"HIOPS_SOFTWARE_MANUAL_UPLOAD":                           "配置项 software.manual_upload（HIOPS_SOFTWARE_MANUAL_UPLOAD）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
+	"HIOPS_MAINTENANCE_TIMEZONE":                             "配置项 maintenance.timezone（HIOPS_MAINTENANCE_TIMEZONE）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
+	"HIOPS_AUDIT_OPERATION_LOG_DAYS":                         "配置项 audit.operation_log_days（HIOPS_AUDIT_OPERATION_LOG_DAYS）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护（统一审计保留天数见“安全”页签，下限 180 天）",
+	"HIOPS_TRANSITION_OBJECT_STORE_ENABLED":                  "连接配置 transition.object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
+	"HIOPS_TRANSITION_OBJECT_STORE_ENDPOINT":                 "连接配置 transition.object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
+	"HIOPS_TRANSITION_OBJECT_STORE_BUCKET":                   "连接配置 transition.object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
+	"HIOPS_TRANSITION_OBJECT_STORE_ACCESS_KEY":               "连接配置 transition.object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
+	"HIOPS_TRANSITION_OBJECT_STORE_ACCESS_KEY_FILE":          "连接配置 transition.object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
+	"HIOPS_TRANSITION_OBJECT_STORE_SECRET_KEY":               "连接配置 transition.object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
+	"HIOPS_TRANSITION_OBJECT_STORE_SECRET_KEY_FILE":          "连接配置 transition.object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
+	"HIOPS_TRANSITION_OBJECT_STORE_REGION":                   "连接配置 transition.object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
+	"HIOPS_TRANSITION_OBJECT_STORE_SIGNATURE":                "连接配置 transition.object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
+	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ENABLED":         "连接配置 transition.software_object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
+	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ENDPOINT":        "连接配置 transition.software_object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
+	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_BUCKET":          "连接配置 transition.software_object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
+	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ACCESS_KEY":      "连接配置 transition.software_object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
+	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ACCESS_KEY_FILE": "连接配置 transition.software_object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
+	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SECRET_KEY":      "连接配置 transition.software_object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
+	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SECRET_KEY_FILE": "连接配置 transition.software_object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
+	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_REGION":          "连接配置 transition.software_object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
+	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SIGNATURE":       "连接配置 transition.software_object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
+	"HIOPS_TRANSITION_SOFTWARE_SOURCES":                      "配置项 transition.software_sources 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
+	"HIOPS_TRANSITION_KITTING_REGISTRY_URL":                  "连接配置 transition.kitting_registry_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 镜像仓库”或“环境管理 › 镜像仓库”维护",
+	"HIOPS_TRANSITION_KITTING_REGISTRY_NAMESPACE":            "连接配置 transition.kitting_registry_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 镜像仓库”或“环境管理 › 镜像仓库”维护",
+	"HIOPS_TRANSITION_KITTING_REGISTRIES":                    "连接配置 transition.kitting_registries_file 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 镜像仓库”或“环境管理 › 镜像仓库”维护",
+	"HIOPS_TRANSITION_KITTING_REGISTRIES_FILE":               "连接配置 transition.kitting_registries_file 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 镜像仓库”或“环境管理 › 镜像仓库”维护",
+	"HIOPS_TRANSITION_KITTING_REGISTRY_CA_CERT_FILE":         "连接配置 transition.kitting_registry_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 镜像仓库”或“环境管理 › 镜像仓库”维护",
+	"HIOPS_TRANSITION_KITTING_REGISTRY_ALLOW_INSECURE_HTTP":  "连接配置 transition.kitting_registry_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 镜像仓库”或“环境管理 › 镜像仓库”维护",
+	"HIOPS_TRANSITION_DELIVERY_SOURCE_BUCKET":                "配置项 transition.delivery_source_bucket 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
+	"HIOPS_TRANSITION_DELIVERY_TEMPLATE_TARGET_DIR":          "配置项 transition.delivery_template_target_dir 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
+	"HIOPS_TRANSITION_DELIVERY_TEMPLATE_TARGET_BUCKET":       "配置项 transition.delivery_template_target_bucket 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
+	"HIOPS_TRANSITION_DELIVERY_PARAMETER_SOURCE_ID":          "配置项 transition.delivery_parameter_source_id 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
+	"HIOPS_TRANSITION_IMPORT_PATH_KEYWORD":                   "配置项 transition.import_path_keyword 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
+	"HIOPS_TRANSITION_IMPORT_DAY_COUNT":                      "配置项 transition.import_day_count 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
+	"HIOPS_TRANSITION_UPSTREAMS":                             "连接配置 transition.upstreams 已迁入数据库（P4-13），请前往“接口管理 › 接口路由 › 上游服务”或“系统管理 › 集成配置 › 上游服务模板”维护",
 }
 
 var movedSystemSettingYAMLHints = map[string]map[string]string{
@@ -265,6 +227,35 @@ var movedSystemSettingYAMLHints = map[string]map[string]string{
 	},
 	"audit": {
 		"operation_log_days": "配置项 audit.operation_log_days 已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护（统一审计保留天数见“安全”页签，下限 180 天）",
+	},
+	"transition": {
+		"object_store_enabled":                  "连接配置 transition.object_store_enabled 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
+		"object_store_endpoint":                 "连接配置 transition.object_store_endpoint 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
+		"object_store_bucket":                   "连接配置 transition.object_store_bucket 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
+		"object_store_access_key_file":          "连接配置 transition.object_store_access_key_file 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
+		"object_store_secret_key_file":          "连接配置 transition.object_store_secret_key_file 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
+		"object_store_region":                   "连接配置 transition.object_store_region 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
+		"object_store_signature":                "连接配置 transition.object_store_signature 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
+		"software_object_store_enabled":         "连接配置 transition.software_object_store_enabled 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
+		"software_object_store_endpoint":        "连接配置 transition.software_object_store_endpoint 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
+		"software_object_store_bucket":          "连接配置 transition.software_object_store_bucket 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
+		"software_object_store_access_key_file": "连接配置 transition.software_object_store_access_key_file 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
+		"software_object_store_secret_key_file": "连接配置 transition.software_object_store_secret_key_file 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
+		"software_object_store_region":          "连接配置 transition.software_object_store_region 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
+		"software_object_store_signature":       "连接配置 transition.software_object_store_signature 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
+		"software_sources":                      "配置项 transition.software_sources 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
+		"kitting_registry_url":                  "连接配置 transition.kitting_registry_url 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 镜像仓库”或“环境管理 › 镜像仓库”维护",
+		"kitting_registry_namespace":            "连接配置 transition.kitting_registry_namespace 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 镜像仓库”或“环境管理 › 镜像仓库”维护",
+		"kitting_registries_file":               "连接配置 transition.kitting_registries_file 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 镜像仓库”或“环境管理 › 镜像仓库”维护",
+		"kitting_registry_ca_cert_file":         "连接配置 transition.kitting_registry_ca_cert_file 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 镜像仓库”或“环境管理 › 镜像仓库”维护",
+		"kitting_registry_allow_insecure_http":  "连接配置 transition.kitting_registry_allow_insecure_http 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 镜像仓库”或“环境管理 › 镜像仓库”维护",
+		"delivery_source_bucket":                "配置项 transition.delivery_source_bucket 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
+		"delivery_template_target_dir":          "配置项 transition.delivery_template_target_dir 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
+		"delivery_template_target_bucket":       "配置项 transition.delivery_template_target_bucket 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
+		"delivery_parameter_source_id":          "配置项 transition.delivery_parameter_source_id 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
+		"import_path_keyword":                   "配置项 transition.import_path_keyword 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
+		"import_day_count":                      "配置项 transition.import_day_count 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
+		"upstreams":                             "连接配置 transition.upstreams 已迁入数据库（P4-13），请前往“接口管理 › 接口路由 › 上游服务”或“系统管理 › 集成配置 › 上游服务模板”维护",
 	},
 }
 
@@ -337,38 +328,11 @@ var knownEnvVars = map[string]bool{
 	"HIOPS_UPGRADE_DIR":       true,
 	"HIOPS_UPGRADE_DIGEST":    true,
 
-	// transition (removed after P4-12 / P4-13 / P4-14)
-	"HIOPS_TRANSITION_OBJECT_STORE_ENABLED":                  true,
-	"HIOPS_TRANSITION_OBJECT_STORE_ENDPOINT":                 true,
-	"HIOPS_TRANSITION_OBJECT_STORE_BUCKET":                   true,
-	"HIOPS_TRANSITION_OBJECT_STORE_ACCESS_KEY_FILE":          true,
-	"HIOPS_TRANSITION_OBJECT_STORE_SECRET_KEY_FILE":          true,
-	"HIOPS_TRANSITION_OBJECT_STORE_REGION":                   true,
-	"HIOPS_TRANSITION_OBJECT_STORE_SIGNATURE":                true,
-	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ENABLED":         true,
-	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ENDPOINT":        true,
-	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_BUCKET":          true,
-	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ACCESS_KEY_FILE": true,
-	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SECRET_KEY_FILE": true,
-	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_REGION":          true,
-	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SIGNATURE":       true,
-	"HIOPS_TRANSITION_SOFTWARE_SOURCES":                      true,
-	"HIOPS_TRANSITION_KITTING_REGISTRY_URL":                  true,
-	"HIOPS_TRANSITION_KITTING_REGISTRY_NAMESPACE":            true,
-	"HIOPS_TRANSITION_KITTING_REGISTRIES_FILE":               true,
-	"HIOPS_TRANSITION_KITTING_REGISTRY_CA_CERT_FILE":         true,
-	"HIOPS_TRANSITION_KITTING_REGISTRY_ALLOW_INSECURE_HTTP":  true,
-	"HIOPS_TRANSITION_DELIVERY_SOURCE_BUCKET":                true,
-	"HIOPS_TRANSITION_DELIVERY_TEMPLATE_TARGET_DIR":          true,
-	"HIOPS_TRANSITION_DELIVERY_TEMPLATE_TARGET_BUCKET":       true,
-	"HIOPS_TRANSITION_DELIVERY_PARAMETER_SOURCE_ID":          true,
-	"HIOPS_TRANSITION_IMPORT_PATH_KEYWORD":                   true,
-	"HIOPS_TRANSITION_IMPORT_DAY_COUNT":                      true,
-	"HIOPS_TRANSITION_UPSTREAMS":                             true,
-	"HIOPS_TRANSITION_STACK_STATUS_REGISTRATIONS":            true,
-	"HIOPS_TRANSITION_STACK_OPS_COMMANDS":                    true,
-	"HIOPS_TRANSITION_INSTALLED_ENVIRONMENT":                 true,
-	"HIOPS_TRANSITION_INSTALLED_APP_ID":                      true,
+	// transition (remaining until P4-12 / P4-14)
+	"HIOPS_TRANSITION_STACK_STATUS_REGISTRATIONS": true,
+	"HIOPS_TRANSITION_STACK_OPS_COMMANDS":         true,
+	"HIOPS_TRANSITION_INSTALLED_ENVIRONMENT":      true,
+	"HIOPS_TRANSITION_INSTALLED_APP_ID":           true,
 
 	// script runtime helper variable (non-config)
 	"HIOPS_BUILTIN_SECRET_PASS": true,
@@ -539,27 +503,6 @@ func applyEnvOverrides(cfg *Config, env map[string]string) error {
 		}
 		return nil
 	}
-	setOptBool := func(key string, target **bool) error {
-		v, ok := env[key]
-		if !ok {
-			return nil
-		}
-		raw := strings.ToLower(strings.TrimSpace(v))
-		if raw == "" {
-			return nil
-		}
-		var b bool
-		switch raw {
-		case "false", "0":
-			b = false
-		case "true", "1":
-			b = true
-		default:
-			return fmt.Errorf("%s 仅支持 true、false、1 或 0", key)
-		}
-		*target = &b
-		return nil
-	}
 	setInt := func(key string, target *int) error {
 		v, ok := env[key]
 		if !ok {
@@ -656,46 +599,6 @@ func applyEnvOverrides(cfg *Config, env map[string]string) error {
 	setString("HIOPS_UPGRADE_DIGEST", &cfg.Upgrade.Digest)
 
 	// transition
-	if err := setOptBool("HIOPS_TRANSITION_OBJECT_STORE_ENABLED", &cfg.Transition.ObjectStoreEnabled); err != nil {
-		return err
-	}
-	setString("HIOPS_TRANSITION_OBJECT_STORE_ENDPOINT", &cfg.Transition.ObjectStoreEndpoint)
-	setString("HIOPS_TRANSITION_OBJECT_STORE_BUCKET", &cfg.Transition.ObjectStoreBucket)
-	setString("HIOPS_TRANSITION_OBJECT_STORE_ACCESS_KEY_FILE", &cfg.Transition.ObjectStoreAccessKeyFile)
-	setString("HIOPS_TRANSITION_OBJECT_STORE_SECRET_KEY_FILE", &cfg.Transition.ObjectStoreSecretKeyFile)
-	setString("HIOPS_TRANSITION_OBJECT_STORE_REGION", &cfg.Transition.ObjectStoreRegion)
-	setString("HIOPS_TRANSITION_OBJECT_STORE_SIGNATURE", &cfg.Transition.ObjectStoreSignature)
-
-	if err := setOptBool("HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ENABLED", &cfg.Transition.SoftwareObjectStoreEnabled); err != nil {
-		return err
-	}
-	setString("HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ENDPOINT", &cfg.Transition.SoftwareObjectStoreEndpoint)
-	setString("HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_BUCKET", &cfg.Transition.SoftwareObjectStoreBucket)
-	setString("HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ACCESS_KEY_FILE", &cfg.Transition.SoftwareObjectStoreAccessKeyFile)
-	setString("HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SECRET_KEY_FILE", &cfg.Transition.SoftwareObjectStoreSecretKeyFile)
-	setString("HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_REGION", &cfg.Transition.SoftwareObjectStoreRegion)
-	setString("HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SIGNATURE", &cfg.Transition.SoftwareObjectStoreSignature)
-	setString("HIOPS_TRANSITION_SOFTWARE_SOURCES", &cfg.Transition.SoftwareSources)
-
-	setString("HIOPS_TRANSITION_KITTING_REGISTRY_URL", &cfg.Transition.KittingRegistryURL)
-	setString("HIOPS_TRANSITION_KITTING_REGISTRY_NAMESPACE", &cfg.Transition.KittingRegistryNamespace)
-	setString("HIOPS_TRANSITION_KITTING_REGISTRIES_FILE", &cfg.Transition.KittingRegistriesFile)
-	setString("HIOPS_TRANSITION_KITTING_REGISTRY_CA_CERT_FILE", &cfg.Transition.KittingRegistryCACertFile)
-	if err := setBool("HIOPS_TRANSITION_KITTING_REGISTRY_ALLOW_INSECURE_HTTP", &cfg.Transition.KittingRegistryAllowInsecureHTTP); err != nil {
-		return err
-	}
-
-	setString("HIOPS_TRANSITION_DELIVERY_SOURCE_BUCKET", &cfg.Transition.DeliverySourceBucket)
-	setString("HIOPS_TRANSITION_DELIVERY_TEMPLATE_TARGET_DIR", &cfg.Transition.DeliveryTemplateTargetDir)
-	setString("HIOPS_TRANSITION_DELIVERY_TEMPLATE_TARGET_BUCKET", &cfg.Transition.DeliveryTemplateTargetBucket)
-	setString("HIOPS_TRANSITION_DELIVERY_PARAMETER_SOURCE_ID", &cfg.Transition.DeliveryParameterSourceID)
-
-	setString("HIOPS_TRANSITION_IMPORT_PATH_KEYWORD", &cfg.Transition.ImportPathKeyword)
-	if err := setInt("HIOPS_TRANSITION_IMPORT_DAY_COUNT", &cfg.Transition.ImportDayCount); err != nil {
-		return err
-	}
-
-	setString("HIOPS_TRANSITION_UPSTREAMS", &cfg.Transition.Upstreams)
 	setString("HIOPS_TRANSITION_STACK_STATUS_REGISTRATIONS", &cfg.Transition.StackStatusRegistrations)
 	setString("HIOPS_TRANSITION_STACK_OPS_COMMANDS", &cfg.Transition.StackOpsCommands)
 	setString("HIOPS_TRANSITION_INSTALLED_ENVIRONMENT", &cfg.Transition.InstalledEnvironment)
@@ -750,12 +653,6 @@ func loadSecrets(cfg Config) (Secrets, error) {
 		{"audit.gm_hmac_key_file", cfg.Audit.GMHMACKeyFile, &s.AuditGMHMACKey},
 		{"audit.gm_hmac_key_previous_file", cfg.Audit.GMHMACKeyPreviousFile, &auditGMPrev},
 		{"agent.token_file", cfg.Agent.TokenFile, &s.AgentToken},
-		{"transition.object_store_access_key_file", cfg.Transition.ObjectStoreAccessKeyFile, &s.ObjectStoreAccessKey},
-		{"transition.object_store_secret_key_file", cfg.Transition.ObjectStoreSecretKeyFile, &s.ObjectStoreSecretKey},
-		{"transition.software_object_store_access_key_file", cfg.Transition.SoftwareObjectStoreAccessKeyFile, &s.SoftwareObjectStoreAccessKey},
-		{"transition.software_object_store_secret_key_file", cfg.Transition.SoftwareObjectStoreSecretKeyFile, &s.SoftwareObjectStoreSecretKey},
-		{"transition.kitting_registries_file", cfg.Transition.KittingRegistriesFile, &s.KittingRegistries},
-		{"transition.kitting_registry_ca_cert_file", cfg.Transition.KittingRegistryCACertFile, &s.KittingRegistryCACertPEM},
 	} {
 		val, err := ReadSecretFile(item.label, item.path)
 		if err != nil {
@@ -881,38 +778,13 @@ func Validate(cfg Config, s Secrets) error {
 	}
 
 	// transition validation
-	if err := validateTransition(cfg.Transition, s); err != nil {
+	if err := validateTransition(cfg.Transition); err != nil {
 		return err
 	}
 	return nil
 }
 
-func validateTransition(t TransitionConfig, s Secrets) error {
-	if err := validateObjectStoreSig("transition.object_store_signature", t.ObjectStoreSignature); err != nil {
-		return err
-	}
-	if err := validateObjectStoreSig("transition.software_object_store_signature", t.SoftwareObjectStoreSignature); err != nil {
-		return err
-	}
-	if t.ObjectStoreEnabled != nil && *t.ObjectStoreEnabled && strings.TrimSpace(t.ObjectStoreEndpoint) == "" {
-		return errors.New("启用 transition.object_store_enabled 时必须配置 transition.object_store_endpoint")
-	}
-	if t.SoftwareObjectStoreEnabled != nil && *t.SoftwareObjectStoreEnabled && strings.TrimSpace(t.SoftwareObjectStoreEndpoint) == "" {
-		return errors.New("启用 transition.software_object_store_enabled 时必须配置 transition.software_object_store_endpoint")
-	}
-	if t.ImportDayCount < 0 {
-		return errors.New("transition.import_day_count 必须为非负整数")
-	}
-	if strings.TrimSpace(s.KittingRegistries) != "" {
-		if err := validateSingleJSONObject("transition.kitting_registries_file", s.KittingRegistries); err != nil {
-			return err
-		}
-	}
-	if strings.TrimSpace(t.Upstreams) != "" {
-		if err := validateSingleJSONObject("transition.upstreams", t.Upstreams); err != nil {
-			return err
-		}
-	}
+func validateTransition(t TransitionConfig) error {
 	if strings.TrimSpace(t.StackStatusRegistrations) != "" {
 		if err := validateSingleJSONArray("transition.stack_status_registrations", t.StackStatusRegistrations); err != nil {
 			return err
@@ -932,33 +804,12 @@ func validateTransition(t TransitionConfig, s Secrets) error {
 	return nil
 }
 
-func validateObjectStoreSig(name, sig string) error {
-	v := strings.ToLower(strings.TrimSpace(sig))
-	if v != "" && v != "v2" && v != "v4" {
-		return fmt.Errorf("%s 仅支持 v2 或 v4", name)
-	}
-	return nil
-}
-
 func validateTransitionID(name, value string) error {
 	if value == "" {
 		return nil
 	}
 	if !utf8.ValidString(value) || strings.TrimSpace(value) != value || len(value) > 128 || strings.ContainsFunc(value, unicode.IsControl) {
 		return fmt.Errorf("%s 格式无效", name)
-	}
-	return nil
-}
-
-func validateSingleJSONObject(label, raw string) error {
-	dec := json.NewDecoder(strings.NewReader(raw))
-	var parsed map[string]any
-	if err := dec.Decode(&parsed); err != nil || parsed == nil {
-		return fmt.Errorf("%s 必须为合法 JSON 对象", label)
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		return fmt.Errorf("%s 必须为单个 JSON 对象", label)
 	}
 	return nil
 }
@@ -1067,24 +918,6 @@ func (c Config) Summary(s Secrets) string {
 		auditKeySummary(c.Audit.HMACKeyFile, s.AuditHMACKey), c.Audit.GMHMACEnabled, auditKeySummary(c.Audit.GMHMACKeyFile, s.AuditGMHMACKey))
 	fmt.Fprintf(&b, "  upgrade.state_dir=%s upgrade.dir=%s upgrade.digest=%s\n",
 		textOrUnset(c.Upgrade.StateDir), textOrUnset(c.Upgrade.Dir), textOrUnset(c.Upgrade.Digest))
-	fmt.Fprintf(&b, "  transition.object_store=%s transition.software_object_store=%s transition.software_sources=%s\n",
-		configuredStatus(t.ObjectStoreActive()),
-		configuredStatus(t.SoftwareObjectStoreActive()),
-		configuredStatus(strings.TrimSpace(t.SoftwareSources) != ""))
-	fmt.Fprintf(&b, "  transition.kitting_registry=%s transition.kitting_registries=%s transition.kitting_registry_ca_cert=%s transition.kitting_registry_allow_insecure_http=%t\n",
-		configuredStatus(strings.TrimSpace(t.KittingRegistryURL) != "" || strings.TrimSpace(t.KittingRegistryNamespace) != ""),
-		fileStatus(t.KittingRegistriesFile, s.KittingRegistries),
-		fileStatus(t.KittingRegistryCACertFile, s.KittingRegistryCACertPEM),
-		t.KittingRegistryAllowInsecureHTTP)
-	fmt.Fprintf(&b, "  transition.delivery_source_bucket=%s transition.delivery_template_target_dir=%s transition.delivery_template_target_bucket=%s transition.delivery_parameter_source_id=%s\n",
-		configuredStatus(strings.TrimSpace(t.DeliverySourceBucket) != ""),
-		configuredStatus(strings.TrimSpace(t.DeliveryTemplateTargetDir) != ""),
-		configuredStatus(strings.TrimSpace(t.DeliveryTemplateTargetBucket) != ""),
-		configuredStatus(strings.TrimSpace(t.DeliveryParameterSourceID) != ""))
-	fmt.Fprintf(&b, "  transition.import_path_keyword=%s transition.import_day_count=%s transition.upstreams=%s\n",
-		configuredStatus(strings.TrimSpace(t.ImportPathKeyword) != ""),
-		configuredStatus(t.ImportDayCount > 0),
-		configuredStatus(strings.TrimSpace(t.Upstreams) != ""))
 	fmt.Fprintf(&b, "  transition.stack_status_registrations=%s transition.stack_ops_commands=%s transition.installed_environment=%s transition.installed_app_id=%s\n",
 		configuredStatus(strings.TrimSpace(t.StackStatusRegistrations) != ""),
 		configuredStatus(strings.TrimSpace(t.StackOpsCommands) != ""),

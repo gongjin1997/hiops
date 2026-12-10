@@ -7,9 +7,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	auditpkg "hiops/internal/audit"
+	"hiops/internal/software"
+	"hiops/internal/store"
 )
 
 // PurgeRecord summarizes one completed retention purge operation.
@@ -242,7 +247,13 @@ func PurgeEnvironment(ctx context.Context, controlDB, envDB *sql.DB, envID strin
 			errs = append(errs, ctx.Err())
 			break
 		}
-		rec, err := purgeBatchedEnv(ctx, controlDB, envDB, envID, tgt.table, tgt.cutoff, batchSize, tgt.query)
+		var rec PurgeRecord
+		var err error
+		if tgt.table == manualTable {
+			rec, err = purgeBatchedManualUploads(ctx, controlDB, envDB, envID, tgt.table, tgt.cutoff, batchSize)
+		} else {
+			rec, err = purgeBatchedEnv(ctx, controlDB, envDB, envID, tgt.table, tgt.cutoff, batchSize, tgt.query)
+		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s(%s): %w", tgt.label, envID, err))
 			continue
@@ -342,6 +353,154 @@ func purgeBatchedEnv(ctx context.Context, controlDB, envDB *sql.DB, envID, table
 			}
 			if err := aTx.Commit(); err != nil {
 				return rec, err
+			}
+		}
+		if n < int64(batch) {
+			break
+		}
+	}
+	if rec.Rows > 0 {
+		rec.Digest = hex.EncodeToString(overall.Sum(nil))
+	}
+	return rec, nil
+}
+
+func purgeBatchedManualUploads(ctx context.Context, controlDB, envDB *sql.DB, envID, table string, cutoff time.Time, batch int) (PurgeRecord, error) {
+	rec := PurgeRecord{Scope: "environment", Env: envID, Table: table, Cutoff: cutoff}
+	overall := sha256.New()
+	sameDB := controlDB == envDB
+	partTable := store.LegacyTablePrefix + "manual_part"
+
+	var hasStagePath bool
+	_ = envDB.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM information_schema.columns
+ WHERE table_schema = current_schema() AND table_name = $1 AND column_name = 'stage_path'
+)`, partTable).Scan(&hasStagePath)
+
+	for {
+		if ctx.Err() != nil {
+			return rec, ctx.Err()
+		}
+		tx, err := envDB.BeginTx(ctx, nil)
+		if err != nil {
+			return rec, err
+		}
+		type expiredSession struct {
+			app, actor, token string
+		}
+		var stagePaths []string
+		if hasStagePath {
+			pRows, pErr := tx.QueryContext(ctx, `SELECT p.stage_path
+FROM `+partTable+` p
+JOIN (
+  SELECT app, actor, token FROM `+table+`
+  WHERE record_id IS NULL AND updated_at < $1
+  ORDER BY updated_at ASC
+  LIMIT $2 FOR UPDATE SKIP LOCKED
+) expired USING (app, actor, token)
+WHERE p.stage_path <> ''`, cutoff, batch)
+			if pErr != nil {
+				_ = tx.Rollback()
+				return rec, pErr
+			}
+			for pRows.Next() {
+				var sp string
+				if err := pRows.Scan(&sp); err != nil {
+					pRows.Close()
+					_ = tx.Rollback()
+					return rec, err
+				}
+				stagePaths = append(stagePaths, sp)
+			}
+			pRows.Close()
+		}
+		rows, err := tx.QueryContext(ctx, `DELETE FROM `+table+` t WHERE ctid IN (
+  SELECT ctid FROM `+table+`
+  WHERE record_id IS NULL AND updated_at < $1
+  ORDER BY updated_at ASC
+  LIMIT $2 FOR UPDATE SKIP LOCKED
+) RETURNING app, actor, token, row_to_json(t)::text`, cutoff, batch)
+		if err != nil {
+			_ = tx.Rollback()
+			return rec, err
+		}
+		h := sha256.New()
+		var n int64
+		var sessions []expiredSession
+		for rows.Next() {
+			var sess expiredSession
+			var line string
+			if err := rows.Scan(&sess.app, &sess.actor, &sess.token, &line); err != nil {
+				rows.Close()
+				_ = tx.Rollback()
+				return rec, err
+			}
+			h.Write([]byte(line))
+			h.Write([]byte{'\n'})
+			sessions = append(sessions, sess)
+			n++
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			_ = tx.Rollback()
+			return rec, err
+		}
+		rows.Close()
+		if n == 0 {
+			_ = tx.Rollback()
+			break
+		}
+		digest := hex.EncodeToString(h.Sum(nil))
+		rec.Batches++
+		rec.Rows += n
+		overall.Write([]byte(digest))
+		overall.Write([]byte{'\n'})
+		if sameDB {
+			if err := recordPurgeAuditTx(ctx, tx, "environment", envID, table, cutoff, n, rec.Batches, digest); err != nil {
+				_ = tx.Rollback()
+				return rec, err
+			}
+			if err := tx.Commit(); err != nil {
+				return rec, err
+			}
+		} else {
+			if err := tx.Commit(); err != nil {
+				return rec, err
+			}
+			aTx, err := controlDB.BeginTx(ctx, nil)
+			if err != nil {
+				return rec, err
+			}
+			if err := recordPurgeAuditTx(ctx, aTx, "environment", envID, table, cutoff, n, rec.Batches, digest); err != nil {
+				_ = aTx.Rollback()
+				return rec, err
+			}
+			if err := aTx.Commit(); err != nil {
+				return rec, err
+			}
+		}
+		if hasStagePath {
+			stageRoot := filepath.Join(software.StagingDirectory(), "manual-uploads")
+			for _, rel := range stagePaths {
+				clean := filepath.Clean(filepath.FromSlash(strings.TrimSpace(rel)))
+				if filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") {
+					continue
+				}
+				full := filepath.Join(stageRoot, clean)
+				if strings.HasPrefix(full, stageRoot+string(filepath.Separator)) {
+					_ = os.Remove(full)
+					dir := filepath.Dir(full)
+					if dir != stageRoot && strings.HasPrefix(dir, stageRoot+string(filepath.Separator)) {
+						_ = os.Remove(dir)
+					}
+				}
+			}
+			for _, sess := range sessions {
+				sum := sha256.Sum256([]byte(sess.app + "\x00" + sess.actor + "\x00" + sess.token))
+				sessDir := filepath.Join(stageRoot, hex.EncodeToString(sum[:16]))
+				if strings.HasPrefix(sessDir, stageRoot+string(filepath.Separator)) {
+					_ = os.Remove(sessDir)
+				}
 			}
 		}
 		if n < int64(batch) {

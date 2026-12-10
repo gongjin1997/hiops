@@ -14,6 +14,7 @@ func (o ObjectStore) OpenObject(ctx context.Context, bucket, key string) (io.Rea
 
 // OpenObjectWithETag returns the validator from the same response as the bytes.
 func (o ObjectStore) OpenObjectWithETag(ctx context.Context, bucket, key string) (io.ReadCloser, int64, string, error) {
+	o = o.Resolve(ctx)
 	if o.IsNative() {
 		body, size, err := o.nativeOpen(ctx, bucket, key, NativeMaxSize)
 		return body, size, "", err

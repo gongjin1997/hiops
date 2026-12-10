@@ -61,7 +61,8 @@ func (s Service) readJSONImportSource(r *http.Request, in contract.Document) ([]
 		if err != nil {
 			return nil, "", "", err
 		}
-		if source == "" || (bucket != "" && bucket != source) || !s.Store.Configured() {
+		resolved := s.Store.Resolve(ctx)
+		if source == "" || (bucket != "" && bucket != source) || !resolved.Configured() {
 			return nil, "", "", contract.ModelError("齐套对象须在当前环境的已配置桶内")
 		}
 		value, err := s.readImportLibraryObject(r, source, key)
@@ -74,7 +75,8 @@ func (s Service) readJSONImportSource(r *http.Request, in contract.Document) ([]
 	if !ok {
 		return nil, "", "", contract.ModelError("JSON 对象须在当前应用目录")
 	}
-	if !s.Store.Configured() || s.Store.DefaultBucket == "" || bucket != "" && bucket != s.Store.DefaultBucket {
+	resolved := s.Store.Resolve(ctx)
+	if !resolved.Configured() || resolved.DefaultBucket == "" || bucket != "" && bucket != resolved.DefaultBucket {
 		return nil, "", "", contract.ModelError("对象存储桶不属于当前应用配置")
 	}
 	version = in.String("kittingVersion")

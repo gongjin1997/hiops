@@ -137,6 +137,20 @@ func checkPurposeAddr(ctx context.Context, cache *Cache, purpose Purpose, regist
 // CheckPurposeURL validates a raw URL before sending an outbound request under
 // the given purpose (resolving DNS and enforcing strict mode for UserSupplied targets).
 func CheckPurposeURL(ctx context.Context, cache *Cache, purpose Purpose, rawURL string) error {
+	return checkPurposeURL(ctx, cache, purpose, rawURL, false)
+}
+
+// CheckPurposeURLForSave validates a raw URL when persisting an administrator-configured
+// infrastructure endpoint (e.g. object store, OCI registry, or gateway upstream).
+// It enforces scheme/host rules, immediately rejects literal forbidden IPs and any
+// resolvable hostnames pointing to forbidden IPs, while allowing unresolvable hostnames
+// to be saved so air-gapped or pre-provisioned endpoints can be configured; dial-time
+// checks via NewClient/CheckPurposeURL still strictly resolve and validate before connecting.
+func CheckPurposeURLForSave(ctx context.Context, cache *Cache, purpose Purpose, rawURL string) error {
+	return checkPurposeURL(ctx, cache, purpose, rawURL, true)
+}
+
+func checkPurposeURL(ctx context.Context, cache *Cache, purpose Purpose, rawURL string, allowUnresolvedHost bool) error {
 	trimmed := strings.TrimSpace(rawURL)
 	if trimmed == "" {
 		return fmt.Errorf("%w：URL不能为空", ErrDenied)
@@ -163,6 +177,9 @@ func CheckPurposeURL(ctx context.Context, cache *Cache, purpose Purpose, rawURL 
 	} else {
 		ips, err = resolveOutboundHost(ctx, host, nil)
 		if err != nil || len(ips) == 0 {
+			if allowUnresolvedHost && registered && !purpose.UserSupplied {
+				return nil
+			}
 			return fmt.Errorf("%w：无法解析主机地址: %s", ErrDenied, host)
 		}
 	}

@@ -21,6 +21,7 @@ const maxBulkTemplates = 200
 
 func (s Service) pullTemplateObjects(r *http.Request, in contract.Document) (contract.Reply, error) {
 	ctx, app := r.Context(), contract.AppID(r)
+	s.Store = s.Store.Resolve(ctx)
 	if !s.Store.Configured() || s.Store.DefaultBucket == "" {
 		return contract.Reply{}, contract.ModelError("未配置应用部署对象存储")
 	}

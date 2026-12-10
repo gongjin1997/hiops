@@ -14,6 +14,7 @@ import (
 // ListRootPrefixes returns directory prefixes in the bucket's listing order.
 // A failed page invalidates the entire result.
 func (o ObjectStore) ListRootPrefixes(ctx context.Context, bucket string) ([]string, error) {
+	o = o.Resolve(ctx)
 	if o.IsNative() {
 		return o.nativeRootPrefixes(ctx, bucket)
 	}
@@ -36,6 +37,7 @@ type DirectoryEntry struct {
 
 // ListDirectory uses the requested prefix and returns each page's folders before its files.
 func (o ObjectStore) ListDirectory(ctx context.Context, bucket, prefix string) ([]DirectoryEntry, error) {
+	o = o.Resolve(ctx)
 	if o.IsNative() {
 		return o.nativeDirectory(ctx, bucket, prefix)
 	}
@@ -86,6 +88,7 @@ func (o ObjectStore) listDirectoryPages(ctx context.Context, bucket, prefix stri
 // ListCopyPrefix lists the original recursive copy's files without a
 // delimiter. It validates each page against its fixed authorized prefix.
 func (o ObjectStore) ListCopyPrefix(ctx context.Context, bucket, prefix string) ([]string, error) {
+	o = o.Resolve(ctx)
 	if o.IsNative() || !validCopyBucket(bucket) || prefix == "" || !strings.HasSuffix(prefix, "/") {
 		return nil, ErrStoreConfiguration
 	}

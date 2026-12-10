@@ -12,6 +12,15 @@ import (
 	"hiops/internal/objectstore"
 )
 
+type DeliveryStorageSettings struct {
+	SourceBucket         string
+	TemplateTargetDir    string
+	TemplateTargetBucket string
+	ParameterSourceID    string
+	ImportPathKeyword    string
+	ImportDayCount       int
+}
+
 type Options struct {
 	ProjectID                        string
 	ImportPathKeyword                string
@@ -30,8 +39,51 @@ type Options struct {
 	KittingRegistryCACertPEM         string
 	KittingRegistryAllowInsecureHTTP bool
 	ResolveRegistry                  func(context.Context, *sql.Tx) (EnvironmentRegistry, error)
+	ResolveDeliveryStorage           func(context.Context, *sql.Tx) (DeliveryStorageSettings, bool)
 	TemplateTargetDir                string
 	TemplateTargetBucket             string
+}
+
+// Resolved returns a copy of Options with live DB-backed object storage and
+// delivery storage overrides applied (P4-13).
+func (o Options) Resolved(ctx context.Context) Options {
+	return o.ResolvedTx(ctx, nil)
+}
+
+// ResolvedTx applies live DB-backed object storage and delivery storage overrides
+// using tx when running inside an open transaction (avoiding extra pool connections).
+func (o Options) ResolvedTx(ctx context.Context, tx *sql.Tx) Options {
+	wasNative := o.Storage.IsNative()
+	if tx != nil {
+		o.Storage = o.Storage.WithTx(tx)
+	}
+	o.Storage = o.Storage.Resolve(ctx)
+	if wasNative && !o.Storage.IsNative() && (o.VersionSourceBucket == "" || o.VersionSourceBucket == objectstore.NativeBucket) {
+		o.VersionSourceBucket = o.Storage.DefaultBucket
+	}
+	if o.ResolveDeliveryStorage != nil {
+		if ds, ok := o.ResolveDeliveryStorage(ctx, tx); ok {
+			if ds.SourceBucket != "" {
+				o.VersionSourceBucket = ds.SourceBucket
+			}
+			if ds.TemplateTargetDir != "" {
+				o.TemplateTargetDir = ds.TemplateTargetDir
+			}
+			if ds.TemplateTargetBucket != "" {
+				o.TemplateTargetBucket = ds.TemplateTargetBucket
+			}
+			if ds.ParameterSourceID != "" {
+				o.ParameterImportSourceID = ParameterImportSourceID(o.VersionSourceDir, ds.ParameterSourceID)
+			}
+			if ds.ImportPathKeyword != "" {
+				o.ImportPathKeyword = ds.ImportPathKeyword
+			}
+			if ds.ImportDayCount > 0 {
+				o.ImportDayCount = ds.ImportDayCount
+			}
+		}
+	}
+	return o
 }
 
 // ParameterImportScope is set by the environment's authenticated dispatcher.

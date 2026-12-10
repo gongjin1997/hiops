@@ -120,6 +120,7 @@ func versionParameterDir(version string) (string, error) {
 }
 
 func serviceParamFiles(ctx context.Context, opts wire.Options, version string) ([]string, error) {
+	opts = opts.Resolved(ctx)
 	dir, err := versionParameterDir(version)
 	if err != nil {
 		return nil, err
@@ -197,6 +198,7 @@ func QueueParameterFiles(tx *sql.Tx, r *http.Request, opts wire.Options, files [
 }
 
 func readParameterFileFrom(ctx context.Context, opts wire.Options, file, sourceID string) ([]wire.Object, error) {
+	opts = opts.Resolved(ctx)
 	if !wire.ValidTemplatePath(file) || !parameterFileType(file) {
 		return nil, wire.RuleArgumentError("不支持的服务参数文件")
 	}
@@ -282,6 +284,7 @@ func WriteParameterStage(tx *sql.Tx, ctx context.Context, project, user string, 
 
 func queueParameterFiles(tx *sql.Tx, r *http.Request, opts wire.Options, files []wire.Object) (wire.Result, error) {
 	ctx := r.Context()
+	opts = opts.Resolved(ctx)
 	project := r.URL.Query().Get("projectId")
 	user := wire.Actor(r)
 	scope := opts.ParameterImport

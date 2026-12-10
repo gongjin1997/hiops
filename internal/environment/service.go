@@ -54,6 +54,7 @@ type (
 
 type Service struct {
 	DB                  *sql.DB
+	RootDB              *sql.DB
 	IAM                 *iam.Service
 	Routes              *httpx.RouteRegistry
 	LegacyAPIV1Prefix   string
@@ -68,6 +69,21 @@ type Service struct {
 	RootDeliveryOptions func() delivery.Options
 	OpenScopedDelivery  func(ctx context.Context, env string) (db *sql.DB, appID string, opts delivery.Options, err error)
 	WithEnvTables       func(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error
+}
+
+func (s *Service) controlDB() *sql.DB {
+	if s.RootDB != nil {
+		return s.RootDB
+	}
+	return s.DB
+}
+
+func (s *Service) controlQuerier(tx *sql.Tx) IntegrationQuerier {
+	ctrl := s.controlDB()
+	if tx != nil && (ctrl == nil || s.DB == ctrl) {
+		return tx
+	}
+	return ctrl
 }
 
 func (s *Service) withEnvTables(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error {

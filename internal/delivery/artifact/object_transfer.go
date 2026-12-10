@@ -22,6 +22,7 @@ func RegisterObjectTransfer(m *http.ServeMux, base wire.Service, wrap func(http.
 }
 
 func (s service) downloadObjectLocally(tx *sql.Tx, r *http.Request, in wire.Object, opts wire.Options) (wire.Object, error) {
+	opts = opts.ResolvedTx(r.Context(), tx)
 	opts.Storage = opts.Storage.WithTx(tx)
 	key := wire.Str(in["s3FilePath"])
 	bucket := wire.Str(in["bucketName"])

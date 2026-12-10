@@ -7,22 +7,29 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hiops/internal/app"
 	"hiops/internal/delivery"
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
+	"hiops/internal/keyring"
+	"hiops/internal/keyring/rotate"
 	"hiops/internal/node/salt"
 	"hiops/internal/objectstore"
 	"hiops/internal/observe"
 	"hiops/internal/outbound"
+	"hiops/internal/retention"
+	"hiops/internal/software"
 	"hiops/internal/store"
 	"hiops/internal/web"
 	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -1135,5 +1142,314 @@ FROM audit_platform_logs`).Scan(&secAud, &saltAud, &rtAud); err != nil {
 		} else if !errors.Is(err2, outbound.ErrDenied) {
 			t.Fatalf("user-supplied client %q got non-ErrDenied error: %v", purposeName, err2)
 		}
+	}
+}
+
+func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *testing.T) {
+	t.Cleanup(func() {
+		outbound.SetOutboundPolicyProvider(nil)
+		outbound.SetDefaultCache(nil)
+	})
+
+	k1 := strings.Repeat("1a", 32)
+	k2 := strings.Repeat("2b", 32)
+	s, h := projectionServer(t, Options{
+		Delivery: delivery.Options{CredentialKey: k1},
+	})
+	admin := loginProjectionUser(t, h, "admin")
+
+	// Enable strict outbound mode with EMPTY allowlist to prove registered infra
+	// connections (object_store, oci_registry) pass for their own purpose while
+	// cloud metadata (169.254.169.254) is rejected on save!
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/security", map[string]any{
+		"outboundStrict":     true,
+		"outboundAllowlist":  []string{},
+		"auditRetentionDays": 180,
+	}, admin, 200, nil)
+
+	// Cloud metadata endpoint MUST be rejected on save.
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/integrations/object_store", map[string]any{
+		"enabled": true,
+		"config": map[string]any{
+			"endpoint":         "http://169.254.169.254",
+			"bucket":           "meta",
+			"signatureVersion": "v4",
+		},
+		"credentials": map[string]any{"accessKey": "ak", "secretKey": "sk"},
+	}, admin, 422, nil)
+
+	// Plaintext secrets inside config MUST be rejected.
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/integrations/object_store", map[string]any{
+		"enabled": true,
+		"config": map[string]any{
+			"endpoint":  "http://127.0.0.1:9000",
+			"bucket":    "b",
+			"secretKey": "leaked-in-config",
+		},
+	}, admin, 422, nil)
+
+	// Mock S3 (SigV4) and mock OCI Registry (/v2/ with basic auth).
+	const s3AK, s3SK = "p413-ak-key", "p413-sk-topsecret-value"
+	s3Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential="+s3AK+"/") {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = io.WriteString(w, `<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>`)
+	}))
+	defer s3Srv.Close()
+
+	const regUser, regPass = "harbor-bot", "harbor-pass-secret-77"
+	regSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u, p, ok := r.BasicAuth()
+		if !ok || u != regUser || p != regPass {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Path == "/v2/" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer regSrv.Close()
+
+	// 1. Save platform object_store, software_object_store, oci_registry, delivery_storage.
+	var objView environment.IntegrationView
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/integrations/object_store", map[string]any{
+		"enabled": true,
+		"config": map[string]any{
+			"endpoint":         s3Srv.URL,
+			"bucket":           "hiops-prod",
+			"region":           "cn-east-1",
+			"signatureVersion": "v4",
+		},
+		"credentials": map[string]any{"accessKey": s3AK, "secretKey": s3SK},
+	}, admin, 200, &objView)
+	if !objView.HasCredentials || objView.Status != "configured_untested" {
+		t.Fatalf("unexpected object_store view: %+v", objView)
+	}
+
+	var regView environment.IntegrationView
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/integrations/oci_registry", map[string]any{
+		"enabled": true,
+		"config": map[string]any{
+			"url":               regSrv.URL,
+			"namespace":         "hiops",
+			"mode":              "basic",
+			"allowInsecureHttp": true,
+		},
+		"credentials": map[string]any{"username": regUser, "password": regPass},
+	}, admin, 200, &regView)
+	if !regView.HasCredentials || regView.Status != "configured_untested" {
+		t.Fatalf("unexpected oci_registry view: %+v", regView)
+	}
+
+	// Verify GET responses and DB ciphertext never expose plaintext secrets.
+	rawGet := identityRequest(t, h, "GET", testNativeAPI+"/system/integrations", nil, admin, 200, nil)
+	if strings.Contains(rawGet.Body.String(), s3SK) || strings.Contains(rawGet.Body.String(), regPass) {
+		t.Fatalf("GET /system/integrations leaked secret: %s", rawGet.Body.String())
+	}
+	var rawCipher []byte
+	if err := s.DB.QueryRow(`SELECT secret_enc FROM env_integrations WHERE scope='platform' AND kind='object_store'`).Scan(&rawCipher); err != nil {
+		t.Fatal(err)
+	}
+	if len(rawCipher) == 0 || bytes.Contains(rawCipher, []byte(s3SK)) {
+		t.Fatalf("env_integrations.secret_enc was empty or plaintext")
+	}
+
+	// 2. Live connectivity probes succeed even under outboundStrict=true + empty allowlist!
+	var objTest, regTest map[string]any
+	identityRequest(t, h, "POST", testNativeAPI+"/system/integrations/object_store/test", nil, admin, 200, &objTest)
+	identityRequest(t, h, "POST", testNativeAPI+"/system/integrations/oci_registry/test", nil, admin, 200, &regTest)
+	if objTest["ok"] != true || regTest["ok"] != true {
+		t.Fatalf("expected live probes to pass under strict mode, obj=%+v reg=%+v", objTest, regTest)
+	}
+
+	// 3. Single-source status parity: /system/integrations/status and /system/environments/main/registry match DB.
+	var statusResp map[string]any
+	identityRequest(t, h, "GET", testNativeAPI+"/system/integrations/status", nil, admin, 200, &statusResp)
+	ints := statusResp["integrations"].(map[string]any)
+	if ints["storage"].(map[string]any)["status"] != "configured_tested" ||
+		ints["registry"].(map[string]any)["status"] != "configured_tested" {
+		t.Fatalf("status parity mismatch: %+v", ints)
+	}
+	var envRegView environment.RegistrySettingsView
+	identityRequest(t, h, "GET", testNativeAPI+"/system/environments/main/registry", nil, admin, 200, &envRegView)
+	if envRegView.Source != "platform" || envRegView.URL != regSrv.URL || !envRegView.HasCredentials {
+		t.Fatalf("expected env registry to inherit platform default from env_integrations, got: %+v", envRegView)
+	}
+
+	// 4. Per-environment override & delete.
+	var envDeliv environment.IntegrationView
+	identityRequest(t, h, "PUT", testNativeAPI+"/environments/main/integrations/delivery_storage", map[string]any{
+		"enabled": true,
+		"config": map[string]any{
+			"sourceBucket":      "hiops-prod",
+			"importPathKeyword": "kit_manifest",
+			"importDayCount":    14,
+		},
+	}, admin, 200, &envDeliv)
+	if envDeliv.Source != "environment" || !envDeliv.Configured {
+		t.Fatalf("expected environment delivery_storage override, got: %+v", envDeliv)
+	}
+	var envTest map[string]any
+	identityRequest(t, h, "POST", testNativeAPI+"/environments/main/integrations/delivery_storage/test", nil, admin, 200, &envTest)
+	if envTest["ok"] != true {
+		t.Fatalf("expected env delivery_storage test pass, got: %+v", envTest)
+	}
+	identityRequest(t, h, "DELETE", testNativeAPI+"/environments/main/integrations/delivery_storage", nil, admin, 200, nil)
+
+	// 5. Keyring rotation (P4-18 store #14): rotate env_integrations from k1 -> k2 and verify with k2 only!
+	ringSpec := `{"active":"k2","legacy":"k1","keys":{"k1":"` + k1 + `","k2":"` + k2 + `"}}`
+	krBoth, err := keyring.ParseSpec(ringSpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotReport, err := rotate.RotateAll(context.Background(), s.DB, krBoth, "main", 50)
+	if err != nil {
+		t.Fatalf("RotateAll failed: %v", err)
+	}
+	foundEnvIntRotated := false
+	for _, sc := range rotReport.Stores {
+		if sc.Store == "env_integrations" && sc.Rotated >= 2 {
+			foundEnvIntRotated = true
+		}
+	}
+	if !foundEnvIntRotated {
+		t.Fatalf("expected env_integrations to rotate >=2 rows, report=%+v", rotReport)
+	}
+	krNewOnly, err := keyring.ParseSpec(`{"active":"k2","keys":{"k2":"` + k2 + `"}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verReport, err := rotate.VerifyAll(context.Background(), s.DB, krNewOnly, "main")
+	if err != nil || verReport.FailedCount != 0 || verReport.LegacyCount != 0 {
+		t.Fatalf("VerifyAll with k2-only failed: err=%v report=%+v", err, verReport)
+	}
+	if liveStore, ok := environment.ResolveObjectStore(context.Background(), s.DB, `{"active":"k2","keys":{"k2":"`+k2+`"}}`, "main"); !ok || liveStore.AccessKey != s3AK || liveStore.SecretKey != s3SK {
+		t.Fatalf("ResolveObjectStore with k2-only failed: ok=%v store=%+v", ok, liveStore)
+	}
+}
+
+func TestP413MigrationsV132AndV133FreshReplayUpgradeAndStagedPurge(t *testing.T) {
+	ctx := context.Background()
+	db := environmentTestDB(t)
+	all := app.SchemaMigrations()
+	if len(all) == 0 || all[len(all)-1].Version < 133 {
+		t.Fatalf("expected schema migrations >= 133")
+	}
+
+	// 1. Step-upgrade from v131 with historical empty signature_version in ops_obsconfig_t.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyMigrations(ctx, tx, all[:len(all)-2]); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("apply migrations up to v131: %v", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_obsconfig_t(id,name,host,access_keyid,secret_accesskey,cache_path,created_by,signature_version)
+VALUES('store-legacy-v2','legacy-store','https://s3.example.internal','\x01'::bytea,'\x02'::bytea,'/tmp','tester','')`); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("seed legacy empty signature_version row: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Apply v132 and v133.
+	tx2, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyMigrations(ctx, tx2, all); err != nil {
+		_ = tx2.Rollback()
+		t.Fatalf("upgrade to v132/v133 failed: %v", err)
+	}
+	if err := tx2.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	var sigVer string
+	if err := db.QueryRowContext(ctx, `SELECT signature_version FROM ops_obsconfig_t WHERE id='store-legacy-v2'`).Scan(&sigVer); err != nil || sigVer != "v2" {
+		t.Fatalf("expected v132 backfill signature_version='v2', got %q err=%v", sigVer, err)
+	}
+
+	// 2. Replay v132 and v133 directly on latest schema (idempotency check).
+	tx3, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range all[len(all)-2:] {
+		if _, err := tx3.ExecContext(ctx, m.DDL); err != nil {
+			_ = tx3.Rollback()
+			t.Fatalf("replay migration v%d failed: %v", m.Version, err)
+		}
+	}
+	if err := tx3.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Staged disk manual upload + abandoned upload retention cleanup removes both DB row & disk file!
+	stageDir := t.TempDir()
+	software.SetStagingDirectory(stageDir)
+	t.Cleanup(func() { software.SetStagingDirectory("") })
+
+	srv, err := New(ctx, db, Options{AdminPassword: testEnvironmentPassword, Delivery: delivery.Options{CredentialKey: strings.Repeat("7c", 32)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	h := srv.Handler(nil)
+	admin := loginProjectionUser(t, h, "admin")
+
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, err := mw.CreateFormFile("file", "1234567890123-part.tar.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fw.Write([]byte("staged-chunk-payload"))
+	_ = mw.Close()
+	req := httptest.NewRequest("POST", httpx.LegacyPrefix+"/foundation/api/file/upLoadFileToS3", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("version", "1.0")
+	req.Header.Set("chunkindex", "0")
+	req.AddCookie(admin)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"200"`) {
+		t.Fatalf("staged chunk upload failed: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	var partContentsLen int
+	var stagePath string
+	if err := db.QueryRowContext(ctx, `SELECT octet_length(contents), stage_path FROM `+store.LegacyTablePrefix+`manual_part WHERE token='1234567890123'`).Scan(&partContentsLen, &stagePath); err != nil {
+		t.Fatal(err)
+	}
+	if partContentsLen != 0 || stagePath == "" {
+		t.Fatalf("expected disk-staged part (contents=0, non-empty stage_path), got len=%d path=%q", partContentsLen, stagePath)
+	}
+	diskFile := filepath.Join(stageDir, "manual-uploads", filepath.FromSlash(stagePath))
+	if _, err := os.Stat(diskFile); err != nil {
+		t.Fatalf("expected staged part file on disk at %s: %v", diskFile, err)
+	}
+
+	// Age session past timeout and run retention purge -> removes DB row AND staged disk file!
+	if _, err := db.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`manual_upload SET updated_at = now() - interval '48 hours' WHERE token='1234567890123'`); err != nil {
+		t.Fatal(err)
+	}
+	pol := retention.DefaultPolicy()
+	if _, err := retention.PurgeEnvironment(ctx, db, db, "main", pol, time.Now().UTC(), 50); err != nil {
+		t.Fatalf("retention PurgeEnvironment failed: %v", err)
+	}
+	var remaining int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM `+store.LegacyTablePrefix+`manual_upload WHERE token='1234567890123'`).Scan(&remaining); err != nil || remaining != 0 {
+		t.Fatalf("expected abandoned upload purged, remaining=%d err=%v", remaining, err)
+	}
+	if _, err := os.Stat(diskFile); !os.IsNotExist(err) {
+		t.Fatalf("expected staged disk file %s to be cleaned up by retention purge, err=%v", diskFile, err)
 	}
 }

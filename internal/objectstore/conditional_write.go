@@ -40,6 +40,7 @@ func strongObjectETag(value string) string {
 // A remote without a strong validator relies on the caller's immediate byte
 // recheck, because the released storage contract also supports plain PUT.
 func (o ObjectStore) PutStreamAtVersion(ctx context.Context, bucket, key string, body io.Reader, size int64, previous ObjectVersion) error {
+	o = o.Resolve(ctx)
 	if o.IsNative() {
 		return o.putNativeAtVersion(ctx, bucket, key, body, size, previous)
 	}

@@ -170,6 +170,7 @@ func RotateAll(ctx context.Context, db *sql.DB, kr *keyring.Keyring, installedEn
 		{"nodes.script_signing_keys", rotateNodeScriptKeys},
 		{"approval_notification_channels", rotateApprovalChannels},
 		{"approval_webhook_deliveries", rotateApprovalDeliveries},
+		{"env_integrations", rotateEnvIntegrations},
 	}
 	for _, task := range controlTasks {
 		n, err := task.fn(ctx, db, rootSchema, kr, batchSize)
@@ -524,6 +525,55 @@ ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
 				return 0, fmt.Errorf("表 %s.approval_webhook_deliveries 记录 id=%s（%s）无法解开，轮换已停止: %w", schema, it.id, owner, err)
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE approval_webhook_deliveries SET secret_enc=$2 WHERE id=$1`, it.id, kr.Seal(owner, plain)); err != nil {
+				return 0, err
+			}
+		}
+		return len(todo), tx.Commit()
+	})
+}
+
+func rotateEnvIntegrations(ctx context.Context, db *sql.DB, schema string, kr *keyring.Keyring, batch int) (int64, error) {
+	hdr := keyring.Header(kr.Active())
+	return runBatches(ctx, func() (int, error) {
+		tx, err := beginScopedTx(ctx, db, schema, false)
+		if err != nil {
+			return 0, err
+		}
+		defer tx.Rollback()
+		if ok, err := tableExists(ctx, tx, "env_integrations"); err != nil || !ok {
+			return 0, err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT scope, kind, secret_enc FROM env_integrations
+WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0
+  AND substring(secret_enc FROM 1 FOR $1) IS DISTINCT FROM $2
+ORDER BY scope, kind LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
+		if err != nil {
+			return 0, err
+		}
+		type item struct {
+			scope, kind string
+			sealed      []byte
+		}
+		var todo []item
+		for rows.Next() {
+			var it item
+			if err := rows.Scan(&it.scope, &it.kind, &it.sealed); err != nil {
+				rows.Close()
+				return 0, err
+			}
+			todo = append(todo, it)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return 0, err
+		}
+		for _, it := range todo {
+			owner := "integration/" + it.scope + "/" + it.kind
+			plain, err := kr.Open(owner, it.sealed)
+			if err != nil {
+				return 0, fmt.Errorf("表 %s.env_integrations 记录 %s/%s（%s）无法解开，轮换已停止: %w", schema, it.scope, it.kind, owner, err)
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE env_integrations SET secret_enc=$3 WHERE scope=$1 AND kind=$2`, it.scope, it.kind, kr.Seal(owner, plain)); err != nil {
 				return 0, err
 			}
 		}

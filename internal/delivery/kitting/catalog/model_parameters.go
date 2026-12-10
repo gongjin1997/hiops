@@ -14,6 +14,7 @@ import (
 // backed by platform global settings or the deployment dictionary. Transport settings remain
 // instance-owned and are never copied to the artifact catalog.
 func resolveKittingRuleProject(ctx context.Context, tx *sql.Tx, opts wire.Options, registry wire.EnvironmentRegistry, app, project, version, key string) (wire.Object, string, error) {
+	opts = opts.ResolvedTx(ctx, tx)
 	const sourceKey = httpx.LegacyStoreConfigFromKey
 	keys := []string{"envconfig_rulesetid", "envconfig_imagerepo", "envconfig_imageorga"}
 	ruleProject := registry.RuleValues()

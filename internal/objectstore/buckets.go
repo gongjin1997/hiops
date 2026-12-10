@@ -10,6 +10,7 @@ import (
 
 // ListBuckets returns the bucket names available to the configured storage account.
 func (o ObjectStore) ListBuckets(ctx context.Context) ([]string, error) {
+	o = o.Resolve(ctx)
 	if o.IsNative() {
 		return o.nativeBuckets(ctx)
 	}

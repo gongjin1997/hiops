@@ -67,7 +67,8 @@ ORDER BY last_updated_time DESC NULLS LAST,id LIMIT 1`, key).Scan(&value, &tag)
 }
 
 func (s Service) KittingSourceBucket(ctx context.Context) (string, error) {
-	if s.KittingBucket != "" {
+	resolved := s.Store.Resolve(ctx)
+	if s.KittingBucket != "" && !(s.Store.IsNative() && !resolved.IsNative() && s.KittingBucket == "delivery") {
 		return s.KittingBucket, nil
 	}
 	value, err := s.ReleaseSetting(ctx, s.DB, "kittingBucket")
@@ -75,7 +76,7 @@ func (s Service) KittingSourceBucket(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if value == "" {
-		return s.Store.DefaultBucket, nil
+		return resolved.DefaultBucket, nil
 	}
 	if !contract.GroupKey.MatchString(value) || len(value) > 64 || value == "." || value == ".." {
 		return "", contract.ModelError("齐套字典的对象存储桶无效")

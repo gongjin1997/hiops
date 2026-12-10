@@ -61,6 +61,7 @@ type parameterImportWork struct {
 // ProcessParameterImport leases a project head, downloads and parses it
 // without a database transaction, and commits its rows and receipt together.
 func ProcessParameterImport(ctx context.Context, db *sql.DB, opts wire.Options) (bool, error) {
+	opts = opts.Resolved(ctx)
 	if !opts.ParameterImport.Bound() {
 		return false, errors.New("未绑定服务参数导入环境")
 	}

@@ -31,8 +31,15 @@ CREATE TABLE ops_project_category_t (
  FOREIGN KEY(ruleset_family,rulesetid) REFERENCES ` + hiopsstore.LegacyTablePrefix + `path_ruleset(family,id)
 );`
 
+// RepositorySignatureBackfillSchema normalizes empty historical object-store
+// signature_version values to explicit 'v2' and sets 'v2' as the column default (P3-05 audit 5.4 #1).
+const RepositorySignatureBackfillSchema = `
+UPDATE ops_obsconfig_t SET signature_version = 'v2' WHERE coalesce(trim(signature_version), '') = '';
+ALTER TABLE ops_obsconfig_t ALTER COLUMN signature_version SET DEFAULT 'v2';
+`
+
 const storeProjection = `jsonb_build_object('id',id,'name',name,'host',host,'accessKeyId','********','secretAccesskey','********','cachePath',cache_path,'createdBy',created_by,'createdDate',(extract(epoch from created_date)*1000)::bigint)`
-const storeProjectionProtocol = `jsonb_build_object('id',id,'name',name,'host',host,'accessKeyId','********','secretAccesskey','********','cachePath',cache_path,'signatureVersion',coalesce(signature_version,''),'region',coalesce(region,''),'createdBy',created_by,'createdDate',(extract(epoch from created_date)*1000)::bigint)`
+const storeProjectionProtocol = `jsonb_build_object('id',id,'name',name,'host',host,'accessKeyId','********','secretAccesskey','********','cachePath',cache_path,'signatureVersion',coalesce(nullif(trim(signature_version),''),'v2'),'region',coalesce(region,''),'createdBy',created_by,'createdDate',(extract(epoch from created_date)*1000)::bigint)`
 
 var (
 	repoName       = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
@@ -53,15 +60,10 @@ func objectStoreRepoProtocolEnabled(ctx context.Context, db RepositoryReader) bo
 func normalizeRepoSignatureVersion(raw string) (string, error) {
 	v := strings.ToLower(strings.TrimSpace(raw))
 	switch v {
-	case "", "v2", "v4", httpx.LegacyStoreType, "s3v4", "sigv4", "minio":
-		switch v {
-		case httpx.LegacyStoreType:
-			return "v2", nil
-		case "s3v4", "sigv4", "minio":
-			return "v4", nil
-		default:
-			return v, nil
-		}
+	case "", "v2", httpx.LegacyStoreType:
+		return "v2", nil
+	case "v4", "s3v4", "sigv4", "minio":
+		return "v4", nil
 	default:
 		return "", wire.RuleArgumentError("对象存储签名版本仅支持 v4(S3 SigV4) 或 v2(SigV2)")
 	}
@@ -223,6 +225,9 @@ func LoadRepository(ctx context.Context, db RepositoryReader, key, id string) (S
 	}
 	if err != nil {
 		return config, err
+	}
+	if strings.TrimSpace(sigVer) == "" {
+		sigVer = "v2"
 	}
 	config.Store.SignatureVersion = sigVer
 	config.Store.Region = region

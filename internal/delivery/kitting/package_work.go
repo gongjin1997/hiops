@@ -286,6 +286,7 @@ func claimPackageWork(ctx context.Context, db *sql.DB, opts wire.Options) (packa
 			}
 		}
 	} else {
+		opts = opts.Resolved(ctx)
 		j.sourceDir = opts.VersionSourceDir
 		j.stores.source = opts.Storage
 		j.stores.from = opts.VersionSourceBucket

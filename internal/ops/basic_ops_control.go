@@ -254,7 +254,7 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
 		result, e := tx.ExecContext(ctx, `UPDATE `+store.LegacyTablePrefix+`basic_jobs j SET payload=f.contents,size_bytes=octet_length(f.contents),digest=encode(f.sha256,'hex')
  FROM `+store.LegacyTablePrefix+`transfer_file f JOIN software_artifacts catalog ON catalog.id=$4 AND catalog.artifact_type <> 'software_version' AND catalog.app_id=f.appid
  WHERE j.job=$1 AND f.appid=$2 AND f.pathname=$3
- AND (coalesce(catalog.digest,'')='' OR lower(catalog.digest)=md5(f.contents) OR lower(catalog.digest)=encode(f.sha256,'hex'))
+ AND (coalesce(catalog.digest,'')='' OR lower(catalog.digest)=md5(f.contents) OR lower(catalog.digest)=encode(sha256(f.contents),'hex'))
  AND (catalog.size_bytes <= 0 OR catalog.size_bytes=octet_length(f.contents))`, id, app, blobPath, in.Parameters.Package)
 		if e != nil {
 			return "", e

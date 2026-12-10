@@ -53,6 +53,7 @@ func Register(m *http.ServeMux, base wire.Service, wrap func(http.Handler) http.
 }
 
 func structureKitting(tx *sql.Tx, r *http.Request, in wire.Object, opts wire.Options) (wire.Object, error) {
+	opts = opts.ResolvedTx(r.Context(), tx)
 	opts.Storage = opts.Storage.WithTx(tx)
 	ctx := r.Context()
 	code, version, importType := wire.Str(in["projectcode"]), wire.Str(in["version"]), wire.Str(in["importType"])
@@ -199,6 +200,7 @@ func KittingFilter(raw any) (map[string]bool, error) {
 
 func (s service) resolveModelKitting(r *http.Request, in wire.Object, opts wire.Options) (wire.Object, error) {
 	ctx := r.Context()
+	opts = opts.Resolved(ctx)
 	project, version, key := wire.Str(in["projectId"]), wire.Str(in["version"]), wire.Str(in["jsonPath"])
 	if !KittingID.MatchString(project) || !KittingVersion.MatchString(version) || !validKittingJSONKey(key) {
 		return nil, wire.RuleArgumentError("工程、版本或齐套清单路径无效")

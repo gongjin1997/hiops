@@ -15,31 +15,33 @@ import (
 )
 
 const (
-	Prefix                      = wire.Prefix
-	LogSchema                   = wire.LogSchema
-	ServicePrefix               = Prefix + "/service"
-	CatalogPrefix               = preparation.CatalogPrefix
-	ConfigPrefix                = preparation.ConfigPrefix
-	SpecificationPrefix         = specification.SpecificationPrefix
-	SpecificationHistoryPrefix  = specification.SpecificationHistoryPrefix
-	ExpansionPrefix             = specification.ExpansionPrefix
-	BucketListPath              = artifact.BucketListPath
-	FilePreviewPath             = artifact.FilePreviewPath
-	ManualUploadSchema          = artifact.ManualUploadSchema
-	ManualUploadRetentionSchema = artifact.ManualUploadRetentionSchema
-	PackageSchema               = artifact.PackageSchema
-	ProjectParamsPath           = artifact.ProjectParamsPath
-	ProjectVersionsPath         = artifact.ProjectVersionsPath
-	RepositorySchema            = artifact.RepositorySchema
-	TemplateFileListPath        = artifact.TemplateFileListPath
-	CertPrefix                  = parameter.CertPrefix
-	CertificateSchema           = parameter.CertificateSchema
-	GlobalParameterPath         = parameter.GlobalParameterPath
-	ParameterImportSchema       = parameter.ParameterImportSchema
-	ParameterPrefix             = parameter.ParameterPrefix
-	ServiceParameterImportPath  = parameter.ServiceParameterImportPath
-	KittingWorkSchema           = kitting.KittingWorkSchema
-	PackageWorkSchema           = kitting.PackageWorkSchema
+	Prefix                            = wire.Prefix
+	LogSchema                         = wire.LogSchema
+	ServicePrefix                     = Prefix + "/service"
+	CatalogPrefix                     = preparation.CatalogPrefix
+	ConfigPrefix                      = preparation.ConfigPrefix
+	SpecificationPrefix               = specification.SpecificationPrefix
+	SpecificationHistoryPrefix        = specification.SpecificationHistoryPrefix
+	ExpansionPrefix                   = specification.ExpansionPrefix
+	BucketListPath                    = artifact.BucketListPath
+	FilePreviewPath                   = artifact.FilePreviewPath
+	ManualUploadSchema                = artifact.ManualUploadSchema
+	ManualUploadRetentionSchema       = artifact.ManualUploadRetentionSchema
+	ManualUploadDiskStageSchema       = artifact.ManualUploadDiskStageSchema
+	RepositorySignatureBackfillSchema = artifact.RepositorySignatureBackfillSchema
+	PackageSchema                     = artifact.PackageSchema
+	ProjectParamsPath                 = artifact.ProjectParamsPath
+	ProjectVersionsPath               = artifact.ProjectVersionsPath
+	RepositorySchema                  = artifact.RepositorySchema
+	TemplateFileListPath              = artifact.TemplateFileListPath
+	CertPrefix                        = parameter.CertPrefix
+	CertificateSchema                 = parameter.CertificateSchema
+	GlobalParameterPath               = parameter.GlobalParameterPath
+	ParameterImportSchema             = parameter.ParameterImportSchema
+	ParameterPrefix                   = parameter.ParameterPrefix
+	ServiceParameterImportPath        = parameter.ServiceParameterImportPath
+	KittingWorkSchema                 = kitting.KittingWorkSchema
+	PackageWorkSchema                 = kitting.PackageWorkSchema
 )
 
 var (
@@ -54,6 +56,7 @@ var (
 
 type (
 	Options                      = wire.Options
+	DeliveryStorageSettings      = wire.DeliveryStorageSettings
 	ParameterImportScope         = wire.ParameterImportScope
 	RegistryTarget               = wire.RegistryTarget
 	EnvironmentRegistry          = wire.EnvironmentRegistry
@@ -73,6 +76,10 @@ type (
 
 func ParameterImportSourceID(dir, registered string) string {
 	return wire.ParameterImportSourceID(dir, registered)
+}
+
+func ProbeRegistry(ctx context.Context, base, credentials, caCertPEM string, allowInsecureHTTP bool) error {
+	return oci.ProbeRegistry(ctx, base, credentials, caCertPEM, allowInsecureHTTP)
 }
 
 func IsRuleQuery(r *http.Request) bool {

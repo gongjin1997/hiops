@@ -10,6 +10,7 @@ import (
 
 // ObjectExists distinguishes a missing artifact from an unavailable repository.
 func (o ObjectStore) ObjectExists(ctx context.Context, bucket, key string) (bool, error) {
+	o = o.Resolve(ctx)
 	if o.IsNative() {
 		return o.nativeExists(ctx, bucket, key)
 	}
@@ -36,6 +37,7 @@ func (o ObjectStore) PutStream(ctx context.Context, bucket, key string, body io.
 
 // PutStreamWithMetadata includes supplied user metadata in the object storage Signature V2 request.
 func (o ObjectStore) PutStreamWithMetadata(ctx context.Context, bucket, key string, body io.Reader, size int64, metadata map[string]string) error {
+	o = o.Resolve(ctx)
 	if o.IsNative() {
 		if len(metadata) != 0 {
 			return ErrNativeMetadataUnsupported

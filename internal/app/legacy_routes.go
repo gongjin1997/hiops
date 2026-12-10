@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
 	"hiops/internal/deploy"
+	"hiops/internal/environment"
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -208,7 +210,11 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 		s.recordLegacyAudit(r, "legacy.config."+operation, code)
 	}
 	configcenter.Register(mux, s.DB, s.legacyAccess, opts)
-	gateway.RegisterDispatch(mux, s.DB, s.upstreams, s.legacyAccess)
+	root := s.platformServer()
+	envID := s.legacyProject()
+	gateway.RegisterDispatch(mux, s.DB, s.upstreams, s.legacyAccess, func(ctx context.Context) map[string]*url.URL {
+		return environment.ResolveUpstreamDefaults(ctx, root.DB, envID)
+	})
 	gateway.Register(mux, s.DB, s.legacyAccess, gateway.Options{AuditManage: func(r *http.Request, operation string, status int) {
 		s.recordLegacyAudit(r, "legacy.runtime."+operation, strconv.Itoa(status))
 	}, AuditExport: func(r *http.Request, n int) { s.recordLegacyAudit(r, "legacy.runtime.export", strconv.Itoa(n)) }})

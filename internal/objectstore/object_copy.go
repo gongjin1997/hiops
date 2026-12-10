@@ -24,6 +24,7 @@ func (o ObjectStore) SameRemoteRepository(other ObjectStore) bool {
 }
 
 func (o ObjectStore) CopyObjectAtVersion(ctx context.Context, sourceBucket, sourceKey, targetBucket, targetKey, sourceETag string, target ObjectVersion) error {
+	o = o.Resolve(ctx)
 	if o.IsNative() || !validCopyBucket(sourceBucket) || !validCopyBucket(targetBucket) ||
 		sourceKey == "" || targetKey == "" {
 		return ErrStoreConfiguration

@@ -14,6 +14,7 @@ import (
 	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
+	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/software"
@@ -223,8 +224,24 @@ func (s *Server) environmentOptions(id string) Options {
 	// must be configured explicitly before they are used in another environment.
 	opts.ConfigCenter = configcenter.Options{DefaultAppID: id, WorkKey: s.environmentConfigWorkKey(id)}
 	opts.ConfigEnvironmentWorkKeys = nil
-	opts.Delivery = delivery.Options{CredentialKey: s.options.Delivery.CredentialKey}
-	opts.Software = software.Options{}
+	credKey := s.options.Delivery.CredentialKey
+	opts.Delivery = delivery.Options{CredentialKey: credKey}
+	opts.Software = software.Options{
+		ManualUploadEnabled: func(c context.Context) (bool, bool) {
+			return environment.ReadManualUploadEnabled(c, s.DB)
+		},
+		DeleteObject: func(c context.Context, app, key string) error {
+			repo, ok := environment.ResolveSoftwareRepository(c, s.DB, credKey, id)
+			if !ok {
+				return nil
+			}
+			repo.ManualUploadFunc = func(cc context.Context) bool {
+				enabled, _ := environment.ReadManualUploadEnabled(cc, s.DB)
+				return enabled
+			}
+			return repo.DeleteObject(c, app, key)
+		},
+	}
 	opts.AppDeploy = nil
 	return opts
 }

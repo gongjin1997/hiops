@@ -32,6 +32,7 @@ func (s Service) queryObjectAttachments(r *http.Request, in contract.Document) (
 		return contract.Reply{}, contract.ModelError("当前应用标识无效")
 	}
 	source := strings.TrimSpace(in.String("source"))
+	s.Store = s.Store.Resolve(r.Context())
 	if !s.Store.Configured() || s.Store.DefaultBucket == "" {
 		return contract.Reply{}, contract.ModelError("未配置应用部署对象存储")
 	}
