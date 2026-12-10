@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"hiops/internal/deploy/urlrule"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 )
@@ -95,11 +96,11 @@ func normalizeAPICallRuleInput(in *APICallRuleInput, requireCreds bool) error {
 	if in.Name == "" || utf8.RuneCountInString(in.Name) > 64 {
 		return modelError("接口调用规则名称不能为空且不超过 64 个字符")
 	}
-	in.HTTPSPrefix = strings.TrimSpace(in.HTTPSPrefix)
-	u, err := url.Parse(in.HTTPSPrefix)
-	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Contains(u.EscapedPath(), "..") {
-		return modelError("接口调用规则前缀须为有效的 HTTPS 地址且不能包含凭据、查询参数或路径穿越")
+	prefix, err := urlrule.ParseHTTPSPrefix(in.HTTPSPrefix)
+	if err != nil {
+		return modelError("接口调用规则前缀无效：" + err.Error())
 	}
+	in.HTTPSPrefix = prefix.String()
 	in.AuthType = strings.ToLower(strings.TrimSpace(in.AuthType))
 	if in.AuthType == "" {
 		in.AuthType = AuthTypeNone
@@ -302,13 +303,9 @@ func DeleteAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID string) er
 	return nil
 }
 
-// MatchAPICallRuleTx finds the longest-prefix HTTPS rule matching targetURL for app.
+// MatchAPICallRuleTx finds the most specific HTTPS rule structurally matching targetURL for app (Issue 8).
 func MatchAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, targetURL string) (APICallRule, bool, error) {
 	if !apiCallRulesTableExists(ctx, tx) {
-		return APICallRule{}, false, nil
-	}
-	u, err := url.Parse(strings.TrimSpace(targetURL))
-	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" || u.User != nil || strings.Contains(u.EscapedPath(), "..") {
 		return APICallRule{}, false, nil
 	}
 	rules, err := ListAPICallRulesTx(ctx, tx, app)
@@ -316,11 +313,17 @@ func MatchAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, targetURL string) 
 		return APICallRule{}, false, err
 	}
 	var best APICallRule
+	bestPathLen := -1
 	found := false
 	for _, r := range rules {
-		if strings.HasPrefix(targetURL, r.HTTPSPrefix) {
-			if !found || len(r.HTTPSPrefix) > len(best.HTTPSPrefix) {
+		prefix, perr := urlrule.ParseHTTPSPrefix(r.HTTPSPrefix)
+		if perr != nil {
+			continue
+		}
+		if prefix.Match(targetURL) == nil {
+			if !found || len(prefix.Path) > bestPathLen {
 				best = r
+				bestPathLen = len(prefix.Path)
 				found = true
 			}
 		}
@@ -328,8 +331,8 @@ func MatchAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, targetURL string) 
 	return best, found, nil
 }
 
-// ValidateSendAPIStepRuleAtSaveTx checks at template save time that a sendAPI step's URL
-// matches at least one configured API call rule for app.
+// ValidateSendAPIStepRuleAtSaveTx structurally validates a sendAPI step's URL (concrete or
+// parameterized) against configured API call rules at template save time (Issue 8).
 func ValidateSendAPIStepRuleAtSaveTx(ctx context.Context, tx *sql.Tx, app, apiURL string) error {
 	if !apiCallRulesTableExists(ctx, tx) {
 		return nil
@@ -338,16 +341,9 @@ func ValidateSendAPIStepRuleAtSaveTx(ctx context.Context, tx *sql.Tx, app, apiUR
 	if apiURL == "" {
 		return modelError("sendAPI 步骤缺少有效 apiUrl")
 	}
-	if !strings.Contains(apiURL, "${") {
-		if _, matched, err := MatchAPICallRuleTx(ctx, tx, app, apiURL); err != nil {
-			return err
-		} else if !matched {
-			return modelError("接口地址未匹配当前环境的任何接口调用规则，请前往「环境管理 › 接口调用」配置 HTTPS 规则后再保存")
-		}
-		return nil
+	if err := urlrule.ValidateTemplateSyntax(apiURL, true); err != nil {
+		return modelError(err.Error())
 	}
-	// Parameterized URL: verify static prefix against configured rules.
-	staticPrefix, _, _ := strings.Cut(apiURL, "${")
 	rules, err := ListAPICallRulesTx(ctx, tx, app)
 	if err != nil {
 		return err
@@ -355,18 +351,16 @@ func ValidateSendAPIStepRuleAtSaveTx(ctx context.Context, tx *sql.Tx, app, apiUR
 	if len(rules) == 0 {
 		return modelError("当前环境尚未配置接口调用规则，请前往「环境管理 › 接口调用」配置规则后再保存")
 	}
-	if staticPrefix == "" {
-		return nil
-	}
-	if len(staticPrefix) >= 8 && !strings.HasPrefix(strings.ToLower(staticPrefix), "https://") {
-		return modelError("接口调用规则仅支持 HTTPS 地址")
-	}
 	for _, r := range rules {
-		if strings.HasPrefix(staticPrefix, r.HTTPSPrefix) || strings.HasPrefix(r.HTTPSPrefix, staticPrefix) {
+		prefix, perr := urlrule.ParseHTTPSPrefix(r.HTTPSPrefix)
+		if perr != nil {
+			continue
+		}
+		if prefix.CheckTemplate(apiURL) == nil {
 			return nil
 		}
 	}
-	return modelError("接口地址前缀未匹配当前环境的任何接口调用规则，请前往「环境管理 › 接口调用」配置规则后再保存")
+	return modelError("接口地址未匹配当前环境的任何接口调用规则，请前往「环境管理 › 接口调用」配置 HTTPS 规则后再保存")
 }
 
 // LoadAPICallRuleAuthTx fetches and decrypts a rule's credentials strictly in memory.

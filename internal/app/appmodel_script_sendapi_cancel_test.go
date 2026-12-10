@@ -325,3 +325,59 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 		t.Fatalf("batch cancel engineering item/run state mismatch: item=%q run=%q err=%v", itemState, runState, err)
 	}
 }
+
+// TestSendAPIStepRuleStructuralSaveValidation covers Audit Issue 8 save-time validation:
+// structural host/port/path-segment matching and rejection of dynamic scheme/host or
+// all-variable URLs at template save time.
+func TestSendAPIStepRuleStructuralSaveValidation(t *testing.T) {
+	s, h := projectionServer(t, Options{})
+	_ = s
+	admin := loginProjectionUser(t, h, "admin")
+
+	var rule deploy.APICallRule
+	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/api-call-rules", map[string]any{
+		"name":        "example-host-rule",
+		"httpsPrefix": "HTTPS://API.Example.COM:443/",
+		"authType":    deploy.AuthTypeBearer,
+		"credentials": map[string]any{"token": "demo-bearer-token"},
+	}, admin, http.StatusCreated, &rule)
+	if rule.HTTPSPrefix != "https://api.example.com" {
+		t.Fatalf("expected normalized prefix https://api.example.com, got %q", rule.HTTPSPrefix)
+	}
+
+	saveWithURL := func(name, apiURL string) portalInput {
+		t.Helper()
+		var out portalInput
+		identityRequest(t, h, http.MethodPost, deploy.Prefix+"/save", portalInput{
+			"amName": name, "amVersion": "1.0.0", "amType": "app", "share": "N",
+			"steps": []portalInput{
+				{"stepType": "startStep", "stepName": "开始"},
+				{"stepType": "sendAPI", "stepName": "调用接口", "execMachine": "local", "apiType": "POST", "apiUrl": apiURL, "successCode": "200", "outParam": "API_RES::code"},
+			},
+		}, admin, http.StatusOK, &out)
+		return out
+	}
+
+	for i, badURL := range []string{
+		"https://${host}/x",
+		"${apiUrl}",
+		"https://api.example.com.attacker.example/steal",
+		"https://api.example.com:8443/other-service",
+		"https://api.example.computer/x",
+	} {
+		resp := saveWithURL("bad-api-"+strings.Repeat("x", i+1), badURL)
+		if resp["code"] != "201" {
+			t.Fatalf("expected save rejection for %q, got %+v", badURL, resp)
+		}
+	}
+
+	for i, goodURL := range []string{
+		"https://api.example.com/v1/orders",
+		"https://api.example.com/${path}",
+	} {
+		resp := saveWithURL("good-api-"+strings.Repeat("g", i+1), goodURL)
+		if resp["code"] != "200" {
+			t.Fatalf("expected save acceptance for %q, got %+v", goodURL, resp)
+		}
+	}
+}

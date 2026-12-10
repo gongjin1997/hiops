@@ -7,16 +7,60 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
 )
 
-var cloudMetadataIPs = []net.IP{
-	net.ParseIP("169.254.169.254"),
-	net.ParseIP("169.254.170.2"),
-	net.ParseIP("fd00:ec2::254"),
+var (
+	cloudMetadataIPs = []net.IP{
+		net.ParseIP("169.254.169.254"),
+		net.ParseIP("169.254.170.2"),
+		net.ParseIP("fd00:ec2::254"),
+		net.ParseIP("255.255.255.255"),
+	}
+	extraInternalPrefixes = []netip.Prefix{
+		netip.MustParsePrefix("0.0.0.0/8"),
+		netip.MustParsePrefix("100.64.0.0/10"),
+		netip.MustParsePrefix("192.0.0.0/24"),
+		netip.MustParsePrefix("198.18.0.0/15"),
+	}
+	nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
+
+	outboundLookupMu   sync.RWMutex
+	outboundLookupHost func(context.Context, string) ([]net.IP, error)
+)
+
+// SetOutboundLookupHost overrides hostname resolution for outbound URL checks and
+// SafeOutboundDialContext (pass nil to restore net.DefaultResolver). Intended for tests
+// such as DNS rebinding verification.
+func SetOutboundLookupHost(fn func(context.Context, string) ([]net.IP, error)) {
+	outboundLookupMu.Lock()
+	outboundLookupHost = fn
+	outboundLookupMu.Unlock()
+}
+
+func resolveOutboundHost(ctx context.Context, host string, override func(context.Context, string) ([]net.IP, error)) ([]net.IP, error) {
+	if override != nil {
+		return override(ctx, host)
+	}
+	outboundLookupMu.RLock()
+	custom := outboundLookupHost
+	outboundLookupMu.RUnlock()
+	if custom != nil {
+		return custom(ctx, host)
+	}
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	res := make([]net.IP, 0, len(addrs))
+	for _, a := range addrs {
+		res = append(res, a.IP)
+	}
+	return res, nil
 }
 
 // OutboundPolicy describes the live outbound SSRF protection settings
@@ -170,14 +214,7 @@ func checkOutboundURLPolicy(ctx context.Context, rawURL string, alwaysStrict boo
 	}
 	// Even in default LAN-compatible mode, resolve hostnames and block cloud metadata / unspecified IPs.
 	if net.ParseIP(host) == nil {
-		var ips []net.IP
-		if lookup != nil {
-			ips, _ = lookup(ctx, host)
-		} else if addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host); err == nil {
-			for _, a := range addrs {
-				ips = append(ips, a.IP)
-			}
-		}
+		ips, _ := resolveOutboundHost(ctx, host, lookup)
 		for _, ip := range ips {
 			if isAlwaysBlockedMetadataOrUnspecified(ip) {
 				return fmt.Errorf("不允许访问受保护地址: %s", ip.String())
@@ -206,13 +243,9 @@ func SafeOutboundDialContext(dialer *net.Dialer, alwaysStrict bool) func(context
 		if ip := net.ParseIP(host); ip != nil {
 			ips = []net.IP{ip}
 		} else {
-			addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-			if err != nil || len(addrs) == 0 {
+			ips, err = resolveOutboundHost(ctx, host, nil)
+			if err != nil || len(ips) == 0 {
 				return nil, fmt.Errorf("无法解析主机地址: %s", host)
-			}
-			ips = make([]net.IP, 0, len(addrs))
-			for _, a := range addrs {
-				ips = append(ips, a.IP)
 			}
 		}
 		for _, ip := range ips {
@@ -326,20 +359,7 @@ func ValidateOutboundURLWithResolver(ctx context.Context, rawURL string, whiteli
 	if parsedIP := net.ParseIP(host); parsedIP != nil {
 		ips = []net.IP{parsedIP}
 	} else {
-		if lookup == nil {
-			lookup = func(ctx context.Context, h string) ([]net.IP, error) {
-				addrs, err := net.DefaultResolver.LookupIPAddr(ctx, h)
-				if err != nil {
-					return nil, err
-				}
-				res := make([]net.IP, 0, len(addrs))
-				for _, a := range addrs {
-					res = append(res, a.IP)
-				}
-				return res, nil
-			}
-		}
-		ips, err = lookup(ctx, host)
+		ips, err = resolveOutboundHost(ctx, host, lookup)
 		if err != nil || len(ips) == 0 {
 			return fmt.Errorf("无法解析主机地址: %s", host)
 		}
@@ -353,7 +373,23 @@ func ValidateOutboundURLWithResolver(ctx context.Context, rawURL string, whiteli
 	return nil
 }
 
+func unwrapOutboundIP(ip net.IP) net.IP {
+	if ip == nil {
+		return nil
+	}
+	if addr, ok := netip.AddrFromSlice(ip); ok {
+		addr = addr.Unmap()
+		if addr.Is6() && nat64Prefix.Contains(addr) {
+			b := addr.As16()
+			return net.IPv4(b[12], b[13], b[14], b[15])
+		}
+		return addr.AsSlice()
+	}
+	return ip
+}
+
 func isBlockedOutboundIP(ip net.IP, whitelist []string, strictPrivate bool) bool {
+	ip = unwrapOutboundIP(ip)
 	if ip == nil {
 		return true
 	}
@@ -370,7 +406,22 @@ func isBlockedOutboundIP(ip net.IP, whitelist []string, strictPrivate bool) bool
 }
 
 func isInternalOutboundIP(ip net.IP) bool {
-	return ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast()
+	ip = unwrapOutboundIP(ip)
+	if ip == nil {
+		return true
+	}
+	if ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
+		return true
+	}
+	if addr, ok := netip.AddrFromSlice(ip); ok {
+		addr = addr.Unmap()
+		for _, pfx := range extraInternalPrefixes {
+			if pfx.Contains(addr) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func isIPWhitelisted(ip net.IP, whitelist []string) bool {

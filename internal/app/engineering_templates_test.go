@@ -111,6 +111,7 @@ func TestEngineeringTemplateSelectionFromSignedTargetBucket(t *testing.T) {
 		}
 	}))
 	defer objects.Close()
+	objectstore.SetOutboundPolicyProvider(nil)
 	s := &Server{options: Options{Delivery: delivery.Options{
 		TemplateTargetBucket: "templates",
 		Storage:              objectstore.ObjectStore{Endpoint: objects.URL, DefaultBucket: "other", AccessKey: "target", SecretKey: "fixture"},

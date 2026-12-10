@@ -365,15 +365,16 @@ func (s service) sendModelAPI(ctx context.Context, call deploymentStepCall) erro
 			return s.finishModelSendAPI(context.WithoutCancel(ctx), call, "fail", "应用接口调用认证失败", nil)
 		}
 	}
-	client := &http.Client{
-		Timeout: timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	// Issue 9b: enforce dial-time IP re-verification (prevents DNS rebinding) and block redirects.
+	client := objectstore.NewSafeOutboundClient(timeout, false, false)
 	resp, err := client.Do(httpReq)
 	if err != nil {
-		return s.finishModelSendAPI(context.WithoutCancel(ctx), call, "fail", "接口调用失败或网络超时", nil)
+		msg := "接口调用失败或网络超时"
+		errText := err.Error()
+		if strings.Contains(errText, "不允许访问") || strings.Contains(errText, "出站安全策略") || strings.Contains(errText, "重定向") {
+			msg = "目标接口地址未通过出站安全校验: " + errText
+		}
+		return s.finishModelSendAPI(context.WithoutCancel(ctx), call, "fail", msg, nil)
 	}
 	defer resp.Body.Close()
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxSendAPIBody+1))
