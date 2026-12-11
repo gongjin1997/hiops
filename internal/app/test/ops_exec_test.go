@@ -1416,8 +1416,8 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		StatusDictionary []executions.ExecutionStatusEntry `json:"statusDictionary"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/environments/main/executions", nil, viewerCookie, 200, &allExec)
-	if allExec.Total != 5 || len(allExec.StatusDictionary) != 8 {
-		t.Fatalf("expected 5 unified execution records across 5 types and 8 statuses, got total=%d statuses=%d counts=%+v", allExec.Total, len(allExec.StatusDictionary), allExec.CountsByType)
+	if allExec.Total != 5 || len(allExec.StatusDictionary) != 11 {
+		t.Fatalf("expected 5 unified execution records across 5 types and 11 statuses, got total=%d statuses=%d counts=%+v", allExec.Total, len(allExec.StatusDictionary), allExec.CountsByType)
 	}
 	for _, typ := range []string{executions.ExecTypeOpsJob, executions.ExecTypeDeployStack, executions.ExecTypeRelease, executions.ExecTypeEngineeringRun, executions.ExecTypeWorkflowRun} {
 		if allExec.CountsByType[typ] != 1 {
