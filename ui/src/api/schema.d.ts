@@ -820,6 +820,12 @@ export interface APIPaths {
   "/environments/{project}/workflows/runs/{run}/actions": {
     post: { operationId: "postEnvironmentsProjectWorkflowsRunsRunActions"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/workflows/runs/{run}/actions/resume": {
+    post: { operationId: "resumeWorkflowRun"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/workflows/runs/{run}/actions/retry": {
+    post: { operationId: "retryWorkflowRun"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/workflows/templates": {
     post: { operationId: "postEnvironmentsProjectWorkflowsTemplates"; scope: "environment"; error: ErrorEnvelope };
   };
