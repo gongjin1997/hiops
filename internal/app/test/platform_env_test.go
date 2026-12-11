@@ -124,11 +124,11 @@ func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 	}
 	sessionRequest := httptest.NewRequest("GET", httpx.LegacyPrefix+"/", nil)
 	sessionRequest.AddCookie(admin)
-	selection, err = s.ActiveEnvironment(sessionRequest, "initial-admin")
+	selection, err = s.EnvironmentService().ActiveEnvironment(sessionRequest, "initial-admin")
 	if err != nil || selection.ID != production.ID {
 		t.Fatalf("saved selection: %+v, %v", selection, err)
 	}
-	selection, err = s.ActiveEnvironment(httptest.NewRequest("GET", httpx.LegacyPrefix+"/", nil), "initial-admin")
+	selection, err = s.EnvironmentService().ActiveEnvironment(httptest.NewRequest("GET", httpx.LegacyPrefix+"/", nil), "initial-admin")
 	if err != nil || selection.ID != "main" || selection.Name != "默认环境" || !selection.LegacyDelivery {
 		t.Fatalf("fallback without a session preference: %+v, %v", selection, err)
 	}
@@ -179,12 +179,12 @@ func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 	if len(accessible) != 0 || accessible == nil {
 		t.Fatalf("expected an empty environment list: %+v", accessible)
 	}
-	if _, err = s.ActiveEnvironment(httptest.NewRequest("GET", httpx.LegacyPrefix+"/", nil), account.Account.ID); !errors.Is(err, sql.ErrNoRows) {
+	if _, err = s.EnvironmentService().ActiveEnvironment(httptest.NewRequest("GET", httpx.LegacyPrefix+"/", nil), account.Account.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("no environment should return sql.ErrNoRows: %v", err)
 	}
 	request("PUT", testSystemEnvironments+"/main/members/"+account.Account.ID, map[string]string{"role": "viewer"}, admin, 200, nil)
 	request("PATCH", testNativeAPI+"/accounts/"+account.Account.ID, map[string]bool{"enabled": false}, admin, 200, nil)
-	if _, err = s.ActiveEnvironment(httptest.NewRequest("GET", httpx.LegacyPrefix+"/", nil), account.Account.ID); !errors.Is(err, sql.ErrNoRows) {
+	if _, err = s.EnvironmentService().ActiveEnvironment(httptest.NewRequest("GET", httpx.LegacyPrefix+"/", nil), account.Account.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("a disabled account with an existing grant has an environment: %v", err)
 	}
 	request("GET", productionPath+"/members/lookup?username=release-operator", nil, admin, 404, nil)
@@ -318,7 +318,7 @@ func TestEnvironmentRegistrySettingsPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback()
-		result, err := child.RegistryDeliveryOptions().ResolveRegistry(t.Context(), tx)
+		result, err := child.EnvironmentService().RegistryDeliveryOptions().ResolveRegistry(t.Context(), tx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -375,7 +375,7 @@ func TestInstalledRegistryOmitsInvalidCredentialBearingURL(t *testing.T) {
 		KittingRegistryURL:       "https://accidental-user:fixture-secret@invalid.example",
 		KittingRegistryNamespace: "legacy",
 	}})
-	if got := server.InstalledRegistry(server.LegacyProject()); got.Source != "unset" || got.URL != "" {
+	if got := server.EnvironmentService().InstalledRegistry(server.LegacyProject()); got.Source != "unset" || got.URL != "" {
 		t.Fatal("installation settings exposed an invalid credential-bearing URL")
 	}
 }

@@ -83,7 +83,7 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 			h := s.Handler(nil)
 			admin := loginProjectionUser(t, h, "admin")
 			version := "2.0"
-			part := func(group string, index int, payload []byte, origin string, success bool) portalInput {
+			part := func(group string, index int, payload []byte, origin string, success bool) httpx.PortalInput {
 				t.Helper()
 				var b bytes.Buffer
 				form := multipart.NewWriter(&b)
@@ -103,7 +103,7 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 				r.AddCookie(admin)
 				reply := httptest.NewRecorder()
 				h.ServeHTTP(reply, r)
-				var out portalInput
+				var out httpx.PortalInput
 				if reply.Code != 200 || json.Unmarshal(reply.Body.Bytes(), &out) != nil || (out["code"] == "200") != success {
 					t.Fatalf("part %d: %s", index, reply.Body.String())
 				}
@@ -165,8 +165,8 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 			}
 			fetch := func(random, ok bool) string {
 				t.Helper()
-				var out portalInput
-				identityRequest(t, h, "POST", prefix+"downLoadS3FileToLocal", portalInput{"bucketName": "bucket", "s3FilePath": record["fileUrl"], "randomTarget": random}, admin, 200, &out)
+				var out httpx.PortalInput
+				identityRequest(t, h, "POST", prefix+"downLoadS3FileToLocal", httpx.PortalInput{"bucketName": "bucket", "s3FilePath": record["fileUrl"], "randomTarget": random}, admin, 200, &out)
 				if (out["code"] == "200") != ok {
 					t.Fatal(out)
 				}
@@ -184,7 +184,7 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 				mu.Unlock()
 				fetch(false, false)
 			}
-			res := identityRequest(t, h, "POST", software.TransferPrefix+"downLoadFile", portalInput{"tagerFilePath": local}, admin, 200, nil)
+			res := identityRequest(t, h, "POST", software.TransferPrefix+"downLoadFile", httpx.PortalInput{"tagerFilePath": local}, admin, 200, nil)
 			if res.Body.String() != "firstsecondthird" {
 				t.Fatal("old intact bytes lost", res.Body.Len())
 			}
@@ -199,7 +199,7 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 				t.Fatal("deleted package still published", total, e)
 			}
 			// A downloaded local copy is independent of the source catalog.
-			res = identityRequest(t, h, "POST", software.TransferPrefix+"downLoadFile", portalInput{"tagerFilePath": other}, admin, 200, nil)
+			res = identityRequest(t, h, "POST", software.TransferPrefix+"downLoadFile", httpx.PortalInput{"tagerFilePath": other}, admin, 200, nil)
 			if res.Body.String() != "firstsecondthird" {
 				t.Fatal("local copy lost after repository deletion")
 			}

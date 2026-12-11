@@ -14,7 +14,7 @@ import (
 
 func TestSaltFileRulesHTTPVersionAndScopePostgres(t *testing.T) {
 	f := newLifecycleDBFixture(t)
-	app := f.server.legacyAppID()
+	app := f.server.LegacyAppID()
 	const asset, host, address, minion = "file-rules-asset", "file-rules-host", "192.0.2.213", "file-rules-minion"
 	const source, dest = "salt://file/settings.yaml", "/opt/hiops/files/settings.yaml"
 	f.exec(`INSERT INTO node_salt_masters(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE

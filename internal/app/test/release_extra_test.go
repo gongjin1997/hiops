@@ -77,7 +77,7 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	body, _ := json.Marshal(map[string]string{"kind": "elasticsearch", "version": "8.19.25", "sha512": digest})
 	envExec("INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES ('sw-manifest','main','main','release','search','1','package.json',$1,octet_length($2::bytea),'inline','inline://sw-manifest','Release',$2::bytea)", releaseHash(body), body)
 	input := releaseInput{Name: "host installation", Application: "search", Environment: "staging", ArtifactID: "sw-manifest", ConfigVersionID: "sw-conf-v1", NodeIDs: []string{"sw-node"}, PackageFormat: "elasticsearch-tar"}
-	job, fresh, err := s.CreateReleaseTransaction(t.Context(), "main", "initial-admin", "software-fixture", "software", input)
+	job, fresh, err := s.ReleaseService().CreateReleaseTransaction(t.Context(), "main", "initial-admin", "software-fixture", "software", input)
 	if err != nil || !fresh {
 		t.Fatal("typed installation was not admitted", err)
 	}
@@ -176,7 +176,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 	create := func(version, key string) (string, bool) {
 		t.Helper()
 		input := releaseInput{Name: "fixture", Application: "demo", Environment: "staging", ArtifactID: "r-" + version, ConfigVersionID: "r-config", NodeIDs: []string{agent.ID}}
-		id, fresh, err := s.CreateReleaseTransaction(ctx, agent.Project, "initial-admin", key, version, input)
+		id, fresh, err := s.ReleaseService().CreateReleaseTransaction(ctx, agent.Project, "initial-admin", key, version, input)
 		if err != nil {
 			t.Fatal(err)
 		}

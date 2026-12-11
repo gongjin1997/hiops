@@ -63,19 +63,19 @@ func (s *Server) serveLegacyEnvironment(w http.ResponseWriter, r *http.Request, 
 		installed.ServeHTTP(w, r)
 		return
 	}
-	a, ok := s.actor(w, r)
+	a, ok := s.IAMService().Actor(w, r)
 	if !ok {
 		return
 	}
 	if a.IsAdmin && (r.URL.Path == auditpkg.OperationLogPath || r.URL.Path == accountDirectoryPath || strings.HasPrefix(r.URL.Path, upgrade.InstallationAPI+"/")) {
-		removePageSelector(r)
+		environment.RemovePageSelector(r)
 		installed.ServeHTTP(w, r)
 		return
 	}
-	env, err := s.businessEnvironment(r, a.ID)
+	env, err := s.EnvironmentService().BusinessEnvironment(r, a.ID)
 	if errors.Is(err, sql.ErrNoRows) {
-		if _, explicit := requestedBusinessEnvironment(r); explicit {
-			fail(w, 403, "此页面的环境已不可访问，请重新选择环境")
+		if _, explicit := environment.RequestedBusinessEnvironment(r); explicit {
+			httpx.Fail(w, 403, "此页面的环境已不可访问，请重新选择环境")
 			return
 		}
 		if a.IsAdmin && strings.HasPrefix(r.URL.Path, menu.MenuPrefix) {
@@ -87,21 +87,21 @@ func (s *Server) serveLegacyEnvironment(w http.ResponseWriter, r *http.Request, 
 			s.writePortalLogin(w, r, httpx.PortalViewer{ID: a.ID, Username: a.Username, Name: a.Name, Role: "admin"})
 			return
 		}
-		fail(w, 403, "账号尚未获得环境授权")
+		httpx.Fail(w, 403, "账号尚未获得环境授权")
 		return
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	if !s.enforceBusinessPolicy(w, r, env, a.ID) {
+	if !s.IAMService().EnforceBusinessPolicy(w, r, env.ID, env.Role, a.ID) {
 		return
 	}
-	removePageSelector(r)
+	environment.RemovePageSelector(r)
 	// Administrative routes still re-check the member's current rights in their handler.
 	scope, err := s.legacyEnvironment(r.Context(), env.ID)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	scope.ServeHTTP(w, r)
@@ -225,7 +225,7 @@ func (s *Server) installedServer(ctx context.Context) (*Server, error) {
 	if s.legacyRoot != nil || s.options.EnvironmentDSN == "" {
 		return s, nil
 	}
-	scope, err := s.legacyEnvironment(ctx, s.legacyProject())
+	scope, err := s.legacyEnvironment(ctx, s.LegacyProject())
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +234,7 @@ func (s *Server) installedServer(ctx context.Context) (*Server, error) {
 
 // Bind external capabilities only to the environment that owns them.
 func (s *Server) environmentOptions(id string) Options {
-	if id == s.legacyProject() {
+	if id == s.LegacyProject() {
 		opts := s.options
 		opts.LegacyProject = id
 		if s.autoBoundDelivery {
@@ -283,11 +283,11 @@ func prepareEnvironmentStorage(ctx context.Context, tx *sql.Tx, id string) (stri
 }
 
 func environmentNamespace(base, id string) string {
-	return store.EnvSchemaPrefix + tokenDigest(base + "\x00" + id)[:32]
+	return store.EnvSchemaPrefix + store.TokenDigest(base + "\x00" + id)[:32]
 }
 
 func upgradeRegisteredEnvironmentStoragesTx(ctx context.Context, tx *sql.Tx) error {
-	migrations := schemaMigrations()
+	migrations := SchemaMigrations()
 	latest := migrations[len(migrations)-1].Version
 	rows, err := tx.QueryContext(ctx, "SELECT environment_id, namespace FROM env_storages WHERE schema_version < $1 ORDER BY environment_id", latest)
 	if err != nil {
@@ -332,7 +332,7 @@ func environmentStorageVersion(ctx context.Context, tx *sql.Tx, id, namespace st
 }
 
 func ensureEnvironmentStorageTx(ctx context.Context, tx *sql.Tx, id, namespace string) error {
-	migrations := schemaMigrations()
+	migrations := SchemaMigrations()
 	latest := migrations[len(migrations)-1].Version
 	prior, err := environmentStorageVersion(ctx, tx, id, namespace)
 	if err != nil || prior == latest {
@@ -358,7 +358,7 @@ func ensureEnvironmentStorageTx(ctx context.Context, tx *sql.Tx, id, namespace s
 	if _, err = tx.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS "+schema); err != nil {
 		return err
 	}
-	return withEnvironmentTables(ctx, tx, namespace, func() error {
+	return store.WithEnvironmentTables(ctx, tx, namespace, func() error {
 		for _, m := range migrations {
 			if m.Version <= prior || !m.PerEnvironment {
 				continue
@@ -371,16 +371,10 @@ func ensureEnvironmentStorageTx(ctx context.Context, tx *sql.Tx, id, namespace s
 	})
 }
 
-// Restrict unqualified legacy SQL to the requested namespace during the write,
-// then restore the caller's path before it writes any more central tables.
-func withEnvironmentTables(ctx context.Context, tx *sql.Tx, namespace string, action func() error) error {
-	return store.WithEnvironmentTables(ctx, tx, namespace, action)
-}
-
 func (s *Server) roleEnvironmentSQL(ctx context.Context, tx *sql.Tx, project string, fn func() error) error {
 	root := s.platformServer()
 	if project == "" {
-		project = root.legacyProject()
+		project = root.LegacyProject()
 	}
 	var namespace string
 	if err := tx.QueryRowContext(ctx, "SELECT namespace FROM env_storages WHERE environment_id=$1", project).Scan(&namespace); err != nil {
@@ -392,7 +386,7 @@ func (s *Server) roleEnvironmentSQL(ctx context.Context, tx *sql.Tx, project str
 func (s *Server) withEnvTablesTx(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error {
 	root := s.platformServer()
 	if project == "" {
-		project = root.legacyProject()
+		project = root.LegacyProject()
 	}
 	var namespace string
 	err := tx.QueryRowContext(ctx, "SELECT namespace FROM env_storages WHERE environment_id=$1", project).Scan(&namespace)
@@ -417,8 +411,8 @@ func (s *Server) cmdbTransferTarget(ctx context.Context, r *http.Request, reques
 		return errors.New("当前账号无权转移主机")
 	}
 	environment, app := requested, requested
-	if requested == root.legacyProject() || requested == root.legacyAppID() {
-		environment, app = root.legacyProject(), root.legacyAppID()
+	if requested == root.LegacyProject() || requested == root.LegacyAppID() {
+		environment, app = root.LegacyProject(), root.LegacyAppID()
 	}
 	// Require destination membership before opening or provisioning its data namespace.
 	var role string

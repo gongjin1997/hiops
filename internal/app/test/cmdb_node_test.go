@@ -738,7 +738,7 @@ func TestRegisteredNodeInventoryAndCMDBRescanPostgres(t *testing.T) {
 	}
 
 	mux := http.NewServeMux()
-	s.RegisterReleases(mux)
+	s.ReleaseService().RegisterRoutes(mux)
 	cmdb.Register(mux, envDB, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			r.Header.Set("ops-appid", "asset-app")
@@ -823,7 +823,7 @@ func TestIncidentEpisodeAndIsolation(t *testing.T) {
 	}
 	check := func(count int) {
 		t.Helper()
-		if e := s.SyncIncidents(ctx, "main"); e != nil {
+		if e := s.ObserveService().SyncIncidents(ctx, "main"); e != nil {
 			t.Fatal(e)
 		}
 		var actual int

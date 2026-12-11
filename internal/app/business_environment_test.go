@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"hiops/internal/delivery/wire"
+	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/web"
 )
@@ -20,9 +21,9 @@ func TestPublishedPageEnvironmentRemainsAuthorized(t *testing.T) {
 	alpha := createProjectionEnvironment(t, handler, admin, "原页甲")
 	beta := createProjectionEnvironment(t, handler, admin, "原页乙")
 	reader := grantProjectionUser(t, handler, admin, alpha, "scope-reader", "viewer")
-	identityRequest(t, handler, "PUT", testSystemEnvironments+"/"+beta+"/members/"+reader.ID, portalInput{"role": "operator"}, admin, 200, nil)
+	identityRequest(t, handler, "PUT", testSystemEnvironments+"/"+beta+"/members/"+reader.ID, httpx.PortalInput{"role": "operator"}, admin, 200, nil)
 	session := loginProjectionUser(t, handler, reader.Username)
-	identityRequest(t, handler, "POST", testNativeAPI+"/session/environment", portalInput{"environmentId": beta}, session, 200, nil)
+	identityRequest(t, handler, "POST", testNativeAPI+"/session/environment", httpx.PortalInput{"environmentId": beta}, session, 200, nil)
 
 	const origin = "https:/" + httpx.LegacyPrefix + ".invalid"
 	ref := origin + httpx.LegacyPrefix + "/cmdb/?viewEnvironment=" + url.QueryEscape(alpha)
@@ -72,7 +73,7 @@ func TestPublishedPageEnvironmentRemainsAuthorized(t *testing.T) {
 	request(profile+"?viewEnvironment=%00", session, "", "", 403)
 	request(profile+"?viewEnvironment=%ff", session, "", "", 403)
 	// The other tab's operator role cannot authorize this tab's viewer.
-	input := portalInput{"name": "scoped-environment", "version": "1.0", "type": "deploy"}
+	input := httpx.PortalInput{"name": "scoped-environment", "version": "1.0", "type": "deploy"}
 	identityRequest(t, handler, "POST", wire.Prefix+"?viewEnvironment="+alpha, input, session, 403, nil)
 	var saved struct{ Code string }
 	identityRequest(t, handler, "POST", wire.Prefix+"?viewEnvironment="+beta, input, session, 200, &saved)
@@ -91,7 +92,7 @@ func TestPublishedPageEnvironmentRemainsAuthorized(t *testing.T) {
 
 func TestPageSelectorPreservesOriginalQuery(t *testing.T) {
 	r := httptest.NewRequest("GET", httpx.LegacyPrefix+"/cmdb/api/log?q=a+b&q=a%20c&view%45nvironment=alpha&x=%2f&flag", nil)
-	removePageSelector(r)
+	environment.RemovePageSelector(r)
 	if r.URL.RawQuery != "q=a+b&q=a%20c&x=%2f&flag" || r.RequestURI != r.URL.RequestURI() {
 		t.Fatal("business query changed", r.RequestURI)
 	}

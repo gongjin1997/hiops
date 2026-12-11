@@ -54,7 +54,6 @@ test internal/web/archive_test.go
 test internal/web/site_test.go
 alias internal/agent 3
 alias internal/agent/software 1
-alias internal/app 103
 alias internal/approval 3
 alias internal/cmdb 1
 alias internal/configcenter 1
@@ -77,7 +76,7 @@ forwarder examples/scheduler 1
 forwarder internal/agent 1
 forwarder internal/agent/enroll 2
 forwarder internal/agentproto 8
-forwarder internal/app 210
+forwarder internal/app 2
 forwarder internal/approval 1
 forwarder internal/audit 2
 forwarder internal/cmdb 1

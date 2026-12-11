@@ -27,16 +27,16 @@ func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPo
 	admin := loginProjectionUser(t, h, "admin")
 
 	// 1. Save v1 (startStep named "from-v1") with declaredVars default.
-	var saveV1 portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/save", portalInput{
+	var saveV1 httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/save", httpx.PortalInput{
 		"amName":    "order-versioned",
 		"amVersion": "v1.0.0",
 		"amType":    "component",
 		"descInfo":  "initial version",
-		"declaredVars": []portalInput{
+		"declaredVars": []httpx.PortalInput{
 			{"key": "TARGET_ENV", "defaultVal": "staging-default"},
 		},
-		"steps": []portalInput{
+		"steps": []httpx.PortalInput{
 			{"stepName": "from-v1", "stepType": "startStep"},
 		},
 	}, admin, 200, &saveV1)
@@ -50,14 +50,14 @@ func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPo
 	}
 
 	// 2. Save v2 (startStep named "from-v2") on the same amId.
-	var saveV2 portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/save", portalInput{
+	var saveV2 httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/save", httpx.PortalInput{
 		"amId":      amID,
 		"amName":    "order-versioned",
 		"amVersion": "v2.0.0",
 		"amType":    "component",
 		"descInfo":  "newer version",
-		"steps": []portalInput{
+		"steps": []httpx.PortalInput{
 			{"stepName": "from-v2", "stepType": "startStep"},
 		},
 	}, admin, 200, &saveV2)
@@ -66,12 +66,12 @@ func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPo
 	}
 
 	// 3. Create a versioned group pinning v1.0.0.
-	var saveGrp portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelGroupVersion/save", portalInput{
+	var saveGrp httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelGroupVersion/save", httpx.PortalInput{
 		"groupName":    "order-release-group",
 		"groupVersion": "r1.0.0",
 		"descInfo":     "pins v1.0.0",
-		"amMembers": []portalInput{
+		"amMembers": []httpx.PortalInput{
 			{"aliaName": "m1", "amId": amID, "amVersion": "v1.0.0"},
 		},
 	}, admin, 200, &saveGrp)
@@ -82,16 +82,16 @@ func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPo
 	groupID, _ := grpData["groupId"].(string)
 
 	// 4. AssociationAppModel guard (A-02): deleting model or referenced v1.0.0 MUST fail while pinned by group.
-	var delModelBlocked portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModel/version/delete", portalInput{
+	var delModelBlocked httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModel/version/delete", httpx.PortalInput{
 		"amId": amID,
 	}, admin, 200, &delModelBlocked)
 	if delModelBlocked["code"] == "200" {
 		t.Fatalf("expected deleting referenced versioned model to be blocked, got: %+v", delModelBlocked)
 	}
 
-	var delV1Blocked portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/delete", portalInput{
+	var delV1Blocked httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/delete", httpx.PortalInput{
 		"amId":      amID,
 		"amVersion": "v1.0.0",
 	}, admin, 200, &delV1Blocked)
@@ -100,8 +100,8 @@ func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPo
 	}
 
 	// 5. Deploy EXPLICIT historical version v1.0.0 (even though latestVersion is v2.0.0!).
-	var depV1 portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", portalInput{
+	var depV1 httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", httpx.PortalInput{
 		"jobName":   "deploy-historical-v1",
 		"amId":      amID,
 		"amVersion": "v1.0.0",
@@ -125,8 +125,8 @@ func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPo
 	}
 
 	// Verify per-version deployNum incremented on v1.0.0 while v2.0.0 stays 0.
-	var qVer portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/queryVersion", portalInput{
+	var qVer httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/queryVersion", httpx.PortalInput{
 		"amId":      amID,
 		"amVersion": "v1.0.0",
 	}, admin, 200, &qVer)
@@ -136,8 +136,8 @@ func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPo
 	}
 
 	// 6. Deploy versioned group r1.0.0 and confirm it runs pinned v1.0.0 and increments group deployNum.
-	var depGrp portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelGroup/deploy", portalInput{
+	var depGrp httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelGroup/deploy", httpx.PortalInput{
 		"groupId":      groupID,
 		"groupVersion": "r1.0.0",
 		"jobName":      "group-run-r1",
@@ -148,8 +148,8 @@ func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPo
 	}
 
 	// 7. Unreferenced v2.0.0 CAN be deleted cleanly.
-	var delV2 portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/delete", portalInput{
+	var delV2 httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/delete", httpx.PortalInput{
 		"amId":      amID,
 		"amVersion": "v2.0.0",
 	}, admin, 200, &delV2)
@@ -166,8 +166,8 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 	admin := loginProjectionUser(t, h, "admin")
 
 	// 1. A-11: service/list POST/GET/PUT + Excel export preserves certReplaceTemplateId.
-	var svcOut portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/model/api/deploy/service/list", portalInput{
+	var svcOut httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/model/api/deploy/service/list", httpx.PortalInput{
 		"serviceName":           "支付服务",
 		"serviceLevel":          "1",
 		"appId":                 app,
@@ -178,7 +178,7 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 	if svcOut["code"] != "200" {
 		t.Fatalf("create service failed: %+v", svcOut)
 	}
-	var svcList portalInput
+	var svcList httpx.PortalInput
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/model/api/deploy/service/list?pageNum=1&pageSize=10&templateMatch=stack-pay", nil, admin, 200, &svcList)
 	rows, _ := svcList["data"].(map[string]any)["list"].([]any)
 	if len(rows) != 1 || rows[0].(map[string]any)["certReplaceTemplateId"] != "cert-tpl-001" {
@@ -186,8 +186,8 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 	}
 
 	// 2. A-06: Specification noticeCreate + validateDelete + deleteNotice.
-	var sp1 portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/model/api/deploy/service/specification", portalInput{
+	var sp1 httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/model/api/deploy/service/specification", httpx.PortalInput{
 		"serviceName": "支付服务", "appId": app, "templateMatch": "stack-pay", "parameterName": "PayApi",
 		"cpuApply": "500m", "cpuLimit": "1", "memoryApply": "512Mi", "memoryLimit": "1Gi", "nodeApply": 2,
 	}, admin, 200, &sp1)
@@ -197,8 +197,8 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 	}
 
 	// Save-as creates a second specificationType "高可用规格".
-	var saveAs portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/model/api/deploy/service/specification/saveas/specification", portalInput{
+	var saveAs httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/model/api/deploy/service/specification/saveas/specification", httpx.PortalInput{
 		"templateMatch": "stack-pay", "specificationType": "高可用规格",
 	}, admin, 200, &saveAs)
 	if saveAs["code"] != "200" {
@@ -206,15 +206,15 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 	}
 
 	// Deleting the ONLY enabled parameter row must be blocked by validateDelete!
-	var delLast portalInput
+	var delLast httpx.PortalInput
 	identityRequest(t, h, "DELETE", httpx.LegacyPrefix+"/model/api/deploy/service/specification?id="+sp1ID, nil, admin, 200, &delLast)
 	if delLast["code"] == "200" {
 		t.Fatalf("expected deleting last enabled spec row to be blocked, got: %+v", delLast)
 	}
 
 	// Adding a second parameter "PayWorker" must auto-clone enable_tag='0' into "高可用规格" (noticeCreate)!
-	var sp2 portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/model/api/deploy/service/specification", portalInput{
+	var sp2 httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/model/api/deploy/service/specification", httpx.PortalInput{
 		"serviceName": "支付服务", "appId": app, "templateMatch": "stack-pay", "parameterName": "PayWorker",
 		"cpuApply": "250m", "cpuLimit": "500m", "memoryApply": "256Mi", "memoryLimit": "512Mi", "nodeApply": 1,
 	}, admin, 200, &sp2)
@@ -229,7 +229,7 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 	}
 
 	// Now deleting PayWorker must cascade delete BOTH specificationTypes (deleteNotice)!
-	var del2 portalInput
+	var del2 httpx.PortalInput
 	identityRequest(t, h, "DELETE", httpx.LegacyPrefix+"/model/api/deploy/service/specification?id="+sp2ID, nil, admin, 200, &del2)
 	if del2["code"] != "200" {
 		t.Fatalf("delete spec2 failed: %+v", del2)
@@ -277,7 +277,7 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 	}
 
 	// 4. Specification comparison uses only local specification history.
-	var prevOut portalInput
+	var prevOut httpx.PortalInput
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/model/api/deploy/specification/history/mapping/prev?mapping=stack-pay", nil, admin, 200, &prevOut)
 	if prevOut["code"] != "200" {
 		t.Fatalf("expected local spec prev query to succeed, resp=%+v", prevOut)
@@ -305,8 +305,8 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 	admin := loginProjectionUser(t, h, "admin")
 
 	// 1. A-12 (Migration 99): Save LAN HTTP MinIO (SigV4) AND ObjectStore HTTPS (SigV2) side-by-side.
-	var minioOut portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/foundation/api/obsconfig/save", portalInput{
+	var minioOut httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/foundation/api/obsconfig/save", httpx.PortalInput{
 		"name":             "lan-minio-v4",
 		"host":             "http://192.168.10.20:9000",
 		"signatureVersion": "v4",
@@ -323,8 +323,8 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 	}
 
 	// HTTP must STILL be rejected for SigV2 object storage!
-	var sigV2HTTPBad portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/foundation/api/obsconfig/save", portalInput{
+	var sigV2HTTPBad httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/foundation/api/obsconfig/save", httpx.PortalInput{
 		"name":             "sigv2-http-bad",
 		"host":             "http://192.168.10.21:9000",
 		"signatureVersion": "v2",
@@ -336,8 +336,8 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 	}
 
 	// 2. A-13 / C-class: audit_platform_logs detail.params redacts sensitive keys + encrypts with AESGCM + decrypts on read!
-	var addLog portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/system/api/operationLogManager/add", portalInput{
+	var addLog httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/system/api/operationLogManager/add", httpx.PortalInput{
 		"operation": "abcd-secret-test",
 		"method":    httpx.LegacyPrefix + "/test@POST",
 		"params":    `{"user":"alice","password":"super-secret-value","accessKeyId":"AKIA12345","nested":{"token":"tok-999"}}`,
@@ -356,7 +356,7 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 	if strings.Contains(rawStoredParams, "super-secret-value") || strings.Contains(rawStoredParams, "tok-999") {
 		t.Fatal("raw encrypted DB params leaked plaintext secret!")
 	}
-	var listLog portalInput
+	var listLog httpx.PortalInput
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/operationLogManager?operation=abcd-secret-test&pageNum=1&pageSize=5", nil, admin, 200, &listLog)
 	logRows, _ := listLog["list"].([]any)
 	if len(logRows) != 1 {
@@ -374,8 +374,8 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 	if err := outbound.CheckOutboundURLPolicy(context.Background(), "file:///etc/passwd"); err == nil {
 		t.Fatal("expected file:// scheme to be blocked by CheckOutboundURLPolicy")
 	}
-	var regMetaErr portalInput
-	identityRequest(t, h, "PUT", httpx.LegacyPrefix+"/api/v1/system/environments/default/registry", portalInput{
+	var regMetaErr httpx.PortalInput
+	identityRequest(t, h, "PUT", httpx.LegacyPrefix+"/api/v1/system/environments/default/registry", httpx.PortalInput{
 		"revision":          0,
 		"url":               "http://169.254.169.254",
 		"namespace":         "library",
@@ -414,8 +414,8 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 	}
 
 	// 5. C-class negative checks: opsFile execCommand rejects SSH password payload (HTTP 422 code 201), opsSalt rejects basement.
-	var execBad portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsFile/api/fileManager/execCommand", portalInput{
+	var execBad httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsFile/api/fileManager/execCommand", httpx.PortalInput{
 		"ip": "10.0.0.1", "user": "root", "pwd": "password123", "command": "id",
 	}, admin, 422, &execBad)
 	if execBad["code"] != "201" {

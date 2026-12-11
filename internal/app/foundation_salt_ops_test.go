@@ -22,6 +22,8 @@ import (
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
+	"hiops/internal/node/saltjob"
+	"hiops/internal/release"
 )
 
 func isolateSaltTestCA(t *testing.T, name string) bool {
@@ -260,13 +262,13 @@ func TestFoundationSaltScriptAndPushEndToEndPostgres(t *testing.T) {
 	// Register an approved script in ops_script_t.
 	scriptBody := "echo ENV=$APP_ENV\n"
 	if _, err := envDB.Exec(`INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,created_by,created_date,last_updated_by,last_updated_date,approved_by,approved_at)
- VALUES('scr-1',$1,'deploy-check','shell',$2,$3,'approved','initial-admin',now(),'initial-admin',now(),'initial-admin',now())`, app, scriptBody, releaseHash([]byte(scriptBody))); err != nil {
+ VALUES('scr-1',$1,'deploy-check','shell',$2,$3,'approved','initial-admin',now(),'initial-admin',now(),'initial-admin',now())`, app, scriptBody, release.ReleaseHash([]byte(scriptBody))); err != nil {
 		t.Fatal(err)
 	}
 
-	post := func(path string, body any) portalInput {
+	post := func(path string, body any) httpx.PortalInput {
 		t.Helper()
-		var out portalInput
+		var out httpx.PortalInput
 		identityRequest(t, h, "POST", path, body, admin, 200, &out)
 		return out
 	}
@@ -282,7 +284,7 @@ func TestFoundationSaltScriptAndPushEndToEndPostgres(t *testing.T) {
 	}
 	checkJob := res["data"].(string)
 	for range 4 {
-		if _, err := s.processFoundationSaltOp(t.Context()); err != nil {
+		if _, err := s.ProcessFoundationSaltOp(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		_, _ = envDB.Exec(`UPDATE node_basic_salt_ops SET next_attempt=clock_timestamp()-interval '1 second' WHERE phase<>'finished'`)
@@ -309,7 +311,7 @@ func TestFoundationSaltScriptAndPushEndToEndPostgres(t *testing.T) {
 	}
 	scriptJob := res["data"].(string)
 	for range 4 {
-		if _, err := s.processFoundationSaltOp(t.Context()); err != nil {
+		if _, err := s.ProcessFoundationSaltOp(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		_, _ = envDB.Exec(`UPDATE node_basic_salt_ops SET next_attempt=clock_timestamp()-interval '1 second' WHERE phase<>'finished'`)
@@ -337,7 +339,7 @@ func TestFoundationSaltScriptAndPushEndToEndPostgres(t *testing.T) {
 	}
 	pushJob := res["data"].(string)
 	for range 3 {
-		if _, err := s.processFoundationSaltOp(t.Context()); err != nil {
+		if _, err := s.ProcessFoundationSaltOp(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -398,8 +400,8 @@ func TestOriginalSaltOpsAndHistoricalJIDPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var loginOut portalInput
-	identityRequest(t, h, "POST", originalSaltAPI+"/login", portalInput{"type": "salt", "hostList": []string{"salt-api-host"}}, admin, 200, &loginOut)
+	var loginOut httpx.PortalInput
+	identityRequest(t, h, "POST", saltjob.OriginalSaltAPI+"/login", httpx.PortalInput{"type": "salt", "hostList": []string{"salt-api-host"}}, admin, 200, &loginOut)
 	entry := loginOut["return"].([]any)[0].(map[string]any)
 	token := entry["token"].(string)
 	rawPerms := entry["perms"].([]any)
@@ -414,8 +416,8 @@ func TestOriginalSaltOpsAndHistoricalJIDPostgres(t *testing.T) {
 	}
 
 	// 1. cmd.script sync
-	var syncOut portalInput
-	identityRequest(t, h, "POST", originalSaltAPI, portalInput{
+	var syncOut httpx.PortalInput
+	identityRequest(t, h, "POST", saltjob.OriginalSaltAPI, httpx.PortalInput{
 		"type": "salt", "client": "local", "fun": "cmd.script", "tgt": []string{"salt-api-host"},
 		"arg": []string{scriptSrc, "arg1"}, "token": token,
 	}, admin, 200, &syncOut)
@@ -425,8 +427,8 @@ func TestOriginalSaltOpsAndHistoricalJIDPostgres(t *testing.T) {
 	}
 
 	// 2. cmd.script async + worker + jobs.lookup_jid
-	var asyncOut portalInput
-	identityRequest(t, h, "POST", originalSaltAPI, portalInput{
+	var asyncOut httpx.PortalInput
+	identityRequest(t, h, "POST", saltjob.OriginalSaltAPI, httpx.PortalInput{
 		"type": "salt", "client": "local_async", "fun": "cmd.script", "tgt": []string{"salt-api-host"},
 		"arg": []string{scriptSrc, "arg2"}, "token": token,
 	}, admin, 200, &asyncOut)
@@ -435,8 +437,8 @@ func TestOriginalSaltOpsAndHistoricalJIDPostgres(t *testing.T) {
 		_, _ = s.processOriginalSaltOp(t.Context())
 		_, _ = envDB.Exec(`UPDATE node_salt_op_targets SET next_attempt=clock_timestamp()-interval '1 second' WHERE job=$1`, scriptJID)
 	}
-	var lookupOut portalInput
-	identityRequest(t, h, "POST", originalSaltAPI, portalInput{
+	var lookupOut httpx.PortalInput
+	identityRequest(t, h, "POST", saltjob.OriginalSaltAPI, httpx.PortalInput{
 		"type": "salt", "client": "runner", "fun": "jobs.lookup_jid", "jid": scriptJID, "token": token,
 	}, admin, 200, &lookupOut)
 	asyncHost := lookupOut["return"].([]any)[0].(map[string]any)["salt-api-host"].(map[string]any)
@@ -445,8 +447,8 @@ func TestOriginalSaltOpsAndHistoricalJIDPostgres(t *testing.T) {
 	}
 
 	// 3. cp.push async + worker + jobs.lookup_jid
-	var pushOut portalInput
-	identityRequest(t, h, "POST", originalSaltAPI, portalInput{
+	var pushOut httpx.PortalInput
+	identityRequest(t, h, "POST", saltjob.OriginalSaltAPI, httpx.PortalInput{
 		"type": "salt", "client": "local_async", "fun": "cp.push", "tgt": []string{"salt-api-host"},
 		"arg": []string{fileDest}, "token": token,
 	}, admin, 200, &pushOut)
@@ -455,7 +457,7 @@ func TestOriginalSaltOpsAndHistoricalJIDPostgres(t *testing.T) {
 		_, _ = s.processOriginalSaltOp(t.Context())
 		_, _ = envDB.Exec(`UPDATE node_salt_op_targets SET next_attempt=clock_timestamp()-interval '1 second' WHERE job=$1`, pushJID)
 	}
-	identityRequest(t, h, "POST", originalSaltAPI, portalInput{
+	identityRequest(t, h, "POST", saltjob.OriginalSaltAPI, httpx.PortalInput{
 		"type": "salt", "client": "runner", "fun": "jobs.lookup_jid", "jid": pushJID, "token": token,
 	}, admin, 200, &lookupOut)
 	if lookupOut["return"].([]any)[0].(map[string]any)["salt-api-host"] != true {
@@ -463,15 +465,15 @@ func TestOriginalSaltOpsAndHistoricalJIDPostgres(t *testing.T) {
 	}
 
 	// 4. file.chown & file.set_mode on registered destination only
-	var attrOut portalInput
-	identityRequest(t, h, "POST", originalSaltAPI, portalInput{
+	var attrOut httpx.PortalInput
+	identityRequest(t, h, "POST", saltjob.OriginalSaltAPI, httpx.PortalInput{
 		"type": "salt", "client": "local", "fun": "file.chown", "tgt": []string{"salt-api-host"},
 		"arg": []string{fileDest, "appuser", "appgrp"}, "token": token,
 	}, admin, 200, &attrOut)
 	if attrOut["return"].([]any)[0].(map[string]any)["salt-api-host"] != true {
 		t.Fatalf("file.chown: %+v", attrOut)
 	}
-	identityRequest(t, h, "POST", originalSaltAPI, portalInput{
+	identityRequest(t, h, "POST", saltjob.OriginalSaltAPI, httpx.PortalInput{
 		"type": "salt", "client": "local", "fun": "file.set_mode", "tgt": []string{"salt-api-host"},
 		"arg": []string{fileDest, "0640"}, "token": token,
 	}, admin, 200, &attrOut)
@@ -479,7 +481,7 @@ func TestOriginalSaltOpsAndHistoricalJIDPostgres(t *testing.T) {
 		t.Fatalf("file.set_mode: %+v", attrOut)
 	}
 	// Unregistered destination rejected with 403!
-	identityRequest(t, h, "POST", originalSaltAPI, portalInput{
+	identityRequest(t, h, "POST", saltjob.OriginalSaltAPI, httpx.PortalInput{
 		"type": "salt", "client": "local", "fun": "file.set_mode", "tgt": []string{"salt-api-host"},
 		"arg": []string{"/etc/passwd", "0640"}, "token": token,
 	}, admin, 403, nil)

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"hiops/internal/delivery/wire"
+	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 )
@@ -48,8 +49,8 @@ func TestV535SpecificationsHistorySwitchExpansionAndOpLogPostgres(t *testing.T) 
 	}
 
 	// 1. Create a default specification.
-	var createOut portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/model/api/deploy/service/specification", portalInput{
+	var createOut httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/model/api/deploy/service/specification", httpx.PortalInput{
 		"serviceName":   "订单服务",
 		"appId":         app,
 		"templateMatch": "stack-order",
@@ -70,8 +71,8 @@ func TestV535SpecificationsHistorySwitchExpansionAndOpLogPostgres(t *testing.T) 
 	}
 
 	// 2. Update specification (records 'update' history).
-	var putOut portalInput
-	identityRequest(t, h, "PUT", httpx.LegacyPrefix+"/model/api/deploy/service/specification", portalInput{
+	var putOut httpx.PortalInput
+	identityRequest(t, h, "PUT", httpx.LegacyPrefix+"/model/api/deploy/service/specification", httpx.PortalInput{
 		"id":            specID,
 		"serviceName":   "订单服务",
 		"appId":         app,
@@ -89,14 +90,14 @@ func TestV535SpecificationsHistorySwitchExpansionAndOpLogPostgres(t *testing.T) 
 	}
 
 	// 3. Save-as a new specificationType '高可用规格' (cloned as enableTag='0', records 'saveas' history).
-	var saveAsOut portalInput
+	var saveAsOut httpx.PortalInput
 	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/model/api/deploy/service/specification/saveas/specification?templateMatch=stack-order&specificationType=%E9%AB%98%E5%8F%AF%E7%94%A8%E8%A7%84%E6%A0%BC", nil, admin, 200, &saveAsOut)
 	if saveAsOut["code"] != "200" {
 		t.Fatalf("saveAsSpecification failed: %+v", saveAsOut)
 	}
 
 	// Verify list returns specificationTypeList with both types.
-	var listOut portalInput
+	var listOut httpx.PortalInput
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/model/api/deploy/service/specification?templateMatch=stack-order", nil, admin, 200, &listOut)
 	if listOut["code"] != "200" {
 		t.Fatalf("listSpecifications failed: %+v", listOut)
@@ -112,15 +113,15 @@ func TestV535SpecificationsHistorySwitchExpansionAndOpLogPostgres(t *testing.T) 
 	}
 
 	// 4. Reject deleting active '默认规格'.
-	var badDel portalInput
+	var badDel httpx.PortalInput
 	identityRequest(t, h, "DELETE", httpx.LegacyPrefix+"/model/api/deploy/service/specification/delete/specification?templateMatch=stack-order&specificationType=%E9%BB%98%E8%AE%A4%E8%A7%84%E6%A0%BC", nil, admin, 200, &badDel)
 	if badDel["code"] == "200" {
 		t.Fatalf("expected deleting active specification type to fail, got: %+v", badDel)
 	}
 
 	// 5. Switch active specification to '高可用规格'.
-	var chgOut portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/model/api/deploy/service/specification/change/specification", portalInput{
+	var chgOut httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/model/api/deploy/service/specification/change/specification", httpx.PortalInput{
 		"templateMatch":     "stack-order",
 		"specificationType": "高可用规格",
 	}, admin, 200, &chgOut)
@@ -129,7 +130,7 @@ func TestV535SpecificationsHistorySwitchExpansionAndOpLogPostgres(t *testing.T) 
 	}
 
 	// 6. Verify 535 GET /view returns active specification parameters AND legacy POST /view still works.
-	var getViewOut portalInput
+	var getViewOut httpx.PortalInput
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/model/api/deploy/service/specification/view?templateMatch=stack-order", nil, admin, 200, &getViewOut)
 	if getViewOut["code"] != "200" {
 		t.Fatalf("GET /view failed: %+v", getViewOut)
@@ -140,14 +141,14 @@ func TestV535SpecificationsHistorySwitchExpansionAndOpLogPostgres(t *testing.T) 
 	}
 
 	// 7. Delete now-inactive '默认规格' (records 'delete_type' history).
-	var delTypeOut portalInput
+	var delTypeOut httpx.PortalInput
 	identityRequest(t, h, "DELETE", httpx.LegacyPrefix+"/model/api/deploy/service/specification/delete/specification?templateMatch=stack-order&specificationType=%E9%BB%98%E8%AE%A4%E8%A7%84%E6%A0%BC", nil, admin, 200, &delTypeOut)
 	if delTypeOut["code"] != "200" {
 		t.Fatalf("delete inactive specificationType failed: %+v", delTypeOut)
 	}
 
 	// 8. Query paginated specification history.
-	var histOut portalInput
+	var histOut httpx.PortalInput
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/model/api/deploy/specification/history?pageNum=1&pageSize=20&templateMatch=stack-order", nil, admin, 200, &histOut)
 	if histOut["code"] != "200" {
 		t.Fatalf("query specification history failed: %+v", histOut)
@@ -159,7 +160,7 @@ func TestV535SpecificationsHistorySwitchExpansionAndOpLogPostgres(t *testing.T) 
 	}
 
 	// 9. Query mapping/prev.
-	var prevOut portalInput
+	var prevOut httpx.PortalInput
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/model/api/deploy/specification/history/mapping/prev?mapping=stack-order", nil, admin, 200, &prevOut)
 	if prevOut["code"] != "200" {
 		t.Fatalf("prev mapping query failed: %+v", prevOut)
@@ -170,7 +171,7 @@ func TestV535SpecificationsHistorySwitchExpansionAndOpLogPostgres(t *testing.T) 
 	}
 
 	// 10. Query expansion IaC templates.
-	var expOut portalInput
+	var expOut httpx.PortalInput
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/model/api/deploy/expansion/iac/template/query?nameStrs=stack-order", nil, admin, 200, &expOut)
 	if expOut["code"] != "200" {
 		t.Fatalf("expansion query failed: %+v", expOut)
@@ -181,8 +182,8 @@ func TestV535SpecificationsHistorySwitchExpansionAndOpLogPostgres(t *testing.T) 
 	}
 
 	// 11. POST system operationLogManager/add + verify queryable.
-	var addLogOut portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/system/api/operationLogManager/add", portalInput{
+	var addLogOut httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/system/api/operationLogManager/add", httpx.PortalInput{
 		"operation": "v535.spec.switch",
 		"method":    "DeployServiceSpecificationController.changeSpecification",
 		"params":    `{"templateMatch":"stack-order","specificationType":"高可用规格"}`,
@@ -192,7 +193,7 @@ func TestV535SpecificationsHistorySwitchExpansionAndOpLogPostgres(t *testing.T) 
 		t.Fatalf("addOperationLog failed: %+v", addLogOut)
 	}
 
-	var queryLogOut portalInput
+	var queryLogOut httpx.PortalInput
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/operationLogManager?operation=v535.spec.switch&pageNum=1&pageSize=10", nil, admin, 200, &queryLogOut)
 	if queryLogOut["status"] != "0000" || queryLogOut["total"] != float64(1) {
 		t.Fatalf("expected 1 queried operation log, got: %+v", queryLogOut)
@@ -265,8 +266,8 @@ func TestV535ThirdPartyKittingMinIOSigV4AndEnvRegistryPrivateTLSPostgres(t *test
 		t.Fatal(err)
 	}
 
-	var resolveOut portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/model/api/project/manage/resolve", portalInput{
+	var resolveOut httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/model/api/project/manage/resolve", httpx.PortalInput{
 		"projectId": "proj-v535-1",
 		"version":   version,
 		"jsonPath":  version + "/kitting.json",
@@ -291,8 +292,8 @@ func TestV535ThirdPartyKittingMinIOSigV4AndEnvRegistryPrivateTLSPostgres(t *test
 
 	// Verify Migration 97 allowInsecureHttp persistence on environment registry API.
 	regPath := testSystemEnvironments + "/main/registry"
-	var regView registrySettingsView
-	identityRequest(t, h, "PUT", regPath, portalInput{
+	var regView environment.RegistrySettingsView
+	identityRequest(t, h, "PUT", regPath, httpx.PortalInput{
 		"url":               "http://192.168.2.162:5000",
 		"namespace":         "hiops",
 		"mode":              "anonymous",
@@ -303,7 +304,7 @@ func TestV535ThirdPartyKittingMinIOSigV4AndEnvRegistryPrivateTLSPostgres(t *test
 		t.Fatalf("expected allowInsecureHttp=true on save response, got: %+v", regView)
 	}
 
-	var getReg registrySettingsView
+	var getReg environment.RegistrySettingsView
 	identityRequest(t, h, "GET", regPath, nil, admin, 200, &getReg)
 	if !getReg.AllowInsecureHTTP {
 		t.Fatalf("expected allowInsecureHttp=true on reload, got: %+v", getReg)

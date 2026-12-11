@@ -16,30 +16,31 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/node"
 	"hiops/internal/node/salt"
+	"hiops/internal/node/saltjob"
 )
 
 func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 	srv, handler := projectionServer(t, Options{Delivery: wire.Options{CredentialKey: strings.Repeat("36", 32)}})
 	cookie := loginProjectionUser(t, handler, "admin")
-	browser := httptest.NewRequest("POST", originalSaltAPI, nil)
+	browser := httptest.NewRequest("POST", saltjob.OriginalSaltAPI, nil)
 	browser.AddCookie(cookie)
-	actor, err := srv.sessionActor(browser)
+	actor, err := srv.IAMService().SessionActor(browser)
 	if err != nil {
 		t.Fatal(err)
 	}
 	request := func(key string) *http.Request {
-		r := httptest.NewRequest("POST", originalSaltAPI, nil).WithContext(t.Context())
+		r := httptest.NewRequest("POST", saltjob.OriginalSaltAPI, nil).WithContext(t.Context())
 		r.AddCookie(cookie)
 		r.SetPathValue("project", "main")
 		r.Header.Set("userid", actor.ID)
-		r.Header.Set("ops-appid", srv.legacyAppID())
+		r.Header.Set("ops-appid", srv.LegacyAppID())
 		r.Header.Set("X-HiOPS-Role", "admin")
 		if key != "" {
 			r.Header.Set("Idempotency-Key", key)
 		}
 		return r
 	}
-	configure := func(method, path string, body portalInput) portalInput {
+	configure := func(method, path string, body httpx.PortalInput) httpx.PortalInput {
 		t.Helper()
 		raw, _ := json.Marshal(body)
 		r := httptest.NewRequest(method, path, bytes.NewReader(raw)).WithContext(t.Context())
@@ -47,35 +48,35 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 		r.AddCookie(cookie)
 		out := httptest.NewRecorder()
 		handler.ServeHTTP(out, r)
-		var result portalInput
+		var result httpx.PortalInput
 		if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &result) != nil || !(result["code"] == "200" || path == httpx.LegacyPrefix+"/cmdb/api/host/report" && result["ret"] == float64(0)) {
 			t.Fatalf("%s %s %d %s", method, path, out.Code, out.Body)
 		}
 		return result
 	}
-	master := configure("POST", salt.MasterConfigPath+"/saveSaltMaster", portalInput{"masterApi": "https://127.0.0.1:1", "masterIp": "127.0.0.1", "username": "site-proof", "password": "fixture-private"})
+	master := configure("POST", salt.MasterConfigPath+"/saveSaltMaster", httpx.PortalInput{"masterApi": "https://127.0.0.1:1", "masterIp": "127.0.0.1", "username": "site-proof", "password": "fixture-private"})
 	id := master["data"].(map[string]any)["id"]
 	create := func(name, address string) (string, string) {
-		env := configure("POST", httpx.LegacyPrefix+"/cmdb/api/host/report", portalInput{"host_name": name, "host_innerip": address, "pip": "1"})
+		env := configure("POST", httpx.LegacyPrefix+"/cmdb/api/host/report", httpx.PortalInput{"host_name": name, "host_innerip": address, "pip": "1"})
 		asset := env["data"].([]any)[0].(map[string]any)["id"].(string)
-		grant := configure("PUT", salt.SaltMinionBindingPath, portalInput{"assetId": asset, "masterId": id, "minionId": name, "expectedVersion": ""})
+		grant := configure("PUT", salt.SaltMinionBindingPath, httpx.PortalInput{"assetId": asset, "masterId": id, "minionId": name, "expectedVersion": ""})
 		return asset, grant["data"].(map[string]any)["bindingVersion"].(string)
 	}
 	first, grant := create("worker-a", "192.0.2.76")
 	secondAsset, other := create("worker-b", "192.0.2.77")
 	const source = "salt://file/application/worker.conf"
 	const destination = "/opt/hiops/files/application/worker.conf"
-	rule := portalInput{"assetId": first, "bindingVersion": grant, "source": source, "destination": destination, "sha256": strings.Repeat("a", 64), "expectedVersion": ""}
+	rule := httpx.PortalInput{"assetId": first, "bindingVersion": grant, "source": source, "destination": destination, "sha256": strings.Repeat("a", 64), "expectedVersion": ""}
 	saved := configure("PUT", salt.SaltMinionFilesPath, rule)
 	version := saved["data"].(map[string]any)["ruleVersion"].(string)
-	scope := saltScope{External: map[string]int64{grant: 1, other: 1}}
+	scope := node.SaltScope{External: map[string]int64{grant: 1, other: 1}}
 	mainScope, err := srv.legacyEnvironment(t.Context(), srv.LegacyProject())
 	if err != nil {
 		t.Fatal(err)
 	}
 	envDB := mainScope.db
-	a := mainScope.server.newOriginalAgentAPI()
-	input := saltActionInput{Client: "local_async", Function: "cp.get_file", Args: []string{source, destination}, Targets: json.RawMessage(`["worker-a","worker-b"]`)}
+	a := mainScope.server.NodeService().NewOriginalAgentAPI()
+	input := node.SaltActionInput{Client: "local_async", Function: "cp.get_file", Args: []string{source, destination}, Targets: json.RawMessage(`["worker-a","worker-b"]`)}
 	if _, err := a.SubmitSaltFile(request("mixed"), scope, input); err == nil {
 		t.Fatal("admitted a mixed set without a file rule for worker-b")
 	}
@@ -101,7 +102,7 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 				result <- submission{err: e}
 				return
 			}
-			result <- submission{id: out["return"].([]portalInput)[0]["jid"].(string)}
+			result <- submission{id: out["return"].([]httpx.PortalInput)[0]["jid"].(string)}
 		}()
 	}
 	var jid string
@@ -118,7 +119,7 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 	if _, err = a.SubmitSaltFile(request("same-operation"), scope, createParents); err == nil {
 		t.Fatal("same key reused with a different directory creation intent")
 	} else {
-		var rejected *releaseError
+		var rejected *httpx.ReleaseError
 		if !errors.As(err, &rejected) || rejected.Status != 409 {
 			t.Fatalf("changed intent must conflict: %v", err)
 		}
@@ -128,31 +129,31 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 	if _, err = a.SubmitSaltFile(request("unsupported"), scope, unsupported); err == nil {
 		t.Fatal("unexpected third argument admitted")
 	}
-	lookup := func(id string) portalInput {
+	lookup := func(id string) httpx.PortalInput {
 		t.Helper()
-		out, e := a.LookupSaltFile(request(""), scope, saltActionInput{Client: "runner", Function: "jobs.lookup_jid", Args: []string{id}})
+		out, e := a.LookupSaltFile(request(""), scope, node.SaltActionInput{Client: "runner", Function: "jobs.lookup_jid", Args: []string{id}})
 		if e != nil {
 			t.Fatal(e)
 		}
 		return out
 	}
 	pending := lookup(jid)
-	if len(pending["return"].([]portalInput)[0]) != 0 || pending["jobs"].(portalInput)["worker-a"].(portalInput)["state"] != "pending" {
+	if len(pending["return"].([]httpx.PortalInput)[0]) != 0 || pending["jobs"].(httpx.PortalInput)["worker-a"].(httpx.PortalInput)["state"] != "pending" {
 		t.Fatal(pending)
 	}
-	if len(lookup(strings.Repeat("0", 32))["jobs"].(portalInput)) != 0 {
+	if len(lookup(strings.Repeat("0", 32))["jobs"].(httpx.PortalInput)) != 0 {
 		t.Fatal("unknown JID returned targets")
 	}
-	if _, e := a.LookupSaltFile(request(""), saltScope{External: map[string]int64{other: 1}}, saltActionInput{JID: jid}); e == nil {
+	if _, e := a.LookupSaltFile(request(""), node.SaltScope{External: map[string]int64{other: 1}}, node.SaltActionInput{JID: jid}); e == nil {
 		t.Fatal("unrelated target ticket read a job")
 	}
 	next, e := a.SubmitSaltFile(request("second"), scope, createParents)
 	if e != nil {
 		t.Fatal(e)
 	}
-	secondID := next["return"].([]portalInput)[0]["jid"].(string)
+	secondID := next["return"].([]httpx.PortalInput)[0]["jid"].(string)
 	repeated, e := a.SubmitSaltFile(request("second"), scope, createParents)
-	if e != nil || repeated["return"].([]portalInput)[0]["jid"] != secondID {
+	if e != nil || repeated["return"].([]httpx.PortalInput)[0]["jid"] != secondID {
 		t.Fatalf("third argument was not idempotent: %v %v", repeated, e)
 	}
 	w, e := srv.claimSaltFile(t.Context())
@@ -180,9 +181,9 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 		t.Fatal(e)
 	}
 	result0 := lookup(jid)
-	if result0["jobs"].(portalInput)["worker-a"].(portalInput)["state"] != "unknown" ||
-		!strings.HasPrefix(result0["return"].([]portalInput)[0]["worker-a"].(string), "salt请求失败：error: ") ||
-		result0["jobs"].(portalInput)["worker-a"].(portalInput)["reason"] != outcome.Reason() {
+	if result0["jobs"].(httpx.PortalInput)["worker-a"].(httpx.PortalInput)["state"] != "unknown" ||
+		!strings.HasPrefix(result0["return"].([]httpx.PortalInput)[0]["worker-a"].(string), "salt请求失败：error: ") ||
+		result0["jobs"].(httpx.PortalInput)["worker-a"].(httpx.PortalInput)["reason"] != outcome.Reason() {
 		t.Fatal(result0)
 	}
 	second, e := srv.claimSaltFile(t.Context())
@@ -203,8 +204,8 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 		t.Fatal(e)
 	}
 	failed := lookup(secondID)
-	if failed["jobs"].(portalInput)["worker-a"].(portalInput)["state"] != "failed" ||
-		failed["return"].([]portalInput)[0]["worker-a"] != "salt请求失败：error: "+outcome.Reason() {
+	if failed["jobs"].(httpx.PortalInput)["worker-a"].(httpx.PortalInput)["state"] != "failed" ||
+		failed["return"].([]httpx.PortalInput)[0]["worker-a"] != "salt请求失败：error: "+outcome.Reason() {
 		t.Fatal(failed)
 	}
 	if _, e = a.SubmitSaltFile(request("stale"), scope, input); e == nil {
@@ -215,7 +216,7 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 		t.Fatal("same key rebound to a new authorized file revision")
 	}
 	countJobs(2)
-	configure("PUT", salt.SaltMinionFilesPath, portalInput{
+	configure("PUT", salt.SaltMinionFilesPath, httpx.PortalInput{
 		"assetId": secondAsset, "bindingVersion": other, "source": source, "destination": destination,
 		"sha256": strings.Repeat("a", 64), "expectedVersion": "",
 	})
@@ -224,7 +225,7 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	batchID := batch["return"].([]portalInput)[0]["jid"].(string)
+	batchID := batch["return"].([]httpx.PortalInput)[0]["jid"].(string)
 	history := configure("GET", salt.SaltMinionFilesPath+"?assetId="+secondAsset, nil)
 	recent := history["data"].(map[string]any)["recentJobs"].([]any)
 	if len(recent) != 1 || recent[0].(map[string]any)["jid"] != batchID {
@@ -233,8 +234,8 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 	// Exercise the parameters sent by the Minion page, including its binding
 	// version. A scoped lookup of a batch discloses only the selected host.
 	r := request("")
-	proof := a.SaltProof(r, time.Now().Unix()+120, saltScope{External: map[string]int64{other: 1}}.Encode())
-	raw, err := json.Marshal(portalInput{"type": "salt", "client": "runner", "fun": "jobs.lookup_jid",
+	proof := a.SaltProof(r, time.Now().Unix()+120, node.SaltScope{External: map[string]int64{other: 1}}.Encode())
+	raw, err := json.Marshal(httpx.PortalInput{"type": "salt", "client": "runner", "fun": "jobs.lookup_jid",
 		"jid": batchID, "expectedBindingVersion": other})
 	if err != nil {
 		t.Fatal(err)

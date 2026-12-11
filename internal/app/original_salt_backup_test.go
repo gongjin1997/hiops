@@ -8,13 +8,14 @@ import (
 	"strings"
 	"testing"
 
+	"hiops/internal/httpx"
 	"hiops/internal/node"
 	"hiops/internal/node/salt"
 )
 
 func TestSaltFileBackupClaimScopeAndWorkerPostgres(t *testing.T) {
 	f := newLifecycleDBFixture(t)
-	app := f.server.legacyAppID()
+	app := f.server.LegacyAppID()
 	const host, asset = "backup-host", "asset-backup"
 	const origin, source = "/opt/hiops/files/worker.conf", "salt://file/worker.conf"
 	const version = origin + ".20260228102030"
@@ -30,20 +31,20 @@ func TestSaltFileBackupClaimScopeAndWorkerPostgres(t *testing.T) {
 	if err := mainEnvDB(t, f.server).QueryRow("SELECT grant_id::text FROM node_salt_minion_bindings WHERE asset_id=$1", asset).Scan(&grant); err != nil {
 		t.Fatal(err)
 	}
-	api := f.envServer().newOriginalAgentAPI()
-	scope := saltScope{External: map[string]int64{grant: 1}}
-	files, err := api.ReadSaltFilePresence(f.browser(), scope, []saltPresenceTarget{node.NewSaltPresenceTarget(host)}, origin)
+	api := f.envServer().NodeService().NewOriginalAgentAPI()
+	scope := node.SaltScope{External: map[string]int64{grant: 1}}
+	files, err := api.ReadSaltFilePresence(f.browser(), scope, []node.SaltPresenceTarget{node.NewSaltPresenceTarget(host)}, origin)
 	if err != nil || len(files) != 1 {
 		t.Fatalf("read authorized rule: %v", err)
 	}
 	file := files[0]
-	var httpErr *releaseError
+	var httpErr *httpx.ReleaseError
 	if _, err := api.BackupSaltTarget(f.browser(), scope, file, origin, version, true); !errors.As(err, &httpErr) || httpErr.Status != 404 {
 		t.Fatalf("verification without a receipt must never create one: %v", err)
 	}
 	const clients = 8
 	type claim struct {
-		row saltBackupReceipt
+		row node.SaltBackupReceipt
 		err error
 	}
 	claims := make(chan claim, clients)
@@ -74,7 +75,7 @@ func TestSaltFileBackupClaimScopeAndWorkerPostgres(t *testing.T) {
 	if err != nil || again.Created() || again.Digest() != digest || again.Claim() != owner {
 		t.Fatal("replay replaced the original checksum", again, err)
 	}
-	ruleHTTP := func(method, path string, body portalInput) portalInput {
+	ruleHTTP := func(method, path string, body httpx.PortalInput) httpx.PortalInput {
 		t.Helper()
 		raw, _ := json.Marshal(body)
 		r := httptest.NewRequest(method, salt.SaltMinionFilesPath+path, bytes.NewReader(raw))
@@ -82,17 +83,17 @@ func TestSaltFileBackupClaimScopeAndWorkerPostgres(t *testing.T) {
 		r.AddCookie(f.cookie)
 		w := httptest.NewRecorder()
 		f.handler.ServeHTTP(w, r)
-		var data portalInput
+		var data httpx.PortalInput
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &data) != nil {
 			t.Fatal(w.Code, w.Body)
 		}
 		return data
 	}
-	collision := ruleHTTP("PUT", "", portalInput{"assetId": asset, "bindingVersion": grant, "expectedVersion": "", "source": source, "destination": version, "sha256": digest})
+	collision := ruleHTTP("PUT", "", httpx.PortalInput{"assetId": asset, "bindingVersion": grant, "expectedVersion": "", "source": source, "destination": version, "sha256": digest})
 	if collision["code"] != "201" {
 		t.Fatal("reserved backup could become a regular delivery destination", collision)
 	}
-	input := saltActionInput{Function: "cp.get_file", Client: "local_async", Targets: json.RawMessage(`["backup-host"]`), Args: []string{source, origin}}
+	input := node.SaltActionInput{Function: "cp.get_file", Client: "local_async", Targets: json.RawMessage(`["backup-host"]`), Args: []string{source, origin}}
 	if _, err := api.SubmitSaltFile(f.browser(), scope, input); err != nil {
 		t.Fatal(err)
 	}

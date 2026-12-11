@@ -2146,7 +2146,7 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 		t.Fatalf("start workflow run unexpected HTTP %d: %s", runWF.Code, runWF.Body.String())
 	}
 	_ = json.Unmarshal(runWF.Body.Bytes(), &wfCreated)
-	if err := s.AdvanceFlow(t.Context(), "main", wfCreated.ID); err != nil {
+	if err := s.FlowService().AdvanceFlow(t.Context(), "main", wfCreated.ID); err != nil {
 		t.Fatalf("advanceFlow failed: %v", err)
 	}
 	readWF := doJSON("GET", "/api/v1/environments/main/workflows/runs/"+wfCreated.ID, nil, opCookie, nil)

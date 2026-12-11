@@ -13,7 +13,9 @@ import (
 
 	"hiops/internal/delivery/wire"
 
+	"hiops/internal/delivery/engineering"
 	"hiops/internal/deploy/contract"
+	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 )
 
@@ -26,7 +28,7 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 		Delivery:     wire.Options{CredentialKey: strings.Repeat("71", 32)},
 	})
 	admin := loginProjectionUser(t, h, "admin")
-	post := func(handler http.Handler, path string, body any, status int) portalInput {
+	post := func(handler http.Handler, path string, body any, status int) httpx.PortalInput {
 		t.Helper()
 		data, err := json.Marshal(body)
 		if err != nil {
@@ -37,7 +39,7 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 		r.AddCookie(admin)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
-		var out portalInput
+		var out httpx.PortalInput
 		if err := json.Unmarshal(w.Body.Bytes(), &out); w.Code != status || err != nil {
 			t.Fatalf("%s returned HTTP %d, expected %d: %v", path, w.Code, status, err)
 		}
@@ -45,8 +47,8 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 	}
 	makeLabel := func(handler http.Handler, label, value string, allowed bool) {
 		t.Helper()
-		out := post(handler, configcenter.ManagerPrefix+"/addLabelConfig", portalInput{
-			"labelName": label, "attribute": "fixture", "configs": []portalInput{
+		out := post(handler, configcenter.ManagerPrefix+"/addLabelConfig", httpx.PortalInput{
+			"labelName": label, "attribute": "fixture", "configs": []httpx.PortalInput{
 				{"name": "Fixture Secret", "key": "fixtureSecret", "type": "pwd", "value": value},
 			},
 		}, 200)
@@ -56,7 +58,7 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 	}
 	readLabel := func(handler http.Handler, label, expected string, readable bool) {
 		t.Helper()
-		out := post(handler, configcenter.ManagerPrefix+"/queryConfigs", portalInput{
+		out := post(handler, configcenter.ManagerPrefix+"/queryConfigs", httpx.PortalInput{
 			"operationType": "all", "labelName": label, "filterByAppid": true,
 		}, 200)
 		if out["code"] != "200" {
@@ -74,7 +76,7 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 	}
 	selectEnv := func(handler http.Handler, id string) {
 		t.Helper()
-		post(handler, testNativeAPI+"/session/environment", portalInput{"environmentId": id}, 200)
+		post(handler, testNativeAPI+"/session/environment", httpx.PortalInput{"environmentId": id}, 200)
 	}
 	ciphertext := func(db *sql.DB, label string) (string, string) {
 		t.Helper()
@@ -130,16 +132,16 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 			t.Fatal("child inherited the installation's key map")
 		}
 		pid, _ := ciphertext(scope.db, label)
-		definition := post(h, contract.Prefix+"/save", portalInput{"amName": "Configuration fixture", "amVersion": "1", "amType": "app", "share": "N",
-			"steps": []portalInput{{"stepType": "updateConfig", "stepName": "Update fixture password", "configs": []portalInput{
+		definition := post(h, contract.Prefix+"/save", httpx.PortalInput{"amName": "Configuration fixture", "amVersion": "1", "amType": "app", "share": "N",
+			"steps": []httpx.PortalInput{{"stepType": "updateConfig", "stepName": "Update fixture password", "configs": []httpx.PortalInput{
 				{"pid": pid, "key": "fixtureSecret", "name": "Fixture Secret", "type": "string", "value": outValue},
 			}}}}, 200)
-		template := portalText(definition, "data")
+		template := httpx.PortalText(definition, "data")
 		if definition["code"] != "200" || template == "" {
 			t.Fatalf("original model save returned %v", definition["code"])
 		}
-		run := post(h, contract.DeployPrefix+"/deployApp", portalInput{"amId": template, "jobName": "Environment key fixture", "timeOut": 120, "regions": "default"}, 200)
-		job := portalText(run, "jobId")
+		run := post(h, contract.DeployPrefix+"/deployApp", httpx.PortalInput{"amId": template, "jobName": "Environment key fixture", "timeOut": 120, "regions": "default"}, 200)
+		job := httpx.PortalText(run, "jobId")
 		if run["code"] != "200" || job == "" {
 			t.Fatalf("original model deploy returned %v", run["code"])
 		}
@@ -161,9 +163,9 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 			}
 		}
 		readLabel(h, label, outValue, true)
-		receipt := post(h, logs, portalInput{"jobId": job, "pageNum": 1, "pageSize": 10}, 200)
+		receipt := post(h, logs, httpx.PortalInput{"jobId": job, "pageNum": 1, "pageSize": 10}, 200)
 		entries, _ := receipt["data"].([]any)
-		receiptText := marshalEngineering(entries)
+		receiptText := engineering.Marshal(entries)
 		if receipt["code"] != "200" || len(entries) != 1 || !strings.Contains(receiptText, `"logType":"updateConfig"`) ||
 			!strings.Contains(receiptText, `"status":"success"`) || strings.Contains(receiptText, outValue) {
 			t.Fatal("authorized application did not get its own sanitized update receipt")
@@ -184,9 +186,9 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 	}
 	for _, pair := range [][2]string{{alpha, beta}, {beta, alpha}} {
 		selectEnv(h, pair[0])
-		receipt := post(h, logs, portalInput{"jobId": jobs[pair[1]], "pageNum": 1, "pageSize": 10}, 200)
+		receipt := post(h, logs, httpx.PortalInput{"jobId": jobs[pair[1]], "pageNum": 1, "pageSize": 10}, 200)
 		entries, _ := receipt["data"].([]any)
-		if receipt["code"] != "200" || len(entries) != 0 || strings.Contains(marshalEngineering(receipt), jobs[pair[1]]) {
+		if receipt["code"] != "200" || len(entries) != 0 || strings.Contains(engineering.Marshal(receipt), jobs[pair[1]]) {
 			t.Fatal("selected environment exposed another environment's update receipt")
 		}
 	}
@@ -203,13 +205,13 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 	}
 	for _, row := range []struct {
 		table, id string
-		data      portalInput
+		data      httpx.PortalInput
 	}{
-		{"config_labels", "unregistered-label", portalInput{"confId": "unregistered-label", "labelName": label, "appId": absent}},
-		{"config_items", "unregistered-value", portalInput{"paramsId": "unregistered-value", "confId": "unregistered-label",
+		{"config_labels", "unregistered-label", httpx.PortalInput{"confId": "unregistered-label", "labelName": label, "appId": absent}},
+		{"config_items", "unregistered-value", httpx.PortalInput{"paramsId": "unregistered-value", "confId": "unregistered-label",
 			"key": "fixtureSecret", "name": "Fixture Secret", "type": "pwd", "value": installedCipher}},
 	} {
-		if _, err := missing.db.ExecContext(ctx, "INSERT INTO "+row.table+"(id,payload) VALUES($1,$2)", row.id, marshalEngineering(row.data)); err != nil {
+		if _, err := missing.db.ExecContext(ctx, "INSERT INTO "+row.table+"(id,payload) VALUES($1,$2)", row.id, engineering.Marshal(row.data)); err != nil {
 			t.Fatal(err)
 		}
 	}

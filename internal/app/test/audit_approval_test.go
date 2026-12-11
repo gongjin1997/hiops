@@ -341,7 +341,7 @@ INSERT INTO approval_resource_requests(project_id,id,asset_id,requester,purpose,
 
 	// Drain queued webhook deliveries via the async worker.
 	for i := 0; i < 64; i++ {
-		worked, werr := s.ProcessPendingApprovalWebhook(context.Background())
+		worked, werr := s.ApprovalService().ProcessPendingWebhookDelivery(context.Background())
 		if werr != nil {
 			t.Fatalf("ProcessPendingApprovalWebhook failed: %v", werr)
 		}
@@ -407,7 +407,7 @@ VALUES
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		worked, werr := s.ProcessPendingApprovalWebhook(ctx)
+		worked, werr := s.ApprovalService().ProcessPendingWebhookDelivery(ctx)
 		if werr != nil || !worked {
 			t.Fatalf("expected worker to process SSRF-blocked row %d: worked=%v err=%v", i, worked, werr)
 		}
@@ -518,7 +518,7 @@ VALUES
 
 	// Process all 3 queued deliveries asynchronously.
 	for i := 0; i < 3; i++ {
-		worked, werr := s.ProcessPendingApprovalWebhook(ctx)
+		worked, werr := s.ApprovalService().ProcessPendingWebhookDelivery(ctx)
 		if werr != nil || !worked {
 			t.Fatalf("expected worker to process delivery %d: worked=%v err=%v", i, worked, werr)
 		}

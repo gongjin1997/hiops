@@ -180,7 +180,7 @@ func registryCredentialsWire(cfg registryConfiguration, secret registrySecret) (
 	return environment.RegistryCredentialsWire(cfg, secret)
 }
 func ExtractExplicitCheckTargetHosts(explicit []string, goRelease map[string]any) []string {
-	return app.ExtractExplicitCheckTargetHosts(explicit, goRelease)
+	return engineering.ExtractExplicitCheckTargetHosts(explicit, goRelease)
 }
 func engineeringKey(kind, project, id string) string { return engineering.Key(kind, project, id) }
 func engineeringInt(v any) int64                     { return engineering.Int(v) }

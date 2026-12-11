@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"hiops/internal/httpx"
 
+	"hiops/internal/approval"
+	"hiops/internal/ops"
+	"hiops/internal/release"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -25,10 +28,10 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 	approvedBy := grantProjectionUser(t, h, operator, "main", "basic-approver", "admin")
 	approver := loginProjectionUser(t, h, approvedBy.Username)
 	if _, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash)
- VALUES('risk-node','main','risk-node','staging','192.0.2.219',$1)`, releaseHash([]byte("isolated-node-token"))); err != nil {
+ VALUES('risk-node','main','risk-node','staging','192.0.2.219',$1)`, release.ReleaseHash([]byte("isolated-node-token"))); err != nil {
 		t.Fatal(err)
 	}
-	request := func(method, path string, body any, cookies []*http.Cookie, headers map[string]string, want int) (*httptest.ResponseRecorder, portalInput) {
+	request := func(method, path string, body any, cookies []*http.Cookie, headers map[string]string, want int) (*httptest.ResponseRecorder, httpx.PortalInput) {
 		t.Helper()
 		payload, err := json.Marshal(body)
 		if err != nil {
@@ -44,7 +47,7 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
-		var result portalInput
+		var result httpx.PortalInput
 		if w.Code != want || json.Unmarshal(w.Body.Bytes(), &result) != nil {
 			t.Fatalf("%s %s: got HTTP %d, want %d: %s", method, path, w.Code, want, w.Body)
 		}
@@ -52,17 +55,19 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 	}
 	adminCookies := []*http.Cookie{operator}
 	api := httpx.LegacyPrefix + "/api/v1/projects/main/operation-risk"
-	for _, kind := range []string{riskPushFile, riskRunScript} {
-		request("PUT", api+"/policy/"+kind, portalInput{"enabled": true}, adminCookies, nil, 200)
+	for _, kind := range []string{approval.RiskPushFile, approval.RiskRunScript} {
+		request("PUT", api+"/policy/"+kind, httpx.PortalInput{"enabled": true}, adminCookies, nil, 200)
 	}
-	_, out := request("POST", api, riskOrderInput{
-		Operation: riskPushFile, Resource: "risk-app", RuleID: 2, Reason: "approved test collect",
+	_, out := request("POST", api, approval.RiskOrderInput{
+		Operation: approval.RiskPushFile, Resource: "risk-app", RuleID: 2, Reason: "approved test collect",
 	}, adminCookies, nil, 201)
 	order := out["processNumber"].(string)
-	request("POST", api+"/"+order+"/decision", riskDecision{Status: "approved", Reason: "independent review"}, []*http.Cookie{approver}, nil, 200)
-	wire := func(payload portalInput) portalInput { return portalInput{"data": portalInput{"attributes": payload}} }
-	w, out := request("POST", legacyRiskAPI+"/initialization", wire(portalInput{
-		"invokingMethod": riskLegacyScriptMethod, "objectList": []string{"risk-app"}, "projectId": "risk-app",
+	request("POST", api+"/"+order+"/decision", approval.RiskDecision{Status: "approved", Reason: "independent review"}, []*http.Cookie{approver}, nil, 200)
+	wire := func(payload httpx.PortalInput) httpx.PortalInput {
+		return httpx.PortalInput{"data": httpx.PortalInput{"attributes": payload}}
+	}
+	w, out := request("POST", approval.LegacyRiskAPI+"/initialization", wire(httpx.PortalInput{
+		"invokingMethod": approval.RiskLegacyScriptMethod, "objectList": []string{"risk-app"}, "projectId": "risk-app",
 		"enterpriseId": "test-tenant", "serviceId": "legacy-service", "operator": "spoofed-user",
 	}), adminCookies, nil, 200)
 	if out["meta"].(map[string]any)["escape"] != false {
@@ -74,11 +79,11 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 			method = cookie
 		}
 	}
-	if method == nil || method.Value != riskLegacyScriptMethod {
+	if method == nil || method.Value != approval.RiskLegacyScriptMethod {
 		t.Fatal("missing original SDK operation cookie")
 	}
 	cookies := []*http.Cookie{operator, method}
-	w, out = request("POST", legacyRiskAPI+"/"+httpx.LegacyRiskCheckSegment, wire(portalInput{
+	w, out = request("POST", approval.LegacyRiskAPI+"/"+httpx.LegacyRiskCheckSegment, wire(httpx.PortalInput{
 		"processNumber": order, "resourcesObjects": []string{"risk-app"}, "rulesId": "2", "processType": "change",
 	}), cookies, nil, 200)
 	if out["data"] != "Success" || w.Header().Get(httpx.LegacyRiskTokenHeader) == "" {
@@ -86,10 +91,10 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 	}
 	headers := map[string]string{"fourNum": order, "fourNumType": "2", httpx.LegacyRiskTokenHeader: w.Header().Get(httpx.LegacyRiskTokenHeader)}
 	mode := 0
-	in := basicJobInput{
+	in := ops.BasicJobInput{
 		Name: "risk-push", Type: "pushfile", Mode: &mode, Timeout: 300, ApplyType: 2,
-		Servers:    []basicServer{{HostName: "risk-node", Address: "192.0.2.219"}},
-		Parameters: basicParameters{Path: "/collection/receipt.txt"},
+		Servers:    []ops.BasicServer{{HostName: "risk-node", Address: "192.0.2.219"}},
+		Parameters: ops.BasicParameters{Path: "/collection/receipt.txt"},
 	}
 	basicAPI := httpx.LegacyPrefix + "/foundation/api/basicom/"
 	request("POST", basicAPI+"pushfile/start", in, cookies, nil, 403)
@@ -121,21 +126,21 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 	backup := false
 	for _, item := range []struct {
 		kind, operation, method string
-		params                  basicParameters
+		params                  ops.BasicParameters
 	}{
-		{"sendfile", riskSendFile, riskLegacyFileMethod, basicParameters{
+		{"sendfile", approval.RiskSendFile, approval.RiskLegacyFileMethod, ops.BasicParameters{
 			Name: "sample.txt", Destination: "/deployment/sample.txt", Source: httpx.LegacyStoreType, Package: "risk-file", Mode: "0640", Replace: &backup,
 		}},
-		{"runscript", riskRunScript, riskLegacyScriptMethod, basicParameters{ScriptType: "shell", Script: "hostname"}},
+		{"runscript", approval.RiskRunScript, approval.RiskLegacyScriptMethod, ops.BasicParameters{ScriptType: "shell", Script: "hostname"}},
 	} {
 		t.Run(item.kind, func(t *testing.T) {
-			request("PUT", api+"/policy/"+item.operation, portalInput{"enabled": true}, adminCookies, nil, 200)
-			_, result := request("POST", api, riskOrderInput{
+			request("PUT", api+"/policy/"+item.operation, httpx.PortalInput{"enabled": true}, adminCookies, nil, 200)
+			_, result := request("POST", api, approval.RiskOrderInput{
 				Operation: item.operation, Resource: "risk-app", RuleID: 2, Reason: "test approved " + item.kind,
 			}, adminCookies, nil, 201)
 			process := result["processNumber"].(string)
-			request("POST", api+"/"+process+"/decision", riskDecision{Status: "approved", Reason: "independent review"}, []*http.Cookie{approver}, nil, 200)
-			init, result := request("POST", legacyRiskAPI+"/initialization", wire(portalInput{
+			request("POST", api+"/"+process+"/decision", approval.RiskDecision{Status: "approved", Reason: "independent review"}, []*http.Cookie{approver}, nil, 200)
+			init, result := request("POST", approval.LegacyRiskAPI+"/initialization", wire(httpx.PortalInput{
 				"invokingMethod": item.method, "objectList": []string{"risk-app"}, "projectId": "risk-app",
 			}), adminCookies, nil, 200)
 			attributes := result["data"].(map[string]any)["attributes"].(map[string]any)
@@ -154,7 +159,7 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 				t.Fatal("original method cookie missing")
 			}
 			auth := []*http.Cookie{operator, cookie}
-			check, result := request("POST", legacyRiskAPI+"/"+httpx.LegacyRiskCheckSegment, wire(portalInput{
+			check, result := request("POST", approval.LegacyRiskAPI+"/"+httpx.LegacyRiskCheckSegment, wire(httpx.PortalInput{
 				"processNumber": process, "resourcesObjects": []string{"risk-app"}, "rulesId": "2",
 			}), auth, nil, 200)
 			if result["data"] != "Success" || check.Header().Get(httpx.LegacyRiskTokenHeader) == "" {
@@ -176,12 +181,12 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 				Scan(&used, &count); err != nil || !used || count != 1 {
 				t.Fatalf("consumed=%v target rows=%d err=%v", used, count, err)
 			}
-			request("PUT", api+"/policy/"+item.operation, portalInput{"enabled": false}, adminCookies, nil, 200)
+			request("PUT", api+"/policy/"+item.operation, httpx.PortalInput{"enabled": false}, adminCookies, nil, 200)
 		})
 	}
-	request("PUT", api+"/policy/"+riskPushFile, portalInput{"enabled": false}, adminCookies, nil, 200)
-	for _, method := range []string{riskLegacyFileMethod, riskLegacyScriptMethod} {
-		w, result := request("POST", legacyRiskAPI+"/initialization", wire(portalInput{
+	request("PUT", api+"/policy/"+approval.RiskPushFile, httpx.PortalInput{"enabled": false}, adminCookies, nil, 200)
+	for _, method := range []string{approval.RiskLegacyFileMethod, approval.RiskLegacyScriptMethod} {
+		w, result := request("POST", approval.LegacyRiskAPI+"/initialization", wire(httpx.PortalInput{
 			"invokingMethod": method, "objectList": []string{"risk-app"},
 		}), adminCookies, nil, 200)
 		if result["meta"].(map[string]any)["escape"] != true || len(w.Result().Cookies()) != 0 {

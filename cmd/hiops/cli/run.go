@@ -127,7 +127,7 @@ func Run(args []string, stdout io.Writer) error {
 		return err
 	}
 	defer listener.Close()
-	if err = srv.RecordRunningInstallation(startCtx); err != nil {
+	if err = srv.UpgradeService().RecordRunningInstallation(startCtx); err != nil {
 		return fmt.Errorf("登记发行信息: %w", err)
 	}
 	listeners := []net.Listener{listener}

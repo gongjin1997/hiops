@@ -44,8 +44,6 @@ import (
 	"hiops/internal/upgrade"
 )
 
-type schemaMigration = store.Migration
-
 const integritySchema = `
 CREATE UNIQUE INDEX IF NOT EXISTS immutable_config_head ON config_sets(project_id,id);
 INSERT INTO config_sets(id,project_id,name,environment,current_version)
@@ -77,16 +75,16 @@ CREATE TRIGGER audit_history_frozen BEFORE UPDATE OR DELETE ON audit_events FOR 
 CREATE TRIGGER inventory_history_frozen BEFORE UPDATE OR DELETE ON inventory_history FOR EACH ROW EXECUTE FUNCTION deny_frozen_overwrite();
 `
 
-func applySchema(ctx context.Context, tx *sql.Tx) error {
-	return store.ApplyMigrations(ctx, tx, schemaMigrations())
+func ApplySchema(ctx context.Context, tx *sql.Tx) error {
+	return store.ApplyMigrations(ctx, tx, SchemaMigrations())
 }
 
-func schemaMigrations() []schemaMigration {
-	return []schemaMigration{
-		{Version: 1, Name: "项目与身份", DDL: baseSchema, PerEnvironment: false},
+func SchemaMigrations() []store.Migration {
+	return []store.Migration{
+		{Version: 1, Name: "项目与身份", DDL: store.BaseSchema, PerEnvironment: false},
 		{Version: 2, Name: "资源目录与软件库", DDL: release.CatalogSchema, PerEnvironment: false},
 		{Version: 3, Name: "发布任务与回执", DDL: release.ReleaseSchema, PerEnvironment: false},
-		{Version: 4, Name: "应用环境与参数", DDL: environmentSchema, PerEnvironment: false},
+		{Version: 4, Name: "应用环境与参数", DDL: environment.EnvironmentSchema, PerEnvironment: false},
 		{Version: 5, Name: "生产变更", DDL: release.ChangeSchema, PerEnvironment: false},
 		{Version: 6, Name: "资产拓扑与分配", DDL: cmdb.InventorySchema, PerEnvironment: false},
 		{Version: 7, Name: "工作流", DDL: flow.FlowSchema, PerEnvironment: false},
@@ -114,7 +112,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 31, Name: "交付服务规格索引", DDL: specification.SpecificationSchema, PerEnvironment: true},
 		{Version: 32, Name: "本地账号生命周期与审计", DDL: iam.NativeAccountsSchema, PerEnvironment: false},
 		{Version: 33, Name: "专属账号启用", DDL: iam.IdentityDirectorySchema, PerEnvironment: false},
-		{Version: 34, Name: "系统环境与环境授权", DDL: systemEnvironmentSchema, PerEnvironment: false},
+		{Version: 34, Name: "系统环境与环境授权", DDL: environment.SystemEnvironmentSchema, PerEnvironment: false},
 		{Version: 35, Name: "业务环境存储登记", DDL: environmentStorageSchema, PerEnvironment: false},
 		{Version: 38, Name: "应用模板索引", DDL: contract.Schema, PerEnvironment: true},
 		{Version: 39, Name: "系统业务字典", DDL: configcenter.DictionarySchema, PerEnvironment: true},
@@ -144,8 +142,8 @@ func schemaMigrations() []schemaMigration {
 		{Version: 67, Name: "工程第八阶段模板导入与校验队列", DDL: engineering.EngineeringTemplateQueueSchema, PerEnvironment: true},
 		{Version: 68, Name: "登记节点间的连通性测试和回执", DDL: peerprobe.NodePeerProbeSchema, PerEnvironment: false},
 		{Version: 69, Name: "节点程序候选、安装请求和启动回执", DDL: enroll.NodeAgentInstallSchema, PerEnvironment: false},
-		{Version: 70, Name: "原操作日志和工程参数归档清理水位", DDL: legacyMaintenanceSchema, PerEnvironment: false},
-		{Version: 72, Name: "环境镜像仓库及加密凭据", DDL: environmentRegistrySchema, PerEnvironment: false},
+		{Version: 70, Name: "原操作日志和工程参数归档清理水位", DDL: environment.LegacyMaintenanceSchema, PerEnvironment: false},
+		{Version: 72, Name: "环境镜像仓库及加密凭据", DDL: environment.EnvironmentRegistrySchema, PerEnvironment: false},
 		{Version: 73, Name: "运行时原路由调用与限流日志", DDL: gateway.RequestInfoSchema, PerEnvironment: true},
 		{Version: 74, Name: "工程模板校验受理时保存环境参数", DDL: engineering.ValidationSnapshotSchema, PerEnvironment: true},
 		{Version: 75, Name: "工程模板队列有序领取索引", DDL: engineering.TemplateQueueIndexesSchema(), PerEnvironment: true},
@@ -163,7 +161,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 93, Name: "环境 Salt 文件分发的目录创建和版本备份回执", DDL: node.SaltFileCreateParentsSchema, PerEnvironment: true},
 		{Version: ops.FoundationSaltJobSchemaVersion, Name: "基础文件分发的已登记 Salt 目标与原作业关联", DDL: ops.FoundationSaltJobSchema, PerEnvironment: true},
 		{Version: ops.FoundationSaltOpsSchemaVersion, Name: "基础运维 Salt 脚本执行、反向收集与原 Salt 作业回执", DDL: ops.FoundationSaltOpsSchema, PerEnvironment: true},
-		{Version: 97, Name: "私有镜像仓库自签证书与局域网 HTTP 开关", DDL: environmentRegistryPrivateTLSSchema, PerEnvironment: false},
+		{Version: 97, Name: "私有镜像仓库自签证书与局域网 HTTP 开关", DDL: environment.EnvironmentRegistryPrivateTLSSchema, PerEnvironment: false},
 		{Version: 98, Name: "1.9.13.535 部署规格历史、SQL 版本表与三方齐套配置表", DDL: v535BusinessTablesSchema, PerEnvironment: true},
 		{Version: 99, Name: "对象存储单仓库协议/区域与通知表 1.9.13.535 字段对齐", DDL: v99ProtocolAndNotifySchema, PerEnvironment: true},
 		{Version: 100, Name: "自研服务检查定义、运行与结果", DDL: observe.ServiceCheckSchema, PerEnvironment: false},

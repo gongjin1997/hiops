@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 
+	"hiops/internal/httpx"
+	"hiops/internal/node"
+	"hiops/internal/ops"
 	"strings"
 	"testing"
 )
@@ -12,7 +15,7 @@ import (
 func TestFoundationSaltRecoveryAndDestinationOrderPostgres(t *testing.T) {
 	f := newLifecycleDBFixture(t)
 	ctx, s := t.Context(), f.server
-	app := s.legacyAppID()
+	app := s.LegacyAppID()
 	const source, destination = "salt://file/orders/site.conf", "/opt/hiops/files/orders/site.conf"
 	const asset, host, address = "queue-site-asset", "queue-site-host", "192.0.2.242"
 	digest := strings.Repeat("b", 64)
@@ -48,13 +51,13 @@ func TestFoundationSaltRecoveryAndDestinationOrderPostgres(t *testing.T) {
 	}
 	// A separate system settings request is admitted while the ordinary
 	// operation owns the destination. It must not preempt or deadlock its child.
-	api := f.envServer().newOriginalAgentAPI()
-	other, err := api.SubmitSaltFile(f.browser(), saltScope{External: map[string]int64{first.Grant(): 1}},
-		saltActionInput{Client: "local_async", Args: []string{source, destination}, Targets: json.RawMessage(`["queue-site-host"]`)})
+	api := f.envServer().NodeService().NewOriginalAgentAPI()
+	other, err := api.SubmitSaltFile(f.browser(), node.SaltScope{External: map[string]int64{first.Grant(): 1}},
+		node.SaltActionInput{Client: "local_async", Args: []string{source, destination}, Targets: json.RawMessage(`["queue-site-host"]`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherJID := other["return"].([]portalInput)[0]["jid"].(string)
+	otherJID := other["return"].([]httpx.PortalInput)[0]["jid"].(string)
 	if _, err := s.claimSaltFile(ctx); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("normal independent JID bypassed the destination claim: %v", err)
 	}
@@ -63,13 +66,13 @@ func TestFoundationSaltRecoveryAndDestinationOrderPostgres(t *testing.T) {
 	if err != nil || recovered.ID() != first.ID() || recovered.Claim() == first.Claim() {
 		t.Fatal("expired claim not recovered", err)
 	}
-	if err := s.foundationSaltDelivery(ctx, first); !errors.Is(err, errFoundationSaltClaimLost) {
+	if err := s.foundationSaltDelivery(ctx, first); !errors.Is(err, ops.ErrFoundationSaltClaimLost) {
 		t.Fatal("old claim could still enqueue", err)
 	}
 	if err := s.foundationSaltDelivery(ctx, recovered); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.foundationSaltDelivery(ctx, recovered); !errors.Is(err, errFoundationSaltClaimLost) {
+	if err := s.foundationSaltDelivery(ctx, recovered); !errors.Is(err, ops.ErrFoundationSaltClaimLost) {
 		t.Fatal("replayed claim could enqueue a second child", err)
 	}
 	child, err := s.claimSaltFile(ctx)
@@ -90,7 +93,7 @@ func TestFoundationSaltRecoveryAndDestinationOrderPostgres(t *testing.T) {
 	if outcome := s.runSaltFileWork(ctx, child); outcome.State() != "failed" || !strings.Contains(outcome.Reason(), "授权") {
 		t.Fatalf("expired parent was allowed to dispatch: %+v", outcome)
 	}
-	if worked, err := s.expireBasicJob(ctx); err != nil || !worked {
+	if worked, err := s.ExpireBasicJobs(ctx); err != nil || !worked {
 		t.Fatal("parent expiration", err)
 	}
 	var status, phase string

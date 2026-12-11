@@ -12,9 +12,13 @@ import (
 
 	delivwire "hiops/internal/delivery/wire"
 
+	"hiops/internal/approval"
+	"hiops/internal/delivery/engineering"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
+	"hiops/internal/ops"
+	"hiops/internal/release"
 )
 
 func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
@@ -37,7 +41,7 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	reader := grantProjectionUser(t, handler, admin, env, "config-reader-fixture", "admin")
 	readerSession := loginProjectionUser(t, handler, reader.Username)
 	root, owners, readers := []*http.Cookie{admin}, []*http.Cookie{owner}, []*http.Cookie{readerSession}
-	call := func(method, route string, body any, cookies []*http.Cookie, headers map[string]string, status int) (*httptest.ResponseRecorder, portalInput) {
+	call := func(method, route string, body any, cookies []*http.Cookie, headers map[string]string, status int) (*httptest.ResponseRecorder, httpx.PortalInput) {
 		t.Helper()
 		payload, err := json.Marshal(body)
 		if err != nil {
@@ -53,7 +57,7 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 		}
 		res := httptest.NewRecorder()
 		handler.ServeHTTP(res, req)
-		var bodyOut portalInput
+		var bodyOut httpx.PortalInput
 		var responseError error
 		if method != http.MethodHead {
 			responseError = json.Unmarshal(res.Body.Bytes(), &bodyOut)
@@ -63,7 +67,7 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 		}
 		return res, bodyOut
 	}
-	ok := func(method, route string, body any, cookies []*http.Cookie) portalInput {
+	ok := func(method, route string, body any, cookies []*http.Cookie) httpx.PortalInput {
 		t.Helper()
 		_, result := call(method, route, body, cookies, nil, 200)
 		if result["code"] != "200" {
@@ -71,7 +75,7 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 		}
 		return result
 	}
-	policy := func(path string, body portalInput) portalInput {
+	policy := func(path string, body httpx.PortalInput) httpx.PortalInput {
 		t.Helper()
 		_, result := call(http.MethodPost, testSystemEnvironments+"/main/policies/"+path, body, root, nil, 200)
 		if result["status"] != "0000" {
@@ -94,12 +98,12 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	}
 	selectEnv := func(id string) {
 		t.Helper()
-		call(http.MethodPost, testNativeAPI+"/session/environment", portalInput{"environmentId": id}, root, nil, 200)
+		call(http.MethodPost, testNativeAPI+"/session/environment", httpx.PortalInput{"environmentId": id}, root, nil, 200)
 	}
 	newConfig := func(group, value string) string {
 		t.Helper()
-		out := ok(http.MethodPost, writeSource, portalInput{"groupName": group, "fileName": name, "currFileText": value}, root)
-		return portalText(out["data"].(map[string]any), "confId")
+		out := ok(http.MethodPost, writeSource, httpx.PortalInput{"groupName": group, "fileName": name, "currFileText": value}, root)
+		return httpx.PortalText(out["data"].(map[string]any), "confId")
 	}
 	selectEnv(env)
 	conf := newConfig("fixture-main", original)
@@ -133,30 +137,30 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	}
 
 	type grant struct{ id any }
-	operatorRole := policy("rolesmanager", portalInput{"roleCode": "fixture.stack.config.write", "roleName": "Fixture publication"})["id"]
-	readerRole := policy("rolesmanager", portalInput{"roleCode": "fixture.stack.config.read", "roleName": "Fixture source read"})["id"]
+	operatorRole := policy("rolesmanager", httpx.PortalInput{"roleCode": "fixture.stack.config.write", "roleName": "Fixture publication"})["id"]
+	readerRole := policy("rolesmanager", httpx.PortalInput{"roleCode": "fixture.stack.config.read", "roleName": "Fixture source read"})["id"]
 	perms := map[string]grant{}
 	for _, route := range []struct{ key, method, path string }{
 		{"stack", http.MethodPost, deploy}, {"iac", http.MethodPost, iac}, {"source", http.MethodGet, source},
 	} {
-		id := policy("permmanager", portalInput{"permCode": "fixture.stack.config." + route.key, "permName": "Fixture " + route.key})["id"]
-		policy("authManager/add", portalInput{"uriPattern": route.path, "method": route.method, "permId": id})
+		id := policy("permmanager", httpx.PortalInput{"permCode": "fixture.stack.config." + route.key, "permName": "Fixture " + route.key})["id"]
+		policy("authManager/add", httpx.PortalInput{"uriPattern": route.path, "method": route.method, "permId": id})
 		perms[route.key] = grant{id}
 	}
 	assign := func(role any, keys ...string) {
 		t.Helper()
-		entries := make([]portalInput, 0, len(keys))
+		entries := make([]httpx.PortalInput, 0, len(keys))
 		for _, key := range keys {
-			entries = append(entries, portalInput{"permId": perms[key].id})
+			entries = append(entries, httpx.PortalInput{"permId": perms[key].id})
 		}
-		policy("rolepermmanager/updatePermListForRole", portalInput{"id": role, "rolePermList": entries})
+		policy("rolepermmanager/updatePermListForRole", httpx.PortalInput{"id": role, "rolePermList": entries})
 	}
-	policy("userrolemanager", portalInput{"roleId": operatorRole, "userId": operator.ID})
-	policy("userrolemanager", portalInput{"roleId": readerRole, "userId": reader.ID})
+	policy("userrolemanager", httpx.PortalInput{"roleId": operatorRole, "userId": operator.ID})
+	policy("userrolemanager", httpx.PortalInput{"roleId": readerRole, "userId": reader.ID})
 	assign(operatorRole, "stack", "iac", "source")
 	assign(readerRole, "source")
 
-	inspectSelector := func(cookies []*http.Cookie, filter portalInput, n, expectedContent int) {
+	inspectSelector := func(cookies []*http.Cookie, filter httpx.PortalInput, n, expectedContent int) {
 		t.Helper()
 		result := ok(http.MethodPost, selector, filter, cookies)
 		page := result["data"].(map[string]any)
@@ -183,45 +187,45 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 			t.Fatalf("selector exposed %d contents, expected %d", contentCount, expectedContent)
 		}
 	}
-	inspectSelector(owners, portalInput{}, 2, 0)
-	inspectSelector(owners, portalInput{"groupName": "fixture-main"}, 1, 0)
-	inspectSelector(owners, portalInput{"confId": foreign}, 0, 0)
-	inspectSelector(owners, portalInput{"confId": sameSchemaForeign}, 0, 0)
+	inspectSelector(owners, httpx.PortalInput{}, 2, 0)
+	inspectSelector(owners, httpx.PortalInput{"groupName": "fixture-main"}, 1, 0)
+	inspectSelector(owners, httpx.PortalInput{"confId": foreign}, 0, 0)
+	inspectSelector(owners, httpx.PortalInput{"confId": sameSchemaForeign}, 0, 0)
 	_, deniedSource := call(http.MethodGet, source+"?confId="+conf, nil, owners, nil, 403)
-	if strings.Contains(marshalEngineering(deniedSource), "owned-synthetic-content") {
+	if strings.Contains(engineering.Marshal(deniedSource), "owned-synthetic-content") {
 		t.Fatal("operator read the configuration body by way of system API")
 	}
-	inspectSelector(readers, portalInput{}, 2, 2)
-	if result := ok(http.MethodGet, source+"?confId="+conf, nil, readers); !strings.Contains(marshalEngineering(result), "owned-synthetic-content") {
+	inspectSelector(readers, httpx.PortalInput{}, 2, 2)
+	if result := ok(http.MethodGet, source+"?confId="+conf, nil, readers); !strings.Contains(engineering.Marshal(result), "owned-synthetic-content") {
 		t.Fatal("authorized environment administrator did not receive the current configuration")
 	}
 	call(http.MethodHead, source+"?confId="+conf, nil, readers, nil, 200)
 	assign(readerRole)
-	inspectSelector(readers, portalInput{"groupName": "fixture-main"}, 1, 0)
+	inspectSelector(readers, httpx.PortalInput{"groupName": "fixture-main"}, 1, 0)
 	_, deniedSource = call(http.MethodGet, source+"?confId="+conf, nil, readers, nil, 403)
-	if strings.Contains(marshalEngineering(deniedSource), "owned-synthetic-content") {
+	if strings.Contains(engineering.Marshal(deniedSource), "owned-synthetic-content") {
 		t.Fatal("revoked environment administrator could still see the configuration body")
 	}
 	call(http.MethodHead, source+"?confId="+conf, nil, readers, nil, 403)
 
-	exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen) VALUES($1,$2,$3,'staging',$4,$5,clock_timestamp())", "test-config-node", env, host, address, releaseHash([]byte("private-local-fixture-node-token")))
-	model := ok(http.MethodPost, contract.Prefix+"/save", portalInput{"amName": "Fixture config publication", "amVersion": "1",
-		"amType": "app", "share": "N", "steps": []portalInput{{"stepType": "startStep", "stepName": "Start"}}}, owners)["data"]
-	group := ok(http.MethodPost, contract.StackPrefix+"/addGroup", portalInput{"groupName": "StackAccessFixture",
+	exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen) VALUES($1,$2,$3,'staging',$4,$5,clock_timestamp())", "test-config-node", env, host, address, release.ReleaseHash([]byte("private-local-fixture-node-token")))
+	model := ok(http.MethodPost, contract.Prefix+"/save", httpx.PortalInput{"amName": "Fixture config publication", "amVersion": "1",
+		"amType": "app", "share": "N", "steps": []httpx.PortalInput{{"stepType": "startStep", "stepName": "Start"}}}, owners)["data"]
+	group := ok(http.MethodPost, contract.StackPrefix+"/addGroup", httpx.PortalInput{"groupName": "StackAccessFixture",
 		"appModelId": model, "appStackId": []any{}}, owners)["data"].(map[string]any)["groupId"]
 	member := func(conf string, port int) string {
 		t.Helper()
-		return portalText(ok(http.MethodPost, contract.StackPrefix+"/addStack", portalInput{"hostName": host, "hostIp": address,
+		return httpx.PortalText(ok(http.MethodPost, contract.StackPrefix+"/addStack", httpx.PortalInput{"hostName": host, "hostIp": address,
 			"port": port, "groupId": group, "processRule": "fixture", "runUser": "fixture", "workPath": dir, "logPath": dir,
-			"command": []portalInput{{"name": "Publish fixture", "type": "config", "script": conf + " " + name}},
+			"command": []httpx.PortalInput{{"name": "Publish fixture", "type": "config", "script": conf + " " + name}},
 		}, owners), "data")
 	}
 	target, duplicate := member(conf, 18881), member(conf, 18882)
 	unknown, outside := member(unregistered, 18883), member(foreign, 18884)
 	outsideApp := member(sameSchemaForeign, 18885)
-	submit := func(id string, cookies []*http.Cookie, headers map[string]string, status int, code string) portalInput {
+	submit := func(id string, cookies []*http.Cookie, headers map[string]string, status int, code string) httpx.PortalInput {
 		t.Helper()
-		_, result := call(http.MethodPost, deploy, portalInput{"stackId": id, "exceType": "Publish fixture", "pluginType": "go"}, cookies, headers, status)
+		_, result := call(http.MethodPost, deploy, httpx.PortalInput{"stackId": id, "exceType": "Publish fixture", "pluginType": "go"}, cookies, headers, status)
 		if code != "" && result["code"] != code || status == 200 && code != "200" && result["jobId"] != nil {
 			t.Fatalf("stack admission returned unexpected status or job: %v", result["code"])
 		}
@@ -232,7 +236,7 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 		var queue, work, logs int
 		if err := envDB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM ops_basic_jobs WHERE starts_with(fingerprint,$1)),
  (SELECT count(*) FROM deploy_stack_config_works),
- (SELECT count(*) FROM deploy_stack_logs WHERE family='dp_stack_log_t')`, stackConfigFileFingerprintPrefix).Scan(&queue, &work, &logs); err != nil ||
+ (SELECT count(*) FROM deploy_stack_logs WHERE family='dp_stack_log_t')`, ops.StackConfigFileFingerprintPrefix).Scan(&queue, &work, &logs); err != nil ||
 			queue != n || work != n || logs != n {
 			t.Fatalf("unexpected jobs/pending/logs after operation: %d/%d/%d %v", queue, work, logs, err)
 		}
@@ -249,14 +253,16 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	assertJobs(0)
 
 	const riskAPI = httpx.LegacyPrefix + "/api/v1/projects/main/operation-risk"
-	call(http.MethodPut, riskAPI+"/policy/"+riskSendFile, portalInput{"enabled": true}, root, nil, 200)
+	call(http.MethodPut, riskAPI+"/policy/"+approval.RiskSendFile, httpx.PortalInput{"enabled": true}, root, nil, 200)
 	submit(target, owners, nil, 200, "201")
-	_, order := call(http.MethodPost, riskAPI, riskOrderInput{Operation: riskSendFile, Resource: app, RuleID: 2,
+	_, order := call(http.MethodPost, riskAPI, approval.RiskOrderInput{Operation: approval.RiskSendFile, Resource: app, RuleID: 2,
 		Reason: "Fixture positive approval"}, owners, nil, 201)
-	number := portalText(order, "processNumber")
-	call(http.MethodPost, riskAPI+"/"+number+"/decision", riskDecision{Status: "approved", Reason: "Independent review"}, root, nil, 200)
-	wire := func(body portalInput) portalInput { return portalInput{"data": portalInput{"attributes": body}} }
-	init, _ := call(http.MethodPost, legacyRiskAPI+"/initialization", wire(portalInput{"invokingMethod": riskLegacyFileMethod,
+	number := httpx.PortalText(order, "processNumber")
+	call(http.MethodPost, riskAPI+"/"+number+"/decision", approval.RiskDecision{Status: "approved", Reason: "Independent review"}, root, nil, 200)
+	wire := func(body httpx.PortalInput) httpx.PortalInput {
+		return httpx.PortalInput{"data": httpx.PortalInput{"attributes": body}}
+	}
+	init, _ := call(http.MethodPost, approval.LegacyRiskAPI+"/initialization", wire(httpx.PortalInput{"invokingMethod": approval.RiskLegacyFileMethod,
 		"objectList": []string{app}, "projectId": app}), owners, nil, 200)
 	var methodCookie *http.Cookie
 	for _, cookie := range init.Result().Cookies() {
@@ -268,7 +274,7 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 		t.Fatal("legacy risk approval could not be initialized for the fixture")
 	}
 	authenticated := append(owners, methodCookie)
-	validation, approved := call(http.MethodPost, legacyRiskAPI+"/"+httpx.LegacyRiskCheckSegment, wire(portalInput{
+	validation, approved := call(http.MethodPost, approval.LegacyRiskAPI+"/"+httpx.LegacyRiskCheckSegment, wire(httpx.PortalInput{
 		"processNumber": number, "resourcesObjects": []string{app}, "rulesId": "2",
 	}), authenticated, nil, 200)
 	token := validation.Header().Get(httpx.LegacyRiskTokenHeader)
@@ -295,7 +301,7 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	assertJobs(0)
 	assertConsumed(false)
 	execEnv("DROP TRIGGER fixture_reject_stack_work ON deploy_stack_config_works")
-	id := portalText(submit(target, authenticated, headers, 200, "200"), "jobId")
+	id := httpx.PortalText(submit(target, authenticated, headers, 200, "200"), "jobId")
 	if id == "" {
 		t.Fatal("original approved request did not return a stack log identifier")
 	}

@@ -47,9 +47,13 @@ const (
 	kindStageCleanup        = "software.stage_cleanup"
 )
 
-type environmentQueue struct {
+type EnvironmentQueue struct {
 	interval time.Duration
 	run      func(*Server, context.Context) (bool, error)
+}
+
+func NewEnvironmentQueue(interval time.Duration, run func(*Server, context.Context) (bool, error)) EnvironmentQueue {
+	return EnvironmentQueue{interval: interval, run: run}
 }
 
 // envDirectoryCache shares one periodic lookup of initialized environment IDs
@@ -70,7 +74,7 @@ func newEnvDirectoryCache(srv *Server, interval time.Duration) *envDirectoryCach
 	return &envDirectoryCache{
 		srv:      srv,
 		interval: interval,
-		ids:      []string{srv.legacyProject()},
+		ids:      []string{srv.LegacyProject()},
 	}
 }
 
@@ -82,7 +86,7 @@ func (c *envDirectoryCache) list(ctx context.Context) []string {
 		return c.ids
 	}
 	if c.srv.options.EnvironmentDSN == "" {
-		c.ids = []string{c.srv.legacyProject()}
+		c.ids = []string{c.srv.LegacyProject()}
 		c.fetched = now
 		return c.ids
 	}
@@ -109,7 +113,7 @@ func (s *Server) initializedEnvironmentIDs(ctx context.Context) ([]string, error
 		return nil, err
 	}
 	defer rows.Close()
-	ids := []string{s.legacyProject()}
+	ids := []string{s.LegacyProject()}
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
@@ -126,7 +130,7 @@ func (s *Server) targetEnvironment(ctx context.Context, envID string) (*Server, 
 	if envID == "" || envID == scheduler.PlatformEnv {
 		return s, nil
 	}
-	if envID == s.legacyProject() && s.options.EnvironmentDSN == "" {
+	if envID == s.LegacyProject() && s.options.EnvironmentDSN == "" {
 		return s, nil
 	}
 	scope, err := s.legacyEnvironment(ctx, envID)
@@ -146,16 +150,12 @@ func (s *Server) RunSchedulers(ctx context.Context) {
 // SchedulerRunner builds a unified scheduler runner with every platform and
 // per-environment background task kind registered.
 func (s *Server) SchedulerRunner() *scheduler.Runner {
-	return s.newSchedulerRunner("")
+	return s.SchedulerRunnerWithOwner("")
 }
 
 // SchedulerRunnerWithOwner builds a unified scheduler runner with an explicit
 // lease owner identifier (useful for multi-worker integration tests).
 func (s *Server) SchedulerRunnerWithOwner(owner string) *scheduler.Runner {
-	return s.newSchedulerRunner(owner)
-}
-
-func (s *Server) newSchedulerRunner(owner string) *scheduler.Runner {
 	r := scheduler.NewRunner(s.DB, owner)
 	dir := newEnvDirectoryCache(s, time.Second)
 
@@ -230,13 +230,13 @@ func (s *Server) newSchedulerRunner(owner string) *scheduler.Runner {
 		})
 	}
 
-	registerEnvQueue(engineering.KindEngineeringRun, time.Second, 60*time.Second, hasPendingEngineeringWork, (*Server).processEngineering)
-	registerEnvQueue(kindEngineeringTemplate, time.Second, 60*time.Second, hasPendingTemplateWork, (*Server).processEngineeringTemplates)
+	registerEnvQueue(engineering.KindEngineeringRun, time.Second, 60*time.Second, hasPendingEngineeringWork, (*Server).ProcessEngineering)
+	registerEnvQueue(kindEngineeringTemplate, time.Second, 60*time.Second, hasPendingTemplateWork, (*Server).ProcessEngineeringTemplates)
 	registerEnvQueue(kindDeliveryPackage, time.Second, 120*time.Second, hasPendingPackageWork, (*Server).processPackageWork)
-	registerEnvQueue(kindDeliveryParamImport, time.Second, 60*time.Second, hasPendingParamImportWork, (*Server).processParameterImports)
+	registerEnvQueue(kindDeliveryParamImport, time.Second, 60*time.Second, hasPendingParamImportWork, (*Server).ProcessParameterImports)
 	registerEnvQueue(kindSaltFileJob, time.Second, 60*time.Second, hasPendingSaltFileWork, (*Server).processSaltFileJob)
 	registerEnvQueue(kindOpsSaltJob, time.Second, 60*time.Second, hasPendingOpsSaltJobWork, (*Server).processFoundationSaltJob)
-	registerEnvQueue(kindOpsSaltOp, time.Second, 60*time.Second, hasPendingOpsSaltOpWork, (*Server).processFoundationSaltOp)
+	registerEnvQueue(kindOpsSaltOp, time.Second, 60*time.Second, hasPendingOpsSaltOpWork, (*Server).ProcessFoundationSaltOp)
 	registerEnvQueue(kindSaltOriginalOp, time.Second, 60*time.Second, hasPendingOriginalSaltOpWork, (*Server).processOriginalSaltOp)
 	registerEnvQueue(kindDeployReconcile, 2*time.Second, 60*time.Second, hasPendingDeployReconcileWork, func(env *Server, ctx context.Context) (bool, error) {
 		return false, env.ReconcileLegacyAppDeploy(ctx)
@@ -257,7 +257,7 @@ func (s *Server) newSchedulerRunner(owner string) *scheduler.Runner {
 			if err != nil {
 				return err
 			}
-			return target.engineeringService().RunEngineeringCheckTask(ctx, task)
+			return target.EngineeringService().RunEngineeringCheckTask(ctx, task)
 		},
 	})
 
@@ -276,7 +276,7 @@ func (s *Server) newSchedulerRunner(owner string) *scheduler.Runner {
 			if err != nil {
 				return err
 			}
-			return target.nodeService().RunSaltRemoteCopyTask(ctx, task)
+			return target.NodeService().RunSaltRemoteCopyTask(ctx, task)
 		},
 	})
 
@@ -296,7 +296,7 @@ func (s *Server) newSchedulerRunner(owner string) *scheduler.Runner {
 			if err != nil {
 				return err
 			}
-			return target.observeService().ExecutePeriodicCheckTask(ctx, task)
+			return target.ObserveService().ExecutePeriodicCheckTask(ctx, task)
 		},
 	})
 
@@ -351,7 +351,7 @@ ORDER BY next_run_at ASC, project_id ASC, id ASC LIMIT 200`)
 			if err := json.Unmarshal(task.Payload, &p); err != nil || p.ScheduleID == "" {
 				return task.Fail(ctx, s.DB, errors.New("定时触发任务缺少计划编号"))
 			}
-			if err := s.flowService().ExecuteDueSchedule(ctx, task.Env, p.ScheduleID, time.Time{}); err != nil {
+			if err := s.FlowService().ExecuteDueSchedule(ctx, task.Env, p.ScheduleID, time.Time{}); err != nil {
 				return err
 			}
 			return task.CompleteDB(ctx, s.DB)
@@ -407,7 +407,7 @@ WHERE state IN ('running', 'cancelling') ORDER BY project_id, id LIMIT 200`)
 			if err := json.Unmarshal(task.Payload, &p); err != nil || p.RunID == "" {
 				return task.Fail(ctx, s.DB, errors.New("编排推进任务缺少运行编号"))
 			}
-			if err := s.flowService().AdvanceFlow(ctx, task.Env, p.RunID); err != nil {
+			if err := s.FlowService().AdvanceFlow(ctx, task.Env, p.RunID); err != nil {
 				return err
 			}
 			return task.CompleteDB(ctx, s.DB)
@@ -460,7 +460,7 @@ ORDER BY r.project_id LIMIT 100`)
 			return nil
 		},
 		Handle: func(ctx context.Context, task *scheduler.Task) error {
-			if err := s.releaseService().SweepReleaseProject(ctx, task.Env); err != nil {
+			if err := s.ReleaseService().SweepReleaseProject(ctx, task.Env); err != nil {
 				return err
 			}
 			return task.CompleteDB(ctx, s.DB)
@@ -485,7 +485,7 @@ ORDER BY r.project_id LIMIT 100`)
 			return err
 		},
 		Handle: func(ctx context.Context, task *scheduler.Task) error {
-			if err := s.observeService().SweepIncidents(ctx); err != nil {
+			if err := s.ObserveService().SweepIncidents(ctx); err != nil {
 				return err
 			}
 			return task.CompleteDB(ctx, s.DB)
@@ -504,7 +504,7 @@ ORDER BY r.project_id LIMIT 100`)
 		},
 		Produce: approval.ProducePendingWebhookDeliveries,
 		Handle: func(ctx context.Context, task *scheduler.Task) error {
-			return s.approvalService().DeliverWebhookTask(ctx, task)
+			return s.ApprovalService().DeliverWebhookTask(ctx, task)
 		},
 	})
 
@@ -583,7 +583,7 @@ func (s *Server) runMaintenanceSweep(ctx context.Context, dir *envDirectoryCache
 	if dir != nil {
 		envs = dir.list(ctx)
 	} else {
-		envs = []string{s.legacyProject()}
+		envs = []string{s.LegacyProject()}
 	}
 	for _, envID := range envs {
 		if ctx.Err() != nil {
@@ -595,7 +595,7 @@ func (s *Server) runMaintenanceSweep(ctx context.Context, dir *envDirectoryCache
 			errs = append(errs, err)
 			continue
 		}
-		if _, err := target.processLegacyMaintenance(ctx); err != nil {
+		if _, err := target.EnvironmentService().ProcessLegacyMaintenance(ctx); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -615,7 +615,7 @@ func (s *Server) runMaintenanceSweep(ctx context.Context, dir *envDirectoryCache
 func (s *Server) RunRetentionPurgeOnce(ctx context.Context, now time.Time, batchSize int) (retention.PurgeReport, error) {
 	envs, err := s.initializedEnvironmentIDs(ctx)
 	if err != nil {
-		envs = []string{s.legacyProject()}
+		envs = []string{s.LegacyProject()}
 	}
 	return s.runRetentionPurge(ctx, envs, now, batchSize)
 }
@@ -649,9 +649,9 @@ func (s *Server) runRetentionPurge(ctx context.Context, envs []string, now time.
 	return report, errors.Join(errs...)
 }
 
-// runEnvironmentQueues executes custom environment queues on the unified scheduler
+// RunEnvironmentQueues executes custom environment queues on the unified scheduler
 // using one shared environment directory cache.
-func (s *Server) runEnvironmentQueues(ctx context.Context, queues ...environmentQueue) {
+func (s *Server) RunEnvironmentQueues(ctx context.Context, queues ...EnvironmentQueue) {
 	if len(queues) == 0 {
 		return
 	}
@@ -726,7 +726,7 @@ func (s *Server) registerSchedulerRoutes(m *http.ServeMux) {
 }
 
 func (s *Server) handleSchedulerStatus(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.actor(w, r); !ok {
+	if _, ok := s.IAMService().Actor(w, r); !ok {
 		return
 	}
 	report, err := scheduler.QueryStatus(r.Context(), s.DB, s.SchedulerRunner().Kinds())
@@ -791,13 +791,13 @@ func hasPendingDeployReconcileWork(env *Server, ctx context.Context) bool {
 		contract.ModelJobFamily, contract.StackLogFamily)
 }
 
-func (s *Server) processParameterImports(ctx context.Context) (bool, error) {
+func (s *Server) ProcessParameterImports(ctx context.Context) (bool, error) {
 	target, err := s.installedServer(ctx)
 	if err != nil {
 		return false, err
 	}
 	if target != s {
-		return target.processParameterImports(ctx)
+		return target.ProcessParameterImports(ctx)
 	}
 	opts := s.options.Delivery
 	opts.ParameterImport = s.parameterImportScope()
@@ -806,10 +806,10 @@ func (s *Server) processParameterImports(ctx context.Context) (bool, error) {
 
 func (s *Server) parameterImportScope() wire.ParameterImportScope {
 	return wire.ParameterImportScope{
-		Environment: s.legacyProject(), Application: s.legacyAppID(), Authorize: s.authorizeParameterImport,
+		Environment: s.LegacyProject(), Application: s.LegacyAppID(), Authorize: s.authorizeParameterImport,
 	}
 }
 
 func (s *Server) authorizeParameterImport(ctx context.Context, tx *sql.Tx, actor string, stable bool) (bool, error) {
-	return s.authorizeDeploymentAction(ctx, tx, actor, parameter.ServiceParameterImportPath, stable)
+	return s.IAMService().AuthorizeDeploymentAction(ctx, tx, actor, parameter.ServiceParameterImportPath, stable)
 }

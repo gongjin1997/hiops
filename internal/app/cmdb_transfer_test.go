@@ -18,6 +18,9 @@ import (
 	"hiops/internal/cmdb"
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/collect"
+	"hiops/internal/httpx"
+	"hiops/internal/release"
+	"hiops/internal/store"
 )
 
 func TestCMDBTransferTargetsAuthorizedEnvironmentPostgres(t *testing.T) {
@@ -30,7 +33,7 @@ func TestCMDBTransferTargetsAuthorizedEnvironmentPostgres(t *testing.T) {
 	if err := source.QueryRow("SELECT current_schema()").Scan(&sourceSchema); err != nil {
 		t.Fatal(err)
 	}
-	targetSchema := "cmdb_transfer_" + uid()
+	targetSchema := "cmdb_transfer_" + store.UID()
 	if _, err := source.Exec("CREATE SCHEMA " + pq.QuoteIdentifier(targetSchema)); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +73,7 @@ INSERT INTO cmdb_instances(kind,id,payload)
 		t.Fatal(err)
 	}
 	if _, err := source.Exec(`INSERT INTO node_agents (id,project_id,name,address,environment,token_hash)
- VALUES('target-node','destination','asset-a','192.0.2.28','staging',$1)`, releaseHash([]byte("fixture-target-secret"))); err != nil {
+ VALUES('target-node','destination','asset-a','192.0.2.28','staging',$1)`, release.ReleaseHash([]byte("fixture-target-secret"))); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := target.Exec(catalog.Schema + "\n" + collect.InventoryRetentionSchema + "\n" + catalog.SplitSchema); err != nil {
@@ -140,11 +143,11 @@ INSERT INTO cmdb_instances(kind,id,payload)
 	agentMux := http.NewServeMux()
 	receipt := make(chan struct{}, 1)
 	agentMux.HandleFunc("POST /agent/v1/inventory", func(w http.ResponseWriter, r *http.Request) {
-		root.recordReleaseAgentInventory(w, r)
+		root.NodeService().RecordReleaseAgentInventory(w, r)
 		receipt <- struct{}{}
 	})
 	agentMux.HandleFunc("POST /agent/v1/claim", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"work": nil})
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"work": nil})
 	})
 	server := httptest.NewServer(agentMux)
 	defer server.Close()

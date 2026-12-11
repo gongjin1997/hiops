@@ -131,12 +131,12 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 	// Build a genuine v72 root + sibling environment database (with legacy-prefixed env schema)
 	// and upgrade cleanly through v73..latest (including v141 schema unification) via real New() startup.
 	v72DB := environmentTestDB(t)
-	allMigrations := schemaMigrations()
+	allMigrations := SchemaMigrations()
 	latestVersion := allMigrations[len(allMigrations)-1].Version
 	if latestVersion < 141 {
 		t.Fatalf("expected latest migration version >= 141, got %d", latestVersion)
 	}
-	var upTo72 []schemaMigration
+	var upTo72 []store.Migration
 	for _, m := range allMigrations {
 		if m.Version <= 72 {
 			upTo72 = append(upTo72, m)
@@ -156,7 +156,7 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	const other = "v72-other-env"
-	legacyNamespace := store.LegacyEnvSchemaPrefix + tokenDigest(baseSchemaName + "\x00" + other)[:32]
+	legacyNamespace := store.LegacyEnvSchemaPrefix + store.TokenDigest(baseSchemaName + "\x00" + other)[:32]
 	namespace := environmentNamespace(baseSchemaName, other)
 	mainNamespace := environmentNamespace(baseSchemaName, "main")
 	t.Cleanup(func() {
@@ -182,7 +182,7 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 			t.Fatalf("seed v72 root + sibling: %v", err)
 		}
 	}
-	if err := withEnvironmentTables(t.Context(), tx72, legacyNamespace, func() error {
+	if err := store.WithEnvironmentTables(t.Context(), tx72, legacyNamespace, func() error {
 		for _, m := range upTo72 {
 			if !m.PerEnvironment {
 				continue
@@ -242,7 +242,7 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 			return err
 		}
 		if targetSchema != "" {
-			err = withEnvironmentTables(t.Context(), txSeed, targetSchema, run)
+			err = store.WithEnvironmentTables(t.Context(), txSeed, targetSchema, run)
 		} else {
 			err = run()
 		}

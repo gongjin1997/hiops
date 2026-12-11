@@ -8,6 +8,7 @@ import (
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy/contract"
+	"hiops/internal/httpx"
 )
 
 func TestProtectedDeploymentDefaultsByEnvironmentAndWorker(t *testing.T) {
@@ -31,23 +32,23 @@ INSERT INTO config_items(id,payload) VALUES
 		}
 		return out
 	}
-	identityRequest(t, h, "PATCH", testNativeAPI+"/system/environments/main", portalInput{"localDeploymentParameters": true}, admin, 200, nil)
-	for _, row := range []portalInput{{"key": "secret.default", "value": private, "encrypt": true}, {"key": "public.default", "value": "fixture-public"}} {
+	identityRequest(t, h, "PATCH", testNativeAPI+"/system/environments/main", httpx.PortalInput{"localDeploymentParameters": true}, admin, 200, nil)
+	for _, row := range []httpx.PortalInput{{"key": "secret.default", "value": private, "encrypt": true}, {"key": "public.default", "value": "fixture-public"}} {
 		row["appid"] = "main"
 		reply(admin, "PUT", parameter.GlobalParameterPath, row, "200")
 	}
 	model := func(name, input string) any {
-		return reply(admin, "POST", contract.Prefix+"/save", portalInput{"amName": name, "amVersion": "1", "amType": "app", "share": "N", "defaultFlageId": "global", "steps": []portalInput{
-			{"stepName": "配置", "stepType": "updateConfig", "configs": []portalInput{{"pid": "param-default", "name": "Derived", "key": "derived", "type": "string", "value": "${" + input + "}"}}},
+		return reply(admin, "POST", contract.Prefix+"/save", httpx.PortalInput{"amName": name, "amVersion": "1", "amType": "app", "share": "N", "defaultFlageId": "global", "steps": []httpx.PortalInput{
+			{"stepName": "配置", "stepType": "updateConfig", "configs": []httpx.PortalInput{{"pid": "param-default", "name": "Derived", "key": "derived", "type": "string", "value": "${" + input + "}"}}},
 			{"stepName": "结束", "stepType": "startStep", "fixture": "${" + input + "}"},
 		}}, "200")["data"]
 	}
 	protected := model("protected default", "secret_default")
 	plain := model("public default", "public_default")
 	deploy := func(model any, name, code string, explicit bool) any {
-		body := portalInput{"amId": model, "jobName": name, "regions": "default", "timeOut": "300", "protectedDefaults": true}
+		body := httpx.PortalInput{"amId": model, "jobName": name, "regions": "default", "timeOut": "300", "protectedDefaults": true}
 		if explicit {
-			body["inputParams"] = []portalInput{{"key": "secret_default", "type": "string", "value": "fixture-explicit", "protectedDefaults": true}}
+			body["inputParams"] = []httpx.PortalInput{{"key": "secret_default", "type": "string", "value": "fixture-explicit", "protectedDefaults": true}}
 		}
 		return reply(operator, "POST", contract.DeployPrefix+"/deployApp", body, code)["jobId"]
 	}
@@ -55,7 +56,7 @@ INSERT INTO config_items(id,payload) VALUES
 	explicitJob := deploy(protected, "explicit operator input", "200", true)
 	plainJob := deploy(plain, "plain operator input", "200", false)
 	setRole := func(role string) {
-		identityRequest(t, h, "PUT", testNativeAPI+"/system/environments/main/members/"+actor.ID, portalInput{"role": role}, admin, 200, nil)
+		identityRequest(t, h, "PUT", testNativeAPI+"/system/environments/main/members/"+actor.ID, httpx.PortalInput{"role": role}, admin, 200, nil)
 	}
 	setRole("admin")
 	protectedJob := deploy(protected, "protected before demotion", "200", false)

@@ -12,7 +12,8 @@ import (
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/group"
-	"hiops/internal/node/salt"
+	"hiops/internal/httpx"
+	"hiops/internal/iam"
 )
 
 // ReconcileLegacyAppDeploy advances the durable application deployment work
@@ -25,15 +26,15 @@ func (s *Server) ReconcileLegacyAppDeploy(ctx context.Context) error {
 	if target != s {
 		return target.ReconcileLegacyAppDeploy(ctx)
 	}
-	app, project := s.legacyAppID(), s.legacyProject()
+	app, project := s.LegacyAppID(), s.LegacyProject()
 	return group.ReconcileEnvironment(ctx, s.DB, project, app, s.options.AppDeploy, contract.StorageSources{
 		Objects: s.options.Delivery.Storage, KittingKitRoot: s.options.Delivery.VersionSourceDir, KittingBucket: s.options.Delivery.VersionSourceBucket,
-		IACAgent: s.iacAgentBackend(), IACInstallMinion: s.iacInstallMinionBackend(),
-		StackCommandExec: s.stackCommandBackend(), StackCheckRunner: s.runStackOpsChecks,
+		IACAgent: s.IACAgentBackend(), IACInstallMinion: s.IACInstallMinionBackend(),
+		StackCommandExec: s.StackOpsService().StackCommandBackend(), StackCheckRunner: s.runStackOpsChecks,
 		ConfigWorkKey: s.options.ConfigCenter.WorkKey,
 		CredentialKey: s.options.Delivery.CredentialKey, CheckManagedTargets: s.checkLegacyAppDeployTargets, AuthorizeRuntimeWrite: s.authorizeRuntimeGlobalWrite, ParameterEnvironment: project, ParameterApp: app, AuthorizeParameterDefaults: s.authorizeParameterDefaults,
 		AuthorizeDeploymentDictionary:       s.authorizeDeploymentDictionary,
-		AuthorizeProtectedParameterDefaults: s.authorizeProtectedParameterDefaults, AuthorizeStackDeploy: s.authorizeDeploymentAction,
+		AuthorizeProtectedParameterDefaults: s.authorizeProtectedParameterDefaults, AuthorizeStackDeploy: s.IAMService().AuthorizeDeploymentAction,
 	}, s.legacyAppDeployActorAllowed, func(r *http.Request, operation, target string) {
 		s.recordLegacyAudit(r, "legacy.appmodel."+operation, target)
 	})
@@ -43,7 +44,7 @@ func (s *Server) legacyAppDeployActorAllowed(ctx context.Context, actor string) 
 	root := s.platformServer()
 	var matched bool
 	err := root.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
-WHERE m.project_id=$1 AND m.user_id=$2 AND m.role IN ('operator','admin') AND u.account_status='active')`, s.legacyProject(), actor).Scan(&matched)
+WHERE m.project_id=$1 AND m.user_id=$2 AND m.role IN ('operator','admin') AND u.account_status='active')`, s.LegacyProject(), actor).Scan(&matched)
 	return matched, err
 }
 
@@ -51,7 +52,7 @@ WHERE m.project_id=$1 AND m.user_id=$2 AND m.role IN ('operator','admin') AND u.
 // application's deployment grant. Specific route permissions follow this check.
 func (s *Server) parameterDeploymentRole(ctx context.Context, tx *sql.Tx, actor string) (string, error) {
 	var role string
-	env := s.legacyProject()
+	env := s.LegacyProject()
 	err := tx.QueryRowContext(ctx, `SELECT m.role FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
  WHERE m.project_id=$1 AND m.user_id=$2 AND m.role IN ('admin','operator') AND u.account_status='active'`, env, actor).Scan(&role)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -60,8 +61,8 @@ func (s *Server) parameterDeploymentRole(ctx context.Context, tx *sql.Tx, actor 
 	if err != nil {
 		return "", err
 	}
-	if err := allowDeploy(ctx, tx, env, s.legacyAppID(), actor); err != nil {
-		var denied *releaseError
+	if err := iam.AllowDeploy(ctx, tx, env, s.LegacyAppID(), actor); err != nil {
+		var denied *httpx.ReleaseError
 		if errors.As(err, &denied) && denied.Status == http.StatusForbidden {
 			return "", nil
 		}
@@ -75,7 +76,7 @@ func (s *Server) authorizeRuntimeGlobalWrite(ctx context.Context, tx *sql.Tx, ac
 	if err != nil || role == "" {
 		return false, err
 	}
-	return evaluateBusinessPolicy(ctx, tx, s.legacyProject(), role, actor, []businessRoute{{Method: http.MethodPost, Path: action}, {Method: http.MethodPut, Path: parameter.GlobalParameterPath}}, true)
+	return iam.EvaluateBusinessPolicy(ctx, tx, s.LegacyProject(), role, actor, []iam.BusinessRoute{{Method: http.MethodPost, Path: action}, {Method: http.MethodPut, Path: parameter.GlobalParameterPath}}, true)
 }
 
 func (s *Server) authorizeDeploymentDictionary(ctx context.Context, tx *sql.Tx, actor string) (bool, error) {
@@ -91,7 +92,7 @@ func (s *Server) authorizeDeploymentRead(ctx context.Context, tx *sql.Tx, actor,
 	if err != nil || role == "" {
 		return false, err
 	}
-	return evaluateBusinessPolicy(ctx, tx, s.legacyProject(), role, actor, []businessRoute{{Method: http.MethodGet, Path: path}}, true)
+	return iam.EvaluateBusinessPolicy(ctx, tx, s.LegacyProject(), role, actor, []iam.BusinessRoute{{Method: http.MethodGet, Path: path}}, true)
 }
 
 func (s *Server) authorizeProtectedParameterDefaults(ctx context.Context, tx *sql.Tx, actor string) (bool, error) {
@@ -99,17 +100,5 @@ func (s *Server) authorizeProtectedParameterDefaults(ctx context.Context, tx *sq
 	if err != nil || role != "admin" {
 		return false, err
 	}
-	return evaluateBusinessPolicy(ctx, tx, s.legacyProject(), role, actor, []businessRoute{{Method: http.MethodGet, Path: parameter.GlobalParameterPath}}, true)
-}
-
-// Saving and consulting the system Master directory both require the
-// environment administrator, including when invoked by a deployment worker.
-func (s *Server) authorizeDeploymentMasterReport(ctx context.Context, tx *sql.Tx, actor, action string) (bool, error) {
-	role, err := s.parameterDeploymentRole(ctx, tx, actor)
-	if err != nil || role != "admin" {
-		return false, err
-	}
-	return evaluateBusinessPolicy(ctx, tx, s.legacyProject(), role, actor, []businessRoute{
-		{Method: http.MethodPost, Path: action}, {Method: http.MethodPost, Path: salt.MasterConfigPath + "/saveSaltMaster"}, {Method: http.MethodPost, Path: salt.MasterConfigPath + "/search"},
-	}, true)
+	return iam.EvaluateBusinessPolicy(ctx, tx, s.LegacyProject(), role, actor, []iam.BusinessRoute{{Method: http.MethodGet, Path: parameter.GlobalParameterPath}}, true)
 }

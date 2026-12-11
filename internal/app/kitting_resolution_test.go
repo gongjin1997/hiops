@@ -55,10 +55,10 @@ func TestKittingPublishRequiresCurrentDirectoryAndAccess(t *testing.T) {
 
 	create := func(t *testing.T, name string) string {
 		t.Helper()
-		var out portalInput
-		identityRequest(t, handler, http.MethodPost, wire.Prefix, portalInput{"name": name, "version": "9.0", "type": "deploy"}, admin, 200, &out)
-		id := portalText(out, "data")
-		if portalText(out, "code") != "200" || id == "" {
+		var out httpx.PortalInput
+		identityRequest(t, handler, http.MethodPost, wire.Prefix, httpx.PortalInput{"name": name, "version": "9.0", "type": "deploy"}, admin, 200, &out)
+		id := httpx.PortalText(out, "data")
+		if httpx.PortalText(out, "code") != "200" || id == "" {
 			t.Fatalf("create engineering project: %v", out)
 		}
 		return id
@@ -66,7 +66,7 @@ func TestKittingPublishRequiresCurrentDirectoryAndAccess(t *testing.T) {
 	resolve := func(t *testing.T, id string, cookie *http.Cookie) *httptest.ResponseRecorder {
 		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 		defer cancel()
-		raw, _ := json.Marshal(portalInput{"projectId": id, "version": "1.0", "jsonPath": manifestPath})
+		raw, _ := json.Marshal(httpx.PortalInput{"projectId": id, "version": "1.0", "jsonPath": manifestPath})
 		request := httptest.NewRequest(http.MethodPost, resolvePath, bytes.NewReader(raw)).WithContext(ctx)
 		request.AddCookie(cookie)
 		out := httptest.NewRecorder()
@@ -75,8 +75,8 @@ func TestKittingPublishRequiresCurrentDirectoryAndAccess(t *testing.T) {
 	}
 	checkCode := func(t *testing.T, out *httptest.ResponseRecorder, want string) {
 		t.Helper()
-		var body portalInput
-		if err := json.Unmarshal(out.Body.Bytes(), &body); err != nil || out.Code != http.StatusOK || portalText(body, "code") != want {
+		var body httpx.PortalInput
+		if err := json.Unmarshal(out.Body.Bytes(), &body); err != nil || out.Code != http.StatusOK || httpx.PortalText(body, "code") != want {
 			t.Fatalf("resolve: HTTP %d %s, wanted business status %s", out.Code, out.Body, want)
 		}
 	}
@@ -133,7 +133,7 @@ func TestKittingPublishRequiresCurrentDirectoryAndAccess(t *testing.T) {
 		id := create(t, "permission-withdrawn")
 		checkCode(t, resolve(t, id, admin), "200")
 		out := pauseAndRun(t, id, func() {
-			identityRequest(t, handler, http.MethodPut, testSystemEnvironments+"/main/members/"+operator.ID, portalInput{"role": "viewer"}, admin, 200, nil)
+			identityRequest(t, handler, http.MethodPut, testSystemEnvironments+"/main/members/"+operator.ID, httpx.PortalInput{"role": "viewer"}, admin, 200, nil)
 		})
 		checkCode(t, out, "201")
 		checkPath(t, id)

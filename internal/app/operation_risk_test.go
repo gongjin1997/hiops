@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"hiops/internal/httpx"
 
+	"hiops/internal/approval"
+	"hiops/internal/upgrade"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,7 +26,7 @@ func TestLegacyRiskApprovalProtectsInstallationHistory(t *testing.T) {
 	approverUser := grantProjectionUser(t, h, admin, "main", "risk-approver", "admin")
 	approver := loginProjectionUser(t, h, approverUser.Username)
 	secondSession := loginProjectionUser(t, h, "admin")
-	if err = s.RecordRunningInstallation(context.Background()); err != nil {
+	if err = s.UpgradeService().RecordRunningInstallation(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	var install string
@@ -32,7 +34,7 @@ func TestLegacyRiskApprovalProtectsInstallationHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	api := httpx.LegacyPrefix + "/api/v1/environments/main/operation-risk"
-	request := func(method, p string, body any, cookies []*http.Cookie, headers map[string]string, status int) (*httptest.ResponseRecorder, portalInput) {
+	request := func(method, p string, body any, cookies []*http.Cookie, headers map[string]string, status int) (*httptest.ResponseRecorder, httpx.PortalInput) {
 		t.Helper()
 		b, e := json.Marshal(body)
 		if e != nil {
@@ -48,31 +50,31 @@ func TestLegacyRiskApprovalProtectsInstallationHistory(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
-		var out portalInput
+		var out httpx.PortalInput
 		if w.Code != status || json.Unmarshal(w.Body.Bytes(), &out) != nil {
 			t.Fatalf("%s %s: got %d want %d: %s", method, p, w.Code, status, w.Body.String())
 		}
 		return w, out
 	}
 	adminCookies := []*http.Cookie{admin}
-	legacyBody := func(attributes portalInput) portalInput {
-		return portalInput{"data": portalInput{"attributes": attributes}}
+	legacyBody := func(attributes httpx.PortalInput) httpx.PortalInput {
+		return httpx.PortalInput{"data": httpx.PortalInput{"attributes": attributes}}
 	}
-	init := func(operation string) portalInput {
-		return legacyBody(portalInput{"invokingMethod": operation, "objectList": []string{install}, "operator": "untrusted-operator"})
+	init := func(operation string) httpx.PortalInput {
+		return legacyBody(httpx.PortalInput{"invokingMethod": operation, "objectList": []string{install}, "operator": "untrusted-operator"})
 	}
-	request("POST", legacyRiskAPI+"/initialization", init(riskClearInstallation), nil, nil, 401)
-	_, response := request("POST", legacyRiskAPI+"/initialization", init(riskClearInstallation), adminCookies, nil, 200)
+	request("POST", approval.LegacyRiskAPI+"/initialization", init(approval.RiskClearInstallation), nil, nil, 401)
+	_, response := request("POST", approval.LegacyRiskAPI+"/initialization", init(approval.RiskClearInstallation), adminCookies, nil, 200)
 	if response["meta"].(map[string]any)["escape"] != true {
 		t.Fatal(response)
 	}
-	request("POST", legacyRiskAPI+"/initialization", init("unknown"), adminCookies, nil, 422)
-	request("PUT", api+"/policy/"+riskClearInstallation, portalInput{"enabled": true}, adminCookies, nil, 200)
-	clear := installationAPI + "/clear/" + install
+	request("POST", approval.LegacyRiskAPI+"/initialization", init("unknown"), adminCookies, nil, 422)
+	request("PUT", api+"/policy/"+approval.RiskClearInstallation, httpx.PortalInput{"enabled": true}, adminCookies, nil, 200)
+	clear := upgrade.InstallationAPI + "/clear/" + install
 	request("DELETE", clear, nil, adminCookies, nil, 403)
-	_, response = request("POST", api, riskOrderInput{Operation: riskClearInstallation, Resource: install, RuleID: 7, Reason: "change board approved"}, adminCookies, nil, 201)
+	_, response = request("POST", api, approval.RiskOrderInput{Operation: approval.RiskClearInstallation, Resource: install, RuleID: 7, Reason: "change board approved"}, adminCookies, nil, 201)
 	order := response["processNumber"].(string)
-	w, response := request("POST", legacyRiskAPI+"/initialization", init(riskClearInstallation), adminCookies, nil, 200)
+	w, response := request("POST", approval.LegacyRiskAPI+"/initialization", init(approval.RiskClearInstallation), adminCookies, nil, 200)
 	if response["meta"].(map[string]any)["escape"] != false {
 		t.Fatal(response)
 	}
@@ -89,15 +91,15 @@ func TestLegacyRiskApprovalProtectsInstallationHistory(t *testing.T) {
 		t.Fatal("original operation cookie missing")
 	}
 	cookies := []*http.Cookie{admin, code}
-	check := func(resource string, rule int) portalInput {
-		return legacyBody(portalInput{"processNumber": order, "resourcesObjects": []string{resource}, "rulesId": rule})
+	check := func(resource string, rule int) httpx.PortalInput {
+		return legacyBody(httpx.PortalInput{"processNumber": order, "resourcesObjects": []string{resource}, "rulesId": rule})
 	}
-	checkNumber := legacyRiskAPI + "/" + httpx.LegacyRiskCheckSegment
+	checkNumber := approval.LegacyRiskAPI + "/" + httpx.LegacyRiskCheckSegment
 	_, rejected := request("POST", checkNumber, check(install, 7), cookies, nil, 403)
 	if errs, ok := rejected["errors"].([]any); !ok || len(errs) == 0 || errs[0].(map[string]any)["detail"] == "" {
 		t.Fatalf("missing risk error detail array: %v", rejected)
 	}
-	decision := riskDecision{Status: "approved", Reason: "change policy review"}
+	decision := approval.RiskDecision{Status: "approved", Reason: "change policy review"}
 	request("POST", api+"/"+order+"/decision", decision, adminCookies, nil, 409)
 	request("POST", api+"/"+order+"/decision", decision, []*http.Cookie{approver}, nil, 200)
 	request("POST", checkNumber, check("other-resource", 7), cookies, nil, 403)
@@ -110,7 +112,7 @@ func TestLegacyRiskApprovalProtectsInstallationHistory(t *testing.T) {
 	request("POST", checkNumber, check(install, 7), cookies, nil, 409)
 	proofs := map[string]string{httpx.LegacyRiskTokenHeader: token, "fourNum": order, "fourNumType": "7", "requstUrl": "/not-a-policy"}
 	request("DELETE", clear, nil, []*http.Cookie{secondSession, code}, proofs, 403)
-	request("DELETE", installationAPI+"/clear/other-resource", nil, cookies, proofs, 403)
+	request("DELETE", upgrade.InstallationAPI+"/clear/other-resource", nil, cookies, proofs, 403)
 	_, response = request("DELETE", clear, nil, cookies, proofs, 200)
 	if response["code"] != "200" {
 		t.Fatal(response)

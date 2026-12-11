@@ -51,17 +51,17 @@ func TestKittingMigratesProtectedParametersThroughLocalSession(t *testing.T) {
 	}
 	put := func(key, value string, encrypted bool) {
 		t.Helper()
-		var out portalInput
-		identityRequest(t, h, "PUT", parameter.GlobalParameterPath, portalInput{"appid": "main", "key": key, "value": value, "encrypt": encrypted}, admin, 200, &out)
-		if portalText(out, "code") != "200" {
+		var out httpx.PortalInput
+		identityRequest(t, h, "PUT", parameter.GlobalParameterPath, httpx.PortalInput{"appid": "main", "key": key, "value": value, "encrypt": encrypted}, admin, 200, &out)
+		if httpx.PortalText(out, "code") != "200" {
 			t.Fatal(out)
 		}
 	}
 	put("envConfig_imageRepo", "registry.example.test", true)
 	put("envConfig_imageOrga", "fixture-namespace", true)
 	const route = httpx.LegacyPrefix + "/model/api/project/manage/resolve"
-	request := portalInput{"projectId": "protected-parameter-project", "version": "1.0", "jsonPath": "1.0/fixture/package.json"}
-	resolve := func(cookie *http.Cookie, status int) portalInput {
+	request := httpx.PortalInput{"projectId": "protected-parameter-project", "version": "1.0", "jsonPath": "1.0/fixture/package.json"}
+	resolve := func(cookie *http.Cookie, status int) httpx.PortalInput {
 		t.Helper()
 		raw, _ := json.Marshal(request)
 		req := httptest.NewRequest(http.MethodPost, route, bytes.NewReader(raw))
@@ -73,7 +73,7 @@ func TestKittingMigratesProtectedParametersThroughLocalSession(t *testing.T) {
 		if w.Code != status {
 			t.Fatalf("resolve HTTP %d: %s", w.Code, w.Body)
 		}
-		var out portalInput
+		var out httpx.PortalInput
 		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 			t.Fatal(err)
 		}
@@ -83,7 +83,7 @@ func TestKittingMigratesProtectedParametersThroughLocalSession(t *testing.T) {
 		return out
 	}
 	resolve(readOnly, 403)
-	if out := resolve(admin, 200); portalText(out, "code") != "201" {
+	if out := resolve(admin, 200); httpx.PortalText(out, "code") != "201" {
 		t.Fatal(out)
 	}
 	put("envConfig_ruleSetId", "scoped-rules", true)
@@ -92,7 +92,7 @@ func TestKittingMigratesProtectedParametersThroughLocalSession(t *testing.T) {
 		!strings.HasPrefix(ciphertext, httpx.LegacySecretPrefix) || strings.Contains(ciphertext, "scoped-rules") || tag != "1" {
 		t.Fatalf("local replacement was not stored as protected data (%v)", err)
 	}
-	if out := resolve(admin, 200); portalText(out, "code") != "200" {
+	if out := resolve(admin, 200); httpx.PortalText(out, "code") != "200" {
 		t.Fatal(out)
 	}
 	var destination string
@@ -100,7 +100,7 @@ func TestKittingMigratesProtectedParametersThroughLocalSession(t *testing.T) {
  WHERE version_id='protected-parameter-project' AND sequence_no=2`).Scan(&destination); err != nil || destination != "selected/fixture-namespace/readme.txt" {
 		t.Fatalf("protected parameter resolve returned %s (%v)", destination, err)
 	}
-	var masked portalInput
+	var masked httpx.PortalInput
 	identityRequest(t, h, "GET", parameter.GlobalParameterPath+"?extAppids=main&key=envConfig_ruleSetId", nil, readOnly, 200, &masked)
 	raw, _ := json.Marshal(masked)
 	if !bytes.Contains(raw, []byte("********")) || bytes.Contains(raw, []byte("scoped-rules")) {

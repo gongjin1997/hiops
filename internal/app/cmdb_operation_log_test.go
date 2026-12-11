@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"hiops/internal/cmdb"
+	hienvironment "hiops/internal/environment"
 	"hiops/internal/httpx"
 )
 
@@ -27,8 +28,8 @@ func TestCMDBOperationLogPostgres(t *testing.T) {
 	t.Cleanup(func() { closeProjectionScopes(s) })
 	h := s.Handler(nil)
 	admin := loginProjectionUser(t, h, "admin")
-	var remoteEnv systemEnvironmentView
-	identityRequest(t, h, "POST", testSystemEnvironments, portalInput{"name": "独立日志验收", "class": "custom"}, admin, 201, &remoteEnv)
+	var remoteEnv hienvironment.SystemEnvironmentView
+	identityRequest(t, h, "POST", testSystemEnvironments, httpx.PortalInput{"name": "独立日志验收", "class": "custom"}, admin, 201, &remoteEnv)
 	selectScope := func(cookie *http.Cookie, environment string) {
 		identityRequest(t, h, "POST", testNativeAPI+"/session/environment", map[string]string{"environmentId": environment}, cookie, 200, nil)
 	}

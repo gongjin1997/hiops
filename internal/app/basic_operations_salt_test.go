@@ -15,9 +15,14 @@ import (
 
 	"hiops/internal/agentproto"
 
+	"hiops/internal/approval"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/password"
 	nodesalt "hiops/internal/node/salt"
+	"hiops/internal/node/saltjob"
+	"hiops/internal/ops"
+	"hiops/internal/release"
 	"hiops/internal/store"
 )
 
@@ -41,7 +46,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	const destination = "/opt/hiops/files/foundation/runtime.json"
 	const prefix = httpx.LegacyPrefix + "/foundation/api"
 	contents := []byte("{\"fixedConfig\":true}\n")
-	actualSHA := releaseHash(contents)
+	actualSHA := release.ReleaseHash(contents)
 	control := func(db *sql.DB, query string, args ...any) {
 		t.Helper()
 		if _, err := db.Exec(query, args...); err != nil {
@@ -65,9 +70,9 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 		}
 		return w
 	}
-	decode := func(w *httptest.ResponseRecorder) portalInput {
+	decode := func(w *httptest.ResponseRecorder) httpx.PortalInput {
 		t.Helper()
-		var out portalInput
+		var out httpx.PortalInput
 		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 			t.Fatal(err)
 		}
@@ -106,22 +111,22 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	otherFile, _ := upload(child, 2)
 
 	type registeredHost struct {
-		host           basicServer
+		host           ops.BasicServer
 		asset, binding string
 		master         int64
 	}
 	registerMaster := func(environment string) int64 {
 		t.Helper()
 		out := decode(call(admin, "POST", nodesalt.MasterConfigPath+"/saveSaltMaster", environment,
-			portalInput{"masterApi": "https://127.0.0.1:1", "masterIp": "127.0.0.1", "username": "fixture", "password": "local-only-fixture"}, 200))
+			httpx.PortalInput{"masterApi": "https://127.0.0.1:1", "masterIp": "127.0.0.1", "username": "fixture", "password": "local-only-fixture"}, 200))
 		if out["status"] != "0000" {
 			t.Fatal(out)
 		}
 		return int64(out["data"].(map[string]any)["id"].(float64))
 	}
-	register := func(environment string, master int64, host basicServer) registeredHost {
+	register := func(environment string, master int64, host ops.BasicServer) registeredHost {
 		t.Helper()
-		out := decode(call(admin, "POST", httpx.LegacyPrefix+"/cmdb/api/host/report", environment, portalInput{
+		out := decode(call(admin, "POST", httpx.LegacyPrefix+"/cmdb/api/host/report", environment, httpx.PortalInput{
 			"host_name": host.HostName, "host_innerip": host.Address, "pip": strconv.FormatInt(master, 10),
 		}, 200))
 		if out["status"] != float64(200) {
@@ -129,7 +134,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 		}
 		asset := out["data"].([]any)[0].(map[string]any)["id"].(string)
 		reply := decode(call(admin, "PUT", nodesalt.SaltMinionBindingPath, environment,
-			portalInput{"assetId": asset, "masterId": master, "minionId": host.HostName + "-minion", "expectedVersion": ""}, 200))
+			httpx.PortalInput{"assetId": asset, "masterId": master, "minionId": host.HostName + "-minion", "expectedVersion": ""}, 200))
 		if reply["status"] != "0000" {
 			t.Fatal(reply)
 		}
@@ -137,7 +142,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	}
 	rule := func(environment string, host registeredHost, source, destination, digest string) string {
 		t.Helper()
-		out := decode(call(admin, "PUT", nodesalt.SaltMinionFilesPath, environment, portalInput{
+		out := decode(call(admin, "PUT", nodesalt.SaltMinionFilesPath, environment, httpx.PortalInput{
 			"assetId": host.asset, "bindingVersion": host.binding, "source": source, "destination": destination, "sha256": digest, "expectedVersion": "",
 		}, 200))
 		if out["status"] != "0000" {
@@ -146,19 +151,19 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 		return out["data"].(map[string]any)["ruleVersion"].(string)
 	}
 	mainMaster := registerMaster("main")
-	salt := register("main", mainMaster, basicServer{HostName: "foundation-salt", Address: "192.0.2.241"})
-	withoutRule := register("main", mainMaster, basicServer{HostName: "foundation-no-rule", Address: "192.0.2.242"})
+	salt := register("main", mainMaster, ops.BasicServer{HostName: "foundation-salt", Address: "192.0.2.241"})
+	withoutRule := register("main", mainMaster, ops.BasicServer{HostName: "foundation-no-rule", Address: "192.0.2.242"})
 	childMaster := registerMaster(child)
-	foreign := register(child, childMaster, basicServer{HostName: "foundation-foreign", Address: "192.0.2.243"})
-	otherOnly := register(child, childMaster, basicServer{HostName: "child-only-salt", Address: "192.0.2.247"})
-	wrongSHA := register("main", mainMaster, basicServer{HostName: "foundation-wrong-digest", Address: "192.0.2.244"})
-	conflict := register("main", mainMaster, basicServer{HostName: "foundation-conflict", Address: "192.0.2.245"})
-	native := basicServer{HostName: "foundation-agent", Address: "192.0.2.246"}
-	addNode := func(environment string, host basicServer) catalogNodeCredential {
+	foreign := register(child, childMaster, ops.BasicServer{HostName: "foundation-foreign", Address: "192.0.2.243"})
+	otherOnly := register(child, childMaster, ops.BasicServer{HostName: "child-only-salt", Address: "192.0.2.247"})
+	wrongSHA := register("main", mainMaster, ops.BasicServer{HostName: "foundation-wrong-digest", Address: "192.0.2.244"})
+	conflict := register("main", mainMaster, ops.BasicServer{HostName: "foundation-conflict", Address: "192.0.2.245"})
+	native := ops.BasicServer{HostName: "foundation-agent", Address: "192.0.2.246"}
+	addNode := func(environment string, host ops.BasicServer) release.CatalogNodeCredential {
 		t.Helper()
 		w := identityRequest(t, handler, "POST", testNativeAPI+"/environments/"+environment+"/nodes",
-			portalInput{"name": host.HostName, "environment": "staging", "address": host.Address}, admin, 201, nil)
-		var registered catalogNodeCredential
+			httpx.PortalInput{"name": host.HostName, "environment": "staging", "address": host.Address}, admin, 201, nil)
+		var registered release.CatalogNodeCredential
 		if err := json.NewDecoder(w.Body).Decode(&registered); err != nil || registered.Token == "" {
 			t.Fatalf("native fixture was not registered: %v", err)
 		}
@@ -172,21 +177,21 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	rule(child, otherOnly, "salt://file/child/runtime.json", destination, actualSHA)
 	rule("main", wrongSHA, "salt://file/wrong/runtime.json", destination, strings.Repeat("b", 64))
 	rule("main", conflict, "salt://file/conflict/runtime.json", destination, actualSHA)
-	addNode("main", basicServer{HostName: conflict.host.HostName, Address: "192.0.2.249"})
+	addNode("main", ops.BasicServer{HostName: conflict.host.HostName, Address: "192.0.2.249"})
 	// An identical native host in a different environment has no claim on the
 	// child environment's Salt target.
 	addNode("main", foreign.host)
 
 	endpoint := testNativeAPI + "/environments/main/operation-risk"
-	call(admin, "PUT", endpoint+"/policy/"+riskSendFile, "main", portalInput{"enabled": true}, 200)
+	call(admin, "PUT", endpoint+"/policy/"+approval.RiskSendFile, "main", httpx.PortalInput{"enabled": true}, 200)
 	makeGrant := func(cookie *http.Cookie, reason string) (string, string, *http.Cookie) {
 		t.Helper()
-		input := riskOrderInput{Operation: riskSendFile, Resource: mainApp, RuleID: 2, Reason: reason}
+		input := approval.RiskOrderInput{Operation: approval.RiskSendFile, Resource: mainApp, RuleID: 2, Reason: reason}
 		out := decode(call(cookie, "POST", endpoint, "main", input, 201))
 		order := out["processNumber"].(string)
-		call(approver, "POST", endpoint+"/"+order+"/decision", "main", riskDecision{Status: "approved", Reason: "reviewed fixture"}, 200)
-		init := call(cookie, "POST", legacyRiskAPI+"/initialization", "main",
-			portalInput{"data": portalInput{"attributes": portalInput{"invokingMethod": riskLegacyFileMethod, "objectList": []string{mainApp}, "projectId": mainApp}}}, 200)
+		call(approver, "POST", endpoint+"/"+order+"/decision", "main", approval.RiskDecision{Status: "approved", Reason: "reviewed fixture"}, 200)
+		init := call(cookie, "POST", approval.LegacyRiskAPI+"/initialization", "main",
+			httpx.PortalInput{"data": httpx.PortalInput{"attributes": httpx.PortalInput{"invokingMethod": approval.RiskLegacyFileMethod, "objectList": []string{mainApp}, "projectId": mainApp}}}, 200)
 		var method *http.Cookie
 		for _, c := range init.Result().Cookies() {
 			if c.Name == httpx.LegacyRiskAPICodeCookie {
@@ -196,13 +201,13 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 		if method == nil {
 			t.Fatal("risk method cookie missing")
 		}
-		payload, err := json.Marshal(portalInput{"data": portalInput{"attributes": portalInput{
+		payload, err := json.Marshal(httpx.PortalInput{"data": httpx.PortalInput{"attributes": httpx.PortalInput{
 			"processNumber": order, "resourcesObjects": []string{mainApp}, "rulesId": "2",
 		}}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		r := httptest.NewRequest("POST", legacyRiskAPI+"/"+httpx.LegacyRiskCheckSegment, bytes.NewReader(payload))
+		r := httptest.NewRequest("POST", approval.LegacyRiskAPI+"/"+httpx.LegacyRiskCheckSegment, bytes.NewReader(payload))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("X-HiOPS-Environment", "main")
 		r.AddCookie(cookie)
@@ -218,9 +223,9 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	order, grant, method := makeGrant(admin, "verify exact Foundation file scope")
 	operatorOrder, operatorGrant, operatorMethod := makeGrant(operator, "operator without Salt permission")
 	parallel, serial, backup := 0, 1, true
-	base := basicJobInput{Name: "normal-distribution", Type: "file", Mode: &serial, Timeout: 300, ApplyType: 2, Reference: order,
-		Parameters: basicParameters{Mode: "0640", Name: "runtime.json", Destination: destination, Replace: &backup, Source: "ManualUpload", Package: file}}
-	request := func(cookie, method *http.Cookie, token, environment, route, key string, input basicJobInput) *httptest.ResponseRecorder {
+	base := ops.BasicJobInput{Name: "normal-distribution", Type: "file", Mode: &serial, Timeout: 300, ApplyType: 2, Reference: order,
+		Parameters: ops.BasicParameters{Mode: "0640", Name: "runtime.json", Destination: destination, Replace: &backup, Source: "ManualUpload", Package: file}}
+	request := func(cookie, method *http.Cookie, token, environment, route, key string, input ops.BasicJobInput) *httptest.ResponseRecorder {
 		payload, _ := json.Marshal(input)
 		r := httptest.NewRequest("POST", route, bytes.NewReader(payload))
 		r.AddCookie(cookie)
@@ -237,7 +242,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 		handler.ServeHTTP(w, r)
 		return w
 	}
-	checkRejected := func(label, wantMessage string, in basicJobInput) {
+	checkRejected := func(label, wantMessage string, in ops.BasicJobInput) {
 		t.Helper()
 		w := request(admin, method, grant, "main", route, label, in)
 		out := decode(w)
@@ -249,21 +254,21 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	const noMatchingRule = "目标主机未批准该 Salt 文件路径与上传摘要"
 	for _, fixture := range []struct {
 		detail string
-		host   basicServer
+		host   ops.BasicServer
 		msg    string
 	}{
 		{"unapproved-second-host", withoutRule.host, noMatchingRule},
 		{"incorrect-upload-digest", wrongSHA.host, noMatchingRule},
 		{"foreign-environment", otherOnly.host, notRegistered},
 		{"native-identity-conflict", conflict.host, notRegistered},
-		{"wrong-exact-address", basicServer{HostName: salt.host.HostName, Address: "192.0.2.248"}, notRegistered},
+		{"wrong-exact-address", ops.BasicServer{HostName: salt.host.HostName, Address: "192.0.2.248"}, notRegistered},
 	} {
 		in := base
-		in.Servers = []basicServer{native, fixture.host}
+		in.Servers = []ops.BasicServer{native, fixture.host}
 		checkRejected(fixture.detail, fixture.msg, in)
 	}
 	in := base
-	in.Servers = []basicServer{salt.host}
+	in.Servers = []ops.BasicServer{salt.host}
 	in.Parameters.Destination = "/opt/hiops/files/foundation/other.json"
 	checkRejected("unapproved-path", noMatchingRule, in)
 	in.Parameters = base.Parameters
@@ -281,7 +286,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	control(envDB, `UPDATE software_transfer_files SET sha256=sha256(contents) WHERE appid=$1 AND pathname=$2`, mainApp, object)
 	control(db, `WITH permission AS (
  INSERT INTO iam_policy_permissions(env,code,name,creator,updater) VALUES('main','fixture.salt','Fixture Salt','initial-admin','initial-admin') RETURNING id
- ) INSERT INTO iam_policy_rules(env,method,uri,perm_id,creator,updater) SELECT 'main','POST',$1,id,'initial-admin','initial-admin' FROM permission`, originalSaltAPI)
+ ) INSERT INTO iam_policy_rules(env,method,uri,perm_id,creator,updater) SELECT 'main','POST',$1,id,'initial-admin','initial-admin' FROM permission`, saltjob.OriginalSaltAPI)
 	in.Reference = operatorOrder
 	w := request(operator, operatorMethod, operatorGrant, "main", route, "missing-salt-route", in)
 	if w.Code != 403 || decode(w)["error"] != "当前账号没有此环境应用的 Salt 文件分发权限" {
@@ -299,7 +304,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	}
 
 	in = base
-	in.Servers = []basicServer{salt.host, native}
+	in.Servers = []ops.BasicServer{salt.host, native}
 	var attempts [2]*httptest.ResponseRecorder
 	var wg sync.WaitGroup
 	for i := range attempts {
@@ -319,7 +324,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 		job = id
 	}
 	changed := in
-	changed.Servers = []basicServer{native, salt.host}
+	changed.Servers = []ops.BasicServer{native, salt.host}
 	w = request(admin, method, grant, "main", route, "serial-salt-first", changed)
 	if w.Code != 409 {
 		t.Fatalf("same key accepted a different target order: HTTP %d %s", w.Code, w.Body)
@@ -348,7 +353,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	}
 	err = envDB.QueryRow(`SELECT t.ordinal,t.environment FROM ops_basic_targets t
  JOIN ops_tasks native ON native.id=t.task JOIN ops_basic_targets salt ON salt.id=$2 AND salt.task=native.parent_oid
- WHERE t.job=$1 AND t.transport='agent' AND t.node_id=$3 AND t.credential_hash=$4`, job, saltTargetID, node.ID, tokenDigest(node.Token)).
+ WHERE t.job=$1 AND t.transport='agent' AND t.node_id=$3 AND t.credential_hash=$4`, job, saltTargetID, node.ID, store.TokenDigest(node.Token)).
 		Scan(&ordinal, &environment)
 	if err != nil || ordinal != 3 || environment != "staging" {
 		t.Fatalf("native did not follow the Salt task in the original serial order: %d %q %v", ordinal, environment, err)
@@ -381,7 +386,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	in.Parameters.Replace = new(bool)
 	in.Parameters.Package = otherFile
 	in.Mode = &parallel
-	in.Servers = []basicServer{foreign.host}
+	in.Servers = []ops.BasicServer{foreign.host}
 	out := request(admin, nil, "", child, route, "child-only", in)
 	if out.Code != 200 || decode(out)["code"] != "200" {
 		t.Fatalf("authorized child request was not accepted: HTTP %d %s", out.Code, out.Body)
@@ -391,10 +396,10 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 		t.Fatalf("child target was not stored independently: %d %v", count, err)
 	}
 
-	call(admin, "PUT", endpoint+"/policy/"+riskSendFile, "main", portalInput{"enabled": false}, 200)
+	call(admin, "PUT", endpoint+"/policy/"+approval.RiskSendFile, "main", httpx.PortalInput{"enabled": false}, 200)
 	in.Reference = "0"
 	in.Parameters = base.Parameters
-	in.Servers = []basicServer{native, salt.host}
+	in.Servers = []ops.BasicServer{native, salt.host}
 	var parallelJobs [2]*httptest.ResponseRecorder
 	for i := range parallelJobs {
 		wg.Go(func() { parallelJobs[i] = request(admin, nil, "", "main", route, "parallel-"+strconv.Itoa(i), in) })
@@ -419,14 +424,14 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	// A plain legacy Go task with a mode outside the Salt-only subset continues
 	// through the native route with agentTag 1.
 	in.AgentTag = 1
-	in.Servers = []basicServer{native}
+	in.Servers = []ops.BasicServer{native}
 	in.Parameters.Mode = "0755"
 	if w := request(admin, nil, "", "main", route, "native-agent-tag", in); w.Code != 200 || decode(w)["code"] != "200" {
 		t.Fatalf("original native task changed: HTTP %d %s", w.Code, w.Body)
 	}
 	in.AgentTag = 1
-	in.Servers = []basicServer{salt.host}
-	in.Parameters = basicParameters{Path: destination}
+	in.Servers = []ops.BasicServer{salt.host}
+	in.Parameters = ops.BasicParameters{Path: destination}
 	if w := request(admin, nil, "", "main", prefix+"/basicom/pushfile/start", "native-only-collection", in); w.Code != 200 || decode(w)["message"] != notRegistered {
 		t.Fatalf("agentTag=1 pushfile selected a Salt target: HTTP %d %s", w.Code, w.Body)
 	}
@@ -439,7 +444,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 func TestFoundationSaltMigrationPreservesNativeRowsPostgres(t *testing.T) {
 	db := environmentTestDB(t)
 	var upTo93 []store.Migration
-	for _, m := range schemaMigrations() {
+	for _, m := range SchemaMigrations() {
 		if m.Version <= 93 {
 			upTo93 = append(upTo93, m)
 		}
@@ -455,7 +460,7 @@ func TestFoundationSaltMigrationPreservesNativeRowsPostgres(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	adminHash, err := hashAccountPassword(testEnvironmentPassword)
+	adminHash, err := password.Hash(testEnvironmentPassword)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -24,9 +24,9 @@ func TestOriginalSystemOperationLogProjectsAnnotatedAdds(t *testing.T) {
 	identityRequest(t, handler, "GET", logPath+"?operation=add", nil, nil, 401, nil)
 	identityRequest(t, handler, "GET", logPath+"?operation=add", nil, member, 403, nil)
 
-	call := func(method, path string, body any, ok bool) portalInput {
+	call := func(method, path string, body any, ok bool) httpx.PortalInput {
 		t.Helper()
-		var res portalInput
+		var res httpx.PortalInput
 		identityRequest(t, handler, method, path, body, admin, 200, &res)
 		if (res["status"] == "0000") != ok {
 			t.Fatalf("%s %s returned %v", method, path, res)
@@ -38,33 +38,33 @@ func TestOriginalSystemOperationLogProjectsAnnotatedAdds(t *testing.T) {
 	}
 	const secret = "do-not-copy-the-secret-field"
 	const root = originalSystem + "/"
-	dict := portalInput{"dicCode": "audit-shared", "dicName": "Audit-shared", "dicExtValue1": secret, "createdBy": "spoofed-user"}
+	dict := httpx.PortalInput{"dicCode": "audit-shared", "dicName": "Audit-shared", "dicExtValue1": secret, "createdBy": "spoofed-user"}
 	created := call("POST", configcenter.DictionaryPath, dict, true)["data"].(map[string]any)
 	call("POST", configcenter.DictionaryPath, dict, false)
-	call("PUT", configcenter.DictionaryPath, portalInput{"dicId": created["dicId"], "dicCode": "audit-shared", "dicName": "Edited-audit", "dicExtValue1": secret}, true)
-	call("DELETE", configcenter.DictionaryPath, portalInput{"id": created["dicId"]}, true)
-	role := call("POST", root+"rolesmanager", portalInput{"roleCode": "auditRole", "roleName": "Audit role", "description": secret}, true)["id"]
-	call("POST", root+"rolesmanager", portalInput{"roleCode": "auditRole", "roleName": "Duplicate"}, false)
-	permission := call("POST", root+"permmanager", portalInput{"permCode": "auditPermission", "permName": "Audit permission", "description": secret}, true)["id"]
-	call("DELETE", root+"permmanager", portalInput{"id": permission}, true)
+	call("PUT", configcenter.DictionaryPath, httpx.PortalInput{"dicId": created["dicId"], "dicCode": "audit-shared", "dicName": "Edited-audit", "dicExtValue1": secret}, true)
+	call("DELETE", configcenter.DictionaryPath, httpx.PortalInput{"id": created["dicId"]}, true)
+	role := call("POST", root+"rolesmanager", httpx.PortalInput{"roleCode": "auditRole", "roleName": "Audit role", "description": secret}, true)["id"]
+	call("POST", root+"rolesmanager", httpx.PortalInput{"roleCode": "auditRole", "roleName": "Duplicate"}, false)
+	permission := call("POST", root+"permmanager", httpx.PortalInput{"permCode": "auditPermission", "permName": "Audit permission", "description": secret}, true)["id"]
+	call("DELETE", root+"permmanager", httpx.PortalInput{"id": permission}, true)
 	other := grantProjectionUser(t, handler, admin, "main", "main-audit-viewer", "viewer")
-	group := call("POST", root+"userrolemanager", portalInput{"userId": other.ID, "roleId": role, "description": secret}, true)["id"]
-	call("DELETE", root+"userrolemanager", portalInput{"userRoleId": group}, true)
-	call("DELETE", root+"rolesmanager", portalInput{"roleId": role}, true)
+	group := call("POST", root+"userrolemanager", httpx.PortalInput{"userId": other.ID, "roleId": role, "description": secret}, true)["id"]
+	call("DELETE", root+"userrolemanager", httpx.PortalInput{"userRoleId": group}, true)
+	call("DELETE", root+"rolesmanager", httpx.PortalInput{"roleId": role}, true)
 	link := func(suffix, source string) any {
-		return call("POST", root+"projectAuth"+suffix, portalInput{"enterprise": source, "enterpriseName": secret, "project": "main"}, true)["id"]
+		return call("POST", root+"projectAuth"+suffix, httpx.PortalInput{"enterprise": source, "enterpriseName": secret, "project": "main"}, true)["id"]
 	}
 	linkID := link("", "auditSource")
 	saveID := link("/save", "directDaoSource")
-	call("DELETE", root+"projectAuth", portalInput{"id": linkID}, true)
+	call("DELETE", root+"projectAuth", httpx.PortalInput{"id": linkID}, true)
 	call("DELETE", root+"projectAuth/"+fmt.Sprint(saveID), nil, true)
-	call("POST", menu.MenuPrefix, portalInput{"menuItem": portalInput{"name": "Audit menu", "url": "/audit-menu", "urlType": "block", "enabled": 1, "description": secret}}, true)
+	call("POST", menu.MenuPrefix, httpx.PortalInput{"menuItem": httpx.PortalInput{"name": "Audit menu", "url": "/audit-menu", "urlType": "block", "enabled": 1, "description": secret}}, true)
 
 	// One administrator can see the global operation log, while every write
 	// must still belong to its selected or explicitly authorized environment.
-	identityRequest(t, handler, "POST", testNativeAPI+"/session/environment", portalInput{"environmentId": second}, admin, 200, nil)
+	identityRequest(t, handler, "POST", testNativeAPI+"/session/environment", httpx.PortalInput{"environmentId": second}, admin, 200, nil)
 	call("POST", configcenter.DictionaryPath, dict, true)
-	identityRequest(t, handler, "POST", testNativeAPI+"/session/environment", portalInput{"environmentId": "main"}, admin, 200, nil)
+	identityRequest(t, handler, "POST", testNativeAPI+"/session/environment", httpx.PortalInput{"environmentId": "main"}, admin, 200, nil)
 	var distinct int
 	if err := server.DB.QueryRow("SELECT count(DISTINCT project_id) FROM audit_env_events WHERE action='system.dictionary.POST' AND resource_id='audit-shared'").Scan(&distinct); err != nil || distinct != 2 {
 		t.Fatalf("dictionary audit did not keep distinct environments: %d %v", distinct, err)
@@ -85,7 +85,7 @@ INSERT INTO audit_env_events(project_id,occurred_at,actor_id,actor_name,action,r
 		t.Fatal(err)
 	}
 
-	read := func(query string) portalInput {
+	read := func(query string) httpx.PortalInput {
 		t.Helper()
 		out := call("GET", logPath+"?"+query, nil, true)
 		encoded := fmt.Sprint(out)

@@ -46,13 +46,13 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 	}
 
 	// Reject malformed JSON content, retired component types, and TF format.
-	for _, invalid := range []portalInput{
+	for _, invalid := range []httpx.PortalInput{
 		{"code": "bad-json", "name": "Bad JSON", "type": contract.ComponentTypeGeneral, "group": "db", "contentType": "JSON", "content": "{not-valid-json"},
 		{"code": "retired-iac", "name": "Retired IAC", "type": "IAC", "group": "db", "contentType": "JSON", "content": `{}`},
 		{"code": "retired-ext", "name": "Retired External", "type": httpx.LegacyComponentTypeExternal, "group": "db", "contentType": "JSON", "content": `{}`},
 		{"code": "retired-tf", "name": "Retired TF", "type": contract.ComponentTypeGeneral, "group": "db", "contentType": "TF", "content": `resource "a" "b" {}`},
 	} {
-		var badOut portalInput
+		var badOut httpx.PortalInput
 		identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/save", invalid, admin, 200, &badOut)
 		if badOut["code"] == "200" {
 			t.Fatalf("expected invalid component template to fail: %+v got %+v", invalid, badOut)
@@ -60,8 +60,8 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 	}
 
 	// Save valid JSON component template with type "通用".
-	var saveOut portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/save", portalInput{
+	var saveOut httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/save", httpx.PortalInput{
 		"code": "pg-sql-init", "name": "PG SQL Init", "type": contract.ComponentTypeGeneral, "group": "database",
 		"contentType": "JSON", "content": `{"stepType":"sqlTool","sqlVersion":"v1"}`, "desc": "sql template",
 	}, admin, 200, &saveOut)
@@ -74,8 +74,8 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 	}
 
 	// Duplicate code rejected.
-	var dupOut portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/save", portalInput{
+	var dupOut httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/save", httpx.PortalInput{
 		"code": "pg-sql-init", "name": "Other Name", "type": contract.ComponentTypeGeneral, "group": "database",
 		"contentType": "YAML", "content": "kind: ConfigMap\nmetadata:\n  name: demo\n",
 	}, admin, 200, &dupOut)
@@ -84,8 +84,8 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 	}
 
 	// Update template to YAML keeping type "通用".
-	var updOut portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/update", portalInput{
+	var updOut httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/update", httpx.PortalInput{
 		"id": id1, "code": "pg-sql-init", "name": "PG SQL Init v2", "type": contract.ComponentTypeGeneral, "group": "database",
 		"contentType": "YAML", "content": "version: 2\nengine: postgresql\n", "desc": "updated",
 	}, admin, 200, &updOut)
@@ -94,7 +94,7 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 	}
 
 	// Batch import (JSON array): 1 upsert by code, 1 new YAML template, 2 rejected (retired type + TF).
-	importPayload, _ := json.Marshal([]portalInput{
+	importPayload, _ := json.Marshal([]httpx.PortalInput{
 		{
 			"code": "pg-sql-init", "name": "PG SQL Init v3", "type": contract.ComponentTypeGeneral, "group": "database",
 			"contentType": "YAML", "content": "version: 3\n", "desc": "upserted",
@@ -120,7 +120,7 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("import HTTP status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	var impOut portalInput
+	var impOut httpx.PortalInput
 	if err := json.Unmarshal(rec.Body.Bytes(), &impOut); err != nil || impOut["code"] != "200" {
 		t.Fatalf("import response invalid: %v %+v", err, impOut)
 	}
@@ -130,8 +130,8 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 	}
 
 	// Query with keyword and pagination.
-	var qOut portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/query", portalInput{
+	var qOut httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/query", httpx.PortalInput{
 		"keyword": "harbor", "pageNum": 1, "pageSize": 10,
 	}, admin, 200, &qOut)
 	if qOut["code"] != "200" || qOut["total"] != float64(1) {
@@ -139,7 +139,7 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 	}
 
 	// Migration: legacy native JSON/YAML -> 通用 (active); legacy IAC / external / TF -> 已停用 (viewable & deletable, not editable or usable).
-	legacyRows := []portalInput{
+	legacyRows := []httpx.PortalInput{
 		{"id": "legacy-native", "code": "legacy-native", "name": "Legacy Native", "type": httpx.LegacyComponentType, "contentType": "JSON", "content": `{"ok":true}`, "lastUpdatedDate": "2026-01-01 00:00:00"},
 		{"id": "legacy-iac", "code": "legacy-iac", "name": "Legacy IAC", "type": "IAC", "contentType": "YAML", "content": "a: 1\n", "lastUpdatedDate": "2026-01-01 00:00:00"},
 		{"id": "legacy-ext", "code": "legacy-ext", "name": "Legacy Ext TF", "type": httpx.LegacyComponentTypeExternal, "contentType": "TF", "content": "resource {}", "lastUpdatedDate": "2026-01-01 00:00:00"},
@@ -164,8 +164,8 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 	}
 
 	// Query migrated rows: disabled ones are viewable, excluded by usableOnly=true, cannot be updated, can be deleted.
-	var migQuery portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/query", portalInput{"keyword": "legacy"}, admin, 200, &migQuery)
+	var migQuery httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/query", httpx.PortalInput{"keyword": "legacy"}, admin, 200, &migQuery)
 	migItems, _ := migQuery["data"].([]any)
 	if len(migItems) != 3 {
 		t.Fatalf("expected 3 migrated templates visible, got: %+v", migQuery)
@@ -183,13 +183,13 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 			t.Fatalf("%s did not migrate to 已停用: %+v", disabledID, byID[disabledID])
 		}
 	}
-	var usableQuery portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/query", portalInput{"keyword": "legacy", "usableOnly": true}, admin, 200, &usableQuery)
+	var usableQuery httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/query", httpx.PortalInput{"keyword": "legacy", "usableOnly": true}, admin, 200, &usableQuery)
 	if usableQuery["total"] != float64(1) {
 		t.Fatalf("expected only 1 usable legacy template, got: %+v", usableQuery)
 	}
-	var editDisabled portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/update", portalInput{
+	var editDisabled httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/update", httpx.PortalInput{
 		"id": "legacy-iac", "code": "legacy-iac", "name": "Try Edit", "type": contract.ComponentTypeGeneral, "contentType": "YAML", "content": "a: 2\n",
 	}, admin, 200, &editDisabled)
 	if editDisabled["code"] == "200" {
@@ -198,7 +198,7 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 
 	// Delete both active and disabled templates.
 	for _, delID := range []string{id1, "legacy-iac", "legacy-ext"} {
-		var delOut portalInput
+		var delOut httpx.PortalInput
 		identityRequest(t, h, "DELETE", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/delete/"+delID, nil, admin, 200, &delOut)
 		if delOut["code"] != "200" {
 			t.Fatalf("delete component template %s failed: %+v", delID, delOut)
@@ -234,16 +234,16 @@ func TestV535VersionedAppModelAndGroupPostgres(t *testing.T) {
 	}
 
 	// Save v1.0 of a versioned AppModel with declaredVars and sqlTool step.
-	var saveV1 portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/save", portalInput{
+	var saveV1 httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/save", httpx.PortalInput{
 		"amName":    "db-migration-model",
 		"amVersion": "1.0.0",
 		"amType":    "app",
 		"descInfo":  "initial version",
-		"declaredVars": []portalInput{
+		"declaredVars": []httpx.PortalInput{
 			{"key": "TARGET_SCHEMA", "defaultVal": "public"},
 		},
-		"steps": []portalInput{
+		"steps": []httpx.PortalInput{
 			{
 				"stepName":      "apply-sql",
 				"stepType":      "sqlTool",
@@ -264,13 +264,13 @@ func TestV535VersionedAppModelAndGroupPostgres(t *testing.T) {
 	}
 
 	// Save v2.0 under the same amId.
-	var saveV2 portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/save", portalInput{
+	var saveV2 httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/save", httpx.PortalInput{
 		"amId":      amID,
 		"amName":    "db-migration-model",
 		"amVersion": "2.0.0",
 		"amType":    "app",
-		"steps": []portalInput{
+		"steps": []httpx.PortalInput{
 			{
 				"stepName":      "apply-sql-v2",
 				"stepType":      "sqlTool",
@@ -287,16 +287,16 @@ func TestV535VersionedAppModelAndGroupPostgres(t *testing.T) {
 	}
 
 	// Query versioned models & versions.
-	var listM portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModel/version/query", portalInput{
+	var listM httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModel/version/query", httpx.PortalInput{
 		"amName": "db-migration", "pageNum": 1, "pageSize": 10,
 	}, admin, 200, &listM)
 	if listM["code"] != "200" || listM["total"] != float64(1) {
 		t.Fatalf("unexpected versioned model list: %+v", listM)
 	}
 
-	var queryVer portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/queryVersion", portalInput{
+	var queryVer httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/queryVersion", httpx.PortalInput{
 		"amId": amID,
 	}, admin, 200, &queryVer)
 	if queryVer["code"] != "200" || queryVer["total"] != float64(2) {
@@ -304,12 +304,12 @@ func TestV535VersionedAppModelAndGroupPostgres(t *testing.T) {
 	}
 
 	// Save versioned AppModelGroup referencing amId + 2.0.0.
-	var saveGrp portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelGroupVersion/save", portalInput{
+	var saveGrp httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelGroupVersion/save", httpx.PortalInput{
 		"groupName":    "release-group",
 		"groupVersion": "r1.0",
 		"descInfo":     "group release",
-		"amMembers": []portalInput{
+		"amMembers": []httpx.PortalInput{
 			{"aliaName": "db-step", "amId": amID, "amVersion": "2.0.0"},
 		},
 	}, admin, 200, &saveGrp)
@@ -320,8 +320,8 @@ func TestV535VersionedAppModelAndGroupPostgres(t *testing.T) {
 	groupID, _ := grpData["groupId"].(string)
 
 	// Query group version and verify member modelVersion enrichment.
-	var grpVerOut portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelGroupVersion/queryVersion", portalInput{
+	var grpVerOut httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelGroupVersion/queryVersion", httpx.PortalInput{
 		"groupId": groupID, "groupVersion": "r1.0",
 	}, admin, 200, &grpVerOut)
 	if grpVerOut["code"] != "200" {
@@ -338,16 +338,16 @@ func TestV535VersionedAppModelAndGroupPostgres(t *testing.T) {
 	}
 
 	// Delete group version, group, model version, and model.
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelGroupVersion/delete", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelGroupVersion/delete", httpx.PortalInput{
 		"groupId": groupID, "groupVersion": "r1.0",
 	}, admin, 200, nil)
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelGroup/version/delete", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelGroup/version/delete", httpx.PortalInput{
 		"groupId": groupID,
 	}, admin, 200, nil)
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/delete", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/delete", httpx.PortalInput{
 		"amId": amID, "amVersion": "1.0.0",
 	}, admin, 200, nil)
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModel/version/delete", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModel/version/delete", httpx.PortalInput{
 		"amId": amID,
 	}, admin, 200, nil)
 }
@@ -426,9 +426,9 @@ END $$;
 	jdbcURL := fmt.Sprintf("jdbc:postgresql://%s%s?currentSchema=%s&sslmode=disable", parsed.Host, parsed.Path, url.QueryEscape(currentSchema))
 
 	envDB := mainEnvDB(t, s)
-	runModel := func(amID, jobName string, steps []portalInput) (string, string) {
-		var saveOut portalInput
-		identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/save", portalInput{
+	runModel := func(amID, jobName string, steps []httpx.PortalInput) (string, string) {
+		var saveOut httpx.PortalInput
+		identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/save", httpx.PortalInput{
 			"amName":    amID,
 			"amVersion": "1.0.0",
 			"amType":    "app",
@@ -439,9 +439,9 @@ END $$;
 		}
 		modelID, _ := saveOut["data"].(map[string]any)["amId"].(string)
 
-		var dep portalInput
-		identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", portalInput{
-			"jobName": jobName, "amId": modelID, "regions": "global", "timeOut": "120", "inputParams": []portalInput{},
+		var dep httpx.PortalInput
+		identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", httpx.PortalInput{
+			"jobName": jobName, "amId": modelID, "regions": "global", "timeOut": "120", "inputParams": []httpx.PortalInput{},
 		}, admin, 200, &dep)
 		if dep["code"] != "200" {
 			t.Fatalf("deployApp %s failed: %+v", jobName, dep)
@@ -461,7 +461,7 @@ END $$;
 	}
 
 	// 1. First sqlTool execution from MinIO SigV4 with placeholder replacement.
-	st, _ := runModel("sqltool-v1", "sqltool-run-1", []portalInput{{
+	st, _ := runModel("sqltool-v1", "sqltool-run-1", []httpx.PortalInput{{
 		"stepName":      "apply-v1",
 		"stepType":      "sqlTool",
 		"connectionUrl": jdbcURL,
@@ -469,7 +469,7 @@ END $$;
 		"password":      pgPass,
 		"sqlFile":       "s3://" + bucket + "/" + sqlKey,
 		"sqlVersion":    "v1.0.0",
-		"replace":       []portalInput{{"key": "${TABLE_NAME}", "value": "v535_sqltool_items"}},
+		"replace":       []httpx.PortalInput{{"key": "${TABLE_NAME}", "value": "v535_sqltool_items"}},
 	}})
 	if st != "success" {
 		t.Fatalf("expected first sqlTool execution success, got status=%q", st)
@@ -484,7 +484,7 @@ END $$;
 	}
 
 	// 2. Same sqlVersion + same SQL content => idempotent skip (success).
-	st2, _ := runModel("sqltool-v1-idem", "sqltool-run-2", []portalInput{{
+	st2, _ := runModel("sqltool-v1-idem", "sqltool-run-2", []httpx.PortalInput{{
 		"stepName":      "apply-v1-again",
 		"stepType":      "sqlTool",
 		"connectionUrl": jdbcURL,
@@ -492,7 +492,7 @@ END $$;
 		"password":      pgPass,
 		"sqlFile":       "s3://" + bucket + "/" + sqlKey,
 		"sqlVersion":    "v1.0.0",
-		"replace":       []portalInput{{"key": "${TABLE_NAME}", "value": "v535_sqltool_items"}},
+		"replace":       []httpx.PortalInput{{"key": "${TABLE_NAME}", "value": "v535_sqltool_items"}},
 	}})
 	if st2 != "success" {
 		t.Fatalf("expected idempotent re-run success, got status=%q", st2)
@@ -502,7 +502,7 @@ END $$;
 	mu.Lock()
 	sqlBody = `INSERT INTO ${TABLE_NAME}(id, note) VALUES (2, 'force-updated') ON CONFLICT (id) DO UPDATE SET note=excluded.note;`
 	mu.Unlock()
-	st3, _ := runModel("sqltool-v1-mismatch", "sqltool-run-3", []portalInput{{
+	st3, _ := runModel("sqltool-v1-mismatch", "sqltool-run-3", []httpx.PortalInput{{
 		"stepName":      "apply-v1-changed",
 		"stepType":      "sqlTool",
 		"connectionUrl": jdbcURL,
@@ -511,14 +511,14 @@ END $$;
 		"sqlFile":       "s3://" + bucket + "/" + sqlKey,
 		"sqlVersion":    "v1.0.0",
 		"forceExecute":  false,
-		"replace":       []portalInput{{"key": "${TABLE_NAME}", "value": "v535_sqltool_items"}},
+		"replace":       []httpx.PortalInput{{"key": "${TABLE_NAME}", "value": "v535_sqltool_items"}},
 	}})
 	if st3 != "fail" {
 		t.Fatalf("expected SHA-256 mismatch without forceExecute to fail, got status=%q", st3)
 	}
 
 	// 4. Same mutated SQL with forceExecute=true => succeeds & marks execute_type='force'.
-	st4, _ := runModel("sqltool-v1-force", "sqltool-run-4", []portalInput{{
+	st4, _ := runModel("sqltool-v1-force", "sqltool-run-4", []httpx.PortalInput{{
 		"stepName":      "apply-v1-force",
 		"stepType":      "sqlTool",
 		"connectionUrl": jdbcURL,
@@ -527,7 +527,7 @@ END $$;
 		"sqlFile":       "s3://" + bucket + "/" + sqlKey,
 		"sqlVersion":    "v1.0.0",
 		"forceExecute":  true,
-		"replace":       []portalInput{{"key": "${TABLE_NAME}", "value": "v535_sqltool_items"}},
+		"replace":       []httpx.PortalInput{{"key": "${TABLE_NAME}", "value": "v535_sqltool_items"}},
 	}})
 	if st4 != "success" {
 		t.Fatalf("expected forceExecute=true to succeed, got status=%q", st4)
@@ -540,7 +540,7 @@ END $$;
 	}
 
 	// 5. Risky double-URL-encoded JDBC property must be rejected.
-	stRisk, _ := runModel("sqltool-risk", "sqltool-run-risk", []portalInput{{
+	stRisk, _ := runModel("sqltool-risk", "sqltool-run-risk", []httpx.PortalInput{{
 		"stepName":      "apply-risk",
 		"stepType":      "sqlTool",
 		"connectionUrl": jdbcURL + "&%2561llowLoadLocalInfile=true",
@@ -553,12 +553,12 @@ END $$;
 	}
 
 	// 6. Retired step types are rejected immediately on save while sqlTool remains active.
-	var saveRetired portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/save", portalInput{
+	var saveRetired httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/save", httpx.PortalInput{
 		"amName":    "retired-step-check",
 		"amVersion": "1.0.0",
 		"amType":    "app",
-		"steps": []portalInput{{
+		"steps": []httpx.PortalInput{{
 			"stepName": "old-step",
 			"stepType": "retiredCloudAction",
 		}},
@@ -570,7 +570,7 @@ END $$;
 	// 7. Omitting sslmode defaults to verify-full (fails on non-TLS local Postgres),
 	// while explicit sslmode=disable surfaces a security warning in template validation.
 	noTLSURL := fmt.Sprintf("jdbc:postgresql://%s%s?currentSchema=%s", parsed.Host, parsed.Path, url.QueryEscape(currentSchema))
-	stNoTLS, _ := runModel("sqltool-default-verify-full", "sqltool-run-no-tls", []portalInput{{
+	stNoTLS, _ := runModel("sqltool-default-verify-full", "sqltool-run-no-tls", []httpx.PortalInput{{
 		"stepName":      "apply-default-tls",
 		"stepType":      "sqlTool",
 		"connectionUrl": noTLSURL,

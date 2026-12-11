@@ -6,11 +6,11 @@ import (
 )
 
 func (s *Server) processPackageWork(ctx context.Context) (bool, error) {
-	expired, err := s.expireBasicJob(ctx)
+	expired, err := s.ExpireBasicJobs(ctx)
 	if err != nil {
 		return false, err
 	}
-	packages, err := kitting.ProcessPackageWork(ctx, s.DB, s.registryDeliveryOptions())
+	packages, err := kitting.ProcessPackageWork(ctx, s.DB, s.EnvironmentService().RegistryDeliveryOptions())
 	if err != nil {
 		return false, err
 	}

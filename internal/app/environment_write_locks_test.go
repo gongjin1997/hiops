@@ -20,7 +20,7 @@ func TestLegacyEnvironmentWriteLockIsolation(t *testing.T) {
 	alpha := createProjectionEnvironment(t, h, a, "写锁验收甲")
 	beta := createProjectionEnvironment(t, h, a, "写锁验收乙")
 	selectEnvironment := func(cookie *http.Cookie, id string) {
-		identityRequest(t, h, "POST", testNativeAPI+"/session/environment", portalInput{"environmentId": id}, cookie, 200, nil)
+		identityRequest(t, h, "POST", testNativeAPI+"/session/environment", httpx.PortalInput{"environmentId": id}, cookie, 200, nil)
 	}
 	selectEnvironment(a, alpha)
 	selectEnvironment(b, beta)
@@ -34,19 +34,19 @@ func TestLegacyEnvironmentWriteLockIsolation(t *testing.T) {
 	for _, domain := range []struct {
 		name, table, path, filter string
 		oldKey                    int64
-		body                      func(string) portalInput
-		ok                        func(portalInput) bool
+		body                      func(string) httpx.PortalInput
+		ok                        func(httpx.PortalInput) bool
 	}{
 		{"configcenter", "config_master_data", httpx.LegacyPrefix + "/config/api/metasource/save",
 			"payload->>'sourceName'", 785821901659,
-			func(name string) portalInput {
-				return portalInput{"sourceName": name, "sourceType": "enterprise", "sourceObj": portalInput{"data": name}, "parentId": "default", "parentCode": "default", "isUsed": "yes"}
-			}, func(out portalInput) bool { return out["code"] == "200" }},
+			func(name string) httpx.PortalInput {
+				return httpx.PortalInput{"sourceName": name, "sourceType": "enterprise", "sourceObj": httpx.PortalInput{"data": name}, "parentId": "default", "parentCode": "default", "isUsed": "yes"}
+			}, func(out httpx.PortalInput) bool { return out["code"] == "200" }},
 		{"runtime", "gateway_rules", httpx.LegacyPrefix + "/runtime/routerManage/save",
 			"name", 785821901662,
-			func(name string) portalInput {
-				return portalInput{"name": name, "domainName": "fixture.invalid", "urlType": "https://", "isDefault": false}
-			}, func(out portalInput) bool { return out["status"] == float64(200) }},
+			func(name string) httpx.PortalInput {
+				return httpx.PortalInput{"name": name, "domainName": "fixture.invalid", "urlType": "https://", "isDefault": false}
+			}, func(out httpx.PortalInput) bool { return out["status"] == float64(200) }},
 	} {
 		t.Run(domain.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -73,8 +73,8 @@ func TestLegacyEnvironmentWriteLockIsolation(t *testing.T) {
 				}
 				return tx
 			}
-			write := func(cookie *http.Cookie, name string) <-chan portalInput {
-				out := make(chan portalInput, 1)
+			write := func(cookie *http.Cookie, name string) <-chan httpx.PortalInput {
+				out := make(chan httpx.PortalInput, 1)
 				go func() {
 					raw, _ := json.Marshal(domain.body(name))
 					req := httptest.NewRequest(http.MethodPost, domain.path, bytes.NewReader(raw))
@@ -82,7 +82,7 @@ func TestLegacyEnvironmentWriteLockIsolation(t *testing.T) {
 					req.AddCookie(cookie)
 					rec := httptest.NewRecorder()
 					h.ServeHTTP(rec, req)
-					var result portalInput
+					var result httpx.PortalInput
 					if err := json.Unmarshal(rec.Body.Bytes(), &result); rec.Code != 200 || err != nil {
 						t.Errorf("HTTP write returned status %d and error %v", rec.Code, err)
 					}
@@ -90,7 +90,7 @@ func TestLegacyEnvironmentWriteLockIsolation(t *testing.T) {
 				}()
 				return out
 			}
-			expect := func(out <-chan portalInput, ok bool) {
+			expect := func(out <-chan httpx.PortalInput, ok bool) {
 				t.Helper()
 				select {
 				case result := <-out:

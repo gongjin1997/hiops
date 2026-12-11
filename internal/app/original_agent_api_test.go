@@ -16,6 +16,9 @@ import (
 
 	"hiops/internal/delivery/wire"
 	"hiops/internal/keyring"
+	"hiops/internal/node"
+	"hiops/internal/node/saltjob"
+	"hiops/internal/release"
 )
 
 func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
@@ -32,7 +35,7 @@ func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
 			return
 		}
 		masterCalls.Add(1)
-		writeJSON(w, http.StatusOK, portalInput{"return": []portalInput{{"token": "isolated-master-token"}}})
+		httpx.WriteJSON(w, http.StatusOK, httpx.PortalInput{"return": []httpx.PortalInput{{"token": "isolated-master-token"}}})
 	}))
 	defer master.Close()
 	ip, rawPort, err := net.SplitHostPort(strings.TrimPrefix(master.URL, "http://"))
@@ -56,7 +59,7 @@ func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
 	operatorSession := loginProjectionUser(t, handler, operator.Username)
 	if _, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen)
  VALUES ('compat-node-a','main','node-a','staging','192.0.2.221',$1,clock_timestamp()),
- ('compat-node-b','main','node-b','staging','192.0.2.222',$1,NULL)`, releaseHash([]byte("local-test-agent-token"))); err != nil {
+ ('compat-node-b','main','node-b','staging','192.0.2.222',$1,NULL)`, release.ReleaseHash([]byte("local-test-agent-token"))); err != nil {
 		t.Fatal(err)
 	}
 	encrypted, err := keyring.SealCredential(key, "master/main/1", secret)
@@ -73,7 +76,7 @@ func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
  'snapshot','{"managedFiles":[{"application":"main","environment":"staging","status":"present","artifactBytes":19}]}'::jsonb))`); err != nil {
 		t.Fatal(err)
 	}
-	call := func(path string, input portalInput, cookie *http.Cookie, status int) portalInput {
+	call := func(path string, input httpx.PortalInput, cookie *http.Cookie, status int) httpx.PortalInput {
 		t.Helper()
 		raw, err := json.Marshal(input)
 		if err != nil {
@@ -86,14 +89,14 @@ func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
-		var out portalInput
+		var out httpx.PortalInput
 		if w.Code != status || json.Unmarshal(w.Body.Bytes(), &out) != nil {
 			t.Fatalf("%s: expected %d got %d %s", path, status, w.Code, w.Body)
 		}
 		return out
 	}
 	login := func(cookie *http.Cookie, target string) string {
-		out := call(originalSaltAPI+"/login", portalInput{"type": "salt", "hostList": []string{target}}, cookie, 200)
+		out := call(saltjob.OriginalSaltAPI+"/login", httpx.PortalInput{"type": "salt", "hostList": []string{target}}, cookie, 200)
 		payload := out["return"].([]any)[0].(map[string]any)
 		proof := payload["token"].(string)
 		if proof == "" || payload["eauth"] != httpx.LegacySaltEAuth || strings.Contains(proof, cookie.Value) {
@@ -101,19 +104,19 @@ func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
 		}
 		return proof
 	}
-	call(originalSaltAPI+"/login", portalInput{}, nil, 401)
+	call(saltjob.OriginalSaltAPI+"/login", httpx.PortalInput{}, nil, 401)
 	token := login(admin, "node-a")
-	body := portalInput{"fun": "test.ping", "tgt": "compat-node-a", "token": token}
-	out := call(originalSaltAPI, body, admin, 200)
+	body := httpx.PortalInput{"fun": "test.ping", "tgt": "compat-node-a", "token": token}
+	out := call(saltjob.OriginalSaltAPI, body, admin, 200)
 	if out["data"].([]any)[0].(map[string]any)["node-a"] != true {
 		t.Fatal(out)
 	}
-	call(originalSaltAPI, body, otherSession, 401)
-	call(originalSaltAPI, portalInput{"fun": "test.ping", "tgt": "node-b", "token": token}, admin, 403)
-	call(originalSaltAPI, portalInput{"fun": "cmd.run", "tgt": "node-a", "token": token, "arg": []string{"hostname"}}, admin, 422)
+	call(saltjob.OriginalSaltAPI, body, otherSession, 401)
+	call(saltjob.OriginalSaltAPI, httpx.PortalInput{"fun": "test.ping", "tgt": "node-b", "token": token}, admin, 403)
+	call(saltjob.OriginalSaltAPI, httpx.PortalInput{"fun": "cmd.run", "tgt": "node-a", "token": token, "arg": []string{"hostname"}}, admin, 422)
 	nonAdmin := login(operatorSession, "node-a")
-	call(originalSaltAPI, portalInput{"fun": "service.status", "tgt": "node-a", "token": nonAdmin}, operatorSession, 403)
-	out = call(originalSaltAPI, portalInput{"fun": "service.status", "tgt": "node-a", "token": token}, admin, 200)
+	call(saltjob.OriginalSaltAPI, httpx.PortalInput{"fun": "service.status", "tgt": "node-a", "token": nonAdmin}, operatorSession, 403)
+	out = call(saltjob.OriginalSaltAPI, httpx.PortalInput{"fun": "service.status", "tgt": "node-a", "token": token}, admin, 200)
 	id, ok := out["data"].(map[string]any)["id"].(string)
 	if !ok || id == "" {
 		t.Fatal(out)
@@ -123,24 +126,24 @@ func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
 		action != "status" || bound != "compat-node-a" || state != "queued" {
 		t.Fatal(action, bound, state, err)
 	}
-	call(originalFileCommand, portalInput{"ip": "192.0.2.221", "pwd": "invalid-browser-input", "command": "status"}, admin, 422)
-	call(originalFileCommand, portalInput{"ip": "192.0.2.221", "command": "status"}, operatorSession, 403)
-	call(originalFileCommand, portalInput{"ip": "192.0.2.221", "command": "unregistered"}, admin, 422)
-	out = call(originalFileCommand, portalInput{"ip": "192.0.2.221", "command": "status"}, admin, 200)
+	call(node.OriginalFileCommand, httpx.PortalInput{"ip": "192.0.2.221", "pwd": "invalid-browser-input", "command": "status"}, admin, 422)
+	call(node.OriginalFileCommand, httpx.PortalInput{"ip": "192.0.2.221", "command": "status"}, operatorSession, 403)
+	call(node.OriginalFileCommand, httpx.PortalInput{"ip": "192.0.2.221", "command": "unregistered"}, admin, 422)
+	out = call(node.OriginalFileCommand, httpx.PortalInput{"ip": "192.0.2.221", "command": "status"}, admin, 200)
 	if out["data"].(map[string]any)["online"] != true {
 		t.Fatal(out)
 	}
-	out = call(originalFileCommand, portalInput{"nodeId": "compat-node-a", "operation": "service-status"}, admin, 200)
+	out = call(node.OriginalFileCommand, httpx.PortalInput{"nodeId": "compat-node-a", "operation": "service-status"}, admin, 200)
 	if out["data"].(map[string]any)["id"] != id {
 		t.Fatal("duplicate service status did not reuse existing operation", out)
 	}
-	out = call(originalFileCommand, portalInput{"ip": "192.0.2.221", "operation": "managed-files"}, admin, 200)
+	out = call(node.OriginalFileCommand, httpx.PortalInput{"ip": "192.0.2.221", "operation": "managed-files"}, admin, 200)
 	if files := out["data"].(map[string]any)["managedFiles"].([]any); len(files) != 1 || files[0].(map[string]any)["artifactBytes"] != float64(19) {
 		t.Fatal(out)
 	}
-	connection := func(source string, port, status int) portalInput {
-		return call(originalConnection, portalInput{
-			"sourceIp": []string{source}, "targetIp": []portalInput{{"ip": ip, "port": port}},
+	connection := func(source string, port, status int) httpx.PortalInput {
+		return call(node.OriginalConnection, httpx.PortalInput{
+			"sourceIp": []string{source}, "targetIp": []httpx.PortalInput{{"ip": ip, "port": port}},
 		}, admin, status)
 	}
 	connection("platform", port+1, 404)

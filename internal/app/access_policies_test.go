@@ -23,20 +23,20 @@ func TestEnvironmentBusinessAccessPolicies(t *testing.T) {
 	t.Cleanup(func() { closeProjectionScopes(s) })
 	h := s.Handler(nil)
 	login := func(name string) *http.Cookie {
-		return identityRequest(t, h, "POST", testNativeAPI+"/login", portalInput{"username": name, "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
+		return identityRequest(t, h, "POST", testNativeAPI+"/login", httpx.PortalInput{"username": name, "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	}
 	admin := login("admin")
 	account := grantProjectionUser(t, h, admin, "main", "rule-reader", "viewer")
 	viewer := login(account.Username)
-	call := func(method, path string, body any, cookie *http.Cookie, status int) portalInput {
+	call := func(method, path string, body any, cookie *http.Cookie, status int) httpx.PortalInput {
 		t.Helper()
-		var out portalInput
+		var out httpx.PortalInput
 		identityRequest(t, h, method, path, body, cookie, status, &out)
 		return out
 	}
 	const base = originalSystem + "/"
 	const pinned = testSystemEnvironments + "/main/policies/"
-	act := func(method, path string, body any, success bool) portalInput {
+	act := func(method, path string, body any, success bool) httpx.PortalInput {
 		t.Helper()
 		out := call(method, base+path, body, admin, 200)
 		if (out["status"] == "0000") != success {
@@ -44,23 +44,23 @@ func TestEnvironmentBusinessAccessPolicies(t *testing.T) {
 		}
 		return out
 	}
-	created := act("POST", "rolesmanager", portalInput{"roleCode": "db.read", "roleName": "数据库巡查"}, true)
+	created := act("POST", "rolesmanager", httpx.PortalInput{"roleCode": "db.read", "roleName": "数据库巡查"}, true)
 	role := created["id"]
-	act("POST", "rolesmanager", portalInput{"roleCode": "db.read", "roleName": "重复"}, false)
-	act("POST", "rolesmanager", portalInput{"roleCode": "Administrator", "roleName": "自选管理员"}, false)
-	act("POST", "rolesmanager", portalInput{"roleCode": "auto", "roleName": "自动", "isDefault": 1}, false)
-	act("PUT", "rolesmanager", portalInput{"roleId": role, "roleName": "仓库巡查"}, true)
+	act("POST", "rolesmanager", httpx.PortalInput{"roleCode": "db.read", "roleName": "重复"}, false)
+	act("POST", "rolesmanager", httpx.PortalInput{"roleCode": "Administrator", "roleName": "自选管理员"}, false)
+	act("POST", "rolesmanager", httpx.PortalInput{"roleCode": "auto", "roleName": "自动", "isDefault": 1}, false)
+	act("PUT", "rolesmanager", httpx.PortalInput{"roleId": role, "roleName": "仓库巡查"}, true)
 	if page := act("GET", "rolesmanager?pageSize=1&roleCode=db", nil, true); page["total"] != float64(1) {
 		t.Fatal(page)
 	}
-	perm := act("POST", "permmanager", portalInput{"permCode": "warehouse.review", "permName": "仓库查阅"}, true)["id"]
-	act("PUT", "permmanager", portalInput{"permId": perm, "description": "业务授权"}, true)
+	perm := act("POST", "permmanager", httpx.PortalInput{"permCode": "warehouse.review", "permName": "仓库查阅"}, true)["id"]
+	act("PUT", "permmanager", httpx.PortalInput{"permId": perm, "description": "业务授权"}, true)
 	if page := act("GET", "permmanager?permCode=warehouse.review", nil, true); page["total"] != float64(1) {
 		t.Fatal(page)
 	}
 	uri := configcenter.DictionaryPath
 	verb := "GET"
-	match := portalInput{"uriPattern": uri, "method": verb, "permId": perm}
+	match := httpx.PortalInput{"uriPattern": uri, "method": verb, "permId": perm}
 	rule := act("POST", "authManager/add", match, true)["id"]
 	act("POST", "authManager/add", match, false)
 	readDict := func(expect int) { t.Helper(); call("GET", uri, nil, viewer, expect) }
@@ -68,29 +68,29 @@ func TestEnvironmentBusinessAccessPolicies(t *testing.T) {
 	call("GET", pinned+"rolesmanager", nil, viewer, 403)
 	assign := func(perms []any, ok bool) {
 		t.Helper()
-		act("POST", "rolepermmanager/updatePermListForRole", portalInput{"id": role, "rolePermList": perms}, ok)
+		act("POST", "rolepermmanager/updatePermListForRole", httpx.PortalInput{"id": role, "rolePermList": perms}, ok)
 	}
-	assignment := []any{portalInput{"permId": perm}}
+	assignment := []any{httpx.PortalInput{"permId": perm}}
 	assign(assignment, true)
-	act("POST", "rolepermmanager/updatePermListForRole", portalInput{"id": role, "rolePermList": []any{}, "expectedPermIds": []any{}}, false)
-	assign([]any{portalInput{"permId": 999999}}, false)
-	if list := act("POST", "rolepermmanager/searchByRole", portalInput{"id": role}, true)["list"].([]any); len(list) != 1 {
+	act("POST", "rolepermmanager/updatePermListForRole", httpx.PortalInput{"id": role, "rolePermList": []any{}, "expectedPermIds": []any{}}, false)
+	assign([]any{httpx.PortalInput{"permId": 999999}}, false)
+	if list := act("POST", "rolepermmanager/searchByRole", httpx.PortalInput{"id": role}, true)["list"].([]any); len(list) != 1 {
 		t.Fatal("failed assignment erased existing rights", list)
 	}
 	readDict(403)
-	group := act("POST", "userrolemanager", portalInput{"roleId": role, "userId": account.ID}, true)["id"]
-	act("POST", "userrolemanager", portalInput{"roleId": role, "userId": account.ID}, false)
-	act("PUT", "userrolemanager", portalInput{"userRoleId": group, "description": "审批通过"}, true)
+	group := act("POST", "userrolemanager", httpx.PortalInput{"roleId": role, "userId": account.ID}, true)["id"]
+	act("POST", "userrolemanager", httpx.PortalInput{"roleId": role, "userId": account.ID}, false)
+	act("PUT", "userrolemanager", httpx.PortalInput{"userRoleId": group, "description": "审批通过"}, true)
 	readDict(200)
 	rows := act("GET", "userrolemanager?userId="+account.ID, nil, true)["list"].([]any)
 	if len(rows) != 1 || rows[0].(map[string]any)["description"] != "审批通过" {
 		t.Fatal(rows)
 	}
 	directoryID := rows[0].(map[string]any)["userId"]
-	if list := act("POST", "userrolemanager/searchone", portalInput{"userId": directoryID, "roleId": role}, true)["list"].([]any); len(list) != 1 {
+	if list := act("POST", "userrolemanager/searchone", httpx.PortalInput{"userId": directoryID, "roleId": role}, true)["list"].([]any); len(list) != 1 {
 		t.Fatal(list)
 	}
-	for kind, key := range map[string]portalInput{"user": {"userid": account.Username}, "perm": {"permId": perm}, "role": {"roleCode": "db.read"}} {
+	for kind, key := range map[string]httpx.PortalInput{"user": {"userid": account.Username}, "perm": {"permId": perm}, "role": {"roleCode": "db.read"}} {
 		key["type"] = kind
 		data := act("POST", "authManager/query", key, true)["data"].([]any)
 		if len(data) != 1 || data[0].(map[string]any)["auth"] != true {
@@ -106,47 +106,47 @@ func TestEnvironmentBusinessAccessPolicies(t *testing.T) {
 	}
 	hasMenu := func(want bool) {
 		t.Helper()
-		menu := call("POST", iammenu.MenuPrefix+"/root", portalInput{}, viewer, 200)
+		menu := call("POST", iammenu.MenuPrefix+"/root", httpx.PortalInput{}, viewer, 200)
 		raw, _ := json.Marshal(menu)
 		if strings.Contains(string(raw), "权限组专栏") != want {
 			t.Fatalf("menu grant expected %t", want)
 		}
 	}
 	hasMenu(true)
-	act("PUT", "rolesmanager", portalInput{"roleId": role, "enabled": false}, true)
+	act("PUT", "rolesmanager", httpx.PortalInput{"roleId": role, "enabled": false}, true)
 	readDict(403)
 	hasMenu(false)
-	act("PUT", "rolesmanager", portalInput{"roleId": role, "enabled": true}, true)
-	call("POST", uri, portalInput{"dicCode": "bad", "dicName": "bad"}, viewer, 403)
+	act("PUT", "rolesmanager", httpx.PortalInput{"roleId": role, "enabled": true}, true)
+	call("POST", uri, httpx.PortalInput{"dicCode": "bad", "dicName": "bad"}, viewer, 403)
 	// Replacing an enabled rule affects already-issued sessions immediately.
-	act("POST", "authManager/edit", portalInput{"id": rule, "permId": perm, "method": "POST", "uriPattern": httpx.LegacyPrefix + "/runtime/routerManage/lis*"}, true)
-	act("DELETE", "userrolemanager", portalInput{"id": group}, true)
+	act("POST", "authManager/edit", httpx.PortalInput{"id": rule, "permId": perm, "method": "POST", "uriPattern": httpx.LegacyPrefix + "/runtime/routerManage/lis*"}, true)
+	act("DELETE", "userrolemanager", httpx.PortalInput{"id": group}, true)
 	readDict(200)
-	call("POST", httpx.LegacyPrefix+"/runtime/routerManage/list", portalInput{}, viewer, 403)
-	act("DELETE", "permmanager", portalInput{"id": perm}, false)
-	act("DELETE", "authManager/delete", portalInput{"permId": perm, "ids": []any{rule}}, true)
-	call("POST", httpx.LegacyPrefix+"/runtime/routerManage/list", portalInput{}, viewer, 200)
+	call("POST", httpx.LegacyPrefix+"/runtime/routerManage/list", httpx.PortalInput{}, viewer, 403)
+	act("DELETE", "permmanager", httpx.PortalInput{"id": perm}, false)
+	act("DELETE", "authManager/delete", httpx.PortalInput{"permId": perm, "ids": []any{rule}}, true)
+	call("POST", httpx.LegacyPrefix+"/runtime/routerManage/list", httpx.PortalInput{}, viewer, 200)
 	rule = act("POST", "authManager/add", match, true)["id"]
 	act("DELETE", "authManager/deleteApi", match, true)
 	readDict(200)
 	// All nine inherited writes use real concrete routes and share the native state.
-	source := act("POST", "projectAuth", portalInput{"project": "main", "enterprise": "internal", httpx.LegacyFieldIsEnabled: 0}, true)["id"]
+	source := act("POST", "projectAuth", httpx.PortalInput{"project": "main", "enterprise": "internal", httpx.LegacyFieldIsEnabled: 0}, true)["id"]
 	readDict(403)
 	if rows := act("GET", "projectAuth?enterprise=internal&"+httpx.LegacyFieldIsEnabled+"=0", nil, true); rows["total"] != float64(1) {
 		t.Fatal(rows)
 	}
-	act("PUT", "projectAuth", portalInput{"id": source, httpx.LegacyFieldIsEnabled: 1}, true)
+	act("PUT", "projectAuth", httpx.PortalInput{"id": source, httpx.LegacyFieldIsEnabled: 1}, true)
 	readDict(200)
-	act("POST", "projectAuth/save", portalInput{"id": source, "project": "foreign", httpx.LegacyFieldIsEnabled: 0}, false)
-	act("DELETE", "projectAuth", portalInput{"id": source}, true)
-	source = act("POST", "projectAuth/save", portalInput{"project": "main", "enterprise": "backup", "enterpriseName": "本地来源"}, true)["id"]
+	act("POST", "projectAuth/save", httpx.PortalInput{"id": source, "project": "foreign", httpx.LegacyFieldIsEnabled: 0}, false)
+	act("DELETE", "projectAuth", httpx.PortalInput{"id": source}, true)
+	source = act("POST", "projectAuth/save", httpx.PortalInput{"project": "main", "enterprise": "backup", "enterpriseName": "本地来源"}, true)["id"]
 	act("DELETE", "projectAuth/"+fmt.Sprint(source), nil, true)
-	group = act("POST", "userrolemanager", portalInput{"roleId": role, "userId": directoryID}, true)["id"]
+	group = act("POST", "userrolemanager", httpx.PortalInput{"roleId": role, "userId": directoryID}, true)["id"]
 	call("DELETE", testSystemEnvironments+"/main/members/"+account.ID, nil, admin, 200)
-	if list := act("POST", "userrolemanager/searchone", portalInput{"userRoleId": group}, true)["list"].([]any); len(list) != 0 {
+	if list := act("POST", "userrolemanager/searchone", httpx.PortalInput{"userRoleId": group}, true)["list"].([]any); len(list) != 0 {
 		t.Fatal("membership revoke didn't clear custom grant", list)
 	}
-	env := call("POST", testSystemEnvironments, portalInput{"name": "独立规则环境", "class": "development"}, admin, 201)["id"].(string)
+	env := call("POST", testSystemEnvironments, httpx.PortalInput{"name": "独立规则环境", "class": "development"}, admin, 201)["id"].(string)
 	other := testSystemEnvironments + "/" + env + "/policies/"
 	if result := call("GET", other+"rolesmanager", nil, admin, 200); result["total"] != float64(0) {
 		t.Fatal("groups leaked", result)
@@ -154,7 +154,7 @@ func TestEnvironmentBusinessAccessPolicies(t *testing.T) {
 	if result := call("POST", other+"authManager/add", match, admin, 200); result["status"] != "1001" {
 		t.Fatal("foreign permission", result)
 	}
-	call("POST", testNativeAPI+"/session/environment", portalInput{"environmentId": env}, admin, 200)
+	call("POST", testNativeAPI+"/session/environment", httpx.PortalInput{"environmentId": env}, admin, 200)
 	if page := act("GET", "rolesmanager", nil, true); page["total"] != float64(0) {
 		t.Fatal(page)
 	}
@@ -162,10 +162,10 @@ func TestEnvironmentBusinessAccessPolicies(t *testing.T) {
 	if result := call("GET", pinned+"rolesmanager", nil, admin, 200); result["total"] != float64(1) {
 		t.Fatal("explicit scope changed with session", result)
 	}
-	call("POST", testNativeAPI+"/session/environment", portalInput{"environmentId": "main"}, admin, 200)
+	call("POST", testNativeAPI+"/session/environment", httpx.PortalInput{"environmentId": "main"}, admin, 200)
 	assign([]any{}, true)
-	act("DELETE", "rolesmanager", portalInput{"roleId": role}, true)
-	act("DELETE", "permmanager", portalInput{"id": perm}, true)
+	act("DELETE", "rolesmanager", httpx.PortalInput{"roleId": role}, true)
+	act("DELETE", "permmanager", httpx.PortalInput{"id": perm}, true)
 	var audits int
 	if err := db.QueryRow("SELECT count(*) FROM audit_env_events WHERE project_id='main' AND action LIKE 'system.policy.%'").Scan(&audits); err != nil || audits < 20 {
 		t.Fatal(audits, err)

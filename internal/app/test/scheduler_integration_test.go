@@ -92,7 +92,7 @@ func TestPeriodicServiceCheckExecutionMetricsAndIncidentAlertPostgres(t *testing
 	}
 
 	// Run #1 (failing): consecutive_failures becomes 1, below alert threshold (2).
-	n, err := s.ProcessPeriodicChecks(ctx)
+	n, err := s.SchedulerRunner().DrainKind(ctx, observe.KindPeriodicCheck, 100)
 	if err != nil || n != 1 {
 		t.Fatalf("periodic run #1: n=%d err=%v", n, err)
 	}
@@ -109,7 +109,7 @@ func TestPeriodicServiceCheckExecutionMetricsAndIncidentAlertPostgres(t *testing
 	if _, err := db.ExecContext(ctx, `UPDATE observe_checks SET last_run_at = clock_timestamp() - interval '5 seconds' WHERE id=$1`, created.ID); err != nil {
 		t.Fatal(err)
 	}
-	n, err = s.ProcessPeriodicChecks(ctx)
+	n, err = s.SchedulerRunner().DrainKind(ctx, observe.KindPeriodicCheck, 100)
 	if err != nil || n != 1 {
 		t.Fatalf("periodic run #2: n=%d err=%v", n, err)
 	}
@@ -118,7 +118,7 @@ func TestPeriodicServiceCheckExecutionMetricsAndIncidentAlertPostgres(t *testing
 	}
 
 	// Incident must be open and MUST stay open across SyncIncidents sweep.
-	if err := s.SyncIncidents(ctx, "main"); err != nil {
+	if err := s.ObserveService().SyncIncidents(ctx, "main"); err != nil {
 		t.Fatal(err)
 	}
 	var incState string
@@ -138,7 +138,7 @@ func TestPeriodicServiceCheckExecutionMetricsAndIncidentAlertPostgres(t *testing
 	if _, err := db.ExecContext(ctx, `UPDATE observe_checks SET last_run_at = clock_timestamp() - interval '5 seconds' WHERE id=$1`, created.ID); err != nil {
 		t.Fatal(err)
 	}
-	n, err = s.ProcessPeriodicChecks(ctx)
+	n, err = s.SchedulerRunner().DrainKind(ctx, observe.KindPeriodicCheck, 100)
 	if err != nil || n != 1 {
 		t.Fatalf("periodic run #3: n=%d err=%v", n, err)
 	}
@@ -391,7 +391,7 @@ func TestWebhookCrashReconcileMaintenancePartitionsAndStatusAPIPostgres(t *testi
 
 	// Wait for lease to expire; Worker #2 takes over via DeliverWebhookTask.
 	time.Sleep(350 * time.Millisecond)
-	worked, err := s.ProcessPendingApprovalWebhook(ctx)
+	worked, err := s.ApprovalService().ProcessPendingWebhookDelivery(ctx)
 	if err != nil || !worked {
 		t.Fatalf("takeover webhook processing: worked=%v err=%v", worked, err)
 	}
@@ -438,7 +438,7 @@ func TestWebhookCrashReconcileMaintenancePartitionsAndStatusAPIPostgres(t *testi
 	}
 
 	// Verify maintenance worker pre-creates upcoming monthly audit partitions (current + next 2+ months).
-	if worked, err := s.ProcessMaintenanceOnce(ctx); err != nil || !worked {
+	if worked, err := s.SchedulerRunner().ProcessKindOnce(ctx, "system.maintenance"); err != nil || !worked {
 		t.Fatalf("ProcessMaintenanceOnce: worked=%v err=%v", worked, err)
 	}
 	nowUTC := time.Now().UTC()

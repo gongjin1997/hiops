@@ -959,7 +959,7 @@ func TestInstalledBinaryHistoryAndPublishedPage(t *testing.T) {
 	admin := loginProjectionUser(t, h, "admin")
 	user := grantProjectionUser(t, h, admin, "main", "release-viewer", "viewer")
 	viewer := loginProjectionUser(t, h, user.Username)
-	if e = s.RecordRunningInstallation(ctx); e != nil {
+	if e = s.UpgradeService().RecordRunningInstallation(ctx); e != nil {
 		t.Fatal(e)
 	}
 	var actual string
@@ -970,7 +970,7 @@ func TestInstalledBinaryHistoryAndPublishedPage(t *testing.T) {
 	errs := make(chan error, 3)
 	for range 3 {
 		wg.Add(1)
-		go func() { defer wg.Done(); errs <- s.RecordInstallDigest(ctx, actual) }()
+		go func() { defer wg.Done(); errs <- s.UpgradeService().RecordInstallDigest(ctx, actual) }()
 	}
 	wg.Wait()
 	close(errs)
@@ -980,10 +980,10 @@ func TestInstalledBinaryHistoryAndPublishedPage(t *testing.T) {
 		}
 	}
 	other := strings.Repeat("a", 64)
-	if e = s.RecordInstallDigest(ctx, other); e != nil {
+	if e = s.UpgradeService().RecordInstallDigest(ctx, other); e != nil {
 		t.Fatal(e)
 	}
-	if e = s.RecordInstallDigest(ctx, actual); e != nil {
+	if e = s.UpgradeService().RecordInstallDigest(ctx, actual); e != nil {
 		t.Fatal(e)
 	}
 	get := func(method, path string, cookie *http.Cookie, status int) portalInput {

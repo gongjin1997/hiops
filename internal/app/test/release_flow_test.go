@@ -141,7 +141,10 @@ func TestSchedulePostgres(t *testing.T) {
 	errrs := make(chan error, 8)
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
-		go func() { defer wg.Done(); errrs <- s.ExecuteDueSchedule(ctx, "main", once.ID, start.Add(time.Second)) }()
+		go func() {
+			defer wg.Done()
+			errrs <- s.FlowService().ExecuteDueSchedule(ctx, "main", once.ID, start.Add(time.Second))
+		}()
 	}
 	wg.Wait()
 	close(errrs)
@@ -174,7 +177,7 @@ func TestSchedulePostgres(t *testing.T) {
 	if flow.Run.Revision != 1 || flow.Run.Spec.Steps[0].Release.Application != "demo" || flow.Run.Spec.Steps[0].Release.ArtifactID != artifact {
 		t.Fatalf("effective input not pinned: %+v", flow)
 	}
-	if err := s.AdvanceFlow(ctx, "main", first.WorkflowRunID); err != nil {
+	if err := s.FlowService().AdvanceFlow(ctx, "main", first.WorkflowRunID); err != nil {
 		t.Fatal(err)
 	}
 	var actualArtifact, actualConfig, actualNode string
@@ -201,7 +204,7 @@ func TestSchedulePostgres(t *testing.T) {
 	dailyPath := "/schedules/" + daily.ID
 	a.request("POST", dailyPath+"/pause", "operator-a", "", nil, 200, nil)
 	due := start.AddDate(0, 0, 3).Add(2 * time.Minute)
-	if err := s.ExecuteDueSchedule(ctx, "main", daily.ID, due); err != nil {
+	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", daily.ID, due); err != nil {
 		t.Fatal(err)
 	}
 	a.request("GET", dailyPath, "viewer", "", nil, 200, &detail)
@@ -209,7 +212,7 @@ func TestSchedulePostgres(t *testing.T) {
 		t.Fatal("paused plan launched")
 	}
 	a.request("POST", dailyPath+"/resume", "initial-admin", "", nil, 200, nil)
-	if err := s.ExecuteDueSchedule(ctx, "main", daily.ID, due); err != nil {
+	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", daily.ID, due); err != nil {
 		t.Fatal(err)
 	}
 	a.request("GET", dailyPath, "viewer", "", nil, 200, &detail)
@@ -221,7 +224,7 @@ func TestSchedulePostgres(t *testing.T) {
 	var revoked scheduleRecord
 	a.request("POST", "/schedules", "operator-a", "", in, 201, &revoked)
 	exec(`DELETE FROM iam_bindings WHERE subject_type='user' AND subject_id='operator-a' AND scope_env_id='main'`)
-	if err := s.ExecuteDueSchedule(ctx, "main", revoked.ID, start.Add(2*time.Minute)); err != nil {
+	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", revoked.ID, start.Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	revokedPath := "/schedules/" + revoked.ID
@@ -249,7 +252,7 @@ func TestSchedulePostgres(t *testing.T) {
 	a.request("POST", "/schedules", "operator-a", "", in, 201, &atomic)
 	exec(`CREATE FUNCTION schedule_test_broken_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.action='schedule.scheduled.started' THEN RAISE EXCEPTION 'test audit interrupted'; END IF; RETURN NEW; END $$`)
 	exec(`CREATE TRIGGER schedule_test_interrupt BEFORE INSERT ON audit_env_events FOR EACH ROW EXECUTE FUNCTION schedule_test_broken_audit()`)
-	if err := s.ExecuteDueSchedule(ctx, "main", atomic.ID, start.Add(time.Second)); err == nil {
+	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", atomic.ID, start.Add(time.Second)); err == nil {
 		t.Fatal("expected audit transaction failure")
 	}
 	var runCount int
@@ -261,7 +264,7 @@ func TestSchedulePostgres(t *testing.T) {
 		t.Fatalf("schedule cursor advanced after failed commit: %+v", detail)
 	}
 	exec(`DROP TRIGGER schedule_test_interrupt ON audit_env_events`)
-	if err := s.ExecuteDueSchedule(ctx, "main", atomic.ID, start.Add(time.Second)); err != nil {
+	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", atomic.ID, start.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM flow_runs WHERE intent_key LIKE 'schedule:%'`).Scan(&runCount); err != nil || runCount != 4 {
@@ -278,7 +281,7 @@ FROM flow_schedules WHERE project_id='main' AND id=$1`, atomic.ID, dueSlot.Forma
 	defer stopPoll()
 	for i := 0; i < 2; i++ {
 		wg.Add(1)
-		go func() { defer wg.Done(); s.RunSchedules(pollCtx) }()
+		go func() { defer wg.Done(); s.FlowService().RunSchedules(pollCtx) }()
 	}
 	var polled string
 	for pollCtx.Err() == nil {
@@ -340,7 +343,7 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			id, fresh, e := s.CreateReleaseTransaction(ctx, "main", "initial-admin", "same-key", "same-digest", input)
+			id, fresh, e := s.ReleaseService().CreateReleaseTransaction(ctx, "main", "initial-admin", "same-key", "same-digest", input)
 			results <- result{id, fresh, e}
 		}()
 	}
@@ -361,7 +364,7 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 	if len(unique) != 1 || fresh != 1 {
 		t.Fatalf("releases=%d first acceptances=%d", len(unique), fresh)
 	}
-	_, _, e = s.CreateReleaseTransaction(ctx, "main", "initial-admin", "same-key", "different", input)
+	_, _, e = s.ReleaseService().CreateReleaseTransaction(ctx, "main", "initial-admin", "same-key", "different", input)
 	var conflict *releaseError
 	if !errors.As(e, &conflict) || conflict.Status != 409 {
 		t.Fatalf("unexpected replay %v", e)

@@ -184,16 +184,16 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 	seedMasterHost(802, masterB.URL, "asset-timeout", "host-timeout", "192.0.2.103", "minion-timeout")
 
 	// Login to obtain a scoped token covering all 3 Salt hosts across 2 distinct masters.
-	var loginOut portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt/login", portalInput{
+	var loginOut httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt/login", httpx.PortalInput{
 		"type":     "salt",
 		"hostList": []string{"host-a", "host-b", "host-timeout"},
 	}, admin, 200, &loginOut)
 	token := loginOut["return"].([]any)[0].(map[string]any)["token"].(string)
 
 	// 1. test.check: aggregates ok / timeout across both Salt masters and unregistered for unknown host.
-	var checkOut portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", portalInput{
+	var checkOut httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", httpx.PortalInput{
 		"type":  "salt",
 		"fun":   "test.check",
 		"tgt":   []string{"host-a", "host-timeout", "ghost-host"},
@@ -220,8 +220,8 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 	}
 
 	// 2. file.check_hash: matches true on host-a, false on wrong hash, rejects traversal outside /opt/hiops/files/.
-	var hashOK portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", portalInput{
+	var hashOK httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", httpx.PortalInput{
 		"type":  "salt",
 		"fun":   "file.check_hash",
 		"tgt":   []string{"host-a", "host-b"},
@@ -234,7 +234,7 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 	}
 
 	// Reject disallowed path outside /opt/hiops/files/
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", portalInput{
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", httpx.PortalInput{
 		"type":  "salt",
 		"fun":   "file.check_hash",
 		"tgt":   []string{"host-a"},
@@ -243,8 +243,8 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 	}, admin, 422, nil)
 
 	// 3. file.remote_copy: async cross-master copy from host-a (Master A) -> host-b (Master B).
-	var copyOut portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", portalInput{
+	var copyOut httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", httpx.PortalInput{
 		"type":        "salt",
 		"fun":         "file.remote_copy",
 		"src":         "host-a",
@@ -261,8 +261,8 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 
 	// Verify cross-master copy is durably queued in scheduler_tasks (stays Running
 	// until unified scheduler executes it, surviving restarts; Issue 20).
-	var pendingOut portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", portalInput{
+	var pendingOut httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", httpx.PortalInput{
 		"type":   "salt",
 		"client": "runner",
 		"fun":    "jobs.lookup_jid",
@@ -276,8 +276,8 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 		t.Fatalf("scheduler failed to execute %s task: worked=%t err=%v", saltjob.KindSaltRemoteCopy, worked, err)
 	}
 
-	var lookOut portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", portalInput{
+	var lookOut httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", httpx.PortalInput{
 		"type":   "salt",
 		"client": "runner",
 		"fun":    "jobs.lookup_jid",
@@ -297,8 +297,8 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 		t.Fatalf("Master B bytes mismatch: got %q want %q", string(gotBytes), string(payload))
 	}
 
-	var hashAfter portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", portalInput{
+	var hashAfter httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsSalt/api/salt", httpx.PortalInput{
 		"type":  "salt",
 		"fun":   "file.check_hash",
 		"tgt":   []string{"host-b"},

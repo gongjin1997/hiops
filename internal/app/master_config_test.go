@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"hiops/internal/delivery/wire"
+	"hiops/internal/httpx"
 	"hiops/internal/node/salt"
 )
 
@@ -58,7 +59,7 @@ func TestRegisteredMasterSearchCredentialsAndStatus(t *testing.T) {
 		}
 		return result
 	}
-	newID := hit("POST", "/saveSaltMaster", portalInput{"masterIp": "127.0.0.1", "masterApi": server.URL, "password": "fixture-master-password", "securityArea": "internal"}, admin, 200)
+	newID := hit("POST", "/saveSaltMaster", httpx.PortalInput{"masterIp": "127.0.0.1", "masterApi": server.URL, "password": "fixture-master-password", "securityArea": "internal"}, admin, 200)
 	if newID["code"] != "200" {
 		t.Fatal(newID)
 	}
@@ -67,30 +68,30 @@ func TestRegisteredMasterSearchCredentialsAndStatus(t *testing.T) {
 	if row["password"] != "********" || row["status"] != "fail" {
 		t.Fatal(row)
 	}
-	if denied := hit("POST", "/saveSaltMaster", portalInput{"masterIp": "127.0.0.1", "masterApi": server.URL, "password": "fixture-master-password"}, admin, 200); denied["code"] == "200" {
+	if denied := hit("POST", "/saveSaltMaster", httpx.PortalInput{"masterIp": "127.0.0.1", "masterApi": server.URL, "password": "fixture-master-password"}, admin, 200); denied["code"] == "200" {
 		t.Fatal("duplicate")
 	}
-	hit("POST", "/scanMaster", portalInput{"ids": []any{id}}, viewer, 403)
-	page := hit("POST", "/search", portalInput{"withoutScan": 1, "pageSize": 3, "securityArea": "internal"}, admin, 200)
+	hit("POST", "/scanMaster", httpx.PortalInput{"ids": []any{id}}, viewer, 403)
+	page := hit("POST", "/search", httpx.PortalInput{"withoutScan": 1, "pageSize": 3, "securityArea": "internal"}, admin, 200)
 	if page["total"] != float64(1) || attempts.Load() != 0 {
 		t.Fatal(page)
 	}
-	page = hit("POST", "/search", portalInput{"ids": []any{id}, "masterIp": "127.0.0.1"}, admin, 200)
+	page = hit("POST", "/search", httpx.PortalInput{"ids": []any{id}, "masterIp": "127.0.0.1"}, admin, 200)
 	if page["list"].([]any)[0].(map[string]any)["runningStatus"] != "ok" || attempts.Load() != 1 {
 		t.Fatal(page)
 	}
 	deny.Store(true)
-	hit("POST", "/scanMaster", portalInput{"ids": []any{id}}, admin, 200)
+	hit("POST", "/scanMaster", httpx.PortalInput{"ids": []any{id}}, admin, 200)
 	if redirects.Load() != 0 {
 		t.Fatal("registered credential forwarded from fixed endpoint")
 	}
-	if page := hit("POST", "/search", portalInput{"withoutScan": 1, "status": "fail"}, admin, 200); page["total"] != float64(1) {
+	if page := hit("POST", "/search", httpx.PortalInput{"withoutScan": 1, "status": "fail"}, admin, 200); page["total"] != float64(1) {
 		t.Fatal(page)
 	}
-	if result := hit("PUT", "/edit", portalInput{"id": id, "masterApi": foreign.URL, "password": "********"}, admin, 200); result["status"] == "0000" {
+	if result := hit("PUT", "/edit", httpx.PortalInput{"id": id, "masterApi": foreign.URL, "password": "********"}, admin, 200); result["status"] == "0000" {
 		t.Fatal("preserved secret rebound")
 	}
-	if result := hit("PUT", "/edit", portalInput{"id": id, "description": "updated", "password": "********"}, admin, 200); result["code"] != "200" {
+	if result := hit("PUT", "/edit", httpx.PortalInput{"id": id, "description": "updated", "password": "********"}, admin, 200); result["code"] != "200" {
 		t.Fatal(result)
 	}
 	var encrypted []byte
@@ -98,16 +99,16 @@ func TestRegisteredMasterSearchCredentialsAndStatus(t *testing.T) {
 		t.Fatal("credential stored incorrectly", e)
 	}
 	other := createProjectionEnvironment(t, h, admin, "独立主节点环境")
-	identityRequest(t, h, "POST", testNativeAPI+"/session/environment", portalInput{"environmentId": other}, admin, 200, nil)
-	if page := hit("POST", "/search", portalInput{}, admin, 200); page["total"] != float64(0) || attempts.Load() != 2 {
+	identityRequest(t, h, "POST", testNativeAPI+"/session/environment", httpx.PortalInput{"environmentId": other}, admin, 200, nil)
+	if page := hit("POST", "/search", httpx.PortalInput{}, admin, 200); page["total"] != float64(0) || attempts.Load() != 2 {
 		t.Fatal("cross-environment master", page)
 	}
 	defer srv.scopes[other].db.Close()
-	identityRequest(t, h, "POST", testNativeAPI+"/session/environment", portalInput{"environmentId": "main"}, admin, 200, nil)
-	if out := hit("DELETE", "", portalInput{"id": id}, admin, 200); out["code"] != "200" {
+	identityRequest(t, h, "POST", testNativeAPI+"/session/environment", httpx.PortalInput{"environmentId": "main"}, admin, 200, nil)
+	if out := hit("DELETE", "", httpx.PortalInput{"id": id}, admin, 200); out["code"] != "200" {
 		t.Fatal(out)
 	}
-	if page := hit("POST", "/search", portalInput{"withoutScan": 1}, admin, 200); page["total"] != float64(0) {
+	if page := hit("POST", "/search", httpx.PortalInput{"withoutScan": 1}, admin, 200); page["total"] != float64(0) {
 		t.Fatal(page)
 	}
 }

@@ -1130,8 +1130,8 @@ INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','l
 	}
 	s := app.NewWithDB(db, Options{})
 	mux := http.NewServeMux()
-	s.RegisterReleases(mux)
-	s.RegisterNodeLifecycle(mux)
+	s.ReleaseService().RegisterRoutes(mux)
+	s.NodeService().RegisterNodeLifecycle(mux)
 	call := func(node, path, body string, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
@@ -1149,14 +1149,14 @@ INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','l
 		req.SetPathValue("project", "managed")
 		req.Header.Set("ops-appid", "fixture-application")
 		req.Header.Set("userid", "actor")
-		return s.QueueLegacyNodeAction(req, action, "managed-name", "192.0.2.21")
+		return s.NodeService().QueueLegacyNodeAction(req, action, "managed-name", "192.0.2.21")
 	}
 	queueByID := func(action, node string) (string, bool, error) {
 		req := httptest.NewRequest(http.MethodPost, "/", nil)
 		req.SetPathValue("project", "managed")
 		req.Header.Set("ops-appid", "fixture-application")
 		req.Header.Set("userid", "actor")
-		return s.QueueNodeAction(req, action, "", "", node)
+		return s.NodeService().QueueNodeAction(req, action, "", "", node)
 	}
 	if _, matched, err := queueByID("status", "node-outside"); err != nil || matched {
 		t.Fatalf("foreign ID resolution: matched=%t (%v)", matched, err)
@@ -1327,7 +1327,7 @@ func TestCatalogCredentialResponse(t *testing.T) {
 
 func TestCatalogRouteRegistration(t *testing.T) {
 	mux := http.NewServeMux()
-	new(Server).RegisterCatalog(mux)
+	new(Server).ReleaseService().RegisterCatalog(mux)
 	for _, route := range []struct{ method, suffix string }{
 		{"GET", "/nodes"}, {"POST", "/nodes"},
 		{"POST", "/nodes/n/offline"}, {"POST", "/nodes/n/rotate"},

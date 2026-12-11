@@ -81,8 +81,8 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 	}
 
 	// 1. POST CMDB API /host/installAgent short-circuits online Salt Minion & writes inventory
-	var installOut portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/cmdb/api/host/installAgent", portalInput{
+	var installOut httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/cmdb/api/host/installAgent", httpx.PortalInput{
 		"hostName": "cmdb-salt-1", "hostIp": "192.0.2.91", "masterId": 701,
 	}, admin, 200, &installOut)
 	if installOut["status"] != float64(200) || installOut["msg"] != "主机已纳管，无需重复安装！" {
@@ -111,8 +111,8 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 	}
 
 	clearInventory()
-	var reportOut portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/cmdb/api/host/report", portalInput{
+	var reportOut httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/cmdb/api/host/report", httpx.PortalInput{
 		"host_name": "cmdb-salt-1", "host_innerip": "192.0.2.91",
 	}, admin, 200, &reportOut)
 	if reportOut["status"] != float64(200) {
@@ -124,7 +124,7 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 	}
 
 	clearInventory()
-	var rescanOut portalInput
+	var rescanOut httpx.PortalInput
 	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/cmdb/api/host/rescan", []string{"cmdb-salt-1"}, admin, 200, &rescanOut)
 	if rescanOut["status"] != float64(200) {
 		t.Fatalf("host/rescan: %+v", rescanOut)
@@ -135,9 +135,9 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 	}
 
 	clearInventory()
-	var pushOut portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/cmdb/api/migrationhost/push", portalInput{
-		"data": []portalInput{{"host_name": "cmdb-salt-1", "host_innerip": "192.0.2.91"}},
+	var pushOut httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/cmdb/api/migrationhost/push", httpx.PortalInput{
+		"data": []httpx.PortalInput{{"host_name": "cmdb-salt-1", "host_innerip": "192.0.2.91"}},
 	}, admin, 200, &pushOut)
 	if pushOut["status"] != float64(200) {
 		t.Fatalf("migrationhost/push: %+v", pushOut)
@@ -149,10 +149,10 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 
 	// 3. POST CMDB API /transferhost copies host to authorized child environment and attaches Salt inventory
 	childEnv := createProjectionEnvironment(t, h, admin, "CMDB Salt 转移目标环境")
-	var transferOut portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/cmdb/api/transferhost", portalInput{
+	var transferOut httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/cmdb/api/transferhost", httpx.PortalInput{
 		"appids": []string{childEnv},
-		"hosts":  []portalInput{{"hostName": "cmdb-salt-1", "hostInnerip": "192.0.2.91"}},
+		"hosts":  []httpx.PortalInput{{"hostName": "cmdb-salt-1", "hostInnerip": "192.0.2.91"}},
 	}, admin, 200, &transferOut)
 	if transferOut["status"] != float64(200) {
 		t.Fatalf("transferhost: %+v", transferOut)
@@ -168,8 +168,8 @@ func TestCMDBSaltScanAndInstallAgentShortCircuitPostgres(t *testing.T) {
 
 	// 4. When Salt Minion goes offline, installAgent does NOT short-circuit and falls back to Go Agent enrollment
 	online.Store(false)
-	var offlineOut portalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/cmdb/api/host/installAgent", portalInput{
+	var offlineOut httpx.PortalInput
+	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/cmdb/api/host/installAgent", httpx.PortalInput{
 		"hostName": "cmdb-salt-1", "hostIp": "192.0.2.91",
 	}, admin, 200, &offlineOut)
 	if offlineOut["status"] == float64(200) || offlineOut["msg"] != "首次接入的可信 Go Agent 发行文件不可用" {

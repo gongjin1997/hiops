@@ -16,6 +16,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"hiops/internal/software"
+	"hiops/internal/store"
 )
 
 func TestServiceConfigurationUsesEnvironmentLibrary(t *testing.T) {
@@ -40,7 +41,7 @@ func TestServiceConfigurationUsesEnvironmentLibrary(t *testing.T) {
 		t.Helper()
 		var body bytes.Buffer
 		form := multipart.NewWriter(&body)
-		for field, value := range map[string]string{"savePath": path, "orgName": base, "fileId": uid(), "fileSize": strconv.Itoa(len(content))} {
+		for field, value := range map[string]string{"savePath": path, "orgName": base, "fileId": store.UID(), "fileSize": strconv.Itoa(len(content))} {
 			if err := form.WriteField(field, value); err != nil {
 				t.Fatal(err)
 			}

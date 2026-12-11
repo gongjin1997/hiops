@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 
+	"hiops/internal/environment"
+	"hiops/internal/httpx"
 	"os"
 	"sync"
 	"testing"
@@ -10,12 +12,12 @@ import (
 )
 
 func TestLegacyMaintenanceUsesCalendarAndPreservesCurrentRows(t *testing.T) {
-	config, e := ParseMaintenanceOptions("Asia/Tokyo", "90", "")
+	config, e := environment.ParseMaintenanceOptions("Asia/Tokyo", "90", "")
 	if e != nil {
 		t.Fatal(e)
 	}
 	for _, in := range [][3]string{{"invalid/zone", "", ""}, {"", "-3", ""}, {"", "", "-1"}} {
-		if _, e := ParseMaintenanceOptions(in[0], in[1], in[2]); e == nil {
+		if _, e := environment.ParseMaintenanceOptions(in[0], in[1], in[2]); e == nil {
 			t.Fatal("accepted", in)
 		}
 	}
@@ -67,11 +69,11 @@ func TestLegacyMaintenanceUsesCalendarAndPreservesCurrentRows(t *testing.T) {
 	execEnv(archives, "old", "project", limit-1)
 	execEnv(archives, "edge", "project", limit)
 	execEnv(archives, "last", "last", limit-1)
-	if _, e = s.maintainLegacyDataAt(t.Context(), now.Add(-time.Minute)); e != nil {
+	if _, e = s.EnvironmentService().MaintainLegacyDataAt(t.Context(), now.Add(-time.Minute)); e != nil {
 		t.Fatal(e)
 	}
 	count("SELECT count(*) FROM audit_platform_logs WHERE action IN ('retention.old','retention.fresh')", 2)
-	if did, e := s.maintainLegacyDataAt(t.Context(), now); e != nil || !did {
+	if did, e := s.EnvironmentService().MaintainLegacyDataAt(t.Context(), now); e != nil || !did {
 		t.Fatal(did, e)
 	}
 	count("SELECT count(*) FROM audit_platform_logs WHERE action='retention.old'", 0)
@@ -82,7 +84,7 @@ func TestLegacyMaintenanceUsesCalendarAndPreservesCurrentRows(t *testing.T) {
 	out := make(chan bool, 2)
 	for i := 0; i < 2; i++ {
 		wg.Go(func() {
-			did, e := s.maintainLegacyDataAt(t.Context(), now)
+			did, e := s.EnvironmentService().MaintainLegacyDataAt(t.Context(), now)
 			if e != nil {
 				t.Error(e)
 			}
@@ -103,13 +105,13 @@ func TestLegacyMaintenanceUsesCalendarAndPreservesCurrentRows(t *testing.T) {
 	countEnv("SELECT count(*) FROM delivery_parameter_versions WHERE id IN ('edge','last')", 2)
 	countEnv("SELECT count(*) FROM delivery_parameter_versions WHERE id='old'", 0)
 	count("SELECT count(*) FROM env_maintenance_windows WHERE removed=1", 2)
-	if did, e := s.maintainLegacyDataAt(context.Background(), now.AddDate(0, -1, 0)); e != nil || did {
+	if did, e := s.EnvironmentService().MaintainLegacyDataAt(context.Background(), now.AddDate(0, -1, 0)); e != nil || did {
 		t.Fatal("clock regression replay", did, e)
 	}
 	h := s.Handler(nil)
 	admin := loginProjectionUser(t, h, "admin")
-	var env systemEnvironmentView
-	identityRequest(t, h, "POST", testSystemEnvironments, portalInput{"name": "归档隔离", "class": "staging"}, admin, 201, &env)
+	var env environment.SystemEnvironmentView
+	identityRequest(t, h, "POST", testSystemEnvironments, httpx.PortalInput{"name": "归档隔离", "class": "staging"}, admin, 201, &env)
 	child, e := s.legacyEnvironment(t.Context(), env.ID)
 	if e != nil {
 		t.Fatal(e)
@@ -118,7 +120,7 @@ func TestLegacyMaintenanceUsesCalendarAndPreservesCurrentRows(t *testing.T) {
 	if _, e = child.db.Exec(archives, "child-old", "project", limit-1); e != nil {
 		t.Fatal(e)
 	}
-	if did, e := child.server.maintainLegacyDataAt(t.Context(), now); !did || e != nil {
+	if did, e := child.server.EnvironmentService().MaintainLegacyDataAt(t.Context(), now); !did || e != nil {
 		t.Fatal(did, e)
 	}
 	var remaining int

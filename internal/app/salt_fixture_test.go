@@ -18,7 +18,7 @@ func newLifecycleDBFixture(t *testing.T) *lifecycleDBFixture {
 	t.Helper()
 	s, h := projectionServer(t, Options{LegacyAppID: "salt-fixture-app"})
 	f := &lifecycleDBFixture{t: t, server: s, handler: h, cookie: loginProjectionUser(t, h, "admin")}
-	identity, err := s.sessionActor(f.browser())
+	identity, err := s.IAMService().SessionActor(f.browser())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func (f *lifecycleDBFixture) browser() *http.Request {
 	r := httptest.NewRequest(http.MethodPost, "/salt-request", nil).WithContext(f.t.Context())
 	r.AddCookie(f.cookie)
 	r.SetPathValue("project", "main")
-	r.Header.Set("ops-appid", f.server.legacyAppID())
+	r.Header.Set("ops-appid", f.server.LegacyAppID())
 	r.Header.Set("userid", f.actor)
 	r.Header.Set("Prefer", "respond-async")
 	return r

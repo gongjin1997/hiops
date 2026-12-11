@@ -9,6 +9,7 @@ import (
 	"hiops/internal/configcenter"
 
 	"hiops/internal/delivery/wire"
+	"hiops/internal/deploy/stackops"
 	"hiops/internal/keyring"
 	"hiops/internal/software"
 	"hiops/internal/upgrade"
@@ -34,7 +35,7 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) 
 	}
 
 	t := cfg.Transition
-	stackStatusRules, err := app.ParseStackStatusRegistrations(t.StackStatusRegistrations)
+	stackStatusRules, err := stackops.ParseStackStatusRegistrations(t.StackStatusRegistrations)
 	if err != nil {
 		return app.Options{}, err
 	}

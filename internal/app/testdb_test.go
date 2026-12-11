@@ -16,6 +16,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 
+	hienvironment "hiops/internal/environment"
 	"hiops/internal/testkit"
 )
 
@@ -137,14 +138,14 @@ func loginProjectionUser(t *testing.T, h http.Handler, user string) *http.Cookie
 
 func createProjectionEnvironment(t *testing.T, h http.Handler, admin *http.Cookie, name string) string {
 	t.Helper()
-	var env environmentView
+	var env hienvironment.EnvironmentView
 	identityRequest(t, h, "POST", testSystemEnvironments, map[string]string{"name": name, "class": "staging"}, admin, 201, &env)
 	return env.ID
 }
 
-func grantProjectionUser(t *testing.T, h http.Handler, admin *http.Cookie, environment, user, role string) nativeAccount {
+func grantProjectionUser(t *testing.T, h http.Handler, admin *http.Cookie, environment, user, role string) iam.NativeAccount {
 	t.Helper()
-	var credential accountCredential
+	var credential iam.AccountCredential
 	identityRequest(t, h, "POST", testNativeAPI+"/accounts", map[string]string{"username": user, "name": user}, admin, 201, &credential)
 	identityRequest(t, h, "POST", testNativeAPI+"/account/activate", map[string]string{"code": credential.Code, "password": testEnvironmentPassword}, nil, 200, nil)
 	identityRequest(t, h, "PUT", testSystemEnvironments+"/"+environment+"/members/"+credential.Account.ID, map[string]string{"role": role}, admin, 200, nil)

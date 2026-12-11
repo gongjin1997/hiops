@@ -12,6 +12,9 @@ import (
 
 	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/stackops"
+	"hiops/internal/httpx"
+	"hiops/internal/release"
 )
 
 func TestStackStatusReceiptProjectionPostgres(t *testing.T) {
@@ -20,7 +23,7 @@ func TestStackStatusReceiptProjectionPostgres(t *testing.T) {
 	const memberPath = testSystemEnvironments + "/main/members/"
 	const stackPath = contract.StackPrefix
 	ctx := t.Context()
-	s, h := projectionServer(t, Options{LegacyAppID: app, Delivery: wire.Options{CredentialKey: strings.Repeat("71", 32)}, StackStatusRules: []StackStatusRegistration{
+	s, h := projectionServer(t, Options{LegacyAppID: app, Delivery: wire.Options{CredentialKey: strings.Repeat("71", 32)}, StackStatusRules: []stackops.StackStatusRegistration{
 		{Environment: "main", App: app, Node: node, Host: host, Address: address, Port: 18081, Rule: rule, ID: service},
 	}})
 	admin := loginProjectionUser(t, h, "admin")
@@ -32,17 +35,17 @@ func TestStackStatusReceiptProjectionPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES($1,'main',$2,'staging',$3,$4)", node, host, address, releaseHash([]byte(token)))
-	post := func(path string, input portalInput, want string) portalInput {
+	exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES($1,'main',$2,'staging',$3,$4)", node, host, address, release.ReleaseHash([]byte(token)))
+	post := func(path string, input httpx.PortalInput, want string) httpx.PortalInput {
 		t.Helper()
-		var out portalInput
+		var out httpx.PortalInput
 		identityRequest(t, h, http.MethodPost, path, input, actor, 200, &out)
 		if out["code"] != want {
 			t.Fatalf("%s: got %+v, want %s", path, out, want)
 		}
 		return out
 	}
-	row := func(path string, in portalInput) map[string]any {
+	row := func(path string, in httpx.PortalInput) map[string]any {
 		t.Helper()
 		out := post(stackPath+"/"+path, in, "200")
 		rows, ok := out["data"].([]any)
@@ -51,16 +54,16 @@ func TestStackStatusReceiptProjectionPostgres(t *testing.T) {
 		}
 		return rows[0].(map[string]any)
 	}
-	model := post(contract.Prefix+"/save", portalInput{
+	model := post(contract.Prefix+"/save", httpx.PortalInput{
 		"amName": "Stack status fixture", "amVersion": "1", "amType": "app", "share": "N",
-		"steps": []portalInput{{"stepType": "createStack", "stepName": "Register service directory",
+		"steps": []httpx.PortalInput{{"stepType": "createStack", "stepName": "Register service directory",
 			"groupId": "catalog-placeholder", "groupName": "status-fixture", "hostInfos": "${targets}", "port": 18081,
 			"processRule": rule, "runUser": "fixture", "workPath": "/fixture/work", "logPath": "/fixture/log",
-			"command": []portalInput{{"name": "Display", "script": "metadata-only-fixture"}}}},
+			"command": []httpx.PortalInput{{"name": "Display", "script": "metadata-only-fixture"}}}},
 	}, "200")
-	post(contract.DeployPrefix+"/deployApp", portalInput{
+	post(contract.DeployPrefix+"/deployApp", httpx.PortalInput{
 		"amId": model["data"], "jobName": "Status fixture", "regions": "default", "timeOut": 120,
-		"inputParams": []portalInput{{"key": "targets", "type": "hosts", "value": []portalInput{{"hostName": host, "ip": address, "desc": "true"}}}},
+		"inputParams": []httpx.PortalInput{{"key": "targets", "type": "hosts", "value": []httpx.PortalInput{{"hostName": host, "ip": address, "desc": "true"}}}},
 	}, "200")
 	for range 4 {
 		if err := s.ReconcileLegacyAppDeploy(ctx); err != nil {
@@ -74,21 +77,21 @@ func TestStackStatusReceiptProjectionPostgres(t *testing.T) {
 	}
 	directory := func(status string, state any) {
 		t.Helper()
-		got := row("queryStack", portalInput{"groupId": group, "stackId": stack})
+		got := row("queryStack", httpx.PortalInput{"groupId": group, "stackId": stack})
 		if got["runningStatus"] != status || got["serviceStatus"] != state || got["stackStatusPendingId"] != nil || got["stackStatusPrevious"] != nil {
 			t.Fatalf("directory got %v/%v, want %v/%v", got["runningStatus"], got["serviceStatus"], status, state)
 		}
 	}
 	log := func(job, status, state string) {
 		t.Helper()
-		got := row("queryStackLog", portalInput{"stackId": stack, "stackLogId": job})
+		got := row("queryStackLog", httpx.PortalInput{"stackId": stack, "stackLogId": job})
 		if got["status"] != status || got["serviceStatus"] != state {
 			t.Fatalf("log got %v/%v, want %v/%v", got["status"], got["serviceStatus"], status, state)
 		}
 	}
 	click := func(code string) string {
 		t.Helper()
-		return portalText(post(contract.StackStatusDeployPath, portalInput{
+		return httpx.PortalText(post(contract.StackStatusDeployPath, httpx.PortalInput{
 			"stackId": stack, "exceType": "状态检查", "pluginType": "saltstack",
 		}, code), "jobId")
 	}
@@ -147,9 +150,9 @@ func TestStackStatusReceiptProjectionPostgres(t *testing.T) {
 	revoked := click("200")
 	directory("running", "running")
 	revokedWork := claim(agentproto.StackStatusVersion, true)
-	identityRequest(t, h, http.MethodPut, memberPath+account.ID, portalInput{"role": "viewer"}, admin, 200, nil)
+	identityRequest(t, h, http.MethodPut, memberPath+account.ID, httpx.PortalInput{"role": "viewer"}, admin, 200, nil)
 	result(revokedWork, agentproto.StackStopped, revokedWork.StackStatus.Selector, http.StatusOK)
-	identityRequest(t, h, http.MethodPut, memberPath+account.ID, portalInput{"role": "operator"}, admin, 200, nil)
+	identityRequest(t, h, http.MethodPut, memberPath+account.ID, httpx.PortalInput{"role": "operator"}, admin, 200, nil)
 	directory("success", "running")
 	log(revoked, "fail", "unknown")
 
@@ -171,7 +174,7 @@ func TestStackStatusReceiptProjectionPostgres(t *testing.T) {
 	if _, err := envDB.ExecContext(ctx, "UPDATE ops_basic_jobs SET deadline=clock_timestamp()-interval '1 second' WHERE job=$1", expired); err != nil {
 		t.Fatal(err)
 	}
-	if worked, err := s.expireBasicJob(ctx); !worked || err != nil {
+	if worked, err := s.ExpireBasicJobs(ctx); !worked || err != nil {
 		t.Fatalf("expiry did not close the status check: %t %v", worked, err)
 	}
 	directory("fail", "stopped")
@@ -181,7 +184,7 @@ func TestStackStatusReceiptProjectionPostgres(t *testing.T) {
 	reboundWork := claim(agentproto.StackStatusVersion, true)
 	update := func(processRule string) {
 		t.Helper()
-		post(stackPath+"/addStack", portalInput{"stackId": stack, "groupId": group, "hostName": host,
+		post(stackPath+"/addStack", httpx.PortalInput{"stackId": stack, "groupId": group, "hostName": host,
 			"hostIp": address, "port": 18081, "processRule": processRule, "command": []any{}}, "200")
 	}
 	update("different-service-fixture")
@@ -193,17 +196,17 @@ func TestStackStatusReceiptProjectionPostgres(t *testing.T) {
 	log(rebound, "fail", "unknown")
 
 	unclaimed := click("200")
-	identityRequest(t, h, http.MethodPut, memberPath+account.ID, portalInput{"role": "viewer"}, admin, 200, nil)
+	identityRequest(t, h, http.MethodPut, memberPath+account.ID, httpx.PortalInput{"role": "viewer"}, admin, 200, nil)
 	claim(agentproto.StackStatusVersion, false)
-	identityRequest(t, h, http.MethodPut, memberPath+account.ID, portalInput{"role": "operator"}, admin, 200, nil)
+	identityRequest(t, h, http.MethodPut, memberPath+account.ID, httpx.PortalInput{"role": "operator"}, admin, 200, nil)
 	directory("create", nil)
 	log(unclaimed, "fail", "unknown")
 
 	removed := click("200")
 	removedWork := claim(agentproto.StackStatusVersion, true)
-	post(stackPath+"/delStack", portalInput{"ids": []any{stack}}, "200")
+	post(stackPath+"/delStack", httpx.PortalInput{"ids": []any{stack}}, "200")
 	result(removedWork, agentproto.StackRunning, removedWork.StackStatus.Selector, http.StatusOK)
-	if out := post(stackPath+"/queryStack", portalInput{"groupId": group, "stackId": stack}, "200"); len(out["data"].([]any)) != 0 {
+	if out := post(stackPath+"/queryStack", httpx.PortalInput{"groupId": group, "stackId": stack}, "200"); len(out["data"].([]any)) != 0 {
 		t.Fatalf("a late receipt restored a deleted stack: %v", out)
 	}
 	log(removed, "fail", "unknown")

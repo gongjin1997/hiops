@@ -19,6 +19,7 @@ import (
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/node/salt"
+	"hiops/internal/node/saltjob"
 )
 
 func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
@@ -76,9 +77,9 @@ func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 		var value any
 		switch {
 		case call.Fun == "file.stats" && path == "/opt/hiops/files":
-			value = portalInput{"type": "dir", "target": path, "mode": "0755"}
+			value = httpx.PortalInput{"type": "dir", "target": path, "mode": "0755"}
 		case call.Fun == "file.stats" && path == destination && minion == "salt-present":
-			value = portalInput{"type": "file", "target": path, "mode": "0644"}
+			value = httpx.PortalInput{"type": "file", "target": path, "mode": "0644"}
 			if changeRule.Swap(false) {
 				if _, err := envDB.Exec("UPDATE node_salt_file_rules SET rule_version=gen_random_uuid() WHERE destination=$1 AND asset_id=(SELECT asset_id FROM node_salt_minion_bindings WHERE minion_id=$2)", destination, minion); err != nil {
 					t.Error(err)
@@ -95,11 +96,11 @@ func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 			w.WriteHeader(400)
 			return
 		}
-		json.NewEncoder(w).Encode(portalInput{"return": []portalInput{{minion: value}}})
+		json.NewEncoder(w).Encode(httpx.PortalInput{"return": []httpx.PortalInput{{minion: value}}})
 	}))
 	defer tls.Close()
 
-	request := func(method, path, environment string, auth *http.Cookie, token string, body portalInput, status int) portalInput {
+	request := func(method, path, environment string, auth *http.Cookie, token string, body httpx.PortalInput, status int) httpx.PortalInput {
 		t.Helper()
 		raw, err := json.Marshal(body)
 		if err != nil {
@@ -112,7 +113,7 @@ func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 		r.Header.Set("X-Auth-Token", token)
 		out := httptest.NewRecorder()
 		h.ServeHTTP(out, r)
-		var result portalInput
+		var result httpx.PortalInput
 		if out.Code != status || json.Unmarshal(out.Body.Bytes(), &result) != nil {
 			t.Fatalf("%s returned %d, expected %d: %s", path, out.Code, status, out.Body)
 		}
@@ -121,7 +122,7 @@ func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 		}
 		return result
 	}
-	save := func(method, path string, body portalInput) portalInput {
+	save := func(method, path string, body httpx.PortalInput) httpx.PortalInput {
 		t.Helper()
 		res := request(method, path, "main", cookie, "", body, 200)
 		if res["code"] != "200" && res["ret"] != float64(0) {
@@ -129,34 +130,34 @@ func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 		}
 		return res
 	}
-	master := save("POST", salt.MasterConfigPath+"/saveSaltMaster", portalInput{"masterApi": tls.URL, "masterIp": "127.0.0.1", "username": "presence-user", "password": "presence-fixture"})
+	master := save("POST", salt.MasterConfigPath+"/saveSaltMaster", httpx.PortalInput{"masterApi": tls.URL, "masterIp": "127.0.0.1", "username": "presence-user", "password": "presence-fixture"})
 	id := master["data"].(map[string]any)["id"]
 	names := []string{"present", "missing", "denied", "no-rule"}
 	versions := map[string]string{}
 	grants := map[string]string{}
 	for i, name := range names {
-		host := save("POST", httpx.LegacyPrefix+"/cmdb/api/host/report", portalInput{"host_name": name, "host_innerip": fmt.Sprintf("192.0.2.%d", i+210), "pip": fmt.Sprint(id)})
+		host := save("POST", httpx.LegacyPrefix+"/cmdb/api/host/report", httpx.PortalInput{"host_name": name, "host_innerip": fmt.Sprintf("192.0.2.%d", i+210), "pip": fmt.Sprint(id)})
 		asset := host["data"].([]any)[0].(map[string]any)["id"]
-		bind := save("PUT", salt.SaltMinionBindingPath, portalInput{"assetId": asset, "masterId": id, "minionId": "salt-" + name, "expectedVersion": ""})
+		bind := save("PUT", salt.SaltMinionBindingPath, httpx.PortalInput{"assetId": asset, "masterId": id, "minionId": "salt-" + name, "expectedVersion": ""})
 		grants[name] = bind["data"].(map[string]any)["bindingVersion"].(string)
 		if name != "no-rule" {
-			rule := save("PUT", salt.SaltMinionFilesPath, portalInput{"assetId": asset, "source": source, "destination": destination, "sha256": strings.Repeat("a", 64), "bindingVersion": grants[name], "expectedVersion": ""})
+			rule := save("PUT", salt.SaltMinionFilesPath, httpx.PortalInput{"assetId": asset, "source": source, "destination": destination, "sha256": strings.Repeat("a", 64), "bindingVersion": grants[name], "expectedVersion": ""})
 			versions[name] = rule["data"].(map[string]any)["ruleVersion"].(string)
 		}
 	}
 	ticket := func(hosts []string) string {
-		r := request("POST", originalSaltAPI+"/login", "main", cookie, "", portalInput{"type": "salt", "hostList": hosts}, 200)["return"].([]any)[0].(map[string]any)
+		r := request("POST", saltjob.OriginalSaltAPI+"/login", "main", cookie, "", httpx.PortalInput{"type": "salt", "hostList": hosts}, 200)["return"].([]any)[0].(map[string]any)
 		if !slices.Contains(r["perms"].([]any), any("file.file_exists")) {
 			t.Fatal("login omitted scoped file existence")
 		}
 		return r["token"].(string)
 	}
 	broad, limited := ticket(names), ticket(names[:1])
-	query := func(hosts ...string) portalInput {
-		return portalInput{"type": "salt", "fun": "file.file_exists", "tgt_type": "list", "client": "local", "tgt": hosts, "arg": []string{destination}}
+	query := func(hosts ...string) httpx.PortalInput {
+		return httpx.PortalInput{"type": "salt", "fun": "file.file_exists", "tgt_type": "list", "client": "local", "tgt": hosts, "arg": []string{destination}}
 	}
-	observe := func(token string, q portalInput, status int) portalInput {
-		return request("POST", originalSaltAPI, "main", cookie, token, q, status)
+	observe := func(token string, q httpx.PortalInput, status int) httpx.PortalInput {
+		return request("POST", saltjob.OriginalSaltAPI, "main", cookie, token, q, status)
 	}
 	values := observe(broad, query("192.0.2.210", "missing"), 200)["return"].([]any)[0].(map[string]any)
 	if len(values) != 2 || values["present"] != "true" || values["missing"] != "false" {
@@ -173,9 +174,9 @@ func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 	otherPath := query("present")
 	otherPath["arg"] = []string{"/opt/hiops/files/unregistered"}
 	observe(broad, otherPath, 403)
-	request("POST", originalSaltAPI, "main", loginProjectionUser(t, h, "admin"), broad, query("present"), 401)
+	request("POST", saltjob.OriginalSaltAPI, "main", loginProjectionUser(t, h, "admin"), broad, query("present"), 401)
 	otherEnv := createProjectionEnvironment(t, h, cookie, "Salt file presence environment")
-	request("POST", originalSaltAPI, otherEnv, cookie, broad, query("present"), 401)
+	request("POST", saltjob.OriginalSaltAPI, otherEnv, cookie, broad, query("present"), 401)
 	pinned := query("present")
 	pinned["expectedBindingVersion"], pinned["expectedRuleVersion"] = grants["present"], versions["missing"]
 	observe(broad, pinned, 409)
