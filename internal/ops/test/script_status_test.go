@@ -12,16 +12,17 @@ func TestNormalizeScriptStatusAndLabels(t *testing.T) {
 		want  string
 		label string
 	}{
-		{"", ops.ScriptStatusUnconfirmed, "未确认"},
-		{"   ", ops.ScriptStatusUnconfirmed, "未确认"},
-		{"unknown-legacy-value", ops.ScriptStatusUnconfirmed, "未确认"},
+		{"", ops.ScriptStatusUnconfirmed, "待确认（升级前登记）"},
+		{"   ", ops.ScriptStatusUnconfirmed, "待确认（升级前登记）"},
+		{"unknown-legacy-value", ops.ScriptStatusUnconfirmed, "待确认（升级前登记）"},
 		{"draft", ops.ScriptStatusDraft, "草稿"},
 		{"DRAFT", ops.ScriptStatusDraft, "草稿"},
-		{"pending_approval", ops.ScriptStatusPendingApproval, "待审批"},
+		{"pending_approval", ops.ScriptStatusPendingApproval, "待批准"},
 		{"approved", ops.ScriptStatusApproved, "已批准"},
 		{"APPROVED", ops.ScriptStatusApproved, "已批准"},
 		{"revoked", ops.ScriptStatusRevoked, "已撤销"},
-		{"unconfirmed", ops.ScriptStatusUnconfirmed, "未确认"},
+		{"disabled", ops.ScriptStatusRevoked, "已撤销"},
+		{"unconfirmed", ops.ScriptStatusUnconfirmed, "待确认（升级前登记）"},
 	}
 	for _, tc := range cases {
 		got := ops.NormalizeScriptStatus(tc.raw)

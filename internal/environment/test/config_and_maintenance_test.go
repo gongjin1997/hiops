@@ -16,8 +16,11 @@ func TestConfigEnvironmentWorkKeysAndMaintenanceOptions(t *testing.T) {
 	if len(keys) != 2 || keys["main"] != "1234567890123456" {
 		t.Fatalf("unexpected keys: %+v", keys)
 	}
-	if _, err := environment.ParseConfigEnvironmentWorkKeys(`{"bad id":"1234567890123456"}`); err == nil {
-		t.Fatal("expected invalid environment ID to be rejected")
+	if _, err := environment.ParseConfigEnvironmentWorkKeys(`{" leading":"1234567890123456"}`); err == nil {
+		t.Fatal("expected whitespace-padded environment ID to be rejected")
+	}
+	if _, err := environment.ParseConfigEnvironmentWorkKeys(`{"bad\nid":"1234567890123456"}`); err == nil {
+		t.Fatal("expected control-char environment ID to be rejected")
 	}
 	if _, err := environment.ParseConfigEnvironmentWorkKeys(`{"main":"short"}`); err == nil {
 		t.Fatal("expected short work key to be rejected")
@@ -50,10 +53,13 @@ func TestConfigEnvironmentWorkKeysAndMaintenanceOptions(t *testing.T) {
 }
 
 func TestBusinessEnvironmentSelector(t *testing.T) {
-	if !environment.ValidPageEnvironment("prod-1") || environment.ValidPageEnvironment("../bad") || environment.ValidPageEnvironment("") {
+	if !environment.ValidPageEnvironment("prod-1") || environment.ValidPageEnvironment("bad\x00id") || environment.ValidPageEnvironment("") {
 		t.Fatal("ValidPageEnvironment check mismatch")
 	}
-	req := httptest.NewRequest(http.MethodGet, "/test?hiops_env=prod-1", nil)
+	if !environment.ValidConfigEnvironmentID("prod-1") || environment.ValidConfigEnvironmentID(" prod-1") || environment.ValidConfigEnvironmentID("prod\n1") {
+		t.Fatal("ValidConfigEnvironmentID check mismatch")
+	}
+	req := httptest.NewRequest(http.MethodGet, "/test?viewEnvironment=prod-1", nil)
 	env, ok := environment.RequestedBusinessEnvironment(req)
 	if !ok || env != "prod-1" {
 		t.Fatalf("expected explicit query selector prod-1, got %q ok=%t", env, ok)
