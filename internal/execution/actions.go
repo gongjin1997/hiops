@@ -1,0 +1,513 @@
+package execution
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// ResolutionInput carries actor identity and optional target selector + mandatory rationale
+// for audited manual intervention actions (方案 6.7 / P5-15).
+type ResolutionInput struct {
+	TargetID  string `json:"targetId,omitempty"`
+	StepID    string `json:"stepId,omitempty"`
+	Rationale string `json:"rationale,omitempty"`
+	ActorID   string `json:"-"`
+	ActorName string `json:"-"`
+	ActorType string `json:"-"`
+}
+
+// CancelRun cancels an active execution run, invokes StepExecutor.Cancel on in-flight
+// targets outside DB locks, releases exec_target_locks, and writes audit records.
+func (s *Service) CancelRun(ctx context.Context, envID, runID string, in ResolutionInput) (Run, error) {
+	type cancelTarget struct {
+		exec   StepExecutor
+		step   Step
+		target Target
+	}
+	var toCancel []cancelTarget
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Run{}, err
+	}
+	defer tx.Rollback()
+
+	if err := LockRunTx(ctx, tx, envID, runID); err != nil {
+		return Run{}, err
+	}
+	run, err := s.loadRunTx(ctx, tx, runID, true)
+	if err != nil {
+		return Run{}, err
+	}
+	if run.EnvID != envID {
+		return Run{}, sql.ErrNoRows
+	}
+	if IsTerminalStatus(run.Status) {
+		return Run{}, errors.New("执行已处于终态，不能取消")
+	}
+
+	now := time.Now().UTC()
+	reason := strings.TrimSpace(in.Rationale)
+	if reason == "" {
+		reason = "人工取消执行"
+	}
+	for _, st := range run.Steps {
+		if IsTerminalStatus(st.Status) {
+			continue
+		}
+		exec, ok := s.Registry.Get(st.ExecutorType)
+		for _, tgt := range st.Targets {
+			if (tgt.Status == StatusRunning || tgt.Status == StatusUnconfirmed) && ok && tgt.ExternalRef != "" {
+				toCancel = append(toCancel, cancelTarget{exec: exec, step: st, target: tgt})
+			}
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message=$3, finished_at=$4, updated_at=$4
+ WHERE run_id=$1 AND status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')`, runID, StatusCancelled, reason, now); err != nil {
+		return Run{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status=$2, error_message=$3, finished_at=$4, updated_at=$4
+ WHERE run_id=$1 AND status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')`, runID, StatusCancelled, reason, now); err != nil {
+		return Run{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, error_message=$3, finished_at=$4, updated_at=$4 WHERE id=$1`,
+		runID, StatusCancelled, reason, now); err != nil {
+		return Run{}, err
+	}
+	if err := ReleaseTargetLocksTx(ctx, tx, runID); err != nil {
+		return Run{}, err
+	}
+	if err := appendEventTx(ctx, tx, runID, envID, "", "", "run.cancelled", StatusCancelled, reason, map[string]any{"actor": in.ActorID}); err != nil {
+		return Run{}, err
+	}
+	updated, err := s.loadRunTx(ctx, tx, runID, true)
+	if err != nil {
+		return Run{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Run{}, err
+	}
+
+	// Best-effort cancel calls outside DB transaction.
+	for _, tc := range toCancel {
+		_ = tc.exec.Cancel(ctx, CancelRequest{
+			EnvID:       envID,
+			RunID:       runID,
+			StepID:      tc.step.ID,
+			TargetID:    tc.target.ID,
+			TargetKey:   tc.target.TargetKey,
+			Actor:       in.ActorID,
+			ExternalRef: tc.target.ExternalRef,
+			Receipt:     tc.target.Receipt,
+			Reason:      reason,
+		})
+	}
+	s.recordAudit(ctx, envID, in.ActorID, in.ActorName, in.ActorType, "execution.cancel", runID, map[string]any{"rationale": reason})
+	return updated, nil
+}
+
+// RetryRun resets failed steps/targets (or a specific stepId) to pending for re-execution,
+// ALWAYS checking live external status via StepExecutor.Query BEFORE allowing retry so an
+// in-flight external job is never duplicated (问题 26 / P5-15).
+func (s *Service) RetryRun(ctx context.Context, envID, runID string, in ResolutionInput) (Run, error) {
+	// Step 1: Read current run & check any targets with external_ref outside DB lock.
+	cur, err := s.GetRun(ctx, envID, runID)
+	if err != nil {
+		return Run{}, err
+	}
+	if cur.Status == StatusRunning || cur.Status == StatusPending {
+		return Run{}, errors.New("执行尚在运行中，不能重复重试")
+	}
+	for _, st := range cur.Steps {
+		if in.StepID != "" && st.ID != in.StepID && st.StepKey != in.StepID {
+			continue
+		}
+		exec, ok := s.Registry.Get(st.ExecutorType)
+		if !ok {
+			continue
+		}
+		for _, tgt := range st.Targets {
+			if tgt.Status != StatusFailed && tgt.Status != StatusUnconfirmed {
+				continue
+			}
+			if tgt.ExternalRef != "" {
+				qRes, qErr := exec.Query(ctx, QueryRequest{
+					EnvID:       envID,
+					RunID:       runID,
+					StepID:      st.ID,
+					StepKey:     st.StepKey,
+					TargetID:    tgt.ID,
+					TargetKind:  tgt.TargetKind,
+					TargetKey:   tgt.TargetKey,
+					ServiceName: tgt.ServiceName,
+					Actor:       cur.Actor,
+					ExternalRef: tgt.ExternalRef,
+					Receipt:     tgt.Receipt,
+					StepInput:   st.Input,
+				})
+				if qErr == nil && !qRes.Done {
+					return Run{}, fmt.Errorf("目标 %s 上一次关联作业（%s）仍在运行中，拒绝重复重试", tgt.TargetKey, tgt.ExternalRef)
+				}
+			}
+		}
+	}
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Run{}, err
+	}
+	defer tx.Rollback()
+
+	if err := LockRunTx(ctx, tx, envID, runID); err != nil {
+		return Run{}, err
+	}
+	run, err := s.loadRunTx(ctx, tx, runID, true)
+	if err != nil {
+		return Run{}, err
+	}
+
+	// Re-acquire service-instance target locks for targets being retried!
+	var lockKeys []TargetLockKey
+	var retryStepIDs []string
+	var retryTargetIDs []string
+	for _, st := range run.Steps {
+		if in.StepID != "" && st.ID != in.StepID && st.StepKey != in.StepID {
+			continue
+		}
+		if st.Status != StatusFailed && st.Status != StatusCancelled && st.Status != StatusManualIntervention {
+			continue
+		}
+		retryStepIDs = append(retryStepIDs, st.ID)
+		for _, tgt := range st.Targets {
+			if tgt.Status == StatusFailed || tgt.Status == StatusCancelled || tgt.Status == StatusManualIntervention {
+				retryTargetIDs = append(retryTargetIDs, tgt.ID)
+				svc := tgt.ServiceName
+				if svc == "" {
+					svc = run.ServiceName
+				}
+				if svc != "" && (tgt.TargetKind == TargetHost || tgt.TargetKind == TargetContainer) {
+					lockKeys = append(lockKeys, TargetLockKey{EnvID: envID, ServiceName: svc, TargetKey: tgt.TargetKey})
+				}
+			}
+		}
+	}
+	if len(retryStepIDs) == 0 {
+		return Run{}, errors.New("没有可重试的失败步骤")
+	}
+	if err := AcquireTargetLocksTx(ctx, tx, runID, run.Kind, lockKeys); err != nil {
+		return Run{}, err
+	}
+
+	now := time.Now().UTC()
+	for _, sid := range retryStepIDs {
+		if _, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status=$2, error_message='', finished_at=NULL, updated_at=$3 WHERE id=$1`, sid, StatusPending, now); err != nil {
+			return Run{}, err
+		}
+	}
+	for _, tid := range retryTargetIDs {
+		if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, max_attempts=attempt_count+1, error_message='', next_retry_at=NULL, finished_at=NULL, updated_at=$3 WHERE id=$1`, tid, StatusPending, now); err != nil {
+			return Run{}, err
+		}
+	}
+	// Also reset downstream cancelled steps that depended on retried steps.
+	if _, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status=$2, error_message='', finished_at=NULL, updated_at=$3 WHERE run_id=$1 AND status='cancelled'`, runID, StatusPending, now); err != nil {
+		return Run{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message='', finished_at=NULL, updated_at=$3 WHERE run_id=$1 AND status='cancelled'`, runID, StatusPending, now); err != nil {
+		return Run{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, error_count=0, error_message='', manual_reason='', finished_at=NULL, due=$3, updated_at=$3 WHERE id=$1`,
+		runID, StatusRunning, now); err != nil {
+		return Run{}, err
+	}
+	if err := appendEventTx(ctx, tx, runID, envID, in.StepID, "", "run.retried", StatusRunning, "人工触发重试失败步骤", map[string]any{"actor": in.ActorID}); err != nil {
+		return Run{}, err
+	}
+	updated, err := s.loadRunTx(ctx, tx, runID, true)
+	if err != nil {
+		return Run{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Run{}, err
+	}
+	s.recordAudit(ctx, envID, in.ActorID, in.ActorName, in.ActorType, "execution.retry", runID, map[string]any{"stepId": in.StepID})
+	return updated, nil
+}
+
+// ReconcileTarget queries the live external state for unconfirmed/manual_intervention targets
+// and writes back any terminal state found (action 1 of 3 audited manual actions).
+func (s *Service) ReconcileTarget(ctx context.Context, envID, runID string, in ResolutionInput) (Run, error) {
+	run, err := s.GetRun(ctx, envID, runID)
+	if err != nil {
+		return Run{}, err
+	}
+	type probe struct {
+		step   Step
+		target Target
+		res    QueryResult
+		ok     bool
+	}
+	var probes []probe
+	for _, st := range run.Steps {
+		exec, ok := s.Registry.Get(st.ExecutorType)
+		if !ok {
+			continue
+		}
+		for _, tgt := range st.Targets {
+			if in.TargetID != "" && tgt.ID != in.TargetID {
+				continue
+			}
+			if tgt.Status != StatusUnconfirmed && tgt.Status != StatusManualIntervention && tgt.Status != StatusRunning {
+				continue
+			}
+			if tgt.ExternalRef == "" {
+				continue
+			}
+			qRes, qErr := exec.Query(ctx, QueryRequest{
+				EnvID:       envID,
+				RunID:       runID,
+				StepID:      st.ID,
+				StepKey:     st.StepKey,
+				TargetID:    tgt.ID,
+				TargetKind:  tgt.TargetKind,
+				TargetKey:   tgt.TargetKey,
+				ServiceName: tgt.ServiceName,
+				Actor:       run.Actor,
+				ExternalRef: tgt.ExternalRef,
+				Receipt:     tgt.Receipt,
+				StepInput:   st.Input,
+			})
+			probes = append(probes, probe{step: st, target: tgt, res: qRes, ok: qErr == nil})
+		}
+	}
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Run{}, err
+	}
+	defer tx.Rollback()
+	if err := LockRunTx(ctx, tx, envID, runID); err != nil {
+		return Run{}, err
+	}
+	now := time.Now().UTC()
+	reconciled := 0
+	for _, p := range probes {
+		if !p.ok || !p.res.Done {
+			continue
+		}
+		st := p.res.Status
+		if !ValidStatus(st) {
+			st = StatusSucceeded
+		}
+		outJSON := defaultJSON(p.res.Output, "{}")
+		if err := finishAttemptTx(ctx, tx, p.target.ID, p.target.AttemptCount, st, p.target.ExternalRef, p.res.Message, outJSON, now); err != nil {
+			return Run{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, output_json=$3, error_message=$4, finished_at=$5, updated_at=$5 WHERE id=$1`,
+			p.target.ID, st, outJSON, errMsgIfFailed(st, p.res.Message), now); err != nil {
+			return Run{}, err
+		}
+		_ = appendEventTx(ctx, tx, runID, envID, p.step.ID, p.target.ID, "target.reconciled", st, "人工核对回写终态: "+p.res.Message, map[string]any{"actor": in.ActorID})
+		reconciled++
+	}
+	if run.Status == StatusManualIntervention && reconciled > 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, error_count=0, manual_reason='', updated_at=$3 WHERE id=$1`, runID, StatusRunning, now); err != nil {
+			return Run{}, err
+		}
+	}
+	if err := s.recomputeStepAndRunStatusTx(ctx, tx, runID, now); err != nil {
+		return Run{}, err
+	}
+	updated, err := s.loadRunTx(ctx, tx, runID, true)
+	if err != nil {
+		return Run{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Run{}, err
+	}
+	s.recordAudit(ctx, envID, in.ActorID, in.ActorName, in.ActorType, "execution.reconcile", runID, map[string]any{
+		"targetId":   in.TargetID,
+		"reconciled": reconciled,
+	})
+	return updated, nil
+}
+
+// ConfirmSucceeded marks unconfirmed/manual_intervention targets (or the run) as succeeded
+// with mandatory human rationale and resumes downstream DAG steps (action 2 of 3 audited manual actions).
+func (s *Service) ConfirmSucceeded(ctx context.Context, envID, runID string, in ResolutionInput) (Run, error) {
+	rationale := strings.TrimSpace(in.Rationale)
+	if rationale == "" {
+		return Run{}, errors.New("确认成功必须填写依据（rationale）")
+	}
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Run{}, err
+	}
+	defer tx.Rollback()
+	if err := LockRunTx(ctx, tx, envID, runID); err != nil {
+		return Run{}, err
+	}
+	run, err := s.loadRunTx(ctx, tx, runID, true)
+	if err != nil {
+		return Run{}, err
+	}
+	if run.EnvID != envID {
+		return Run{}, sql.ErrNoRows
+	}
+	if run.Status != StatusUnconfirmed && run.Status != StatusManualIntervention && run.Status != StatusRunning {
+		return Run{}, errors.New("仅待核对或需人工处理的执行允许确认成功")
+	}
+
+	now := time.Now().UTC()
+	confirmed := 0
+	for _, st := range run.Steps {
+		if in.StepID != "" && st.ID != in.StepID && st.StepKey != in.StepID {
+			continue
+		}
+		for _, tgt := range st.Targets {
+			if in.TargetID != "" && tgt.ID != in.TargetID {
+				continue
+			}
+			if tgt.Status == StatusUnconfirmed || tgt.Status == StatusManualIntervention {
+				if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message='', finished_at=$3, updated_at=$3 WHERE id=$1`, tgt.ID, StatusSucceeded, now); err != nil {
+					return Run{}, err
+				}
+				_ = appendEventTx(ctx, tx, runID, envID, st.ID, tgt.ID, "target.confirm_succeeded", StatusSucceeded, "人工确认成功："+rationale, map[string]any{"actor": in.ActorID, "rationale": rationale})
+				confirmed++
+			}
+		}
+	}
+	if confirmed == 0 && run.Status != StatusManualIntervention {
+		return Run{}, errors.New("未找到待核对或需人工处理的目标")
+	}
+	if run.Status == StatusManualIntervention {
+		if _, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, error_count=0, error_message='', manual_reason=$3, due=$4, updated_at=$4 WHERE id=$1`,
+			runID, StatusRunning, "人工确认成功："+rationale, now); err != nil {
+			return Run{}, err
+		}
+		// Reset any manual_intervention steps without unconfirmed targets back to running so recompute derives cleanly.
+		if _, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status=$2, updated_at=$3 WHERE run_id=$1 AND status='manual_intervention'`, runID, StatusRunning, now); err != nil {
+			return Run{}, err
+		}
+		if confirmed == 0 {
+			// Run-level manual_intervention (e.g. bad executor/internal error) confirmed succeeded.
+			if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message='', finished_at=$3, updated_at=$3 WHERE run_id=$1 AND status IN ('pending','running','unconfirmed','manual_intervention')`, runID, StatusSucceeded, now); err != nil {
+				return Run{}, err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status=$2, finished_at=$3, updated_at=$3 WHERE run_id=$1 AND status IN ('pending','running','unconfirmed','manual_intervention')`, runID, StatusSucceeded, now); err != nil {
+				return Run{}, err
+			}
+		}
+		_ = appendEventTx(ctx, tx, runID, envID, "", "", "run.confirm_succeeded", StatusSucceeded, "人工确认成功："+rationale, map[string]any{"actor": in.ActorID, "rationale": rationale})
+	}
+	if err := s.recomputeStepAndRunStatusTx(ctx, tx, runID, now); err != nil {
+		return Run{}, err
+	}
+	updated, err := s.loadRunTx(ctx, tx, runID, true)
+	if err != nil {
+		return Run{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Run{}, err
+	}
+	s.recordAudit(ctx, envID, in.ActorID, in.ActorName, in.ActorType, "execution.confirm_succeeded", runID, map[string]any{
+		"targetId":  in.TargetID,
+		"rationale": rationale,
+		"confirmed": confirmed,
+	})
+	return updated, nil
+}
+
+// AbandonTarget abandons unconfirmed/manual_intervention targets (or the run) with mandatory
+// rationale, marks them failed, applies failure policy, releases target locks when terminal,
+// and records audit evidence (action 3 of 3 audited manual actions).
+func (s *Service) AbandonTarget(ctx context.Context, envID, runID string, in ResolutionInput) (Run, error) {
+	rationale := strings.TrimSpace(in.Rationale)
+	if rationale == "" {
+		return Run{}, errors.New("放弃处理必须填写理由（rationale）")
+	}
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Run{}, err
+	}
+	defer tx.Rollback()
+	if err := LockRunTx(ctx, tx, envID, runID); err != nil {
+		return Run{}, err
+	}
+	run, err := s.loadRunTx(ctx, tx, runID, true)
+	if err != nil {
+		return Run{}, err
+	}
+	if run.EnvID != envID {
+		return Run{}, sql.ErrNoRows
+	}
+	if run.Status != StatusUnconfirmed && run.Status != StatusManualIntervention && run.Status != StatusRunning {
+		return Run{}, errors.New("仅待核对或需人工处理的执行允许放弃")
+	}
+
+	now := time.Now().UTC()
+	abandoned := 0
+	for _, st := range run.Steps {
+		if in.StepID != "" && st.ID != in.StepID && st.StepKey != in.StepID {
+			continue
+		}
+		for _, tgt := range st.Targets {
+			if in.TargetID != "" && tgt.ID != in.TargetID {
+				continue
+			}
+			if tgt.Status == StatusUnconfirmed || tgt.Status == StatusManualIntervention {
+				if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, max_attempts=attempt_count, error_message=$3, finished_at=$4, updated_at=$4 WHERE id=$1`,
+					tgt.ID, StatusFailed, "人工放弃："+rationale, now); err != nil {
+					return Run{}, err
+				}
+				_ = appendEventTx(ctx, tx, runID, envID, st.ID, tgt.ID, "target.abandoned", StatusFailed, "人工放弃："+rationale, map[string]any{"actor": in.ActorID, "rationale": rationale})
+				abandoned++
+			}
+		}
+	}
+	if abandoned == 0 && run.Status != StatusManualIntervention {
+		return Run{}, errors.New("未找到待核对或需人工处理的目标")
+	}
+	if run.Status == StatusManualIntervention {
+		if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, max_attempts=attempt_count, error_message=$3, finished_at=$4, updated_at=$4 WHERE run_id=$1 AND status IN ('pending','running','unconfirmed','manual_intervention')`,
+			runID, StatusFailed, "人工放弃："+rationale, now); err != nil {
+			return Run{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status=$2, error_message=$3, finished_at=$4, updated_at=$4 WHERE run_id=$1 AND status IN ('pending','running','unconfirmed','manual_intervention')`,
+			runID, StatusFailed, "人工放弃："+rationale, now); err != nil {
+			return Run{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, error_message=$3, manual_reason=$3, finished_at=$4, updated_at=$4 WHERE id=$1`,
+			runID, StatusFailed, "人工放弃："+rationale, now); err != nil {
+			return Run{}, err
+		}
+		if err := ReleaseTargetLocksTx(ctx, tx, runID); err != nil {
+			return Run{}, err
+		}
+		_ = appendEventTx(ctx, tx, runID, envID, "", "", "run.abandoned", StatusFailed, "人工放弃："+rationale, map[string]any{"actor": in.ActorID, "rationale": rationale})
+	} else {
+		if err := s.recomputeStepAndRunStatusTx(ctx, tx, runID, now); err != nil {
+			return Run{}, err
+		}
+	}
+	updated, err := s.loadRunTx(ctx, tx, runID, true)
+	if err != nil {
+		return Run{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Run{}, err
+	}
+	s.recordAudit(ctx, envID, in.ActorID, in.ActorName, in.ActorType, "execution.abandon", runID, map[string]any{
+		"targetId":  in.TargetID,
+		"rationale": rationale,
+		"abandoned": abandoned,
+	})
+	return updated, nil
+}

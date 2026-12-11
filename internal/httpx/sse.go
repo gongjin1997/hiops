@@ -18,8 +18,19 @@ type SSEWriter struct {
 
 // NewSSEWriter initializes SSE response headers and returns a flushing SSEWriter.
 func NewSSEWriter(w http.ResponseWriter) (*SSEWriter, error) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
+	var flusher http.Flusher
+	for cur := w; cur != nil; {
+		if f, ok := cur.(http.Flusher); ok {
+			flusher = f
+			break
+		}
+		if uw, ok := cur.(interface{ Unwrap() http.ResponseWriter }); ok {
+			cur = uw.Unwrap()
+			continue
+		}
+		break
+	}
+	if flusher == nil {
 		return nil, errors.New("当前连接不支持事件流推送")
 	}
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
