@@ -1,0 +1,49 @@
+/* 组件总览页的排版（只用于对照设计稿） */
+.page { flex: 1 1 0; min-height: 0; overflow: auto; }
+.sheet { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--hi-space-16); }
+.sec { min-width: 0; }
+.wide { grid-column: 1 / -1; }
+.h3 { margin: var(--hi-space-16) 0 var(--hi-space-8); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); font-weight: 400;
+  color: var(--hi-color-text-tertiary); }
+.h3:first-child { margin-top: 0; }
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hi-space-12); }
+.lineSplit { display: flex; align-items: center; justify-content: space-between; gap: var(--hi-space-16); margin-top: var(--hi-space-16); }
+.sw { display: flex; align-items: center; gap: var(--hi-space-8); width: 132px; }
+.sw i { width: 28px; height: 28px; flex: none; border-radius: var(--hi-radius); box-shadow: inset 0 0 0 1px rgb(20 20 19 / 8%); }
+.sw span { font-size: var(--hi-font-size-sm); line-height: 16px; }
+.sw b { display: block; font-weight: 400; color: var(--hi-color-text-tertiary); font-family: var(--hi-font-family-code); }
+.typeRow { display: flex; align-items: baseline; gap: var(--hi-space-16); padding: 6px 0; border-bottom: 1px solid var(--hi-color-split); }
+.spec { width: 168px; flex: none; font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); }
+.t28 { font-size: var(--hi-font-size-stat); line-height: var(--hi-line-height-stat); font-weight: 600; letter-spacing: -0.01em; }
+.t20 { font-size: var(--hi-font-size-xl); line-height: var(--hi-line-height-xl); font-weight: 600; }
+.t16 { font-size: var(--hi-font-size-lg); line-height: var(--hi-line-height-lg); font-weight: 600; }
+.t14 { font-size: var(--hi-font-size); }
+.t13 { font-size: var(--hi-font-size-label); font-weight: 600; color: var(--hi-color-text-tertiary); }
+.t12 { font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); }
+.sp { display: flex; align-items: flex-end; gap: var(--hi-space-16); }
+.sp div, .rad div { text-align: center; font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); }
+.sp i { display: block; margin: 0 auto var(--hi-space-4); background: var(--hi-color-fill-3); }
+.rad { display: flex; gap: var(--hi-space-12); align-items: flex-end; }
+.rad i { display: block; width: 44px; height: 32px; margin-bottom: var(--hi-space-4); border: 1px solid var(--hi-color-border-strong); background: var(--hi-color-fill-1); }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--hi-space-16) var(--hi-space-24); }
+.field { display: flex; flex-direction: column; gap: var(--hi-space-8); }
+.label { font-weight: 600; }
+.req { margin-right: var(--hi-space-4); color: var(--hi-color-error); }
+.help { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); margin-top: -4px; }
+.err { display: flex; align-items: center; gap: var(--hi-space-4); margin-top: -4px; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-error); }
+.inline { display: inline-flex; align-items: center; gap: var(--hi-space-8); }
+.block { margin-top: var(--hi-space-16); }
+.gap8 { height: var(--hi-space-8); }
+.stack { display: flex; flex-direction: column; gap: var(--hi-space-8); }
+.batchDemo { display: inline-flex; align-items: center; gap: var(--hi-space-16); height: 44px; margin-top: var(--hi-space-16); padding: 0 var(--hi-space-16);
+  border-radius: var(--hi-radius-lg); background: var(--hi-color-primary); color: var(--hi-color-text-inverse); box-shadow: var(--hi-shadow-popup); }
+.batchDemo b { font-weight: 600; }
+.batchSep { width: 1px; height: 20px; background: rgb(250 249 245 / 18%); }
+.batchDanger { color: var(--hi-color-error-on-dark); }
+.treeBox { display: flex; flex-direction: column; height: 380px; padding-bottom: var(--hi-space-8); }
+.logBox { display: flex; flex-direction: column; height: 220px; }
+.hexBox { margin-top: var(--hi-space-8); }
+.palette { display: flex; gap: var(--hi-space-8); }
+.palette div { flex: 1; text-align: center; font-size: var(--hi-font-size-sm); line-height: 16px; color: var(--hi-color-text-tertiary); }
+.palette i { display: block; height: 28px; margin-bottom: var(--hi-space-4); border-radius: var(--hi-radius-sm); }
+.palette b { display: block; font-weight: 400; font-family: var(--hi-font-family-code); }

@@ -1,0 +1,379 @@
+// 组件总览页（DESIGN.md 10.1 第 1 步、18 号设计稿）：对照设计稿检查令牌和组件。不进导航。
+import { useMemo, useState } from "react";
+import { App, Button, Checkbox, Input, InputNumber, Pagination, Popconfirm, Radio, Segmented, Select, Steps, Switch, Tooltip } from "antd";
+import { AlertCircle, CircleCheck, Download, Hexagon, MoreHorizontal, Plus, RefreshCw, Rows3, Settings, Upload } from "lucide-react";
+import { msg } from "@/i18n";
+import { tokens, cssVar, type TokenName } from "@/design/tokens";
+import { Card, CardHead, CardBody } from "@/components/Card/Card";
+import { StatusDot, StatusTag, Tag } from "@/components/Status/Status";
+import { IconButton, LinkButton, RowAction } from "@/components/IconButton/IconButton";
+import { OptionCards, ChipSelect } from "@/components/Choice/Choice";
+import { CardTabs } from "@/components/Tabs/Tabs";
+import { StageBar, SegmentBar } from "@/components/Progress/Progress";
+import { Descriptions, KeyValueStrip, ListRow, StatRow, StatTile, Timeline, Trend } from "@/components/Info/Info";
+import { Notice } from "@/components/Notice/Notice";
+import { EmptyState, ErrorState, ForbiddenState, NoMatchState } from "@/components/States/States";
+import { StepTree } from "@/components/StepTree/StepTree";
+import { CodeEditor } from "@/components/Code/Code";
+import { LogViewer, toLogLines } from "@/components/Log/LogViewer";
+import { HexGrid, HexLegend, type HexGroup, type HexMode } from "@/components/Hex/HexGrid";
+import { Sparkline } from "@/components/Chart/MiniCharts";
+import { EnvClassTag } from "../shell/EnvSwitcher";
+import { usePageCrumbs } from "../shell/pageMeta";
+import s from "./showcase.module.css";
+
+const T = msg.showcase;
+const SW: TokenName[] = [
+  "color-bg-layout", "color-bg-container", "color-fill-2", "color-fill-selected", "color-border", "color-border-strong", "color-neutral-icon",
+];
+const SW_TEXT: TokenName[] = ["color-text", "color-text-secondary", "color-text-tertiary", "color-text-disabled"];
+const SW_INK: TokenName[] = ["color-primary", "color-primary-hover", "color-accent", "color-brand"];
+
+function Swatch({ name }: { name: TokenName }) {
+  return (
+    <div className={s.sw}>
+      <i style={{ background: cssVar(name) }} />
+      <span>
+        {T.swatches[name] ?? name}
+        <b>{tokens[name]}</b>
+      </span>
+    </div>
+  );
+}
+
+
+function makeGroups(mode: HexMode): HexGroup[] {
+  const states: Record<HexMode, string[]> = {
+    node: ["ok", "ok", "ok", "ok", "ok", "warn", "ok", "err", "ok", "idle"],
+    run: ["ok", "ok", "run", "ok", "err", "wait", "wait", "skip", "ok", "run"],
+    check: ["ok", "ok", "warn", "ok", "err", "ok", "idle", "ok", "ok", "ok"],
+    version: ["v1", "v1", "v2", "v1", "v3", "v1", "idle", "v2", "v1", "v1"],
+  };
+  return [{ key: "g", name: T.hexGroup, items: Array.from({ length: 26 }, (_, i) => ({ id: `${mode}-${i}`, state: states[mode][i % 10]!, name: `hd-prod-trade-${String(i + 1).padStart(2, "0")}`, ip: `10.32.4.${10 + i}` })) }];
+}
+
+export function Component() {
+  usePageCrumbs([]);
+  const { message } = App.useApp();
+  const [scene, setScene] = useState("deploy");
+  const [chips, setChips] = useState<string[]>(["order-service", "payment-gateway"]);
+  const [code, setCode] = useState(T.sqlSample);
+  const [hidden, setHidden] = useState<Record<string, string[]>>({});
+  const logLines = useMemo(() => toLogLines(T.logSample, (l) => l.startsWith("==>")), []);
+  const modes: HexMode[] = ["node", "run", "check", "version"];
+
+  return (
+    <div className={s.page}>
+      <div className={s.sheet}>
+        <Card className={s.sec}>
+          <CardHead title={T.colors} />
+          <CardBody>
+            <h3 className={s.h3}>{T.neutral}</h3>
+            <div className={s.line}>{SW.map((n) => <Swatch key={n} name={n} />)}</div>
+            <h3 className={s.h3}>{T.text}</h3>
+            <div className={s.line}>{SW_TEXT.map((n) => <Swatch key={n} name={n} />)}</div>
+            <h3 className={s.h3}>{T.inkAccent}</h3>
+            <div className={s.line}>{SW_INK.map((n) => <Swatch key={n} name={n} />)}</div>
+            <h3 className={s.h3}>{T.statusLine}</h3>
+            <div className={s.line}>
+              <StatusTag tone="success">{T.statusSamples.success}</StatusTag>
+              <StatusTag tone="warning">{T.statusSamples.warning}</StatusTag>
+              <StatusTag tone="error">{T.statusSamples.error}</StatusTag>
+              <StatusTag tone="processing">{T.statusSamples.processing}</StatusTag>
+              <StatusDot tone="success">{T.statusSamples.success}</StatusDot>
+              <StatusDot tone="warning">{T.statusSamples.warning}</StatusDot>
+              <StatusDot tone="error">{T.statusSamples.error}</StatusDot>
+              <StatusDot tone="processing">{T.statusSamples.processing}</StatusDot>
+              <StatusDot tone="neutral">{T.statusSamples.neutral}</StatusDot>
+            </div>
+            <h3 className={s.h3}>{T.envTypes}</h3>
+            <div className={s.line}>
+              <EnvClassTag cls="production" />
+              <EnvClassTag cls="staging" />
+              <EnvClassTag cls="development" />
+              <EnvClassTag cls="custom" />
+            </div>
+          </CardBody>
+        </Card>
+
+        <Card className={s.sec}>
+          <CardHead title={T.typography} />
+          <CardBody>
+            {T.typeRows.map(([spec, sample], i) => (
+              <div key={spec} className={s.typeRow}>
+                <span className={s.spec}>{spec}</span>
+                <span className={[s.t28, s.t20, s.t16, s.t14, s.t13, s.t12][i]}>{sample}</span>
+              </div>
+            ))}
+            <div className={s.typeRow}>
+              <span className={s.spec}>13 / 20 · JetBrains Mono</span>
+              <span className="hi-mono">{T.codeSample}</span>
+            </div>
+            <h3 className={s.h3}>{T.spacing}</h3>
+            <div className={s.sp}>
+              {[2, 4, 8, 12, 16, 20, 24, 32, 48].map((n) => (
+                <div key={n}>
+                  <i style={{ width: n, height: n }} />
+                  {n}
+                </div>
+              ))}
+            </div>
+            <h3 className={s.h3}>{T.radius}</h3>
+            <div className={s.rad}>
+              {(["radius-xs", "radius-sm", "radius", "radius-lg", "radius-xl"] as TokenName[]).map((n) => (
+                <div key={n}>
+                  <i style={{ borderRadius: cssVar(n) }} />
+                  {tokens[n]}
+                </div>
+              ))}
+            </div>
+          </CardBody>
+        </Card>
+
+        <Card className={s.sec}>
+          <CardHead title={T.buttons} />
+          <CardBody>
+            <h3 className={s.h3}>{T.btnTypes}</h3>
+            <div className={s.line}>
+              <Button type="primary" icon={<Plus size={16} aria-hidden />}>{T.newProject}</Button>
+              <Button icon={<Upload size={16} aria-hidden />}>{T.importProject}</Button>
+              <Button type="text">{T.exportLog}</Button>
+              <LinkButton>{T.reset}</LinkButton>
+              <Button type="primary" danger>{T.deleteEnv}</Button>
+              <Button danger>{T.terminate}</Button>
+              <IconButton label={msg.common.refresh} icon={<RefreshCw size={16} aria-hidden />} />
+              <IconButton label={msg.common.tableSettings} icon={<Settings size={16} aria-hidden />} />
+            </div>
+            <h3 className={s.h3}>{T.btnStates}</h3>
+            <div className={s.line}>
+              <Button type="primary">{T.createProject}</Button>
+              <Button type="primary" loading>{T.saving}</Button>
+              <Button type="primary" disabled>{T.createProject}</Button>
+              <Button disabled>{T.importProject}</Button>
+            </div>
+            <h3 className={s.h3}>{T.btnSizes}</h3>
+            <div className={s.line}>
+              <Button type="primary" size="large">{T.createProject}</Button>
+              <Button type="primary">{T.createProject}</Button>
+              <Button size="small">{T.view}</Button>
+              <RowAction>{T.view}</RowAction>
+              <RowAction>{msg.common.export}</RowAction>
+              <RowAction danger>{msg.common.delete}</RowAction>
+            </div>
+            <h3 className={s.h3}>{T.btnOrder}</h3>
+            <div className={s.lineSplit}>
+              <div className={s.line}><Button type="primary">{T.createProject}</Button><Button>{msg.common.cancel}</Button></div>
+              <div className={s.line}><Button>{msg.common.cancel}</Button><Button type="primary">{msg.common.save}</Button></div>
+            </div>
+          </CardBody>
+        </Card>
+
+        <Card className={s.sec}>
+          <CardHead title={T.inputs} />
+          <CardBody>
+            <div className={s.grid2}>
+              <label className={s.field}>
+                <span className={s.label}><span className={s.req}>*</span>{T.name}</span>
+                <Input placeholder={T.namePlaceholder} />
+              </label>
+              <label className={s.field}>
+                <span className={s.label}>{T.timeout}</span>
+                <InputNumber style={{ width: 160 }} defaultValue={1500} controls={false} suffix={T.seconds} />
+              </label>
+              <label className={s.field}>
+                <span className={s.label}>{T.envId}</span>
+                <Input value="hd-prod" readOnly variant="filled" />
+                <span className={s.help}>{T.readOnlyHint}</span>
+              </label>
+              <label className={s.field}>
+                <span className={s.label}><span className={s.req}>*</span>{T.name}</span>
+                <Input status="error" />
+                <span className={s.err}><AlertCircle size={14} aria-hidden />{T.error}</span>
+              </label>
+            </div>
+            <h3 className={s.h3}>{T.select}</h3>
+            <div className={s.line}>
+              <Select style={{ width: 160 }} placeholder={T.scene} options={T.scenes.map((v) => ({ value: v, label: v }))} />
+              <Select style={{ width: 160 }} defaultValue={T.scenes[0]} options={T.scenes.map((v) => ({ value: v, label: v }))}
+                labelRender={(it) => msg.common.filterValue(T.scene, it.label)} />
+              <Select mode="multiple" style={{ width: 280 }} defaultValue={T.scenes.slice(0, 2)} options={T.scenes.map((v) => ({ value: v, label: v }))} maxTagCount={3} />
+              <Button icon={<MoreHorizontal size={16} aria-hidden />}>{msg.common.more}</Button>
+            </div>
+          </CardBody>
+        </Card>
+
+        <Card className={[s.sec, s.wide].join(" ")}>
+          <CardHead title={T.choices} />
+          <CardBody>
+            <div className={s.line}>
+              <Checkbox defaultChecked>{T.checkbox}</Checkbox>
+              <Checkbox indeterminate>{msg.common.selectAll}</Checkbox>
+              <Radio.Group defaultValue="a" options={[{ value: "a", label: T.radioA }, { value: "b", label: T.radioB }]} />
+              <label className={s.inline}><Switch defaultChecked />{T.switchLabel}</label>
+              <Segmented options={[{ value: "table", label: T.segTable }, { value: "hex", label: T.segHex }]} />
+              <Segmented options={[{ value: "table", icon: <Rows3 size={16} aria-label={T.segTable} /> }, { value: "hex", icon: <Hexagon size={16} aria-label={T.segHex} /> }]} />
+            </div>
+            <div className={s.block}>
+              <OptionCards label={T.scene} value={scene} onChange={setScene}
+                options={T.optionCards.map(([t, d], i) => ({ value: ["deploy", "upgrade", "scale"][i]!, title: t, description: d }))} />
+            </div>
+            <div className={s.block}>
+              <ChipSelect label={T.scene} value={chips} onChange={setChips} groups={T.chipGroups}
+                options={T.chips.map((c, i) => ({ value: c, label: c, group: T.chipGroups[i < 3 ? 0 : 1] }))} />
+            </div>
+          </CardBody>
+        </Card>
+
+        <Card className={[s.sec, s.wide].join(" ")}>
+          <CardHead title={T.tabsSteps} />
+          <div>
+            <CardTabs label={T.tabsSteps} active="basic" items={T.tabs.map(([k, l, n]) => ({ key: k, label: l, count: n, to: "#" }))} />
+          </div>
+          <CardBody>
+            <Steps current={1} size="small" items={T.steps.map((t) => ({ title: t }))} />
+            <div className={s.lineSplit}>
+              <span className="hi-muted">{msg.common.total("128")}</span>
+              <Pagination total={128} defaultCurrent={1} showSizeChanger />
+            </div>
+            <div className={s.batchDemo}>
+              <span><span>{msg.common.selectedPrefix}</span> <b>3</b> {msg.common.unitHost}</span>
+              <span className={s.batchSep} />
+              <span>{msg.common.export}</span>
+              <span className={s.batchDanger}>{msg.common.delete}</span>
+            </div>
+          </CardBody>
+        </Card>
+
+        <Card className={[s.sec, s.wide].join(" ")}>
+          <CardHead title={T.progress} />
+          <CardBody>
+            <StatRow>
+              <StatTile label={T.statLabel} value="42" unit="/ 45" sub={T.statSub} to="#" spark={<Sparkline values={[40, 41, 43, 42, 44, 43, 45, 42, 41, 42, 44, 43, 42, 42]} label={T.sparkLabel} />} />
+              <StatTile label={T.failLabel} value="5" sub={<Trend bad>{T.failSub}</Trend>} to="#" />
+            </StatRow>
+            <div className={s.grid2}>
+              <div className={s.block}>
+                <StageBar total={4} done={2} label={T.stage} />
+                <div className={s.gap8} />
+                <StageBar total={4} done={1} failed label={T.stage} />
+                <div className={s.gap8} />
+                <StageBar total={4} done={4} allOk label={msg.status.project.accepted} />
+              </div>
+              <div className={s.block}>
+                <SegmentBar parts={[
+                  { tone: "success", label: T.segParts.ok, count: 18 },
+                  { tone: "processing", label: T.segParts.run, count: 4 },
+                  { tone: "error", label: T.segParts.err, count: 2 },
+                  { tone: "neutral", label: T.segParts.wait, count: 6 },
+                ]} />
+              </div>
+            </div>
+            <div className={s.block}><KeyValueStrip items={T.kv.map(([l, v]) => ({ label: l, value: v }))} /></div>
+            <div className={s.block}><Descriptions items={T.desc.map(([l, v]) => ({ label: l, value: v }))} /></div>
+          </CardBody>
+        </Card>
+
+        <Card className={s.sec}>
+          <CardHead title={T.feedback} />
+          <CardBody>
+            <div className={s.stack}>
+              <Notice type="info">{T.noticeInfo}</Notice>
+              <Notice type="success">{T.noticeSuccess}</Notice>
+              <Notice type="warning" action={<a className="hi-link" href="#">{T.viewNodes}</a>}>{T.noticeWarning}</Notice>
+              <Notice type="error">{T.noticeError}</Notice>
+            </div>
+            <div className={s.line} style={{ marginTop: 16 }}>
+              <Button onClick={() => void message.success(T.toast)}>{T.showToast}</Button>
+              <Tooltip title={T.tooltip}><Button>{T.tooltip}</Button></Tooltip>
+              <Popconfirm title={T.popTitle} description={T.popBody} okText={T.remove} okButtonProps={{ danger: true }} cancelText={msg.common.cancel}>
+                <Button danger>{T.remove}</Button>
+              </Popconfirm>
+            </div>
+          </CardBody>
+        </Card>
+
+        <Card className={s.sec}>
+          <CardHead title={T.emptyTitle} />
+          <div className={s.grid2}>
+            <EmptyState title={T.emptyTitle} description={T.emptyDesc} action={<Button size="small" type="primary" icon={<Plus size={14} aria-hidden />}>{T.newProject}</Button>} />
+            <NoMatchState title={T.noMatch} onClear={() => undefined} />
+            <ErrorState error={new Error(msg.common.errors.serviceUnavailable(503))} onRetry={() => undefined} />
+            <ForbiddenState />
+          </div>
+        </Card>
+
+        <Card className={s.sec}>
+          <CardHead title={T.stepTree} />
+          <div className={s.treeBox}>
+            <StepTree label={T.stepTree} active="t7" items={T.treeItems.map(([level, label, state], i) => ({ key: `t${i}`, level, label, state, meta: level === 1 && i === 5 ? "1 / 3" : undefined }))} />
+          </div>
+        </Card>
+
+        <Card className={s.sec}>
+          <CardHead title={T.codeLog} />
+          <CardBody>
+            <h3 className={s.h3}>{T.codeTitle}</h3>
+            <CodeEditor value={code} onChange={setCode} language="sql" ariaLabel={T.codeTitle} minHeight={140} />
+            <h3 className={s.h3}>{T.logTitle}</h3>
+            <div className={s.logBox}>
+              <LogViewer lines={logLines} ariaLabel={T.logTitle} bordered endNote={msg.common.logEmpty} />
+            </div>
+          </CardBody>
+        </Card>
+
+        <Card className={[s.sec, s.wide].join(" ")}>
+          <CardHead title={T.listTimeline} />
+          <div className={s.grid2}>
+            <div>
+              {T.listRows.map(([t, m], i) => (
+                <ListRow key={t} icon={i === 0 ? <AlertCircle size={16} aria-hidden /> : <CircleCheck size={16} aria-hidden />} tone={i === 0 ? "warning" : undefined}
+                  title={t} meta={m} trail={<Button size="small">{T.handle}</Button>} />
+              ))}
+            </div>
+            <CardBody>
+              <Timeline items={T.timeline.map(([w, at], i) => ({ key: w, what: w, when: at, tone: i === 0 ? "current" : i === 1 ? "success" : "neutral" }))} />
+            </CardBody>
+          </div>
+        </Card>
+
+        <Card className={[s.sec, s.wide].join(" ")}>
+          <CardHead title={T.honeycomb} />
+          <CardBody>
+            <div className={s.grid2}>
+              {modes.map((m) => {
+                const groups = makeGroups(m);
+                const counts: Record<string, number> = {};
+                for (const it of groups[0]!.items) counts[it.state] = (counts[it.state] ?? 0) + 1;
+                return (
+                  <div key={m}>
+                    <h3 className={s.h3}>{T.hexModes[m]}</h3>
+                    <HexLegend mode={m} counts={counts} hidden={hidden[m] ?? []} labels={T.hexLabels[m]!}
+                      onToggle={(st) => setHidden((h) => ({ ...h, [m]: (h[m] ?? []).includes(st) ? (h[m] ?? []).filter((x) => x !== st) : [...(h[m] ?? []), st] }))} />
+                    <div className={s.hexBox}>
+                      <HexGrid mode={m} groups={groups} labels={T.hexLabels[m]!} hidden={hidden[m] ?? []} hint={msg.common.hexHint} ariaLabel={T.hexModes[m]} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <h3 className={s.h3}>{T.chartPalette}</h3>
+            <div className={s.palette}>
+              {(["chart-1", "chart-2", "chart-3", "chart-4", "chart-5", "chart-6", "chart-7", "chart-8"] as TokenName[]).map((n, i) => (
+                <div key={n}>
+                  <i style={{ background: cssVar(n) }} />
+                  {i + 1}
+                  <b>{tokens[n]}</b>
+                </div>
+              ))}
+            </div>
+            <div className={s.line} style={{ marginTop: 16 }}>
+              <Tag>{T.scenes[0]}</Tag>
+              <Tag outline>{T.scenes[1]}</Tag>
+              <Button icon={<Download size={16} aria-hidden />}>{msg.common.export}</Button>
+            </div>
+          </CardBody>
+        </Card>
+      </div>
+    </div>
+  );
+}

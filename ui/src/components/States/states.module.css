@@ -1,0 +1,16 @@
+/* 空、错、无权限（DESIGN.md 5.27）。区块级在卡片体里垂直居中；整页级放在撑满的卡片里。 */
+.block { flex: 1 1 auto; display: grid; place-content: center; justify-items: center; gap: var(--hi-space-4); min-height: 160px;
+  padding: var(--hi-space-48) var(--hi-space-24); text-align: center; }
+.blockIcon { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: var(--hi-space-8); border-radius: 50%;
+  background: var(--hi-color-fill-2); color: var(--hi-color-text-tertiary); }
+.blockTitle { font-weight: 600; color: var(--hi-color-text); }
+.blockDesc { max-width: 480px; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); }
+.blockAction { margin-top: var(--hi-space-12); }
+
+.page { flex: 1 1 0; min-height: 0; display: grid; place-content: center; justify-items: center; gap: var(--hi-space-8); padding: var(--hi-space-48) var(--hi-space-24);
+  background: var(--hi-color-bg-container); border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius-lg); text-align: center; }
+.pageIcon { color: var(--hi-color-text-tertiary); margin-bottom: var(--hi-space-8); }
+.pageTitle { font-size: var(--hi-font-size-xl); line-height: var(--hi-line-height-xl); font-weight: 600; color: var(--hi-color-text); }
+.pageDesc { max-width: 480px; color: var(--hi-color-text-secondary); }
+.pageActions { display: flex; gap: var(--hi-space-8); margin-top: var(--hi-space-16); }
+.code { margin-top: var(--hi-space-4); font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); }

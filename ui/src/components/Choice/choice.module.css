@@ -1,0 +1,30 @@
+/* 选项卡片与选择标签（DESIGN.md 5.4）：选中的记号只用墨色——实心、勾和 2px 边框，不铺彩色底 */
+.cards { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); gap: var(--hi-space-12); }
+@media (max-width: 767px) { .cards { grid-template-columns: 1fr; } }
+.card { position: relative; padding: 11px 15px; border: 1px solid var(--hi-color-border-strong); border-radius: var(--hi-radius);
+  background: var(--hi-color-bg-container); cursor: pointer; text-align: left; font: inherit; color: var(--hi-color-text);
+  transition: border-color var(--hi-motion-fast); }
+.card:hover { border-color: var(--hi-color-border-hover); }
+.card:disabled { background: var(--hi-color-fill-2); color: var(--hi-color-text-disabled); cursor: not-allowed; }
+.on { border-color: var(--hi-color-primary); box-shadow: inset 0 0 0 1px var(--hi-color-primary); }
+.on:hover { border-color: var(--hi-color-primary); }
+.t { display: block; font-weight: 600; }
+.on .t { padding-right: 24px; }
+.d { display: block; margin-top: 2px; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-secondary); }
+.card:disabled .d { color: var(--hi-color-text-disabled); }
+.tick { position: absolute; top: 12px; right: 12px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: var(--hi-radius-full);
+  background: var(--hi-color-primary); color: var(--hi-color-text-inverse); }
+
+.chipsHead { display: flex; align-items: center; gap: var(--hi-space-12); margin-bottom: var(--hi-space-12); }
+.chipsCount { font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); font-variant-numeric: tabular-nums; }
+.group + .group { margin-top: var(--hi-space-16); }
+.groupHead { display: flex; align-items: center; gap: var(--hi-space-8); margin-bottom: var(--hi-space-8); font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; gap: var(--hi-space-8); }
+.chip { display: inline-flex; align-items: center; height: 32px; padding: 0 15px; border: 1px solid var(--hi-color-border-strong); border-radius: var(--hi-radius);
+  background: var(--hi-color-bg-container); color: var(--hi-color-text); font: inherit; white-space: nowrap; cursor: pointer;
+  transition: border-color var(--hi-motion-fast); }
+.chip:hover { border-color: var(--hi-color-border-hover); }
+.chipOn { padding-left: 9px; border-color: var(--hi-color-primary); box-shadow: inset 0 0 0 1px var(--hi-color-primary); font-weight: 600; }
+.chipOn:hover { border-color: var(--hi-color-primary); }
+.chipTick { margin-right: 6px; color: var(--hi-color-primary); }
+.chip:disabled { border-color: var(--hi-color-border); background: var(--hi-color-fill-2); color: var(--hi-color-text-disabled); cursor: not-allowed; }

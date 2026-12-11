@@ -1,0 +1,11 @@
+/* 页签（DESIGN.md 5.11）：线型。选中项正文色、600，下方 2px 陶土色线（上缘圆角）；项间距 32；主卡片顶部，左右 24，底部 1px 分割线 */
+.tabs { display: flex; align-items: center; gap: var(--hi-space-32); padding: 0 var(--hi-space-24); border-bottom: 1px solid var(--hi-color-border); flex: none;
+  overflow-x: auto; scrollbar-width: none; }
+.tab { position: relative; display: inline-flex; align-items: center; padding: 11px 0; color: var(--hi-color-text-secondary); white-space: nowrap;
+  border: 0; background: none; font: inherit; cursor: pointer; }
+.tab:hover { color: var(--hi-color-text); }
+.on { color: var(--hi-color-text); font-weight: 600; }
+.on::after { content: ""; position: absolute; inset: auto 0 -1px 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--hi-color-accent); }
+.count { margin-left: 6px; padding: 0 6px; border-radius: var(--hi-radius-full); background: var(--hi-color-fill-2); font-size: var(--hi-font-size-sm);
+  line-height: 18px; font-weight: 400; color: var(--hi-color-text-secondary); font-variant-numeric: tabular-nums; }
+.extra { margin-left: auto; display: flex; align-items: center; gap: var(--hi-space-8); flex: none; }

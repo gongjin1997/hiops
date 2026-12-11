@@ -1,0 +1,27 @@
+/* 图标按钮（DESIGN.md 5.1）：32px 方形，透明底，次要色图标；悬停时图标变正文色，卡片里铺 fill-2，页头画布上铺 nav-hover。 */
+.btn { display: inline-grid; place-items: center; width: var(--hi-size-control); height: var(--hi-size-control); padding: 0; flex: none;
+  border: 0; border-radius: var(--hi-radius); background: transparent; color: var(--hi-color-text-secondary); cursor: pointer;
+  transition: background var(--hi-motion-fast), color var(--hi-motion-fast); }
+.btn:hover { background: var(--hi-color-fill-2); color: var(--hi-color-text); }
+.btn:disabled { color: var(--hi-color-text-disabled); background: transparent; cursor: not-allowed; }
+.canvas:hover { background: var(--hi-color-nav-hover); }
+.sm { width: var(--hi-size-control-sm); height: var(--hi-size-control-sm); border-radius: var(--hi-radius-sm); }
+.active { background: var(--hi-color-fill-2); color: var(--hi-color-text); }
+
+/* 表格行内操作（5.8）：次要色、平时不带下划线；悬停变正文色并出现下划线。最小高 24（WCAG 2.5.8） */
+.rowAct { display: inline-flex; align-items: center; gap: var(--hi-space-4); min-height: 24px; padding: 0; border: 0; background: none;
+  color: var(--hi-color-text-secondary); cursor: pointer; white-space: nowrap; font: inherit; }
+.rowAct:hover:not(:disabled) { color: var(--hi-color-text); text-decoration: underline; text-underline-offset: 3px; }
+.rowAct:disabled { color: var(--hi-color-text-disabled); cursor: not-allowed; }
+.danger { color: var(--hi-color-error); }
+.danger:hover:not(:disabled) { color: var(--hi-color-error); }
+
+/* 链接按钮（5.1）：正文色文字加 1px 浅色下划线，悬停时下划线变成文字色；无边框、无内边距 */
+.link { display: inline-flex; align-items: center; gap: var(--hi-space-4); padding: 0; border: 0; background: none; color: var(--hi-color-text);
+  text-decoration: underline; text-decoration-color: var(--hi-color-link-underline); text-decoration-thickness: 1px; text-underline-offset: 3px;
+  cursor: pointer; font: inherit; white-space: nowrap; }
+.link:hover:not(:disabled) { text-decoration-color: currentColor; }
+.link:disabled { color: var(--hi-color-text-disabled); text-decoration: none; cursor: not-allowed; }
+
+.kbd { display: inline-block; padding: 0 4px; border: 1px solid var(--hi-color-border); border-bottom-width: 2px; border-radius: var(--hi-radius-xs);
+  background: var(--hi-color-bg-container); font: var(--hi-font-size-sm)/18px var(--hi-font-family); color: var(--hi-color-text-tertiary); white-space: nowrap; }

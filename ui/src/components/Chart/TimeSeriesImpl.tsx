@@ -1,0 +1,53 @@
+// ECharts 的实现（懒加载分块，按需引入）。多序列按 chart-1…8 固定顺序取色，不循环。
+import { useEffect, useRef } from "react";
+import * as echarts from "echarts/core";
+import { BarChart, LineChart } from "echarts/charts";
+import { GridComponent, LegendComponent, TooltipComponent } from "echarts/components";
+import { SVGRenderer } from "echarts/renderers";
+import { tokens as t } from "@/design/tokens";
+
+echarts.use([LineChart, BarChart, GridComponent, LegendComponent, TooltipComponent, SVGRenderer]);
+
+const PALETTE = [t["chart-1"], t["chart-2"], t["chart-3"], t["chart-4"], t["chart-5"], t["chart-6"], t["chart-7"], t["chart-8"]];
+
+export interface Series {
+  name: string;
+  data: (number | null)[];
+  /** 表示成功、失败、进行中的序列用状态色 */
+  color?: string;
+}
+
+export default function TimeSeriesImpl({ x, series, kind, unit, ariaLabel }: { x: string[]; series: Series[]; kind: "line" | "bar"; unit?: string; ariaLabel: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!ref.current) return;
+    const chart = echarts.init(ref.current, undefined, { renderer: "svg" });
+    const axisText = { color: t["color-text-tertiary"], fontSize: 12, fontFamily: t["font-family"] };
+    chart.setOption({
+      animation: false,
+      aria: { enabled: true, label: { description: ariaLabel } },
+      color: PALETTE,
+      grid: { left: 8, right: 16, top: series.length > 1 ? 36 : 16, bottom: 8, containLabel: true },
+      legend: series.length > 1 ? { top: 0, left: 0, icon: "roundRect", itemWidth: 10, itemHeight: 10, itemGap: 20, textStyle: { color: t["color-text-secondary"], fontSize: 12 } } : undefined,
+      tooltip: { trigger: "axis", backgroundColor: t["color-bg-container"], borderColor: t["color-border"], textStyle: { color: t["color-text"], fontSize: 12 } },
+      xAxis: { type: "category", data: x, axisLine: { lineStyle: { color: t["chart-axis"] } }, axisTick: { show: false }, axisLabel: axisText },
+      yAxis: { type: "value", splitLine: { lineStyle: { color: t["chart-grid"] } }, axisLabel: { ...axisText, formatter: unit ? `{value} ${unit}` : "{value}" } },
+      series: series.slice(0, 8).map((sr) => ({
+        name: sr.name,
+        type: kind,
+        data: sr.data,
+        showSymbol: false,
+        lineStyle: { width: 1.5 },
+        barMaxWidth: 16,
+        itemStyle: sr.color ? { color: sr.color } : undefined,
+      })),
+    });
+    const ro = new ResizeObserver(() => chart.resize());
+    ro.observe(ref.current);
+    return () => {
+      ro.disconnect();
+      chart.dispose();
+    };
+  }, [x, series, kind, unit, ariaLabel]);
+  return <div ref={ref} style={{ width: "100%", height: "100%" }} />;
+}

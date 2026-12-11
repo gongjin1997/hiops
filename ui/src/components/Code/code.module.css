@@ -1,0 +1,15 @@
+/* 代码编辑与只读代码（DESIGN.md 5.28）：浅色，与页面一致；圆角 8；13/20 等宽 */
+.box { position: relative; display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--hi-color-border-strong); border-radius: var(--hi-radius);
+  background: var(--hi-color-bg-container); overflow: hidden; }
+.readonly { border-color: var(--hi-color-border); background: var(--hi-color-fill-1); }
+.fill { flex: 1 1 0; }
+.tools { position: absolute; top: 4px; right: 4px; z-index: 5; display: flex; align-items: center; gap: 2px; padding: 0 2px 0 var(--hi-space-8);
+  border-radius: var(--hi-radius-sm); background: rgb(255 255 255 / 86%); }
+.lang { font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); margin-right: var(--hi-space-4); }
+.editor { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.full { position: fixed; inset: 16px; z-index: var(--hi-z-overlay); box-shadow: var(--hi-shadow-modal); }
+.skeleton { min-height: 120px; background: var(--hi-color-fill-1); border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius); }
+.block { margin: 0; padding: var(--hi-space-8) var(--hi-space-12); border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius);
+  background: var(--hi-color-fill-1); font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-label); line-height: var(--hi-line-height-label);
+  white-space: pre-wrap; overflow-wrap: anywhere; position: relative; }
+.blockCopy { position: absolute; top: 4px; right: 4px; }

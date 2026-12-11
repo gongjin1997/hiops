@@ -1,0 +1,30 @@
+/* 对话框、确认、抽屉、表单容器（DESIGN.md 5.7、5.19–5.21、5.32） */
+.confirmHead { display: flex; align-items: center; gap: var(--hi-space-16); }
+.confirmIcon { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 50%; background: var(--hi-color-error-bg);
+  color: var(--hi-color-error); }
+.confirmIconWarn { background: var(--hi-color-warning-bg); color: var(--hi-color-warning-icon); }
+.confirmTitle { font-size: var(--hi-font-size-lg); line-height: var(--hi-line-height-lg); font-weight: 600; }
+.confirmEnv { margin-bottom: var(--hi-space-8); }
+.confirmBody { color: var(--hi-color-text-secondary); }
+.indent { padding-left: 56px; }
+.confirmBody b { color: var(--hi-color-text); font-weight: 600; }
+.typeLabel { display: block; margin: var(--hi-space-16) 0 var(--hi-space-8); color: var(--hi-color-text); }
+.typeLabel b { font-weight: 600; }
+.confirmError { margin-top: var(--hi-space-12); }
+
+.formPage { flex: 1 1 0; min-height: 0; overflow: auto; padding: var(--hi-space-24); }
+.formInner { max-width: 640px; }
+.formWide { max-width: 960px; }
+.formActions { display: flex; gap: var(--hi-space-8); margin-top: var(--hi-space-32); }
+.formError { margin-top: var(--hi-space-24); }
+.section { margin: var(--hi-space-32) 0 var(--hi-space-16); font-size: var(--hi-font-size-lg); line-height: var(--hi-line-height-lg); font-weight: 600; }
+.section:first-child { margin-top: 0; }
+.drawerFootError { margin-right: auto; min-width: 0; }
+
+.secretBox { display: flex; align-items: center; gap: var(--hi-space-4); margin-top: var(--hi-space-12); padding: 0 var(--hi-space-4) 0 var(--hi-space-12);
+  min-height: 40px; border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius); background: var(--hi-color-fill-1); }
+.secretText { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-label);
+  user-select: all; }
+.secretExpired { color: var(--hi-color-text-tertiary); }
+.countdown { flex: none; margin: 0 var(--hi-space-8); font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); font-variant-numeric: tabular-nums; }
+.cmd { margin-top: var(--hi-space-16); }

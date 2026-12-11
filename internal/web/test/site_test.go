@@ -1,8 +1,12 @@
 package web_test
 
 import (
+	"bytes"
+	"compress/gzip"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -50,7 +54,7 @@ func TestNewSPAServesCanonicalRoutesAssetsAndLegacyRedirects(t *testing.T) {
 	}
 
 	// 3. Static asset & favicon
-	for _, asset := range []string{"/assets/hiops-icon.svg", "/assets/login-illustration.png", "/favicon.ico"} {
+	for _, asset := range []string{"/assets/hiops-icon.svg", "/favicon.ico"} {
 		rec = httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, asset, nil))
 		if rec.Code != http.StatusOK {
@@ -94,5 +98,58 @@ func TestNewSPAServesCanonicalRoutesAssetsAndLegacyRedirects(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/unknown/path/not-found", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("GET /unknown/path/not-found = %d, want 404", rec.Code)
+	}
+}
+
+// TestPrecompressedAssets checks the build-time .br/.gz siblings are served for clients that
+// accept them, and that the decoded gzip body is byte-identical to the plain asset (DESIGN.md 9.8).
+func TestPrecompressedAssets(t *testing.T) {
+	h := web.Handler()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/login", nil))
+	m := regexp.MustCompile(`/assets/index-[A-Za-z0-9_-]+\.js`).FindString(rec.Body.String())
+	if m == "" {
+		t.Fatal("index.html does not reference the main bundle")
+	}
+	get := func(enc string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, m, nil)
+		if enc != "" {
+			req.Header.Set("Accept-Encoding", enc)
+		}
+		r := httptest.NewRecorder()
+		h.ServeHTTP(r, req)
+		if r.Code != http.StatusOK {
+			t.Fatalf("GET %s (%s) = %d", m, enc, r.Code)
+		}
+		return r
+	}
+	plain := get("")
+	if plain.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("plain request got encoding %q", plain.Header().Get("Content-Encoding"))
+	}
+	br := get("gzip, deflate, br")
+	if br.Header().Get("Content-Encoding") != "br" || !strings.Contains(br.Header().Get("Vary"), "Accept-Encoding") {
+		t.Fatalf("br request: encoding=%q vary=%q", br.Header().Get("Content-Encoding"), br.Header().Get("Vary"))
+	}
+	if ct := br.Header().Get("Content-Type"); !strings.Contains(ct, "javascript") {
+		t.Fatalf("br content-type = %q", ct)
+	}
+	gz := get("gzip")
+	if gz.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("gzip request: encoding=%q", gz.Header().Get("Content-Encoding"))
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(gz.Body.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(decoded, plain.Body.Bytes()) {
+		t.Fatal("decoded gzip body differs from the plain asset")
+	}
+	if got := get("br;q=0, gzip;q=0"); got.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("q=0 must disable encodings, got %q", got.Header().Get("Content-Encoding"))
 	}
 }

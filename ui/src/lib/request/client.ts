@@ -1,0 +1,163 @@
+// 接口调用封装（DESIGN.md 9.4）：页面 → features/*/api.ts → 这里 → fetch。
+// 只调用 /api/v1；自动带 same-origin Cookie 和 CSRF 请求头；把错误统一成 ApiError。
+import { msg } from "@/i18n";
+import { ApiError, parseErrorBody } from "./errors";
+
+export const API_BASE = "/api/v1";
+const CSRF_COOKIE = "hiops_csrf";
+const CSRF_HEADER = "X-CSRF-Token";
+
+export type Query = Record<string, string | number | boolean | null | undefined | readonly (string | number)[]>;
+
+export interface RequestOptions {
+  query?: Query;
+  body?: unknown;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+  /** 会产生执行的动作必须带幂等键（9.4 第 7 条）。 */
+  idempotencyKey?: string;
+  ifMatch?: string;
+  ifNoneMatch?: string;
+  /** 登录、退出等接口自己处理 401，不跳转登录页。 */
+  skipAuthRedirect?: boolean;
+  /** 返回原始文本而不是 JSON。 */
+  responseType?: "json" | "text" | "blob";
+}
+
+type UnauthenticatedHandler = (err: ApiError) => void;
+let onUnauthenticated: UnauthenticatedHandler | null = null;
+
+/** 外壳在启动时注册：会话失效时跳到登录页并带返回地址。 */
+export function setUnauthenticatedHandler(fn: UnauthenticatedHandler | null): void {
+  onUnauthenticated = fn;
+}
+
+export function readCookie(name: string): string {
+  const prefix = `${name}=`;
+  for (const part of document.cookie.split(";")) {
+    const p = part.trim();
+    if (p.startsWith(prefix)) return decodeURIComponent(p.slice(prefix.length));
+  }
+  return "";
+}
+
+export function buildQuery(query?: Query): string {
+  if (!query) return "";
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(query)) {
+    if (v === undefined || v === null || v === "") continue;
+    if (Array.isArray(v)) {
+      for (const item of v) sp.append(k, String(item));
+    } else {
+      sp.set(k, String(v));
+    }
+  }
+  const s = sp.toString();
+  return s ? `?${s}` : "";
+}
+
+/** 接口地址（下载、新窗口打开时用）。路径里的每一段由调用方负责编码（用 enc）。 */
+export const apiUrl = (path: string, query?: Query): string => `${API_BASE}${path}${buildQuery(query)}`;
+
+/** 路径段编码：环境 ID、对象 ID 进出地址时做 URL 编码（2.8 第 5 条）。 */
+export const enc = (segment: string | number): string => encodeURIComponent(String(segment));
+
+/** 新的幂等键：同一次用户意图（包括网络中断后的重试）复用同一个键。 */
+export function newIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+const isBodyInit = (b: unknown): b is FormData | Blob | ArrayBuffer | URLSearchParams =>
+  (typeof FormData !== "undefined" && b instanceof FormData) ||
+  (typeof Blob !== "undefined" && b instanceof Blob) ||
+  b instanceof ArrayBuffer ||
+  (typeof URLSearchParams !== "undefined" && b instanceof URLSearchParams);
+
+export async function request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
+  const headers: Record<string, string> = { Accept: "application/json", ...opts.headers };
+  let body: BodyInit | undefined;
+  if (opts.body !== undefined) {
+    if (isBodyInit(opts.body)) {
+      body = opts.body as BodyInit;
+    } else {
+      headers["Content-Type"] = "application/json";
+      body = JSON.stringify(opts.body);
+    }
+  }
+  const upper = method.toUpperCase();
+  if (upper !== "GET" && upper !== "HEAD") {
+    const csrf = readCookie(CSRF_COOKIE);
+    if (csrf) headers[CSRF_HEADER] = csrf;
+  }
+  if (opts.idempotencyKey) headers["Idempotency-Key"] = opts.idempotencyKey;
+  if (opts.ifMatch) headers["If-Match"] = opts.ifMatch;
+  if (opts.ifNoneMatch) headers["If-None-Match"] = opts.ifNoneMatch;
+
+  let res: Response;
+  try {
+    res = await fetch(apiUrl(path, opts.query), {
+      method: upper,
+      headers,
+      body,
+      credentials: "same-origin",
+      signal: opts.signal,
+    });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") throw e;
+    throw new ApiError(0, msg.common.errors.network);
+  }
+
+  if (!res.ok) {
+    let parsed: unknown = null;
+    try {
+      const text = await res.text();
+      parsed = text ? JSON.parse(text) : null;
+    } catch {
+      parsed = null;
+    }
+    const err = parseErrorBody(res.status, parsed, msg.common.errors.operationFailed(res.status));
+    if (res.status === 401 && !opts.skipAuthRedirect && onUnauthenticated) onUnauthenticated(err);
+    throw err;
+  }
+
+  if (res.status === 204 || upper === "HEAD") return undefined as T;
+  if (opts.responseType === "blob") return (await res.blob()) as T;
+  const text = await res.text();
+  if (opts.responseType === "text") return text as T;
+  if (!text) return undefined as T;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return text as T;
+  }
+}
+
+export const api = {
+  get: <T>(path: string, opts?: RequestOptions) => request<T>("GET", path, opts),
+  post: <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>("POST", path, { ...opts, body }),
+  put: <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>("PUT", path, { ...opts, body }),
+  patch: <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>("PATCH", path, { ...opts, body }),
+  delete: <T>(path: string, opts?: RequestOptions) => request<T>("DELETE", path, opts),
+};
+
+/** 分页列表 { items, total, page, pageSize }。 */
+export interface Page<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+/** 游标列表 { items, next }，按时间增长的数据用（审计、执行记录、调用记录）。 */
+export interface CursorPage<T> {
+  items: T[];
+  next?: string;
+}
+
+/** 有的接口直接返回数组，有的返回 { items }：统一成数组。 */
+export function itemsOf<T>(data: T[] | { items?: T[] | null } | null | undefined): T[] {
+  if (!data) return [];
+  if (Array.isArray(data)) return data;
+  return data.items ?? [];
+}

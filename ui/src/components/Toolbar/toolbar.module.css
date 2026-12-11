@@ -1,0 +1,15 @@
+/* 工具栏（DESIGN.md 5.9）：主卡片顶部，上下 16、左右 24，下面紧接表头，中间没有分割线。 */
+.bar { display: flex; align-items: center; gap: var(--hi-space-8); padding: var(--hi-space-16) var(--hi-space-24); flex: none; flex-wrap: wrap; row-gap: var(--hi-space-8); }
+.left { display: flex; align-items: center; gap: var(--hi-space-8); min-width: 0; flex-wrap: wrap; }
+.right { margin-left: auto; display: flex; align-items: center; gap: var(--hi-space-8); flex: none; }
+.vsep { width: 1px; height: 16px; margin: 0 var(--hi-space-4); background: var(--hi-color-border); flex: none; }
+.updated { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); white-space: nowrap;
+  font-variant-numeric: tabular-nums; }
+.spin { animation: hi-spin 1s linear infinite; }
+@keyframes hi-spin { to { transform: rotate(360deg); } }
+.reset { margin-left: var(--hi-space-8); }
+.filterBadge { position: relative; }
+.filterBadge::after { content: attr(data-count); position: absolute; top: 0; right: 0; min-width: 16px; height: 16px; padding: 0 4px;
+  border-radius: var(--hi-radius-full); background: var(--hi-color-primary); color: var(--hi-color-text-inverse); font-size: var(--hi-font-size-sm); line-height: 16px;
+  font-weight: 600; text-align: center; transform: translate(30%, -20%); }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }

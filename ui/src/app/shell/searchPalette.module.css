@@ -1,0 +1,24 @@
+/* 搜索面板（DESIGN.md 5.31）：宽 640，距顶部 96，圆角 16，阴影 shadow-modal，带遮罩 */
+.inputRow { display: flex; align-items: center; gap: var(--hi-space-12); height: 56px; padding: 0 var(--hi-space-16) 0 var(--hi-space-20);
+  border-bottom: 1px solid var(--hi-color-split); }
+.searchIcon { flex: none; color: var(--hi-color-text-tertiary); }
+.input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; font-size: var(--hi-font-size-lg); color: var(--hi-color-text); }
+.input::placeholder { color: var(--hi-color-text-tertiary); }
+.results { max-height: min(420px, calc(100vh - 280px)); overflow-y: auto; padding: 6px 8px 8px; }
+.groupTitle { padding: 8px 10px 4px; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); }
+.row { display: flex; align-items: center; gap: var(--hi-space-12); min-height: 40px; padding: 6px 10px; border-radius: var(--hi-radius); cursor: pointer;
+  color: var(--hi-color-text-secondary); }
+.rowActive { background: var(--hi-color-fill-2); }
+.rowBody { flex: 1; min-width: 0; }
+.rowLabel { color: var(--hi-color-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rowLabel b, .rowSub b { font-weight: 600; }
+.rowSub { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.rowTrail { flex: none; font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); }
+.enter { flex: none; color: var(--hi-color-text-tertiary); }
+.noResult { padding: var(--hi-space-32) var(--hi-space-24); text-align: center; }
+.noResultTitle { font-weight: 600; color: var(--hi-color-text); }
+.noResultHint { margin-top: var(--hi-space-4); font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); }
+.foot { display: flex; align-items: center; gap: var(--hi-space-16); height: 40px; padding: 0 var(--hi-space-16); background: var(--hi-color-fill-1);
+  border-top: 1px solid var(--hi-color-split); font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); }
+.footRight { margin-left: auto; }

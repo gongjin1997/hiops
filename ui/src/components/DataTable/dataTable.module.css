@@ -1,0 +1,36 @@
+/* 表格（DESIGN.md 5.8、5.10）：放在主卡片里，左右贴齐卡片边缘；只有横线；表头吸顶；分页贴着卡片底边。 */
+.wrap { position: relative; flex: 1 1 0; min-height: 0; overflow: auto; scroll-padding-top: 44px; scroll-padding-bottom: 72px; }
+.wrapBatch { padding-bottom: 72px; }
+.progress { position: relative; height: 0; flex: none; z-index: 12; }
+.progress::after { content: ""; position: absolute; left: 0; right: 0; top: -1px; height: 2px; overflow: hidden;
+  background: linear-gradient(90deg, transparent, var(--hi-color-info-icon), transparent); background-size: 40% 100%; background-repeat: no-repeat;
+  animation: hi-bar 1.1s var(--hi-motion-ease) infinite; }
+@keyframes hi-bar { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+.foot { display: flex; align-items: center; gap: var(--hi-space-16); min-height: 56px; padding: 0 var(--hi-space-24); flex: none;
+  border-top: 1px solid var(--hi-color-border); }
+.total { color: var(--hi-color-text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pager { margin-left: auto; display: flex; align-items: center; gap: var(--hi-space-8); }
+.skeleton { display: block; height: 12px; border-radius: 6px; background: var(--hi-color-fill-2); }
+.empty { display: flex; flex-direction: column; justify-content: center; }
+.inset { border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius); overflow: hidden; }
+
+/* 名称列：正文色、600，平时不带下划线，悬停时出现下划线 */
+.name { color: var(--hi-color-text); font-weight: 600; }
+.name:hover { text-decoration: underline; text-decoration-color: var(--hi-color-link-underline); text-underline-offset: 3px; }
+.actions { display: inline-flex; align-items: center; gap: var(--hi-space-16); white-space: nowrap; }
+.moreBtn { display: inline-flex; align-items: center; gap: 2px; }
+
+/* 批量操作条：墨色底、象牙白字，高 44，圆角 12，水平居中，离卡片底边 72 */
+.batch { position: absolute; left: 50%; bottom: 72px; z-index: 11; transform: translateX(-50%); display: flex; align-items: center; gap: var(--hi-space-4);
+  height: 44px; padding: 0 6px 0 var(--hi-space-16); border-radius: var(--hi-radius-lg); background: var(--hi-color-primary);
+  color: var(--hi-color-text-inverse); box-shadow: var(--hi-shadow-popup); white-space: nowrap; }
+.batchCount { margin-right: var(--hi-space-8); }
+.batchCount b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.batchSep { width: 1px; height: 20px; margin: 0 6px; background: rgb(250 249 245 / 18%); }
+.batchBtn { display: inline-flex; align-items: center; gap: var(--hi-space-4); height: 32px; padding: 0 10px; border: 0; border-radius: var(--hi-radius);
+  background: transparent; color: var(--hi-color-text-inverse); cursor: pointer; font: inherit; }
+.batchBtn:hover:not(:disabled) { background: rgb(250 249 245 / 10%); }
+.batchBtn:disabled { color: rgb(250 249 245 / 40%); cursor: not-allowed; }
+.batchDanger { color: var(--hi-color-error-on-dark); }
+.batchClose { width: 32px; padding: 0; justify-content: center; color: rgb(250 249 245 / 70%); }
+@media (prefers-reduced-motion: reduce) { .progress::after { animation: none; } }

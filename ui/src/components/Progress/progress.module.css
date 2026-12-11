@@ -1,0 +1,17 @@
+/* 进度（DESIGN.md 5.18） */
+.stage { display: inline-flex; align-items: center; gap: var(--hi-space-8); white-space: nowrap; }
+.bars { display: inline-flex; gap: 3px; }
+.bars i { width: 14px; height: 4px; border-radius: 2px; background: var(--hi-color-fill-3); }
+.bars .done { background: var(--hi-color-primary); }
+.bars .fail { background: var(--hi-color-error); }
+.bars .ok { background: var(--hi-color-success-icon); }
+.segWrap { min-width: 0; }
+.seg { display: flex; height: 6px; gap: 2px; border-radius: 3px; overflow: hidden; background: var(--hi-color-fill-3); }
+.seg i { display: block; height: 100%; }
+.segOk { background: var(--hi-color-success-icon); }
+.segRun { background: var(--hi-color-info-icon); }
+.segWarn { background: var(--hi-color-warning-icon); }
+.segErr { background: var(--hi-color-error); }
+.legend { display: flex; flex-wrap: wrap; gap: var(--hi-space-8) var(--hi-space-20); margin-top: var(--hi-space-8); font-size: var(--hi-font-size-sm);
+  line-height: var(--hi-line-height-sm); color: var(--hi-color-text-secondary); }
+.legend b { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--hi-color-text); margin-left: var(--hi-space-4); }

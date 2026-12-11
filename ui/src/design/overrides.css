@@ -1,0 +1,54 @@
+/* 组件库主题变量做不到的覆盖，集中在这里（DESIGN.md 4.8）。每条注明原因；业务代码不得再写 .ant-* 选择器。
+   组件库在运行时注入样式，注入顺序不固定，所以这里的几条用 !important 保证生效。 */
+
+/* 1. 焦点环：组件库用 colorPrimaryBorder（灰色）画外框；统一改成 2px 陶土色、外偏移 2px（4.3）。
+      输入类控件靠边框和光晕表示聚焦，不加外框。 */
+:is([class^="ant-"], [class*=" ant-"]):not(input):not(textarea):focus-visible,
+.ant-checkbox-input:focus-visible + .ant-checkbox-inner,
+.ant-radio-input:focus-visible + .ant-radio-inner,
+.ant-segmented-item-input:focus-visible + .ant-segmented-item-label {
+  outline: 2px solid var(--hi-color-accent) !important;
+  outline-offset: 2px !important;
+}
+
+/* 2. 链接按钮的下划线：colorLink 只能给颜色（4.1） */
+.ant-btn.ant-btn-variant-link {
+  text-decoration: underline;
+  text-decoration-color: var(--hi-color-link-underline);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.ant-btn.ant-btn-variant-link:not(:disabled):hover { text-decoration-color: currentColor; }
+
+/* 3. 表格（5.8）：
+      a. 表头 13/20、600，高 40：Table 只有一个 cellFontSize，表头和表体不能分开设；
+      b. 表头下方是深一档的 color-border 线，行线是更浅的 color-split：Table 只有一个 borderColor；
+      c. 首末列外侧内边距 24（与卡片内边距对齐），嵌在表单或面板里的表格是 16：Table 只能统一设单元格内边距。
+      hi-table-card、hi-table-inset 是 DataTable 加在外层的钩子类。 */
+.ant-table-wrapper .ant-table-thead > tr > th,
+.ant-table-wrapper .ant-table-thead > tr > td {
+  font-size: var(--hi-font-size-label);
+  line-height: var(--hi-line-height-label);
+  font-weight: 600;
+  padding-block: 10px;
+  white-space: nowrap;
+  border-bottom-color: var(--hi-color-border);
+}
+.hi-table-card .ant-table-thead > tr > :first-child,
+.hi-table-card .ant-table-tbody > tr > :first-child { padding-inline-start: 24px; }
+.hi-table-card .ant-table-thead > tr > :last-child,
+.hi-table-card .ant-table-tbody > tr > :last-child { padding-inline-end: 24px; }
+.hi-table-inset .ant-table-thead > tr > :first-child,
+.hi-table-inset .ant-table-tbody > tr > :first-child { padding-inline-start: 16px; }
+.hi-table-inset .ant-table-thead > tr > :last-child,
+.hi-table-inset .ant-table-tbody > tr > :last-child { padding-inline-end: 16px; }
+
+/* 4. 主按钮、危险按钮字重 600：Button 的 fontWeight 对所有按钮生效，默认按钮要 400（5.1）；禁用时回到 400 */
+.ant-btn.ant-btn-variant-solid { font-weight: 600; }
+.ant-btn.ant-btn-variant-solid:disabled { font-weight: 400; }
+
+/* 5. 表单标签字重 600：Form 没有标签字重的变量（5.7） */
+.ant-form-item .ant-form-item-label > label { font-weight: 600; }
+
+/* 6. 页签选中项字重 600：组件库的选中只换颜色，没有字重变量（5.11） */
+.ant-tabs .ant-tabs-tab.ant-tabs-tab-active .ant-tabs-tab-btn { font-weight: 600; }

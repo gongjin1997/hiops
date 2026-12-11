@@ -1,0 +1,43 @@
+/* 卡片（DESIGN.md 3.4、3.7）：白底、1px 边线、12px 圆角、无阴影。每页有且只有一个填充元素。 */
+.card { position: relative; display: flex; flex-direction: column; min-width: 0; background: var(--hi-color-bg-container);
+  border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius-lg); }
+.fill { flex: 1 1 0; min-height: 0; }
+.clip { overflow: hidden; }
+.head { display: flex; align-items: center; gap: var(--hi-space-12); min-height: 56px; padding: 0 var(--hi-space-24); flex: none; }
+.headLine { border-bottom: 1px solid var(--hi-color-border); }
+.title { font-size: var(--hi-font-size-lg); line-height: var(--hi-line-height-lg); font-weight: 600; white-space: nowrap; }
+.sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--hi-font-size-sm);
+  line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); }
+.extra { margin-left: auto; display: flex; align-items: center; gap: var(--hi-space-12); flex: none; }
+.body { padding: var(--hi-space-20) var(--hi-space-24); }
+.bodyForm { padding: var(--hi-space-24); }
+.scroll { flex: 1 1 0; min-height: 0; overflow: auto; }
+.foot { display: flex; align-items: center; gap: var(--hi-space-8); min-height: 56px; padding: 0 var(--hi-space-24); flex: none;
+  border-top: 1px solid var(--hi-color-border); }
+
+/* 分栏卡片：用 1px 竖线分成几栏，栏间没有间隙 */
+.split { flex-direction: row; overflow: hidden; }
+.pane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.pane + .pane { border-left: 1px solid var(--hi-color-border); }
+.paneSide { width: 272px; flex: none; }
+.paneWide { width: 480px; flex: none; }
+.paneFill { flex: 1 1 0; }
+
+/* 行与列：多列等高，每列最后一张卡片填充剩余高度 */
+.row { display: flex; gap: var(--hi-space-16); min-height: 0; }
+.rowFill { flex: 1 1 0; }
+.col { display: flex; flex-direction: column; gap: var(--hi-space-16); min-width: 0; min-height: 0; flex: 1 1 0; }
+.stack { display: flex; flex-direction: column; gap: var(--hi-space-16); min-height: 0; flex: 1 1 0; }
+
+/* 兜底：视口高度小于 640 或宽度小于 768 时取消填充，内容区整体滚动（3.4 第 8 条） */
+@media (max-height: 639px), (max-width: 767px) {
+  .fill, .rowFill, .stack { flex: none; }
+  .row { flex-direction: column; }
+  .split { flex-direction: column; }
+  .pane + .pane { border-left: 0; border-top: 1px solid var(--hi-color-border); }
+  .paneSide, .paneWide { width: auto; }
+  .scroll { overflow: visible; }
+}
+@media (max-width: 991px) {
+  .row { flex-wrap: wrap; }
+}

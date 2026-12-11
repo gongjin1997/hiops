@@ -1,0 +1,33 @@
+/* 状态点与状态标签（DESIGN.md 5.17）：颜色之外用形状区分——成功圆、警告菱形、错误方、进行中缺口圆环、中性灰圆。 */
+.dot { display: inline-flex; align-items: center; gap: var(--hi-space-8); white-space: nowrap; color: var(--hi-color-text); }
+.dot::before { content: ""; width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--hi-color-neutral-icon); }
+.success::before { background: var(--hi-color-success-icon); }
+.warning::before { background: var(--hi-color-warning-icon); border-radius: 1px; transform: rotate(45deg) scale(0.9); }
+.error::before { background: var(--hi-color-error); border-radius: 1px; }
+.processing::before { background: none; border: 2px solid var(--hi-color-info-icon); border-right-color: transparent; animation: hi-spin 1s linear infinite; }
+.small { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-secondary); }
+
+.tag { display: inline-flex; align-items: center; gap: var(--hi-space-4); height: 22px; padding: 0 10px 0 8px; border-radius: var(--hi-radius-full);
+  font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); font-weight: 600; white-space: nowrap; vertical-align: middle; }
+.tag svg { width: 12px; height: 12px; flex: none; }
+.tagNeutral { background: var(--hi-color-fill-2); color: var(--hi-color-text-secondary); }
+.tagNeutral svg { color: var(--hi-color-neutral-icon); }
+.tagSuccess { background: var(--hi-color-success-bg); color: var(--hi-color-success); }
+.tagSuccess svg { color: var(--hi-color-success-icon); }
+.tagWarning { background: var(--hi-color-warning-bg); color: var(--hi-color-warning); }
+.tagWarning svg { color: var(--hi-color-warning-icon); }
+.tagError { background: var(--hi-color-error-bg); color: var(--hi-color-error); }
+.tagError svg { color: var(--hi-color-error); }
+.tagProcessing { background: var(--hi-color-info-bg); color: var(--hi-color-info); }
+.tagProcessing svg { color: var(--hi-color-info-icon); }
+.spin { animation: hi-spin 1s linear infinite; }
+
+/* 分类标签：6px 圆角、中性浅底，不加边框；放在灰底上用描边变体 */
+.cat { display: inline-flex; align-items: center; gap: var(--hi-space-4); height: 22px; padding: 0 8px; border-radius: var(--hi-radius-sm);
+  background: var(--hi-color-fill-2); color: var(--hi-color-text-secondary); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm);
+  white-space: nowrap; vertical-align: middle; }
+.cat svg { width: 12px; height: 12px; }
+.catOutline { border: 1px solid var(--hi-color-border-strong); background: var(--hi-color-bg-container); padding: 0 7px; }
+
+@keyframes hi-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .processing::before, .spin { animation: none; } }

@@ -1,0 +1,26 @@
+/* 日志（DESIGN.md 5.29）：fill-1 底，13/20 等宽，行号辅助色；不用深色主题 */
+.box { position: relative; display: flex; flex-direction: column; min-height: 0; flex: 1 1 0; background: var(--hi-color-fill-1); }
+.bordered { border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius); overflow: hidden; }
+.full { position: fixed; inset: 16px; z-index: var(--hi-z-overlay); border-radius: var(--hi-radius-lg); box-shadow: var(--hi-shadow-modal); }
+.bar { display: flex; align-items: center; gap: var(--hi-space-12); height: 48px; padding: 0 var(--hi-space-12) 0 var(--hi-space-16); flex: none;
+  border-bottom: 1px solid var(--hi-color-border); background: var(--hi-color-bg-container); }
+.count { min-width: 44px; font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); font-variant-numeric: tabular-nums; }
+.switch { display: inline-flex; align-items: center; gap: var(--hi-space-8); font-size: var(--hi-font-size-sm); color: var(--hi-color-text-secondary); white-space: nowrap; }
+.right { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+.scroll { flex: 1 1 0; min-height: 0; overflow: auto; padding: var(--hi-space-8) 0; font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-label);
+  line-height: var(--hi-line-height-label); }
+.earlier { display: flex; justify-content: center; padding: var(--hi-space-4) 0 var(--hi-space-8); }
+.ln { display: flex; content-visibility: auto; contain-intrinsic-size: auto 20px; }
+.n { flex: none; width: 52px; padding-right: var(--hi-space-12); text-align: right; color: var(--hi-color-text-tertiary); user-select: none; }
+.c { flex: 1; min-width: 0; white-space: pre; padding-right: var(--hi-space-16); }
+.wrapOn .c { white-space: pre-wrap; overflow-wrap: anywhere; }
+.err { box-shadow: inset 2px 0 0 var(--hi-color-error); background: rgb(255 239 236 / 55%); }
+.err .c { color: var(--hi-color-error); }
+.warn { box-shadow: inset 2px 0 0 var(--hi-color-warning-icon); }
+.warn .c { color: var(--hi-color-warning); }
+.sys .c { color: var(--hi-color-text-tertiary); }
+.hit { background: var(--hi-color-warning-bg); }
+.hit mark { background: var(--hi-color-highlight); color: inherit; border-radius: 2px; }
+.cur mark { outline: 1px solid var(--hi-color-warning-icon); }
+.end { padding: var(--hi-space-8) var(--hi-space-16) 0 64px; color: var(--hi-color-text-tertiary); font-family: var(--hi-font-family); font-size: var(--hi-font-size-sm); }
+.empty { padding: var(--hi-space-24); color: var(--hi-color-text-tertiary); font-family: var(--hi-font-family); }

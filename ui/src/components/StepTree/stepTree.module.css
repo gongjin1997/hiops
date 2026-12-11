@@ -1,0 +1,33 @@
+/* 步骤树（DESIGN.md 5.13）：节点画状态，当前位置画在整行上。一条 1px border-strong 竖线穿过所有节点。 */
+.tree { padding: var(--hi-space-8) 0; overflow-y: auto; min-height: 0; flex: 1 1 0; }
+.row { position: relative; display: flex; align-items: center; gap: var(--hi-space-8); height: 36px; margin: 0 var(--hi-space-8); padding: 0 var(--hi-space-8) 0 36px;
+  border-radius: var(--hi-radius); color: var(--hi-color-text); cursor: pointer; text-decoration: none; }
+.row::before { content: ""; position: absolute; left: 17px; top: -1px; bottom: -1px; width: 1px; background: var(--hi-color-border-strong); }
+.first::before { top: 50%; }
+.last::before { bottom: 50%; }
+.node { position: absolute; left: 10px; z-index: 1; display: grid; place-items: center; width: 15px; height: 15px; border: 1.5px solid var(--hi-color-border-hover);
+  border-radius: 50%; background: var(--hi-color-bg-container); }
+.l1 { font-weight: 600; }
+.l2 { padding-left: 44px; }
+.l2 .node { left: 13px; width: 9px; height: 9px; border: 0; background: var(--hi-color-border-strong); box-shadow: 0 0 0 3px var(--hi-color-bg-container); }
+.l3 { height: 32px; padding-left: 52px; color: var(--hi-color-text-secondary); }
+.l3 .node { left: 15px; width: 5px; height: 5px; border: 0; background: var(--hi-color-border-strong); box-shadow: 0 0 0 3px var(--hi-color-bg-container); }
+.row:hover { background: var(--hi-color-fill-2); }
+.label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 完成：一级节点是绿底白勾，二三级是绿点 */
+.done .node { border-color: var(--hi-color-success-icon); background: var(--hi-color-success-icon); }
+.l1.done .node::after { content: ""; width: 5px; height: 3px; margin-top: -1px; border: solid var(--hi-color-bg-container); border-width: 0 0 1.5px 1.5px;
+  transform: rotate(-45deg); }
+/* 当前位置：中性选中底 + 600；节点是墨点 */
+.on { background: var(--hi-color-fill-selected); font-weight: 600; color: var(--hi-color-text); }
+.on:hover { background: var(--hi-color-fill-selected); }
+.on .node { border-color: var(--hi-color-primary); background: var(--hi-color-primary); box-shadow: 0 0 0 3px var(--hi-color-fill-selected); }
+.run .node { border: 2px solid var(--hi-color-info-icon); border-right-color: transparent; background: var(--hi-color-bg-container); animation: hi-spin 1s linear infinite; }
+.l2.run .node, .l3.run .node { left: 12px; width: 11px; height: 11px; }
+.fail .node { border-color: var(--hi-color-error); background: var(--hi-color-error); border-radius: 2px; }
+.todo { color: var(--hi-color-text-tertiary); cursor: not-allowed; }
+.todo:hover { background: none; }
+.meta { margin-left: auto; flex: none; font-size: var(--hi-font-size-sm); font-weight: 400; color: var(--hi-color-text-tertiary); font-variant-numeric: tabular-nums; }
+.on .meta { color: var(--hi-color-text-secondary); }
+@keyframes hi-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .run .node { animation: none; } }

@@ -1,0 +1,145 @@
+// 表单的三种容器（DESIGN.md 5.7、5.19、5.20）与未保存修改的离开确认（8.6）。
+// 页面表单：操作行在最后一个字段下方 32px、靠左，“创建工程、取消”，随内容滚动。
+// 抽屉、对话框：页脚靠右，“取消、保存”。服务端返回的非字段错误显示在操作行上方的错误提示条里。
+import { useEffect, type ReactNode } from "react";
+import { useBlocker } from "react-router";
+import { Button, Drawer, Modal } from "antd";
+import { msg } from "@/i18n";
+import { Notice } from "@/components/Notice/Notice";
+import { useConfirm } from "./Confirm";
+import s from "./overlay.module.css";
+
+/** 有未保存的修改时，离开（点导航、浏览器后退、刷新）要确认。 */
+export function useUnsavedGuard(dirty: boolean) {
+  const confirm = useConfirm();
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    void confirm({ title: msg.common.leaveTitle, content: msg.common.leaveBody, okText: msg.common.leave, cancelText: msg.common.continueEditing, warning: true }).then(
+      (ok) => (ok ? blocker.proceed() : blocker.reset()),
+    );
+  }, [blocker, confirm]);
+  useEffect(() => {
+    if (!dirty) return;
+    const onBefore = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener("beforeunload", onBefore);
+    return () => window.removeEventListener("beforeunload", onBefore);
+  }, [dirty]);
+}
+
+/** 关闭抽屉或对话框前：有修改时先确认。 */
+export function useCloseGuard(dirty: boolean, onClose: () => void) {
+  const confirm = useConfirm();
+  return async () => {
+    if (!dirty) return onClose();
+    const ok = await confirm({ title: msg.common.leaveTitle, content: msg.common.leaveBody, okText: msg.common.leave, cancelText: msg.common.continueEditing, warning: true });
+    if (ok) onClose();
+  };
+}
+
+/** 页面表单（P5）：主卡片撑满，表单在卡片里滚动；最宽 640，表格式输入可以放宽到 960。 */
+export function FormPage({ children, actions, error, wide }: { children: ReactNode; actions: ReactNode; error?: ReactNode; wide?: boolean }) {
+  return (
+    <div className={s.formPage}>
+      <div className={wide ? s.formWide : s.formInner}>
+        {children}
+        {error && (
+          <div className={s.formError}>
+            <Notice type="error">{error}</Notice>
+          </div>
+        )}
+        <div className={s.formActions}>{actions}</div>
+      </div>
+    </div>
+  );
+}
+
+/** 表单分组标题：16/24、600，上方 32、下方 16。 */
+export function FormSection({ children }: { children: ReactNode }) {
+  return <h3 className={s.section}>{children}</h3>;
+}
+
+interface OverlayFormProps {
+  open: boolean;
+  title: ReactNode;
+  onClose: () => void;
+  onSubmit: () => void;
+  submitting?: boolean;
+  submitText?: ReactNode;
+  cancelText?: ReactNode;
+  error?: ReactNode;
+  dirty?: boolean;
+  danger?: boolean;
+  children: ReactNode;
+  /** 只读查看时不显示保存 */
+  readOnly?: boolean;
+  extraFooter?: ReactNode;
+}
+
+/** 抽屉表单：6–15 个字段的新建和编辑；宽 720（选择器、简单详情 480）。四周离视口 8，圆角 16。 */
+export function FormDrawer({ open, title, onClose, onSubmit, submitting, submitText, cancelText, error, dirty, danger, children, readOnly, extraFooter, size = 720 }: OverlayFormProps & { size?: 480 | 720 }) {
+  const guardedClose = useCloseGuard(!!dirty && !submitting, onClose);
+  return (
+    <Drawer
+      open={open}
+      title={title}
+      size={size}
+      onClose={() => void guardedClose()}
+      maskClosable
+      keyboard={!submitting}
+      destroyOnHidden
+      styles={{
+        wrapper: { top: 8, right: 8, bottom: 8, borderRadius: "var(--hi-radius-xl)", overflow: "hidden", boxShadow: "var(--hi-shadow-modal)" },
+        header: { minHeight: 64, padding: "0 16px 0 24px" },
+        body: { padding: 24 },
+      }}
+      footer={
+        <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8 }}>
+          {error && <div className={s.drawerFootError}><Notice type="error">{error}</Notice></div>}
+          {extraFooter}
+          <Button onClick={() => void guardedClose()} disabled={submitting}>{cancelText ?? (readOnly ? msg.common.close : msg.common.cancel)}</Button>
+          {!readOnly && (
+            <Button type="primary" danger={danger} loading={submitting} onClick={onSubmit}>
+              {submitText ?? msg.common.save}
+            </Button>
+          )}
+        </div>
+      }
+    >
+      {children}
+    </Drawer>
+  );
+}
+
+/** 对话框表单：不超过 5 个字段的简单输入；宽 520（导入、对比 800）。 */
+export function FormModal({ open, title, onClose, onSubmit, submitting, submitText, cancelText, error, dirty, danger, children, readOnly, width = 520 }: OverlayFormProps & { width?: number }) {
+  const guardedClose = useCloseGuard(!!dirty && !submitting, onClose);
+  return (
+    <Modal
+      open={open}
+      title={title}
+      width={width}
+      onCancel={() => void guardedClose()}
+      maskClosable={!dirty}
+      keyboard={!submitting}
+      destroyOnHidden
+      footer={[
+        <Button key="cancel" onClick={() => void guardedClose()} disabled={submitting}>{cancelText ?? (readOnly ? msg.common.close : msg.common.cancel)}</Button>,
+        !readOnly && (
+          <Button key="ok" type="primary" danger={danger} loading={submitting} onClick={onSubmit}>
+            {submitText ?? msg.common.save}
+          </Button>
+        ),
+      ]}
+    >
+      {children}
+      {error && (
+        <div className={s.formError}>
+          <Notice type="error">{error}</Notice>
+        </div>
+      )}
+    </Modal>
+  );
+}

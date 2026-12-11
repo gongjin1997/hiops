@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"embed"
 	"io/fs"
+	"mime"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -21,6 +23,7 @@ const spaCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-
 type spaSite struct {
 	indexHTML []byte
 	assets    http.Handler
+	files     fs.FS
 }
 
 // Handler returns the HTTP handler serving the embedded new SPA and legacy URL redirects.
@@ -36,6 +39,7 @@ func Handler() http.Handler {
 	return &spaSite{
 		indexHTML: indexHTML,
 		assets:    http.FileServer(http.FS(sub)),
+		files:     sub,
 	}
 }
 
@@ -60,6 +64,9 @@ func (s *spaSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case strings.HasPrefix(p, "/assets/"):
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		if s.servePrecompressed(w, r) {
+			return
+		}
 		s.assets.ServeHTTP(w, r)
 		return
 	case p == "/login" || p == "/activate" || p == "/account" || strings.HasPrefix(p, "/account/") ||
@@ -137,4 +144,49 @@ func withQuery(target, rawQuery string) string {
 		return target
 	}
 	return target + "?" + rawQuery
+}
+
+// servePrecompressed returns the build-time .br or .gz sibling of an asset when the client
+// accepts it (DESIGN.md 9.8). Assets are content-hashed, so the compressed copy never goes stale.
+func (s *spaSite) servePrecompressed(w http.ResponseWriter, r *http.Request) bool {
+	name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+	if !strings.HasPrefix(name, "assets/") {
+		return false
+	}
+	accept := r.Header.Get("Accept-Encoding")
+	for _, enc := range []struct{ token, ext string }{{"br", ".br"}, {"gzip", ".gz"}} {
+		if !acceptsEncoding(accept, enc.token) {
+			continue
+		}
+		data, err := fs.ReadFile(s.files, name+enc.ext)
+		if err != nil {
+			continue
+		}
+		h := w.Header()
+		h.Set("Content-Encoding", enc.token)
+		h.Add("Vary", "Accept-Encoding")
+		if ct := mime.TypeByExtension(path.Ext(name)); ct != "" {
+			h.Set("Content-Type", ct)
+		}
+		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(data))
+		return true
+	}
+	w.Header().Add("Vary", "Accept-Encoding")
+	return false
+}
+
+func acceptsEncoding(header, token string) bool {
+	for _, part := range strings.Split(header, ",") {
+		fields := strings.Split(strings.TrimSpace(part), ";")
+		if !strings.EqualFold(strings.TrimSpace(fields[0]), token) {
+			continue
+		}
+		for _, f := range fields[1:] {
+			if q := strings.TrimSpace(f); q == "q=0" || q == "q=0.0" || q == "q=0.00" || q == "q=0.000" {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }

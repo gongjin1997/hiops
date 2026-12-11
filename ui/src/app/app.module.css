@@ -1,0 +1,2 @@
+/* 应用级的少量布局：启动时的读取态 */
+.boot { position: fixed; inset: 0; display: grid; place-items: center; padding: var(--hi-space-24); background: var(--hi-color-bg-layout); }

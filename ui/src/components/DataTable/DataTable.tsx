@@ -1,0 +1,283 @@
+// 数据表格（DESIGN.md 5.8、5.10、5.27）：表格、分页、批量操作条、四种状态。业务页面只给列和数据。
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Key, type ReactNode } from "react";
+import { Link } from "react-router";
+import { Button, Dropdown, Pagination, Table, type TableProps } from "antd";
+import type { ColumnType, SorterResult } from "antd/es/table/interface";
+import { ChevronDown, ChevronLeft, ChevronRight, X } from "lucide-react";
+import { msg } from "@/i18n";
+import { formatNumber } from "@/lib/format";
+import { EmptyState, ErrorState, ForbiddenState, NoMatchState } from "@/components/States/States";
+import { RowAction } from "@/components/IconButton/IconButton";
+import { isApiError } from "@/lib/request/errors";
+import s from "./dataTable.module.css";
+
+export interface Column<T> extends Omit<ColumnType<T>, "sorter" | "sortOrder" | "key" | "title"> {
+  key: string;
+  title: ReactNode;
+  /** 服务端支持排序的字段名；不写则不能排序 */
+  sortKey?: string;
+  /** 表格设置里能否隐藏（名称列和操作列不能） */
+  hideable?: boolean;
+}
+
+export interface QueryLike {
+  isLoading: boolean;
+  isFetching: boolean;
+  error: unknown;
+  refetch: () => unknown;
+}
+
+export interface DataTableProps<T> {
+  columns: Column<T>[];
+  rowKey: (row: T) => string;
+  data: T[] | undefined;
+  query: QueryLike;
+  total?: number;
+  page?: number;
+  pageSize?: number;
+  onPageChange?: (page: number, pageSize: number) => void;
+  /** 游标翻页（审计、执行记录、调用记录）：上一页、下一页，不显示总页数 */
+  cursor?: { hasPrev: boolean; hasNext: boolean; onPrev: () => void; onNext: () => void };
+  sort?: string;
+  onSortChange?: (sort: string) => void;
+  empty: { title: ReactNode; description?: ReactNode; action?: ReactNode };
+  noMatch?: { title: ReactNode; onClear: () => void } | false;
+  selection?: {
+    selected: Key[];
+    onChange: (keys: Key[]) => void;
+    /** 批量操作：文字按钮，危险的在最后 */
+    actions: { key: string; label: ReactNode; onClick: () => void; danger?: boolean; disabled?: boolean }[];
+    unit?: string;
+    disabled?: (row: T) => boolean;
+  };
+  density?: "standard" | "compact";
+  expandable?: TableProps<T>["expandable"];
+  /** 嵌在表单或面板里的表格：1px 外框、圆角 8，首末列内边距 16 */
+  inset?: boolean;
+  /** 不渲染卡片脚（嵌入式小表格） */
+  noFoot?: boolean;
+  footExtra?: ReactNode;
+  rowClassName?: (row: T) => string;
+  onRow?: TableProps<T>["onRow"];
+  ariaLabel?: string;
+}
+
+function useDelayed(flag: boolean, ms = 300) {
+  const [v, setV] = useState(false);
+  useEffect(() => {
+    if (!flag) {
+      setV(false);
+      return;
+    }
+    const t = window.setTimeout(() => setV(true), ms);
+    return () => window.clearTimeout(t);
+  }, [flag, ms]);
+  return v;
+}
+
+function toAntSort(sort: string | undefined, key: string | undefined): "ascend" | "descend" | null {
+  if (!sort || !key) return null;
+  if (sort === key) return "ascend";
+  if (sort === `-${key}`) return "descend";
+  return null;
+}
+
+export function DataTable<T extends object>(props: DataTableProps<T>) {
+  const { columns, rowKey, data, query, total, page = 1, pageSize = 20, onPageChange, cursor, sort, onSortChange, empty, noMatch, selection,
+    density = "standard", expandable, inset, noFoot, footExtra, rowClassName, onRow, ariaLabel } = props;
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [wrapH, setWrapH] = useState(0);
+  useLayoutEffect(() => {
+    const el = wrapRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setWrapH(el.clientHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const firstLoad = query.isLoading && !data;
+  const showSkeleton = useDelayed(firstLoad);
+  const refreshing = query.isFetching && !firstLoad;
+  const rows = data ?? [];
+
+  const antColumns = useMemo(
+    () =>
+      columns.map((c) => {
+        const { sortKey, hideable: _h, ...rest } = c;
+        const col: ColumnType<T> = { ...rest, key: c.key, title: c.title };
+        if (sortKey && onSortChange) {
+          col.sorter = true;
+          col.sortOrder = toAntSort(sort, sortKey);
+          col.sortDirections = ["descend", "ascend"];
+          col.showSorterTooltip = false;
+        }
+        if (showSkeleton && firstLoad) col.render = () => <span className={s.skeleton} style={{ width: `${40 + ((c.key.length * 13) % 45)}%` }} />;
+        return col;
+      }),
+    [columns, sort, onSortChange, showSkeleton, firstLoad],
+  );
+
+  // 空、筛选无结果、出错、无权限：表头照常显示，状态在表体中央（5.8、5.27）
+  let emptyNode: ReactNode = null;
+  if (query.error && !data) {
+    emptyNode = isApiError(query.error) && query.error.status === 403
+      ? <ForbiddenState description={query.error.message} />
+      : <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
+  } else if (!firstLoad && rows.length === 0) {
+    emptyNode = noMatch ? <NoMatchState title={noMatch.title} onClear={noMatch.onClear} /> : <EmptyState {...empty} />;
+  }
+  const emptyMin = Math.max(160, wrapH - 42);
+
+  const onChange: TableProps<T>["onChange"] = (_p, _f, sorter) => {
+    if (!onSortChange) return;
+    const one = (Array.isArray(sorter) ? sorter[0] : sorter) as SorterResult<T> | undefined;
+    const col = columns.find((c) => c.key === one?.columnKey);
+    if (!one?.order || !col?.sortKey) onSortChange("");
+    else onSortChange(one.order === "descend" ? `-${col.sortKey}` : col.sortKey);
+  };
+
+  const selected = selection?.selected ?? [];
+  const tableNode = (
+    <Table<T>
+      aria-label={ariaLabel}
+      columns={antColumns}
+      dataSource={firstLoad ? (showSkeleton ? (Array.from({ length: 5 }, (_, i) => ({ __sk: i }) as unknown as T)) : []) : rows}
+      rowKey={(r) => (firstLoad ? String((r as unknown as { __sk: number }).__sk) : rowKey(r))}
+      pagination={false}
+      size={density === "compact" ? "small" : "middle"}
+      sticky={inset ? undefined : { getContainer: () => wrapRef.current ?? window }}
+      scroll={{ x: "max-content" }}
+      onChange={onChange}
+      expandable={expandable}
+      rowClassName={rowClassName}
+      onRow={onRow}
+      locale={{ emptyText: firstLoad ? (showSkeleton ? null : <div style={{ minHeight: emptyMin }} />) : <div className={s.empty} style={{ minHeight: emptyMin }}>{emptyNode}</div> }}
+      rowSelection={
+        selection && !firstLoad
+          ? {
+              selectedRowKeys: selected,
+              onChange: (keys) => selection.onChange(keys),
+              columnWidth: 48,
+              getCheckboxProps: selection.disabled ? (r) => ({ disabled: selection.disabled?.(r) }) : undefined,
+            }
+          : undefined
+      }
+    />
+  );
+
+  const pageCount = total ? Math.ceil(total / pageSize) : 0;
+  const foot = noFoot ? null : (
+    <div className={s.foot}>
+      {cursor ? (
+        <div className={s.pager}>
+          <Button icon={<ChevronLeft size={16} aria-hidden />} disabled={!cursor.hasPrev} onClick={cursor.onPrev}>{msg.common.prevPage}</Button>
+          <Button disabled={!cursor.hasNext} onClick={cursor.onNext}>
+            {msg.common.nextPage}
+            <ChevronRight size={16} aria-hidden />
+          </Button>
+        </div>
+      ) : (
+        <>
+          <span className={s.total}>{msg.common.total(formatNumber(total ?? rows.length))}</span>
+          {footExtra}
+          {onPageChange && (
+            <div className={s.pager}>
+              <Pagination
+                current={page}
+                pageSize={pageSize}
+                total={total ?? rows.length}
+                showSizeChanger
+                pageSizeOptions={[10, 20, 50, 100]}
+                showQuickJumper={pageCount > 20}
+                onChange={(p, ps) => {
+                  onPageChange(ps !== pageSize ? 1 : p, ps);
+                  wrapRef.current?.scrollTo({ top: 0 });
+                }}
+              />
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+
+  return (
+    <>
+      {refreshing && <div className={s.progress} role="progressbar" aria-label={msg.common.loading} />}
+      <div ref={wrapRef} className={[inset ? s.inset : s.wrap, selected.length ? s.wrapBatch : "", inset ? "hi-table-inset" : "hi-table-card"].join(" ")}>
+        {tableNode}
+      </div>
+      {foot}
+      {selection && selected.length > 0 && (
+        <BatchBar count={selected.length} unit={selection.unit} actions={selection.actions} onClear={() => selection.onChange([])} />
+      )}
+    </>
+  );
+}
+
+function BatchBar({ count, unit, actions, onClear }: { count: number; unit?: string; actions: NonNullable<DataTableProps<object>["selection"]>["actions"]; onClear: () => void }) {
+  const ordered = [...actions.filter((a) => !a.danger), ...actions.filter((a) => a.danger)];
+  return (
+    <div className={s.batch} role="region" aria-live="polite" aria-label={msg.common.selectedAnnounce(formatNumber(count), unit)}>
+      <span className={s.batchCount}>
+        {msg.common.selectedPrefix} <b>{formatNumber(count)}</b> {unit ?? msg.common.defaultUnit}
+      </span>
+      <span className={s.batchSep} aria-hidden />
+      {ordered.map((a) => (
+        <button key={a.key} type="button" className={[s.batchBtn, a.danger ? s.batchDanger : ""].join(" ")} onClick={a.onClick} disabled={a.disabled}>
+          {a.label}
+        </button>
+      ))}
+      <button type="button" className={[s.batchBtn, s.batchClose].join(" ")} aria-label={msg.common.clearSelection} title={msg.common.clearSelection} onClick={onClear}>
+        <X size={16} aria-hidden />
+      </button>
+    </div>
+  );
+}
+
+/** 名称列：进入详情的链接（整行不可点，避免误触）。 */
+export function NameLink({ to, children }: { to: string; children: ReactNode }) {
+  return <Link to={to} className={s.name}>{children}</Link>;
+}
+
+export interface RowActionDef {
+  key: string;
+  label: ReactNode;
+  onClick: () => void;
+  danger?: boolean;
+  disabled?: boolean;
+  disabledReason?: string;
+}
+
+/** 行内操作：最常用的在前，最多 3 个可见，其余收进“更多 ▾”；危险操作在“更多”里的最后。 */
+export function RowActions({ actions, max = 3 }: { actions: (RowActionDef | false | null | undefined)[]; max?: number }) {
+  const list = actions.filter(Boolean) as RowActionDef[];
+  const safe = list.filter((a) => !a.danger);
+  const danger = list.filter((a) => a.danger);
+  const overflow = safe.length + danger.length > max;
+  const visible = overflow ? safe.slice(0, max - 1) : safe;
+  const hidden = overflow ? [...safe.slice(max - 1), ...danger] : danger;
+  return (
+    <span className={s.actions}>
+      {visible.map((a) => (
+        <RowAction key={a.key} onClick={a.onClick} disabled={a.disabled} disabledReason={a.disabledReason}>{a.label}</RowAction>
+      ))}
+      {hidden.length > 0 && (
+        <Dropdown
+          trigger={["click"]}
+          menu={{
+            items: hidden.flatMap((a, i) => {
+              const item = { key: a.key, label: a.label, danger: a.danger, disabled: a.disabled, onClick: a.onClick, title: a.disabled ? a.disabledReason : undefined };
+              return a.danger && i > 0 && !hidden[i - 1]?.danger ? [{ type: "divider" as const, key: `d-${a.key}` }, item] : [item];
+            }),
+          }}
+        >
+          <RowAction className={s.moreBtn}>
+            {msg.common.more}
+            <ChevronDown size={14} aria-hidden />
+          </RowAction>
+        </Dropdown>
+      )}
+    </span>
+  );
+}

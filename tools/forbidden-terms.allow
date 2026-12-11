@@ -8,7 +8,7 @@ internal/migrate/previous/** * # 一次性升级包与脱敏迁移样本，P8-04
 
 # 第三方上游版权声明与锁文件随机哈希巧合命中（按迁移对照第 1 节逐条登记）
 licenses/openjdk8-service-keys/UBUNTU-COPYRIGHT.txt 1 # 上游 OpenJDK 8 第三方版权声明原文，不可篡改
-ui/package-lock.json 7,19,21 # npm 锁文件随机 SHA-512 完整性摘要巧合命中，无实际词义
+ui/package-lock.json 5,7,19,21 # npm 锁文件随机 SHA-512 完整性摘要巧合命中，无实际词义
 
 # 冻结的历史迁移 DDL（保持历史迁移校验和不变，禁止改动；由 v134–v141 迁移改名/删除，P8-04 整理基线快照后删除）
 internal/store/legacy_tables.go 15,17,18,31 # 集中存放冻结历史迁移 DDL 与迁移重命名使用的旧表名、旧列名与旧环境 schema 前缀常量（AST 守卫禁止业务运行时引用），P8-04 删除
@@ -28,3 +28,4 @@ scripts/check-kitting-image 31 # 过渡期验证原版齐套镜像旧地址前�
 scripts/check-platform-upgrade 31 # 过渡期验证原版升级接口旧地址前缀（数据库表已切为 store_schema_versions），P8-01 删除
 scripts/verify 31 # 过渡期验证原版交付接口旧地址前缀（数据库表已全部切为新表名与 env_* schema），P8-01 删除
 scripts/verify-foundation-salt-restore 31 # 过渡期验证原版基础运维接口与旧请求头（数据库表已全部切为新表名与 env_* schema），P8-01 删除
+internal/web/dist/assets/codemirror-*.js 17 # 第三方 CodeMirror 语法解析器（lezer）编码状态表里的巧合命中，无实际词义；随依赖版本变化，长期保留
