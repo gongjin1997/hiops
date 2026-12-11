@@ -3,48 +3,30 @@ package app
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
-	"os"
-	"strings"
 	"sync"
 	"time"
 
 	"hiops/internal/approval"
 	auditpkg "hiops/internal/audit"
-
 	"hiops/internal/delivery/engineering"
-	"hiops/internal/deploy/contract"
-	"hiops/internal/httpx"
-
+	"hiops/internal/delivery/kitting"
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/deploy/group"
+	"hiops/internal/flow"
+	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/node/saltjob"
 	"hiops/internal/observe"
+	"hiops/internal/ops"
+	"hiops/internal/release"
 	"hiops/internal/retention"
 	"hiops/internal/scheduler"
 	"hiops/internal/software"
-)
-
-const (
-	kindEngineeringTemplate = "engineering.template"
-	kindDeliveryPackage     = "delivery.package"
-	kindDeliveryParamImport = "delivery.param_import"
-	kindSaltFileJob         = "salt.file_job"
-	kindOpsSaltJob          = "ops.salt_job"
-	kindOpsSaltOp           = "ops.salt_op"
-	kindSaltOriginalOp      = "salt.original_op"
-	kindDeployReconcile     = "deploy.reconcile"
-	kindFlowSchedule        = "flow.schedule"
-	kindFlowReconcile       = "flow.reconcile"
-	kindReleaseSweep        = "release.sweep"
-	kindObserveIncidents    = "observe.incidents"
-	kindSystemMaintenance   = "system.maintenance"
-	kindStageCleanup        = "software.stage_cleanup"
 )
 
 type EnvironmentQueue struct {
@@ -158,415 +140,119 @@ func (s *Server) SchedulerRunner() *scheduler.Runner {
 func (s *Server) SchedulerRunnerWithOwner(owner string) *scheduler.Runner {
 	r := scheduler.NewRunner(s.DB, owner)
 	dir := newEnvDirectoryCache(s, time.Second)
-
-	mustReg := func(reg scheduler.Registration) {
-		if err := r.Register(reg); err != nil {
-			log.Printf("scheduler register %s: %v", reg.Kind.Name, err)
+	openEnvDB := func(ctx context.Context, envID string) (*sql.DB, error) {
+		target, err := s.targetEnvironment(ctx, envID)
+		if err != nil {
+			return nil, err
+		}
+		return target.DB, nil
+	}
+	runOnEnv := func(fn func(*Server, context.Context) (bool, error)) func(context.Context, string) (bool, error) {
+		return func(ctx context.Context, envID string) (bool, error) {
+			target, err := s.targetEnvironment(ctx, envID)
+			if err != nil {
+				return false, err
+			}
+			return fn(target, ctx)
+		}
+	}
+	logReg := func(domain string, err error) {
+		if err != nil {
+			log.Printf("scheduler register %s: %v", domain, err)
 		}
 	}
 
-	// Register per-environment legacy & domain workers via shared directory scanner.
-	registerEnvQueue := func(name string, poll, lease time.Duration, hasWork func(*Server, context.Context) bool, run func(*Server, context.Context) (bool, error)) {
-		mustReg(scheduler.Registration{
-			Kind: scheduler.Kind{
-				Name:         name,
-				PollInterval: poll,
-				Lease:        lease,
-				PerEnv:       1,
-				Workers:      2,
-			},
-			Produce: func(ctx context.Context, db *sql.DB) error {
-				for _, envID := range dir.list(ctx) {
-					target, err := s.targetEnvironment(ctx, envID)
-					if err != nil {
-						continue
-					}
-					if hasWork != nil && !hasWork(target, ctx) {
-						continue
-					}
-					if _, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
-						Kind:      name,
-						Env:       envID,
-						DedupeKey: "poll:" + envID,
-					}); err != nil {
-						return err
-					}
-				}
-				return nil
-			},
-			Handle: func(ctx context.Context, task *scheduler.Task) error {
-				target, err := s.targetEnvironment(ctx, task.Env)
-				if err != nil {
-					return err
-				}
-				const maxBurst = 16
-				more := false
-				for i := 0; i < maxBurst; i++ {
-					if ctx.Err() != nil {
-						return ctx.Err()
-					}
-					did, err := run(target, ctx)
-					if err != nil {
-						return err
-					}
-					if !did {
-						more = false
-						break
-					}
-					more = true
-				}
-				if err := task.CompleteDB(ctx, s.DB); err != nil {
-					return err
-				}
-				if more {
-					_, _, _ = scheduler.Enqueue(ctx, s.DB, scheduler.EnqueueInput{
-						Kind:      name,
-						Env:       task.Env,
-						DedupeKey: "poll:" + task.Env,
-					})
-				}
-				return nil
-			},
-		})
-	}
-
-	registerEnvQueue(engineering.KindEngineeringRun, time.Second, 60*time.Second, hasPendingEngineeringWork, (*Server).ProcessEngineering)
-	registerEnvQueue(kindEngineeringTemplate, time.Second, 60*time.Second, hasPendingTemplateWork, (*Server).ProcessEngineeringTemplates)
-	registerEnvQueue(kindDeliveryPackage, time.Second, 120*time.Second, hasPendingPackageWork, (*Server).processPackageWork)
-	registerEnvQueue(kindDeliveryParamImport, time.Second, 60*time.Second, hasPendingParamImportWork, (*Server).ProcessParameterImports)
-	registerEnvQueue(kindSaltFileJob, time.Second, 60*time.Second, hasPendingSaltFileWork, (*Server).processSaltFileJob)
-	registerEnvQueue(kindOpsSaltJob, time.Second, 60*time.Second, hasPendingOpsSaltJobWork, (*Server).processFoundationSaltJob)
-	registerEnvQueue(kindOpsSaltOp, time.Second, 60*time.Second, hasPendingOpsSaltOpWork, (*Server).ProcessFoundationSaltOp)
-	registerEnvQueue(kindSaltOriginalOp, time.Second, 60*time.Second, hasPendingOriginalSaltOpWork, (*Server).processOriginalSaltOp)
-	registerEnvQueue(kindDeployReconcile, 2*time.Second, 60*time.Second, hasPendingDeployReconcileWork, func(env *Server, ctx context.Context) (bool, error) {
-		return false, env.ReconcileLegacyAppDeploy(ctx)
-	})
-
-	// New P4-16 worker 1: delivery engineering check runner (independent of engineering.run queue).
-	mustReg(scheduler.Registration{
-		Kind: scheduler.Kind{
-			Name:               engineering.KindEngineeringCheck,
-			PollInterval:       500 * time.Millisecond,
-			Lease:              60 * time.Second,
-			PerEnv:             8,
-			Workers:            4,
-			DefaultMaxAttempts: 5,
-		},
-		Handle: func(ctx context.Context, task *scheduler.Task) error {
+	logReg("engineering", engineering.RegisterScheduledTasks(r, engineering.ScheduledTasksDeps{
+		ListEnvs:       dir.list,
+		OpenEnvDB:      openEnvDB,
+		RunEngineering: runOnEnv((*Server).ProcessEngineering),
+		RunTemplates:   runOnEnv((*Server).ProcessEngineeringTemplates),
+		RunCheckTask: func(ctx context.Context, task *scheduler.Task) error {
 			target, err := s.targetEnvironment(ctx, task.Env)
 			if err != nil {
 				return err
 			}
 			return target.EngineeringService().RunEngineeringCheckTask(ctx, task)
 		},
-	})
-
-	// Cross-master Salt remote copy worker (replaces raw background goroutine, 问题 20).
-	mustReg(scheduler.Registration{
-		Kind: scheduler.Kind{
-			Name:               saltjob.KindSaltRemoteCopy,
-			PollInterval:       500 * time.Millisecond,
-			Lease:              120 * time.Second,
-			PerEnv:             4,
-			Workers:            2,
-			DefaultMaxAttempts: 5,
-		},
-		Handle: func(ctx context.Context, task *scheduler.Task) error {
+	}))
+	logReg("kitting", kitting.RegisterScheduledTasks(r, kitting.ScheduledTasksDeps{
+		ListEnvs:   dir.list,
+		OpenEnvDB:  openEnvDB,
+		RunPackage: runOnEnv((*Server).processPackageWork),
+	}))
+	logReg("parameter", parameter.RegisterScheduledTasks(r, parameter.ScheduledTasksDeps{
+		ListEnvs:       dir.list,
+		OpenEnvDB:      openEnvDB,
+		RunParamImport: runOnEnv((*Server).ProcessParameterImports),
+	}))
+	logReg("saltjob", saltjob.RegisterScheduledTasks(r, saltjob.ScheduledTasksDeps{
+		ListEnvs:      dir.list,
+		OpenEnvDB:     openEnvDB,
+		RunFileJob:    runOnEnv((*Server).processSaltFileJob),
+		RunOriginalOp: runOnEnv((*Server).processOriginalSaltOp),
+		RunRemoteCopy: func(ctx context.Context, task *scheduler.Task) error {
 			target, err := s.targetEnvironment(ctx, task.Env)
 			if err != nil {
 				return err
 			}
 			return target.NodeService().RunSaltRemoteCopyTask(ctx, task)
 		},
-	})
-
-	// New P4-16 worker 2: periodic service check runner (metrics + consecutive-failure incidents).
-	mustReg(scheduler.Registration{
-		Kind: scheduler.Kind{
-			Name:               observe.KindPeriodicCheck,
-			PollInterval:       5 * time.Second,
-			Lease:              120 * time.Second,
-			PerEnv:             4,
-			Workers:            4,
-			DefaultMaxAttempts: 5,
+	}))
+	logReg("ops", ops.RegisterScheduledTasks(r, ops.ScheduledTasksDeps{
+		ListEnvs:   dir.list,
+		OpenEnvDB:  openEnvDB,
+		RunSaltJob: runOnEnv((*Server).processFoundationSaltJob),
+		RunSaltOp:  runOnEnv((*Server).ProcessFoundationSaltOp),
+	}))
+	logReg("deploy", group.RegisterScheduledTasks(r, group.ScheduledTasksDeps{
+		ListEnvs:  dir.list,
+		OpenEnvDB: openEnvDB,
+		RunReconcile: func(ctx context.Context, envID string) (bool, error) {
+			target, err := s.targetEnvironment(ctx, envID)
+			if err != nil {
+				return false, err
+			}
+			return false, target.ReconcileLegacyAppDeploy(ctx)
 		},
-		Produce: observe.ProduceDuePeriodicChecks,
-		Handle: func(ctx context.Context, task *scheduler.Task) error {
+	}))
+	logReg("observe", observe.RegisterScheduledTasks(r, observe.ScheduledTasksDeps{
+		ControlDB: s.DB,
+		ExecutePeriodicCheck: func(ctx context.Context, task *scheduler.Task) error {
 			target, err := s.targetEnvironment(ctx, task.Env)
 			if err != nil {
 				return err
 			}
 			return target.ObserveService().ExecutePeriodicCheckTask(ctx, task)
 		},
-	})
-
-	// Scheduled workflow triggers.
-	type schedulePayload struct {
-		ScheduleID string `json:"scheduleId"`
-	}
-	mustReg(scheduler.Registration{
-		Kind: scheduler.Kind{
-			Name:               kindFlowSchedule,
-			PollInterval:       time.Second,
-			Lease:              30 * time.Second,
-			PerEnv:             1,
-			Workers:            2,
-			DefaultMaxAttempts: 5,
+		SweepIncidents: func(ctx context.Context) error {
+			return s.ObserveService().SweepIncidents(ctx)
 		},
-		Produce: func(ctx context.Context, db *sql.DB) error {
-			rows, err := db.QueryContext(ctx, `SELECT project_id, id FROM flow_schedules
-WHERE state='active' AND next_run_at <= clock_timestamp()
-ORDER BY next_run_at ASC, project_id ASC, id ASC LIMIT 200`)
-			if err != nil {
-				return err
-			}
-			var due [][2]string
-			for rows.Next() {
-				var pair [2]string
-				if err := rows.Scan(&pair[0], &pair[1]); err != nil {
-					rows.Close()
-					return err
-				}
-				due = append(due, pair)
-			}
-			if err := rows.Err(); err != nil {
-				rows.Close()
-				return err
-			}
-			rows.Close()
-			for _, pair := range due {
-				if _, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
-					Kind:      kindFlowSchedule,
-					Env:       pair[0],
-					DedupeKey: "sched:" + pair[1],
-					Payload:   schedulePayload{ScheduleID: pair[1]},
-				}); err != nil {
-					return err
-				}
-			}
-			return nil
+	}))
+	logReg("flow", flow.RegisterScheduledTasks(r, flow.ScheduledTasksDeps{
+		ControlDB: s.DB,
+		ExecuteDueSchedule: func(ctx context.Context, project, id string, at time.Time) error {
+			return s.FlowService().ExecuteDueSchedule(ctx, project, id, at)
 		},
-		Handle: func(ctx context.Context, task *scheduler.Task) error {
-			var p schedulePayload
-			if err := json.Unmarshal(task.Payload, &p); err != nil || p.ScheduleID == "" {
-				return task.Fail(ctx, s.DB, errors.New("定时触发任务缺少计划编号"))
-			}
-			if err := s.FlowService().ExecuteDueSchedule(ctx, task.Env, p.ScheduleID, time.Time{}); err != nil {
-				return err
-			}
-			return task.CompleteDB(ctx, s.DB)
+		AdvanceFlow: func(ctx context.Context, project, id string) error {
+			return s.FlowService().AdvanceFlow(ctx, project, id)
 		},
-	})
-
-	// Workflow reconciliation.
-	type flowRunPayload struct {
-		RunID string `json:"runId"`
-	}
-	mustReg(scheduler.Registration{
-		Kind: scheduler.Kind{
-			Name:         kindFlowReconcile,
-			PollInterval: time.Second,
-			Lease:        30 * time.Second,
-			PerEnv:       2,
-			Workers:      2,
+	}))
+	logReg("release", release.RegisterScheduledTasks(r, release.ScheduledTasksDeps{
+		ControlDB: s.DB,
+		SweepReleaseProject: func(ctx context.Context, project string) error {
+			return s.ReleaseService().SweepReleaseProject(ctx, project)
 		},
-		Produce: func(ctx context.Context, db *sql.DB) error {
-			rows, err := db.QueryContext(ctx, `SELECT project_id, id FROM flow_runs
-WHERE state IN ('running', 'cancelling') ORDER BY project_id, id LIMIT 200`)
-			if err != nil {
-				return err
-			}
-			var active [][2]string
-			for rows.Next() {
-				var pair [2]string
-				if err := rows.Scan(&pair[0], &pair[1]); err != nil {
-					rows.Close()
-					return err
-				}
-				active = append(active, pair)
-			}
-			if err := rows.Err(); err != nil {
-				rows.Close()
-				return err
-			}
-			rows.Close()
-			for _, pair := range active {
-				if _, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
-					Kind:      kindFlowReconcile,
-					Env:       pair[0],
-					DedupeKey: "flow:" + pair[1],
-					Payload:   flowRunPayload{RunID: pair[1]},
-				}); err != nil {
-					return err
-				}
-			}
-			return nil
+	}))
+	logReg("approval", approval.RegisterScheduledTasks(r, func(ctx context.Context, task *scheduler.Task) error {
+		return s.ApprovalService().DeliverWebhookTask(ctx, task)
+	}))
+	logReg("retention", retention.RegisterScheduledTasks(r, retention.ScheduledTasksDeps{
+		ControlDB: s.DB,
+		RunSweep: func(ctx context.Context) error {
+			return s.runMaintenanceSweep(ctx, dir)
 		},
-		Handle: func(ctx context.Context, task *scheduler.Task) error {
-			var p flowRunPayload
-			if err := json.Unmarshal(task.Payload, &p); err != nil || p.RunID == "" {
-				return task.Fail(ctx, s.DB, errors.New("编排推进任务缺少运行编号"))
-			}
-			if err := s.FlowService().AdvanceFlow(ctx, task.Env, p.RunID); err != nil {
-				return err
-			}
-			return task.CompleteDB(ctx, s.DB)
-		},
-	})
-
-	// Release lease sweep.
-	mustReg(scheduler.Registration{
-		Kind: scheduler.Kind{
-			Name:         kindReleaseSweep,
-			PollInterval: 5 * time.Second,
-			Lease:        30 * time.Second,
-			PerEnv:       1,
-			Workers:      2,
-		},
-		Produce: func(ctx context.Context, db *sql.DB) error {
-			rows, err := db.QueryContext(ctx, `SELECT DISTINCT r.project_id
-FROM release_tasks t
-JOIN release_records r ON r.id=t.release_id
-JOIN node_agents n ON n.id=t.node_id
-WHERE (t.status='running' AND t.lease_until <= clock_timestamp())
-   OR (t.status='queued' AND ((NOT t.result_uncertain AND t.expires_at <= clock_timestamp()) OR n.environment <> r.environment))
-ORDER BY r.project_id LIMIT 100`)
-			if err != nil {
-				return err
-			}
-			var projects []string
-			for rows.Next() {
-				var p string
-				if err := rows.Scan(&p); err != nil {
-					rows.Close()
-					return err
-				}
-				projects = append(projects, p)
-			}
-			if err := rows.Err(); err != nil {
-				rows.Close()
-				return err
-			}
-			rows.Close()
-			for _, p := range projects {
-				if _, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
-					Kind:      kindReleaseSweep,
-					Env:       p,
-					DedupeKey: "release-sweep:" + p,
-				}); err != nil {
-					return err
-				}
-			}
-			return nil
-		},
-		Handle: func(ctx context.Context, task *scheduler.Task) error {
-			if err := s.ReleaseService().SweepReleaseProject(ctx, task.Env); err != nil {
-				return err
-			}
-			return task.CompleteDB(ctx, s.DB)
-		},
-	})
-
-	// Observation & incident sweep.
-	mustReg(scheduler.Registration{
-		Kind: scheduler.Kind{
-			Name:         kindObserveIncidents,
-			PollInterval: 45 * time.Second,
-			Lease:        60 * time.Second,
-			PerEnv:       1,
-			Workers:      1,
-		},
-		Produce: func(ctx context.Context, db *sql.DB) error {
-			_, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
-				Kind:      kindObserveIncidents,
-				Env:       scheduler.PlatformEnv,
-				DedupeKey: "incidents-sweep",
-			})
-			return err
-		},
-		Handle: func(ctx context.Context, task *scheduler.Task) error {
-			if err := s.ObserveService().SweepIncidents(ctx); err != nil {
-				return err
-			}
-			return task.CompleteDB(ctx, s.DB)
-		},
-	})
-
-	// Approval webhook deliveries (external requests with StartExternal + Reconcile).
-	mustReg(scheduler.Registration{
-		Kind: scheduler.Kind{
-			Name:               approval.KindApprovalWebhook,
-			PollInterval:       time.Second,
-			Lease:              30 * time.Second,
-			PerEnv:             4,
-			Workers:            4,
-			DefaultMaxAttempts: 5,
-		},
-		Produce: approval.ProducePendingWebhookDeliveries,
-		Handle: func(ctx context.Context, task *scheduler.Task) error {
-			return s.ApprovalService().DeliverWebhookTask(ctx, task)
-		},
-	})
-
-	// New P4-16 worker 3: unified maintenance worker (audit monthly partition pre-creation,
-	// legacy maintenance windows & expired audit purge, and completed scheduler task trimming).
-	mustReg(scheduler.Registration{
-		Kind: scheduler.Kind{
-			Name:         kindSystemMaintenance,
-			PollInterval: time.Minute,
-			Lease:        120 * time.Second,
-			PerEnv:       1,
-			Workers:      1,
-		},
-		Produce: func(ctx context.Context, db *sql.DB) error {
-			_, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
-				Kind:      kindSystemMaintenance,
-				Env:       scheduler.PlatformEnv,
-				DedupeKey: "maintenance-tick",
-			})
-			return err
-		},
-		Handle: func(ctx context.Context, task *scheduler.Task) error {
-			if err := s.runMaintenanceSweep(ctx, dir); err != nil {
-				return err
-			}
-			return task.CompleteDB(ctx, s.DB)
-		},
-	})
-
-	// Download staging directory cleanup (host-scoped).
-	hostName, _ := os.Hostname()
-	if strings.TrimSpace(hostName) == "" {
-		hostName = "local"
-	}
-	hostEnv := "host:" + hostName
-	mustReg(scheduler.Registration{
-		Kind: scheduler.Kind{
-			Name:         kindStageCleanup,
-			PollInterval: 15 * time.Minute,
-			Lease:        60 * time.Second,
-			PerEnv:       1,
-			Workers:      1,
-		},
-		Produce: func(ctx context.Context, db *sql.DB) error {
-			_, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
-				Kind:      kindStageCleanup,
-				Env:       hostEnv,
-				DedupeKey: "stage-cleanup:" + hostEnv,
-			})
-			return err
-		},
-		Handle: func(ctx context.Context, task *scheduler.Task) error {
-			if task.Env != hostEnv {
-				// Leave other host's local staging task for that host or complete cleanly.
-				return task.CompleteDB(ctx, s.DB)
-			}
-			if _, err := software.SweepStageDir(ctx, software.StagingDirectory(), time.Now().Add(-software.Retention)); err != nil {
-				return err
-			}
-			return task.CompleteDB(ctx, s.DB)
-		},
-	})
+	}))
+	logReg("software", software.RegisterScheduledTasks(r, s.DB))
 
 	return r
 }
@@ -673,7 +359,7 @@ func (s *Server) RunEnvironmentQueues(ctx context.Context, queues ...Environment
 		if poll <= 0 {
 			poll = time.Second
 		}
-		_ = r.Register(scheduler.Registration{
+		if err := r.Register(scheduler.Registration{
 			Kind: scheduler.Kind{
 				Name:         kindName,
 				PollInterval: poll,
@@ -702,16 +388,21 @@ func (s *Server) RunEnvironmentQueues(ctx context.Context, queues ...Environment
 				if err := task.CompleteDB(ctx, s.DB); err != nil {
 					return err
 				}
+				scheduler.PruneOlderDonePolls(ctx, s.DB, task)
 				if more && runErr == nil && ctx.Err() == nil {
-					_, _, _ = scheduler.Enqueue(ctx, s.DB, scheduler.EnqueueInput{
+					if _, _, err := scheduler.Enqueue(ctx, s.DB, scheduler.EnqueueInput{
 						Kind:      kindName,
 						Env:       task.Env,
 						DedupeKey: "tick:" + task.Env,
-					})
+					}); err != nil {
+						log.Printf("scheduler %s env=%s re-enqueue: %v", kindName, task.Env, err)
+					}
 				}
 				return nil
 			},
-		})
+		}); err != nil {
+			log.Printf("scheduler register %s: %v", kindName, err)
+		}
 	}
 	r.Run(ctx)
 }
@@ -735,60 +426,6 @@ func (s *Server) handleSchedulerStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, report)
-}
-
-// Lightweight pending-work checks prevent idle per-environment queues from churning scheduler_tasks.
-func queryExists(ctx context.Context, db *sql.DB, q string, args ...any) bool {
-	var ok bool
-	return db.QueryRowContext(ctx, "SELECT EXISTS("+q+")", args...).Scan(&ok) == nil && ok
-}
-
-func hasPendingEngineeringWork(env *Server, ctx context.Context) bool {
-	return queryExists(ctx, env.DB, `SELECT 1 FROM delivery_engineering_items i
-JOIN delivery_engineering_runs r ON r.id=i.run_id
-WHERE r.ended IS NULL AND i.state IN ('waiting','dispatch','watch','unconfirmed') AND i.due <= clock_timestamp()`) ||
-		queryExists(ctx, env.DB, `SELECT 1 FROM delivery_engineering_schedules`)
-}
-
-func hasPendingTemplateWork(env *Server, ctx context.Context) bool {
-	return queryExists(ctx, env.DB, `SELECT 1 FROM delivery_template_works
-WHERE state IN ('queued','snapshot_queued','running','snapshot_running')`)
-}
-
-func hasPendingPackageWork(env *Server, ctx context.Context) bool {
-	return queryExists(ctx, env.DB, `SELECT 1 FROM delivery_package_works`)
-}
-
-func hasPendingParamImportWork(env *Server, ctx context.Context) bool {
-	return queryExists(ctx, env.DB, `SELECT 1 FROM delivery_parameter_import_works
-WHERE is_head AND (lease IS NULL OR expires <= clock_timestamp())`)
-}
-
-func hasPendingSaltFileWork(env *Server, ctx context.Context) bool {
-	return queryExists(ctx, env.DB, `SELECT 1 FROM node_salt_file_targets
-WHERE state IN ('ready','submitting','accepted','checking') AND next_attempt <= clock_timestamp()`)
-}
-
-func hasPendingOpsSaltJobWork(env *Server, ctx context.Context) bool {
-	return queryExists(ctx, env.DB, `SELECT 1 FROM node_basic_salt_targets WHERE phase <> 'finished'`)
-}
-
-func hasPendingOpsSaltOpWork(env *Server, ctx context.Context) bool {
-	return queryExists(ctx, env.DB, `SELECT 1 FROM node_basic_salt_ops WHERE phase <> 'finished'`)
-}
-
-func hasPendingOriginalSaltOpWork(env *Server, ctx context.Context) bool {
-	return queryExists(ctx, env.DB, `SELECT 1 FROM node_salt_op_targets
-WHERE state IN ('ready','submitting','accepted') AND next_attempt <= clock_timestamp()`)
-}
-
-func hasPendingDeployReconcileWork(env *Server, ctx context.Context) bool {
-	return queryExists(ctx, env.DB, `SELECT 1 WHERE
- EXISTS(SELECT 1 FROM deploy_stacks WHERE family=$1 AND coalesce(payload->>'manualIntervention','')<>'true' AND lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','stop','dispatching','unconfirmed'))
- OR EXISTS(SELECT 1 FROM deploy_run_group_stacks WHERE coalesce(payload->>'manualIntervention','')<>'true' AND lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','stop','dispatching','unconfirmed'))
- OR EXISTS(SELECT 1 FROM deploy_stack_logs WHERE family=$2 AND coalesce(payload->>'manualIntervention','')<>'true' AND lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','stop','dispatching','unconfirmed'))
- OR EXISTS(SELECT 1 FROM deploy_stack_config_works WHERE lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','stop','dispatching','unconfirmed'))`,
-		contract.ModelJobFamily, contract.StackLogFamily)
 }
 
 func (s *Server) ProcessParameterImports(ctx context.Context) (bool, error) {

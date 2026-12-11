@@ -17,6 +17,8 @@ import (
 const (
 	// KindEngineeringRun is the unified scheduler kind for advancing engineering runs.
 	KindEngineeringRun = "engineering.run"
+	// KindEngineeringTemplate is the unified scheduler kind for engineering template imports and validations.
+	KindEngineeringTemplate = "engineering.template"
 	// KindEngineeringCheck is the unified scheduler kind for running engineering service checks
 	// (startup & test stages) without blocking the engineering queue or falling into reconcile.
 	KindEngineeringCheck = "engineering.check"
@@ -468,4 +470,61 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	case <-t.C:
 		return nil
 	}
+}
+
+// ScheduledTasksDeps injects per-environment DB and execution callbacks for engineering workers.
+type ScheduledTasksDeps struct {
+	ListEnvs       func(context.Context) []string
+	OpenEnvDB      func(ctx context.Context, envID string) (*sql.DB, error)
+	RunEngineering func(ctx context.Context, envID string) (bool, error)
+	RunTemplates   func(ctx context.Context, envID string) (bool, error)
+	RunCheckTask   func(ctx context.Context, task *scheduler.Task) error
+}
+
+// RegisterScheduledTasks registers engineering run, template, and service-check workers.
+func RegisterScheduledTasks(r *scheduler.Runner, deps ScheduledTasksDeps) error {
+	err1 := scheduler.RegisterEnvPoller(r, scheduler.EnvPollerConfig{
+		Name:         KindEngineeringRun,
+		PollInterval: time.Second,
+		Lease:        60 * time.Second,
+		ListEnvs:     deps.ListEnvs,
+		HasWork: func(ctx context.Context, envID string) bool {
+			db, err := deps.OpenEnvDB(ctx, envID)
+			if err != nil {
+				return false
+			}
+			return scheduler.QueryExists(ctx, db, `SELECT 1 FROM delivery_engineering_items i
+JOIN delivery_engineering_runs r ON r.id=i.run_id
+WHERE r.ended IS NULL AND i.state IN ('waiting','dispatch','watch','unconfirmed') AND i.due <= clock_timestamp()`) ||
+				scheduler.QueryExists(ctx, db, `SELECT 1 FROM delivery_engineering_schedules`)
+		},
+		Run: deps.RunEngineering,
+	})
+	err2 := scheduler.RegisterEnvPoller(r, scheduler.EnvPollerConfig{
+		Name:         KindEngineeringTemplate,
+		PollInterval: time.Second,
+		Lease:        60 * time.Second,
+		ListEnvs:     deps.ListEnvs,
+		HasWork: func(ctx context.Context, envID string) bool {
+			db, err := deps.OpenEnvDB(ctx, envID)
+			if err != nil {
+				return false
+			}
+			return scheduler.QueryExists(ctx, db, `SELECT 1 FROM delivery_template_works
+WHERE state IN ('queued','snapshot_queued','running','snapshot_running')`)
+		},
+		Run: deps.RunTemplates,
+	})
+	err3 := r.Register(scheduler.Registration{
+		Kind: scheduler.Kind{
+			Name:               KindEngineeringCheck,
+			PollInterval:       500 * time.Millisecond,
+			Lease:              60 * time.Second,
+			PerEnv:             8,
+			Workers:            4,
+			DefaultMaxAttempts: 5,
+		},
+		Handle: deps.RunCheckTask,
+	})
+	return errors.Join(err1, err2, err3)
 }

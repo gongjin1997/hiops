@@ -457,3 +457,40 @@ func TestSchedulerPanicIsolationAndMaxAttemptsPostgres(t *testing.T) {
 		t.Fatalf("expected QueryStatus to report 2 failed tasks, got %+v err=%v", report, err)
 	}
 }
+
+func TestEnvPollerPrunesOlderDoneRows(t *testing.T) {
+	db := setupSchedulerDB(t)
+	ctx := t.Context()
+
+	var runs atomic.Int32
+	r := scheduler.NewRunner(db, "poller-worker")
+	if err := scheduler.RegisterEnvPoller(r, scheduler.EnvPollerConfig{
+		Name:         "test.poller",
+		PollInterval: time.Second,
+		Lease:        15 * time.Second,
+		MaxBurst:     1,
+		ListEnvs:     func(context.Context) []string { return []string{"main"} },
+		HasWork:      func(context.Context, string) bool { return runs.Load() < 5 },
+		Run: func(context.Context, string) (bool, error) {
+			n := runs.Add(1)
+			return n < 5, nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	processed, err := r.DrainKind(ctx, "test.poller", 10)
+	if err != nil {
+		t.Fatalf("DrainKind failed: %v", err)
+	}
+	if processed != 5 || runs.Load() != 5 {
+		t.Fatalf("expected 5 poll executions, got processed=%d runs=%d", processed, runs.Load())
+	}
+	var doneCount int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM scheduler_tasks WHERE kind='test.poller' AND env='main' AND state='done'`).Scan(&doneCount); err != nil {
+		t.Fatal(err)
+	}
+	if doneCount != 1 {
+		t.Fatalf("expected only latest 1 done poll row kept after 5 runs, got %d", doneCount)
+	}
+}
