@@ -55,6 +55,31 @@ export interface ErrorEnvelope {
   error: ErrorBody;
 }
 
+export interface ExecutionRun {
+  actor?: string;
+  actorType?: string;
+  createdAt: string;
+  envId: string;
+  errorMessage?: string;
+  finishedAt?: string;
+  id: string;
+  kind: string;
+  manualReason?: string;
+  name?: string;
+  serviceName?: string;
+  sourceRef?: string;
+  startedAt?: string;
+  status: "pending" | "running" | "succeeded" | "succeeded_with_warnings" | "failed" | "unconfirmed" | "manual_intervention" | "skipped" | "cancelled";
+}
+
+export interface ExecutorDescriptor {
+  category: string;
+  description?: string;
+  displayName: string;
+  targetsHosts: boolean;
+  type: string;
+}
+
 export interface GateViolation {
   code?: string;
   gate: string;
@@ -321,6 +346,16 @@ export interface APIPaths {
   };
   "/environments/{project}/executions": {
     get: { operationId: "getEnvironmentsProjectExecutions"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsProjectExecutions"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/executions/step-types": {
+    get: { operationId: "getEnvironmentsProjectExecutionsStepTypes"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/executions/{id}": {
+    get: { operationId: "getEnvironmentsProjectExecutionsId"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/executions/{id}/actions/{action}": {
+    post: { operationId: "postEnvironmentsProjectExecutionsIdActionsAction"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/executions/{type}/{id}": {
     get: { operationId: "getEnvironmentsProjectExecutionsTypeId"; scope: "environment"; error: ErrorEnvelope };

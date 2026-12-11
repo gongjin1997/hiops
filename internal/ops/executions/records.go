@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/execution"
 	"hiops/internal/httpx"
 
 	"hiops/internal/iam/perm"
@@ -25,6 +26,7 @@ type Service struct {
 	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	OpenEnvDB         func(ctx context.Context, project string) (*sql.DB, func(), error)
 	ReadReleaseDetail func(ctx context.Context, project, id string) (release.ReleaseRecord, error)
+	KernelEvents      func(w http.ResponseWriter, r *http.Request, project, runID string)
 }
 
 const (
@@ -52,24 +54,30 @@ type ExecutionStatusEntry struct {
 
 var executionStatusDictionary = []ExecutionStatusEntry{
 	{Code: "queued", Label: "待执行", Tone: "neutral"},
+	{Code: "pending", Label: "待执行", Tone: "neutral"},
 	{Code: "running", Label: "执行中", Tone: "info"},
 	{Code: "paused", Label: "已暂停", Tone: "warning"},
 	{Code: "unconfirmed", Label: "待核对", Tone: "warning"},
 	{Code: "manual_intervention", Label: "需人工处理", Tone: "danger"},
 	{Code: "succeeded", Label: "已成功", Tone: "success"},
+	{Code: "succeeded_with_warnings", Label: "有告警的成功", Tone: "warning"},
 	{Code: "failed", Label: "已失败", Tone: "danger"},
+	{Code: "skipped", Label: "已跳过", Tone: "neutral"},
 	{Code: "cancelled", Label: "已取消", Tone: "neutral"},
 }
 
 var validExecutionStatuses = map[string]bool{
-	"queued":              true,
-	"running":             true,
-	"paused":              true,
-	"unconfirmed":         true,
-	"manual_intervention": true,
-	"succeeded":           true,
-	"failed":              true,
-	"cancelled":           true,
+	"queued":                  true,
+	"pending":                 true,
+	"running":                 true,
+	"paused":                  true,
+	"unconfirmed":             true,
+	"manual_intervention":     true,
+	"succeeded":               true,
+	"succeeded_with_warnings": true,
+	"failed":                  true,
+	"skipped":                 true,
+	"cancelled":               true,
 }
 
 // NormalizeExecutionStatus maps legacy/domain-specific execution states onto the single platform status dictionary.
@@ -85,8 +93,12 @@ func NormalizeExecutionStatus(raw string) string {
 		return "unconfirmed"
 	case "manual_intervention", "manual":
 		return "manual_intervention"
+	case "succeeded_with_warnings":
+		return "succeeded_with_warnings"
 	case "succeeded", "success", "done", "completed", "finished", "pass":
 		return "succeeded"
+	case "skipped", "skip":
+		return "skipped"
 	case "failed", "fail", "error", "timeout", "timed_out":
 		return "failed"
 	case "cancelled", "canceled", "cancel", "stopped", "aborted":
@@ -527,6 +539,38 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Filter in-memory across all unified fields for exact cross-engine consistency.
+	// Include unified execution kernel runs (P5-15) mapped into the unified execution view.
+	if kRows, kErr := execution.ListKernelRows(ctx, s.DB, project, 300); kErr == nil {
+		for _, kr := range kRows {
+			recType := mapKernelKindToExecType(kr.Kind)
+			if len(selectedTypes) > 0 && !selectedTypes[recType] {
+				continue
+			}
+			started := kr.CreatedAt
+			if kr.StartedAt != nil {
+				started = *kr.StartedAt
+			}
+			obj := kr.ServiceName
+			if obj == "" {
+				obj = kr.Name
+			}
+			all = append(all, ExecutionRecordView{
+				ID:         kr.ID,
+				Type:       recType,
+				TypeLabel:  validExecutionTypes[recType],
+				Name:       kr.Name,
+				Object:     obj,
+				Status:     NormalizeExecutionStatus(kr.Status),
+				RawStatus:  kr.Status,
+				Actor:      kr.Actor,
+				Summary:    kr.Summary,
+				DetailPath: "/api/v1/environments/" + project + "/executions/" + kr.ID,
+				StartedAt:  started,
+				FinishedAt: kr.FinishedAt,
+			})
+		}
+	}
+
 	filtered := make([]ExecutionRecordView, 0, len(all))
 	countsByType := map[string]int{
 		ExecTypeOpsJob:         0,
@@ -594,7 +638,26 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func mapKernelKindToExecType(kind string) string {
+	switch kind {
+	case execution.KindTemplate, execution.KindContainerDeploy:
+		return ExecTypeDeployStack
+	case execution.KindDeliveryPlan:
+		return ExecTypeEngineeringRun
+	case execution.KindRelease:
+		return ExecTypeRelease
+	case execution.KindWorkflow:
+		return ExecTypeWorkflowRun
+	default:
+		return ExecTypeOpsJob
+	}
+}
+
 func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Request) {
+	if strings.TrimSpace(r.PathValue("id")) == "events" && s.KernelEvents != nil {
+		s.KernelEvents(w, r, r.PathValue("project"), strings.TrimSpace(r.PathValue("type")))
+		return
+	}
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}

@@ -119,7 +119,7 @@ func RunDeliveryModelWithRuntime(ctx context.Context, tx *sql.Tx, app, actor, mo
 		return "", "", err
 	}
 	timeoutSec := normalizeDeliveryTimeout(scope.DeployTimeoutSeconds)
-	setup := contract.Document{"amId": modelID, "jobName": name, "regions": region, "timeOut": strconv.FormatInt(timeoutSec, 10)}
+	setup := contract.Document{"amId": modelID, "jobName": name, "serviceName": name, "regions": region, "timeOut": strconv.FormatInt(timeoutSec, 10)}
 	s := deliveryGroupService(scope)
 	plan, err := s.SubmitDeploymentModel(ctx, tx, app, actor, scope.Action, modelID, setup, deliveryInputs(values))
 	if err != nil {

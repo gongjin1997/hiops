@@ -24,6 +24,7 @@ import (
 	"hiops/internal/deploy/runconfig"
 	"hiops/internal/deploy/stack"
 	"hiops/internal/environment"
+	"hiops/internal/execution"
 	"hiops/internal/flow"
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
@@ -211,6 +212,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 143, Name: "授权收口至 iam_bindings 单源、创建升级遗留表并将 iam_memberships 转为只读视图", DDL: iam.SingleSourceAuthzSchema, PerEnvironment: false},
 		{Version: 144, Name: "升级遗留扩展与断点表", DDL: upgrade.UpgradeLeftoversSchema, PerEnvironment: false},
 		{Version: 145, Name: "接口幂等键存储表", DDL: httpx.IdempotencySchema, PerEnvironment: false},
+		{Version: 146, Name: "统一执行内核（执行、步骤、目标、尝试、事件流与服务实例目标锁）", DDL: execution.Schema, PerEnvironment: false},
 	}
 }
 

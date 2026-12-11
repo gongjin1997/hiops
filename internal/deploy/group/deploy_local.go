@@ -20,6 +20,7 @@ import (
 	"hiops/internal/deploy/runconfig"
 	"hiops/internal/deploy/stack"
 	steppkg "hiops/internal/deploy/step"
+	"hiops/internal/execution"
 )
 
 func (s Service) deployApp(r *http.Request, in contract.Document) (contract.Reply, error) {
@@ -151,7 +152,7 @@ func buildDeploymentJobFrom(ctx context.Context, tx *sql.Tx, app, actor string, 
 	if groupRun != "" {
 		job["groupId"] = groupRun
 	}
-	for _, key := range []string{"opsId", "environmentId", "subscribeId", "subSubscribeId", "fourNumber", "fourNumberType"} {
+	for _, key := range []string{"opsId", "environmentId", "subscribeId", "subSubscribeId", "fourNumber", "fourNumberType", "serviceName"} {
 		if in.String(key) != "" {
 			job[key] = in.String(key)
 		}
@@ -835,7 +836,12 @@ func CheckSameTargetActiveDeploymentTx(ctx context.Context, tx *sql.Tx, app stri
 		if len(want) == 0 {
 			continue
 		}
-		if existingBatch := batchSeen[amID]; len(existingBatch) > 0 {
+		svcKey := strings.TrimSpace(p.Job.String("serviceName"))
+		lockGroup := amID
+		if svcKey != "" {
+			lockGroup = "svc:" + svcKey
+		}
+		if existingBatch := batchSeen[lockGroup]; len(existingBatch) > 0 {
 			var overlap []string
 			for key, orig := range want {
 				if _, dup := existingBatch[key]; dup {
@@ -847,14 +853,18 @@ func CheckSameTargetActiveDeploymentTx(ctx context.Context, tx *sql.Tx, app stri
 				return contract.ModelError(fmt.Sprintf("模板 %s 在同一次提交中对主机 %s 存在重复部署冲突", amID, strings.Join(overlap, ",")))
 			}
 		}
-		if batchSeen[amID] == nil {
-			batchSeen[amID] = make(map[string]string, len(want))
+		if batchSeen[lockGroup] == nil {
+			batchSeen[lockGroup] = make(map[string]string, len(want))
 		}
 		for key := range want {
-			batchSeen[amID][key] = p.Job.String("jobName")
+			batchSeen[lockGroup][key] = p.Job.String("jobName")
 		}
 
-		rows, err := tx.QueryContext(ctx, `SELECT id, coalesce(payload->'targetHosts', '[]'::jsonb)
+		// Legacy per-template host check applies when no explicit serviceName is specified;
+		// when serviceName is specified, exec_target_locks enforces strict service-instance mutex
+		// across BOTH identical and different templates (方案 6.7 / P5-15).
+		if svcKey == "" {
+			rows, err := tx.QueryContext(ctx, `SELECT id, coalesce(payload->'targetHosts', '[]'::jsonb)
  FROM deploy_stacks
  WHERE family = $1
    AND payload->>'appId' = $2
@@ -862,50 +872,98 @@ func CheckSameTargetActiveDeploymentTx(ctx context.Context, tx *sql.Tx, app stri
    AND coalesce(payload->>'amType', '') <> 'commonSteps'
    AND lower(coalesce(payload->>'status', '')) IN ('create', 'running', 'dispatching', 'unconfirmed')
  ORDER BY seq ASC`, contract.ModelJobFamily, app, amID)
-		if err != nil {
-			return err
-		}
-		type activeJob struct {
-			id    string
-			hosts []string
-		}
-		var active []activeJob
-		for rows.Next() {
-			var existingID string
-			var rawHosts []byte
-			if err := rows.Scan(&existingID, &rawHosts); err != nil {
+			if err != nil {
+				return err
+			}
+			type activeJob struct {
+				id    string
+				hosts []string
+			}
+			var active []activeJob
+			for rows.Next() {
+				var existingID string
+				var rawHosts []byte
+				if err := rows.Scan(&existingID, &rawHosts); err != nil {
+					rows.Close()
+					return err
+				}
+				var parsed []string
+				_ = json.Unmarshal(rawHosts, &parsed)
+				active = append(active, activeJob{id: existingID, hosts: parsed})
+			}
+			if err := rows.Err(); err != nil {
 				rows.Close()
 				return err
 			}
-			var parsed []string
-			_ = json.Unmarshal(rawHosts, &parsed)
-			active = append(active, activeJob{id: existingID, hosts: parsed})
-		}
-		if err := rows.Err(); err != nil {
 			rows.Close()
-			return err
-		}
-		rows.Close()
 
-		for _, aj := range active {
-			existingHosts := aj.hosts
-			if len(existingHosts) == 0 {
-				existingHosts = loadUnfinishedJobTaskHostsTx(ctx, tx, app, aj.id)
-			}
-			var overlap []string
-			seenOverlap := map[string]bool{}
-			for _, eh := range existingHosts {
-				key := strings.ToLower(strings.TrimSpace(eh))
-				if orig, hit := want[key]; hit && !seenOverlap[key] {
-					seenOverlap[key] = true
-					overlap = append(overlap, orig)
+			for _, aj := range active {
+				existingHosts := aj.hosts
+				if len(existingHosts) == 0 {
+					existingHosts = loadUnfinishedJobTaskHostsTx(ctx, tx, app, aj.id)
+				}
+				var overlap []string
+				seenOverlap := map[string]bool{}
+				for _, eh := range existingHosts {
+					key := strings.ToLower(strings.TrimSpace(eh))
+					if orig, hit := want[key]; hit && !seenOverlap[key] {
+						seenOverlap[key] = true
+						overlap = append(overlap, orig)
+					}
+				}
+				if len(overlap) > 0 {
+					sort.Strings(overlap)
+					return contract.ModelError(fmt.Sprintf("模板 %s 在主机 %s 上已有未结束的部署作业（%s），请等待完成或先终止后再提交", amID, strings.Join(overlap, ","), aj.id))
 				}
 			}
-			if len(overlap) > 0 {
-				sort.Strings(overlap)
-				return contract.ModelError(fmt.Sprintf("模板 %s 在主机 %s 上已有未结束的部署作业（%s），请等待完成或先终止后再提交", amID, strings.Join(overlap, ","), aj.id))
-			}
 		}
+
+		// Service-instance target lock via execution kernel table exec_target_locks (方案 6.7 / P5-15):
+		// Rejects concurrent deployments targeting the SAME (env, service_name, host) even across
+		// two DIFFERENT templates or between a template and a kernel execution/release.
+		if err := acquireTemplateTargetLocksTx(ctx, tx, app, p, want); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func acquireTemplateTargetLocksTx(ctx context.Context, tx *sql.Tx, app string, p *contract.DeploymentJob, want map[string]string) error {
+	var hasLocksTable bool
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('exec_target_locks') IS NOT NULL`).Scan(&hasLocksTable); err != nil || !hasLocksTable {
+		return nil
+	}
+	svcName := strings.TrimSpace(p.Job.String("serviceName"))
+	if svcName == "" {
+		svcName = strings.TrimSpace(p.Job.String("amId"))
+	}
+	jobID := strings.TrimSpace(p.Job.String("jobId"))
+	if svcName == "" || jobID == "" {
+		return nil
+	}
+	keys := make([]execution.TargetLockKey, 0, len(want))
+	for lowerHost := range want {
+		keys = append(keys, execution.TargetLockKey{
+			EnvID:       app,
+			ServiceName: svcName,
+			TargetKey:   lowerHost,
+		})
+	}
+	// Auto-reap any stale template locks whose deploy_stacks job has already reached terminal state
+	// (e.g. completed asynchronously or updated directly in legacy paths).
+	_, _ = tx.ExecContext(ctx, `DELETE FROM exec_target_locks l
+ WHERE l.env_id=$1 AND l.service_name=$2 AND l.owner_kind=$3
+   AND NOT EXISTS (
+     SELECT 1 FROM deploy_stacks d
+     WHERE d.family=$4 AND d.id=l.run_id
+       AND lower(coalesce(d.payload->>'status','')) IN ('create','running','dispatching','unconfirmed')
+   )`, app, svcName, execution.KindTemplate, contract.ModelJobFamily)
+
+	if err := execution.AcquireTargetLocksTx(ctx, tx, jobID, execution.KindTemplate, keys); err != nil {
+		if errors.Is(err, execution.ErrTargetLocked) {
+			return contract.ModelError(err.Error())
+		}
+		return err
 	}
 	return nil
 }

@@ -31,6 +31,7 @@ import (
 	"hiops/internal/deploy/stackops"
 	"hiops/internal/deploy/transport"
 	"hiops/internal/environment"
+	"hiops/internal/execution"
 	"hiops/internal/flow"
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
@@ -95,6 +96,7 @@ type Server struct {
 	DB                     *sql.DB
 	options                Options
 	iamSvc                 *iam.Service
+	execSvc                *execution.Service
 	routes                 *httpx.RouteRegistry
 	approvalWebhookHTTP    *approval.WebhookHTTPConfig
 }
@@ -942,6 +944,24 @@ func (s *Server) GatewayService() *gateway.NativeService {
 	}
 }
 
+func (s *Server) ExecutionService() *execution.Service {
+	root := s.platformServer()
+	root.scopeMu.Lock()
+	defer root.scopeMu.Unlock()
+	if root.execSvc == nil {
+		reg := execution.NewRegistry()
+		execution.RegisterBuiltins(reg, execution.TemplateStepAdapter{})
+		root.execSvc = execution.NewService(execution.Options{
+			DB:                root.DB,
+			Registry:          reg,
+			Routes:            root.routes,
+			LegacyAPIV1Prefix: legacyAPIV1Prefix,
+			ProjectAuth:       root.IAMService().Project,
+		})
+	}
+	return root.execSvc
+}
+
 func (s *Server) ObserveService() *observe.Service {
 	return &observe.Service{
 		DB:                s.DB,
@@ -1202,6 +1222,8 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 		RegisterDeclared: s.registerDeclared,
 	}.RegisterRoutes(m)
 	s.StackOpsService().RegisterRoutes(m)
+	execSvc := s.ExecutionService()
+	execSvc.RegisterRoutes(m)
 	executions.Service{
 		DB:                s.DB,
 		Routes:            s.routes,
@@ -1209,6 +1231,7 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 		ProjectAuth:       iamSvc.Project,
 		OpenEnvDB:         envDBOpener,
 		ReadReleaseDetail: relSvc.ReadReleaseDetail,
+		KernelEvents:      execSvc.ServeEventsSSE,
 	}.RegisterRoutes(m)
 	s.EngineeringService().RegisterDeliveryServiceDeployModeRoute(m)
 	ops.ScriptRegistryAPI{
