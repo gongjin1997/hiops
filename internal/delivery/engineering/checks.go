@@ -451,8 +451,12 @@ func (s *Service) ResolveNodeCheckTargets(ctx context.Context, tx *sql.Tx, proje
 	}
 
 	var hasCMDB, hasSaltBindings bool
-	_ = tx.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL`).Scan(&hasCMDB)
-	_ = tx.QueryRowContext(ctx, `SELECT to_regclass('salt_minion_bindings') IS NOT NULL`).Scan(&hasSaltBindings)
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL`).Scan(&hasCMDB); err != nil {
+		return nil, err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('node_salt_minion_bindings') IS NOT NULL`).Scan(&hasSaltBindings); err != nil {
+		return nil, err
+	}
 
 	resolved := make([]execpkg.Target, 0, len(candidates))
 	seen := make(map[string]bool, len(candidates))
@@ -568,11 +572,11 @@ func resolveCheckHostAssetTx(ctx context.Context, tx *sql.Tx, project, cand stri
 		}
 	}
 
-	// 4. Salt minion bindings fallback by minion_id / asset_id
+	// 4. Salt minion bindings fallback by minion_id / asset_id / host_name
 	if hasSaltBindings {
 		var t execpkg.Target
-		err := tx.QueryRowContext(ctx, `SELECT asset_id, minion_id, coalesce(host_ip,'')
- FROM salt_minion_bindings WHERE project_id=$1 AND (minion_id=$2 OR asset_id=$2) LIMIT 1`, project, cand).
+		err := tx.QueryRowContext(ctx, `SELECT asset_id, coalesce(nullif(host_name,''), minion_id), coalesce(host_ip,'')
+ FROM node_salt_minion_bindings WHERE (minion_id=$1 OR asset_id=$1 OR host_name=$1) ORDER BY asset_id ASC LIMIT 1`, cand).
 			Scan(&t.HostID, &t.HostName, &t.Address)
 		if err == nil {
 			t.Environment = project

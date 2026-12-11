@@ -134,7 +134,6 @@ func (a *agent) RunRegisteredOperation(ctx context.Context, w *agentproto.Operat
 		if e != nil {
 			return "", e
 		}
-		execUser = entry.User
 		scriptType = entry.Type
 		paramRules = entry.Parameters
 		workDirFile = entry.File

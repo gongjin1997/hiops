@@ -955,5 +955,6 @@ func loadUnfinishedJobTaskHostsTx(ctx context.Context, tx *sql.Tx, app, jobID st
 		}
 		extractHostsFromStep(body, runconfig.DeploymentFieldValues{}, map[string]bool{}, add)
 	}
+	_ = rows.Err()
 	return out
 }

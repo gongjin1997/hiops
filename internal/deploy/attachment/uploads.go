@@ -168,6 +168,9 @@ func (s Service) inspectFiles(r *http.Request, _ contract.Document) (contract.Re
 	if err != nil {
 		return contract.Reply{}, err
 	}
+	if err := rows.Err(); err != nil {
+		return contract.Reply{}, err
+	}
 	for _, model := range models {
 		for _, step := range model.Objects("steps") {
 			ref := step.String(contract.AttachmentField(step))

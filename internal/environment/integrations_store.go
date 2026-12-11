@@ -1365,6 +1365,7 @@ func PlatformRegisteredEndpoints(ctx context.Context, db *sql.DB, purpose string
 					out = append(out, strings.ToLower(host))
 				}
 			}
+			_ = rows.Err()
 		}
 	}
 	return out

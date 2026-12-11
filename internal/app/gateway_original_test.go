@@ -161,13 +161,17 @@ func TestOriginalFileTransferReassemblesAndSurvivesRetry(t *testing.T) {
 		h.ServeHTTP(w, req)
 		return w
 	}
-	if up("file", "2", "def") != "202" || up("file", "2", "def") != "202" || up("file", "2", "zzz") != "201" {
+	firstPending := up("file", "2", "def")
+	retryPending := up("file", "2", "def")
+	if firstPending != "202" || retryPending != "202" || up("file", "2", "zzz") != "201" {
 		t.Fatal("pending retry and conflicting chunk")
 	}
 	if !strings.Contains(get().Body.String(), "201") {
 		t.Fatal("partial file visible")
 	}
-	if up("file", "1", "abc") != "200" || up("file", "1", "abc") != "200" {
+	firstAssemble := up("file", "1", "abc")
+	retryAssemble := up("file", "1", "abc")
+	if firstAssemble != "200" || retryAssemble != "200" {
 		t.Fatal("assembly retry")
 	}
 	response := get()

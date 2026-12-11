@@ -305,6 +305,11 @@ func (s *Service) handleCreateRole(w http.ResponseWriter, r *http.Request) {
 				}
 				perms = append(perms, p)
 			}
+			if err := pRows.Err(); err != nil {
+				pRows.Close()
+				httpx.InternalError(w, err)
+				return
+			}
 			pRows.Close()
 		}
 	}

@@ -150,19 +150,31 @@ func CheckHostRetirableTx(ctx context.Context, controlQ, envQ catalog.Reader, pr
 		nodeIDs = append(nodeIDs, nodeID)
 		seenNode[nodeID] = true
 	}
-	if rows, err := controlQ.QueryContext(ctx, `SELECT id FROM node_agents
+	rows, err := controlQ.QueryContext(ctx, `SELECT id FROM node_agents
 		WHERE project_id=$1 AND (
 			host_asset_id=$2
 			OR ($3<>'' AND name=$3 AND ($4='' OR address=$4))
-		)`, project, hostID, hostName, hostIP); err == nil {
-		for rows.Next() {
-			var nid string
-			if err = rows.Scan(&nid); err == nil && nid != "" && !seenNode[nid] {
-				seenNode[nid] = true
-				nodeIDs = append(nodeIDs, nid)
-			}
+		)`, project, hostID, hostName, hostIP)
+	if err != nil {
+		return "", err
+	}
+	for rows.Next() {
+		var nid string
+		if err = rows.Scan(&nid); err != nil {
+			rows.Close()
+			return "", err
 		}
+		if nid != "" && !seenNode[nid] {
+			seenNode[nid] = true
+			nodeIDs = append(nodeIDs, nid)
+		}
+	}
+	if err = rows.Err(); err != nil {
 		rows.Close()
+		return "", err
+	}
+	if err = rows.Close(); err != nil {
+		return "", err
 	}
 
 	// 2. Check in-flight release tasks and node lifecycle/install tasks in control DB.
@@ -1185,6 +1197,7 @@ func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app st
 				nodeByNameIP[[2]string{strings.ToLower(nl.name), strings.TrimSpace(nl.address)}] = nl
 			}
 		}
+		_ = rows.Err()
 		rows.Close()
 	}
 
@@ -1204,6 +1217,7 @@ func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app st
 					saltByAsset[aid] = saltLive{masterID: masterID, minionID: mid}
 				}
 			}
+			_ = rows.Err()
 			rows.Close()
 		}
 	}
@@ -1233,6 +1247,7 @@ func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app st
 				}
 			}
 		}
+		_ = rows.Err()
 		rows.Close()
 	}
 

@@ -403,11 +403,21 @@ SELECT DISTINCT env_id FROM (
 		}
 		for rows.Next() {
 			var id string
-			if err := rows.Scan(&id); err == nil && id != "" {
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			if id != "" {
 				envPool = append(envPool, id)
 			}
 		}
-		rows.Close()
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
 	}
 	eSet := map[string]bool{}
 	for _, envID := range envPool {
@@ -846,6 +856,10 @@ func MigrateConfigClientKeysToServiceAccountsTx(ctx context.Context, tx *sql.Tx,
 			return nil, err
 		}
 		userIDs = append(userIDs, u)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

@@ -203,6 +203,9 @@ func (s Service) OwnedControlJobs(ctx context.Context, tx *sql.Tx, app string, r
 	if err != nil {
 		return nil, err
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	if len(jobs) > 1000 {
 		return nil, contract.ModelError("等待步骤的来源超过限制")
 	}
@@ -266,6 +269,10 @@ func FinishControlStep(ctx context.Context, tx *sql.Tx, app, id string, task con
 		}
 		logDoc["logId"] = logID
 		logs = append(logs, logDoc)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return "", err
 	}
 	if err := rows.Close(); err != nil {
 		return "", err

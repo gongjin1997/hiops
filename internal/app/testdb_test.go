@@ -89,6 +89,9 @@ func projectionServer(t *testing.T, options Options) (*Server, http.Handler) {
 				names = append(names, namespace)
 			}
 		}
+		if err = rows.Err(); err != nil {
+			t.Error(err)
+		}
 		if err = rows.Close(); err != nil {
 			t.Error(err)
 		}

@@ -137,6 +137,9 @@ func TestKittingVerifiedTargetAfterDisconnectAndParallelClaims(t *testing.T) {
 		}
 		targets[filepath.Base(source)] = "/target/" + target
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if err := rows.Close(); err != nil {
 		t.Fatal(err)
 	}

@@ -494,5 +494,6 @@ func (s *Service) listSanitizedEnvRegistries(ctx context.Context) []map[string]a
 			})
 		}
 	}
+	_ = rows.Err()
 	return out
 }

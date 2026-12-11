@@ -39,6 +39,9 @@ func partitions(t *testing.T, db *sql.DB) []string {
 		}
 		out = append(out, name)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return out
 }
 

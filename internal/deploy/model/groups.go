@@ -75,6 +75,9 @@ WHERE payload->>'appId'=$1 AND ($2='' OR id=$2)
 	if err != nil {
 		return contract.Reply{}, err
 	}
+	if err := rows.Err(); err != nil {
+		return contract.Reply{}, err
+	}
 	if in.String("id") != "" {
 		for _, group := range groups {
 			if family == contract.ModelGroupFamily {

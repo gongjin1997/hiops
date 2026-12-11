@@ -126,7 +126,7 @@ func TestEnvironmentBusinessAccessPolicies(t *testing.T) {
 	act("DELETE", "permmanager", httpx.PortalInput{"id": perm}, false)
 	act("DELETE", "authManager/delete", httpx.PortalInput{"permId": perm, "ids": []any{rule}}, true)
 	call("POST", httpx.LegacyPrefix+"/runtime/routerManage/list", httpx.PortalInput{}, viewer, 200)
-	rule = act("POST", "authManager/add", match, true)["id"]
+	act("POST", "authManager/add", match, true)
 	act("DELETE", "authManager/deleteApi", match, true)
 	readDict(200)
 	// All nine inherited writes use real concrete routes and share the native state.

@@ -454,6 +454,10 @@ func (s service) prevSpecificationByMapping(w http.ResponseWriter, r *http.Reque
 						"enableTag": et, "specificationType": st, "historyType": ht, "createdTime": wire.Date(ct),
 					})
 				}
+				if err := rows.Err(); err != nil {
+					rows.Close()
+					return wire.Result{}, err
+				}
 				rows.Close()
 			}
 			// Fallback to current enabled specifications if no history snapshot exists yet.
@@ -545,11 +549,17 @@ func (s service) queryExpansionIACTemplates(w http.ResponseWriter, r *http.Reque
 		if rows != nil {
 			for rows.Next() {
 				var svc, appID, tm string
-				if err := rows.Scan(&svc, &appID, &tm); err == nil {
-					if matchFilter(tm) || matchFilter(svc) {
-						addEntry(tm, svc, appID, tm, "service_catalog")
-					}
+				if err := rows.Scan(&svc, &appID, &tm); err != nil {
+					rows.Close()
+					return wire.Result{}, err
 				}
+				if matchFilter(tm) || matchFilter(svc) {
+					addEntry(tm, svc, appID, tm, "service_catalog")
+				}
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return wire.Result{}, err
 			}
 			rows.Close()
 		}
@@ -569,15 +579,24 @@ func (s service) queryExpansionIACTemplates(w http.ResponseWriter, r *http.Reque
  WHERE coalesce(payload->>'status','') <> '已停用'
    AND coalesce((payload->>'disabled')::boolean, false) = false
 ) t ORDER BY seq DESC LIMIT 200`)
-			if err == nil {
-				for docRows.Next() {
-					var name, appID, fam string
-					if err := docRows.Scan(&name, &appID, &fam); err == nil && matchFilter(name) {
-						addEntry(name, "", appID, name, fam)
-					}
-				}
-				docRows.Close()
+			if err != nil {
+				return wire.Result{}, err
 			}
+			for docRows.Next() {
+				var name, appID, fam string
+				if err := docRows.Scan(&name, &appID, &fam); err != nil {
+					docRows.Close()
+					return wire.Result{}, err
+				}
+				if matchFilter(name) {
+					addEntry(name, "", appID, name, fam)
+				}
+			}
+			if err := docRows.Err(); err != nil {
+				docRows.Close()
+				return wire.Result{}, err
+			}
+			docRows.Close()
 		}
 		sort.SliceStable(results, func(i, j int) bool {
 			return wire.Str(results[i]["templateName"]) < wire.Str(results[j]["templateName"])

@@ -998,13 +998,16 @@ func verifyJWKS(ctx context.Context, client *http.Client, jwksURI, alg, kid stri
 		if alg == "ES256" && k.Kty == "EC" && k.Crv == "P-256" && len(sig) == 64 {
 			xb, err1 := base64.RawURLEncoding.DecodeString(k.X)
 			yb, err2 := base64.RawURLEncoding.DecodeString(k.Y)
-			if err1 != nil || err2 != nil {
+			if err1 != nil || err2 != nil || len(xb) > 32 || len(yb) > 32 {
 				continue
 			}
-			pub := &ecdsa.PublicKey{
-				Curve: elliptic.P256(),
-				X:     new(big.Int).SetBytes(xb),
-				Y:     new(big.Int).SetBytes(yb),
+			var uncompressed [65]byte
+			uncompressed[0] = 0x04
+			copy(uncompressed[1+(32-len(xb)):33], xb)
+			copy(uncompressed[33+(32-len(yb)):65], yb)
+			pub, perr := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), uncompressed[:])
+			if perr != nil {
+				continue
 			}
 			rInt := new(big.Int).SetBytes(sig[:32])
 			sInt := new(big.Int).SetBytes(sig[32:])

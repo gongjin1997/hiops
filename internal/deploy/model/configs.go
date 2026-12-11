@@ -51,6 +51,9 @@ WHERE payload->>'appId'=$1
 	if err != nil {
 		return contract.Reply{}, err
 	}
+	if err := rows.Err(); err != nil {
+		return contract.Reply{}, err
+	}
 	for _, label := range labels {
 		delete(label, "configs")
 		if mode == "labels" {
@@ -63,6 +66,9 @@ WHERE payload->>'confId'=$1 ORDER BY payload->>'createdDate' DESC NULLS LAST,seq
 		}
 		configs, err := contract.ReadDocuments(values, "paramsId")
 		if err != nil {
+			return contract.Reply{}, err
+		}
+		if err := values.Err(); err != nil {
 			return contract.Reply{}, err
 		}
 		for _, cfg := range configs {
@@ -88,6 +94,9 @@ ORDER BY payload->>'createdDate' DESC NULLS LAST,sequence DESC`, contract.AppID(
 	}
 	groups, err := contract.ReadDocuments(rows, "groupId")
 	if err != nil {
+		return contract.Reply{}, err
+	}
+	if err := rows.Err(); err != nil {
 		return contract.Reply{}, err
 	}
 	return contract.Reply{Code: "200", Fields: contract.Document{"group": groups}}, nil

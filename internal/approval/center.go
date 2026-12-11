@@ -347,6 +347,10 @@ ORDER BY o.created_at DESC, o.id LIMIT 300`, project)
 		}
 		items = append(items, it)
 	}
+	if err := rRows.Err(); err != nil {
+		rRows.Close()
+		return nil, err
+	}
 	if err := rRows.Close(); err != nil {
 		return nil, err
 	}
@@ -404,6 +408,10 @@ ORDER BY p.updated_at DESC, p.id LIMIT 300`, project)
 			it.ActionNeeded = "none"
 		}
 		items = append(items, it)
+	}
+	if err := cRows.Err(); err != nil {
+		cRows.Close()
+		return nil, err
 	}
 	if err := cRows.Close(); err != nil {
 		return nil, err
@@ -466,6 +474,10 @@ ORDER BY r.created_at DESC, s.run_id, s.key LIMIT 300`, project)
 		}
 		items = append(items, it)
 	}
+	if err := fRows.Err(); err != nil {
+		fRows.Close()
+		return nil, err
+	}
 	if err := fRows.Close(); err != nil {
 		return nil, err
 	}
@@ -518,6 +530,10 @@ ORDER BY r.updated_at DESC, r.id LIMIT 300`, project)
 			it.ActionNeeded = "none"
 		}
 		items = append(items, it)
+	}
+	if err := iRows.Err(); err != nil {
+		iRows.Close()
+		return nil, err
 	}
 	if err := iRows.Close(); err != nil {
 		return nil, err
@@ -1101,6 +1117,11 @@ func (s *Service) handleListApprovalPolicies(w http.ResponseWriter, r *http.Requ
 			existing[canon] = ApprovalPolicyView{Operation: canon, Enabled: en, TTLHours: ttl, UpdatedBy: by, UpdatedAt: &ts}
 		}
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		httpx.InternalError(w, err)
+		return
+	}
 	rows.Close()
 
 	out := make([]ApprovalPolicyView, 0, len(AllHighRiskOperations))
@@ -1264,6 +1285,10 @@ FROM approval_notification_channels WHERE project_id=$1 ORDER BY kind, name`, pr
 		}
 		out = append(out, v)
 	}
+	if err := rows.Err(); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": out})
 }
 
@@ -1331,9 +1356,19 @@ func (s *Service) handleSaveApprovalChannels(w http.ResponseWriter, r *http.Requ
 	for prevRows.Next() {
 		var cid string
 		var enc []byte
-		if err := prevRows.Scan(&cid, &enc); err == nil && len(enc) > 0 {
+		if err := prevRows.Scan(&cid, &enc); err != nil {
+			prevRows.Close()
+			httpx.InternalError(w, err)
+			return
+		}
+		if len(enc) > 0 {
 			existingSecrets[cid] = enc
 		}
+	}
+	if err := prevRows.Err(); err != nil {
+		prevRows.Close()
+		httpx.InternalError(w, err)
+		return
 	}
 	prevRows.Close()
 
@@ -1418,9 +1453,17 @@ SELECT DISTINCT uid FROM (
 	var recipients []string
 	for rows.Next() {
 		var u string
-		if err := rows.Scan(&u); err == nil && u != "" {
+		if err := rows.Scan(&u); err != nil {
+			rows.Close()
+			return err
+		}
+		if u != "" {
 			recipients = append(recipients, u)
 		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
 	}
 	if err := rows.Close(); err != nil {
 		return err

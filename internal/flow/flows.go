@@ -634,6 +634,7 @@ func (s *Service) RunWorkflowReconciliation(ctx context.Context) {
 					batch = append(batch, k)
 				}
 			}
+			_ = rows.Err()
 			rows.Close()
 			for _, k := range batch {
 				if ctx.Err() != nil {

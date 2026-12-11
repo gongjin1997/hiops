@@ -81,6 +81,9 @@ WHERE family='dp_appmodel_t' AND (payload->>'appId'=$1 OR upper(payload->>'share
 	if err != nil {
 		return contract.Reply{}, err
 	}
+	if err := rows.Err(); err != nil {
+		return contract.Reply{}, err
+	}
 
 	related := map[string]contract.Document{}
 	for _, model := range models {
@@ -306,6 +309,9 @@ func (s Service) delete(r *http.Request, in contract.Document) (contract.Reply, 
 	}
 	removed, err := contract.ReadDocuments(rows, "amId")
 	if err != nil {
+		return contract.Reply{}, err
+	}
+	if err := rows.Err(); err != nil {
 		return contract.Reply{}, err
 	}
 	for _, model := range removed {

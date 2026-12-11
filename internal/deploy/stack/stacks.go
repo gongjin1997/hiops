@@ -363,6 +363,9 @@ func (s Service) listStacks(r *http.Request, in contract.Document, family, idKey
 		return contract.Reply{}, err
 	}
 	docs, err := contract.ReadDocuments(rows, idKey)
+	if err == nil {
+		err = rows.Err()
+	}
 	if family == contract.StackDataFamily {
 		for _, row := range docs {
 			delete(row, "stackConfigPendingId")

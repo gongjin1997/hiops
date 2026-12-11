@@ -50,7 +50,11 @@ LIMIT 10001`, app, parent, kind, name, source)
 	if err != nil {
 		return nil, err
 	}
-	return contract.ReadDocuments(rows, "sourceId")
+	docs, err := contract.ReadDocuments(rows, "sourceId")
+	if err != nil {
+		return nil, err
+	}
+	return docs, rows.Err()
 }
 
 func scopedMetadataTree(ctx context.Context, tx *sql.Tx, app string, rows []contract.Document, recursive bool, ancestors map[string]bool, visited *int) (contract.Document, error) {

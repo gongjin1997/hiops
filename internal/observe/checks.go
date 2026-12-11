@@ -313,9 +313,6 @@ func NormalizeAndValidateCheck(def *CheckDefinition, allowPending bool) error {
 		} else {
 			return &CheckValidationError{Message: pendingConfigReason(def.CheckType)}
 		}
-	} else if def.Status == CheckStatusPendingConfig {
-		// Configuration is still marked pending explicitly only if caller requested pending_config with empty target;
-		// once target is populated, allow keeping explicit pending_config if set or active otherwise.
 	}
 	return nil
 }

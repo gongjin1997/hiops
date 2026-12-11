@@ -95,6 +95,9 @@ func (s opsService) jobs(r *http.Request, v httpx.PortalViewer) (httpx.JSONMap, 
 		return nil, e
 	}
 	items, e := httpx.DecodeJSONRows(rows)
+	if e == nil {
+		e = rows.Err()
+	}
 	return httpx.Succeeded(httpx.JSONMap{"list": items, "total": total, "pageNum": page, "pageSize": size, "totalPage": pages}), e
 }
 func (s opsService) deploymentLogs(r *http.Request, v httpx.PortalViewer) (httpx.JSONMap, error) {
@@ -150,6 +153,9 @@ func (s opsService) deploymentLogs(r *http.Request, v httpx.PortalViewer) (httpx
 	if err != nil {
 		return nil, err
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	if httpx.StringVal(body["jobId"]) != "" {
 		for _, job := range entries {
 			if err := s.expandJob(r, v.App, job, map[string]bool{}); err != nil {
@@ -171,7 +177,11 @@ func (s opsService) related(r *http.Request, app, family, key, value string) ([]
 	if err != nil {
 		return nil, err
 	}
-	return httpx.DecodeJSONRows(rows)
+	items, err := httpx.DecodeJSONRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	return items, rows.Err()
 }
 func secretTag(s string) bool {
 	s = strings.ToLower(s)

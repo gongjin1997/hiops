@@ -157,7 +157,9 @@ func TestDurablePackageChecksAndBoundRepositoryCopy(t *testing.T) {
 		t.Fatal("source checks not queued")
 	}
 	call("POST", wire.RuleFoundationPrefix+"update", wire.Object{"id": version, "version": "3", "pathPrefix": "revised"}, false)
-	if !work() || !work() || work() {
+	firstRun := work()
+	secondRun := work()
+	if !firstRun || !secondRun || work() {
 		t.Fatal("check count")
 	}
 	if res := stats("checkstatus"); res["exist"] != float64(1) || res["unexist"] != float64(1) {
@@ -192,7 +194,9 @@ func TestDurablePackageChecksAndBoundRepositoryCopy(t *testing.T) {
 	files["/origin/missing.bin"] = payload
 	mu.Unlock()
 	call("POST", wire.RuleFoundationPrefix+"copy", wire.Object{"versionId": version, "data": rows}, true)
-	if !work() || !work() || work() {
+	firstRetry := work()
+	secondRetry := work()
+	if !firstRetry || !secondRetry || work() {
 		t.Fatal("copy retry count")
 	}
 	status = call("GET", statusURL+version, nil, true)["data"].(map[string]any)

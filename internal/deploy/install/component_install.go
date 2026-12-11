@@ -105,6 +105,9 @@ func UpdateIACJobAggregate(ctx context.Context, tx *sql.Tx, app, id string) erro
 	if err != nil {
 		return err
 	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
 	state, counts, outputs := "running", map[string]int{}, contract.Document{}
 	for _, sub := range members {
 		status := sub.String("status")

@@ -65,6 +65,9 @@ func ReadExportConfig(ctx context.Context, tx *sql.Tx, app, id string) (json.Raw
 	if err != nil {
 		return nil, err
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	if len(configs) > 1000 {
 		return nil, contract.ModelError("默认配置标签参数数量超过限制")
 	}

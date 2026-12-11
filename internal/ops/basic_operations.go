@@ -81,7 +81,11 @@ func (s opsService) dictionaryRows(r *http.Request, condition string) ([]httpx.J
 	if err != nil {
 		return nil, err
 	}
-	return httpx.DecodeJSONRows(rows)
+	items, err := httpx.DecodeJSONRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	return items, rows.Err()
 }
 func (s opsService) productDictionary(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.authorize(w, r, false); !ok {

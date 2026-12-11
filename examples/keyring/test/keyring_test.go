@@ -155,6 +155,9 @@ func TestRotateRewrapsEverythingAndResumes(t *testing.T) {
 		}
 		seen++
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if seen != len(want) {
 		t.Fatalf("saw %d rows, want %d", seen, len(want))
 	}

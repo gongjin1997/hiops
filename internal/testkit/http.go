@@ -54,6 +54,7 @@ func FreshDB(t testing.TB, dsn string) *sql.DB {
 						namespaces = append(namespaces, ns)
 					}
 				}
+				_ = rows.Err()
 				_ = rows.Close()
 				for _, ns := range namespaces {
 					_, _ = admin.Exec("DROP SCHEMA IF EXISTS " + pq.QuoteIdentifier(ns) + " CASCADE")
