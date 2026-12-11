@@ -82,7 +82,7 @@ export HIOPS_TEST_CATALOG_DSN="$HIOPS_TEST_DATABASE_URL" HIOPS_TEST_RELEASE_DSN=
 # The platform package runs its PostgreSQL and real-process cases twice under race instrumentation.
 # Launcher-only HIOPS_* variables must not leak into go test processes where conf.Load rejects unknown HIOPS_* keys.
 env -u HIOPS_STATE_DIR -u HIOPS_PORT -u HIOPS_DB_PORT -u HIOPS_ADMIN_PASSWORD -u HIOPS_DELIVERY_KIT_ROOT -u HIOPS_UI_CATALOG_VERSION -u HIOPS_TEST_URL -u HIOPS_TEST_SCREENSHOTS \
- go test -race -count=2 -timeout=45m -json ./... > "$verify_dir/go.jsonl" || { python3 - "$verify_dir/go.jsonl" <<'PY'
+ go test -p 1 -race -count=2 -timeout=45m -json ./... > "$verify_dir/go.jsonl" || { python3 - "$verify_dir/go.jsonl" <<'PY'
 import json,sys
 records=[json.loads(line) for line in open(sys.argv[1])]
 failed={(entry.get('Package'),entry.get('Test')) for entry in records if entry.get('Action')=='fail'}
