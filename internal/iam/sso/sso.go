@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	auditpkg "hiops/internal/audit"
@@ -903,7 +904,7 @@ func verifyOIDCIDToken(ctx context.Context, client *http.Client, rawToken, expec
 		if jwksURI == "" {
 			return nil, errors.New("missing jwks_uri")
 		}
-		if err := verifyJWKS(ctx, client, jwksURI, expectedAlg, hdr.Kid, signingInput, sigBytes); err != nil {
+		if err := VerifyJWKS(ctx, client, jwksURI, expectedAlg, hdr.Kid, signingInput, sigBytes); err != nil {
 			return nil, err
 		}
 	}
@@ -957,27 +958,51 @@ type jwkKey struct {
 	Y   string `json:"y"`
 }
 
-func verifyJWKS(ctx context.Context, client *http.Client, jwksURI, alg, kid string, signingInput, sig []byte) error {
+type jwksCacheEntry struct {
+	keys        []jwkKey
+	fetchedAt   time.Time
+	lastRefresh time.Time
+}
+
+var (
+	jwksCacheMu     sync.RWMutex
+	jwksCache       = map[string]jwksCacheEntry{}
+	jwksCacheTTL    = 5 * time.Minute
+	jwksRefreshWait = 30 * time.Second
+)
+
+// ResetJWKSCacheForTest clears cached JWKS entries (intended for tests).
+func ResetJWKSCacheForTest() {
+	jwksCacheMu.Lock()
+	jwksCache = map[string]jwksCacheEntry{}
+	jwksCacheMu.Unlock()
+}
+
+func fetchJWKS(ctx context.Context, client *http.Client, jwksURI string) ([]jwkKey, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, jwksURI, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("fetch jwks: %w", err)
+		return nil, fmt.Errorf("fetch jwks: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("jwks returned %d", resp.StatusCode)
+		return nil, fmt.Errorf("jwks returned %d", resp.StatusCode)
 	}
 	var set struct {
 		Keys []jwkKey `json:"keys"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&set); err != nil {
-		return err
+		return nil, err
 	}
+	return set.Keys, nil
+}
+
+func verifySignatureWithKeys(keys []jwkKey, alg, kid string, signingInput, sig []byte) bool {
 	sum := sha256.Sum256(signingInput)
-	for _, k := range set.Keys {
+	for _, k := range keys {
 		if kid != "" && k.Kid != "" && k.Kid != kid {
 			continue
 		}
@@ -992,7 +1017,7 @@ func verifyJWKS(ctx context.Context, client *http.Client, jwksURI, alg, kid stri
 				E: int(new(big.Int).SetBytes(eb).Int64()),
 			}
 			if rsa.VerifyPKCS1v15(pub, crypto.SHA256, sum[:], sig) == nil {
-				return nil
+				return true
 			}
 		}
 		if alg == "ES256" && k.Kty == "EC" && k.Crv == "P-256" && len(sig) == 64 {
@@ -1012,9 +1037,44 @@ func verifyJWKS(ctx context.Context, client *http.Client, jwksURI, alg, kid stri
 			rInt := new(big.Int).SetBytes(sig[:32])
 			sInt := new(big.Int).SetBytes(sig[32:])
 			if ecdsa.Verify(pub, sum[:], rInt, sInt) {
-				return nil
+				return true
 			}
 		}
+	}
+	return false
+}
+
+// VerifyJWKS verifies a JWT signature against jwksURI using an in-memory TTL cache
+// with rate-limited refresh on unknown/rotated key IDs.
+func VerifyJWKS(ctx context.Context, client *http.Client, jwksURI, alg, kid string, signingInput, sig []byte) error {
+	now := time.Now()
+	jwksCacheMu.RLock()
+	entry, cached := jwksCache[jwksURI]
+	jwksCacheMu.RUnlock()
+
+	if cached && now.Sub(entry.fetchedAt) < jwksCacheTTL {
+		if verifySignatureWithKeys(entry.keys, alg, kid, signingInput, sig) {
+			return nil
+		}
+		// Unknown or rotated kid: rate-limit forced refresh to avoid hammering IdP.
+		if now.Sub(entry.lastRefresh) < jwksRefreshWait {
+			return errors.New("signature verification failed against jwks")
+		}
+	}
+
+	keys, err := fetchJWKS(ctx, client, jwksURI)
+	if err != nil {
+		return err
+	}
+	jwksCacheMu.Lock()
+	if len(jwksCache) >= 64 {
+		jwksCache = map[string]jwksCacheEntry{}
+	}
+	jwksCache[jwksURI] = jwksCacheEntry{keys: keys, fetchedAt: now, lastRefresh: now}
+	jwksCacheMu.Unlock()
+
+	if verifySignatureWithKeys(keys, alg, kid, signingInput, sig) {
+		return nil
 	}
 	return errors.New("signature verification failed against jwks")
 }

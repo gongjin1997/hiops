@@ -69,7 +69,9 @@ type AdminInitResult struct {
 // AdminInitAccount creates the first platform administrator for a fresh installation
 // (方案 10.2 / P4-18) with a randomly generated password and must_change_password=true.
 // It refuses to overwrite if any active local administrator already exists.
-func AdminInitAccount(ctx context.Context, db *sql.DB, username, displayName, installedProject string) (AdminInitResult, error) {
+// Optional beforeCommit hooks run with the plaintext password right before committing
+// so callers can persist the password file atomically and abort the DB transaction on I/O failure.
+func AdminInitAccount(ctx context.Context, db *sql.DB, username, displayName, installedProject string, beforeCommit ...func(password string) error) (AdminInitResult, error) {
 	username = strings.TrimSpace(username)
 	if username == "" {
 		username = "admin"
@@ -148,6 +150,13 @@ VALUES($1, $2, $3, $4, true, 'active', true, now())`, adminID, username, display
 	}); err != nil {
 		return AdminInitResult{}, err
 	}
+	for _, hook := range beforeCommit {
+		if hook != nil {
+			if err := hook(rawPass); err != nil {
+				return AdminInitResult{}, err
+			}
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return AdminInitResult{}, err
 	}
@@ -165,7 +174,8 @@ type AdminResetPasswordResult struct {
 // AdminResetPassword resets a local user's password to a strong random password,
 // forces password change on next login, unlocks any lockout state, revokes all active
 // sessions, and writes a signed platform audit record (方案 3.1 / P4-18).
-func AdminResetPassword(ctx context.Context, db *sql.DB, username string) (AdminResetPasswordResult, error) {
+// Optional beforeCommit hooks run with the plaintext password right before committing.
+func AdminResetPassword(ctx context.Context, db *sql.DB, username string, beforeCommit ...func(password string) error) (AdminResetPasswordResult, error) {
 	username = strings.TrimSpace(username)
 	if username == "" {
 		return AdminResetPasswordResult{}, errors.New("请指定 --username 参数")
@@ -232,6 +242,13 @@ WHERE id=$1`, userID, hash); err != nil {
 		Detail:       map[string]any{"username": actualUsername, "revokedSessions": revoked, "mustChangePassword": true},
 	}); err != nil {
 		return AdminResetPasswordResult{}, err
+	}
+	for _, hook := range beforeCommit {
+		if hook != nil {
+			if err := hook(rawPass); err != nil {
+				return AdminResetPasswordResult{}, err
+			}
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return AdminResetPasswordResult{}, err

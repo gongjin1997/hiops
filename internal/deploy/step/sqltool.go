@@ -338,7 +338,7 @@ func (s Service) planSQLToolStep(ctx context.Context, tx *sql.Tx, work runconfig
 }
 
 func (s Service) loadSQLToolSource(ctx context.Context, tx *sql.Tx, app, sqlFile string) (string, error) {
-	if strings.Contains(sqlFile, "..") || strings.ContainsRune(sqlFile, '\x00') {
+	if sqlstep.HasParentPathSegment(sqlFile) {
 		return "", errors.New("sqlFile 路径包含非法目录跳转")
 	}
 	// 1. S3/object-store reference (s3://bucket/key, legacy scheme, or size:md5:S3File:key)

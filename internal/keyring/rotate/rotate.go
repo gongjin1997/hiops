@@ -1026,13 +1026,14 @@ type VerifyFailure struct {
 
 // VerifyReport summarizes full-database credential decryption verification (P4-18).
 type VerifyReport struct {
-	ActiveKeyID  string          `json:"activeKeyId"`
-	TotalChecked int64           `json:"totalChecked"`
-	ActiveCount  int64           `json:"activeCount"`
-	LegacyCount  int64           `json:"legacyCount"`
-	FailedCount  int64           `json:"failedCount"`
-	Stores       []StoreCount    `json:"stores"`
-	Failures     []VerifyFailure `json:"failures,omitempty"`
+	ActiveKeyID        string           `json:"activeKeyId"`
+	TotalChecked       int64            `json:"totalChecked"`
+	ActiveCount        int64            `json:"activeCount"`
+	LegacyCount        int64            `json:"legacyCount"`
+	FailedCount        int64            `json:"failedCount"`
+	InFlightWorkInputs map[string]int64 `json:"inFlightWorkInputs,omitempty"`
+	Stores             []StoreCount     `json:"stores"`
+	Failures           []VerifyFailure  `json:"failures,omitempty"`
 }
 
 func (r VerifyReport) OK() bool { return r.FailedCount == 0 }

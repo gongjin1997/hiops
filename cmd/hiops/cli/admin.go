@@ -9,7 +9,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"hiops/internal/app"
@@ -89,21 +91,60 @@ func writeProtectedPasswordFile(path, password string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return fmt.Errorf("创建口令文件目录失败: %w", err)
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("拒绝写入符号链接路径 %s", path)
+		}
+		return fmt.Errorf("受保护口令文件已存在，请先移除或指定新路径: %s", path)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("检查口令文件路径失败: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
-		return fmt.Errorf("写入受保护口令文件失败: %w", err)
+		return fmt.Errorf("创建受保护口令文件失败: %w", err)
 	}
 	if err := f.Chmod(0600); err != nil {
 		_ = f.Close()
+		_ = os.Remove(path)
 		return fmt.Errorf("设置口令文件权限 0600 失败: %w", err)
 	}
 	_, writeErr := io.WriteString(f, password+"\n")
+	syncErr := f.Sync()
 	closeErr := f.Close()
 	if writeErr != nil {
+		_ = os.Remove(path)
 		return fmt.Errorf("写入受保护口令文件失败: %w", writeErr)
 	}
+	if syncErr != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("落盘受保护口令文件失败: %w", syncErr)
+	}
 	if closeErr != nil {
+		_ = os.Remove(path)
 		return fmt.Errorf("关闭受保护口令文件失败: %w", closeErr)
+	}
+	return nil
+}
+
+func checkSchemaUpToDate(ctx context.Context, db *sql.DB) error {
+	migs := app.SchemaMigrations()
+	want := migs[len(migs)-1].Version
+	var hasTable bool
+	if err := db.QueryRowContext(ctx, `SELECT to_regclass('store_schema_versions') IS NOT NULL`).Scan(&hasTable); err != nil {
+		return fmt.Errorf("检查数据库迁移版本失败: %w", err)
+	}
+	if !hasTable {
+		return fmt.Errorf("数据库尚未初始化（缺少 store_schema_versions，需要迁移至 v%d），请先执行迁移后再轮换凭据密钥", want)
+	}
+	var current int
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM store_schema_versions`).Scan(&current); err != nil {
+		return fmt.Errorf("读取当前数据库迁移版本失败: %w", err)
+	}
+	if current < want {
+		return fmt.Errorf("当前数据库架构版本为 v%d，低于当前程序要求的 v%d，请先完成数据库迁移后再轮换凭据密钥", current, want)
+	}
+	if current > want {
+		return fmt.Errorf("当前数据库架构版本为 v%d，高于当前程序支持的版本 v%d，请使用匹配版本的程序执行轮换", current, want)
 	}
 	return nil
 }
@@ -148,11 +189,18 @@ func runAdminInit(args []string, stdout io.Writer) error {
 		return err
 	}
 	audit.SetActiveAuditSigner(auditSigner)
-	res, err := iam.AdminInitAccount(ctx, db, username, displayName, strings.TrimSpace(cfg.Transition.InstalledEnvironment))
+	wroteFile := false
+	res, err := iam.AdminInitAccount(ctx, db, username, displayName, strings.TrimSpace(cfg.Transition.InstalledEnvironment), func(pw string) error {
+		if err := writeProtectedPasswordFile(passwordFile, pw); err != nil {
+			return err
+		}
+		wroteFile = true
+		return nil
+	})
 	if err != nil {
-		return err
-	}
-	if err := writeProtectedPasswordFile(passwordFile, res.Password); err != nil {
+		if wroteFile {
+			_ = os.Remove(passwordFile)
+		}
 		return err
 	}
 	_, err = fmt.Fprintf(stdout, "已初始化平台管理员账号 username=%s id=%s，随机初始口令已写入受保护文件 %s（0600，首次登录必须修改口令）\n",
@@ -193,11 +241,18 @@ func runAdminResetPassword(args []string, stdout io.Writer) error {
 		return err
 	}
 	audit.SetActiveAuditSigner(auditSigner)
-	res, err := iam.AdminResetPassword(ctx, db, username)
+	wroteFile := false
+	res, err := iam.AdminResetPassword(ctx, db, username, func(pw string) error {
+		if err := writeProtectedPasswordFile(passwordFile, pw); err != nil {
+			return err
+		}
+		wroteFile = true
+		return nil
+	})
 	if err != nil {
-		return err
-	}
-	if err := writeProtectedPasswordFile(passwordFile, res.Password); err != nil {
+		if wroteFile {
+			_ = os.Remove(passwordFile)
+		}
 		return err
 	}
 	_, err = fmt.Fprintf(stdout, "已重置账号 username=%s id=%s 的口令并吊销 %d 个会话，新口令已写入受保护文件 %s（0600，下次登录必须修改口令）\n",
@@ -244,7 +299,10 @@ func runAdminKeyRotate(args []string, stdout io.Writer) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	if err := app.MigrateSchema(ctx, db, strings.TrimSpace(cfg.Transition.InstalledEnvironment)); err != nil {
+	if err := checkSchemaUpToDate(ctx, db); err != nil {
+		return err
+	}
+	if err := audit.InitAuditStorage(ctx, db); err != nil {
 		return err
 	}
 	audit.SetActiveAuditSigner(auditSigner)
@@ -341,6 +399,22 @@ func runAdminVerify(args []string, stdout io.Writer) error {
 		credReport.ActiveKeyID, credReport.TotalChecked, credReport.ActiveCount, credReport.LegacyCount, credReport.FailedCount)
 	for _, f := range credReport.Failures {
 		_, _ = fmt.Fprintf(stdout, "    [失败] [%s] %s row=%s owner=%s: %s\n", f.Scope, f.Store, f.RowID, f.Owner, f.Error)
+	}
+	var inFlightTotal int64
+	if len(credReport.InFlightWorkInputs) > 0 {
+		keys := make([]string, 0, len(credReport.InFlightWorkInputs))
+		for k, n := range credReport.InFlightWorkInputs {
+			keys = append(keys, k)
+			inFlightTotal += n
+		}
+		sort.Strings(keys)
+		parts := make([]string, 0, len(keys))
+		for _, k := range keys {
+			parts = append(parts, fmt.Sprintf("%s=%d", k, credReport.InFlightWorkInputs[k]))
+		}
+		_, _ = fmt.Fprintf(stdout, "  在途加密暂存任务: total=%d (%s)（移除旧密钥前请确认在途任务为 0）\n", inFlightTotal, strings.Join(parts, ", "))
+	} else {
+		_, _ = fmt.Fprintf(stdout, "  在途加密暂存任务: total=0\n")
 	}
 	_, _ = fmt.Fprintf(stdout, "  平台审计 (audit_platform_logs): total=%d verified=%d unsigned=%d invalid=%d\n",
 		auditReport.Platform.Total, auditReport.Platform.Verified, auditReport.Platform.Unsigned, auditReport.Platform.Invalid)

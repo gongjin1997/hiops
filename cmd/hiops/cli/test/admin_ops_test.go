@@ -191,7 +191,27 @@ func TestAdminInitAndResetPasswordEndToEndPostgres(t *testing.T) {
 		t.Fatalf("expected 1 active session before reset, got %d err=%v", sessionCount, err)
 	}
 
-	// 4. Reset password via hiops admin reset-password; sessions must be revoked and new password works.
+	// 4. Symlink password-file must be rejected BEFORE mutating DB or revoking sessions!
+	symlinkTarget := filepath.Join(dir, "innocent-target.txt")
+	if err := os.WriteFile(symlinkTarget, []byte("do-not-overwrite"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	symlinkPath := filepath.Join(dir, "reset-link.pass")
+	if err := os.Symlink(symlinkTarget, symlinkPath); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := cli.Run([]string{"admin", "reset-password", "--config", cfgPath, "--username", "admin", "--password-file", symlinkPath}, &out); err == nil {
+		t.Fatal("expected admin reset-password to reject symlink password-file")
+	}
+	if raw, _ := os.ReadFile(symlinkTarget); string(raw) != "do-not-overwrite" {
+		t.Fatalf("symlink target was clobbered: %q", string(raw))
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM iam_sessions WHERE user_id='initial-admin'`).Scan(&sessionCount); err != nil || sessionCount != 1 {
+		t.Fatalf("expected session untouched after failed password-file write, got %d err=%v", sessionCount, err)
+	}
+
+	// 5. Reset password via hiops admin reset-password; sessions must be revoked and new password works.
 	resetPwFile := filepath.Join(dir, "reset-admin.pass")
 	out.Reset()
 	if err := cli.Run([]string{"admin", "reset-password", "--config", cfgPath, "--username", "admin", "--password-file", resetPwFile}, &out); err != nil {

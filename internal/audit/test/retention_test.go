@@ -1,6 +1,7 @@
 package audit_test
 
 import (
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -246,6 +247,7 @@ WHERE c.relname = 'audit_platform_logs_y2025m03'`).Scan(&detachPending); err != 
 	if err := tx1.Commit(); err != nil {
 		t.Fatal(err)
 	}
+	auditpkg.AuditPartitionLockTimeout = 5 * time.Second
 	res2, err := auditpkg.PurgeExpiredAuditPartitions(ctx, db, 180, now)
 	if err != nil {
 		t.Fatalf("second PurgeExpiredAuditPartitions (FINALIZE) failed: %v", err)
@@ -372,5 +374,64 @@ END $$;
 		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE action='audit.partition.purge' AND resource_id=$1`, part).Scan(&count); err != nil || count != 1 {
 			t.Fatalf("expected exactly 1 audit.partition.purge row for %s (no missing, no duplicate), got %d err=%v", part, count, err)
 		}
+	}
+}
+
+func TestVerifyAllAuditTablesFlagsUnsignedAfterSigningEnabledPostgres(t *testing.T) {
+	db := testkit.Postgres(t)
+	ctx := t.Context()
+	if _, err := db.ExecContext(ctx, `
+CREATE OR REPLACE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+ RAISE EXCEPTION 'immutable';
+END $$;
+`+auditpkg.UnifiedAuditSchema+"\n"+auditpkg.PartitionRetentionSchema+"\n"+auditpkg.SignKeyIDSchema); err != nil {
+		t.Fatal(err)
+	}
+	if err := auditpkg.InitAuditStorage(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+
+	signer, err := auditpkg.ParseAuditSigner("verify-post-enable-secret", false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	auditpkg.SetActiveAuditSigner(signer)
+	t.Cleanup(func() { auditpkg.SetActiveAuditSigner(nil) })
+
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if err := auditpkg.EnsureUpcomingAuditPartitions(ctx, db, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Pre-signing historical unsigned row (before any signed row): stays Unsigned (not Invalid).
+	if _, err := db.ExecContext(ctx, `INSERT INTO audit_platform_logs(occurred_at,actor_type,actor_id,actor_name,action,resource_type,resource_id,outcome,detail,signature,sign_algorithm)
+ VALUES($1,'system','legacy','legacy','legacy.event','system','1','success','{}'::jsonb,'abc','SHA256')`, now.Add(-2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	// 2. Signed row written after signing enabled.
+	if err := auditpkg.RecordPlatform(ctx, db, auditpkg.Event{
+		ActorType: "user", ActorID: "u1", Action: "system.settings.update", ResourceType: "settings", ResourceID: "s1", Outcome: "success",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rep1, err := auditpkg.VerifyAllAuditTables(ctx, db, signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep1.Platform.Unsigned != 1 || rep1.Platform.Verified != 1 || rep1.Platform.Invalid != 0 || rep1.HasInvalid() {
+		t.Fatalf("expected 1 historical unsigned + 1 verified + 0 invalid, got %+v", rep1.Platform)
+	}
+
+	// 3. Unsigned row inserted AFTER signing was already active: must be flagged Invalid!
+	if _, err := db.ExecContext(ctx, `INSERT INTO audit_platform_logs(occurred_at,actor_type,actor_id,actor_name,action,resource_type,resource_id,outcome,detail,signature,sign_algorithm)
+ VALUES($1,'system','rogue','rogue','rogue.bypass','system','2','success','{}'::jsonb,'','SHA256')`, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	rep2, err := auditpkg.VerifyAllAuditTables(ctx, db, signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep2.HasInvalid() || rep2.Platform.Invalid != 1 || !strings.Contains(rep2.Platform.FirstFailure, "启用审计签名后出现未签名记录") {
+		t.Fatalf("expected post-signing unsigned row to be flagged invalid, got %+v", rep2.Platform)
 	}
 }

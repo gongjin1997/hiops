@@ -1189,7 +1189,6 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 			}
 			return scoped.DB, scoped.LegacyAppID(), cleanup, nil
 		},
-		AuditPlatformEvent: s.auditPlatformEvent,
 	}.RegisterRoutes(m)
 	apicall.APIService{
 		Routes:            s.routes,

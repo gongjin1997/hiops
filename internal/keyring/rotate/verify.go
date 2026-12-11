@@ -526,6 +526,40 @@ WHERE key_value IS NOT NULL AND left(key_value, $1) = $2 ORDER BY id`, len(prefi
 			record(scopeName, "config_client", c, a, l, fails)
 		}
 
+		// 14. Report counts of in-flight encrypted work-input rows (P4-18 suggestion 1a).
+		countInFlight := func(label, table, query string) error {
+			ok, err := tableExists(ctx, tx, table)
+			if err != nil || !ok {
+				return err
+			}
+			var n int64
+			if err := tx.QueryRowContext(ctx, query).Scan(&n); err != nil {
+				return err
+			}
+			if n > 0 {
+				if report.InFlightWorkInputs == nil {
+					report.InFlightWorkInputs = map[string]int64{}
+				}
+				report.InFlightWorkInputs[label] += n
+			}
+			return nil
+		}
+		if err := countInFlight("delivery_template_works", "delivery_template_works",
+			`SELECT count(*) FROM delivery_template_works WHERE state IN ('queued','snapshot_queued','running','snapshot_running')`); err != nil {
+			_ = tx.Rollback()
+			return report, err
+		}
+		if err := countInFlight("deploy_runtime_work", "deploy_stacks",
+			`SELECT count(*) FROM deploy_stacks WHERE payload ? 'pending_request' OR (coalesce(payload->>'runtimeGlobalWork','')='true' AND lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','dispatching','unconfirmed'))`); err != nil {
+			_ = tx.Rollback()
+			return report, err
+		}
+		if err := countInFlight("deploy_stack_config_works", "deploy_stack_config_works",
+			`SELECT count(*) FROM deploy_stack_config_works WHERE lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','dispatching','unconfirmed')`); err != nil {
+			_ = tx.Rollback()
+			return report, err
+		}
+
 		_ = tx.Rollback()
 	}
 

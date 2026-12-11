@@ -221,3 +221,43 @@ func TestApplyRespectsLockTimeoutAndStatementTimeout(t *testing.T) {
 		t.Fatalf("expected ErrStatementTimeout on slow statement, got %v", err)
 	}
 }
+
+func TestRejectTransactionControlAndDotDotFilename(t *testing.T) {
+	for _, bad := range []string{
+		"BEGIN",
+		"  -- comment\nCOMMIT",
+		"/* block */ ROLLBACK",
+		"START TRANSACTION",
+		"SAVEPOINT sp1",
+		"RELEASE SAVEPOINT sp1",
+		"END",
+		"PREPARE TRANSACTION 'tx1'",
+	} {
+		if err := sqlstep.RejectTransactionControlStatements([]string{"SELECT 1", bad}); !errors.Is(err, sqlstep.ErrTransactionControl) {
+			t.Fatalf("expected ErrTransactionControl for %q, got %v", bad, err)
+		}
+	}
+	for _, okStmt := range []string{
+		"DO $$ BEGIN PERFORM 1; END $$",
+		"CREATE TABLE t_begin_test (id int)",
+		"/* leading */ INSERT INTO t VALUES (1)",
+	} {
+		if err := sqlstep.RejectTransactionControlStatements([]string{okStmt}); err != nil {
+			t.Fatalf("unexpected rejection for %q: %v", okStmt, err)
+		}
+	}
+
+	kit := t.TempDir()
+	if err := os.WriteFile(filepath.Join(kit, "v1..2.sql"), []byte("SELECT 1;"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := sqlstep.ReadKitFile(kit, "v1..2.sql", 1024)
+	if err != nil || string(data) != "SELECT 1;" {
+		t.Fatalf("expected filename v1..2.sql to be allowed, got data=%q err=%v", string(data), err)
+	}
+	for _, badPath := range []string{"../secret.sql", "sub/../secret.sql", `sub\..\secret.sql`} {
+		if _, err := sqlstep.ReadKitFile(kit, badPath, 1024); err == nil {
+			t.Fatalf("expected parent traversal path %q to be rejected", badPath)
+		}
+	}
+}

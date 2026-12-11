@@ -107,7 +107,7 @@ func parseAuditFilter(w http.ResponseWriter, r *http.Request) (auditFilter, bool
 	return f, true
 }
 
-func queryAuditTable(ctx context.Context, db *sql.DB, scope, projectID string, f auditFilter) ([]UnifiedAuditEntry, bool, int64, error) {
+func queryAuditTable(ctx context.Context, db *sql.DB, scope, projectID string, f auditFilter) ([]UnifiedAuditEntry, bool, int64, bool, error) {
 	keyIDExpr := "''::text"
 	if auditSignKeyIDColumnPresent.Load() {
 		keyIDExpr = "coalesce(e.sign_key_id,'')"
@@ -163,9 +163,17 @@ func queryAuditTable(ctx context.Context, db *sql.DB, scope, projectID string, f
 	}
 
 	whereSQL := strings.Join(conds, " AND ")
+	const auditCountCap int64 = 10000
 	var total int64
-	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM "+table+" e LEFT JOIN iam_users u ON u.id=e.actor_id WHERE "+whereSQL, args...).Scan(&total); err != nil {
-		return nil, false, 0, err
+	var totalCapped bool
+	if f.Before == 0 {
+		if err := db.QueryRowContext(ctx, fmt.Sprintf("SELECT count(*) FROM (SELECT 1 FROM %s e LEFT JOIN iam_users u ON u.id=e.actor_id WHERE %s LIMIT %d) sub", table, whereSQL, auditCountCap+1), args...).Scan(&total); err != nil {
+			return nil, false, 0, false, err
+		}
+		if total > auditCountCap {
+			total = auditCountCap
+			totalCapped = true
+		}
 	}
 
 	pageConds := append([]string(nil), conds...)
@@ -178,7 +186,7 @@ func queryAuditTable(ctx context.Context, db *sql.DB, scope, projectID string, f
 	query := fmt.Sprintf("SELECT %s FROM %s e LEFT JOIN iam_users u ON u.id=e.actor_id WHERE %s ORDER BY e.occurred_at DESC, e.id DESC LIMIT $%d", selectCols, table, strings.Join(pageConds, " AND "), len(pageArgs))
 	rows, err := db.QueryContext(ctx, query, pageArgs...)
 	if err != nil {
-		return nil, false, 0, err
+		return nil, false, 0, false, err
 	}
 	defer rows.Close()
 
@@ -189,7 +197,7 @@ func queryAuditTable(ctx context.Context, db *sql.DB, scope, projectID string, f
 		if err = rows.Scan(&e.ID, &e.ProjectID, &e.OccurredAt, &e.ActorType, &e.ActorID, &e.ActorName,
 			&e.Action, &e.ResourceType, &e.ResourceID, &e.Outcome, &e.SourceIP, &e.RequestID,
 			&detailRaw, &e.Signature, &e.SignAlgorithm, &e.SignKeyID); err != nil {
-			return nil, false, 0, err
+			return nil, false, 0, false, err
 		}
 		if len(detailRaw) > 0 {
 			_ = json.Unmarshal(detailRaw, &e.Detail)
@@ -202,13 +210,13 @@ func queryAuditTable(ctx context.Context, db *sql.DB, scope, projectID string, f
 		items = append(items, e)
 	}
 	if err = rows.Err(); err != nil {
-		return nil, false, 0, err
+		return nil, false, 0, false, err
 	}
 	hasMore := len(items) > f.Limit
 	if hasMore {
 		items = items[:f.Limit]
 	}
-	return items, hasMore, total, nil
+	return items, hasMore, total, totalCapped, nil
 }
 
 // ListPlatformAuditLogs handles GET /api/v1/system/audit-logs.
@@ -220,16 +228,20 @@ func (s SearchService) ListPlatformAuditLogs(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	items, hasMore, total, err := queryAuditTable(r.Context(), s.DB, "platform", "", f)
+	items, hasMore, total, totalCapped, err := queryAuditTable(r.Context(), s.DB, "platform", "", f)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"items":   items,
 		"hasMore": hasMore,
 		"total":   total,
-	})
+	}
+	if totalCapped {
+		resp["totalCapped"] = true
+	}
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
 // ListEnvAuditLogs handles GET /api/v1/environments/{project}/audit-logs.
@@ -242,14 +254,18 @@ func (s SearchService) ListEnvAuditLogs(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	project := r.PathValue("project")
-	items, hasMore, total, err := queryAuditTable(r.Context(), s.DB, "environment", project, f)
+	items, hasMore, total, totalCapped, err := queryAuditTable(r.Context(), s.DB, "environment", project, f)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"items":   items,
 		"hasMore": hasMore,
 		"total":   total,
-	})
+	}
+	if totalCapped {
+		resp["totalCapped"] = true
+	}
+	httpx.WriteJSON(w, http.StatusOK, resp)
 }

@@ -67,6 +67,8 @@ FROM %s ORDER BY id ASC`, projExpr, keyIDExpr, table)
 		return out, err
 	}
 	defer rows.Close()
+	seenSigned := false
+	signerEnabled := signer != nil && len(signer.KeyIDs()) > 0
 	for rows.Next() {
 		var e UnifiedAuditEntry
 		var detailRaw []byte
@@ -84,10 +86,25 @@ FROM %s ORDER BY id ASC`, projExpr, keyIDExpr, table)
 		out.Total++
 		switch VerifyEntryStatusWithSigner(scope, e, signer) {
 		case VerifyStatusVerified:
+			seenSigned = true
 			out.Verified++
 		case VerifyStatusUnsigned:
-			out.Unsigned++
+			if signerEnabled && seenSigned {
+				// Unsigned row appearing after audit signing was already active indicates tampering or trigger bypass.
+				out.Invalid++
+				if len(out.InvalidIDs) < 10 {
+					out.InvalidIDs = append(out.InvalidIDs, e.ID)
+				}
+				if out.FirstFailure == "" {
+					out.FirstFailure = fmt.Sprintf("%s id=%d action=%s 启用审计签名后出现未签名记录（alg=%s）", table, e.ID, e.Action, e.SignAlgorithm)
+				}
+			} else {
+				out.Unsigned++
+			}
 		default:
+			if e.SignAlgorithm != "" && e.SignAlgorithm != "SHA256" {
+				seenSigned = true
+			}
 			out.Invalid++
 			if len(out.InvalidIDs) < 10 {
 				out.InvalidIDs = append(out.InvalidIDs, e.ID)

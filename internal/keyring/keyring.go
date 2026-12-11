@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 const DefaultKeyID = "k1"
@@ -87,23 +89,53 @@ func newAESGCM(hexKey string) (cipher.AEAD, error) {
 	return cipher.NewGCMWithRandomNonce(block)
 }
 
+var (
+	parsedSpecMu    sync.RWMutex
+	parsedSpecCache = map[[32]byte]*Keyring{}
+)
+
 // ParseSpec parses either a single 64-hex key (mapped to active="k1", legacy="k1")
 // or a JSON Spec keyring (`{"active":"k2","legacy":"k1","keys":{...}}`).
+// Parsed keyrings are cached by SHA-256 digest of the normalized spec so hot
+// encrypt/decrypt paths do not repeatedly decode hex keys or allocate AES ciphers.
 func ParseSpec(raw string) (*Keyring, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return nil, ErrNoKey
 	}
+	digest := sha256.Sum256([]byte(trimmed))
+	parsedSpecMu.RLock()
+	if cached, ok := parsedSpecCache[digest]; ok {
+		parsedSpecMu.RUnlock()
+		return cached, nil
+	}
+	parsedSpecMu.RUnlock()
+
+	var (
+		kr  *Keyring
+		err error
+	)
 	if strings.HasPrefix(trimmed, "{") {
 		var s Spec
 		dec := json.NewDecoder(strings.NewReader(trimmed))
 		dec.DisallowUnknownFields()
-		if err := dec.Decode(&s); err != nil {
+		if derr := dec.Decode(&s); derr != nil {
 			return nil, errors.New("凭据密钥环 JSON 格式无效（需包含 active 与 keys 字段）")
 		}
-		return New(s.Active, s.Keys, s.Legacy)
+		kr, err = New(s.Active, s.Keys, s.Legacy)
+	} else {
+		kr, err = New(DefaultKeyID, map[string]string{DefaultKeyID: trimmed}, DefaultKeyID)
 	}
-	return New(DefaultKeyID, map[string]string{DefaultKeyID: trimmed}, DefaultKeyID)
+	if err != nil {
+		return nil, err
+	}
+	parsedSpecMu.Lock()
+	if len(parsedSpecCache) >= 64 {
+		parsedSpecCache = map[[32]byte]*Keyring{}
+	}
+	parsedSpecCache[digest] = kr
+	parsedSpecMu.Unlock()
+	return kr, nil
 }
 
 // EncodeSpec validates and encodes a multi-key Spec as JSON for internal injection.

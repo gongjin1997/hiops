@@ -33,9 +33,10 @@ import (
 const DefaultVersionTable = "hiops_sql_versions"
 
 var (
-	ErrDigestChanged    = errors.New("该版本已执行过，但脚本摘要不同；确认后用“强制执行”重跑")
-	ErrLockTimeout      = errors.New("目标库对象被锁住，在设定时间内没有等到")
-	ErrStatementTimeout = errors.New("脚本执行超过设定时间，已取消并回滚")
+	ErrDigestChanged      = errors.New("该版本已执行过，但脚本摘要不同；确认后用“强制执行”重跑")
+	ErrLockTimeout        = errors.New("目标库对象被锁住，在设定时间内没有等到")
+	ErrStatementTimeout   = errors.New("脚本执行超过设定时间，已取消并回滚")
+	ErrTransactionControl = errors.New("SQL 脚本不允许包含事务控制语句（BEGIN/COMMIT/ROLLBACK/SAVEPOINT 等），执行器已自动在单事务内执行")
 )
 
 var (
@@ -115,13 +116,27 @@ func TargetDSN(raw, username, password, caFile string) (string, []string, error)
 	return u.String(), warnings, nil
 }
 
+// HasParentPathSegment reports whether any slash-delimited path segment equals "..".
+func HasParentPathSegment(p string) bool {
+	if strings.ContainsRune(p, '\x00') {
+		return true
+	}
+	norm := strings.ReplaceAll(p, "\\", "/")
+	for _, seg := range strings.Split(norm, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 // ReadKitFile reads a regular file confined strictly inside kitRoot via os.Root,
 // blocking path traversal and symlinks escaping the kit mount.
 func ReadKitFile(kitRoot, relPath string, maxBytes int64) ([]byte, error) {
 	if strings.TrimSpace(kitRoot) == "" {
 		return nil, errors.New("齐套挂载目录未配置")
 	}
-	if strings.Contains(relPath, "..") || strings.ContainsRune(relPath, '\x00') {
+	if HasParentPathSegment(relPath) {
 		return nil, errors.New("SQL 文件路径包含非法目录跳转")
 	}
 	rel := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(relPath)), "/")
@@ -207,6 +222,9 @@ func Apply(ctx context.Context, db *sql.DB, s Step) (Outcome, string, error) {
 	}
 	if len(stmts) == 0 {
 		return 0, "", errors.New("SQL 脚本内容为空")
+	}
+	if err := RejectTransactionControlStatements(stmts); err != nil {
+		return 0, "", err
 	}
 
 	sum := sha256.Sum256([]byte(s.Script))
@@ -339,4 +357,88 @@ func orDuration(d, fallback time.Duration) time.Duration {
 		return d
 	}
 	return fallback
+}
+
+// RejectTransactionControlStatements rejects top-level SQL transaction-control statements
+// (BEGIN, START TRANSACTION, COMMIT, END, ROLLBACK, ABORT, SAVEPOINT, RELEASE [SAVEPOINT],
+// PREPARE TRANSACTION, COMMIT PREPARED, ROLLBACK PREPARED) so scripts cannot silently break
+// out of the single advisory-locked transaction used by Apply.
+func RejectTransactionControlStatements(stmts []string) error {
+	for _, raw := range stmts {
+		w1, w2 := leadingSQLKeywords(raw)
+		if w1 == "" {
+			continue
+		}
+		switch w1 {
+		case "BEGIN", "COMMIT", "END", "ROLLBACK", "ABORT", "SAVEPOINT":
+			return fmt.Errorf("%w（检测到 %s）", ErrTransactionControl, w1)
+		case "START":
+			if w2 == "TRANSACTION" {
+				return fmt.Errorf("%w（检测到 START TRANSACTION）", ErrTransactionControl)
+			}
+		case "RELEASE":
+			if w2 == "SAVEPOINT" || w2 != "" {
+				return fmt.Errorf("%w（检测到 RELEASE SAVEPOINT）", ErrTransactionControl)
+			}
+		case "PREPARE":
+			if w2 == "TRANSACTION" {
+				return fmt.Errorf("%w（检测到 PREPARE TRANSACTION）", ErrTransactionControl)
+			}
+		}
+	}
+	return nil
+}
+
+// leadingSQLKeywords strips leading whitespace and -- / /* */ comments and returns the
+// first two uppercase ASCII identifier words from stmt.
+func leadingSQLKeywords(stmt string) (string, string) {
+	i := 0
+	n := len(stmt)
+	skipSpaceAndComments := func() {
+		for i < n {
+			c := stmt[i]
+			if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+				i++
+				continue
+			}
+			if c == '-' && i+1 < n && stmt[i+1] == '-' {
+				i += 2
+				for i < n && stmt[i] != '\n' {
+					i++
+				}
+				continue
+			}
+			if c == '/' && i+1 < n && stmt[i+1] == '*' {
+				i += 2
+				depth := 1
+				for i < n && depth > 0 {
+					if stmt[i] == '/' && i+1 < n && stmt[i+1] == '*' {
+						depth++
+						i += 2
+					} else if stmt[i] == '*' && i+1 < n && stmt[i+1] == '/' {
+						depth--
+						i += 2
+					} else {
+						i++
+					}
+				}
+				continue
+			}
+			break
+		}
+	}
+	readWord := func() string {
+		skipSpaceAndComments()
+		start := i
+		for i < n {
+			c := stmt[i]
+			if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' {
+				i++
+			} else {
+				break
+			}
+		}
+		return strings.ToUpper(stmt[start:i])
+	}
+	return readWord(), readWord()
 }

@@ -7,18 +7,18 @@ import (
 	"net/http"
 	"strings"
 
+	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 )
 
 // ScriptRegistryAPI serves the environment-scoped script registry HTTP endpoints.
 type ScriptRegistryAPI struct {
-	Ops                *Service
-	Routes             *httpx.RouteRegistry
-	LegacyAPIV1Prefix  string
-	ProjectAuth        func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	OpenEnvScope       func(ctx context.Context, project string) (*sql.DB, string, func(), error)
-	AuditPlatformEvent func(ctx context.Context, project, actor, action, target string) error
+	Ops               *Service
+	Routes            *httpx.RouteRegistry
+	LegacyAPIV1Prefix string
+	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	OpenEnvScope      func(ctx context.Context, project string) (*sql.DB, string, func(), error)
 }
 
 func (a ScriptRegistryAPI) RegisterRoutes(m *http.ServeMux) {
@@ -116,11 +116,14 @@ func (a ScriptRegistryAPI) createOpsScript(w http.ResponseWriter, r *http.Reques
 		httpx.RespondReleaseError(w, err)
 		return
 	}
+	if err := audit.RecordEnvSimple(r.Context(), tx, project, actor.ID, "ops.script.create", rec.ID); err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "记录脚本创建审计失败")
+		return
+	}
 	if err := tx.Commit(); err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "提交脚本创建失败")
 		return
 	}
-	_ = a.AuditPlatformEvent(r.Context(), project, actor.ID, "ops.script.create", rec.ID)
 	httpx.WriteJSON(w, http.StatusCreated, rec)
 }
 
@@ -153,11 +156,14 @@ func (a ScriptRegistryAPI) updateOpsScript(w http.ResponseWriter, r *http.Reques
 		httpx.RespondReleaseError(w, err)
 		return
 	}
+	if err := audit.RecordEnvSimple(r.Context(), tx, project, actor.ID, "ops.script.update", rec.ID); err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "记录脚本更新审计失败")
+		return
+	}
 	if err := tx.Commit(); err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "提交脚本更新失败")
 		return
 	}
-	_ = a.AuditPlatformEvent(r.Context(), project, actor.ID, "ops.script.update", rec.ID)
 	httpx.WriteJSON(w, http.StatusOK, rec)
 }
 
@@ -196,11 +202,14 @@ func (a ScriptRegistryAPI) approveOpsScript(w http.ResponseWriter, r *http.Reque
 		httpx.RespondReleaseError(w, err)
 		return
 	}
+	if err := audit.RecordEnvSimple(r.Context(), tx, project, actor.ID, "ops.script.approve", rec.ID); err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "记录脚本批准审计失败")
+		return
+	}
 	if err := tx.Commit(); err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "提交脚本状态变更失败")
 		return
 	}
-	_ = a.AuditPlatformEvent(r.Context(), project, actor.ID, "ops.script.approve", rec.ID)
 	httpx.WriteJSON(w, http.StatusOK, rec)
 }
 
@@ -243,11 +252,14 @@ func (a ScriptRegistryAPI) runOpsScriptTransition(
 		httpx.RespondReleaseError(w, err)
 		return
 	}
+	if err := audit.RecordEnvSimple(r.Context(), tx, project, actor.ID, auditAction, rec.ID); err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "记录脚本状态变更审计失败")
+		return
+	}
 	if err := tx.Commit(); err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "提交脚本状态变更失败")
 		return
 	}
-	_ = a.AuditPlatformEvent(r.Context(), project, actor.ID, auditAction, rec.ID)
 	httpx.WriteJSON(w, http.StatusOK, rec)
 }
 
@@ -321,11 +333,14 @@ func (a ScriptRegistryAPI) importLegacyOpsScripts(w http.ResponseWriter, r *http
 		httpx.RespondReleaseError(w, err)
 		return
 	}
+	if err := audit.RecordEnvSimple(r.Context(), tx, project, actor.ID, "ops.script.import_legacy", project); err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "记录历史脚本导入审计失败")
+		return
+	}
 	if err := tx.Commit(); err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "提交历史脚本导入失败")
 		return
 	}
-	_ = a.AuditPlatformEvent(r.Context(), project, actor.ID, "ops.script.import_legacy", project)
 	httpx.WriteJSON(w, http.StatusOK, result)
 }
 
@@ -340,11 +355,10 @@ func (a ScriptRegistryAPI) rotateNodeScriptSigningKey(w http.ResponseWriter, r *
 		httpx.Fail(w, http.StatusBadRequest, "缺少节点编号")
 		return
 	}
-	res, err := a.Ops.RotateNodeScriptSigningKey(r.Context(), project, nodeID)
+	res, err := a.Ops.RotateNodeScriptSigningKey(r.Context(), project, nodeID, actor.ID)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	_ = a.AuditPlatformEvent(r.Context(), project, actor.ID, "ops.script.rotate_node_key", nodeID)
 	httpx.WriteJSON(w, http.StatusOK, res)
 }

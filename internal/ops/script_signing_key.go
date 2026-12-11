@@ -6,10 +6,12 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 )
@@ -244,8 +246,9 @@ func ClaimNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, p
 }
 
 // RotateNodeScriptSigningKey generates a brand-new random 32-byte signing key for one node,
-// chains it via HMAC with the node's last delivered key, and marks it pending one-time delivery.
-func RotateNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, project, nodeID string) (NodeScriptKeyRotationResult, error) {
+// chains it via HMAC with the node's last delivered key, marks it pending one-time delivery,
+// and writes the environment audit record inside the same transaction when actorID is provided.
+func RotateNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, project, nodeID string, actorID ...string) (NodeScriptKeyRotationResult, error) {
 	var out NodeScriptKeyRotationResult
 	masterKey, err := effectiveScriptCredentialKey(credentialKey)
 	if err != nil {
@@ -335,6 +338,13 @@ func RotateNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, 
  WHERE id=$1 RETURNING script_signing_key_rotated_at`, nodeID, newEnc, nextPrevEnc, nextVersion, rotateSig).Scan(&rotatedAt); err != nil {
 		return out, err
 	}
+	actor := "system"
+	if len(actorID) > 0 && strings.TrimSpace(actorID[0]) != "" {
+		actor = strings.TrimSpace(actorID[0])
+	}
+	if err := audit.RecordEnvSimple(ctx, tx, project, actor, "ops.script.rotate_node_key", nodeID); err != nil {
+		return out, fmt.Errorf("记录节点脚本密钥轮换审计失败: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return out, err
 	}
@@ -367,6 +377,6 @@ func MarkLegacyScriptsImportedTx(ctx context.Context, tx *sql.Tx, project string
 }
 
 // RotateNodeScriptSigningKey rotates one node's script registry signing key using the service's control DB and CredentialKey.
-func (s *Service) RotateNodeScriptSigningKey(ctx context.Context, project, nodeID string) (NodeScriptKeyRotationResult, error) {
-	return RotateNodeScriptSigningKey(ctx, s.controlDB(), s.CredentialKey, project, nodeID)
+func (s *Service) RotateNodeScriptSigningKey(ctx context.Context, project, nodeID string, actorID ...string) (NodeScriptKeyRotationResult, error) {
+	return RotateNodeScriptSigningKey(ctx, s.controlDB(), s.CredentialKey, project, nodeID, actorID...)
 }
