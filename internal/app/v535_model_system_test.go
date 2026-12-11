@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"hiops/internal/delivery"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 )
@@ -244,7 +244,7 @@ func TestV535ThirdPartyKittingMinIOSigV4AndEnvRegistryPrivateTLSPostgres(t *test
 
 	s, h := projectionServer(t, Options{
 		LegacyAppID: app,
-		Delivery: delivery.Options{
+		Delivery: wire.Options{
 			Storage: objectstore.ObjectStore{
 				Endpoint:         minioSrv.URL,
 				DefaultBucket:    bucket,

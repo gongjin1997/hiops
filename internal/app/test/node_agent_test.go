@@ -10,10 +10,11 @@ import (
 	"hiops/internal/agent"
 	"hiops/internal/agentproto"
 	"hiops/internal/app"
-	"hiops/internal/delivery"
+
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 
+	"hiops/internal/delivery/wire"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -39,7 +40,7 @@ func TestNodeSupervisorInstallsUpgradesRollsBackPostgres(t *testing.T) {
 	defer cancel()
 	s, err := New(ctx, db, Options{
 		AdminPassword: testEnvironmentPassword,
-		Delivery:      delivery.Options{CredentialKey: strings.Repeat("7d", 32)},
+		Delivery:      wire.Options{CredentialKey: strings.Repeat("7d", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -275,7 +276,7 @@ func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
 	defer cancel()
 	s, err := New(ctx, db, Options{
 		AdminPassword: testEnvironmentPassword,
-		Delivery:      delivery.Options{CredentialKey: strings.Repeat("8e", 32)},
+		Delivery:      wire.Options{CredentialKey: strings.Repeat("8e", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)

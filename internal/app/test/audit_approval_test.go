@@ -10,10 +10,11 @@ import (
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery"
+
 	"hiops/internal/httpx"
 
 	"hiops/internal/cmdb/host"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/iam/perm"
 	"hiops/internal/ops"
 	"hiops/internal/outbound"
@@ -63,7 +64,7 @@ func TestApprovalCenterAllFourTypesSoDPoliciesAndNotifications(t *testing.T) {
 	db := openTestDB(t)
 	s, err := New(context.Background(), db, Options{
 		AdminPassword: "ApprAdmin-Pass!2026",
-		Delivery:      delivery.Options{CredentialKey: strings.Repeat("3c", 32)},
+		Delivery:      wire.Options{CredentialKey: strings.Repeat("3c", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -369,7 +370,7 @@ func TestApprovalWebhookSSRFRedirectAsyncRetryAndHMAC(t *testing.T) {
 	db := openTestDB(t)
 	s, err := New(ctx, db, Options{
 		AdminPassword: "ApprSSRF-Pass!2026",
-		Delivery:      delivery.Options{CredentialKey: strings.Repeat("4d", 32)},
+		Delivery:      wire.Options{CredentialKey: strings.Repeat("4d", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)

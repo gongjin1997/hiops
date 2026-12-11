@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"hiops/internal/delivery"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
@@ -392,7 +392,7 @@ END $$;
 
 	s, h := projectionServer(t, Options{
 		LegacyAppID: app,
-		Delivery: delivery.Options{
+		Delivery: wire.Options{
 			Storage: objectstore.ObjectStore{
 				Endpoint:         minioSrv.URL,
 				DefaultBucket:    bucket,

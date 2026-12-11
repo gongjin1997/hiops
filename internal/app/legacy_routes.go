@@ -21,6 +21,9 @@ import (
 	"hiops/internal/httpx"
 
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/delivery/artifact"
+	"hiops/internal/delivery/parameter"
+	"hiops/internal/delivery/specification"
 	"hiops/internal/iam/perm"
 	"hiops/internal/software"
 )
@@ -59,7 +62,7 @@ func (s *Server) legacyAccess(next http.Handler) http.Handler {
 			fail(w, 403, "当前角色无此操作权限")
 			return
 		}
-		if r.URL.Path == delivery.GlobalParameterPath && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		if r.URL.Path == parameter.GlobalParameterPath && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 			reveal, _ := strconv.ParseBool(r.URL.Query().Get("decrypt"))
 			if reveal && a.Role != "admin" {
 				fail(w, 403, "查看加密参数需要环境管理员权限")
@@ -90,7 +93,7 @@ func (s *Server) legacyAccess(next http.Handler) http.Handler {
 				return
 			}
 		}
-		if strings.HasPrefix(r.URL.Path, delivery.CertPrefix) && a.Role != "admin" && (r.Method != "GET" && r.Method != "HEAD" || strings.HasSuffix(r.URL.Path, "/export/all")) {
+		if strings.HasPrefix(r.URL.Path, parameter.CertPrefix) && a.Role != "admin" && (r.Method != "GET" && r.Method != "HEAD" || strings.HasSuffix(r.URL.Path, "/export/all")) {
 			fail(w, 403, "管理证书或导出内容需要环境管理员权限")
 			return
 		}
@@ -123,7 +126,7 @@ func legacyRead(r *http.Request) bool {
 	if strings.HasPrefix(r.URL.Path, configcenter.Prefix+"/") {
 		return configcenter.IsRead(r)
 	}
-	if deploy.IsRead(r) || delivery.IsRuleQuery(r) {
+	if deploy.IsRead(r) || artifact.IsRuleQuery(r) {
 		return true
 	}
 	if r.Method != http.MethodPost {
@@ -132,7 +135,7 @@ func legacyRead(r *http.Request) bool {
 	switch strings.TrimSuffix(r.URL.Path, "/") {
 	case engineeringTemplatePrefix + "/select/" + httpx.LegacyStoreType:
 		return true
-	case httpx.LegacyPrefix + "/model/api/deploy/service/param/select/" + httpx.LegacyStoreType, httpx.LegacyPrefix + "/model/api/project/manage/getjson", httpx.LegacyPrefix + "/foundation/api/project/package-version", httpx.LegacyPrefix + "/foundation/api/project/package-json", httpx.LegacyPrefix + "/foundation/api/project/items-query", software.TransferPrefix + "downLoadFile", httpx.LegacyPrefix + "/foundation/api/obsconfig/query", delivery.ProjectParamsPath, delivery.SpecificationPrefix + "/view", delivery.ProjectVersionsPath, cmdb.Prefix + "/host/list", gateway.RouterPrefix + "/list", gateway.Prefix + "/listData", gateway.Prefix + "/queryOne", gateway.Prefix + "/queryData", gateway.Prefix + "/queryMonitor":
+	case httpx.LegacyPrefix + "/model/api/deploy/service/param/select/" + httpx.LegacyStoreType, httpx.LegacyPrefix + "/model/api/project/manage/getjson", httpx.LegacyPrefix + "/foundation/api/project/package-version", httpx.LegacyPrefix + "/foundation/api/project/package-json", httpx.LegacyPrefix + "/foundation/api/project/items-query", software.TransferPrefix + "downLoadFile", httpx.LegacyPrefix + "/foundation/api/obsconfig/query", artifact.ProjectParamsPath, specification.SpecificationPrefix + "/view", artifact.ProjectVersionsPath, cmdb.Prefix + "/host/list", gateway.RouterPrefix + "/list", gateway.Prefix + "/listData", gateway.Prefix + "/queryOne", gateway.Prefix + "/queryData", gateway.Prefix + "/queryMonitor":
 		return true
 	}
 	return false

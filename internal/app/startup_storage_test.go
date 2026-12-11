@@ -17,7 +17,8 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery"
+
+	"hiops/internal/delivery/wire"
 	"hiops/internal/gateway"
 	"hiops/internal/keyring"
 	"hiops/internal/store"
@@ -257,7 +258,7 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 
 	restarted, err := New(t.Context(), v72DB, Options{
 		EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"),
-		Delivery:       delivery.Options{CredentialKey: key},
+		Delivery:       wire.Options{CredentialKey: key},
 	})
 	if err != nil {
 		t.Fatal(err)

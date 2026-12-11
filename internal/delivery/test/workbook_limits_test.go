@@ -18,6 +18,8 @@ import (
 
 	"hiops/internal/delivery"
 	"hiops/internal/delivery/preparation"
+	"hiops/internal/delivery/specification"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 )
@@ -109,7 +111,7 @@ func TestDeliveryWorkbookImportLimits(t *testing.T) {
 	defer mockStore.Close()
 
 	mux := http.NewServeMux()
-	delivery.Register(mux, nil, nil, delivery.Options{
+	delivery.Register(mux, nil, nil, wire.Options{
 		Storage: objectstore.ObjectStore{
 			Endpoint:      mockStore.URL,
 			DefaultBucket: "projects",
@@ -185,9 +187,9 @@ func TestDeliveryWorkbookImportLimits(t *testing.T) {
 	}
 
 	endpoints := []string{
-		delivery.CatalogPrefix,
-		delivery.ConfigPrefix,
-		delivery.SpecificationPrefix,
+		preparation.CatalogPrefix,
+		preparation.ConfigPrefix,
+		specification.SpecificationPrefix,
 	}
 
 	// 1. Oversized multipart upload (declared Content-Length AND chunked) returns HTTP 413.

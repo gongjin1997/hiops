@@ -8,13 +8,15 @@ import (
 	"errors"
 	"hiops/internal/agentproto"
 	"hiops/internal/app"
-	"hiops/internal/delivery"
+
 	"hiops/internal/delivery/engineering"
 	"hiops/internal/deploy"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"hiops/internal/outbound"
 
+	"hiops/internal/delivery/parameter"
+	delivwire "hiops/internal/delivery/wire"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -316,7 +318,7 @@ func TestEngineeringTemplatesSelectAndImportVersionedFiles(t *testing.T) {
 	put("templates/worker/worker.json", `{"appId":"main","amId":"worker","amName":"Worker","amVersion":"1","amType":"app","steps":[{"stepType":"startStep","stepName":"开始"}]}`)
 	put("templates/other.json", `{"appId":"other","amId":"private","amName":"Other","amVersion":"3","amType":"app"}`)
 	db := environmentTestDB(t)
-	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: delivery.Options{TemplateTargetDir: root, VersionSourceDir: t.TempDir()}})
+	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: delivwire.Options{TemplateTargetDir: root, VersionSourceDir: t.TempDir()}})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -396,7 +398,7 @@ func TestEngineeringTemplateSelectionFromSignedTargetBucket(t *testing.T) {
 	outbound.SetOutboundPolicyProvider(nil)
 	outbound.SetDefaultCache(nil)
 	outbound.SetPlatformRegisteredProvider(nil)
-	s := app.NewWithDB(nil, Options{Delivery: delivery.Options{
+	s := app.NewWithDB(nil, Options{Delivery: delivwire.Options{
 		TemplateTargetBucket: "templates",
 		Storage:              objectstore.ObjectStore{Endpoint: objects.URL, DefaultBucket: "other", AccessKey: "target", SecretKey: "fixture"},
 	}})
@@ -416,7 +418,7 @@ func TestEngineeringTemplateQueueAndStageValidation(t *testing.T) {
 		t.Fatal(e)
 	}
 	db := environmentTestDB(t)
-	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: delivery.Options{TemplateTargetDir: root, VersionSourceDir: t.TempDir()}})
+	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: delivwire.Options{TemplateTargetDir: root, VersionSourceDir: t.TempDir()}})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -639,7 +641,7 @@ func TestEngineeringTemplatePlatformValidationStepsAndScripts(t *testing.T) {
 // --- from engineering_validation_snapshot_test.go ---
 func TestEngineeringValidationApplicationOverlayAndLease(t *testing.T) {
 	key := strings.Repeat("49", 32)
-	s, handler := projectionServer(t, Options{Delivery: delivery.Options{CredentialKey: key}})
+	s, handler := projectionServer(t, Options{Delivery: delivwire.Options{CredentialKey: key}})
 	mainSrv := mainEnvServer(t, s)
 	envDB := mainSrv.DB
 	admin := loginProjectionUser(t, handler, "admin")
@@ -661,7 +663,7 @@ INSERT INTO delivery_parameter_versions(id,key_name,key_value,mapping,parameter_
  ('global','overlaid','lost-global',NULL,'global','main','last',1)`)
 	exec(`INSERT INTO config_dictionaries(id,namespace,item_type,code,name,value) VALUES('timing-encryption','delivery','data','parameter.version.encrypt.keyword','parameter.version.encrypt.keyword','secret')`)
 	var created portalInput
-	identityRequest(t, handler, http.MethodPost, delivery.ParameterPrefix+"/create/project/service",
+	identityRequest(t, handler, http.MethodPost, parameter.ParameterPrefix+"/create/project/service",
 		portalInput{"appid": "main", "mapping": "M", "keyName": "secret", "keyValue": "private-input-value"}, admin, 200, &created)
 	if created["code"] != "200" {
 		t.Fatal("failed to create service parameter", created["message"])

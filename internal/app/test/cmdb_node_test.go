@@ -8,13 +8,14 @@ import (
 	"hiops/internal/agent"
 	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery"
+
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/node/salt"
 
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/host"
+	"hiops/internal/delivery/wire"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -529,7 +530,7 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 
 	s, err := New(ctx, db, Options{
 		AdminPassword: testEnvironmentPassword,
-		Delivery:      delivery.Options{CredentialKey: strings.Repeat("8a", 32)},
+		Delivery:      wire.Options{CredentialKey: strings.Repeat("8a", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)

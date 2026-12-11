@@ -10,7 +10,10 @@ import (
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery"
+
+	"hiops/internal/delivery/artifact"
+	"hiops/internal/delivery/preparation"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy"
 	"hiops/internal/exec"
 	"hiops/internal/gateway"
@@ -31,7 +34,7 @@ import (
 // --- from artifact_and_rules_consolidation_test.go ---
 func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 	s, h := projectionServer(t, Options{
-		Delivery: delivery.Options{CredentialKey: strings.Repeat("48", 32)},
+		Delivery: wire.Options{CredentialKey: strings.Repeat("48", 32)},
 	})
 	db := s.DB
 	envDB := mainEnvDB(t, s)
@@ -86,7 +89,7 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 	sharedSetID := foundList[0].(map[string]any)["id"].(string)
 
 	var v1Sets struct {
-		Items []delivery.ArtifactRulesetRecord `json:"items"`
+		Items []artifact.ArtifactRulesetRecord `json:"items"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/environments/main/artifact-rulesets?name=共享制品规则集", nil, admin, 200, &v1Sets)
 	if len(v1Sets.Items) != 1 || v1Sets.Items[0].ID != sharedSetID {
@@ -324,7 +327,7 @@ INSERT INTO `+store.LegacyTablePrefix+`path_rule(family,id,ruleset_id,name,name_
 `); err != nil {
 		t.Fatal(err)
 	}
-	ruleRep1, err := delivery.MigrateLegacyArtifactRulesTx(t.Context(), tx)
+	ruleRep1, err := artifact.MigrateLegacyArtifactRulesTx(t.Context(), tx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +338,7 @@ INSERT INTO `+store.LegacyTablePrefix+`path_rule(family,id,ruleset_id,name,name_
 	if err := tx.QueryRowContext(t.Context(), `SELECT storage_rule FROM delivery_artifact_rules WHERE id='mig-r-m'`).Scan(&keptRuleStorage); err != nil || keptRuleStorage != "model/{ver}/" {
 		t.Fatalf("delivery rule did not win conflict: %q err=%v", keptRuleStorage, err)
 	}
-	ruleRep2, err := delivery.MigrateLegacyArtifactRulesTx(t.Context(), tx)
+	ruleRep2, err := artifact.MigrateLegacyArtifactRulesTx(t.Context(), tx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +398,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 
 	s, err := New(ctx, db, Options{
 		AdminPassword: testEnvironmentPassword,
-		Delivery:      delivery.Options{CredentialKey: credKey},
+		Delivery:      wire.Options{CredentialKey: credKey},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -730,7 +733,7 @@ func TestDictionaryConsolidationNamespacesAndMigration(t *testing.T) {
 
 	// Legacy delivery endpoint only lists delivery rows (never platform built-in 55 rows).
 	var legDeliv map[string]any
-	identityRequest(t, h, "GET", delivery.ConfigPrefix+"?pageNum=1&pageSize=100", nil, admin, 200, &legDeliv)
+	identityRequest(t, h, "GET", preparation.ConfigPrefix+"?pageNum=1&pageSize=100", nil, admin, 200, &legDeliv)
 	delivData := legDeliv["data"].(map[string]any)
 	if int(delivData["total"].(float64)) != 1 {
 		t.Fatalf("legacy delivery dictionary should only see delivery namespace rows, got total=%v", delivData["total"])

@@ -2,7 +2,7 @@ package app
 
 import (
 	"context"
-	"hiops/internal/delivery"
+	"hiops/internal/delivery/kitting"
 )
 
 func (s *Server) processPackageWork(ctx context.Context) (bool, error) {
@@ -10,7 +10,7 @@ func (s *Server) processPackageWork(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	packages, err := delivery.ProcessPackageWork(ctx, s.DB, s.registryDeliveryOptions())
+	packages, err := kitting.ProcessPackageWork(ctx, s.DB, s.registryDeliveryOptions())
 	if err != nil {
 		return false, err
 	}

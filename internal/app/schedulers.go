@@ -15,11 +15,13 @@ import (
 
 	"hiops/internal/approval"
 	auditpkg "hiops/internal/audit"
-	"hiops/internal/delivery"
+
 	"hiops/internal/delivery/engineering"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 
+	"hiops/internal/delivery/parameter"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/iam/perm"
 	"hiops/internal/node/saltjob"
 	"hiops/internal/observe"
@@ -799,15 +801,15 @@ func (s *Server) processParameterImports(ctx context.Context) (bool, error) {
 	}
 	opts := s.options.Delivery
 	opts.ParameterImport = s.parameterImportScope()
-	return delivery.ProcessParameterImport(ctx, s.DB, opts)
+	return parameter.ProcessParameterImport(ctx, s.DB, opts)
 }
 
-func (s *Server) parameterImportScope() delivery.ParameterImportScope {
-	return delivery.ParameterImportScope{
+func (s *Server) parameterImportScope() wire.ParameterImportScope {
+	return wire.ParameterImportScope{
 		Environment: s.legacyProject(), Application: s.legacyAppID(), Authorize: s.authorizeParameterImport,
 	}
 }
 
 func (s *Server) authorizeParameterImport(ctx context.Context, tx *sql.Tx, actor string, stable bool) (bool, error) {
-	return s.authorizeDeploymentAction(ctx, tx, actor, delivery.ServiceParameterImportPath, stable)
+	return s.authorizeDeploymentAction(ctx, tx, actor, parameter.ServiceParameterImportPath, stable)
 }

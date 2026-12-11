@@ -14,7 +14,7 @@ import (
 	"fmt"
 	_ "github.com/lib/pq"
 	"golang.org/x/crypto/bcrypt"
-	"hiops/internal/delivery"
+
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
@@ -37,6 +37,7 @@ import (
 	"time"
 
 	// --- from auth_security_test.go ---
+	"hiops/internal/delivery/wire"
 	"hiops/internal/iam/menu"
 	iamtoken "hiops/internal/iam/token"
 	"hiops/internal/iam/totp"
@@ -231,7 +232,7 @@ func TestAuthTOTPMFAAndAdminEnforcement(t *testing.T) {
 	db := openTestDB(t)
 	s, err := New(context.Background(), db, Options{
 		AdminPassword: "MFAAdmin-Pass!2026",
-		Delivery:      delivery.Options{CredentialKey: strings.Repeat("6a", 32)},
+		Delivery:      wire.Options{CredentialKey: strings.Repeat("6a", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -580,7 +581,7 @@ func TestAuthOIDCSSOWithLocalMockIdP(t *testing.T) {
 	db := openTestDB(t)
 	s, err := New(context.Background(), db, Options{
 		AdminPassword: "SSOAdmin-Pass!2026",
-		Delivery:      delivery.Options{CredentialKey: strings.Repeat("6b", 32)},
+		Delivery:      wire.Options{CredentialKey: strings.Repeat("6b", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -752,7 +753,7 @@ func TestAuthLDAPSSOWithLocalMockServer(t *testing.T) {
 	db := openTestDB(t)
 	s, err := New(context.Background(), db, Options{
 		AdminPassword: "LDAPAdmin-Pass!2026",
-		Delivery:      delivery.Options{CredentialKey: strings.Repeat("6c", 32)},
+		Delivery:      wire.Options{CredentialKey: strings.Repeat("6c", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1535,7 +1536,7 @@ func TestServiceAccountsAndConfigReadKeyMigration(t *testing.T) {
 	s, err := New(context.Background(), db, Options{
 		AdminPassword: "SAAdmin-Pass!2026",
 		StrictCSRF:    true,
-		Delivery:      delivery.Options{CredentialKey: credKey},
+		Delivery:      wire.Options{CredentialKey: credKey},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1758,7 +1759,7 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 	s, err := New(context.Background(), db, Options{
 		AdminPassword:         "matrix-admin-password-01",
 		EnrollmentAgentBinary: agentBin,
-		Delivery:              delivery.Options{CredentialKey: strings.Repeat("8d", 32)},
+		Delivery:              wire.Options{CredentialKey: strings.Repeat("8d", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -2447,7 +2448,7 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	db := openTestDB(t)
 	s, err := New(context.Background(), db, Options{
 		AdminPassword: "SingleSource-Admin!01",
-		Delivery:      delivery.Options{CredentialKey: strings.Repeat("7e", 32)},
+		Delivery:      wire.Options{CredentialKey: strings.Repeat("7e", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)

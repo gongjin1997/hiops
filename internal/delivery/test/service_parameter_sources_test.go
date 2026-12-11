@@ -17,19 +17,20 @@ import (
 	"hiops/internal/delivery"
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/preparation"
+	"hiops/internal/delivery/specification"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 )
 
-func parameterImportFixtureScope() delivery.ParameterImportScope {
-	return delivery.ParameterImportScope{Environment: "fixture", Application: "app", Authorize: func(_ context.Context, _ *sql.Tx, actor string, _ bool) (bool, error) {
+func parameterImportFixtureScope() wire.ParameterImportScope {
+	return wire.ParameterImportScope{Environment: "fixture", Application: "app", Authorize: func(_ context.Context, _ *sql.Tx, actor string, _ bool) (bool, error) {
 		return actor != "", nil
 	}}
 }
 
 func TestServiceParameterSourcesAndApplicationResolution(t *testing.T) {
 	db := isolatedDB(t)
-	if _, e := db.Exec(delivery.PreparationSchema + delivery.SpecificationSchema + delivery.ParameterImportSchema + delivery.ParameterImportWorkSchema + configcenter.UnifiedDictionarySchema + store.EnvTableRenamesDDL); e != nil {
+	if _, e := db.Exec(preparation.PreparationSchema + specification.SpecificationSchema + parameter.ParameterImportSchema + parameter.ParameterImportWorkSchema + configcenter.UnifiedDictionarySchema + store.EnvTableRenamesDDL); e != nil {
 		t.Fatal(e)
 	}
 	_, e := db.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES('delivery','test','5.2');
@@ -60,7 +61,7 @@ func TestServiceParameterSourcesAndApplicationResolution(t *testing.T) {
 	write("nested/b.xlsx", book.Bytes())
 	write("nested/bad.json", []byte("{"))
 	write("ignored.txt", []byte("ignored"))
-	opts := delivery.Options{VersionSourceDir: root, CredentialKey: strings.Repeat("13", 32), ParameterImport: parameterImportFixtureScope()}
+	opts := wire.Options{VersionSourceDir: root, CredentialKey: strings.Repeat("13", 32), ParameterImport: parameterImportFixtureScope()}
 	m := http.NewServeMux()
 	delivery.Register(m, db, nil, opts)
 	hit := func(method, path string, body any, role string, success bool) wire.Object {
@@ -81,16 +82,16 @@ func TestServiceParameterSourcesAndApplicationResolution(t *testing.T) {
 	if len(files) != 3 || !strings.Contains(wire.Document(files), "nested/a.json") {
 		t.Fatal(files)
 	}
-	hit("POST", delivery.ServiceParameterImportPath+query, []wire.Object{{"filePath": "other/service_config/escape.json"}}, "operator", false)
-	imports := hit("POST", delivery.ServiceParameterImportPath+query, files, "operator", true)
+	hit("POST", parameter.ServiceParameterImportPath+query, []wire.Object{{"filePath": "other/service_config/escape.json"}}, "operator", false)
+	imports := hit("POST", parameter.ServiceParameterImportPath+query, files, "operator", true)
 	if imports["data"] != "成功导入3个文件" {
 		t.Fatal(imports)
 	}
-	if again := hit("POST", delivery.ServiceParameterImportPath+query, files, "operator", true); again["data"] != "成功导入0个文件" {
+	if again := hit("POST", parameter.ServiceParameterImportPath+query, files, "operator", true); again["data"] != "成功导入0个文件" {
 		t.Fatal(again)
 	}
 	for index := 0; index < 4; index++ {
-		did, e := delivery.ProcessParameterImport(context.Background(), db, opts)
+		did, e := parameter.ProcessParameterImport(context.Background(), db, opts)
 		if e != nil || did != (index < 3) {
 			t.Fatal(index, did, e)
 		}
@@ -113,8 +114,8 @@ func TestServiceParameterSourcesAndApplicationResolution(t *testing.T) {
 	if len(messages) != 2 || !strings.Contains(fmt.Sprint(messages[0]), "更改0个") || !strings.Contains(fmt.Sprint(messages[1]), "更改0个") {
 		t.Fatal(messages)
 	}
-	hit("PUT", delivery.GlobalParameterPath, wire.Object{"key": "port", "value": "global-shadowed", "appid": "app"}, "admin", true)
-	hit("PUT", delivery.GlobalParameterPath, wire.Object{"key": "public", "value": "one", "appid": "app"}, "admin", true)
+	hit("PUT", parameter.GlobalParameterPath, wire.Object{"key": "port", "value": "global-shadowed", "appid": "app"}, "admin", true)
+	hit("PUT", parameter.GlobalParameterPath, wire.Object{"key": "public", "value": "one", "appid": "app"}, "admin", true)
 	rows := hit("GET", parameter.AppParametersPath+"?appid=app", nil, "viewer", true)["data"].([]any)
 	merged := wire.Object{}
 	for _, v := range rows {
@@ -128,7 +129,7 @@ func TestServiceParameterSourcesAndApplicationResolution(t *testing.T) {
 	if len(private) != 1 || private[0].(map[string]any)["keyValue"] != "fixture-private-value" {
 		t.Fatal("authorized decryption failed")
 	}
-	hidden := hit("GET", delivery.ParameterPrefix+"/service/last", nil, "operator", true)
+	hidden := hit("GET", parameter.ParameterPrefix+"/service/last", nil, "operator", true)
 	if strings.Contains(wire.Document(hidden), httpx.LegacySecretPrefix) || strings.Contains(wire.Document(hidden), "fixture-private-value") {
 		t.Fatal("ciphertext or plaintext returned to the editing table")
 	}

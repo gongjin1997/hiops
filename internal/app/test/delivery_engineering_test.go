@@ -10,7 +10,7 @@ import (
 	"hiops/internal/agent"
 	"hiops/internal/agentproto"
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery"
+
 	"hiops/internal/delivery/engineering"
 	"hiops/internal/delivery/preparation"
 	"hiops/internal/deploy"
@@ -20,6 +20,7 @@ import (
 	"hiops/internal/observe"
 	"hiops/internal/store"
 
+	delivwire "hiops/internal/delivery/wire"
 	"io"
 	"io/fs"
 	"net"
@@ -51,7 +52,7 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	opts := Options{
 		AdminPassword:  testEnvironmentPassword,
 		EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"),
-		Delivery:       delivery.Options{CredentialKey: strings.Repeat("8b", 32)},
+		Delivery:       delivwire.Options{CredentialKey: strings.Repeat("8b", 32)},
 	}
 	s, e := New(ctx, db, opts)
 	if e != nil {
@@ -427,7 +428,7 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s, h := projectionServer(t, Options{IACFileRules: rules, Delivery: delivery.Options{CredentialKey: strings.Repeat("71", 32)}})
+			s, h := projectionServer(t, Options{IACFileRules: rules, Delivery: delivwire.Options{CredentialKey: strings.Repeat("71", 32)}})
 			mainSrv := mainEnvServer(t, s)
 			envDB := mainSrv.DB
 			admin := loginProjectionUser(t, h, "admin")
@@ -602,7 +603,7 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 	// Server configured with ZERO external providers (no Dialing, no IaCProvider).
 	s, err := New(ctx, db, Options{
 		AdminPassword: testEnvironmentPassword,
-		Delivery:      delivery.Options{CredentialKey: strings.Repeat("8c", 32)},
+		Delivery:      delivwire.Options{CredentialKey: strings.Repeat("8c", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -676,7 +677,7 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 
 	// 1. Create a service catalog entry with legacy external probe testType -> auto-migrates to pending_config checks.
 	var catResp portalInput
-	identityRequest(t, h, "POST", delivery.CatalogPrefix, portalInput{
+	identityRequest(t, h, "POST", preparation.CatalogPrefix, portalInput{
 		"serviceName":   "checkout",
 		"serviceLevel":  "2",
 		"appId":         "main",
@@ -700,7 +701,7 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 
 	// Verify GET service catalog returns checkItems with pending_config.
 	var listResp portalInput
-	identityRequest(t, h, "GET", delivery.CatalogPrefix+"?pageNum=1&pageSize=10&id="+serviceCatalogID, nil, admin, 200, &listResp)
+	identityRequest(t, h, "GET", preparation.CatalogPrefix+"?pageNum=1&pageSize=10&id="+serviceCatalogID, nil, admin, 200, &listResp)
 	if !recSuccess(listResp) {
 		t.Fatalf("list catalog failed: %+v", listResp)
 	}
@@ -764,7 +765,7 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 		"outboundAllowlist": []string{"127.0.0.1"},
 	}, admin, http.StatusOK, nil)
 	var updateResp portalInput
-	identityRequest(t, h, "PUT", delivery.CatalogPrefix, portalInput{
+	identityRequest(t, h, "PUT", preparation.CatalogPrefix, portalInput{
 		"id":            serviceCatalogID,
 		"serviceName":   "checkout",
 		"serviceLevel":  "2",
@@ -998,7 +999,7 @@ func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) 
 
 	s, err := New(ctx, db, Options{
 		AdminPassword: testEnvironmentPassword,
-		Delivery:      delivery.Options{CredentialKey: credKey},
+		Delivery:      delivwire.Options{CredentialKey: credKey},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1185,7 +1186,7 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 	for _, outcome := range []string{"authorized-lease", "revoked-before-node-admission", "revoked-after-node-admission"} {
 		t.Run(outcome, func(t *testing.T) {
 			const project, app = "main", "engineering-minion-app"
-			s, h := projectionServer(t, Options{LegacyAppID: app, Delivery: delivery.Options{CredentialKey: strings.Repeat("49", 32)}})
+			s, h := projectionServer(t, Options{LegacyAppID: app, Delivery: delivwire.Options{CredentialKey: strings.Repeat("49", 32)}})
 			envDB := mainEnvDB(t, s)
 			admin := loginProjectionUser(t, h, "admin")
 			actor := grantProjectionUser(t, h, admin, project, "minion-engineering-owner", "admin")
@@ -1324,7 +1325,7 @@ func TestModelStackCatalogEngineeringPermissionPostgres(t *testing.T) {
 	const project, app = "main", "engineering-catalog-app"
 	const action = engineeringAPI + "/start/deploy/single"
 	const policy = testSystemEnvironments + "/" + project + "/policies/"
-	s, h := projectionServer(t, Options{LegacyAppID: app, Delivery: delivery.Options{CredentialKey: strings.Repeat("71", 32)}})
+	s, h := projectionServer(t, Options{LegacyAppID: app, Delivery: delivwire.Options{CredentialKey: strings.Repeat("71", 32)}})
 	admin := loginProjectionUser(t, h, "admin")
 	actor := grantProjectionUser(t, h, admin, project, "engineering-catalog-owner", "operator")
 	owner := loginProjectionUser(t, h, actor.Username)
@@ -1520,7 +1521,7 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 			t.Run(action[strings.LastIndexByte(action, '/')+1:]+"-"+target, func(t *testing.T) {
 				ctx := t.Context()
 				const app = "main"
-				s, h := projectionServer(t, Options{Delivery: delivery.Options{CredentialKey: strings.Repeat("71", 32)}})
+				s, h := projectionServer(t, Options{Delivery: delivwire.Options{CredentialKey: strings.Repeat("71", 32)}})
 				envDB := mainEnvDB(t, s)
 				admin := loginProjectionUser(t, h, "admin")
 				actor := grantProjectionUser(t, h, admin, "main", "update-config-fixture-operator", "operator")
@@ -1745,7 +1746,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 
 	s, h := projectionServer(t, Options{
 		LegacyAppID:    app,
-		Delivery:       delivery.Options{CredentialKey: credKey},
+		Delivery:       delivwire.Options{CredentialKey: credKey},
 		IACScriptRules: scriptRules,
 	})
 	envDB := mainEnvDB(t, s)
@@ -1938,7 +1939,7 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 	mockSalt := newMockSaltServer(t)
 	s, h := projectionServer(t, Options{
 		LegacyAppID: app,
-		Delivery:    delivery.Options{CredentialKey: credKey},
+		Delivery:    delivwire.Options{CredentialKey: credKey},
 	})
 	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
@@ -2091,7 +2092,7 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	ctx := t.Context()
 	key := strings.Repeat("71", 32)
 	rules := deploy.IACFileRegistry{}
-	s, h := projectionServer(t, Options{IACFileRules: rules, Delivery: delivery.Options{CredentialKey: key}})
+	s, h := projectionServer(t, Options{IACFileRules: rules, Delivery: delivwire.Options{CredentialKey: key}})
 	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 	account := grantProjectionUser(t, h, admin, env, "stack-file-operator", "operator")
@@ -2341,7 +2342,7 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 func TestEngineeringDeployTimeoutUnconfirmedAndLateWritebackPostgres(t *testing.T) {
 	ctx := t.Context()
 	s, h := projectionServer(t, Options{
-		Delivery: delivery.Options{CredentialKey: strings.Repeat("51", 32)},
+		Delivery: delivwire.Options{CredentialKey: strings.Repeat("51", 32)},
 	})
 	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
@@ -2608,7 +2609,7 @@ VALUES('svc-25-stale','proj-25-ab',$1,'svc-stale','Model-25-Ab1','main','appDepl
 func TestTemplateSameTargetMutualExclusionPostgres(t *testing.T) {
 	ctx := t.Context()
 	s, h := projectionServer(t, Options{
-		Delivery: delivery.Options{CredentialKey: strings.Repeat("52", 32)},
+		Delivery: delivwire.Options{CredentialKey: strings.Repeat("52", 32)},
 	})
 	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
@@ -2688,7 +2689,7 @@ func TestMigrationV142ThreeWayPostgres(t *testing.T) {
 
 	// 1. Fresh install + 2. Idempotent replay.
 	s, _ := projectionServer(t, Options{
-		Delivery: delivery.Options{CredentialKey: strings.Repeat("53", 32)},
+		Delivery: delivwire.Options{CredentialKey: strings.Repeat("53", 32)},
 	})
 	envDB := mainEnvDB(t, s)
 	if _, err := envDB.ExecContext(ctx, `INSERT INTO delivery_services(id,service_name,service_level,app_id,template_match,deploy_timeout)
@@ -2748,7 +2749,7 @@ INSERT INTO delivery_engineering_items(run_id,service,position,state,inputs,rece
 	upSrv, err := New(ctx, upgradeDB, Options{
 		AdminPassword:  testEnvironmentPassword,
 		EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"),
-		Delivery:       delivery.Options{CredentialKey: strings.Repeat("53", 32)},
+		Delivery:       delivwire.Options{CredentialKey: strings.Repeat("53", 32)},
 	})
 	if err != nil {
 		t.Fatalf("step upgrade to v142 via New() failed: %v", err)

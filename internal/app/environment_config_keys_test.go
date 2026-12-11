@@ -10,7 +10,8 @@ import (
 	"testing"
 
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery"
+
+	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy"
 	"hiops/internal/keyring"
 )
@@ -21,7 +22,7 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 	ctx := t.Context()
 	boot, h := projectionServer(t, Options{
 		ConfigCenter: configcenter.Options{WorkKey: installedKey},
-		Delivery:     delivery.Options{CredentialKey: strings.Repeat("71", 32)},
+		Delivery:     wire.Options{CredentialKey: strings.Repeat("71", 32)},
 	})
 	admin := loginProjectionUser(t, h, "admin")
 	post := func(handler http.Handler, path string, body any, status int) portalInput {

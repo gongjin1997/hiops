@@ -9,7 +9,8 @@ import (
 	"testing"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/delivery"
+
+	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy"
 )
 
@@ -19,7 +20,7 @@ func TestStackStatusReceiptProjectionPostgres(t *testing.T) {
 	const memberPath = testSystemEnvironments + "/main/members/"
 	const stackPath = deploy.StackPrefix
 	ctx := t.Context()
-	s, h := projectionServer(t, Options{LegacyAppID: app, Delivery: delivery.Options{CredentialKey: strings.Repeat("71", 32)}, StackStatusRules: []StackStatusRegistration{
+	s, h := projectionServer(t, Options{LegacyAppID: app, Delivery: wire.Options{CredentialKey: strings.Repeat("71", 32)}, StackStatusRules: []StackStatusRegistration{
 		{Environment: "main", App: app, Node: node, Host: host, Address: address, Port: 18081, Rule: rule, ID: service},
 	}})
 	admin := loginProjectionUser(t, h, "admin")

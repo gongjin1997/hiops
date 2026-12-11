@@ -19,12 +19,13 @@ import (
 	"hiops/internal/delivery"
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/preparation"
+	"hiops/internal/delivery/specification"
 	"hiops/internal/delivery/wire"
 )
 
 func TestLegacyJDK8ServiceParameterImportsAndSelection(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(delivery.PreparationSchema + configcenter.UnifiedDictionarySchema + delivery.SpecificationSchema + delivery.ParameterImportSchema + delivery.ParameterImportWorkSchema + store.EnvTableRenamesDDL + `
+	if _, err := db.Exec(preparation.PreparationSchema + configcenter.UnifiedDictionarySchema + specification.SpecificationSchema + parameter.ParameterImportSchema + parameter.ParameterImportWorkSchema + store.EnvTableRenamesDDL + `
 INSERT INTO delivery_projects(id,name,version) VALUES('key-fixture','fixture','1.0');
 INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('key-fixture','{}');`); err != nil {
 		t.Fatal(err)
@@ -78,19 +79,19 @@ INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('key-fixtu
 	if err := os.WriteFile(filepath.Join(dir, subdir, "archive.json"), []byte(wire.Document(records)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	opts := delivery.Options{VersionSourceDir: dir, ParameterImport: parameterImportFixtureScope()}
+	opts := wire.Options{VersionSourceDir: dir, ParameterImport: parameterImportFixtureScope()}
 	mux := http.NewServeMux()
 	delivery.Register(mux, db, nil, opts)
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	p := preparationSuite{t: t, clients: []preparationClient{{base: server.URL, ids: map[string]string{}}}}
-	const onlinePath = delivery.ParameterPrefix + "/service/last/excel/import/file"
+	const onlinePath = parameter.ParameterPrefix + "/service/last/excel/import/file"
 	p.upload(onlinePath, [][]byte{online}, "200")
 	files := []wire.Object{{"filePath": subdir + "/archive.xlsx"}, {"filePath": subdir + "/archive.json"}}
-	const queuePath = delivery.ServiceParameterImportPath + "?projectId=key-fixture"
+	const queuePath = parameter.ServiceParameterImportPath + "?projectId=key-fixture"
 	p.compare("POST", queuePath, files, "", "200")
 	for i := range 3 {
-		did, err := delivery.ProcessParameterImport(t.Context(), db, opts)
+		did, err := parameter.ProcessParameterImport(t.Context(), db, opts)
 		if err != nil || did != (i < 2) {
 			t.Fatalf("file worker round %d claimed %t, error %v", i, did, err)
 		}
@@ -118,7 +119,7 @@ FROM delivery_parameter_versions WHERE appid='app' AND parameter_type='service'`
 	p.upload(onlinePath, [][]byte{online}, "200")
 	p.compare("POST", queuePath, files, "", "200")
 	for i := range 3 {
-		did, err := delivery.ProcessParameterImport(t.Context(), db, opts)
+		did, err := parameter.ProcessParameterImport(t.Context(), db, opts)
 		if err != nil || did != (i < 2) {
 			t.Fatalf("historical file replay round %d claimed %t, error %v", i, did, err)
 		}
@@ -141,11 +142,11 @@ FROM delivery_parameter_versions WHERE appid='app' AND parameter_type='service'`
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	snapshots, err := delivery.CaptureTemplateServiceParameters(t.Context(), tx, "app", []string{"same-stack", "Ა", "ა", "ONLINE-STACK", "online-a"})
+	snapshots, err := parameter.CaptureTemplateServiceParameters(t.Context(), tx, "app", []string{"same-stack", "Ა", "ა", "ONLINE-STACK", "online-a"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	all, err := delivery.ResolveTemplateServiceParameters(snapshots["same-stack"], "")
+	all, err := parameter.ResolveTemplateServiceParameters(snapshots["same-stack"], "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +171,7 @@ FROM delivery_parameter_versions WHERE appid='app' AND parameter_type='service'`
 
 func TestServiceParameterImportWhitespace(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(delivery.PreparationSchema + configcenter.UnifiedDictionarySchema + delivery.ParameterImportSchema + delivery.ParameterImportWorkSchema + store.EnvTableRenamesDDL + `
+	if _, err := db.Exec(preparation.PreparationSchema + configcenter.UnifiedDictionarySchema + parameter.ParameterImportSchema + parameter.ParameterImportWorkSchema + store.EnvTableRenamesDDL + `
 INSERT INTO delivery_projects(id,name,version) VALUES('whitespace','fixture','1.0');
 INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('whitespace','{}');`); err != nil {
 		t.Fatal(err)
@@ -207,7 +208,7 @@ INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('whitespac
 	if err := os.WriteFile(filepath.Join(dir, source+"whitespace.json"), []byte(wire.Document(archiveJSON)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	opts := delivery.Options{VersionSourceDir: dir, ParameterImport: parameterImportFixtureScope()}
+	opts := wire.Options{VersionSourceDir: dir, ParameterImport: parameterImportFixtureScope()}
 	mux := http.NewServeMux()
 	delivery.Register(mux, db, nil, opts)
 	server := httptest.NewServer(mux)
@@ -216,10 +217,10 @@ INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('whitespac
 	online := book("online", true)
 	read := func() string {
 		t.Helper()
-		p.upload(delivery.ParameterPrefix+"/service/last/excel/import/file", [][]byte{online}, "200")
-		p.compare("POST", delivery.ServiceParameterImportPath+"?projectId=whitespace", []wire.Object{{"filePath": "whitespace.xlsx"}, {"filePath": "whitespace.json"}}, "", "200")
+		p.upload(parameter.ParameterPrefix+"/service/last/excel/import/file", [][]byte{online}, "200")
+		p.compare("POST", parameter.ServiceParameterImportPath+"?projectId=whitespace", []wire.Object{{"filePath": "whitespace.xlsx"}, {"filePath": "whitespace.json"}}, "", "200")
 		for range 2 {
-			if did, err := delivery.ProcessParameterImport(t.Context(), db, opts); err != nil || !did {
+			if did, err := parameter.ProcessParameterImport(t.Context(), db, opts); err != nil || !did {
 				t.Fatalf("file worker claimed %t, error %v", did, err)
 			}
 		}

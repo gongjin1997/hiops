@@ -8,7 +8,8 @@ import (
 	"time"
 
 	auditpkg "hiops/internal/audit"
-	"hiops/internal/delivery"
+
+	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/release"
@@ -59,15 +60,15 @@ type Service struct {
 	Routes              *httpx.RouteRegistry
 	LegacyAPIV1Prefix   string
 	EnvironmentDSN      string
-	Delivery            delivery.Options
+	Delivery            wire.Options
 	Maintenance         MaintenanceOptions
 	ConfigWorkKeyLen    int
 	IsRoot              bool
 	LegacyProject       func() string
 	LegacyAppID         func() string
 	RootLegacyProject   func() string
-	RootDeliveryOptions func() delivery.Options
-	OpenScopedDelivery  func(ctx context.Context, env string) (db *sql.DB, appID string, opts delivery.Options, err error)
+	RootDeliveryOptions func() wire.Options
+	OpenScopedDelivery  func(ctx context.Context, env string) (db *sql.DB, appID string, opts wire.Options, err error)
 	WithEnvTables       func(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error
 }
 
@@ -120,7 +121,7 @@ func (s *Service) BusinessEnvironment(r *http.Request, actorID string) (Environm
 func (s *Service) ActiveEnvironment(r *http.Request, actorID string) (EnvironmentView, error) {
 	return s.activeEnvironment(r, actorID)
 }
-func (s *Service) RegistryDeliveryOptions() delivery.Options { return s.registryDeliveryOptions() }
+func (s *Service) RegistryDeliveryOptions() wire.Options { return s.registryDeliveryOptions() }
 func (s *Service) InstalledRegistry(env string) RegistrySettingsView {
 	return s.installedRegistry(env)
 }

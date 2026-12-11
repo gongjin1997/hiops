@@ -9,7 +9,8 @@ import (
 	"testing"
 
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery"
+
+	delivwire "hiops/internal/delivery/wire"
 	deploypkg "hiops/internal/deploy"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
@@ -28,7 +29,7 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	ctx := t.Context()
 	registered := deploypkg.IACFileRegistry{}
 	fixtureKey := strings.Repeat("71", 32)
-	s, handler := projectionServer(t, Options{IACFileRules: registered, Delivery: delivery.Options{CredentialKey: fixtureKey}})
+	s, handler := projectionServer(t, Options{IACFileRules: registered, Delivery: delivwire.Options{CredentialKey: fixtureKey}})
 	admin := loginProjectionUser(t, handler, "admin")
 	operator := grantProjectionUser(t, handler, admin, env, "config-publication-fixture", "operator")
 	owner := loginProjectionUser(t, handler, operator.Username)

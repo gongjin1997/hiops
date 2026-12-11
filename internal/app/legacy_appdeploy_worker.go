@@ -7,7 +7,8 @@ import (
 	"net/http"
 
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery"
+
+	"hiops/internal/delivery/parameter"
 	"hiops/internal/deploy"
 	"hiops/internal/node/salt"
 )
@@ -72,7 +73,7 @@ func (s *Server) authorizeRuntimeGlobalWrite(ctx context.Context, tx *sql.Tx, ac
 	if err != nil || role == "" {
 		return false, err
 	}
-	return evaluateBusinessPolicy(ctx, tx, s.legacyProject(), role, actor, []businessRoute{{Method: http.MethodPost, Path: action}, {Method: http.MethodPut, Path: delivery.GlobalParameterPath}}, true)
+	return evaluateBusinessPolicy(ctx, tx, s.legacyProject(), role, actor, []businessRoute{{Method: http.MethodPost, Path: action}, {Method: http.MethodPut, Path: parameter.GlobalParameterPath}}, true)
 }
 
 func (s *Server) authorizeDeploymentDictionary(ctx context.Context, tx *sql.Tx, actor string) (bool, error) {
@@ -80,7 +81,7 @@ func (s *Server) authorizeDeploymentDictionary(ctx context.Context, tx *sql.Tx, 
 }
 
 func (s *Server) authorizeParameterDefaults(ctx context.Context, tx *sql.Tx, actor string) (bool, error) {
-	return s.authorizeDeploymentRead(ctx, tx, actor, delivery.GlobalParameterPath)
+	return s.authorizeDeploymentRead(ctx, tx, actor, parameter.GlobalParameterPath)
 }
 
 func (s *Server) authorizeDeploymentRead(ctx context.Context, tx *sql.Tx, actor, path string) (bool, error) {
@@ -96,7 +97,7 @@ func (s *Server) authorizeProtectedParameterDefaults(ctx context.Context, tx *sq
 	if err != nil || role != "admin" {
 		return false, err
 	}
-	return evaluateBusinessPolicy(ctx, tx, s.legacyProject(), role, actor, []businessRoute{{Method: http.MethodGet, Path: delivery.GlobalParameterPath}}, true)
+	return evaluateBusinessPolicy(ctx, tx, s.legacyProject(), role, actor, []businessRoute{{Method: http.MethodGet, Path: parameter.GlobalParameterPath}}, true)
 }
 
 // Saving and consulting the system Master directory both require the

@@ -20,19 +20,20 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
 	"hiops/internal/delivery/parameter"
+	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/objectstore"
 )
 
 func TestParameterImportLeaseProjectOrderAndReplacement(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(delivery.PreparationSchema + configcenter.UnifiedDictionarySchema + delivery.ParameterImportSchema + delivery.ParameterImportWorkSchema + store.EnvTableRenamesDDL + `
+	if _, err := db.Exec(preparation.PreparationSchema + configcenter.UnifiedDictionarySchema + parameter.ParameterImportSchema + parameter.ParameterImportWorkSchema + store.EnvTableRenamesDDL + `
 INSERT INTO delivery_projects(id,name,version) VALUES('serial','fixture','v1'),('other','fixture','v1');
 INSERT INTO delivery_project_progresses(id,deploy_preparation)
  VALUES('serial','{"8":{"retained":true}}'),('other','{"8":{"retained":true}}');`); err != nil {
 		t.Fatal(err)
 	}
-	opts := delivery.Options{VersionSourceDir: t.TempDir(), ParameterImport: parameterImportFixtureScope()}
+	opts := wire.Options{VersionSourceDir: t.TempDir(), ParameterImport: parameterImportFixtureScope()}
 	mux := http.NewServeMux()
 	delivery.Register(mux, db, nil, opts)
 	request := func(project, actor string, count string, files ...string) {
@@ -41,7 +42,7 @@ INSERT INTO delivery_project_progresses(id,deploy_preparation)
 		for i, file := range files {
 			rows[i] = wire.Object{"filePath": file + ".json"}
 		}
-		req := httptest.NewRequest(http.MethodPost, delivery.ServiceParameterImportPath+"?projectId="+project, strings.NewReader(wire.Document(rows)))
+		req := httptest.NewRequest(http.MethodPost, parameter.ServiceParameterImportPath+"?projectId="+project, strings.NewReader(wire.Document(rows)))
 		req.Header.Set("userid", actor)
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, req)
@@ -123,7 +124,7 @@ INSERT INTO delivery_project_progresses(id,deploy_preparation)
 
 func TestParameterImportRefusesChangedBindingBeforeGETAndVersionAfterGET(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(delivery.PreparationSchema + configcenter.UnifiedDictionarySchema + delivery.ParameterImportSchema + delivery.ParameterImportWorkSchema + store.EnvTableRenamesDDL + `
+	if _, err := db.Exec(preparation.PreparationSchema + configcenter.UnifiedDictionarySchema + parameter.ParameterImportSchema + parameter.ParameterImportWorkSchema + store.EnvTableRenamesDDL + `
 INSERT INTO delivery_projects(id,name,version) VALUES('binding','fixture','v1');
 INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('binding','{"8":{"retained":true}}');`); err != nil {
 		t.Fatal(err)
@@ -143,13 +144,13 @@ INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('binding',
 		}
 	}))
 	defer storage.Close()
-	opts := delivery.Options{VersionSourceBucket: "vers", Storage: objectstore.ObjectStore{Endpoint: storage.URL, AccessKey: "fixture", SecretKey: "fixture"},
+	opts := wire.Options{VersionSourceBucket: "vers", Storage: objectstore.ObjectStore{Endpoint: storage.URL, AccessKey: "fixture", SecretKey: "fixture"},
 		ParameterImport: parameterImportFixtureScope(), ParameterImportSourceID: "source-a"}
 	tx, err := db.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := httptest.NewRequest(http.MethodPost, delivery.ServiceParameterImportPath+"?projectId=binding", nil)
+	r := httptest.NewRequest(http.MethodPost, parameter.ServiceParameterImportPath+"?projectId=binding", nil)
 	r.Header.Set("userid", "fixture")
 	accepted, err := parameter.QueueParameterFiles(tx, r, opts, []wire.Object{{"filePath": "scope.json"}, {"filePath": "remap.json"}, {"filePath": "during.json"}})
 	if err != nil || accepted.Code != "200" || tx.Commit() != nil {
@@ -157,12 +158,12 @@ INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('binding',
 	}
 	changed := opts
 	changed.VersionSourceBucket = "different"
-	if did, err := delivery.ProcessParameterImport(t.Context(), db, changed); !did || err != nil {
+	if did, err := parameter.ProcessParameterImport(t.Context(), db, changed); !did || err != nil {
 		t.Fatal("source change was not consumed as a failure", did, err)
 	}
 	changed = opts
 	changed.ParameterImportSourceID = "source-b"
-	if did, err := delivery.ProcessParameterImport(t.Context(), db, changed); !did || err != nil {
+	if did, err := parameter.ProcessParameterImport(t.Context(), db, changed); !did || err != nil {
 		t.Fatal("source identity change was not consumed as a failure", did, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -173,7 +174,7 @@ INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('binding',
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		did, err := delivery.ProcessParameterImport(ctx, db, opts)
+		did, err := parameter.ProcessParameterImport(ctx, db, opts)
 		done <- outcome{did, err}
 	}()
 	select {
@@ -200,11 +201,11 @@ INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('binding',
 
 func TestParameterImportHeadAcrossConcurrentAdmissionAndLostCommit(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(delivery.PreparationSchema + configcenter.UnifiedDictionarySchema + delivery.ParameterImportSchema + `
+	if _, err := db.Exec(preparation.PreparationSchema + configcenter.UnifiedDictionarySchema + parameter.ParameterImportSchema + `
 INSERT INTO legacy_deploy_project(id,name,version) VALUES('serial','fixture','v1'),('legacy','fixture','v1');
 INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('serial','{}'),('legacy','{}');
 INSERT INTO ` + store.LegacyTablePrefix + `service_parameter_import(project,file_path,version,actor) VALUES
- ('legacy','v1/service_config/legacy1.json','v1','old-user'),('legacy','v1/service_config/legacy2.json','v1','old-user');` + delivery.ParameterImportWorkSchema + store.EnvTableRenamesDDL); err != nil {
+ ('legacy','v1/service_config/legacy1.json','v1','old-user'),('legacy','v1/service_config/legacy2.json','v1','old-user');` + parameter.ParameterImportWorkSchema + store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}
 	head := func(project, file string, total int) {
@@ -241,7 +242,7 @@ INSERT INTO ` + store.LegacyTablePrefix + `service_parameter_import(project,file
 		t.Fatal("bridge exposed a work row to v80", oldCount, err)
 	}
 
-	opts := delivery.Options{VersionSourceDir: t.TempDir(), ParameterImport: parameterImportFixtureScope()}
+	opts := wire.Options{VersionSourceDir: t.TempDir(), ParameterImport: parameterImportFixtureScope()}
 	mux := http.NewServeMux()
 	delivery.Register(mux, db, nil, opts)
 	call := func(method, path string, body io.Reader) (wire.Object, error) {
@@ -258,7 +259,7 @@ INSERT INTO ` + store.LegacyTablePrefix + `service_parameter_import(project,file
 		}
 		return out, nil
 	}
-	if _, err := call(http.MethodDelete, delivery.Prefix+"?id=legacy", nil); err != nil {
+	if _, err := call(http.MethodDelete, wire.Prefix+"?id=legacy", nil); err != nil {
 		t.Fatal(err)
 	}
 	head("legacy", "", 0)
@@ -268,7 +269,7 @@ INSERT INTO ` + store.LegacyTablePrefix + `service_parameter_import(project,file
 	for range 2 {
 		go func() {
 			<-start
-			reply, err := call(http.MethodPost, delivery.ServiceParameterImportPath+"?projectId=serial",
+			reply, err := call(http.MethodPost, parameter.ServiceParameterImportPath+"?projectId=serial",
 				strings.NewReader(`[{"filePath":"1.json"},{"filePath":"1.json"},{"filePath":"2.json"}]`))
 			if err != nil {
 				t.Error(err)

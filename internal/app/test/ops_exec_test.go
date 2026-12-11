@@ -11,7 +11,7 @@ import (
 	"hiops/internal/agent"
 	"hiops/internal/agentproto"
 	"hiops/internal/approval"
-	"hiops/internal/delivery"
+
 	"hiops/internal/deploy"
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
@@ -19,6 +19,7 @@ import (
 	"hiops/internal/ops/executions"
 	"hiops/internal/software"
 
+	"hiops/internal/delivery/wire"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -41,7 +42,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 	credKey := strings.Repeat("5a", 32)
 	s, h := projectionServer(t, Options{
 		AdminPassword: testEnvironmentPassword,
-		Delivery:      delivery.Options{CredentialKey: credKey},
+		Delivery:      wire.Options{CredentialKey: credKey},
 	})
 	admin := loginProjectionUser(t, h, "admin")
 	ts := httptest.NewServer(h)
@@ -526,7 +527,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 	credKey := strings.Repeat("7c", 32)
 	s, h := projectionServer(t, Options{
 		AdminPassword: testEnvironmentPassword,
-		Delivery:      delivery.Options{CredentialKey: credKey},
+		Delivery:      wire.Options{CredentialKey: credKey},
 	})
 	admin := loginProjectionUser(t, h, "admin")
 	opUser := grantProjectionUser(t, h, admin, "main", "script-op-guard", "operator")
@@ -822,7 +823,7 @@ func TestUnifiedExecMixedAgentAndSaltBatchAndStackOpsPostgres(t *testing.T) {
 	ctx := t.Context()
 	credKey := strings.Repeat("5a", 32)
 	s, h := projectionServer(t, Options{
-		Delivery: delivery.Options{CredentialKey: credKey},
+		Delivery: wire.Options{CredentialKey: credKey},
 	})
 	ts := httptest.NewServer(h)
 	defer ts.Close()
@@ -1018,7 +1019,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	s, e := New(t.Context(), db, Options{
 		AdminPassword:  testEnvironmentPassword,
 		EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"),
-		Delivery:       delivery.Options{CredentialKey: strings.Repeat("4b", 32)},
+		Delivery:       wire.Options{CredentialKey: strings.Repeat("4b", 32)},
 	})
 	if e != nil {
 		t.Fatal(e)
@@ -1327,7 +1328,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 // --- from execution_records_and_approval_test.go ---
 func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	s, h := projectionServer(t, Options{
-		Delivery: delivery.Options{CredentialKey: strings.Repeat("49", 32)},
+		Delivery: wire.Options{CredentialKey: strings.Repeat("49", 32)},
 	})
 	db := s.DB
 
@@ -1848,7 +1849,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 
 func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) {
 	s, h := projectionServer(t, Options{
-		Delivery: delivery.Options{CredentialKey: strings.Repeat("51", 32)},
+		Delivery: wire.Options{CredentialKey: strings.Repeat("51", 32)},
 	})
 	db := s.DB
 	admin := loginProjectionUser(t, h, "admin")

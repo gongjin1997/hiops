@@ -25,12 +25,12 @@ func TestServiceCatalogContract(t *testing.T) {
 	if _, err := db.Exec(store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}
-	options := delivery.Options{Storage: objectstore.ObjectStore{DefaultBucket: "projects", AccessKey: "fixture-id", SecretKey: "fixture-secret"}}
+	options := wire.Options{Storage: objectstore.ObjectStore{DefaultBucket: "projects", AccessKey: "fixture-id", SecretKey: "fixture-secret"}}
 	mux := http.NewServeMux()
 	delivery.Register(mux, db, nil, options)
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
-	ends := []*endpoint{{base: srv.URL, controller: delivery.CatalogPrefix}}
+	ends := []*endpoint{{base: srv.URL, controller: preparation.CatalogPrefix}}
 	n := 0
 	call := func(method, path string, input wire.Object, create, good bool) wire.Object {
 		t.Helper()
@@ -69,7 +69,7 @@ func TestServiceCatalogContract(t *testing.T) {
 	call("GET", "?pageNum=2&pageSize=3&keyword=absent", nil, false, true)
 	var books [][]byte
 	for _, e := range ends {
-		req, _ := http.NewRequest("GET", e.base+delivery.CatalogPrefix+"/export/all", nil)
+		req, _ := http.NewRequest("GET", e.base+preparation.CatalogPrefix+"/export/all", nil)
 		req.Header.Set("userid", "delivery-test")
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -97,7 +97,7 @@ func TestServiceCatalogContract(t *testing.T) {
 		}
 		part.Write(book)
 		m.Close()
-		req, _ := http.NewRequest("POST", e.base+delivery.CatalogPrefix+"/import/file", &buf)
+		req, _ := http.NewRequest("POST", e.base+preparation.CatalogPrefix+"/import/file", &buf)
 		req.Header.Set("Content-Type", m.FormDataContentType())
 		req.Header.Set("userid", "delivery-test")
 		res, err := http.DefaultClient.Do(req)

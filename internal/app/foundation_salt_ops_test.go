@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/delivery"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 )
@@ -251,7 +251,7 @@ func TestFoundationSaltScriptAndPushEndToEndPostgres(t *testing.T) {
 	mock := newMockSaltServer(t)
 	s, h := projectionServer(t, Options{
 		LegacyAppID: app,
-		Delivery:    delivery.Options{CredentialKey: credKey},
+		Delivery:    wire.Options{CredentialKey: credKey},
 	})
 	admin := loginProjectionUser(t, h, "admin")
 	seedSaltHostFixture(t, s, credKey, mock.server.URL, app, "salt-asset-1", "salt-host-1", "192.0.2.81", "salt-minion-1")
@@ -371,7 +371,7 @@ func TestOriginalSaltOpsAndHistoricalJIDPostgres(t *testing.T) {
 	mock := newMockSaltServer(t)
 	s, h := projectionServer(t, Options{
 		LegacyAppID: app,
-		Delivery:    delivery.Options{CredentialKey: credKey},
+		Delivery:    wire.Options{CredentialKey: credKey},
 	})
 	admin := loginProjectionUser(t, h, "admin")
 	grant := seedSaltHostFixture(t, s, credKey, mock.server.URL, app, "salt-api-asset", "salt-api-host", "192.0.2.82", "salt-api-minion")

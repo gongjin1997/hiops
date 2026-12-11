@@ -7,7 +7,8 @@ import (
 	"hiops/internal/audit"
 	"hiops/internal/conf"
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery"
+
+	"hiops/internal/delivery/wire"
 	"hiops/internal/keyring"
 	"hiops/internal/software"
 	"hiops/internal/upgrade"
@@ -47,7 +48,7 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) 
 		StackStatusRules:      stackStatusRules,
 		Upgrade:               upgrade.Source{Directory: cfg.Upgrade.Dir, TrustedDigest: cfg.Upgrade.Digest},
 		EnvironmentDSN:        sec.DatabaseURL,
-		Delivery: delivery.Options{
+		Delivery: wire.Options{
 			CredentialKey:    sec.CredentialKey,
 			VersionSourceDir: cfg.Delivery.KitRoot,
 		},

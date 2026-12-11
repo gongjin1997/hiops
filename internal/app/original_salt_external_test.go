@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/delivery"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/node/salt"
 )
@@ -17,7 +17,7 @@ import (
 func TestSaltMinionBindingSeparateControlSchemaPostgres(t *testing.T) {
 	server, handler := projectionServer(t, Options{
 		LegacyAppID: "installed-app",
-		Delivery:    delivery.Options{CredentialKey: strings.Repeat("38", 32)},
+		Delivery:    wire.Options{CredentialKey: strings.Repeat("38", 32)},
 	})
 	var controlSchema string
 	if err := server.DB.QueryRow("SELECT current_schema()").Scan(&controlSchema); err != nil || controlSchema == "public" {

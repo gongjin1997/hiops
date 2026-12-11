@@ -14,7 +14,8 @@ import (
 	"testing"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/delivery"
+
+	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	nodesalt "hiops/internal/node/salt"
 	"hiops/internal/store"
@@ -24,7 +25,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	const mainApp = "foundation-app"
 	server, handler := projectionServer(t, Options{
 		LegacyAppID: mainApp,
-		Delivery:    delivery.Options{CredentialKey: strings.Repeat("38", 32)},
+		Delivery:    wire.Options{CredentialKey: strings.Repeat("38", 32)},
 	})
 	db := server.DB
 	envDB := mainEnvDB(t, server)

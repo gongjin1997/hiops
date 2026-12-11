@@ -16,7 +16,7 @@ import (
 	"sync"
 	"testing"
 
-	"hiops/internal/delivery"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"hiops/internal/software"
@@ -72,7 +72,7 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 					}
 				}))
 				defer server.Close()
-				opts.Delivery = delivery.Options{Storage: objectstore.ObjectStore{Endpoint: server.URL, DefaultBucket: "bucket", AccessKey: "file-reader", SecretKey: "fixture"}}
+				opts.Delivery = wire.Options{Storage: objectstore.ObjectStore{Endpoint: server.URL, DefaultBucket: "bucket", AccessKey: "file-reader", SecretKey: "fixture"}}
 			}
 			s, e := New(context.Background(), db, opts)
 			if e != nil {

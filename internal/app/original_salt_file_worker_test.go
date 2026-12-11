@@ -12,14 +12,14 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/delivery"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/node"
 	"hiops/internal/node/salt"
 )
 
 func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
-	srv, handler := projectionServer(t, Options{Delivery: delivery.Options{CredentialKey: strings.Repeat("36", 32)}})
+	srv, handler := projectionServer(t, Options{Delivery: wire.Options{CredentialKey: strings.Repeat("36", 32)}})
 	cookie := loginProjectionUser(t, handler, "admin")
 	browser := httptest.NewRequest("POST", originalSaltAPI, nil)
 	browser.AddCookie(cookie)

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/delivery"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 )
@@ -44,7 +44,7 @@ func TestKittingPublishRequiresCurrentDirectoryAndAccess(t *testing.T) {
 		fmt.Fprintf(w, `{"version":"1.0","name":"fixture","artifactory":[{"type":"file","path":"%s.txt","tag_info":"Metadata"}]}`, name)
 	}))
 	t.Cleanup(source.Close)
-	srv, handler := projectionServer(t, Options{Delivery: delivery.Options{
+	srv, handler := projectionServer(t, Options{Delivery: wire.Options{
 		VersionSourceBucket: "source",
 		Storage:             objectstore.ObjectStore{Endpoint: source.URL, DefaultBucket: "target", AccessKey: "fixture", SecretKey: "fixture"},
 	}})
@@ -56,7 +56,7 @@ func TestKittingPublishRequiresCurrentDirectoryAndAccess(t *testing.T) {
 	create := func(t *testing.T, name string) string {
 		t.Helper()
 		var out portalInput
-		identityRequest(t, handler, http.MethodPost, delivery.Prefix, portalInput{"name": name, "version": "9.0", "type": "deploy"}, admin, 200, &out)
+		identityRequest(t, handler, http.MethodPost, wire.Prefix, portalInput{"name": name, "version": "9.0", "type": "deploy"}, admin, 200, &out)
 		id := portalText(out, "data")
 		if portalText(out, "code") != "200" || id == "" {
 			t.Fatalf("create engineering project: %v", out)

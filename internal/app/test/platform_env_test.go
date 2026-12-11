@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"hiops/internal/app"
-	"hiops/internal/delivery"
+
+	delivparam "hiops/internal/delivery/parameter"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"hiops/internal/store"
@@ -256,7 +258,7 @@ func TestConcurrentEnvironmentDemotionsKeepOneAdministrator(t *testing.T) {
 func TestEnvironmentRegistrySettingsPostgres(t *testing.T) {
 	db := environmentTestDB(t)
 	const key = "1616161616161616161616161616161616161616161616161616161616161616"
-	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: delivery.Options{CredentialKey: key, KittingRegistryURL: "https://installation.invalid", KittingRegistryNamespace: "legacy", KittingRegistryAuth: "{}"}})
+	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: wire.Options{CredentialKey: key, KittingRegistryURL: "https://installation.invalid", KittingRegistryNamespace: "legacy", KittingRegistryAuth: "{}"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,9 +310,9 @@ func TestEnvironmentRegistrySettingsPostgres(t *testing.T) {
 		t.Fatal(view)
 	}
 	identityRequest(t, h, "GET", path(a), nil, nil, 401, nil)
-	runtime := func(env string, credentialKey string) delivery.EnvironmentRegistry {
+	runtime := func(env string, credentialKey string) wire.EnvironmentRegistry {
 		t.Helper()
-		child := app.NewChildWithRoot(s, Options{LegacyProject: env, Delivery: delivery.Options{CredentialKey: credentialKey}})
+		child := app.NewChildWithRoot(s, Options{LegacyProject: env, Delivery: wire.Options{CredentialKey: credentialKey}})
 		tx, err := db.BeginTx(t.Context(), nil)
 		if err != nil {
 			t.Fatal(err)
@@ -369,7 +371,7 @@ func TestEnvironmentRegistrySettingsPostgres(t *testing.T) {
 }
 
 func TestInstalledRegistryOmitsInvalidCredentialBearingURL(t *testing.T) {
-	server := app.NewWithDB(nil, Options{Delivery: delivery.Options{
+	server := app.NewWithDB(nil, Options{Delivery: wire.Options{
 		KittingRegistryURL:       "https://accidental-user:fixture-secret@invalid.example",
 		KittingRegistryNamespace: "legacy",
 	}})
@@ -1105,7 +1107,7 @@ func runDeploymentSchedulerProcess(t *testing.T, schema string) {
 	server, err := New(ctx, db, Options{
 		AdminPassword:  testEnvironmentPassword,
 		EnvironmentDSN: dsn,
-		Delivery:       delivery.Options{CredentialKey: strings.Repeat("5c", 32)},
+		Delivery:       wire.Options{CredentialKey: strings.Repeat("5c", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1137,7 +1139,7 @@ func TestParameterImportUsesTheAcceptedEnvironment(t *testing.T) {
 			t.Fatal(err)
 		}
 		var accepted portalInput
-		path := delivery.ServiceParameterImportPath + "?projectId=same-project&viewEnvironment=" + url.QueryEscape(target.LegacyProject())
+		path := delivparam.ServiceParameterImportPath + "?projectId=same-project&viewEnvironment=" + url.QueryEscape(target.LegacyProject())
 		identityRequest(t, handler, "POST", path, []portalInput{{"filePath": "same.json"}}, admin, 200, &accepted)
 		if accepted["data"] != "成功导入1个文件" {
 			t.Fatal("import was not accepted in its requested environment")
@@ -1176,7 +1178,7 @@ func TestParameterImportRechecksApplicationGrantAndRoute(t *testing.T) {
 		io.WriteString(w, `[{"mapping":"fixture","name":"allowed","value":"fixture","appid":"bound-app"}]`)
 	}))
 	defer store.Close()
-	s, handler := projectionServer(t, Options{LegacyAppID: "bound-app", Delivery: delivery.Options{
+	s, handler := projectionServer(t, Options{LegacyAppID: "bound-app", Delivery: wire.Options{
 		VersionSourceBucket: "versions", Storage: objectstore.ObjectStore{Endpoint: store.URL, AccessKey: "fixture", SecretKey: "fixture"},
 	}})
 	admin := loginProjectionUser(t, handler, "admin")
@@ -1190,7 +1192,7 @@ func TestParameterImportRechecksApplicationGrantAndRoute(t *testing.T) {
  INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('permissions','{}')`); err != nil {
 		t.Fatal(err)
 	}
-	path := delivery.ServiceParameterImportPath + "?projectId=permissions"
+	path := delivparam.ServiceParameterImportPath + "?projectId=permissions"
 	file := []portalInput{{"filePath": "params.json"}}
 	var accepted portalInput
 	identityRequest(t, handler, "POST", path, file, user, 200, &accepted)

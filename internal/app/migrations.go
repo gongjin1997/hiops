@@ -10,8 +10,14 @@ import (
 	"hiops/internal/cmdb/collect"
 	"hiops/internal/cmdb/host"
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery"
+
+	"hiops/internal/delivery/artifact"
 	"hiops/internal/delivery/engineering"
+	"hiops/internal/delivery/kitting"
+	"hiops/internal/delivery/parameter"
+	"hiops/internal/delivery/preparation"
+	"hiops/internal/delivery/specification"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy"
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/environment"
@@ -88,21 +94,21 @@ func schemaMigrations() []schemaMigration {
 		{Version: 12, Name: "应用发布授权", DDL: iam.AppAccessSchema, PerEnvironment: false},
 		{Version: 13, Name: "接口规则与调用记录", DDL: gateway.NativeSchema, PerEnvironment: false},
 		{Version: 15, Name: "运行时规则与调用记录", DDL: gateway.Schema, PerEnvironment: true},
-		{Version: 16, Name: "交付工程与进度", DDL: delivery.Schema, PerEnvironment: true},
+		{Version: 16, Name: "交付工程与进度", DDL: wire.ProjectSchema, PerEnvironment: true},
 		{Version: 17, Name: "CMDB 建模", DDL: catalog.Schema, PerEnvironment: true},
 		{Version: 18, Name: "配置中心与元数据", DDL: configcenter.Schema, PerEnvironment: true},
 		{Version: 19, Name: "主数据异步投递", DDL: configcenter.PushSchema, PerEnvironment: true},
-		{Version: 20, Name: "交付服务目录", DDL: delivery.CatalogSchema, PerEnvironment: true},
+		{Version: 20, Name: "交付服务目录", DDL: preparation.CatalogSchema, PerEnvironment: true},
 		{Version: 21, Name: "软件版本及文件引用", DDL: software.Schema, PerEnvironment: true},
-		{Version: 22, Name: "交付日志层级", DDL: delivery.LogSchema, PerEnvironment: true},
+		{Version: 22, Name: "交付日志层级", DDL: wire.LogSchema, PerEnvironment: true},
 		{Version: 23, Name: "软件发布操作记录", DDL: software.RecordSchema, PerEnvironment: true},
 		{Version: 24, Name: "运行时规则及路由登记", DDL: gateway.ManageSchema, PerEnvironment: true},
 		{Version: 25, Name: "主数据投递目的地", DDL: configcenter.DestinationSchema, PerEnvironment: true},
 		{Version: 26, Name: "IAM 登录与应用标识", DDL: iam.LegacyPortalIdentitySchema, PerEnvironment: false},
 		{Version: 27, Name: "门户角色与栏目", DDL: menu.MenuSchema + "\nALTER TABLE sessions ADD COLUMN portal_role text;", PerEnvironment: false},
-		{Version: 28, Name: "交付准备与服务执行记录", DDL: delivery.PreparationSchema, PerEnvironment: true},
+		{Version: 28, Name: "交付准备与服务执行记录", DDL: preparation.PreparationSchema, PerEnvironment: true},
 		{Version: 29, Name: "门户作业与统计数据", DDL: ops.DashboardSchema, PerEnvironment: true},
-		{Version: 31, Name: "交付服务规格索引", DDL: delivery.SpecificationSchema, PerEnvironment: true},
+		{Version: 31, Name: "交付服务规格索引", DDL: specification.SpecificationSchema, PerEnvironment: true},
 		{Version: 32, Name: "本地账号生命周期与审计", DDL: iam.NativeAccountsSchema, PerEnvironment: false},
 		{Version: 33, Name: "专属账号启用", DDL: iam.IdentityDirectorySchema, PerEnvironment: false},
 		{Version: 34, Name: "系统环境与环境授权", DDL: systemEnvironmentSchema, PerEnvironment: false},
@@ -110,28 +116,28 @@ func schemaMigrations() []schemaMigration {
 		{Version: 38, Name: "应用模板索引", DDL: deploy.Schema, PerEnvironment: true},
 		{Version: 39, Name: "系统业务字典", DDL: configcenter.DictionarySchema, PerEnvironment: true},
 		{Version: 40, Name: "系统操作日志", DDL: auditpkg.OperationLogSchema, PerEnvironment: false},
-		{Version: 42, Name: "制品路径规则及分组", DDL: delivery.RulesSchema, PerEnvironment: true},
-		{Version: 43, Name: "制品仓库与分类", DDL: delivery.RepositorySchema, PerEnvironment: true},
+		{Version: 42, Name: "制品路径规则及分组", DDL: artifact.RulesSchema, PerEnvironment: true},
+		{Version: 43, Name: "制品仓库与分类", DDL: artifact.RepositorySchema, PerEnvironment: true},
 		{Version: 44, Name: "基础作业步骤、主机及执行日志", DDL: ops.BasicLogSchema, PerEnvironment: true},
 		{Version: 45, Name: "产品与应用层级", DDL: software.ArchitectureSchema, PerEnvironment: true},
 		{Version: 47, Name: "应用配置版本与读取凭证", DDL: configcenter.ConfigSchema, PerEnvironment: true},
 		{Version: 48, Name: "本地账号旧协议目录编号", DDL: iam.AccountDirectorySchema, PerEnvironment: false},
-		{Version: 49, Name: "证书参数及有效期", DDL: delivery.CertificateSchema, PerEnvironment: true},
+		{Version: 49, Name: "证书参数及有效期", DDL: parameter.CertificateSchema, PerEnvironment: true},
 		{Version: 51, Name: "运行时路由限流窗口", DDL: gateway.DispatchSchema, PerEnvironment: true},
 		{Version: 52, Name: "环境文件收发与分片回执", DDL: software.TransferSchema, PerEnvironment: true},
 		{Version: 53, Name: "环境业务权限集、接口规则与成员绑定", DDL: iam.AccessPoliciesSchema(), PerEnvironment: false},
-		{Version: 54, Name: "工程版本和制品明细", DDL: delivery.PackageSchema, PerEnvironment: true},
-		{Version: 55, Name: "制品检查与传送回执队列", DDL: delivery.PackageWorkSchema, PerEnvironment: true},
-		{Version: 56, Name: "交付工程服务参数文件导入", DDL: delivery.ParameterImportSchema, PerEnvironment: true},
+		{Version: 54, Name: "工程版本和制品明细", DDL: artifact.PackageSchema, PerEnvironment: true},
+		{Version: 55, Name: "制品检查与传送回执队列", DDL: kitting.PackageWorkSchema, PerEnvironment: true},
+		{Version: 56, Name: "交付工程服务参数文件导入", DDL: parameter.ParameterImportSchema, PerEnvironment: true},
 		{Version: 57, Name: "环境执行主节点连接登记", DDL: salt.MasterConfigSchema, PerEnvironment: true},
 		{Version: 58, Name: "Go 平台发行与就绪记录", DDL: upgrade.InstallationSchema, PerEnvironment: false},
 		{Version: 60, Name: "工程服务执行队列和人工暂停点", DDL: engineering.RunSchema(), PerEnvironment: true},
 		{Version: 61, Name: "登记节点的托管服务动作与回执", DDL: node.NodeLifecycleSchema, PerEnvironment: false},
-		{Version: 62, Name: "软件制品上传分片与完成回执", DDL: delivery.ManualUploadSchema, PerEnvironment: true},
+		{Version: 62, Name: "软件制品上传分片与完成回执", DDL: artifact.ManualUploadSchema, PerEnvironment: true},
 		{Version: 63, Name: "环境高风险操作审批及一次性凭据", DDL: approval.Schema, PerEnvironment: false},
 		{Version: 64, Name: "平台发行候选、升级审批及安装回执", DDL: upgrade.PlatformUpgradeSchema, PerEnvironment: false},
 		{Version: 65, Name: "基础运维的文件快照及逐节点作业回执", DDL: ops.BasicNodeOperationsSchema(), PerEnvironment: true},
-		{Version: 66, Name: "制品解包和镜像任务状态", DDL: delivery.KittingWorkSchema, PerEnvironment: true},
+		{Version: 66, Name: "制品解包和镜像任务状态", DDL: kitting.KittingWorkSchema, PerEnvironment: true},
 		{Version: 67, Name: "工程第八阶段模板导入与校验队列", DDL: engineering.EngineeringTemplateQueueSchema, PerEnvironment: true},
 		{Version: 68, Name: "登记节点间的连通性测试和回执", DDL: peerprobe.NodePeerProbeSchema, PerEnvironment: false},
 		{Version: 69, Name: "节点程序候选、安装请求和启动回执", DDL: enroll.NodeAgentInstallSchema, PerEnvironment: false},
@@ -145,7 +151,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 78, Name: "部署模板声明的环境参数索引", DDL: `CREATE INDEX IF NOT EXISTS ` + store.LegacyTablePrefix + `deployment_default_parameter ON legacy_deploy_parameter_version
  (appid,(translate(key_name,'.-','__') COLLATE "C"),(key_name COLLATE "C"),last_updated_time DESC NULLS LAST,id)
  WHERE parameter_type='global' AND version_tag='last' AND key_value IS NOT NULL`, PerEnvironment: true},
-		{Version: 81, Name: "工程第六阶段服务参数导入租约", DDL: delivery.ParameterImportWorkSchema, PerEnvironment: true},
+		{Version: 81, Name: "工程第六阶段服务参数导入租约", DDL: parameter.ParameterImportWorkSchema, PerEnvironment: true},
 		{Version: 85, Name: "已有主机的软件安装格式", DDL: `ALTER TABLE relay_releases ADD COLUMN package_format text NOT NULL DEFAULT '' CHECK (package_format IN ('','executable','elasticsearch-tar'))`, PerEnvironment: false},
 		{Version: 86, Name: "已有主机首次接入凭据与回执", DDL: enroll.NodeEnrollmentSchema, PerEnvironment: false},
 		{Version: 87, Name: "已安装主机软件的服务生命周期和回执", DDL: node.InstalledServicesSchema, PerEnvironment: false},
@@ -172,7 +178,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 112, Name: "统一平台与交付数据字典表", DDL: configcenter.UnifiedDictionarySchema, PerEnvironment: true},
 		{Version: 113, Name: "配置中心参数历史与统一配置文件版本字段", DDL: configcenter.ConfigConvergenceEnvSchema, PerEnvironment: true},
 		{Version: 114, Name: "参数组与配置快照收敛及环境设置显式化", DDL: environment.ConfigConvergenceControlSchema, PerEnvironment: false},
-		{Version: 115, Name: "统一交付与运维制品规则表", DDL: delivery.UnifiedArtifactRulesSchema, PerEnvironment: true},
+		{Version: 115, Name: "统一交付与运维制品规则表", DDL: artifact.UnifiedArtifactRulesSchema, PerEnvironment: true},
 		{Version: 116, Name: "统一软件仓库制品表（手工上传、齐套、模板附件与软件版本）", DDL: software.UnifiedArtifactSchema, PerEnvironment: true},
 		{Version: 117, Name: "发布制品迁入统一软件制品表并移除冗余制品表", DDL: software.UnifiedArtifactControlSchema, PerEnvironment: false},
 		{Version: 118, Name: "接口网关旧控制面表暂存", DDL: gateway.UnifiedGatewayPreControlSchema, PerEnvironment: false},
@@ -187,9 +193,9 @@ func schemaMigrations() []schemaMigration {
 		{Version: 127, Name: "统一审计表签名密钥编号列", DDL: auditpkg.SignKeyIDSchema, PerEnvironment: false},
 		{Version: 128, Name: "加密配置文件版本支持密钥轮换重加密", DDL: configcenter.ConfigRevisionKeyRotateSchema, PerEnvironment: true},
 		{Version: 129, Name: "统一调度器任务表、服务检查指标与审批投递待核对状态", DDL: scheduler.Schema + "\n" + observe.CheckMetricsSchema + "\n" + approval.WebhookReconcileSchema, PerEnvironment: false},
-		{Version: 130, Name: "资产快照去重表、主机查询索引与环境数据保留清理索引", DDL: collect.InventoryRetentionSchema + "\n" + delivery.ManualUploadRetentionSchema + "\n" + retention.EnvRetentionIndexesSchema, PerEnvironment: true},
+		{Version: 130, Name: "资产快照去重表、主机查询索引与环境数据保留清理索引", DDL: collect.InventoryRetentionSchema + "\n" + artifact.ManualUploadRetentionSchema + "\n" + retention.EnvRetentionIndexesSchema, PerEnvironment: true},
 		{Version: 131, Name: "控制面数据保留清理索引", DDL: retention.ControlRetentionIndexesSchema, PerEnvironment: false},
-		{Version: 132, Name: "对象存储签名版本回填与手工分片上传磁盘暂存列", DDL: delivery.RepositorySignatureBackfillSchema + "\n" + delivery.ManualUploadDiskStageSchema, PerEnvironment: true},
+		{Version: 132, Name: "对象存储签名版本回填与手工分片上传磁盘暂存列", DDL: artifact.RepositorySignatureBackfillSchema + "\n" + artifact.ManualUploadDiskStageSchema, PerEnvironment: true},
 		{Version: 133, Name: "平台与环境连接集成配置表", DDL: environment.EnvIntegrationsSchema, PerEnvironment: false},
 		{Version: 134, Name: "迁移并删除旧审计表、旧外部身份与无用控制面历史表", DDL: dropLegacyControlAuditAndDeadSchema, PerEnvironment: false},
 		{Version: 135, Name: "迁移旧软件发布记录并删除无用环境历史表", DDL: dropLegacyEnvDeadTablesSchema, PerEnvironment: true},

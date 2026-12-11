@@ -14,7 +14,8 @@ import (
 
 	"github.com/xuri/excelize/v2"
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery"
+
+	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 	"hiops/internal/outbound"
@@ -297,7 +298,7 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 	s, h := projectionServer(t, Options{
 		LegacyAppID:  app,
 		ConfigCenter: configcenter.Options{WorkKey: workKey},
-		Delivery: delivery.Options{
+		Delivery: wire.Options{
 			CredentialKey: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 		},
 	})

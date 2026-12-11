@@ -12,7 +12,9 @@ import (
 	"testing"
 
 	"github.com/xuri/excelize/v2"
-	"hiops/internal/delivery"
+
+	"hiops/internal/delivery/parameter"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/keyring"
 	"hiops/internal/objectstore"
 	"hiops/internal/ops"
@@ -30,7 +32,7 @@ func TestCertificateValidityWorkbookAndParameterSync(t *testing.T) {
 	}))
 	defer repository.Close()
 	key := strings.Repeat("a1", 32)
-	srv, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), Delivery: delivery.Options{CredentialKey: key, Storage: objectstore.ObjectStore{Endpoint: repository.URL, DefaultBucket: "imports", AccessKey: "sample", SecretKey: "fixture-secret"}}})
+	srv, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), Delivery: wire.Options{CredentialKey: key, Storage: objectstore.ObjectStore{Endpoint: repository.URL, DefaultBucket: "imports", AccessKey: "sample", SecretKey: "fixture-secret"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +52,7 @@ func TestCertificateValidityWorkbookAndParameterSync(t *testing.T) {
 		}
 		return out["data"]
 	}
-	const cert = delivery.CertPrefix
+	const cert = parameter.CertPrefix
 	record := map[string]any{"certName": "tls.ca", "certValue": "fixture-ca", "beginTime": "2020-01-01", "endTime": "2022-01-01", "description": "示例"}
 	id := ok(call("POST", cert, record, 200)).(string)
 	if call("POST", cert, record, 200)["code"] == "200" {
@@ -132,7 +134,7 @@ func TestTextChecksAndOpaqueConfigValue(t *testing.T) {
 	for i := range key {
 		key[i] = 0x21
 	}
-	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), Delivery: delivery.Options{CredentialKey: strings.Repeat("21", 32)}})
+	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), Delivery: wire.Options{CredentialKey: strings.Repeat("21", 32)}})
 	if e != nil {
 		t.Fatal(e)
 	}

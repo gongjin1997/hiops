@@ -10,8 +10,10 @@ import (
 	"testing"
 
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery"
 
+	"hiops/internal/delivery/parameter"
+	"hiops/internal/delivery/preparation"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/runconfig"
@@ -19,7 +21,7 @@ import (
 
 func TestAppModelLocalDeploymentDefaultsAcrossEntrypoints(t *testing.T) {
 	db := modelDB(t)
-	if _, err := db.Exec(runconfig.RuntimeWorkSplitSchema + configcenter.SplitSchema + delivery.Schema + delivery.PreparationSchema + store.EnvTableRenamesDDL + `
+	if _, err := db.Exec(runconfig.RuntimeWorkSplitSchema + configcenter.SplitSchema + wire.ProjectSchema + preparation.PreparationSchema + store.EnvTableRenamesDDL + `
 CREATE TABLE env_environments(id text PRIMARY KEY,local_deployment_parameters boolean NOT NULL);
 INSERT INTO env_environments VALUES('local-scope',true);`); err != nil {
 		t.Fatal(err)
@@ -36,7 +38,7 @@ INSERT INTO env_environments VALUES('local-scope',true);`); err != nil {
 		{"owner", "local-flag", source}, {"foreign", "local-flag", "foreign-local-default-fixture"},
 		{"owner", "secondary.flag", secondary}, {"owner", "unrelated", "unrelated-local-fixture"},
 	} {
-		result, err := delivery.StoreDeploymentGlobalParameter(ctx, tx, "", "fixture", delivery.DeploymentGlobalParameter{
+		result, err := parameter.StoreDeploymentGlobalParameter(ctx, tx, "", "fixture", parameter.DeploymentGlobalParameter{
 			App: record.app, Key: record.key, Value: &record.value, Encrypt: new(true),
 		}, credential)
 		if err != nil || result.Code != "200" {

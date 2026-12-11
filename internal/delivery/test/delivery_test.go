@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"hiops/internal/delivery"
+	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
@@ -38,7 +39,7 @@ func TestValidationAndTerminalGuard(t *testing.T) {
 func isolatedDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db := testkit.Postgres(t)
-	if _, err := db.Exec(delivery.Schema + delivery.CatalogSchema + delivery.LogSchema); err != nil {
+	if _, err := db.Exec(wire.ProjectSchema + preparation.CatalogSchema + wire.LogSchema); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -49,7 +50,7 @@ type endpoint struct{ base, id, controller string }
 func (e *endpoint) request(t *testing.T, method, path string, body wire.Object) wire.Object {
 	t.Helper()
 	p := strings.ReplaceAll(path, "$id", e.id)
-	prefix := delivery.Prefix
+	prefix := wire.Prefix
 	if e.controller != "" {
 		prefix = e.controller
 	}
@@ -112,7 +113,7 @@ func TestProjectLifecycle(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	objects := objectstore.ObjectStore{AccessKey: "fixture-id", SecretKey: "fixture-secret", DefaultBucket: "projects"}
-	delivery.Register(mux, db, nil, delivery.Options{Storage: objects})
+	delivery.Register(mux, db, nil, wire.Options{Storage: objects})
 	_, err := db.Exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,app_id,deploy_type,batch_id,status,service_name,created_time)
  VALUES ('l1','p1','s1','app','deploy',1,'success','网关','2025-01-01'),('l2','p1','s2','app','deploy',2,'success','网关','2025-05-01'),('l3','p2','s1','app','deploy',1,'fail','网关','2025-12-31'),('l4','p1','s4','app','deploy',1,'success','外部','2026-01-01')`)
 	if err != nil {

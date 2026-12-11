@@ -38,7 +38,7 @@ func TestSpecificationParity(t *testing.T) {
 	db, srv := provisionPreparation(t)
 	seedPreparation(t, db)
 	p := preparationSuite{t: t, clients: []preparationClient{{srv.URL, map[string]string{}}}}
-	path := delivery.SpecificationPrefix
+	path := specification.SpecificationPrefix
 	first := specificationFixture("Capacity")
 	first["nodeApply"] = "2" // The released form sends an input text value.
 	selector := wire.Object{"serviceName": "应用A", "appId": "app-fixture", "templateMatch": "stack-a", "parameterName": "Capacity"}
@@ -180,7 +180,7 @@ func onlySpecification(t *testing.T, response wire.Object) wire.Object {
 func captureSpecificationID(t *testing.T, p *preparationSuite, name, alias string) {
 	t.Helper()
 	for _, client := range p.clients {
-		row := onlySpecification(t, client.json(t, http.MethodGet, delivery.SpecificationPrefix+"?parameterName="+name, nil))
+		row := onlySpecification(t, client.json(t, http.MethodGet, specification.SpecificationPrefix+"?parameterName="+name, nil))
 		client.ids[alias] = wire.Str(row["id"])
 	}
 }
@@ -200,7 +200,7 @@ func verifySpecificationExport(t *testing.T, p *preparationSuite) [][]byte {
 	var books [][]byte
 	var first [][]string
 	for _, client := range p.clients {
-		data, headers := client.send(t, http.MethodGet, delivery.SpecificationPrefix+"/export/all", "", nil)
+		data, headers := client.send(t, http.MethodGet, specification.SpecificationPrefix+"/export/all", "", nil)
 		if headers.Get("Content-Disposition") != "attachment;filename=serviceSpecification.xlsx" {
 			t.Fatalf("unexpected workbook attachment: %q", headers.Get("Content-Disposition"))
 		}
@@ -236,7 +236,7 @@ func TestSpecificationUsesAuthorizationWrapper(t *testing.T) {
 		{"POST", "/import/file"}, {"POST", "/import/" + httpx.LegacyStoreType}, {"POST", "/view"},
 	} {
 		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequest(op.method, delivery.SpecificationPrefix+op.suffix, nil))
+		mux.ServeHTTP(w, httptest.NewRequest(op.method, specification.SpecificationPrefix+op.suffix, nil))
 		if w.Code != http.StatusForbidden {
 			t.Errorf("%s %s bypassed wrapper: %d", op.method, op.suffix, w.Code)
 		}
@@ -254,7 +254,7 @@ func TestSpecificationConcurrentKey(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			resp, err := http.Post(srv.URL+delivery.SpecificationPrefix, "application/json", bytes.NewReader(body))
+			resp, err := http.Post(srv.URL+specification.SpecificationPrefix, "application/json", bytes.NewReader(body))
 			if err != nil {
 				codes <- err.Error()
 				return
@@ -306,7 +306,7 @@ func TestSpecificationUsesCatalogTransactionLock(t *testing.T) {
 	result := make(chan reply, 1)
 	go func() {
 		client := http.Client{Timeout: 5 * time.Second}
-		resp, err := client.Post(srv.URL+delivery.SpecificationPrefix, "application/json", bytes.NewReader(input))
+		resp, err := client.Post(srv.URL+specification.SpecificationPrefix, "application/json", bytes.NewReader(input))
 		if err != nil {
 			result <- reply{err: err}
 			return

@@ -5,13 +5,14 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/delivery"
+	"hiops/internal/delivery/parameter"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy"
 )
 
 func TestProtectedDeploymentDefaultsByEnvironmentAndWorker(t *testing.T) {
 	const private = "synthetic-protected-default-fixture-value"
-	s, h := projectionServer(t, Options{Delivery: delivery.Options{CredentialKey: strings.Repeat("5d", 32)}})
+	s, h := projectionServer(t, Options{Delivery: wire.Options{CredentialKey: strings.Repeat("5d", 32)}})
 	envDB := mainEnvDB(t, s)
 	if _, err := envDB.Exec(`INSERT INTO config_labels(id,payload) VALUES
  ('lbl-default','{"confId":"lbl-default","labelName":"lbl-default","appId":"main","attribute":"fixture"}'::jsonb);
@@ -33,7 +34,7 @@ INSERT INTO config_items(id,payload) VALUES
 	identityRequest(t, h, "PATCH", testNativeAPI+"/system/environments/main", portalInput{"localDeploymentParameters": true}, admin, 200, nil)
 	for _, row := range []portalInput{{"key": "secret.default", "value": private, "encrypt": true}, {"key": "public.default", "value": "fixture-public"}} {
 		row["appid"] = "main"
-		reply(admin, "PUT", delivery.GlobalParameterPath, row, "200")
+		reply(admin, "PUT", parameter.GlobalParameterPath, row, "200")
 	}
 	model := func(name, input string) any {
 		return reply(admin, "POST", deploy.Prefix+"/save", portalInput{"amName": name, "amVersion": "1", "amType": "app", "share": "N", "defaultFlageId": "global", "steps": []portalInput{

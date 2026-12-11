@@ -13,10 +13,12 @@ import (
 	"testing"
 
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery"
+
 	"hiops/internal/keyring"
 	"hiops/internal/objectstore"
 
+	"hiops/internal/delivery/preparation"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy/attachment"
 	"hiops/internal/deploy/contract"
 )
@@ -29,7 +31,7 @@ func TestAppModelReleaseDictionaryAndPortableGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(configcenter.DictionarySchema + delivery.Schema + delivery.PreparationSchema + configcenter.UnifiedDictionarySchema + configcenter.SplitSchema + store.EnvTableRenamesDDL); err != nil {
+	if _, err = db.Exec(configcenter.DictionarySchema + wire.ProjectSchema + preparation.PreparationSchema + configcenter.UnifiedDictionarySchema + configcenter.SplitSchema + store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec(`INSERT INTO delivery_parameter_versions(id,key_name,key_value,encrypt_tag,parameter_type,appid,version_tag,version_time) VALUES

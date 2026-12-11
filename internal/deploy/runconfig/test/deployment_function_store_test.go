@@ -9,15 +9,16 @@ import (
 	"testing"
 
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery"
 
+	"hiops/internal/delivery/preparation"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/runconfig"
 )
 
 func TestDeploymentFunctionEnvironmentReadsPostgres(t *testing.T) {
 	db := modelDB(t)
-	_, err := db.Exec(configcenter.DictionarySchema + configcenter.UnifiedDictionarySchema + delivery.Schema + delivery.PreparationSchema + store.EnvTableRenamesDDL + `
+	_, err := db.Exec(configcenter.DictionarySchema + configcenter.UnifiedDictionarySchema + wire.ProjectSchema + preparation.PreparationSchema + store.EnvTableRenamesDDL + `
 CREATE TABLE env_environments(id text PRIMARY KEY,local_deployment_parameters boolean NOT NULL);
 INSERT INTO env_environments VALUES ('env-a',true);
 INSERT INTO config_dictionaries(id,namespace,code,name,ext_value1) VALUES

@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strings"
 
-	"hiops/internal/delivery"
+	"hiops/internal/delivery/artifact"
 	"hiops/internal/deploy"
 	"hiops/internal/httpx"
 	"hiops/internal/software"
@@ -28,11 +28,11 @@ func (s *Service) deliveryLibraryRoutes(env, method string, content bool) []busi
 	routes := s.deliveryPathAliases(env, method, content)
 	switch {
 	case (method == http.MethodGet || method == http.MethodHead) && !content:
-		routes = append(routes, businessRoute{Method: "GET", Path: delivery.TemplateFileListPath})
+		routes = append(routes, businessRoute{Method: "GET", Path: artifact.TemplateFileListPath})
 	case (method == http.MethodGet || method == http.MethodHead) && content:
 		routes = append(routes,
 			businessRoute{Method: "GET", Path: httpx.LegacyPrefix + "/model/api/deploy/file/download/" + httpx.LegacyStoreType},
-			businessRoute{Method: "POST", Path: delivery.FilePreviewPath},
+			businessRoute{Method: "POST", Path: artifact.FilePreviewPath},
 			businessRoute{Method: "POST", Path: software.TransferPrefix + "downLoadFile"})
 	case method == http.MethodPut && content:
 		routes = append(routes, businessRoute{Method: "POST", Path: software.TransferPrefix + "upLoadFile"})

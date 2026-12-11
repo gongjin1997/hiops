@@ -12,6 +12,9 @@ import (
 
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
+	"hiops/internal/delivery/parameter"
+	"hiops/internal/delivery/preparation"
+	"hiops/internal/delivery/specification"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
@@ -19,7 +22,7 @@ import (
 
 func TestEngineeringTemplateParameterSources(t *testing.T) {
 	db := isolatedDB(t)
-	if _, err := db.Exec(delivery.PreparationSchema + configcenter.UnifiedDictionarySchema + store.EnvTableRenamesDDL); err != nil {
+	if _, err := db.Exec(preparation.PreparationSchema + configcenter.UnifiedDictionarySchema + store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}
 	seedPreparation(t, db)
@@ -65,11 +68,11 @@ func TestEngineeringTemplateParameterSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	values, err := delivery.ReadTemplateValues(t.Context(), tx, app, "StAcK-a", credential)
+	values, err := parameter.ReadTemplateValues(t.Context(), tx, app, "StAcK-a", credential)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]delivery.TemplateValue{
+	want := map[string]wire.TemplateValue{
 		"spec@ResourceCPU": {Value: "1"}, "spec@ResourceCPULimit": {Value: "2"},
 		"spec@ResourceMemory": {Value: "512Mi"}, "spec@ResourceMemoryLimit": {Value: "1Gi"},
 		"spec@ResourceReplicas": {Value: "3"}, "note": {Value: "enabled"},
@@ -87,11 +90,11 @@ func TestEngineeringTemplateParameterSources(t *testing.T) {
 	if len(values.Global) != 2 || values.Global["Port"].Value != "global upper" || values.Global["port"].Value != "global lower" {
 		t.Fatal("unexpected global parameter selection")
 	}
-	other, err := delivery.ReadTemplateValues(t.Context(), tx, app, "STACK-B", credential)
+	other, err := parameter.ReadTemplateValues(t.Context(), tx, app, "STACK-B", credential)
 	if err != nil || len(other.Service) != 1 || other.Service["port"].Value != "other stack" {
 		t.Fatal("unexpected input selection for the second mapping", err)
 	}
-	folded, err := delivery.ReadTemplateValues(t.Context(), tx, app, "stack-I", credential)
+	folded, err := parameter.ReadTemplateValues(t.Context(), tx, app, "stack-I", credential)
 	if err != nil || len(folded.Service) != 2 || folded.Service["Name"].Value != "mapping upper" || folded.Service["name"].Value != "mapping dotless" {
 		t.Fatal("unexpected case-insensitive mapping selection", err)
 	}
@@ -159,8 +162,8 @@ func TestEngineeringTemplateParameterKeysShareNamespace(t *testing.T) {
 			t.Fatalf("registration or preparation failed at %s", path)
 		}
 	}
-	post(delivery.CatalogPrefix, wire.Object{"serviceName": "alias", "serviceLevel": "1", "appId": app, "templateMatch": "stack-a_api", "deployType": httpx.LegacyDeployTypeContainer, "testType": "SCRIPT"})
-	post(delivery.SpecificationPrefix, wire.Object{"serviceName": "alias", "appId": app, "templateMatch": "stack-a_api", "parameterName": "Resource",
+	post(preparation.CatalogPrefix, wire.Object{"serviceName": "alias", "serviceLevel": "1", "appId": app, "templateMatch": "stack-a_api", "deployType": httpx.LegacyDeployTypeContainer, "testType": "SCRIPT"})
+	post(specification.SpecificationPrefix, wire.Object{"serviceName": "alias", "appId": app, "templateMatch": "stack-a_api", "parameterName": "Resource",
 		"cpuApply": "1", "cpuLimit": "2", "memoryApply": "512Mi", "memoryLimit": "1Gi", "nodeApply": 2})
 	for _, input := range []wire.Object{
 		{"appid": app, "mapping": "stack-a", "keyName": "api_cpu", "keyValue": "shadowed"},
@@ -168,9 +171,9 @@ func TestEngineeringTemplateParameterKeysShareNamespace(t *testing.T) {
 		{"appid": app, "mapping": "stack-a", "keyName": "foreign_cpu", "keyValue": "local"},
 		{"appid": "another-app", "mapping": "stack-a_foreign", "keyName": "cpu", "keyValue": "outside-app"},
 	} {
-		post(delivery.ParameterPrefix+"/create/project/service", input)
+		post(parameter.ParameterPrefix+"/create/project/service", input)
 	}
-	post(delivery.ParameterPrefix+"/save/project/service"+project, []wire.Object{
+	post(parameter.ParameterPrefix+"/save/project/service"+project, []wire.Object{
 		{"appid": app, "mapping": "stack-a", "keyName": "api_spec@ResourceCPU", "keyValue": "shadowed by other mapping's specification"},
 	})
 	if _, err := db.Exec(`UPDATE delivery_parameter_versions
@@ -189,7 +192,7 @@ func TestEngineeringTemplateParameterKeysShareNamespace(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	values, err := delivery.ReadTemplateValues(t.Context(), tx, app, "STACK-A", "")
+	values, err := parameter.ReadTemplateValues(t.Context(), tx, app, "STACK-A", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +204,7 @@ func TestEngineeringTemplateParameterKeysShareNamespace(t *testing.T) {
 	if values.Service["foreign_cpu"].Value != "local" || values.Global["api_cpu"].Value != "global" {
 		t.Error("application isolation or global parameter selection changed")
 	}
-	nullMapping, err := delivery.ReadTemplateValues(t.Context(), tx, app, "NULL", "")
+	nullMapping, err := parameter.ReadTemplateValues(t.Context(), tx, app, "NULL", "")
 	if err != nil || len(nullMapping.Service) != 0 {
 		t.Error("the legacy null mapping should claim the key before filtering", err)
 	}

@@ -10,7 +10,9 @@ import (
 	"strconv"
 	"testing"
 
-	"hiops/internal/delivery"
+	"hiops/internal/delivery/artifact"
+	"hiops/internal/delivery/preparation"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"hiops/internal/software"
@@ -64,26 +66,26 @@ func TestServiceConfigurationUsesEnvironmentLibrary(t *testing.T) {
 			t.Fatal(response.Code, response.Body.String(), err)
 		}
 	}
-	const script = delivery.CatalogPrefix + "/script/"
+	const script = preparation.CatalogPrefix + "/script/"
 	const raw = `{"amId":"native-monitor","amName":"环境拨测","amType":"app","amVersion":"1","steps":[{"stepType":"startStep","stepName":"启动"}]}`
-	info := call("POST", delivery.ProjectParamsPath, map[string]any{}, "200")["data"].(map[string]any)
+	info := call("POST", artifact.ProjectParamsPath, map[string]any{}, "200")["data"].(map[string]any)
 	if info["storageType"] != "LOCAL" || info["sourceBucket"] != objectstore.NativeBucket || info["targetBucket"] != objectstore.NativeBucket || info["host"] != nil {
 		t.Fatal(info)
 	}
-	buckets := call("GET", delivery.BucketListPath, nil, "200")["data"].([]any)
+	buckets := call("GET", artifact.BucketListPath, nil, "200")["data"].([]any)
 	if len(buckets) != 1 || buckets[0] != "delivery" {
 		t.Fatal(buckets)
 	}
 	upload("/delivery/service-config", "monitor.json", raw)
 	upload("/other-private", "hidden.json", raw)
-	files := call("GET", delivery.TemplateFileListPath+"?bucketName=delivery&dirName=service-config/", nil, "200")["data"].([]any)
+	files := call("GET", artifact.TemplateFileListPath+"?bucketName=delivery&dirName=service-config/", nil, "200")["data"].([]any)
 	if len(files) != 1 || files[0].(map[string]any)["objectKey"] != "service-config/monitor.json" {
 		t.Fatal(files)
 	}
 	// External model gateway routes (/script/query, /script/import) are removed in P3-08.
 	identityRequest(t, h, "POST", script+"query", map[string]any{}, cookie, http.StatusNotFound, nil)
 	identityRequest(t, h, "POST", script+"import?bucketName=delivery&path=service-config/monitor.json", nil, cookie, http.StatusNotFound, nil)
-	bad := Server{DB: db, options: Options{Delivery: delivery.Options{Storage: objectstore.ObjectStore{DefaultBucket: "registered-external"}}}}
+	bad := Server{DB: db, options: Options{Delivery: wire.Options{Storage: objectstore.ObjectStore{DefaultBucket: "registered-external"}}}}
 	bad.bindDeliveryLibrary()
 	if bad.options.Delivery.Storage.IsNative() {
 		t.Fatal("partially configured external source was replaced")

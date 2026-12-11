@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/delivery"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/node/salt"
 )
@@ -49,7 +49,7 @@ func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 	}
 
 	const source, destination = "salt://file/service.conf", "/opt/hiops/files/service.conf"
-	srv, h := projectionServer(t, Options{Delivery: delivery.Options{CredentialKey: strings.Repeat("ab", 32)}})
+	srv, h := projectionServer(t, Options{Delivery: wire.Options{CredentialKey: strings.Repeat("ab", 32)}})
 	envDB := mainEnvDB(t, srv)
 	cookie := loginProjectionUser(t, h, "admin")
 	var actions atomic.Int32

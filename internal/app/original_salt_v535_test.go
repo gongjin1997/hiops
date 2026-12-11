@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/delivery"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 	"hiops/internal/node/saltjob"
@@ -155,7 +155,7 @@ func TestV535SaltCheckFileHashAndCrossMasterRemoteCopyPostgres(t *testing.T) {
 
 	s, h := projectionServer(t, Options{
 		LegacyAppID: app,
-		Delivery:    delivery.Options{CredentialKey: credKey},
+		Delivery:    wire.Options{CredentialKey: credKey},
 	})
 	admin := loginProjectionUser(t, h, "admin")
 

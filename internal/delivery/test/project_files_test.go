@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/delivery"
 	"hiops/internal/delivery/artifact"
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/wire"
@@ -33,8 +32,8 @@ func TestParameterImportSourceDirectoryReplacement(t *testing.T) {
 		}
 	}
 	populate("first")
-	opts := delivery.Options{VersionSourceDir: dir}
-	original := delivery.ParameterImportSourceID(dir, "")
+	opts := wire.Options{VersionSourceDir: dir}
+	original := wire.ParameterImportSourceID(dir, "")
 	if rows, err := parameter.ReadParameterFileFrom(t.Context(), opts, file, original); err != nil || len(rows) != 1 || wire.Str(rows[0]["keyName"]) != "first" {
 		t.Fatal("original mount could not supply its accepted work", err)
 	}
@@ -45,7 +44,7 @@ func TestParameterImportSourceDirectoryReplacement(t *testing.T) {
 	if _, err := parameter.ReadParameterFileFrom(t.Context(), opts, file, original); err == nil {
 		t.Fatal("queued import read a replacement directory at the same path")
 	}
-	current := delivery.ParameterImportSourceID(dir, "")
+	current := wire.ParameterImportSourceID(dir, "")
 	if current == original {
 		t.Fatal("replacement mount kept the original physical identity")
 	}
@@ -104,7 +103,7 @@ func TestProjectImportSelectionAndFileRoundTrip(t *testing.T) {
 		}
 	}))
 	defer provider.Close()
-	for _, opts := range []delivery.Options{{VersionSourceDir: root}, {Storage: objectstore.ObjectStore{Endpoint: provider.URL, DefaultBucket: "source", AccessKey: "reader", SecretKey: "fixture"}}} {
+	for _, opts := range []wire.Options{{VersionSourceDir: root}, {Storage: objectstore.ObjectStore{Endpoint: provider.URL, DefaultBucket: "source", AccessKey: "reader", SecretKey: "fixture"}}} {
 		mux := http.NewServeMux()
 		artifact.RegisterProjectFiles(mux, nil, opts)
 		do := func(method, path string, in wire.Object) *httptest.ResponseRecorder {
@@ -123,7 +122,7 @@ func TestProjectImportSelectionAndFileRoundTrip(t *testing.T) {
 			_, cause := artifact.ProjectDefinitions(t.Context(), opts)
 			t.Fatalf("selection (kitMount=%t) %+v %v, storage: %v", opts.VersionSourceDir != "", found, err, cause)
 		}
-		view := do("POST", delivery.FilePreviewPath, wire.Object{"bucketName": found.Data[0].BucketName, "path": relative})
+		view := do("POST", artifact.FilePreviewPath, wire.Object{"bucketName": found.Data[0].BucketName, "path": relative})
 		var preview wire.Result
 		if err := json.Unmarshal(view.Body.Bytes(), &preview); err != nil || preview.Data != string(body) {
 			t.Fatalf("view %s %v", view.Body, err)
@@ -133,7 +132,7 @@ func TestProjectImportSelectionAndFileRoundTrip(t *testing.T) {
 		if !bytes.Equal(content, body) || !strings.Contains(dl.Header().Get("Content-Disposition"), "project.json") {
 			t.Fatal("download", dl.Body)
 		}
-		invalid := do("POST", delivery.FilePreviewPath, wire.Object{"path": "../outside", "bucketName": "source"})
+		invalid := do("POST", artifact.FilePreviewPath, wire.Object{"path": "../outside", "bucketName": "source"})
 		if !strings.Contains(invalid.Body.String(), "\"5000\"") {
 			t.Fatal("escaped source root")
 		}

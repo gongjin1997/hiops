@@ -18,9 +18,11 @@ import (
 	"unicode/utf8"
 
 	auditpkg "hiops/internal/audit"
-	"hiops/internal/delivery"
+
 	"hiops/internal/httpx"
 
+	"hiops/internal/delivery/kitting/oci"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
 	"hiops/internal/objectstore"
@@ -846,18 +848,18 @@ func validateOCIRegistryIntegration(
 		return nil, nil, errors.New("镜像仓库配置格式无效")
 	}
 	cfg.CACertPEM = strings.TrimSpace(cfg.CACertPEM)
-	if err := delivery.ValidateRegistryCACert(cfg.CACertPEM); err != nil {
+	if err := oci.ValidateRegistryCACert(cfg.CACertPEM); err != nil {
 		return nil, nil, err
 	}
 	if cfg.Mode == "" {
 		cfg.Mode = "anonymous"
 	}
 	if enabled || strings.TrimSpace(cfg.URL) != "" {
-		target, err := delivery.NormalizeRegistryTargetWithOptions(cfg.URL, cfg.Namespace, cfg.AllowInsecureHTTP)
+		target, err := oci.NormalizeRegistryTargetWithOptions(cfg.URL, cfg.Namespace, cfg.AllowInsecureHTTP)
 		if err != nil {
 			return nil, nil, err
 		}
-		realm, err := delivery.NormalizeRegistryRealmWithOptions(cfg.TokenRealm, cfg.AllowInsecureHTTP)
+		realm, err := oci.NormalizeRegistryRealmWithOptions(cfg.TokenRealm, cfg.AllowInsecureHTTP)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1040,7 +1042,7 @@ func (s *Service) runIntegrationProbe(ctx context.Context, row integrationRow) e
 				return errors.New("无法解密镜像仓库凭据")
 			}
 		}
-		return delivery.ProbeRegistry(ctx, cfg.URL, creds, cfg.CACertPEM, cfg.AllowInsecureHTTP)
+		return oci.ProbeRegistry(ctx, cfg.URL, creds, cfg.CACertPEM, cfg.AllowInsecureHTTP)
 	case IntegrationKindDeliveryStorage:
 		var cfg deliveryStorageIntegrationConfig
 		if err := json.Unmarshal(row.configRaw, &cfg); err != nil {
@@ -1193,29 +1195,29 @@ func ResolveSoftwareRepository(ctx context.Context, db IntegrationQuerier, credK
 
 // ResolveOCIRegistry reads the live OCI registry integration (env override -> platform default)
 // from env_integrations for environments without a row in the per-environment registry table.
-func ResolveOCIRegistry(ctx context.Context, db IntegrationQuerier, credKey, envID string) (delivery.EnvironmentRegistry, RegistrySettingsView, bool) {
+func ResolveOCIRegistry(ctx context.Context, db IntegrationQuerier, credKey, envID string) (wire.EnvironmentRegistry, RegistrySettingsView, bool) {
 	if isNilIntegrationQuerier(db) {
-		return delivery.EnvironmentRegistry{}, RegistrySettingsView{}, false
+		return wire.EnvironmentRegistry{}, RegistrySettingsView{}, false
 	}
 	row, source, found, err := loadIntegrationWithFallback(ctx, db, envID, IntegrationKindOCIRegistry)
 	if err != nil || !found || !row.enabled {
-		return delivery.EnvironmentRegistry{}, RegistrySettingsView{}, false
+		return wire.EnvironmentRegistry{}, RegistrySettingsView{}, false
 	}
 	var cfg registryConfiguration
 	if err := json.Unmarshal(row.configRaw, &cfg); err != nil || strings.TrimSpace(cfg.URL) == "" {
-		return delivery.EnvironmentRegistry{}, RegistrySettingsView{}, false
+		return wire.EnvironmentRegistry{}, RegistrySettingsView{}, false
 	}
-	target := delivery.RegistryTarget{URL: cfg.URL, Namespace: cfg.Namespace}
+	target := wire.RegistryTarget{URL: cfg.URL, Namespace: cfg.Namespace}
 	view := RegistrySettingsView{
 		registryConfiguration: cfg,
 		HasCredentials:        len(row.secretEnc) > 0,
 		Source:                source,
 	}
-	envReg := delivery.EnvironmentRegistry{
+	envReg := wire.EnvironmentRegistry{
 		Target:            target,
 		CACertPEM:         cfg.CACertPEM,
 		AllowInsecureHTTP: cfg.AllowInsecureHTTP,
-		Credentials: func(actual delivery.RegistryTarget) (string, error) {
+		Credentials: func(actual wire.RegistryTarget) (string, error) {
 			if target != actual || cfg.Mode == "anonymous" || len(row.secretEnc) == 0 {
 				return "", nil
 			}
@@ -1227,19 +1229,19 @@ func ResolveOCIRegistry(ctx context.Context, db IntegrationQuerier, credKey, env
 
 // ResolveDeliveryStorage reads live delivery storage & import scan settings
 // (env override -> platform default) from env_integrations.
-func ResolveDeliveryStorage(ctx context.Context, db IntegrationQuerier, envID string) (delivery.DeliveryStorageSettings, bool) {
+func ResolveDeliveryStorage(ctx context.Context, db IntegrationQuerier, envID string) (wire.DeliveryStorageSettings, bool) {
 	if isNilIntegrationQuerier(db) {
-		return delivery.DeliveryStorageSettings{}, false
+		return wire.DeliveryStorageSettings{}, false
 	}
 	row, _, found, err := loadIntegrationWithFallback(ctx, db, envID, IntegrationKindDeliveryStorage)
 	if err != nil || !found || !row.enabled {
-		return delivery.DeliveryStorageSettings{}, false
+		return wire.DeliveryStorageSettings{}, false
 	}
 	var cfg deliveryStorageIntegrationConfig
 	if err := json.Unmarshal(row.configRaw, &cfg); err != nil {
-		return delivery.DeliveryStorageSettings{}, false
+		return wire.DeliveryStorageSettings{}, false
 	}
-	return delivery.DeliveryStorageSettings{
+	return wire.DeliveryStorageSettings{
 		SourceBucket:         cfg.SourceBucket,
 		TemplateTargetDir:    cfg.TemplateTargetDir,
 		TemplateTargetBucket: cfg.TemplateTargetBucket,

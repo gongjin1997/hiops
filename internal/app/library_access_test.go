@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/delivery"
+	"hiops/internal/delivery/artifact"
 	"hiops/internal/deploy"
 	"hiops/internal/httpx"
 	"hiops/internal/software"
@@ -100,9 +100,9 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 		}
 		return out
 	}
-	const oldList = delivery.TemplateFileListPath + "?bucketName=delivery&dirName=main/"
+	const oldList = artifact.TemplateFileListPath + "?bucketName=delivery&dirName=main/"
 	const oldRead = software.TransferPrefix + "downLoadFile"
-	const oldPreview = delivery.FilePreviewPath
+	const oldPreview = artifact.FilePreviewPath
 	const oldDownload = httpx.LegacyPrefix + "/model/api/deploy/file/download/" + httpx.LegacyStoreType + "?bucketName=delivery&path=" + name
 	const oldModelQuery = deploy.Prefix + "/query"
 	const oldImport = deploy.FilePrefix + "/upLoadAppModel/json"
@@ -119,7 +119,7 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	perm := settings("POST", "permmanager", portalInput{"permCode": "library.access", "permName": "交付文件动作"})["id"]
 	settings("POST", "userrolemanager", portalInput{"roleId": role, "userId": operator.ID})
 	for _, entry := range []struct{ method, route string }{
-		{"GET", delivery.TemplateFileListPath},
+		{"GET", artifact.TemplateFileListPath},
 		{"POST", oldRead}, {"PUT", httpx.LegacyPrefix + "/api/v1/system/environments/*/delivery-files/content"},
 		{"DELETE", library + "/content"}, {"POST", oldModelQuery}, {"POST", oldImport},
 	} {

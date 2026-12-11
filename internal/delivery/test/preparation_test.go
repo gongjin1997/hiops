@@ -23,6 +23,7 @@ import (
 	"hiops/internal/delivery"
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/preparation"
+	"hiops/internal/delivery/specification"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/objectstore"
 )
@@ -40,12 +41,12 @@ type preparationSuite struct {
 func provisionPreparation(t *testing.T) (*sql.DB, *httptest.Server) {
 	t.Helper()
 	db := isolatedDB(t)
-	if _, err := db.Exec(delivery.PreparationSchema + delivery.SpecificationSchema + configcenter.UnifiedDictionarySchema + store.EnvTableRenamesDDL); err != nil {
+	if _, err := db.Exec(preparation.PreparationSchema + specification.SpecificationSchema + configcenter.UnifiedDictionarySchema + store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
 	store := objectstore.ObjectStore{AccessKey: "fixture-id", SecretKey: "fixture-secret", DefaultBucket: "projects"}
-	delivery.Register(mux, db, nil, delivery.Options{Storage: store})
+	delivery.Register(mux, db, nil, wire.Options{Storage: store})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	return db, server
@@ -234,8 +235,8 @@ func TestPreparationParity(t *testing.T) {
 	seedPreparation(t, db)
 	p := preparationSuite{t: t, clients: []preparationClient{{srv.URL, map[string]string{}}}}
 	const page = "?pageNum=1&pageSize=20"
-	dict := delivery.ConfigPrefix
-	params := delivery.ParameterPrefix
+	dict := preparation.ConfigPrefix
+	params := parameter.ParameterPrefix
 	logs := delivery.ServicePrefix + "/log"
 	init := delivery.ServicePrefix + "/init"
 	q := "?projectId=prep-fixture"
@@ -304,7 +305,7 @@ func TestPreparationParity(t *testing.T) {
 	p.compare("POST", init+"?projectId=prep-incomplete", nil, "", "5000")
 	p.compare("POST", init+q, nil, "", "200")
 	p.waitForSnapshots(params+page+"&versionTag=project&batchId=prep-fixture", 5)
-	p.compare("GET", delivery.CatalogPrefix+page+"&templateMatch=stack-a", nil, "", "200")
+	p.compare("GET", preparation.CatalogPrefix+page+"&templateMatch=stack-a", nil, "", "200")
 	data := p.compare("GET", logs+q, nil, "", "200")["data"].([]any)
 	if len(data) != 2 {
 		t.Fatal(data)
@@ -333,7 +334,7 @@ func TestPreparationParity(t *testing.T) {
 	p.compare("DELETE", params+"/delete/project/service", wire.Object{"keyName": "capacity", "mapping": "stack-b"}, "", "200")
 	p.compare("GET", params+page+"&keyName=capacity&versionTag=last", nil, "", "200")
 	p.compare("GET", params+page+"&keyName=capacity&versionTag=project", nil, "", "200")
-	p.compare("DELETE", delivery.Prefix+"?id=prep-fixture", nil, "", "200")
+	p.compare("DELETE", wire.Prefix+"?id=prep-fixture", nil, "", "200")
 	p.compare("GET", logs+q, nil, "", "200")
 	assertPrepCount(t, db, `SELECT count(*) FROM delivery_parameter_versions WHERE batch_id='prep-fixture' AND version_tag='project'`, 0)
 	assertPrepCount(t, db, `SELECT count(*) FROM delivery_service_histories WHERE project_id='prep-fixture'`, 0)
@@ -392,7 +393,7 @@ func TestPreparationAtomicCleanup(t *testing.T) {
 	responses := make(chan *httptest.ResponseRecorder, 2)
 	local := http.NewServeMux()
 	delivery.Register(local, db, nil)
-	for _, intent := range []struct{ method, path string }{{"POST", delivery.ServicePrefix + "/init?projectId=prep-fixture"}, {"DELETE", delivery.Prefix + "?id=prep-fixture"}} {
+	for _, intent := range []struct{ method, path string }{{"POST", delivery.ServicePrefix + "/init?projectId=prep-fixture"}, {"DELETE", wire.Prefix + "?id=prep-fixture"}} {
 		group.Add(1)
 		go func() {
 			defer group.Done()

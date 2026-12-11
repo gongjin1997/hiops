@@ -13,10 +13,11 @@ import (
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery"
+
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
 
+	"hiops/internal/delivery/wire"
 	"hiops/internal/iam/menu"
 	"hiops/internal/objectstore"
 	"hiops/internal/software"
@@ -251,7 +252,7 @@ func (s *Server) environmentOptions(id string) Options {
 	opts.ConfigCenter = configcenter.Options{DefaultAppID: id, WorkKey: s.environmentConfigWorkKey(id)}
 	opts.ConfigEnvironmentWorkKeys = nil
 	credKey := s.options.Delivery.CredentialKey
-	opts.Delivery = delivery.Options{CredentialKey: credKey}
+	opts.Delivery = wire.Options{CredentialKey: credKey}
 	opts.Software = software.Options{
 		ManualUploadEnabled: func(c context.Context) (bool, bool) {
 			return environment.ReadManualUploadEnabled(c, s.DB)

@@ -11,6 +11,8 @@ import (
 
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/configcenter"
+	"hiops/internal/delivery/parameter"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
 )
@@ -104,7 +106,7 @@ INSERT INTO audit_platform_logs(id,occurred_at,actor_id,actor_name,action,resour
 
 func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 	db := environmentTestDB(t)
-	srv, err := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), Delivery: delivery.Options{CredentialKey: strings.Repeat("12", 32)}})
+	srv, err := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), Delivery: wire.Options{CredentialKey: strings.Repeat("12", 32)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +120,7 @@ func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 		identityRequest(t, h, verb, path, body, admin, status, &out)
 		return out
 	}
-	const param = delivery.GlobalParameterPath
+	const param = parameter.GlobalParameterPath
 	if hit("GET", param, nil, 200)["code"] == "200" {
 		t.Fatal("missing application filter")
 	}
@@ -137,7 +139,7 @@ func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 	if hit("GET", param+"?extAppids=svc&key=env.token", nil, 200)["data"].([]any)[0].(map[string]any)["value"] != "********" {
 		t.Fatal("unmasked read")
 	}
-	create := hit("POST", delivery.Prefix, map[string]string{"name": "参数验收", "type": "deploy", "version": "1.0"}, 200)
+	create := hit("POST", wire.Prefix, map[string]string{"name": "参数验收", "type": "deploy", "version": "1.0"}, 200)
 	if create["code"] != "200" {
 		t.Fatal(create)
 	}
@@ -145,7 +147,7 @@ func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	step := map[string]any{"templateList": []map[string]string{{"id": "install", "name": "服务", "appid": "svc", "deployType": "iac", "serviceName": "服务", "mapping": "service"}}}
-	hit("POST", delivery.Prefix+"/progress/preparation", map[string]any{"id": create["data"], "stage": "9", "stageStatus": "ok", "stageProperties": step}, 200)
+	hit("POST", wire.Prefix+"/progress/preparation", map[string]any{"id": create["data"], "stage": "9", "stageStatus": "ok", "stageProperties": step}, 200)
 	if prepared := hit("POST", delivery.ServicePrefix+"/init?projectId="+create["data"].(string), nil, 200); prepared["code"] != "200" {
 		t.Fatal(prepared)
 	}

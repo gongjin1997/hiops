@@ -61,7 +61,6 @@ alias internal/app 103
 alias internal/approval 3
 alias internal/cmdb 1
 alias internal/configcenter 1
-alias internal/delivery 50
 alias internal/delivery/engineering 7
 alias internal/delivery/kitting 1
 alias internal/delivery/wire 1
@@ -96,7 +95,7 @@ forwarder internal/cmdb/catalog 2
 forwarder internal/cmdb/collect 2
 forwarder internal/cmdb/host 3
 forwarder internal/configcenter 5
-forwarder internal/delivery 27
+forwarder internal/delivery 1
 forwarder internal/delivery/artifact 1
 forwarder internal/delivery/engineering 52
 forwarder internal/delivery/kitting 4

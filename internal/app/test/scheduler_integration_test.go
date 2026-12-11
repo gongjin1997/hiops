@@ -19,8 +19,9 @@ import (
 	"hiops/internal/audit"
 
 	"hiops/internal/cmdb/collect"
-	"hiops/internal/delivery"
+
 	"hiops/internal/delivery/engineering"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy"
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
@@ -34,7 +35,7 @@ func TestPeriodicServiceCheckExecutionMetricsAndIncidentAlertPostgres(t *testing
 	db := openTestDB(t)
 	s, err := New(ctx, db, app.Options{
 		AdminPassword: "Sched-Periodic!2026",
-		Delivery:      delivery.Options{CredentialKey: strings.Repeat("51", 32)},
+		Delivery:      wire.Options{CredentialKey: strings.Repeat("51", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -157,7 +158,7 @@ func TestEngineeringCheckDelayAttemptsIntervalAndNonBlockingQueuePostgres(t *tes
 	db := openTestDB(t)
 	s, err := New(ctx, db, app.Options{
 		AdminPassword: "Sched-Eng!2026",
-		Delivery:      delivery.Options{CredentialKey: strings.Repeat("52", 32)},
+		Delivery:      wire.Options{CredentialKey: strings.Repeat("52", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -331,7 +332,7 @@ func TestWebhookCrashReconcileMaintenancePartitionsAndStatusAPIPostgres(t *testi
 	credKey := strings.Repeat("53", 32)
 	s, err := New(ctx, db, app.Options{
 		AdminPassword: "Sched-Ops!2026",
-		Delivery:      delivery.Options{CredentialKey: credKey},
+		Delivery:      wire.Options{CredentialKey: credKey},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -548,7 +549,7 @@ func TestRetentionSettingsAndPurgeAllCategoriesPostgres(t *testing.T) {
 	db := openTestDB(t)
 	s, err := New(ctx, db, app.Options{
 		AdminPassword: "Retain-Admin!2026",
-		Delivery:      delivery.Options{CredentialKey: strings.Repeat("62", 32)},
+		Delivery:      wire.Options{CredentialKey: strings.Repeat("62", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -996,7 +997,7 @@ VALUES ('cmdb_host_t', 'h-pre-130', '{"id":"h-pre-130","appid":"main","host_name
 func TestBadJobIsolatedAndMarkedManualInterventionPostgres(t *testing.T) {
 	ctx := t.Context()
 	s, h := projectionServer(t, Options{
-		Delivery: delivery.Options{CredentialKey: strings.Repeat("61", 32)},
+		Delivery: wire.Options{CredentialKey: strings.Repeat("61", 32)},
 	})
 	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
@@ -1118,7 +1119,7 @@ func TestBadJobIsolatedAndMarkedManualInterventionPostgres(t *testing.T) {
 func TestBadEngineeringItemDoesNotBlockSiblingItemPostgres(t *testing.T) {
 	ctx := t.Context()
 	s, h := projectionServer(t, Options{
-		Delivery: delivery.Options{CredentialKey: strings.Repeat("62", 32)},
+		Delivery: wire.Options{CredentialKey: strings.Repeat("62", 32)},
 	})
 	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")

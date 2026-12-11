@@ -11,11 +11,12 @@ import (
 	"errors"
 	"hiops/internal/app"
 	auditpkg "hiops/internal/audit"
-	"hiops/internal/delivery"
+
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
 
+	"hiops/internal/delivery/wire"
 	"hiops/internal/iam/ldap"
 	iampassword "hiops/internal/iam/password"
 	"hiops/internal/keyring"
@@ -924,7 +925,7 @@ func (r *pausedDeliveryReader) Read(p []byte) (int, error) {
 
 func TestEnvironmentDeliveryFilesDoNotUseNativeForExternalStore(t *testing.T) {
 	db := environmentTestDB(t)
-	config := Options{AdminPassword: testEnvironmentPassword, Delivery: delivery.Options{
+	config := Options{AdminPassword: testEnvironmentPassword, Delivery: wire.Options{
 		Storage: objectstore.ObjectStore{Endpoint: "https://example.invalid/fixture", DefaultBucket: "external"},
 	}}
 	s, err := New(t.Context(), db, config)
@@ -1171,7 +1172,7 @@ func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *t
 	k1 := strings.Repeat("1a", 32)
 	k2 := strings.Repeat("2b", 32)
 	s, h := projectionServer(t, Options{
-		Delivery: delivery.Options{CredentialKey: k1},
+		Delivery: wire.Options{CredentialKey: k1},
 	})
 	admin := loginProjectionUser(t, h, "admin")
 
@@ -1443,7 +1444,7 @@ VALUES('store-legacy-v2','legacy-store','https://s3.example.internal','\x01'::by
 	software.SetStagingDirectory(stageDir)
 	t.Cleanup(func() { software.SetStagingDirectory("") })
 
-	srv, err := New(ctx, db, Options{AdminPassword: testEnvironmentPassword, Delivery: delivery.Options{CredentialKey: strings.Repeat("7c", 32)}})
+	srv, err := New(ctx, db, Options{AdminPassword: testEnvironmentPassword, Delivery: wire.Options{CredentialKey: strings.Repeat("7c", 32)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1545,7 +1546,7 @@ func TestIssue24PlatformOnlyRegisteredOutboundAndCredentialReentryPostgres(t *te
 	caPool.AddCert(gwTLS.Certificate())
 
 	s, h := projectionServer(t, Options{
-		Delivery:           delivery.Options{CredentialKey: strings.Repeat("6f", 32)},
+		Delivery:           wire.Options{CredentialKey: strings.Repeat("6f", 32)},
 		GatewayUpstreamTLS: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12},
 	})
 	admin := loginProjectionUser(t, h, "admin")

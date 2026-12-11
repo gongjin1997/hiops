@@ -11,13 +11,13 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"hiops/internal/delivery"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/node/salt"
 )
 
 func TestRegisteredMasterSearchCredentialsAndStatus(t *testing.T) {
 	db := environmentTestDB(t)
-	srv, e := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), Delivery: delivery.Options{CredentialKey: strings.Repeat("24", 32)}})
+	srv, e := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), Delivery: wire.Options{CredentialKey: strings.Repeat("24", 32)}})
 	if e != nil {
 		t.Fatal(e)
 	}

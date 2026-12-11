@@ -22,12 +22,14 @@ import (
 	"hiops/internal/httpx"
 )
 
+const ServicePrefix = wire.Prefix + "/service"
+
 type service struct {
 	wire.Service
 }
 
-func Register(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) http.Handler, configured ...Options) {
-	var options Options
+func Register(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) http.Handler, configured ...wire.Options) {
+	var options wire.Options
 	if len(configured) > 0 {
 		options = configured[0]
 	}

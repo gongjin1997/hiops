@@ -14,8 +14,10 @@ import (
 	"hiops/internal/cmdb/collect"
 	"hiops/internal/cmdb/saltscan"
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery"
+
+	"hiops/internal/delivery/artifact"
 	"hiops/internal/delivery/engineering"
+	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy"
 	"hiops/internal/deploy/apicall"
@@ -59,7 +61,7 @@ type Options struct {
 	CMDB                      cmdb.Options
 	Software                  software.Options
 	SoftwareRepository        *objectstore.Repository
-	Delivery                  delivery.Options
+	Delivery                  wire.Options
 	ConfigCenter              configcenter.Options
 	ConfigEnvironmentWorkKeys map[string]string
 	SM4WorkKey                []byte
@@ -186,7 +188,7 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	if installed == "" {
 		installed = defaultInstalledEnvironment
 	}
-	options.Delivery.ParameterImportSourceID = delivery.ParameterImportSourceID(options.Delivery.VersionSourceDir, options.Delivery.ParameterImportSourceID)
+	options.Delivery.ParameterImportSourceID = wire.ParameterImportSourceID(options.Delivery.VersionSourceDir, options.Delivery.ParameterImportSourceID)
 	if options.AuditSigner != nil {
 		auditpkg.SetActiveAuditSigner(options.AuditSigner)
 	}
@@ -784,13 +786,13 @@ func (s *Server) environmentService() *environment.Service {
 		LegacyProject:     s.legacyProject,
 		LegacyAppID:       s.legacyAppID,
 		RootLegacyProject: func() string { return root.legacyProject() },
-		RootDeliveryOptions: func() delivery.Options {
+		RootDeliveryOptions: func() wire.Options {
 			return root.options.Delivery
 		},
-		OpenScopedDelivery: func(ctx context.Context, env string) (*sql.DB, string, delivery.Options, error) {
+		OpenScopedDelivery: func(ctx context.Context, env string) (*sql.DB, string, wire.Options, error) {
 			scoped, err := root.legacyEnvironment(ctx, env)
 			if err != nil {
-				return nil, "", delivery.Options{}, err
+				return nil, "", wire.Options{}, err
 			}
 			return scoped.server.DB, scoped.server.legacyAppID(), scoped.server.options.Delivery, nil
 		},
@@ -808,7 +810,7 @@ func (s *Server) businessEnvironment(r *http.Request, actorID string) (environme
 func (s *Server) activeEnvironment(r *http.Request, actorID string) (environmentView, error) {
 	return s.environmentService().ActiveEnvironment(r, actorID)
 }
-func (s *Server) registryDeliveryOptions() delivery.Options {
+func (s *Server) registryDeliveryOptions() wire.Options {
 	return s.environmentService().RegistryDeliveryOptions()
 }
 func (s *Server) installedRegistry(env string) registrySettingsView {
@@ -1079,10 +1081,10 @@ func (s *Server) engineeringService() *engineering.Service {
 		AuthorizeParameterDefaults:          s.authorizeParameterDefaults,
 		AuthorizeDeploymentDictionary:       s.authorizeDeploymentDictionary,
 		AuthorizeProtectedParameterDefaults: s.authorizeProtectedParameterDefaults,
-		ReadTemplateValues:                  delivery.ReadTemplateValues,
-		ReadTemplateApplicationValues:       delivery.ReadTemplateApplicationValues,
-		ResolveTemplateServiceParameters:    delivery.ResolveTemplateServiceParameters,
-		CaptureTemplateServiceParameters:    delivery.CaptureTemplateServiceParameters,
+		ReadTemplateValues:                  parameter.ReadTemplateValues,
+		ReadTemplateApplicationValues:       parameter.ReadTemplateApplicationValues,
+		ResolveTemplateServiceParameters:    parameter.ResolveTemplateServiceParameters,
+		CaptureTemplateServiceParameters:    parameter.CaptureTemplateServiceParameters,
 	}
 }
 
@@ -1702,7 +1704,7 @@ func (s *Server) ActiveEnvironment(r *http.Request, actorID string) (environment
 func (s *Server) InstalledRegistry(env string) environment.RegistrySettingsView {
 	return s.installedRegistry(env)
 }
-func (s *Server) RegistryDeliveryOptions() delivery.Options {
+func (s *Server) RegistryDeliveryOptions() wire.Options {
 	return s.registryDeliveryOptions()
 }
 func (s *Server) ProcessFoundationSaltOp(ctx context.Context) (bool, error) {
@@ -1789,7 +1791,7 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 		}
 		return scoped.DB, cleanup, nil
 	}
-	ruleSvc := delivery.UnifiedArtifactRulesService{
+	ruleSvc := artifact.UnifiedArtifactRulesService{
 		ControlDB:   s.DB,
 		EnvDB:       envDBOpener,
 		ProjectAuth: s.project,
