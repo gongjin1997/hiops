@@ -873,6 +873,7 @@ func (s *Server) ReleaseService() *release.Service {
 			}
 			return enroll.ProvisionInFlight(ctx, tx, nodeID)
 		},
+		OpenObjectStoreArtifact: s.platformServer().openObjectStoreArtifact,
 	}
 }
 
@@ -1031,15 +1032,16 @@ func (s *Server) WorkflowService() *workflow.Service {
 	if root.wfSvc == nil {
 		iamSvc := root.IAMService()
 		root.wfSvc = workflow.NewService(workflow.Options{
-			DB:                  root.DB,
-			VersionService:      verSvc,
-			SiteService:         siteSvc,
-			ExecutionService:    execSvc,
-			Routes:              root.routes,
-			LegacyAPIV1Prefix:   legacyAPIV1Prefix,
-			ProjectAuth:         iamSvc.Project,
-			ActorAuth:           iamSvc.Actor,
-			ExecuteServiceCheck: root.executeWorkflowServiceCheck,
+			DB:                     root.DB,
+			VersionService:         verSvc,
+			SiteService:            siteSvc,
+			ExecutionService:       execSvc,
+			Routes:                 root.routes,
+			LegacyAPIV1Prefix:      legacyAPIV1Prefix,
+			ProjectAuth:            iamSvc.Project,
+			ActorAuth:              iamSvc.Actor,
+			VerifyProtectedTargets: root.verifyProtectedDeliveryPlan,
+			ExecuteServiceCheck:    root.executeWorkflowServiceCheck,
 		})
 	}
 	return root.wfSvc

@@ -45,7 +45,7 @@ type Options struct {
 	ActorAuth         func(http.ResponseWriter, *http.Request) (httpx.Actor, bool)
 	// VerifyProtectedTargets validates that any protected target hosts in the plan have
 	// an approved Change bound to planDigest (Issue 38). Optional during bootstrap; enforced when set.
-	VerifyProtectedTargets func(ctx context.Context, envID, changeID, planDigest string, hosts []string) error
+	VerifyProtectedTargets func(ctx context.Context, envID, projectID, changeID, planDigest string, hosts []string) error
 	// ExecuteServiceCheck runs one configured service check (platform or node side).
 	ExecuteServiceCheck func(ctx context.Context, envID, host string, spec version.CheckSpec, params map[string]string) CheckOutcome
 }
@@ -419,7 +419,7 @@ func (s *Service) ApprovePlan(ctx context.Context, envID, projectID, changeID, a
 	}
 	if s.VerifyProtectedTargets != nil && changeID != "" {
 		hosts := extractPlanHosts(items)
-		if verr := s.VerifyProtectedTargets(ctx, envID, changeID, proj.PlanDigest, hosts); verr != nil {
+		if verr := s.VerifyProtectedTargets(ctx, envID, projectID, changeID, proj.PlanDigest, hosts); verr != nil {
 			return Project{}, &GateError{
 				Status:  http.StatusForbidden,
 				Message: verr.Error(),
@@ -558,7 +558,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 	}
 	if s.VerifyProtectedTargets != nil {
 		hosts := extractPlanHosts(items)
-		if verr := s.VerifyProtectedTargets(ctx, envID, effectiveChangeID, proj.PlanDigest, hosts); verr != nil {
+		if verr := s.VerifyProtectedTargets(ctx, envID, projectID, effectiveChangeID, proj.PlanDigest, hosts); verr != nil {
 			violations = append(violations, httpx.GateViolation{
 				Code:    "protected_target_approval_required",
 				Message: verr.Error(),

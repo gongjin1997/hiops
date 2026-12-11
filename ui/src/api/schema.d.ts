@@ -37,6 +37,16 @@ export interface AuditEntry {
   sourceIp?: string;
 }
 
+export interface ChangePlanEnvelope {
+  approvedDigest?: string;
+  id?: string;
+  planDigest?: string;
+  planKind?: "release" | "delivery_plan" | "workflow_run" | "ops_job";
+  planRef?: string;
+  revision?: number;
+  state?: string;
+}
+
 export interface CommandResult {
   action: string;
   details?: Record<string, unknown>;
@@ -367,9 +377,16 @@ export interface APIPaths {
   };
   "/environments/{project}/changes/{change}": {
     get: { operationId: "getEnvironmentsProjectChangesChange"; scope: "environment"; error: ErrorEnvelope };
+    patch: { operationId: "patchChangePlan"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/changes/{change}/actions": {
     post: { operationId: "postEnvironmentsProjectChangesChangeActions"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/changes/{change}/actions/abandon-remaining": {
+    post: { operationId: "abandonRemainingChangeBatches"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/changes/{change}/actions/retry-batch": {
+    post: { operationId: "retryChangeBatch"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/check-metrics": {
     get: { operationId: "getEnvironmentsProjectCheckMetrics"; scope: "environment"; error: ErrorEnvelope };

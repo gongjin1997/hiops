@@ -31,17 +31,19 @@ import (
 
 // Service owns catalog (nodes, configs, artifacts), releases, changes, SSE events, and host software packages.
 type Service struct {
-	DB                   *sql.DB
-	Routes               *httpx.RouteRegistry
-	LegacyAPIV1Prefix    string
-	LegacyAgentPrefix    string
-	SoftwarePackageRoot  string
-	CredentialKey        string
-	WithEnvTables        func(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error
-	ProjectAuth          func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
-	RecordAgentInventory func(http.ResponseWriter, *http.Request)
-	AllowDeploy          func(context.Context, *sql.Tx, string, string, string) error
-	NodeBusyCheck        func(context.Context, *sql.Tx, string) (bool, error)
+	DB                      *sql.DB
+	Routes                  *httpx.RouteRegistry
+	LegacyAPIV1Prefix       string
+	LegacyAgentPrefix       string
+	SoftwarePackageRoot     string
+	CredentialKey           string
+	WithEnvTables           func(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error
+	ProjectAuth             func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	RecordAgentInventory    func(http.ResponseWriter, *http.Request)
+	AllowDeploy             func(context.Context, *sql.Tx, string, string, string) error
+	NodeBusyCheck           func(context.Context, *sql.Tx, string) (bool, error)
+	OpenObjectStoreArtifact func(ctx context.Context, envID, location string) (io.ReadCloser, error)
+	downloads               downloadConcurrencyTracker
 }
 
 func (s *Service) withEnvTables(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error {
@@ -145,35 +147,39 @@ const (
 var ApplicationSlug = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
 type ReleaseInput struct {
-	PackageFormat   string   `json:"packageFormat,omitempty"`
-	Name            string   `json:"name"`
-	Application     string   `json:"application"`
-	Environment     string   `json:"environment"`
-	ArtifactID      string   `json:"artifactId"`
-	ConfigVersionID string   `json:"configVersionId"`
-	NodeIDs         []string `json:"nodeIds"`
+	PackageFormat          string   `json:"packageFormat,omitempty"`
+	Name                   string   `json:"name"`
+	Application            string   `json:"application"`
+	Environment            string   `json:"environment"`
+	ArtifactID             string   `json:"artifactId"`
+	ConfigVersionID        string   `json:"configVersionId"`
+	NodeIDs                []string `json:"nodeIds"`
+	MaxConcurrentDownloads int      `json:"maxConcurrentDownloads,omitempty"`
+	MaxConcurrentInstalls  int      `json:"maxConcurrentInstalls,omitempty"`
 }
 
 type ReleaseRecord struct {
-	PackageFormat   string         `json:"packageFormat,omitempty"`
-	ID              string         `json:"id"`
-	ProjectID       string         `json:"projectId"`
-	Name            string         `json:"name"`
-	Application     string         `json:"application"`
-	Environment     string         `json:"environment"`
-	ArtifactID      string         `json:"artifactId"`
-	ArtifactName    string         `json:"artifactName"`
-	ArtifactVersion string         `json:"artifactVersion"`
-	ConfigVersionID string         `json:"configVersionId"`
-	Status          string         `json:"status"`
-	Operation       string         `json:"operation"`
-	SourceReleaseID string         `json:"sourceReleaseId,omitempty"`
-	CancelRequested bool           `json:"cancelRequested"`
-	NodeCount       int            `json:"nodeCount"`
-	Nodes           []releaseNode  `json:"nodes"`
-	Events          []releaseEvent `json:"events"`
-	CreatedAt       time.Time      `json:"createdAt"`
-	UpdatedAt       time.Time      `json:"updatedAt"`
+	PackageFormat          string         `json:"packageFormat,omitempty"`
+	ID                     string         `json:"id"`
+	ProjectID              string         `json:"projectId"`
+	Name                   string         `json:"name"`
+	Application            string         `json:"application"`
+	Environment            string         `json:"environment"`
+	ArtifactID             string         `json:"artifactId"`
+	ArtifactName           string         `json:"artifactName"`
+	ArtifactVersion        string         `json:"artifactVersion"`
+	ConfigVersionID        string         `json:"configVersionId"`
+	Status                 string         `json:"status"`
+	Operation              string         `json:"operation"`
+	SourceReleaseID        string         `json:"sourceReleaseId,omitempty"`
+	CancelRequested        bool           `json:"cancelRequested"`
+	MaxConcurrentDownloads int            `json:"maxConcurrentDownloads,omitempty"`
+	MaxConcurrentInstalls  int            `json:"maxConcurrentInstalls,omitempty"`
+	NodeCount              int            `json:"nodeCount"`
+	Nodes                  []releaseNode  `json:"nodes"`
+	Events                 []releaseEvent `json:"events"`
+	CreatedAt              time.Time      `json:"createdAt"`
+	UpdatedAt              time.Time      `json:"updatedAt"`
 }
 
 type releaseNode struct {
@@ -234,7 +240,7 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 }
 
 const releaseColumns = `id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,
-config_version_id,status,operation,COALESCE(source_release_id,''),cancel_requested,created_at,updated_at,package_format`
+config_version_id,status,operation,COALESCE(source_release_id,''),cancel_requested,created_at,updated_at,package_format,max_concurrent_downloads,max_concurrent_installs`
 
 type ReleaseScanner interface{ Scan(...any) error }
 
@@ -242,7 +248,7 @@ func readRelease(row ReleaseScanner) (ReleaseRecord, error) {
 	var x ReleaseRecord
 	x.Nodes, x.Events = []releaseNode{}, []releaseEvent{}
 	err := row.Scan(&x.ID, &x.ProjectID, &x.Name, &x.Application, &x.Environment, &x.ArtifactID, &x.ArtifactName,
-		&x.ArtifactVersion, &x.ConfigVersionID, &x.Status, &x.Operation, &x.SourceReleaseID, &x.CancelRequested, &x.CreatedAt, &x.UpdatedAt, &x.PackageFormat)
+		&x.ArtifactVersion, &x.ConfigVersionID, &x.Status, &x.Operation, &x.SourceReleaseID, &x.CancelRequested, &x.CreatedAt, &x.UpdatedAt, &x.PackageFormat, &x.MaxConcurrentDownloads, &x.MaxConcurrentInstalls)
 	return x, err
 }
 
@@ -397,8 +403,11 @@ func ValidReleaseEnvironment(environment string) bool {
 }
 
 func NormalizeReleaseInput(input *ReleaseInput) error {
-	if input.PackageFormat != "" && input.PackageFormat != "executable" && input.PackageFormat != "elasticsearch-tar" {
-		return &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "软件包格式须为 Linux 可执行文件或 Elasticsearch 压缩包"}
+	if input.PackageFormat != "" && input.PackageFormat != "executable" && input.PackageFormat != "elasticsearch-tar" && input.PackageFormat != "generic-tar" {
+		return &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "软件包格式须为 Linux 可执行文件、Elasticsearch 压缩包或通用服务包（generic-tar）"}
+	}
+	if input.MaxConcurrentDownloads < 0 || input.MaxConcurrentInstalls < 0 {
+		return &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "并发下载与并发安装上限不能为负数"}
 	}
 	input.Name = strings.TrimSpace(input.Name)
 	input.Application = strings.TrimSpace(input.Application)
@@ -473,7 +482,7 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 			Scan(&x.ArtifactName, &x.ArtifactVersion, &x.Filename, &x.SHA256, &x.Size, &storageKind, &storageLocation); err != nil {
 			return err
 		}
-		if input.PackageFormat != "" {
+		if input.PackageFormat != "" && input.PackageFormat != "generic-tar" {
 			if storageKind == "local" && storageLocation != "" {
 				f, oerr := os.Open(strings.TrimPrefix(storageLocation, "file://"))
 				if oerr != nil {
@@ -486,7 +495,7 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 					return rerr
 				}
 				header = buf[:n]
-			} else {
+			} else if storageKind == "inline" {
 				if err := tx.QueryRowContext(ctx, `SELECT substring(body from 1 for 4097)
  FROM software_artifacts WHERE project_id=$1 AND id=$2 AND artifact_type IN ('release','kitting','repository','manual_upload')`, project, x.ArtifactID).Scan(&header); err != nil {
 					return err
@@ -510,7 +519,7 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 			if _, err := agentproto.ParseSoftwareManifest(header); err != nil {
 				return x, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "请选择包含版本及 SHA-512 的 Elasticsearch 安装清单"}
 			}
-		} else if !bytes.HasPrefix(header, []byte("\x7fELF")) {
+		} else if input.PackageFormat == "executable" && !bytes.HasPrefix(header, []byte("\x7fELF")) {
 			return x, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "请选择 Linux ELF 可执行制品"}
 		}
 	}
@@ -568,9 +577,9 @@ func (s *Service) InsertRelease(ctx context.Context, tx *sql.Tx, project, actor,
 	}
 	id := store.UID()
 	_, err := tx.ExecContext(ctx, `INSERT INTO release_records
-(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,operation,source_release_id,requested_by,idempotency_key,request_hash,package_format)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NULLIF($16,''),$17,NULLIF($18,''),$19,$20)`, id, project, input.Name, input.Application, input.Environment, payload.ArtifactID, payload.ArtifactName, payload.ArtifactVersion, payload.Filename, payload.SHA256,
-		payload.Size, payload.ConfigVersionID, payload.Config, payload.ConfigSHA256, operation, source, actor, key, fingerprint, payload.PackageFormat)
+(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,operation,source_release_id,requested_by,idempotency_key,request_hash,package_format,max_concurrent_downloads,max_concurrent_installs)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NULLIF($16,''),$17,NULLIF($18,''),$19,$20,$21,$22)`, id, project, input.Name, input.Application, input.Environment, payload.ArtifactID, payload.ArtifactName, payload.ArtifactVersion, payload.Filename, payload.SHA256,
+		payload.Size, payload.ConfigVersionID, payload.Config, payload.ConfigSHA256, operation, source, actor, key, fingerprint, payload.PackageFormat, input.MaxConcurrentDownloads, input.MaxConcurrentInstalls)
 	if err != nil {
 		return "", err
 	}

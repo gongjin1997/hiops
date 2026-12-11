@@ -55,27 +55,36 @@ CREATE TRIGGER relay_production_change BEFORE INSERT ON relay_releases FOR EACH 
 `
 
 type changeSpec struct {
-	PackageFormat   string     `json:"packageFormat,omitempty"`
-	Name            string     `json:"name"`
-	Application     string     `json:"application"`
-	Environment     string     `json:"environment"`
-	ArtifactID      string     `json:"artifactId"`
-	ConfigVersionID string     `json:"configVersionId"`
-	Rationale       string     `json:"rationale"`
-	Acceptance      string     `json:"acceptance"`
-	Batches         [][]string `json:"batches"`
+	PackageFormat   string          `json:"packageFormat,omitempty"`
+	Name            string          `json:"name"`
+	Application     string          `json:"application"`
+	Environment     string          `json:"environment"`
+	ArtifactID      string          `json:"artifactId"`
+	ConfigVersionID string          `json:"configVersionId"`
+	Rationale       string          `json:"rationale"`
+	Acceptance      string          `json:"acceptance"`
+	Batches         [][]string      `json:"batches"`
+	PlanKind        string          `json:"planKind,omitempty"`
+	PlanRef         string          `json:"planRef,omitempty"`
+	PlanDigest      string          `json:"planDigest,omitempty"`
+	PlanSummary     json.RawMessage `json:"planSummary,omitempty"`
 }
 type changePlan struct {
-	ID            string     `json:"id"`
-	Requester     string     `json:"requester"`
-	RequesterName string     `json:"requesterName"`
-	State         string     `json:"state"`
-	Revision      int        `json:"revision"`
-	Next          int        `json:"nextBatch"`
-	Active        string     `json:"activeRelease,omitempty"`
-	ActiveStatus  string     `json:"activeStatus,omitempty"`
-	Spec          changeSpec `json:"spec"`
-	Created       time.Time  `json:"createdAt"`
+	ID             string          `json:"id"`
+	Requester      string          `json:"requester"`
+	RequesterName  string          `json:"requesterName"`
+	State          string          `json:"state"`
+	Revision       int             `json:"revision"`
+	Next           int             `json:"nextBatch"`
+	Active         string          `json:"activeRelease,omitempty"`
+	ActiveStatus   string          `json:"activeStatus,omitempty"`
+	PlanKind       string          `json:"planKind"`
+	PlanRef        string          `json:"planRef,omitempty"`
+	PlanDigest     string          `json:"planDigest,omitempty"`
+	PlanSummary    json.RawMessage `json:"planSummary,omitempty"`
+	ApprovedDigest string          `json:"approvedDigest,omitempty"`
+	Spec           changeSpec      `json:"spec"`
+	Created        time.Time       `json:"createdAt"`
 }
 type changeDecision struct {
 	Action   string    `json:"action"`
@@ -90,13 +99,16 @@ type changeBatch struct {
 	State     string `json:"state"`
 }
 
-const changeQuery = `SELECT p.id,p.requester,u.name,p.state,p.revision,p.next_batch,COALESCE(p.active_release,''),COALESCE(r.status,''),p.spec,p.created_at FROM release_change_plans p JOIN iam_users u ON u.id=p.requester LEFT JOIN release_records r ON r.id=p.active_release `
+const changeQuery = `SELECT p.id,p.requester,u.name,p.state,p.revision,p.next_batch,COALESCE(p.active_release,''),COALESCE(r.status,''),COALESCE(p.plan_kind,'release'),COALESCE(p.plan_ref,''),COALESCE(p.plan_digest,''),COALESCE(p.plan_summary,'{}'::jsonb),COALESCE(p.approved_digest,''),p.spec,p.created_at FROM release_change_plans p JOIN iam_users u ON u.id=p.requester LEFT JOIN release_records r ON r.id=p.active_release `
 
 func scanChange(row interface{ Scan(...any) error }) (changePlan, error) {
 	var p changePlan
-	var b []byte
-	err := row.Scan(&p.ID, &p.Requester, &p.RequesterName, &p.State, &p.Revision, &p.Next, &p.Active, &p.ActiveStatus, &b, &p.Created)
+	var b, sumB []byte
+	err := row.Scan(&p.ID, &p.Requester, &p.RequesterName, &p.State, &p.Revision, &p.Next, &p.Active, &p.ActiveStatus, &p.PlanKind, &p.PlanRef, &p.PlanDigest, &sumB, &p.ApprovedDigest, &b, &p.Created)
 	if err == nil {
+		if len(sumB) > 0 {
+			p.PlanSummary = sumB
+		}
 		err = json.Unmarshal(b, &p.Spec)
 	}
 	return p, err
@@ -117,6 +129,7 @@ func (s *Service) RegisterChanges(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p, Permission: perm.PermReleaseChangeCreate, Scope: httpx.ScopeApplication, EnvParam: "project"}, s.changesCreate)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{change}", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.changesDetail)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/{change}/actions", AnyOf: []string{perm.PermApprovalRequestDecide, perm.PermReleaseChangeExec, perm.PermReleaseChangeAccept, perm.PermReleaseChangeCreate}, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.changesAct)
+	s.registerChangeExtensionRoutes(m)
 }
 func (s *Service) changesList(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
@@ -233,25 +246,48 @@ func (s *Service) changesCreate(w http.ResponseWriter, r *http.Request) {
 	c.Name = strings.TrimSpace(c.Name)
 	c.Application = strings.TrimSpace(c.Application)
 	c.Environment = strings.TrimSpace(c.Environment)
-	if !httpx.ChangeReason(c.Rationale) || !httpx.ChangeReason(c.Acceptance) || len(c.Batches) < 1 || len(c.Batches) > 20 {
-		httpx.Fail(w, 422, "填写变更理由和验收标准，并指定 1 至 20 个批次")
-		return
+	c.PlanKind = strings.TrimSpace(c.PlanKind)
+	if c.PlanKind == "" {
+		c.PlanKind = "release"
 	}
-	seen := map[string]bool{}
-	for i, b := range c.Batches {
-		in := c.input(b)
-		if e = NormalizeReleaseInput(&in); e != nil {
-			httpx.ChangeHTTP(w, e)
+	c.PlanRef = strings.TrimSpace(c.PlanRef)
+	c.PlanDigest = strings.ToLower(strings.TrimSpace(c.PlanDigest))
+	isExternalPlan := c.PlanKind == "delivery_plan" || c.PlanKind == "workflow_run" || c.PlanKind == "ops_job"
+	if isExternalPlan {
+		if !ValidReleaseText(c.Name, 160) || !httpx.ChangeReason(c.Rationale) || !httpx.ChangeReason(c.Acceptance) {
+			httpx.Fail(w, 422, "填写变更名称、变更理由和验收标准")
 			return
 		}
-		for _, id := range in.NodeIDs {
-			if seen[id] {
-				httpx.Fail(w, 422, "同一节点不能重复进入批次")
+		if len(c.PlanDigest) < 16 || c.PlanRef == "" {
+			httpx.Fail(w, 422, "非发布类计划变更单必须绑定计划对象（planRef）与计划摘要（planDigest）")
+			return
+		}
+	} else {
+		if c.PlanKind != "release" {
+			httpx.Fail(w, 422, "不支持的计划类型: "+c.PlanKind)
+			return
+		}
+		if !httpx.ChangeReason(c.Rationale) || !httpx.ChangeReason(c.Acceptance) || len(c.Batches) < 1 || len(c.Batches) > 20 {
+			httpx.Fail(w, 422, "填写变更理由和验收标准，并指定 1 至 20 个批次")
+			return
+		}
+		seen := map[string]bool{}
+		for i, b := range c.Batches {
+			in := c.input(b)
+			if e = NormalizeReleaseInput(&in); e != nil {
+				httpx.ChangeHTTP(w, e)
 				return
 			}
-			seen[id] = true
+			for _, id := range in.NodeIDs {
+				if seen[id] {
+					httpx.Fail(w, 422, "同一节点不能重复进入批次")
+					return
+				}
+				seen[id] = true
+			}
+			c.Batches[i] = in.NodeIDs
 		}
-		c.Batches[i] = in.NodeIDs
+		c.PlanDigest = ComputeReleaseChangeDigest(c)
 	}
 	ctx := r.Context()
 	project := r.PathValue("project")
@@ -284,27 +320,36 @@ func (s *Service) changesCreate(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, e)
 		return
 	}
-	if e = s.AllowDeploy(ctx, tx, project, c.Application, a.ID); e != nil {
-		httpx.ChangeHTTP(w, e)
-		return
-	}
-	if e = httpx.BindApplication(ctx, tx, project, c.Application); e != nil {
-		httpx.ChangeHTTP(w, e)
-		return
-	}
-	in := c.input(c.Batches[0])
-	if _, e = ReadReleasePayloadWithKey(ctx, tx, project, in, s.CredentialKey); e != nil {
-		httpx.ChangeHTTP(w, e)
-		return
-	}
-	for _, b := range c.Batches {
-		if _, e = ReadReleaseTargets(ctx, tx, project, c.Environment, b); e != nil {
+	if !isExternalPlan {
+		if e = s.AllowDeploy(ctx, tx, project, c.Application, a.ID); e != nil {
 			httpx.ChangeHTTP(w, e)
 			return
 		}
+		if e = httpx.BindApplication(ctx, tx, project, c.Application); e != nil {
+			httpx.ChangeHTTP(w, e)
+			return
+		}
+		in := c.input(c.Batches[0])
+		if _, e = ReadReleasePayloadWithKey(ctx, tx, project, in, s.CredentialKey); e != nil {
+			httpx.ChangeHTTP(w, e)
+			return
+		}
+		for _, b := range c.Batches {
+			if _, e = ReadReleaseTargets(ctx, tx, project, c.Environment, b); e != nil {
+				httpx.ChangeHTTP(w, e)
+				return
+			}
+		}
 	}
-	p := changePlan{ID: store.UID(), State: "submitted", Revision: 1}
-	_, e = tx.ExecContext(ctx, "INSERT INTO release_change_plans(id,project_id,requester,intent_key,fingerprint,spec,state) VALUES($1,$2,$3,$4,$5,$6,'submitted')", p.ID, project, a.ID, k, fp, string(spec))
+	summaryBytes := c.PlanSummary
+	if len(summaryBytes) == 0 {
+		summaryBytes = []byte("{}")
+	}
+	p := changePlan{ID: store.UID(), State: "submitted", Revision: 1, PlanKind: c.PlanKind, PlanRef: c.PlanRef, PlanDigest: c.PlanDigest}
+	_, e = tx.ExecContext(ctx, `INSERT INTO release_change_plans(
+ id,project_id,requester,intent_key,fingerprint,spec,state,plan_kind,plan_ref,plan_digest,plan_summary
+) VALUES($1,$2,$3,$4,$5,$6,'submitted',$7,$8,$9,$10)`,
+		p.ID, project, a.ID, k, fp, string(spec), c.PlanKind, c.PlanRef, c.PlanDigest, string(summaryBytes))
 	if e == nil {
 		e = recordDecision(ctx, tx, p, project, a.ID, "submit", c.Rationale)
 	}
@@ -325,6 +370,14 @@ func (s *Service) changesAct(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Decode(w, r, &cmd) {
 		return
 	}
+	s.executeChangeAction(w, r, cmd.Action, cmd.Reason, cmd.Revision)
+}
+
+func (s *Service) executeChangeAction(w http.ResponseWriter, r *http.Request, action, reason string, revision int) {
+	cmd := struct {
+		Action, Reason string
+		Revision       int
+	}{Action: action, Reason: reason, Revision: revision}
 	role := "operator"
 	if cmd.Action == "approve" || cmd.Action == "reject" || cmd.Action == "accept" {
 		role = "admin"
@@ -393,12 +446,25 @@ func (s *Service) changesAct(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.State = "approved"
-		if cmd.Action == "reject" {
+		if cmd.Action == "approve" {
+			if p.PlanDigest == "" && (p.PlanKind == "" || p.PlanKind == "release") {
+				p.PlanDigest = ComputeReleaseChangeDigest(p.Spec)
+			}
+			p.ApprovedDigest = p.PlanDigest
+		} else {
 			p.State = "rejected"
 		}
 	case "start":
 		if p.State != "approved" && p.State != "paused" {
 			conflict()
+			return
+		}
+		if p.PlanKind != "" && p.PlanKind != "release" {
+			httpx.Fail(w, 409, "请前往对应交付工程或编排计划中引用该已批准变更单启动执行")
+			return
+		}
+		if p.ApprovedDigest != "" && !strings.EqualFold(p.ApprovedDigest, ComputeReleaseChangeDigest(p.Spec)) {
+			httpx.Fail(w, 409, "变更计划内容与批准时的摘要不一致，请重新审批（问题 38）")
 			return
 		}
 		if p.Next >= len(p.Spec.Batches) {
@@ -432,6 +498,69 @@ func (s *Service) changesAct(w http.ResponseWriter, r *http.Request) {
 		p.Active = release
 		p.Next++
 		p.State = "running"
+	case "retry-batch":
+		if p.State != "failed" || p.Next <= 0 || p.Next > len(p.Spec.Batches) {
+			conflict()
+			return
+		}
+		if p.PlanKind != "" && p.PlanKind != "release" {
+			conflict()
+			return
+		}
+		if p.ApprovedDigest != "" && !strings.EqualFold(p.ApprovedDigest, ComputeReleaseChangeDigest(p.Spec)) {
+			httpx.Fail(w, 409, "变更计划摘要与批准记录不一致，无法重试批次")
+			return
+		}
+		batchIdx := p.Next - 1
+		input := p.Spec.input(p.Spec.Batches[batchIdx])
+		payload, e := ReadReleasePayloadWithKey(ctx, tx, project, input, s.CredentialKey)
+		if e != nil {
+			httpx.ChangeHTTP(w, e)
+			return
+		}
+		targets, e := ReadReleaseTargets(ctx, tx, project, input.Environment, input.NodeIDs)
+		if e != nil {
+			httpx.ChangeHTTP(w, e)
+			return
+		}
+		if _, e = tx.ExecContext(ctx, "SELECT set_config('hiops.change_plan',$1,true)", id); e != nil {
+			httpx.ChangeHTTP(w, e)
+			return
+		}
+		// Temporarily allow trigger to accept retry-batch from failed state by verifying inside tx:
+		// update state to paused before InsertRelease so DB trigger sees valid state in this tx!
+		if _, e = tx.ExecContext(ctx, "UPDATE release_change_plans SET state='paused' WHERE id=$1", id); e != nil {
+			httpx.ChangeHTTP(w, e)
+			return
+		}
+		relID, e := s.InsertRelease(ctx, tx, project, a.ID, fmt.Sprintf("change-%s-%d-r%d", id, batchIdx, p.Revision+1), fp, "deploy", "", input, payload, targets)
+		if e != nil {
+			httpx.ChangeHTTP(w, e)
+			return
+		}
+		if _, e = tx.ExecContext(ctx, `INSERT INTO release_change_batches(plan_id,batch,release_id) VALUES($1,$2,$3)
+ ON CONFLICT(plan_id,batch) DO UPDATE SET release_id=EXCLUDED.release_id`, id, batchIdx, relID); e != nil {
+			httpx.ChangeHTTP(w, e)
+			return
+		}
+		p.Active = relID
+		p.State = "running"
+	case "abandon-remaining":
+		if p.State != "paused" && p.State != "failed" {
+			conflict()
+			return
+		}
+		hasSucceededBatch := false
+		var succCount int
+		if qerr := tx.QueryRowContext(ctx, `SELECT count(*) FROM release_change_batches b JOIN release_records r ON r.id=b.release_id WHERE b.plan_id=$1 AND r.status='succeeded'`, id).Scan(&succCount); qerr == nil && succCount > 0 {
+			hasSucceededBatch = true
+		}
+		p.Next = len(p.Spec.Batches)
+		if hasSucceededBatch {
+			p.State = "review"
+		} else {
+			p.State = "cancelled"
+		}
 	case "check":
 		if p.State != "running" {
 			conflict()
@@ -471,7 +600,7 @@ func (s *Service) changesAct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.Revision++
-	_, e = tx.ExecContext(ctx, "UPDATE release_change_plans SET revision=$2,state=$3,next_batch=$4,active_release=NULLIF($5,''),updated_at=now() WHERE id=$1", id, p.Revision, p.State, p.Next, p.Active)
+	_, e = tx.ExecContext(ctx, "UPDATE release_change_plans SET revision=$2,state=$3,next_batch=$4,active_release=NULLIF($5,''),approved_digest=CASE WHEN approved_digest='' THEN $6 ELSE approved_digest END,updated_at=now() WHERE id=$1", id, p.Revision, p.State, p.Next, p.Active, p.ApprovedDigest)
 	if e == nil {
 		_, e = tx.ExecContext(ctx, "INSERT INTO release_change_command_keys VALUES($1,$2,$3,$4)", id, a.ID, k, fp)
 	}

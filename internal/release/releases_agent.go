@@ -155,23 +155,31 @@ func (s *Service) takeReleaseTask(ctx context.Context, tx *sql.Tx, agent Release
 	var work releaseWork
 	var status, installedTask, expectedTask, previous string
 	var available, uncertain bool
+	var maxConcInstalls int
 	var err error
 	err = tx.QueryRowContext(ctx, `
 SELECT r.id,t.id,t.attempt,r.application,r.environment,r.artifact_id,r.artifact_filename,r.artifact_sha256,r.artifact_size,r.config_content,r.config_sha256,
 r.cancel_requested,t.status,t.available_at<=clock_timestamp(),t.result_uncertain,
 COALESCE(i.task_id,''),COALESCE(t.expected_task_id,''),COALESCE(i.release_id,''),
-t.result_uncertain AND (r.cancel_requested OR t.expires_at<=clock_timestamp() OR t.attempt >= $4),r.package_format
+t.result_uncertain AND (r.cancel_requested OR t.expires_at<=clock_timestamp() OR t.attempt >= $4),r.package_format,r.max_concurrent_installs
 FROM release_tasks t JOIN release_records r ON r.id=t.release_id
 LEFT JOIN release_installations i ON i.node_id=t.node_id AND i.application=r.application AND i.environment=r.environment
 WHERE t.node_id=$1 AND r.project_id=$2 AND r.environment=$3 AND t.status IN ('queued','running')
 ORDER BY t.queue_seq LIMIT 1`, agent.ID, agent.Project, agent.Environment, maxReleaseAttempts).
 		Scan(&work.ReleaseID, &work.TaskID, &work.Attempt, &work.Application, &work.Environment, &work.ArtifactID, &work.Filename, &work.SHA256, &work.Size,
-			&work.Config, &work.ConfigSHA256, &work.Cancel, &status, &available, &uncertain, &installedTask, &expectedTask, &previous, &work.Reconcile, &work.PackageFormat)
+			&work.Config, &work.ConfigSHA256, &work.Cancel, &status, &available, &uncertain, &installedTask, &expectedTask, &previous, &work.Reconcile, &work.PackageFormat, &maxConcInstalls)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (status != "queued" || !available || work.PackageFormat != "" && !softwareInstall) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	// Enforce per-release concurrent install cap (问题 28b / P5-05).
+	if maxConcInstalls > 0 && !work.Cancel {
+		var runningNodes int
+		if qerr := tx.QueryRowContext(ctx, `SELECT count(*) FROM release_tasks WHERE release_id=$1 AND status='running'`, work.ReleaseID).Scan(&runningNodes); qerr == nil && runningNodes >= maxConcInstalls {
+			return nil, nil
+		}
 	}
 	if !uncertain && (work.Cancel || expectedTask != "" && expectedTask != installedTask) {
 		status, message := "cancelled", "尚未安装，已取消"
@@ -222,10 +230,11 @@ func (s *Service) downloadReleaseArtifact(w http.ResponseWriter, r *http.Request
 	defer tx.Rollback()
 	var release, artifact, expected string
 	var size int64
+	var maxConcDownloads int
 	err = tx.QueryRowContext(ctx, `
-SELECT r.id,r.artifact_id,r.artifact_sha256,r.artifact_size FROM release_tasks t JOIN release_records r ON r.id=t.release_id
+SELECT r.id,r.artifact_id,r.artifact_sha256,r.artifact_size,r.max_concurrent_downloads FROM release_tasks t JOIN release_records r ON r.id=t.release_id
 WHERE t.id=$1 AND t.node_id=$2 AND r.project_id=$3 AND r.environment=$4 AND t.status='running'
-AND t.lease_hash=$5 AND t.lease_until>clock_timestamp() AND NOT r.cancel_requested`, task, agent.ID, agent.Project, agent.Environment, ReleaseHash([]byte(lease))).Scan(&release, &artifact, &expected, &size)
+AND t.lease_hash=$5 AND t.lease_until>clock_timestamp() AND NOT r.cancel_requested`, task, agent.ID, agent.Project, agent.Environment, ReleaseHash([]byte(lease))).Scan(&release, &artifact, &expected, &size, &maxConcDownloads)
 	if err == nil {
 		err = tx.Commit()
 	}
@@ -233,6 +242,13 @@ AND t.lease_hash=$5 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 		httpx.RespondReleaseError(w, releaseConflictIfMissing(err, "任务不可领取或租约已失效"))
 		return
 	}
+	// Enforce per-release concurrent download cap (问题 28b / P5-05).
+	if !s.downloads.acquire(release, maxConcDownloads) {
+		w.Header().Set("Retry-After", "1")
+		httpx.Fail(w, http.StatusTooManyRequests, "当前发布并发下载节点数已达上限，请稍后重试")
+		return
+	}
+	defer s.downloads.release(release, maxConcDownloads)
 	var body []byte
 	var storageKind, storageLocation string
 	var storedSize int64
@@ -253,6 +269,26 @@ AND t.lease_hash=$5 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 	}
 	if err != nil || storedSize != size || (storedDigest != "" && storedDigest != strings.ToLower(expected)) {
 		httpx.Fail(w, http.StatusConflict, "制品内容与发布快照不一致")
+		return
+	}
+	if storageKind == "object_store" && storageLocation != "" {
+		if s.OpenObjectStoreArtifact == nil {
+			httpx.Fail(w, http.StatusConflict, "未配置对象存储流式下载通道")
+			return
+		}
+		rc, oerr := s.OpenObjectStoreArtifact(ctx, agent.Project, storageLocation)
+		if oerr != nil {
+			httpx.Fail(w, http.StatusConflict, "无法从对象存储读取制品流: "+oerr.Error())
+			return
+		}
+		defer rc.Close()
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "payload"}))
+		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+		w.WriteHeader(http.StatusOK)
+		buf := make([]byte, 256<<10)
+		_, _ = io.CopyBuffer(w, io.LimitReader(rc, size), buf)
 		return
 	}
 	if storageKind == "local" && storageLocation != "" {
