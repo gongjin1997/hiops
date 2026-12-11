@@ -816,6 +816,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			"replicas":          it.Replicas,
 			"spec":              it.Spec,
 			"params":            flatParams,
+			"managedByWorkflow": true,
 		}
 	}
 	if it.TargetKind == "database" || svcSpec.SQLFile != "" {
@@ -969,6 +970,31 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 			paramHash = hex.EncodeToString(sum[:])
 		}
 		for _, it := range newlySucceeded {
+			runningReplicas := it.Replicas
+			runningSpec := it.Spec
+			if it.TargetKind == "container" {
+				if st, ok := stepByID[it.ExecutionStepID]; ok {
+					for _, t := range st.Targets {
+						if len(t.Output) == 0 {
+							continue
+						}
+						var parsed struct {
+							LiveWorkload *struct {
+								ReadyReplicas int               `json:"readyReplicas"`
+								RunningSpec   map[string]string `json:"runningSpec"`
+							} `json:"liveWorkload"`
+						}
+						if json.Unmarshal(t.Output, &parsed) == nil && parsed.LiveWorkload != nil {
+							if parsed.LiveWorkload.ReadyReplicas > 0 {
+								runningReplicas = parsed.LiveWorkload.ReadyReplicas
+							}
+							if len(parsed.LiveWorkload.RunningSpec) > 0 {
+								runningSpec = parsed.LiveWorkload.RunningSpec
+							}
+						}
+					}
+				}
+			}
 			_ = s.SiteService.RecordExecutionSuccess(ctx, site.LiveInventoryEntry{
 				EnvID:               envID,
 				ServiceName:         it.ServiceName,
@@ -980,8 +1006,8 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 				TemplateRef:         it.TemplateRef,
 				ArtifactDigest:      it.ArtifactDigest,
 				ParamSnapshotDigest: paramHash,
-				RunningReplicas:     it.Replicas,
-				RunningSpec:         it.Spec,
+				RunningReplicas:     runningReplicas,
+				RunningSpec:         runningSpec,
 				LastExecutionID:     run.ID,
 			})
 		}

@@ -20,6 +20,7 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery/artifact"
 	"hiops/internal/delivery/engineering"
+	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
@@ -955,11 +956,18 @@ func (s *Server) GatewayService() *gateway.NativeService {
 
 func (s *Server) ExecutionService() *execution.Service {
 	root := s.platformServer()
+	siteSvc := root.SiteService()
 	root.scopeMu.Lock()
 	defer root.scopeMu.Unlock()
 	if root.execSvc == nil {
 		reg := execution.NewRegistry()
 		execution.RegisterBuiltins(reg, root.buildExecutionAdapter())
+		reg.Register(&k8s.ContainerDeployExecutor{
+			DB:            root.DB,
+			CredentialKey: root.options.Delivery.CredentialKey,
+			KitRoot:       root.options.Delivery.VersionSourceDir,
+			SiteService:   siteSvc,
+		})
 		root.execSvc = execution.NewService(execution.Options{
 			DB:                root.DB,
 			Registry:          reg,
@@ -1312,7 +1320,16 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	execSvc := s.ExecutionService()
 	execSvc.RegisterRoutes(m)
 	s.ProductVersionService().RegisterRoutes(m)
-	s.SiteService().RegisterRoutes(m)
+	siteSvc := s.SiteService()
+	siteSvc.RegisterRoutes(m)
+	k8s.API{
+		DB:                s.DB,
+		CredentialKey:     s.options.Delivery.CredentialKey,
+		SiteService:       siteSvc,
+		Routes:            s.routes,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		ProjectAuth:       iamSvc.Project,
+	}.RegisterRoutes(m)
 	s.WorkflowService().RegisterRoutes(m)
 	deployapi.NewService(deployapi.Options{
 		ControlDB:         s.DB,

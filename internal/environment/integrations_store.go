@@ -66,6 +66,7 @@ var (
 		IntegrationKindOCIRegistry,
 		IntegrationKindDeliveryStorage,
 		IntegrationKindUpstreamDefaults,
+		IntegrationKindK8sCluster,
 	}
 	integrationKindNames = map[string]string{
 		IntegrationKindObjectStore:         "默认对象存储",
@@ -73,6 +74,7 @@ var (
 		IntegrationKindOCIRegistry:         "默认镜像仓库",
 		IntegrationKindDeliveryStorage:     "交付存储与扫描设置",
 		IntegrationKindUpstreamDefaults:    "默认上游服务模板",
+		IntegrationKindK8sCluster:          "Kubernetes 集群",
 	}
 	integrationRegionRe = regexp.MustCompile(`^[A-Za-z0-9-]{0,64}$`)
 	integrationAliasRe  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -335,6 +337,9 @@ func integrationConfigNonEmpty(kind string, raw []byte) bool {
 			}
 		}
 		return false
+	case IntegrationKindK8sCluster:
+		var c K8sClusterConfig
+		return json.Unmarshal(raw, &c) == nil && strings.TrimSpace(c.APIServer) != ""
 	default:
 		return false
 	}
@@ -714,6 +719,8 @@ func validateAndSealIntegration(
 		return validateDeliveryStorageIntegration(rawConfig)
 	case IntegrationKindUpstreamDefaults:
 		return validateUpstreamDefaultsIntegration(ctx, scope, rawConfig)
+	case IntegrationKindK8sCluster:
+		return validateK8sClusterIntegration(ctx, scope, kind, enabled, rawConfig, rawCreds, existingConfig, existingSecret, hasExisting, credKey)
 	default:
 		return nil, nil, errors.New("不支持的集成配置类型")
 	}
@@ -1119,6 +1126,8 @@ func (s *Service) runIntegrationProbe(ctx context.Context, row integrationRow) e
 			return errors.New("未启用任何默认上游服务，无法测试")
 		}
 		return nil
+	case IntegrationKindK8sCluster:
+		return probeK8sClusterIntegration(ctx, row, credKey)
 	default:
 		return errors.New("不支持的集成配置类型")
 	}
@@ -1334,6 +1343,14 @@ func PlatformRegisteredEndpoints(ctx context.Context, db *sql.DB, purpose string
 						out = append(out, strings.TrimSpace(item.BaseURL))
 					}
 				}
+			}
+		}
+	case "k8s_cluster":
+		row, ok, err := loadIntegrationRow(ctx, db, IntegrationScopePlatform, IntegrationKindK8sCluster)
+		if err == nil && ok && row.enabled {
+			var cfg K8sClusterConfig
+			if json.Unmarshal(row.configRaw, &cfg) == nil && strings.TrimSpace(cfg.APIServer) != "" {
+				out = append(out, strings.TrimSpace(cfg.APIServer))
 			}
 		}
 	case "ldap":

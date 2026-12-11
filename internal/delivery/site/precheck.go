@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"hiops/internal/deploy/sqlstep"
+	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/outbound"
 	"hiops/internal/store"
@@ -82,7 +83,30 @@ func (s *Service) RunPrecheck(ctx context.Context, envID, versionID, actorID, ac
 		}
 	}
 
-	// 3. Collect unique hosts from service bindings and inspect live node_agents state per host.
+	// 3. Collect unique hosts from service bindings and inspect live node_agents state per host,
+	// plus verify platform-controlled K8s cluster integration when container services are present (P5-19).
+	hasContainerServices := false
+	hasHostServices := false
+	for _, sv := range pv.Services {
+		if sv.DeployMode == "container" || sv.ContainerManifest != "" {
+			hasContainerServices = true
+		} else if sv.SQLFile == "" {
+			hasHostServices = true
+		}
+	}
+	if hasContainerServices {
+		cluster, ok, kerr := environment.ResolveK8sCluster(ctx, s.DB, s.CredentialKey, envID)
+		if kerr != nil {
+			addItem("k8s_cluster", "", "", "Kubernetes 集群集成检查", PrecheckFailed, "读取 Kubernetes 集群配置失败: "+kerr.Error(), nil)
+		} else if !ok {
+			addItem("k8s_cluster", "", "", "Kubernetes 集群集成检查", PrecheckFailed, "产品版本包含容器服务，但当前环境与平台尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）", nil)
+		} else if perr := environment.ProbeK8sCluster(ctx, cluster); perr != nil {
+			addItem("k8s_cluster", "", "", "Kubernetes 集群连通性检查", PrecheckFailed, "Kubernetes API Server 不可连通: "+perr.Error(), map[string]any{"apiServer": cluster.APIServer, "namespace": cluster.Namespace})
+		} else {
+			addItem("k8s_cluster", "", "", "Kubernetes 集群连通性检查", PrecheckPassed, fmt.Sprintf("Kubernetes 集群直连探活通过（命名空间 %s）", cluster.Namespace), map[string]any{"apiServer": cluster.APIServer, "namespace": cluster.Namespace})
+		}
+	}
+
 	hostServices := map[string][]string{}
 	portOwners := map[string]string{} // host:port -> serviceName
 	for _, b := range plan.Bindings {
@@ -103,8 +127,8 @@ func (s *Service) RunPrecheck(ctx context.Context, envID, versionID, actorID, ac
 			}
 		}
 	}
-	if len(hostServices) == 0 {
-		addItem("planning_hosts", "", "", "部署规划主机检查", PrecheckFailed, "尚未为该产品的任何服务规划目标主机", nil)
+	if hasHostServices && len(hostServices) == 0 {
+		addItem("planning_hosts", "", "", "部署规划主机检查", PrecheckFailed, "尚未为该产品的任何主机服务规划目标主机", nil)
 	}
 
 	type nodeRow struct {

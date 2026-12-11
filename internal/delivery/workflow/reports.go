@@ -203,11 +203,11 @@ func RenderReportPDF(r AcceptanceReport) []byte {
 		out.WriteString(o)
 	}
 	xrefOffset := out.Len()
-	out.WriteString(fmt.Sprintf("xref\n0 %d\n0000000000 65535 f \n", len(objs)+1))
+	fmt.Fprintf(&out, "xref\n0 %d\n0000000000 65535 f \n", len(objs)+1)
 	for i := 1; i <= len(objs); i++ {
-		out.WriteString(fmt.Sprintf("%010d 00000 n \n", offsets[i]))
+		fmt.Fprintf(&out, "%010d 00000 n \n", offsets[i])
 	}
-	out.WriteString(fmt.Sprintf("trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objs)+1, xrefOffset))
+	fmt.Fprintf(&out, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objs)+1, xrefOffset)
 	return out.Bytes()
 }
 

@@ -273,7 +273,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 				item.ToVersion = targetPV.Version
 				item.ToVersionID = targetPV.ID
 				if tgt.kind == "container" {
-					if hasLive && live.RunningReplicas == replicas && maps.Equal(live.RunningSpec, spec) && !forceSet[svc.Name] {
+					if hasLive && live.RunningReplicas == replicas && specMatchesPlanned(live.RunningSpec, spec) && !forceSet[svc.Name] {
 						item.Action = ActionSkip
 						item.ExecutionStatus = "skipped"
 						item.CheckStatus = "passed"
@@ -519,4 +519,16 @@ func toStringSet(in []string) map[string]bool {
 		}
 	}
 	return out
+}
+
+func specMatchesPlanned(liveSpec, planned map[string]string) bool {
+	for k, want := range planned {
+		if strings.TrimSpace(want) == "" {
+			continue
+		}
+		if strings.TrimSpace(liveSpec[k]) != strings.TrimSpace(want) {
+			return false
+		}
+	}
+	return true
 }

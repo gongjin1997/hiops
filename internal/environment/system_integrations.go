@@ -92,6 +92,9 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	upRow, upFound, _ := loadIntegrationRow(ctx, s.DB, IntegrationScopePlatform, IntegrationKindUpstreamDefaults)
 	upView := rowToIntegrationView(IntegrationScopePlatform, IntegrationKindUpstreamDefaults, "platform", upRow, upFound)
 
+	k8sRow, k8sFound, _ := loadIntegrationRow(ctx, s.DB, IntegrationScopePlatform, IntegrationKindK8sCluster)
+	k8sView := rowToIntegrationView(IntegrationScopePlatform, IntegrationKindK8sCluster, "platform", k8sRow, k8sFound)
+
 	// Live DB counts for Salt masters, gateway upstreams, SSO providers, notification channels.
 	saltMasterCount := s.countActiveSaltMasters(ctx)
 	envUpstreamCount := s.countActiveGatewayUpstreams(ctx)
@@ -265,6 +268,20 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 				"environmentUpstreamCount":  envUpstreamCount,
 			},
 		},
+		"k8sCluster": {
+			Key:             IntegrationKindK8sCluster,
+			Name:            "Kubernetes 集群",
+			Category:        "container",
+			Configured:      k8sView.Configured,
+			Enabled:         k8sView.Enabled,
+			Status:          k8sView.Status,
+			StatusLabel:     k8sView.StatusLabel,
+			HasCredentials:  k8sView.HasCredentials,
+			LastTestStatus:  k8sView.LastTestStatus,
+			LastTestMessage: k8sView.LastTestMessage,
+			LastTestedAt:    k8sView.LastTestedAt,
+			Summary:         k8sView.Config,
+		},
 		"sso": {
 			Key:         "sso",
 			Name:        "单点登录",
@@ -359,7 +376,7 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 			"guardWired": []string{
 				"sendAPI", "objectStore", "registry", "serviceCheck",
 				"approvalWebhook", "componentURL", "fileSignature",
-				"saltMaster", "gatewayUpstream", "ssoOIDC",
+				"saltMaster", "gatewayUpstream", "ssoOIDC", "k8sCluster",
 			},
 		},
 		"systemSettings": map[string]any{

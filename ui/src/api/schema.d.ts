@@ -195,6 +195,15 @@ export interface LiveInventoryEntry {
   version: string;
 }
 
+export interface LiveWorkloadSpec {
+  desiredReplicas?: number;
+  images?: string[];
+  kind?: string;
+  name?: string;
+  namespace?: string;
+  readyReplicas?: number;
+}
+
 export interface LoginRequest {
   /** @writeOnly */
   password: string;
@@ -670,6 +679,9 @@ export interface APIPaths {
   };
   "/environments/{project}/inventory/{object}/history": {
     get: { operationId: "getEnvironmentsProjectInventoryObjectHistory"; scope: "resource"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/k8s/workloads/{name}/live-spec": {
+    get: { operationId: "getK8sLiveWorkloadSpec"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/members": {
     get: { operationId: "getEnvironmentsProjectMembers"; scope: "environment"; error: ErrorEnvelope };
