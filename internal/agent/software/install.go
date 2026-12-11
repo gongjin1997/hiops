@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hiops/internal/agent/transport"
 	"io"
 	"net/http"
 	"net/url"
@@ -24,15 +25,15 @@ type manifest struct {
 	Size          int64  `json:"size"`
 }
 
-func workManifest(w *work) manifest {
+func workManifest(w *transport.Work) manifest {
 	return manifest{PackageFormat: w.PackageFormat, TaskID: w.TaskID, ReleaseID: w.ReleaseID, ArtifactID: w.ArtifactID, ArtifactSHA: w.SHA256, ConfigSHA: w.ConfigSHA256, Size: w.Size}
 }
 
-func validateWork(w *work) error {
-	if !applicationPattern.MatchString(w.Application) || !safeComponent(w.Environment, 80) || !safeComponent(w.TaskID, 128) ||
-		!safeComponent(w.InstallKey, 128) || w.InstallKey != w.TaskID || strings.HasPrefix(w.InstallKey, ".") ||
-		!safeComponent(w.ReleaseID, 128) || w.Attempt < 1 || w.LeaseSeconds < 1 || !lowercaseDigest(w.LeaseToken) || !lowercaseDigest(w.SHA256) ||
-		!lowercaseDigest(w.ConfigSHA256) || w.Size < 1 || w.Size > maxArtifact || len(w.Config) > maxConfig {
+func ValidateWork(w *transport.Work) error {
+	if !transport.ApplicationPattern.MatchString(w.Application) || !transport.SafeComponent(w.Environment, 80) || !transport.SafeComponent(w.TaskID, 128) ||
+		!transport.SafeComponent(w.InstallKey, 128) || w.InstallKey != w.TaskID || strings.HasPrefix(w.InstallKey, ".") ||
+		!transport.SafeComponent(w.ReleaseID, 128) || w.Attempt < 1 || w.LeaseSeconds < 1 || !transport.LowercaseDigest(w.LeaseToken) || !transport.LowercaseDigest(w.SHA256) ||
+		!transport.LowercaseDigest(w.ConfigSHA256) || w.Size < 1 || w.Size > transport.MaxArtifact || len(w.Config) > transport.MaxConfig {
 		return errors.New("无效任务")
 	}
 	config := sha256.Sum256([]byte(w.Config))
@@ -42,25 +43,25 @@ func validateWork(w *work) error {
 	return nil
 }
 
-func (a *agent) locations(w *work) (string, string, error) {
-	app, err := managedDirectory(a.Opts.Root, w.Application)
+func (a *agent) Locations(w *transport.Work) (string, string, error) {
+	app, err := transport.ManagedDirectory(a.Opts.Root, w.Application)
 	if err != nil {
 		return "", "", err
 	}
-	env, err := managedDirectory(app, w.Environment)
+	env, err := transport.ManagedDirectory(app, w.Environment)
 	if err != nil {
 		return "", "", err
 	}
-	versions, err := managedDirectory(env, "versions")
+	versions, err := transport.ManagedDirectory(env, "versions")
 	return env, versions, err
 }
 
-func (a *agent) stage(ctx context.Context, w *work) (string, error) {
-	policy, err := a.softwarePolicyFor(w)
+func (a *agent) Stage(ctx context.Context, w *transport.Work) (string, error) {
+	policy, err := a.SoftwarePolicyFor(w)
 	if err != nil {
 		return "", err
 	}
-	_, versions, err := a.locations(w)
+	_, versions, err := a.Locations(w)
 	if err != nil {
 		return "", err
 	}
@@ -82,7 +83,7 @@ func (a *agent) stage(ctx context.Context, w *work) (string, error) {
 	if res.ContentLength >= 0 && res.ContentLength != w.Size {
 		return "", errors.New("大小不一致")
 	}
-	if err = savePayload(filepath.Join(stage, "payload"), res.Body, w.Size, w.SHA256); err != nil {
+	if err = SavePayload(filepath.Join(stage, "payload"), res.Body, w.Size, w.SHA256); err != nil {
 		return "", err
 	}
 	if policy != nil && policy.Format == softwareElasticTar {
@@ -90,14 +91,14 @@ func (a *agent) stage(ctx context.Context, w *work) (string, error) {
 			return "", err
 		}
 	}
-	if err = stageSoftwarePackage(ctx, stage, policy); err != nil {
+	if err = StageSoftwarePackage(ctx, stage, policy); err != nil {
 		return "", err
 	}
-	if err = writeFileSynced(filepath.Join(stage, "config"), []byte(w.Config)); err != nil {
+	if err = transport.WriteFileSynced(filepath.Join(stage, "config"), []byte(w.Config)); err != nil {
 		return "", err
 	}
 	if policy != nil && policy.Format == softwareElasticTar {
-		if err = stageElasticConfiguration(ctx, stage, w.Config); err != nil {
+		if err = StageElasticConfiguration(ctx, stage, w.Config); err != nil {
 			return "", err
 		}
 	}
@@ -105,17 +106,17 @@ func (a *agent) stage(ctx context.Context, w *work) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err = writeFileSynced(filepath.Join(stage, "manifest.json"), raw); err != nil {
+	if err = transport.WriteFileSynced(filepath.Join(stage, "manifest.json"), raw); err != nil {
 		return "", err
 	}
-	if err = syncDirectory(stage); err != nil {
+	if err = transport.SyncDirectory(stage); err != nil {
 		return "", err
 	}
 	success = true
 	return stage, nil
 }
 
-func savePayload(path string, reader io.Reader, size int64, expect string) error {
+func SavePayload(path string, reader io.Reader, size int64, expect string) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
@@ -138,7 +139,7 @@ func savePayload(path string, reader io.Reader, size int64, expect string) error
 	return f.Close()
 }
 
-func verifyVersion(dir string, w *work) error {
+func verifyVersion(dir string, w *transport.Work) error {
 	return verifyKnownVersion(dir, workManifest(w))
 }
 
@@ -153,7 +154,7 @@ func verifyKnownVersion(dir string, expected manifest) error {
 	if err := verifyVersionFiles(dir, data); err != nil {
 		return err
 	}
-	return verifySoftwarePackage(dir, expectedSoftwarePackage(data.PackageFormat))
+	return VerifySoftwarePackage(dir, expectedSoftwarePackage(data.PackageFormat))
 }
 
 func versionManifest(dir string) (manifest, error) {
@@ -165,7 +166,7 @@ func versionManifest(dir string) (manifest, error) {
 	if !info.IsDir() || info.Mode().Perm()&0022 != 0 {
 		return data, errors.New("版本目录无效")
 	}
-	raw, err := readManagedFile(filepath.Join(dir, "manifest.json"), 4096)
+	raw, err := transport.ReadManagedFile(filepath.Join(dir, "manifest.json"), 4096)
 	if err != nil {
 		return data, err
 	}
@@ -177,16 +178,16 @@ func versionManifest(dir string) (manifest, error) {
 }
 
 func validInstallManifest(data manifest) bool {
-	return safeInstallKey(data.TaskID) && safeComponent(data.ReleaseID, 128) && lowercaseDigest(data.ArtifactSHA) &&
-		lowercaseDigest(data.ConfigSHA) && data.Size > 0 && data.Size <= maxArtifact &&
-		(data.PackageFormat == "" || len(softwareExecutablePaths(data.PackageFormat)) != 0)
+	return safeInstallKey(data.TaskID) && transport.SafeComponent(data.ReleaseID, 128) && transport.LowercaseDigest(data.ArtifactSHA) &&
+		transport.LowercaseDigest(data.ConfigSHA) && data.Size > 0 && data.Size <= transport.MaxArtifact &&
+		(data.PackageFormat == "" || len(SoftwareExecutablePaths(data.PackageFormat)) != 0)
 }
 
 func verifyVersionFiles(dir string, data manifest) error {
 	if err := verifyFileDigest(filepath.Join(dir, "payload"), data.Size, data.ArtifactSHA); err != nil {
 		return err
 	}
-	config, err := readManagedFile(filepath.Join(dir, "config"), maxConfig)
+	config, err := transport.ReadManagedFile(filepath.Join(dir, "config"), transport.MaxConfig)
 	if err != nil {
 		return err
 	}
@@ -201,7 +202,7 @@ func verifyVersionFiles(dir string, data manifest) error {
 }
 
 func verifyFileDigest(path string, size int64, hash string) error {
-	f, err := openManagedFile(path, size)
+	f, err := transport.OpenManagedFile(path, size)
 	if err != nil {
 		return err
 	}
@@ -217,16 +218,16 @@ func verifyFileDigest(path string, size int64, hash string) error {
 	return nil
 }
 
-func (a *agent) verifyCurrent(w *work) (bool, error) {
-	policy, err := a.softwarePolicyFor(w)
+func (a *agent) VerifyCurrent(w *transport.Work) (bool, error) {
+	policy, err := a.SoftwarePolicyFor(w)
 	if err != nil {
 		return false, err
 	}
-	env, versions, err := a.locations(w)
+	env, versions, err := a.Locations(w)
 	if err != nil {
 		return false, err
 	}
-	key, err := currentInstallKey(env)
+	key, err := CurrentInstallKey(env)
 	if err != nil {
 		return false, err
 	}
@@ -237,14 +238,14 @@ func (a *agent) verifyCurrent(w *work) (bool, error) {
 	if err := verifyVersion(final, w); err != nil {
 		return true, err
 	}
-	return true, verifySoftwarePackage(final, policy)
+	return true, VerifySoftwarePackage(final, policy)
 }
 
 func safeInstallKey(key string) bool {
-	return safeComponent(key, 128) && !strings.HasPrefix(key, ".")
+	return transport.SafeComponent(key, 128) && !strings.HasPrefix(key, ".")
 }
 
-func currentInstallKey(env string) (string, error) {
+func CurrentInstallKey(env string) (string, error) {
 	target, err := os.Readlink(filepath.Join(env, "current"))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
@@ -259,15 +260,15 @@ func currentInstallKey(env string) (string, error) {
 	return key, nil
 }
 
-func (a *agent) install(ctx context.Context, w *work, staged string) error {
-	policy, err := a.softwarePolicyFor(w)
+func (a *agent) Install(ctx context.Context, w *transport.Work, staged string) error {
+	policy, err := a.SoftwarePolicyFor(w)
 	if err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	env, versions, err := a.locations(w)
+	env, versions, err := a.Locations(w)
 	if err != nil {
 		return err
 	}
@@ -276,7 +277,7 @@ func (a *agent) install(ctx context.Context, w *work, staged string) error {
 		if err := os.Rename(staged, final); err != nil {
 			return err
 		}
-		if err := syncDirectory(versions); err != nil {
+		if err := transport.SyncDirectory(versions); err != nil {
 			return err
 		}
 	} else if err != nil {
@@ -285,7 +286,7 @@ func (a *agent) install(ctx context.Context, w *work, staged string) error {
 	if err := verifyVersion(final, w); err != nil {
 		return err
 	}
-	if err := verifySoftwarePackage(final, policy); err != nil {
+	if err := VerifySoftwarePackage(final, policy); err != nil {
 		return err
 	}
 	if policy != nil {
@@ -295,11 +296,11 @@ func (a *agent) install(ctx context.Context, w *work, staged string) error {
 			}
 		}
 	}
-	return switchCurrent(ctx, env, w.InstallKey)
+	return SwitchCurrent(ctx, env, w.InstallKey)
 }
 
-func switchCurrent(ctx context.Context, env, key string) error {
-	if _, err := currentInstallKey(env); err != nil {
+func SwitchCurrent(ctx context.Context, env, key string) error {
+	if _, err := CurrentInstallKey(env); err != nil {
 		return err
 	}
 	link := filepath.Join(env, "current")
@@ -310,7 +311,7 @@ func switchCurrent(ctx context.Context, env, key string) error {
 		if err := os.Remove(link); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		return syncDirectory(env)
+		return transport.SyncDirectory(env)
 	}
 	if !safeInstallKey(key) {
 		return errors.New("目标版本超出受控版本目录")
@@ -330,5 +331,5 @@ func switchCurrent(ctx context.Context, env, key string) error {
 	if err := os.Rename(temporary, link); err != nil {
 		return err
 	}
-	return syncDirectory(env)
+	return transport.SyncDirectory(env)
 }

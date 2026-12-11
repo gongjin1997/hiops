@@ -20,10 +20,11 @@ import (
 	"syscall"
 	"time"
 
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
-func (a *agent) serveBasicOperation(ctx context.Context) error {
+func (a *agent) ServeBasicOperation(ctx context.Context) error {
 	fileSlot, err := a.resumeModelFile(ctx)
 	if err != nil {
 		return err
@@ -40,13 +41,13 @@ func (a *agent) serveBasicOperation(ctx context.Context) error {
 		headers.Set(agentproto.StackStatusHeader, agentproto.StackStatusVersion)
 	}
 	var acceptScript bool
-	if filepath.IsAbs(a.Opts.IACOperationsFile) || a.hasSignedScriptCache() {
-		acceptScript = a.iacScriptReceiptAvailable()
+	if filepath.IsAbs(a.Opts.IACOperationsFile) || a.HasSignedScriptCache() {
+		acceptScript = a.IACScriptReceiptAvailable()
 	}
 	if acceptScript {
 		headers.Set(agentproto.ScriptReceiptHeader, agentproto.ScriptReceiptVersion)
 	}
-	if a.hasSignedScriptCache() {
+	if a.HasSignedScriptCache() {
 		headers.Set(agentproto.ScriptRegistryHeader, agentproto.ScriptRegistryVersion)
 	}
 	resp, e := a.RequestHeaders(claim, "POST", agentproto.OperationPrefix+"claim", "", nil, headers)
@@ -54,14 +55,14 @@ func (a *agent) serveBasicOperation(ctx context.Context) error {
 		cancel()
 		return e
 	}
-	w, e := decodeBasicOperationClaim(io.LimitReader(resp.Body, 32<<10))
+	w, e := DecodeBasicOperationClaim(io.LimitReader(resp.Body, 32<<10))
 	resp.Body.Close()
 	cancel()
 	if e != nil || w == nil {
 		return e
 	}
 	longTimeout := w.Kind == "sendfile" && w.OwnerPrimaryGroup || w.Kind == "runscript" && w.IACScript != nil
-	if !safeComponent(w.ID, 128) || len(w.Lease) != 64 || w.Timeout < 1 || (w.Timeout > 9999 && !(longTimeout && w.Timeout <= 604800)) {
+	if !transport.SafeComponent(w.ID, 128) || len(w.Lease) != 64 || w.Timeout < 1 || (w.Timeout > 9999 && !(longTimeout && w.Timeout <= 604800)) {
 		return errors.New("节点作业格式无效")
 	}
 	if w.IACScript != nil && (!acceptScript || !validIACScriptReceiptLease(w.Lease, w.IACScript.Deadline)) {
@@ -75,15 +76,15 @@ func (a *agent) serveBasicOperation(ctx context.Context) error {
 	}
 	run, stop := context.WithTimeout(ctx, time.Duration(w.Timeout)*time.Second)
 	defer stop()
-	out, uploaded := a.applyBasicOperation(run, w)
+	out, uploaded := a.ApplyBasicOperation(run, w)
 	if uploaded {
 		return nil
 	}
 	if w.IACScript != nil {
-		if err := a.saveIACScriptReceipt(w, out); err != nil {
+		if err := a.SaveIACScriptReceipt(w, out); err != nil {
 			return err
 		}
-		return a.replayIACScriptReceipt(ctx)
+		return a.ReplayIACScriptReceipt(ctx)
 	}
 	body, e := json.Marshal(out)
 	if e != nil {
@@ -98,7 +99,7 @@ func (a *agent) serveBasicOperation(ctx context.Context) error {
 			return nil
 		}
 		done()
-		var response *responseError
+		var response *transport.ResponseError
 		if errors.As(e, &response) && !response.Temporary() {
 			return e
 		}
@@ -109,15 +110,15 @@ func (a *agent) serveBasicOperation(ctx context.Context) error {
 	return e
 }
 
-func (a *agent) applyBasicOperation(ctx context.Context, w *agentproto.OperationWork) (agentproto.OperationResult, bool) {
+func (a *agent) ApplyBasicOperation(ctx context.Context, w *agentproto.OperationWork) (agentproto.OperationResult, bool) {
 	if w.ServiceCheck != nil {
-		return a.runServiceCheck(ctx, w), false
+		return a.RunServiceCheck(ctx, w), false
 	}
 	if w.StackStatus != nil {
 		return a.checkStackStatus(ctx, w), false
 	}
 	if w.IACScript != nil {
-		return a.runIACScriptOperation(ctx, w), false
+		return a.RunIACScriptOperation(ctx, w), false
 	}
 	var out agentproto.OperationResult
 	var err error
@@ -127,7 +128,7 @@ func (a *agent) applyBasicOperation(ctx context.Context, w *agentproto.Operation
 	if err == nil {
 		if w.Kind == "runscript" {
 			if w.ScriptDigest != "" {
-				out.Message, err = a.runRegisteredOperation(ctx, w)
+				out.Message, err = a.RunRegisteredOperation(ctx, w)
 			} else {
 				out.Message, err = basicCheck(ctx, w.Check)
 			}
@@ -200,7 +201,7 @@ func checkBasicFileIdentity(account, group string) error {
 }
 
 func (a *agent) basicExchange(w *agentproto.OperationWork) (*os.Root, string, error) {
-	if !safeComponent(w.Application, 128) || !safeComponent(w.Environment, 128) || !agentproto.ValidOperationPath(w.Path) {
+	if !transport.SafeComponent(w.Application, 128) || !transport.SafeComponent(w.Environment, 128) || !agentproto.ValidOperationPath(w.Path) {
 		return nil, "", basicFileError("环境或节点文件路径无效")
 	}
 	prefix := a.Opts.ExchangePrefix
@@ -240,7 +241,7 @@ func (a *agent) receiveBasicFile(ctx context.Context, root *os.Root, name string
 	res, e := a.Request(ctx, "GET", agentproto.OperationPrefix+w.ID+"/file", w.Lease, nil)
 	if e != nil {
 		if w.ModelFile != nil {
-			var status *responseError
+			var status *transport.ResponseError
 			if !errors.As(e, &status) || status.Temporary() {
 				return errModelFileRetry
 			}
@@ -404,7 +405,7 @@ func (a *agent) collectBasicFile(ctx context.Context, root *os.Root, name string
 			response.Body.Close()
 			return nil
 		}
-		var remote *responseError
+		var remote *transport.ResponseError
 		if errors.As(e, &remote) && !remote.Temporary() {
 			return basicFileError("服务器拒绝文件或摘要未匹配")
 		}

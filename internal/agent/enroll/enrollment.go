@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	agenttr "hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
@@ -31,7 +32,7 @@ type EnrollmentOptions struct {
 
 // Enroll is a local, operator-invoked bootstrap. The long-lived node secret is
 // generated and persisted on the target before the claim leaves this process.
-func Enroll(ctx context.Context, opts EnrollmentOptions, input io.Reader, output io.Writer, runAgent func(context.Context, Options) error) error {
+func Enroll(ctx context.Context, opts EnrollmentOptions, input io.Reader, output io.Writer, runAgent func(context.Context, agenttr.Options) error) error {
 	if opts.System && (os.Geteuid() != 0 || opts.Foreground) {
 		return errors.New("--system 用于本机 root 安装系统单元，不能与 --foreground 合用")
 	}
@@ -39,24 +40,24 @@ func Enroll(ctx context.Context, opts EnrollmentOptions, input io.Reader, output
 	if err != nil {
 		return err
 	}
-	if err = verifyEnrollmentHost(ticket.Name, ticket.Address); err != nil {
+	if err = VerifyHost(ticket.Name, ticket.Address); err != nil {
 		return err
 	}
-	digest, err := currentAgentDigest()
+	digest, err := CurrentAgentDigest()
 	if err != nil {
 		return err
 	}
-	dir, err := enrollmentDirectory(opts.StateDir)
+	dir, err := Directory(opts.StateDir)
 	if err != nil {
 		return err
 	}
-	p, err := stageEnrollment(ctx, dir, ticket, digest, opts.AllowHTTP)
+	p, err := Stage(ctx, dir, ticket, digest, opts.AllowHTTP)
 	if err != nil {
 		return err
 	}
 	if opts.Foreground {
 		fmt.Fprintln(output, "已领取主机接入，正在以前台方式启动 Agent。")
-		return runAgent(ctx, Options{EnrollmentDir: dir})
+		return runAgent(ctx, agenttr.Options{EnrollmentDir: dir})
 	}
 	if err = installEnrollmentService(ctx, dir, p, opts.System); err != nil {
 		return err
@@ -68,7 +69,7 @@ func Enroll(ctx context.Context, opts EnrollmentOptions, input io.Reader, output
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		current, e := readEnrollmentProfile(dir)
+		current, e := ReadProfile(dir)
 		if e != nil {
 			return e
 		}
@@ -87,21 +88,21 @@ func Enroll(ctx context.Context, opts EnrollmentOptions, input io.Reader, output
 	}
 }
 
-func stageEnrollment(ctx context.Context, dir string, t agentproto.EnrollTicket, digest string, allowHTTP bool) (enrollmentProfile, error) {
+func Stage(ctx context.Context, dir string, t agentproto.EnrollTicket, digest string, allowHTTP bool) (enrollmentProfile, error) {
 	var p enrollmentProfile
-	lock, err := lockNodeDirectory(dir, ".enrollment.lock")
+	lock, err := agenttr.LockNodeDirectory(dir, ".enrollment.lock")
 	if err != nil {
 		return p, err
 	}
 	defer lock.Close()
-	p, err = readEnrollmentProfile(dir)
+	p, err = ReadProfile(dir)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		p, err = newEnrollmentProfile(t, digest, allowHTTP)
 		if err != nil {
 			return p, err
 		}
-		if err = saveEnrollmentProfile(dir, p); err != nil {
+		if err = SaveProfile(dir, p); err != nil {
 			return p, err
 		}
 	case err != nil:
@@ -116,7 +117,7 @@ func stageEnrollment(ctx context.Context, dir string, t agentproto.EnrollTicket,
 			}
 			// Reissuing for the same unfinished target does not rotate its local identity.
 			p.ID, p.Phase, p.AgentSHA256, p.AllowHTTP = t.ID, "prepared", digest, allowHTTP
-			if err = saveEnrollmentProfile(dir, p); err != nil {
+			if err = SaveProfile(dir, p); err != nil {
 				return p, err
 			}
 		}
@@ -137,7 +138,7 @@ func stageEnrollment(ctx context.Context, dir string, t agentproto.EnrollTicket,
 		}
 		return p, nil
 	}
-	rec, err := postEnrollment(ctx, p.Server, agentproto.EnrollClaimPath, "", t.Token, agentproto.EnrollClaim{ID: p.ID, Name: p.Name, Address: p.Address, CredentialHash: enrollmentDigestText(p.Credential), AgentSHA256: digest})
+	rec, err := postEnrollment(ctx, p.Server, agentproto.EnrollClaimPath, "", t.Token, agentproto.EnrollClaim{ID: p.ID, Name: p.Name, Address: p.Address, CredentialHash: DigestText(p.Credential), AgentSHA256: digest})
 	if err != nil {
 		return p, err
 	}
@@ -149,7 +150,7 @@ func stageEnrollment(ctx context.Context, dir string, t agentproto.EnrollTicket,
 	}
 	// Only the running child may publish online locally, including after a lost ACK.
 	p.Phase = "claimed"
-	err = saveEnrollmentProfile(dir, p)
+	err = SaveProfile(dir, p)
 	return p, err
 }
 
@@ -195,13 +196,13 @@ func postEnrollment(ctx context.Context, origin, path, node, secret string, body
 	return receipt, nil
 }
 
-func applyEnrollmentProfile(opts *Options) (enrollmentProfile, error) {
+func ApplyProfile(opts *agenttr.Options) (enrollmentProfile, error) {
 	var p enrollmentProfile
-	dir, err := enrollmentDirectory(opts.EnrollmentDir)
+	dir, err := Directory(opts.EnrollmentDir)
 	if err != nil {
 		return p, err
 	}
-	p, err = readEnrollmentProfile(dir)
+	p, err = ReadProfile(dir)
 	if err != nil {
 		return p, err
 	}
@@ -218,14 +219,14 @@ func applyEnrollmentProfile(opts *Options) (enrollmentProfile, error) {
 	return p, nil
 }
 
-func confirmEnrollment(ctx context.Context, dir string, p enrollmentProfile) error {
+func Confirm(ctx context.Context, dir string, p enrollmentProfile) error {
 	if p.Phase == "online" {
 		return nil
 	}
-	if err := verifyEnrollmentHost(p.Name, p.Address); err != nil {
+	if err := VerifyHost(p.Name, p.Address); err != nil {
 		return err
 	}
-	digest, err := currentAgentDigest()
+	digest, err := CurrentAgentDigest()
 	if err != nil {
 		return err
 	}
@@ -242,12 +243,12 @@ func confirmEnrollment(ctx context.Context, dir string, p enrollmentProfile) err
 	if rec.Status != "online" {
 		return errors.New("本机 Agent 启动结果尚未得到平台确认")
 	}
-	lock, err := lockNodeDirectory(dir, ".enrollment.lock")
+	lock, err := agenttr.LockNodeDirectory(dir, ".enrollment.lock")
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	current, err := readEnrollmentProfile(dir)
+	current, err := ReadProfile(dir)
 	if err != nil {
 		return err
 	}
@@ -255,13 +256,13 @@ func confirmEnrollment(ctx context.Context, dir string, p enrollmentProfile) err
 		return errors.New("节点接入身份已变化")
 	}
 	p.Phase = "online"
-	return saveEnrollmentProfile(dir, p)
+	return SaveProfile(dir, p)
 }
 
 func installEnrollmentExecutable(directory, want string) (string, error) {
 	name := filepath.Join(directory, "hiops-agent")
-	if f, err := openManagedFile(name, maxProvisionBinarySize); err == nil {
-		got, e := provisionDigest(f)
+	if f, err := agenttr.OpenManagedFile(name, agenttr.MaxProvisionBinarySize); err == nil {
+		got, e := agenttr.ProvisionDigest(f)
 		info, statErr := f.Stat()
 		f.Close()
 		if e != nil || statErr != nil || got != want || info.Mode().Perm() != 0700 {
@@ -282,8 +283,8 @@ func installEnrollmentExecutable(directory, want string) (string, error) {
 	}
 	defer func() { temp.Close(); os.Remove(temp.Name()) }()
 	sum := sha256.New()
-	n, err := io.Copy(io.MultiWriter(temp, sum), io.LimitReader(source, maxProvisionBinarySize+1))
-	if err != nil || n == 0 || n > maxProvisionBinarySize || hex.EncodeToString(sum.Sum(nil)) != want {
+	n, err := io.Copy(io.MultiWriter(temp, sum), io.LimitReader(source, agenttr.MaxProvisionBinarySize+1))
+	if err != nil || n == 0 || n > agenttr.MaxProvisionBinarySize || hex.EncodeToString(sum.Sum(nil)) != want {
 		return "", errors.New("安装本机 Agent 时发行摘要不符")
 	}
 	if err = temp.Chmod(0700); err == nil {
@@ -299,7 +300,7 @@ func installEnrollmentExecutable(directory, want string) (string, error) {
 	if err = os.Link(temp.Name(), name); err != nil && !errors.Is(err, os.ErrExist) {
 		return "", err
 	}
-	if err = syncDirectory(directory); err != nil {
+	if err = agenttr.SyncDirectory(directory); err != nil {
 		return "", err
 	}
 	return installEnrollmentExecutable(directory, want)
@@ -307,11 +308,11 @@ func installEnrollmentExecutable(directory, want string) (string, error) {
 
 // These values are local operator paths. Quote them for systemd's ExecStart
 // grammar and neutralize systemd's variable/specifier expansion.
-func enrollmentUnitArg(path string) string {
+func UnitArg(path string) string {
 	return strconv.Quote(strings.NewReplacer("%", "%%", "$", "$$").Replace(path))
 }
 
-func enrollmentUnitContents(dir, program, scope, target string) ([]byte, error) {
+func UnitContents(dir, program, scope, target string) ([]byte, error) {
 	if strings.ContainsAny(dir, "*?[]") {
 		return nil, errors.New("用于 systemd 接入的状态目录不能含文件通配符")
 	}
@@ -334,7 +335,7 @@ UMask=0077
 
 [Install]
 WantedBy=%s
-`, scope, envFile, enrollmentUnitArg(program), enrollmentUnitArg(dir), target)
+`, scope, envFile, UnitArg(program), UnitArg(dir), target)
 	return []byte(content), nil
 }
 
@@ -344,7 +345,7 @@ func installEnrollmentService(ctx context.Context, dir string, p enrollmentProfi
 		return err
 	}
 	// Stable per (server,node), not influenced by form text or host-supplied shell.
-	unit := "hiops-agent-" + enrollmentDigestText(p.Server + "\x00" + p.NodeID)[:24] + ".service"
+	unit := "hiops-agent-" + DigestText(p.Server + "\x00" + p.NodeID)[:24] + ".service"
 	scope, target, unitDir := "user", "default.target", ""
 	if system {
 		scope, target, unitDir = "system", "multi-user.target", "/etc/systemd/system"
@@ -358,11 +359,11 @@ func installEnrollmentService(ctx context.Context, dir string, p enrollmentProfi
 	if err = os.MkdirAll(unitDir, 0700); err != nil {
 		return err
 	}
-	contents, err := enrollmentUnitContents(dir, binary, scope, target)
+	contents, err := UnitContents(dir, binary, scope, target)
 	if err != nil {
 		return err
 	}
-	if err = installEnrollmentUnit(unitDir, unit, contents); err != nil {
+	if err = InstallUnit(unitDir, unit, contents); err != nil {
 		return err
 	}
 	// A failed manager invocation leaves the same private binary and resumable
@@ -382,7 +383,7 @@ func installEnrollmentService(ctx context.Context, dir string, p enrollmentProfi
 	}
 	return nil
 }
-func installEnrollmentUnit(dir, name string, contents []byte) error {
+func InstallUnit(dir, name string, contents []byte) error {
 	// Create then link so an interrupted write is never visible to systemd.
 	tmp, err := os.CreateTemp(dir, ".hiops-unit-*")
 	if err != nil {
@@ -408,5 +409,5 @@ func installEnrollmentUnit(dir, name string, contents []byte) error {
 	} else if err != nil {
 		return err
 	}
-	return syncDirectory(dir)
+	return agenttr.SyncDirectory(dir)
 }

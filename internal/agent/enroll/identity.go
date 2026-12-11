@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
@@ -36,7 +37,7 @@ type enrollmentProfile struct {
 	Phase       string `json:"phase"`
 }
 
-func enrollmentOrigin(raw string, allowHTTP bool) (string, error) {
+func Origin(raw string, allowHTTP bool) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "#") || u.Path != "" && u.Path != "/" || u.RawPath != "" || u.Scheme != "https" && u.Scheme != "http" {
 		return "", errors.New("接入服务须提供完整的 HTTP(S) 源地址")
@@ -50,7 +51,7 @@ func enrollmentOrigin(raw string, allowHTTP bool) (string, error) {
 	return u.Scheme + "://" + u.Host, nil
 }
 func privateEnrollmentFile(name string, limit int64) ([]byte, error) {
-	f, err := openManagedFile(name, limit)
+	f, err := transport.OpenManagedFile(name, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +74,7 @@ func decodeEnrollmentJSON(raw []byte, out any) error {
 	}
 	return nil
 }
-func enrollmentDigestText(s string) string {
+func DigestText(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
 }
@@ -102,11 +103,11 @@ func readTicket(name string, stdin io.Reader, allowHTTP bool) (agentproto.Enroll
 	if err = decodeEnrollmentJSON(raw, &t); err != nil {
 		return t, err
 	}
-	t.Server, err = enrollmentOrigin(t.Server, allowHTTP)
+	t.Server, err = Origin(t.Server, allowHTTP)
 	if err != nil {
 		return t, err
 	}
-	if t.Version != 1 || !safeComponent(t.ID, 128) || !safeComponent(t.NodeID, 128) || !safeComponent(t.Name, 253) || !safeComponent(t.Environment, 128) || t.ExpiresAt.IsZero() || len(t.Token) < 32 || len(t.Token) > 512 || strings.IndexFunc(t.Token, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
+	if t.Version != 1 || !transport.SafeComponent(t.ID, 128) || !transport.SafeComponent(t.NodeID, 128) || !transport.SafeComponent(t.Name, 253) || !transport.SafeComponent(t.Environment, 128) || t.ExpiresAt.IsZero() || len(t.Token) < 32 || len(t.Token) > 512 || strings.IndexFunc(t.Token, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
 		return t, errors.New("接入文件缺少节点、有效期或一次性凭证")
 	}
 	if _, err = netip.ParseAddr(t.Address); err != nil {
@@ -115,11 +116,11 @@ func readTicket(name string, stdin io.Reader, allowHTTP bool) (agentproto.Enroll
 	return t, nil
 }
 
-func enrollmentDirectory(input string) (string, error) {
+func Directory(input string) (string, error) {
 	if !filepath.IsAbs(input) || filepath.Clean(input) != input || input == "/" || strings.ContainsAny(input, "\x00\r\n") {
 		return "", errors.New("接入状态需要专用绝对目录")
 	}
-	dir, err := ensureRoot(input)
+	dir, err := transport.EnsureRoot(input)
 	if err != nil {
 		return "", err
 	}
@@ -134,7 +135,7 @@ func enrollmentDirectory(input string) (string, error) {
 	return dir, nil
 }
 
-func verifyEnrollmentHost(name, address string) error {
+func VerifyHost(name, address string) error {
 	hostname, err := os.Hostname()
 	if err != nil {
 		return err
@@ -169,7 +170,7 @@ func newEnrollmentProfile(t agentproto.EnrollTicket, digest string, allowHTTP bo
 	}
 	return enrollmentProfile{Version: 1, Server: t.Server, ID: t.ID, NodeID: t.NodeID, Name: t.Name, Address: t.Address, Environment: t.Environment, Credential: hex.EncodeToString(private), AgentSHA256: digest, AllowHTTP: allowHTTP, Phase: "prepared"}, nil
 }
-func readEnrollmentProfile(dir string) (enrollmentProfile, error) {
+func ReadProfile(dir string) (enrollmentProfile, error) {
 	var p enrollmentProfile
 	raw, err := privateEnrollmentFile(filepath.Join(dir, enrollmentProfileFile), 16<<10)
 	if err != nil {
@@ -178,16 +179,16 @@ func readEnrollmentProfile(dir string) (enrollmentProfile, error) {
 	if err = decodeEnrollmentJSON(raw, &p); err != nil {
 		return p, err
 	}
-	if p.Version != 1 || !safeComponent(p.ID, 128) || !safeComponent(p.NodeID, 128) || !safeComponent(p.Name, 253) || !safeComponent(p.Environment, 128) || !lowercaseDigest(p.Credential) || !lowercaseDigest(p.AgentSHA256) || p.Phase != "prepared" && p.Phase != "claimed" && p.Phase != "online" {
+	if p.Version != 1 || !transport.SafeComponent(p.ID, 128) || !transport.SafeComponent(p.NodeID, 128) || !transport.SafeComponent(p.Name, 253) || !transport.SafeComponent(p.Environment, 128) || !transport.LowercaseDigest(p.Credential) || !transport.LowercaseDigest(p.AgentSHA256) || p.Phase != "prepared" && p.Phase != "claimed" && p.Phase != "online" {
 		return p, errors.New("节点接入状态无效")
 	}
-	if _, err = enrollmentOrigin(p.Server, p.AllowHTTP); err != nil {
+	if _, err = Origin(p.Server, p.AllowHTTP); err != nil {
 		return p, err
 	}
 	return p, nil
 }
 
-func saveEnrollmentProfile(dir string, p enrollmentProfile) error {
+func SaveProfile(dir string, p enrollmentProfile) error {
 	content, err := json.Marshal(p)
 	if err != nil {
 		return err
@@ -216,7 +217,7 @@ func writeEnrollmentFile(dir, name string, data []byte, mode os.FileMode) error 
 	if err = os.Rename(f.Name(), filepath.Join(dir, name)); err != nil {
 		return err
 	}
-	return syncDirectory(dir)
+	return transport.SyncDirectory(dir)
 }
 func matchEnrollmentRecord(p enrollmentProfile, r agentproto.EnrollRecord) error {
 	ip1, e1 := netip.ParseAddr(p.Address)
@@ -226,11 +227,11 @@ func matchEnrollmentRecord(p enrollmentProfile, r agentproto.EnrollRecord) error
 	}
 	return nil
 }
-func currentAgentDigest() (string, error) {
+func CurrentAgentDigest() (string, error) {
 	f, err := os.Open("/proc/self/exe")
 	if err != nil {
 		return "", fmt.Errorf("读取本机 Go Agent: %w", err)
 	}
 	defer f.Close()
-	return provisionDigest(f)
+	return transport.ProvisionDigest(f)
 }

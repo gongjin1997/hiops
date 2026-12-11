@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 	"io"
 	"os"
@@ -63,7 +64,7 @@ func expectedSoftwarePackage(format string) *softwarePackagePolicy {
 	return &softwarePackagePolicy{Format: format}
 }
 
-func (a *agent) softwarePolicyFor(w *work) (*softwarePackagePolicy, error) {
+func (a *agent) SoftwarePolicyFor(w *transport.Work) (*softwarePackagePolicy, error) {
 	if w.PackageFormat == "" {
 		return nil, nil
 	}
@@ -92,7 +93,7 @@ func validateSoftwarePackagePolicy(policy *softwarePackagePolicy) error {
 	return errSoftwarePolicy
 }
 
-func softwareExecutablePaths(format string) []string {
+func SoftwareExecutablePaths(format string) []string {
 	switch format {
 	case softwareExecutable:
 		return []string{"program"}
@@ -104,7 +105,7 @@ func softwareExecutablePaths(format string) []string {
 
 func decodeElasticPackage(path string) (elasticPackage, error) {
 	var result elasticPackage
-	raw, err := readManagedFile(path, 4096)
+	raw, err := transport.ReadManagedFile(path, 4096)
 	if err != nil {
 		return result, errSoftwareInput
 	}
@@ -115,7 +116,7 @@ func decodeElasticPackage(path string) (elasticPackage, error) {
 	return manifest, nil
 }
 
-func stageSoftwarePackage(ctx context.Context, stage string, policy *softwarePackagePolicy) error {
+func StageSoftwarePackage(ctx context.Context, stage string, policy *softwarePackagePolicy) error {
 	if policy == nil {
 		return nil
 	}
@@ -146,7 +147,7 @@ func stageSoftwarePackage(ctx context.Context, stage string, policy *softwarePac
 	default:
 		return errSoftwarePolicy
 	}
-	entryPaths := softwareExecutablePaths(policy.Format)
+	entryPaths := SoftwareExecutablePaths(policy.Format)
 	for _, name := range entryPaths {
 		entry, err := fingerprintSoftwareFile(tree, name)
 		if err != nil {
@@ -160,10 +161,10 @@ func stageSoftwarePackage(ctx context.Context, stage string, policy *softwarePac
 		}
 	}
 	raw, err := json.Marshal(installed)
-	if err != nil || writeFileSynced(filepath.Join(stage, "software.json"), raw) != nil {
+	if err != nil || transport.WriteFileSynced(filepath.Join(stage, "software.json"), raw) != nil {
 		return errSoftwareTree
 	}
-	if err := syncDirectory(tree); err != nil {
+	if err := transport.SyncDirectory(tree); err != nil {
 		return errSoftwareTree
 	}
 	// Allow the registered service user to traverse this dedicated software
@@ -179,8 +180,8 @@ func elasticConfigurationPath(stage string) string {
 	return filepath.Join(stage, "software", "config", "elasticsearch.yml")
 }
 
-func stageElasticConfiguration(ctx context.Context, stage, content string) error {
-	if len(content) > maxConfig || strings.ContainsRune(content, 0) {
+func StageElasticConfiguration(ctx context.Context, stage, content string) error {
+	if len(content) > transport.MaxConfig || strings.ContainsRune(content, 0) {
 		return errSoftwareInput
 	}
 	file := elasticConfigurationPath(stage)
@@ -200,7 +201,7 @@ func stageElasticConfiguration(ctx context.Context, stage, content string) error
 	if err := writeSoftwareFile(ctx, file, strings.NewReader(content), 0640); err != nil {
 		return err
 	}
-	return syncDirectory(filepath.Dir(file))
+	return transport.SyncDirectory(filepath.Dir(file))
 }
 
 func verifyElasticConfiguration(stage string, size int64, digest string) error {
@@ -218,7 +219,7 @@ func verifyElasticConfiguration(stage string, size int64, digest string) error {
 }
 
 func copyExecutable(ctx context.Context, source, destination string) error {
-	input, err := openManagedFile(source, maxArtifact)
+	input, err := transport.OpenManagedFile(source, transport.MaxArtifact)
 	if err != nil {
 		return errSoftwareInput
 	}
@@ -227,7 +228,7 @@ func copyExecutable(ctx context.Context, source, destination string) error {
 }
 
 func verifyLinuxELF(name string) error {
-	input, err := openManagedFile(name, maxArtifact)
+	input, err := transport.OpenManagedFile(name, transport.MaxArtifact)
 	if err != nil {
 		return errSoftwareInput
 	}
@@ -254,8 +255,8 @@ func verifyLinuxELF(name string) error {
 	return nil
 }
 
-func verifySoftwarePackage(dir string, required *softwarePackagePolicy) error {
-	raw, err := readManagedFile(filepath.Join(dir, "software.json"), 4096)
+func VerifySoftwarePackage(dir string, required *softwarePackagePolicy) error {
+	raw, err := transport.ReadManagedFile(filepath.Join(dir, "software.json"), 4096)
 	if errors.Is(err, os.ErrNotExist) && required == nil {
 		// Preserve verification of versions installed before package support.
 		return nil
@@ -267,7 +268,7 @@ func verifySoftwarePackage(dir string, required *softwarePackagePolicy) error {
 	if json.Unmarshal(raw, &saved) != nil || required != nil && required.Format != saved.Format {
 		return errSoftwareTree
 	}
-	expected := softwareExecutablePaths(saved.Format)
+	expected := SoftwareExecutablePaths(saved.Format)
 	if len(expected) == 0 || len(expected) != len(saved.Entries) {
 		return errSoftwareTree
 	}
@@ -293,7 +294,7 @@ func fingerprintSoftwareFile(root, key string) (softwareEntry, error) {
 	if err != nil || resolved != filePath {
 		return entry, errSoftwareTree
 	}
-	file, err := openManagedFile(filePath, maxSoftwareArchive)
+	file, err := transport.OpenManagedFile(filePath, maxSoftwareArchive)
 	if err != nil {
 		return entry, errSoftwareTree
 	}
@@ -319,7 +320,7 @@ func openSoftwareCache(dir, digest string) (*os.File, error) {
 	if err != nil || !info.IsDir() || !trustedSoftwareFile(info) {
 		return nil, errSoftwareCache
 	}
-	file, err := openManagedFile(filepath.Join(dir, digest+".tar.gz"), maxSoftwareArchive)
+	file, err := transport.OpenManagedFile(filepath.Join(dir, digest+".tar.gz"), maxSoftwareArchive)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, os.ErrNotExist
 	}
@@ -495,7 +496,7 @@ func untarElasticPackage(ctx context.Context, output, version string, source *bu
 		}
 	}
 	for directory := range directories {
-		if err := syncDirectory(directory); err != nil {
+		if err := transport.SyncDirectory(directory); err != nil {
 			return errSoftwareTree
 		}
 	}

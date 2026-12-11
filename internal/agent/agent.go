@@ -42,7 +42,7 @@ func RunSupervisor(ctx context.Context, options SupervisorOptions) error {
 }
 
 func Run(ctx context.Context, opts Options) error {
-	if os.Getenv(provision.ExecFD) == "3" && agentproto.ValidProvisionDigest(os.Getenv(provision.BootNonce)) {
+	if os.Getenv(transport.ProvisionExecFD) == "3" && agentproto.ValidProvisionDigest(os.Getenv(transport.ProvisionBootNonce)) {
 		syscall.CloseOnExec(3)
 	}
 	var enrolled enroll.Profile

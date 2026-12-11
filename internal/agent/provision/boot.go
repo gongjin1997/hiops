@@ -10,11 +10,12 @@ import (
 	"path/filepath"
 	"time"
 
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
-func reportProvisionBoot(ctx context.Context, a *agent) error {
-	nonce, directory := os.Getenv(provisionBootNonce), os.Getenv(provisionBootDirectory)
+func ReportBoot(ctx context.Context, a *transport.Client) error {
+	nonce, directory := os.Getenv(transport.ProvisionBootNonce), os.Getenv(transport.ProvisionBootDirectory)
 	if nonce == "" && directory == "" {
 		return nil
 	}
@@ -25,7 +26,7 @@ func reportProvisionBoot(ctx context.Context, a *agent) error {
 	if err != nil {
 		return err
 	}
-	digest, err := provisionDigest(file)
+	digest, err := transport.ProvisionDigest(file)
 	closeErr := file.Close()
 	if err == nil {
 		err = closeErr

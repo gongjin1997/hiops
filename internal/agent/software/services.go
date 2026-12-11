@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/agent/transport"
 	"io"
 	"net"
 	"net/http"
@@ -39,7 +40,7 @@ type servicePolicy struct {
 	HealthAuthorizationFile string                 `json:"healthAuthorizationFile,omitempty"`
 }
 
-func (p servicePolicy) key() serviceKey { return serviceKey{p.Application, p.Environment} }
+func (p servicePolicy) Key() serviceKey { return serviceKey{p.Application, p.Environment} }
 
 func (p servicePolicy) restartTimeout() time.Duration {
 	return time.Duration(p.RestartSeconds) * time.Second
@@ -49,7 +50,7 @@ func (p servicePolicy) healthTimeout() time.Duration {
 	return time.Duration(p.HealthSeconds) * time.Second
 }
 
-func readServicePolicies(path string) (map[serviceKey]servicePolicy, error) {
+func ReadServicePolicies(path string) (map[serviceKey]servicePolicy, error) {
 	if path == "" {
 		return nil, nil
 	}
@@ -61,7 +62,7 @@ func readServicePolicies(path string) (map[serviceKey]servicePolicy, error) {
 		return nil, errors.New("服务策略路径不可用或经过符号链接")
 	}
 	const maxBytes = 64 << 10
-	file, err := openManagedFile(path, maxBytes)
+	file, err := transport.OpenManagedFile(path, maxBytes)
 	if err != nil {
 		return nil, fmt.Errorf("读取服务策略: %w", err)
 	}
@@ -88,20 +89,20 @@ func readServicePolicies(path string) (map[serviceKey]servicePolicy, error) {
 	policies := make(map[serviceKey]servicePolicy, len(*input.Services))
 	units := make(map[string]bool, len(*input.Services))
 	for i, policy := range *input.Services {
-		if err := validateServicePolicy(&policy); err != nil {
+		if err := ValidateServicePolicy(&policy); err != nil {
 			return nil, fmt.Errorf("第 %d 项控制策略: %w", i+1, err)
 		}
-		if _, exists := policies[policy.key()]; exists || units[policy.Unit] {
+		if _, exists := policies[policy.Key()]; exists || units[policy.Unit] {
 			return nil, fmt.Errorf("第 %d 项应用环境或服务单元重复", i+1)
 		}
-		policies[policy.key()] = policy
+		policies[policy.Key()] = policy
 		units[policy.Unit] = true
 	}
 	return policies, nil
 }
 
-func validateServicePolicy(p *servicePolicy) error {
-	if !applicationPattern.MatchString(p.Application) || !safeComponent(p.Environment, 80) || !serviceUnitPattern.MatchString(p.Unit) {
+func ValidateServicePolicy(p *servicePolicy) error {
+	if !transport.ApplicationPattern.MatchString(p.Application) || !transport.SafeComponent(p.Environment, 80) || !serviceUnitPattern.MatchString(p.Unit) {
 		return errors.New("应用、环境或服务单元名称无效")
 	}
 	health, err := url.Parse(p.HealthURL)
@@ -132,7 +133,7 @@ func validateServicePolicy(p *servicePolicy) error {
 
 type unitController interface {
 	state(context.Context, string) (string, error)
-	restart(context.Context, string) error
+	Restart(context.Context, string) error
 	stop(context.Context, string) error
 }
 
@@ -142,7 +143,7 @@ type systemdController struct {
 }
 
 func localSystemd() (systemdController, error) {
-	scope, env, err := systemdLaunchEnvironment(os.Getenv)
+	scope, env, err := SystemdLaunchEnvironment(os.Getenv)
 	if err != nil {
 		return systemdController{}, err
 	}
@@ -153,7 +154,7 @@ func localSystemd() (systemdController, error) {
 	}}, nil
 }
 
-func systemdLaunchEnvironment(getenv func(string) string) (string, []string, error) {
+func SystemdLaunchEnvironment(getenv func(string) string) (string, []string, error) {
 	scope := getenv("HIOPS_AGENT_SYSTEMD_SCOPE")
 	env := []string{"LANG=C", "SYSTEMD_PAGER=", "SYSTEMD_COLORS=0"}
 	switch scope {
@@ -211,7 +212,7 @@ func (s systemdController) state(ctx context.Context, unit string) (string, erro
 	return values["ActiveState"], nil
 }
 
-func (s systemdController) restart(ctx context.Context, unit string) error {
+func (s systemdController) Restart(ctx context.Context, unit string) error {
 	_, err := s.call(ctx, "restart", "--", unit)
 	return err
 }
@@ -221,7 +222,7 @@ func (s systemdController) stop(ctx context.Context, unit string) error {
 	return err
 }
 
-func localHealthClient() *http.Client {
+func LocalHealthClient() *http.Client {
 	return localHealthClientWithRoots(nil)
 }
 
@@ -247,9 +248,9 @@ func localHealthClientWithRoots(roots *x509.CertPool) *http.Client {
 var errServiceRestart = errors.New("本地服务重启未确认")
 var errServiceHealth = errors.New("本地服务业务健康检查未通过")
 
-func (a *agent) restartAndCheck(ctx context.Context, policy servicePolicy) error {
+func (a *agent) RestartAndCheck(ctx context.Context, policy servicePolicy) error {
 	restart, stop := context.WithTimeout(ctx, policy.restartTimeout())
-	err := a.Units.restart(restart, policy.Unit)
+	err := a.Units.Restart(restart, policy.Unit)
 	stop()
 	if err != nil || ctx.Err() != nil {
 		return errServiceRestart
@@ -305,7 +306,7 @@ func waitForServiceHealth(ctx context.Context) bool {
 	}
 }
 
-func (a *agent) healthProbeClient(policy servicePolicy) (*http.Client, string, error) {
+func (a *agent) HealthProbeClient(policy servicePolicy) (*http.Client, string, error) {
 	client := a.Health
 	if policy.HealthCAFile != "" {
 		pem, err := readHealthMaterial(policy.HealthCAFile, 64<<10, false)
@@ -339,7 +340,7 @@ func readHealthMaterial(path string, limit int64, private bool) ([]byte, error) 
 	if err != nil || resolved != path {
 		return nil, errServiceHealth
 	}
-	file, err := openManagedFile(path, limit)
+	file, err := transport.OpenManagedFile(path, limit)
 	if err != nil {
 		return nil, errServiceHealth
 	}

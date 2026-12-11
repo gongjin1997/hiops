@@ -53,10 +53,7 @@ test internal/app/v535_model_system_test.go
 test internal/web/archive_test.go
 test internal/web/site_test.go
 alias internal/agent 3
-alias internal/agent/enroll 2
-alias internal/agent/operation 3
-alias internal/agent/provision 10
-alias internal/agent/software 9
+alias internal/agent/software 1
 alias internal/app 103
 alias internal/approval 3
 alias internal/cmdb 1
@@ -78,10 +75,7 @@ alias internal/store 1
 forwarder cmd/hiops/cli 1
 forwarder examples/scheduler 1
 forwarder internal/agent 1
-forwarder internal/agent/enroll 22
-forwarder internal/agent/operation 22
-forwarder internal/agent/provision 12
-forwarder internal/agent/software 46
+forwarder internal/agent/enroll 2
 forwarder internal/agentproto 8
 forwarder internal/app 210
 forwarder internal/approval 1

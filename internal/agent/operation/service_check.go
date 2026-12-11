@@ -27,7 +27,7 @@ const (
 	maxNodeHTTPCheckRedirects = 3
 )
 
-func (a *agent) runServiceCheck(ctx context.Context, w *agentproto.OperationWork) agentproto.OperationResult {
+func (a *agent) RunServiceCheck(ctx context.Context, w *agentproto.OperationWork) agentproto.OperationResult {
 	spec := w.ServiceCheck
 	if spec == nil {
 		return agentproto.OperationResult{
@@ -73,7 +73,7 @@ func (a *agent) runServiceCheck(ctx context.Context, w *agentproto.OperationWork
 	case "tcp":
 		runNodeTCPCheck(checkCtx, spec, res)
 	case "process":
-		runNodeProcessCheck(checkCtx, "/proc", spec, res)
+		RunNodeProcessCheck(checkCtx, "/proc", spec, res)
 	case "script":
 		a.runNodeScriptCheck(checkCtx, w, spec, res)
 	default:
@@ -211,7 +211,7 @@ func runNodeTCPCheck(ctx context.Context, spec *agentproto.ServiceCheckWork, res
 	res.Message = fmt.Sprintf("TCP 连接 %s 成功", addr)
 }
 
-func runNodeProcessCheck(ctx context.Context, procRoot string, spec *agentproto.ServiceCheckWork, res *agentproto.ServiceCheckResult) {
+func RunNodeProcessCheck(ctx context.Context, procRoot string, spec *agentproto.ServiceCheckWork, res *agentproto.ServiceCheckResult) {
 	minInstances := spec.MinInstances
 	if minInstances <= 0 {
 		minInstances = 1

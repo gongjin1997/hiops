@@ -43,7 +43,7 @@ func (a *agent) checkStackStatus(ctx context.Context, w *agentproto.OperationWor
 	if policy == nil {
 		return result
 	}
-	state := localStackStatus(ctx, *policy)
+	state := LocalStackStatus(ctx, *policy)
 	if ctx.Err() == nil {
 		result.StackStatus.State = state
 		result.Success = state != agentproto.StackUnknown
@@ -116,7 +116,7 @@ func stackStatusPID(path string) (string, bool) {
 	return text, err == nil && strconv.FormatUint(pid, 10) == text
 }
 
-func localStackStatus(ctx context.Context, policy stackStatusPolicy) string {
+func LocalStackStatus(ctx context.Context, policy stackStatusPolicy) string {
 	pid, ok := stackStatusPID(policy.PIDFile)
 	if !ok || ctx.Err() != nil {
 		return agentproto.StackUnknown

@@ -5,14 +5,15 @@ import (
 	"path/filepath"
 	"strings"
 
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
 // managedFileStatus describes files in the active installation for a locally
 // configured application. It never returns paths or file contents.
-func managedFileStatus(root string, key serviceKey) agentproto.ManagedFiles {
+func ManagedFileStatus(root string, key serviceKey) agentproto.ManagedFiles {
 	item := agentproto.ManagedFiles{Application: key.Application, Environment: key.Environment, Status: "unavailable"}
-	if !applicationPattern.MatchString(key.Application) || !safeComponent(key.Environment, 80) {
+	if !transport.ApplicationPattern.MatchString(key.Application) || !transport.SafeComponent(key.Environment, 80) {
 		return item
 	}
 	directory, err := os.OpenRoot(root)
@@ -62,17 +63,17 @@ func managedFileStatus(root string, key serviceKey) agentproto.ManagedFiles {
 			*entry.size = info.Size()
 		}
 	}
-	if item.ArtifactBytes < 1 || item.ArtifactBytes > maxArtifact || item.ConfigurationBytes > maxConfig {
+	if item.ArtifactBytes < 1 || item.ArtifactBytes > transport.MaxArtifact || item.ConfigurationBytes > transport.MaxConfig {
 		return item
 	}
 	item.Status = "present"
 	return item
 }
 
-func (a *agent) localManagedFiles() []agentproto.ManagedFiles {
+func (a *agent) LocalManagedFiles() []agentproto.ManagedFiles {
 	items := make([]agentproto.ManagedFiles, 0, len(a.Services))
 	for key := range a.Services {
-		items = append(items, managedFileStatus(a.Opts.Root, key))
+		items = append(items, ManagedFileStatus(a.Opts.Root, key))
 	}
 	return items
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hiops/internal/agent/transport"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -47,22 +48,22 @@ type activationReceipt struct {
 	CompletedAt    time.Time        `json:"completedAt"`
 }
 
-func policyHash(p servicePolicy) string {
+func PolicyHash(p servicePolicy) string {
 	raw, _ := json.Marshal(p)
 	hash := sha256.Sum256(raw)
 	return hex.EncodeToString(hash[:])
 }
 
-func (a *agent) pendingPath() string { return filepath.Join(a.Opts.Root, pendingActivationName) }
+func (a *agent) PendingPath() string { return filepath.Join(a.Opts.Root, pendingActivationName) }
 
-func (a *agent) readPending() (activationJournal, error) {
+func (a *agent) ReadPending() (activationJournal, error) {
 	var j activationJournal
-	err := readActivationJSON(a.pendingPath(), &j)
+	err := transport.ReadJSON(a.PendingPath(), &j)
 	if err != nil {
 		return j, err
 	}
-	if j.Version != 1 || !applicationPattern.MatchString(j.Application) || !safeComponent(j.Environment, 80) ||
-		!lowercaseDigest(j.Policy) || !validInstallManifest(j.Task) ||
+	if j.Version != 1 || !transport.ApplicationPattern.MatchString(j.Application) || !transport.SafeComponent(j.Environment, 80) ||
+		!transport.LowercaseDigest(j.Policy) || !validInstallManifest(j.Task) ||
 		j.Previous != nil && (!validInstallManifest(*j.Previous) || j.Previous.TaskID == j.Task.TaskID) ||
 		j.Phase != "prepared" && j.Phase != "installed" && j.Phase != "restoring" ||
 		j.Phase == "restoring" && (j.Failure.Status != "failed" && j.Failure.Status != "cancelled" || j.Failure.Message == "") {
@@ -72,16 +73,16 @@ func (a *agent) readPending() (activationJournal, error) {
 }
 
 func (a *agent) clearPending() error {
-	if err := os.Remove(a.pendingPath()); err != nil {
+	if err := os.Remove(a.PendingPath()); err != nil {
 		return err
 	}
-	return syncDirectory(a.Opts.Root)
+	return transport.SyncDirectory(a.Opts.Root)
 }
 
-func activationReceiptPath(env, task string, create bool) (string, error) {
+func ActivationReceiptPath(env, task string, create bool) (string, error) {
 	dir := filepath.Join(env, activationOutcomesName)
 	if create {
-		if _, err := managedDirectory(env, activationOutcomesName); err != nil {
+		if _, err := transport.ManagedDirectory(env, activationOutcomesName); err != nil {
 			return "", err
 		}
 	} else {
@@ -98,14 +99,14 @@ func activationReceiptPath(env, task string, create bool) (string, error) {
 
 func readActivationReceipt(env string, task manifest) (activationReceipt, error) {
 	var receipt activationReceipt
-	path, err := activationReceiptPath(env, task.TaskID, false)
+	path, err := ActivationReceiptPath(env, task.TaskID, false)
 	if err != nil {
 		return receipt, err
 	}
-	if err := readActivationJSON(path, &receipt); err != nil {
+	if err := transport.ReadJSON(path, &receipt); err != nil {
 		return receipt, err
 	}
-	if receipt.Task != task || !lowercaseDigest(receipt.Policy) || receipt.CompletedAt.IsZero() || receipt.Result.Message == "" ||
+	if receipt.Task != task || !transport.LowercaseDigest(receipt.Policy) || receipt.CompletedAt.IsZero() || receipt.Result.Message == "" ||
 		receipt.Result.Status != "succeeded" && receipt.Result.Status != "failed" && receipt.Result.Status != "cancelled" {
 		return receipt, errors.New("服务激活回执与当前任务不匹配")
 	}
@@ -113,7 +114,7 @@ func readActivationReceipt(env string, task manifest) (activationReceipt, error)
 }
 
 func (a *agent) finishActivation(env string, j activationJournal, result activationResult) error {
-	path, err := activationReceiptPath(env, j.Task.TaskID, true)
+	path, err := ActivationReceiptPath(env, j.Task.TaskID, true)
 	if err != nil {
 		return err
 	}
@@ -121,14 +122,14 @@ func (a *agent) finishActivation(env string, j activationJournal, result activat
 	if j.Previous != nil {
 		receipt.PreviousTaskID = j.Previous.TaskID
 	}
-	if err := writeActivationJSON(path, receipt); err != nil {
+	if err := transport.WriteJSON(path, receipt); err != nil {
 		return err
 	}
 	return a.clearPending()
 }
 
-func (a *agent) reflectActivation(ctx context.Context, w *work, current bool) bool {
-	env, _, err := a.locations(w)
+func (a *agent) ReflectActivation(ctx context.Context, w *transport.Work, current bool) bool {
+	env, _, err := a.Locations(w)
 	if err != nil {
 		a.Terminal(ctx, w, "failed", 0, "本地安装状态无法验证")
 		return true
@@ -149,13 +150,13 @@ func (a *agent) reflectActivation(ctx context.Context, w *work, current bool) bo
 	return true
 }
 
-func (a *agent) prepareActivation(ctx context.Context, policy servicePolicy, w *work) (activationJournal, error) {
-	j := activationJournal{Version: 1, Application: w.Application, Environment: w.Environment, Policy: policyHash(policy), Task: workManifest(w), Phase: "prepared"}
-	env, versions, err := a.locations(w)
+func (a *agent) PrepareActivation(ctx context.Context, policy servicePolicy, w *transport.Work) (activationJournal, error) {
+	j := activationJournal{Version: 1, Application: w.Application, Environment: w.Environment, Policy: PolicyHash(policy), Task: workManifest(w), Phase: "prepared"}
+	env, versions, err := a.Locations(w)
 	if err != nil {
 		return j, err
 	}
-	key, err := currentInstallKey(env)
+	key, err := CurrentInstallKey(env)
 	if err != nil {
 		return j, err
 	}
@@ -177,7 +178,7 @@ func (a *agent) prepareActivation(ctx context.Context, policy servicePolicy, w *
 	if ctx.Err() != nil {
 		return j, errActivationInterrupted
 	}
-	return j, writeActivationJSON(a.pendingPath(), j)
+	return j, transport.WriteJSON(a.PendingPath(), j)
 }
 
 func activationFailure(err error) activationResult {
@@ -191,25 +192,25 @@ func activationFailure(err error) activationResult {
 	return activationResult{"failed", reason}
 }
 
-func (a *agent) activateService(ctx context.Context, deadline time.Time, w *work, staged string, policy servicePolicy) activationResult {
+func (a *agent) ActivateService(ctx context.Context, deadline time.Time, w *transport.Work, staged string, policy servicePolicy) activationResult {
 	activation, stop := context.WithDeadline(ctx, deadline)
 	defer stop()
-	j, err := a.prepareActivation(activation, policy, w)
+	j, err := a.PrepareActivation(activation, policy, w)
 	if err != nil {
 		return activationResult{"failed", "服务激活预检未通过：" + safePreparationMessage(err)}
 	}
-	env, versions, err := a.locations(w)
+	env, versions, err := a.Locations(w)
 	if err != nil {
 		return activationResult{"failed", activationUnconfirmed}
 	}
 	if err := a.activationCheckpoint(activation, w, 90, "服务与先前版本已核对，等待文件切换"); err != nil {
 		return a.compensate(ctx, policy, env, versions, j, activationFailure(err))
 	}
-	if err := a.install(activation, w, staged); err != nil {
+	if err := a.Install(activation, w, staged); err != nil {
 		return a.compensate(ctx, policy, env, versions, j, activationResult{"failed", "文件切换未确认"})
 	}
 	j.Phase = "installed"
-	if err := writeActivationJSON(a.pendingPath(), j); err != nil {
+	if err := transport.WriteJSON(a.PendingPath(), j); err != nil {
 		return a.compensate(ctx, policy, env, versions, j, activationResult{"failed", "无法登记已切换文件"})
 	}
 	if err := a.runServiceActivation(activation, w, policy); err != nil {
@@ -232,7 +233,7 @@ func safePreparationMessage(err error) string {
 	}
 }
 
-func (a *agent) activationCheckpoint(ctx context.Context, w *work, progress int, message string) error {
+func (a *agent) activationCheckpoint(ctx context.Context, w *transport.Work, progress int, message string) error {
 	result, err := a.Report(ctx, w, "running", progress, message)
 	if err != nil || ctx.Err() != nil {
 		return errActivationInterrupted
@@ -246,7 +247,7 @@ func (a *agent) activationCheckpoint(ctx context.Context, w *work, progress int,
 	return nil
 }
 
-func (a *agent) runServiceActivation(ctx context.Context, w *work, policy servicePolicy) error {
+func (a *agent) runServiceActivation(ctx context.Context, w *transport.Work, policy servicePolicy) error {
 	if err := a.activationCheckpoint(ctx, w, 92, "文件已切换，正在启动固定服务"); err != nil {
 		return err
 	}
@@ -273,7 +274,7 @@ func (a *agent) runServiceActivation(ctx context.Context, w *work, policy servic
 			}
 		}
 	}()
-	localErr := a.restartAndCheck(active, policy)
+	localErr := a.RestartAndCheck(active, policy)
 	cause := context.Cause(active)
 	stop(nil)
 	<-stopped
@@ -287,7 +288,7 @@ func (a *agent) runServiceActivation(ctx context.Context, w *work, policy servic
 }
 
 func (a *agent) compensate(ctx context.Context, policy servicePolicy, env, versions string, j activationJournal, result activationResult) activationResult {
-	current, err := currentInstallKey(env)
+	current, err := CurrentInstallKey(env)
 	if err != nil {
 		return activationResult{"failed", result.Message + "；" + activationUnconfirmed}
 	}
@@ -302,7 +303,7 @@ func (a *agent) compensate(ctx context.Context, policy servicePolicy, env, versi
 		result.Message += "；未切换文件或服务"
 	} else {
 		j.Phase, j.Failure = "restoring", result
-		if err := writeActivationJSON(a.pendingPath(), j); err != nil {
+		if err := transport.WriteJSON(a.PendingPath(), j); err != nil {
 			return activationResult{"failed", result.Message + "；" + activationUnconfirmed}
 		}
 		budget := policy.restartTimeout() + policy.healthTimeout() + 10*time.Second
@@ -330,10 +331,10 @@ func (a *agent) restoreActivation(ctx context.Context, policy servicePolicy, env
 		if err := verifyKnownVersion(path, *previous); err != nil {
 			return errors.New("无法核对先前版本内容")
 		}
-		if err := switchCurrent(ctx, env, previous.TaskID); err != nil {
+		if err := SwitchCurrent(ctx, env, previous.TaskID); err != nil {
 			return err
 		}
-		return a.restartAndCheck(ctx, policy)
+		return a.RestartAndCheck(ctx, policy)
 	}
 	stopping, cancel := context.WithTimeout(ctx, policy.restartTimeout())
 	err := a.Units.stop(stopping, policy.Unit)
@@ -344,11 +345,11 @@ func (a *agent) restoreActivation(ctx context.Context, policy servicePolicy, env
 	if state, err := a.Units.state(ctx, policy.Unit); err != nil || state != "inactive" {
 		return errors.New("未确认首次安装的候选服务已停止")
 	}
-	return switchCurrent(ctx, env, "")
+	return SwitchCurrent(ctx, env, "")
 }
 
-func (a *agent) recoverActivation(ctx context.Context) error {
-	j, err := a.readPending()
+func (a *agent) RecoverActivation(ctx context.Context) error {
+	j, err := a.ReadPending()
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -356,10 +357,10 @@ func (a *agent) recoverActivation(ctx context.Context) error {
 		return err
 	}
 	policy, ok := a.Services[serviceKey{j.Application, j.Environment}]
-	if !ok || j.Policy != policyHash(policy) {
+	if !ok || j.Policy != PolicyHash(policy) {
 		return errors.New("恢复激活前须提供原本地服务策略")
 	}
-	env, versions, err := a.locations(&work{Application: j.Application, Environment: j.Environment})
+	env, versions, err := a.Locations(&transport.Work{Application: j.Application, Environment: j.Environment})
 	if err != nil {
 		return err
 	}
@@ -368,12 +369,12 @@ func (a *agent) recoverActivation(ctx context.Context) error {
 			return errors.New("激活回执策略与未完成记录不一致")
 		}
 		if receipt.Result.Status == "succeeded" {
-			key, err := currentInstallKey(env)
+			key, err := CurrentInstallKey(env)
 			if err != nil || key != j.Task.TaskID || verifyKnownVersion(filepath.Join(versions, key), j.Task) != nil {
 				return errors.New("激活回执无法与当前安装核对")
 			}
 		}
-		if err := syncDirectory(filepath.Join(env, activationOutcomesName)); err != nil {
+		if err := transport.SyncDirectory(filepath.Join(env, activationOutcomesName)); err != nil {
 			return err
 		}
 		return a.clearPending()
@@ -385,7 +386,7 @@ func (a *agent) recoverActivation(ctx context.Context) error {
 		result = activationResult{"failed", activationRecovered}
 	}
 	a.compensate(ctx, policy, env, versions, j, result)
-	if _, err := os.Lstat(a.pendingPath()); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Lstat(a.PendingPath()); !errors.Is(err, fs.ErrNotExist) {
 		return errors.New(activationUnconfirmed)
 	}
 	return nil

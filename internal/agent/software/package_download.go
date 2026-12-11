@@ -5,6 +5,7 @@ import (
 	"crypto/sha512"
 	"encoding/hex"
 	"errors"
+	"hiops/internal/agent/transport"
 	"io"
 	"net/http"
 	"net/url"
@@ -12,7 +13,7 @@ import (
 	"path/filepath"
 )
 
-func (a *agent) prepareSoftwareCache(ctx context.Context, w *work, cache, payload string) error {
+func (a *agent) prepareSoftwareCache(ctx context.Context, w *transport.Work, cache, payload string) error {
 	pkg, err := decodeElasticPackage(payload)
 	if err != nil {
 		return err
@@ -59,7 +60,7 @@ func (a *agent) prepareSoftwareCache(ctx context.Context, w *work, cache, payloa
 	if err := os.Link(tmp.Name(), target); err != nil && !errors.Is(err, os.ErrExist) {
 		return errSoftwareCache
 	}
-	if err := syncDirectory(cache); err != nil {
+	if err := transport.SyncDirectory(cache); err != nil {
 		return errSoftwareCache
 	}
 	return nil

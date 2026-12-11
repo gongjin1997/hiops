@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
@@ -29,7 +30,7 @@ type iacRegisteredOperation struct {
 	Outputs       []string `json:"outputs,omitempty"`
 }
 
-func decodeBasicOperationClaim(reader io.Reader) (*agentproto.OperationWork, error) {
+func DecodeBasicOperationClaim(reader io.Reader) (*agentproto.OperationWork, error) {
 	var envelope struct {
 		Work json.RawMessage `json:"work"`
 	}
@@ -128,7 +129,7 @@ func validIACScriptWireFields(fields map[string]json.RawMessage) bool {
 func (a *agent) registeredIACOperation(w *agentproto.OperationWork) (*iacRegisteredOperation, error) {
 	binding := agentproto.IACScriptResult{Digest: w.ScriptDigest, User: w.User}
 	if w.Kind != "runscript" || w.ScriptType != "shell" && w.ScriptType != "sh" ||
-		!applicationPattern.MatchString(w.Application) || !safeComponent(w.Environment, 80) || !safeComponent(w.IACScript.EnvironmentID, 128) ||
+		!transport.ApplicationPattern.MatchString(w.Application) || !transport.SafeComponent(w.Environment, 80) || !transport.SafeComponent(w.IACScript.EnvironmentID, 128) ||
 		!agentproto.ValidIACScriptNames(w.IACScript.Outputs) || w.Path != "" || w.Size != 0 || w.SHA256 != "" ||
 		w.Mode != 0 || w.Backup || w.OwnerPrimaryGroup || w.Group != "" || w.Check != "" || w.Parameters != nil ||
 		!binding.ValidFor(w.ScriptDigest, w.User, nil, false) {
@@ -172,7 +173,7 @@ func (a *agent) registeredIACOperation(w *agentproto.OperationWork) (*iacRegiste
 	return entry, nil
 }
 
-func (a *agent) runIACScriptOperation(ctx context.Context, w *agentproto.OperationWork) agentproto.OperationResult {
+func (a *agent) RunIACScriptOperation(ctx context.Context, w *agentproto.OperationWork) agentproto.OperationResult {
 	result := agentproto.OperationResult{IACScript: &agentproto.IACScriptResult{Digest: w.ScriptDigest, User: w.User}}
 	deadline := w.IACScript.Deadline
 	if deadline.IsZero() || !time.Now().Before(deadline) {
@@ -194,7 +195,7 @@ func (a *agent) runIACScriptOperation(ctx context.Context, w *agentproto.Operati
 	if signed != nil {
 		binding := agentproto.IACScriptResult{Digest: w.ScriptDigest, User: w.User}
 		if w.Kind != "runscript" || w.ScriptType != "shell" && w.ScriptType != "sh" ||
-			!applicationPattern.MatchString(w.Application) || !safeComponent(w.Environment, 80) || !safeComponent(w.IACScript.EnvironmentID, 128) ||
+			!transport.ApplicationPattern.MatchString(w.Application) || !transport.SafeComponent(w.Environment, 80) || !transport.SafeComponent(w.IACScript.EnvironmentID, 128) ||
 			!agentproto.ValidIACScriptNames(w.IACScript.Outputs) || w.Path != "" || w.Size != 0 || w.SHA256 != "" ||
 			w.Mode != 0 || w.Backup || w.OwnerPrimaryGroup || w.Group != "" || w.Check != "" || w.Parameters != nil ||
 			!binding.ValidFor(w.ScriptDigest, w.User, nil, false) {

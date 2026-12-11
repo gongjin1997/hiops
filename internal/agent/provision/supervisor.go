@@ -19,17 +19,18 @@ import (
 	"syscall"
 	"time"
 
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
 type SupervisorOptions struct {
-	Agent                            Options
+	Agent                            transport.Options
 	StateDir, ReleasesDir, TrustFile string
 }
 
 type agentSupervisor struct {
 	opts                    SupervisorOptions
-	client                  *agent
+	client                  *transport.Client
 	child                   *exec.Cmd
 	done                    chan struct{}
 	receipt                 *provisionReceipt
@@ -51,24 +52,24 @@ func RunSupervisor(ctx context.Context, options SupervisorOptions) error {
 	if err != nil || !root.IsDir() || root.Mode().Perm()&0077 != 0 {
 		return errors.New("节点维护状态目录必须为私有目录")
 	}
-	lock, err := lockRoot(options.StateDir)
+	lock, err := transport.LockRoot(options.StateDir)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	client, err := newAgent(options.Agent)
+	client, err := transport.NewClient(options.Agent)
 	if err != nil {
 		return err
 	}
 	s := agentSupervisor{opts: options, client: client}
-	defer s.stop()
+	defer s.Stop()
 	pending, err := readLocalProvisionJSON[provisionReceipt](s.statePath("pending-receipt.json"))
 	if err == nil && pending.ID != "" {
 		s.receipt = &pending
 	}
-	if _, err = os.Stat(s.active()); err == nil {
+	if _, err = os.Stat(s.ActivePath()); err == nil {
 		if s.receipt == nil {
-			if _, _, err = s.launch(ctx); err != nil {
+			if _, _, err = s.Launch(ctx); err != nil {
 				return err
 			}
 		}
@@ -95,24 +96,24 @@ func (s *agentSupervisor) restartAgent(ctx context.Context) {
 	if s.done != nil {
 		select {
 		case <-s.done:
-			s.stop()
+			s.Stop()
 		default:
 			return
 		}
 	}
-	if _, err := os.Lstat(s.active()); err == nil {
-		if _, _, err = s.launch(ctx); err != nil && ctx.Err() == nil {
+	if _, err := os.Lstat(s.ActivePath()); err == nil {
+		if _, _, err = s.Launch(ctx); err != nil && ctx.Err() == nil {
 			log.Print("hiops-agent: 已安装节点程序未就绪，稍后重试")
 		}
 	}
 }
 
 func (s *agentSupervisor) statePath(name string) string { return filepath.Join(s.opts.StateDir, name) }
-func (s *agentSupervisor) active() string               { return s.statePath(s.binaryName()) }
+func (s *agentSupervisor) ActivePath() string           { return s.statePath(s.BinaryName()) }
 func (s *agentSupervisor) previous() string {
-	return filepath.Join(s.opts.StateDir, s.binaryName()+".previous")
+	return filepath.Join(s.opts.StateDir, s.BinaryName()+".previous")
 }
-func (s *agentSupervisor) binaryName() string { return "hiops-agent" }
+func (s *agentSupervisor) BinaryName() string { return "hiops-agent" }
 
 func readLocalProvisionJSON[T any](path string) (T, error) {
 	var out T
@@ -153,7 +154,7 @@ func (s *agentSupervisor) candidate() (agentproto.ProvisionCandidate, error) {
 		return value, err
 	}
 	defer f.Close()
-	actual, err := provisionDigest(f)
+	actual, err := transport.ProvisionDigest(f)
 	if err != nil || actual != value.Digest {
 		return value, errors.New("节点候选文件摘要不匹配")
 	}
@@ -169,7 +170,7 @@ func (s *agentSupervisor) openCandidate(version string) (*os.File, error) {
 		return nil, err
 	}
 	defer root.Close()
-	return root.Open(filepath.Join(version, s.binaryName()))
+	return root.Open(filepath.Join(version, s.BinaryName()))
 }
 
 func (s *agentSupervisor) call(ctx context.Context, path string, in, out any, headers http.Header) error {
@@ -201,7 +202,7 @@ func (s *agentSupervisor) poll(ctx context.Context) error {
 	s.restartAgent(ctx)
 	if candidate, err := s.candidate(); err == nil {
 		if err = s.call(ctx, agentproto.ProvisionCandidatePath, candidate, nil, nil); err != nil {
-			var response *responseError
+			var response *transport.ResponseError
 			if !errors.As(err, &response) || response.Code != http.StatusConflict {
 				return err
 			}
@@ -220,12 +221,12 @@ func (s *agentSupervisor) poll(ctx context.Context) error {
 		return err
 	}
 	work := *payload.Work
-	if !safeComponent(work.ID, 128) || !agentproto.ValidProvisionDigest(work.Lease) || !agentproto.ValidProvisionAction(work.Action) {
+	if !transport.SafeComponent(work.ID, 128) || !agentproto.ValidProvisionDigest(work.Lease) || !agentproto.ValidProvisionAction(work.Action) {
 		return errors.New("节点维护任务格式无效")
 	}
 	result := s.apply(ctx, work)
 	receipt := provisionReceipt{ID: work.ID, Result: result}
-	if err := writeActivationJSON(s.statePath("pending-receipt.json"), receipt); err != nil {
+	if err := transport.WriteJSON(s.statePath("pending-receipt.json"), receipt); err != nil {
 		return err
 	}
 	s.receipt = &receipt
@@ -244,7 +245,7 @@ func (s *agentSupervisor) loadClaimLease() error {
 			return err
 		}
 		token = hex.EncodeToString(random[:])
-		if err = writeActivationJSON(path, token); err != nil {
+		if err = transport.WriteJSON(path, token); err != nil {
 			return err
 		}
 	} else if err != nil || !agentproto.ValidProvisionDigest(token) {
@@ -260,12 +261,12 @@ func (s *agentSupervisor) flushProvisionReceipt(ctx context.Context) error {
 		return nil
 	}
 	err := s.call(ctx, agentproto.ProvisionResultPath+receipt.ID, receipt.Result, nil, nil)
-	var rejection *responseError
+	var rejection *transport.ResponseError
 	if err != nil {
 		if !errors.As(err, &rejection) || rejection.Code != http.StatusConflict {
 			return err
 		}
-		if err = writeActivationJSON(s.statePath("unconfirmed-receipt.json"), receipt); err != nil {
+		if err = transport.WriteJSON(s.statePath("unconfirmed-receipt.json"), receipt); err != nil {
 			return err
 		}
 	}
@@ -284,10 +285,10 @@ func (s *agentSupervisor) removeProvisionFile(name string) error {
 	if err := os.Remove(s.statePath(name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return syncDirectory(s.opts.StateDir)
+	return transport.SyncDirectory(s.opts.StateDir)
 }
 
-func (s *agentSupervisor) stage(spec agentproto.ProvisionCandidate) (string, error) {
+func (s *agentSupervisor) Stage(spec agentproto.ProvisionCandidate) (string, error) {
 	trust, err := readLocalProvisionJSON[map[string]string](s.opts.TrustFile)
 	if err != nil || !agentproto.ValidProvisionVersion(spec.Version) || !agentproto.ValidProvisionDigest(spec.Digest) || trust[spec.Version] != spec.Digest {
 		return "", errors.New("任务候选不在当前本地许可内")
@@ -303,8 +304,8 @@ func (s *agentSupervisor) stage(spec agentproto.ProvisionCandidate) (string, err
 	}
 	path := out.Name()
 	hash := sha256.New()
-	n, err := io.Copy(io.MultiWriter(out, hash), io.LimitReader(in, maxProvisionBinarySize+1))
-	if err == nil && (n > maxProvisionBinarySize || hex.EncodeToString(hash.Sum(nil)) != spec.Digest) {
+	n, err := io.Copy(io.MultiWriter(out, hash), io.LimitReader(in, transport.MaxProvisionBinarySize+1))
+	if err == nil && (n > transport.MaxProvisionBinarySize || hex.EncodeToString(hash.Sum(nil)) != spec.Digest) {
 		err = errors.New("节点候选暂存摘要不匹配")
 	}
 	if err == nil {
@@ -327,15 +328,15 @@ func (s *agentSupervisor) stage(spec agentproto.ProvisionCandidate) (string, err
 func (s *agentSupervisor) apply(ctx context.Context, work agentproto.ProvisionWork) agentproto.ProvisionResult {
 	out := agentproto.ProvisionResult{Lease: work.Lease, Status: "failed"}
 	hasActive := false
-	if _, err := os.Lstat(s.active()); err == nil {
+	if _, err := os.Lstat(s.ActivePath()); err == nil {
 		hasActive = true
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return out
 	}
 	if work.Action == "uninstall" {
 		if hasActive {
-			s.stop()
-			if err := os.Rename(s.active(), filepath.Join(s.opts.StateDir, s.binaryName()+".retired")); err != nil {
+			s.Stop()
+			if err := os.Rename(s.ActivePath(), filepath.Join(s.opts.StateDir, s.BinaryName()+".retired")); err != nil {
 				s.restartAgent(ctx)
 				return out
 			}
@@ -346,7 +347,7 @@ func (s *agentSupervisor) apply(ctx context.Context, work agentproto.ProvisionWo
 	if (work.Action == "install" && hasActive) || (work.Action == "upgrade" && !hasActive) {
 		return out
 	}
-	staged, err := s.stage(work.ProvisionCandidate)
+	staged, err := s.Stage(work.ProvisionCandidate)
 	if err != nil {
 		return out
 	}
@@ -356,40 +357,40 @@ func (s *agentSupervisor) apply(ctx context.Context, work agentproto.ProvisionWo
 		if err = os.Remove(next); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return out
 		}
-		if err = os.Link(s.active(), next); err != nil {
+		if err = os.Link(s.ActivePath(), next); err != nil {
 			return out
 		}
 		if err = os.Rename(next, s.previous()); err != nil {
 			return out
 		}
-		s.stop()
+		s.Stop()
 	}
-	if err = os.Rename(staged, s.active()); err == nil {
+	if err = os.Rename(staged, s.ActivePath()); err == nil {
 		var digest, nonce string
-		digest, nonce, err = s.launch(ctx)
+		digest, nonce, err = s.Launch(ctx)
 		if err == nil && digest == work.Digest {
 			out.Status, out.Digest, out.Nonce = "succeeded", digest, nonce
 			return out
 		}
 	}
-	s.stop()
+	s.Stop()
 	if !hasActive {
-		_ = os.Remove(s.active())
+		_ = os.Remove(s.ActivePath())
 		return out
 	}
-	if err = os.Rename(s.previous(), s.active()); err != nil {
+	if err = os.Rename(s.previous(), s.ActivePath()); err != nil {
 		return out
 	}
 	recoverCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 12*time.Second)
 	defer cancel()
-	if digest, nonce, err := s.launch(recoverCtx); err == nil && digest != work.Digest {
+	if digest, nonce, err := s.Launch(recoverCtx); err == nil && digest != work.Digest {
 		out.Status, out.Digest, out.Nonce = "rolled_back", digest, nonce
 	}
 	return out
 }
 
-func (s *agentSupervisor) launch(ctx context.Context) (string, string, error) {
-	st, err := os.Lstat(s.active())
+func (s *agentSupervisor) Launch(ctx context.Context) (string, string, error) {
+	st, err := os.Lstat(s.ActivePath())
 	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0100 == 0 || st.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
 		return "", "", errors.New("当前节点入口文件无效")
 	}
@@ -405,12 +406,12 @@ func (s *agentSupervisor) launch(ctx context.Context) (string, string, error) {
 	if opts.AllowInsecureHTTP {
 		args = append(args, "-allow-http")
 	}
-	child := exec.Command(s.active(), args...)
+	child := exec.Command(s.ActivePath(), args...)
 	child.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	child.Stdout, child.Stderr = os.Stdout, os.Stderr
 	for _, v := range os.Environ() {
 		key, _, _ := strings.Cut(v, "=")
-		if key != "HIOPS_AGENT_TOKEN_FILE" && key != "HIOPS_AGENT_STACK_STATUS_FILE" && key != provisionBootNonce && key != provisionBootDirectory && key != provisionExecFD && !strings.HasPrefix(key, "HIOPS_AGENT_SUPERVISOR_") {
+		if key != "HIOPS_AGENT_TOKEN_FILE" && key != "HIOPS_AGENT_STACK_STATUS_FILE" && key != transport.ProvisionBootNonce && key != transport.ProvisionBootDirectory && key != transport.ProvisionExecFD && !strings.HasPrefix(key, "HIOPS_AGENT_SUPERVISOR_") {
 			child.Env = append(child.Env, v)
 		}
 	}
@@ -421,7 +422,7 @@ func (s *agentSupervisor) launch(ctx context.Context) (string, string, error) {
 		}
 		child.Env = append(child.Env, "HIOPS_AGENT_TOKEN_FILE="+tokenFile)
 	}
-	child.Env = append(child.Env, provisionBootNonce+"="+nonce, provisionBootDirectory+"="+s.opts.StateDir)
+	child.Env = append(child.Env, transport.ProvisionBootNonce+"="+nonce, transport.ProvisionBootDirectory+"="+s.opts.StateDir)
 	if opts.StackStatusFile != "" {
 		child.Env = append(child.Env, "HIOPS_AGENT_STACK_STATUS_FILE="+opts.StackStatusFile)
 	}
@@ -454,7 +455,7 @@ func (s *agentSupervisor) launch(ctx context.Context) (string, string, error) {
 		case <-done:
 			return "", "", errors.New("节点子进程在就绪前退出")
 		case <-limit.Done():
-			s.stop()
+			s.Stop()
 			return "", "", errors.New("节点子进程未完成启动回执")
 		case <-ticker.C:
 			b, err := os.ReadFile(marker)
@@ -471,7 +472,7 @@ func (s *agentSupervisor) launch(ctx context.Context) (string, string, error) {
 	}
 }
 
-func (s *agentSupervisor) stop() {
+func (s *agentSupervisor) Stop() {
 	if s.child == nil {
 		return
 	}

@@ -9,14 +9,15 @@ import (
 	"net/http"
 	"time"
 
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
-func (a *agent) serveLifecycleOnce(ctx context.Context) error {
+func (a *agent) ServeLifecycleOnce(ctx context.Context) error {
 	return a.serveServiceAction(ctx, agentproto.LifecycleClaimPath)
 }
 
-func (a *agent) serveInstalledServiceOnce(ctx context.Context) error {
+func (a *agent) ServeInstalledServiceOnce(ctx context.Context) error {
 	return a.serveServiceAction(ctx, agentproto.InstalledServicesClaimPath)
 }
 
@@ -25,7 +26,7 @@ func (a *agent) serveServiceAction(ctx context.Context, claimPath string) error 
 	defer cancel()
 	response, err := a.Request(claimCtx, http.MethodPost, claimPath, "", nil)
 	if err != nil {
-		var result *responseError
+		var result *transport.ResponseError
 		if errors.As(err, &result) && result.Code == http.StatusNotFound {
 			return nil
 		}
@@ -67,7 +68,7 @@ func (a *agent) serveServiceAction(ctx context.Context, claimPath string) error 
 	if item == nil {
 		return nil
 	}
-	if !safeComponent(item.ID, 128) || len(item.Lease) != 64 {
+	if !transport.SafeComponent(item.ID, 128) || len(item.Lease) != 64 {
 		return errors.New("本地服务动作无效")
 	}
 	var out agentproto.LifecycleResult
@@ -75,12 +76,12 @@ func (a *agent) serveServiceAction(ctx context.Context, claimPath string) error 
 		if !validInstalledWork(item) {
 			return errors.New("已安装服务动作无效")
 		}
-		out = a.applyInstalledService(ctx, item)
+		out = a.ApplyInstalledService(ctx, item)
 	} else {
 		if !agentproto.ValidLifecycleAction(item.Action) {
 			return errors.New("本地服务动作无效")
 		}
-		state, actionErr := a.applyLifecycle(ctx, item.Application, item.Environment, item.Action)
+		state, actionErr := a.ApplyLifecycle(ctx, item.Application, item.Environment, item.Action)
 		out = agentproto.LifecycleResult{Lease: item.Lease, State: state, Success: actionErr == nil,
 			Uncertain: errors.Is(actionErr, errLifecycleUncertain)}
 	}

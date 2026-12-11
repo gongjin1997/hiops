@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"hiops/internal/agent/transport"
-	"hiops/internal/agentproto"
 )
 
 const (
@@ -25,11 +24,6 @@ var (
 )
 
 type (
-	Options               = transport.Options
-	Work                  = transport.Work
-	ReportReply           = transport.ReportReply
-	responseError         = transport.ResponseError
-	work                  = transport.Work
 	Manager               = agent
 	Manifest              = manifest
 	ServiceKey            = serviceKey
@@ -53,7 +47,7 @@ type agent struct {
 }
 
 func NewManager(client *transport.Client, servicesFile string) (*Manager, error) {
-	services, err := readServicePolicies(servicesFile)
+	services, err := ReadServicePolicies(servicesFile)
 	if err != nil {
 		return nil, err
 	}
@@ -65,13 +59,13 @@ func NewManager(client *transport.Client, servicesFile string) (*Manager, error)
 		Client:   client,
 		Services: services,
 		Units:    units,
-		Health:   localHealthClient(),
+		Health:   LocalHealthClient(),
 	}, nil
 }
 
-func NewManagerForTest(opts Options, base string, httpClient *http.Client, services map[ServiceKey]ServicePolicy, units UnitController, health *http.Client) *Manager {
+func NewManagerForTest(opts transport.Options, base string, httpClient *http.Client, services map[ServiceKey]ServicePolicy, units UnitController, health *http.Client) *Manager {
 	if health == nil {
-		health = localHealthClient()
+		health = LocalHealthClient()
 	}
 	return &agent{
 		Client:   &transport.Client{Base: base, Opts: opts, HTTP: httpClient},
@@ -81,64 +75,24 @@ func NewManagerForTest(opts Options, base string, httpClient *http.Client, servi
 	}
 }
 
-func (p ServicePolicy) Key() ServiceKey { return p.key() }
-
-func (a *agent) RecoverActivation(ctx context.Context) error { return a.recoverActivation(ctx) }
-func (a *agent) HasInstalledServicePolicies() bool           { return a.hasInstalledServicePolicies() }
-func (a *agent) ServeInstalledServiceOnce(ctx context.Context) error {
-	return a.serveInstalledServiceOnce(ctx)
-}
-func (a *agent) ServeLifecycleOnce(ctx context.Context) error { return a.serveLifecycleOnce(ctx) }
-func (a *agent) LocalManagedFiles() []agentproto.ManagedFiles {
-	return a.localManagedFiles()
-}
-func (a *agent) PendingPath() string                     { return a.pendingPath() }
-func (a *agent) ReadPending() (ActivationJournal, error) { return a.readPending() }
-func (a *agent) VerifyCurrent(w *Work) (bool, error)     { return a.verifyCurrent(w) }
-func (a *agent) ReflectActivation(ctx context.Context, w *Work, current bool) bool {
-	return a.reflectActivation(ctx, w, current)
-}
-func (a *agent) Stage(ctx context.Context, w *Work) (string, error) { return a.stage(ctx, w) }
-func (a *agent) Install(ctx context.Context, w *Work, staged string) error {
-	return a.install(ctx, w, staged)
-}
-func (a *agent) ActivateService(ctx context.Context, deadline time.Time, w *Work, staged string, policy ServicePolicy) ActivationResult {
-	return a.activateService(ctx, deadline, w, staged, policy)
-}
-func (a *agent) PrepareActivation(ctx context.Context, policy ServicePolicy, w *Work) (ActivationJournal, error) {
-	return a.prepareActivation(ctx, policy, w)
-}
-func (a *agent) Locations(w *Work) (string, string, error) { return a.locations(w) }
-func (a *agent) SoftwarePolicyFor(w *Work) (*SoftwarePackagePolicy, error) {
-	return a.softwarePolicyFor(w)
-}
-func (a *agent) ApplyLifecycle(ctx context.Context, application, environment, action string) (string, error) {
-	return a.applyLifecycle(ctx, application, environment, action)
-}
-func (a *agent) ApplyInstalledService(ctx context.Context, item *agentproto.LifecycleWork) agentproto.LifecycleResult {
-	return a.applyInstalledService(ctx, item)
-}
-func (a *agent) HealthProbeClient(policy ServicePolicy) (*http.Client, string, error) {
-	return a.healthProbeClient(policy)
-}
-func (a *agent) RestartAndCheck(ctx context.Context, policy ServicePolicy) error {
-	return a.restartAndCheck(ctx, policy)
+func NewSystemdController(scope string, run func(context.Context, ...string) ([]byte, error)) SystemdController {
+	return systemdController{scope: scope, run: run}
 }
 
-func (a *agent) Handle(ctx context.Context, w *Work) {
-	if err := validateWork(w); err != nil {
-		if safeComponent(w.TaskID, 128) && len(w.LeaseToken) == 64 {
+func (a *agent) Handle(ctx context.Context, w *transport.Work) {
+	if err := ValidateWork(w); err != nil {
+		if transport.SafeComponent(w.TaskID, 128) && len(w.LeaseToken) == 64 {
 			a.Terminal(ctx, w, "failed", 0, "节点拒绝格式无效的任务")
 		}
 		return
 	}
-	current, err := a.verifyCurrent(w)
+	current, err := a.VerifyCurrent(w)
 	if err != nil {
 		a.Terminal(ctx, w, "failed", 0, "本地安装状态无法验证")
 		return
 	}
 	policy, activeService := a.Services[serviceKey{w.Application, w.Environment}]
-	if a.reflectActivation(ctx, w, current) {
+	if a.ReflectActivation(ctx, w, current) {
 		return
 	}
 	if current {
@@ -181,7 +135,7 @@ func (a *agent) Handle(ctx context.Context, w *Work) {
 	}
 	result := make(chan stageResult, 1)
 	go func() {
-		dir, err := a.stage(stageCtx, w)
+		dir, err := a.Stage(stageCtx, w)
 		result <- stageResult{dir, err}
 	}()
 	ticker := time.NewTicker(15 * time.Second)
@@ -236,7 +190,7 @@ staged:
 	}
 	deadline := started.Add(time.Duration(prepared.LeaseSeconds)*time.Second - time.Second)
 	if activeService {
-		res := a.activateService(ctx, deadline, w, stage.dir, policy)
+		res := a.ActivateService(ctx, deadline, w, stage.dir, policy)
 		if res.Status != "" {
 			progress := 90
 			if res.Status == "succeeded" {
@@ -248,14 +202,14 @@ staged:
 	}
 	activate, finishActivation := context.WithDeadline(ctx, deadline)
 	defer finishActivation()
-	if err := a.install(activate, w, stage.dir); err != nil {
+	if err := a.Install(activate, w, stage.dir); err != nil {
 		return
 	}
 	a.Terminal(ctx, w, "succeeded", 100, "制品及配置安装成功")
 }
 
 func isTemporaryStageErr(err error) bool {
-	var response *responseError
+	var response *transport.ResponseError
 	if errors.As(err, &response) {
 		return response.Temporary() || response.Code == http.StatusConflict || response.Code == http.StatusUnauthorized || response.Code == http.StatusForbidden
 	}
@@ -265,65 +219,3 @@ func isTemporaryStageErr(err error) bool {
 	var network net.Error
 	return errors.As(err, &network) || errors.Is(err, io.ErrUnexpectedEOF)
 }
-
-// Exported package helpers for black-box tests.
-func ValidateWork(w *Work) error { return validateWork(w) }
-func SavePayload(path string, reader io.Reader, size int64, expect string) error {
-	return savePayload(path, reader, size, expect)
-}
-func CurrentInstallKey(env string) (string, error) { return currentInstallKey(env) }
-func SwitchCurrent(ctx context.Context, env, key string) error {
-	return switchCurrent(ctx, env, key)
-}
-func ReadServicePolicies(file string) (map[ServiceKey]ServicePolicy, error) {
-	return readServicePolicies(file)
-}
-func ValidateServicePolicy(p *ServicePolicy) error { return validateServicePolicy(p) }
-func LocalHealthClient() *http.Client              { return localHealthClient() }
-func PolicyHash(p ServicePolicy) string            { return policyHash(p) }
-func ActivationReceiptPath(env, task string, create bool) (string, error) {
-	return activationReceiptPath(env, task, create)
-}
-func ManagedFileStatus(root string, key ServiceKey) agentproto.ManagedFiles {
-	return managedFileStatus(root, key)
-}
-func StageSoftwarePackage(ctx context.Context, dir string, policy *SoftwarePackagePolicy) error {
-	return stageSoftwarePackage(ctx, dir, policy)
-}
-func VerifySoftwarePackage(dir string, policy *SoftwarePackagePolicy) error {
-	return verifySoftwarePackage(dir, policy)
-}
-func StageElasticConfiguration(ctx context.Context, dir, raw string) error {
-	return stageElasticConfiguration(ctx, dir, raw)
-}
-func SoftwareExecutablePaths(format string) []string { return softwareExecutablePaths(format) }
-func SystemdLaunchEnvironment(getenv func(string) string) (string, []string, error) {
-	return systemdLaunchEnvironment(getenv)
-}
-func UnconfirmedInstalledService(lease string) agentproto.LifecycleResult {
-	return unconfirmedInstalledService(lease)
-}
-func NewSystemdController(scope string, run func(context.Context, ...string) ([]byte, error)) SystemdController {
-	return systemdController{scope: scope, run: run}
-}
-func (s SystemdController) Restart(ctx context.Context, unit string) error {
-	return s.restart(ctx, unit)
-}
-
-// Shims to agent/transport.
-const (
-	maxArtifact = transport.MaxArtifact
-	maxConfig   = transport.MaxConfig
-)
-
-var applicationPattern = transport.ApplicationPattern
-
-func safeComponent(v string, limit int) bool              { return transport.SafeComponent(v, limit) }
-func lowercaseDigest(v string) bool                       { return transport.LowercaseDigest(v) }
-func managedDirectory(p, c string) (string, error)        { return transport.ManagedDirectory(p, c) }
-func openManagedFile(p string, m int64) (*os.File, error) { return transport.OpenManagedFile(p, m) }
-func readManagedFile(p string, m int64) ([]byte, error)   { return transport.ReadManagedFile(p, m) }
-func writeFileSynced(p string, d []byte) error            { return transport.WriteFileSynced(p, d) }
-func syncDirectory(p string) error                        { return transport.SyncDirectory(p) }
-func readActivationJSON(p string, into any) error         { return transport.ReadJSON(p, into) }
-func writeActivationJSON(p string, data any) error        { return transport.WriteJSON(p, data) }

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
@@ -43,7 +44,7 @@ func (a *agent) scriptSigningKeyPath() string {
 	return filepath.Join(a.Opts.Root, scriptSigningKeyFilename)
 }
 
-func (a *agent) hasSignedScriptCache() bool {
+func (a *agent) HasSignedScriptCache() bool {
 	p := a.signedScriptCachePath()
 	if p == "" {
 		return false
@@ -136,7 +137,7 @@ func (a *agent) claimScriptSigningKey(ctx context.Context, currentKey []byte, cu
 // provisions or rotates the node's independent random signing key over the authenticated channel
 // when needed, verifies the v2 HMAC-SHA256 signature and every content digest before writing
 // the local cache atomically, and acknowledges synced digests back to the platform.
-func (a *agent) syncScriptRegistry(ctx context.Context) error {
+func (a *agent) SyncScriptRegistry(ctx context.Context) error {
 	cachePath := a.signedScriptCachePath()
 	if cachePath == "" || strings.TrimSpace(a.Opts.Token) == "" {
 		return nil
@@ -149,7 +150,7 @@ func (a *agent) syncScriptRegistry(ctx context.Context) error {
 		var err error
 		key, keyVer, err = a.claimScriptSigningKey(ctx, nil, 0)
 		if err != nil {
-			var statusErr *responseError
+			var statusErr *transport.ResponseError
 			if errors.As(err, &statusErr) && (statusErr.Code == http.StatusNotFound || statusErr.Code == http.StatusMethodNotAllowed) {
 				return nil
 			}
@@ -163,7 +164,7 @@ func (a *agent) syncScriptRegistry(ctx context.Context) error {
 		agentproto.ScriptRegistryHeader: {agentproto.ScriptRegistryVersion},
 	})
 	if err != nil {
-		var statusErr *responseError
+		var statusErr *transport.ResponseError
 		if errors.As(err, &statusErr) && (statusErr.Code == http.StatusNotFound || statusErr.Code == http.StatusMethodNotAllowed) {
 			return nil
 		}
@@ -339,7 +340,7 @@ func findSignedScriptInBundle(reg *agentproto.SignedScriptRegistry, app, env, ex
 // completed import-legacy. Compatibility fallback is scheduled for removal in P8-01.
 func (a *agent) resolveSignedScriptPolicy(ctx context.Context, app, env, execUser, scriptType, digest string, hasLegacyFile bool) (*agentproto.SignedScriptEntry, []byte, bool, error) {
 	var reg *agentproto.SignedScriptRegistry
-	if a.hasSignedScriptCache() {
+	if a.HasSignedScriptCache() {
 		loaded, err := a.loadSignedScriptRegistry()
 		if err != nil {
 			// Cache exists on disk but failed signature/key-version/integrity verification — reject immediately!
@@ -364,13 +365,13 @@ func (a *agent) resolveSignedScriptPolicy(ctx context.Context, app, env, execUse
 	// If server is configured, perform a live signed sync so newly approved scripts,
 	// newly revoked scripts, key rotations, and import-legacy flags take immediate effect.
 	if a.Base != "" && a.HTTP != nil && a.signedScriptCachePath() != "" {
-		if syncErr := a.syncScriptRegistry(ctx); syncErr != nil {
+		if syncErr := a.SyncScriptRegistry(ctx); syncErr != nil {
 			if reg != nil && reg.LegacyImported {
 				return nil, nil, false, basicFileError("节点已完成历史脚本导入，不再读取本地旧登记文件；请先在平台脚本仓库批准该脚本")
 			}
 			return nil, nil, false, syncErr
 		}
-		if a.hasSignedScriptCache() {
+		if a.HasSignedScriptCache() {
 			loaded, err := a.loadSignedScriptRegistry()
 			if err != nil {
 				return nil, nil, false, err

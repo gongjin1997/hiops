@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
@@ -22,9 +23,9 @@ type installedServiceController interface {
 	resetFailed(context.Context, string) error
 }
 
-func (a *agent) hasInstalledServicePolicies() bool {
+func (a *agent) HasInstalledServicePolicies() bool {
 	for _, policy := range a.Services {
-		if policy.Package != nil && len(softwareExecutablePaths(policy.Package.Format)) != 0 {
+		if policy.Package != nil && len(SoftwareExecutablePaths(policy.Package.Format)) != 0 {
 			return true
 		}
 	}
@@ -33,16 +34,16 @@ func (a *agent) hasInstalledServicePolicies() bool {
 
 func validInstalledWork(item *agentproto.LifecycleWork) bool {
 	installation := item.Installed
-	if installation == nil || !lowercaseDigest(item.Lease) || !applicationPattern.MatchString(item.Application) || !safeComponent(item.Environment, 80) ||
-		!safeInstallKey(installation.TaskID) || !safeComponent(installation.ReleaseID, 128) ||
-		!lowercaseDigest(installation.ArtifactSHA256) || !lowercaseDigest(installation.ConfigSHA256) ||
-		len(softwareExecutablePaths(installation.PackageFormat)) == 0 {
+	if installation == nil || !transport.LowercaseDigest(item.Lease) || !transport.ApplicationPattern.MatchString(item.Application) || !transport.SafeComponent(item.Environment, 80) ||
+		!safeInstallKey(installation.TaskID) || !transport.SafeComponent(installation.ReleaseID, 128) ||
+		!transport.LowercaseDigest(installation.ArtifactSHA256) || !transport.LowercaseDigest(installation.ConfigSHA256) ||
+		len(SoftwareExecutablePaths(installation.PackageFormat)) == 0 {
 		return false
 	}
 	return agentproto.ValidInstalledServiceAction(item.Action)
 }
 
-func (a *agent) applyInstalledService(ctx context.Context, item *agentproto.LifecycleWork) agentproto.LifecycleResult {
+func (a *agent) ApplyInstalledService(ctx context.Context, item *agentproto.LifecycleWork) agentproto.LifecycleResult {
 	out := agentproto.LifecycleResult{Lease: item.Lease, Health: agentproto.HealthUnknown}
 	fail := func(reason string) agentproto.LifecycleResult {
 		out.Reason = reason
@@ -68,7 +69,7 @@ func (a *agent) applyInstalledService(ctx context.Context, item *agentproto.Life
 		if err != nil {
 			return installedUnitState{}, err
 		}
-		if key, err := currentInstallKey(env); err != nil || key != item.Installed.TaskID {
+		if key, err := CurrentInstallKey(env); err != nil || key != item.Installed.TaskID {
 			return installedUnitState{}, errInstalledServiceBinding
 		}
 		return state, nil
@@ -104,11 +105,11 @@ func (a *agent) applyInstalledService(ctx context.Context, item *agentproto.Life
 		case "start":
 			err = controller.start(action, policy.Unit)
 		case "restart":
-			err = controller.restart(action, policy.Unit)
+			err = controller.Restart(action, policy.Unit)
 		}
 		cancel()
 		if err != nil {
-			return unconfirmedInstalledService(item.Lease)
+			return UnconfirmedInstalledService(item.Lease)
 		}
 	}
 
@@ -158,7 +159,7 @@ func (a *agent) applyInstalledService(ctx context.Context, item *agentproto.Life
 		}
 	}
 	if dispatched {
-		return unconfirmedInstalledService(item.Lease)
+		return UnconfirmedInstalledService(item.Lease)
 	}
 	out.State, out.Health = "", agentproto.HealthUnknown
 	return fail(agentproto.ReasonServiceUnavailable)
@@ -185,7 +186,7 @@ func stopInstalledService(ctx context.Context, controller installedServiceContro
 			}
 		}
 		if !stopped || !waitForServiceHealth(ctx) {
-			return unconfirmedInstalledService(lease)
+			return UnconfirmedInstalledService(lease)
 		}
 	}
 }
@@ -218,7 +219,7 @@ func installedHealthResult(ready bool) (string, string) {
 	return agentproto.HealthUnhealthy, agentproto.ReasonHealthCheckFailed
 }
 
-func unconfirmedInstalledService(lease string) agentproto.LifecycleResult {
+func UnconfirmedInstalledService(lease string) agentproto.LifecycleResult {
 	return agentproto.LifecycleResult{Lease: lease, Health: agentproto.HealthUnknown, Reason: agentproto.ReasonActionUnconfirmed, Uncertain: true}
 }
 
@@ -231,7 +232,7 @@ func (a *agent) verifyInstalledService(policy servicePolicy, installation *agent
 			return "", errInstalledServiceBinding
 		}
 	}
-	if key, err := currentInstallKey(env); err != nil || key != installation.TaskID {
+	if key, err := CurrentInstallKey(env); err != nil || key != installation.TaskID {
 		return "", errInstalledServiceBinding
 	}
 	data, err := versionManifest(dir)
@@ -241,7 +242,7 @@ func (a *agent) verifyInstalledService(policy servicePolicy, installation *agent
 		return "", errInstalledServiceBinding
 	}
 	receipt, err := readActivationReceipt(env, data)
-	if err != nil || receipt.Result.Status != "succeeded" || receipt.Policy != policyHash(policy) {
+	if err != nil || receipt.Result.Status != "succeeded" || receipt.Policy != PolicyHash(policy) {
 		return "", errInstalledServiceBinding
 	}
 	for _, name := range []string{"payload", "config"} {
@@ -249,7 +250,7 @@ func (a *agent) verifyInstalledService(policy servicePolicy, installation *agent
 			return "", errInstalledServiceBinding
 		}
 	}
-	executables := softwareExecutablePaths(data.PackageFormat)
+	executables := SoftwareExecutablePaths(data.PackageFormat)
 	for _, name := range executables {
 		if !trustedInstalledPath(a.Opts.Root, filepath.Join(dir, "software", name)) {
 			return "", errInstalledServiceBinding
@@ -270,13 +271,13 @@ func (a *agent) verifyInstalledService(policy servicePolicy, installation *agent
 		if err != nil || info.Mode().Perm()&0111 == 0 || verifyFileDigest(program, data.Size, data.ArtifactSHA) != nil {
 			return "", errInstalledServiceBinding
 		}
-	} else if err := verifySoftwarePackage(dir, policy.Package); err != nil {
+	} else if err := VerifySoftwarePackage(dir, policy.Package); err != nil {
 		// For Elasticsearch, the payload is the small archive descriptor. The
 		// installed entry points are verified through the existing receipt without
 		// fetching or rehashing the vendor archive.
 		return "", errInstalledServiceBinding
 	}
-	if key, err := currentInstallKey(env); err != nil || key != installation.TaskID {
+	if key, err := CurrentInstallKey(env); err != nil || key != installation.TaskID {
 		return "", errInstalledServiceBinding
 	}
 	return filepath.Join(env, "current", "software", executables[0]), nil
