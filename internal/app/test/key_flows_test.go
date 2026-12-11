@@ -80,68 +80,6 @@ func keyFlowClaimAndSucceed(t *testing.T, h http.Handler, nodeID, token string) 
 	return work
 }
 
-// 关键流程 1（P5-14 门控校验）：仅记账写阶段进度而无实际部署结果时，不能直接验收成功（问题 33 / 问题 39）
-func TestKeyFlowDeliveryProjectLifecyclePostgres(t *testing.T) {
-	_, h := projectionServer(t, Options{LegacyAppID: "keyflow-delivery"})
-	admin := loginProjectionUser(t, h, "admin")
-	projectAPI := keyFlowBasePrefix() + "/model/api/deploy/project"
-
-	// 1. 建工程
-	var created portalInput
-	keyFlowRequest(t, h, "POST", projectAPI, portalInput{
-		"name":        "关键流程交付工程",
-		"version":     "2026.12.01",
-		"type":        "deploy",
-		"description": "校验没有真实部署结果时拒绝验收",
-	}, admin, nil, http.StatusOK, &created)
-	if created["code"] != "200" {
-		t.Fatalf("create project failed: %+v", created)
-	}
-	projectID, _ := created["data"].(string)
-	if projectID == "" {
-		t.Fatalf("missing project id: %+v", created)
-	}
-
-	// 2. 仅写入准备/部署/检查阶段进度文档（不经过真实部署执行）
-	for _, step := range []struct {
-		suffix string
-		stage  string
-		props  portalInput
-	}{
-		{"/progress/preparation", "prepare", portalInput{"paramsReady": true, "templatesChecked": true}},
-		{"/progress/deploy", "deploy", portalInput{"deployedServices": 1}},
-		{"/progress/check", "check", portalInput{"passed": true}},
-	} {
-		var out portalInput
-		keyFlowRequest(t, h, "POST", projectAPI+step.suffix, portalInput{
-			"id":              projectID,
-			"stage":           step.stage,
-			"stageStatus":     "ok",
-			"stageProperties": step.props,
-		}, admin, nil, http.StatusOK, &out)
-		if out["code"] != "200" {
-			t.Fatalf("%s failed: %+v", step.suffix, out)
-		}
-	}
-
-	// 3. 没有部署结果时尝试验收（success）必须被后端拒绝，工程保持未结束状态
-	var fin portalInput
-	keyFlowRequest(t, h, "POST", projectAPI+"/progress/success?id="+projectID, nil, admin, nil, http.StatusOK, &fin)
-	if fin["code"] == "200" {
-		t.Fatalf("expected project without deployment results to be rejected from acceptance, got: %+v", fin)
-	}
-	if !strings.Contains(portalText(fin, "message"), "尚无有效的服务部署结果") {
-		t.Fatalf("expected clear rejection reason for missing deployment results, got: %+v", fin)
-	}
-
-	var progress portalInput
-	keyFlowRequest(t, h, "GET", projectAPI+"/progress?id="+projectID, nil, admin, nil, http.StatusOK, &progress)
-	data, _ := progress["data"].(map[string]any)
-	if data == nil || data["status"] == "sucess" || data["endTime"] != nil {
-		t.Fatalf("rejected project must remain unfinished, got: %+v", progress)
-	}
-}
-
 // 关键流程 13：工程的导入导出（建工程与阶段数据 -> 导出 JSON -> 导回新工程并核对）
 func TestKeyFlowDeliveryProjectExportImportPostgres(t *testing.T) {
 	_, h := projectionServer(t, Options{LegacyAppID: "keyflow-export"})

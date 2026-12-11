@@ -20,6 +20,7 @@ import (
 	"hiops/internal/delivery/specification"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/delivery/workflow"
 
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/contract"
@@ -217,6 +218,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 146, Name: "统一执行内核（执行、步骤、目标、尝试、事件流与服务实例目标锁）", DDL: execution.Schema, PerEnvironment: false},
 		{Version: 147, Name: "产品版本库（清单第2版、服务、参数定义、脚本与版本审批、制品）", DDL: version.Schema, PerEnvironment: false},
 		{Version: 148, Name: "现场部署规划、证书提醒、部署前预检与现网台账", DDL: site.Schema, PerEnvironment: false},
+		{Version: 149, Name: "第 2 轨交付工程工作流、计划项、豁免记录、不可变验收报告与跨现场回传包", DDL: workflow.Schema, PerEnvironment: false},
 	}
 }
 

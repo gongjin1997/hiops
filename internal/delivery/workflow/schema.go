@@ -1,0 +1,169 @@
+package workflow
+
+// Schema defines Migration v149: Track-2 backend-authoritative delivery projects,
+// deterministic plan items, audited waivers, append-only SSE events, immutable
+// acceptance reports (enforced by PostgreSQL trigger), and D2 delivery return packages.
+const Schema = `
+CREATE TABLE IF NOT EXISTS delivery_v2_projects (
+ id text PRIMARY KEY,
+ env_id text NOT NULL,
+ name text NOT NULL,
+ product text NOT NULL,
+ scenario text NOT NULL CHECK (scenario IN ('deploy','upgrade','scaleOut','dialingTest','rollback')),
+ target_version_id text NOT NULL DEFAULT '',
+ target_version text NOT NULL DEFAULT '',
+ status text NOT NULL CHECK (status IN ('draft','planned','approved','running','paused','pending_acceptance','accepted','failed','abandoned')),
+ current_step text NOT NULL DEFAULT 'scene_confirm',
+ selected_services jsonb NOT NULL DEFAULT '[]'::jsonb,
+ force_reinstall_services jsonb NOT NULL DEFAULT '[]'::jsonb,
+ pause_after_services jsonb NOT NULL DEFAULT '[]'::jsonb,
+ plan_digest text NOT NULL DEFAULT '',
+ plan_frozen boolean NOT NULL DEFAULT false,
+ plan_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+ approved_change_id text NOT NULL DEFAULT '',
+ approved_by text NOT NULL DEFAULT '',
+ approved_at timestamptz,
+ precheck_run_id text NOT NULL DEFAULT '',
+ execution_run_id text NOT NULL DEFAULT '',
+ description text NOT NULL DEFAULT '',
+ created_by text NOT NULL DEFAULT '',
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ finished_at timestamptz,
+ UNIQUE (env_id, name)
+);
+CREATE INDEX IF NOT EXISTS delivery_v2_projects_env_idx ON delivery_v2_projects(env_id, created_at DESC, id);
+CREATE INDEX IF NOT EXISTS delivery_v2_projects_product_idx ON delivery_v2_projects(product, target_version, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS delivery_v2_plan_items (
+ id text PRIMARY KEY,
+ project_id text NOT NULL REFERENCES delivery_v2_projects(id) ON DELETE CASCADE,
+ env_id text NOT NULL,
+ seq int NOT NULL DEFAULT 0,
+ service_name text NOT NULL,
+ target_key text NOT NULL,
+ target_kind text NOT NULL DEFAULT 'host' CHECK (target_kind IN ('host','container','database','external')),
+ action text NOT NULL CHECK (action IN ('install','upgrade','skip','scale_out','check','rollback')),
+ from_version text NOT NULL DEFAULT '',
+ to_version text NOT NULL DEFAULT '',
+ to_version_id text NOT NULL DEFAULT '',
+ tier text NOT NULL DEFAULT 'M3',
+ depends_on jsonb NOT NULL DEFAULT '[]'::jsonb,
+ deploy_mode text NOT NULL DEFAULT 'template',
+ template_ref text NOT NULL DEFAULT '',
+ artifact_ref text NOT NULL DEFAULT '',
+ artifact_digest text NOT NULL DEFAULT '',
+ replicas int NOT NULL DEFAULT 1,
+ spec jsonb NOT NULL DEFAULT '{}'::jsonb,
+ execution_status text NOT NULL DEFAULT 'pending',
+ check_status text NOT NULL DEFAULT 'pending',
+ check_details jsonb NOT NULL DEFAULT '{}'::jsonb,
+ execution_id text NOT NULL DEFAULT '',
+ execution_step_id text NOT NULL DEFAULT '',
+ attempt_count int NOT NULL DEFAULT 0,
+ waived boolean NOT NULL DEFAULT false,
+ waive_reason text NOT NULL DEFAULT '',
+ waived_by text NOT NULL DEFAULT '',
+ waived_at timestamptz,
+ last_error text NOT NULL DEFAULT '',
+ duration_ms bigint NOT NULL DEFAULT 0,
+ reason text NOT NULL DEFAULT '',
+ started_at timestamptz,
+ finished_at timestamptz,
+ UNIQUE (project_id, service_name, target_key)
+);
+CREATE INDEX IF NOT EXISTS delivery_v2_plan_items_project_idx ON delivery_v2_plan_items(project_id, seq, id);
+
+CREATE TABLE IF NOT EXISTS delivery_v2_step_waivers (
+ id text PRIMARY KEY,
+ project_id text NOT NULL REFERENCES delivery_v2_projects(id) ON DELETE CASCADE,
+ env_id text NOT NULL,
+ step_key text NOT NULL,
+ plan_item_id text NOT NULL DEFAULT '',
+ reason text NOT NULL,
+ actor_id text NOT NULL,
+ actor_name text NOT NULL DEFAULT '',
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS delivery_v2_step_waivers_project_idx ON delivery_v2_step_waivers(project_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS delivery_v2_events (
+ seq bigserial PRIMARY KEY,
+ project_id text NOT NULL REFERENCES delivery_v2_projects(id) ON DELETE CASCADE,
+ env_id text NOT NULL,
+ event_type text NOT NULL,
+ step_key text NOT NULL DEFAULT '',
+ status text NOT NULL DEFAULT '',
+ message text NOT NULL DEFAULT '',
+ payload jsonb NOT NULL DEFAULT '{}'::jsonb,
+ actor_id text NOT NULL DEFAULT '',
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS delivery_v2_events_project_idx ON delivery_v2_events(project_id, seq ASC);
+
+CREATE TABLE IF NOT EXISTS delivery_acceptance_reports (
+ id text PRIMARY KEY,
+ project_id text NOT NULL UNIQUE REFERENCES delivery_v2_projects(id) ON DELETE CASCADE,
+ env_id text NOT NULL,
+ product text NOT NULL,
+ scenario text NOT NULL,
+ version_id text NOT NULL DEFAULT '',
+ version text NOT NULL DEFAULT '',
+ manifest_digest text NOT NULL DEFAULT '',
+ plan_digest text NOT NULL DEFAULT '',
+ report_digest text NOT NULL,
+ snapshot_json jsonb NOT NULL,
+ executor text NOT NULL DEFAULT '',
+ approver text NOT NULL DEFAULT '',
+ accepted_by text NOT NULL DEFAULT '',
+ accepted_at timestamptz NOT NULL DEFAULT now(),
+ signed_by text NOT NULL DEFAULT '',
+ signed_at timestamptz,
+ signoff_note text NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS delivery_acceptance_reports_env_idx ON delivery_acceptance_reports(env_id, accepted_at DESC);
+CREATE INDEX IF NOT EXISTS delivery_acceptance_reports_product_idx ON delivery_acceptance_reports(product, version, accepted_at DESC);
+
+CREATE OR REPLACE FUNCTION hiops_delivery_report_immutable() RETURNS trigger AS $$
+BEGIN
+ IF TG_OP = 'DELETE' THEN
+  RAISE EXCEPTION '验收报告不可删除';
+ END IF;
+ IF NEW.snapshot_json IS DISTINCT FROM OLD.snapshot_json
+  OR NEW.report_digest IS DISTINCT FROM OLD.report_digest
+  OR NEW.version_id IS DISTINCT FROM OLD.version_id
+  OR NEW.version IS DISTINCT FROM OLD.version
+  OR NEW.manifest_digest IS DISTINCT FROM OLD.manifest_digest
+  OR NEW.plan_digest IS DISTINCT FROM OLD.plan_digest
+  OR NEW.accepted_by IS DISTINCT FROM OLD.accepted_by
+  OR NEW.accepted_at IS DISTINCT FROM OLD.accepted_at THEN
+  RAISE EXCEPTION '验收报告快照已固化，不可修改';
+ END IF;
+ IF OLD.signed_by <> '' AND (NEW.signed_by IS DISTINCT FROM OLD.signed_by OR NEW.signoff_note IS DISTINCT FROM OLD.signoff_note) THEN
+  RAISE EXCEPTION '验收报告已完成客户签收，不可篡改';
+ END IF;
+ RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS delivery_acceptance_reports_immutable_trg ON delivery_acceptance_reports;
+CREATE TRIGGER delivery_acceptance_reports_immutable_trg
+ BEFORE UPDATE OR DELETE ON delivery_acceptance_reports
+ FOR EACH ROW EXECUTE FUNCTION hiops_delivery_report_immutable();
+
+CREATE TABLE IF NOT EXISTS delivery_return_packages (
+ id text PRIMARY KEY,
+ source_site text NOT NULL,
+ env_id text NOT NULL DEFAULT '',
+ project_id text NOT NULL DEFAULT '',
+ product text NOT NULL,
+ version text NOT NULL,
+ scenario text NOT NULL,
+ package_digest text NOT NULL,
+ payload_json jsonb NOT NULL,
+ direction text NOT NULL CHECK (direction IN ('exported','imported')),
+ actor_id text NOT NULL DEFAULT '',
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS delivery_return_packages_dir_idx ON delivery_return_packages(direction, created_at DESC, id);
+`

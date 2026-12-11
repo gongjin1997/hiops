@@ -1,0 +1,518 @@
+package workflow_test
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"hiops/internal/app"
+	"hiops/internal/delivery/site"
+	"hiops/internal/delivery/version"
+	"hiops/internal/delivery/workflow"
+	"hiops/internal/store"
+	"hiops/internal/testkit"
+	"hiops/internal/testkit/sampleproduct"
+)
+
+func waitProjectSettled(t *testing.T, h *sampleproduct.ClusterHarness, projectID string, timeout time.Duration) workflow.Project {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		var p workflow.Project
+		h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projectID, nil, http.StatusOK, &p)
+		if p.Status != workflow.StatusRunning {
+			return p
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	var last workflow.Project
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projectID, nil, http.StatusOK, &last)
+	t.Fatalf("delivery project %s did not settle within %s; last=%+v", projectID, timeout, last)
+	return last
+}
+
+// TestMigrationV149ThreeWayAndImmutabilityTriggerPostgres verifies v149 fresh install,
+// idempotent replay, step upgrade from v148 with existing data, and PostgreSQL trigger
+// enforcement that acceptance report snapshots cannot be mutated or deleted.
+func TestMigrationV149ThreeWayAndImmutabilityTriggerPostgres(t *testing.T) {
+	ctx := context.Background()
+
+	// 1) Fresh install + idempotent replay.
+	h := sampleproduct.NewClusterHarness(t, 0)
+	if _, err := h.DB.ExecContext(ctx, workflow.Schema); err != nil {
+		t.Fatalf("replay v149 workflow.Schema: %v", err)
+	}
+	for _, tbl := range []string{
+		"delivery_v2_projects",
+		"delivery_v2_plan_items",
+		"delivery_v2_step_waivers",
+		"delivery_v2_events",
+		"delivery_acceptance_reports",
+		"delivery_return_packages",
+	} {
+		var exists bool
+		if err := h.DB.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, tbl).Scan(&exists); err != nil || !exists {
+			t.Fatalf("expected table %s after v149 migration (exists=%v err=%v)", tbl, exists, err)
+		}
+	}
+
+	// Verify DB-level immutability trigger on delivery_acceptance_reports.
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id, env_id, name, product, scenario, status)
+ VALUES('p-imm','main','imm-proj','sample-erp','deploy','accepted')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_acceptance_reports(id, project_id, env_id, product, scenario, version, report_digest, snapshot_json, accepted_by)
+ VALUES('r-imm','p-imm','main','sample-erp','deploy','1.0.0','abc123','{"version":"1.0.0"}'::jsonb,'admin')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_acceptance_reports SET snapshot_json='{"version":"tampered"}'::jsonb WHERE id='r-imm'`); err == nil {
+		t.Fatal("expected DB immutability trigger to reject snapshot_json mutation")
+	}
+	if _, err := h.DB.ExecContext(ctx, `DELETE FROM delivery_acceptance_reports WHERE id='r-imm'`); err == nil {
+		t.Fatal("expected DB immutability trigger to reject report deletion")
+	}
+	// Customer signoff allowed ONCE, second tamper rejected!
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_acceptance_reports SET signed_by='customer-a', signed_at=now(), signoff_note='同意验收' WHERE id='r-imm'`); err != nil {
+		t.Fatalf("first customer signoff should succeed: %v", err)
+	}
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_acceptance_reports SET signed_by='customer-b' WHERE id='r-imm'`); err == nil {
+		t.Fatal("expected DB immutability trigger to reject tampering after customer signoff")
+	}
+
+	// 2) Step upgrade from v148 with existing site data preserved.
+	upDSN := testkit.PostgresDSN(t)
+	upDB, err := sql.Open("postgres", upDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upDB.Close()
+
+	var upTo148 []store.Migration
+	for _, m := range app.SchemaMigrations() {
+		if m.Version <= 148 {
+			upTo148 = append(upTo148, m)
+		}
+	}
+	tx, err := upDB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyMigrations(ctx, tx, upTo148); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("apply up to v148: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := upDB.ExecContext(ctx, `INSERT INTO delivery_live_inventory(env_id, service_name, target_key, target_kind, product, version, source_status)
+ VALUES('main','cfg-core','node-1','host','sample-erp','1.0.0','verified')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.MigrateSchema(ctx, upDB, "main"); err != nil {
+		t.Fatalf("step upgrade v148->v149: %v", err)
+	}
+	var kept string
+	if err := upDB.QueryRowContext(ctx, `SELECT version FROM delivery_live_inventory WHERE env_id='main' AND service_name='cfg-core'`).Scan(&kept); err != nil || kept != "1.0.0" {
+		t.Fatalf("expected v148 live inventory data preserved, got %q err=%v", kept, err)
+	}
+}
+
+// TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres runs Scenarios ① (full deploy),
+// ② (patch upgrade 1.0.0->1.1.0), ③ (scale-out with 4th real hiops-agent), ⑤ (rollback to 1.0.0),
+// dialingTest, immutable acceptance reports (JSON/XLSX/PDF + signoff), and Decision D2 cross-site
+// delivery return packages completely via /api/v1 Track-2 with real hiops-agent subprocesses & PostgreSQL.
+func TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 3)
+	h.AllowLocalOutbound()
+
+	// Build both 1.0.0 and 1.1.0 kits.
+	if _, err := sampleproduct.BuildVersion(h.KitRoot, "1.0.0", sampleproduct.BuildOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sampleproduct.BuildVersion(h.KitRoot, "1.1.0", sampleproduct.BuildOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Import 1.0.0 at platform level (Decision D2).
+	var v100 version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
+		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+	}, http.StatusCreated, &v100)
+
+	// Save initial site plan (3 real hiops-agents + real PostgreSQL).
+	jdbcURL, pgUser, pgPass, pgSchema := h.PGTargetSchema()
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product":   sampleproduct.ProductCode,
+		"versionId": v100.ID,
+		"bindings": []map[string]any{
+			{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1, "spec": map[string]string{"cpu": "1", "memory": "1Gi"}},
+			{"serviceName": "auth-svc", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name}, "replicas": 1, "spec": map[string]string{"cpu": "2", "memory": "2Gi"}},
+			{"serviceName": "order-api", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name, h.Agents[2].Name}, "replicas": 2, "spec": map[string]string{"cpu": "2", "memory": "4Gi"}},
+			{"serviceName": "report-worker", "targetEnvironment": "staging", "hosts": []string{h.Agents[2].Name}, "replicas": 1, "spec": map[string]string{"cpu": "2", "memory": "4Gi"}},
+		},
+		"parameters": []map[string]any{
+			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
+			{"key": "DB_USERNAME", "scope": "environment", "value": pgUser},
+			{"key": "DB_PASSWORD", "scope": "environment", "value": pgPass, "sensitive": true},
+			{"key": "SERVICE_PORT_BASE", "scope": "environment", "value": "18080"},
+		},
+	}, http.StatusOK, nil)
+
+	// Verify backend scenario registry exposes all 5 scenarios.
+	var scResp struct {
+		Items []workflow.ScenarioDefinition `json:"items"`
+	}
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/scenarios", nil, http.StatusOK, &scResp)
+	if len(scResp.Items) != 5 {
+		t.Fatalf("expected 5 backend scenarios, got %d", len(scResp.Items))
+	}
+
+	// ==================== SCENARIO ①: FULL DEPLOY 1.0.0 ====================
+	var proj1 workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name":            "场景1-全量部署-1.0.0",
+		"product":         sampleproduct.ProductCode,
+		"scenario":        workflow.ScenarioDeploy,
+		"targetVersionId": v100.ID,
+		"description":     "新现场全量部署",
+	}, http.StatusCreated, &proj1)
+
+	// Security / authority proof: client direct status write MUST be rejected (422)!
+	badPatch := h.DoRaw(http.MethodPatch, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID, map[string]any{"status": "accepted"}, nil)
+	_ = badPatch.Body.Close()
+	if badPatch.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("expected direct client status write to be rejected with 422, got %d", badPatch.StatusCode)
+	}
+
+	// Generate & preview deterministic plan.
+	var plan1 workflow.DeliveryPlan
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/plan", map[string]any{}, http.StatusOK, &plan1)
+	if plan1.PlanDigest == "" || plan1.ExecutableCount != 6 || plan1.SkippedCount != 0 {
+		t.Fatalf("expected 6 executable items (db-init + cfg-core + auth-svc + 2x order-api + report-worker), got %+v", plan1)
+	}
+
+	// Backend gate proof: start BEFORE scripts approved & precheck passed MUST be rejected (422)!
+	blockedStart := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/start", map[string]any{}, nil)
+	_ = blockedStart.Body.Close()
+	if blockedStart.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("expected start before script approval + precheck to be blocked (422), got %d", blockedStart.StatusCode)
+	}
+
+	// Approve 1.0.0 version scripts in 1 click & run real precheck!
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v100.ID+"/scripts/approve", map[string]any{
+		"executeUser": sampleproduct.CurrentOSUser(t),
+	}, http.StatusOK, nil)
+	var pre1 site.PrecheckRun
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v100.ID}, http.StatusCreated, &pre1)
+	if !pre1.GateSatisfied {
+		t.Fatalf("expected real 3-agent precheck to pass, got %+v", pre1)
+	}
+
+	// Approve (freeze) plan; modifying config after freeze MUST be rejected (409)!
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/approve", map[string]any{}, http.StatusOK, &proj1)
+	if !proj1.PlanFrozen {
+		t.Fatalf("expected planFrozen=true after approve")
+	}
+	frozenMut := h.DoRaw(http.MethodPatch, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID, map[string]any{"description": "tamper"}, nil)
+	_ = frozenMut.Body.Close()
+	if frozenMut.StatusCode != http.StatusConflict {
+		t.Fatalf("expected editing frozen project to return 409, got %d", frozenMut.StatusCode)
+	}
+
+	// Start execution on P5-15 Execution Kernel -> real PG SQL + 3 real hiops-agents!
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &proj1)
+	proj1 = waitProjectSettled(t, h, proj1.ID, 30*time.Second)
+	if proj1.Status != workflow.StatusPendingAcceptance || proj1.Summary == nil || proj1.Summary.SucceededItems != 6 {
+		t.Fatalf("expected all 6 services to succeed on real agents+PG, got status=%s summary=%+v items=%+v", proj1.Status, proj1.Summary, proj1.PlanItems)
+	}
+
+	// Verify real SQL executed in target PG schema!
+	var seeded int
+	if err := h.DB.QueryRow(`SELECT count(*) FROM ` + pgSchema + `.sample_erp_orders WHERE id='seed-1.0.0'`).Scan(&seeded); err != nil || seeded != 1 {
+		t.Fatalf("expected real sqlTool to create and seed sample_erp_orders in %s, got count=%d err=%v", pgSchema, seeded, err)
+	}
+
+	// Gate proof: accept BEFORE verify (service checks) MUST be rejected (422)!
+	blockedAccept := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/accept", map[string]any{}, nil)
+	_ = blockedAccept.Body.Close()
+	if blockedAccept.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("expected accept before service checks to be rejected (422), got %d", blockedAccept.StatusCode)
+	}
+
+	// Run service checks (P5-18) then accept -> seals immutable AcceptanceReport!
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/verify", map[string]any{}, http.StatusOK, &proj1)
+	if proj1.Summary == nil || !proj1.Summary.CanAccept {
+		t.Fatalf("expected CanAccept=true after verify, got summary=%+v", proj1.Summary)
+	}
+
+	var report1 workflow.AcceptanceReport
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/accept", map[string]any{}, http.StatusOK, &report1)
+	if report1.ReportDigest == "" || report1.ManifestDigest != v100.ManifestSHA256 || report1.PlanDigest != plan1.PlanDigest {
+		t.Fatalf("unexpected acceptance report digests: %+v", report1)
+	}
+	// Verify secrets in report snapshot are strictly redacted to "已设置"!
+	foundRedactedPass := false
+	for _, p := range report1.Snapshot.RedactedParams {
+		if p.Key == "DB_PASSWORD" {
+			if p.Value != "已设置" || strings.Contains(p.Value, pgPass) {
+				t.Fatalf("secret parameter leaked in acceptance report: %+v", p)
+			}
+			foundRedactedPass = true
+		}
+	}
+	if !foundRedactedPass {
+		t.Fatalf("expected DB_PASSWORD redacted entry in acceptance report")
+	}
+
+	// Finished project MUST reject starting execution again (409)!
+	reStart := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/start", map[string]any{}, nil)
+	_ = reStart.Body.Close()
+	if reStart.StatusCode != http.StatusConflict {
+		t.Fatalf("expected finished project to reject start (409), got %d", reStart.StatusCode)
+	}
+
+	// Export report in XLSX and PDF formats & record customer signoff!
+	xlsxResp := h.DoRaw(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/acceptance-report?format=xlsx", nil, nil)
+	xlsxBytes, _ := io.ReadAll(xlsxResp.Body)
+	_ = xlsxResp.Body.Close()
+	if xlsxResp.StatusCode != http.StatusOK || !bytes.HasPrefix(xlsxBytes, []byte("PK\x03\x04")) {
+		t.Fatalf("expected valid XLSX export, status=%d len=%d", xlsxResp.StatusCode, len(xlsxBytes))
+	}
+	pdfResp := h.DoRaw(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/acceptance-report?format=pdf", nil, nil)
+	pdfBytes, _ := io.ReadAll(pdfResp.Body)
+	_ = pdfResp.Body.Close()
+	if pdfResp.StatusCode != http.StatusOK || !bytes.HasPrefix(pdfBytes, []byte("%PDF-1.4")) {
+		t.Fatalf("expected valid PDF export, status=%d len=%d", pdfResp.StatusCode, len(pdfBytes))
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/acceptance-report/signoff", map[string]any{
+		"signedBy":    "客户代表-张工",
+		"signoffNote": "1.0.0 首装验收通过",
+	}, http.StatusOK, &report1)
+	if report1.SignedBy != "客户代表-张工" {
+		t.Fatalf("expected signoff persisted, got %+v", report1)
+	}
+
+	// Verify SSE event stream returns append-only events.
+	sseResp := h.DoRaw(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/events?once=1", nil, nil)
+	sseBody, _ := io.ReadAll(sseResp.Body)
+	_ = sseResp.Body.Close()
+	if sseResp.StatusCode != http.StatusOK || !strings.Contains(string(sseBody), "event: project.accepted") {
+		t.Fatalf("expected SSE events stream with project.accepted, status=%d body=%s", sseResp.StatusCode, string(sseBody))
+	}
+
+	// Verify Decision D2 Delivery Return Package export + tamper rejection + authentic import!
+	var retPkg workflow.ReturnPackage
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/return-package", map[string]any{
+		"sourceSite": "shanghai-dc-01",
+	}, http.StatusOK, &retPkg)
+	if retPkg.PackageDigest == "" || retPkg.SourceSite != "shanghai-dc-01" {
+		t.Fatalf("unexpected exported return package: %+v", retPkg)
+	}
+	tampered := retPkg
+	tampered.Version = "9.9.9"
+	tamperedResp := h.DoRaw(http.MethodPost, "/api/v1/system/delivery/return-packages/import", tampered, nil)
+	_ = tamperedResp.Body.Close()
+	if tamperedResp.StatusCode == http.StatusCreated {
+		t.Fatal("expected tampered return package to be rejected on import")
+	}
+	h.API(http.MethodPost, "/api/v1/system/delivery/return-packages/import", retPkg, http.StatusCreated, nil)
+	var ledgerResp struct {
+		Items []workflow.LedgerEntry `json:"items"`
+	}
+	h.API(http.MethodGet, "/api/v1/system/delivery/ledger?product="+sampleproduct.ProductCode, nil, http.StatusOK, &ledgerResp)
+	if len(ledgerResp.Items) < 2 {
+		t.Fatalf("expected platform ledger to include local + imported cross-site return entries, got %d", len(ledgerResp.Items))
+	}
+
+	// Verify live inventory matches deployed 1.0.0 state (6 service instances)!
+	var inv1 struct {
+		Items []site.LiveInventoryEntry `json:"items"`
+	}
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory?product="+sampleproduct.ProductCode, nil, http.StatusOK, &inv1)
+	if len(inv1.Items) != 6 {
+		t.Fatalf("expected 6 live inventory entries after Scenario 1, got %d: %+v", len(inv1.Items), inv1.Items)
+	}
+
+	// ==================== SCENARIO ②: PATCH UPGRADE 1.0.0 -> 1.1.0 ====================
+	var v110 version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
+		"manifestRelPath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+	}, http.StatusCreated, &v110)
+
+	// Before approving 1.1.0, exact 3 unchanged scripts are auto-reused and ONLY 1 changed script is pending!
+	var sc110Before version.VersionScriptsView
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts", nil, http.StatusOK, &sc110Before)
+	if sc110Before.AllApproved || sc110Before.ReusedCount != 3 || sc110Before.PendingCount != 1 {
+		t.Fatalf("expected 3 reused + 1 pending script on 1.1.0 before approve, got %+v", sc110Before)
+	}
+	var sc110 version.VersionScriptsView
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts/approve", map[string]any{
+		"executeUser": sampleproduct.CurrentOSUser(t),
+	}, http.StatusOK, &sc110)
+	if !sc110.AllApproved || sc110.ApprovedCount != 4 {
+		t.Fatalf("expected all 4 scripts approved after 1-click approve, got %+v", sc110)
+	}
+	// Fill new required param ORDER_RATE_LIMIT for 1.1.0 and run precheck.
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product":   sampleproduct.ProductCode,
+		"versionId": v110.ID,
+		"parameters": []map[string]any{
+			{"key": "ORDER_RATE_LIMIT", "scope": "service", "service": "order-api", "value": "200"},
+		},
+	}, http.StatusOK, nil)
+	var pre2 site.PrecheckRun
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v110.ID}, http.StatusCreated, &pre2)
+	if !pre2.GateSatisfied {
+		t.Fatalf("expected 1.1.0 upgrade precheck to pass, got %+v", pre2)
+	}
+
+	var proj2 workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name":            "场景2-补丁升级-1.1.0",
+		"product":         sampleproduct.ProductCode,
+		"scenario":        workflow.ScenarioUpgrade,
+		"targetVersionId": v110.ID,
+	}, http.StatusCreated, &proj2)
+	var plan2 workflow.DeliveryPlan
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj2.ID+"/plan", map[string]any{}, http.StatusOK, &plan2)
+	// ONLY auth-svc (1 host) and order-api (2 hosts) changed -> exact 3 upgrades, 3 skips!
+	if plan2.ExecutableCount != 3 || plan2.SkippedCount != 3 {
+		t.Fatalf("expected exact 3 upgrades (auth-svc + 2x order-api) and 3 skips, got exec=%d skip=%d items=%+v", plan2.ExecutableCount, plan2.SkippedCount, plan2.Items)
+	}
+	for _, it := range plan2.Items {
+		if it.ServiceName == "auth-svc" || it.ServiceName == "order-api" {
+			if it.Action != workflow.ActionUpgrade {
+				t.Fatalf("expected %s to be upgrade, got %s", it.ServiceName, it.Action)
+			}
+		} else if it.Action != workflow.ActionSkip {
+			t.Fatalf("expected unchanged %s to be skip, got %s", it.ServiceName, it.Action)
+		}
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj2.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &proj2)
+	proj2 = waitProjectSettled(t, h, proj2.ID, 30*time.Second)
+	if proj2.Status != workflow.StatusPendingAcceptance {
+		t.Fatalf("expected Scenario 2 upgrade to succeed, got %+v", proj2)
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj2.ID+"/actions/verify", map[string]any{}, http.StatusOK, &proj2)
+	var report2 workflow.AcceptanceReport
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj2.ID+"/actions/accept", map[string]any{}, http.StatusOK, &report2)
+
+	// Immutability proof: Scenario 1's report MUST remain 100% unchanged after Scenario 2!
+	var report1After workflow.AcceptanceReport
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/acceptance-report", nil, http.StatusOK, &report1After)
+	if report1After.ReportDigest != report1.ReportDigest || report1After.Version != "1.0.0" {
+		t.Fatalf("Scenario 1 report mutated after Scenario 2!")
+	}
+
+	// ==================== SCENARIO ③: SCALE-OUT (4TH REAL HIOPS-AGENT) ====================
+	h.StartRealAgents(1) // enrolls & starts real sample-node-4!
+	node4 := h.Agents[3].Name
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product":   sampleproduct.ProductCode,
+		"versionId": v110.ID,
+		"bindings": []map[string]any{
+			{"serviceName": "cfg-core", "targetEnvironment": "staging", "hosts": []string{h.Agents[0].Name}, "replicas": 1, "spec": map[string]string{"cpu": "1", "memory": "1Gi"}},
+			{"serviceName": "auth-svc", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name}, "replicas": 1, "spec": map[string]string{"cpu": "2", "memory": "2Gi"}},
+			{"serviceName": "order-api", "targetEnvironment": "staging", "hosts": []string{h.Agents[1].Name, h.Agents[2].Name, node4}, "replicas": 3, "spec": map[string]string{"cpu": "2", "memory": "4Gi"}},
+			{"serviceName": "report-worker", "targetEnvironment": "staging", "hosts": []string{h.Agents[2].Name}, "replicas": 1, "spec": map[string]string{"cpu": "2", "memory": "4Gi"}},
+		},
+	}, http.StatusOK, nil)
+	var pre3 site.PrecheckRun
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v110.ID}, http.StatusCreated, &pre3)
+	if !pre3.GateSatisfied {
+		t.Fatalf("expected scale-out precheck with 4th real agent to pass, got %+v", pre3)
+	}
+
+	var proj3 workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name":            "场景3-扩容新增节点4",
+		"product":         sampleproduct.ProductCode,
+		"scenario":        workflow.ScenarioScaleOut,
+		"targetVersionId": v110.ID,
+	}, http.StatusCreated, &proj3)
+	var plan3 workflow.DeliveryPlan
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj3.ID+"/plan", map[string]any{}, http.StatusOK, &plan3)
+	// ONLY (order-api, sample-node-4) should execute; all 6 existing instances MUST be skipped!
+	if plan3.ExecutableCount != 1 || plan3.SkippedCount != 6 {
+		t.Fatalf("expected scaleOut to execute ONLY on new host %s (1 exec, 6 skip), got exec=%d skip=%d items=%+v", node4, plan3.ExecutableCount, plan3.SkippedCount, plan3.Items)
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj3.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &proj3)
+	proj3 = waitProjectSettled(t, h, proj3.ID, 30*time.Second)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj3.ID+"/actions/verify", map[string]any{}, http.StatusOK, &proj3)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj3.ID+"/actions/accept", map[string]any{}, http.StatusOK, nil)
+
+	// ==================== SCENARIO ⑤: ROLLBACK 1.1.0 -> 1.0.0 ====================
+	var proj5 workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name":     "场景5-回滚至1.0.0",
+		"product":  sampleproduct.ProductCode,
+		"scenario": workflow.ScenarioRollback,
+	}, http.StatusCreated, &proj5)
+	var plan5 workflow.DeliveryPlan
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj5.ID+"/plan", map[string]any{}, http.StatusOK, &plan5)
+	// auth-svc@node-2, order-api@node-2, order-api@node-3 upgraded from 1.0.0 -> 1.1.0, so exact 3 rollbacks!
+	if plan5.ExecutableCount != 3 {
+		t.Fatalf("expected 3 rollback items (services with previous_version=1.0.0), got exec=%d items=%+v", plan5.ExecutableCount, plan5.Items)
+	}
+	for _, it := range plan5.Items {
+		if it.Action == workflow.ActionRollback && it.ToVersion != "1.0.0" {
+			t.Fatalf("expected rollback target 1.0.0, got %+v", it)
+		}
+	}
+	// Run precheck for 1.0.0 before starting rollback.
+	var pre5 site.PrecheckRun
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v100.ID}, http.StatusCreated, &pre5)
+	if !pre5.GateSatisfied {
+		t.Fatalf("expected rollback precheck to pass, got %+v", pre5)
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj5.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &proj5)
+	proj5 = waitProjectSettled(t, h, proj5.ID, 30*time.Second)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj5.ID+"/actions/verify", map[string]any{}, http.StatusOK, &proj5)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj5.ID+"/actions/accept", map[string]any{}, http.StatusOK, nil)
+
+	// Confirm live inventory for auth-svc@node-2 is back at 1.0.0!
+	var invFinal struct {
+		Items []site.LiveInventoryEntry `json:"items"`
+	}
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory?product="+sampleproduct.ProductCode+"&serviceName=auth-svc", nil, http.StatusOK, &invFinal)
+	if len(invFinal.Items) != 1 || invFinal.Items[0].Version != "1.0.0" {
+		t.Fatalf("expected auth-svc rolled back to 1.0.0 in live inventory, got %+v", invFinal.Items)
+	}
+
+	// ==================== DIALING TEST & MANDATORY WAIVER RATIONALE ====================
+	var projDT workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name":            "场景调测-快速检查",
+		"product":         sampleproduct.ProductCode,
+		"scenario":        workflow.ScenarioDialingTest,
+		"targetVersionId": v100.ID,
+	}, http.StatusCreated, &projDT)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projDT.ID+"/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projDT.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &projDT)
+	if projDT.Summary == nil || !projDT.Summary.CanAccept {
+		t.Fatalf("expected dialingTest to complete checks cleanly, got %+v", projDT.Summary)
+	}
+	// Empty waive rationale MUST fail (422).
+	badWaive := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projDT.ID+"/actions/waive", map[string]any{
+		"planItemId": projDT.PlanItems[0].ID,
+		"reason":     "",
+	}, nil)
+	_ = badWaive.Body.Close()
+	if badWaive.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("expected empty waive reason rejected (422), got %d", badWaive.StatusCode)
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projDT.ID+"/actions/accept", map[string]any{}, http.StatusOK, nil)
+
+	// Verify audit trail recorded Track-2 delivery workflow operations.
+	var auditCount int
+	if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action LIKE 'delivery.%'`, h.EnvID).Scan(&auditCount); err != nil || auditCount < 10 {
+		t.Fatalf("expected comprehensive delivery.* env audit events, got count=%d err=%v", auditCount, err)
+	}
+	_ = sql.ErrNoRows
+	_ = store.UID()
+}

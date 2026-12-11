@@ -45,6 +45,45 @@ export interface CommandResult {
   status: string;
 }
 
+export interface DeliveryAcceptanceReport {
+  acceptedBy?: string;
+  id?: string;
+  manifestDigest?: string;
+  planDigest?: string;
+  product?: string;
+  projectId?: string;
+  reportDigest?: string;
+  signedBy?: string;
+  version?: string;
+}
+
+export interface DeliveryProjectV2 {
+  acceptanceReportId?: string;
+  currentStep?: string;
+  envId?: string;
+  executionRunId?: string;
+  id?: string;
+  name?: string;
+  planDigest?: string;
+  planFrozen?: boolean;
+  product?: string;
+  readOnly?: boolean;
+  scenario?: string;
+  status?: string;
+  targetVersion?: string;
+  targetVersionId?: string;
+}
+
+export interface DeliveryReturnPackage {
+  formatVersion?: number;
+  packageDigest?: string;
+  packageId?: string;
+  product?: string;
+  scenario?: string;
+  sourceSite?: string;
+  version?: string;
+}
+
 export interface ErrorBody {
   code: string;
   details?: Record<string, unknown>;
@@ -365,11 +404,44 @@ export interface APIPaths {
   "/environments/{project}/configs/{config}/versions": {
     get: { operationId: "getEnvironmentsProjectConfigsConfigVersions"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/delivery/ledger": {
+    get: { operationId: "listEnvDeliveryLedger"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/delivery/projects": {
+    get: { operationId: "listDeliveryProjectsV2"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "createDeliveryProjectV2"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/delivery/projects/{id}": {
+    get: { operationId: "getDeliveryProjectV2"; scope: "environment"; error: ErrorEnvelope };
+    patch: { operationId: "updateDeliveryProjectConfigV2"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/delivery/projects/{id}/acceptance-report": {
+    get: { operationId: "getDeliveryAcceptanceReport"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/delivery/projects/{id}/acceptance-report/signoff": {
+    post: { operationId: "signoffDeliveryAcceptanceReport"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/delivery/projects/{id}/actions/{action}": {
+    post: { operationId: "executeDeliveryProjectAction"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/delivery/projects/{id}/events": {
+    get: { operationId: "streamDeliveryProjectEvents"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/delivery/projects/{id}/plan": {
+    get: { operationId: "getDeliveryPlan"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "generateDeliveryPlan"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/delivery/projects/{id}/return-package": {
+    post: { operationId: "exportDeliveryReturnPackage"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/delivery/projects/{projectId}/services/{serviceId}/deploy-mode": {
     put: { operationId: "putEnvironmentsProjectDeliveryProjectsProjectIdServicesServiceIdDeployMode"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/delivery/projects/{projectId}/services/{serviceId}/reconcile": {
     post: { operationId: "postEnvironmentsProjectDeliveryProjectsProjectIdServicesServiceIdReconcile"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/delivery/scenarios": {
+    get: { operationId: "listDeliveryScenarios"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/deploy/stacks/{stackId}/ops": {
     get: { operationId: "getEnvironmentsProjectDeployStacksStackIdOps"; scope: "environment"; error: ErrorEnvelope };
@@ -808,6 +880,15 @@ export interface APIPaths {
   };
   "/system/bindings/{binding}": {
     delete: { operationId: "deleteSystemBindingsBinding"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/delivery/ledger": {
+    get: { operationId: "listPlatformDeliveryLedger"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/delivery/return-packages": {
+    get: { operationId: "listDeliveryReturnPackages"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/delivery/return-packages/import": {
+    post: { operationId: "importDeliveryReturnPackage"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/environments": {
     get: { operationId: "getSystemEnvironments"; scope: "platform"; error: ErrorEnvelope };

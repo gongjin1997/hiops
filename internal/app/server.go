@@ -24,6 +24,7 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/delivery/workflow"
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/install"
@@ -101,6 +102,7 @@ type Server struct {
 	execSvc                *execution.Service
 	verSvc                 *version.Service
 	siteSvc                *site.Service
+	wfSvc                  *workflow.Service
 	routes                 *httpx.RouteRegistry
 	approvalWebhookHTTP    *approval.WebhookHTTPConfig
 }
@@ -954,7 +956,7 @@ func (s *Server) ExecutionService() *execution.Service {
 	defer root.scopeMu.Unlock()
 	if root.execSvc == nil {
 		reg := execution.NewRegistry()
-		execution.RegisterBuiltins(reg, execution.TemplateStepAdapter{})
+		execution.RegisterBuiltins(reg, root.buildExecutionAdapter())
 		root.execSvc = execution.NewService(execution.Options{
 			DB:                root.DB,
 			Registry:          reg,
@@ -1017,6 +1019,30 @@ func (s *Server) SiteService() *site.Service {
 		})
 	}
 	return root.siteSvc
+}
+
+func (s *Server) WorkflowService() *workflow.Service {
+	root := s.platformServer()
+	verSvc := root.ProductVersionService()
+	siteSvc := root.SiteService()
+	execSvc := root.ExecutionService()
+	root.scopeMu.Lock()
+	defer root.scopeMu.Unlock()
+	if root.wfSvc == nil {
+		iamSvc := root.IAMService()
+		root.wfSvc = workflow.NewService(workflow.Options{
+			DB:                  root.DB,
+			VersionService:      verSvc,
+			SiteService:         siteSvc,
+			ExecutionService:    execSvc,
+			Routes:              root.routes,
+			LegacyAPIV1Prefix:   legacyAPIV1Prefix,
+			ProjectAuth:         iamSvc.Project,
+			ActorAuth:           iamSvc.Actor,
+			ExecuteServiceCheck: root.executeWorkflowServiceCheck,
+		})
+	}
+	return root.wfSvc
 }
 
 func (s *Server) ObserveService() *observe.Service {
@@ -1283,6 +1309,7 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	execSvc.RegisterRoutes(m)
 	s.ProductVersionService().RegisterRoutes(m)
 	s.SiteService().RegisterRoutes(m)
+	s.WorkflowService().RegisterRoutes(m)
 	executions.Service{
 		DB:                s.DB,
 		Routes:            s.routes,
