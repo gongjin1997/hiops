@@ -15,7 +15,9 @@ import (
 	"hiops/internal/httpx"
 
 	"hiops/internal/store"
+	"io"
 	"net/http"
+	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -135,7 +137,7 @@ CREATE TABLE IF NOT EXISTS relay_release_installations (
 
 const (
 	MaxReleaseNodes    = 100
-	maxReleasePayload  = 128 << 20
+	maxReleasePayload  = 10 << 30 // 10 GiB configurable ceiling for streamed unified artifacts (问题 28)
 	maxReleaseConfig   = 1 << 20
 	maxReleaseAttempts = 3
 )
@@ -462,16 +464,33 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 	}
 	x := ReleasePayload{PackageFormat: input.PackageFormat, ArtifactID: input.ArtifactID, ConfigVersionID: input.ConfigVersionID}
 	var header []byte
+	var storageKind, storageLocation string
 	err := store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
-		if err := tx.QueryRowContext(ctx, `SELECT name,version::text,filename,digest,coalesce(octet_length(body),size_bytes)
- FROM software_artifacts WHERE project_id=$1 AND id=$2 AND artifact_type='release'`, project, input.ArtifactID).
-			Scan(&x.ArtifactName, &x.ArtifactVersion, &x.Filename, &x.SHA256, &x.Size); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT name,version::text,filename,digest,
+ CASE WHEN storage_kind='inline' AND body IS NOT NULL THEN octet_length(body) ELSE size_bytes END,
+ coalesce(storage_kind,'inline'), coalesce(storage_location,'')
+ FROM software_artifacts WHERE project_id=$1 AND id=$2 AND artifact_type IN ('release','kitting','repository','manual_upload')`, project, input.ArtifactID).
+			Scan(&x.ArtifactName, &x.ArtifactVersion, &x.Filename, &x.SHA256, &x.Size, &storageKind, &storageLocation); err != nil {
 			return err
 		}
 		if input.PackageFormat != "" {
-			if err := tx.QueryRowContext(ctx, `SELECT substring(body from 1 for 4097)
- FROM software_artifacts WHERE project_id=$1 AND id=$2 AND artifact_type='release'`, project, x.ArtifactID).Scan(&header); err != nil {
-				return err
+			if storageKind == "local" && storageLocation != "" {
+				f, oerr := os.Open(strings.TrimPrefix(storageLocation, "file://"))
+				if oerr != nil {
+					return oerr
+				}
+				buf := make([]byte, 4097)
+				n, rerr := f.Read(buf)
+				_ = f.Close()
+				if rerr != nil && !errors.Is(rerr, io.EOF) {
+					return rerr
+				}
+				header = buf[:n]
+			} else {
+				if err := tx.QueryRowContext(ctx, `SELECT substring(body from 1 for 4097)
+ FROM software_artifacts WHERE project_id=$1 AND id=$2 AND artifact_type IN ('release','kitting','repository','manual_upload')`, project, x.ArtifactID).Scan(&header); err != nil {
+					return err
+				}
 			}
 		}
 		return nil

@@ -141,6 +141,20 @@ export interface PasswordChangeRequest {
   newPassword: string;
 }
 
+export interface ProductVersion {
+  createdAt: string;
+  createdBy?: string;
+  envId?: string;
+  formatVersion: number;
+  id: string;
+  manifestSha256: string;
+  name?: string;
+  product: string;
+  scope: "platform" | "env_local";
+  signedVerified?: boolean;
+  version: string;
+}
+
 export interface UpgradeLeftoverItem {
   category: string;
   environmentId?: string;
@@ -152,6 +166,13 @@ export interface UpgradeLeftoverItem {
   resolutionNote?: string;
   resolvedBy?: string;
   source: string;
+}
+
+export interface VersionDiff {
+  fromVersion?: string;
+  fromVersionId: string;
+  toVersion?: string;
+  toVersionId: string;
 }
 
 export interface APIPaths {
@@ -549,6 +570,21 @@ export interface APIPaths {
     delete: { operationId: "deleteEnvironmentsProjectPoliciesPolicy"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsProjectPoliciesPolicy"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/product-versions": {
+    get: { operationId: "getEnvironmentsProjectProductVersions"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/product-versions/import-v1": {
+    post: { operationId: "postEnvironmentsProjectProductVersionsImportV1"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/product-versions/{id}/register-artifacts": {
+    post: { operationId: "postEnvironmentsProjectProductVersionsIdRegisterArtifacts"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/product-versions/{id}/scripts": {
+    get: { operationId: "getEnvironmentsProjectProductVersionsIdScripts"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/product-versions/{id}/scripts/approve": {
+    post: { operationId: "postEnvironmentsProjectProductVersionsIdScriptsApprove"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/region-rules": {
     get: { operationId: "getEnvironmentsProjectRegionRules"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectRegionRules"; scope: "environment"; error: ErrorEnvelope };
@@ -836,6 +872,18 @@ export interface APIPaths {
   };
   "/system/permissions": {
     get: { operationId: "getSystemPermissions"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/product-versions": {
+    get: { operationId: "getSystemProductVersions"; scope: "authenticated"; error: ErrorEnvelope };
+  };
+  "/system/product-versions/diff": {
+    get: { operationId: "getSystemProductVersionsDiff"; scope: "authenticated"; error: ErrorEnvelope };
+  };
+  "/system/product-versions/import": {
+    post: { operationId: "postSystemProductVersionsImport"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/product-versions/{id}": {
+    get: { operationId: "getSystemProductVersionsId"; scope: "authenticated"; error: ErrorEnvelope };
   };
   "/system/roles": {
     get: { operationId: "getSystemRoles"; scope: "platform"; error: ErrorEnvelope };

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"hiops/internal/delivery/wire"
@@ -18,17 +19,44 @@ import (
 	"hiops/internal/software"
 )
 
-const maxVerifiedArtifactBytes int64 = 512 << 20
+// DefaultMaxVerifiedArtifactBytes is the default streaming transfer limit (10 GiB),
+// configurable at runtime via SetMaxArtifactTransferBytes (问题 28d / P5-16).
+const DefaultMaxVerifiedArtifactBytes int64 = 10 << 30
+
+var configuredMaxVerifiedArtifactBytes atomic.Int64
+
+func init() {
+	configuredMaxVerifiedArtifactBytes.Store(DefaultMaxVerifiedArtifactBytes)
+}
+
+// MaxArtifactTransferBytes returns the active per-artifact streaming transfer size limit.
+func MaxArtifactTransferBytes() int64 {
+	if n := configuredMaxVerifiedArtifactBytes.Load(); n > 0 {
+		return n
+	}
+	return DefaultMaxVerifiedArtifactBytes
+}
+
+// SetMaxArtifactTransferBytes updates the active per-artifact streaming transfer size cap.
+func SetMaxArtifactTransferBytes(limit int64) {
+	if limit <= 0 {
+		configuredMaxVerifiedArtifactBytes.Store(DefaultMaxVerifiedArtifactBytes)
+		return
+	}
+	configuredMaxVerifiedArtifactBytes.Store(limit)
+}
 
 type artifactSource func() (io.ReadCloser, error)
 
 func artifactHash(ctx context.Context, r io.Reader, size int64) ([32]byte, error) {
 	var digest [32]byte
-	if size < 0 || size > maxVerifiedArtifactBytes {
+	maxBytes := MaxArtifactTransferBytes()
+	if size < 0 || size > maxBytes {
 		return digest, errors.New("制品大小无效")
 	}
 	hash := sha256.New()
-	count, err := io.Copy(hash, &io.LimitedReader{R: r, N: size + 1})
+	buf := make([]byte, 256<<10)
+	count, err := io.CopyBuffer(hash, &io.LimitedReader{R: r, N: size + 1}, buf)
 	if err != nil || count != size || ctx.Err() != nil {
 		return digest, errors.New("制品字节数或读取结果未确认")
 	}
@@ -51,7 +79,8 @@ func (j packageJob) copyVerifiedArtifact(ctx context.Context, beforePublish func
 		return errors.New("源仓库读取失败")
 	}
 	defer body.Close()
-	if size > maxVerifiedArtifactBytes {
+	maxBytes := MaxArtifactTransferBytes()
+	if size > maxBytes {
 		return errors.New("源制品超出可核对大小")
 	}
 	directory, release, err := software.NewDownloadStage()
@@ -65,10 +94,11 @@ func (j packageJob) copyVerifiedArtifact(ctx context.Context, beforePublish func
 		return errors.New("无法暂存源制品")
 	}
 	hash := sha256.New()
-	n, err := io.Copy(io.MultiWriter(file, hash), io.LimitReader(body, maxVerifiedArtifactBytes+1))
+	buf := make([]byte, 256<<10)
+	n, err := io.CopyBuffer(io.MultiWriter(file, hash), io.LimitReader(body, maxBytes+1), buf)
 	closeErr := file.Close()
 	_ = body.Close()
-	if err != nil || closeErr != nil || n > maxVerifiedArtifactBytes || size >= 0 && size != n || ctx.Err() != nil {
+	if err != nil || closeErr != nil || n > maxBytes || size >= 0 && size != n || ctx.Err() != nil {
 		return errors.New("源制品字节未完整取得")
 	}
 	var digest [32]byte
@@ -120,7 +150,8 @@ func (j packageJob) readArtifactTarget(ctx context.Context, key string) (artifac
 			return version, errors.New("目标文件版本未确认")
 		}
 	}
-	if version.size > maxVerifiedArtifactBytes && (version.file != nil || version.ETag != "") {
+	maxBytes := MaxArtifactTransferBytes()
+	if version.size > maxBytes && (version.file != nil || version.ETag != "") {
 		// An authoritative version is enough to replace a larger prior
 		// object. It cannot equal the bounded source snapshot.
 		return version, nil
@@ -129,8 +160,9 @@ func (j packageJob) readArtifactTarget(ctx context.Context, key string) (artifac
 		version.SHA256, err = artifactHash(ctx, body, version.size)
 	} else {
 		hash := sha256.New()
-		version.size, err = io.Copy(hash, io.LimitReader(body, maxVerifiedArtifactBytes+1))
-		if err == nil && (version.size > maxVerifiedArtifactBytes || ctx.Err() != nil) {
+		buf := make([]byte, 256<<10)
+		version.size, err = io.CopyBuffer(hash, io.LimitReader(body, maxBytes+1), buf)
+		if err == nil && (version.size > maxBytes || ctx.Err() != nil) {
 			err = errors.New("目标制品大小无效")
 		}
 		copy(version.SHA256[:], hash.Sum(nil))

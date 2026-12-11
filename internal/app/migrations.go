@@ -17,6 +17,7 @@ import (
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/specification"
+	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/wire"
 
 	"hiops/internal/deploy/apicall"
@@ -213,6 +214,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 144, Name: "升级遗留扩展与断点表", DDL: upgrade.UpgradeLeftoversSchema, PerEnvironment: false},
 		{Version: 145, Name: "接口幂等键存储表", DDL: httpx.IdempotencySchema, PerEnvironment: false},
 		{Version: 146, Name: "统一执行内核（执行、步骤、目标、尝试、事件流与服务实例目标锁）", DDL: execution.Schema, PerEnvironment: false},
+		{Version: 147, Name: "产品版本库（清单第2版、服务、参数定义、脚本与版本审批、制品）", DDL: version.Schema, PerEnvironment: false},
 	}
 }
 

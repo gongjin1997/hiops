@@ -16,10 +16,6 @@ import (
 	"hiops/internal/software"
 )
 
-const maxKittingZIPBytes int64 = 256 << 20
-const maxKittingZIPExpanded int64 = 512 << 20
-const maxKittingZIPEntry int64 = 128 << 20
-
 func (j packageJob) openMoveSource(ctx context.Context) (io.ReadCloser, int64, error) {
 	body, size, err := j.openMoveSourceFile(ctx)
 	if j.sourcePresence != nil && *j.sourcePresence == "" {
@@ -63,7 +59,13 @@ func (j packageJob) executeKittingZIP(ctx context.Context) (bool, string) {
 		return false, "源 ZIP 制品读取失败"
 	}
 	defer body.Close()
-	if size > maxKittingZIPBytes {
+	maxZIP := MaxArtifactTransferBytes()
+	if maxZIP <= 0 {
+		maxZIP = 256 << 20
+	}
+	maxExpanded := maxZIP * 2
+	maxEntry := maxZIP
+	if size > maxZIP {
 		return false, "ZIP 制品超出可处理大小"
 	}
 	directory, release, err := software.NewDownloadStage()
@@ -76,8 +78,9 @@ func (j packageJob) executeKittingZIP(ctx context.Context) (bool, string) {
 		return false, "无法创建 ZIP 私有暂存文件"
 	}
 	defer staged.Close()
-	n, err := io.Copy(staged, io.LimitReader(body, maxKittingZIPBytes+1))
-	if err != nil || n > maxKittingZIPBytes || (size >= 0 && size != n) {
+	buf := make([]byte, 256<<10)
+	n, err := io.CopyBuffer(staged, io.LimitReader(body, maxZIP+1), buf)
+	if err != nil || n > maxZIP || (size >= 0 && size != n) {
 		return false, "ZIP 制品已损坏或超出上限"
 	}
 	archive, err := zip.NewReader(staged, n)
@@ -94,11 +97,11 @@ func (j packageJob) executeKittingZIP(ctx context.Context) (bool, string) {
 		if file.FileInfo().IsDir() {
 			continue
 		}
-		if !file.Mode().IsRegular() || file.UncompressedSize64 > uint64(maxKittingZIPEntry) || files[name] != nil {
+		if !file.Mode().IsRegular() || file.UncompressedSize64 > uint64(maxEntry) || files[name] != nil {
 			return false, "ZIP 包含不支持、重复或过大的文件"
 		}
 		expanded += int64(file.UncompressedSize64)
-		if expanded > maxKittingZIPExpanded {
+		if expanded > maxExpanded {
 			return false, "ZIP 展开总大小超出上限"
 		}
 		files[name] = file

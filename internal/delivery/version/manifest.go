@@ -1,0 +1,412 @@
+package version
+
+import (
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+var (
+	sha256HexPattern  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	versionStrPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	templateVarRegex  = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+)
+
+// BuiltinPlanningParams are auto-generated from site planning / runtime context
+// and therefore do not require manual parameter declarations in Manifest v2.
+var BuiltinPlanningParams = map[string]bool{
+	"limit":       true,
+	"targetHosts": true,
+	"hosts":       true,
+	"env":         true,
+	"appId":       true,
+}
+
+// ParseAndValidateManifestV2 parses raw Manifest v2 JSON, rejects original vendor
+// 3-level manifests, validates required SHA-256 digests, DAG dependencies, and
+// optional Ed25519 signature (Decision D3 & D4).
+func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig bool) (ManifestV2, string, bool, error) {
+	if len(raw) == 0 || len(raw) > 8<<20 {
+		return ManifestV2{}, "", false, errors.New("清单文件为空或超出 8 MiB 上限")
+	}
+	// Reject legacy original vendor 3-level manifest keys immediately (方案 5.8).
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return ManifestV2{}, "", false, fmt.Errorf("不支持的清单格式: %w", err)
+	}
+	for _, forbidden := range []string{"KittingID", "Product", "Artifacts"} {
+		if _, exists := top[forbidden]; exists {
+			return ManifestV2{}, "", false, errors.New("不支持的清单格式")
+		}
+	}
+	if rawType, ok := top["Type"]; ok {
+		var t string
+		if json.Unmarshal(rawType, &t) == nil {
+			switch strings.TrimSpace(t) {
+			case "Solution", "Product", "Service-Product":
+				return ManifestV2{}, "", false, errors.New("不支持的清单格式")
+			}
+		}
+	}
+
+	var m ManifestV2
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return ManifestV2{}, "", false, fmt.Errorf("解析清单第 2 版失败: %w", err)
+	}
+	if m.FormatVersion != 2 {
+		return ManifestV2{}, "", false, errors.New("清单 formatVersion 必须为 2")
+	}
+	m.Product = strings.TrimSpace(m.Product)
+	m.Version = strings.TrimSpace(m.Version)
+	if m.Product == "" || !versionStrPattern.MatchString(m.Product) {
+		return ManifestV2{}, "", false, errors.New("清单缺少合法的产品标识 product")
+	}
+	if !versionStrPattern.MatchString(m.Version) {
+		return ManifestV2{}, "", false, errors.New("清单版本号 version 格式无效")
+	}
+	if len(m.Artifactory) == 0 {
+		return ManifestV2{}, "", false, errors.New("清单 artifactory 不能为空")
+	}
+	if len(m.Services) == 0 {
+		return ManifestV2{}, "", false, errors.New("清单 services 不能为空")
+	}
+
+	// Validate mandatory SHA-256 on every artifact and unique artifact IDs.
+	artByID := make(map[string]ArtifactEntry, len(m.Artifactory))
+	for i := range m.Artifactory {
+		a := &m.Artifactory[i]
+		a.ID = strings.TrimSpace(a.ID)
+		a.Path = strings.TrimSpace(a.Path)
+		a.ChecksumSHA256 = strings.ToLower(strings.TrimSpace(a.ChecksumSHA256))
+		if a.ID == "" {
+			return ManifestV2{}, "", false, fmt.Errorf("artifactory[%d] 缺少 id", i)
+		}
+		if _, dup := artByID[a.ID]; dup {
+			return ManifestV2{}, "", false, fmt.Errorf("artifactory 存在重复 id: %s", a.ID)
+		}
+		if a.Path == "" || strings.Contains(a.Path, "..") || strings.ContainsAny(a.Path, "\x00\\") {
+			return ManifestV2{}, "", false, fmt.Errorf("制品 %s 路径无效: %q", a.ID, a.Path)
+		}
+		if !sha256HexPattern.MatchString(a.ChecksumSHA256) {
+			return ManifestV2{}, "", false, fmt.Errorf("制品 %s 缺少有效的 SHA-256 摘要（清单第 2 版必填）", a.ID)
+		}
+		artByID[a.ID] = *a
+	}
+
+	// Validate services and DAG dependencies (Decision D4).
+	svcNames := make(map[string]bool, len(m.Services))
+	for i := range m.Services {
+		s := &m.Services[i]
+		s.Name = strings.TrimSpace(s.Name)
+		if s.Name == "" {
+			return ManifestV2{}, "", false, fmt.Errorf("services[%d] 缺少服务名", i)
+		}
+		if svcNames[s.Name] {
+			return ManifestV2{}, "", false, fmt.Errorf("服务名重复: %s", s.Name)
+		}
+		svcNames[s.Name] = true
+		if s.Tier == "" {
+			s.Tier = "M3"
+		}
+		if s.Tier != "M1" && s.Tier != "M2" && s.Tier != "M3" {
+			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 的层级 %q 无效（仅支持 M1/M2/M3）", s.Name, s.Tier)
+		}
+		if s.DeployMode == "" {
+			s.DeployMode = "template"
+		}
+		if s.DeployMode != "template" && s.DeployMode != "release" && s.DeployMode != "container" {
+			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 的部署方式 %q 无效", s.Name, s.DeployMode)
+		}
+		if s.DefaultReplicas <= 0 {
+			s.DefaultReplicas = 1
+		}
+		if s.DeployTimeoutSeconds <= 0 {
+			s.DeployTimeoutSeconds = 600
+		}
+		for _, ref := range s.ArtifactRefs {
+			if _, ok := artByID[ref]; !ok {
+				return ManifestV2{}, "", false, fmt.Errorf("服务 %s 引用了不存在的制品 %s", s.Name, ref)
+			}
+		}
+	}
+	if err := validateServiceDAG(m.Services); err != nil {
+		return ManifestV2{}, "", false, err
+	}
+
+	// Validate scripts have valid SHA-256 and unique names.
+	scriptNames := make(map[string]bool, len(m.Scripts))
+	for i := range m.Scripts {
+		sc := &m.Scripts[i]
+		sc.Name = strings.TrimSpace(sc.Name)
+		sc.SHA256 = strings.ToLower(strings.TrimSpace(sc.SHA256))
+		if sc.Name == "" || scriptNames[sc.Name] {
+			return ManifestV2{}, "", false, fmt.Errorf("脚本名称为空或重复: %q", sc.Name)
+		}
+		scriptNames[sc.Name] = true
+		if !sha256HexPattern.MatchString(sc.SHA256) {
+			return ManifestV2{}, "", false, fmt.Errorf("脚本 %s 缺少有效的 SHA-256 摘要", sc.Name)
+		}
+		if sc.Path == "" || strings.Contains(sc.Path, "..") || strings.ContainsAny(sc.Path, "\x00\\") {
+			return ManifestV2{}, "", false, fmt.Errorf("脚本 %s 路径无效: %q", sc.Name, sc.Path)
+		}
+	}
+
+	// Optional Ed25519 signature check (Decision D3: not mandatory by default).
+	signedVerified := false
+	if m.Signature != "" || requireSig {
+		if m.Signature == "" {
+			return ManifestV2{}, "", false, errors.New("当前策略要求产品版本清单必须带有效签名")
+		}
+		if len(pubKey) != ed25519.PublicKeySize {
+			if requireSig {
+				return ManifestV2{}, "", false, errors.New("未配置用于验签的 Ed25519 公钥")
+			}
+		} else {
+			if !VerifyManifestSignature(m, pubKey) {
+				return ManifestV2{}, "", false, errors.New("产品版本清单签名校验失败（清单可能已被篡改）")
+			}
+			signedVerified = true
+		}
+	}
+
+	sum := sha256.Sum256(raw)
+	return m, hex.EncodeToString(sum[:]), signedVerified, nil
+}
+
+// VerifyManifestSignature verifies the Ed25519 signature over canonical ManifestV2 JSON.
+func VerifyManifestSignature(m ManifestV2, pub ed25519.PublicKey) bool {
+	if m.Signature == "" || len(pub) != ed25519.PublicKeySize {
+		return false
+	}
+	sig, err := base64.StdEncoding.DecodeString(m.Signature)
+	if err != nil {
+		return false
+	}
+	cp := m
+	cp.Signature = ""
+	cp.SignatureAlg = ""
+	payload, err := json.Marshal(cp)
+	if err != nil {
+		return false
+	}
+	return ed25519.Verify(pub, payload, sig)
+}
+
+func validateServiceDAG(services []ServiceSpec) error {
+	inDeg := make(map[string]int, len(services))
+	adj := make(map[string][]string, len(services))
+	for _, s := range services {
+		inDeg[s.Name] = 0
+	}
+	for _, s := range services {
+		seen := map[string]bool{}
+		for _, dep := range s.DependsOn {
+			dep = strings.TrimSpace(dep)
+			if dep == "" || seen[dep] {
+				continue
+			}
+			if dep == s.Name {
+				return fmt.Errorf("服务 %s 不能依赖自身", s.Name)
+			}
+			if _, ok := inDeg[dep]; !ok {
+				return fmt.Errorf("服务 %s 依赖不存在的服务 %s", s.Name, dep)
+			}
+			seen[dep] = true
+			adj[dep] = append(adj[dep], s.Name)
+			inDeg[s.Name]++
+		}
+	}
+	queue := make([]string, 0, len(services))
+	for _, s := range services {
+		if inDeg[s.Name] == 0 {
+			queue = append(queue, s.Name)
+		}
+	}
+	visited := 0
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		visited++
+		for _, nxt := range adj[cur] {
+			inDeg[nxt]--
+			if inDeg[nxt] == 0 {
+				queue = append(queue, nxt)
+			}
+		}
+	}
+	if visited != len(services) {
+		return errors.New("清单中服务依赖关系（dependsOn）存在循环依赖")
+	}
+	return nil
+}
+
+// ValidateTemplateParamRefs verifies that every ${VAR} referenced inside a service's template
+// document is declared in manifest parameters (or is a built-in planning variable).
+func ValidateTemplateParamRefs(templateRaw []byte, definedParams map[string]bool) error {
+	if len(templateRaw) == 0 {
+		return nil
+	}
+	matches := templateVarRegex.FindAllSubmatch(templateRaw, -1)
+	var missing []string
+	seen := map[string]bool{}
+	for _, m := range matches {
+		name := string(m[1])
+		if seen[name] || BuiltinPlanningParams[name] || definedParams[name] {
+			continue
+		}
+		seen[name] = true
+		missing = append(missing, name)
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("模板引用了清单中未定义的参数: %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// StreamVerifyAndCopyFile streams srcPath to dstPath using a fixed 256 KiB buffer (O(1) RAM),
+// verifies size <= maxBytes and exact SHA-256 == expectedSHA256, and skips copy when dstPath
+// already exists with identical size & SHA-256 (resumable transfer!).
+func StreamVerifyAndCopyFile(srcRoot *os.Root, relSrc, dstPath, expectedSHA256 string, maxBytes int64) (int64, error) {
+	expectedSHA256 = strings.ToLower(strings.TrimSpace(expectedSHA256))
+	cleanRel := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(relSrc)), "/")
+	if cleanRel == "" || strings.Contains(cleanRel, "..") {
+		return 0, fmt.Errorf("非法制品相对路径: %q", relSrc)
+	}
+
+	// Resumable shortcut: if destination file already exists with matching SHA-256, verify and reuse.
+	if dstPath != "" {
+		if st, err := os.Stat(dstPath); err == nil && st.Mode().IsRegular() && st.Size() <= maxBytes {
+			if existingSum, sz, err := streamFileSHA256(dstPath, maxBytes); err == nil && existingSum == expectedSHA256 {
+				// Still verify source exists & matches expected SHA-256 so tampering in source is always caught!
+				srcSum, srcSz, sErr := streamRootFileSHA256(srcRoot, cleanRel, maxBytes)
+				if sErr != nil {
+					return 0, sErr
+				}
+				if srcSum != expectedSHA256 || srcSz != sz {
+					return 0, fmt.Errorf("制品 %s 摘要校验失败（源内容已被篡改：期望 %s，实际 %s）", cleanRel, expectedSHA256, srcSum)
+				}
+				return sz, nil
+			}
+		}
+	}
+
+	f, err := srcRoot.Open(filepath.FromSlash(cleanRel))
+	if err != nil {
+		return 0, fmt.Errorf("读取源制品 %s 失败: %w", cleanRel, err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return 0, fmt.Errorf("源制品 %s 不是常规文件", cleanRel)
+	}
+	if maxBytes > 0 && info.Size() > maxBytes {
+		return 0, fmt.Errorf("制品 %s 大小（%d 字节）超过配置的搬运上限（%d 字节）", cleanRel, info.Size(), maxBytes)
+	}
+
+	hash := sha256.New()
+	buf := make([]byte, 256<<10) // 256 KiB reusable buffer -> O(1) RAM
+	var dstFile *os.File
+	var tmpPath string
+	var writer io.Writer = hash
+	if dstPath != "" {
+		if err := os.MkdirAll(filepath.Dir(dstPath), 0o700); err != nil {
+			return 0, err
+		}
+		tmpPath = dstPath + ".part"
+		dstFile, err = os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			return 0, err
+		}
+		writer = io.MultiWriter(dstFile, hash)
+	}
+
+	limit := info.Size() + 1
+	if maxBytes > 0 && maxBytes+1 < limit {
+		limit = maxBytes + 1
+	}
+	n, copyErr := io.CopyBuffer(writer, io.LimitReader(f, limit), buf)
+	if dstFile != nil {
+		if cerr := dstFile.Close(); cerr != nil && copyErr == nil {
+			copyErr = cerr
+		}
+	}
+	if copyErr != nil {
+		if tmpPath != "" {
+			_ = os.Remove(tmpPath)
+		}
+		return 0, copyErr
+	}
+	if maxBytes > 0 && n > maxBytes {
+		if tmpPath != "" {
+			_ = os.Remove(tmpPath)
+		}
+		return 0, fmt.Errorf("制品 %s 超出配置的搬运上限（%d 字节）", cleanRel, maxBytes)
+	}
+	gotSHA := hex.EncodeToString(hash.Sum(nil))
+	if gotSHA != expectedSHA256 {
+		if tmpPath != "" {
+			_ = os.Remove(tmpPath)
+		}
+		return 0, fmt.Errorf("制品 %s SHA-256 校验失败（期望 %s，实际 %s）", cleanRel, expectedSHA256, gotSHA)
+	}
+	if tmpPath != "" {
+		if err := os.Rename(tmpPath, dstPath); err != nil {
+			_ = os.Remove(tmpPath)
+			return 0, err
+		}
+	}
+	return n, nil
+}
+
+func streamFileSHA256(path string, maxBytes int64) (string, int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", 0, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	buf := make([]byte, 256<<10)
+	var r io.Reader = f
+	if maxBytes > 0 {
+		r = io.LimitReader(f, maxBytes+1)
+	}
+	n, err := io.CopyBuffer(h, r, buf)
+	if err != nil {
+		return "", 0, err
+	}
+	if maxBytes > 0 && n > maxBytes {
+		return "", 0, errors.New("file exceeds configured limit")
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+func streamRootFileSHA256(root *os.Root, rel string, maxBytes int64) (string, int64, error) {
+	f, err := root.Open(filepath.FromSlash(rel))
+	if err != nil {
+		return "", 0, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	buf := make([]byte, 256<<10)
+	var r io.Reader = f
+	if maxBytes > 0 {
+		r = io.LimitReader(f, maxBytes+1)
+	}
+	n, err := io.CopyBuffer(h, r, buf)
+	if err != nil {
+		return "", 0, err
+	}
+	if maxBytes > 0 && n > maxBytes {
+		return "", 0, errors.New("file exceeds configured limit")
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
+}

@@ -1,0 +1,217 @@
+// Package version implements the immutable Product Version library, Manifest v2
+// parsing/verification, streaming artifact transfer, version diffing, and
+// version-scoped batch script approval (方案 5.8 & 6.14, P5-16).
+package version
+
+import (
+	"encoding/json"
+	"time"
+)
+
+const (
+	ScopePlatform = "platform"
+	ScopeEnvLocal = "env_local"
+)
+
+// ParamDefinition defines a typed parameter shipped with a product version.
+type ParamDefinition struct {
+	Key          string `json:"key"`
+	Scope        string `json:"scope"` // "environment" or "service"
+	Service      string `json:"service,omitempty"`
+	Type         string `json:"type"` // "string", "int", "bool", "host_list", "secret", "jdbc"
+	Required     bool   `json:"required"`
+	DefaultValue string `json:"defaultValue,omitempty"`
+	Sensitive    bool   `json:"sensitive,omitempty"`
+	Description  string `json:"description,omitempty"`
+}
+
+// CheckSpec defines a service health check shipped with a product version.
+type CheckSpec struct {
+	Name            string `json:"name"`
+	Kind            string `json:"kind"`      // "http", "tcp", "process", "script"
+	Execution       string `json:"execution"` // "platform" or "node"
+	Target          string `json:"target"`
+	ExpectedCode    int    `json:"expectedCode,omitempty"`
+	ExpectedContent string `json:"expectedContent,omitempty"`
+	TimeoutSeconds  int    `json:"timeoutSeconds,omitempty"`
+	Retries         int    `json:"retries,omitempty"`
+	IntervalSeconds int    `json:"intervalSeconds,omitempty"`
+	StartupWaitSec  int    `json:"startupWaitSeconds,omitempty"`
+}
+
+// FailurePolicySpec specifies default step/host failure policy for a service.
+type FailurePolicySpec struct {
+	RetryCount              int    `json:"retryCount,omitempty"`
+	RetryIntervalSeconds    int    `json:"retryIntervalSeconds,omitempty"`
+	OnFailure               string `json:"onFailure,omitempty"` // "fail" or "continue"
+	BatchSize               int    `json:"batchSize,omitempty"`
+	MaxConcurrency          int    `json:"maxConcurrency,omitempty"`
+	FailureTolerancePercent int    `json:"failureTolerancePercent,omitempty"`
+	CancelOthersOnFailure   *bool  `json:"cancelOthersOnFailure,omitempty"`
+}
+
+// ScriptEntry describes a script shipped in Manifest v2 with its SHA-256 digest.
+type ScriptEntry struct {
+	Name    string `json:"name"`
+	Service string `json:"service"`
+	Type    string `json:"type"` // "shell", "sh", "python", "sql"
+	Path    string `json:"path"`
+	Content string `json:"content,omitempty"`
+	SHA256  string `json:"sha256"`
+}
+
+// ArtifactEntry describes one artifact in Manifest v1 or v2.
+type ArtifactEntry struct {
+	ID              string `json:"id"`
+	Type            string `json:"type"`
+	Name            string `json:"name"`
+	ServiceName     string `json:"service_name"`
+	Version         string `json:"version"`
+	Path            string `json:"path"`
+	Pathname        string `json:"pathname,omitempty"`
+	TagInfo         string `json:"tag_info,omitempty"`
+	ChecksumSHA256  string `json:"checksum_sha256"`
+	Size            int64  `json:"size,omitempty"`
+	StorageLocation string `json:"storageLocation,omitempty"`
+	Transferred     bool   `json:"transferred,omitempty"`
+}
+
+// ServiceSpec describes one service in a product version.
+type ServiceSpec struct {
+	Name                 string            `json:"name"`
+	App                  string            `json:"app"`
+	Tier                 string            `json:"tier"` // M1, M2, M3
+	DependsOn            []string          `json:"dependsOn,omitempty"`
+	DeployMode           string            `json:"deployMode"` // "template", "release", "container"
+	TemplateRef          string            `json:"templateRef"`
+	TemplateDoc          json.RawMessage   `json:"templateDoc,omitempty"`
+	ArtifactRefs         []string          `json:"artifactRefs,omitempty"`
+	DefaultReplicas      int               `json:"defaultReplicas"`
+	DefaultSpec          map[string]string `json:"defaultSpec,omitempty"`
+	DeployTimeoutSeconds int               `json:"deployTimeoutSeconds"`
+	FailurePolicy        FailurePolicySpec `json:"failurePolicy,omitempty"`
+	Checks               []CheckSpec       `json:"checks,omitempty"`
+	SQLFile              string            `json:"sqlFile,omitempty"`
+	SQLVersion           string            `json:"sqlVersion,omitempty"`
+	ContainerManifest    string            `json:"containerManifest,omitempty"`
+}
+
+// ManifestV2 is the version-2 delivery manifest format (方案 5.8, P5-16).
+type ManifestV2 struct {
+	FormatVersion int               `json:"formatVersion"`
+	Product       string            `json:"product"`
+	Name          string            `json:"name"`
+	Version       string            `json:"version"`
+	Description   string            `json:"description,omitempty"`
+	UpgradeFrom   []string          `json:"upgradeFrom,omitempty"`
+	Artifactory   []ArtifactEntry   `json:"artifactory"`
+	Services      []ServiceSpec     `json:"services"`
+	Parameters    []ParamDefinition `json:"parameters,omitempty"`
+	Scripts       []ScriptEntry     `json:"scripts,omitempty"`
+	Signature     string            `json:"signature,omitempty"`
+	SignatureAlg  string            `json:"signatureAlgorithm,omitempty"`
+}
+
+// ProductVersion represents one immutable imported product version record.
+type ProductVersion struct {
+	ID             string            `json:"id"`
+	Product        string            `json:"product"`
+	Name           string            `json:"name"`
+	Version        string            `json:"version"`
+	FormatVersion  int               `json:"formatVersion"`
+	Scope          string            `json:"scope"` // "platform" or "env_local"
+	EnvID          string            `json:"envId,omitempty"`
+	Description    string            `json:"description,omitempty"`
+	ManifestSHA256 string            `json:"manifestSha256"`
+	UpgradeFrom    []string          `json:"upgradeFrom,omitempty"`
+	SignedVerified bool              `json:"signedVerified"`
+	SignatureAlg   string            `json:"signatureAlgorithm,omitempty"`
+	SourceDir      string            `json:"sourceDir,omitempty"`
+	CreatedBy      string            `json:"createdBy"`
+	CreatedAt      time.Time         `json:"createdAt"`
+	Services       []ServiceSpec     `json:"services,omitempty"`
+	Parameters     []ParamDefinition `json:"parameters,omitempty"`
+	Scripts        []ScriptEntry     `json:"scripts,omitempty"`
+	Artifacts      []ArtifactEntry   `json:"artifacts,omitempty"`
+}
+
+// ImportRequest submits a Manifest v2 directory (relative to KitRoot) or explicit manifest path for import.
+type ImportRequest struct {
+	ManifestRelPath  string `json:"manifestRelPath,omitempty"` // Relative to KitRoot, e.g. "1.0.0/sample-erp/manifest-v2.json"
+	PublicKeyBase64  string `json:"publicKeyBase64,omitempty"` // Optional Ed25519 public key (Decision D3)
+	RequireSignature bool   `json:"requireSignature,omitempty"`
+}
+
+// ImportV1Request imports a Manifest v1 (package.json) combined with an environment's delivery_services
+// as a read-only environment-local version ("环境本地版本").
+type ImportV1Request struct {
+	ManifestRelPath string `json:"manifestRelPath"`
+	Product         string `json:"product,omitempty"`
+}
+
+// VersionScriptStatus describes approval state for one script in an environment.
+type VersionScriptStatus struct {
+	ScriptName        string `json:"scriptName"`
+	Service           string `json:"service"`
+	Type              string `json:"type"`
+	SHA256            string `json:"sha256"`
+	Status            string `json:"status"` // "approved", "pending_approval", "rejected"
+	ReusedExisting    bool   `json:"reusedExisting"`
+	ChangedFromPrev   bool   `json:"changedFromPrev"`
+	PreviousSHA256    string `json:"previousSha256,omitempty"`
+	OpsScriptID       string `json:"opsScriptId,omitempty"`
+	ApprovalSource    string `json:"approvalSource,omitempty"`
+	ContentPreview    string `json:"contentPreview,omitempty"`
+	PrevContentSample string `json:"prevContentSample,omitempty"`
+}
+
+// VersionScriptsView summarizes script approval readiness for a version in an environment.
+type VersionScriptsView struct {
+	VersionID     string                `json:"versionId"`
+	Product       string                `json:"product"`
+	Version       string                `json:"version"`
+	AllApproved   bool                  `json:"allApproved"`
+	ApprovedCount int                   `json:"approvedCount"`
+	ReusedCount   int                   `json:"reusedCount"`
+	PendingCount  int                   `json:"pendingCount"`
+	RejectedCount int                   `json:"rejectedCount"`
+	Items         []VersionScriptStatus `json:"items"`
+}
+
+// BatchApproveScriptsRequest approves version scripts in one click while allowing selective rejections.
+type BatchApproveScriptsRequest struct {
+	RejectNames []string `json:"rejectNames,omitempty"`
+	Comment     string   `json:"comment,omitempty"`
+	ExecuteUser string   `json:"executeUser,omitempty"`
+}
+
+// VersionDiff compares two ProductVersions across services, artifacts, templates, scripts, and parameters.
+type VersionDiff struct {
+	FromVersionID string            `json:"fromVersionId"`
+	FromVersion   string            `json:"fromVersion"`
+	ToVersionID   string            `json:"toVersionId"`
+	ToVersion     string            `json:"toVersion"`
+	Services      []ServiceDiffItem `json:"services"`
+	Artifacts     []NamedDiffItem   `json:"artifacts"`
+	Scripts       []NamedDiffItem   `json:"scripts"`
+	Parameters    []NamedDiffItem   `json:"parameters"`
+}
+
+// ServiceDiffItem describes how one service differs between two versions.
+type ServiceDiffItem struct {
+	ServiceName     string   `json:"serviceName"`
+	Action          string   `json:"action"` // "added", "removed", "changed", "unchanged"
+	Reasons         []string `json:"reasons,omitempty"`
+	FromTemplateRef string   `json:"fromTemplateRef,omitempty"`
+	ToTemplateRef   string   `json:"toTemplateRef,omitempty"`
+}
+
+// NamedDiffItem describes an added/removed/changed/unchanged artifact, script, or param.
+type NamedDiffItem struct {
+	Key        string `json:"key"`
+	Service    string `json:"service,omitempty"`
+	Action     string `json:"action"` // "added", "removed", "changed", "unchanged"
+	FromDigest string `json:"fromDigest,omitempty"`
+	ToDigest   string `json:"toDigest,omitempty"`
+	Detail     string `json:"detail,omitempty"`
+}

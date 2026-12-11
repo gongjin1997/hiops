@@ -82,7 +82,7 @@ func (j packageJob) executeMiddleImageCopy(ctx context.Context, db *sql.DB) erro
 	if expected.Digest != "" {
 		var digest [sha256.Size]byte
 		if n, err := hex.Decode(digest[:], []byte(expected.Digest)); err != nil || n != len(digest) ||
-			expected.Size < 0 || expected.Size > maxVerifiedArtifactBytes {
+			expected.Size < 0 || expected.Size > MaxArtifactTransferBytes() {
 			return errors.New("镜像中间制品历史校验数据无效")
 		}
 		actual, err := j.readArtifactTarget(ctx, j.dst)

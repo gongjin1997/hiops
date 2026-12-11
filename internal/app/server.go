@@ -21,6 +21,7 @@ import (
 	"hiops/internal/delivery/artifact"
 	"hiops/internal/delivery/engineering"
 	"hiops/internal/delivery/parameter"
+	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/contract"
@@ -97,6 +98,7 @@ type Server struct {
 	options                Options
 	iamSvc                 *iam.Service
 	execSvc                *execution.Service
+	verSvc                 *version.Service
 	routes                 *httpx.RouteRegistry
 	approvalWebhookHTTP    *approval.WebhookHTTPConfig
 }
@@ -962,6 +964,33 @@ func (s *Server) ExecutionService() *execution.Service {
 	return root.execSvc
 }
 
+func (s *Server) ProductVersionService() *version.Service {
+	root := s.platformServer()
+	root.scopeMu.Lock()
+	defer root.scopeMu.Unlock()
+	if root.verSvc == nil {
+		iamSvc := root.IAMService()
+		root.verSvc = version.NewService(version.Options{
+			DB:                root.DB,
+			KitRoot:           root.options.Delivery.VersionSourceDir,
+			ArtifactStoreRoot: root.options.SoftwarePackageRoot,
+			Routes:            root.routes,
+			LegacyAPIV1Prefix: legacyAPIV1Prefix,
+			AccountAdmin:      iamSvc.AccountAdmin,
+			ActorAuth:         iamSvc.Actor,
+			ProjectAuth:       iamSvc.Project,
+			OpenEnvDB: func(ctx context.Context, envID string) (*sql.DB, string, error) {
+				target, err := root.OpenEnvironment(ctx, envID)
+				if err != nil {
+					return nil, "", err
+				}
+				return target.DB, target.LegacyAppID(), nil
+			},
+		})
+	}
+	return root.verSvc
+}
+
 func (s *Server) ObserveService() *observe.Service {
 	return &observe.Service{
 		DB:                s.DB,
@@ -1224,6 +1253,7 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	s.StackOpsService().RegisterRoutes(m)
 	execSvc := s.ExecutionService()
 	execSvc.RegisterRoutes(m)
+	s.ProductVersionService().RegisterRoutes(m)
 	executions.Service{
 		DB:                s.DB,
 		Routes:            s.routes,

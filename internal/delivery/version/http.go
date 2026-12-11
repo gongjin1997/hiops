@@ -1,0 +1,317 @@
+package version
+
+import (
+	"database/sql"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
+	"hiops/internal/openapi"
+	"hiops/internal/store"
+)
+
+func init() {
+	openapi.RegisterFragment(openapi.Fragment{
+		Name: "product_version",
+		Schemas: map[string]any{
+			"ProductVersion": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"id":             map[string]any{"type": "string"},
+					"product":        map[string]any{"type": "string"},
+					"name":           map[string]any{"type": "string"},
+					"version":        map[string]any{"type": "string"},
+					"formatVersion":  map[string]any{"type": "integer"},
+					"scope":          map[string]any{"type": "string", "enum": []string{ScopePlatform, ScopeEnvLocal}},
+					"envId":          map[string]any{"type": "string"},
+					"manifestSha256": map[string]any{"type": "string"},
+					"signedVerified": map[string]any{"type": "boolean"},
+					"createdBy":      map[string]any{"type": "string"},
+					"createdAt":      map[string]any{"type": "string", "format": "date-time"},
+				},
+				"required": []string{"id", "product", "version", "formatVersion", "scope", "manifestSha256", "createdAt"},
+			},
+			"VersionDiff": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"fromVersionId": map[string]any{"type": "string"},
+					"fromVersion":   map[string]any{"type": "string"},
+					"toVersionId":   map[string]any{"type": "string"},
+					"toVersion":     map[string]any{"type": "string"},
+				},
+				"required": []string{"fromVersionId", "toVersionId"},
+			},
+		},
+		Operations: map[string]openapi.OperationOverride{
+			"POST /system/product-versions/import": {
+				Summary:        "引入平台级产品版本（清单第 2 版：校验摘要/签名/依赖与流式搬运）",
+				ResponseSchema: "ProductVersion",
+			},
+			"GET /system/product-versions/diff": {
+				Summary:        "对比两个产品版本的服务、制品、模板、脚本与参数差异",
+				ResponseSchema: "VersionDiff",
+			},
+		},
+	})
+}
+
+// RegisterRoutes mounts platform-level (Decision D2) and environment-level Product Version routes.
+func (s *Service) RegisterRoutes(m *http.ServeMux) {
+	// Platform-level Product Version library (shared across all environments in the instance).
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:  http.MethodGet,
+		Pattern: "/system/product-versions",
+		Scope:   httpx.ScopeAuthenticated,
+		Summary: "查询平台产品版本库",
+	}, s.handleListPlatformVersions)
+
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     http.MethodPost,
+		Pattern:    "/system/product-versions/import",
+		Permission: perm.PermSystemIntegrationWrite,
+		Scope:      httpx.ScopePlatform,
+		Idempotent: true,
+		Summary:    "引入清单第 2 版产品版本到平台版本库",
+	}, s.handleImportPlatformVersion)
+
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:  http.MethodGet,
+		Pattern: "/system/product-versions/diff",
+		Scope:   httpx.ScopeAuthenticated,
+		Summary: "对比两个产品版本的差异",
+	}, s.handleDiffVersions)
+
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:  http.MethodGet,
+		Pattern: "/system/product-versions/{id}",
+		Scope:   httpx.ScopeAuthenticated,
+		Summary: "查看不可变产品版本详情",
+	}, s.handleGetVersion)
+
+	// Environment-level version views, v1 local import, batch script approval, and artifact registration.
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     http.MethodGet,
+		Pattern:    "/environments/{project}/product-versions",
+		Permission: perm.PermDeliveryProjectRead,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Summary:    "查看当前环境可用的产品版本（含平台版本与环境本地版本）",
+	}, s.handleListEnvVersions)
+
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     http.MethodPost,
+		Pattern:    "/environments/{project}/product-versions/import-v1",
+		Permission: perm.PermDeliveryProjectWrite,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Idempotent: true,
+		Summary:    "按清单第 1 版与本环境服务目录生成只读环境本地版本",
+	}, s.handleImportEnvV1)
+
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     http.MethodGet,
+		Pattern:    "/environments/{project}/product-versions/{id}/scripts",
+		Permission: perm.PermOpsRecordRead,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Summary:    "查看产品版本在本环境的脚本批准状态、沿用与差异",
+	}, s.handleGetEnvVersionScripts)
+
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     http.MethodPost,
+		Pattern:    "/environments/{project}/product-versions/{id}/scripts/approve",
+		Permission: perm.PermOpsScriptApprove,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Idempotent: true,
+		Summary:    "按版本一键批量批准本环境脚本（支持逐项驳回）",
+	}, s.handleApproveEnvVersionScripts)
+
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     http.MethodPost,
+		Pattern:    "/environments/{project}/product-versions/{id}/register-artifacts",
+		Permission: perm.PermOpsSoftwareWrite,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Idempotent: true,
+		Summary:    "将版本搬运的制品登记到环境统一软件仓库以供发布直接部署",
+	}, s.handleRegisterEnvArtifacts)
+}
+
+func actorSubjectType(r *http.Request) string {
+	if st := store.SubjectTypeFromContext(r.Context()); st != "" {
+		return st
+	}
+	return "user"
+}
+
+func parseLimitParam(r *http.Request, def int) int {
+	raw := strings.TrimSpace(r.URL.Query().Get("limit"))
+	if raw == "" {
+		return def
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return def
+	}
+	if n > 200 {
+		return 200
+	}
+	return n
+}
+
+func (s *Service) handleListPlatformVersions(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ActorAuth(w, r); !ok {
+		return
+	}
+	items, err := s.ListVersions(r.Context(), "", r.URL.Query().Get("product"), parseLimitParam(r, 50))
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+}
+
+func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.AccountAdmin(w, r)
+	if !ok {
+		return
+	}
+	var req ImportRequest
+	if !httpx.DecodeLimit(w, r, &req, 1<<20) {
+		return
+	}
+	pv, err := s.ImportManifestV2(r.Context(), req, actor.ID, actor.Name, actorSubjectType(r))
+	if err != nil {
+		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, err.Error(), nil)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, pv)
+}
+
+func (s *Service) handleDiffVersions(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ActorAuth(w, r); !ok {
+		return
+	}
+	fromID := strings.TrimSpace(r.URL.Query().Get("from"))
+	toID := strings.TrimSpace(r.URL.Query().Get("to"))
+	if fromID == "" || toID == "" {
+		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "必须提供 from 与 to 版本编号", nil)
+		return
+	}
+	diff, err := s.DiffVersions(r.Context(), fromID, toID)
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "指定的产品版本不存在", nil)
+		return
+	}
+	if err != nil {
+		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, err.Error(), nil)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, diff)
+}
+
+func (s *Service) handleGetVersion(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ActorAuth(w, r); !ok {
+		return
+	}
+	pv, err := s.GetVersion(r.Context(), r.PathValue("id"))
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
+		return
+	}
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, pv)
+}
+
+func (s *Service) handleListEnvVersions(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	envID := r.PathValue("project")
+	items, err := s.ListVersions(r.Context(), envID, r.URL.Query().Get("product"), parseLimitParam(r, 50))
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+}
+
+func (s *Service) handleImportEnvV1(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var req ImportV1Request
+	if !httpx.DecodeLimit(w, r, &req, 1<<20) {
+		return
+	}
+	pv, err := s.ImportEnvLocalV1(r.Context(), r.PathValue("project"), req, actor.ID, actor.Name, actorSubjectType(r))
+	if err != nil {
+		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, err.Error(), nil)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, pv)
+}
+
+func (s *Service) handleGetEnvVersionScripts(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	view, err := s.GetVersionScriptsForEnv(r.Context(), r.PathValue("project"), r.PathValue("id"))
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
+		return
+	}
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, view)
+}
+
+func (s *Service) handleApproveEnvVersionScripts(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var req BatchApproveScriptsRequest
+	if r.Body != nil && r.ContentLength != 0 {
+		if !httpx.DecodeLimit(w, r, &req, 256<<10) {
+			return
+		}
+	}
+	view, err := s.BatchApproveVersionScripts(r.Context(), r.PathValue("project"), r.PathValue("id"), req, actor.ID, actor.Name, actorSubjectType(r))
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
+		return
+	}
+	if err != nil {
+		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, err.Error(), nil)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, view)
+}
+
+func (s *Service) handleRegisterEnvArtifacts(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	items, err := s.RegisterArtifactsIntoEnv(r.Context(), r.PathValue("project"), r.PathValue("id"), actor.ID, actor.Name, actorSubjectType(r))
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
+		return
+	}
+	if err != nil {
+		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, err.Error(), nil)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+}

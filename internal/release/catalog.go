@@ -74,7 +74,7 @@ CREATE INDEX IF NOT EXISTS catalog_config_versions_project_environment_name
 	ON config_versions (project_id, environment, name);
 `
 
-const maxArtifactBytes = maxReleasePayload
+const maxArtifactBytes = 128 << 20
 const maxConfigurationBytes = 1 << 20
 
 type CatalogNode struct {

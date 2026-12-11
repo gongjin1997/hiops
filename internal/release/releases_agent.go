@@ -10,9 +10,11 @@ import (
 	"errors"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
+	"io"
 	"log"
 	"mime"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -232,17 +234,50 @@ AND t.lease_hash=$5 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 		return
 	}
 	var body []byte
+	var storageKind, storageLocation string
+	var storedSize int64
+	var storedDigest string
 	readTx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err == nil {
 		defer readTx.Rollback()
 		err = store.WithEnvironmentTablesIfScoped(ctx, readTx, agent.Project, func() error {
-			return readTx.QueryRowContext(ctx, `SELECT body FROM software_artifacts WHERE id=$1 AND project_id=$2 AND artifact_type='release' AND octet_length(body)=$3`, artifact, agent.Project, size).Scan(&body)
+			return readTx.QueryRowContext(ctx, `SELECT coalesce(storage_kind,'inline'), coalesce(storage_location,''),
+ CASE WHEN storage_kind='inline' AND body IS NOT NULL THEN octet_length(body) ELSE size_bytes END,
+ lower(coalesce(digest,'')), CASE WHEN storage_kind='inline' THEN body ELSE NULL END
+ FROM software_artifacts WHERE id=$1 AND project_id=$2 AND artifact_type IN ('release','kitting','repository','manual_upload')`, artifact, agent.Project).
+				Scan(&storageKind, &storageLocation, &storedSize, &storedDigest, &body)
 		})
 		if err == nil {
 			_ = readTx.Commit()
 		}
 	}
-	if err != nil || ReleaseHash(body) != expected {
+	if err != nil || storedSize != size || (storedDigest != "" && storedDigest != strings.ToLower(expected)) {
+		httpx.Fail(w, http.StatusConflict, "制品内容与发布快照不一致")
+		return
+	}
+	if storageKind == "local" && storageLocation != "" {
+		localPath := strings.TrimPrefix(storageLocation, "file://")
+		f, oerr := os.Open(localPath)
+		if oerr != nil {
+			httpx.Fail(w, http.StatusConflict, "无法读取本地制品文件")
+			return
+		}
+		defer f.Close()
+		info, serr := f.Stat()
+		if serr != nil || !info.Mode().IsRegular() || info.Size() != size {
+			httpx.Fail(w, http.StatusConflict, "本地制品文件大小与发布快照不一致")
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "payload"}))
+		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+		w.WriteHeader(http.StatusOK)
+		buf := make([]byte, 256<<10)
+		_, _ = io.CopyBuffer(w, io.LimitReader(f, size), buf)
+		return
+	}
+	if int64(len(body)) != size || ReleaseHash(body) != expected {
 		httpx.Fail(w, http.StatusConflict, "制品内容与发布快照不一致")
 		return
 	}
