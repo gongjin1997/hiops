@@ -204,18 +204,22 @@ async function main() {
       payload,
     );
 
-    const upstreams = await req(P + "/gateway/upstreams");
-    const hasPlatformUpstream = all(upstreams).some((u) => u.alias === "platform");
-    if (!hasPlatformUpstream) {
-      await req(P + "/gateway/upstreams", "POST", {
-        alias: "platform",
-        name: "平台本机服务",
-        baseUrl: base,
-        timeoutMs: 10000,
-        healthCheckPath: "/healthz",
-        enabled: true,
-      });
-    }
+    const existingDefaults = await req("/system/integrations/upstream_defaults");
+    const defaultItems = Array.isArray(existingDefaults?.config?.items)
+      ? existingDefaults.config.items.filter((u) => u && u.alias !== "platform")
+      : [];
+    defaultItems.push({
+      alias: "platform",
+      name: "平台本机服务",
+      baseUrl: base,
+      timeoutMs: 10000,
+      healthCheckPath: "/healthz",
+      enabled: true,
+    });
+    await req("/system/integrations/upstream_defaults", "PUT", {
+      enabled: true,
+      config: { items: defaultItems },
+    });
 
     const rule = await req(P + "/gateway/rules", "POST", {
       name: "check-health",
