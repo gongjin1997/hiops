@@ -67,6 +67,31 @@ export interface BusinessMetricsReport {
   versionDistribution?: VersionDistributionItem[];
 }
 
+export interface CMDBDynamicGroup {
+  id?: string;
+  matchField?: string;
+  matchPattern?: string;
+  matchedHosts?: string[];
+  name?: string;
+}
+
+export interface CMDBModelItem {
+  code?: string;
+  description?: string;
+  groupName?: string;
+  id?: string;
+  name?: string;
+}
+
+export interface CMDBSystemAccount {
+  authType?: string;
+  hasCredential?: boolean;
+  id?: string;
+  /** @writeOnly */
+  password?: string;
+  username?: string;
+}
+
 export interface ChangePlanEnvelope {
   approvedDigest?: string;
   id?: string;
@@ -83,6 +108,18 @@ export interface CommandResult {
   message?: string;
   resourceId: string;
   status: string;
+}
+
+export interface ConfigCenterItem {
+  description?: string;
+  hasValue?: boolean;
+  id?: string;
+  key?: string;
+  labelId?: string;
+  /** @writeOnly */
+  secretValue?: string;
+  sensitive?: boolean;
+  value?: string;
 }
 
 export interface DeliveryAcceptanceReport {
@@ -241,6 +278,15 @@ export interface LoginRequest {
   username: string;
 }
 
+export interface MasterDataItem {
+  code?: string;
+  description?: string;
+  id?: string;
+  parentId?: string;
+  sourceName?: string;
+  sourceType?: string;
+}
+
 export interface NavigationItem {
   children?: NavigationItem[];
   code: string;
@@ -270,6 +316,16 @@ export interface PasswordChangeRequest {
   newPassword: string;
 }
 
+export interface PlatformUpgradeStatus {
+  candidateAvailable?: boolean;
+  candidateVersion?: string;
+  currentBuild?: string;
+  currentDigest?: string;
+  history?: Record<string, unknown>[];
+  schemaVersion?: number;
+  unresolvedLeftovers?: number;
+}
+
 export interface PrecheckRun {
   envId: string;
   failedCount?: number;
@@ -293,6 +349,30 @@ export interface ProductVersion {
   scope: "platform" | "env_local";
   signedVerified?: boolean;
   version: string;
+}
+
+export interface SaltInspectionReport {
+  envId?: string;
+  inspectedAt?: string;
+  managedFiles?: number;
+  masterFindings?: Record<string, unknown>[];
+  nodeFindings?: Record<string, unknown>[];
+  onlineNodes?: number;
+  saltBindings?: number;
+  saltMasters?: number;
+  totalNodes?: number;
+}
+
+export interface SaltMasterView {
+  address?: string;
+  endpoint?: string;
+  hasPassword?: boolean;
+  id?: number;
+  /** @writeOnly */
+  password?: string;
+  running?: string;
+  status?: string;
+  username?: string;
 }
 
 export interface SitePlanView {
@@ -486,6 +566,66 @@ export interface APIPaths {
   };
   "/environments/{project}/checks/{checkId}/run": {
     post: { operationId: "postEnvironmentsProjectChecksCheckIdRun"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/cmdb/dynamic-groups": {
+    get: { operationId: "getEnvironmentsProjectCmdbDynamicGroups"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsProjectCmdbDynamicGroups"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/cmdb/dynamic-groups/{id}": {
+    delete: { operationId: "deleteEnvironmentsProjectCmdbDynamicGroupsId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsProjectCmdbDynamicGroupsId"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/cmdb/models": {
+    get: { operationId: "getEnvironmentsProjectCmdbModels"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsProjectCmdbModels"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/cmdb/models/{id}": {
+    delete: { operationId: "deleteEnvironmentsProjectCmdbModelsId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsProjectCmdbModelsId"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/cmdb/processes": {
+    get: { operationId: "getEnvironmentsProjectCmdbProcesses"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsProjectCmdbProcesses"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/cmdb/processes/{id}": {
+    delete: { operationId: "deleteEnvironmentsProjectCmdbProcessesId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsProjectCmdbProcessesId"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/cmdb/system-accounts": {
+    get: { operationId: "getEnvironmentsProjectCmdbSystemAccounts"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsProjectCmdbSystemAccounts"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/cmdb/system-accounts/{id}": {
+    delete: { operationId: "deleteEnvironmentsProjectCmdbSystemAccountsId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsProjectCmdbSystemAccountsId"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/cmdb/topology": {
+    get: { operationId: "getEnvironmentsProjectCmdbTopology"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsProjectCmdbTopology"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/cmdb/topology/{id}": {
+    delete: { operationId: "deleteEnvironmentsProjectCmdbTopologyId"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/config-center/items": {
+    get: { operationId: "getEnvironmentsProjectConfigCenterItems"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsProjectConfigCenterItems"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/config-center/items/{id}": {
+    delete: { operationId: "deleteEnvironmentsProjectConfigCenterItemsId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsProjectConfigCenterItemsId"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/config-center/items/{id}/history": {
+    get: { operationId: "getEnvironmentsProjectConfigCenterItemsIdHistory"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/config-center/items/{id}/reveal": {
+    post: { operationId: "postEnvironmentsProjectConfigCenterItemsIdReveal"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/config-center/labels": {
+    get: { operationId: "getEnvironmentsProjectConfigCenterLabels"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsProjectConfigCenterLabels"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/config-center/labels/{id}": {
+    delete: { operationId: "deleteEnvironmentsProjectConfigCenterLabelsId"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/config-files/fetch": {
     get: { operationId: "getEnvironmentsProjectConfigFilesFetch"; scope: "environment"; error: ErrorEnvelope };
@@ -723,6 +863,14 @@ export interface APIPaths {
   "/environments/{project}/k8s/workloads/{name}/live-spec": {
     get: { operationId: "getK8sLiveWorkloadSpec"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/master-data": {
+    get: { operationId: "getEnvironmentsProjectMasterData"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsProjectMasterData"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/master-data/{id}": {
+    delete: { operationId: "deleteEnvironmentsProjectMasterDataId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsProjectMasterDataId"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/members": {
     get: { operationId: "getEnvironmentsProjectMembers"; scope: "environment"; error: ErrorEnvelope };
   };
@@ -891,6 +1039,26 @@ export interface APIPaths {
   "/environments/{project}/releases/{release}/rollback": {
     post: { operationId: "postEnvironmentsProjectReleasesReleaseRollback"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/salt/bindings": {
+    delete: { operationId: "deleteEnvironmentsProjectSaltBindings"; scope: "environment"; error: ErrorEnvelope };
+    get: { operationId: "getEnvironmentsProjectSaltBindings"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsProjectSaltBindings"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/salt/inspect": {
+    post: { operationId: "postEnvironmentsProjectSaltInspect"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/salt/managed-files": {
+    delete: { operationId: "deleteEnvironmentsProjectSaltManagedFiles"; scope: "environment"; error: ErrorEnvelope };
+    get: { operationId: "getEnvironmentsProjectSaltManagedFiles"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsProjectSaltManagedFiles"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/salt/masters": {
+    get: { operationId: "getEnvironmentsProjectSaltMasters"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsProjectSaltMasters"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/salt/masters/{id}": {
+    delete: { operationId: "deleteEnvironmentsProjectSaltMastersId"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/schedules": {
     get: { operationId: "getEnvironmentsProjectSchedules"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectSchedules"; scope: "environment"; error: ErrorEnvelope };
@@ -1012,6 +1180,9 @@ export interface APIPaths {
   };
   "/me/password": {
     post: { operationId: "postMePassword"; scope: "authenticated"; error: ErrorEnvelope };
+  };
+  "/me/permissions": {
+    get: { operationId: "getMePermissions"; scope: "authenticated"; error: ErrorEnvelope };
   };
   "/me/sessions": {
     get: { operationId: "getMeSessions"; scope: "authenticated"; error: ErrorEnvelope };
@@ -1270,6 +1441,19 @@ export interface APIPaths {
   };
   "/system/upgrade-leftovers/{id}/resolve": {
     post: { operationId: "postSystemUpgradeLeftoversIdResolve"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/upgrades": {
+    get: { operationId: "getSystemUpgrades"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/upgrades/actions/start": {
+    post: { operationId: "postSystemUpgradesActionsStart"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/upgrades/{id}": {
+    delete: { operationId: "deleteSystemUpgradesId"; scope: "platform"; error: ErrorEnvelope };
+    get: { operationId: "getSystemUpgradesId"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/upgrades/{id}/actions/confirm": {
+    post: { operationId: "postSystemUpgradesIdActionsConfirm"; scope: "platform"; error: ErrorEnvelope };
   };
   "/ui/header/apps": {
     get: { operationId: "getUiHeaderApps"; scope: "authenticated"; error: ErrorEnvelope };

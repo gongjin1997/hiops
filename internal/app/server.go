@@ -15,6 +15,7 @@ import (
 	"hiops/internal/approval"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb"
+	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/collect"
 	"hiops/internal/cmdb/saltscan"
 	"hiops/internal/configcenter"
@@ -45,6 +46,7 @@ import (
 	"hiops/internal/iam/perm"
 	"hiops/internal/node"
 	"hiops/internal/node/enroll"
+	"hiops/internal/node/saltapi"
 	"hiops/internal/node/saltjob"
 	"hiops/internal/objectstore"
 	"hiops/internal/observe"
@@ -1318,6 +1320,38 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 		Actor:            iamSvc.Actor,
 		RegisterDeclared: s.registerDeclared,
 	}.RegisterRoutes(m)
+	s.UpgradeService().RegisterV1Routes(m, s.routes, legacyAPIV1Prefix)
+	openEnvDB := func(ctx context.Context, envID string) (*sql.DB, string, error) {
+		target, err := s.platformServer().OpenEnvironment(ctx, envID)
+		if err != nil {
+			return nil, "", err
+		}
+		return target.DB, target.LegacyAppID(), nil
+	}
+	catalog.V1API{
+		ControlDB:         s.DB,
+		CredentialKey:     s.options.Delivery.CredentialKey,
+		Routes:            s.routes,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		ProjectAuth:       iamSvc.Project,
+		OpenEnvDB:         openEnvDB,
+	}.RegisterRoutes(m)
+	configcenter.V1API{
+		ControlDB:         s.DB,
+		CredentialKey:     s.options.Delivery.CredentialKey,
+		Routes:            s.routes,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		ProjectAuth:       iamSvc.Project,
+		OpenEnvDB:         openEnvDB,
+	}.RegisterRoutes(m)
+	saltapi.NewService(saltapi.Options{
+		ControlDB:         s.DB,
+		CredentialKey:     s.options.Delivery.CredentialKey,
+		Routes:            s.routes,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		ProjectAuth:       iamSvc.Project,
+		OpenEnvDB:         openEnvDB,
+	}).RegisterRoutes(m)
 	s.StackOpsService().RegisterRoutes(m)
 	execSvc := s.ExecutionService()
 	execSvc.RegisterRoutes(m)

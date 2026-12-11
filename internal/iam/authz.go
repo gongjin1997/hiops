@@ -585,7 +585,7 @@ func isSecurityGateExemptRoute(pattern string) bool {
 	switch pattern {
 	case "/bootstrap", "/login", "/logout", "/session",
 		"/account/password", "/account/revoke",
-		"/me", "/me/password", "/me/navigation",
+		"/me", "/me/password", "/me/navigation", "/me/permissions",
 		"/me/mfa", "/me/mfa/setup", "/me/mfa/enable", "/me/mfa/disable",
 		"/me/sessions", "/me/sessions/{session}",
 		"/ui/header/user", "/ui/header/apps":
