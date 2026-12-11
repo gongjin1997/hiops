@@ -307,3 +307,29 @@ Hand Infra OPS 业务评审（二）：P0 至 P4 按交付主线复盘，P5 优�
 1. 问题 25 至 27 的整改用例 5 个，全部通过（第三节）。
 2. 临时测试（internal/app/test 下，跑完已删）：工程在部署进行中被置为成功、结束后仍能发起部署，输出见问题 39。
 3. 其余结论来自代码与文档审读，行号按 98aa6d6。
+
+======================================================================
+八、补充：main 618f2ea 复审（本文写完后合入）
+======================================================================
+1. 改动：节点侧服务检查的下发（internal/delivery/engineering/checks.go 的 DispatchNodeServiceCheckTx）
+   先取环境级写锁（store.LockReleaseProject，事务级 advisory 锁，键是“hiops:release:project:环境”），
+   再由 ResolveHostChannelsTx 对 node_agents 加 FOR SHARE（internal/exec/resolve.go:52），
+   与节点生命周期等路径“环境锁 → 节点行”的顺序一致（如 internal/node/node_lifecycle.go:71），
+   消除了 Agent 与 Salt 混合检查时和节点心跳的死锁。
+   判断：修复正确，接受。小问题：新加的注释说与 ReleaseAgentTx 的顺序一致，代码里没有这个函数，应改成实际的路径名。
+2. 业务影响：同一环境里，节点侧检查的下发与部署受理、发布、编排、节点接入在这把锁上串行。
+   每次下发的事务很短，服务全量调测（几十个服务）只是排队，不会失败，现阶段可以接受。
+3. 它再次说明第三节余留 a 和问题 37：锁的顺序靠约定维持。
+   - 环境锁在 node、flow、ops、deploy、delivery、environment 等包里有 43 处调用，
+     新增任何碰节点行的路径都要记得先取它，否则死锁只在并发下出现，这次就是这样。
+   - 顺序反过来的地方用 try 锁绕开：节点轮询先锁了节点行，再 pg_try_advisory_xact_lock 取环境锁，
+     取不到就返回“没有工作”（internal/ops/basic_operations_agent.go:271、
+     internal/deploy/transport/component_file_model.go:498）。环境锁被长事务占住时，节点会空转几轮。
+   - 落到 P5-15：执行内核在一处定义锁的顺序（执行行 → 目标锁 → 节点行），步骤执行器自己不取锁；
+     P5-14 场景 ④ 加一条并发用例：同一环境同时做全量调测、节点心跳和一次发布，不出现死锁（40P01）、不超时。
+4. scripts/verify 改为 go test -p 1，各包串行跑，用来避开跨包的锁争用。
+   - 原因：各包的测试共用一个数据库，只按测试分 schema（internal/testkit/postgres.go），
+     advisory 锁的键按数据库计，环境名相同的测试会互相等锁。
+   - -p 1 掩盖了问题，没有隔离它；加上 -race -count=2，verify 会明显变慢。
+   - 建议：testkit 按包建独立数据库（或测试用的环境名带随机后缀），之后去掉 -p 1；
+     P5-14 的样例产品夹具从一开始就用随机环境名。
