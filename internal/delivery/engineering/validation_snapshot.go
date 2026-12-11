@@ -11,7 +11,9 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/delivery/wire"
+	"hiops/internal/httpx"
 	"hiops/internal/keyring"
+	"hiops/internal/ops"
 	"hiops/internal/store"
 )
 
@@ -33,10 +35,10 @@ INSERT INTO ` + store.LegacyTablePrefix + `engineering_snapshot_key(singleton,ma
 const validationInstallationKey = keyring.WorkInputInstallationKey
 
 func (s *Service) validationBinding(project, template, acceptance, actor string) string {
-	return strings.Join([]string{"engineering-validation-v1", s.legacyProject(), s.legacyAppID(), project, template, acceptance, actor}, "\x00")
+	return strings.Join([]string{"engineering-validation-v1", s.LegacyProject(), s.LegacyAppID(), project, template, acceptance, actor}, "\x00")
 }
 
-func (s *Service) capturedValidationInputs(ctx context.Context, job engineeringTemplateWork) (wire.TemplateServiceSnapshot, error) {
+func (s *Service) CapturedValidationInputs(ctx context.Context, job engineeringTemplateWork) (wire.TemplateServiceSnapshot, error) {
 	if len(job.snapshot) == 0 {
 		return nil, errors.New("模板校验快照为空")
 	}
@@ -46,26 +48,26 @@ func (s *Service) capturedValidationInputs(ctx context.Context, job engineeringT
 		return nil, errors.New("不支持的模板校验快照格式")
 	}
 	if errors.Is(err, keyring.ErrCredentialKey) {
-		return nil, basicInvalid("无法读取本次校验的参数快照")
+		return nil, ops.BasicInvalid("无法读取本次校验的参数快照")
 	}
 	if err != nil {
 		return nil, err
 	}
 	var inputs wire.TemplateServiceSnapshot
 	if err := json.Unmarshal([]byte(raw), &inputs); err != nil || inputs == nil {
-		return nil, basicInvalid("本次校验的参数快照无效")
+		return nil, ops.BasicInvalid("本次校验的参数快照无效")
 	}
 	return inputs, nil
 }
 
 // The progress row is locked by the caller. A concurrent worker can claim a
 // pending row, but cannot publish a terminal receipt without that same lock.
-func (s *Service) captureValidationWork(ctx context.Context, tx *sql.Tx, project, actor string, rows []portalInput) error {
+func (s *Service) captureValidationWork(ctx context.Context, tx *sql.Tx, project, actor string, rows []httpx.PortalInput) error {
 	mappings := make([]string, 0, len(rows))
 	for _, row := range rows {
-		mappings = append(mappings, portalText(row, "mapping"))
+		mappings = append(mappings, httpx.PortalText(row, "mapping"))
 	}
-	inputs, err := s.CaptureTemplateServiceParameters(ctx, tx, s.legacyAppID(), mappings)
+	inputs, err := s.CaptureTemplateServiceParameters(ctx, tx, s.LegacyAppID(), mappings)
 	if err != nil {
 		return err
 	}
@@ -87,12 +89,12 @@ func (s *Service) captureValidationWork(ctx context.Context, tx *sql.Tx, project
 		ids, acceptances, metadata := make([]string, len(chunk)), make([]string, len(chunk)), make([]string, len(chunk))
 		sealed := make(pq.ByteaArray, len(chunk))
 		for i, row := range chunk {
-			id, acceptance := portalText(row, "id"), uid()
-			input, err := key.Seal(s.validationBinding(project, id, acceptance, actor), encoded[portalText(row, "mapping")])
+			id, acceptance := httpx.PortalText(row, "id"), store.UID()
+			input, err := key.Seal(s.validationBinding(project, id, acceptance, actor), encoded[httpx.PortalText(row, "mapping")])
 			if err != nil {
-				return basicInvalid("无法保存本次校验的参数快照")
+				return ops.BasicInvalid("无法保存本次校验的参数快照")
 			}
-			meta := portalInput{}
+			meta := httpx.PortalInput{}
 			for _, field := range []string{"id", "name", "version", "appid", "deployType", "templateType", "mapping"} {
 				if v, ok := row[field]; ok {
 					meta[field] = v

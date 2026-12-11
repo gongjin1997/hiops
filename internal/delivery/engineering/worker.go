@@ -12,6 +12,9 @@ import (
 
 	"hiops/internal/approval"
 	"hiops/internal/deploy"
+	"hiops/internal/iam"
+	"hiops/internal/release"
+	"hiops/internal/store"
 )
 
 // ReliabilitySchema adds configurable service deploy timeout, the "unconfirmed"
@@ -72,7 +75,7 @@ type engineeringItem struct {
 	run, project, actor, stage, level, runState, service, state string
 	stop, expired                                               bool
 	errorCount                                                  int
-	config, receipt                                             portalInput
+	config, receipt                                             httpx.PortalInput
 }
 
 func readEngineeringItem(ctx context.Context, tx *sql.Tx) (engineeringItem, error) {
@@ -91,10 +94,13 @@ func readEngineeringItem(ctx context.Context, tx *sql.Tx) (engineeringItem, erro
 	}
 	return i, err
 }
-func mapField(row portalInput, key string) portalInput { v, _ := row[key].(map[string]any); return v }
+func mapField(row httpx.PortalInput, key string) httpx.PortalInput {
+	v, _ := row[key].(map[string]any)
+	return v
+}
 
 func (s *Service) runtimeDeliveryScope(item engineeringItem) deploy.DeliveryRuntimeScope {
-	action := portalText(item.config, "runtimeWriteAction")
+	action := httpx.PortalText(item.config, "runtimeWriteAction")
 	path := engineeringAPI + "/start/" + item.stage
 	validAction := action == path+"/single" || action == path+"/batch" ||
 		item.stage == "deploy" && (action == engineeringServiceAPI+"/retry" || action == engineeringServiceAPI+"/retry/batch") ||
@@ -104,12 +110,12 @@ func (s *Service) runtimeDeliveryScope(item engineeringItem) deploy.DeliveryRunt
 		return deploy.DeliveryRuntimeScope{}
 	}
 	return deploy.DeliveryRuntimeScope{
-		IACInstallMinion: s.iacInstallMinionBackend(),
-		IACAgent:         s.iacAgentBackend(),
+		IACInstallMinion: s.IACInstallMinionBackend(),
+		IACAgent:         s.IACAgentBackend(),
 		Provider:         s.AppDeploy, Action: action, CredentialKey: s.Delivery.CredentialKey,
-		Authorize: s.authorizeRuntimeGlobalWrite, Environment: s.legacyProject(), EnvironmentApp: s.legacyAppID(), AuthorizeDefaults: s.authorizeParameterDefaults,
-		AuthorizeDeploymentDictionary: s.authorizeDeploymentDictionary,
-		AuthorizeProtectedDefaults:    s.authorizeProtectedParameterDefaults, AuthorizeStackDeploy: s.authorizeDeploymentAction,
+		Authorize: s.AuthorizeRuntimeGlobalWrite, Environment: s.LegacyProject(), EnvironmentApp: s.LegacyAppID(), AuthorizeDefaults: s.AuthorizeParameterDefaults,
+		AuthorizeDeploymentDictionary: s.AuthorizeDeploymentDictionary,
+		AuthorizeProtectedDefaults:    s.AuthorizeProtectedParameterDefaults, AuthorizeStackDeploy: s.AuthorizeDeploymentAction,
 	}
 }
 
@@ -138,7 +144,7 @@ func truncateEngineeringError(s string) string {
 	return s[:997] + "..."
 }
 
-func (s *Service) processEngineering(ctx context.Context) (bool, error) {
+func (s *Service) ProcessEngineering(ctx context.Context) (bool, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -205,14 +211,14 @@ func (s *Service) recordEngineeringItemError(ctx context.Context, item engineeri
 			item.project, item.run, item.service, newCount, detail)
 		receipt := item.receipt
 		if receipt == nil {
-			receipt = portalInput{}
+			receipt = httpx.PortalInput{}
 		}
 		receipt["unconfirmed"] = true
 		receipt["manualIntervention"] = true
 		if _, err := tx.ExecContext(ctx, `UPDATE delivery_engineering_items
  SET state='unconfirmed', error_count=$3, last_error=$4, detail=$5, receipt=$6,
      due=clock_timestamp()+interval '1 hour'
- WHERE run_id=$1 AND service=$2`, item.run, item.service, newCount, errMsg, detail, marshalEngineering(receipt)); err != nil {
+ WHERE run_id=$1 AND service=$2`, item.run, item.service, newCount, errMsg, detail, Marshal(receipt)); err != nil {
 			return err
 		}
 		if item.stage != "" {
@@ -251,14 +257,14 @@ func (s *Service) executeEngineeringItem(ctx context.Context, tx *sql.Tx, item e
 	if item.state == "watch" || item.state == "unconfirmed" {
 		return s.watchEngineering(ctx, tx, item)
 	}
-	if e := authorizeChange(ctx, tx, s.legacyProject(), item.actor, "operator"); e != nil {
+	if e := release.AuthorizeChange(ctx, tx, s.LegacyProject(), item.actor, "operator"); e != nil {
 		err = s.completeEngineering(ctx, tx, item, "fail", "提交人的环境权限已经撤销", nil)
 		if err != nil {
 			return false, err
 		}
 		return true, tx.Commit()
 	}
-	if err = allowDeploy(ctx, tx, s.legacyProject(), portalText(item.config, "app"), item.actor); err != nil {
+	if err = iam.AllowDeploy(ctx, tx, s.LegacyProject(), httpx.PortalText(item.config, "app"), item.actor); err != nil {
 		err = s.completeEngineering(ctx, tx, item, "fail", "提交人的应用部署权限已经撤销", nil)
 		if err != nil {
 			return false, err
@@ -269,60 +275,60 @@ func (s *Service) executeEngineeringItem(ctx context.Context, tx *sql.Tx, item e
 		return s.checkEngineering(ctx, tx, item)
 	}
 	params := mapField(item.config, "params")
-	deployMode := strings.ToLower(strings.TrimSpace(portalText(params, "deployMode")))
+	deployMode := strings.ToLower(strings.TrimSpace(httpx.PortalText(params, "deployMode")))
 	native := mapField(params, "goRelease")
 	if deployMode == "release" || (deployMode == "" && native != nil) {
 		if native == nil {
 			return s.failEngineering(ctx, tx, item, "按发布部署的服务缺少 goRelease 配置")
 		}
 		blob, _ := json.Marshal(native)
-		var input releaseInput
+		var input release.ReleaseInput
 		if json.Unmarshal(blob, &input) != nil || input.ArtifactID == "" || input.ConfigVersionID == "" || input.Environment == "" || len(input.NodeIDs) == 0 {
 			return s.failEngineering(ctx, tx, item, "Go 发布缺少制品、配置版本、部署目标或节点")
 		}
 		if input.Name == "" {
-			input.Name = portalText(item.config, "name")
+			input.Name = httpx.PortalText(item.config, "name")
 		}
 		if input.Application == "" {
-			input.Application = portalText(item.config, "app")
+			input.Application = httpx.PortalText(item.config, "app")
 		}
 		if _, err = tx.ExecContext(ctx, "SAVEPOINT reserve_native"); err != nil {
 			return false, err
 		}
-		id, _, e := s.reserveRelease(ctx, tx, s.legacyProject(), item.actor, "delivery:"+item.run+":"+item.service, tokenDigest(string(blob)), input)
+		id, _, e := s.ReserveRelease(ctx, tx, s.LegacyProject(), item.actor, "delivery:"+item.run+":"+item.service, store.TokenDigest(string(blob)), input)
 		if e != nil {
 			if _, err = tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT reserve_native"); err != nil {
 				return false, err
 			}
 			return s.failEngineering(ctx, tx, item, "Go 发布未获准或绑定的制品和节点不可用")
 		}
-		err = s.scheduleEngineeringWatch(ctx, tx, item, portalInput{"provider": httpx.LegacyWatchProvider, "releaseId": id}, "节点发布已登记")
+		err = s.scheduleEngineeringWatch(ctx, tx, item, httpx.PortalInput{"provider": httpx.LegacyWatchProvider, "releaseId": id}, "节点发布已登记")
 		if err != nil {
 			return false, err
 		}
 		return true, tx.Commit()
 	}
-	targetEnv := strings.TrimSpace(portalText(params, "targetEnvironment"))
+	targetEnv := strings.TrimSpace(httpx.PortalText(params, "targetEnvironment"))
 	if targetEnv == "" {
-		targetEnv = strings.TrimSpace(portalText(params, "environment"))
+		targetEnv = strings.TrimSpace(httpx.PortalText(params, "environment"))
 	}
-	changePlanID := strings.TrimSpace(portalText(params, "changePlanId"))
-	switch strings.ToLower(portalText(item.config, "kind")) {
+	changePlanID := strings.TrimSpace(httpx.PortalText(params, "changePlanId"))
+	switch strings.ToLower(httpx.PortalText(item.config, "kind")) {
 	case "appdeploy":
 		values := splitEngineeringInput(params["serviceConfig"])
 		app := historicalText(params, "appid", "appId")
 		if app == "" {
-			app = s.legacyAppID()
+			app = s.LegacyAppID()
 		}
-		if app != s.legacyAppID() && app != portalText(item.config, "app") {
+		if app != s.LegacyAppID() && app != httpx.PortalText(item.config, "app") {
 			return s.failEngineering(ctx, tx, item, "模板参数不属于已登记应用")
 		}
-		model := portalText(params, "id")
+		model := httpx.PortalText(params, "id")
 		if model == "" {
-			model = portalText(item.config, "model")
+			model = httpx.PortalText(item.config, "model")
 		}
-		name := portalText(item.config, "name")
-		region := portalText(params, "regions")
+		name := httpx.PortalText(item.config, "name")
+		region := httpx.PortalText(params, "regions")
 		if region == "" {
 			region = app
 		}
@@ -337,7 +343,7 @@ func (s *Service) executeEngineeringItem(ctx context.Context, tx *sql.Tx, item e
 		runtime.ChangePlanID = changePlanID
 		runtime.DeployTimeoutSeconds = engineeringDeployTimeoutSeconds(item.config)
 		runtime.AuthorizeProtectedTarget = func(callCtx context.Context, _ *sql.Tx, declaredTarget, cid string, hosts []string, allowEmptyHosts, hasDynamicHosts bool) (string, string, error) {
-			return approval.EnforceProtectedTargetHosts(callCtx, s.controlDB(), s.legacyProject(), declaredTarget, cid, hosts, allowEmptyHosts, hasDynamicHosts)
+			return approval.EnforceProtectedTargetHosts(callCtx, s.controlDB(), s.LegacyProject(), declaredTarget, cid, hosts, allowEmptyHosts, hasDynamicHosts)
 		}
 		if runtime.Action != "" {
 			runtime.ModelFileApproval, err = s.openEngineeringFileApproval(ctx, tx, item)
@@ -348,14 +354,14 @@ func (s *Service) executeEngineeringItem(ctx context.Context, tx *sql.Tx, item e
 				if _, e = tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT invoke_model"); e != nil {
 					return false, e
 				}
-				var denied *releaseError
+				var denied *httpx.ReleaseError
 				if errors.As(err, &denied) {
 					return s.failEngineering(ctx, tx, item, denied.Message)
 				}
 				return false, err
 			}
 		}
-		if strings.EqualFold(portalText(params, "templateType"), "groupModel") {
+		if strings.EqualFold(httpx.PortalText(params, "templateType"), "groupModel") {
 			provider, templateType = "appDeployGroup", "groupModel"
 			id, status, e = deploy.RunDeliveryGroupWithRuntime(ctx, tx, app, item.actor, model, name+"-"+item.run, values, runtime)
 		} else {
@@ -367,7 +373,7 @@ func (s *Service) executeEngineeringItem(ctx context.Context, tx *sql.Tx, item e
 			}
 			return s.failEngineering(ctx, tx, item, "应用模板执行失败："+e.Error())
 		}
-		receipt := portalInput{"provider": provider, "appId": app, "appid": app, "templateType": templateType}
+		receipt := httpx.PortalInput{"provider": provider, "appId": app, "appid": app, "templateType": templateType}
 		if provider == "appDeployGroup" {
 			receipt["id"] = id
 		} else {
@@ -390,27 +396,27 @@ func (s *Service) executeEngineeringItem(ctx context.Context, tx *sql.Tx, item e
 		return s.failEngineering(ctx, tx, item, "该服务没有适用的部署执行器")
 	}
 }
-func marshalEngineering(v any) string { b, _ := json.Marshal(v); return string(b) }
+func Marshal(v any) string { b, _ := json.Marshal(v); return string(b) }
 func (s *Service) failEngineering(ctx context.Context, tx *sql.Tx, i engineeringItem, message string) (bool, error) {
 	if e := s.completeEngineering(ctx, tx, i, "fail", message, i.receipt); e != nil {
 		return false, e
 	}
 	return true, tx.Commit()
 }
-func engineeringDeployTimeoutSeconds(inputs portalInput) int64 {
+func engineeringDeployTimeoutSeconds(inputs httpx.PortalInput) int64 {
 	if t := engineeringStageSeconds(inputs, "deploy", "timeout"); t >= 1 && t <= 604800 {
 		return t
 	}
 	params := mapField(inputs, "params")
 	for _, key := range []string{"deployTimeout", "timeOut", "timeout"} {
-		if t := engineeringInt(params[key]); t >= 1 && t <= 604800 {
+		if t := Int(params[key]); t >= 1 && t <= 604800 {
 			return t
 		}
 	}
 	return 3600
 }
 
-func (s *Service) scheduleEngineeringWatch(ctx context.Context, tx *sql.Tx, i engineeringItem, receipt portalInput, message string) error {
+func (s *Service) scheduleEngineeringWatch(ctx context.Context, tx *sql.Tx, i engineeringItem, receipt httpx.PortalInput, message string) error {
 	interval := engineeringPollSeconds(i)
 	var timeout int64
 	if i.stage == "deploy" {
@@ -428,13 +434,13 @@ func (s *Service) scheduleEngineeringWatch(ctx context.Context, tx *sql.Tx, i en
 		timeout = 3600
 	}
 	_, e := tx.ExecContext(ctx, `UPDATE delivery_engineering_items SET state='watch',due=clock_timestamp()+make_interval(secs=>$6::double precision),
- deadline=coalesce(deadline,clock_timestamp()+make_interval(secs=>$5::double precision)),receipt=$3,detail=$4,error_count=0,last_error='' WHERE run_id=$1 AND service=$2`, i.run, i.service, marshalEngineering(receipt), message, timeout, interval)
+ deadline=coalesce(deadline,clock_timestamp()+make_interval(secs=>$5::double precision)),receipt=$3,detail=$4,error_count=0,last_error='' WHERE run_id=$1 AND service=$2`, i.run, i.service, Marshal(receipt), message, timeout, interval)
 	if e != nil {
 		return e
 	}
 	return writeEngineeringLog(ctx, tx, i.service, i.stage, "run", message, i.actor, receipt)
 }
-func (s *Service) completeEngineering(ctx context.Context, tx *sql.Tx, i engineeringItem, state, message string, receipt portalInput) error {
+func (s *Service) completeEngineering(ctx context.Context, tx *sql.Tx, i engineeringItem, state, message string, receipt httpx.PortalInput) error {
 	out := state
 	if state == "success" && i.stop && i.level != "M3" && i.runState != "cancelling" {
 		var next bool
@@ -446,9 +452,9 @@ func (s *Service) completeEngineering(ctx context.Context, tx *sql.Tx, i enginee
 		}
 	}
 	if receipt == nil {
-		receipt = portalInput{}
+		receipt = httpx.PortalInput{}
 	}
-	if _, e := tx.ExecContext(ctx, "UPDATE delivery_engineering_items SET state=$3,detail=$4,receipt=$5,error_count=0,last_error='' WHERE run_id=$1 AND service=$2", i.run, i.service, out, message, marshalEngineering(receipt)); e != nil {
+	if _, e := tx.ExecContext(ctx, "UPDATE delivery_engineering_items SET state=$3,detail=$4,receipt=$5,error_count=0,last_error='' WHERE run_id=$1 AND service=$2", i.run, i.service, out, message, Marshal(receipt)); e != nil {
 		return e
 	}
 	if e := writeEngineeringLog(ctx, tx, i.service, i.stage, state, message, i.actor, receipt); e != nil {
@@ -493,7 +499,7 @@ func (s *Service) watchEngineering(ctx context.Context, tx *sql.Tx, i engineerin
 	// An unconfirmed item with no external provider receipt (e.g. dispatch crash
 	// before receipt registration) must stay unconfirmed until manually reconciled
 	// rather than being auto-failed.
-	if i.state == "unconfirmed" && portalText(i.receipt, "provider") == "" {
+	if i.state == "unconfirmed" && httpx.PortalText(i.receipt, "provider") == "" {
 		_, e := tx.ExecContext(ctx, "UPDATE delivery_engineering_items SET due=clock_timestamp()+interval '60 seconds' WHERE run_id=$1 AND service=$2", i.run, i.service)
 		if e != nil {
 			return false, e
@@ -526,12 +532,12 @@ func (s *Service) watchEngineering(ctx context.Context, tx *sql.Tx, i engineerin
 	}
 	if i.state == "unconfirmed" {
 		if i.receipt == nil {
-			i.receipt = portalInput{}
+			i.receipt = httpx.PortalInput{}
 		}
 		delete(i.receipt, "unconfirmed")
 		i.receipt["reconciled"] = true
 	}
-	if i.runState == "cancelling" && state == "fail" && portalText(i.receipt, "localCancelled") == "true" {
+	if i.runState == "cancelling" && state == "fail" && httpx.PortalText(i.receipt, "localCancelled") == "true" {
 		state, message = "cancel", "工程已取消在途本地部署作业"
 	}
 	e = s.advanceEngineeringCheck(ctx, tx, i, state, message)
@@ -551,13 +557,13 @@ func (s *Service) expireEngineeringWatch(ctx context.Context, tx *sql.Tx, i engi
 // the underlying job/release always writes back cleanly (方案 3.8, 问题 25).
 func (s *Service) markEngineeringUnconfirmed(ctx context.Context, tx *sql.Tx, i engineeringItem, message string) (bool, error) {
 	if i.receipt == nil {
-		i.receipt = portalInput{}
+		i.receipt = httpx.PortalInput{}
 	}
 	i.receipt["unconfirmed"] = true
 	interval := engineeringPollSeconds(i)
 	if _, e := tx.ExecContext(ctx, `UPDATE delivery_engineering_items
  SET state='unconfirmed',due=clock_timestamp()+make_interval(secs=>$5::double precision),receipt=$3,detail=$4
- WHERE run_id=$1 AND service=$2`, i.run, i.service, marshalEngineering(i.receipt), message, interval); e != nil {
+ WHERE run_id=$1 AND service=$2`, i.run, i.service, Marshal(i.receipt), message, interval); e != nil {
 		return false, e
 	}
 	if e := writeEngineeringLog(ctx, tx, i.service, i.stage, "unconfirmed", message, i.actor, i.receipt); e != nil {
@@ -566,13 +572,13 @@ func (s *Service) markEngineeringUnconfirmed(ctx context.Context, tx *sql.Tx, i 
 	return true, tx.Commit()
 }
 
-func (s *Service) engineeringReceipt(ctx context.Context, tx *sql.Tx, receipt portalInput) (string, string, error) {
-	return s.engineeringReceiptForEnv(ctx, tx, s.legacyProject(), s.legacyAppID(), receipt)
+func (s *Service) engineeringReceipt(ctx context.Context, tx *sql.Tx, receipt httpx.PortalInput) (string, string, error) {
+	return s.engineeringReceiptForEnv(ctx, tx, s.LegacyProject(), s.LegacyAppID(), receipt)
 }
 
-func (s *Service) engineeringReceiptForEnv(ctx context.Context, tx *sql.Tx, project, defaultApp string, receipt portalInput) (string, string, error) {
+func (s *Service) engineeringReceiptForEnv(ctx context.Context, tx *sql.Tx, project, defaultApp string, receipt httpx.PortalInput) (string, string, error) {
 	var status string
-	switch portalText(receipt, "provider") {
+	switch httpx.PortalText(receipt, "provider") {
 	case "service_check":
 		return s.watchEngineeringServiceChecks(ctx, tx, receipt)
 	case "checks":
@@ -596,17 +602,17 @@ func (s *Service) engineeringReceiptForEnv(ctx context.Context, tx *sql.Tx, proj
 		}
 		return "success", "全部检查已完成", nil
 	case httpx.LegacyWatchProvider:
-		e := tx.QueryRowContext(ctx, "SELECT status FROM release_records WHERE id=$1 AND project_id=$2", portalText(receipt, "releaseId"), project).Scan(&status)
+		e := tx.QueryRowContext(ctx, "SELECT status FROM release_records WHERE id=$1 AND project_id=$2", httpx.PortalText(receipt, "releaseId"), project).Scan(&status)
 		if e != nil {
 			return "", "", e
 		}
 	case "appDeploy", "appDeployGroup":
-		app := portalText(receipt, "appId")
+		app := httpx.PortalText(receipt, "appId")
 		if app == "" {
 			app = defaultApp
 		}
-		family, id := "dp_appmodel_job_t", portalText(receipt, "jobId")
-		if portalText(receipt, "provider") == "appDeployGroup" {
+		family, id := "dp_appmodel_job_t", httpx.PortalText(receipt, "jobId")
+		if httpx.PortalText(receipt, "provider") == "appDeployGroup" {
 			family = "dp_appmodelgroupjob_t"
 			id = historicalText(receipt, "id", "jobId")
 		}
@@ -642,18 +648,18 @@ func (s *Service) checkEngineering(ctx context.Context, tx *sql.Tx, i engineerin
 		return s.runEngineeringServiceChecks(ctx, tx, i, serviceChecks)
 	}
 	options := mapField(mapField(i.config, i.stage), "config")
-	receipt := portalInput{"provider": "checks", "checks": []any{}, "attempt": engineeringInt(i.receipt["attempt"]) + 1}
-	var probe portalInput
-	if i.stage == "start" && strings.EqualFold(portalText(options, "testType"), httpx.LegacyProbeType) {
+	receipt := httpx.PortalInput{"provider": "checks", "checks": []any{}, "attempt": Int(i.receipt["attempt"]) + 1}
+	var probe httpx.PortalInput
+	if i.stage == "start" && strings.EqualFold(httpx.PortalText(options, "testType"), httpx.LegacyProbeType) {
 		probe = options
 	}
-	if i.stage == "test" && portalText(options, httpx.LegacyProbeTestConfigKey) == "require" {
+	if i.stage == "test" && httpx.PortalText(options, httpx.LegacyProbeTestConfigKey) == "require" {
 		probe = mapField(options, httpx.LegacyProbeTestKey)
 		if probe == nil {
 			return s.suspendEngineeringPendingChecks(ctx, tx, i, nil, serviceCheckPendingMessage)
 		}
 	}
-	needsScript := i.stage == "test" && portalText(options, "scriptTestConfig") == "require"
+	needsScript := i.stage == "test" && httpx.PortalText(options, "scriptTestConfig") == "require"
 	if probe == nil {
 		if needsScript {
 			if err := s.runEngineeringScriptCheck(ctx, tx, i, receipt); err != nil {
@@ -678,12 +684,12 @@ func engineeringPollSeconds(i engineeringItem) int64 {
 	return seconds
 }
 
-func engineeringStageSeconds(inputs portalInput, stage, key string) int64 {
+func engineeringStageSeconds(inputs httpx.PortalInput, stage, key string) int64 {
 	document := mapField(inputs, stage)
 	if stage == "start" {
 		if value := mapField(document, "config")[key]; value != nil {
-			return engineeringInt(value)
+			return Int(value)
 		}
 	}
-	return engineeringInt(document[key])
+	return Int(document[key])
 }

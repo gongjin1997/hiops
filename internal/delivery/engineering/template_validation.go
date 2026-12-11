@@ -8,34 +8,36 @@ import (
 
 	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy"
+	"hiops/internal/httpx"
+	"hiops/internal/ops"
 )
 
-func (s *Service) validateQueuedEngineeringTemplate(ctx context.Context, project engineeringProjectTemplate, job engineeringTemplateWork) (portalInput, error) {
+func (s *Service) validateQueuedEngineeringTemplate(ctx context.Context, project engineeringProjectTemplate, job engineeringTemplateWork) (httpx.PortalInput, error) {
 	var captured wire.TemplateServiceSnapshot
 	if job.snapshot != nil {
 		var err error
-		captured, err = s.capturedValidationInputs(ctx, job)
+		captured, err = s.CapturedValidationInputs(ctx, job)
 		if err != nil {
 			return nil, err
 		}
 	}
-	return s.validateEngineeringTemplate(ctx, project, job.row, captured)
+	return s.ValidateEngineeringTemplate(ctx, project, job.row, captured)
 }
 
 // validateEngineeringTemplate performs platform-native template checks
 // (required parameters, ${...} references, step field rules, and registered
 // script prechecks). External IaC grammar checks are retired.
-func (s *Service) validateEngineeringTemplate(ctx context.Context, _ engineeringProjectTemplate, row portalInput, captured wire.TemplateServiceSnapshot) (portalInput, error) {
-	app := s.legacyAppID()
-	kind := strings.ToLower(portalText(row, "deployType"))
+func (s *Service) ValidateEngineeringTemplate(ctx context.Context, _ engineeringProjectTemplate, row httpx.PortalInput, captured wire.TemplateServiceSnapshot) (httpx.PortalInput, error) {
+	app := s.LegacyAppID()
+	kind := strings.ToLower(httpx.PortalText(row, "deployType"))
 	if kind == "iac" {
-		return nil, basicInvalid("已停用外部 IaC 模板校验，请使用平台原生模板")
+		return nil, ops.BasicInvalid("已停用外部 IaC 模板校验，请使用平台原生模板")
 	}
 	if kind != "appdeploy" {
-		return nil, basicInvalid("未知的模板部署类型")
+		return nil, ops.BasicInvalid("未知的模板部署类型")
 	}
-	if owner := portalText(row, "appid"); owner != "" && owner != app {
-		return nil, basicInvalid("模板不属于当前应用")
+	if owner := httpx.PortalText(row, "appid"); owner != "" && owner != app {
+		return nil, ops.BasicInvalid("模板不属于当前应用")
 	}
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if e != nil {
@@ -44,7 +46,7 @@ func (s *Service) validateEngineeringTemplate(ctx context.Context, _ engineering
 	defer tx.Rollback()
 	var legacyValues wire.TemplateValues
 	if captured == nil {
-		legacyValues, e = s.ReadTemplateValues(ctx, tx, app, portalText(row, "mapping"), s.Delivery.CredentialKey)
+		legacyValues, e = s.ReadTemplateValues(ctx, tx, app, httpx.PortalText(row, "mapping"), s.Delivery.CredentialKey)
 		if e != nil {
 			return nil, e
 		}
@@ -52,15 +54,15 @@ func (s *Service) validateEngineeringTemplate(ctx context.Context, _ engineering
 	return s.checkApplicationTemplate(ctx, tx, app, row, captured, legacyValues)
 }
 
-func (s *Service) checkApplicationTemplate(ctx context.Context, tx *sql.Tx, app string, row portalInput, captured wire.TemplateServiceSnapshot, legacyValues wire.TemplateValues) (portalInput, error) {
-	group := strings.EqualFold(portalText(row, "templateType"), "groupModel")
+func (s *Service) checkApplicationTemplate(ctx context.Context, tx *sql.Tx, app string, row httpx.PortalInput, captured wire.TemplateServiceSnapshot, legacyValues wire.TemplateValues) (httpx.PortalInput, error) {
+	group := strings.EqualFold(httpx.PortalText(row, "templateType"), "groupModel")
 	scriptRules := s.IACScriptRules
-	report, found, err := deploy.ValidateEngineeringTemplateTx(ctx, tx, app, portalText(row, "id"), group, scriptRules)
+	report, found, err := deploy.ValidateEngineeringTemplateTx(ctx, tx, app, httpx.PortalText(row, "id"), group, scriptRules)
 	if err != nil {
 		return nil, err
 	}
 	if !found {
-		return nil, basicInvalid("当前环境没有所选模板或运行组成员")
+		return nil, ops.BasicInvalid("当前环境没有所选模板或运行组成员")
 	}
 	normalize := strings.NewReplacer(".", "_", "-", "_")
 	result := map[string]wire.TemplateValue{}
@@ -113,7 +115,7 @@ func orderedValidationValues(values map[string]wire.TemplateValue) []wire.NamedT
 	return out
 }
 
-func buildTemplateValidationResult(report deploy.EngineeringTemplateReport, values map[string]wire.TemplateValue) portalInput {
+func buildTemplateValidationResult(report deploy.EngineeringTemplateReport, values map[string]wire.TemplateValue) httpx.PortalInput {
 	missing := []string{}
 	warn := map[string]string{}
 	normal := map[string]string{}
@@ -137,7 +139,7 @@ func buildTemplateValidationResult(report deploy.EngineeringTemplateReport, valu
 			}
 		}
 	}
-	details := portalInput{
+	details := httpx.PortalInput{
 		"missingList": missing,
 		"warnMap":     warn,
 		"normalMap":   normal,
@@ -157,5 +159,5 @@ func buildTemplateValidationResult(report deploy.EngineeringTemplateReport, valu
 	} else if len(warn) > 0 || len(report.StepWarnings) > 0 {
 		state, message = "warn", "校验存在警告，请查看校验结果明细信息"
 	}
-	return portalInput{"status": state, "message": message, "result": details}
+	return httpx.PortalInput{"status": state, "message": message, "result": details}
 }

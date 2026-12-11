@@ -10,6 +10,7 @@ import (
 	"hiops/internal/deploy"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
+	"hiops/internal/ops"
 )
 
 type engineeringTemplateSource struct {
@@ -63,14 +64,14 @@ func (src engineeringTemplateSource) mode() string {
 
 type engineeringProjectTemplate struct{ id, version, description string }
 
-func (s *Service) templateProject(ctx context.Context, id string) (engineeringProjectTemplate, error) {
+func (s *Service) TemplateProject(ctx context.Context, id string) (engineeringProjectTemplate, error) {
 	var info engineeringProjectTemplate
 	e := s.DB.QueryRowContext(ctx, `SELECT id,coalesce(version,''),coalesce(description,'') FROM delivery_projects WHERE id=$1`, id).Scan(&info.id, &info.version, &info.description)
 	if errors.Is(e, sql.ErrNoRows) {
-		return info, basicInvalid("工程不存在")
+		return info, ops.BasicInvalid("工程不存在")
 	}
 	if e == nil && (len(info.version) > 128 || !fs.ValidPath(info.version) || info.version == "." || strings.ContainsAny(info.version, "/\\")) {
-		return info, basicInvalid("工程版本无效")
+		return info, ops.BasicInvalid("工程版本无效")
 	}
 	return info, e
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/httpx"
 )
 
 func (s *Service) reconcileEngineeringDispatch(ctx context.Context, tx *sql.Tx, i engineeringItem) (bool, error) {
@@ -14,9 +15,9 @@ func (s *Service) reconcileEngineeringDispatch(ctx context.Context, tx *sql.Tx, 
 func (s *Service) reconcileEngineeringDispatchResult(ctx context.Context, tx *sql.Tx, i engineeringItem) error {
 	receipt := i.receipt
 	if receipt == nil {
-		receipt = portalInput{}
+		receipt = httpx.PortalInput{}
 	}
-	if portalText(receipt, "provider") == "service_check" {
+	if httpx.PortalText(receipt, "provider") == "service_check" {
 		if jobs, ok := receipt["nodeJobs"].([]any); ok && len(jobs) > 0 {
 			if err := s.scheduleEngineeringWatch(ctx, tx, i, receipt, "等待节点侧服务检查完成"); err != nil {
 				return err

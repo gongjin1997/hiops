@@ -13,6 +13,9 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
+	"hiops/internal/ops"
+	"hiops/internal/release"
 	"hiops/internal/store"
 )
 
@@ -28,9 +31,9 @@ CREATE INDEX ` + store.LegacyTablePrefix + `engineering_template_due ON ` + stor
 //go:embed template_queue_indexes.sql
 var engineeringTemplateQueueIndexesSchema string
 
-type templateProgress struct{ preparation, stage portalInput }
+type templateProgress struct{ preparation, stage httpx.PortalInput }
 
-var errTemplateProgressMissing = basicInvalid("工程没有准备进度记录")
+var errTemplateProgressMissing = ops.BasicInvalid("工程没有准备进度记录")
 
 func readTemplateProgress(ctx context.Context, tx *sql.Tx, project string) (templateProgress, error) {
 	var p templateProgress
@@ -46,11 +49,11 @@ func readTemplateProgress(ctx context.Context, tx *sql.Tx, project string) (temp
 		return p, err
 	}
 	if p.preparation == nil {
-		p.preparation = portalInput{}
+		p.preparation = httpx.PortalInput{}
 	}
 	p.stage = mapField(p.preparation, "8")
 	if p.stage == nil {
-		p.stage = portalInput{}
+		p.stage = httpx.PortalInput{}
 		p.preparation["8"] = p.stage
 	}
 	return p, nil
@@ -65,22 +68,22 @@ func (p templateProgress) save(ctx context.Context, tx *sql.Tx, project, actor s
 	return err
 }
 
-func requestedTemplateKey(row portalInput) (string, error) {
-	switch strings.ToLower(portalText(row, "deployType")) {
+func requestedTemplateKey(row httpx.PortalInput) (string, error) {
+	switch strings.ToLower(httpx.PortalText(row, "deployType")) {
 	case "appdeploy":
-		id, kind := portalText(row, "id"), portalText(row, "templateType")
-		if validReleaseText(id, 128) && (kind == "model" || kind == "groupModel") {
+		id, kind := httpx.PortalText(row, "id"), httpx.PortalText(row, "templateType")
+		if release.ValidReleaseText(id, 128) && (kind == "model" || kind == "groupModel") {
 			return kind + "/" + id, nil
 		}
 	case "iac":
-		return "", basicInvalid("已停用外部 IaC 模板，仅支持平台原生模板")
+		return "", ops.BasicInvalid("已停用外部 IaC 模板，仅支持平台原生模板")
 	}
-	return "", basicInvalid("模板类型、编号或文件路径无效")
+	return "", ops.BasicInvalid("模板类型、编号或文件路径无效")
 }
 
-func templateRows(p templateProgress) []portalInput {
+func templateRows(p templateProgress) []httpx.PortalInput {
 	raw, _ := p.stage["templateList"].([]any)
-	rows := make([]portalInput, 0, len(raw))
+	rows := make([]httpx.PortalInput, 0, len(raw))
 	for _, v := range raw {
 		if row, ok := v.(map[string]any); ok {
 			rows = append(rows, row)
@@ -90,15 +93,15 @@ func templateRows(p templateProgress) []portalInput {
 }
 
 func (s *Service) submitTemplateImport(w http.ResponseWriter, r *http.Request) {
-	var input []portalInput
+	var input []httpx.PortalInput
 	if !readEngineeringTemplateList(w, r, &input) {
 		return
 	}
 	if len(input) == 0 || len(input) > 1024 {
-		templateReply(w, r, nil, "", basicInvalid("请选择一至 1024 个模板"))
+		templateReply(w, r, nil, "", ops.BasicInvalid("请选择一至 1024 个模板"))
 		return
 	}
-	project, err := s.templateProject(r.Context(), r.URL.Query().Get("projectId"))
+	project, err := s.TemplateProject(r.Context(), r.URL.Query().Get("projectId"))
 	if err != nil {
 		templateReply(w, r, nil, "", err)
 		return
@@ -107,7 +110,7 @@ func (s *Service) submitTemplateImport(w http.ResponseWriter, r *http.Request) {
 	templateReply(w, r, fmt.Sprintf("异步导入%d个模板，请循环查看导入进度", count), "SUCCESS", err)
 }
 
-func (s *Service) queueEngineeringTemplateImports(ctx context.Context, project engineeringProjectTemplate, actor string, requested []portalInput) (int, error) {
+func (s *Service) queueEngineeringTemplateImports(ctx context.Context, project engineeringProjectTemplate, actor string, requested []httpx.PortalInput) (int, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -117,14 +120,14 @@ func (s *Service) queueEngineeringTemplateImports(ctx context.Context, project e
 	if err != nil {
 		return 0, err
 	}
-	previous := map[string]portalInput{}
+	previous := map[string]httpx.PortalInput{}
 	priorRows := templateRows(progress)
 	for _, row := range priorRows {
 		if key, e := requestedTemplateKey(row); e == nil {
 			previous[key] = row
 		}
 	}
-	result := make([]portalInput, 0, len(requested))
+	result := make([]httpx.PortalInput, 0, len(requested))
 	seen := map[string]bool{}
 	count := 0
 	for _, row := range requested {
@@ -133,20 +136,20 @@ func (s *Service) queueEngineeringTemplateImports(ctx context.Context, project e
 			return 0, err
 		}
 		if seen[key] {
-			return 0, basicInvalid("选择的模板重复")
+			return 0, ops.BasicInvalid("选择的模板重复")
 		}
 		seen[key] = true
-		if app := portalText(row, "appid"); app != "" && strings.EqualFold(portalText(row, "deployType"), "appDeploy") && app != s.legacyAppID() {
-			return 0, basicInvalid("模板不属于当前应用")
+		if app := httpx.PortalText(row, "appid"); app != "" && strings.EqualFold(httpx.PortalText(row, "deployType"), "appDeploy") && app != s.LegacyAppID() {
+			return 0, ops.BasicInvalid("模板不属于当前应用")
 		}
-		status := portalText(row, "status")
+		status := httpx.PortalText(row, "status")
 		if old := previous[key]; old != nil && status != "" && !strings.EqualFold(status, "noImport") {
 			result = append(result, old)
 			continue
 		}
 		// An original selection ID changes when the picker reopens. Repeating the
 		// same submission after a lost response must retain its existing receipt.
-		sign := releaseHash([]byte(project.version + "\x00" + key + "\x00" + portalText(row, "id") + "\x00" + portalText(row, "version")))
+		sign := release.ReleaseHash([]byte(project.version + "\x00" + key + "\x00" + httpx.PortalText(row, "id") + "\x00" + httpx.PortalText(row, "version")))
 		raw, err := json.Marshal(row)
 		if err != nil {
 			return 0, err
@@ -168,7 +171,7 @@ func (s *Service) queueEngineeringTemplateImports(ctx context.Context, project e
 	}
 	for _, old := range priorRows {
 		key, err := requestedTemplateKey(old)
-		if err == nil && !seen[key] && portalText(old, "status") == "inImport" {
+		if err == nil && !seen[key] && httpx.PortalText(old, "status") == "inImport" {
 			result = append(result, old)
 		}
 	}
@@ -179,7 +182,7 @@ func (s *Service) queueEngineeringTemplateImports(ctx context.Context, project e
 	return count, tx.Commit()
 }
 
-func enqueueEngineeringTemplateImport(ctx context.Context, tx *sql.Tx, project, key, sign, actor string, raw []byte) (string, portalInput, bool, error) {
+func enqueueEngineeringTemplateImport(ctx context.Context, tx *sql.Tx, project, key, sign, actor string, raw []byte) (string, httpx.PortalInput, bool, error) {
 	var state, old string
 	var receipt []byte
 	err := tx.QueryRowContext(ctx, "SELECT state,signature,result FROM delivery_template_works WHERE project=$1 AND operation='import' AND entry_key=$2 FOR UPDATE", project, key).Scan(&state, &old, &receipt)
@@ -187,13 +190,13 @@ func enqueueEngineeringTemplateImport(ctx context.Context, tx *sql.Tx, project, 
 		return "", nil, false, err
 	}
 	if err == nil {
-		var data portalInput
+		var data httpx.PortalInput
 		if len(receipt) > 0 {
 			if err = json.Unmarshal(receipt, &data); err != nil {
 				return "", nil, false, err
 			}
 		}
-		if state == "queued" || state == "running" || sign == old && (state == "unknown" || state == "done" && portalText(data, "status") != "fail") {
+		if state == "queued" || state == "running" || sign == old && (state == "unknown" || state == "done" && httpx.PortalText(data, "status") != "fail") {
 			return state, data, false, nil
 		}
 	}
@@ -208,24 +211,24 @@ func (s *Service) submitTemplateValidation(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if len(ids) > 1024 {
-		templateReply(w, r, nil, "", basicInvalid("模板校验列表超过上限"))
+		templateReply(w, r, nil, "", ops.BasicInvalid("模板校验列表超过上限"))
 		return
 	}
-	project, err := s.templateProject(r.Context(), r.URL.Query().Get("projectId"))
+	project, err := s.TemplateProject(r.Context(), r.URL.Query().Get("projectId"))
 	if err != nil {
 		templateReply(w, r, nil, "", err)
 		return
 	}
 	if len(ids) == 0 {
-		err = s.clearEngineeringTemplateValidation(r.Context(), project, r.Header.Get("userid"))
+		err = s.ClearEngineeringTemplateValidation(r.Context(), project, r.Header.Get("userid"))
 		templateReply(w, r, "校验清理完成", "SUCCESS", err)
 		return
 	}
-	count, err := s.queueEngineeringTemplateValidations(r.Context(), project, r.Header.Get("userid"), ids)
+	count, err := s.QueueEngineeringTemplateValidations(r.Context(), project, r.Header.Get("userid"), ids)
 	templateReply(w, r, fmt.Sprintf("异步校验%d个模板，请循环查看导入进度", count), "SUCCESS", err)
 }
 
-func (s *Service) clearEngineeringTemplateValidation(ctx context.Context, project engineeringProjectTemplate, actor string) error {
+func (s *Service) ClearEngineeringTemplateValidation(ctx context.Context, project engineeringProjectTemplate, actor string) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -238,14 +241,14 @@ func (s *Service) clearEngineeringTemplateValidation(ctx context.Context, projec
 	if _, err = tx.ExecContext(ctx, "DELETE FROM delivery_template_works WHERE project=$1 AND operation='validate'", project.id); err != nil {
 		return err
 	}
-	progress.stage["templateValidate"] = portalInput{}
+	progress.stage["templateValidate"] = httpx.PortalInput{}
 	if err = progress.save(ctx, tx, project.id, actor); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func (s *Service) queueEngineeringTemplateValidations(ctx context.Context, project engineeringProjectTemplate, actor string, ids []string) (int, error) {
+func (s *Service) QueueEngineeringTemplateValidations(ctx context.Context, project engineeringProjectTemplate, actor string, ids []string) (int, error) {
 	// A second submission waiting on the same progress row can lose its MVCC
 	// snapshot. Retry the whole acceptance; nothing external has been sent.
 	for attempt := 0; ; attempt++ {
@@ -267,13 +270,13 @@ func (s *Service) acceptEngineeringValidations(ctx context.Context, project, act
 	if e != nil {
 		return 0, e
 	}
-	index := map[string]portalInput{}
+	index := map[string]httpx.PortalInput{}
 	for _, row := range templateRows(progress) {
-		index[portalText(row, "id")] = row
+		index[httpx.PortalText(row, "id")] = row
 	}
 	validate := mapField(progress.stage, "templateValidate")
 	if validate == nil {
-		validate = portalInput{}
+		validate = httpx.PortalInput{}
 		progress.stage["templateValidate"] = validate
 	}
 	rows, e := tx.QueryContext(ctx, `SELECT entry_key FROM delivery_template_works
@@ -298,7 +301,7 @@ func (s *Service) acceptEngineeringValidations(ctx context.Context, project, act
 	if e := rows.Close(); e != nil {
 		return 0, e
 	}
-	var selected []portalInput
+	var selected []httpx.PortalInput
 	for _, id := range ids {
 		row := index[id]
 		if strings.TrimSpace(id) == "" || row == nil || seen[id] {
@@ -306,7 +309,7 @@ func (s *Service) acceptEngineeringValidations(ctx context.Context, project, act
 		}
 		seen[id] = true
 		selected = append(selected, row)
-		validate[id] = portalInput{"status": "run"}
+		validate[id] = httpx.PortalInput{"status": "run"}
 	}
 	if len(selected) == 0 {
 		return 0, nil
@@ -326,7 +329,7 @@ func (s *Service) acceptEngineeringValidations(ctx context.Context, project, act
 type engineeringTemplateWork struct {
 	project, operation, key, actor, lease, signature string
 	snapshot                                         []byte
-	row                                              portalInput
+	row                                              httpx.PortalInput
 	stale                                            bool
 }
 
@@ -351,10 +354,10 @@ const engineeringTemplateClaimSQL = `WITH oldest AS MATERIALIZED (
  WHERE (w.project,w.operation,w.entry_key)=(next.project,next.operation,next.entry_key)
  RETURNING w.project,w.operation,w.entry_key,w.actor,w.requested,w.signature,w.validation_inputs,(next.state IN ('running','snapshot_running'))`
 
-func (s *Service) processEngineeringTemplates(ctx context.Context) (bool, error) {
+func (s *Service) ProcessEngineeringTemplates(ctx context.Context) (bool, error) {
 	var job engineeringTemplateWork
 	var data []byte
-	job.lease = uid()
+	job.lease = store.UID()
 	e := s.DB.QueryRowContext(ctx, engineeringTemplateClaimSQL, job.lease).
 		Scan(&job.project, &job.operation, &job.key, &job.actor, &data, &job.signature, &job.snapshot, &job.stale)
 	if errors.Is(e, sql.ErrNoRows) {
@@ -368,8 +371,8 @@ func (s *Service) processEngineeringTemplates(ctx context.Context) (bool, error)
 	}
 	step, stop := context.WithTimeout(ctx, 150*time.Second)
 	defer stop()
-	project, e := s.templateProject(step, job.project)
-	var out portalInput
+	project, e := s.TemplateProject(step, job.project)
+	var out httpx.PortalInput
 	state := "done"
 	if job.stale && job.operation == "import" {
 		out = job.row
@@ -380,7 +383,7 @@ func (s *Service) processEngineeringTemplates(ctx context.Context) (bool, error)
 		var allowed bool
 		allowed, e = s.templateWorkerAllowed(step, job.actor, job.operation)
 		if e == nil && !allowed {
-			e = basicInvalid("执行账号的环境操作权限已撤销")
+			e = ops.BasicInvalid("执行账号的环境操作权限已撤销")
 		}
 		if e == nil {
 			if job.operation == "import" {
@@ -398,7 +401,7 @@ func (s *Service) processEngineeringTemplates(ctx context.Context) (bool, error)
 			out = job.row
 			out["status"] = "fail"
 		} else {
-			out = portalInput{"status": "error"}
+			out = httpx.PortalInput{"status": "error"}
 		}
 		out["message"] = templateProblem(e)
 		if job.operation == "import" && errors.Is(e, errTemplateImportUnconfirmed) {
@@ -406,11 +409,11 @@ func (s *Service) processEngineeringTemplates(ctx context.Context) (bool, error)
 			out["outcomeUnknown"] = true
 		}
 	}
-	return s.finishEngineeringTemplate(ctx, job, state, out)
+	return s.FinishEngineeringTemplate(ctx, job, state, out)
 }
 
 func (s *Service) templateWorkerAllowed(ctx context.Context, actor, operation string) (bool, error) {
-	db, env := s.controlDB(), s.legacyProject()
+	db, env := s.controlDB(), s.LegacyProject()
 	var role string
 	err := db.QueryRowContext(ctx, `SELECT m.role FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
  WHERE m.project_id=$1 AND m.user_id=$2 AND m.role IN ('admin','operator') AND u.account_status='active'`, env, actor).Scan(&role)
@@ -424,10 +427,10 @@ func (s *Service) templateWorkerAllowed(ctx context.Context, actor, operation st
 	if operation == "import" {
 		path = engineeringTemplatePrefix + "/import/" + httpx.LegacyStoreType + "/async"
 	}
-	return evaluateBusinessPolicy(ctx, db, env, role, actor, []businessRoute{{Method: http.MethodPost, Path: path}}, false)
+	return iam.EvaluateBusinessPolicy(ctx, db, env, role, actor, []iam.BusinessRoute{{Method: http.MethodPost, Path: path}}, false)
 }
 
-func (s *Service) finishEngineeringTemplate(ctx context.Context, job engineeringTemplateWork, state string, out portalInput) (bool, error) {
+func (s *Service) FinishEngineeringTemplate(ctx context.Context, job engineeringTemplateWork, state string, out httpx.PortalInput) (bool, error) {
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
 		return false, e
@@ -465,7 +468,7 @@ func (s *Service) finishEngineeringTemplate(ctx context.Context, job engineering
 	} else {
 		validate := mapField(progress.stage, "templateValidate")
 		if validate == nil {
-			validate = portalInput{}
+			validate = httpx.PortalInput{}
 			progress.stage["templateValidate"] = validate
 		}
 		validate[job.key] = out

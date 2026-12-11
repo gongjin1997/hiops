@@ -19,7 +19,10 @@ import (
 	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
+	"hiops/internal/release"
+	"hiops/internal/store"
 )
 
 //go:embed runs.sql
@@ -36,9 +39,9 @@ type engineeringRunInput struct {
 	services, stops             []string
 }
 
-func (s *Service) registerEngineeringRuns(m *http.ServeMux) {
+func (s *Service) RegisterEngineeringRuns(m *http.ServeMux) {
 	route := func(method, path string, fn http.HandlerFunc) {
-		m.Handle(method+" "+engineeringAPI+path, s.legacyAccess(fn))
+		m.Handle(method+" "+engineeringAPI+path, s.LegacyAccess(fn))
 	}
 	route("GET", "/taskid/list", s.engineeringRunStatus)
 	s.registerEngineeringServices(m)
@@ -52,7 +55,7 @@ func (s *Service) registerEngineeringRuns(m *http.ServeMux) {
 	route("POST", "/skip/deploy/stop", s.manageEngineeringRun)
 }
 func engineeringErrorMessage(err error) string {
-	var invalid *releaseError
+	var invalid *httpx.ReleaseError
 	var pg *pq.Error
 	switch {
 	case errors.As(err, &invalid):
@@ -73,7 +76,7 @@ func engineeringResult(w http.ResponseWriter, r *http.Request, data any, err err
 	}
 	wire.Write(w, r, wire.Response{Code: "200", Message: "SUCCESS", Data: data})
 }
-func engineeringKey(kind, project, id string) string {
+func Key(kind, project, id string) string {
 	if kind == "batch" {
 		return "batchTaskId_" + project
 	}
@@ -105,11 +108,11 @@ func (s *Service) engineeringRunStatus(w http.ResponseWriter, r *http.Request) {
 		kind = "single"
 	}
 	if q.Get("projectId") == "" || kind == "single" && q.Get("id") == "" {
-		engineeringResult(w, r, nil, policyError("缺少工程或服务编号"))
+		engineeringResult(w, r, nil, iam.PolicyError("缺少工程或服务编号"))
 		return
 	}
 	var exists bool
-	err := s.DB.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM delivery_engineering_runs WHERE project=$1 AND task_key=$2 AND ended IS NULL)", q.Get("projectId"), engineeringKey(kind, q.Get("projectId"), q.Get("id"))).Scan(&exists)
+	err := s.DB.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM delivery_engineering_runs WHERE project=$1 AND task_key=$2 AND ended IS NULL)", q.Get("projectId"), Key(kind, q.Get("projectId"), q.Get("id"))).Scan(&exists)
 	engineeringResult(w, r, exists, err)
 }
 func (s *Service) submitEngineeringRun(w http.ResponseWriter, r *http.Request) {
@@ -128,7 +131,7 @@ func (s *Service) submitEngineeringRun(w http.ResponseWriter, r *http.Request) {
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 		var extra any
 		if dec.Decode(&in.services) != nil || dec.Decode(&extra) != io.EOF {
-			engineeringResult(w, r, nil, policyError("请求需要服务编号列表"))
+			engineeringResult(w, r, nil, iam.PolicyError("请求需要服务编号列表"))
 			return
 		}
 	}
@@ -153,13 +156,13 @@ func (s *Service) createEngineeringRun(ctx context.Context, in engineeringRunInp
 func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in engineeringRunInput, actor string) (string, error) {
 	var err error
 	if in.project == "" || len(in.services) == 0 {
-		return "", policyError("工程和服务不能为空")
+		return "", iam.PolicyError("工程和服务不能为空")
 	}
 	if in.level != "M1" && in.level != "M2" && in.level != "M3" {
-		return "", policyError("部署层级无效")
+		return "", iam.PolicyError("部署层级无效")
 	}
 	if in.stage != "deploy" && in.stage != "start" && in.stage != "test" {
-		return "", policyError("执行阶段无效")
+		return "", iam.PolicyError("执行阶段无效")
 	}
 	stop := map[string]bool{}
 	for _, id := range in.stops {
@@ -168,16 +171,16 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 	seen := map[string]bool{}
 	for _, id := range in.services {
 		if id == "" || seen[id] {
-			return "", policyError("服务编号无效或重复")
+			return "", iam.PolicyError("服务编号无效或重复")
 		}
 		seen[id] = true
 	}
 	for id := range stop {
 		if !seen[id] {
-			return "", policyError("暂停点不属于本次任务")
+			return "", iam.PolicyError("暂停点不属于本次任务")
 		}
 	}
-	if err = authorizeChange(ctx, tx, s.legacyProject(), actor, "operator"); err != nil {
+	if err = release.AuthorizeChange(ctx, tx, s.LegacyProject(), actor, "operator"); err != nil {
 		return "", err
 	}
 	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", "legacy-delivery/service-project/"+in.project); err != nil {
@@ -189,15 +192,15 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 			return "", err
 		}
 		if !active {
-			return "", policyError("工程调度已暂停")
+			return "", iam.PolicyError("工程调度已暂停")
 		}
 	}
 	var project string
 	if err = tx.QueryRowContext(ctx, "SELECT id FROM delivery_projects WHERE id=$1 FOR UPDATE", in.project).Scan(&project); err != nil {
 		return "", err
 	}
-	run := uid()
-	key := engineeringKey(in.kind, in.project, in.services[0])
+	run := store.UID()
+	key := Key(in.kind, in.project, in.services[0])
 	if _, err = tx.ExecContext(ctx, "INSERT INTO delivery_engineering_runs(id,project,task_key,stage,level,actor) VALUES($1,$2,$3,$4,$5,$6)", run, in.project, key, in.stage, in.level, actor); err != nil {
 		return "", err
 	}
@@ -211,31 +214,31 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 			return "", err
 		}
 		if level != in.level {
-			return "", policyError("服务不属于所选部署层级")
+			return "", iam.PolicyError("服务不属于所选部署层级")
 		}
 		if status == "unconfirmed" {
-			return "", policyError("上一项任务结果待核对，请先核对或确认放弃后再执行")
+			return "", iam.PolicyError("上一项任务结果待核对，请先核对或确认放弃后再执行")
 		}
 		if status == "run" || status == "running" || status == "create" || status == "inplan" && !in.scheduled {
 			if in.retryDeploy {
-				return "", policyError("部署任务处于执行中状态，不能重试")
+				return "", iam.PolicyError("部署任务处于执行中状态，不能重试")
 			}
-			return "", policyError("服务已在执行中")
+			return "", iam.PolicyError("服务已在执行中")
 		}
 		if in.scheduled && (status != "inplan" || currentStage != in.stage) {
-			return "", policyError("服务调度状态已经变化")
+			return "", iam.PolicyError("服务调度状态已经变化")
 		}
-		if err = allowDeploy(ctx, tx, s.legacyProject(), app, actor); err != nil {
+		if err = iam.AllowDeploy(ctx, tx, s.LegacyProject(), app, actor); err != nil {
 			return "", err
 		}
-		var snapshot portalInput
+		var snapshot httpx.PortalInput
 		if err = json.Unmarshal(inputs, &snapshot); err != nil {
 			return "", err
 		}
 		if in.stage == "deploy" {
 			if prevReceipt := s.latestDeployReceiptTx(ctx, tx, id, mapField(snapshot, "previous")); len(prevReceipt) > 0 {
 				if prevState, _, rErr := s.engineeringReceipt(ctx, tx, prevReceipt); rErr == nil && prevState == "run" {
-					return "", policyError("上一次关联的部署作业仍在执行中，请先终止或等待其结束后再提交")
+					return "", iam.PolicyError("上一次关联的部署作业仍在执行中，请先终止或等待其结束后再提交")
 				}
 			}
 		}
@@ -251,16 +254,16 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 		if in.stage == "deploy" {
 			params := mapField(snapshot, "params")
 			if params == nil {
-				params = portalInput{}
+				params = httpx.PortalInput{}
 				snapshot["params"] = params
 			}
-			deployMode := strings.ToLower(strings.TrimSpace(portalText(params, "deployMode")))
+			deployMode := strings.ToLower(strings.TrimSpace(httpx.PortalText(params, "deployMode")))
 			if deployMode == "" && mapField(params, "goRelease") != nil {
 				deployMode = "release"
 			}
 			if deployMode == "release" {
 				goRel := mapField(params, "goRelease")
-				declaredTarget := strings.TrimSpace(portalText(goRel, "environment"))
+				declaredTarget := strings.TrimSpace(httpx.PortalText(goRel, "environment"))
 				var nodeIDs []string
 				if rawIDs, ok := goRel["nodeIds"].([]any); ok {
 					for _, item := range rawIDs {
@@ -269,15 +272,15 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 						}
 					}
 				}
-				if _, _, err := approval.EnforceProtectedTargetHosts(ctx, s.controlDB(), s.legacyProject(), declaredTarget, "", nodeIDs, false); err != nil {
+				if _, _, err := approval.EnforceProtectedTargetHosts(ctx, s.controlDB(), s.LegacyProject(), declaredTarget, "", nodeIDs, false); err != nil {
 					return "", err
 				}
 			} else {
-				targetEnv := strings.TrimSpace(portalText(params, "targetEnvironment"))
+				targetEnv := strings.TrimSpace(httpx.PortalText(params, "targetEnvironment"))
 				if targetEnv == "" {
-					targetEnv = strings.TrimSpace(portalText(params, "environment"))
+					targetEnv = strings.TrimSpace(httpx.PortalText(params, "environment"))
 				}
-				changePlanID := strings.TrimSpace(portalText(params, "changePlanId"))
+				changePlanID := strings.TrimSpace(httpx.PortalText(params, "changePlanId"))
 				if in.request != nil {
 					if targetEnv == "" {
 						targetEnv = strings.TrimSpace(in.request.URL.Query().Get("targetEnvironment"))
@@ -294,17 +297,17 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 				}
 				var hosts []string
 				var hasHostSteps, hasDynamicHosts bool
-				if strings.EqualFold(portalText(snapshot, "kind"), "appdeploy") {
+				if strings.EqualFold(httpx.PortalText(snapshot, "kind"), "appdeploy") {
 					modelApp := historicalText(params, "appid", "appId")
 					if modelApp == "" {
-						modelApp = s.legacyAppID()
+						modelApp = s.LegacyAppID()
 					}
-					modelID := portalText(params, "id")
+					modelID := httpx.PortalText(params, "id")
 					if modelID == "" {
-						modelID = portalText(snapshot, "model")
+						modelID = httpx.PortalText(snapshot, "model")
 					}
 					if modelID != "" {
-						isGroup := strings.EqualFold(portalText(params, "templateType"), "groupModel")
+						isGroup := strings.EqualFold(httpx.PortalText(params, "templateType"), "groupModel")
 						previewScope := s.runtimeDeliveryScope(engineeringItem{stage: in.stage, config: snapshot})
 						h, hasSteps, dynHosts, hErr := deploy.ResolveDeliveryPlanHosts(ctx, tx, modelApp, actor, modelID, isGroup, splitEngineeringInput(params["serviceConfig"]), previewScope)
 						if hErr != nil {
@@ -313,7 +316,7 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 						hosts, hasHostSteps, hasDynamicHosts = h, hasSteps, dynHosts
 					}
 				}
-				resolvedTarget, verifiedChange, err := approval.EnforceProtectedTargetHosts(ctx, s.controlDB(), s.legacyProject(), targetEnv, changePlanID, hosts, !hasHostSteps, hasDynamicHosts)
+				resolvedTarget, verifiedChange, err := approval.EnforceProtectedTargetHosts(ctx, s.controlDB(), s.LegacyProject(), targetEnv, changePlanID, hosts, !hasHostSteps, hasDynamicHosts)
 				if err != nil {
 					return "", err
 				}
@@ -324,11 +327,11 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 					params["changePlanId"] = verifiedChange
 				}
 				deployTimeoutSec := s.resolveEngineeringDeployTimeoutTx(ctx, tx, app, snapshot, params)
-				snapshot["deploy"] = portalInput{"timeout": deployTimeoutSec}
+				snapshot["deploy"] = httpx.PortalInput{"timeout": deployTimeoutSec}
 			}
 			if _, hasDeployCfg := snapshot["deploy"]; !hasDeployCfg {
 				deployTimeoutSec := s.resolveEngineeringDeployTimeoutTx(ctx, tx, app, snapshot, params)
-				snapshot["deploy"] = portalInput{"timeout": deployTimeoutSec}
+				snapshot["deploy"] = httpx.PortalInput{"timeout": deployTimeoutSec}
 			}
 		}
 		if in.stage == "deploy" && in.action != "" {
@@ -340,10 +343,10 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 				snapshot[engineeringFileApprovalField] = sealed
 			}
 		}
-		inputs = []byte(marshalEngineering(snapshot))
+		inputs = []byte(Marshal(snapshot))
 		delay := engineeringStageSeconds(snapshot, in.stage, "delay")
 		if delay < 0 || delay > 604800 {
-			return "", policyError("检测延迟无效")
+			return "", iam.PolicyError("检测延迟无效")
 		}
 		if _, err = tx.ExecContext(ctx, `INSERT INTO delivery_engineering_items(run_id,service,position,stop_after,inputs,due,receipt)
  VALUES($1,$2,$3,$4,$5,clock_timestamp()+make_interval(secs=>$6::double precision),'{}')`, run, id, idx, stop[id], inputs, delay); err != nil {
@@ -353,15 +356,15 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 			return "", err
 		}
 	}
-	if err = audit(ctx, tx, s.legacyProject(), actor, "delivery."+in.stage, key); err != nil {
+	if err = auditpkg.Record(ctx, tx, s.LegacyProject(), actor, "delivery."+in.stage, key); err != nil {
 		return "", err
 	}
 	return run, nil
 }
-func writeEngineeringLog(ctx context.Context, tx *sql.Tx, id, stage, state, message, user string, receipt portalInput) error {
+func writeEngineeringLog(ctx context.Context, tx *sql.Tx, id, stage, state, message, user string, receipt httpx.PortalInput) error {
 	col := map[string]string{"deploy": "deploy_result", "start": "start_result", "test": "dialing_test"}[stage]
 	if col == "" {
-		return policyError("执行阶段无效")
+		return iam.PolicyError("执行阶段无效")
 	}
 	var callback any
 	if receipt != nil {
@@ -372,8 +375,8 @@ func writeEngineeringLog(ctx context.Context, tx *sql.Tx, id, stage, state, mess
 		callback = string(b)
 	}
 	var extraJSON string
-	if stage != "deploy" && receipt != nil && portalText(receipt, "provider") == "service_check" {
-		summaryObj := portalInput{
+	if stage != "deploy" && receipt != nil && httpx.PortalText(receipt, "provider") == "service_check" {
+		summaryObj := httpx.PortalInput{
 			"runId":       receipt["runId"],
 			"verdict":     receipt["verdict"],
 			"totalItems":  receipt["totalItems"],
@@ -382,7 +385,7 @@ func writeEngineeringLog(ctx context.Context, tx *sql.Tx, id, stage, state, mess
 			"summary":     receipt["summary"],
 			"checkItems":  receipt["checkItems"],
 		}
-		extra := portalInput{}
+		extra := httpx.PortalInput{}
 		if stage == "test" {
 			extra["testSummary"] = summaryObj
 			if receipt["passRate"] != nil {
@@ -410,7 +413,7 @@ func (s *Service) manageEngineeringRun(w http.ResponseWriter, r *http.Request) {
 	skip := strings.HasSuffix(r.URL.Path, "/stop")
 	single := strings.HasSuffix(r.URL.Path, "/single")
 	if project == "" || (skip || single) && id == "" {
-		engineeringResult(w, r, nil, policyError("缺少工程或服务编号"))
+		engineeringResult(w, r, nil, iam.PolicyError("缺少工程或服务编号"))
 		return
 	}
 	tx, err := s.DB.BeginTx(r.Context(), nil)
@@ -419,7 +422,7 @@ func (s *Service) manageEngineeringRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if err = authorizeChange(r.Context(), tx, s.legacyProject(), r.Header.Get("userid"), "operator"); err != nil {
+	if err = release.AuthorizeChange(r.Context(), tx, s.LegacyProject(), r.Header.Get("userid"), "operator"); err != nil {
 		engineeringResult(w, r, nil, err)
 		return
 	}
@@ -428,12 +431,12 @@ func (s *Service) manageEngineeringRun(w http.ResponseWriter, r *http.Request) {
 		kind = "single"
 	}
 	var run, stage string
-	err = tx.QueryRowContext(r.Context(), "SELECT id,stage FROM delivery_engineering_runs WHERE project=$1 AND task_key=$2 AND ended IS NULL FOR UPDATE", project, engineeringKey(kind, project, id)).Scan(&run, &stage)
+	err = tx.QueryRowContext(r.Context(), "SELECT id,stage FROM delivery_engineering_runs WHERE project=$1 AND task_key=$2 AND ended IS NULL FOR UPDATE", project, Key(kind, project, id)).Scan(&run, &stage)
 	if errors.Is(err, sql.ErrNoRows) && single && !skip {
 		var status string
 		err = tx.QueryRowContext(r.Context(), "SELECT status,coalesce(nullif(stage,''),'deploy') FROM delivery_service_logs WHERE project_id=$1 AND id=$2 FOR UPDATE", project, id).Scan(&status, &stage)
 		if err == nil && stage == "deploy" && (status == "run" || status == "running") {
-			err = policyError("部署正在进行中")
+			err = iam.PolicyError("部署正在进行中")
 		}
 		if err == nil && status != "success" && status != "cancel" {
 			err = writeEngineeringLog(r.Context(), tx, id, stage, "cancel", "已取消", r.Header.Get("userid"), nil)
@@ -446,7 +449,7 @@ func (s *Service) manageEngineeringRun(w http.ResponseWriter, r *http.Request) {
 			var n int64
 			n, err = res.RowsAffected()
 			if n == 0 && err == nil {
-				err = policyError("暂停点不在当前批次中")
+				err = iam.PolicyError("暂停点不在当前批次中")
 			}
 		}
 	} else if err == nil {
@@ -454,7 +457,7 @@ func (s *Service) manageEngineeringRun(w http.ResponseWriter, r *http.Request) {
 			var processing bool
 			err = tx.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM delivery_engineering_items WHERE run_id=$1 AND state IN('dispatch','watch','unconfirmed'))", run).Scan(&processing)
 			if err == nil && processing {
-				err = policyError("任务处于部署运行中或待核对状态，不能取消")
+				err = iam.PolicyError("任务处于部署运行中或待核对状态，不能取消")
 			}
 		}
 		if err == nil {
@@ -492,7 +495,7 @@ func (s *Service) manageEngineeringRun(w http.ResponseWriter, r *http.Request) {
 		err = finishEngineeringRun(r.Context(), tx, run)
 	}
 	if err == nil {
-		err = audit(r.Context(), tx, s.legacyProject(), r.Header.Get("userid"), "delivery.task.control", engineeringKey(kind, project, id))
+		err = auditpkg.Record(r.Context(), tx, s.LegacyProject(), r.Header.Get("userid"), "delivery.task.control", Key(kind, project, id))
 	}
 	if err == nil {
 		err = tx.Commit()
@@ -515,27 +518,27 @@ func splitEngineeringInput(v any) []map[string]any {
 	}
 	return data
 }
-func engineeringInt(v any) int64 {
+func Int(v any) int64 {
 	if number, ok := v.(float64); ok {
 		if math.Trunc(number) != number || number < math.MinInt64 || number >= math.MaxInt64 {
 			return 0
 		}
 		return int64(number)
 	}
-	n, _ := strconv.ParseInt(strings.TrimSpace(portalText(portalInput{"value": v}, "value")), 10, 64)
+	n, _ := strconv.ParseInt(strings.TrimSpace(httpx.PortalText(httpx.PortalInput{"value": v}, "value")), 10, 64)
 	return n
 }
 
-func historicalText(row portalInput, keys ...string) string {
+func historicalText(row httpx.PortalInput, keys ...string) string {
 	for _, key := range keys {
-		if value := portalText(row, key); value != "" {
+		if value := httpx.PortalText(row, key); value != "" {
 			return value
 		}
 	}
 	return ""
 }
 
-func (s *Service) registerDeliveryServiceDeployModeRoute(m *http.ServeMux) {
+func (s *Service) RegisterDeliveryServiceDeployModeRoute(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method:     http.MethodPut,
 		Pattern:    "/environments/{project}/delivery/projects/{projectId}/services/{serviceId}/deploy-mode",
@@ -552,7 +555,7 @@ func (s *Service) registerDeliveryServiceDeployModeRoute(m *http.ServeMux) {
 	}, s.reconcileDeliveryService)
 }
 
-func (s *Service) latestDeployReceiptTx(ctx context.Context, tx *sql.Tx, serviceID string, callbackParam portalInput) portalInput {
+func (s *Service) latestDeployReceiptTx(ctx context.Context, tx *sql.Tx, serviceID string, callbackParam httpx.PortalInput) httpx.PortalInput {
 	if isTrackableDeployReceipt(callbackParam) {
 		return callbackParam
 	}
@@ -564,7 +567,7 @@ func (s *Service) latestDeployReceiptTx(ctx context.Context, tx *sql.Tx, service
 	if err != nil || len(raw) == 0 {
 		return nil
 	}
-	var rec portalInput
+	var rec httpx.PortalInput
 	if json.Unmarshal(raw, &rec) != nil {
 		return nil
 	}
@@ -574,29 +577,29 @@ func (s *Service) latestDeployReceiptTx(ctx context.Context, tx *sql.Tx, service
 	return nil
 }
 
-func isTrackableDeployReceipt(rec portalInput) bool {
+func isTrackableDeployReceipt(rec httpx.PortalInput) bool {
 	if len(rec) == 0 {
 		return false
 	}
-	switch portalText(rec, "provider") {
+	switch httpx.PortalText(rec, "provider") {
 	case "appDeploy":
-		return portalText(rec, "jobId") != ""
+		return httpx.PortalText(rec, "jobId") != ""
 	case "appDeployGroup":
 		return historicalText(rec, "id", "jobId") != ""
 	case httpx.LegacyWatchProvider:
-		return portalText(rec, "releaseId") != ""
+		return httpx.PortalText(rec, "releaseId") != ""
 	default:
 		return false
 	}
 }
 
-func (s *Service) resolveEngineeringDeployTimeoutTx(ctx context.Context, tx *sql.Tx, app string, snapshot, params portalInput) int64 {
+func (s *Service) resolveEngineeringDeployTimeoutTx(ctx context.Context, tx *sql.Tx, app string, snapshot, params httpx.PortalInput) int64 {
 	for _, key := range []string{"deployTimeout", "timeOut", "timeout"} {
-		if t := engineeringInt(params[key]); t >= 1 && t <= 604800 {
+		if t := Int(params[key]); t >= 1 && t <= 604800 {
 			return t
 		}
 	}
-	serviceName := strings.TrimSpace(portalText(snapshot, "serviceName"))
+	serviceName := strings.TrimSpace(httpx.PortalText(snapshot, "serviceName"))
 	if serviceName != "" {
 		var catalogTimeout sql.NullInt64
 		err := tx.QueryRowContext(ctx, `SELECT deploy_timeout FROM delivery_services
@@ -611,20 +614,20 @@ func (s *Service) resolveEngineeringDeployTimeoutTx(ctx context.Context, tx *sql
 			return catalogTimeout.Int64
 		}
 	}
-	if strings.EqualFold(portalText(snapshot, "kind"), "appdeploy") {
+	if strings.EqualFold(httpx.PortalText(snapshot, "kind"), "appdeploy") {
 		modelApp := historicalText(params, "appid", "appId")
 		if modelApp == "" {
 			modelApp = app
 		}
 		if modelApp == "" {
-			modelApp = s.legacyAppID()
+			modelApp = s.LegacyAppID()
 		}
-		modelID := portalText(params, "id")
+		modelID := httpx.PortalText(params, "id")
 		if modelID == "" {
-			modelID = portalText(snapshot, "model")
+			modelID = httpx.PortalText(snapshot, "model")
 		}
 		if modelID != "" {
-			isGroup := strings.EqualFold(portalText(params, "templateType"), "groupModel")
+			isGroup := strings.EqualFold(httpx.PortalText(params, "templateType"), "groupModel")
 			if estimated, err := deploy.EstimateDeliveryTemplateTimeout(ctx, tx, modelApp, modelID, isGroup); err == nil && estimated >= 1 && estimated <= 604800 {
 				return estimated
 			}
@@ -636,7 +639,7 @@ func (s *Service) resolveEngineeringDeployTimeoutTx(ctx context.Context, tx *sql
 // updateDeliveryServiceDeployMode lets operators explicitly choose "template" (按模板部署)
 // or "release" (按发布部署) for a service inside a delivery project (方案 6.7).
 func (s *Service) updateDeliveryServiceDeployMode(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.project(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
 		return
 	}
@@ -659,19 +662,19 @@ func (s *Service) updateDeliveryServiceDeployMode(w http.ResponseWriter, r *http
 	case "release", "按发布部署":
 		mode = "release"
 	default:
-		fail(w, http.StatusBadRequest, "服务部署方式仅支持 template（按模板部署）或 release（按发布部署）")
+		httpx.Fail(w, http.StatusBadRequest, "服务部署方式仅支持 template（按模板部署）或 release（按发布部署）")
 		return
 	}
 	if mode == "release" {
 		if len(in.GoRelease) == 0 ||
-			strings.TrimSpace(portalText(in.GoRelease, "artifactId")) == "" ||
-			strings.TrimSpace(portalText(in.GoRelease, "configVersionId")) == "" ||
-			strings.TrimSpace(portalText(in.GoRelease, "environment")) == "" {
-			fail(w, http.StatusBadRequest, "按发布部署必须提供有效的 goRelease（artifactId、configVersionId、environment 与 nodeIds）")
+			strings.TrimSpace(httpx.PortalText(in.GoRelease, "artifactId")) == "" ||
+			strings.TrimSpace(httpx.PortalText(in.GoRelease, "configVersionId")) == "" ||
+			strings.TrimSpace(httpx.PortalText(in.GoRelease, "environment")) == "" {
+			httpx.Fail(w, http.StatusBadRequest, "按发布部署必须提供有效的 goRelease（artifactId、configVersionId、environment 与 nodeIds）")
 			return
 		}
 		if nodes, ok := in.GoRelease["nodeIds"].([]any); !ok || len(nodes) == 0 {
-			fail(w, http.StatusBadRequest, "按发布部署必须提供至少一个目标节点 nodeIds")
+			httpx.Fail(w, http.StatusBadRequest, "按发布部署必须提供至少一个目标节点 nodeIds")
 			return
 		}
 	}
@@ -693,7 +696,7 @@ func (s *Service) updateDeliveryServiceDeployMode(w http.ResponseWriter, r *http
 	var svcStatus, rawParam string
 	err = tx.QueryRowContext(r.Context(), `SELECT coalesce(status,''), coalesce(deploy_parameter, '{}') FROM delivery_service_logs WHERE id=$1 AND project_id=$2 FOR UPDATE`, serviceID, deliveryProjectID).Scan(&svcStatus, &rawParam)
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, http.StatusNotFound, "交付工程服务记录不存在")
+		httpx.Fail(w, http.StatusNotFound, "交付工程服务记录不存在")
 		return
 	}
 	if err != nil {
@@ -708,13 +711,13 @@ func (s *Service) updateDeliveryServiceDeployMode(w http.ResponseWriter, r *http
 		return
 	}
 	if hasActiveItem || svcStatus == "run" || svcStatus == "running" || svcStatus == "create" || svcStatus == "unconfirmed" {
-		fail(w, http.StatusConflict, "服务正在执行或处于待核对状态，不能修改部署方式")
+		httpx.Fail(w, http.StatusConflict, "服务正在执行或处于待核对状态，不能修改部署方式")
 		return
 	}
 	params := map[string]any{}
 	if strings.TrimSpace(rawParam) != "" {
 		if err := json.Unmarshal([]byte(rawParam), &params); err != nil {
-			fail(w, http.StatusUnprocessableEntity, "现有部署参数 JSON 格式无效，请先修复后再修改部署方式")
+			httpx.Fail(w, http.StatusUnprocessableEntity, "现有部署参数 JSON 格式无效，请先修复后再修改部署方式")
 			return
 		}
 	}
@@ -753,7 +756,7 @@ func (s *Service) updateDeliveryServiceDeployMode(w http.ResponseWriter, r *http
 		Outcome:      "success",
 		Detail:       map[string]any{"deployMode": mode},
 	})
-	writeJSON(w, http.StatusOK, map[string]any{
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"projectId":  deliveryProjectID,
 		"serviceId":  serviceID,
 		"deployMode": mode,
@@ -767,7 +770,7 @@ func (s *Service) updateDeliveryServiceDeployMode(w http.ResponseWriter, r *http
 // still unresolved, terminates/marks the item failed and cancels subsequent items
 // in the same M1/M2 batch (方案 3.8, 问题 25).
 func (s *Service) reconcileDeliveryService(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.project(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
 		return
 	}
@@ -783,7 +786,7 @@ func (s *Service) reconcileDeliveryService(w http.ResponseWriter, r *http.Reques
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&in); err != nil && !errors.Is(err, io.EOF) {
-			fail(w, http.StatusBadRequest, "核对请求体格式无效")
+			httpx.Fail(w, http.StatusBadRequest, "核对请求体格式无效")
 			return
 		}
 	}
@@ -795,7 +798,7 @@ func (s *Service) reconcileDeliveryService(w http.ResponseWriter, r *http.Reques
 		action = "check"
 	}
 	if action != "check" && action != "abandon" {
-		fail(w, http.StatusBadRequest, "核对动作仅支持 check 或 abandon")
+		httpx.Fail(w, http.StatusBadRequest, "核对动作仅支持 check 或 abandon")
 		return
 	}
 
@@ -817,7 +820,7 @@ func (s *Service) reconcileDeliveryService(w http.ResponseWriter, r *http.Reques
 	err = tx.QueryRowContext(r.Context(), `SELECT coalesce(app_id,''), coalesce(nullif(stage,''),'deploy'), coalesce(status,''), coalesce(callback_parameter,'{}')
  FROM delivery_service_logs WHERE id=$1 AND project_id=$2 FOR UPDATE`, serviceID, deliveryProjectID).Scan(&svcApp, &svcStage, &svcStatus, &rawCallback)
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, http.StatusNotFound, "交付工程服务记录不存在")
+		httpx.Fail(w, http.StatusNotFound, "交付工程服务记录不存在")
 		return
 	}
 	if err != nil {
@@ -826,7 +829,7 @@ func (s *Service) reconcileDeliveryService(w http.ResponseWriter, r *http.Reques
 	}
 	defaultApp := svcApp
 	if defaultApp == "" {
-		defaultApp = s.legacyAppID()
+		defaultApp = s.LegacyAppID()
 	}
 
 	var item engineeringItem
@@ -843,17 +846,17 @@ func (s *Service) reconcileDeliveryService(w http.ResponseWriter, r *http.Reques
 
 	if itemErr == nil {
 		if item.state != "watch" && item.state != "unconfirmed" && item.state != "dispatch" {
-			fail(w, http.StatusConflict, "当前服务不处于执行中或待核对状态，无需核对")
+			httpx.Fail(w, http.StatusConflict, "当前服务不处于执行中或待核对状态，无需核对")
 			return
 		}
 		_ = json.Unmarshal(rawInputs, &item.config)
 		_ = json.Unmarshal(rawReceipt, &item.receipt)
 		if item.receipt == nil {
-			item.receipt = portalInput{}
+			item.receipt = httpx.PortalInput{}
 		}
 		var realState, realMsg string
 		var rErr error
-		if portalText(item.receipt, "provider") != "" {
+		if httpx.PortalText(item.receipt, "provider") != "" {
 			realState, realMsg, rErr = s.engineeringReceiptForEnv(r.Context(), tx, project, defaultApp, item.receipt)
 		} else {
 			rErr = errors.New("缺少外部回执")
@@ -876,7 +879,7 @@ func (s *Service) reconcileDeliveryService(w http.ResponseWriter, r *http.Reques
 				ResourceID: deliveryProjectID + "/" + serviceID, Outcome: "success",
 				Detail: map[string]any{"action": action, "resolvedState": realState},
 			})
-			writeJSON(w, http.StatusOK, map[string]any{
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{
 				"projectId":  deliveryProjectID,
 				"serviceId":  serviceID,
 				"state":      realState,
@@ -909,7 +912,7 @@ func (s *Service) reconcileDeliveryService(w http.ResponseWriter, r *http.Reques
 				ResourceID: deliveryProjectID + "/" + serviceID, Outcome: "success",
 				Detail: map[string]any{"reason": strings.TrimSpace(in.Reason)},
 			})
-			writeJSON(w, http.StatusOK, map[string]any{
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{
 				"projectId":  deliveryProjectID,
 				"serviceId":  serviceID,
 				"state":      "fail",
@@ -924,7 +927,7 @@ func (s *Service) reconcileDeliveryService(w http.ResponseWriter, r *http.Reques
 			httpx.InternalError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"projectId":    deliveryProjectID,
 			"serviceId":    serviceID,
 			"state":        item.state,
@@ -937,7 +940,7 @@ func (s *Service) reconcileDeliveryService(w http.ResponseWriter, r *http.Reques
 	}
 
 	// No active engineering item: inspect callback_parameter on delivery_service_logs.
-	var cb portalInput
+	var cb httpx.PortalInput
 	_ = json.Unmarshal([]byte(rawCallback), &cb)
 	receipt := s.latestDeployReceiptTx(r.Context(), tx, serviceID, cb)
 	if len(receipt) > 0 {
@@ -960,7 +963,7 @@ func (s *Service) reconcileDeliveryService(w http.ResponseWriter, r *http.Reques
 				ResourceID: deliveryProjectID + "/" + serviceID, Outcome: "success",
 				Detail: map[string]any{"action": action, "resolvedState": realState},
 			})
-			writeJSON(w, http.StatusOK, map[string]any{
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{
 				"projectId":  deliveryProjectID,
 				"serviceId":  serviceID,
 				"state":      realState,
@@ -973,7 +976,7 @@ func (s *Service) reconcileDeliveryService(w http.ResponseWriter, r *http.Reques
 	}
 	if action == "abandon" && svcStatus == "unconfirmed" {
 		if receipt == nil {
-			receipt = portalInput{}
+			receipt = httpx.PortalInput{}
 		}
 		delete(receipt, "unconfirmed")
 		receipt["abandoned"] = true
@@ -996,7 +999,7 @@ func (s *Service) reconcileDeliveryService(w http.ResponseWriter, r *http.Reques
 			ResourceID: deliveryProjectID + "/" + serviceID, Outcome: "success",
 			Detail: map[string]any{"reason": strings.TrimSpace(in.Reason)},
 		})
-		writeJSON(w, http.StatusOK, map[string]any{
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"projectId":  deliveryProjectID,
 			"serviceId":  serviceID,
 			"state":      "fail",
@@ -1011,7 +1014,7 @@ func (s *Service) reconcileDeliveryService(w http.ResponseWriter, r *http.Reques
 		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"projectId":  deliveryProjectID,
 		"serviceId":  serviceID,
 		"state":      svcStatus,

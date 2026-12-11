@@ -10,7 +10,10 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
+	"hiops/internal/release"
 	"hiops/internal/scheduler"
 )
 
@@ -18,7 +21,7 @@ const engineeringServiceAPI = httpx.LegacyPrefix + "/model/api/deploy/project/se
 
 func (s *Service) registerEngineeringServices(m *http.ServeMux) {
 	for _, name := range []string{"retry", "retry/batch", "dialingstart", "dialingtest", "dialingtest/all", "goon", "start", "schedule"} {
-		m.Handle("POST "+engineeringServiceAPI+"/"+name, s.legacyAccess(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m.Handle("POST "+engineeringServiceAPI+"/"+name, s.LegacyAccess(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var out any
 			var err error
 			ctx := r.Context()
@@ -31,8 +34,8 @@ func (s *Service) registerEngineeringServices(m *http.ServeMux) {
 				var taskID int64
 				taskID, _, err = scheduler.Enqueue(ctx, s.DB, scheduler.EnqueueInput{
 					Kind:      KindEngineeringRun,
-					Env:       s.legacyProject(),
-					DedupeKey: "poll:" + s.legacyProject(),
+					Env:       s.LegacyProject(),
+					DedupeKey: "poll:" + s.LegacyProject(),
 					Payload:   map[string]any{"trigger": "manual", "actor": user},
 				})
 				if err == nil {
@@ -49,7 +52,7 @@ func (s *Service) registerEngineeringServices(m *http.ServeMux) {
 					var extra any
 					d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 					if e := d.Decode(&ids); e != nil || d.Decode(&extra) != io.EOF || len(ids) == 0 {
-						err = policyError("缺少服务编号列表")
+						err = iam.PolicyError("缺少服务编号列表")
 					}
 				} else if name == "dialingstart" {
 					stage = "start"
@@ -69,7 +72,7 @@ func (s *Service) registerEngineeringServices(m *http.ServeMux) {
 						}
 					}
 					if len(issues) > 0 {
-						err = policyError(strings.Join(issues, ", "))
+						err = iam.PolicyError(strings.Join(issues, ", "))
 					}
 				}
 			}
@@ -79,7 +82,7 @@ func (s *Service) registerEngineeringServices(m *http.ServeMux) {
 }
 func (s *Service) retryEngineeringService(ctx context.Context, id, user, stage string) error {
 	if id == "" {
-		return policyError("服务编号不能为空")
+		return iam.PolicyError("服务编号不能为空")
 	}
 	var project, level, currentStage, status string
 	err := s.DB.QueryRowContext(ctx, "SELECT project_id,coalesce(deploy_level,''),coalesce(stage,'deploy'),status FROM delivery_service_logs WHERE id=$1", id).
@@ -112,7 +115,7 @@ func (s *Service) retryEngineeringService(ctx context.Context, id, user, stage s
 			return nil
 		}
 		if status == "run" || status == "running" {
-			return policyError("上一项任务仍在执行，等待已登记回执")
+			return iam.PolicyError("上一项任务仍在执行，等待已登记回执")
 		}
 	}
 	action := engineeringServiceAPI + "/dialingtest"
@@ -124,7 +127,7 @@ func (s *Service) retryEngineeringService(ctx context.Context, id, user, stage s
 }
 func (s *Service) testAllEngineeringServices(ctx context.Context, project, user string) error {
 	if project == "" {
-		return policyError("工程编号不能为空")
+		return iam.PolicyError("工程编号不能为空")
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -166,14 +169,14 @@ func (s *Service) testAllEngineeringServices(ctx context.Context, project, user 
 }
 func (s *Service) enableEngineeringSchedule(ctx context.Context, project, user string) error {
 	if project == "" {
-		return policyError("工程编号不能为空")
+		return iam.PolicyError("工程编号不能为空")
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err = authorizeChange(ctx, tx, s.legacyProject(), user, "operator"); err != nil {
+	if err = release.AuthorizeChange(ctx, tx, s.LegacyProject(), user, "operator"); err != nil {
 		return err
 	}
 	var p string
@@ -188,7 +191,7 @@ func (s *Service) enableEngineeringSchedule(ctx context.Context, project, user s
 		_, err = tx.ExecContext(ctx, "INSERT INTO delivery_engineering_schedules(project,actor) VALUES($1,$2) ON CONFLICT(project) DO UPDATE SET actor=$2", project, user)
 	}
 	if err == nil {
-		err = audit(ctx, tx, s.legacyProject(), user, "delivery.schedule.start", project)
+		err = auditpkg.Record(ctx, tx, s.LegacyProject(), user, "delivery.schedule.start", project)
 	}
 	if err != nil {
 		return err
@@ -215,7 +218,7 @@ func (s *Service) scheduleNextEngineering(ctx context.Context) (bool, error) {
 	}
 	_, err = s.createEngineeringRun(ctx, engineeringRunInput{project: project, level: level, kind: "batch", stage: stage, services: ids, scheduled: true}, actor)
 	if err != nil {
-		var invalid *releaseError
+		var invalid *httpx.ReleaseError
 		if errors.As(err, &invalid) {
 			// A revoked actor or an invalid binding must not starve other environments or projects.
 			_, pauseErr := s.DB.ExecContext(ctx, `UPDATE delivery_project_schedules SET run_type='paused/runBatch' WHERE project_id=$1 AND run_type='runBatch'
@@ -231,7 +234,7 @@ func (s *Service) refreshEngineeringService(ctx context.Context, id, actor strin
 
 func (s *Service) refreshEngineeringServiceMode(ctx context.Context, id, actor string, manual, _ bool) (any, error) {
 	if id == "" {
-		return nil, policyError("服务编号不能为空")
+		return nil, iam.PolicyError("服务编号不能为空")
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -245,10 +248,10 @@ func (s *Service) refreshEngineeringServiceMode(ctx context.Context, id, actor s
 	if err != nil {
 		return nil, err
 	}
-	if err = authorizeChange(ctx, tx, s.legacyProject(), actor, "operator"); err != nil {
+	if err = release.AuthorizeChange(ctx, tx, s.LegacyProject(), actor, "operator"); err != nil {
 		return nil, err
 	}
-	if err = allowDeploy(ctx, tx, s.legacyProject(), app, actor); err != nil {
+	if err = iam.AllowDeploy(ctx, tx, s.LegacyProject(), app, actor); err != nil {
 		return nil, err
 	}
 	var item engineeringItem
@@ -277,12 +280,12 @@ func (s *Service) refreshEngineeringServiceMode(ctx context.Context, id, actor s
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	var out portalInput
+	var out httpx.PortalInput
 	if err = json.Unmarshal([]byte(document), &out); err != nil {
 		return nil, err
 	}
 	if manual && stage == "deploy" {
-		if result := mapField(out, "result"); portalText(result, "status") != "" && result["data"] != nil {
+		if result := mapField(out, "result"); httpx.PortalText(result, "status") != "" && result["data"] != nil {
 			out = result
 		}
 	}
@@ -315,10 +318,10 @@ func (s *Service) reconcilePreviousDeployBeforeRetry(ctx context.Context, id, us
 	if err != nil {
 		return false, err
 	}
-	if err = authorizeChange(ctx, tx, s.legacyProject(), user, "operator"); err != nil {
+	if err = release.AuthorizeChange(ctx, tx, s.LegacyProject(), user, "operator"); err != nil {
 		return false, err
 	}
-	if err = allowDeploy(ctx, tx, s.legacyProject(), app, user); err != nil {
+	if err = iam.AllowDeploy(ctx, tx, s.LegacyProject(), app, user); err != nil {
 		return false, err
 	}
 
@@ -331,16 +334,16 @@ func (s *Service) reconcilePreviousDeployBeforeRetry(ctx context.Context, id, us
 		&item.run, &item.project, &item.actor, &item.stage, &item.level, &item.runState, &item.service, &item.state, &item.stop, &rawInputs, &rawReceipt)
 	if itemErr == nil {
 		if item.state != "unconfirmed" {
-			return false, policyError("部署任务处于执行中状态，不能重试")
+			return false, iam.PolicyError("部署任务处于执行中状态，不能重试")
 		}
 		_ = json.Unmarshal(rawInputs, &item.config)
 		_ = json.Unmarshal(rawReceipt, &item.receipt)
-		if portalText(item.receipt, "provider") == "" {
-			return false, policyError("上一项任务结果待核对，请先核对或确认放弃后再重试")
+		if httpx.PortalText(item.receipt, "provider") == "" {
+			return false, iam.PolicyError("上一项任务结果待核对，请先核对或确认放弃后再重试")
 		}
 		prevState, prevMsg, rErr := s.engineeringReceipt(ctx, tx, item.receipt)
 		if rErr != nil || prevState == "run" {
-			return false, policyError("上一次关联的部署作业仍在执行中或待核对，请先终止或等待其结束后再重试")
+			return false, iam.PolicyError("上一次关联的部署作业仍在执行中或待核对，请先终止或等待其结束后再重试")
 		}
 		delete(item.receipt, "unconfirmed")
 		item.receipt["reconciled"] = true
@@ -355,14 +358,14 @@ func (s *Service) reconcilePreviousDeployBeforeRetry(ctx context.Context, id, us
 		return false, itemErr
 	}
 
-	var cb portalInput
+	var cb httpx.PortalInput
 	_ = json.Unmarshal([]byte(rawCallback), &cb)
 	prevReceipt := s.latestDeployReceiptTx(ctx, tx, id, cb)
 	if len(prevReceipt) > 0 {
 		prevState, prevMsg, rErr := s.engineeringReceipt(ctx, tx, prevReceipt)
 		if rErr == nil {
 			if prevState == "run" {
-				return false, policyError("上一次关联的部署作业仍在执行中，请先终止或等待其结束后再重试")
+				return false, iam.PolicyError("上一次关联的部署作业仍在执行中，请先终止或等待其结束后再重试")
 			}
 			if prevState == "success" && status != "success" {
 				delete(prevReceipt, "unconfirmed")
@@ -373,11 +376,11 @@ func (s *Service) reconcilePreviousDeployBeforeRetry(ctx context.Context, id, us
 				return true, tx.Commit()
 			}
 		} else if status == "unconfirmed" {
-			return false, policyError("上一项任务结果待核对，请先核对或确认放弃后再重试")
+			return false, iam.PolicyError("上一项任务结果待核对，请先核对或确认放弃后再重试")
 		}
 	}
 	if status == "unconfirmed" {
-		return false, policyError("上一项任务结果待核对，请先核对或确认放弃后再重试")
+		return false, iam.PolicyError("上一项任务结果待核对，请先核对或确认放弃后再重试")
 	}
 	return false, nil
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/httpx"
 	"hiops/internal/observe"
 	"hiops/internal/scheduler"
 )
@@ -32,8 +33,8 @@ type EngineeringCheckTaskPayload struct {
 	CheckIDs   []string `json:"checkIds"`
 }
 
-func isScheduledServiceCheckReceipt(receipt portalInput) bool {
-	if receipt == nil || portalText(receipt, "provider") != "service_check" {
+func isScheduledServiceCheckReceipt(receipt httpx.PortalInput) bool {
+	if receipt == nil || httpx.PortalText(receipt, "provider") != "service_check" {
 		return false
 	}
 	v, _ := receipt["scheduledCheck"].(bool)
@@ -62,8 +63,8 @@ func (s *Service) RunEngineeringCheckTask(ctx context.Context, task *scheduler.T
 		return task.CompleteDB(ctx, s.DB)
 	}
 
-	project := s.legacyProject()
-	app := s.legacyAppID()
+	project := s.LegacyProject()
+	app := s.LegacyAppID()
 	runner := observe.DefaultPlatformRunner()
 
 	for _, def := range defs {
@@ -125,7 +126,7 @@ WHERE r.id=$1 AND i.service=$2`, payload.RunID, payload.Service).Scan(
 	if len(receipt) > 0 {
 		_ = json.Unmarshal(receipt, &item.receipt)
 	}
-	defs, err := observe.ListChecksByIDsTx(ctx, tx, s.legacyProject(), payload.CheckIDs)
+	defs, err := observe.ListChecksByIDsTx(ctx, tx, s.LegacyProject(), payload.CheckIDs)
 	if err != nil {
 		return engineeringItem{}, nil, false, err
 	}
@@ -216,12 +217,12 @@ func (s *Service) executeNodeEngineeringCheckDef(ctx context.Context, project, a
 	if err != nil {
 		return err
 	}
-	targets, resolveErr := s.resolveNodeCheckTargets(ctx, tx, project, def.Config.TargetHosts, item.config)
+	targets, resolveErr := s.ResolveNodeCheckTargets(ctx, tx, project, def.Config.TargetHosts, item.config)
 	var specErr error
 	var specWork *agentproto.ServiceCheckWork
 	var scriptContent string
 	if resolveErr == nil && len(targets) > 0 {
-		work, content, wErr := s.buildServiceCheckWork(ctx, tx, app, def)
+		work, content, wErr := s.BuildServiceCheckWork(ctx, tx, app, def)
 		if wErr != nil {
 			specErr = wErr
 		} else {
@@ -297,7 +298,7 @@ func (s *Service) executeNodeEngineeringCheckDef(ctx context.Context, project, a
 		if err != nil {
 			return err
 		}
-		dispatchedJobs, immediateResults, qErr := s.dispatchNodeServiceCheckTx(ctx, qTx, project, app, item.actor, checkRunID, def, specWork, scriptContent, targets, attempt)
+		dispatchedJobs, immediateResults, qErr := s.DispatchNodeServiceCheckTx(ctx, qTx, project, app, item.actor, checkRunID, def, specWork, scriptContent, targets, attempt)
 		if qErr != nil {
 			qTx.Rollback()
 			if err := s.appendCheckResultsDedup(ctx, checkRunID, []observe.CheckResult{{
@@ -415,11 +416,11 @@ FOR UPDATE OF r, i`, payload.RunID, payload.Service).Scan(
 		_ = json.Unmarshal(receipt, &item.receipt)
 	}
 	if item.receipt == nil {
-		item.receipt = portalInput{}
+		item.receipt = httpx.PortalInput{}
 	}
 
 	if !ended.Valid && item.state == "watch" && item.runState != "cancel" {
-		finalRun, err := observe.FinalizeCheckRunTx(ctx, tx, s.legacyProject(), payload.CheckRunID, defs)
+		finalRun, err := observe.FinalizeCheckRunTx(ctx, tx, s.LegacyProject(), payload.CheckRunID, defs)
 		if err != nil {
 			return err
 		}

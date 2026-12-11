@@ -8,6 +8,9 @@ import (
 	"hiops/internal/httpx"
 
 	"hiops/internal/deploy"
+	"hiops/internal/iam"
+	"hiops/internal/release"
+	"hiops/internal/store"
 )
 
 func (s *Service) cancelEngineeringNativeReleases(ctx context.Context, tx *sql.Tx, run, actor string) error {
@@ -33,9 +36,9 @@ func (s *Service) cancelEngineeringNativeReleases(ctx context.Context, tx *sql.T
 	if err = rows.Close(); err != nil {
 		return err
 	}
-	project := s.legacyProject()
+	project := s.LegacyProject()
 	if len(ids) > 0 {
-		if err = lockReleaseProject(ctx, tx, project); err != nil {
+		if err = store.LockReleaseProject(ctx, tx, project); err != nil {
 			return err
 		}
 		for _, id := range ids {
@@ -52,7 +55,7 @@ func (s *Service) cancelEngineeringNativeReleases(ctx context.Context, tx *sql.T
 			if requested || (state != "queued" && state != "running") {
 				continue
 			}
-			if err = allowDeploy(ctx, tx, project, app, actor); err != nil {
+			if err = iam.AllowDeploy(ctx, tx, project, app, actor); err != nil {
 				return err
 			}
 			if _, err = tx.ExecContext(ctx, "UPDATE release_records SET cancel_requested=true,updated_at=clock_timestamp() WHERE id=$1", id); err != nil {
@@ -65,10 +68,10 @@ func (s *Service) cancelEngineeringNativeReleases(ctx context.Context, tx *sql.T
  SELECT $1,id,node_id,'task.cancelled','cancelled',progress,message FROM changed`, id); err != nil {
 				return err
 			}
-			if err = addReleaseEvent(ctx, tx, id, "", "", "release.cancel_requested", state, 0, "工程已登记取消，等待在途节点回执"); err != nil {
+			if err = release.AddReleaseEvent(ctx, tx, id, "", "", "release.cancel_requested", state, 0, "工程已登记取消，等待在途节点回执"); err != nil {
 				return err
 			}
-			if err = refreshRelease(ctx, tx, id); err != nil {
+			if err = release.RefreshRelease(ctx, tx, id); err != nil {
 				return err
 			}
 		}
@@ -105,20 +108,20 @@ func (s *Service) cancelEngineeringLocalAppDeploy(ctx context.Context, tx *sql.T
 	if len(watched) == 0 {
 		return nil
 	}
-	project, defaultApp := s.legacyProject(), s.legacyAppID()
-	stopTarget := func(target portalInput) (bool, error) {
-		provider := portalText(target, "provider")
+	project, defaultApp := s.LegacyProject(), s.LegacyAppID()
+	stopTarget := func(target httpx.PortalInput) (bool, error) {
+		provider := httpx.PortalText(target, "provider")
 		if provider != "appDeploy" && provider != "appDeployGroup" {
 			return false, nil
 		}
-		app := portalText(target, "appId")
+		app := httpx.PortalText(target, "appId")
 		if app == "" {
 			app = defaultApp
 		}
-		if err := allowDeploy(ctx, tx, project, app, actor); err != nil {
+		if err := iam.AllowDeploy(ctx, tx, project, app, actor); err != nil {
 			return false, err
 		}
-		family, id := "dp_appmodel_job_t", portalText(target, "jobId")
+		family, id := "dp_appmodel_job_t", httpx.PortalText(target, "jobId")
 		if provider == "appDeployGroup" {
 			family = "dp_appmodelgroupjob_t"
 			id = historicalText(target, "id", "jobId")
@@ -126,12 +129,12 @@ func (s *Service) cancelEngineeringLocalAppDeploy(ctx context.Context, tx *sql.T
 		return deploy.StopLocalDeployment(ctx, tx, app, family, id)
 	}
 	for _, w := range watched {
-		var receipt portalInput
+		var receipt httpx.PortalInput
 		if err := json.Unmarshal(w.raw, &receipt); err != nil {
 			continue
 		}
 		cancelled := false
-		switch portalText(receipt, "provider") {
+		switch httpx.PortalText(receipt, "provider") {
 		case "appDeploy", "appDeployGroup":
 			ok, err := stopTarget(receipt)
 			if err != nil {
@@ -161,18 +164,18 @@ func (s *Service) cancelEngineeringLocalAppDeploy(ctx context.Context, tx *sql.T
 	return nil
 }
 
-func (s *Service) stopSingleEngineeringReceipt(ctx context.Context, tx *sql.Tx, project, defaultApp, actor string, receipt portalInput) error {
+func (s *Service) stopSingleEngineeringReceipt(ctx context.Context, tx *sql.Tx, project, defaultApp, actor string, receipt httpx.PortalInput) error {
 	if len(receipt) == 0 {
 		return nil
 	}
-	switch portalText(receipt, "provider") {
+	switch httpx.PortalText(receipt, "provider") {
 	case "appDeploy", "appDeployGroup":
-		app := portalText(receipt, "appId")
+		app := httpx.PortalText(receipt, "appId")
 		if app == "" {
 			app = defaultApp
 		}
-		family, id := "dp_appmodel_job_t", portalText(receipt, "jobId")
-		if portalText(receipt, "provider") == "appDeployGroup" {
+		family, id := "dp_appmodel_job_t", httpx.PortalText(receipt, "jobId")
+		if httpx.PortalText(receipt, "provider") == "appDeployGroup" {
 			family = "dp_appmodelgroupjob_t"
 			id = historicalText(receipt, "id", "jobId")
 		}
@@ -180,11 +183,11 @@ func (s *Service) stopSingleEngineeringReceipt(ctx context.Context, tx *sql.Tx, 
 			_, _ = deploy.StopLocalDeployment(ctx, tx, app, family, id)
 		}
 	case httpx.LegacyWatchProvider:
-		relID := portalText(receipt, "releaseId")
+		relID := httpx.PortalText(receipt, "releaseId")
 		if relID == "" {
 			return nil
 		}
-		if err := lockReleaseProject(ctx, tx, project); err != nil {
+		if err := store.LockReleaseProject(ctx, tx, project); err != nil {
 			return err
 		}
 		var state string
@@ -199,8 +202,8 @@ func (s *Service) stopSingleEngineeringReceipt(ctx context.Context, tx *sql.Tx, 
  WHERE release_id=$1 AND status='queued' AND NOT result_uncertain RETURNING id,node_id,progress,message)
  INSERT INTO release_events(release_id,task_id,node_id,kind,status,progress,message)
  SELECT $1,id,node_id,'task.cancelled','cancelled',progress,message FROM changed`, relID)
-		_ = addReleaseEvent(ctx, tx, relID, "", "", "release.cancel_requested", state, 0, "人工核对放弃工程任务，请求取消发布")
-		_ = refreshRelease(ctx, tx, relID)
+		_ = release.AddReleaseEvent(ctx, tx, relID, "", "", "release.cancel_requested", state, 0, "人工核对放弃工程任务，请求取消发布")
+		_ = release.RefreshRelease(ctx, tx, relID)
 	}
 	return nil
 }
