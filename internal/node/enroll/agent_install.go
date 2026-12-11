@@ -7,12 +7,16 @@ import (
 	"net/http"
 
 	"hiops/internal/agentproto"
+	auditpkg "hiops/internal/audit"
+	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
+	"hiops/internal/release"
+	"hiops/internal/store"
 )
 
 const nodeProvisionPath = "/nodes/{node}/provision"
 
-func (s *Service) registerNodeProvision(m *http.ServeMux) {
+func (s *Service) RegisterProvision(m *http.ServeMux) {
 	s.registerEnvironmentAlias(m, "POST", nodeProvisionPath, perm.PermNodeAgentWrite, s.submitNodeProvision)
 	s.registerEnvironmentAlias(m, "GET", nodeProvisionPath+"/{id}", perm.PermNodeAgentRead, s.readNodeProvision)
 	s.handleAgentRoute(m, "POST", agentproto.ProvisionCandidatePath, s.receiveNodeAgentCandidate)
@@ -22,7 +26,7 @@ func (s *Service) registerNodeProvision(m *http.ServeMux) {
 }
 
 func (s *Service) submitNodeProvision(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.project(w, r, "admin")
+	actor, ok := s.IAM.Project(w, r, "admin")
 	if !ok {
 		return
 	}
@@ -30,18 +34,18 @@ func (s *Service) submitNodeProvision(w http.ResponseWriter, r *http.Request) {
 		Action  string `json:"action"`
 		Version string `json:"version"`
 	}
-	if !decode(w, r, &input) {
+	if !httpx.Decode(w, r, &input) {
 		return
 	}
 	id, err := s.queueNodeProvision(r, r.PathValue("project"), actor.ID, r.PathValue("node"), input.Action, input.Version)
 	if err != nil {
-		changeHTTP(w, err)
+		httpx.ChangeHTTP(w, err)
 		return
 	}
-	writeJSON(w, 202, portalInput{"id": id, "status": "queued"})
+	httpx.WriteJSON(w, 202, httpx.PortalInput{"id": id, "status": "queued"})
 }
 
-func (s *Service) queueAgentProvisionByHost(r *http.Request, action, version, hostname, address string) (string, bool, error) {
+func (s *Service) QueueAgentProvisionByHost(r *http.Request, action, version, hostname, address string) (string, bool, error) {
 	tx, err := s.controlDB().BeginTx(r.Context(), nil)
 	if err != nil {
 		return "", false, err
@@ -75,8 +79,8 @@ func (s *Service) queueAgentProvisionByHost(r *http.Request, action, version, ho
 
 func (s *Service) queueNodeProvision(r *http.Request, project, actor, node, action, version string) (string, error) {
 	if !agentproto.ValidProvisionAction(action) || (action == "uninstall" && version != "") ||
-		(action != "uninstall" && version != "" && !agentproto.ValidProvisionVersion(version)) || !validReleaseText(node, 128) {
-		return "", &releaseError{Status: 422, Message: "节点安装动作或版本无效"}
+		(action != "uninstall" && version != "" && !agentproto.ValidProvisionVersion(version)) || !release.ValidReleaseText(node, 128) {
+		return "", &httpx.ReleaseError{Status: 422, Message: "节点安装动作或版本无效"}
 	}
 	ctx := r.Context()
 	tx, err := s.controlDB().BeginTx(ctx, nil)
@@ -87,22 +91,22 @@ func (s *Service) queueNodeProvision(r *http.Request, project, actor, node, acti
 	if _, err = riskProjectSession(r, tx, actor, project, "admin"); err != nil {
 		return "", err
 	}
-	if err = lockReleaseProject(ctx, tx, project); err != nil {
+	if err = store.LockReleaseProject(ctx, tx, project); err != nil {
 		return "", err
 	}
-	id, err := s.queueNodeProvisionTx(ctx, tx, project, actor, node, action, version, "")
+	id, err := s.QueueProvisionTx(ctx, tx, project, actor, node, action, version, "")
 	if err != nil {
 		return "", err
 	}
 	return id, tx.Commit()
 }
 
-func (s *Service) queueNodeProvisionTx(ctx context.Context, tx *sql.Tx, project, actor, node, action, version, requestedID string) (string, error) {
+func (s *Service) QueueProvisionTx(ctx context.Context, tx *sql.Tx, project, actor, node, action, version, requestedID string) (string, error) {
 	var name, address, environment, token string
 	err := tx.QueryRowContext(ctx, `SELECT name,coalesce(address,''),environment,token_hash FROM node_agents
  WHERE id=$1 AND project_id=$2 AND disabled_at IS NULL FOR NO KEY UPDATE`, node, project).Scan(&name, &address, &environment, &token)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", &releaseError{Status: 404, Message: "当前环境未登记此节点"}
+		return "", &httpx.ReleaseError{Status: 404, Message: "当前环境未登记此节点"}
 	}
 	if err != nil {
 		return "", err
@@ -113,7 +117,7 @@ func (s *Service) queueNodeProvisionTx(ctx context.Context, tx *sql.Tx, project,
  AND token_hash=$3 AND ($4='' OR version=$4) ORDER BY received_at DESC,version DESC LIMIT 1`, node, project, token, version).
 			Scan(&spec.Version, &spec.Digest)
 		if errors.Is(err, sql.ErrNoRows) {
-			return "", &releaseError{Status: 422, Message: "节点没有验证过的候选发行"}
+			return "", &httpx.ReleaseError{Status: 422, Message: "节点没有验证过的候选发行"}
 		}
 		if err != nil {
 			return "", err
@@ -127,7 +131,7 @@ func (s *Service) queueNodeProvisionTx(ctx context.Context, tx *sql.Tx, project,
  AND status IN('queued','leased')`, node).Scan(&previous, &existingAction, &existingDigest)
 	if err == nil {
 		if requestedID != "" || s.isIACInstallProvision(previous) || existingAction != action || existingDigest != spec.Digest {
-			return "", &releaseError{Status: 409, Message: "节点已有待完成的安装维护"}
+			return "", &httpx.ReleaseError{Status: 409, Message: "节点已有待完成的安装维护"}
 		}
 		return previous, nil
 	}
@@ -136,13 +140,13 @@ func (s *Service) queueNodeProvisionTx(ctx context.Context, tx *sql.Tx, project,
 	}
 	id := requestedID
 	if id == "" {
-		id = uid()
+		id = store.UID()
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO node_agent_installs(id,node_id,project_id,actor,node_name,node_address,
  node_environment,node_token_hash,action,version,digest,status)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,nullif($10,''),nullif($11,''),'queued')`, id, node, project, actor, name, address, environment, token, action, spec.Version, spec.Digest)
 	if err == nil {
-		err = audit(ctx, tx, project, actor, "node.provision."+action, node)
+		err = auditpkg.Record(ctx, tx, project, actor, "node.provision."+action, node)
 	}
 	if err != nil {
 		return "", err
@@ -151,7 +155,7 @@ func (s *Service) queueNodeProvisionTx(ctx context.Context, tx *sql.Tx, project,
 }
 
 func (s *Service) readNodeProvision(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.project(w, r, "admin"); !ok {
+	if _, ok := s.IAM.Project(w, r, "admin"); !ok {
 		return
 	}
 	ctx, id, project, node := r.Context(), r.PathValue("id"), r.PathValue("project"), r.PathValue("node")
@@ -162,30 +166,30 @@ func (s *Service) readNodeProvision(w http.ResponseWriter, r *http.Request) {
  WHERE id=$1 AND project_id=$2 AND node_id=$3`, id, project, node).
 		Scan(&action, &state, &version, &digest, &observed)
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, 404, "当前环境不存在此节点任务")
+		httpx.Fail(w, 404, "当前环境不存在此节点任务")
 		return
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, 200, portalInput{"action": action, "status": state, "version": version, "sha256": digest, "observedSha256": observed})
+	httpx.WriteJSON(w, 200, httpx.PortalInput{"action": action, "status": state, "version": version, "sha256": digest, "observedSha256": observed})
 }
 
 func (s *Service) receiveNodeAgentCandidate(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	var in agentproto.ProvisionCandidate
-	if !decode(w, r, &in) {
+	if !httpx.Decode(w, r, &in) {
 		return
 	}
 	if !agentproto.ValidProvisionVersion(in.Version) || !agentproto.ValidProvisionDigest(in.Digest) {
-		fail(w, 422, "节点发行候选无效")
+		httpx.Fail(w, 422, "节点发行候选无效")
 		return
 	}
 	ctx := r.Context()
-	tx, agent, err := s.releaseAgentTransaction(ctx, r)
+	tx, agent, err := s.Release.ReleaseAgentTransaction(ctx, r)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -194,23 +198,23 @@ func (s *Service) receiveNodeAgentCandidate(w http.ResponseWriter, r *http.Reque
  ON CONFLICT(node_id,version) DO UPDATE SET token_hash=excluded.token_hash,received_at=clock_timestamp()
  WHERE node_agent_candidates.digest=excluded.digest`, agent.ID, in.Version, in.Digest)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	if n != 1 {
-		fail(w, 409, "同一节点发行版本已登记不同摘要")
+		httpx.Fail(w, 409, "同一节点发行版本已登记不同摘要")
 		return
 	}
 	if err = tx.Commit(); err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	writeJSON(w, 200, portalInput{"ok": true})
+	httpx.WriteJSON(w, 200, httpx.PortalInput{"ok": true})
 }
 
 const validProvisionTarget = `
@@ -220,7 +224,7 @@ const validProvisionTarget = `
 
 const provisionInFlight = `status='leased' AND lease_until>=clock_timestamp()`
 
-func nodeProvisionInFlight(ctx context.Context, tx *sql.Tx, node string) (bool, error) {
+func ProvisionInFlight(ctx context.Context, tx *sql.Tx, node string) (bool, error) {
 	var active bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agent_installs
  WHERE node_id=$1 AND `+provisionInFlight+`)`, node).Scan(&active)
@@ -237,22 +241,22 @@ func (s *Service) expireNodeProvision(ctx context.Context, tx *sql.Tx, project, 
 
 func (s *Service) claimNodeProvision(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	tx, agent, err := s.releaseAgentTransaction(ctx, r)
+	tx, agent, err := s.Release.ReleaseAgentTransaction(ctx, r)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer tx.Rollback()
 	if err = s.expireNodeProvision(ctx, tx, agent.Project, agent.ID); err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	lease, err := randomReleaseLease()
+	lease, err := release.RandomReleaseLease()
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	leaseHash := releaseHash([]byte(lease))
+	leaseHash := release.ReleaseHash([]byte(lease))
 	var work agentproto.ProvisionWork
 	err = tx.QueryRowContext(ctx, `UPDATE node_agent_installs q SET status='leased',lease_hash=$3,
  claimed_at=clock_timestamp(),lease_until=clock_timestamp()+interval '75 seconds'
@@ -263,7 +267,7 @@ func (s *Service) claimNodeProvision(w http.ResponseWriter, r *http.Request) {
  RETURNING q.id,q.action,coalesce(q.version,''),coalesce(q.digest,'')`, agent.ID, agent.Project, leaseHash).
 		Scan(&work.ID, &work.Action, &work.Version, &work.Digest)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	if s.isIACInstallProvision(work.ID) {
@@ -272,11 +276,11 @@ func (s *Service) claimNodeProvision(w http.ResponseWriter, r *http.Request) {
 			allowed, expired, err = s.AuthorizeIACInstallClaim(ctx, tx, agent, work.ID)
 		}
 		if errors.Is(err, ErrIACInstallClaimBusy) {
-			writeJSON(w, 200, portalInput{"work": nil})
+			httpx.WriteJSON(w, 200, httpx.PortalInput{"work": nil})
 			return
 		}
 		if err != nil {
-			respondReleaseError(w, err)
+			httpx.RespondReleaseError(w, err)
 			return
 		}
 		if !allowed {
@@ -285,69 +289,69 @@ func (s *Service) claimNodeProvision(w http.ResponseWriter, r *http.Request) {
 				state = "expired"
 			}
 			if _, err := tx.ExecContext(ctx, "UPDATE node_agent_installs SET status=$2,finished_at=clock_timestamp() WHERE id=$1", work.ID, state); err != nil {
-				respondReleaseError(w, err)
+				httpx.RespondReleaseError(w, err)
 				return
 			}
 			work.ID = ""
 		}
 	}
 	if err = tx.Commit(); err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	out := portalInput{"work": nil}
+	out := httpx.PortalInput{"work": nil}
 	if work.ID != "" {
 		work.Lease = lease
 		out["work"] = work
 	}
-	writeJSON(w, 200, out)
+	httpx.WriteJSON(w, 200, out)
 }
 
 func (s *Service) observeNodeAgentBoot(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	var in agentproto.ProvisionBoot
-	if !decode(w, r, &in) {
+	if !httpx.Decode(w, r, &in) {
 		return
 	}
 	if !agentproto.ValidProvisionDigest(in.Nonce) || !agentproto.ValidProvisionDigest(in.Digest) {
-		fail(w, 422, "节点启动观察无效")
+		httpx.Fail(w, 422, "节点启动观察无效")
 		return
 	}
 	ctx := r.Context()
-	tx, agent, err := s.releaseAgentTransaction(ctx, r)
+	tx, agent, err := s.Release.ReleaseAgentTransaction(ctx, r)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer tx.Rollback()
 	_, err = tx.ExecContext(ctx, `INSERT INTO node_agent_boot_observations(node_id,project_id,token_hash,nonce_hash,digest)
  SELECT n.id,n.project_id,n.token_hash,$2,$3 FROM node_agents n WHERE n.id=$1
- ON CONFLICT(node_id,nonce_hash) DO NOTHING`, agent.ID, releaseHash([]byte(in.Nonce)), in.Digest)
+ ON CONFLICT(node_id,nonce_hash) DO NOTHING`, agent.ID, release.ReleaseHash([]byte(in.Nonce)), in.Digest)
 	if err == nil {
 		err = tx.Commit()
 	}
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	writeJSON(w, 200, portalInput{"ok": true})
+	httpx.WriteJSON(w, 200, httpx.PortalInput{"ok": true})
 }
 
 func (s *Service) finishNodeProvision(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	var in agentproto.ProvisionResult
-	if !decode(w, r, &in) {
+	if !httpx.Decode(w, r, &in) {
 		return
 	}
 	if len(in.Lease) != 64 || (in.Status != "succeeded" && in.Status != "failed" && in.Status != "rolled_back") ||
 		(in.Digest != "" && !agentproto.ValidProvisionDigest(in.Digest)) || (in.Nonce != "" && !agentproto.ValidProvisionDigest(in.Nonce)) {
-		fail(w, 422, "节点安装回执无效")
+		httpx.Fail(w, 422, "节点安装回执无效")
 		return
 	}
 	ctx := r.Context()
-	tx, agent, err := s.releaseAgentTransaction(ctx, r)
+	tx, agent, err := s.Release.ReleaseAgentTransaction(ctx, r)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -362,36 +366,36 @@ func (s *Service) finishNodeProvision(w http.ResponseWriter, r *http.Request) {
  AND old.token_hash=q.node_token_hash AND old.digest=$6 AND old.observed_at<q.claimed_at)))
  AND $7<>'' AND EXISTS(SELECT 1 FROM node_agent_boot_observations b
  WHERE b.node_id=q.node_id AND b.project_id=q.project_id AND b.token_hash=q.node_token_hash
- AND b.nonce_hash=$7 AND b.digest=$6 AND b.observed_at>=q.claimed_at)))`, id, agent.ID, agent.Project, releaseHash([]byte(in.Lease)), in.Status, in.Digest, nonce)
+ AND b.nonce_hash=$7 AND b.digest=$6 AND b.observed_at>=q.claimed_at)))`, id, agent.ID, agent.Project, release.ReleaseHash([]byte(in.Lease)), in.Status, in.Digest, nonce)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	if n != 1 {
-		fail(w, 409, "节点任务、租约或运行回执不匹配")
+		httpx.Fail(w, 409, "节点任务、租约或运行回执不匹配")
 		return
 	}
 	if in.Status == "succeeded" && in.Digest == "" {
 		if _, err = tx.ExecContext(ctx, "UPDATE node_agents SET last_seen=NULL WHERE id=$1 AND project_id=$2", agent.ID, agent.Project); err != nil {
-			respondReleaseError(w, err)
+			httpx.RespondReleaseError(w, err)
 			return
 		}
 	}
 	if err = tx.Commit(); err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	writeJSON(w, 200, portalInput{"ok": true})
+	httpx.WriteJSON(w, 200, httpx.PortalInput{"ok": true})
 }
 
 func bootObservationKey(nonce string) string {
 	if nonce == "" {
 		return ""
 	}
-	return releaseHash([]byte(nonce))
+	return release.ReleaseHash([]byte(nonce))
 }

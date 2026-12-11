@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"hiops/internal/httpx"
 	"io"
 	"net/http"
 	"os"
@@ -56,22 +57,22 @@ func (s *Service) enrollmentAgentDigest() (string, error) {
 	return enrollmentExecutableDigest(file, size)
 }
 func (s *Service) downloadEnrollmentAgent(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.project(w, r, "admin"); !ok {
+	if _, ok := s.IAM.Project(w, r, "admin"); !ok {
 		return
 	}
 	file, size, err := s.openEnrollmentAgent()
 	if err != nil {
-		fail(w, 503, "当前安装尚未提供可下载的 Go Agent 发行文件")
+		httpx.Fail(w, 503, "当前安装尚未提供可下载的 Go Agent 发行文件")
 		return
 	}
 	defer file.Close()
 	digest, err := enrollmentExecutableDigest(file, size)
 	if err != nil {
-		fail(w, 503, "本地 Agent 发行文件无法校验")
+		httpx.Fail(w, 503, "本地 Agent 发行文件无法校验")
 		return
 	}
 	if _, err = file.Seek(0, io.SeekStart); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "private, no-store")

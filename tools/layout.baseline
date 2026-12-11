@@ -77,9 +77,6 @@ alias internal/iam/menu 1
 alias internal/iam/sso 3
 alias internal/iam/token 2
 alias internal/node 10
-alias internal/node/enroll 7
-alias internal/node/peerprobe 3
-alias internal/node/saltjob 3
 alias internal/objectstore 1
 alias internal/ops 9
 alias internal/store 1
@@ -123,9 +120,9 @@ forwarder internal/iam/token 13
 forwarder internal/iam/totp 3
 forwarder internal/migrate/previous 1
 forwarder internal/node 26
-forwarder internal/node/enroll 32
-forwarder internal/node/peerprobe 15
-forwarder internal/node/saltjob 59
+forwarder internal/node/enroll 2
+forwarder internal/node/peerprobe 1
+forwarder internal/node/saltjob 1
 forwarder internal/observe 2
 forwarder internal/ops 67
 forwarder internal/release 17

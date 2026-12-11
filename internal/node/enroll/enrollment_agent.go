@@ -7,6 +7,11 @@ import (
 	"net/http"
 
 	"hiops/internal/agentproto"
+	auditpkg "hiops/internal/audit"
+	"hiops/internal/httpx"
+	"hiops/internal/iam"
+	"hiops/internal/release"
+	"hiops/internal/store"
 )
 
 const enrollmentRecordColumns = `id,node_id,node_name,node_address,node_environment,
@@ -21,20 +26,20 @@ type storedNodeEnrollment struct {
 	expired     bool
 }
 
-func scanEnrollmentRecord(row catalogScanner) (agentproto.EnrollRecord, error) {
+func scanEnrollmentRecord(row release.CatalogScanner) (agentproto.EnrollRecord, error) {
 	var r agentproto.EnrollRecord
 	err := row.Scan(&r.ID, &r.NodeID, &r.Name, &r.Address, &r.Environment, &r.Status, &r.ExpiresAt)
 	return r, err
 }
 
 func (s *Service) listNodeEnrollments(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.project(w, r, "admin"); !ok {
+	if _, ok := s.IAM.Project(w, r, "admin"); !ok {
 		return
 	}
 	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+enrollmentRecordColumns+` FROM node_enrollments
  WHERE project_id=$1 ORDER BY created_at DESC,id LIMIT 200`, r.PathValue("project"))
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -42,45 +47,45 @@ func (s *Service) listNodeEnrollments(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		record, err := scanEnrollmentRecord(rows)
 		if err != nil {
-			respondReleaseError(w, err)
+			httpx.RespondReleaseError(w, err)
 			return
 		}
 		records = append(records, record)
 	}
 	if err = rows.Err(); err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, catalogItems[agentproto.EnrollRecord]{Items: records})
+	httpx.WriteJSON(w, http.StatusOK, release.CatalogItems[agentproto.EnrollRecord]{Items: records})
 }
 
 func (s *Service) getNodeEnrollment(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.project(w, r, "admin"); !ok {
+	if _, ok := s.IAM.Project(w, r, "admin"); !ok {
 		return
 	}
 	record, err := scanEnrollmentRecord(s.DB.QueryRowContext(r.Context(), `SELECT `+enrollmentRecordColumns+`
  FROM node_enrollments WHERE project_id=$1 AND id=$2`, r.PathValue("project"), r.PathValue("id")))
 	if errors.Is(err, sql.ErrNoRows) {
-		err = &releaseError{Status: 404, Message: "当前环境不存在该首次接入票据"}
+		err = &httpx.ReleaseError{Status: 404, Message: "当前环境不存在该首次接入票据"}
 	}
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, record)
+	httpx.WriteJSON(w, http.StatusOK, record)
 }
 
 func (s *Service) revokeNodeEnrollment(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.project(w, r, "admin")
+	actor, ok := s.IAM.Project(w, r, "admin")
 	if !ok {
 		return
 	}
 	record, err := s.revokeEnrollment(r, actor.ID)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, record)
+	httpx.WriteJSON(w, http.StatusOK, record)
 }
 
 func (s *Service) revokeEnrollment(r *http.Request, actor string) (agentproto.EnrollRecord, error) {
@@ -90,30 +95,30 @@ func (s *Service) revokeEnrollment(r *http.Request, actor string) (agentproto.En
 		return agentproto.EnrollRecord{}, err
 	}
 	defer tx.Rollback()
-	if _, _, err = lockLocalSession(r, tx, actor, false); err != nil {
+	if _, _, err = iam.LockLocalSession(r, tx, actor, false); err != nil {
 		return agentproto.EnrollRecord{}, err
 	}
-	if err = authorizeChange(ctx, tx, project, actor, "admin"); err != nil {
+	if err = release.AuthorizeChange(ctx, tx, project, actor, "admin"); err != nil {
 		return agentproto.EnrollRecord{}, err
 	}
 	record, err := scanEnrollmentRecord(tx.QueryRowContext(ctx, `SELECT `+enrollmentRecordColumns+`
  FROM node_enrollments WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id))
 	if errors.Is(err, sql.ErrNoRows) {
-		return record, &releaseError{Status: 404, Message: "当前环境不存在该首次接入票据"}
+		return record, &httpx.ReleaseError{Status: 404, Message: "当前环境不存在该首次接入票据"}
 	}
 	if err != nil {
 		return record, err
 	}
 	switch record.Status {
 	case "online":
-		return record, &releaseError{Status: 409, Message: "节点已接入，请在节点管理中停用或轮换其节点凭据"}
+		return record, &httpx.ReleaseError{Status: 409, Message: "节点已接入，请在节点管理中停用或轮换其节点凭据"}
 	case "revoked", "expired":
 		return record, nil
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE node_enrollments
  SET status='revoked',credential_hash=NULL,revoked_at=clock_timestamp() WHERE id=$1`, id)
 	if err == nil {
-		err = audit(ctx, tx, project, actor, "node.enrollment.revoke", id)
+		err = auditpkg.Record(ctx, tx, project, actor, "node.enrollment.revoke", id)
 	}
 	if err == nil {
 		err = tx.Commit()
@@ -124,11 +129,11 @@ func (s *Service) revokeEnrollment(r *http.Request, actor string) (agentproto.En
 
 func (s *Service) claimNodeEnrollment(w http.ResponseWriter, r *http.Request) {
 	var in agentproto.EnrollClaim
-	if !decodeLimit(w, r, &in, 4<<10) {
+	if !httpx.DecodeLimit(w, r, &in, 4<<10) {
 		return
 	}
-	if !agentproto.ValidProvisionDigest(in.CredentialHash) || in.CredentialHash == tokenDigest("") {
-		fail(w, 422, "节点凭据摘要无效")
+	if !agentproto.ValidProvisionDigest(in.CredentialHash) || in.CredentialHash == store.TokenDigest("") {
+		httpx.Fail(w, 422, "节点凭据摘要无效")
 		return
 	}
 	s.processNodeEnrollment(w, r, in.ID, in.Name, in.Address, in.AgentSHA256, in.CredentialHash, false)
@@ -136,37 +141,37 @@ func (s *Service) claimNodeEnrollment(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) observeNodeEnrollment(w http.ResponseWriter, r *http.Request) {
 	var in agentproto.EnrollObserve
-	if !decodeLimit(w, r, &in, 4<<10) {
+	if !httpx.DecodeLimit(w, r, &in, 4<<10) {
 		return
 	}
 	s.processNodeEnrollment(w, r, in.ID, in.Name, in.Address, in.AgentSHA256, "", true)
 }
 
 func (s *Service) processNodeEnrollment(w http.ResponseWriter, r *http.Request, id, name, address, agentSHA, credential string, observe bool) {
-	if !validReleaseText(id, 128) || !enrollmentHostName.MatchString(name) || !agentproto.ValidProvisionDigest(agentSHA) {
-		fail(w, 422, "首次接入的编号、主机名或发行摘要无效")
+	if !release.ValidReleaseText(id, 128) || !enrollmentHostName.MatchString(name) || !agentproto.ValidProvisionDigest(agentSHA) {
+		httpx.Fail(w, 422, "首次接入的编号、主机名或发行摘要无效")
 		return
 	}
 	if _, ok := enrollmentIP(address); !ok {
-		fail(w, 422, "本机 IP 地址无效")
+		httpx.Fail(w, 422, "本机 IP 地址无效")
 		return
 	}
 	record, err := s.completeEnrollment(r, id, name, address, agentSHA, credential, observe)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, record)
+	httpx.WriteJSON(w, http.StatusOK, record)
 }
 
 func (s *Service) completeEnrollment(r *http.Request, id, name, address, agentSHA, credential string, observe bool) (agentproto.EnrollRecord, error) {
 	token, presentedNode := "", ""
 	if observe {
-		presentedNode, token = agentHeader(r)
+		presentedNode, token = release.AgentHeader(r)
 	} else {
 		token = enrollmentBearer(r)
 	}
-	denied := &releaseError{Status: 401, Message: "首次接入凭据无效"}
+	denied := &httpx.ReleaseError{Status: 401, Message: "首次接入凭据无效"}
 	if token == "" {
 		return agentproto.EnrollRecord{}, denied
 	}
@@ -188,14 +193,14 @@ func (s *Service) completeEnrollment(r *http.Request, id, name, address, agentSH
 	defer tx.Rollback()
 	// User first, then environment, as with local administrative writes.
 	var accountVersion string
-	err = tx.QueryRowContext(ctx, `SELECT u.xmin::text FROM iam_users u WHERE u.id=$1 AND `+activeLocalAccount+` FOR SHARE`, actor).Scan(&accountVersion)
+	err = tx.QueryRowContext(ctx, `SELECT u.xmin::text FROM iam_users u WHERE u.id=$1 AND `+iam.ActiveLocalAccount+` FOR SHARE`, actor).Scan(&accountVersion)
 	if errors.Is(err, sql.ErrNoRows) {
-		return agentproto.EnrollRecord{}, &releaseError{Status: 403, Message: "签发账号已停用"}
+		return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 403, Message: "签发账号已停用"}
 	}
 	if err != nil {
 		return agentproto.EnrollRecord{}, err
 	}
-	if err = lockReleaseProject(ctx, tx, project); err != nil {
+	if err = store.LockReleaseProject(ctx, tx, project); err != nil {
 		return agentproto.EnrollRecord{}, err
 	}
 	record, err := loadLockedEnrollment(ctx, tx, project, id)
@@ -208,17 +213,17 @@ func (s *Service) completeEnrollment(r *http.Request, id, name, address, agentSH
 		expected = record.tokenHash
 	}
 	if record.Status == "revoked" || record.Status == "expired" || record.expired && !(observe && record.Status == "online") {
-		return agentproto.EnrollRecord{}, &releaseError{Status: 410, Message: "首次接入票据已撤销或到期"}
+		return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 410, Message: "首次接入票据已撤销或到期"}
 	}
 	if !enrollmentHashEqual(expected, token) || observe && presentedNode != record.NodeID {
 		return agentproto.EnrollRecord{}, denied
 	}
 	if !enrollmentHashEqual(record.agentSHA256, agentSHA) || (!observe && credential == record.tokenHash) ||
 		record.Name != name || !sameEnrollmentIP(record.Address, address) {
-		return agentproto.EnrollRecord{}, &releaseError{Status: 409, Message: "首次接入的主机身份或发行摘要与批准内容不符"}
+		return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 409, Message: "首次接入的主机身份或发行摘要与批准内容不符"}
 	}
 	if !observe && record.credential != "" && !enrollmentHashEqual(record.credential, credential) {
-		return agentproto.EnrollRecord{}, &releaseError{Status: 409, Message: "此票据已由另一节点凭据认领"}
+		return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 409, Message: "此票据已由另一节点凭据认领"}
 	}
 	node, err := s.revalidateEnrollment(ctx, tx, record)
 	if err != nil {
@@ -231,7 +236,7 @@ func (s *Service) completeEnrollment(r *http.Request, id, name, address, agentSH
 			return agentproto.EnrollRecord{}, err
 		}
 		if expired {
-			return agentproto.EnrollRecord{}, &releaseError{Status: 410, Message: "首次接入票据已到期"}
+			return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 410, Message: "首次接入票据已到期"}
 		}
 	}
 	switch {
@@ -246,7 +251,7 @@ func (s *Service) completeEnrollment(r *http.Request, id, name, address, agentSH
 		record.Status = "claimed"
 	}
 	if err == nil {
-		err = audit(ctx, tx, project, actor, "node.enrollment."+record.Status, id)
+		err = auditpkg.Record(ctx, tx, project, actor, "node.enrollment."+record.Status, id)
 	}
 	if err == nil {
 		err = tx.Commit()
@@ -277,14 +282,14 @@ func (s *Service) revalidateEnrollment(ctx context.Context, tx *sql.Tx, record s
 	// current authority still have to match; PostgreSQL xmin is not durable
 	// across pg_restore and cannot authenticate a new transition.
 	if record.Status != "online" && (current.actorVersion != binding.actorVersion || current.membershipVersion != binding.membershipVersion) {
-		return enrollmentNode{}, &releaseError{Status: 403, Message: "签发账号或环境授权已经变更"}
+		return enrollmentNode{}, &httpx.ReleaseError{Status: 403, Message: "签发账号或环境授权已经变更"}
 	}
 	_, projectRevision, targetRevision, err := resolveEnrollmentEnvironment(ctx, tx, binding.project, record.Environment)
 	if err != nil {
 		return enrollmentNode{}, err
 	}
 	if record.Status != "online" && (projectRevision != binding.projectRevision || targetRevision != binding.targetRevision) {
-		return enrollmentNode{}, &releaseError{Status: 409, Message: "签发绑定的环境或部署目标已经变更"}
+		return enrollmentNode{}, &httpx.ReleaseError{Status: 409, Message: "签发绑定的环境或部署目标已经变更"}
 	}
 	if binding.app != "" {
 		if err = s.withEnrollmentAsset(ctx, tx, &binding, record.Name, record.Address, false); err != nil {
@@ -296,21 +301,21 @@ func (s *Service) revalidateEnrollment(ctx context.Context, tx *sql.Tx, record s
 		return enrollmentNode{}, err
 	}
 	if len(nodes) != 1 {
-		return enrollmentNode{}, &releaseError{Status: 409, Message: "签发绑定的节点身份不再唯一"}
+		return enrollmentNode{}, &httpx.ReleaseError{Status: 409, Message: "签发绑定的节点身份不再唯一"}
 	}
 	node := nodes[0]
 	if node.id != record.NodeID || node.name != record.Name || node.address != record.Address ||
 		node.environment != record.Environment || node.disabled {
-		return enrollmentNode{}, &releaseError{Status: 409, Message: "签发绑定的节点属性或状态已经变更"}
+		return enrollmentNode{}, &httpx.ReleaseError{Status: 409, Message: "签发绑定的节点属性或状态已经变更"}
 	}
 	if record.Status == "online" {
 		if !enrollmentHashEqual(node.credential, record.credential) {
-			return enrollmentNode{}, &releaseError{Status: 409, Message: "节点凭据已经轮换"}
+			return enrollmentNode{}, &httpx.ReleaseError{Status: 409, Message: "节点凭据已经轮换"}
 		}
 		return node, nil
 	}
 	if node.version != binding.nodeVersion || node.seen {
-		return enrollmentNode{}, &releaseError{Status: 409, Message: "节点已经变更或建立其他有效连接"}
+		return enrollmentNode{}, &httpx.ReleaseError{Status: 409, Message: "节点已经变更或建立其他有效连接"}
 	}
 	if node.credential != "" {
 		if err = ensureEnrollmentNodeIdle(ctx, tx, binding.project, node); err != nil {
@@ -343,7 +348,7 @@ func advanceEnrollment(ctx context.Context, tx *sql.Tx, update string, args ...a
 	}
 	n, err := result.RowsAffected()
 	if err == nil && n != 1 {
-		return &releaseError{Status: 410, Message: "首次接入票据已到期或状态已变化"}
+		return &httpx.ReleaseError{Status: 410, Message: "首次接入票据已到期或状态已变化"}
 	}
 	return err
 }

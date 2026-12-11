@@ -8,75 +8,79 @@ import (
 	"errors"
 	"hiops/internal/node/salt"
 
+	auditpkg "hiops/internal/audit"
+	"hiops/internal/httpx"
+	"hiops/internal/release"
+	"hiops/internal/store"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 )
 
-func (a originalAgentAPI) canUseSaltOps(r *http.Request, scope saltScope) bool {
+func (a originalAgentAPI) CanUseSaltOps(r *http.Request, scope saltScope) bool {
 	if len(scope.External) == 0 {
 		return false
 	}
-	tx, err := a.originalAgentTx(r)
+	tx, err := a.OriginalAgentTx(r)
 	if err != nil {
 		return false
 	}
 	defer tx.Rollback()
-	ok, err := a.server.authorizeIACRoute(r.Context(), tx, r.Header.Get("userid"), originalSaltAPI)
+	ok, err := a.server.AuthorizeIACRoute(r.Context(), tx, r.Header.Get("userid"), originalSaltAPI)
 	return err == nil && ok
 }
 
-func (a originalAgentAPI) saltScriptAction(w http.ResponseWriter, r *http.Request, scope saltScope, in saltActionInput) {
+func (a originalAgentAPI) SaltScriptAction(w http.ResponseWriter, r *http.Request, scope saltScope, in saltActionInput) {
 	if len(in.TargetIPs) != 0 || (in.Client != "local" && in.Client != "local_async") || len(in.Args) < 1 || len(in.Args) > 2 {
-		originalAgentResult(w, 422, nil, "cmd.script 需要 local 或 local_async 及已登记的 salt://script/ 路径")
+		OriginalAgentResult(w, 422, nil, "cmd.script 需要 local 或 local_async 及已登记的 salt://script/ 路径")
 		return
 	}
 	source := in.Args[0]
 	if !salt.ValidSaltScriptSource(source) {
-		originalAgentResult(w, 422, nil, "仅允许执行 salt://script/ 下的已登记脚本")
+		OriginalAgentResult(w, 422, nil, "仅允许执行 salt://script/ 下的已登记脚本")
 		return
 	}
 	scriptArgs := ""
 	if len(in.Args) == 2 {
 		scriptArgs = in.Args[1]
 		if len(scriptArgs) > 4096 || strings.ContainsRune(scriptArgs, 0) {
-			originalAgentResult(w, 422, nil, "脚本参数无效")
+			OriginalAgentResult(w, 422, nil, "脚本参数无效")
 			return
 		}
 	}
-	names, err := originalSaltTargets(in.Targets)
+	names, err := OriginalSaltTargets(in.Targets)
 	if err != nil {
-		originalAgentFailure(w, err)
+		OriginalAgentFailure(w, err)
 		return
 	}
 	tx, err := a.saltFileTx(r)
 	if err != nil {
-		originalAgentFailure(w, err)
+		OriginalAgentFailure(w, err)
 		return
 	}
 	defer tx.Rollback()
-	ctx, app, actor := r.Context(), a.server.legacyAppID(), r.Header.Get("userid")
+	ctx, app, actor := r.Context(), a.server.LegacyAppID(), r.Header.Get("userid")
 	var targets []salt.SaltTarget
-	err = a.server.withSaltFileTables(ctx, tx, func(control string) error {
+	err = a.server.WithSaltFileTables(ctx, tx, func(control string) error {
 		seen := map[string]bool{}
 		for _, name := range names {
-			if !validSaltSelector(name) {
-				return &releaseError{Status: 422, Message: "Salt 目标主机无效"}
+			if !ValidSaltSelector(name) {
+				return &httpx.ReleaseError{Status: 422, Message: "Salt 目标主机无效"}
 			}
-			found, e := salt.SaltTargets(ctx, tx, control, a.server.legacyProject(), app, name)
+			found, e := salt.SaltTargets(ctx, tx, control, a.server.LegacyProject(), app, name)
 			if e != nil {
 				return e
 			}
 			if len(found) != 1 {
-				return &releaseError{Status: 403, Message: "主机没有当前应用的有效 Salt 归属"}
+				return &httpx.ReleaseError{Status: 403, Message: "主机没有当前应用的有效 Salt 归属"}
 			}
 			t := found[0]
 			if rev, ok := scope.External[t.Grant]; !ok || rev != t.Master.Revision {
-				return &releaseError{Status: 403, Message: "主机不属于当前票据范围"}
+				return &httpx.ReleaseError{Status: 403, Message: "主机不属于当前票据范围"}
 			}
 			if seen[t.AssetID] {
-				return &releaseError{Status: 422, Message: "目标主机重复"}
+				return &httpx.ReleaseError{Status: 422, Message: "目标主机重复"}
 			}
 			seen[t.AssetID] = true
 			targets = append(targets, t)
@@ -84,7 +88,7 @@ func (a originalAgentAPI) saltScriptAction(w http.ResponseWriter, r *http.Reques
 		return nil
 	})
 	if err != nil {
-		originalAgentFailure(w, err)
+		OriginalAgentFailure(w, err)
 		return
 	}
 	// Verify script content digest on Salt fileserver matches a registered ops_script_t entry and passes risk rules!
@@ -92,15 +96,15 @@ func (a originalAgentAPI) saltScriptAction(w http.ResponseWriter, r *http.Reques
 	digest, err := a.salt.SourceScriptDigest(probeCtx, targets[0], source)
 	probeCancel()
 	if err != nil {
-		originalAgentFailure(w, &releaseError{Status: 422, Message: "无法核对 Salt 文件服务器上的脚本摘要"})
+		OriginalAgentFailure(w, &httpx.ReleaseError{Status: 422, Message: "无法核对 Salt 文件服务器上的脚本摘要"})
 		return
 	}
-	err = a.server.roleEnvironmentSQL(ctx, tx, a.server.legacyProject(), func() error {
+	err = a.server.RoleEnvironmentSQL(ctx, tx, a.server.LegacyProject(), func() error {
 		var content string
 		e := tx.QueryRowContext(ctx, `SELECT content FROM ops_scripts
  WHERE appid=$1 AND encode(sha256(convert_to(content,'UTF8')),'hex')=$2 LIMIT 1`, app, digest).Scan(&content)
 		if errors.Is(e, sql.ErrNoRows) {
-			return &releaseError{Status: 403, Message: "Salt 文件服务器脚本内容未登记在当前应用脚本库"}
+			return &httpx.ReleaseError{Status: 403, Message: "Salt 文件服务器脚本内容未登记在当前应用脚本库"}
 		}
 		if e != nil {
 			return e
@@ -108,13 +112,13 @@ func (a originalAgentAPI) saltScriptAction(w http.ResponseWriter, r *http.Reques
 		return a.server.checkBasicScriptRules(ctx, tx, content)
 	})
 	if err != nil {
-		originalAgentFailure(w, err)
+		OriginalAgentFailure(w, err)
 		return
 	}
 
 	if in.Client == "local" {
 		_ = tx.Rollback()
-		results := portalInput{}
+		results := httpx.PortalInput{}
 		callCtx, cancel := context.WithTimeout(ctx, 40*time.Second)
 		defer cancel()
 		for _, t := range targets {
@@ -122,91 +126,91 @@ func (a originalAgentAPI) saltScriptAction(w http.ResponseWriter, r *http.Reques
 				Source: source, Digest: digest, Args: scriptArgs, Timeout: 30,
 			})
 			if e != nil {
-				originalAgentFailure(w, &releaseError{Status: 502, Message: "Salt 脚本同步执行未确认"})
+				OriginalAgentFailure(w, &httpx.ReleaseError{Status: 502, Message: "Salt 脚本同步执行未确认"})
 				return
 			}
-			results[t.Name] = portalInput{"pid": res.PID, "retcode": res.RetCode, "stdout": res.Stdout, "stderr": res.Stderr}
+			results[t.Name] = httpx.PortalInput{"pid": res.PID, "retcode": res.RetCode, "stdout": res.Stdout, "stderr": res.Stderr}
 		}
-		a.server.recordLegacyAudit(r, "legacy.salt.cmd.script.sync", source)
+		a.server.RecordLegacyAudit(r, "legacy.salt.cmd.script.sync", source)
 		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, 200, portalInput{"return": []portalInput{results}})
+		httpx.WriteJSON(w, 200, httpx.PortalInput{"return": []httpx.PortalInput{results}})
 		return
 	}
 
 	key := r.Header.Get("Idempotency-Key")
-	if key != "" && !validReleaseText(key, 256) {
-		originalAgentResult(w, 422, nil, "幂等标识无效")
+	if key != "" && !release.ValidReleaseText(key, 256) {
+		OriginalAgentResult(w, 422, nil, "幂等标识无效")
 		return
 	}
 	var accepted saltFileAdmission
-	err = a.server.roleEnvironmentSQL(ctx, tx, a.server.legacyProject(), func() error {
+	err = a.server.RoleEnvironmentSQL(ctx, tx, a.server.LegacyProject(), func() error {
 		var e error
 		accepted, e = enqueueSaltOp(ctx, tx, app, actor, "cmd.script", source, digest, scriptArgs, key, targets)
 		return e
 	})
 	if err == nil && accepted.created {
-		err = audit(ctx, tx, a.server.legacyProject(), actor, "legacy.salt.cmd.script.submit", accepted.job)
+		err = auditpkg.Record(ctx, tx, a.server.LegacyProject(), actor, "legacy.salt.cmd.script.submit", accepted.job)
 	}
 	if err != nil {
-		originalAgentFailure(w, err)
+		OriginalAgentFailure(w, err)
 		return
 	}
 	if err = tx.Commit(); err != nil {
-		originalAgentFailure(w, err)
+		OriginalAgentFailure(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, portalInput{"return": []portalInput{{"jid": accepted.job, "minions": accepted.hosts}}})
+	httpx.WriteJSON(w, 200, httpx.PortalInput{"return": []httpx.PortalInput{{"jid": accepted.job, "minions": accepted.hosts}}})
 }
 
-func (a originalAgentAPI) saltPushAction(w http.ResponseWriter, r *http.Request, scope saltScope, in saltActionInput) {
+func (a originalAgentAPI) SaltPushAction(w http.ResponseWriter, r *http.Request, scope saltScope, in saltActionInput) {
 	if len(in.TargetIPs) != 0 || in.Client != "local_async" || len(in.Args) != 1 {
-		originalAgentResult(w, 422, nil, "cp.push 需要 local_async 和单一合法文件路径")
+		OriginalAgentResult(w, 422, nil, "cp.push 需要 local_async 和单一合法文件路径")
 		return
 	}
 	pathname := in.Args[0]
 	if !salt.ValidSaltCollectPath(pathname) {
-		originalAgentResult(w, 422, nil, "收集文件路径无效")
+		OriginalAgentResult(w, 422, nil, "收集文件路径无效")
 		return
 	}
-	names, err := originalSaltTargets(in.Targets)
+	names, err := OriginalSaltTargets(in.Targets)
 	if err != nil {
-		originalAgentFailure(w, err)
+		OriginalAgentFailure(w, err)
 		return
 	}
 	key := r.Header.Get("Idempotency-Key")
-	if key != "" && !validReleaseText(key, 256) {
-		originalAgentResult(w, 422, nil, "幂等标识无效")
+	if key != "" && !release.ValidReleaseText(key, 256) {
+		OriginalAgentResult(w, 422, nil, "幂等标识无效")
 		return
 	}
 	tx, err := a.saltFileTx(r)
 	if err != nil {
-		originalAgentFailure(w, err)
+		OriginalAgentFailure(w, err)
 		return
 	}
 	defer tx.Rollback()
-	ctx, app, actor := r.Context(), a.server.legacyAppID(), r.Header.Get("userid")
+	ctx, app, actor := r.Context(), a.server.LegacyAppID(), r.Header.Get("userid")
 	var accepted saltFileAdmission
-	err = a.server.withSaltFileTables(ctx, tx, func(control string) error {
+	err = a.server.WithSaltFileTables(ctx, tx, func(control string) error {
 		var targets []salt.SaltTarget
 		seen := map[string]bool{}
 		for _, name := range names {
-			if !validSaltSelector(name) {
-				return &releaseError{Status: 422, Message: "Salt 目标主机无效"}
+			if !ValidSaltSelector(name) {
+				return &httpx.ReleaseError{Status: 422, Message: "Salt 目标主机无效"}
 			}
-			found, e := salt.SaltTargets(ctx, tx, control, a.server.legacyProject(), app, name)
+			found, e := salt.SaltTargets(ctx, tx, control, a.server.LegacyProject(), app, name)
 			if e != nil {
 				return e
 			}
 			if len(found) != 1 {
-				return &releaseError{Status: 403, Message: "主机没有当前应用的有效 Salt 归属"}
+				return &httpx.ReleaseError{Status: 403, Message: "主机没有当前应用的有效 Salt 归属"}
 			}
 			t := found[0]
 			if rev, ok := scope.External[t.Grant]; !ok || rev != t.Master.Revision {
-				return &releaseError{Status: 403, Message: "主机不属于当前票据范围"}
+				return &httpx.ReleaseError{Status: 403, Message: "主机不属于当前票据范围"}
 			}
 			if seen[t.AssetID] {
-				return &releaseError{Status: 422, Message: "目标主机重复"}
+				return &httpx.ReleaseError{Status: 422, Message: "目标主机重复"}
 			}
 			seen[t.AssetID] = true
 			targets = append(targets, t)
@@ -216,23 +220,23 @@ func (a originalAgentAPI) saltPushAction(w http.ResponseWriter, r *http.Request,
 		return e
 	})
 	if err == nil && accepted.created {
-		err = audit(ctx, tx, a.server.legacyProject(), actor, "legacy.salt.cp.push.submit", accepted.job)
+		err = auditpkg.Record(ctx, tx, a.server.LegacyProject(), actor, "legacy.salt.cp.push.submit", accepted.job)
 	}
 	if err != nil {
-		originalAgentFailure(w, err)
+		OriginalAgentFailure(w, err)
 		return
 	}
 	if err = tx.Commit(); err != nil {
-		originalAgentFailure(w, err)
+		OriginalAgentFailure(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, portalInput{"return": []portalInput{{"jid": accepted.job, "minions": accepted.hosts}}})
+	httpx.WriteJSON(w, 200, httpx.PortalInput{"return": []httpx.PortalInput{{"jid": accepted.job, "minions": accepted.hosts}}})
 }
 
-func (a originalAgentAPI) saltAttrAction(w http.ResponseWriter, r *http.Request, scope saltScope, in saltActionInput) {
+func (a originalAgentAPI) SaltAttrAction(w http.ResponseWriter, r *http.Request, scope saltScope, in saltActionInput) {
 	if len(in.TargetIPs) != 0 || (in.Client != "" && in.Client != "local") {
-		originalAgentResult(w, 422, nil, "文件属性操作仅支持同步 local 模式")
+		OriginalAgentResult(w, 422, nil, "文件属性操作仅支持同步 local 模式")
 		return
 	}
 	var destination string
@@ -240,66 +244,66 @@ func (a originalAgentAPI) saltAttrAction(w http.ResponseWriter, r *http.Request,
 	switch in.Function {
 	case "file.chown":
 		if len(in.Args) != 3 {
-			originalAgentResult(w, 422, nil, "file.chown 需要目标路径、属主和属组")
+			OriginalAgentResult(w, 422, nil, "file.chown 需要目标路径、属主和属组")
 			return
 		}
 		destination, attrs.Owner, attrs.Group = in.Args[0], in.Args[1], in.Args[2]
 	case "file.set_mode":
 		if len(in.Args) != 2 {
-			originalAgentResult(w, 422, nil, "file.set_mode 需要目标路径和权限模式")
+			OriginalAgentResult(w, 422, nil, "file.set_mode 需要目标路径和权限模式")
 			return
 		}
 		destination, attrs.Mode = in.Args[0], in.Args[1]
 	}
 	if !salt.ValidSaltFileAttributes(attrs) {
-		originalAgentResult(w, 422, nil, "文件属主、属组或权限模式无效")
+		OriginalAgentResult(w, 422, nil, "文件属主、属组或权限模式无效")
 		return
 	}
-	names, err := originalSaltTargets(in.Targets)
+	names, err := OriginalSaltTargets(in.Targets)
 	if err != nil {
-		originalAgentFailure(w, err)
+		OriginalAgentFailure(w, err)
 		return
 	}
 	tx, err := a.saltFileTx(r)
 	if err != nil {
-		originalAgentFailure(w, err)
+		OriginalAgentFailure(w, err)
 		return
 	}
 	defer tx.Rollback()
-	ctx, app := r.Context(), a.server.legacyAppID()
+	ctx, app := r.Context(), a.server.LegacyAppID()
 	type pinnedTarget struct {
 		target salt.SaltTarget
 		digest string
 	}
 	var pinned []pinnedTarget
-	err = a.server.withSaltFileTables(ctx, tx, func(control string) error {
+	err = a.server.WithSaltFileTables(ctx, tx, func(control string) error {
 		seen := map[string]bool{}
 		for _, name := range names {
-			if !validSaltSelector(name) {
-				return &releaseError{Status: 422, Message: "Salt 目标主机无效"}
+			if !ValidSaltSelector(name) {
+				return &httpx.ReleaseError{Status: 422, Message: "Salt 目标主机无效"}
 			}
-			found, e := salt.SaltTargets(ctx, tx, control, a.server.legacyProject(), app, name)
+			found, e := salt.SaltTargets(ctx, tx, control, a.server.LegacyProject(), app, name)
 			if e != nil {
 				return e
 			}
 			if len(found) != 1 {
-				return &releaseError{Status: 403, Message: "主机没有当前应用的有效 Salt 归属"}
+				return &httpx.ReleaseError{Status: 403, Message: "主机没有当前应用的有效 Salt 归属"}
 			}
 			t := found[0]
 			if rev, ok := scope.External[t.Grant]; !ok || rev != t.Master.Revision {
-				return &releaseError{Status: 403, Message: "主机不属于当前票据范围"}
+				return &httpx.ReleaseError{Status: 403, Message: "主机不属于当前票据范围"}
 			}
 			var digest string
 			e = tx.QueryRowContext(ctx, `SELECT sha256 FROM node_salt_file_rules
  WHERE app_id=$1 AND asset_id=$2 AND destination=$3 AND grant_id=$4 AND master_revision=$5 ORDER BY source LIMIT 1`, app, t.AssetID, destination, t.Grant, t.Master.Revision).Scan(&digest)
 			if errors.Is(e, sql.ErrNoRows) {
-				return &releaseError{Status: 403, Message: "该目标文件路径未登记在当前主机的 Salt 文件规则中"}
+				return &httpx.ReleaseError{Status: 403, Message: "该目标文件路径未登记在当前主机的 Salt 文件规则中"}
 			}
 			if e != nil {
 				return e
 			}
 			if seen[t.AssetID] {
-				return &releaseError{Status: 422, Message: "目标主机重复"}
+				return &httpx.ReleaseError{Status: 422, Message: "目标主机重复"}
 			}
 			seen[t.AssetID] = true
 			pinned = append(pinned, pinnedTarget{t, digest})
@@ -308,13 +312,13 @@ func (a originalAgentAPI) saltAttrAction(w http.ResponseWriter, r *http.Request,
 	})
 	_ = tx.Rollback()
 	if err != nil {
-		originalAgentFailure(w, err)
+		OriginalAgentFailure(w, err)
 		return
 	}
 	callCtx, cancel := contextWithSaltDeadline(r)
 	defer cancel()
 	actor := r.Header.Get("userid")
-	results := portalInput{}
+	results := httpx.PortalInput{}
 	for _, p := range pinned {
 		p := p
 		before := func(c context.Context) error {
@@ -323,20 +327,20 @@ func (a originalAgentAPI) saltAttrAction(w http.ResponseWriter, r *http.Request,
 				return e
 			}
 			defer checkTx.Rollback()
-			ok, e := a.server.authorizeIACRoute(c, checkTx, actor, originalSaltAPI)
+			ok, e := a.server.AuthorizeIACRoute(c, checkTx, actor, originalSaltAPI)
 			if e != nil {
 				return e
 			}
 			if !ok {
-				return &releaseError{Status: 403, Message: "当前账号已失去 Salt 路由权限"}
+				return &httpx.ReleaseError{Status: 403, Message: "当前账号已失去 Salt 路由权限"}
 			}
-			return a.server.withSaltFileTables(c, checkTx, func(control string) error {
-				found, e := salt.SaltTargets(c, checkTx, control, a.server.legacyProject(), app, p.target.Name)
+			return a.server.WithSaltFileTables(c, checkTx, func(control string) error {
+				found, e := salt.SaltTargets(c, checkTx, control, a.server.LegacyProject(), app, p.target.Name)
 				if e != nil {
 					return e
 				}
 				if len(found) != 1 || found[0].AssetID != p.target.AssetID || found[0].Grant != p.target.Grant || found[0].Master.Revision != p.target.Master.Revision {
-					return &releaseError{Status: 403, Message: "主机 Salt 归属或主控版本已变更"}
+					return &httpx.ReleaseError{Status: 403, Message: "主机 Salt 归属或主控版本已变更"}
 				}
 				var exists bool
 				e = checkTx.QueryRowContext(c, `SELECT EXISTS(SELECT 1 FROM node_salt_file_rules
@@ -345,30 +349,30 @@ func (a originalAgentAPI) saltAttrAction(w http.ResponseWriter, r *http.Request,
 					return e
 				}
 				if !exists {
-					return &releaseError{Status: 403, Message: "目标文件规则已变更"}
+					return &httpx.ReleaseError{Status: 403, Message: "目标文件规则已变更"}
 				}
 				return nil
 			})
 		}
 		outcome, e := a.salt.ApplyRegisteredFileAttributes(callCtx, p.target, destination, p.digest, attrs, before)
 		if e != nil && outcome == "" {
-			originalAgentFailure(w, &releaseError{Status: 502, Message: "Salt 文件属性设置未确认"})
+			OriginalAgentFailure(w, &httpx.ReleaseError{Status: 502, Message: "Salt 文件属性设置未确认"})
 			return
 		}
-		var denied *releaseError
+		var denied *httpx.ReleaseError
 		if errors.As(e, &denied) && denied.Status == 403 {
-			originalAgentFailure(w, denied)
+			OriginalAgentFailure(w, denied)
 			return
 		}
 		results[p.target.Name] = outcome == salt.SaltFileSucceeded
 	}
-	a.server.recordLegacyAudit(r, "legacy.salt."+in.Function, destination)
+	a.server.RecordLegacyAudit(r, "legacy.salt."+in.Function, destination)
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, portalInput{"return": []portalInput{results}})
+	httpx.WriteJSON(w, 200, httpx.PortalInput{"return": []httpx.PortalInput{results}})
 }
 
 func enqueueSaltOp(ctx context.Context, tx *sql.Tx, app, actor, fn, source, digest, args, requestKey string, targets []salt.SaltTarget) (saltFileAdmission, error) {
-	out := saltFileAdmission{job: uid()}
+	out := saltFileAdmission{job: store.UID()}
 	grants := make([]string, 0, len(targets))
 	for _, t := range targets {
 		grants = append(grants, t.Grant)
@@ -378,7 +382,7 @@ func enqueueSaltOp(ctx context.Context, tx *sql.Tx, app, actor, fn, source, dige
 	if err != nil {
 		return out, err
 	}
-	fp := releaseHash(raw)
+	fp := release.ReleaseHash(raw)
 	res, err := tx.ExecContext(ctx, `INSERT INTO node_salt_op_jobs(id,app_id,actor,function,source,digest,args,request_key,fingerprint)
  VALUES($1,$2,$3,$4,$5,NULLIF($6,''),$7,NULLIF($8,''),$9) ON CONFLICT(app_id,actor,request_key) DO NOTHING`, out.job, app, actor, fn, source, digest, args, requestKey, fp)
 	if err != nil {
@@ -394,7 +398,7 @@ func enqueueSaltOp(ctx context.Context, tx *sql.Tx, app, actor, fn, source, dige
 			return out, err
 		}
 		if saved != fp {
-			return out, &releaseError{Status: 409, Message: "该幂等标识已用于另一项 Salt 作业"}
+			return out, &httpx.ReleaseError{Status: 409, Message: "该幂等标识已用于另一项 Salt 作业"}
 		}
 		rows, err := tx.QueryContext(ctx, "SELECT host_name FROM node_salt_op_targets WHERE job=$1 ORDER BY ordinal", out.job)
 		if err != nil {
@@ -424,7 +428,7 @@ func enqueueSaltOp(ctx context.Context, tx *sql.Tx, app, actor, fn, source, dige
 
 // lookupSaltOpOrHistory handles jobs.lookup_jid for salt operation jobs table
 // (32-hex platform JID) and optional read-only historical disk JIDs (20-digit).
-func (a originalAgentAPI) lookupSaltOpOrHistory(r *http.Request, scope saltScope, id string) (portalInput, bool, error) {
+func (a originalAgentAPI) lookupSaltOpOrHistory(r *http.Request, scope saltScope, id string) (httpx.PortalInput, bool, error) {
 	raw, decodeErr := hex.DecodeString(id)
 	if decodeErr != nil || len(raw) != 16 || strings.ToLower(id) != id {
 		return nil, false, nil
@@ -434,10 +438,10 @@ func (a originalAgentAPI) lookupSaltOpOrHistory(r *http.Request, scope saltScope
 		return nil, true, err
 	}
 	defer tx.Rollback()
-	ctx, app, actor := r.Context(), a.server.legacyAppID(), r.Header.Get("userid")
-	values, states := portalInput{}, portalInput{}
+	ctx, app, actor := r.Context(), a.server.LegacyAppID(), r.Header.Get("userid")
+	values, states := httpx.PortalInput{}, httpx.PortalInput{}
 	found := false
-	err = a.server.withSaltFileTables(ctx, tx, func(control string) error {
+	err = a.server.WithSaltFileTables(ctx, tx, func(control string) error {
 		var owner, fn string
 		e := tx.QueryRowContext(ctx, "SELECT actor,function FROM node_salt_op_jobs WHERE id=$1 AND app_id=$2", id, app).Scan(&owner, &fn)
 		if errors.Is(e, sql.ErrNoRows) {
@@ -475,16 +479,16 @@ func (a originalAgentAPI) lookupSaltOpOrHistory(r *http.Request, scope saltScope
 		}
 		for _, d := range list {
 			if rev, ok := scope.External[d.grant]; !ok || rev != d.revision {
-				return &releaseError{Status: 403, Message: "当前票据未授权此作业的所有主机"}
+				return &httpx.ReleaseError{Status: 403, Message: "当前票据未授权此作业的所有主机"}
 			}
-			active, e := salt.SaltTargets(ctx, tx, control, a.server.legacyProject(), app, d.name)
+			active, e := salt.SaltTargets(ctx, tx, control, a.server.LegacyProject(), app, d.name)
 			if e != nil {
 				return e
 			}
 			if len(active) != 1 || active[0].Grant != d.grant || active[0].Master.Revision != d.revision {
-				return &releaseError{Status: 403, Message: "作业主机的 Salt 归属已变更"}
+				return &httpx.ReleaseError{Status: 403, Message: "作业主机的 Salt 归属已变更"}
 			}
-			observation := portalInput{"state": "pending"}
+			observation := httpx.PortalInput{"state": "pending"}
 			switch d.state {
 			case "succeeded", "failed":
 				observation["state"] = d.state
@@ -493,7 +497,7 @@ func (a originalAgentAPI) lookupSaltOpOrHistory(r *http.Request, scope saltScope
 					if d.retcode.Valid {
 						rc = int(d.retcode.Int64)
 					}
-					values[d.name] = portalInput{"pid": d.pid, "retcode": rc, "stdout": d.stdout, "stderr": d.stderr}
+					values[d.name] = httpx.PortalInput{"pid": d.pid, "retcode": rc, "stdout": d.stdout, "stderr": d.stderr}
 				} else {
 					values[d.name] = d.state == "succeeded"
 				}
@@ -504,7 +508,7 @@ func (a originalAgentAPI) lookupSaltOpOrHistory(r *http.Request, scope saltScope
 				observation["state"] = "unknown"
 				observation["reason"] = d.reason
 				if fn == "cmd.script" {
-					values[d.name] = portalInput{"pid": d.pid, "retcode": -1, "stdout": d.stdout, "stderr": d.reason}
+					values[d.name] = httpx.PortalInput{"pid": d.pid, "retcode": -1, "stdout": d.stdout, "stderr": d.reason}
 				} else {
 					values[d.name] = false
 				}
@@ -522,7 +526,7 @@ func (a originalAgentAPI) lookupSaltOpOrHistory(r *http.Request, scope saltScope
 	if err = tx.Commit(); err != nil {
 		return nil, true, err
 	}
-	return portalInput{"return": []portalInput{values}, "jobs": states}, true, nil
+	return httpx.PortalInput{"return": []httpx.PortalInput{values}, "jobs": states}, true, nil
 }
 
 type saltOpWork struct {
@@ -537,7 +541,7 @@ type saltOpWork struct {
 
 func (s *Service) claimOriginalSaltOp(ctx context.Context) (saltOpWork, error) {
 	var w saltOpWork
-	w.claim = uid()
+	w.claim = store.UID()
 	err := s.DB.QueryRowContext(ctx, `WITH due AS (
  SELECT t.job,t.ordinal,t.state FROM node_salt_op_targets t JOIN node_salt_op_jobs j ON j.id=t.job
  WHERE j.app_id=$1 AND t.state IN ('ready','submitting','accepted') AND t.next_attempt<=clock_timestamp()
@@ -547,14 +551,14 @@ func (s *Service) claimOriginalSaltOp(ctx context.Context) (saltOpWork, error) {
  FROM due d,node_salt_op_jobs j WHERE (t.job,t.ordinal)=(d.job,d.ordinal) AND j.id=d.job
  RETURNING t.job,t.ordinal,j.app_id,j.actor,j.function,j.source,coalesce(j.digest,''),j.args,
  t.asset_id,t.host_name,t.host_ip,t.master_id,t.grant_id::text,t.master_revision,t.minion_id,d.state,
- coalesce(t.salt_jid,''),coalesce(t.salt_proof,''),j.deadline<=clock_timestamp()`, s.legacyAppID(), w.claim).Scan(
+ coalesce(t.salt_jid,''),coalesce(t.salt_proof,''),j.deadline<=clock_timestamp()`, s.LegacyAppID(), w.claim).Scan(
 		&w.job, &w.ordinal, &w.app, &w.actor, &w.fn, &w.source, &w.digest, &w.args,
 		&w.asset, &w.name, &w.address, &w.master, &w.grant, &w.revision, &w.minion, &w.previous,
 		&w.upstream.JID, &w.upstream.Proof, &w.expired)
 	return w, err
 }
 
-func (s *Service) processOriginalSaltOp(ctx context.Context) (bool, error) {
+func (s *Service) ProcessOriginalSaltOps(ctx context.Context) (bool, error) {
 	w, err := s.claimOriginalSaltOp(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -586,7 +590,7 @@ func (s *Service) processOriginalSaltOp(ctx context.Context) (bool, error) {
 		return true, err
 	}
 	defer tx.Rollback()
-	allowed, err := s.authorizeIACRoute(ctx, tx, w.actor, originalSaltAPI)
+	allowed, err := s.AuthorizeIACRoute(ctx, tx, w.actor, originalSaltAPI)
 	if err != nil {
 		return true, err
 	}
@@ -594,14 +598,14 @@ func (s *Service) processOriginalSaltOp(ctx context.Context) (bool, error) {
 		return true, settle("failed", "Salt 作业权限已失效", 0, nil, "", "", salt.SaltFileJob{})
 	}
 	var target salt.SaltTarget
-	err = s.withSaltFileTables(ctx, tx, func(control string) error {
-		found, e := salt.SaltTargets(ctx, tx, control, s.legacyProject(), w.app, w.name)
+	err = s.WithSaltFileTables(ctx, tx, func(control string) error {
+		found, e := salt.SaltTargets(ctx, tx, control, s.LegacyProject(), w.app, w.name)
 		if e != nil {
 			return e
 		}
 		if len(found) != 1 || found[0].AssetID != w.asset || found[0].Grant != w.grant ||
 			found[0].Master.ID != w.master || found[0].Master.Revision != w.revision || found[0].Minion != w.minion {
-			return &releaseError{Status: 403, Message: "主机的 Salt 归属或主控配置已变更"}
+			return &httpx.ReleaseError{Status: 403, Message: "主机的 Salt 归属或主控配置已变更"}
 		}
 		target = found[0]
 		return nil
@@ -613,7 +617,7 @@ func (s *Service) processOriginalSaltOp(ctx context.Context) (bool, error) {
 
 	callCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	backend := s.registeredSalt()
+	backend := s.RegisteredSalt()
 	if w.previous == "ready" {
 		var job salt.SaltFileJob
 		if w.fn == "cmd.script" {

@@ -8,13 +8,17 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	auditpkg "hiops/internal/audit"
+	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
+	"hiops/internal/release"
+	"hiops/internal/store"
 )
 
 const peerProbePermitPath = "/nodes/{source}/peer-permits"
 const peerProbeStatusPath = "/peer-probes/{id}"
 
-func (s *Service) registerPeerProbeAPI(m *http.ServeMux) {
+func (s *Service) RegisterAPI(m *http.ServeMux) {
 	s.registerEnvironmentAlias(m, "PUT", peerProbePermitPath, perm.PermNodeAgentWrite, s.changePeerProbePermit)
 	s.registerEnvironmentAlias(m, "DELETE", peerProbePermitPath, perm.PermNodeAgentWrite, s.changePeerProbePermit)
 	s.registerEnvironmentAlias(m, "GET", peerProbeStatusPath, perm.PermNodeAgentRead, s.readPeerProbe)
@@ -23,7 +27,7 @@ func (s *Service) registerPeerProbeAPI(m *http.ServeMux) {
 }
 
 func (s *Service) changePeerProbePermit(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.project(w, r, "admin")
+	actor, ok := s.IAM.Project(w, r, "admin")
 	if !ok {
 		return
 	}
@@ -31,27 +35,27 @@ func (s *Service) changePeerProbePermit(w http.ResponseWriter, r *http.Request) 
 		Target string `json:"targetNode"`
 		Port   int    `json:"port"`
 	}
-	if !decode(w, r, &input) {
+	if !httpx.Decode(w, r, &input) {
 		return
 	}
 	source, project := r.PathValue("source"), r.PathValue("project")
 	if source == input.Target || !agentproto.ValidPeerProbeTarget(input.Target) || !agentproto.ValidPeerProbeTarget(source) || input.Port < 1 || input.Port > 65535 {
-		fail(w, 422, "节点连接许可无效")
+		httpx.Fail(w, 422, "节点连接许可无效")
 		return
 	}
 	ctx := r.Context()
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
 	if _, err = riskProjectSession(r, tx, actor.ID, project, "admin"); err != nil {
-		changeHTTP(w, err)
+		httpx.ChangeHTTP(w, err)
 		return
 	}
-	if err = lockReleaseProject(ctx, tx, project); err != nil {
-		internalError(w, err)
+	if err = store.LockReleaseProject(ctx, tx, project); err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
 	if r.Method == http.MethodDelete {
@@ -61,7 +65,7 @@ func (s *Service) changePeerProbePermit(w http.ResponseWriter, r *http.Request) 
 		err = tx.QueryRowContext(ctx, `SELECT coalesce(t.address,'') FROM node_agents s JOIN node_agents t ON t.project_id=s.project_id
  WHERE s.project_id=$1 AND s.id=$2 AND t.id=$3 AND s.disabled_at IS NULL AND t.disabled_at IS NULL FOR SHARE OF s,t`, project, source, input.Target).Scan(&address)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && net.ParseIP(address) == nil {
-			fail(w, 404, "当前环境没有两个已登记且可用的节点")
+			httpx.Fail(w, 404, "当前环境没有两个已登记且可用的节点")
 			return
 		}
 		if err == nil {
@@ -71,20 +75,20 @@ func (s *Service) changePeerProbePermit(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	if err == nil {
-		err = audit(ctx, tx, project, actor.ID, "node.peer.permit."+r.Method, source+"/"+input.Target)
+		err = auditpkg.Record(ctx, tx, project, actor.ID, "node.peer.permit."+r.Method, source+"/"+input.Target)
 	}
 	if err == nil {
 		err = tx.Commit()
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, 200, portalInput{"sourceNode": source, "targetNode": input.Target, "port": input.Port, "enabled": r.Method == http.MethodPut})
+	httpx.WriteJSON(w, 200, httpx.PortalInput{"sourceNode": source, "targetNode": input.Target, "port": input.Port, "enabled": r.Method == http.MethodPut})
 }
 
 func (s *Service) readPeerProbe(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.project(w, r, "admin"); !ok {
+	if _, ok := s.IAM.Project(w, r, "admin"); !ok {
 		return
 	}
 	var result struct {
@@ -99,14 +103,14 @@ func (s *Service) readPeerProbe(w http.ResponseWriter, r *http.Request) {
  FROM node_peer_probes WHERE id=$1 AND project_id=$2`, r.PathValue("id"), r.PathValue("project")).
 		Scan(&result.Source, &result.Target, &result.Port, &result.Status)
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, 404, "当前环境不存在此连接回执")
+		httpx.Fail(w, 404, "当前环境不存在此连接回执")
 		return
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, 200, result)
+	httpx.WriteJSON(w, 200, result)
 }
 
 const validPeerProbeTargets = `
@@ -120,21 +124,21 @@ const validPeerProbeTargets = `
 
 func (s *Service) claimPeerProbe(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	tx, agent, err := s.releaseAgentTransaction(ctx, r)
+	tx, agent, err := s.Release.ReleaseAgentTransaction(ctx, r)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer tx.Rollback()
 	if _, err = tx.ExecContext(ctx, `UPDATE node_peer_probes SET status='expired',finished_at=clock_timestamp()
  WHERE source_node=$1 AND ((status='queued' AND created_at<clock_timestamp()-interval '30 seconds')
  OR (status='leased' AND lease_until<clock_timestamp()))`, agent.ID); err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	lease, err := randomReleaseLease()
+	lease, err := release.RandomReleaseLease()
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	var job agentproto.PeerProbeWork
@@ -143,62 +147,62 @@ func (s *Service) claimPeerProbe(w http.ResponseWriter, r *http.Request) {
  AND NOT EXISTS(SELECT 1 FROM node_agent_installs u WHERE u.node_id=q.source_node AND u.status='leased' AND u.lease_until>=clock_timestamp())
  ORDER BY q.created_at,q.id LIMIT 1 FOR UPDATE SKIP LOCKED)
  UPDATE node_peer_probes p SET status='leased',lease_hash=$3,lease_until=clock_timestamp()+interval '10 seconds'
- FROM next WHERE p.id=next.id RETURNING p.id,p.target_node,host(p.target_address),p.target_port`, agent.ID, agent.Project, releaseHash([]byte(lease))).Scan(&job.ID, &job.TargetNode, &job.Address, &job.Port)
+ FROM next WHERE p.id=next.id RETURNING p.id,p.target_node,host(p.target_address),p.target_port`, agent.ID, agent.Project, release.ReleaseHash([]byte(lease))).Scan(&job.ID, &job.TargetNode, &job.Address, &job.Port)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	if err = tx.Commit(); err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	out := portalInput{"work": nil}
+	out := httpx.PortalInput{"work": nil}
 	if job.ID != "" {
 		job.Lease = lease
 		out["work"] = job
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, out)
+	httpx.WriteJSON(w, 200, out)
 }
 
 func (s *Service) reportPeerProbe(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	var input agentproto.PeerProbeResult
-	if !decode(w, r, &input) {
+	if !httpx.Decode(w, r, &input) {
 		return
 	}
 	if len(input.Lease) != 64 || !agentproto.ValidPeerProbeReceipt(input.Status) {
-		fail(w, 422, "连通性回执无效")
+		httpx.Fail(w, 422, "连通性回执无效")
 		return
 	}
 	ctx := r.Context()
-	tx, agent, err := s.releaseAgentTransaction(ctx, r)
+	tx, agent, err := s.Release.ReleaseAgentTransaction(ctx, r)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx, `UPDATE node_peer_probes q SET status=$5,finished_at=clock_timestamp(),lease_hash=NULL
  WHERE q.id=$1 AND q.source_node=$2 AND q.project_id=$3 AND q.status='leased'
- AND q.lease_hash=$4 AND q.lease_until>=clock_timestamp() AND `+validPeerProbeTargets, r.PathValue("id"), agent.ID, agent.Project, releaseHash([]byte(input.Lease)), input.Status)
+ AND q.lease_hash=$4 AND q.lease_until>=clock_timestamp() AND `+validPeerProbeTargets, r.PathValue("id"), agent.ID, agent.Project, release.ReleaseHash([]byte(input.Lease)), input.Status)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	if n != 1 {
-		fail(w, 409, "连通性任务或租约已经变更")
+		httpx.Fail(w, 409, "连通性任务或租约已经变更")
 		return
 	}
 	if err = tx.Commit(); err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	writeJSON(w, 200, portalInput{"ok": true})
+	httpx.WriteJSON(w, 200, httpx.PortalInput{"ok": true})
 }
 
 func (s *Service) QueueOriginalProbe(r *http.Request, sourceID, sourceAddress string, sourceOnline bool, targetIP string, targetPort int) (string, error) {
@@ -215,7 +219,7 @@ func (s *Service) QueueOriginalProbe(r *http.Request, sourceID, sourceAddress st
 	if _, err = riskProjectSession(r, tx, actor, project, "admin"); err != nil {
 		return "", err
 	}
-	if err = lockReleaseProject(ctx, tx, project); err != nil {
+	if err = store.LockReleaseProject(ctx, tx, project); err != nil {
 		return "", err
 	}
 	var pending int
@@ -226,9 +230,9 @@ func (s *Service) QueueOriginalProbe(r *http.Request, sourceID, sourceAddress st
 		return "", err
 	}
 	if pending >= 12 {
-		return "", &releaseError{Status: 409, Message: "节点连通性任务队列已满"}
+		return "", &httpx.ReleaseError{Status: 409, Message: "节点连通性任务队列已满"}
 	}
-	id := uid()
+	id := store.UID()
 	res, err := tx.ExecContext(ctx, `INSERT INTO node_peer_probes
  (id,project_id,actor,source_node,source_token_hash,source_address,source_environment,target_node,target_address,target_port,status)
  SELECT $1,src.project_id,$2,src.id,src.token_hash,src.address::inet,src.environment,dst.id,p.target_address,p.target_port,'queued'

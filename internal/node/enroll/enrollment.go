@@ -14,8 +14,11 @@ import (
 
 	"hiops/internal/httpx"
 
+	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb/collect"
+	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
+	"hiops/internal/release"
 	"hiops/internal/store"
 )
 
@@ -42,7 +45,7 @@ type enrollmentBinding struct {
 	app, asset, nodeVersion, nodeID, nodeEnv        string
 }
 
-func (s *Service) registerNodeEnrollment(m *http.ServeMux) {
+func (s *Service) RegisterEnrollment(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: enrollmentPath, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.createNodeEnrollment)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: enrollmentPath, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listNodeEnrollments)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: enrollmentPath + "/{id}", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getNodeEnrollment)
@@ -53,27 +56,27 @@ func (s *Service) registerNodeEnrollment(m *http.ServeMux) {
 }
 
 func (s *Service) createNodeEnrollment(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.project(w, r, "admin")
+	actor, ok := s.IAM.Project(w, r, "admin")
 	if !ok {
 		return
 	}
 	var input nodeEnrollmentInput
-	if !decodeLimit(w, r, &input, 4<<10) {
+	if !httpx.DecodeLimit(w, r, &input, 4<<10) {
 		return
 	}
 	record, err := s.issueNodeEnrollment(r, actor.ID, input, "")
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, record)
+	httpx.WriteJSON(w, http.StatusCreated, record)
 }
 
-func (s *Service) issueLegacyNodeEnrollment(r *http.Request, name, address, environment string) (agentproto.EnrollRecord, error) {
+func (s *Service) IssueLegacyEnrollment(r *http.Request, name, address, environment string) (agentproto.EnrollRecord, error) {
 	out, err := s.rootService().issueNodeEnrollment(r, r.Header.Get("userid"), nodeEnrollmentInput{
 		Name: name, Address: address, Environment: environment,
-	}, s.legacyAppID())
-	var problem *releaseError
+	}, s.LegacyAppID())
+	var problem *httpx.ReleaseError
 	if errors.As(err, &problem) {
 		return out, collect.RejectHostEnrollment(problem.Message)
 	}
@@ -98,19 +101,19 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input nodeE
 	input.Name, input.Address, input.Environment = strings.TrimSpace(input.Name), strings.TrimSpace(input.Address), strings.TrimSpace(input.Environment)
 	ip, validIP := enrollmentIP(input.Address)
 	if !validIP || !enrollmentHostName.MatchString(input.Name) ||
-		(input.NodeID != "" && !validReleaseText(input.NodeID, 128)) ||
-		(input.Environment != "" && !validReleaseEnvironment(input.Environment)) ||
+		(input.NodeID != "" && !release.ValidReleaseText(input.NodeID, 128)) ||
+		(input.Environment != "" && !release.ValidReleaseEnvironment(input.Environment)) ||
 		(input.ReplaceCredential && input.NodeID == "") {
-		return agentproto.EnrollRecord{}, &releaseError{Status: 422, Message: "请提供确切的主机名、主机 IP 和有效的部署目标"}
+		return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 422, Message: "请提供确切的主机名、主机 IP 和有效的部署目标"}
 	}
 	if cmdbApp == "" {
 		input.Address = ip.String()
 	}
 	artifactDigest, err := s.enrollmentAgentDigest()
 	if err != nil {
-		return agentproto.EnrollRecord{}, &releaseError{Status: 503, Message: "首次接入的可信 Go Agent 发行文件不可用"}
+		return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 503, Message: "首次接入的可信 Go Agent 发行文件不可用"}
 	}
-	token, err := randomReleaseLease()
+	token, err := release.RandomReleaseLease()
 	if err != nil {
 		return agentproto.EnrollRecord{}, err
 	}
@@ -121,10 +124,10 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input nodeE
 	}
 	defer tx.Rollback()
 	binding := enrollmentBinding{project: r.PathValue("project"), actor: actor, app: cmdbApp}
-	if _, _, err = lockLocalSession(r, tx, actor, false); err != nil {
+	if _, _, err = iam.LockLocalSession(r, tx, actor, false); err != nil {
 		return agentproto.EnrollRecord{}, err
 	}
-	if err = lockReleaseProject(ctx, tx, binding.project); err != nil {
+	if err = store.LockReleaseProject(ctx, tx, binding.project); err != nil {
 		return agentproto.EnrollRecord{}, err
 	}
 	if err = readEnrollmentAuthority(ctx, tx, &binding); err != nil {
@@ -140,17 +143,17 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input nodeE
 		return agentproto.EnrollRecord{}, err
 	}
 	if len(nodes) > 1 {
-		return agentproto.EnrollRecord{}, &releaseError{Status: 409, Message: "当前环境内主机名或 IP 匹配多个节点"}
+		return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 409, Message: "当前环境内主机名或 IP 匹配多个节点"}
 	}
 	var node enrollmentNode
 	if len(nodes) == 1 {
 		node = nodes[0]
 		if node.name != input.Name || !sameEnrollmentIP(node.address, input.Address) ||
 			(input.NodeID != "" && node.id != input.NodeID) || node.disabled || node.seen {
-			return agentproto.EnrollRecord{}, &releaseError{Status: 409, Message: "主机身份冲突，或节点已纳管、停用或存在历史心跳"}
+			return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 409, Message: "主机身份冲突，或节点已纳管、停用或存在历史心跳"}
 		}
 		if input.Environment != "" && input.Environment != node.environment {
-			return agentproto.EnrollRecord{}, &releaseError{Status: 409, Message: "节点的部署目标已登记为其他值"}
+			return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 409, Message: "节点的部署目标已登记为其他值"}
 		}
 		input.Environment = node.environment
 		input.Address = node.address
@@ -158,7 +161,7 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input nodeE
 			return agentproto.EnrollRecord{}, err
 		}
 	} else if input.NodeID != "" {
-		return agentproto.EnrollRecord{}, &releaseError{Status: 404, Message: "当前环境中不存在匹配此主机的节点"}
+		return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 404, Message: "当前环境中不存在匹配此主机的节点"}
 	}
 	input.Environment, binding.projectRevision, binding.targetRevision, err =
 		resolveEnrollmentEnvironment(ctx, tx, binding.project, input.Environment)
@@ -166,29 +169,29 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input nodeE
 		return agentproto.EnrollRecord{}, err
 	}
 	if node.id == "" {
-		node.id = uid()
+		node.id = store.UID()
 		// The normal node API compares a SHA-256 digest. An empty stored value
 		// cannot authenticate, including when the submitted bearer is empty.
 		err = tx.QueryRowContext(ctx, `INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,host_asset_id)
  VALUES($1,$2,$3,$4,$5,'',$6) RETURNING xmin::text`, node.id, binding.project, input.Name, input.Address, input.Environment, binding.asset).Scan(&node.version)
-		if catalogConflict(err) {
-			return agentproto.EnrollRecord{}, &releaseError{Status: 409, Message: "当前部署目标已登记同名节点"}
+		if release.CatalogConflict(err) {
+			return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 409, Message: "当前部署目标已登记同名节点"}
 		}
 		if err != nil {
 			return agentproto.EnrollRecord{}, err
 		}
 	}
 	binding.nodeVersion = node.version
-	record := agentproto.EnrollRecord{ID: uid(), NodeID: node.id, Name: input.Name, Address: input.Address,
+	record := agentproto.EnrollRecord{ID: store.UID(), NodeID: node.id, Name: input.Name, Address: input.Address,
 		Environment: input.Environment, Status: "issued", Token: token}
 	err = tx.QueryRowContext(ctx, `INSERT INTO node_enrollments
  (id,project_id,node_id,actor,actor_version,membership_version,project_revision,target_revision,node_version,
  node_name,node_address,node_environment,cmdb_app,cmdb_asset,token_hash,agent_sha256)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING expires_at`, record.ID, binding.project, record.NodeID, binding.actor, binding.actorVersion, binding.membershipVersion,
 		binding.projectRevision, binding.targetRevision, binding.nodeVersion, record.Name, record.Address,
-		record.Environment, binding.app, binding.asset, tokenDigest(token), artifactDigest).Scan(&record.ExpiresAt)
+		record.Environment, binding.app, binding.asset, store.TokenDigest(token), artifactDigest).Scan(&record.ExpiresAt)
 	if err == nil {
-		err = audit(ctx, tx, binding.project, actor, "node.enrollment.issue", record.ID)
+		err = auditpkg.Record(ctx, tx, binding.project, actor, "node.enrollment.issue", record.ID)
 	}
 	if err == nil {
 		err = tx.Commit()
@@ -208,13 +211,13 @@ func readEnrollmentAuthority(ctx context.Context, tx *sql.Tx, binding *enrollmen
      OR (b.subject_type='group' AND EXISTS(SELECT 1 FROM iam_group_members gm WHERE gm.group_id=b.subject_id AND gm.user_id=u.id))
    )
  JOIN iam_roles r ON r.id=b.role_id AND r.code='env_admin'
- WHERE u.id=$2 AND `+activeLocalAccount+`
+ WHERE u.id=$2 AND `+iam.ActiveLocalAccount+`
  ORDER BY b.id
  LIMIT 1
  FOR SHARE OF u,b`, binding.project, binding.actor).
 		Scan(&binding.actorVersion, &binding.membershipVersion)
 	if errors.Is(err, sql.ErrNoRows) {
-		return &releaseError{Status: 403, Message: "签发账号已失去环境管理员权限"}
+		return &httpx.ReleaseError{Status: 403, Message: "签发账号已失去环境管理员权限"}
 	}
 	if err != nil {
 		return err
@@ -223,7 +226,7 @@ func readEnrollmentAuthority(ctx context.Context, tx *sql.Tx, binding *enrollmen
 	err = tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE enabled)
  FROM (SELECT enabled FROM iam_policy_env_bindings WHERE env=$1 FOR SHARE) b`, binding.project).Scan(&bindings, &enabled)
 	if err == nil && bindings > 0 && enabled == 0 {
-		return &releaseError{Status: 403, Message: "当前环境已暂停"}
+		return &httpx.ReleaseError{Status: 403, Message: "当前环境已暂停"}
 	}
 	return err
 }
@@ -265,19 +268,19 @@ func reissueEnrollmentNode(ctx context.Context, tx *sql.Tx, binding enrollmentBi
 		return err
 	}
 	if active {
-		return &releaseError{Status: 409, Message: "节点仍有生效的接入票据，请等待到期或撤销后再签发"}
+		return &httpx.ReleaseError{Status: 409, Message: "节点仍有生效的接入票据，请等待到期或撤销后再签发"}
 	}
 	if node.credential == "" {
 		var previousApp, previousAsset string
 		err = tx.QueryRowContext(ctx, `SELECT cmdb_app,cmdb_asset FROM node_enrollments
  WHERE node_id=$1 ORDER BY created_at DESC,id LIMIT 1`, node.id).Scan(&previousApp, &previousAsset)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && (previousApp != binding.app || previousAsset != binding.asset) {
-			return &releaseError{Status: 409, Message: "请从原资产所属入口为此节点重新签发"}
+			return &httpx.ReleaseError{Status: 409, Message: "请从原资产所属入口为此节点重新签发"}
 		}
 		return err
 	}
 	if binding.app != "" || in.NodeID != node.id || !in.ReplaceCredential {
-		return &releaseError{Status: 409, Message: "接入已登记节点需要指定 nodeId 并明确同意更换节点凭据"}
+		return &httpx.ReleaseError{Status: 409, Message: "接入已登记节点需要指定 nodeId 并明确同意更换节点凭据"}
 	}
 	return ensureEnrollmentNodeIdle(ctx, tx, binding.project, node)
 }
@@ -306,7 +309,7 @@ func ensureEnrollmentNodeIdle(ctx context.Context, tx *sql.Tx, project string, n
 		}
 	}
 	if blocked {
-		return &releaseError{Status: 409, Message: "节点已有安装、任务、运行证据或停用资产"}
+		return &httpx.ReleaseError{Status: 409, Message: "节点已有安装、任务、运行证据或停用资产"}
 	}
 	return nil
 }
@@ -324,7 +327,7 @@ func resolveEnrollmentEnvironment(ctx context.Context, tx *sql.Tx, project, targ
  SELECT min(a.slug) FROM available a JOIN env_targets e ON (e.project_id,e.slug)=($1,a.slug)
  HAVING count(*)=1 AND NOT bool_or(e.protected OR lower(e.slug)='production')`, project).Scan(&target)
 		if errors.Is(err, sql.ErrNoRows) {
-			return "", 0, 0, &releaseError{Status: 422, Message: "请明确选择此主机的部署目标"}
+			return "", 0, 0, &httpx.ReleaseError{Status: 422, Message: "请明确选择此主机的部署目标"}
 		}
 		if err != nil {
 			return "", 0, 0, err
@@ -334,7 +337,7 @@ func resolveEnrollmentEnvironment(ctx context.Context, tx *sql.Tx, project, targ
 	err := tx.QueryRowContext(ctx, `SELECT p.environment_revision,e.revision FROM env_environments p
  JOIN env_targets e ON e.project_id=p.id AND e.slug=$2 WHERE p.id=$1 FOR SHARE OF p,e`, project, target).Scan(&projectRevision, &targetRevision)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", 0, 0, &releaseError{Status: 422, Message: "部署目标未登记在当前环境"}
+		return "", 0, 0, &httpx.ReleaseError{Status: 422, Message: "部署目标未登记在当前环境"}
 	}
 	return target, projectRevision, targetRevision, err
 }
@@ -348,5 +351,5 @@ func enrollmentBearer(r *http.Request) string {
 	if len(value) != 2 || !strings.EqualFold(value[0], "Bearer") || !agentproto.ValidProvisionDigest(value[1]) {
 		return ""
 	}
-	return tokenDigest(value[1])
+	return store.TokenDigest(value[1])
 }

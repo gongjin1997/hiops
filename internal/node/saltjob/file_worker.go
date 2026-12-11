@@ -6,6 +6,9 @@ import (
 	"errors"
 	"hiops/internal/node/salt"
 
+	auditpkg "hiops/internal/audit"
+	"hiops/internal/httpx"
+	"hiops/internal/store"
 	"time"
 )
 
@@ -23,9 +26,9 @@ type saltFileWork struct {
 
 var errSaltBackupActive = errors.New("此文件已有运维操作正在执行")
 
-func (s *Service) claimSaltFile(ctx context.Context) (saltFileWork, error) {
+func (s *Service) ClaimSaltFile(ctx context.Context) (saltFileWork, error) {
 	var w saltFileWork
-	w.claim = uid()
+	w.claim = store.UID()
 	err := s.DB.QueryRowContext(ctx, `WITH due AS (
  SELECT t.job,t.ordinal,t.state FROM node_salt_file_targets t JOIN node_salt_file_jobs j ON j.id=t.job
  WHERE j.app_id=$1 AND t.state IN ('ready','submitting','accepted','checking') AND t.next_attempt<=clock_timestamp()
@@ -45,7 +48,7 @@ func (s *Service) claimSaltFile(ctx context.Context) (saltFileWork, error) {
  RETURNING t.job,t.ordinal,j.app_id,j.actor,j.source,j.destination,t.asset_id,t.host_name,t.host_ip,t.master_id,
  t.grant_id::text,t.master_revision,t.minion_id,t.sha256,t.rule_version::text,d.state,
  coalesce(t.upstream_jid,''),coalesce(t.upstream_proof,''),j.deadline<=clock_timestamp(),j.make_dirs,
- EXISTS(SELECT 1 FROM node_basic_salt_targets p WHERE p.salt_job=j.id)`, s.legacyAppID(), w.claim).Scan(
+ EXISTS(SELECT 1 FROM node_basic_salt_targets p WHERE p.salt_job=j.id)`, s.LegacyAppID(), w.claim).Scan(
 		&w.job, &w.ordinal, &w.app, &w.actor, &w.source, &w.destination, &w.asset, &w.name, &w.address, &w.master,
 		&w.grant, &w.revision, &w.minion, &w.digest, &w.rule, &w.previous, &w.upstream.JID, &w.upstream.Proof, &w.expired, &w.makeDirs, &w.foundation)
 	return w, err
@@ -54,14 +57,14 @@ func (s *Service) claimSaltFile(ctx context.Context) (saltFileWork, error) {
 func (s *Service) saltFileAuthority(ctx context.Context, tx *sql.Tx, w saltFileWork) (registeredSaltFile, error) {
 	var target registeredSaltFile
 	var foundation bool
-	ok, err := s.authorizeIACRoute(ctx, tx, w.actor, originalSaltAPI)
+	ok, err := s.AuthorizeIACRoute(ctx, tx, w.actor, originalSaltAPI)
 	if err != nil {
 		return target, err
 	}
-	if !ok || w.app != s.legacyAppID() {
-		return target, &releaseError{Status: 403, Message: "文件分发授权已失效"}
+	if !ok || w.app != s.LegacyAppID() {
+		return target, &httpx.ReleaseError{Status: 403, Message: "文件分发授权已失效"}
 	}
-	err = s.withSaltFileTables(ctx, tx, func(control string) error {
+	err = s.WithSaltFileTables(ctx, tx, func(control string) error {
 		var e error
 		var parentValid bool
 		e = tx.QueryRowContext(ctx, `SELECT t.status='running' AND p.phase='delivery' AND o.status='running'
@@ -70,7 +73,7 @@ func (s *Service) saltFileAuthority(ctx context.Context, tx *sql.Tx, w saltFileW
  JOIN ops_basic_jobs j ON j.job=t.job JOIN ops_jobs o ON o.job_oid=j.job WHERE p.salt_job=$1 FOR SHARE OF j,t,p`, w.job, w.actor, w.app, w.grant, w.digest).Scan(&parentValid)
 		switch {
 		case e == nil && !parentValid:
-			return &releaseError{Status: 409, Message: "普通分发作业已终止或不再拥有该目标"}
+			return &httpx.ReleaseError{Status: 409, Message: "普通分发作业已终止或不再拥有该目标"}
 		case e == nil:
 			foundation = true
 		case !errors.Is(e, sql.ErrNoRows):
@@ -93,33 +96,33 @@ func (s *Service) saltFileAuthority(ctx context.Context, tx *sql.Tx, w saltFileW
 				return errSaltBackupActive
 			}
 		}
-		target, e = s.registeredSaltFile(ctx, tx, control, w.name, w.source, w.destination)
+		target, e = s.RegisteredSaltFile(ctx, tx, control, w.name, w.source, w.destination)
 		if e != nil {
 			return e
 		}
 		if target.AssetID != w.asset || target.IP != w.address || target.Minion != w.minion || target.Master.ID != w.master ||
 			target.Master.Revision != w.revision || target.Grant != w.grant || target.rule != w.rule || target.digest != w.digest {
-			return &releaseError{Status: 403, Message: "作业的主机、主控或文件登记已变更"}
+			return &httpx.ReleaseError{Status: 403, Message: "作业的主机、主控或文件登记已变更"}
 		}
 		var valid bool
 		e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_salt_file_targets t JOIN node_salt_file_jobs j ON j.id=t.job
  WHERE j.app_id=$1 AND t.job=$2 AND t.ordinal=$3 AND t.claim_id=$4 AND t.state IN ('submitting','checking')
  AND t.next_attempt>clock_timestamp() AND j.deadline>clock_timestamp())`, w.app, w.job, w.ordinal, w.claim).Scan(&valid)
 		if e == nil && !valid {
-			return &releaseError{Status: 409, Message: "作业领取或时限已失效"}
+			return &httpx.ReleaseError{Status: 409, Message: "作业领取或时限已失效"}
 		}
 		return e
 	})
 	if err == nil && foundation {
-		ok, err = s.authorizeIACRoute(ctx, tx, w.actor, s.FoundationSendFileRoute)
+		ok, err = s.AuthorizeIACRoute(ctx, tx, w.actor, s.FoundationSendFileRoute)
 		if err == nil && !ok {
-			err = &releaseError{Status: 403, Message: "普通文件分发权限已失效"}
+			err = &httpx.ReleaseError{Status: 403, Message: "普通文件分发权限已失效"}
 		}
 	}
 	return target, err
 }
 
-func (s *Service) currentSaltFileAuthority(ctx context.Context, w saltFileWork) (registeredSaltFile, error) {
+func (s *Service) CurrentSaltFileAuthority(ctx context.Context, w saltFileWork) (registeredSaltFile, error) {
 	tx, err := s.controlDB().BeginTx(ctx, nil)
 	if err != nil {
 		return registeredSaltFile{}, err
@@ -137,7 +140,7 @@ type saltFileOutcome struct {
 	upstream      salt.SaltFileJob
 }
 
-func (s *Service) runSaltFileWork(ctx context.Context, w saltFileWork) saltFileOutcome {
+func (s *Service) RunSaltFileWork(ctx context.Context, w saltFileWork) saltFileOutcome {
 	if w.previous == "submitting" {
 		return saltFileOutcome{state: "unknown", reason: "提交中断，主控是否已受理未确认"}
 	}
@@ -147,9 +150,9 @@ func (s *Service) runSaltFileWork(ctx context.Context, w saltFileWork) saltFileO
 		}
 		return saltFileOutcome{state: "unknown", reason: "已过回执时限，文件分发结果未确认"}
 	}
-	target, err := s.currentSaltFileAuthority(ctx, w)
+	target, err := s.CurrentSaltFileAuthority(ctx, w)
 	if err != nil {
-		var denied *releaseError
+		var denied *httpx.ReleaseError
 		if !errors.As(err, &denied) {
 			if w.previous == "ready" {
 				return saltFileOutcome{state: "ready", reason: "等待授权记录可用"}
@@ -164,14 +167,14 @@ func (s *Service) runSaltFileWork(ctx context.Context, w saltFileWork) saltFileO
 	if w.previous == "ready" {
 		confirm := func(ctx context.Context) error {
 			if w.foundation {
-				if err := s.registeredSalt().CheckRegisteredFileDeliveryTarget(ctx, target.SaltTarget, w.destination); err != nil {
+				if err := s.RegisteredSalt().CheckRegisteredFileDeliveryTarget(ctx, target.SaltTarget, w.destination); err != nil {
 					return err
 				}
 			}
-			_, err := s.currentSaltFileAuthority(ctx, w)
+			_, err := s.CurrentSaltFileAuthority(ctx, w)
 			return err
 		}
-		job, e := s.registeredSalt().SubmitRegisteredFile(ctx, target.SaltTarget, w.source, w.destination, w.digest, w.makeDirs, confirm)
+		job, e := s.RegisteredSalt().SubmitRegisteredFile(ctx, target.SaltTarget, w.source, w.destination, w.digest, w.makeDirs, confirm)
 		switch {
 		case e == nil:
 			return saltFileOutcome{state: "accepted", upstream: job}
@@ -185,7 +188,7 @@ func (s *Service) runSaltFileWork(ctx context.Context, w saltFileWork) saltFileO
 			return saltFileOutcome{state: "unknown", reason: "未取得可靠的主控受理回执"}
 		}
 	}
-	result, e := s.registeredSalt().LookupRegisteredFile(ctx, target.SaltTarget, w.upstream, w.destination, w.digest)
+	result, e := s.RegisteredSalt().LookupRegisteredFile(ctx, target.SaltTarget, w.upstream, w.destination, w.digest)
 	if errors.Is(e, salt.ErrSaltFileInvalid) {
 		return saltFileOutcome{state: "unknown", reason: "已保存的回查凭据不再适用于此作业"}
 	}
@@ -204,7 +207,7 @@ func (s *Service) runSaltFileWork(ctx context.Context, w saltFileWork) saltFileO
 	}
 }
 
-func (s *Service) finishSaltFile(ctx context.Context, w saltFileWork, out saltFileOutcome) error {
+func (s *Service) FinishSaltFile(ctx context.Context, w saltFileWork, out saltFileOutcome) error {
 	tx, err := s.controlDB().BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -214,7 +217,7 @@ func (s *Service) finishSaltFile(ctx context.Context, w saltFileWork, out saltFi
 	// schedule a lookup on a replacement destination.
 	if out.state == "succeeded" || out.state == "accepted" {
 		if _, err = s.saltFileAuthority(ctx, tx, w); err != nil {
-			var denied *releaseError
+			var denied *httpx.ReleaseError
 			if !errors.As(err, &denied) {
 				return err
 			}
@@ -222,7 +225,7 @@ func (s *Service) finishSaltFile(ctx context.Context, w saltFileWork, out saltFi
 		}
 	}
 	var updated int64
-	err = s.roleEnvironmentSQL(ctx, tx, s.legacyProject(), func() error {
+	err = s.RoleEnvironmentSQL(ctx, tx, s.LegacyProject(), func() error {
 		res, e := tx.ExecContext(ctx, `UPDATE node_salt_file_targets SET state=$1,reason=$2,claim_id=NULL,
  upstream_jid=NULLIF($3,''),upstream_proof=NULLIF($4,''),next_attempt=clock_timestamp()+interval '2 seconds',updated_at=clock_timestamp()
  WHERE job=$5 AND ordinal=$6 AND claim_id=$7 AND state IN ('submitting','checking')`, out.state, out.reason, out.upstream.JID, out.upstream.Proof, w.job, w.ordinal, w.claim)
@@ -236,15 +239,15 @@ func (s *Service) finishSaltFile(ctx context.Context, w saltFileWork, out saltFi
 		return err
 	}
 	if updated == 1 && (out.state == "succeeded" || out.state == "failed" || out.state == "unknown") {
-		if err = audit(ctx, tx, s.legacyProject(), w.actor, "legacy.salt.file."+out.state, w.job+"/"+w.asset); err != nil {
+		if err = auditpkg.Record(ctx, tx, s.LegacyProject(), w.actor, "legacy.salt.file."+out.state, w.job+"/"+w.asset); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
 
-func (s *Service) processSaltFileJob(ctx context.Context) (bool, error) {
-	w, err := s.claimSaltFile(ctx)
+func (s *Service) ProcessSaltFiles(ctx context.Context) (bool, error) {
+	w, err := s.ClaimSaltFile(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -252,11 +255,11 @@ func (s *Service) processSaltFileJob(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	call, cancel := context.WithTimeout(ctx, 25*time.Second)
-	out := s.runSaltFileWork(call, w)
+	out := s.RunSaltFileWork(call, w)
 	cancel()
 	// Keep the short receipt commit independent of a shutdown during network
 	// I/O. An ambiguous submission is settled once and is never issued again.
 	save, stop := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
 	defer stop()
-	return true, s.finishSaltFile(save, w, out)
+	return true, s.FinishSaltFile(save, w, out)
 }

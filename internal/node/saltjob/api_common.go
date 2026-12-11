@@ -16,6 +16,7 @@ import (
 
 	"hiops/internal/httpx"
 	"hiops/internal/node/salt"
+	"hiops/internal/store"
 )
 
 const originalSaltAPI = httpx.LegacyPrefix + "/opsSalt/api/salt"
@@ -50,17 +51,17 @@ type saltActionInput struct {
 	VerifyOnly      bool              `json:"verifyOnly,omitempty"`
 }
 
-func resolveOriginalAgent(r *http.Request, tx *sql.Tx, project, target string) (agentTarget, error) {
-	node, err := lookupOriginalAgent(r, tx, project, target)
+func ResolveOriginalAgent(r *http.Request, tx *sql.Tx, project, target string) (agentTarget, error) {
+	node, err := LookupOriginalAgent(r, tx, project, target)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && !node.Enabled {
-		return agentTarget{}, &releaseError{Status: 404, Message: "当前环境未登记此可用节点"}
+		return agentTarget{}, &httpx.ReleaseError{Status: 404, Message: "当前环境未登记此可用节点"}
 	}
 	return node, err
 }
 
-func lookupOriginalAgent(r *http.Request, tx *sql.Tx, project, target string) (agentTarget, error) {
-	if !validSaltSelector(target) {
-		return agentTarget{}, &releaseError{Status: 422, Message: "节点必须是确切登记编号、主机名或地址"}
+func LookupOriginalAgent(r *http.Request, tx *sql.Tx, project, target string) (agentTarget, error) {
+	if !ValidSaltSelector(target) {
+		return agentTarget{}, &httpx.ReleaseError{Status: 422, Message: "节点必须是确切登记编号、主机名或地址"}
 	}
 	rows, err := tx.QueryContext(r.Context(), `SELECT id,name,coalesce(address,''),disabled_at IS NULL,
  coalesce(last_seen>clock_timestamp()-interval '2 minutes',false) FROM node_agents
@@ -76,7 +77,7 @@ func lookupOriginalAgent(r *http.Request, tx *sql.Tx, project, target string) (a
 			return agentTarget{}, err
 		}
 		if found.ID != "" {
-			return agentTarget{}, &releaseError{Status: 409, Message: "节点绑定不唯一"}
+			return agentTarget{}, &httpx.ReleaseError{Status: 409, Message: "节点绑定不唯一"}
 		}
 		found = item
 	}
@@ -89,72 +90,72 @@ func lookupOriginalAgent(r *http.Request, tx *sql.Tx, project, target string) (a
 	return found, nil
 }
 
-func originalAgentRequest(w http.ResponseWriter, r *http.Request, value any) bool {
+func OriginalAgentRequest(w http.ResponseWriter, r *http.Request, value any) bool {
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	d.DisallowUnknownFields()
 	if err := d.Decode(value); err != nil || d.Decode(new(json.RawMessage)) != io.EOF {
-		originalAgentResult(w, 422, nil, "请求字段无效或包含未登记的参数")
+		OriginalAgentResult(w, 422, nil, "请求字段无效或包含未登记的参数")
 		return false
 	}
 	return true
 }
 
-func originalAgentEnvelope(status int, data any, message string) portalInput {
+func OriginalAgentEnvelope(status int, data any, message string) httpx.PortalInput {
 	code := "200"
 	if status != 200 {
 		code = "201"
 	}
-	return portalInput{"status": code, "code": code, "msg": message, "data": data}
+	return httpx.PortalInput{"status": code, "code": code, "msg": message, "data": data}
 }
 
-func originalAgentResult(w http.ResponseWriter, status int, data any, message string) {
+func OriginalAgentResult(w http.ResponseWriter, status int, data any, message string) {
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, status, originalAgentEnvelope(status, data, message))
+	httpx.WriteJSON(w, status, OriginalAgentEnvelope(status, data, message))
 }
 
-func originalAgentFailure(w http.ResponseWriter, err error) {
-	var problem *releaseError
+func OriginalAgentFailure(w http.ResponseWriter, err error) {
+	var problem *httpx.ReleaseError
 	if errors.As(err, &problem) {
-		originalAgentResult(w, problem.Status, nil, problem.Message)
+		OriginalAgentResult(w, problem.Status, nil, problem.Message)
 		return
 	}
-	internalError(w, err)
+	httpx.InternalError(w, err)
 }
 
-func originalSaltTargets(raw json.RawMessage) ([]string, error) {
+func OriginalSaltTargets(raw json.RawMessage) ([]string, error) {
 	var values []string
 	if json.Unmarshal(raw, &values) != nil {
 		var value string
 		if json.Unmarshal(raw, &value) != nil {
-			return nil, &releaseError{Status: 422, Message: "节点集合格式无效"}
+			return nil, &httpx.ReleaseError{Status: 422, Message: "节点集合格式无效"}
 		}
 		values = []string{value}
 	}
 	if len(values) == 0 || len(values) > 32 {
-		return nil, &releaseError{Status: 422, Message: "节点集合数量无效"}
+		return nil, &httpx.ReleaseError{Status: 422, Message: "节点集合数量无效"}
 	}
 	seen := map[string]bool{}
 	for _, id := range values {
 		if id == "" || seen[id] {
-			return nil, &releaseError{Status: 422, Message: "节点为空或重复"}
+			return nil, &httpx.ReleaseError{Status: 422, Message: "节点为空或重复"}
 		}
 		seen[id] = true
 	}
 	return values, nil
 }
 
-func (a originalAgentAPI) saltProof(r *http.Request, expires int64, encoded string) string {
-	cookie, err := r.Cookie(sessionCookieName)
+func (a originalAgentAPI) SaltProof(r *http.Request, expires int64, encoded string) string {
+	cookie, err := r.Cookie(httpx.SessionCookieName)
 	if err != nil || cookie.Value == "" {
 		return ""
 	}
-	text := fmt.Sprintf("%d\n%s\n%s\n%s\n%s", expires, r.PathValue("project"), r.Header.Get("userid"), tokenDigest(cookie.Value), encoded)
+	text := fmt.Sprintf("%d\n%s\n%s\n%s\n%s", expires, r.PathValue("project"), r.Header.Get("userid"), store.TokenDigest(cookie.Value), encoded)
 	mac := hmac.New(sha256.New, a.key[:])
 	_, _ = io.WriteString(mac, text)
 	return strconv.FormatInt(expires, 10) + "." + encoded + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-func (a originalAgentAPI) saltTokenTargets(r *http.Request, token string) (saltScope, bool) {
+func (a originalAgentAPI) SaltTokenTargets(r *http.Request, token string) (saltScope, bool) {
 	var scope saltScope
 	if len(token) > 16<<10 {
 		return scope, false
@@ -166,7 +167,7 @@ func (a originalAgentAPI) saltTokenTargets(r *http.Request, token string) (saltS
 	expires, err := strconv.ParseInt(parts[0], 10, 64)
 	now := time.Now().Unix()
 	if err != nil || expires <= now || expires > now+120 ||
-		!hmac.Equal([]byte(token), []byte(a.saltProof(r, expires, parts[1]))) {
+		!hmac.Equal([]byte(token), []byte(a.SaltProof(r, expires, parts[1]))) {
 		return scope, false
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
@@ -184,7 +185,7 @@ func (a originalAgentAPI) saltTokenTargets(r *http.Request, token string) (saltS
 	return scope, err == nil && len(scope.Native)+len(scope.External) <= salt.MaxSaltTargets
 }
 
-func (a originalAgentAPI) originalAgentTx(r *http.Request) (*sql.Tx, error) {
+func (a originalAgentAPI) OriginalAgentTx(r *http.Request) (*sql.Tx, error) {
 	tx, err := a.server.controlDB().BeginTx(r.Context(), nil)
 	if err != nil {
 		return nil, err
