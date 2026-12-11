@@ -1,40 +1,22 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><title>登录 · 运维平台</title><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="kit.css">
-<style>
-  .auth { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 520px; background: var(--hi-color-bg-container); }
-  .auth-side { display: flex; flex-direction: column; justify-content: center; padding: 0 12%; background: var(--hi-color-fill-1); border-right: 1px solid var(--hi-color-border); }
-  .auth-side h2 { font-size: 24px; line-height: 32px; font-weight: 600; }
-  .auth-side p { margin-top: 8px; color: var(--hi-color-text-secondary); max-width: 420px; }
-  .auth-side ul { margin-top: 32px; display: grid; gap: 16px; }
-  .auth-side li { display: flex; gap: 12px; align-items: flex-start; }
-  .auth-side li .tile { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 8px; background: var(--hi-color-primary-bg); color: var(--hi-color-primary); flex: none; }
-  .auth-side li b { display: block; font-weight: 600; }
-  .auth-side li span { color: var(--hi-color-text-secondary); }
-  .auth-main { display: flex; flex-direction: column; justify-content: center; padding: 0 72px; }
-  .auth-logo { display: flex; align-items: center; gap: 10px; font-size: 20px; line-height: 28px; font-weight: 600; }
-  .auth-logo svg { width: 34px; height: 22px; }
-</style></head>
+<head><meta charset="utf-8"><title>登录 · 运维平台</title><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="kit.css"></head>
 <body>
-  <div class="auth">
-    <div class="auth-side">
-      <h2>从资产接入到交付验收，在一个平台完成</h2>
-      <p>选择已授权的环境，管理主机与配置，按向导交付工程，过程和结果全程留痕。</p>
-      <ul>
-        <li><span class="tile"><i data-i="box"></i></span><div><b>工程交付</b><span>齐套制品、参数、模板逐步确认，分批部署和调测</span></div></li>
-        <li><span class="tile"><i data-i="layers"></i></span><div><b>应用部署</b><span>用模板编排步骤，一键创建堆栈并查看逐主机日志</span></div></li>
-        <li><span class="tile"><i data-i="shield"></i></span><div><b>环境隔离与审计</b><span>按环境授权，生产操作二次确认，所有操作可追溯</span></div></li>
-      </ul>
+  <main class="auth">
+    <div class="auth-head">
+      <span data-logo></span>
+      <h1>运维平台</h1>
+      <p>汉得基础架构 · Hand Infra OPS</p>
     </div>
-    <div class="auth-main">
-      <div class="auth-logo"><svg viewBox="0 0 40 26"><path fill="#1890ff" transform="translate(1 1)" d="M28.752,24V0h8.239A1.015,1.015,0,0,1,38,1.021V22.979A1.015,1.015,0,0,1,36.991,24ZM11.939,24V14.127a.676.676,0,0,1,.672-.68H25.389a.677.677,0,0,1,.673.68V24ZM1.009,24A1.015,1.015,0,0,1,0,22.979V1.021A1.015,1.015,0,0,1,1.009,0H9.248V24Zm11.6-13.447a.677.677,0,0,1-.672-.681V0H26.062V9.872a.677.677,0,0,1-.673.681Z"/></svg>运维平台</div>
-      <div class="tabs" style="padding:0;margin:32px 0 24px"><a class="tab is-on">账号登录</a><a class="tab">账号激活</a></div>
-      <div class="field"><label>登录名</label><div class="input" style="height:40px"><i data-i="user"></i><input value="ligong"></div></div>
-      <div class="field"><label>密码</label><div class="input is-focus" style="height:40px"><i data-i="lock"></i><input type="password" value="correct-horse-battery"><i data-i="eye"></i></div></div>
-      <div class="alert error" style="margin-top:16px"><i data-i="x-circle"></i><div>登录名或密码不正确，还可以再试 3 次</div></div>
-      <button class="btn primary lg" style="width:100%;margin-top:24px">登录</button>
-      <div style="margin-top:16px;display:flex;justify-content:space-between" class="muted"><span>忘记密码请联系平台管理员签发一次性码</span><a href="#">重设密码</a></div>
-    </div>
-  </div>
+    <form class="auth-card" aria-label="登录">
+      <div class="alert error" role="alert"><i data-i="x-circle"></i><div>登录名或密码不正确，还可以再试 3 次</div></div>
+      <div class="field"><label for="u">登录名</label><div class="input"><i data-i="user"></i><input id="u" value="ligong" autocomplete="username"></div></div>
+      <div class="field"><label for="p">密码</label><div class="input is-focus"><i data-i="lock"></i><input id="p" type="password" value="correct-horse-battery" autocomplete="current-password"><button class="btn icon sm" type="button" aria-label="显示密码"><i data-i="eye"></i></button></div></div>
+      <button class="btn primary lg block" type="submit">登录</button>
+      <div class="auth-or">或</div>
+      <button class="btn lg block" type="button"><i data-i="shield"></i>使用单点登录</button>
+    </form>
+    <p class="auth-foot">第一次登录请用管理员给你的临时密码，登录后设置新密码。<br>忘记密码请联系平台管理员重设。</p>
+  </main>
 <script src="kit.js"></script>
 </body></html>

@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head><meta charset="utf-8"><title>运维总览 · 运维平台</title><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="kit.css">
 <style>
-  .palette { position: fixed; z-index: calc(var(--hi-z-overlay) + 1); top: 96px; left: 50%; transform: translateX(-50%); width: 640px; border-radius: var(--hi-radius-lg); background: var(--hi-color-bg-container); box-shadow: var(--hi-shadow-modal); overflow: hidden; }
+  .palette { position: fixed; z-index: calc(var(--hi-z-overlay) + 1); top: 96px; left: 50%; transform: translateX(-50%); width: 640px; border-radius: var(--hi-radius-xl); background: var(--hi-color-bg-container); box-shadow: var(--hi-shadow-modal); overflow: hidden; }
   .palette .q { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 16px; border-bottom: 1px solid var(--hi-color-border); font-size: 16px; }
   .palette .q svg.i { width: 20px; height: 20px; color: var(--hi-color-text-tertiary); }
   .palette .q input { flex: 1; min-width: 0; border: 0; outline: 0; font-size: 16px; }
@@ -23,12 +23,12 @@
 </style></head>
 <body data-nav="home" data-crumb="运维总览" data-env="staging" data-env-name="华东预发布">
   <div class="stats">
-    <a class="card stat" href="#"><div class="k">进行中的工程</div><div class="v num">2</div><div class="s">都在部署与调测阶段</div></a>
-    <a class="card stat" href="#"><div class="k">待我处理</div><div class="v num">1</div><div class="s">1 个工程等待确认</div></a>
-    <a class="card stat" href="#"><div class="k">近 7 天失败任务</div><div class="v num">0</div><div class="s">与上周持平</div></a>
-    <a class="card stat" href="#"><div class="k">在线节点</div><div class="v num">16<small>/ 16</small></div><div class="s">全部在线</div></a>
+    <a class="card stat" href="#"><div class="k">进行中的工程<i data-i="chev-right" class="go"></i></div><div class="v num">3</div><div class="s">1 个在暂停点等待继续</div></a>
+    <a class="card stat" href="#"><div class="k">待我审批<i data-i="chev-right" class="go"></i></div><div class="v num">4</div><div class="s">高危操作 2、资源申请 1、待验收 1</div></a>
+    <a class="card stat" href="#"><div class="k">近 7 天失败作业<i data-i="chev-right" class="go"></i></div><div class="v num">5</div><div class="s"><span class="up-bad">▲ 2</span>较上周</div></a>
+    <a class="card stat" href="#"><div class="k">异常主机<i data-i="chev-right" class="go"></i></div><div class="v num">6</div><div class="s">失联 3、告警 3，共 128 台</div></a>
   </div>
-  <div class="row fill"><section class="card fill" style="flex:1.7"><div class="card-head"><h2 class="card-title">最近的工程</h2></div></section><section class="card fill" style="flex:1"><div class="card-head"><h2 class="card-title">常用入口</h2></div></section></div>
+  <div class="row fill"><section class="card fill" style="flex:1.7"><div class="card-head"><h2 class="card-title">最近的工程</h2></div></section><section class="card fill" style="flex:1"><div class="card-head"><h2 class="card-title">节点健康</h2></div></section></div>
 
   <div class="mask"></div>
   <div class="palette popup" role="dialog" aria-label="搜索">

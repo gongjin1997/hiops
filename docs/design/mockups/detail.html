@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="kit.css">
 <style>
-  .kv { grid-template-columns: 1.4fr 1fr 1fr 1fr; }
+  .kv { grid-template-columns: 1.4fr 0.9fr 1.4fr 1fr; }
 </style>
 </head>
 <body data-nav="delivery/projects" data-crumb="交付管理 / 交付工程 / 核心交易平台 3.2.0 部署" data-env="production" data-env-name="华东生产">
@@ -36,14 +36,14 @@
         <div class="tl-row l2 on"><span class="node"></span>M2 服务部署</div>
         <div class="tl-row l2 todo"><span class="node"></span>M3 服务部署</div>
         <div class="tl-row l2 todo"><span class="node"></span>服务全量调测</div>
-        <div class="tl-row l1 todo"><span class="node"></span>提交</div>
+        <div class="tl-row l1 todo"><span class="node"></span>验收</div>
       </div>
     </div>
 
     <!-- 右：当前步骤。说明 → 当前配置 → 操作与进度 → 结果表 → 上一步/下一步 -->
     <div class="pane fill">
       <div class="step-head">
-        <h2 class="title">M2 服务部署</h2><span class="status processing">进行中</span>
+        <h2 class="title">M2 服务部署</h2><span class="status error">失败</span>
         <div class="extra">
           <span class="hint">更新于 11:28:41，每 5 秒刷新</span>
           <button class="btn">重试失败项</button>
@@ -51,7 +51,7 @@
         </div>
       </div>
       <div style="padding:0 24px;flex:none">
-        <div class="alert"><i data-i="info"></i><div>逐个部署 M2 层服务：一个服务失败，后面的服务会被取消；处理后可以单独重试失败的服务。M3 层并行部署，一个失败不影响其他。</div></div>
+        <div class="alert"><i data-i="info"></i><div>按依赖顺序逐个部署 M2 层的 7 个服务：一个服务失败，后面的服务全部取消；处理后点“重试失败项”，从失败的服务继续。M3 层并行部署，一个失败只跳过依赖它的服务。</div></div>
         <dl class="kv" style="margin-top:12px">
           <div style="white-space:nowrap"><dt>部署模板：</dt><dd>core-trade-m2 <span class="muted">v1.4.0</span></dd></div>
           <div><dt>服务参数：</dt><dd>第 7 版</dd></div>
@@ -59,21 +59,21 @@
           <div><dt>单步超时：</dt><dd>1500 秒</dd></div>
         </dl>
         <div style="padding:16px 0 12px">
-          <div class="bar" role="img" aria-label="14 个服务：成功 8，执行中 3，失败 1，已取消 2"><i class="ok" style="width:57.1%"></i><i class="run" style="width:21.4%"></i><i class="err" style="width:7.1%"></i></div>
-          <div class="legend"><span class="status success">成功 8</span><span class="status processing">执行中 3</span><span class="status error">失败 1</span><span class="status">已取消 2</span></div>
+          <div class="bar" role="img" aria-label="7 个服务：成功 3，失败 1，已取消 3"><i class="ok" style="width:42.9%"></i><i class="err" style="width:14.3%"></i></div>
+          <div class="legend"><span class="status success">成功 3</span><span class="status error">失败 1</span><span class="status">已取消 3</span></div>
         </div>
       </div>
       <div class="table-wrap">
         <table class="table">
-          <thead><tr><th>服务名称</th><th>批次</th><th>当前步骤</th><th>部署状态</th><th>调测状态</th><th class="r">执行次数</th><th style="width:140px">操作</th></tr></thead>
+          <thead><tr><th style="width:56px">顺序</th><th>服务名称</th><th>层内依赖</th><th>当前步骤</th><th>部署状态</th><th>调测状态</th><th class="r">执行次数</th><th style="width:120px">操作</th></tr></thead>
           <tbody>
-            <tr><td><a class="name" href="#">order-service</a></td><td class="num">1</td><td>服务启动</td><td><span class="status success">成功</span></td><td><span class="status success">通过</span></td><td class="r num">1</td><td><span class="actions"><button class="btn link">日志</button></span></td></tr>
-            <tr><td><a class="name" href="#">inventory-service</a></td><td class="num">1</td><td>服务启动</td><td><span class="status success">成功</span></td><td><span class="status success">通过</span></td><td class="r num">1</td><td><span class="actions"><button class="btn link">日志</button></span></td></tr>
-            <tr><td><a class="name" href="#">payment-gateway</a></td><td class="num">2</td><td>模板部署</td><td><span class="status processing">执行中</span></td><td><span class="status">未调测</span></td><td class="r num">1</td><td><span class="actions"><button class="btn link">日志</button></span></td></tr>
-            <tr class="is-hover"><td><a class="name" href="#">settlement-core</a></td><td class="num">2</td><td>服务启动</td><td><span class="status error">失败</span></td><td><span class="status">未调测</span></td><td class="r num">2</td><td><span class="actions"><button class="btn link">日志</button><button class="btn link">重试</button></span></td></tr>
-            <tr><td><a class="name" href="#">risk-engine</a></td><td class="num">2</td><td>模板部署</td><td><span class="status processing">执行中</span></td><td><span class="status">未调测</span></td><td class="r num">1</td><td><span class="actions"><button class="btn link">日志</button></span></td></tr>
-            <tr><td><a class="name" href="#">ledger-sync</a></td><td class="num">3</td><td>—</td><td><span class="status">已取消</span></td><td><span class="status">未调测</span></td><td class="r num">0</td><td><span class="actions"><button class="btn link is-disabled">日志</button></span></td></tr>
-            <tr><td><a class="name" href="#">quota-center</a></td><td class="num">3</td><td>—</td><td><span class="status">已取消</span></td><td><span class="status">未调测</span></td><td class="r num">0</td><td><span class="actions"><button class="btn link is-disabled">日志</button></span></td></tr>
+            <tr><td class="num">1</td><td><a class="name" href="#">order-service</a></td><td class="muted">—</td><td>服务启动</td><td><span class="status success">成功</span></td><td><span class="status success">通过</span></td><td class="r num">1</td><td><span class="actions"><button class="btn link">日志</button></span></td></tr>
+            <tr><td class="num">2</td><td><a class="name" href="#">inventory-service</a></td><td class="muted">order-service</td><td>服务启动</td><td><span class="status success">成功</span></td><td><span class="status success">通过</span></td><td class="r num">1</td><td><span class="actions"><button class="btn link">日志</button></span></td></tr>
+            <tr><td class="num">3</td><td><a class="name" href="#">payment-gateway</a></td><td class="muted">—</td><td>服务启动</td><td><span class="status success">成功</span></td><td><span class="status success">通过</span></td><td class="r num">1</td><td><span class="actions"><button class="btn link">日志</button></span></td></tr>
+            <tr class="is-hover"><td class="num">4</td><td><a class="name" href="#">settlement-core</a></td><td class="muted">payment-gateway</td><td>服务启动</td><td><span class="status error">失败</span></td><td><span class="status">未调测</span></td><td class="r num">2</td><td><span class="actions"><button class="btn link">日志</button><button class="btn link">重试</button></span></td></tr>
+            <tr><td class="num">5</td><td><a class="name" href="#">risk-engine</a></td><td class="muted">settlement-core</td><td>—</td><td><span class="status">已取消</span></td><td><span class="status">未调测</span></td><td class="r num">0</td><td><span class="actions"><button class="btn link is-disabled">日志</button></span></td></tr>
+            <tr><td class="num">6</td><td><a class="name" href="#">ledger-sync</a></td><td class="muted">settlement-core</td><td>—</td><td><span class="status">已取消</span></td><td><span class="status">未调测</span></td><td class="r num">0</td><td><span class="actions"><button class="btn link is-disabled">日志</button></span></td></tr>
+            <tr><td class="num">7</td><td><a class="name" href="#">quota-center</a></td><td class="muted">—</td><td>—</td><td><span class="status">已取消</span></td><td><span class="status">未调测</span></td><td class="r num">0</td><td><span class="actions"><button class="btn link is-disabled">日志</button></span></td></tr>
           </tbody>
         </table>
       </div>

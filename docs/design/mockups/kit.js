@@ -60,16 +60,21 @@
     globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z",
     activity: "M3 12h4l3-8 4 16 3-8h4",
     history: "M3 12a9 9 0 1 0 3-6.7M3 4v5h5M12 8v4l3 2",
+    hex: "M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9L12 3z",
+    grid: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
   };
   const heavy = new Set(["more", "grip"]);
   const icon = (name, cls = "", style = "") => `<svg class="i ${cls}"${style || heavy.has(name) ? ` style="${heavy.has(name) ? "stroke-width:2.6;" : ""}${style}"` : ""} viewBox="0 0 24 24" aria-hidden="true"><path d="${P[name] || P.circle}"/></svg>`;
   window.hiIcon = icon;
+  // 标志：等轴测立方体，剖面是正六边形（与蜂窝图同一个几何）；三面用陶土色的三个明度，顶面微微抬起
+  const hiLogo = `<svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path style="fill:var(--hi-color-brand-light)" d="M11.22 1.3Q12 0.85 12.78 1.3L19.95 5.44Q20.73 5.89 19.95 6.34L12.78 10.48Q12 10.93 11.22 10.48L4.05 6.34Q3.27 5.89 4.05 5.44Z"/><path style="fill:var(--hi-color-brand)" d="M2.82 8.67Q2.82 7.77 3.6 8.22L10.77 12.36Q11.55 12.81 11.55 13.71L11.55 21.99Q11.55 22.89 10.77 22.44L3.6 18.3Q2.82 17.85 2.82 16.95Z"/><path style="fill:var(--hi-color-brand-dark)" d="M12.45 13.71Q12.45 12.81 13.23 12.36L20.4 8.22Q21.18 7.77 21.18 8.67L21.18 16.95Q21.18 17.85 20.4 18.3L13.23 22.44Q12.45 22.89 12.45 21.99Z"/></svg>`;
+  window.hiLogo = hiLogo;
   const hydrate = root => root.querySelectorAll("i[data-i]").forEach(el => { el.outerHTML = icon(el.dataset.i, el.className, el.getAttribute("style") || ""); });
 
   const nav = [
     ["home", "运维总览", "home"],
     ["approvals", "审批中心", "approve", null, 4],
-    ["delivery", "交付管理", "box", [["projects", "交付工程"], ["params", "工程参数"], ["artifact-rules", "制品规则"], ["service-catalog", "服务目录"]]],
+    ["delivery", "交付管理", "box", [["projects", "交付工程"], ["versions", "产品版本"], ["params", "工程参数"], ["artifact-rules", "制品规则"], ["service-catalog", "服务目录"]]],
     ["release", "发布管理", "rocket", [["releases", "发布记录"], ["changes", "变更管理"], ["workflows", "编排流程"], ["schedules", "定时任务"]]],
     ["apps", "应用部署", "layers", [["templates", "部署模板"], ["components", "组件模板"], ["stacks", "部署堆栈"]]],
     ["assets", "资产管理", "server", [["hosts", "主机资产"], ["nodes", "执行节点"], ["topology", "业务拓扑"], ["processes", "进程管理"], ["groups", "动态分组"], ["models", "资产模型"]]],
@@ -88,7 +93,7 @@
     const [group, leaf] = body.dataset.nav.split("/");
     const env = body.dataset.env || "production";
     const envName = body.dataset.envName || "华东生产";
-    const logo = `<svg viewBox="0 0 40 26" aria-hidden="true"><path fill="#1890ff" transform="translate(1 1)" d="M28.752,24V0h8.239A1.015,1.015,0,0,1,38,1.021V22.979A1.015,1.015,0,0,1,36.991,24ZM11.939,24V14.127a.676.676,0,0,1,.672-.68H25.389a.677.677,0,0,1,.673.68V24ZM1.009,24A1.015,1.015,0,0,1,0,22.979V1.021A1.015,1.015,0,0,1,1.009,0H9.248V24Zm11.6-13.447a.677.677,0,0,1-.672-.681V0H26.062V9.872a.677.677,0,0,1-.673.681Z"/></svg>`;
+    const logo = hiLogo;
     const parts = (body.dataset.crumb || "").split("/").map(t => t.trim()).filter(Boolean);
     const crumb = parts.length ? `<nav class="shell-crumb" aria-label="当前位置">${parts.map((t, i) => i === parts.length - 1 ? `<h1 class="current">${t}</h1>` : `<a href="#">${t}</a><span class="sep">/</span>`).join("")}</nav>` : "";
     // 平台级页面（系统管理、个人账号）不属于任何环境：切换器显示“全局”，不画生产红线
@@ -119,5 +124,6 @@
     // 弹层挂在 body 下，盖住页头和侧栏
     main.querySelectorAll(":scope > .mask, :scope > .modal, :scope > .drawer, :scope > .popup").forEach(el => body.append(el));
   }
+  document.querySelectorAll("[data-logo]").forEach(el => { el.outerHTML = hiLogo; });
   hydrate(document);
 })();
