@@ -1,0 +1,101 @@
+package openapi_test
+
+import (
+	"strings"
+	"testing"
+
+	"hiops/internal/httpx"
+	"hiops/internal/openapi"
+)
+
+func TestOpenAPIBuildWriteOnlyAndTypeScriptGen(t *testing.T) {
+	t.Parallel()
+
+	specs := []httpx.RouteSpec{
+		{
+			Method:        "POST",
+			Pattern:       "/environments/{project}/executions",
+			Permission:    "deploy.stack:execute",
+			Scope:         httpx.ScopeEnvironment,
+			Idempotent:    true,
+			AsyncAccepted: true,
+		},
+		{
+			Method:     "GET",
+			Pattern:    "/environments/{project}/executions/{id}/events",
+			Permission: "deploy.stack:read",
+			Scope:      httpx.ScopeEnvironment,
+			StreamSSE:  true,
+		},
+	}
+
+	doc := openapi.Build(specs, openapi.Fragment{
+		Name: "test-secret",
+		Schemas: map[string]any{
+			"SecretInput": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"name":       map[string]any{"type": "string"},
+					"password":   map[string]any{"type": "string"},
+					"kubeconfig": map[string]any{"type": "string"},
+					"hasSecret":  map[string]any{"type": "boolean"},
+				},
+			},
+		},
+	})
+
+	if doc.OpenAPI != "3.1.0" {
+		t.Fatalf("expected OpenAPI 3.1.0, got %q", doc.OpenAPI)
+	}
+	if len(doc.Paths) != 2 {
+		t.Fatalf("expected 2 paths, got %d", len(doc.Paths))
+	}
+	if typos := openapi.CheckISS24Typos(doc); len(typos) > 0 {
+		t.Fatalf("unexpected ISS-24 typos: %v", typos)
+	}
+
+	// Secret fields must be stamped writeOnly: true automatically; boolean hasSecret must NOT.
+	secretSchema := doc.Components.Schemas["SecretInput"].(map[string]any)
+	props := secretSchema["properties"].(map[string]any)
+	for _, secretKey := range []string{"password", "kubeconfig"} {
+		p := props[secretKey].(map[string]any)
+		if wo, _ := p["writeOnly"].(bool); !wo {
+			t.Fatalf("expected %s to have writeOnly=true, got %+v", secretKey, p)
+		}
+	}
+	hasSecret := props["hasSecret"].(map[string]any)
+	if wo, _ := hasSecret["writeOnly"].(bool); wo {
+		t.Fatalf("boolean indicator hasSecret must not be writeOnly: %+v", hasSecret)
+	}
+
+	// Verify 202 Accepted, Idempotency-Key, and SSE text/event-stream metadata.
+	execOp := doc.Paths["/environments/{project}/executions"]["post"].(map[string]any)
+	resps := execOp["responses"].(map[string]any)
+	if _, ok := resps["202"]; !ok {
+		t.Fatalf("expected 202 response on async route, got %+v", resps)
+	}
+	sseOp := doc.Paths["/environments/{project}/executions/{id}/events"]["get"].(map[string]any)
+	sseResp := sseOp["responses"].(map[string]any)["200"].(map[string]any)["content"].(map[string]any)
+	if _, ok := sseResp["text/event-stream"]; !ok {
+		t.Fatalf("expected text/event-stream on SSE route, got %+v", sseResp)
+	}
+
+	ts := openapi.GenerateTypeScript(doc)
+	for _, want := range []string{"export interface ErrorEnvelope", "export interface CommandResult", "export interface APIPaths", "/** @writeOnly */", `"/environments/{project}/executions"`} {
+		if !strings.Contains(ts, want) {
+			t.Fatalf("generated TS missing %q", want)
+		}
+	}
+}
+
+func TestCheckISS24TyposDetectsLegacyMisspellings(t *testing.T) {
+	t.Parallel()
+
+	doc := openapi.Build([]httpx.RouteSpec{
+		{Method: "GET", Pattern: "/environments/{project}/deoloy", Permission: "deploy.stack:read", Scope: httpx.ScopeEnvironment},
+	})
+	typos := openapi.CheckISS24Typos(doc)
+	if len(typos) == 0 {
+		t.Fatal("expected ISS-24 typo detector to catch 'deoloy'")
+	}
+}

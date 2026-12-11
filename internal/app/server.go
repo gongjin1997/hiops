@@ -42,6 +42,7 @@ import (
 	"hiops/internal/node/saltjob"
 	"hiops/internal/objectstore"
 	"hiops/internal/observe"
+	"hiops/internal/openapi"
 	"hiops/internal/ops"
 	"hiops/internal/ops/executions"
 	"hiops/internal/outbound"
@@ -1053,6 +1054,19 @@ func (s *Server) OpenEnvironment(ctx context.Context, envID string) (*Server, er
 
 func (s *Server) ServerOptions() Options { return s.options }
 
+// OpenAPIDocument builds the OpenAPI 3.1.0 specification for all registered /api/v1 routes.
+func (s *Server) OpenAPIDocument() openapi.Document {
+	return openapi.Build(s.RegisteredAPIRoutes())
+}
+
+// CollectOpenAPIDocument constructs an offline route table with no DB dependency so build-time
+// generators (tools/genapitypes) can emit TypeScript types deterministically.
+func CollectOpenAPIDocument() openapi.Document {
+	srv := &Server{}
+	_ = srv.Handler(nil)
+	return srv.OpenAPIDocument()
+}
+
 func (s *Server) Handler(site http.Handler) http.Handler {
 	m := http.NewServeMux()
 	iamSvc := s.IAMService()
@@ -1245,6 +1259,16 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 		},
 	}.RegisterRoutes(m)
 	s.GatewayService().RegisterNativeRoutes(m)
+	s.registerDeclared(m, httpx.RouteSpec{
+		Method:      "GET",
+		Pattern:     "/openapi.json",
+		Scope:       httpx.ScopeAuthenticated,
+		Tag:         "system",
+		OperationID: "getOpenAPISpec",
+		Summary:     "获取平台 /api/v1 OpenAPI 3.1 规范",
+	}, func(w http.ResponseWriter, r *http.Request) {
+		httpx.WriteJSON(w, http.StatusOK, s.OpenAPIDocument())
+	})
 	if err := s.routes.Validate(perm.ValidPermission); err != nil {
 		panic("hiops route registry validation failed: " + err.Error())
 	}
