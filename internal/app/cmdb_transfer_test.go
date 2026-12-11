@@ -16,6 +16,8 @@ import (
 	"github.com/lib/pq"
 	"hiops/internal/agent"
 	"hiops/internal/cmdb"
+	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/collect"
 )
 
 func TestCMDBTransferTargetsAuthorizedEnvironmentPostgres(t *testing.T) {
@@ -54,7 +56,7 @@ func TestCMDBTransferTargetsAuthorizedEnvironmentPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { target.Close() })
-	if _, err := source.Exec(cmdb.Schema + "\n" + cmdb.InventoryRetentionSchema + "\n" + cmdb.SplitSchema + `
+	if _, err := source.Exec(catalog.Schema + "\n" + collect.InventoryRetentionSchema + "\n" + catalog.SplitSchema + `
 CREATE TABLE iam_memberships (project_id text NOT NULL,user_id text NOT NULL,role text NOT NULL,
  PRIMARY KEY(project_id,user_id));
 INSERT INTO iam_memberships VALUES ('destination','transfer-admin','admin'),('destination','transfer-viewer','viewer'),
@@ -71,7 +73,7 @@ INSERT INTO cmdb_instances(kind,id,payload)
  VALUES('target-node','destination','asset-a','192.0.2.28','staging',$1)`, releaseHash([]byte("fixture-target-secret"))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := target.Exec(cmdb.Schema + "\n" + cmdb.InventoryRetentionSchema + "\n" + cmdb.SplitSchema); err != nil {
+	if _, err := target.Exec(catalog.Schema + "\n" + collect.InventoryRetentionSchema + "\n" + catalog.SplitSchema); err != nil {
 		t.Fatal(err)
 	}
 

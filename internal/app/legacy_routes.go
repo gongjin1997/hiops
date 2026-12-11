@@ -20,6 +20,7 @@ import (
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
 
+	"hiops/internal/cmdb/catalog"
 	"hiops/internal/iam/perm"
 	"hiops/internal/software"
 )
@@ -54,7 +55,7 @@ func (s *Server) legacyAccess(next http.Handler) http.Handler {
 			fail(w, 403, "当前角色无此操作权限")
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, cmdb.RolePath) && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions && a.Role != "admin" {
+		if strings.HasPrefix(r.URL.Path, catalog.RolePath) && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions && a.Role != "admin" {
 			fail(w, 403, "当前角色无此操作权限")
 			return
 		}

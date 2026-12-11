@@ -9,7 +9,7 @@ import (
 	"net/http"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/cmdb"
+	"hiops/internal/cmdb/collect"
 )
 
 func (s *Service) recordReleaseAgentInventory(w http.ResponseWriter, r *http.Request) {
@@ -40,7 +40,7 @@ func (s *Service) recordReleaseAgentInventory(w http.ResponseWriter, r *http.Req
 	if err == nil {
 		err = tx.Commit()
 	}
-	if errors.Is(err, cmdb.ErrInvalidInventory) {
+	if errors.Is(err, collect.ErrInvalidInventory) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -65,10 +65,10 @@ func (s *Service) storeEnvironmentInventory(ctx context.Context, agent releaseAg
 		return err
 	}
 	defer tx.Rollback()
-	if err := cmdb.RecordNodeInventory(ctx, tx, app, agent.ID, name, address, snapshot); err != nil {
+	if err := collect.RecordNodeInventory(ctx, tx, app, agent.ID, name, address, snapshot); err != nil {
 		return err
 	}
-	if err := cmdb.ProjectNodeInventory(ctx, tx, agent.Project, app, agent.ID, name, address, snapshot); err != nil {
+	if err := collect.ProjectNodeInventory(ctx, tx, agent.Project, app, agent.ID, name, address, snapshot); err != nil {
 		return err
 	}
 	return tx.Commit()

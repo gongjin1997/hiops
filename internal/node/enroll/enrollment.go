@@ -11,9 +11,10 @@ import (
 	"strings"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/cmdb"
+
 	"hiops/internal/httpx"
 
+	"hiops/internal/cmdb/collect"
 	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 )
@@ -74,7 +75,7 @@ func (s *Service) issueLegacyNodeEnrollment(r *http.Request, name, address, envi
 	}, s.legacyAppID())
 	var problem *releaseError
 	if errors.As(err, &problem) {
-		return out, cmdb.RejectHostEnrollment(problem.Message)
+		return out, collect.RejectHostEnrollment(problem.Message)
 	}
 	return out, err
 }

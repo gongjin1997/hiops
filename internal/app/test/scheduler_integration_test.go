@@ -17,7 +17,8 @@ import (
 	"hiops/internal/app"
 	"hiops/internal/approval"
 	"hiops/internal/audit"
-	"hiops/internal/cmdb"
+
+	"hiops/internal/cmdb/collect"
 	"hiops/internal/delivery"
 	"hiops/internal/delivery/engineering"
 	"hiops/internal/deploy"
@@ -690,7 +691,7 @@ VALUES ('wh-old-del', 'main', 'change', 'ch-1', 'created', 'https://example.inva
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := cmdb.RecordNodeInventory(ctx, tx, "main", nodeID, host, addr, snap); err != nil {
+		if err := collect.RecordNodeInventory(ctx, tx, "main", nodeID, host, addr, snap); err != nil {
 			tx.Rollback()
 			t.Fatalf("RecordNodeInventory(%s): %v", nodeID, err)
 		}
@@ -700,7 +701,7 @@ VALUES ('wh-old-del', 'main', 'change', 'ch-1', 'created', 'https://example.inva
 	}
 	recordSnap("node-a", "host-a", "10.0.0.1", snap1)
 	var obs1 string
-	if err := envDB.QueryRowContext(ctx, `SELECT payload->>'observedAt' FROM cmdb_instances WHERE kind=$1 AND id='node-a'`, cmdb.NodeAssetInventoryKind).Scan(&obs1); err != nil {
+	if err := envDB.QueryRowContext(ctx, `SELECT payload->>'observedAt' FROM cmdb_instances WHERE kind=$1 AND id='node-a'`, collect.NodeAssetInventory).Scan(&obs1); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(2 * time.Millisecond)
@@ -711,7 +712,7 @@ VALUES ('wh-old-del', 'main', 'change', 'ch-1', 'created', 'https://example.inva
 		t.Fatalf("unchanged snapshot should not write duplicate row: count=%d err=%v", snapCountA, err)
 	}
 	var obs2 string
-	if err := envDB.QueryRowContext(ctx, `SELECT payload->>'observedAt' FROM cmdb_instances WHERE kind=$1 AND id='node-a'`, cmdb.NodeAssetInventoryKind).Scan(&obs2); err != nil || obs2 == obs1 {
+	if err := envDB.QueryRowContext(ctx, `SELECT payload->>'observedAt' FROM cmdb_instances WHERE kind=$1 AND id='node-a'`, collect.NodeAssetInventory).Scan(&obs2); err != nil || obs2 == obs1 {
 		t.Fatalf("unchanged snapshot should refresh observedAt: obs1=%q obs2=%q err=%v", obs1, obs2, err)
 	}
 	// Changed snapshot MUST append a new history row.

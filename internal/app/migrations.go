@@ -6,6 +6,9 @@ import (
 	"hiops/internal/approval"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb"
+	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/collect"
+	"hiops/internal/cmdb/host"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
 	"hiops/internal/delivery/engineering"
@@ -83,7 +86,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 13, Name: "接口规则与调用记录", DDL: gateway.NativeSchema, PerEnvironment: false},
 		{Version: 15, Name: "运行时规则与调用记录", DDL: gateway.Schema, PerEnvironment: true},
 		{Version: 16, Name: "交付工程与进度", DDL: delivery.Schema, PerEnvironment: true},
-		{Version: 17, Name: "CMDB 建模", DDL: cmdb.Schema, PerEnvironment: true},
+		{Version: 17, Name: "CMDB 建模", DDL: catalog.Schema, PerEnvironment: true},
 		{Version: 18, Name: "配置中心与元数据", DDL: configcenter.Schema, PerEnvironment: true},
 		{Version: 19, Name: "主数据异步投递", DDL: configcenter.PushSchema, PerEnvironment: true},
 		{Version: 20, Name: "交付服务目录", DDL: delivery.CatalogSchema, PerEnvironment: true},
@@ -152,7 +155,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 98, Name: "1.9.13.535 部署规格历史、SQL 版本表与三方齐套配置表", DDL: v535BusinessTablesSchema, PerEnvironment: true},
 		{Version: 99, Name: "对象存储单仓库协议/区域与通知表 1.9.13.535 字段对齐", DDL: v99ProtocolAndNotifySchema, PerEnvironment: true},
 		{Version: 100, Name: "自研服务检查定义、运行与结果", DDL: observe.ServiceCheckSchema, PerEnvironment: false},
-		{Version: 101, Name: "主机资产区域规则", DDL: cmdb.RegionRuleSchema, PerEnvironment: false},
+		{Version: 101, Name: "主机资产区域规则", DDL: catalog.RegionRuleSchema, PerEnvironment: false},
 		{Version: 102, Name: "部署模板堆栈运维命令与状态检查配置", DDL: deploy.StackOpsSchema, PerEnvironment: true},
 		{Version: 103, Name: "脚本仓库审批流程与节点签名登记同步状态", DDL: ops.ScriptRegistrySchema, PerEnvironment: true},
 		{Version: 104, Name: "环境接口调用规则与加密凭据存储", DDL: apicall.APICallRuleSchema, PerEnvironment: true},
@@ -160,8 +163,8 @@ func schemaMigrations() []schemaMigration {
 		{Version: 106, Name: "认证增强（密码历史、失败锁定、TOTP 双因素、会话安全与可选 SSO）", DDL: iam.AuthSecuritySchema, PerEnvironment: false},
 		{Version: 107, Name: "个人访问令牌与服务账号", DDL: token.TokensSchema, PerEnvironment: false},
 		{Version: 108, Name: "统一审批中心策略与通知渠道", DDL: approval.CenterSchema, PerEnvironment: false},
-		{Version: 109, Name: "主机资产唯一身份与节点退役关联", DDL: cmdb.HostAggregationControlSchema, PerEnvironment: false},
-		{Version: 110, Name: "删除基础数据至资产推送队列", DDL: cmdb.HostAggregationEnvSchema, PerEnvironment: true},
+		{Version: 109, Name: "主机资产唯一身份与节点退役关联", DDL: host.HostAggregationControlSchema, PerEnvironment: false},
+		{Version: 110, Name: "删除基础数据至资产推送队列", DDL: host.HostAggregationEnvSchema, PerEnvironment: true},
 		{Version: 111, Name: "统一平台操作日志与环境审计表", DDL: auditpkg.UnifiedAuditSchema, PerEnvironment: false},
 		{Version: 112, Name: "统一平台与交付数据字典表", DDL: configcenter.UnifiedDictionarySchema, PerEnvironment: true},
 		{Version: 113, Name: "配置中心参数历史与统一配置文件版本字段", DDL: configcenter.ConfigConvergenceEnvSchema, PerEnvironment: true},
@@ -181,14 +184,14 @@ func schemaMigrations() []schemaMigration {
 		{Version: 127, Name: "统一审计表签名密钥编号列", DDL: auditpkg.SignKeyIDSchema, PerEnvironment: false},
 		{Version: 128, Name: "加密配置文件版本支持密钥轮换重加密", DDL: configcenter.ConfigRevisionKeyRotateSchema, PerEnvironment: true},
 		{Version: 129, Name: "统一调度器任务表、服务检查指标与审批投递待核对状态", DDL: scheduler.Schema + "\n" + observe.CheckMetricsSchema + "\n" + approval.WebhookReconcileSchema, PerEnvironment: false},
-		{Version: 130, Name: "资产快照去重表、主机查询索引与环境数据保留清理索引", DDL: cmdb.InventoryRetentionSchema + "\n" + delivery.ManualUploadRetentionSchema + "\n" + retention.EnvRetentionIndexesSchema, PerEnvironment: true},
+		{Version: 130, Name: "资产快照去重表、主机查询索引与环境数据保留清理索引", DDL: collect.InventoryRetentionSchema + "\n" + delivery.ManualUploadRetentionSchema + "\n" + retention.EnvRetentionIndexesSchema, PerEnvironment: true},
 		{Version: 131, Name: "控制面数据保留清理索引", DDL: retention.ControlRetentionIndexesSchema, PerEnvironment: false},
 		{Version: 132, Name: "对象存储签名版本回填与手工分片上传磁盘暂存列", DDL: delivery.RepositorySignatureBackfillSchema + "\n" + delivery.ManualUploadDiskStageSchema, PerEnvironment: true},
 		{Version: 133, Name: "平台与环境连接集成配置表", DDL: environment.EnvIntegrationsSchema, PerEnvironment: false},
 		{Version: 134, Name: "迁移并删除旧审计表、旧外部身份与无用控制面历史表", DDL: dropLegacyControlAuditAndDeadSchema, PerEnvironment: false},
 		{Version: 135, Name: "迁移旧软件发布记录并删除无用环境历史表", DDL: dropLegacyEnvDeadTablesSchema, PerEnvironment: true},
 		{Version: 136, Name: "配置中心多类 JSONB 共表拆分为五张独立表", DDL: configcenter.SplitSchema, PerEnvironment: true},
-		{Version: 137, Name: "资产管理多类 JSONB 共表拆分为十二张独立表", DDL: cmdb.SplitSchema, PerEnvironment: true},
+		{Version: 137, Name: "资产管理多类 JSONB 共表拆分为十二张独立表", DDL: catalog.SplitSchema, PerEnvironment: true},
 		{Version: 138, Name: "应用部署多类 JSONB 共表拆分为十一张独立表", DDL: deploy.SplitSchema, PerEnvironment: true},
 		{Version: 139, Name: "环境表、对象存储列、触发器与索引统一改名", DDL: store.EnvTableRenamesDDL, PerEnvironment: true},
 		{Version: 140, Name: "控制面表、视图、触发器与索引统一改名并收敛遗留表", DDL: store.ControlTableRenamesDDL, PerEnvironment: false},

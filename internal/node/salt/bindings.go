@@ -16,7 +16,8 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
-	"hiops/internal/cmdb"
+
+	cmdbhost "hiops/internal/cmdb/host"
 	"hiops/internal/store"
 )
 
@@ -200,7 +201,7 @@ func (s saltService) saltBindingOperation(w http.ResponseWriter, r *http.Request
 				return nil, configError("当前应用没有此 Salt 绑定")
 			}
 			if err == nil {
-				err = cmdb.SyncHostSaltChannelTx(ctx, tx, v.App, id, 0, "", v.ID)
+				err = cmdbhost.SyncHostSaltChannelTx(ctx, tx, v.App, id, 0, "", v.ID)
 			}
 			target = id
 		} else {
@@ -365,7 +366,7 @@ func writeSaltBinding(ctx context.Context, tx *sql.Tx, v httpx.PortalViewer, in 
 		}
 		return out, err
 	}
-	if err = cmdb.SyncHostSaltChannelTx(ctx, tx, v.App, h.id, in.MasterID, in.MinionID, v.ID); err != nil {
+	if err = cmdbhost.SyncHostSaltChannelTx(ctx, tx, v.App, h.id, in.MasterID, in.MinionID, v.ID); err != nil {
 		return out, err
 	}
 	err = tx.QueryRowContext(ctx, "SELECT "+saltBindingColumns+" WHERE b.app_id=$1 AND b.asset_id=$2", v.App, h.id).

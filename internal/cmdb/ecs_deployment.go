@@ -3,6 +3,7 @@ package cmdb
 import (
 	"context"
 	"database/sql"
+	"hiops/internal/cmdb/catalog"
 )
 
 // ReportECSDeploymentHosts records the original reporting result independently
@@ -16,7 +17,7 @@ func ReportECSDeploymentHosts(ctx context.Context, tx *sql.Tx, app, actor string
 	agents := make([]BasementAgent, 0, len(hosts))
 	for _, host := range hosts {
 		id, err := IACInstallAsset(ctx, tx, app, host.Name, host.Address)
-		if IsBusinessError(err) {
+		if catalog.IsBusinessError(err) {
 			return false, nil
 		}
 		if err != nil {
@@ -25,7 +26,7 @@ func ReportECSDeploymentHosts(ctx context.Context, tx *sql.Tx, app, actor string
 		agents = append(agents, BasementAgent{ID: id, Name: host.Name, Address: host.Address})
 	}
 	if err := ReportBasementAgents(ctx, tx, app, actor, agents); err != nil {
-		if IsBusinessError(err) {
+		if catalog.IsBusinessError(err) {
 			return false, nil
 		}
 		return false, err

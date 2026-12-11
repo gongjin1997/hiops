@@ -13,6 +13,8 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/node/salt"
 
+	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/host"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -116,13 +118,13 @@ func TestHostAssetAggregationMasterDataMigrationAndRetireGuards(t *testing.T) {
 	}
 
 	// Create host via unified /api/v1/environments/main/hosts -> auto-classified to master-data IDs.
-	var hostView cmdb.HostAssetView
+	var hostView host.HostAssetView
 	identityRequest(t, h, "POST", "/api/v1/environments/main/hosts", map[string]any{
 		"hostName":        "core-app-01",
 		"address":         "10.88.1.10",
 		"lifecycleStatus": "planned",
 	}, admin, 201, &hostView)
-	if hostView.ID == "" || hostView.LifecycleStatus != cmdb.HostLifecyclePlanned || hostView.RegionID != regID || hostView.SecurityZoneID != zoneID {
+	if hostView.ID == "" || hostView.LifecycleStatus != catalog.HostLifecyclePlanned || hostView.RegionID != regID || hostView.SecurityZoneID != zoneID {
 		t.Fatalf("unexpected unified host asset: %+v", hostView)
 	}
 
@@ -151,7 +153,7 @@ func TestHostAssetAggregationMasterDataMigrationAndRetireGuards(t *testing.T) {
 		('cmdb_host_t','legacy-copy-host','{"id":"legacy-copy-host","appid":"main","host_name":"dr-host-01","host_innerip":"10.99.1.5","group_id":"old-z-extra"}')`); err != nil {
 		t.Fatal(err)
 	}
-	mdReport, err := cmdb.MigrateCMDBMasterDataCopiesToConfigCenterTx(ctx, tx, "main", "main", "admin")
+	mdReport, err := catalog.MigrateCMDBMasterDataCopiesToConfigCenterTx(ctx, tx, "main", "main", "admin")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +209,7 @@ INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision)
 	t.Cleanup(func() { _, _ = db.Exec(`DROP TABLE IF EXISTS inventory_history`) })
 
 	// Seed a Salt master and Salt-managed host + binding to verify Salt channel backfill.
-	var saltHostView cmdb.HostAssetView
+	var saltHostView host.HostAssetView
 	identityRequest(t, h, "POST", "/api/v1/environments/main/hosts", map[string]any{
 		"hostName": "salt-app-01",
 		"address":  "10.88.3.30",
@@ -227,13 +229,13 @@ INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision)
 	}
 
 	// Run native inventory migration TWICE to verify full idempotency.
-	runMig := func() *cmdb.NativeInventoryMigrationReport {
+	runMig := func() *host.NativeInventoryMigrationReport {
 		t.Helper()
 		migTx, err := envDB.BeginTx(ctx, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		rep, err := cmdb.MigrateNativeInventoryToCMDBTx(ctx, migTx, migTx, "main", "main", "initial-admin")
+		rep, err := host.MigrateNativeInventoryToCMDBTx(ctx, migTx, migTx, "main", "main", "initial-admin")
 		if err != nil {
 			_ = migTx.Rollback()
 			t.Fatal(err)
@@ -282,17 +284,17 @@ INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision)
 	}
 
 	// Verify 1:1 Go node & Salt execution channel fields on unified /api/v1/environments/main/hosts.
-	var coreView, saltView, retiredView cmdb.HostAssetView
+	var coreView, saltView, retiredView host.HostAssetView
 	identityRequest(t, h, "GET", "/api/v1/environments/main/hosts/"+hostView.ID, nil, admin, 200, &coreView)
-	if coreView.ChannelType != cmdb.HostChannelAgent || coreView.GoNodeID != "node-p404-host" {
+	if coreView.ChannelType != catalog.HostChannelAgent || coreView.GoNodeID != "node-p404-host" {
 		t.Fatalf("expected core-app-01 to have agent channel linked to node-p404-host, got %+v", coreView)
 	}
 	identityRequest(t, h, "GET", "/api/v1/environments/main/hosts/"+saltHostView.ID, nil, admin, 200, &saltView)
-	if saltView.ChannelType != cmdb.HostChannelSalt || saltView.SaltMasterID != masterID || saltView.SaltMinionID != "minion-salt-01" {
+	if saltView.ChannelType != catalog.HostChannelSalt || saltView.SaltMasterID != masterID || saltView.SaltMinionID != "minion-salt-01" {
 		t.Fatalf("expected salt-app-01 to have salt channel fields, got %+v", saltView)
 	}
 	identityRequest(t, h, "GET", "/api/v1/environments/main/hosts/inv-asset-host-retired", nil, admin, 200, &retiredView)
-	if retiredView.LifecycleStatus != cmdb.HostLifecycleRetired {
+	if retiredView.LifecycleStatus != catalog.HostLifecycleRetired {
 		t.Fatalf("expected migrated retired native host to be retired in CMDB, got %+v", retiredView)
 	}
 
@@ -301,7 +303,7 @@ INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision)
 	// =========================================================================
 	// Transition core-app-01: planned -> active -> maintenance -> active.
 	for _, st := range []string{"active", "maintenance", "active"} {
-		var lv cmdb.HostAssetView
+		var lv host.HostAssetView
 		identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
 			"status": st,
 		}, admin, 200, &lv)
@@ -311,7 +313,7 @@ INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision)
 	}
 
 	// Submit a resource request on core-app-01 -> appears in Approval Center -> blocks retirement!
-	var reqView cmdb.HostReqView
+	var reqView host.HostReqView
 	identityRequest(t, h, "POST", "/api/v1/environments/main/hosts/"+hostView.ID+"/requests", map[string]any{
 		"purpose": "承载支付清算核心实例",
 	}, admin, 201, &reqView)
@@ -402,11 +404,11 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 	}
 
 	// Now all blockers are cleared -> retiring core-app-01 AND salt-app-01 MUST succeed!
-	var retiredCore cmdb.HostAssetView
+	var retiredCore host.HostAssetView
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
 		"status": "retired", "reason": "服务器硬件下线退役",
 	}, admin, 200, &retiredCore)
-	if retiredCore.LifecycleStatus != cmdb.HostLifecycleRetired || retiredCore.RetiredAt == "" {
+	if retiredCore.LifecycleStatus != catalog.HostLifecycleRetired || retiredCore.RetiredAt == "" {
 		t.Fatalf("expected retired core-app-01, got %+v", retiredCore)
 	}
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+saltHostView.ID+"/lifecycle", map[string]any{
@@ -637,7 +639,7 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 		t.Fatalf("expected collected memory_size > 0, got %+v", collected["memory_size"])
 	}
 	sources, _ := collected["_field_sources"].(map[string]any)
-	if mapField(sources, "os_info")["source"] != cmdb.FieldSourceCollected || mapField(sources, "region_code")["source"] != cmdb.FieldSourceCollected {
+	if mapField(sources, "os_info")["source"] != catalog.FieldSourceCollected || mapField(sources, "region_code")["source"] != catalog.FieldSourceCollected {
 		t.Fatalf("expected collected provenance on os_info and region_code, got %+v", sources)
 	}
 
@@ -673,7 +675,7 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 		"targetTopologyNode": "topo-edge-web",
 	}, admin, 200, &updatedRule)
 
-	var preview cmdb.ReclassifyReport
+	var preview catalog.ReclassifyReport
 	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules/reclassify/preview", map[string]any{}, admin, 200, &preview)
 	if !preview.Preview || preview.MatchedHosts != 1 || preview.UpdatedHosts != 1 || len(preview.Items) != 1 {
 		t.Fatalf("unexpected reclassify preview: %+v", preview)
@@ -688,7 +690,7 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 	}
 
 	// Apply reclassify -> updates non-manual security_area/topology_node, preserves manual region_code!
-	var applied cmdb.ReclassifyReport
+	var applied catalog.ReclassifyReport
 	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules/reclassify/apply", map[string]any{}, admin, 200, &applied)
 	if applied.Preview || applied.UpdatedHosts != 1 {
 		t.Fatalf("unexpected reclassify apply result: %+v", applied)

@@ -64,25 +64,25 @@ CREATE INDEX IF NOT EXISTS inventory_history_object ON inventory_history(project
 `
 
 type invCommand struct {
-	Action      string         `json:"action"`
-	ID          string         `json:"id"`
-	Name        string         `json:"name"`
-	Tree        string         `json:"tree"`
-	Parent      string         `json:"parent"`
-	Revision    int            `json:"revision"`
-	Model       string         `json:"model"`
-	Fields      []invField     `json:"fields"`
-	Key         string         `json:"key"`
-	Environment string         `json:"environment"`
-	Business    string         `json:"business"`
-	Resource    string         `json:"resource"`
-	Node        string         `json:"node"`
-	Attrs       map[string]any `json:"attrs"`
-	Asset       string         `json:"asset"`
-	Reason      string         `json:"reason"`
+	Action      string             `json:"action"`
+	ID          string             `json:"id"`
+	Name        string             `json:"name"`
+	Tree        string             `json:"tree"`
+	Parent      string             `json:"parent"`
+	Revision    int                `json:"revision"`
+	Model       string             `json:"model"`
+	Fields      []catalog.InvField `json:"fields"`
+	Key         string             `json:"key"`
+	Environment string             `json:"environment"`
+	Business    string             `json:"business"`
+	Resource    string             `json:"resource"`
+	Node        string             `json:"node"`
+	Attrs       map[string]any     `json:"attrs"`
+	Asset       string             `json:"asset"`
+	Reason      string             `json:"reason"`
 }
 
-func inventoryFields(fields []invField) error {
+func inventoryFields(fields []catalog.InvField) error {
 	if len(fields) > 64 {
 		return httpx.ChangeBad("模型最多 64 个字段")
 	}
@@ -95,7 +95,7 @@ func inventoryFields(fields []invField) error {
 	}
 	return nil
 }
-func inventoryValues(fields []invField, v map[string]any) error {
+func inventoryValues(fields []catalog.InvField, v map[string]any) error {
 	if len(v) > len(fields) {
 		return httpx.ChangeBad("属性包含未声明字段")
 	}
@@ -154,7 +154,7 @@ func (s *NativeService) inventoryRead(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if e != nil {
-		inventoryError(w, e)
+		catalog.InventoryError(w, e)
 		return
 	}
 	defer tx.Rollback()
@@ -166,12 +166,12 @@ func (s *NativeService) inventoryRead(w http.ResponseWriter, r *http.Request) {
 		{"requests", `SELECT q.id,q.asset_id AS asset,a.name AS "assetName",q.requester,u.name AS "requesterName",q.purpose,q.state,q.revision,q.reason,q.updated_at AS "updatedAt" FROM approval_resource_requests q JOIN cmdb_inventory_assets a ON (a.project_id,a.id)=(q.project_id,q.asset_id) JOIN iam_users u ON u.id=q.requester WHERE q.project_id=$1 ORDER BY q.updated_at DESC,q.id`}} {
 		out[v.k], e = store.ProjectRows(ctx, tx, v.q, r.PathValue("project"))
 		if e != nil {
-			inventoryError(w, e)
+			catalog.InventoryError(w, e)
 			return
 		}
 	}
 	if e = tx.Commit(); e != nil {
-		inventoryError(w, e)
+		catalog.InventoryError(w, e)
 		return
 	}
 	httpx.WriteJSON(w, 200, out)
@@ -183,13 +183,13 @@ func (s *NativeService) inventoryHistory(w http.ResponseWriter, r *http.Request)
 	ctx := r.Context()
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if e != nil {
-		inventoryError(w, e)
+		catalog.InventoryError(w, e)
 		return
 	}
 	defer tx.Rollback()
 	out, e := store.ProjectRows(ctx, tx, `SELECT e.id AS seq,e.action,COALESCE(e.detail->>'reason','') AS reason,COALESCE(NULLIF(e.detail->>'revision','')::int,1) AS revision,e.occurred_at AS at,COALESCE(u.name,NULLIF(e.actor_name,''),e.actor_id) AS actor FROM audit_env_events e LEFT JOIN iam_users u ON u.id=e.actor_id WHERE e.project_id=$1 AND e.resource_id=$2 ORDER BY e.id`, r.PathValue("project"), r.PathValue("object"))
 	if e != nil {
-		inventoryError(w, e)
+		catalog.InventoryError(w, e)
 		return
 	}
 	if len(out) == 0 {
@@ -218,7 +218,7 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 	}
 	key, e := release.ChangeKey(r)
 	if e != nil {
-		inventoryError(w, e)
+		catalog.InventoryError(w, e)
 		return
 	}
 	if !httpx.ChangeReason(c.Reason) {
@@ -228,7 +228,7 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 	ctx, p := r.Context(), r.PathValue("project")
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
-		inventoryError(w, e)
+		catalog.InventoryError(w, e)
 		return
 	}
 	defer tx.Rollback()
@@ -236,7 +236,7 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 		e = release.AuthorizeChange(ctx, tx, p, a.ID, role)
 	}
 	if e != nil {
-		inventoryError(w, e)
+		catalog.InventoryError(w, e)
 		return
 	}
 	raw, _ := json.Marshal(c)
@@ -252,7 +252,7 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
-		inventoryError(w, e)
+		catalog.InventoryError(w, e)
 		return
 	}
 	id = store.UID()
@@ -291,7 +291,7 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 			break
 		}
 		if c.Fields == nil {
-			c.Fields = []invField{}
+			c.Fields = []catalog.InvField{}
 		}
 		b, _ := json.Marshal(c.Fields)
 		_, e = tx.ExecContext(ctx, "INSERT INTO cmdb_inventory_models VALUES($1,$2,$3,$4)", p, id, c.Name, string(b))
@@ -301,7 +301,7 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 		if e != nil {
 			break
 		}
-		var f []invField
+		var f []catalog.InvField
 		if e = json.Unmarshal(fields, &f); e != nil {
 			break
 		}
@@ -350,7 +350,7 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 		if !held {
 			e = store.WithEnvironmentTablesIfScoped(ctx, tx, p, func() error {
 				basicTable := "ops_basic_targets"
-				if !tableExistsIn(ctx, tx, basicTable) {
+				if !catalog.TableExistsIn(ctx, tx, basicTable) {
 					return nil
 				}
 				return tx.QueryRowContext(ctx, `SELECT EXISTS(
@@ -451,7 +451,7 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 		e = tx.Commit()
 	}
 	if e != nil {
-		inventoryError(w, e)
+		catalog.InventoryError(w, e)
 		return
 	}
 	httpx.WriteJSON(w, 200, map[string]any{"id": id, "revision": rev})
@@ -476,7 +476,7 @@ UNION ALL SELECT 'release',id,name,status,updated_at FROM release_records WHERE 
 UNION ALL SELECT 'task',t.id,n.name,'uncertain',t.updated_at FROM release_tasks t JOIN release_records r ON r.id=t.release_id JOIN node_agents n ON n.id=t.node_id WHERE r.project_id=$1 AND t.result_uncertain
 UNION ALL SELECT 'change',id,spec->>'name',state,updated_at FROM release_change_plans WHERE project_id=$1 AND state IN('failed','review','paused') ORDER BY 5 DESC LIMIT 300`, r.PathValue("project"))
 	if e != nil {
-		inventoryError(w, e)
+		catalog.InventoryError(w, e)
 		return
 	}
 	defer rows.Close()
@@ -484,13 +484,13 @@ UNION ALL SELECT 'change',id,spec->>'name',state,updated_at FROM release_change_
 	for rows.Next() {
 		var i opsItem
 		if e = rows.Scan(&i.Kind, &i.ID, &i.Name, &i.State, &i.At); e != nil {
-			inventoryError(w, e)
+			catalog.InventoryError(w, e)
 			return
 		}
 		out = append(out, i)
 	}
 	if e = rows.Err(); e != nil {
-		inventoryError(w, e)
+		catalog.InventoryError(w, e)
 		return
 	}
 	sort.SliceStable(out, func(i, j int) bool {

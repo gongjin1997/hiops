@@ -4,8 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-
-	"hiops/internal/cmdb"
+	"hiops/internal/cmdb/collect"
 )
 
 func (s *Service) withEnrollmentAsset(ctx context.Context, tx *sql.Tx, binding *enrollmentBinding, name, address string, observe bool) error {
@@ -17,8 +16,8 @@ func (s *Service) withEnrollmentAsset(ctx context.Context, tx *sql.Tx, binding *
 		return &releaseError{Status: 409, Message: "首次接入审批的环境应用已变更"}
 	}
 	check := func() error {
-		id, err := cmdb.BindHostEnrollmentAsset(ctx, tx, binding.app, name, address)
-		if errors.Is(err, cmdb.ErrHostEnrollmentAsset) || err == nil && binding.asset != "" && binding.asset != id {
+		id, err := collect.BindHostEnrollmentAsset(ctx, tx, binding.app, name, address)
+		if errors.Is(err, collect.ErrHostEnrollmentAsset) || err == nil && binding.asset != "" && binding.asset != id {
 			return &releaseError{Status: 409, Message: "当前应用的主机资产不存在、身份不唯一或已经变更"}
 		}
 		if err != nil {
@@ -26,7 +25,7 @@ func (s *Service) withEnrollmentAsset(ctx context.Context, tx *sql.Tx, binding *
 		}
 		binding.asset = id
 		if observe {
-			return cmdb.MarkHostEnrollmentObservedWithNode(ctx, tx, binding.project, binding.app, id, binding.nodeID, binding.nodeEnv, binding.actor)
+			return collect.MarkHostEnrollmentObservedWithNode(ctx, tx, binding.project, binding.app, id, binding.nodeID, binding.nodeEnv, binding.actor)
 		}
 		return nil
 	}

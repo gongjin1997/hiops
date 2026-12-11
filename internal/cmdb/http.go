@@ -21,10 +21,10 @@ type service struct {
 	db                *sql.DB
 	permissions       bool
 	authorizeResource func(ctx context.Context, r *http.Request, resourceID, action string) (bool, error)
-	transferTarget    HostTransferTarget
-	provisionAgent    HostAgentProvision
-	enrollAgent       HostAgentEnrollment
-	saltScanner       HostSaltScanner
+	transferTarget    collect.HostTransferTarget
+	provisionAgent    collect.HostAgentProvision
+	enrollAgent       collect.HostAgentEnrollment
+	saltScanner       collect.HostSaltScanner
 }
 
 type Options struct {
@@ -32,10 +32,10 @@ type Options struct {
 	// AuthorizeResource replaces the retired CMDB instance role check (ISS-17) with
 	// IAM resource-scope evaluation. When set, the legacy /authority/role API is not mounted.
 	AuthorizeResource func(ctx context.Context, r *http.Request, resourceID, action string) (bool, error)
-	TransferTarget    HostTransferTarget
-	ProvisionAgent    HostAgentProvision
-	EnrollAgent       HostAgentEnrollment
-	SaltScanner       HostSaltScanner
+	TransferTarget    collect.HostTransferTarget
+	ProvisionAgent    collect.HostAgentProvision
+	EnrollAgent       collect.HostAgentEnrollment
+	SaltScanner       collect.HostSaltScanner
 	Audit             func(*http.Request, int, string)
 }
 
@@ -110,13 +110,13 @@ func Register(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) http.Handl
 			var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				route, catalogAudit := cmdbLogRoute(r)
 				systemAudit := (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodDelete) &&
-					!IsRead(r) && strings.TrimSuffix(r.URL.Path, "/") != HostListPath
+					!IsRead(r) && strings.TrimSuffix(r.URL.Path, "/") != catalog.HostListPath
 				if !catalogAudit && !systemAudit {
 					next.ServeHTTP(w, r)
 					return
 				}
-				outcome := &auditOutcome{}
-				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), auditKey{}, outcome)))
+				outcome := &catalog.AuditOutcome{}
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), catalog.AuditKey{}, outcome)))
 				if outcome.Reply == nil {
 					return
 				}
@@ -142,10 +142,10 @@ func Register(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) http.Handl
 		retiredRole := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			httpx.Fail(w, http.StatusNotFound, "资产实例权限角色接口已下线，请改用 IAM 资源作用域绑定")
 		})
-		mux.Handle(RolePath, retiredRole)
-		mux.Handle(RolePath+"/{$}", retiredRole)
-		mux.Handle(RolePath+"/updatePerm", retiredRole)
-		mux.Handle(RolePath+"/updatePerm/{$}", retiredRole)
+		mux.Handle(catalog.RolePath, retiredRole)
+		mux.Handle(catalog.RolePath+"/{$}", retiredRole)
+		mux.Handle(catalog.RolePath+"/updatePerm", retiredRole)
+		mux.Handle(catalog.RolePath+"/updatePerm/{$}", retiredRole)
 	}
 	catSvc.RegisterInstances(mux, wrap)
 	register := func(path, allow string, f http.HandlerFunc) {
@@ -168,7 +168,7 @@ func Register(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) http.Handl
 		mux.Handle(Prefix+path, h)
 		mux.Handle(Prefix+path+"/{$}", h)
 	}
-	for _, kind := range []string{groups, models, columns, types, associations} {
+	for _, kind := range []string{catalog.GroupsKind, catalog.ModelsKind, catalog.ColumnsKind, catalog.TypesKind, catalog.AssociationsKind} {
 		k := kind
 		register("/"+k+"/list", "GET,HEAD,OPTIONS", func(w http.ResponseWriter, r *http.Request) { catSvc.Serve(k, w, r) })
 		register("/"+k, "POST,PUT,DELETE,OPTIONS", func(w http.ResponseWriter, r *http.Request) { catSvc.Serve(k, w, r) })

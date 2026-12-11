@@ -14,6 +14,9 @@ import (
 	"strings"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/collect"
+	cmdbhost "hiops/internal/cmdb/host"
 )
 
 // DeploymentHost identifies the enrolled node selected at job admission.
@@ -23,8 +26,10 @@ type DeploymentHost struct {
 }
 
 const (
-	deploymentHostJobKind   = "iac_deployment_host_job"
-	deploymentHostAssetKind = "iac_deployment_host_asset"
+	DeploymentHostJob       = "iac_deployment_host_job"
+	DeploymentHostAsset     = "iac_deployment_host_asset"
+	deploymentHostJobKind   = DeploymentHostJob
+	deploymentHostAssetKind = DeploymentHostAsset
 )
 
 type deploymentHostLease struct {
@@ -45,7 +50,7 @@ type deploymentHostAsset struct {
 	Environment string
 	App         string
 	Lease       deploymentHostLease
-	Original    doc
+	Original    catalog.Doc
 	Sequence    int64
 	Keep        bool
 	Jobs        []string
@@ -59,15 +64,15 @@ func ReserveDeploymentHosts(ctx context.Context, tx *sql.Tx, environment, app, j
 		return err
 	}
 	if len(hosts) == 0 {
-		return invalid("部署主机不能为空")
+		return catalog.Invalid("部署主机不能为空")
 	}
 	request := slices.Clone(hosts)
 	names, addresses := map[string]bool{}, map[string]bool{}
 	for i, host := range request {
 		addr, err := netip.ParseAddr(host.Address)
-		if err != nil || addr.Zone() != "" || !cmdbHostName.MatchString(host.Name) || len(host.Name) > 32 ||
-			!inventoryText(host.NodeBinding, 1024) || names[host.Name] || addresses[addr.Unmap().String()] {
-			return invalid("部署主机标识重复或无效")
+		if err != nil || addr.Zone() != "" || !catalog.HostNamePattern.MatchString(host.Name) || len(host.Name) > 32 ||
+			!collect.InventoryText(host.NodeBinding, 1024) || names[host.Name] || addresses[addr.Unmap().String()] {
+			return catalog.Invalid("部署主机标识重复或无效")
 		}
 		request[i].Address = addr.Unmap().String()
 		names[host.Name], addresses[request[i].Address] = true, true
@@ -81,16 +86,16 @@ func ReserveDeploymentHosts(ctx context.Context, tx *sql.Tx, environment, app, j
 		}
 		if found {
 			if existing.Environment != environment || existing.App != app || existing.Actor != actor || len(existing.Hosts) != len(request) {
-				return invalid("原部署作业的主机租用不一致")
+				return catalog.Invalid("原部署作业的主机租用不一致")
 			}
 			for i, lease := range existing.Hosts {
 				if lease.DeploymentHost != request[i] {
-					return invalid("原部署作业的主机租用不一致")
+					return catalog.Invalid("原部署作业的主机租用不一致")
 				}
 				if _, ok, err := DeploymentHostBinding(ctx, tx, environment, app, job, actor, lease.Name); err != nil {
 					return err
 				} else if !ok {
-					return invalid("原部署作业的主机绑定已变化")
+					return catalog.Invalid("原部署作业的主机绑定已变化")
 				}
 			}
 			return nil
@@ -112,15 +117,15 @@ func reserveDeploymentHost(ctx context.Context, tx *sql.Tx, environment, app, jo
 	if err != nil {
 		return deploymentHostLease{}, err
 	}
-	var original doc
+	var original catalog.Doc
 	var sequence int64
 	if row == nil {
-		row, err = saveManagedHost(ctx, tx, app, actor, doc{"host_name": host.Name, "host_innerip": host.Address})
+		row, err = cmdbhost.SaveManagedHost(ctx, tx, app, actor, catalog.Doc{"host_name": host.Name, "host_innerip": host.Address})
 		if err != nil {
 			return deploymentHostLease{}, err
 		}
 		original = row
-		if err := tx.QueryRowContext(ctx, "SELECT seq FROM cmdb_instances WHERE kind=$1 AND id=$2", hostKind, row.Str("id")).Scan(&sequence); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT seq FROM cmdb_instances WHERE kind=$1 AND id=$2", catalog.HostKind, row.Str("id")).Scan(&sequence); err != nil {
 			return deploymentHostLease{}, err
 		}
 	}
@@ -134,7 +139,7 @@ func reserveDeploymentHost(ctx context.Context, tx *sql.Tx, environment, app, jo
 	if found {
 		if asset.Environment != environment || asset.App != app || asset.Lease.Asset != assetID ||
 			asset.Lease.Name != host.Name || asset.Lease.Address != host.Address || asset.Lease.NodeBinding != host.NodeBinding {
-			return deploymentHostLease{}, invalid("部署主机已经绑定其他环境、地址或节点")
+			return deploymentHostLease{}, catalog.Invalid("部署主机已经绑定其他环境、地址或节点")
 		}
 	} else {
 		asset = deploymentHostAsset{ID: assetID, Environment: environment, App: app, Lease: lease,
@@ -153,7 +158,7 @@ func DeploymentHostBinding(ctx context.Context, tx *sql.Tx, environment, app, jo
 		return DeploymentHost{}, false, err
 	}
 	if tx == nil {
-		return DeploymentHost{}, false, invalid("缺少部署主机事务")
+		return DeploymentHost{}, false, catalog.Invalid("缺少部署主机事务")
 	}
 	var record deploymentHostJob
 	found, err := loadDeploymentHostRecord(ctx, tx, deploymentHostJobKind, id, &record)
@@ -171,7 +176,7 @@ func DeploymentHostBinding(ctx context.Context, tx *sql.Tx, environment, app, jo
 			return DeploymentHost{}, false, err
 		}
 		row, err := matchingDeploymentHost(ctx, tx, app, lease.DeploymentHost)
-		var conflict rejected
+		var conflict catalog.Rejected
 		if errors.As(err, &conflict) {
 			return DeploymentHost{}, false, nil
 		}
@@ -222,21 +227,21 @@ func ReleaseDeploymentHosts(ctx context.Context, tx *sql.Tx, environment, app, j
 					return err
 				}
 			}
-			if err := remove(ctx, tx, deploymentHostAssetKind, lease.Asset); err != nil {
+			if err := catalog.Remove(ctx, tx, deploymentHostAssetKind, lease.Asset); err != nil {
 				return err
 			}
 		}
-		return remove(ctx, tx, deploymentHostJobKind, id)
+		return catalog.Remove(ctx, tx, deploymentHostJobKind, id)
 	})
 }
 
-func matchingDeploymentHost(ctx context.Context, tx *sql.Tx, app string, host DeploymentHost) (doc, error) {
+func matchingDeploymentHost(ctx context.Context, tx *sql.Tx, app string, host DeploymentHost) (catalog.Doc, error) {
 	// Managed hosts accept IPv6 text variants. Compare canonical addresses as
 	// well as names while accepting only one exact identity in the application.
-	p := where(hostKind)
+	p := catalog.Where(catalog.HostKind)
 	p.Match("appid", app)
 	p.Add("lower(payload->>'host_name')=?", strings.ToLower(host.Name))
-	matches, err := many(ctx, tx, p, "seq", 2, 0)
+	matches, err := catalog.Many(ctx, tx, p, "seq", 2, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -245,13 +250,13 @@ func matchingDeploymentHost(ctx context.Context, tx *sql.Tx, app string, host De
 		AND lower(payload->>'host_name') IS DISTINCT FROM $3
 		AND CASE WHEN pg_input_is_valid(payload->>'host_innerip','inet')
 			THEN host((payload->>'host_innerip')::inet)::inet IN ($4::inet,$5::inet) ELSE false END
-		ORDER BY seq LIMIT 1`, hostKind, app, strings.ToLower(host.Name), host.Address, deploymentMappedAddress(host.Address))
+		ORDER BY seq LIMIT 1`, catalog.HostKind, app, strings.ToLower(host.Name), host.Address, deploymentMappedAddress(host.Address))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	if rows.Next() {
-		return nil, invalid("部署主机的名称或地址存在冲突")
+		return nil, catalog.Invalid("部署主机的名称或地址存在冲突")
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -262,7 +267,7 @@ func matchingDeploymentHost(ctx context.Context, tx *sql.Tx, app string, host De
 	row := matches[0]
 	addr, err := netip.ParseAddr(row.Str("host_innerip"))
 	if len(matches) != 1 || row.Str("host_name") != host.Name || err != nil || addr.Unmap().String() != host.Address {
-		return nil, invalid("部署主机的名称或地址存在冲突")
+		return nil, catalog.Invalid("部署主机的名称或地址存在冲突")
 	}
 	return row, nil
 }
@@ -280,14 +285,14 @@ func deleteUnchangedDeploymentHost(ctx context.Context, tx *sql.Tx, app string, 
 	var seq int64
 	var raw []byte
 	err := tx.QueryRowContext(ctx, "SELECT seq,payload FROM cmdb_instances WHERE kind=$1 AND id=$2 FOR UPDATE",
-		hostKind, lease.Asset).Scan(&seq, &raw)
+		catalog.HostKind, lease.Asset).Scan(&seq, &raw)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && seq != asset.Sequence {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	var current doc
+	var current catalog.Doc
 	decoder := json.NewDecoder(strings.NewReader(string(raw)))
 	decoder.UseNumber()
 	if err := decoder.Decode(&current); err != nil {
@@ -297,7 +302,7 @@ func deleteUnchangedDeploymentHost(ctx context.Context, tx *sql.Tx, app string, 
 		return nil
 	}
 	match, err := matchingDeploymentHost(ctx, tx, app, lease.DeploymentHost)
-	var conflict rejected
+	var conflict catalog.Rejected
 	if errors.As(err, &conflict) || err == nil && match.Str("id") != lease.Asset {
 		return nil
 	}
@@ -322,26 +327,26 @@ func deleteUnchangedDeploymentHost(ctx context.Context, tx *sql.Tx, app string, 
 		     coalesce(payload->>'appid',payload->>'appId') IS NULL)
 		AND (payload->>'host_name'=$6 OR payload->>'hostName'=$6 OR payload->>'host_id'=$7 OR
 		     payload->>'hostId'=$7 OR payload->>'host_innerip'=$8))`,
-		hostKind, deploymentHostAssetKind, deploymentHostJobKind, nodeAssetInventory, app, lease.Name, lease.Asset, lease.Address).Scan(&attached)
+		catalog.HostKind, deploymentHostAssetKind, deploymentHostJobKind, collect.NodeAssetInventory, app, lease.Name, lease.Asset, lease.Address).Scan(&attached)
 	if err != nil || attached {
 		return err
 	}
 	// Never use the generic host cascade here. Its name-only relation matching
 	// could remove another workflow's account, process or service records.
-	return remove(ctx, tx, hostKind, lease.Asset)
+	return catalog.Remove(ctx, tx, catalog.HostKind, lease.Asset)
 }
 
-func deploymentHostUnchanged(ctx context.Context, tx *sql.Tx, app string, asset deploymentHostAsset, current doc) (bool, error) {
+func deploymentHostUnchanged(ctx context.Context, tx *sql.Tx, app string, asset deploymentHostAsset, current catalog.Doc) (bool, error) {
 	if reflect.DeepEqual(current, asset.Original) {
 		return true, nil
 	}
 	// Authenticated inventory projection updates only these observation fields.
 	// Accept them only with the matching node inventory and exact values.
-	p := where(nodeAssetInventory)
+	p := catalog.Where(collect.NodeAssetInventory)
 	p.Match("appid", app)
 	p.Match("registeredName", asset.Lease.Name)
 	p.Match("registeredAddress", asset.Lease.Address)
-	items, err := many(ctx, tx, p, "seq", 2, 0)
+	items, err := catalog.Many(ctx, tx, p, "seq", 2, 0)
 	if err != nil || len(items) != 1 {
 		return false, err
 	}
@@ -353,7 +358,7 @@ func deploymentHostUnchanged(ctx context.Context, tx *sql.Tx, app string, asset 
 	if json.Unmarshal(raw, &snapshot) != nil || snapshot.CPUCount < 1 {
 		return false, nil
 	}
-	projected := doc{"status": true, "agent": true, "agent_status": "true", "os_info": snapshot.OS,
+	projected := catalog.Doc{"status": true, "agent": true, "agent_status": "true", "os_info": snapshot.OS,
 		"uname": snapshot.Arch, "cpu": json.Number(strconv.Itoa(snapshot.CPUCount))}
 	if snapshot.MemoryBytes > 0 {
 		projected["memory_size"] = json.Number(strconv.FormatInt(snapshot.MemoryBytes, 10))
@@ -369,8 +374,8 @@ func deploymentHostUnchanged(ctx context.Context, tx *sql.Tx, app string, asset 
 
 func deploymentHostJobID(environment, app, job, actor string) (string, error) {
 	for _, value := range []string{environment, app, job, actor} {
-		if !inventoryText(value, 256) {
-			return "", invalid("部署主机的环境、应用、作业或操作人无效")
+		if !collect.InventoryText(value, 256) {
+			return "", catalog.Invalid("部署主机的环境、应用、作业或操作人无效")
 		}
 	}
 	sum := sha256.Sum256([]byte(strings.Join([]string{environment, app, job}, "\x00")))
@@ -379,12 +384,12 @@ func deploymentHostJobID(environment, app, job, actor string) (string, error) {
 
 func deploymentHostMutation(ctx context.Context, tx *sql.Tx, app string, mutate func() error) error {
 	if tx == nil {
-		return invalid("缺少部署主机事务")
+		return catalog.Invalid("缺少部署主机事务")
 	}
 	if _, err := tx.ExecContext(ctx, "SAVEPOINT cmdb_deployment_hosts"); err != nil {
 		return err
 	}
-	err := catalogLock(ctx, tx, app)
+	err := catalog.CatalogLock(ctx, tx, app)
 	if err == nil {
 		err = mutate()
 	}

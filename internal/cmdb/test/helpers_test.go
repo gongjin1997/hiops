@@ -5,34 +5,35 @@ import (
 
 	"hiops/internal/cmdb"
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/collect"
 	"hiops/internal/cmdb/host"
 )
 
 const (
 	Prefix                   = cmdb.Prefix
-	Schema                   = cmdb.Schema
-	SplitSchema              = cmdb.SplitSchema
-	InventoryRetentionSchema = cmdb.InventoryRetentionSchema
-	RolePath                 = cmdb.RolePath
-	HostListPath             = cmdb.HostListPath
-	groups                   = cmdb.GroupsKind
-	models                   = cmdb.ModelsKind
-	columns                  = cmdb.ColumnsKind
-	types                    = cmdb.TypesKind
-	associations             = cmdb.AssociationsKind
-	topology                 = cmdb.TopologyKind
-	hostKind                 = cmdb.HostKind
-	systemUser               = cmdb.SystemUserKind
-	systemUserHost           = cmdb.SystemUserHostKind
-	processCatalog           = cmdb.ProcessCatalog
-	hostProcessCatalog       = cmdb.HostProcessCatalog
-	bizCatalog               = cmdb.BizCatalog
-	tableViewCatalog         = cmdb.TableViewCatalog
-	headerCatalog            = cmdb.HeaderCatalog
-	assetMigrationFlag       = cmdb.AssetMigrationFlag
-	assetScanJobCatalog      = cmdb.AssetScanJobCatalog
+	Schema                   = catalog.Schema
+	SplitSchema              = catalog.SplitSchema
+	InventoryRetentionSchema = collect.InventoryRetentionSchema
+	RolePath                 = catalog.RolePath
+	HostListPath             = catalog.HostListPath
+	groups                   = catalog.GroupsKind
+	models                   = catalog.ModelsKind
+	columns                  = catalog.ColumnsKind
+	types                    = catalog.TypesKind
+	associations             = catalog.AssociationsKind
+	topology                 = catalog.TopologyKind
+	hostKind                 = catalog.HostKind
+	systemUser               = catalog.SystemUserKind
+	systemUserHost           = catalog.SystemUserHost
+	processCatalog           = catalog.ProcessCatalog
+	hostProcessCatalog       = catalog.HostProcessCatalog
+	bizCatalog               = catalog.BizCatalog
+	tableViewCatalog         = catalog.TableViewCatalog
+	headerCatalog            = host.HeaderCatalog
+	assetMigrationFlag       = host.AssetMigrationFlag
+	assetScanJobCatalog      = host.AssetScanJobCatalog
 	cmdbAuditCatalog         = cmdb.AuditCatalog
-	nodeAssetInventory       = cmdb.NodeAssetInventoryKind
+	nodeAssetInventory       = collect.NodeAssetInventory
 	deploymentHostAssetKind  = cmdb.DeploymentHostAsset
 	deploymentHostJobKind    = cmdb.DeploymentHostJob
 )
@@ -41,12 +42,12 @@ var (
 	Register               = cmdb.Register
 	IsRead                 = cmdb.IsRead
 	RequiresAdmin          = cmdb.RequiresAdmin
-	IsBusinessError        = cmdb.IsBusinessError
-	defaultHostHeaders     = cmdb.DefaultHostHeaders
-	workbookColumns        = cmdb.WorkbookColumns
-	compoundMagic          = cmdb.CompoundMagic
-	RecordNodeInventory    = cmdb.RecordNodeInventory
-	ProjectNodeInventory   = cmdb.ProjectNodeInventory
+	IsBusinessError        = catalog.IsBusinessError
+	defaultHostHeaders     = host.DefaultHostHeaders
+	workbookColumns        = host.WorkbookColumns
+	compoundMagic          = host.CompoundMagic
+	RecordNodeInventory    = collect.RecordNodeInventory
+	ProjectNodeInventory   = collect.ProjectNodeInventory
 	ReserveDeploymentHosts = cmdb.ReserveDeploymentHosts
 	ReleaseDeploymentHosts = cmdb.ReleaseDeploymentHosts
 	DeploymentHostBinding  = cmdb.DeploymentHostBinding
@@ -96,10 +97,10 @@ type (
 	Options             = cmdb.Options
 	doc                 = catalog.Doc
 	pageInfo            = catalog.PageInfo
-	HostTransferTarget  = cmdb.HostTransferTarget
-	HostAgentProvision  = cmdb.HostAgentProvision
-	HostAgentEnrollment = cmdb.HostAgentEnrollment
-	HostSaltScanner     = cmdb.HostSaltScanner
-	SaltHostObservation = cmdb.SaltHostObservation
+	HostTransferTarget  = collect.HostTransferTarget
+	HostAgentProvision  = collect.HostAgentProvision
+	HostAgentEnrollment = collect.HostAgentEnrollment
+	HostSaltScanner     = collect.HostSaltScanner
+	SaltHostObservation = collect.SaltHostObservation
 	DeploymentHost      = cmdb.DeploymentHost
 )

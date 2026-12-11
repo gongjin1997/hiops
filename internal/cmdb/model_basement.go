@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/host"
 )
 
 type BasementAgent struct {
@@ -33,15 +35,15 @@ func writeBasementAgents(ctx context.Context, tx *sql.Tx, app, actor string, age
 			return err
 		}
 		if id != agent.ID {
-			return invalid("批量主机资产绑定变更")
+			return catalog.Invalid("批量主机资产绑定变更")
 		}
-		input := doc{"status": true, "agent": true, "agent_status": "true"}
+		input := catalog.Doc{"status": true, "agent": true, "agent_status": "true"}
 		if id != "" {
 			input["id"] = id
-			_, err = updateManagedHost(ctx, tx, app, actor, input, false)
+			_, err = host.UpdateManagedHost(ctx, tx, app, actor, input, false)
 		} else {
 			input["host_name"], input["host_innerip"] = agent.Name, agent.Address
-			_, err = saveManagedHost(ctx, tx, app, actor, input)
+			_, err = host.SaveManagedHost(ctx, tx, app, actor, input)
 		}
 		if err != nil {
 			return err

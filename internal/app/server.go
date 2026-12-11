@@ -11,6 +11,7 @@ import (
 	"hiops/internal/approval"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb"
+	"hiops/internal/cmdb/collect"
 	"hiops/internal/cmdb/saltscan"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
@@ -127,7 +128,7 @@ func (s *Server) environmentConfigWorkKey(id string) string {
 	return environment.ConfigWorkKeyForEnvironment(root.legacyProject(), id, root.options.ConfigCenter.WorkKey, root.options.ConfigEnvironmentWorkKeys)
 }
 
-func (s *Server) scanCMDBSaltHosts(ctx context.Context, project, app, actor string, names []string) ([]cmdb.SaltHostObservation, error) {
+func (s *Server) scanCMDBSaltHosts(ctx context.Context, project, app, actor string, names []string) ([]collect.SaltHostObservation, error) {
 	root := s.platformServer()
 	scanner := saltscan.Scanner{
 		RootDB:            root.DB,
@@ -154,9 +155,9 @@ func (s *Server) scanCMDBSaltHosts(ctx context.Context, project, app, actor stri
 	if err != nil || len(raw) == 0 {
 		return nil, err
 	}
-	out := make([]cmdb.SaltHostObservation, len(raw))
+	out := make([]collect.SaltHostObservation, len(raw))
 	for i, o := range raw {
-		out[i] = cmdb.SaltHostObservation{
+		out[i] = collect.SaltHostObservation{
 			AssetID:     o.AssetID,
 			HostName:    o.HostName,
 			HostIP:      o.HostIP,

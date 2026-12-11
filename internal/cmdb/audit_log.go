@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"hiops/internal/audit"
+	"hiops/internal/cmdb/catalog"
 	"hiops/internal/httpx"
 	"net/http"
 	"net/url"
@@ -13,7 +14,8 @@ import (
 	"time"
 )
 
-const cmdbAuditCatalog = "cmdb_log"
+const AuditCatalog = "cmdb_log"
+const cmdbAuditCatalog = AuditCatalog
 const auditDateFormat = "2006-01-02 15:04:05"
 const auditResultWindow = 10000
 
@@ -21,12 +23,12 @@ var auditOperations = map[string]string{
 	http.MethodPost: "创建", http.MethodPut: "修改", http.MethodDelete: "删除",
 }
 
-func (s service) recordAssetAudit(r *http.Request, route auditRoute, outcome auditOutcome) error {
-	app, actor := requestApp(r), r.Header.Get("userid")
+func (s service) recordAssetAudit(r *http.Request, route auditRoute, outcome catalog.AuditOutcome) error {
+	app, actor := catalog.RequestApp(r), r.Header.Get("userid")
 	if app == "" || actor == "" {
 		return nil
 	}
-	id := newID(false)
+	id := catalog.NewID(false)
 	now := time.Now()
 	status := "fail"
 	if outcome.Status == http.StatusOK {
@@ -37,7 +39,7 @@ func (s service) recordAssetAudit(r *http.Request, route auditRoute, outcome aud
 		path = strings.TrimSuffix(r.Pattern, "/{$}")
 	}
 	detail := map[string]any{
-		"id": id, "logId": newID(false), "businessId": newID(false),
+		"id": id, "logId": catalog.NewID(false), "businessId": catalog.NewID(false),
 		"operation": auditOperations[r.Method], "operationType": r.Method, "method": r.Method,
 		"resourcePath": path, "opsAppid": app, "userAppid": app,
 		"w3Account": actor, "createdBy": actor,
@@ -84,13 +86,13 @@ const (
 	auditDate         = "coalesce(detail->>'createdDate',detail->>'created_date', CASE WHEN length(detail->>'timestamp')=19 THEN detail->>'timestamp' END)"
 )
 
-func auditScope(app string) predicate {
-	p := predicate{Table: "audit_env_events", Conditions: []string{"legacy_ref LIKE 'cmdb_log:%'"}}
+func auditScope(app string) catalog.Predicate {
+	p := catalog.Predicate{Table: "audit_env_events", Conditions: []string{"legacy_ref LIKE 'cmdb_log:%'"}}
 	p.Add(auditApp+"=?", app)
 	return p
 }
 
-func auditPredicate(app string, in url.Values) predicate {
+func auditPredicate(app string, in url.Values) catalog.Predicate {
 	p := auditScope(app)
 	for _, field := range []struct{ key, expr string }{
 		{"id", "coalesce(nullif(detail->>'id',''),substr(legacy_ref,10))"}, {"message", "detail->>'message'"},
@@ -102,11 +104,11 @@ func auditPredicate(app string, in url.Values) predicate {
 		{"logId", "coalesce(detail->>'logId',detail->>'log_id')"},
 		{"businessDesc", "coalesce(detail->>'businessDesc',detail->>'business_desc')"},
 	} {
-		if value := in.Get(field.key); hasText(value) {
+		if value := in.Get(field.key); catalog.HasText(value) {
 			p.Add(field.expr+"=?", value)
 		}
 	}
-	if operation := in.Get("operation"); hasText(operation) {
+	if operation := in.Get("operation"); catalog.HasText(operation) {
 		field := auditOperation
 		if strings.HasPrefix(operation, Prefix+"/") {
 			field = auditPath
@@ -114,7 +116,7 @@ func auditPredicate(app string, in url.Values) predicate {
 		}
 		p.Add(field+"=?", operation)
 	}
-	if status := in.Get("status"); hasText(status) {
+	if status := in.Get("status"); catalog.HasText(status) {
 		field := auditStatus
 		if _, err := strconv.Atoi(status); err == nil {
 			field = auditResultStatus
@@ -128,7 +130,7 @@ func auditPredicate(app string, in url.Values) predicate {
 		if value == "" {
 			value = in.Get(field.original)
 		}
-		if hasText(value) {
+		if catalog.HasText(value) {
 			p.Add(field.expr+" LIKE ?", auditContainsPattern(value))
 		}
 	}
@@ -164,8 +166,8 @@ func auditContainsPattern(value string) string {
 	return out.String()
 }
 
-func auditPage(in url.Values) (pageInfo, error) {
-	page := pageInfo{PageNumber: 1, PageSize: 30}
+func auditPage(in url.Values) (catalog.PageInfo, error) {
+	page := catalog.PageInfo{PageNumber: 1, PageSize: 30}
 	for _, field := range []struct {
 		key   string
 		value *int
@@ -179,18 +181,18 @@ func auditPage(in url.Values) (pageInfo, error) {
 		}
 	}
 	if page.PageNumber < 1 || page.PageSize < 1 {
-		return page, invalid("pageSize/pageNumber is not valid")
+		return page, catalog.Invalid("pageSize/pageNumber is not valid")
 	}
 	start := int64(page.PageNumber-1) * int64(page.PageSize)
 	if start+int64(page.PageSize) > auditResultWindow {
-		return page, invalid("查找失败")
+		return page, catalog.Invalid("查找失败")
 	}
 	page.Start = int(start)
 	return page, nil
 }
 
-func wireAudit(source doc) doc {
-	out := doc{"data": "****", "ipAddress": "****"}
+func wireAudit(source catalog.Doc) catalog.Doc {
+	out := catalog.Doc{"data": "****", "ipAddress": "****"}
 	for _, key := range strings.Fields("id operation status resultStatus resourcePath message timestamp") {
 		if value, ok := source[key]; ok {
 			out[key] = value
@@ -215,18 +217,18 @@ func wireAudit(source doc) doc {
 			out["operation"] = name
 		}
 	}
-	if code, err := strconv.Atoi(javaValue(source["status"])); err == nil {
+	if code, err := strconv.Atoi(catalog.JavaValue(source["status"])); err == nil {
 		out["resultStatus"], out["status"] = code, "fail"
 		if code == http.StatusOK {
 			out["status"] = "success"
 		}
 	}
-	if !hasText(out.Str("createdDate")) {
+	if !catalog.HasText(out.Str("createdDate")) {
 		if _, err := time.Parse(auditDateFormat, out.Str("timestamp")); err == nil {
 			out["createdDate"] = out["timestamp"]
 		}
 	}
-	if !hasText(out.Str("createdBy")) && hasText(out.Str("w3Account")) {
+	if !catalog.HasText(out.Str("createdBy")) && catalog.HasText(out.Str("w3Account")) {
 		out["createdBy"] = out["w3Account"]
 	}
 	return out
@@ -234,7 +236,7 @@ func wireAudit(source doc) doc {
 
 func (s service) auditLog(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodDelete {
-		assetHandler(s, w, r, func(in doc) (result, error) {
+		catalog.AssetHandler(w, r, func(in catalog.Doc) (catalog.Result, error) {
 			return s.deleteAuditLog(r, in.Str("id"))
 		})
 		return
@@ -242,8 +244,8 @@ func (s service) auditLog(w http.ResponseWriter, r *http.Request) {
 	in := r.URL.Query()
 	page, err := auditPage(in)
 	if err != nil {
-		if IsBusinessError(err) {
-			writeJSON(w, r, failure(err))
+		if catalog.IsBusinessError(err) {
+			catalog.WriteJSON(w, r, catalog.Failure(err))
 		} else {
 			w.WriteHeader(http.StatusBadRequest)
 		}
@@ -253,13 +255,13 @@ func (s service) auditLog(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		writeJSON(w, r, failure(invalid("查找失败")))
+		catalog.WriteJSON(w, r, catalog.Failure(catalog.Invalid("查找失败")))
 		return
 	}
 	defer tx.Rollback()
-	p := auditPredicate(requestApp(r), in)
+	p := auditPredicate(catalog.RequestApp(r), in)
 	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM audit_env_events WHERE "+p.SQL(), p.Args...).Scan(&page.TotalSize); err != nil {
-		writeJSON(w, r, failure(invalid("查找失败")))
+		catalog.WriteJSON(w, r, catalog.Failure(catalog.Invalid("查找失败")))
 		return
 	}
 	p.Args = append(p.Args, page.PageSize, page.Start)
@@ -268,33 +270,33 @@ func (s service) auditLog(w http.ResponseWriter, r *http.Request) {
 		len(p.Args)-1, len(p.Args))
 	sqlRows, err := tx.QueryContext(ctx, query, p.Args...)
 	if err != nil {
-		writeJSON(w, r, failure(invalid("查找失败")))
+		catalog.WriteJSON(w, r, catalog.Failure(catalog.Invalid("查找失败")))
 		return
 	}
 	defer sqlRows.Close()
-	rows := make([]doc, 0)
+	rows := make([]catalog.Doc, 0)
 	for sqlRows.Next() {
-		d, scanErr := scanDocument(sqlRows)
+		d, scanErr := catalog.ScanDocument(sqlRows)
 		if scanErr != nil {
-			writeJSON(w, r, failure(invalid("查找失败")))
+			catalog.WriteJSON(w, r, catalog.Failure(catalog.Invalid("查找失败")))
 			return
 		}
 		rows = append(rows, wireAudit(d))
 	}
 	if err := sqlRows.Err(); err != nil {
-		writeJSON(w, r, failure(invalid("查找失败")))
+		catalog.WriteJSON(w, r, catalog.Failure(catalog.Invalid("查找失败")))
 		return
 	}
-	out := success(rows)
+	out := catalog.Success(rows)
 	out.PageInfo = &page
 	out.Total = page.TotalSize
-	writeJSON(w, r, out)
+	catalog.WriteJSON(w, r, out)
 }
 
-func (s service) deleteAuditLog(_ *http.Request, id string) (result, error) {
-	if !hasText(id) {
-		return result{}, invalid("required params id is blank")
+func (s service) deleteAuditLog(_ *http.Request, id string) (catalog.Result, error) {
+	if !catalog.HasText(id) {
+		return catalog.Result{}, catalog.Invalid("required params id is blank")
 	}
 	// Unified audit records in audit_env_events are append-only and tamper-evident (P4-05/P4-12).
-	return result{}, invalid("删除失败")
+	return catalog.Result{}, catalog.Invalid("删除失败")
 }

@@ -13,6 +13,7 @@ import (
 	"hiops/internal/delivery"
 	"hiops/internal/httpx"
 
+	"hiops/internal/cmdb/host"
 	"hiops/internal/iam/perm"
 	"hiops/internal/ops"
 	"hiops/internal/outbound"
@@ -651,7 +652,7 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 	}, admin, 200, nil)
 
 	// 2. Environment writes across CMDB, software release records, dictionary, region rules, approval policy.
-	var hostResp cmdb.HostAssetView
+	var hostResp host.HostAssetView
 	identityRequest(t, h, "POST", "/api/v1/environments/main/hosts", map[string]any{
 		"hostName": "audit-web-01", "address": "10.77.1.10",
 	}, admin, 201, &hostResp)

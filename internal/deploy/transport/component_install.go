@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"hiops/internal/cmdb"
+	"hiops/internal/cmdb/catalog"
 	deploy "hiops/internal/deploy/contract"
 	"hiops/internal/node"
 )
@@ -157,7 +158,7 @@ func (s *Service) queueIACInstallMinion(ctx context.Context, tx *sql.Tx, order d
 			return binding, deploy.IACInstallRejection("主机名称和地址须对应同一已登记受管节点")
 		}
 		binding.Assets[target.ID], err = cmdb.IACInstallAsset(ctx, tx, order.App, target.Name, target.Address)
-		if cmdb.IsBusinessError(err) {
+		if catalog.IsBusinessError(err) {
 			return binding, deploy.IACInstallRejection("本应用主机名称、地址冲突或无法登记")
 		}
 		if err != nil {
@@ -300,7 +301,7 @@ func (s *Service) authorizeIACInstallClaim(ctx context.Context, tx *sql.Tx, agen
 			return sql.ErrNoRows
 		}
 		asset, err := cmdb.IACInstallAsset(ctx, tx, order.App, expected.Name, expected.Address)
-		if cmdb.IsBusinessError(err) {
+		if catalog.IsBusinessError(err) {
 			return sql.ErrNoRows
 		}
 		if err != nil {
@@ -370,7 +371,7 @@ func (s *Service) observeIACInstallMinion(ctx context.Context, tx *sql.Tx, order
 		return "", err
 	}
 	asset, err := cmdb.IACInstallAsset(ctx, tx, order.App, target.Name, target.Address)
-	if cmdb.IsBusinessError(err) {
+	if catalog.IsBusinessError(err) {
 		return "invalid_binding", expireQueuedIACInstall(ctx, tx, order, target)
 	}
 	if err != nil {
@@ -409,7 +410,7 @@ func (s *Service) observeIACInstallMinion(ctx context.Context, tx *sql.Tx, order
 			masterRef, _, _ = strings.Cut(master, "/")
 		}
 		err := cmdb.ReportIACInstallAsset(ctx, tx, order.App, order.Actor, asset, target.Name, target.Address, masterRef, fromModel)
-		if cmdb.IsBusinessError(err) {
+		if catalog.IsBusinessError(err) {
 			return "invalid_binding", nil
 		}
 		return "minion_reported", err
