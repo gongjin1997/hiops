@@ -10,30 +10,32 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/cmdb/collect"
+	"hiops/internal/httpx"
+	"hiops/internal/release"
 )
 
-func (s *Service) recordReleaseAgentInventory(w http.ResponseWriter, r *http.Request) {
+func (s *Service) RecordReleaseAgentInventory(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	decoder.DisallowUnknownFields()
 	var snapshot agentproto.InventorySnapshot
 	if decoder.Decode(&snapshot) != nil || decoder.Decode(new(any)) != io.EOF {
-		fail(w, http.StatusBadRequest, "节点资产数据无效")
+		httpx.Fail(w, http.StatusBadRequest, "节点资产数据无效")
 		return
 	}
 	ctx := r.Context()
-	tx, agent, err := s.releaseAgentTransaction(ctx, r)
+	tx, agent, err := s.Release.ReleaseAgentTransaction(ctx, r)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer tx.Rollback()
 	var name, address string
 	if err := tx.QueryRowContext(ctx, "SELECT name,coalesce(address,'') FROM node_agents WHERE id=$1 AND project_id=$2", agent.ID, agent.Project).Scan(&name, &address); err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	if err := touchReleaseAgent(ctx, tx, agent); err != nil {
-		respondReleaseError(w, err)
+	if err := release.TouchReleaseAgent(ctx, tx, agent); err != nil {
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	err = s.storeEnvironmentInventory(ctx, agent, name, address, snapshot)
@@ -41,20 +43,20 @@ func (s *Service) recordReleaseAgentInventory(w http.ResponseWriter, r *http.Req
 		err = tx.Commit()
 	}
 	if errors.Is(err, collect.ErrInvalidInventory) {
-		fail(w, http.StatusBadRequest, err.Error())
+		httpx.Fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"accepted": true})
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"accepted": true})
 }
 
-func (s *Service) storeEnvironmentInventory(ctx context.Context, agent releaseAgentIdentity, name, address string, snapshot agentproto.InventorySnapshot) error {
+func (s *Service) storeEnvironmentInventory(ctx context.Context, agent release.ReleaseAgentIdentity, name, address string, snapshot agentproto.InventorySnapshot) error {
 	app := agent.Project
-	if agent.Project == s.legacyProject() {
-		app = s.legacyAppID()
+	if agent.Project == s.LegacyProject() {
+		app = s.LegacyAppID()
 	}
 	scopedDB, err := s.OpenScopedDB(ctx, agent.Project)
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"hiops/internal/node/salt"
 	"hiops/internal/node/saltjob"
 
+	"hiops/internal/httpx"
 	"net"
 	"net/http"
 	"net/url"
@@ -61,22 +62,22 @@ func (a originalAgentAPI) fileCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err = tx.Commit(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if operation == "status" {
-		saltjob.OriginalAgentResult(w, 200, portalInput{"nodeId": node.ID, "online": node.Online}, "success")
-		a.server.recordLegacyAudit(r, "legacy.file.status", node.ID)
+		saltjob.OriginalAgentResult(w, 200, httpx.PortalInput{"nodeId": node.ID, "online": node.Online}, "success")
+		a.server.RecordLegacyAudit(r, "legacy.file.status", node.ID)
 		return
 	}
 	if operation == "service-status" {
-		id, ok, err := a.server.queueNodeAction(r, "status", "", "", node.ID)
+		id, ok, err := a.server.QueueNodeAction(r, "status", "", "", node.ID)
 		if err != nil || !ok {
 			saltjob.OriginalAgentResult(w, 409, nil, "节点服务状态动作提交失败")
 			return
 		}
-		saltjob.OriginalAgentResult(w, 200, portalInput{"id": id, "status": "queued", "node": node.ID}, "操作已提交")
-		a.server.recordLegacyAudit(r, "legacy.file.service-status", node.ID)
+		saltjob.OriginalAgentResult(w, 200, httpx.PortalInput{"id": id, "status": "queued", "node": node.ID}, "操作已提交")
+		a.server.RecordLegacyAudit(r, "legacy.file.service-status", node.ID)
 		return
 	}
 	root := a.server.rootService()
@@ -86,11 +87,11 @@ func (a originalAgentAPI) fileCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	saltjob.OriginalAgentResult(w, 200, portalInput{"nodeId": node.ID, "managedFiles": files}, "success")
-	a.server.recordLegacyAudit(r, "legacy.file.managed-files", node.ID)
+	saltjob.OriginalAgentResult(w, 200, httpx.PortalInput{"nodeId": node.ID, "managedFiles": files}, "success")
+	a.server.RecordLegacyAudit(r, "legacy.file.managed-files", node.ID)
 }
 
 type originalConnectionTarget struct {
@@ -100,7 +101,7 @@ type originalConnectionTarget struct {
 
 func originalConnectionTargets(raw []json.RawMessage) ([]originalConnectionTarget, error) {
 	if len(raw) == 0 || len(raw) > 16 {
-		return nil, &releaseError{Status: 422, Message: "连通性目标数量无效"}
+		return nil, &httpx.ReleaseError{Status: 422, Message: "连通性目标数量无效"}
 	}
 	targets := make([]originalConnectionTarget, 0, len(raw))
 	seen := map[originalConnectionTarget]bool{}
@@ -110,17 +111,17 @@ func originalConnectionTargets(raw []json.RawMessage) ([]originalConnectionTarge
 		if err := json.Unmarshal(value, &text); err == nil {
 			host, port, err := net.SplitHostPort(text)
 			if err != nil {
-				return nil, &releaseError{Status: 422, Message: "目标地址和端口格式无效"}
+				return nil, &httpx.ReleaseError{Status: 422, Message: "目标地址和端口格式无效"}
 			}
 			t.IP = host
 			t.Port, _ = strconv.Atoi(port)
 		} else {
 			if err := json.Unmarshal(value, &t); err != nil {
-				return nil, &releaseError{Status: 422, Message: "目标地址无效"}
+				return nil, &httpx.ReleaseError{Status: 422, Message: "目标地址无效"}
 			}
 		}
 		if net.ParseIP(t.IP) == nil || t.Port <= 0 || t.Port > 65535 || seen[t] {
-			return nil, &releaseError{Status: 422, Message: "目标地址、端口无效或重复"}
+			return nil, &httpx.ReleaseError{Status: 422, Message: "目标地址、端口无效或重复"}
 		}
 		seen[t] = true
 		targets = append(targets, t)
@@ -164,7 +165,7 @@ func (a originalAgentAPI) checkConnectionPairs(w http.ResponseWriter, r *http.Re
 		return
 	}
 	seen := map[string]bool{}
-	var sources []AgentTarget
+	var sources []saltjob.AgentTarget
 	platform := false
 	for _, source := range sourceIDs {
 		if seen[source] {
@@ -192,7 +193,7 @@ func (a originalAgentAPI) checkConnectionPairs(w http.ResponseWriter, r *http.Re
 		sources = append(sources, node)
 	}
 	if err = tx.Commit(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	bound := make([]registeredAgentMaster, len(targets))
@@ -210,13 +211,13 @@ func (a originalAgentAPI) checkConnectionPairs(w http.ResponseWriter, r *http.Re
 		return
 	}
 	probeSvc := a.server.peerProbeService()
-	results := []portalInput{}
+	results := []httpx.PortalInput{}
 	ids := []string{}
-	pending := map[string]portalInput{}
+	pending := map[string]httpx.PortalInput{}
 	for _, node := range sources {
-		targetResults := make([]portalInput, 0, len(targets))
+		targetResults := make([]httpx.PortalInput, 0, len(targets))
 		for _, target := range targets {
-			item := portalInput{"targetIp": target.IP, "port": target.Port, "code": 3, "msg": "无该节点到目标的登记探测回执"}
+			item := httpx.PortalInput{"targetIp": target.IP, "port": target.Port, "code": 3, "msg": "无该节点到目标的登记探测回执"}
 			id, err := probeSvc.QueueOriginalProbe(r, node.ID, node.Address, node.Online, target.IP, target.Port)
 			if err != nil {
 				saltjob.OriginalAgentFailure(w, err)
@@ -229,7 +230,7 @@ func (a originalAgentAPI) checkConnectionPairs(w http.ResponseWriter, r *http.Re
 			}
 			targetResults = append(targetResults, item)
 		}
-		results = append(results, portalInput{"sourceIp": node.Address, "code": 3,
+		results = append(results, httpx.PortalInput{"sourceIp": node.Address, "code": 3,
 			"msg": "节点连接结果", "targetResult": targetResults})
 	}
 	observedPeers, err := probeSvc.WaitOriginalProbes(r, ids)
@@ -252,7 +253,7 @@ func (a originalAgentAPI) checkConnectionPairs(w http.ResponseWriter, r *http.Re
 		}
 	}
 	for _, row := range results {
-		for _, item := range row["targetResult"].([]portalInput) {
+		for _, item := range row["targetResult"].([]httpx.PortalInput) {
 			if item["code"] == 0 {
 				row["code"] = 0
 				break
@@ -263,7 +264,7 @@ func (a originalAgentAPI) checkConnectionPairs(w http.ResponseWriter, r *http.Re
 	if platform {
 		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 		defer cancel()
-		observed := []portalInput{}
+		observed := []httpx.PortalInput{}
 		for i, master := range bound {
 			ok, err := salt.ProbeRegisteredMaster(ctx, a.server.DB, r.PathValue("project"), a.server.CredentialKey, master.id, master.revision)
 			if errors.Is(err, sql.ErrNoRows) {
@@ -278,24 +279,24 @@ func (a originalAgentAPI) checkConnectionPairs(w http.ResponseWriter, r *http.Re
 			if ok {
 				code, message = 0, "success"
 			}
-			observed = append(observed, portalInput{"targetIp": targets[i].IP, "port": targets[i].Port, "code": code, "msg": message})
+			observed = append(observed, httpx.PortalInput{"targetIp": targets[i].IP, "port": targets[i].Port, "code": code, "msg": message})
 		}
-		results = append(results, portalInput{"sourceIp": "platform", "targetResult": observed})
+		results = append(results, httpx.PortalInput{"sourceIp": "platform", "targetResult": observed})
 	}
-	var output []portalInput
+	var output []httpx.PortalInput
 	for _, row := range results {
 		if row["sourceIp"] == "platform" {
 			output = append(output, row)
 			continue
 		}
-		for _, item := range row["targetResult"].([]portalInput) {
+		for _, item := range row["targetResult"].([]httpx.PortalInput) {
 			item["sourceIp"] = row["sourceIp"]
 			item["target"] = net.JoinHostPort(item["targetIp"].(string), strconv.Itoa(item["port"].(int)))
 			output = append(output, item)
 		}
 	}
 	saltjob.OriginalAgentResult(w, 200, output, "success")
-	a.server.recordLegacyAudit(r, "legacy.connection.registered", strconv.Itoa(len(targets)))
+	a.server.RecordLegacyAudit(r, "legacy.connection.registered", strconv.Itoa(len(targets)))
 }
 
 type registeredAgentMaster struct{ id, revision int64 }
@@ -329,7 +330,7 @@ func (a originalAgentAPI) registeredMaster(ctx context.Context, target originalC
 			continue
 		}
 		if found.id != 0 {
-			return registeredAgentMaster{}, &releaseError{Status: 409, Message: "目标主节点和端口的绑定不唯一"}
+			return registeredAgentMaster{}, &httpx.ReleaseError{Status: 409, Message: "目标主节点和端口的绑定不唯一"}
 		}
 		found = record
 	}
@@ -337,7 +338,7 @@ func (a originalAgentAPI) registeredMaster(ctx context.Context, target originalC
 		return registeredAgentMaster{}, err
 	}
 	if found.id == 0 {
-		return registeredAgentMaster{}, &releaseError{Status: 404, Message: "目标不是本环境已登记的主节点服务"}
+		return registeredAgentMaster{}, &httpx.ReleaseError{Status: 404, Message: "目标不是本环境已登记的主节点服务"}
 	}
 	return found, nil
 }

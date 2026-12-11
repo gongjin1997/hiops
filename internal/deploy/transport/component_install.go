@@ -12,7 +12,7 @@ import (
 	"hiops/internal/cmdb"
 	"hiops/internal/cmdb/catalog"
 	deploy "hiops/internal/deploy/contract"
-	"hiops/internal/node"
+	"hiops/internal/node/enroll"
 )
 
 func (s *Service) iacInstallMinionBackend() deploy.IACInstallMinionBackend {
@@ -238,8 +238,8 @@ func validIACInstallOrigin(order deploy.IACInstallOrder, target string) bool {
 }
 
 var (
-	errIACInstallClaimBusy    = node.ErrIACInstallClaimBusy
-	errIACInstallClaimExpired = node.ErrIACInstallClaimExpired
+	errIACInstallClaimBusy    = enroll.ErrIACInstallClaimBusy
+	errIACInstallClaimExpired = enroll.ErrIACInstallClaimExpired
 )
 
 // The ordinary provision claim owns the project and node locks. Before a

@@ -14,6 +14,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/node"
+	"hiops/internal/node/saltjob"
 	"hiops/internal/ops"
 	"hiops/internal/release"
 	"hiops/internal/store"
@@ -23,7 +24,7 @@ const (
 	engineeringAPI                   = engineering.EngineeringAPI
 	engineeringServiceAPI            = engineering.EngineeringServiceAPI
 	activeLocalAccount               = iam.ActiveLocalAccount
-	originalSaltAPI                  = node.OriginalSaltAPI
+	originalSaltAPI                  = saltjob.OriginalSaltAPI
 	validProvisionTarget             = node.ValidProvisionTarget
 	riskSendFile                     = approval.RiskSendFile
 	riskRunScript                    = approval.RiskRunScript

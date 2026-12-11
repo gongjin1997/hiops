@@ -16,6 +16,7 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/node"
 	"hiops/internal/node/salt"
+	"hiops/internal/node/saltjob"
 	"hiops/internal/objectstore"
 	"hiops/internal/release"
 	"hiops/internal/store"
@@ -34,7 +35,7 @@ const (
 	modelFileFingerprintPrefix       = ModelFileFingerprintPrefix
 	stackConfigFileFingerprintPrefix = StackConfigFileFingerprintPrefix
 	serviceCheckFingerprintPrefix    = ServiceCheckFingerprintPrefix
-	originalSaltAPI                  = node.OriginalSaltAPI
+	originalSaltAPI                  = saltjob.OriginalSaltAPI
 	riskSendFile                     = approval.RiskSendFile
 	riskPushFile                     = approval.RiskPushFile
 	riskRunScript                    = approval.RiskRunScript

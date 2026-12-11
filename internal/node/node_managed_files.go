@@ -8,34 +8,36 @@ import (
 	"net/http"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/httpx"
+	"hiops/internal/release"
 )
 
 func (s *Service) readManagedNodeFiles(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.project(w, r, "admin"); !ok {
+	if _, ok := s.IAM.Project(w, r, "admin"); !ok {
 		return
 	}
 	project, node := r.PathValue("project"), r.PathValue("node")
-	if !validReleaseText(node, 128) {
-		fail(w, http.StatusBadRequest, "节点标识无效")
+	if !release.ValidReleaseText(node, 128) {
+		httpx.Fail(w, http.StatusBadRequest, "节点标识无效")
 		return
 	}
 	files, err := s.managedNodeFiles(r.Context(), project, node)
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, http.StatusNotFound, "当前环境没有该节点的近期文件状态")
+		httpx.Fail(w, http.StatusNotFound, "当前环境没有该节点的近期文件状态")
 		return
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{"nodeId": node, "managedFiles": files})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"nodeId": node, "managedFiles": files})
 }
 
 func (s *Service) managedNodeFiles(ctx context.Context, project, node string) ([]agentproto.ManagedFiles, error) {
 	database, application := s.DB, project
-	if project == s.legacyProject() {
-		application = s.legacyAppID()
+	if project == s.LegacyProject() {
+		application = s.LegacyAppID()
 	}
 	if s.OpenScopedDB != nil {
 		scopedDB, err := s.OpenScopedDB(ctx, project)

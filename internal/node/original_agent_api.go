@@ -21,15 +21,15 @@ type originalAgentAPI struct {
 	server *Service
 }
 
-func (s *Service) registerOriginalAgentAPI(mux *http.ServeMux) {
+func (s *Service) RegisterOriginalAgentAPI(mux *http.ServeMux) {
 	compat := originalAgentAPI{server: s, API: s.saltJobService().NewAPI()}
 	var key [32]byte
 	_, _ = rand.Read(key[:])
 	compat.SetKey(key)
-	mux.Handle("POST "+OriginalSaltAPI+"/login", s.legacyAccess(http.HandlerFunc(compat.saltLogin)))
-	mux.Handle("POST "+OriginalSaltAPI, s.legacyAccess(http.HandlerFunc(compat.saltAction)))
-	mux.Handle("POST "+originalFileCommand, s.legacyAccess(http.HandlerFunc(compat.fileCommand)))
-	mux.Handle("POST "+originalConnection, s.legacyAccess(http.HandlerFunc(compat.checkConnection)))
+	mux.Handle("POST "+saltjob.OriginalSaltAPI+"/login", s.LegacyAccess(http.HandlerFunc(compat.saltLogin)))
+	mux.Handle("POST "+saltjob.OriginalSaltAPI, s.LegacyAccess(http.HandlerFunc(compat.saltAction)))
+	mux.Handle("POST "+originalFileCommand, s.LegacyAccess(http.HandlerFunc(compat.fileCommand)))
+	mux.Handle("POST "+originalConnection, s.LegacyAccess(http.HandlerFunc(compat.checkConnection)))
 }
 
 func (a originalAgentAPI) saltLogin(w http.ResponseWriter, r *http.Request) {
@@ -53,7 +53,7 @@ func (a originalAgentAPI) saltLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	observation, err := a.ReadSaltObservation(r, input.HostList, nil)
 	if err != nil {
-		var problem *releaseError
+		var problem *httpx.ReleaseError
 		if expected != nil && errors.As(err, &problem) && (problem.Status == 404 || problem.Status == 409 || problem.Status == 422) {
 			saltjob.OriginalAgentResult(w, 409, nil, changed)
 			return
@@ -90,13 +90,13 @@ func (a originalAgentAPI) saltLogin(w http.ResponseWriter, r *http.Request) {
 		perms = append(perms, "test.remote", "service.start", "service.stop", "service.reload", "service.status")
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, portalInput{"return": []portalInput{{"start": now, "expire": now + 120, "token": proof,
+	httpx.WriteJSON(w, 200, httpx.PortalInput{"return": []httpx.PortalInput{{"start": now, "expire": now + 120, "token": proof,
 		"eauth": httpx.LegacySaltEAuth, "user": r.Header.Get("userid"), "perms": perms}}})
 	auditTarget := "local"
 	if len(scope.External) > 0 {
 		auditTarget = "registered:" + strconv.Itoa(len(scope.External))
 	}
-	a.server.recordLegacyAudit(r, "legacy.salt.login", auditTarget)
+	a.server.RecordLegacyAudit(r, "legacy.salt.login", auditTarget)
 }
 
 func (a originalAgentAPI) saltAction(w http.ResponseWriter, r *http.Request) {
@@ -195,7 +195,7 @@ func (a originalAgentAPI) saltAction(w http.ResponseWriter, r *http.Request) {
 		}
 		a.saltRemoteConnection(w, r, targets, input.TargetIPs, allowed)
 	case "service.start", "service.stop", "service.reload", "service.status":
-		if len(targets) != 1 || len(input.Args) > 1 || (len(input.Args) == 1 && input.Args[0] != a.server.legacyAppID()) {
+		if len(targets) != 1 || len(input.Args) > 1 || (len(input.Args) == 1 && input.Args[0] != a.server.LegacyAppID()) {
 			saltjob.OriginalAgentResult(w, 422, nil, "服务动作仅接受一个已登记节点和当前应用")
 			return
 		}
@@ -212,7 +212,7 @@ func (a originalAgentAPI) saltPing(w http.ResponseWriter, r *http.Request, targe
 		return
 	}
 	defer tx.Rollback()
-	results := portalInput{}
+	results := httpx.PortalInput{}
 	seen := map[string]bool{}
 	for _, id := range targets {
 		node, err := saltjob.ResolveOriginalAgent(r, tx, r.PathValue("project"), id)
@@ -233,11 +233,11 @@ func (a originalAgentAPI) saltPing(w http.ResponseWriter, r *http.Request, targe
 	}
 	err = tx.Commit()
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	saltjob.OriginalAgentResult(w, 200, []portalInput{results}, "success")
-	a.server.recordLegacyAudit(r, "legacy.salt.test.ping", strconv.Itoa(len(results)))
+	saltjob.OriginalAgentResult(w, 200, []httpx.PortalInput{results}, "success")
+	a.server.RecordLegacyAudit(r, "legacy.salt.test.ping", strconv.Itoa(len(results)))
 }
 
 func (a originalAgentAPI) saltService(w http.ResponseWriter, r *http.Request, target, action string, allowed map[string]bool) {
@@ -261,14 +261,14 @@ func (a originalAgentAPI) saltService(w http.ResponseWriter, r *http.Request, ta
 		return
 	}
 	if err = tx.Commit(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	id, found, err := a.server.queueNodeAction(r, action, "", "", node.ID)
+	id, found, err := a.server.QueueNodeAction(r, action, "", "", node.ID)
 	if err != nil || !found {
 		saltjob.OriginalAgentResult(w, 409, nil, "节点服务动作提交失败")
 		return
 	}
-	saltjob.OriginalAgentResult(w, 200, portalInput{"id": id, "status": "queued", "node": node.ID}, "操作已提交")
-	a.server.recordLegacyAudit(r, "legacy.salt.service."+action, node.ID)
+	saltjob.OriginalAgentResult(w, 200, httpx.PortalInput{"id": id, "status": "queued", "node": node.ID}, "操作已提交")
+	a.server.RecordLegacyAudit(r, "legacy.salt.service."+action, node.ID)
 }

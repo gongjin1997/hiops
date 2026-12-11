@@ -30,7 +30,9 @@ import (
 	"hiops/internal/iam/password"
 	"hiops/internal/iam/perm"
 	"hiops/internal/node"
+	"hiops/internal/node/enroll"
 	"hiops/internal/node/salt"
+	"hiops/internal/node/saltjob"
 	"hiops/internal/objectstore"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
@@ -78,7 +80,7 @@ type Options struct {
 }
 
 type Server struct {
-	saltState              node.SaltState
+	saltState              saltjob.SaltState
 	legacyRoot             *Server
 	autoBoundDelivery      bool
 	scopeMu                sync.Mutex
@@ -464,7 +466,7 @@ type (
 	registrySettingsView      = environment.RegistrySettingsView
 	registryConfiguration     = environment.RegistryConfig
 	registrySecret            = environment.RegistrySecret
-	nodeEnrollmentInput       = node.NodeEnrollmentInput
+	nodeEnrollmentInput       = enroll.NodeEnrollmentInput
 	originalAgentAPI          = node.OriginalAgentAPI
 	saltScope                 = node.SaltScope
 	saltActionInput           = node.SaltActionInput
@@ -497,7 +499,7 @@ const (
 	environmentRegistrySchema           = environment.EnvironmentRegistrySchema
 	environmentRegistryPrivateTLSSchema = environment.EnvironmentRegistryPrivateTLSSchema
 	businessEnvironmentKey              = environment.BusinessEnvironmentKey
-	originalSaltAPI                     = node.OriginalSaltAPI
+	originalSaltAPI                     = saltjob.OriginalSaltAPI
 	originalFileCommand                 = node.OriginalFileCommand
 	originalConnection                  = node.OriginalConnection
 	nodeLifecycleSchema                 = node.NodeLifecycleSchema
@@ -629,28 +631,28 @@ func (s *Server) processOriginalSaltOp(ctx context.Context) (bool, error) {
 	}
 	return target.nodeService().ProcessOriginalSaltOps(ctx)
 }
-func (s *Server) claimSaltFile(ctx context.Context) (node.SaltFileWork, error) {
+func (s *Server) claimSaltFile(ctx context.Context) (saltjob.SaltFileWork, error) {
 	target, err := s.installedServer(ctx)
 	if err != nil {
-		return node.SaltFileWork{}, err
+		return saltjob.SaltFileWork{}, err
 	}
 	return target.nodeService().ClaimSaltFile(ctx)
 }
-func (s *Server) currentSaltFileAuthority(ctx context.Context, w node.SaltFileWork) (node.RegisteredSaltFile, error) {
+func (s *Server) currentSaltFileAuthority(ctx context.Context, w saltjob.SaltFileWork) (node.RegisteredSaltFile, error) {
 	target, err := s.installedServer(ctx)
 	if err != nil {
 		return node.RegisteredSaltFile{}, err
 	}
 	return target.nodeService().CurrentSaltFileAuthority(ctx, w)
 }
-func (s *Server) runSaltFileWork(ctx context.Context, w node.SaltFileWork) node.SaltFileOutcome {
+func (s *Server) runSaltFileWork(ctx context.Context, w saltjob.SaltFileWork) node.SaltFileOutcome {
 	target, err := s.installedServer(ctx)
 	if err != nil {
 		return s.nodeService().RunSaltFileWork(ctx, w)
 	}
 	return target.nodeService().RunSaltFileWork(ctx, w)
 }
-func (s *Server) finishSaltFile(ctx context.Context, w node.SaltFileWork, out node.SaltFileOutcome) error {
+func (s *Server) finishSaltFile(ctx context.Context, w saltjob.SaltFileWork, out node.SaltFileOutcome) error {
 	target, err := s.installedServer(ctx)
 	if err != nil {
 		return err
@@ -717,7 +719,7 @@ func nodeLifecycleInFlight(ctx context.Context, tx *sql.Tx, nodeID string) (bool
 	return node.NodeLifecycleInFlight(ctx, tx, nodeID)
 }
 func nodeProvisionInFlight(ctx context.Context, tx *sql.Tx, nodeID string) (bool, error) {
-	return node.NodeProvisionInFlight(ctx, tx, nodeID)
+	return enroll.ProvisionInFlight(ctx, tx, nodeID)
 }
 func validSaltSelector(value string) bool { return node.ValidSaltSelector(value) }
 func checkBasicScriptRules(ctx context.Context, tx *sql.Tx, script string) error {

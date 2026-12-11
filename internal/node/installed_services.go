@@ -10,7 +10,13 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	auditpkg "hiops/internal/audit"
+	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
+	"hiops/internal/node/enroll"
+	"hiops/internal/release"
+	"hiops/internal/store"
 )
 
 const installedServicesSchema = `
@@ -97,13 +103,13 @@ const installedServiceSources = `
 `
 
 func (s *Service) listInstalledServices(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.project(w, r, "viewer"); !ok {
+	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
 		return
 	}
 	rows, err := s.DB.QueryContext(r.Context(), `SELECT n.id,n.name,i.application,i.environment,i.release_id,i.task_id,r.package_format,r.artifact_version`+
 		installedServiceSources+` AND n.project_id=$1 ORDER BY n.name,n.id,i.application`, r.PathValue("project"))
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -111,36 +117,36 @@ func (s *Service) listInstalledServices(w http.ResponseWriter, r *http.Request) 
 	for rows.Next() {
 		var item installedService
 		if err := rows.Scan(&item.NodeID, &item.NodeName, &item.Application, &item.Environment, &item.ReleaseID, &item.TaskID, &item.PackageFormat, &item.Version); err != nil {
-			respondReleaseError(w, err)
+			httpx.RespondReleaseError(w, err)
 			return
 		}
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, catalogItems[installedService]{Items: items})
+	httpx.WriteJSON(w, http.StatusOK, release.CatalogItems[installedService]{Items: items})
 }
 
 func (s *Service) listInstalledServiceOperations(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.project(w, r, "viewer"); !ok {
+	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
 		return
 	}
 	ctx := r.Context()
 	project, node, app := r.PathValue("project"), r.PathValue("node"), r.URL.Query().Get("application")
-	if !validReleaseText(node, 128) || !applicationSlug.MatchString(app) {
-		fail(w, http.StatusBadRequest, "请提供有效的登记节点和应用")
+	if !release.ValidReleaseText(node, 128) || !release.ApplicationSlug.MatchString(app) {
+		httpx.Fail(w, http.StatusBadRequest, "请提供有效的登记节点和应用")
 		return
 	}
 	var exists bool
 	if err := s.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM node_agents WHERE project_id=$1 AND id=$2)", project, node).Scan(&exists); err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	if !exists {
-		fail(w, http.StatusNotFound, "当前环境没有此登记节点")
+		httpx.Fail(w, http.StatusNotFound, "当前环境没有此登记节点")
 		return
 	}
 	rows, err := s.DB.QueryContext(ctx, `
@@ -157,7 +163,7 @@ func (s *Service) listInstalledServiceOperations(w http.ResponseWriter, r *http.
  WHERE project_id=$1 AND node_id=$2 AND application=$3 AND installed_task_id IS NOT NULL
  ORDER BY created_at DESC,id DESC`, project, node, app)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -166,46 +172,46 @@ func (s *Service) listInstalledServiceOperations(w http.ResponseWriter, r *http.
 		var item installedServiceOperation
 		if err := rows.Scan(&item.ID, &item.NodeID, &item.Application, &item.ReleaseID, &item.TaskID, &item.Action, &item.Status,
 			&item.State, &item.Health, &item.Reason, &item.CreatedAt, &item.FinishedAt); err != nil {
-			respondReleaseError(w, err)
+			httpx.RespondReleaseError(w, err)
 			return
 		}
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, catalogItems[installedServiceOperation]{Items: items})
+	httpx.WriteJSON(w, http.StatusOK, release.CatalogItems[installedServiceOperation]{Items: items})
 }
 
 func (s *Service) submitInstalledServiceOperation(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.project(w, r, "admin")
+	actor, ok := s.IAM.Project(w, r, "admin")
 	if !ok {
 		return
 	}
 	project, node := r.PathValue("project"), r.PathValue("node")
-	key, err := releaseRequestKey(r)
+	key, err := release.ReleaseRequestKey(r)
 	if err != nil || key == "" {
-		fail(w, http.StatusBadRequest, "请提供有效的 Idempotency-Key")
+		httpx.Fail(w, http.StatusBadRequest, "请提供有效的 Idempotency-Key")
 		return
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
 	decoder.DisallowUnknownFields()
 	var input installedServiceInput
-	if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF || !validReleaseText(node, 128) ||
-		!applicationSlug.MatchString(input.Application) || !validReleaseText(input.ReleaseID, 128) ||
-		!validReleaseText(input.TaskID, 128) || !agentproto.ValidInstalledServiceAction(input.Action) {
-		fail(w, http.StatusBadRequest, "已安装软件的服务动作无效")
+	if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF || !release.ValidReleaseText(node, 128) ||
+		!release.ApplicationSlug.MatchString(input.Application) || !release.ValidReleaseText(input.ReleaseID, 128) ||
+		!release.ValidReleaseText(input.TaskID, 128) || !agentproto.ValidInstalledServiceAction(input.Action) {
+		httpx.Fail(w, http.StatusBadRequest, "已安装软件的服务动作无效")
 		return
 	}
 	id, err := s.queueInstalledServiceOperation(r, project, node, actor.ID, key, input)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusAccepted, map[string]string{"id": id})
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]string{"id": id})
 }
 
 // Bind admission to the local account and grant that were active at submission.
@@ -220,7 +226,7 @@ func readInstalledServiceAuthority(ctx context.Context, tx *sql.Tx, project, act
      OR (b.subject_type='group' AND EXISTS(SELECT 1 FROM iam_group_members gm WHERE gm.group_id=b.subject_id AND gm.user_id=u.id))
    )
  JOIN iam_roles r ON r.id=b.role_id AND r.code='env_admin'
- WHERE u.id=$2 AND `+activeLocalAccount+`
+ WHERE u.id=$2 AND `+iam.ActiveLocalAccount+`
  ORDER BY b.id
  LIMIT 1
  FOR SHARE OF u,b`, project, actor).Scan(&version)
@@ -234,10 +240,10 @@ func (s *Service) queueInstalledServiceOperation(r *http.Request, project, node,
 		return "", err
 	}
 	defer tx.Rollback()
-	if _, _, err := lockLocalSession(r, tx, actor, false); err != nil {
+	if _, _, err := iam.LockLocalSession(r, tx, actor, false); err != nil {
 		return "", err
 	}
-	if err := lockReleaseProject(ctx, tx, project); err != nil {
+	if err := store.LockReleaseProject(ctx, tx, project); err != nil {
 		return "", err
 	}
 	authority, err := readInstalledServiceAuthority(ctx, tx, project, actor)
@@ -251,7 +257,7 @@ func (s *Service) queueInstalledServiceOperation(r *http.Request, project, node,
 		Scan(&id, &savedNode, &saved.Application, &saved.ReleaseID, &saved.TaskID, &saved.Action)
 	if err == nil {
 		if saved != input || savedNode != node {
-			return "", releaseConflict("该幂等键已用于不同的主机服务动作")
+			return "", httpx.ReleaseConflict("该幂等键已用于不同的主机服务动作")
 		}
 		return id, tx.Commit()
 	}
@@ -272,7 +278,7 @@ func (s *Service) queueInstalledServiceOperation(r *http.Request, project, node,
 		` AND n.project_id=$1 AND n.id=$2 AND i.application=$3 AND i.release_id=$4 AND i.task_id=$5`,
 		project, node, input.Application, input.ReleaseID, input.TaskID).Scan(&format, &artifact, &config)
 	if err != nil {
-		return "", releaseConflictIfMissing(err, "当前已确认安装版本与请求不符，请刷新软件清单")
+		return "", release.ReleaseConflictIfMissing(err, "当前已确认安装版本与请求不符，请刷新软件清单")
 	}
 	if err := expireNodeLifecycle(ctx, tx, node); err != nil {
 		return "", err
@@ -283,9 +289,9 @@ func (s *Service) queueInstalledServiceOperation(r *http.Request, project, node,
 		return "", err
 	}
 	if busy {
-		return "", releaseConflict("节点已有待处理的服务动作")
+		return "", httpx.ReleaseConflict("节点已有待处理的服务动作")
 	}
-	id = uid()
+	id = store.UID()
 	_, err = tx.ExecContext(ctx, `
  INSERT INTO node_service_operations
  (id,project_id,node_id,application,environment,target_name,target_address,target_token_hash,actor,action,status,
@@ -295,7 +301,7 @@ func (s *Service) queueInstalledServiceOperation(r *http.Request, project, node,
 	if err != nil {
 		return "", err
 	}
-	if err := audit(ctx, tx, project, actor, "host-service."+input.Action, id); err != nil {
+	if err := auditpkg.Record(ctx, tx, project, actor, "host-service."+input.Action, id); err != nil {
 		return "", err
 	}
 	return id, tx.Commit()
@@ -310,9 +316,9 @@ const currentInstalledServiceBinding = installedServiceSources + `
 
 func (s *Service) claimInstalledServiceOperation(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	tx, agent, err := s.releaseAgentTransaction(ctx, r)
+	tx, agent, err := s.Release.ReleaseAgentTransaction(ctx, r)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -321,14 +327,14 @@ func (s *Service) claimInstalledServiceOperation(w http.ResponseWriter, r *http.
 		err = tx.Commit()
 	}
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{"work": work})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"work": work})
 }
 
-func takeInstalledServiceOperation(ctx context.Context, tx *sql.Tx, agent releaseAgentIdentity) (*agentproto.LifecycleWork, error) {
+func takeInstalledServiceOperation(ctx context.Context, tx *sql.Tx, agent release.ReleaseAgentIdentity) (*agentproto.LifecycleWork, error) {
 	if err := expireNodeLifecycle(ctx, tx, agent.ID); err != nil {
 		return nil, err
 	}
@@ -361,7 +367,7 @@ func takeInstalledServiceOperation(ctx context.Context, tx *sql.Tx, agent releas
 		return nil, rejectQueuedInstalledService(ctx, tx, item.ID, "")
 	}
 
-	if err := recoverReleaseTasks(ctx, tx, agent.Project, agent.ID); err != nil {
+	if err := release.RecoverReleaseTasks(ctx, tx, agent.Project, agent.ID); err != nil {
 		return nil, err
 	}
 	var installing bool
@@ -370,17 +376,17 @@ func takeInstalledServiceOperation(ctx context.Context, tx *sql.Tx, agent releas
 	if err != nil || installing {
 		return nil, err
 	}
-	updating, err := NodeProvisionInFlight(ctx, tx, agent.ID)
+	updating, err := enroll.ProvisionInFlight(ctx, tx, agent.ID)
 	if err != nil || updating {
 		return nil, err
 	}
 
-	item.Lease, err = randomReleaseLease()
+	item.Lease, err = release.RandomReleaseLease()
 	if err != nil {
 		return nil, err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE node_service_operations
- SET status='leased',lease_hash=$2,lease_until=clock_timestamp()+($3*interval '1 second') WHERE id=$1`, item.ID, releaseHash([]byte(item.Lease)), installedServiceLeaseSeconds)
+ SET status='leased',lease_hash=$2,lease_until=clock_timestamp()+($3*interval '1 second') WHERE id=$1`, item.ID, release.ReleaseHash([]byte(item.Lease)), installedServiceLeaseSeconds)
 	if err != nil {
 		return nil, err
 	}
@@ -403,14 +409,14 @@ func finishInstalledService(ctx context.Context, tx *sql.Tx, id, action, status 
 		return err
 	}
 	if !current {
-		return releaseConflict("当前已确认安装版本与服务动作不符")
+		return httpx.ReleaseConflict("当前已确认安装版本与服务动作不符")
 	}
 	version, err := readInstalledServiceAuthority(ctx, tx, project, actor)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if version != authority {
-		return releaseConflict("发起人的当前环境权限已变更")
+		return httpx.ReleaseConflict("发起人的当前环境权限已变更")
 	}
 
 	outcome, err := validateInstalledServiceResult(action, report)
@@ -421,12 +427,12 @@ func finishInstalledService(ctx context.Context, tx *sql.Tx, id, action, status 
 	if err != nil {
 		return err
 	}
-	hash := releaseHash(payload)
+	hash := release.ReleaseHash(payload)
 	if status != "leased" {
 		if previousReceipt == hash {
 			return nil
 		}
-		return releaseConflict("已安装软件的服务动作已结束")
+		return httpx.ReleaseConflict("已安装软件的服务动作已结束")
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE node_service_operations
  SET status=$2,observed_state=nullif($3,''),observed_health=$4,result_reason=nullif($5,''),
@@ -437,13 +443,13 @@ func finishInstalledService(ctx context.Context, tx *sql.Tx, id, action, status 
 	if count, err := result.RowsAffected(); err != nil {
 		return err
 	} else if count != 1 {
-		return releaseConflict("已安装软件的服务动作租约已过期")
+		return httpx.ReleaseConflict("已安装软件的服务动作租约已过期")
 	}
 	return nil
 }
 
 func validateInstalledServiceResult(action string, report agentproto.LifecycleResult) (string, error) {
-	invalid := &releaseError{Status: http.StatusBadRequest, Message: "已安装软件的服务回执状态无效"}
+	invalid := &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "已安装软件的服务回执状态无效"}
 	if report.State != "" && !agentproto.ValidLifecycleState("status", report.State) {
 		return "", invalid
 	}

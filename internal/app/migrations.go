@@ -21,7 +21,10 @@ import (
 	"hiops/internal/iam/menu"
 	"hiops/internal/iam/token"
 	"hiops/internal/node"
+	"hiops/internal/node/enroll"
+	"hiops/internal/node/peerprobe"
 	"hiops/internal/node/salt"
+	"hiops/internal/node/saltjob"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
 	"hiops/internal/release"
@@ -130,8 +133,8 @@ func schemaMigrations() []schemaMigration {
 		{Version: 65, Name: "基础运维的文件快照及逐节点作业回执", DDL: ops.BasicNodeOperationsSchema(), PerEnvironment: true},
 		{Version: 66, Name: "制品解包和镜像任务状态", DDL: delivery.KittingWorkSchema, PerEnvironment: true},
 		{Version: 67, Name: "工程第八阶段模板导入与校验队列", DDL: engineering.EngineeringTemplateQueueSchema, PerEnvironment: true},
-		{Version: 68, Name: "登记节点间的连通性测试和回执", DDL: node.NodePeerProbeSchema, PerEnvironment: false},
-		{Version: 69, Name: "节点程序候选、安装请求和启动回执", DDL: node.NodeAgentInstallSchema, PerEnvironment: false},
+		{Version: 68, Name: "登记节点间的连通性测试和回执", DDL: peerprobe.NodePeerProbeSchema, PerEnvironment: false},
+		{Version: 69, Name: "节点程序候选、安装请求和启动回执", DDL: enroll.NodeAgentInstallSchema, PerEnvironment: false},
 		{Version: 70, Name: "原操作日志和工程参数归档清理水位", DDL: legacyMaintenanceSchema, PerEnvironment: false},
 		{Version: 72, Name: "环境镜像仓库及加密凭据", DDL: environmentRegistrySchema, PerEnvironment: false},
 		{Version: 73, Name: "运行时原路由调用与限流日志", DDL: gateway.RequestInfoSchema, PerEnvironment: true},
@@ -144,10 +147,10 @@ func schemaMigrations() []schemaMigration {
  WHERE parameter_type='global' AND version_tag='last' AND key_value IS NOT NULL`, PerEnvironment: true},
 		{Version: 81, Name: "工程第六阶段服务参数导入租约", DDL: delivery.ParameterImportWorkSchema, PerEnvironment: true},
 		{Version: 85, Name: "已有主机的软件安装格式", DDL: `ALTER TABLE relay_releases ADD COLUMN package_format text NOT NULL DEFAULT '' CHECK (package_format IN ('','executable','elasticsearch-tar'))`, PerEnvironment: false},
-		{Version: 86, Name: "已有主机首次接入凭据与回执", DDL: node.NodeEnrollmentSchema, PerEnvironment: false},
+		{Version: 86, Name: "已有主机首次接入凭据与回执", DDL: enroll.NodeEnrollmentSchema, PerEnvironment: false},
 		{Version: 87, Name: "已安装主机软件的服务生命周期和回执", DDL: node.InstalledServicesSchema, PerEnvironment: false},
 		{Version: 91, Name: "已登记 Salt 主控和 Minion 的授权范围", DDL: salt.SaltMinionBindingSchema, PerEnvironment: true},
-		{Version: 92, Name: "环境 Salt 文件分发及逐主机作业回执", DDL: node.SaltFileSchema, PerEnvironment: true},
+		{Version: 92, Name: "环境 Salt 文件分发及逐主机作业回执", DDL: saltjob.SaltFileSchema, PerEnvironment: true},
 		{Version: 93, Name: "环境 Salt 文件分发的目录创建和版本备份回执", DDL: node.SaltFileCreateParentsSchema, PerEnvironment: true},
 		{Version: ops.FoundationSaltJobSchemaVersion, Name: "基础文件分发的已登记 Salt 目标与原作业关联", DDL: ops.FoundationSaltJobSchema, PerEnvironment: true},
 		{Version: ops.FoundationSaltOpsSchemaVersion, Name: "基础运维 Salt 脚本执行、反向收集与原 Salt 作业回执", DDL: ops.FoundationSaltOpsSchema, PerEnvironment: true},

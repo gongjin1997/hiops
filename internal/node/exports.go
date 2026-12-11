@@ -64,19 +64,19 @@ func (s *Service) RunRegisteredBackup(ctx context.Context, backend *salt.SaltBac
 	return s.saltJobService().RunRegisteredBackup(ctx, backend, file, original, version, verifyOnly, reserve)
 }
 
-func (s *Service) ClaimSaltFile(ctx context.Context) (SaltFileWork, error) {
+func (s *Service) ClaimSaltFile(ctx context.Context) (saltjob.SaltFileWork, error) {
 	return s.saltJobService().ClaimSaltFile(ctx)
 }
 
-func (s *Service) CurrentSaltFileAuthority(ctx context.Context, w SaltFileWork) (RegisteredSaltFile, error) {
+func (s *Service) CurrentSaltFileAuthority(ctx context.Context, w saltjob.SaltFileWork) (RegisteredSaltFile, error) {
 	return s.saltJobService().CurrentSaltFileAuthority(ctx, w)
 }
 
-func (s *Service) RunSaltFileWork(ctx context.Context, w SaltFileWork) SaltFileOutcome {
+func (s *Service) RunSaltFileWork(ctx context.Context, w saltjob.SaltFileWork) SaltFileOutcome {
 	return s.saltJobService().RunSaltFileWork(ctx, w)
 }
 
-func (s *Service) FinishSaltFile(ctx context.Context, w SaltFileWork, out SaltFileOutcome) error {
+func (s *Service) FinishSaltFile(ctx context.Context, w saltjob.SaltFileWork, out SaltFileOutcome) error {
 	return s.saltJobService().FinishSaltFile(ctx, w, out)
 }
 

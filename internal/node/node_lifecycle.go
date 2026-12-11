@@ -10,7 +10,11 @@ import (
 	"net/http"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
+	"hiops/internal/node/enroll"
+	"hiops/internal/release"
+	"hiops/internal/store"
 )
 
 // The queue lives in the same schema as the node identity. A queued request
@@ -37,15 +41,15 @@ var errNodeLifecycleBusy = errors.New("节点已有待处理的服务动作")
 var errNodeLifecycleChanged = errors.New("原节点登记已变更，需要重新授权作业")
 var errNodeLifecycleAuthority = errors.New("本地服务控制需要当前环境管理员权限")
 
-func (s *Service) queueLegacyNodeAction(r *http.Request, action, hostname, address string) (string, bool, error) {
-	return s.queueNodeAction(r, action, hostname, address, "")
+func (s *Service) QueueLegacyNodeAction(r *http.Request, action, hostname, address string) (string, bool, error) {
+	return s.QueueNodeAction(r, action, hostname, address, "")
 }
 
-func (s *Service) queueNodeAction(r *http.Request, action, hostname, address, nodeID string) (string, bool, error) {
-	return s.queueCorrelatedNodeAction(r, action, hostname, address, nodeID, "")
+func (s *Service) QueueNodeAction(r *http.Request, action, hostname, address, nodeID string) (string, bool, error) {
+	return s.QueueCorrelatedNodeAction(r, action, hostname, address, nodeID, "")
 }
 
-func (s *Service) queueCorrelatedNodeAction(r *http.Request, action, hostname, address, nodeID, correlationID string) (string, bool, error) {
+func (s *Service) QueueCorrelatedNodeAction(r *http.Request, action, hostname, address, nodeID, correlationID string) (string, bool, error) {
 	if !agentproto.ValidLifecycleAction(action) || nodeID == "" && hostname == "" && address == "" {
 		return "", false, nil
 	}
@@ -56,7 +60,7 @@ func (s *Service) queueCorrelatedNodeAction(r *http.Request, action, hostname, a
 	if project == "" || app == "" || actor == "" {
 		return "", false, nil
 	}
-	if !validReleaseText(app, 128) {
+	if !release.ValidReleaseText(app, 128) {
 		return "", true, errors.New("本地服务应用标识无效")
 	}
 	tx, err := root.DB.BeginTx(ctx, nil)
@@ -64,7 +68,7 @@ func (s *Service) queueCorrelatedNodeAction(r *http.Request, action, hostname, a
 		return "", false, err
 	}
 	defer tx.Rollback()
-	if err := lockReleaseProject(ctx, tx, project); err != nil {
+	if err := store.LockReleaseProject(ctx, tx, project); err != nil {
 		return "", false, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id,environment,name,coalesce(address,''),token_hash,
@@ -146,7 +150,7 @@ WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active' FOR SHARE O
 	}
 	id := correlationID
 	if id == "" {
-		id = uid()
+		id = store.UID()
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO node_service_operations
  (id,project_id,node_id,application,environment,target_name,target_address,target_token_hash,actor,action,status)
@@ -160,7 +164,7 @@ WHERE m.project_id=$1 AND m.user_id=$2 AND u.account_status='active' FOR SHARE O
 	return id, true, nil
 }
 
-func nodeLifecycleInFlight(ctx context.Context, tx *sql.Tx, node string) (bool, error) {
+func NodeLifecycleInFlight(ctx context.Context, tx *sql.Tx, node string) (bool, error) {
 	if err := expireNodeLifecycle(ctx, tx, node); err != nil {
 		return false, err
 	}
@@ -184,19 +188,19 @@ func expireNodeLifecycle(ctx context.Context, tx *sql.Tx, node string) error {
 
 func (s *Service) claimNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	tx, agent, err := s.releaseAgentTransaction(ctx, r)
+	tx, agent, err := s.Release.ReleaseAgentTransaction(ctx, r)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer tx.Rollback()
 	if err = expireNodeLifecycle(ctx, tx, agent.ID); err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	lease, err := randomReleaseLease()
+	lease, err := release.RandomReleaseLease()
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	var request agentproto.LifecycleWork
@@ -210,15 +214,15 @@ func (s *Service) claimNodeLifecycle(w http.ResponseWriter, r *http.Request) {
    AND m.project_id=d.project_id AND m.user_id=d.actor AND m.role='admin'
    AND u.id=m.user_id AND u.account_status='active'
    AND NOT EXISTS(SELECT 1 FROM release_tasks t WHERE t.node_id=n.id AND t.status='running')
-   AND NOT EXISTS(SELECT 1 FROM node_agent_installs q WHERE q.node_id=n.id AND `+provisionInFlight+`)
- RETURNING d.id,d.action,d.application,d.environment`, agent.ID, agent.Project, releaseHash([]byte(lease))).
+   AND NOT EXISTS(SELECT 1 FROM node_agent_installs q WHERE q.node_id=n.id AND `+enroll.ProvisionInFlightClause+`)
+ RETURNING d.id,d.action,d.application,d.environment`, agent.ID, agent.Project, release.ReleaseHash([]byte(lease))).
 		Scan(&request.ID, &request.Action, &request.Application, &request.Environment)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	if err = tx.Commit(); err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	out := struct {
@@ -229,7 +233,7 @@ func (s *Service) claimNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 		out.Work = &request
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, out)
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func (s *Service) reportNodeLifecycle(w http.ResponseWriter, r *http.Request) {
@@ -238,13 +242,13 @@ func (s *Service) reportNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	var report agentproto.LifecycleResult
 	if decoder.Decode(&report) != nil || decoder.Decode(new(any)) != io.EOF ||
 		len(report.Lease) != 64 || len(report.State) > 32 || report.Success && report.Uncertain {
-		fail(w, http.StatusBadRequest, "本地服务回执无效")
+		httpx.Fail(w, http.StatusBadRequest, "本地服务回执无效")
 		return
 	}
 	ctx := r.Context()
-	tx, agent, err := s.releaseAgentTransaction(ctx, r)
+	tx, agent, err := s.Release.ReleaseAgentTransaction(ctx, r)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -260,28 +264,28 @@ func (s *Service) reportNodeLifecycle(w http.ResponseWriter, r *http.Request) {
  FOR UPDATE`, id, agent.ID, agent.Project).
 		Scan(&action, &hash, &status, &leaseActive, &installed)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (!installed && status != "leased" || !leaseActive ||
-		subtle.ConstantTimeCompare([]byte(hash), []byte(releaseHash([]byte(report.Lease)))) != 1) {
-		fail(w, http.StatusConflict, "本地服务动作已结束或租约无效")
+		subtle.ConstantTimeCompare([]byte(hash), []byte(release.ReleaseHash([]byte(report.Lease)))) != 1) {
+		httpx.Fail(w, http.StatusConflict, "本地服务动作已结束或租约无效")
 		return
 	}
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	if installed {
 		if err := finishInstalledService(ctx, tx, id, action, status, report); err != nil {
-			respondReleaseError(w, err)
+			httpx.RespondReleaseError(w, err)
 			return
 		}
 		if err := tx.Commit(); err != nil {
-			respondReleaseError(w, err)
+			httpx.RespondReleaseError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]bool{"accepted": true})
+		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"accepted": true})
 		return
 	}
 	if report.Health != "" || report.Reason != "" {
-		fail(w, http.StatusBadRequest, "本地服务回执无效")
+		httpx.Fail(w, http.StatusBadRequest, "本地服务回执无效")
 		return
 	}
 	state := ""
@@ -291,24 +295,24 @@ func (s *Service) reportNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	}
 	if report.Success {
 		if !agentproto.ValidLifecycleState(action, report.State) {
-			fail(w, http.StatusBadRequest, "本地服务回执状态无效")
+			httpx.Fail(w, http.StatusBadRequest, "本地服务回执状态无效")
 			return
 		}
 		state, end = report.State, "succeeded"
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE node_service_operations SET status=$2,observed_state=nullif($3,''),finished_at=clock_timestamp() WHERE id=$1`, id, end, state); err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	if err = tx.Commit(); err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"accepted": true})
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"accepted": true})
 }
 
 func (s *Service) submitNodeLifecycle(w http.ResponseWriter, r *http.Request) {
-	member, ok := s.project(w, r, "admin")
+	member, ok := s.IAM.Project(w, r, "admin")
 	if !ok {
 		return
 	}
@@ -319,33 +323,33 @@ func (s *Service) submitNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF ||
-		!validReleaseText(input.NodeID, 128) || !agentproto.ValidLifecycleAction(input.Action) {
-		fail(w, http.StatusBadRequest, "本地服务动作无效")
+		!release.ValidReleaseText(input.NodeID, 128) || !agentproto.ValidLifecycleAction(input.Action) {
+		httpx.Fail(w, http.StatusBadRequest, "本地服务动作无效")
 		return
 	}
 	project := r.PathValue("project")
 	application := project
-	if project == s.legacyProject() {
-		application = s.legacyAppID()
+	if project == s.LegacyProject() {
+		application = s.LegacyAppID()
 	}
 	trusted := r.Clone(r.Context())
 	trusted.Header.Set("userid", member.ID)
 	trusted.Header.Set("ops-appid", application)
-	id, matched, err := s.queueNodeAction(trusted, input.Action, "", "", input.NodeID)
+	id, matched, err := s.QueueNodeAction(trusted, input.Action, "", "", input.NodeID)
 	if err != nil {
-		fail(w, http.StatusConflict, "当前环境未能受理本地服务动作")
+		httpx.Fail(w, http.StatusConflict, "当前环境未能受理本地服务动作")
 		return
 	}
 	if !matched {
-		fail(w, http.StatusNotFound, "当前环境没有此登记节点")
+		httpx.Fail(w, http.StatusNotFound, "当前环境没有此登记节点")
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusAccepted, map[string]string{"id": id})
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]string{"id": id})
 }
 
 func (s *Service) readNodeLifecycle(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.project(w, r, "admin"); !ok {
+	if _, ok := s.IAM.Project(w, r, "admin"); !ok {
 		return
 	}
 	var action, status, node, app string
@@ -357,18 +361,18 @@ func (s *Service) readNodeLifecycle(w http.ResponseWriter, r *http.Request) {
  node_id,application,observed_state FROM node_service_operations WHERE project_id=$1 AND id=$2 AND installed_task_id IS NULL`, r.PathValue("project"), r.PathValue("id")).
 		Scan(&action, &status, &node, &app, &state)
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, http.StatusNotFound, "本地服务动作不存在")
+		httpx.Fail(w, http.StatusNotFound, "本地服务动作不存在")
 		return
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{"id": r.PathValue("id"), "action": action, "status": status, "nodeId": node, "application": app, "state": state})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"id": r.PathValue("id"), "action": action, "status": status, "nodeId": node, "application": app, "state": state})
 }
 
-func (s *Service) registerNodeLifecycle(mux *http.ServeMux) {
+func (s *Service) RegisterNodeLifecycle(mux *http.ServeMux) {
 	s.handleAgentRoute(mux, "POST", agentproto.LifecycleClaimPath, s.claimNodeLifecycle)
 	s.registerInstalledServices(mux)
 	s.handleAgentRoute(mux, "POST", agentproto.LifecycleResultPath+"{id}", s.reportNodeLifecycle)

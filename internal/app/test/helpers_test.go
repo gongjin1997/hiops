@@ -33,6 +33,9 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/keyring"
 	"hiops/internal/node"
+	"hiops/internal/node/enroll"
+	"hiops/internal/node/peerprobe"
+	"hiops/internal/node/saltjob"
 	"hiops/internal/ops"
 	"hiops/internal/release"
 	"hiops/internal/store"
@@ -54,16 +57,16 @@ const (
 	releaseSchema                    = release.ReleaseSchema
 	environmentSchema                = environment.EnvironmentSchema
 	systemEnvironmentSchema          = environment.SystemEnvironmentSchema
-	nodeEnrollmentSchema             = node.NodeEnrollmentSchema
+	nodeEnrollmentSchema             = enroll.NodeEnrollmentSchema
 	nodeLifecycleSchema              = node.NodeLifecycleSchema
 	installedServicesSchema          = node.InstalledServicesSchema
-	nodePeerProbeSchema              = node.NodePeerProbeSchema
-	nodeAgentInstallSchema           = node.NodeAgentInstallSchema
-	enrollmentPath                   = node.EnrollmentPath
-	nodeProvisionPath                = node.NodeProvisionPath
-	peerProbePermitPath              = node.PeerProbePermitPath
-	peerProbeStatusPath              = node.PeerProbeStatusPath
-	originalSaltAPI                  = node.OriginalSaltAPI
+	nodePeerProbeSchema              = peerprobe.NodePeerProbeSchema
+	nodeAgentInstallSchema           = enroll.NodeAgentInstallSchema
+	enrollmentPath                   = enroll.EnrollmentPath
+	nodeProvisionPath                = enroll.NodeProvisionPath
+	peerProbePermitPath              = peerprobe.PermitPath
+	peerProbeStatusPath              = peerprobe.StatusPath
+	originalSaltAPI                  = saltjob.OriginalSaltAPI
 	originalConnection               = node.OriginalConnection
 	installationAPI                  = upgrade.InstallationAPI
 	legacyRiskAPI                    = approval.LegacyRiskAPI
@@ -114,7 +117,7 @@ type (
 	scheduleInput             = flow.ScheduleInput
 	scheduleBinding           = flow.ScheduleBinding
 	scheduleOccurrence        = flow.ScheduleOccurrence
-	nodeEnrollmentInput       = node.NodeEnrollmentInput
+	nodeEnrollmentInput       = enroll.NodeEnrollmentInput
 	installedService          = node.InstalledService
 	installedServiceOperation = node.InstalledServiceOperation
 	installedServiceInput     = node.InstalledServiceInput

@@ -76,7 +76,7 @@ alias internal/iam/ldap 1
 alias internal/iam/menu 1
 alias internal/iam/sso 3
 alias internal/iam/token 2
-alias internal/node 35
+alias internal/node 10
 alias internal/node/enroll 7
 alias internal/node/peerprobe 3
 alias internal/node/saltjob 3
@@ -122,7 +122,7 @@ forwarder internal/iam/sso 17
 forwarder internal/iam/token 13
 forwarder internal/iam/totp 3
 forwarder internal/migrate/previous 1
-forwarder internal/node 68
+forwarder internal/node 26
 forwarder internal/node/enroll 32
 forwarder internal/node/peerprobe 15
 forwarder internal/node/saltjob 59
