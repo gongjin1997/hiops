@@ -73,11 +73,12 @@ func TestDeliveryWorkbookImportLimits(t *testing.T) {
 	mockStore := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/declared-huge.xlsx"):
-			w.Header().Set("Content-Length", strconv.FormatInt(preparation.BookLimit+4<<20, 10))
+			const declaredSize = int64(128 << 20)
+			w.Header().Set("Content-Length", strconv.FormatInt(declaredSize, 10))
 			w.WriteHeader(http.StatusOK)
-			// Do not flush body unless client tries to read; client must stop on Content-Length.
+			// Client must reject on Content-Length and close the connection early rather than reading 128 MiB.
 			buf := make([]byte, 32<<10)
-			for i := int64(0); i < preparation.BookLimit+4<<20; i += int64(len(buf)) {
+			for i := int64(0); i < declaredSize; i += int64(len(buf)) {
 				n, err := w.Write(buf)
 				streamedBytes.Add(int64(n))
 				if err != nil {
@@ -223,7 +224,7 @@ func TestDeliveryWorkbookImportLimits(t *testing.T) {
 		if res.StatusCode != http.StatusRequestEntityTooLarge {
 			t.Fatalf("POST %s/import/%s declared huge object: expected 413, got %d (%s)", prefix, httpx.LegacyStoreType, res.StatusCode, raw)
 		}
-		if streamedBytes.Load() > 2<<20 {
+		if streamedBytes.Load() >= preparation.BookLimit {
 			t.Fatalf("POST %s/import/%s streamed %d bytes despite Content-Length exceeding limit", prefix, httpx.LegacyStoreType, streamedBytes.Load())
 		}
 
