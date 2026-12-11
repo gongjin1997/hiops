@@ -20,6 +20,7 @@ import (
 	_ "github.com/lib/pq"
 	"hiops/internal/app"
 	"hiops/internal/conf"
+	"hiops/internal/migrate/previous"
 	"hiops/internal/software"
 	"hiops/internal/web"
 )
@@ -41,7 +42,19 @@ func Run(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("hiops "+mode, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var configPath string
+	var upgradeFromPrevious bool
+	var backupDir, previousEnvFile, previousYAMLFile, installedEnv, installedAppID, targetDBURLFile, runID string
 	fs.StringVar(&configPath, "config", "", "hiops.yaml 配置文件路径")
+	if mode == "migrate" {
+		fs.BoolVar(&upgradeFromPrevious, "upgrade-from-previous", false, "从上一代版本执行一次性升级迁移（方案 10.1）")
+		fs.StringVar(&backupDir, "backup-dir", "", "升级导出与报告输出目录（--upgrade-from-previous 必填）")
+		fs.StringVar(&previousEnvFile, "previous-env-file", "", "旧版本环境变量文件路径（导入连接配置与运行设置）")
+		fs.StringVar(&previousYAMLFile, "previous-config", "", "旧版本配置文件路径（可选，用于导入 transition 项）")
+		fs.StringVar(&installedEnv, "installed-env", "", "旧安装环境标识（未设置时默认为 main）")
+		fs.StringVar(&installedAppID, "installed-app-id", "", "旧安装应用标识（未设置时默认为 hiops）")
+		fs.StringVar(&targetDBURLFile, "target-db-url-file", "", "目标业务数据库连接串文件（每行一个 DSN，改名旧 sql_version 表）")
+		fs.StringVar(&runID, "run-id", "", "指定升级任务编号（用于断点续跑）")
+	}
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
@@ -101,6 +114,26 @@ func Run(args []string, stdout io.Writer) error {
 	startCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if mode == "migrate" {
+		if upgradeFromPrevious {
+			migCtx, migCancel := context.WithTimeout(ctx, 30*time.Minute)
+			defer migCancel()
+			rep, err := previous.Run(migCtx, db, previous.Options{
+				BackupDir:        backupDir,
+				PreviousEnvFile:  previousEnvFile,
+				PreviousYAMLFile: previousYAMLFile,
+				InstalledEnv:     firstString(installedEnv, options.LegacyProject),
+				InstalledAppID:   firstString(installedAppID, options.LegacyAppID),
+				CredentialKey:    sec.CredentialKey,
+				TargetDBURLFile:  targetDBURLFile,
+				RunID:            runID,
+			})
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(stdout, "升级迁移已完成（任务 %s，v125 审计分区耗时 %d ms，升级遗留 %d 条）\n报告 JSON：%s\n报告 HTML：%s\n",
+				rep.RunID, rep.V125AuditPartitionMs, len(rep.Leftovers), rep.JSONReportPath, rep.HTMLReportPath)
+			return nil
+		}
 		if err := app.MigrateSchema(startCtx, db, options.LegacyProject); err != nil {
 			return err
 		}
@@ -167,6 +200,15 @@ func Run(args []string, stdout io.Writer) error {
 		return err
 	}
 	return nil
+}
+
+func firstString(values ...string) string {
+	for _, v := range values {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 // Stop every loop before releasing its database and temporary files.
