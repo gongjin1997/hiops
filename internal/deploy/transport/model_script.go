@@ -16,12 +16,14 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/approval"
 	deploy "hiops/internal/deploy/contract"
+	"hiops/internal/httpx"
 	"hiops/internal/ops"
+	"hiops/internal/store"
 )
 
 const modelScriptFingerprintPrefix = "model-script-v1/"
 
-func (s *Service) modelScriptTransport() deploy.ModelScriptTransport {
+func (s *Service) ModelScriptTransport() deploy.ModelScriptTransport {
 	return deploy.ModelScriptTransport{
 		Bind:    s.bindModelScriptNodes,
 		Approve: s.approveModelScript,
@@ -41,19 +43,19 @@ func (s *Service) bindModelScriptNodes(ctx context.Context, tx *sql.Tx, env, app
 }
 
 func (s *Service) approveModelScript(r *http.Request, tx *sql.Tx, env, app, actor string) (string, error) {
-	if env != s.legacyProject() || app != s.legacyAppID() || actor == "" {
+	if env != s.LegacyProject() || app != s.LegacyAppID() || actor == "" {
 		return "", deploy.IACScriptRejection("原请求与模型脚本审批范围不符")
 	}
 	// Check both template.script (primary policy for template script steps) and command.run (legacy fallback).
 	requiredOp := ""
-	if enabled, err := readRiskPolicy(context.Background(), tx, env, approval.RiskTemplateScript); err != nil {
+	if enabled, err := approval.ReadRiskPolicy(context.Background(), tx, env, approval.RiskTemplateScript); err != nil {
 		return "", err
 	} else if enabled {
 		requiredOp = approval.RiskTemplateScript
-	} else if enabled, err := readRiskPolicy(context.Background(), tx, env, riskRunScript); err != nil {
+	} else if enabled, err := approval.ReadRiskPolicy(context.Background(), tx, env, approval.RiskRunScript); err != nil {
 		return "", err
 	} else if enabled {
-		requiredOp = riskRunScript
+		requiredOp = approval.RiskRunScript
 	}
 	if requiredOp == "" {
 		return "", nil
@@ -64,8 +66,8 @@ func (s *Service) approveModelScript(r *http.Request, tx *sql.Tx, env, app, acto
 	if r.Header.Get("userid") != actor || r.PathValue("project") != env {
 		return "", deploy.IACScriptRejection("原请求与模型脚本审批范围不符")
 	}
-	id, err := consumeOperationRisk(r, tx, actor, env, requiredOp, app)
-	var denied *releaseError
+	id, err := approval.ConsumeOperationRisk(r, tx, actor, env, requiredOp, app)
+	var denied *httpx.ReleaseError
 	if errors.As(err, &denied) {
 		return "", deploy.IACScriptRejection(denied.Message)
 	}
@@ -73,11 +75,11 @@ func (s *Service) approveModelScript(r *http.Request, tx *sql.Tx, env, app, acto
 }
 
 func modelScriptRiskAllowed(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder) (bool, error) {
-	tplEnabled, err := readRiskPolicy(ctx, tx, order.Environment, approval.RiskTemplateScript)
+	tplEnabled, err := approval.ReadRiskPolicy(ctx, tx, order.Environment, approval.RiskTemplateScript)
 	if err != nil {
 		return false, err
 	}
-	cmdEnabled, err := readRiskPolicy(ctx, tx, order.Environment, riskRunScript)
+	cmdEnabled, err := approval.ReadRiskPolicy(ctx, tx, order.Environment, approval.RiskRunScript)
 	if err != nil {
 		return false, err
 	}
@@ -92,7 +94,7 @@ func modelScriptRiskAllowed(ctx context.Context, tx *sql.Tx, order deploy.ModelS
  WHERE id=$1 AND project_id=$2 AND requester=$3
    AND operation IN ($4, 'command.run', $5)
    AND ($6='' OR resource=$6) AND status='approved'
-   AND consumed_at IS NOT NULL AND consumed_at<expires_at)`, order.RiskApproval, order.Environment, order.Actor, approval.RiskTemplateScript, riskRunScript, order.App).Scan(&matched)
+   AND consumed_at IS NOT NULL AND consumed_at<expires_at)`, order.RiskApproval, order.Environment, order.Actor, approval.RiskTemplateScript, approval.RiskRunScript, order.App).Scan(&matched)
 	return matched, err
 }
 
@@ -140,7 +142,7 @@ func modelScriptBuiltinCheck(order deploy.ModelScriptOrder) string {
 }
 
 func (s *Service) authorizeModelScriptContent(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder) (bool, error) {
-	if err := checkBasicScriptRules(ctx, tx, order.Script); err != nil {
+	if err := ops.CheckBasicScriptRules(ctx, tx, order.Script); err != nil {
 		return false, deploy.IACScriptRejection(err.Error())
 	}
 	if modelScriptBuiltinCheck(order) != "" {
@@ -176,17 +178,17 @@ func (s *Service) verifyModelScript(ctx context.Context, tx *sql.Tx, order deplo
 		return false, err
 	}
 	if order.Dictionary {
-		if allowed, err := s.authorizeDeploymentDictionary(ctx, tx, order.Actor); err != nil || !allowed {
+		if allowed, err := s.AuthorizeDeploymentDictionary(ctx, tx, order.Actor); err != nil || !allowed {
 			return false, err
 		}
 	}
 	if order.Global {
-		if allowed, err := s.authorizeParameterDefaults(ctx, tx, order.Actor); err != nil || !allowed {
+		if allowed, err := s.AuthorizeParameterDefaults(ctx, tx, order.Actor); err != nil || !allowed {
 			return false, err
 		}
 	}
 	if order.ProtectedDefaults {
-		if allowed, err := s.authorizeProtectedParameterDefaults(ctx, tx, order.Actor); err != nil || !allowed {
+		if allowed, err := s.AuthorizeProtectedParameterDefaults(ctx, tx, order.Actor); err != nil || !allowed {
 			return false, err
 		}
 	}
@@ -247,13 +249,13 @@ func (s *Service) queueModelScript(ctx context.Context, tx *sql.Tx, order deploy
 		return nil, err
 	}
 	mode := 0
-	in := basicJobInput{Type: "runscript", Timeout: order.Timeout, Mode: &mode}
+	in := ops.BasicJobInput{Type: "runscript", Timeout: order.Timeout, Mode: &mode}
 	for _, host := range order.Hosts {
-		in.Servers = append(in.Servers, basicServer{HostName: host, Address: order.Nodes[host].Address})
+		in.Servers = append(in.Servers, ops.BasicServer{HostName: host, Address: order.Nodes[host].Address})
 	}
-	receipts, err := s.opsService().DispatchBasicJobTx(ctx, tx, order.Environment, order.App, order.Actor, order.ID, "runscript", in, work, true)
+	receipts, err := s.OpsService().DispatchBasicJobTx(ctx, tx, order.Environment, order.App, order.Actor, order.ID, "runscript", in, work, true)
 	if err != nil {
-		var rejected *releaseError
+		var rejected *httpx.ReleaseError
 		if errors.As(err, &rejected) {
 			return nil, deploy.IACScriptRejection(rejected.Message)
 		}
@@ -272,7 +274,7 @@ func (s *Service) queueModelScript(ctx context.Context, tx *sql.Tx, order deploy
 
 func (s *Service) observeModelScript(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder, leases map[string]string) (map[string]deploy.ModelScriptObservation, error) {
 	denied := deploy.IACScriptRejection("模型脚本回执归属或租约不符")
-	if !validModelScriptOrder(order) || order.Environment != s.legacyProject() || order.App != s.legacyAppID() || len(leases) != len(order.Hosts) {
+	if !validModelScriptOrder(order) || order.Environment != s.LegacyProject() || order.App != s.LegacyAppID() || len(leases) != len(order.Hosts) {
 		return nil, denied
 	}
 	allowed, err := s.verifyModelScript(ctx, tx, order)
@@ -292,7 +294,7 @@ func (s *Service) observeModelScript(ctx context.Context, tx *sql.Tx, order depl
 	defer rows.Close()
 	type scriptRow struct {
 		id, host, status, transport string
-		node                        basicNodeIdentity
+		node                        ops.BasicNodeIdentity
 		receipt                     []byte
 		finished                    sql.NullTime
 		current                     bool
@@ -318,7 +320,7 @@ func (s *Service) observeModelScript(ctx context.Context, tx *sql.Tx, order depl
 		id, host, status, transport, node, receipt, finished, current := r.id, r.host, r.status, r.transport, r.node, r.receipt, r.finished, r.current
 		expected, ok := order.Nodes[host]
 		if transport == "salt" {
-			saltFound, e := s.saltIACNodes(ctx, tx, order.Environment, order.App, order.Actor, []string{host})
+			saltFound, e := s.SaltIACNodes(ctx, tx, order.Environment, order.App, order.Actor, []string{host})
 			if e != nil {
 				return nil, e
 			}
@@ -327,7 +329,7 @@ func (s *Service) observeModelScript(ctx context.Context, tx *sql.Tx, order depl
 			}
 			current = len(saltFound) == 1 && saltFound[host] == expected
 		} else {
-			wantBinding := tokenDigest(strings.Join([]string{node.Project(), node.App(), node.ID(), node.Name(), node.Address(), node.Env(), node.Hash()}, "\x00"))
+			wantBinding := store.TokenDigest(strings.Join([]string{node.Project(), node.App(), node.ID(), node.Name(), node.Address(), node.Env(), node.Hash()}, "\x00"))
 			if id == "" || leases[host] != id || !ok || expected.Address != node.Address() || expected.Binding != wantBinding {
 				return nil, denied
 			}
@@ -363,7 +365,7 @@ func (s *Service) observeModelScript(ctx context.Context, tx *sql.Tx, order depl
 }
 
 func (s *Service) cancelModelScript(ctx context.Context, tx *sql.Tx, order deploy.ModelScriptOrder) error {
-	if !validModelScriptOrder(order) || order.Environment != s.legacyProject() || order.App != s.legacyAppID() {
+	if !validModelScriptOrder(order) || order.Environment != s.LegacyProject() || order.App != s.LegacyAppID() {
 		return deploy.IACScriptRejection("模型脚本取消范围无效")
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE ops_basic_targets SET status='canceled',finished_at=clock_timestamp()
@@ -375,5 +377,5 @@ func (s *Service) cancelModelScript(ctx context.Context, tx *sql.Tx, order deplo
 	if err != nil || changed == 0 {
 		return err
 	}
-	return refreshBasicJob(ctx, tx, order.ID)
+	return ops.RefreshBasicJob(ctx, tx, order.ID)
 }

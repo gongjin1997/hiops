@@ -16,18 +16,22 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/approval"
 	"hiops/internal/configcenter"
+	"hiops/internal/delivery/engineering"
 	deploy "hiops/internal/deploy/contract"
+	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 	"hiops/internal/ops"
+	"hiops/internal/store"
 )
 
 const stackConfigFileAction = deploy.StackStatusDeployPath
 
-func (s *Service) modelFileTransport() deploy.ModelFileTransport {
+func (s *Service) ModelFileTransport() deploy.ModelFileTransport {
 	return deploy.ModelFileTransport{
 		Bind: s.bindModelFileNodes, Queue: s.queueModelFile, Observe: s.observeModelFile,
-		Cancel: s.cancelModelFile, Approve: s.approveModelFile,
+		Cancel: s.cancelModelFile, Approve: s.ApproveModelFile,
 	}
 }
 
@@ -35,17 +39,17 @@ func modelFileAction(action string) bool {
 	switch action {
 	case deploy.DeployPrefix + "/deployApp",
 		deploy.GroupPrefix + "/deploy",
-		engineeringServiceAPI + "/retry",
-		engineeringServiceAPI + "/retry/batch",
-		engineeringServiceAPI + "/dialingstart",
-		engineeringServiceAPI + "/dialingtest",
-		engineeringServiceAPI + "/dialingtest/all",
+		engineering.EngineeringServiceAPI + "/retry",
+		engineering.EngineeringServiceAPI + "/retry/batch",
+		engineering.EngineeringServiceAPI + "/dialingstart",
+		engineering.EngineeringServiceAPI + "/dialingtest",
+		engineering.EngineeringServiceAPI + "/dialingtest/all",
 		stackConfigFileAction:
 		return true
 	}
 	for _, stage := range []string{"deploy", "start", "test"} {
 		for _, kind := range []string{"single", "batch"} {
-			if action == engineeringAPI+"/start/"+stage+"/"+kind {
+			if action == engineering.EngineeringAPI+"/start/"+stage+"/"+kind {
 				return true
 			}
 		}
@@ -54,21 +58,21 @@ func modelFileAction(action string) bool {
 }
 
 func (s *Service) modelFileScope(env string) *Service {
-	if s.legacyProject() == env || s.ScopeForEnvironment == nil {
+	if s.LegacyProject() == env || s.ScopeForEnvironment == nil {
 		return s
 	}
 	return s.ScopeForEnvironment(env)
 }
 
 func (s *Service) allowedModelFileAction(ctx context.Context, tx *sql.Tx, env, app, actor, action string) (bool, error) {
-	if env != s.legacyProject() || app != s.legacyAppID() || actor == "" || !modelFileAction(action) {
+	if env != s.LegacyProject() || app != s.LegacyAppID() || actor == "" || !modelFileAction(action) {
 		return false, nil
 	}
-	allowed, err := s.authorizeIACRoute(ctx, tx, actor, action)
+	allowed, err := s.AuthorizeIACRoute(ctx, tx, actor, action)
 	if err != nil || !allowed {
 		return false, err
 	}
-	return s.authorizeIACComponent(ctx, tx, actor)
+	return s.AuthorizeIACComponent(ctx, tx, actor)
 }
 
 func (s *Service) bindModelFileNodes(ctx context.Context, tx *sql.Tx, env, app, actor, action string, hosts []string) (map[string]deploy.IACNode, error) {
@@ -84,7 +88,7 @@ func (s *Service) bindModelFileNodes(ctx context.Context, tx *sql.Tx, env, app, 
 }
 
 func (s *Service) resolveModelFileNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, allowSalt bool, hosts []string) (native, salt, merged map[string]deploy.IACNode, err error) {
-	native, err = readRegisteredIACNodes(ctx, tx, env, app, actor, hosts, true)
+	native, err = ReadRegisteredIACNodes(ctx, tx, env, app, actor, hosts, true)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -98,7 +102,7 @@ func (s *Service) resolveModelFileNodes(ctx context.Context, tx *sql.Tx, env, ap
 	native = make(map[string]deploy.IACNode, len(hosts))
 	salt = make(map[string]deploy.IACNode, len(hosts))
 	for _, host := range hosts {
-		one, e := readRegisteredIACNodes(ctx, tx, env, app, actor, []string{host}, true)
+		one, e := ReadRegisteredIACNodes(ctx, tx, env, app, actor, []string{host}, true)
 		if e != nil {
 			return nil, nil, nil, e
 		}
@@ -107,7 +111,7 @@ func (s *Service) resolveModelFileNodes(ctx context.Context, tx *sql.Tx, env, ap
 			merged[host] = one[host]
 			continue
 		}
-		sOne, e := s.saltIACNodes(ctx, tx, env, app, actor, []string{host})
+		sOne, e := s.SaltIACNodes(ctx, tx, env, app, actor, []string{host})
 		if e != nil {
 			return nil, nil, nil, e
 		}
@@ -120,12 +124,12 @@ func (s *Service) resolveModelFileNodes(ctx context.Context, tx *sql.Tx, env, ap
 	return native, salt, merged, nil
 }
 
-func (s *Service) approveModelFile(r *http.Request, tx *sql.Tx, env, app, actor string) (string, error) {
-	if env != s.legacyProject() || app != s.legacyAppID() || actor == "" {
+func (s *Service) ApproveModelFile(r *http.Request, tx *sql.Tx, env, app, actor string) (string, error) {
+	if env != s.LegacyProject() || app != s.LegacyAppID() || actor == "" {
 		return "", deploy.IACScriptRejection("原请求与模型文件审批范围不符")
 	}
 	if r == nil {
-		enabled, err := readRiskPolicy(context.Background(), tx, env, riskSendFile)
+		enabled, err := approval.ReadRiskPolicy(context.Background(), tx, env, approval.RiskSendFile)
 		if err != nil || !enabled {
 			return "", err
 		}
@@ -134,16 +138,16 @@ func (s *Service) approveModelFile(r *http.Request, tx *sql.Tx, env, app, actor 
 	if r.Header.Get("userid") != actor || r.PathValue("project") != env {
 		return "", deploy.IACScriptRejection("原请求与模型文件审批范围不符")
 	}
-	id, err := consumeOperationRisk(r, tx, actor, env, riskSendFile, app)
-	var denied *releaseError
+	id, err := approval.ConsumeOperationRisk(r, tx, actor, env, approval.RiskSendFile, app)
+	var denied *httpx.ReleaseError
 	if errors.As(err, &denied) {
 		return "", deploy.IACScriptRejection(denied.Message)
 	}
 	return id, err
 }
 
-func modelFileRiskAllowed(ctx context.Context, tx *sql.Tx, order deploy.ModelFileOrder) (bool, error) {
-	enabled, err := readRiskPolicy(ctx, tx, order.Environment, riskSendFile)
+func ModelFileRiskAllowed(ctx context.Context, tx *sql.Tx, order deploy.ModelFileOrder) (bool, error) {
+	enabled, err := approval.ReadRiskPolicy(ctx, tx, order.Environment, approval.RiskSendFile)
 	if err != nil || !enabled {
 		return !enabled, err
 	}
@@ -153,11 +157,11 @@ func modelFileRiskAllowed(ctx context.Context, tx *sql.Tx, order deploy.ModelFil
 	var matched bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM approval_risk_orders
  WHERE id=$1 AND project_id=$2 AND requester=$3 AND operation IN ($4, 'file.dispatch') AND ($5='' OR resource=$5) AND status='approved'
- AND consumed_at IS NOT NULL AND consumed_at<expires_at)`, order.RiskApproval, order.Environment, order.Actor, riskSendFile, order.App).Scan(&matched)
+ AND consumed_at IS NOT NULL AND consumed_at<expires_at)`, order.RiskApproval, order.Environment, order.Actor, approval.RiskSendFile, order.App).Scan(&matched)
 	return matched, err
 }
 
-func validModelFileOrder(order deploy.ModelFileOrder) bool {
+func ValidModelFileOrder(order deploy.ModelFileOrder) bool {
 	id, ok := strings.CutPrefix(order.ID, deploy.ModelFileTransportPrefix)
 	raw, err := hex.DecodeString(id)
 	if !ok || err != nil || len(raw) != 16 || strings.ToLower(id) != id || order.Deadline.IsZero() ||
@@ -188,9 +192,9 @@ func modelFileFingerprint(order deploy.ModelFileOrder) (string, []byte, error) {
 		return "", nil, err
 	}
 	sum := sha256.Sum256(raw)
-	prefix := modelFileFingerprintPrefix
+	prefix := ops.ModelFileFingerprintPrefix
 	if order.StackConfig != nil {
-		prefix = stackConfigFileFingerprintPrefix
+		prefix = ops.StackConfigFileFingerprintPrefix
 	}
 	return prefix + hex.EncodeToString(sum[:]), raw, nil
 }
@@ -204,26 +208,26 @@ func (s *Service) verifyModelFile(ctx context.Context, tx *sql.Tx, order deploy.
 		return false, err
 	}
 	if order.Dictionary {
-		if allowed, err := s.authorizeDeploymentDictionary(ctx, tx, order.Actor); err != nil || !allowed {
+		if allowed, err := s.AuthorizeDeploymentDictionary(ctx, tx, order.Actor); err != nil || !allowed {
 			return false, err
 		}
 	}
 	if order.Global {
-		if allowed, err := s.authorizeParameterDefaults(ctx, tx, order.Actor); err != nil || !allowed {
+		if allowed, err := s.AuthorizeParameterDefaults(ctx, tx, order.Actor); err != nil || !allowed {
 			return false, err
 		}
 	}
 	if order.ProtectedDefaults {
-		if allowed, err := s.authorizeProtectedParameterDefaults(ctx, tx, order.Actor); err != nil || !allowed {
+		if allowed, err := s.AuthorizeProtectedParameterDefaults(ctx, tx, order.Actor); err != nil || !allowed {
 			return false, err
 		}
 	}
-	return modelFileRiskAllowed(ctx, tx, order)
+	return ModelFileRiskAllowed(ctx, tx, order)
 }
 
 func (s *Service) queueModelFile(ctx context.Context, tx *sql.Tx, order deploy.ModelFileOrder) (map[string]string, error) {
 	denied := deploy.IACScriptRejection("模型文件登记、审批、节点或部署授权已无效")
-	if !validModelFileOrder(order) || !time.Now().Before(order.Deadline) {
+	if !ValidModelFileOrder(order) || !time.Now().Before(order.Deadline) {
 		return nil, denied
 	}
 	allowed, err := s.verifyModelFile(ctx, tx, order)
@@ -267,7 +271,7 @@ func (s *Service) queueModelFile(ctx context.Context, tx *sql.Tx, order deploy.M
 		}
 		name, message = "堆栈配置文件投递", "已核验登记的配置版本，等待节点领取"
 	}
-	work := iacFileWork(order.IACFileHandoff)
+	work := ops.IACFileWork(order.IACFileHandoff)
 	wire, err := json.Marshal(work)
 	if err != nil {
 		return nil, err
@@ -289,13 +293,13 @@ func (s *Service) queueModelFile(ctx context.Context, tx *sql.Tx, order deploy.M
 		return nil, err
 	}
 	mode := 0
-	in := basicJobInput{Type: "sendfile", Timeout: order.Timeout, Mode: &mode}
+	in := ops.BasicJobInput{Type: "sendfile", Timeout: order.Timeout, Mode: &mode}
 	for _, host := range order.Hosts {
-		in.Servers = append(in.Servers, basicServer{HostName: host, Address: order.Nodes[host].Address})
+		in.Servers = append(in.Servers, ops.BasicServer{HostName: host, Address: order.Nodes[host].Address})
 	}
-	receipts, err := s.opsService().DispatchBasicJobTx(ctx, tx, order.Environment, order.App, order.Actor, order.ID, "sendfile", in, work, order.StackConfig == nil)
+	receipts, err := s.OpsService().DispatchBasicJobTx(ctx, tx, order.Environment, order.App, order.Actor, order.ID, "sendfile", in, work, order.StackConfig == nil)
 	if err != nil {
-		var invalid *releaseError
+		var invalid *httpx.ReleaseError
 		if errors.As(err, &invalid) {
 			return nil, denied
 		}
@@ -333,7 +337,7 @@ func modelFileJob(ctx context.Context, tx *sql.Tx, order deploy.ModelFileOrder, 
 
 func (s *Service) observeModelFile(ctx context.Context, tx *sql.Tx, order deploy.ModelFileOrder, leases map[string]string) (map[string]deploy.ModelFileObservation, error) {
 	denied := deploy.IACScriptRejection("模型文件回执归属或租约不符")
-	if !validModelFileOrder(order) || order.Environment != s.legacyProject() || order.App != s.legacyAppID() || len(leases) != len(order.Hosts) {
+	if !ValidModelFileOrder(order) || order.Environment != s.LegacyProject() || order.App != s.LegacyAppID() || len(leases) != len(order.Hosts) {
 		return nil, denied
 	}
 	allowed, err := s.verifyModelFile(ctx, tx, order)
@@ -364,7 +368,7 @@ func (s *Service) observeModelFile(ctx context.Context, tx *sql.Tx, order deploy
 	defer rows.Close()
 	type fileRow struct {
 		id, host, status, transport string
-		node                        basicNodeIdentity
+		node                        ops.BasicNodeIdentity
 		receipt                     []byte
 		finished                    sql.NullTime
 		current                     bool
@@ -389,7 +393,7 @@ func (s *Service) observeModelFile(ctx context.Context, tx *sql.Tx, order deploy
 	for _, r := range scanned {
 		id, host, status, transport, node, receipt, finished, current := r.id, r.host, r.status, r.transport, r.node, r.receipt, r.finished, r.current
 		if transport == "salt" {
-			saltFound, e := s.saltIACNodes(ctx, tx, order.Environment, order.App, order.Actor, []string{host})
+			saltFound, e := s.SaltIACNodes(ctx, tx, order.Environment, order.App, order.Actor, []string{host})
 			if e != nil {
 				return nil, e
 			}
@@ -429,7 +433,7 @@ func (s *Service) observeModelFile(ctx context.Context, tx *sql.Tx, order deploy
 }
 
 func (s *Service) cancelModelFile(ctx context.Context, tx *sql.Tx, order deploy.ModelFileOrder) error {
-	if !validModelFileOrder(order) || order.Environment != s.legacyProject() || order.App != s.legacyAppID() {
+	if !ValidModelFileOrder(order) || order.Environment != s.LegacyProject() || order.App != s.LegacyAppID() {
 		return deploy.IACScriptRejection("模型文件取消范围无效")
 	}
 	fp, _, err := modelFileFingerprint(order)
@@ -449,16 +453,16 @@ func (s *Service) cancelModelFile(ctx context.Context, tx *sql.Tx, order deploy.
 	if err != nil || changed == 0 {
 		return err
 	}
-	return refreshBasicJob(ctx, tx, order.ID)
+	return ops.RefreshBasicJob(ctx, tx, order.ID)
 }
 
-func modelFileNodeMatches(order deploy.ModelFileOrder, node basicNodeIdentity) bool {
+func modelFileNodeMatches(order deploy.ModelFileOrder, node ops.BasicNodeIdentity) bool {
 	expected, ok := order.Nodes[node.Name()]
-	return ok && expected.Address == node.Address() && expected.Binding == tokenDigest(strings.Join(
+	return ok && expected.Address == node.Address() && expected.Binding == store.TokenDigest(strings.Join(
 		[]string{node.Project(), node.App(), node.ID(), node.Name(), node.Address(), node.Env(), node.Hash()}, "\x00"))
 }
 
-func readModelFileOrder(ctx context.Context, tx *sql.Tx, node basicNodeIdentity, job, fp, kind string) (deploy.ModelFileOrder, bool, error) {
+func readModelFileOrder(ctx context.Context, tx *sql.Tx, node ops.BasicNodeIdentity, job, fp, kind string) (deploy.ModelFileOrder, bool, error) {
 	var order deploy.ModelFileOrder
 	if kind != "sendfile" || !strings.HasPrefix(job, deploy.ModelFileTransportPrefix) || !hasModelFileFingerprint(fp) {
 		return order, false, nil
@@ -473,21 +477,21 @@ func readModelFileOrder(ctx context.Context, tx *sql.Tx, node basicNodeIdentity,
 	if err != nil {
 		return order, false, err
 	}
-	if json.Unmarshal(raw, &order) != nil || !validModelFileOrder(order) || order.ID != job || order.Environment != node.Project() || order.App != node.App() || !modelFileNodeMatches(order, node) {
+	if json.Unmarshal(raw, &order) != nil || !ValidModelFileOrder(order) || order.ID != job || order.Environment != node.Project() || order.App != node.App() || !modelFileNodeMatches(order, node) {
 		return order, false, nil
 	}
 	actual, _, err := modelFileFingerprint(order)
 	return order, err == nil && actual == fp, err
 }
 
-func (s *Service) allowModelFileHandoff(ctx context.Context, tx *sql.Tx, node basicNodeIdentity, job, fp, kind, target string, observation bool) (deploy.ModelFileOrder, bool, bool, error) {
+func (s *Service) AllowModelFileHandoff(ctx context.Context, tx *sql.Tx, node ops.BasicNodeIdentity, job, fp, kind, target string, observation bool) (deploy.ModelFileOrder, bool, bool, error) {
 	order, match, err := readModelFileOrder(ctx, tx, node, job, fp, kind)
 	if err != nil || !match {
 		return order, false, false, err
 	}
 	// A worker or membership edit may hold one of these locks while waiting on the queue.
 	// An agent returns a retryable result instead of waiting in the reverse lock order.
-	ok, err := tryStackStatusWriteLock(ctx, tx)
+	ok, err := ops.TryStackStatusWriteLock(ctx, tx)
 	if err != nil || !ok {
 		return order, false, !ok, err
 	}
@@ -529,14 +533,14 @@ func sealStackConfigSnapshot(ctx context.Context, tx *sql.Tx, order deploy.Model
 	if err != nil || !verifyStackConfigBytes(order, clear) {
 		return nil, denied
 	}
-	sealed, err := keyring.SealCredential(credentialKey, stackConfigSnapshotOwner(order, fingerprint), clear)
+	sealed, err := keyring.SealCredential(credentialKey, StackConfigSnapshotOwner(order, fingerprint), clear)
 	if err != nil {
 		return nil, deploy.IACScriptRejection("无法保护已受理的堆栈配置修订")
 	}
 	return sealed, nil
 }
 
-func stackConfigSnapshotOwner(order deploy.ModelFileOrder, fingerprint string) string {
+func StackConfigSnapshotOwner(order deploy.ModelFileOrder, fingerprint string) string {
 	return strings.Join([]string{"stack-config-snapshot-v1", order.Environment, order.App, order.ID, fingerprint}, "\x00")
 }
 
@@ -558,31 +562,31 @@ func openStackConfigSnapshot(ctx context.Context, tx *sql.Tx, order deploy.Model
  WHERE j.job=$1 AND j.deadline>clock_timestamp() AND j.payload IS NOT NULL AND octet_length(j.payload)<=$5
  FOR SHARE OF f,r`, order.ID, order.StackConfig.ConfigID, order.App, order.StackConfig.Revision, configcenter.MaxAppConfigBytes+64).Scan(&sealed)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", releaseConflict("堆栈配置快照已关闭")
+		return "", httpx.ReleaseConflict("堆栈配置快照已关闭")
 	}
 	if err != nil {
 		return "", err
 	}
-	clear, err := keyring.OpenCredential(credentialKey, stackConfigSnapshotOwner(order, fingerprint), sealed)
+	clear, err := keyring.OpenCredential(credentialKey, StackConfigSnapshotOwner(order, fingerprint), sealed)
 	if err != nil || !verifyStackConfigBytes(order, clear) {
-		return "", releaseConflict("堆栈配置快照无法核验")
+		return "", httpx.ReleaseConflict("堆栈配置快照无法核验")
 	}
 	return clear, nil
 }
 
-func (s *Service) sendModelFile(w http.ResponseWriter, r *http.Request, tx *sql.Tx, node basicNodeIdentity, claim basicClaim) {
+func (s *Service) SendModelFile(w http.ResponseWriter, r *http.Request, tx *sql.Tx, node ops.BasicNodeIdentity, claim ops.BasicClaim) {
 	ctx := r.Context()
-	order, allowed, busy, err := s.allowModelFileHandoff(ctx, tx, node, claim.Job(), claim.Fingerprint(), claim.Kind(), claim.ID(), false)
+	order, allowed, busy, err := s.AllowModelFileHandoff(ctx, tx, node, claim.Job(), claim.Fingerprint(), claim.Kind(), claim.ID(), false)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if busy {
-		fail(w, http.StatusServiceUnavailable, "模型文件下载暂缓")
+		httpx.Fail(w, http.StatusServiceUnavailable, "模型文件下载暂缓")
 		return
 	}
-	if !allowed || !time.Now().Before(claim.Deadline()) || !modelFileClaimMatches(claim, order) {
-		fail(w, http.StatusForbidden, "模型文件授权、登记或有效期已变更")
+	if !allowed || !time.Now().Before(claim.Deadline()) || !ops.ModelFileClaimMatches(claim, order) {
+		httpx.Fail(w, http.StatusForbidden, "模型文件授权、登记或有效期已变更")
 		return
 	}
 	var stackConfig string
@@ -590,20 +594,20 @@ func (s *Service) sendModelFile(w http.ResponseWriter, r *http.Request, tx *sql.
 		key := s.modelFileScope(node.Project()).CredentialKey
 		stackConfig, err = openStackConfigSnapshot(ctx, tx, order, claim.Fingerprint(), key)
 		if err != nil {
-			respondReleaseError(w, err)
+			httpx.RespondReleaseError(w, err)
 			return
 		}
 		if !time.Now().Before(claim.Deadline()) || ctx.Err() != nil {
-			fail(w, http.StatusConflict, "堆栈配置快照已过有效期")
+			httpx.Fail(w, http.StatusConflict, "堆栈配置快照已过有效期")
 			return
 		}
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE ops_basic_targets SET receipt='{"downloadAllowed":true}' WHERE id=$1 AND status='running'`, claim.ID()); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 
@@ -620,7 +624,7 @@ func (s *Service) sendModelFile(w http.ResponseWriter, r *http.Request, tx *sql.
 		// ciphertext under the lease before marking it eligible for a receipt.
 		if ctx.Err() != nil {
 			w.Header().Del("Content-Length")
-			fail(w, http.StatusConflict, "堆栈配置快照已过有效期")
+			httpx.Fail(w, http.StatusConflict, "堆栈配置快照已过有效期")
 			return
 		}
 		_, _ = io.WriteString(w, stackConfig)
@@ -631,7 +635,7 @@ func (s *Service) sendModelFile(w http.ResponseWriter, r *http.Request, tx *sql.
 		if err != nil {
 			if offset == 0 {
 				w.Header().Del("Content-Length")
-				respondReleaseError(w, err)
+				httpx.RespondReleaseError(w, err)
 			}
 			return
 		}
@@ -643,39 +647,39 @@ func (s *Service) sendModelFile(w http.ResponseWriter, r *http.Request, tx *sql.
 
 const modelFileChunkSize = 8 << 20
 
-func (s *Service) readModelFileChunk(r *http.Request, original basicClaim, offset int64) ([]byte, error) {
-	tx, node, err := s.basicAgentTx(r)
+func (s *Service) readModelFileChunk(r *http.Request, original ops.BasicClaim, offset int64) ([]byte, error) {
+	tx, node, err := s.BasicAgentTx(r)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	claim, err := loadBasicClaim(r, tx, node)
+	claim, err := ops.LoadBasicClaim(r, tx, node)
 	if err != nil {
 		return nil, err
 	}
 	if claim.Job() != original.Job() || claim.Fingerprint() != original.Fingerprint() || claim.Status() != "running" ||
 		claim.Digest() != original.Digest() || claim.Size() != original.Size() || !claim.Deadline().Equal(original.Deadline()) {
-		return nil, releaseConflict("模型文件待下载租约已变更")
+		return nil, httpx.ReleaseConflict("模型文件待下载租约已变更")
 	}
 	ctx := r.Context()
-	order, allowed, busy, err := s.allowModelFileHandoff(ctx, tx, node, claim.Job(), claim.Fingerprint(), claim.Kind(), claim.ID(), false)
+	order, allowed, busy, err := s.AllowModelFileHandoff(ctx, tx, node, claim.Job(), claim.Fingerprint(), claim.Kind(), claim.ID(), false)
 	if err != nil {
 		return nil, err
 	}
 	if busy {
-		return nil, &releaseError{Status: http.StatusServiceUnavailable, Message: "模型文件下载暂缓"}
+		return nil, &httpx.ReleaseError{Status: http.StatusServiceUnavailable, Message: "模型文件下载暂缓"}
 	}
-	if !allowed || !modelFileClaimMatches(claim, order) {
-		return nil, &releaseError{Status: http.StatusForbidden, Message: "模型文件授权、登记或有效期已变更"}
+	if !allowed || !ops.ModelFileClaimMatches(claim, order) {
+		return nil, &httpx.ReleaseError{Status: http.StatusForbidden, Message: "模型文件授权、登记或有效期已变更"}
 	}
 	if order.StackConfig != nil {
-		return nil, releaseConflict("堆栈配置快照须使用单块下载")
+		return nil, httpx.ReleaseConflict("堆栈配置快照须使用单块下载")
 	}
 	var chunk []byte
 	err = tx.QueryRowContext(ctx, `SELECT substring(payload FROM $2::integer FOR $3::integer) FROM ops_basic_jobs
  WHERE job=$1 AND deadline>clock_timestamp() AND payload IS NOT NULL`, claim.Job(), offset+1, modelFileChunkSize).Scan(&chunk)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, releaseConflict("模型文件快照已关闭")
+		return nil, httpx.ReleaseConflict("模型文件快照已关闭")
 	}
 	return chunk, err
 }

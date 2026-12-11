@@ -11,13 +11,18 @@ import (
 
 	"hiops/internal/cmdb"
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/delivery/engineering"
 	deploy "hiops/internal/deploy/contract"
+	"hiops/internal/httpx"
+	"hiops/internal/iam"
 	"hiops/internal/node/enroll"
+	"hiops/internal/release"
+	"hiops/internal/store"
 )
 
-func (s *Service) iacInstallMinionBackend() deploy.IACInstallMinionBackend {
+func (s *Service) IACInstallMinionBackend() deploy.IACInstallMinionBackend {
 	return deploy.IACInstallMinionBackend{
-		Observe: s.observeIACInstallMinion, AuthorizeModel: s.authorizeModelIACInstall,
+		Observe: s.ObserveIACInstallMinion, AuthorizeModel: s.authorizeModelIACInstall,
 		AdmitModel: s.admitModelIACInstall, ExpireModel: expireQueuedIACInstall,
 	}
 }
@@ -29,12 +34,12 @@ func (s *Service) iacInstallApp(project string) string {
 	return project
 }
 
-func validModelIACInstallAction(action string) bool {
+func ValidModelIACInstallAction(action string) bool {
 	switch action {
 	case deploy.DeployPrefix + "/deployApp", deploy.GroupPrefix + "/deploy":
 		return true
 	}
-	destination, ok := strings.CutPrefix(action, engineeringAPI+"/start/")
+	destination, ok := strings.CutPrefix(action, engineering.EngineeringAPI+"/start/")
 	if !ok {
 		return false
 	}
@@ -43,7 +48,7 @@ func validModelIACInstallAction(action string) bool {
 }
 
 func (s *Service) authorizeModelIACInstall(ctx context.Context, tx *sql.Tx, project, app, actor, originAction string) (bool, error) {
-	if project != s.legacyProject() || app != s.legacyAppID() || !validModelIACInstallAction(originAction) {
+	if project != s.LegacyProject() || app != s.LegacyAppID() || !ValidModelIACInstallAction(originAction) {
 		return false, nil
 	}
 	order := deploy.IACInstallOrder{Project: project, App: app, Actor: actor, Action: originAction}
@@ -56,17 +61,17 @@ func (s *Service) authorizeIACInstallActor(ctx context.Context, tx *sql.Tx, orde
 	if order.Project == "" || order.App != s.iacInstallApp(order.Project) || order.Actor == "" {
 		return false, nil
 	}
-	routes := []businessRoute{}
+	routes := []iam.BusinessRoute{}
 	if order.Action != "" {
-		if !validModelIACInstallAction(order.Action) {
+		if !ValidModelIACInstallAction(order.Action) {
 			return false, nil
 		}
-		routes = append(routes, businessRoute{Method: http.MethodPost, Path: order.Action})
+		routes = append(routes, iam.BusinessRoute{Method: http.MethodPost, Path: order.Action})
 	} else {
-		routes = append(routes, businessRoute{Method: http.MethodPost, Path: deploy.DeployPrefix + "/deployApp"})
+		routes = append(routes, iam.BusinessRoute{Method: http.MethodPost, Path: deploy.DeployPrefix + "/deployApp"})
 	}
 	query := `SELECT m.role FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id
- WHERE m.project_id=$1 AND m.user_id=$2 AND m.role='admin' AND ` + activeLocalAccount + `
+ WHERE m.project_id=$1 AND m.user_id=$2 AND m.role='admin' AND ` + iam.ActiveLocalAccount + `
  AND NOT EXISTS(SELECT 1 FROM iam_policy_env_bindings WHERE env=$1 AND NOT enabled)`
 	if stable {
 		query += " FOR SHARE OF u"
@@ -79,31 +84,31 @@ func (s *Service) authorizeIACInstallActor(ctx context.Context, tx *sql.Tx, orde
 	if err != nil {
 		return false, err
 	}
-	if err = allowDeploy(ctx, tx, order.Project, order.App, order.Actor); err != nil {
-		var denied *releaseError
+	if err = iam.AllowDeploy(ctx, tx, order.Project, order.App, order.Actor); err != nil {
+		var denied *httpx.ReleaseError
 		if errors.As(err, &denied) && denied.Status == http.StatusForbidden {
 			return false, nil
 		}
 		return false, err
 	}
-	return evaluateBusinessPolicy(ctx, tx, order.Project, role, order.Actor, routes, true)
+	return iam.EvaluateBusinessPolicy(ctx, tx, order.Project, role, order.Actor, routes, true)
 }
 
-func (s *Service) admitIACInstallMinion(r *http.Request, tx *sql.Tx, order deploy.IACInstallOrder,
+func (s *Service) AdmitIACInstallMinion(r *http.Request, tx *sql.Tx, order deploy.IACInstallOrder,
 	targets []deploy.IACInstallTarget) (deploy.IACInstallBinding, error) {
 	ctx := r.Context()
 	var binding deploy.IACInstallBinding
-	if hasIACInstallModelOrigin(order) || order.Project != s.legacyProject() || order.App != s.legacyAppID() || r.Header.Get("X-HiOPS-Role") != "admin" {
+	if hasIACInstallModelOrigin(order) || order.Project != s.LegacyProject() || order.App != s.LegacyAppID() || r.Header.Get("X-HiOPS-Role") != "admin" {
 		return binding, installMinionDenied
 	}
 	if err := cmdb.LockIACInstallCatalog(ctx, tx, order.App); err != nil {
 		return binding, err
 	}
-	if err := lockReleaseProject(ctx, tx, order.Project); err != nil {
+	if err := store.LockReleaseProject(ctx, tx, order.Project); err != nil {
 		return binding, err
 	}
 	if _, err := riskProjectSession(r, tx, order.Actor, order.Project, "admin"); err != nil {
-		var denied *releaseError
+		var denied *httpx.ReleaseError
 		if errors.As(err, &denied) {
 			return binding, installMinionDenied
 		}
@@ -115,14 +120,14 @@ func (s *Service) admitIACInstallMinion(r *http.Request, tx *sql.Tx, order deplo
 func (s *Service) admitModelIACInstall(ctx context.Context, tx *sql.Tx, order deploy.IACInstallOrder,
 	targets []deploy.IACInstallTarget) (deploy.IACInstallBinding, error) {
 	var binding deploy.IACInstallBinding
-	if order.Project != s.legacyProject() || order.App != s.legacyAppID() ||
-		!validModelIACInstallAction(order.Action) || order.ModelJob == "" || order.ModelTask == "" {
+	if order.Project != s.LegacyProject() || order.App != s.LegacyAppID() ||
+		!ValidModelIACInstallAction(order.Action) || order.ModelJob == "" || order.ModelTask == "" {
 		return binding, installMinionDenied
 	}
 	if err := cmdb.LockIACInstallCatalog(ctx, tx, order.App); err != nil {
 		return binding, err
 	}
-	if err := lockReleaseProject(ctx, tx, order.Project); err != nil {
+	if err := store.LockReleaseProject(ctx, tx, order.Project); err != nil {
 		return binding, err
 	}
 	return s.queueIACInstallMinion(ctx, tx, order, targets)
@@ -147,7 +152,7 @@ func (s *Service) queueIACInstallMinion(ctx context.Context, tx *sql.Tx, order d
 	}
 	binding.Master, binding.Assets = master, make(map[string]string, len(targets))
 	for _, target := range targets {
-		if !validIACInstallOrigin(order, target.ID) {
+		if !ValidIACInstallOrigin(order, target.ID) {
 			return binding, installMinionDenied
 		}
 		node, err := iacInstallNode(ctx, tx, order.Project, target)
@@ -164,8 +169,8 @@ func (s *Service) queueIACInstallMinion(ctx context.Context, tx *sql.Tx, order d
 		if err != nil {
 			return binding, err
 		}
-		if _, err := s.queueNodeProvisionTx(ctx, tx, order.Project, order.Actor, node, "install", "", target.ID); err != nil {
-			var rejected *releaseError
+		if _, err := s.QueueNodeProvisionTx(ctx, tx, order.Project, order.Actor, node, "install", "", target.ID); err != nil {
+			var rejected *httpx.ReleaseError
 			if errors.As(err, &rejected) {
 				return binding, deploy.IACInstallRejection(rejected.Message)
 			}
@@ -220,7 +225,7 @@ func iacInstallNode(ctx context.Context, tx *sql.Tx, project string, target depl
 	return id, rows.Err()
 }
 
-func isIACInstallProvision(id string) bool {
+func IsIACInstallProvision(id string) bool {
 	return strings.HasPrefix(id, deploy.IACInstallMinionIDPrefix) || strings.HasPrefix(id, deploy.ModelInstallIDPrefix)
 }
 
@@ -228,9 +233,9 @@ func hasIACInstallModelOrigin(order deploy.IACInstallOrder) bool {
 	return order.Action != "" || order.ModelJob != "" || order.ModelTask != ""
 }
 
-func validIACInstallOrigin(order deploy.IACInstallOrder, target string) bool {
+func ValidIACInstallOrigin(order deploy.IACInstallOrder, target string) bool {
 	if strings.HasPrefix(target, deploy.ModelInstallIDPrefix) {
-		return len(target) > len(deploy.ModelInstallIDPrefix) && validModelIACInstallAction(order.Action) &&
+		return len(target) > len(deploy.ModelInstallIDPrefix) && ValidModelIACInstallAction(order.Action) &&
 			order.ModelJob != "" && order.ModelTask != ""
 	}
 	return strings.HasPrefix(target, deploy.IACInstallMinionIDPrefix) &&
@@ -245,7 +250,7 @@ var (
 // The ordinary provision claim owns the project and node locks. Before a
 // native IaC lease leaves that transaction, verify its original environment,
 // principal, asset and deadline against that environment's business schema.
-func (s *Service) authorizeIACInstallClaim(ctx context.Context, tx *sql.Tx, agent releaseAgentIdentity, id string) (bool, bool, error) {
+func (s *Service) AuthorizeIACInstallClaim(ctx context.Context, tx *sql.Tx, agent release.ReleaseAgentIdentity, id string) (bool, bool, error) {
 	var order deploy.IACInstallOrder
 	expected := deploy.IACInstallTarget{ID: id}
 	order.Project, order.App = agent.Project, s.iacInstallApp(agent.Project)
@@ -271,7 +276,7 @@ func (s *Service) authorizeIACInstallClaim(ctx context.Context, tx *sql.Tx, agen
 			return err
 		}
 		order.Deadline, err = time.Parse(time.RFC3339Nano, deadline)
-		if err != nil || order.MasterBinding == "" || !validIACInstallOrigin(order, id) {
+		if err != nil || order.MasterBinding == "" || !ValidIACInstallOrigin(order, id) {
 			return sql.ErrNoRows
 		}
 		if strings.HasPrefix(id, deploy.ModelInstallIDPrefix) {
@@ -315,7 +320,7 @@ func (s *Service) authorizeIACInstallClaim(ctx context.Context, tx *sql.Tx, agen
 	var namespace string
 	err := tx.QueryRowContext(ctx, "SELECT namespace FROM env_storages WHERE environment_id=$1", agent.Project).Scan(&namespace)
 	if err == nil {
-		err = withEnvironmentTables(ctx, tx, namespace, load)
+		err = store.WithEnvironmentScope(ctx, tx, namespace, load)
 	}
 	if errors.Is(err, errIACInstallClaimExpired) {
 		return false, true, nil
@@ -341,15 +346,15 @@ func (s *Service) authorizeIACInstallClaim(ctx context.Context, tx *sql.Tx, agen
 	return node == agent.ID, false, err
 }
 
-func (s *Service) observeIACInstallMinion(ctx context.Context, tx *sql.Tx, order deploy.IACInstallOrder,
+func (s *Service) ObserveIACInstallMinion(ctx context.Context, tx *sql.Tx, order deploy.IACInstallOrder,
 	target deploy.IACInstallTarget) (string, error) {
-	if order.Project != s.legacyProject() || order.App != s.legacyAppID() || !validIACInstallOrigin(order, target.ID) {
+	if order.Project != s.LegacyProject() || order.App != s.LegacyAppID() || !ValidIACInstallOrigin(order, target.ID) {
 		return "invalid_binding", nil
 	}
 	if err := cmdb.LockIACInstallCatalog(ctx, tx, order.App); err != nil {
 		return "", err
 	}
-	if err := lockReleaseProject(ctx, tx, order.Project); err != nil {
+	if err := store.LockReleaseProject(ctx, tx, order.Project); err != nil {
 		return "", err
 	}
 	authorized, err := s.authorizeIACInstallActor(ctx, tx, order, true)
@@ -382,7 +387,7 @@ func (s *Service) observeIACInstallMinion(ctx context.Context, tx *sql.Tx, order
 	}
 	var state string
 	var current, expired, healthy bool
-	err = tx.QueryRowContext(ctx, `SELECT q.status,`+validProvisionTarget+`,clock_timestamp()>=$4 OR
+	err = tx.QueryRowContext(ctx, `SELECT q.status,`+enroll.ValidProvisionTarget+`,clock_timestamp()>=$4 OR
  (q.status='queued' AND q.created_at<clock_timestamp()-interval '15 minutes') OR
  (q.status='leased' AND q.lease_until<clock_timestamp()), q.status='succeeded'
  AND q.digest=q.observed_digest AND q.finished_at<=$4 AND EXISTS(

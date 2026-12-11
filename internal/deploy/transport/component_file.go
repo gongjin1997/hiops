@@ -12,24 +12,26 @@ import (
 
 	"hiops/internal/agentproto"
 	deploy "hiops/internal/deploy/contract"
+	"hiops/internal/ops"
+	"hiops/internal/store"
 )
 
-func (s *Service) nativeIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string) (map[string]deploy.IACNode, error) {
+func (s *Service) NativeIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string) (map[string]deploy.IACNode, error) {
 	return s.registeredIACNodes(ctx, tx, env, app, actor, names, true)
 }
 
 func (s *Service) registeredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string, native bool) (map[string]deploy.IACNode, error) {
-	if env != s.legacyProject() || app != s.legacyAppID() {
+	if env != s.LegacyProject() || app != s.LegacyAppID() {
 		return nil, nil
 	}
-	allowed, err := s.authorizeIACComponent(ctx, tx, actor)
+	allowed, err := s.AuthorizeIACComponent(ctx, tx, actor)
 	if err != nil || !allowed {
 		return nil, err
 	}
-	return readRegisteredIACNodes(ctx, tx, env, app, actor, names, native)
+	return ReadRegisteredIACNodes(ctx, tx, env, app, actor, names, native)
 }
 
-func readRegisteredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string, native bool) (map[string]deploy.IACNode, error) {
+func ReadRegisteredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string, native bool) (map[string]deploy.IACNode, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,''),environment,token_hash FROM node_agents WHERE project_id=$1 AND name=ANY($2)
  AND disabled_at IS NULL AND retired_at IS NULL AND token_hash<>'' AND ($3 OR EXISTS(SELECT 1 FROM iam_memberships WHERE project_id=$1 AND user_id=$4 AND role='admin'))
  AND NOT EXISTS(SELECT 1 FROM cmdb_inventory_assets a WHERE a.project_id=$1 AND a.node_id=node_agents.id AND a.retired_at IS NOT NULL)
@@ -48,7 +50,7 @@ func readRegisteredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor str
 		if _, duplicate := matched[name]; duplicate || (native && address == "") {
 			return nil, nil
 		}
-		matched[name] = deploy.IACNode{Address: address, Binding: tokenDigest(strings.Join([]string{env, app, id, name, address, zone, hash}, "\x00"))}
+		matched[name] = deploy.IACNode{Address: address, Binding: store.TokenDigest(strings.Join([]string{env, app, id, name, address, zone, hash}, "\x00"))}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -76,7 +78,7 @@ func storeStagedIACFile(ctx context.Context, tx *sql.Tx, id, digest string) erro
 	return nil
 }
 
-func queueIACBasicJob(ctx context.Context, tx *sql.Tx, plan deploy.IACAgentBatch, work agentproto.OperationWork, kind, name, message, fingerprint string, absoluteDeadline ...time.Time) (map[string]string, error) {
+func QueueIACBasicJob(ctx context.Context, tx *sql.Tx, plan deploy.IACAgentBatch, work agentproto.OperationWork, kind, name, message, fingerprint string, absoluteDeadline ...time.Time) (map[string]string, error) {
 	wire, err := json.Marshal(work)
 	if err != nil {
 		return nil, err
@@ -94,11 +96,11 @@ func queueIACBasicJob(ctx context.Context, tx *sql.Tx, plan deploy.IACAgentBatch
 		return nil, err
 	}
 	mode := 0
-	in := basicJobInput{Type: kind, Timeout: plan.Timeout, Mode: &mode}
+	in := ops.BasicJobInput{Type: kind, Timeout: plan.Timeout, Mode: &mode}
 	for _, name := range plan.Hosts {
-		in.Servers = append(in.Servers, basicServer{HostName: name, Address: plan.Nodes[name].Address})
+		in.Servers = append(in.Servers, ops.BasicServer{HostName: name, Address: plan.Nodes[name].Address})
 	}
-	if err = insertBasicTargets(ctx, tx, plan.Environment, plan.ID, in); err != nil {
+	if err = ops.InsertBasicTargets(ctx, tx, plan.Environment, plan.ID, in); err != nil {
 		return nil, err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_logs(id,job_oid,running_log,created_date,created_by)
@@ -125,15 +127,15 @@ func readIACBasicTargets(ctx context.Context, tx *sql.Tx, job string, count int)
 	return targets, rows.Err()
 }
 
-func (s *Service) authorizeIACComponent(ctx context.Context, tx *sql.Tx, actor string) (bool, error) {
-	return s.authorizeIACRoute(ctx, tx, actor, deploy.DeployPrefix+"/deployApp")
+func (s *Service) AuthorizeIACComponent(ctx context.Context, tx *sql.Tx, actor string) (bool, error) {
+	return s.AuthorizeIACRoute(ctx, tx, actor, deploy.DeployPrefix+"/deployApp")
 }
 
-func (s *Service) authorizeIACRoute(ctx context.Context, tx *sql.Tx, actor, route string) (bool, error) {
-	allowed, err := s.authorizeDeploymentAction(ctx, tx, actor, route, true)
+func (s *Service) AuthorizeIACRoute(ctx context.Context, tx *sql.Tx, actor, route string) (bool, error) {
+	allowed, err := s.AuthorizeDeploymentAction(ctx, tx, actor, route, true)
 	if err != nil || !allowed {
 		return false, err
 	}
-	err = tx.QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT 1 FROM iam_policy_env_bindings WHERE env=$1 AND NOT enabled)", s.legacyProject()).Scan(&allowed)
+	err = tx.QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT 1 FROM iam_policy_env_bindings WHERE env=$1 AND NOT enabled)", s.LegacyProject()).Scan(&allowed)
 	return allowed, err
 }

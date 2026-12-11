@@ -65,8 +65,7 @@ alias internal/delivery/engineering 1
 alias internal/delivery/kitting 1
 alias internal/delivery/wire 1
 alias internal/deploy/apicall 2
-alias internal/deploy/stackops 8
-alias internal/deploy/transport 20
+alias internal/deploy/transport 3
 alias internal/flow 1
 alias internal/httpx 2
 alias internal/iam/ldap 1
@@ -102,9 +101,8 @@ forwarder internal/delivery/wire 4
 forwarder internal/deploy 1
 forwarder internal/deploy/apicall 2
 forwarder internal/deploy/modelfile 1
-forwarder internal/deploy/stackops 23
+forwarder internal/deploy/stackops 1
 forwarder internal/deploy/step 1
-forwarder internal/deploy/transport 49
 forwarder internal/environment 1
 forwarder internal/exec 2
 forwarder internal/flow 3

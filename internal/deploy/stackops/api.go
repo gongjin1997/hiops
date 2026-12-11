@@ -18,11 +18,13 @@ import (
 	"hiops/internal/iam/perm"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
+	"hiops/internal/release"
+	"hiops/internal/store"
 )
 
 const stackCommandFingerprintPrefix = "stack-cmd-v1/"
 
-func (s *Service) registerStackOpsRoutes(m *http.ServeMux) {
+func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/deploy/templates/{templateId}/stack-ops", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getTemplateStackOps)
 	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{project}/deploy/templates/{templateId}/stack-ops", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.saveTemplateStackOps)
 	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/deploy/stacks/{stackId}/ops", Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getStackOpsView)
@@ -31,38 +33,38 @@ func (s *Service) registerStackOpsRoutes(m *http.ServeMux) {
 }
 
 func (s *Service) getTemplateStackOps(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.project(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
 	project := r.PathValue("project")
 	templateID := strings.TrimSpace(r.PathValue("templateId"))
 	version := strings.TrimSpace(r.URL.Query().Get("version"))
 	if templateID == "" {
-		fail(w, http.StatusUnprocessableEntity, "部署模板标识不能为空")
+		httpx.Fail(w, http.StatusUnprocessableEntity, "部署模板标识不能为空")
 		return
 	}
 	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer cleanup()
 	tx, err := scoped.DB.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "读取堆栈运维配置失败")
+		httpx.Fail(w, http.StatusInternalServerError, "读取堆栈运维配置失败")
 		return
 	}
 	defer tx.Rollback()
 	cfg, err := s.GetTemplateStackOpsTx(r.Context(), tx, scoped.AppID, templateID, version)
 	if err != nil {
-		fail(w, http.StatusUnprocessableEntity, err.Error())
+		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, cfg)
+	httpx.WriteJSON(w, http.StatusOK, cfg)
 }
 
 func (s *Service) saveTemplateStackOps(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.project(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
 		return
 	}
@@ -70,7 +72,7 @@ func (s *Service) saveTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 	templateID := strings.TrimSpace(r.PathValue("templateId"))
 	version := strings.TrimSpace(r.URL.Query().Get("version"))
 	if templateID == "" {
-		fail(w, http.StatusUnprocessableEntity, "部署模板标识不能为空")
+		httpx.Fail(w, http.StatusUnprocessableEntity, "部署模板标识不能为空")
 		return
 	}
 	var body struct {
@@ -79,7 +81,7 @@ func (s *Service) saveTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 		StatusChecks    []deploy.StackOpsCheck   `json:"statusChecks"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&body); err != nil {
-		fail(w, http.StatusBadRequest, "堆栈运维配置格式无效")
+		httpx.Fail(w, http.StatusBadRequest, "堆栈运维配置格式无效")
 		return
 	}
 	if version == "" {
@@ -87,53 +89,53 @@ func (s *Service) saveTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 	}
 	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer cleanup()
 	tx, err := scoped.DB.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "保存堆栈运维配置失败")
+		httpx.Fail(w, http.StatusInternalServerError, "保存堆栈运维配置失败")
 		return
 	}
 	defer tx.Rollback()
 	saved, err := s.SaveTemplateStackOpsTx(r.Context(), tx, scoped.AppID, templateID, version, actor.ID, body.Commands, body.StatusChecks)
 	if err != nil {
-		fail(w, http.StatusUnprocessableEntity, err.Error())
+		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		fail(w, http.StatusInternalServerError, "提交堆栈运维配置失败")
+		httpx.Fail(w, http.StatusInternalServerError, "提交堆栈运维配置失败")
 		return
 	}
-	_ = s.auditPlatformEvent(r.Context(), project, actor.ID, "deploy.template.stack_ops.save", templateID)
-	writeJSON(w, http.StatusOK, saved)
+	_ = s.AuditPlatformEvent(r.Context(), project, actor.ID, "deploy.template.stack_ops.save", templateID)
+	httpx.WriteJSON(w, http.StatusOK, saved)
 }
 
 func (s *Service) getStackOpsView(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.project(w, r, "viewer"); !ok {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
 	project := r.PathValue("project")
 	stackID := strings.TrimSpace(r.PathValue("stackId"))
 	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer cleanup()
 	tx, err := scoped.DB.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "读取堆栈运维视图失败")
+		httpx.Fail(w, http.StatusInternalServerError, "读取堆栈运维视图失败")
 		return
 	}
 	defer tx.Rollback()
 	stack, cfg, err := s.ResolveStackOpsForStack(r.Context(), tx, scoped.AppID, stackID)
 	if err != nil {
-		fail(w, http.StatusNotFound, err.Error())
+		httpx.Fail(w, http.StatusNotFound, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"stackId":            stackID,
 		"hostName":           stack["hostName"],
 		"hostIp":             stack["hostIp"],
@@ -150,7 +152,7 @@ func (s *Service) getStackOpsView(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.project(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
 		return
 	}
@@ -158,25 +160,25 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 	stackID := strings.TrimSpace(r.PathValue("stackId"))
 	commandName := strings.TrimSpace(r.PathValue("commandName"))
 	if stackID == "" || commandName == "" {
-		fail(w, http.StatusUnprocessableEntity, "堆栈编号与命令名不能为空")
+		httpx.Fail(w, http.StatusUnprocessableEntity, "堆栈编号与命令名不能为空")
 		return
 	}
 	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer cleanup()
 	tx, err := scoped.DB.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "启动堆栈运维命令失败")
+		httpx.Fail(w, http.StatusInternalServerError, "启动堆栈运维命令失败")
 		return
 	}
 	defer tx.Rollback()
 	app := scoped.AppID
 	stack, cfg, err := s.ResolveStackOpsForStack(r.Context(), tx, app, stackID)
 	if err != nil {
-		fail(w, http.StatusNotFound, err.Error())
+		httpx.Fail(w, http.StatusNotFound, err.Error())
 		return
 	}
 	var chosen *deploy.StackOpsCommand
@@ -188,31 +190,31 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if chosen == nil {
-		fail(w, http.StatusNotFound, "模板堆栈运维配置中不存在命令: "+commandName)
+		httpx.Fail(w, http.StatusNotFound, "模板堆栈运维配置中不存在命令: "+commandName)
 		return
 	}
 	if chosen.ScriptStatus != "approved" {
-		fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本未处于已批准状态("+chosen.ScriptStatus+")，无法执行")
+		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本未处于已批准状态("+chosen.ScriptStatus+")，无法执行")
 		return
 	}
 	var scriptType, scriptContent, scriptStatus, storedDigest string
 	err = tx.QueryRowContext(r.Context(), `SELECT lower(coalesce(type,'shell')), coalesce(content,''), coalesce(script_status,''), coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND id=$2`, app, chosen.ScriptID).
 		Scan(&scriptType, &scriptContent, &scriptStatus, &storedDigest)
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本不存在")
+		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本不存在")
 		return
 	}
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "查询命令脚本失败")
+		httpx.Fail(w, http.StatusInternalServerError, "查询命令脚本失败")
 		return
 	}
 	if ops.NormalizeScriptStatus(scriptStatus) != ops.ScriptStatusApproved {
-		fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本尚未批准，无法执行")
+		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本尚未批准，无法执行")
 		return
 	}
-	actualDigest := releaseHash([]byte(scriptContent))
+	actualDigest := release.ReleaseHash([]byte(scriptContent))
 	if !strings.EqualFold(strings.TrimSpace(storedDigest), actualDigest) {
-		fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本内容与批准时不一致，无法执行")
+		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本内容与批准时不一致，无法执行")
 		return
 	}
 	user, _ := stack["runUser"].(string)
@@ -221,7 +223,7 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	hostName, _ := stack["hostName"].(string)
 	hostIP, _ := stack["hostIp"].(string)
-	jobID := uid()
+	jobID := store.UID()
 	timeout := chosen.TimeoutSeconds
 	if timeout <= 0 {
 		timeout = 300
@@ -238,7 +240,7 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		ScriptID:    chosen.ScriptID,
 		ScriptType:  scriptType,
 		Script:      scriptContent,
-		Digest:      releaseHash([]byte(scriptContent)),
+		Digest:      release.ReleaseHash([]byte(scriptContent)),
 		Parameters:  s.ResolveStackParamMapping(stack, chosen.ParamMappings),
 		TimeoutSec:  timeout,
 		Request:     r,
@@ -247,18 +249,18 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var rejected deploy.IACScriptRejection
 		if errors.As(err, &rejected) {
-			fail(w, http.StatusUnprocessableEntity, rejected.Error())
+			httpx.Fail(w, http.StatusUnprocessableEntity, rejected.Error())
 			return
 		}
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		fail(w, http.StatusInternalServerError, "提交堆栈运维作业失败")
+		httpx.Fail(w, http.StatusInternalServerError, "提交堆栈运维作业失败")
 		return
 	}
-	_ = s.auditPlatformEvent(r.Context(), project, actor.ID, "deploy.stack.command.run", stackID+":"+commandName)
-	writeJSON(w, http.StatusOK, map[string]any{
+	_ = s.AuditPlatformEvent(r.Context(), project, actor.ID, "deploy.stack.command.run", stackID+":"+commandName)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"jobId":       jobID,
 		"stackId":     stackID,
 		"commandName": commandName,
@@ -267,7 +269,7 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.project(w, r, "operator")
+	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
 		return
 	}
@@ -275,56 +277,56 @@ func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Requ
 	stackID := strings.TrimSpace(r.PathValue("stackId"))
 	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer cleanup()
 	rtx, err := scoped.DB.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "读取堆栈状态检查配置失败")
+		httpx.Fail(w, http.StatusInternalServerError, "读取堆栈状态检查配置失败")
 		return
 	}
 	app := scoped.AppID
 	stack, cfg, err := s.ResolveStackOpsForStack(r.Context(), rtx, app, stackID)
 	_ = rtx.Rollback()
 	if err != nil {
-		fail(w, http.StatusNotFound, err.Error())
+		httpx.Fail(w, http.StatusNotFound, err.Error())
 		return
 	}
 	if len(cfg.StatusChecks) == 0 {
-		fail(w, http.StatusUnprocessableEntity, "这个模板没有配置状态检查")
+		httpx.Fail(w, http.StatusUnprocessableEntity, "这个模板没有配置状态检查")
 		return
 	}
 	hostName, _ := stack["hostName"].(string)
 	hostIP, _ := stack["hostIp"].(string)
-	results, verdict, err := scoped.Service.runStackOpsChecks(r.Context(), app, actor.ID, stackID, hostName, hostIP, cfg.StatusChecks)
+	results, verdict, err := scoped.Service.RunStackOpsChecks(r.Context(), app, actor.ID, stackID, hostName, hostIP, cfg.StatusChecks)
 	if err != nil {
-		fail(w, http.StatusUnprocessableEntity, err.Error())
+		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 	wtx, err := scoped.DB.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "保存堆栈状态检查结果失败")
+		httpx.Fail(w, http.StatusInternalServerError, "保存堆栈状态检查结果失败")
 		return
 	}
 	defer wtx.Rollback()
 	if err := s.UpdateStackCheckResultTx(r.Context(), wtx, app, stackID, verdict, results); err != nil {
-		fail(w, http.StatusInternalServerError, "更新堆栈状态失败")
+		httpx.Fail(w, http.StatusInternalServerError, "更新堆栈状态失败")
 		return
 	}
 	if err := wtx.Commit(); err != nil {
-		fail(w, http.StatusInternalServerError, "提交堆栈状态检查结果失败")
+		httpx.Fail(w, http.StatusInternalServerError, "提交堆栈状态检查结果失败")
 		return
 	}
-	_ = s.auditPlatformEvent(r.Context(), project, actor.ID, "deploy.stack.status.check", stackID)
-	writeJSON(w, http.StatusOK, map[string]any{
+	_ = s.AuditPlatformEvent(r.Context(), project, actor.ID, "deploy.stack.status.check", stackID)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"stackId": stackID,
 		"verdict": verdict,
 		"results": results,
 	})
 }
 
-func (s *Service) stackCommandBackend() deploy.StackCommandBackend {
+func (s *Service) StackCommandBackend() deploy.StackCommandBackend {
 	return deploy.StackCommandBackend{
 		Queue: s.queueStackCommandTx,
 		State: s.readStackCommandStateTx,
@@ -334,27 +336,27 @@ func (s *Service) stackCommandBackend() deploy.StackCommandBackend {
 // queueStackCommandTx dispatches a stack ops command through internal/exec
 // (via opsService().DispatchBasicJobTx), transparently routing to Go Agent or Salt.
 func (s *Service) queueStackCommandTx(ctx context.Context, tx *sql.Tx, req deploy.StackCommandRequest) (exec.Receipt, error) {
-	if err := checkBasicScriptRules(ctx, tx, req.Script); err != nil {
+	if err := ops.CheckBasicScriptRules(ctx, tx, req.Script); err != nil {
 		return exec.Receipt{}, deploy.IACScriptRejection(err.Error())
 	}
-	env := s.legacyProject()
+	env := s.LegacyProject()
 	if req.Request != nil {
 		// Enforce high-risk policy for stack.command (primary) or command.run (fallback) on the control DB.
 		consumeStackRisk := func(ctrlTx *sql.Tx) error {
 			requiredOp := ""
-			if enabled, err := readRiskPolicy(ctx, ctrlTx, env, approval.RiskStackCommand); err != nil {
+			if enabled, err := approval.ReadRiskPolicy(ctx, ctrlTx, env, approval.RiskStackCommand); err != nil {
 				return err
 			} else if enabled {
 				requiredOp = approval.RiskStackCommand
-			} else if enabled, err := readRiskPolicy(ctx, ctrlTx, env, riskRunScript); err != nil {
+			} else if enabled, err := approval.ReadRiskPolicy(ctx, ctrlTx, env, approval.RiskRunScript); err != nil {
 				return err
 			} else if enabled {
-				requiredOp = riskRunScript
+				requiredOp = approval.RiskRunScript
 			}
 			if requiredOp == "" {
 				return nil
 			}
-			_, err := consumeOperationRisk(req.Request, ctrlTx, req.Actor, env, requiredOp, req.App)
+			_, err := approval.ConsumeOperationRisk(req.Request, ctrlTx, req.Actor, env, requiredOp, req.App)
 			return err
 		}
 		var riskErr error
@@ -373,7 +375,7 @@ func (s *Service) queueStackCommandTx(ctx context.Context, tx *sql.Tx, req deplo
 			}
 		}
 		if riskErr != nil {
-			var denied *releaseError
+			var denied *httpx.ReleaseError
 			if errors.As(riskErr, &denied) {
 				return exec.Receipt{}, deploy.IACScriptRejection(denied.Message)
 			}
@@ -410,15 +412,15 @@ func (s *Service) queueStackCommandTx(ctx context.Context, tx *sql.Tx, req deplo
 		return exec.Receipt{}, err
 	}
 	mode := 0
-	in := basicJobInput{
+	in := ops.BasicJobInput{
 		Type:    "runscript",
 		Timeout: timeout,
 		Mode:    &mode,
-		Servers: []basicServer{{HostName: req.HostName, Address: req.Address}},
+		Servers: []ops.BasicServer{{HostName: req.HostName, Address: req.Address}},
 	}
-	receipts, err := s.opsService().DispatchBasicJobTx(ctx, tx, env, req.App, req.Actor, req.JobID, "runscript", in, work, true)
+	receipts, err := s.OpsService().DispatchBasicJobTx(ctx, tx, env, req.App, req.Actor, req.JobID, "runscript", in, work, true)
 	if err != nil {
-		var rejected *releaseError
+		var rejected *httpx.ReleaseError
 		if errors.As(err, &rejected) {
 			return exec.Receipt{}, deploy.IACScriptRejection(rejected.Message)
 		}
@@ -476,8 +478,8 @@ func (s *Service) readStackCommandStateTx(ctx context.Context, tx *sql.Tx, jobID
 	return out, nil
 }
 
-func (s *Service) runStackOpsChecks(ctx context.Context, app, actor, stackID, hostName, address string, checks []deploy.StackOpsCheck) ([]observe.CheckResult, string, error) {
-	env := s.legacyProject()
+func (s *Service) RunStackOpsChecks(ctx context.Context, app, actor, stackID, hostName, address string, checks []deploy.StackOpsCheck) ([]observe.CheckResult, string, error) {
+	env := s.LegacyProject()
 	platformDB := s.controlDB()
 	allResults := make([]observe.CheckResult, 0, len(checks))
 	verdicts := make([]string, 0, len(checks))
@@ -519,7 +521,7 @@ func (s *Service) runStackOpsChecks(ctx context.Context, app, actor, stackID, ho
 			def.ID, env, def.ScopeID, def.Name, def.CheckType, string(cfgJSON), def.TimeoutSeconds, actor); err != nil {
 			return nil, observe.VerdictFailed, err
 		}
-		run, err := s.runNodeServiceCheck(ctx, env, actor, def, cfg.TargetHosts, observe.TriggerStack, stackID)
+		run, err := s.RunNodeServiceCheck(ctx, env, actor, def, cfg.TargetHosts, observe.TriggerStack, stackID)
 		if err != nil {
 			return nil, observe.VerdictFailed, err
 		}
