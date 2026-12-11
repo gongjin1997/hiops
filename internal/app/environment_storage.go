@@ -279,7 +279,10 @@ func (s *Server) environmentOptions(id string) Options {
 	opts.ConfigCenter = configcenter.Options{DefaultAppID: id, WorkKey: s.environmentConfigWorkKey(id)}
 	opts.ConfigEnvironmentWorkKeys = nil
 	credKey := s.options.Delivery.CredentialKey
-	opts.Delivery = wire.Options{CredentialKey: credKey}
+	opts.Delivery = wire.Options{
+		CredentialKey:    credKey,
+		VersionSourceDir: s.options.Delivery.VersionSourceDir,
+	}
 	opts.Software = software.Options{
 		ManualUploadEnabled: func(c context.Context) (bool, bool) {
 			return environment.ReadManualUploadEnabled(c, s.DB)

@@ -80,7 +80,7 @@ func keyFlowClaimAndSucceed(t *testing.T, h http.Handler, nodeID, token string) 
 	return work
 }
 
-// 关键流程 1：建工程到验收（创建工程 -> 准备阶段 -> 部署阶段 -> 检查阶段 -> 验收结束）
+// 关键流程 1（P5-14 门控校验）：仅记账写阶段进度而无实际部署结果时，不能直接验收成功（问题 33 / 问题 39）
 func TestKeyFlowDeliveryProjectLifecyclePostgres(t *testing.T) {
 	_, h := projectionServer(t, Options{LegacyAppID: "keyflow-delivery"})
 	admin := loginProjectionUser(t, h, "admin")
@@ -92,7 +92,7 @@ func TestKeyFlowDeliveryProjectLifecyclePostgres(t *testing.T) {
 		"name":        "关键流程交付工程",
 		"version":     "2026.12.01",
 		"type":        "deploy",
-		"description": "从建工程走到验收的端到端集成校验",
+		"description": "校验没有真实部署结果时拒绝验收",
 	}, admin, nil, http.StatusOK, &created)
 	if created["code"] != "200" {
 		t.Fatalf("create project failed: %+v", created)
@@ -102,57 +102,43 @@ func TestKeyFlowDeliveryProjectLifecyclePostgres(t *testing.T) {
 		t.Fatalf("missing project id: %+v", created)
 	}
 
-	// 2. 推进准备阶段、部署阶段、检查阶段
-	var prep portalInput
-	keyFlowRequest(t, h, "POST", projectAPI+"/progress/preparation", portalInput{
-		"id":              projectID,
-		"stage":           "prepare",
-		"stageStatus":     "ok",
-		"stageProperties": portalInput{"paramsReady": true, "templatesChecked": true},
-	}, admin, nil, http.StatusOK, &prep)
-	if prep["code"] != "200" {
-		t.Fatalf("preparation stage failed: %+v", prep)
+	// 2. 仅写入准备/部署/检查阶段进度文档（不经过真实部署执行）
+	for _, step := range []struct {
+		suffix string
+		stage  string
+		props  portalInput
+	}{
+		{"/progress/preparation", "prepare", portalInput{"paramsReady": true, "templatesChecked": true}},
+		{"/progress/deploy", "deploy", portalInput{"deployedServices": 1}},
+		{"/progress/check", "check", portalInput{"passed": true}},
+	} {
+		var out portalInput
+		keyFlowRequest(t, h, "POST", projectAPI+step.suffix, portalInput{
+			"id":              projectID,
+			"stage":           step.stage,
+			"stageStatus":     "ok",
+			"stageProperties": step.props,
+		}, admin, nil, http.StatusOK, &out)
+		if out["code"] != "200" {
+			t.Fatalf("%s failed: %+v", step.suffix, out)
+		}
 	}
 
-	var dep portalInput
-	keyFlowRequest(t, h, "POST", projectAPI+"/progress/deploy", portalInput{
-		"id":              projectID,
-		"stage":           "deploy",
-		"stageStatus":     "ok",
-		"stageProperties": portalInput{"deployedServices": 1},
-	}, admin, nil, http.StatusOK, &dep)
-	if dep["code"] != "200" {
-		t.Fatalf("deploy stage failed: %+v", dep)
-	}
-
-	var chk portalInput
-	keyFlowRequest(t, h, "POST", projectAPI+"/progress/check", portalInput{
-		"id":              projectID,
-		"stage":           "check",
-		"stageStatus":     "ok",
-		"stageProperties": portalInput{"passed": true},
-	}, admin, nil, http.StatusOK, &chk)
-	if chk["code"] != "200" {
-		t.Fatalf("check stage failed: %+v", chk)
-	}
-
-	// 3. 验收结束（success）并回读工程终态与进度
+	// 3. 没有部署结果时尝试验收（success）必须被后端拒绝，工程保持未结束状态
 	var fin portalInput
 	keyFlowRequest(t, h, "POST", projectAPI+"/progress/success?id="+projectID, nil, admin, nil, http.StatusOK, &fin)
-	if fin["code"] != "200" {
-		t.Fatalf("finish project failed: %+v", fin)
+	if fin["code"] == "200" {
+		t.Fatalf("expected project without deployment results to be rejected from acceptance, got: %+v", fin)
+	}
+	if !strings.Contains(portalText(fin, "message"), "尚无有效的服务部署结果") {
+		t.Fatalf("expected clear rejection reason for missing deployment results, got: %+v", fin)
 	}
 
 	var progress portalInput
 	keyFlowRequest(t, h, "GET", projectAPI+"/progress?id="+projectID, nil, admin, nil, http.StatusOK, &progress)
-	if progress["code"] != "200" {
-		t.Fatalf("read progress failed: %+v", progress)
-	}
 	data, _ := progress["data"].(map[string]any)
-	dp, _ := data["deployProgress"].(map[string]any)
-	if data == nil || data["status"] != "sucess" || data["endTime"] == nil || dp == nil ||
-		dp["deployPreparation"] == "" || dp["deployState"] == "" || dp["deployCheck"] == "" {
-		t.Fatalf("expected completed project with all stage records, got: %+v", progress)
+	if data == nil || data["status"] == "sucess" || data["endTime"] != nil {
+		t.Fatalf("rejected project must remain unfinished, got: %+v", progress)
 	}
 }
 

@@ -56,6 +56,7 @@ func main() {
 	flag.StringVar(&options.IACOperationsFile, "iac-operations-file", "", "local approved IaC scripts and public outputs")
 	flag.StringVar(&options.StackStatusFile, "stack-status-file", cfg.Agent.StackStatusFile, "trusted local stack service status registrations")
 	flag.BoolVar(&options.AllowInsecureHTTP, "allow-http", cfg.Agent.AllowHTTP, "allow HTTP to a trusted non-loopback development server")
+	flag.DurationVar(&options.PollInterval, "poll", 0, "optional poll interval override for agent heartbeats and task claiming")
 	var tokenFile string
 	flag.StringVar(&tokenFile, "token-file", cfg.Agent.TokenFile, "file containing the node agent token")
 	var supervisor agent.SupervisorOptions

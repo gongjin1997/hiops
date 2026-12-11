@@ -195,9 +195,13 @@ func (s *Service) queueEngineeringTx(ctx context.Context, tx *sql.Tx, in enginee
 			return "", iam.PolicyError("工程调度已暂停")
 		}
 	}
-	var project string
-	if err = tx.QueryRowContext(ctx, "SELECT id FROM delivery_projects WHERE id=$1 FOR UPDATE", in.project).Scan(&project); err != nil {
+	var project, projectStatus string
+	if err = tx.QueryRowContext(ctx, "SELECT id, coalesce(status,'') FROM delivery_projects WHERE id=$1 FOR UPDATE", in.project).Scan(&project, &projectStatus); err != nil {
 		return "", err
+	}
+	switch strings.ToLower(strings.TrimSpace(projectStatus)) {
+	case "sucess", "success", "fail", "failed", "cancel", "canceled", "cancelled":
+		return "", iam.PolicyError("部署工程已结束，不能再发起执行")
 	}
 	run := store.UID()
 	key := Key(in.kind, in.project, in.services[0])

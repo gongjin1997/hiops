@@ -402,6 +402,45 @@ func (s service) finish(tx *sql.Tx, r *http.Request, action string) (wire.Result
 	if action != "cancel" && p.finished() {
 		return wire.Domain("部署工程已结束，不允许修改"), nil
 	}
+	// Track-1 protection (问题 39c): do not finish/accept/cancel a project while any engineering run or item is still in-flight.
+	var hasEngRuns bool
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('delivery_engineering_runs') IS NOT NULL`).Scan(&hasEngRuns); err != nil {
+		return wire.Result{}, err
+	}
+	if hasEngRuns {
+		var inFlight int
+		if err := tx.QueryRowContext(ctx, `
+SELECT (
+  SELECT count(*) FROM delivery_engineering_runs WHERE project=$1 AND ended IS NULL
+) + (
+  SELECT count(*) FROM delivery_engineering_items i
+  JOIN delivery_engineering_runs r ON r.id=i.run_id
+  WHERE r.project=$1 AND i.state IN ('waiting','dispatch','watch','unconfirmed','held')
+)`, id).Scan(&inFlight); err != nil {
+			return wire.Result{}, err
+		}
+		if inFlight > 0 {
+			return wire.Domain("部署工程存在在途执行任务，请先终止或等待结束后再结束工程"), nil
+		}
+	}
+	// Track-1 acceptance guard (问题 33 / P5-14): a project with zero real service deployment results
+	// or with failed/unconfirmed/running services cannot be marked accepted ("sucess").
+	if action == "success" {
+		var totalSvc, succeededSvc, blockingSvc int
+		if err := tx.QueryRowContext(ctx, `
+SELECT count(*),
+ count(*) FILTER (WHERE lower(coalesce(status,'')) IN ('success','sucess')),
+ count(*) FILTER (WHERE lower(coalesce(status,'')) IN ('fail','failed','unconfirmed','run','running','create'))
+FROM delivery_service_logs WHERE project_id=$1`, id).Scan(&totalSvc, &succeededSvc, &blockingSvc); err != nil {
+			return wire.Result{}, err
+		}
+		if totalSvc == 0 || succeededSvc == 0 {
+			return wire.Domain("部署工程尚无有效的服务部署结果，不能验收"), nil
+		}
+		if blockingSvc > 0 {
+			return wire.Domain("部署工程仍有失败、待核对或执行中的服务，不能验收"), nil
+		}
+	}
 	status, first, detail, second := "fail", "执行失败", "", "停止部署调度"
 	switch action {
 	case "success":
