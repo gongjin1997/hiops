@@ -636,7 +636,7 @@ func TestScenario4FailureRecoveryAndConcurrencyPostgres(t *testing.T) {
 	artReq.AddCookie(h.AdminCookie)
 	artReq.AddCookie(h.CSRFCookie)
 	artReq.Header.Set("X-CSRF-Token", h.CSRFCookie.Value)
-	artResp, err := http.DefaultClient.Do(artReq)
+	artResp, err := h.HTTP.Client().Do(artReq)
 	if err != nil {
 		t.Fatal(err)
 	}

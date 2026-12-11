@@ -249,7 +249,7 @@ func (h *ClusterHarness) DoRaw(method, path string, body any, extraHeaders map[s
 	for k, v := range extraHeaders {
 		req.Header.Set(k, v)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := h.HTTP.Client().Do(req)
 	if err != nil {
 		h.T.Fatalf("HTTP %s %s: %v", method, path, err)
 	}
