@@ -21,6 +21,21 @@ export interface Actor {
   username: string;
 }
 
+export interface ApprovalItem {
+  approvedDigest?: string;
+  canDecide?: boolean;
+  id?: string;
+  planDigest?: string;
+  planImmutable?: boolean;
+  planKind?: string;
+  planRef?: string;
+  planSummary?: Record<string, unknown>;
+  status?: string;
+  summary?: string;
+  title?: string;
+  type?: string;
+}
+
 export interface AuditEntry {
   action: string;
   actorId: string;
@@ -35,6 +50,21 @@ export interface AuditEntry {
   resourceId?: string;
   resourceType?: string;
   sourceIp?: string;
+}
+
+export interface BusinessMetricsReport {
+  avgPendingWaitSeconds?: number;
+  collectedAt?: string;
+  envId?: string;
+  environmentQueueBreakdown?: Record<string, unknown>[];
+  failedPrecheckCount?: number;
+  manualInterventionCount?: number;
+  maxPendingWaitSeconds?: number;
+  openIncidentsCount?: number;
+  pendingExecutions?: number;
+  runningExecutions?: number;
+  unconfirmedCount?: number;
+  versionDistribution?: VersionDistributionItem[];
 }
 
 export interface ChangePlanEnvelope {
@@ -288,6 +318,16 @@ export interface VersionDiff {
   fromVersionId: string;
   toVersion?: string;
   toVersionId: string;
+}
+
+export interface VersionDistributionItem {
+  envId?: string;
+  instanceCount?: number;
+  product?: string;
+  serviceName?: string;
+  targetKind?: string;
+  totalReplicas?: number;
+  version?: string;
 }
 
 export interface APIPaths {
@@ -685,6 +725,9 @@ export interface APIPaths {
   };
   "/environments/{project}/members": {
     get: { operationId: "getEnvironmentsProjectMembers"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/metrics/business": {
+    get: { operationId: "getEnvBusinessMetrics"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/node-enrollments": {
     get: { operationId: "getEnvironmentsProjectNodeEnrollments"; scope: "environment"; error: ErrorEnvelope };
@@ -1146,6 +1189,9 @@ export interface APIPaths {
   "/system/menus": {
     get: { operationId: "getSystemMenus"; scope: "platform"; error: ErrorEnvelope };
     put: { operationId: "putSystemMenus"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/metrics/business": {
+    get: { operationId: "getPlatformBusinessMetrics"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/permissions": {
     get: { operationId: "getSystemPermissions"; scope: "platform"; error: ErrorEnvelope };

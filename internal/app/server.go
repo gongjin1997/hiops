@@ -1058,11 +1058,13 @@ func (s *Server) WorkflowService() *workflow.Service {
 }
 
 func (s *Server) ObserveService() *observe.Service {
+	iamSvc := s.IAMService()
 	return &observe.Service{
 		DB:                s.DB,
 		LegacyAPIV1Prefix: legacyAPIV1Prefix,
 		Routes:            s.routes,
-		ProjectAuth:       s.IAMService().Project,
+		ProjectAuth:       iamSvc.Project,
+		ActorAuth:         iamSvc.Actor,
 		NodeCheckRunner:   s.runNodeServiceCheck,
 	}
 }

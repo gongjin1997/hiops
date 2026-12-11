@@ -27,6 +27,7 @@ import (
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
+	"hiops/internal/outbound"
 	"hiops/internal/testkit"
 )
 
@@ -167,6 +168,11 @@ func NewClusterHarness(t testing.TB, agentCount int) *ClusterHarness {
 	ts := httptest.NewServer(srv.Handler(nil))
 	t.Cleanup(ts.Close)
 
+	t.Cleanup(func() {
+		outbound.SetDefaultCache(nil)
+		outbound.SetOutboundPolicyProvider(nil)
+		outbound.SetPlatformRegisteredProvider(nil)
+	})
 	h := &ClusterHarness{
 		T:           t,
 		DB:          db,
