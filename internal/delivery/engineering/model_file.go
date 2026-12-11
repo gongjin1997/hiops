@@ -10,6 +10,7 @@ import (
 
 	hiapproval "hiops/internal/approval"
 	"hiops/internal/deploy"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/keyring"
@@ -68,7 +69,7 @@ func (s *Service) sealEngineeringFileApproval(ctx context.Context, tx *sql.Tx, r
 	}
 	approval, err := s.ApproveModelFile(req, tx, s.LegacyProject(), s.LegacyAppID(), actor)
 	if err != nil {
-		var denied deploy.IACScriptRejection
+		var denied contract.IACScriptRejection
 		if errors.As(err, &denied) {
 			return "", iam.PolicyError(denied.Error())
 		}
@@ -115,8 +116,8 @@ func (s *Service) openEngineeringFileApproval(ctx context.Context, tx *sql.Tx, i
 	if err != nil || approval == "" {
 		return "", iam.PolicyError("工程模型文件审批归属无效")
 	}
-	allowed, err := s.ModelFileRiskAllowed(ctx, tx, deploy.ModelFileOrder{
-		IACFileHandoff: deploy.IACFileHandoff{IACAgentBatch: deploy.IACAgentBatch{Environment: s.LegacyProject(), App: s.LegacyAppID(), Actor: item.actor}},
+	allowed, err := s.ModelFileRiskAllowed(ctx, tx, contract.ModelFileOrder{
+		IACFileHandoff: contract.IACFileHandoff{IACAgentBatch: contract.IACAgentBatch{Environment: s.LegacyProject(), App: s.LegacyAppID(), Actor: item.actor}},
 		RiskApproval:   approval,
 	})
 	if err != nil {

@@ -19,8 +19,13 @@ import (
 	"hiops/internal/delivery/engineering"
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/wire"
-	"hiops/internal/deploy"
+
 	"hiops/internal/deploy/apicall"
+	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/install"
+	"hiops/internal/deploy/model"
+	"hiops/internal/deploy/modelfile"
+	depstack "hiops/internal/deploy/stack"
 	"hiops/internal/deploy/stackops"
 	"hiops/internal/deploy/transport"
 	"hiops/internal/environment"
@@ -67,10 +72,10 @@ type Options struct {
 	SM4WorkKey                []byte
 	EncryptUseSM4             bool
 	AuditSigner               *auditpkg.AuditSigner
-	IACFileRules              deploy.IACFileRegistry
-	IACScriptRules            deploy.IACScriptRegistry
+	IACFileRules              contract.IACFileRegistry
+	IACScriptRules            contract.IACScriptRegistry
 	StackStatusRules          []StackStatusRegistration
-	AppDeploy                 *deploy.Provider
+	AppDeploy                 *contract.Provider
 	LegacyProject             string
 	LegacyAppID               string
 	Upstreams                 string
@@ -328,7 +333,7 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 			if _, err := observe.MigrateLegacyServiceChecksTx(ctx, tx, installed, "system"); err != nil {
 				return fmt.Errorf("migrate legacy service checks: %w", err)
 			}
-			if _, err := deploy.MigrateComponentTemplatesTx(ctx, tx); err != nil {
+			if _, err := model.MigrateComponentTemplatesTx(ctx, tx); err != nil {
 				return fmt.Errorf("migrate component templates: %w", err)
 			}
 			return nil
@@ -743,8 +748,8 @@ func refreshBasicJob(ctx context.Context, tx *sql.Tx, job string) error {
 func insertBasicTargets(ctx context.Context, tx *sql.Tx, project, job string, in basicJobInput) error {
 	return ops.InsertBasicTargets(ctx, tx, project, job, in)
 }
-func iacFileWork(plan deploy.IACFileHandoff) agentproto.OperationWork { return ops.IACFileWork(plan) }
-func modelFileClaimMatches(claim basicClaim, order deploy.ModelFileOrder) bool {
+func iacFileWork(plan contract.IACFileHandoff) agentproto.OperationWork { return ops.IACFileWork(plan) }
+func modelFileClaimMatches(claim basicClaim, order contract.ModelFileOrder) bool {
 	return ops.ModelFileClaimMatches(claim, order)
 }
 func tryStackStatusWriteLock(ctx context.Context, tx *sql.Tx) (bool, error) {
@@ -1192,7 +1197,7 @@ func (s *Server) auditPlatformEvent(ctx context.Context, project, actor, action,
 
 func (s *Server) deployTransport() *transport.Service {
 	root := s.platformServer()
-	scriptRules := make([]deploy.IACScriptRule, 0, len(root.options.IACScriptRules))
+	scriptRules := make([]contract.IACScriptRule, 0, len(root.options.IACScriptRules))
 	for _, r := range root.options.IACScriptRules {
 		scriptRules = append(scriptRules, r)
 	}
@@ -1220,27 +1225,27 @@ func (s *Server) deployTransport() *transport.Service {
 		AuthorizeParameterDefaults:          s.authorizeParameterDefaults,
 		AuthorizeDeploymentDictionary:       s.authorizeDeploymentDictionary,
 		AuthorizeProtectedParameterDefaults: s.authorizeProtectedParameterDefaults,
-		StackConfigClaimAllowed:             deploy.StackConfigClaimAllowed,
-		ModelFileClaimAllowed: func(ctx context.Context, tx *sql.Tx, env string, order deploy.ModelFileOrder, host, target, credentialKey string, observation bool) (bool, bool, error) {
+		StackConfigClaimAllowed:             depstack.StackConfigClaimAllowed,
+		ModelFileClaimAllowed: func(ctx context.Context, tx *sql.Tx, env string, order contract.ModelFileOrder, host, target, credentialKey string, observation bool) (bool, bool, error) {
 			provider := s.options.AppDeploy
 			if env != s.legacyProject() {
 				provider = s.environmentOptions(env).AppDeploy
 			}
-			return deploy.ModelFileClaimAllowed(ctx, tx, order, host, target, provider, credentialKey, observation)
+			return modelfile.ModelFileClaimAllowed(ctx, tx, order, host, target, provider, credentialKey, observation)
 		},
 		ModelInstallClaimAllowed: func(ctx context.Context, tx *sql.Tx, project, app, actor, action, modelJob, modelTask, targetID string) (bool, bool, error) {
 			provider := root.options.AppDeploy
 			if project != root.legacyProject() {
 				provider = root.environmentOptions(project).AppDeploy
 			}
-			return deploy.ModelInstallClaimAllowed(ctx, tx, app, actor, action, modelJob, modelTask, targetID, provider)
+			return install.ModelInstallClaimAllowed(ctx, tx, app, actor, action, modelJob, modelTask, targetID, provider)
 		},
 	}
 }
 
-func (s *Server) iacAgentBackend() deploy.IACAgentOperations {
+func (s *Server) iacAgentBackend() contract.IACAgentOperations {
 	t := s.deployTransport()
-	return deploy.IACAgentOperations{
+	return contract.IACAgentOperations{
 		Authorize:    t.AuthorizeIACComponent,
 		Files:        s.options.IACFileRules,
 		ModelFiles:   t.ModelFileTransport(),
@@ -1259,42 +1264,42 @@ func (s *Server) authorizeIACRoute(ctx context.Context, tx *sql.Tx, actor, route
 func (s *Server) approveModelFile(r *http.Request, tx *sql.Tx, env, app, actor string) (string, error) {
 	return s.deployTransport().ApproveModelFile(r, tx, env, app, actor)
 }
-func (s *Server) allowModelFileHandoff(ctx context.Context, tx *sql.Tx, node basicNodeIdentity, job, fp, kind, target string, observation bool) (deploy.ModelFileOrder, bool, bool, error) {
+func (s *Server) allowModelFileHandoff(ctx context.Context, tx *sql.Tx, node basicNodeIdentity, job, fp, kind, target string, observation bool) (contract.ModelFileOrder, bool, bool, error) {
 	return s.deployTransport().AllowModelFileHandoff(ctx, tx, node, job, fp, kind, target, observation)
 }
 func (s *Server) sendModelFile(w http.ResponseWriter, r *http.Request, tx *sql.Tx, node basicNodeIdentity, claim basicClaim) {
 	s.deployTransport().SendModelFile(w, r, tx, node, claim)
 }
-func (s *Server) iacInstallMinionBackend() deploy.IACInstallMinionBackend {
+func (s *Server) iacInstallMinionBackend() contract.IACInstallMinionBackend {
 	return s.deployTransport().IACInstallMinionBackend()
 }
 func (s *Server) authorizeIACInstallClaim(ctx context.Context, tx *sql.Tx, agent releaseAgentIdentity, id string) (bool, bool, error) {
 	return s.deployTransport().AuthorizeIACInstallClaim(ctx, tx, agent, id)
 }
-func (s *Server) admitIACInstallMinion(r *http.Request, tx *sql.Tx, order deploy.IACInstallOrder, targets []deploy.IACInstallTarget) (deploy.IACInstallBinding, error) {
+func (s *Server) admitIACInstallMinion(r *http.Request, tx *sql.Tx, order contract.IACInstallOrder, targets []contract.IACInstallTarget) (contract.IACInstallBinding, error) {
 	return s.deployTransport().AdmitIACInstallMinion(r, tx, order, targets)
 }
-func (s *Server) observeIACInstallMinion(ctx context.Context, tx *sql.Tx, order deploy.IACInstallOrder, target deploy.IACInstallTarget) (string, error) {
+func (s *Server) observeIACInstallMinion(ctx context.Context, tx *sql.Tx, order contract.IACInstallOrder, target contract.IACInstallTarget) (string, error) {
 	return s.deployTransport().ObserveIACInstallMinion(ctx, tx, order, target)
 }
-func queueIACBasicJob(ctx context.Context, tx *sql.Tx, plan deploy.IACAgentBatch, work agentproto.OperationWork, kind, name, message, fingerprint string, absoluteDeadline ...time.Time) (map[string]string, error) {
+func queueIACBasicJob(ctx context.Context, tx *sql.Tx, plan contract.IACAgentBatch, work agentproto.OperationWork, kind, name, message, fingerprint string, absoluteDeadline ...time.Time) (map[string]string, error) {
 	return transport.QueueIACBasicJob(ctx, tx, plan, work, kind, name, message, fingerprint, absoluteDeadline...)
 }
-func modelFileRiskAllowed(ctx context.Context, tx *sql.Tx, order deploy.ModelFileOrder) (bool, error) {
+func modelFileRiskAllowed(ctx context.Context, tx *sql.Tx, order contract.ModelFileOrder) (bool, error) {
 	return transport.ModelFileRiskAllowed(ctx, tx, order)
 }
 func isIACInstallProvision(id string) bool     { return transport.IsIACInstallProvision(id) }
 func validModelIACInstallAction(a string) bool { return transport.ValidModelIACInstallAction(a) }
-func readRegisteredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string, native bool) (map[string]deploy.IACNode, error) {
+func readRegisteredIACNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, names []string, native bool) (map[string]contract.IACNode, error) {
 	return transport.ReadRegisteredIACNodes(ctx, tx, env, app, actor, names, native)
 }
-func validModelFileOrder(order deploy.ModelFileOrder) bool {
+func validModelFileOrder(order contract.ModelFileOrder) bool {
 	return transport.ValidModelFileOrder(order)
 }
-func stackConfigSnapshotOwner(order deploy.ModelFileOrder, fp string) string {
+func stackConfigSnapshotOwner(order contract.ModelFileOrder, fp string) string {
 	return transport.StackConfigSnapshotOwner(order, fp)
 }
-func validIACInstallOrigin(order deploy.IACInstallOrder, target string) bool {
+func validIACInstallOrigin(order contract.IACInstallOrder, target string) bool {
 	return transport.ValidIACInstallOrigin(order, target)
 }
 
@@ -1331,29 +1336,29 @@ func (s *Server) stackOpsService() *stackops.Service {
 		QueueIACBasicJob:       queueIACBasicJob,
 		RunNodeServiceCheck:    s.runNodeServiceCheck,
 		AuditPlatformEvent:     s.auditPlatformEvent,
-		GetTemplateStackOpsTx:  deploy.GetTemplateStackOpsTx,
-		SaveTemplateStackOpsTx: deploy.SaveTemplateStackOpsTx,
-		ResolveStackOpsForStack: func(ctx context.Context, tx *sql.Tx, app, stackID string) (map[string]any, deploy.StackOpsConfig, error) {
-			doc, cfg, err := deploy.ResolveStackOpsForStackTx(ctx, tx, app, stackID)
+		GetTemplateStackOpsTx:  depstack.GetTemplateStackOpsTx,
+		SaveTemplateStackOpsTx: depstack.SaveTemplateStackOpsTx,
+		ResolveStackOpsForStack: func(ctx context.Context, tx *sql.Tx, app, stackID string) (map[string]any, contract.StackOpsConfig, error) {
+			doc, cfg, err := depstack.ResolveStackOpsForStackTx(ctx, tx, app, stackID)
 			return map[string]any(doc), cfg, err
 		},
 		ResolveStackParamMapping: func(stack map[string]any, mappings map[string]string) map[string]string {
-			return deploy.ResolveStackParamMappings(stack, mappings)
+			return depstack.ResolveStackParamMappings(stack, mappings)
 		},
-		UpdateStackCheckResultTx: deploy.UpdateStackCheckResultTx,
-		ReadStackStatusTarget:    deploy.ReadStackStatusTarget,
-		IsStackStatusRejection:   deploy.IsStackStatusRejection,
+		UpdateStackCheckResultTx: depstack.UpdateStackCheckResultTx,
+		ReadStackStatusTarget:    depstack.ReadStackStatusTarget,
+		IsStackStatusRejection:   depstack.IsStackStatusRejection,
 	}
 }
 
 func (s *Server) registerStackOpsRoutes(m *http.ServeMux) { s.stackOpsService().RegisterRoutes(m) }
-func (s *Server) stackStatusBackend() deploy.StackStatusBackend {
+func (s *Server) stackStatusBackend() contract.StackStatusBackend {
 	return s.stackOpsService().StackStatusBackend()
 }
-func (s *Server) stackCommandBackend() deploy.StackCommandBackend {
+func (s *Server) stackCommandBackend() contract.StackCommandBackend {
 	return s.stackOpsService().StackCommandBackend()
 }
-func (s *Server) runStackOpsChecks(ctx context.Context, app, actor, stackID, hostName, address string, checks []deploy.StackOpsCheck) ([]observe.CheckResult, string, error) {
+func (s *Server) runStackOpsChecks(ctx context.Context, app, actor, stackID, hostName, address string, checks []contract.StackOpsCheck) ([]observe.CheckResult, string, error) {
 	target, err := s.installedServer(ctx)
 	if err != nil {
 		return nil, "", err
@@ -1363,7 +1368,7 @@ func (s *Server) runStackOpsChecks(ctx context.Context, app, actor, stackID, hos
 func (s *Server) allowStackStatus(ctx context.Context, tx *sql.Tx, a basicNodeIdentity, job, fp string, work *agentproto.StackStatusWork) (bool, error) {
 	return s.stackOpsService().AllowStackStatus(ctx, tx, a, job, fp, work)
 }
-func (s *Server) queueStackStatus(ctx context.Context, tx *sql.Tx, req deploy.StackStatusRequest) error {
+func (s *Server) queueStackStatus(ctx context.Context, tx *sql.Tx, req contract.StackStatusRequest) error {
 	return s.stackOpsService().QueueStackStatus(ctx, tx, req)
 }
 func (s *Server) readStackStatus(ctx context.Context, tx *sql.Tx, id, app string) (string, error) {
@@ -1613,7 +1618,7 @@ func MigrateSchema(ctx context.Context, db *sql.DB, installedEnv string) error {
 			if _, err := observe.MigrateLegacyServiceChecksTx(ctx, tx, installedEnv, "system"); err != nil {
 				return fmt.Errorf("migrate legacy service checks: %w", err)
 			}
-			if _, err := deploy.MigrateComponentTemplatesTx(ctx, tx); err != nil {
+			if _, err := model.MigrateComponentTemplatesTx(ctx, tx); err != nil {
 				return fmt.Errorf("migrate component templates: %w", err)
 			}
 			return nil
@@ -1719,10 +1724,10 @@ func (s *Server) ReleaseService() *release.Service {
 func (s *Server) EngineeringService() *engineering.Service {
 	return s.engineeringService()
 }
-func (s *Server) IACAgentBackend() deploy.IACAgentOperations {
+func (s *Server) IACAgentBackend() contract.IACAgentOperations {
 	return s.iacAgentBackend()
 }
-func (s *Server) IACInstallMinionBackend() deploy.IACInstallMinionBackend {
+func (s *Server) IACInstallMinionBackend() contract.IACInstallMinionBackend {
 	return s.iacInstallMinionBackend()
 }
 func NewEnvironmentQueue(interval time.Duration, run func(*Server, context.Context) (bool, error)) environmentQueue {

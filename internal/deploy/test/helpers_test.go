@@ -13,7 +13,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"hiops/internal/deploy"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/group"
 	"hiops/internal/software"
@@ -23,7 +22,7 @@ import (
 func modelDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db := testkit.Postgres(t)
-	if _, err := db.Exec(deploy.SplitSchema + software.UnifiedArtifactSchema); err != nil {
+	if _, err := db.Exec(contract.SplitSchema + software.UnifiedArtifactSchema); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -91,13 +90,13 @@ func (f *runtimeStepFixture) task(job, name string) string {
 	return id
 }
 
-func modelSourceTestRegistry(t *testing.T, rule deploy.IACFileRule) deploy.IACFileRegistry {
+func modelSourceTestRegistry(t *testing.T, rule contract.IACFileRule) contract.IACFileRegistry {
 	t.Helper()
-	raw, err := json.Marshal([]deploy.IACFileRule{rule})
+	raw, err := json.Marshal([]contract.IACFileRule{rule})
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry, err := deploy.ParseIACFileRegistry(string(raw))
+	registry, err := contract.ParseIACFileRegistry(string(raw))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -64,7 +64,6 @@ alias internal/configcenter 1
 alias internal/delivery/engineering 1
 alias internal/delivery/kitting 1
 alias internal/delivery/wire 1
-alias internal/deploy 66
 alias internal/deploy/apicall 2
 alias internal/deploy/stackops 8
 alias internal/deploy/transport 20
@@ -100,7 +99,7 @@ forwarder internal/delivery/kitting 4
 forwarder internal/delivery/parameter 2
 forwarder internal/delivery/preparation 2
 forwarder internal/delivery/wire 4
-forwarder internal/deploy 23
+forwarder internal/deploy 1
 forwarder internal/deploy/apicall 2
 forwarder internal/deploy/modelfile 1
 forwarder internal/deploy/stackops 23

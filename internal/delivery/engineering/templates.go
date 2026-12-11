@@ -11,7 +11,8 @@ import (
 	"time"
 
 	"hiops/internal/delivery/wire"
-	"hiops/internal/deploy"
+
+	"hiops/internal/deploy/kitting"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
 )
@@ -39,7 +40,7 @@ func templateReply(w http.ResponseWriter, r *http.Request, data any, msg string,
 	wire.Write(w, r, wire.Response{Code: code, Data: data, Message: msg})
 }
 
-func deliveryKitRow(app string, item deploy.DeliveryKitItem) httpx.PortalInput {
+func deliveryKitRow(app string, item kitting.DeliveryKitItem) httpx.PortalInput {
 	row := httpx.PortalInput{"id": item.ID, "name": item.Name, "appid": app, "version": item.Version, "deployType": "appDeploy", "templateType": item.Type, "status": "noImport"}
 	if item.Updated != nil {
 		row["lastUpdatedTime"] = item.Updated

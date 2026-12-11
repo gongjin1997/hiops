@@ -11,14 +11,14 @@ import (
 	"hiops/internal/agentproto"
 
 	"hiops/internal/delivery/wire"
-	"hiops/internal/deploy"
+	"hiops/internal/deploy/contract"
 )
 
 func TestStackStatusReceiptProjectionPostgres(t *testing.T) {
 	const app, node, host, address = "main", "status-node", "status-host", "192.0.2.79"
 	const service, rule, token = "registered-service", "local-service-fixture", "local-fixture-node-token"
 	const memberPath = testSystemEnvironments + "/main/members/"
-	const stackPath = deploy.StackPrefix
+	const stackPath = contract.StackPrefix
 	ctx := t.Context()
 	s, h := projectionServer(t, Options{LegacyAppID: app, Delivery: wire.Options{CredentialKey: strings.Repeat("71", 32)}, StackStatusRules: []StackStatusRegistration{
 		{Environment: "main", App: app, Node: node, Host: host, Address: address, Port: 18081, Rule: rule, ID: service},
@@ -51,14 +51,14 @@ func TestStackStatusReceiptProjectionPostgres(t *testing.T) {
 		}
 		return rows[0].(map[string]any)
 	}
-	model := post(deploy.Prefix+"/save", portalInput{
+	model := post(contract.Prefix+"/save", portalInput{
 		"amName": "Stack status fixture", "amVersion": "1", "amType": "app", "share": "N",
 		"steps": []portalInput{{"stepType": "createStack", "stepName": "Register service directory",
 			"groupId": "catalog-placeholder", "groupName": "status-fixture", "hostInfos": "${targets}", "port": 18081,
 			"processRule": rule, "runUser": "fixture", "workPath": "/fixture/work", "logPath": "/fixture/log",
 			"command": []portalInput{{"name": "Display", "script": "metadata-only-fixture"}}}},
 	}, "200")
-	post(deploy.DeployPrefix+"/deployApp", portalInput{
+	post(contract.DeployPrefix+"/deployApp", portalInput{
 		"amId": model["data"], "jobName": "Status fixture", "regions": "default", "timeOut": 120,
 		"inputParams": []portalInput{{"key": "targets", "type": "hosts", "value": []portalInput{{"hostName": host, "ip": address, "desc": "true"}}}},
 	}, "200")
@@ -88,7 +88,7 @@ func TestStackStatusReceiptProjectionPostgres(t *testing.T) {
 	}
 	click := func(code string) string {
 		t.Helper()
-		return portalText(post(deploy.StackStatusDeployPath, portalInput{
+		return portalText(post(contract.StackStatusDeployPath, portalInput{
 			"stackId": stack, "exceType": "状态检查", "pluginType": "saltstack",
 		}, code), "jobId")
 	}

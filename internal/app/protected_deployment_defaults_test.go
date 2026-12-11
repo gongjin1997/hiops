@@ -7,7 +7,7 @@ import (
 
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/wire"
-	"hiops/internal/deploy"
+	"hiops/internal/deploy/contract"
 )
 
 func TestProtectedDeploymentDefaultsByEnvironmentAndWorker(t *testing.T) {
@@ -37,7 +37,7 @@ INSERT INTO config_items(id,payload) VALUES
 		reply(admin, "PUT", parameter.GlobalParameterPath, row, "200")
 	}
 	model := func(name, input string) any {
-		return reply(admin, "POST", deploy.Prefix+"/save", portalInput{"amName": name, "amVersion": "1", "amType": "app", "share": "N", "defaultFlageId": "global", "steps": []portalInput{
+		return reply(admin, "POST", contract.Prefix+"/save", portalInput{"amName": name, "amVersion": "1", "amType": "app", "share": "N", "defaultFlageId": "global", "steps": []portalInput{
 			{"stepName": "配置", "stepType": "updateConfig", "configs": []portalInput{{"pid": "param-default", "name": "Derived", "key": "derived", "type": "string", "value": "${" + input + "}"}}},
 			{"stepName": "结束", "stepType": "startStep", "fixture": "${" + input + "}"},
 		}}, "200")["data"]
@@ -49,7 +49,7 @@ INSERT INTO config_items(id,payload) VALUES
 		if explicit {
 			body["inputParams"] = []portalInput{{"key": "secret_default", "type": "string", "value": "fixture-explicit", "protectedDefaults": true}}
 		}
-		return reply(operator, "POST", deploy.DeployPrefix+"/deployApp", body, code)["jobId"]
+		return reply(operator, "POST", contract.DeployPrefix+"/deployApp", body, code)["jobId"]
 	}
 	deploy(protected, "operator denied protected default", "201", false)
 	explicitJob := deploy(protected, "explicit operator input", "200", true)

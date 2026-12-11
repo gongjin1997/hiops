@@ -15,11 +15,11 @@ import (
 )
 
 type DeliveryRuntimeScope struct {
-	IACInstallMinion              IACInstallMinionBackend
-	IACAgent                      IACAgentOperations
+	IACInstallMinion              contract.IACInstallMinionBackend
+	IACAgent                      contract.IACAgentOperations
 	ModelFileApproval             string
 	AuthorizeStackDeploy          func(context.Context, *sql.Tx, string, string, bool) (bool, error)
-	Provider                      *Provider
+	Provider                      *contract.Provider
 	Action                        string
 	Environment, EnvironmentApp   string
 	AuthorizeDefaults             func(context.Context, *sql.Tx, string) (bool, error)
@@ -29,7 +29,7 @@ type DeliveryRuntimeScope struct {
 	Authorize                     func(context.Context, *sql.Tx, string, string) (bool, error)
 	DeclaredTarget                string
 	ChangePlanID                  string
-	AuthorizeProtectedTarget      ProtectedTargetAuthorizer
+	AuthorizeProtectedTarget      contract.ProtectedTargetAuthorizer
 	DeployTimeoutSeconds          int64
 }
 

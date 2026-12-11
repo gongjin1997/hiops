@@ -7,7 +7,8 @@ import (
 	"io/fs"
 	"strings"
 
-	"hiops/internal/deploy"
+	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/kitting"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"hiops/internal/ops"
@@ -16,7 +17,7 @@ import (
 type engineeringTemplateSource struct {
 	dir, bucket string
 	objects     objectstore.ObjectStore
-	apps        deploy.DeliveryKitting
+	apps        kitting.DeliveryKitting
 }
 
 func (s *Service) engineeringTemplateSource() engineeringTemplateSource {
@@ -51,8 +52,8 @@ func (s *Service) engineeringTemplateSource() engineeringTemplateSource {
 	if bucket == "" {
 		bucket = versionBucket
 	}
-	sources := deploy.StorageSources{Objects: storage, CredentialKey: options.CredentialKey, KittingKitRoot: dir, KittingBucket: bucket}
-	return engineeringTemplateSource{dir: dir, bucket: bucket, objects: storage, apps: deploy.DeliveryKitting{DB: s.DB, Sources: sources}}
+	sources := contract.StorageSources{Objects: storage, CredentialKey: options.CredentialKey, KittingKitRoot: dir, KittingBucket: bucket}
+	return engineeringTemplateSource{dir: dir, bucket: bucket, objects: storage, apps: kitting.DeliveryKitting{DB: s.DB, Sources: sources}}
 }
 
 func (src engineeringTemplateSource) mode() string {

@@ -15,7 +15,8 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/deploy"
+
+	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/node/salt"
 	"hiops/internal/node/saltjob"
@@ -380,7 +381,7 @@ func (s *Service) runFoundationSaltScript(ctx context.Context, w foundationSaltO
 					return &httpx.ReleaseError{Status: 403, Message: "IaC 脚本输出绑定已失效"}
 				}
 				if len(names) > 0 {
-					content = deploy.CompileIACScriptOutputs(content, w.id, names)
+					content = contract.CompileIACScriptOutputs(content, w.id, names)
 				}
 				sum := sha256.Sum256([]byte(content))
 				req.ScriptType = w.requested.ScriptType
@@ -475,7 +476,7 @@ func (s *Service) runFoundationSaltScript(ctx context.Context, w foundationSaltO
 				cleanOut := res.Stdout
 				var parsed map[string]string
 				if len(names) > 0 {
-					cleanOut, parsed = deploy.ParseIACScriptOutputs(res.Stdout, w.id, names)
+					cleanOut, parsed = contract.ParseIACScriptOutputs(res.Stdout, w.id, names)
 					if parsed == nil {
 						return finishFoundationSaltOp(ctx, tx, w, agentproto.OperationResult{
 							Success: false, Message: strings.TrimSpace(cleanOut) + "\nIaC 脚本输出缺失或格式无效",
@@ -524,7 +525,7 @@ func (s *Service) runFoundationSaltScript(ctx context.Context, w foundationSaltO
 }
 
 func saltScriptOutputNames(ctx context.Context, tx *sql.Tx, w foundationSaltOpWork) ([]string, error) {
-	if strings.HasPrefix(w.job, deploy.ModelScriptTransportPrefix) {
+	if strings.HasPrefix(w.job, contract.ModelScriptTransportPrefix) {
 		var raw []byte
 		err := tx.QueryRowContext(ctx, `SELECT coalesce(parameters->'modelScript'->'Outputs','[]'::jsonb)
  FROM ops_basic_jobs WHERE job=$1`, w.job).Scan(&raw)

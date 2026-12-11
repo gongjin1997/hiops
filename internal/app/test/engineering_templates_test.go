@@ -10,13 +10,15 @@ import (
 	"hiops/internal/app"
 
 	"hiops/internal/delivery/engineering"
-	"hiops/internal/deploy"
+
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"hiops/internal/outbound"
 
 	"hiops/internal/delivery/parameter"
 	delivwire "hiops/internal/delivery/wire"
+	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/modelfile"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -876,14 +878,14 @@ func TestEngineeringValidationReadsGlobalsAndRechecksPermission(t *testing.T) {
 func TestModelFileAtomicTransportAndCancelPostgres(t *testing.T) {
 	ctx := t.Context()
 	data := []byte("registered immutable model snapshot")
-	rule := deploy.IACFileRule{Environment: "main", App: "main", User: "1000", Source: "local",
+	rule := contract.IACFileRule{Environment: "main", App: "main", User: "1000", Source: "local",
 		Reference: "/fixture/model.bin", LocalFile: "/fixture/registered-model.bin",
 		Destination: "/opt/hiops/files/model.bin", Mode: "0640", SHA256: releaseHash(data)}
-	wire, err := json.Marshal([]deploy.IACFileRule{rule})
+	wire, err := json.Marshal([]contract.IACFileRule{rule})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rules, err := deploy.ParseIACFileRegistry(string(wire))
+	rules, err := contract.ParseIACFileRegistry(string(wire))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -899,7 +901,7 @@ func TestModelFileAtomicTransportAndCancelPostgres(t *testing.T) {
 	admin := loginProjectionUser(t, h, "admin")
 	actor := grantProjectionUser(t, h, admin, "main", "model-file-fixture-actor", "operator")
 	const membershipPath = testSystemEnvironments + "/main/members/"
-	const action = deploy.DeployPrefix + "/deployApp"
+	const action = contract.DeployPrefix + "/deployApp"
 	exec := func(query string, args ...any) {
 		t.Helper()
 		if _, err := envDB.ExecContext(ctx, query, args...); err != nil {
@@ -927,19 +929,19 @@ func TestModelFileAtomicTransportAndCancelPostgres(t *testing.T) {
 	if err != nil || len(bindings) != len(hosts) {
 		t.Fatalf("cannot bind the two enrolled hosts: %v %v", bindings, err)
 	}
-	order := deploy.ModelFileOrder{IACFileHandoff: deploy.IACFileHandoff{
-		IACAgentBatch: deploy.IACAgentBatch{ID: deploy.ModelFileTransportPrefix + uid(), Environment: rule.Environment,
+	order := contract.ModelFileOrder{IACFileHandoff: contract.IACFileHandoff{
+		IACAgentBatch: contract.IACAgentBatch{ID: contract.ModelFileTransportPrefix + uid(), Environment: rule.Environment,
 			App: rule.App, Actor: actor.ID, Timeout: 90, Hosts: hosts, Nodes: bindings},
 		Target: rule.Destination, User: rule.User, SHA256: rule.SHA256, Mode: 0640},
 		Action: action, ModelJob: "fixture-model-job", ModelTask: "fixture-model-task",
 		Registration: registration, Binding: binding, Deadline: time.Now().UTC().Add(90 * time.Second)}
 	tx = start()
-	if err := deploy.StageVerifiedIACFile(ctx, tx, bytes.NewReader([]byte("wrong bytes")), 11, rule.SHA256); err == nil {
+	if err := modelfile.StageVerifiedIACFile(ctx, tx, bytes.NewReader([]byte("wrong bytes")), 11, rule.SHA256); err == nil {
 		t.Fatal("digest mismatch passed staging")
 	}
 	_ = tx.Rollback()
 	tx = start()
-	if err := deploy.StageVerifiedIACFile(ctx, tx, bytes.NewReader(data), int64(len(data)), rule.SHA256); err != nil {
+	if err := modelfile.StageVerifiedIACFile(ctx, tx, bytes.NewReader(data), int64(len(data)), rule.SHA256); err != nil {
 		t.Fatal(err)
 	}
 	leases, err := backend.Queue(ctx, tx, order)
@@ -1001,21 +1003,21 @@ func TestModelFileAtomicTransportAndCancelPostgres(t *testing.T) {
 // --- from iac_component_model_install_test.go ---
 func TestModelInstallUsesExactOriginActionAndDedicatedTarget(t *testing.T) {
 	for _, action := range []string{
-		deploy.DeployPrefix + "/deployApp",
-		deploy.GroupPrefix + "/deploy",
+		contract.DeployPrefix + "/deployApp",
+		contract.GroupPrefix + "/deploy",
 		engineeringAPI + "/start/deploy/single",
 		engineeringAPI + "/start/start/batch",
 		engineeringAPI + "/start/test/single",
 	} {
-		order := deploy.IACInstallOrder{Action: action, ModelJob: "job", ModelTask: "task"}
-		if !validIACInstallOrigin(order, deploy.ModelInstallIDPrefix+"fixture") ||
-			validIACInstallOrigin(order, deploy.IACInstallMinionIDPrefix+"fixture") {
+		order := contract.IACInstallOrder{Action: action, ModelJob: "job", ModelTask: "task"}
+		if !validIACInstallOrigin(order, contract.ModelInstallIDPrefix+"fixture") ||
+			validIACInstallOrigin(order, contract.IACInstallMinionIDPrefix+"fixture") {
 			t.Errorf("origin %q did not require its dedicated target", action)
 		}
 	}
 	for _, action := range []string{
 		"",
-		deploy.DeployPrefix + "/deployApp/",
+		contract.DeployPrefix + "/deployApp/",
 		"/retired/iac/job/create",
 		engineeringAPI + "/start/upgrade/batch",
 		engineeringAPI + "/start/deploy/other",
@@ -1025,10 +1027,10 @@ func TestModelInstallUsesExactOriginActionAndDedicatedTarget(t *testing.T) {
 			t.Errorf("unexpected origin accepted: %q", action)
 		}
 	}
-	order := deploy.IACInstallOrder{Action: deploy.DeployPrefix + "/deployApp", ModelJob: "job"}
-	if validIACInstallOrigin(order, deploy.ModelInstallIDPrefix+"fixture") ||
-		validIACInstallOrigin(deploy.IACInstallOrder{}, deploy.ModelInstallIDPrefix+"fixture") ||
-		!isIACInstallProvision(deploy.ModelInstallIDPrefix+"fixture") {
+	order := contract.IACInstallOrder{Action: contract.DeployPrefix + "/deployApp", ModelJob: "job"}
+	if validIACInstallOrigin(order, contract.ModelInstallIDPrefix+"fixture") ||
+		validIACInstallOrigin(contract.IACInstallOrder{}, contract.ModelInstallIDPrefix+"fixture") ||
+		!isIACInstallProvision(contract.ModelInstallIDPrefix+"fixture") {
 		t.Fatal("incomplete model origin could fall back to ordinary IaC authorization")
 	}
 }
@@ -1074,8 +1076,8 @@ func TestModelInstallPlatformClaimDeniesUnboundJobPostgres(t *testing.T) {
 	if err := scope.DB.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&databaseNow); err != nil {
 		t.Fatal(err)
 	}
-	order := deploy.IACInstallOrder{Project: environment, App: environment, Actor: owner.ID,
-		MasterIP: master, Deadline: databaseNow.Add(time.Minute), Action: deploy.DeployPrefix + "/deployApp",
+	order := contract.IACInstallOrder{Project: environment, App: environment, Actor: owner.ID,
+		MasterIP: master, Deadline: databaseNow.Add(time.Minute), Action: contract.DeployPrefix + "/deployApp",
 		ModelJob: "fixture-model-root", ModelTask: "fixture-model-child"}
 	backend := scope.IACInstallMinionBackend()
 	authorize := func(app, actor, action string, expected bool) {
@@ -1097,18 +1099,18 @@ func TestModelInstallPlatformClaimDeniesUnboundJobPostgres(t *testing.T) {
 
 	for _, missing := range []string{"modelAction", "modelJob", "modelTask", "private-work", "expired"} {
 		t.Run(missing, func(t *testing.T) {
-			targetID := deploy.ModelInstallIDPrefix + missing
+			targetID := contract.ModelInstallIDPrefix + missing
 			parentID := "iac-model-parent-" + missing
-			target := deploy.IACInstallTarget{ID: targetID, Name: name, Address: address}
+			target := contract.IACInstallTarget{ID: targetID, Name: name, Address: address}
 			enqueue := func(tx *sql.Tx) {
 				t.Helper()
-				bind, err := backend.AdmitModel(ctx, tx, order, []deploy.IACInstallTarget{target})
+				bind, err := backend.AdmitModel(ctx, tx, order, []contract.IACInstallTarget{target})
 				if err != nil || bind.Master == "" || bind.Assets[targetID] != "" {
 					t.Fatalf("stored-model admission: %+v %v", bind, err)
 				}
 				parent := portalInput{"id": parentID, "appid": environment, "project": environment, "createdBy": owner.ID,
 					"masterIp": master, "masterBinding": bind.Master, "deadline": order.Deadline.UTC().Format(time.RFC3339Nano),
-					"executor": deploy.IACInstallMinionExecutor, "modelAction": order.Action,
+					"executor": contract.IACInstallMinionExecutor, "modelAction": order.Action,
 					"modelJob": order.ModelJob, "modelTask": order.ModelTask}
 				delete(parent, missing)
 				if missing == "expired" {

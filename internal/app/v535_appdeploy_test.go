@@ -14,6 +14,8 @@ import (
 
 	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy"
+	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/model"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 )
@@ -45,10 +47,10 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 
 	// Reject malformed JSON content, retired component types, and TF format.
 	for _, invalid := range []portalInput{
-		{"code": "bad-json", "name": "Bad JSON", "type": deploy.ComponentTypeGeneral, "group": "db", "contentType": "JSON", "content": "{not-valid-json"},
+		{"code": "bad-json", "name": "Bad JSON", "type": contract.ComponentTypeGeneral, "group": "db", "contentType": "JSON", "content": "{not-valid-json"},
 		{"code": "retired-iac", "name": "Retired IAC", "type": "IAC", "group": "db", "contentType": "JSON", "content": `{}`},
 		{"code": "retired-ext", "name": "Retired External", "type": httpx.LegacyComponentTypeExternal, "group": "db", "contentType": "JSON", "content": `{}`},
-		{"code": "retired-tf", "name": "Retired TF", "type": deploy.ComponentTypeGeneral, "group": "db", "contentType": "TF", "content": `resource "a" "b" {}`},
+		{"code": "retired-tf", "name": "Retired TF", "type": contract.ComponentTypeGeneral, "group": "db", "contentType": "TF", "content": `resource "a" "b" {}`},
 	} {
 		var badOut portalInput
 		identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/save", invalid, admin, 200, &badOut)
@@ -60,7 +62,7 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 	// Save valid JSON component template with type "通用".
 	var saveOut portalInput
 	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/save", portalInput{
-		"code": "pg-sql-init", "name": "PG SQL Init", "type": deploy.ComponentTypeGeneral, "group": "database",
+		"code": "pg-sql-init", "name": "PG SQL Init", "type": contract.ComponentTypeGeneral, "group": "database",
 		"contentType": "JSON", "content": `{"stepType":"sqlTool","sqlVersion":"v1"}`, "desc": "sql template",
 	}, admin, 200, &saveOut)
 	if saveOut["code"] != "200" {
@@ -74,7 +76,7 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 	// Duplicate code rejected.
 	var dupOut portalInput
 	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/save", portalInput{
-		"code": "pg-sql-init", "name": "Other Name", "type": deploy.ComponentTypeGeneral, "group": "database",
+		"code": "pg-sql-init", "name": "Other Name", "type": contract.ComponentTypeGeneral, "group": "database",
 		"contentType": "YAML", "content": "kind: ConfigMap\nmetadata:\n  name: demo\n",
 	}, admin, 200, &dupOut)
 	if dupOut["code"] == "200" {
@@ -84,7 +86,7 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 	// Update template to YAML keeping type "通用".
 	var updOut portalInput
 	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/update", portalInput{
-		"id": id1, "code": "pg-sql-init", "name": "PG SQL Init v2", "type": deploy.ComponentTypeGeneral, "group": "database",
+		"id": id1, "code": "pg-sql-init", "name": "PG SQL Init v2", "type": contract.ComponentTypeGeneral, "group": "database",
 		"contentType": "YAML", "content": "version: 2\nengine: postgresql\n", "desc": "updated",
 	}, admin, 200, &updOut)
 	if updOut["code"] != "200" {
@@ -94,7 +96,7 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 	// Batch import (JSON array): 1 upsert by code, 1 new YAML template, 2 rejected (retired type + TF).
 	importPayload, _ := json.Marshal([]portalInput{
 		{
-			"code": "pg-sql-init", "name": "PG SQL Init v3", "type": deploy.ComponentTypeGeneral, "group": "database",
+			"code": "pg-sql-init", "name": "PG SQL Init v3", "type": contract.ComponentTypeGeneral, "group": "database",
 			"contentType": "YAML", "content": "version: 3\n", "desc": "upserted",
 		},
 		{
@@ -153,7 +155,7 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	migrated, err := deploy.MigrateComponentTemplatesTx(t.Context(), tx)
+	migrated, err := model.MigrateComponentTemplatesTx(t.Context(), tx)
 	if err != nil || migrated != 3 {
 		t.Fatalf("expected 3 migrated component templates, got %d err=%v", migrated, err)
 	}
@@ -173,11 +175,11 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 		m := raw.(map[string]any)
 		byID[m["id"].(string)] = m
 	}
-	if byID["legacy-native"]["type"] != deploy.ComponentTypeGeneral || byID["legacy-native"]["status"] != deploy.ComponentStatusActive || byID["legacy-native"]["disabled"] != false {
+	if byID["legacy-native"]["type"] != contract.ComponentTypeGeneral || byID["legacy-native"]["status"] != contract.ComponentStatusActive || byID["legacy-native"]["disabled"] != false {
 		t.Fatalf("legacy-native did not migrate to active 通用: %+v", byID["legacy-native"])
 	}
 	for _, disabledID := range []string{"legacy-iac", "legacy-ext"} {
-		if byID[disabledID]["status"] != deploy.ComponentStatusDisabled || byID[disabledID]["disabled"] != true {
+		if byID[disabledID]["status"] != contract.ComponentStatusDisabled || byID[disabledID]["disabled"] != true {
 			t.Fatalf("%s did not migrate to 已停用: %+v", disabledID, byID[disabledID])
 		}
 	}
@@ -188,7 +190,7 @@ func TestV535ComponentTemplateLifecycleAndImportPostgres(t *testing.T) {
 	}
 	var editDisabled portalInput
 	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/component/template/update", portalInput{
-		"id": "legacy-iac", "code": "legacy-iac", "name": "Try Edit", "type": deploy.ComponentTypeGeneral, "contentType": "YAML", "content": "a: 2\n",
+		"id": "legacy-iac", "code": "legacy-iac", "name": "Try Edit", "type": contract.ComponentTypeGeneral, "contentType": "YAML", "content": "a: 2\n",
 	}, admin, 200, &editDisabled)
 	if editDisabled["code"] == "200" {
 		t.Fatalf("expected updating disabled component template to fail, got: %+v", editDisabled)

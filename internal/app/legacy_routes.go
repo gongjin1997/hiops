@@ -24,6 +24,7 @@ import (
 	"hiops/internal/delivery/artifact"
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/specification"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/iam/perm"
 	"hiops/internal/software"
 )
@@ -162,7 +163,7 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 	modelAudit := func(r *http.Request, operation, target string) {
 		s.recordLegacyAudit(r, "legacy.appmodel."+operation, target)
 	}
-	modelSources := deploy.StorageSources{
+	modelSources := contract.StorageSources{
 		StackStatus: s.stackStatusBackend(), StackCommandExec: s.stackCommandBackend(), StackCheckRunner: s.runStackOpsChecks,
 		AuthorizeStackConfigText: s.canReadStackConfigText,
 		IACAgent:                 s.iacAgentBackend(),

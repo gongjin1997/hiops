@@ -9,7 +9,9 @@ import (
 	"hiops/internal/configcenter"
 
 	"hiops/internal/delivery/parameter"
-	"hiops/internal/deploy"
+
+	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/group"
 	"hiops/internal/node/salt"
 )
 
@@ -24,7 +26,7 @@ func (s *Server) ReconcileLegacyAppDeploy(ctx context.Context) error {
 		return target.ReconcileLegacyAppDeploy(ctx)
 	}
 	app, project := s.legacyAppID(), s.legacyProject()
-	return deploy.ReconcileEnvironment(ctx, s.DB, project, app, s.options.AppDeploy, deploy.StorageSources{
+	return group.ReconcileEnvironment(ctx, s.DB, project, app, s.options.AppDeploy, contract.StorageSources{
 		Objects: s.options.Delivery.Storage, KittingKitRoot: s.options.Delivery.VersionSourceDir, KittingBucket: s.options.Delivery.VersionSourceBucket,
 		IACAgent: s.iacAgentBackend(), IACInstallMinion: s.iacInstallMinionBackend(),
 		StackCommandExec: s.stackCommandBackend(), StackCheckRunner: s.runStackOpsChecks,

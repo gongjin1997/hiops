@@ -12,7 +12,6 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/approval"
 
-	"hiops/internal/deploy"
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
@@ -20,6 +19,7 @@ import (
 	"hiops/internal/software"
 
 	"hiops/internal/delivery/wire"
+	"hiops/internal/deploy/contract"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -79,7 +79,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 
 	// 2. Template save with unapproved draft script must fail immediately with actionable hint.
 	var draftTplResp portalInput
-	identityRequest(t, h, http.MethodPost, deploy.Prefix+"/save", portalInput{
+	identityRequest(t, h, http.MethodPost, contract.Prefix+"/save", portalInput{
 		"amName": "脚本预检模板", "amVersion": "1.0.0", "amType": "app", "share": "N",
 		"steps": []portalInput{
 			{"stepType": "startStep", "stepName": "开始"},
@@ -140,7 +140,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 		t.Fatalf("expected precheck missing node before sync, got %+v", preBefore)
 	}
 	var unsyncedTplResp portalInput
-	identityRequest(t, h, http.MethodPost, deploy.Prefix+"/save", portalInput{
+	identityRequest(t, h, http.MethodPost, contract.Prefix+"/save", portalInput{
 		"amName": "脚本预检模板", "amVersion": "1.0.0", "amType": "app", "share": "N",
 		"steps": []portalInput{
 			{"stepType": "startStep", "stepName": "开始"},
@@ -194,7 +194,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 
 	// 7. Now template save AND real command execution MUST succeed without any manual OperationsFile!
 	var okTplResp portalInput
-	identityRequest(t, h, http.MethodPost, deploy.Prefix+"/save", portalInput{
+	identityRequest(t, h, http.MethodPost, contract.Prefix+"/save", portalInput{
 		"amName": "脚本预检模板", "amVersion": "1.0.0", "amType": "app", "share": "N",
 		"steps": []portalInput{
 			{"stepType": "startStep", "stepName": "开始"},
@@ -736,7 +736,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 	}
 	// Saving a template referencing the unconfirmed script fails with "尚未批准".
 	var tplBlankResp portalInput
-	identityRequest(t, h, http.MethodPost, deploy.Prefix+"/save", portalInput{
+	identityRequest(t, h, http.MethodPost, contract.Prefix+"/save", portalInput{
 		"amName": "空状态脚本模板", "amVersion": "1.0.0", "amType": "app", "share": "N",
 		"steps": []portalInput{
 			{"stepType": "startStep", "stepName": "开始"},
@@ -897,7 +897,7 @@ func TestUnifiedExecMixedAgentAndSaltBatchAndStackOpsPostgres(t *testing.T) {
 
 	// 3. Configure deployment template "堆栈运维" tab (commands + observe-typed status checks) via /api/v1.
 	var saveTpl portalInput
-	identityRequest(t, h, http.MethodPost, deploy.Prefix+"/save", portalInput{
+	identityRequest(t, h, http.MethodPost, contract.Prefix+"/save", portalInput{
 		"amName": "统一通道模板", "amVersion": "1.0.0", "amType": "app", "share": "N",
 		"steps": []portalInput{{"stepType": "startStep", "stepName": "开始"}},
 	}, admin, 200, &saveTpl)
@@ -923,7 +923,7 @@ func TestUnifiedExecMixedAgentAndSaltBatchAndStackOpsPostgres(t *testing.T) {
 	}()
 	tcpPort := tcpLn.Addr().(*net.TCPAddr).Port
 
-	var savedOps deploy.StackOpsConfig
+	var savedOps contract.StackOpsConfig
 	identityRequest(t, h, http.MethodPut, fmt.Sprintf("/api/v1/environments/main/deploy/templates/%s/stack-ops?version=1.0.0", tplID), map[string]any{
 		"commands": []map[string]any{
 			{
@@ -949,16 +949,16 @@ func TestUnifiedExecMixedAgentAndSaltBatchAndStackOpsPostgres(t *testing.T) {
 
 	// Create stack group + two stack instances (one on Go Agent host, one on Salt host).
 	var grpOut portalInput
-	identityRequest(t, h, http.MethodPost, deploy.StackPrefix+"/addGroup", portalInput{
+	identityRequest(t, h, http.MethodPost, contract.StackPrefix+"/addGroup", portalInput{
 		"groupName": "统一堆栈组", "appModelId": tplID, "amVersion": "1.0.0", "appStackId": []string{},
 	}, admin, 200, &grpOut)
 	groupID := portalText(mapField(grpOut, "data"), "groupId")
 	var agentStackOut, saltStackOut portalInput
-	identityRequest(t, h, http.MethodPost, deploy.StackPrefix+"/addStack", portalInput{
+	identityRequest(t, h, http.MethodPost, contract.StackPrefix+"/addStack", portalInput{
 		"hostName": agentHost, "hostIp": agentIP, "port": fmt.Sprintf("%d", tcpPort), "runUser": "root",
 		"groupId": groupID, "workPath": "/opt/hiops", "appModelId": tplID, "amVersion": "1.0.0", "command": []portalInput{},
 	}, admin, 200, &agentStackOut)
-	identityRequest(t, h, http.MethodPost, deploy.StackPrefix+"/addStack", portalInput{
+	identityRequest(t, h, http.MethodPost, contract.StackPrefix+"/addStack", portalInput{
 		"hostName": saltHost, "hostIp": saltIP, "port": "9090", "runUser": "root",
 		"groupId": groupID, "workPath": "/opt/hiops", "appModelId": tplID, "amVersion": "1.0.0", "command": []portalInput{},
 	}, admin, 200, &saltStackOut)
@@ -1498,7 +1498,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	}
 
 	// Create a simple deploy template + a pending change plan for "production".
-	saveTplRec := doJSON("POST", deploy.Prefix+"/save", map[string]any{
+	saveTplRec := doJSON("POST", contract.Prefix+"/save", map[string]any{
 		"amName": "protected-tpl", "amVersion": "1.0", "amType": "app", "share": "N",
 		"steps": []map[string]any{{"stepType": "startStep", "stepName": "继续部署"}},
 	}, admin, nil)
@@ -1529,7 +1529,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	_ = json.Unmarshal(chgRec.Body.Bytes(), &createdChange)
 
 	// Path 2 (Deploy Stack): targeting protected "production" without changePlanId -> rejected; with unapproved changePlanId -> rejected!
-	stackDenyNoChange := doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+	stackDenyNoChange := doJSON("POST", contract.DeployPrefix+"/deployApp", map[string]any{
 		"jobName": "prod-stack-no-change", "amId": tplID, "regions": "global", "timeOut": "60",
 		"targetEnvironment": "production",
 	}, admin, nil)
@@ -1539,7 +1539,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		t.Fatalf("expected deployApp on protected target without change plan to fail: %+v", stackDenyOut)
 	}
 
-	stackDenyPending := doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+	stackDenyPending := doJSON("POST", contract.DeployPrefix+"/deployApp", map[string]any{
 		"jobName": "prod-stack-pending-change", "amId": tplID, "regions": "global", "timeOut": "60",
 		"targetEnvironment": "production", "changePlanId": createdChange.ID,
 	}, admin, nil)
@@ -1556,7 +1556,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		t.Fatalf("approve change plan failed: HTTP %d %s", approveRec.Code, approveRec.Body.String())
 	}
 
-	stackOK := doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+	stackOK := doJSON("POST", contract.DeployPrefix+"/deployApp", map[string]any{
 		"jobName": "prod-stack-approved", "amId": tplID, "regions": "global", "timeOut": "60",
 		"targetEnvironment": "production", "changePlanId": createdChange.ID,
 	}, admin, nil)
@@ -1747,7 +1747,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 
 	// Path 4d: template.script (deploy template with script step — independent of command.run!)
 	setPolicy("template.script", true)
-	scriptTplRec := doJSON("POST", deploy.Prefix+"/save", map[string]any{
+	scriptTplRec := doJSON("POST", contract.Prefix+"/save", map[string]any{
 		"amName": "p409-script-tpl", "amVersion": "1.0", "amType": "app", "share": "N",
 		"steps": []map[string]any{{
 			"stepType": "script", "stepName": "执行脚本", "scriptType": "shell",
@@ -1761,7 +1761,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	}
 	scriptTplID := scriptTplOut["data"].(string)
 
-	tplScriptDeny := doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+	tplScriptDeny := doJSON("POST", contract.DeployPrefix+"/deployApp", map[string]any{
 		"jobName": "tpl-script-deny", "amId": scriptTplID, "regions": "global", "timeOut": "60",
 	}, opCookie, nil)
 	var tplScriptOut map[string]any
@@ -1770,7 +1770,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		t.Fatalf("expected template script step without template.script approval order to fail: %+v", tplScriptOut)
 	}
 	tplScriptOrder := requestAndApproveRisk("template.script", "main")
-	tplScriptOK := doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+	tplScriptOK := doJSON("POST", contract.DeployPrefix+"/deployApp", map[string]any{
 		"jobName": "tpl-script-ok", "amId": scriptTplID, "regions": "global", "timeOut": "60",
 	}, opCookie, map[string]string{"X-Approval-Order-Id": tplScriptOrder})
 	_ = json.Unmarshal(tplScriptOK.Body.Bytes(), &tplScriptOut)
@@ -1792,7 +1792,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
  ))`, scriptTplID); err != nil {
 		t.Fatal(err)
 	}
-	stackCmdDeny := doJSON("POST", deploy.StackPrefix+"/deployStack", map[string]any{
+	stackCmdDeny := doJSON("POST", contract.StackPrefix+"/deployStack", map[string]any{
 		"stackId": "p409-stack-1", "exceType": "reload-svc",
 	}, admin2Cookie, nil)
 	var stackCmdOut map[string]any
@@ -1808,7 +1808,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	identityRequest(t, h, "POST", "/api/v1/environments/main/approvals/operation_risk/"+stackCmdOrder+"/decision", map[string]any{
 		"action": "approve", "reason": "独立管理员核验放行堆栈命令",
 	}, admin, 200, nil)
-	stackCmdOK := doJSON("POST", deploy.StackPrefix+"/deployStack", map[string]any{
+	stackCmdOK := doJSON("POST", contract.StackPrefix+"/deployStack", map[string]any{
 		"stackId": "p409-stack-1", "exceType": "reload-svc",
 	}, admin2Cookie, map[string]string{"X-Approval-Order-Id": stackCmdOrder})
 	_ = json.Unmarshal(stackCmdOK.Body.Bytes(), &stackCmdOut)
@@ -1916,7 +1916,7 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 	 VALUES('p10-script-1','main','p10-deploy-script','sh',$1,$2,'root','approved','admin',now())`, scriptBody, releaseHash([]byte(scriptBody)))
 
 	// Create a deploy template targeting prod-srv-1 (belongs to protected production).
-	saveTpl := doJSON("POST", deploy.Prefix+"/save", map[string]any{
+	saveTpl := doJSON("POST", contract.Prefix+"/save", map[string]any{
 		"amName": "p10-prod-script-tpl", "amVersion": "1.0", "amType": "app", "share": "N",
 		"steps": []map[string]any{{
 			"stepType": "script", "stepName": "执行部署脚本", "scriptType": "sh",
@@ -1936,7 +1936,7 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 	}}
 
 	// 1. deployApp: host is production, request lies "staging" -> REJECTED!
-	rec := doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+	rec := doJSON("POST", contract.DeployPrefix+"/deployApp", map[string]any{
 		"jobName": "lie-staging", "amId": prodTplID, "regions": "global", "timeOut": "60",
 		"targetEnvironment": "staging", "inputParams": prodHostInputs,
 	}, admin, nil)
@@ -1947,7 +1947,7 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 	}
 
 	// 2. deployApp: host is production, request declares nonexistent target -> REJECTED!
-	rec = doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+	rec = doJSON("POST", contract.DeployPrefix+"/deployApp", map[string]any{
 		"jobName": "lie-ghost", "amId": prodTplID, "regions": "global", "timeOut": "60",
 		"targetEnvironment": "nonexistent-target", "inputParams": prodHostInputs,
 	}, admin, nil)
@@ -1957,7 +1957,7 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 	}
 
 	// 3. deployApp: target omitted, default target is unprotected "staging", host is production -> REJECTED!
-	rec = doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+	rec = doJSON("POST", contract.DeployPrefix+"/deployApp", map[string]any{
 		"jobName": "omit-target-prod-host", "amId": prodTplID, "regions": "global", "timeOut": "60",
 		"inputParams": prodHostInputs,
 	}, admin, nil)
@@ -1967,7 +1967,7 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 	}
 
 	// 4. deployGroup: run group containing prodTplID targeting production host, lying "staging" or omitting target -> REJECTED!
-	saveGrp := doJSON("POST", deploy.GroupPrefix+"/save", map[string]any{
+	saveGrp := doJSON("POST", contract.GroupPrefix+"/save", map[string]any{
 		"groupName": "p10-prod-group", "groupVersion": "1.0", "serviceName": "pay-svc", "microService": "pay-svc", "defaultFlageId": "global",
 		"amMembers": []map[string]any{{"amId": prodTplID, "aliaName": "m1"}},
 	}, admin, nil)
@@ -1976,7 +1976,7 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 	if saveGrpOut["code"] != "200" {
 		t.Fatalf("save group failed: %s", saveGrp.Body.String())
 	}
-	queryGrp := doJSON("POST", deploy.GroupPrefix+"/query", map[string]any{"groupName": "p10-prod-group"}, admin, nil)
+	queryGrp := doJSON("POST", contract.GroupPrefix+"/query", map[string]any{"groupName": "p10-prod-group"}, admin, nil)
 	var queryGrpOut map[string]any
 	_ = json.Unmarshal(queryGrp.Body.Bytes(), &queryGrpOut)
 	grpList, _ := queryGrpOut["data"].([]any)
@@ -1984,7 +1984,7 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 		t.Fatalf("query group failed: %s", queryGrp.Body.String())
 	}
 	groupID := grpList[0].(map[string]any)["id"].(string)
-	rec = doJSON("POST", deploy.GroupPrefix+"/deploy", map[string]any{
+	rec = doJSON("POST", contract.GroupPrefix+"/deploy", map[string]any{
 		"groupId": groupID, "jobName": "group-lie-staging", "timeout": "60",
 		"targetEnvironment": "staging", "inputParams": prodHostInputs,
 	}, admin, nil)
@@ -1992,7 +1992,7 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 	if out["code"] == "200" || !strings.Contains(portalText(out, "msg"), "不符") {
 		t.Fatalf("expected deployGroup declaring staging for production host to fail, got %s", rec.Body.String())
 	}
-	rec = doJSON("POST", deploy.GroupPrefix+"/deploy", map[string]any{
+	rec = doJSON("POST", contract.GroupPrefix+"/deploy", map[string]any{
 		"groupId": groupID, "jobName": "group-omit-target", "timeout": "60",
 		"inputParams": prodHostInputs,
 	}, admin, nil)
@@ -2051,7 +2051,7 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 	}
 
 	// Even with approved change plan, lying "staging" MUST still be rejected!
-	rec = doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+	rec = doJSON("POST", contract.DeployPrefix+"/deployApp", map[string]any{
 		"jobName": "lie-staging-with-chg", "amId": prodTplID, "regions": "global", "timeOut": "60",
 		"targetEnvironment": "staging", "changePlanId": createdChange.ID, "inputParams": prodHostInputs,
 	}, admin, nil)
@@ -2060,7 +2060,7 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 		t.Fatalf("expected mismatched declared target to fail even with change plan: %s", rec.Body.String())
 	}
 	// With omitted target + approved production change plan -> succeeds and records targetEnvironment=production!
-	rec = doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+	rec = doJSON("POST", contract.DeployPrefix+"/deployApp", map[string]any{
 		"jobName": "prod-host-approved", "amId": prodTplID, "regions": "global", "timeOut": "60",
 		"changePlanId": createdChange.ID, "inputParams": prodHostInputs,
 	}, admin, nil)
@@ -2205,7 +2205,7 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 	// 9. Issue 10a: Dynamic runtime-resolved host step (step 1 produces outParam="dynProdHosts",
 	// step 2 deploys script to "${dynProdHosts}") MUST require an approved change at submission
 	// whenever the environment has a protected target!
-	saveDynTpl := doJSON("POST", deploy.Prefix+"/save", map[string]any{
+	saveDynTpl := doJSON("POST", contract.Prefix+"/save", map[string]any{
 		"amName": "p10-dynamic-host-tpl", "amVersion": "1.0", "amType": "app", "share": "N",
 		"steps": []map[string]any{
 			{
@@ -2228,7 +2228,7 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 	dynTplID := saveDynOut["data"].(string)
 
 	// Without approved change -> REJECTED!
-	rec = doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+	rec = doJSON("POST", contract.DeployPrefix+"/deployApp", map[string]any{
 		"jobName": "dyn-no-change", "amId": dynTplID, "regions": "global", "timeOut": "60",
 		"targetEnvironment": "staging",
 	}, admin, nil)
@@ -2237,7 +2237,7 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 		t.Fatalf("expected dynamic-host deploy without approved change to fail, got %s", rec.Body.String())
 	}
 	// With approved production change -> SUCCEEDS!
-	rec = doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+	rec = doJSON("POST", contract.DeployPrefix+"/deployApp", map[string]any{
 		"jobName": "dyn-with-change", "amId": dynTplID, "regions": "global", "timeOut": "60",
 		"changePlanId": createdChange.ID,
 	}, admin, nil)
@@ -2249,7 +2249,7 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 	// 10. Issue 10b: Hostless API-only template in an environment whose DefaultTarget is protected
 	// ("production"), when the request declares an unprotected target ("staging"), MUST require
 	// an approved production change (declared target can only tighten, never loosen)!
-	saveAPIOnly := doJSON("POST", deploy.Prefix+"/save", map[string]any{
+	saveAPIOnly := doJSON("POST", contract.Prefix+"/save", map[string]any{
 		"amName": "p10-api-only-tpl", "amVersion": "1.0", "amType": "app", "share": "N",
 		"steps": []map[string]any{{
 			"stepType": "sendAPI", "stepName": "仅接口调用", "execMachine": "local",
@@ -2265,7 +2265,7 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 	apiOnlyTplID := saveAPIOnlyOut["data"].(string)
 
 	execSQL(`UPDATE env_environments SET environment_default_target='production', default_target_protected=true WHERE id='main'`)
-	rec = doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+	rec = doJSON("POST", contract.DeployPrefix+"/deployApp", map[string]any{
 		"jobName": "api-only-lie-staging", "amId": apiOnlyTplID, "regions": "global", "timeOut": "60",
 		"targetEnvironment": "staging",
 	}, admin, nil)
@@ -2274,7 +2274,7 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 		t.Fatalf("expected hostless API-only template declaring staging under protected default to require change, got %s", rec.Body.String())
 	}
 	// With approved production change -> SUCCEEDS!
-	rec = doJSON("POST", deploy.DeployPrefix+"/deployApp", map[string]any{
+	rec = doJSON("POST", contract.DeployPrefix+"/deployApp", map[string]any{
 		"jobName": "api-only-approved", "amId": apiOnlyTplID, "regions": "global", "timeOut": "60",
 		"targetEnvironment": "staging", "changePlanId": createdChange.ID,
 	}, admin, nil)

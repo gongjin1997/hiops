@@ -14,7 +14,8 @@ import (
 	"hiops/internal/delivery/artifact"
 	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/wire"
-	"hiops/internal/deploy"
+
+	"hiops/internal/deploy/contract"
 	"hiops/internal/exec"
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
@@ -222,7 +223,7 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 	attFW, _ := attMW.CreateFormFile("file", "init.sql")
 	_, _ = attFW.Write([]byte("SELECT 1;"))
 	_ = attMW.Close()
-	attReq := httptest.NewRequest("POST", deploy.FilePrefix+"/chunkUpLoadFile/p408att/0/1", &attBuf)
+	attReq := httptest.NewRequest("POST", contract.FilePrefix+"/chunkUpLoadFile/p408att/0/1", &attBuf)
 	attReq.Header.Set("Content-Type", attMW.FormDataContentType())
 	attReq.AddCookie(admin)
 	attRec := httptest.NewRecorder()

@@ -8,7 +8,8 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/deploy"
+
+	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/node"
 	"hiops/internal/objectstore"
@@ -47,7 +48,7 @@ type (
 )
 
 func IsModelFileTransport(job, fp string) bool {
-	return strings.HasPrefix(job, deploy.ModelFileTransportPrefix) || isModelFileFingerprint(fp)
+	return strings.HasPrefix(job, contract.ModelFileTransportPrefix) || isModelFileFingerprint(fp)
 }
 
 func isModelFileFingerprint(fp string) bool {
@@ -96,7 +97,7 @@ type Service struct {
 	OpenScopedEnv          func(ctx context.Context, env string) (*sql.DB, string, error)
 	AuthorizeIACRoute      func(ctx context.Context, tx *sql.Tx, actor, route string) (bool, error)
 	AuthorizeIACComponent  func(ctx context.Context, tx *sql.Tx, actor string) (bool, error)
-	AllowModelFileHandoff  func(ctx context.Context, tx *sql.Tx, a BasicNodeIdentity, job, fingerprint, kind, target string, report bool) (deploy.ModelFileOrder, bool, bool, error)
+	AllowModelFileHandoff  func(ctx context.Context, tx *sql.Tx, a BasicNodeIdentity, job, fingerprint, kind, target string, report bool) (contract.ModelFileOrder, bool, bool, error)
 	AllowStackStatus       func(ctx context.Context, tx *sql.Tx, a BasicNodeIdentity, job, fingerprint string, meta *agentproto.StackStatusWork) (bool, error)
 	SendModelFile          func(w http.ResponseWriter, r *http.Request, tx *sql.Tx, a BasicNodeIdentity, c BasicClaim)
 	ModelFileCredentialKey func(project string) string

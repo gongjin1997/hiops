@@ -15,7 +15,8 @@ import (
 	"time"
 
 	"hiops/internal/delivery/artifact"
-	"hiops/internal/deploy"
+
+	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/software"
 )
@@ -104,8 +105,8 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	const oldRead = software.TransferPrefix + "downLoadFile"
 	const oldPreview = artifact.FilePreviewPath
 	const oldDownload = httpx.LegacyPrefix + "/model/api/deploy/file/download/" + httpx.LegacyStoreType + "?bucketName=delivery&path=" + name
-	const oldModelQuery = deploy.Prefix + "/query"
-	const oldImport = deploy.FilePrefix + "/upLoadAppModel/json"
+	const oldModelQuery = contract.Prefix + "/query"
+	const oldImport = contract.FilePrefix + "/upLoadAppModel/json"
 	const oldImportPayload = `{"bucket":"delivery","jsonPath":"main/old-check.json"}`
 	const oldFilePayload = `{"tagerFilePath":"/delivery/main/check.json"}`
 	const oldPreviewPayload = `{"bucketName":"delivery","path":"main/check.json"}`
@@ -193,7 +194,7 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	}
 	checkFiles(403)
 	checkModels("deny")
-	res := request("POST", deploy.SyncPrefix+"/importJson", user,
+	res := request("POST", contract.SyncPrefix+"/importJson", user,
 		strings.NewReader(marshalEngineering(portalInput{"text": strings.ReplaceAll(document, "\"check\"", "\"unauthorized\"")})),
 		map[string]string{"Content-Type": "application/json"})
 	if res.Code == 200 && legacyCode(res) == "200" {

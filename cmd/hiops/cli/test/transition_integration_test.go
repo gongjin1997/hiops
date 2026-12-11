@@ -27,8 +27,9 @@ import (
 
 	"hiops/internal/app"
 	"hiops/internal/conf"
-	"hiops/internal/deploy"
+
 	"hiops/internal/deploy/apicall"
+	"hiops/internal/deploy/contract"
 )
 
 func openIsolatedTestDB(t *testing.T) (*sql.DB, string) {
@@ -253,7 +254,7 @@ func TestDBIntegrationObjectStoreLiveWithoutYAMLTransition(t *testing.T) {
 
 	// 4. Immediately download attachment & push template WITHOUT restarting server -> hits live S3!
 	sourceSpec := fmt.Sprintf("%d:%s:S3File:main/files/sample.txt", len(payload), md5Hex)
-	dlOut := doJSON(t, client, http.MethodPost, httpSrv.URL+deploy.FilePrefix+"/downLoadOpsManFiles", map[string]any{
+	dlOut := doJSON(t, client, http.MethodPost, httpSrv.URL+contract.FilePrefix+"/downLoadOpsManFiles", map[string]any{
 		"sourceFilePath": sourceSpec,
 	}, http.StatusOK)
 	if dlOut["code"] != "200" {
@@ -263,7 +264,7 @@ func TestDBIntegrationObjectStoreLiveWithoutYAMLTransition(t *testing.T) {
 	if targetRef == "" {
 		t.Fatalf("expected stored attachment ref, got: %+v", dlOut)
 	}
-	saveOut := doJSON(t, client, http.MethodPost, httpSrv.URL+deploy.Prefix+"/save", map[string]any{
+	saveOut := doJSON(t, client, http.MethodPost, httpSrv.URL+contract.Prefix+"/save", map[string]any{
 		"amName":    "DBLiveS3Model",
 		"amVersion": "1.0",
 		"amType":    "app",
@@ -276,7 +277,7 @@ func TestDBIntegrationObjectStoreLiveWithoutYAMLTransition(t *testing.T) {
 		t.Fatalf("save template failed: %+v", saveOut)
 	}
 	modelID, _ := saveOut["data"].(string)
-	pushOut := doJSON(t, client, http.MethodPost, httpSrv.URL+deploy.SyncPrefix+"/pushModels", map[string]any{
+	pushOut := doJSON(t, client, http.MethodPost, httpSrv.URL+contract.SyncPrefix+"/pushModels", map[string]any{
 		"ids":     []string{modelID},
 		"version": "1.0.0",
 	}, http.StatusOK)
@@ -360,7 +361,7 @@ func TestDBAPICallRulesSendAPIThroughYAML(t *testing.T) {
 	srv, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, extraYAML)
 
 	// 1. Saving a sendAPI template before configuring a matching DB rule must fail immediately.
-	unmatchedOut := doJSON(t, client, http.MethodPost, httpSrv.URL+deploy.Prefix+"/save", map[string]any{
+	unmatchedOut := doJSON(t, client, http.MethodPost, httpSrv.URL+contract.Prefix+"/save", map[string]any{
 		"amName":    "UnmatchedSendAPI",
 		"amVersion": "1.0",
 		"amType":    "app",
@@ -400,7 +401,7 @@ func TestDBAPICallRulesSendAPIThroughYAML(t *testing.T) {
 	}
 
 	// 3. Save template with a platform-side sendAPI step matching the DB rule.
-	saveOut := doJSON(t, client, http.MethodPost, httpSrv.URL+deploy.Prefix+"/save", map[string]any{
+	saveOut := doJSON(t, client, http.MethodPost, httpSrv.URL+contract.Prefix+"/save", map[string]any{
 		"amName":    "DBRuleSendAPI",
 		"amVersion": "1.0",
 		"amType":    "app",
@@ -424,7 +425,7 @@ func TestDBAPICallRulesSendAPIThroughYAML(t *testing.T) {
 	}
 	modelID, _ := saveOut["data"].(string)
 
-	deployOut := doJSON(t, client, http.MethodPost, httpSrv.URL+deploy.DeployPrefix+"/deployApp", map[string]any{
+	deployOut := doJSON(t, client, http.MethodPost, httpSrv.URL+contract.DeployPrefix+"/deployApp", map[string]any{
 		"jobName": "db-rule-sendapi-job",
 		"amId":    modelID,
 		"regions": "global",
@@ -440,7 +441,7 @@ func TestDBAPICallRulesSendAPIThroughYAML(t *testing.T) {
 		}
 	}
 
-	detailOut := doJSON(t, client, http.MethodPost, httpSrv.URL+deploy.DeployPrefix+"/queryLogs", map[string]any{
+	detailOut := doJSON(t, client, http.MethodPost, httpSrv.URL+contract.DeployPrefix+"/queryLogs", map[string]any{
 		"jobId": jobID,
 	}, http.StatusOK)
 	entries, _ := detailOut["data"].([]any)
@@ -618,7 +619,7 @@ SELECT 'bind-custom-prod-admin','user','initial-admin',id,'environment','custom-
 	}
 
 	// Verify write lands under installed_app_id="custom-app-42" in the installed environment and query returns it.
-	saveOut := doJSON(t, client, http.MethodPost, httpSrv.URL+deploy.Prefix+"/save", map[string]any{
+	saveOut := doJSON(t, client, http.MethodPost, httpSrv.URL+contract.Prefix+"/save", map[string]any{
 		"amName":    "CustomInstalledEnvModel",
 		"amVersion": "1.0",
 		"amType":    "app",
@@ -629,7 +630,7 @@ SELECT 'bind-custom-prod-admin','user','initial-admin',id,'environment','custom-
 		t.Fatalf("save template under custom installed env failed: %+v", saveOut)
 	}
 	modelID, _ := saveOut["data"].(string)
-	queryOut := doJSON(t, client, http.MethodPost, httpSrv.URL+deploy.Prefix+"/query", map[string]any{
+	queryOut := doJSON(t, client, http.MethodPost, httpSrv.URL+contract.Prefix+"/query", map[string]any{
 		"amName": "CustomInstalledEnvModel",
 	}, http.StatusOK)
 	rows, _ := queryOut["data"].([]any)
@@ -645,7 +646,7 @@ SELECT 'bind-custom-prod-admin','user','initial-admin',id,'environment','custom-
 	doJSON(t, client, http.MethodPost, httpSrv.URL+"/api/v1/session/environment", map[string]any{
 		"environmentId": "main",
 	}, http.StatusOK)
-	mainQuery := doJSON(t, client, http.MethodPost, httpSrv.URL+deploy.Prefix+"/query", map[string]any{
+	mainQuery := doJSON(t, client, http.MethodPost, httpSrv.URL+contract.Prefix+"/query", map[string]any{
 		"amName": "CustomInstalledEnvModel",
 	}, http.StatusOK)
 	mainRows, _ := mainQuery["data"].([]any)

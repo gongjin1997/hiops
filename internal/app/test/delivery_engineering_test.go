@@ -13,7 +13,7 @@ import (
 
 	"hiops/internal/delivery/engineering"
 	"hiops/internal/delivery/preparation"
-	"hiops/internal/deploy"
+
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
@@ -21,6 +21,7 @@ import (
 	"hiops/internal/store"
 
 	delivwire "hiops/internal/delivery/wire"
+	"hiops/internal/deploy/contract"
 	"io"
 	"io/fs"
 	"net"
@@ -70,7 +71,7 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	user := grantProjectionUser(t, h, admin, "main", "delivery-reader", "viewer")
 	viewer := loginProjectionUser(t, h, user.Username)
 	var created portalInput
-	identityRequest(t, h, "POST", deploy.Prefix+"/save", portalInput{"amName": "基础控制", "amVersion": "1", "amType": "app", "share": "N", "steps": []any{portalInput{"stepType": "startStep", "stepName": "继续部署"}}}, admin, 200, &created)
+	identityRequest(t, h, "POST", contract.Prefix+"/save", portalInput{"amName": "基础控制", "amVersion": "1", "amType": "app", "share": "N", "steps": []any{portalInput{"stepType": "startStep", "stepName": "继续部署"}}}, admin, 200, &created)
 	model, ok := created["data"].(string)
 	if !ok || model == "" {
 		t.Fatal(created)
@@ -418,13 +419,13 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 			const risk = httpx.LegacyPrefix + "/api/v1/projects/main/operation-risk"
 			const forged = "fake-client-approval"
 			action := engineeringAPI + "/start/deploy/" + kind
-			rule := deploy.IACFileRule{Environment: "main", App: "main", User: "1000", Source: "local", Reference: file,
+			rule := contract.IACFileRule{Environment: "main", App: "main", User: "1000", Source: "local", Reference: file,
 				LocalFile: "/fixture/registered.bin", Destination: target, Mode: "0640", SHA256: releaseHash([]byte("fixture"))}
-			raw, err := json.Marshal([]deploy.IACFileRule{rule})
+			raw, err := json.Marshal([]contract.IACFileRule{rule})
 			if err != nil {
 				t.Fatal(err)
 			}
-			rules, err := deploy.ParseIACFileRegistry(string(raw))
+			rules, err := contract.ParseIACFileRegistry(string(raw))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -466,12 +467,12 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			template := portalText(post(deploy.Prefix+"/save", portalInput{"amName": "Fixture File", "amVersion": "1", "amType": "app", "share": "N",
+			template := portalText(post(contract.Prefix+"/save", portalInput{"amName": "Fixture File", "amVersion": "1", "amType": "app", "share": "N",
 				"steps": []portalInput{{"stepType": "sendFile", "stepName": "Registered File", "hostInfos": "$" + "{targets}", "filePath": file, "targetPath": target, "execUser": "1000"}}}), "data")
 			if kind == "batch" {
-				post(deploy.GroupPrefix+"/save", portalInput{"groupName": "Fixture Group", "groupVersion": "1", "serviceName": "Fixture", "microService": "Fixture",
+				post(contract.GroupPrefix+"/save", portalInput{"groupName": "Fixture Group", "groupVersion": "1", "serviceName": "Fixture", "microService": "Fixture",
 					"amMembers": []portalInput{{"amId": template, "aliaName": "member"}}})
-				rows := post(deploy.GroupPrefix+"/query", portalInput{"groupName": "Fixture Group"})["data"].([]any)
+				rows := post(contract.GroupPrefix+"/query", portalInput{"groupName": "Fixture Group"})["data"].([]any)
 				template = portalText(rows[0].(map[string]any), "id")
 			}
 			if template == "" {
@@ -1221,7 +1222,7 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 			}
 			postAgent(agentproto.ProvisionCandidatePath, agentproto.ProvisionCandidate{Version: "1.0.0", Digest: strings.Repeat("a", 64)})
 			var model portalInput
-			identityRequest(t, h, http.MethodPost, deploy.Prefix+"/save", portalInput{
+			identityRequest(t, h, http.MethodPost, contract.Prefix+"/save", portalInput{
 				"amName": "工程节点安装", "amVersion": "1", "amType": "app", "share": "N",
 				"steps": []portalInput{{"stepType": "installMinion", "stepName": "安装", "masterIp": master,
 					"minionIp": address, "minionHostName": host, "outParam": "fixtureHosts", "timeOut": 90},
@@ -1292,10 +1293,10 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
  FROM deploy_stacks p JOIN deploy_stack_tasks c ON c.family='iac_sub_job_t' AND c.payload->>'parentJobId'=p.id
  JOIN node_agent_installs q ON q.id=c.id
  JOIN deploy_runtime_works w ON w.job_id=p.payload->>'modelJob' AND w.pending_task=p.payload->>'modelTask' AND w.pending_request IS NOT NULL
- WHERE p.family='iac_job_t' AND p.payload->>'modelJob'=$1 AND p.payload->>'executor'=$2`, modelJob, deploy.IACInstallMinionExecutor).
+ WHERE p.family='iac_job_t' AND p.payload->>'modelJob'=$1 AND p.payload->>'executor'=$2`, modelJob, contract.IACInstallMinionExecutor).
 				Scan(&target, &targetProject, &targetApp, &parentAction, &parentActor, &nativeJob, &modelTask, &queueState)
 			if err != nil || targetProject != project || targetApp != app || parentAction != origin || parentActor != ownerID || queueState != "queued" ||
-				!strings.HasPrefix(target, deploy.ModelInstallIDPrefix) || !strings.HasPrefix(nativeJob, "model-install-") || modelTask == "" || nativeCount() != 1 {
+				!strings.HasPrefix(target, contract.ModelInstallIDPrefix) || !strings.HasPrefix(nativeJob, "model-install-") || modelTask == "" || nativeCount() != 1 {
 				t.Fatalf("native job did not retain engineering scope/action and pending task: %s %s %s %s %s %s %s: %v", target, targetProject, targetApp, parentAction, parentActor, modelTask, queueState, err)
 			}
 			if outcome == "revoked-after-node-admission" {
@@ -1349,7 +1350,7 @@ func TestModelStackCatalogEngineeringPermissionPostgres(t *testing.T) {
 	permissions := make(map[string]any, 2)
 	for _, route := range []string{"addGroup", "addStack"} {
 		perm := adminPolicy("permmanager", portalInput{"permCode": "catalog.fixture." + route, "permName": "Fixture " + route})["id"]
-		adminPolicy("authManager/add", portalInput{"uriPattern": deploy.StackPrefix + "/" + route, "method": "POST", "permId": perm})
+		adminPolicy("authManager/add", portalInput{"uriPattern": contract.StackPrefix + "/" + route, "method": "POST", "permId": perm})
 		permissions[route] = perm
 	}
 	setCatalogGrants := func(revoked string) {
@@ -1379,7 +1380,7 @@ func TestModelStackCatalogEngineeringPermissionPostgres(t *testing.T) {
 			suffix := fmt.Sprint(idx + 1)
 			serviceID, groupName := "catalog-entry-"+suffix, "catalog-group-"+suffix
 			host, address, port := "catalog-host-"+suffix, "192.0.2.8"+suffix, 8090+idx
-			model := post(deploy.Prefix+"/save", portalInput{
+			model := post(contract.Prefix+"/save", portalInput{
 				"amName": "Engineering catalog " + suffix, "amVersion": "1", "amType": "app", "share": "N",
 				"steps": []portalInput{
 					{"stepType": "createStack", "stepName": "Catalog", "hostInfos": "$" + "{catalogHosts}",
@@ -1433,10 +1434,10 @@ JOIN deploy_runtime_works w ON w.job_id=d.id WHERE i.service=$1`, serviceID).
 			}
 			checkWrites(0)
 			setCatalogGrants(revoked)
-			post(deploy.StackPrefix+"/"+revoked, portalInput{}, owner, 403)
+			post(contract.StackPrefix+"/"+revoked, portalInput{}, owner, 403)
 			for _, route := range []string{"addGroup", "addStack"} {
 				if route != revoked {
-					if got := post(deploy.StackPrefix+"/"+route, portalInput{}, owner, 200); got["code"] != "201" {
+					if got := post(contract.StackPrefix+"/"+route, portalInput{}, owner, 200); got["code"] != "201" {
 						t.Fatalf("empty payload on the retained route should reach ordinary validation: %+v", got)
 					}
 				}
@@ -1504,7 +1505,7 @@ JOIN deploy_stack_tasks n ON n.family='dp_appmodel_task_t' AND n.payload->>'task
 	identityRequest(t, h, http.MethodPost, testNativeAPI+"/session/environment", portalInput{"environmentId": other}, owner, 200, nil)
 	for _, groupID := range groupIDs {
 		for _, route := range []string{"queryGroup", "queryStack"} {
-			result := post(deploy.StackPrefix+"/"+route, portalInput{"groupId": groupID}, owner, 200)
+			result := post(contract.StackPrefix+"/"+route, portalInput{"groupId": groupID}, owner, 200)
 			rows, ok := result["data"].([]any)
 			if !recSuccess(result) || !ok || len(rows) != 0 {
 				t.Fatalf("selected foreign environment could see %s for group %s", route, groupID)
@@ -1516,7 +1517,7 @@ JOIN deploy_stack_tasks n ON n.family='dp_appmodel_task_t' AND n.payload->>'task
 // --- from model_update_config_engineering_test.go ---
 func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 	const config = configcenter.DeploymentConfigUpdatePath
-	for _, action := range []string{engineeringAPI + "/start/deploy/single", deploy.GroupPrefix + "/deploy"} {
+	for _, action := range []string{engineeringAPI + "/start/deploy/single", contract.GroupPrefix + "/deploy"} {
 		for _, target := range []string{"config", "origin"} {
 			t.Run(action[strings.LastIndexByte(action, '/')+1:]+"-"+target, func(t *testing.T) {
 				ctx := t.Context()
@@ -1596,7 +1597,7 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 						t.Fatalf("fixture config was not %q: got %q, %v", value, stored, err)
 					}
 				}
-				template := portalText(success(deploy.Prefix+"/save", portalInput{
+				template := portalText(success(contract.Prefix+"/save", portalInput{
 					"amName": "Engineering configuration fixture", "amVersion": "1", "amType": "app", "share": "N",
 					"steps": []portalInput{
 						{"stepType": "updateConfig", "stepName": "Set configuration", "configs": []portalInput{
@@ -1616,13 +1617,13 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 				if isEngineering {
 					exec("INSERT INTO delivery_projects(id,name,version) VALUES('update-config-fixture','Fixture','1')")
 				} else {
-					cfg := success(deploy.GroupPrefix+"/save", portalInput{
+					cfg := success(contract.GroupPrefix+"/save", portalInput{
 						"groupName": "Fixture update group", "groupVersion": "1", "serviceName": "Fixture", "microService": "Fixture",
 						"amMembers": []portalInput{{"amId": template, "aliaName": "member"}},
 					}, owner)
 					group = portalText(cfg, "data")
 					if group == "" {
-						filter := success(deploy.GroupPrefix+"/query", portalInput{"groupName": "Fixture update group"}, owner)
+						filter := success(contract.GroupPrefix+"/query", portalInput{"groupName": "Fixture update group"}, owner)
 						group = portalText(filter["data"].([]any)[0].(map[string]any), "id")
 					}
 				}
@@ -1736,10 +1737,10 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 	scriptBody := "RESULT=salt-v96-ok\n"
 	sum := sha256.Sum256([]byte(scriptBody))
 	scriptDigest := hex.EncodeToString(sum[:])
-	rulesRaw, _ := json.Marshal([]deploy.IACScriptRule{{
+	rulesRaw, _ := json.Marshal([]contract.IACScriptRule{{
 		Environment: "main", App: app, User: "appuser", Type: "sh", Digest: scriptDigest, Outputs: []string{"RESULT"},
 	}})
-	scriptRules, err := deploy.ParseIACScriptRegistry(string(rulesRaw))
+	scriptRules, err := contract.ParseIACScriptRegistry(string(rulesRaw))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2046,7 +2047,7 @@ func TestSendAPIStepRuleStructuralSaveValidation(t *testing.T) {
 	saveWithURL := func(name, apiURL string) portalInput {
 		t.Helper()
 		var out portalInput
-		identityRequest(t, h, http.MethodPost, deploy.Prefix+"/save", portalInput{
+		identityRequest(t, h, http.MethodPost, contract.Prefix+"/save", portalInput{
 			"amName": name, "amVersion": "1.0.0", "amType": "app", "share": "N",
 			"steps": []portalInput{
 				{"stepType": "startStep", "stepName": "开始"},
@@ -2091,7 +2092,7 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	const user = "fixture"
 	ctx := t.Context()
 	key := strings.Repeat("71", 32)
-	rules := deploy.IACFileRegistry{}
+	rules := contract.IACFileRegistry{}
 	s, h := projectionServer(t, Options{IACFileRules: rules, Delivery: delivwire.Options{CredentialKey: key}})
 	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
@@ -2124,34 +2125,34 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	sourceRoute := configcenter.ConfigPrefix + "manAppConfig"
 	source := post(sourceRoute, portalInput{"groupName": "fixture", "fileName": "settings.yml", "currFileText": firstText}, admin, "200")["data"].(map[string]any)
 	configID := portalText(source, "confId")
-	raw, err := json.Marshal([]deploy.IACFileRule{
+	raw, err := json.Marshal([]contract.IACFileRule{
 		{Environment: env, App: app, Source: "stack-config", Reference: configID, Destination: path, User: user, Mode: "0640"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed, err := deploy.ParseIACFileRegistry(string(raw))
+	parsed, err := contract.ParseIACFileRegistry(string(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for id, rule := range parsed {
 		rules[id] = rule
 	}
-	model := post(deploy.Prefix+"/save", portalInput{
+	model := post(contract.Prefix+"/save", portalInput{
 		"amName": "Stack file fixture", "amVersion": "1", "amType": "app", "share": "N",
 		"steps": []portalInput{{"stepType": "startStep", "stepName": "Start"}},
 	}, actor, "200")["data"]
-	group := post(deploy.StackPrefix+"/addGroup",
+	group := post(contract.StackPrefix+"/addGroup",
 		portalInput{"groupName": groupName, "appModelId": model, "appStackId": []any{}}, actor, "200")["data"].(map[string]any)["groupId"]
 	directory := portalInput{"hostName": host, "hostIp": address, "port": 18884, "groupId": group, "processRule": "fixture",
 		"runUser": user, "workPath": workPath, "logPath": workPath, "command": []portalInput{
 			{"name": command, "type": "config", "script": configID + " " + filename},
 		}}
-	stack := post(deploy.StackPrefix+"/addStack", directory, actor, "200")["data"]
+	stack := post(contract.StackPrefix+"/addStack", directory, actor, "200")["data"]
 	op := portalInput{"stackId": stack, "exceType": command, "pluginType": "go"}
 	start := func() string {
 		t.Helper()
-		id := portalText(post(deploy.StackStatusDeployPath, op, actor, "200"), "jobId")
+		id := portalText(post(contract.StackStatusDeployPath, op, actor, "200"), "jobId")
 		if id == "" {
 			t.Fatal("original stack command returned no original job ID")
 		}
@@ -2160,7 +2161,7 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	var transport string
 	log := func(id, want string) map[string]any {
 		t.Helper()
-		reply := post(deploy.StackPrefix+"/queryStackLog", portalInput{"stackId": stack, "stackLogId": id}, admin, "200")
+		reply := post(contract.StackPrefix+"/queryStackLog", portalInput{"stackId": stack, "stackLogId": id}, admin, "200")
 		rows := reply["data"].([]any)
 		if len(rows) != 1 {
 			t.Fatal("identified stack log not present")
@@ -2241,7 +2242,7 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 		strings.Contains(params, "fixture: ") || strings.Contains(exposed, "fixture: ") {
 		t.Fatalf("stack configuration queue stored an invalid snapshot: %v", err)
 	}
-	var metadata struct{ ModelFile deploy.ModelFileOrder }
+	var metadata struct{ ModelFile contract.ModelFileOrder }
 	if err := json.Unmarshal([]byte(params), &metadata); err != nil || metadata.ModelFile.StackConfig == nil {
 		t.Fatal("missing typed sealed transport ownership")
 	}
@@ -2323,7 +2324,7 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	rebound := claim(agentproto.ModelFileVersion, true)
 	directory["stackId"] = stack
 	directory["workPath"] = "/opt/hiops/files/rebound"
-	post(deploy.StackPrefix+"/addStack", directory, actor, "200")
+	post(contract.StackPrefix+"/addStack", directory, actor, "200")
 	// The configuration cannot be issued after an edit of the member binding.
 	got = agent(http.MethodGet, rebound.ID+"/file", "", rebound.Lease, nil, 403, 409)
 	if strings.Contains(got.Body.String(), secondText) {
@@ -2374,7 +2375,7 @@ func TestEngineeringDeployTimeoutUnconfirmedAndLateWritebackPostgres(t *testing.
 		if len(stepTimeouts) > 1 && stepTimeouts[1] != "" {
 			step2["timeOut"] = stepTimeouts[1]
 		}
-		res := post(deploy.Prefix+"/save", portalInput{
+		res := post(contract.Prefix+"/save", portalInput{
 			"amName": name, "amVersion": "1", "amType": "app", "share": "N",
 			"steps": []portalInput{step1, step2},
 		}, 200)
@@ -2620,7 +2621,7 @@ func TestTemplateSameTargetMutualExclusionPostgres(t *testing.T) {
 		return out
 	}
 
-	saveRes := post(deploy.Prefix+"/save", portalInput{
+	saveRes := post(contract.Prefix+"/save", portalInput{
 		"amName": "MutexTemplate", "amVersion": "1", "amType": "app", "share": "N",
 		"steps": []portalInput{
 			{

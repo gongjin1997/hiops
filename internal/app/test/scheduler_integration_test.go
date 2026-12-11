@@ -22,7 +22,8 @@ import (
 
 	"hiops/internal/delivery/engineering"
 	"hiops/internal/delivery/wire"
-	"hiops/internal/deploy"
+
+	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
 	"hiops/internal/retention"
@@ -1009,7 +1010,7 @@ func TestBadJobIsolatedAndMarkedManualInterventionPostgres(t *testing.T) {
 	}
 
 	saveModel := func(name, grp string) string {
-		res := post(deploy.Prefix+"/save", portalInput{
+		res := post(contract.Prefix+"/save", portalInput{
 			"amName": name, "amVersion": "1", "amType": "app", "share": "N",
 			"steps": []portalInput{
 				{

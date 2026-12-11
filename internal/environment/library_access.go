@@ -7,7 +7,8 @@ import (
 	"strings"
 
 	"hiops/internal/delivery/artifact"
-	"hiops/internal/deploy"
+
+	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/software"
@@ -82,12 +83,12 @@ func (s *Service) AuthorizeLegacyRoutes(r *http.Request, tx *sql.Tx, write bool,
 func libraryModelRoutes(write bool) []iam.BusinessRoute {
 	if write {
 		return []iam.BusinessRoute{
-			{Method: http.MethodPost, Path: deploy.FilePrefix + "/upLoadAppModel/json"},
-			{Method: http.MethodPost, Path: deploy.SyncPrefix + "/importJson"},
+			{Method: http.MethodPost, Path: contract.FilePrefix + "/upLoadAppModel/json"},
+			{Method: http.MethodPost, Path: contract.SyncPrefix + "/importJson"},
 		}
 	}
 	return []iam.BusinessRoute{
-		{Method: http.MethodPost, Path: deploy.Prefix + "/query"},
+		{Method: http.MethodPost, Path: contract.Prefix + "/query"},
 	}
 }
 

@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/deploy"
+
+	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/stack"
 	execpkg "hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/release"
@@ -189,7 +191,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		httpx.HeaderOrCompat(r.Header, agentproto.FileReceiptHeader, httpx.LegacyFileReceiptHeader) == agentproto.FileReceiptVersion,
 		httpx.HeaderOrCompat(r.Header, agentproto.ScriptReceiptHeader, httpx.LegacyScriptReceiptHeader) == agentproto.ScriptReceiptVersion,
 		stackStatusFingerprint, httpx.HeaderOrCompat(r.Header, agentproto.StackStatusHeader, httpx.LegacyStackStatusHeader) == agentproto.StackStatusVersion,
-		modelFileFingerprintPrefix, deploy.ModelFileTransportPrefix,
+		modelFileFingerprintPrefix, contract.ModelFileTransportPrefix,
 		httpx.HeaderOrCompat(r.Header, agentproto.ModelFileHeader, httpx.LegacyModelFileHeader) == agentproto.ModelFileVersion,
 		stackConfigFileFingerprintPrefix,
 		serviceCheckFingerprintPrefix, r.Header.Get(agentproto.ServiceCheckHeader) == agentproto.ServiceCheckVersion).
@@ -254,7 +256,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		}
 		work = iacFileWork(order.IACFileHandoff)
 		work.ModelFile = &agentproto.ModelFileWork{Deadline: deadline.UTC()}
-	} else if work.IACScript != nil && strings.HasPrefix(job, deploy.ModelScriptTransportPrefix) {
+	} else if work.IACScript != nil && strings.HasPrefix(job, contract.ModelScriptTransportPrefix) {
 		names, err := loadModelScriptOutputs(ctx, tx, job)
 		if err != nil {
 			httpx.InternalError(w, err)
@@ -300,7 +302,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		if !permitted {
 			out := agentproto.OperationResult{Message: message}
 			if stackStatus {
-				if err = deploy.PublishStackStatus(ctx, tx, a.app, job, agentproto.StackUnknown, false, false); err != nil {
+				if err = stack.PublishStackStatus(ctx, tx, a.app, job, agentproto.StackUnknown, false, false); err != nil {
 					httpx.InternalError(w, err)
 					return
 				}
@@ -551,7 +553,7 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 			if !permitted || expired {
 				out.Success, out.StackStatus.State = false, agentproto.StackUnknown
 			}
-			if err := deploy.PublishStackStatus(r.Context(), tx, a.app, c.job, out.StackStatus.State, expired, permitted); err != nil {
+			if err := stack.PublishStackStatus(r.Context(), tx, a.app, c.job, out.StackStatus.State, expired, permitted); err != nil {
 				httpx.InternalError(w, err)
 				return
 			}
@@ -585,7 +587,7 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, 200, out)
 		return
 	}
-	var completedFile deploy.ModelFileOrder
+	var completedFile contract.ModelFileOrder
 	if IsModelFileTransport(c.job, c.fingerprint) {
 		order, allowed, busy, err := s.AllowModelFileHandoff(r.Context(), tx, a, c.job, c.fingerprint, c.kind, c.id, true)
 		if err != nil {
@@ -601,7 +603,7 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if out.Success && (!modelFileDownloadStarted(c.receipt) ||
-			deploy.MatchIACFileReceipt(out, order.Target, order.User, order.SHA256, fmt.Sprintf("%04o", order.Mode)) == nil) {
+			contract.MatchIACFileReceipt(out, order.Target, order.User, order.SHA256, fmt.Sprintf("%04o", order.Mode)) == nil) {
 			httpx.Fail(w, http.StatusUnprocessableEntity, "模型文件回执未确认登记内容或合法下载")
 			return
 		}
@@ -643,7 +645,7 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 	}
 	if completedFile.StackConfig != nil {
 		key := s.ModelFileCredentialKey(a.project)
-		if e := deploy.PublishStackConfigReceipt(r.Context(), tx, completedFile, a.name, c.id, published, key); e != nil {
+		if e := stack.PublishStackConfigReceipt(r.Context(), tx, completedFile, a.name, c.id, published, key); e != nil {
 			httpx.InternalError(w, e)
 			return
 		}
@@ -744,7 +746,7 @@ func (s *Service) ExpireBasicJob(ctx context.Context) (bool, error) {
 		if err != nil || !ok {
 			return false, err
 		}
-		if err := deploy.PublishStackStatus(ctx, tx, app, job, agentproto.StackUnknown, true, false); err != nil {
+		if err := stack.PublishStackStatus(ctx, tx, app, job, agentproto.StackUnknown, true, false); err != nil {
 			return false, err
 		}
 	}

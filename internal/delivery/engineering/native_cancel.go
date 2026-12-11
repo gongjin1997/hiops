@@ -7,7 +7,7 @@ import (
 	"errors"
 	"hiops/internal/httpx"
 
-	"hiops/internal/deploy"
+	"hiops/internal/deploy/group"
 	"hiops/internal/iam"
 	"hiops/internal/release"
 	"hiops/internal/store"
@@ -126,7 +126,7 @@ func (s *Service) cancelEngineeringLocalAppDeploy(ctx context.Context, tx *sql.T
 			family = "dp_appmodelgroupjob_t"
 			id = historicalText(target, "id", "jobId")
 		}
-		return deploy.StopLocalDeployment(ctx, tx, app, family, id)
+		return group.StopLocalDeployment(ctx, tx, app, family, id)
 	}
 	for _, w := range watched {
 		var receipt httpx.PortalInput
@@ -180,7 +180,7 @@ func (s *Service) stopSingleEngineeringReceipt(ctx context.Context, tx *sql.Tx, 
 			id = historicalText(receipt, "id", "jobId")
 		}
 		if id != "" {
-			_, _ = deploy.StopLocalDeployment(ctx, tx, app, family, id)
+			_, _ = group.StopLocalDeployment(ctx, tx, app, family, id)
 		}
 	case httpx.LegacyWatchProvider:
 		relID := httpx.PortalText(receipt, "releaseId")

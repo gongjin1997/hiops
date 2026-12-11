@@ -13,6 +13,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy"
+	"hiops/internal/deploy/contract"
 	execpkg "hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -673,18 +674,18 @@ func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, pr
 				User:         spec.ScriptUser,
 				ServiceCheck: spec,
 			}
-			plan := deploy.IACAgentBatch{
+			plan := contract.IACAgentBatch{
 				ID:          agentJobID,
 				Environment: project,
 				App:         app,
 				Actor:       actor,
 				Timeout:     timeout,
 				Hosts:       make([]string, 0, len(tgts)),
-				Nodes:       make(map[string]deploy.IACNode, len(tgts)),
+				Nodes:       make(map[string]contract.IACNode, len(tgts)),
 			}
 			for _, t := range tgts {
 				plan.Hosts = append(plan.Hosts, t.HostName)
-				plan.Nodes[t.HostName] = deploy.IACNode{Address: t.Address}
+				plan.Nodes[t.HostName] = contract.IACNode{Address: t.Address}
 			}
 			if _, err := s.QueueIACBasicJob(ctx, tx, plan, opWork, "runscript", "服务检查:"+def.Name, "节点服务检查已登记", baseFP); err != nil {
 				return nil, err

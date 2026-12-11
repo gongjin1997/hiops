@@ -49,7 +49,7 @@ func EngineeringStepParameters(ctx context.Context, tx *sql.Tx, app, id string, 
 
 // ValidateEngineeringTemplateTx runs platform-native validation on an
 // application model or model group without invoking any external IaC provider.
-func ValidateEngineeringTemplateTx(ctx context.Context, tx *sql.Tx, app, id string, isGroup bool, scriptRules IACScriptRegistry) (EngineeringTemplateReport, bool, error) {
+func ValidateEngineeringTemplateTx(ctx context.Context, tx *sql.Tx, app, id string, isGroup bool, scriptRules contract.IACScriptRegistry) (EngineeringTemplateReport, bool, error) {
 	var report EngineeringTemplateReport
 	family, identity := contract.ModelFamily, "amId"
 	if isGroup {
@@ -194,7 +194,7 @@ func ValidateEngineeringTemplateTx(ctx context.Context, tx *sql.Tx, app, id stri
 	return report, true, nil
 }
 
-func isEngineeringScriptRegistered(ctx context.Context, tx *sql.Tx, hasScriptTable bool, app, scriptType, execUser, script, digest string, rules IACScriptRegistry) (bool, error) {
+func isEngineeringScriptRegistered(ctx context.Context, tx *sql.Tx, hasScriptTable bool, app, scriptType, execUser, script, digest string, rules contract.IACScriptRegistry) (bool, error) {
 	for _, rule := range rules {
 		if rule.App == app && rule.Digest == digest && (rule.User == "" || execUser == "" || rule.User == execUser) {
 			return true, nil

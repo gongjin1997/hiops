@@ -12,7 +12,8 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/deploy"
+
+	"hiops/internal/deploy/contract"
 	execpkg "hiops/internal/exec"
 	"hiops/internal/httpx"
 )
@@ -21,11 +22,11 @@ const StackStatusFingerprint = "stack-status-v1/"
 
 const stackStatusFingerprint = StackStatusFingerprint
 
-func IACFileWork(plan deploy.IACFileHandoff) agentproto.OperationWork {
+func IACFileWork(plan contract.IACFileHandoff) agentproto.OperationWork {
 	return agentproto.OperationWork{Path: plan.Target, User: plan.User, Mode: plan.Mode, OwnerPrimaryGroup: true, Timeout: plan.Timeout}
 }
 
-func iacFileWork(plan deploy.IACFileHandoff) agentproto.OperationWork {
+func iacFileWork(plan contract.IACFileHandoff) agentproto.OperationWork {
 	return IACFileWork(plan)
 }
 
@@ -67,7 +68,7 @@ func modelFileDownloadStarted(receipt []byte) bool {
 	return ModelFileDownloadStarted(receipt)
 }
 
-func ModelFileClaimMatches(claim BasicClaim, order deploy.ModelFileOrder) bool {
+func ModelFileClaimMatches(claim BasicClaim, order contract.ModelFileOrder) bool {
 	if claim.digest != order.SHA256 || claim.pathname != order.Target || claim.fileUser != order.User || !claim.requiresOwner {
 		return false
 	}
@@ -78,7 +79,7 @@ func ModelFileClaimMatches(claim BasicClaim, order deploy.ModelFileOrder) bool {
 	return err == nil && uint32(mode) == order.Mode && order.StackConfig.Size == claim.size
 }
 
-func modelFileClaimMatches(claim basicClaim, order deploy.ModelFileOrder) bool {
+func modelFileClaimMatches(claim basicClaim, order contract.ModelFileOrder) bool {
 	return ModelFileClaimMatches(claim, order)
 }
 

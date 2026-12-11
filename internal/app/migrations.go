@@ -18,8 +18,11 @@ import (
 	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/specification"
 	"hiops/internal/delivery/wire"
-	"hiops/internal/deploy"
+
 	"hiops/internal/deploy/apicall"
+	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/runconfig"
+	"hiops/internal/deploy/stack"
 	"hiops/internal/environment"
 	"hiops/internal/flow"
 	"hiops/internal/gateway"
@@ -113,7 +116,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 33, Name: "专属账号启用", DDL: iam.IdentityDirectorySchema, PerEnvironment: false},
 		{Version: 34, Name: "系统环境与环境授权", DDL: systemEnvironmentSchema, PerEnvironment: false},
 		{Version: 35, Name: "业务环境存储登记", DDL: environmentStorageSchema, PerEnvironment: false},
-		{Version: 38, Name: "应用模板索引", DDL: deploy.Schema, PerEnvironment: true},
+		{Version: 38, Name: "应用模板索引", DDL: contract.Schema, PerEnvironment: true},
 		{Version: 39, Name: "系统业务字典", DDL: configcenter.DictionarySchema, PerEnvironment: true},
 		{Version: 40, Name: "系统操作日志", DDL: auditpkg.OperationLogSchema, PerEnvironment: false},
 		{Version: 42, Name: "制品路径规则及分组", DDL: artifact.RulesSchema, PerEnvironment: true},
@@ -146,7 +149,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 73, Name: "运行时原路由调用与限流日志", DDL: gateway.RequestInfoSchema, PerEnvironment: true},
 		{Version: 74, Name: "工程模板校验受理时保存环境参数", DDL: engineering.ValidationSnapshotSchema, PerEnvironment: true},
 		{Version: 75, Name: "工程模板队列有序领取索引", DDL: engineering.TemplateQueueIndexesSchema(), PerEnvironment: true},
-		{Version: 76, Name: "应用部署运行作业输入", DDL: deploy.RuntimeWorkSchema, PerEnvironment: true},
+		{Version: 76, Name: "应用部署运行作业输入", DDL: runconfig.RuntimeWorkSchema, PerEnvironment: true},
 		{Version: 77, Name: "环境内的部署全局参数目标", DDL: `ALTER TABLE projects ADD COLUMN IF NOT EXISTS local_deployment_parameters boolean NOT NULL DEFAULT false`, PerEnvironment: false},
 		{Version: 78, Name: "部署模板声明的环境参数索引", DDL: `CREATE INDEX IF NOT EXISTS ` + store.LegacyTablePrefix + `deployment_default_parameter ON legacy_deploy_parameter_version
  (appid,(translate(key_name,'.-','__') COLLATE "C"),(key_name COLLATE "C"),last_updated_time DESC NULLS LAST,id)
@@ -165,7 +168,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 99, Name: "对象存储单仓库协议/区域与通知表 1.9.13.535 字段对齐", DDL: v99ProtocolAndNotifySchema, PerEnvironment: true},
 		{Version: 100, Name: "自研服务检查定义、运行与结果", DDL: observe.ServiceCheckSchema, PerEnvironment: false},
 		{Version: 101, Name: "主机资产区域规则", DDL: catalog.RegionRuleSchema, PerEnvironment: false},
-		{Version: 102, Name: "部署模板堆栈运维命令与状态检查配置", DDL: deploy.StackOpsSchema, PerEnvironment: true},
+		{Version: 102, Name: "部署模板堆栈运维命令与状态检查配置", DDL: stack.StackOpsSchema, PerEnvironment: true},
 		{Version: 103, Name: "脚本仓库审批流程与节点签名登记同步状态", DDL: ops.ScriptRegistrySchema, PerEnvironment: true},
 		{Version: 104, Name: "环境接口调用规则与加密凭据存储", DDL: apicall.APICallRuleSchema, PerEnvironment: true},
 		{Version: 105, Name: "统一 IAM 角色、用户组、绑定、收窄策略与菜单配置", DDL: iam.AuthorizationSchema, PerEnvironment: false},
@@ -201,7 +204,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 135, Name: "迁移旧软件发布记录并删除无用环境历史表", DDL: dropLegacyEnvDeadTablesSchema, PerEnvironment: true},
 		{Version: 136, Name: "配置中心多类 JSONB 共表拆分为五张独立表", DDL: configcenter.SplitSchema, PerEnvironment: true},
 		{Version: 137, Name: "资产管理多类 JSONB 共表拆分为十二张独立表", DDL: catalog.SplitSchema, PerEnvironment: true},
-		{Version: 138, Name: "应用部署多类 JSONB 共表拆分为十一张独立表", DDL: deploy.SplitSchema, PerEnvironment: true},
+		{Version: 138, Name: "应用部署多类 JSONB 共表拆分为十一张独立表", DDL: contract.SplitSchema, PerEnvironment: true},
 		{Version: 139, Name: "环境表、对象存储列、触发器与索引统一改名", DDL: store.EnvTableRenamesDDL, PerEnvironment: true},
 		{Version: 140, Name: "控制面表、视图、触发器与索引统一改名并收敛遗留表", DDL: store.ControlTableRenamesDDL, PerEnvironment: false},
 		{Version: 141, Name: "环境 schema 统一为 env_ 前缀并迁出安装环境业务表", DDL: store.UnifyEnvSchemasDDL, PerEnvironment: false},

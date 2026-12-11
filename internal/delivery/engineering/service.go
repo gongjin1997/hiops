@@ -8,7 +8,9 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/delivery/wire"
-	"hiops/internal/deploy"
+
+	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/kitting"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"hiops/internal/observe"
@@ -55,8 +57,8 @@ type Service struct {
 	Routes            *httpx.RouteRegistry
 	LegacyAPIV1Prefix string
 	Delivery          DeliveryConfig
-	AppDeploy         *deploy.Provider
-	IACScriptRules    deploy.IACScriptRegistry
+	AppDeploy         *contract.Provider
+	IACScriptRules    contract.IACScriptRegistry
 
 	LegacyProject func() string
 	LegacyAppID   func() string
@@ -66,12 +68,12 @@ type Service struct {
 
 	ObserveService          func() *observe.Service
 	OpsService              func() *ops.Service
-	IACAgentBackend         func() deploy.IACAgentOperations
-	IACInstallMinionBackend func() deploy.IACInstallMinionBackend
+	IACAgentBackend         func() contract.IACAgentOperations
+	IACInstallMinionBackend func() contract.IACInstallMinionBackend
 
 	ApproveModelFile        func(r *http.Request, tx *sql.Tx, env, app, actor string) (string, error)
-	ModelFileRiskAllowed    func(ctx context.Context, tx *sql.Tx, order deploy.ModelFileOrder) (bool, error)
-	QueueIACBasicJob        func(ctx context.Context, tx *sql.Tx, plan deploy.IACAgentBatch, work agentproto.OperationWork, kind, name, message, fingerprint string, absoluteDeadline ...time.Time) (map[string]string, error)
+	ModelFileRiskAllowed    func(ctx context.Context, tx *sql.Tx, order contract.ModelFileOrder) (bool, error)
+	QueueIACBasicJob        func(ctx context.Context, tx *sql.Tx, plan contract.IACAgentBatch, work agentproto.OperationWork, kind, name, message, fingerprint string, absoluteDeadline ...time.Time) (map[string]string, error)
 	TryStackStatusWriteLock func(ctx context.Context, tx *sql.Tx) (bool, error)
 	ReserveRelease          func(ctx context.Context, tx *sql.Tx, project, actor, intent, fp string, in release.ReleaseInput) (string, bool, error)
 
@@ -106,7 +108,7 @@ func (s *Service) OpenEngineeringFileApproval(ctx context.Context, tx *sql.Tx, r
 	return s.openEngineeringFileApproval(ctx, tx, engineeringItem{run: run, service: service, actor: actor, config: config})
 }
 
-func (s *Service) ListTemplatesFromSource(ctx context.Context, app, version, mode string) ([]deploy.DeliveryKitItem, error) {
+func (s *Service) ListTemplatesFromSource(ctx context.Context, app, version, mode string) ([]kitting.DeliveryKitItem, error) {
 	return s.engineeringTemplateSource().apps.List(ctx, app, version, mode)
 }
 

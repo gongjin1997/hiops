@@ -12,7 +12,8 @@ import (
 	"hiops/internal/configcenter"
 
 	"hiops/internal/delivery/wire"
-	"hiops/internal/deploy"
+
+	"hiops/internal/deploy/contract"
 	"hiops/internal/keyring"
 )
 
@@ -116,7 +117,7 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 	const label = "ScopedFixture"
 	seen := make([]string, 0, 2)
 	jobs := make(map[string]string, 2)
-	const logs = deploy.DeployPrefix + "/queryLogs"
+	const logs = contract.DeployPrefix + "/queryLogs"
 	for _, tc := range []struct{ env, own, other string }{{alpha, keyA, keyB}, {beta, keyB, keyA}} {
 		selectEnv(h, tc.env)
 		makeLabel(h, label, "synthetic-initial-value", true)
@@ -129,7 +130,7 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 			t.Fatal("child inherited the installation's key map")
 		}
 		pid, _ := ciphertext(scope.db, label)
-		definition := post(h, deploy.Prefix+"/save", portalInput{"amName": "Configuration fixture", "amVersion": "1", "amType": "app", "share": "N",
+		definition := post(h, contract.Prefix+"/save", portalInput{"amName": "Configuration fixture", "amVersion": "1", "amType": "app", "share": "N",
 			"steps": []portalInput{{"stepType": "updateConfig", "stepName": "Update fixture password", "configs": []portalInput{
 				{"pid": pid, "key": "fixtureSecret", "name": "Fixture Secret", "type": "string", "value": outValue},
 			}}}}, 200)
@@ -137,7 +138,7 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 		if definition["code"] != "200" || template == "" {
 			t.Fatalf("original model save returned %v", definition["code"])
 		}
-		run := post(h, deploy.DeployPrefix+"/deployApp", portalInput{"amId": template, "jobName": "Environment key fixture", "timeOut": 120, "regions": "default"}, 200)
+		run := post(h, contract.DeployPrefix+"/deployApp", portalInput{"amId": template, "jobName": "Environment key fixture", "timeOut": 120, "regions": "default"}, 200)
 		job := portalText(run, "jobId")
 		if run["code"] != "200" || job == "" {
 			t.Fatalf("original model deploy returned %v", run["code"])

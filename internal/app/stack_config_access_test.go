@@ -11,7 +11,8 @@ import (
 	"hiops/internal/configcenter"
 
 	delivwire "hiops/internal/delivery/wire"
-	deploypkg "hiops/internal/deploy"
+
+	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 )
@@ -19,15 +20,15 @@ import (
 func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	const env, app, host, address = "main", "main", "stack-access-fixture", "192.0.2.95"
 	const dir, name = "/opt/hiops/files/access-fixture", "settings.yml"
-	const selector = deploypkg.StackPrefix + "/querAppConfig"
-	const deploy = deploypkg.StackStatusDeployPath
-	const iac = deploypkg.DeployPrefix + "/deployApp"
+	const selector = contract.StackPrefix + "/querAppConfig"
+	const deploy = contract.StackStatusDeployPath
+	const iac = contract.DeployPrefix + "/deployApp"
 	const source = configcenter.ConfigPrefix + "queryAppConfig"
 	const writeSource = configcenter.ConfigPrefix + "manAppConfig"
 	const original = "fixture: owned-synthetic-content\n"
 
 	ctx := t.Context()
-	registered := deploypkg.IACFileRegistry{}
+	registered := contract.IACFileRegistry{}
 	fixtureKey := strings.Repeat("71", 32)
 	s, handler := projectionServer(t, Options{IACFileRules: registered, Delivery: delivwire.Options{CredentialKey: fixtureKey}})
 	admin := loginProjectionUser(t, handler, "admin")
@@ -115,7 +116,7 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	execEnv("INSERT INTO config_files(id,appid,group_name,file_name,current_version) VALUES($1,'another-application','fixture', $2,0)", sameSchemaForeign, name)
 	execEnv("INSERT INTO config_file_revisions(file_id,revision,contents) VALUES($1,0,$2)", sameSchemaForeign, foreignContents)
 
-	raw, err := json.Marshal([]deploypkg.IACFileRule{
+	raw, err := json.Marshal([]contract.IACFileRule{
 		{Environment: env, App: app, User: "fixture", Source: "stack-config", Reference: conf, Destination: dir + "/" + name, Mode: "0640"},
 		{Environment: env, App: app, User: "fixture", Source: "stack-config", Reference: foreign, Destination: dir + "/" + name, Mode: "0640"},
 		{Environment: env, App: app, User: "fixture", Source: "stack-config", Reference: sameSchemaForeign, Destination: dir + "/" + name, Mode: "0640"},
@@ -123,7 +124,7 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := deploypkg.ParseIACFileRegistry(string(raw))
+	files, err := contract.ParseIACFileRegistry(string(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,13 +205,13 @@ func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	call(http.MethodHead, source+"?confId="+conf, nil, readers, nil, 403)
 
 	exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen) VALUES($1,$2,$3,'staging',$4,$5,clock_timestamp())", "test-config-node", env, host, address, releaseHash([]byte("private-local-fixture-node-token")))
-	model := ok(http.MethodPost, deploypkg.Prefix+"/save", portalInput{"amName": "Fixture config publication", "amVersion": "1",
+	model := ok(http.MethodPost, contract.Prefix+"/save", portalInput{"amName": "Fixture config publication", "amVersion": "1",
 		"amType": "app", "share": "N", "steps": []portalInput{{"stepType": "startStep", "stepName": "Start"}}}, owners)["data"]
-	group := ok(http.MethodPost, deploypkg.StackPrefix+"/addGroup", portalInput{"groupName": "StackAccessFixture",
+	group := ok(http.MethodPost, contract.StackPrefix+"/addGroup", portalInput{"groupName": "StackAccessFixture",
 		"appModelId": model, "appStackId": []any{}}, owners)["data"].(map[string]any)["groupId"]
 	member := func(conf string, port int) string {
 		t.Helper()
-		return portalText(ok(http.MethodPost, deploypkg.StackPrefix+"/addStack", portalInput{"hostName": host, "hostIp": address,
+		return portalText(ok(http.MethodPost, contract.StackPrefix+"/addStack", portalInput{"hostName": host, "hostIp": address,
 			"port": port, "groupId": group, "processRule": "fixture", "runUser": "fixture", "workPath": dir, "logPath": dir,
 			"command": []portalInput{{"name": "Publish fixture", "type": "config", "script": conf + " " + name}},
 		}, owners), "data")

@@ -24,7 +24,8 @@ import (
 	"hiops/internal/app"
 	"hiops/internal/approval"
 	"hiops/internal/delivery/engineering"
-	"hiops/internal/deploy"
+
+	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/transport"
 	"hiops/internal/environment"
 	"hiops/internal/flow"
@@ -186,16 +187,16 @@ func engineeringInt(v any) int64                     { return engineering.Int(v)
 func marshalEngineering(v any) string                { return engineering.Marshal(v) }
 func isIACInstallProvision(id string) bool           { return transport.IsIACInstallProvision(id) }
 func validModelIACInstallAction(a string) bool       { return transport.ValidModelIACInstallAction(a) }
-func readRegisteredIACNodes(ctx context.Context, tx *sql.Tx, env, appID, actor string, names []string, native bool) (map[string]deploy.IACNode, error) {
+func readRegisteredIACNodes(ctx context.Context, tx *sql.Tx, env, appID, actor string, names []string, native bool) (map[string]contract.IACNode, error) {
 	return transport.ReadRegisteredIACNodes(ctx, tx, env, appID, actor, names, native)
 }
-func validModelFileOrder(order deploy.ModelFileOrder) bool {
+func validModelFileOrder(order contract.ModelFileOrder) bool {
 	return transport.ValidModelFileOrder(order)
 }
-func stackConfigSnapshotOwner(order deploy.ModelFileOrder, fp string) string {
+func stackConfigSnapshotOwner(order contract.ModelFileOrder, fp string) string {
 	return transport.StackConfigSnapshotOwner(order, fp)
 }
-func validIACInstallOrigin(order deploy.IACInstallOrder, target string) bool {
+func validIACInstallOrigin(order contract.IACInstallOrder, target string) bool {
 	return transport.ValidIACInstallOrigin(order, target)
 }
 
