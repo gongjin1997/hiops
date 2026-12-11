@@ -15,10 +15,12 @@ import (
 	_ "github.com/lib/pq"
 	"golang.org/x/crypto/bcrypt"
 
+	"hiops/internal/app"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
+	"hiops/internal/openapi"
 	"hiops/internal/ops"
 	"hiops/internal/store"
 	"io"
@@ -2180,10 +2182,12 @@ func TestIAMCustomRolesGroupsBindingsAndNarrowingPolicies(t *testing.T) {
 	}, adminCookie, 201, &pol)
 
 	// opUser is denied with 403 mentioning narrowing policy; envAdmin2 is exempt (reaches validation 422, not 403!).
-	var deniedBody map[string]any
+	var deniedBody struct {
+		Error httpx.ErrorBody `json:"error"`
+	}
 	identityRequest(t, h, "POST", "/api/v1/environments/main/releases", map[string]any{}, opUserCookie, 403, &deniedBody)
-	if !strings.Contains(deniedBody["error"].(string), "禁止操作员直接发布") {
-		t.Fatalf("expected narrowing policy name in error, got %v", deniedBody)
+	if deniedBody.Error.Code != httpx.ErrCodeForbidden || !strings.Contains(deniedBody.Error.Message, "禁止操作员直接发布") {
+		t.Fatalf("expected narrowing policy name in structured error envelope, got %+v", deniedBody)
 	}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/api/v1/environments/main/releases", strings.NewReader(`{}`))
@@ -2780,5 +2784,358 @@ INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env
 	// Replay on upgraded DB must also be idempotent.
 	if _, err := stepDB.Exec(iam.SingleSourceAuthzSchema); err != nil {
 		t.Fatalf("replay v143 on upgraded DB failed: %v", err)
+	}
+}
+
+func TestOpenAPIContractISS24AndTypeScriptSyncPostgres(t *testing.T) {
+	db := openTestDB(t)
+	s, err := New(context.Background(), db, Options{
+		AdminPassword: "OpenAPI-Admin-Pass!2026",
+		Delivery:      wire.Options{CredentialKey: strings.Repeat("5a", 32)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := s.Handler(nil)
+
+	// Unauthenticated request to /api/v1/openapi.json must return unified 401 error envelope.
+	unauthRec := httptest.NewRecorder()
+	h.ServeHTTP(unauthRec, httptest.NewRequest("GET", "/api/v1/openapi.json", nil))
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauthenticated openapi.json, got %d %s", unauthRec.Code, unauthRec.Body.String())
+	}
+	var errEnv httpx.ErrorEnvelope
+	if err := json.Unmarshal(unauthRec.Body.Bytes(), &errEnv); err != nil || errEnv.Error.Code != httpx.ErrCodeUnauthorized || errEnv.Error.Message == "" {
+		t.Fatalf("expected unified 401 error envelope, got %s", unauthRec.Body.String())
+	}
+
+	adminCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "admin", "password": "OpenAPI-Admin-Pass!2026",
+	}, nil, 200, nil))
+
+	var doc openapi.Document
+	identityRequest(t, h, "GET", "/api/v1/openapi.json", nil, adminCookie, 200, &doc)
+	if doc.OpenAPI != "3.1.0" {
+		t.Fatalf("expected openapi 3.1.0, got %q", doc.OpenAPI)
+	}
+
+	// 1. 100% route coverage: every registered canonical /api/v1 route must appear in OpenAPI.
+	specs := s.RegisteredAPIRoutes()
+	for _, spec := range specs {
+		methods, ok := doc.Paths[spec.Pattern]
+		if !ok {
+			t.Fatalf("registered route %s %s missing from /api/v1/openapi.json", spec.Method, spec.Pattern)
+		}
+		if _, ok := methods[strings.ToLower(spec.Method)]; !ok {
+			t.Fatalf("registered method %s on %s missing from /api/v1/openapi.json", spec.Method, spec.Pattern)
+		}
+	}
+
+	// 2. ISS-24 spell-check: zero typos in canonical /api/v1 paths or schemas.
+	if typos := openapi.CheckISS24Typos(doc); len(typos) > 0 {
+		t.Fatalf("ISS-24 typos found in OpenAPI spec:\n%s", strings.Join(typos, "\n"))
+	}
+
+	// 3. Verify writeOnly secret fields on schemas.
+	for _, check := range []struct{ schema, field string }{
+		{"LoginRequest", "password"},
+		{"PasswordChangeRequest", "currentPassword"},
+		{"PasswordChangeRequest", "newPassword"},
+		{"IntegrationCredentialInput", "accessKey"},
+		{"IntegrationCredentialInput", "secretKey"},
+		{"IntegrationCredentialInput", "password"},
+		{"IntegrationCredentialInput", "token"},
+		{"IntegrationCredentialInput", "clientSecret"},
+		{"IntegrationCredentialInput", "kubeconfig"},
+	} {
+		sch, ok := doc.Components.Schemas[check.schema].(map[string]any)
+		if !ok {
+			t.Fatalf("missing OpenAPI schema %q", check.schema)
+		}
+		props, _ := sch["properties"].(map[string]any)
+		prop, _ := props[check.field].(map[string]any)
+		if wo, _ := prop["writeOnly"].(bool); !wo {
+			t.Fatalf("schema %s.%s must declare writeOnly: true, got %+v", check.schema, check.field, prop)
+		}
+	}
+
+	// 4. Verify generated ui/src/api/schema.d.ts is up-to-date (zero drift).
+	offlineDoc := app.CollectOpenAPIDocument()
+	wantTS := openapi.GenerateTypeScript(offlineDoc)
+	tsPath := filepath.Join("..", "..", "..", "ui", "src", "api", "schema.d.ts")
+	gotBytes, err := os.ReadFile(tsPath)
+	if err != nil {
+		t.Fatalf("read %s: %v (run: go run ./tools/genapitypes)", tsPath, err)
+	}
+	if string(gotBytes) != wantTS {
+		t.Fatalf("%s is out of date with /api/v1/openapi.json; run: go run ./tools/genapitypes", tsPath)
+	}
+}
+
+func TestLegacyWriteRouteGuardAndMultiSubjectTypeMatrixPostgres(t *testing.T) {
+	db := openTestDB(t)
+	s, err := New(context.Background(), db, Options{
+		AdminPassword: "Matrix-Subject-Pass!2026",
+		Delivery:      wire.Options{CredentialKey: strings.Repeat("6b", 32)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := s.Handler(nil)
+
+	// 1. Validate every declared legacy write route has a valid scope and valid code-defined permission.
+	legacySpecs := app.LegacyWriteRouteSpecs()
+	if len(legacySpecs) < 100 {
+		t.Fatalf("expected comprehensive legacy write route registry (>=100 entries), got %d", len(legacySpecs))
+	}
+	for _, spec := range legacySpecs {
+		if spec.Method == "" || spec.Pattern == "" || spec.Scope == "" {
+			t.Fatalf("incomplete legacy write spec: %+v", spec)
+		}
+		if spec.Scope != httpx.ScopeAuthenticated {
+			perms := spec.EffectivePermissions()
+			if len(perms) == 0 {
+				t.Fatalf("legacy write route %s %s has no declared permission", spec.Method, spec.Pattern)
+			}
+			for _, p := range perms {
+				if !perm.ValidPermission(p) {
+					t.Fatalf("legacy write route %s %s declares unknown permission %q", spec.Method, spec.Pattern, p)
+				}
+			}
+		}
+	}
+
+	adminCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "admin", "password": "Matrix-Subject-Pass!2026",
+	}, nil, 200, nil))
+
+	// Provision a viewer user, an operator user (with personal token), and a service account (with SA token).
+	provisionUser := func(username, roleCode string) (string, *http.Cookie) {
+		var created struct {
+			Account struct{ ID string }
+			Code    string
+		}
+		identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
+			"username": username, "name": username, "isAdmin": false,
+		}, adminCookie, 201, &created)
+		pass := "SubjPass!" + username
+		identityRequest(t, h, "POST", "/api/v1/account/activate", map[string]string{
+			"code": created.Code, "password": pass,
+		}, nil, 200, nil)
+		identityRequest(t, h, "POST", "/api/v1/system/bindings", map[string]any{
+			"subjectType": "user",
+			"subjectId":   created.Account.ID,
+			"role":        roleCode,
+			"scopeType":   perm.ScopeEnvironment,
+			"scopeEnvId":  "main",
+		}, adminCookie, 201, nil)
+		c := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+			"username": username, "password": pass,
+		}, nil, 200, nil))
+		return created.Account.ID, c
+	}
+
+	_, viewerCookie := provisionUser("mx-leg-viewer", perm.RoleEnvViewer)
+	opID, opCookie := provisionUser("mx-leg-oper", perm.RoleEnvOperator)
+
+	// Issue a personal access token narrowed strictly to delivery.project:read (NO write permissions).
+	var patNarrow struct {
+		Token string `json:"token"`
+	}
+	identityRequest(t, h, "POST", "/api/v1/me/tokens", map[string]any{
+		"name":             "narrow-read-pat",
+		"expiresInDays":    30,
+		"scopeEnvs":        []string{"main"},
+		"scopePermissions": []string{perm.PermDeliveryProjectRead, perm.PermOpsRecordRead},
+	}, opCookie, 201, &patNarrow)
+
+	// Issue a personal access token for the operator with delivery & config write permissions.
+	var patWrite struct {
+		Token string `json:"token"`
+	}
+	identityRequest(t, h, "POST", "/api/v1/me/tokens", map[string]any{
+		"name":             "write-pat",
+		"expiresInDays":    30,
+		"scopeEnvs":        []string{"main"},
+		"scopePermissions": []string{perm.PermDeliveryProjectWrite, perm.PermOpsRecordRead, perm.PermConfigFileWrite},
+	}, opCookie, 201, &patWrite)
+
+	// Provision a service account bound as env_operator on main + issue SA token.
+	var saRes struct {
+		ID string `json:"id"`
+	}
+	identityRequest(t, h, "POST", "/api/v1/system/service-accounts", map[string]any{
+		"name": "mx-sa-oper", "description": "matrix test service account",
+	}, adminCookie, 201, &saRes)
+	identityRequest(t, h, "POST", "/api/v1/system/bindings", map[string]any{
+		"subjectType": perm.SubjectServiceAccount,
+		"subjectId":   saRes.ID,
+		"role":        perm.RoleEnvOperator,
+		"scopeType":   perm.ScopeEnvironment,
+		"scopeEnvId":  "main",
+	}, adminCookie, 201, nil)
+	var saTok struct {
+		Token string `json:"token"`
+	}
+	identityRequest(t, h, "POST", "/api/v1/system/service-accounts/"+saRes.ID+"/tokens", map[string]any{
+		"name": "mx-sa-token", "expiresInDays": 30,
+	}, adminCookie, 201, &saTok)
+
+	// 2. Verify store.AuthorizeChange strictly isolates service_account from user/group bindings.
+	tx, err := db.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Operator user ID evaluated with service_account subjectType MUST fail!
+	if err := store.AuthorizeChange(store.WithSubjectType(context.Background(), store.SubjectTypeServiceAccount), tx, "main", opID, "viewer", httpx.ReleaseConflict("denied")); err == nil {
+		t.Fatal("AuthorizeChange must reject a user ID when context subjectType is service_account")
+	}
+	// Service account ID evaluated with user subjectType MUST fail!
+	if err := store.AuthorizeChange(store.WithSubjectType(context.Background(), store.SubjectTypeUser), tx, "main", saRes.ID, "viewer", httpx.ReleaseConflict("denied")); err == nil {
+		t.Fatal("AuthorizeChange must reject a service_account ID when context subjectType is user")
+	}
+	// Service account ID evaluated with service_account subjectType MUST succeed for operator!
+	if err := store.AuthorizeChange(store.WithSubjectType(context.Background(), store.SubjectTypeServiceAccount), tx, "main", saRes.ID, "operator", httpx.ReleaseConflict("denied")); err != nil {
+		t.Fatalf("AuthorizeChange must allow active service_account with env_operator binding: %v", err)
+	}
+	_ = tx.Rollback()
+
+	// 3. Test representative legacy write routes across all 3 subject types (user cookie, personal_token, service_account).
+	callLegacy := func(method, target, body string, cookie *http.Cookie, bearer string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Viewer denied on legacy delivery project write; narrowed PAT denied; write PAT allowed past IAM; SA allowed past IAM.
+	if rec := callLegacy("POST", httpx.LegacyPrefix+"/model/api/deploy/project", `{}`, viewerCookie, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("viewer expected 403 on legacy project create, got %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := callLegacy("POST", httpx.LegacyPrefix+"/model/api/deploy/project", `{}`, nil, patNarrow.Token); rec.Code != http.StatusForbidden {
+		t.Fatalf("narrow read-only PAT expected 403 on legacy project create, got %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := callLegacy("POST", httpx.LegacyPrefix+"/model/api/deploy/project", `{}`, nil, patWrite.Token); rec.Code == http.StatusForbidden || rec.Code == http.StatusUnauthorized {
+		t.Fatalf("write PAT must pass IAM on legacy project create, got %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := callLegacy("POST", httpx.LegacyPrefix+"/model/api/deploy/project", `{}`, nil, saTok.Token); rec.Code == http.StatusForbidden || rec.Code == http.StatusUnauthorized {
+		t.Fatalf("service account operator must pass IAM on legacy project create, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Operator (even with cookie or SA token) MUST be denied on legacy platform upgrade write (requires system.upgrade:execute).
+	if rec := callLegacy("POST", httpx.LegacyPrefix+"/model/api/platform/start", `{}`, opCookie, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("env_operator expected 403 on legacy platform upgrade start, got %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := callLegacy("POST", httpx.LegacyPrefix+"/model/api/platform/start", `{}`, nil, saTok.Token); rec.Code != http.StatusForbidden {
+		t.Fatalf("env_operator SA expected 403 on legacy platform upgrade start, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 4. Write operation via personal_token and service_account on /api/v1 must record signed audit with exact subject, object, action.
+	patCfgReq := httptest.NewRequest("POST", "/api/v1/environments/main/configs", bytes.NewReader([]byte(`{"name":"pat-audit-cfg","environment":"staging","content":"KEY=pat"}`)))
+	patCfgReq.Header.Set("Content-Type", "application/json")
+	patCfgReq.Header.Set("Authorization", "Bearer "+patWrite.Token)
+	patCfgRec := httptest.NewRecorder()
+	h.ServeHTTP(patCfgRec, patCfgReq)
+	if patCfgRec.Code != http.StatusCreated && patCfgRec.Code != http.StatusOK {
+		t.Fatalf("PAT config create expected 200/201, got %d %s", patCfgRec.Code, patCfgRec.Body.String())
+	}
+
+	var patAuditActorType, patAuditAction, patAuditSubj string
+	if err := db.QueryRow(`
+SELECT actor_type, action, coalesce(detail->>'authSubjectType','')
+FROM audit_env_events
+WHERE project_id='main' AND actor_id=$1
+ORDER BY id DESC LIMIT 1`, opID).Scan(&patAuditActorType, &patAuditAction, &patAuditSubj); err != nil {
+		t.Fatalf("expected env audit row for PAT write: %v", err)
+	}
+	if patAuditActorType != "user" || patAuditSubj != store.SubjectTypePersonalToken || patAuditAction == "" {
+		t.Fatalf("unexpected PAT audit attribution: actor_type=%q authSubjectType=%q action=%q", patAuditActorType, patAuditSubj, patAuditAction)
+	}
+
+	saCfgReq := httptest.NewRequest("POST", "/api/v1/environments/main/configs", bytes.NewReader([]byte(`{"name":"sa-audit-cfg","environment":"staging","content":"KEY=sa"}`)))
+	saCfgReq.Header.Set("Content-Type", "application/json")
+	saCfgReq.Header.Set("Authorization", "Bearer "+saTok.Token)
+	saCfgRec := httptest.NewRecorder()
+	h.ServeHTTP(saCfgRec, saCfgReq)
+	if saCfgRec.Code != http.StatusCreated && saCfgRec.Code != http.StatusOK {
+		t.Fatalf("SA config create expected 200/201, got %d %s", saCfgRec.Code, saCfgRec.Body.String())
+	}
+
+	var saAuditActorType, saAuditAction string
+	if err := db.QueryRow(`
+SELECT actor_type, action
+FROM audit_env_events
+WHERE project_id='main' AND actor_id=$1
+ORDER BY id DESC LIMIT 1`, saRes.ID).Scan(&saAuditActorType, &saAuditAction); err != nil {
+		t.Fatalf("expected env audit row for SA write: %v", err)
+	}
+	if saAuditActorType != "service_account" || saAuditAction == "" {
+		t.Fatalf("unexpected SA audit attribution: actor_type=%q action=%q", saAuditActorType, saAuditAction)
+	}
+
+	// 5. Full /api/v1 route matrix across personal_token (full operator) and service_account (env_operator).
+	var patFullOp struct {
+		Token string `json:"token"`
+	}
+	identityRequest(t, h, "POST", "/api/v1/me/tokens", map[string]any{
+		"name":          "full-op-pat",
+		"expiresInDays": 30,
+	}, opCookie, 201, &patFullOp)
+
+	specs := s.RegisteredAPIRoutes()
+	seen := map[string]bool{}
+	for _, spec := range specs {
+		key := spec.Method + " " + spec.Pattern
+		if seen[key] || spec.Pattern == "/logout" || spec.Pattern == "/account/revoke" || spec.Scope == httpx.ScopePublic || spec.Scope == httpx.ScopeAuthenticated {
+			continue
+		}
+		seen[key] = true
+		target := "/api/v1" + substituteMatrixPath(spec.Pattern)
+		wantAllow := expectedMatrixAllow(spec, perm.RoleEnvOperator, true)
+		for _, sub := range []struct {
+			label  string
+			bearer string
+		}{
+			{"personal_token(env_operator)", patFullOp.Token},
+			{"service_account(env_operator)", saTok.Token},
+		} {
+			var body []byte
+			if spec.Method == http.MethodPost || spec.Method == http.MethodPut || spec.Method == http.MethodPatch {
+				body = []byte(`{}`)
+			}
+			req := httptest.NewRequest(spec.Method, target, bytes.NewReader(body))
+			if body != nil {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			req.Header.Set("Authorization", "Bearer "+sub.bearer)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if !wantAllow && rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
+				t.Fatalf("subject=%s route=%s expected 403/404, got %d %s", sub.label, key, rec.Code, rec.Body.String())
+			}
+			if wantAllow {
+				if rec.Code == http.StatusUnauthorized {
+					if !strings.Contains(rec.Body.String(), "请先登录") && !strings.Contains(rec.Body.String(), "会话") {
+						t.Fatalf("subject=%s route=%s unexpectedly got 401: %s", sub.label, key, rec.Body.String())
+					}
+				}
+				if rec.Code == http.StatusForbidden {
+					bodyStr := rec.Body.String()
+					if strings.Contains(bodyStr, "访问令牌") || strings.Contains(bodyStr, "需要平台管理权限") || strings.Contains(bodyStr, "收窄策略") {
+						t.Fatalf("subject=%s route=%s unexpectedly denied by IAM/token guard: %s", sub.label, key, bodyStr)
+					}
+				}
+				if rec.Code >= 500 {
+					t.Fatalf("subject=%s route=%s unexpected 5xx=%d: %s", sub.label, key, rec.Code, rec.Body.String())
+				}
+			}
+		}
 	}
 }

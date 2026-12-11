@@ -15,13 +15,19 @@ import (
 	"hiops/internal/approval"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb"
+	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/collect"
 	"hiops/internal/cmdb/saltscan"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery/artifact"
 	"hiops/internal/delivery/engineering"
+	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/parameter"
+	"hiops/internal/delivery/site"
+	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/delivery/workflow"
+	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/install"
@@ -31,6 +37,7 @@ import (
 	"hiops/internal/deploy/stackops"
 	"hiops/internal/deploy/transport"
 	"hiops/internal/environment"
+	"hiops/internal/execution"
 	"hiops/internal/flow"
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
@@ -39,11 +46,14 @@ import (
 	"hiops/internal/iam/perm"
 	"hiops/internal/node"
 	"hiops/internal/node/enroll"
+	"hiops/internal/node/saltapi"
 	"hiops/internal/node/saltjob"
 	"hiops/internal/objectstore"
 	"hiops/internal/observe"
+	"hiops/internal/openapi"
 	"hiops/internal/ops"
 	"hiops/internal/ops/executions"
+	"hiops/internal/ops/jobsapi"
 	"hiops/internal/outbound"
 	"hiops/internal/release"
 	"hiops/internal/software"
@@ -94,6 +104,10 @@ type Server struct {
 	DB                     *sql.DB
 	options                Options
 	iamSvc                 *iam.Service
+	execSvc                *execution.Service
+	verSvc                 *version.Service
+	siteSvc                *site.Service
+	wfSvc                  *workflow.Service
 	routes                 *httpx.RouteRegistry
 	approvalWebhookHTTP    *approval.WebhookHTTPConfig
 }
@@ -864,6 +878,7 @@ func (s *Server) ReleaseService() *release.Service {
 			}
 			return enroll.ProvisionInFlight(ctx, tx, nodeID)
 		},
+		OpenObjectStoreArtifact: s.platformServer().openObjectStoreArtifact,
 	}
 }
 
@@ -941,12 +956,117 @@ func (s *Server) GatewayService() *gateway.NativeService {
 	}
 }
 
+func (s *Server) ExecutionService() *execution.Service {
+	root := s.platformServer()
+	siteSvc := root.SiteService()
+	root.scopeMu.Lock()
+	defer root.scopeMu.Unlock()
+	if root.execSvc == nil {
+		reg := execution.NewRegistry()
+		execution.RegisterBuiltins(reg, root.buildExecutionAdapter())
+		reg.Register(&k8s.ContainerDeployExecutor{
+			DB:            root.DB,
+			CredentialKey: root.options.Delivery.CredentialKey,
+			KitRoot:       root.options.Delivery.VersionSourceDir,
+			SiteService:   siteSvc,
+		})
+		root.execSvc = execution.NewService(execution.Options{
+			DB:                root.DB,
+			Registry:          reg,
+			Routes:            root.routes,
+			LegacyAPIV1Prefix: legacyAPIV1Prefix,
+			ProjectAuth:       root.IAMService().Project,
+		})
+	}
+	return root.execSvc
+}
+
+func (s *Server) ProductVersionService() *version.Service {
+	root := s.platformServer()
+	root.scopeMu.Lock()
+	defer root.scopeMu.Unlock()
+	if root.verSvc == nil {
+		iamSvc := root.IAMService()
+		root.verSvc = version.NewService(version.Options{
+			DB:                root.DB,
+			KitRoot:           root.options.Delivery.VersionSourceDir,
+			ArtifactStoreRoot: root.options.SoftwarePackageRoot,
+			Routes:            root.routes,
+			LegacyAPIV1Prefix: legacyAPIV1Prefix,
+			AccountAdmin:      iamSvc.AccountAdmin,
+			ActorAuth:         iamSvc.Actor,
+			ProjectAuth:       iamSvc.Project,
+			OpenEnvDB: func(ctx context.Context, envID string) (*sql.DB, string, error) {
+				target, err := root.OpenEnvironment(ctx, envID)
+				if err != nil {
+					return nil, "", err
+				}
+				return target.DB, target.LegacyAppID(), nil
+			},
+		})
+	}
+	return root.verSvc
+}
+
+func (s *Server) SiteService() *site.Service {
+	root := s.platformServer()
+	verSvc := root.ProductVersionService()
+	root.scopeMu.Lock()
+	defer root.scopeMu.Unlock()
+	if root.siteSvc == nil {
+		iamSvc := root.IAMService()
+		root.siteSvc = site.NewService(site.Options{
+			DB:                root.DB,
+			CredentialKey:     root.options.Delivery.CredentialKey,
+			VersionService:    verSvc,
+			Routes:            root.routes,
+			LegacyAPIV1Prefix: legacyAPIV1Prefix,
+			ProjectAuth:       iamSvc.Project,
+			OpenEnvDB: func(ctx context.Context, envID string) (*sql.DB, string, error) {
+				target, err := root.OpenEnvironment(ctx, envID)
+				if err != nil {
+					return nil, "", err
+				}
+				return target.DB, target.LegacyAppID(), nil
+			},
+		})
+	}
+	return root.siteSvc
+}
+
+func (s *Server) WorkflowService() *workflow.Service {
+	root := s.platformServer()
+	verSvc := root.ProductVersionService()
+	siteSvc := root.SiteService()
+	execSvc := root.ExecutionService()
+	root.scopeMu.Lock()
+	defer root.scopeMu.Unlock()
+	if root.wfSvc == nil {
+		iamSvc := root.IAMService()
+		root.wfSvc = workflow.NewService(workflow.Options{
+			DB:                     root.DB,
+			VersionService:         verSvc,
+			SiteService:            siteSvc,
+			ExecutionService:       execSvc,
+			Routes:                 root.routes,
+			LegacyAPIV1Prefix:      legacyAPIV1Prefix,
+			ProjectAuth:            iamSvc.Project,
+			ActorAuth:              iamSvc.Actor,
+			VerifyProtectedTargets: root.verifyProtectedDeliveryPlan,
+			ExecuteServiceCheck:    root.executeWorkflowServiceCheck,
+		})
+	}
+	return root.wfSvc
+}
+
 func (s *Server) ObserveService() *observe.Service {
+	iamSvc := s.IAMService()
 	return &observe.Service{
 		DB:                s.DB,
 		LegacyAPIV1Prefix: legacyAPIV1Prefix,
 		Routes:            s.routes,
-		ProjectAuth:       s.IAMService().Project,
+		ProjectAuth:       iamSvc.Project,
+		ActorAuth:         iamSvc.Actor,
 		NodeCheckRunner:   s.runNodeServiceCheck,
 	}
 }
@@ -1053,11 +1173,37 @@ func (s *Server) OpenEnvironment(ctx context.Context, envID string) (*Server, er
 
 func (s *Server) ServerOptions() Options { return s.options }
 
+// OpenAPIDocument builds the OpenAPI 3.1.0 specification for all registered /api/v1 routes.
+func (s *Server) OpenAPIDocument() openapi.Document {
+	return openapi.Build(s.RegisteredAPIRoutes())
+}
+
+// CollectOpenAPIDocument constructs an offline route table with no DB dependency so build-time
+// generators (tools/genapitypes) can emit TypeScript types deterministically.
+func CollectOpenAPIDocument() openapi.Document {
+	srv := &Server{}
+	_ = srv.Handler(nil)
+	return srv.OpenAPIDocument()
+}
+
 func (s *Server) Handler(site http.Handler) http.Handler {
 	m := http.NewServeMux()
 	iamSvc := s.IAMService()
 	s.routes = httpx.NewRouteRegistry(legacyAPIV1Prefix, iamSvc.AuthorizeMiddleware)
+	s.routes.SetIdempotency(s.DB, httpx.DefaultIdempotencyTTL, func(r *http.Request) string {
+		if actor, err := iamSvc.SessionActor(r); err == nil && actor.ID != "" {
+			return actor.ID
+		}
+		return httpx.ClientIPKey(r)
+	})
 	iamSvc.Routes = s.routes
+	iamSvc.ActiveEnvironment = func(r *http.Request, actorID string) (string, error) {
+		env, err := s.EnvironmentService().BusinessEnvironment(r, actorID)
+		if err != nil {
+			return "", err
+		}
+		return env.ID, nil
+	}
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, 200, map[string]bool{"ok": true}) })
 	m.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
@@ -1174,7 +1320,75 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 		Actor:            iamSvc.Actor,
 		RegisterDeclared: s.registerDeclared,
 	}.RegisterRoutes(m)
+	s.UpgradeService().RegisterV1Routes(m, s.routes, legacyAPIV1Prefix)
+	openEnvDB := func(ctx context.Context, envID string) (*sql.DB, string, error) {
+		target, err := s.platformServer().OpenEnvironment(ctx, envID)
+		if err != nil {
+			return nil, "", err
+		}
+		return target.DB, target.LegacyAppID(), nil
+	}
+	catalog.V1API{
+		ControlDB:         s.DB,
+		CredentialKey:     s.options.Delivery.CredentialKey,
+		Routes:            s.routes,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		ProjectAuth:       iamSvc.Project,
+		OpenEnvDB:         openEnvDB,
+	}.RegisterRoutes(m)
+	configcenter.V1API{
+		ControlDB:         s.DB,
+		CredentialKey:     s.options.Delivery.CredentialKey,
+		Routes:            s.routes,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		ProjectAuth:       iamSvc.Project,
+		OpenEnvDB:         openEnvDB,
+	}.RegisterRoutes(m)
+	saltapi.NewService(saltapi.Options{
+		ControlDB:         s.DB,
+		CredentialKey:     s.options.Delivery.CredentialKey,
+		Routes:            s.routes,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		ProjectAuth:       iamSvc.Project,
+		OpenEnvDB:         openEnvDB,
+	}).RegisterRoutes(m)
 	s.StackOpsService().RegisterRoutes(m)
+	execSvc := s.ExecutionService()
+	execSvc.RegisterRoutes(m)
+	s.ProductVersionService().RegisterRoutes(m)
+	siteSvc := s.SiteService()
+	siteSvc.RegisterRoutes(m)
+	k8s.API{
+		DB:                s.DB,
+		CredentialKey:     s.options.Delivery.CredentialKey,
+		SiteService:       siteSvc,
+		Routes:            s.routes,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		ProjectAuth:       iamSvc.Project,
+	}.RegisterRoutes(m)
+	s.WorkflowService().RegisterRoutes(m)
+	deployapi.NewService(deployapi.Options{
+		ControlDB:         s.DB,
+		ExecutionService:  execSvc,
+		Routes:            s.routes,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		ProjectAuth:       iamSvc.Project,
+		OpenEnvDB: func(ctx context.Context, envID string) (*sql.DB, string, error) {
+			target, err := s.platformServer().OpenEnvironment(ctx, envID)
+			if err != nil {
+				return nil, "", err
+			}
+			return target.DB, target.LegacyAppID(), nil
+		},
+	}).RegisterRoutes(m)
+	jobsapi.NewService(jobsapi.Options{
+		ControlDB:         s.DB,
+		CredentialKey:     s.options.Delivery.CredentialKey,
+		ExecutionService:  execSvc,
+		Routes:            s.routes,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		ProjectAuth:       iamSvc.Project,
+	}).RegisterRoutes(m)
 	executions.Service{
 		DB:                s.DB,
 		Routes:            s.routes,
@@ -1182,6 +1396,7 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 		ProjectAuth:       iamSvc.Project,
 		OpenEnvDB:         envDBOpener,
 		ReadReleaseDetail: relSvc.ReadReleaseDetail,
+		KernelEvents:      execSvc.ServeEventsSSE,
 	}.RegisterRoutes(m)
 	s.EngineeringService().RegisterDeliveryServiceDeployModeRoute(m)
 	ops.ScriptRegistryAPI{
@@ -1232,6 +1447,19 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 		},
 	}.RegisterRoutes(m)
 	s.GatewayService().RegisterNativeRoutes(m)
+	s.registerDeclared(m, httpx.RouteSpec{
+		Method:      "GET",
+		Pattern:     "/openapi.json",
+		Scope:       httpx.ScopeAuthenticated,
+		Tag:         "system",
+		OperationID: "getOpenAPISpec",
+		Summary:     "获取平台 /api/v1 OpenAPI 3.1 规范",
+	}, func(w http.ResponseWriter, r *http.Request) {
+		httpx.WriteJSON(w, http.StatusOK, s.OpenAPIDocument())
+	})
+	if err := s.routes.Validate(perm.ValidPermission); err != nil {
+		panic("hiops route registry validation failed: " + err.Error())
+	}
 	notFoundAPI := func(w http.ResponseWriter, r *http.Request) { httpx.Fail(w, 404, "接口不存在") }
 	m.HandleFunc("/api/", notFoundAPI)
 	m.HandleFunc("/agent/", notFoundAPI)

@@ -1,10 +1,12 @@
 package httpx
 
 import (
+	"database/sql"
 	"fmt"
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 // ScopeKind describes how a /api/v1 route resolves its authorization scope.
@@ -19,7 +21,7 @@ const (
 	ScopeResource      ScopeKind = "resource"
 )
 
-// RouteSpec declares the authorization metadata for a single /api/v1 route (方案 7.3).
+// RouteSpec declares the authorization and OpenAPI metadata for a single /api/v1 or legacy route (方案 3.4, 7.3).
 type RouteSpec struct {
 	Method             string
 	Pattern            string    // Canonical suffix under /api/v1 (e.g. "/environments/{project}/releases")
@@ -31,6 +33,12 @@ type RouteSpec struct {
 	ScopeParam         string    // Path value name for application slug or resource ID
 	DenyStatus         int       // Optional HTTP status when denied (defaults to 403)
 	LegacyActiveEnv    bool      // True for legacy routes whose environment scope comes from the active session scope
+	OperationID        string    // Optional OpenAPI operationId override
+	Tag                string    // Optional OpenAPI domain tag override
+	Summary            string    // Optional OpenAPI summary override
+	Idempotent         bool      // True when execution-creating POST supports/requires Idempotency-Key
+	AsyncAccepted      bool      // True when handler returns 202 Accepted for background scheduler execution
+	StreamSSE          bool      // True when handler streams text/event-stream events with Last-Event-ID
 }
 
 // EffectivePermissions returns all permission codes declared on the route.
@@ -52,11 +60,15 @@ func (s RouteSpec) EffectivePermissions() []string {
 // RouteAuthorizer wraps a route handler to enforce the declared RouteSpec.
 type RouteAuthorizer func(spec RouteSpec, next http.HandlerFunc) http.HandlerFunc
 
-// RouteRegistry records every declared /api/v1 route and applies unified authorization middleware.
+// RouteRegistry records every declared /api/v1 route and applies unified authorization
+// and optional idempotency middleware.
 type RouteRegistry struct {
 	mu           sync.Mutex
 	legacyPrefix string
 	authorizer   RouteAuthorizer
+	idemDB       *sql.DB
+	idemTTL      time.Duration
+	idemScope    func(*http.Request) string
 	specs        []RouteSpec
 	legacySpecs  []RouteSpec
 }
@@ -70,18 +82,48 @@ func NewRouteRegistry(legacyPrefix string, authorizer RouteAuthorizer) *RouteReg
 	}
 }
 
-// Register validates and mounts a declared /api/v1 route on m.
-// If reg is nil (e.g., standalone package route tests), it registers directly without auth wrapping.
+// SetIdempotency enables automatic DB-backed Idempotency-Key replay/conflict enforcement
+// for any /api/v1 route registered with spec.Idempotent=true.
+func (r *RouteRegistry) SetIdempotency(db *sql.DB, ttl time.Duration, actorScope func(*http.Request) string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.idemDB = db
+	r.idemTTL = ttl
+	r.idemScope = actorScope
+}
+
+func validateRouteSpec(kind string, spec RouteSpec) {
+	if spec.Method == "" || spec.Pattern == "" {
+		panic(fmt.Sprintf("%s route missing method or pattern: %+v", kind, spec))
+	}
+	switch spec.Scope {
+	case ScopePublic, ScopeAuthenticated:
+		return
+	case ScopePlatform, ScopeEnvironment, ScopeApplication, ScopeResource:
+		if spec.Permission == "" && len(spec.AnyOf) == 0 && spec.PlatformPermission == "" {
+			panic(fmt.Sprintf("%s route %s %s missing declared permission", kind, spec.Method, spec.Pattern))
+		}
+	default:
+		panic(fmt.Sprintf("%s route %s %s missing or invalid scope %q", kind, spec.Method, spec.Pattern, spec.Scope))
+	}
+}
+
+// RegisterAPI validates and mounts a declared /api/v1 route on m.
+// Routes lacking an explicit scope or permission panic immediately at startup (P5-01).
 func RegisterAPI(m *http.ServeMux, reg *RouteRegistry, legacyPrefix string, spec RouteSpec, h http.HandlerFunc) {
 	spec = normalizeRouteSpec(spec)
+	validateRouteSpec("api", spec)
 	if reg != nil {
-		if spec.Scope != ScopePublic && spec.Scope != ScopeAuthenticated &&
-			spec.Permission == "" && len(spec.AnyOf) == 0 && spec.PlatformPermission == "" {
-			panic(fmt.Sprintf("api route %s %s missing declared permission", spec.Method, spec.Pattern))
-		}
 		reg.mu.Lock()
 		reg.specs = append(reg.specs, spec)
+		idemDB, idemTTL, idemScope := reg.idemDB, reg.idemTTL, reg.idemScope
 		reg.mu.Unlock()
+		if spec.Idempotent && idemDB != nil {
+			h = IdempotencyMiddleware(idemDB, idemTTL, false, idemScope, h)
+		}
 		if reg.authorizer != nil {
 			h = reg.authorizer(spec, h)
 		}
@@ -89,7 +131,7 @@ func RegisterAPI(m *http.ServeMux, reg *RouteRegistry, legacyPrefix string, spec
 			legacyPrefix = reg.legacyPrefix
 		}
 	}
-	HandleAPI(m, legacyPrefix, spec.Method, spec.Pattern, h)
+	handleAPI(m, legacyPrefix, spec.Method, spec.Pattern, h)
 }
 
 // RegisterEnvAPI registers both canonical /environments/{project}<suffix> and compatibility
@@ -119,18 +161,15 @@ func RegisterEnvAPI(m *http.ServeMux, reg *RouteRegistry, legacyPrefix string, s
 	if legacyPrefix == "" && reg != nil {
 		legacyPrefix = reg.legacyPrefix
 	}
-	HandleAPI(m, legacyPrefix, alias.Method, alias.Pattern, wrapped)
+	handleAPI(m, legacyPrefix, alias.Method, alias.Pattern, wrapped)
 }
 
 // RegisterLegacy mounts a legacy route directly on spec.Pattern with unified IAM authorization
 // and records its declared RouteSpec for permission matrix verification.
 func RegisterLegacy(m *http.ServeMux, reg *RouteRegistry, spec RouteSpec, h http.HandlerFunc) {
 	spec.Method = strings.ToUpper(strings.TrimSpace(spec.Method))
+	validateRouteSpec("legacy", spec)
 	if reg != nil {
-		if spec.Scope != ScopePublic && spec.Scope != ScopeAuthenticated &&
-			spec.Permission == "" && len(spec.AnyOf) == 0 && spec.PlatformPermission == "" {
-			panic(fmt.Sprintf("legacy route %s %s missing declared permission", spec.Method, spec.Pattern))
-		}
 		reg.mu.Lock()
 		reg.legacySpecs = append(reg.legacySpecs, spec)
 		reg.mu.Unlock()
@@ -139,6 +178,39 @@ func RegisterLegacy(m *http.ServeMux, reg *RouteRegistry, spec RouteSpec, h http
 		}
 	}
 	m.HandleFunc(spec.Method+" "+spec.Pattern, h)
+}
+
+// Validate checks every registered canonical and legacy route against validPerm,
+// failing startup if any route omits permissions or references an unknown code.
+func (r *RouteRegistry) Validate(validPerm func(string) bool) error {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	all := make([]RouteSpec, 0, len(r.specs)+len(r.legacySpecs))
+	all = append(all, r.specs...)
+	all = append(all, r.legacySpecs...)
+	r.mu.Unlock()
+	for _, spec := range all {
+		if spec.Scope == ScopePublic || spec.Scope == ScopeAuthenticated {
+			continue
+		}
+		perms := spec.EffectivePermissions()
+		if spec.PlatformPermission != "" {
+			perms = append(perms, spec.PlatformPermission)
+		}
+		if len(perms) == 0 {
+			return fmt.Errorf("route %s %s has no declared permission", spec.Method, spec.Pattern)
+		}
+		if validPerm != nil {
+			for _, p := range perms {
+				if !validPerm(p) {
+					return fmt.Errorf("route %s %s declares unknown permission %q", spec.Method, spec.Pattern, p)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // Specs returns a snapshot of all declared canonical /api/v1 routes.

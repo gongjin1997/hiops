@@ -52,10 +52,11 @@ CREATE INDEX IF NOT EXISTS flow_events_run ON flow_events(project_id,run_id,seq)
 `
 
 type flowNode struct {
-	Key     string                `json:"key"`
-	Kind    string                `json:"kind"`
-	After   []string              `json:"after"`
-	Release *release.ReleaseInput `json:"release,omitempty"`
+	Key               string                `json:"key"`
+	Kind              string                `json:"kind"`
+	After             []string              `json:"after"`
+	Release           *release.ReleaseInput `json:"release,omitempty"`
+	DeliveryProjectID string                `json:"deliveryProjectId,omitempty"`
 }
 type flowSpec struct {
 	Name  string     `json:"name"`
@@ -84,8 +85,10 @@ func (f *flowSpec) normalize() error {
 			if err := release.NormalizeReleaseInput(n.Release); err != nil {
 				return err
 			}
-			if strings.EqualFold(n.Release.Environment, "production") {
-				return httpx.ChangeBad("生产环境应使用已审批的变更步骤")
+		case "delivery_plan":
+			n.DeliveryProjectID = strings.TrimSpace(n.DeliveryProjectID)
+			if n.DeliveryProjectID == "" {
+				return httpx.ChangeBad("交付计划步骤必须指定交付工程编号（deliveryProjectId）")
 			}
 		case "checkpoint", "change":
 			if n.Release != nil {
@@ -137,6 +140,20 @@ func (s *Service) RegisterFlows(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs", Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.startFlow)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/runs/{run}", Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.readFlow)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs/{run}/actions", AnyOf: []string{perm.PermFlowWorkflowExecute, perm.PermApprovalRequestDecide}, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.flowAction)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method: "POST", Pattern: p + "/runs/{run}/actions/retry",
+		Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project",
+		Idempotent: true, Tag: "flow", OperationID: "retryWorkflowRun", Summary: "重试编排失败步骤并恢复依赖它的下游步骤（问题 30b）",
+	}, func(w http.ResponseWriter, r *http.Request) {
+		s.flowNamedAction(w, r, "retry")
+	})
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method: "POST", Pattern: p + "/runs/{run}/actions/resume",
+		Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project",
+		Idempotent: true, Tag: "flow", OperationID: "resumeWorkflowRun", Summary: "从失败处续跑编排运行（保留已成功步骤，问题 30b）",
+	}, func(w http.ResponseWriter, r *http.Request) {
+		s.flowNamedAction(w, r, "resume")
+	})
 }
 func (s *Service) listFlows(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
@@ -355,8 +372,24 @@ func (s *Service) flowAction(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
+	s.executeFlowAction(w, r, in.Action, in.Key, in.Reason)
+}
+
+func (s *Service) flowNamedAction(w http.ResponseWriter, r *http.Request, action string) {
+	var in struct {
+		Key    string `json:"key"`
+		Reason string `json:"reason"`
+	}
+	if !httpx.Decode(w, r, &in) {
+		return
+	}
+	s.executeFlowAction(w, r, action, in.Key, in.Reason)
+}
+
+func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, action, stepKey, reason string) {
+	in := struct{ Action, Key, Reason string }{Action: action, Key: stepKey, Reason: reason}
 	role := "admin"
-	if in.Action == "cancel" {
+	if in.Action == "cancel" || in.Action == "retry" || in.Action == "resume" {
 		role = "operator"
 	} else if in.Action != "approve" && in.Action != "reject" {
 		httpx.Fail(w, 422, "未知操作")
@@ -388,25 +421,55 @@ func (s *Service) flowAction(w http.ResponseWriter, r *http.Request) {
 		httpx.InventoryError(w, e)
 		return
 	}
-	if state != "running" {
-		httpx.Fail(w, 409, "编排当前状态不允许该操作")
-		return
-	}
-	if in.Action == "cancel" {
-		_, e = tx.ExecContext(ctx, "UPDATE flow_runs SET state='cancelling' WHERE project_id=$1 AND id=$2", p, id)
-	} else {
-		if a.ID == owner {
-			httpx.Fail(w, 403, "检查点需要独立的环境管理员")
+	if in.Action == "retry" || in.Action == "resume" {
+		if state != "failed" && state != "running" {
+			httpx.Fail(w, 409, "编排当前状态不允许重试或续跑")
 			return
 		}
-		next := "succeeded"
-		if in.Action == "reject" {
-			next = "failed"
+		if in.Key != "" {
+			res, rerr := tx.ExecContext(ctx, `UPDATE flow_steps SET state='pending', release_id=NULL, reason=''
+ WHERE project_id=$1 AND run_id=$2 AND key=$3 AND state IN ('failed','skipped')`, p, id, in.Key)
+			if rerr != nil {
+				e = rerr
+			} else if n, _ := res.RowsAffected(); n == 0 {
+				e = httpx.ReleaseConflict("目标步骤未处于失败或已跳过状态")
+			}
+			if e == nil {
+				_, e = tx.ExecContext(ctx, `UPDATE flow_steps SET state='pending', reason='' WHERE project_id=$1 AND run_id=$2 AND state='skipped'`, p, id)
+			}
+		} else {
+			res, rerr := tx.ExecContext(ctx, `UPDATE flow_steps SET state='pending', release_id=NULL, reason=''
+ WHERE project_id=$1 AND run_id=$2 AND state IN ('failed','skipped')`, p, id)
+			if rerr != nil {
+				e = rerr
+			} else if n, _ := res.RowsAffected(); n == 0 {
+				e = httpx.ReleaseConflict("当前运行没有失败或已跳过的步骤可供续跑")
+			}
 		}
-		var key string
-		e = tx.QueryRowContext(ctx, "UPDATE flow_steps SET state=$4,reason=$5 WHERE project_id=$1 AND run_id=$2 AND key=$3 AND state='waiting' AND kind='checkpoint' RETURNING key", p, id, in.Key, next, in.Reason).Scan(&key)
-		if errors.Is(e, sql.ErrNoRows) {
-			e = httpx.ReleaseConflict("步骤未在等待独立复核")
+		if e == nil {
+			_, e = tx.ExecContext(ctx, `UPDATE flow_runs SET state='running', ended_at=NULL WHERE project_id=$1 AND id=$2`, p, id)
+		}
+	} else {
+		if state != "running" {
+			httpx.Fail(w, 409, "编排当前状态不允许该操作")
+			return
+		}
+		if in.Action == "cancel" {
+			_, e = tx.ExecContext(ctx, "UPDATE flow_runs SET state='cancelling' WHERE project_id=$1 AND id=$2", p, id)
+		} else {
+			if a.ID == owner {
+				httpx.Fail(w, 403, "检查点需要独立的环境管理员")
+				return
+			}
+			next := "succeeded"
+			if in.Action == "reject" {
+				next = "failed"
+			}
+			var key string
+			e = tx.QueryRowContext(ctx, "UPDATE flow_steps SET state=$4,reason=$5 WHERE project_id=$1 AND run_id=$2 AND key=$3 AND state='waiting' AND kind='checkpoint' RETURNING key", p, id, in.Key, next, in.Reason).Scan(&key)
+			if errors.Is(e, sql.ErrNoRows) {
+				e = httpx.ReleaseConflict("步骤未在等待独立复核")
+			}
 		}
 	}
 	if e == nil {
@@ -496,16 +559,28 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 			case "failed", "rejected", "cancelled":
 				e = set(n.Key, "failed", "", "关联变更未通过")
 			}
+		} else if v.state == "waiting" && n.Kind == "delivery_plan" && n.DeliveryProjectID != "" {
+			var dpStatus string
+			if qerr := tx.QueryRowContext(ctx, `SELECT status FROM delivery_v2_projects WHERE env_id=$1 AND id=$2`, p, n.DeliveryProjectID).Scan(&dpStatus); qerr == nil {
+				switch dpStatus {
+				case "accepted":
+					e = set(n.Key, "succeeded", "", "关联交付计划已验收")
+				case "failed", "abandoned":
+					e = set(n.Key, "failed", "", "关联交付计划未通过（"+dpStatus+"）")
+				}
+			}
 		}
 		if e != nil {
 			return e
 		}
 		failed = failed || m[n.Key].state == "failed"
 	}
+	// Issue 30b: branch failure isolation — only skip steps whose upstream dependency failed/skipped
+	// (or when cancelling). Unrelated parallel branches continue and finish normally!
 	for _, n := range spec.Steps {
 		v := m[n.Key]
-		if (state == "cancelling" || failed) && (v.state == "pending" || v.state == "waiting") {
-			if e = set(n.Key, "skipped", "", "已停止放行后续步骤"); e != nil {
+		if state == "cancelling" && (v.state == "pending" || v.state == "waiting") {
+			if e = set(n.Key, "skipped", "", "编排已取消，停止放行后续步骤"); e != nil {
 				return e
 			}
 			continue
@@ -513,12 +588,23 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 		if v.state != "pending" {
 			continue
 		}
+		depFailed := false
 		ready := true
 		for _, k := range n.After {
-			if m[k].state != "succeeded" {
-				ready = false
+			ds := m[k].state
+			if ds == "failed" || ds == "skipped" {
+				depFailed = true
 				break
 			}
+			if ds != "succeeded" {
+				ready = false
+			}
+		}
+		if depFailed {
+			if e = set(n.Key, "skipped", "", "前置依赖步骤未成功，已跳过本分支后续步骤"); e != nil {
+				return e
+			}
+			continue
 		}
 		if !ready {
 			continue
@@ -526,6 +612,32 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 		if n.Kind == "checkpoint" || n.Kind == "change" {
 			if e = set(n.Key, "waiting", "", "等待环境复核或变更结果"); e != nil {
 				return e
+			}
+			continue
+		}
+		if n.Kind == "delivery_plan" {
+			var dpStatus string
+			if qerr := tx.QueryRowContext(ctx, `SELECT status FROM delivery_v2_projects WHERE env_id=$1 AND id=$2`, p, n.DeliveryProjectID).Scan(&dpStatus); qerr != nil {
+				failed = true
+				if e = set(n.Key, "failed", "", "引用的交付计划不存在"); e != nil {
+					return e
+				}
+				continue
+			}
+			switch dpStatus {
+			case "accepted":
+				if e = set(n.Key, "succeeded", "", "关联交付计划已验收"); e != nil {
+					return e
+				}
+			case "failed", "abandoned":
+				failed = true
+				if e = set(n.Key, "failed", "", "关联交付计划未通过（"+dpStatus+"）"); e != nil {
+					return e
+				}
+			default:
+				if e = set(n.Key, "waiting", "", "等待关联交付计划完成验收"); e != nil {
+					return e
+				}
 			}
 			continue
 		}
@@ -568,7 +680,7 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 			}
 			continue
 		}
-		key := "flow-" + id + "-" + n.Key
+		key := "flow-" + id + "-" + n.Key + "-" + store.UID()[:8]
 		rid, err := s.Releases.InsertRelease(ctx, tx, p, owner, key, release.ReleaseHash([]byte(key)), "deploy", "", input, payload, targets)
 		if err != nil {
 			var b *httpx.ReleaseError

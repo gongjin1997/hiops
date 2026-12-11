@@ -87,7 +87,8 @@ export function DeliveryFiles({ environment, close }) {
           setOperation(null);
           refresh(value => value + 1);
         }
-        throw new Error(detail.error || "交付文件操作失败 " + response.status);
+        const errMsg = typeof detail.error === "object" ? detail.error?.message : detail.error;
+        throw new Error(errMsg || "交付文件操作失败 " + response.status);
       }
       setOperation(null);
       if (!deleting && !replacing) setLocation({ prefix: key.slice(0, key.lastIndexOf("/") + 1), page: 1 });

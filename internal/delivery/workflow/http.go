@@ -1,0 +1,577 @@
+package workflow
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
+	"hiops/internal/openapi"
+)
+
+func init() {
+	openapi.RegisterFragment(openapi.Fragment{
+		Name: "delivery_workflow",
+		Schemas: map[string]any{
+			"DeliveryProjectV2": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"id":                 map[string]any{"type": "string"},
+					"envId":              map[string]any{"type": "string"},
+					"name":               map[string]any{"type": "string"},
+					"product":            map[string]any{"type": "string"},
+					"scenario":           map[string]any{"type": "string"},
+					"targetVersionId":    map[string]any{"type": "string"},
+					"targetVersion":      map[string]any{"type": "string"},
+					"status":             map[string]any{"type": "string"},
+					"currentStep":        map[string]any{"type": "string"},
+					"planDigest":         map[string]any{"type": "string"},
+					"planFrozen":         map[string]any{"type": "boolean"},
+					"executionRunId":     map[string]any{"type": "string"},
+					"acceptanceReportId": map[string]any{"type": "string"},
+					"readOnly":           map[string]any{"type": "boolean"},
+				},
+			},
+			"DeliveryAcceptanceReport": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"id":             map[string]any{"type": "string"},
+					"projectId":      map[string]any{"type": "string"},
+					"product":        map[string]any{"type": "string"},
+					"version":        map[string]any{"type": "string"},
+					"manifestDigest": map[string]any{"type": "string"},
+					"planDigest":     map[string]any{"type": "string"},
+					"reportDigest":   map[string]any{"type": "string"},
+					"acceptedBy":     map[string]any{"type": "string"},
+					"signedBy":       map[string]any{"type": "string"},
+				},
+			},
+			"DeliveryReturnPackage": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"formatVersion": map[string]any{"type": "integer"},
+					"packageId":     map[string]any{"type": "string"},
+					"sourceSite":    map[string]any{"type": "string"},
+					"product":       map[string]any{"type": "string"},
+					"version":       map[string]any{"type": "string"},
+					"scenario":      map[string]any{"type": "string"},
+					"packageDigest": map[string]any{"type": "string"},
+				},
+			},
+		},
+	})
+}
+
+// RegisterRoutes registers all Track-2 Delivery Workflow (P5-03) and Acceptance Report /
+// Ledger / D2 Return Package (P5-18) /api/v1 routes.
+func (s *Service) RegisterRoutes(m *http.ServeMux) {
+	if s.Routes == nil {
+		return
+	}
+	reg := func(spec httpx.RouteSpec, h http.HandlerFunc) {
+		httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
+	}
+	// Scenario catalog
+	reg(httpx.RouteSpec{
+		Method: "GET", Pattern: "/environments/{project}/delivery/scenarios",
+		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
+		Tag: "delivery", OperationID: "listDeliveryScenarios", Summary: "获取后端定义的交付场景与步骤树模板",
+	}, s.handleListScenarios)
+
+	// Track-2 delivery projects CRUD (status/stage NEVER writable by client!)
+	reg(httpx.RouteSpec{
+		Method: "GET", Pattern: "/environments/{project}/delivery/projects",
+		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
+		Tag: "delivery", OperationID: "listDeliveryProjectsV2", Summary: "查询第 2 轨交付工程列表",
+	}, s.handleListProjects)
+	reg(httpx.RouteSpec{
+		Method: "POST", Pattern: "/environments/{project}/delivery/projects",
+		Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
+		Idempotent: true, Tag: "delivery", OperationID: "createDeliveryProjectV2", Summary: "新建第 2 轨交付工程",
+	}, s.handleCreateProject)
+	reg(httpx.RouteSpec{
+		Method: "GET", Pattern: "/environments/{project}/delivery/projects/{id}",
+		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
+		Tag: "delivery", OperationID: "getDeliveryProjectV2", Summary: "获取交付工程详情、步骤树、计划与门控状态",
+	}, s.handleGetProject)
+	reg(httpx.RouteSpec{
+		Method: "PATCH", Pattern: "/environments/{project}/delivery/projects/{id}",
+		Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
+		Tag: "delivery", OperationID: "updateDeliveryProjectConfigV2", Summary: "修改未冻结草稿交付工程的服务选择与暂停点",
+	}, s.handleUpdateProjectConfig)
+
+	// Plan preview & generation
+	reg(httpx.RouteSpec{
+		Method: "GET", Pattern: "/environments/{project}/delivery/projects/{id}/plan",
+		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
+		Tag: "delivery", OperationID: "getDeliveryPlan", Summary: "预览交付计划与计划摘要",
+	}, s.handleGetPlan)
+	reg(httpx.RouteSpec{
+		Method: "POST", Pattern: "/environments/{project}/delivery/projects/{id}/plan",
+		Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
+		Idempotent: true, Tag: "delivery", OperationID: "generateDeliveryPlan", Summary: "按场景 × 版本 × 现网台账 × 规划生成交付计划",
+	}, s.handleGeneratePlan)
+
+	// Imperative workflow commands (start/next/retry/skip/waive/pause/resume/approve/verify/cancel/accept)
+	reg(httpx.RouteSpec{
+		Method: "POST", Pattern: "/environments/{project}/delivery/projects/{id}/actions/{action}",
+		Permission: perm.PermDeliveryProjectExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project",
+		Idempotent: true, Tag: "delivery", OperationID: "executeDeliveryProjectAction", Summary: "执行交付工程命令（批准、开始、调测、下一步、重试、跳过、豁免、暂停、继续、取消、验收）",
+	}, s.handleProjectAction)
+
+	// Append-only SSE event stream with Last-Event-ID resume
+	reg(httpx.RouteSpec{
+		Method: "GET", Pattern: "/environments/{project}/delivery/projects/{id}/events",
+		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
+		Tag: "delivery", OperationID: "streamDeliveryProjectEvents", Summary: "订阅交付工程实时事件流（SSE）",
+	}, s.handleStreamEvents)
+
+	// P5-18 Immutable acceptance report (JSON / XLSX / PDF) + Customer Sign-off
+	reg(httpx.RouteSpec{
+		Method: "GET", Pattern: "/environments/{project}/delivery/projects/{id}/acceptance-report",
+		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
+		Tag: "delivery", OperationID: "getDeliveryAcceptanceReport", Summary: "获取或导出不可变验收报告（json/xlsx/pdf）",
+	}, s.handleGetAcceptanceReport)
+	reg(httpx.RouteSpec{
+		Method: "POST", Pattern: "/environments/{project}/delivery/projects/{id}/acceptance-report/signoff",
+		Permission: perm.PermDeliveryProjectExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project",
+		Idempotent: true, Tag: "delivery", OperationID: "signoffDeliveryAcceptanceReport", Summary: "记录交付验收报告客户签收",
+	}, s.handleSignoffAcceptanceReport)
+
+	// P5-18 Delivery history ledger (env + platform) & Decision D2 Delivery Return Packages
+	reg(httpx.RouteSpec{
+		Method: "GET", Pattern: "/environments/{project}/delivery/ledger",
+		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
+		Tag: "delivery", OperationID: "listEnvDeliveryLedger", Summary: "查询环境交付历史台账",
+	}, s.handleEnvLedger)
+	reg(httpx.RouteSpec{
+		Method: "POST", Pattern: "/environments/{project}/delivery/projects/{id}/return-package",
+		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
+		Idempotent: true, Tag: "delivery", OperationID: "exportDeliveryReturnPackage", Summary: "导出交付回传包（决策 D2 跨现场汇总）",
+	}, s.handleExportReturnPackage)
+	reg(httpx.RouteSpec{
+		Method: "GET", Pattern: "/system/delivery/ledger",
+		Permission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopePlatform,
+		Tag: "delivery", OperationID: "listPlatformDeliveryLedger", Summary: "查询平台级跨环境与回传交付历史台账",
+	}, s.handlePlatformLedger)
+	reg(httpx.RouteSpec{
+		Method: "GET", Pattern: "/system/delivery/return-packages",
+		Permission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopePlatform,
+		Tag: "delivery", OperationID: "listDeliveryReturnPackages", Summary: "查询交付回传包导入导出记录",
+	}, s.handleListReturnPackages)
+	reg(httpx.RouteSpec{
+		Method: "POST", Pattern: "/system/delivery/return-packages/import",
+		Permission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopePlatform,
+		Idempotent: true, Tag: "delivery", OperationID: "importDeliveryReturnPackage", Summary: "导入并校验其他现场的交付回传包",
+	}, s.handleImportReturnPackage)
+}
+
+func (s *Service) handleListScenarios(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": ListScenarios()})
+}
+
+func (s *Service) handleListProjects(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	items, err := s.ListProjects(r.Context(), r.PathValue("project"),
+		r.URL.Query().Get("q"), r.URL.Query().Get("scenario"), r.URL.Query().Get("status"), limit)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Service) handleCreateProject(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var req CreateProjectRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "请求体 JSON 格式无效")
+		return
+	}
+	proj, err := s.CreateProject(r.Context(), r.PathValue("project"), req, actor.ID, actor.Username, actor.SubjectType)
+	if err != nil {
+		if isUniqueViolation(err) {
+			httpx.Fail(w, http.StatusConflict, err.Error())
+			return
+		}
+		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, proj)
+}
+
+func (s *Service) handleGetProject(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	proj, err := s.GetProject(r.Context(), r.PathValue("project"), r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			httpx.Fail(w, http.StatusNotFound, "交付工程不存在")
+			return
+		}
+		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, proj)
+}
+
+func (s *Service) handleUpdateProjectConfig(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	// Reject any attempt to write status/currentStep/planDigest directly!
+	var raw map[string]any
+	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "请求体 JSON 格式无效")
+		return
+	}
+	for _, forbidden := range []string{"status", "currentStep", "planDigest", "planFrozen", "executionStatus", "checkStatus"} {
+		if _, exists := raw[forbidden]; exists {
+			httpx.FailGate(w, http.StatusUnprocessableEntity, "交付工程状态与阶段由后端依据执行和检查结果推导，禁止客户端直接写入", []httpx.GateViolation{{
+				Code:    "client_status_write_forbidden",
+				Message: "不允许客户端直接修改字段 " + forbidden,
+			}})
+			return
+		}
+	}
+	b, _ := json.Marshal(raw)
+	var req UpdateProjectConfigRequest
+	_ = json.Unmarshal(b, &req)
+
+	proj, err := s.UpdateProjectConfig(r.Context(), r.PathValue("project"), r.PathValue("id"), req, actor.ID, actor.Username, actor.SubjectType)
+	if err != nil {
+		writeWorkflowErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, proj)
+}
+
+func (s *Service) handleGetPlan(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	plan, err := s.GetPlan(r.Context(), r.PathValue("project"), r.PathValue("id"))
+	if err != nil {
+		writeWorkflowErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, plan)
+}
+
+func (s *Service) handleGeneratePlan(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var req ActionRequest
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	plan, err := s.GeneratePlan(r.Context(), r.PathValue("project"), r.PathValue("id"), req.ForceReinstall, actor.ID, actor.Username, actor.SubjectType)
+	if err != nil {
+		writeWorkflowErr(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, plan)
+}
+
+func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var req ActionRequest
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	envID, projectID, action := r.PathValue("project"), r.PathValue("id"), strings.TrimSpace(r.PathValue("action"))
+
+	switch action {
+	case "plan":
+		plan, err := s.GeneratePlan(r.Context(), envID, projectID, req.ForceReinstall, actor.ID, actor.Username, actor.SubjectType)
+		if err != nil {
+			writeWorkflowErr(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, plan)
+	case "approve":
+		proj, err := s.ApprovePlan(r.Context(), envID, projectID, req.ApprovedChangeID, actor.ID, actor.Username, actor.SubjectType)
+		if err != nil {
+			writeWorkflowErr(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, proj)
+	case "start":
+		proj, err := s.StartExecution(r.Context(), envID, projectID, req.ApprovedChangeID, actor.ID, actor.Username, actor.SubjectType)
+		if err != nil {
+			writeWorkflowErr(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusAccepted, proj)
+	case "verify":
+		proj, err := s.VerifyProject(r.Context(), envID, projectID, actor.ID, actor.Username, actor.SubjectType)
+		if err != nil {
+			writeWorkflowErr(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, proj)
+	case "next":
+		proj, err := s.AdvanceNextStep(r.Context(), envID, projectID, actor.ID)
+		if err != nil {
+			writeWorkflowErr(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, proj)
+	case "retry":
+		proj, err := s.RetryFailed(r.Context(), envID, projectID, actor.ID, actor.Username, actor.SubjectType)
+		if err != nil {
+			writeWorkflowErr(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusAccepted, proj)
+	case "skip", "waive":
+		proj, err := s.SkipOrWaiveItem(r.Context(), envID, projectID, action, req.PlanItemID, req.StepKey, req.Reason, actor.ID, actor.Username, actor.SubjectType)
+		if err != nil {
+			writeWorkflowErr(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, proj)
+	case "pause":
+		proj, err := s.PauseOrResume(r.Context(), envID, projectID, true, actor.ID, actor.Username, actor.SubjectType)
+		if err != nil {
+			writeWorkflowErr(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, proj)
+	case "resume":
+		proj, err := s.PauseOrResume(r.Context(), envID, projectID, false, actor.ID, actor.Username, actor.SubjectType)
+		if err != nil {
+			writeWorkflowErr(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, proj)
+	case "cancel", "abandon":
+		proj, err := s.CancelProject(r.Context(), envID, projectID, req.Reason, req.ForceStop, actor.ID, actor.Username, actor.SubjectType)
+		if err != nil {
+			writeWorkflowErr(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, proj)
+	case "accept":
+		report, err := s.AcceptProject(r.Context(), envID, projectID, actor.ID, actor.Username, actor.SubjectType)
+		if err != nil {
+			writeWorkflowErr(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, report)
+	default:
+		httpx.Fail(w, http.StatusBadRequest, "不支持的交付工程命令: "+action)
+	}
+}
+
+func (s *Service) handleStreamEvents(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	envID, projectID := r.PathValue("project"), r.PathValue("id")
+	proj, err := s.loadProjectRow(r.Context(), envID, projectID)
+	if err != nil {
+		writeWorkflowErr(w, err)
+		return
+	}
+	sse, err := httpx.NewSSEWriter(w)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var lastSeq int64
+	if hdr := strings.TrimSpace(r.Header.Get("Last-Event-ID")); hdr != "" {
+		lastSeq, _ = strconv.ParseInt(hdr, 10, 64)
+	}
+	if q := strings.TrimSpace(r.URL.Query().Get("after")); q != "" && lastSeq == 0 {
+		lastSeq, _ = strconv.ParseInt(q, 10, 64)
+	}
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		events, err := s.ListEventsAfter(r.Context(), envID, projectID, lastSeq, 100)
+		if err != nil {
+			return
+		}
+		for _, ev := range events {
+			if err := sse.SendEvent(strconv.FormatInt(ev.Seq, 10), ev.EventType, ev); err != nil {
+				return
+			}
+			lastSeq = ev.Seq
+		}
+		if proj.Status == StatusAccepted || proj.Status == StatusAbandoned || r.URL.Query().Get("once") == "1" {
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+			if p, perr := s.loadProjectRow(r.Context(), envID, projectID); perr == nil {
+				proj = p
+			}
+		}
+	}
+}
+
+func (s *Service) handleGetAcceptanceReport(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	report, err := s.GetAcceptanceReport(r.Context(), r.PathValue("project"), r.PathValue("id"))
+	if err != nil {
+		writeWorkflowErr(w, err)
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format"))) {
+	case "xlsx", "excel":
+		data, err := RenderReportXLSX(report)
+		if err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+		w.Header().Set("Content-Disposition", `attachment; filename="acceptance-report-`+report.ID+`.xlsx"`)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(data)
+	case "pdf":
+		data := RenderReportPDF(report)
+		w.Header().Set("Content-Type", "application/pdf")
+		w.Header().Set("Content-Disposition", `attachment; filename="acceptance-report-`+report.ID+`.pdf"`)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(data)
+	default:
+		httpx.WriteJSON(w, http.StatusOK, report)
+	}
+}
+
+func (s *Service) handleSignoffAcceptanceReport(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var req SignoffRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "请求体 JSON 格式无效")
+		return
+	}
+	report, err := s.RecordReportSignoff(r.Context(), r.PathValue("project"), r.PathValue("id"), req, actor.ID, actor.Username, actor.SubjectType)
+	if err != nil {
+		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, report)
+}
+
+func (s *Service) handleEnvLedger(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	items, err := s.ListDeliveryLedger(r.Context(), r.PathValue("project"),
+		r.URL.Query().Get("product"), r.URL.Query().Get("version"), r.URL.Query().Get("scenario"), limit)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Service) handlePlatformLedger(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ActorAuth(w, r); !ok {
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	items, err := s.ListDeliveryLedger(r.Context(), r.URL.Query().Get("envId"),
+		r.URL.Query().Get("product"), r.URL.Query().Get("version"), r.URL.Query().Get("scenario"), limit)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Service) handleExportReturnPackage(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "viewer")
+	if !ok {
+		return
+	}
+	var req struct {
+		SourceSite string `json:"sourceSite"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	pkg, err := s.ExportReturnPackage(r.Context(), r.PathValue("project"), r.PathValue("id"), req.SourceSite, actor.ID, actor.Username, actor.SubjectType)
+	if err != nil {
+		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, pkg)
+}
+
+func (s *Service) handleListReturnPackages(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ActorAuth(w, r); !ok {
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	items, err := s.ListReturnPackages(r.Context(), r.URL.Query().Get("direction"), limit)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Service) handleImportReturnPackage(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ActorAuth(w, r)
+	if !ok {
+		return
+	}
+	var pkg ReturnPackage
+	if err := json.NewDecoder(r.Body).Decode(&pkg); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "回传包 JSON 格式无效")
+		return
+	}
+	rec, err := s.ImportReturnPackage(r.Context(), pkg, actor.ID, actor.Username, actor.SubjectType)
+	if err != nil {
+		httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, rec)
+}
+
+func writeWorkflowErr(w http.ResponseWriter, err error) {
+	var ge *GateError
+	if errors.As(err, &ge) {
+		status := ge.Status
+		if status == 0 {
+			status = http.StatusUnprocessableEntity
+		}
+		if len(ge.Violations) > 0 {
+			httpx.FailGate(w, status, ge.Message, ge.Violations)
+			return
+		}
+		httpx.Fail(w, status, ge.Message)
+		return
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, http.StatusNotFound, "交付工程或计划项不存在")
+		return
+	}
+	httpx.Fail(w, http.StatusUnprocessableEntity, err.Error())
+}

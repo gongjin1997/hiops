@@ -180,6 +180,11 @@ func TestProjectLifecycle(t *testing.T) {
 	if _, err := db.Exec("INSERT INTO delivery_project_schedules VALUES($1,'batch')", ends[0].id); err != nil {
 		t.Fatal(err)
 	}
+	// Bookkeeping-only project without real deployment results cannot be accepted (P5-14 / 问题 33).
+	call("POST", "/progress/success?id=$id", nil, false, false)
+	if _, err := db.Exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,app_id,deploy_type,deploy_level,batch_id,status,stage) VALUES('svc-log-ok-1',$1,'svc-id-1','order-api','main','appDeploy','M1',1,'success','deploy')`, ends[0].id); err != nil {
+		t.Fatal(err)
+	}
 	call("POST", "/progress/success?id=$id", nil, false, true)
 	view := call("GET", "/progress?id=$id", nil, false, true)["data"].(map[string]any)
 	if view["status"] != "sucess" || view["finish"] != false {

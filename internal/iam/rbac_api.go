@@ -79,6 +79,10 @@ func (s *Service) RegisterRBAC(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method: "GET", Pattern: "/me/navigation", Scope: httpx.ScopeAuthenticated,
 	}, s.navService().HandleMeNavigation)
+	s.registerDeclared(m, httpx.RouteSpec{
+		Method: "GET", Pattern: "/me/permissions", Scope: httpx.ScopeAuthenticated,
+		Tag: "iam", Summary: "查询当前主体在指定环境及平台作用域的有效权限项集合",
+	}, s.handleMePermissions)
 
 	// Permission catalog & roles (platform scope)
 	s.registerDeclared(m, httpx.RouteSpec{
@@ -176,6 +180,24 @@ func (s *Service) handleMeProfile(w http.ResponseWriter, r *http.Request) {
 		"platformPermissions": platformPerms,
 		"envPermissions":      envPerms,
 		"security":            st,
+	})
+}
+
+func (s *Service) handleMePermissions(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.Actor(w, r)
+	if !ok {
+		return
+	}
+	envID := strings.TrimSpace(r.URL.Query().Get("environment"))
+	platformPerms, envPerms, err := s.EffectivePermissions(r.Context(), actor.ID, envID)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"environment":         envID,
+		"platformPermissions": platformPerms,
+		"envPermissions":      envPerms,
 	})
 }
 

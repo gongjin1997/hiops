@@ -15,6 +15,7 @@ import (
 	"github.com/lib/pq"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 )
 
@@ -149,8 +150,25 @@ func (s *Service) riskEnvironment(r *http.Request, actor, op string) (string, er
 }
 
 func (s *Service) RegisterRoutes(m *http.ServeMux) {
-	m.HandleFunc("POST "+LegacyRiskAPI+"/initialization", s.riskInitialize)
-	m.HandleFunc("POST "+LegacyRiskAPI+"/"+httpx.LegacyRiskCheckSegment, s.riskCheckNumber)
+	riskLegacySpec := func(pattern string) httpx.RouteSpec {
+		return httpx.RouteSpec{
+			Method:             "POST",
+			Pattern:            pattern,
+			Scope:              httpx.ScopeEnvironment,
+			LegacyActiveEnv:    true,
+			PlatformPermission: perm.PermSystemUpgradeExecute,
+			AnyOf: []string{
+				perm.PermApprovalRequestCreate,
+				perm.PermOpsDispatchExecute,
+				perm.PermOpsCollectExecute,
+				perm.PermOpsCommandExecute,
+				perm.PermDeployStackExecute,
+				perm.PermDeployStackOpsExec,
+			},
+		}
+	}
+	httpx.RegisterLegacy(m, s.Routes, riskLegacySpec(LegacyRiskAPI+"/initialization"), s.riskInitialize)
+	httpx.RegisterLegacy(m, s.Routes, riskLegacySpec(LegacyRiskAPI+"/"+httpx.LegacyRiskCheckSegment), s.riskCheckNumber)
 	s.registerRiskOrders(m)
 	s.registerApprovalCenterRoutes(m)
 }

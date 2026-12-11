@@ -1,0 +1,1138 @@
+package version
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	auditpkg "hiops/internal/audit"
+	"hiops/internal/delivery/kitting"
+	"hiops/internal/httpx"
+	"hiops/internal/ops"
+	"hiops/internal/store"
+)
+
+// Options configures the Product Version service (P5-16).
+type Options struct {
+	DB                        *sql.DB
+	KitRoot                   string // Platform delivery.kit_root (HIOPS_DELIVERY_KIT_ROOT)
+	ArtifactStoreRoot         string // Platform transferred artifact storage directory (defaults to SoftwarePackageRoot)
+	DefaultPublicKey          ed25519.PublicKey
+	RequireSignature          bool
+	TrustSignedVersionScripts bool
+	Routes                    *httpx.RouteRegistry
+	LegacyAPIV1Prefix         string
+	AccountAdmin              func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
+	ActorAuth                 func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
+	ProjectAuth               func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	OpenEnvDB                 func(ctx context.Context, envID string) (*sql.DB, string, error)
+}
+
+// Service manages immutable Product Versions (platform-scoped Manifest v2 & env-local v1),
+// streaming artifact verification/transfer, version diffing, unified software_artifacts
+// registration, and version-scoped batch script approval.
+type Service struct {
+	DB                        *sql.DB
+	KitRoot                   string
+	ArtifactStoreRoot         string
+	DefaultPublicKey          ed25519.PublicKey
+	RequireSignature          bool
+	TrustSignedVersionScripts bool
+	Routes                    *httpx.RouteRegistry
+	LegacyAPIV1Prefix         string
+	AccountAdmin              func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
+	ActorAuth                 func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
+	ProjectAuth               func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	OpenEnvDB                 func(ctx context.Context, envID string) (*sql.DB, string, error)
+}
+
+// NewService constructs a Product Version Service.
+func NewService(opts Options) *Service {
+	return &Service{
+		DB:                        opts.DB,
+		KitRoot:                   opts.KitRoot,
+		ArtifactStoreRoot:         opts.ArtifactStoreRoot,
+		DefaultPublicKey:          opts.DefaultPublicKey,
+		RequireSignature:          opts.RequireSignature,
+		TrustSignedVersionScripts: opts.TrustSignedVersionScripts,
+		Routes:                    opts.Routes,
+		LegacyAPIV1Prefix:         opts.LegacyAPIV1Prefix,
+		AccountAdmin:              opts.AccountAdmin,
+		ActorAuth:                 opts.ActorAuth,
+		ProjectAuth:               opts.ProjectAuth,
+		OpenEnvDB:                 opts.OpenEnvDB,
+	}
+}
+
+// ImportManifestV2 imports an immutable platform-level Product Version from KitRoot:
+//  1. Validates Manifest v2 structure, service DAG, mandatory SHA-256, optional Ed25519 signature;
+//  2. Loads & validates scripts and templates (checking every template ${VAR} is declared);
+//  3. Stream-verifies and copies EVERY artifact O(1) RAM with configurable size cap (1-byte tamper rejected!);
+//  4. Persists immutable delivery_product_versions + child tables (never fails for unapproved scripts!).
+func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actorID, actorName, actorType string) (ProductVersion, error) {
+	if strings.TrimSpace(s.KitRoot) == "" {
+		return ProductVersion{}, errors.New("平台尚未配置交付齐套源目录（delivery.kit_root）")
+	}
+	relManifest := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(req.ManifestRelPath)), "/")
+	if relManifest == "" || strings.Contains(relManifest, "..") || strings.ContainsAny(relManifest, "\x00\\") {
+		return ProductVersion{}, errors.New("manifestRelPath 路径无效")
+	}
+
+	kitRoot, err := os.OpenRoot(s.KitRoot)
+	if err != nil {
+		return ProductVersion{}, fmt.Errorf("无法打开交付源目录: %w", err)
+	}
+	defer kitRoot.Close()
+
+	rawManifest, err := kitRoot.ReadFile(filepath.FromSlash(relManifest))
+	if err != nil {
+		return ProductVersion{}, fmt.Errorf("读取清单文件 %s 失败: %w", relManifest, err)
+	}
+
+	pubKey := s.DefaultPublicKey
+	if strings.TrimSpace(req.PublicKeyBase64) != "" {
+		decoded, decErr := base64.StdEncoding.DecodeString(strings.TrimSpace(req.PublicKeyBase64))
+		if decErr != nil || len(decoded) != ed25519.PublicKeySize {
+			return ProductVersion{}, errors.New("publicKeyBase64 不是有效的 Ed25519 公钥")
+		}
+		pubKey = ed25519.PublicKey(decoded)
+	}
+	requireSig := s.RequireSignature || req.RequireSignature
+	manifest, manifestDigest, signedVerified, err := ParseAndValidateManifestV2(rawManifest, pubKey, requireSig)
+	if err != nil {
+		return ProductVersion{}, err
+	}
+
+	// Open product directory strictly confined inside KitRoot.
+	prodRelDir := filepath.ToSlash(filepath.Dir(relManifest))
+	prodFullDir := filepath.Join(s.KitRoot, filepath.FromSlash(prodRelDir))
+	prodRoot, err := os.OpenRoot(prodFullDir)
+	if err != nil {
+		return ProductVersion{}, fmt.Errorf("无法打开产品版本目录: %w", err)
+	}
+	defer prodRoot.Close()
+
+	maxBytes := kitting.MaxArtifactTransferBytes()
+	storeBase := s.ArtifactStoreRoot
+	if storeBase == "" {
+		storeBase = filepath.Join(os.TempDir(), "hiops-version-store")
+	}
+
+	// 1. Stream-verify & transfer all artifacts (O(1) RAM, resumable, rejects 1-byte tamper!).
+	artByID := make(map[string]ArtifactEntry, len(manifest.Artifactory))
+	for i := range manifest.Artifactory {
+		a := &manifest.Artifactory[i]
+		dstPath := filepath.Join(storeBase, "versions", manifest.Product, manifest.Version, a.ID+"-"+filepath.Base(a.Path))
+		sz, verr := StreamVerifyAndCopyFile(prodRoot, a.Path, dstPath, a.ChecksumSHA256, maxBytes)
+		if verr != nil {
+			return ProductVersion{}, verr
+		}
+		a.Size = sz
+		a.StorageLocation = dstPath
+		a.Transferred = true
+		artByID[a.ID] = *a
+	}
+
+	// 2. Load and SHA-256 verify all scripts declared in manifest.
+	for i := range manifest.Scripts {
+		sc := &manifest.Scripts[i]
+		rel := strings.TrimPrefix(filepath.ToSlash(sc.Path), "/")
+		data, rerr := prodRoot.ReadFile(filepath.FromSlash(rel))
+		if rerr != nil {
+			return ProductVersion{}, fmt.Errorf("读取版本脚本 %s 失败: %w", sc.Name, rerr)
+		}
+		sum := sha256.Sum256(data)
+		gotSHA := hex.EncodeToString(sum[:])
+		if gotSHA != sc.SHA256 {
+			return ProductVersion{}, fmt.Errorf("脚本 %s SHA-256 校验失败（期望 %s，实际 %s）", sc.Name, sc.SHA256, gotSHA)
+		}
+		sc.Content = string(data)
+	}
+
+	// 3. Load read-only version templates & validate every ${PARAM} reference has a param definition.
+	definedParams := make(map[string]bool, len(manifest.Parameters))
+	for _, p := range manifest.Parameters {
+		definedParams[p.Key] = true
+	}
+	for i := range manifest.Services {
+		svc := &manifest.Services[i]
+		if svc.DeployMode == "template" && svc.TemplateRef != "" {
+			tplArtID := "art-" + svc.TemplateRef
+			if art, ok := artByID[tplArtID]; ok && art.StorageLocation != "" {
+				rawTpl, rerr := os.ReadFile(art.StorageLocation)
+				if rerr != nil {
+					return ProductVersion{}, fmt.Errorf("读取服务 %s 模板 %s 失败: %w", svc.Name, svc.TemplateRef, rerr)
+				}
+				if err := ValidateTemplateParamRefs(rawTpl, definedParams); err != nil {
+					return ProductVersion{}, fmt.Errorf("服务 %s %w", svc.Name, err)
+				}
+				svc.TemplateDoc = rawTpl
+			}
+		}
+	}
+
+	// 4. Persist immutable product version atomically in DB.
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return ProductVersion{}, err
+	}
+	defer tx.Rollback()
+
+	var existingID string
+	err = tx.QueryRowContext(ctx, `SELECT id FROM delivery_product_versions WHERE product=$1 AND version=$2 AND scope=$3 AND env_id=''`,
+		manifest.Product, manifest.Version, ScopePlatform).Scan(&existingID)
+	if err == nil && existingID != "" {
+		return ProductVersion{}, fmt.Errorf("产品版本 %s@%s 已存在（版本不可变，禁止覆盖）", manifest.Product, manifest.Version)
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return ProductVersion{}, err
+	}
+
+	verID := store.UID()
+	upgradeFromJSON, _ := json.Marshal(manifest.UpgradeFrom)
+	if len(manifest.UpgradeFrom) == 0 {
+		upgradeFromJSON = []byte("[]")
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_product_versions(
+ id, product, name, version, format_version, scope, env_id, description,
+ manifest_sha256, manifest_json, upgrade_from, signature, signature_alg, signed_verified, source_dir, created_by
+) VALUES($1,$2,$3,$4,2,$5,'',$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+		verID, manifest.Product, manifest.Name, manifest.Version, ScopePlatform, manifest.Description,
+		manifestDigest, rawManifest, upgradeFromJSON, manifest.Signature, manifest.SignatureAlg, signedVerified, prodRelDir, actorID,
+	); err != nil {
+		return ProductVersion{}, err
+	}
+
+	for pos, svc := range manifest.Services {
+		depsJSON, _ := json.Marshal(svc.DependsOn)
+		if len(svc.DependsOn) == 0 {
+			depsJSON = []byte("[]")
+		}
+		artRefsJSON, _ := json.Marshal(svc.ArtifactRefs)
+		if len(svc.ArtifactRefs) == 0 {
+			artRefsJSON = []byte("[]")
+		}
+		specJSON, _ := json.Marshal(svc.DefaultSpec)
+		if len(svc.DefaultSpec) == 0 {
+			specJSON = []byte("{}")
+		}
+		polJSON, _ := json.Marshal(svc.FailurePolicy)
+		checksJSON, _ := json.Marshal(svc.Checks)
+		if len(svc.Checks) == 0 {
+			checksJSON = []byte("[]")
+		}
+		tplDoc := svc.TemplateDoc
+		if len(tplDoc) == 0 {
+			tplDoc = json.RawMessage("{}")
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_services(
+ id, version_id, service_name, app, tier, depends_on, deploy_mode, template_ref, template_doc,
+ artifact_refs, default_replicas, default_spec, deploy_timeout_seconds, failure_policy, checks,
+ sql_file, sql_version, container_manifest, position
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+			store.UID(), verID, svc.Name, svc.App, svc.Tier, depsJSON, svc.DeployMode, svc.TemplateRef, tplDoc,
+			artRefsJSON, svc.DefaultReplicas, specJSON, svc.DeployTimeoutSeconds, polJSON, checksJSON,
+			svc.SQLFile, svc.SQLVersion, svc.ContainerManifest, pos,
+		); err != nil {
+			return ProductVersion{}, err
+		}
+	}
+
+	for _, p := range manifest.Parameters {
+		scope := p.Scope
+		if scope != "service" {
+			scope = "environment"
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_params(
+ id, version_id, param_key, scope, service_name, param_type, required, default_value, sensitive, description
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+			store.UID(), verID, p.Key, scope, p.Service, p.Type, p.Required, p.DefaultValue, p.Sensitive, p.Description,
+		); err != nil {
+			return ProductVersion{}, err
+		}
+	}
+
+	for _, sc := range manifest.Scripts {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_scripts(
+ id, version_id, script_name, service_name, script_type, script_path, content, sha256
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+			store.UID(), verID, sc.Name, sc.Service, sc.Type, sc.Path, sc.Content, sc.SHA256,
+		); err != nil {
+			return ProductVersion{}, err
+		}
+	}
+
+	for _, a := range manifest.Artifactory {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_artifacts(
+ id, version_id, artifact_id, artifact_type, name, service_name, artifact_version, rel_path, pathname, tag_info, sha256, size_bytes, storage_location, transferred
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+			store.UID(), verID, a.ID, a.Type, a.Name, a.ServiceName, a.Version, a.Path, a.Pathname, a.TagInfo, a.ChecksumSHA256, a.Size, a.StorageLocation, a.Transferred,
+		); err != nil {
+			return ProductVersion{}, err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return ProductVersion{}, err
+	}
+	s.recordPlatformAudit(ctx, actorID, actorName, actorType, "product_version.import", verID, map[string]any{
+		"product":        manifest.Product,
+		"version":        manifest.Version,
+		"manifestSha256": manifestDigest,
+		"signedVerified": signedVerified,
+		"services":       len(manifest.Services),
+		"artifacts":      len(manifest.Artifactory),
+		"scripts":        len(manifest.Scripts),
+	})
+	return s.GetVersion(ctx, verID)
+}
+
+// ImportEnvLocalV1 imports a Manifest v1 (package.json) combined with an environment's
+// existing delivery_services catalog as a read-only "env_local" ProductVersion (方案 5.8 / P5-16).
+func (s *Service) ImportEnvLocalV1(ctx context.Context, envID string, req ImportV1Request, actorID, actorName, actorType string) (ProductVersion, error) {
+	if strings.TrimSpace(s.KitRoot) == "" {
+		return ProductVersion{}, errors.New("平台尚未配置交付齐套源目录（delivery.kit_root）")
+	}
+	rel := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(req.ManifestRelPath)), "/")
+	if rel == "" || strings.Contains(rel, "..") || strings.ContainsAny(rel, "\x00\\") {
+		return ProductVersion{}, errors.New("manifestRelPath 路径无效")
+	}
+	kitRoot, err := os.OpenRoot(s.KitRoot)
+	if err != nil {
+		return ProductVersion{}, err
+	}
+	defer kitRoot.Close()
+	raw, err := kitRoot.ReadFile(filepath.FromSlash(rel))
+	if err != nil {
+		return ProductVersion{}, fmt.Errorf("读取 v1 清单失败: %w", err)
+	}
+	var v1 struct {
+		ID          string          `json:"id"`
+		Name        string          `json:"name"`
+		Version     string          `json:"version"`
+		Description string          `json:"description"`
+		Artifactory []ArtifactEntry `json:"artifactory"`
+	}
+	if err := json.Unmarshal(raw, &v1); err != nil || strings.TrimSpace(v1.Version) == "" || len(v1.Artifactory) == 0 {
+		return ProductVersion{}, errors.New("不支持的清单格式（v1 清单缺少 version 或 artifactory）")
+	}
+	product := strings.TrimSpace(req.Product)
+	if product == "" {
+		product = strings.TrimSpace(v1.Name)
+	}
+	if product == "" {
+		product = "env-local-" + envID
+	}
+
+	// Read existing environment service catalog from delivery_services when available.
+	var services []ServiceSpec
+	if s.OpenEnvDB != nil {
+		if envDB, _, oerr := s.OpenEnvDB(ctx, envID); oerr == nil {
+			rows, qerr := envDB.QueryContext(ctx, `SELECT service_name, coalesce(app_id,''), coalesce(service_level,'3'), coalesce(template_match,''), coalesce(deploy_timeout,600)
+FROM delivery_services ORDER BY service_level, service_name`)
+			if qerr == nil {
+				for rows.Next() {
+					var name, app, lvl, tpl string
+					var timeout int
+					if rows.Scan(&name, &app, &lvl, &tpl, &timeout) == nil && name != "" {
+						tier := "M3"
+						switch strings.TrimSpace(lvl) {
+						case "1", "M1":
+							tier = "M1"
+						case "2", "M2":
+							tier = "M2"
+						}
+						if timeout <= 0 {
+							timeout = 600
+						}
+						services = append(services, ServiceSpec{
+							Name:                 name,
+							App:                  app,
+							Tier:                 tier,
+							DeployMode:           "template",
+							TemplateRef:          tpl,
+							DefaultReplicas:      1,
+							DeployTimeoutSeconds: timeout,
+						})
+					}
+				}
+				_ = rows.Err()
+				rows.Close()
+			}
+		}
+	}
+	// Fallback: synthesize services from unique service_name in artifactory if delivery_services is empty.
+	if len(services) == 0 {
+		seen := map[string]bool{}
+		for _, a := range v1.Artifactory {
+			sn := strings.TrimSpace(a.ServiceName)
+			if sn == "" || seen[sn] {
+				continue
+			}
+			seen[sn] = true
+			services = append(services, ServiceSpec{
+				Name: sn, App: product, Tier: "M3", DeployMode: "template", DefaultReplicas: 1, DeployTimeoutSeconds: 600,
+			})
+		}
+	}
+
+	sum := sha256.Sum256(raw)
+	manifestDigest := hex.EncodeToString(sum[:])
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return ProductVersion{}, err
+	}
+	defer tx.Rollback()
+
+	verID := store.UID()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_product_versions(
+ id, product, name, version, format_version, scope, env_id, description, manifest_sha256, manifest_json, source_dir, created_by
+) VALUES($1,$2,$3,$4,1,$5,$6,$7,$8,$9,$10,$11)`,
+		verID, product, v1.Name, v1.Version, ScopeEnvLocal, envID, v1.Description, manifestDigest, raw, filepath.ToSlash(filepath.Dir(rel)), actorID,
+	); err != nil {
+		return ProductVersion{}, fmt.Errorf("环境本地版本 %s@%s 已存在或保存失败: %w", product, v1.Version, err)
+	}
+	for pos, svc := range services {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_services(
+ id, version_id, service_name, app, tier, deploy_mode, template_ref, default_replicas, deploy_timeout_seconds, position
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+			store.UID(), verID, svc.Name, svc.App, svc.Tier, svc.DeployMode, svc.TemplateRef, svc.DefaultReplicas, svc.DeployTimeoutSeconds, pos,
+		); err != nil {
+			return ProductVersion{}, err
+		}
+	}
+	for idx, a := range v1.Artifactory {
+		aid := strings.TrimSpace(a.ID)
+		if aid == "" {
+			aid = fmt.Sprintf("v1-art-%d", idx+1)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_artifacts(
+ id, version_id, artifact_id, artifact_type, name, service_name, artifact_version, rel_path, pathname, tag_info, sha256, size_bytes, transferred
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,false)`,
+			store.UID(), verID, aid, a.Type, a.Name, a.ServiceName, a.Version, a.Path, a.Pathname, a.TagInfo, strings.ToLower(a.ChecksumSHA256), a.Size,
+		); err != nil {
+			return ProductVersion{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return ProductVersion{}, err
+	}
+	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "product_version.import_v1", verID, map[string]any{
+		"product": product,
+		"version": v1.Version,
+		"scope":   ScopeEnvLocal,
+	})
+	return s.GetVersion(ctx, verID)
+}
+
+// GetVersion loads a complete ProductVersion including services, parameters, scripts, and artifacts.
+func (s *Service) GetVersion(ctx context.Context, versionID string) (ProductVersion, error) {
+	var pv ProductVersion
+	var upRaw []byte
+	err := s.DB.QueryRowContext(ctx, `SELECT
+ id, product, name, version, format_version, scope, env_id, description,
+ manifest_sha256, upgrade_from, signed_verified, signature_alg, source_dir, created_by, created_at
+FROM delivery_product_versions WHERE id=$1`, versionID).Scan(
+		&pv.ID, &pv.Product, &pv.Name, &pv.Version, &pv.FormatVersion, &pv.Scope, &pv.EnvID, &pv.Description,
+		&pv.ManifestSHA256, &upRaw, &pv.SignedVerified, &pv.SignatureAlg, &pv.SourceDir, &pv.CreatedBy, &pv.CreatedAt,
+	)
+	if err != nil {
+		return ProductVersion{}, err
+	}
+	_ = json.Unmarshal(upRaw, &pv.UpgradeFrom)
+
+	sRows, err := s.DB.QueryContext(ctx, `SELECT
+ service_name, app, tier, depends_on, deploy_mode, template_ref, template_doc,
+ artifact_refs, default_replicas, default_spec, deploy_timeout_seconds, failure_policy, checks,
+ sql_file, sql_version, container_manifest
+FROM delivery_version_services WHERE version_id=$1 ORDER BY position ASC, service_name ASC`, versionID)
+	if err != nil {
+		return ProductVersion{}, err
+	}
+	for sRows.Next() {
+		var sv ServiceSpec
+		var depsRaw, tplRaw, artRaw, specRaw, polRaw, chkRaw []byte
+		if err := sRows.Scan(&sv.Name, &sv.App, &sv.Tier, &depsRaw, &sv.DeployMode, &sv.TemplateRef, &tplRaw,
+			&artRaw, &sv.DefaultReplicas, &specRaw, &sv.DeployTimeoutSeconds, &polRaw, &chkRaw,
+			&sv.SQLFile, &sv.SQLVersion, &sv.ContainerManifest); err != nil {
+			sRows.Close()
+			return ProductVersion{}, err
+		}
+		_ = json.Unmarshal(depsRaw, &sv.DependsOn)
+		sv.TemplateDoc = tplRaw
+		_ = json.Unmarshal(artRaw, &sv.ArtifactRefs)
+		_ = json.Unmarshal(specRaw, &sv.DefaultSpec)
+		_ = json.Unmarshal(polRaw, &sv.FailurePolicy)
+		_ = json.Unmarshal(chkRaw, &sv.Checks)
+		pv.Services = append(pv.Services, sv)
+	}
+	if err := sRows.Close(); err != nil {
+		return ProductVersion{}, err
+	}
+	if err := sRows.Err(); err != nil {
+		return ProductVersion{}, err
+	}
+
+	pRows, err := s.DB.QueryContext(ctx, `SELECT param_key, scope, service_name, param_type, required, default_value, sensitive, description
+FROM delivery_version_params WHERE version_id=$1 ORDER BY scope, service_name, param_key`, versionID)
+	if err != nil {
+		return ProductVersion{}, err
+	}
+	for pRows.Next() {
+		var p ParamDefinition
+		if err := pRows.Scan(&p.Key, &p.Scope, &p.Service, &p.Type, &p.Required, &p.DefaultValue, &p.Sensitive, &p.Description); err != nil {
+			pRows.Close()
+			return ProductVersion{}, err
+		}
+		pv.Parameters = append(pv.Parameters, p)
+	}
+	if err := pRows.Close(); err != nil {
+		return ProductVersion{}, err
+	}
+	if err := pRows.Err(); err != nil {
+		return ProductVersion{}, err
+	}
+
+	scRows, err := s.DB.QueryContext(ctx, `SELECT script_name, service_name, script_type, script_path, content, sha256
+FROM delivery_version_scripts WHERE version_id=$1 ORDER BY service_name, script_name`, versionID)
+	if err != nil {
+		return ProductVersion{}, err
+	}
+	for scRows.Next() {
+		var sc ScriptEntry
+		if err := scRows.Scan(&sc.Name, &sc.Service, &sc.Type, &sc.Path, &sc.Content, &sc.SHA256); err != nil {
+			scRows.Close()
+			return ProductVersion{}, err
+		}
+		pv.Scripts = append(pv.Scripts, sc)
+	}
+	if err := scRows.Close(); err != nil {
+		return ProductVersion{}, err
+	}
+	if err := scRows.Err(); err != nil {
+		return ProductVersion{}, err
+	}
+
+	aRows, err := s.DB.QueryContext(ctx, `SELECT artifact_id, artifact_type, name, service_name, artifact_version, rel_path, pathname, tag_info, sha256, size_bytes, storage_location, transferred
+FROM delivery_version_artifacts WHERE version_id=$1 ORDER BY service_name, artifact_id`, versionID)
+	if err != nil {
+		return ProductVersion{}, err
+	}
+	for aRows.Next() {
+		var a ArtifactEntry
+		if err := aRows.Scan(&a.ID, &a.Type, &a.Name, &a.ServiceName, &a.Version, &a.Path, &a.Pathname, &a.TagInfo, &a.ChecksumSHA256, &a.Size, &a.StorageLocation, &a.Transferred); err != nil {
+			aRows.Close()
+			return ProductVersion{}, err
+		}
+		pv.Artifacts = append(pv.Artifacts, a)
+	}
+	if err := aRows.Close(); err != nil {
+		return ProductVersion{}, err
+	}
+	return pv, aRows.Err()
+}
+
+// ListVersions returns product versions visible at platform level (envID=="") or to a specific environment.
+func (s *Service) ListVersions(ctx context.Context, envID, product string, limit int) ([]ProductVersion, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if envID == "" {
+		rows, err = s.DB.QueryContext(ctx, `SELECT id, product, name, version, format_version, scope, env_id, description, manifest_sha256, upgrade_from, signed_verified, signature_alg, created_by, created_at
+FROM delivery_product_versions WHERE scope='platform' AND ($1='' OR product=$1) ORDER BY created_at DESC, id DESC LIMIT $2`, strings.TrimSpace(product), limit)
+	} else {
+		rows, err = s.DB.QueryContext(ctx, `SELECT id, product, name, version, format_version, scope, env_id, description, manifest_sha256, upgrade_from, signed_verified, signature_alg, created_by, created_at
+FROM delivery_product_versions WHERE (scope='platform' OR env_id=$1) AND ($2='' OR product=$2) ORDER BY created_at DESC, id DESC LIMIT $3`, envID, strings.TrimSpace(product), limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ProductVersion
+	for rows.Next() {
+		var pv ProductVersion
+		var upRaw []byte
+		if err := rows.Scan(&pv.ID, &pv.Product, &pv.Name, &pv.Version, &pv.FormatVersion, &pv.Scope, &pv.EnvID, &pv.Description, &pv.ManifestSHA256, &upRaw, &pv.SignedVerified, &pv.SignatureAlg, &pv.CreatedBy, &pv.CreatedAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(upRaw, &pv.UpgradeFrom)
+		out = append(out, pv)
+	}
+	return out, rows.Err()
+}
+
+// DiffVersions computes structured differences between two ProductVersions across services,
+// artifacts, templates, scripts, and parameter definitions.
+func (s *Service) DiffVersions(ctx context.Context, fromID, toID string) (VersionDiff, error) {
+	from, err := s.GetVersion(ctx, fromID)
+	if err != nil {
+		return VersionDiff{}, fmt.Errorf("读取源版本失败: %w", err)
+	}
+	to, err := s.GetVersion(ctx, toID)
+	if err != nil {
+		return VersionDiff{}, fmt.Errorf("读取目标版本失败: %w", err)
+	}
+	diff := VersionDiff{
+		FromVersionID: from.ID,
+		FromVersion:   from.Version,
+		ToVersionID:   to.ID,
+		ToVersion:     to.Version,
+	}
+
+	// Artifacts diff
+	fromArts := map[string]ArtifactEntry{}
+	for _, a := range from.Artifacts {
+		fromArts[a.ID] = a
+	}
+	toArts := map[string]ArtifactEntry{}
+	for _, a := range to.Artifacts {
+		toArts[a.ID] = a
+		prev, ok := fromArts[a.ID]
+		action := "unchanged"
+		if !ok {
+			action = "added"
+		} else if prev.ChecksumSHA256 != a.ChecksumSHA256 {
+			action = "changed"
+		}
+		diff.Artifacts = append(diff.Artifacts, NamedDiffItem{
+			Key: a.ID, Service: a.ServiceName, Action: action, FromDigest: prev.ChecksumSHA256, ToDigest: a.ChecksumSHA256,
+		})
+	}
+	for id, prev := range fromArts {
+		if _, ok := toArts[id]; !ok {
+			diff.Artifacts = append(diff.Artifacts, NamedDiffItem{Key: id, Service: prev.ServiceName, Action: "removed", FromDigest: prev.ChecksumSHA256})
+		}
+	}
+
+	// Scripts diff
+	fromScripts := map[string]ScriptEntry{}
+	for _, sc := range from.Scripts {
+		fromScripts[sc.Name] = sc
+	}
+	toScripts := map[string]ScriptEntry{}
+	for _, sc := range to.Scripts {
+		toScripts[sc.Name] = sc
+		prev, ok := fromScripts[sc.Name]
+		action := "unchanged"
+		if !ok {
+			action = "added"
+		} else if prev.SHA256 != sc.SHA256 {
+			action = "changed"
+		}
+		diff.Scripts = append(diff.Scripts, NamedDiffItem{
+			Key: sc.Name, Service: sc.Service, Action: action, FromDigest: prev.SHA256, ToDigest: sc.SHA256,
+		})
+	}
+	for name, prev := range fromScripts {
+		if _, ok := toScripts[name]; !ok {
+			diff.Scripts = append(diff.Scripts, NamedDiffItem{Key: name, Service: prev.Service, Action: "removed", FromDigest: prev.SHA256})
+		}
+	}
+
+	// Parameters diff
+	fromParams := map[string]ParamDefinition{}
+	for _, p := range from.Parameters {
+		fromParams[p.Scope+":"+p.Service+":"+p.Key] = p
+	}
+	toParams := map[string]ParamDefinition{}
+	for _, p := range to.Parameters {
+		k := p.Scope + ":" + p.Service + ":" + p.Key
+		toParams[k] = p
+		prev, ok := fromParams[k]
+		action := "unchanged"
+		if !ok {
+			action = "added"
+		} else if prev.Type != p.Type || prev.Required != p.Required || prev.DefaultValue != p.DefaultValue {
+			action = "changed"
+		}
+		diff.Parameters = append(diff.Parameters, NamedDiffItem{Key: p.Key, Service: p.Service, Action: action, Detail: p.Type})
+	}
+	for k, prev := range fromParams {
+		if _, ok := toParams[k]; !ok {
+			diff.Parameters = append(diff.Parameters, NamedDiffItem{Key: prev.Key, Service: prev.Service, Action: "removed", Detail: prev.Type})
+		}
+	}
+
+	// Services diff
+	fromSvcs := map[string]ServiceSpec{}
+	for _, sv := range from.Services {
+		fromSvcs[sv.Name] = sv
+	}
+	toSvcs := map[string]ServiceSpec{}
+	for _, sv := range to.Services {
+		toSvcs[sv.Name] = sv
+		prev, ok := fromSvcs[sv.Name]
+		if !ok {
+			diff.Services = append(diff.Services, ServiceDiffItem{ServiceName: sv.Name, Action: "added", ToTemplateRef: sv.TemplateRef, Reasons: []string{"新增服务"}})
+			continue
+		}
+		var reasons []string
+		if prev.TemplateRef != sv.TemplateRef || string(prev.TemplateDoc) != string(sv.TemplateDoc) {
+			reasons = append(reasons, "模板变化")
+		}
+		if prev.DeployMode != sv.DeployMode {
+			reasons = append(reasons, "部署方式变化")
+		}
+		if prev.SQLVersion != sv.SQLVersion {
+			reasons = append(reasons, "SQL 版本变化")
+		}
+		if prev.ContainerManifest != sv.ContainerManifest {
+			reasons = append(reasons, "容器清单变化")
+		}
+		for _, ref := range sv.ArtifactRefs {
+			if fromArts[ref].ChecksumSHA256 != toArts[ref].ChecksumSHA256 {
+				reasons = append(reasons, "制品变化:"+ref)
+			}
+		}
+		for _, sc := range to.Scripts {
+			if sc.Service == sv.Name && fromScripts[sc.Name].SHA256 != sc.SHA256 {
+				reasons = append(reasons, "脚本变化:"+sc.Name)
+			}
+		}
+		action := "unchanged"
+		if len(reasons) > 0 {
+			action = "changed"
+		}
+		diff.Services = append(diff.Services, ServiceDiffItem{
+			ServiceName:     sv.Name,
+			Action:          action,
+			Reasons:         reasons,
+			FromTemplateRef: prev.TemplateRef,
+			ToTemplateRef:   sv.TemplateRef,
+		})
+	}
+	for name, prev := range fromSvcs {
+		if _, ok := toSvcs[name]; !ok {
+			diff.Services = append(diff.Services, ServiceDiffItem{ServiceName: name, Action: "removed", FromTemplateRef: prev.TemplateRef})
+		}
+	}
+	sort.Slice(diff.Services, func(i, j int) bool { return diff.Services[i].ServiceName < diff.Services[j].ServiceName })
+	return diff, nil
+}
+
+// GetVersionScriptsForEnv inspects every script in versionID for envID, automatically reusing
+// any already-approved script with identical SHA-256 in envID's ops_scripts library,
+// or auto-approving if signed_verified && TrustSignedVersionScripts (Decision D3, Issue 36).
+func (s *Service) GetVersionScriptsForEnv(ctx context.Context, envID, versionID string) (VersionScriptsView, error) {
+	pv, err := s.GetVersion(ctx, versionID)
+	if err != nil {
+		return VersionScriptsView{}, err
+	}
+	view := VersionScriptsView{
+		VersionID: pv.ID,
+		Product:   pv.Product,
+		Version:   pv.Version,
+		Items:     make([]VersionScriptStatus, 0, len(pv.Scripts)),
+	}
+
+	// Inspect already-approved scripts in env's ops_scripts by (lower(type), lower(sha256)).
+	approvedBySHA := map[string]string{} // sha256 -> ops_scripts.id
+	if s.OpenEnvDB != nil {
+		if envDB, appID, oerr := s.OpenEnvDB(ctx, envID); oerr == nil {
+			rows, qerr := envDB.QueryContext(ctx, `SELECT id, lower(coalesce(sha256,'')) FROM ops_scripts WHERE appid=$1 AND lower(coalesce(script_status,''))='approved'`, appID)
+			if qerr == nil {
+				for rows.Next() {
+					var id, dig string
+					if rows.Scan(&id, &dig) == nil && dig != "" {
+						approvedBySHA[dig] = id
+					}
+				}
+				_ = rows.Err()
+				rows.Close()
+			}
+		}
+	}
+
+	// Load prior explicit approval/rejection records for this (env, version).
+	existing := map[string]struct {
+		status, opsID, source string
+		reused                bool
+	}{}
+	aRows, err := s.DB.QueryContext(ctx, `SELECT script_name, status, reused_existing, ops_script_id, approval_source
+FROM delivery_version_script_approvals WHERE env_id=$1 AND version_id=$2`, envID, versionID)
+	if err == nil {
+		for aRows.Next() {
+			var name, st, opsID, src string
+			var reused bool
+			if aRows.Scan(&name, &st, &reused, &opsID, &src) == nil {
+				existing[name] = struct {
+					status, opsID, source string
+					reused                bool
+				}{st, opsID, src, reused}
+			}
+		}
+		_ = aRows.Err()
+		aRows.Close()
+	}
+
+	// Load previous version's script digests (if UpgradeFrom exists) to highlight diffs.
+	prevSHA := map[string]string{}
+	prevContent := map[string]string{}
+	if len(pv.UpgradeFrom) > 0 {
+		var prevID string
+		if s.DB.QueryRowContext(ctx, `SELECT id FROM delivery_product_versions WHERE product=$1 AND version=$2 AND scope='platform' LIMIT 1`, pv.Product, pv.UpgradeFrom[0]).Scan(&prevID) == nil && prevID != "" {
+			if prevVer, perr := s.GetVersion(ctx, prevID); perr == nil {
+				for _, sc := range prevVer.Scripts {
+					prevSHA[sc.Name] = sc.SHA256
+					prevContent[sc.Name] = sc.Content
+				}
+			}
+		}
+	}
+
+	allApproved := true
+	for _, sc := range pv.Scripts {
+		item := VersionScriptStatus{
+			ScriptName:     sc.Name,
+			Service:        sc.Service,
+			Type:           sc.Type,
+			SHA256:         sc.SHA256,
+			Status:         "pending_approval",
+			ContentPreview: truncatePreview(sc.Content, 300),
+		}
+		if ps, ok := prevSHA[sc.Name]; ok {
+			item.PreviousSHA256 = ps
+			item.ChangedFromPrev = ps != sc.SHA256
+			item.PrevContentSample = truncatePreview(prevContent[sc.Name], 300)
+		} else if len(prevSHA) > 0 {
+			item.ChangedFromPrev = true
+		}
+
+		if rec, ok := existing[sc.Name]; ok && rec.status == "rejected" {
+			item.Status = "rejected"
+			item.ApprovalSource = rec.source
+			view.RejectedCount++
+			allApproved = false
+		} else if opsID, ok := approvedBySHA[strings.ToLower(sc.SHA256)]; ok {
+			item.Status = "approved"
+			item.ReusedExisting = true
+			item.OpsScriptID = opsID
+			item.ApprovalSource = "reused_sha256"
+			view.ApprovedCount++
+			view.ReusedCount++
+		} else if rec, ok := existing[sc.Name]; ok && rec.status == "approved" {
+			item.Status = "approved"
+			item.ReusedExisting = rec.reused
+			item.OpsScriptID = rec.opsID
+			item.ApprovalSource = rec.source
+			view.ApprovedCount++
+			if rec.reused {
+				view.ReusedCount++
+			}
+		} else if pv.SignedVerified && s.TrustSignedVersionScripts {
+			item.Status = "approved"
+			item.ApprovalSource = "signed_version:" + pv.Product + "@" + pv.Version
+			view.ApprovedCount++
+		} else {
+			view.PendingCount++
+			allApproved = false
+		}
+		view.Items = append(view.Items, item)
+	}
+	view.AllApproved = allApproved
+	return view, nil
+}
+
+// BatchApproveVersionScripts approves all pending scripts of a ProductVersion in envID in ONE click
+// (while supporting selective RejectNames), registering newly approved scripts into ops_scripts
+// so real Go Agents immediately sync and execute them (问题 36 / P5-16).
+func (s *Service) BatchApproveVersionScripts(ctx context.Context, envID, versionID string, req BatchApproveScriptsRequest, actorID, actorName, actorType string) (VersionScriptsView, error) {
+	pv, err := s.GetVersion(ctx, versionID)
+	if err != nil {
+		return VersionScriptsView{}, err
+	}
+	current, err := s.GetVersionScriptsForEnv(ctx, envID, versionID)
+	if err != nil {
+		return VersionScriptsView{}, err
+	}
+	rejectSet := map[string]bool{}
+	for _, r := range req.RejectNames {
+		if n := strings.TrimSpace(r); n != "" {
+			rejectSet[n] = true
+		}
+	}
+	execUser := strings.TrimSpace(req.ExecuteUser)
+	if execUser == "" {
+		execUser = "root"
+	}
+	comment := strings.TrimSpace(req.Comment)
+	if comment == "" {
+		comment = fmt.Sprintf("按版本批量批准 %s@%s", pv.Product, pv.Version)
+	}
+
+	scriptContentByName := map[string]ScriptEntry{}
+	for _, sc := range pv.Scripts {
+		scriptContentByName[sc.Name] = sc
+	}
+
+	// Open env DB to register approved scripts into ops_scripts so agents sync them automatically.
+	var envDB *sql.DB
+	var envAppID string
+	if s.OpenEnvDB != nil {
+		envDB, envAppID, err = s.OpenEnvDB(ctx, envID)
+		if err != nil {
+			return VersionScriptsView{}, err
+		}
+	}
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return VersionScriptsView{}, err
+	}
+	defer tx.Rollback()
+
+	approvedNow := 0
+	rejectedNow := 0
+	for _, item := range current.Items {
+		sc := scriptContentByName[item.ScriptName]
+		if rejectSet[item.ScriptName] {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_script_approvals(
+ env_id, version_id, script_name, sha256, status, reused_existing, ops_script_id, approval_source, decided_by, comment, updated_at
+) VALUES($1,$2,$3,$4,'rejected',false,'','manual_reject',$5,$6,now())
+ON CONFLICT(env_id, version_id, script_name) DO UPDATE SET
+ status='rejected', reused_existing=false, approval_source='manual_reject', decided_by=EXCLUDED.decided_by, comment=EXCLUDED.comment, updated_at=now()`,
+				envID, versionID, sc.Name, sc.SHA256, actorID, comment,
+			); err != nil {
+				return VersionScriptsView{}, err
+			}
+			rejectedNow++
+			continue
+		}
+
+		status := "approved"
+		reused := item.ReusedExisting
+		opsID := item.OpsScriptID
+		source := item.ApprovalSource
+		if !reused {
+			if source == "" {
+				source = "version_batch:" + pv.Product + "@" + pv.Version
+			}
+			// Register & approve directly in env ops_scripts so Go Agents auto-sync the signed cache!
+			if envDB != nil {
+				opsID, err = upsertApprovedOpsScript(ctx, envDB, envAppID, sc, execUser, actorID, source, comment)
+				if err != nil {
+					return VersionScriptsView{}, err
+				}
+			}
+			approvedNow++
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_script_approvals(
+ env_id, version_id, script_name, sha256, status, reused_existing, ops_script_id, approval_source, decided_by, comment, updated_at
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now())
+ON CONFLICT(env_id, version_id, script_name) DO UPDATE SET
+ status=EXCLUDED.status, reused_existing=EXCLUDED.reused_existing, ops_script_id=EXCLUDED.ops_script_id,
+ approval_source=EXCLUDED.approval_source, decided_by=EXCLUDED.decided_by, comment=EXCLUDED.comment, updated_at=now()`,
+			envID, versionID, sc.Name, sc.SHA256, status, reused, opsID, source, actorID, comment,
+		); err != nil {
+			return VersionScriptsView{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return VersionScriptsView{}, err
+	}
+	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "product_version.scripts.approve", versionID, map[string]any{
+		"product":     pv.Product,
+		"version":     pv.Version,
+		"approvedNow": approvedNow,
+		"reusedCount": current.ReusedCount,
+		"rejectedNow": rejectedNow,
+		"comment":     comment,
+	})
+	return s.GetVersionScriptsForEnv(ctx, envID, versionID)
+}
+
+func upsertApprovedOpsScript(ctx context.Context, envDB *sql.DB, appID string, sc ScriptEntry, execUser, actorID, source, comment string) (string, error) {
+	tx, err := envDB.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+
+	// Check if exact approved SHA-256 already exists in ops_scripts.
+	var existingID string
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM ops_scripts WHERE appid=$1 AND lower(coalesce(sha256,''))=$2 AND lower(coalesce(script_status,''))='approved' LIMIT 1`,
+		appID, strings.ToLower(sc.SHA256)).Scan(&existingID); err == nil && existingID != "" {
+		return existingID, tx.Commit()
+	}
+
+	var nextRev int64
+	_ = tx.QueryRowContext(ctx, `SELECT coalesce(max(registry_revision),0)+1 FROM ops_scripts WHERE appid=$1`, appID).Scan(&nextRev)
+	if nextRev < 1 {
+		nextRev = 1
+	}
+	id := store.UID()
+	desc := fmt.Sprintf("产品版本脚本 [%s] (%s)", source, sc.Service)
+	scriptType := strings.ToLower(strings.TrimSpace(sc.Type))
+	if scriptType == "" {
+		scriptType = "shell"
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_scripts(
+ id, appid, script_name, script_desc, type, content, sha256, execute_user, parameters, param_rules, outputs, grade,
+ script_status, approved_by, approved_at, approval_comment, registry_revision, created_by, created_date, last_updated_by, last_updated_date
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'[]','{}'::jsonb,'[]'::jsonb,'ordinary',$9,$10,now(),$11,$12,$13,now(),$14,now())`,
+		id, appID, sc.Name+"-"+id[:6], desc, scriptType, sc.Content, strings.ToLower(sc.SHA256), execUser,
+		ops.ScriptStatusApproved, actorID, comment, nextRev, actorID, actorID,
+	); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// RegisterArtifactsIntoEnv registers transferred package/release artifacts from versionID into
+// envID's unified software_artifacts table (storage_kind='local') so POST /environments/{env}/releases
+// can deploy them directly to real Go Agents with O(1) RAM streaming (问题 28c / P5-16).
+func (s *Service) RegisterArtifactsIntoEnv(ctx context.Context, envID, versionID, actorID, actorName, actorType string) ([]map[string]any, error) {
+	pv, err := s.GetVersion(ctx, versionID)
+	if err != nil {
+		return nil, err
+	}
+	if s.OpenEnvDB == nil {
+		return nil, errors.New("未配置环境数据库打开器")
+	}
+	envDB, appID, err := s.OpenEnvDB(ctx, envID)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := envDB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	var registered []map[string]any
+	for _, a := range pv.Artifacts {
+		if a.Type != "package" && a.Type != "release" {
+			continue
+		}
+		if a.StorageLocation == "" {
+			continue
+		}
+		artID := store.UID()
+		name := a.ServiceName
+		if name == "" {
+			name = a.Name
+		}
+		ver := a.Version
+		if ver == "" {
+			ver = pv.Version
+		}
+		// Check if already registered for this (project_id, name, version, digest).
+		var existingID string
+		if tx.QueryRowContext(ctx, `SELECT id FROM software_artifacts WHERE project_id=$1 AND name=$2 AND version=$3 AND lower(digest)=$4 LIMIT 1`,
+			envID, name, ver, strings.ToLower(a.ChecksumSHA256)).Scan(&existingID) == nil && existingID != "" {
+			registered = append(registered, map[string]any{
+				"artifactId": existingID,
+				"sourceId":   a.ID,
+				"name":       name,
+				"version":    ver,
+				"sha256":     a.ChecksumSHA256,
+				"sizeBytes":  a.Size,
+				"reused":     true,
+			})
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO software_artifacts(
+ id, project_id, app_id, artifact_type, name, version, filename, digest, size_bytes,
+ storage_kind, storage_location, source, created_by, updated_by
+) VALUES($1,$2,$3,'kitting',$4,$5,$6,$7,$8,'local',$9,'ProductVersion',$10,$11)`,
+			artID, envID, appID, name, ver, filepath.Base(a.Path), strings.ToLower(a.ChecksumSHA256), a.Size, a.StorageLocation, actorID, actorID,
+		); err != nil {
+			return nil, err
+		}
+		registered = append(registered, map[string]any{
+			"artifactId": artID,
+			"sourceId":   a.ID,
+			"name":       name,
+			"version":    ver,
+			"sha256":     a.ChecksumSHA256,
+			"sizeBytes":  a.Size,
+			"reused":     false,
+		})
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "product_version.register_artifacts", versionID, map[string]any{
+		"product": pv.Product,
+		"version": pv.Version,
+		"count":   len(registered),
+	})
+	return registered, nil
+}
+
+func truncatePreview(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "..."
+}
+
+func (s *Service) recordPlatformAudit(ctx context.Context, actorID, actorName, actorType, action, resID string, detail map[string]any) {
+	if s.DB == nil {
+		return
+	}
+	if actorType == "" || actorType == store.SubjectTypePersonalToken {
+		if actorType == store.SubjectTypePersonalToken {
+			if detail == nil {
+				detail = map[string]any{}
+			}
+			detail["authSubjectType"] = store.SubjectTypePersonalToken
+		}
+		actorType = "user"
+	}
+	_ = auditpkg.RecordPlatform(ctx, s.DB, auditpkg.Event{
+		ActorType:    actorType,
+		ActorID:      actorID,
+		ActorName:    actorName,
+		Action:       action,
+		ResourceType: "product_version",
+		ResourceID:   resID,
+		Outcome:      "success",
+		Detail:       detail,
+	})
+}
+
+func (s *Service) recordEnvAudit(ctx context.Context, envID, actorID, actorName, actorType, action, resID string, detail map[string]any) {
+	if s.DB == nil {
+		return
+	}
+	if actorType == "" || actorType == store.SubjectTypePersonalToken {
+		if actorType == store.SubjectTypePersonalToken {
+			if detail == nil {
+				detail = map[string]any{}
+			}
+			detail["authSubjectType"] = store.SubjectTypePersonalToken
+		}
+		actorType = "user"
+	}
+	_ = auditpkg.RecordEnv(ctx, s.DB, auditpkg.Event{
+		ProjectID:    envID,
+		ActorType:    actorType,
+		ActorID:      actorID,
+		ActorName:    actorName,
+		Action:       action,
+		ResourceType: "product_version",
+		ResourceID:   resID,
+		Outcome:      "success",
+		Detail:       detail,
+	})
+}

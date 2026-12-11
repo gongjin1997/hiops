@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -244,6 +245,23 @@ func (o ObjectStore) sendObjectRequest(ctx context.Context, method, path string,
 		PlatformPurpose: "object_store",
 	}, 180*time.Second, outbound.WithUseLastResponse())
 	return client.Do(req)
+}
+
+// OpenStream opens a streaming reader for (bucket, key) without buffering the full object in RAM (问题 28a).
+func (o ObjectStore) OpenStream(ctx context.Context, bucket, key string) (io.ReadCloser, int64, error) {
+	o = o.Resolve(ctx)
+	if o.IsNative() {
+		return o.nativeOpen(ctx, bucket, key, 0)
+	}
+	res, err := o.send(ctx, http.MethodGet, bucket, key)
+	if err != nil {
+		return nil, 0, err
+	}
+	if res.StatusCode != http.StatusOK {
+		_ = res.Body.Close()
+		return nil, 0, fmt.Errorf("对象存储下载失败（HTTP %d）", res.StatusCode)
+	}
+	return res.Body, res.ContentLength, nil
 }
 
 func (o ObjectStore) Get(ctx context.Context, bucket, key string) ([]byte, error) {

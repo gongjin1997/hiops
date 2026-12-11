@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	MaxArtifact                  = 128 << 20
+	MaxArtifact                  = 10 << 30
 	MaxConfig                    = 1 << 20
 	MaxProvisionBinarySize int64 = 128 << 20
 	ProvisionBootNonce           = "HIOPS_AGENT_PROVISION_BOOT_NONCE"

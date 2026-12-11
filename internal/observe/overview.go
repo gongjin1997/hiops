@@ -2,6 +2,7 @@ package observe
 
 import (
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"time"
@@ -73,9 +74,32 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, e)
 		return
 	}
+	business, e := queryBusinessMetricsTx(ctx, tx, p)
+	if e != nil {
+		httpx.InternalError(w, e)
+		return
+	}
+	recentDeliveries := []json.RawMessage{}
+	var hasDeliveryV2 bool
+	if tx.QueryRowContext(ctx, `SELECT to_regclass('delivery_v2_projects') IS NOT NULL`).Scan(&hasDeliveryV2) == nil && hasDeliveryV2 {
+		if rows, derr := store.ProjectRows(ctx, tx, `SELECT id, name, product, scenario, target_version AS "targetVersion", status, updated_at AS "updatedAt" FROM delivery_v2_projects WHERE env_id=$1 ORDER BY updated_at DESC LIMIT 10`, p); derr == nil {
+			recentDeliveries = rows
+		}
+	}
 	if e = tx.Commit(); e != nil {
 		httpx.InternalError(w, e)
 		return
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"total": total, "active": active, "online": online, "nodes": nodes, "configs": configs, "artifacts": artifacts, "days": daysData, "timezone": zone})
+	httpx.WriteJSON(w, 200, map[string]any{
+		"total":            total,
+		"active":           active,
+		"online":           online,
+		"nodes":            nodes,
+		"configs":          configs,
+		"artifacts":        artifacts,
+		"days":             daysData,
+		"timezone":         zone,
+		"business":         business,
+		"recentDeliveries": recentDeliveries,
+	})
 }

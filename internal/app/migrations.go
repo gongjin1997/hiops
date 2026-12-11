@@ -13,19 +13,25 @@ import (
 
 	"hiops/internal/delivery/artifact"
 	"hiops/internal/delivery/engineering"
+	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/kitting"
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/preparation"
+	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/specification"
+	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/delivery/workflow"
 
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/runconfig"
 	"hiops/internal/deploy/stack"
 	"hiops/internal/environment"
+	"hiops/internal/execution"
 	"hiops/internal/flow"
 	"hiops/internal/gateway"
+	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/menu"
 	"hiops/internal/iam/token"
@@ -36,6 +42,7 @@ import (
 	"hiops/internal/node/saltjob"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
+	"hiops/internal/ops/jobsapi"
 	"hiops/internal/release"
 	"hiops/internal/retention"
 	"hiops/internal/scheduler"
@@ -209,6 +216,14 @@ func SchemaMigrations() []store.Migration {
 		{Version: 142, Name: "交付工程部署超时可配、待核对状态与逐条错误隔离列", DDL: engineering.ReliabilitySchema, PerEnvironment: true},
 		{Version: 143, Name: "授权收口至 iam_bindings 单源、创建升级遗留表并将 iam_memberships 转为只读视图", DDL: iam.SingleSourceAuthzSchema, PerEnvironment: false},
 		{Version: 144, Name: "升级遗留扩展与断点表", DDL: upgrade.UpgradeLeftoversSchema, PerEnvironment: false},
+		{Version: 145, Name: "接口幂等键存储表", DDL: httpx.IdempotencySchema, PerEnvironment: false},
+		{Version: 146, Name: "统一执行内核（执行、步骤、目标、尝试、事件流与服务实例目标锁）", DDL: execution.Schema, PerEnvironment: false},
+		{Version: 147, Name: "产品版本库（清单第2版、服务、参数定义、脚本与版本审批、制品）", DDL: version.Schema, PerEnvironment: false},
+		{Version: 148, Name: "现场部署规划、证书提醒、部署前预检与现网台账", DDL: site.Schema, PerEnvironment: false},
+		{Version: 149, Name: "第 2 轨交付工程工作流、计划项、豁免记录、不可变验收报告与跨现场回传包", DDL: workflow.Schema, PerEnvironment: false},
+		{Version: 150, Name: "变更计划摘要审批外壳与发布并发下载安装上限", DDL: release.PlanApprovalSchema, PerEnvironment: false},
+		{Version: 151, Name: "运维作业执行账号表（凭据加密只写不读）", DDL: jobsapi.Schema, PerEnvironment: false},
+		{Version: 152, Name: "集成配置扩展支持平台直控 Kubernetes 集群（k8s_cluster）", DDL: k8s.Schema, PerEnvironment: false},
 	}
 }
 

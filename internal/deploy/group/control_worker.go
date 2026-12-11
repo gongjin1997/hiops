@@ -18,6 +18,7 @@ import (
 	"hiops/internal/deploy/runconfig"
 	"hiops/internal/deploy/stack"
 	"hiops/internal/deploy/step"
+	"hiops/internal/execution"
 )
 
 const maxJobReconcileErrors = 5
@@ -68,7 +69,6 @@ func (s Service) ReconcileLocalControls(ctx context.Context, app string, authori
    (d.payload->>'status'='stop' AND d.payload->>'runtimeGlobalWork'='true' AND (d.payload->>'modelFileCheckAt'<=$3 OR d.payload->>'modelScriptCheckAt'<=$3)) OR
    (d.payload->>'status'='stop' AND d.payload->>'runtimeGlobalWork'='true' AND d.payload->>'runtimeAwaitingReceipt'='true'))
  AND coalesce(d.payload->>'executor','')='' AND coalesce(d.payload->>'providerJobId','')=''
- AND coalesce(d.payload->>'pluginType','') IN ('','local','saltstack','local-environment','local-work-v2','local-model-minion','local-model-catalog','local-model-file','local-model-script','local-model-sendapi','local-model-resource','local-model-update-config')
  AND coalesce(d.payload->>'createBy','')<>''
  AND coalesce(d.payload->>'controlCheckedAt','') < $3
  AND (d.payload->>'runtimeGlobalWork' IS DISTINCT FROM 'true' AND EXISTS (
@@ -78,7 +78,7 @@ func (s Service) ReconcileLocalControls(ctx context.Context, app string, authori
 	const privateWork = ` OR (d.payload->>'runtimeGlobalWork'='true' AND EXISTS (
     SELECT 1 FROM deploy_runtime_works w
     WHERE w.job_id=d.id AND w.app_id=$2 AND w.actor=d.payload->>'createBy'))`
-	const order = `) ORDER BY coalesce(d.payload->>'controlCheckedAt',''),d.seq LIMIT 12`
+	const order = `) ORDER BY coalesce(d.payload->>'controlCheckedAt',''),d.seq LIMIT 64`
 	now := time.Now()
 	cutoff := contract.WorkerTimestamp(now.Add(-contract.ControlPollDelay))
 	nowStamp := contract.WorkerTimestamp(now)
@@ -292,6 +292,12 @@ func (s Service) AdvanceLocalControl(ctx context.Context, app, id, actor string,
 			job["endDate"] = endStamp
 			if _, err = runconfig.UpdateRunFromMember(ctx, tx, app, job, endStamp); err != nil {
 				return err
+			}
+			var hasLocks bool
+			if tx.QueryRowContext(ctx, `SELECT to_regclass('exec_target_locks') IS NOT NULL`).Scan(&hasLocks) == nil && hasLocks {
+				if err = execution.ReleaseTargetLocksTx(ctx, tx, id); err != nil {
+					return err
+				}
 			}
 		} else if job.String("startDate") == "" || job.String("startDate") == "-" {
 			job["startDate"] = now.Format(contract.TimeFormat)

@@ -428,7 +428,9 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 	// 4. Retired Hosts Rejected as Release, Ops Job, Exec & Deploy Targets
 	// =========================================================================
 	// 4a. Release targeting retired Go Agent node -> rejected (400).
-	var relErr map[string]any
+	var relErr struct {
+		Error httpx.ErrorBody `json:"error"`
+	}
 	identityRequest(t, h, "POST", "/api/v1/environments/main/releases", map[string]any{
 		"name":            "rel-retired-check",
 		"application":     "pay-svc",
@@ -437,7 +439,7 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 		"configVersionId": "cfgv-p404",
 		"nodeIds":         []string{"node-p404-host"},
 	}, admin, 400, &relErr)
-	if !containsAll(portalText(relErr, "error"), "所选节点") {
+	if relErr.Error.Code != httpx.ErrCodeBadRequest || !containsAll(relErr.Error.Message, "所选节点") {
 		t.Fatalf("expected retired node release rejection, got %+v", relErr)
 	}
 

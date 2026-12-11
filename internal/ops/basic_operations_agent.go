@@ -264,6 +264,9 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		}
 		work.IACScript.Outputs = names
 		work.IACScript.Deadline = deadline.UTC()
+		// IaC script claims carry their digest in ScriptDigest and explicitly forbid
+		// file-transfer SHA256/Size wire fields on the agent side.
+		digest, size = "", 0
 	} else if stackStatus {
 		// Node and transport rows are already locked. A membership change
 		// can own this environment while waiting on a node row.

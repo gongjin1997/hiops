@@ -65,7 +65,7 @@ if [[ "$action" == lan ]];then
   docker stop -t 8 "$api" >/dev/null
  fi
 fi
-if ! exists "$db";then POSTGRES_PASSWORD="$HIOPS_DB_PASSWORD" docker run -d --name "$db" --restart unless-stopped --label "hiops.instance=$stamp" -p "127.0.0.1:$HIOPS_DB_PORT:5432" -e POSTGRES_DB=hiops -e POSTGRES_USER=hiops -e POSTGRES_PASSWORD -v "hiops-pg-$stamp:/var/lib/postgresql/data" "$image" >/dev/null;elif ! running "$db";then docker start "$db" >/dev/null;fi
+if ! exists "$db";then POSTGRES_PASSWORD="$HIOPS_DB_PASSWORD" docker run -d --name "$db" --restart unless-stopped --label "hiops.instance=$stamp" -p "127.0.0.1:$HIOPS_DB_PORT:5432" -e POSTGRES_DB=hiops -e POSTGRES_USER=hiops -e POSTGRES_PASSWORD -v "hiops-pg-$stamp:/var/lib/postgresql/data" "$image" -c max_locks_per_transaction=512 >/dev/null;elif ! running "$db";then docker start "$db" >/dev/null;fi
 dbready=0
 for _ in {1..120};do
  if docker exec "$db" pg_isready -h 127.0.0.1 -U hiops -d hiops >/dev/null 2>&1 && docker exec "$db" psql -X -v ON_ERROR_STOP=1 -U hiops -d hiops -Atqc 'select 1' >/dev/null 2>&1;then dbready=1;break;fi

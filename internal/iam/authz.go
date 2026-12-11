@@ -45,14 +45,20 @@ type AuthzDecision struct {
 type authzCtxKey struct{}
 
 type authorizedContext struct {
-	actor       httpx.Actor
-	subjectType string
-	scope       httpx.ScopeKind
-	envID       string
-	decision    AuthzDecision
+	actor           httpx.Actor
+	subjectType     string // IAM binding subject type: "user" or "service_account"
+	authSubjectType string // Auth principal kind: "user", "personal_token", or "service_account"
+	scope           httpx.ScopeKind
+	envID           string
+	decision        AuthzDecision
 }
 
 func withAuthorizedContext(ctx context.Context, ac authorizedContext) context.Context {
+	if ac.authSubjectType != "" {
+		ctx = store.WithSubjectType(ctx, ac.authSubjectType)
+	} else if ac.subjectType != "" {
+		ctx = store.WithSubjectType(ctx, ac.subjectType)
+	}
 	return context.WithValue(ctx, authzCtxKey{}, ac)
 }
 
@@ -579,7 +585,7 @@ func isSecurityGateExemptRoute(pattern string) bool {
 	switch pattern {
 	case "/bootstrap", "/login", "/logout", "/session",
 		"/account/password", "/account/revoke",
-		"/me", "/me/password", "/me/navigation",
+		"/me", "/me/password", "/me/navigation", "/me/permissions",
 		"/me/mfa", "/me/mfa/setup", "/me/mfa/enable", "/me/mfa/disable",
 		"/me/sessions", "/me/sessions/{session}",
 		"/ui/header/user", "/ui/header/apps":
@@ -596,6 +602,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 	return func(w http.ResponseWriter, r *http.Request) {
 		var actor httpx.Actor
 		subjectType := iamperm.SubjectUser
+		authSubjectType := store.SubjectTypeUser
 		subjectID := ""
 		var bt *token.BearerTokenIdentity
 		if _, isBearer := token.IsIAMBearerToken(r.Header.Get("Authorization")); isBearer {
@@ -612,6 +619,12 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 			actor = bt.Actor
 			subjectType = bt.OwnerType
 			subjectID = bt.OwnerID
+			if bt.OwnerType == iamperm.SubjectServiceAccount {
+				authSubjectType = store.SubjectTypeServiceAccount
+			} else {
+				authSubjectType = store.SubjectTypePersonalToken
+			}
+			actor.SubjectType = authSubjectType
 		} else {
 			var ok bool
 			actor, ok = s.Actor(w, r)
@@ -619,6 +632,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 				return
 			}
 			subjectID = actor.ID
+			actor.SubjectType = store.SubjectTypeUser
 			if !isSecurityGateExemptRoute(spec.Pattern) {
 				if st, err := s.passwordStatus(r.Context(), actor.ID); err == nil {
 					if st.MustChangePassword || st.PasswordExpired {
@@ -654,17 +668,14 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 		}
 
 		if spec.Scope == httpx.ScopeAuthenticated {
-			if bt != nil {
-				ctx := withAuthorizedContext(r.Context(), authorizedContext{
-					actor:       actor,
-					subjectType: subjectType,
-					scope:       httpx.ScopeAuthenticated,
-					decision:    AuthzDecision{Allowed: true},
-				})
-				next(w, r.WithContext(ctx))
-				return
-			}
-			next(w, r)
+			ctx := withAuthorizedContext(r.Context(), authorizedContext{
+				actor:           actor,
+				subjectType:     subjectType,
+				authSubjectType: authSubjectType,
+				scope:           httpx.ScopeAuthenticated,
+				decision:        AuthzDecision{Allowed: true},
+			})
+			next(w, r.WithContext(ctx))
 			return
 		}
 
@@ -689,11 +700,12 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 					}
 					actor.Role = "admin"
 					ctx := withAuthorizedContext(r.Context(), authorizedContext{
-						actor:       actor,
-						subjectType: subjectType,
-						scope:       httpx.ScopePlatform,
-						envID:       r.PathValue(spec.EnvParam),
-						decision:    pDec,
+						actor:           actor,
+						subjectType:     subjectType,
+						authSubjectType: authSubjectType,
+						scope:           httpx.ScopePlatform,
+						envID:           r.PathValue(spec.EnvParam),
+						decision:        pDec,
 					})
 					next(w, r.WithContext(ctx))
 					return
@@ -730,10 +742,11 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 				return
 			}
 			ctx := withAuthorizedContext(r.Context(), authorizedContext{
-				actor:       actor,
-				subjectType: subjectType,
-				scope:       httpx.ScopePlatform,
-				decision:    dec,
+				actor:           actor,
+				subjectType:     subjectType,
+				authSubjectType: authSubjectType,
+				scope:           httpx.ScopePlatform,
+				decision:        dec,
 			})
 			next(w, r.WithContext(ctx))
 			return
@@ -749,8 +762,19 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 		if envID == "" {
 			envID = r.PathValue("env")
 		}
-		if envID == "" && spec.LegacyActiveEnv && s.LegacyProject != nil {
-			envID = s.LegacyProject()
+		if envID == "" && spec.LegacyActiveEnv {
+			if h := strings.TrimSpace(r.Header.Get(httpx.CanonicalEnvHeader)); h != "" {
+				envID = h
+			} else if h := strings.TrimSpace(r.Header.Get(httpx.LegacyEnvHeader)); h != "" {
+				envID = h
+			} else if s.ActiveEnvironment != nil {
+				if resolved, aErr := s.ActiveEnvironment(r, subjectID); aErr == nil && resolved != "" {
+					envID = resolved
+				}
+			}
+			if envID == "" && s.LegacyProject != nil {
+				envID = s.LegacyProject()
+			}
 		}
 		if envID == "" {
 			httpx.Fail(w, http.StatusNotFound, "环境不存在")
@@ -801,11 +825,12 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 		}
 		actor.Role = EffectiveRoleLabel(dec.MatchedRoleCode, dec.IsEnvAdmin)
 		ctx := withAuthorizedContext(r.Context(), authorizedContext{
-			actor:       actor,
-			subjectType: subjectType,
-			scope:       spec.Scope,
-			envID:       envID,
-			decision:    dec,
+			actor:           actor,
+			subjectType:     subjectType,
+			authSubjectType: authSubjectType,
+			scope:           spec.Scope,
+			envID:           envID,
+			decision:        dec,
 		})
 		next(w, r.WithContext(ctx))
 	}

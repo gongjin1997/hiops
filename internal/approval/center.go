@@ -3,6 +3,7 @@ package approval
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -15,8 +16,34 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
+	"hiops/internal/openapi"
 	"hiops/internal/store"
 )
+
+func init() {
+	openapi.RegisterFragment(openapi.Fragment{
+		Name: "approval_center",
+		Schemas: map[string]any{
+			"ApprovalItem": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"type":           map[string]any{"type": "string"},
+					"id":             map[string]any{"type": "string"},
+					"title":          map[string]any{"type": "string"},
+					"summary":        map[string]any{"type": "string"},
+					"status":         map[string]any{"type": "string"},
+					"canDecide":      map[string]any{"type": "boolean"},
+					"planKind":       map[string]any{"type": "string"},
+					"planRef":        map[string]any{"type": "string"},
+					"planDigest":     map[string]any{"type": "string"},
+					"approvedDigest": map[string]any{"type": "string"},
+					"planImmutable":  map[string]any{"type": "boolean"},
+					"planSummary":    map[string]any{"type": "object"},
+				},
+			},
+		},
+	})
+}
 
 const (
 	RiskCollectFile    = "file.collect"
@@ -106,28 +133,34 @@ ALTER TABLE ` + store.LegacyTablePrefix + `operation_risk_orders
 
 // ApprovalItem is the unified view returned by the Approval Center across all 4 approval domains (方案 6.11).
 type ApprovalItem struct {
-	Type           string     `json:"type"`
-	ID             string     `json:"id"`
-	Title          string     `json:"title"`
-	Summary        string     `json:"summary"`
-	Target         string     `json:"target"`
-	Operation      string     `json:"operation,omitempty"`
-	Status         string     `json:"status"`
-	RawStatus      string     `json:"rawStatus"`
-	ActionNeeded   string     `json:"actionNeeded"` // "decide", "accept", "none"
-	CanDecide      bool       `json:"canDecide"`
-	CanRevoke      bool       `json:"canRevoke"`
-	Requester      string     `json:"requester"`
-	RequesterName  string     `json:"requesterName"`
-	Reason         string     `json:"reason"`
-	DecidedBy      string     `json:"decidedBy,omitempty"`
-	DecisionReason string     `json:"decisionReason,omitempty"`
-	DecidedAt      *time.Time `json:"decidedAt,omitempty"`
-	ExpiresAt      *time.Time `json:"expiresAt,omitempty"`
-	ConsumedAt     *time.Time `json:"consumedAt,omitempty"`
-	Revision       int        `json:"revision,omitempty"`
-	CreatedAt      time.Time  `json:"createdAt"`
-	UpdatedAt      time.Time  `json:"updatedAt"`
+	Type           string          `json:"type"`
+	ID             string          `json:"id"`
+	Title          string          `json:"title"`
+	Summary        string          `json:"summary"`
+	Target         string          `json:"target"`
+	Operation      string          `json:"operation,omitempty"`
+	Status         string          `json:"status"`
+	RawStatus      string          `json:"rawStatus"`
+	ActionNeeded   string          `json:"actionNeeded"` // "decide", "accept", "none"
+	CanDecide      bool            `json:"canDecide"`
+	CanRevoke      bool            `json:"canRevoke"`
+	Requester      string          `json:"requester"`
+	RequesterName  string          `json:"requesterName"`
+	Reason         string          `json:"reason"`
+	DecidedBy      string          `json:"decidedBy,omitempty"`
+	DecisionReason string          `json:"decisionReason,omitempty"`
+	DecidedAt      *time.Time      `json:"decidedAt,omitempty"`
+	ExpiresAt      *time.Time      `json:"expiresAt,omitempty"`
+	ConsumedAt     *time.Time      `json:"consumedAt,omitempty"`
+	Revision       int             `json:"revision,omitempty"`
+	PlanKind       string          `json:"planKind,omitempty"`
+	PlanRef        string          `json:"planRef,omitempty"`
+	PlanDigest     string          `json:"planDigest,omitempty"`
+	ApprovedDigest string          `json:"approvedDigest,omitempty"`
+	PlanImmutable  bool            `json:"planImmutable,omitempty"`
+	PlanSummary    json.RawMessage `json:"planSummary,omitempty"`
+	CreatedAt      time.Time       `json:"createdAt"`
+	UpdatedAt      time.Time       `json:"updatedAt"`
 }
 
 type ApprovalPolicyView struct {
@@ -355,14 +388,15 @@ ORDER BY o.created_at DESC, o.id LIMIT 300`, project)
 		return nil, err
 	}
 
-	// 2. Changes (submitted -> approve/reject; review -> accept)
+	// 2. Changes & Plan Approval Envelopes (submitted -> approve/reject; review -> accept; P5-13 / Issue 38)
 	cRows, err := s.DB.QueryContext(ctx, `
 SELECT p.id, p.requester, COALESCE(u.name, p.requester), p.state, p.revision,
  COALESCE(p.spec->>'name',''), COALESCE(p.spec->>'application',''), COALESCE(p.spec->>'environment',''),
  COALESCE(p.spec->>'rationale',''), p.created_at, p.updated_at,
  COALESCE((SELECT actor FROM release_change_decisions d WHERE d.plan_id=p.id AND d.action IN ('approve','reject','accept') ORDER BY d.revision DESC LIMIT 1),''),
  COALESCE((SELECT reason FROM release_change_decisions d WHERE d.plan_id=p.id AND d.action IN ('approve','reject','accept') ORDER BY d.revision DESC LIMIT 1),''),
- (SELECT created_at FROM release_change_decisions d WHERE d.plan_id=p.id AND d.action IN ('approve','reject','accept') ORDER BY d.revision DESC LIMIT 1)
+ (SELECT created_at FROM release_change_decisions d WHERE d.plan_id=p.id AND d.action IN ('approve','reject','accept') ORDER BY d.revision DESC LIMIT 1),
+ COALESCE(p.plan_kind,''), COALESCE(p.plan_ref,''), COALESCE(p.plan_digest,''), COALESCE(p.approved_digest,''), COALESCE(p.plan_summary,'{}'::jsonb)
 FROM release_change_plans p
 LEFT JOIN iam_users u ON u.id=p.requester
 WHERE p.project_id=$1
@@ -374,15 +408,35 @@ ORDER BY p.updated_at DESC, p.id LIMIT 300`, project)
 		var it ApprovalItem
 		var name, app, env, rawState string
 		var decidedAt sql.NullTime
+		var planSummaryRaw []byte
 		if err := cRows.Scan(&it.ID, &it.Requester, &it.RequesterName, &rawState, &it.Revision,
-			&name, &app, &env, &it.Reason, &it.CreatedAt, &it.UpdatedAt, &it.DecidedBy, &it.DecisionReason, &decidedAt); err != nil {
+			&name, &app, &env, &it.Reason, &it.CreatedAt, &it.UpdatedAt, &it.DecidedBy, &it.DecisionReason, &decidedAt,
+			&it.PlanKind, &it.PlanRef, &it.PlanDigest, &it.ApprovedDigest, &planSummaryRaw); err != nil {
 			cRows.Close()
 			return nil, err
 		}
 		it.Type = ApprovalTypeChange
-		it.Title = "变更单：" + name
-		it.Summary = app + " / " + env
+		if it.PlanKind != "" {
+			it.Title = "计划审批（" + approvalPlanKindLabel(it.PlanKind) + "）：" + name
+			shortDig := it.PlanDigest
+			if len(shortDig) > 12 {
+				shortDig = shortDig[:12]
+			}
+			it.Summary = approvalPlanKindLabel(it.PlanKind) + " · " + it.PlanRef
+			if shortDig != "" {
+				it.Summary += " · 摘要 " + shortDig
+			}
+		} else {
+			it.Title = "变更单：" + name
+			it.Summary = app + " / " + env
+		}
+		if len(planSummaryRaw) > 0 && string(planSummaryRaw) != "{}" {
+			it.PlanSummary = json.RawMessage(planSummaryRaw)
+		}
 		it.Target = app
+		if it.Target == "" {
+			it.Target = it.PlanRef
+		}
 		it.RawStatus = rawState
 		if decidedAt.Valid {
 			t := decidedAt.Time
@@ -397,9 +451,11 @@ ORDER BY p.updated_at DESC, p.id LIMIT 300`, project)
 			it.Status = "pending"
 			it.ActionNeeded = "accept"
 			it.CanDecide = canAccept && actorID != it.Requester
+			it.PlanImmutable = true
 		case "approved", "running", "paused", "accepted":
 			it.Status = "approved"
 			it.ActionNeeded = "none"
+			it.PlanImmutable = true
 		case "rejected", "failed":
 			it.Status = "rejected"
 			it.ActionNeeded = "none"
@@ -415,6 +471,14 @@ ORDER BY p.updated_at DESC, p.id LIMIT 300`, project)
 	}
 	if err := cRows.Close(); err != nil {
 		return nil, err
+	}
+	// Enrich delivery_plan approval items with live plan item breakdown when plan_summary is empty.
+	for i := range items {
+		if items[i].Type == ApprovalTypeChange && items[i].PlanKind == "delivery_plan" && items[i].PlanRef != "" && len(items[i].PlanSummary) == 0 {
+			if summary := s.loadDeliveryPlanSummary(ctx, project, items[i].PlanRef); len(summary) > 0 {
+				items[i].PlanSummary = summary
+			}
+		}
 	}
 
 	// 3. Workflow checkpoints (flow_steps WHERE kind='checkpoint')
@@ -572,6 +636,16 @@ func (s *Service) handleListApprovals(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tab := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("tab")))
+	if tab == "" {
+		switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("scope"))) {
+		case "mine":
+			tab = "pending"
+		case "submitted":
+			tab = "mine"
+		case "all":
+			tab = "all"
+		}
+	}
 	typeFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("type")))
 	statusFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("status")))
 	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
@@ -922,10 +996,11 @@ func (s *Service) decideChangeInTx(ctx context.Context, tx *sql.Tx, project, id,
 	if err := store.LockReleaseProject(ctx, tx, project); err != nil {
 		return "", "", err
 	}
-	var requester, state string
+	var requester, state, planKind, planRef, planDigest, approvedDigest string
 	var rev int
-	err := tx.QueryRowContext(ctx, `SELECT requester, state, revision FROM release_change_plans WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id).
-		Scan(&requester, &state, &rev)
+	err := tx.QueryRowContext(ctx, `SELECT requester, state, revision, coalesce(plan_kind,''), coalesce(plan_ref,''), coalesce(plan_digest,''), coalesce(approved_digest,'')
+FROM release_change_plans WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id).
+		Scan(&requester, &state, &rev, &planKind, &planRef, &planDigest, &approvedDigest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", &httpx.ReleaseError{Status: http.StatusNotFound, Message: "变更单不存在"}
 	}
@@ -958,8 +1033,22 @@ func (s *Service) decideChangeInTx(ctx context.Context, tx *sql.Tx, project, id,
 	if err := iam.EnforceSeparationOfDuties(sodPerm, actorID, requester); err != nil {
 		return "", "", err
 	}
+	nextApprovedDigest := approvedDigest
+	if action == "approve" && planDigest != "" {
+		if planKind == "delivery_plan" && planRef != "" {
+			var curDigest string
+			if err := tx.QueryRowContext(ctx, `SELECT coalesce(plan_digest,'') FROM delivery_v2_projects WHERE env_id=$1 AND id=$2`, project, planRef).Scan(&curDigest); err == nil && curDigest != "" && curDigest != planDigest {
+				return "", "", &httpx.ReleaseError{Status: http.StatusConflict, Message: "交付计划在提交审批后已发生变化（摘要不匹配），请重新生成变更单后再审批"}
+			}
+			_, _ = tx.ExecContext(ctx, `UPDATE delivery_v2_projects
+ SET plan_frozen=true, approved_change_id=$3, approved_by=$4, approved_at=now(),
+  status=CASE WHEN status='planned' THEN 'approved' ELSE status END, updated_at=now()
+ WHERE env_id=$1 AND id=$2`, project, planRef, id, actorID)
+		}
+		nextApprovedDigest = planDigest
+	}
 	nextRev := rev + 1
-	if _, err := tx.ExecContext(ctx, `UPDATE release_change_plans SET state=$3, revision=$4, updated_at=now() WHERE project_id=$1 AND id=$2`, project, id, nextState, nextRev); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE release_change_plans SET state=$3, revision=$4, approved_digest=$5, updated_at=now() WHERE project_id=$1 AND id=$2`, project, id, nextState, nextRev, nextApprovedDigest); err != nil {
 		return "", "", err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO release_change_decisions(plan_id,actor,action,reason,revision) VALUES($1,$2,$3,$4,$5)`, id, actorID, action, reason, nextRev); err != nil {
@@ -969,6 +1058,64 @@ func (s *Service) decideChangeInTx(ctx context.Context, tx *sql.Tx, project, id,
 		return "", "", err
 	}
 	return requester, nextState, nil
+}
+
+func approvalPlanKindLabel(kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "delivery_plan":
+		return "交付计划"
+	case "release":
+		return "软件发布"
+	case "workflow_run":
+		return "编排运行"
+	case "ops_job":
+		return "运维作业"
+	default:
+		return kind
+	}
+}
+
+func (s *Service) loadDeliveryPlanSummary(ctx context.Context, envID, projectID string) json.RawMessage {
+	var name, product, scenario, targetVer, digest string
+	var frozen bool
+	if err := s.DB.QueryRowContext(ctx, `SELECT name, product, scenario, target_version, plan_digest, plan_frozen
+FROM delivery_v2_projects WHERE env_id=$1 AND id=$2`, envID, projectID).Scan(&name, &product, &scenario, &targetVer, &digest, &frozen); err != nil {
+		return nil
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT service_name, target_key, action, from_version, to_version, replicas
+FROM delivery_v2_plan_items WHERE project_id=$1 ORDER BY seq ASC LIMIT 100`, projectID)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	items := []map[string]any{}
+	for rows.Next() {
+		var svc, tgt, act, fromV, toV string
+		var rep int
+		if rows.Scan(&svc, &tgt, &act, &fromV, &toV, &rep) == nil {
+			items = append(items, map[string]any{
+				"serviceName": svc,
+				"targetKey":   tgt,
+				"action":      act,
+				"fromVersion": fromV,
+				"toVersion":   toV,
+				"replicas":    rep,
+			})
+		}
+	}
+	if rows.Err() != nil {
+		return nil
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"projectName":   name,
+		"product":       product,
+		"scenario":      scenario,
+		"targetVersion": targetVer,
+		"planDigest":    digest,
+		"frozen":        frozen,
+		"items":         items,
+	})
+	return raw
 }
 
 func (s *Service) decideCheckpointInTx(ctx context.Context, tx *sql.Tx, project, compositeID, actorID, action, reason string) (string, string, error) {

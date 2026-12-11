@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"hiops/internal/store"
 )
 
 // UnifiedAuditSchema creates the two unified, cryptographically signed audit tables:
@@ -427,8 +429,15 @@ func prepareEvent(ctx context.Context, scope string, ev Event) (Event, []byte, s
 	if ev.RequestID == "" {
 		ev.RequestID = meta.RequestID
 	}
+	ctxSubjectType := store.SubjectTypeFromContext(ctx)
 	if ev.ActorType == "" {
-		ev.ActorType = meta.ActorType
+		if ctxSubjectType == store.SubjectTypeServiceAccount {
+			ev.ActorType = "service_account"
+		} else if meta.ActorType != "" {
+			ev.ActorType = meta.ActorType
+		} else if ctxSubjectType != "" {
+			ev.ActorType = "user"
+		}
 	}
 	ev.ActorType = normalizeActorType(ev.ActorType, ev.ActorID)
 	if ev.ActorName == "" {
@@ -455,6 +464,11 @@ func prepareEvent(ctx context.Context, scope string, ev Event) (Event, []byte, s
 		sanitized := redactSensitiveJSONValue(ev.Detail)
 		if m, ok := sanitized.(map[string]any); ok {
 			ev.Detail = m
+		}
+	}
+	if ctxSubjectType == store.SubjectTypePersonalToken {
+		if _, exists := ev.Detail["authSubjectType"]; !exists {
+			ev.Detail["authSubjectType"] = store.SubjectTypePersonalToken
 		}
 	}
 	detailRaw, err := json.Marshal(ev.Detail)

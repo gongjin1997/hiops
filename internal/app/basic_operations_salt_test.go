@@ -289,7 +289,8 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
  ) INSERT INTO iam_policy_rules(env,method,uri,perm_id,creator,updater) SELECT 'main','POST',$1,id,'initial-admin','initial-admin' FROM permission`, saltjob.OriginalSaltAPI)
 	in.Reference = operatorOrder
 	w := request(operator, operatorMethod, operatorGrant, "main", route, "missing-salt-route", in)
-	if w.Code != 403 || decode(w)["error"] != "当前账号没有此环境应用的 Salt 文件分发权限" {
+	errObj, _ := decode(w)["error"].(map[string]any)
+	if w.Code != 403 || errObj["message"] != "当前账号没有此环境应用的 Salt 文件分发权限" {
 		t.Fatalf("missing Salt route permission: HTTP %d %s", w.Code, w.Body)
 	}
 

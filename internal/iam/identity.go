@@ -76,7 +76,13 @@ func (s *Service) SessionActor(r *http.Request) (httpx.Actor, error) {
 		if err != nil {
 			return httpx.Actor{}, err
 		}
-		return bt.Actor, nil
+		a := bt.Actor
+		if bt.OwnerType == perm.SubjectServiceAccount {
+			a.SubjectType = store.SubjectTypeServiceAccount
+		} else {
+			a.SubjectType = store.SubjectTypePersonalToken
+		}
+		return a, nil
 	}
 	c, err := r.Cookie(httpx.SessionCookieName)
 	if err != nil {
@@ -95,6 +101,7 @@ func (s *Service) SessionActor(r *http.Request) (httpx.Actor, error) {
 	if err != nil {
 		return httpx.Actor{}, err
 	}
+	a.SubjectType = store.SubjectTypeUser
 	if time.Since(lastSeen) >= time.Minute {
 		_, _ = s.DB.ExecContext(r.Context(), `UPDATE iam_sessions SET last_seen_at=clock_timestamp() WHERE token_hash=$1`, tokHash)
 	}

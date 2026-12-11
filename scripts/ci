@@ -55,6 +55,11 @@ begin_step "layout check"
 go run ./tools/layoutcheck
 end_step "layout check"
 
+# 2b. OpenAPI 3.1 拼写（ISS-24）与前端 TypeScript 类型同步检查
+begin_step "openapi & ts schema check"
+go run ./tools/genapitypes -check
+end_step "openapi & ts schema check"
+
 # 3. 前端 lint / test / build
 begin_step "frontend lint & build"
 npm run lint --prefix ui

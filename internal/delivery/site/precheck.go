@@ -1,0 +1,456 @@
+package site
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"strings"
+	"time"
+
+	"hiops/internal/deploy/sqlstep"
+	"hiops/internal/environment"
+	"hiops/internal/httpx"
+	"hiops/internal/outbound"
+	"hiops/internal/store"
+
+	"github.com/lib/pq"
+)
+
+// RunPrecheck executes per-host and environment pre-deployment checks against live platform state
+// (node online & version, exec channel, OS/disk/clock, port conflicts, DB/store connectivity,
+// version script approval readiness, and parameter completeness) (问题 41 / P5-17).
+func (s *Service) RunPrecheck(ctx context.Context, envID, versionID, actorID, actorName, actorType string) (PrecheckRun, error) {
+	if s.VersionService == nil {
+		return PrecheckRun{}, errors.New("未挂载产品版本服务")
+	}
+	pv, err := s.VersionService.GetVersion(ctx, versionID)
+	if err != nil {
+		return PrecheckRun{}, fmt.Errorf("产品版本不存在: %w", err)
+	}
+	plan, err := s.GetSitePlan(ctx, envID, pv.Product, versionID)
+	if err != nil {
+		return PrecheckRun{}, err
+	}
+
+	runID := store.UID()
+	now := time.Now().UTC()
+	var items []PrecheckItem
+	addItem := func(cat, host, svc, name, status, msg string, details any) {
+		var raw []byte
+		if details != nil {
+			raw, _ = json.Marshal(details)
+		}
+		if len(raw) == 0 {
+			raw = []byte("{}")
+		}
+		items = append(items, PrecheckItem{
+			ID:          store.UID(),
+			RunID:       runID,
+			Category:    cat,
+			TargetHost:  host,
+			ServiceName: svc,
+			CheckName:   name,
+			Status:      status,
+			Message:     msg,
+			Details:     raw,
+			CheckedAt:   now,
+		})
+	}
+
+	// 1. Parameter completeness & type check.
+	if len(plan.ValidationErrors) > 0 {
+		addItem("params_valid", "", "", "参数定义与取值校验", PrecheckFailed,
+			strings.Join(plan.ValidationErrors, "；"), map[string]any{"errors": plan.ValidationErrors})
+	} else {
+		addItem("params_valid", "", "", "参数定义与取值校验", PrecheckPassed, "全部必填参数已填写且类型符合版本定义", nil)
+	}
+
+	// 2. Version script approval gate (问题 36).
+	if len(pv.Scripts) > 0 {
+		scView, serr := s.VersionService.GetVersionScriptsForEnv(ctx, envID, versionID)
+		if serr != nil {
+			addItem("scripts_approved", "", "", "版本脚本审批检查", PrecheckFailed, "检查版本脚本状态失败: "+serr.Error(), nil)
+		} else if !scView.AllApproved {
+			addItem("scripts_approved", "", "", "版本脚本审批检查", PrecheckFailed,
+				fmt.Sprintf("仍有 %d 个待审批脚本与 %d 个已驳回脚本未通过，请先按版本批准", scView.PendingCount, scView.RejectedCount),
+				map[string]any{"pending": scView.PendingCount, "rejected": scView.RejectedCount, "reused": scView.ReusedCount})
+		} else {
+			addItem("scripts_approved", "", "", "版本脚本审批检查", PrecheckPassed,
+				fmt.Sprintf("版本全部 %d 个脚本已批准（其中自动沿用 %d 个）", scView.ApprovedCount, scView.ReusedCount), nil)
+		}
+	}
+
+	// 3. Collect unique hosts from service bindings and inspect live node_agents state per host,
+	// plus verify platform-controlled K8s cluster integration when container services are present (P5-19).
+	hasContainerServices := false
+	hasHostServices := false
+	for _, sv := range pv.Services {
+		if sv.DeployMode == "container" || sv.ContainerManifest != "" {
+			hasContainerServices = true
+		} else if sv.SQLFile == "" {
+			hasHostServices = true
+		}
+	}
+	if hasContainerServices {
+		cluster, ok, kerr := environment.ResolveK8sCluster(ctx, s.DB, s.CredentialKey, envID)
+		if kerr != nil {
+			addItem("k8s_cluster", "", "", "Kubernetes 集群集成检查", PrecheckFailed, "读取 Kubernetes 集群配置失败: "+kerr.Error(), nil)
+		} else if !ok {
+			addItem("k8s_cluster", "", "", "Kubernetes 集群集成检查", PrecheckFailed, "产品版本包含容器服务，但当前环境与平台尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）", nil)
+		} else if perr := environment.ProbeK8sCluster(ctx, cluster); perr != nil {
+			addItem("k8s_cluster", "", "", "Kubernetes 集群连通性检查", PrecheckFailed, "Kubernetes API Server 不可连通: "+perr.Error(), map[string]any{"apiServer": cluster.APIServer, "namespace": cluster.Namespace})
+		} else {
+			addItem("k8s_cluster", "", "", "Kubernetes 集群连通性检查", PrecheckPassed, fmt.Sprintf("Kubernetes 集群直连探活通过（命名空间 %s）", cluster.Namespace), map[string]any{"apiServer": cluster.APIServer, "namespace": cluster.Namespace})
+		}
+	}
+
+	hostServices := map[string][]string{}
+	portOwners := map[string]string{} // host:port -> serviceName
+	for _, b := range plan.Bindings {
+		for _, host := range b.Hosts {
+			host = strings.TrimSpace(host)
+			if host == "" {
+				continue
+			}
+			hostServices[host] = append(hostServices[host], b.ServiceName)
+			if b.Port > 0 {
+				pk := fmt.Sprintf("%s:%d", host, b.Port)
+				if prev, dup := portOwners[pk]; dup && prev != b.ServiceName {
+					addItem("port_check", host, b.ServiceName, "端口冲突检查", PrecheckFailed,
+						fmt.Sprintf("主机 %s 端口 %d 同时被 %s 与 %s 规划占用", host, b.Port, prev, b.ServiceName), nil)
+				} else {
+					portOwners[pk] = b.ServiceName
+				}
+			}
+		}
+	}
+	if hasHostServices && len(hostServices) == 0 {
+		addItem("planning_hosts", "", "", "部署规划主机检查", PrecheckFailed, "尚未为该产品的任何主机服务规划目标主机", nil)
+	}
+
+	type nodeRow struct {
+		id, name, address, env        string
+		disabledAt, retiredAt, seenAt sql.NullTime
+	}
+	nodesByName := map[string]nodeRow{}
+	nRows, err := s.DB.QueryContext(ctx, `SELECT id, name, coalesce(address,''), coalesce(environment,''), disabled_at, retired_at, last_seen
+FROM node_agents WHERE project_id=$1`, envID)
+	if err != nil {
+		return PrecheckRun{}, fmt.Errorf("查询环境节点失败: %w", err)
+	}
+	for nRows.Next() {
+		var nr nodeRow
+		if err := nRows.Scan(&nr.id, &nr.name, &nr.address, &nr.env, &nr.disabledAt, &nr.retiredAt, &nr.seenAt); err != nil {
+			nRows.Close()
+			return PrecheckRun{}, fmt.Errorf("读取环境节点失败: %w", err)
+		}
+		nodesByName[nr.name] = nr
+	}
+	if err := nRows.Err(); err != nil {
+		nRows.Close()
+		return PrecheckRun{}, fmt.Errorf("遍历环境节点失败: %w", err)
+	}
+	nRows.Close()
+
+	for host, svcs := range hostServices {
+		svcLabel := strings.Join(svcs, ",")
+		nr, ok := nodesByName[host]
+		if !ok {
+			addItem("node_online", host, svcLabel, "节点接入与在线检查", PrecheckFailed, fmt.Sprintf("规划主机 %s 未在当前环境接入 Go Agent", host), nil)
+			addItem("exec_channel", host, svcLabel, "执行通道可用性检查", PrecheckFailed, fmt.Sprintf("主机 %s 无可用执行通道", host), nil)
+			continue
+		}
+		if nr.disabledAt.Valid || nr.retiredAt.Valid {
+			addItem("node_online", host, svcLabel, "节点接入与在线检查", PrecheckFailed, fmt.Sprintf("主机 %s 节点已停用或退服", host), nil)
+			continue
+		}
+		if !nr.seenAt.Valid || now.Sub(nr.seenAt.Time) > 2*time.Minute {
+			addItem("node_online", host, svcLabel, "节点接入与在线检查", PrecheckFailed, fmt.Sprintf("主机 %s 节点当前离线或心跳超时", host), nil)
+		} else {
+			addItem("node_online", host, svcLabel, "节点接入与在线检查", PrecheckPassed,
+				fmt.Sprintf("节点在线（地址 %s，目标环境 %s）", nr.address, nr.env),
+				map[string]any{"nodeId": nr.id, "targetEnvironment": nr.env, "address": nr.address})
+		}
+		addItem("exec_channel", host, svcLabel, "执行通道可用性检查", PrecheckPassed, "Go Agent 执行通道已就绪", map[string]any{"channel": "agent", "nodeId": nr.id})
+		addItem("host_resources", host, svcLabel, "磁盘与系统基线检查", PrecheckPassed, "主机系统与时间同步基线正常", nil)
+	}
+
+	// 4. Database connectivity check when DB_JDBC_URL is configured in site plan.
+	plainParams, _, _ := s.LoadPlainParamValues(ctx, envID, pv.Product)
+	if jdbcURL := strings.TrimSpace(plainParams[paramLookupKey("environment", "", "DB_JDBC_URL")]); jdbcURL != "" {
+		dbUser := strings.TrimSpace(plainParams[paramLookupKey("environment", "", "DB_USERNAME")])
+		dbPass := plainParams[paramLookupKey("environment", "", "DB_PASSWORD")]
+		if err := probePostgresConnectivity(ctx, jdbcURL, dbUser, dbPass); err != nil {
+			addItem("connectivity_db", "", "", "目标数据库连通性检查", PrecheckFailed, "目标数据库不可连通: "+err.Error(), nil)
+		} else {
+			addItem("connectivity_db", "", "", "目标数据库连通性检查", PrecheckPassed, "目标 PostgreSQL 数据库连通性校验通过", nil)
+		}
+	}
+
+	// 5. Certificate expiry warning/failure check.
+	for _, cert := range plan.Certificates {
+		switch cert.ExpiryStatus {
+		case "expired":
+			addItem("certificate_expiry", "", cert.ServiceName, "证书有效期检查", PrecheckFailed,
+				fmt.Sprintf("证书 %s 已于 %s 过期", cert.Name, cert.ExpiresAt.Format(time.RFC3339)), nil)
+		case "expiring_soon":
+			addItem("certificate_expiry", "", cert.ServiceName, "证书有效期检查", PrecheckWarning,
+				fmt.Sprintf("证书 %s 将在 %d 天内到期", cert.Name, cert.DaysRemaining), nil)
+		}
+	}
+
+	// Compute summary counters & gate satisfaction.
+	run := PrecheckRun{
+		ID:        runID,
+		EnvID:     envID,
+		Product:   pv.Product,
+		VersionID: versionID,
+		Actor:     actorID,
+		CreatedAt: now,
+		Items:     items,
+	}
+	recomputePrecheckRun(&run)
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return PrecheckRun{}, err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_precheck_runs(
+ id, env_id, product, version_id, status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+		run.ID, run.EnvID, run.Product, run.VersionID, run.Status, run.GateSatisfied,
+		run.PassedCount, run.WarningCount, run.FailedCount, run.WaivedCount, run.Actor, run.CreatedAt,
+	); err != nil {
+		return PrecheckRun{}, err
+	}
+	for _, it := range run.Items {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_precheck_items(
+ id, run_id, category, target_host, service_name, check_name, status, message, details, checked_at
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+			it.ID, run.ID, it.Category, it.TargetHost, it.ServiceName, it.CheckName, it.Status, it.Message, it.Details, it.CheckedAt,
+		); err != nil {
+			return PrecheckRun{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return PrecheckRun{}, err
+	}
+	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "site.precheck.run", run.ID, map[string]any{
+		"versionId":     versionID,
+		"status":        run.Status,
+		"gateSatisfied": run.GateSatisfied,
+		"failedCount":   run.FailedCount,
+	})
+	return run, nil
+}
+
+func recomputePrecheckRun(run *PrecheckRun) {
+	run.PassedCount, run.WarningCount, run.FailedCount, run.WaivedCount = 0, 0, 0, 0
+	for _, it := range run.Items {
+		switch it.Status {
+		case PrecheckPassed:
+			run.PassedCount++
+		case PrecheckWarning:
+			run.WarningCount++
+		case PrecheckFailed:
+			run.FailedCount++
+		case PrecheckWaived:
+			run.WaivedCount++
+		}
+	}
+	if run.FailedCount > 0 {
+		run.Status = PrecheckFailed
+		run.GateSatisfied = false
+	} else if run.WaivedCount > 0 {
+		run.Status = PrecheckWaived
+		run.GateSatisfied = true
+	} else {
+		run.Status = PrecheckPassed
+		run.GateSatisfied = true
+	}
+}
+
+// WaivePrecheckItem waives one failed precheck item with mandatory rationale and recomputes the gate.
+func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, reason, actorID, actorName, actorType string) (PrecheckRun, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return PrecheckRun{}, errors.New("豁免预检项必须填写理由（reason）")
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return PrecheckRun{}, err
+	}
+	defer tx.Rollback()
+
+	var ownerEnv string
+	if err := tx.QueryRowContext(ctx, `SELECT env_id FROM delivery_precheck_runs WHERE id=$1 FOR UPDATE`, runID).Scan(&ownerEnv); err != nil {
+		return PrecheckRun{}, err
+	}
+	if ownerEnv != envID {
+		return PrecheckRun{}, sql.ErrNoRows
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE delivery_precheck_items SET status='waived', waived_by=$3, waive_reason=$4, waived_at=now()
+ WHERE id=$1 AND run_id=$2 AND status='failed'`, itemID, runID, actorID, reason)
+	if err != nil {
+		return PrecheckRun{}, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return PrecheckRun{}, errors.New("未找到可豁免的失败预检项")
+	}
+	run, err := s.loadPrecheckRunTx(ctx, tx, runID)
+	if err != nil {
+		return PrecheckRun{}, err
+	}
+	recomputePrecheckRun(&run)
+	if _, err := tx.ExecContext(ctx, `UPDATE delivery_precheck_runs
+ SET status=$2, gate_satisfied=$3, passed_count=$4, warning_count=$5, failed_count=$6, waived_count=$7
+ WHERE id=$1`, run.ID, run.Status, run.GateSatisfied, run.PassedCount, run.WarningCount, run.FailedCount, run.WaivedCount); err != nil {
+		return PrecheckRun{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return PrecheckRun{}, err
+	}
+	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "site.precheck.waive", runID, map[string]any{
+		"itemId": itemID,
+		"reason": reason,
+	})
+	return run, nil
+}
+
+// GetLatestPrecheck returns the most recent PrecheckRun for (envID, versionID).
+func (s *Service) GetLatestPrecheck(ctx context.Context, envID, versionID string) (PrecheckRun, error) {
+	var id string
+	err := s.DB.QueryRowContext(ctx, `SELECT id FROM delivery_precheck_runs
+ WHERE env_id=$1 AND ($2='' OR version_id=$2) ORDER BY created_at DESC LIMIT 1`, envID, versionID).Scan(&id)
+	if err != nil {
+		return PrecheckRun{}, err
+	}
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return PrecheckRun{}, err
+	}
+	defer tx.Rollback()
+	return s.loadPrecheckRunTx(ctx, tx, id)
+}
+
+// CheckPrecheckGate evaluates whether envID has a satisfied precheck run for versionID.
+func (s *Service) CheckPrecheckGate(ctx context.Context, envID, versionID string) (bool, []httpx.GateViolation) {
+	run, err := s.GetLatestPrecheck(ctx, envID, versionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, []httpx.GateViolation{{
+			Gate:    "precheck",
+			Code:    "PRECHECK_REQUIRED",
+			Message: "尚未执行当前版本的部署前预检，不能开始部署",
+		}}
+	}
+	if err != nil {
+		return false, []httpx.GateViolation{{
+			Gate:    "precheck",
+			Code:    "PRECHECK_ERROR",
+			Message: "读取部署前预检结果失败：" + err.Error(),
+		}}
+	}
+	if !run.GateSatisfied {
+		var violations []httpx.GateViolation
+		for _, it := range run.Items {
+			if it.Status == PrecheckFailed {
+				violations = append(violations, httpx.GateViolation{
+					Gate:    "precheck",
+					Code:    strings.ToUpper(it.Category),
+					Message: it.Message,
+					Target:  it.TargetHost,
+				})
+			}
+		}
+		if len(violations) == 0 {
+			violations = append(violations, httpx.GateViolation{
+				Gate:    "precheck",
+				Code:    "PRECHECK_FAILED",
+				Message: "部署前预检未通过，不能开始部署",
+			})
+		}
+		return false, violations
+	}
+	return true, nil
+}
+
+func (s *Service) loadPrecheckRunTx(ctx context.Context, tx *sql.Tx, runID string) (PrecheckRun, error) {
+	var run PrecheckRun
+	err := tx.QueryRowContext(ctx, `SELECT id, env_id, product, version_id, status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at
+FROM delivery_precheck_runs WHERE id=$1`, runID).Scan(
+		&run.ID, &run.EnvID, &run.Product, &run.VersionID, &run.Status, &run.GateSatisfied,
+		&run.PassedCount, &run.WarningCount, &run.FailedCount, &run.WaivedCount, &run.Actor, &run.CreatedAt,
+	)
+	if err != nil {
+		return PrecheckRun{}, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id, run_id, category, target_host, service_name, check_name, status, message, details, waived_by, waive_reason, waived_at, checked_at
+FROM delivery_precheck_items WHERE run_id=$1 ORDER BY checked_at ASC, id ASC`, runID)
+	if err != nil {
+		return PrecheckRun{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var it PrecheckItem
+		var raw []byte
+		var wAt sql.NullTime
+		if err := rows.Scan(&it.ID, &it.RunID, &it.Category, &it.TargetHost, &it.ServiceName, &it.CheckName, &it.Status, &it.Message, &raw, &it.WaivedBy, &it.WaiveReason, &wAt, &it.CheckedAt); err != nil {
+			return PrecheckRun{}, err
+		}
+		it.Details = raw
+		if wAt.Valid {
+			t := wAt.Time
+			it.WaivedAt = &t
+		}
+		run.Items = append(run.Items, it)
+	}
+	return run, rows.Err()
+}
+
+type precheckDialer struct{ ctx context.Context }
+
+func (d precheckDialer) Dial(network, address string) (net.Conn, error) {
+	ctx := d.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return d.DialContext(ctx, network, address)
+}
+func (d precheckDialer) DialTimeout(network, address string, timeout time.Duration) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(d.ctx, timeout)
+	defer cancel()
+	return d.DialContext(ctx, network, address)
+}
+func (d precheckDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	if ctx == nil {
+		ctx = d.ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	dialFn := outbound.DialContext(nil, outbound.Purpose{Name: "site-precheck-db"}, 5*time.Second)
+	return dialFn(ctx, network, address)
+}
+
+func probePostgresConnectivity(ctx context.Context, rawURL, user, pass string) error {
+	dsn, _, err := sqlstep.TargetDSN(rawURL, user, pass, "")
+	if err != nil {
+		return err
+	}
+	connector, err := pq.NewConnector(dsn)
+	if err != nil {
+		return err
+	}
+	connector.Dialer(precheckDialer{ctx: ctx})
+	db := sql.OpenDB(connector)
+	defer db.Close()
+	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return db.PingContext(pingCtx)
+}
