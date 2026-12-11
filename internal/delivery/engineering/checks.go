@@ -651,6 +651,12 @@ func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, app str
 }
 
 func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, project, app, actor, runID string, def observe.CheckDefinition, spec *agentproto.ServiceCheckWork, scriptContent string, targets []execpkg.Target, attempt int) ([]dispatchedNodeCheckJob, []observe.CheckResult, error) {
+	// Acquire the project advisory lock before ResolveHostChannelsTx takes FOR SHARE on
+	// node_agents so lock order matches ReleaseAgentTx (LockReleaseProject -> node_agents)
+	// and cannot deadlock when mixed Agent+Salt checks invoke ResolveBasicSaltOps.
+	if err := store.LockReleaseProject(ctx, tx, project); err != nil {
+		return nil, nil, err
+	}
 	timeout := def.TimeoutSeconds + 15
 	if timeout < 20 {
 		timeout = 20
