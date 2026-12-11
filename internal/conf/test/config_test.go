@@ -133,9 +133,9 @@ func TestMovedOutboundSettingsAndWarnings(t *testing.T) {
 			t.Fatalf("env moved key %s: got %v, want hint containing %q", tc.kv, err, tc.wantHint)
 		}
 	}
-	// 3. Missing audit HMAC key & configured transition.stack_ops_commands emit clear warnings.
+	// 3. Missing audit HMAC key emits clear warning in summary.
 	yamlWarn := filepath.Join(dir, "warn.yaml")
-	if err := os.WriteFile(yamlWarn, []byte("transition:\n  stack_ops_commands: '[{\"name\":\"restart\"}]'\n"), 0600); err != nil {
+	if err := os.WriteFile(yamlWarn, []byte("server:\n  listen: \"127.0.0.1:17880\"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, sec, err := conf.Load(yamlWarn, nil)
@@ -143,48 +143,15 @@ func TestMovedOutboundSettingsAndWarnings(t *testing.T) {
 		t.Fatalf("Load warn yaml failed: %v", err)
 	}
 	summary := cfg.Summary(sec)
-	if !strings.Contains(summary, "audit.hmac_key_file") || !strings.Contains(summary, "堆栈运维") {
-		t.Fatalf("expected warnings for missing audit HMAC key and transition.stack_ops_commands, got:\n%s", summary)
+	if !strings.Contains(summary, "audit.hmac_key_file") {
+		t.Fatalf("expected warning for missing audit HMAC key, got:\n%s", summary)
 	}
 }
 
-func TestTransitionConfigParsingValidationAndSummary(t *testing.T) {
+func TestAllRemovedTransitionKeysFailWithActionableHints(t *testing.T) {
 	dir := t.TempDir()
-	yamlPath := filepath.Join(dir, "hiops.yaml")
-	yamlBody := `
-transition:
-  stack_status_registrations: '[]'
-  stack_ops_commands: '[]'
-  installed_environment: "prod-a"
-  installed_app_id: "app-a"
-`
-	if err := os.WriteFile(yamlPath, []byte(yamlBody), 0600); err != nil {
-		t.Fatal(err)
-	}
 
-	cfg, sec, err := conf.Load(yamlPath, []string{
-		"HIOPS_TRANSITION_INSTALLED_ENVIRONMENT=prod-b",
-	})
-	if err != nil {
-		t.Fatalf("Load transition YAML failed: %v", err)
-	}
-	if cfg.Transition.InstalledEnvironment != "prod-b" || cfg.Transition.InstalledAppID != "app-a" {
-		t.Fatalf("unexpected transition override values: %+v", cfg.Transition)
-	}
-
-	summary := cfg.Summary(sec)
-	for _, want := range []string{
-		"transition.stack_status_registrations=已配置",
-		"transition.stack_ops_commands=已配置",
-		"transition.installed_environment=已配置",
-		"transition.installed_app_id=已配置",
-	} {
-		if !strings.Contains(summary, want) {
-			t.Fatalf("summary missing %q:\n%s", want, summary)
-		}
-	}
-
-	// All 27 moved connection/delivery/upstream transition keys MUST fail with UI guidance (P4-13).
+	// All 31 transition keys (27 from P4-13 + final 4 removed in P4-14) MUST fail with clear guidance.
 	movedYAMLKeys := []struct {
 		key  string
 		val  string
@@ -217,6 +184,10 @@ transition:
 		{"import_path_keyword", `"kw"`, "交付存储"},
 		{"import_day_count", "7", "交付存储"},
 		{"upstreams", `'{"a":"http://127.0.0.1:8080"}'`, "上游服务"},
+		{"stack_status_registrations", `'[]'`, "hiops migrate --upgrade-from-previous"},
+		{"stack_ops_commands", `'[]'`, "hiops migrate --upgrade-from-previous"},
+		{"installed_environment", `"prod-a"`, "hiops migrate --upgrade-from-previous"},
+		{"installed_app_id", `"app-a"`, "hiops migrate --upgrade-from-previous"},
 	}
 	for _, tc := range movedYAMLKeys {
 		p := filepath.Join(dir, "moved-"+tc.key+".yaml")

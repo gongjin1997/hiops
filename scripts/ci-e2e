@@ -44,6 +44,7 @@ if [[ -f "$sample_sql" ]]; then
     --name "$mig_pg" \
     --shm-size=256m \
     --tmpfs /var/lib/postgresql/data:rw,size=2g \
+    -p 127.0.0.1::5432 \
     -e POSTGRES_DB=hiops_mig \
     -e POSTGRES_USER=hiops_mig \
     -e "POSTGRES_PASSWORD=$mig_pass" \
@@ -65,7 +66,18 @@ if [[ -f "$sample_sql" ]]; then
     echo "脱敏样本校验异常：sample_users=$users_cnt sessions=$sess_cnt" >&2
     exit 1
   fi
-  echo "<== [CI-E2E] PASS 脱敏迁移样本恢复校验（sample_users=$users_cnt, sessions=$sess_cnt）"
+  mig_port="$(docker port "$mig_pg" 5432/tcp | head -n1 | awk -F: '{print $NF}')"
+  printf 'postgres://hiops_mig:%s@127.0.0.1:%s/hiops_mig?sslmode=disable\n' "$mig_pass" "$mig_port" > "$mig_dir/db.url"
+  openssl rand -hex 32 > "$mig_dir/cred.key"
+  cat > "$mig_dir/hiops.yaml" <<EOF
+database:
+  url_file: "$mig_dir/db.url"
+security:
+  credential_key_file: "$mig_dir/cred.key"
+EOF
+  go run ./cmd/hiops migrate --config "$mig_dir/hiops.yaml" --upgrade-from-previous --backup-dir "$mig_dir/backup"
+  python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["verification"]["passed"] and len(r["verification"]["remainingLegacyTables"])==0, r["verification"]; print("upgrade-report verified: v125=%dms leftovers=%d" % (r["v125AuditPartitionDurationMs"], len(r["leftovers"])))' "$mig_dir/backup/upgrade-report.json"
+  echo "<== [CI-E2E] PASS 脱敏迁移样本恢复与全量升级校验（sample_users=$users_cnt, sessions=$sess_cnt）"
   cleanup_mig
   trap - EXIT
 else

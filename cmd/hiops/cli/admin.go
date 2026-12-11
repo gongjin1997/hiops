@@ -185,12 +185,12 @@ func runAdminInit(args []string, stdout io.Writer) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	if err := app.MigrateSchema(ctx, db, strings.TrimSpace(cfg.Transition.InstalledEnvironment)); err != nil {
+	if err := app.MigrateSchema(ctx, db, ""); err != nil {
 		return err
 	}
 	audit.SetActiveAuditSigner(auditSigner)
 	wroteFile := false
-	res, err := iam.AdminInitAccount(ctx, db, username, displayName, strings.TrimSpace(cfg.Transition.InstalledEnvironment), func(pw string) error {
+	res, err := iam.AdminInitAccount(ctx, db, username, displayName, "", func(pw string) error {
 		if err := writeProtectedPasswordFile(passwordFile, pw); err != nil {
 			return err
 		}
@@ -307,7 +307,7 @@ func runAdminKeyRotate(args []string, stdout io.Writer) error {
 	}
 	audit.SetActiveAuditSigner(auditSigner)
 
-	report, err := rotate.RotateAll(ctx, db, kr, strings.TrimSpace(cfg.Transition.InstalledEnvironment), batchSize)
+	report, err := rotate.RotateAll(ctx, db, kr, "", batchSize)
 	if err != nil {
 		_ = audit.RecordPlatform(ctx, db, audit.Event{
 			ActorType:    "system",
@@ -385,7 +385,7 @@ func runAdminVerify(args []string, stdout io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 
-	credReport, err := rotate.VerifyAll(ctx, db, kr, strings.TrimSpace(cfg.Transition.InstalledEnvironment))
+	credReport, err := rotate.VerifyAll(ctx, db, kr, "")
 	if err != nil {
 		return err
 	}

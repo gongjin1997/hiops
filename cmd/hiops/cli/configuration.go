@@ -9,7 +9,6 @@ import (
 	"hiops/internal/configcenter"
 
 	"hiops/internal/delivery/wire"
-	"hiops/internal/deploy/stackops"
 	"hiops/internal/keyring"
 	"hiops/internal/software"
 	"hiops/internal/upgrade"
@@ -34,19 +33,12 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) 
 		return app.Options{}, err
 	}
 
-	t := cfg.Transition
-	stackStatusRules, err := stackops.ParseStackStatusRegistrations(t.StackStatusRegistrations)
-	if err != nil {
-		return app.Options{}, err
-	}
-
 	software.SetStagingDirectory(cfg.Software.StageDir)
 
 	options := app.Options{
 		EnrollmentAgentBinary: cfg.Server.AgentBinary,
 		SoftwarePackageRoot:   cfg.Software.PackageRoot,
 		SoftwareStageDir:      strings.TrimSpace(cfg.Software.StageDir),
-		StackStatusRules:      stackStatusRules,
 		Upgrade:               upgrade.Source{Directory: cfg.Upgrade.Dir, TrustedDigest: cfg.Upgrade.Digest},
 		EnvironmentDSN:        sec.DatabaseURL,
 		Delivery: wire.Options{
@@ -57,8 +49,6 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) 
 		SM4WorkKey:    sm4WorkKey,
 		EncryptUseSM4: encryptUseSM4,
 		AuditSigner:   auditSigner,
-		LegacyProject: strings.TrimSpace(t.InstalledEnvironment),
-		LegacyAppID:   strings.TrimSpace(t.InstalledAppID),
 		AdminPassword: sec.InitialAdminPassword,
 		SecureCookie:  cfg.Server.SecureCookie,
 	}

@@ -61,14 +61,14 @@ fi
 printf '%s\n' '{"verify-key-scope":"0000000000000000"}' > "$HIOPS_STATE_DIR/config-env-work-keys.json"
 chmod 600 "$HIOPS_STATE_DIR/config-env-work-keys.json"
 printf '%s\n' \
- 'HIOPS_TRANSITION_INSTALLED_ENVIRONMENT=main' \
+ 'HIOPS_DATABASE_MAX_OPEN_CONNS=24' \
  'HIOPS_VERIFY_LOCAL_ONLY=local-file' \
- "HIOPS_TRANSITION_STACK_STATUS_REGISTRATIONS='[]'" \
+ 'HIOPS_SECURITY_ENCRYPT_ALGORITHM=aes' \
  "HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE='$HIOPS_STATE_DIR/config-env-work-keys.json'" >> "$HIOPS_STATE_DIR/hiops.env"
 "$root/scripts/local" start
 source_instance=$(printf '%s' "$HIOPS_STATE_DIR" | sha256sum | cut -c1-12)
-docker exec "hiops-web-$source_instance" sh -ec 'test "$HIOPS_TRANSITION_INSTALLED_ENVIRONMENT" = main && test -z "${HIOPS_VERIFY_LOCAL_ONLY:-}"'
-docker exec "hiops-web-$source_instance" sh -ec 'test "$HIOPS_TRANSITION_STACK_STATUS_REGISTRATIONS" = "[]" && test -z "${HIOPS_AGENT_STACK_STATUS_FILE:-}"'
+docker exec "hiops-web-$source_instance" sh -ec 'test "$HIOPS_DATABASE_MAX_OPEN_CONNS" = 24 && test -z "${HIOPS_VERIFY_LOCAL_ONLY:-}"'
+docker exec "hiops-web-$source_instance" sh -ec 'test "$HIOPS_SECURITY_ENCRYPT_ALGORITHM" = aes && test -z "${HIOPS_AGENT_STACK_STATUS_FILE:-}"'
 docker exec "hiops-web-$source_instance" sh -ec 'test "$HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE" = /run/secrets/config-env-work-keys.json && test -r "$HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE"'
 docker exec "hiops-web-$source_instance" sh -ec 'test "$HIOPS_DATABASE_URL_FILE" = /run/secrets/db.url && test "$HIOPS_SECURITY_CREDENTIAL_KEY_FILE" = /run/secrets/credential.key && test "$HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE" = /run/secrets/admin.password'
 echo 'PASS local launcher passed only allowed HIOPS_ settings and mounted *_FILE secrets read-only'

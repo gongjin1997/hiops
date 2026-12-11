@@ -15,8 +15,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -24,15 +22,14 @@ import (
 const DefaultConfigPath = "/etc/hiops/hiops.yaml"
 
 type Config struct {
-	Server     ServerConfig     `yaml:"server"`
-	Database   DatabaseConfig   `yaml:"database"`
-	Security   SecurityConfig   `yaml:"security"`
-	Agent      AgentConfig      `yaml:"agent"`
-	Delivery   DeliveryConfig   `yaml:"delivery"`
-	Software   SoftwareConfig   `yaml:"software"`
-	Audit      AuditConfig      `yaml:"audit"`
-	Upgrade    UpgradeConfig    `yaml:"upgrade"`
-	Transition TransitionConfig `yaml:"transition"`
+	Server   ServerConfig   `yaml:"server"`
+	Database DatabaseConfig `yaml:"database"`
+	Security SecurityConfig `yaml:"security"`
+	Agent    AgentConfig    `yaml:"agent"`
+	Delivery DeliveryConfig `yaml:"delivery"`
+	Software SoftwareConfig `yaml:"software"`
+	Audit    AuditConfig    `yaml:"audit"`
+	Upgrade  UpgradeConfig  `yaml:"upgrade"`
 }
 
 type ServerConfig struct {
@@ -104,20 +101,6 @@ type UpgradeConfig struct {
 	StateDir string `yaml:"state_dir"`
 	Dir      string `yaml:"dir"`
 	Digest   string `yaml:"digest"`
-}
-
-// TransitionConfig carries remaining installation/stack-ops transition settings
-// removed after P4-12 and P4-14. All connection, registry, delivery-storage, and
-// upstream settings moved to database tables (env_integrations, gateway_upstreams,
-// environment_registry) in P4-13.
-type TransitionConfig struct {
-	// Stack status & stack ops command registrations (imported & removed in P4-14)
-	StackStatusRegistrations string `yaml:"stack_status_registrations"`
-	StackOpsCommands         string `yaml:"stack_ops_commands"`
-
-	// Installed environment and application identifier (removed in P4-12/P4-14)
-	InstalledEnvironment string `yaml:"installed_environment"`
-	InstalledAppID       string `yaml:"installed_app_id"`
 }
 
 // Secrets holds secret values loaded exclusively from *_FILE paths.
@@ -201,6 +184,10 @@ var movedSystemSettingEnvHints = map[string]string{
 	"HIOPS_TRANSITION_IMPORT_PATH_KEYWORD":                   "配置项 transition.import_path_keyword 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
 	"HIOPS_TRANSITION_IMPORT_DAY_COUNT":                      "配置项 transition.import_day_count 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
 	"HIOPS_TRANSITION_UPSTREAMS":                             "连接配置 transition.upstreams 已迁入数据库（P4-13），请前往“接口管理 › 接口路由 › 上游服务”或“系统管理 › 集成配置 › 上游服务模板”维护",
+	"HIOPS_TRANSITION_STACK_STATUS_REGISTRATIONS":            "过渡配置 transition.stack_status_registrations 已在 P4-14 移除，请使用 hiops migrate --upgrade-from-previous 导入后在部署模板“堆栈运维”页签维护",
+	"HIOPS_TRANSITION_STACK_OPS_COMMANDS":                    "过渡配置 transition.stack_ops_commands 已在 P4-14 移除，请使用 hiops migrate --upgrade-from-previous 导入后在部署模板“堆栈运维”页签维护",
+	"HIOPS_TRANSITION_INSTALLED_ENVIRONMENT":                 "过渡配置 transition.installed_environment 已在 P4-14 移除；旧实例升级请通过 hiops migrate --upgrade-from-previous --installed-env 指定",
+	"HIOPS_TRANSITION_INSTALLED_APP_ID":                      "过渡配置 transition.installed_app_id 已在 P4-14 移除；旧实例升级请通过 hiops migrate --upgrade-from-previous --installed-app-id 指定",
 }
 
 var movedSystemSettingYAMLHints = map[string]map[string]string{
@@ -256,6 +243,10 @@ var movedSystemSettingYAMLHints = map[string]map[string]string{
 		"import_path_keyword":                   "配置项 transition.import_path_keyword 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
 		"import_day_count":                      "配置项 transition.import_day_count 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
 		"upstreams":                             "连接配置 transition.upstreams 已迁入数据库（P4-13），请前往“接口管理 › 接口路由 › 上游服务”或“系统管理 › 集成配置 › 上游服务模板”维护",
+		"stack_status_registrations":            "过渡配置 transition.stack_status_registrations 已在 P4-14 移除，请使用 hiops migrate --upgrade-from-previous 导入后在部署模板“堆栈运维”页签维护",
+		"stack_ops_commands":                    "过渡配置 transition.stack_ops_commands 已在 P4-14 移除，请使用 hiops migrate --upgrade-from-previous 导入后在部署模板“堆栈运维”页签维护",
+		"installed_environment":                 "过渡配置 transition.installed_environment 已在 P4-14 移除；旧实例升级请通过 hiops migrate --upgrade-from-previous --installed-env 指定",
+		"installed_app_id":                      "过渡配置 transition.installed_app_id 已在 P4-14 移除；旧实例升级请通过 hiops migrate --upgrade-from-previous --installed-app-id 指定",
 	},
 }
 
@@ -327,12 +318,6 @@ var knownEnvVars = map[string]bool{
 	"HIOPS_UPGRADE_STATE_DIR": true,
 	"HIOPS_UPGRADE_DIR":       true,
 	"HIOPS_UPGRADE_DIGEST":    true,
-
-	// transition (remaining until P4-12 / P4-14)
-	"HIOPS_TRANSITION_STACK_STATUS_REGISTRATIONS": true,
-	"HIOPS_TRANSITION_STACK_OPS_COMMANDS":         true,
-	"HIOPS_TRANSITION_INSTALLED_ENVIRONMENT":      true,
-	"HIOPS_TRANSITION_INSTALLED_APP_ID":           true,
 
 	// script runtime helper variable (non-config)
 	"HIOPS_BUILTIN_SECRET_PASS": true,
@@ -598,12 +583,6 @@ func applyEnvOverrides(cfg *Config, env map[string]string) error {
 	setString("HIOPS_UPGRADE_DIR", &cfg.Upgrade.Dir)
 	setString("HIOPS_UPGRADE_DIGEST", &cfg.Upgrade.Digest)
 
-	// transition
-	setString("HIOPS_TRANSITION_STACK_STATUS_REGISTRATIONS", &cfg.Transition.StackStatusRegistrations)
-	setString("HIOPS_TRANSITION_STACK_OPS_COMMANDS", &cfg.Transition.StackOpsCommands)
-	setString("HIOPS_TRANSITION_INSTALLED_ENVIRONMENT", &cfg.Transition.InstalledEnvironment)
-	setString("HIOPS_TRANSITION_INSTALLED_APP_ID", &cfg.Transition.InstalledAppID)
-
 	return nil
 }
 
@@ -776,54 +755,6 @@ func Validate(cfg Config, s Secrets) error {
 	if state := strings.TrimSpace(cfg.Upgrade.StateDir); state != "" && !filepath.IsAbs(state) {
 		return errors.New("HIOPS_UPGRADE_STATE_DIR 必须为绝对路径")
 	}
-
-	// transition validation
-	if err := validateTransition(cfg.Transition); err != nil {
-		return err
-	}
-	return nil
-}
-
-func validateTransition(t TransitionConfig) error {
-	if strings.TrimSpace(t.StackStatusRegistrations) != "" {
-		if err := validateSingleJSONArray("transition.stack_status_registrations", t.StackStatusRegistrations); err != nil {
-			return err
-		}
-	}
-	if strings.TrimSpace(t.StackOpsCommands) != "" {
-		if err := validateSingleJSONArray("transition.stack_ops_commands", t.StackOpsCommands); err != nil {
-			return err
-		}
-	}
-	if err := validateTransitionID("transition.installed_environment", t.InstalledEnvironment); err != nil {
-		return err
-	}
-	if err := validateTransitionID("transition.installed_app_id", t.InstalledAppID); err != nil {
-		return err
-	}
-	return nil
-}
-
-func validateTransitionID(name, value string) error {
-	if value == "" {
-		return nil
-	}
-	if !utf8.ValidString(value) || strings.TrimSpace(value) != value || len(value) > 128 || strings.ContainsFunc(value, unicode.IsControl) {
-		return fmt.Errorf("%s 格式无效", name)
-	}
-	return nil
-}
-
-func validateSingleJSONArray(label, raw string) error {
-	dec := json.NewDecoder(strings.NewReader(raw))
-	var parsed []any
-	if err := dec.Decode(&parsed); err != nil || parsed == nil {
-		return fmt.Errorf("%s 必须为合法 JSON 数组", label)
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		return fmt.Errorf("%s 必须为单个 JSON 数组", label)
-	}
 	return nil
 }
 
@@ -877,13 +808,6 @@ func fileStatus(path, value string) string {
 	return "未配置"
 }
 
-func configuredStatus(active bool) string {
-	if active {
-		return "已配置"
-	}
-	return "未配置"
-}
-
 func textOrUnset(v string) string {
 	if strings.TrimSpace(v) == "" {
 		return "(未配置)"
@@ -897,7 +821,6 @@ func (c Config) Summary(s Secrets) string {
 	if alg == "" {
 		alg = "aes"
 	}
-	t := c.Transition
 	var b strings.Builder
 	b.WriteString("Hand Infra OPS 启动配置摘要（不含密钥；运行设置见系统管理 › 集成配置）:\n")
 	fmt.Fprintf(&b, "  server.listen=%s server.lan_ip=%s server.secure_cookie=%t server.agent_binary=%s\n",
@@ -918,11 +841,6 @@ func (c Config) Summary(s Secrets) string {
 		auditKeySummary(c.Audit.HMACKeyFile, s.AuditHMACKey), c.Audit.GMHMACEnabled, auditKeySummary(c.Audit.GMHMACKeyFile, s.AuditGMHMACKey))
 	fmt.Fprintf(&b, "  upgrade.state_dir=%s upgrade.dir=%s upgrade.digest=%s\n",
 		textOrUnset(c.Upgrade.StateDir), textOrUnset(c.Upgrade.Dir), textOrUnset(c.Upgrade.Digest))
-	fmt.Fprintf(&b, "  transition.stack_status_registrations=%s transition.stack_ops_commands=%s transition.installed_environment=%s transition.installed_app_id=%s\n",
-		configuredStatus(strings.TrimSpace(t.StackStatusRegistrations) != ""),
-		configuredStatus(strings.TrimSpace(t.StackOpsCommands) != ""),
-		configuredStatus(strings.TrimSpace(t.InstalledEnvironment) != ""),
-		configuredStatus(strings.TrimSpace(t.InstalledAppID) != ""))
 	for _, w := range c.Warnings(s) {
 		fmt.Fprintf(&b, "  [警告] %s\n", w)
 	}
@@ -934,9 +852,6 @@ func (c Config) Warnings(s Secrets) []string {
 	var warnings []string
 	if strings.TrimSpace(s.AuditHMACKey) == "" && (!c.Audit.GMHMACEnabled || strings.TrimSpace(s.AuditGMHMACKey) == "") {
 		warnings = append(warnings, "未配置 audit.hmac_key_file（或国密 HMAC 密钥），新写入的审计记录将标记为“未签名”")
-	}
-	if strings.TrimSpace(c.Transition.StackOpsCommands) != "" {
-		warnings = append(warnings, "transition.stack_ops_commands 已迁至部署模板“堆栈运维”页签维护，当前运行不再读取该配置；请使用 hiops migrate --upgrade-from-previous 导入数据库")
 	}
 	return warnings
 }

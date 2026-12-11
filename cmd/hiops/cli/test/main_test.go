@@ -82,7 +82,7 @@ func TestAdminConfigCheckOutputsRedactedSummary(t *testing.T) {
 	sm4File := writeTempSecret(t, "sm4.key", strings.Repeat("b2", 16))
 	gmFile := writeTempSecret(t, "gm.key", "secret-gm-key-value")
 	yamlPath := filepath.Join(t.TempDir(), "hiops.yaml")
-	body := "server:\n  listen: \"127.0.0.1:18888\"\n  secure_cookie: true\ndatabase:\n  url_file: \"" + dbFile + "\"\nsecurity:\n  credential_key_file: \"" + credFile + "\"\n  sm4_work_key_file: \"" + sm4File + "\"\n  encrypt_algorithm: \"sm4\"\naudit:\n  gm_hmac_enabled: true\n  gm_hmac_key_file: \"" + gmFile + "\"\ntransition:\n  installed_environment: \"main\"\n"
+	body := "server:\n  listen: \"127.0.0.1:18888\"\n  secure_cookie: true\ndatabase:\n  url_file: \"" + dbFile + "\"\nsecurity:\n  credential_key_file: \"" + credFile + "\"\n  sm4_work_key_file: \"" + sm4File + "\"\n  encrypt_algorithm: \"sm4\"\naudit:\n  gm_hmac_enabled: true\n  gm_hmac_key_file: \"" + gmFile + "\"\n"
 	if err := os.WriteFile(yamlPath, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,6 @@ func TestAdminConfigCheckOutputsRedactedSummary(t *testing.T) {
 		"Hand Infra OPS 启动配置摘要",
 		"127.0.0.1:18888",
 		"audit.gm_hmac_enabled=true",
-		"transition.installed_environment=已配置",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("summary missing %q:\n%s", want, text)

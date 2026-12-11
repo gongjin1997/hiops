@@ -355,10 +355,7 @@ func TestDBAPICallRulesSendAPIThroughYAML(t *testing.T) {
 	}))
 	defer apiSrv.Close()
 
-	extraYAML := `transition:
-  installed_app_id: "main"
-`
-	srv, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, extraYAML)
+	srv, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, "")
 
 	// 1. Saving a sendAPI template before configuring a matching DB rule must fail immediately.
 	unmatchedOut := doJSON(t, client, http.MethodPost, httpSrv.URL+contract.Prefix+"/save", map[string]any{
@@ -567,90 +564,53 @@ func TestDBIntegrationUpstreamsGatewayForwardLiveWithoutYAMLTransition(t *testin
 	}
 }
 
-func TestTransitionConfigInstalledEnvironmentAndAppIDThroughYAML(t *testing.T) {
-	db, scopedDSN := openIsolatedTestDB(t)
+func TestRemovedTransitionSectionRejectedAndUpgradeCLIRuns(t *testing.T) {
+	_, scopedDSN := openIsolatedTestDB(t)
+	dir := t.TempDir()
+	dbURLFile := writeTempSecret(t, "db.url", scopedDSN)
+	credKeyFile := writeTempSecret(t, "cred.key", strings.Repeat("5a", 32))
 
-	extraYAML := `transition:
+	// 1. Any remaining transition.* YAML key MUST be rejected with guidance to hiops migrate --upgrade-from-previous (P4-14).
+	badYAML := filepath.Join(dir, "bad.yaml")
+	if err := os.WriteFile(badYAML, []byte(fmt.Sprintf(`database:
+  url_file: %q
+security:
+  credential_key_file: %q
+transition:
   installed_environment: "custom-prod"
-  installed_app_id: "custom-app-42"
-`
-	_, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, extraYAML)
-
-	// Register the non-default installed environment and grant admin membership.
-	if _, err := db.Exec(`INSERT INTO env_environments(id,name) VALUES('custom-prod','定制生产环境')`); err != nil {
+`, dbURLFile, credKeyFile)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by)
-SELECT 'bind-custom-prod-admin','user','initial-admin',id,'environment','custom-prod','','test' FROM iam_roles WHERE code='env_admin'`); err != nil {
-		t.Fatal(err)
-	}
-	// Select custom-prod as active environment.
-	doJSON(t, client, http.MethodPost, httpSrv.URL+"/api/v1/session/environment", map[string]any{
-		"environmentId": "custom-prod",
-	}, http.StatusOK)
-
-	// Verify /api/v1/ui/header/apps maps custom-prod to installed_app_id=custom-app-42 (not main).
-	resp, err := client.Get(httpSrv.URL + "/api/v1/ui/header/apps")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("header apps status=%d", resp.StatusCode)
-	}
-	var apps []struct {
-		ID   string `json:"appId"`
-		Name string `json:"appName"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&apps); err != nil {
-		t.Fatal(err)
-	}
-	foundCustom := false
-	for _, a := range apps {
-		if a.Name == "定制生产环境" && a.ID == "custom-app-42" {
-			foundCustom = true
-		}
-		if a.Name == "默认环境" && a.ID == "custom-app-42" {
-			t.Fatalf("default main environment unexpectedly received custom app id: %+v", apps)
-		}
-	}
-	if !foundCustom {
-		t.Fatalf("expected custom-prod to map to custom-app-42, got: %+v", apps)
+	if _, _, err := conf.Load(badYAML, nil); err == nil || !strings.Contains(err.Error(), "hiops migrate --upgrade-from-previous") {
+		t.Fatalf("expected removed transition.installed_environment to fail with upgrade CLI hint, got: %v", err)
 	}
 
-	// Verify write lands under installed_app_id="custom-app-42" in the installed environment and query returns it.
-	saveOut := doJSON(t, client, http.MethodPost, httpSrv.URL+contract.Prefix+"/save", map[string]any{
-		"amName":    "CustomInstalledEnvModel",
-		"amVersion": "1.0",
-		"amType":    "app",
-		"share":     "N",
-		"steps":     []map[string]any{{"stepType": "startStep", "stepName": "start"}},
-	}, http.StatusOK)
-	if saveOut["code"] != "200" {
-		t.Fatalf("save template under custom installed env failed: %+v", saveOut)
+	// 2. Clean hiops.yaml + `hiops migrate --upgrade-from-previous --backup-dir ...` succeeds via CLI.
+	goodYAML := filepath.Join(dir, "hiops.yaml")
+	if err := os.WriteFile(goodYAML, []byte(fmt.Sprintf(`database:
+  url_file: %q
+security:
+  credential_key_file: %q
+`, dbURLFile, credKeyFile)), 0600); err != nil {
+		t.Fatal(err)
 	}
-	modelID, _ := saveOut["data"].(string)
-	queryOut := doJSON(t, client, http.MethodPost, httpSrv.URL+contract.Prefix+"/query", map[string]any{
-		"amName": "CustomInstalledEnvModel",
-	}, http.StatusOK)
-	rows, _ := queryOut["data"].([]any)
-	if len(rows) != 1 {
-		t.Fatalf("expected 1 template under custom-prod, got: %+v", queryOut)
+	backupDir := filepath.Join(dir, "upgrade-backup")
+	var out bytes.Buffer
+	if err := run([]string{
+		"migrate",
+		"--config", goodYAML,
+		"--upgrade-from-previous",
+		"--backup-dir", backupDir,
+	}, &out); err != nil {
+		t.Fatalf("hiops migrate --upgrade-from-previous failed: %v\nout=%s", err, out.String())
 	}
-	rowObj, _ := rows[0].(map[string]any)
-	if rowObj["amId"] != modelID || rowObj["appId"] != "custom-app-42" {
-		t.Fatalf("expected template id=%s appId=custom-app-42, got: %+v", modelID, rowObj)
+	if !strings.Contains(out.String(), "升级迁移已完成") {
+		t.Fatalf("unexpected CLI output: %s", out.String())
 	}
-
-	// Switch to default "main" environment (not the configured installed environment) and verify it does not see custom-app-42's template.
-	doJSON(t, client, http.MethodPost, httpSrv.URL+"/api/v1/session/environment", map[string]any{
-		"environmentId": "main",
-	}, http.StatusOK)
-	mainQuery := doJSON(t, client, http.MethodPost, httpSrv.URL+contract.Prefix+"/query", map[string]any{
-		"amName": "CustomInstalledEnvModel",
-	}, http.StatusOK)
-	mainRows, _ := mainQuery["data"].([]any)
-	if len(mainRows) != 0 {
-		t.Fatalf("main environment unexpectedly saw custom-prod template: %+v", mainQuery)
+	if _, err := os.Stat(filepath.Join(backupDir, "upgrade-report.json")); err != nil {
+		t.Fatalf("missing upgrade-report.json: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(backupDir, "upgrade-report.html")); err != nil {
+		t.Fatalf("missing upgrade-report.html: %v", err)
 	}
 }

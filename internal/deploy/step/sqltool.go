@@ -459,7 +459,6 @@ func executeSQLTool(ctx context.Context, req *contract.SQLToolRequest) (string, 
 		Script:           req.SQLContent,
 		Statements:       stmts,
 		Force:            req.ForceExecute,
-		LegacyReadTable:  "sql_version", // removed in P4-14 along with pending-renames setting
 		LockTimeout:      time.Duration(req.LockTimeoutSeconds) * time.Second,
 		StatementTimeout: time.Duration(req.StatementTimeoutSeconds) * time.Second,
 	})
