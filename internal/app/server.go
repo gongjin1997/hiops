@@ -1057,6 +1057,12 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	m := http.NewServeMux()
 	iamSvc := s.IAMService()
 	s.routes = httpx.NewRouteRegistry(legacyAPIV1Prefix, iamSvc.AuthorizeMiddleware)
+	s.routes.SetIdempotency(s.DB, httpx.DefaultIdempotencyTTL, func(r *http.Request) string {
+		if actor, err := iamSvc.SessionActor(r); err == nil && actor.ID != "" {
+			return actor.ID
+		}
+		return httpx.ClientIPKey(r)
+	})
 	iamSvc.Routes = s.routes
 	iamSvc.ActiveEnvironment = func(r *http.Request, actorID string) (string, error) {
 		env, err := s.EnvironmentService().BusinessEnvironment(r, actorID)

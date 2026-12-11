@@ -1,10 +1,12 @@
 package httpx
 
 import (
+	"database/sql"
 	"fmt"
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 // ScopeKind describes how a /api/v1 route resolves its authorization scope.
@@ -58,11 +60,15 @@ func (s RouteSpec) EffectivePermissions() []string {
 // RouteAuthorizer wraps a route handler to enforce the declared RouteSpec.
 type RouteAuthorizer func(spec RouteSpec, next http.HandlerFunc) http.HandlerFunc
 
-// RouteRegistry records every declared /api/v1 route and applies unified authorization middleware.
+// RouteRegistry records every declared /api/v1 route and applies unified authorization
+// and optional idempotency middleware.
 type RouteRegistry struct {
 	mu           sync.Mutex
 	legacyPrefix string
 	authorizer   RouteAuthorizer
+	idemDB       *sql.DB
+	idemTTL      time.Duration
+	idemScope    func(*http.Request) string
 	specs        []RouteSpec
 	legacySpecs  []RouteSpec
 }
@@ -74,6 +80,19 @@ func NewRouteRegistry(legacyPrefix string, authorizer RouteAuthorizer) *RouteReg
 		legacyPrefix: legacyPrefix,
 		authorizer:   authorizer,
 	}
+}
+
+// SetIdempotency enables automatic DB-backed Idempotency-Key replay/conflict enforcement
+// for any /api/v1 route registered with spec.Idempotent=true.
+func (r *RouteRegistry) SetIdempotency(db *sql.DB, ttl time.Duration, actorScope func(*http.Request) string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.idemDB = db
+	r.idemTTL = ttl
+	r.idemScope = actorScope
 }
 
 func validateRouteSpec(kind string, spec RouteSpec) {
@@ -100,7 +119,11 @@ func RegisterAPI(m *http.ServeMux, reg *RouteRegistry, legacyPrefix string, spec
 	if reg != nil {
 		reg.mu.Lock()
 		reg.specs = append(reg.specs, spec)
+		idemDB, idemTTL, idemScope := reg.idemDB, reg.idemTTL, reg.idemScope
 		reg.mu.Unlock()
+		if spec.Idempotent && idemDB != nil {
+			h = IdempotencyMiddleware(idemDB, idemTTL, false, idemScope, h)
+		}
 		if reg.authorizer != nil {
 			h = reg.authorizer(spec, h)
 		}

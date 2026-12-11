@@ -209,6 +209,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 142, Name: "交付工程部署超时可配、待核对状态与逐条错误隔离列", DDL: engineering.ReliabilitySchema, PerEnvironment: true},
 		{Version: 143, Name: "授权收口至 iam_bindings 单源、创建升级遗留表并将 iam_memberships 转为只读视图", DDL: iam.SingleSourceAuthzSchema, PerEnvironment: false},
 		{Version: 144, Name: "升级遗留扩展与断点表", DDL: upgrade.UpgradeLeftoversSchema, PerEnvironment: false},
+		{Version: 145, Name: "接口幂等键存储表", DDL: httpx.IdempotencySchema, PerEnvironment: false},
 	}
 }
 
