@@ -16,6 +16,7 @@ import (
 	"hiops/internal/delivery/kitting"
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/preparation"
+	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/specification"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/wire"
@@ -215,6 +216,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 145, Name: "接口幂等键存储表", DDL: httpx.IdempotencySchema, PerEnvironment: false},
 		{Version: 146, Name: "统一执行内核（执行、步骤、目标、尝试、事件流与服务实例目标锁）", DDL: execution.Schema, PerEnvironment: false},
 		{Version: 147, Name: "产品版本库（清单第2版、服务、参数定义、脚本与版本审批、制品）", DDL: version.Schema, PerEnvironment: false},
+		{Version: 148, Name: "现场部署规划、证书提醒、部署前预检与现网台账", DDL: site.Schema, PerEnvironment: false},
 	}
 }
 

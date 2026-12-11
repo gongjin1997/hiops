@@ -1,0 +1,489 @@
+package site
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	auditpkg "hiops/internal/audit"
+	"hiops/internal/delivery/version"
+	"hiops/internal/httpx"
+	"hiops/internal/keyring"
+	"hiops/internal/store"
+)
+
+// Options configures the Site Planning, Precheck, and Live Inventory service (P5-17).
+type Options struct {
+	DB                *sql.DB
+	CredentialKey     string
+	VersionService    *version.Service
+	Routes            *httpx.RouteRegistry
+	LegacyAPIV1Prefix string
+	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	OpenEnvDB         func(ctx context.Context, envID string) (*sql.DB, string, error)
+	// Optional hook to inspect live file SHA-256 and process status on a host during drift checks.
+	InspectHostFiles func(ctx context.Context, envID, targetKey string, paths []string) (fileDigests map[string]string, runningProcs []string, err error)
+}
+
+// Service owns environment deployment planning, prechecks, certificates, and live inventory ledger.
+type Service struct {
+	DB                *sql.DB
+	CredentialKey     string
+	VersionService    *version.Service
+	Routes            *httpx.RouteRegistry
+	LegacyAPIV1Prefix string
+	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	OpenEnvDB         func(ctx context.Context, envID string) (*sql.DB, string, error)
+	InspectHostFiles  func(ctx context.Context, envID, targetKey string, paths []string) (map[string]string, []string, error)
+}
+
+// NewService creates a Site Service instance.
+func NewService(opts Options) *Service {
+	return &Service{
+		DB:                opts.DB,
+		CredentialKey:     opts.CredentialKey,
+		VersionService:    opts.VersionService,
+		Routes:            opts.Routes,
+		LegacyAPIV1Prefix: opts.LegacyAPIV1Prefix,
+		ProjectAuth:       opts.ProjectAuth,
+		OpenEnvDB:         opts.OpenEnvDB,
+		InspectHostFiles:  opts.InspectHostFiles,
+	}
+}
+
+// ValidateParamValues checks env/service parameter values against a ProductVersion's
+// Manifest v2 parameter definitions (required keys + type constraints).
+func ValidateParamValues(defs []version.ParamDefinition, values map[string]string) []string {
+	var errs []string
+	for _, d := range defs {
+		k := paramLookupKey(d.Scope, d.Service, d.Key)
+		val, exists := values[k]
+		if !exists || strings.TrimSpace(val) == "" {
+			if strings.TrimSpace(d.DefaultValue) != "" {
+				val = d.DefaultValue
+			} else if d.Required {
+				errs = append(errs, fmt.Sprintf("缺少必填参数 %s（作用域 %s）", d.Key, d.Scope))
+				continue
+			} else {
+				continue
+			}
+		}
+		v := strings.TrimSpace(val)
+		switch strings.ToLower(strings.TrimSpace(d.Type)) {
+		case "int", "integer":
+			if _, err := strconv.ParseInt(v, 10, 64); err != nil {
+				errs = append(errs, fmt.Sprintf("参数 %s 类型不符：需要整数（int），实际值 %q", d.Key, v))
+			}
+		case "bool", "boolean":
+			if v != "true" && v != "false" && v != "1" && v != "0" {
+				errs = append(errs, fmt.Sprintf("参数 %s 类型不符：需要布尔值（bool），实际值 %q", d.Key, v))
+			}
+		case "jdbc":
+			lv := strings.ToLower(v)
+			if !strings.HasPrefix(lv, "jdbc:postgresql://") && !strings.HasPrefix(lv, "postgres://") && !strings.HasPrefix(lv, "postgresql://") {
+				errs = append(errs, fmt.Sprintf("参数 %s 类型不符：需要合法的 PostgreSQL 连接串（jdbc）", d.Key))
+			}
+		}
+	}
+	return errs
+}
+
+func paramLookupKey(scope, service, key string) string {
+	if scope != "service" {
+		scope = "environment"
+		service = ""
+	}
+	return scope + "|" + strings.TrimSpace(service) + "|" + strings.TrimSpace(key)
+}
+
+const sealedParamPrefix = "sealed:"
+
+func (s *Service) encryptSecret(owner, plain string) (string, error) {
+	if plain == "" || strings.TrimSpace(s.CredentialKey) == "" {
+		return plain, nil
+	}
+	sealed, err := keyring.SealCredential(s.CredentialKey, owner, plain)
+	if err != nil {
+		return "", err
+	}
+	return sealedParamPrefix + base64.StdEncoding.EncodeToString(sealed), nil
+}
+
+func (s *Service) decryptSecret(owner, raw string) (string, error) {
+	if raw == "" || strings.TrimSpace(s.CredentialKey) == "" || !strings.HasPrefix(raw, sealedParamPrefix) {
+		return raw, nil
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(raw, sealedParamPrefix))
+	if err != nil {
+		return "", err
+	}
+	return keyring.OpenCredential(s.CredentialKey, owner, decoded)
+}
+
+// SaveSitePlan validates and persists service->host bindings and typed parameter values for an environment.
+func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRequest, actorID, actorName, actorType string) (SitePlanView, error) {
+	req.Product = strings.TrimSpace(req.Product)
+	var pv *version.ProductVersion
+	if strings.TrimSpace(req.VersionID) != "" && s.VersionService != nil {
+		loaded, err := s.VersionService.GetVersion(ctx, req.VersionID)
+		if err != nil {
+			return SitePlanView{}, fmt.Errorf("指定的产品版本不存在: %w", err)
+		}
+		pv = &loaded
+		if req.Product == "" {
+			req.Product = loaded.Product
+		}
+	}
+	if req.Product == "" {
+		return SitePlanView{}, errors.New("缺少产品标识 product 或 versionId")
+	}
+
+	// Build sensitive flag lookup from ProductVersion definitions when present.
+	sensitiveByKey := map[string]bool{}
+	if pv != nil {
+		for _, d := range pv.Parameters {
+			if d.Sensitive || strings.EqualFold(d.Type, "secret") {
+				sensitiveByKey[paramLookupKey(d.Scope, d.Service, d.Key)] = true
+			}
+		}
+	}
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return SitePlanView{}, err
+	}
+	defer tx.Rollback()
+
+	for _, b := range req.Bindings {
+		b.ServiceName = strings.TrimSpace(b.ServiceName)
+		if b.ServiceName == "" {
+			return SitePlanView{}, errors.New("服务绑定缺少 serviceName")
+		}
+		if b.TargetEnvironment == "" {
+			b.TargetEnvironment = "staging"
+		}
+		if b.Replicas <= 0 {
+			if len(b.Hosts) > 0 {
+				b.Replicas = len(b.Hosts)
+			} else {
+				b.Replicas = 1
+			}
+		}
+		hostsJSON, _ := json.Marshal(b.Hosts)
+		if len(b.Hosts) == 0 {
+			hostsJSON = []byte("[]")
+		}
+		specJSON, _ := json.Marshal(b.Spec)
+		if len(b.Spec) == 0 {
+			specJSON = []byte("{}")
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_site_service_bindings(
+ id, env_id, product, service_name, target_environment, hosts, dynamic_group_id, replicas, spec, port, work_path, updated_by, updated_at
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now())
+ON CONFLICT(env_id, product, service_name) DO UPDATE SET
+ target_environment=EXCLUDED.target_environment, hosts=EXCLUDED.hosts, dynamic_group_id=EXCLUDED.dynamic_group_id,
+ replicas=EXCLUDED.replicas, spec=EXCLUDED.spec, port=EXCLUDED.port, work_path=EXCLUDED.work_path,
+ updated_by=EXCLUDED.updated_by, updated_at=now()`,
+			store.UID(), envID, req.Product, b.ServiceName, b.TargetEnvironment, hostsJSON, strings.TrimSpace(b.DynamicGroupID),
+			b.Replicas, specJSON, b.Port, strings.TrimSpace(b.WorkPath), actorID,
+		); err != nil {
+			return SitePlanView{}, err
+		}
+	}
+
+	for _, p := range req.Parameters {
+		p.Key = strings.TrimSpace(p.Key)
+		if p.Key == "" {
+			return SitePlanView{}, errors.New("参数取值缺少 key")
+		}
+		scope := p.Scope
+		if scope != "service" {
+			scope = "environment"
+			p.Service = ""
+		} else {
+			p.Service = strings.TrimSpace(p.Service)
+		}
+		isSens := p.Sensitive || sensitiveByKey[paramLookupKey(scope, p.Service, p.Key)]
+		storedVal := p.Value
+		if isSens && storedVal != "" {
+			enc, eerr := s.encryptSecret(envID+":"+req.Product+":"+p.Key, storedVal)
+			if eerr != nil {
+				return SitePlanView{}, fmt.Errorf("加密密文参数 %s 失败: %w", p.Key, eerr)
+			}
+			storedVal = enc
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_site_param_values(
+ id, env_id, product, scope, service_name, param_key, value_text, sensitive, updated_by, updated_at
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,now())
+ON CONFLICT(env_id, product, scope, service_name, param_key) DO UPDATE SET
+ value_text=EXCLUDED.value_text, sensitive=EXCLUDED.sensitive, updated_by=EXCLUDED.updated_by, updated_at=now()`,
+			store.UID(), envID, req.Product, scope, p.Service, p.Key, storedVal, isSens, actorID,
+		); err != nil {
+			return SitePlanView{}, err
+		}
+	}
+
+	// Validate combined stored parameters against Manifest v2 parameter definitions inside tx so invalid values roll back cleanly!
+	if pv != nil {
+		plainMap, perr := s.loadPlainParamMapTx(ctx, tx, envID, req.Product)
+		if perr != nil {
+			return SitePlanView{}, perr
+		}
+		if errs := ValidateParamValues(pv.Parameters, plainMap); len(errs) > 0 {
+			return SitePlanView{}, fmt.Errorf("参数校验不通过：%s", strings.Join(errs, "；"))
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return SitePlanView{}, err
+	}
+	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "site.plan.save", req.Product, map[string]any{
+		"product":   req.Product,
+		"versionId": req.VersionID,
+		"bindings":  len(req.Bindings),
+		"params":    len(req.Parameters),
+	})
+	return s.GetSitePlan(ctx, envID, req.Product, req.VersionID)
+}
+
+func (s *Service) loadPlainParamMapTx(ctx context.Context, tx *sql.Tx, envID, product string) (map[string]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT scope, service_name, param_key, value_text, sensitive
+FROM delivery_site_param_values WHERE env_id=$1 AND product=$2`, envID, product)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var sc, svc, key, val string
+		var sens bool
+		if err := rows.Scan(&sc, &svc, &key, &val, &sens); err != nil {
+			return nil, err
+		}
+		if sens && val != "" {
+			if dec, derr := s.decryptSecret(envID+":"+product+":"+key, val); derr == nil {
+				val = dec
+			}
+		}
+		out[paramLookupKey(sc, svc, key)] = val
+	}
+	return out, rows.Err()
+}
+
+// LoadPlainParamValues loads decrypted parameter values (for execution/precheck only, never serialized directly to HTTP).
+func (s *Service) LoadPlainParamValues(ctx context.Context, envID, product string) (map[string]string, string, error) {
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, "", err
+	}
+	defer tx.Rollback()
+	vals, err := s.loadPlainParamMapTx(ctx, tx, envID, product)
+	if err != nil {
+		return nil, "", err
+	}
+	// Deterministic snapshot digest (SHA-256 over sorted key=value pairs).
+	keys := make([]string, 0, len(vals))
+	for k := range vals {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	h := sha256.New()
+	for _, k := range keys {
+		_, _ = h.Write([]byte(k + "=" + vals[k] + "\n"))
+	}
+	return vals, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// GetSitePlan reads the current deployment plan (bindings, redacted parameters, auto-generated host params, certificates).
+func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID string) (SitePlanView, error) {
+	if product == "" && versionID != "" && s.VersionService != nil {
+		if pv, err := s.VersionService.GetVersion(ctx, versionID); err == nil {
+			product = pv.Product
+		}
+	}
+	view := SitePlanView{
+		EnvID:              envID,
+		Product:            product,
+		VersionID:          versionID,
+		Bindings:           []ServiceBinding{},
+		Parameters:         []ParamValueView{},
+		GeneratedHostParam: map[string]any{},
+		Certificates:       []SiteCertificate{},
+	}
+
+	bRows, err := s.DB.QueryContext(ctx, `SELECT id, env_id, product, service_name, target_environment, hosts, dynamic_group_id, replicas, spec, port, work_path, updated_by, updated_at
+FROM delivery_site_service_bindings WHERE env_id=$1 AND ($2='' OR product=$2) ORDER BY service_name`, envID, product)
+	if err != nil {
+		return SitePlanView{}, err
+	}
+	for bRows.Next() {
+		var b ServiceBinding
+		var hostsRaw, specRaw []byte
+		if err := bRows.Scan(&b.ID, &b.EnvID, &b.Product, &b.ServiceName, &b.TargetEnvironment, &hostsRaw, &b.DynamicGroupID, &b.Replicas, &specRaw, &b.Port, &b.WorkPath, &b.UpdatedBy, &b.UpdatedAt); err != nil {
+			bRows.Close()
+			return SitePlanView{}, err
+		}
+		_ = json.Unmarshal(hostsRaw, &b.Hosts)
+		_ = json.Unmarshal(specRaw, &b.Spec)
+		view.Bindings = append(view.Bindings, b)
+		// Auto-generate structured host parameters from planning (方案 6.14 / P5-17).
+		paramName := strings.ToUpper(strings.ReplaceAll(b.ServiceName, "-", "_")) + "_HOSTS"
+		view.GeneratedHostParam[paramName] = b.Hosts
+	}
+	if err := bRows.Close(); err != nil {
+		return SitePlanView{}, err
+	}
+	if err := bRows.Err(); err != nil {
+		return SitePlanView{}, err
+	}
+
+	pRows, err := s.DB.QueryContext(ctx, `SELECT scope, service_name, param_key, value_text, sensitive, updated_at
+FROM delivery_site_param_values WHERE env_id=$1 AND ($2='' OR product=$2) ORDER BY scope, service_name, param_key`, envID, product)
+	if err != nil {
+		return SitePlanView{}, err
+	}
+	plainForVal := map[string]string{}
+	for pRows.Next() {
+		var sc, svc, key, val string
+		var sens bool
+		var uAt time.Time
+		if err := pRows.Scan(&sc, &svc, &key, &val, &sens, &uAt); err != nil {
+			pRows.Close()
+			return SitePlanView{}, err
+		}
+		pvItem := ParamValueView{
+			Key:       key,
+			Scope:     sc,
+			Service:   svc,
+			Sensitive: sens,
+			HasValue:  val != "",
+			UpdatedAt: uAt,
+		}
+		if !sens {
+			pvItem.Value = val
+			plainForVal[paramLookupKey(sc, svc, key)] = val
+		} else if val != "" {
+			if dec, derr := s.decryptSecret(envID+":"+product+":"+key, val); derr == nil {
+				plainForVal[paramLookupKey(sc, svc, key)] = dec
+			} else {
+				plainForVal[paramLookupKey(sc, svc, key)] = val
+			}
+		}
+		view.Parameters = append(view.Parameters, pvItem)
+	}
+	if err := pRows.Close(); err != nil {
+		return SitePlanView{}, err
+	}
+	if err := pRows.Err(); err != nil {
+		return SitePlanView{}, err
+	}
+
+	if versionID != "" && s.VersionService != nil {
+		if pv, err := s.VersionService.GetVersion(ctx, versionID); err == nil {
+			view.ValidationErrors = ValidateParamValues(pv.Parameters, plainForVal)
+		}
+	}
+
+	certs, err := s.ListCertificates(ctx, envID)
+	if err != nil {
+		return SitePlanView{}, err
+	}
+	view.Certificates = certs
+	return view, nil
+}
+
+// UpsertCertificate saves a site certificate and computes its expiry status.
+func (s *Service) UpsertCertificate(ctx context.Context, envID string, in SiteCertificate, actorID, actorName, actorType string) (SiteCertificate, error) {
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" || in.ExpiresAt.IsZero() {
+		return SiteCertificate{}, errors.New("证书名称与到期时间（expiresAt）必填")
+	}
+	id := store.UID()
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO delivery_site_certificates(id, env_id, name, service_name, subject, expires_at, updated_by, updated_at)
+VALUES($1,$2,$3,$4,$5,$6,$7,now())
+ON CONFLICT(env_id, name) DO UPDATE SET
+ service_name=EXCLUDED.service_name, subject=EXCLUDED.subject, expires_at=EXCLUDED.expires_at, updated_by=EXCLUDED.updated_by, updated_at=now()`,
+		id, envID, in.Name, strings.TrimSpace(in.ServiceName), strings.TrimSpace(in.Subject), in.ExpiresAt.UTC(), actorID,
+	); err != nil {
+		return SiteCertificate{}, err
+	}
+	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "site.certificate.upsert", in.Name, map[string]any{
+		"expiresAt": in.ExpiresAt.UTC().Format(time.RFC3339),
+	})
+	certs, err := s.ListCertificates(ctx, envID)
+	if err != nil {
+		return SiteCertificate{}, err
+	}
+	for _, c := range certs {
+		if c.Name == in.Name {
+			return c, nil
+		}
+	}
+	return in, nil
+}
+
+// ListCertificates lists all site certificates with live expiry countdown & warning status.
+func (s *Service) ListCertificates(ctx context.Context, envID string) ([]SiteCertificate, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, env_id, name, service_name, subject, expires_at, updated_by, updated_at
+FROM delivery_site_certificates WHERE env_id=$1 ORDER BY expires_at ASC, name ASC`, envID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	now := time.Now().UTC()
+	out := []SiteCertificate{}
+	for rows.Next() {
+		var c SiteCertificate
+		if err := rows.Scan(&c.ID, &c.EnvID, &c.Name, &c.ServiceName, &c.Subject, &c.ExpiresAt, &c.UpdatedBy, &c.UpdatedAt); err != nil {
+			return nil, err
+		}
+		days := int(c.ExpiresAt.Sub(now).Hours() / 24)
+		c.DaysRemaining = days
+		switch {
+		case c.ExpiresAt.Before(now):
+			c.ExpiryStatus = "expired"
+		case days <= 30:
+			c.ExpiryStatus = "expiring_soon"
+		default:
+			c.ExpiryStatus = "ok"
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (s *Service) recordEnvAudit(ctx context.Context, envID, actorID, actorName, actorType, action, resID string, detail map[string]any) {
+	if s.DB == nil {
+		return
+	}
+	if actorType == "" || actorType == store.SubjectTypePersonalToken {
+		if actorType == store.SubjectTypePersonalToken {
+			if detail == nil {
+				detail = map[string]any{}
+			}
+			detail["authSubjectType"] = store.SubjectTypePersonalToken
+		}
+		actorType = "user"
+	}
+	_ = auditpkg.RecordEnv(ctx, s.DB, auditpkg.Event{
+		ProjectID:    envID,
+		ActorType:    actorType,
+		ActorID:      actorID,
+		ActorName:    actorName,
+		Action:       action,
+		ResourceType: "site_plan",
+		ResourceID:   resID,
+		Outcome:      "success",
+		Detail:       detail,
+	})
+}

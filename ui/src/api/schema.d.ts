@@ -116,6 +116,17 @@ export interface IntegrationView {
   statusLabel?: string;
 }
 
+export interface LiveInventoryEntry {
+  envId: string;
+  previousVersion?: string;
+  runningReplicas?: number;
+  serviceName: string;
+  sourceStatus: "verified" | "inferred" | "reconciled";
+  targetKey: string;
+  targetKind?: "host" | "container";
+  version: string;
+}
+
 export interface LoginRequest {
   /** @writeOnly */
   password: string;
@@ -141,6 +152,17 @@ export interface PasswordChangeRequest {
   newPassword: string;
 }
 
+export interface PrecheckRun {
+  envId: string;
+  failedCount?: number;
+  gateSatisfied: boolean;
+  id: string;
+  passedCount?: number;
+  status: "passed" | "failed" | "waived";
+  versionId?: string;
+  waivedCount?: number;
+}
+
 export interface ProductVersion {
   createdAt: string;
   createdBy?: string;
@@ -153,6 +175,11 @@ export interface ProductVersion {
   scope: "platform" | "env_local";
   signedVerified?: boolean;
   version: string;
+}
+
+export interface SitePlanView {
+  envId: string;
+  product: string;
 }
 
 export interface UpgradeLeftoverItem {
@@ -645,6 +672,38 @@ export interface APIPaths {
   };
   "/environments/{project}/settings/parameters/{environment}/{tag}": {
     get: { operationId: "getEnvironmentsProjectSettingsParametersEnvironmentTag"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/site/certificates": {
+    get: { operationId: "getEnvironmentsProjectSiteCertificates"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsProjectSiteCertificates"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/site/inventory": {
+    get: { operationId: "getEnvironmentsProjectSiteInventory"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/site/inventory/bootstrap-inferred": {
+    post: { operationId: "postEnvironmentsProjectSiteInventoryBootstrapInferred"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/site/inventory/confirm": {
+    post: { operationId: "postEnvironmentsProjectSiteInventoryConfirm"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/site/inventory/drift-check": {
+    post: { operationId: "postEnvironmentsProjectSiteInventoryDriftCheck"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/site/inventory/running-specs": {
+    get: { operationId: "getEnvironmentsProjectSiteInventoryRunningSpecs"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/site/plan": {
+    get: { operationId: "getEnvironmentsProjectSitePlan"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsProjectSitePlan"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/site/prechecks": {
+    post: { operationId: "postEnvironmentsProjectSitePrechecks"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/site/prechecks/latest": {
+    get: { operationId: "getEnvironmentsProjectSitePrechecksLatest"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/site/prechecks/{runId}/items/{itemId}/waive": {
+    post: { operationId: "postEnvironmentsProjectSitePrechecksRunIdItemsItemIdWaive"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/software-artifacts": {
     get: { operationId: "getEnvironmentsProjectSoftwareArtifacts"; scope: "environment"; error: ErrorEnvelope };

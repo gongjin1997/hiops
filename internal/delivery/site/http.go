@@ -1,0 +1,381 @@
+package site
+
+import (
+	"database/sql"
+	"errors"
+	"net/http"
+	"strings"
+
+	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
+	"hiops/internal/openapi"
+	"hiops/internal/store"
+)
+
+func init() {
+	openapi.RegisterFragment(openapi.Fragment{
+		Name: "delivery_site",
+		Schemas: map[string]any{
+			"SitePlanView": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"envId":   map[string]any{"type": "string"},
+					"product": map[string]any{"type": "string"},
+				},
+				"required": []string{"envId", "product"},
+			},
+			"PrecheckRun": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"id":            map[string]any{"type": "string"},
+					"envId":         map[string]any{"type": "string"},
+					"versionId":     map[string]any{"type": "string"},
+					"status":        map[string]any{"type": "string", "enum": []string{PrecheckPassed, PrecheckFailed, PrecheckWaived}},
+					"gateSatisfied": map[string]any{"type": "boolean"},
+					"passedCount":   map[string]any{"type": "integer"},
+					"failedCount":   map[string]any{"type": "integer"},
+					"waivedCount":   map[string]any{"type": "integer"},
+				},
+				"required": []string{"id", "envId", "status", "gateSatisfied"},
+			},
+			"LiveInventoryEntry": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"envId":           map[string]any{"type": "string"},
+					"serviceName":     map[string]any{"type": "string"},
+					"targetKey":       map[string]any{"type": "string"},
+					"targetKind":      map[string]any{"type": "string", "enum": []string{"host", "container"}},
+					"version":         map[string]any{"type": "string"},
+					"previousVersion": map[string]any{"type": "string"},
+					"runningReplicas": map[string]any{"type": "integer"},
+					"sourceStatus":    map[string]any{"type": "string", "enum": []string{LedgerSourceVerified, LedgerSourceInferred, LedgerSourceReconciled}},
+				},
+				"required": []string{"envId", "serviceName", "targetKey", "version", "sourceStatus"},
+			},
+		},
+	})
+}
+
+// RegisterRoutes mounts environment-scoped Site Planning, Precheck, Certificate, and Live Inventory routes.
+func (s *Service) RegisterRoutes(m *http.ServeMux) {
+	// Deployment planning
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     http.MethodGet,
+		Pattern:    "/environments/{project}/site/plan",
+		Permission: perm.PermDeliveryParamRead,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Summary:    "获取现场部署规划、脱敏参数值、自动生成主机参数与证书到期状态",
+	}, s.handleGetSitePlan)
+
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     http.MethodPut,
+		Pattern:    "/environments/{project}/site/plan",
+		Permission: perm.PermDeliveryParamWrite,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Idempotent: true,
+		Summary:    "保存现场部署规划与参数取值（按版本参数定义强校验）",
+	}, s.handleSaveSitePlan)
+
+	// Certificates
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     http.MethodGet,
+		Pattern:    "/environments/{project}/site/certificates",
+		Permission: perm.PermDeliveryParamRead,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Summary:    "查询现场证书与到期提醒列表",
+	}, s.handleListCertificates)
+
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     http.MethodPost,
+		Pattern:    "/environments/{project}/site/certificates",
+		Permission: perm.PermDeliveryParamWrite,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Idempotent: true,
+		Summary:    "登记或更新现场证书到期信息",
+	}, s.handleUpsertCertificate)
+
+	// Prechecks
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     http.MethodPost,
+		Pattern:    "/environments/{project}/site/prechecks",
+		Permission: perm.PermDeliveryProjectExecute,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Idempotent: true,
+		Summary:    "执行部署前预检（逐主机、脚本、参数、连通性与证书检查）",
+	}, s.handleRunPrecheck)
+
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     http.MethodGet,
+		Pattern:    "/environments/{project}/site/prechecks/latest",
+		Permission: perm.PermDeliveryProjectRead,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Summary:    "获取当前环境最近一次部署前预检结果",
+	}, s.handleGetLatestPrecheck)
+
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     http.MethodPost,
+		Pattern:    "/environments/{project}/site/prechecks/{runId}/items/{itemId}/waive",
+		Permission: perm.PermDeliveryProjectExecute,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Idempotent: true,
+		Summary:    "豁免单项失败的部署前预检项（必填理由并记审计）",
+	}, s.handleWaivePrecheckItem)
+
+	// Live Inventory Ledger + Running Specs + Inferred Bootstrap + Drift Check
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     http.MethodGet,
+		Pattern:    "/environments/{project}/site/inventory",
+		Permission: perm.PermDeliveryProjectRead,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Summary:    "查询现网台账（各服务实例当前版本、制品摘要、运行中规格与检查状态）",
+	}, s.handleListInventory)
+
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     http.MethodGet,
+		Pattern:    "/environments/{project}/site/inventory/running-specs",
+		Permission: perm.PermDeliveryProjectRead,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Summary:    "从现网台账读取各服务运行中的副本数与资源规格",
+	}, s.handleGetRunningSpecs)
+
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     http.MethodPost,
+		Pattern:    "/environments/{project}/site/inventory/bootstrap-inferred",
+		Permission: perm.PermDeliveryProjectWrite,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Idempotent: true,
+		Summary:    "从历史成功工程和堆栈记录推断生成存量台账（标为推断待确认）",
+	}, s.handleBootstrapInferred)
+
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     http.MethodPost,
+		Pattern:    "/environments/{project}/site/inventory/confirm",
+		Permission: perm.PermDeliveryProjectWrite,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Idempotent: true,
+		Summary:    "人工核对确认推断的现网台账记录",
+	}, s.handleConfirmInferred)
+
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		Method:     http.MethodPost,
+		Pattern:    "/environments/{project}/site/inventory/drift-check",
+		Permission: perm.PermDeliveryProjectExecute,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Idempotent: true,
+		Summary:    "执行现网台账漂移检查（比对主机文件摘要与进程）",
+	}, s.handleRunDriftCheck)
+}
+
+func actorSubj(r *http.Request) string {
+	if st := store.SubjectTypeFromContext(r.Context()); st != "" {
+		return st
+	}
+	return "user"
+}
+
+func (s *Service) handleGetSitePlan(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	view, err := s.GetSitePlan(r.Context(), r.PathValue("project"), r.URL.Query().Get("product"), r.URL.Query().Get("versionId"))
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, view)
+}
+
+func (s *Service) handleSaveSitePlan(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var req SavePlanRequest
+	if !httpx.DecodeLimit(w, r, &req, 2<<20) {
+		return
+	}
+	view, err := s.SaveSitePlan(r.Context(), r.PathValue("project"), req, actor.ID, actor.Name, actorSubj(r))
+	if err != nil {
+		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, err.Error(), nil)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, view)
+}
+
+func (s *Service) handleListCertificates(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	items, err := s.ListCertificates(r.Context(), r.PathValue("project"))
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+}
+
+func (s *Service) handleUpsertCertificate(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var in SiteCertificate
+	if !httpx.DecodeLimit(w, r, &in, 128<<10) {
+		return
+	}
+	cert, err := s.UpsertCertificate(r.Context(), r.PathValue("project"), in, actor.ID, actor.Name, actorSubj(r))
+	if err != nil {
+		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeValidationFailed, err.Error(), nil)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, cert)
+}
+
+func (s *Service) handleRunPrecheck(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var req struct {
+		VersionID string `json:"versionId"`
+	}
+	if !httpx.DecodeLimit(w, r, &req, 64<<10) {
+		return
+	}
+	run, err := s.RunPrecheck(r.Context(), r.PathValue("project"), strings.TrimSpace(req.VersionID), actor.ID, actor.Name, actorSubj(r))
+	if err != nil {
+		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeValidationFailed, err.Error(), nil)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, run)
+}
+
+func (s *Service) handleGetLatestPrecheck(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	run, err := s.GetLatestPrecheck(r.Context(), r.PathValue("project"), r.URL.Query().Get("versionId"))
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "尚未执行部署前预检", nil)
+		return
+	}
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, run)
+}
+
+func (s *Service) handleWaivePrecheckItem(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var req struct {
+		Reason string `json:"reason"`
+	}
+	if !httpx.DecodeLimit(w, r, &req, 64<<10) {
+		return
+	}
+	run, err := s.WaivePrecheckItem(r.Context(), r.PathValue("project"), r.PathValue("runId"), r.PathValue("itemId"), req.Reason, actor.ID, actor.Name, actorSubj(r))
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "预检记录不存在", nil)
+		return
+	}
+	if err != nil {
+		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeValidationFailed, err.Error(), nil)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, run)
+}
+
+func (s *Service) handleListInventory(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	items, err := s.ListLiveInventory(r.Context(), r.PathValue("project"), r.URL.Query().Get("product"), r.URL.Query().Get("serviceName"))
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+}
+
+func (s *Service) handleGetRunningSpecs(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	items, err := s.GetRunningSpecs(r.Context(), r.PathValue("project"), r.URL.Query().Get("product"))
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+}
+
+func (s *Service) handleBootstrapInferred(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	n, err := s.BootstrapInferredInventory(r.Context(), r.PathValue("project"), actor.ID, actor.Name, actorSubj(r))
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"inserted": n})
+}
+
+func (s *Service) handleConfirmInferred(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var req struct {
+		ServiceName string `json:"serviceName"`
+		TargetKey   string `json:"targetKey"`
+	}
+	if !httpx.DecodeLimit(w, r, &req, 64<<10) {
+		return
+	}
+	if err := s.ConfirmInferredEntry(r.Context(), r.PathValue("project"), strings.TrimSpace(req.ServiceName), strings.TrimSpace(req.TargetKey), actor.ID, actor.Name, actorSubj(r)); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "现网台账条目不存在", nil)
+			return
+		}
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"confirmed": true})
+}
+
+func (s *Service) handleRunDriftCheck(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var req struct {
+		Product string `json:"product"`
+	}
+	if r.Body != nil && r.ContentLength != 0 {
+		_ = httpx.DecodeLimit(w, r, &req, 64<<10)
+	}
+	report, err := s.RunDriftCheck(r.Context(), r.PathValue("project"), strings.TrimSpace(req.Product), actor.ID, actor.Name, actorSubj(r))
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, report)
+}
