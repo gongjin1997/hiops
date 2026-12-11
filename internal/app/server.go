@@ -25,6 +25,7 @@ import (
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/delivery/workflow"
+	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/install"
@@ -49,6 +50,7 @@ import (
 	"hiops/internal/openapi"
 	"hiops/internal/ops"
 	"hiops/internal/ops/executions"
+	"hiops/internal/ops/jobsapi"
 	"hiops/internal/outbound"
 	"hiops/internal/release"
 	"hiops/internal/software"
@@ -1312,6 +1314,28 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	s.ProductVersionService().RegisterRoutes(m)
 	s.SiteService().RegisterRoutes(m)
 	s.WorkflowService().RegisterRoutes(m)
+	deployapi.NewService(deployapi.Options{
+		ControlDB:         s.DB,
+		ExecutionService:  execSvc,
+		Routes:            s.routes,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		ProjectAuth:       iamSvc.Project,
+		OpenEnvDB: func(ctx context.Context, envID string) (*sql.DB, string, error) {
+			target, err := s.platformServer().OpenEnvironment(ctx, envID)
+			if err != nil {
+				return nil, "", err
+			}
+			return target.DB, target.LegacyAppID(), nil
+		},
+	}).RegisterRoutes(m)
+	jobsapi.NewService(jobsapi.Options{
+		ControlDB:         s.DB,
+		CredentialKey:     s.options.Delivery.CredentialKey,
+		ExecutionService:  execSvc,
+		Routes:            s.routes,
+		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		ProjectAuth:       iamSvc.Project,
+	}).RegisterRoutes(m)
 	executions.Service{
 		DB:                s.DB,
 		Routes:            s.routes,

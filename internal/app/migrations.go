@@ -41,6 +41,7 @@ import (
 	"hiops/internal/node/saltjob"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
+	"hiops/internal/ops/jobsapi"
 	"hiops/internal/release"
 	"hiops/internal/retention"
 	"hiops/internal/scheduler"
@@ -220,6 +221,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 148, Name: "现场部署规划、证书提醒、部署前预检与现网台账", DDL: site.Schema, PerEnvironment: false},
 		{Version: 149, Name: "第 2 轨交付工程工作流、计划项、豁免记录、不可变验收报告与跨现场回传包", DDL: workflow.Schema, PerEnvironment: false},
 		{Version: 150, Name: "变更计划摘要审批外壳与发布并发下载安装上限", DDL: release.PlanApprovalSchema, PerEnvironment: false},
+		{Version: 151, Name: "运维作业执行账号表（凭据加密只写不读）", DDL: jobsapi.Schema, PerEnvironment: false},
 	}
 }
 

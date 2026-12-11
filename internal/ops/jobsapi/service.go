@@ -1,0 +1,433 @@
+// Package jobsapi implements canonical /api/v1 Ops Jobs endpoints (file dispatch,
+// file collection, command execution, and execution accounts) routed through the
+// P5-15 unified Execution Kernel (P5-09 / 方案 6.7 / DESIGN.md 7.10).
+package jobsapi
+
+import (
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"hiops/internal/audit"
+	"hiops/internal/execution"
+	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
+	"hiops/internal/keyring"
+	"hiops/internal/openapi"
+	"hiops/internal/store"
+)
+
+func init() {
+	openapi.RegisterFragment(openapi.Fragment{
+		Name: "ops_jobs_v1",
+		Schemas: map[string]any{
+			"OpsExecutionAccount": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"id":          map[string]any{"type": "string"},
+					"name":        map[string]any{"type": "string"},
+					"username":    map[string]any{"type": "string"},
+					"authKind":    map[string]any{"type": "string", "enum": []string{"os_user", "password", "ssh_key"}},
+					"secret":      map[string]any{"type": "string", "writeOnly": true},
+					"hasSecret":   map[string]any{"type": "boolean"},
+					"description": map[string]any{"type": "string"},
+				},
+			},
+		},
+	})
+}
+
+// Schema defines Migration v151: environment-scoped execution accounts table (encrypted secret_enc, writeOnly).
+const Schema = `
+CREATE TABLE IF NOT EXISTS ops_execution_accounts (
+ id text PRIMARY KEY,
+ env_id text NOT NULL,
+ name text NOT NULL,
+ username text NOT NULL,
+ auth_kind text NOT NULL DEFAULT 'os_user' CHECK (auth_kind IN ('os_user','password','ssh_key')),
+ secret_enc text NOT NULL DEFAULT '',
+ description text NOT NULL DEFAULT '',
+ created_by text NOT NULL DEFAULT '',
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE (env_id, name)
+);
+CREATE INDEX IF NOT EXISTS ops_execution_accounts_env_idx ON ops_execution_accounts(env_id, created_at DESC);
+`
+
+// Options configures the canonical P5-09 Ops Jobs service.
+type Options struct {
+	ControlDB         *sql.DB
+	CredentialKey     string
+	ExecutionService  *execution.Service
+	Routes            *httpx.RouteRegistry
+	LegacyAPIV1Prefix string
+	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+}
+
+// Service exposes kernel-backed file dispatch, command execution, file collect, and execution accounts.
+type Service struct {
+	Options
+}
+
+// NewService constructs a P5-09 Ops Jobs API service.
+func NewService(opts Options) *Service {
+	return &Service{Options: opts}
+}
+
+// ExecutionAccountView is returned by GET /ops/accounts (writeOnly secret redacted!).
+type ExecutionAccountView struct {
+	ID          string    `json:"id"`
+	EnvID       string    `json:"envId"`
+	Name        string    `json:"name"`
+	Username    string    `json:"username"`
+	AuthKind    string    `json:"authKind"`
+	HasSecret   bool      `json:"hasSecret"`
+	Description string    `json:"description,omitempty"`
+	CreatedBy   string    `json:"createdBy,omitempty"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+// RegisterRoutes mounts all canonical P5-09 /api/v1 ops job endpoints.
+func (s *Service) RegisterRoutes(m *http.ServeMux) {
+	if s.Routes == nil {
+		return
+	}
+	reg := func(spec httpx.RouteSpec, h http.HandlerFunc) {
+		httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
+	}
+	base := "/environments/{project}/ops"
+
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/file-dispatch", Permission: perm.PermOpsDispatchExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "dispatchOpsFile", Summary: "经统一执行内核向目标主机分发文件"}, s.handleFileDispatch)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/commands", Permission: perm.PermOpsCommandExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "executeOpsCommand", Summary: "经统一执行内核在目标主机执行已批准脚本命令"}, s.handleExecuteCommand)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/file-collect", Permission: perm.PermOpsCollectExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "collectOpsFile", Summary: "发起目标主机文件反向收集作业"}, s.handleFileCollect)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/jobs", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "listOpsJobs", Summary: "查询统一执行内核的运维作业记录"}, s.handleListOpsJobs)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/accounts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "listOpsAccounts", Summary: "查询执行账号列表（凭据脱敏）"}, s.handleListAccounts)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/accounts", Permission: perm.PermOpsAccountWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "createOpsAccount", Summary: "新建执行账号（凭据加密存储）"}, s.handleCreateAccount)
+	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/accounts/{id}", Permission: perm.PermOpsAccountWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "deleteOpsAccount", Summary: "删除执行账号"}, s.handleDeleteAccount)
+}
+
+func (s *Service) handleFileDispatch(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var req struct {
+		Name        string               `json:"name"`
+		Hosts       []string             `json:"hosts"`
+		Path        string               `json:"path"`
+		Content     string               `json:"content"`
+		ExecuteUser string               `json:"executeUser"`
+		Group       string               `json:"group"`
+		Mode        int                  `json:"mode"`
+		Policy      execution.StepPolicy `json:"policy"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Hosts) == 0 || strings.TrimSpace(req.Path) == "" {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "目标主机（hosts）与目标路径（path）必填")
+		return
+	}
+	envID := r.PathValue("project")
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = "文件分发:" + req.Path
+	}
+	inp, _ := json.Marshal(map[string]any{
+		"hosts":   req.Hosts,
+		"path":    req.Path,
+		"content": req.Content,
+		"user":    req.ExecuteUser,
+		"group":   req.Group,
+		"mode":    req.Mode,
+	})
+	run, err := s.ExecutionService.CreateRun(r.Context(), execution.CreateRunRequest{
+		EnvID:     envID,
+		Kind:      execution.KindOpsJob,
+		Name:      name,
+		Actor:     actor.ID,
+		ActorType: actor.SubjectType,
+		Steps: []execution.StepSpec{{
+			Key:          "file-dispatch",
+			Name:         name,
+			ExecutorType: "sendFile",
+			Input:        inp,
+			Policy:       req.Policy,
+		}},
+	})
+	if err != nil {
+		httpx.Fail(w, http.StatusConflict, err.Error())
+		return
+	}
+	_, _ = s.ExecutionService.AdvanceRun(r.Context(), run.ID)
+	run, _ = s.ExecutionService.GetRun(r.Context(), envID, run.ID)
+	s.recordEnvAudit(r.Context(), envID, actor, "ops.file_dispatch.create", run.ID, map[string]any{"path": req.Path, "hosts": req.Hosts})
+	httpx.WriteJSON(w, http.StatusAccepted, run)
+}
+
+func (s *Service) handleExecuteCommand(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var req struct {
+		Name         string               `json:"name"`
+		Hosts        []string             `json:"hosts"`
+		ScriptName   string               `json:"scriptName"`
+		ScriptDigest string               `json:"scriptDigest"`
+		ScriptType   string               `json:"scriptType"`
+		ExecuteUser  string               `json:"executeUser"`
+		Timeout      int                  `json:"timeout"`
+		Policy       execution.StepPolicy `json:"policy"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Hosts) == 0 || strings.TrimSpace(req.ScriptDigest) == "" {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "目标主机（hosts）与已批准脚本摘要（scriptDigest）必填")
+		return
+	}
+	envID := r.PathValue("project")
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = "命令执行:" + req.ScriptName
+	}
+	inp, _ := json.Marshal(map[string]any{
+		"hosts":        req.Hosts,
+		"scriptName":   req.ScriptName,
+		"scriptDigest": req.ScriptDigest,
+		"scriptType":   req.ScriptType,
+		"executeUser":  req.ExecuteUser,
+		"timeout":      req.Timeout,
+	})
+	run, err := s.ExecutionService.CreateRun(r.Context(), execution.CreateRunRequest{
+		EnvID:     envID,
+		Kind:      execution.KindOpsJob,
+		Name:      name,
+		Actor:     actor.ID,
+		ActorType: actor.SubjectType,
+		Steps: []execution.StepSpec{{
+			Key:          "command-exec",
+			Name:         name,
+			ExecutorType: "script",
+			Input:        inp,
+			Policy:       req.Policy,
+		}},
+	})
+	if err != nil {
+		httpx.Fail(w, http.StatusConflict, err.Error())
+		return
+	}
+	_, _ = s.ExecutionService.AdvanceRun(r.Context(), run.ID)
+	run, _ = s.ExecutionService.GetRun(r.Context(), envID, run.ID)
+	s.recordEnvAudit(r.Context(), envID, actor, "ops.command.execute", run.ID, map[string]any{"scriptName": req.ScriptName, "hosts": req.Hosts})
+	httpx.WriteJSON(w, http.StatusAccepted, run)
+}
+
+func (s *Service) handleFileCollect(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var req struct {
+		Name  string   `json:"name"`
+		Hosts []string `json:"hosts"`
+		Path  string   `json:"path"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Hosts) == 0 || strings.TrimSpace(req.Path) == "" {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "目标主机（hosts）与待收集路径（path）必填")
+		return
+	}
+	envID := r.PathValue("project")
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = "文件收集:" + req.Path
+	}
+	inp, _ := json.Marshal(map[string]any{"hosts": req.Hosts, "path": req.Path})
+	run, err := s.ExecutionService.CreateRun(r.Context(), execution.CreateRunRequest{
+		EnvID:     envID,
+		Kind:      execution.KindOpsJob,
+		Name:      name,
+		Actor:     actor.ID,
+		ActorType: actor.SubjectType,
+		Steps: []execution.StepSpec{{
+			Key:          "file-collect",
+			Name:         name,
+			ExecutorType: "startStep",
+			Input:        inp,
+		}},
+	})
+	if err != nil {
+		httpx.Fail(w, http.StatusConflict, err.Error())
+		return
+	}
+	_, _ = s.ExecutionService.AdvanceRun(r.Context(), run.ID)
+	run, _ = s.ExecutionService.GetRun(r.Context(), envID, run.ID)
+	s.recordEnvAudit(r.Context(), envID, actor, "ops.file_collect.create", run.ID, map[string]any{"path": req.Path, "hosts": req.Hosts})
+	httpx.WriteJSON(w, http.StatusAccepted, run)
+}
+
+func (s *Service) handleListOpsJobs(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.ControlDB.QueryContext(r.Context(), `SELECT id, name, status, actor, created_at, finished_at
+FROM exec_runs WHERE env_id=$1 AND kind=$2 ORDER BY created_at DESC, id DESC LIMIT $3`,
+		r.PathValue("project"), execution.KindOpsJob, limit)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	items := make([]map[string]any, 0)
+	for rows.Next() {
+		var id, name, status, actor string
+		var createdAt time.Time
+		var finishedAt sql.NullTime
+		if err := rows.Scan(&id, &name, &status, &actor, &createdAt, &finishedAt); err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		item := map[string]any{"id": id, "name": name, "status": status, "actor": actor, "createdAt": createdAt}
+		if finishedAt.Valid {
+			item["finishedAt"] = finishedAt.Time
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Service) handleListAccounts(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	rows, err := s.ControlDB.QueryContext(r.Context(), `SELECT id, env_id, name, username, auth_kind, secret_enc<>'', description, created_by, updated_at
+FROM ops_execution_accounts WHERE env_id=$1 ORDER BY created_at DESC LIMIT 200`, r.PathValue("project"))
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	items := make([]ExecutionAccountView, 0)
+	for rows.Next() {
+		var a ExecutionAccountView
+		if err := rows.Scan(&a.ID, &a.EnvID, &a.Name, &a.Username, &a.AuthKind, &a.HasSecret, &a.Description, &a.CreatedBy, &a.UpdatedAt); err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		items = append(items, a)
+	}
+	if err := rows.Err(); err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Service) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var req struct {
+		Name        string `json:"name"`
+		Username    string `json:"username"`
+		AuthKind    string `json:"authKind"`
+		Secret      string `json:"secret"`
+		Description string `json:"description"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.Username) == "" {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "账号名称（name）与系统用户名（username）必填")
+		return
+	}
+	authKind := strings.TrimSpace(req.AuthKind)
+	if authKind == "" {
+		authKind = "os_user"
+	}
+	envID := r.PathValue("project")
+	id := store.UID()
+	var secretEnc string
+	if strings.TrimSpace(req.Secret) != "" {
+		if strings.TrimSpace(s.CredentialKey) == "" {
+			httpx.Fail(w, http.StatusInternalServerError, "平台未配置凭据加密密钥")
+			return
+		}
+		sealed, err := keyring.SealCredential(s.CredentialKey, "ops_account:"+envID+":"+id, req.Secret)
+		if err != nil {
+			httpx.Fail(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		secretEnc = "sealed:" + base64.StdEncoding.EncodeToString(sealed)
+	}
+	now := time.Now().UTC()
+	if _, err := s.ControlDB.ExecContext(r.Context(), `INSERT INTO ops_execution_accounts(
+ id, env_id, name, username, auth_kind, secret_enc, description, created_by, created_at, updated_at
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9)`,
+		id, envID, strings.TrimSpace(req.Name), strings.TrimSpace(req.Username), authKind, secretEnc, strings.TrimSpace(req.Description), actor.ID, now); err != nil {
+		httpx.Fail(w, http.StatusConflict, "执行账号名称已存在或保存失败: "+err.Error())
+		return
+	}
+	s.recordEnvAudit(r.Context(), envID, actor, "ops.account.create", id, map[string]any{"name": req.Name, "username": req.Username, "authKind": authKind})
+	httpx.WriteJSON(w, http.StatusCreated, ExecutionAccountView{
+		ID:          id,
+		EnvID:       envID,
+		Name:        strings.TrimSpace(req.Name),
+		Username:    strings.TrimSpace(req.Username),
+		AuthKind:    authKind,
+		HasSecret:   secretEnc != "",
+		Description: strings.TrimSpace(req.Description),
+		CreatedBy:   actor.ID,
+		UpdatedAt:   now,
+	})
+}
+
+func (s *Service) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	envID, id := r.PathValue("project"), r.PathValue("id")
+	res, err := s.ControlDB.ExecContext(r.Context(), `DELETE FROM ops_execution_accounts WHERE env_id=$1 AND id=$2`, envID, id)
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		httpx.Fail(w, http.StatusNotFound, "执行账号不存在")
+		return
+	}
+	s.recordEnvAudit(r.Context(), envID, actor, "ops.account.delete", id, nil)
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Service) recordEnvAudit(ctx context.Context, envID string, actor httpx.Actor, action, resID string, detail map[string]any) {
+	if s.ControlDB == nil {
+		return
+	}
+	actorType := actor.SubjectType
+	if actorType == "" || actorType == store.SubjectTypePersonalToken {
+		actorType = "user"
+	}
+	_ = audit.RecordEnv(ctx, s.ControlDB, audit.Event{
+		ProjectID:    envID,
+		ActorType:    actorType,
+		ActorID:      actor.ID,
+		ActorName:    actor.Username,
+		Action:       action,
+		ResourceType: "ops_job",
+		ResourceID:   resID,
+		Outcome:      "success",
+		Detail:       detail,
+	})
+}
+
+var _ = errors.New

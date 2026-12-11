@@ -94,6 +94,25 @@ export interface DeliveryReturnPackage {
   version?: string;
 }
 
+export interface DeployStack {
+  createdAt?: string;
+  executionRunId?: string;
+  id?: string;
+  name?: string;
+  status?: string;
+  templateId?: string;
+}
+
+export interface DeployTemplate {
+  description?: string;
+  id?: string;
+  name?: string;
+  readOnly?: boolean;
+  sourceVersionId?: string;
+  updatedAt?: string;
+  version?: string;
+}
+
 export interface ErrorBody {
   code: string;
   details?: Record<string, unknown>;
@@ -192,6 +211,17 @@ export interface NavigationItem {
   name: string;
   order?: number;
   path: string;
+}
+
+export interface OpsExecutionAccount {
+  authKind?: "os_user" | "password" | "ssh_key";
+  description?: string;
+  hasSecret?: boolean;
+  id?: string;
+  name?: string;
+  /** @writeOnly */
+  secret?: string;
+  username?: string;
 }
 
 export interface PasswordChangeRequest {
@@ -460,6 +490,36 @@ export interface APIPaths {
   "/environments/{project}/delivery/scenarios": {
     get: { operationId: "listDeliveryScenarios"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/deploy/components": {
+    get: { operationId: "listDeployComponents"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "createDeployComponent"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/components/{id}": {
+    delete: { operationId: "deleteDeployComponent"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/run-groups": {
+    get: { operationId: "listDeployRunGroups"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "createDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/run-groups/{id}/execute": {
+    post: { operationId: "executeDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/run-groups/{id}/graph": {
+    get: { operationId: "getDeployRunGroupGraph"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/stacks": {
+    get: { operationId: "listDeployStacks"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "createDeployStack"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/stacks/{id}": {
+    get: { operationId: "getDeployStack"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/stacks/{id}/actions/{action}": {
+    post: { operationId: "executeDeployStackAction"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/stacks/{id}/logs": {
+    get: { operationId: "getDeployStackLogs"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/deploy/stacks/{stackId}/ops": {
     get: { operationId: "getEnvironmentsProjectDeployStacksStackIdOps"; scope: "environment"; error: ErrorEnvelope };
   };
@@ -468,6 +528,29 @@ export interface APIPaths {
   };
   "/environments/{project}/deploy/stacks/{stackId}/ops/status/check": {
     post: { operationId: "postEnvironmentsProjectDeployStacksStackIdOpsStatusCheck"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/step-types": {
+    get: { operationId: "listDeployStepTypes"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/templates": {
+    get: { operationId: "listDeployTemplates"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "createDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/templates/import": {
+    post: { operationId: "importDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/templates/{id}": {
+    get: { operationId: "getDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "updateDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/templates/{id}/export": {
+    get: { operationId: "exportDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/templates/{id}/graph": {
+    get: { operationId: "getDeployTemplateGraph"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/templates/{id}/save-as": {
+    post: { operationId: "saveAsDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/deploy/templates/{templateId}/stack-ops": {
     get: { operationId: "getEnvironmentsProjectDeployTemplatesTemplateIdStackOps"; scope: "environment"; error: ErrorEnvelope };
@@ -645,6 +728,25 @@ export interface APIPaths {
   };
   "/environments/{project}/operations": {
     get: { operationId: "getEnvironmentsProjectOperations"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/ops/accounts": {
+    get: { operationId: "listOpsAccounts"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "createOpsAccount"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/ops/accounts/{id}": {
+    delete: { operationId: "deleteOpsAccount"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/ops/commands": {
+    post: { operationId: "executeOpsCommand"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/ops/file-collect": {
+    post: { operationId: "collectOpsFile"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/ops/file-dispatch": {
+    post: { operationId: "dispatchOpsFile"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/ops/jobs": {
+    get: { operationId: "listOpsJobs"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/ops/scripts": {
     get: { operationId: "getEnvironmentsProjectOpsScripts"; scope: "environment"; error: ErrorEnvelope };
