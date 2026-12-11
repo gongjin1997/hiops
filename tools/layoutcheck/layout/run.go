@@ -21,11 +21,13 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	max := flags.Int("max", DefaultMaxFiles, "一个目录直接包含的代码文件上限")
 	write := flags.Bool("write-baseline", false, "按当前目录收紧基线：只删除或调低条目")
 	initial := flags.Bool("init", false, "首次建立基线；基线文件已存在时拒绝")
+	listShims := flags.Bool("list-shims", false, "列出当前检测到的跨包别名与一行转发函数汇总")
+	listShimsDetail := flags.Bool("list-shims-detail", false, "逐条列出当前检测到的跨包别名与一行转发函数位置")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
 	if flags.NArg() > 0 || *max < 1 || (*write && *initial) {
-		fmt.Fprintln(stderr, "用法：layoutcheck [-root 目录] [-baseline 文件] [-max N] [-write-baseline | -init]")
+		fmt.Fprintln(stderr, "用法：layoutcheck [-root 目录] [-baseline 文件] [-max N] [-write-baseline | -init | -list-shims | -list-shims-detail]")
 		return 2
 	}
 	path := *baselinePath
@@ -36,6 +38,29 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "layoutcheck: 扫描失败：%v\n", err)
 		return 2
+	}
+	if *listShims || *listShimsDetail {
+		var aliasTotal, fwdTotal int
+		for _, n := range report.Aliases {
+			aliasTotal += n
+		}
+		for _, n := range report.Forwarders {
+			fwdTotal += n
+		}
+		fmt.Fprintf(stdout, "跨包别名合计 %d 个，一行转发函数合计 %d 个\n", aliasTotal, fwdTotal)
+		if *listShimsDetail {
+			for _, item := range report.Shims {
+				fmt.Fprintf(stdout, "%s %s:%d %s\n", item.Kind, item.File, item.Line, item.Name)
+			}
+			return 0
+		}
+		for _, dir := range sortedKeys(report.Aliases) {
+			fmt.Fprintf(stdout, "alias %s %d\n", dir, report.Aliases[dir])
+		}
+		for _, dir := range sortedKeys(report.Forwarders) {
+			fmt.Fprintf(stdout, "forwarder %s %d\n", dir, report.Forwarders[dir])
+		}
+		return 0
 	}
 
 	if *initial {
@@ -71,7 +96,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, findings, "目录规则见 docs/开发指南.md 第 5 节，代码样例见 examples/")
 	}
 	dirs, tests, testdata := b.Len()
-	fmt.Fprintf(stdout, "layoutcheck: 通过（待拆分目录 %d 个、待迁入 test/ 的测试文件 %d 个、测试数据目录 %d 个，均在基线内）\n", dirs, tests, testdata)
+	aliases, forwarders := b.ShimTotals()
+	fmt.Fprintf(stdout, "layoutcheck: 通过（待拆分目录 %d 个、待迁入 test/ 的测试文件 %d 个、测试数据目录 %d 个、跨包别名 %d 个、一行转发 %d 个，均在基线内）\n", dirs, tests, testdata, aliases, forwarders)
 	return 0
 }
 
@@ -89,6 +115,7 @@ func save(stdout, stderr io.Writer, path, name string, b Baseline) int {
 		return 2
 	}
 	dirs, tests, testdata := b.Len()
-	fmt.Fprintf(stdout, "layoutcheck: 已写入 %s（目录 %d 条、测试文件 %d 条、测试数据 %d 条）\n", name, dirs, tests, testdata)
+	aliases, forwarders := b.ShimTotals()
+	fmt.Fprintf(stdout, "layoutcheck: 已写入 %s（目录 %d 条、测试文件 %d 条、测试数据 %d 条、跨包别名 %d 个、一行转发 %d 个）\n", name, dirs, tests, testdata, aliases, forwarders)
 	return 0
 }

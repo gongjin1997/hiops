@@ -129,7 +129,10 @@ func TestBaselineOnlyShrinks(t *testing.T) {
 	if len(blocking) != 0 {
 		t.Fatalf("Initial findings = %v", blocking)
 	}
-	if want := (layout.Baseline{Dirs: map[string]int{"big": 5}, Tests: map[string]bool{"big/big_test.go": true}, Testdata: map[string]bool{}}); !reflect.DeepEqual(base, want) {
+	want := layout.NewBaseline()
+	want.Dirs["big"] = 5
+	want.Tests["big/big_test.go"] = true
+	if !reflect.DeepEqual(base, want) {
 		t.Fatalf("Initial = %+v, want %+v", base, want)
 	}
 	if findings := layout.Check(scan(t, root), base, testMax); len(findings) != 0 {
@@ -200,15 +203,85 @@ func TestBaselineFormatRoundTrip(t *testing.T) {
 	b.Tests["internal/app/z_test.go"] = true
 	b.Tests["internal/app/a_test.go"] = true
 	b.Testdata["internal/delivery/testdata"] = true
+	b.Aliases["internal/iam"] = 2
+	b.AliasReasons["internal/iam"] = "兼容期过渡别名"
+	b.Forwarders["internal/app"] = 3
+	b.ForwarderReasons["internal/app"] = "实现接口方法"
 	data := b.Format()
 	body := string(data[bytes.Index(data, []byte("\ndir "))+1:])
-	want := "dir internal/agent 24\ndir internal/app 37\ntest internal/app/a_test.go\ntest internal/app/z_test.go\ntestdata internal/delivery/testdata\n"
+	want := "dir internal/agent 24\ndir internal/app 37\ntest internal/app/a_test.go\ntest internal/app/z_test.go\ntestdata internal/delivery/testdata\nalias internal/iam 2 # 兼容期过渡别名\nforwarder internal/app 3 # 实现接口方法\n"
 	if body != want {
 		t.Fatalf("Format body =\n%s\nwant\n%s", body, want)
 	}
 	back, err := layout.ParseBaseline(data)
 	if err != nil || !reflect.DeepEqual(back, b) {
 		t.Fatalf("ParseBaseline(Format()) = %+v, %v; want %+v", back, err, b)
+	}
+}
+
+func TestScanShimsAndMonotonicBaseline(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module example.com/m\n\ngo 1.26\n")
+	write(t, root, "pkg/sub/sub.go", "package sub\n\ntype Foo struct{}\nconst Bar = 1\nvar Baz = 2\nfunc Do(x int) int { return x + 1 }\n")
+	write(t, root, "pkg/wrap/wrap.go", `package wrap
+
+import "example.com/m/pkg/sub"
+
+type Foo = sub.Foo
+const Bar = sub.Bar
+var Baz = sub.Baz
+
+func Do(x int) int { return sub.Do(x) }
+func Real(x int) int {
+	y := sub.Do(x)
+	return y * 2
+}
+`)
+	r := scan(t, root)
+	if r.Aliases["pkg/wrap"] != 3 {
+		t.Fatalf("expected 3 aliases in pkg/wrap, got %v", r.Aliases)
+	}
+	if r.Forwarders["pkg/wrap"] != 1 {
+		t.Fatalf("expected 1 forwarder in pkg/wrap, got %v", r.Forwarders)
+	}
+
+	base, blocking := layout.Initial(r, testMax)
+	if len(blocking) != 0 {
+		t.Fatalf("Initial findings = %v", blocking)
+	}
+	base.AliasReasons["pkg/wrap"] = "待删兼容"
+	if findings := layout.Check(r, base, testMax); len(findings) != 0 {
+		t.Fatalf("Check on baseline = %v", findings)
+	}
+
+	// Adding a new forwarder must fail Check and be refused by Shrink.
+	write(t, root, "pkg/wrap/wrap.go", `package wrap
+
+import "example.com/m/pkg/sub"
+
+type Foo = sub.Foo
+const Bar = sub.Bar
+var Baz = sub.Baz
+
+func Do(x int) int { return sub.Do(x) }
+func Do2(x int) int { return sub.Do(x) }
+`)
+	if findings := layout.Check(scan(t, root), base, testMax); len(findings) == 0 || !strings.Contains(findings[0].Message, "增加到 2") {
+		t.Fatalf("expected growth rejection, got %v", findings)
+	}
+
+	// Removing aliases must require tightening and preserve reason when non-zero.
+	write(t, root, "pkg/wrap/wrap.go", `package wrap
+
+import "example.com/m/pkg/sub"
+
+type Foo = sub.Foo
+
+func Do(x int) int { return sub.Do(x) }
+`)
+	tight, blocking := layout.Shrink(scan(t, root), base, testMax)
+	if len(blocking) != 0 || tight.Aliases["pkg/wrap"] != 1 || tight.AliasReasons["pkg/wrap"] != "待删兼容" {
+		t.Fatalf("unexpected tightened baseline: %+v blocking=%v", tight, blocking)
 	}
 }
 

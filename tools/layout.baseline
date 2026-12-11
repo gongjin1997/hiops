@@ -2,6 +2,8 @@
 # dir <目录> <代码文件数>：超过上限的目录；按业务拆出子目录后数量只能降低。
 # test <文件>：尚未迁入 test/ 目录的测试文件；迁移后删除该行。
 # testdata <目录>：尚未迁入 test/ 目录的测试数据；迁移后删除该行。
+# alias <目录> <跨包别名数> [# 原因]：跨包别名（type/const/var X = pkg.Y），只能缩减，不可新增。
+# forwarder <目录> <一行转发数> [# 原因]：一行转发函数，只能缩减，不可新增。
 # 更新方式：go run ./tools/layoutcheck -write-baseline（只删除或调低条目）。规则见 docs/开发指南.md 第 5 节。
 dir ui/src 25
 test internal/app/abcd_closure_test.go
@@ -50,3 +52,87 @@ test internal/app/v535_appdeploy_test.go
 test internal/app/v535_model_system_test.go
 test internal/web/archive_test.go
 test internal/web/site_test.go
+alias internal/agent 3
+alias internal/agent/enroll 2
+alias internal/agent/operation 3
+alias internal/agent/provision 10
+alias internal/agent/software 9
+alias internal/app 103
+alias internal/approval 3
+alias internal/cmdb 95
+alias internal/cmdb/collect 28
+alias internal/cmdb/host 57
+alias internal/cmdb/migration 8
+alias internal/configcenter 1
+alias internal/delivery 50
+alias internal/delivery/engineering 7
+alias internal/delivery/kitting 1
+alias internal/delivery/wire 1
+alias internal/deploy 66
+alias internal/deploy/apicall 2
+alias internal/deploy/stackops 8
+alias internal/deploy/transport 20
+alias internal/environment 13
+alias internal/flow 1
+alias internal/httpx 2
+alias internal/iam 114
+alias internal/iam/ldap 1
+alias internal/iam/menu 1
+alias internal/iam/sso 3
+alias internal/iam/token 2
+alias internal/node 35
+alias internal/node/enroll 7
+alias internal/node/peerprobe 3
+alias internal/node/saltjob 3
+alias internal/objectstore 1
+alias internal/ops 9
+alias internal/store 1
+forwarder cmd/hiops/cli 1
+forwarder examples/scheduler 1
+forwarder internal/agent 1
+forwarder internal/agent/enroll 22
+forwarder internal/agent/operation 22
+forwarder internal/agent/provision 12
+forwarder internal/agent/software 46
+forwarder internal/agentproto 8
+forwarder internal/app 210
+forwarder internal/approval 1
+forwarder internal/audit 2
+forwarder internal/cmdb 37
+forwarder internal/cmdb/catalog 60
+forwarder internal/cmdb/collect 32
+forwarder internal/cmdb/host 84
+forwarder internal/cmdb/migration 28
+forwarder internal/configcenter 5
+forwarder internal/delivery 27
+forwarder internal/delivery/artifact 1
+forwarder internal/delivery/engineering 52
+forwarder internal/delivery/kitting 4
+forwarder internal/delivery/parameter 2
+forwarder internal/delivery/preparation 2
+forwarder internal/delivery/wire 4
+forwarder internal/deploy 23
+forwarder internal/deploy/apicall 2
+forwarder internal/deploy/modelfile 1
+forwarder internal/deploy/stackops 23
+forwarder internal/deploy/step 1
+forwarder internal/deploy/transport 49
+forwarder internal/environment 49
+forwarder internal/exec 2
+forwarder internal/flow 3
+forwarder internal/httpx 5
+forwarder internal/iam 83
+forwarder internal/iam/ldap 5
+forwarder internal/iam/sso 17
+forwarder internal/iam/token 13
+forwarder internal/iam/totp 3
+forwarder internal/migrate/previous 1
+forwarder internal/node 68
+forwarder internal/node/enroll 32
+forwarder internal/node/peerprobe 15
+forwarder internal/node/saltjob 59
+forwarder internal/observe 2
+forwarder internal/ops 67
+forwarder internal/release 17
+forwarder internal/software 3
+forwarder internal/store 1

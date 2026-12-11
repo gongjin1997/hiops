@@ -49,6 +49,12 @@ type Report struct {
 	Tests []string
 	// Testdata lists testdata directories outside a test directory.
 	Testdata []string
+	// Aliases holds per-directory counts of cross-package aliases (`type/const/var X = pkg.Y`).
+	Aliases map[string]int
+	// Forwarders holds per-directory counts of one-line forwarding functions.
+	Forwarders map[string]int
+	// Shims lists every detected cross-package alias and one-line forwarder.
+	Shims []ShimItem
 	// Strict lists violations that no baseline excuses.
 	Strict []Finding
 }
@@ -88,7 +94,11 @@ func Scan(root string) (Report, error) {
 	if module != "" {
 		kit = module + "/" + TestKit
 	}
-	r := Report{Counts: map[string]int{}}
+	r := Report{
+		Counts:     map[string]int{},
+		Aliases:    map[string]int{},
+		Forwarders: map[string]int{},
+	}
 	walk := func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -135,13 +145,27 @@ func Scan(root string) (Report, error) {
 			r.Tests = append(r.Tests, rel)
 		default:
 			r.Counts[dir]++
-			if ext == ".go" && kit != "" && rel != TestKit && !strings.HasPrefix(rel, TestKit+"/") {
-				f, ok, err := checkKitImport(p, rel, kit)
+			if ext == ".go" {
+				if kit != "" && rel != TestKit && !strings.HasPrefix(rel, TestKit+"/") {
+					f, ok, err := checkKitImport(p, rel, kit)
+					if err != nil {
+						return err
+					}
+					if !ok {
+						r.Strict = append(r.Strict, f)
+					}
+				}
+				shims, err := scanGoShims(p, rel)
 				if err != nil {
 					return err
 				}
-				if !ok {
-					r.Strict = append(r.Strict, f)
+				for _, item := range shims {
+					r.Shims = append(r.Shims, item)
+					if item.Kind == "alias" {
+						r.Aliases[dir]++
+					} else {
+						r.Forwarders[dir]++
+					}
 				}
 			}
 		}
