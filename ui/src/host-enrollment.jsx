@@ -21,7 +21,8 @@ async function installAsset(environmentID, name, address, target, signal) {
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok || result.code !== 200) {
-    const error = new Error(result.msg || result.error || "资产接入请求失败。");
+    const errMsg = typeof result.error === "object" ? result.error?.message : result.error;
+    const error = new Error(result.msg || errMsg || "资产接入请求失败。");
     error.status = response.status;
     throw error;
   }

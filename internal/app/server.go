@@ -1058,6 +1058,13 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	iamSvc := s.IAMService()
 	s.routes = httpx.NewRouteRegistry(legacyAPIV1Prefix, iamSvc.AuthorizeMiddleware)
 	iamSvc.Routes = s.routes
+	iamSvc.ActiveEnvironment = func(r *http.Request, actorID string) (string, error) {
+		env, err := s.EnvironmentService().BusinessEnvironment(r, actorID)
+		if err != nil {
+			return "", err
+		}
+		return env.ID, nil
+	}
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, 200, map[string]bool{"ok": true}) })
 	m.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
@@ -1232,6 +1239,9 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 		},
 	}.RegisterRoutes(m)
 	s.GatewayService().RegisterNativeRoutes(m)
+	if err := s.routes.Validate(perm.ValidPermission); err != nil {
+		panic("hiops route registry validation failed: " + err.Error())
+	}
 	notFoundAPI := func(w http.ResponseWriter, r *http.Request) { httpx.Fail(w, 404, "接口不存在") }
 	m.HandleFunc("/api/", notFoundAPI)
 	m.HandleFunc("/agent/", notFoundAPI)

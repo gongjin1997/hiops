@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -22,19 +21,23 @@ const (
 	CSRFCookieName    = "hiops_csrf"
 )
 
-// Actor represents an authenticated platform user and optional environment role.
+// Actor represents an authenticated platform principal and optional environment role.
 type Actor struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Username string `json:"username"`
-	Role     string `json:"role,omitempty"`
-	IsAdmin  bool   `json:"isAdmin"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Username    string `json:"username"`
+	Role        string `json:"role,omitempty"`
+	IsAdmin     bool   `json:"isAdmin"`
+	SubjectType string `json:"subjectType,omitempty"`
 }
 
-// ReleaseError is a domain HTTP error carrying status code and user-facing Chinese message.
+// ReleaseError is a domain HTTP error carrying status code, optional machine code,
+// user-facing Chinese message, and optional structured details.
 type ReleaseError struct {
 	Status  int
+	Code    string
 	Message string
+	Details map[string]any
 }
 
 func (e *ReleaseError) Error() string { return e.Message }
@@ -46,17 +49,6 @@ func WriteJSON(w http.ResponseWriter, status int, data any) {
 	if data != nil {
 		_ = json.NewEncoder(w).Encode(data)
 	}
-}
-
-// Fail writes a JSON error payload {"error": message}.
-func Fail(w http.ResponseWriter, status int, message string) {
-	WriteJSON(w, status, map[string]string{"error": message})
-}
-
-// InternalError logs an unexpected error and replies with a generic 500 JSON message.
-func InternalError(w http.ResponseWriter, err error) {
-	log.Printf("request failed: %v", err)
-	Fail(w, http.StatusInternalServerError, "操作未完成，请稍后重试")
 }
 
 // Decode decodes a bounded (2 MiB) strict JSON request body.
@@ -95,8 +87,10 @@ func ReadLimit(w http.ResponseWriter, r *http.Request, fallback, limitMax int) (
 	return n, true
 }
 
-// HandleAPI registers a canonical /api/v1 route and an optional compatibility prefix alias.
-func HandleAPI(m *http.ServeMux, legacyPrefix, method, suffix string, h http.HandlerFunc) {
+// handleAPI mounts a canonical /api/v1 route and an optional compatibility prefix alias.
+// Unexported so every /api/v1 route must register via RegisterAPI or RegisterEnvAPI with
+// a declared RouteSpec (P5-01, 2026-12-09 审计建议 3).
+func handleAPI(m *http.ServeMux, legacyPrefix, method, suffix string, h http.HandlerFunc) {
 	m.HandleFunc(method+" "+APIV1Prefix+suffix, h)
 	if legacyPrefix != "" {
 		m.HandleFunc(method+" "+legacyPrefix+suffix, h)
@@ -184,7 +178,7 @@ func RespondReleaseError(w http.ResponseWriter, err error) {
 	var decision *ReleaseError
 	switch {
 	case errors.As(err, &decision):
-		Fail(w, decision.Status, decision.Message)
+		FailCode(w, decision.Status, decision.Code, decision.Message, decision.Details)
 	case errors.Is(err, sql.ErrNoRows):
 		Fail(w, http.StatusNotFound, "记录不存在")
 	default:

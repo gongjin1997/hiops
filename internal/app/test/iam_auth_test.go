@@ -2180,10 +2180,12 @@ func TestIAMCustomRolesGroupsBindingsAndNarrowingPolicies(t *testing.T) {
 	}, adminCookie, 201, &pol)
 
 	// opUser is denied with 403 mentioning narrowing policy; envAdmin2 is exempt (reaches validation 422, not 403!).
-	var deniedBody map[string]any
+	var deniedBody struct {
+		Error httpx.ErrorBody `json:"error"`
+	}
 	identityRequest(t, h, "POST", "/api/v1/environments/main/releases", map[string]any{}, opUserCookie, 403, &deniedBody)
-	if !strings.Contains(deniedBody["error"].(string), "禁止操作员直接发布") {
-		t.Fatalf("expected narrowing policy name in error, got %v", deniedBody)
+	if deniedBody.Error.Code != httpx.ErrCodeForbidden || !strings.Contains(deniedBody.Error.Message, "禁止操作员直接发布") {
+		t.Fatalf("expected narrowing policy name in structured error envelope, got %+v", deniedBody)
 	}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/api/v1/environments/main/releases", strings.NewReader(`{}`))

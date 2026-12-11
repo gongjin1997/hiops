@@ -31,6 +31,16 @@ if (typeof window !== "undefined" && !window.__hiopsCSRFInstalled) {
   };
 }
 
+export function errorMessage(data, fallback) {
+  if (data && typeof data === "object") {
+    if (data.error && typeof data.error === "object" && data.error.message) return data.error.message;
+    if (typeof data.error === "string" && data.error) return data.error;
+    if (typeof data.msg === "string" && data.msg) return data.msg;
+    if (typeof data.message === "string" && data.message) return data.message;
+  }
+  return fallback;
+}
+
 export async function api(path, options = {}) {
   const init = {
     credentials: "same-origin",
@@ -44,8 +54,12 @@ export async function api(path, options = {}) {
   const r = await fetch("/api/v1" + path, init);
   const data = await r.json().catch(() => ({}));
   if (!r.ok) {
-    const e = new Error(data.error || data.message || "请求失败 " + r.status);
+    const e = new Error(errorMessage(data, "请求失败 " + r.status));
     e.status = r.status;
+    if (data?.error && typeof data.error === "object") {
+      e.code = data.error.code;
+      e.details = data.error.details;
+    }
     throw e;
   }
   return data;

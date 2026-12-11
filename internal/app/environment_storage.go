@@ -63,11 +63,29 @@ func (s *Server) serveLegacyEnvironment(w http.ResponseWriter, r *http.Request, 
 		installed.ServeHTTP(w, r)
 		return
 	}
+	_, matchedPattern := installed.Handler(r)
+	writeSpec, isReadOnly, policyFound := lookupLegacyWritePolicy(r, matchedPattern)
+	if !isReadOnly && !policyFound {
+		// Fail closed: unregistered legacy write routes are never allowed to execute (P5-01).
+		if _, ok := s.IAMService().Actor(w, r); !ok {
+			return
+		}
+		httpx.FailCode(w, http.StatusForbidden, httpx.ErrCodeForbidden, "该原接口写操作未登记权限，已拒绝", nil)
+		return
+	}
+	if !isReadOnly && (writeSpec.Scope == httpx.ScopePlatform || writeSpec.Scope == httpx.ScopeAuthenticated) {
+		// Enforce declared platform/authenticated IAM spec directly (bypassing legacy is_admin shortcuts).
+		s.IAMService().AuthorizeMiddleware(writeSpec, func(w http.ResponseWriter, r *http.Request) {
+			environment.RemovePageSelector(r)
+			installed.ServeHTTP(w, r)
+		})(w, r)
+		return
+	}
 	a, ok := s.IAMService().Actor(w, r)
 	if !ok {
 		return
 	}
-	if a.IsAdmin && (r.URL.Path == auditpkg.OperationLogPath || r.URL.Path == accountDirectoryPath || strings.HasPrefix(r.URL.Path, upgrade.InstallationAPI+"/")) {
+	if isReadOnly && a.IsAdmin && (r.URL.Path == auditpkg.OperationLogPath || r.URL.Path == accountDirectoryPath || strings.HasPrefix(r.URL.Path, upgrade.InstallationAPI+"/")) {
 		environment.RemovePageSelector(r)
 		installed.ServeHTTP(w, r)
 		return
@@ -78,11 +96,11 @@ func (s *Server) serveLegacyEnvironment(w http.ResponseWriter, r *http.Request, 
 			httpx.Fail(w, 403, "此页面的环境已不可访问，请重新选择环境")
 			return
 		}
-		if a.IsAdmin && strings.HasPrefix(r.URL.Path, menu.MenuPrefix) {
+		if isReadOnly && a.IsAdmin && strings.HasPrefix(r.URL.Path, menu.MenuPrefix) {
 			installed.ServeHTTP(w, r)
 			return
 		}
-		if a.IsAdmin && r.URL.Path == originalSystem+"/login" {
+		if isReadOnly && a.IsAdmin && r.URL.Path == originalSystem+"/login" {
 			// The global column editor reads a session profile before opening the menu.
 			s.writePortalLogin(w, r, httpx.PortalViewer{ID: a.ID, Username: a.Username, Name: a.Name, Role: "admin"})
 			return
@@ -102,6 +120,15 @@ func (s *Server) serveLegacyEnvironment(w http.ResponseWriter, r *http.Request, 
 	scope, err := s.legacyEnvironment(r.Context(), env.ID)
 	if err != nil {
 		httpx.InternalError(w, err)
+		return
+	}
+	if !isReadOnly {
+		r.SetPathValue("project", env.ID)
+		spec := writeSpec
+		spec.EnvParam = "project"
+		s.IAMService().AuthorizeMiddleware(spec, func(w http.ResponseWriter, r *http.Request) {
+			scope.ServeHTTP(w, r)
+		})(w, r)
 		return
 	}
 	scope.ServeHTTP(w, r)

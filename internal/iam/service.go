@@ -56,6 +56,7 @@ type Service struct {
 	ExternalURL          func(context.Context) string
 	LegacyProject        func() string
 	LegacyAppID          func() string
+	ActiveEnvironment    func(*http.Request, string) (string, error)
 	Routes               *httpx.RouteRegistry
 	limiter              *loginLimiter
 }
@@ -95,6 +96,7 @@ func (s *Service) WithScope(db *sql.DB, secureCookie bool, legacyProject, legacy
 		ExternalURL:          s.ExternalURL,
 		LegacyProject:        legacyProject,
 		LegacyAppID:          legacyAppID,
+		ActiveEnvironment:    s.ActiveEnvironment,
 		Routes:               s.Routes,
 		limiter:              lim,
 	}

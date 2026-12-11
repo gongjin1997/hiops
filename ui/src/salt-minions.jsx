@@ -16,7 +16,8 @@ async function scopedRequest(environment, path, { method = "GET", body, signal, 
     cache: "no-store", redirect: "error", headers, signal });
   const result = await response.json().catch(() => null);
   if (!response.ok || !result || ("code" in result && result.code !== "200")) {
-    throw new Error(result?.message || result?.msg || result?.error || (response.status === 403 ? "需要当前环境管理员权限。" : "请求失败（" + response.status + "）"));
+    const errMsg = typeof result?.error === "object" ? result.error?.message : result?.error;
+    throw new Error(result?.message || result?.msg || errMsg || (response.status === 403 ? "需要当前环境管理员权限。" : "请求失败（" + response.status + "）"));
   }
   return result;
 }

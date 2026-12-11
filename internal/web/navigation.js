@@ -122,7 +122,8 @@
     const response = await fetch(url,{method,credentials:"same-origin",headers:data?{"Content-Type":"application/json"}:undefined,body:data?JSON.stringify(data):undefined});
     if (response.status === 401) { location.replace("/login?returnTo="+encodeURIComponent(location.pathname+location.search+location.hash));throw Error("请重新登录"); }
     const body = await response.json();
-    if (!response.ok) throw Error(body.error || "操作失败");
+    const errMsg = typeof body.error === "object" ? body.error?.message : body.error;
+    if (!response.ok) throw Error(errMsg || "操作失败");
     return body;
   }
   function report(e) { message.textContent = e.message; }

@@ -13,7 +13,8 @@ async function legacyRequest(path, { method = "GET", environment, body, signal }
   const response = await fetch(path, init);
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(data.error || data.msg || data.message || "请求失败 " + response.status);
+    const errMsg = typeof data.error === "object" ? data.error?.message : data.error;
+    throw new Error(errMsg || data.msg || data.message || "请求失败 " + response.status);
   }
   if (data.code && data.code !== "200") {
     throw new Error(data.msg || data.message || "操作失败 " + data.code);

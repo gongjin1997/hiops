@@ -20,7 +20,8 @@ async function objectStoreRequest(path, { environment, body, signal } = {}) {
     throw new Error("服务响应格式异常");
   }
   if (!response.ok) {
-    throw new Error(data?.msg || data?.message || data?.error || "请求失败（HTTP " + response.status + "）");
+    const errMsg = typeof data?.error === "object" ? data.error?.message : data?.error;
+    throw new Error(data?.msg || data?.message || errMsg || "请求失败（HTTP " + response.status + "）");
   }
   if (data && data.code != null && String(data.code) !== "200" && String(data.code) !== "0000") {
     throw new Error(data.msg || data.message || "操作失败");

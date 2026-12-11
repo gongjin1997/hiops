@@ -38,7 +38,8 @@ async function uploadArchive(base, file, sha512, signal) {
     credentials: "same-origin", method: "PUT", headers: { "Content-Type": "application/gzip" }, body: file, signal,
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || "官方压缩包上传失败 " + response.status);
+  const errMsg = typeof result.error === "object" ? result.error?.message : result.error;
+  if (!response.ok) throw new Error(errMsg || "官方压缩包上传失败 " + response.status);
   if (result.sha512 !== sha512 || result.size !== file.size) throw new Error("软件源返回的摘要或字节数与选定的软件包不一致。");
 }
 
