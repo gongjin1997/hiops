@@ -9,7 +9,7 @@ import { Logo } from "@/components/Logo/Logo";
 import { IconButton, Kbd } from "@/components/IconButton/IconButton";
 import { authApi, type Actor } from "@/lib/auth";
 import { EnvSwitcher } from "./EnvSwitcher";
-import type { Crumb } from "./pageMeta";
+import type { Crumb } from "@/lib/page/meta";
 import { NAV } from "../nav";
 import s from "./shell.module.css";
 

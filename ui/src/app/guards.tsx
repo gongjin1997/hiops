@@ -5,7 +5,8 @@ import { Button, Spin } from "antd";
 import { msg } from "@/i18n";
 import { PageState } from "@/components/States/States";
 import { loginUrl, useMe, usePermissions } from "@/lib/auth";
-import { useEnvId, useEnvironments } from "@/lib/env";
+import { NotFound } from "@/components/Guard/Guard";
+import { useEnvironments } from "@/lib/env";
 import { isApiError } from "@/lib/request/errors";
 import { enc } from "@/lib/request/client";
 import s from "./app.module.css";
@@ -66,36 +67,9 @@ export function AdminIndex() {
   return <PageState kind="noEnv" />;
 }
 
-/** 环境内页面的进入条件：需要页面声明的任一权限项，否则显示无权限状态。 */
-export function RequirePerm({ any, children }: { any: string[]; children: React.ReactNode }) {
-  const env = useEnvId();
-  const envs = useEnvironments();
-  const perms = usePermissions(env ?? envs.data?.[0]?.id);
-  if (perms.loading) return null;
-  if (any.length && !perms.any(...any)) {
-    return <PageState kind="forbidden" actions={env ? <BackHome env={env} /> : undefined} />;
-  }
-  return <>{children}</>;
-}
-
-function BackHome({ env }: { env: string }) {
-  const navigate = useNavigate();
-  return <Button onClick={() => navigate(`/console/env/${enc(env)}/home`)}>{msg.shell.states.backHome}</Button>;
-}
-
-/** 页面不存在。 */
-export function NotFound() {
-  const navigate = useNavigate();
-  const env = useEnvId();
-  return (
-    <PageState
-      kind="notFound"
-      actions={<Button onClick={() => navigate(env ? `/console/env/${enc(env)}/home` : "/console")}>{msg.shell.states.backHome}</Button>}
-    />
-  );
-}
-
 /** 路由级错误边界：一个页面崩溃不影响外壳；给出错误编号，可以复制给管理员。 */
+export { NotFound };
+
 export function RouteError() {
   const error = useRouteError();
   const [id] = useState(() => `ERR-${Date.now().toString(36).toUpperCase()}`);

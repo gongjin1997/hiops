@@ -1,7 +1,7 @@
 // 环境上下文（DESIGN.md 2.9）：页面的环境只取自地址；所有业务请求显式带环境；切换后留在原处。
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "react-router";
-import { api } from "@/lib/request/client";
+import { api, enc } from "@/lib/request/client";
 import type { Tone } from "@/lib/status";
 
 export type EnvClass = "production" | "staging" | "development" | "custom";
@@ -19,6 +19,12 @@ export interface Environment {
 }
 
 export const envKeys = { list: ["environments"] as const };
+
+/** 环境内接口的路径前缀：/environments/{env}（环境 ID 做 URL 编码）。 */
+export const envApi = (env: string, sub = ""): string => `/environments/${enc(env)}${sub}`;
+
+/** 环境内页面的地址前缀：/console/env/{env}。 */
+export const envHref = (env: string, sub = ""): string => `/console/env/${enc(env)}${sub ? (sub.startsWith("/") ? sub : `/${sub}`) : ""}`;
 
 export function useEnvironments() {
   return useQuery({

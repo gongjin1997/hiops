@@ -17,7 +17,7 @@
 /* 名称列：正文色、600，平时不带下划线，悬停时出现下划线 */
 .name { color: var(--hi-color-text); font-weight: 600; }
 .name:hover { text-decoration: underline; text-decoration-color: var(--hi-color-link-underline); text-underline-offset: 3px; }
-.actions { display: inline-flex; align-items: center; gap: var(--hi-space-16); white-space: nowrap; }
+.actions { display: inline-flex; align-items: center; gap: var(--hi-space-16); white-space: nowrap; vertical-align: middle; margin-block: -1px; }
 .moreBtn { display: inline-flex; align-items: center; gap: 2px; }
 
 /* 批量操作条：墨色底、象牙白字，高 44，圆角 12，水平居中，离卡片底边 72 */

@@ -142,8 +142,9 @@ export const theme: ThemeConfig = {
       rowSelectedBg: t["color-fill-selected"],
       rowSelectedHoverBg: t["color-fill-3"],
       cellPaddingInline: 12,
-      cellPaddingBlock: 11,
-      cellPaddingBlockSM: 7,
+      // 行高 44（紧凑 36）含 1px 行线：(44 - 22 - 1) / 2 = 10.5
+      cellPaddingBlock: 10.5,
+      cellPaddingBlockSM: 6.5,
       cellPaddingInlineSM: 12,
       headerSortActiveBg: t["color-bg-container"],
       headerSortHoverBg: t["color-fill-1"],

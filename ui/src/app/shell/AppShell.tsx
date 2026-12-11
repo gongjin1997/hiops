@@ -11,7 +11,7 @@ import { readPref, writePref } from "@/lib/prefs";
 import { api, enc, setUnauthenticatedHandler } from "@/lib/request/client";
 import { allPages, findNav, navHref } from "../nav";
 import { Header } from "./Header";
-import { PageMetaProvider, usePageMeta, type Crumb } from "./pageMeta";
+import { PageMetaProvider, usePageMeta, type Crumb } from "@/lib/page/meta";
 import { recordVisit, SearchPalette } from "./SearchPalette";
 import { Sidebar, visibleNav } from "./Sidebar";
 import s from "./shell.module.css";
@@ -125,10 +125,11 @@ function ShellInner({ scope }: { scope: ShellScope }) {
   useEffect(() => {
     const last = crumbs[crumbs.length - 1];
     if (last && (location.pathname.startsWith("/console") || location.pathname.startsWith("/account"))) {
-      const label = crumbs.length > 1 && crumbs.length > 2 ? `${last.label} · ${crumbs[crumbs.length - 2]?.label ?? ""}` : last.label;
+      // 对象页记“对象 · 页面”，普通页面只记页面名
+      const label = extra.length > 0 && crumbs.length >= 2 ? `${last.label}${msg.common.titleSep}${crumbs[crumbs.length - 2]?.label ?? ""}` : last.label;
       recordVisit({ path: location.pathname + location.search, label });
     }
-  }, [crumbs, location.pathname, location.search]);
+  }, [crumbs, extra.length, location.pathname, location.search]);
 
   // 须改密（临时密码或密码过期）：前端只放行改密页（7.9）
   if (me.data && (me.data.security?.mustChangePassword || me.data.security?.passwordExpired)) {

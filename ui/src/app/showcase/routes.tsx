@@ -19,7 +19,7 @@ import { LogViewer, toLogLines } from "@/components/Log/LogViewer";
 import { HexGrid, HexLegend, type HexGroup, type HexMode } from "@/components/Hex/HexGrid";
 import { Sparkline } from "@/components/Chart/MiniCharts";
 import { EnvClassTag } from "../shell/EnvSwitcher";
-import { usePageCrumbs } from "../shell/pageMeta";
+import { usePageCrumbs } from "@/lib/page/meta";
 import s from "./showcase.module.css";
 
 const T = msg.showcase;

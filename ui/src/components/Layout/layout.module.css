@@ -1,0 +1,21 @@
+/* 布局积木：间距只取 4px 网格上的令牌（DESIGN.md 3.6），业务代码不写像素 */
+.v { display: flex; flex-direction: column; min-width: 0; }
+.h { display: flex; flex-direction: row; align-items: center; min-width: 0; flex-wrap: wrap; }
+.nowrap { flex-wrap: nowrap; }
+.g2 { gap: var(--hi-space-2); } .g4 { gap: var(--hi-space-4); } .g8 { gap: var(--hi-space-8); } .g12 { gap: var(--hi-space-12); }
+.g16 { gap: var(--hi-space-16); } .g20 { gap: var(--hi-space-20); } .g24 { gap: var(--hi-space-24); } .g32 { gap: var(--hi-space-32); }
+.fill { flex: 1 1 0; min-height: 0; }
+.alignStart { align-items: flex-start; }
+.alignBaseline { align-items: baseline; }
+.between { justify-content: space-between; }
+.end { justify-content: flex-end; }
+.section { font-size: var(--hi-font-size-lg); line-height: var(--hi-line-height-lg); font-weight: 600; }
+.label { font-weight: 600; }
+.sub { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); }
+.push { margin-left: auto; }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--hi-space-16) var(--hi-space-24); }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--hi-space-16) var(--hi-space-24); }
+@media (max-width: 991px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+.scroll { overflow: auto; min-height: 0; }
+.pad { padding: var(--hi-space-20) var(--hi-space-24); }
+.padForm { padding: var(--hi-space-24); }

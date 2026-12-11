@@ -87,7 +87,7 @@ export function FormDrawer({ open, title, onClose, onSubmit, submitting, submitT
       title={title}
       size={size}
       onClose={() => void guardedClose()}
-      maskClosable
+      mask={{ closable: true }}
       keyboard={!submitting}
       destroyOnHidden
       styles={{
@@ -122,7 +122,7 @@ export function FormModal({ open, title, onClose, onSubmit, submitting, submitTe
       title={title}
       width={width}
       onCancel={() => void guardedClose()}
-      maskClosable={!dirty}
+      mask={{ closable: !dirty }}
       keyboard={!submitting}
       destroyOnHidden
       footer={[

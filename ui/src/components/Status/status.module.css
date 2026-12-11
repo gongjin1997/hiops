@@ -1,5 +1,5 @@
 /* 状态点与状态标签（DESIGN.md 5.17）：颜色之外用形状区分——成功圆、警告菱形、错误方、进行中缺口圆环、中性灰圆。 */
-.dot { display: inline-flex; align-items: center; gap: var(--hi-space-8); white-space: nowrap; color: var(--hi-color-text); }
+.dot { display: inline-flex; align-items: center; gap: var(--hi-space-8); white-space: nowrap; color: var(--hi-color-text); vertical-align: middle; }
 .dot::before { content: ""; width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--hi-color-neutral-icon); }
 .success::before { background: var(--hi-color-success-icon); }
 .warning::before { background: var(--hi-color-warning-icon); border-radius: 1px; transform: rotate(45deg) scale(0.9); }

@@ -3,14 +3,18 @@ import { createBrowserRouter, Navigate } from "react-router";
 import { AppShell } from "./shell/AppShell";
 import { AdminIndex, ConsoleIndex, NotFound, RequireSession, RouteError } from "./guards";
 
+// 首屏加载路由分块时的占位：外壳已在，这里不画东西（避免 React Router 的“缺少 HydrateFallback”警告）
+const hydrate = <span hidden />;
+
 const group = (path: string, load: () => Promise<{ Component: React.ComponentType }>) => ({
   path,
   lazy: load,
   errorElement: <RouteError />,
+  hydrateFallbackElement: hydrate,
 });
 
 export const router = createBrowserRouter([
-  { path: "/login", lazy: () => import("@/features/auth/routes"), errorElement: <RouteError /> },
+  { path: "/login", lazy: () => import("@/features/auth/routes"), errorElement: <RouteError />, hydrateFallbackElement: hydrate },
   { path: "/activate", element: <Navigate to="/login" replace /> },
   {
     element: <RequireSession />,
@@ -24,7 +28,7 @@ export const router = createBrowserRouter([
       {
         path: "/console/components",
         element: <AppShell scope="platform" />,
-        children: [{ index: true, lazy: () => import("./showcase/routes"), errorElement: <RouteError /> }],
+        children: [{ index: true, lazy: () => import("./showcase/routes"), errorElement: <RouteError />, hydrateFallbackElement: hydrate }],
       },
       {
         path: "/console/admin",

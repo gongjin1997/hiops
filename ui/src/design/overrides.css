@@ -30,18 +30,19 @@
   font-size: var(--hi-font-size-label);
   line-height: var(--hi-line-height-label);
   font-weight: 600;
-  padding-block: 10px;
+  padding-block: 9.5px; /* 高 40 含 1px 底线 */
   white-space: nowrap;
   border-bottom-color: var(--hi-color-border);
 }
+/* 紧凑密度（size=small）的内边距规则选择器更长，所以这里用 !important */
 .hi-table-card .ant-table-thead > tr > :first-child,
-.hi-table-card .ant-table-tbody > tr > :first-child { padding-inline-start: 24px; }
+.hi-table-card .ant-table-tbody > tr > :first-child { padding-inline-start: 24px !important; }
 .hi-table-card .ant-table-thead > tr > :last-child,
-.hi-table-card .ant-table-tbody > tr > :last-child { padding-inline-end: 24px; }
+.hi-table-card .ant-table-tbody > tr > :last-child { padding-inline-end: 24px !important; }
 .hi-table-inset .ant-table-thead > tr > :first-child,
-.hi-table-inset .ant-table-tbody > tr > :first-child { padding-inline-start: 16px; }
+.hi-table-inset .ant-table-tbody > tr > :first-child { padding-inline-start: 16px !important; }
 .hi-table-inset .ant-table-thead > tr > :last-child,
-.hi-table-inset .ant-table-tbody > tr > :last-child { padding-inline-end: 16px; }
+.hi-table-inset .ant-table-tbody > tr > :last-child { padding-inline-end: 16px !important; }
 
 /* 4. 主按钮、危险按钮字重 600：Button 的 fontWeight 对所有按钮生效，默认按钮要 400（5.1）；禁用时回到 400 */
 .ant-btn.ant-btn-variant-solid { font-weight: 600; }

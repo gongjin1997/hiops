@@ -79,7 +79,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         open={!!p}
         width={p?.width ?? 440}
         closable={!busy}
-        maskClosable={!busy}
+        mask={{ closable: !busy }}
         keyboard={!busy}
         onCancel={() => close(false)}
         afterOpenChange={(v) => v && !p?.typeToConfirm && cancelRef.current?.focus()}

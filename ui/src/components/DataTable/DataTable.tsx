@@ -144,7 +144,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
       dataSource={firstLoad ? (showSkeleton ? (Array.from({ length: 5 }, (_, i) => ({ __sk: i }) as unknown as T)) : []) : rows}
       rowKey={(r) => (firstLoad ? String((r as unknown as { __sk: number }).__sk) : rowKey(r))}
       pagination={false}
-      size={density === "compact" ? "small" : "middle"}
+      size={density === "compact" ? "small" : undefined}
       sticky={inset ? undefined : { getContainer: () => wrapRef.current ?? window }}
       scroll={{ x: "max-content" }}
       onChange={onChange}
