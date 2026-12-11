@@ -976,54 +976,10 @@ func (s *Service) decideCheckpointInTx(ctx context.Context, tx *sql.Tx, project,
 	if !ok || runID == "" || stepKey == "" {
 		return "", "", &httpx.ReleaseError{Status: http.StatusNotFound, Message: "编排检查点标识无效"}
 	}
-	if action != "approve" && action != "reject" {
-		return "", "", &httpx.ReleaseError{Status: http.StatusUnprocessableEntity, Message: "编排检查点仅支持批准或驳回"}
+	if s.DecideCheckpoint == nil {
+		return "", "", &httpx.ReleaseError{Status: http.StatusInternalServerError, Message: "编排检查点审批处理器未配置"}
 	}
-	if err := store.LockReleaseProject(ctx, tx, project); err != nil {
-		return "", "", err
-	}
-	var runState, owner string
-	err := tx.QueryRowContext(ctx, `SELECT state, owner_id FROM flow_runs WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, runID).
-		Scan(&runState, &owner)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", &httpx.ReleaseError{Status: http.StatusNotFound, Message: "编排运行不存在"}
-	}
-	if err != nil {
-		return "", "", err
-	}
-	if runState != "running" {
-		return "", "", &httpx.ReleaseError{Status: http.StatusConflict, Message: "编排当前状态不允许审批检查点"}
-	}
-	if err := iam.EnforceSeparationOfDuties(perm.PermApprovalRequestDecide, actorID, owner); err != nil {
-		return "", "", err
-	}
-	nextStepState := "succeeded"
-	if action == "reject" {
-		nextStepState = "failed"
-	}
-	var updatedKey string
-	err = tx.QueryRowContext(ctx, `
-UPDATE flow_steps SET state=$4, reason=$5
-WHERE project_id=$1 AND run_id=$2 AND key=$3 AND state='waiting' AND kind='checkpoint'
-RETURNING key`, project, runID, stepKey, nextStepState, reason).Scan(&updatedKey)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", &httpx.ReleaseError{Status: http.StatusConflict, Message: "该检查点未处于待审批状态"}
-	}
-	if err != nil {
-		return "", "", err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO flow_events(project_id,run_id,step,action,actor,reason) VALUES($1,$2,$3,$4,$5,$6)`,
-		project, runID, stepKey, action, actorID, reason); err != nil {
-		return "", "", err
-	}
-	if err := audit.Record(ctx, tx, project, actorID, "workflow."+action, runID+":"+stepKey); err != nil {
-		return "", "", err
-	}
-	statusLabel := "approved"
-	if action == "reject" {
-		statusLabel = "rejected"
-	}
-	return owner, statusLabel, nil
+	return s.DecideCheckpoint(ctx, tx, project, runID, stepKey, actorID, action, reason)
 }
 
 func (s *Service) decideResourceRequestInTx(ctx context.Context, tx *sql.Tx, project, id, actorID string, canDecide bool, action, reason string, expectedRev int) (string, string, error) {

@@ -899,6 +899,7 @@ func (s *Server) ApprovalService() *approval.Service {
 			return env.ID, err
 		},
 		LockLocalSession: iam.LockLocalSession,
+		DecideCheckpoint: flow.DecideCheckpointTx,
 	}
 }
 

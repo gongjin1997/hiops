@@ -33,6 +33,7 @@ type Service struct {
 	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 	BusinessEnv       func(*http.Request, string) (string, error)
 	LockLocalSession  func(*http.Request, *sql.Tx, string, bool) (string, bool, error)
+	DecideCheckpoint  func(ctx context.Context, tx *sql.Tx, project, runID, stepKey, actorID, action, reason string) (string, string, error)
 }
 
 func (s *Service) registerEnvAlias(mux *http.ServeMux, method, suffix, perm string, anyOf []string, h http.HandlerFunc) {
