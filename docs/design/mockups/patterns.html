@@ -8,12 +8,13 @@
   .pt h2 span { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--hi-color-text-tertiary); }
   /* 缩略外壳 */
   .wf { height: 300px; display: grid; grid-template-rows: 16px 1fr; grid-template-columns: 58px 1fr; border: 1px solid var(--hi-color-border-strong); border-radius: 6px; overflow: hidden; background: var(--hi-color-bg-layout); }
-  .wf .hd { grid-column: 1 / 3; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: #fff; border-bottom: 1px solid var(--hi-color-border); }
-  .wf .sd { display: grid; align-content: start; gap: 5px; padding: 6px; background: #fff; border-right: 1px solid var(--hi-color-border); }
+  .wf .hd { grid-column: 1 / 3; display: flex; align-items: center; gap: 6px; padding: 0 8px; }
+  .wf .sd { display: grid; align-content: start; gap: 5px; padding: 6px; }
+  .wf .sd .b.hi { background: var(--hi-color-bg-container); box-shadow: 0 0 0 1px var(--hi-color-border); }
   .wf .ct { display: flex; flex-direction: column; gap: 6px; min-height: 0; padding: 6px; }
   .wf.bare { display: flex; grid-template-rows: none; grid-template-columns: none; background: #fff; }
-  .b { height: 5px; border-radius: 3px; background: #dfe2e7; flex: none; }
-  .b.dk { background: #a9aeb8; } .b.pri { background: var(--hi-color-primary); } .b.hi { background: var(--hi-color-primary-bg); height: 9px; }
+  .b { height: 5px; border-radius: 3px; background: var(--hi-color-fill-3); flex: none; }
+  .b.dk { background: var(--hi-color-border-hover); } .b.pri { background: var(--hi-color-primary); } .b.hi { background: var(--hi-color-primary-bg); height: 9px; }
   .c { display: flex; flex-direction: column; min-height: 0; background: #fff; border: 1px solid var(--hi-color-border); border-radius: 4px; overflow: hidden; }
   .fill { flex: 1 1 0; min-height: 0; }
   .row { display: flex; gap: 6px; min-height: 0; } .colm { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
@@ -23,16 +24,16 @@
   .bp { height: 10px; width: 26px; border-radius: 2px; background: var(--hi-color-primary); flex: none; }
   .bd { height: 10px; width: 22px; border-radius: 2px; border: 1px solid var(--hi-color-border-strong); flex: none; }
   .sp { margin-left: auto; }
-  .th { height: 11px; background: var(--hi-color-fill-1); border-top: 1px solid var(--hi-color-border); border-bottom: 1px solid var(--hi-color-border); flex: none; }
-  .tr { height: 12px; border-bottom: 1px solid var(--hi-color-border); display: flex; align-items: center; gap: 8px; padding: 0 8px; flex: none; }
+  .th { height: 11px; background: var(--hi-color-bg-container); border-top: 1px solid var(--hi-color-border); border-bottom: 1px solid var(--hi-color-border); flex: none; }
+  .tr { height: 12px; border-bottom: 1px solid var(--hi-color-split); display: flex; align-items: center; gap: 8px; padding: 0 8px; flex: none; }
   .body { flex: 1 1 0; min-height: 0; overflow: hidden; position: relative; }
   .ft { height: 16px; border-top: 1px solid var(--hi-color-border); display: flex; align-items: center; gap: 4px; padding: 0 8px; flex: none; }
   .tabs2 { display: flex; align-items: flex-end; gap: 10px; height: 15px; padding: 0 8px; border-bottom: 1px solid var(--hi-color-border); flex: none; }
-  .tabs2 i { display: block; width: 22px; height: 5px; margin-bottom: 4px; border-radius: 3px; background: #dfe2e7; }
-  .tabs2 i.on { background: var(--hi-color-primary); box-shadow: 0 6px 0 -2px var(--hi-color-primary); }
+  .tabs2 i { display: block; width: 22px; height: 5px; margin-bottom: 4px; border-radius: 3px; background: var(--hi-color-fill-3); }
+  .tabs2 i.on { background: var(--hi-color-text); box-shadow: 0 6px 0 -2px var(--hi-color-accent); }
   .lbl { position: absolute; padding: 0 4px; border-radius: 3px; background: #a21caf; color: #fff; font-size: 11px; line-height: 16px; white-space: nowrap; z-index: 1; }
   .rel { position: relative; }
-  .node { width: 6px; height: 6px; border-radius: 50%; flex: none; background: #c9cdd4; }
+  .node { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--hi-color-border-strong); }
   .node.ok { background: var(--hi-color-success-icon); } .node.on { background: var(--hi-color-primary); box-shadow: 0 0 0 2px var(--hi-color-primary-bg); } .node.err { background: var(--hi-color-error); }
   .alertb { height: 10px; border-radius: 2px; background: var(--hi-color-info-bg); border: 1px solid var(--hi-color-info-border); flex: none; }
   .kvb { height: 12px; border-radius: 2px; background: var(--hi-color-fill-1); border: 1px solid var(--hi-color-border); flex: none; }
@@ -41,18 +42,29 @@
   .card-s.on { border-color: var(--hi-color-primary); box-shadow: inset 0 0 0 1px var(--hi-color-primary); }
   .tile-s { width: 14px; height: 14px; border-radius: 3px; background: var(--hi-color-fill-2); flex: none; }
   .dash { height: 22px; border: 1px dashed var(--hi-color-border-strong); border-radius: 3px; flex: none; }
-  .log i { display: block; height: 4px; margin: 5px 8px 0; border-radius: 2px; background: #cfd3da; }
+  .log i { display: block; height: 4px; margin: 5px 8px 0; border-radius: 2px; background: var(--hi-color-fill-3); }
   .log i.e { background: var(--hi-color-error); } .log i.w { background: var(--hi-color-warning-icon); }
 </style></head>
 <body>
 <div class="grid" id="grid"></div>
 <script>
 const R = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join("");
-const shell = (inner, nav = 2) => `<div class="wf"><div class="hd"><span class="b dk" style="width:22px"></span><span class="b" style="width:40px;margin-left:16px"></span><span class="sp"></span><span class="in" style="width:46px;height:8px"></span><span class="b" style="width:22px;background:var(--hi-color-error-bg);height:8px;border:1px solid var(--hi-color-error-border)"></span><span class="b" style="width:12px"></span></div><div class="sd">${R(9, i => `<span class="b ${i === nav ? "hi" : ""}" style="width:${i === nav ? 100 : 60 + (i * 7) % 30}%"></span>`)}</div><div class="ct">${inner}</div></div>`;
+const shell = (inner, nav = 2) => `<div class="wf"><div class="hd"><span class="b" style="width:8px;height:8px;border-radius:2px;background:var(--hi-color-brand)"></span><span class="b dk" style="width:22px"></span><span class="b" style="width:40px;margin-left:16px"></span><span class="sp"></span><span class="in" style="width:46px;height:8px"></span><span class="b" style="width:22px;background:var(--hi-color-error-bg);height:8px;border:1px solid var(--hi-color-error-border)"></span><span class="b" style="width:12px"></span></div><div class="sd">${R(9, i => `<span class="b ${i === nav ? "hi" : ""}" style="width:${i === nav ? 100 : 60 + (i * 7) % 30}%"></span>`)}</div><div class="ct">${inner}</div></div>`;
 const toolbar = (n = 2, extra = "") => `<div class="tb"><span class="in" style="width:56px"></span>${R(n, () => `<span class="in" style="width:28px"></span>`)}<span class="sp"></span>${extra}<span class="bd"></span><span class="bp"></span></div>`;
 const table = (rows, label = "") => `<div class="th"></div><div class="body">${label}${R(rows, i => `<div class="tr"><span class="b pri" style="width:${30 + (i * 13) % 24}px;opacity:.75"></span><span class="b" style="width:18px"></span><span class="b" style="width:26px"></span><span class="sp"></span><span class="b" style="width:16px;background:var(--hi-color-primary-border)"></span></div>`)}</div>`;
 const foot = (inner) => `<div class="ft">${inner || `<span class="b" style="width:24px"></span><span class="sp"></span>${R(4, i => `<span class="b ${i === 0 ? "pri" : ""}" style="width:7px"></span>`)}<span class="in" style="width:20px;height:8px"></span>`}</div>`;
 const obj = (lines = 1) => `<div style="padding:7px 8px 6px;border-bottom:1px solid var(--hi-color-border);flex:none"><span class="b dk" style="display:block;width:70%;height:6px"></span><div style="display:flex;gap:3px;margin-top:5px"><span class="b" style="width:16px;background:var(--hi-color-info-bg);border:1px solid var(--hi-color-info-border);height:7px"></span><span class="b" style="width:14px;height:7px"></span></div>${R(lines, () => `<span class="b" style="display:block;width:55%;margin-top:4px"></span>`)}</div>`;
+// 蜂窝图缩略：尖顶六边形按行错位，格子之间留缝
+const hexes = (n, cols, marks) => {
+  const w = 10, Rr = w / Math.sqrt(3), py = 1.5 * Rr, r = Rr - 0.7, rows = Math.ceil(n / cols);
+  const fill = { ok: "var(--hi-hex-ok)", err: "var(--hi-hex-err)", warn: "var(--hi-hex-warn)", idle: "#fff" };
+  const cells = Array.from({ length: n }, (_, i) => {
+    const row = Math.floor(i / cols), col = i % cols, cx = w / 2 + col * w + (row % 2 ? w / 2 : 0), cy = Rr + row * py, k = marks[i] || "ok";
+    const pts = Array.from({ length: 6 }, (_, j) => { const a = Math.PI / 180 * (-90 + 60 * j); return (cx + r * Math.cos(a)).toFixed(2) + "," + (cy + r * Math.sin(a)).toFixed(2); }).join(" ");
+    return `<polygon points="${pts}" fill="${fill[k]}"${k === "idle" ? ' stroke="var(--hi-hex-idle-border)" stroke-width="0.8"' : ""}/>`;
+  }).join("");
+  return `<svg viewBox="0 0 ${cols * w + w / 2} ${2 * Rr + (rows - 1) * py}" style="width:100%;display:block">${cells}</svg>`;
+};
 const L = (text, css) => `<span class="lbl" style="${css}">${text}</span>`;
 
 const tiles = [
@@ -71,9 +83,9 @@ const tiles = [
   ["P7", "执行详情页", "堆栈执行、执行记录、平台升级任务",
     shell(`<div class="c fill split rel"><div class="pn" style="width:26%">${obj(3)}<div style="padding:6px 8px;display:grid;gap:8px">${R(5, i => `<div style="display:flex;gap:5px;align-items:center"><span class="node ${i < 3 ? "ok" : i === 3 ? "on" : ""}"></span><span class="b ${i === 3 ? "pri" : ""}" style="width:40px"></span></div>`)}</div></div><div class="pn" style="width:24%;padding:6px;gap:7px">${R(6, i => `<div style="display:flex;gap:5px;align-items:center"><span class="b" style="width:40px"></span><span class="sp"></span><span class="node ${i < 3 ? "ok" : i === 5 ? "err" : "on"}"></span></div>`)}</div><div class="pn" style="flex:1"><div class="tb"><span class="in" style="width:44px"></span><span class="sp"></span><span class="b" style="width:14px"></span><span class="b" style="width:14px"></span></div><div class="log body" style="background:var(--hi-color-fill-1)">${R(16, i => `<i class="${i === 5 ? "w" : i === 15 ? "e" : ""}" style="width:${40 + (i * 17) % 55}%"></i>`)}</div>${foot(`<span class="b" style="width:30px;background:var(--hi-color-error)"></span><span class="sp"></span><span class="bd"></span>`)}</div>${L("步骤", "left:4px;bottom:4px")}${L("目标主机", "left:27%;bottom:4px")}${L("日志：查找、换行、跟随", "right:4px;top:20px")}</div>`)],
   ["P8", "总览页", "运维总览",
-    shell(`<div class="row" style="flex:none">${R(4, () => `<div class="c" style="flex:1;padding:5px 6px;gap:3px"><span class="b" style="width:50%"></span><span class="b dk" style="width:22%;height:8px"></span></div>`)}</div><div class="row fill rel"><div class="colm" style="flex:1.7"><div class="c" style="padding:6px;gap:6px">${R(3, () => `<div style="display:flex;gap:5px;align-items:center"><span class="b" style="width:16px;background:var(--hi-color-warning-bg);border:1px solid var(--hi-color-warning-border);height:7px"></span><span class="b" style="width:60%"></span><span class="sp"></span><span class="bd" style="height:8px;width:16px"></span></div>`)}</div><div class="c fill">${table(7)}</div></div><div class="colm" style="flex:1"><div class="c" style="padding:6px;display:grid;grid-template-columns:repeat(10,1fr);gap:2px">${R(30, i => `<i style="display:block;height:6px;border-radius:1px;background:${[7, 18, 26].includes(i) ? "var(--hi-color-error)" : "var(--hi-color-success-icon)"}"></i>`)}</div><div class="c" style="padding:6px;display:flex;flex-direction:row;align-items:flex-end;gap:2px;height:46px">${R(14, i => `<i style="display:block;flex:1;height:${[7, 12, 5, 2, 3, 15, 20, 10, 17, 8, 2, 4, 27, 19][i]}px;border-radius:1px;background:${i === 13 ? "var(--hi-color-primary)" : "var(--hi-color-primary-border)"}"></i>`)}</div><div class="c fill" style="padding:6px;display:grid;grid-template-columns:1fr 1fr;gap:4px;align-content:start">${R(6, () => `<span class="in" style="height:12px;width:auto"></span>`)}</div></div>${L("各列最后一张卡片填充，底边对齐", "left:30%;bottom:4px")}</div>`, 0)],
-  ["P9", "认证页", "登录、激活（没有外壳）",
-    `<div class="wf bare"><div style="flex:1;background:var(--hi-color-fill-1);border-right:1px solid var(--hi-color-border);padding:70px 34px;display:grid;gap:8px;align-content:start"><span class="b dk" style="width:80%;height:9px"></span><span class="b" style="width:70%"></span>${R(3, () => `<div style="display:flex;gap:6px;align-items:center;margin-top:6px"><span class="tile-s" style="background:var(--hi-color-primary-bg)"></span><span class="b" style="width:60%"></span></div>`)}</div><div class="rel" style="width:44%;padding:60px 26px;display:grid;gap:8px;align-content:start"><span class="b dk" style="width:50px;height:8px"></span><div style="display:flex;gap:10px;margin:6px 0"><span class="b pri" style="width:30px"></span><span class="b" style="width:30px"></span></div><span class="b" style="width:30px"></span><span class="in" style="width:100%;height:16px"></span><span class="b" style="width:30px"></span><span class="in" style="width:100%;height:16px;border-color:var(--hi-color-primary)"></span><span class="b" style="width:100%;height:12px;background:var(--hi-color-error-bg);border:1px solid var(--hi-color-error-border)"></span><span class="bp" style="width:100%;height:16px"></span>${L("大号控件，可见标签", "right:6px;top:100px")}</div></div>`],
+    shell(`<div class="row" style="flex:none">${R(4, () => `<div class="c" style="flex:1;padding:5px 6px;gap:3px"><span class="b" style="width:50%"></span><span class="b dk" style="width:22%;height:8px"></span></div>`)}</div><div class="row fill rel"><div class="colm" style="flex:1.7"><div class="c" style="padding:6px;gap:6px">${R(3, () => `<div style="display:flex;gap:5px;align-items:center"><span class="b" style="width:16px;background:var(--hi-color-warning-bg);border:1px solid var(--hi-color-warning-border);height:7px"></span><span class="b" style="width:60%"></span><span class="sp"></span><span class="bd" style="height:8px;width:16px"></span></div>`)}</div><div class="c fill">${table(7)}</div></div><div class="colm" style="flex:1"><div class="c" style="padding:6px;display:flex;flex-direction:row;align-items:flex-end;gap:2px;height:46px">${R(14, i => `<i style="display:block;flex:1;height:${[7, 12, 5, 2, 3, 15, 20, 10, 17, 8, 2, 4, 27, 19][i]}px;border-radius:1px 1px 0 0;background:${i === 13 ? "var(--hi-chart-1)" : "var(--hi-chart-1-tint)"}"></i>`)}</div><div class="c fill" style="padding:6px;gap:5px"><div style="display:flex;gap:4px">${R(4, i => `<span class="b" style="width:14px;height:4px"></span>`)}</div>${hexes(56, 12, { 7: "err", 23: "err", 40: "err", 15: "warn", 33: "warn", 51: "idle", 52: "idle" })}</div></div>${L("各列最后一张卡片填充，底边对齐", "left:30%;bottom:4px")}</div>`, 0)],
+  ["P9", "认证页", "登录、首次改密（没有外壳）",
+    `<div class="wf bare" style="align-items:center;justify-content:center;background:var(--hi-color-bg-layout)"><div class="rel" style="width:46%;display:grid;gap:6px;justify-items:center"><span style="width:16px;height:18px;background:var(--hi-color-brand);clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%)"></span><span class="b dk" style="width:34%;height:8px;margin-top:2px"></span><span class="b" style="width:56%"></span><div style="width:100%;margin-top:6px;padding:12px;display:grid;gap:7px;background:var(--hi-color-bg-container);border:1px solid var(--hi-color-border);border-radius:8px"><span class="b" style="width:30px"></span><span class="in" style="width:100%;height:16px"></span><span class="b" style="width:30px"></span><span class="in" style="width:100%;height:16px;border-color:var(--hi-color-primary)"></span><span class="bp" style="width:100%;height:16px;margin-top:4px"></span><span class="b" style="width:100%;height:1px"></span><span class="bd" style="width:100%;height:16px"></span></div><span class="b" style="width:74%;margin-top:4px"></span>${L("居中卡片，大号控件", "left:calc(100% + 8px);top:118px")}</div></div>`],
 ];
 document.getElementById("grid").innerHTML = tiles.map(([code, name, eg, wf]) => `<section class="pt"><h2>${code} ${name}<span>${eg}</span></h2>${wf}</section>`).join("");
 </script>

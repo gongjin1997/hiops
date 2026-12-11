@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>核心交易平台 3.2.0 部署 · 交付工程 · 运维平台</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="kit.css">
+<style>
+  .kv { grid-template-columns: 1.4fr 1fr 1.4fr 1fr; }
+  .fleet-bar { display: flex; align-items: center; gap: 16px; padding: 0 24px 8px; flex: none; }
+  .fleet-bar .right { margin-left: auto; display: flex; align-items: center; gap: 16px; }
+  .hex-area { flex: 1 1 0; min-height: 0; overflow: auto; padding: 12px 24px 24px; border-top: 1px solid var(--hi-color-split); }
+</style>
+</head>
+<body data-nav="delivery/projects" data-crumb="交付管理 / 交付工程 / 核心交易平台 3.2.0 部署" data-env="production" data-env-name="华东生产">
+  <section class="card fill split" style="flex-direction:row">
+    <div class="pane" style="width:272px;flex:none">
+      <div class="obj-head">
+        <div class="name">核心交易平台 3.2.0 部署</div>
+        <div class="meta"><span class="tag info"><i data-i="clock"></i>部署中</span><span class="tag">全量部署</span><span class="num">3.2.0.12</span></div>
+      </div>
+      <div class="scroll" style="padding:8px 0" role="tree" aria-label="工程步骤">
+        <div class="tl-row l1 done"><span class="node"></span>场景确认</div>
+        <div class="tl-row l1 done"><span class="node"></span>部署前准备<span class="meta">4 / 4</span></div>
+        <div class="tl-row l1 run"><span class="node"></span>部署与调测<span class="meta">2 / 4</span></div>
+        <div class="tl-row l2 done"><span class="node"></span>M1 服务部署<span class="meta">6 分 12 秒</span></div>
+        <div class="tl-row l2 done"><span class="node"></span>M2 服务部署<span class="meta">14 分 3 秒</span></div>
+        <div class="tl-row l2 on run"><span class="node"></span>M3 服务部署<span class="meta">8 分 40 秒</span></div>
+        <div class="tl-row l2 todo"><span class="node"></span>服务全量调测</div>
+        <div class="tl-row l1 todo"><span class="node"></span>验收</div>
+      </div>
+    </div>
+
+    <div class="pane fill">
+      <div class="step-head">
+        <h2 class="title">M3 服务部署</h2><span class="status processing">进行中</span>
+        <div class="extra">
+          <span class="hint">更新于 11:42:10，每 5 秒刷新</span>
+          <button class="btn">重试失败项</button>
+          <button class="btn"><i data-i="pause"></i>暂停</button>
+        </div>
+      </div>
+      <div style="padding:0 24px;flex:none">
+        <div class="alert"><i data-i="info"></i><div>并行部署 M3 层的 6 个服务：每个服务等它依赖的服务成功后开始，分批发到自己的目标主机；一台失败不影响其他主机，一个服务失败只跳过依赖它的服务；处理后可以只重试失败的主机。</div></div>
+        <dl class="kv" style="margin-top:12px">
+          <div><dt>部署模板：</dt><dd>core-trade-m3 <span class="muted">v1.4.0</span></dd></div>
+          <div><dt>服务参数：</dt><dd>第 7 版</dd></div>
+          <div><dt>执行方式：</dt><dd>并行 · 每服务 8 台</dd></div>
+          <div><dt>单步超时：</dt><dd>1500 秒</dd></div>
+        </dl>
+        <div style="padding:16px 0 12px">
+          <div class="bar" role="img" aria-label="144 个目标：成功 83，执行中 17，失败 3，等待 39，跳过 2"><i class="ok" style="width:57.6%"></i><i class="run" style="width:11.8%"></i><i class="err" style="width:2.1%"></i></div>
+        </div>
+      </div>
+      <div class="fleet-bar">
+        <div id="legend"></div>
+        <div class="right">
+          <div class="select sm" style="width:128px"><span class="value"><span class="muted">分组：</span>按服务</span><i data-i="chev-down" class="chev"></i></div>
+          <span class="switch"><span class="track"></span>只看失败</span>
+          <div class="segmented" role="radiogroup" aria-label="视图"><span class="seg icon" role="radio" aria-checked="false" aria-label="表格视图" title="表格视图"><i data-i="density"></i></span><span class="seg icon is-on" role="radio" aria-checked="true" aria-label="蜂窝视图" title="蜂窝视图"><i data-i="hex"></i></span></div>
+        </div>
+      </div>
+      <div class="hex-area"><div id="hex"></div></div>
+      <div class="batch-bar" role="toolbar" aria-label="批量操作" style="bottom:72px"><span>已选 <b>3</b> 台</span><span class="bsep"></span><button class="btn">重试</button><button class="btn">查看日志</button><span class="bsep"></span><button class="btn icon" aria-label="取消选择"><i data-i="close"></i></button></div>
+      <div class="card-foot">
+        <button class="btn">上一步</button><button class="btn primary is-disabled">下一步</button>
+        <span class="hint" style="margin-left:8px">本步骤全部成功（或失败项已豁免）后才能进入下一步</span>
+      </div>
+    </div>
+  </section>
+<script src="kit.js"></script>
+<script src="hex.js"></script>
+<script>
+// 每个服务的目标主机：前若干台成功，接着执行中，其余等待；个别失败和跳过的位置固定
+const svc = (name, n, ok, run, marks, host, ipBase) => ({ name, items: Array.from({ length: n }, (_, i) => ({ id: name + i, name: host + String(i + 1).padStart(2, "0"), ip: ipBase + (21 + i), s: marks[i] ? marks[i][0] : i < ok ? "ok" : i < ok + run ? "run" : "wait", why: marks[i] && marks[i][1], meta: marks[i] && marks[i][2] })) });
+const groups = [
+  svc("ledger-sync", 24, 24, 0, {}, "hd-prod-ledger-", "10.18.10."),
+  svc("quota-center", 16, 9, 4, { 5: ["err", "服务启动：健康检查连续 3 次未通过（退出码 1）", "第 2 次执行 · 用时 3 分 12 秒"] }, "hd-prod-quota-", "10.18.11."),
+  svc("notify-center", 32, 20, 8, { 26: ["skip", "主机维护中，按计划跳过"] }, "hd-prod-notify-", "10.18.12."),
+  svc("report-service", 12, 12, 0, { 11: ["skip", "主机维护中，按计划跳过"] }, "hd-prod-report-", "10.18.13."),
+  svc("search-indexer", 40, 14, 6, { 3: ["err", "制品推送：目标目录空间不足"], 9: ["err", "服务启动：端口 9200 被占用"] }, "hd-prod-search-", "10.18.14."),
+  svc("file-service", 20, 8, 0, {}, "hd-prod-file-", "10.18.15."),
+];
+const counts = {};
+groups.forEach(g => g.items.forEach(it => counts[it.s] = (counts[it.s] || 0) + 1));
+hiHexLegend(document.getElementById("legend"), "run", counts);
+const sel = [groups[1].items[5].id, groups[4].items[3].id, groups[4].items[9].id];
+hiHex(document.getElementById("hex"), { mode: "run", groups, size: 28, gridCols: 2, badText: "失败", selected: sel, hover: groups[1].items[5].id, tipHint: "点击查看这台主机的日志，Shift 加选" });
+</script>
+</body>
+</html>

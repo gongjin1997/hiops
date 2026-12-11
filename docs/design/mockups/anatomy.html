@@ -29,7 +29,7 @@
     <div class="table-foot"><span class="muted">共 128 条</span><div class="pager"><span class="pg is-disabled"><i data-i="chev-left"></i></span><span class="pg is-on">1</span><span class="pg">2</span><span class="pg">3</span><span class="pg">…</span><span class="pg">7</span><span class="pg"><i data-i="chev-right"></i></span><div class="select" style="width:104px;margin-left:8px"><span class="value">20 条/页</span><i data-i="chev-down" class="chev"></i></div></div></div>
   </section>
 <script>
-const rows = [["核心交易平台 3.2.0 部署", "部署", "3.2.0.12", 2, "部署与调测 · M2", "processing", "进行中", "李工", "2026-12-02 09:14:27"], ["支付网关扩容", "扩容", "3.1.4.0", 2, "执行与调测", "warning", "待确认", "王敏", "2026-12-01 16:40:03"], ["订单中心升级 3.2.0", "升级", "3.2.0.8", 4, "已提交", "success", "成功", "李工", "2026-12-01 10:22:51"], ["用户中心升级 3.1.9", "升级", "3.1.9.2", 4, "已提交", "success", "成功", "王敏", "2026-11-30 15:31:09"], ["报表服务 3.1.2 部署", "部署", "3.1.2.5", 4, "已提交", "success", "成功", "李工", "2026-11-28 17:03:12"], ["网关集群升级 3.2.0", "升级", "3.2.0.6", 2, "升级部署", "processing", "进行中", "陈晨", "2026-11-28 09:27:55"], ["结算中心 3.1.8 部署", "部署", "3.1.8.1", 4, "已提交", "success", "成功", "王敏", "2026-11-27 14:12:40"], ["搜索服务扩容", "扩容", "3.1.4.0", 4, "已提交", "success", "成功", "陈晨", "2026-11-26 19:55:18"], ["通知中心升级 3.1.7", "升级", "3.1.7.3", 4, "已提交", "success", "成功", "赵磊", "2026-11-26 10:03:27"], ["文件服务升级 3.1.5", "升级", "3.1.5.4", 4, "已提交", "success", "成功", "王敏", "2026-11-25 09:20:11"], ["监控采集扩容", "扩容", "3.1.4.0", 4, "已提交", "success", "成功", "陈晨", "2026-11-24 15:37:49"], ["权限中心 3.1.4 部署", "部署", "3.1.4.0", 4, "已提交", "success", "成功", "赵磊", "2026-11-24 08:45:33"], ["数据同步平台 3.1.6 部署", "部署", "3.1.6.9", 3, "已提交 · 待验收", "warning", "待验收", "李工", "2026-11-25 16:48:02"], ["风控引擎扩容", "扩容", "3.1.4.0", 1, "扩容前准备", "", "已取消", "赵磊", "2026-11-29 11:48:36"], ["消息平台 3.0.9 部署", "部署", "3.0.9.3", 1, "部署前准备 · 制品检查", "error", "失败", "赵磊", "2026-11-30 21:05:44"]];
+const rows = [["核心交易平台 3.2.0 部署", "部署", "3.2.0.12", 2, "部署与调测 · M2", "processing", "进行中", "李工", "2026-12-02 09:14:27"], ["支付网关扩容", "扩容", "3.1.4.0", 2, "执行与调测", "warning", "待确认", "王敏", "2026-12-01 16:40:03"], ["订单中心升级 3.2.0", "升级", "3.2.0.8", 4, "已验收", "success", "成功", "李工", "2026-12-01 10:22:51"], ["用户中心升级 3.1.9", "升级", "3.1.9.2", 4, "已验收", "success", "成功", "王敏", "2026-11-30 15:31:09"], ["报表服务 3.1.2 部署", "部署", "3.1.2.5", 4, "已验收", "success", "成功", "李工", "2026-11-28 17:03:12"], ["网关集群升级 3.2.0", "升级", "3.2.0.6", 2, "升级部署", "processing", "进行中", "陈晨", "2026-11-28 09:27:55"], ["结算中心 3.1.8 部署", "部署", "3.1.8.1", 4, "已验收", "success", "成功", "王敏", "2026-11-27 14:12:40"], ["搜索服务扩容", "扩容", "3.1.4.0", 4, "已验收", "success", "成功", "陈晨", "2026-11-26 19:55:18"], ["通知中心升级 3.1.7", "升级", "3.1.7.3", 4, "已验收", "success", "成功", "赵磊", "2026-11-26 10:03:27"], ["文件服务升级 3.1.5", "升级", "3.1.5.4", 4, "已验收", "success", "成功", "王敏", "2026-11-25 09:20:11"], ["监控采集扩容", "扩容", "3.1.4.0", 4, "已验收", "success", "成功", "陈晨", "2026-11-24 15:37:49"], ["权限中心 3.1.4 部署", "部署", "3.1.4.0", 4, "已验收", "success", "成功", "赵磊", "2026-11-24 08:45:33"], ["数据同步平台 3.1.6 部署", "部署", "3.1.6.9", 3, "验收", "warning", "待验收", "李工", "2026-11-25 16:48:02"], ["风控引擎扩容", "扩容", "3.1.4.0", 1, "扩容前准备", "", "已取消", "赵磊", "2026-11-29 11:48:36"], ["消息平台 3.0.9 部署", "部署", "3.0.9.3", 1, "部署前准备 · 制品检查", "error", "失败", "赵磊", "2026-11-30 21:05:44"]];
 document.getElementById("rows").innerHTML = rows.map(([n, t, v, done, stage, c, s, who, at]) => `<tr><td><a class="name" href="#">${n}</a></td><td><span class="tag">${t}</span></td><td class="num">${v}</td><td><span class="stage"><span class="bars">${[0, 1, 2, 3].map(k => `<b class="${k < done ? (done === 4 ? "ok" : "done") : ""}"></b>`).join("")}</span>${stage}</span></td><td><span class="status ${c}">${s}</span></td><td>${who}</td><td class="num muted nowrap">${at}</td><td><span class="actions"><button class="btn link">查看</button><button class="btn link">导出</button><button class="btn link">更多<i data-i="chev-down"></i></button></span></td></tr>`).join("");
 </script>
 <script src="kit.js"></script>
@@ -78,7 +78,7 @@ document.getElementById("rows").innerHTML = rows.map(([n, t, v, done, stage, c, 
   // 左边距：侧栏
   const active = R(".nav-item.is-active"), group = R(".nav-group.is-open > .nav-item"), divider = R(".nav-divider");
   const lx = F.left - 12;
-  callout(active.left + 6, cy(active), lx, cy(active), "当前页：主色浅底", "right");
+  callout(active.left + 6, cy(active), lx, cy(active), "当前页：白色胶囊，图标陶土色", "right");
   callout(group.left + 6, cy(group), lx, cy(group), "分组：一次展开一个", "right");
   callout(S.left + 20, cy(divider), lx, cy(divider), "以下是平台级", "right");
   hdim(F.bottom - 28, S.left, S.right, "侧栏 220");
@@ -88,7 +88,7 @@ document.getElementById("rows").innerHTML = rows.map(([n, t, v, done, stage, c, 
   vdim(card.left + 420, H.bottom, card.top, "16");
 
   const cap = document.createElement("div"); cap.className = "cap";
-  cap.textContent = "没有页面标题区、页脚和悬浮按钮。主卡片撑满内容区，滚动只发生在卡片内部。";
+  cap.textContent = "没有页面标题区、页脚和悬浮按钮。页头、侧栏和内容区同为暖色画布，卡片是唯一的白色面；主卡片撑满内容区，滚动只发生在卡片内部。";
   ann.append(cap);
 })();
 </script>

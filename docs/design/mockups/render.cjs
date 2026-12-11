@@ -11,7 +11,8 @@ const pages = [
   ["overlay-drawer", "13-drawer"], ["overlay-confirm", "14-confirm"], ["env-switch", "15-env-switch"],
   ["search", "16-search"], ["login", "17-login"], ["components", "18-components", true],
   ["approvals", "19-approvals"], ["change", "20-change"], ["run-group", "21-run-group"],
-  ["inspection", "22-node-inspection"],
+  ["inspection", "22-node-inspection"], ["hosts-hex", "23-hosts-honeycomb"], ["deploy-fleet", "24-deploy-fleet"],
+  ["login-password", "25-login-password"],
   ["anatomy", "layout-shell", false, [1840, 1060]], ["patterns", "layout-patterns", false, [1760, 1140]],
 ];
 

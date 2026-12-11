@@ -1,50 +1,139 @@
-/* 运维平台设计令牌。DESIGN.md 第 4 节的取值以本文件为准；实现时由 ui/src/design/tokens.ts 生成同名变量。 */
+/* 运维平台设计令牌。DESIGN.md 第 4 节的取值以本文件为准；实现时由 ui/src/design/tokens.ts 生成同名变量。
+   配色分四层：暖色中性色（画布、卡片、文字、边线）、墨色（动作与选中）、陶土色（品牌、位置与焦点）、状态色（只表达状态）。
+   对比度都按白色卡片和画布两种底色核算过，数值见 DESIGN.md 4.1。 */
+
+/* 字体：拉丁字母与数字用 Inter，代码用 JetBrains Mono，中文用思源黑体（Noto Sans SC，与 Source Han Sans SC 同一套字形），
+   三者都是 SIL OFL 1.1 开源字体，产品随前端打包、离线可用；思源黑体打包常用字子集（DESIGN.md 4.2）。
+   设计稿只带 Inter 和 JetBrains Mono 两个文件，中文用本机安装的思源黑体（Noto Sans CJK SC）渲染。
+   unicode-range 去掉了 U+2010–2027，中文的引号、破折号、省略号由中文字体绘制。 */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/inter-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-200F, U+2028-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-200F, U+2028-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
   /* 字体 */
-  --hi-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", Arial, sans-serif;
-  --hi-font-family-code: ui-monospace, SFMono-Regular, Menlo, Consolas, "Cascadia Mono", "Noto Sans Mono", "DejaVu Sans Mono", "Ubuntu Mono", "Liberation Mono", monospace;
+  /* 思源黑体排在系统字体前面：-apple-system 自带中文回退（苹方），排在后面就轮不到思源黑体 */
+  --hi-font-family: "Inter", "Noto Sans SC", "Source Han Sans SC", "Noto Sans CJK SC", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  /* 代码里等宽字体排在思源黑体前面：制表符、框线这类字符要用等宽字形，中文字体里的是全角 */
+  --hi-font-family-code: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Sans SC", "Source Han Sans SC", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", monospace;
 
-  /* 主色 */
-  --hi-color-primary: #1664d9;
-  --hi-color-primary-hover: #0f52ba;
-  --hi-color-primary-active: #0b419a;
-  --hi-color-primary-bg: #e8f3ff;
-  --hi-color-primary-border: #a3c8f7;
+  /* 动作色（墨色）：主按钮、勾选、开关、当前页码、选中的卡片和标签、批量操作条 */
+  --hi-color-primary: #1f1e1c;
+  --hi-color-primary-hover: #363532;
+  --hi-color-primary-active: #141413;
+  --hi-color-primary-bg: #ebe9e4;      /* 与 fill-selected 相同：选中项的底色是中性的 */
+  --hi-color-primary-border: #afaca1;
+
+  /* 强调色（陶土色）：品牌标志、焦点、侧栏当前项的图标、页签下划线。不用于状态、链接和大面积底色 */
+  --hi-color-accent: #c6613f;
+  --hi-color-accent-hover: #b85734;
+  --hi-color-accent-bg: #fbf0ea;
+  --hi-color-accent-border: #f1c6b4;
+  --hi-color-brand: #d97757;           /* 只用于标志图形：立方体的左面 */
+  --hi-color-brand-light: #eda488;     /* 标志的顶面 */
+  --hi-color-brand-dark: #b4532f;      /* 标志的右面 */
 
   /* 文字 */
-  --hi-color-text: #1f2329;
-  --hi-color-text-secondary: #4e5969;
-  --hi-color-text-tertiary: #606b7a;
-  --hi-color-text-disabled: #b4b9c2;
-  --hi-color-text-inverse: #ffffff;
+  --hi-color-text: #1f1e1c;
+  --hi-color-text-secondary: #51504a;
+  --hi-color-text-tertiary: #6b6961;
+  --hi-color-text-disabled: #b5b3aa;
+  --hi-color-text-inverse: #faf9f5;    /* 墨色和深色浮层上的文字：象牙白，不是纯白 */
+
+  /* 链接：墨色加 1px 下划线，悬停时下划线变深 */
+  --hi-color-link: #1f1e1c;
+  --hi-color-link-underline: #afaca1;
 
   /* 背景与边线 */
-  --hi-color-bg-layout: #f5f6f8;
-  --hi-color-bg-container: #ffffff;
-  --hi-color-bg-spotlight: #2b3138;
-  --hi-color-fill-1: #f7f8fa;
-  --hi-color-fill-2: #f2f3f5;
-  --hi-color-border: #e5e6eb;
-  --hi-color-border-strong: #c9cdd4;
-  --hi-color-border-hover: #a9aeb8;
-  --hi-color-mask: rgb(15 23 42 / 45%);
+  --hi-color-bg-layout: #f5f4ef;       /* 画布：页头、侧栏、内容区底色 */
+  --hi-color-bg-container: #ffffff;    /* 卡片、弹层 */
+  --hi-color-bg-spotlight: #262624;    /* 提示气泡、浮层提示 */
+  --hi-color-fill-1: #faf9f6;          /* 行悬停、只读输入框、代码底色 */
+  --hi-color-fill-2: #f0eee9;          /* 控件悬停、中性标签、分段控制器底槽 */
+  --hi-color-fill-3: #e6e4dc;          /* 选中行再悬停、按下 */
+  --hi-color-fill-selected: #ebe9e4;   /* 卡片里的当前项、选中行 */
+  --hi-color-nav-hover: #ebeae3;       /* 画布上的悬停（侧栏、页头） */
+  --hi-color-border: #e6e4db;
+  --hi-color-border-strong: #d3d0c6;   /* 控件边框 */
+  --hi-color-border-hover: #afaca1;
+  --hi-color-split: #eeede8;           /* 表格行分割线 */
+  --hi-color-mask: rgb(20 20 19 / 40%);
+  --hi-color-neutral-icon: #8e8c84;
+  --hi-color-highlight: #f6dca6;       /* 日志和代码里查找命中的文字，配正文色 12.46:1 */
 
-  /* 语义色：文字 / 图标 / 浅底 / 边框 */
-  --hi-color-success: #1a7f37;
-  --hi-color-success-icon: #2da44e;
-  --hi-color-success-bg: #e9f7ef;
-  --hi-color-success-border: #a6dbb9;
-  --hi-color-warning: #ad4e00;
-  --hi-color-warning-icon: #d97706;
-  --hi-color-warning-bg: #fff4e5;
-  --hi-color-warning-border: #ffd8a8;
-  --hi-color-error: #cf1322;
-  --hi-color-error-bg: #fdecec;
-  --hi-color-error-border: #f5b5b5;
-  --hi-color-info: #0f52ba;
-  --hi-color-info-bg: #e8f3ff;
-  --hi-color-info-border: #a3c8f7;
-  --hi-color-neutral-icon: #8f959e;
+  /* 状态色：文字 / 图标 / 浅底 / 边框。错误的文字和图标同色 */
+  --hi-color-success: #296e38;
+  --hi-color-success-icon: #37914b;
+  --hi-color-success-bg: #ebf8ec;
+  --hi-color-success-border: #b9debd;
+  --hi-color-info: #255d96;
+  --hi-color-info-icon: #3377be;
+  --hi-color-info-bg: #edf5fd;
+  --hi-color-info-border: #bed5f0;
+  --hi-color-warning: #875806;
+  --hi-color-warning-icon: #ba8900;
+  --hi-color-warning-bg: #fef4e0;
+  --hi-color-warning-border: #f0d19e;
+  --hi-color-error: #b3222b;
+  --hi-color-error-hover: #9a1d25;
+  --hi-color-error-bg: #ffefec;
+  --hi-color-error-border: #f8c4c0;
+
+  /* 深色表面（浮层提示、批量操作条）上的状态色 */
+  --hi-color-success-on-dark: #78bf7b;
+  --hi-color-info-on-dark: #79b0e8;
+  --hi-color-warning-on-dark: #d5a13c;
+  --hi-color-error-on-dark: #f7857d;
+
+  /* 蜂窝图格子：正常用浅色保持安静，异常用深色跳出来。未接入、等待画空心格 */
+  --hi-hex-ok: #b9debd;
+  --hi-hex-run: #3377be;
+  --hi-hex-warn: #ba8900;
+  --hi-hex-err: #b3222b;
+  --hi-hex-idle: #ffffff;
+  --hi-hex-idle-border: #8e8c84;
+
+  /* 图表分类色：固定顺序取用，不循环。全两两比较（地图、散点、蜂窝图）只用前三个 */
+  --hi-chart-1: #4068aa;
+  --hi-chart-2: #cd6e4c;
+  --hi-chart-3: #2baea1;
+  --hi-chart-4: #7761b0;
+  --hi-chart-5: #59863d;
+  --hi-chart-6: #bb6690;
+  --hi-chart-7: #d0a643;
+  --hi-chart-8: #b23f43;
+  --hi-chart-1-tint: #bbcbe9;          /* 单系列图里不突出的柱子 */
+  --hi-chart-grid: #eeede8;
+  --hi-chart-axis: #d3d0c6;
+
+  /* 代码高亮（浅色编辑器与日志）：在 fill-1 上对比度都不低于 5.2 */
+  --hi-code-keyword: #6953a0;
+  --hi-code-string: #497032;
+  --hi-code-number: #9a4729;
+  --hi-code-function: #3c62a1;
+  --hi-code-type: #17726d;
+  --hi-code-comment: #6b6961;
+
+  /* 字号 / 行高 */
+  --hi-font-size-sm: 12px;   --hi-line-height-sm: 20px;    /* 辅助说明、图例、时间 */
+  --hi-font-size-label: 13px; --hi-line-height-label: 20px; /* 表头、代码与日志 */
+  --hi-font-size: 14px;      --hi-line-height: 22px;       /* 正文、控件 */
+  --hi-font-size-lg: 16px;   --hi-line-height-lg: 24px;    /* 卡片、弹窗、步骤标题 */
+  --hi-font-size-xl: 20px;   --hi-line-height-xl: 28px;    /* 整页状态标题、登录页 */
+  --hi-font-size-stat: 28px; --hi-line-height-stat: 36px;  /* 统计数字、登录页主张 */
 
   /* 间距：4px 网格，2 只用于微调 */
   --hi-space-2: 2px;
@@ -57,17 +146,20 @@
   --hi-space-32: 32px;
   --hi-space-48: 48px;
 
-  /* 圆角 */
-  --hi-radius-sm: 4px;
-  --hi-radius: 6px;
-  --hi-radius-lg: 8px;
+  /* 圆角：越大的面越圆 */
+  --hi-radius-xs: 4px;       /* 复选框、键帽 */
+  --hi-radius-sm: 6px;       /* 分类标签、下拉选项、提示气泡 */
+  --hi-radius: 8px;          /* 按钮、输入框、提示条 */
+  --hi-radius-lg: 12px;      /* 卡片、下拉面板、浮层提示 */
+  --hi-radius-xl: 16px;      /* 对话框、抽屉、搜索面板、登录卡片 */
+  --hi-radius-full: 999px;   /* 状态标签、计数、开关 */
 
-  /* 阴影：只有浮起来的东西才有 */
-  --hi-shadow-raised: 0 1px 2px rgb(15 23 42 / 12%);
-  --hi-shadow-popup: 0 6px 16px rgb(15 23 42 / 10%), 0 1px 4px rgb(15 23 42 / 8%);
-  --hi-shadow-modal: 0 12px 32px rgb(15 23 42 / 18%);
-  --hi-shadow-focus: 0 0 0 2px rgb(22 100 217 / 20%);
-  --hi-shadow-focus-error: 0 0 0 2px rgb(207 19 34 / 16%);
+  /* 阴影：只有浮起来的东西才有，带一点暖色 */
+  --hi-shadow-raised: 0 1px 2px rgb(20 20 19 / 8%);
+  --hi-shadow-popup: 0 12px 28px -6px rgb(20 20 19 / 14%), 0 2px 6px rgb(20 20 19 / 6%);
+  --hi-shadow-modal: 0 24px 56px -12px rgb(20 20 19 / 26%), 0 4px 12px rgb(20 20 19 / 6%);
+  --hi-shadow-focus: 0 0 0 3px rgb(198 97 63 / 20%);
+  --hi-shadow-focus-error: 0 0 0 3px rgb(179 34 43 / 16%);
 
   /* 尺寸 */
   --hi-size-header: 48px;

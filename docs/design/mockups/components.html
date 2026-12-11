@@ -5,43 +5,54 @@
   html, body { height: auto; } body { overflow: visible; padding: 24px; background: var(--hi-color-bg-layout); }
   .sheet { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
   .sec { padding: 20px 24px 24px; }
+  .sec.wide { grid-column: 1 / -1; }
   .sec h2 { font-size: 16px; line-height: 24px; font-weight: 600; margin-bottom: 16px; }
   .sec h3 { margin: 16px 0 8px; font-size: 12px; line-height: 20px; font-weight: 400; color: var(--hi-color-text-tertiary); }
   .sec h3:first-of-type { margin-top: 0; }
   .line { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-  .sw { display: flex; align-items: center; gap: 8px; width: 150px; }
-  .sw i { width: 28px; height: 28px; border-radius: 6px; border: 1px solid rgb(0 0 0 / 8%); flex: none; }
+  .sw { display: flex; align-items: center; gap: 8px; width: 132px; }
+  .sw i { width: 28px; height: 28px; border-radius: 8px; box-shadow: inset 0 0 0 1px rgb(20 20 19 / 8%); flex: none; }
   .sw span { font-size: 12px; line-height: 16px; } .sw span b { display: block; font-weight: 400; color: var(--hi-color-text-tertiary); font-family: var(--hi-font-family-code); }
-  .type-row { display: flex; align-items: baseline; gap: 16px; padding: 6px 0; border-bottom: 1px solid var(--hi-color-border); }
-  .type-row .spec { width: 160px; flex: none; font-size: 12px; color: var(--hi-color-text-tertiary); }
-  .sp { display: flex; align-items: flex-end; gap: 16px; } .sp div { text-align: center; font-size: 12px; color: var(--hi-color-text-tertiary); } .sp i { display: block; background: var(--hi-color-primary-border); margin: 0 auto 4px; }
+  .type-row { display: flex; align-items: baseline; gap: 16px; padding: 6px 0; border-bottom: 1px solid var(--hi-color-split); }
+  .type-row .spec { width: 168px; flex: none; font-size: 12px; color: var(--hi-color-text-tertiary); }
+  .sp { display: flex; align-items: flex-end; gap: 16px; } .sp div { text-align: center; font-size: 12px; color: var(--hi-color-text-tertiary); } .sp i { display: block; background: var(--hi-color-fill-3); margin: 0 auto 4px; }
+  .rad { display: flex; gap: 12px; align-items: flex-end; } .rad div { text-align: center; font-size: 12px; color: var(--hi-color-text-tertiary); } .rad i { display: block; width: 44px; height: 32px; margin-bottom: 4px; border: 1px solid var(--hi-color-border-strong); background: var(--hi-color-bg-container); }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 24px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 24px; }
   .stage { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
   .stage .bars { display: inline-flex; gap: 3px; }
-  .stage .bars b { width: 14px; height: 4px; border-radius: 2px; background: var(--hi-color-border); }
+  .stage .bars b { width: 14px; height: 4px; border-radius: 2px; background: var(--hi-color-fill-3); }
   .stage .bars b.done { background: var(--hi-color-primary); } .stage .bars b.fail { background: var(--hi-color-error); } .stage .bars b.ok { background: var(--hi-color-success-icon); }
+  .box { border: 1px solid var(--hi-color-border); border-radius: 12px; }
+  .chart { display: flex; align-items: flex-end; gap: 14px; height: 120px; padding: 0 4px; border-bottom: 1px solid var(--hi-chart-axis); background: repeating-linear-gradient(to top, transparent 0 39px, var(--hi-chart-grid) 39px 40px); }
+  .chart .g { flex: 1; display: flex; align-items: flex-end; gap: 2px; height: 100%; }
+  .chart .g i { flex: 1; border-radius: 4px 4px 0 0; }
+  .cat { display: flex; gap: 8px; } .cat div { flex: 1; text-align: center; font-size: 12px; line-height: 16px; color: var(--hi-color-text-tertiary); } .cat i { display: block; height: 28px; border-radius: 6px; margin-bottom: 4px; }
+  .cat b { display: block; font-weight: 400; font-family: var(--hi-font-family-code); }
+  .mini-hex { min-height: 60px; margin-top: 8px; }
+  .note { font-size: 12px; line-height: 20px; color: var(--hi-color-text-tertiary); margin-top: 8px; }
 </style></head>
 <body>
 <div class="sheet">
   <section class="card sec">
     <h2>颜色</h2>
-    <h3>主色</h3>
+    <h3>暖色中性：画布、卡片、填充、边线</h3>
     <div class="line">
-      <div class="sw"><i style="background:#1664d9"></i><span>主色<b>#1664d9</b></span></div><div class="sw"><i style="background:#0f52ba"></i><span>悬停<b>#0f52ba</b></span></div><div class="sw"><i style="background:#0b419a"></i><span>按下<b>#0b419a</b></span></div><div class="sw"><i style="background:#e8f3ff"></i><span>浅底<b>#e8f3ff</b></span></div>
+      <div class="sw"><i style="background:#f5f4ef"></i><span>画布<b>#f5f4ef</b></span></div><div class="sw"><i style="background:#ffffff"></i><span>卡片<b>#ffffff</b></span></div><div class="sw"><i style="background:#f0eee9"></i><span>填充 2<b>#f0eee9</b></span></div><div class="sw"><i style="background:#ebe9e4"></i><span>选中底<b>#ebe9e4</b></span></div>
+      <div class="sw"><i style="background:#e6e4db"></i><span>分割线<b>#e6e4db</b></span></div><div class="sw"><i style="background:#d3d0c6"></i><span>控件边框<b>#d3d0c6</b></span></div><div class="sw"><i style="background:#8e8c84"></i><span>中性图标<b>#8e8c84</b></span></div>
     </div>
     <h3>文字</h3>
     <div class="line">
-      <div class="sw"><i style="background:#1f2329"></i><span>正文<b>#1f2329</b></span></div><div class="sw"><i style="background:#4e5969"></i><span>次要<b>#4e5969</b></span></div><div class="sw"><i style="background:#606b7a"></i><span>辅助<b>#606b7a</b></span></div><div class="sw"><i style="background:#b4b9c2"></i><span>禁用<b>#b4b9c2</b></span></div>
+      <div class="sw"><i style="background:#1f1e1c"></i><span>正文<b>#1f1e1c</b></span></div><div class="sw"><i style="background:#51504a"></i><span>次要<b>#51504a</b></span></div><div class="sw"><i style="background:#6b6961"></i><span>辅助<b>#6b6961</b></span></div><div class="sw"><i style="background:#b5b3aa"></i><span>禁用<b>#b5b3aa</b></span></div>
     </div>
-    <h3>背景与边线</h3>
+    <h3>墨色 = 动作与选中；陶土色 = 品牌、位置与焦点</h3>
     <div class="line">
-      <div class="sw"><i style="background:#f5f6f8"></i><span>画布<b>#f5f6f8</b></span></div><div class="sw"><i style="background:#f7f8fa"></i><span>填充 1<b>#f7f8fa</b></span></div><div class="sw"><i style="background:#f2f3f5"></i><span>填充 2<b>#f2f3f5</b></span></div><div class="sw"><i style="background:#e5e6eb"></i><span>分割线<b>#e5e6eb</b></span></div>
-      <div class="sw"><i style="background:#c9cdd4"></i><span>控件边框<b>#c9cdd4</b></span></div><div class="sw"><i style="background:#8f959e"></i><span>中性图标<b>#8f959e</b></span></div>
+      <div class="sw"><i style="background:#1f1e1c"></i><span>墨色<b>#1f1e1c</b></span></div><div class="sw"><i style="background:#363532"></i><span>墨色悬停<b>#363532</b></span></div><div class="sw"><i style="background:#c6613f"></i><span>陶土色<b>#c6613f</b></span></div><div class="sw"><i style="background:#d97757"></i><span>标志<b>#d97757</b></span></div>
     </div>
-    <h3>语义色：标签（浅底 + 文字）与状态点（颜色 + 形状 + 文字）</h3>
+    <h3>状态：标签（胶囊、浅底、图标）与状态点（颜色 + 形状 + 文字）</h3>
     <div class="line">
-      <span class="tag success"><i data-i="check-circle"></i>成功</span><span class="tag warning"><i data-i="warn"></i>警告</span><span class="tag error"><i data-i="x-circle"></i>错误</span><span class="tag info"><i data-i="clock"></i>进行中</span><span class="tag">中性</span>
-      <span style="width:8px"></span>
+      <span class="tag success"><i data-i="check-circle"></i>成功</span><span class="tag warning"><i data-i="warn"></i>待处理</span><span class="tag error"><i data-i="x-circle"></i>失败</span><span class="tag info"><i data-i="clock"></i>进行中</span><span class="tag">全量部署</span><span class="tag outline">Go Agent</span>
+      <span style="width:4px"></span>
       <span class="status success">成功</span><span class="status warning">待处理</span><span class="status error">失败</span><span class="status processing">进行中</span><span class="status">未开始</span>
     </div>
     <h3>环境类型</h3>
@@ -49,27 +60,29 @@
   </section>
 
   <section class="card sec">
-    <h2>字体与间距</h2>
-    <div class="type-row"><span class="spec">数字 24 / 32 · 600</span><span style="font-size:24px;line-height:32px;font-weight:600">128 台主机</span></div>
+    <h2>字体、间距、圆角</h2>
+    <div class="type-row"><span class="spec">统计数字 28 / 36 · 600</span><span style="font-size:28px;line-height:36px;font-weight:600;letter-spacing:-0.01em">128 台主机</span></div>
     <div class="type-row"><span class="spec">大标题 20 / 28 · 600</span><span style="font-size:20px;line-height:28px;font-weight:600">没有权限访问此环境</span></div>
     <div class="type-row"><span class="spec">标题 16 / 24 · 600</span><span style="font-size:16px;line-height:24px;font-weight:600">部署前准备 Deploy</span></div>
-    <div class="type-row"><span class="spec">正文 14 / 22 · 400</span><span>工程依赖已上传到齐套制品目录的版本 3.2.0.12</span></div>
-    <div class="type-row"><span class="spec">正文强调 14 / 22 · 600</span><span style="font-weight:600">核心交易平台 3.2.0 部署</span></div>
+    <div class="type-row"><span class="spec">正文 14 / 22 · 400、600</span><span>工程依赖已上传到齐套制品目录的版本 <b>3.2.0.12</b></span></div>
+    <div class="type-row"><span class="spec">表头 13 / 20 · 600</span><span style="font-size:13px;line-height:20px;font-weight:600;color:var(--hi-color-text-tertiary)">主机名　IP 地址　执行通道</span></div>
     <div class="type-row"><span class="spec">辅助 12 / 20 · 400</span><span class="hint">来自齐套制品目录，更新于 14:32:08</span></div>
     <div class="type-row" style="border:0"><span class="spec">代码 13 / 20 · 等宽</span><span class="mono">sha256:9f2c…e41b  /opt/app/current  10.18.4.27</span></div>
-    <h3 style="margin-top:16px">间距（4px 网格）与圆角</h3>
-    <div class="sp"><div><i style="width:4px;height:4px"></i>4</div><div><i style="width:8px;height:8px"></i>8</div><div><i style="width:12px;height:12px"></i>12</div><div><i style="width:16px;height:16px"></i>16</div><div><i style="width:20px;height:20px"></i>20</div><div><i style="width:24px;height:24px"></i>24</div><div><i style="width:32px;height:32px"></i>32</div><div><i style="width:48px;height:48px"></i>48</div>
-      <div style="margin-left:24px;text-align:left"><span class="tag" style="border-radius:4px">4 标签</span> <span class="tag" style="border-radius:6px">6 控件</span> <span class="tag" style="border-radius:8px">8 卡片</span></div></div>
+    <div class="note">拉丁字母和数字用 Inter，代码用 JetBrains Mono（均为 OFL 开源字体，随前端打包）；中文用系统字体。</div>
+    <h3 style="margin-top:16px">间距（4px 网格）</h3>
+    <div class="sp"><div><i style="width:4px;height:4px"></i>4</div><div><i style="width:8px;height:8px"></i>8</div><div><i style="width:12px;height:12px"></i>12</div><div><i style="width:16px;height:16px"></i>16</div><div><i style="width:20px;height:20px"></i>20</div><div><i style="width:24px;height:24px"></i>24</div><div><i style="width:32px;height:32px"></i>32</div><div><i style="width:48px;height:48px"></i>48</div></div>
+    <h3>圆角：越大的面越圆</h3>
+    <div class="rad"><div><i style="border-radius:4px"></i>4 复选框</div><div><i style="border-radius:6px"></i>6 标签</div><div><i style="border-radius:8px"></i>8 控件</div><div><i style="border-radius:12px"></i>12 卡片</div><div><i style="border-radius:16px"></i>16 对话框</div><div><i style="border-radius:999px"></i>胶囊</div></div>
   </section>
 
   <section class="card sec">
     <h2>按钮</h2>
-    <h3>类型：主 / 默认 / 文字 / 链接 / 危险 / 危险描边 / 图标</h3>
-    <div class="line"><button class="btn primary"><i data-i="plus"></i>新建工程</button><button class="btn">导入工程</button><button class="btn text">取消</button><button class="btn link">查看</button><button class="btn danger">删除环境</button><button class="btn danger-outline">终止</button><button class="btn icon" aria-label="刷新"><i data-i="refresh"></i></button><button class="btn">更多<i data-i="chev-down"></i></button></div>
-    <h3>状态：默认 / 悬停 / 加载 / 禁用</h3>
-    <div class="line"><button class="btn primary">保存</button><button class="btn primary is-hover">保存</button><button class="btn primary is-loading"><span class="spin"></span>保存</button><button class="btn primary is-disabled">保存</button><span style="width:8px"></span><button class="btn">取消</button><button class="btn is-hover">取消</button><button class="btn is-disabled">取消</button></div>
-    <h3>尺寸：大 40 / 默认 32 / 小 24</h3>
-    <div class="line"><button class="btn primary lg">登录</button><button class="btn primary">保存</button><button class="btn sm">去处理</button><span class="hint">大号只用在登录页，小号用在卡片标题栏和表格行内</span></div>
+    <h3>类型：主（墨色）/ 默认 / 文字 / 链接 / 危险 / 危险描边 / 图标</h3>
+    <div class="line"><button class="btn primary"><i data-i="plus"></i>新建工程</button><button class="btn">导入工程</button><button class="btn text">取消</button><button class="btn link">查看全部</button><button class="btn danger">删除环境</button><button class="btn danger-outline">终止</button><button class="btn icon" aria-label="刷新"><i data-i="refresh"></i></button></div>
+    <h3>状态：默认 / 悬停 / 加载 / 禁用 / 键盘焦点（陶土色焦点环）</h3>
+    <div class="line"><button class="btn primary">保存</button><button class="btn primary is-hover">保存</button><button class="btn primary is-loading"><span class="spin"></span>保存</button><button class="btn primary is-disabled">保存</button><button class="btn primary is-focus-ring">保存</button><span style="width:8px"></span><button class="btn">取消</button><button class="btn is-hover">取消</button><button class="btn is-disabled">取消</button></div>
+    <h3>尺寸：大 40 / 默认 32 / 小 24；表格行内操作</h3>
+    <div class="line"><button class="btn primary lg">登录</button><button class="btn primary">保存</button><button class="btn sm">去处理</button><span class="actions" style="display:inline-flex;gap:16px;margin-left:12px"><button class="row-act">日志</button><button class="row-act">重试</button><button class="row-act">更多<i data-i="chev-down"></i></button></span></div>
     <h3>顺序：主按钮贴着对齐边。靠左排在最左，靠右排在最右</h3>
     <div class="line" style="justify-content:space-between"><span class="line"><button class="btn primary">创建工程</button><button class="btn">取消</button></span><span class="line"><button class="btn">取消</button><button class="btn primary">保存</button></span></div>
   </section>
@@ -78,11 +91,18 @@
     <h2>输入框</h2>
     <div class="grid2">
       <div class="field" style="margin:0"><label><span class="req">*</span>默认</label><div class="input"><input placeholder="例如 hd-prod-app-01"></div><div class="help">说明文字写在控件下方</div></div>
-      <div class="field" style="margin:0"><label>聚焦</label><div class="input is-focus"><input value="华东生产"></div></div>
+      <div class="field" style="margin:0"><label>聚焦（墨色边框 + 陶土色浅外环）</label><div class="input is-focus"><input value="华东生产"></div></div>
       <div class="field" style="margin:0"><label><span class="req">*</span>出错</label><div class="input is-error"><input value="10.18.4"></div><div class="error">IP 地址格式不正确，应为四段数字</div></div>
       <div class="field" style="margin:0"><label>只读</label><div class="input is-readonly"><input value="main" readonly class="mono"><i data-i="lock"></i></div><div class="help">创建后不可修改</div></div>
       <div class="field" style="margin:0"><label>禁用</label><div class="input is-disabled"><input value="选择模板后可填" disabled></div></div>
       <div class="field" style="margin:0"><label>带单位 / 搜索</label><div style="display:flex;gap:8px"><div class="input" style="width:120px"><input value="300"><span class="suffix">秒</span></div><div class="input"><i data-i="search"></i><input placeholder="搜索主机名或 IP"></div></div></div>
+    </div>
+    <h3 style="margin-top:20px">参数表里的行内输入：平时像文字，悬停出边框，改过的值前面一个墨点</h3>
+    <div class="box" style="padding:4px 0">
+      <table class="table compact inset"><thead><tr><th>参数名</th><th>参数值</th><th>来源</th></tr></thead><tbody>
+        <tr><td class="mono">order.db.pool.max</td><td><div class="input quiet is-dirty" style="width:160px"><input value="64" class="num"></div></td><td class="muted">手工指定</td></tr>
+        <tr><td class="mono">order.cache.ttl</td><td><div class="input quiet" style="width:160px;border-color:var(--hi-color-border-strong);background:#fff"><input value="300"><span class="suffix">秒</span></div></td><td class="muted">模板默认值</td></tr>
+      </tbody></table>
     </div>
   </section>
 
@@ -94,19 +114,21 @@
         <div class="select"><span class="value placeholder">选择版本</span><i data-i="chev-down" class="chev"></i></div>
         <div class="select is-focus" style="margin-top:12px"><span class="value">3.2.0.12</span><i data-i="chev-down" class="chev"></i></div>
         <div class="dropdown" style="margin-top:4px">
-          <div class="input sm" style="margin:0 0 4px"><i data-i="search"></i><input placeholder="搜索"></div>
-          <div class="option is-selected">3.2.0.12<i data-i="check"></i></div>
+          <div class="dd-search"><i data-i="search"></i><input placeholder="搜索版本"></div>
+          <div class="option-group">齐套制品目录</div>
+          <div class="option is-selected">3.2.0.12<span class="end">当前</span><i data-i="check"></i></div>
           <div class="option is-hover">3.2.0.8</div>
           <div class="option">3.1.9.4</div>
           <div class="option is-disabled">3.0.9.3<span class="end">制品不完整</span></div>
+          <div class="dd-foot">共 14 个版本，按发布时间倒序</div>
         </div>
       </div>
       <div>
         <h3>多选 / “更多”菜单</h3>
         <div class="select" style="height:auto;min-height:32px;padding:4px 11px 4px 4px;flex-wrap:wrap;gap:4px"><span class="tag">订单模块 <i data-i="close"></i></span><span class="tag">支付模块 <i data-i="close"></i></span><span class="tag">+3</span><i data-i="chev-down" class="chev"></i></div>
-        <div class="dropdown" style="margin-top:12px;width:180px">
+        <div class="dropdown" style="margin-top:12px;width:200px">
           <div class="option"><i data-i="edit"></i>编辑</div>
-          <div class="option"><i data-i="copy"></i>复制</div>
+          <div class="option"><i data-i="copy"></i>复制<span class="end">Ctrl D</span></div>
           <div class="option is-disabled"><i data-i="download"></i>导出</div>
           <div class="option-divider"></div>
           <div class="option is-danger"><i data-i="trash"></i>删除</div>
@@ -116,11 +138,11 @@
   </section>
 
   <section class="card sec">
-    <h2>选择控件</h2>
+    <h2>选择控件（选中一律墨色）</h2>
     <h3>复选 / 单选 / 开关</h3>
     <div class="line"><span class="check is-on"><span class="box"><i data-i="check"></i></span>替换已存在的文件</span><span class="check"><span class="box"></span>未选</span><span class="check is-mixed"><span class="box"></span>半选</span><span style="width:8px"></span><span class="radio is-on"><span class="dot"></span>并行</span><span class="radio"><span class="dot"></span>串行</span><span style="width:8px"></span><span class="switch is-on"><span class="track"></span>启用</span><span class="switch"><span class="track"></span>停用</span></div>
-    <h3>分段控制器：2–3 个不需要解释的互斥短选项</h3>
-    <div class="line"><div class="segmented"><span class="seg is-on">Shell</span><span class="seg">Python</span></div><div class="segmented"><span class="seg">业务拓扑</span><span class="seg is-on">资源分组</span></div><div class="segmented"><span class="seg is-on">表格</span><span class="seg">看板</span></div></div>
+    <h3>分段控制器：2–3 个不需要解释的互斥短选项；图标型用于视图切换</h3>
+    <div class="line"><div class="segmented"><span class="seg is-on">Shell</span><span class="seg">Python</span></div><div class="segmented"><span class="seg">业务拓扑</span><span class="seg is-on">资源分组</span></div><div class="segmented"><span class="seg icon" title="表格视图"><i data-i="density"></i></span><span class="seg icon is-on" title="蜂窝视图"><i data-i="hex"></i></span></div></div>
     <h3>选项卡片：2–4 个需要一句解释的互斥选项</h3>
     <div class="choice">
       <div class="opt-card is-on"><div class="t">部署</div><div class="d">首次全量部署一个站点</div><i data-i="check" class="tick"></i></div>
@@ -132,25 +154,29 @@
   </section>
 
   <section class="card sec">
-    <h2>页签、步骤条、分页</h2>
+    <h2>页签、步骤条、分页、批量操作条</h2>
     <div class="tabs" style="padding:0"><a class="tab is-on">基础模板<span class="n">24</span></a><a class="tab">组合模板<span class="n">6</span></a><a class="tab">运行组<span class="n">3</span></a><div class="extra"><button class="btn">退出</button><button class="btn primary">保存</button></div></div>
-    <div class="steps" style="margin-top:20px"><span class="step is-done"><span class="no"><i data-i="check" style="width:12px;height:12px;stroke-width:2.4"></i></span>选择服务</span><span class="line"></span><span class="step is-on"><span class="no">2</span>填写规格</span><span class="line"></span><span class="step"><span class="no">3</span>确认提交</span></div>
+    <div class="steps" style="margin-top:20px"><span class="step is-done"><span class="no"><i data-i="check" style="width:12px;height:12px;stroke-width:2.4"></i></span>选择服务</span><span class="line done"></span><span class="step is-on"><span class="no">2</span>填写规格</span><span class="line"></span><span class="step"><span class="no">3</span>确认提交</span></div>
     <div class="line" style="margin-top:20px"><span class="muted">共 128 条</span><div class="pager" style="margin-left:auto"><span class="pg is-disabled"><i data-i="chev-left"></i></span><span class="pg is-on">1</span><span class="pg">2</span><span class="pg">3</span><span class="pg">…</span><span class="pg">7</span><span class="pg"><i data-i="chev-right"></i></span><div class="select" style="width:104px;margin-left:8px"><span class="value">20 条/页</span><i data-i="chev-down" class="chev"></i></div></div></div>
-    <h3 style="margin-top:20px">批量操作条（勾选后出现）</h3>
-    <div class="batch-bar" style="margin:0"><span>已选 <b>3</b> 台</span><button class="btn link">转移到模块</button><button class="btn link">导出</button><button class="btn link danger-text">删除</button><button class="btn link" style="margin-left:auto;color:var(--hi-color-text-secondary)">取消选择</button></div>
+    <h3 style="margin-top:20px">批量操作条：勾选后浮在表格底部居中，深色，不推挤表格</h3>
+    <div class="batch-bar inline"><span>已选 <b>3</b> 台</span><span class="bsep"></span><button class="btn">转移到模块</button><button class="btn">导出</button><button class="btn danger-text">删除</button><span class="bsep"></span><button class="btn">选择全部 128 台</button><button class="btn icon" aria-label="取消选择"><i data-i="close"></i></button></div>
   </section>
 
   <section class="card sec">
     <h2>进度与摘要</h2>
+    <h3>统计卡：标签 → 数字（正文色、比例数字）→ 变化 → 可选的迷你趋势</h3>
+    <div class="grid2" style="gap:12px">
+      <a class="card stat" href="#"><div class="k">近 7 天失败作业<i data-i="chev-right" class="go"></i></div><div class="v num">5</div><div class="s"><span class="up-bad">▲ 2</span>较上周</div></a>
+      <a class="card stat" href="#"><div class="k">近 14 天部署<i data-i="chev-right" class="go"></i></div><div class="v">37<small>次</small></div><svg class="spark" viewBox="0 0 200 24" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="var(--hi-chart-1)" stroke-width="1.5" stroke-linejoin="round" points="0,18 15,14 30,20 46,23 61,22 77,12 92,8 108,16 123,10 138,17 154,23 169,21 185,4 200,9"/></svg></a>
+    </div>
     <h3>阶段条（列表里的工程进度）</h3>
-    <div class="line" style="gap:24px"><span class="stage"><span class="bars"><b class="done"></b><b class="done"></b><b></b><b></b></span>部署与调测 · M2</span><span class="stage"><span class="bars"><b class="done"></b><b class="fail"></b><b></b><b></b></span>部署前准备 · 制品检查</span><span class="stage"><span class="bars"><b class="ok"></b><b class="ok"></b><b class="ok"></b><b class="ok"></b></span>已提交</span></div>
+    <div class="line" style="gap:24px"><span class="stage"><span class="bars"><b class="done"></b><b class="done"></b><b></b><b></b></span>部署与调测 · M2</span><span class="stage"><span class="bars"><b class="done"></b><b class="fail"></b><b></b><b></b></span>部署前准备 · 制品检查</span><span class="stage"><span class="bars"><b class="ok"></b><b class="ok"></b><b class="ok"></b><b class="ok"></b></span>已验收</span></div>
     <h3>分段进度条（一批对象的状态占比）</h3>
     <div class="bar"><i class="ok" style="width:57.1%"></i><i class="run" style="width:21.4%"></i><i class="err" style="width:7.1%"></i></div>
     <div class="legend"><span class="status success">成功 8</span><span class="status processing">进行中 3</span><span class="status error">失败 1</span><span class="status">等待 2</span></div>
-    <h3>键值条（当前生效的配置）</h3>
-    <dl class="kv" style="grid-template-columns:1fr 1fr"><div><dt>部署模板：</dt><dd>core-trade-m2</dd></div><div><dt>服务参数：</dt><dd>第 7 版</dd></div><div><dt>执行方式：</dt><dd>按批次串行</dd></div><div><dt>单步超时：</dt><dd>1500 秒</dd></div></dl>
-    <h3>描述列表（详情页的概览）</h3>
-    <dl class="desc"><div><dt>主机名</dt><dd>hd-prod-app-07</dd></div><div><dt>IP 地址</dt><dd class="mono">10.18.4.27</dd></div><div><dt>Agent</dt><dd><span class="status error">心跳超时</span></dd></div><div><dt>负责人</dt><dd>—</dd></div></dl>
+    <h3>键值条（当前生效的配置）与描述列表</h3>
+    <dl class="kv" style="grid-template-columns:1fr 1fr"><div><dt>部署模板：</dt><dd>core-trade-m2</dd></div><div><dt>服务参数：</dt><dd>第 7 版</dd></div></dl>
+    <dl class="desc" style="margin-top:12px"><div><dt>主机名</dt><dd>hd-prod-app-07</dd></div><div><dt>IP 地址</dt><dd class="mono">10.18.4.27</dd></div><div><dt>Agent</dt><dd><span class="status error">心跳超时</span></dd></div><div><dt>负责人</dt><dd>—</dd></div></dl>
   </section>
 
   <section class="card sec">
@@ -162,61 +188,137 @@
       <div class="alert warning"><i data-i="warn"></i><div><span class="title">3 个节点心跳超时</span>　超时节点不会成为新的发布目标。<a href="#">查看节点</a></div></div>
       <div class="alert error"><i data-i="x-circle"></i><div>保存失败：数据已被其他人修改，刷新后再试。</div></div>
     </div>
-    <h3>浮层提示 / 提示气泡 / 气泡确认</h3>
+    <h3>浮层提示（深色）/ 提示气泡 / 气泡确认</h3>
     <div class="line" style="align-items:flex-start">
-      <span class="toast"><i data-i="check-circle" style="color:var(--hi-color-success-icon)"></i>环境已保存</span><span class="toast"><i data-i="x-circle" style="color:var(--hi-color-error)"></i>删除失败：主机仍有在途部署</span><span class="tooltip">刷新</span>
-      <div class="dropdown" style="padding:12px 16px;width:260px"><div style="display:flex;gap:8px"><i data-i="warn" style="color:var(--hi-color-warning-icon);margin-top:3px"></i><div>移除成员“王敏”？<div class="hint">移除后立即失去此环境的全部权限</div></div></div><div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn sm">取消</button><button class="btn sm danger">移除</button></div></div>
+      <div style="display:grid;gap:8px"><span class="toast"><i data-i="check-circle" class="ok"></i>环境已保存</span><span class="toast"><i data-i="x-circle" class="err"></i>删除失败：主机仍有在途部署<a class="act">查看</a></span><span class="tooltip" style="justify-self:start">刷新</span></div>
+      <div class="dropdown" style="padding:14px 16px;width:280px"><div style="display:flex;gap:8px"><i data-i="warn" style="color:var(--hi-color-warning-icon);margin-top:3px"></i><div>移除成员“王敏”？<div class="hint">移除后立即失去此环境的全部权限</div></div></div><div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn sm">取消</button><button class="btn sm danger">移除</button></div></div>
     </div>
   </section>
 
   <section class="card sec">
     <h2>空、无结果、出错、无权限</h2>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
-      <div class="empty" style="padding:24px 8px;border:1px dashed var(--hi-color-border);border-radius:8px"><i data-i="inbox"></i><div class="t">暂无工程</div><div class="hint">新建一个工程开始交付</div><button class="btn primary sm" style="margin-top:4px">新建工程</button></div>
-      <div class="empty" style="padding:24px 8px;border:1px dashed var(--hi-color-border);border-radius:8px"><i data-i="search"></i><div class="t">未找到匹配的工程</div><div class="hint">换个关键字，或清除筛选</div><button class="btn sm" style="margin-top:4px">清除筛选</button></div>
-      <div class="empty" style="padding:24px 8px;border:1px dashed var(--hi-color-border);border-radius:8px"><i data-i="x-circle"></i><div class="t">读取失败</div><div class="hint">服务暂时不可用（503）</div><button class="btn sm" style="margin-top:4px">重试</button></div>
-      <div class="empty" style="padding:24px 8px;border:1px dashed var(--hi-color-border);border-radius:8px"><i data-i="lock"></i><div class="t">没有权限查看</div><div class="hint">需要环境操作员角色，请联系环境管理员</div></div>
+      <div class="empty box" style="padding:24px 8px;border-style:dashed"><i data-i="inbox"></i><div class="t">暂无工程</div><div class="hint">新建一个工程开始交付</div><button class="btn primary sm" style="margin-top:4px">新建工程</button></div>
+      <div class="empty box" style="padding:24px 8px;border-style:dashed"><i data-i="search"></i><div class="t">未找到匹配的工程</div><div class="hint">换个关键字，或清除筛选</div><button class="btn sm" style="margin-top:4px">清除筛选</button></div>
+      <div class="empty box" style="padding:24px 8px;border-style:dashed"><i data-i="x-circle"></i><div class="t">读取失败</div><div class="hint">服务暂时不可用（503）</div><button class="btn sm" style="margin-top:4px">重试</button></div>
+      <div class="empty box" style="padding:24px 8px;border-style:dashed"><i data-i="lock"></i><div class="t">没有权限查看</div><div class="hint">需要环境操作员角色，请联系环境管理员</div></div>
     </div>
   </section>
 
   <section class="card sec">
     <h2>步骤树与树</h2>
     <div class="grid2">
-      <div style="border:1px solid var(--hi-color-border);border-radius:8px;padding:8px 0">
+      <div class="box" style="padding:8px 0">
         <div class="tl-row l1 done"><span class="node"></span>部署前准备<span class="meta">4 / 4</span></div>
         <div class="tl-row l2 done"><span class="node"></span>齐套制品管理</div>
         <div class="tl-row l3 done"><span class="node"></span>制品检查</div>
         <div class="tl-row l1 run"><span class="node"></span>部署与调测<span class="meta">1 / 4</span></div>
         <div class="tl-row l2 on"><span class="node"></span>M2 服务部署</div>
         <div class="tl-row l2 fail"><span class="node"></span>M3 服务部署</div>
-        <div class="tl-row l1 todo"><span class="node"></span>提交</div>
+        <div class="tl-row l1 todo"><span class="node"></span>验收</div>
       </div>
-      <div style="border:1px solid var(--hi-color-border);border-radius:8px;padding:8px">
-        <div class="tree-row"><i data-i="chev-down"></i>全部主机<span class="cnt">45</span></div>
-        <div class="tree-row" style="padding-left:28px"><i data-i="chev-down"></i>核心交易<span class="cnt">26</span></div>
-        <div class="tree-row is-on" style="padding-left:48px"><i data-i="chev-down"></i>华东生产集群<span class="cnt">18</span></div>
-        <div class="tree-row" style="padding-left:68px"><span style="width:14px"></span>订单模块<span class="cnt">6</span></div>
-        <div class="tree-row" style="padding-left:28px"><i data-i="chev-right"></i>数据平台<span class="cnt">12</span></div>
+      <div class="box" style="padding:8px">
+        <div class="tree-row"><i data-i="chev-down"></i>全部主机<span class="cnt">128</span></div>
+        <div class="tree-row" style="padding-left:28px"><i data-i="chev-down"></i>核心交易<span class="cnt">58</span></div>
+        <div class="tree-row is-on" style="padding-left:48px"><i data-i="chev-down"></i>华东生产集群<span class="cnt">42</span></div>
+        <div class="tree-row" style="padding-left:68px"><span style="width:14px"></span>订单模块<span class="cnt">14</span></div>
+        <div class="tree-row" style="padding-left:28px"><i data-i="chev-right"></i>数据平台<span class="cnt">36</span></div>
       </div>
     </div>
   </section>
 
   <section class="card sec">
     <h2>代码与日志</h2>
-    <h3>代码编辑器（浅色，行号，等宽 13 / 20）</h3>
+    <h3>代码编辑器（浅色，行号，等宽 13 / 20，语法色都 ≥ 5.4:1）</h3>
     <div class="code" style="padding:8px 0;background:var(--hi-color-bg-container);border-color:var(--hi-color-border-strong)">
-      <div class="ln"><span class="n">1</span><span class="c">#!/bin/bash</span></div>
-      <div class="ln"><span class="n">2</span><span class="c">set -euo pipefail</span></div>
-      <div class="ln"><span class="n">3</span><span class="c">systemctl restart order-service</span></div>
+      <div class="ln"><span class="n">1</span><span class="c"><span class="cm"># 启动订单服务并等待健康检查</span></span></div>
+      <div class="ln"><span class="n">2</span><span class="c"><span class="kw">set</span> -euo pipefail</span></div>
+      <div class="ln"><span class="n">3</span><span class="c"><span class="fn">systemctl</span> restart order-service <span class="kw">&amp;&amp;</span> sleep <span class="nu">5</span></span></div>
+      <div class="ln"><span class="n">4</span><span class="c">curl -fsS <span class="str">"http://127.0.0.1:8080/healthz"</span></span></div>
     </div>
-    <h3>日志（只读，错误行着色，查找命中行高亮）</h3>
+    <h3>日志（只读；错误行、警告行左侧色条，查找命中行琥珀浅底）</h3>
     <div class="code" style="padding:8px 0">
       <div class="ln"><span class="n">41</span><span class="c dim">11:28:36 [hd-prod-app-03] 开始执行 start-service.sh</span></div>
-      <div class="ln is-hit"><span class="n">42</span><span class="c">11:28:38 [hd-prod-app-03] Started order-service.</span></div>
-      <div class="ln"><span class="n">43</span><span class="c err">11:28:41 [hd-prod-app-07] 连接超时：10.18.4.27:22</span></div>
-      <div class="ln"><span class="n">44</span><span class="c ok">11:28:44 [hd-prod-app-03] 健康检查通过</span></div>
+      <div class="ln is-hit"><span class="n">42</span><span class="c">11:28:38 [hd-prod-app-03] <mark>Started</mark> order-service.</span></div>
+      <div class="ln"><span class="n">43</span><span class="c warn">11:28:40 [hd-prod-app-05] 重试第 1 次：端口 8080 尚未就绪</span></div>
+      <div class="ln"><span class="n">44</span><span class="c err">11:28:41 [hd-prod-app-07] 连接超时：10.18.4.27:22</span></div>
+      <div class="ln"><span class="n">45</span><span class="c ok">11:28:44 [hd-prod-app-03] 健康检查通过</span></div>
+    </div>
+  </section>
+
+  <section class="card sec wide">
+    <h2>列表行与时间线</h2>
+    <div class="grid2" style="gap:16px 40px">
+    <div>
+    <h3>列表行：图标块、一句话（对象加粗）、元信息、尾部操作。用于待办、动态、搜索结果</h3>
+    <div class="box" style="overflow:hidden">
+      <div class="list-row"><span class="lead warn"><i data-i="terminal"></i></span><div class="body"><div class="ttl">王敏申请在 <b>6 台主机</b> 上执行脚本 start-service.sh</div><div class="meta"><span class="status warning">待审批</span><span>高危操作 · 10 分钟前</span></div></div><div class="trail"><button class="btn sm">去处理</button></div></div>
+      <div class="list-row"><span class="lead err"><i data-i="x-circle"></i></span><div class="body"><div class="ttl"><b>消息平台 3.0.9 部署</b> 制品检查失败</div><div class="meta"><span class="status error">失败</span><span>交付工程 · 昨天 21:05</span></div></div><div class="trail">赵磊</div></div>
+    </div>
+    </div>
+    <div>
+    <h3>时间线：版本历史、操作记录。节点只画状态，时间在上，内容在下</h3>
+    <div class="timeline" style="padding:4px 4px 0">
+      <div class="tl-item"><span class="dot ink"></span><div><div class="when">今天 11:28 · 李工</div><div class="what">发布模板 <b>core-trade-m2 v1.4.0</b>，新增“数据库脚本”步骤</div></div></div>
+      <div class="tl-item"><span class="dot ok"></span><div><div class="when">12-01 18:46 · 王敏</div><div class="what">变更 <b>订单中心升级 3.2.0</b> 已验收</div></div></div>
+      <div class="tl-item"><span class="dot err"></span><div><div class="when">11-30 21:05 · 赵磊</div><div class="what">部署 <b>消息平台 3.0.9</b> 失败，已回滚到 3.0.8</div></div></div>
+    </div>
+    </div>
+    </div>
+  </section>
+
+  <section class="card sec wide">
+    <h2>蜂窝图：每格一台主机或一个执行目标</h2>
+    <div class="grid2" style="gap:20px 40px">
+      <div><h3>节点状态（主机资产、运维总览）</h3><div id="lg-node"></div><div class="mini-hex" id="hx-node"></div></div>
+      <div><h3>执行进度（部署、发布、变更）</h3><div id="lg-run"></div><div class="mini-hex" id="hx-run"></div></div>
+      <div><h3>检查结果（部署前检查、巡检）</h3><div id="lg-check"></div><div class="mini-hex" id="hx-check"></div></div>
+      <div><h3>版本分布（现网台账，最多 3 类）</h3><div id="lg-ver"></div><div class="mini-hex" id="hx-ver"></div></div>
+    </div>
+    <h3 style="margin-top:20px">格子大小：≤ 200 台 28px，≤ 1000 台 16px，≤ 5000 台 10px（缝改 1px）；小于 16px 不画格内记号；再多按模块聚合</h3>
+    <div class="grid3">
+      <div id="hx-28"></div><div id="hx-16"></div><div id="hx-10"></div>
+    </div>
+    <div class="note">正常用浅绿保持安静，执行中、告警、失败用深色跳出来；未接入、等待画空心格，跳过画虚线空心格。格内记号：失败白方块、告警墨色菱形、执行中白色缺口环，色觉障碍和黑白打印时仍可分辨。选中的格子外加 2px 墨色描边；悬停出现提示卡（数值在前）；每张蜂窝图都能切到表格视图。</div>
+  </section>
+
+  <section class="card sec wide">
+    <h2>图表配色：8 个分类色按固定顺序取用，不循环</h2>
+    <div class="grid2" style="grid-template-columns:1.1fr 1fr;gap:32px">
+      <div>
+        <div class="cat">
+          <div><i style="background:#4068aa"></i>1<b>#4068aa</b></div><div><i style="background:#cd6e4c"></i>2<b>#cd6e4c</b></div><div><i style="background:#2baea1"></i>3<b>#2baea1</b></div><div><i style="background:#7761b0"></i>4<b>#7761b0</b></div>
+          <div><i style="background:#59863d"></i>5<b>#59863d</b></div><div><i style="background:#bb6690"></i>6<b>#bb6690</b></div><div><i style="background:#d0a643"></i>7<b>#d0a643</b></div><div><i style="background:#b23f43"></i>8<b>#b23f43</b></div>
+        </div>
+        <div class="note">相邻两色的最小色差：色觉障碍模拟 10.0，正常视觉 22.0（门槛 8 和 15）。任意两色都可能相邻的图（散点、地图、蜂窝图的版本分布）只用前 3 个。3、7 号对白底低于 3:1，必须直接标注或提供数据表。状态色不当分类色用。</div>
+      </div>
+      <div>
+        <div class="chart" role="img" aria-label="三个环境近四周的部署次数">
+          <div class="g"><i style="height:40%;background:#4068aa"></i><i style="height:25%;background:#cd6e4c"></i><i style="height:15%;background:#2baea1"></i></div>
+          <div class="g"><i style="height:55%;background:#4068aa"></i><i style="height:35%;background:#cd6e4c"></i><i style="height:20%;background:#2baea1"></i></div>
+          <div class="g"><i style="height:48%;background:#4068aa"></i><i style="height:42%;background:#cd6e4c"></i><i style="height:12%;background:#2baea1"></i></div>
+          <div class="g"><i style="height:80%;background:#4068aa"></i><i style="height:30%;background:#cd6e4c"></i><i style="height:25%;background:#2baea1"></i></div>
+        </div>
+        <div style="display:flex;justify-content:space-around" class="hint"><span>第 1 周</span><span>第 2 周</span><span>第 3 周</span><span>第 4 周</span></div>
+        <div class="legend" style="justify-content:center"><span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#4068aa;margin-right:6px"></i>华东生产</span><span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#cd6e4c;margin-right:6px"></i>华东预发布</span><span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#2baea1;margin-right:6px"></i>研发联调</span></div>
+      </div>
     </div>
   </section>
 </div>
 <script src="kit.js"></script>
+<script src="hex.js"></script>
+<script>
+const seq = (n, marks, dflt = "ok") => Array.from({ length: n }, (_, i) => ({ id: "c" + i, name: "hd-prod-app-" + String(i + 1).padStart(2, "0"), s: marks[i] || dflt }));
+const demo = (mode, items, legendId, hexId, opt = {}) => {
+  const counts = {}; items.forEach(it => counts[it.s] = (counts[it.s] || 0) + 1);
+  hiHexLegend(document.getElementById(legendId), mode, counts);
+  hiHex(document.getElementById(hexId), Object.assign({ mode, size: 22, groups: [{ name: opt.title || "示例分组", items }] }, opt));
+};
+demo("node", seq(72, { 4: "err", 11: "warn", 39: "err", 52: "warn", 69: "idle", 70: "idle", 71: "idle" }), "lg-node", "hx-node", { title: "华东生产集群", badText: "失联" });
+demo("run", seq(72, { 3: "err", 30: "skip", 31: "skip" }).map((it, i) => i >= 40 && it.s === "ok" ? { ...it, s: i < 49 ? "run" : "wait" } : it), "lg-run", "hx-run", { title: "order-service", badText: "失败" });
+demo("check", seq(72, { 6: "warn", 7: "warn", 21: "err", 44: "warn", 58: "err", 71: "idle" }), "lg-check", "hx-check", { title: "升级目标", badText: "不通过", warnText: "警告" });
+demo("version", seq(72, {}, "v1").map((it, i) => i >= 48 ? { ...it, s: i < 64 ? "v2" : i < 69 ? "v3" : "idle" } : it), "lg-ver", "hx-ver", { title: "order-service 实例" });
+const tier = (id, size, n) => hiHex(document.getElementById(id), { mode: "node", size, groups: [{ name: size + "px", note: n + " 台示意", items: seq(n, { 5: "err", 37: "warn", 61: "err", 88: "idle" }) }], badText: "失联" });
+tier("hx-28", 28, 40); tier("hx-16", 16, 96); tier("hx-10", 10, 220);
+</script>
 </body></html>

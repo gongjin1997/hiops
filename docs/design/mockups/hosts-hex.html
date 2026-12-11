@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>主机资产 · 资产管理 · 运维平台</title><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="kit.css">
+<style>
+  .hex-bar { display: flex; align-items: center; gap: 16px; padding: 0 24px 12px; flex: none; }
+  .hex-bar .right { margin-left: auto; display: flex; align-items: center; gap: 16px; }
+  .hex-area { flex: 1 1 0; min-height: 0; overflow: auto; padding: 8px 24px 24px; border-top: 1px solid var(--hi-color-split); }
+</style></head>
+<body data-nav="assets/hosts" data-crumb="资产管理 / 主机资产" data-env="production" data-env-name="华东生产">
+  <section class="card fill split" style="flex-direction:row">
+    <div class="pane" style="width:272px;flex:none">
+      <div style="padding:16px 16px 8px;flex:none">
+        <div class="segmented" style="display:flex"><span class="seg is-on" style="flex:1;justify-content:center">业务拓扑</span><span class="seg" style="flex:1;justify-content:center">资源分组</span></div>
+        <div class="input" style="margin-top:12px"><i data-i="search"></i><input placeholder="搜索业务、集群或模块"></div>
+      </div>
+      <div class="scroll" style="padding:0 8px 8px" role="tree">
+        <div class="tree-row is-on"><i data-i="chev-down"></i>全部主机<span class="cnt">128</span></div>
+        <div class="tree-row" style="padding-left:28px"><i data-i="chev-right"></i>核心交易<span class="cnt">58</span></div>
+        <div class="tree-row" style="padding-left:28px"><i data-i="chev-right"></i>数据平台<span class="cnt">36</span></div>
+        <div class="tree-row" style="padding-left:28px"><i data-i="chev-right"></i>公共服务<span class="cnt">22</span></div>
+        <div class="tree-row" style="padding-left:28px"><i data-i="chev-right"></i>办公支撑<span class="cnt">12</span></div>
+        <div class="tree-row" style="padding-left:28px"><span style="width:14px"></span>空闲机<span class="cnt">0</span></div>
+      </div>
+    </div>
+    <div class="pane fill">
+      <div class="toolbar">
+        <div class="input" style="width:240px"><i data-i="search"></i><input placeholder="搜索主机名或 IP"></div>
+        <div class="select" style="width:132px"><span class="value placeholder">执行通道</span><i data-i="chev-down" class="chev"></i></div>
+        <button class="btn icon" aria-label="更多筛选"><i data-i="filter"></i></button>
+        <div class="right">
+          <button class="btn icon" aria-label="刷新"><i data-i="refresh"></i></button>
+          <div class="segmented" role="radiogroup" aria-label="视图"><span class="seg icon" role="radio" aria-checked="false" aria-label="表格视图" title="表格视图"><i data-i="density"></i></span><span class="seg icon is-on" role="radio" aria-checked="true" aria-label="蜂窝视图" title="蜂窝视图"><i data-i="hex"></i></span></div>
+          <span class="vsep"></span>
+          <button class="btn">更多<i data-i="chev-down"></i></button><button class="btn primary"><i data-i="plus"></i>添加主机</button>
+        </div>
+      </div>
+      <div class="hex-bar">
+        <div id="legend"></div>
+        <div class="right">
+          <div class="select sm" style="width:128px"><span class="value"><span class="muted">分组：</span>按集群</span><i data-i="chev-down" class="chev"></i></div>
+          <span class="switch"><span class="track"></span>异常优先</span>
+          <span class="switch"><span class="track"></span>只看异常</span>
+        </div>
+      </div>
+      <div class="hex-area">
+        <div id="hex"></div>
+      </div>
+      <div class="batch-bar" role="toolbar" aria-label="批量操作" style="bottom:72px"><span>已选 <b>3</b> 台</span><span class="bsep"></span><button class="btn">转移到模块</button><button class="btn">接入</button><button class="btn">导出</button><button class="btn danger-text">删除</button><span class="bsep"></span><button class="btn icon" aria-label="取消选择"><i data-i="close"></i></button></div>
+      <div class="table-foot"><span class="muted">共 128 台：失联 3、告警 3、未接入 3</span><span class="hint" style="margin-left:auto">更新于 14:32:08，每 30 秒刷新 · 方向键移动，空格选中</span></div>
+    </div>
+  </section>
+<script src="kit.js"></script>
+<script src="hex.js"></script>
+<script>
+const mk = (prefix, n, marks, ipBase) => Array.from({ length: n }, (_, i) => ({ id: prefix + (i + 1), name: prefix + String(i + 1).padStart(2, "0"), ip: ipBase + (21 + i), s: (marks[i + 1] || ["ok"])[0], why: (marks[i + 1] || [])[1] }));
+const groups = [
+  { name: "核心交易 / 华东生产集群", items: mk("hd-prod-app-", 42, { 7: ["err", "Go Agent 心跳超时 4 分钟"], 19: ["warn", "磁盘使用率 91%"], 33: ["err", "Salt 无应答"] }, "10.18.4.") },
+  { name: "核心交易 / 华东灾备集群", items: mk("hd-dr-app-", 16, { 12: ["idle"] }, "10.28.4.") },
+  { name: "数据平台 / 主集群", items: mk("hd-prod-db-", 24, { 2: ["err", "Go Agent 心跳超时 2 分钟"], 15: ["warn", "复制延迟 38 秒"] }, "10.18.6.") },
+  { name: "数据平台 / 计算集群", items: mk("hd-prod-calc-", 12, { 12: ["idle"] }, "10.18.7.") },
+  { name: "公共服务 / 网关集群", items: mk("hd-prod-gw-", 14, { 9: ["warn", "服务检查 /healthz 超时"] }, "10.18.5.") },
+  { name: "公共服务 / 中间件", items: mk("hd-prod-mq-", 8, {}, "10.18.8.") },
+  { name: "办公支撑 / 默认集群", items: mk("hd-prod-oa-", 12, { 11: ["idle"] }, "10.18.9.") },
+];
+groups[0].items[6].meta = "最近心跳 14:27:51 · 支付模块 · Rocky Linux 9.4";
+const counts = {};
+groups.forEach(g => g.items.forEach(it => counts[it.s] = (counts[it.s] || 0) + 1));
+hiHexLegend(document.getElementById("legend"), "node", counts);
+hiHex(document.getElementById("hex"), { mode: "node", groups, size: 28, gridCols: 2, badText: "失联", selected: ["hd-prod-app-6", "hd-prod-app-7", "hd-prod-app-8"], hover: "hd-prod-app-7" });
+</script>
+</body></html>

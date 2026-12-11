@@ -15,15 +15,16 @@
         <div class="input" style="margin-top:12px"><i data-i="search"></i><input placeholder="搜索业务、集群或模块"></div>
       </div>
       <div class="scroll" style="padding:0 8px 8px" role="tree">
-        <div class="tree-row"><i data-i="chev-down"></i>全部主机<span class="cnt">45</span></div>
-        <div class="tree-row" style="padding-left:28px"><i data-i="chev-down"></i>核心交易<span class="cnt">26</span></div>
-        <div class="tree-row is-on" style="padding-left:48px"><i data-i="chev-down"></i>华东生产集群<span class="cnt">18</span></div>
-        <div class="tree-row" style="padding-left:68px"><span style="width:14px"></span>订单模块<span class="cnt">6</span></div>
-        <div class="tree-row" style="padding-left:68px"><span style="width:14px"></span>支付模块<span class="cnt">8</span></div>
-        <div class="tree-row" style="padding-left:68px"><span style="width:14px"></span>结算模块<span class="cnt">4</span></div>
-        <div class="tree-row" style="padding-left:48px"><i data-i="chev-right"></i>华东灾备集群<span class="cnt">8</span></div>
-        <div class="tree-row" style="padding-left:28px"><i data-i="chev-right"></i>数据平台<span class="cnt">12</span></div>
-        <div class="tree-row" style="padding-left:28px"><i data-i="chev-right"></i>公共服务<span class="cnt">7</span></div>
+        <div class="tree-row"><i data-i="chev-down"></i>全部主机<span class="cnt">128</span></div>
+        <div class="tree-row" style="padding-left:28px"><i data-i="chev-down"></i>核心交易<span class="cnt">58</span></div>
+        <div class="tree-row is-on" style="padding-left:48px"><i data-i="chev-down"></i>华东生产集群<span class="cnt">42</span></div>
+        <div class="tree-row" style="padding-left:68px"><span style="width:14px"></span>订单模块<span class="cnt">14</span></div>
+        <div class="tree-row" style="padding-left:68px"><span style="width:14px"></span>支付模块<span class="cnt">18</span></div>
+        <div class="tree-row" style="padding-left:68px"><span style="width:14px"></span>结算模块<span class="cnt">10</span></div>
+        <div class="tree-row" style="padding-left:48px"><i data-i="chev-right"></i>华东灾备集群<span class="cnt">16</span></div>
+        <div class="tree-row" style="padding-left:28px"><i data-i="chev-right"></i>数据平台<span class="cnt">36</span></div>
+        <div class="tree-row" style="padding-left:28px"><i data-i="chev-right"></i>公共服务<span class="cnt">22</span></div>
+        <div class="tree-row" style="padding-left:28px"><i data-i="chev-right"></i>办公支撑<span class="cnt">12</span></div>
         <div class="tree-row" style="padding-left:28px"><span style="width:14px"></span>空闲机<span class="cnt">0</span></div>
       </div>
     </div>
@@ -33,19 +34,19 @@
         <div class="select" style="width:132px"><span class="value placeholder">执行通道</span><i data-i="chev-down" class="chev"></i></div>
         <button class="btn icon" aria-label="更多筛选"><i data-i="filter"></i></button>
         <div class="right">
-          <button class="btn icon" aria-label="刷新"><i data-i="refresh"></i></button><button class="btn icon" aria-label="表格设置"><i data-i="settings"></i></button>
+          <button class="btn icon" aria-label="刷新"><i data-i="refresh"></i></button><button class="btn icon" aria-label="表格设置"><i data-i="settings"></i></button><div class="segmented" role="radiogroup" aria-label="视图"><span class="seg icon is-on" role="radio" aria-checked="true" aria-label="表格视图" title="表格视图"><i data-i="density"></i></span><span class="seg icon" role="radio" aria-checked="false" aria-label="蜂窝视图" title="蜂窝视图"><i data-i="hex"></i></span></div>
           <span class="vsep"></span>
-          <button class="btn">更多<i data-i="chev-down"></i></button><button class="btn">接入主机</button><button class="btn primary"><i data-i="plus"></i>添加主机</button>
+          <button class="btn">更多<i data-i="chev-down"></i></button><button class="btn primary"><i data-i="plus"></i>添加主机</button>
         </div>
       </div>
-      <div class="batch-bar"><span>已选 <b>3</b> 台</span><button class="btn link">转移到模块</button><button class="btn link">接入</button><button class="btn link">导出</button><button class="btn link danger-text">删除</button><button class="btn link" style="margin-left:auto;color:var(--hi-color-text-secondary)">取消选择</button></div>
+      <div class="batch-bar" role="toolbar" aria-label="批量操作"><span>已选 <b>3</b> 台</span><span class="bsep"></span><button class="btn">转移到模块</button><button class="btn">接入</button><button class="btn">导出</button><button class="btn danger-text">删除</button><span class="bsep"></span><button class="btn icon" aria-label="取消选择"><i data-i="close"></i></button></div>
       <div class="table-wrap">
         <table class="table">
           <thead><tr><th style="width:44px"><span class="check is-mixed"><span class="box"></span></span></th><th>主机名</th><th>IP 地址</th><th>所属模块</th><th>区域</th><th>安全域</th><th>执行通道</th><th>系统</th><th style="width:120px">操作</th></tr></thead>
           <tbody id="rows"></tbody>
         </table>
       </div>
-      <div class="table-foot"><span class="muted">共 18 条</span><div class="pager"><span class="pg is-disabled"><i data-i="chev-left"></i></span><span class="pg is-on">1</span><span class="pg is-disabled"><i data-i="chev-right"></i></span><div class="select" style="width:104px;margin-left:8px"><span class="value">20 条/页</span><i data-i="chev-down" class="chev"></i></div></div></div>
+      <div class="table-foot"><span class="muted">共 42 条</span><div class="pager"><span class="pg is-disabled"><i data-i="chev-left"></i></span><span class="pg is-on">1</span><span class="pg">2</span><span class="pg">3</span><span class="pg"><i data-i="chev-right"></i></span><div class="select" style="width:104px;margin-left:8px"><span class="value">20 条/页</span><i data-i="chev-down" class="chev"></i></div></div></div>
     </div>
   </section>
 <script>
@@ -53,7 +54,7 @@ const mods = ["订单模块", "支付模块", "结算模块"], rows = [];
 const chan = i => i === 7 ? [["Agent", "error"]] : i === 11 ? [] : i % 5 === 0 ? [["Agent", "success"], ["Salt", "success"]] : i % 3 === 0 ? [["Salt", "success"]] : [["Agent", "success"]];
 for (let i = 1; i <= 14; i++) rows.push(["hd-prod-app-" + String(i).padStart(2, "0"), "10.18.4." + (20 + i), mods[i % 3], "华东一区", i % 4 === 0 ? "DMZ" : "内网", chan(i), "Rocky Linux 9.4"]);
 const chanCell = list => list.length ? list.map(([n, c]) => `<span class="chan"><span class="status ${c}"></span>${n}</span>`).join("") : `<span class="muted">未接入</span>`;
-document.getElementById("rows").innerHTML = rows.map(([h, ip, m, r, z, ch, os], i) => `<tr class="${[1, 2, 6].includes(i) ? "is-selected" : ""}"><td><span class="check ${[1, 2, 6].includes(i) ? "is-on" : ""}"><span class="box">${[1, 2, 6].includes(i) ? '<i data-i="check"></i>' : ""}</span></span></td><td><a class="name" href="#">${h}</a></td><td class="mono">${ip}</td><td>${m}</td><td>${r}</td><td>${z}</td><td><span class="chans">${chanCell(ch)}</span></td><td class="muted">${os}</td><td><span class="actions"><button class="btn link">详情</button><button class="btn link">更多 <i data-i="chev-down"></i></button></span></td></tr>`).join("");
+document.getElementById("rows").innerHTML = rows.map(([h, ip, m, r, z, ch, os], i) => `<tr class="${[1, 2, 6].includes(i) ? "is-selected" : ""}"><td><span class="check ${[1, 2, 6].includes(i) ? "is-on" : ""}"><span class="box">${[1, 2, 6].includes(i) ? '<i data-i="check"></i>' : ""}</span></span></td><td><a class="name" href="#">${h}</a></td><td class="mono">${ip}</td><td>${m}</td><td>${r}</td><td>${z}</td><td><span class="chans">${chanCell(ch)}</span></td><td class="muted">${os}</td><td><span class="actions"><button class="row-act">详情</button><button class="row-act">更多<i data-i="chev-down"></i></button></span></td></tr>`).join("");
 </script>
 <script src="kit.js"></script>
 </body></html>

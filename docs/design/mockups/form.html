@@ -9,7 +9,7 @@
 <body data-nav="delivery/projects" data-crumb="交付管理 / 交付工程 / 新建工程" data-env="staging" data-env-name="华东预发布">
   <section class="card fill scroll card-pad" style="padding:24px">
     <div class="form">
-      <div class="alert" style="margin-bottom:24px"><i data-i="info"></i><div>工程依赖已上传到对象存储齐套制品目录的版本。检索不到版本时，先检查目录里的版本号是否规范，也可以直接输入。</div></div>
+      <div class="alert" style="margin-bottom:24px"><i data-i="info"></i><div>目标版本从产品版本库里选：只列已引入并校验通过的版本。<br>版本库里没有时，先到“交付管理 › 产品版本”引入。</div></div>
 
       <div class="field">
         <label><span class="req">*</span>工程名称</label>
@@ -19,24 +19,25 @@
 
       <div class="field">
         <div class="label"><span class="req">*</span>场景</div>
-        <div class="choice" role="radiogroup" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+        <div class="choice" role="radiogroup" style="grid-template-columns:repeat(3,minmax(0,1fr))">
           <div class="opt-card is-on" role="radio" aria-checked="true"><div class="t">全量部署</div><div class="d">基于齐套制品，按向导完成新站点的全量部署</div><i data-i="check" class="tick"></i></div>
           <div class="opt-card" role="radio" aria-checked="false"><div class="t">补丁升级</div><div class="d">对已有服务做日常维护和补丁升级</div></div>
           <div class="opt-card" role="radio" aria-checked="false"><div class="t">规格扩容</div><div class="d">不需要制品，调整容器服务的规格和实例数</div></div>
           <div class="opt-card" role="radio" aria-checked="false"><div class="t">服务调测</div><div class="d">快速检查各服务的运行状态</div></div>
+          <div class="opt-card" role="radio" aria-checked="false"><div class="t">回滚</div><div class="d">把服务实例回到现网台账里的上一个版本</div></div>
         </div>
       </div>
 
       <div class="field">
-        <label><span class="req">*</span>版本</label>
+        <label><span class="req">*</span>目标版本</label>
         <div class="select" style="width:320px"><span class="value">3.2.0.12</span><i data-i="chev-down" class="chev"></i></div>
-        <div class="help">来自齐套制品目录。目录里没有时可以直接输入版本号</div>
+        <div class="help">补丁升级时只列能从现网版本升上去的版本</div>
       </div>
 
       <div class="field">
         <label>描述<span class="opt">（可选）</span></label>
         <div class="textarea"><span class="placeholder">例如：本次交付的范围和注意事项</span></div>
-        <div class="help" style="text-align:right">0 / 200</div>
+        <div class="help" style="text-align:right">0 / 512</div>
       </div>
 
       <div class="form-actions">
