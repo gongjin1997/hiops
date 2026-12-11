@@ -22,39 +22,39 @@ var (
 )
 
 func (s service) list(kind string, d doc, r *http.Request) (result, error) {
-	p := where(kind)
+	p := Where(kind)
 	sort := "seq"
 	limit, offset := 9999, 0
 	var page *pageInfo
-	if hasText(d.str("id")) {
-		p.add("id=?", d.str("id"))
+	if HasText(d.Str("id")) {
+		p.Add("id=?", d.Str("id"))
 	}
 	switch kind {
 	case groups:
-		p.optional("uniqueId", d.str("uniqueId"))
+		p.Optional("uniqueId", d.Str("uniqueId"))
 		// The original group controller maps groupName to the model_name index field.
-		if hasText(d.str("groupName")) {
-			p.match("modelName", d.str("groupName"))
+		if HasText(d.Str("groupName")) {
+			p.Match("modelName", d.Str("groupName"))
 		}
-		if app := d.str("appid"); hasText(app) {
-			p.add("payload->>'appid' IN ('cmdb_system',?)", app)
+		if app := d.Str("appid"); HasText(app) {
+			p.Add("payload->>'appid' IN ('cmdb_system',?)", app)
 		}
 	case models:
-		p.optional("uniqueId", d.str("uniqueId"))
-		p.optional("modelName", d.str("modelName"))
-		p.add("(payload->>'appid' IN ('cmdb_system',?) OR payload->>'scope'='0')", d.str("appid"))
+		p.Optional("uniqueId", d.Str("uniqueId"))
+		p.Optional("modelName", d.Str("modelName"))
+		p.Add("(payload->>'appid' IN ('cmdb_system',?) OR payload->>'scope'='0')", d.Str("appid"))
 	case columns:
 		for _, key := range []string{"uniqueId", "propertyId", "propertyName"} {
-			p.optional(key, d.str(key))
+			p.Optional(key, d.Str(key))
 		}
-		if source := d.str("source"); hasText(source) {
-			p.add("payload->>'source' LIKE ? ESCAPE '\\'", wildcard(source))
+		if source := d.Str("source"); HasText(source) {
+			p.Add("payload->>'source' LIKE ? ESCAPE '\\'", Wildcard(source))
 		}
 		sort = "COALESCE((payload->>'order')::integer,0), seq"
 	case types:
-		p.optional("asstName", d.str("asstName"))
-		if app := d.str("appId"); hasText(app) {
-			p.add("payload->>'appId' IN ('cmdb_system',?)", app)
+		p.Optional("asstName", d.Str("asstName"))
+		if app := d.Str("appId"); HasText(app) {
+			p.Add("payload->>'appId' IN ('cmdb_system',?)", app)
 		}
 		page = &pageInfo{PageSize: 10, PageNumber: 1}
 		for key, target := range map[string]*int{"pageSize": &page.PageSize, "pageNumber": &page.PageNumber} {
@@ -71,17 +71,17 @@ func (s service) list(kind string, d doc, r *http.Request) (result, error) {
 		page.Start = int(int32(page.PageNumber-1) * int32(page.PageSize))
 		limit, offset = page.PageSize, (page.PageNumber-1)*page.PageSize
 	case associations:
-		app := d.str("appId")
-		if !hasText(app) {
+		app := d.Str("appId")
+		if !HasText(app) {
 			return result{}, invalid("check id/appid error")
 		}
-		if caller := requestApp(r); !hasText(caller) || caller != app {
+		if caller := RequestApp(r); !HasText(caller) || caller != app {
 			return result{}, invalid("check appid error")
 		}
-		if src := d.str("srcModel"); hasText(src) {
-			p.add("(payload->>'srcModel'=? OR payload->>'destModel'=?)", src)
+		if src := d.Str("srcModel"); HasText(src) {
+			p.Add("(payload->>'srcModel'=? OR payload->>'destModel'=?)", src)
 		}
-		p.match("appId", app)
+		p.Match("appId", app)
 	}
 	ctx := r.Context()
 	q := reader(s.DB)
@@ -92,18 +92,18 @@ func (s service) list(kind string, d doc, r *http.Request) (result, error) {
 		}
 		defer tx.Rollback()
 		q = tx
-		page.TotalSize, err = countRows(ctx, tx, p)
+		page.TotalSize, err = Count(ctx, tx, p)
 		if err != nil {
 			return result{}, err
 		}
 	}
-	rows, err := many(ctx, q, p, sort, limit, offset)
+	rows, err := Many(ctx, q, p, sort, limit, offset)
 	if err != nil {
 		return result{}, err
 	}
 	if kind == associations && len(rows) == 0 {
 		p.Args[len(p.Args)-1] = systemApp
-		rows, err = many(ctx, q, p, sort, limit, offset)
+		rows, err = Many(ctx, q, p, sort, limit, offset)
 		if err != nil {
 			return result{}, err
 		}
@@ -111,12 +111,12 @@ func (s service) list(kind string, d doc, r *http.Request) (result, error) {
 	for i, row := range rows {
 		rows[i] = wire(kind, row)
 	}
-	out := success(rows)
+	out := Success(rows)
 	out.PageInfo = page
 	return out, nil
 }
 
-func wildcard(input string) string {
+func Wildcard(input string) string {
 	var out strings.Builder
 	out.WriteByte('%')
 	for _, c := range input {
@@ -139,29 +139,29 @@ func wildcard(input string) string {
 func (s service) write(kind string, d doc, r *http.Request) (result, error) {
 	ctx := r.Context()
 	actor := r.Header.Get("userid")
-	app := requestApp(r)
+	app := RequestApp(r)
 	if r.Method == http.MethodPost && kind == columns && d["fieldType"] == nil {
 		return result{}, rejected{201, "fieldType不能为空"}
 	}
-	tx, err := s.beginMutation(ctx)
+	tx, err := s.BeginMutation(ctx)
 	if err != nil {
 		return result{}, err
 	}
 	defer tx.Rollback()
-	out := success(nil)
+	out := Success(nil)
 	switch r.Method {
 	case http.MethodPost:
-		err = create(ctx, tx, kind, d, app, actor)
+		err = CreateModel(ctx, tx, kind, d, app, actor)
 		if err == nil {
-			out = success(wire(kind, d))
+			out = Success(wire(kind, d))
 		}
 	case http.MethodPut:
 		err = update(ctx, tx, kind, d, app, actor)
 		if err == nil {
-			out = success(wire(kind, d))
+			out = Success(wire(kind, d))
 		}
 	case http.MethodDelete:
-		err = erase(ctx, tx, kind, d.str("id"), app)
+		err = erase(ctx, tx, kind, d.Str("id"), app)
 	}
 	if err != nil {
 		return result{}, err
@@ -174,7 +174,7 @@ func (s service) write(kind string, d doc, r *http.Request) (result, error) {
 
 // The legacy checks include predicates over multiple document families. Mutations
 // are short and take one transaction lock so two creates cannot both pass a check.
-func (s service) beginMutation(ctx context.Context) (*sql.Tx, error) {
+func (s service) BeginMutation(ctx context.Context) (*sql.Tx, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -194,114 +194,114 @@ func setHeader(d doc, key, value string) {
 	}
 }
 
-func create(ctx context.Context, tx *sql.Tx, kind string, d doc, app, actor string) error {
+func CreateModel(ctx context.Context, tx *sql.Tx, kind string, d doc, app, actor string) error {
 	setHeader(d, "createdBy", actor)
 	setHeader(d, "lastUpdatedBy", actor)
-	p := where(kind)
-	unique := d.str("uniqueId")
+	p := Where(kind)
+	unique := d.Str("uniqueId")
 	var duplicate string
 	switch kind {
 	case groups, models:
-		if !hasText(unique) {
+		if !HasText(unique) {
 			return rejected{400, "required params uniqunId is blank."}
 		}
-		if !hasText(d.str("appid")) {
+		if !HasText(d.Str("appid")) {
 			return rejected{400, "required param appid is blank."}
 		}
 		builtins, name := groupBuiltins, "groupName"
 		if kind == models {
 			builtins, name = modelBuiltins, "modelName"
 		}
-		duplicate = fmt.Sprintf("model is exists.key:%s,value:%s", unique, d.shown(name))
+		duplicate = fmt.Sprintf("model is exists.key:%s,value:%s", unique, d.Shown(name))
 		if slices.Contains(builtins, unique) {
 			return rejected{400, duplicate}
 		}
-		p.match("appid", d.str("appid"))
+		p.Match("appid", d.Str("appid"))
 		if kind == groups {
 			if d["groupName"] == nil {
 				return invalid("value cannot be null")
 			}
-			p.Args = append(p.Args, unique, d.str("groupName"))
+			p.Args = append(p.Args, unique, d.Str("groupName"))
 			p.Conditions = append(p.Conditions, fmt.Sprintf("(payload->>'uniqueId'=$%d OR payload->>'groupName'=$%d)", len(p.Args)-1, len(p.Args)))
 		} else {
-			p.match("uniqueId", unique)
+			p.Match("uniqueId", unique)
 		}
 	case columns:
 		setHeader(d, "appid", app)
 		if err := checkColumn(d, 400); err != nil {
 			return err
 		}
-		if !hasText(app) {
+		if !HasText(app) {
 			return rejected{400, "required param appid is blank."}
 		}
-		if strings.Contains(d.str("source"), "2") && !hasText(d.str("script")) {
+		if strings.Contains(d.Str("source"), "2") && !HasText(d.Str("script")) {
 			return rejected{400, "choose scan, required param script is not blank!"}
 		}
-		parent := where(models)
-		parent.match("uniqueId", unique)
-		row, err := first(ctx, tx, parent)
+		parent := Where(models)
+		parent.Match("uniqueId", unique)
+		row, err := First(ctx, tx, parent)
 		if err != nil {
 			return err
 		}
 		if row == nil && !slices.Contains(modelBuiltins, unique) {
 			return rejected{400, "invalid params, uniqueId is not exists."}
 		}
-		p.match("propertyId", d.str("propertyId"))
-		p.match("appid", app)
-		p.match("uniqueId", unique)
-		duplicate = fmt.Sprintf("ModelColumns is exists.key:%s,value:%s", d.str("propertyId"), d.shown("propertyName"))
+		p.Match("propertyId", d.Str("propertyId"))
+		p.Match("appid", app)
+		p.Match("uniqueId", unique)
+		duplicate = fmt.Sprintf("ModelColumns is exists.key:%s,value:%s", d.Str("propertyId"), d.Shown("propertyName"))
 		d["order"] = 999
 	case types:
 		setHeader(d, "appId", app)
-		if !hasText(app) {
+		if !HasText(app) {
 			return rejected{400, "required params appId is blank."}
 		}
-		if !hasText(d.str("direction")) {
+		if !HasText(d.Str("direction")) {
 			return rejected{400, "required params direction is blank."}
 		}
 		if err := checkAssociationType(d, 400); err != nil {
 			return err
 		}
-		if slices.Contains(associationBuiltins, d.str("asstId")) {
-			return rejected{400, "AssociationType is exists.system.key:" + d.str("asstId")}
+		if slices.Contains(associationBuiltins, d.Str("asstId")) {
+			return rejected{400, "AssociationType is exists.system.key:" + d.Str("asstId")}
 		}
-		p.match("appId", app)
-		p.match("asstId", d.str("asstId"))
-		duplicate = fmt.Sprintf("AssociationType is exists.key:%s,value:%s", d.str("asstId"), app)
+		p.Match("appId", app)
+		p.Match("asstId", d.Str("asstId"))
+		duplicate = fmt.Sprintf("AssociationType is exists.key:%s,value:%s", d.Str("asstId"), app)
 	case associations:
 		setHeader(d, "appId", app)
-		d["uniqueId"] = d.shown("srcModel") + "_" + d.shown("asstType") + "_" + d.shown("destModel")
-		if d.str("asstType") == "bk_mainline" {
+		d["uniqueId"] = d.Shown("srcModel") + "_" + d.Shown("asstType") + "_" + d.Shown("destModel")
+		if d.Str("asstType") == "bk_mainline" {
 			return invalid("bk_mainline this association cannot be added.")
 		}
 		if err := checkAssociation(ctx, tx, d, 400); err != nil {
 			return err
 		}
-		if !slices.Contains([]string{"1:1", "1:N", "N:N"}, d.str("mapping")) {
-			return rejected{400, "Mapping is not exists.value:" + d.shown("mapping")}
+		if !slices.Contains([]string{"1:1", "1:N", "N:N"}, d.Str("mapping")) {
+			return rejected{400, "Mapping is not exists.value:" + d.Shown("mapping")}
 		}
-		p.match("appId", app)
-		p.match("uniqueId", d.str("uniqueId"))
-		duplicate = fmt.Sprintf("ModelAssociation is exists.key:%s,value:%s", d.str("uniqueId"), app)
+		p.Match("appId", app)
+		p.Match("uniqueId", d.Str("uniqueId"))
+		duplicate = fmt.Sprintf("ModelAssociation is exists.key:%s,value:%s", d.Str("uniqueId"), app)
 	}
-	prior, err := first(ctx, tx, p)
+	prior, err := First(ctx, tx, p)
 	if err != nil {
 		return err
 	}
 	if prior != nil {
 		return rejected{400, duplicate}
 	}
-	if kind != columns || !hasText(d.str("id")) {
-		d["id"] = newID(kind == types)
+	if kind != columns || !HasText(d.Str("id")) {
+		d["id"] = NewID(kind == types)
 	}
-	now := stamp()
+	now := Stamp()
 	d["createdDate"], d["lastUpdatedDate"] = now, now
-	if err = persist(ctx, tx, kind, d, true); err != nil {
+	if err = Persist(ctx, tx, kind, d, true); err != nil {
 		return err
 	}
 	if kind == associations {
 		for _, key := range []string{"srcModel", "destModel"} {
-			if err = addCoordinates(ctx, tx, app, d.str(key)); err != nil {
+			if err = AddCoordinates(ctx, tx, app, d.Str(key)); err != nil {
 				return err
 			}
 		}
@@ -311,22 +311,22 @@ func create(ctx context.Context, tx *sql.Tx, kind string, d doc, app, actor stri
 
 func checkColumn(d doc, status int) error {
 	switch {
-	case !hasText(d.str("uniqueId")) || javaLength(d.str("uniqueId")) > 32:
+	case !HasText(d.Str("uniqueId")) || JavaLength(d.Str("uniqueId")) > 32:
 		return rejected{status, "required params uniqunId is blank or longer than 32."}
-	case javaLength(d.str("propertyName")) > 15 && hasText(d.str("propertyName")):
+	case JavaLength(d.Str("propertyName")) > 15 && HasText(d.Str("propertyName")):
 		return rejected{status, "propertyName is blank or longer than 15."}
-	case javaLength(d.str("propertyId")) > 20 && hasText(d.str("propertyId")):
+	case JavaLength(d.Str("propertyId")) > 20 && HasText(d.Str("propertyId")):
 		return rejected{status, "propertyId is blank or longer than 20."}
 	case d["propertyId"] == nil:
 		return invalid("")
-	case !columnID.MatchString(d.str("propertyId")):
+	case !columnID.MatchString(d.Str("propertyId")):
 		return rejected{status, "propertyId is not valid. propertyId only can contains Lowercase letters, number or _"}
 	}
 	choices := []string{"0", "04"}
-	if d.str("uniqueId") == "m_host" {
+	if d.Str("uniqueId") == "m_host" {
 		choices = []string{"0", "01", "02", "03"}
 	}
-	if !slices.Contains(choices, d.str("source")) {
+	if !slices.Contains(choices, d.Str("source")) {
 		return rejected{status, "source is not valid."}
 	}
 	return nil
@@ -339,59 +339,59 @@ func checkAssociationType(d doc, status int) error {
 		{"srcDes", "required params srcDes is longer than 32."},
 		{"destDes", "required params destDes is longer than 32."},
 	} {
-		value := d.str(entry.key)
-		if !hasText(value) || javaLength(value) > 32 {
+		value := d.Str(entry.key)
+		if !HasText(value) || JavaLength(value) > 32 {
 			return rejected{status, entry.message}
 		}
 		if entry.key == "asstId" && !associationID.MatchString(value) {
 			return rejected{status, "required params asstId params can contain only lowercase letters and _ "}
 		}
 	}
-	if !slices.Contains([]string{"none", "src_to_dest", "bidirectional"}, d.str("direction")) {
-		return rejected{status, "Direction is not exists.value:" + d.shown("direction")}
+	if !slices.Contains([]string{"none", "src_to_dest", "bidirectional"}, d.Str("direction")) {
+		return rejected{status, "Direction is not exists.value:" + d.Shown("direction")}
 	}
 	return nil
 }
 
 func checkAssociation(ctx context.Context, tx *sql.Tx, d doc, status int) error {
 	for _, key := range []string{"appId", "srcModel", "destModel", "asstType", "mapping"} {
-		if !hasText(d.str(key)) {
+		if !HasText(d.Str(key)) {
 			return rejected{status, "required params " + key + " is blank."}
 		}
 	}
-	if javaLength(d.str("modelAssociationDesc")) > 32 && hasText(d.str("modelAssociationDesc")) {
+	if JavaLength(d.Str("modelAssociationDesc")) > 32 && HasText(d.Str("modelAssociationDesc")) {
 		return rejected{status, "params modelAssociationDesc is longer than 32."}
 	}
-	p := where(types)
-	p.add("payload->>'appId' IN ('cmdb_system',?)", d.str("appId"))
-	p.match("asstId", d.str("asstType"))
-	prior, err := first(ctx, tx, p)
+	p := Where(types)
+	p.Add("payload->>'appId' IN ('cmdb_system',?)", d.Str("appId"))
+	p.Match("asstId", d.Str("asstType"))
+	prior, err := First(ctx, tx, p)
 	if err != nil {
 		return err
 	}
-	if prior == nil && !slices.Contains(associationBuiltins, d.str("asstType")) {
+	if prior == nil && !slices.Contains(associationBuiltins, d.Str("asstType")) {
 		return rejected{status, "required asstType is not valid."}
 	}
 	return nil
 }
 
 func update(ctx context.Context, tx *sql.Tx, kind string, d doc, app, actor string) error {
-	id := d.str("id")
-	unique := d.str("uniqueId")
+	id := d.Str("id")
+	unique := d.Str("uniqueId")
 	missing := "invalid params, model is not exists."
 	immutable := "bad request params, uniqueId can't update."
 	identity := "uniqueId"
 	switch kind {
 	case groups:
-		if !hasText(unique) {
+		if !HasText(unique) {
 			return invalid("required params uniqunId is blank.")
 		}
 	case models:
 		setHeader(d, "lastUpdatedBy", actor)
-		if !hasText(unique) || javaLength(unique) > 32 {
+		if !HasText(unique) || JavaLength(unique) > 32 {
 			return invalid("required params uniqunId is blank or longer than 32")
 		}
-		if hasText(d.str("modelName")) && javaLength(d.str("modelName")) > 32 {
+		if HasText(d.Str("modelName")) && JavaLength(d.Str("modelName")) > 32 {
 			return invalid("params modelName is blank or longer than 32")
 		}
 	case columns:
@@ -402,7 +402,7 @@ func update(ctx context.Context, tx *sql.Tx, kind string, d doc, app, actor stri
 		missing = "invalid params, property is not exists."
 	case types:
 		setHeader(d, "lastUpdatedBy", actor)
-		if !hasText(id) {
+		if !HasText(id) {
 			return invalid("required params id is blank.")
 		}
 		missing = "invalid params, AssociationType is not exists."
@@ -413,14 +413,14 @@ func update(ctx context.Context, tx *sql.Tx, kind string, d doc, app, actor stri
 		missing = "check appid error/ModelAssociation is not exist"
 		immutable = "bad request params, asstId can't update."
 	}
-	prior, err := byID(ctx, tx, kind, id)
+	prior, err := ByID(ctx, tx, kind, id)
 	if err != nil {
 		return err
 	}
-	if prior == nil || (kind == associations && prior.str("appId") != app) {
+	if prior == nil || (kind == associations && prior.Str("appId") != app) {
 		return invalid(missing)
 	}
-	if kind == columns && hasText(d.str("appid")) && d.str("appid") != prior.str("appid") {
+	if kind == columns && HasText(d.Str("appid")) && d.Str("appid") != prior.Str("appid") {
 		return invalid("bad request params, appid can't update.")
 	}
 	if kind == associations {
@@ -428,7 +428,7 @@ func update(ctx context.Context, tx *sql.Tx, kind string, d doc, app, actor stri
 			return err
 		}
 	}
-	if hasText(d.str(identity)) && d.str(identity) != prior.str(identity) {
+	if HasText(d.Str(identity)) && d.Str(identity) != prior.Str(identity) {
 		return invalid(immutable)
 	}
 	if kind == types {
@@ -442,27 +442,27 @@ func update(ctx context.Context, tx *sql.Tx, kind string, d doc, app, actor stri
 	if kind == models {
 		d["appid"] = prior["appid"]
 	}
-	d["lastUpdatedDate"] = stamp()
-	if err = persist(ctx, tx, kind, d, kind == types); err != nil {
+	d["lastUpdatedDate"] = Stamp()
+	if err = Persist(ctx, tx, kind, d, kind == types); err != nil {
 		return err
 	}
 	if kind == models {
-		p := where(topology)
-		p.match("appId", app)
-		p.match("objId", unique)
-		node, err := first(ctx, tx, p)
+		p := Where(topology)
+		p.Match("appId", app)
+		p.Match("objId", unique)
+		node, err := First(ctx, tx, p)
 		if err != nil {
 			return err
 		}
 		if node != nil {
-			return persist(ctx, tx, topology, doc{"id": node["id"], "icon": d["icon"], "type": d["type"]}, false)
+			return Persist(ctx, tx, topology, doc{"id": node["id"], "icon": d["icon"], "type": d["type"]}, false)
 		}
 	}
 	return nil
 }
 
 func erase(ctx context.Context, tx *sql.Tx, kind, id, app string) error {
-	if !hasText(id) {
+	if !HasText(id) {
 		switch kind {
 		case groups:
 			return invalid("required params uniqunId is blank")
@@ -474,11 +474,11 @@ func erase(ctx context.Context, tx *sql.Tx, kind, id, app string) error {
 			return invalid("required params id is blank")
 		}
 	}
-	row, err := byID(ctx, tx, kind, id)
+	row, err := ByID(ctx, tx, kind, id)
 	if err != nil {
 		return err
 	}
-	if kind == associations && (row == nil || row.str("appId") != app) {
+	if kind == associations && (row == nil || row.Str("appId") != app) {
 		return invalid("check appid error/ModelAssociation is not exist")
 	}
 	if row == nil {
@@ -487,30 +487,30 @@ func erase(ctx context.Context, tx *sql.Tx, kind, id, app string) error {
 		}
 		return invalid("invalid params, model is not exists.")
 	}
-	if (kind == groups && slices.Contains(groupBuiltins, row.str("uniqueId"))) ||
-		(kind == models && slices.Contains(modelBuiltins, row.str("uniqueId"))) {
+	if (kind == groups && slices.Contains(groupBuiltins, row.Str("uniqueId"))) ||
+		(kind == models && slices.Contains(modelBuiltins, row.Str("uniqueId"))) {
 		return invalid("invalid params, can not to delete system model.")
 	}
 	if kind == models {
-		if err = deleteTopologyNode(ctx, tx, row); err != nil {
+		if err = DeleteTopologyNode(ctx, tx, row); err != nil {
 			return err
 		}
 	}
-	return remove(ctx, tx, kind, id)
+	return Remove(ctx, tx, kind, id)
 }
 
-func addCoordinates(ctx context.Context, tx *sql.Tx, app, model string) error {
-	p := where(models)
-	p.match("appid", app)
-	p.match("uniqueId", model)
-	row, err := first(ctx, tx, p)
+func AddCoordinates(ctx context.Context, tx *sql.Tx, app, model string) error {
+	p := Where(models)
+	p.Match("appid", app)
+	p.Match("uniqueId", model)
+	row, err := First(ctx, tx, p)
 	if err != nil || row == nil {
 		return err
 	}
-	if row.str("positionX") != "" && row.str("positionY") != "" {
+	if row.Str("positionX") != "" && row.Str("positionY") != "" {
 		return nil
 	}
-	return persist(ctx, tx, models, doc{"id": row["id"], "positionX": randomCoordinate(), "positionY": randomCoordinate()}, false)
+	return Persist(ctx, tx, models, doc{"id": row["id"], "positionX": randomCoordinate(), "positionY": randomCoordinate()}, false)
 }
 
 func randomCoordinate() string {
@@ -519,19 +519,19 @@ func randomCoordinate() string {
 	return strconv.FormatInt(int64(int32(binary.BigEndian.Uint32(bytes[:]))), 10)
 }
 
-func (s service) reorder(w http.ResponseWriter, r *http.Request) {
+func (s service) Reorder(w http.ResponseWriter, r *http.Request) {
 	var items []doc
-	if err := decodeJSON(w, r, &items); err != nil || items == nil {
+	if err := DecodeJSON(w, r, &items); err != nil || items == nil {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	normalized := make([]doc, 0, len(items))
 	for _, item := range items {
 		if item == nil {
-			writeJSON(w, r, failure(invalid("")))
+			WriteJSON(w, r, Failure(invalid("")))
 			return
 		}
-		row, err := bind(columns, item)
+		row, err := Bind(columns, item)
 		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -541,14 +541,14 @@ func (s service) reorder(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ctx := r.Context()
-	tx, err := s.beginMutation(ctx)
+	tx, err := s.BeginMutation(ctx)
 	if err == nil {
 		defer tx.Rollback()
 		for _, row := range normalized {
-			old, lookup := byID(ctx, tx, columns, row.str("id"))
+			old, lookup := ByID(ctx, tx, columns, row.Str("id"))
 			err = lookup
 			if err == nil && old != nil {
-				err = persist(ctx, tx, columns, row, false)
+				err = Persist(ctx, tx, columns, row, false)
 			}
 			if err != nil {
 				break
@@ -559,8 +559,8 @@ func (s service) reorder(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		writeJSON(w, r, failure(err))
+		WriteJSON(w, r, Failure(err))
 		return
 	}
-	writeJSON(w, r, success(nil))
+	WriteJSON(w, r, Success(nil))
 }

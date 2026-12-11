@@ -9,16 +9,16 @@ import (
 var dimensions = []string{"enterprise_id", "appid", "region_name", "group_name"}
 var dimensionOutputs = []string{"tenants", "appInstances", "regions"}
 
-func (s service) businessStatistics(w http.ResponseWriter, r *http.Request) {
+func (s service) BusinessStatistics(w http.ResponseWriter, r *http.Request) {
 	assetHandler(s, w, r, func(in doc) (result, error) {
 		ctx := r.Context()
-		p := where(hostKind)
-		p.match("appid", requestApp(r))
+		p := Where(hostKind)
+		p.Match("appid", RequestApp(r))
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
 			data := doc{}
 			for i, name := range dimensionOutputs {
 				field := "payload->>'" + dimensions[i] + "'"
-				rows, err := s.DB.QueryContext(ctx, "SELECT "+field+" FROM "+p.Table+" WHERE "+p.sql()+
+				rows, err := s.DB.QueryContext(ctx, "SELECT "+field+" FROM "+p.Table+" WHERE "+p.SQL()+
 					" AND nullif(btrim("+field+"),'') IS NOT NULL GROUP BY 1 ORDER BY count(*) DESC,1 LIMIT 999", p.Args...)
 				if err != nil {
 					return result{}, err
@@ -29,19 +29,19 @@ func (s service) businessStatistics(w http.ResponseWriter, r *http.Request) {
 				}
 				data[name] = values
 			}
-			return success(data), nil
+			return Success(data), nil
 		}
 		for _, check := range []struct{ key, message string }{
 			{"startTime", "起始时间不能为空"}, {"endTime", "结束时间不能为空"},
 		} {
-			if !hasText(in.str(check.key)) {
+			if !HasText(in.Str(check.key)) {
 				return result{}, rejected{400, check.message}
 			}
 		}
-		p.add("payload->>'created_date'>=?", in.str("startTime"))
-		p.add("payload->>'created_date'<=?", in.str("endTime"))
+		p.Add("payload->>'created_date'>=?", in.Str("startTime"))
+		p.Add("payload->>'created_date'<=?", in.Str("endTime"))
 		for i, name := range dimensionOutputs {
-			p.optional(dimensions[i], in.str(name))
+			p.Optional(dimensions[i], in.Str(name))
 		}
 		fields := make([]string, len(dimensions))
 		for i, name := range dimensions {
@@ -49,7 +49,7 @@ func (s service) businessStatistics(w http.ResponseWriter, r *http.Request) {
 		}
 		rows, err := s.DB.QueryContext(ctx, fmt.Sprintf(`SELECT %s,%s,%s,%s,count(*)
  FROM %s WHERE %s GROUP BY 1,2,3,4
- ORDER BY 1,2,3,count(*) DESC,4`, fields[0], fields[1], fields[2], fields[3], p.Table, p.sql()), p.Args...)
+ ORDER BY 1,2,3,count(*) DESC,4`, fields[0], fields[1], fields[2], fields[3], p.Table, p.SQL()), p.Args...)
 		if err != nil {
 			return result{}, err
 		}
@@ -63,7 +63,7 @@ func (s service) businessStatistics(w http.ResponseWriter, r *http.Request) {
 			}
 			graph.add(tenant, app, region, group, count)
 		}
-		return success(graph.value()), rows.Err()
+		return Success(graph.value()), rows.Err()
 	})
 }
 
@@ -98,7 +98,7 @@ func newStatisticsGraph() *statisticsGraph {
 }
 
 func (g *statisticsGraph) node(parent, code string, level int) string {
-	id := newID(false)
+	id := NewID(false)
 	row := doc{"id": id, "level": level}
 	if level < 4 {
 		row["code"] = code

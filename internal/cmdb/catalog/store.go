@@ -320,12 +320,12 @@ func TableForKind(kind string) (table string, hasKindCol bool) {
 
 type doc map[string]any
 
-func (d doc) str(key string) string { v, _ := d[key].(string); return v }
-func (d doc) shown(key string) string {
+func (d doc) Str(key string) string { v, _ := d[key].(string); return v }
+func (d doc) Shown(key string) string {
 	if d[key] == nil {
 		return "null"
 	}
-	return d.str(key)
+	return d.Str(key)
 }
 
 type reader interface {
@@ -339,37 +339,37 @@ type predicate struct {
 	Args       []any
 }
 
-func where(kind string) predicate {
+func Where(kind string) predicate {
 	table, hasKind := TableForKind(kind)
 	if hasKind {
 		return predicate{Table: table, Conditions: []string{"kind=$1"}, Args: []any{kind}}
 	}
 	return predicate{Table: table, Conditions: []string{"TRUE"}, Args: nil}
 }
-func (p *predicate) add(expression string, value any) {
+func (p *predicate) Add(expression string, value any) {
 	p.Args = append(p.Args, value)
 	p.Conditions = append(p.Conditions, strings.ReplaceAll(expression, "?", fmt.Sprintf("$%d", len(p.Args))))
 }
-func (p *predicate) match(key, value string) { p.add("payload->>'"+key+"'=?", value) }
-func (p *predicate) optional(key, value string) {
-	if hasText(value) {
-		p.match(key, value)
+func (p *predicate) Match(key, value string) { p.Add("payload->>'"+key+"'=?", value) }
+func (p *predicate) Optional(key, value string) {
+	if HasText(value) {
+		p.Match(key, value)
 	}
 }
-func (p predicate) sql() string { return strings.Join(p.Conditions, " AND ") }
+func (p predicate) SQL() string { return strings.Join(p.Conditions, " AND ") }
 
-func countRows(ctx context.Context, q reader, p predicate) (int64, error) {
+func Count(ctx context.Context, q reader, p predicate) (int64, error) {
 	var total int64
-	if err := q.QueryRowContext(ctx, "SELECT count(*) FROM "+p.Table+" WHERE "+p.sql(), p.Args...).Scan(&total); err != nil {
+	if err := q.QueryRowContext(ctx, "SELECT count(*) FROM "+p.Table+" WHERE "+p.SQL(), p.Args...).Scan(&total); err != nil {
 		return 0, err
 	}
 	return total, nil
 }
 
-func many(ctx context.Context, q reader, p predicate, sort string, limit, offset int) ([]doc, error) {
+func Many(ctx context.Context, q reader, p predicate, sort string, limit, offset int) ([]doc, error) {
 	p.Args = append(p.Args, limit, offset)
 	statement := fmt.Sprintf("SELECT payload FROM %s WHERE %s ORDER BY %s LIMIT $%d OFFSET $%d",
-		p.Table, p.sql(), sort, len(p.Args)-1, len(p.Args))
+		p.Table, p.SQL(), sort, len(p.Args)-1, len(p.Args))
 	rows, err := q.QueryContext(ctx, statement, p.Args...)
 	if err != nil {
 		return nil, err
@@ -377,7 +377,7 @@ func many(ctx context.Context, q reader, p predicate, sort string, limit, offset
 	defer rows.Close()
 	out := make([]doc, 0)
 	for rows.Next() {
-		d, err := scanDocument(rows)
+		d, err := ScanDocument(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -386,7 +386,7 @@ func many(ctx context.Context, q reader, p predicate, sort string, limit, offset
 	return out, rows.Err()
 }
 
-func scanDocument(row interface{ Scan(...any) error }) (doc, error) {
+func ScanDocument(row interface{ Scan(...any) error }) (doc, error) {
 	var payload []byte
 	if err := row.Scan(&payload); err != nil {
 		return nil, err
@@ -398,21 +398,21 @@ func scanDocument(row interface{ Scan(...any) error }) (doc, error) {
 	return d, err
 }
 
-func first(ctx context.Context, q reader, p predicate) (doc, error) {
-	d, err := scanDocument(q.QueryRowContext(ctx, "SELECT payload FROM "+p.Table+" WHERE "+p.sql()+" ORDER BY seq LIMIT 1", p.Args...))
+func First(ctx context.Context, q reader, p predicate) (doc, error) {
+	d, err := ScanDocument(q.QueryRowContext(ctx, "SELECT payload FROM "+p.Table+" WHERE "+p.SQL()+" ORDER BY seq LIMIT 1", p.Args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	return d, err
 }
 
-func byID(ctx context.Context, q reader, kind, id string) (doc, error) {
-	p := where(kind)
-	p.add("id=?", id)
-	return first(ctx, q, p)
+func ByID(ctx context.Context, q reader, kind, id string) (doc, error) {
+	p := Where(kind)
+	p.Add("id=?", id)
+	return First(ctx, q, p)
 }
 
-func persist(ctx context.Context, tx *sql.Tx, kind string, d doc, replace bool) error {
+func Persist(ctx context.Context, tx *sql.Tx, kind string, d doc, replace bool) error {
 	fields := make(doc, len(d))
 	for k, v := range d {
 		if v != nil {
@@ -430,15 +430,15 @@ func persist(ctx context.Context, tx *sql.Tx, kind string, d doc, replace bool) 
 	}
 	if hasKind {
 		_, err = tx.ExecContext(ctx, `INSERT INTO `+table+`(kind,id,payload) VALUES($1,$2,$3)
-ON CONFLICT(kind,id) DO UPDATE SET payload=`+update, kind, d.str("id"), string(payload))
+ON CONFLICT(kind,id) DO UPDATE SET payload=`+update, kind, d.Str("id"), string(payload))
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO `+table+`(id,payload) VALUES($1,$2)
-ON CONFLICT(id) DO UPDATE SET payload=`+update, d.str("id"), string(payload))
+ON CONFLICT(id) DO UPDATE SET payload=`+update, d.Str("id"), string(payload))
 	return err
 }
 
-func remove(ctx context.Context, tx *sql.Tx, kind, id string) error {
+func Remove(ctx context.Context, tx *sql.Tx, kind, id string) error {
 	table, hasKind := TableForKind(kind)
 	if hasKind {
 		_, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE kind=$1 AND id=$2", kind, id)
@@ -448,7 +448,7 @@ func remove(ctx context.Context, tx *sql.Tx, kind, id string) error {
 	return err
 }
 
-func newID(compact bool) string {
+func NewID(compact bool) string {
 	var b [16]byte
 	rand.Read(b[:])
 	b[6] = b[6]&0x0f | 0x40

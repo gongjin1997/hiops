@@ -17,8 +17,8 @@ const instancePrefix = Prefix + "/modelinstance"
 
 var builtinInstanceNames = map[string]string{"m_biz": "业务", "m_set": "集群", "m_module": "模块", "m_tenant": "企业", "m_region": "区域", "m_security_area": "安全域"}
 
-func instanceKind(model string) string { return "cmdb_" + model + "_t" }
-func (s service) registerInstances(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
+func InstanceKind(model string) string { return "cmdb_" + model + "_t" }
+func (s service) RegisterInstances(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
 	for _, rule := range []struct{ method, path string }{{"GET", "/list"}, {"GET", "/detail"}, {"POST", ""}, {"PUT", ""}, {"DELETE", ""}} {
 		var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.instanceRequest(w, r, rule.path) })
 		if wrap != nil {
@@ -37,21 +37,21 @@ func (s service) instanceRequest(w http.ResponseWriter, r *http.Request, path st
 				in[k] = v[0]
 			}
 		}
-	} else if err := decodeJSON(w, r, &in); err != nil || in == nil {
+	} else if err := DecodeJSON(w, r, &in); err != nil || in == nil {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	if r.Method == "GET" || r.Method == "HEAD" {
 		out, e := s.readInstances(r, in, path == "/detail")
 		if e != nil {
-			out = failure(e)
+			out = Failure(e)
 		}
-		writeJSON(w, r, out)
+		WriteJSON(w, r, out)
 		return
 	}
-	tx, err := s.beginMutation(r.Context())
+	tx, err := s.BeginMutation(r.Context())
 	if err != nil {
-		writeJSON(w, r, failure(err))
+		WriteJSON(w, r, Failure(err))
 		return
 	}
 	defer tx.Rollback()
@@ -60,32 +60,32 @@ func (s service) instanceRequest(w http.ResponseWriter, r *http.Request, path st
 		var granted bool
 		var e error
 		if s.AuthorizeResource != nil {
-			granted, e = s.AuthorizeResource(r.Context(), r, in.str("model_id"), op)
+			granted, e = s.AuthorizeResource(r.Context(), r, in.Str("model_id"), op)
 		} else {
-			granted, e = instanceGrant(r.Context(), tx, r.Header.Get("userid"), in.str("model_id"), op)
+			granted, e = instanceGrant(r.Context(), tx, r.Header.Get("userid"), in.Str("model_id"), op)
 		}
 		if e != nil {
-			writeJSON(w, r, failure(e))
+			WriteJSON(w, r, Failure(e))
 			return
 		}
 		if !granted {
-			writeJSON(w, r, failure(rejected{400, "暂无修改权限!"}))
+			WriteJSON(w, r, Failure(rejected{400, "暂无修改权限!"}))
 			return
 		}
 	}
 	var data any
-	if isMasterDataModel(in.str("model_id")) {
-		writeJSON(w, r, failure(rejected{400, "企业、区域、安全域已统一由基础数据维护，请在「配置管理 › 基础数据」操作"}))
+	if IsMasterDataModel(in.Str("model_id")) {
+		WriteJSON(w, r, Failure(rejected{400, "企业、区域、安全域已统一由基础数据维护，请在「配置管理 › 基础数据」操作"}))
 		return
 	}
 	switch {
 	case r.Method == "DELETE":
 		err = deleteInstance(r.Context(), tx, in)
 	case r.Method == "POST":
-		in["appid"] = requestApp(r)
+		in["appid"] = RequestApp(r)
 		in["created_by"] = r.Header.Get("userid")
 		in["last_updated_by"] = r.Header.Get("userid")
-		in["inst_id"] = newID(false)
+		in["inst_id"] = NewID(false)
 		delete(in, "id")
 		err = validateInstance(r.Context(), tx, in)
 		if err == nil {
@@ -101,23 +101,23 @@ func (s service) instanceRequest(w http.ResponseWriter, r *http.Request, path st
 		err = tx.Commit()
 	}
 	if err != nil {
-		writeJSON(w, r, failure(err))
+		WriteJSON(w, r, Failure(err))
 		return
 	}
-	out := success(data)
+	out := Success(data)
 	if row, ok := data.(doc); ok {
 		out.Total = int64(len(row))
 	}
-	writeJSON(w, r, out)
+	WriteJSON(w, r, out)
 }
 func (s service) readInstances(r *http.Request, in doc, detail bool) (result, error) {
-	model := in.str("model_id")
+	model := in.Str("model_id")
 	if model == "" && !detail {
 		return result{}, invalid("")
 	}
 	targetModel := model
 	if detail {
-		kind := in.str("association_type")
+		kind := in.Str("association_type")
 		if kind == "" || model == "" {
 			return result{}, invalid("")
 		}
@@ -139,7 +139,7 @@ func (s service) readInstances(r *http.Request, in doc, detail bool) (result, er
 		k string
 		v *int
 	}{{"pageNumber", &page.PageNumber}, {"pageSize", &page.PageSize}} {
-		if val := in.str(item.k); val != "" {
+		if val := in.Str(item.k); val != "" {
 			n, err := strconv.ParseInt(val, 10, 32)
 			if err != nil {
 				return result{}, rejected{201, err.Error()}
@@ -150,8 +150,8 @@ func (s service) readInstances(r *http.Request, in doc, detail bool) (result, er
 		}
 	}
 	page.Start = int(int32(page.PageNumber-1) * int32(page.PageSize))
-	if isMasterDataModel(targetModel) {
-		levels, err := readMasterDataLevels(r.Context(), s.DB, requestApp(r))
+	if IsMasterDataModel(targetModel) {
+		levels, err := ReadMasterDataLevels(r.Context(), s.DB, RequestApp(r))
 		if err != nil {
 			return result{}, err
 		}
@@ -159,18 +159,18 @@ func (s service) readInstances(r *http.Request, in doc, detail bool) (result, er
 		filtered := make([]doc, 0, len(all))
 		for _, row := range all {
 			if detail {
-				if row.str("belong") != in.str("inst_id") {
+				if row.Str("belong") != in.Str("inst_id") {
 					continue
 				}
 			} else {
-				if v := in.str("inst_id"); v != "" && row.str("inst_id") != v {
+				if v := in.Str("inst_id"); v != "" && row.Str("inst_id") != v {
 					continue
 				}
-				if v := in.str("belong"); v != "" && row.str("belong") != v {
+				if v := in.Str("belong"); v != "" && row.Str("belong") != v {
 					continue
 				}
-				if k := in.str("keyword"); hasText(k) {
-					if !strings.Contains(row.str("account_id"), k) && !strings.Contains(row.str("obj_name"), k) {
+				if k := in.Str("keyword"); HasText(k) {
+					if !strings.Contains(row.Str("account_id"), k) && !strings.Contains(row.Str("obj_name"), k) {
 						continue
 					}
 				}
@@ -189,28 +189,28 @@ func (s service) readInstances(r *http.Request, in doc, detail bool) (result, er
 		if end > len(filtered) {
 			end = len(filtered)
 		}
-		out := success(filtered[start:end])
+		out := Success(filtered[start:end])
 		out.PageInfo = &page
 		return out, nil
 	}
-	p := where(instanceKind(targetModel))
+	p := Where(InstanceKind(targetModel))
 	if detail {
-		p.match("belong", in.str("inst_id"))
+		p.Match("belong", in.Str("inst_id"))
 	} else {
-		p.optional("inst_id", in.str("inst_id"))
-		p.optional("belong", in.str("belong"))
-		if k := in.str("keyword"); hasText(k) {
-			p.Args = append(p.Args, wildcard(k))
+		p.Optional("inst_id", in.Str("inst_id"))
+		p.Optional("belong", in.Str("belong"))
+		if k := in.Str("keyword"); HasText(k) {
+			p.Args = append(p.Args, Wildcard(k))
 			p.Conditions = append(p.Conditions, fmt.Sprintf("(payload->>'account_id' LIKE $%[1]d OR payload->>'obj_name' LIKE $%[1]d)", len(p.Args)))
 		}
 	}
-	total, err := countRows(r.Context(), s.DB, p)
+	total, err := Count(r.Context(), s.DB, p)
 	if err != nil {
 		return result{}, err
 	}
 	page.TotalSize = total
-	records, err := many(r.Context(), s.DB, p, "seq", page.PageSize, (page.PageNumber-1)*page.PageSize)
-	out := success(records)
+	records, err := Many(r.Context(), s.DB, p, "seq", page.PageSize, (page.PageNumber-1)*page.PageSize)
+	out := Success(records)
 	out.PageInfo = &page
 	return out, err
 }
@@ -218,14 +218,14 @@ func validateInstance(ctx context.Context, tx *sql.Tx, in doc) error {
 	if in["model_id"] == nil {
 		return invalid("")
 	}
-	model := in.str("model_id")
-	if !hasText(model) {
+	model := in.Str("model_id")
+	if !HasText(model) {
 		return rejected{400, "required params model_id is blank."}
 	}
-	p := where(models)
-	p.match("uniqueId", model)
-	p.add("(payload->>'appid' IN ('cmdb_system',?) OR payload->>'scope'='0')", in.str("appid"))
-	row, err := first(ctx, tx, p)
+	p := Where(models)
+	p.Match("uniqueId", model)
+	p.Add("(payload->>'appid' IN ('cmdb_system',?) OR payload->>'scope'='0')", in.Str("appid"))
+	row, err := First(ctx, tx, p)
 	if err != nil {
 		return err
 	}
@@ -237,11 +237,11 @@ func validateInstance(ctx context.Context, tx *sql.Tx, in doc) error {
 		if key == "association_type" && (model == "m_security_area" || model == "m_module" || isNative) {
 			continue
 		}
-		if key == "account_id" && isNative && in["external_key"] != nil && hasText(fmt.Sprint(in["external_key"])) {
+		if key == "account_id" && isNative && in["external_key"] != nil && HasText(fmt.Sprint(in["external_key"])) {
 			in["account_id"] = fmt.Sprint(in["external_key"])
 			continue
 		}
-		if in[key] == nil || !hasText(fmt.Sprint(in[key])) {
+		if in[key] == nil || !HasText(fmt.Sprint(in[key])) {
 			return rejected{400, "required params " + key + " is blank."}
 		}
 	}
@@ -254,14 +254,14 @@ func isColumnRequired(row doc) bool {
 	return strings.EqualFold(strings.TrimSpace(fmt.Sprint(row["required"])), "true")
 }
 func applyColumns(ctx context.Context, tx *sql.Tx, in doc, creating bool) error {
-	p := where(columns)
-	p.match("uniqueId", in.str("model_id"))
-	rows, err := many(ctx, tx, p, "COALESCE((payload->>'order')::integer,0),seq", 9999, 0)
+	p := Where(columns)
+	p.Match("uniqueId", in.Str("model_id"))
+	rows, err := Many(ctx, tx, p, "COALESCE((payload->>'order')::integer,0),seq", 9999, 0)
 	if err != nil {
 		return err
 	}
 	for _, row := range rows {
-		key := row.str("propertyId")
+		key := row.Str("propertyId")
 		rawVal, present := in[key]
 		if !present || rawVal == nil || (strings.TrimSpace(fmt.Sprint(rawVal)) == "" && row["fieldType"] != nil) {
 			if isColumnRequired(row) && (creating || present) {
@@ -275,7 +275,7 @@ func applyColumns(ctx context.Context, tx *sql.Tx, in doc, creating bool) error 
 		}
 		v := fmt.Sprint(rawVal)
 		t := strings.ToLower(strings.TrimSpace(fmt.Sprint(row["fieldType"])))
-		valueType := strings.ToLower(strings.TrimSpace(row.str("valueType")))
+		valueType := strings.ToLower(strings.TrimSpace(row.Str("valueType")))
 		switch t {
 		case "1", "2":
 			bits := 64
@@ -331,8 +331,8 @@ func applyColumns(ctx context.Context, tx *sql.Tx, in doc, creating bool) error 
 	return nil
 }
 func saveInstance(ctx context.Context, tx *sql.Tx, in doc) error {
-	model := in.str("model_id")
-	now := stamp()
+	model := in.Str("model_id")
+	now := Stamp()
 	in["created_date"], in["last_updated_date"] = now, now
 	if name, ok := builtinInstanceNames[model]; ok {
 		in["obj_id"], in["inst_name"] = model, name
@@ -340,23 +340,23 @@ func saveInstance(ctx context.Context, tx *sql.Tx, in doc) error {
 	if err := applyColumns(ctx, tx, in, true); err != nil {
 		return err
 	}
-	in["id"] = newID(true)
-	return persist(ctx, tx, instanceKind(model), in, true)
+	in["id"] = NewID(true)
+	return Persist(ctx, tx, InstanceKind(model), in, true)
 }
 func patchInstance(ctx context.Context, tx *sql.Tx, in doc) error {
 	if in["id"] == nil {
 		return invalid("The id can not be null.")
 	}
-	id := in.str("id")
-	kind := instanceKind(in.str("model_id"))
-	row, err := byID(ctx, tx, kind, id)
+	id := in.Str("id")
+	kind := InstanceKind(in.Str("model_id"))
+	row, err := ByID(ctx, tx, kind, id)
 	if err != nil {
 		return err
 	}
 	if row == nil {
 		return invalid("invalid params, property is not exists.")
 	}
-	in["last_updated_date"] = stamp()
+	in["last_updated_date"] = Stamp()
 	delete(in, "id")
 	if err = applyColumns(ctx, tx, in, false); err != nil {
 		return err
@@ -365,26 +365,26 @@ func patchInstance(ctx context.Context, tx *sql.Tx, in doc) error {
 	for k, v := range in {
 		patch[k] = v
 	}
-	return persist(ctx, tx, kind, patch, false)
+	return Persist(ctx, tx, kind, patch, false)
 }
 func deleteInstance(ctx context.Context, tx *sql.Tx, in doc) error {
 	if in["id"] == nil {
 		return invalid("The id can not be null.")
 	}
-	id := in.str("id")
-	if !hasText(id) {
+	id := in.Str("id")
+	if !HasText(id) {
 		return invalid("required params uniqunId is blank")
 	}
-	model := in.str("model_id")
-	kind := instanceKind(model)
-	row, err := byID(ctx, tx, kind, id)
+	model := in.Str("model_id")
+	kind := InstanceKind(model)
+	row, err := ByID(ctx, tx, kind, id)
 	if err != nil {
 		return err
 	}
 	if row == nil {
 		return invalid("invalid params, property is not exists.")
 	}
-	if err = remove(ctx, tx, kind, id); err != nil {
+	if err = Remove(ctx, tx, kind, id); err != nil {
 		return err
 	}
 	child := map[string]string{"m_biz": "m_set", "m_set": "m_module"}[model]
@@ -393,11 +393,11 @@ func deleteInstance(ctx context.Context, tx *sql.Tx, in doc) error {
 	}
 	grand := map[string]string{"m_biz": "m_module"}[model]
 	if grand != "" {
-		_, err = tx.ExecContext(ctx, `DELETE FROM cmdb_instances WHERE kind=$1 AND payload->>'belong' IN (SELECT payload->>'inst_id' FROM cmdb_instances WHERE kind=$2 AND payload->>'belong'=$3 ORDER BY seq LIMIT 9999)`, instanceKind(grand), instanceKind(child), row.str("inst_id"))
+		_, err = tx.ExecContext(ctx, `DELETE FROM cmdb_instances WHERE kind=$1 AND payload->>'belong' IN (SELECT payload->>'inst_id' FROM cmdb_instances WHERE kind=$2 AND payload->>'belong'=$3 ORDER BY seq LIMIT 9999)`, InstanceKind(grand), InstanceKind(child), row.Str("inst_id"))
 		if err != nil {
 			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx, "DELETE FROM cmdb_instances WHERE kind=$1 AND payload->>'belong'=$2", instanceKind(child), row.str("inst_id"))
+	_, err = tx.ExecContext(ctx, "DELETE FROM cmdb_instances WHERE kind=$1 AND payload->>'belong'=$2", InstanceKind(child), row.Str("inst_id"))
 	return err
 }

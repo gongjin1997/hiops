@@ -36,12 +36,12 @@ var userHostAssets = assetCatalog{systemUserHost, "user-host", "appid", "system_
 var hostProcessAssets = assetCatalog{hostProcessCatalog, "host process", "appid", "appid process_id", "name host_name process_rule", nil}
 var businessAssets = assetCatalog{bizCatalog, "BizGroup", "appid", "instId instName objId objName accountId type groupType sourceType visible location", "", nil}
 
-func assetPage(r *http.Request, input doc) pageInfo {
+func AssetPage(r *http.Request, input doc) pageInfo {
 	page := pageInfo{PageNumber: 1, PageSize: 10}
 	for key, target := range map[string]*int{"pageNumber": &page.PageNumber, "pageSize": &page.PageSize} {
 		raw := r.URL.Query().Get(key)
 		if input != nil && input[key] != nil {
-			raw = javaValue(input[key])
+			raw = JavaValue(input[key])
 		}
 		number, err := strconv.ParseInt(raw, 10, 32)
 		if err == nil && number > 0 {
@@ -52,7 +52,7 @@ func assetPage(r *http.Request, input doc) pageInfo {
 	return page
 }
 
-func assetQuery(r *http.Request) doc {
+func AssetQuery(r *http.Request) doc {
 	params := doc{}
 	for key, value := range r.URL.Query() {
 		if len(value) > 0 {
@@ -62,29 +62,29 @@ func assetQuery(r *http.Request) doc {
 	return params
 }
 
-func assetPredicate(c assetCatalog, app string, params doc) predicate {
-	p := where(c.kind)
-	p.match(c.appKey, app)
-	if id := javaValue(params["id"]); hasText(id) {
-		p.add("id=?", id)
+func AssetPredicate(c assetCatalog, app string, params doc) predicate {
+	p := Where(c.kind)
+	p.Match(c.appKey, app)
+	if id := JavaValue(params["id"]); HasText(id) {
+		p.Add("id=?", id)
 	}
 	for _, key := range strings.Fields(c.queryKeys) {
 		if key != c.appKey {
-			p.optional(key, javaValue(params[key]))
+			p.Optional(key, JavaValue(params[key]))
 		}
 	}
 	for _, key := range strings.Fields(c.fuzzyKeys) {
-		if value := javaValue(params[key]); hasText(value) {
-			p.add("position(? in coalesce(payload->>'"+key+"',''))>0", value)
+		if value := JavaValue(params[key]); HasText(value) {
+			p.Add("position(? in coalesce(payload->>'"+key+"',''))>0", value)
 		}
 	}
 	return p
 }
 
-func assetList(ctx context.Context, q reader, p predicate, order string, pg *pageInfo) (result, error) {
+func AssetList(ctx context.Context, q reader, p predicate, order string, pg *pageInfo) (result, error) {
 	limit, offset := searchLimit, 0
 	if pg != nil {
-		total, err := countRows(ctx, q, p)
+		total, err := Count(ctx, q, p)
 		if err != nil {
 			return result{}, err
 		}
@@ -94,31 +94,31 @@ func assetList(ctx context.Context, q reader, p predicate, order string, pg *pag
 			return result{}, invalid("Result window is too large, from + size must be less than or equal to: [10000].")
 		}
 	}
-	rows, err := many(ctx, q, p, order, limit, offset)
+	rows, err := Many(ctx, q, p, order, limit, offset)
 	if err != nil {
 		return result{}, err
 	}
-	out := success(rows)
+	out := Success(rows)
 	out.PageInfo = pg
 	return out, nil
 }
 
-func catalogRow(ctx context.Context, q reader, c assetCatalog, app, id string) (doc, error) {
-	p := assetPredicate(c, app, doc{"id": id})
-	return first(ctx, q, p)
+func CatalogRow(ctx context.Context, q reader, c assetCatalog, app, id string) (doc, error) {
+	p := AssetPredicate(c, app, doc{"id": id})
+	return First(ctx, q, p)
 }
 
-func catalogLockKey(app string) string { return "cmdb-catalog:" + app }
+func CatalogLockKey(app string) string { return "cmdb-catalog:" + app }
 
-func catalogLock(ctx context.Context, tx *sql.Tx, app string) error {
-	_, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", catalogLockKey(app))
+func CatalogLock(ctx context.Context, tx *sql.Tx, app string) error {
+	_, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", CatalogLockKey(app))
 	return err
 }
 
 func assetWrite(s service, r *http.Request, call func(context.Context, *sql.Tx, string, string) (result, error)) (result, error) {
 	ctx := r.Context()
-	app, actor := requestApp(r), r.Header.Get("userid")
-	if !hasText(app) {
+	app, actor := RequestApp(r), r.Header.Get("userid")
+	if !HasText(app) {
 		return result{}, invalid("required params appid is blank")
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -126,7 +126,7 @@ func assetWrite(s service, r *http.Request, call func(context.Context, *sql.Tx, 
 		return result{}, err
 	}
 	defer tx.Rollback()
-	if err := catalogLock(ctx, tx, app); err != nil {
+	if err := CatalogLock(ctx, tx, app); err != nil {
 		return result{}, err
 	}
 	out, err := call(ctx, tx, app, actor)
@@ -137,21 +137,21 @@ func assetWrite(s service, r *http.Request, call func(context.Context, *sql.Tx, 
 }
 
 func assetHandler(s service, w http.ResponseWriter, r *http.Request, call func(doc) (result, error)) {
-	in := assetQuery(r)
+	in := AssetQuery(r)
 	if r.Method == http.MethodPost || r.Method == http.MethodPut {
-		if err := decodeJSON(w, r, &in); err != nil || in == nil {
+		if err := DecodeJSON(w, r, &in); err != nil || in == nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 	}
 	out, err := call(in)
 	if err != nil {
-		out = failure(err)
+		out = Failure(err)
 	}
-	writeJSON(w, r, out)
+	WriteJSON(w, r, out)
 }
 
-func assetDocument(c assetCatalog, in doc) doc {
+func AssetDocument(c assetCatalog, in doc) doc {
 	out := doc{}
 	if c.bodyFields == nil {
 		for key, value := range in {
@@ -179,8 +179,8 @@ func assetWire(c assetCatalog, stored doc) doc {
 	return out
 }
 
-func assetChanges(d doc, actor string, created bool) {
-	d["last_updated_by"], d["last_updated_date"] = actor, stamp()
+func AssetChanges(d doc, actor string, created bool) {
+	d["last_updated_by"], d["last_updated_date"] = actor, Stamp()
 	if created {
 		d["created_by"], d["created_date"] = actor, d["last_updated_date"]
 	}
@@ -189,65 +189,65 @@ func assetChanges(d doc, actor string, created bool) {
 var accountName = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_.-]{0,63}$")
 
 func validateNamedAsset(ctx context.Context, tx *sql.Tx, c assetCatalog, app string, d doc) error {
-	name := d.str("name")
+	name := d.Str("name")
 	if c.kind == systemUser {
-		if !hasText(name) {
+		if !HasText(name) {
 			return invalid("invalid params, user name is not null.")
 		}
 		if !accountName.MatchString(name) {
 			return invalid("invalid params, user name is not valid.")
 		}
-		if !hasText(d.str("account_type")) {
+		if !HasText(d.Str("account_type")) {
 			return invalid("invalid params, user type is not null.")
 		}
-		switch d.str("account_type") {
+		switch d.Str("account_type") {
 		case "软件/应用属性主账号", "集成账号", "程序运行账号", "公用特权账号", "公用普通账号", "个人普通账号", "个人特权账号":
 		default:
 			return invalid("invalid params, user type is not valid.")
 		}
 	} else {
-		if !hasText(name) {
+		if !HasText(name) {
 			return invalid("required param name is blank")
 		}
-		if !hasText(d.str("process_rule")) {
+		if !HasText(d.Str("process_rule")) {
 			return invalid("required param process_rule is blank")
 		}
 	}
-	p := assetPredicate(c, app, nil)
-	p.match("name", name)
+	p := AssetPredicate(c, app, nil)
+	p.Match("name", name)
 	if c.kind == processCatalog {
-		p.match("process_rule", d.str("process_rule"))
+		p.Match("process_rule", d.Str("process_rule"))
 	}
-	found, err := first(ctx, tx, p)
+	found, err := First(ctx, tx, p)
 	if err != nil {
 		return err
 	}
-	if found != nil && found.str("id") != d.str("id") {
+	if found != nil && found.Str("id") != d.Str("id") {
 		if c.kind == systemUser {
 			return invalid(fmt.Sprintf("user is exists.name:%s,appid:%s", name, app))
 		}
-		return invalid(fmt.Sprintf("process:%s is exists.process_rule:%s,appid:%s", name, d.str("process_rule"), app))
+		return invalid(fmt.Sprintf("process:%s is exists.process_rule:%s,appid:%s", name, d.Str("process_rule"), app))
 	}
 	return nil
 }
 
-func (s service) namedAsset(c assetCatalog, w http.ResponseWriter, r *http.Request) {
+func (s service) NamedAsset(c assetCatalog, w http.ResponseWriter, r *http.Request) {
 	assetHandler(s, w, r, func(in doc) (result, error) {
-		app := requestApp(r)
+		app := RequestApp(r)
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
-			pg := assetPage(r, in)
-			return assetList(r.Context(), s.DB, assetPredicate(c, app, in), "(payload->>'last_updated_date') DESC NULLS LAST,seq", &pg)
+			pg := AssetPage(r, in)
+			return AssetList(r.Context(), s.DB, AssetPredicate(c, app, in), "(payload->>'last_updated_date') DESC NULLS LAST,seq", &pg)
 		}
 		return assetWrite(s, r, func(ctx context.Context, tx *sql.Tx, app, actor string) (result, error) {
-			id := in.str("id")
+			id := in.Str("id")
 			creating := r.Method == http.MethodPost
 			var stored doc
 			if !creating {
-				if !hasText(id) {
+				if !HasText(id) {
 					return result{}, invalid("required params id is blank")
 				}
 				var err error
-				stored, err = catalogRow(ctx, tx, c, app, id)
+				stored, err = CatalogRow(ctx, tx, c, app, id)
 				if err != nil {
 					return result{}, err
 				}
@@ -257,40 +257,40 @@ func (s service) namedAsset(c assetCatalog, w http.ResponseWriter, r *http.Reque
 			}
 			if r.Method == http.MethodDelete {
 				if c.kind == systemUser {
-					if stored.str("name") == "root" {
+					if stored.Str("name") == "root" {
 						return result{}, invalid("invalid params, not delete root user.")
 					}
-					p := assetPredicate(userHostAssets, app, doc{"system_user_oid": stored.str("system_user_oid")})
-					relation, err := first(ctx, tx, p)
+					p := AssetPredicate(userHostAssets, app, doc{"system_user_oid": stored.Str("system_user_oid")})
+					relation, err := First(ctx, tx, p)
 					if err != nil {
 						return result{}, err
 					}
 					if relation != nil {
-						return result{}, invalid(stored.str("name") + " exist user host,please delete it first. ")
+						return result{}, invalid(stored.Str("name") + " exist user host,please delete it first. ")
 					}
 				} else {
-					if _, err := tx.ExecContext(ctx, "DELETE FROM cmdb_processes WHERE kind=$1 AND payload->>'appid'=$2 AND payload->>'process_id'=$3", hostProcessCatalog, app, stored.str("process_id")); err != nil {
+					if _, err := tx.ExecContext(ctx, "DELETE FROM cmdb_processes WHERE kind=$1 AND payload->>'appid'=$2 AND payload->>'process_id'=$3", hostProcessCatalog, app, stored.Str("process_id")); err != nil {
 						return result{}, err
 					}
 				}
-				if err := remove(ctx, tx, c.kind, id); err != nil {
+				if err := Remove(ctx, tx, c.kind, id); err != nil {
 					return result{}, err
 				}
 				if c.kind == systemUser {
-					return success(assetWire(c, stored)), nil
+					return Success(assetWire(c, stored)), nil
 				}
-				return success(nil), nil
+				return Success(nil), nil
 			}
-			d := assetDocument(c, in)
+			d := AssetDocument(c, in)
 			if creating {
-				id = newID(c.kind == systemUser)
+				id = NewID(c.kind == systemUser)
 				if c.kind == systemUser {
-					d["system_user_oid"] = newID(false)
+					d["system_user_oid"] = NewID(false)
 					if d["delay_execute"] == nil {
 						d["delay_execute"] = false
 					}
 				} else {
-					d["process_id"] = newID(false)
+					d["process_id"] = NewID(false)
 				}
 			} else {
 				for key, value := range d {
@@ -307,65 +307,65 @@ func (s service) namedAsset(c assetCatalog, w http.ResponseWriter, r *http.Reque
 				}
 				return result{}, err
 			}
-			assetChanges(d, actor, creating)
-			if err := persist(ctx, tx, c.kind, d, true); err != nil {
+			AssetChanges(d, actor, creating)
+			if err := Persist(ctx, tx, c.kind, d, true); err != nil {
 				return result{}, err
 			}
-			return success(assetWire(c, d)), nil
+			return Success(assetWire(c, d)), nil
 		})
 	})
 }
 
-func (s service) userHost(w http.ResponseWriter, r *http.Request) {
+func (s service) UserHost(w http.ResponseWriter, r *http.Request) {
 	assetHandler(s, w, r, func(in doc) (result, error) {
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
-			pg := assetPage(r, in)
-			return assetList(r.Context(), s.DB, assetPredicate(userHostAssets, requestApp(r), in), "seq", &pg)
+			pg := AssetPage(r, in)
+			return AssetList(r.Context(), s.DB, AssetPredicate(userHostAssets, RequestApp(r), in), "seq", &pg)
 		}
 		return assetWrite(s, r, func(ctx context.Context, tx *sql.Tx, app, actor string) (result, error) {
-			id := in.str("id")
+			id := in.Str("id")
 			creating := r.Method == http.MethodPost
-			if !creating && !hasText(id) {
+			if !creating && !HasText(id) {
 				return result{}, invalid("required params id is blank.")
 			}
 			if creating {
-				if !hasText(in.str("host_name")) {
+				if !HasText(in.Str("host_name")) {
 					return result{}, rejected{400, "bad request params, host_name is blank or not valid."}
 				}
-				if !accountName.MatchString(in.str("name")) {
+				if !accountName.MatchString(in.Str("name")) {
 					return result{}, rejected{400, "bad request params, name is blank or not valid."}
 				}
-				if !strings.HasPrefix(in.str("home_dir"), "/") {
+				if !strings.HasPrefix(in.Str("home_dir"), "/") {
 					return result{}, rejected{400, "bad request params, home_dir is blank or not valid."}
 				}
-				p := assetPredicate(userAssets, app, nil)
-				p.match("name", in.str("name"))
-				user, err := first(ctx, tx, p)
+				p := AssetPredicate(userAssets, app, nil)
+				p.Match("name", in.Str("name"))
+				user, err := First(ctx, tx, p)
 				if err != nil {
 					return result{}, err
 				}
 				if user == nil {
-					return result{}, invalid(fmt.Sprintf("user is not exists.name:%s,appid:%s", in.str("name"), app))
+					return result{}, invalid(fmt.Sprintf("user is not exists.name:%s,appid:%s", in.Str("name"), app))
 				}
-				p = assetPredicate(userHostAssets, app, doc{"system_user_oid": user.str("system_user_oid"), "host_name": in.str("host_name")})
-				relation, err := first(ctx, tx, p)
+				p = AssetPredicate(userHostAssets, app, doc{"system_user_oid": user.Str("system_user_oid"), "host_name": in.Str("host_name")})
+				relation, err := First(ctx, tx, p)
 				if err != nil {
 					return result{}, err
 				}
 				if relation != nil {
 					return result{}, invalid("该主机已关联该用户!")
 				}
-				out := doc{"id": newID(true), "appid": app, "system_user_oid": user.str("system_user_oid"), "host_name": in["host_name"], "name": in["name"]}
+				out := doc{"id": NewID(true), "appid": app, "system_user_oid": user.Str("system_user_oid"), "host_name": in["host_name"], "name": in["name"]}
 				for _, key := range []string{"uid", "gid", "home_dir", "group_name"} {
 					out[key] = in[key]
 				}
-				assetChanges(out, actor, true)
-				if err := persist(ctx, tx, systemUserHost, out, true); err != nil {
+				AssetChanges(out, actor, true)
+				if err := Persist(ctx, tx, systemUserHost, out, true); err != nil {
 					return result{}, err
 				}
-				return success(out), nil
+				return Success(out), nil
 			}
-			current, err := catalogRow(ctx, tx, userHostAssets, app, id)
+			current, err := CatalogRow(ctx, tx, userHostAssets, app, id)
 			if err != nil {
 				return result{}, err
 			}
@@ -373,13 +373,13 @@ func (s service) userHost(w http.ResponseWriter, r *http.Request) {
 				return result{}, invalid("invalid params, user is not exists.")
 			}
 			if r.Method == http.MethodDelete {
-				if current.str("name") == "root" {
+				if current.Str("name") == "root" {
 					return result{}, invalid("删除root用户关联的机器前需要先在资产管理删除此机器")
 				}
-				return success(nil), remove(ctx, tx, systemUserHost, id)
+				return Success(nil), Remove(ctx, tx, systemUserHost, id)
 			}
 			for _, field := range []string{"host_name", "name"} {
-				if in[field] != nil && javaValue(in[field]) != javaValue(current[field]) {
+				if in[field] != nil && JavaValue(in[field]) != JavaValue(current[field]) {
 					return result{}, invalid("bad request params, " + field + " can't update.")
 				}
 			}
@@ -388,8 +388,8 @@ func (s service) userHost(w http.ResponseWriter, r *http.Request) {
 					current[key] = in[key]
 				}
 			}
-			assetChanges(current, actor, false)
-			return success(current), persist(ctx, tx, systemUserHost, current, true)
+			AssetChanges(current, actor, false)
+			return Success(current), Persist(ctx, tx, systemUserHost, current, true)
 		})
 	})
 }

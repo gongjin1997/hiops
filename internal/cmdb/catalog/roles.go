@@ -46,19 +46,19 @@ func roleWire(row doc) doc {
 	return v
 }
 func roleFilter(v doc) predicate {
-	p := where(roleKind)
+	p := Where(roleKind)
 	for _, k := range []string{"id", "roleCode", "enabled"} {
-		p.optional(k, v.str(k))
+		p.Optional(k, v.Str(k))
 	}
-	if s := v.str("roleName"); hasText(s) {
-		p.add("payload->>'roleName' LIKE ?", wildcard(s))
+	if s := v.Str("roleName"); HasText(s) {
+		p.Add("payload->>'roleName' LIKE ?", Wildcard(s))
 	}
-	if u := v.str("w3Account"); hasText(u) {
-		p.add("EXISTS (SELECT 1 FROM jsonb_array_elements_text(COALESCE(payload->'w3AccountList','[]'::jsonb)) x WHERE x LIKE ?)", wildcard(u))
+	if u := v.Str("w3Account"); HasText(u) {
+		p.Add("EXISTS (SELECT 1 FROM jsonb_array_elements_text(COALESCE(payload->'w3AccountList','[]'::jsonb)) x WHERE x LIKE ?)", Wildcard(u))
 	}
 	return p
 }
-func (s service) registerRoles(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
+func (s service) RegisterRoles(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
 	for _, rule := range []struct{ verb, path string }{{"GET", RolePath}, {"POST", RolePath}, {"PUT", RolePath}, {"DELETE", RolePath}, {"PUT", RolePath + "/updatePerm"}} {
 		var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.roleRequest(w, r, rule.path == RolePath+"/updatePerm") })
 		if wrap != nil {
@@ -78,7 +78,7 @@ func (s service) roleRequest(w http.ResponseWriter, r *http.Request, perm bool) 
 			}
 		}
 	} else {
-		if e := decodeJSON(w, r, &in); e != nil || in == nil {
+		if e := DecodeJSON(w, r, &in); e != nil || in == nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -91,51 +91,51 @@ func (s service) roleRequest(w http.ResponseWriter, r *http.Request, perm bool) 
 	if r.Method == "GET" || r.Method == "HEAD" {
 		res, err := s.listRoles(r, in)
 		if err != nil {
-			res = failure(err)
+			res = Failure(err)
 		}
-		writeJSON(w, r, res)
+		WriteJSON(w, r, res)
 		return
 	}
-	tx, err := s.beginMutation(r.Context())
+	tx, err := s.BeginMutation(r.Context())
 	if err != nil {
-		writeJSON(w, r, failure(err))
+		WriteJSON(w, r, Failure(err))
 		return
 	}
 	defer tx.Rollback()
-	out := success(nil)
+	out := Success(nil)
 	switch r.Method {
 	case "DELETE":
-		id := in.str("id")
-		if !hasText(id) {
+		id := in.Str("id")
+		if !HasText(id) {
 			err = invalid("required params id is blank")
 		} else {
 			var row doc
-			row, err = first(r.Context(), tx, roleFilter(in))
+			row, err = First(r.Context(), tx, roleFilter(in))
 			if err == nil && row == nil {
 				err = invalid("invalid params id, Role is not exists")
 			}
 			if err == nil {
-				err = remove(r.Context(), tx, roleKind, id)
+				err = Remove(r.Context(), tx, roleKind, id)
 			}
 		}
 	default:
 		var data doc
 		data, err = writeRole(tx, r, in, perm)
 		if err == nil {
-			out = success(roleWire(data))
+			out = Success(roleWire(data))
 		}
 	}
 	if err == nil {
 		err = tx.Commit()
 	}
 	if err != nil {
-		out = failure(err)
+		out = Failure(err)
 	}
-	writeJSON(w, r, out)
+	WriteJSON(w, r, out)
 }
 func (s service) listRoles(r *http.Request, in doc) (result, error) {
 	for _, f := range []struct{ k, msg string }{{"roleName", "角色名称只能包含中英文字母_"}, {"w3Account", "角色成员只能包含中英文字母_"}} {
-		if !roleQueryName.MatchString(in.str(f.k)) {
+		if !roleQueryName.MatchString(in.Str(f.k)) {
 			return result{}, rejected{201, f.msg}
 		}
 	}
@@ -144,7 +144,7 @@ func (s service) listRoles(r *http.Request, in doc) (result, error) {
 		k string
 		p *int
 	}{{"pageNumber", &pg.PageNumber}, {"pageSize", &pg.PageSize}} {
-		if v := in.str(f.k); v != "" {
+		if v := in.Str(f.k); v != "" {
 			n, e := strconv.ParseInt(v, 10, 32)
 			if e != nil {
 				return result{}, rejected{201, e.Error()}
@@ -156,24 +156,24 @@ func (s service) listRoles(r *http.Request, in doc) (result, error) {
 	}
 	pg.Start = (pg.PageNumber - 1) * pg.PageSize
 	p := roleFilter(in)
-	if err := s.DB.QueryRowContext(r.Context(), "SELECT least(count(*),9999) FROM "+p.Table+" WHERE "+p.sql(), p.Args...).Scan(&pg.TotalSize); err != nil {
+	if err := s.DB.QueryRowContext(r.Context(), "SELECT least(count(*),9999) FROM "+p.Table+" WHERE "+p.SQL(), p.Args...).Scan(&pg.TotalSize); err != nil {
 		return result{}, err
 	}
-	rows, err := many(r.Context(), s.DB, p, "seq", pg.PageSize, pg.Start)
+	rows, err := Many(r.Context(), s.DB, p, "seq", pg.PageSize, pg.Start)
 	views := make([]doc, 0, len(rows))
 	for _, row := range rows {
 		views = append(views, roleWire(row))
 	}
-	out := success(views)
+	out := Success(views)
 	out.PageInfo = &pg
 	return out, err
 }
 func commonRoleValidation(in doc, status int) error {
-	code, name := in.str("roleCode"), in.str("roleName")
+	code, name := in.Str("roleCode"), in.Str("roleName")
 	switch {
-	case !hasText(name):
+	case !HasText(name):
 		return rejected{status, "required params roleName is blank"}
-	case !hasText(code):
+	case !HasText(code):
 		return rejected{status, "required params roleCode is blank"}
 	case roleNames[code] == "":
 		return rejected{status, "roleCode is not exit"}
@@ -203,16 +203,16 @@ func validateModelPerms(ctx context.Context, tx *sql.Tx, v any) error {
 		for _, item := range perms {
 			m, _ := item.(map[string]any)
 			ops, _ := m["operations"].([]any)
-			if len(ops) == 0 || !hasText(doc(m).str("uniqueId")) {
+			if len(ops) == 0 || !HasText(doc(m).Str("uniqueId")) {
 				return invalid("ModelConfig message is wrong")
 			}
 		}
 	}
 	for _, item := range list {
 		g, _ := item.(map[string]any)
-		p := where(groups)
-		p.match("uniqueId", doc(g).str("uniqueId"))
-		row, err := first(ctx, tx, p)
+		p := Where(groups)
+		p.Match("uniqueId", doc(g).Str("uniqueId"))
+		row, err := First(ctx, tx, p)
 		if err != nil {
 			return err
 		}
@@ -225,9 +225,9 @@ func validateModelPerms(ctx context.Context, tx *sql.Tx, v any) error {
 		}
 		for _, item := range perms {
 			m, _ := item.(map[string]any)
-			p := where(models)
-			p.match("uniqueId", doc(m).str("uniqueId"))
-			row, err := first(ctx, tx, p)
+			p := Where(models)
+			p.Match("uniqueId", doc(m).Str("uniqueId"))
+			row, err := First(ctx, tx, p)
 			if err != nil {
 				return err
 			}
@@ -236,7 +236,7 @@ func validateModelPerms(ctx context.Context, tx *sql.Tx, v any) error {
 			}
 			ops, _ := m["operations"].([]any)
 			for _, v := range ops {
-				if javaLength(fmt.Sprint(v)) > 12 {
+				if JavaLength(fmt.Sprint(v)) > 12 {
 					return invalid("invalid params operation,operation is longer than 12")
 				}
 			}
@@ -256,19 +256,19 @@ func writeRole(tx *sql.Tx, r *http.Request, in doc, perm bool) (doc, error) {
 			return nil, e
 		}
 	}
-	user, now := r.Header.Get("userid"), stamp()
+	user, now := r.Header.Get("userid"), Stamp()
 	if create {
-		row, e := first(ctx, tx, roleFilter(in))
+		row, e := First(ctx, tx, roleFilter(in))
 		if e != nil {
 			return nil, e
 		}
 		if row != nil {
-			return nil, rejected{400, fmt.Sprintf("Role is exists.\n roleName: %s,roleCode: %s, please use the editing function", in.str("roleName"), in.str("roleCode"))}
+			return nil, rejected{400, fmt.Sprintf("Role is exists.\n roleName: %s,roleCode: %s, please use the editing function", in.Str("roleName"), in.Str("roleCode"))}
 		}
-		in["id"], in["enabled"], in["createdBy"], in["createdDate"] = newID(true), "1", user, now
+		in["id"], in["enabled"], in["createdBy"], in["createdDate"] = NewID(true), "1", user, now
 	} else {
-		id := in.str("id")
-		if !hasText(id) {
+		id := in.Str("id")
+		if !HasText(id) {
 			msg := "required params id is blank"
 			if perm {
 				msg += "."
@@ -283,7 +283,7 @@ func writeRole(tx *sql.Tx, r *http.Request, in doc, perm bool) (doc, error) {
 				return nil, invalid("You can not update system perm list in this api")
 			}
 		}
-		prior, e := byID(ctx, tx, roleKind, id)
+		prior, e := ByID(ctx, tx, roleKind, id)
 		if e != nil {
 			return nil, e
 		}
@@ -299,15 +299,15 @@ func writeRole(tx *sql.Tx, r *http.Request, in doc, perm bool) (doc, error) {
 				return nil, err
 			}
 		}
-		if prior.str("createdBy") == "" {
+		if prior.Str("createdBy") == "" {
 			in["createdBy"] = user
 		}
-		if prior.str("createdDate") == "" {
+		if prior.Str("createdDate") == "" {
 			in["createdDate"] = now
 		}
 	}
 	in["lastUpdatedBy"], in["lastUpdatedDate"] = user, now
-	err := persist(ctx, tx, roleKind, in, create)
+	err := Persist(ctx, tx, roleKind, in, create)
 	return in, err
 }
 
@@ -316,14 +316,14 @@ func instanceGrant(ctx context.Context, tx *sql.Tx, user, model, verb string) (b
 	if user == "" || model == "" {
 		return false, nil
 	}
-	p := where(roleKind)
-	p.match("roleCode", "officialUser")
-	p.add("jsonb_exists(payload->'w3AccountList',?)", user)
-	rows, err := many(ctx, tx, p, "seq", 1, 0)
+	p := Where(roleKind)
+	p.Match("roleCode", "officialUser")
+	p.Add("jsonb_exists(payload->'w3AccountList',?)", user)
+	rows, err := Many(ctx, tx, p, "seq", 1, 0)
 	if err != nil || len(rows) == 0 {
 		return false, err
 	}
-	if rows[0].str("enabled") == "0" {
+	if rows[0].Str("enabled") == "0" {
 		return false, nil
 	}
 	groups, _ := rows[0]["modelConfig"].([]any)
@@ -332,7 +332,7 @@ func instanceGrant(ctx context.Context, tx *sql.Tx, user, model, verb string) (b
 		models, _ := group["modelPermList"].([]any)
 		for _, value := range models {
 			m, _ := value.(map[string]any)
-			if doc(m).str("uniqueId") != model {
+			if doc(m).Str("uniqueId") != model {
 				continue
 			}
 			ops, _ := m["operations"].([]any)

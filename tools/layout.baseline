@@ -95,7 +95,7 @@ forwarder internal/app 210
 forwarder internal/approval 1
 forwarder internal/audit 2
 forwarder internal/cmdb 1
-forwarder internal/cmdb/catalog 60
+forwarder internal/cmdb/catalog 2
 forwarder internal/cmdb/collect 2
 forwarder internal/cmdb/host 3
 forwarder internal/configcenter 5

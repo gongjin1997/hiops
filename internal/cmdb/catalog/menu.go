@@ -15,49 +15,49 @@ func menuModel(ctx context.Context, q reader, app, model string) (bool, error) {
 		return false, nil
 	}
 	// The dynamic-menu API works against declared instance models.
-	p := where(models)
-	p.match("uniqueId", model)
-	p.add("payload->>'appid' IN ('cmdb_system',?)", app)
-	row, err := first(ctx, q, p)
+	p := Where(models)
+	p.Match("uniqueId", model)
+	p.Add("payload->>'appid' IN ('cmdb_system',?)", app)
+	row, err := First(ctx, q, p)
 	return row != nil, err
 }
 
 func menuPredicate(kind, app string, input doc) predicate {
-	p := where(kind)
-	p.match("appid", app)
+	p := Where(kind)
+	p.Match("appid", app)
 	for _, key := range []string{"inst_id", "belong", "account_id", "obj_name"} {
-		p.optional(key, input.str(key))
+		p.Optional(key, input.Str(key))
 	}
-	if id := input.str("id"); hasText(id) {
-		p.add("id=?", id)
+	if id := input.Str("id"); HasText(id) {
+		p.Add("id=?", id)
 	}
-	if keyword := input.str("keyword"); hasText(keyword) {
-		p.add("(position(? in coalesce(payload->>'account_id',''))>0 OR position(? in coalesce(payload->>'obj_name',''))>0)", keyword)
+	if keyword := input.Str("keyword"); HasText(keyword) {
+		p.Add("(position(? in coalesce(payload->>'account_id',''))>0 OR position(? in coalesce(payload->>'obj_name',''))>0)", keyword)
 	}
 	return p
 }
 
 func menuRequired(ctx context.Context, q reader, model, app string, input doc) error {
-	p := where(columns)
-	p.match("uniqueId", model)
-	p.match("appid", app)
-	p.match("required", "true")
-	definitions, err := many(ctx, q, p, "seq", searchLimit, 0)
+	p := Where(columns)
+	p.Match("uniqueId", model)
+	p.Match("appid", app)
+	p.Match("required", "true")
+	definitions, err := Many(ctx, q, p, "seq", searchLimit, 0)
 	if err != nil {
 		return err
 	}
 	for _, property := range definitions {
-		key := property.str("propertyId")
-		if !hasText(javaValue(input[key])) {
+		key := property.Str("propertyId")
+		if !HasText(JavaValue(input[key])) {
 			return rejected{400, "required params " + key + " is blank."}
 		}
 	}
 	return nil
 }
 
-func (s service) dynamicMenu(w http.ResponseWriter, r *http.Request) {
+func (s service) DynamicMenu(w http.ResponseWriter, r *http.Request) {
 	assetHandler(s, w, r, func(in doc) (result, error) {
-		ctx, app, model := r.Context(), requestApp(r), r.PathValue("model")
+		ctx, app, model := r.Context(), RequestApp(r), r.PathValue("model")
 		kind := "cmdb_" + model + "_menu_t"
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
 			exists, err := menuModel(ctx, s.DB, app, model)
@@ -67,8 +67,8 @@ func (s service) dynamicMenu(w http.ResponseWriter, r *http.Request) {
 			if !exists {
 				return result{}, invalid("required params modelId is not exist.")
 			}
-			page := assetPage(r, in)
-			return assetList(ctx, s.DB, menuPredicate(kind, app, in), "seq", &page)
+			page := AssetPage(r, in)
+			return AssetList(ctx, s.DB, menuPredicate(kind, app, in), "seq", &page)
 		}
 		return assetWrite(s, r, func(ctx context.Context, tx *sql.Tx, app, actor string) (result, error) {
 			exists, err := menuModel(ctx, tx, app, model)
@@ -104,14 +104,14 @@ func (s service) dynamicMenu(w http.ResponseWriter, r *http.Request) {
 				if err := applyColumns(ctx, tx, in, true); err != nil {
 					return result{}, err
 				}
-				in["id"] = newID(true)
-				assetChanges(in, actor, true)
-				return success(nil), persist(ctx, tx, kind, in, true)
+				in["id"] = NewID(true)
+				AssetChanges(in, actor, true)
+				return Success(nil), Persist(ctx, tx, kind, in, true)
 			case http.MethodPut, http.MethodDelete:
-				if !hasText(in.str("id")) {
+				if !HasText(in.Str("id")) {
 					return result{}, invalid("required params id is blank")
 				}
-				existing, err := first(ctx, tx, menuPredicate(kind, app, doc{"id": in["id"]}))
+				existing, err := First(ctx, tx, menuPredicate(kind, app, doc{"id": in["id"]}))
 				if err != nil {
 					return result{}, err
 				}
@@ -119,12 +119,12 @@ func (s service) dynamicMenu(w http.ResponseWriter, r *http.Request) {
 					return result{}, invalid("invalid params, property is not exists.")
 				}
 				if r.Method == http.MethodDelete {
-					return success(nil), remove(ctx, tx, kind, existing.str("id"))
+					return Success(nil), Remove(ctx, tx, kind, existing.Str("id"))
 				}
-				if !hasText(in.str("appid")) {
+				if !HasText(in.Str("appid")) {
 					return result{}, invalid("required params appid is blank")
 				}
-				if in.str("appid") != app {
+				if in.Str("appid") != app {
 					return result{}, invalid("bad request params, appid can't update.")
 				}
 				for key, value := range in {
@@ -142,10 +142,10 @@ func (s service) dynamicMenu(w http.ResponseWriter, r *http.Request) {
 				if err := applyColumns(ctx, tx, existing, false); err != nil {
 					return result{}, err
 				}
-				assetChanges(existing, actor, false)
-				out := success(existing)
+				AssetChanges(existing, actor, false)
+				out := Success(existing)
 				out.Total = int64(len(existing))
-				return out, persist(ctx, tx, kind, existing, true)
+				return out, Persist(ctx, tx, kind, existing, true)
 			default:
 				return result{}, invalid("invalid request method")
 			}

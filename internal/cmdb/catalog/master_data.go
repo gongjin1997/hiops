@@ -36,7 +36,7 @@ type MasterDataMigrationReport struct {
 	DeletedCMDBCopies int      `json:"deletedCmdbCopies"`
 }
 
-func isMasterDataModel(model string) bool {
+func IsMasterDataModel(model string) bool {
 	switch model {
 	case "m_tenant", "m_region", "m_security_area":
 		return true
@@ -44,7 +44,7 @@ func isMasterDataModel(model string) bool {
 	return false
 }
 
-func masterDataTableExists(ctx context.Context, q reader) bool {
+func MasterDataTableExists(ctx context.Context, q reader) bool {
 	var ok bool
 	if err := q.QueryRowContext(ctx, `SELECT to_regclass('config_master_data') IS NOT NULL`).Scan(&ok); err != nil {
 		return false
@@ -54,14 +54,14 @@ func masterDataTableExists(ctx context.Context, q reader) bool {
 
 func masterDataRawCode(payload doc) string {
 	if obj, ok := payload["sourceObj"].(map[string]any); ok {
-		if v := strings.TrimSpace(javaValue(obj["data"])); v != "" {
+		if v := strings.TrimSpace(JavaValue(obj["data"])); v != "" {
 			return v
 		}
 	}
-	if v := strings.TrimSpace(payload.str("account_id")); v != "" {
+	if v := strings.TrimSpace(payload.Str("account_id")); v != "" {
 		return v
 	}
-	return strings.TrimSpace(payload.str("sourceName"))
+	return strings.TrimSpace(payload.Str("sourceName"))
 }
 
 func masterDataLevel(sourceType, parentID string) string {
@@ -82,13 +82,13 @@ func masterDataLevel(sourceType, parentID string) string {
 	}
 }
 
-func readMasterDataNodes(ctx context.Context, q reader, app string) ([]MasterDataNode, error) {
-	if !masterDataTableExists(ctx, q) {
+func ReadMasterDataNodes(ctx context.Context, q reader, app string) ([]MasterDataNode, error) {
+	if !MasterDataTableExists(ctx, q) {
 		return nil, nil
 	}
 	query := `SELECT id, payload FROM config_master_data WHERE true`
 	args := []any{}
-	if hasText(app) {
+	if HasText(app) {
 		query += ` AND (payload->>'appId' IN ('cmdb_system',$1) OR coalesce(payload->>'appId','')='')`
 		args = append(args, app)
 	}
@@ -111,19 +111,19 @@ func readMasterDataNodes(ctx context.Context, q reader, app string) ([]MasterDat
 		if err = json.Unmarshal(raw, &payload); err != nil {
 			return nil, err
 		}
-		sourceID := strings.TrimSpace(payload.str("sourceId"))
+		sourceID := strings.TrimSpace(payload.Str("sourceId"))
 		if sourceID == "" {
 			sourceID = id
 		}
-		parentID := strings.TrimSpace(payload.str("sourceParentId"))
-		grandID := strings.TrimSpace(payload.str("sourceGrandId"))
-		sourceType := strings.TrimSpace(payload.str("sourceType"))
+		parentID := strings.TrimSpace(payload.Str("sourceParentId"))
+		grandID := strings.TrimSpace(payload.Str("sourceGrandId"))
+		sourceType := strings.TrimSpace(payload.Str("sourceType"))
 		node := MasterDataNode{
 			SourceID:   sourceID,
-			SourceName: strings.TrimSpace(payload.str("sourceName")),
+			SourceName: strings.TrimSpace(payload.Str("sourceName")),
 			SourceType: sourceType,
 			Code:       masterDataRawCode(payload),
-			AppID:      strings.TrimSpace(payload.str("appId")),
+			AppID:      strings.TrimSpace(payload.Str("appId")),
 			ParentID:   parentID,
 			GrandID:    grandID,
 			Level:      masterDataLevel(sourceType, parentID),
@@ -216,10 +216,10 @@ func masterDataNodeToDoc(n MasterDataNode, nameByID map[string]string) doc {
 			}
 		}
 	}
-	if v := n.Payload.str("createDate"); v != "" {
+	if v := n.Payload.Str("createDate"); v != "" {
 		d["created_date"] = v
 	}
-	if v := n.Payload.str("lastUpdateDate"); v != "" {
+	if v := n.Payload.Str("lastUpdateDate"); v != "" {
 		d["last_updated_date"] = v
 	}
 	switch n.Level {
@@ -249,8 +249,8 @@ func masterDataNodeToDoc(n MasterDataNode, nameByID map[string]string) doc {
 
 // readMasterDataLevels returns projected enterprise, region, and security_domain docs
 // sourced exclusively from legacy_config_center_docs (dp_metaresource_t).
-func readMasterDataLevels(ctx context.Context, q reader, app string) (map[string][]doc, error) {
-	nodes, err := readMasterDataNodes(ctx, q, app)
+func ReadMasterDataLevels(ctx context.Context, q reader, app string) (map[string][]doc, error) {
+	nodes, err := ReadMasterDataNodes(ctx, q, app)
 	if err != nil {
 		return nil, err
 	}
@@ -264,24 +264,24 @@ func readMasterDataLevels(ctx context.Context, q reader, app string) (map[string
 		"m_security_area": {},
 	}
 	for _, n := range nodes {
-		if isMasterDataModel(n.Level) {
+		if IsMasterDataModel(n.Level) {
 			levels[n.Level] = append(levels[n.Level], masterDataNodeToDoc(n, nameByID))
 		}
 	}
 	return levels, nil
 }
 
-func findMasterDataNode(ctx context.Context, q reader, model, app, identity, parentID string) (doc, error) {
-	levels, err := readMasterDataLevels(ctx, q, app)
+func FindMasterDataNode(ctx context.Context, q reader, model, app, identity, parentID string) (doc, error) {
+	levels, err := ReadMasterDataLevels(ctx, q, app)
 	if err != nil {
 		return nil, err
 	}
 	var matched []doc
 	for _, row := range levels[model] {
-		if parentID != "" && row.str("belong") != parentID {
+		if parentID != "" && row.Str("belong") != parentID {
 			continue
 		}
-		if row.str("inst_id") == identity || row.str("account_id") == identity || row.str("obj_name") == identity {
+		if row.Str("inst_id") == identity || row.Str("account_id") == identity || row.Str("obj_name") == identity {
 			matched = append(matched, row)
 		}
 	}
@@ -290,7 +290,7 @@ func findMasterDataNode(ctx context.Context, q reader, model, app, identity, par
 	}
 	// Exact sourceId/inst_id match takes precedence if multiple match by name/code.
 	for _, row := range matched {
-		if row.str("inst_id") == identity {
+		if row.Str("inst_id") == identity {
 			return row, nil
 		}
 	}
@@ -301,12 +301,12 @@ func findMasterDataNode(ctx context.Context, q reader, model, app, identity, par
 }
 
 // resolveMasterDataNode resolves a sourceId or code to its canonical MasterDataNode for the given level.
-func resolveMasterDataNode(ctx context.Context, q reader, app, level, value string) (*MasterDataNode, error) {
+func ResolveMasterDataNode(ctx context.Context, q reader, app, level, value string) (*MasterDataNode, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return nil, nil
 	}
-	nodes, err := readMasterDataNodes(ctx, q, app)
+	nodes, err := ReadMasterDataNodes(ctx, q, app)
 	if err != nil {
 		return nil, err
 	}
@@ -328,8 +328,8 @@ func resolveMasterDataNode(ctx context.Context, q reader, app, level, value stri
 	return fallback, nil
 }
 
-func hasMasterDataLevel(ctx context.Context, q reader, app, level string) (bool, error) {
-	nodes, err := readMasterDataNodes(ctx, q, app)
+func HasMasterDataLevel(ctx context.Context, q reader, app, level string) (bool, error) {
+	nodes, err := ReadMasterDataNodes(ctx, q, app)
 	if err != nil {
 		return false, err
 	}
@@ -341,8 +341,8 @@ func hasMasterDataLevel(ctx context.Context, q reader, app, level string) (bool,
 	return false, nil
 }
 
-func masterDataDescendantIDs(ctx context.Context, q reader, app, id, model string) ([]string, error) {
-	levels, err := readMasterDataLevels(ctx, q, app)
+func MasterDataDescendantIDs(ctx context.Context, q reader, app, id, model string) ([]string, error) {
+	levels, err := ReadMasterDataLevels(ctx, q, app)
 	if err != nil {
 		return nil, err
 	}
@@ -361,8 +361,8 @@ func masterDataDescendantIDs(ctx context.Context, q reader, app, id, model strin
 		}
 		next := make([]string, 0)
 		for _, row := range levels[step] {
-			if parentSet[row.str("belong")] {
-				next = append(next, row.str("inst_id"))
+			if parentSet[row.Str("belong")] {
+				next = append(next, row.Str("inst_id"))
 			}
 		}
 		ids = next
@@ -370,8 +370,8 @@ func masterDataDescendantIDs(ctx context.Context, q reader, app, id, model strin
 	return ids, nil
 }
 
-func updateMasterDataNodeProps(ctx context.Context, tx *sql.Tx, app, sourceID string, props map[string]any) error {
-	if !masterDataTableExists(ctx, tx) {
+func UpdateMasterDataNodeProps(ctx context.Context, tx *sql.Tx, app, sourceID string, props map[string]any) error {
+	if !MasterDataTableExists(ctx, tx) {
 		return invalid("基础数据表不可用")
 	}
 	var raw []byte
@@ -384,7 +384,7 @@ func updateMasterDataNodeProps(ctx context.Context, tx *sql.Tx, app, sourceID st
 		return err
 	}
 	if app != "" {
-		owner := payload.str("appId")
+		owner := payload.Str("appId")
 		if owner != "" && owner != app && owner != systemApp {
 			return invalid("无权更新其他应用的基础数据节点")
 		}
@@ -404,7 +404,7 @@ func updateMasterDataNodeProps(ctx context.Context, tx *sql.Tx, app, sourceID st
 		}
 	}
 	payload["sourceObj"] = obj
-	payload["lastUpdateDate"] = stamp()
+	payload["lastUpdateDate"] = Stamp()
 	updated, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -413,8 +413,8 @@ func updateMasterDataNodeProps(ctx context.Context, tx *sql.Tx, app, sourceID st
 	return err
 }
 
-func seedIdleMasterDataGroup(ctx context.Context, tx *sql.Tx) error {
-	if !masterDataTableExists(ctx, tx) {
+func SeedIdleMasterDataGroup(ctx context.Context, tx *sql.Tx) error {
+	if !MasterDataTableExists(ctx, tx) {
 		return nil
 	}
 	var exists bool
@@ -424,24 +424,24 @@ func seedIdleMasterDataGroup(ctx context.Context, tx *sql.Tx) error {
 	)`, systemApp).Scan(&exists); err != nil || exists {
 		return err
 	}
-	group := where(bizCatalog)
-	group.match("appid", systemApp)
-	group.match("objId", "m_tenant")
-	group.match("objName", "空闲分组")
-	existing, err := first(ctx, tx, group)
+	group := Where(bizCatalog)
+	group.Match("appid", systemApp)
+	group.Match("objId", "m_tenant")
+	group.Match("objName", "空闲分组")
+	existing, err := First(ctx, tx, group)
 	if err != nil {
 		return err
 	}
-	id := newID(false)
-	if existing != nil && existing.str("instId") != "" {
-		id = existing.str("instId")
+	id := NewID(false)
+	if existing != nil && existing.Str("instId") != "" {
+		id = existing.Str("instId")
 	}
 	if existing == nil {
-		if err := persist(ctx, tx, bizCatalog, doc{"id": newID(true), "instId": id, "objId": "m_tenant", "objName": "空闲分组", "appid": systemApp, "type": 1, "groupType": 0}, true); err != nil {
+		if err := Persist(ctx, tx, bizCatalog, doc{"id": NewID(true), "instId": id, "objId": "m_tenant", "objName": "空闲分组", "appid": systemApp, "type": 1, "groupType": 0}, true); err != nil {
 			return err
 		}
 	}
-	now := stamp()
+	now := Stamp()
 	metaDoc := doc{
 		"sourceId":         id,
 		"sourceName":       "空闲分组",
@@ -474,13 +474,13 @@ func seedIdleMasterDataGroup(ctx context.Context, tx *sql.Tx) error {
 // references to master-data sourceIds, and deletes all CMDB master-data copies (方案 6.13).
 func MigrateCMDBMasterDataCopiesToConfigCenterTx(ctx context.Context, tx *sql.Tx, project, app, actor string) (*MasterDataMigrationReport, error) {
 	report := &MasterDataMigrationReport{}
-	if !masterDataTableExists(ctx, tx) {
+	if !MasterDataTableExists(ctx, tx) {
 		return report, nil
 	}
 	if actor == "" {
 		actor = "system-migration"
 	}
-	existingNodes, err := readMasterDataNodes(ctx, tx, "")
+	existingNodes, err := ReadMasterDataNodes(ctx, tx, "")
 	if err != nil {
 		return nil, err
 	}
@@ -521,7 +521,7 @@ func MigrateCMDBMasterDataCopiesToConfigCenterTx(ctx context.Context, tx *sql.Tx
 	// Track mapping from legacy CMDB inst_id / doc id -> canonical master-data sourceId.
 	oldToMasterID := map[string]string{}
 	oldToNode := map[string]MasterDataNode{}
-	now := stamp()
+	now := Stamp()
 
 	type levelSpec struct {
 		model      string
@@ -532,16 +532,16 @@ func MigrateCMDBMasterDataCopiesToConfigCenterTx(ctx context.Context, tx *sql.Tx
 		{"m_region", "region"},
 		{"m_security_area", "security_domain"},
 	} {
-		rows, err := many(ctx, tx, where(instanceKind(spec.model)), "seq", searchLimit, 0)
+		rows, err := Many(ctx, tx, Where(InstanceKind(spec.model)), "seq", searchLimit, 0)
 		if err != nil {
 			return nil, err
 		}
 		for _, row := range rows {
-			oldInstID := row.str("inst_id")
-			oldDocID := row.str("id")
-			code := strings.TrimSpace(row.str("account_id"))
-			name := strings.TrimSpace(row.str("obj_name"))
-			rowApp := strings.TrimSpace(row.str("appid"))
+			oldInstID := row.Str("inst_id")
+			oldDocID := row.Str("id")
+			code := strings.TrimSpace(row.Str("account_id"))
+			name := strings.TrimSpace(row.Str("obj_name"))
+			rowApp := strings.TrimSpace(row.Str("appid"))
 			if rowApp == "" {
 				rowApp = app
 			}
@@ -554,7 +554,7 @@ func MigrateCMDBMasterDataCopiesToConfigCenterTx(ctx context.Context, tx *sql.Tx
 			parentMasterID := "default"
 			grandMasterID := ""
 			if spec.model != "m_tenant" {
-				oldBelong := row.str("belong")
+				oldBelong := row.Str("belong")
 				if mapped, ok := oldToMasterID[oldBelong]; ok {
 					parentMasterID = mapped
 					if pNode, ok2 := bySourceID[mapped]; ok2 {
@@ -577,13 +577,13 @@ func MigrateCMDBMasterDataCopiesToConfigCenterTx(ctx context.Context, tx *sql.Tx
 			if !found {
 				sourceID := oldInstID
 				if sourceID == "" {
-					sourceID = newID(false)
+					sourceID = NewID(false)
 				}
 				if _, collision := bySourceID[sourceID]; collision {
-					sourceID = newID(false)
+					sourceID = NewID(false)
 				}
 				sourceObj := doc{"data": code}
-				if desc := row.str("description"); desc != "" {
+				if desc := row.Str("description"); desc != "" {
 					sourceObj["description"] = desc
 				}
 				metaPayload := doc{
@@ -648,11 +648,11 @@ func MigrateCMDBMasterDataCopiesToConfigCenterTx(ctx context.Context, tx *sql.Tx
 	}
 
 	// Rewrite CMDB hosts to reference master-data sourceIds directly.
-	hostPred := where(hostKind)
-	if hasText(app) {
-		hostPred.match("appid", app)
+	hostPred := Where(hostKind)
+	if HasText(app) {
+		hostPred.Match("appid", app)
 	}
-	hosts, err := many(ctx, tx, hostPred, "seq", searchLimit, 0)
+	hosts, err := Many(ctx, tx, hostPred, "seq", searchLimit, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -677,18 +677,18 @@ func MigrateCMDBMasterDataCopiesToConfigCenterTx(ctx context.Context, tx *sql.Tx
 	for _, host := range hosts {
 		changed := false
 		// Resolve security area / group_id first because it gives full ancestry.
-		areaRaw := host.str("security_area_id")
+		areaRaw := host.Str("security_area_id")
 		if areaRaw == "" {
-			areaRaw = host.str("group_id")
+			areaRaw = host.Str("group_id")
 		}
 		if areaRaw == "" {
-			areaRaw = host.str("security_area")
+			areaRaw = host.Str("security_area")
 		}
 		if areaRaw == "" {
-			areaRaw = host.str("security_area_code")
+			areaRaw = host.Str("security_area_code")
 		}
 		if areaNode, ok := resolveRef("m_security_area", areaRaw); ok {
-			if host.str("group_id") != areaNode.SourceID || host.str("security_area_id") != areaNode.SourceID {
+			if host.Str("group_id") != areaNode.SourceID || host.Str("security_area_id") != areaNode.SourceID {
 				host["group_id"] = areaNode.SourceID
 				host["group_name"] = areaNode.SourceName
 				host["security_area_id"] = areaNode.SourceID
@@ -697,44 +697,44 @@ func MigrateCMDBMasterDataCopiesToConfigCenterTx(ctx context.Context, tx *sql.Tx
 				changed = true
 			}
 			if areaNode.RegionID != "" {
-				if regNode, ok := bySourceID[areaNode.RegionID]; ok && host.str("region_id") != regNode.SourceID {
+				if regNode, ok := bySourceID[areaNode.RegionID]; ok && host.Str("region_id") != regNode.SourceID {
 					host["region_id"] = regNode.SourceID
 					host["region_code"] = regNode.Code
 					host["region_name"] = regNode.SourceName
 					changed = true
 				}
 			}
-			if areaNode.EnterpriseID != "" && host.str("enterprise_id") != areaNode.EnterpriseID {
+			if areaNode.EnterpriseID != "" && host.Str("enterprise_id") != areaNode.EnterpriseID {
 				host["enterprise_id"] = areaNode.EnterpriseID
 				changed = true
 			}
 		}
-		regRaw := host.str("region_id")
+		regRaw := host.Str("region_id")
 		if regRaw == "" {
-			regRaw = host.str("region_code")
+			regRaw = host.Str("region_code")
 		}
 		if regNode, ok := resolveRef("m_region", regRaw); ok {
-			if host.str("region_id") != regNode.SourceID {
+			if host.Str("region_id") != regNode.SourceID {
 				host["region_id"] = regNode.SourceID
 				host["region_code"] = regNode.Code
 				host["region_name"] = regNode.SourceName
 				changed = true
 			}
-			if regNode.EnterpriseID != "" && host.str("enterprise_id") != regNode.EnterpriseID {
+			if regNode.EnterpriseID != "" && host.Str("enterprise_id") != regNode.EnterpriseID {
 				host["enterprise_id"] = regNode.EnterpriseID
 				changed = true
 			}
 		}
-		entRaw := host.str("enterprise_id")
+		entRaw := host.Str("enterprise_id")
 		if entNode, ok := resolveRef("m_tenant", entRaw); ok {
-			if host.str("enterprise_id") != entNode.SourceID {
+			if host.Str("enterprise_id") != entNode.SourceID {
 				host["enterprise_id"] = entNode.SourceID
 				changed = true
 			}
 		}
 		if changed {
-			assetChanges(host, actor, false)
-			if err := persist(ctx, tx, hostKind, host, true); err != nil {
+			AssetChanges(host, actor, false)
+			if err := Persist(ctx, tx, hostKind, host, true); err != nil {
 				return nil, err
 			}
 			report.UpdatedHosts++
@@ -768,7 +768,7 @@ func MigrateCMDBMasterDataCopiesToConfigCenterTx(ctx context.Context, tx *sql.Tx
 
 	// Delete all CMDB master-data copies so master data is the sole source of truth.
 	res, err := tx.ExecContext(ctx, `DELETE FROM cmdb_instances WHERE kind IN ($1,$2,$3)`,
-		instanceKind("m_tenant"), instanceKind("m_region"), instanceKind("m_security_area"))
+		InstanceKind("m_tenant"), InstanceKind("m_region"), InstanceKind("m_security_area"))
 	if err != nil {
 		return nil, err
 	}
@@ -780,17 +780,17 @@ func MigrateCMDBMasterDataCopiesToConfigCenterTx(ctx context.Context, tx *sql.Tx
 
 // normalizeHostMasterDataRefs resolves enterprise/region/security_domain references on a
 // host doc against master data when matching nodes exist.
-func normalizeHostMasterDataRefs(ctx context.Context, q reader, app string, host doc) error {
-	if host == nil || !masterDataTableExists(ctx, q) {
+func NormalizeHostMasterDataRefs(ctx context.Context, q reader, app string, host doc) error {
+	if host == nil || !MasterDataTableExists(ctx, q) {
 		return nil
 	}
 	// Resolve security domain first (by security_area_id, group_id, or security_area).
 	for _, field := range []string{"security_area_id", "group_id", "security_area"} {
-		val := strings.TrimSpace(host.str(field))
+		val := strings.TrimSpace(host.Str(field))
 		if val == "" {
 			continue
 		}
-		node, err := resolveMasterDataNode(ctx, q, app, "m_security_area", val)
+		node, err := ResolveMasterDataNode(ctx, q, app, "m_security_area", val)
 		if err != nil {
 			return err
 		}
@@ -801,7 +801,7 @@ func normalizeHostMasterDataRefs(ctx context.Context, q reader, app string, host
 			host["security_area"] = node.SourceID
 			host["security_area_code"] = node.Code
 			if node.RegionID != "" {
-				if reg, err := resolveMasterDataNode(ctx, q, app, "m_region", node.RegionID); err == nil && reg != nil {
+				if reg, err := ResolveMasterDataNode(ctx, q, app, "m_region", node.RegionID); err == nil && reg != nil {
 					host["region_id"] = reg.SourceID
 					host["region_code"] = reg.Code
 					host["region_name"] = reg.SourceName
@@ -815,11 +815,11 @@ func normalizeHostMasterDataRefs(ctx context.Context, q reader, app string, host
 	}
 	// Resolve region if explicitly set.
 	for _, field := range []string{"region_id", "region_code"} {
-		val := strings.TrimSpace(host.str(field))
+		val := strings.TrimSpace(host.Str(field))
 		if val == "" {
 			continue
 		}
-		node, err := resolveMasterDataNode(ctx, q, app, "m_region", val)
+		node, err := ResolveMasterDataNode(ctx, q, app, "m_region", val)
 		if err != nil {
 			return err
 		}
@@ -833,8 +833,8 @@ func normalizeHostMasterDataRefs(ctx context.Context, q reader, app string, host
 			break
 		}
 	}
-	if entVal := strings.TrimSpace(host.str("enterprise_id")); entVal != "" {
-		node, err := resolveMasterDataNode(ctx, q, app, "m_tenant", entVal)
+	if entVal := strings.TrimSpace(host.Str("enterprise_id")); entVal != "" {
+		node, err := ResolveMasterDataNode(ctx, q, app, "m_tenant", entVal)
 		if err != nil {
 			return err
 		}

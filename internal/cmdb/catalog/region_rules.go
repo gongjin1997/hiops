@@ -289,7 +289,7 @@ func MatchRegionRules(rules []RegionRule, host HostMatchInput) (*RegionRule, boo
 // ExtractHostMatchInput extracts hostname, IP addresses (primary + interfaces), and labels from a host doc.
 func ExtractHostMatchInput(host doc) HostMatchInput {
 	in := HostMatchInput{
-		Hostname: host.str("host_name"),
+		Hostname: host.Str("host_name"),
 		Labels:   map[string]string{},
 	}
 	seenAddr := map[string]bool{}
@@ -300,7 +300,7 @@ func ExtractHostMatchInput(host doc) HostMatchInput {
 			in.Addresses = append(in.Addresses, raw)
 		}
 	}
-	addAddr(host.str("host_innerip"))
+	addAddr(host.Str("host_innerip"))
 	if ifaces, ok := host["interfaces"].([]any); ok {
 		for _, item := range ifaces {
 			m, ok := item.(map[string]any)
@@ -326,7 +326,7 @@ func ExtractHostMatchInput(host doc) HostMatchInput {
 	// Also expose common flat host tags if not present in labels.
 	for _, key := range []string{"env", "environment", "role", "idc", "cluster", "os_info", "uname"} {
 		if _, exists := in.Labels[key]; !exists {
-			if val := strings.TrimSpace(host.str(key)); val != "" {
+			if val := strings.TrimSpace(host.Str(key)); val != "" {
 				in.Labels[key] = val
 			}
 		}
@@ -410,11 +410,11 @@ func ruleClassificationFields(rule *RegionRule, host doc) map[string]any {
 
 func ruleClassificationFieldsWithMaster(ctx context.Context, q reader, app string, rule *RegionRule, host doc) map[string]any {
 	fields := ruleClassificationFields(rule, host)
-	if rule == nil || q == nil || !masterDataTableExists(ctx, q) {
+	if rule == nil || q == nil || !MasterDataTableExists(ctx, q) {
 		return fields
 	}
 	if rule.TargetRegion != "" {
-		if reg, err := resolveMasterDataNode(ctx, q, app, "m_region", rule.TargetRegion); err == nil && reg != nil {
+		if reg, err := ResolveMasterDataNode(ctx, q, app, "m_region", rule.TargetRegion); err == nil && reg != nil {
 			fields["region_id"] = reg.SourceID
 			fields["region_code"] = reg.Code
 			fields["region_name"] = reg.SourceName
@@ -424,14 +424,14 @@ func ruleClassificationFieldsWithMaster(ctx context.Context, q reader, app strin
 		}
 	}
 	if rule.TargetSecurityZone != "" {
-		if area, err := resolveMasterDataNode(ctx, q, app, "m_security_area", rule.TargetSecurityZone); err == nil && area != nil {
+		if area, err := ResolveMasterDataNode(ctx, q, app, "m_security_area", rule.TargetSecurityZone); err == nil && area != nil {
 			fields["security_area_id"] = area.SourceID
 			fields["security_area"] = area.SourceID
 			fields["security_area_code"] = area.Code
 			fields["group_id"] = area.SourceID
 			fields["group_name"] = area.SourceName
 			if _, hasReg := fields["region_id"]; !hasReg && area.RegionID != "" {
-				if reg, err := resolveMasterDataNode(ctx, q, app, "m_region", area.RegionID); err == nil && reg != nil {
+				if reg, err := ResolveMasterDataNode(ctx, q, app, "m_region", area.RegionID); err == nil && reg != nil {
 					fields["region_id"] = reg.SourceID
 					fields["region_code"] = reg.Code
 					fields["region_name"] = reg.SourceName
@@ -458,7 +458,7 @@ func ApplyRegionRulesToHostTx(ctx context.Context, tx *sql.Tx, project string, h
 	if !ok {
 		return nil, false, nil, nil
 	}
-	updates := ruleClassificationFieldsWithMaster(ctx, tx, host.str("appid"), matched, host)
+	updates := ruleClassificationFieldsWithMaster(ctx, tx, host.Str("appid"), matched, host)
 	changed, skipped := MergeCollectedHostFields(host, updates, now)
 	if host["_matched_region_rule"] != matched.ID {
 		host["_matched_region_rule"] = matched.ID
@@ -478,15 +478,15 @@ func EvaluateReclassify(hosts []doc, rules []RegionRule, includeManual bool) Rec
 	for _, original := range hosts {
 		clone := cloneHostDoc(original)
 		before := map[string]string{
-			"region_code":   original.str("region_code"),
-			"security_area": original.str("security_area"),
-			"topology_node": original.str("topology_node"),
+			"region_code":   original.Str("region_code"),
+			"security_area": original.Str("security_area"),
+			"topology_node": original.Str("topology_node"),
 		}
 		matched, ok := MatchRegionRules(rules, ExtractHostMatchInput(original))
 		diff := ReclassifyHostDiff{
-			HostID:   original.str("id"),
-			HostName: original.str("host_name"),
-			Address:  original.str("host_innerip"),
+			HostID:   original.Str("id"),
+			HostName: original.Str("host_name"),
+			Address:  original.Str("host_innerip"),
 			Before:   before,
 			After:    map[string]string{"region_code": before["region_code"], "security_area": before["security_area"], "topology_node": before["topology_node"]},
 		}
@@ -574,16 +574,16 @@ func (s *NativeService) handleListRegionRules(w http.ResponseWriter, r *http.Req
 
 func (s *NativeService) resolveRegionRuleMasterRefs(ctx context.Context, project string, rule *RegionRule) error {
 	hostDB, appID, err := s.resolveHostDB(ctx, project)
-	if err != nil || hostDB == nil || !masterDataTableExists(ctx, hostDB) {
+	if err != nil || hostDB == nil || !MasterDataTableExists(ctx, hostDB) {
 		return nil
 	}
 	if rule.TargetRegion != "" {
-		hasRegions, err := hasMasterDataLevel(ctx, hostDB, appID, "m_region")
+		hasRegions, err := HasMasterDataLevel(ctx, hostDB, appID, "m_region")
 		if err != nil {
 			return err
 		}
 		if hasRegions {
-			node, err := resolveMasterDataNode(ctx, hostDB, appID, "m_region", rule.TargetRegion)
+			node, err := ResolveMasterDataNode(ctx, hostDB, appID, "m_region", rule.TargetRegion)
 			if err != nil {
 				return err
 			}
@@ -594,12 +594,12 @@ func (s *NativeService) resolveRegionRuleMasterRefs(ctx context.Context, project
 		}
 	}
 	if rule.TargetSecurityZone != "" {
-		hasAreas, err := hasMasterDataLevel(ctx, hostDB, appID, "m_security_area")
+		hasAreas, err := HasMasterDataLevel(ctx, hostDB, appID, "m_security_area")
 		if err != nil {
 			return err
 		}
 		if hasAreas {
-			node, err := resolveMasterDataNode(ctx, hostDB, appID, "m_security_area", rule.TargetSecurityZone)
+			node, err := ResolveMasterDataNode(ctx, hostDB, appID, "m_security_area", rule.TargetSecurityZone)
 			if err != nil {
 				return err
 			}
@@ -798,9 +798,9 @@ func (s *NativeService) runReclassify(w http.ResponseWriter, r *http.Request, pr
 	}
 	defer tx.Rollback()
 
-	p := where(hostKind)
-	p.match("appid", appID)
-	hosts, err := many(ctx, tx, p, "seq", searchLimit, 0)
+	p := Where(hostKind)
+	p.Match("appid", appID)
+	hosts, err := Many(ctx, tx, p, "seq", searchLimit, 0)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -812,7 +812,7 @@ func (s *NativeService) runReclassify(w http.ResponseWriter, r *http.Request, pr
 		}
 		filtered := make([]doc, 0, len(hosts))
 		for _, h := range hosts {
-			if wanted[h.str("id")] {
+			if wanted[h.Str("id")] {
 				filtered = append(filtered, h)
 			}
 		}
@@ -826,7 +826,7 @@ func (s *NativeService) runReclassify(w http.ResponseWriter, r *http.Request, pr
 		now := time.Now().UTC()
 		byID := make(map[string]doc, len(hosts))
 		for _, h := range hosts {
-			byID[h.str("id")] = h
+			byID[h.Str("id")] = h
 		}
 		ruleByID := make(map[string]*RegionRule, len(rules))
 		for i := range rules {
@@ -854,8 +854,8 @@ func (s *NativeService) runReclassify(w http.ResponseWriter, r *http.Request, pr
 				MergeCollectedHostFields(host, targets, now)
 			}
 			host["_matched_region_rule"] = rule.ID
-			assetChanges(host, actor.ID, false)
-			if err = persist(ctx, tx, hostKind, host, true); err != nil {
+			AssetChanges(host, actor.ID, false)
+			if err = Persist(ctx, tx, hostKind, host, true); err != nil {
 				httpx.InternalError(w, err)
 				return
 			}
