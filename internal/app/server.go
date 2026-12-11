@@ -1168,6 +1168,12 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	observeSvc := s.ObserveService()
 	observeSvc.RegisterRoutes(m)
 	s.registerSchedulerRoutes(m)
+	upgrade.LeftoverAPI{
+		DB:               s.DB,
+		Routes:           s.routes,
+		Actor:            iamSvc.Actor,
+		RegisterDeclared: s.registerDeclared,
+	}.RegisterRoutes(m)
 	s.StackOpsService().RegisterRoutes(m)
 	executions.Service{
 		DB:                s.DB,

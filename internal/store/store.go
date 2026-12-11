@@ -210,12 +210,12 @@ func ApplyMigrations(ctx context.Context, tx *sql.Tx, migrations []Migration) er
 	var hasNew, hasOld bool
 	if err := tx.QueryRowContext(ctx, `
 SELECT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname='store_schema_versions' AND c.relkind='r'),
-       EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname='store_schema_versions' AND c.relkind='r')`).
+       EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname='relay_schema_versions' AND c.relkind='r')`).
 		Scan(&hasNew, &hasOld); err != nil {
 		return err
 	}
 	if !hasNew && hasOld {
-		versionTable = "store_schema_versions"
+		versionTable = "relay_schema_versions"
 	} else if !hasNew {
 		if _, err := tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS store_schema_versions(version integer PRIMARY KEY,name text NOT NULL,checksum text NOT NULL,applied_at timestamptz NOT NULL DEFAULT now())"); err != nil {
 			return err
