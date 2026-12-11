@@ -305,30 +305,30 @@ func (s *Service) loadSecuritySettingsView(ctx context.Context) (SecuritySetting
 }
 
 func (s *Service) readAllSystemSettings(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.actor(w, r); !ok {
+	if _, ok := s.IAM.Actor(w, r); !ok {
 		return
 	}
 	sec, err := s.loadSecuritySettingsView(r.Context())
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	saltView, err := s.loadSaltSettingsView(r.Context())
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	rtView, _, err := ReadRuntimeSettings(r.Context(), s.DB)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	ret, err := retention.LoadPolicy(r.Context(), s.DB)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{
+	httpx.WriteJSON(w, 200, map[string]any{
 		"security":  sec,
 		"salt":      saltView,
 		"runtime":   rtView,
@@ -337,29 +337,29 @@ func (s *Service) readAllSystemSettings(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Service) readSecuritySettings(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.actor(w, r); !ok {
+	if _, ok := s.IAM.Actor(w, r); !ok {
 		return
 	}
 	sec, err := s.loadSecuritySettingsView(r.Context())
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, 200, sec)
+	httpx.WriteJSON(w, 200, sec)
 }
 
 func (s *Service) updateSecuritySettings(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.IAM.Actor(w, r)
 	if !ok {
 		return
 	}
 	var in SecuritySettingsInput
-	if !decode(w, r, &in) {
+	if !httpx.Decode(w, r, &in) {
 		return
 	}
 	cur, err := s.loadSecuritySettingsView(r.Context())
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	strict := cur.OutboundStrict
@@ -370,7 +370,7 @@ func (s *Service) updateSecuritySettings(w http.ResponseWriter, r *http.Request)
 	if in.AllowlistText != nil {
 		parsed, err := outbound.ParseOutboundAllowlist(*in.AllowlistText)
 		if err != nil {
-			fail(w, 422, err.Error())
+			httpx.Fail(w, 422, err.Error())
 			return
 		}
 		allowlist = parsed
@@ -383,7 +383,7 @@ func (s *Service) updateSecuritySettings(w http.ResponseWriter, r *http.Request)
 				continue
 			}
 			if err := outbound.ValidateOutboundAllowlistEntry(trimmed); err != nil {
-				fail(w, 422, err.Error())
+				httpx.Fail(w, 422, err.Error())
 				return
 			}
 			if !seen[trimmed] {
@@ -407,7 +407,7 @@ func (s *Service) updateSecuritySettings(w http.ResponseWriter, r *http.Request)
 	}
 	for _, wItem := range sensitiveWords {
 		if len(wItem) > 64 {
-			fail(w, 422, "单条日志脱敏词长度不能超过 64 个字符")
+			httpx.Fail(w, 422, "单条日志脱敏词长度不能超过 64 个字符")
 			return
 		}
 	}
@@ -418,7 +418,7 @@ func (s *Service) updateSecuritySettings(w http.ResponseWriter, r *http.Request)
 	}
 	if in.AuditRetentionDays != nil {
 		if err := auditpkg.ValidateAuditRetentionDays(*in.AuditRetentionDays); err != nil {
-			fail(w, 422, err.Error())
+			httpx.Fail(w, 422, err.Error())
 			return
 		}
 		auditDays = *in.AuditRetentionDays
@@ -431,7 +431,7 @@ func (s *Service) updateSecuritySettings(w http.ResponseWriter, r *http.Request)
 
 	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -450,7 +450,7 @@ INSERT INTO system_settings (key, category, value, updated_by, updated_at)
 VALUES ($1, 'security', $2::jsonb, $3, now())
 ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`,
 			kv.key, kv.val, actor.ID); err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 	}
@@ -470,11 +470,11 @@ ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.update
 			"auditRetentionDays": auditDays,
 		},
 	}); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	InvalidateOutboundPolicyCache(s.DB)
@@ -483,71 +483,71 @@ ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.update
 
 	updated, err := s.loadSecuritySettingsView(r.Context())
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, 200, updated)
+	httpx.WriteJSON(w, 200, updated)
 }
 
 func (s *Service) readRetentionSettings(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.actor(w, r); !ok {
+	if _, ok := s.IAM.Actor(w, r); !ok {
 		return
 	}
 	policy, err := retention.LoadPolicy(r.Context(), s.DB)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, 200, policy)
+	httpx.WriteJSON(w, 200, policy)
 }
 
 func (s *Service) updateRetentionSettings(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.IAM.Actor(w, r)
 	if !ok {
 		return
 	}
 	var patch retention.PolicyPatch
-	if !decode(w, r, &patch) {
+	if !httpx.Decode(w, r, &patch) {
 		return
 	}
 	cur, err := retention.LoadPolicy(r.Context(), s.DB)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	next, err := retention.ApplyPatch(cur, patch)
 	if err != nil {
 		var ve *retention.ValidationError
 		if errors.As(err, &ve) {
-			fail(w, 422, ve.Error())
+			httpx.Fail(w, 422, ve.Error())
 			return
 		}
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
 	if err := retention.SavePolicyTx(r.Context(), tx, actor.ID, actor.Name, next); err != nil {
 		var ve *retention.ValidationError
 		if errors.As(err, &ve) {
-			fail(w, 422, ve.Error())
+			httpx.Fail(w, 422, ve.Error())
 			return
 		}
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	updated, err := retention.LoadPolicy(r.Context(), s.DB)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, 200, updated)
+	httpx.WriteJSON(w, 200, updated)
 }

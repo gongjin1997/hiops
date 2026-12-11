@@ -7,9 +7,12 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
+	"hiops/internal/release"
+	"hiops/internal/store"
 )
 
 const systemEnvironmentSchema = `
@@ -101,7 +104,7 @@ const accessibleEnvironments = `WITH subject_env_roles AS (
  JOIN iam_roles r ON r.id=b.role_id
  WHERE b.scope_type IN ('environment','application','resource') AND b.scope_env_id<>''
    AND (
-     (EXISTS(SELECT 1 FROM iam_users u WHERE u.id=$1 AND ` + activeLocalAccount + `)
+     (EXISTS(SELECT 1 FROM iam_users u WHERE u.id=$1 AND ` + iam.ActiveLocalAccount + `)
        AND ((b.subject_type='user' AND b.subject_id=$1)
          OR (b.subject_type='group' AND b.subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id=$1))))
      OR (EXISTS(SELECT 1 FROM iam_service_accounts sa WHERE sa.id=$1 AND sa.enabled=true)
@@ -121,10 +124,10 @@ SELECT ` + environmentColumns + `,m.role
 
 const systemEnvironmentColumns = environmentColumns + `,COALESCE(m.role,''),p.environment_description,p.default_target_protected,p.maintenance_readonly,p.change_approval_required,p.environment_revision,p.local_deployment_parameters`
 
-const grantableLocalAccount = `(` + activeLocalAccount + ` OR
+const grantableLocalAccount = `(` + iam.ActiveLocalAccount + ` OR
  (u.account_status='pending' AND u.id<>'demo-user' AND u.password_hash IN ('pending-activation','pending-reset')))`
 
-func (s *Service) registerSystemEnvironments(mux *http.ServeMux) {
+func (s *Service) RegisterSystemEnvironments(mux *http.ServeMux) {
 	const system = "/system/environments"
 	s.registerRegistrySettings(mux)
 	s.registerDeliveryFiles(mux)
@@ -142,14 +145,14 @@ func (s *Service) registerSystemEnvironments(mux *http.ServeMux) {
 }
 
 func environmentSessionKey(r *http.Request) string {
-	if c, err := r.Cookie(sessionCookieName); err == nil {
-		return tokenDigest(c.Value)
+	if c, err := r.Cookie(httpx.SessionCookieName); err == nil {
+		return store.TokenDigest(c.Value)
 	}
 	return ""
 }
 
 func (s *Service) publishedDeliveryAvailable(id string) bool {
-	return id != "" && (id == s.legacyProject() || s.EnvironmentDSN != "")
+	return id != "" && (id == s.LegacyProject() || s.EnvironmentDSN != "")
 }
 
 func (s *Service) scanEnvironment(row interface{ Scan(...any) error }) (environmentView, error) {
@@ -157,8 +160,8 @@ func (s *Service) scanEnvironment(row interface{ Scan(...any) error }) (environm
 	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.DefaultTarget, &v.Role)
 	v.LegacyDelivery = s.publishedDeliveryAvailable(v.ID)
 	v.AppID = v.ID
-	if v.ID == s.legacyProject() {
-		v.AppID = s.legacyAppID()
+	if v.ID == s.LegacyProject() {
+		v.AppID = s.LegacyAppID()
 	}
 	return v, err
 }
@@ -168,29 +171,29 @@ func (s *Service) scanSystemEnvironment(row interface{ Scan(...any) error }) (sy
 	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.DefaultTarget, &v.Role, &v.Description, &v.Protected, &v.MaintenanceReadOnly, &v.ChangeApprovalRequired, &v.Revision, &v.LocalDeploymentParameters)
 	v.LegacyDelivery = s.publishedDeliveryAvailable(v.ID)
 	v.AppID = v.ID
-	if v.ID == s.legacyProject() {
-		v.AppID = s.legacyAppID()
+	if v.ID == s.LegacyProject() {
+		v.AppID = s.LegacyAppID()
 	}
 	return v, err
 }
 
 // activeEnvironment takes an already authenticated actor ID. Missing preference
 // and revoked membership both fall back to the caller's first authorized scope.
-func (s *Service) activeEnvironment(r *http.Request, actorID string) (environmentView, error) {
-	row := s.DB.QueryRowContext(r.Context(), accessibleEnvironments+` LIMIT 1`, actorID, environmentSessionKey(r), s.legacyProject())
+func (s *Service) ActiveEnvironment(r *http.Request, actorID string) (environmentView, error) {
+	row := s.DB.QueryRowContext(r.Context(), accessibleEnvironments+` LIMIT 1`, actorID, environmentSessionKey(r), s.LegacyProject())
 	v, err := s.scanEnvironment(row)
 	v.Selected = err == nil
 	return v, err
 }
 
 func (s *Service) listEnvironments(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.IAM.Actor(w, r)
 	if !ok {
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), accessibleEnvironments, actor.ID, environmentSessionKey(r), s.legacyProject())
+	rows, err := s.DB.QueryContext(r.Context(), accessibleEnvironments, actor.ID, environmentSessionKey(r), s.LegacyProject())
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -198,43 +201,43 @@ func (s *Service) listEnvironments(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		v, err := s.scanEnvironment(rows)
 		if err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 		v.Selected = len(out) == 0
 		out = append(out, v)
 	}
 	if err = rows.Err(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, 200, out)
+	httpx.WriteJSON(w, 200, out)
 }
 
 func (s *Service) selectEnvironment(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.IAM.Actor(w, r)
 	if !ok {
 		return
 	}
 	var in struct {
 		EnvironmentID string `json:"environmentId"`
 	}
-	if !decodeLimit(w, r, &in, 4<<10) {
+	if !httpx.DecodeLimit(w, r, &in, 4<<10) {
 		return
 	}
-	if !validReleaseText(in.EnvironmentID, 128) {
-		fail(w, 422, "请选择环境")
+	if !release.ValidReleaseText(in.EnvironmentID, 128) {
+		httpx.Fail(w, 422, "请选择环境")
 		return
 	}
 	ctx := r.Context()
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
-	if _, _, err = lockLocalSession(r, tx, actor.ID, false); err != nil {
-		changeHTTP(w, err)
+	if _, _, err = iam.LockLocalSession(r, tx, actor.ID, false); err != nil {
+		httpx.ChangeHTTP(w, err)
 		return
 	}
 	row := tx.QueryRowContext(ctx, `WITH user_env_roles AS (
@@ -256,39 +259,39 @@ SELECT `+environmentColumns+`,m.role FROM (
 ) m JOIN env_environments p ON p.id=m.project_id`, in.EnvironmentID, actor.ID)
 	v, err := s.scanEnvironment(row)
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, 404, "环境不存在或尚未授权")
+		httpx.Fail(w, 404, "环境不存在或尚未授权")
 		return
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	var selected string
 	err = tx.QueryRowContext(ctx, `UPDATE iam_sessions SET environment_id=$1, last_seen_at=clock_timestamp()
  WHERE token_hash=$2 AND user_id=$3 AND expires_at>clock_timestamp() RETURNING environment_id`, v.ID, environmentSessionKey(r), actor.ID).Scan(&selected)
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, 401, "会话已结束，请重新登录")
+		httpx.Fail(w, 401, "会话已结束，请重新登录")
 		return
 	}
 	if err == nil {
 		err = tx.Commit()
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	v.Selected = true
-	writeJSON(w, 200, v)
+	httpx.WriteJSON(w, 200, v)
 }
 
 func (s *Service) readSystemEnvironments(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.IAM.Actor(w, r)
 	if !ok {
 		return
 	}
-	current, err := s.activeEnvironment(r, actor.ID)
+	current, err := s.ActiveEnvironment(r, actor.ID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	id := r.PathValue("env")
@@ -305,7 +308,7 @@ func (s *Service) readSystemEnvironments(w http.ResponseWriter, r *http.Request)
   WHERE b.scope_env_id=p.id AND b.scope_type='environment' AND b.subject_type='user' AND b.subject_id=$1 AND r.code=$4
  )) AND ($3='' OR p.id=$3) ORDER BY p.name,p.id`, actor.ID, canReadAll, id, perm.RoleEnvAdmin)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -313,29 +316,29 @@ func (s *Service) readSystemEnvironments(w http.ResponseWriter, r *http.Request)
 	for rows.Next() {
 		v, err := s.scanSystemEnvironment(rows)
 		if err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 		v.Selected = v.ID == current.ID
 		out = append(out, v)
 	}
 	if err = rows.Err(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if id != "" {
 		if len(out) == 0 {
-			fail(w, 404, "环境不存在或尚未授权")
+			httpx.Fail(w, 404, "环境不存在或尚未授权")
 			return
 		}
-		writeJSON(w, 200, out[0])
+		httpx.WriteJSON(w, 200, out[0])
 		return
 	}
 	if !canReadAll && len(out) == 0 {
-		fail(w, 403, "需要环境管理员权限")
+		httpx.Fail(w, 403, "需要环境管理员权限")
 		return
 	}
-	writeJSON(w, 200, out)
+	httpx.WriteJSON(w, 200, out)
 }
 
 func environmentTarget(class string) string {
@@ -374,23 +377,23 @@ func (in systemEnvironmentInput) apply(v *systemEnvironmentView) error {
 		case "development", "staging", "production", "default":
 			v.DefaultTarget = t
 		default:
-			return &releaseError{Status: 422, Message: "默认部署目标无效"}
+			return &httpx.ReleaseError{Status: 422, Message: "默认部署目标无效"}
 		}
 	}
 	if in.Description != nil {
 		v.Description = strings.TrimSpace(*in.Description)
 	}
-	if !validLabel(v.Name) || strings.ContainsRune(v.Name, 0) {
-		return &releaseError{Status: 422, Message: "请填写有效的环境名称"}
+	if !httpx.ValidLabel(v.Name) || strings.ContainsRune(v.Name, 0) {
+		return &httpx.ReleaseError{Status: 422, Message: "请填写有效的环境名称"}
 	}
 	if environmentTarget(v.Class) == "" {
-		return &releaseError{Status: 422, Message: "环境类型无效"}
+		return &httpx.ReleaseError{Status: 422, Message: "环境类型无效"}
 	}
 	if v.Class == "production" {
 		v.Protected = true
 	}
 	if len(v.Description) > 1500 || strings.ContainsRune(v.Description, 0) {
-		return &releaseError{Status: 422, Message: "环境说明无效或过长"}
+		return &httpx.ReleaseError{Status: 422, Message: "环境说明无效或过长"}
 	}
 	return nil
 }
@@ -400,28 +403,28 @@ func environmentWriteError(w http.ResponseWriter, err error) {
 	if errors.As(err, &dbErr) {
 		switch {
 		case dbErr.Code == "23505" && dbErr.Constraint == "projects_name_key":
-			fail(w, 409, "环境名称已存在")
+			httpx.Fail(w, 409, "环境名称已存在")
 			return
 		case dbErr.Code == "22P05" || dbErr.Code == "22003":
-			fail(w, 422, "环境设置包含无法保存的字符或数值")
+			httpx.Fail(w, 422, "环境设置包含无法保存的字符或数值")
 			return
 		}
 	}
-	changeHTTP(w, err)
+	httpx.ChangeHTTP(w, err)
 }
 
 func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.accountAdmin(w, r)
+	actor, ok := s.IAM.AccountAdmin(w, r)
 	if !ok {
 		return
 	}
 	var in systemEnvironmentInput
-	if !decodeLimit(w, r, &in, 20<<10) {
+	if !httpx.DecodeLimit(w, r, &in, 20<<10) {
 		return
 	}
-	v := systemEnvironmentView{environmentView: environmentView{ID: uid(), Class: "custom", Role: "admin"}, Revision: 1}
+	v := systemEnvironmentView{environmentView: environmentView{ID: store.UID(), Class: "custom", Role: "admin"}, Revision: 1}
 	if err := in.apply(&v); err != nil {
-		changeHTTP(w, err)
+		httpx.ChangeHTTP(w, err)
 		return
 	}
 	if v.DefaultTarget == "" {
@@ -432,13 +435,13 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 	}
 	v.LegacyDelivery = s.publishedDeliveryAvailable(v.ID)
 	v.AppID = v.ID
-	if v.ID == s.legacyProject() {
-		v.AppID = s.legacyAppID()
+	if v.ID == s.LegacyProject() {
+		v.AppID = s.LegacyAppID()
 	}
 	ctx := r.Context()
-	tx, err := s.accountTransaction(r, actor)
+	tx, err := s.IAM.AccountTransaction(r, actor)
 	if err != nil {
-		changeHTTP(w, err)
+		httpx.ChangeHTTP(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -451,7 +454,7 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 		err = iam.SyncLegacyMembershipBindingTx(ctx, tx, v.ID, actor.ID, "admin", actor.ID)
 	}
 	if err == nil {
-		err = audit(ctx, tx, v.ID, actor.ID, "environment.create", v.Name)
+		err = auditpkg.Record(ctx, tx, v.ID, actor.ID, "environment.create", v.Name)
 	}
 	if err == nil {
 		err = tx.Commit()
@@ -460,57 +463,57 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 		environmentWriteError(w, err)
 		return
 	}
-	writeJSON(w, 201, v)
+	httpx.WriteJSON(w, 201, v)
 }
 
 func (s *Service) updateSystemEnvironment(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.accountAdmin(w, r)
+	actor, ok := s.IAM.AccountAdmin(w, r)
 	if !ok {
 		return
 	}
 	var in systemEnvironmentInput
-	if !decodeLimit(w, r, &in, 20<<10) {
+	if !httpx.DecodeLimit(w, r, &in, 20<<10) {
 		return
 	}
 	if in.Name == nil && in.Class == nil && in.Description == nil && in.LocalDeploymentParameters == nil &&
 		in.Protected == nil && in.MaintenanceReadOnly == nil && in.ChangeApprovalRequired == nil && in.DefaultTarget == nil {
-		fail(w, 422, "缺少环境变更字段")
+		httpx.Fail(w, 422, "缺少环境变更字段")
 		return
 	}
 	ctx, id := r.Context(), r.PathValue("env")
-	tx, err := s.accountTransaction(r, actor)
+	tx, err := s.IAM.AccountTransaction(r, actor)
 	if err != nil {
-		changeHTTP(w, err)
+		httpx.ChangeHTTP(w, err)
 		return
 	}
 	defer tx.Rollback()
-	if err = lockReleaseProject(ctx, tx, id); err != nil {
-		internalError(w, err)
+	if err = store.LockReleaseProject(ctx, tx, id); err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
 	row := tx.QueryRowContext(ctx, `SELECT `+systemEnvironmentColumns+` FROM env_environments p
  LEFT JOIN iam_memberships m ON m.project_id=p.id AND m.user_id=$1 WHERE p.id=$2 FOR NO KEY UPDATE OF p`, actor.ID, id)
 	v, err := s.scanSystemEnvironment(row)
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, 404, "环境不存在")
+		httpx.Fail(w, 404, "环境不存在")
 		return
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if in.Revision != nil && *in.Revision != v.Revision {
-		fail(w, 409, "环境已更新，请刷新后重试")
+		httpx.Fail(w, 409, "环境已更新，请刷新后重试")
 		return
 	}
 	previousClass := v.Class
 	previousProtected := v.Protected
 	if err = in.apply(&v); err != nil {
-		changeHTTP(w, err)
+		httpx.ChangeHTTP(w, err)
 		return
 	}
 	if previousProtected && !v.Protected && (v.Class == "production" || strings.EqualFold(v.DefaultTarget, "production")) {
-		fail(w, 409, "生产环境须保留受保护审批策略")
+		httpx.Fail(w, 409, "生产环境须保留受保护审批策略")
 		return
 	}
 	err = tx.QueryRowContext(ctx, `UPDATE env_environments SET name=$2,environment_class=$3,environment_description=$4,
@@ -521,7 +524,7 @@ func (s *Service) updateSystemEnvironment(w http.ResponseWriter, r *http.Request
  WHERE project_id=$1 AND slug=$2 AND NOT protected`, id, v.DefaultTarget)
 	}
 	if err == nil {
-		err = audit(ctx, tx, id, actor.ID, "environment.update", v.Name)
+		err = auditpkg.Record(ctx, tx, id, actor.ID, "environment.update", v.Name)
 	}
 	if err == nil {
 		err = tx.Commit()
@@ -530,11 +533,11 @@ func (s *Service) updateSystemEnvironment(w http.ResponseWriter, r *http.Request
 		environmentWriteError(w, err)
 		return
 	}
-	writeJSON(w, 200, v)
+	httpx.WriteJSON(w, 200, v)
 }
 
 func (s *Service) readEnvironmentAdministrator(w http.ResponseWriter, r *http.Request) bool {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.IAM.Actor(w, r)
 	if !ok {
 		return false
 	}
@@ -545,13 +548,13 @@ func (s *Service) readEnvironmentAdministrator(w http.ResponseWriter, r *http.Re
 		}
 	}
 	var allowed bool
-	err := s.DB.QueryRowContext(r.Context(), environmentAdministration, r.PathValue("env"), actor.ID, canReadPlatform).Scan(&allowed)
+	err := s.DB.QueryRowContext(r.Context(), store.EnvironmentAdministrationQuery, r.PathValue("env"), actor.ID, canReadPlatform).Scan(&allowed)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return false
 	}
 	if !allowed {
-		fail(w, 404, "环境不存在或尚未授权管理")
+		httpx.Fail(w, 404, "环境不存在或尚未授权管理")
 	}
 	return allowed
 }
@@ -563,7 +566,7 @@ func (s *Service) readSystemEnvironmentMembers(w http.ResponseWriter, r *http.Re
 	rows, err := s.DB.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,m.role,u.account_status
  FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id WHERE m.project_id=$1 ORDER BY u.username`, r.PathValue("env"))
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -571,16 +574,16 @@ func (s *Service) readSystemEnvironmentMembers(w http.ResponseWriter, r *http.Re
 	for rows.Next() {
 		var member environmentMember
 		if err = rows.Scan(&member.ID, &member.Username, &member.Name, &member.Role, &member.Status); err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 		out = append(out, member)
 	}
 	if err = rows.Err(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, 200, out)
+	httpx.WriteJSON(w, 200, out)
 }
 
 func (s *Service) lookupSystemEnvironmentMember(w http.ResponseWriter, r *http.Request) {
@@ -588,8 +591,8 @@ func (s *Service) lookupSystemEnvironmentMember(w http.ResponseWriter, r *http.R
 		return
 	}
 	username := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("username")))
-	if !usernamePattern.MatchString(username) {
-		fail(w, 422, "请输入完整登录名")
+	if !iam.UsernamePattern.MatchString(username) {
+		httpx.Fail(w, 422, "请输入完整登录名")
 		return
 	}
 	var member environmentMember
@@ -597,29 +600,29 @@ func (s *Service) lookupSystemEnvironmentMember(w http.ResponseWriter, r *http.R
  FROM iam_users u WHERE u.username=$1 AND `+grantableLocalAccount, username).
 		Scan(&member.ID, &member.Username, &member.Name, &member.Status)
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, 404, "没有可授权的本地账号")
+		httpx.Fail(w, 404, "没有可授权的本地账号")
 		return
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, 200, member)
+	httpx.WriteJSON(w, 200, member)
 }
 
 func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.IAM.Actor(w, r)
 	if !ok {
 		return
 	}
 	var in struct{ Role string }
 	remove := r.Method == http.MethodDelete
 	if !remove {
-		if !decodeLimit(w, r, &in, 4<<10) {
+		if !httpx.DecodeLimit(w, r, &in, 4<<10) {
 			return
 		}
-		if ranks[in.Role] == 0 {
-			fail(w, 422, "环境角色无效")
+		if store.RoleRanks[in.Role] == 0 {
+			httpx.Fail(w, 422, "环境角色无效")
 			return
 		}
 	}
@@ -627,7 +630,7 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 	ctx := r.Context()
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -635,30 +638,30 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 	// Account lifecycle and other grants must not change the pool of usable
 	// administrators between the check and the write.
 	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(785821901650)"); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	_, platformAdmin, err := lockLocalSession(r, tx, actor.ID, false)
+	_, platformAdmin, err := iam.LockLocalSession(r, tx, actor.ID, false)
 	if err != nil {
-		changeHTTP(w, err)
+		httpx.ChangeHTTP(w, err)
 		return
 	}
-	if err = lockReleaseProject(ctx, tx, environment); err != nil {
-		internalError(w, err)
+	if err = store.LockReleaseProject(ctx, tx, environment); err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
 	var allowed bool
-	err = tx.QueryRowContext(ctx, environmentAdministration, environment, actor.ID, platformAdmin).Scan(&allowed)
+	err = tx.QueryRowContext(ctx, store.EnvironmentAdministrationQuery, environment, actor.ID, platformAdmin).Scan(&allowed)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if !allowed {
-		fail(w, 404, "环境不存在或尚未授权管理")
+		httpx.Fail(w, 404, "环境不存在或尚未授权管理")
 		return
 	}
 	if target == actor.ID {
-		fail(w, 409, "自己的环境权限需要由其他授权管理员调整")
+		httpx.Fail(w, 409, "自己的环境权限需要由其他授权管理员调整")
 		return
 	}
 	var member environmentMember
@@ -668,26 +671,26 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
  WHERE u.id=$2 AND u.id<>'demo-user' FOR SHARE OF u`, environment, target).
 		Scan(&member.ID, &member.Username, &member.Name, &member.Role, &member.Status, &grantable)
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, 404, "本地账号不存在")
+		httpx.Fail(w, 404, "本地账号不存在")
 		return
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	var hasAnyDirectBinding bool
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM iam_bindings WHERE subject_type='user' AND subject_id=$1 AND scope_env_id=$2
 )`, target, environment).Scan(&hasAnyDirectBinding); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if remove && member.Role == "" && !hasAnyDirectBinding {
-		fail(w, 404, "环境成员不存在")
+		httpx.Fail(w, 404, "环境成员不存在")
 		return
 	}
 	if !remove && !grantable {
-		fail(w, 409, "此账号当前不可授权")
+		httpx.Fail(w, 409, "此账号当前不可授权")
 		return
 	}
 	if member.Role == "admin" && in.Role != "admin" {
@@ -697,13 +700,13 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
  JOIN iam_roles r ON r.id=b.role_id
  JOIN iam_users u ON u.id=b.subject_id
  WHERE b.subject_type='user' AND b.scope_type='environment' AND b.scope_env_id=$1
-   AND r.code='env_admin' AND u.id<>$2 AND `+activeLocalAccount+`)`, environment, target).Scan(&another)
+   AND r.code='env_admin' AND u.id<>$2 AND `+iam.ActiveLocalAccount+`)`, environment, target).Scan(&another)
 		if err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 		if !another {
-			fail(w, 409, "环境需保留一名已启用的本地管理员")
+			httpx.Fail(w, 409, "环境需保留一名已启用的本地管理员")
 			return
 		}
 	}
@@ -726,7 +729,7 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 				}
 				summary += " [" + strings.Join(ids, ",") + "]"
 			}
-			err = audit(ctx, tx, environment, actor.ID, "environment.member.remove", summary)
+			err = auditpkg.Record(ctx, tx, environment, actor.ID, "environment.member.remove", summary)
 		}
 	} else if member.Role != in.Role {
 		prevRole := member.Role
@@ -735,7 +738,7 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 			err = iam.RevokeOtherSessionsTx(ctx, tx, target, "")
 		}
 		if err == nil {
-			err = audit(ctx, tx, environment, actor.ID, "environment.member.set", member.Username+" / "+in.Role)
+			err = auditpkg.Record(ctx, tx, environment, actor.ID, "environment.member.set", member.Username+" / "+in.Role)
 		}
 		member.Role = in.Role
 	}
@@ -743,15 +746,15 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 		err = tx.Commit()
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if remove {
 		if deletedBindings == nil {
 			deletedBindings = []iam.RemovedBinding{}
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "deletedBindings": deletedBindings})
+		httpx.WriteJSON(w, 200, map[string]any{"ok": true, "deletedBindings": deletedBindings})
 		return
 	}
-	writeJSON(w, 200, member)
+	httpx.WriteJSON(w, 200, member)
 }

@@ -64,7 +64,7 @@ type integrationStatusEntry struct {
 // gateway_upstreams, iam_sso_providers, approval_notification_channels, system_settings).
 // No credentials, tokens, or secrets are ever exposed.
 func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.actor(w, r); !ok {
+	if _, ok := s.IAM.Actor(w, r); !ok {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -349,7 +349,7 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 		},
 	}
 
-	writeJSON(w, 200, map[string]any{
+	httpx.WriteJSON(w, 200, map[string]any{
 		"schemaVersion": schemaVersion,
 		"integrations":  integrations,
 		"outboundSecurity": map[string]any{
@@ -445,7 +445,7 @@ func (s *Service) listSanitizedObjectStoreRepos(ctx context.Context) []objectSto
 		return out
 	}
 	defer tx.Rollback()
-	_ = s.withEnvTables(ctx, tx, s.legacyProject(), false, func() error {
+	_ = s.withEnvTables(ctx, tx, s.LegacyProject(), false, func() error {
 		var hasProto bool
 		_ = tx.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM information_schema.columns

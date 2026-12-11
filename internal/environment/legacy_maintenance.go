@@ -50,11 +50,11 @@ func ParseMaintenanceOptions(zone, logDays, archiveMonths string) (MaintenanceOp
 	return o, nil
 }
 
-func (s *Service) processLegacyMaintenance(ctx context.Context) (bool, error) {
-	return s.maintainLegacyDataAt(ctx, time.Now())
+func (s *Service) ProcessLegacyMaintenance(ctx context.Context) (bool, error) {
+	return s.MaintainLegacyDataAt(ctx, time.Now())
 }
 
-func (s *Service) maintainLegacyDataAt(ctx context.Context, now time.Time) (bool, error) {
+func (s *Service) MaintainLegacyDataAt(ctx context.Context, now time.Time) (bool, error) {
 	config := s.Maintenance
 	if rt, presence, err := ReadRuntimeSettings(ctx, s.DB); err == nil {
 		if presence.MaintenanceTimezone {
@@ -81,7 +81,7 @@ func (s *Service) maintainLegacyDataAt(ctx context.Context, now time.Time) (bool
 	now = now.In(zone)
 	done := false
 	// The old system's daily cutoff compares calendar dates, not 24-hour intervals.
-	if s.IsRoot || (s.RootLegacyProject != nil && s.legacyProject() == s.RootLegacyProject()) {
+	if s.IsRoot || (s.RootLegacyProject != nil && s.LegacyProject() == s.RootLegacyProject()) {
 		date := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, zone)
 		trigger := time.Date(now.Year(), now.Month(), now.Day(), 2, 59, 0, 0, zone)
 		if now.Before(trigger) {
@@ -115,7 +115,7 @@ func (s *Service) claimDailyAuditRetentionWindow(ctx context.Context, window, no
 		return false, e
 	}
 	defer tx.Rollback()
-	scope, date := s.legacyProject(), window.Format("2006-01-02")
+	scope, date := s.LegacyProject(), window.Format("2006-01-02")
 	var claimed string
 	e = tx.QueryRowContext(ctx, `INSERT INTO env_maintenance_windows(environment_id,job,last_window) VALUES($1,$2,$3)
  ON CONFLICT(environment_id,job) DO UPDATE SET last_window=excluded.last_window WHERE env_maintenance_windows.last_window<excluded.last_window RETURNING job`, scope, "operation-log", date).Scan(&claimed)
@@ -147,7 +147,7 @@ func (s *Service) executeMaintenanceWindow(ctx context.Context, task string, win
 		return false, e
 	}
 	defer tx.Rollback()
-	scope, date := s.legacyProject(), window.Format("2006-01-02")
+	scope, date := s.LegacyProject(), window.Format("2006-01-02")
 	var claimed string
 	e = tx.QueryRowContext(ctx, `INSERT INTO env_maintenance_windows(environment_id,job,last_window) VALUES($1,$2,$3)
  ON CONFLICT(environment_id,job) DO UPDATE SET last_window=excluded.last_window WHERE env_maintenance_windows.last_window<excluded.last_window RETURNING job`, scope, task, date).Scan(&claimed)

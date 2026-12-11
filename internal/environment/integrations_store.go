@@ -341,21 +341,21 @@ func integrationConfigNonEmpty(kind string, raw []byte) bool {
 }
 
 func (s *Service) listPlatformIntegrations(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.actor(w, r); !ok {
+	if _, ok := s.IAM.Actor(w, r); !ok {
 		return
 	}
 	s.serveIntegrationList(w, r, IntegrationScopePlatform)
 }
 
 func (s *Service) getPlatformIntegration(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.actor(w, r); !ok {
+	if _, ok := s.IAM.Actor(w, r); !ok {
 		return
 	}
 	s.serveIntegrationGet(w, r, IntegrationScopePlatform, r.PathValue("kind"))
 }
 
 func (s *Service) putPlatformIntegration(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.IAM.Actor(w, r)
 	if !ok {
 		return
 	}
@@ -363,7 +363,7 @@ func (s *Service) putPlatformIntegration(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Service) deletePlatformIntegration(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.IAM.Actor(w, r)
 	if !ok {
 		return
 	}
@@ -371,7 +371,7 @@ func (s *Service) deletePlatformIntegration(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Service) testPlatformIntegration(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.IAM.Actor(w, r)
 	if !ok {
 		return
 	}
@@ -379,63 +379,63 @@ func (s *Service) testPlatformIntegration(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Service) listEnvIntegrations(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.actor(w, r); !ok {
+	if _, ok := s.IAM.Actor(w, r); !ok {
 		return
 	}
 	project := strings.TrimSpace(r.PathValue("project"))
 	if !s.projectExists(r.Context(), project) {
-		fail(w, 404, "环境不存在")
+		httpx.Fail(w, 404, "环境不存在")
 		return
 	}
 	s.serveIntegrationList(w, r, project)
 }
 
 func (s *Service) getEnvIntegration(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.actor(w, r); !ok {
+	if _, ok := s.IAM.Actor(w, r); !ok {
 		return
 	}
 	project := strings.TrimSpace(r.PathValue("project"))
 	if !s.projectExists(r.Context(), project) {
-		fail(w, 404, "环境不存在")
+		httpx.Fail(w, 404, "环境不存在")
 		return
 	}
 	s.serveIntegrationGet(w, r, project, r.PathValue("kind"))
 }
 
 func (s *Service) putEnvIntegration(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.IAM.Actor(w, r)
 	if !ok {
 		return
 	}
 	project := strings.TrimSpace(r.PathValue("project"))
 	if !s.projectExists(r.Context(), project) {
-		fail(w, 404, "环境不存在")
+		httpx.Fail(w, 404, "环境不存在")
 		return
 	}
 	s.serveIntegrationPut(w, r, actor, project, r.PathValue("kind"))
 }
 
 func (s *Service) deleteEnvIntegration(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.IAM.Actor(w, r)
 	if !ok {
 		return
 	}
 	project := strings.TrimSpace(r.PathValue("project"))
 	if !s.projectExists(r.Context(), project) {
-		fail(w, 404, "环境不存在")
+		httpx.Fail(w, 404, "环境不存在")
 		return
 	}
 	s.serveIntegrationDelete(w, r, actor, project, r.PathValue("kind"))
 }
 
 func (s *Service) testEnvIntegration(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.IAM.Actor(w, r)
 	if !ok {
 		return
 	}
 	project := strings.TrimSpace(r.PathValue("project"))
 	if !s.projectExists(r.Context(), project) {
-		fail(w, 404, "环境不存在")
+		httpx.Fail(w, 404, "环境不存在")
 		return
 	}
 	s.serveIntegrationTest(w, r, actor, project, r.PathValue("kind"))
@@ -457,36 +457,36 @@ func (s *Service) serveIntegrationList(w http.ResponseWriter, r *http.Request, s
 	for _, kind := range integrationKindsOrdered {
 		row, source, found, err := loadIntegrationWithFallback(ctx, s.DB, scope, kind)
 		if err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 		items = append(items, rowToIntegrationView(scope, kind, source, row, found))
 	}
-	writeJSON(w, 200, map[string]any{"scope": scope, "items": items})
+	httpx.WriteJSON(w, 200, map[string]any{"scope": scope, "items": items})
 }
 
 func (s *Service) serveIntegrationGet(w http.ResponseWriter, r *http.Request, scope, kind string) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !validIntegrationKind(kind) {
-		fail(w, 404, "不支持的集成配置类型")
+		httpx.Fail(w, 404, "不支持的集成配置类型")
 		return
 	}
 	row, source, found, err := loadIntegrationWithFallback(r.Context(), s.DB, scope, kind)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, 200, rowToIntegrationView(scope, kind, source, row, found))
+	httpx.WriteJSON(w, 200, rowToIntegrationView(scope, kind, source, row, found))
 }
 
-func (s *Service) serveIntegrationPut(w http.ResponseWriter, r *http.Request, actor Actor, scope, kind string) {
+func (s *Service) serveIntegrationPut(w http.ResponseWriter, r *http.Request, actor httpx.Actor, scope, kind string) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !validIntegrationKind(kind) {
-		fail(w, 404, "不支持的集成配置类型")
+		httpx.Fail(w, 404, "不支持的集成配置类型")
 		return
 	}
 	var in integrationWriteInput
-	if !decodeLimit(w, r, &in, 128<<10) {
+	if !httpx.DecodeLimit(w, r, &in, 128<<10) {
 		return
 	}
 	enabled := true
@@ -498,19 +498,19 @@ func (s *Service) serveIntegrationPut(w http.ResponseWriter, r *http.Request, ac
 
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
 
 	existing, hasExisting, err := loadIntegrationRow(ctx, tx, scope, kind)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	cleanConfigJSON, sealedSecret, err := validateAndSealIntegration(ctx, scope, kind, enabled, in.Config, in.Credentials, existing.configRaw, existing.secretEnc, hasExisting, credKey)
 	if err != nil {
-		fail(w, 422, err.Error())
+		httpx.Fail(w, 422, err.Error())
 		return
 	}
 	var saved integrationRow
@@ -530,7 +530,7 @@ RETURNING scope, kind, enabled, config, secret_enc, last_test_status, last_test_
 	).Scan(&saved.scope, &saved.kind, &saved.enabled, &saved.configRaw, &saved.secretEnc,
 		&saved.lastTestStatus, &saved.lastTestMessage, &saved.lastTestedAt, &saved.updatedBy, &saved.updatedAt)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 
@@ -540,65 +540,65 @@ RETURNING scope, kind, enabled, config, secret_enc, last_test_status, last_test_
 		"enabled":        enabled,
 		"hasCredentials": len(sealedSecret) > 0,
 	}); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	source := "platform"
 	if scope != IntegrationScopePlatform {
 		source = "environment"
 	}
-	writeJSON(w, 200, rowToIntegrationView(scope, kind, source, saved, true))
+	httpx.WriteJSON(w, 200, rowToIntegrationView(scope, kind, source, saved, true))
 }
 
-func (s *Service) serveIntegrationDelete(w http.ResponseWriter, r *http.Request, actor Actor, scope, kind string) {
+func (s *Service) serveIntegrationDelete(w http.ResponseWriter, r *http.Request, actor httpx.Actor, scope, kind string) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !validIntegrationKind(kind) {
-		fail(w, 404, "不支持的集成配置类型")
+		httpx.Fail(w, 404, "不支持的集成配置类型")
 		return
 	}
 	ctx := r.Context()
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `DELETE FROM env_integrations WHERE scope=$1 AND kind=$2`, scope, kind); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if err := recordIntegrationAuditTx(ctx, tx, actor, scope, kind, "delete", map[string]any{
 		"scope": scope,
 		"kind":  kind,
 	}); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"deleted": true, "scope": scope, "kind": kind})
+	httpx.WriteJSON(w, 200, map[string]any{"deleted": true, "scope": scope, "kind": kind})
 }
 
-func (s *Service) serveIntegrationTest(w http.ResponseWriter, r *http.Request, actor Actor, scope, kind string) {
+func (s *Service) serveIntegrationTest(w http.ResponseWriter, r *http.Request, actor httpx.Actor, scope, kind string) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !validIntegrationKind(kind) {
-		fail(w, 404, "不支持的集成配置类型")
+		httpx.Fail(w, 404, "不支持的集成配置类型")
 		return
 	}
 	ctx := r.Context()
 	row, found, err := loadIntegrationRow(ctx, s.DB, scope, kind)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if !found || !row.enabled || !integrationConfigNonEmpty(kind, row.configRaw) {
-		fail(w, 422, "该集成尚未配置或未启用，无法执行连接测试")
+		httpx.Fail(w, 422, "该集成尚未配置或未启用，无法执行连接测试")
 		return
 	}
 
@@ -620,7 +620,7 @@ func (s *Service) serveIntegrationTest(w http.ResponseWriter, r *http.Request, a
 
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -629,7 +629,7 @@ func (s *Service) serveIntegrationTest(w http.ResponseWriter, r *http.Request, a
 SET last_test_status=$3, last_test_message=$4, last_tested_at=now(), updated_by=$5, updated_at=now()
 WHERE scope=$1 AND kind=$2
 RETURNING last_tested_at`, scope, kind, testStatus, testMsg, actor.ID).Scan(&testedAt); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if err := recordIntegrationAuditTx(ctx, tx, actor, scope, kind, "test", map[string]any{
@@ -639,15 +639,15 @@ RETURNING last_tested_at`, scope, kind, testStatus, testMsg, actor.ID).Scan(&tes
 		"message":   testMsg,
 		"latencyMs": latencyMs,
 	}); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	status, label := computeIntegrationStatus(true, true, testStatus)
-	writeJSON(w, 200, map[string]any{
+	httpx.WriteJSON(w, 200, map[string]any{
 		"ok":          probeErr == nil,
 		"scope":       scope,
 		"kind":        kind,
@@ -660,7 +660,7 @@ RETURNING last_tested_at`, scope, kind, testStatus, testMsg, actor.ID).Scan(&tes
 	})
 }
 
-func recordIntegrationAuditTx(ctx context.Context, tx *sql.Tx, actor Actor, scope, kind, op string, detail map[string]any) error {
+func recordIntegrationAuditTx(ctx context.Context, tx *sql.Tx, actor httpx.Actor, scope, kind, op string, detail map[string]any) error {
 	if scope == IntegrationScopePlatform {
 		return auditpkg.RecordPlatform(ctx, tx, auditpkg.Event{
 			ActorType:    "user",
@@ -892,7 +892,7 @@ func validateOCIRegistryIntegration(
 		if err := json.Unmarshal(cb, &sec); err != nil {
 			return nil, nil, errors.New("镜像仓库凭据格式无效")
 		}
-		wireStr, err := registryCredentialsWire(cfg, sec)
+		wireStr, err := RegistryCredentialsWire(cfg, sec)
 		if err != nil {
 			return nil, nil, err
 		}

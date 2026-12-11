@@ -8,7 +8,10 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
 
+	auditpkg "hiops/internal/audit"
 	"hiops/internal/iam/perm"
+	"hiops/internal/release"
+	"hiops/internal/store"
 	"net/http"
 	"strconv"
 	"strings"
@@ -37,7 +40,7 @@ func requireEnvironment(ctx context.Context, tx *sql.Tx, p, env string) (bool, e
 	var protected bool
 	e := tx.QueryRowContext(ctx, "SELECT protected FROM env_targets WHERE project_id=$1 AND slug=$2", p, env).Scan(&protected)
 	if errors.Is(e, sql.ErrNoRows) {
-		return false, changeBad("请先在本环境登记目标环境")
+		return false, httpx.ChangeBad("请先在本环境登记目标环境")
 	}
 	return protected, e
 }
@@ -49,24 +52,24 @@ func bindApplication(ctx context.Context, tx *sql.Tx, p, app string) error {
 	var archived bool
 	e = tx.QueryRowContext(ctx, "SELECT archived FROM env_apps WHERE project_id=$1 AND slug=$2 FOR SHARE", p, app).Scan(&archived)
 	if e == nil && archived {
-		return releaseConflict("该应用已归档")
+		return httpx.ReleaseConflict("该应用已归档")
 	}
 	return e
 }
-func (s *Service) registerEnvironment(m *http.ServeMux) {
+func (s *Service) RegisterEnvironment(m *http.ServeMux) {
 	p := "/environments/{project}/settings"
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermEnvSettingsRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.settingsRead)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", Permission: perm.PermEnvSettingsWrite, AnyOf: []string{perm.PermConfigItemWrite}, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.settingsCommand)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p + "/parameters/{environment}/{tag}", Permission: perm.PermConfigItemRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.settingsHistory)
 }
 func (s *Service) settingsRead(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.project(w, r, "viewer"); !ok {
+	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
 		return
 	}
 	ctx, p := r.Context(), r.PathValue("project")
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if e != nil {
-		internalError(w, e)
+		httpx.InternalError(w, e)
 		return
 	}
 	defer tx.Rollback()
@@ -75,9 +78,9 @@ func (s *Service) settingsRead(w http.ResponseWriter, r *http.Request) {
 		{"environments", "SELECT slug,name,protected,revision FROM env_targets WHERE project_id=$1 ORDER BY slug"},
 		{"applications", "SELECT slug,name,description,archived,restricted,revision FROM env_apps WHERE project_id=$1 ORDER BY slug"},
 	} {
-		out[item.k], e = projectRows(ctx, tx, item.q, p)
+		out[item.k], e = store.ProjectRows(ctx, tx, item.q, p)
 		if e != nil {
-			internalError(w, e)
+			httpx.InternalError(w, e)
 			return
 		}
 	}
@@ -88,25 +91,25 @@ func (s *Service) settingsRead(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if e != nil {
-		internalError(w, e)
+		httpx.InternalError(w, e)
 		return
 	}
 	out["parameters"] = params
 	if e = tx.Commit(); e != nil {
-		internalError(w, e)
+		httpx.InternalError(w, e)
 		return
 	}
-	writeJSON(w, 200, out)
+	httpx.WriteJSON(w, 200, out)
 }
 func (s *Service) settingsHistory(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.project(w, r, "viewer"); !ok {
+	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
 		return
 	}
 	ctx, p := r.Context(), r.PathValue("project")
 	envSlug, tag := r.PathValue("environment"), r.PathValue("tag")
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if e != nil {
-		internalError(w, e)
+		httpx.InternalError(w, e)
 		return
 	}
 	defer tx.Rollback()
@@ -117,11 +120,11 @@ func (s *Service) settingsHistory(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if e != nil {
-		internalError(w, e)
+		httpx.InternalError(w, e)
 		return
 	}
 	if len(rows) == 0 {
-		fail(w, 404, "参数组不存在")
+		httpx.Fail(w, 404, "参数组不存在")
 		return
 	}
 	// Resolve actor display names from control users table after search_path is restored.
@@ -133,7 +136,7 @@ func (s *Service) settingsHistory(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, 200, rows)
+	httpx.WriteJSON(w, 200, rows)
 }
 
 type settingsInput struct {
@@ -145,27 +148,27 @@ type settingsInput struct {
 
 func validParameters(v map[string]any) error {
 	if v == nil || len(v) > 1000 {
-		return changeBad("需要至多 1000 个有名称的参数")
+		return httpx.ChangeBad("需要至多 1000 个有名称的参数")
 	}
 	for k, x := range v {
-		if !applicationSlug.MatchString(k) {
-			return changeBad("参数标识无效")
+		if !release.ApplicationSlug.MatchString(k) {
+			return httpx.ChangeBad("参数标识无效")
 		}
 		switch t := x.(type) {
 		case string:
 			if len(t) > 16384 {
-				return changeBad("参数文本过长")
+				return httpx.ChangeBad("参数文本过长")
 			}
 		case bool, float64:
 		default:
-			return changeBad("参数值须为文本、数字或布尔值")
+			return httpx.ChangeBad("参数值须为文本、数字或布尔值")
 		}
 	}
 	return nil
 }
 func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 	var in settingsInput
-	if !decode(w, r, &in) {
+	if !httpx.Decode(w, r, &in) {
 		return
 	}
 	role := "admin"
@@ -174,61 +177,61 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 	case "parameters", "materialize", "promote":
 		role = "operator"
 	default:
-		fail(w, 422, "未知配置操作")
+		httpx.Fail(w, 422, "未知配置操作")
 		return
 	}
-	a, ok := s.project(w, r, role)
+	a, ok := s.IAM.Project(w, r, role)
 	if !ok {
 		return
 	}
-	key, e := changeKey(r)
+	key, e := release.ChangeKey(r)
 	if e != nil {
-		changeHTTP(w, e)
+		httpx.ChangeHTTP(w, e)
 		return
 	}
 	ctx, p := r.Context(), r.PathValue("project")
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
-		internalError(w, e)
+		httpx.InternalError(w, e)
 		return
 	}
 	defer tx.Rollback()
-	if e = lockReleaseProject(ctx, tx, p); e == nil {
-		e = authorizeChange(ctx, tx, p, a.ID, role)
+	if e = store.LockReleaseProject(ctx, tx, p); e == nil {
+		e = release.AuthorizeChange(ctx, tx, p, a.ID, role)
 	}
 	if e != nil {
-		changeHTTP(w, e)
+		httpx.ChangeHTTP(w, e)
 		return
 	}
 	raw, _ := json.Marshal(in)
-	fp := releaseHash(raw)
+	fp := release.ReleaseHash(raw)
 	key = "settings:" + key
 	var old, id string
 	e = tx.QueryRowContext(ctx, "SELECT fingerprint,result FROM cmdb_command_keys WHERE project_id=$1 AND actor=$2 AND intent_key=$3", p, a.ID, key).Scan(&old, &id)
 	if e == nil {
 		if old != fp {
-			fail(w, 409, "同一请求键对应不同操作")
+			httpx.Fail(w, 409, "同一请求键对应不同操作")
 			return
 		}
-		writeJSON(w, 200, map[string]string{"id": id})
+		httpx.WriteJSON(w, 200, map[string]string{"id": id})
 		return
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
-		internalError(w, e)
+		httpx.InternalError(w, e)
 		return
 	}
 	e = nil
 	in.Name = strings.TrimSpace(in.Name)
 	switch in.Action {
 	case "environment", "app":
-		if !applicationSlug.MatchString(in.Slug) || !validLabel(in.Name) || len(in.Description) > 1500 {
-			fail(w, 422, "名称、说明或标识无效")
+		if !release.ApplicationSlug.MatchString(in.Slug) || !httpx.ValidLabel(in.Name) || len(in.Description) > 1500 {
+			httpx.Fail(w, 422, "名称、说明或标识无效")
 			return
 		}
 		id = in.Slug
 		if in.Action == "environment" {
 			if strings.EqualFold(id, "production") && !in.Protected {
-				fail(w, 409, "生产环境须保留审批")
+				httpx.Fail(w, 409, "生产环境须保留审批")
 				return
 			}
 			if in.Revision == 0 {
@@ -245,7 +248,7 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 					break
 				}
 				if active {
-					e = releaseConflict("应用仍有在途发布或变更")
+					e = httpx.ReleaseConflict("应用仍有在途发布或变更")
 					break
 				}
 			}
@@ -257,8 +260,8 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	case "parameters":
-		if !applicationSlug.MatchString(in.Tag) {
-			e = changeBad("参数组标签无效")
+		if !release.ApplicationSlug.MatchString(in.Tag) {
+			e = httpx.ChangeBad("参数组标签无效")
 			break
 		}
 		if _, e = requireEnvironment(ctx, tx, p, in.Environment); e != nil {
@@ -268,8 +271,8 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		raw, _ := json.Marshal(in.Body)
-		if len(raw) > maxConfigurationBytes {
-			e = changeBad("参数组超过 1 MiB")
+		if len(raw) > release.MaxConfigurationBytes {
+			e = httpx.ChangeBad("参数组超过 1 MiB")
 			break
 		}
 		e = s.withEnvTables(ctx, tx, p, true, func() error {
@@ -278,14 +281,14 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 		})
 		id = in.Environment + "/" + in.Tag
 	case "materialize", "promote":
-		if !validLabel(in.Name) {
-			e = changeBad("需要目标配置名称")
+		if !httpx.ValidLabel(in.Name) {
+			e = httpx.ChangeBad("需要目标配置名称")
 			break
 		}
 		if _, e = requireEnvironment(ctx, tx, p, in.Environment); e != nil {
 			break
 		}
-		cfg := catalogConfig{ID: uid(), Name: in.Name, Environment: in.Environment, VersionID: uid(), Version: 1}
+		cfg := release.CatalogConfig{ID: store.UID(), Name: in.Name, Environment: in.Environment, VersionID: store.UID(), Version: 1}
 		e = s.withEnvTables(ctx, tx, p, true, func() error {
 			content, src := "", ""
 			if in.Action == "promote" {
@@ -334,20 +337,20 @@ func (s *Service) settingsCommand(w http.ResponseWriter, r *http.Request) {
 		id = cfg.VersionID
 	}
 	if errors.Is(e, sql.ErrNoRows) {
-		e = releaseConflict("引用不存在、修订已变化，或保护约束不允许该修改")
+		e = httpx.ReleaseConflict("引用不存在、修订已变化，或保护约束不允许该修改")
 	}
 	if e == nil {
 		_, e = tx.ExecContext(ctx, "INSERT INTO cmdb_command_keys VALUES($1,$2,$3,$4,$5)", p, a.ID, key, fp, id)
 	}
 	if e == nil {
-		e = audit(ctx, tx, p, a.ID, "settings."+in.Action, id)
+		e = auditpkg.Record(ctx, tx, p, a.ID, "settings."+in.Action, id)
 	}
 	if e == nil {
 		e = tx.Commit()
 	}
 	if e != nil {
-		inventoryError(w, e)
+		httpx.InventoryError(w, e)
 		return
 	}
-	writeJSON(w, 200, map[string]string{"id": id})
+	httpx.WriteJSON(w, 200, map[string]string{"id": id})
 }

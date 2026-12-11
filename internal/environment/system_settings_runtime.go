@@ -276,24 +276,24 @@ func (s *Service) loadSaltSettingsView(ctx context.Context) (SaltSettingsView, e
 }
 
 func (s *Service) readSaltSettings(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.actor(w, r); !ok {
+	if _, ok := s.IAM.Actor(w, r); !ok {
 		return
 	}
 	view, err := s.loadSaltSettingsView(r.Context())
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, 200, view)
+	httpx.WriteJSON(w, 200, view)
 }
 
 func (s *Service) updateSaltSettings(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.IAM.Actor(w, r)
 	if !ok {
 		return
 	}
 	var in SaltSettingsInput
-	if !decode(w, r, &in) {
+	if !httpx.Decode(w, r, &in) {
 		return
 	}
 	var keywords []string
@@ -304,7 +304,7 @@ func (s *Service) updateSaltSettings(w http.ResponseWriter, r *http.Request) {
 	} else {
 		cur, err := s.loadSaltSettingsView(r.Context())
 		if err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 		keywords = cur.ErrorKeywords
@@ -314,14 +314,14 @@ func (s *Service) updateSaltSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, kw := range keywords {
 		if len(kw) > 128 {
-			fail(w, 422, "单条 Salt 错误关键字长度不能超过 128 个字符")
+			httpx.Fail(w, 422, "单条 Salt 错误关键字长度不能超过 128 个字符")
 			return
 		}
 	}
 	raw, _ := json.Marshal(keywords)
 	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -330,7 +330,7 @@ INSERT INTO system_settings (key, category, value, updated_by, updated_at)
 VALUES ($1, 'salt', $2::jsonb, $3, now())
 ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`,
 		SettingSaltErrorKeywords, raw, actor.ID); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if err := auditpkg.RecordPlatform(r.Context(), tx, auditpkg.Event{
@@ -345,46 +345,46 @@ ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.update
 			"errorKeywords": keywords,
 		},
 	}); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	salt.ConfigureSaltErrorKeywords(strings.Join(keywords, ","))
 	updated, err := s.loadSaltSettingsView(r.Context())
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, 200, updated)
+	httpx.WriteJSON(w, 200, updated)
 }
 
 func (s *Service) readRuntimeSettings(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.actor(w, r); !ok {
+	if _, ok := s.IAM.Actor(w, r); !ok {
 		return
 	}
 	view, _, err := ReadRuntimeSettings(r.Context(), s.DB)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, 200, view)
+	httpx.WriteJSON(w, 200, view)
 }
 
 func (s *Service) updateRuntimeSettings(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.IAM.Actor(w, r)
 	if !ok {
 		return
 	}
 	var in RuntimeSettingsInput
-	if !decode(w, r, &in) {
+	if !httpx.Decode(w, r, &in) {
 		return
 	}
 	cur, _, err := ReadRuntimeSettings(r.Context(), s.DB)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	next := cur
@@ -393,7 +393,7 @@ func (s *Service) updateRuntimeSettings(w http.ResponseWriter, r *http.Request) 
 		if ext != "" {
 			u, err := url.Parse(ext)
 			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.TrimSpace(u.Host) == "" {
-				fail(w, 422, "平台对外地址必须为空或合法的 http/https 地址")
+				httpx.Fail(w, 422, "平台对外地址必须为空或合法的 http/https 地址")
 				return
 			}
 		}
@@ -401,7 +401,7 @@ func (s *Service) updateRuntimeSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	if in.ParameterArchiveMonths != nil {
 		if *in.ParameterArchiveMonths < 0 || *in.ParameterArchiveMonths > MaxParameterArchiveMonths {
-			fail(w, 422, "工程参数归档月数须介于 0 与 1200 之间")
+			httpx.Fail(w, 422, "工程参数归档月数须介于 0 与 1200 之间")
 			return
 		}
 		next.ParameterArchiveMonths = *in.ParameterArchiveMonths
@@ -415,14 +415,14 @@ func (s *Service) updateRuntimeSettings(w http.ResponseWriter, r *http.Request) 
 			tz = DefaultMaintenanceTimezone
 		}
 		if _, err := time.LoadLocation(tz); err != nil {
-			fail(w, 422, "定时维护时区无效："+tz)
+			httpx.Fail(w, 422, "定时维护时区无效："+tz)
 			return
 		}
 		next.MaintenanceTimezone = tz
 	}
 	if in.OperationLogDays != nil {
 		if *in.OperationLogDays < 0 || *in.OperationLogDays > MaxOperationLogDays {
-			fail(w, 422, "历史操作日志保留天数须介于 0 与 36500 之间")
+			httpx.Fail(w, 422, "历史操作日志保留天数须介于 0 与 36500 之间")
 			return
 		}
 		next.OperationLogDays = *in.OperationLogDays
@@ -430,7 +430,7 @@ func (s *Service) updateRuntimeSettings(w http.ResponseWriter, r *http.Request) 
 
 	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -451,7 +451,7 @@ INSERT INTO system_settings (key, category, value, updated_by, updated_at)
 VALUES ($1, 'runtime', $2::jsonb, $3, now())
 ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`,
 			kv.key, raw, actor.ID); err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 	}
@@ -471,19 +471,19 @@ ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.update
 			"operationLogDays":       next.OperationLogDays,
 		},
 	}); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	updated, _, err := ReadRuntimeSettings(r.Context(), s.DB)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, 200, updated)
+	httpx.WriteJSON(w, 200, updated)
 }
 
 func normalizeKeywordList(items []string, lower bool) []string {

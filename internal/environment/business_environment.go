@@ -10,6 +10,7 @@ import (
 
 	"hiops/internal/businesspage"
 	"hiops/internal/httpx"
+	"hiops/internal/iam"
 )
 
 const businessEnvironmentKey = "viewEnvironment"
@@ -17,10 +18,10 @@ const businessEnvironmentKey = "viewEnvironment"
 // A document keeps its environment across independent tabs. Browsers send the
 // explicit header for API calls. Native links and downloads carry the same
 // environment in their URL or in the same-origin referring document.
-func requestedBusinessEnvironment(r *http.Request) (string, bool) {
+func RequestedBusinessEnvironment(r *http.Request) (string, bool) {
 	query, present := pageEnvironmentInQuery(r.URL.RawQuery)
 	if values := httpx.EnvironmentHeaderValues(r.Header); len(values) > 0 {
-		if len(values) != 1 || !validPageEnvironment(values[0]) || present && values[0] != query {
+		if len(values) != 1 || !ValidPageEnvironment(values[0]) || present && values[0] != query {
 			return "", true
 		}
 		return values[0], true
@@ -38,7 +39,7 @@ func requestedBusinessEnvironment(r *http.Request) (string, bool) {
 	return pageEnvironmentInQuery(ref.RawQuery)
 }
 
-func validPageEnvironment(id string) bool {
+func ValidPageEnvironment(id string) bool {
 	return id != "" && utf8.ValidString(id) && !strings.ContainsRune(id, 0)
 }
 
@@ -55,7 +56,7 @@ func pageEnvironmentInQuery(raw string) (string, bool) {
 		}
 		var err error
 		id, err = url.QueryUnescape(value)
-		if found || err != nil || !validPageEnvironment(id) {
+		if found || err != nil || !ValidPageEnvironment(id) {
 			return "", true
 		}
 		found = true
@@ -65,7 +66,7 @@ func pageEnvironmentInQuery(raw string) (string, bool) {
 
 // Keep the page selection out of the original query contract. In particular,
 // preserve the encoding and ordering of all business parameters.
-func removePageSelector(r *http.Request) {
+func RemovePageSelector(r *http.Request) {
 	if _, present := pageEnvironmentInQuery(r.URL.RawQuery); !present {
 		return
 	}
@@ -82,10 +83,10 @@ func removePageSelector(r *http.Request) {
 	r.RequestURI = r.URL.RequestURI()
 }
 
-func (s *Service) businessEnvironment(r *http.Request, actor string) (environmentView, error) {
-	id, explicit := requestedBusinessEnvironment(r)
+func (s *Service) BusinessEnvironment(r *http.Request, actor string) (environmentView, error) {
+	id, explicit := RequestedBusinessEnvironment(r)
 	if !explicit {
-		return s.activeEnvironment(r, actor)
+		return s.ActiveEnvironment(r, actor)
 	}
 	if id == "" {
 		return environmentView{}, sql.ErrNoRows
@@ -98,7 +99,7 @@ func (s *Service) businessEnvironment(r *http.Request, actor string) (environmen
  JOIN iam_roles r ON r.id=b.role_id
  WHERE b.scope_env_id=$2 AND b.scope_type IN ('environment','application','resource')
    AND (
-     (EXISTS(SELECT 1 FROM iam_users u WHERE u.id=$1 AND `+activeLocalAccount+`)
+     (EXISTS(SELECT 1 FROM iam_users u WHERE u.id=$1 AND `+iam.ActiveLocalAccount+`)
        AND ((b.subject_type='user' AND b.subject_id=$1)
          OR (b.subject_type='group' AND b.subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id=$1))))
      OR (EXISTS(SELECT 1 FROM iam_service_accounts sa WHERE sa.id=$1 AND sa.enabled=true)
@@ -114,7 +115,7 @@ SELECT `+environmentColumns+`,sr.role
 	return s.scanEnvironment(row)
 }
 
-func unavailableBusinessPage(w http.ResponseWriter, r *http.Request) {
+func UnavailableBusinessPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusForbidden)

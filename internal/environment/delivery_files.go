@@ -20,9 +20,12 @@ import (
 
 	"github.com/lib/pq"
 
+	auditpkg "hiops/internal/audit"
+	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/objectstore"
 	"hiops/internal/software"
+	histore "hiops/internal/store"
 )
 
 const deliveryFileRoot = "/" + objectstore.NativeBucket + "/"
@@ -61,33 +64,33 @@ func deliveryMemberRole(ctx context.Context, db interface {
 
 func deliveryFileCanWrite(role string) bool { return role == "operator" || role == "admin" }
 
-func (s *Service) deliveryFileLocation(w http.ResponseWriter, r *http.Request, actor Actor, change bool) (deliveryFileLocation, bool) {
+func (s *Service) deliveryFileLocation(w http.ResponseWriter, r *http.Request, actor httpx.Actor, change bool) (deliveryFileLocation, bool) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	ctx, env := r.Context(), r.PathValue("env")
 	scope := deliveryFileLocation{env: env, mode: "unavailable"}
 	role, err := deliveryMemberRole(ctx, s.DB, env, actor.ID, "")
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, http.StatusNotFound, "环境不存在或尚未授权")
+		httpx.Fail(w, http.StatusNotFound, "环境不存在或尚未授权")
 		return scope, false
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return scope, false
 	}
 	if change && !deliveryFileCanWrite(role) {
-		fail(w, http.StatusForbidden, "当前环境角色无权修改交付文件")
+		httpx.Fail(w, http.StatusForbidden, "当前环境角色无权修改交付文件")
 		return scope, false
 	}
 	options := s.Delivery
-	scope.db, scope.app = s.DB, s.legacyAppID()
+	scope.db, scope.app = s.DB, s.LegacyAppID()
 	if s.EnvironmentDSN == "" {
-		if env != s.legacyProject() {
-			return scope, checkBusinessPolicy(w, ctx, s.DB, env, role, actor.ID, s.deliveryPathAliases(env, r.Method, strings.HasSuffix(r.URL.Path, "/content")), true)
+		if env != s.LegacyProject() {
+			return scope, iam.CheckBusinessPolicy(w, ctx, s.DB, env, role, actor.ID, s.deliveryPathAliases(env, r.Method, strings.HasSuffix(r.URL.Path, "/content")), true)
 		}
 	} else {
 		scopedDB, scopedApp, scopedOpts, err := s.OpenScopedDelivery(ctx, env)
 		if err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return scope, false
 		}
 		scope.db, scope.app, options = scopedDB, scopedApp, scopedOpts
@@ -97,7 +100,7 @@ func (s *Service) deliveryFileLocation(w http.ResponseWriter, r *http.Request, a
 	if scope.store.IsNative() {
 		routes = s.deliveryLibraryRoutes(env, r.Method, strings.HasSuffix(r.URL.Path, "/content"))
 	}
-	if !checkBusinessPolicy(w, ctx, s.DB, env, role, actor.ID, routes, true) {
+	if !iam.CheckBusinessPolicy(w, ctx, s.DB, env, role, actor.ID, routes, true) {
 		return scope, false
 	}
 	if scope.store.IsNative() {
@@ -121,11 +124,11 @@ func (s *Service) deliveryFileLocation(w http.ResponseWriter, r *http.Request, a
 func recheckDeliveryReader(w http.ResponseWriter, ctx context.Context, tx *sql.Tx, env, actor string) (string, bool) {
 	role, err := deliveryMemberRole(ctx, tx, env, actor, "")
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, http.StatusNotFound, "环境不存在或尚未授权")
+		httpx.Fail(w, http.StatusNotFound, "环境不存在或尚未授权")
 		return "", false
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return "", false
 	}
 	return role, true
@@ -154,7 +157,7 @@ func validDeliveryFileKey(key string, directory bool) bool {
 }
 
 func (s *Service) listDeliveryFiles(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.IAM.Actor(w, r)
 	if !ok {
 		return
 	}
@@ -163,7 +166,7 @@ func (s *Service) listDeliveryFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if library.mode != "native" {
-		writeJSON(w, http.StatusOK, portalInput{"mode": library.mode, "source": library.source, "canWrite": false})
+		httpx.WriteJSON(w, http.StatusOK, httpx.PortalInput{"mode": library.mode, "source": library.source, "canWrite": false})
 		return
 	}
 	prefix, page := r.URL.Query().Get("prefix"), 1
@@ -172,33 +175,33 @@ func (s *Service) listDeliveryFiles(w http.ResponseWriter, r *http.Request) {
 		page, err = strconv.Atoi(raw)
 	}
 	if err != nil || page < 1 || page > 1000000 || !validDeliveryFileKey(prefix, true) {
-		fail(w, http.StatusUnprocessableEntity, "目录或页码无效")
+		httpx.Fail(w, http.StatusUnprocessableEntity, "目录或页码无效")
 		return
 	}
 	ctx := r.Context()
 	tx, err := library.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
 	role, ok := recheckDeliveryReader(w, ctx, tx, library.env, actor.ID)
-	if !ok || !checkBusinessPolicy(w, ctx, tx, library.env, role, actor.ID, s.deliveryLibraryRoutes(library.env, r.Method, false), true) {
+	if !ok || !iam.CheckBusinessPolicy(w, ctx, tx, library.env, role, actor.ID, s.deliveryLibraryRoutes(library.env, r.Method, false), true) {
 		return
 	}
 	items, err := library.store.WithTx(tx).ListDirectory(ctx, "", prefix)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	start := min((page-1)*deliveryFilePageSize, len(items))
 	end := min(start+deliveryFilePageSize, len(items))
 	result, err := deliveryFileDetails(ctx, tx, library.app, items[start:end])
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, portalInput{"mode": "native", "source": library.source, "canWrite": deliveryFileCanWrite(role),
+	httpx.WriteJSON(w, http.StatusOK, httpx.PortalInput{"mode": "native", "source": library.source, "canWrite": deliveryFileCanWrite(role),
 		"prefix": prefix, "entries": result, "page": page, "hasMore": end < len(items), "maxBytes": objectstore.NativeMaxSize})
 }
 
@@ -236,7 +239,7 @@ func deliveryFileDetails(ctx context.Context, tx *sql.Tx, app string, items []ob
 }
 
 func (s *Service) downloadDeliveryFile(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.IAM.Actor(w, r)
 	if !ok {
 		return
 	}
@@ -246,18 +249,18 @@ func (s *Service) downloadDeliveryFile(w http.ResponseWriter, r *http.Request) {
 	}
 	key := r.URL.Query().Get("key")
 	if !validDeliveryFileKey(key, false) {
-		fail(w, http.StatusUnprocessableEntity, "文件路径无效")
+		httpx.Fail(w, http.StatusUnprocessableEntity, "文件路径无效")
 		return
 	}
 	ctx := r.Context()
 	tx, err := library.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
 	role, ok := recheckDeliveryReader(w, ctx, tx, library.env, actor.ID)
-	if !ok || !checkBusinessPolicy(w, ctx, tx, library.env, role, actor.ID, s.deliveryLibraryRoutes(library.env, r.Method, true), true) {
+	if !ok || !iam.CheckBusinessPolicy(w, ctx, tx, library.env, role, actor.ID, s.deliveryLibraryRoutes(library.env, r.Method, true), true) {
 		return
 	}
 	var digest string
@@ -265,15 +268,15 @@ func (s *Service) downloadDeliveryFile(w http.ResponseWriter, r *http.Request) {
 	err = tx.QueryRowContext(ctx, `SELECT encode(sha256,'hex'),octet_length(contents)
  FROM software_transfer_files WHERE appid=$1 AND pathname=$2`, library.app, deliveryFileRoot+key).Scan(&digest, &length)
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, http.StatusNotFound, "文件不存在")
+		httpx.Fail(w, http.StatusNotFound, "文件不存在")
 		return
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if length > objectstore.NativeMaxSize {
-		fail(w, http.StatusRequestEntityTooLarge, "文件超过内置交付文件的大小上限")
+		httpx.Fail(w, http.StatusRequestEntityTooLarge, "文件超过内置交付文件的大小上限")
 		return
 	}
 	if r.Method == http.MethodHead {
@@ -282,7 +285,7 @@ func (s *Service) downloadDeliveryFile(w http.ResponseWriter, r *http.Request) {
 	}
 	reader, length, err := library.store.WithTx(tx).OpenObject(ctx, "", key)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer reader.Close()
@@ -305,15 +308,15 @@ func requireNativeDeliveryFiles(w http.ResponseWriter, library deliveryFileLocat
 		return true
 	}
 	if library.mode == "external" {
-		fail(w, http.StatusConflict, "此环境已配置外部交付文件来源")
+		httpx.Fail(w, http.StatusConflict, "此环境已配置外部交付文件来源")
 	} else {
-		fail(w, http.StatusServiceUnavailable, "此环境的内置交付文件库不可用")
+		httpx.Fail(w, http.StatusServiceUnavailable, "此环境的内置交付文件库不可用")
 	}
 	return false
 }
 
 func (s *Service) writeDeliveryFile(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.IAM.Actor(w, r)
 	if !ok {
 		return
 	}
@@ -323,7 +326,7 @@ func (s *Service) writeDeliveryFile(w http.ResponseWriter, r *http.Request) {
 	}
 	key := r.URL.Query().Get("key")
 	if !validDeliveryFileKey(key, false) {
-		fail(w, http.StatusUnprocessableEntity, "文件路径无效")
+		httpx.Fail(w, http.StatusUnprocessableEntity, "文件路径无效")
 		return
 	}
 	remove := r.Method == http.MethodDelete
@@ -336,7 +339,7 @@ func (s *Service) writeDeliveryFile(w http.ResponseWriter, r *http.Request) {
 	if !remove {
 		dir, release, err := software.NewDownloadStage()
 		if err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 		defer release()
@@ -349,42 +352,42 @@ func (s *Service) writeDeliveryFile(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tx, err := library.db.BeginTx(ctx, nil)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
-	if _, _, err = lockLocalSession(r, tx, actor.ID, false); err != nil {
-		changeHTTP(w, err)
+	if _, _, err = iam.LockLocalSession(r, tx, actor.ID, false); err != nil {
+		httpx.ChangeHTTP(w, err)
 		return
 	}
-	if err = lockReleaseProject(ctx, tx, library.env); err != nil {
-		internalError(w, err)
+	if err = histore.LockReleaseProject(ctx, tx, library.env); err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
 	role, err := deliveryMemberRole(ctx, tx, library.env, actor.ID, " FOR SHARE OF u")
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, http.StatusNotFound, "环境不存在或尚未授权")
+		httpx.Fail(w, http.StatusNotFound, "环境不存在或尚未授权")
 		return
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if !deliveryFileCanWrite(role) {
-		fail(w, http.StatusForbidden, "当前环境角色无权修改交付文件")
+		httpx.Fail(w, http.StatusForbidden, "当前环境角色无权修改交付文件")
 		return
 	}
-	if !checkBusinessPolicy(w, ctx, tx, library.env, role, actor.ID, s.deliveryLibraryRoutes(library.env, r.Method, true), true) {
+	if !iam.CheckBusinessPolicy(w, ctx, tx, library.env, role, actor.ID, s.deliveryLibraryRoutes(library.env, r.Method, true), true) {
 		return
 	}
 	filename := deliveryFileRoot + key
 	unchanged, err := lockDeliveryFileVersion(ctx, tx, library.app, actor.ID, filename, sha, create)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if !unchanged {
-		fail(w, http.StatusPreconditionFailed, "文件版本已变化，请刷新后重新选择")
+		httpx.Fail(w, http.StatusPreconditionFailed, "文件版本已变化，请刷新后重新选择")
 		return
 	}
 	store := library.store.WithTx(tx).WithOwner(actor.ID)
@@ -401,13 +404,13 @@ func (s *Service) writeDeliveryFile(w http.ResponseWriter, r *http.Request) {
 		action = "delivery.file.delete"
 	}
 	if err == nil {
-		err = audit(ctx, tx, library.env, actor.ID, action, filename)
+		err = auditpkg.Record(ctx, tx, library.env, actor.ID, action, filename)
 	}
 	if err == nil {
 		err = tx.Commit()
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -416,7 +419,7 @@ func (s *Service) writeDeliveryFile(w http.ResponseWriter, r *http.Request) {
 func deliveryFilePrecondition(w http.ResponseWriter, r *http.Request, remove bool) (create bool, sha string, ok bool) {
 	match, none := r.Header.Get("If-Match"), r.Header.Get("If-None-Match")
 	if match == "" && none == "" {
-		fail(w, http.StatusPreconditionRequired, "请明确选择新建或指定文件版本")
+		httpx.Fail(w, http.StatusPreconditionRequired, "请明确选择新建或指定文件版本")
 		return
 	}
 	if match == "" && none == "*" && !remove {
@@ -428,7 +431,7 @@ func deliveryFilePrecondition(w http.ResponseWriter, r *http.Request, remove boo
 			return false, sha, true
 		}
 	}
-	fail(w, http.StatusUnprocessableEntity, "文件版本条件无效")
+	httpx.Fail(w, http.StatusUnprocessableEntity, "文件版本条件无效")
 	return false, "", false
 }
 
@@ -458,22 +461,22 @@ func stageDeliveryFile(w http.ResponseWriter, r *http.Request, dir string) (*os.
 	if raw := r.Header.Get("X-File-Size"); raw != "" {
 		value, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || value < 0 || expected >= 0 && expected != value {
-			fail(w, http.StatusBadRequest, "文件声明大小不一致")
+			httpx.Fail(w, http.StatusBadRequest, "文件声明大小不一致")
 			return nil, 0, false
 		}
 		expected = value
 	}
 	if expected < 0 {
-		fail(w, http.StatusLengthRequired, "请提供完整文件的大小")
+		httpx.Fail(w, http.StatusLengthRequired, "请提供完整文件的大小")
 		return nil, 0, false
 	}
 	if expected > objectstore.NativeMaxSize {
-		fail(w, http.StatusRequestEntityTooLarge, "文件超过当前环境文件库容量上限")
+		httpx.Fail(w, http.StatusRequestEntityTooLarge, "文件超过当前环境文件库容量上限")
 		return nil, 0, false
 	}
 	file, err := os.CreateTemp(dir, "file-")
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return nil, 0, false
 	}
 	keep := false
@@ -485,11 +488,11 @@ func stageDeliveryFile(w http.ResponseWriter, r *http.Request, dir string) (*os.
 	}()
 	length, err := io.Copy(file, http.MaxBytesReader(w, r.Body, expected))
 	if err != nil || r.Context().Err() != nil || length != expected {
-		fail(w, http.StatusBadRequest, "上传中断或文件大小不符")
+		httpx.Fail(w, http.StatusBadRequest, "上传中断或文件大小不符")
 		return nil, 0, false
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return nil, 0, false
 	}
 	keep = true
