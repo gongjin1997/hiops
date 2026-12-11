@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 )
 
@@ -103,7 +104,7 @@ func EnsureNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, 
  FROM node_agents WHERE id=$1 AND project_id=$2 AND disabled_at IS NULL FOR UPDATE`, nodeID, project).
 		Scan(&enc, &version, &deliveredAt, &nodeLegacyDone)
 	if errors.Is(err, sql.ErrNoRows) {
-		return out, &releaseError{Status: 404, Message: "节点不存在或已停用"}
+		return out, &httpx.ReleaseError{Status: 404, Message: "节点不存在或已停用"}
 	}
 	if err != nil {
 		return out, err
@@ -183,7 +184,7 @@ func ClaimNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, p
  script_signing_key_delivered_at, script_signing_key_rotated_at, coalesce(script_signing_key_rotate_sig,'')
  FROM node_agents WHERE id=$1 AND project_id=$2 AND token_hash=$3 AND disabled_at IS NULL FOR UPDATE`, nodeID, project, tokenHash).Scan(&enc, &version, &deliveredAt, &rotatedAt, &rotateSig)
 	if errors.Is(err, sql.ErrNoRows) {
-		return out, &releaseError{Status: 401, Message: "节点身份无效"}
+		return out, &httpx.ReleaseError{Status: 401, Message: "节点身份无效"}
 	}
 	if err != nil {
 		return out, err
@@ -210,7 +211,7 @@ func ClaimNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, p
 		}
 	} else {
 		if deliveredAt.Valid {
-			return out, &releaseError{Status: 409, Message: "节点脚本签名密钥已下发，如需重新下发请先在平台执行密钥轮换"}
+			return out, &httpx.ReleaseError{Status: 409, Message: "节点脚本签名密钥已下发，如需重新下发请先在平台执行密钥轮换"}
 		}
 		keyHex, err = keyring.OpenCredential(masterKey, nodeScriptKeyOwner(nodeID), enc)
 		if err != nil {
@@ -267,7 +268,7 @@ func RotateNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, 
  FROM node_agents WHERE id=$1 AND project_id=$2 AND disabled_at IS NULL FOR UPDATE`, nodeID, project).
 		Scan(&enc, &prevEnc, &version, &deliveredAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return out, &releaseError{Status: 404, Message: "节点不存在或已停用"}
+		return out, &httpx.ReleaseError{Status: 404, Message: "节点不存在或已停用"}
 	}
 	if err != nil {
 		return out, err

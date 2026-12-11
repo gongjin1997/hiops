@@ -18,6 +18,7 @@ import (
 	"hiops/internal/deploy"
 	"hiops/internal/httpx"
 	"hiops/internal/node/salt"
+	"hiops/internal/node/saltjob"
 	"hiops/internal/software"
 	"hiops/internal/store"
 )
@@ -101,39 +102,39 @@ func (p basicSaltOpPlan) insert(ctx context.Context, tx *sql.Tx, targetID string
 	return err
 }
 
-func (s *Service) resolveBasicSaltOps(ctx context.Context, tx *sql.Tx, actor, kind string, work agentproto.OperationWork, targets []basicTargetPlan) error {
+func (s *Service) ResolveBasicSaltOps(ctx context.Context, tx *sql.Tx, actor, kind string, work agentproto.OperationWork, targets []basicTargetPlan) error {
 	if !slices.ContainsFunc(targets, func(t basicTargetPlan) bool { return t.transport == "salt" }) {
 		return nil
 	}
-	allowed, err := s.authorizeIACRoute(ctx, tx, actor, originalSaltAPI)
+	allowed, err := s.AuthorizeIACRoute(ctx, tx, actor, saltjob.OriginalSaltAPI)
 	if err != nil {
 		return err
 	}
 	if !allowed {
-		return &releaseError{Status: 403, Message: "当前账号没有此环境应用的 Salt 运维执行权限"}
+		return &httpx.ReleaseError{Status: 403, Message: "当前账号没有此环境应用的 Salt 运维执行权限"}
 	}
 	if kind == "pushfile" && !salt.ValidSaltCollectPath(work.Path) {
-		return basicInvalid("Salt 收集文件路径无效")
+		return BasicInvalid("Salt 收集文件路径无效")
 	}
-	return s.withSaltFileTables(ctx, tx, func(control string) error {
-		app := s.legacyAppID()
+	return s.Node.WithSaltFileTables(ctx, tx, func(control string) error {
+		app := s.LegacyAppID()
 		for i := range targets {
 			if targets[i].transport != "salt" {
 				continue
 			}
 			server := targets[i].server
-			if !validSaltSelector(server.HostName) {
-				return basicInvalid("目标主机未唯一登记在当前环境")
+			if !saltjob.ValidSaltSelector(server.HostName) {
+				return BasicInvalid("目标主机未唯一登记在当前环境")
 			}
-			found, err := salt.SaltTargets(ctx, tx, control, s.legacyProject(), app, server.HostName)
+			found, err := salt.SaltTargets(ctx, tx, control, s.LegacyProject(), app, server.HostName)
 			if errors.Is(err, salt.ErrSaltTargetAmbiguous) {
-				return basicInvalid("目标主机未唯一登记在当前环境")
+				return BasicInvalid("目标主机未唯一登记在当前环境")
 			}
 			if err != nil {
 				return err
 			}
 			if len(found) != 1 || found[0].Name != server.HostName || found[0].IP != server.Address {
-				return basicInvalid("目标主机未唯一登记在当前环境")
+				return BasicInvalid("目标主机未唯一登记在当前环境")
 			}
 			t := found[0]
 			plan := basicSaltOpPlan{
@@ -186,7 +187,7 @@ func (s *Service) claimFoundationSaltOp(ctx context.Context) (foundationSaltOpWo
  AND j.kind IN ('runscript','pushfile') AND j.deadline>clock_timestamp() AND p.phase<>'finished' AND p.next_attempt<=clock_timestamp()
  AND (p.claim_until IS NULL OR p.claim_until<=clock_timestamp())
  AND NOT EXISTS(SELECT 1 FROM ops_basic_targets prev WHERE prev.job=t.job AND prev.ordinal<t.ordinal AND prev.status<>'success')
- ORDER BY p.next_attempt,t.ordinal,t.id LIMIT 1 FOR UPDATE OF j,p SKIP LOCKED`, s.legacyAppID(), s.legacyProject()).Scan(
+ ORDER BY p.next_attempt,t.ordinal,t.id LIMIT 1 FOR UPDATE OF j,p SKIP LOCKED`, s.LegacyAppID(), s.LegacyProject()).Scan(
 		&w.id, &w.job, &w.task, &w.name, &w.address, &w.actor, &w.deadline, &parameters,
 		&w.app, &w.kind, &w.asset, &w.grant, &w.master, &w.revision, &w.minion,
 		&w.scriptDigest, &w.sourcePath, &w.phase, &w.saltJID, &w.saltProof)
@@ -204,7 +205,7 @@ func (s *Service) claimFoundationSaltOp(ctx context.Context) (foundationSaltOpWo
 			return w, err
 		}
 	}
-	w.claim = uid()
+	w.claim = store.UID()
 	if _, err = tx.ExecContext(ctx, `UPDATE node_basic_salt_ops SET claim_id=$2,claim_until=clock_timestamp()+interval '60 seconds'
  WHERE target=$1`, w.id, w.claim); err != nil {
 		return w, err
@@ -224,39 +225,39 @@ func (s *Service) withFoundationSaltOp(ctx context.Context, w foundationSaltOpWo
 	} else if w.requested.IACScript != nil {
 		route = ""
 	}
-	routes := []string{originalSaltAPI}
+	routes := []string{saltjob.OriginalSaltAPI}
 	if route != "" {
 		routes = append([]string{route}, routes...)
 	}
 	for _, uri := range routes {
-		ok, err := s.authorizeIACRoute(ctx, tx, w.actor, uri)
+		ok, err := s.AuthorizeIACRoute(ctx, tx, w.actor, uri)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return &releaseError{Status: 403, Message: "当前环境应用的 Salt 作业权限已失效"}
+			return &httpx.ReleaseError{Status: 403, Message: "当前环境应用的 Salt 作业权限已失效"}
 		}
 	}
 	if w.requested.IACScript != nil {
-		ok, err := s.authorizeIACComponent(ctx, tx, w.actor)
+		ok, err := s.AuthorizeIACComponent(ctx, tx, w.actor)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return &releaseError{Status: 403, Message: "当前环境应用的 IaC 脚本权限已失效"}
+			return &httpx.ReleaseError{Status: 403, Message: "当前环境应用的 IaC 脚本权限已失效"}
 		}
 	}
-	err = s.withSaltFileTables(ctx, tx, func(control string) error {
+	err = s.Node.WithSaltFileTables(ctx, tx, func(control string) error {
 		if err := lockFoundationSaltOpClaim(ctx, tx, w); err != nil {
 			return err
 		}
-		items, err := salt.SaltTargets(ctx, tx, control, s.legacyProject(), w.app, w.name)
+		items, err := salt.SaltTargets(ctx, tx, control, s.LegacyProject(), w.app, w.name)
 		if err != nil {
 			return err
 		}
 		if len(items) != 1 || items[0].AssetID != w.asset || items[0].IP != w.address || items[0].Grant != w.grant ||
 			items[0].Master.ID != w.master || items[0].Master.Revision != w.revision || items[0].Minion != w.minion {
-			return &releaseError{Status: 403, Message: "作业主机的 Salt 归属或主控配置已变更"}
+			return &httpx.ReleaseError{Status: 403, Message: "作业主机的 Salt 归属或主控配置已变更"}
 		}
 		return action(tx, items[0])
 	})
@@ -310,7 +311,7 @@ func (s *Service) releaseFoundationSaltOp(ctx context.Context, w foundationSaltO
 	return err
 }
 
-func (s *Service) processFoundationSaltOp(ctx context.Context) (bool, error) {
+func (s *Service) ProcessFoundationSaltOp(ctx context.Context) (bool, error) {
 	w, err := s.claimFoundationSaltOp(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -330,7 +331,7 @@ func (s *Service) processFoundationSaltOp(ctx context.Context) (bool, error) {
 	cancel()
 	save, stop := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
 	defer stop()
-	var denied *releaseError
+	var denied *httpx.ReleaseError
 	if errors.As(err, &denied) && denied.Status == 403 {
 		err = s.failFoundationSaltOp(save, w, denied.Message)
 	}
@@ -347,7 +348,7 @@ func (s *Service) runFoundationSaltScript(ctx context.Context, w foundationSaltO
 	if w.phase == "submitting" {
 		return s.failFoundationSaltOp(ctx, w, "Salt 脚本作业提交中断，结果未确认")
 	}
-	backend := s.registeredSalt()
+	backend := s.Node.RegisteredSalt()
 	if w.phase == "queued" {
 		var target salt.SaltTarget
 		var req salt.SaltScriptRequest
@@ -365,18 +366,18 @@ func (s *Service) runFoundationSaltScript(ctx context.Context, w foundationSaltO
 				var raw []byte
 				err := tx.QueryRowContext(ctx, `SELECT payload FROM ops_basic_jobs WHERE job=$1 AND encode(sha256(payload),'hex')=$2`, w.job, w.requested.ScriptDigest).Scan(&raw)
 				if errors.Is(err, sql.ErrNoRows) {
-					return &releaseError{Status: 403, Message: "IaC 脚本内容快照已失效"}
+					return &httpx.ReleaseError{Status: 403, Message: "IaC 脚本内容快照已失效"}
 				}
 				if err != nil {
 					return err
 				}
 				content = string(raw)
-				if err := checkBasicScriptRules(ctx, tx, content); err != nil {
-					return &releaseError{Status: 403, Message: err.Error()}
+				if err := CheckBasicScriptRules(ctx, tx, content); err != nil {
+					return &httpx.ReleaseError{Status: 403, Message: err.Error()}
 				}
 				names, err := saltScriptOutputNames(ctx, tx, w)
 				if err != nil {
-					return &releaseError{Status: 403, Message: "IaC 脚本输出绑定已失效"}
+					return &httpx.ReleaseError{Status: 403, Message: "IaC 脚本输出绑定已失效"}
 				}
 				if len(names) > 0 {
 					content = deploy.CompileIACScriptOutputs(content, w.id, names)
@@ -393,13 +394,13 @@ func (s *Service) runFoundationSaltScript(ctx context.Context, w foundationSaltO
    AND lower(coalesce(sha256,''))=$3
    AND encode(sha256(convert_to(content,'UTF8')),'hex')=$3 LIMIT 1`, w.app, strings.ToLower(w.requested.ScriptType), strings.ToLower(w.requested.ScriptDigest)).Scan(&content)
 			if errors.Is(err, sql.ErrNoRows) {
-				return &releaseError{Status: 403, Message: "当前环境的脚本库已不再包含该脚本内容"}
+				return &httpx.ReleaseError{Status: 403, Message: "当前环境的脚本库已不再包含该脚本内容"}
 			}
 			if err != nil {
 				return err
 			}
-			if err := checkBasicScriptRules(ctx, tx, content); err != nil {
-				return &releaseError{Status: 403, Message: err.Error()}
+			if err := CheckBasicScriptRules(ctx, tx, content); err != nil {
+				return &httpx.ReleaseError{Status: 403, Message: err.Error()}
 			}
 			req.ScriptType = w.requested.ScriptType
 			req.Script = content
@@ -415,7 +416,7 @@ func (s *Service) runFoundationSaltScript(ctx context.Context, w foundationSaltO
 			})
 		}
 		job, err := backend.SubmitRegisteredScript(ctx, target, req, before)
-		var denied *releaseError
+		var denied *httpx.ReleaseError
 		if errors.As(err, &denied) || errors.Is(err, errFoundationSaltClaimLost) {
 			return err
 		}
@@ -556,8 +557,8 @@ func (s *Service) runFoundationSaltPush(ctx context.Context, w foundationSaltOpW
 			return err
 		})
 	}
-	data, digest, err := s.registeredSalt().CollectRegisteredFile(ctx, target, w.sourcePath.String, before)
-	var denied *releaseError
+	data, digest, err := s.Node.RegisteredSalt().CollectRegisteredFile(ctx, target, w.sourcePath.String, before)
+	var denied *httpx.ReleaseError
 	if errors.As(err, &denied) || errors.Is(err, errFoundationSaltClaimLost) {
 		return err
 	}

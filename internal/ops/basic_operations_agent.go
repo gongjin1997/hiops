@@ -15,11 +15,14 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy"
+	execpkg "hiops/internal/exec"
 	"hiops/internal/httpx"
+	"hiops/internal/release"
 	"hiops/internal/software"
+	"hiops/internal/store"
 )
 
-func (s *Service) registerBasicAgent(m *http.ServeMux) {
+func (s *Service) RegisterBasicAgent(m *http.ServeMux) {
 	s.handleAgentRoute(m, "POST", agentproto.OperationPrefix+"claim", s.claimBasicOperation)
 	s.handleAgentRoute(m, "GET", agentproto.OperationPrefix+"{target}/file", s.basicOperationFile)
 	s.handleAgentRoute(m, "PUT", agentproto.OperationPrefix+"{target}/file", s.basicOperationFile)
@@ -30,36 +33,36 @@ func (s *Service) registerBasicAgent(m *http.ServeMux) {
 }
 
 func (s *Service) claimSignedScriptRegistryKey(w http.ResponseWriter, r *http.Request) {
-	tx, a, e := s.basicAgentTx(r)
+	tx, a, e := s.BasicAgentTx(r)
 	if e != nil {
-		respondReleaseError(w, e)
+		httpx.RespondReleaseError(w, e)
 		return
 	}
 	tx.Rollback()
 	provision, err := ClaimNodeScriptSigningKey(r.Context(), s.controlDB(), s.CredentialKey, a.project, a.id, a.hash)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, provision)
+	httpx.WriteJSON(w, http.StatusOK, provision)
 }
 
 func (s *Service) fetchSignedScriptRegistry(w http.ResponseWriter, r *http.Request) {
-	tx, a, e := s.basicAgentTx(r)
+	tx, a, e := s.BasicAgentTx(r)
 	if e != nil {
-		respondReleaseError(w, e)
+		httpx.RespondReleaseError(w, e)
 		return
 	}
 	// Release FOR SHARE on nodes before EnsureNodeScriptSigningKey may acquire FOR UPDATE on nodes.
 	tx.Rollback()
 	keyState, err := EnsureNodeScriptSigningKey(r.Context(), s.controlDB(), s.CredentialKey, a.project, a.id)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	tx, a, e = s.basicAgentTx(r)
+	tx, a, e = s.BasicAgentTx(r)
 	if e != nil {
-		respondReleaseError(w, e)
+		httpx.RespondReleaseError(w, e)
 		return
 	}
 	defer tx.Rollback()
@@ -79,51 +82,51 @@ func (s *Service) fetchSignedScriptRegistry(w http.ResponseWriter, r *http.Reque
 			Scripts:        []agentproto.SignedScriptEntry{},
 		}
 		if err := agentproto.SignScriptRegistry(&bundle, keyState.Key); err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, bundle)
+		httpx.WriteJSON(w, http.StatusOK, bundle)
 		return
 	}
 	bundle, err := BuildSignedScriptRegistryTx(r.Context(), tx, a.project, a.app, a.id, a.env, keyState.Key, keyState.KeyVersion, keyState.LegacyImported)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, bundle)
+	httpx.WriteJSON(w, http.StatusOK, bundle)
 }
 
 func (s *Service) ackSignedScriptRegistry(w http.ResponseWriter, r *http.Request) {
-	tx, a, e := s.basicAgentTx(r)
+	tx, a, e := s.BasicAgentTx(r)
 	if e != nil {
-		respondReleaseError(w, e)
+		httpx.RespondReleaseError(w, e)
 		return
 	}
 	defer tx.Rollback()
 	var ack agentproto.ScriptRegistryAck
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512<<10)).Decode(&ack); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "脚本同步回执格式无效"})
+		httpx.WriteJSON(w, http.StatusBadRequest, map[string]any{"error": "脚本同步回执格式无效"})
 		return
 	}
 	if scriptRegistryColumnsExist(r.Context(), tx) {
 		if err := RecordNodeScriptSyncTx(r.Context(), tx, a.project, a.id, a.name, ack); err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 		if err := tx.Commit(); err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 type basicNodeIdentity struct{ id, project, app, env, name, address, hash string }
 
-func (s *Service) basicAgentTx(r *http.Request) (*sql.Tx, basicNodeIdentity, error) {
-	id, hash := agentHeader(r)
+func (s *Service) BasicAgentTx(r *http.Request) (*sql.Tx, basicNodeIdentity, error) {
+	id, hash := release.AgentHeader(r)
 	a := basicNodeIdentity{id: id, hash: hash}
-	denied := &releaseError{Status: 401, Message: "节点身份无效"}
+	denied := &httpx.ReleaseError{Status: 401, Message: "节点身份无效"}
 	if id == "" {
 		return nil, a, denied
 	}
@@ -136,7 +139,7 @@ func (s *Service) basicAgentTx(r *http.Request) (*sql.Tx, basicNodeIdentity, err
 		return nil, a, e
 	}
 	db := s.DB
-	a.app = s.legacyAppID()
+	a.app = s.LegacyAppID()
 	if s.OpenScopedEnv != nil {
 		scopedDB, scopedApp, e := s.OpenScopedEnv(ctx, a.project)
 		if e != nil {
@@ -161,9 +164,9 @@ func (s *Service) basicAgentTx(r *http.Request) (*sql.Tx, basicNodeIdentity, err
 }
 
 func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
-	tx, a, e := s.basicAgentTx(r)
+	tx, a, e := s.BasicAgentTx(r)
 	if e != nil {
-		respondReleaseError(w, e)
+		httpx.RespondReleaseError(w, e)
 		return
 	}
 	defer tx.Rollback()
@@ -192,33 +195,33 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		serviceCheckFingerprintPrefix, r.Header.Get(agentproto.ServiceCheckHeader) == agentproto.ServiceCheckVersion).
 		Scan(&id, &kind, &job, &task, &encoded, &digest, &size, &fingerprint, &deadline)
 	if errors.Is(e, sql.ErrNoRows) {
-		writeJSON(w, 200, map[string]any{"work": nil})
+		httpx.WriteJSON(w, 200, map[string]any{"work": nil})
 		return
 	}
 	if e != nil {
-		respondReleaseError(w, e)
+		httpx.RespondReleaseError(w, e)
 		return
 	}
 	var work agentproto.OperationWork
 	if e = json.Unmarshal(encoded, &work); e != nil {
-		internalError(w, e)
+		httpx.InternalError(w, e)
 		return
 	}
 	stackStatus := strings.HasPrefix(fingerprint, stackStatusFingerprint)
 	serviceCheck := strings.HasPrefix(fingerprint, serviceCheckFingerprintPrefix)
-	modelFile := isModelFileTransport(job, fingerprint)
+	modelFile := IsModelFileTransport(job, fingerprint)
 	if serviceCheck {
 		if work.ServiceCheck == nil || !work.ServiceCheck.Valid() {
 			if err := completeBasicTarget(ctx, tx, basicClaim{id: id, job: job, task: task, kind: kind}, a.name,
 				agentproto.OperationResult{Message: "服务检查作业参数无效"}); err != nil {
-				internalError(w, err)
+				httpx.InternalError(w, err)
 				return
 			}
 			if err := tx.Commit(); err != nil {
-				internalError(w, err)
+				httpx.InternalError(w, err)
 				return
 			}
-			writeJSON(w, 200, map[string]any{"work": nil})
+			httpx.WriteJSON(w, 200, map[string]any{"work": nil})
 			return
 		}
 		work.ServiceCheck.Deadline = deadline.UTC()
@@ -226,11 +229,11 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	} else if modelFile {
 		order, allowed, busy, err := s.AllowModelFileHandoff(ctx, tx, a, job, fingerprint, kind, id, false)
 		if err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 		if busy {
-			writeJSON(w, http.StatusOK, map[string]any{"work": nil})
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{"work": nil})
 			return
 		}
 		if order.StackConfig != nil && (digest != order.SHA256 || size != order.StackConfig.Size) {
@@ -239,14 +242,14 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		if !allowed {
 			if err = completeBasicTarget(ctx, tx, basicClaim{id: id, job: job, task: task, kind: kind}, a.name,
 				agentproto.OperationResult{Message: "模型文件分发授权或登记已变更"}); err != nil {
-				internalError(w, err)
+				httpx.InternalError(w, err)
 				return
 			}
 			if err = tx.Commit(); err != nil {
-				internalError(w, err)
+				httpx.InternalError(w, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"work": nil})
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{"work": nil})
 			return
 		}
 		work = iacFileWork(order.IACFileHandoff)
@@ -254,7 +257,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	} else if work.IACScript != nil && strings.HasPrefix(job, deploy.ModelScriptTransportPrefix) {
 		names, err := loadModelScriptOutputs(ctx, tx, job)
 		if err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 		work.IACScript.Outputs = names
@@ -264,11 +267,11 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		// can own this environment while waiting on a node row.
 		var ready bool
 		if e = tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))", "hiops:release:project:"+a.project).Scan(&ready); e != nil {
-			internalError(w, e)
+			httpx.InternalError(w, e)
 			return
 		}
 		if !ready {
-			writeJSON(w, http.StatusOK, map[string]any{"work": nil})
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{"work": nil})
 			return
 		}
 
@@ -278,11 +281,11 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		var locked bool
 		locked, err = tryStackStatusWriteLock(ctx, tx)
 		if err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 		if !locked {
-			writeJSON(w, 200, map[string]any{"work": nil})
+			httpx.WriteJSON(w, 200, map[string]any{"work": nil})
 			return
 		}
 		permitted, err = s.AllowStackStatus(ctx, tx, a, job, fingerprint, work.StackStatus)
@@ -291,26 +294,26 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 			work = agentproto.OperationWork{Timeout: work.Timeout, StackStatus: work.StackStatus}
 		}
 		if err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 		if !permitted {
 			out := agentproto.OperationResult{Message: message}
 			if stackStatus {
 				if err = deploy.PublishStackStatus(ctx, tx, a.app, job, agentproto.StackUnknown, false, false); err != nil {
-					internalError(w, err)
+					httpx.InternalError(w, err)
 					return
 				}
 			}
 			if err = completeBasicTarget(ctx, tx, basicClaim{id: id, job: job, task: task, kind: kind}, a.name, out); err != nil {
-				internalError(w, err)
+				httpx.InternalError(w, err)
 				return
 			}
 			if err = tx.Commit(); err != nil {
-				internalError(w, err)
+				httpx.InternalError(w, err)
 				return
 			}
-			writeJSON(w, 200, map[string]any{"work": nil})
+			httpx.WriteJSON(w, 200, map[string]any{"work": nil})
 			return
 		}
 	}
@@ -320,34 +323,34 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	} else if serviceCheck {
 		work.Kind = "check"
 	}
-	work.Lease, e = randomReleaseLease()
+	work.Lease, e = release.RandomReleaseLease()
 	if e != nil {
-		internalError(w, e)
+		httpx.InternalError(w, e)
 		return
 	}
-	res, e := tx.ExecContext(ctx, "UPDATE ops_basic_targets SET status='running',lease_hash=$2 WHERE id=$1 AND status='queued' AND transport='agent'", id, tokenDigest(work.Lease))
+	res, e := tx.ExecContext(ctx, "UPDATE ops_basic_targets SET status='running',lease_hash=$2 WHERE id=$1 AND status='queued' AND transport='agent'", id, store.TokenDigest(work.Lease))
 	if e != nil {
-		internalError(w, e)
+		httpx.InternalError(w, e)
 		return
 	}
 	n, e := res.RowsAffected()
 	if e != nil {
-		internalError(w, e)
+		httpx.InternalError(w, e)
 		return
 	}
 	if n == 0 {
-		writeJSON(w, 200, map[string]any{"work": nil})
+		httpx.WriteJSON(w, 200, map[string]any{"work": nil})
 		return
 	}
 	if _, e = tx.ExecContext(ctx, "UPDATE ops_tasks SET status='running' WHERE id=$1", task); e != nil {
-		internalError(w, e)
+		httpx.InternalError(w, e)
 		return
 	}
 	if e = tx.Commit(); e != nil {
-		internalError(w, e)
+		httpx.InternalError(w, e)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"work": work})
+	httpx.WriteJSON(w, 200, map[string]any{"work": work})
 }
 
 type basicClaim struct {
@@ -362,11 +365,11 @@ type basicClaim struct {
 	deadline                                             time.Time
 }
 
-func loadBasicClaim(r *http.Request, tx *sql.Tx, a basicNodeIdentity) (basicClaim, error) {
+func LoadBasicClaim(r *http.Request, tx *sql.Tx, a basicNodeIdentity) (basicClaim, error) {
 	c := basicClaim{id: r.PathValue("target")}
 	lease := r.Header.Get("X-Lease-Token")
 	if len(lease) != 64 {
-		return c, &releaseError{Status: 403, Message: "作业领取凭据无效"}
+		return c, &httpx.ReleaseError{Status: 403, Message: "作业领取凭据无效"}
 	}
 	var hash string
 	var timely bool
@@ -374,44 +377,44 @@ func loadBasicClaim(r *http.Request, tx *sql.Tx, a basicNodeIdentity) (basicClai
  FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
  WHERE t.transport='agent' AND t.id=$1 AND t.node_id=$2 AND t.environment=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6 FOR UPDATE OF j`, c.id, a.id, a.env, a.name, a.address, a.hash).Scan(&c.job, &c.task, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.owner, &c.pathname, &c.receipt, &c.requiresOwner, &c.fileUser, &c.fileMode, &c.nativeScript, &c.scriptDigest, &c.fingerprint, &c.deadline)
 	if errors.Is(e, sql.ErrNoRows) {
-		return c, &releaseError{Status: 404, Message: "该节点没有此作业"}
+		return c, &httpx.ReleaseError{Status: 404, Message: "该节点没有此作业"}
 	}
 	if e != nil {
 		return c, e
 	}
-	if subtle.ConstantTimeCompare([]byte(hash), []byte(tokenDigest(lease))) != 1 {
-		return c, &releaseError{Status: 403, Message: "作业领取凭据无效"}
+	if subtle.ConstantTimeCompare([]byte(hash), []byte(store.TokenDigest(lease))) != 1 {
+		return c, &httpx.ReleaseError{Status: 403, Message: "作业领取凭据无效"}
 	}
 	if c.status != "success" && c.status != "fail" && (c.status != "running" || !timely) {
-		return c, releaseConflict("本次执行已经超时或取消")
+		return c, httpx.ReleaseConflict("本次执行已经超时或取消")
 	}
 	return c, nil
 }
 
 func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
-	tx, a, e := s.basicAgentTx(r)
+	tx, a, e := s.BasicAgentTx(r)
 	if e != nil {
-		respondReleaseError(w, e)
+		httpx.RespondReleaseError(w, e)
 		return
 	}
 	defer tx.Rollback()
-	c, e := loadBasicClaim(r, tx, a)
+	c, e := LoadBasicClaim(r, tx, a)
 	if e != nil {
-		respondReleaseError(w, e)
+		httpx.RespondReleaseError(w, e)
 		return
 	}
 	ctx := r.Context()
 	if r.Method == "GET" {
 		if c.kind != "sendfile" || c.status != "running" {
-			fail(w, 409, "此作业没有可领取的文件")
+			httpx.Fail(w, 409, "此作业没有可领取的文件")
 			return
 		}
-		if isModelFileTransport(c.job, c.fingerprint) {
+		if IsModelFileTransport(c.job, c.fingerprint) {
 			s.SendModelFile(w, r, tx, a, c)
 			return
 		}
 		if c.requiresOwner {
-			fail(w, 403, "文件分发授权或登记已变更")
+			httpx.Fail(w, 403, "文件分发授权或登记已变更")
 			return
 		}
 		w.Header().Set("Content-Type", "application/octet-stream")
@@ -429,177 +432,177 @@ func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.kind != "pushfile" {
-		fail(w, 409, "当前作业不接收文件")
+		httpx.Fail(w, 409, "当前作业不接收文件")
 		return
 	}
 	digest := r.Header.Get("X-Content-SHA256")
 	if !basicDigest.MatchString(digest) {
-		fail(w, 400, "需要完整的文件摘要")
+		httpx.Fail(w, 400, "需要完整的文件摘要")
 		return
 	}
 	if c.status != "running" {
 		var prior agentproto.OperationResult
 		if c.status == "success" && json.Unmarshal(c.receipt, &prior) == nil && prior.SHA256 == digest {
-			writeJSON(w, 200, prior)
+			httpx.WriteJSON(w, 200, prior)
 			return
 		}
-		fail(w, 409, "节点已提交其他回执")
+		httpx.Fail(w, 409, "节点已提交其他回执")
 		return
 	}
 	location := path.Join("/opt/hiops/files/jobs", c.job, c.id, path.Base(c.pathname))
 	r.Body = http.MaxBytesReader(w, r.Body, (1<<30)-1)
 	if e = software.SaveStream(ctx, tx, a.app, c.owner, location, r.Body, r.ContentLength); e != nil {
-		fail(w, 422, "文件接收不完整")
+		httpx.Fail(w, 422, "文件接收不完整")
 		return
 	}
 	var actual string
 	e = tx.QueryRowContext(ctx, "SELECT encode(sha256,'hex') FROM software_transfer_files WHERE appid=$1 AND pathname=$2", a.app, location).Scan(&actual)
 	if e != nil {
-		internalError(w, e)
+		httpx.InternalError(w, e)
 		return
 	}
 	if actual != digest {
-		fail(w, 422, "文件摘要不符")
+		httpx.Fail(w, 422, "文件摘要不符")
 		return
 	}
 	out := agentproto.OperationResult{Success: true, Message: location, SHA256: digest}
 	if e = completeBasicTarget(ctx, tx, c, a.name, out); e != nil {
-		internalError(w, e)
+		httpx.InternalError(w, e)
 		return
 	}
 	if e = tx.Commit(); e != nil {
-		internalError(w, e)
+		httpx.InternalError(w, e)
 		return
 	}
-	writeJSON(w, 200, out)
+	httpx.WriteJSON(w, 200, out)
 }
 
 func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
-	tx, a, e := s.basicAgentTx(r)
+	tx, a, e := s.BasicAgentTx(r)
 	if e != nil {
-		respondReleaseError(w, e)
+		httpx.RespondReleaseError(w, e)
 		return
 	}
 	defer tx.Rollback()
-	c, e := loadBasicClaim(r, tx, a)
+	c, e := LoadBasicClaim(r, tx, a)
 	if e != nil {
-		respondReleaseError(w, e)
+		httpx.RespondReleaseError(w, e)
 		return
 	}
 	var out agentproto.OperationResult
 	var statusMeta agentproto.StackStatusWork
 	statusWork, e := readStackStatusWork(r.Context(), tx, c.job, &statusMeta)
 	if e != nil {
-		internalError(w, e)
+		httpx.InternalError(w, e)
 		return
 	}
 	if statusWork {
 		if !readStackStatusReceipt(w, r, &out) {
 			return
 		}
-	} else if isModelFileTransport(c.job, c.fingerprint) {
+	} else if IsModelFileTransport(c.job, c.fingerprint) {
 		if !readModelFileReceipt(w, r, &out) {
 			return
 		}
 	} else if c.nativeScript {
-		if !readIACScriptReceipt(w, r, &out) {
+		if !execpkg.ReadIACScriptReceipt(w, r, &out) {
 			return
 		}
-	} else if !decode(w, r, &out) {
+	} else if !httpx.Decode(w, r, &out) {
 		return
 	}
 	if len(out.Message) > 8192 || strings.ContainsRune(out.Message, '\x00') {
-		fail(w, 422, "回执内容无效")
+		httpx.Fail(w, 422, "回执内容无效")
 		return
 	}
 	if statusWork {
 		if !out.StackStatus.ValidFor(&statusMeta, out.Success) || out.Message != "" || out.IACScript != nil ||
 			out.SHA256 != "" || out.FileMode != "" || out.FileUser != "" || out.OwnerPrimaryGroup {
-			fail(w, 422, "回执与本次堆栈检查不符")
+			httpx.Fail(w, 422, "回执与本次堆栈检查不符")
 			return
 		}
 		if c.status == "running" {
 			ready, err := tryStackStatusWriteLock(r.Context(), tx)
 			if err != nil || !ready {
-				fail(w, 503, "堆栈状态检查待核对")
+				httpx.Fail(w, 503, "堆栈状态检查待核对")
 				return
 			}
 			e = tx.QueryRowContext(r.Context(), "SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))", "hiops:release:project:"+a.project).Scan(&ready)
 			if e != nil || !ready {
-				fail(w, 503, "堆栈状态检查待核对")
+				httpx.Fail(w, 503, "堆栈状态检查待核对")
 				return
 			}
 			var fp string
 			e = tx.QueryRowContext(r.Context(), "SELECT fingerprint FROM ops_basic_jobs WHERE job=$1", c.job).Scan(&fp)
 			if e != nil {
-				internalError(w, e)
+				httpx.InternalError(w, e)
 				return
 			}
 			permitted, err := s.AllowStackStatus(r.Context(), tx, a, c.job, fp, &statusMeta)
 			if err != nil {
-				internalError(w, err)
+				httpx.InternalError(w, err)
 				return
 			}
 			var expired bool
 			if err := tx.QueryRowContext(r.Context(), "SELECT deadline<=clock_timestamp() FROM ops_basic_jobs WHERE job=$1", c.job).Scan(&expired); err != nil {
-				internalError(w, err)
+				httpx.InternalError(w, err)
 				return
 			}
 			if !permitted || expired {
 				out.Success, out.StackStatus.State = false, agentproto.StackUnknown
 			}
 			if err := deploy.PublishStackStatus(r.Context(), tx, a.app, c.job, out.StackStatus.State, expired, permitted); err != nil {
-				internalError(w, err)
+				httpx.InternalError(w, err)
 				return
 			}
 		}
 	} else if out.StackStatus != nil {
-		fail(w, 422, "本作业不接收堆栈状态检查回执")
+		httpx.Fail(w, 422, "本作业不接收堆栈状态检查回执")
 		return
 	}
 	serviceCheck := strings.HasPrefix(c.fingerprint, serviceCheckFingerprintPrefix)
 	if serviceCheck {
 		checkMeta, err := readServiceCheckWork(r.Context(), tx, c.job)
 		if err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 		if !out.ServiceCheck.ValidFor(&checkMeta, out.Success) || out.StackStatus != nil || out.IACScript != nil ||
 			out.SHA256 != "" || out.FileMode != "" || out.FileUser != "" || out.OwnerPrimaryGroup {
-			fail(w, 422, "回执与本次服务检查不符")
+			httpx.Fail(w, 422, "回执与本次服务检查不符")
 			return
 		}
 	} else if out.ServiceCheck != nil {
-		fail(w, 422, "本作业不接收服务检查回执")
+		httpx.Fail(w, 422, "本作业不接收服务检查回执")
 		return
 	}
 	if c.status != "running" {
 		var prior agentproto.OperationResult
 		if json.Unmarshal(c.receipt, &prior) != nil || !prior.Equal(publicStackConfigResult(c.fingerprint, out)) {
-			fail(w, 409, "节点已提交其他回执")
+			httpx.Fail(w, 409, "节点已提交其他回执")
 			return
 		}
-		writeJSON(w, 200, out)
+		httpx.WriteJSON(w, 200, out)
 		return
 	}
 	var completedFile deploy.ModelFileOrder
-	if isModelFileTransport(c.job, c.fingerprint) {
+	if IsModelFileTransport(c.job, c.fingerprint) {
 		order, allowed, busy, err := s.AllowModelFileHandoff(r.Context(), tx, a, c.job, c.fingerprint, c.kind, c.id, true)
 		if err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 		if busy {
-			fail(w, http.StatusServiceUnavailable, "模型文件回执暂缓")
+			httpx.Fail(w, http.StatusServiceUnavailable, "模型文件回执暂缓")
 			return
 		}
 		if !allowed || !time.Now().Before(c.deadline) || order.StackConfig != nil && !modelFileClaimMatches(c, order) {
-			fail(w, http.StatusForbidden, "模型文件回执权限、归属或有效期已变更")
+			httpx.Fail(w, http.StatusForbidden, "模型文件回执权限、归属或有效期已变更")
 			return
 		}
 		if out.Success && (!modelFileDownloadStarted(c.receipt) ||
 			deploy.MatchIACFileReceipt(out, order.Target, order.User, order.SHA256, fmt.Sprintf("%04o", order.Mode)) == nil) {
-			fail(w, http.StatusUnprocessableEntity, "模型文件回执未确认登记内容或合法下载")
+			httpx.Fail(w, http.StatusUnprocessableEntity, "模型文件回执未确认登记内容或合法下载")
 			return
 		}
 		completedFile = order
@@ -608,48 +611,48 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 		names, err := loadModelScriptOutputs(r.Context(), tx, c.job)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				fail(w, 409, "节点脚本任务与环境不符")
+				httpx.Fail(w, 409, "节点脚本任务与环境不符")
 			} else {
-				internalError(w, err)
+				httpx.InternalError(w, err)
 			}
 			return
 		}
 		if !out.IACScript.ValidFor(c.scriptDigest, c.fileUser, names, out.Success) || out.SHA256 != "" || out.FileMode != "" || out.FileUser != "" || out.OwnerPrimaryGroup {
-			fail(w, 422, "脚本回执与该节点的摘要、账号、输出或退出状态不符")
+			httpx.Fail(w, 422, "脚本回执与该节点的摘要、账号、输出或退出状态不符")
 			return
 		}
 	} else if out.IACScript != nil {
-		fail(w, 422, "本作业不接收 IaC 脚本回执")
+		httpx.Fail(w, 422, "本作业不接收 IaC 脚本回执")
 		return
 	}
 	if out.Success && (c.kind == "pushfile" || c.kind == "sendfile" && (out.SHA256 == "" || out.SHA256 != c.digest)) {
-		fail(w, 422, "缺少已核验的文件回执")
+		httpx.Fail(w, 422, "缺少已核验的文件回执")
 		return
 	}
 	if c.requiresOwner && out.Success {
 		mode, err := strconv.ParseUint(c.fileMode, 10, 32)
 		if err != nil || out.Message != c.pathname || !out.OwnerPrimaryGroup || out.FileUser != c.fileUser || out.FileMode != fmt.Sprintf("%04o", mode) {
-			fail(w, 422, "文件落地的路径、属主或权限回执不符")
+			httpx.Fail(w, 422, "文件落地的路径、属主或权限回执不符")
 			return
 		}
 	}
 	published := publicStackConfigResult(c.fingerprint, out)
 	if e = completeBasicTarget(r.Context(), tx, c, a.name, published); e != nil {
-		internalError(w, e)
+		httpx.InternalError(w, e)
 		return
 	}
 	if completedFile.StackConfig != nil {
 		key := s.ModelFileCredentialKey(a.project)
 		if e := deploy.PublishStackConfigReceipt(r.Context(), tx, completedFile, a.name, c.id, published, key); e != nil {
-			internalError(w, e)
+			httpx.InternalError(w, e)
 			return
 		}
 	}
 	if e = tx.Commit(); e != nil {
-		internalError(w, e)
+		httpx.InternalError(w, e)
 		return
 	}
-	writeJSON(w, 200, out)
+	httpx.WriteJSON(w, 200, out)
 }
 
 func completeBasicTarget(ctx context.Context, tx *sql.Tx, c basicClaim, host string, out agentproto.OperationResult) error {
@@ -678,10 +681,10 @@ func completeBasicTargetFrom(ctx context.Context, tx *sql.Tx, c basicClaim, host
 			return e
 		}
 	}
-	return refreshBasicJob(ctx, tx, c.job)
+	return RefreshBasicJob(ctx, tx, c.job)
 }
 
-func refreshBasicJob(ctx context.Context, tx *sql.Tx, job string) error {
+func RefreshBasicJob(ctx context.Context, tx *sql.Tx, job string) error {
 	// A failed predecessor or an expired whole job can finish Salt targets
 	// before their own worker is scheduled. Fence stale claims in that same transaction.
 	_, e := tx.ExecContext(ctx, `UPDATE node_basic_salt_targets p SET phase='finished',claim_id=NULL,claim_until=NULL
@@ -720,7 +723,7 @@ func refreshBasicJob(ctx context.Context, tx *sql.Tx, job string) error {
 	return e
 }
 
-func (s *Service) expireBasicJob(ctx context.Context) (bool, error) {
+func (s *Service) ExpireBasicJob(ctx context.Context) (bool, error) {
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
 		return false, e
@@ -750,7 +753,7 @@ func (s *Service) expireBasicJob(ctx context.Context) (bool, error) {
 	if e != nil {
 		return false, e
 	}
-	if e = refreshBasicJob(ctx, tx, job); e != nil {
+	if e = RefreshBasicJob(ctx, tx, job); e != nil {
 		return false, e
 	}
 	return true, tx.Commit()

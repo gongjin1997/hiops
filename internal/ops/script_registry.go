@@ -17,6 +17,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/exec"
+	"hiops/internal/httpx"
 )
 
 const (
@@ -248,42 +249,42 @@ func currentScriptRegistryRevisionTx(ctx context.Context, tx *sql.Tx, app string
 func validateScriptMutation(in *ScriptMutationInput) error {
 	in.Name = strings.TrimSpace(in.Name)
 	if !dictName.MatchString(in.Name) {
-		return basicInvalid("脚本名称无效（1-32 位中文、字母、数字或 ._ -）")
+		return BasicInvalid("脚本名称无效（1-32 位中文、字母、数字或 ._ -）")
 	}
 	in.Type = agentproto.CanonicalScriptType(in.Type)
 	if in.Type != "shell" && in.Type != "python" {
-		return basicInvalid("脚本类型仅支持 shell 或 python")
+		return BasicInvalid("脚本类型仅支持 shell 或 python")
 	}
 	if strings.TrimSpace(in.Content) == "" || len(in.Content) > 64<<10 || strings.ContainsRune(in.Content, '\x00') {
-		return basicInvalid("脚本内容不能为空且不超过 64KB")
+		return BasicInvalid("脚本内容不能为空且不超过 64KB")
 	}
 	in.ExecuteUser = strings.TrimSpace(in.ExecuteUser)
 	if in.ExecuteUser != "" && (!basicIdentity.MatchString(in.ExecuteUser) || len(in.ExecuteUser) > 32) {
-		return basicInvalid("执行账号格式无效")
+		return BasicInvalid("执行账号格式无效")
 	}
 	if in.Grade == "" {
 		in.Grade = "ordinary"
 	}
 	if in.Grade != "ordinary" && in.Grade != "danger" && in.Grade != "update" {
-		return basicInvalid("脚本等级无效")
+		return BasicInvalid("脚本等级无效")
 	}
 	if len(in.ParamRules) > 64 {
-		return basicInvalid("脚本参数规则数量超出上限")
+		return BasicInvalid("脚本参数规则数量超出上限")
 	}
 	cleanRules := map[string]string{}
 	for k, expr := range in.ParamRules {
 		k = strings.TrimSpace(k)
 		if !agentproto.ValidScriptParamName(k) || len(expr) == 0 || len(expr) > 256 {
-			return basicInvalid("脚本参数名或正则规则无效: " + k)
+			return BasicInvalid("脚本参数名或正则规则无效: " + k)
 		}
 		if _, err := regexp.Compile("^(?:" + expr + ")$"); err != nil {
-			return basicInvalid("脚本参数正则表达式无效: " + k)
+			return BasicInvalid("脚本参数正则表达式无效: " + k)
 		}
 		cleanRules[k] = expr
 	}
 	in.ParamRules = cleanRules
 	if len(in.Outputs) > 0 && !agentproto.ValidIACScriptNames(in.Outputs) {
-		return basicInvalid("脚本公开输出变量名无效")
+		return BasicInvalid("脚本公开输出变量名无效")
 	}
 	if in.Outputs == nil {
 		in.Outputs = []string{}
@@ -381,7 +382,7 @@ func GetScriptTx(ctx context.Context, tx *sql.Tx, app, id string) (ScriptRecord,
 	row := tx.QueryRowContext(ctx, `SELECT `+scriptSelectColumns+` FROM ops_scripts WHERE appid=$1 AND id=$2`, app, id)
 	rec, err := scanScriptRecord(row.Scan)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ScriptRecord{}, &releaseError{Status: 404, Message: "脚本不存在"}
+		return ScriptRecord{}, &httpx.ReleaseError{Status: 404, Message: "脚本不存在"}
 	}
 	return rec, err
 }
@@ -398,7 +399,7 @@ func CreateScriptTx(ctx context.Context, tx *sql.Tx, app, actor string, in Scrip
 		return ScriptRecord{}, err
 	}
 	if duplicate {
-		return ScriptRecord{}, basicInvalid("脚本名称已存在: " + in.Name)
+		return ScriptRecord{}, BasicInvalid("脚本名称已存在: " + in.Name)
 	}
 	var rawID [16]byte
 	if _, err := rand.Read(rawID[:]); err != nil {
@@ -438,7 +439,7 @@ func UpdateScriptTx(ctx context.Context, tx *sql.Tx, app, id, actor string, in S
 		return ScriptRecord{}, err
 	}
 	if duplicate {
-		return ScriptRecord{}, basicInvalid("脚本名称已存在: " + in.Name)
+		return ScriptRecord{}, BasicInvalid("脚本名称已存在: " + in.Name)
 	}
 	digest := agentproto.ScriptContentDigest(in.Content)
 	rulesJSON, _ := json.Marshal(in.ParamRules)
@@ -486,9 +487,9 @@ func SubmitScriptTx(ctx context.Context, tx *sql.Tx, app, id, actor, comment str
 		return ScriptRecord{}, err
 	}
 	if rec.Status != ScriptStatusDraft && rec.Status != ScriptStatusRevoked && rec.Status != ScriptStatusUnconfirmed {
-		return ScriptRecord{}, basicInvalid("仅草稿、待确认或已撤销状态的脚本可提交批准（当前状态：" + ScriptStatusLabel(rec.Status) + "）")
+		return ScriptRecord{}, BasicInvalid("仅草稿、待确认或已撤销状态的脚本可提交批准（当前状态：" + ScriptStatusLabel(rec.Status) + "）")
 	}
-	if err := checkBasicScriptRules(ctx, tx, rec.Content); err != nil {
+	if err := CheckBasicScriptRules(ctx, tx, rec.Content); err != nil {
 		return ScriptRecord{}, err
 	}
 	digest := agentproto.ScriptContentDigest(rec.Content)
@@ -513,14 +514,14 @@ func ApproveScriptWithDigestTx(ctx context.Context, tx *sql.Tx, app, id, actor, 
 		return ScriptRecord{}, err
 	}
 	if rec.Status != ScriptStatusPendingApproval {
-		return ScriptRecord{}, basicInvalid("仅待批准状态的脚本可以批准，请先提交批准（当前状态：" + ScriptStatusLabel(rec.Status) + "）")
+		return ScriptRecord{}, BasicInvalid("仅待批准状态的脚本可以批准，请先提交批准（当前状态：" + ScriptStatusLabel(rec.Status) + "）")
 	}
-	if err := checkBasicScriptRules(ctx, tx, rec.Content); err != nil {
+	if err := CheckBasicScriptRules(ctx, tx, rec.Content); err != nil {
 		return ScriptRecord{}, err
 	}
 	digest := agentproto.ScriptContentDigest(rec.Content)
 	if want := strings.ToLower(strings.TrimSpace(reviewedDigest)); want != "" && want != digest {
-		return ScriptRecord{}, &releaseError{Status: 409, Message: "脚本内容在审阅后有变化，请重新审阅"}
+		return ScriptRecord{}, &httpx.ReleaseError{Status: 409, Message: "脚本内容在审阅后有变化，请重新审阅"}
 	}
 	rev, err := bumpScriptRegistryRevisionTx(ctx, tx, app)
 	if err != nil {
@@ -541,7 +542,7 @@ func RevokeScriptTx(ctx context.Context, tx *sql.Tx, app, id, actor, comment str
 		return ScriptRecord{}, err
 	}
 	if rec.Status != ScriptStatusApproved && rec.Status != ScriptStatusPendingApproval {
-		return ScriptRecord{}, basicInvalid("仅已批准或待批准状态的脚本可以撤销（当前状态：" + ScriptStatusLabel(rec.Status) + "）")
+		return ScriptRecord{}, BasicInvalid("仅已批准或待批准状态的脚本可以撤销（当前状态：" + ScriptStatusLabel(rec.Status) + "）")
 	}
 	rev, err := bumpScriptRegistryRevisionTx(ctx, tx, app)
 	if err != nil {
@@ -692,7 +693,7 @@ func PrecheckScriptTargetsTx(ctx context.Context, tx *sql.Tx, project, app, scri
 			rec = r
 			found = true
 		} else {
-			var re *releaseError
+			var re *httpx.ReleaseError
 			if !errors.As(err, &re) || re.Status != 404 {
 				return res, err
 			}
@@ -851,10 +852,10 @@ func ImportLegacyNodeScriptRegistryTx(ctx context.Context, tx *sql.Tx, app, acto
 	var entries []legacyNodeOperationEntry
 	dec := json.NewDecoder(bytes.NewReader(rawJSON))
 	if err := dec.Decode(&entries); err != nil || dec.Decode(new(any)) != io.EOF || len(entries) == 0 {
-		return out, basicInvalid("节点历史脚本登记文件格式无效或为空")
+		return out, BasicInvalid("节点历史脚本登记文件格式无效或为空")
 	}
 	if len(entries) > 256 {
-		return out, basicInvalid("单次导入的脚本数量超过 256 条上限")
+		return out, BasicInvalid("单次导入的脚本数量超过 256 条上限")
 	}
 	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "basic-script:"+app); err != nil {
 		return out, err
@@ -870,22 +871,22 @@ func ImportLegacyNodeScriptRegistryTx(ctx context.Context, tx *sql.Tx, app, acto
 		}
 		st := agentproto.CanonicalScriptType(entry.ScriptType)
 		if st != "shell" && st != "python" {
-			return out, basicInvalid(fmt.Sprintf("第 %d 条登记脚本类型无效: %s", idx+1, entry.ScriptType))
+			return out, BasicInvalid(fmt.Sprintf("第 %d 条登记脚本类型无效: %s", idx+1, entry.ScriptType))
 		}
 		content := entry.Content
 		if content == "" && entry.File != "" && readFile != nil {
 			data, ferr := readFile(entry.File)
 			if ferr != nil {
-				return out, basicInvalid(fmt.Sprintf("第 %d 条登记脚本文件读取失败: %v", idx+1, ferr))
+				return out, BasicInvalid(fmt.Sprintf("第 %d 条登记脚本文件读取失败: %v", idx+1, ferr))
 			}
 			content = string(data)
 		}
 		if strings.TrimSpace(content) == "" {
-			return out, basicInvalid(fmt.Sprintf("第 %d 条登记脚本缺少内容或可读取的本地文件", idx+1))
+			return out, BasicInvalid(fmt.Sprintf("第 %d 条登记脚本缺少内容或可读取的本地文件", idx+1))
 		}
 		computed := agentproto.ScriptContentDigest(content)
 		if entry.Digest != "" && !strings.EqualFold(entry.Digest, computed) {
-			return out, basicInvalid(fmt.Sprintf("第 %d 条登记脚本内容与声明摘要不符", idx+1))
+			return out, BasicInvalid(fmt.Sprintf("第 %d 条登记脚本内容与声明摘要不符", idx+1))
 		}
 		var existingID, existingStatus, existingDigest string
 		err := tx.QueryRowContext(ctx, `SELECT id, coalesce(script_status,''), coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND lower(type)=$2 AND (sha256=$3 OR content=$4) LIMIT 1`, app, st, computed, content).Scan(&existingID, &existingStatus, &existingDigest)
@@ -1022,10 +1023,10 @@ func verifyAgentTargetsScriptSyncedTx(ctx context.Context, tx *sql.Tx, app, dige
 		return nil
 	}
 	if scriptStatus != ScriptStatusApproved {
-		return basicInvalid(fmt.Sprintf("脚本「%s」当前状态为「%s」，尚未批准，请前往「运维作业 › 脚本仓库」提交并完成批准后再试", scriptName, ScriptStatusLabel(scriptStatus)))
+		return BasicInvalid(fmt.Sprintf("脚本「%s」当前状态为「%s」，尚未批准，请前往「运维作业 › 脚本仓库」提交并完成批准后再试", scriptName, ScriptStatusLabel(scriptStatus)))
 	}
 	if digestMismatch {
-		return basicInvalid(fmt.Sprintf("脚本「%s」内容与批准时不一致，已禁止执行，请前往「运维作业 › 脚本仓库」重新审阅并批准后再试", scriptName))
+		return BasicInvalid(fmt.Sprintf("脚本「%s」内容与批准时不一致，已禁止执行，请前往「运维作业 › 脚本仓库」重新审阅并批准后再试", scriptName))
 	}
 	var hasSyncTable bool
 	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('ops_node_script_sync') IS NOT NULL`).Scan(&hasSyncTable); err != nil || !hasSyncTable {
@@ -1054,7 +1055,7 @@ func verifyAgentTargetsScriptSyncedTx(ctx context.Context, tx *sql.Tx, app, dige
 		}
 	}
 	if len(missing) > 0 {
-		return basicInvalid(fmt.Sprintf("目标节点 [%s] 尚未同步已批准脚本「%s」的本地登记缓存，请确认节点在线完成同步，或前往「运维作业 › 脚本仓库」核对脚本批准状态", strings.Join(missing, ", "), scriptName))
+		return BasicInvalid(fmt.Sprintf("目标节点 [%s] 尚未同步已批准脚本「%s」的本地登记缓存，请确认节点在线完成同步，或前往「运维作业 › 脚本仓库」核对脚本批准状态", strings.Join(missing, ", "), scriptName))
 	}
 	return nil
 }

@@ -14,6 +14,7 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy"
 	execpkg "hiops/internal/exec"
+	"hiops/internal/httpx"
 )
 
 const StackStatusFingerprint = "stack-status-v1/"
@@ -90,7 +91,7 @@ func ReadModelFileReceipt(w http.ResponseWriter, r *http.Request, out *agentprot
 			return true
 		}
 	}
-	fail(w, http.StatusBadRequest, "模型文件回执字段重复、缺失或无效")
+	httpx.Fail(w, http.StatusBadRequest, "模型文件回执字段重复、缺失或无效")
 	return false
 }
 
@@ -155,7 +156,7 @@ func ReadStackStatusReceipt(w http.ResponseWriter, r *http.Request, out *agentpr
 			}
 		}
 	}
-	fail(w, http.StatusBadRequest, "堆栈状态回执字段重复、缺失或无效")
+	httpx.Fail(w, http.StatusBadRequest, "堆栈状态回执字段重复、缺失或无效")
 	return false
 }
 

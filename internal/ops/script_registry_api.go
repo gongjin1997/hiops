@@ -44,22 +44,22 @@ func (a ScriptRegistryAPI) listOpsScripts(w http.ResponseWriter, r *http.Request
 	project := r.PathValue("project")
 	db, appID, cleanup, err := a.OpenEnvScope(r.Context(), project)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "查询脚本列表失败")
+		httpx.Fail(w, http.StatusInternalServerError, "查询脚本列表失败")
 		return
 	}
 	defer tx.Rollback()
 	items, err := ListScriptsTx(r.Context(), tx, appID, r.URL.Query().Get("q"), r.URL.Query().Get("status"))
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (a ScriptRegistryAPI) getOpsScript(w http.ResponseWriter, r *http.Request) {
@@ -70,22 +70,22 @@ func (a ScriptRegistryAPI) getOpsScript(w http.ResponseWriter, r *http.Request) 
 	scriptID := strings.TrimSpace(r.PathValue("scriptId"))
 	db, appID, cleanup, err := a.OpenEnvScope(r.Context(), project)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "查询脚本详情失败")
+		httpx.Fail(w, http.StatusInternalServerError, "查询脚本详情失败")
 		return
 	}
 	defer tx.Rollback()
 	rec, err := GetScriptTx(r.Context(), tx, appID, scriptID)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, rec)
+	httpx.WriteJSON(w, http.StatusOK, rec)
 }
 
 func (a ScriptRegistryAPI) createOpsScript(w http.ResponseWriter, r *http.Request) {
@@ -96,32 +96,32 @@ func (a ScriptRegistryAPI) createOpsScript(w http.ResponseWriter, r *http.Reques
 	project := r.PathValue("project")
 	var in ScriptMutationInput
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		fail(w, http.StatusBadRequest, "脚本请求格式无效")
+		httpx.Fail(w, http.StatusBadRequest, "脚本请求格式无效")
 		return
 	}
 	db, appID, cleanup, err := a.OpenEnvScope(r.Context(), project)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "创建脚本失败")
+		httpx.Fail(w, http.StatusInternalServerError, "创建脚本失败")
 		return
 	}
 	defer tx.Rollback()
 	rec, err := CreateScriptTx(r.Context(), tx, appID, actor.ID, in)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		fail(w, http.StatusInternalServerError, "提交脚本创建失败")
+		httpx.Fail(w, http.StatusInternalServerError, "提交脚本创建失败")
 		return
 	}
 	_ = a.AuditPlatformEvent(r.Context(), project, actor.ID, "ops.script.create", rec.ID)
-	writeJSON(w, http.StatusCreated, rec)
+	httpx.WriteJSON(w, http.StatusCreated, rec)
 }
 
 func (a ScriptRegistryAPI) updateOpsScript(w http.ResponseWriter, r *http.Request) {
@@ -133,32 +133,32 @@ func (a ScriptRegistryAPI) updateOpsScript(w http.ResponseWriter, r *http.Reques
 	scriptID := strings.TrimSpace(r.PathValue("scriptId"))
 	var in ScriptMutationInput
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		fail(w, http.StatusBadRequest, "脚本更新格式无效")
+		httpx.Fail(w, http.StatusBadRequest, "脚本更新格式无效")
 		return
 	}
 	db, appID, cleanup, err := a.OpenEnvScope(r.Context(), project)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "更新脚本失败")
+		httpx.Fail(w, http.StatusInternalServerError, "更新脚本失败")
 		return
 	}
 	defer tx.Rollback()
 	rec, err := UpdateScriptTx(r.Context(), tx, appID, scriptID, actor.ID, in)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		fail(w, http.StatusInternalServerError, "提交脚本更新失败")
+		httpx.Fail(w, http.StatusInternalServerError, "提交脚本更新失败")
 		return
 	}
 	_ = a.AuditPlatformEvent(r.Context(), project, actor.ID, "ops.script.update", rec.ID)
-	writeJSON(w, http.StatusOK, rec)
+	httpx.WriteJSON(w, http.StatusOK, rec)
 }
 
 func (a ScriptRegistryAPI) submitOpsScript(w http.ResponseWriter, r *http.Request) {
@@ -181,27 +181,27 @@ func (a ScriptRegistryAPI) approveOpsScript(w http.ResponseWriter, r *http.Reque
 	}
 	db, appID, cleanup, err := a.OpenEnvScope(r.Context(), project)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "脚本状态变更失败")
+		httpx.Fail(w, http.StatusInternalServerError, "脚本状态变更失败")
 		return
 	}
 	defer tx.Rollback()
 	rec, err := ApproveScriptWithDigestTx(r.Context(), tx, appID, scriptID, actor.ID, body.Comment, body.Digest)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		fail(w, http.StatusInternalServerError, "提交脚本状态变更失败")
+		httpx.Fail(w, http.StatusInternalServerError, "提交脚本状态变更失败")
 		return
 	}
 	_ = a.AuditPlatformEvent(r.Context(), project, actor.ID, "ops.script.approve", rec.ID)
-	writeJSON(w, http.StatusOK, rec)
+	httpx.WriteJSON(w, http.StatusOK, rec)
 }
 
 func (a ScriptRegistryAPI) revokeOpsScript(w http.ResponseWriter, r *http.Request) {
@@ -228,27 +228,27 @@ func (a ScriptRegistryAPI) runOpsScriptTransition(
 	}
 	db, appID, cleanup, err := a.OpenEnvScope(r.Context(), project)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "脚本状态变更失败")
+		httpx.Fail(w, http.StatusInternalServerError, "脚本状态变更失败")
 		return
 	}
 	defer tx.Rollback()
 	rec, err := fn(r.Context(), tx, appID, scriptID, actor.ID, body.Comment)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		fail(w, http.StatusInternalServerError, "提交脚本状态变更失败")
+		httpx.Fail(w, http.StatusInternalServerError, "提交脚本状态变更失败")
 		return
 	}
 	_ = a.AuditPlatformEvent(r.Context(), project, actor.ID, auditAction, rec.ID)
-	writeJSON(w, http.StatusOK, rec)
+	httpx.WriteJSON(w, http.StatusOK, rec)
 }
 
 func (a ScriptRegistryAPI) precheckOpsScript(w http.ResponseWriter, r *http.Request) {
@@ -263,27 +263,27 @@ func (a ScriptRegistryAPI) precheckOpsScript(w http.ResponseWriter, r *http.Requ
 		TargetHosts []string `json:"targetHosts"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
-		fail(w, http.StatusBadRequest, "预检请求格式无效")
+		httpx.Fail(w, http.StatusBadRequest, "预检请求格式无效")
 		return
 	}
 	db, appID, cleanup, err := a.OpenEnvScope(r.Context(), project)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "执行脚本预检失败")
+		httpx.Fail(w, http.StatusInternalServerError, "执行脚本预检失败")
 		return
 	}
 	defer tx.Rollback()
 	result, err := PrecheckScriptTargetsTx(r.Context(), tx, project, appID, body.ScriptID, body.ScriptType, body.Content, body.TargetHosts)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, result)
+	httpx.WriteJSON(w, http.StatusOK, result)
 }
 
 func (a ScriptRegistryAPI) importLegacyOpsScripts(w http.ResponseWriter, r *http.Request) {
@@ -296,37 +296,37 @@ func (a ScriptRegistryAPI) importLegacyOpsScripts(w http.ResponseWriter, r *http
 		Entries json.RawMessage `json:"entries"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&body); err != nil || len(body.Entries) == 0 {
-		fail(w, http.StatusBadRequest, "历史登记脚本导入数据格式无效")
+		httpx.Fail(w, http.StatusBadRequest, "历史登记脚本导入数据格式无效")
 		return
 	}
 	db, appID, cleanup, err := a.OpenEnvScope(r.Context(), project)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), nil)
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "导入历史脚本登记失败")
+		httpx.Fail(w, http.StatusInternalServerError, "导入历史脚本登记失败")
 		return
 	}
 	defer tx.Rollback()
 	// HTTP import only accepts inline content (no arbitrary server filesystem reads).
 	result, err := ImportLegacyNodeScriptRegistryTx(r.Context(), tx, appID, actor.ID, body.Entries, nil)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	if err := MarkLegacyScriptsImportedTx(r.Context(), tx, project); err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		fail(w, http.StatusInternalServerError, "提交历史脚本导入失败")
+		httpx.Fail(w, http.StatusInternalServerError, "提交历史脚本导入失败")
 		return
 	}
 	_ = a.AuditPlatformEvent(r.Context(), project, actor.ID, "ops.script.import_legacy", project)
-	writeJSON(w, http.StatusOK, result)
+	httpx.WriteJSON(w, http.StatusOK, result)
 }
 
 func (a ScriptRegistryAPI) rotateNodeScriptSigningKey(w http.ResponseWriter, r *http.Request) {
@@ -337,14 +337,14 @@ func (a ScriptRegistryAPI) rotateNodeScriptSigningKey(w http.ResponseWriter, r *
 	project := r.PathValue("project")
 	nodeID := strings.TrimSpace(r.PathValue("nodeId"))
 	if nodeID == "" {
-		fail(w, http.StatusBadRequest, "缺少节点编号")
+		httpx.Fail(w, http.StatusBadRequest, "缺少节点编号")
 		return
 	}
 	res, err := a.Ops.RotateNodeScriptSigningKey(r.Context(), project, nodeID)
 	if err != nil {
-		respondReleaseError(w, err)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	_ = a.AuditPlatformEvent(r.Context(), project, actor.ID, "ops.script.rotate_node_key", nodeID)
-	writeJSON(w, http.StatusOK, res)
+	httpx.WriteJSON(w, http.StatusOK, res)
 }

@@ -12,6 +12,8 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/node"
 	"hiops/internal/node/salt"
+	"hiops/internal/node/saltjob"
+	"hiops/internal/store"
 )
 
 const foundationSendFileRoute = httpx.LegacyPrefix + "/foundation/api/basicom/sendfile/start"
@@ -30,7 +32,7 @@ type foundationSaltWork struct {
 
 // A parent job shares its ordinary target order with native Agent tasks.
 // The current phase and the claim's expiry survive a process restart.
-func (s *Service) claimFoundationSalt(ctx context.Context) (foundationSaltWork, error) {
+func (s *Service) ClaimFoundationSalt(ctx context.Context) (foundationSaltWork, error) {
 	var w foundationSaltWork
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -47,7 +49,7 @@ func (s *Service) claimFoundationSalt(ctx context.Context) (foundationSaltWork, 
  AND j.kind='sendfile' AND j.deadline>clock_timestamp() AND p.phase<>'finished' AND p.next_attempt<=clock_timestamp()
  AND (p.claim_until IS NULL OR p.claim_until<=clock_timestamp())
  AND NOT EXISTS(SELECT 1 FROM ops_basic_targets prev WHERE prev.job=t.job AND prev.ordinal<t.ordinal AND prev.status<>'success')
- ORDER BY p.next_attempt,t.ordinal,t.id LIMIT 1 FOR UPDATE OF j,p SKIP LOCKED`, s.legacyAppID(), s.legacyProject()).Scan(
+ ORDER BY p.next_attempt,t.ordinal,t.id LIMIT 1 FOR UPDATE OF j,p SKIP LOCKED`, s.LegacyAppID(), s.LegacyProject()).Scan(
 		&w.id, &w.job, &w.task, &w.name, &w.address, &w.actor, &w.deadline, &parameters,
 		&w.app, &w.asset, &w.grant, &w.master, &w.revision, &w.minion, &w.rule,
 		&w.source, &w.destination, &w.digest, &w.backup, &w.phase, &w.child, &w.step, &w.attributesStarted, &w.effectiveOwner, &w.effectiveGroup)
@@ -92,7 +94,7 @@ func (s *Service) claimFoundationSalt(ctx context.Context) (foundationSaltWork, 
 			return w, err
 		}
 	}
-	w.claim = uid()
+	w.claim = store.UID()
 	_, err = tx.ExecContext(ctx, `UPDATE node_basic_salt_targets SET phase=$2,claim_id=$3,claim_until=clock_timestamp()+interval '60 seconds'
  WHERE target=$1`, w.id, w.phase, w.claim)
 	if err != nil {
@@ -109,42 +111,42 @@ func (s *Service) withFoundationSalt(ctx context.Context, w foundationSaltWork, 
 		return err
 	}
 	defer tx.Rollback()
-	routes := []string{originalSaltAPI}
+	routes := []string{saltjob.OriginalSaltAPI}
 	if !w.requested.OwnerPrimaryGroup {
 		routes = append([]string{foundationSendFileRoute}, routes...)
 	}
 	for _, route := range routes {
-		ok, err := s.authorizeIACRoute(ctx, tx, w.actor, route)
+		ok, err := s.AuthorizeIACRoute(ctx, tx, w.actor, route)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return &releaseError{Status: 403, Message: "当前环境应用的文件分发权限已失效"}
+			return &httpx.ReleaseError{Status: 403, Message: "当前环境应用的文件分发权限已失效"}
 		}
 	}
 	if w.requested.OwnerPrimaryGroup {
-		ok, err := s.authorizeIACComponent(ctx, tx, w.actor)
+		ok, err := s.AuthorizeIACComponent(ctx, tx, w.actor)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return &releaseError{Status: 403, Message: "当前环境应用的 IaC 文件分发权限已失效"}
+			return &httpx.ReleaseError{Status: 403, Message: "当前环境应用的 IaC 文件分发权限已失效"}
 		}
 	}
-	err = s.withSaltFileTables(ctx, tx, func(control string) error {
+	err = s.Node.WithSaltFileTables(ctx, tx, func(control string) error {
 		if err := lockFoundationSaltClaim(ctx, tx, w); err != nil {
 			return err
 		}
 		if err := salt.LockSaltAsset(ctx, tx, w.app, w.asset); err != nil {
 			return err
 		}
-		active, err := s.registeredSaltFile(ctx, tx, control, w.name, w.source, w.destination)
+		active, err := s.Node.RegisteredSaltFile(ctx, tx, control, w.name, w.source, w.destination)
 		if err != nil {
 			return err
 		}
 		if active.AssetID != w.asset || active.IP != w.address || active.Grant != w.grant || active.Master.ID != w.master ||
 			active.Master.Revision != w.revision || active.Minion != w.minion || active.Rule() != w.rule || active.Digest() != w.digest {
-			return &releaseError{Status: 403, Message: "文件作业的主机归属、规则或文件摘要已变更"}
+			return &httpx.ReleaseError{Status: 403, Message: "文件作业的主机归属、规则或文件摘要已变更"}
 		}
 		return action(tx, active)
 	})
@@ -213,8 +215,8 @@ func (s *Service) failFoundationSalt(ctx context.Context, w foundationSaltWork, 
 	return tx.Commit()
 }
 
-func (s *Service) processFoundationSaltJob(ctx context.Context) (bool, error) {
-	w, err := s.claimFoundationSalt(ctx)
+func (s *Service) ProcessFoundationSalt(ctx context.Context) (bool, error) {
+	w, err := s.ClaimFoundationSalt(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -226,7 +228,7 @@ func (s *Service) processFoundationSaltJob(ctx context.Context) (bool, error) {
 	case "backup":
 		err = s.foundationSaltBackup(call, w)
 	case "delivery":
-		err = s.foundationSaltDelivery(call, w)
+		err = s.FoundationSaltDelivery(call, w)
 	case "attributes":
 		err = s.foundationSaltAttributes(call, w)
 	default:
@@ -235,7 +237,7 @@ func (s *Service) processFoundationSaltJob(ctx context.Context) (bool, error) {
 	cancel()
 	save, stop := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
 	defer stop()
-	var denied *releaseError
+	var denied *httpx.ReleaseError
 	if errors.As(err, &denied) && denied.Status == 403 {
 		err = s.failFoundationSalt(save, w, denied.Message)
 	}

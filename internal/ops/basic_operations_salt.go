@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/httpx"
 	"hiops/internal/node/salt"
+	"hiops/internal/node/saltjob"
 	"hiops/internal/store"
 )
 
@@ -68,32 +70,32 @@ func (p basicSaltTargetPlan) insert(ctx context.Context, tx *sql.Tx, targetID st
 	return err
 }
 
-func (s *Service) resolveBasicSaltTargets(ctx context.Context, tx *sql.Tx, actor, job string, work agentproto.OperationWork, targets []basicTargetPlan) error {
+func (s *Service) ResolveBasicSaltTargets(ctx context.Context, tx *sql.Tx, actor, job string, work agentproto.OperationWork, targets []basicTargetPlan) error {
 	if !slices.ContainsFunc(targets, func(t basicTargetPlan) bool { return t.transport == "salt" }) {
 		return nil
 	}
-	allowed, err := s.authorizeIACRoute(ctx, tx, actor, originalSaltAPI)
+	allowed, err := s.AuthorizeIACRoute(ctx, tx, actor, saltjob.OriginalSaltAPI)
 	if err != nil {
 		return err
 	}
 	if !allowed {
-		return &releaseError{Status: 403, Message: "当前账号没有此环境应用的 Salt 文件分发权限"}
+		return &httpx.ReleaseError{Status: 403, Message: "当前账号没有此环境应用的 Salt 文件分发权限"}
 	}
 	if !salt.ValidSaltFileAttributes(salt.SaltFileAttributes{
 		Owner: work.User, Group: work.Group, Mode: fmt.Sprintf("%04o", work.Mode),
 	}) {
-		return basicInvalid("Salt 配置文件的属主、组或读写权限无效")
+		return BasicInvalid("Salt 配置文件的属主、组或读写权限无效")
 	}
 	var digest string
 	err = tx.QueryRowContext(ctx, `SELECT digest FROM ops_basic_jobs
  WHERE job=$1 AND digest=encode(sha256(payload),'hex')`, job).Scan(&digest)
 	if errors.Is(err, sql.ErrNoRows) {
-		return basicInvalid("当前环境的源文件摘要与实际上传字节不符")
+		return BasicInvalid("当前环境的源文件摘要与实际上传字节不符")
 	}
 	if err != nil {
 		return err
 	}
-	return s.withSaltFileTables(ctx, tx, func(control string) error {
+	return s.Node.WithSaltFileTables(ctx, tx, func(control string) error {
 		for i := range targets {
 			if targets[i].transport == "salt" {
 				targets[i].salt, err = s.resolveBasicSaltTarget(ctx, tx, control, targets[i].server, work.Path, digest, work.Backup)
@@ -107,9 +109,9 @@ func (s *Service) resolveBasicSaltTargets(ctx context.Context, tx *sql.Tx, actor
 }
 
 func (s *Service) resolveBasicSaltTarget(ctx context.Context, tx *sql.Tx, control string, server basicServer, destination, digest string, backup bool) (basicSaltTargetPlan, error) {
-	plan := basicSaltTargetPlan{app: s.legacyAppID(), destination: destination, digest: digest}
-	unregistered := basicInvalid("目标主机未唯一登记在当前环境")
-	if !validSaltSelector(server.HostName) {
+	plan := basicSaltTargetPlan{app: s.LegacyAppID(), destination: destination, digest: digest}
+	unregistered := BasicInvalid("目标主机未唯一登记在当前环境")
+	if !saltjob.ValidSaltSelector(server.HostName) {
 		return plan, unregistered
 	}
 	var lockedAsset string
@@ -129,7 +131,7 @@ func (s *Service) resolveBasicSaltTarget(ctx context.Context, tx *sql.Tx, contro
 			return plan, err
 		}
 	}
-	targets, err := salt.SaltTargets(ctx, tx, control, s.legacyProject(), plan.app, server.HostName)
+	targets, err := salt.SaltTargets(ctx, tx, control, s.LegacyProject(), plan.app, server.HostName)
 	if errors.Is(err, salt.ErrSaltTargetAmbiguous) {
 		return plan, unregistered
 	}
@@ -148,7 +150,7 @@ func (s *Service) resolveBasicSaltTarget(ctx context.Context, tx *sql.Tx, contro
  ORDER BY source COLLATE "C" LIMIT 1 FOR SHARE`, plan.app, plan.asset, destination, digest, plan.grant, plan.revision).
 		Scan(&plan.source, &plan.rule)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && !salt.ValidSaltFileRule(plan.source, destination, digest) {
-		return plan, basicInvalid("目标主机未批准该 Salt 文件路径与上传摘要")
+		return plan, BasicInvalid("目标主机未批准该 Salt 文件路径与上传摘要")
 	}
 	if err != nil || !backup {
 		return plan, err
@@ -170,7 +172,7 @@ func allocateBasicSaltBackupPath(ctx context.Context, tx *sql.Tx, app, asset, de
 	for stamp := now.UTC(); ; stamp = stamp.Add(time.Second) {
 		name := destination + "." + stamp.Format("20060102150405")
 		if !salt.ValidSaltFileBackup(destination, name) {
-			return "", basicInvalid("当前 Salt 文件目标不能生成有效的版本备份路径")
+			return "", BasicInvalid("当前 Salt 文件目标不能生成有效的版本备份路径")
 		}
 		var occupied bool
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_basic_salt_targets WHERE app_id=$1 AND asset_id=$2 AND backup_path=$3)

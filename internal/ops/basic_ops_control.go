@@ -16,11 +16,14 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/approval"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
+	"hiops/internal/release"
 	"hiops/internal/software"
+	"hiops/internal/store"
 )
 
 //go:embed basic_operations.sql
@@ -96,28 +99,28 @@ var basicName = regexp.MustCompile(`^[\p{Han}a-zA-Z0-9._-]+$`)
 var basicIdentity = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 var basicDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
-func basicInvalid(message string) error { return &releaseError{Status: 422, Message: message} }
+func BasicInvalid(message string) error { return &httpx.ReleaseError{Status: 422, Message: message} }
 
 func basicControlResponse(w http.ResponseWriter, r *http.Request, value any, err error) {
 	if err == nil {
 		wire.Write(w, r, wire.Response{Code: "200", Message: "SUCCESS", Data: value})
 		return
 	}
-	var problem *releaseError
+	var problem *httpx.ReleaseError
 	if errors.As(err, &problem) && problem.Status == 422 {
 		wire.Write(w, r, wire.Response{Code: "201", Message: problem.Message})
 		return
 	}
-	changeHTTP(w, err)
+	httpx.ChangeHTTP(w, err)
 }
 
-func (s *Service) registerBasicJobs(m *http.ServeMux) {
-	m.Handle("GET "+httpx.LegacyPrefix+"/opsSalt/api/salt/downLoadMasterFile", s.legacyAccess(http.HandlerFunc(s.downloadBasicObservation)))
+func (s *Service) RegisterBasicJobs(m *http.ServeMux) {
+	m.Handle("GET "+httpx.LegacyPrefix+"/opsSalt/api/salt/downLoadMasterFile", s.LegacyAccess(http.HandlerFunc(s.downloadBasicObservation)))
 	for _, kind := range []string{"sendfile", "pushfile", "runscript"} {
-		h := s.legacyAccess(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := s.LegacyAccess(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var input basicJobInput
 			if e := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&input); e != nil {
-				basicControlResponse(w, r, nil, basicInvalid("作业请求格式错误"))
+				basicControlResponse(w, r, nil, BasicInvalid("作业请求格式错误"))
 				return
 			}
 			job, e := s.startBasicJob(r, kind, input)
@@ -129,8 +132,8 @@ func (s *Service) registerBasicJobs(m *http.ServeMux) {
 
 func (s *Service) downloadBasicObservation(w http.ResponseWriter, r *http.Request) {
 	host, filename := r.URL.Query().Get("hostName"), r.URL.Query().Get("targetFile")
-	if !catalogString(host, 128) || !agentproto.ValidOperationPath(filename) {
-		basicControlResponse(w, r, nil, basicInvalid("主机或收集路径无效"))
+	if !release.CatalogString(host, 128) || !agentproto.ValidOperationPath(filename) {
+		basicControlResponse(w, r, nil, BasicInvalid("主机或收集路径无效"))
 		return
 	}
 	var location string
@@ -144,13 +147,13 @@ func (s *Service) downloadBasicObservation(w http.ResponseWriter, r *http.Reques
    JOIN node_salt_masters m ON m.id=b.master_id AND m.revision=o.master_revision
    WHERE o.target=t.id AND o.app_id=$4 AND o.kind='pushfile'))
  )
- ORDER BY t.finished_at DESC,t.id LIMIT 1`, s.legacyProject(), host, filename, s.legacyAppID()).Scan(&location)
+ ORDER BY t.finished_at DESC,t.id LIMIT 1`, s.LegacyProject(), host, filename, s.LegacyAppID()).Scan(&location)
 	if errors.Is(err, sql.ErrNoRows) {
-		basicControlResponse(w, r, nil, basicInvalid("当前环境没有该主机文件的已确认回执"))
+		basicControlResponse(w, r, nil, BasicInvalid("当前环境没有该主机文件的已确认回执"))
 		return
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	software.ServeFile(w, r, s.DB, location)
@@ -159,19 +162,19 @@ func (s *Service) downloadBasicObservation(w http.ResponseWriter, r *http.Reques
 func validateBasicJob(in *basicJobInput) error {
 	if !basicName.MatchString(in.Name) || utf8.RuneCountInString(in.Name) > 32 || !basicIdentity.MatchString(in.Type) || len(in.Type) > 32 ||
 		in.Mode == nil || (*in.Mode != 0 && *in.Mode != 1) || len(in.Servers) == 0 || len(in.Servers) > 32 {
-		return basicInvalid("请核对作业名称、执行类型及目标机器列表")
+		return BasicInvalid("请核对作业名称、执行类型及目标机器列表")
 	}
 	if in.Timeout == 0 {
 		in.Timeout = 300
 	}
 	if in.Timeout < 100 || in.Timeout > 9999 || len(in.User) > 32 || in.User != "" && !basicIdentity.MatchString(in.User) ||
 		in.ApplyType < 0 || in.ApplyType > 3 || in.AgentTag < 0 || in.AgentTag > 1 || len(in.Reference) > 50 || in.Reference != "" && !basicIdentity.MatchString(in.Reference) {
-		return basicInvalid("作业超时时间、执行用户或申请信息无效")
+		return BasicInvalid("作业超时时间、执行用户或申请信息无效")
 	}
 	names := make(map[string]bool)
 	for _, server := range in.Servers {
-		if !catalogString(server.HostName, 128) || !catalogString(server.Address, 512) || names[server.HostName] {
-			return basicInvalid("主机名称、地址无效或重复")
+		if !release.CatalogString(server.HostName, 128) || !release.CatalogString(server.Address, 512) || names[server.HostName] {
+			return BasicInvalid("主机名称、地址无效或重复")
 		}
 		names[server.HostName] = true
 	}
@@ -184,10 +187,10 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
 	}
 	key := r.Header.Get("Idempotency-Key")
 	if len(key) > 256 {
-		return "", basicInvalid("幂等标识过长")
+		return "", BasicInvalid("幂等标识过长")
 	}
 	ctx := r.Context()
-	project, app, actor := s.legacyProject(), s.legacyAppID(), r.Header.Get("userid")
+	project, app, actor := s.LegacyProject(), s.LegacyAppID(), r.Header.Get("userid")
 	payload, e := json.Marshal(in)
 	if e != nil {
 		return "", e
@@ -199,13 +202,13 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
 		return "", e
 	}
 	defer tx.Rollback()
-	if e = lockReleaseProject(ctx, tx, project); e != nil {
+	if e = store.LockReleaseProject(ctx, tx, project); e != nil {
 		return "", e
 	}
 	var role string
 	e = tx.QueryRowContext(ctx, "SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2", project, actor).Scan(&role)
-	if errors.Is(e, sql.ErrNoRows) || e == nil && ranks[role] < ranks["operator"] {
-		return "", &releaseError{Status: 403, Message: "需要当前环境的操作权限"}
+	if errors.Is(e, sql.ErrNoRows) || e == nil && store.RoleRanks[role] < store.RoleRanks["operator"] {
+		return "", &httpx.ReleaseError{Status: 403, Message: "需要当前环境的操作权限"}
 	}
 	if e != nil {
 		return "", e
@@ -217,7 +220,7 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
 			Scan(&prior, &priorFingerprint, &priorApp)
 		if e == nil {
 			if priorFingerprint != fingerprint || kind == "sendfile" && priorApp != app {
-				return "", releaseConflict("相同幂等标识对应不同作业")
+				return "", httpx.ReleaseConflict("相同幂等标识对应不同作业")
 			}
 			return prior, nil
 		}
@@ -225,11 +228,11 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
 			return "", e
 		}
 	}
-	operation := map[string]string{"sendfile": riskSendFile, "pushfile": riskPushFile, "runscript": riskRunScript}[kind]
-	if e = checkOperationRisk(r, tx, actor, project, operation, app); e != nil {
+	operation := map[string]string{"sendfile": approval.RiskSendFile, "pushfile": approval.RiskPushFile, "runscript": approval.RiskRunScript}[kind]
+	if e = approval.CheckOperationRisk(r, tx, actor, project, operation, app); e != nil {
 		return "", e
 	}
-	id := uid()
+	id := store.UID()
 	if _, e = tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
  VALUES($1,$2,$3,$4,'running',$5,$6,$7,$8,$9,$9,clock_timestamp(),clock_timestamp(),clock_timestamp())`, id, in.Name, app, in.Type, string(payload), in.Timeout, in.ApplyType, in.Reference, actor); e != nil {
 		return "", e
@@ -263,7 +266,7 @@ func (s *Service) startBasicJob(r *http.Request, kind string, in basicJobInput) 
 			return "", e
 		}
 		if n != 1 {
-			return "", basicInvalid("文件内容不可用")
+			return "", BasicInvalid("文件内容不可用")
 		}
 	}
 	if _, e = s.DispatchBasicJobTx(ctx, tx, project, app, actor, id, kind, in, work, in.AgentTag == 0); e != nil {
@@ -283,16 +286,16 @@ func (s *Service) basicWorkParameters(ctx context.Context, tx *sql.Tx, app, user
 	switch kind {
 	case "pushfile":
 		if !agentproto.ValidOperationPath(p.Path) {
-			return "", basicInvalid("收集文件路径无效")
+			return "", BasicInvalid("收集文件路径无效")
 		}
 		work.Path = p.Path
 	case "runscript":
-		if e := checkBasicScriptRules(ctx, tx, p.Script); e != nil {
+		if e := CheckBasicScriptRules(ctx, tx, p.Script); e != nil {
 			return "", e
 		}
 		kind := strings.ToLower(p.ScriptType)
 		if len(p.Script) == 0 || len(p.Script) > 64<<10 || kind != "shell" && kind != "sh" && kind != "python" && kind != "python3" || len(p.Parameters) > 64 {
-			return "", basicInvalid("脚本类型、内容或参数无效")
+			return "", BasicInvalid("脚本类型、内容或参数无效")
 		}
 		if len(p.Parameters) == 0 && (kind == "shell" || kind == "sh") {
 			switch strings.TrimSpace(p.Script) {
@@ -305,63 +308,63 @@ func (s *Service) basicWorkParameters(ctx context.Context, tx *sql.Tx, app, user
 		var rawStatus sql.NullString
 		e := tx.QueryRowContext(ctx, "SELECT coalesce(script_name,''), script_status, coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND lower(type)=$2 AND content=$3 ORDER BY created_date DESC NULLS LAST LIMIT 1", app, kind, p.Script).Scan(&scriptName, &rawStatus, &storedSha)
 		if errors.Is(e, sql.ErrNoRows) {
-			return "", basicInvalid("当前环境的脚本仓库未登记该脚本，请前往「运维作业 › 脚本仓库」新建并提交批准后再试")
+			return "", BasicInvalid("当前环境的脚本仓库未登记该脚本，请前往「运维作业 › 脚本仓库」新建并提交批准后再试")
 		}
 		if e != nil {
 			return "", e
 		}
 		if st := NormalizeScriptStatus(rawStatus.String); st != ScriptStatusApproved {
-			return "", basicInvalid("脚本「" + scriptName + "」当前状态为「" + ScriptStatusLabel(st) + "」，尚未批准，请前往「运维作业 › 脚本仓库」提交并完成批准后再试")
+			return "", BasicInvalid("脚本「" + scriptName + "」当前状态为「" + ScriptStatusLabel(st) + "」，尚未批准，请前往「运维作业 › 脚本仓库」提交并完成批准后再试")
 		}
-		scriptDigest := releaseHash([]byte(p.Script))
+		scriptDigest := release.ReleaseHash([]byte(p.Script))
 		if !strings.EqualFold(strings.TrimSpace(storedSha), scriptDigest) {
-			return "", basicInvalid("脚本「" + scriptName + "」内容与批准时不一致，已禁止执行，请前往「运维作业 › 脚本仓库」重新审阅并批准后再试")
+			return "", BasicInvalid("脚本「" + scriptName + "」内容与批准时不一致，已禁止执行，请前往「运维作业 › 脚本仓库」重新审阅并批准后再试")
 		}
 		work.ScriptType = kind
 		work.ScriptDigest = scriptDigest
 		work.Parameters = make(map[string]string, len(p.Parameters))
 		for _, v := range p.Parameters {
 			if len(v.Key) > 64 || !basicIdentity.MatchString(v.Key) || len(v.Value) == 0 || len(v.Value) > 2048 || strings.ContainsRune(v.Value, '\x00') {
-				return "", basicInvalid("脚本参数无效")
+				return "", BasicInvalid("脚本参数无效")
 			}
 			if _, exists := work.Parameters[v.Key]; exists {
-				return "", basicInvalid("脚本参数重复")
+				return "", BasicInvalid("脚本参数重复")
 			}
 			work.Parameters[v.Key] = v.Value
 		}
 	case "sendfile":
 		mode, e := strconv.ParseUint(p.Mode, 8, 32)
 		if e != nil || mode > 0777 || p.Replace == nil || !basicName.MatchString(p.Name) || !basicIdentity.MatchString(p.Package) || len(p.Package) > 128 || p.Group != "" && !basicIdentity.MatchString(p.Group) {
-			return "", basicInvalid("分发文件、权限或来源参数无效")
+			return "", BasicInvalid("分发文件、权限或来源参数无效")
 		}
 		var name, objectKey string
 		e = tx.QueryRowContext(ctx, "SELECT filename,storage_location FROM software_artifacts WHERE id=$1 AND artifact_type <> 'software_version' AND app_id=$2 AND lower(source)=lower($3)", p.Package, app, p.Source).Scan(&name, &objectKey)
 		if errors.Is(e, sql.ErrNoRows) {
-			return "", basicInvalid("当前环境没有登记该源文件")
+			return "", BasicInvalid("当前环境没有登记该源文件")
 		}
 		if e != nil {
 			return "", e
 		}
 		if !basicName.MatchString(name) || name != p.Name {
-			return "", basicInvalid("文件名称与登记记录不符")
+			return "", BasicInvalid("文件名称与登记记录不符")
 		}
 		dest := p.Destination
 		if strings.HasSuffix(dest, "/") {
 			dest = strings.TrimSuffix(dest, "/")
 		}
 		if dest != "" && !agentproto.ValidOperationPath(dest) {
-			return "", basicInvalid("目标目录无效")
+			return "", BasicInvalid("目标目录无效")
 		}
 		if !strings.Contains(p.Destination, ".") {
 			dest = path.Join(dest, name)
 		}
 		if !agentproto.ValidOperationPath(dest) {
-			return "", basicInvalid("目标文件路径无效")
+			return "", BasicInvalid("目标文件路径无效")
 		}
 		work.Path, work.Backup, work.Mode, work.Group = dest, *p.Replace, uint32(mode), p.Group
 		logical := "/" + strings.TrimPrefix(objectKey, "/")
 		if !agentproto.ValidOperationPath(logical) {
-			return "", basicInvalid("源存储路径无效")
+			return "", BasicInvalid("源存储路径无效")
 		}
 		var exists bool
 		if e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM software_transfer_files WHERE appid=$1 AND pathname=$2)", app, logical).Scan(&exists); e != nil {
@@ -372,34 +375,34 @@ func (s *Service) basicWorkParameters(ctx context.Context, tx *sql.Tx, app, user
 		}
 		storage := s.Storage.WithTx(tx)
 		if !storage.Configured() || storage.DefaultBucket == "" {
-			return "", basicInvalid("当前环境没有该文件内容或已登记的对象存储")
+			return "", BasicInvalid("当前环境没有该文件内容或已登记的对象存储")
 		}
 		body, n, e := storage.OpenObject(ctx, storage.DefaultBucket, strings.TrimPrefix(logical, "/"))
 		if e != nil {
-			return "", basicInvalid("环境仓库读取文件失败")
+			return "", BasicInvalid("环境仓库读取文件失败")
 		}
 		defer body.Close()
 		if e = software.SaveStream(ctx, tx, app, user, logical, body, n); e != nil {
-			return "", basicInvalid("源文件未完整读取")
+			return "", BasicInvalid("源文件未完整读取")
 		}
 		return logical, nil
 	}
 	return "", nil
 }
 
-func checkBasicScriptRules(ctx context.Context, tx *sql.Tx, script string) error {
+func CheckBasicScriptRules(ctx context.Context, tx *sql.Tx, script string) error {
 	_, err := basicScriptRuleDigest(ctx, tx, &script)
 	return err
 }
 
 func basicScriptRuleDigest(ctx context.Context, tx *sql.Tx, script *string) (string, error) {
-	rules, err := ReadScriptRules(ctx, tx)
+	rules, err := exec.ReadScriptRules(ctx, tx)
 	if err != nil {
 		return "", err
 	}
 	digest, err := rules.Check(script)
 	if err != nil {
-		return "", basicInvalid(err.Error())
+		return "", BasicInvalid(err.Error())
 	}
 	return digest, nil
 }
@@ -412,7 +415,7 @@ type basicTargetPlan struct {
 	saltOp                              basicSaltOpPlan
 }
 
-func resolveBasicNativeTargets(ctx context.Context, tx *sql.Tx, project string, servers []basicServer, allowSalt bool) ([]basicTargetPlan, error) {
+func ResolveBasicNativeTargets(ctx context.Context, tx *sql.Tx, project string, servers []basicServer, allowSalt bool) ([]basicTargetPlan, error) {
 	input := make([]exec.Target, len(servers))
 	for i, server := range servers {
 		input[i] = exec.Target{
@@ -424,10 +427,10 @@ func resolveBasicNativeTargets(ctx context.Context, tx *sql.Tx, project string, 
 	resolved, err := exec.ResolveHostChannelsTx(ctx, tx, project, input, allowSalt)
 	if err != nil {
 		if errors.Is(err, exec.ErrHostRetired) {
-			return nil, basicInvalid("目标主机已退役，不能作为运维作业或部署目标")
+			return nil, BasicInvalid("目标主机已退役，不能作为运维作业或部署目标")
 		}
 		if errors.Is(err, exec.ErrHostUnregistered) {
-			return nil, basicInvalid("目标主机未唯一登记在当前环境")
+			return nil, BasicInvalid("目标主机未唯一登记在当前环境")
 		}
 		return nil, err
 	}
@@ -463,7 +466,7 @@ func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, a
 	if in.Mode != nil {
 		mode = *in.Mode
 	}
-	parent := uid()
+	parent := store.UID()
 	createTask := func(id, previous, taskType, state string, order int) error {
 		_, e := tx.ExecContext(ctx, `INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,parent_oid,timeout_second,created_date)
  VALUES($1,$2,$3,$4,$5,nullif($6,''),$7,clock_timestamp())`, id, job, state, taskType, order, previous, in.Timeout)
@@ -476,7 +479,7 @@ func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, a
 	order := 0
 	for i, server := range in.Servers {
 		if i == 0 || mode == 1 {
-			next := uid()
+			next := store.UID()
 			order += i + 1
 			if err := createTask(next, parent, in.Type, "new", order); err != nil {
 				return nil, err
@@ -493,7 +496,7 @@ func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, a
 			},
 		}
 	}
-	if e := createTask(uid(), parent, "end", "new", order+1); e != nil {
+	if e := createTask(store.UID(), parent, "end", "new", order+1); e != nil {
 		return nil, e
 	}
 
@@ -501,10 +504,10 @@ func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, a
 		Resolve: func(ctx context.Context, tx *sql.Tx, tgts []exec.Target, w exec.Work) ([]exec.Target, error) {
 			resolved, err := exec.ResolveHostChannelsTx(ctx, tx, w.Environment, tgts, w.AllowSalt)
 			if errors.Is(err, exec.ErrHostRetired) {
-				return nil, basicInvalid("目标主机已退役，不能作为运维作业或部署目标")
+				return nil, BasicInvalid("目标主机已退役，不能作为运维作业或部署目标")
 			}
 			if errors.Is(err, exec.ErrHostUnregistered) {
-				return nil, basicInvalid("目标主机未唯一登记在当前环境")
+				return nil, BasicInvalid("目标主机未唯一登记在当前环境")
 			}
 			return resolved, err
 		},
@@ -521,7 +524,7 @@ func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, a
 				if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)", taskID, tgt.HostName); err != nil {
 					return nil, err
 				}
-				targetID := uid()
+				targetID := store.UID()
 				if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets
  (id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued','agent')`, targetID, w.ID, taskID, tgt.NodeID, tgt.HostName, tgt.Address, tgt.NodeEnvironment, tgt.CredentialHash, ord); err != nil {
@@ -549,11 +552,11 @@ func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, a
 				}
 			}
 			if kind == "sendfile" {
-				if err := s.resolveBasicSaltTargets(ctx, tx, w.Actor, w.ID, work, plans); err != nil {
+				if err := s.ResolveBasicSaltTargets(ctx, tx, w.Actor, w.ID, work, plans); err != nil {
 					return nil, err
 				}
 			} else {
-				if err := s.resolveBasicSaltOps(ctx, tx, w.Actor, kind, work, plans); err != nil {
+				if err := s.ResolveBasicSaltOps(ctx, tx, w.Actor, kind, work, plans); err != nil {
 					return nil, err
 				}
 			}
@@ -564,7 +567,7 @@ func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, a
 				if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)", taskID, tgt.HostName); err != nil {
 					return nil, err
 				}
-				targetID := uid()
+				targetID := store.UID()
 				if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets
  (id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
  VALUES($1,$2,$3,NULL,$4,$5,$6,NULL,$7,'queued','salt')`, targetID, w.ID, taskID, tgt.HostName, tgt.Address, tgt.NodeEnvironment, ord); err != nil {
@@ -620,16 +623,16 @@ func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, a
 	return router.DispatchTx(ctx, tx, targets, execWork)
 }
 
-func insertBasicTargets(ctx context.Context, tx *sql.Tx, project, job string, in basicJobInput) error {
-	targets, err := resolveBasicNativeTargets(ctx, tx, project, in.Servers, false)
+func InsertBasicTargets(ctx context.Context, tx *sql.Tx, project, job string, in basicJobInput) error {
+	targets, err := ResolveBasicNativeTargets(ctx, tx, project, in.Servers, false)
 	if err != nil {
 		return err
 	}
-	return insertResolvedBasicTargets(ctx, tx, job, "", in, targets)
+	return InsertResolvedBasicTargets(ctx, tx, job, "", in, targets)
 }
 
-func insertResolvedBasicTargets(ctx context.Context, tx *sql.Tx, job, kind string, in basicJobInput, targets []basicTargetPlan) error {
-	parent := uid()
+func InsertResolvedBasicTargets(ctx context.Context, tx *sql.Tx, job, kind string, in basicJobInput, targets []basicTargetPlan) error {
+	parent := store.UID()
 	create := func(id, previous, kind, state string, order int) error {
 		_, e := tx.ExecContext(ctx, `INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,parent_oid,timeout_second,created_date)
  VALUES($1,$2,$3,$4,$5,nullif($6,''),$7,clock_timestamp())`, id, job, state, kind, order, previous, in.Timeout)
@@ -641,7 +644,7 @@ func insertResolvedBasicTargets(ctx context.Context, tx *sql.Tx, job, kind strin
 	order := 0
 	for i, target := range targets {
 		if i == 0 || *in.Mode == 1 {
-			next := uid()
+			next := store.UID()
 			order += i + 1
 			if err := create(next, parent, in.Type, "new", order); err != nil {
 				return err
@@ -652,7 +655,7 @@ func insertResolvedBasicTargets(ctx context.Context, tx *sql.Tx, job, kind strin
 		if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)", parent, server.HostName); err != nil {
 			return err
 		}
-		targetID := uid()
+		targetID := store.UID()
 		var node, credential any
 		if target.transport == "agent" {
 			node, credential = target.nodeID, target.credentialHash
@@ -674,7 +677,7 @@ func insertResolvedBasicTargets(ctx context.Context, tx *sql.Tx, job, kind strin
 			}
 		}
 	}
-	return create(uid(), parent, "end", "new", order+1)
+	return create(store.UID(), parent, "end", "new", order+1)
 }
 
 // QueueSaltServiceCheckScriptTx enqueues a script-type node service check for
@@ -691,7 +694,7 @@ func (s *Service) QueueSaltServiceCheckScriptTx(ctx context.Context, tx *sql.Tx,
 			transport:   string(exec.ChannelSalt),
 		}
 	}
-	if err := s.resolveBasicSaltOps(ctx, tx, actor, "runscript", work, plans); err != nil {
+	if err := s.ResolveBasicSaltOps(ctx, tx, actor, "runscript", work, plans); err != nil {
 		return nil, err
 	}
 	mode := 0
@@ -718,7 +721,7 @@ func (s *Service) QueueSaltServiceCheckScriptTx(ctx context.Context, tx *sql.Tx,
  VALUES($1,'runscript',$2,$3,$4::jsonb,clock_timestamp()+make_interval(secs=>$5::double precision))`, jobID, actor, fingerprint, string(paramsRaw), work.Timeout); err != nil {
 		return nil, err
 	}
-	if err := insertResolvedBasicTargets(ctx, tx, jobID, "runscript", in, plans); err != nil {
+	if err := InsertResolvedBasicTargets(ctx, tx, jobID, "runscript", in, plans); err != nil {
 		return nil, err
 	}
 	receipts := make([]exec.Receipt, len(targets))

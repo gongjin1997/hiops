@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/httpx"
 	"hiops/internal/node"
 	"hiops/internal/node/salt"
+	"hiops/internal/node/saltjob"
 )
 
 func (s *Service) currentFoundationFile(ctx context.Context, w foundationSaltWork) (node.RegisteredSaltFile, error) {
@@ -26,7 +28,7 @@ func (s *Service) foundationSaltBackup(ctx context.Context, w foundationSaltWork
 	if err != nil {
 		return err
 	}
-	backend := s.registeredSalt()
+	backend := s.Node.RegisteredSalt()
 	probe, stop := context.WithTimeout(ctx, 24*time.Second)
 	defer stop()
 	exists, err := backend.RegisteredFileExists(probe, file.SaltTarget, w.destination)
@@ -39,16 +41,16 @@ func (s *Service) foundationSaltBackup(ctx context.Context, w foundationSaltWork
 			var row node.SaltBackupReceipt
 			storeErr = s.withFoundationSalt(c, w, func(tx *sql.Tx, current node.RegisteredSaltFile) error {
 				var err error
-				row, err = reserveSaltBackupRow(c, tx, w.app, w.actor, current, w.destination, w.backup.String, digest, w.id)
+				row, err = saltjob.ReserveSaltBackupRow(c, tx, w.app, w.actor, current, w.destination, w.backup.String, digest, w.id)
 				return err
 			})
 			return row, storeErr
 		}
-		out, err := s.runRegisteredBackup(probe, backend, file, w.destination, w.backup.String, false, reserve)
+		out, err := s.Node.RunRegisteredBackup(probe, backend, file, w.destination, w.backup.String, false, reserve)
 		// Only an upstream failure is a best-effort Foundation backup. A
 		// revoked authority, expired claim or unavailable store cannot trigger the next step.
 		if storeErr != nil {
-			var problem *releaseError
+			var problem *httpx.ReleaseError
 			if !errors.As(storeErr, &problem) || problem.Status != 409 {
 				return storeErr
 			}
@@ -71,12 +73,12 @@ func (s *Service) foundationSaltBackup(ctx context.Context, w foundationSaltWork
 	})
 }
 
-func (s *Service) foundationSaltDelivery(ctx context.Context, w foundationSaltWork) error {
+func (s *Service) FoundationSaltDelivery(ctx context.Context, w foundationSaltWork) error {
 	return s.withFoundationSalt(ctx, w, func(tx *sql.Tx, current node.RegisteredSaltFile) error {
 		if w.child == "" {
 			// Persist the platform JID and its parent link together before
 			// the existing delivery worker can observe this submission.
-			child, err := enqueueSaltFile(ctx, tx, w.app, w.actor,
+			child, err := saltjob.EnqueueSaltFile(ctx, tx, w.app, w.actor,
 				node.NewSaltFileDispatch(w.source, w.destination, "", true), []node.RegisteredSaltFile{current})
 			if err != nil {
 				return err
@@ -117,7 +119,7 @@ func (s *Service) foundationSaltAttributes(ctx context.Context, w foundationSalt
 	if err != nil {
 		return err
 	}
-	backend := s.registeredSalt()
+	backend := s.Node.RegisteredSalt()
 	inspect := func() (salt.SaltFileAttributes, error) {
 		return backend.InspectRegisteredFileAttributes(ctx, file.SaltTarget, w.destination, w.digest)
 	}
@@ -163,7 +165,7 @@ func (s *Service) foundationSaltAttributes(ctx context.Context, w foundationSalt
 			})
 		}
 		result, err := backend.ApplyRegisteredFileAttributes(ctx, file.SaltTarget, w.destination, w.digest, request, before)
-		var denied *releaseError
+		var denied *httpx.ReleaseError
 		if errors.As(err, &denied) || errors.Is(err, errFoundationSaltClaimLost) {
 			return err
 		}
