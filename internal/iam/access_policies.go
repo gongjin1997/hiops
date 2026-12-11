@@ -13,7 +13,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/lib/pq"
+	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
+	"hiops/internal/store"
 )
 
 //go:embed access_policies.sql
@@ -45,10 +48,10 @@ func policyRoutes() []policyOperation {
 
 // The native settings URL pins an explicit environment even when another tab changes
 // the session selection. The published business URL uses the selected environment.
-func (s *Service) registerAccessPolicies(m *http.ServeMux, native bool) {
+func (s *Service) RegisterAccessPolicies(m *http.ServeMux, native bool) {
 	for _, op := range policyRoutes() {
 		handler := func(w http.ResponseWriter, r *http.Request) {
-			a, ok := s.actor(w, r)
+			a, ok := s.Actor(w, r)
 			if !ok {
 				return
 			}
@@ -69,33 +72,33 @@ func (s *Service) registerAccessPolicies(m *http.ServeMux, native bool) {
 			}
 			tx, err := s.DB.BeginTx(r.Context(), opts)
 			if err != nil {
-				internalError(w, err)
+				httpx.InternalError(w, err)
 				return
 			}
 			defer tx.Rollback()
 			admin := a.IsAdmin
 			if op.write {
-				_, admin, err = lockLocalSession(r, tx, a.ID, false)
+				_, admin, err = LockLocalSession(r, tx, a.ID, false)
 				if err == nil {
-					err = lockReleaseProject(r.Context(), tx, env)
+					err = store.LockReleaseProject(r.Context(), tx, env)
 				}
 			}
 			var allowed bool
 			if err == nil {
-				err = tx.QueryRowContext(r.Context(), environmentAdministration, env, a.ID, admin).Scan(&allowed)
+				err = tx.QueryRowContext(r.Context(), store.EnvironmentAdministrationQuery, env, a.ID, admin).Scan(&allowed)
 			}
 			if err != nil {
-				changeHTTP(w, err)
+				httpx.ChangeHTTP(w, err)
 				return
 			}
 			if !allowed {
-				fail(w, 403, "需要该环境的管理权限")
+				httpx.Fail(w, 403, "需要该环境的管理权限")
 				return
 			}
 			req := policyRequest{r.Context(), tx, env, a.ID, in, r}
 			out, err := op.run(req)
 			if err == nil && op.write {
-				err = audit(r.Context(), tx, env, a.ID, "system.policy."+op.method, op.route+" "+portalText(out, "id"))
+				err = auditpkg.Record(r.Context(), tx, env, a.ID, "system.policy."+op.method, op.route+" "+portalText(out, "id"))
 			}
 			if err == nil {
 				err = tx.Commit()
@@ -103,14 +106,14 @@ func (s *Service) registerAccessPolicies(m *http.ServeMux, native bool) {
 			portalBusinessResponse(w, out, policyBusinessError(err))
 		}
 		if native {
-			platformPerm := PermSystemEnvironmentRead
+			platformPerm := perm.PermSystemEnvironmentRead
 			if op.write {
-				platformPerm = PermSystemEnvironmentWrite
+				platformPerm = perm.PermSystemEnvironmentWrite
 			}
 			s.registerDeclared(m, httpx.RouteSpec{
 				Method:             op.method,
 				Pattern:            "/system/environments/{env}/policies/" + op.route,
-				Permission:         PermEnvPolicyWrite,
+				Permission:         perm.PermEnvPolicyWrite,
 				PlatformPermission: platformPerm,
 				Scope:              httpx.ScopeEnvironment,
 				EnvParam:           "env",
@@ -125,28 +128,28 @@ func policyBusinessError(err error) error {
 	if errors.As(err, &pg) {
 		switch pg.Code {
 		case "23505":
-			return policyError("编码、名称或授权关系已存在")
+			return PolicyError("编码、名称或授权关系已存在")
 		case "23503":
-			return policyError("引用的记录不存在或仍在使用")
+			return PolicyError("引用的记录不存在或仍在使用")
 		case "22001", "22P02", "22003":
-			return policyError("字段格式或长度不符合要求")
+			return PolicyError("字段格式或长度不符合要求")
 		}
 	}
 	return err
 }
-func policyError(message string) error        { return &releaseError{Status: 422, Message: message} }
+func PolicyError(message string) error        { return &httpx.ReleaseError{Status: 422, Message: message} }
 func (p policyRequest) str(key string) string { return strings.TrimSpace(portalText(p.in, key)) }
 func (p policyRequest) number(keys ...string) (int64, error) {
 	for _, key := range keys {
 		if val := p.str(key); val != "" {
 			n, err := strconv.ParseInt(val, 10, 64)
 			if err != nil || n <= 0 {
-				return 0, policyError("编号无效")
+				return 0, PolicyError("编号无效")
 			}
 			return n, nil
 		}
 	}
-	return 0, policyError("缺少编号")
+	return 0, PolicyError("缺少编号")
 }
 func (p policyRequest) body() json.RawMessage { b, _ := json.Marshal(p.in); return b }
 func (p policyRequest) page(query string, args ...any) (portalInput, error) {
@@ -159,11 +162,11 @@ func (p policyRequest) page(query string, args ...any) (portalInput, error) {
 		return nil, err
 	}
 	pos := len(args) + 1
-	rows, err := projectRows(p.ctx, p.tx, query+" LIMIT $"+strconv.Itoa(pos)+" OFFSET $"+strconv.Itoa(pos+1), append(args, size, (page-1)*size)...)
+	rows, err := store.ProjectRows(p.ctx, p.tx, query+" LIMIT $"+strconv.Itoa(pos)+" OFFSET $"+strconv.Itoa(pos+1), append(args, size, (page-1)*size)...)
 	return portalInput{"status": "0000", "list": rows, "total": total, "pageNum": page, "pageSize": size}, err
 }
 func (p policyRequest) record(query string, args ...any) (portalInput, error) {
-	rows, err := projectRows(p.ctx, p.tx, query, args...)
+	rows, err := store.ProjectRows(p.ctx, p.tx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -187,11 +190,11 @@ var accessCode = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,31}$`)
 
 func validateAccessLabel(code, name string) error {
 	if !accessCode.MatchString(code) || name == "" || utf8.RuneCountInString(name) > 32 {
-		return policyError("编码或名称无效")
+		return PolicyError("编码或名称无效")
 	}
 	switch strings.ToLower(code) {
 	case "admin", "default", "administrator", "operator", "viewer", "common.default.search", "common.admin.operate":
-		return policyError("该编码由系统管理")
+		return PolicyError("该编码由系统管理")
 	}
 	return nil
 }
@@ -213,7 +216,7 @@ func (p policyRequest) role() (portalInput, error) {
 		return p.applied(res, e, id)
 	}
 	if def := p.str("isDefault"); (def != "" && def != "0" && def != "false") || p.str("iamRole") != "" {
-		return nil, policyError("请在系统管理中明确授予成员权限")
+		return nil, PolicyError("请在系统管理中明确授予成员权限")
 	}
 	code, name := p.str("roleCode"), p.str("roleName")
 	if method == "POST" {
@@ -224,7 +227,7 @@ func (p policyRequest) role() (portalInput, error) {
  VALUES($1,$2,$3,coalesce($4::jsonb->>'description',''),coalesce(($4::jsonb->>'enabled')::boolean,true),$5,$5) RETURNING id`, p.env, code, name, p.body(), p.actor).Scan(&id)
 	} else if err == nil {
 		if _, ok := p.in["roleName"]; ok && (name == "" || utf8.RuneCountInString(name) > 32) {
-			return nil, policyError("权限组名称无效")
+			return nil, PolicyError("权限组名称无效")
 		}
 		err = p.tx.QueryRowContext(p.ctx, `UPDATE iam_policy_roles SET name=coalesce($3::jsonb->>'roleName',name),description=coalesce($3::jsonb->>'description',description),
  enabled=coalesce(($3::jsonb->>'enabled')::boolean,enabled),updater=$4,updated=now() WHERE env=$1 AND id=$2 AND ($5='' OR code=$5) RETURNING id`, p.env, id, p.body(), p.actor, code).Scan(&id)

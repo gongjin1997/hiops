@@ -15,6 +15,8 @@ import (
 	"hiops/internal/flow"
 	"hiops/internal/gateway"
 	"hiops/internal/iam"
+	"hiops/internal/iam/menu"
+	"hiops/internal/iam/token"
 	"hiops/internal/node"
 	"hiops/internal/node/salt"
 	"hiops/internal/observe"
@@ -91,7 +93,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 24, Name: "运行时规则及路由登记", DDL: gateway.ManageSchema, PerEnvironment: true},
 		{Version: 25, Name: "主数据投递目的地", DDL: configcenter.DestinationSchema, PerEnvironment: true},
 		{Version: 26, Name: "IAM 登录与应用标识", DDL: iam.LegacyPortalIdentitySchema, PerEnvironment: false},
-		{Version: 27, Name: "门户角色与栏目", DDL: iam.MenuSchema + "\nALTER TABLE sessions ADD COLUMN portal_role text;", PerEnvironment: false},
+		{Version: 27, Name: "门户角色与栏目", DDL: menu.MenuSchema + "\nALTER TABLE sessions ADD COLUMN portal_role text;", PerEnvironment: false},
 		{Version: 28, Name: "交付准备与服务执行记录", DDL: delivery.PreparationSchema, PerEnvironment: true},
 		{Version: 29, Name: "门户作业与统计数据", DDL: ops.DashboardSchema, PerEnvironment: true},
 		{Version: 31, Name: "交付服务规格索引", DDL: delivery.SpecificationSchema, PerEnvironment: true},
@@ -156,7 +158,7 @@ func schemaMigrations() []schemaMigration {
 		{Version: 104, Name: "环境接口调用规则与加密凭据存储", DDL: apicall.APICallRuleSchema, PerEnvironment: true},
 		{Version: 105, Name: "统一 IAM 角色、用户组、绑定、收窄策略与菜单配置", DDL: iam.AuthorizationSchema, PerEnvironment: false},
 		{Version: 106, Name: "认证增强（密码历史、失败锁定、TOTP 双因素、会话安全与可选 SSO）", DDL: iam.AuthSecuritySchema, PerEnvironment: false},
-		{Version: 107, Name: "个人访问令牌与服务账号", DDL: iam.TokensSchema, PerEnvironment: false},
+		{Version: 107, Name: "个人访问令牌与服务账号", DDL: token.TokensSchema, PerEnvironment: false},
 		{Version: 108, Name: "统一审批中心策略与通知渠道", DDL: approval.CenterSchema, PerEnvironment: false},
 		{Version: 109, Name: "主机资产唯一身份与节点退役关联", DDL: cmdb.HostAggregationControlSchema, PerEnvironment: false},
 		{Version: 110, Name: "删除基础数据至资产推送队列", DDL: cmdb.HostAggregationEnvSchema, PerEnvironment: true},

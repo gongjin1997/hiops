@@ -16,7 +16,8 @@ import (
 
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
+
+	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 )
 
@@ -1148,12 +1149,12 @@ type HostReqView struct {
 
 func (s *NativeService) registerHostAssetRoutes(m *http.ServeMux) {
 	const p = "/environments/{project}/hosts"
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: iam.PermCMDBAssetRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleListHosts)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p, Permission: iam.PermCMDBAssetWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleCreateHost)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{hostId}", Permission: iam.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId"}, s.handleGetHost)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/{hostId}/lifecycle", Permission: iam.PermCMDBAssetWrite, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId"}, s.handleHostLifecycle)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{hostId}/requests", Permission: iam.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId"}, s.handleListHostRequests)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/{hostId}/requests", Permission: iam.PermCMDBRequestCreate, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId"}, s.handleCreateHostRequest)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleListHosts)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p, Permission: perm.PermCMDBAssetWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleCreateHost)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{hostId}", Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId"}, s.handleGetHost)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/{hostId}/lifecycle", Permission: perm.PermCMDBAssetWrite, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId"}, s.handleHostLifecycle)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{hostId}/requests", Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId"}, s.handleListHostRequests)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/{hostId}/requests", Permission: perm.PermCMDBRequestCreate, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId"}, s.handleCreateHostRequest)
 }
 
 func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app string, envQ reader, hosts []doc) ([]HostAssetView, error) {

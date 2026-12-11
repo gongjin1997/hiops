@@ -15,8 +15,9 @@ import (
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
+
 	"hiops/internal/iam/ldap"
+	iampassword "hiops/internal/iam/password"
 	"hiops/internal/keyring"
 	"hiops/internal/keyring/rotate"
 	"hiops/internal/node/salt"
@@ -1378,7 +1379,7 @@ func TestP413MigrationsV132AndV133FreshReplayUpgradeAndStagedPurge(t *testing.T)
 		_ = tx.Rollback()
 		t.Fatalf("apply migrations up to v131: %v", err)
 	}
-	adminHash, err := iam.HashAccountPassword(testEnvironmentPassword)
+	adminHash, err := iampassword.Hash(testEnvironmentPassword)
 	if err != nil {
 		_ = tx.Rollback()
 		t.Fatal(err)

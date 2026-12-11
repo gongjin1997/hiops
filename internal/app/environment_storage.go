@@ -16,7 +16,8 @@ import (
 	"hiops/internal/delivery"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
+
+	"hiops/internal/iam/menu"
 	"hiops/internal/objectstore"
 	"hiops/internal/software"
 	"hiops/internal/store"
@@ -76,7 +77,7 @@ func (s *Server) serveLegacyEnvironment(w http.ResponseWriter, r *http.Request, 
 			fail(w, 403, "此页面的环境已不可访问，请重新选择环境")
 			return
 		}
-		if a.IsAdmin && strings.HasPrefix(r.URL.Path, iam.MenuPrefix) {
+		if a.IsAdmin && strings.HasPrefix(r.URL.Path, menu.MenuPrefix) {
 			installed.ServeHTTP(w, r)
 			return
 		}

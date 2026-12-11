@@ -2,6 +2,7 @@ package iam
 
 import (
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 	"net/http"
 	"strings"
 )
@@ -62,30 +63,30 @@ type legacyPortalApp struct {
 	LastUpdatedDate int64              `json:"lastUpdatedDate,omitempty"`
 }
 
-func legacyPortalUserView(actor Actor, session string) legacyPortalUser {
+func legacyPortalUserView(actor httpx.Actor, session string) legacyPortalUser {
 	role := legacyPortalRole{"COMMON", "user"}
 	if actor.IsAdmin {
 		role = legacyPortalRole{"ADMIN", "admin"}
 	}
 	return legacyPortalUser{
 		ID: actor.ID, OID: actor.ID, Code: actor.Username, Name: actor.Username, Alias: actor.Name,
-		SID: strings.ToUpper(tokenDigest("hiops-portal-sid\x00" + session)[:32]), EnterpriseID: legacyPortalEnterpriseID,
+		SID: strings.ToUpper(store.TokenDigest("hiops-portal-sid\x00" + session)[:32]), EnterpriseID: legacyPortalEnterpriseID,
 		LoginType: "foundation", Roles: []legacyPortalRole{role},
 	}
 }
 
-func (s *Service) legacyPortalCurrentUser(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+func (s *Service) LegacyPortalCurrentUser(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.Actor(w, r)
 	if !ok {
 		return
 	}
-	cookie, _ := r.Cookie(sessionCookieName)
+	cookie, _ := r.Cookie(httpx.SessionCookieName)
 	user := legacyPortalUserView(actor, cookie.Value)
-	writeJSON(w, 200, user)
+	httpx.WriteJSON(w, 200, user)
 }
 
-func (s *Service) legacyPortalApps(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+func (s *Service) LegacyPortalApps(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.Actor(w, r)
 	if !ok {
 		return
 	}
@@ -102,7 +103,7 @@ ORDER BY name, id`
 	binding := s.LegacyProject()
 	rows, err := s.DB.QueryContext(r.Context(), query, actor.ID, binding, s.LegacyAppID(), r.URL.Query().Get("appKey"))
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -111,7 +112,7 @@ ORDER BY name, id`
 		var app legacyPortalApp
 		var project, role string
 		if err = rows.Scan(&project, &app.Name, &app.ID, &role, &app.OID); err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 		app.Status = 1
@@ -128,8 +129,8 @@ ORDER BY name, id`
 		apps = append(apps, app)
 	}
 	if err = rows.Err(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, apps)
+	httpx.WriteJSON(w, http.StatusOK, apps)
 }

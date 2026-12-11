@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/httpx"
 	"hiops/internal/store"
 	"net/http"
 	"strconv"
@@ -20,9 +21,9 @@ CREATE FUNCTION ` + store.LegacyTablePrefix + `account_number() RETURNS trigger 
  INSERT INTO ` + store.LegacyTablePrefix + `account_directory(user_id) VALUES(NEW.id); RETURN NEW; END $$;
 CREATE TRIGGER give_` + store.LegacyTablePrefix + `account_number AFTER INSERT ON users FOR EACH ROW EXECUTE FUNCTION ` + store.LegacyTablePrefix + `account_number();`
 
-func (s *Service) registerAccountDirectory(mux *http.ServeMux) {
+func (s *Service) RegisterAccountDirectory(mux *http.ServeMux) {
 	for _, method := range []string{"GET", "POST", "PUT", "DELETE"} {
-		mux.HandleFunc(method+" "+s.OriginalSystemPrefix+"/usermanager", s.accountDirectory)
+		mux.HandleFunc(method+" "+s.OriginalSystemPrefix+"/usermanager", s.AccountDirectory)
 	}
 }
 
@@ -43,7 +44,7 @@ func readPortalInput(w http.ResponseWriter, r *http.Request) (portalInput, bool)
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20))
 	d.UseNumber()
 	if err := d.Decode(&in); err != nil || in == nil {
-		fail(w, 400, "请求体格式错误")
+		httpx.Fail(w, 400, "请求体格式错误")
 		return nil, false
 	}
 	return in, true
@@ -54,7 +55,7 @@ func portalPaging(r *http.Request) (int64, int64, error) {
 		if raw := r.URL.Query().Get(k); raw != "" {
 			n, e := strconv.ParseInt(raw, 10, 32)
 			if e != nil || n < 1 {
-				return 0, 0, &releaseError{Status: 422, Message: "分页参数错误"}
+				return 0, 0, &httpx.ReleaseError{Status: 422, Message: "分页参数错误"}
 			}
 			*item = n
 		}
@@ -64,22 +65,22 @@ func portalPaging(r *http.Request) (int64, int64, error) {
 func portalBusinessResponse(w http.ResponseWriter, out any, err error) {
 	w.Header().Set("Cache-Control", "no-store")
 	if err == nil {
-		writeJSON(w, 200, out)
+		httpx.WriteJSON(w, 200, out)
 		return
 	}
-	var app *releaseError
+	var app *httpx.ReleaseError
 	if errors.As(err, &app) {
-		writeJSON(w, 200, portalInput{"status": "1001", "message": app.Error()})
+		httpx.WriteJSON(w, 200, portalInput{"status": "1001", "message": app.Error()})
 		return
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		writeJSON(w, 200, portalInput{"status": "1001", "message": "记录不存在"})
+		httpx.WriteJSON(w, 200, portalInput{"status": "1001", "message": "记录不存在"})
 		return
 	}
-	internalError(w, err)
+	httpx.InternalError(w, err)
 }
-func (s *Service) accountDirectory(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.accountAdmin(w, r)
+func (s *Service) AccountDirectory(w http.ResponseWriter, r *http.Request) {
+	a, ok := s.AccountAdmin(w, r)
 	if !ok {
 		return
 	}
@@ -92,9 +93,9 @@ func (s *Service) accountDirectory(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	tx, err := s.accountTransaction(r, a)
+	tx, err := s.AccountTransaction(r, a)
 	if err != nil {
-		changeHTTP(w, err)
+		httpx.ChangeHTTP(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -146,17 +147,17 @@ func accountDirectoryKey(in portalInput) (string, string) {
 	}
 	return "", ""
 }
-func (s *Service) changeDirectoryAccount(tx *sql.Tx, r *http.Request, actor Actor, in portalInput) (portalInput, error) {
+func (s *Service) changeDirectoryAccount(tx *sql.Tx, r *http.Request, actor httpx.Actor, in portalInput) (portalInput, error) {
 	ctx := r.Context()
 	out := portalInput{"status": "0000"}
 	var id string
 	name, username := portalText(in, "name"), strings.ToLower(portalText(in, "w3Account"))
 	department, desc := portalText(in, "department"), portalText(in, "description")
 	if utf8.RuneCountInString(department) > 32 || utf8.RuneCountInString(desc) > 50 {
-		return nil, &releaseError{Status: 422, Message: "部门或说明过长"}
+		return nil, &httpx.ReleaseError{Status: 422, Message: "部门或说明过长"}
 	}
 	if r.Method == "POST" {
-		issued, err := provisionLocalAccount(ctx, tx, actor.ID, username, name, false)
+		issued, err := ProvisionLocalAccount(ctx, tx, actor.ID, username, name, false)
 		if err != nil {
 			return nil, err
 		}
@@ -166,7 +167,7 @@ func (s *Service) changeDirectoryAccount(tx *sql.Tx, r *http.Request, actor Acto
 	} else {
 		field, key := accountDirectoryKey(in)
 		if key == "" {
-			return nil, &releaseError{Status: 422, Message: "缺少账号标识"}
+			return nil, &httpx.ReleaseError{Status: 422, Message: "缺少账号标识"}
 		}
 		a, err := readAccount(tx.QueryRowContext(ctx, "SELECT u.id,u.username,u.name,u.is_admin,u.account_status"+directorySource+" AND "+field+"=$1 FOR NO KEY UPDATE OF u", key))
 		if err != nil {
@@ -174,7 +175,7 @@ func (s *Service) changeDirectoryAccount(tx *sql.Tx, r *http.Request, actor Acto
 		}
 		id = a.ID
 		if username != "" && username != a.Username {
-			return nil, &releaseError{Status: 422, Message: "登录名不可修改"}
+			return nil, &httpx.ReleaseError{Status: 422, Message: "登录名不可修改"}
 		}
 		update := &accountUpdate{}
 		if r.Method == "DELETE" {
@@ -190,7 +191,7 @@ func (s *Service) changeDirectoryAccount(tx *sql.Tx, r *http.Request, actor Acto
 		}
 		_, action, err := updateLocalAccount(ctx, tx, actor.ID, a, update)
 		if err == nil {
-			err = accountEvent(ctx, tx, actor.ID, id, action)
+			err = AccountEvent(ctx, tx, actor.ID, id, action)
 		}
 		if err != nil {
 			return nil, err

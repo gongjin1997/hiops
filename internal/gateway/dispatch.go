@@ -19,7 +19,8 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
+
+	"hiops/internal/iam/perm"
 	"hiops/internal/outbound"
 )
 
@@ -176,7 +177,7 @@ func (d dispatcher) serve(w http.ResponseWriter, r *http.Request, mode string) {
 			if mode != "checkOut" {
 				callerType := dispatchCallerType(r)
 				appToRecord := r.Header.Get("appid")
-				if callerType == iam.SubjectServiceAccount {
+				if callerType == perm.SubjectServiceAccount {
 					appToRecord = ""
 				}
 				if e = NewStore(d.db).beginRequestInfo(r.Context(), id, r.PathValue("project"), appToRecord, callerType, r.Header.Get("userid"), call.id, call.ruleName, call.method, reqPath, start); e != nil {
@@ -540,10 +541,10 @@ ORDER BY id LIMIT 1`, rule.RouterID).Scan(&prefix, &domain)
 }
 
 func dispatchCallerType(r *http.Request) string {
-	if r.Header.Get("X-HiOPS-Subject-Type") == iam.SubjectServiceAccount {
-		return iam.SubjectServiceAccount
+	if r.Header.Get("X-HiOPS-Subject-Type") == perm.SubjectServiceAccount {
+		return perm.SubjectServiceAccount
 	}
-	return iam.SubjectUser
+	return perm.SubjectUser
 }
 
 func (d dispatcher) rule(r *http.Request, key string) (resolvedRule, string, error) {
@@ -585,7 +586,7 @@ ORDER BY (app_id = $2) DESC NULLS LAST, id LIMIT 1`
 	_ = json.Unmarshal(authAppsRaw, &row.AuthAppIDs)
 	_ = json.Unmarshal(authSAsRaw, &row.AuthServiceAccounts)
 	actor := httpx.Actor{ID: userID}
-	if callerType == iam.SubjectServiceAccount && saName != "" {
+	if callerType == perm.SubjectServiceAccount && saName != "" {
 		actor.Username = "sa:" + saName
 	}
 	if err := authorizeExternalCaller(row, callerType, actor, appID, claimedCallerApp); err != nil {
@@ -623,7 +624,7 @@ func (d dispatcher) record(r *http.Request, call dispatchRequest, id string, sta
 	defer cancel()
 	callerType := dispatchCallerType(r)
 	appToRecord := r.Header.Get("appid")
-	if callerType == iam.SubjectServiceAccount {
+	if callerType == perm.SubjectServiceAccount {
 		appToRecord = ""
 	}
 	for {

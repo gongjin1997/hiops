@@ -25,7 +25,7 @@ const (
 	BusinessEnvironmentKey              = businessEnvironmentKey
 
 	maxConfigurationBytes     = release.MaxConfigurationBytes
-	sessionCookieName         = iam.SessionCookieName
+	sessionCookieName         = httpx.SessionCookieName
 	activeLocalAccount        = iam.ActiveLocalAccount
 	stackConfigSourceRead     = iam.StackConfigSourceRead
 	environmentAdministration = store.EnvironmentAdministrationQuery

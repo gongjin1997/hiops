@@ -48,7 +48,7 @@ const (
 	testNativeAPI                    = httpx.LegacyPrefix + "/api/v1"
 	testSystemEnvironments           = testNativeAPI + "/system/environments"
 	testEnvironmentPassword          = "Isolated-Env-Test-Pass-01"
-	sessionCookieName                = iam.SessionCookieName
+	sessionCookieName                = httpx.SessionCookieName
 	baseSchema                       = store.BaseSchema
 	catalogSchema                    = release.CatalogSchema
 	releaseSchema                    = release.ReleaseSchema

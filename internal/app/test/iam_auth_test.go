@@ -17,6 +17,7 @@ import (
 	"hiops/internal/delivery"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
+	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
 	"hiops/internal/ops"
 	"hiops/internal/store"
@@ -34,9 +35,13 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	// --- from auth_security_test.go ---
+	"hiops/internal/iam/menu"
+	iamtoken "hiops/internal/iam/token"
+	"hiops/internal/iam/totp"
 )
 
-// --- from auth_security_test.go ---
 func TestAuthArgon2idRehashAndPasswordPolicy(t *testing.T) {
 	db := openTestDB(t)
 	s, err := New(context.Background(), db, Options{AdminPassword: "AuthAdmin-Pass!2026"})
@@ -81,7 +86,7 @@ func TestAuthArgon2idRehashAndPasswordPolicy(t *testing.T) {
 		"initialPassword": "FirstPass!2026",
 	}, adminCookie, 201, &firstUser)
 	identityRequest(t, h, "POST", "/api/v1/environments/main/bindings", map[string]any{
-		"subjectType": "user", "subjectId": firstUser.Account.ID, "role": iam.RoleEnvViewer, "scopeType": "environment",
+		"subjectType": "user", "subjectId": firstUser.Account.ID, "role": perm.RoleEnvViewer, "scopeType": "environment",
 	}, adminCookie, 201, nil)
 
 	var firstLogin struct {
@@ -255,15 +260,15 @@ func TestAuthTOTPMFAAndAdminEnforcement(t *testing.T) {
 		t.Fatalf("unexpected mfa setup: %+v", setup)
 	}
 	now := time.Now()
-	totpPrev, err := iam.ComputeTOTPAt(setup.Secret, now.Add(-30*time.Second))
+	totpPrev, err := totp.ComputeTOTPAt(setup.Secret, now.Add(-30*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
-	totpNow, err := iam.ComputeTOTPAt(setup.Secret, now)
+	totpNow, err := totp.ComputeTOTPAt(setup.Secret, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	totpNext, err := iam.ComputeTOTPAt(setup.Secret, now.Add(30*time.Second))
+	totpNext, err := totp.ComputeTOTPAt(setup.Secret, now.Add(30*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +355,7 @@ func TestAuthTOTPMFAAndAdminEnforcement(t *testing.T) {
 	}, nil, 200, nil))
 	var lockSetup struct{ Secret string }
 	identityRequest(t, h, "POST", "/api/v1/me/mfa/setup", nil, lockUserCookie, 200, &lockSetup)
-	lockCodePrev, _ := iam.ComputeTOTPAt(lockSetup.Secret, time.Now().Add(-30*time.Second))
+	lockCodePrev, _ := totp.ComputeTOTPAt(lockSetup.Secret, time.Now().Add(-30*time.Second))
 	var lockEnabled struct {
 		RecoveryCodes []string `json:"recoveryCodes"`
 	}
@@ -399,7 +404,7 @@ func TestAuthTOTPMFAAndAdminEnforcement(t *testing.T) {
 	// Admin enrolls MFA -> /api/v1/accounts succeeds and disabling MFA is forbidden while enforced!
 	var adminSetup struct{ Secret string }
 	identityRequest(t, h, "POST", "/api/v1/me/mfa/setup", nil, adminCookie, 200, &adminSetup)
-	adminCode, _ := iam.ComputeTOTPAt(adminSetup.Secret, time.Now())
+	adminCode, _ := totp.ComputeTOTPAt(adminSetup.Secret, time.Now())
 	identityRequest(t, h, "POST", "/api/v1/me/mfa/enable", map[string]string{"code": adminCode}, adminCookie, 200, nil)
 	identityRequest(t, h, "GET", "/api/v1/accounts", nil, adminCookie, 200, nil)
 	identityRequest(t, h, "POST", "/api/v1/me/mfa/disable", map[string]string{
@@ -435,7 +440,7 @@ func TestAuthSessionPolicyAndStrictCSRF(t *testing.T) {
 			if c.Name == sessionCookieName {
 				sess = c
 			}
-			if c.Name == iam.CSRFCookieName {
+			if c.Name == httpx.CSRFCookieName {
 				csrf = c
 			}
 		}
@@ -687,7 +692,7 @@ func TestAuthOIDCSSOWithLocalMockIdP(t *testing.T) {
 	doAdmin("POST", "/api/v1/login", map[string]string{"username": "admin", "password": "SSOAdmin-Pass!2026"}, 200)
 	grp := doAdmin("POST", "/api/v1/system/groups", map[string]any{"name": "运维操作组"}, 201)
 	doAdmin("POST", "/api/v1/environments/main/bindings", map[string]any{
-		"subjectType": "group", "subjectId": grp["id"], "role": iam.RoleEnvOperator, "scopeType": "environment",
+		"subjectType": "group", "subjectId": grp["id"], "role": perm.RoleEnvOperator, "scopeType": "environment",
 	}, 201)
 
 	configureOIDC := func(autoProvision bool) {
@@ -785,7 +790,7 @@ func TestAuthLDAPSSOWithLocalMockServer(t *testing.T) {
 	doAdmin("POST", "/api/v1/login", map[string]string{"username": "admin", "password": "LDAPAdmin-Pass!2026"}, 200)
 	grp := doAdmin("POST", "/api/v1/system/groups", map[string]any{"name": "LDAP审计组"}, 201)
 	doAdmin("POST", "/api/v1/environments/main/bindings", map[string]any{
-		"subjectType": "group", "subjectId": grp["id"], "role": iam.RoleEnvAuditor, "scopeType": "environment",
+		"subjectType": "group", "subjectId": grp["id"], "role": perm.RoleEnvAuditor, "scopeType": "environment",
 	}, 201)
 
 	doAdmin("PUT", "/api/v1/system/sso/ldap", map[string]any{
@@ -1391,7 +1396,7 @@ func TestPersonalAccessTokenLifecycleAndCapping(t *testing.T) {
 			if c.Name == sessionCookieName {
 				sess = c
 			}
-			if c.Name == iam.CSRFCookieName {
+			if c.Name == httpx.CSRFCookieName {
 				csrf = c
 			}
 		}
@@ -1469,24 +1474,24 @@ func TestPersonalAccessTokenLifecycleAndCapping(t *testing.T) {
 	callCookie("POST", "/api/v1/me/tokens", map[string]any{"name": "缺有效期"}, opSess, opCSRF, 422, nil)
 	callCookie("POST", "/api/v1/me/tokens", map[string]any{"name": "超一年", "expiresInDays": 366}, opSess, opCSRF, 422, nil)
 	callCookie("POST", "/api/v1/me/tokens", map[string]any{
-		"name": "越权令牌", "expiresInDays": 30, "scopePermissions": []string{iam.PermSystemUserWrite},
+		"name": "越权令牌", "expiresInDays": 30, "scopePermissions": []string{perm.PermSystemUserWrite},
 	}, opSess, opCSRF, 403, nil)
 
 	// 2. Create narrowed PAT (main only, config.file:write + release.release:read).
-	var narrowed iam.TokenCreateResponse
+	var narrowed iamtoken.TokenCreateResponse
 	callCookie("POST", "/api/v1/me/tokens", map[string]any{
 		"name":             "CI 发布读取与配置写",
 		"expiresInDays":    30,
 		"scopeEnvs":        []string{"main"},
-		"scopePermissions": []string{iam.PermReleaseRead, iam.PermConfigFileWrite},
+		"scopePermissions": []string{perm.PermReleaseRead, perm.PermConfigFileWrite},
 	}, opSess, opCSRF, 201, &narrowed)
-	if !strings.HasPrefix(narrowed.Token, iam.PATTokenPrefix) {
+	if !strings.HasPrefix(narrowed.Token, iamtoken.PATTokenPrefix) {
 		t.Fatalf("unexpected PAT prefix: %q", narrowed.Token)
 	}
 
 	// Token secret is NEVER returned by list endpoint.
 	var listResp struct {
-		Items []iam.TokenView `json:"items"`
+		Items []iamtoken.TokenView `json:"items"`
 	}
 	callCookie("GET", "/api/v1/me/tokens", nil, opSess, opCSRF, 200, &listResp)
 	if len(listResp.Items) != 1 || listResp.Items[0].TokenPrefix == "" || strings.Contains(listResp.Items[0].TokenPrefix, narrowed.Token) {
@@ -1545,7 +1550,7 @@ func TestServiceAccountsAndConfigReadKeyMigration(t *testing.T) {
 		if c.Name == sessionCookieName {
 			adminSess = c
 		}
-		if c.Name == iam.CSRFCookieName {
+		if c.Name == httpx.CSRFCookieName {
 			adminCSRF = c
 		}
 	}
@@ -1587,18 +1592,18 @@ func TestServiceAccountsAndConfigReadKeyMigration(t *testing.T) {
 	}
 
 	// 1. Create service account, bind env_viewer on main, issue SA token.
-	var sa iam.ServiceAccountView
+	var sa iamtoken.ServiceAccountView
 	doAdmin("POST", "/api/v1/system/service-accounts", map[string]any{
 		"name": "ci-reader", "description": "自动化发布读取账号",
 	}, 201, &sa)
 	doAdmin("POST", "/api/v1/environments/main/bindings", map[string]any{
-		"subjectType": iam.SubjectServiceAccount, "subjectId": sa.ID, "role": iam.RoleEnvViewer, "scopeType": iam.ScopeEnvironment,
+		"subjectType": perm.SubjectServiceAccount, "subjectId": sa.ID, "role": perm.RoleEnvViewer, "scopeType": perm.ScopeEnvironment,
 	}, 201, nil)
-	var saTok iam.TokenCreateResponse
+	var saTok iamtoken.TokenCreateResponse
 	doAdmin("POST", "/api/v1/system/service-accounts/"+sa.ID+"/tokens", map[string]any{
 		"name": "ci-token", "expiresInDays": 90,
 	}, 201, &saTok)
-	if !strings.HasPrefix(saTok.Token, iam.ServiceAccountTokenPrefix) {
+	if !strings.HasPrefix(saTok.Token, iamtoken.ServiceAccountTokenPrefix) {
 		t.Fatalf("unexpected SA token prefix: %q", saTok.Token)
 	}
 
@@ -1634,7 +1639,7 @@ func TestServiceAccountsAndConfigReadKeyMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	migrated, err := iam.MigrateConfigClientKeysToServiceAccountsTx(context.Background(), tx, "main", "system")
+	migrated, err := iamtoken.MigrateConfigClientKeysToServiceAccountsTx(context.Background(), tx, "main", "system")
 	if err != nil {
 		tx.Rollback()
 		t.Fatal(err)
@@ -1642,7 +1647,7 @@ func TestServiceAccountsAndConfigReadKeyMigration(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if len(migrated) != 1 || !strings.HasPrefix(migrated[0].Token, iam.ServiceAccountTokenPrefix) {
+	if len(migrated) != 1 || !strings.HasPrefix(migrated[0].Token, iamtoken.ServiceAccountTokenPrefix) {
 		t.Fatalf("expected 1 migrated config-client SA token, got %+v", migrated)
 	}
 	// Legacy config_client row removed after migration.
@@ -1695,11 +1700,11 @@ func expectedMatrixAllow(spec httpx.RouteSpec, roleCode string, isMember bool) b
 		if roleCode == "" {
 			return false
 		}
-		if spec.Permission != "" && iam.RoleCodeHasPermission(roleCode, spec.Permission) {
+		if spec.Permission != "" && perm.RoleCodeHasPermission(roleCode, spec.Permission) {
 			return true
 		}
 		for _, p := range spec.AnyOf {
-			if iam.RoleCodeHasPermission(roleCode, p) {
+			if perm.RoleCodeHasPermission(roleCode, p) {
 				return true
 			}
 		}
@@ -1708,17 +1713,17 @@ func expectedMatrixAllow(spec httpx.RouteSpec, roleCode string, isMember bool) b
 		if roleCode == "" {
 			return false
 		}
-		if spec.PlatformPermission != "" && iam.RoleCodeHasPermission(roleCode, spec.PlatformPermission) {
+		if spec.PlatformPermission != "" && perm.RoleCodeHasPermission(roleCode, spec.PlatformPermission) {
 			return true
 		}
 		if !isMember {
 			return false
 		}
-		if spec.Permission != "" && iam.RoleCodeHasPermission(roleCode, spec.Permission) {
+		if spec.Permission != "" && perm.RoleCodeHasPermission(roleCode, spec.Permission) {
 			return true
 		}
 		for _, p := range spec.AnyOf {
-			if iam.RoleCodeHasPermission(roleCode, p) {
+			if perm.RoleCodeHasPermission(roleCode, p) {
 				return true
 			}
 		}
@@ -1779,15 +1784,15 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 		default:
 			t.Fatalf("route %s %s has invalid scope %q", spec.Method, spec.Pattern, spec.Scope)
 		}
-		if spec.Permission != "" && !iam.ValidPermission(spec.Permission) {
+		if spec.Permission != "" && !perm.ValidPermission(spec.Permission) {
 			t.Fatalf("route %s %s declares unknown permission %q", spec.Method, spec.Pattern, spec.Permission)
 		}
 		for _, p := range spec.AnyOf {
-			if !iam.ValidPermission(p) {
+			if !perm.ValidPermission(p) {
 				t.Fatalf("route %s %s declares unknown AnyOf permission %q", spec.Method, spec.Pattern, p)
 			}
 		}
-		if spec.PlatformPermission != "" && !iam.ValidPermission(spec.PlatformPermission) {
+		if spec.PlatformPermission != "" && !perm.ValidPermission(spec.PlatformPermission) {
 			t.Fatalf("route %s %s declares unknown PlatformPermission %q", spec.Method, spec.Pattern, spec.PlatformPermission)
 		}
 	}
@@ -1839,7 +1844,7 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 		return matrixActor{
 			label:     roleCode,
 			roleCode:  roleCode,
-			isMember:  scopeType == iam.ScopeEnvironment,
+			isMember:  scopeType == perm.ScopeEnvironment,
 			username:  username,
 			password:  pass,
 			bindingID: bindingID,
@@ -1853,12 +1858,12 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 	actors := []matrixActor{
 		{label: "unauthenticated", roleCode: "", isMember: false, cookie: nil},
 		outsider,
-		provisionWithBinding("mx-padmin", iam.RolePlatformAdmin, iam.ScopePlatform, ""),
-		provisionWithBinding("mx-paudit", iam.RolePlatformAuditor, iam.ScopePlatform, ""),
-		provisionWithBinding("mx-eadmin", iam.RoleEnvAdmin, iam.ScopeEnvironment, "main"),
-		provisionWithBinding("mx-eoper", iam.RoleEnvOperator, iam.ScopeEnvironment, "main"),
-		provisionWithBinding("mx-eview", iam.RoleEnvViewer, iam.ScopeEnvironment, "main"),
-		provisionWithBinding("mx-eaudit", iam.RoleEnvAuditor, iam.ScopeEnvironment, "main"),
+		provisionWithBinding("mx-padmin", perm.RolePlatformAdmin, perm.ScopePlatform, ""),
+		provisionWithBinding("mx-paudit", perm.RolePlatformAuditor, perm.ScopePlatform, ""),
+		provisionWithBinding("mx-eadmin", perm.RoleEnvAdmin, perm.ScopeEnvironment, "main"),
+		provisionWithBinding("mx-eoper", perm.RoleEnvOperator, perm.ScopeEnvironment, "main"),
+		provisionWithBinding("mx-eview", perm.RoleEnvViewer, perm.ScopeEnvironment, "main"),
+		provisionWithBinding("mx-eaudit", perm.RoleEnvAuditor, perm.ScopeEnvironment, "main"),
 	}
 
 	// Deduplicate routes by method+pattern and skip session-terminating endpoints so shared test cookies stay valid.
@@ -2055,7 +2060,7 @@ func TestIAMCustomRolesGroupsBindingsAndNarrowingPolicies(t *testing.T) {
 
 	// 1. Permission catalog returns all 77 code-defined permissions.
 	var permResp struct {
-		Items []iam.PermissionDefinition `json:"items"`
+		Items []perm.PermissionDefinition `json:"items"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/system/permissions", nil, adminCookie, 200, &permResp)
 	if len(permResp.Items) != 77 {
@@ -2063,9 +2068,9 @@ func TestIAMCustomRolesGroupsBindingsAndNarrowingPolicies(t *testing.T) {
 	}
 
 	// 2. Built-in roles are immutable; cloning into custom role works; unknown permissions rejected.
-	opRoleDef, _ := iam.BuiltinRoleByCode(iam.RoleEnvOperator)
+	opRoleDef, _ := perm.BuiltinRoleByCode(perm.RoleEnvOperator)
 	identityRequest(t, h, "PUT", "/api/v1/system/roles/"+opRoleDef.ID, map[string]any{
-		"name": "改名", "permissions": []string{iam.PermReleaseRead},
+		"name": "改名", "permissions": []string{perm.PermReleaseRead},
 	}, adminCookie, 403, nil)
 	identityRequest(t, h, "DELETE", "/api/v1/system/roles/"+opRoleDef.ID, nil, adminCookie, 403, nil)
 	identityRequest(t, h, "POST", "/api/v1/system/roles", map[string]any{
@@ -2077,8 +2082,8 @@ func TestIAMCustomRolesGroupsBindingsAndNarrowingPolicies(t *testing.T) {
 		"code":        "release_auditor_custom",
 		"name":        "自定义审计员",
 		"scopeType":   "environment",
-		"cloneFrom":   iam.RoleEnvViewer,
-		"permissions": []string{iam.PermReleaseRead, iam.PermAuditLogRead},
+		"cloneFrom":   perm.RoleEnvViewer,
+		"permissions": []string{perm.PermReleaseRead, perm.PermAuditLogRead},
 	}, adminCookie, 201, &customRole)
 	if customRole.Builtin || len(customRole.Permissions) != 2 {
 		t.Fatalf("unexpected custom role: %+v", customRole)
@@ -2131,32 +2136,32 @@ func TestIAMCustomRolesGroupsBindingsAndNarrowingPolicies(t *testing.T) {
 
 	// 4. Bind opUser as env_operator and envAdmin2 as env_admin on main.
 	identityRequest(t, h, "POST", "/api/v1/environments/main/bindings", map[string]any{
-		"subjectType": "user", "subjectId": opUserID, "role": iam.RoleEnvOperator, "scopeType": "environment",
+		"subjectType": "user", "subjectId": opUserID, "role": perm.RoleEnvOperator, "scopeType": "environment",
 	}, adminCookie, 201, nil)
 	identityRequest(t, h, "POST", "/api/v1/environments/main/bindings", map[string]any{
-		"subjectType": "user", "subjectId": envAdmin2ID, "role": iam.RoleEnvAdmin, "scopeType": "environment",
+		"subjectType": "user", "subjectId": envAdmin2ID, "role": perm.RoleEnvAdmin, "scopeType": "environment",
 	}, adminCookie, 201, nil)
 
 	// Application-scope binding: bind grpUser with env_operator ONLY on app "app-alpha".
 	identityRequest(t, h, "POST", "/api/v1/environments/main/bindings", map[string]any{
 		"subjectType": "user",
 		"subjectId":   grpUserID,
-		"role":        iam.RoleEnvOperator,
-		"scopeType":   iam.ScopeApplication,
+		"role":        perm.RoleEnvOperator,
+		"scopeType":   perm.ScopeApplication,
 		"scopeId":     "app-alpha",
 	}, adminCookie, 201, nil)
 	// Restrict app-alpha and app-beta via IAM Evaluate: grpUser allowed on app-alpha, denied on app-beta.
 	decAlpha, err := iam.Evaluate(context.Background(), db, iam.AuthzRequest{
-		SubjectType: iam.SubjectUser, SubjectID: grpUserID,
-		Permission: iam.PermReleaseExecute, ScopeType: iam.ScopeApplication,
+		SubjectType: perm.SubjectUser, SubjectID: grpUserID,
+		Permission: perm.PermReleaseExecute, ScopeType: perm.ScopeApplication,
 		EnvID: "main", AppID: "app-alpha",
 	})
 	if err != nil || !decAlpha.Allowed {
 		t.Fatalf("expected application-scope binding to allow app-alpha, got dec=%+v err=%v", decAlpha, err)
 	}
 	decBeta, err := iam.Evaluate(context.Background(), db, iam.AuthzRequest{
-		SubjectType: iam.SubjectUser, SubjectID: grpUserID,
-		Permission: iam.PermReleaseExecute, ScopeType: iam.ScopeApplication,
+		SubjectType: perm.SubjectUser, SubjectID: grpUserID,
+		Permission: perm.PermReleaseExecute, ScopeType: perm.ScopeApplication,
 		EnvID: "main", AppID: "app-beta",
 	})
 	if err != nil || decBeta.Allowed {
@@ -2168,8 +2173,8 @@ func TestIAMCustomRolesGroupsBindingsAndNarrowingPolicies(t *testing.T) {
 	identityRequest(t, h, "POST", "/api/v1/environments/main/policies", map[string]any{
 		"name":            "禁止操作员直接发布",
 		"subjectType":     "role",
-		"subjectId":       iam.RoleEnvOperator,
-		"denyPermissions": []string{iam.PermReleaseExecute},
+		"subjectId":       perm.RoleEnvOperator,
+		"denyPermissions": []string{perm.PermReleaseExecute},
 		"enabled":         true,
 	}, adminCookie, 201, &pol)
 
@@ -2331,7 +2336,7 @@ func TestIAMNavigationAndMenuManagementNoVisibility(t *testing.T) {
 
 	// 2. GET /api/v1/system/menus returns 54 canonical items (12 top-level + 42 second-level), no visibility field.
 	var menuResp struct {
-		Items []iam.SystemMenuSettingView `json:"items"`
+		Items []menu.SystemMenuSettingView `json:"items"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/system/menus", nil, adminCookie, 200, &menuResp)
 	if len(menuResp.Items) != 54 {
@@ -2359,7 +2364,7 @@ func TestIAMNavigationAndMenuManagementNoVisibility(t *testing.T) {
 	}, adminCookie, 200, nil)
 
 	var navResp struct {
-		Items []iam.NavigationNode `json:"items"`
+		Items []menu.NavigationNode `json:"items"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/me/navigation?environment=main", nil, adminCookie, 200, &navResp)
 	if len(navResp.Items) != 12 {
@@ -2398,10 +2403,10 @@ func TestIAMNavigationAndMenuManagementNoVisibility(t *testing.T) {
 			"username": username, "password": pass,
 		}, nil, 200, nil))
 	}
-	viewerCookie := provisionRole("nav-viewer", iam.RoleEnvViewer)
-	auditorCookie := provisionRole("nav-auditor", iam.RoleEnvAuditor)
+	viewerCookie := provisionRole("nav-viewer", perm.RoleEnvViewer)
+	auditorCookie := provisionRole("nav-auditor", perm.RoleEnvAuditor)
 
-	hasKey := func(groups []iam.NavigationNode, key string) bool {
+	hasKey := func(groups []menu.NavigationNode, key string) bool {
 		for _, g := range groups {
 			if g.Key == key {
 				return true
@@ -2411,7 +2416,7 @@ func TestIAMNavigationAndMenuManagementNoVisibility(t *testing.T) {
 	}
 
 	var viewerNav, auditorNav struct {
-		Items []iam.NavigationNode `json:"items"`
+		Items []menu.NavigationNode `json:"items"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/me/navigation?environment=main", nil, viewerCookie, 200, &viewerNav)
 	identityRequest(t, h, "GET", "/api/v1/me/navigation?environment=main", nil, auditorCookie, 200, &auditorNav)
@@ -2519,8 +2524,8 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	identityRequest(t, h, "POST", "/api/v1/system/roles", map[string]any{
 		"code":        "custom_script_writer",
 		"name":        "脚本维护自定义角色",
-		"scopeType":   iam.ScopeEnvironment,
-		"permissions": []string{iam.PermOpsRecordRead, iam.PermOpsScriptWrite},
+		"scopeType":   perm.ScopeEnvironment,
+		"permissions": []string{perm.PermOpsRecordRead, perm.PermOpsScriptWrite},
 	}, adminCookie, 201, &customRole)
 	identityRequest(t, h, "PUT", "/api/v1/system/environments/main/members/"+u2ID, map[string]string{
 		"role": "viewer",
@@ -2529,7 +2534,7 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 		"subjectType": "user",
 		"subjectId":   u2ID,
 		"role":        customRole.ID,
-		"scopeType":   iam.ScopeEnvironment,
+		"scopeType":   perm.ScopeEnvironment,
 	}, adminCookie, 201, nil)
 	u2Cookie := loginAs("ss-user2", u2Pass)
 	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
@@ -2566,8 +2571,8 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	identityRequest(t, h, "POST", "/api/v1/environments/main/bindings", map[string]any{
 		"subjectType": "user",
 		"subjectId":   u3ID,
-		"role":        iam.RoleEnvOperator,
-		"scopeType":   iam.ScopeEnvironment,
+		"role":        perm.RoleEnvOperator,
+		"scopeType":   perm.ScopeEnvironment,
 	}, adminCookie, 201, nil)
 	var u3ViewRole string
 	if err := db.QueryRow(`SELECT role FROM iam_memberships WHERE project_id='main' AND user_id=$1`, u3ID).Scan(&u3ViewRole); err != nil || u3ViewRole != "operator" {
@@ -2635,11 +2640,11 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 
 	// Issue 21a: DB read failure when querying env_environments.environment_class MUST fail closed.
 	dec, evalErr := iam.Evaluate(t.Context(), failingEnvClassQueryer{db: db}, iam.AuthzRequest{
-		SubjectType: iam.SubjectUser,
+		SubjectType: perm.SubjectUser,
 		SubjectID:   u3ID,
-		ScopeType:   iam.ScopeEnvironment,
+		ScopeType:   perm.ScopeEnvironment,
 		EnvID:       "main",
-		Permission:  iam.PermOpsScriptWrite,
+		Permission:  perm.PermOpsScriptWrite,
 	})
 	if evalErr == nil || dec.Allowed {
 		t.Fatalf("expected fail-closed error when environment_class query fails, got allowed=%v err=%v", dec.Allowed, evalErr)

@@ -19,7 +19,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/lib/pq"
-	"hiops/internal/iam"
+
+	"hiops/internal/iam/perm"
 	"hiops/internal/objectstore"
 	"hiops/internal/software"
 )
@@ -43,10 +44,10 @@ type deliveryFileEntry struct {
 
 func (s *Service) registerDeliveryFiles(mux *http.ServeMux) {
 	const endpoint = "/system/environments/{env}/delivery-files"
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: endpoint, Permission: iam.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "env"}, s.listDeliveryFiles)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: endpoint + "/content", Permission: iam.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "env"}, s.downloadDeliveryFile)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "PUT", Pattern: endpoint + "/content", Permission: iam.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env"}, s.writeDeliveryFile)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "DELETE", Pattern: endpoint + "/content", Permission: iam.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env"}, s.writeDeliveryFile)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: endpoint, Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "env"}, s.listDeliveryFiles)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: endpoint + "/content", Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "env"}, s.downloadDeliveryFile)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "PUT", Pattern: endpoint + "/content", Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env"}, s.writeDeliveryFile)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "DELETE", Pattern: endpoint + "/content", Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env"}, s.writeDeliveryFile)
 }
 
 func deliveryMemberRole(ctx context.Context, db interface {

@@ -9,6 +9,7 @@ import (
 	"github.com/lib/pq"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
+	"hiops/internal/iam/perm"
 )
 
 const systemEnvironmentSchema = `
@@ -130,14 +131,14 @@ func (s *Service) registerSystemEnvironments(mux *http.ServeMux) {
 	s.registerSystemIntegrations(mux)
 	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: "/environments", Scope: httpx.ScopeAuthenticated}, s.listEnvironments)
 	s.registerDeclared(mux, httpx.RouteSpec{Method: "POST", Pattern: "/session/environment", Scope: httpx.ScopeAuthenticated}, s.selectEnvironment)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system, Permission: iam.PermSystemEnvironmentRead, AnyOf: []string{iam.PermEnvSettingsWrite}, Scope: httpx.ScopePlatform}, s.readSystemEnvironments)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "POST", Pattern: system, Permission: iam.PermSystemEnvironmentWrite, Scope: httpx.ScopePlatform}, s.createSystemEnvironment)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}", Permission: iam.PermEnvSettingsWrite, PlatformPermission: iam.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404}, s.readSystemEnvironments)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "PATCH", Pattern: system + "/{env}", Permission: iam.PermSystemEnvironmentWrite, Scope: httpx.ScopePlatform}, s.updateSystemEnvironment)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}/members", Permission: iam.PermEnvMemberWrite, PlatformPermission: iam.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404}, s.readSystemEnvironmentMembers)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}/members/lookup", Permission: iam.PermEnvMemberWrite, PlatformPermission: iam.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404}, s.lookupSystemEnvironmentMember)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "PUT", Pattern: system + "/{env}/members/{user}", Permission: iam.PermEnvMemberWrite, PlatformPermission: iam.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404}, s.writeSystemEnvironmentMember)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "DELETE", Pattern: system + "/{env}/members/{user}", Permission: iam.PermEnvMemberWrite, PlatformPermission: iam.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404}, s.writeSystemEnvironmentMember)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system, Permission: perm.PermSystemEnvironmentRead, AnyOf: []string{perm.PermEnvSettingsWrite}, Scope: httpx.ScopePlatform}, s.readSystemEnvironments)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "POST", Pattern: system, Permission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopePlatform}, s.createSystemEnvironment)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}", Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404}, s.readSystemEnvironments)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "PATCH", Pattern: system + "/{env}", Permission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopePlatform}, s.updateSystemEnvironment)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}/members", Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404}, s.readSystemEnvironmentMembers)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}/members/lookup", Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404}, s.lookupSystemEnvironmentMember)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "PUT", Pattern: system + "/{env}/members/{user}", Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404}, s.writeSystemEnvironmentMember)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "DELETE", Pattern: system + "/{env}/members/{user}", Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404}, s.writeSystemEnvironmentMember)
 }
 
 func environmentSessionKey(r *http.Request) string {
@@ -293,7 +294,7 @@ func (s *Service) readSystemEnvironments(w http.ResponseWriter, r *http.Request)
 	id := r.PathValue("env")
 	canReadAll := actor.IsAdmin
 	if !canReadAll && s.IAM != nil {
-		if ok, pErr := s.IAM.HasPlatformPermission(r.Context(), actor.ID, iam.PermSystemEnvironmentRead); pErr == nil && ok {
+		if ok, pErr := s.IAM.HasPlatformPermission(r.Context(), actor.ID, perm.PermSystemEnvironmentRead); pErr == nil && ok {
 			canReadAll = true
 		}
 	}
@@ -302,7 +303,7 @@ func (s *Service) readSystemEnvironments(w http.ResponseWriter, r *http.Request)
  WHERE ($2 OR m.role='admin' OR EXISTS(
   SELECT 1 FROM iam_bindings b JOIN iam_roles r ON r.id=b.role_id
   WHERE b.scope_env_id=p.id AND b.scope_type='environment' AND b.subject_type='user' AND b.subject_id=$1 AND r.code=$4
- )) AND ($3='' OR p.id=$3) ORDER BY p.name,p.id`, actor.ID, canReadAll, id, iam.RoleEnvAdmin)
+ )) AND ($3='' OR p.id=$3) ORDER BY p.name,p.id`, actor.ID, canReadAll, id, perm.RoleEnvAdmin)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -539,7 +540,7 @@ func (s *Service) readEnvironmentAdministrator(w http.ResponseWriter, r *http.Re
 	}
 	canReadPlatform := actor.IsAdmin
 	if !canReadPlatform && s.IAM != nil {
-		if ok, pErr := s.IAM.HasPlatformPermission(r.Context(), actor.ID, iam.PermSystemEnvironmentRead); pErr == nil && ok {
+		if ok, pErr := s.IAM.HasPlatformPermission(r.Context(), actor.ID, perm.PermSystemEnvironmentRead); pErr == nil && ok {
 			canReadPlatform = true
 		}
 	}

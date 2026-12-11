@@ -13,6 +13,7 @@ import (
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
+	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
@@ -164,22 +165,22 @@ type ApprovalChannelView struct {
 }
 
 func (s *Service) registerApprovalCenterRoutes(m *http.ServeMux) {
-	readCreateOrDecide := []string{iam.PermApprovalRequestCreate, iam.PermApprovalRequestDecide}
-	decideActions := []string{iam.PermApprovalRequestDecide, iam.PermReleaseChangeAccept, iam.PermApprovalRequestCreate}
+	readCreateOrDecide := []string{perm.PermApprovalRequestCreate, perm.PermApprovalRequestDecide}
+	decideActions := []string{perm.PermApprovalRequestDecide, perm.PermReleaseChangeAccept, perm.PermApprovalRequestCreate}
 
 	s.registerEnvAlias(m, "GET", "/approvals", "", readCreateOrDecide, s.handleListApprovals)
 	s.registerEnvAlias(m, "GET", "/approvals/summary", "", readCreateOrDecide, s.handleApprovalSummary)
-	s.registerEnvAlias(m, "POST", "/approvals/operation-risk", iam.PermApprovalRequestCreate, nil, s.handleCreateRiskApproval)
+	s.registerEnvAlias(m, "POST", "/approvals/operation-risk", perm.PermApprovalRequestCreate, nil, s.handleCreateRiskApproval)
 	s.registerEnvAlias(m, "GET", "/approvals/notifications", "", readCreateOrDecide, s.handleListApprovalNotifications)
 	s.registerEnvAlias(m, "POST", "/approvals/notifications/{id}/read", "", readCreateOrDecide, s.handleMarkNotificationRead)
 	s.registerEnvAlias(m, "GET", "/approvals/{type}/{id}", "", readCreateOrDecide, s.handleGetApprovalDetail)
 	s.registerEnvAlias(m, "POST", "/approvals/{type}/{id}/decision", "", decideActions, s.handleApprovalDecision)
 
-	s.registerEnvAlias(m, "GET", "/approval-policies", iam.PermEnvSettingsRead, nil, s.handleListApprovalPolicies)
-	s.registerEnvAlias(m, "PUT", "/approval-policies/{operation}", iam.PermEnvPolicyWrite, nil, s.handleUpdateApprovalPolicy)
-	s.registerEnvAlias(m, "GET", "/approval-channels", iam.PermEnvSettingsRead, nil, s.handleListApprovalChannels)
-	s.registerEnvAlias(m, "PUT", "/approval-channels", iam.PermEnvPolicyWrite, nil, s.handleSaveApprovalChannels)
-	s.registerEnvAlias(m, "GET", "/approval-channels/deliveries", "", []string{iam.PermEnvSettingsRead, iam.PermApprovalRequestDecide}, s.handleListWebhookDeliveries)
+	s.registerEnvAlias(m, "GET", "/approval-policies", perm.PermEnvSettingsRead, nil, s.handleListApprovalPolicies)
+	s.registerEnvAlias(m, "PUT", "/approval-policies/{operation}", perm.PermEnvPolicyWrite, nil, s.handleUpdateApprovalPolicy)
+	s.registerEnvAlias(m, "GET", "/approval-channels", perm.PermEnvSettingsRead, nil, s.handleListApprovalChannels)
+	s.registerEnvAlias(m, "PUT", "/approval-channels", perm.PermEnvPolicyWrite, nil, s.handleSaveApprovalChannels)
+	s.registerEnvAlias(m, "GET", "/approval-channels/deliveries", "", []string{perm.PermEnvSettingsRead, perm.PermApprovalRequestDecide}, s.handleListWebhookDeliveries)
 }
 
 func normalizeHighRiskOp(op string) (canonical, legacy string) {
@@ -254,10 +255,10 @@ RETURNING id`, project, orderID, actorID, canon, leg, strings.TrimSpace(resource
 
 func (s *Service) canActorDecide(ctx context.Context, userID, envID string) bool {
 	dec, err := iam.Evaluate(ctx, s.DB, iam.AuthzRequest{
-		SubjectType: iam.SubjectUser,
+		SubjectType: perm.SubjectUser,
 		SubjectID:   userID,
-		Permission:  iam.PermApprovalRequestDecide,
-		ScopeType:   iam.ScopeEnvironment,
+		Permission:  perm.PermApprovalRequestDecide,
+		ScopeType:   perm.ScopeEnvironment,
 		EnvID:       envID,
 	})
 	return err == nil && dec.Allowed
@@ -265,10 +266,10 @@ func (s *Service) canActorDecide(ctx context.Context, userID, envID string) bool
 
 func (s *Service) canActorAcceptChange(ctx context.Context, userID, envID string) bool {
 	dec, err := iam.Evaluate(ctx, s.DB, iam.AuthzRequest{
-		SubjectType: iam.SubjectUser,
+		SubjectType: perm.SubjectUser,
 		SubjectID:   userID,
-		Permission:  iam.PermReleaseChangeAccept,
-		ScopeType:   iam.ScopeEnvironment,
+		Permission:  perm.PermReleaseChangeAccept,
+		ScopeType:   perm.ScopeEnvironment,
 		EnvID:       envID,
 	})
 	return err == nil && dec.Allowed
@@ -868,7 +869,7 @@ WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id).Scan(&requester, &curSta
 	var targetStatus string
 	switch action {
 	case "approve", "reject":
-		if err := iam.EnforceSeparationOfDuties(iam.PermApprovalRequestDecide, actorID, requester); err != nil {
+		if err := iam.EnforceSeparationOfDuties(perm.PermApprovalRequestDecide, actorID, requester); err != nil {
 			return "", "", err
 		}
 		if curStatus != "pending" {
@@ -924,7 +925,7 @@ func (s *Service) decideChangeInTx(ctx context.Context, tx *sql.Tx, project, id,
 		if state != "submitted" {
 			return "", "", &httpx.ReleaseError{Status: http.StatusConflict, Message: "仅已提交状态的变更单可以批准或驳回"}
 		}
-		sodPerm = iam.PermApprovalRequestDecide
+		sodPerm = perm.PermApprovalRequestDecide
 		nextState = "approved"
 		if action == "reject" {
 			nextState = "rejected"
@@ -933,7 +934,7 @@ func (s *Service) decideChangeInTx(ctx context.Context, tx *sql.Tx, project, id,
 		if state != "review" {
 			return "", "", &httpx.ReleaseError{Status: http.StatusConflict, Message: "仅待验收状态的变更单可以验收"}
 		}
-		sodPerm = iam.PermReleaseChangeAccept
+		sodPerm = perm.PermReleaseChangeAccept
 		nextState = "accepted"
 	default:
 		return "", "", &httpx.ReleaseError{Status: http.StatusUnprocessableEntity, Message: "变更单不支持此决定动作"}
@@ -977,7 +978,7 @@ func (s *Service) decideCheckpointInTx(ctx context.Context, tx *sql.Tx, project,
 	if runState != "running" {
 		return "", "", &httpx.ReleaseError{Status: http.StatusConflict, Message: "编排当前状态不允许审批检查点"}
 	}
-	if err := iam.EnforceSeparationOfDuties(iam.PermApprovalRequestDecide, actorID, owner); err != nil {
+	if err := iam.EnforceSeparationOfDuties(perm.PermApprovalRequestDecide, actorID, owner); err != nil {
 		return "", "", err
 	}
 	nextStepState := "succeeded"
@@ -1032,7 +1033,7 @@ func (s *Service) decideResourceRequestInTx(ctx context.Context, tx *sql.Tx, pro
 		if oldState != "requested" {
 			return "", "", &httpx.ReleaseError{Status: http.StatusConflict, Message: "仅待审批的资源申请可以批准或驳回"}
 		}
-		if err := iam.EnforceSeparationOfDuties(iam.PermApprovalRequestDecide, actorID, requester); err != nil {
+		if err := iam.EnforceSeparationOfDuties(perm.PermApprovalRequestDecide, actorID, requester); err != nil {
 			return "", "", err
 		}
 		if action == "approve" {
@@ -1410,7 +1411,7 @@ SELECT DISTINCT uid FROM (
  SELECT gm.user_id AS uid FROM iam_bindings b JOIN iam_role_permissions rp ON rp.role_id=b.role_id
  JOIN iam_group_members gm ON gm.group_id=b.subject_id
  WHERE b.scope_env_id=$1 AND b.subject_type='group' AND rp.permission=$2
-) t WHERE uid<>$3`, project, iam.PermApprovalRequestDecide, requesterID)
+) t WHERE uid<>$3`, project, perm.PermApprovalRequestDecide, requesterID)
 	if err != nil {
 		return err
 	}

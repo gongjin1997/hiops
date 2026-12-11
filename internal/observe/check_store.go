@@ -11,7 +11,8 @@ import (
 
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
+
+	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 )
 
@@ -316,14 +317,14 @@ func (s *Service) GetCheckRun(ctx context.Context, project, runID string) (Check
 
 func (s *Service) registerCheckRoutes(m *http.ServeMux) {
 	p := "/environments/{project}"
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/checks", Permission: iam.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleListChecks)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/checks", Permission: iam.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleCreateCheck)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/checks/{checkId}", Permission: iam.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleUpdateCheck)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/checks/{checkId}", Permission: iam.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleDeleteCheck)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/checks/{checkId}/run", Permission: iam.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleRunCheck)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-runs", Permission: iam.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleListCheckRuns)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-runs/{runId}", Permission: iam.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleGetCheckRun)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-metrics", Permission: iam.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleReadCheckMetrics)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/checks", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleListChecks)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/checks", Permission: perm.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleCreateCheck)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/checks/{checkId}", Permission: perm.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleUpdateCheck)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/checks/{checkId}", Permission: perm.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleDeleteCheck)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/checks/{checkId}/run", Permission: perm.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleRunCheck)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-runs", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleListCheckRuns)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-runs/{runId}", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleGetCheckRun)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-metrics", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.handleReadCheckMetrics)
 }
 
 func (s *Service) handleListChecks(w http.ResponseWriter, r *http.Request) {

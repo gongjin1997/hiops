@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
+	"hiops/internal/iam/perm"
 )
 
 // ScriptRegistryAPI serves the environment-scoped script registry HTTP endpoints.
@@ -25,16 +25,16 @@ func (a ScriptRegistryAPI) RegisterRoutes(m *http.ServeMux) {
 	reg := func(spec httpx.RouteSpec, h http.HandlerFunc) {
 		httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, spec, h)
 	}
-	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/ops/scripts", Permission: iam.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.listOpsScripts)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts", Permission: iam.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.createOpsScript)
-	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/ops/scripts/{scriptId}", Permission: iam.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.getOpsScript)
-	reg(httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{project}/ops/scripts/{scriptId}", Permission: iam.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.updateOpsScript)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/{scriptId}/actions/submit", Permission: iam.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.submitOpsScript)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/{scriptId}/actions/approve", Permission: iam.PermOpsScriptApprove, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.approveOpsScript)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/{scriptId}/actions/revoke", Permission: iam.PermOpsScriptApprove, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.revokeOpsScript)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/precheck", Permission: iam.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.precheckOpsScript)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/import-legacy", Permission: iam.PermOpsScriptApprove, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.importLegacyOpsScripts)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/nodes/{nodeId}/rotate-key", Permission: iam.PermOpsScriptApprove, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.rotateNodeScriptSigningKey)
+	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/ops/scripts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.listOpsScripts)
+	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts", Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.createOpsScript)
+	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/ops/scripts/{scriptId}", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.getOpsScript)
+	reg(httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{project}/ops/scripts/{scriptId}", Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.updateOpsScript)
+	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/{scriptId}/actions/submit", Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.submitOpsScript)
+	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/{scriptId}/actions/approve", Permission: perm.PermOpsScriptApprove, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.approveOpsScript)
+	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/{scriptId}/actions/revoke", Permission: perm.PermOpsScriptApprove, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.revokeOpsScript)
+	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/precheck", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.precheckOpsScript)
+	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/import-legacy", Permission: perm.PermOpsScriptApprove, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.importLegacyOpsScripts)
+	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/ops/scripts/nodes/{nodeId}/rotate-key", Permission: perm.PermOpsScriptApprove, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, a.rotateNodeScriptSigningKey)
 }
 
 func (a ScriptRegistryAPI) listOpsScripts(w http.ResponseWriter, r *http.Request) {

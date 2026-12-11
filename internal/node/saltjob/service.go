@@ -19,7 +19,7 @@ const (
 	OriginalSaltAPI             = originalSaltAPI
 	SaltFileSchema              = saltFileSchema
 	SaltFileCreateParentsSchema = saltFileCreateParentsSchema
-	sessionCookieName           = iam.SessionCookieName
+	sessionCookieName           = httpx.SessionCookieName
 )
 
 type (

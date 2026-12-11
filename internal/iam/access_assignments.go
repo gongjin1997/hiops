@@ -8,6 +8,7 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 const memberFields = `m.id AS "userRoleId",u.account_number AS "userId",m.role_id AS "roleId",r.name AS "roleName",r.code AS "roleCode",u.id AS "userUuid",u.username AS "w3Account",u.name AS "userName",m.description`
@@ -23,7 +24,7 @@ func (p policyRequest) members() (portalInput, error) {
 	if p.r.Method != "POST" && user == "" {
 		return portalInput{"status": "0000", "list": []any{}, "total": 0}, nil
 	}
-	rows, err := projectRows(p.ctx, p.tx, "SELECT "+memberFields+memberSource+` AND ($2='' OR u.account_number::text=$2 OR u.id=$2) AND ($3='' OR m.role_id::text=$3) AND ($4='' OR m.id::text=$4) ORDER BY m.id`, p.env, user, role, record)
+	rows, err := store.ProjectRows(p.ctx, p.tx, "SELECT "+memberFields+memberSource+` AND ($2='' OR u.account_number::text=$2 OR u.id=$2) AND ($3='' OR m.role_id::text=$3) AND ($4='' OR m.id::text=$4) ORDER BY m.id`, p.env, user, role, record)
 	return portalInput{"status": "0000", "list": rows, "total": len(rows)}, err
 }
 func (p policyRequest) member() (portalInput, error) {
@@ -60,7 +61,7 @@ func (p policyRequest) member() (portalInput, error) {
 		}
 	}
 	if user == "" || role <= 0 {
-		return nil, policyError("请选择环境成员及权限组")
+		return nil, PolicyError("请选择环境成员及权限组")
 	}
 	if method == "POST" {
 		err = p.tx.QueryRowContext(p.ctx, `INSERT INTO iam_policy_members(env,user_id,role_id,description,creator,updater)
@@ -87,7 +88,7 @@ func (p policyRequest) rolePermissions() (portalInput, error) {
 	if err != nil {
 		return nil, err
 	}
-	out["list"], err = projectRows(p.ctx, p.tx, `SELECT r.id AS "roleId",r.name AS "roleName",a.id AS "permId",a.name AS "permName" FROM iam_policy_role_permissions p
+	out["list"], err = store.ProjectRows(p.ctx, p.tx, `SELECT r.id AS "roleId",r.name AS "roleName",a.id AS "permId",a.name AS "permName" FROM iam_policy_role_permissions p
  JOIN iam_policy_roles r ON (r.env,r.id)=(p.env,p.role_id) JOIN iam_policy_permissions a ON (a.env,a.id)=(p.env,p.perm_id)
  WHERE p.env=$1 AND p.role_id=$2 ORDER BY a.id`, p.env, id)
 	return out, err
@@ -111,7 +112,7 @@ func (p policyRequest) replaceRolePermissions() (portalInput, error) {
 		}
 		var stable bool
 		if _, ok := value.([]any); !ok {
-			return nil, policyError("权限项快照无效")
+			return nil, PolicyError("权限项快照无效")
 		}
 		e = p.tx.QueryRowContext(p.ctx, `SELECT ARRAY(SELECT perm_id FROM iam_policy_role_permissions WHERE env=$1 AND role_id=$2 ORDER BY perm_id)
  = ARRAY(SELECT DISTINCT value::bigint FROM jsonb_array_elements_text($3::jsonb) ORDER BY 1)`, p.env, id, raw).Scan(&stable)
@@ -119,22 +120,22 @@ func (p policyRequest) replaceRolePermissions() (portalInput, error) {
 			return nil, e
 		}
 		if !stable {
-			return nil, policyError("权限组已更新，请重新打开后修改")
+			return nil, PolicyError("权限组已更新，请重新打开后修改")
 		}
 	}
 	list, ok := p.in["rolePermList"].([]any)
 	if !ok {
-		return nil, policyError("缺少权限项列表")
+		return nil, PolicyError("缺少权限项列表")
 	}
 	var ids []int64
 	for _, v := range list {
 		item, ok := v.(map[string]any)
 		if !ok {
-			return nil, policyError("权限项无效")
+			return nil, PolicyError("权限项无效")
 		}
 		n, err := strconv.ParseInt(portalText(item, "permId"), 10, 64)
 		if err != nil || n <= 0 {
-			return nil, policyError("权限编号无效")
+			return nil, PolicyError("权限编号无效")
 		}
 		ids = append(ids, n)
 	}
@@ -159,7 +160,7 @@ func (p policyRequest) binding() (portalInput, error) {
 	if pathID := p.r.PathValue("id"); pathID != "" {
 		id, err = strconv.ParseInt(pathID, 10, 64)
 		if err != nil || id <= 0 {
-			return nil, policyError("编号无效")
+			return nil, PolicyError("编号无效")
 		}
 	}
 	if method == "DELETE" {
@@ -174,12 +175,12 @@ func (p policyRequest) binding() (portalInput, error) {
 		return nil, err
 	}
 	if target := p.str("project"); target != "" && target != p.env {
-		return nil, policyError("绑定只适用于当前环境")
+		return nil, PolicyError("绑定只适用于当前环境")
 	}
 	source := p.str("enterprise")
 	if create {
 		if source == "" || len(source) > 64 || !sourceCode.MatchString(source) {
-			return nil, policyError("来源标识无效")
+			return nil, PolicyError("来源标识无效")
 		}
 		err = p.tx.QueryRowContext(p.ctx, `INSERT INTO iam_policy_env_bindings(env,source,source_name,name,enabled,creator,updater)
  SELECT id,$2::text,coalesce(nullif($3::jsonb->>'enterpriseName',''),$2::text),coalesce(nullif($3::jsonb->>'projectName',''),name),coalesce(($3::jsonb->>'`+httpx.LegacyFieldIsEnabled+`')::boolean,true),$4,$4 FROM env_environments WHERE id=$1 RETURNING id`, p.env, source, p.body(), p.actor).Scan(&id)
@@ -206,7 +207,7 @@ func (p policyRequest) changeRule() (portalInput, error) {
 		return nil, err
 	}
 	if !validPolicyURI(uri) || !policyVerbs[method] {
-		return nil, policyError("接口路径或方法无效")
+		return nil, PolicyError("接口路径或方法无效")
 	}
 	var id int64
 	if strings.HasSuffix(p.r.URL.Path, "/edit") {
@@ -234,17 +235,17 @@ func (p policyRequest) removeRules() (portalInput, error) {
 	}
 	list, ok := p.in["ids"].([]any)
 	if !ok || len(list) == 0 {
-		return nil, policyError("请选择接口规则")
+		return nil, PolicyError("请选择接口规则")
 	}
 	ids := make([]int64, 0, len(list))
 	for _, v := range list {
 		key, ok := v.(json.Number)
 		if !ok {
-			return nil, policyError("规则编号无效")
+			return nil, PolicyError("规则编号无效")
 		}
 		id, e := key.Int64()
 		if e != nil || id <= 0 {
-			return nil, policyError("规则编号无效")
+			return nil, PolicyError("规则编号无效")
 		}
 		ids = append(ids, id)
 	}
@@ -258,7 +259,7 @@ func (p policyRequest) removeRules() (portalInput, error) {
 func (p policyRequest) removeAPI() (portalInput, error) {
 	uri, m := p.str("uriPattern"), p.str("method")
 	if !validPolicyURI(uri) || !policyVerbs[m] {
-		return nil, policyError("接口路径或方法无效")
+		return nil, PolicyError("接口路径或方法无效")
 	}
 	res, err := p.tx.ExecContext(p.ctx, "DELETE FROM iam_policy_rules WHERE env=$1 AND uri=$2 AND method=$3", p.env, uri, m)
 	return p.applied(res, err, 0)
@@ -268,9 +269,9 @@ func (p policyRequest) rulesView() (portalInput, error) {
 	keyName, ok := map[string]string{"user": "userid", "role": "roleCode", "perm": "permId"}[kind]
 	key := p.str(keyName)
 	if !ok || key == "" {
-		return nil, policyError("缺少有效的查询类型或查询条件")
+		return nil, PolicyError("缺少有效的查询类型或查询条件")
 	}
-	rows, err := projectRows(p.ctx, p.tx, `WITH marked AS (
+	rows, err := store.ProjectRows(p.ctx, p.tx, `WITH marked AS (
  SELECT a.*,CASE $2 WHEN 'perm' THEN a.perm_id::text=$3
  WHEN 'role' THEN $3='admin' OR EXISTS(SELECT 1 FROM iam_policy_role_permissions g JOIN iam_policy_roles r ON (r.env,r.id)=(g.env,g.role_id) WHERE (g.env,g.perm_id)=(a.env,a.perm_id) AND r.enabled AND r.code=$3)
  ELSE EXISTS(SELECT 1 FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id WHERE m.project_id=a.env AND (u.id=$3 OR u.username=$3) AND u.account_status='active' AND (m.role='admin' OR EXISTS(SELECT 1 FROM iam_policy_effective_permissions e WHERE (e.env,e.user_id,e.perm_id)=(a.env,u.id,a.perm_id)))) END AS auth FROM iam_policy_rules a WHERE a.env=$1)
@@ -282,13 +283,13 @@ func (p policyRequest) rulesView() (portalInput, error) {
 func (p policyRequest) conditions() (portalInput, error) {
 	uri, method := p.str("uriPattern"), p.str("method")
 	if !validPolicyURI(uri) || !policyVerbs[method] {
-		return nil, policyError("接口路径或方法无效")
+		return nil, PolicyError("接口路径或方法无效")
 	}
-	perms, err := projectRows(p.ctx, p.tx, `SELECT p.id,p.name FROM iam_policy_rules a JOIN iam_policy_permissions p ON (p.env,p.id)=(a.env,a.perm_id) WHERE a.env=$1 AND a.uri=$2 AND a.method=$3 ORDER BY p.id`, p.env, uri, method)
+	perms, err := store.ProjectRows(p.ctx, p.tx, `SELECT p.id,p.name FROM iam_policy_rules a JOIN iam_policy_permissions p ON (p.env,p.id)=(a.env,a.perm_id) WHERE a.env=$1 AND a.uri=$2 AND a.method=$3 ORDER BY p.id`, p.env, uri, method)
 	if err != nil {
 		return nil, err
 	}
-	roles, err := projectRows(p.ctx, p.tx, `SELECT DISTINCT r.id,r.code AS name FROM iam_policy_rules a JOIN iam_policy_role_permissions g ON (g.env,g.perm_id)=(a.env,a.perm_id)
+	roles, err := store.ProjectRows(p.ctx, p.tx, `SELECT DISTINCT r.id,r.code AS name FROM iam_policy_rules a JOIN iam_policy_role_permissions g ON (g.env,g.perm_id)=(a.env,a.perm_id)
  JOIN iam_policy_roles r ON (r.env,r.id)=(g.env,g.role_id) WHERE a.env=$1 AND a.uri=$2 AND a.method=$3 AND r.enabled ORDER BY r.id`, p.env, uri, method)
 	if err != nil {
 		return nil, err

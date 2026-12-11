@@ -75,7 +75,6 @@ alias internal/deploy/transport 20
 alias internal/environment 13
 alias internal/flow 1
 alias internal/httpx 2
-alias internal/iam 114
 alias internal/iam/ldap 1
 alias internal/iam/menu 1
 alias internal/iam/sso 3
@@ -121,7 +120,7 @@ forwarder internal/environment 49
 forwarder internal/exec 2
 forwarder internal/flow 3
 forwarder internal/httpx 5
-forwarder internal/iam 83
+forwarder internal/iam 4
 forwarder internal/iam/ldap 5
 forwarder internal/iam/sso 17
 forwarder internal/iam/token 13

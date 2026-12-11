@@ -18,6 +18,7 @@ import (
 
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
+	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
 	"hiops/internal/outbound"
 	"hiops/internal/scheduler"
@@ -159,8 +160,8 @@ func (s *Service) canReadUnmaskedWebhookTarget(r *http.Request, project string, 
 	dec, err := iam.Evaluate(r.Context(), s.DB, iam.AuthzRequest{
 		SubjectType: iam.RequestSubjectType(r.Context()),
 		SubjectID:   actor.ID,
-		Permission:  iam.PermEnvPolicyWrite,
-		ScopeType:   iam.ScopeEnvironment,
+		Permission:  perm.PermEnvPolicyWrite,
+		ScopeType:   perm.ScopeEnvironment,
 		EnvID:       project,
 	})
 	return err == nil && dec.Allowed

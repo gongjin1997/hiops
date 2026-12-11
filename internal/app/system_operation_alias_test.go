@@ -11,7 +11,7 @@ import (
 
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/configcenter"
-	"hiops/internal/iam"
+	"hiops/internal/iam/menu"
 )
 
 func TestOriginalSystemOperationLogProjectsAnnotatedAdds(t *testing.T) {
@@ -58,7 +58,7 @@ func TestOriginalSystemOperationLogProjectsAnnotatedAdds(t *testing.T) {
 	saveID := link("/save", "directDaoSource")
 	call("DELETE", root+"projectAuth", portalInput{"id": linkID}, true)
 	call("DELETE", root+"projectAuth/"+fmt.Sprint(saveID), nil, true)
-	call("POST", iam.MenuPrefix, portalInput{"menuItem": portalInput{"name": "Audit menu", "url": "/audit-menu", "urlType": "block", "enabled": 1, "description": secret}}, true)
+	call("POST", menu.MenuPrefix, portalInput{"menuItem": portalInput{"name": "Audit menu", "url": "/audit-menu", "urlType": "block", "enabled": 1, "description": secret}}, true)
 
 	// One administrator can see the global operation log, while every write
 	// must still belong to its selected or explicitly authorized environment.

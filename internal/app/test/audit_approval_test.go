@@ -12,7 +12,8 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
+
+	"hiops/internal/iam/perm"
 	"hiops/internal/ops"
 	"hiops/internal/outbound"
 	"hiops/internal/software"
@@ -111,8 +112,8 @@ func TestApprovalCenterAllFourTypesSoDPoliciesAndNotifications(t *testing.T) {
 		return created.Account.ID, c
 	}
 
-	opID, opCookie := provision("appr-op", iam.RoleEnvOperator)
-	_, admin2 := provision("appr-admin2", iam.RoleEnvAdmin)
+	opID, opCookie := provision("appr-op", perm.RoleEnvOperator)
+	_, admin2 := provision("appr-admin2", perm.RoleEnvAdmin)
 
 	// Configure webhook notification channel & high-risk approval policy for command.run & stack.command.
 	var saveChannelsResp struct {

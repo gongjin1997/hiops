@@ -19,7 +19,7 @@ import (
 	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
+	"hiops/internal/iam/perm"
 )
 
 //go:embed runs.sql
@@ -539,14 +539,14 @@ func (s *Service) registerDeliveryServiceDeployModeRoute(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method:     http.MethodPut,
 		Pattern:    "/environments/{project}/delivery/projects/{projectId}/services/{serviceId}/deploy-mode",
-		Permission: iam.PermDeliveryProjectWrite,
+		Permission: perm.PermDeliveryProjectWrite,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
 	}, s.updateDeliveryServiceDeployMode)
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method:     http.MethodPost,
 		Pattern:    "/environments/{project}/delivery/projects/{projectId}/services/{serviceId}/reconcile",
-		Permission: iam.PermDeliveryProjectExecute,
+		Permission: perm.PermDeliveryProjectExecute,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
 	}, s.reconcileDeliveryService)

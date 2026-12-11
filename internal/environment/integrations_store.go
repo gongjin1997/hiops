@@ -20,7 +20,8 @@ import (
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/delivery"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
+
+	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
 	"hiops/internal/objectstore"
 	"hiops/internal/outbound"
@@ -175,18 +176,18 @@ func computeIntegrationStatus(configured, enabled bool, lastTestStatus string) (
 
 func (s *Service) registerIntegrationCRUD(m *http.ServeMux) {
 	// Platform-level default integrations (系统管理 › 集成配置).
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/integrations", Permission: iam.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.listPlatformIntegrations)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/integrations/{kind}", Permission: iam.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.getPlatformIntegration)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/integrations/{kind}", Permission: iam.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.putPlatformIntegration)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/system/integrations/{kind}", Permission: iam.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.deletePlatformIntegration)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/system/integrations/{kind}/test", Permission: iam.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.testPlatformIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/integrations", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.listPlatformIntegrations)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/integrations/{kind}", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.getPlatformIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/integrations/{kind}", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.putPlatformIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/system/integrations/{kind}", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.deletePlatformIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/system/integrations/{kind}/test", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.testPlatformIntegration)
 
 	// Per-environment integration overrides (环境管理 › 资源).
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/integrations", Permission: iam.PermEnvSettingsRead, PlatformPermission: iam.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listEnvIntegrations)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/integrations/{kind}", Permission: iam.PermEnvSettingsRead, PlatformPermission: iam.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getEnvIntegration)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/integrations/{kind}", Permission: iam.PermEnvSettingsWrite, PlatformPermission: iam.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.putEnvIntegration)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/integrations/{kind}", Permission: iam.PermEnvSettingsWrite, PlatformPermission: iam.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.deleteEnvIntegration)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/integrations/{kind}/test", Permission: iam.PermEnvSettingsWrite, PlatformPermission: iam.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.testEnvIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/integrations", Permission: perm.PermEnvSettingsRead, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listEnvIntegrations)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/integrations/{kind}", Permission: perm.PermEnvSettingsRead, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getEnvIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/integrations/{kind}", Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.putEnvIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/integrations/{kind}", Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.deleteEnvIntegration)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/integrations/{kind}/test", Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.testEnvIntegration)
 }
 
 func (s *Service) credentialKey() string {

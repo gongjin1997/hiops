@@ -23,6 +23,7 @@ import (
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
+	"hiops/internal/iam/perm"
 	"hiops/internal/outbound"
 	"hiops/internal/store"
 )
@@ -265,35 +266,35 @@ func (s *NativeService) runEnvTx(ctx context.Context, tx *sql.Tx, env string, cr
 
 func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	p := "/environments/{project}/gateway"
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: iam.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.gatewayRead)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.gatewayRead)
 
 	// Upstreams CRUD
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/upstreams", Permission: iam.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listUpstreams)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/upstreams", Permission: iam.PermGatewayUpstreamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.createUpstream)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/upstreams/{id}", Permission: iam.PermGatewayUpstreamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.updateUpstream)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/upstreams/{id}", Permission: iam.PermGatewayUpstreamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.deleteUpstream)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/upstreams", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listUpstreams)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/upstreams", Permission: perm.PermGatewayUpstreamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.createUpstream)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/upstreams/{id}", Permission: perm.PermGatewayUpstreamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.updateUpstream)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/upstreams/{id}", Permission: perm.PermGatewayUpstreamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.deleteUpstream)
 
 	// Unified rules & external API authorization
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/rules", Permission: iam.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listRules)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/rules/{id}", Permission: iam.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getRule)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/rules", Permission: iam.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.gatewaySave)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/rules/{id}", Permission: iam.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.updateRuleAPI)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/rules/{id}", Permission: iam.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.deleteRuleAPI)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/rules/{id}/auth", Permission: iam.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.updateRuleAuthAPI)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/rules", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listRules)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/rules/{id}", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getRule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/rules", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.gatewaySave)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/rules/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.updateRuleAPI)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/rules/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.deleteRuleAPI)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/rules/{id}/auth", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.updateRuleAuthAPI)
 
 	// Routers CRUD
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/routers", Permission: iam.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listRoutersAPI)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/routers", Permission: iam.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.createRouterAPI)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/routers/{id}", Permission: iam.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.updateRouterAPI)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/routers/{id}", Permission: iam.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.deleteRouterAPI)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/routers", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listRoutersAPI)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/routers", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.createRouterAPI)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/routers/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.updateRouterAPI)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/routers/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.deleteRouterAPI)
 
 	// Unified calls
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/calls", Permission: iam.PermGatewayCallRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listCallsAPI)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/calls/{id}", Permission: iam.PermGatewayCallRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getCallAPI)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/calls", Permission: perm.PermGatewayCallRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listCallsAPI)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/calls/{id}", Permission: perm.PermGatewayCallRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getCallAPI)
 
 	// Unified invoke
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/invoke/{rule}", Permission: iam.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.gatewayInvoke)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/invoke/{rule}", Permission: iam.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.gatewayInvoke)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/invoke/{rule}", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.gatewayInvoke)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/invoke/{rule}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.gatewayInvoke)
 }
 
 func scanUnifiedRules(ctx context.Context, db database, where string, args ...any) ([]UnifiedRuleView, error) {
@@ -1476,7 +1477,7 @@ func (s *NativeService) getCallAPI(w http.ResponseWriter, r *http.Request) {
 
 func authorizeExternalCaller(rule resolvedRule, subjectType string, actor httpx.Actor, envAppID, claimedCallerApp string) error {
 	claimedCallerApp = strings.TrimSpace(claimedCallerApp)
-	if subjectType == iam.SubjectServiceAccount {
+	if subjectType == perm.SubjectServiceAccount {
 		// Service accounts do not have a platform-registered app binding; never accept
 		// client-supplied X-Caller-App to grant or spoof app identity (方案 6.9 / 问题 18).
 		if claimedCallerApp != "" {
@@ -1690,7 +1691,7 @@ ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
 		}
 		callID = store.UID()
 		appToRecord := envAppID
-		if callerType == iam.SubjectServiceAccount {
+		if callerType == perm.SubjectServiceAccount {
 			appToRecord = ""
 		}
 		return WithTx(tx).beginRequestInfo(ctx, callID, p, appToRecord, callerType, a.ID, rule.ID, rule.Name, r.Method, dest.EscapedPath(), time.Now())

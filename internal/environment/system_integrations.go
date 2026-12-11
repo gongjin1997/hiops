@@ -5,17 +5,18 @@ import (
 	"database/sql"
 	"encoding/json"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
+
 	"net/http"
 	"strings"
 	"time"
 
+	"hiops/internal/iam/perm"
 	"hiops/internal/outbound"
 	"hiops/internal/retention"
 )
 
 func (s *Service) registerSystemIntegrations(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/integrations/status", Permission: iam.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readSystemIntegrationsStatus)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/integrations/status", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readSystemIntegrationsStatus)
 	s.registerIntegrationCRUD(m)
 	s.registerSystemSettings(m)
 }

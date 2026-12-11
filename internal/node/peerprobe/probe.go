@@ -8,16 +8,16 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/iam"
+	"hiops/internal/iam/perm"
 )
 
 const peerProbePermitPath = "/nodes/{source}/peer-permits"
 const peerProbeStatusPath = "/peer-probes/{id}"
 
 func (s *Service) registerPeerProbeAPI(m *http.ServeMux) {
-	s.registerEnvironmentAlias(m, "PUT", peerProbePermitPath, iam.PermNodeAgentWrite, s.changePeerProbePermit)
-	s.registerEnvironmentAlias(m, "DELETE", peerProbePermitPath, iam.PermNodeAgentWrite, s.changePeerProbePermit)
-	s.registerEnvironmentAlias(m, "GET", peerProbeStatusPath, iam.PermNodeAgentRead, s.readPeerProbe)
+	s.registerEnvironmentAlias(m, "PUT", peerProbePermitPath, perm.PermNodeAgentWrite, s.changePeerProbePermit)
+	s.registerEnvironmentAlias(m, "DELETE", peerProbePermitPath, perm.PermNodeAgentWrite, s.changePeerProbePermit)
+	s.registerEnvironmentAlias(m, "GET", peerProbeStatusPath, perm.PermNodeAgentRead, s.readPeerProbe)
 	s.handleAgentRoute(m, "POST", agentproto.PeerProbeClaimPath, s.claimPeerProbe)
 	s.handleAgentRoute(m, "POST", agentproto.PeerProbeResultPath+"{id}", s.reportPeerProbe)
 }

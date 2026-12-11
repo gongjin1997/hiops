@@ -19,7 +19,8 @@ import (
 	"hiops/internal/environment"
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
+
+	"hiops/internal/iam/perm"
 	"hiops/internal/software"
 )
 
@@ -74,7 +75,7 @@ func (s *Server) legacyAccess(next http.Handler) http.Handler {
 		}
 		if ranks[a.Role] < ranks["operator"] && !legacyRead(r) {
 			if isCMDBResourceWrite(r) {
-				allowed, err := s.platformServer().iamService().HasResourceScopePermission(r.Context(), a.ID, project, iam.PermCMDBAssetWrite)
+				allowed, err := s.platformServer().iamService().HasResourceScopePermission(r.Context(), a.ID, project, perm.PermCMDBAssetWrite)
 				if err != nil {
 					internalError(w, err)
 					return
@@ -97,10 +98,10 @@ func (s *Server) legacyAccess(next http.Handler) http.Handler {
 		r.Header.Del("X-HiOPS-SA-Name")
 		r.Header.Set("X-HiOPS-Role", a.Role)
 		if strings.HasPrefix(a.Username, "sa:") {
-			r.Header.Set("X-HiOPS-Subject-Type", iam.SubjectServiceAccount)
+			r.Header.Set("X-HiOPS-Subject-Type", perm.SubjectServiceAccount)
 			r.Header.Set("X-HiOPS-SA-Name", strings.TrimPrefix(a.Username, "sa:"))
 		} else {
-			r.Header.Set("X-HiOPS-Subject-Type", iam.SubjectUser)
+			r.Header.Set("X-HiOPS-Subject-Type", perm.SubjectUser)
 		}
 		r.Header.Del("X-USER-APPID")
 		r.Header.Del("X-USER-APPNAME")
@@ -191,7 +192,7 @@ func (s *Server) registerLegacyRoutes(mux *http.ServeMux) {
 	software.RegisterTransfer(mux, s.DB, s.legacyAccess, s.authorizeLibraryTransfer)
 	cmdbOptions := s.options.CMDB
 	cmdbOptions.AuthorizeResource = func(ctx context.Context, r *http.Request, resourceID, _ string) (bool, error) {
-		return s.platformServer().iamService().AuthorizeResourceScope(ctx, r, s.legacyProject(), resourceID, iam.PermCMDBAssetWrite)
+		return s.platformServer().iamService().AuthorizeResourceScope(ctx, r, s.legacyProject(), resourceID, perm.PermCMDBAssetWrite)
 	}
 	cmdbOptions.TransferTarget = s.cmdbTransferTarget
 	cmdbOptions.SaltScanner = s.scanCMDBSaltHosts

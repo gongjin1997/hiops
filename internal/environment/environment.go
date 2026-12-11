@@ -7,8 +7,8 @@ import (
 	"errors"
 	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
 
+	"hiops/internal/iam/perm"
 	"net/http"
 	"strconv"
 	"strings"
@@ -55,9 +55,9 @@ func bindApplication(ctx context.Context, tx *sql.Tx, p, app string) error {
 }
 func (s *Service) registerEnvironment(m *http.ServeMux) {
 	p := "/environments/{project}/settings"
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: iam.PermEnvSettingsRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.settingsRead)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", Permission: iam.PermEnvSettingsWrite, AnyOf: []string{iam.PermConfigItemWrite}, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.settingsCommand)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p + "/parameters/{environment}/{tag}", Permission: iam.PermConfigItemRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.settingsHistory)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermEnvSettingsRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.settingsRead)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", Permission: perm.PermEnvSettingsWrite, AnyOf: []string{perm.PermConfigItemWrite}, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.settingsCommand)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p + "/parameters/{environment}/{tag}", Permission: perm.PermConfigItemRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.settingsHistory)
 }
 func (s *Service) settingsRead(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.project(w, r, "viewer"); !ok {

@@ -15,7 +15,7 @@ import (
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
+	"hiops/internal/iam/perm"
 )
 
 const BasicLogSchema = `CREATE TABLE ops_job_log_t(id text PRIMARY KEY, job_oid text NOT NULL REFERENCES ops_job_t(job_oid) ON DELETE CASCADE,running_log text,created_date timestamp,created_by text);
@@ -51,7 +51,7 @@ func (s opsService) registerBasicOperations(mux *http.ServeMux) {
 	httpx.RegisterLegacy(mux, s.routes, httpx.RouteSpec{
 		Method:          "GET",
 		Pattern:         BasicPrefix + "/script",
-		Permission:      iam.PermOpsRecordRead,
+		Permission:      perm.PermOpsRecordRead,
 		Scope:           httpx.ScopeEnvironment,
 		LegacyActiveEnv: true,
 	}, s.scriptLibrary)
@@ -59,7 +59,7 @@ func (s opsService) registerBasicOperations(mux *http.ServeMux) {
 		httpx.RegisterLegacy(mux, s.routes, httpx.RouteSpec{
 			Method:          method,
 			Pattern:         BasicPrefix + "/script",
-			Permission:      iam.PermOpsScriptWrite,
+			Permission:      perm.PermOpsScriptWrite,
 			Scope:           httpx.ScopeEnvironment,
 			LegacyActiveEnv: true,
 		}, s.scriptLibrary)

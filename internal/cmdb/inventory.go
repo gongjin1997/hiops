@@ -14,7 +14,8 @@ import (
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/host"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
+
+	"hiops/internal/iam/perm"
 	"hiops/internal/release"
 	"hiops/internal/store"
 )
@@ -130,10 +131,10 @@ func inventoryValues(fields []invField, v map[string]any) error {
 }
 func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	const p = "/environments/{project}/inventory"
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: iam.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project"}, s.inventoryRead)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", AnyOf: []string{iam.PermCMDBAssetWrite, iam.PermCMDBModelWrite, iam.PermCMDBRequestCreate, iam.PermApprovalRequestDecide}, Scope: httpx.ScopeResource, EnvParam: "project"}, s.inventoryCommand)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{object}/history", Permission: iam.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "object"}, s.inventoryHistory)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/operations", Permission: iam.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.operationsRead)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project"}, s.inventoryRead)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", AnyOf: []string{perm.PermCMDBAssetWrite, perm.PermCMDBModelWrite, perm.PermCMDBRequestCreate, perm.PermApprovalRequestDecide}, Scope: httpx.ScopeResource, EnvParam: "project"}, s.inventoryCommand)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{object}/history", Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "object"}, s.inventoryHistory)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/operations", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.operationsRead)
 	cfg := &catalog.NativeConfig{
 		DB:                s.DB,
 		Routes:            s.Routes,

@@ -10,7 +10,7 @@ import (
 	"net/http"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/iam"
+	"hiops/internal/iam/perm"
 )
 
 // The queue lives in the same schema as the node identity. A queued request
@@ -372,7 +372,7 @@ func (s *Service) registerNodeLifecycle(mux *http.ServeMux) {
 	s.handleAgentRoute(mux, "POST", agentproto.LifecycleClaimPath, s.claimNodeLifecycle)
 	s.registerInstalledServices(mux)
 	s.handleAgentRoute(mux, "POST", agentproto.LifecycleResultPath+"{id}", s.reportNodeLifecycle)
-	s.registerEnvironmentAlias(mux, "POST", "/node-lifecycle", iam.PermNodeServiceControl, s.submitNodeLifecycle)
-	s.registerEnvironmentAlias(mux, "GET", "/node-lifecycle/{id}", iam.PermNodeAgentRead, s.readNodeLifecycle)
-	s.registerEnvironmentAlias(mux, "GET", "/nodes/{node}/managed-files", iam.PermNodeAgentRead, s.readManagedNodeFiles)
+	s.registerEnvironmentAlias(mux, "POST", "/node-lifecycle", perm.PermNodeServiceControl, s.submitNodeLifecycle)
+	s.registerEnvironmentAlias(mux, "GET", "/node-lifecycle/{id}", perm.PermNodeAgentRead, s.readNodeLifecycle)
+	s.registerEnvironmentAlias(mux, "GET", "/nodes/{node}/managed-files", perm.PermNodeAgentRead, s.readManagedNodeFiles)
 }

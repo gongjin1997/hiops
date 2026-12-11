@@ -19,7 +19,8 @@ import (
 	"hiops/internal/delivery/engineering"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
+
+	"hiops/internal/iam/perm"
 	"hiops/internal/node/saltjob"
 	"hiops/internal/observe"
 	"hiops/internal/retention"
@@ -717,7 +718,7 @@ func (s *Server) registerSchedulerRoutes(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method:     "GET",
 		Pattern:    "/system/scheduler/status",
-		Permission: iam.PermSystemIntegrationRead,
+		Permission: perm.PermSystemIntegrationRead,
 		Scope:      httpx.ScopePlatform,
 	}, s.handleSchedulerStatus)
 }

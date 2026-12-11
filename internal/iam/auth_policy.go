@@ -15,7 +15,9 @@ import (
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/password"
+	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
+	"hiops/internal/store"
 )
 
 const (
@@ -138,8 +140,8 @@ func clientIP(r *http.Request) string {
 }
 
 func checkPasswordHistoryTx(ctx context.Context, tx *sql.Tx, userID, currentHash, candidate string) error {
-	if currentHash != "" && matchesAccountPassword(currentHash, candidate) {
-		return &releaseError{Status: http.StatusUnprocessableEntity, Message: "新密码不能与最近 5 次使用过的密码相同"}
+	if currentHash != "" && password.Matches(currentHash, candidate) {
+		return &httpx.ReleaseError{Status: http.StatusUnprocessableEntity, Message: "新密码不能与最近 5 次使用过的密码相同"}
 	}
 	rows, err := tx.QueryContext(ctx, `
 SELECT password_hash FROM iam_password_history
@@ -153,8 +155,8 @@ WHERE user_id=$1 ORDER BY created_at DESC, id DESC LIMIT $2`, userID, passwordHi
 		if err := rows.Scan(&prev); err != nil {
 			return err
 		}
-		if matchesAccountPassword(prev, candidate) {
-			return &releaseError{Status: http.StatusUnprocessableEntity, Message: "新密码不能与最近 5 次使用过的密码相同"}
+		if password.Matches(prev, candidate) {
+			return &httpx.ReleaseError{Status: http.StatusUnprocessableEntity, Message: "新密码不能与最近 5 次使用过的密码相同"}
 		}
 	}
 	return rows.Err()
@@ -165,7 +167,7 @@ func recordPasswordHistoryTx(ctx context.Context, tx *sql.Tx, userID, hash strin
 		return nil
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO iam_password_history(id,user_id,password_hash) VALUES($1,$2,$3)`,
-		"pwh-"+uid(), userID, hash); err != nil {
+		"pwh-"+store.UID(), userID, hash); err != nil {
 		return err
 	}
 	// Trim entries older than the most recent passwordHistoryDepth records.
@@ -292,7 +294,7 @@ SELECT COALESCE((SELECT is_admin FROM iam_users WHERE id=$1), false)
   WHERE b.scope_type='platform' AND r.code=$2
     AND ((b.subject_type='user' AND b.subject_id=$1)
       OR (b.subject_type='group' AND b.subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id=$1)))
- )`, userID, RolePlatformAdmin).Scan(&ok)
+ )`, userID, perm.RolePlatformAdmin).Scan(&ok)
 	return ok, err
 }
 
@@ -314,12 +316,12 @@ func (s *Service) EnforceCSRF(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		sessCookie, sessErr := r.Cookie(sessionCookieName)
+		sessCookie, sessErr := r.Cookie(httpx.SessionCookieName)
 		if sessErr != nil || sessCookie.Value == "" {
 			next.ServeHTTP(w, r)
 			return
 		}
-		csrfCookie, csrfErr := r.Cookie(csrfCookieName)
+		csrfCookie, csrfErr := r.Cookie(httpx.CSRFCookieName)
 		headerToken := strings.TrimSpace(r.Header.Get("X-CSRF-Token"))
 		if headerToken == "" {
 			headerToken = strings.TrimSpace(r.Header.Get("X-HiOPS-CSRF"))
@@ -337,14 +339,14 @@ func (s *Service) EnforceCSRF(next http.Handler) http.Handler {
 		}
 		if csrfErr != nil || csrfCookie.Value == "" || headerToken == "" ||
 			subtle.ConstantTimeCompare([]byte(csrfCookie.Value), []byte(headerToken)) != 1 {
-			fail(w, http.StatusForbidden, "CSRF 校验失败")
+			httpx.Fail(w, http.StatusForbidden, "CSRF 校验失败")
 			return
 		}
 		// Verify token also matches the active session's bound CSRF token in DB.
 		var stored string
-		err := s.DB.QueryRowContext(r.Context(), `SELECT csrf_token FROM iam_sessions WHERE token_hash=$1`, tokenDigest(sessCookie.Value)).Scan(&stored)
+		err := s.DB.QueryRowContext(r.Context(), `SELECT csrf_token FROM iam_sessions WHERE token_hash=$1`, store.TokenDigest(sessCookie.Value)).Scan(&stored)
 		if err == nil && stored != "" && subtle.ConstantTimeCompare([]byte(stored), []byte(headerToken)) != 1 {
-			fail(w, http.StatusForbidden, "CSRF 校验失败")
+			httpx.Fail(w, http.StatusForbidden, "CSRF 校验失败")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -374,34 +376,34 @@ func (s *Service) RegisterAuthSecurity(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/me/sessions/{session}", Scope: httpx.ScopeAuthenticated}, s.handleRevokeMySession)
 
 	// Self TOTP MFA
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/me/mfa", Scope: httpx.ScopeAuthenticated}, s.handleGetMyMFA)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/mfa/setup", Scope: httpx.ScopeAuthenticated}, s.handleSetupMyMFA)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/mfa/enable", Scope: httpx.ScopeAuthenticated}, s.handleEnableMyMFA)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/mfa/disable", Scope: httpx.ScopeAuthenticated}, s.handleDisableMyMFA)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/me/mfa", Scope: httpx.ScopeAuthenticated}, s.totpService().HandleGetMyMFA)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/mfa/setup", Scope: httpx.ScopeAuthenticated}, s.totpService().HandleSetupMyMFA)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/mfa/enable", Scope: httpx.ScopeAuthenticated}, s.totpService().HandleEnableMyMFA)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/mfa/disable", Scope: httpx.ScopeAuthenticated}, s.totpService().HandleDisableMyMFA)
 
 	// Admin account unlock, session management, MFA reset
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/accounts/{account}/unlock", Permission: PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.handleUnlockAccount)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/accounts/{account}/sessions", Permission: PermSystemUserRead, Scope: httpx.ScopePlatform}, s.handleAdminListSessions)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/accounts/{account}/sessions", Permission: PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.handleAdminRevokeAllSessions)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/accounts/{account}/sessions/{session}", Permission: PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.handleAdminRevokeSession)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/accounts/{account}/mfa/reset", Permission: PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.handleAdminResetMFA)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/accounts/{account}/unlock", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.handleUnlockAccount)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/accounts/{account}/sessions", Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform}, s.handleAdminListSessions)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/accounts/{account}/sessions", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.handleAdminRevokeAllSessions)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/accounts/{account}/sessions/{session}", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.handleAdminRevokeSession)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/accounts/{account}/mfa/reset", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.totpService().HandleAdminResetMFA)
 
 	// Platform authentication policy settings
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/auth/settings", Permission: PermSystemUserRead, Scope: httpx.ScopePlatform}, s.handleGetAuthSettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/auth/settings", Permission: PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.handleUpdateAuthSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/auth/settings", Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform}, s.handleGetAuthSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/auth/settings", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform}, s.handleUpdateAuthSettings)
 
 	// Optional SSO (OIDC & LDAP)
-	s.registerSSORoutes(m)
+	s.ssoService().RegisterRoutes(m)
 }
 
 func (s *Service) handleListMySessions(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.Actor(w, r)
 	if !ok {
 		return
 	}
 	var currentHash string
-	if c, err := r.Cookie(sessionCookieName); err == nil {
-		currentHash = tokenDigest(c.Value)
+	if c, err := r.Cookie(httpx.SessionCookieName); err == nil {
+		currentHash = store.TokenDigest(c.Value)
 	}
 	s.writeSessionsList(w, r, actor.ID, currentHash)
 }
@@ -420,7 +422,7 @@ WHERE user_id=$1 AND expires_at > clock_timestamp()
   AND last_seen_at > clock_timestamp() - ($2 * interval '1 minute')
 ORDER BY last_seen_at DESC, created_at DESC`, userID, cfg.IdleTimeoutMinutes)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -429,42 +431,42 @@ ORDER BY last_seen_at DESC, created_at DESC`, userID, cfg.IdleTimeoutMinutes)
 		var v SessionView
 		var tokHash string
 		if err := rows.Scan(&v.ID, &tokHash, &v.CreatedAt, &v.LastSeenAt, &v.ExpiresAt, &v.IPAddress, &v.UserAgent); err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 		v.Current = currentHash != "" && tokHash == currentHash
 		out = append(out, v)
 	}
 	if err := rows.Err(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": out})
 }
 
 func (s *Service) handleRevokeMySession(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.Actor(w, r)
 	if !ok {
 		return
 	}
 	sid := strings.TrimSpace(r.PathValue("session"))
 	res, err := s.DB.ExecContext(r.Context(), `DELETE FROM iam_sessions WHERE id=$1 AND user_id=$2`, sid, actor.ID)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		fail(w, http.StatusNotFound, "会话不存在")
+		httpx.Fail(w, http.StatusNotFound, "会话不存在")
 		return
 	}
 	if aErr := auditpkg.RecordAccountEventDB(r.Context(), s.DB, actor.ID, actor.ID, "session.revoke"); aErr != nil {
 		log.Printf("iam audit session.revoke failed user=%s: %v", actor.ID, aErr)
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"revoked": true})
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"revoked": true})
 }
 
 func (s *Service) handleAdminRevokeSession(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.Actor(w, r)
 	if !ok {
 		return
 	}
@@ -472,78 +474,78 @@ func (s *Service) handleAdminRevokeSession(w http.ResponseWriter, r *http.Reques
 	sid := strings.TrimSpace(r.PathValue("session"))
 	res, err := s.DB.ExecContext(r.Context(), `DELETE FROM iam_sessions WHERE id=$1 AND user_id=$2`, sid, userID)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		fail(w, http.StatusNotFound, "会话不存在")
+		httpx.Fail(w, http.StatusNotFound, "会话不存在")
 		return
 	}
 	if aErr := auditpkg.RecordAccountEventDB(r.Context(), s.DB, actor.ID, userID, "session.admin_revoke"); aErr != nil {
 		log.Printf("iam audit session.admin_revoke failed actor=%s user=%s: %v", actor.ID, userID, aErr)
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"revoked": true})
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"revoked": true})
 }
 
 func (s *Service) handleAdminRevokeAllSessions(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.Actor(w, r)
 	if !ok {
 		return
 	}
 	userID := strings.TrimSpace(r.PathValue("account"))
 	if _, err := s.DB.ExecContext(r.Context(), `DELETE FROM iam_sessions WHERE user_id=$1`, userID); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if aErr := auditpkg.RecordAccountEventDB(r.Context(), s.DB, actor.ID, userID, "session.admin_revoke_all"); aErr != nil {
 		log.Printf("iam audit session.admin_revoke_all failed actor=%s user=%s: %v", actor.ID, userID, aErr)
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"revoked": true})
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"revoked": true})
 }
 
 func (s *Service) handleUnlockAccount(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.Actor(w, r)
 	if !ok {
 		return
 	}
 	userID := strings.TrimSpace(r.PathValue("account"))
 	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
 	var username string
 	err = tx.QueryRowContext(r.Context(), `UPDATE iam_users SET locked_until=NULL WHERE id=$1 RETURNING username`, userID).Scan(&username)
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, http.StatusNotFound, "账号不存在")
+		httpx.Fail(w, http.StatusNotFound, "账号不存在")
 		return
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if _, err := tx.ExecContext(r.Context(), `INSERT INTO iam_login_attempts(username,source_ip,succeeded) VALUES($1,$2,true)`, username, "admin-unlock"); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	if err := accountEvent(r.Context(), tx, actor.ID, userID, "auth.account.unlock"); err != nil {
-		internalError(w, err)
+	if err := AccountEvent(r.Context(), tx, actor.ID, userID, "auth.account.unlock"); err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"unlocked": true, "accountId": userID})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"unlocked": true, "accountId": userID})
 }
 
 func (s *Service) handleGetAuthSettings(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.loadAuthSettings(r.Context(), s.DB))
+	httpx.WriteJSON(w, http.StatusOK, s.loadAuthSettings(r.Context(), s.DB))
 }
 
 func (s *Service) handleUpdateAuthSettings(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.Actor(w, r)
 	if !ok {
 		return
 	}
@@ -556,7 +558,7 @@ func (s *Service) handleUpdateAuthSettings(w http.ResponseWriter, r *http.Reques
 		IdleTimeoutMinutes    *int  `json:"idleTimeoutMinutes"`
 		AbsoluteTimeoutHours  *int  `json:"absoluteTimeoutHours"`
 	}
-	if !decode(w, r, &in) {
+	if !httpx.Decode(w, r, &in) {
 		return
 	}
 	if in.EnforceAdminMFA != nil {
@@ -564,42 +566,42 @@ func (s *Service) handleUpdateAuthSettings(w http.ResponseWriter, r *http.Reques
 	}
 	if in.PasswordExpiryDays != nil {
 		if *in.PasswordExpiryDays < 1 || *in.PasswordExpiryDays > 3650 {
-			fail(w, http.StatusUnprocessableEntity, "密码有效期须为 1 至 3650 天")
+			httpx.Fail(w, http.StatusUnprocessableEntity, "密码有效期须为 1 至 3650 天")
 			return
 		}
 		cur.PasswordExpiryDays = *in.PasswordExpiryDays
 	}
 	if in.PasswordNoticeDays != nil {
 		if *in.PasswordNoticeDays < 0 || *in.PasswordNoticeDays > 90 {
-			fail(w, http.StatusUnprocessableEntity, "密码到期提醒天数须为 0 至 90 天")
+			httpx.Fail(w, http.StatusUnprocessableEntity, "密码到期提醒天数须为 0 至 90 天")
 			return
 		}
 		cur.PasswordNoticeDays = *in.PasswordNoticeDays
 	}
 	if in.MaxConcurrentSessions != nil {
 		if *in.MaxConcurrentSessions < 1 || *in.MaxConcurrentSessions > 50 {
-			fail(w, http.StatusUnprocessableEntity, "单人并发会话上限须为 1 至 50")
+			httpx.Fail(w, http.StatusUnprocessableEntity, "单人并发会话上限须为 1 至 50")
 			return
 		}
 		cur.MaxConcurrentSessions = *in.MaxConcurrentSessions
 	}
 	if in.IdleTimeoutMinutes != nil {
 		if *in.IdleTimeoutMinutes < 1 || *in.IdleTimeoutMinutes > 1440 {
-			fail(w, http.StatusUnprocessableEntity, "会话空闲超时须为 1 至 1440 分钟")
+			httpx.Fail(w, http.StatusUnprocessableEntity, "会话空闲超时须为 1 至 1440 分钟")
 			return
 		}
 		cur.IdleTimeoutMinutes = *in.IdleTimeoutMinutes
 	}
 	if in.AbsoluteTimeoutHours != nil {
 		if *in.AbsoluteTimeoutHours < 1 || *in.AbsoluteTimeoutHours > 168 {
-			fail(w, http.StatusUnprocessableEntity, "会话绝对有效期须为 1 至 168 小时")
+			httpx.Fail(w, http.StatusUnprocessableEntity, "会话绝对有效期须为 1 至 168 小时")
 			return
 		}
 		cur.AbsoluteTimeoutHours = *in.AbsoluteTimeoutHours
 	}
 	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -617,16 +619,16 @@ ON CONFLICT(id) DO UPDATE SET
  updated_at=now()`,
 		cur.EnforceAdminMFA, cur.PasswordExpiryDays, cur.PasswordNoticeDays,
 		cur.MaxConcurrentSessions, cur.IdleTimeoutMinutes, cur.AbsoluteTimeoutHours, actor.ID); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	if err := audit(r.Context(), tx, s.LegacyProject(), actor.ID, "system.auth.settings.update", fmt.Sprintf("enforceAdminMfa=%t", cur.EnforceAdminMFA)); err != nil {
-		internalError(w, err)
+	if err := auditpkg.Record(r.Context(), tx, s.LegacyProject(), actor.ID, "system.auth.settings.update", fmt.Sprintf("enforceAdminMfa=%t", cur.EnforceAdminMFA)); err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, cur)
+	httpx.WriteJSON(w, http.StatusOK, cur)
 }

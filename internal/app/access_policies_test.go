@@ -11,7 +11,7 @@ import (
 
 	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
+	iammenu "hiops/internal/iam/menu"
 )
 
 func TestEnvironmentBusinessAccessPolicies(t *testing.T) {
@@ -106,7 +106,7 @@ func TestEnvironmentBusinessAccessPolicies(t *testing.T) {
 	}
 	hasMenu := func(want bool) {
 		t.Helper()
-		menu := call("POST", iam.MenuPrefix+"/root", portalInput{}, viewer, 200)
+		menu := call("POST", iammenu.MenuPrefix+"/root", portalInput{}, viewer, 200)
 		raw, _ := json.Marshal(menu)
 		if strings.Contains(string(raw), "权限组专栏") != want {
 			t.Fatalf("menu grant expected %t", want)

@@ -13,9 +13,13 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/token"
+
+	// AuthzRequest describes a single authorization decision request (方案 7.3).
+	iamperm "hiops/internal/iam/perm"
+	"hiops/internal/store"
 )
 
-// AuthzRequest describes a single authorization decision request (方案 7.3).
 type AuthzRequest struct {
 	SubjectType string // "user" or "service_account"
 	SubjectID   string
@@ -41,7 +45,7 @@ type AuthzDecision struct {
 type authzCtxKey struct{}
 
 type authorizedContext struct {
-	actor       Actor
+	actor       httpx.Actor
 	subjectType string
 	scope       httpx.ScopeKind
 	envID       string
@@ -63,7 +67,7 @@ func RequestSubjectType(ctx context.Context) string {
 	if ac, ok := authorizedFromContext(ctx); ok && ac.subjectType != "" {
 		return ac.subjectType
 	}
-	return SubjectUser
+	return iamperm.SubjectUser
 }
 
 // AuthorizedEnvRole returns the compatibility environment role ("admin"/"operator"/"auditor"/"viewer")
@@ -81,15 +85,15 @@ func AuthorizedEnvRole(ctx context.Context, envID string) (string, bool) {
 
 // EffectiveRoleLabel converts an IAM role code to the compatibility role string used by handlers.
 func EffectiveRoleLabel(roleCode string, isEnvAdmin bool) string {
-	if isEnvAdmin || roleCode == RoleEnvAdmin {
+	if isEnvAdmin || roleCode == iamperm.RoleEnvAdmin {
 		return "admin"
 	}
 	switch roleCode {
-	case RoleEnvOperator:
+	case iamperm.RoleEnvOperator:
 		return "operator"
-	case RoleEnvAuditor:
+	case iamperm.RoleEnvAuditor:
 		return "auditor"
-	case RoleEnvViewer:
+	case iamperm.RoleEnvViewer:
 		return "viewer"
 	default:
 		if roleCode != "" {
@@ -110,14 +114,14 @@ type authzQueryer = AuthzQueryer
 // EnforceSeparationOfDuties enforces 方案 7.3: approval.request:decide and release.change:accept
 // cannot be executed by the applicant/requester themselves.
 func EnforceSeparationOfDuties(permission, actorID, applicantID string) error {
-	if permission != PermApprovalRequestDecide && permission != PermReleaseChangeAccept {
+	if permission != iamperm.PermApprovalRequestDecide && permission != iamperm.PermReleaseChangeAccept {
 		return nil
 	}
 	if strings.TrimSpace(actorID) != "" && strings.EqualFold(strings.TrimSpace(actorID), strings.TrimSpace(applicantID)) {
-		if permission == PermReleaseChangeAccept {
-			return &releaseError{Status: http.StatusForbidden, Message: "职责分离限制：变更验收人不能是变更申请人"}
+		if permission == iamperm.PermReleaseChangeAccept {
+			return &httpx.ReleaseError{Status: http.StatusForbidden, Message: "职责分离限制：变更验收人不能是变更申请人"}
 		}
-		return &releaseError{Status: http.StatusForbidden, Message: "职责分离限制：审批人不能审批自己提交的申请"}
+		return &httpx.ReleaseError{Status: http.StatusForbidden, Message: "职责分离限制：审批人不能审批自己提交的申请"}
 	}
 	return nil
 }
@@ -126,7 +130,7 @@ func EnforceSeparationOfDuties(permission, actorID, applicantID string) error {
 // iam_bindings, iam_groups, and iam_policies.
 func Evaluate(ctx context.Context, q AuthzQueryer, req AuthzRequest) (AuthzDecision, error) {
 	if req.SubjectType == "" {
-		req.SubjectType = SubjectUser
+		req.SubjectType = iamperm.SubjectUser
 	}
 	needed := make([]string, 0, 1+len(req.AnyOf))
 	if req.Permission != "" {
@@ -145,14 +149,14 @@ func Evaluate(ctx context.Context, q AuthzQueryer, req AuthzRequest) (AuthzDecis
 		return AuthzDecision{}, err
 	}
 
-	if req.ScopeType == ScopePlatform {
+	if req.ScopeType == iamperm.ScopePlatform {
 		return evaluatePlatform(ctx, q, req.SubjectType, req.SubjectID, groupIDs, needed)
 	}
 	return evaluateEnvironment(ctx, q, req, groupIDs, needed)
 }
 
 func subjectGroups(ctx context.Context, q authzQueryer, subjectType, subjectID string) ([]string, error) {
-	if subjectType != SubjectUser {
+	if subjectType != iamperm.SubjectUser {
 		return nil, nil
 	}
 	rows, err := q.QueryContext(ctx, `SELECT group_id FROM iam_group_members WHERE user_id=$1`, subjectID)
@@ -172,7 +176,7 @@ func subjectGroups(ctx context.Context, q authzQueryer, subjectType, subjectID s
 }
 
 func evaluatePlatform(ctx context.Context, q authzQueryer, subjectType, subjectID string, groupIDs, needed []string) (AuthzDecision, error) {
-	_, roleCodes, perms, permRoles, err := loadBindingsAndPerms(ctx, q, subjectType, subjectID, groupIDs, ScopePlatform, "", "", "")
+	_, roleCodes, perms, permRoles, err := loadBindingsAndPerms(ctx, q, subjectType, subjectID, groupIDs, iamperm.ScopePlatform, "", "", "")
 	if err != nil {
 		return AuthzDecision{}, err
 	}
@@ -189,13 +193,13 @@ func evaluatePlatform(ctx context.Context, q authzQueryer, subjectType, subjectI
 	// for an env_admin viewing their managed environments), check whether subject holds it in any environment.
 	envPerms := []string{}
 	for _, p := range needed {
-		if def, ok := LookupPermission(p); ok && def.ScopeType == ScopeEnvironment {
+		if def, ok := iamperm.LookupPermission(p); ok && def.ScopeType == iamperm.ScopeEnvironment {
 			envPerms = append(envPerms, p)
 		}
 	}
 	if len(envPerms) > 0 {
 		var hasAny bool
-		if len(groupIDs) > 0 && subjectType == SubjectUser {
+		if len(groupIDs) > 0 && subjectType == iamperm.SubjectUser {
 			err := q.QueryRowContext(ctx, `
 SELECT EXISTS(
  SELECT 1 FROM iam_bindings b JOIN iam_role_permissions rp ON rp.role_id=b.role_id
@@ -217,7 +221,7 @@ SELECT EXISTS(
 			}
 		}
 		if hasAny {
-			return AuthzDecision{Allowed: true, MatchedRoleCode: RoleEnvAdmin}, nil
+			return AuthzDecision{Allowed: true, MatchedRoleCode: iamperm.RoleEnvAdmin}, nil
 		}
 	}
 	return AuthzDecision{Allowed: false, Reason: "需要平台管理权限"}, nil
@@ -226,10 +230,10 @@ SELECT EXISTS(
 // HasPlatformPermission reports whether userID holds the given platform-level permission.
 func (s *Service) HasPlatformPermission(ctx context.Context, userID, perm string) (bool, error) {
 	dec, err := Evaluate(ctx, s.DB, AuthzRequest{
-		SubjectType: SubjectUser,
+		SubjectType: iamperm.SubjectUser,
 		SubjectID:   userID,
 		Permission:  perm,
-		ScopeType:   ScopePlatform,
+		ScopeType:   iamperm.ScopePlatform,
 	})
 	if err != nil {
 		return false, err
@@ -257,7 +261,7 @@ func evaluateEnvironment(ctx context.Context, q authzQueryer, req AuthzRequest, 
 		return AuthzDecision{Allowed: false, HasEnvBinding: false, Reason: "环境不存在"}, nil
 	}
 
-	isEnvAdmin := roleCodes[RoleEnvAdmin]
+	isEnvAdmin := roleCodes[iamperm.RoleEnvAdmin]
 	matched := ""
 	for _, p := range needed {
 		if perms[p] {
@@ -331,7 +335,7 @@ func evaluateEnvironment(ctx context.Context, q authzQueryer, req AuthzRequest, 
 
 	matchedRole := highestRoleCode(permRoles[allowedPerm])
 	if isEnvAdmin {
-		matchedRole = RoleEnvAdmin
+		matchedRole = iamperm.RoleEnvAdmin
 	} else if matchedRole == "" {
 		matchedRole = highestRoleCode(roleCodes)
 	}
@@ -345,7 +349,7 @@ func evaluateEnvironment(ctx context.Context, q authzQueryer, req AuthzRequest, 
 
 func subjectHasAnyEnvBinding(ctx context.Context, q authzQueryer, subjectType, subjectID string, groupIDs []string, envID string) (bool, error) {
 	var exists bool
-	if len(groupIDs) > 0 && subjectType == SubjectUser {
+	if len(groupIDs) > 0 && subjectType == iamperm.SubjectUser {
 		err := q.QueryRowContext(ctx, `
 SELECT EXISTS(
  SELECT 1 FROM iam_bindings
@@ -377,8 +381,8 @@ func loadBindingsAndPerms(
 
 	var rows *sql.Rows
 	var err error
-	if scopeType == ScopePlatform {
-		if len(groupIDs) > 0 && subjectType == SubjectUser {
+	if scopeType == iamperm.ScopePlatform {
+		if len(groupIDs) > 0 && subjectType == iamperm.SubjectUser {
 			rows, err = q.QueryContext(ctx, `
 SELECT r.id, r.code, rp.permission
 FROM iam_bindings b
@@ -404,7 +408,7 @@ WHERE b.scope_type='platform' AND b.subject_type=$1 AND b.subject_id=$2`,
 		scopeFilter := `(b.scope_type='environment'
  OR ($4='application' AND b.scope_type='application' AND ($5='' OR b.scope_id=$5))
  OR ($4='resource' AND b.scope_type='resource' AND ($6='' OR b.scope_id=$6)))`
-		if len(groupIDs) > 0 && subjectType == SubjectUser {
+		if len(groupIDs) > 0 && subjectType == iamperm.SubjectUser {
 			rows, err = q.QueryContext(ctx, `
 SELECT r.id, r.code, rp.permission
 FROM iam_bindings b
@@ -493,9 +497,9 @@ func policyMatchesSubject(polType, polID, subjType, subjID string, groupIDs []st
 	switch polType {
 	case "", "all":
 		return true
-	case SubjectUser, SubjectServiceAccount:
+	case iamperm.SubjectUser, iamperm.SubjectServiceAccount:
 		return polType == subjType && polID == subjID
-	case SubjectGroup:
+	case iamperm.SubjectGroup:
 		return slices.Contains(groupIDs, polID)
 	case "role":
 		return roleIDs[polID] || roleCodes[polID]
@@ -527,12 +531,12 @@ func firstKey(m map[string]bool) string {
 // EffectivePermissions returns platform permissions and (when envID != "") environment permissions
 // for the given user, after evaluating group bindings and unconditional narrowing policies.
 func (s *Service) EffectivePermissions(ctx context.Context, userID, envID string) (platformPerms []string, envPerms []string, err error) {
-	groups, err := subjectGroups(ctx, s.DB, SubjectUser, userID)
+	groups, err := subjectGroups(ctx, s.DB, iamperm.SubjectUser, userID)
 	if err != nil {
 		return nil, nil, err
 	}
 	// Platform permissions
-	_, _, pMap, _, err := loadBindingsAndPerms(ctx, s.DB, SubjectUser, userID, groups, ScopePlatform, "", "", "")
+	_, _, pMap, _, err := loadBindingsAndPerms(ctx, s.DB, iamperm.SubjectUser, userID, groups, iamperm.ScopePlatform, "", "", "")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -543,11 +547,11 @@ func (s *Service) EffectivePermissions(ctx context.Context, userID, envID string
 
 	// Environment permissions (NOTE: platform_admin does NOT automatically receive env permissions!)
 	if envID != "" {
-		eIDs, eCodes, eMap, err := loadAllEnvScopePerms(ctx, s.DB, SubjectUser, userID, groups, envID)
+		eIDs, eCodes, eMap, err := loadAllEnvScopePerms(ctx, s.DB, iamperm.SubjectUser, userID, groups, envID)
 		if err != nil {
 			return nil, nil, err
 		}
-		isEnvAdmin := eCodes[RoleEnvAdmin]
+		isEnvAdmin := eCodes[iamperm.RoleEnvAdmin]
 		var envClass string
 		if err := s.DB.QueryRowContext(ctx, `SELECT coalesce(environment_class,'') FROM env_environments WHERE id=$1`, envID).Scan(&envClass); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			log.Printf("iam effective_permissions: query environment_class failed env=%s user=%s: %v", envID, userID, err)
@@ -556,7 +560,7 @@ func (s *Service) EffectivePermissions(ctx context.Context, userID, envID string
 		baseConds := map[string]string{"environmentClass": envClass}
 		for p := range eMap {
 			if !isEnvAdmin {
-				denied, dErr := matchDenyPolicy(ctx, s.DB, envID, SubjectUser, userID, groups, eIDs, eCodes, p, baseConds)
+				denied, dErr := matchDenyPolicy(ctx, s.DB, envID, iamperm.SubjectUser, userID, groups, eIDs, eCodes, p, baseConds)
 				if dErr != nil {
 					return nil, nil, dErr
 				}
@@ -590,19 +594,19 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 		return next
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
-		var actor Actor
-		subjectType := SubjectUser
+		var actor httpx.Actor
+		subjectType := iamperm.SubjectUser
 		subjectID := ""
-		var bt *bearerTokenIdentity
-		if _, isBearer := IsIAMBearerToken(r.Header.Get("Authorization")); isBearer {
+		var bt *token.BearerTokenIdentity
+		if _, isBearer := token.IsIAMBearerToken(r.Header.Get("Authorization")); isBearer {
 			var err error
-			bt, err = s.authenticateBearerToken(r)
+			bt, err = s.tokenService().AuthenticateBearerToken(r)
 			if errors.Is(err, sql.ErrNoRows) {
-				fail(w, http.StatusUnauthorized, "访问令牌无效、已过期或已吊销")
+				httpx.Fail(w, http.StatusUnauthorized, "访问令牌无效、已过期或已吊销")
 				return
 			}
 			if err != nil {
-				internalError(w, err)
+				httpx.InternalError(w, err)
 				return
 			}
 			actor = bt.Actor
@@ -610,7 +614,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 			subjectID = bt.OwnerID
 		} else {
 			var ok bool
-			actor, ok = s.actor(w, r)
+			actor, ok = s.Actor(w, r)
 			if !ok {
 				return
 			}
@@ -618,11 +622,11 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 			if !isSecurityGateExemptRoute(spec.Pattern) {
 				if st, err := s.passwordStatus(r.Context(), actor.ID); err == nil {
 					if st.MustChangePassword || st.PasswordExpired {
-						fail(w, http.StatusForbidden, "密码须修改后方可继续操作，请先完成改密")
+						httpx.Fail(w, http.StatusForbidden, "密码须修改后方可继续操作，请先完成改密")
 						return
 					}
 					if st.MFAEnrollmentRequired {
-						fail(w, http.StatusForbidden, "平台策略要求平台管理员必须开启双因素认证，请先完成 TOTP 绑定")
+						httpx.Fail(w, http.StatusForbidden, "平台策略要求平台管理员必须开启双因素认证，请先完成 TOTP 绑定")
 						return
 					}
 				}
@@ -671,10 +675,10 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 					SubjectType: subjectType,
 					SubjectID:   subjectID,
 					Permission:  pPerms[0],
-					ScopeType:   ScopePlatform,
+					ScopeType:   iamperm.ScopePlatform,
 				})
 				if err != nil {
-					internalError(w, err)
+					httpx.InternalError(w, err)
 					return
 				}
 				if pDec.Allowed {
@@ -699,22 +703,22 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 
 		if spec.Scope == httpx.ScopePlatform {
 			if bt != nil && len(bt.ScopeEnvs) > 0 {
-				fail(w, http.StatusForbidden, "访问令牌已收窄至指定环境，无平台级接口权限")
+				httpx.Fail(w, http.StatusForbidden, "访问令牌已收窄至指定环境，无平台级接口权限")
 				return
 			}
 			allowedPerms, ok := filterTokenPerms(append([]string{spec.Permission}, spec.AnyOf...)...)
 			if !ok {
-				fail(w, http.StatusForbidden, "访问令牌未包含此操作所需权限")
+				httpx.Fail(w, http.StatusForbidden, "访问令牌未包含此操作所需权限")
 				return
 			}
 			dec, err := Evaluate(r.Context(), s.DB, AuthzRequest{
 				SubjectType: subjectType,
 				SubjectID:   subjectID,
 				AnyOf:       allowedPerms,
-				ScopeType:   ScopePlatform,
+				ScopeType:   iamperm.ScopePlatform,
 			})
 			if err != nil {
-				internalError(w, err)
+				httpx.InternalError(w, err)
 				return
 			}
 			if !dec.Allowed {
@@ -722,7 +726,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 				if status == 0 {
 					status = http.StatusForbidden
 				}
-				fail(w, status, dec.Reason)
+				httpx.Fail(w, status, dec.Reason)
 				return
 			}
 			ctx := withAuthorizedContext(r.Context(), authorizedContext{
@@ -749,17 +753,17 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 			envID = s.LegacyProject()
 		}
 		if envID == "" {
-			fail(w, http.StatusNotFound, "环境不存在")
+			httpx.Fail(w, http.StatusNotFound, "环境不存在")
 			return
 		}
 
 		if bt != nil && len(bt.ScopeEnvs) > 0 && !slices.Contains(bt.ScopeEnvs, envID) {
-			fail(w, http.StatusForbidden, "访问令牌未授权访问该环境")
+			httpx.Fail(w, http.StatusForbidden, "访问令牌未授权访问该环境")
 			return
 		}
 		allowedPerms, ok := filterTokenPerms(append([]string{spec.Permission}, spec.AnyOf...)...)
 		if !ok {
-			fail(w, http.StatusForbidden, "访问令牌未包含此操作所需权限")
+			httpx.Fail(w, http.StatusForbidden, "访问令牌未包含此操作所需权限")
 			return
 		}
 
@@ -778,12 +782,12 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 		}
 		dec, err := Evaluate(r.Context(), s.DB, req)
 		if err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 		if !dec.HasEnvBinding {
 			// Match existing anti-enumeration contract: non-members see 404 on env routes.
-			fail(w, http.StatusNotFound, "环境不存在")
+			httpx.Fail(w, http.StatusNotFound, "环境不存在")
 			return
 		}
 		httpx.ObserveProject(r, envID)
@@ -792,7 +796,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 			if status == 0 {
 				status = http.StatusForbidden
 			}
-			fail(w, status, dec.Reason)
+			httpx.Fail(w, status, dec.Reason)
 			return
 		}
 		actor.Role = EffectiveRoleLabel(dec.MatchedRoleCode, dec.IsEnvAdmin)
@@ -819,7 +823,7 @@ func loadAllEnvScopePerms(
 	perms := map[string]bool{}
 	var rows *sql.Rows
 	var err error
-	if len(groupIDs) > 0 && subjectType == SubjectUser {
+	if len(groupIDs) > 0 && subjectType == iamperm.SubjectUser {
 		rows, err = q.QueryContext(ctx, `
 SELECT r.id, r.code, rp.permission
 FROM iam_bindings b
@@ -858,7 +862,7 @@ WHERE b.scope_env_id=$1 AND b.scope_type IN ('environment','application','resour
 }
 
 func highestRoleCode(m map[string]bool) string {
-	for _, code := range []string{RolePlatformAdmin, RolePlatformAuditor, RoleEnvAdmin, RoleEnvOperator, RoleEnvAuditor, RoleEnvViewer} {
+	for _, code := range []string{iamperm.RolePlatformAdmin, iamperm.RolePlatformAuditor, iamperm.RoleEnvAdmin, iamperm.RoleEnvOperator, iamperm.RoleEnvAuditor, iamperm.RoleEnvViewer} {
 		if m[code] {
 			return code
 		}
@@ -870,7 +874,7 @@ func loadEnvScopeRoles(ctx context.Context, q authzQueryer, subjectType, subject
 	roleCodes := map[string]bool{}
 	var rows *sql.Rows
 	var err error
-	if len(groupIDs) > 0 && subjectType == SubjectUser {
+	if len(groupIDs) > 0 && subjectType == iamperm.SubjectUser {
 		rows, err = q.QueryContext(ctx, `
 SELECT r.code
 FROM iam_bindings b
@@ -908,10 +912,10 @@ func (s *Service) HasResourceScopePermission(ctx context.Context, userID, envID,
 		envID = s.LegacyProject()
 	}
 	dec, err := Evaluate(ctx, s.DB, AuthzRequest{
-		SubjectType: SubjectUser,
+		SubjectType: iamperm.SubjectUser,
 		SubjectID:   userID,
 		Permission:  perm,
-		ScopeType:   ScopeResource,
+		ScopeType:   iamperm.ScopeResource,
 		EnvID:       envID,
 	})
 	if err != nil {
@@ -924,7 +928,7 @@ func (s *Service) HasResourceScopePermission(ctx context.Context, userID, envID,
 // perm (e.g. cmdb.asset:write) on a specific resource (model, topology node, or resource group)
 // in envID via IAM environment/resource bindings and narrowing policies (ISS-17).
 func (s *Service) AuthorizeResourceScope(ctx context.Context, r *http.Request, envID, resourceID, perm string) (bool, error) {
-	actor, err := s.sessionActor(r)
+	actor, err := s.SessionActor(r)
 	if err != nil {
 		return false, nil
 	}
@@ -932,10 +936,10 @@ func (s *Service) AuthorizeResourceScope(ctx context.Context, r *http.Request, e
 		envID = s.LegacyProject()
 	}
 	dec, err := Evaluate(ctx, s.DB, AuthzRequest{
-		SubjectType: SubjectUser,
+		SubjectType: iamperm.SubjectUser,
 		SubjectID:   actor.ID,
 		Permission:  perm,
-		ScopeType:   ScopeResource,
+		ScopeType:   iamperm.ScopeResource,
 		EnvID:       envID,
 		ResourceID:  resourceID,
 	})
@@ -954,10 +958,10 @@ func MigrateCMDBRolesToResourceBindingsTx(ctx context.Context, tx *sql.Tx, envID
 	}
 	// Ensure a custom/built-in role exists for resource-level asset write & read.
 	var opRoleID, viewRoleID string
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM iam_roles WHERE code=$1`, RoleEnvOperator).Scan(&opRoleID); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM iam_roles WHERE code=$1`, iamperm.RoleEnvOperator).Scan(&opRoleID); err != nil {
 		return 0, err
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM iam_roles WHERE code=$1`, RoleEnvViewer).Scan(&viewRoleID); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM iam_roles WHERE code=$1`, iamperm.RoleEnvViewer).Scan(&viewRoleID); err != nil {
 		return 0, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT payload FROM cmdb_instances WHERE kind='cmdb_role'`)
@@ -1026,7 +1030,7 @@ func MigrateCMDBRolesToResourceBindingsTx(ctx context.Context, tx *sql.Tx, envID
 INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by)
 VALUES($1,'user',$2,$3,'resource',$4,$5,$6)
 ON CONFLICT(subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id) DO NOTHING`,
-						"bind-res-"+uid(), userID, roleID, envID, resID, actor)
+						"bind-res-"+store.UID(), userID, roleID, envID, resID, actor)
 					if err != nil {
 						return created, err
 					}

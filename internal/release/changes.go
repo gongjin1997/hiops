@@ -9,6 +9,7 @@ import (
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
+	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 	"net/http"
 	"strings"
@@ -112,10 +113,10 @@ func (c changeSpec) input(nodes []string) ReleaseInput {
 }
 func (s *Service) RegisterChanges(m *http.ServeMux) {
 	p := "/environments/{project}/changes"
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: iam.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.changesList)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p, Permission: iam.PermReleaseChangeCreate, Scope: httpx.ScopeApplication, EnvParam: "project"}, s.changesCreate)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{change}", Permission: iam.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.changesDetail)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/{change}/actions", AnyOf: []string{iam.PermApprovalRequestDecide, iam.PermReleaseChangeExec, iam.PermReleaseChangeAccept, iam.PermReleaseChangeCreate}, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.changesAct)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.changesList)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p, Permission: perm.PermReleaseChangeCreate, Scope: httpx.ScopeApplication, EnvParam: "project"}, s.changesCreate)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{change}", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.changesDetail)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/{change}/actions", AnyOf: []string{perm.PermApprovalRequestDecide, perm.PermReleaseChangeExec, perm.PermReleaseChangeAccept, perm.PermReleaseChangeCreate}, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.changesAct)
 }
 func (s *Service) changesList(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
@@ -387,7 +388,7 @@ func (s *Service) changesAct(w http.ResponseWriter, r *http.Request) {
 			conflict()
 			return
 		}
-		if err := iam.EnforceSeparationOfDuties(iam.PermApprovalRequestDecide, a.ID, p.Requester); err != nil {
+		if err := iam.EnforceSeparationOfDuties(perm.PermApprovalRequestDecide, a.ID, p.Requester); err != nil {
 			httpx.ChangeHTTP(w, err)
 			return
 		}
@@ -454,7 +455,7 @@ func (s *Service) changesAct(w http.ResponseWriter, r *http.Request) {
 			conflict()
 			return
 		}
-		if err := iam.EnforceSeparationOfDuties(iam.PermReleaseChangeAccept, a.ID, p.Requester); err != nil {
+		if err := iam.EnforceSeparationOfDuties(perm.PermReleaseChangeAccept, a.ID, p.Requester); err != nil {
 			httpx.ChangeHTTP(w, err)
 			return
 		}

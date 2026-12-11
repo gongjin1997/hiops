@@ -8,6 +8,7 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
+	"hiops/internal/iam/menu"
 	"hiops/internal/node/salt"
 	"hiops/internal/ops"
 	"io"
@@ -34,7 +35,7 @@ func (s *Server) portalAccess(w http.ResponseWriter, r *http.Request, admin bool
 				err := s.DB.QueryRowContext(r.Context(), "SELECT role FROM iam_memberships WHERE project_id=$1 AND user_id=$2", s.legacyProject(), a.ID).Scan(&role)
 				if err == nil {
 					a.Role = role
-				} else if errors.Is(err, sql.ErrNoRows) && a.IsAdmin && strings.HasPrefix(r.URL.Path, iam.MenuPrefix) {
+				} else if errors.Is(err, sql.ErrNoRows) && a.IsAdmin && strings.HasPrefix(r.URL.Path, menu.MenuPrefix) {
 					a.Role = "admin"
 				} else if errors.Is(err, sql.ErrNoRows) {
 					fail(w, 403, "没有该环境的访问权限")
@@ -47,7 +48,7 @@ func (s *Server) portalAccess(w http.ResponseWriter, r *http.Request, admin bool
 		}
 	}
 	v := httpx.PortalViewer{ID: a.ID, Username: a.Username, Name: a.Name, Role: a.Role, App: s.legacyAppID(), Environment: s.legacyProject()}
-	if ok && !admin && (r.URL.Path == iam.MenuPrefix+"/root" || r.URL.Path == originalSystem+"/login") {
+	if ok && !admin && (r.URL.Path == menu.MenuPrefix+"/root" || r.URL.Path == originalSystem+"/login") {
 		codes, err := s.effectiveMenuPermissions(r, a.ID)
 		if err != nil {
 			internalError(w, err)
@@ -63,7 +64,7 @@ func (s *Server) registerOriginalPortal(mux *http.ServeMux) {
 		SM4Key:    s.options.SM4WorkKey,
 		UseSM4:    s.options.EncryptUseSM4,
 	}
-	iam.RegisterMenus(mux, s.DB, s.portalAccess)
+	menu.RegisterMenus(mux, s.DB, s.portalAccess)
 	configcenter.RegisterSystemConfig(mux, s.DB, s.portalAccess, cipherOpts.ConfigKey)
 	auditpkg.RegisterOperationLogs(mux, s.DB, s.portalAccess, cipherOpts.ConfigKey)
 	ops.RegisterLegacyOps(mux, s.DB, s.portalAccess, cipherOpts, s.legacyRouteRegistry())

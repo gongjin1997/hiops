@@ -12,7 +12,8 @@ import (
 	"time"
 
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
+
+	"hiops/internal/iam/perm"
 	"hiops/internal/release"
 )
 
@@ -134,14 +135,14 @@ func (s Service) RegisterRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/executions",
-		Permission: iam.PermOpsRecordRead,
+		Permission: perm.PermOpsRecordRead,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
 	}, s.listUnifiedExecutions)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/executions/{type}/{id}",
-		Permission: iam.PermOpsRecordRead,
+		Permission: perm.PermOpsRecordRead,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
 	}, s.getUnifiedExecutionDetail)

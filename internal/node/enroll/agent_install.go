@@ -7,14 +7,14 @@ import (
 	"net/http"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/iam"
+	"hiops/internal/iam/perm"
 )
 
 const nodeProvisionPath = "/nodes/{node}/provision"
 
 func (s *Service) registerNodeProvision(m *http.ServeMux) {
-	s.registerEnvironmentAlias(m, "POST", nodeProvisionPath, iam.PermNodeAgentWrite, s.submitNodeProvision)
-	s.registerEnvironmentAlias(m, "GET", nodeProvisionPath+"/{id}", iam.PermNodeAgentRead, s.readNodeProvision)
+	s.registerEnvironmentAlias(m, "POST", nodeProvisionPath, perm.PermNodeAgentWrite, s.submitNodeProvision)
+	s.registerEnvironmentAlias(m, "GET", nodeProvisionPath+"/{id}", perm.PermNodeAgentRead, s.readNodeProvision)
 	s.handleAgentRoute(m, "POST", agentproto.ProvisionCandidatePath, s.receiveNodeAgentCandidate)
 	s.handleAgentRoute(m, "POST", agentproto.ProvisionClaimPath, s.claimNodeProvision)
 	s.handleAgentRoute(m, "POST", agentproto.ProvisionObservePath, s.observeNodeAgentBoot)

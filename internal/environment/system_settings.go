@@ -12,7 +12,8 @@ import (
 
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
+
+	"hiops/internal/iam/perm"
 	"hiops/internal/outbound"
 	"hiops/internal/retention"
 )
@@ -58,15 +59,15 @@ type SecuritySettingsInput struct {
 }
 
 func (s *Service) registerSystemSettings(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings", Permission: iam.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readAllSystemSettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/security", Permission: iam.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readSecuritySettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/security", Permission: iam.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.updateSecuritySettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/salt", Permission: iam.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readSaltSettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/salt", Permission: iam.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.updateSaltSettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/runtime", Permission: iam.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readRuntimeSettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/runtime", Permission: iam.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.updateRuntimeSettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/retention", Permission: iam.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readRetentionSettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/retention", Permission: iam.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.updateRetentionSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readAllSystemSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/security", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readSecuritySettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/security", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.updateSecuritySettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/salt", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readSaltSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/salt", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.updateSaltSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/runtime", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readRuntimeSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/runtime", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.updateRuntimeSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/retention", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform}, s.readRetentionSettings)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/retention", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform}, s.updateRetentionSettings)
 }
 
 // OutboundPolicyCache caches the last successfully read DB outbound SSRF policy with a

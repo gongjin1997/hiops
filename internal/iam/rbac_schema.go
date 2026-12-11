@@ -4,9 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	iamperm "hiops/internal/iam/perm"
+
+	// AuthorizationSchema defines the unified IAM authorization tables (Migration v105, 方案 7.7).
+	"hiops/internal/store"
 )
 
-// AuthorizationSchema defines the unified IAM authorization tables (Migration v105, 方案 7.7).
 const AuthorizationSchema = `
 CREATE TABLE IF NOT EXISTS iam_roles(
  id text PRIMARY KEY,
@@ -251,7 +254,7 @@ type RemovedBinding struct {
 // permission sets, and backfills initial platform/environment bindings from existing
 // users.is_admin and memberships rows when not yet present.
 func SeedBuiltinRolesTx(ctx context.Context, tx *sql.Tx) error {
-	for _, r := range BuiltinRoles() {
+	for _, r := range iamperm.BuiltinRoles() {
 		if _, err := tx.ExecContext(ctx, `
 INSERT INTO iam_roles(id,code,name,scope_type,builtin,description,created_by,updated_by)
 VALUES($1,$2,$3,$4,true,$5,'system','system')
@@ -294,7 +297,7 @@ INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env
 SELECT 'bind-pa-'||u.id,'user',u.id,r.id,'platform','','','system'
 FROM iam_users u CROSS JOIN iam_roles r
 WHERE u.is_admin AND u.id<>'demo-user' AND r.code=$1
-ON CONFLICT(subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id) DO NOTHING`, RolePlatformAdmin); err != nil {
+ON CONFLICT(subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id) DO NOTHING`, iamperm.RolePlatformAdmin); err != nil {
 			return fmt.Errorf("backfill platform_admin bindings: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `
@@ -313,7 +316,7 @@ WHERE m.user_id<>'demo-user'
    WHERE b.subject_type='user' AND b.subject_id=m.user_id AND b.scope_type='environment' AND b.scope_env_id=m.project_id
   )
 ON CONFLICT(subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id) DO NOTHING`,
-			RoleEnvAdmin, RoleEnvOperator, RoleEnvAuditor, RoleEnvViewer); err != nil {
+			iamperm.RoleEnvAdmin, iamperm.RoleEnvOperator, iamperm.RoleEnvAuditor, iamperm.RoleEnvViewer); err != nil {
 			return fmt.Errorf("backfill membership bindings: %w", err)
 		}
 	}
@@ -331,7 +334,7 @@ UPDATE iam_users SET is_admin = EXISTS(
   JOIN iam_roles r ON r.id=b.role_id
   WHERE b.subject_type='user' AND b.subject_id=$1
     AND b.scope_type='platform' AND r.code=$2
-) WHERE id=$1`, userID, RolePlatformAdmin)
+) WHERE id=$1`, userID, iamperm.RolePlatformAdmin)
 	return err
 }
 
@@ -421,7 +424,7 @@ WHERE b.role_id=r.id AND b.subject_type='user' AND b.subject_id=$1
   AND b.scope_type='environment' AND b.scope_env_id=$2 AND r.builtin=true`, userID, envID); err != nil {
 		return err
 	}
-	code := LegacyMemberRoleToBuiltin(legacyRole)
+	code := iamperm.LegacyMemberRoleToBuiltin(legacyRole)
 	if code == "" {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM iam_bindings WHERE subject_type='user' AND subject_id=$1 AND scope_type='application' AND scope_env_id=$2`, userID, envID); err != nil {
 			return err
@@ -439,7 +442,7 @@ WHERE b.role_id=r.id AND b.subject_type='user' AND b.subject_id=$1
 INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by)
 VALUES($1,'user',$2,$3,'environment',$4,'',$5)
 ON CONFLICT(subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id) DO NOTHING`,
-		"bind-"+uid(), userID, roleID, envID, actor)
+		"bind-"+store.UID(), userID, roleID, envID, actor)
 	return err
 }
 
@@ -450,7 +453,7 @@ func SyncLegacyPlatformAdminBindingTx(ctx context.Context, tx *sql.Tx, userID st
 		return err
 	}
 	var roleID string
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM iam_roles WHERE code=$1`, RolePlatformAdmin).Scan(&roleID); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM iam_roles WHERE code=$1`, iamperm.RolePlatformAdmin).Scan(&roleID); err != nil {
 		if err == sql.ErrNoRows {
 			return nil
 		}
@@ -464,6 +467,6 @@ func SyncLegacyPlatformAdminBindingTx(ctx context.Context, tx *sql.Tx, userID st
 INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by)
 VALUES($1,'user',$2,$3,'platform','','',$4)
 ON CONFLICT(subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id) DO NOTHING`,
-		"bind-"+uid(), userID, roleID, actor)
+		"bind-"+store.UID(), userID, roleID, actor)
 	return err
 }

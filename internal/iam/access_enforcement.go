@@ -42,7 +42,7 @@ type businessPolicyQuery interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-func evaluateBusinessPolicy(ctx context.Context, db businessPolicyQuery, env, role, user string, routes []businessRoute, requireAllAliases bool) (bool, error) {
+func EvaluateBusinessPolicy(ctx context.Context, db businessPolicyQuery, env, role, user string, routes []businessRoute, requireAllAliases bool) (bool, error) {
 	// Configuration files can contain credentials. Apply their explicit
 	// content-read policy to environment administrators too. The no-rule
 	// default stays in the shared policy query below.
@@ -73,23 +73,23 @@ func evaluateBusinessPolicy(ctx context.Context, db businessPolicyQuery, env, ro
 	return permitted, err
 }
 
-func checkBusinessPolicy(w http.ResponseWriter, ctx context.Context, db businessPolicyQuery, env, role, user string, routes []businessRoute, requireAllAliases bool) bool {
-	permitted, err := evaluateBusinessPolicy(ctx, db, env, role, user, routes, requireAllAliases)
+func CheckBusinessPolicy(w http.ResponseWriter, ctx context.Context, db businessPolicyQuery, env, role, user string, routes []businessRoute, requireAllAliases bool) bool {
+	permitted, err := EvaluateBusinessPolicy(ctx, db, env, role, user, routes, requireAllAliases)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return false
 	}
 	if !permitted {
-		fail(w, 403, "当前环境尚未授予此业务接口权限")
+		httpx.Fail(w, 403, "当前环境尚未授予此业务接口权限")
 	}
 	return permitted
 }
 
-func (s *Service) enforceBusinessPolicy(w http.ResponseWriter, r *http.Request, envID, envRole, user string) bool {
+func (s *Service) EnforceBusinessPolicy(w http.ResponseWriter, r *http.Request, envID, envRole, user string) bool {
 	routes := []businessRoute{{Method: r.Method, Path: r.URL.Path}}
-	return checkBusinessPolicy(w, r.Context(), s.DB, envID, envRole, user, routes, false)
+	return CheckBusinessPolicy(w, r.Context(), s.DB, envID, envRole, user, routes, false)
 }
-func (s *Service) effectiveMenuPermissions(r *http.Request, user string) ([]string, error) {
+func (s *Service) EffectiveMenuPermissions(r *http.Request, user string) ([]string, error) {
 	var codes []string
 	err := s.DB.QueryRowContext(r.Context(), "SELECT COALESCE(array_agg(code ORDER BY code),'{}') FROM iam_policy_effective_permissions WHERE env=$1 AND user_id=$2", s.LegacyProject(), user).Scan(pq.Array(&codes))
 	return codes, err

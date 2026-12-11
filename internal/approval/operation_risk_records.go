@@ -8,7 +8,8 @@ import (
 	"strings"
 
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
+
+	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 )
 
@@ -29,10 +30,10 @@ type RiskDecision struct {
 }
 
 func (s *Service) registerRiskOrders(m *http.ServeMux) {
-	s.registerEnvAlias(m, "PUT", riskOrderPath+"/policy/{operation}", iam.PermEnvPolicyWrite, nil, s.setRiskPolicy)
-	s.registerEnvAlias(m, "GET", riskOrderPath, "", []string{iam.PermApprovalRequestCreate, iam.PermApprovalRequestDecide}, s.listRiskOrders)
-	s.registerEnvAlias(m, "POST", riskOrderPath, iam.PermApprovalRequestCreate, nil, s.requestRiskOrder)
-	s.registerEnvAlias(m, "POST", riskOrderPath+"/{order}/decision", iam.PermApprovalRequestDecide, nil, s.decideRiskOrder)
+	s.registerEnvAlias(m, "PUT", riskOrderPath+"/policy/{operation}", perm.PermEnvPolicyWrite, nil, s.setRiskPolicy)
+	s.registerEnvAlias(m, "GET", riskOrderPath, "", []string{perm.PermApprovalRequestCreate, perm.PermApprovalRequestDecide}, s.listRiskOrders)
+	s.registerEnvAlias(m, "POST", riskOrderPath, perm.PermApprovalRequestCreate, nil, s.requestRiskOrder)
+	s.registerEnvAlias(m, "POST", riskOrderPath+"/{order}/decision", perm.PermApprovalRequestDecide, nil, s.decideRiskOrder)
 }
 
 func (s *Service) requestRiskOrder(w http.ResponseWriter, r *http.Request) {

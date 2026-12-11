@@ -11,6 +11,7 @@ import (
 
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/iam/password"
+	"hiops/internal/store"
 )
 
 // GenerateStrongInitialPassword creates a 24-character random password containing
@@ -132,7 +133,7 @@ VALUES($1, $2, $3, $4, true, 'active', true, now())`, adminID, username, display
 	if err := SyncLegacyMembershipBindingTx(ctx, tx, installedProject, adminID, "admin", "cli-admin"); err != nil {
 		return AdminInitResult{}, fmt.Errorf("bind env_admin role: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO iam_password_history(id, user_id, password_hash) VALUES($1, $2, $3)`, uid(), adminID, hash); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO iam_password_history(id, user_id, password_hash) VALUES($1, $2, $3)`, store.UID(), adminID, hash); err != nil {
 		return AdminInitResult{}, err
 	}
 	if err := auditpkg.RecordPlatform(ctx, tx, auditpkg.Event{
@@ -217,7 +218,7 @@ WHERE id=$1`, userID, hash); err != nil {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM iam_account_credentials WHERE user_id=$1`, userID); err != nil {
 		return AdminResetPasswordResult{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO iam_password_history(id, user_id, password_hash) VALUES($1, $2, $3)`, uid(), userID, hash); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO iam_password_history(id, user_id, password_hash) VALUES($1, $2, $3)`, store.UID(), userID, hash); err != nil {
 		return AdminResetPasswordResult{}, err
 	}
 	if err := auditpkg.RecordPlatform(ctx, tx, auditpkg.Event{

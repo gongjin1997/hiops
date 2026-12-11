@@ -13,7 +13,7 @@ import (
 	"hiops/internal/audit"
 	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
+
 	"hiops/internal/store"
 	"net/http"
 	"regexp"
@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lib/pq"
+	"hiops/internal/iam/perm"
 )
 
 // Service owns catalog (nodes, configs, artifacts), releases, changes, SSE events, and host software packages.
@@ -216,14 +217,14 @@ type ReleaseTarget struct {
 }
 
 func (s *Service) RegisterRoutes(mux *http.ServeMux) {
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/software-packages/{sha512}", Permission: iam.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.uploadHostSoftwareArchive)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/software-packages/{sha512}", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.uploadHostSoftwareArchive)
 	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "GET", "/agent/v1/tasks/{task}/software-package", s.downloadHostSoftwareArchive)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/releases", Permission: iam.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listReleases)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/releases", Permission: iam.PermReleaseExecute, Scope: httpx.ScopeApplication, EnvParam: "project"}, s.createRelease)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/releases/{release}", Permission: iam.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getRelease)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/releases/{release}/cancel", Permission: iam.PermReleaseExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.cancelRelease)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/releases/{release}/retry", Permission: iam.PermReleaseExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.retryRelease)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/releases/{release}/rollback", Permission: iam.PermReleaseRollback, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.rollbackRelease)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/releases", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.listReleases)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/releases", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeApplication, EnvParam: "project"}, s.createRelease)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/releases/{release}", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.getRelease)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/releases/{release}/cancel", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.cancelRelease)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/releases/{release}/retry", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.retryRelease)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/releases/{release}/rollback", Permission: perm.PermReleaseRollback, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.rollbackRelease)
 	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "POST", "/agent/v1/claim", s.claimReleaseTask)
 	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "POST", "/agent/v1/inventory", s.RecordAgentInventory)
 	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "GET", "/agent/v1/tasks/{task}/artifact", s.downloadReleaseArtifact)

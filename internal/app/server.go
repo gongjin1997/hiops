@@ -26,6 +26,8 @@ import (
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
+	"hiops/internal/iam/password"
+	"hiops/internal/iam/perm"
 	"hiops/internal/node"
 	"hiops/internal/node/salt"
 	"hiops/internal/objectstore"
@@ -484,7 +486,7 @@ type (
 var errFoundationSaltClaimLost = ops.ErrFoundationSaltClaimLost
 
 const (
-	sessionCookieName                   = iam.SessionCookieName
+	sessionCookieName                   = httpx.SessionCookieName
 	activeLocalAccount                  = iam.ActiveLocalAccount
 	stackConfigSourceRead               = iam.StackConfigSourceRead
 	accountDirectoryPath                = originalSystem + "/usermanager"
@@ -889,10 +891,10 @@ func (s *Server) authorizeDeploymentAction(ctx context.Context, tx *sql.Tx, acto
 }
 
 func validPassword(v string) bool                  { return iam.ValidPassword(v) }
-func validNewAccountPassword(v string) bool        { return iam.ValidNewAccountPassword(v) }
+func validNewAccountPassword(v string) bool        { return password.ValidPolicy(v) }
 func validLabel(v string) bool                     { return httpx.ValidLabel(v) }
-func hashAccountPassword(p string) (string, error) { return iam.HashAccountPassword(p) }
-func matchesAccountPassword(h, p string) bool      { return iam.MatchesAccountPassword(h, p) }
+func hashAccountPassword(p string) (string, error) { return password.Hash(p) }
+func matchesAccountPassword(h, p string) bool      { return password.Matches(h, p) }
 func lockLocalSession(r *http.Request, tx *sql.Tx, actorID string, write bool) (string, bool, error) {
 	return iam.LockLocalSession(r, tx, actorID, write)
 }
@@ -1758,10 +1760,10 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/ui/header/apps", Scope: httpx.ScopeAuthenticated}, s.legacyPortalApps)
 	legacyRoutes := s.newLegacyRoutes()
 	auditPages := auditpkg.PageService{DB: s.DB, ProjectAuth: s.project}
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/audit/page", Permission: iam.PermAuditLogRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, auditPages.ProjectAudit)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/audit/page", Permission: perm.PermAuditLogRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, auditPages.ProjectAudit)
 	auditSearch := auditpkg.SearchService{DB: s.DB, PlatformAuth: s.actor, ProjectAuth: s.project}
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/audit-logs", Permission: iam.PermSystemOpLogRead, Scope: httpx.ScopePlatform}, auditSearch.ListPlatformAuditLogs)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/audit-logs", Permission: iam.PermAuditLogRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, auditSearch.ListEnvAuditLogs)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/audit-logs", Permission: perm.PermSystemOpLogRead, Scope: httpx.ScopePlatform}, auditSearch.ListPlatformAuditLogs)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/audit-logs", Permission: perm.PermAuditLogRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, auditSearch.ListEnvAuditLogs)
 	dictSvc := configcenter.UnifiedDictionaryService{
 		ControlDB: s.DB,
 		EnvDB: func(ctx context.Context, project string) (*sql.DB, func(), error) {
@@ -1773,10 +1775,10 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 		},
 		ProjectAuth: s.project,
 	}
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/dictionaries", Permission: iam.PermConfigItemRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.List)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/dictionaries", Permission: iam.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Create)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/dictionaries/{id}", Permission: iam.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Update)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/dictionaries/{id}", Permission: iam.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Delete)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/dictionaries", Permission: perm.PermConfigItemRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.List)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/dictionaries", Permission: perm.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Create)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/dictionaries/{id}", Permission: perm.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Update)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/dictionaries/{id}", Permission: perm.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Delete)
 	envDBOpener := func(ctx context.Context, project string) (*sql.DB, func(), error) {
 		scoped, cleanup, err := s.openStackOpsScope(ctx, project)
 		if err != nil {
@@ -1789,14 +1791,14 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 		EnvDB:       envDBOpener,
 		ProjectAuth: s.project,
 	}
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/artifact-rulesets", Permission: iam.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.ListRulesets)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/artifact-rulesets", Permission: iam.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.CreateRuleset)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/artifact-rulesets/{id}", Permission: iam.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.UpdateRuleset)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/artifact-rulesets/{id}", Permission: iam.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.DeleteRuleset)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/artifact-rules", Permission: iam.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.ListRules)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/artifact-rules", Permission: iam.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.CreateRule)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/artifact-rules/{id}", Permission: iam.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.UpdateRule)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/artifact-rules/{id}", Permission: iam.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.DeleteRule)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/artifact-rulesets", Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.ListRulesets)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/artifact-rulesets", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.CreateRuleset)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/artifact-rulesets/{id}", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.UpdateRuleset)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/artifact-rulesets/{id}", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.DeleteRuleset)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/artifact-rules", Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.ListRules)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/artifact-rules", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.CreateRule)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/artifact-rules/{id}", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.UpdateRule)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/artifact-rules/{id}", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, ruleSvc.DeleteRule)
 	softArtSvc := software.UnifiedArtifactService{
 		ControlDB: s.DB,
 		EnvDB:     envDBOpener,
@@ -1805,10 +1807,10 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 			return actor.ID, ok
 		},
 	}
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/software-artifacts", Permission: iam.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.List)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/software-artifacts/{id}", Permission: iam.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.Get)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/software-artifacts", Permission: iam.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.Create)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/software-artifacts/{id}", Permission: iam.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.Delete)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/software-artifacts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.List)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/software-artifacts/{id}", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.Get)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/software-artifacts", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.Create)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/software-artifacts/{id}", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.Delete)
 	relSvc := s.releaseService()
 	relSvc.RegisterCatalog(m)
 	s.registerNodeEnrollment(m)
@@ -1817,12 +1819,12 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	s.registerNodeLifecycle(m)
 	s.registerPeerProbeAPI(m)
 	s.registerNodeProvision(m)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/releases/{release}/events", Permission: iam.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, relSvc.ReleaseEvents)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/releases/{release}/events", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, relSvc.ReleaseEvents)
 	relSvc.RegisterChanges(m)
 	s.registerInventory(m)
 	s.registerEnvironment(m)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/environments/{project}/apps/{app}/access", Permission: iam.PermEnvSettingsRead, PlatformPermission: iam.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.appPolicy)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/environments/{project}/apps/{app}/access", Permission: iam.PermEnvSettingsWrite, PlatformPermission: iam.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.appPolicy)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/environments/{project}/apps/{app}/access", Permission: perm.PermEnvSettingsRead, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.appPolicy)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/environments/{project}/apps/{app}/access", Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.appPolicy)
 	flowSvc := s.flowService()
 	flowSvc.RegisterFlows(m)
 	flowSvc.RegisterSchedules(m)
@@ -1872,7 +1874,7 @@ func (s *Server) Handler(site http.Handler) http.Handler {
 	configcenter.BearerFetchAPI{
 		Routes:            s.routes,
 		LegacyAPIV1Prefix: legacyAPIV1Prefix,
-		ReadPermission:    iam.PermConfigFileRead,
+		ReadPermission:    perm.PermConfigFileRead,
 		ProjectAuth:       s.project,
 		OpenEnvScope: func(ctx context.Context, project string) (configcenter.BearerFetchScope, func(), error) {
 			scoped, cleanup, err := s.openStackOpsScope(ctx, project)
