@@ -89,7 +89,38 @@ echo "==> [CI-E2E] 2/3 执行禁用词与编译静态检查"
 go run ./tools/forbiddenterms
 go vet ./...
 
-echo "==> [CI-E2E] 3/3 执行完整端到端验收"
+echo "==> [CI-E2E] 3/4 执行样例产品全场景验收（含 1 GiB 大制品流式内存校验）"
+sp_pg="hiops-sp-pg-$$"
+cleanup_sp() {
+  docker rm -f "$sp_pg" >/dev/null 2>&1 || true
+}
+trap cleanup_sp EXIT
+sp_pass="$(openssl rand -hex 16)"
+docker run -d --rm \
+  --name "$sp_pg" \
+  --shm-size=256m \
+  --tmpfs /var/lib/postgresql/data:rw,size=2g \
+  -p 127.0.0.1::5432 \
+  -e POSTGRES_DB=hiops_sp \
+  -e POSTGRES_USER=hiops_sp \
+  -e "POSTGRES_PASSWORD=$sp_pass" \
+  postgres:16 \
+  -c fsync=off -c synchronous_commit=off -c full_page_writes=off >/dev/null
+for _ in $(seq 1 80); do
+  if docker exec "$sp_pg" pg_isready -h 127.0.0.1 -U hiops_sp -d hiops_sp >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.25
+done
+sp_port="$(docker port "$sp_pg" 5432/tcp | head -n1 | awk -F: '{print $NF}')"
+HIOPS_TEST_DATABASE_URL="postgres://hiops_sp:${sp_pass}@127.0.0.1:${sp_port}/hiops_sp?sslmode=disable" \
+  HIOPS_E2E_SCENARIOS=1 \
+  HIOPS_E2E_LARGE_ARTIFACT=1 \
+  go test -v -count=1 ./internal/testkit/sampleproduct/test/...
+cleanup_sp
+trap - EXIT
+
+echo "==> [CI-E2E] 4/4 执行完整端到端验收"
 if [[ "$with_browser" == 1 ]]; then
   "$root/scripts/verify" --browser
 else
