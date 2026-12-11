@@ -32,7 +32,6 @@ var (
 	insert                   = configcenter.InsertDocument
 	labels                   = configcenter.LabelsCollection
 	configs                  = configcenter.ConfigsCollection
-	groups                   = configcenter.GroupsCollection
 	views                    = configcenter.ViewsCollection
 	metadata                 = configcenter.MetadataCollection
 )

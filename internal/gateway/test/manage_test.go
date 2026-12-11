@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -215,44 +214,7 @@ func manageFlow(t *testing.T, root string) managementRun {
 
 var compactUUID = regexp.MustCompile(`^[a-f0-9]{12}4[a-f0-9]{3}[89ab][a-f0-9]{15}$`)
 var hyphenUUID = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$`)
-var runtimeTime = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$`)
 
-func (run managementRun) normalize(v any, step string) any {
-	switch node := v.(type) {
-	case string:
-		if alias, ok := run.aliases[node]; ok {
-			return alias
-		}
-		return node
-	case map[string]any:
-		out := make(map[string]any, len(node))
-		for key, value := range node {
-			if (key == "createdTime" || key == "createDate" || key == "lastUpdateDate") && value != nil {
-				if text, ok := value.(string); ok && runtimeTime.MatchString(text) {
-					out[key] = "<time>"
-					continue
-				}
-			}
-			out[key] = run.normalize(value, step)
-		}
-		if step == "router-list" {
-			if data, ok := out["data"].([]any); ok {
-				sort.Slice(data, func(i, j int) bool {
-					return data[i].(map[string]any)["id"].(string) < data[j].(map[string]any)["id"].(string)
-				})
-			}
-		}
-		return out
-	case []any:
-		out := make([]any, 0, len(node))
-		for _, v := range node {
-			out = append(out, run.normalize(v, step))
-		}
-		return out
-	default:
-		return node
-	}
-}
 func manageMap(t *testing.T, v any) map[string]any {
 	t.Helper()
 	out, ok := v.(map[string]any)

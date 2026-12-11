@@ -10,8 +10,6 @@ import (
 	"hiops/internal/software"
 )
 
-const downloadS3Local = wire.FoundationAPI + "file/downLoadS3FileToLocal"
-
 func RegisterObjectTransfer(m *http.ServeMux, base wire.Service, wrap func(http.Handler) http.Handler, opts wire.Options) {
 	s := service{Service: base}
 	s.manualUpload(m, wrap, opts)

@@ -44,18 +44,6 @@ func requireEnvironment(ctx context.Context, tx *sql.Tx, p, env string) (bool, e
 	}
 	return protected, e
 }
-func bindApplication(ctx context.Context, tx *sql.Tx, p, app string) error {
-	_, e := tx.ExecContext(ctx, "INSERT INTO env_apps(project_id,slug,name) VALUES($1,$2,$2) ON CONFLICT DO NOTHING", p, app)
-	if e != nil {
-		return e
-	}
-	var archived bool
-	e = tx.QueryRowContext(ctx, "SELECT archived FROM env_apps WHERE project_id=$1 AND slug=$2 FOR SHARE", p, app).Scan(&archived)
-	if e == nil && archived {
-		return httpx.ReleaseConflict("该应用已归档")
-	}
-	return e
-}
 func (s *Service) RegisterEnvironment(m *http.ServeMux) {
 	p := "/environments/{project}/settings"
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermEnvSettingsRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, s.settingsRead)

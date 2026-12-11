@@ -1129,16 +1129,6 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 	return finalRun, fTx.Commit()
 }
 
-func isServiceCheckLegacyProbePending(i engineeringItem, probe httpx.PortalInput) bool {
-	if probe == nil {
-		return false
-	}
-	if i.stage == "start" && strings.EqualFold(httpx.PortalText(probe, "testType"), httpx.LegacyProbeType) {
-		return true
-	}
-	return i.stage == "test"
-}
-
 func (s *Service) advanceEngineeringCheck(ctx context.Context, tx *sql.Tx, i engineeringItem, state, message string) error {
 	if i.stage != "test" || i.runState == "cancelling" {
 		return s.completeEngineering(ctx, tx, i, state, message, i.receipt)

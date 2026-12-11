@@ -221,25 +221,3 @@ func saveGroupContinuation(ctx context.Context, tx *sql.Tx, app string, plan *co
 	plan.Job["status"], plan.Job["endDate"] = "success", now
 	return contract.SaveDocument(ctx, tx, contract.ModelJobFamily, plan.Job.String("jobId"), plan.Job)
 }
-
-func resumeTrackedGroupMember(ctx context.Context, tx *sql.Tx, app string, job contract.Document) (contract.Document, error) {
-	run, err := runconfig.FindRunForMember(ctx, tx, app, job)
-	if err != nil {
-		return nil, err
-	}
-	if run == nil || run.String("status") != "stop" && run.String("status") != "running" {
-		return nil, contract.ModelError("无法唯一确认可重新关联的运行组")
-	}
-	for _, member := range run.Objects("groupMembers") {
-		if member.String("jobId") == job.String("jobId") || member.String("jobId") == "" &&
-			member.String("jobName") != "" && member.String("jobName") == job.String("jobName") {
-			member["jobId"], member["status"] = job["jobId"], "running"
-			delete(member, "endTime")
-		}
-	}
-	run["status"] = "running"
-	delete(run, "stopScope")
-	delete(run, "endTime")
-	delete(run, "endDate")
-	return run, contract.SaveDocument(ctx, tx, contract.ModelGroupJobFamily, run.String("id"), run)
-}

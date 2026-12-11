@@ -83,18 +83,6 @@ func (s Service) deployApp(r *http.Request, in contract.Document) (contract.Repl
 	return contract.Reply{Code: "200", Fields: contract.Document{"jobId": id}}, nil
 }
 
-func planLocalJob(ctx context.Context, tx *sql.Tx, app, actor string, in contract.Document, modelID, parentID, groupRun string,
-	input map[string]contract.Document, path map[string]bool, size *int) (*contract.DeploymentJob, error) {
-	plan, err := BuildDeploymentJob(ctx, tx, app, actor, in, modelID, parentID, groupRun, input, path, size, false, nil)
-	if err != nil {
-		return nil, err
-	}
-	if groupRun == "" {
-		return plan, resolveStandaloneControlSkips(plan)
-	}
-	return plan, nil
-}
-
 func (s Service) SubmitDeploymentModel(ctx context.Context, tx *sql.Tx, app, actor, action, model string,
 	in contract.Document, inputs map[string]contract.Document) (*contract.DeploymentJob, error) {
 	return s.SubmitDeploymentModelWithDefaults(ctx, tx, app, actor, action, model, in, inputs, s.LocalDeploymentDefaults(app, actor, action))
@@ -330,10 +318,6 @@ func planLocalCommon(ctx context.Context, tx *sql.Tx, app, actor string, in cont
 		return nil, err
 	}
 	return child, nil
-}
-
-func saveLocalJob(ctx context.Context, tx *sql.Tx, app string, plan *contract.DeploymentJob) error {
-	return (Service{}).saveDeploymentPlan(ctx, tx, app, plan, "", "")
 }
 
 func (s Service) saveDeploymentPlan(ctx context.Context, tx *sql.Tx, app string, plan *contract.DeploymentJob, binding, action string) error {

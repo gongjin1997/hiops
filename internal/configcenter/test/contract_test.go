@@ -85,45 +85,7 @@ type runLog struct {
 	aliases map[string]string
 }
 
-func (l runLog) normalize(v any, field string) any {
-	switch val := v.(type) {
-	case string:
-		if alias, ok := l.aliases[val]; ok {
-			return alias
-		}
-		if timeField.MatchString(field) && timestamp.MatchString(val) {
-			return "<date>"
-		}
-		if field == "msg" {
-			for id, alias := range l.aliases {
-				val = strings.ReplaceAll(val, id, alias)
-			}
-		}
-		return val
-	case map[string]any:
-		result := document{}
-		for k, v := range val {
-			key := k
-			if alias, ok := l.aliases[k]; ok {
-				key = alias
-			}
-			result[key] = l.normalize(v, k)
-		}
-		return result
-	case []any:
-		out := make([]any, 0, len(val))
-		for _, entry := range val {
-			out = append(out, l.normalize(entry, field))
-		}
-		return out
-	default:
-		return v
-	}
-}
-
-var timestamp = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$`)
 var idPattern = regexp.MustCompile(`^[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}$`)
-var timeField = regexp.MustCompile(`(?i)date$`)
 
 func fixedRun(t *testing.T, root string, importFixture func(string, document), inspectCipher func(string)) runLog {
 	t.Helper()

@@ -88,8 +88,6 @@ type service struct {
 	AuthorizeResource func(ctx context.Context, r *http.Request, resourceID, action string) (bool, error)
 }
 
-func (s service) dbConn() *sql.DB { return s.DB }
-
 // NativeConfig holds dependencies shared by native CMDB routes (region rules, host lifecycle, inventory).
 type NativeConfig struct {
 	DB                *sql.DB

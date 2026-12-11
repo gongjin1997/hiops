@@ -168,13 +168,6 @@ var filterFields = map[string]bool{
 	"source": true, "planImplementer": true, "releaseTime": true,
 }
 
-func nullable(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
-}
-
 func versionQuery(filter values) (string, []any) {
 	var query strings.Builder
 	query.WriteString(" FROM software_artifacts WHERE artifact_type='software_version'")

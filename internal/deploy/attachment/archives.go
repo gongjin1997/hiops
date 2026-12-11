@@ -30,8 +30,6 @@ func New(base contract.Service) Service {
 	return Service{Service: base}
 }
 
-const attachmentFamily = "appdeploy_attachment"
-
 type TemplateFile struct {
 	Doc   contract.Document
 	Files map[string][]byte

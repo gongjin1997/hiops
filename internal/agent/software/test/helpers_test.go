@@ -25,13 +25,11 @@ type (
 	work                  = transport.Work
 	reportReply           = transport.ReportReply
 	agent                 = software.Manager
-	manifest              = software.Manifest
 	serviceKey            = software.ServiceKey
 	servicePolicy         = software.ServicePolicy
 	softwarePackagePolicy = software.SoftwarePackagePolicy
 	elasticPackage        = software.ElasticPackage
 	activationResult      = software.ActivationResult
-	activationReceipt     = software.ActivationReceipt
 )
 
 func newAgent(opts Options) (*agent, error) {
@@ -51,9 +49,6 @@ func savePayload(path string, reader io.Reader, size int64, expect string) error
 	return software.SavePayload(path, reader, size, expect)
 }
 func currentInstallKey(env string) (string, error) { return software.CurrentInstallKey(env) }
-func switchCurrent(ctx context.Context, env, key string) error {
-	return software.SwitchCurrent(ctx, env, key)
-}
 func readServicePolicies(file string) (map[serviceKey]servicePolicy, error) {
 	return software.ReadServicePolicies(file)
 }
@@ -68,10 +63,6 @@ func stageSoftwarePackage(ctx context.Context, dir string, policy *softwarePacka
 func verifySoftwarePackage(dir string, policy *softwarePackagePolicy) error {
 	return software.VerifySoftwarePackage(dir, policy)
 }
-func stageElasticConfiguration(ctx context.Context, dir, raw string) error {
-	return software.StageElasticConfiguration(ctx, dir, raw)
-}
-func softwareExecutablePaths(format string) []string { return software.SoftwareExecutablePaths(format) }
 func systemdLaunchEnvironment(getenv func(string) string) (string, []string, error) {
 	return software.SystemdLaunchEnvironment(getenv)
 }

@@ -15,7 +15,6 @@ import (
 )
 
 const AuditCatalog = "cmdb_log"
-const cmdbAuditCatalog = AuditCatalog
 const auditDateFormat = "2006-01-02 15:04:05"
 const auditResultWindow = 10000
 

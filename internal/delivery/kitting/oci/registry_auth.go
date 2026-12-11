@@ -111,10 +111,6 @@ func RegistryHTTPClient(caCertPEM string, registeredEndpoints ...string) (*http.
 	}, 120*time.Second, opts...), nil
 }
 
-func validRegistryRealm(u *url.URL) bool {
-	return validRegistryRealmWithHTTP(u, false)
-}
-
 func validRegistryRealmWithHTTP(u *url.URL, allowInsecureHTTP bool) bool {
 	if u == nil || u.Hostname() == "" || u.Path == "" || u.User != nil || u.Fragment != "" {
 		return false

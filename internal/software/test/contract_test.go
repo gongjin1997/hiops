@@ -109,34 +109,6 @@ type flowResult struct {
 	ids   map[string]string
 }
 
-func (flow flowResult) normalized(node any) any {
-	switch v := node.(type) {
-	case string:
-		if alias, ok := flow.ids[v]; ok {
-			return alias
-		}
-		return v
-	case map[string]any:
-		result := values{}
-		for k, v := range v {
-			if (k == "createdDate" || k == "lastUpdatedDate") && timestamp.MatchString(stringValue(v)) {
-				result[k] = "<time>"
-			} else {
-				result[k] = flow.normalized(v)
-			}
-		}
-		return map[string]any(result)
-	case []any:
-		list := make([]any, 0, len(v))
-		for _, value := range v {
-			list = append(list, flow.normalized(value))
-		}
-		return list
-	default:
-		return v
-	}
-}
-
 var timestamp = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$`)
 var validUUID = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$`)
 

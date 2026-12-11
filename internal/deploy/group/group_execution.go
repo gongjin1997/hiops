@@ -80,27 +80,6 @@ func (s Service) deployGroup(r *http.Request, in contract.Document) (contract.Re
 	return contract.Reply{Code: "200", Data: run}, nil
 }
 
-func createLocalGroupRun(ctx context.Context, tx *sql.Tx, app, actor, id, name string, timeout int,
-	input map[string]contract.Document, memberInputs map[string]map[string]contract.Document) (contract.Document, error) {
-	return (Service{}).submitDeploymentGroup(ctx, tx, app, actor, "", id, name, timeout, input, memberInputs)
-}
-
-func (s Service) submitDeploymentGroup(ctx context.Context, tx *sql.Tx, app, actor, action, id, name string, timeout int,
-	input map[string]contract.Document, memberInputs map[string]map[string]contract.Document) (contract.Document, error) {
-	return s.submitDeploymentGroupWithDefaults(ctx, tx, app, actor, action, id, name, timeout, input, memberInputs, s.LocalDeploymentDefaults(app, actor, action))
-}
-
-func (s Service) submitDeploymentGroupWithDefaults(ctx context.Context, tx *sql.Tx, app, actor, action, id, name string, timeout int,
-	input map[string]contract.Document, memberInputs map[string]map[string]contract.Document, defaults *DeploymentDefaultInputs) (contract.Document, error) {
-	return s.submitDeploymentGroupVersionWithDefaults(ctx, tx, app, actor, action, id, "", name, timeout, input, memberInputs, defaults)
-}
-
-func (s Service) submitDeploymentGroupVersionWithDefaults(ctx context.Context, tx *sql.Tx, app, actor, action, id, groupVersion, name string, timeout int,
-	input map[string]contract.Document, memberInputs map[string]map[string]contract.Document, defaults *DeploymentDefaultInputs) (contract.Document, error) {
-	run, _, err := s.SubmitDeploymentGroupVersionWithDefaultsAndJobs(ctx, tx, app, actor, action, id, groupVersion, name, timeout, input, memberInputs, defaults)
-	return run, err
-}
-
 func (s Service) SubmitDeploymentGroupVersionWithDefaultsAndJobs(ctx context.Context, tx *sql.Tx, app, actor, action, id, groupVersion, name string, timeout int,
 	input map[string]contract.Document, memberInputs map[string]map[string]contract.Document, defaults *DeploymentDefaultInputs) (contract.Document, []*contract.DeploymentJob, error) {
 	group, err := model.FindGroupForDeployment(ctx, tx, app, id, groupVersion)

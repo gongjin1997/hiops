@@ -29,7 +29,6 @@ var errIACScriptReceiptBinding = operation.ErrIACScriptReceiptBinding
 
 type (
 	Options                = transport.Options
-	work                   = transport.Work
 	opAgent                = operation.Runner
 	swAgent                = software.Manager
 	registeredOperation    = operation.RegisteredOperation

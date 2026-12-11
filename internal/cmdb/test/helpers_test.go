@@ -44,7 +44,6 @@ var (
 	RequiresAdmin          = cmdb.RequiresAdmin
 	IsBusinessError        = catalog.IsBusinessError
 	defaultHostHeaders     = host.DefaultHostHeaders
-	workbookColumns        = host.WorkbookColumns
 	compoundMagic          = host.CompoundMagic
 	RecordNodeInventory    = collect.RecordNodeInventory
 	ProjectNodeInventory   = collect.ProjectNodeInventory
@@ -57,11 +56,6 @@ var (
 	invalid                = catalog.Invalid
 	javaValue              = catalog.JavaValue
 	persist                = catalog.Persist
-	where                  = catalog.Where
-	first                  = catalog.First
-	many                   = catalog.Many
-	remove                 = catalog.Remove
-	byID                   = catalog.ByID
 	tableForKind           = catalog.TableForKind
 	readHosts              = host.ReadHosts
 	saveManagedHost        = host.SaveManagedHost

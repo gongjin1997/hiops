@@ -23,9 +23,6 @@ func validPolicyURI(uri string) bool {
 	return len(uri) >= 3 && len(uri) <= 256 && policyURI.MatchString(uri) && !strings.Contains(uri, "..") && !strings.Contains(uri, "//") &&
 		((!strings.HasPrefix(uri, httpx.LegacyPrefix+"/api/") && !strings.HasPrefix(uri, "/api/")) || nativeLibraryRule.MatchString(uri))
 }
-func canonicalBusinessPath(uri string) string {
-	return uri
-}
 
 // A rule can only narrow the authenticated membership's normal capabilities.
 // Both an encoded literal and the release's wildcard match the decoded path.

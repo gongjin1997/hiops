@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"hiops/internal/deploy/contract"
@@ -54,10 +53,9 @@ func appDeployFixture(t *testing.T, mux http.Handler) func(string, string, strin
 }
 
 type runtimeStepFixture struct {
-	t       *testing.T
-	s       contract.Service
-	call    func(string, string, string, string, string) contract.Document
-	allowed atomic.Bool
+	t    *testing.T
+	s    contract.Service
+	call func(string, string, string, string, string) contract.Document
 }
 
 func (f *runtimeStepFixture) tick() error {

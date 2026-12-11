@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -620,8 +619,4 @@ func (s Service) RetireRevokedModelScripts(ctx context.Context, tx *sql.Tx, app 
 		}
 	}
 	return nil
-}
-
-func modelScriptStepLabel(step contract.ModelScriptStep) string {
-	return fmt.Sprintf("script(%s)", step.Spec.String("scriptType"))
 }

@@ -336,36 +336,6 @@ func (s *Service) catalogRotateNode(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, CatalogNodeCredential{CatalogNode: node, Token: token})
 }
 
-const catalogConfigColumns = "config_id, name, environment, version, id, content"
-
-func scanCatalogConfig(row CatalogScanner) (catalogConfig, error) {
-	var c catalogConfig
-	err := row.Scan(&c.ID, &c.Name, &c.Environment, &c.Version, &c.VersionID, &c.Content)
-	return c, err
-}
-
-func readCatalogConfigs(w http.ResponseWriter, rows *sql.Rows, requireExisting bool) {
-	defer rows.Close()
-	items := make([]catalogConfig, 0)
-	for rows.Next() {
-		item, err := scanCatalogConfig(rows)
-		if err != nil {
-			httpx.Fail(w, http.StatusInternalServerError, "无法读取配置")
-			return
-		}
-		items = append(items, item)
-	}
-	if rows.Err() != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "无法读取配置")
-		return
-	}
-	if requireExisting && len(items) == 0 {
-		httpx.Fail(w, http.StatusNotFound, "配置不存在")
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, CatalogItems[catalogConfig]{Items: items})
-}
-
 func (s *Service) catalogListConfigs(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return

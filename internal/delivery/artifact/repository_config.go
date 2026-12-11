@@ -98,10 +98,6 @@ func (s service) queryStorage(tx *sql.Tx, r *http.Request, in wire.Object) (wire
 		}, true)
 }
 
-func normalizeStorageHost(host string) (string, error) {
-	return normalizeStorageHostWithProtocol(host, "")
-}
-
 func normalizeStorageHostWithProtocol(host, sigVersion string) (string, error) {
 	// Installed configs can contain a DNS name. New local stores can also use
 	// an explicit port. Credentials are for this one endpoint and never follow redirects.
